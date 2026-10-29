@@ -1258,11 +1258,12 @@ pub struct Settings {
 	/// Built-in lens ids (`git.log`, `stencil_lens::FAMILIES`) that stay off
 	/// while [`Self::command_lenses`] is on: their commands print cells.
 	pub lenses_disabled:         Vec<String>,
-	/// A shell command's long output keeps to an eighth of the scrollback
-	/// and a finished one over two screens folds to its first and last
-	/// lines; off, every line stays in the scrollback as printed (folds
-	/// made before stay). Applies to running panes.
-	pub fold_output:             bool,
+	/// A finished shell command's output longer than this many lines folds
+	/// to its first and last lines, and one command keeps this many lines
+	/// or an eighth of the scrollback, whichever is more (default
+	/// [`crate::profile::FOLD_OUTPUT_LINES`]); 0 never folds and keeps every
+	/// line as printed (folds made before stay). Applies to running panes.
+	pub fold_output_lines:       u32,
 	/// Plugins under `<config>/plugins` (`docs`) load on
 	/// this machine; off, none does.
 	pub plugins:                 bool,
@@ -1659,7 +1660,7 @@ impl Default for Settings {
 			native_surfaces: true,
 			command_lenses: true,
 			lenses_disabled: Vec::new(),
-			fold_output: true,
+			fold_output_lines: crate::profile::FOLD_OUTPUT_LINES,
 			plugins: true,
 			plugins_disabled: Vec::new(),
 			native_completion: true,

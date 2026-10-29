@@ -108,9 +108,14 @@ message SurfaceEnv {
   // reply); unset (an older window): 24-hour.
   bool hour12 = 6;
   // Keep shell commands' long output whole: no budget in the scrollback,
-  // no folds (the "Fold long output" setting off); unset (an older
+  // no folds ("Fold output longer than" set to Never); unset (an older
   // window): fold.
   bool whole_output = 7;
+  // Shell commands' output longer than this many lines folds once
+  // finished, and one command keeps at least as many in the scrollback
+  // (protocol 41); unset (an older window): 100,000. Ignored while
+  // `whole_output` is set.
+  uint32 fold_lines = 8;
 }
 
 // A plugin block type a pane runs in place of a program (protocol 14).

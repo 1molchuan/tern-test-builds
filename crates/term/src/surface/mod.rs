@@ -454,10 +454,11 @@ pub struct SurfaceEnv {
 	/// The host answers native completion requests ([`crate::completion`]);
 	/// hosts that start programs say so in their environment.
 	pub complete:      bool,
-	/// Keep shell commands' long output whole: no budget in the scrollback
-	/// and no folds, whatever `Config::fold_long_output` says. Folds made
-	/// before stay.
-	pub whole_output:  bool,
+	/// With [`crate::Config::fold_long_output`] on, a finished shell
+	/// command's output longer than this many lines folds, and one command
+	/// keeps at least as many in the scrollback; `None` keeps every line as
+	/// it comes. Folds made before stay.
+	pub fold_lines:    Option<NonZeroU32>,
 }
 
 /// The program name and version a host announces to its children

@@ -408,6 +408,11 @@ pub fn row_height(fonts: &mut FontSystem, s: &Settings, font: u16, scale: f32) -
 /// magnitude in lines of a wide window).
 pub const SCROLLBACK_LINES: usize = 200_000;
 
+/// Lines past which a finished command's output folds by default, the
+/// `fold_output_lines` setting's default: only output no one reads line by
+/// line, so a long build log or listing stays whole.
+pub const FOLD_OUTPUT_LINES: u32 = 100_000;
+
 /// The terminal colors programs see (OSC 4/10/11/12 queries, color-scheme
 /// reports) for a theme variant: its 16 ANSI colors over the xterm cube,
 /// its foreground, background and cursor.
@@ -489,8 +494,9 @@ pub fn daemon_config(theme: Theme, scrollback_lines: usize, lenses: Arc<dyn Lens
 /// runtime through [`stencil_term::SurfaceEnv`]) and their images kept in
 /// [`blob_cache`]. A shell command's long output keeps to a share of the
 /// scrollback and folds once it finishes
-/// ([`stencil_term::Config::fold_long_output`]), so a long `git log` no
-/// longer pushes everything before it out.
+/// ([`stencil_term::Config::fold_long_output`], past the length the
+/// "Fold output longer than" setting gives [`stencil_term::SurfaceEnv`]),
+/// so a `seq 1 10000000` no longer pushes everything before it out.
 pub fn config(theme: Theme, scrollback_lines: usize, lenses: Arc<dyn Lenses>) -> Config {
 	Config {
 		scrollback_lines,

@@ -37,6 +37,7 @@ use crate::{
 		daemon as pb,
 		daemon::{event, reply, request},
 	},
+	profile,
 };
 
 /// The protocol level.
@@ -92,13 +93,14 @@ use crate::{
 /// 39: restarts ([`Request::Restart`], [`Request::Relaunches`],
 /// [`Reply::Relaunch`], [`Reply::Restart`], [`RESTART_LEVEL`]).
 /// 40: built-in lenses turned off ([`Request::Lenses`]).
+/// 41: the fold length of [`Request::Surfaces`] (`fold_lines`).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 40;
+pub const VERSION: u32 = 41;
 
 /// The first protocol level whose daemons hand their running programs to
 /// the build replacing them ([`Request::Upgrade`]); older ones are stopped
@@ -373,9 +375,9 @@ pub enum Request {
 		complete:      bool,
 		/// The window's system reads a 12-hour clock.
 		hour12:        bool,
-		/// Keep long command output whole: no budget, no folds (the "Fold
-		/// long output" setting off).
-		whole_output:  bool,
+		/// Long command output folds past this many lines (the "Fold output
+		/// longer than" setting); `None` keeps it whole: no budget, no folds.
+		fold_lines:    Option<NonZeroU32>,
 	},
 	/// Keep pane `pane` after its program exits (its screen and exit status
 	/// stay until it is killed), or let it go as usual.
@@ -2169,16 +2171,40 @@ impl TryFrom<pb::Theme> for Theme {
 
 impl From<SurfaceEnv> for pb::SurfaceEnv {
 	fn from(env: SurfaceEnv) -> Self {
-		let SurfaceEnv { enabled, dark, reduce_motion, hour12, lenses, complete, whole_output } = env;
-		Self { enabled, dark, reduce_motion, lenses, complete, hour12, whole_output }
+		let SurfaceEnv { enabled, dark, reduce_motion, hour12, lenses, complete, fold_lines } = env;
+		Self {
+			enabled,
+			dark,
+			reduce_motion,
+			lenses,
+			complete,
+			hour12,
+			// Older daemons read only this.
+			whole_output: fold_lines.is_none(),
+			fold_lines: fold_lines.map_or(0, NonZeroU32::get),
+		}
 	}
 }
 
 impl From<pb::SurfaceEnv> for SurfaceEnv {
 	fn from(pb: pb::SurfaceEnv) -> Self {
-		let pb::SurfaceEnv { enabled, dark, reduce_motion, lenses, complete, hour12, whole_output } =
-			pb;
-		Self { enabled, dark, reduce_motion, hour12, lenses, complete, whole_output }
+		let pb::SurfaceEnv {
+			enabled,
+			dark,
+			reduce_motion,
+			lenses,
+			complete,
+			hour12,
+			whole_output,
+			fold_lines,
+		} = pb;
+		let fold_lines = if whole_output {
+			None
+		} else {
+			// An older window sends no length: the default one.
+			NonZeroU32::new(fold_lines).or(NonZeroU32::new(profile::FOLD_OUTPUT_LINES))
+		};
+		Self { enabled, dark, reduce_motion, hour12, lenses, complete, fold_lines }
 	}
 }
 
@@ -2534,16 +2560,11 @@ impl From<&Request> for pb::Request {
 				lenses,
 				complete,
 				hour12,
-				whole_output,
-			} => Kind::Surfaces(pb::SurfaceEnv {
-				enabled,
-				dark,
-				reduce_motion,
-				lenses,
-				complete,
-				hour12,
-				whole_output,
-			}),
+				fold_lines,
+			} => Kind::Surfaces(
+				SurfaceEnv { enabled, dark, reduce_motion, hour12, lenses, complete, fold_lines }
+					.into(),
+			),
 			&Request::SetKeepOpen { pane, on } => Kind::SetKeepOpen(request::SetKeepOpen { pane, on }),
 			&Request::Inspect { id } => Kind::Inspect(request::Inspect { id }),
 			&Request::Process { id, pane } => Kind::Process(request::Process { id, pane }),
@@ -2721,9 +2742,9 @@ impl TryFrom<pb::Request> for Request {
 			Kind::CancelList(m) => Self::CancelList { id: m.id },
 			Kind::Whoami(m) => Self::Whoami { pane: m.pane },
 			Kind::Surfaces(m) => {
-				let SurfaceEnv { enabled, dark, reduce_motion, hour12, lenses, complete, whole_output } =
+				let SurfaceEnv { enabled, dark, reduce_motion, hour12, lenses, complete, fold_lines } =
 					m.into();
-				Self::Surfaces { enabled, dark, reduce_motion, lenses, complete, hour12, whole_output }
+				Self::Surfaces { enabled, dark, reduce_motion, lenses, complete, hour12, fold_lines }
 			},
 			Kind::SetKeepOpen(m) => Self::SetKeepOpen { pane: m.pane, on: m.on },
 			Kind::Inspect(m) => Self::Inspect { id: m.id },
@@ -3549,7 +3570,7 @@ mod tests {
 				lenses:        false,
 				complete:      true,
 				hour12:        false,
-				whole_output:  true,
+				fold_lines:    None,
 			},
 			Request::Surfaces {
 				enabled:       false,
@@ -3558,7 +3579,7 @@ mod tests {
 				lenses:        true,
 				complete:      false,
 				hour12:        true,
-				whole_output:  false,
+				fold_lines:    NonZeroU32::new(5_000),
 			},
 			Request::SetKeepOpen { pane: 7, on: true },
 			Request::SetKeepOpen { pane: 7, on: false },
@@ -4437,7 +4458,13 @@ mod tests {
 				(String::from("2"), String::from("{\"spaces\":[2]}")),
 			]),
 			theme:      theme(),
-			surfaces:   Some(SurfaceEnv { lenses: true, dark: true, ..SurfaceEnv::default() }),
+			surfaces:   Some(SurfaceEnv {
+				lenses: true,
+				dark: true,
+				// What a state file of the previous encoding reads as.
+				fold_lines: NonZeroU32::new(profile::FOLD_OUTPUT_LINES),
+				..SurfaceEnv::default()
+			}),
 			panes:      vec![
 				pane(1, true, None),
 				pane(2, false, Some(PromptStyle::Imported)),

@@ -35,6 +35,7 @@
 
 use std::{
 	collections::HashMap,
+	num::NonZeroU32,
 	path::{Path, PathBuf},
 	time::Duration,
 };
@@ -1099,7 +1100,7 @@ impl Session {
 		let native_surfaces = settings.native_surfaces;
 		let command_lenses = settings.command_lenses;
 		let native_completion = settings.native_completion;
-		let fold_output = settings.fold_output;
+		let fold_lines = NonZeroU32::new(settings.fold_output_lines);
 		let scrollback = settings.scrollback_lines;
 		let lenses = stencil_lens::Registry::new(&settings.lenses_disabled);
 		let prompt_config = settings.prompt_config();
@@ -1200,7 +1201,7 @@ impl Session {
 				hour12:        !ephemeral && stencil_platform::hour12().unwrap_or(false),
 				lenses:        command_lenses,
 				complete:      native_completion,
-				whole_output:  !fold_output,
+				fold_lines,
 			},
 			clock_origin: (!ephemeral).then(Instant::now),
 			git: crate::gitinfo::GitInfo::default(),
@@ -3522,7 +3523,7 @@ impl Session {
 			hour12: self.surface_env.hour12,
 			lenses: self.settings.command_lenses,
 			complete: self.settings.native_completion,
-			whole_output: !self.settings.fold_output,
+			fold_lines: NonZeroU32::new(self.settings.fold_output_lines),
 		};
 		let was = self.surface_env;
 		if env == was {

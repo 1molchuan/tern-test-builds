@@ -94,8 +94,9 @@ pub struct Config {
 	pub lenses: Option<Arc<dyn Lenses>>,
 	/// Whether long shell command output (between `OSC 133;C` and its end)
 	/// keeps to a budget in the scrollback and folds once finished, behind
-	/// marker lines a click opens ([`crate::Screen::click_marker`]); off,
-	/// the scrollback keeps every line as it comes, as in kitty.
+	/// marker lines a click opens ([`crate::Screen::click_marker`]), past
+	/// the length the host sets at runtime ([`crate::SurfaceEnv::fold_lines`]);
+	/// off, the scrollback keeps every line as it comes, as in kitty.
 	pub fold_long_output: bool,
 }
 

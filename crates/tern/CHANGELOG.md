@@ -90,6 +90,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- **Long output stays whole**: a command's output folds only past 100,000 lines instead of two screens, so a long log or listing reads straight through; set the length, or Never, in Settings › Terminal › Fold output longer than (it replaces the Fold long output switch: if you had turned that off, choose Never again)
 - Updated unreachable host error message to single-line format
 - **New built-in monospace font**: Ioskeley Mono Term, an open-source font in the spirit of Berkeley Mono, draws code, editors, labels and the terminal where SF Mono isn't installed, with icons from Nerd Fonts 3.5.1; a Font or Code font setting naming Berkeley Mono needs it installed
 - Terminal rows are as tall as their font's own line height instead of 1.2 × the font size: taller in fonts such as JetBrains Mono, while SF Mono's barely change; Settings › Appearance › Line height still adjusts them
@@ -153,8 +154,8 @@ versions (`src/changelog.rs`).
 - The pointer is an arrow over programs that use the mouse, such as tmux or vim with `set mouse=a`; hold Shift for the I-beam to select text
 - PDFs that begin with a long metadata block open in the PDF viewer instead of as text
 - Text you're composing with an input method in notes and Markdown files shows on the caret's line instead of further down
-- File blocks' Back and Forward buttons no longer list ⌃⌘← and ⌃⌘→ as their shortcuts; those keys move the split divider
 - The caret in notes and rendered Markdown files stays with its text while you resize the window or a split, instead of trailing behind and catching up
+- File blocks' Back and Forward buttons no longer list ⌃⌘← and ⌃⌘→ as their shortcuts; those keys move the split divider
 - Also attached here lists another machine once, with how many of its windows are attached, instead of one row per window
 - Switch host (⌃⌘H) connects again to a host whose first connection failed
 - Running out of GPU memory while opening windows, as when a relaunch restores many, no longer crashes Tern: that window stays closed and the others say so

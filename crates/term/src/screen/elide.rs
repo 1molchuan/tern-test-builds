@@ -1,20 +1,21 @@
 //! Long command output: a budget per command in the scrollback, and folds.
 //!
-//! With [`crate::Config::fold_long_output`] on, a shell command's output
-//! (from its `OSC 133;C` row to its `D` or the next prompt) keeps at most a
-//! budget of lines in the scrollback, an eighth of its cap
-//! ([`Screen::output_budget`]), so one command can no longer push every
-//! earlier one out. Past the first half of the budget a marker line goes in;
-//! once the lines after it outgrow the other half, whole cold pages right
-//! after the marker leave the scrollback as they were packed (the
-//! *overflow*) while the newest lines keep coming. The overflow stays aside
+//! With [`crate::Config::fold_long_output`] on and a fold length set
+//! ([`crate::SurfaceEnv::fold_lines`]), a shell command's output (from its
+//! `OSC 133;C` row to its `D` or the next prompt) keeps at most a budget of
+//! lines in the scrollback, an eighth of its cap or the fold length if that
+//! is more ([`Screen::output_budget`]), so one command can no longer push
+//! every earlier one out. Past the first half of the budget a marker line
+//! goes in; once the lines after it outgrow the other half, whole cold
+//! pages right after the marker leave the scrollback as they were packed
+//! (the *overflow*) while the newest lines keep coming. The overflow stays aside
 //! (up to [`KEEP_BYTES`] of packed lines per screen, the oldest going
 //! first, so a `seq 1 500000` or a long `git log` is kept whole), the
 //! marker counts it, and clicking the marker hands the embedder the
 //! command's whole output as text ([`Screen::click_marker`]).
 //!
-//! A finished command that printed more than two screens folds: the
-//! scrollback lines between its first [`FOLD_HEAD`] and last [`FOLD_TAIL`]
+//! A finished command that printed more lines than the fold length folds:
+//! the scrollback lines between its first [`FOLD_HEAD`] and last [`FOLD_TAIL`]
 //! lines (some of those may be on the grid) leave it for a marker line that
 //! counts every line not shown, and clicking the marker, or
 //! [`Screen::toggle_fold_in_view`], puts them back after it and takes them
@@ -394,9 +395,13 @@ fn marker_text(m: &Marker, out: &mut String) {
 }
 
 impl Screen {
-	/// Lines one command's output keeps in the scrollback.
+	/// Lines one command's output keeps in the scrollback: an eighth of the
+	/// cap, or the fold length if more, so output too short to fold keeps
+	/// every line.
 	fn output_budget(&self) -> usize {
-		(self.history_cap / BUDGET_SHARE).max(MIN_BUDGET)
+		(self.history_cap / BUDGET_SHARE)
+			.max(MIN_BUDGET)
+			.max(self.fold_lines().unwrap_or(0))
 	}
 
 	/// Whether visible row `row` is a marker standing for output out of the
@@ -493,11 +498,21 @@ impl Screen {
 		})
 	}
 
-	/// Whether long command output keeps to a budget and folds:
-	/// [`crate::Config::fold_long_output`], unless the host asks for it
-	/// whole ([`crate::SurfaceEnv::whole_output`]).
-	const fn folds_output(&self) -> bool {
-		self.config.fold_long_output && !self.surfaces.env.whole_output
+	/// Lines past which a finished command's output folds, while long
+	/// output keeps to a budget and folds: [`crate::Config::fold_long_output`]
+	/// on and a length set ([`crate::SurfaceEnv::fold_lines`]).
+	fn fold_lines(&self) -> Option<usize> {
+		let lines = self
+			.surfaces
+			.env
+			.fold_lines
+			.filter(|_| self.config.fold_long_output)?;
+		Some(usize::try_from(lines.get()).unwrap_or(usize::MAX))
+	}
+
+	/// Whether long command output keeps to a budget and folds.
+	fn folds_output(&self) -> bool {
+		self.fold_lines().is_some()
 	}
 
 	/// Whether output from absolute line `start` on may leave the
@@ -652,19 +667,19 @@ impl Screen {
 	}
 
 	/// The running command ended (`OSC 133;D`, or the next prompt): output
-	/// over two screens long folds.
+	/// longer than the fold length folds.
 	pub(super) fn elide_finished(&mut self) {
 		let Some(run) = self.elided.running.take() else {
 			return;
 		};
-		if !self.elidable(run.start) {
+		let Some(least) = self.fold_lines().filter(|_| self.elidable(run.start)) else {
 			return;
-		}
+		};
 		let oldest = self.pushed - self.history.len() as u64;
 		let row = self.cursor.row.min(self.rows - 1);
 		let end = self.pushed + row as u64 + u64::from(self.cursor.col > 0);
 		let start = run.start.max(oldest);
-		let least = (2 * self.rows).max(FOLD_HEAD + FOLD_TAIL + 2);
+		let least = least.max(FOLD_HEAD + FOLD_TAIL + 2);
 		if end.saturating_sub(start) <= least as u64 {
 			return;
 		}
@@ -1066,13 +1081,24 @@ impl Screen {
 
 #[cfg(test)]
 mod tests {
-	use super::*;
-	use crate::Config;
+	use std::num::NonZeroU32;
 
-	/// A 40×10 screen keeping `lines` of scrollback, folding long output.
-	fn screen(lines: usize) -> Screen {
+	use super::*;
+	use crate::{Config, SurfaceEnv};
+
+	/// A 40×10 screen keeping `lines` of scrollback, folding output longer
+	/// than `fold` lines.
+	fn folding(lines: usize, fold: u32) -> Screen {
 		let config = Config { scrollback_lines: lines, fold_long_output: true, ..Config::default() };
-		Screen::with_config(40, 10, config)
+		let mut s = Screen::with_config(40, 10, config);
+		s.set_surface_env(SurfaceEnv { fold_lines: NonZeroU32::new(fold), ..s.surface_env() });
+		s
+	}
+
+	/// A 40×10 screen keeping `lines` of scrollback, folding output longer
+	/// than 100 lines.
+	fn screen(lines: usize) -> Screen {
+		folding(lines, 100)
 	}
 
 	/// Runs a command at a prompt printing `lines` (each ended by a newline).
@@ -1183,19 +1209,35 @@ mod tests {
 	#[test]
 	fn short_output_and_output_without_the_setting_stay_whole() {
 		let mut s = screen(20_000);
-		run(&mut s, "seq 1 15", (1..=15).map(|n| n.to_string()));
+		run(&mut s, "seq 1 100", (1..=100).map(|n| n.to_string()));
 		assert!(s.elided.markers.is_empty());
+		run(&mut s, "seq 1 101", (1..=101).map(|n| n.to_string()));
+		assert_eq!(s.elided.markers.len(), 1, "one line past the length folds");
 		let mut plain =
 			Screen::with_config(40, 10, Config { scrollback_lines: 20_000, ..Config::default() });
+		plain.set_surface_env(SurfaceEnv { fold_lines: NonZeroU32::new(100), ..plain.surface_env() });
 		run(&mut plain, "seq 1 500", (1..=500).map(|n| n.to_string()));
 		assert!(plain.elided.markers.is_empty());
 		assert!(plain.scrollback_text().contains("\n250\n"));
 	}
 
 	#[test]
+	fn output_shorter_than_the_fold_length_keeps_every_line_past_the_share() {
+		// An eighth of 20,000 lines is 2,500: the length raises the budget.
+		let mut s = folding(20_000, 8_000);
+		run(&mut s, "seq 1 7000", (1..=7_000).map(|n| n.to_string()));
+		assert!(!s.elided.markers.iter().any(is_fold));
+		let all = s.scrollback_text();
+		let kept = all.lines().filter(|l| l.parse::<u32>().is_ok()).count();
+		assert_eq!(kept, 7_000, "no line taken out");
+		run(&mut s, "seq 1 9000", (1..=9_000).map(|n| n.to_string()));
+		assert!(s.elided.markers.iter().any(is_fold));
+	}
+
+	#[test]
 	fn output_asked_whole_neither_folds_nor_keeps_to_a_budget() {
 		let mut s = screen(20_000);
-		s.set_surface_env(crate::SurfaceEnv { whole_output: true, ..s.surface_env() });
+		s.set_surface_env(SurfaceEnv { fold_lines: None, ..s.surface_env() });
 		// Twice the budget: kept to it, it would fold and overflow.
 		run(&mut s, "seq 1 5000", (1..=5_000).map(|n| n.to_string()));
 		assert!(s.elided.markers.is_empty());

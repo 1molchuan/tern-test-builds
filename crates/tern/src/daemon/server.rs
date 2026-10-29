@@ -39,6 +39,7 @@
 use std::{
 	collections::{BTreeMap, HashMap},
 	io,
+	num::NonZeroU32,
 	path::{Path, PathBuf},
 	sync::{
 		Arc,
@@ -102,7 +103,7 @@ const fn surfaces_of(settings: &Settings) -> SurfaceEnv {
 		hour12:        false,
 		lenses:        settings.command_lenses,
 		complete:      settings.native_completion,
-		whole_output:  !settings.fold_output,
+		fold_lines:    NonZeroU32::new(settings.fold_output_lines),
 	}
 }
 
@@ -2767,10 +2768,10 @@ impl Daemon {
 				lenses,
 				complete,
 				hour12,
-				whole_output,
+				fold_lines,
 			} => {
 				let surfaces =
-					SurfaceEnv { enabled, dark, reduce_motion, hour12, lenses, complete, whole_output };
+					SurfaceEnv { enabled, dark, reduce_motion, hour12, lenses, complete, fold_lines };
 				self.dirty |= !self.told || surfaces != self.surfaces;
 				self.surfaces = surfaces;
 				self.told = true;
@@ -6272,7 +6273,7 @@ done
 			lenses:        false,
 			complete:      false,
 			hour12:        false,
-			whole_output:  false,
+			fold_lines:    None,
 		}));
 		heard(&new);
 		heard(&old);
@@ -6469,7 +6470,7 @@ done
 			lenses:        false,
 			complete:      false,
 			hour12:        false,
-			whole_output:  false,
+			fold_lines:    None,
 		}));
 		heard(&first);
 		// A program starts a timer, then prints nothing more.
@@ -6555,7 +6556,7 @@ done
 			lenses:        false,
 			complete:      false,
 			hour12:        false,
-			whole_output:  false,
+			fold_lines:    None,
 		}));
 		heard(&first);
 		// A surface holding more than a grid ever does (an omp chat).

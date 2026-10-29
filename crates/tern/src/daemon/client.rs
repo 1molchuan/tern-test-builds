@@ -3249,7 +3249,7 @@ impl Client {
 			hour12,
 			lenses,
 			complete,
-			whole_output,
+			fold_lines,
 		} = env;
 		self.shared.send(&Request::Surfaces {
 			enabled,
@@ -3258,7 +3258,7 @@ impl Client {
 			lenses,
 			complete,
 			hour12,
-			whole_output,
+			fold_lines,
 		});
 	}
 

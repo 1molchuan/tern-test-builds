@@ -8,7 +8,7 @@
 //! a `u32` length and the bytes; an optional value as a `0`/`1` byte, then
 //! the value when present; a list as a `u32` count and the items.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, num::NonZeroU32};
 
 use bytes::Bytes;
 use stencil_color::Rgb8;
@@ -267,7 +267,7 @@ impl<'a> Reader<'a> {
 			hour12:        false,
 			lenses:        bits & 8 != 0,
 			complete:      bits & 16 != 0,
-			whole_output:  false,
+			fold_lines:    NonZeroU32::new(crate::profile::FOLD_OUTPUT_LINES),
 		})
 	}
 

@@ -580,14 +580,16 @@ pub fn terminal(app: &mut Tern) {
 		|s| s.command_lenses,
 		|s, v| s.command_lenses = v,
 	);
-	switch(
+	stepper(
 		app,
 		sec,
-		"Fold long output",
-		"A command's output longer than two screens folds to its first and last lines once it \
-		 finishes, and one command keeps to an eighth of the scrollback. Off, every line stays.",
-		|s| s.fold_output,
-		|s, v| s.fold_output = v,
+		"Fold output longer than",
+		"A command's longer output folds to its first and last lines once it finishes, and one \
+		 command keeps this many lines or an eighth of the scrollback, whichever is more. Never: \
+		 every line stays.",
+		|s| i64::from(s.fold_output_lines),
+		|s, v| s.fold_output_lines = u32::try_from(v).unwrap_or(profile::FOLD_OUTPUT_LINES),
+		Steps { min: 0, max: 10_000_000, step: 10_000, unit: "lines", zero: Some("Never") },
 	);
 	switch(
 		app,
