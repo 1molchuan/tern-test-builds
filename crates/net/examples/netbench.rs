@@ -1,12 +1,14 @@
 //! The node runtime between two hosts: cold connects, a stream echo and
 //! bulk throughput over a real network, for the LAN budgets (cold connect
 //! p50 within the round trip plus 3 ms, at least 900 Mbit/s over gigabit
-//! Ethernet).
+//! Ethernet), uploaded and, with `--download-bytes`, downloaded.
 //!
-//! One host serves the bench protocol (`netbench/1`: a stream echoes or
-//! sinks, by its first byte); the other connects to it by its node id and
-//! direct way. Both run without iroh, admit every node and know their
-//! peer from the command line.
+//! One host serves the bench protocol (`netbench/1`: a stream echoes,
+//! sinks or sources, by its first byte); the other connects to it by its
+//! node id and direct way. Both run without iroh, admit every node and
+//! know their peer from the command line. A download measures the
+//! server-to-client direction from the side that dials, so it works from a
+//! host whose firewall turns away inbound UDP (it cannot serve).
 //!
 //! On `xeon.internal` (192.168.1.69), with a key kept across runs so the
 //! id stays the same:
@@ -20,12 +22,14 @@
 //!
 //! ```text
 //! cargo run --release -p stencil-net --features testing --example netbench -- \
-//!     connect --to udp:192.168.1.69:8377 --id <id> --samples 200 --bytes 1073741824
+//!     connect --to udp:192.168.1.69:8377 --id <id> --samples 200 --bytes 1073741824 \
+//!     --download-bytes 1073741824
 //! ```
 //!
 //! The client prints `MEASURE lan.<name>=<value>` lines (the QUIC round
-//! trip, echo times, cold connect p50/p99, throughput) and a `CHECK` line
-//! per budget, and exits 1 when one fails.
+//! trip, echo times, cold connect p50/p99, throughput, and
+//! `download_throughput_mbit` when asked) and a `CHECK` line per budget,
+//! and exits 1 when one fails.
 
 #[path = "../tests/support/mod.rs"]
 mod support;
@@ -51,7 +55,7 @@ use crate::support::{BENCH, mbit, measure, ms, percentile};
 /// How to call it.
 const USAGE: &str = "usage:
   netbench serve [--listen ADDR] [--key-dir DIR]
-  netbench connect --to udp:HOST:PORT --id NODE_ID [--samples N] [--bytes N]";
+  netbench connect --to udp:HOST:PORT --id NODE_ID [--samples N] [--bytes N] [--download-bytes N]";
 
 /// What to run.
 enum Command {
@@ -65,13 +69,15 @@ enum Command {
 	/// Measure against a server.
 	Connect {
 		/// The server's direct way.
-		to:      Way,
+		to:       Way,
 		/// The server's node id.
-		id:      NodeId,
+		id:       NodeId,
 		/// Cold connects and echoes to time.
-		samples: usize,
+		samples:  usize,
 		/// Bytes to send for the throughput.
-		bytes:   u64,
+		bytes:    u64,
+		/// Bytes to ask the server for, for the download throughput.
+		download: Option<u64>,
 	},
 }
 
@@ -165,7 +171,12 @@ fn parse(args: &[String]) -> Result<Command, Error> {
 			if samples == 0 {
 				return Err(Error::Usage("--samples must be at least 1".into()));
 			}
-			Command::Connect { to, id, samples, bytes: flags.take("--bytes")?.unwrap_or(1 << 30) }
+			let bytes = flags.take("--bytes")?.unwrap_or(1 << 30);
+			let download = flags.take("--download-bytes")?;
+			if download == Some(0) {
+				return Err(Error::Usage("--download-bytes must be at least 1".into()));
+			}
+			Command::Connect { to, id, samples, bytes, download }
 		},
 		other => return Err(Error::Usage(format!("unknown command {other}"))),
 	};
@@ -195,7 +206,9 @@ fn main() -> ExitCode {
 	let result = runtime.block_on(async move {
 		match command {
 			Command::Serve { listen, key_dir } => serve(listen, key_dir).await,
-			Command::Connect { to, id, samples, bytes } => connect(to, id, samples, bytes).await,
+			Command::Connect { to, id, samples, bytes, download } => {
+				connect(to, id, samples, bytes, download).await
+			},
 		}
 	});
 	match result {
@@ -247,8 +260,15 @@ async fn client(book: &Arc<dyn PeerBook>, local: SocketAddr) -> Result<Net, Erro
 }
 
 /// Times `samples` cold connects (each from a fresh node) and echoes, then
-/// `bytes` over one stream, against the server `id` at `to`.
-async fn connect(to: Way, id: NodeId, samples: usize, bytes: u64) -> Result<ExitCode, Error> {
+/// `bytes` over one stream, and (`download`) that many bytes back from the
+/// server over another, against the server `id` at `to`.
+async fn connect(
+	to: Way,
+	id: NodeId,
+	samples: usize,
+	bytes: u64,
+	download: Option<u64>,
+) -> Result<ExitCode, Error> {
 	let local = match &to {
 		Way::Direct { host, .. } if host.parse::<Ipv6Addr>().is_ok() => {
 			SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0))
@@ -280,6 +300,14 @@ async fn connect(to: Way, id: NodeId, samples: usize, bytes: u64) -> Result<Exit
 	println!("{bytes} bytes over one stream");
 	let stream = conn.open_stream().await.map_err(Error::Stream)?;
 	let (sent, took) = support::sink(stream.send, stream.recv, bytes, None).await;
+	let downloaded = match download {
+		Some(bytes) => {
+			println!("{bytes} bytes back from the server over one stream");
+			let stream = conn.open_stream().await.map_err(Error::Stream)?;
+			Some(support::download(stream.send, stream.recv, bytes).await)
+		},
+		None => None,
+	};
 	conn.close(0, b"done");
 	net.shutdown().await;
 
@@ -302,7 +330,14 @@ async fn connect(to: Way, id: NodeId, samples: usize, bytes: u64) -> Result<Exit
 		verdict(connects)
 	);
 	println!("CHECK throughput {rate:.0} Mbit/s >= 900 Mbit/s: {}", verdict(moves));
-	Ok(if connects && moves {
+	let fetches = downloaded.is_none_or(|(received, took)| {
+		let rate = mbit(received, took);
+		measure("lan.download_throughput_mbit", rate);
+		let ok = rate >= 900.0;
+		println!("CHECK download throughput {rate:.0} Mbit/s >= 900 Mbit/s: {}", verdict(ok));
+		ok
+	});
+	Ok(if connects && moves && fetches {
 		ExitCode::SUCCESS
 	} else {
 		ExitCode::FAILURE

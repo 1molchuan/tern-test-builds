@@ -1,7 +1,7 @@
 //! What the node runtime's functional and timing tests, its benchmarks and
 //! the cross-host bench binary share: nodes on loopback, the bench protocol
-//! (one ALPN whose streams echo or sink, picked by their first byte),
-//! percentiles and `MEASURE` lines.
+//! (one ALPN whose streams echo, sink or source, picked by their first
+//! byte), percentiles and `MEASURE` lines.
 
 #![allow(dead_code, reason = "each test, bench and example uses a part of it")]
 
@@ -17,14 +17,18 @@ use stencil_net::{
 };
 use tokio::task::JoinHandle;
 
-/// The bench protocol's ALPN: a stream's first byte picks [`ECHO`] or
-/// [`SINK`].
+/// The bench protocol's ALPN: a stream's first byte picks [`ECHO`],
+/// [`SINK`] or [`SOURCE`].
 pub const BENCH: &[u8] = b"netbench/1";
 /// First byte of a stream whose bytes come back as they arrive.
 pub const ECHO: u8 = b'e';
 /// First byte of a stream whose bytes are counted; the count (8 bytes,
 /// little endian) comes back once the stream finishes.
 pub const SINK: u8 = b's';
+/// First byte of a stream that asks for bytes: the count follows (8 bytes,
+/// little endian), and the server sends that many zero bytes back, then
+/// finishes the stream (throughput in the server-to-client direction).
+pub const SOURCE: u8 = b'd';
 /// How long a test waits for what should happen at once.
 pub const WAIT: Duration = Duration::from_secs(10);
 /// Port 0 on IPv4 loopback, where test nodes bind.
@@ -77,8 +81,8 @@ pub async fn answer_streams(conn: PeerConn) {
 	}
 }
 
-/// Answers one bench stream: echoes it or counts it, as its first byte
-/// says.
+/// Answers one bench stream: echoes it, counts it or sends what it asks
+/// for, as its first byte says.
 pub async fn answer(mut send: SendStream, mut recv: RecvStream) {
 	let mut mode = [0u8; 1];
 	if recv.read_exact(&mut mode).await.is_err() {
@@ -100,6 +104,21 @@ pub async fn answer(mut send: SendStream, mut recv: RecvStream) {
 			}
 			if send.write_all(&total.to_le_bytes()).await.is_err() {
 				return;
+			}
+		},
+		SOURCE => {
+			let mut count = [0u8; 8];
+			if recv.read_exact(&mut count).await.is_err() {
+				return;
+			}
+			let chunk = vec![0u8; CHUNK];
+			let mut left = u64::from_le_bytes(count);
+			while left > 0 {
+				let len = left.min(CHUNK as u64) as usize;
+				if send.write_all(&chunk[..len]).await.is_err() {
+					return;
+				}
+				left -= len as u64;
 			}
 		},
 		_ => return,
@@ -154,6 +173,25 @@ pub async fn sink(
 	let took = start.elapsed();
 	assert_eq!(u64::from_le_bytes(count), sent, "the sink got every byte");
 	(sent, took)
+}
+
+/// Asks a source on (`send`, `recv`) for `bytes` bytes and reads them to
+/// the end: the bytes received and the time from the request to the last
+/// byte.
+pub async fn download(mut send: SendStream, mut recv: RecvStream, bytes: u64) -> (u64, Duration) {
+	let start = Instant::now();
+	let mut request = [0u8; 9];
+	request[0] = SOURCE;
+	request[1..].copy_from_slice(&bytes.to_le_bytes());
+	send.write_all(&request).await.expect("the source request");
+	send.finish().expect("the request finishes");
+	let mut received = 0u64;
+	while let Some(chunk) = recv.read_chunk(usize::MAX).await.expect("a source read") {
+		received += chunk.len() as u64;
+	}
+	let took = start.elapsed();
+	assert_eq!(received, bytes, "the source sent every byte");
+	(received, took)
 }
 
 /// The `p` quantile (0 to 1, nearest rank) of `samples`, which it sorts.
