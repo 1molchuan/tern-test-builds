@@ -41,7 +41,8 @@ impl Sampler {
 	/// Creates a sampler; its first [`sample`](Self::sample) reports zero rates.
 	pub fn new() -> Self {
 		Self {
-			sys:     System::new_with_specifics(RefreshKind::nothing()),
+			sys:     System::new_with_specifics(RefreshKind::nothing())
+				.expect("sysinfo has a backend on every `SUPPORTED` platform"),
 			gpu:     Gpu::new(),
 			threads: Threads::new(),
 			users:   Users::default(),
@@ -60,7 +61,7 @@ impl Sampler {
 		let _sampling = span.enter();
 		self
 			.sys
-			.refresh_cpu_specifics(CpuRefreshKind::nothing().with_cpu_usage());
+			.refresh_cpu_specifics(CpuRefreshKind::nothing().with_usage());
 		self
 			.sys
 			.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram().with_swap());
@@ -148,22 +149,21 @@ impl Sampler {
 	/// Machine totals from the last refresh.
 	fn totals(&self, gpu: Option<f32>) -> Totals {
 		#[cfg(unix)]
-		let load = {
-			let l = System::load_average();
-			Some([l.one, l.five, l.fifteen])
-		};
+		let load = System::load_average()
+			.ok()
+			.map(|l| [l.one, l.five, l.fifteen]);
 		#[cfg(not(unix))]
 		let load = None;
 		Totals {
 			cpu: self.sys.global_cpu_usage(),
-			cores: self.sys.cpus().iter().map(|c| c.cpu_usage()).collect(),
+			cores: self.sys.cpus().iter().map(|c| c.usage()).collect(),
 			memory_used: self.sys.used_memory(),
 			memory_total: self.sys.total_memory(),
 			swap_used: self.sys.used_swap(),
 			swap_total: self.sys.total_swap(),
 			gpu,
 			load,
-			uptime: System::uptime(),
+			uptime: System::uptime().unwrap_or(0),
 		}
 	}
 }

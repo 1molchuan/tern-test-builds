@@ -170,9 +170,9 @@ const fn tokens(theme: Theme) -> Tokens {
 /// The full `mermaid.initialize` object (L1245-1251) for `theme`, with the
 /// page's `.mmd svg` overrides carried as `themeCSS`.
 ///
-/// merman 0.8.0 defaults to mermaid 12's appearance (ELK layout, `neo` look,
-/// 120px `wrappingWidth` and `minNodeWidth`); `layout`, `look` and the
-/// flowchart/state `wrappingWidth`/`minNodeWidth` pin the page's mermaid 11
+/// merman (since 0.8.0) defaults to mermaid 12's appearance (ELK layout,
+/// `neo` look, 120px `wrappingWidth` and `minNodeWidth`); `layout`, `look` and
+/// the flowchart/state `wrappingWidth`/`minNodeWidth` pin the page's mermaid 11
 /// defaults instead.
 pub fn site_config(theme: Theme) -> Value {
 	json!({

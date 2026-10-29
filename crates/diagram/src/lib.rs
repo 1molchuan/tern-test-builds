@@ -446,14 +446,16 @@ pub fn render(source: &str, theme: Theme, fonts: &Fonts) -> Result<Diagram, Erro
 
 /// [`render`] for `source` exactly as mermaid parses it.
 fn render_source(source: &str, theme: Theme, fonts: &Fonts) -> Result<Diagram, Error> {
-	let policy = measure::policy(Arc::new(fonts.advances(source)));
+	let advances = Arc::new(fonts.advances(source));
+	let policy = measure::policy(Arc::clone(&advances));
+	let pipeline = SvgPipeline::resvg_safe().with_postprocessor(labels::PageLabels::new(advances));
 	let source = config::themed_source(source, theme);
 	let engine =
 		Engine::new().with_site_config(MermaidConfig::from_value(config::site_config(theme)));
 	let request = SvgRequest {
 		environment: SvgEnvironment::deterministic().with_text_measurement_policy(policy),
 		options: SvgRenderOptions { diagram_id: Some(DIAGRAM_ID.to_owned()), ..Default::default() },
-		pipeline: Some(SvgPipeline::resvg_safe().with_postprocessor(labels::PageLabels)),
+		pipeline: Some(pipeline),
 		..Default::default()
 	};
 	let output = Renderer::new()
@@ -577,9 +579,6 @@ struct Edit {
 ///
 /// - The non-important page rules ([`config::page_css`]) go in unscoped, so
 ///   every `#id`-scoped mermaid rule outranks them as in the browser.
-/// - `[id$="-x"]` selectors in merman's CSS (arrowheads, state barbs), which
-///   usvg cannot match, become `.idsfx-x` classes on the elements whose id ends
-///   in `-x`.
 /// - `.mmd svg .node rect{rx:3px;ry:3px}` (L552) and `.cluster
 ///   rect{rx:8px;ry:8px}` (L561): CSS geometry properties, written as `rx`/`ry`
 ///   attributes (cluster wins, as it comes later; mermaid's own
@@ -591,8 +590,6 @@ struct Edit {
 /// - State end markers take the page mermaid's `stateEnd` colors (ring
 ///   `lineColor` on `mainBkg`, dot `stateBorder`); merman draws an older
 ///   `specialStateColor` design.
-/// - merman's root `background-color:white` is dropped; the page's card shows
-///   through.
 /// - Fallback label lines move onto Chrome's HTML baseline
 ///   ([`labels::snap_fallback_baseline`]).
 fn restyle(mut svg: String, theme: Theme) -> Result<Diagram, Error> {
@@ -603,21 +600,11 @@ fn restyle(mut svg: String, theme: Theme) -> Result<Diagram, Error> {
 		let (width, height) = view_box_size(root)?;
 		set_attribute(&svg, root, "width", &width.to_string(), &mut edits);
 		set_attribute(&svg, root, "height", &height.to_string(), &mut edits);
-		strip_root_background(&svg, root, &mut edits);
 		if let Some(first) = root.first_child() {
 			let at = first.range().start;
 			edits.push(Edit { at: at..at, text: format!("<style>{}</style>", config::page_css()) });
 		}
-		let suffixes = rewrite_id_suffix_selectors(&svg, &doc, &mut edits);
 		for node in doc.descendants().filter(Node::is_element) {
-			if let Some(id) = node.attribute("id") {
-				let classes: Vec<String> = suffixes
-					.iter()
-					.filter(|suffix| id.ends_with(suffix.as_str()))
-					.map(|suffix| format!("{ID_SUFFIX_CLASS}{suffix}"))
-					.collect();
-				add_classes(&svg, node, &classes, &mut edits);
-			}
 			match node.tag_name().name() {
 				"rect" => {
 					if let Some(radius) = corner_radius(node) {
@@ -651,26 +638,6 @@ fn apply_edits(text: &mut String, mut edits: Vec<Edit>) {
 	}
 }
 
-/// Drops the `background-color` merman puts on the root `style`: the page shows
-/// diagrams on its own card surface, so everything outside the diagram's shapes
-/// stays transparent.
-fn strip_root_background(svg: &str, root: Node, edits: &mut Vec<Edit>) {
-	let Some(attr) = own_attribute(root, "style") else {
-		return;
-	};
-	let range = attr.range_value();
-	let kept: Vec<&str> = svg[range.clone()]
-		.split(';')
-		.filter(|decl| {
-			let property = decl.split(':').next().unwrap_or_default().trim();
-			!decl.trim().is_empty()
-				&& !property.eq_ignore_ascii_case("background")
-				&& !property.eq_ignore_ascii_case("background-color")
-		})
-		.collect();
-	edits.push(Edit { at: range, text: kept.join(";") });
-}
-
 /// Width and height of the root `viewBox`.
 fn view_box_size(root: Node) -> Result<(f32, f32), Error> {
 	let view_box = root.attribute("viewBox").ok_or(Error::ViewBox)?;
@@ -687,82 +654,6 @@ fn view_box_size(root: Node) -> Result<(f32, f32), Error> {
 		Ok((width, height))
 	} else {
 		Err(Error::ViewBox)
-	}
-}
-
-/// Class prefix standing in for merman's `[id$="…"]` selectors.
-const ID_SUFFIX_CLASS: &str = "idsfx";
-
-/// Opening of the attribute-suffix selectors merman's stylesheets use.
-const ID_SUFFIX_OPEN: &str = "[id$=\"";
-
-/// Rewrites every `[id$="<suffix>"]` in the document's `<style>` text to
-/// `.idsfx<suffix>` (same specificity) and returns the suffixes, so matching
-/// elements can get the class.
-fn rewrite_id_suffix_selectors(
-	svg: &str,
-	doc: &roxmltree::Document,
-	edits: &mut Vec<Edit>,
-) -> Vec<String> {
-	let mut suffixes: Vec<String> = Vec::new();
-	let texts = doc
-		.descendants()
-		.filter(|node| node.tag_name().name() == "style")
-		.flat_map(|style| style.children().filter(Node::is_text));
-	for text in texts {
-		let range = text.range();
-		let mut rest = &svg[range.clone()];
-		if !rest.contains(ID_SUFFIX_OPEN) {
-			continue;
-		}
-		let mut css = String::with_capacity(rest.len());
-		while let Some(start) = rest.find(ID_SUFFIX_OPEN) {
-			let after = &rest[start + ID_SUFFIX_OPEN.len()..];
-			let Some(end) = after.find("\"]") else {
-				break;
-			};
-			let suffix = &after[..end];
-			css.push_str(&rest[..start]);
-			let ident = !suffix.is_empty()
-				&& suffix
-					.bytes()
-					.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
-			if ident {
-				css.push('.');
-				css.push_str(ID_SUFFIX_CLASS);
-				css.push_str(suffix);
-				if !suffixes.iter().any(|known| known == suffix) {
-					suffixes.push(suffix.to_owned());
-				}
-			} else {
-				css.push_str(&rest[start..start + ID_SUFFIX_OPEN.len() + end + 2]);
-			}
-			rest = &after[end + 2..];
-		}
-		css.push_str(rest);
-		edits.push(Edit { at: range, text: css });
-	}
-	suffixes
-}
-
-/// Appends `classes` to `node`'s `class` attribute (creating it if needed).
-fn add_classes(svg: &str, node: Node, classes: &[String], edits: &mut Vec<Edit>) {
-	if classes.is_empty() {
-		return;
-	}
-	let added = classes.join(" ");
-	if let Some(attr) = own_attribute(node, "class") {
-		let range = attr.range_value();
-		let raw = &svg[range.clone()];
-		let text = if raw.trim().is_empty() {
-			added
-		} else {
-			format!("{raw} {added}")
-		};
-		edits.push(Edit { at: range, text });
-	} else {
-		let at = tag_name_end(svg, node);
-		edits.push(Edit { at: at..at, text: format!(" class=\"{added}\"") });
 	}
 }
 

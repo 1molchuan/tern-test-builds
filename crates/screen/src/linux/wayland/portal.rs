@@ -15,9 +15,12 @@
 use std::{
 	collections::HashMap,
 	fs,
+	future::{Future, poll_fn},
 	io::Write,
+	num::NonZeroUsize,
 	os::fd::OwnedFd,
 	path::PathBuf,
+	pin::Pin,
 	sync::{
 		Arc, OnceLock,
 		atomic::{AtomicU32, Ordering},
@@ -26,14 +29,15 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use futures_core::Stream as _;
 use parking_lot::Mutex;
 use stencil_thread::Qos;
 use zbus::{
-	MatchRule, Message,
-	blocking::{Connection, MessageIterator, connection::Builder},
+	Connection, DynamicType, MatchRule, Message, MessageStream, OwnedObjectPath, OwnedVariant,
+	Variant,
+	connection::Builder,
 	export::serde::Serialize,
 	message::{Flags, Type as MessageType},
-	zvariant::{self, DynamicType, OwnedObjectPath, OwnedValue, Value},
 };
 
 use super::{DEVICE_KEYBOARD, DEVICE_POINTER, Status, chores::Chore, options};
@@ -79,7 +83,7 @@ pub const TEXT_TYPES: [&str; 5] =
 const SESSION_CLOSED: u32 = u32::MAX;
 
 /// A portal answer's results (`a{sv}`).
-pub type Results = HashMap<String, OwnedValue>;
+pub type Results = HashMap<String, OwnedVariant>;
 
 /// One request's answer, as its `Response` signal carried it.
 struct Response {
@@ -170,29 +174,36 @@ impl Portal {
 	/// the session's end to `status`, clipboard signals to `chores`.
 	pub fn connect(status: Arc<Status>, chores: flume::Sender<Chore>) -> Result<Self, Failure> {
 		let address = session_bus();
-		let conn = Builder::address(address.as_str())
-			.and_then(|builder| builder.method_timeout(METHOD_TIMEOUT).build())
-			.map_err(|e| {
-				Failure::new(
-					FailureKind::Unsupported,
-					format!("Cannot reach the desktop session's D-Bus: {e}"),
-				)
-			})?;
+		let conn = {
+			// The connection's tasks and timers run on the shared I/O runtime.
+			let _runtime = stencil_thread::io(Qos::User).enter();
+			wait(
+				Builder::address(address.as_str())
+					.method_timeout(METHOD_TIMEOUT)
+					.build(),
+			)
+		}
+		.map_err(|e| {
+			Failure::new(
+				FailureKind::Unsupported,
+				format!("Cannot reach the desktop session's D-Bus: {e}"),
+			)
+		})?;
 		let sender = conn
 			.unique_name()
 			.map_or_default(|name| name.trim_start_matches(':').replace('.', "_"));
-		let iter = MatchRule::builder()
+		let messages = MatchRule::builder()
 			.msg_type(MessageType::Signal)
 			.sender(DESTINATION)
-			.and_then(|rule| rule.path_namespace(PATH))
-			.map(|rule| rule.build())
-			.and_then(|rule| MessageIterator::for_match_rule(rule, &conn, Some(1024)))
+			.path_namespace(PATH)
+			.build()
+			.and_then(|rule| wait(MessageStream::for_match_rule(rule, &conn, NonZeroUsize::new(1024))))
 			.map_err(|e| portal_error("cannot watch the desktop portal", &e))?;
 		let (responses_tx, responses) = flume::unbounded();
 		let session = Arc::new(OnceLock::new());
 		let watched = session.clone();
 		let signals = stencil_thread::Builder::new("stencil-screen-portal", Qos::User)
-			.spawn(move || route(iter, &responses_tx, &watched, &status, &chores))
+			.spawn(move || route(messages, &responses_tx, &watched, &status, &chores))
 			.map_err(|e| Failure::new(FailureKind::Other, format!("Cannot start a thread: {e}")))?;
 		let signals = Mutex::new(Some(signals));
 		Ok(Self { conn, sender, responses, session, signals })
@@ -266,8 +277,8 @@ impl Portal {
 				.unwrap_or(DEVICE_KEYBOARD | DEVICE_POINTER);
 			let token = new_token();
 			let mut options = HashMap::from([
-				("handle_token", Value::from(token.as_str())),
-				("types", Value::from((DEVICE_KEYBOARD | DEVICE_POINTER) & available)),
+				("handle_token", Variant::from(token.as_str())),
+				("types", Variant::from((DEVICE_KEYBOARD | DEVICE_POINTER) & available)),
 			]);
 			if version >= 2 {
 				persist_options(&mut options, restore.as_deref());
@@ -277,12 +288,12 @@ impl Portal {
 
 		let token = new_token();
 		let mut options = HashMap::from([
-			("handle_token", Value::from(token.as_str())),
-			("types", Value::from(SOURCE_MONITOR)),
-			("multiple", Value::from(false)),
+			("handle_token", Variant::from(token.as_str())),
+			("types", Variant::from(SOURCE_MONITOR)),
+			("multiple", Variant::from(false)),
 		]);
 		if screen_cast >= 2 {
-			options.insert("cursor_mode", Value::from(cursor_mode));
+			options.insert("cursor_mode", Variant::from(cursor_mode));
 		}
 		if remote.is_none() && persist {
 			persist_options(&mut options, restore.as_deref());
@@ -297,7 +308,7 @@ impl Portal {
 				.is_ok();
 
 		let token = new_token();
-		let options = HashMap::from([("handle_token", Value::from(token.as_str()))]);
+		let options = HashMap::from([("handle_token", Variant::from(token.as_str()))]);
 		let results = self.request(main, "Start", &token, &(&path, "", options))?;
 		let started = parse_start(&results);
 		if persist {
@@ -320,8 +331,8 @@ impl Portal {
 	fn create_session(&self, iface: &str) -> Result<OwnedObjectPath, Failure> {
 		let (token, session_token) = (new_token(), new_token());
 		let options = HashMap::from([
-			("handle_token", Value::from(token.as_str())),
-			("session_handle_token", Value::from(session_token.as_str())),
+			("handle_token", Variant::from(token.as_str())),
+			("session_handle_token", Variant::from(session_token.as_str())),
 		]);
 		let created = self.request(iface, "CreateSession", &token, &(options,))?;
 		let path = session_handle(&created).ok_or_else(|| {
@@ -336,7 +347,7 @@ impl Portal {
 		let reply = self
 			.call(PATH, SCREEN_CAST, "OpenPipeWireRemote", &(session, options()))
 			.map_err(|e| portal_error("cannot open the screen's PipeWire stream", &e))?;
-		let fd: zvariant::OwnedFd = reply
+		let fd: zbus::OwnedFd = reply
 			.body()
 			.deserialize()
 			.map_err(|e| portal_error("cannot open the screen's PipeWire stream", &e))?;
@@ -354,7 +365,7 @@ impl Portal {
 	/// Offers text on the host's clipboard (the chores thread hands it over
 	/// when an application asks).
 	pub fn set_selection(&self, session: &OwnedObjectPath) -> Result<(), Failure> {
-		let options = HashMap::from([("mime_types", Value::from(TEXT_TYPES.to_vec()))]);
+		let options = HashMap::from([("mime_types", Variant::from(TEXT_TYPES.to_vec()))]);
 		self
 			.call(PATH, CLIPBOARD, "SetSelection", &(session, options))
 			.map(drop)
@@ -380,7 +391,7 @@ impl Portal {
 		{
 			tracing::debug!(error = %e, "cannot close the portal session");
 		}
-		if let Err(e) = self.conn.clone().close() {
+		if let Err(e) = wait(self.conn.clone().close()) {
 			tracing::debug!(error = %e, "cannot close the session bus connection");
 		}
 		let _ = signals.join();
@@ -391,9 +402,11 @@ impl Portal {
 	where
 		B: Serialize + DynamicType,
 	{
-		self
-			.conn
-			.call_method(Some(DESTINATION), path, Some(iface), method, body)
+		wait(
+			self
+				.conn
+				.call_method(Some(DESTINATION), path, Some(iface), method, body),
+		)
 	}
 
 	/// Calls a request method and waits for its answer (a dialog's, at most
@@ -457,9 +470,9 @@ impl Portal {
 	/// A `u32` property of the portal's `iface`.
 	fn property_u32(&self, iface: &str, name: &str) -> Option<u32> {
 		let reply = self.call(PATH, PROPERTIES, "Get", &(iface, name)).ok()?;
-		let value: OwnedValue = reply.body().deserialize().ok()?;
+		let value: OwnedVariant = reply.body().deserialize().ok()?;
 		match unwrap(&value) {
-			Value::U32(value) => Some(*value),
+			Variant::U32(value) => Some(*value),
 			_ => None,
 		}
 	}
@@ -479,8 +492,7 @@ pub fn notify<B>(conn: &Connection, method: &str, body: &B) -> Result<(), Failur
 where
 	B: Serialize + DynamicType,
 {
-	conn
-		.call_method(Some(DESTINATION), PATH, Some(REMOTE_DESKTOP), method, body)
+	wait(conn.call_method(Some(DESTINATION), PATH, Some(REMOTE_DESKTOP), method, body))
 		.map(drop)
 		.map_err(|e| portal_error("cannot send input to the desktop portal", &e))
 }
@@ -490,12 +502,12 @@ fn send<B>(conn: &Connection, path: &str, iface: &str, method: &str, body: &B) -
 where
 	B: Serialize + DynamicType,
 {
-	let message = Message::method_call(path, method)?
-		.destination(DESTINATION)?
-		.interface(iface)?
-		.with_flags(Flags::NoReplyExpected)?
+	let message = Message::method_call(path, method)
+		.destination(DESTINATION)
+		.interface(iface)
+		.with_flags(Flags::NO_REPLY_EXPECTED)
 		.build(body)?;
-	conn.send(&message)
+	wait(conn.send(&message))
 }
 
 /// Calls the Clipboard portal's `method` over `conn` and returns the reply.
@@ -503,13 +515,26 @@ pub fn clipboard_call<B>(conn: &Connection, method: &str, body: &B) -> zbus::Res
 where
 	B: Serialize + DynamicType,
 {
-	conn.call_method(Some(DESTINATION), PATH, Some(CLIPBOARD), method, body)
+	wait(conn.call_method(Some(DESTINATION), PATH, Some(CLIPBOARD), method, body))
+}
+
+/// Waits on the calling thread for `future`, a call or a wait on the bus.
+/// The connection's own work (reading its socket, its timeouts) runs on the
+/// I/O runtime it was built on, so this never blocks that runtime's thread.
+fn wait<F: Future>(future: F) -> F::Output {
+	pollster::block_on(future)
+}
+
+/// The next message of `stream`, waiting for it; `None` once the connection
+/// closed.
+fn next(stream: &mut MessageStream) -> Option<zbus::Result<Message>> {
+	wait(poll_fn(|cx| Pin::new(&mut *stream).poll_next(cx)))
 }
 
 /// The signal thread: routes what the portal emits until the connection
 /// closes.
 fn route(
-	mut iter: MessageIterator,
+	mut messages: MessageStream,
 	responses: &flume::Sender<Response>,
 	session: &OnceLock<OwnedObjectPath>,
 	status: &Status,
@@ -520,7 +545,7 @@ fn route(
 			.get()
 			.is_some_and(|session| session.as_str() == path)
 	};
-	for message in iter.by_ref() {
+	while let Some(message) = next(&mut messages) {
 		let Ok(message) = message else { break };
 		let header = message.header();
 		let (Some(interface), Some(member), Some(path)) =
@@ -550,7 +575,7 @@ fn route(
 					let types = string_list(options.get("mime_types"));
 					let own = matches!(
 						options.get("session_is_owner").map(|value| unwrap(value)),
-						Some(Value::Bool(true))
+						Some(Variant::Bool(true))
 					);
 					let _ = chores.send(Chore::Owner { types, own });
 				}
@@ -565,10 +590,6 @@ fn route(
 			_ => {},
 		}
 	}
-	// The messages end once the connection closed, which took its match
-	// rule with it: the iterator's own drop would ask the bus to remove the
-	// rule over that closed connection and log the broken pipe as a warning.
-	drop(iter.into_inner());
 	tracing::debug!("portal signals ended");
 }
 
@@ -600,10 +621,10 @@ const fn cursor_mode(available: u32) -> u32 {
 }
 
 /// Asks the portal to remember the choice, restoring `restore` if any.
-fn persist_options<'a>(options: &mut HashMap<&str, Value<'a>>, restore: Option<&'a str>) {
-	options.insert("persist_mode", Value::from(PERSIST_UNTIL_REVOKED));
+fn persist_options<'a>(options: &mut HashMap<&str, Variant<'a>>, restore: Option<&'a str>) {
+	options.insert("persist_mode", Variant::from(PERSIST_UNTIL_REVOKED));
 	if let Some(restore) = restore {
-		options.insert("restore_token", Value::from(restore));
+		options.insert("restore_token", Variant::from(restore));
 	}
 }
 
@@ -640,9 +661,9 @@ fn portal_error(what: &str, error: &dyn std::fmt::Display) -> Failure {
 }
 
 /// The value inside any variants wrapping `value`.
-fn unwrap<'a, 'v>(value: &'a Value<'v>) -> &'a Value<'v> {
+fn unwrap<'a, 'v>(value: &'a Variant<'v>) -> &'a Variant<'v> {
 	match value {
-		Value::Value(inner) => unwrap(inner),
+		Variant::Variant(inner) => unwrap(inner),
 		value => value,
 	}
 }
@@ -651,20 +672,20 @@ fn unwrap<'a, 'v>(value: &'a Value<'v>) -> &'a Value<'v> {
 /// specification, an object path from older portals).
 fn session_handle(results: &Results) -> Option<OwnedObjectPath> {
 	match unwrap(results.get("session_handle")?) {
-		Value::Str(path) => OwnedObjectPath::try_from(path.as_str()).ok(),
-		Value::ObjectPath(path) => Some(path.clone().into()),
+		Variant::Str(path) => OwnedObjectPath::try_from(path.as_str()).ok(),
+		Variant::ObjectPath(path) => Some(path.clone().into()),
 		_ => None,
 	}
 }
 
 /// The strings of an `as` value.
-fn string_list(value: Option<&OwnedValue>) -> Vec<String> {
+fn string_list(value: Option<&OwnedVariant>) -> Vec<String> {
 	match value.map(|value| unwrap(value)) {
-		Some(Value::Array(array)) => array
+		Some(Variant::Array(array)) => array
 			.inner()
 			.iter()
 			.filter_map(|item| match unwrap(item) {
-				Value::Str(text) => Some(text.as_str().to_owned()),
+				Variant::Str(text) => Some(text.as_str().to_owned()),
 				_ => None,
 			})
 			.collect(),
@@ -677,38 +698,39 @@ fn string_list(value: Option<&OwnedValue>) -> Vec<String> {
 /// `clipboard_enabled` (`b`), `restore_token` (`s`).
 fn parse_start(results: &Results) -> Started {
 	let mut started = Started::default();
-	if let Some(Value::U32(devices)) = results.get("devices").map(|value| unwrap(value)) {
+	if let Some(Variant::U32(devices)) = results.get("devices").map(|value| unwrap(value)) {
 		started.devices = *devices;
 	}
-	if let Some(Value::Bool(enabled)) = results.get("clipboard_enabled").map(|value| unwrap(value)) {
+	if let Some(Variant::Bool(enabled)) = results.get("clipboard_enabled").map(|value| unwrap(value))
+	{
 		started.clipboard = *enabled;
 	}
-	if let Some(Value::Str(token)) = results.get("restore_token").map(|value| unwrap(value)) {
+	if let Some(Variant::Str(token)) = results.get("restore_token").map(|value| unwrap(value)) {
 		started.restore_token = Some(token.as_str().to_owned()).filter(|token| !token.is_empty());
 	}
-	if let Some(Value::Array(streams)) = results.get("streams").map(|value| unwrap(value)) {
+	if let Some(Variant::Array(streams)) = results.get("streams").map(|value| unwrap(value)) {
 		started.streams = streams.inner().iter().filter_map(stream).collect();
 	}
 	started
 }
 
 /// One `(ua{sv})` stream.
-fn stream(value: &Value<'_>) -> Option<Stream> {
-	let Value::Structure(stream) = unwrap(value) else {
+fn stream(value: &Variant<'_>) -> Option<Stream> {
+	let Variant::Structure(stream) = unwrap(value) else {
 		return None;
 	};
 	let [node, properties] = stream.fields() else {
 		return None;
 	};
-	let Value::U32(node) = unwrap(node) else {
+	let Variant::U32(node) = unwrap(node) else {
 		return None;
 	};
 	let mut size = None;
-	if let Value::Dict(properties) = unwrap(properties) {
+	if let Variant::Dict(properties) = unwrap(properties) {
 		for (key, value) in properties.iter() {
-			if let (Value::Str(key), Value::Structure(pair)) = (unwrap(key), unwrap(value))
+			if let (Variant::Str(key), Variant::Structure(pair)) = (unwrap(key), unwrap(value))
 				&& key.as_str() == "size"
-				&& let [Value::I32(width), Value::I32(height)] = pair.fields()
+				&& let [Variant::I32(width), Variant::I32(height)] = pair.fields()
 				&& *width > 0
 				&& *height > 0
 			{
@@ -765,15 +787,18 @@ fn save_token(token: Option<&str>) {
 
 #[cfg(test)]
 mod tests {
-	use zbus::zvariant::{LE, ObjectPath, serialized::Context};
+	use zbus::{
+		ObjectPath,
+		wire::{self, LE, serialized::Context},
+	};
 
 	use super::*;
 
 	/// `results` as a portal sends them: through the wire format, so values
 	/// arrive wrapped as D-Bus delivers them.
-	fn over_the_wire(results: HashMap<&str, Value<'_>>) -> Results {
+	fn over_the_wire(results: HashMap<&str, Variant<'_>>) -> Results {
 		let body = (0_u32, results);
-		let bytes = zvariant::to_bytes(Context::new_dbus(LE, 0), &body).expect("serializes");
+		let bytes = wire::to_bytes(Context::new(LE, 0), &body).expect("serializes");
 		let ((code, results), _) = bytes.deserialize::<(u32, Results)>().expect("deserializes");
 		assert_eq!(code, 0);
 		results
@@ -785,18 +810,18 @@ mod tests {
 			(
 				61_u32,
 				HashMap::from([
-					("size", Value::from((1280_i32, 800_i32))),
-					("position", Value::from((0_i32, 0_i32))),
-					("source_type", Value::from(1_u32)),
+					("size", Variant::from((1280_i32, 800_i32))),
+					("position", Variant::from((0_i32, 0_i32))),
+					("source_type", Variant::from(1_u32)),
 				]),
 			),
-			(62_u32, HashMap::from([("source_type", Value::from(1_u32))])),
+			(62_u32, HashMap::from([("source_type", Variant::from(1_u32))])),
 		];
 		let results = over_the_wire(HashMap::from([
-			("devices", Value::from(3_u32)),
-			("clipboard_enabled", Value::from(true)),
-			("restore_token", Value::from("0a1b2c3d-token")),
-			("streams", Value::from(streams)),
+			("devices", Variant::from(3_u32)),
+			("clipboard_enabled", Variant::from(true)),
+			("restore_token", Variant::from("0a1b2c3d-token")),
+			("streams", Variant::from(streams)),
 		]));
 		assert_eq!(parse_start(&results), Started {
 			streams:       vec![Stream { node: 61, size: Some((1280, 800)) }, Stream {
@@ -812,8 +837,8 @@ mod tests {
 	#[test]
 	fn reads_a_bare_screen_cast_start() {
 		// xdg-desktop-portal-wlr: a stream, no devices, clipboard or token.
-		let streams = vec![(44_u32, HashMap::from([("size", Value::from((1920_i32, 1080_i32)))]))];
-		let results = over_the_wire(HashMap::from([("streams", Value::from(streams))]));
+		let streams = vec![(44_u32, HashMap::from([("size", Variant::from((1920_i32, 1080_i32)))]))];
+		let results = over_the_wire(HashMap::from([("streams", Variant::from(streams))]));
 		assert_eq!(parse_start(&results), Started {
 			streams: vec![Stream { node: 44, size: Some((1920, 1080)) }],
 			..Started::default()
@@ -824,10 +849,10 @@ mod tests {
 	#[test]
 	fn reads_session_handles_as_strings_or_paths() {
 		let path = "/org/freedesktop/portal/desktop/session/1_42/stencil_screen_1_0";
-		let as_string = over_the_wire(HashMap::from([("session_handle", Value::from(path))]));
+		let as_string = over_the_wire(HashMap::from([("session_handle", Variant::from(path))]));
 		let as_path = over_the_wire(HashMap::from([(
 			"session_handle",
-			Value::from(ObjectPath::try_from(path).expect("path")),
+			Variant::from(ObjectPath::try_from(path).expect("path")),
 		)]));
 		assert_eq!(
 			session_handle(&as_string)
@@ -874,7 +899,7 @@ mod tests {
 	fn reads_clipboard_types() {
 		let results = over_the_wire(HashMap::from([(
 			"mime_types",
-			Value::from(vec!["text/html", "text/plain;charset=utf-8"]),
+			Variant::from(vec!["text/html", "text/plain;charset=utf-8"]),
 		)]));
 		assert_eq!(string_list(results.get("mime_types")), ["text/html", "text/plain;charset=utf-8"]);
 		assert!(string_list(None).is_empty());

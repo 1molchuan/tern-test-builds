@@ -10,8 +10,9 @@ authors.workspace = true
 merman.workspace = true
 # Guards the fallback faces loaded on demand ([`Fonts`]).
 parking_lot.workspace = true
-# Unused: the features merman's build-time phf_macros enables, so phf_shared
-# builds once ("One build", workspace manifest).
+# Unused: the features phf_macros 0.13 enables at build time (cssparser 0.36,
+# under merman-core's lol_html), so phf_shared 0.13 builds once ("One build",
+# workspace manifest).
 phf_shared_0_13.workspace = true
 resvg.workspace = true
 rustc-hash.workspace = true

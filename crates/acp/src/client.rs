@@ -688,7 +688,7 @@ mod tests {
 			json!({ "sessionUpdate": "session_message", "messageId": "m1", "senderSessionId": "P",
 				"recipientSessionId": "C1", "content": [{ "type": "text", "text": "Look at rpc.rs" }] }),
 			json!({ "sessionUpdate": "session_message_chunk", "messageId": "m2",
-				"senderSessionId": "C1", "content": { "type": "text", "text": "Found it" } }),
+				"content": { "type": "text", "text": "Found it" } }),
 		] {
 			let parsed = event("session/update", json!({ "sessionId": "P", "update": update }));
 			assert!(matches!(parsed, Some(Event::Update(_))), "{update}");

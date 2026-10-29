@@ -27,6 +27,9 @@ pub(crate) const MERMAID_CREATE_TEXT_DEFAULT_WIDTH_PX: f64 = 200.0;
 /// The default deterministic measurer provides portable, bounded heuristics without font assets.
 /// A host-provided measurer can instead use platform text APIs, a UI toolkit text system, or an
 /// optional font engine while preserving the rest of merman's parser/layout/render pipeline.
+/// HTML measurement requests preserve unselected U+00AD controls for shaping. They have zero
+/// glyph advance; deleting them before shaping can change adjacent presentation selectors and
+/// combining sequences. A selected discretionary break replaces only its final U+00AD with `-`.
 pub trait TextMeasurer {
     /// Reports whether the owning render operation has been cancelled.
     ///
@@ -63,6 +66,30 @@ pub trait TextMeasurer {
         _style: &TextStyle,
     ) -> Option<crate::environment::BuiltinSvgComputedLength> {
         None
+    }
+
+    /// Starts an exact streaming width probe for one decoded HTML text line.
+    ///
+    /// The crate-private state is available only to qualified built-in wrapping routes. External
+    /// custom and host-backed measurers retain the default `None`, so each complete candidate
+    /// remains an observable measurement request and may use non-additive text shaping.
+    #[doc(hidden)]
+    #[allow(private_interfaces)]
+    fn begin_html_line_width(
+        &self,
+        _style: &TextStyle,
+    ) -> Option<crate::environment::BuiltinHtmlLineWidth> {
+        None
+    }
+
+    /// Measures one decoded HTML text line without interpreting literal markup spellings.
+    ///
+    /// Callers have already normalized whitespace and selected discretionary glyphs. The default
+    /// preserves the existing complete wrapped-measurement contract for custom implementations.
+    #[doc(hidden)]
+    fn measure_html_line_width_px(&self, text: &str, style: &TextStyle) -> f64 {
+        self.measure_wrapped(text, style, None, WrapMode::HtmlLike)
+            .width
     }
 
     fn measure(&self, text: &str, style: &TextStyle) -> TextMetrics;
@@ -144,6 +171,35 @@ pub trait TextMeasurer {
         self.measure(text, style).height.max(0.0)
     }
 
+    /// Signed bbox Y of direct SVG text at baseline zero. `None` means this profile does not
+    /// supply baseline facts; callers retain their established compatibility bounds.
+    fn measure_svg_raw_text_bbox_y_offset_px(
+        &self,
+        _text: &str,
+        _style: &TextStyle,
+    ) -> Option<f64> {
+        None
+    }
+
+    /// Signed bbox Y of direct SVG text with inherited `dominant-baseline: middle`.
+    /// This is not the specially positioned Mermaid createFormattedText DOM.
+    fn measure_svg_raw_text_middle_bbox_y_offset_px(
+        &self,
+        _text: &str,
+        _style: &TextStyle,
+    ) -> Option<f64> {
+        None
+    }
+
+    /// Signed bbox Y of direct SVG text with inherited `dominant-baseline: hanging`.
+    fn measure_svg_raw_text_hanging_bbox_y_offset_px(
+        &self,
+        _text: &str,
+        _style: &TextStyle,
+    ) -> Option<f64> {
+        None
+    }
+
     /// Measures the CSS pixel width returned by SVG `<text>.getBoundingClientRect().width`.
     ///
     /// This is a distinct browser primitive from `getBBox().width`: transforms, CSS pixel
@@ -162,6 +218,16 @@ pub trait TextMeasurer {
     /// raw SVG text measurement.
     fn measure_svg_tspan_text_bbox_width_px(&self, text: &str, style: &TextStyle) -> f64 {
         self.measure_svg_raw_text_bbox_width_px(text, style)
+    }
+
+    /// Measures child `<tspan>` rows with explicit `xml:space="preserve"` semantics.
+    ///
+    /// Mermaid's `gitGraphRenderer.drawText` preserves interior row whitespace, as does Merman's
+    /// Gitgraph SVG emitter. Routed hosts receive the existing `TspanBBoxWidth` operation with
+    /// `WrapMode::HtmlLike` to distinguish preserved spaces from ordinary SVG collapsing; this
+    /// probe remains unwrapped. Existing custom profiles keep their tspan-width implementation.
+    fn measure_svg_preserved_tspan_text_bbox_width_px(&self, text: &str, style: &TextStyle) -> f64 {
+        self.measure_svg_tspan_text_bbox_width_px(text, style)
     }
 
     /// Measures the bbox height of a `<text>` node whose visible rows are child `<tspan>` nodes.

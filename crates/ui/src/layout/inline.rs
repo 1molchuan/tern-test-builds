@@ -5,8 +5,8 @@
 use std::{ops::Range, rc::Rc};
 
 use taffy::{
-	AvailableSpace, Baselines, Cache, CollapsibleMarginSet, Layout, LayoutInput, LayoutOutput,
-	LayoutPartialTree, Point, Rect, RunMode, Size, Style,
+	AvailableSpace, Baselines, Cache, Layout, LayoutInput, LayoutOutput, LayoutPartialTree, Point,
+	Rect, RunMode, Size, Style,
 };
 
 use super::{
@@ -465,20 +465,15 @@ pub(super) fn measure(tree: &mut Tree<'_>, k: AnonKey, inputs: LayoutInput) -> L
 	let p = &a.results[index].1;
 	let height = known.height.unwrap_or(p.height);
 	let output = LayoutOutput {
-		size: Size { width, height },
-		scrollable_overflow_rect: Rect {
-			left:   0.0,
-			right:  p.width,
-			top:    0.0,
-			bottom: p.height,
-		},
-		baselines: Baselines {
-			first: p.lines.first().map(|l| l.baseline),
-			last:  p.lines.last().map(|l| l.baseline),
-		},
-		top_margin: CollapsibleMarginSet::ZERO,
-		bottom_margin: CollapsibleMarginSet::ZERO,
 		margins_can_collapse_through: p.lines.is_empty() && height == 0.0,
+		..LayoutOutput::from_sizes_and_baselines(
+			Size { width, height },
+			Rect { left: 0.0, right: p.width, top: 0.0, bottom: p.height },
+			Baselines {
+				first: p.lines.first().map(|l| l.baseline),
+				last:  p.lines.last().map(|l| l.baseline),
+			},
+		)
 	};
 	if inputs.run_mode == RunMode::PerformLayout {
 		if a.paragraph != *p {

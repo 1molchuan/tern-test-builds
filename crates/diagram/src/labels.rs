@@ -2,14 +2,14 @@
 //! way the page's CSS lays them out in Chrome, before merman flattens them
 //! into SVG `<text>` for resvg.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::Arc};
 
 use merman::svg::{RenderResult, SvgPostprocessContext, SvgPostprocessor};
 use usvg::roxmltree::{self, Node};
 
 use crate::{
 	Edit, apply_edits, config, has_class,
-	measure::{LETTER_SPACING_PX, MONO_ADVANCE_EM, MONO_ASCENT_EM, MONO_DESCENT_EM},
+	measure::{Advances, LETTER_SPACING_PX, MONO_ADVANCE_EM, MONO_ASCENT_EM, MONO_DESCENT_EM},
 	own_attribute, set_attribute,
 };
 
@@ -30,8 +30,20 @@ const LABEL_LINE_HEIGHT: f64 = 1.5;
 ///   `foreignObject`'s top-left corner, so the visible text (and the edge
 ///   label's `labelBkg` box) is the `11px` line (`11 × 1.5` tall), not the
 ///   measured box. The `foreignObject` is resized to that line so merman's
-///   fallback centers the text and sizes the background on it.
-pub struct PageLabels;
+///   fallback centers the text and sizes the background on it (and clips it
+///   there, as the `foreignObject` viewport does).
+pub struct PageLabels {
+	/// Advances of the characters that are not `0.6em` wide, as layout
+	/// measures them ([`crate::measure::policy`]).
+	advances: Arc<Advances>,
+}
+
+impl PageLabels {
+	/// The pass for a diagram whose labels' unusual advances are `advances`.
+	pub const fn new(advances: Arc<Advances>) -> Self {
+		Self { advances }
+	}
+}
 
 impl SvgPostprocessor for PageLabels {
 	fn name(&self) -> &'static str {
@@ -56,7 +68,7 @@ impl SvgPostprocessor for PageLabels {
 						fix_root_font_size(&svg, text, root_id, &mut edits);
 					}
 				} else if node.tag_name().name() == "foreignObject" {
-					shrink_small_label(&svg, node, &mut edits);
+					shrink_small_label(&svg, node, &self.advances, &mut edits);
 				}
 			}
 			edits
@@ -110,7 +122,7 @@ fn fix_root_font_size(svg: &str, text: Node, root_id: &str, edits: &mut Vec<Edit
 
 /// Resizes an edge or cluster label's `foreignObject` to its `11px` text
 /// line (see [`PageLabels`]).
-fn shrink_small_label(svg: &str, object: Node, edits: &mut Vec<Edit>) {
+fn shrink_small_label(svg: &str, object: Node, advances: &Advances, edits: &mut Vec<Edit>) {
 	let small = object
 		.ancestors()
 		.skip(1)
@@ -143,19 +155,28 @@ fn shrink_small_label(svg: &str, object: Node, edits: &mut Vec<Edit>) {
 		let per_line = (width / advance).floor().max(1.0);
 		(width, rows.iter().map(|row| wrapped_lines(row, per_line)).sum())
 	} else {
-		let longest = rows
+		let width = rows
 			.iter()
-			.map(|row| row.chars().count())
-			.max()
-			.unwrap_or(0);
-		#[expect(clippy::cast_precision_loss, reason = "label lengths are far below 2^52")]
-		let width = longest as f64 * advance;
+			.map(|row| row_width(row, advance, advances))
+			.fold(0.0, f64::max);
 		(width, rows.len())
 	};
 	#[expect(clippy::cast_precision_loss, reason = "line counts are far below 2^52")]
 	let height = lines as f64 * config::SMALL_LABEL_PX * LABEL_LINE_HEIGHT;
 	set_attribute(svg, object, "width", &width.to_string(), edits);
 	set_attribute(svg, object, "height", &height.to_string(), edits);
+}
+
+/// Width of `row` at the small label size: `advance` per character, plus what
+/// the characters `advances` lists advance beyond `0.6em`.
+fn row_width(row: &str, advance: f64, advances: &Advances) -> f64 {
+	let (count, extra_em) = row.chars().fold((0_usize, 0.0), |(count, extra_em), ch| {
+		let extra = advances.get(&ch).map_or(0.0, |own| own - MONO_ADVANCE_EM);
+		(count + 1, extra_em + extra)
+	});
+	#[expect(clippy::cast_precision_loss, reason = "label lengths are far below 2^52")]
+	let uniform = count as f64 * advance;
+	uniform + extra_em * config::SMALL_LABEL_PX
 }
 
 /// Lines `row` takes when words wrap greedily at `per_line` characters.
@@ -179,6 +200,10 @@ fn wrapped_lines(row: &str, per_line: f64) -> usize {
 /// label line.
 pub const FALLBACK_TEXT_CLASS: &str = "merman-foreignobject-fallback-text";
 
+/// Properties merman centers a fallback label line with, as attributes and in
+/// its inline `style`.
+const BASELINES: [&str; 2] = ["dominant-baseline", "alignment-baseline"];
+
 /// Moves a fallback label line (merman centers it on its line box with
 /// `dominant-baseline:central`) onto the baseline Chrome gives the HTML line:
 /// ascent and descent rounded to whole px, the half-leading floored, so the
@@ -198,12 +223,25 @@ pub fn snap_fallback_baseline(svg: &str, text: Node, edits: &mut Vec<Edit>) {
 	let descent = (MONO_DESCENT_EM * size).round();
 	let baseline = ((line_height - ascent - descent) / 2.0).floor() + ascent;
 	set_attribute(svg, text, "y", &(y - line_height / 2.0 + baseline).to_string(), edits);
-	for name in ["dominant-baseline", "alignment-baseline"] {
+	for name in BASELINES {
 		if let Some(attr) = own_attribute(text, name) {
 			// Drop ` name="value"` including the separating space.
 			let range = attr.range();
 			edits.push(Edit { at: range.start - 1..range.end, text: String::new() });
 		}
+	}
+	// merman repeats both in the inline style, which outranks the attributes.
+	// The raw (escaped) value splits at entities' `;` too; rejoining keeps them.
+	if let Some(attr) = own_attribute(text, "style") {
+		let range = attr.range_value();
+		let kept: Vec<&str> = svg[range.clone()]
+			.split(';')
+			.filter(|decl| {
+				let property = decl.split(':').next().unwrap_or_default().trim();
+				!BASELINES.contains(&property)
+			})
+			.collect();
+		edits.push(Edit { at: range, text: kept.join(";") });
 	}
 }
 

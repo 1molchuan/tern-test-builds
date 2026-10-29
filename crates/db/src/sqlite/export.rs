@@ -106,7 +106,7 @@ pub fn export_csv(
 	let columns = stmt.column_count();
 	let mut writer = csv::Writer::new(out, options);
 	if options.header {
-		writer.header(&stmt.column_names())?;
+		writer.header(&stmt.column_names().collect::<Vec<_>>())?;
 	}
 	let mut rows = stmt.query([])?;
 	let mut done: u64 = 0;
@@ -145,7 +145,7 @@ pub fn export_json(
 	conn.log().push(Source::App, sql);
 	let db = conn.raw()?;
 	let mut stmt = db.prepare(sql)?;
-	let keys = json_keys(stmt.column_names().into_iter());
+	let keys = json_keys(stmt.column_names());
 	let mut rows = stmt.query([])?;
 	let mut done: u64 = 0;
 	let mut text = String::new();
@@ -876,7 +876,7 @@ break', 1e300 * 1e300, 'text blob');
 		let sql = "SELECT id, name AS id, score, data FROM t";
 		let db = conn.raw().unwrap();
 		let mut stmt = db.prepare(sql).unwrap();
-		let columns: Vec<String> = stmt.column_names().into_iter().map(String::from).collect();
+		let columns: Vec<String> = stmt.column_names().map(String::from).collect();
 		let rows: Vec<Vec<crate::sqlite::Value>> = stmt
 			.query_map([], |row| {
 				(0..4)

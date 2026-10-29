@@ -23,8 +23,12 @@ pub(super) struct BoxFlags {
 	pub display:  Display,
 	/// `position: absolute` / `fixed`.
 	pub absolute: bool,
-	/// Replaced element (auto width is intrinsic, not stretched).
+	/// Replaced element (`img`, `svg`): its auto width is intrinsic, and
+	/// `normal` alignment does not stretch it (grid items, absolute boxes).
 	pub replaced: bool,
+	/// Form control (`input`, `textarea`): its auto width is intrinsic like
+	/// replaced content's, but `normal` alignment stretches it.
+	pub control:  bool,
 	/// Table wrapper box (not stretched in block layout).
 	pub table:    bool,
 }
@@ -109,7 +113,8 @@ const fn overflow(k: Option<K>) -> Overflow {
 	}
 }
 
-/// `align-items` / `align-self` / `justify-items` / `justify-self`.
+/// `align-items` / `align-self` / `justify-items` / `justify-self`; `None`
+/// for `normal`, `auto` and `legacy`.
 fn align_items(k: Option<K>) -> Option<AlignItems> {
 	Some(match k? {
 		K::Start | K::SelfStart | K::Left => AlignItems::START,
@@ -123,7 +128,7 @@ fn align_items(k: Option<K>) -> Option<AlignItems> {
 	})
 }
 
-/// `align-content` / `justify-content`.
+/// `align-content` / `justify-content`; `None` for `normal`.
 fn align_content(k: Option<K>) -> Option<AlignContent> {
 	Some(match k? {
 		K::Start | K::Left => AlignContent::START,
@@ -220,6 +225,7 @@ pub(super) fn taffy_style(cs: &ComputedStyle, flags: BoxFlags, vp: [f32; 2]) -> 
 		display: flags.display,
 		item_is_table: flags.table,
 		item_is_replaced: flags.replaced,
+		item_is_compressible_replaced: flags.control,
 		box_sizing: if cs.is(P::BoxSizing, K::BorderBox) {
 			BoxSizing::BorderBox
 		} else {
@@ -230,6 +236,11 @@ pub(super) fn taffy_style(cs: &ComputedStyle, flags: BoxFlags, vp: [f32; 2]) -> 
 			y: overflow(cs.keyword(P::OverflowY)),
 		},
 		scrollbar_width: 0.0,
+		// In-flow boxes are `Relative` whatever their CSS `position`: Taffy
+		// then lays out every absolute child it is given. A box gets absolute
+		// Taffy children only when it is their containing block (positioned
+		// or transformed); the others are placed after the flow
+		// (`Tree::place_absolute`).
 		position: if flags.absolute {
 			Position::Absolute
 		} else {
@@ -266,16 +277,19 @@ pub(super) fn taffy_style(cs: &ComputedStyle, flags: BoxFlags, vp: [f32; 2]) -> 
 			top:    lp_or_zero(cs.get(P::BorderTopWidth), vp),
 			bottom: lp_or_zero(cs.get(P::BorderBottomWidth), vp),
 		},
-		align_items: align_items(cs.keyword(P::AlignItems)),
+		align_items: align_items(cs.keyword(P::AlignItems)).unwrap_or(AlignItems::NORMAL),
 		align_self: align_items(cs.keyword(P::AlignSelf)),
-		justify_items: align_items(cs.keyword(P::JustifyItems)),
+		justify_items: align_items(cs.keyword(P::JustifyItems)).unwrap_or(AlignItems::NORMAL),
 		justify_self: align_items(cs.keyword(P::JustifySelf)),
+		// A block container with an `align-content` other than `normal` is an
+		// independent formatting context in Taffy: only flex and grid
+		// containers read it.
 		align_content: if container {
-			align_content(cs.keyword(P::AlignContent))
+			align_content(cs.keyword(P::AlignContent)).unwrap_or(AlignContent::NORMAL)
 		} else {
-			None
+			AlignContent::NORMAL
 		},
-		justify_content: align_content(cs.keyword(P::JustifyContent)),
+		justify_content: align_content(cs.keyword(P::JustifyContent)).unwrap_or(AlignContent::NORMAL),
 		gap: Size {
 			width:  lp_or_zero(cs.get(P::ColumnGap), vp),
 			height: lp_or_zero(cs.get(P::RowGap), vp),

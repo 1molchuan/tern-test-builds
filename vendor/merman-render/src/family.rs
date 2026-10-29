@@ -23,7 +23,10 @@ use merman_core::OperationPhase;
 use merman_core::diagrams;
 #[cfg(feature = "diagram-class")]
 use merman_core::models::class_diagram::ClassDiagram;
-use merman_core::{BuiltinRenderSemantic, ParseMetadata, ParsedDiagramRender, RenderSemanticModel};
+use merman_core::{
+    BuiltinRenderSemantic, ManagedSemanticJson, ParseMetadata, ParsedDiagramRender,
+    RenderSemanticModel,
+};
 use std::fmt;
 use std::sync::OnceLock;
 
@@ -213,7 +216,7 @@ impl<S: BuiltinRenderSemantic, L> FamilyPair<S, L> {
     fn compatibility_json(
         &self,
         metadata: &ParseMetadata,
-    ) -> merman_core::Result<serde_json::Value> {
+    ) -> merman_core::Result<ManagedSemanticJson> {
         self.semantic.compatibility_json(metadata)
     }
 }
@@ -472,62 +475,6 @@ enum LayoutProjection<'a> {
     ErrorDiagram(&'a ErrorDiagramLayout),
 }
 
-fn clone_json_value_nonrecursive(value: &serde_json::Value) -> serde_json::Value {
-    let mut cloned = rustc_hash::FxHashMap::default();
-    let mut stack = vec![(value, false)];
-
-    while let Some((current, visited)) = stack.pop() {
-        let current_ptr = std::ptr::from_ref(current);
-        if visited {
-            let value = match current {
-                serde_json::Value::Null => serde_json::Value::Null,
-                serde_json::Value::Bool(value) => serde_json::Value::Bool(*value),
-                serde_json::Value::Number(value) => serde_json::Value::Number(value.clone()),
-                serde_json::Value::String(value) => serde_json::Value::String(value.clone()),
-                serde_json::Value::Array(items) => serde_json::Value::Array(
-                    items
-                        .iter()
-                        .filter_map(|item| cloned.remove(&std::ptr::from_ref(item)))
-                        .collect(),
-                ),
-                serde_json::Value::Object(entries) => {
-                    let mut object = serde_json::Map::new();
-                    for (key, child) in entries {
-                        if let Some(value) = cloned.remove(&std::ptr::from_ref(child)) {
-                            object.insert(key.clone(), value);
-                        }
-                    }
-                    serde_json::Value::Object(object)
-                }
-            };
-            cloned.insert(current_ptr, value);
-            continue;
-        }
-
-        stack.push((current, true));
-        match current {
-            serde_json::Value::Array(items) => {
-                for item in items.iter().rev() {
-                    stack.push((item, false));
-                }
-            }
-            serde_json::Value::Object(entries) => {
-                for child in entries.values().rev() {
-                    stack.push((child, false));
-                }
-            }
-            serde_json::Value::Null
-            | serde_json::Value::Bool(_)
-            | serde_json::Value::Number(_)
-            | serde_json::Value::String(_) => {}
-        }
-    }
-
-    cloned
-        .remove(&std::ptr::from_ref(value))
-        .unwrap_or(serde_json::Value::Null)
-}
-
 impl BuiltinFamilyArtifact {
     pub fn kind(&self) -> RenderFamilyKind {
         match self {
@@ -607,7 +554,7 @@ impl BuiltinFamilyArtifact {
     fn compatibility_json(
         &self,
         metadata: &ParseMetadata,
-    ) -> merman_core::Result<serde_json::Value> {
+    ) -> merman_core::Result<ManagedSemanticJson> {
         match self {
             #[cfg(feature = "diagram-agentflow")]
             Self::Agentflow { semantic, .. } => semantic.compatibility_json(metadata),
@@ -760,7 +707,7 @@ impl BuiltinFamilyArtifact {
 
 pub struct FamilyRenderArtifact {
     metadata: ParseMetadata,
-    compatibility_projection: OnceLock<std::result::Result<serde_json::Value, String>>,
+    compatibility_projection: OnceLock<std::result::Result<ManagedSemanticJson, String>>,
     family: BuiltinFamilyArtifact,
     required_capabilities: Vec<RenderCapability>,
     session: RenderSession,
@@ -1010,7 +957,7 @@ impl FamilyRenderArtifact {
         }
     }
 
-    pub fn layout_json(&self) -> Result<serde_json::Value> {
+    pub fn layout_json(&self) -> Result<ManagedSemanticJson> {
         self.session.checkpoint(OperationPhase::Emit)?;
         let semantic = self
             .compatibility_projection
@@ -1046,22 +993,47 @@ impl FamilyRenderArtifact {
         );
         metadata.insert(
             "config".to_string(),
-            clone_json_value_nonrecursive(self.metadata.config.as_value()),
+            ManagedSemanticJson::from(self.metadata.config.as_value()).into_unmanaged_value(),
         );
         metadata.insert(
             "effective_config".to_string(),
-            clone_json_value_nonrecursive(self.metadata.effective_config.as_value()),
+            ManagedSemanticJson::from(self.metadata.effective_config.as_value())
+                .into_unmanaged_value(),
         );
 
         let mut projection = serde_json::Map::new();
         projection.insert("meta".to_string(), serde_json::Value::Object(metadata));
         projection.insert(
             "semantic".to_string(),
-            clone_json_value_nonrecursive(semantic),
+            semantic.clone().into_unmanaged_value(),
         );
         projection.insert("layout".to_string(), layout);
+        let projection = ManagedSemanticJson::from(serde_json::Value::Object(projection));
         self.session.checkpoint(OperationPhase::Emit)?;
-        Ok(serde_json::Value::Object(projection))
+        Ok(projection)
+    }
+
+    /// Post-paint edge geometry, recovered while emitting the diagram.
+    ///
+    /// `layout_json` reports `LayoutEdge::points` before the endpoints are clipped to the endpoint
+    /// shapes' ink. This returns the values that end up on screen, in the same layout coordinate
+    /// space, so a consumer no longer has to render a whole SVG and recover them from the
+    /// `data-points` attribute or edge-label transforms. Label positions are `None` for edges
+    /// without a positioned label.
+    ///
+    /// Consumes the artifact, exactly like [`Self::render_svg`], because it runs the same compute
+    /// pass. Returns an empty vector for families that do not route through the flowchart
+    /// renderer.
+    pub fn edge_geometry_json(self) -> Result<Vec<crate::model::EdgePaintGeometry>> {
+        self.session.checkpoint(OperationPhase::Emit)?;
+        let options =
+            crate::svg::normalize_svg_render_options(&SvgRenderOptions::default(), &self.session)?;
+        let debug = SvgDebugOptions::default();
+        let mut geometry = Vec::new();
+        let svg = render_family_artifact_svg(&self, &options, &debug, Some(&mut geometry))?;
+        admit_rendered_svg_output(&self.session, &svg)?;
+        self.session.checkpoint(OperationPhase::Emit)?;
+        Ok(geometry)
     }
 
     pub fn render_svg(
@@ -1080,7 +1052,7 @@ impl FamilyRenderArtifact {
         let render_debug = trace_stage
             .as_ref()
             .map_or(debug, |(_, _, staged_debug)| staged_debug);
-        let svg = render_family_artifact_svg(&self, options, render_debug)?;
+        let svg = render_family_artifact_svg(&self, options, render_debug, None)?;
         admit_rendered_svg_output(&self.session, &svg)?;
         self.session.checkpoint(OperationPhase::Emit)?;
         if let Some((destination, staging, _)) = trace_stage {
@@ -1123,6 +1095,7 @@ fn render_family_artifact_svg(
     artifact: &FamilyRenderArtifact,
     request: &SvgRenderOptions,
     debug: &SvgDebugOptions,
+    edge_paint_geometry: Option<&mut Vec<crate::model::EdgePaintGeometry>>,
 ) -> Result<String> {
     let options = crate::svg::normalize_svg_render_options(request, &artifact.session)?;
     #[cfg(feature = "diagram-agentflow")]
@@ -1156,6 +1129,7 @@ fn render_family_artifact_svg(
         &artifact.session,
         &options,
         debug,
+        edge_paint_geometry,
     )
 }
 
@@ -1753,7 +1727,11 @@ fn prepare_non_class_render(
         #[cfg(feature = "diagram-zenuml")]
         RenderSemanticModel::Zenuml(model) => {
             BuiltinFamilyArtifact::Zenuml(prepare_pair(model, |model| {
-                crate::zenuml::layout_zenuml_diagram_typed(model, execution.text_measurer())
+                crate::zenuml::layout_zenuml_diagram_typed(
+                    model,
+                    &crate::zenuml::ZenumlTypography::from_config(&meta.effective_config),
+                    execution.text_measurer(),
+                )
             })?)
         }
         #[cfg(any(feature = "diagram-flowchart", feature = "diagram-swimlane"))]
@@ -2198,6 +2176,274 @@ mod tests {
         crate::environment::RenderEnvironment::deterministic()
             .begin_session()
             .unwrap()
+    }
+
+    /// Decodes the `data-points` attribute the SVG emitter writes on every edge `<path>`.
+    ///
+    /// Deliberately an independent reader: the equivalence assertion below is only meaningful
+    /// if it goes through the serialized form rather than the in-memory value it came from.
+    fn decode_data_points(svg: &str) -> Vec<(String, Vec<(f64, f64)>)> {
+        let mut out = Vec::new();
+        for chunk in svg.split("<path").skip(1) {
+            let Some(tag) = chunk.split('>').next() else {
+                continue;
+            };
+            if !tag.contains("data-points=") {
+                continue;
+            }
+            let id = tag
+                .split("data-id=\"")
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .unwrap_or_default()
+                .to_owned();
+            let encoded = tag
+                .split("data-points=\"")
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .expect("edge path carries data-points");
+            use base64::Engine as _;
+            let raw = base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .expect("data-points is base64");
+            let points: Vec<serde_json::Value> =
+                serde_json::from_slice(&raw).expect("data-points is JSON");
+            out.push((
+                id,
+                points
+                    .iter()
+                    .map(|p| {
+                        (
+                            p["x"].as_f64().expect("point x"),
+                            p["y"].as_f64().expect("point y"),
+                        )
+                    })
+                    .collect(),
+            ));
+        }
+        out
+    }
+
+    fn decode_edge_label_positions(svg: &str) -> std::collections::HashMap<String, (f64, f64)> {
+        let document = roxmltree::Document::parse(svg).expect("valid flowchart SVG");
+        let mut positions = std::collections::HashMap::new();
+        for edge_label in document.descendants().filter(|node| {
+            node.has_tag_name("g")
+                && node.attribute("class").is_some_and(|class| {
+                    class
+                        .split_ascii_whitespace()
+                        .any(|part| part == "edgeLabel")
+                })
+        }) {
+            let Some(transform) = edge_label.attribute("transform") else {
+                continue;
+            };
+            let Some((x, y)) = transform
+                .strip_prefix("translate(")
+                .and_then(|value| value.strip_suffix(')'))
+                .and_then(|value| {
+                    let (x, y) = value.split_once(',')?;
+                    Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+                })
+            else {
+                continue;
+            };
+            let Some(label) = edge_label.descendants().find(|node| {
+                node.has_tag_name("g")
+                    && node.attribute("class").is_some_and(|class| {
+                        class.split_ascii_whitespace().any(|part| part == "label")
+                    })
+                    && node.attribute("data-id").is_some()
+            }) else {
+                continue;
+            };
+            positions.insert(label.attribute("data-id").unwrap().to_owned(), (x, y));
+        }
+        positions
+    }
+
+    fn parse_flowchart(source: &str) -> ParsedDiagramRender {
+        Engine::new()
+            .parse_diagram_for_render_model_sync(source, ParseOptions::strict())
+            .expect("parse flowchart")
+            .expect("detect flowchart")
+    }
+
+    #[test]
+    fn edge_geometry_json_points_match_the_emitted_data_points() {
+        // Circle endpoints exercise the difference between `layoutJson.points` and the clipped
+        // polyline reported by the renderer. The reverse labelled edge also keeps this aligned
+        // with the minimal reproduction from issue #172.
+        let source = r#"flowchart TD
+    S[Start] --> M((Circle))
+    M -->|back| S
+"#;
+
+        let geometry = prepare(
+            parse_flowchart(source),
+            &LayoutOptions::default(),
+            session(),
+        )
+        .expect("prepare flowchart")
+        .edge_geometry_json()
+        .expect("edge geometry json");
+        let svg = prepare(
+            parse_flowchart(source),
+            &LayoutOptions::default(),
+            session(),
+        )
+        .expect("prepare flowchart")
+        .render_svg(&SvgRenderOptions::default(), &SvgDebugOptions::default())
+        .expect("render flowchart")
+        .svg()
+        .to_owned();
+
+        let from_svg = decode_data_points(&svg);
+        assert!(
+            !from_svg.is_empty(),
+            "the emitter must have written data-points for this diagram"
+        );
+        assert_eq!(
+            geometry.len(),
+            from_svg.len(),
+            "every rendered edge must have a structured counterpart"
+        );
+
+        let mut compared = 0;
+        for edge in &geometry {
+            let Some((_, expected)) = from_svg.iter().find(|(id, _)| id == &edge.id) else {
+                continue;
+            };
+            let actual = edge
+                .points
+                .as_ref()
+                .unwrap_or_else(|| panic!("edge {} must have clipped points", edge.id));
+            assert_eq!(actual.len(), expected.len(), "edge {} point count", edge.id);
+            for (index, (point, (ex, ey))) in actual.iter().zip(expected).enumerate() {
+                let (ax, ay) = (point.x, point.y);
+                assert_eq!(ax, *ex, "edge {} point {index} x", edge.id);
+                assert_eq!(ay, *ey, "edge {} point {index} y", edge.id);
+            }
+            compared += 1;
+        }
+        assert_eq!(compared, from_svg.len(), "every SVG edge was compared");
+
+        // The clipped polyline must differ from the layout polyline here, otherwise this test
+        // would be asserting equality of two things that were never different.
+        let layout = prepare(
+            parse_flowchart(source),
+            &LayoutOptions::default(),
+            session(),
+        )
+        .expect("prepare flowchart")
+        .layout_json()
+        .expect("layout json");
+        let layout_edges = layout["layout"]["FlowchartV2"]["edges"]
+            .as_array()
+            .expect("layout edges");
+        let differed = geometry.iter().filter(|edge| {
+            layout_edges
+                .iter()
+                .find(|candidate| candidate["id"] == edge.id.as_str())
+                .and_then(|candidate| candidate["points"].as_array())
+                .zip(edge.points.as_ref())
+                .is_some_and(|(layout_points, clipped)| {
+                    layout_points.len() != clipped.len()
+                        || layout_points.iter().zip(clipped).any(|(l, c)| {
+                            l["x"].as_f64() != Some(c.x) || l["y"].as_f64() != Some(c.y)
+                        })
+                })
+        });
+        assert!(
+            differed.count() > 0,
+            "this diagram must exercise clipping, otherwise it proves nothing"
+        );
+    }
+
+    #[test]
+    fn edge_geometry_json_label_positions_match_emitted_positions() {
+        let cases = [
+            (
+                "issue_176_three_parallel_unequal_labels",
+                "flowchart TD\n    A -->|one| B\n    A -->|two| B\n    A -->|three| B\n",
+                3,
+            ),
+            (
+                "two_parallel_unequal_labels",
+                "flowchart TD\n    A -->|short| B\n    A -->|a substantially wider edge label| B\n",
+                2,
+            ),
+            (
+                "three_parallel_equal_labels",
+                "flowchart TD\n    A -->|same| B\n    A -->|same| B\n    A -->|same| B\n",
+                3,
+            ),
+        ];
+
+        for (case, source, expected_edges) in cases {
+            let geometry = prepare(
+                parse_flowchart(source),
+                &LayoutOptions::default(),
+                session(),
+            )
+            .expect("prepare flowchart")
+            .edge_geometry_json()
+            .expect("edge geometry json");
+            let svg = prepare(
+                parse_flowchart(source),
+                &LayoutOptions::default(),
+                session(),
+            )
+            .expect("prepare flowchart")
+            .render_svg(&SvgRenderOptions::default(), &SvgDebugOptions::default())
+            .expect("render flowchart")
+            .svg()
+            .to_owned();
+            let rendered = decode_edge_label_positions(&svg);
+            let positions: Vec<_> = geometry
+                .iter()
+                .map(|edge| {
+                    let actual = edge.label_position.as_ref().unwrap_or_else(|| {
+                        panic!("{case}: edge {} must have a label position", edge.id)
+                    });
+                    let (rendered_x, rendered_y) = rendered
+                        .get(&edge.id)
+                        .unwrap_or_else(|| panic!("{case}: SVG must contain label {}", edge.id));
+                    (
+                        edge.id.as_str(),
+                        actual.x,
+                        actual.y,
+                        *rendered_x,
+                        *rendered_y,
+                    )
+                })
+                .collect();
+
+            assert_eq!(positions.len(), expected_edges, "{case}: edge count");
+            assert_eq!(
+                rendered.len(),
+                expected_edges,
+                "{case}: rendered label count"
+            );
+
+            // SVG labels are emitted in the root's translated coordinate space, while this API
+            // intentionally reports layout coordinates. Their pairwise deltas must therefore
+            // match exactly even when the whole diagram has a non-zero translation.
+            for left in 0..positions.len() {
+                for right in left + 1..positions.len() {
+                    let (left_id, lx, ly, lrx, lry) = positions[left];
+                    let (right_id, rx, ry, rrx, rry) = positions[right];
+                    assert!(
+                        ((rx - lx) - (rrx - lrx)).abs() < 1e-5,
+                        "{case}: x delta for {left_id} -> {right_id} differs between geometry and SVG"
+                    );
+                    assert!(
+                        ((ry - ly) - (rry - lry)).abs() < 1e-5,
+                        "{case}: y delta for {left_id} -> {right_id} differs between geometry and SVG"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -2869,6 +3115,7 @@ A self-loop-edge@-->|self loop semantic owner keeps wrapped label rows through t
                 &artifact,
                 &SvgRenderOptions::default(),
                 &SvgDebugOptions::default(),
+                None,
             )
             .expect("render self-loop SVG");
             assert!(
@@ -3004,6 +3251,7 @@ linkStyle 0 font-size:12px,font-style:italic
                 &artifact,
                 &SvgRenderOptions::default(),
                 &SvgDebugOptions::default(),
+                None,
             )
             .expect("render Swimlane SVG");
             assert!(

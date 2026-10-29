@@ -1,10 +1,11 @@
-use crate::Result;
 use crate::model::{
     Bounds, IshikawaBranchLayout, IshikawaCauseLabelGroupLayout, IshikawaDiagramLayout,
     IshikawaHeadLayout, IshikawaLabelBoxLayout, IshikawaLineLayout, IshikawaPairLayout,
     IshikawaSubGroupLayout, IshikawaTextLayout,
 };
 use crate::text::{TextMeasurer, TextStyle};
+use crate::theme::PresentationTheme;
+use crate::{Error, Result};
 use merman_core::diagrams::ishikawa::{
     IshikawaDiagramRenderModel, IshikawaNodeRenderModel as IshikawaNode,
 };
@@ -29,7 +30,7 @@ pub(crate) fn layout_ishikawa_diagram_typed(
     measurer: &dyn TextMeasurer,
 ) -> Result<IshikawaDiagramLayout> {
     let cfg = IshikawaConfigView::new(effective_config).layout_settings();
-    let Some(root) = model.root.as_ref() else {
+    let Some(root_id) = model.root else {
         return Ok(IshikawaDiagramLayout {
             bounds: Some(Bounds {
                 min_x: 0.0,
@@ -50,9 +51,19 @@ pub(crate) fn layout_ishikawa_diagram_typed(
         });
     };
 
+    let root = model
+        .nodes
+        .get(root_id)
+        .ok_or_else(|| Error::InvalidModel {
+            message: "ishikawa root ID is out of range".to_string(),
+        })?;
     let mut ctx = LayoutCtx {
         cfg: cfg.clone(),
+        font_family: PresentationTheme::new(effective_config)
+            .ishikawa()
+            .font_family,
         measurer,
+        records: &model.nodes,
         bounds: BoundsAcc::new(),
         head: None,
         spine: None,
@@ -79,8 +90,10 @@ pub(crate) fn layout_ishikawa_diagram_typed(
     }
 
     spine_x -= 20.0;
-    let upper_stats = side_stats(causes.iter().step_by(2));
-    let lower_stats = side_stats(causes.iter().skip(1).step_by(2));
+    let mut seen = vec![false; model.nodes.len()];
+    seen[root_id] = true;
+    let upper_stats = side_stats(&model.nodes, causes.iter().step_by(2), &mut seen)?;
+    let lower_stats = side_stats(&model.nodes, causes.iter().skip(1).step_by(2), &mut seen)?;
     let descendant_total = upper_stats.total + lower_stats.total;
 
     let mut upper_len = SPINE_BASE_LENGTH;
@@ -106,7 +119,7 @@ pub(crate) fn layout_ishikawa_diagram_typed(
         let mut pair_min_text_x = f64::INFINITY;
         let upper = draw_branch(
             &mut ctx,
-            upper_cause,
+            &model.nodes[*upper_cause],
             spine_x,
             spine_y,
             -1.0,
@@ -116,7 +129,7 @@ pub(crate) fn layout_ishikawa_diagram_typed(
         let lower = causes_pair.get(1).map(|cause| {
             draw_branch(
                 &mut ctx,
-                cause,
+                &model.nodes[*cause],
                 spine_x,
                 spine_y,
                 1.0,
@@ -149,28 +162,44 @@ struct SideStats {
     max: usize,
 }
 
-fn side_stats<'a>(nodes: impl Iterator<Item = &'a IshikawaNode>) -> SideStats {
-    nodes.fold(SideStats { total: 0, max: 0 }, |mut stats, node| {
-        let descendants = count_descendants(node);
+fn side_stats<'a>(
+    records: &[IshikawaNode],
+    mut nodes: impl Iterator<Item = &'a usize>,
+    seen: &mut [bool],
+) -> Result<SideStats> {
+    nodes.try_fold(SideStats { total: 0, max: 0 }, |mut stats, &id| {
+        let descendants = count_descendants(records, id, seen)?;
         stats.total += descendants;
         stats.max = stats.max.max(descendants);
-        stats
+        Ok(stats)
     })
 }
 
-fn count_descendants(node: &IshikawaNode) -> usize {
+fn count_descendants(records: &[IshikawaNode], root: usize, seen: &mut [bool]) -> Result<usize> {
     let mut count = 0usize;
-    let mut stack: Vec<&IshikawaNode> = node.children.iter().collect();
-    while let Some(child) = stack.pop() {
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        let Some(node) = records.get(id) else {
+            return Err(Error::InvalidModel {
+                message: "ishikawa child ID is out of range".to_string(),
+            });
+        };
+        if std::mem::replace(&mut seen[id], true) {
+            return Err(Error::InvalidModel {
+                message: "cyclic or repeated ishikawa child relationship".to_string(),
+            });
+        }
         count += 1;
-        stack.extend(child.children.iter());
+        stack.extend(node.children.iter().copied());
     }
-    count
+    Ok(count.saturating_sub(1))
 }
 
 struct LayoutCtx<'a> {
     cfg: IshikawaLayoutSettings,
+    font_family: String,
     measurer: &'a dyn TextMeasurer,
+    records: &'a [IshikawaNode],
     bounds: BoundsAcc,
     head: Option<IshikawaHeadLayout>,
     spine: Option<IshikawaLineLayout>,
@@ -262,6 +291,7 @@ fn draw_branch(
     length: f64,
     pair_min_text_x: &mut f64,
 ) -> IshikawaBranchLayout {
+    let records = ctx.records;
     let children = node.children.as_slice();
     let line_len = length * if children.is_empty() { 0.2 } else { 1.0 };
     let dx = -COS_A * line_len;
@@ -290,7 +320,7 @@ fn draw_branch(
         };
     }
 
-    let flattened = flatten_tree(children, direction);
+    let flattened = flatten_tree(records, children, direction);
     let entry_count = flattened.entries.len();
     let mut ys = vec![start_y; entry_count];
     for (slot, entry_idx) in flattened.y_order.iter().enumerate() {
@@ -433,7 +463,7 @@ struct LabelEntry {
     child_count: usize,
 }
 
-fn flatten_tree(children: &[IshikawaNode], direction: f64) -> FlattenedTree {
+fn flatten_tree(records: &[IshikawaNode], children: &[usize], direction: f64) -> FlattenedTree {
     enum Action<'a> {
         Visit {
             node: &'a IshikawaNode,
@@ -445,23 +475,24 @@ fn flatten_tree(children: &[IshikawaNode], direction: f64) -> FlattenedTree {
 
     fn push_nodes<'a>(
         stack: &mut Vec<Action<'a>>,
-        nodes: &'a [IshikawaNode],
+        records: &'a [IshikawaNode],
+        nodes: &[usize],
         parent_index: isize,
         depth: usize,
         direction: f64,
     ) {
         if direction < 0.0 {
-            for node in nodes {
+            for &id in nodes {
                 stack.push(Action::Visit {
-                    node,
+                    node: &records[id],
                     parent_index,
                     depth,
                 });
             }
         } else {
-            for node in nodes.iter().rev() {
+            for &id in nodes.iter().rev() {
                 stack.push(Action::Visit {
-                    node,
+                    node: &records[id],
                     parent_index,
                     depth,
                 });
@@ -474,7 +505,7 @@ fn flatten_tree(children: &[IshikawaNode], direction: f64) -> FlattenedTree {
         y_order: Vec::new(),
     };
     let mut stack = Vec::new();
-    push_nodes(&mut stack, children, -1, 2, direction);
+    push_nodes(&mut stack, records, children, -1, 2, direction);
 
     while let Some(action) = stack.pop() {
         match action {
@@ -496,6 +527,7 @@ fn flatten_tree(children: &[IshikawaNode], direction: f64) -> FlattenedTree {
                     if child_count > 0 {
                         push_nodes(
                             &mut stack,
+                            records,
                             &node.children,
                             idx as isize,
                             depth + 1,
@@ -507,6 +539,7 @@ fn flatten_tree(children: &[IshikawaNode], direction: f64) -> FlattenedTree {
                     if child_count > 0 {
                         push_nodes(
                             &mut stack,
+                            records,
                             &node.children,
                             idx as isize,
                             depth + 1,
@@ -590,24 +623,35 @@ fn text_layout(
 ) -> IshikawaTextLayout {
     let lines = split_lines(text);
     let line_height = ctx.cfg.font_size * 1.05;
-    let measure_style = ishikawa_text_measure_style(class_name, ctx.cfg.font_size);
+    let measure_style =
+        ishikawa_text_measure_style(class_name, ctx.cfg.font_size, &ctx.font_family);
     let horizontal = ishikawa_text_bbox_x(ctx, &lines, &measure_style, class_name, anchor);
     let width = horizontal.left + horizontal.right;
     let single_height = ishikawa_text_bbox_height_px(class_name, ctx.cfg.font_size);
-    let height = if lines.is_empty() {
+    let compatibility_height = if lines.is_empty() {
         single_height
     } else {
         (((lines.len() - 1) as f64 * line_height) + single_height).max(single_height)
     };
 
     let min_x = x - horizontal.left;
-    let min_y = match vertical_mode {
+    let compatibility_min_y = match vertical_mode {
         VerticalMode::Middle => {
-            y - height / 2.0 - ishikawa_middle_bbox_y_offset_px(class_name, ctx.cfg.font_size)
+            y - compatibility_height / 2.0
+                - ishikawa_middle_bbox_y_offset_px(class_name, ctx.cfg.font_size)
         }
-        VerticalMode::Baseline => y - height,
+        VerticalMode::Baseline => y - compatibility_height,
         VerticalMode::Hanging => y,
     };
+    let (min_y, height) = ishikawa_measured_vertical_bounds(
+        ctx.measurer,
+        &lines,
+        &measure_style,
+        line_height,
+        y,
+        vertical_mode,
+    )
+    .unwrap_or((compatibility_min_y, compatibility_height));
 
     IshikawaTextLayout {
         text: text.to_string(),
@@ -627,15 +671,53 @@ fn text_layout(
     }
 }
 
-fn ishikawa_text_measure_style(class_name: &str, font_size: f64) -> TextStyle {
+fn ishikawa_measured_vertical_bounds(
+    measurer: &dyn TextMeasurer,
+    lines: &[String],
+    style: &TextStyle,
+    line_height: f64,
+    y: f64,
+    vertical_mode: VerticalMode,
+) -> Option<(f64, f64)> {
+    if lines.is_empty() {
+        return None;
+    }
+    let first_baseline = y - lines.len().saturating_sub(1) as f64 * line_height / 2.0;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for (index, line) in lines.iter().enumerate() {
+        let offset = match vertical_mode {
+            VerticalMode::Middle => {
+                measurer.measure_svg_raw_text_middle_bbox_y_offset_px(line, style)?
+            }
+            VerticalMode::Baseline => {
+                measurer.measure_svg_raw_text_bbox_y_offset_px(line, style)?
+            }
+            VerticalMode::Hanging => {
+                measurer.measure_svg_raw_text_hanging_bbox_y_offset_px(line, style)?
+            }
+        };
+        let height = measurer
+            .measure_svg_raw_text_bbox_height_px(line, style)
+            .max(0.0);
+        let row_y = first_baseline + index as f64 * line_height + offset;
+        min_y = min_y.min(row_y);
+        max_y = max_y.max(row_y + height);
+    }
+    Some((min_y, (max_y - min_y).max(0.0)))
+}
+
+fn ishikawa_text_measure_style(class_name: &str, font_size: f64, font_family: &str) -> TextStyle {
     if class_name == "ishikawa-head-label" {
         TextStyle {
+            font_family: Some(font_family.to_string()),
             font_size: 14.0,
             font_weight: Some("600".to_string()),
             ..Default::default()
         }
     } else {
         TextStyle {
+            font_family: Some(font_family.to_string()),
             font_size,
             ..Default::default()
         }
@@ -835,5 +917,117 @@ impl BoundsAcc {
             max_x: self.max_x + padding,
             max_y: self.max_y + padding,
         })
+    }
+}
+
+#[cfg(test)]
+mod font_style_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn text_measurement_uses_the_render_theme_family_and_head_weight() {
+        let config = json!({
+            "fontFamily": "Cousine, sans-serif",
+            "themeVariables": {"fontFamily": "Different, sans-serif"}
+        });
+        let family = PresentationTheme::new(&config).ishikawa().font_family;
+        assert_eq!(family, "Cousine, sans-serif");
+
+        let head = ishikawa_text_measure_style("ishikawa-head-label", 18.0, &family);
+        assert_eq!(head.font_family.as_deref(), Some(family.as_str()));
+        assert_eq!(head.font_size, 14.0);
+        assert_eq!(head.font_weight.as_deref(), Some("600"));
+
+        let cause = ishikawa_text_measure_style("ishikawa-label cause", 18.0, &family);
+        assert_eq!(cause.font_family.as_deref(), Some(family.as_str()));
+        assert_eq!(cause.font_size, 18.0);
+        assert_eq!(cause.font_weight, None);
+    }
+
+    #[test]
+    fn multiline_vertical_geometry_uses_profile_bbox_offsets_and_actual_row_spacing() {
+        struct VerticalProbe;
+
+        impl TextMeasurer for VerticalProbe {
+            fn measure(&self, _text: &str, _style: &TextStyle) -> crate::text::TextMetrics {
+                panic!("SVG vertical facts must not use generic measurement")
+            }
+
+            fn measure_svg_raw_text_bbox_height_px(&self, _text: &str, _style: &TextStyle) -> f64 {
+                40.0
+            }
+
+            fn measure_svg_raw_text_bbox_y_offset_px(
+                &self,
+                _text: &str,
+                _style: &TextStyle,
+            ) -> Option<f64> {
+                Some(-30.0)
+            }
+
+            fn measure_svg_raw_text_middle_bbox_y_offset_px(
+                &self,
+                _text: &str,
+                _style: &TextStyle,
+            ) -> Option<f64> {
+                Some(-18.0)
+            }
+
+            fn measure_svg_raw_text_hanging_bbox_y_offset_px(
+                &self,
+                _text: &str,
+                _style: &TextStyle,
+            ) -> Option<f64> {
+                Some(2.0)
+            }
+        }
+
+        let lines = vec!["Alpha".to_string(), "Beta".to_string()];
+        let style = TextStyle::default();
+        assert_eq!(
+            ishikawa_measured_vertical_bounds(
+                &VerticalProbe,
+                &lines,
+                &style,
+                21.0,
+                100.0,
+                VerticalMode::Middle,
+            ),
+            Some((71.5, 61.0))
+        );
+        assert_eq!(
+            ishikawa_measured_vertical_bounds(
+                &VerticalProbe,
+                &lines,
+                &style,
+                21.0,
+                100.0,
+                VerticalMode::Baseline,
+            ),
+            Some((59.5, 61.0))
+        );
+        assert_eq!(
+            ishikawa_measured_vertical_bounds(
+                &VerticalProbe,
+                &lines,
+                &style,
+                21.0,
+                100.0,
+                VerticalMode::Hanging,
+            ),
+            Some((91.5, 61.0))
+        );
+        assert!(
+            ishikawa_measured_vertical_bounds(
+                &crate::text::DeterministicTextMeasurer::default(),
+                &lines,
+                &style,
+                21.0,
+                100.0,
+                VerticalMode::Middle,
+            )
+            .is_none()
+        );
     }
 }

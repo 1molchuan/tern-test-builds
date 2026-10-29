@@ -40,8 +40,9 @@
 //! after the flow: `position: fixed`, or absolute against a containing
 //! block further up), or an absolutely positioned child of a block, flex or
 //! grid container whose border-box size comes from its style alone
-//! (definite `width`/`height` or both insets of an axis). After the root
-//! pass, the latter's last layout request is repeated from its stored input;
+//! (definite `width`/`height`, or both insets of an axis it stretches
+//! across). After the root pass, the latter's last layout request is
+//! repeated from its stored input;
 //! when its size or its scrollable overflow as its parent sees it changes,
 //! the chain above it is invalidated up to the next boundary (or the root)
 //! and laid out in turn, so the result matches a full relayout. A restyled

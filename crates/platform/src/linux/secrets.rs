@@ -28,6 +28,9 @@
 
 use std::{
 	collections::HashMap,
+	future::{Future, poll_fn},
+	num::NonZeroUsize,
+	pin::Pin,
 	sync::{
 		LazyLock,
 		atomic::{AtomicBool, Ordering},
@@ -39,15 +42,14 @@ use aes_gcm::{
 	Aes256Gcm, KeyInit,
 	aead::{AeadInOut, inout::InOutBuf},
 };
+use futures_core::Stream as _;
 use parking_lot::Mutex;
 use stencil_encoding::hex;
 use stencil_thread::{Builder, Qos};
 use zbus::{
-	MatchRule,
-	blocking::{Connection, MessageIterator, connection::Builder as BusBuilder},
-	export::serde::Serialize,
-	message::Type as MessageType,
-	zvariant::{DynamicDeserialize, DynamicType, OwnedObjectPath, OwnedValue, Value},
+	Connection, DynamicType, MatchRule, Message, MessageStream, OwnedObjectPath, OwnedVariant,
+	Variant, connection::Builder as BusBuilder, export::serde::Serialize, fdo,
+	message::Type as MessageType, wire::DynamicDeserialize,
 };
 
 use crate::HostError;
@@ -131,11 +133,13 @@ impl Bus {
 		B: Serialize + DynamicType,
 		R: for<'d> DynamicDeserialize<'d>,
 	{
-		self
-			.conn
-			.call_method(Some(SECRETS), path, Some(iface), method, body)
-			.and_then(|reply| reply.body().deserialize())
-			.map_err(|error| Self::failed(method, &error))
+		wait(
+			self
+				.conn
+				.call_method(Some(SECRETS), path, Some(iface), method, body),
+		)
+		.and_then(|reply| reply.body().deserialize())
+		.map_err(|error| Self::failed(method, &error))
 	}
 
 	/// [`Bus::call`] for a method that answers nothing.
@@ -143,11 +147,13 @@ impl Bus {
 	where
 		B: Serialize + DynamicType,
 	{
-		self
-			.conn
-			.call_method(Some(SECRETS), path, Some(iface), method, body)
-			.map(drop)
-			.map_err(|error| Self::failed(method, &error))
+		wait(
+			self
+				.conn
+				.call_method(Some(SECRETS), path, Some(iface), method, body),
+		)
+		.map(drop)
+		.map_err(|error| Self::failed(method, &error))
 	}
 
 	/// [`failure`] of `method`, dropping the connection so the next call
@@ -157,6 +163,19 @@ impl Bus {
 		*BUS.lock() = None;
 		failure
 	}
+}
+
+/// Waits on the calling thread for `future`, a call or a wait on the bus.
+/// The connection's own work (reading its socket, its timeouts) runs on the
+/// I/O runtime it was built on, so this never blocks that runtime's thread.
+fn wait<F: Future>(future: F) -> F::Output {
+	pollster::block_on(future)
+}
+
+/// The next message of `stream`, waiting for it; `None` once the connection
+/// closed.
+fn next(stream: &mut MessageStream) -> Option<zbus::Result<Message>> {
+	wait(poll_fn(|cx| Pin::new(&mut *stream).poll_next(cx)))
 }
 
 /// The Secret Service did not answer within [`TIMEOUT`].
@@ -174,17 +193,16 @@ fn failure(method: &str, error: &zbus::Error) -> HostError {
 		UNRESPONSIVE.store(true, Ordering::Relaxed);
 		return unresponsive();
 	}
-	if let zbus::Error::MethodError(name, ..) = error {
-		match name.as_str() {
-			"org.freedesktop.DBus.Error.ServiceUnknown" => {
-				tracing::debug!("no Secret Service on the session bus");
-				return HostError::Failed(String::from(NO_SERVICE));
-			},
-			"org.freedesktop.Secret.Error.IsLocked" => {
-				return HostError::Locked(String::from("the keyring holding it is locked"));
-			},
-			_ => {},
-		}
+	if let zbus::Error::FDO(reply) = error
+		&& let fdo::Error::ServiceUnknown(_) = **reply
+	{
+		tracing::debug!("no Secret Service on the session bus");
+		return HostError::Failed(String::from(NO_SERVICE));
+	}
+	if let zbus::Error::MethodError(name, ..) = error
+		&& name.as_str() == "org.freedesktop.Secret.Error.IsLocked"
+	{
+		return HostError::Locked(String::from("the keyring holding it is locked"));
 	}
 	tracing::warn!(method, %error, "the Secret Service failed");
 	HostError::Failed(format!("the Secret Service failed ({method}): {error}"))
@@ -202,17 +220,20 @@ fn bus() -> Result<Bus, HostError> {
 		return Ok(bus.clone());
 	}
 	let _span = tracing::debug_span!("secret_service_open").entered();
-	let conn = BusBuilder::session()
-		.and_then(|builder| builder.method_timeout(TIMEOUT).build())
-		.map_err(|error| {
-			tracing::warn!(%error, "cannot reach the session D-Bus");
-			HostError::Failed(format!("cannot reach the session D-Bus: {error}"))
-		})?;
-	let plain = ("plain", Value::from(""));
-	let (_, session): (OwnedValue, OwnedObjectPath) = conn
-		.call_method(Some(SECRETS), SERVICE_PATH, Some(SERVICE), "OpenSession", &plain)
-		.and_then(|reply| reply.body().deserialize())
-		.map_err(|error| failure("OpenSession", &error))?;
+	let conn = {
+		// The connection's tasks and timers run on the shared I/O runtime.
+		let _runtime = stencil_thread::io(Qos::User).enter();
+		wait(BusBuilder::session().method_timeout(TIMEOUT).build())
+	}
+	.map_err(|error| {
+		tracing::warn!(%error, "cannot reach the session D-Bus");
+		HostError::Failed(format!("cannot reach the session D-Bus: {error}"))
+	})?;
+	let plain = ("plain", Variant::from(""));
+	let (_, session): (OwnedVariant, OwnedObjectPath) =
+		wait(conn.call_method(Some(SECRETS), SERVICE_PATH, Some(SERVICE), "OpenSession", &plain))
+			.and_then(|reply| reply.body().deserialize())
+			.map_err(|error| failure("OpenSession", &error))?;
 	let bus = Bus { conn, session };
 	*open = Some(bus.clone());
 	Ok(bus)
@@ -265,19 +286,20 @@ fn prompt_through(bus: &Bus, prompt: &OwnedObjectPath) -> Result<(), HostError> 
 	let rule = MatchRule::builder()
 		.msg_type(MessageType::Signal)
 		.interface(PROMPT)
-		.and_then(|rule| rule.member("Completed"))
-		.and_then(|rule| rule.path(prompt.as_str()))
-		.map_err(watch)?
-		.build();
-	let completed = MessageIterator::for_match_rule(rule, &bus.conn, Some(8)).map_err(watch)?;
+		.member("Completed")
+		.path(prompt.as_str())
+		.build()
+		.map_err(watch)?;
+	let mut completed =
+		wait(MessageStream::for_match_rule(rule, &bus.conn, NonZeroUsize::new(8))).map_err(watch)?;
 	let (tx, rx) = flume::bounded(1);
 	Builder::new("stencil-secret-prompt", Qos::User)
 		.spawn(move || {
-			for message in completed {
+			while let Some(message) = next(&mut completed) {
 				let Ok(message) = message else {
 					break;
 				};
-				if let Ok((dismissed, _)) = message.body().deserialize::<(bool, OwnedValue)>() {
+				if let Ok((dismissed, _)) = message.body().deserialize::<(bool, OwnedVariant)>() {
 					let _ = tx.send(dismissed);
 					break;
 				}
@@ -314,8 +336,10 @@ fn default_collection(bus: &Bus) -> Result<OwnedObjectPath, HostError> {
 	if collection.as_str() != NO_OBJECT {
 		return Ok(collection);
 	}
-	let properties =
-		HashMap::from([("org.freedesktop.Secret.Collection.Label", Value::from("Default keyring"))]);
+	let properties = HashMap::from([(
+		"org.freedesktop.Secret.Collection.Label",
+		Variant::from("Default keyring"),
+	)]);
 	let (collection, prompt): (OwnedObjectPath, OwnedObjectPath) =
 		bus.call(SERVICE_PATH, SERVICE, "CreateCollection", &(properties, "default"))?;
 	if collection.as_str() != NO_OBJECT {
@@ -358,8 +382,8 @@ pub fn set(service: &str, account: &str, secret: &[u8]) -> Result<(), HostError>
 	unlock(&bus, std::slice::from_ref(&collection))?;
 	let attributes = HashMap::from([("service", service), ("account", account)]);
 	let properties = HashMap::from([
-		("org.freedesktop.Secret.Item.Label", Value::from(service)),
-		("org.freedesktop.Secret.Item.Attributes", Value::from(attributes)),
+		("org.freedesktop.Secret.Item.Label", Variant::from(service)),
+		("org.freedesktop.Secret.Item.Attributes", Variant::from(attributes)),
 	]);
 	let (_, prompt): (OwnedObjectPath, OwnedObjectPath) =
 		bus.call(collection.as_str(), COLLECTION, "CreateItem", &(properties, value, true))?;

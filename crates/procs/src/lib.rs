@@ -71,7 +71,8 @@ pub fn capacity() -> Capacity {
 	let cpus = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
 	let sys = System::new_with_specifics(
 		RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram()),
-	);
+	)
+	.expect("sysinfo has a backend on every `SUPPORTED` platform");
 	Capacity { cpus, memory: sys.total_memory() }
 }
 
@@ -148,9 +149,10 @@ pub struct Totals {
 	pub swap_total:   u64,
 	/// GPU device utilization 0..=100, when known.
 	pub gpu:          Option<f32>,
-	/// Unix load averages over 1, 5 and 15 minutes; `None` on Windows.
+	/// Unix load averages over 1, 5 and 15 minutes; `None` on Windows or
+	/// when the system doesn't report them.
 	pub load:         Option<[f64; 3]>,
-	/// Seconds since boot.
+	/// Seconds since boot; 0 when the system doesn't report it.
 	pub uptime:       u64,
 }
 

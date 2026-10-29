@@ -1570,3 +1570,26 @@ fn set_lazy_false_lays_out_every_skippable_element() {
 	d.flush();
 	assert!(children.iter().all(|&c| d.node(c).layout.has_box));
 }
+
+#[test]
+fn absolute_column_flex_lays_items_out_at_its_shrink_to_fit_width() {
+	// Stencil's canvas hint: centered by `left/top: 50%` and a transform, its
+	// height must come from items laid out at its final width, or the
+	// transform moves it off center.
+	let mut d = doc(
+		".cv{position:relative;width:161px;height:770px}.hint{position:absolute;left:50%;top:50%;\
+		 display:flex;flex-direction:column;align-items:center}.wide{flex:none;width:197px;height:\
+		 20px}.wrap{display:flex;flex-wrap:wrap}.wrap>div{flex:none;width:90px;height:20px}",
+	);
+	let body = d.body();
+	let cv = el(&mut d, body, Tag::Div, "cv");
+	let hint = el(&mut d, cv, Tag::Div, "hint");
+	el(&mut d, hint, Tag::Div, "wide");
+	let wrap = el(&mut d, hint, Tag::Div, "wrap");
+	for _ in 0..4 {
+		el(&mut d, wrap, Tag::Div, "");
+	}
+	d.flush();
+	assert_eq!(d.box_size(wrap), [197.0, 40.0], "two 90px boxes a line");
+	assert_eq!(d.box_size(hint), [197.0, 60.0]);
+}

@@ -355,10 +355,9 @@ impl Run {
 					return Ok(Outcome::Rows { sql: self.trimmed(start, stmt_end).1 });
 				}
 				// It writes: run it once here rather than in the grid.
-				let columns: Vec<String> = stmt.column_names().into_iter().map(str::to_owned).collect();
+				let columns: Vec<String> = stmt.column_names().map(str::to_owned).collect();
 				let decltypes = stmt
 					.columns()
-					.iter()
 					.map(|c| c.decl_type().map(str::to_owned))
 					.collect();
 				let mut rows = Rows { columns, decltypes, rows: Vec::new() };

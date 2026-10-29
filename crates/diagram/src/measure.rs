@@ -117,6 +117,21 @@ impl TextMeasurer for Mono {
 			.measure_wrapped_with_advances(text, style, max_width, wrap_mode, &|ch| self.extra_em(ch))
 	}
 
+	/// One decoded line of an HTML label, as its wrapping measures candidate
+	/// lines: no markup or line breaks left to read, and soft hyphens
+	/// (U+00AD) the line did not break at have no advance.
+	fn measure_html_line_width_px(&self, text: &str, style: &TextStyle) -> f64 {
+		let font_size = style.font_size.max(1.0);
+		let (count, extra_em) = text
+			.chars()
+			.filter(|&ch| ch != '\u{00ad}')
+			.fold((0_usize, 0.0), |(count, extra_em), ch| {
+				(count + 1, extra_em + self.extra_em(ch).unwrap_or(0.0))
+			});
+		let uniform = count as f64 * font_size * Self::at(style).char_width_factor;
+		(uniform + extra_em * font_size).max(0.0)
+	}
+
 	/// mermaid's `calculateTextDimensions` measures the whitespace-collapsed
 	/// text and rounds the SVG text box.
 	fn measure_mermaid_calculate_text_dimensions(

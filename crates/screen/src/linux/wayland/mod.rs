@@ -30,7 +30,7 @@ use std::{
 
 use parking_lot::Mutex;
 use stencil_thread::{Builder, Qos};
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::{OwnedObjectPath, Variant};
 
 use crate::{
 	Button, Display, Failure, FailureKind,
@@ -422,7 +422,7 @@ impl Source for Wayland {
 				return Ok(());
 			}
 			let px = self.px(live);
-			let finish = HashMap::from([("finish", Value::from(false))]);
+			let finish = HashMap::from([("finish", Variant::from(false))]);
 			let body = (&live.session, finish, f64::from(dx) * px, f64::from(dy) * px);
 			self.portal.notify("NotifyPointerAxis", &body)?;
 			live.chores.scrolled();
@@ -501,7 +501,7 @@ impl Drop for Wayland {
 }
 
 /// No options (`a{sv}`).
-fn options() -> HashMap<&'static str, Value<'static>> {
+fn options() -> HashMap<&'static str, Variant<'static>> {
 	HashMap::new()
 }
 

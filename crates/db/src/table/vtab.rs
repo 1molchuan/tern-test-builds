@@ -154,7 +154,7 @@ unsafe impl VTabCursor for Cursor<'_> {
 		guarded(|| {
 			self
 				.scan
-				.value(&self.table.source, i as usize, |v| ctx.set_result(&ToSqlOutput::Borrowed(v)))
+				.value(&self.table.source, i as usize, |v| ctx.set_result(ToSqlOutput::Borrowed(v)))
 		})?
 	}
 

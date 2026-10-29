@@ -5,7 +5,7 @@ use crate::resources::{OperationWorkMeter, RenderResourcePolicy};
 use crate::svg::IconRegistry;
 use crate::text::{
     DeterministicTextMeasurer, TextMeasurer, TextMetrics, TextStyle, WrapMode,
-    append_text_width_em, estimate_text_width_em, is_html_collapsible_ascii_whitespace,
+    append_text_width_em, estimate_text_width_em,
 };
 use crate::{RenderCapability, RenderCapabilityPolicy};
 use merman_core::runtime::{OperationContext, OperationTiming, RuntimePolicy, RuntimePolicyError};
@@ -221,6 +221,17 @@ impl BuiltinTextMeasurementOperationCarrier {
             _ => None,
         }
     }
+
+    pub(crate) fn into_html_line_width(self, style: &TextStyle) -> Option<BuiltinHtmlLineWidth> {
+        match (self.profile, self.phase, self.operation) {
+            (
+                BuiltinTextMeasurementProfile::Deterministic,
+                TextMeasurementPhase::Wrap,
+                TextMeasurementOperation::CanvasMeasureTextWidth,
+            ) => Some(BuiltinHtmlLineWidth::deterministic(style, 0.0)),
+            _ => None,
+        }
+    }
 }
 
 /// Private authority for one complete rich HTML measurement operation.
@@ -248,11 +259,9 @@ impl InlineHtmlMeasurementCarrier {
         self.builtin.is_some()
     }
 
-    pub(crate) fn begin_inline_html_width(
-        self,
-        style: &TextStyle,
-    ) -> Option<BuiltinInlineHtmlWidth> {
-        self.builtin.map(|_| BuiltinInlineHtmlWidth::new(style))
+    pub(crate) fn begin_inline_html_width(self, style: &TextStyle) -> Option<BuiltinHtmlLineWidth> {
+        self.builtin
+            .map(|_| BuiltinHtmlLineWidth::deterministic(style, 0.0))
     }
 }
 
@@ -261,6 +270,86 @@ struct BuiltinInlineRawLineWidth {
     font_size: f64,
     committed_em: f64,
     pending_grapheme: String,
+}
+
+/// Streaming width of a decoded, single HTML line for a qualified built-in wrapping route.
+///
+/// Retain only the final extendable grapheme rather than remeasure every growing candidate.
+/// The input is already decoded text: literal `<br>` spellings are never interpreted as markup.
+/// U+00AD retains its shaping boundary with zero advance until a discretionary break is selected.
+/// Other scalar-count semantics stay unchanged for uniform-advance profiles.
+#[derive(Debug, Clone)]
+pub(crate) struct BuiltinHtmlLineWidth {
+    source: BuiltinHtmlLineWidthSource,
+    #[cfg(test)]
+    pub(crate) pushed_chunks: usize,
+}
+
+#[derive(Debug, Clone)]
+enum BuiltinHtmlLineWidthSource {
+    Heuristic(BuiltinInlineRawLineWidth),
+    Uniform {
+        font_size: f64,
+        char_width_factor: f64,
+        char_count: usize,
+    },
+}
+
+impl BuiltinHtmlLineWidth {
+    pub(crate) fn deterministic(style: &TextStyle, char_width_factor: f64) -> Self {
+        let source = if char_width_factor == 0.0 {
+            BuiltinHtmlLineWidthSource::Heuristic(BuiltinInlineRawLineWidth::new(style))
+        } else {
+            BuiltinHtmlLineWidthSource::Uniform {
+                font_size: style.font_size.max(1.0),
+                char_width_factor,
+                char_count: 0,
+            }
+        };
+        Self {
+            source,
+            #[cfg(test)]
+            pushed_chunks: 0,
+        }
+    }
+
+    pub(crate) fn push_text(&mut self, text: &str) {
+        #[cfg(test)]
+        {
+            self.pushed_chunks = self.pushed_chunks.saturating_add(1);
+        }
+        match &mut self.source {
+            BuiltinHtmlLineWidthSource::Heuristic(line) => line.push_text(text),
+            BuiltinHtmlLineWidthSource::Uniform { char_count, .. } => {
+                *char_count =
+                    char_count.saturating_add(text.chars().filter(|ch| *ch != '\u{00ad}').count());
+            }
+        }
+    }
+
+    pub(crate) fn width_px(&self) -> f64 {
+        let width = match &self.source {
+            BuiltinHtmlLineWidthSource::Heuristic(line) => line.width_px(),
+            BuiltinHtmlLineWidthSource::Uniform {
+                font_size,
+                char_width_factor,
+                char_count,
+            } => *char_count as f64 * *font_size * *char_width_factor,
+        };
+        // An unwrapped built-in HTML measurement starts its maximum-width fold at zero.
+        width.max(0.0)
+    }
+
+    pub(crate) fn reset(&mut self) {
+        #[cfg(test)]
+        {
+            self.pushed_chunks = 0;
+        }
+        match &mut self.source {
+            BuiltinHtmlLineWidthSource::Heuristic(line) => line.reset(),
+            BuiltinHtmlLineWidthSource::Uniform { char_count, .. } => *char_count = 0,
+        }
+    }
 }
 
 /// Streaming `getComputedTextLength()` state for a qualified built-in SVG text route.
@@ -346,11 +435,6 @@ impl BuiltinInlineRawLineWidth {
         }
     }
 
-    fn push_char(&mut self, ch: char) {
-        let mut encoded = [0_u8; 4];
-        self.push_text(ch.encode_utf8(&mut encoded));
-    }
-
     fn width_px(&self) -> f64 {
         (self.committed_em + estimate_text_width_em(&self.pending_grapheme)) * self.font_size
     }
@@ -358,197 +442,6 @@ impl BuiltinInlineRawLineWidth {
     fn reset(&mut self) {
         self.committed_em = 0.0;
         self.pending_grapheme.clear();
-    }
-}
-
-#[derive(Debug, Clone)]
-struct BuiltinNormalizedTextWidth {
-    line: BuiltinInlineRawLineWidth,
-    max_width_px: f64,
-    pending_blank_width_px: f64,
-    line_index: usize,
-    line_has_non_whitespace: bool,
-}
-
-impl BuiltinNormalizedTextWidth {
-    fn new(line: BuiltinInlineRawLineWidth) -> Self {
-        Self {
-            line,
-            max_width_px: 0.0,
-            pending_blank_width_px: 0.0,
-            line_index: 0,
-            line_has_non_whitespace: false,
-        }
-    }
-
-    fn push_char(&mut self, ch: char) {
-        if ch == '\n' {
-            self.finish_line();
-            return;
-        }
-
-        if !is_html_collapsible_ascii_whitespace(ch) && !self.line_has_non_whitespace {
-            // Completed whitespace-only lines cease to be trailing as soon as a later visible
-            // scalar arrives. This mirrors `normalized_text_lines` trimming only the final blank
-            // suffix while retaining interior whitespace-only lines.
-            self.max_width_px = self.max_width_px.max(self.pending_blank_width_px);
-            self.pending_blank_width_px = 0.0;
-            self.line_has_non_whitespace = true;
-        }
-        self.line.push_char(ch);
-    }
-
-    fn push_text(&mut self, text: &str) {
-        let mut start = 0usize;
-        for (index, ch) in text.char_indices() {
-            if ch != '\n' {
-                continue;
-            }
-            self.push_line_segment(&text[start..index]);
-            self.finish_line();
-            start = index + ch.len_utf8();
-        }
-        self.push_line_segment(&text[start..]);
-    }
-
-    fn push_line_segment(&mut self, text: &str) {
-        if text.is_empty() {
-            return;
-        }
-        if !self.line_has_non_whitespace
-            && text
-                .chars()
-                .any(|ch| !is_html_collapsible_ascii_whitespace(ch))
-        {
-            self.max_width_px = self.max_width_px.max(self.pending_blank_width_px);
-            self.pending_blank_width_px = 0.0;
-            self.line_has_non_whitespace = true;
-        }
-        self.line.push_text(text);
-    }
-
-    fn finish_line(&mut self) {
-        let width = self.line.width_px();
-        if self.line_index == 0 || self.line_has_non_whitespace {
-            self.max_width_px = self.max_width_px.max(width);
-        } else {
-            self.pending_blank_width_px = self.pending_blank_width_px.max(width);
-        }
-        self.line_index = self.line_index.saturating_add(1);
-        self.line_has_non_whitespace = false;
-        self.line.reset();
-    }
-
-    fn finished_width_px(&self) -> f64 {
-        if self.line_index == 0 || self.line_has_non_whitespace {
-            self.max_width_px.max(self.line.width_px())
-        } else {
-            // `DeterministicTextMeasurer::normalized_text_lines` removes the trailing blank
-            // suffix, but always retains the first logical line (already committed above).
-            self.max_width_px
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum InlineHtmlBreakState {
-    AfterLt,
-    AfterB,
-    AfterBr,
-    AfterSlash,
-}
-
-#[derive(Debug, Clone)]
-struct PendingInlineHtmlBreak {
-    state: InlineHtmlBreakState,
-    literal: BuiltinNormalizedTextWidth,
-}
-
-/// Exact streaming width state for a qualified built-in HTML measurement route.
-///
-/// Mermaid's pinned `createText.ts:addHtmlSpan` decodes HTML into a real span, so a valid `<br>`
-/// contributes a DOM line break before `getBoundingClientRect()`. This state follows the selected
-/// built-in backend's grapheme accumulation order and its existing `normalized_text_lines`
-/// behavior, without retaining or rescanning the potentially unbounded whitespace in an
-/// incomplete tag. It intentionally recognizes only ASCII space, tab, CR, and LF inside `<br>`;
-/// the wider ECMAScript `\s` set and browser text shaping remain bounded browser residuals.
-#[derive(Debug, Clone)]
-pub(crate) struct BuiltinInlineHtmlWidth {
-    normalized: BuiltinNormalizedTextWidth,
-    pending_break: Option<PendingInlineHtmlBreak>,
-}
-
-impl BuiltinInlineHtmlWidth {
-    fn new(style: &TextStyle) -> Self {
-        Self {
-            normalized: BuiltinNormalizedTextWidth::new(BuiltinInlineRawLineWidth::new(style)),
-            pending_break: None,
-        }
-    }
-
-    pub(crate) fn push_text(&mut self, text: &str) {
-        if self.pending_break.is_none() && !text.contains('<') {
-            self.normalized.push_text(text);
-            return;
-        }
-        for ch in text.chars() {
-            self.push_char(ch);
-        }
-    }
-
-    fn push_char(&mut self, ch: char) {
-        let mut current = Some(ch);
-        while let Some(ch) = current.take() {
-            let Some(mut pending) = self.pending_break.take() else {
-                if ch == '<' {
-                    let mut literal = self.normalized.clone();
-                    literal.push_char(ch);
-                    self.pending_break = Some(PendingInlineHtmlBreak {
-                        state: InlineHtmlBreakState::AfterLt,
-                        literal,
-                    });
-                } else {
-                    self.normalized.push_char(ch);
-                }
-                continue;
-            };
-
-            match pending.state {
-                InlineHtmlBreakState::AfterLt if matches!(ch, 'b' | 'B') => {
-                    pending.literal.push_char(ch);
-                    pending.state = InlineHtmlBreakState::AfterB;
-                    self.pending_break = Some(pending);
-                }
-                InlineHtmlBreakState::AfterB if matches!(ch, 'r' | 'R') => {
-                    pending.literal.push_char(ch);
-                    pending.state = InlineHtmlBreakState::AfterBr;
-                    self.pending_break = Some(pending);
-                }
-                InlineHtmlBreakState::AfterBr if matches!(ch, ' ' | '\t' | '\r' | '\n') => {
-                    pending.literal.push_char(ch);
-                    self.pending_break = Some(pending);
-                }
-                InlineHtmlBreakState::AfterBr if ch == '/' => {
-                    pending.literal.push_char(ch);
-                    pending.state = InlineHtmlBreakState::AfterSlash;
-                    self.pending_break = Some(pending);
-                }
-                InlineHtmlBreakState::AfterBr | InlineHtmlBreakState::AfterSlash if ch == '>' => {
-                    self.normalized.push_char('\n');
-                }
-                _ => {
-                    self.normalized = pending.literal;
-                    current = Some(ch);
-                }
-            }
-        }
-    }
-
-    pub(crate) fn width_px(&self) -> f64 {
-        self.pending_break.as_ref().map_or_else(
-            || self.normalized.finished_width_px(),
-            |pending| pending.literal.finished_width_px(),
-        )
     }
 }
 
@@ -816,6 +709,16 @@ pub type HostMeasurementResult = Result<Option<HostTextMeasurement>, HostTextMea
 /// recorded as [`HostFallbackReason::Invalid`].
 pub trait HostTextMeasurer: Send + Sync {
     fn measure(&self, request: HostTextMeasurementRequest<'_>) -> HostMeasurementResult;
+
+    /// Measures within the active render operation. Existing host adapters may ignore control;
+    /// native adapters use it to checkpoint bounded shaping and wrapping work.
+    fn measure_with_control(
+        &self,
+        request: HostTextMeasurementRequest<'_>,
+        _control: &OperationControl,
+    ) -> HostMeasurementResult {
+        self.measure(request)
+    }
 }
 
 #[derive(Clone)]
@@ -946,6 +849,12 @@ impl CancelledTextMeasurement for f64 {
     }
 }
 
+impl CancelledTextMeasurement for Option<f64> {
+    fn cancelled() -> Self {
+        None
+    }
+}
+
 impl CancelledTextMeasurement for (f64, f64) {
     fn cancelled() -> Self {
         (0.0, 0.0)
@@ -986,6 +895,9 @@ impl RoutedTextMeasurer<'_> {
             | TextMeasurementOperation::SimpleBBoxWidth
             | TextMeasurementOperation::RawBBoxWidth
             | TextMeasurementOperation::RawBBoxHeight
+            | TextMeasurementOperation::RawBBoxYOffset
+            | TextMeasurementOperation::RawMiddleBBoxYOffset
+            | TextMeasurementOperation::RawHangingBBoxYOffset
             | TextMeasurementOperation::BoundingClientRectWidth
             | TextMeasurementOperation::TspanBBoxWidth
             | TextMeasurementOperation::TspanBBoxHeight
@@ -1006,7 +918,14 @@ impl RoutedTextMeasurer<'_> {
         &self,
         operation: TextMeasurementOperation,
     ) -> Option<BuiltinTextMeasurementOperationCarrier> {
-        let phase = self.phase_for(operation);
+        self.builtin_operation_carrier_for_phase(self.phase_for(operation), operation)
+    }
+
+    fn builtin_operation_carrier_for_phase(
+        &self,
+        phase: TextMeasurementPhase,
+        operation: TextMeasurementOperation,
+    ) -> Option<BuiltinTextMeasurementOperationCarrier> {
         match &self.policy.routes[phase.index()] {
             TextMeasurementRouteConfig::Profile(profile) => {
                 profile
@@ -1048,7 +967,7 @@ impl RoutedTextMeasurer<'_> {
             TextMeasurementRouteConfig::Host {
                 backend, fallback, ..
             } => {
-                let attempt = backend.measure(request);
+                let attempt = backend.measure_with_control(request, self.work_meter.control());
                 if let Some(cancelled) = self.controlled_cancellation_value() {
                     return cancelled;
                 }
@@ -1130,6 +1049,32 @@ impl TextMeasurer for RoutedTextMeasurer<'_> {
     ) -> Option<BuiltinSvgComputedLength> {
         self.builtin_operation_carrier(TextMeasurementOperation::ComputedLength)
             .and_then(|carrier| carrier.into_svg_computed_length(style))
+    }
+
+    #[allow(private_interfaces)]
+    fn begin_html_line_width(&self, style: &TextStyle) -> Option<BuiltinHtmlLineWidth> {
+        self.builtin_operation_carrier_for_phase(
+            TextMeasurementPhase::Wrap,
+            TextMeasurementOperation::CanvasMeasureTextWidth,
+        )
+        .and_then(|carrier| carrier.into_html_line_width(style))
+    }
+
+    fn measure_html_line_width_px(&self, text: &str, style: &TextStyle) -> f64 {
+        // A candidate is already decoded, single-line text. Use its raw advance without
+        // normalizing it as a complete HTML label, while retaining the Wrap route and callbacks.
+        self.resolve(
+            HostTextMeasurementRequest {
+                operation: TextMeasurementOperation::CanvasMeasureTextWidth,
+                phase: TextMeasurementPhase::Wrap,
+                text,
+                style,
+                max_width: None,
+                wrap_mode: WrapMode::HtmlLike,
+            },
+            decode_host_length,
+            |profile| profile.measure_html_line_width_px(text, style),
+        )
     }
 
     fn measure(&self, text: &str, style: &TextStyle) -> TextMetrics {
@@ -1262,6 +1207,56 @@ impl TextMeasurer for RoutedTextMeasurer<'_> {
         )
     }
 
+    fn measure_svg_raw_text_bbox_y_offset_px(&self, text: &str, style: &TextStyle) -> Option<f64> {
+        self.resolve(
+            self.request(
+                TextMeasurementOperation::RawBBoxYOffset,
+                text,
+                style,
+                None,
+                WrapMode::SvgLike,
+            ),
+            |value| decode_host_length(value).map(Some),
+            |profile| profile.measure_svg_raw_text_bbox_y_offset_px(text, style),
+        )
+    }
+
+    fn measure_svg_raw_text_middle_bbox_y_offset_px(
+        &self,
+        text: &str,
+        style: &TextStyle,
+    ) -> Option<f64> {
+        self.resolve(
+            self.request(
+                TextMeasurementOperation::RawMiddleBBoxYOffset,
+                text,
+                style,
+                None,
+                WrapMode::SvgLike,
+            ),
+            |value| decode_host_length(value).map(Some),
+            |profile| profile.measure_svg_raw_text_middle_bbox_y_offset_px(text, style),
+        )
+    }
+
+    fn measure_svg_raw_text_hanging_bbox_y_offset_px(
+        &self,
+        text: &str,
+        style: &TextStyle,
+    ) -> Option<f64> {
+        self.resolve(
+            self.request(
+                TextMeasurementOperation::RawHangingBBoxYOffset,
+                text,
+                style,
+                None,
+                WrapMode::SvgLike,
+            ),
+            |value| decode_host_length(value).map(Some),
+            |profile| profile.measure_svg_raw_text_hanging_bbox_y_offset_px(text, style),
+        )
+    }
+
     fn measure_svg_tspan_text_bbox_width_px(&self, text: &str, style: &TextStyle) -> f64 {
         self.resolve(
             self.request(
@@ -1287,6 +1282,20 @@ impl TextMeasurer for RoutedTextMeasurer<'_> {
             ),
             decode_host_length,
             |profile| profile.measure_svg_tspan_text_bbox_height_px(text, style),
+        )
+    }
+
+    fn measure_svg_preserved_tspan_text_bbox_width_px(&self, text: &str, style: &TextStyle) -> f64 {
+        self.resolve(
+            self.request(
+                TextMeasurementOperation::TspanBBoxWidth,
+                text,
+                style,
+                None,
+                WrapMode::HtmlLike,
+            ),
+            decode_host_length,
+            |profile| profile.measure_svg_preserved_tspan_text_bbox_width_px(text, style),
         )
     }
 
@@ -1919,6 +1928,9 @@ mod tests {
                 (16, "canvas-measure-text-width"),
                 (17, "create-text-middle-bbox-y-offset"),
                 (18, "raw-bbox-height"),
+                (19, "raw-bbox-y-offset"),
+                (20, "raw-middle-bbox-y-offset"),
+                (21, "raw-hanging-bbox-y-offset"),
             ]
         );
     }
@@ -2148,6 +2160,40 @@ mod tests {
 
     struct OperationAwareHost {
         operations: Arc<Mutex<Vec<TextMeasurementOperation>>>,
+    }
+
+    #[test]
+    fn preserved_tspan_width_reuses_operation_seven_with_explicit_whitespace_mode() {
+        struct PreservedTspanHost;
+
+        impl HostTextMeasurer for PreservedTspanHost {
+            fn measure(&self, request: HostTextMeasurementRequest<'_>) -> HostMeasurementResult {
+                assert_eq!(request.operation, TextMeasurementOperation::TspanBBoxWidth);
+                assert_eq!(request.operation.external_code(), 7);
+                assert_eq!(request.phase, TextMeasurementPhase::SvgBBox);
+                assert_eq!(request.text, "a  b");
+                assert_eq!(request.max_width, None);
+                assert_eq!(request.wrap_mode, WrapMode::HtmlLike);
+                Ok(Some(HostTextMeasurement::Length(37.5)))
+            }
+        }
+
+        let policy = TextMeasurementPolicy::host_display_with_fallback(
+            identity("test.preserved-tspan-host", "v1", &[]),
+            Arc::new(PreservedTspanHost),
+            [TextMeasurementPhase::SvgBBox],
+            deterministic_profile(),
+        );
+        let session = RenderEnvironment::deterministic()
+            .with_text_measurement_policy(policy)
+            .begin_session()
+            .expect("begin render session");
+        assert_eq!(
+            session
+                .text_measurer(TextMeasurementPhase::Layout)
+                .measure_svg_preserved_tspan_text_bbox_width_px("a  b", &TextStyle::default()),
+            37.5,
+        );
     }
 
     impl HostTextMeasurer for OperationAwareHost {
@@ -2547,7 +2593,7 @@ mod tests {
     }
 
     #[test]
-    fn builtin_inline_stream_matches_backend_order_and_supported_br_normalization() {
+    fn builtin_inline_stream_preserves_decoded_candidates_and_backend_order() {
         fn assert_cases(
             backend: &dyn TextMeasurer,
             carrier: InlineHtmlMeasurementCarrier,
@@ -2556,9 +2602,7 @@ mod tests {
         ) {
             for (text, chunks) in cases {
                 assert_eq!(chunks.concat(), *text);
-                let expected = backend
-                    .measure_wrapped(text, style, None, WrapMode::HtmlLike)
-                    .width;
+                let expected = backend.measure_html_line_width_px(text, style);
                 let mut streamed = carrier
                     .begin_inline_html_width(style)
                     .expect("built-in carrier starts a streaming width");
@@ -2622,9 +2666,8 @@ mod tests {
         );
         let long_whitespace = " ".repeat(8_192);
         let long_break = format!("wide<br{long_whitespace}/>tail");
-        let expected = DeterministicTextMeasurer::default()
-            .measure_wrapped(&long_break, &style, None, WrapMode::HtmlLike)
-            .width;
+        let expected =
+            DeterministicTextMeasurer::default().measure_html_line_width_px(&long_break, &style);
         let mut streamed = deterministic_carrier
             .begin_inline_html_width(&style)
             .expect("deterministic carrier starts a streaming width");
@@ -2695,6 +2738,379 @@ mod tests {
             streamed.reset();
             assert_eq!(streamed.width_px(), 0.0);
         }
+    }
+
+    #[test]
+    fn raw_soft_hyphens_bound_the_pending_shaping_cluster() {
+        let style = TextStyle {
+            font_size: 10.0,
+            ..TextStyle::default()
+        };
+        let mut width = BuiltinInlineRawLineWidth::new(&style);
+        for index in 1..=8192 {
+            width.push_text("👩\u{200d}\u{00ad}");
+            assert!(width.pending_grapheme.len() <= '\u{00ad}'.len_utf8());
+            assert_eq!(width.width_px(), index as f64 * 10.0);
+            let snapshot = width.clone();
+            assert!(snapshot.pending_grapheme.len() <= '\u{00ad}'.len_utf8());
+        }
+        width.push_text("👩");
+        assert_eq!(width.width_px(), 81930.0);
+    }
+
+    #[test]
+    fn builtin_html_line_stream_preserves_decoded_unicode_width_and_rollback() {
+        let style = TextStyle {
+            font_size: 16.0,
+            ..TextStyle::default()
+        };
+        let cases: &[(&str, &[&str])] = &[
+            ("AVATAR office", &["A", "VAT", "AR ", "office"]),
+            ("A\u{301}مرحبا世界", &["A", "\u{301}", "مرحبا", "世", "界"]),
+            ("👩‍🔬", &["👩", "\u{200d}", "🔬"]),
+            ("👨‍👩‍👧‍👦", &["👨", "\u{200d}👩‍", "👧", "\u{200d}👦"]),
+            ("👍🏽", &["👍", "🏽"]),
+            ("🇨🇳", &["🇨", "🇳"]),
+            ("1️⃣", &["1", "\u{fe0f}", "\u{20e3}"]),
+            ("😀\u{fe0e}", &["😀", "\u{fe0e}"]),
+            ("alphabeta\u{200b}", &["alpha", "beta", "\u{200b}"]),
+            (
+                " a  b\t\u{00a0}\u{2002}",
+                &[" a", "  b", "\t", "\u{00a0}", "\u{2002}"],
+            ),
+        ];
+
+        for char_width_factor in [0.0, 0.6] {
+            let backend = DeterministicTextMeasurer {
+                char_width_factor,
+                ..DeterministicTextMeasurer::default()
+            };
+            for (text, chunks) in cases {
+                assert_eq!(chunks.concat(), *text);
+                let mut streamed = BuiltinHtmlLineWidth::deterministic(&style, char_width_factor);
+                let mut prefix = String::new();
+                for chunk in *chunks {
+                    prefix.push_str(chunk);
+                    streamed.push_text(chunk);
+                    let expected = backend
+                        .measure_wrapped(&prefix, &style, None, WrapMode::HtmlLike)
+                        .width;
+                    assert_eq!(
+                        streamed.width_px().to_bits(),
+                        expected.to_bits(),
+                        "factor={char_width_factor}, text={text:?}, prefix={prefix:?}"
+                    );
+                }
+
+                let checkpoint = streamed.clone();
+                streamed.push_text("A");
+                assert!(streamed.width_px() > checkpoint.width_px());
+                streamed = checkpoint;
+                let expected = backend
+                    .measure_wrapped(text, &style, None, WrapMode::HtmlLike)
+                    .width;
+                assert_eq!(streamed.width_px().to_bits(), expected.to_bits());
+                streamed.reset();
+                assert_eq!(streamed.width_px(), 0.0);
+                streamed.push_text("A");
+                assert_eq!(
+                    streamed.width_px().to_bits(),
+                    backend
+                        .measure_wrapped("A", &style, None, WrapMode::HtmlLike)
+                        .width
+                        .to_bits()
+                );
+            }
+        }
+
+        // HTML has already been decoded before a line reaches this accumulator. A label such
+        // as `&lt;br&gt;` must keep its literal spelling rather than introduce another line.
+        let mut literal = BuiltinHtmlLineWidth::deterministic(&style, 0.0);
+        literal.push_text("a<br>b");
+        assert_eq!(
+            literal.width_px().to_bits(),
+            (estimate_text_width_em("a<br>b") * style.font_size).to_bits()
+        );
+        assert_ne!(
+            literal.width_px().to_bits(),
+            DeterministicTextMeasurer::default()
+                .measure_wrapped("a<br>b", &style, None, WrapMode::HtmlLike)
+                .width
+                .to_bits()
+        );
+    }
+
+    #[test]
+    fn builtin_html_line_stream_uses_wrap_canvas_route_and_keeps_opaque_routes_observable() {
+        let style = TextStyle::default();
+        for (phase, operation) in [
+            (
+                TextMeasurementPhase::Layout,
+                TextMeasurementOperation::CanvasMeasureTextWidth,
+            ),
+            (
+                TextMeasurementPhase::Wrap,
+                TextMeasurementOperation::Wrapped,
+            ),
+            (
+                TextMeasurementPhase::Wrap,
+                TextMeasurementOperation::ComputedLength,
+            ),
+            (
+                TextMeasurementPhase::Wrap,
+                TextMeasurementOperation::WrappedWithRawWidth,
+            ),
+        ] {
+            assert!(
+                BuiltinTextMeasurementOperationCarrier {
+                    profile: BuiltinTextMeasurementProfile::Deterministic,
+                    phase,
+                    operation,
+                }
+                .into_html_line_width(&style)
+                .is_none()
+            );
+        }
+
+        let builtin_session = RenderEnvironment::deterministic()
+            .begin_session()
+            .expect("begin built-in session");
+        for default_phase in TextMeasurementPhase::ALL {
+            assert!(
+                builtin_session
+                    .text_measurer(default_phase)
+                    .begin_html_line_width(&style)
+                    .is_some(),
+                "decoded HTML candidates always belong to the Wrap phase"
+            );
+        }
+
+        // Even a deterministic backend remains opaque when admitted as an ordinary custom
+        // profile; concrete operation authority comes from the route, not its backend type.
+        let custom = TextMeasurementProfile::new(
+            identity("test.custom-deterministic", "v1", &[]),
+            Arc::new(DeterministicTextMeasurer::default()),
+        );
+        let custom_wrap_session = RenderEnvironment::deterministic()
+            .with_text_measurement_policy(
+                TextMeasurementPolicy::deterministic()
+                    .with_profile_for_phase(TextMeasurementPhase::Wrap, custom.clone()),
+            )
+            .begin_session()
+            .expect("begin custom Wrap session");
+        let custom_wrap = custom_wrap_session.text_measurer(TextMeasurementPhase::ComputedLength);
+        assert!(custom_wrap.begin_html_line_width(&style).is_none());
+        assert!(custom_wrap.begin_svg_text_computed_length(&style).is_some());
+
+        let custom_layout_session = RenderEnvironment::deterministic()
+            .with_text_measurement_policy(
+                TextMeasurementPolicy::deterministic()
+                    .with_profile_for_phase(TextMeasurementPhase::Layout, custom.clone()),
+            )
+            .begin_session()
+            .expect("begin custom Layout session");
+        assert!(
+            custom_layout_session
+                .text_measurer(TextMeasurementPhase::Layout)
+                .begin_html_line_width(&style)
+                .is_some(),
+            "the ordinary Canvas Layout route does not own decoded HTML candidates"
+        );
+
+        let custom_computed_session = RenderEnvironment::deterministic()
+            .with_text_measurement_policy(
+                TextMeasurementPolicy::deterministic()
+                    .with_profile_for_phase(TextMeasurementPhase::ComputedLength, custom),
+            )
+            .begin_session()
+            .expect("begin custom ComputedLength session");
+        let custom_computed = custom_computed_session.text_measurer(TextMeasurementPhase::Layout);
+        assert!(custom_computed.begin_html_line_width(&style).is_some());
+        assert!(
+            custom_computed
+                .begin_svg_text_computed_length(&style)
+                .is_none()
+        );
+
+        let host_session = RenderEnvironment::deterministic()
+            .with_text_measurement_policy(TextMeasurementPolicy::host_display(
+                identity("test.host", "v1", &[]),
+                Arc::new(DecliningHost),
+                [TextMeasurementPhase::Wrap],
+            ))
+            .begin_session()
+            .expect("begin host Wrap session");
+        assert!(
+            host_session
+                .text_measurer(TextMeasurementPhase::ComputedLength)
+                .begin_html_line_width(&style)
+                .is_none(),
+            "a built-in fallback cannot bypass host measurement attempts"
+        );
+        assert!(host_session.text_measurement_report().entries().is_empty());
+
+        let callback = DeterministicTextMeasurer::default()
+            .with_width_callback(|text, _style| text.chars().count() as f64);
+        assert!(callback.begin_html_line_width(&style).is_none());
+        assert!(SpecializedProfile.begin_html_line_width(&style).is_none());
+    }
+
+    #[test]
+    fn decoded_html_line_probe_keeps_wrap_canvas_host_routing_and_fallback_provenance() {
+        struct DecodedLineHost {
+            calls: Arc<AtomicUsize>,
+            measurement: Option<HostTextMeasurement>,
+        }
+
+        impl HostTextMeasurer for DecodedLineHost {
+            fn measure(&self, request: HostTextMeasurementRequest<'_>) -> HostMeasurementResult {
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                assert_eq!(
+                    request.operation,
+                    TextMeasurementOperation::CanvasMeasureTextWidth
+                );
+                assert_eq!(request.phase, TextMeasurementPhase::Wrap);
+                assert_eq!(request.text, "a<br>b");
+                assert_eq!(request.max_width, None);
+                assert_eq!(request.wrap_mode, WrapMode::HtmlLike);
+                Ok(self.measurement)
+            }
+        }
+
+        let style = TextStyle::default();
+        let text = "a<br>b";
+        let fallback_width =
+            DeterministicTextMeasurer::default().measure_html_line_width_px(text, &style);
+        for (measurement, expected, outcome) in [
+            (
+                Some(HostTextMeasurement::Length(73.25)),
+                73.25,
+                TextMeasurementRouteOutcome::Host,
+            ),
+            (
+                None,
+                fallback_width,
+                TextMeasurementRouteOutcome::Fallback(HostFallbackReason::Missing),
+            ),
+            (
+                Some(HostTextMeasurement::Metrics(metrics(100.0))),
+                fallback_width,
+                TextMeasurementRouteOutcome::Fallback(HostFallbackReason::Invalid),
+            ),
+        ] {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let session = RenderEnvironment::deterministic()
+                .with_text_measurement_policy(TextMeasurementPolicy::host_display(
+                    identity("test.decoded-line-host", "v1", &[]),
+                    Arc::new(DecodedLineHost {
+                        calls: Arc::clone(&calls),
+                        measurement,
+                    }),
+                    [TextMeasurementPhase::Wrap],
+                ))
+                .begin_session()
+                .expect("begin decoded line host session");
+            let measurer = session.text_measurer(TextMeasurementPhase::ComputedLength);
+            assert_eq!(measurer.measure_html_line_width_px(text, &style), expected);
+            assert_eq!(calls.load(Ordering::Relaxed), 1);
+            let report = session.text_measurement_report();
+            assert_eq!(report.entries().len(), 1);
+            let provenance = report.entries()[0].provenance();
+            assert_eq!(provenance.phase, TextMeasurementPhase::Wrap);
+            assert_eq!(
+                provenance.operation,
+                TextMeasurementOperation::CanvasMeasureTextWidth
+            );
+            match outcome {
+                TextMeasurementRouteOutcome::Host => {
+                    assert_eq!(provenance.source, TextMeasurementSource::Host);
+                    assert_eq!(provenance.fallback_reason, None);
+                }
+                TextMeasurementRouteOutcome::Fallback(reason) => {
+                    assert_eq!(provenance.source, TextMeasurementSource::Profile);
+                    assert_eq!(provenance.fallback_reason, Some(reason));
+                }
+                TextMeasurementRouteOutcome::Profile => unreachable!("host-only test cases"),
+            }
+        }
+
+        let custom_session = RenderEnvironment::deterministic()
+            .with_text_measurement_policy(
+                TextMeasurementPolicy::deterministic().with_profile_for_phase(
+                    TextMeasurementPhase::Wrap,
+                    TextMeasurementProfile::new(
+                        identity("test.specialized-decoded-line", "v1", &[]),
+                        Arc::new(SpecializedProfile),
+                    ),
+                ),
+            )
+            .begin_session()
+            .expect("begin custom decoded line session");
+        assert_eq!(
+            custom_session
+                .text_measurer(TextMeasurementPhase::Layout)
+                .measure_html_line_width_px(text, &style),
+            13.0,
+            "a custom profile retains its complete wrapped-measurement default"
+        );
+    }
+
+    #[test]
+    fn decoded_html_line_cancellation_skips_fallback_and_future_wrap_probes() {
+        struct CancellingDecodedLineHost(Arc<AtomicUsize>);
+
+        impl HostTextMeasurer for CancellingDecodedLineHost {
+            fn measure(&self, _request: HostTextMeasurementRequest<'_>) -> HostMeasurementResult {
+                panic!("decoded line requests must carry the active session control");
+            }
+
+            fn measure_with_control(
+                &self,
+                request: HostTextMeasurementRequest<'_>,
+                control: &OperationControl,
+            ) -> HostMeasurementResult {
+                assert_eq!(request.phase, TextMeasurementPhase::Wrap);
+                assert_eq!(
+                    request.operation,
+                    TextMeasurementOperation::CanvasMeasureTextWidth
+                );
+                self.0.fetch_add(1, Ordering::Relaxed);
+                control.cancel();
+                Ok(None)
+            }
+        }
+
+        let control = OperationControl::new();
+        let host_calls = Arc::new(AtomicUsize::new(0));
+        let fallback_calls = Arc::new(AtomicUsize::new(0));
+        let fallback = TextMeasurementProfile::new(
+            identity("test.cancelled-html-line-fallback", "v1", &[]),
+            Arc::new(CountingFallback(Arc::clone(&fallback_calls))),
+        );
+        let session = RenderEnvironment::deterministic()
+            .with_text_measurement_policy(TextMeasurementPolicy::host_display_with_fallback(
+                identity("test.cancelling-html-line", "v1", &[]),
+                Arc::new(CancellingDecodedLineHost(Arc::clone(&host_calls))),
+                [TextMeasurementPhase::Wrap],
+                fallback,
+            ))
+            .begin_session_with_control(control)
+            .expect("begin controlled decoded line session");
+        let measurer = session
+            .controlled_text_measurer(TextMeasurementPhase::SvgBBox, OperationPhase::Postprocess);
+        let style = TextStyle::default();
+        assert_eq!(measurer.measure_html_line_width_px("a<br>b", &style), 0.0);
+        assert_eq!(
+            measurer.measure_html_line_width_px("next candidate", &style),
+            0.0
+        );
+        assert_eq!(host_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(fallback_calls.load(Ordering::Relaxed), 0);
+        assert!(session.text_measurement_report().entries().is_empty());
+        assert!(matches!(
+            session.checkpoint(OperationPhase::Postprocess),
+            Err(crate::Error::Cancelled(_))
+        ));
     }
 
     #[test]
@@ -2874,6 +3290,46 @@ mod tests {
     struct CancellingMissingHost {
         calls: Arc<AtomicUsize>,
         control: OperationControl,
+    }
+
+    struct ActiveOperationHost;
+
+    impl HostTextMeasurer for ActiveOperationHost {
+        fn measure(&self, _request: HostTextMeasurementRequest<'_>) -> HostMeasurementResult {
+            panic!("session must provide its canonical control");
+        }
+
+        fn measure_with_control(
+            &self,
+            _request: HostTextMeasurementRequest<'_>,
+            control: &OperationControl,
+        ) -> HostMeasurementResult {
+            control.cancel();
+            Ok(None)
+        }
+    }
+
+    #[test]
+    fn host_adapter_receives_the_active_session_control() {
+        let control = OperationControl::new();
+        let policy = TextMeasurementPolicy::host_display(
+            identity("test.active-operation", "v1", &[]),
+            Arc::new(ActiveOperationHost),
+            TextMeasurementPhase::ALL,
+        );
+        let session = RenderEnvironment::deterministic()
+            .with_text_measurement_policy(policy)
+            .begin_session_with_control(control.clone())
+            .expect("begin session");
+        let metrics = session
+            .controlled_text_measurer(TextMeasurementPhase::Layout, OperationPhase::Layout)
+            .measure("label", &TextStyle::default());
+        assert_eq!(metrics.width, 0.0);
+        assert!(
+            control
+                .terminal_checkpoint_at(OperationPhase::Layout)
+                .is_err()
+        );
     }
 
     impl HostTextMeasurer for CancellingMissingHost {

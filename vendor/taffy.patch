@@ -1,0 +1,129 @@
+Stencil's patch on taffy 0.15.1 (crates.io), vendored as vendor/taffy.
+
+Breaks a flex line only past a 1/64 px overshoot (browsers lay out in 1/64 px
+units): a container as wide as its items sums their sizes in another order, so
+its width could come out a rounding error under the line's sum and wrap the
+last item below the one line it measured.
+
+Adds a flex item's margins after its padding-border floor when sizing the
+container's main size (the definite line-length sum and the min-content wrap
+sum), so a negative margin pulls the item's outer length below its padding
+instead of being dropped. 0.15 does this for intrinsic contributions only
+(upstream #1164).
+
+Sizes an auto-sized absolutely positioned box width first, then its height
+laid out at that width (CSS 2 §10.3.7, then §10.6.4; src/compute/oof.rs).
+0.15 measured both axes in one pass at the available width: a column flex
+container reported its items' heights at that width while its own width came
+out wider (an item's min-content exceeding it), so a box centered with
+`translate(-50%, -50%)` sat off center. Covered by stencil-ui's
+`absolute_column_flex_lays_items_out_at_its_shrink_to_fit_width`.
+
+Drop each once upstream ships it.
+
+Reapply on a fresh copy of a newer taffy:
+`patch -p1 -d vendor/taffy < vendor/taffy.patch`.
+
+--- a/src/compute/flexbox.rs
++++ b/src/compute/flexbox.rs
+@@ -1299,7 +1299,11 @@
+                             // So first item in the line does not contribute a gap to the line length
+                             let gap_contribution = if idx == 0 { 0.0 } else { main_axis_gap };
+                             line_length += child.hypothetical_outer_size.main(constants.dir) + gap_contribution;
+-                            line_length > main_axis_available_space && idx != 0
++                            // stencil patch: a line breaks past a sub-pixel overshoot only (browsers
++                            // lay out in 1/64 px units). A container as wide as its items sums their
++                            // sizes in another order, so its width could come out a rounding error
++                            // under this sum, wrapping the last item below the one line it measured.
++                            line_length > main_axis_available_space + 1.0 / 64.0 && idx != 0
+                         })
+                         .map(|(idx, _)| idx)
+                         .unwrap_or(flex_items.len());
+@@ -1432,9 +1436,11 @@
+                 let main_axis_gap = constants.gap.main(constants.dir);
+                 let item_main_length = |child: &FlexItem| {
+                     let padding_border_sum = (child.padding + child.border).main_axis_sum(constants.dir);
+-                    (child.flex_basis.maybe_max(child.min_size.main(constants.dir))
+-                        + child.margin.main_axis_sum(constants.dir))
+-                    .max(padding_border_sum)
++                    // stencil patch: margins apply after the padding-border floor (as upstream
++                    // #1164 does for intrinsic contributions): a negative margin pulls the item's
++                    // outer length below its padding instead of being dropped.
++                    child.flex_basis.maybe_max(child.min_size.main(constants.dir)).max(padding_border_sum)
++                        + child.margin.main_axis_sum(constants.dir)
+                 };
+                 let longest_line_length: f32 = lines
+                     .iter()
+@@ -1498,9 +1504,9 @@
+                             .iter()
+                             .map(|child| {
+                                 let padding_border_sum = (child.padding + child.border).main_axis_sum(constants.dir);
+-                                (child.flex_basis.maybe_max(child.min_size.main(constants.dir))
+-                                    + child.margin.main_axis_sum(constants.dir))
+-                                .max(padding_border_sum)
++                                // stencil patch: margins after the padding-border floor, as above.
++                                child.flex_basis.maybe_max(child.min_size.main(constants.dir)).max(padding_border_sum)
++                                    + child.margin.main_axis_sum(constants.dir)
+                             })
+                             .sum::<f32>();
+                         total_target_size + line_main_axis_gap
+--- a/src/compute/oof.rs
++++ b/src/compute/oof.rs
+@@ -4,7 +4,7 @@
+ //! child's containing block). Instead they emit [`OofCandidate`] records which bubble up the tree
+ //! via [`LayoutOutput::oof_candidates`](crate::LayoutOutput) until they reach the box's containing
+ //! block, which lays the box out using the routine in this module.
+-use crate::geometry::{Line, Point, Rect, Size};
++use crate::geometry::{AbsoluteAxis, Line, Point, Rect, Size};
+ use crate::style::{
+     AlignItemsKeyword, AlignSelf, AlignmentSafety, AvailableSpace, ContainingBlockClaims, CoreStyle, OofItemStyle,
+     Overflow,
+@@ -639,18 +639,39 @@
+         }
+     }
+ 
++    // stencil patch: the fit-content width first, then the height of the box laid out at that
++    // width (CSS 2 §10.3.7, then §10.6.4). Measured together, a column flex container reports
++    // its items' heights at the available width while its width comes out wider (an item's
++    // min-content exceeds it), so a box centered by `translate(-50%, -50%)` sat off center.
+     let final_size = match (known_dimensions.width, known_dimensions.height) {
+         (Some(width), Some(height)) => Size { width, height },
+         _ => {
+-            let measured_size = tree.measure_child_size_both(
+-                candidate.node,
+-                known_dimensions,
+-                area_size.map(Some),
+-                available_space,
+-                SizingMode::ContentSize,
+-                Line::FALSE,
+-            );
+-            known_dimensions.unwrap_or(measured_size)
++            let width = known_dimensions.width.unwrap_or_else(|| {
++                tree.measure_child_size(
++                    candidate.node,
++                    known_dimensions,
++                    area_size.map(Some),
++                    available_space,
++                    SizingMode::ContentSize,
++                    AbsoluteAxis::Horizontal,
++                    Line::FALSE,
++                )
++            });
++            let known_dimensions = Size { width: Some(width), height: known_dimensions.height }
++                .maybe_apply_aspect_ratio(aspect_ratio)
++                .maybe_clamp(min_size, max_size);
++            let height = known_dimensions.height.unwrap_or_else(|| {
++                tree.measure_child_size(
++                    candidate.node,
++                    known_dimensions,
++                    area_size.map(Some),
++                    available_space,
++                    SizingMode::ContentSize,
++                    AbsoluteAxis::Vertical,
++                    Line::FALSE,
++                )
++            });
++            Size { width: known_dimensions.width.unwrap_or(width), height }
+         }
+     }
+     .maybe_clamp(min_size, max_size);

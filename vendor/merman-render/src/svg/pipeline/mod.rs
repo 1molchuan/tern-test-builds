@@ -9,8 +9,8 @@ mod static_validation;
 pub(crate) use builtin::util::{
     SvgTagScanner, checkpoint_loop, end_tag_name, escape_xml_attr_with_checkpoints,
     escape_xml_text_with_checkpoints, extract_exact_double_quoted_attr_with_checkpoints,
-    find_tag_end_with_checkpoints, find_with_checkpoints, rfind_with_checkpoints, start_tag_name,
-    trim_with_checkpoints,
+    find_tag_end_with_checkpoints, find_with_checkpoints, next_svg_quoted_attr_with_checkpoints,
+    rfind_with_checkpoints, start_tag_name, trim_with_checkpoints,
 };
 pub use builtin::{
     CssOverridePolicy, CssOverridePostprocessor, ForeignObjectFallbackPostprocessor,
@@ -94,6 +94,11 @@ use std::sync::Arc;
 
 pub trait SvgPostprocessor: Send + Sync {
     fn name(&self) -> &'static str;
+
+    /// Host CSS injected by this pass after layout, when applicable.
+    fn scoped_css(&self) -> Option<&str> {
+        None
+    }
 
     fn process<'a>(
         &self,
@@ -326,6 +331,15 @@ impl SvgPipeline {
         P: SvgPostprocessor + 'static,
     {
         self.postprocessors.push(Arc::new(postprocessor));
+    }
+
+    /// Whether the pipeline injects host CSS after text layout has completed.
+    pub fn has_scoped_css(&self) -> bool {
+        self.postprocessors.iter().any(|postprocessor| {
+            postprocessor
+                .scoped_css()
+                .is_some_and(|css| !css.trim().is_empty())
+        })
     }
 
     pub fn process<'a>(&self, svg: &'a str, session: &RenderSession) -> Result<Cow<'a, str>> {

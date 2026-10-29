@@ -50,8 +50,10 @@ windows.workspace = true
 
 # Linux hosts: X11, and Wayland through the desktop portal over PipeWire.
 [target.'cfg(target_os = "linux")'.dependencies]
+futures-core.workspace = true
 libc.workspace = true
 libloading.workspace = true
+pollster.workspace = true
 x11rb.workspace = true
 zbus.workspace = true
 

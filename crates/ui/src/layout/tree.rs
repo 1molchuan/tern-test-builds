@@ -10,11 +10,12 @@ use std::rc::Rc;
 
 use slotmap::{Key, KeyData};
 use taffy::{
-	AvailableSpace, BlockContext, Cache, CacheTree, CollapsibleMarginSet, Display, Layout,
-	LayoutBlockContainer, LayoutFlexboxContainer, LayoutGridContainer, LayoutInput, LayoutOutput,
-	LayoutPartialTree, Line, Overflow, Point, Rect, RequestedAxis, ResolveOrZero, RunMode, Size,
-	SizingMode, Style, TraversePartialTree, compute_block_layout, compute_cached_layout,
-	compute_flexbox_layout, compute_grid_layout, compute_hidden_layout, compute_leaf_layout,
+	AvailableSpace, BlockContext, Cache, CacheTree, CollapsibleMarginSet, DetailedGridInfo,
+	DetailedLayoutInfo, Display, Layout, LayoutBlockContainer, LayoutContainingBlock,
+	LayoutFlexboxContainer, LayoutGridContainer, LayoutInput, LayoutOutput, LayoutPartialTree, Line,
+	Overflow, Point, Rect, RequestedAxis, ResolveOrZero, RunMode, Size, SizingMode, Style,
+	TraversePartialTree, compute_block_layout, compute_cached_layout, compute_flexbox_layout,
+	compute_grid_layout, compute_hidden_layout, compute_leaf_layout, compute_oof_layout,
 	compute_root_layout,
 };
 
@@ -265,6 +266,10 @@ pub(super) struct Tree<'a> {
 	/// While emitting: whether the subtree being written holds out-of-flow
 	/// boxes ([`BoxData::escapes`]).
 	pub escapes: bool,
+	/// Grid lines of the grid containers being laid out that position
+	/// absolute children, from the grid algorithm until their out-of-flow
+	/// pass ([`Tree::place_out_of_flow`]) places those in their grid areas.
+	pub grids:   Vec<(taffy::NodeId, DetailedLayoutInfo<String>)>,
 }
 
 impl Tree<'_> {
@@ -386,8 +391,13 @@ impl Tree<'_> {
 				height: inputs.known_dimensions.height.map(|h| h.max(pb.height)),
 			};
 		}
-		let output =
-			compute_cached_layout(self, id, inputs, |tree, id, inputs| tree.uncached(id, inputs, ctx));
+		let output = compute_cached_layout(self, id, inputs, |tree, id, inputs| {
+			let mut output = tree.uncached(id, inputs, ctx);
+			if inputs.run_mode == RunMode::PerformLayout {
+				tree.place_out_of_flow(id, &mut output);
+			}
+			output
+		});
 		if asked.run_mode == RunMode::PerformLayout
 			&& let Ref::Node(n) = decode(id)
 		{
@@ -395,10 +405,20 @@ impl Tree<'_> {
 			let data = &mut self.doc.nodes[n].layout.data;
 			if data.absolute {
 				data.performed = pass;
-				data.last = Some((asked, output));
+				data.last = Some((asked, output.clone()));
 			}
 		}
 		output
+	}
+
+	/// Lays out the absolute children a container's layout left to Taffy's
+	/// out-of-flow pass: they are its Taffy children only when it is their
+	/// containing block ([`build_children`]), and every in-flow box claims
+	/// them (`Position::Relative`), so none bubble further up. Runs on the
+	/// cache-miss path, as a cached layout keeps them placed.
+	fn place_out_of_flow(&mut self, id: taffy::NodeId, output: &mut LayoutOutput) {
+		compute_oof_layout(self, id, output);
+		self.grids.retain(|(grid, _)| *grid != id);
 	}
 
 	/// Runs the layout algorithm of `id`'s box kind.
@@ -1719,6 +1739,48 @@ impl LayoutGridContainer for Tree<'_> {
 	fn get_grid_child_style(&self, id: taffy::NodeId) -> Self::GridItemStyle<'_> {
 		self.style(id)
 	}
+
+	/// Keeps the grid lines of a grid with absolute children for their
+	/// out-of-flow pass, which places them in the grid areas their
+	/// `grid-row`/`grid-column` name.
+	fn set_detailed_grid_info(&mut self, id: taffy::NodeId, info: DetailedGridInfo<String>) {
+		let positions = self.kids(id).iter().any(|&c| match decode(c) {
+			Ref::Node(c) => self.doc.nodes[c].layout.data.absolute,
+			Ref::Anon(_) => false,
+		});
+		if positions {
+			self.grids.retain(|(grid, _)| *grid != id);
+			self
+				.grids
+				.push((id, DetailedLayoutInfo::Grid(Box::new(info))));
+		}
+	}
+}
+
+impl LayoutContainingBlock for Tree<'_> {
+	type OofItemStyle<'b>
+		= &'b Style
+	where
+		Self: 'b;
+
+	fn get_oof_item_style(&self, id: taffy::NodeId) -> Self::OofItemStyle<'_> {
+		self.style(id)
+	}
+
+	/// Nothing to record: an absolute box is a Taffy child of its containing
+	/// block, and output reaches it there ([`Tree::emit_box`]).
+	fn clear_hoisted_children(&mut self, _id: taffy::NodeId) {}
+
+	/// Nothing to record, as for [`Self::clear_hoisted_children`].
+	fn add_hoisted_children(&mut self, _id: taffy::NodeId, _hoisted: &[taffy::NodeId]) {}
+
+	fn get_detailed_layout_info(&self, id: taffy::NodeId) -> &DetailedLayoutInfo<String> {
+		self
+			.grids
+			.iter()
+			.find(|(grid, _)| *grid == id)
+			.map_or(&DetailedLayoutInfo::None, |(_, info)| info)
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -1787,7 +1849,8 @@ fn convert_node(doc: &mut Document, n: NodeId, pass: u64) {
 	let flags = BoxFlags {
 		display,
 		absolute,
-		replaced: matches!(tag, Some(Tag::Img | Tag::Svg | Tag::Input | Tag::Textarea)),
+		replaced: matches!(tag, Some(Tag::Img | Tag::Svg)),
+		control: matches!(tag, Some(Tag::Input | Tag::Textarea)),
 		table: kind == Kind::Table,
 	};
 	let style = if matches!(kind, Kind::Text | Kind::Inline | Kind::Contents | Kind::Marker) {
@@ -1808,15 +1871,26 @@ fn convert_node(doc: &mut Document, n: NodeId, pass: u64) {
 		v.configure_axis(inline, v.css_padding());
 	}
 	// Taffy sizes such a box from its style and the containing block alone,
-	// never measuring its content.
+	// never measuring its content: a definite size, or both insets of an axis
+	// whose self-alignment stretches it (`normal` stretches all but replaced
+	// boxes and tables).
+	let stretches = |align: Option<taffy::AlignSelf>| match align.map(|a| a.keyword) {
+		None | Some(taffy::AlignItemsKeyword::Normal) => {
+			!style.item_is_replaced && !style.item_is_table
+		},
+		Some(taffy::AlignItemsKeyword::Stretch) => true,
+		Some(_) => false,
+	};
 	let fixed_axis = |size: taffy::Dimension,
 	                  start: taffy::LengthPercentageAuto,
-	                  end: taffy::LengthPercentageAuto| {
-		(!size.is_auto() && !size.is_sizing_keyword()) || (!start.is_auto() && !end.is_auto())
+	                  end: taffy::LengthPercentageAuto,
+	                  align: Option<taffy::AlignSelf>| {
+		(!size.is_auto() && !size.is_sizing_keyword())
+			|| (!start.is_auto() && !end.is_auto() && stretches(align))
 	};
 	let definite = absolute
-		&& fixed_axis(style.size.width, style.inset.left, style.inset.right)
-		&& fixed_axis(style.size.height, style.inset.top, style.inset.bottom);
+		&& fixed_axis(style.size.width, style.inset.left, style.inset.right, style.justify_self)
+		&& fixed_axis(style.size.height, style.inset.top, style.inset.bottom, style.align_self);
 	let was_skipped = doc.nodes[n].layout.skipped();
 	if was_skipped != (kind == Kind::Skipped) {
 		doc.changed_layout(n);
@@ -2391,7 +2465,7 @@ impl Tree<'_> {
 			if data.performed == pass {
 				continue;
 			}
-			if let Some((request, before)) = data.last {
+			if let Some((request, before)) = data.last.clone() {
 				let after = self.dispatch(tid(b), request, None);
 				self.wrote(tid(b));
 				let viewport = self.doc.viewport;
@@ -2476,7 +2550,7 @@ impl Tree<'_> {
 pub(super) fn run(doc: &mut Document) {
 	let pending = prepare(doc);
 	let root = doc.root();
-	let mut tree = Tree { doc, escapes: false };
+	let mut tree = Tree { doc, escapes: false, grids: Vec::new() };
 	tree.layout_root();
 	if tree.relayout_boundaries(pending) {
 		tree.layout_root();

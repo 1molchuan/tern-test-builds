@@ -10,7 +10,6 @@ use foldhash as _;
 use getrandom as _;
 use hashbrown as _;
 use indexmap as _;
-use lazy_static as _;
 use libc as _;
 use log as _;
 use regex as _;

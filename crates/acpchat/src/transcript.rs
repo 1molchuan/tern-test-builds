@@ -269,6 +269,17 @@ enum RelayText {
 	Append(String),
 }
 
+impl RelayText {
+	/// Applies this to the message's `text`.
+	fn apply(self, text: &mut String) {
+		match self {
+			Self::Keep => {},
+			Self::Replace(new) => *text = new,
+			Self::Append(more) => text.push_str(&more),
+		}
+	}
+}
+
 /// Where 'Fork from here' on a turn forks (`Transcript::fork_point`): the
 /// fields of `session/fork._meta.jetbrains.air.fork`.
 ///
@@ -350,6 +361,9 @@ pub struct Transcript {
 	/// Inter-session messages, by (the session they were seen on, empty for
 	/// the open one; `messageId`).
 	relays:        HashMap<(String, String), Relay>,
+	/// The text of messages streamed before the `session_message` that
+	/// places them, keyed as `relays`.
+	unplaced:      HashMap<(String, String), String>,
 	/// The subagents spawned, in spawn order.
 	agents:        Vec<Agent>,
 	/// The user's fold toggles, by tool node key.
@@ -411,6 +425,7 @@ impl Transcript {
 		self.compactions.clear();
 		self.plans.clear();
 		self.relays.clear();
+		self.unplaced.clear();
 		self.agents.clear();
 		self.folds.clear();
 		self.agent_live = false;
@@ -2085,22 +2100,25 @@ impl Transcript {
 		};
 		let id = message.message_id.0.to_string();
 		let (sender, recipient) =
-			(message.sender_session_id.as_ref(), message.recipient_session_id.as_ref());
+			(message.sender_session_id.value(), message.recipient_session_id.value());
 		self.relay(envelope, id, sender, recipient, text);
 	}
 
 	/// A `session_message_chunk` seen on session `envelope` (`None`: the
-	/// open session): appends to its message's text. See
-	/// [`Transcript::relay`].
+	/// open session): appends to its message's text. A chunk names no
+	/// participants, so one that comes before the `session_message` placing
+	/// its message is held until that arrives. See [`Transcript::relay`].
 	fn session_message_chunk(&mut self, envelope: Option<&str>, chunk: acp::SessionMessageChunk) {
 		let text = message_text(std::slice::from_ref(&chunk.content));
 		if text.is_empty() {
 			return;
 		}
-		let id = chunk.message_id.0.to_string();
-		let (sender, recipient) =
-			(chunk.sender_session_id.as_ref(), chunk.recipient_session_id.as_ref());
-		self.relay(envelope, id, sender, recipient, RelayText::Append(text));
+		let key = (envelope.unwrap_or_default().to_owned(), chunk.message_id.0.to_string());
+		if !self.relays.contains_key(&key) {
+			self.unplaced.entry(key).or_default().push_str(&text);
+			return;
+		}
+		self.relay(envelope, key.1, None, None, RelayText::Append(text));
 	}
 
 	/// Lands message `message` seen on session `envelope` on a subagent's
@@ -2110,8 +2128,9 @@ impl Transcript {
 	/// the card's output, unless the subagent's own stream already carried
 	/// that text). Seen on a subagent's own session without either naming a
 	/// known subagent, it is that subagent's: received unless it sent it.
-	/// Later updates of the message land where the first did (the ids may be
-	/// omitted then); a message of no known subagent is dropped.
+	/// The first `session_message` places it, starting from the text its
+	/// chunks streamed before; later updates land where it did (the ids may
+	/// be omitted then). A message of no known subagent is dropped.
 	fn relay(
 		&mut self,
 		envelope: Option<&str>,
@@ -2121,7 +2140,8 @@ impl Transcript {
 		text: RelayText,
 	) {
 		let key = (envelope.unwrap_or_default().to_owned(), message);
-		if !self.relays.contains_key(&key) {
+		let fresh = !self.relays.contains_key(&key);
+		if fresh {
 			let known = |id: &str| {
 				self
 					.agents
@@ -2137,23 +2157,28 @@ impl Transcript {
 				.map(|call| (call, true))
 				.or_else(|| sender.and_then(known).map(|call| (call, false)))
 				.or_else(|| envelope.and_then(|e| known(e).map(|call| (call, sender != Some(e)))));
+			let held = self.unplaced.remove(&key).unwrap_or_default();
 			let Some((call, to_child)) = found else {
 				tracing::debug!(id = key.1.as_str(), "message of no known subagent; dropped");
 				return;
 			};
 			self
 				.relays
-				.insert(key.clone(), Relay { call, to_child, text: String::new() });
+				.insert(key.clone(), Relay { call, to_child, text: held });
 		}
 		let Some(relay) = self.relays.get_mut(&key) else {
 			return;
 		};
-		let old = relay.text.clone();
-		match text {
-			RelayText::Keep => return,
-			RelayText::Replace(text) => relay.text = text,
-			RelayText::Append(text) => relay.text.push_str(&text),
+		// A fresh card shows none of the held text yet.
+		let old = if fresh {
+			String::new()
+		} else {
+			relay.text.clone()
+		};
+		if matches!(text, RelayText::Keep) && relay.text == old {
+			return;
 		}
+		text.apply(&mut relay.text);
 		let call = relay.call.clone();
 		let new = relay.text.clone();
 		if relay.to_child {
@@ -2174,8 +2199,10 @@ const fn subagent_status(state: &acp::StateUpdate) -> Option<(ToolStatus, Option
 		acp::StateUpdate::Running(_) => Some((ToolStatus::Running, None)),
 		acp::StateUpdate::RequiresAction(_) => Some((ToolStatus::Running, Some("needs input"))),
 		acp::StateUpdate::Idle(idle) => Some(match idle.stop_reason {
-			Some(acp::StopReason::Cancelled) => (ToolStatus::Cancelled, None),
-			Some(acp::StopReason::Refusal) => (ToolStatus::Error, None),
+			Some(acp::IdleStopReason::Cancelled) => (ToolStatus::Cancelled, None),
+			Some(acp::IdleStopReason::Refusal | acp::IdleStopReason::Error(_)) => {
+				(ToolStatus::Error, None)
+			},
 			_ => (ToolStatus::Done, None),
 		}),
 		_ => None,
@@ -4824,6 +4851,12 @@ mod tests {
 			(Value::Null, 2_400, ToolStatus::Running),
 			(json!({"state": "idle", "stopReason": "cancelled"}), 2_500, ToolStatus::Cancelled),
 			(json!({"state": "idle", "stopReason": "refusal"}), 2_600, ToolStatus::Error),
+			(
+				json!({"state": "idle", "stopReason": "error",
+					"error": {"code": -32603, "message": "Internal error"}}),
+				2_650,
+				ToolStatus::Error,
+			),
 			(json!({"state": "idle"}), 2_700, ToolStatus::Done),
 		] {
 			apply(&mut t, subagent_update("C1", json!({ "state": state })), now);
@@ -4882,9 +4915,9 @@ mod tests {
 				"recipientSessionId": to, "content": content})
 		};
 		let text = |text: &str| json!([{"type": "text", "text": text}]);
-		let piece = |id: &str, from: &str, to: &str, text: &str| {
-			json!({"sessionUpdate": "session_message_chunk", "messageId": id, "senderSessionId": from,
-				"recipientSessionId": to, "content": {"type": "text", "text": text}})
+		let piece = |id: &str, text: &str| {
+			json!({"sessionUpdate": "session_message_chunk", "messageId": id,
+				"content": {"type": "text", "text": text}})
 		};
 		let prompt = |t: &Transcript| {
 			t.tool("C1")
@@ -4903,9 +4936,18 @@ mod tests {
 		assert_eq!(prompt(&t).as_deref(), Some("Check parser.rs"));
 		assert_eq!(t.subagents()[0].task, "Parser");
 
-		// Sent by the child: what it said, streamed, replaced, cleared.
-		apply(&mut t, piece("m2", "C1", "P", "Parser "), 1_300);
-		apply(&mut t, piece("m2", "C1", "P", "is fine."), 1_310);
+		// Sent by the child: what it said, streamed before and after the
+		// upsert naming it (chunks name no participants), replaced, cleared.
+		apply(&mut t, piece("m2", "Parser "), 1_300);
+		assert_eq!(output(&t), "", "held until an upsert places it");
+		apply(
+			&mut t,
+			json!({"sessionUpdate": "session_message", "messageId": "m2",
+			"senderSessionId": "C1", "recipientSessionId": "P"}),
+			1_305,
+		);
+		assert_eq!(output(&t), "Parser ");
+		apply(&mut t, piece("m2", "is fine."), 1_310);
 		assert_eq!(output(&t), "Parser is fine.");
 		apply(&mut t, message("m2", "C1", "P", text("Parser is fine!")), 1_320);
 		assert_eq!(output(&t), "Parser is fine!");
@@ -4931,9 +4973,12 @@ mod tests {
 		apply(&mut t, message("m5", "C1", "P", text("Summary.")), 1_520);
 		assert_eq!(output(&t), "Done here.\n\nSummary.");
 
-		// A message between unknown sessions is dropped.
+		// A message between unknown sessions is dropped, with what streamed
+		// before its upsert.
+		apply(&mut t, piece("m6", "not "), 1_590);
 		apply(&mut t, message("m6", "X", "Y", text("not ours")), 1_600);
 		assert_eq!(output(&t), "Done here.\n\nSummary.");
+		assert!(t.unplaced.is_empty());
 		assert_eq!(t.items().len(), 2, "no entry for it");
 	}
 

@@ -241,10 +241,9 @@ fn read_rows(
 	take: Option<u64>,
 	encoding: Option<&'static encoding_rs::Encoding>,
 ) -> Result<Rows> {
-	let columns: Vec<String> = stmt.column_names().into_iter().map(str::to_owned).collect();
+	let columns: Vec<String> = stmt.column_names().map(str::to_owned).collect();
 	let decltypes = stmt
 		.columns()
-		.iter()
 		.map(|c| c.decl_type().map(str::to_owned))
 		.collect();
 	let width = columns.len();

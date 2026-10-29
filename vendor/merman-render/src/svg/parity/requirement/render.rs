@@ -248,18 +248,11 @@ pub(crate) fn render_requirement_diagram_svg_model(
 
         let mut styles: IndexMap<String, String> = IndexMap::new();
         for raw in css_styles {
-            let s = raw.trim().trim_end_matches(';');
-            let Some((k, v)) = s.split_once(':') else {
+            let Some((k, v)) = crate::mermaid_style::parse_safe_style_decl(raw) else {
                 continue;
             };
-            let k = k.trim().to_string();
-            let mut v = v.trim().to_string();
-            if k.is_empty() || v.is_empty() {
-                continue;
-            }
-            if let Some((vv, _)) = v.split_once("!important") {
-                v = vv.trim().to_string();
-            }
+            let k = k.to_string();
+            let v = v.strip_suffix("!important").unwrap_or(v).trim().to_string();
 
             // JS `Map#set` overwrites the value without changing the key order.
             if let Some(existing) = styles.get_mut(&k) {
@@ -507,8 +500,12 @@ pub(crate) fn render_requirement_diagram_svg_model(
         let x = (content_bounds.min_x + content_bounds.max_x) / 2.0;
         let y = -render_settings.title_top_margin;
         let (left, right) = measurer.measure_svg_title_bbox_x(title, &html_style_regular);
-        let (ascent, descent) =
-            crate::text::svg_title_bbox_vertical_extents_px(&html_style_regular);
+        let (ascent, descent) = crate::text::svg_text_vertical_extents_px(
+            measurer,
+            title,
+            &html_style_regular,
+            crate::text::svg_title_bbox_vertical_extents_px(&html_style_regular),
+        );
         content_bounds.min_x = content_bounds.min_x.min(x - left);
         content_bounds.max_x = content_bounds.max_x.max(x + right);
         content_bounds.min_y = content_bounds.min_y.min(y - ascent);
@@ -2003,10 +2000,7 @@ mod tests {
             root_open.contains(r#"viewBox="-8 -8 16 16""#),
             "{root_open}"
         );
-        assert!(
-            root_open.contains(r#"style="background-color: white;""#),
-            "{root_open}"
-        );
+        assert!(!root_open.contains("style="), "{root_open}");
         assert!(!root_open.contains("max-width"), "{root_open}");
     }
 

@@ -19,10 +19,7 @@ use std::{
 
 use parking_lot::Mutex;
 use stencil_thread::{Builder, Qos};
-use zbus::{
-	blocking::Connection,
-	zvariant::{self, OwnedObjectPath, Value},
-};
+use zbus::{Connection, OwnedObjectPath, Variant};
 
 use super::portal::{self, TEXT_TYPES};
 
@@ -183,7 +180,7 @@ fn run(
 
 /// Ends a pixel scroll (`NotifyPointerAxis` with `finish`).
 fn end_scroll(conn: &Connection, session: &OwnedObjectPath) {
-	let options = std::collections::HashMap::from([("finish", Value::from(true))]);
+	let options = std::collections::HashMap::from([("finish", Variant::from(true))]);
 	if let Err(e) = portal::notify(conn, "NotifyPointerAxis", &(session, options, 0.0_f64, 0.0_f64))
 	{
 		tracing::debug!(error = %e.message, "cannot end the scroll");
@@ -206,7 +203,7 @@ fn read_selection(
 	};
 	let _span = tracing::debug_span!("clipboard_read", mime).entered();
 	let read = portal::clipboard_call(conn, "SelectionRead", &(session, mime))
-		.and_then(|reply| reply.body().deserialize::<zvariant::OwnedFd>())
+		.and_then(|reply| reply.body().deserialize::<zbus::OwnedFd>())
 		.map_err(io::Error::other)
 		.and_then(|fd| read_all(fd.into(), Instant::now() + TRANSFER_DEADLINE));
 	match read {
@@ -226,7 +223,7 @@ fn write_selection(
 ) -> io::Result<()> {
 	let text = text.ok_or_else(|| io::Error::other("nothing offered"))?;
 	let fd = portal::clipboard_call(conn, "SelectionWrite", &(session, serial))
-		.and_then(|reply| reply.body().deserialize::<zvariant::OwnedFd>())
+		.and_then(|reply| reply.body().deserialize::<zbus::OwnedFd>())
 		.map_err(io::Error::other)?;
 	write_all(fd.into(), text.as_bytes(), Instant::now() + TRANSFER_DEADLINE)
 }
