@@ -19,7 +19,7 @@
 
 use std::rc::Rc;
 
-use stencil_icons::Icon;
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, EventKind, InlineStyle, NodeId, ScrollBlock, Ui, css::Property as P, gfx::Rect, ui,
 };

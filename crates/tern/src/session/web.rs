@@ -13,7 +13,7 @@
 //! it was sent somewhere since.
 
 use stencil_kit::browser::Page;
-use stencil_ui::{WebEvent, WebProfile};
+use stencil_webview::{WebEvent, WebProfile};
 
 use super::{Pane, Session, file::Where, hosts::HostId};
 use crate::{daemon::client::Client, layout::Corner};

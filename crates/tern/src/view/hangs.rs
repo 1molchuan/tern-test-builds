@@ -1,5 +1,5 @@
 //! GPUs that stopped responding while the window drew
-//! ([`stencil_window::Doc::gpu_hung`]).
+//! ([`stencil_window::GpuPolicy::hung`]).
 //!
 //! On the Automatic renderer a hang records the adapter in `gpu.json`
 //! ([`crate::gpu`]), so the next start draws without it, and asks once per
@@ -17,7 +17,7 @@ use std::{
 };
 
 use stencil_ui::gfx::GpuInfo;
-use stencil_window::{DialogId, DialogResult, MessageBox, MessageKind};
+use stencil_system::{DialogId, DialogResult, MessageBox, MessageKind};
 
 use super::{Tern, commands::Command};
 use crate::settings::Renderer;
@@ -173,7 +173,7 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 
 #[cfg(test)]
 mod tests {
-	use stencil_window::Doc;
+	use stencil_window::GpuPolicy;
 
 	use super::*;
 	use crate::{session::Session, settings::Settings};
@@ -195,8 +195,8 @@ mod tests {
 		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
 		attach_in(&mut app, Some(tmp.path().to_owned()));
 		let amd = gpu("AMD Radeon Pro 5500M", false);
-		app.gpu_hung(&amd, 1);
-		app.gpu_hung(&amd, 3);
+		app.hung(&amd, 1);
+		app.hung(&amd, 3);
 		assert_eq!(crate::gpu::hung(tmp.path()), ["AMD Radeon Pro 5500M"]);
 		assert_eq!(hung(&app), ["AMD Radeon Pro 5500M"]);
 		assert_eq!(
@@ -204,7 +204,7 @@ mod tests {
 			stencil_window::GpuChoice::Auto { avoid: vec![amd.name.clone()] }
 		);
 		// The CPU renderer is never avoided.
-		app.gpu_hung(&gpu("llvmpipe (LLVM 19.1.7, 256 bits)", true), 4);
+		app.hung(&gpu("llvmpipe (LLVM 19.1.7, 256 bits)", true), 4);
 		assert_eq!(crate::gpu::hung(tmp.path()), ["AMD Radeon Pro 5500M"]);
 		forget(&mut app);
 		assert!(crate::gpu::hung(tmp.path()).is_empty());
@@ -217,7 +217,7 @@ mod tests {
 		let settings = Settings { renderer: Renderer::Gpu, ..Settings::default() };
 		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
 		attach_in(&mut app, Some(tmp.path().to_owned()));
-		app.gpu_hung(&gpu("AMD Radeon Pro 5500M", false), 1);
+		app.hung(&gpu("AMD Radeon Pro 5500M", false), 1);
 		assert!(crate::gpu::hung(tmp.path()).is_empty());
 		assert!(hung(&app).is_empty());
 	}

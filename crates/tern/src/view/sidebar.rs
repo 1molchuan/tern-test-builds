@@ -226,10 +226,10 @@ pub fn sync(app: &mut Tern) {
 	// (sliding either way), and so does the head out with it in rail and
 	// studio (transparent while in, so cutting nothing then).
 	let side = app.regions.sidebar;
-	app.ui.set_attr(side, "data-web-hole", auto);
+	app.ui.set_native_hole(side, auto);
 	let head = matches!(super::shell::layout(app), Some(Layout::Rail | Layout::Studio));
 	let bar = super::tabbar::bar(app);
-	app.ui.set_attr(bar, "data-web-hole", auto && head && out);
+	app.ui.set_native_hole(bar, auto && head && out);
 }
 
 /// Whether the auto-hidden column is out (automation state; `false` while

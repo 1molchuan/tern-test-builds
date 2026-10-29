@@ -14,12 +14,15 @@ rustc-hash.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 stencil-diff.workspace = true
-stencil-icons.workspace = true
 stencil-image.workspace = true
+stencil-diagram-view.workspace = true
+stencil-highlight.workspace = true
 stencil-kit.workspace = true
+stencil-markdown-view.workspace = true
 stencil-markdown.workspace = true
 stencil-term.workspace = true
 stencil-termview.workspace = true
+stencil-tern-icons.workspace = true
 stencil-textbuf.workspace = true
 stencil-thread.workspace = true
 stencil-ui.workspace = true
@@ -30,7 +33,10 @@ xutf.workspace = true
 
 [dev-dependencies]
 sha2.workspace = true
+stencil-effects.workspace = true
 stencil-encoding.workspace = true
+# surface-render: the model fences chat fixtures hold.
+stencil-model.workspace = true
 
 [lints]
 workspace = true

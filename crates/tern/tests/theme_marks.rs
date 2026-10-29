@@ -20,7 +20,7 @@ fn themed_mark_groups_take_the_accent_and_the_live_color() {
 			ui.style(root).var(name, &value);
 		}
 		ui.update(0.0);
-		let style = &ui.node(root).style.computed;
+		let style = &ui.node(root).style().computed;
 		let rgb = |name: &str| {
 			let [r, g, b, _] = style
 				.var_color(name)

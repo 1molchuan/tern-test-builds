@@ -208,7 +208,7 @@ fn frame(app: &Tern, id: u64, name: &str) -> Result<u32, CommandError> {
 			.map(|f| f.frame)
 	};
 	named(&|n| n == name)
-		.or_else(|| named(&|n| stencil_platform::profile::short(n) == name))
+		.or_else(|| named(&|n| crate::profiling::short(n) == name))
 		.or_else(|| named(&|n| n.contains(name)))
 		.ok_or_else(|| CommandError::Failed(format!("no function shown is called {name:?}")))
 }

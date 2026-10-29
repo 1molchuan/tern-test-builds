@@ -22,19 +22,20 @@
 use std::rc::Rc;
 
 use serde_json::{Value, json};
+use stencil_code::{
+	DocMut, Document, FileMeta, Kind, MenuContext, Mode,
+	git::{self as code_git, Bases},
+};
 use stencil_editor::{
-	ContextCommand, DocMut, Document, EditorMut, FileAction, FileMeta, FileView, Kind, MenuContext,
-	Mode, Position, Prefs, Status,
-	code::git::{self as code_git, Bases},
-	context_command,
+	ContextCommand, EditorMut, FileAction, FileView, Position, Prefs, Status, context_command,
 };
 use stencil_git::{
 	model::{Change, FileBases, FileDoc, Rev, short},
 	notes::Level,
 	ops::Op,
 };
-use stencil_icons::Icon;
 use stencil_kit::MenuItem;
+use stencil_tern_icons::Icon;
 use stencil_textbuf::encoding;
 use stencil_ui::{Key, KeyPress, Ui};
 
@@ -529,7 +530,7 @@ pub fn open_find(app: &mut Tern, id: u64) -> bool {
 	let Some(code) = editor.view.as_mut().and_then(|v| v.code_mut()) else {
 		return false;
 	};
-	code.open_find(ui, doc, stencil_editor::find::Mode::Find, false);
+	code.open_find(ui, doc, stencil_code::find::Mode::Find, false);
 	true
 }
 

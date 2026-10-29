@@ -23,7 +23,6 @@
 //! the first match, Esc clears it; in the catalog ↑↓ Home End move, ⏎ and
 //! Space pick, ↑ on the first goes back to the field.
 
-use stencil_icons::Icon;
 use stencil_kit::{
 	focus::{self, Axis},
 	prefs::{row, stack},
@@ -33,6 +32,7 @@ use stencil_term::{
 	Layout, PromptBar, PromptConfig, PromptStyle, ShellState, Values,
 	prompt_bar::{icon_glyph, model},
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, Key, NodeId, PointerButton, ScrollBlock, Ui,
 	css::{Length, Property as P, TransformFn},

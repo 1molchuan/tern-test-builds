@@ -21,10 +21,8 @@
 //! click in its text selects for copying. Its view and page are hosted
 //! under [`BLOCK`].
 
-use stencil_editor::{
-	DocMut, Document, EditorMut, Failure, FileMeta, FileView, Kind, Load, OpenTarget, Status,
-	human_size as human,
-};
+use stencil_code::{DocMut, Document, FileMeta, Kind, OpenTarget};
+use stencil_editor::{EditorMut, Failure, FileView, Load, Status, human_size as human};
 use stencil_kit::browser::{BrowserMut, BrowserView, Page};
 use stencil_textbuf::encoding;
 use stencil_ui::{Component, Event, InlineStyle, Key, NodeId, css::Property as P, gfx::Rect, ui};
@@ -338,7 +336,7 @@ pub fn fetched(app: &mut Tern, n: u64, bytes: Vec<u8>, size: u64) {
 		return;
 	};
 	let path = file.path.clone();
-	let kind = Kind::sniff(&path, &bytes[..bytes.len().min(stencil_editor::SNIFF_LEN)]);
+	let kind = stencil_editor::sniff(&path, &bytes[..bytes.len().min(stencil_editor::SNIFF_LEN)]);
 	set_kind(app, kind);
 	let cut = (bytes.len() as u64) < size;
 	match kind {

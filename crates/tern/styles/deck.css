@@ -2,7 +2,7 @@
    focused pane's in front. --dk sizes the whole deck; offsets are
    percentages of a card, so they scale with it.
 
-   A card is its program's app icon (crates/icons/svg/tile-*, which brings
+   A card is its program's app icon (crates/tern-icons/svg/tile-*, which brings
    its own squircle, colors, art and rim); the card adds the soft shadow it
    sits on, rounded to match, and its pane's state pip (below). No
    outlines. */

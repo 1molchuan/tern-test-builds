@@ -56,20 +56,16 @@ use stencil_db::sqlite::{
 	data::{self, Kind, json, xml},
 	ops::{Op, Reply, Ticket},
 };
-use stencil_editor::{
-	CodeMut, CodeView, Diagnostic, DocMut, Document, EditorHost, FileMeta, ImageMut, ImageView,
-	Layout, MenuContext, Zoom,
-};
-use stencil_icons::Icon;
+use stencil_code::{CodeMut, CodeView, Diagnostic, DocMut, Document, FileMeta, Layout, MenuContext};
+use stencil_editor::{EditorHost, ImageMut, ImageView, Zoom};
 use stencil_kit::{Kbds, MenuItem, Select, SelectHandle, SelectOption, ToastLevel};
+use stencil_tern_icons::Icon;
 use stencil_textbuf::{Rope, Transaction};
 use stencil_ui::{Component, Event, Key, NodeId, Ui, css::Length, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
-use stencil_window::{
-	DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog,
-	grammar::{Arg, Grammar, OnOff},
-};
+use stencil_system::{DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog};
+use stencil_window::grammar::{Arg, Grammar, OnOff};
 
 use self::hex::HexEditor;
 use super::{AreaAsk, SqliteView};
@@ -956,7 +952,7 @@ fn set_doc(ui: &mut Ui<Tern>, cv: &mut CellView, text: &str) {
 			let waker = cv.waker.clone();
 			let mut meta = FileMeta::new(
 				path,
-				stencil_editor::Kind::Code,
+				stencil_code::Kind::Code,
 				text.len() as u64,
 				Default::default(),
 				false,
@@ -1162,9 +1158,9 @@ pub fn sync(
 		ui.toggle_class(cv.main, "wrap", settings.editor_word_wrap);
 		if let Some(doc) = cv.doc.as_ref() {
 			let wrap = if settings.editor_word_wrap {
-				stencil_editor::WrapMode::Whitespace
+				stencil_code::WrapMode::Whitespace
 			} else {
-				stencil_editor::WrapMode::Never
+				stencil_code::WrapMode::Never
 			};
 			cv.code.set_wrap(ui, doc, wrap);
 		}
@@ -1214,7 +1210,7 @@ pub fn tick(app: &mut Tern, id: u64, window: bool) -> bool {
 }
 
 /// Code view `SLOT` of block `id` with its document
-/// (`EditorHost::code`).
+/// (`CodeHost::code`).
 pub fn code(app: &mut Tern, id: u64) -> Option<CodeMut<'_, Tern>> {
 	let Tern { ui, stage, .. } = app;
 	let cv = &mut stage.sqlite_mut(id)?.cell;
@@ -1237,7 +1233,7 @@ pub fn image(app: &mut Tern, id: u64) -> Option<ImageMut<'_, Tern>> {
 	Some(ImageMut { ui, view: &mut cv.image })
 }
 
-/// The code view applied an edit (`EditorHost::edited`): the buffer is
+/// The code view applied an edit (`CodeHost::edited`): the buffer is
 /// modified; an SVG's preview follows.
 pub fn edited(app: &mut Tern, id: u64, _tx: &Transaction) {
 	let Some((ui, cv, settings)) = parts(app, id) else {
@@ -1257,18 +1253,18 @@ pub fn edited(app: &mut Tern, id: u64, _tx: &Transaction) {
 	show(ui, cv, settings);
 }
 
-/// The code view's selection moved (`EditorHost::selection_changed`):
+/// The code view's selection moved (`CodeHost::selection_changed`):
 /// nothing in the sheet depends on it.
 pub const fn selection_changed(_app: &mut Tern, _id: u64) {}
 
-/// The user tried to edit a read-only cell (`EditorHost::refused`): says
+/// The user tried to edit a read-only cell (`CodeHost::refused`): says
 /// why.
 pub fn refused(app: &mut Tern, id: u64) {
 	let why = app.stage.sqlite(id).map_or_default(|v| v.cell.why);
 	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "This cell is read-only", why);
 }
 
-/// The code view's context menu (`EditorHost::menu`).
+/// The code view's context menu (`CodeHost::menu`).
 pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 	let (selection, read_only) = match at {
 		MenuContext::Text { selection, read_only, .. } => (*selection, *read_only),
@@ -1281,7 +1277,7 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 				.lead(icon)
 				.sub(keys.to_owned())
 				.disabled(disabled)
-				.on_click(move |app: &mut Tern| stencil_editor::code::command(app, editor, 0, cmd))
+				.on_click(move |app: &mut Tern| stencil_code::command(app, editor, 0, cmd))
 		};
 	let mut items = vec![
 		command("Cut", Icon::Slash, "⌘X", stencil_ui::EditCommand::Cut, !selection || read_only),
@@ -1534,19 +1530,11 @@ pub fn toggle_overwrite(app: &mut Tern, id: u64) {
 /// A key in the sheet: Insert switches between inserting and overwriting
 /// in every editor mode.
 fn key_down(app: &mut Tern, id: u64, ev: &mut Event) {
-	if let Some(Key::Other(code)) = ev.key
-		&& is_insert(code)
-	{
+	if ev.key == Some(Key::Other(stencil_ui::Code::Insert)) {
 		toggle_overwrite(app, id);
 		ev.prevent();
 		ev.stop();
 	}
-}
-
-/// Whether platform key code `code` is Insert (macOS: the Help key, which
-/// PC keyboards' Insert sends).
-const fn is_insert(code: u16) -> bool {
-	matches!(code, 0x72 | 0x2d)
 }
 
 /// Set as NULL: empties the editors; Apply writes `NULL`.

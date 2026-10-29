@@ -29,9 +29,9 @@
 
 use std::borrow::Cow;
 
-use stencil_icons::Icon;
 use stencil_term::{Kind, Node};
 use stencil_termview::mini::Mini;
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	EventKind, HasUi, NodeId, Tag, Ui,
 	css::{Length, Property as P},

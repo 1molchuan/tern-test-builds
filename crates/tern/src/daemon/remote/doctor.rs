@@ -32,16 +32,15 @@ use std::{
 };
 
 use parking_lot::Mutex;
-
-use super::{
-	ConnectError, DenialStage, HostSpec, Options, agent,
-	auth::{self, KeySource},
-	client,
-	known::KnownHosts,
-	network::{Interfaces, Network},
-	overlay::{self, Infra},
-	spec, ssh_config, tls,
+use stencil_net::{
+	Interfaces, Network, NodeId,
+	overlay::{self, Infra, diag},
+	pins::KnownHosts,
+	proof::{self, agent, ssh::KeySource, ssh_config},
+	tls,
 };
+
+use super::{ConnectError, DenialStage, HostSpec, Options, client, profile, spec};
 
 /// How long UDP gets to answer.
 const UDP_TIMEOUT: Duration = Duration::from_secs(3);
@@ -208,7 +207,7 @@ fn client_main(target: &str) -> ExitCode {
 	let seen = match (over_iroh, addr) {
 		(Some(id), _) => {
 			report.add(Check::skip("udp", "reached by endpoint id: over iroh, not UDP"));
-			Some(tls::endpoint_fingerprint(&id))
+			Some(NodeId(id).fingerprint())
 		},
 		(None, Some(addr)) => {
 			let trusted = known
@@ -219,7 +218,7 @@ fn client_main(target: &str) -> ExitCode {
 						.entries()
 						.iter()
 						.filter_map(|(authority, _)| spec::endpoint_id(authority))
-						.map(|id| tls::endpoint_fingerprint(&id)),
+						.map(|id| NodeId(id).fingerprint()),
 				)
 				.collect();
 			let answer = runtime.block_on(udp(addr, trusted));
@@ -305,11 +304,12 @@ fn unresolved(spec: &HostSpec, why: &str) -> Check {
 /// The keys this machine offers `spec`'s host (over `network` when reached
 /// on one), as connecting gathers them.
 fn identities(spec: &HostSpec, network: Option<Network>, report: &mut Report) {
-	let ssh = ssh_config::lookup(&spec.host, spec.user.as_deref());
+	let home = crate::session::home_dir();
+	let ssh = ssh_config::lookup(&home, &spec.host, spec.user.as_deref());
 	let socket = agent::socket(&ssh);
 	report.add(match &socket {
 		None => Check::warn("agent", "no ssh-agent (SSH_AUTH_SOCK unset, or IdentityAgent none)"),
-		Some(path) => match agent::Agent::connect(path).and_then(|mut a| a.identities()) {
+		Some(path) => match agent::connect(path).and_then(|mut a| a.identities()) {
 			Ok(keys) => Check::ok("agent", format!("{} answers, {} keys", path.display(), keys.len())),
 			Err(error) => Check::warn("agent", format!("{}: {error}", path.display())).fix(
 				"the socket is stale (in tmux after reattaching: `eval \"$(tmux show-environment -s \
@@ -317,22 +317,27 @@ fn identities(spec: &HostSpec, network: Option<Network>, report: &mut Report) {
 			),
 		},
 	});
-	let (credentials, skipped) =
-		match auth::inventory(&KeySource::Auto, socket.as_deref(), &ssh.identity_files) {
-			Ok(found) => found,
-			Err(error) => {
-				report.add(Check::fail("keys", error.to_string()));
-				return;
-			},
-		};
+	let (credentials, skipped) = match proof::ssh::inventory(
+		&KeySource::Auto,
+		socket.as_deref(),
+		&ssh.identity_files,
+		&home,
+		client::preferred_keys(&KeySource::Auto),
+	) {
+		Ok(found) => found,
+		Err(error) => {
+			report.add(Check::fail("keys", error.to_string()));
+			return;
+		},
+	};
 	for credential in &credentials {
 		let key = credential.public();
 		let comment = match key.comment() {
 			"" => String::new(),
 			comment => format!(" {comment}"),
 		};
-		report
-			.add(Check::ok("key", format!("{} {}{comment}", key.algorithm(), auth::fingerprint(key))));
+		let fingerprint = proof::ssh::fingerprint(key);
+		report.add(Check::ok("key", format!("{} {fingerprint}{comment}", key.algorithm())));
 	}
 	// The agent itself, unreachable, has its line above.
 	for skipped in skipped.iter().filter(|s| s.key != "ssh-agent") {
@@ -384,8 +389,8 @@ async fn udp(addr: SocketAddr, trusted: Vec<String>) -> Result<String, String> {
 	};
 	let endpoint = noq::Endpoint::client(local).map_err(|e| e.to_string())?;
 	let seen = Arc::new(Mutex::new(None));
-	let config =
-		tls::client_config(trusted, Arc::clone(&seen), UDP_TIMEOUT).map_err(|e| e.to_string())?;
+	let config = tls::client_config(trusted, Arc::clone(&seen), &profile::tls(UDP_TIMEOUT))
+		.map_err(|e| e.to_string())?;
 	let connecting = endpoint
 		.connect_with(config, addr, "tern")
 		.map_err(|e| e.to_string())?;
@@ -460,7 +465,7 @@ fn known_id(known: &KnownHosts, spec: &HostSpec, seen: Option<&str>) -> Option<S
 		.or_else(|| seen.map(str::to_owned))?;
 	known.entries().into_iter().find_map(|(authority, _)| {
 		let id = spec::endpoint_id(&authority)?;
-		(tls::endpoint_fingerprint(&id) == key).then_some(authority)
+		(NodeId(id).fingerprint() == key).then_some(authority)
 	})
 }
 
@@ -481,12 +486,12 @@ fn iroh_checks(
 			Check::warn(name, detail)
 		}
 	};
-	let relay = runtime.block_on(overlay::probe_relay(&infra, IROH_TIMEOUT));
+	let relay = runtime.block_on(diag::probe_relay(&infra, IROH_TIMEOUT));
 	report.add(match relay {
 		Ok(()) => Check::ok("relay", format!("{} reachable over HTTPS", overlay::RELAY)),
 		Err(why) => {
-			let fix = if overlay::untrusted(&why) {
-				overlay::TRUST_HINT
+			let fix = if diag::untrusted(&why) {
+				diag::TRUST_HINT
 			} else {
 				"let HTTPS to iroh.stencil.so through (or set HTTPS_PROXY to the proxy that does)"
 			};
@@ -522,8 +527,8 @@ fn pkarr_check(id: &str, found: Result<Option<String>, String>) -> Check {
 			 \"cannot publish this host to pkarr\"): run `tern remote doctor --host` there",
 		),
 		Err(why) => {
-			let fix = if overlay::untrusted(&why) {
-				overlay::TRUST_HINT
+			let fix = if diag::untrusted(&why) {
+				diag::TRUST_HINT
 			} else {
 				"let HTTPS to iroh.stencil.so through (or set HTTPS_PROXY)"
 			};
@@ -540,7 +545,7 @@ async fn resolve_id(infra: &Infra, id: &str) -> Result<Option<String>, String> {
 		.pkarr
 		.as_ref()
 		.ok_or_else(|| String::from("no pkarr server"))?;
-	tokio::time::timeout(IROH_TIMEOUT, overlay::resolve(pkarr, id))
+	tokio::time::timeout(IROH_TIMEOUT, diag::resolve(pkarr, id))
 		.await
 		.map_err(|_| String::from("timeout"))?
 }
@@ -630,25 +635,21 @@ mod host {
 		process::ExitCode,
 	};
 
-	#[cfg(unix)]
-	use stencil_platform::user;
-	use stencil_platform::user::Account;
+	use stencil_net::{
+		KeyFiles, NodeKey,
+		policy::{self, Method, Policy, Privilege},
+		proof,
+	};
+	use stencil_sys::user::Account;
 
-	use super::{Check, IROH_TIMEOUT, Infra, Report, overlay};
+	use super::{Check, IROH_TIMEOUT, Infra, Report, diag, overlay};
 	#[cfg(windows)]
 	use crate::daemon::remote::control::{self, Found};
+	use crate::daemon::remote::{DEFAULT_PORT, access, install, serve};
 	#[cfg(unix)]
 	use crate::daemon::remote::{
 		install::{LAUNCHD_LABEL, SYSTEMD_UNIT},
 		serve::{Authorized, Refusal, Verdict},
-	};
-	use crate::daemon::{
-		identity::Method,
-		remote::{
-			DEFAULT_PORT, auth, install,
-			policy::{self, Policy, Privilege},
-			serve, tls,
-		},
 	};
 
 	/// What a failed read of a file the service reads asks for.
@@ -751,7 +752,7 @@ mod host {
 			return ExitCode::FAILURE;
 		};
 		#[cfg(unix)]
-		let root = user::is_root();
+		let root = stencil_sys::user::is_root();
 		// Root's own user service when it has one, else the system's; anyone
 		// else's unless only the system's is installed.
 		#[cfg(unix)]
@@ -794,7 +795,7 @@ mod host {
 					.state
 					.clone()
 					.unwrap_or_default()
-					.join(policy::FILE_NAME)
+					.join(policy::POLICY_FILE)
 			}))
 		};
 		#[cfg(unix)]
@@ -880,8 +881,8 @@ mod host {
 			let policy = Policy::own_keys(me);
 			return (Check::ok("policy", policy.describe()), Some(policy));
 		};
-		let policy = match Policy::load(path) {
-			Ok(policy) => policy,
+		let policy = match access::load(path) {
+			Ok((policy, _)) => policy,
 			Err(error) => {
 				let fix = if error.contains("ermission denied") {
 					UNREADABLE_FIX
@@ -1005,11 +1006,11 @@ mod host {
 		// admits by the rules for anyone.
 		#[cfg(windows)]
 		let privilege = Privilege::User;
-		let fingerprint = crate::sshkey::PublicKey::from_openssh(key)
-			.map_or_else(|_| key.to_owned(), |k| auth::fingerprint(&k));
-		let listed = auth::authorized_keys(authorized)
+		let fingerprint = stencil_sshkey::PublicKey::from_openssh(key)
+			.map_or_else(|_| key.to_owned(), |k| proof::ssh::fingerprint(&k));
+		let listed = proof::ssh::authorized_keys(authorized)
 			.iter()
-			.any(|k| auth::fingerprint(k) == fingerprint);
+			.any(|k| proof::ssh::fingerprint(k) == fingerprint);
 		if !policy.allows(Method::SshKey, &fingerprint, &me.name, privilege) {
 			return Check::fail("key", format!("no rule lets {fingerprint} act as {}", me.name))
 				.fix(format!("an [[allow]] rule for {fingerprint} and user {}", me.name));
@@ -1052,7 +1053,7 @@ mod host {
 				);
 			},
 		}
-		match tls::HostKey::load_or_create(dir) {
+		match NodeKey::load_or_create(dir, KeyFiles::TERN) {
 			Ok(host) => {
 				let id = host.secret_key().public().to_string();
 				(
@@ -1431,11 +1432,11 @@ mod host {
 			return;
 		};
 		let infra = Infra::stencil();
-		report.add(match runtime.block_on(overlay::probe_relay(&infra, IROH_TIMEOUT)) {
+		report.add(match runtime.block_on(diag::probe_relay(&infra, IROH_TIMEOUT)) {
 			Ok(()) => Check::ok("relay", format!("{} reachable over HTTPS", overlay::RELAY)),
 			Err(why) => {
-				let fix = if overlay::untrusted(&why) {
-					overlay::TRUST_HINT
+				let fix = if diag::untrusted(&why) {
+					diag::TRUST_HINT
 				} else {
 					"let outbound HTTPS to iroh.stencil.so through (or set HTTPS_PROXY for the service)"
 				};
@@ -1468,8 +1469,8 @@ mod host {
 				 says why publishing fails (\"cannot publish this host to pkarr\")",
 			),
 			Err(why) => {
-				let fix = if overlay::untrusted(&why) {
-					overlay::TRUST_HINT
+				let fix = if diag::untrusted(&why) {
+					diag::TRUST_HINT
 				} else {
 					"let outbound HTTPS to iroh.stencil.so through"
 				};

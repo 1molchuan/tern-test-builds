@@ -21,7 +21,7 @@
 //! (answers a held chooser, else presets the next; `null` then drops the
 //! preset), `events` and
 //! `clipboard`. Any other op with a `block` is a runtime call
-//! ([`stencil_window::webcall`]'s table) handed to the block's page through
+//! ([`stencil_webview::call`]'s table) handed to the block's page through
 //! the document's [`WebCalls`].
 //!
 //! `snapshot` reads the DOM in an isolated world, preserving document-local
@@ -60,10 +60,10 @@ use stencil_kit::browser::{BrowserView, Page};
 use stencil_platform::Host;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_plugins::vm::Awaitable;
-use stencil_ui::{NodeId, WebEvent, WebNav, WebProfile};
-use stencil_window::{
-	WebCalls, WebReport,
-	webcall::{self, DialogKind, WebCall, WebPageEvent, WebWorld},
+use stencil_ui::NodeId;
+use stencil_webview::{
+	WebCalls, WebDocument as _, WebEvent, WebNav, WebProfile, WebReport,
+	call::{self as webcall, DialogKind, WebCall, WebPageEvent, WebWorld},
 };
 
 use super::Tern;
@@ -305,7 +305,7 @@ pub struct Automation {
 }
 
 impl Automation {
-	/// The calls queued on the pages ([`stencil_window::Doc::web_calls`]).
+	/// The calls queued on the pages ([`stencil_webview::HasWebViews::web_calls`]).
 	pub const fn web_calls(&mut self) -> &mut WebCalls {
 		&mut self.web
 	}
@@ -371,7 +371,7 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 }
 
 /// What element `node`'s web view reported
-/// ([`stencil_window::Doc::web_report`]).
+/// ([`stencil_webview::HasWebViews::web_report`]).
 pub fn report(app: &mut Tern, node: NodeId, report: WebReport) {
 	match report {
 		WebReport::Answer { call, result } => answered(app, call, result),
@@ -699,7 +699,7 @@ fn press_events(op: &Json, generate: bool) -> Result<Vec<webcall::WebInput>, Fai
 		if key.is_empty() {
 			return Err(Fail::invalid("act press: empty key"));
 		}
-		let mut mods = webcall::Modifiers::default();
+		let mut mods = stencil_ui::Modifiers::default();
 		for part in parts.split('+').filter(|part| !part.is_empty()) {
 			if part.eq_ignore_ascii_case("shift") {
 				mods.shift = true;
@@ -711,7 +711,7 @@ fn press_events(op: &Json, generate: bool) -> Result<Vec<webcall::WebInput>, Fai
 				|| part.eq_ignore_ascii_case("cmd")
 				|| part.eq_ignore_ascii_case("command")
 			{
-				mods.cmd = true;
+				mods.meta = true;
 			} else {
 				return Err(Fail::invalid("act press: unknown modifier"));
 			}
@@ -770,12 +770,12 @@ fn action_steps(op: &Json, point: &Json) -> Result<VecDeque<WebCall>, Fail> {
 		let y = point["y"]
 			.as_f64()
 			.ok_or_else(|| Fail::new("failed", "no element center"))?;
-		let mods = webcall::Modifiers::default();
+		let mods = stencil_ui::Modifiers::default();
 		let mouse = |action| webcall::WebInput::Mouse {
 			action,
 			x,
 			y,
-			button: webcall::MouseButton::Left,
+			button: stencil_ui::PointerButton::Primary,
 			clicks: u32::from(action != webcall::PointerAction::Move),
 			mods,
 		};

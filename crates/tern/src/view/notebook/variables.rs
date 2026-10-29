@@ -21,6 +21,7 @@
 
 use stencil_kit::MenuItem;
 use stencil_notebook::kernel::Variable;
+use stencil_tern_icons::Icon;
 use stencil_ui::{Event, Key, NodeId, PointerButton, Ui, ui};
 
 use super::{NotebookView, model::Run, sheets};

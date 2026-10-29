@@ -1208,7 +1208,7 @@ mod tests {
 		let kinds = DragKinds { text: true, ..DragKinds::default() };
 		let input = |app: &mut Tern, ev| Ui::handle_input(app, |app: &mut Tern| &mut app.ui, ev);
 		input(&mut app, InputEvent::DragEnter { x, y, kinds, allowed: DragOps::MOVE, mods });
-		assert_eq!(app.ui.input.drop_operation(), Some(DropOp::Move), "the pile takes it");
+		assert_eq!(app.ui.input().drop_operation(), Some(DropOp::Move), "the pile takes it");
 		let data = DragData { text: Some(format!("{PAYLOAD}{left}")), ..DragData::default() };
 		input(&mut app, InputEvent::Drop { x, y, data, op: DropOp::Move });
 		app.render();
@@ -1249,14 +1249,14 @@ mod tests {
 		let kinds = DragKinds { text: true, ..DragKinds::default() };
 		let allowed = DragOps::MOVE;
 		input(&mut app, InputEvent::DragEnter { x, y: y - 40.0, kinds, allowed, mods });
-		assert_eq!(app.ui.input.drop_operation(), None, "the pile refuses its own card");
+		assert_eq!(app.ui.input().drop_operation(), None, "the pile refuses its own card");
 
 		let pane = app
 			.ui
 			.rect(app.stage.pane_root(left).expect("the pane's view"));
 		let (x, y) = (pane.x + pane.w * 0.1, pane.y + pane.h / 2.0);
 		input(&mut app, InputEvent::DragOver { x, y, allowed, mods });
-		assert_eq!(app.ui.input.drop_operation(), Some(DropOp::Move), "the pane takes it");
+		assert_eq!(app.ui.input().drop_operation(), Some(DropOp::Move), "the pane takes it");
 		let data = DragData { text: Some(format!("{PAYLOAD}{right}")), ..DragData::default() };
 		input(&mut app, InputEvent::Drop { x, y, data, op: DropOp::Move });
 		app.render();

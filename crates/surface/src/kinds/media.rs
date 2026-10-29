@@ -41,10 +41,10 @@ use std::{
 };
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use stencil_icons::Icon;
 use stencil_image::{Format, Limits};
-use stencil_kit::MarkdownHandle;
+use stencil_markdown_view::MarkdownHandle;
 use stencil_term::{Kind, Node, Surfaces};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	EventKind, HasUi, InlineStyle, NodeId, PaintCx, Tag, Ui,
 	css::{Length, Property as P},

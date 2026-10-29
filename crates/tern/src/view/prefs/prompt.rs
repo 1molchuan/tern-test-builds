@@ -45,6 +45,7 @@ use stencil_term::{
 	},
 };
 use stencil_termview::PromptSample;
+use stencil_tern_icons::Icon;
 use stencil_ui::{Event, Key, NodeId, Ui, css::Property as P, ui};
 
 use super::Tern;

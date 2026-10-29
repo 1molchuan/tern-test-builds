@@ -49,17 +49,15 @@ use stencil_db::sqlite::{
 	project::{LineStyle, PlotSeries, PlotSettings, PointShape},
 	rows::RowCache,
 };
-use stencil_icons::Icon;
 use stencil_kit::{
 	ColorPicker, ColorPickerHandle, MenuItem, Select, SelectHandle, SelectOption, ToastLevel,
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, InlineStyle, NodeId, Tag, Ui, css::Property as P, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
-use stencil_window::{
-	DialogResult, FileFilter, SaveDialog,
-	grammar::{Arg, Grammar, OnOff},
-};
+use stencil_system::{DialogResult, FileFilter, SaveDialog};
+use stencil_window::grammar::{Arg, Grammar, OnOff};
 
 use self::chart::{ColumnType, Data, Options, Scene, Series, YAxis, Zoom};
 use super::{AreaAsk, SqliteView};
@@ -1855,14 +1853,14 @@ fn capture(app: &mut Tern, id: u64, then: impl FnOnce(&mut Tern, stencil_image::
 		return;
 	};
 	let background = palette(app).background;
-	let framing = stencil_ui::Framing {
+	let framing = crate::view::framing::Framing {
 		backdrop: Vec::new(),
 		padding:  0.0,
 		radius:   0.0,
 		shadows:  Vec::new(),
 		rim:      None,
 	};
-	app.ui.screenshot(framing, move |app: &mut Tern, image| {
+	app.ui.screenshot(move |capture| framing.compose(capture), move |app: &mut Tern, image| {
 		let r = app.ui.rect(chart);
 		let vw = app.ui.viewport[0].max(1.0);
 		let scale = image.width as f32 / vw;

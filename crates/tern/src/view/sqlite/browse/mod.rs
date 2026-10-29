@@ -47,7 +47,6 @@ use stencil_db::sqlite::{
 	query::Query,
 	schema::{Relation, Schema},
 };
-use stencil_icons::Icon;
 use stencil_kit::{
 	MenuItem, Select, SelectHandle, SelectOption, TextField, ToastLevel,
 	grid::{
@@ -55,6 +54,7 @@ use stencil_kit::{
 		Header, MenuTarget, Pos, SelectMode,
 	},
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component as _, EventKind, NodeId, Ui, css::Length, ui};
 use stencil_window::grammar::{Arg, Grammar};
 #[cfg(not(target_arch = "wasm32"))]
@@ -1952,8 +1952,8 @@ fn select_all(app: &mut Tern, id: u64) {
 		selection_changed(app, id);
 		return;
 	}
-	let dialog = app.system.message_box(stencil_window::MessageBox {
-		kind:     stencil_window::MessageKind::Question,
+	let dialog = app.system.message_box(stencil_system::MessageBox {
+		kind:     stencil_system::MessageKind::Question,
 		title:    Some(String::from("Load every row first?")),
 		message:  String::from("Not all rows are loaded. Load them all before selecting everything?"),
 		detail:   Some(String::from("Loading a big table can take a while and a lot of memory.")),
@@ -1974,8 +1974,8 @@ pub enum Asked {
 }
 
 /// The answer to `asked` for block `id`.
-pub fn answer(app: &mut Tern, id: u64, asked: Asked, result: &stencil_window::DialogResult) {
-	let yes = matches!(result, stencil_window::DialogResult::Message { button: 0, .. });
+pub fn answer(app: &mut Tern, id: u64, asked: Asked, result: &stencil_system::DialogResult) {
+	let yes = matches!(result, stencil_system::DialogResult::Message { button: 0, .. });
 	if !yes {
 		return;
 	}

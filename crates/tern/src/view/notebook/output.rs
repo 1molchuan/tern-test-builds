@@ -41,14 +41,15 @@ use std::{
 
 use serde_json::{Map, Value};
 use stencil_encoding::base64::decode_forgiving;
-use stencil_icons::Icon;
-use stencil_kit::{MarkdownHandle, MarkdownView, MenuItem, ToastLevel, markdown::Picture};
+use stencil_kit::{MenuItem, ToastLevel};
+use stencil_markdown_view::{MarkdownHandle, MarkdownView, Picture};
 use stencil_notebook::{MimeBundle, Output, Stream, ansi, outputs::Outputs};
 use stencil_termview::TermHost as _;
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component as _, EventKind, InlineStyle, NodeId, PaintCx, PointerButton, Tag, Ui, gfx,
 };
-use stencil_window::{DialogId, DialogResult, FileFilter, SaveDialog};
+use stencil_system::{DialogId, DialogResult, FileFilter, SaveDialog};
 
 pub use self::images::Images;
 use self::{

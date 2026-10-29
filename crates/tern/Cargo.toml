@@ -24,13 +24,19 @@ parking_lot.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2.workspace = true
+# The melt's filter params (`stencil_ui::FilterEffect`).
+smallvec.workspace = true
 stencil-board.workspace = true
 # Canvas blocks: the document records the host's canvas hub sequences and
 # stores.
 stencil-canvas.workspace = true
+stencil-chrome.workspace = true
+stencil-code.workspace = true
 stencil-color.workspace = true
 stencil-diff.workspace = true
 stencil-editor.workspace = true
+# Native effects in its sheets and views (`stencil_effects::install`).
+stencil-effects.workspace = true
 # SQLite blocks: table encodings and Browse Data's clipboard parsing.
 encoding_rs.workspace = true
 regex.workspace = true
@@ -43,10 +49,15 @@ stencil-files.workspace = true
 stencil-git.workspace = true
 stencil-icons.workspace = true
 stencil-image.workspace = true
-stencil-kit.workspace = true
-stencil-platform.workspace = true
+stencil-diagram-view.workspace = true
+stencil-highlight.workspace = true
+stencil-kit = { workspace = true, features = ["serde"] }
+stencil-markdown-view.workspace = true
+stencil-platform = { workspace = true, features = ["associations", "camera", "locale"] }
 stencil-lens.workspace = true
 stencil-markdown.workspace = true
+# Model fences in markdown views (`stencil_model::install`).
+stencil-model.workspace = true
 # Notebook blocks: the nbformat model, outputs and kernel requests on every
 # target; the Python kernel (it runs a `python` executable) on process
 # targets.
@@ -67,26 +78,32 @@ stencil-db.workspace = true
 # heartbeat engine where processes run.
 stencil-carly.workspace = true
 stencil-surface.workspace = true
+stencil-sys.workspace = true
 stencil-term.workspace = true
 stencil-termview.workspace = true
+stencil-tern-icons.workspace = true
 stencil-textbuf.workspace = true
 stencil-thread.workspace = true
 stencil-trace.workspace = true
+stencil-secrets.workspace = true
+stencil-spelling.workspace = true
+stencil-system.workspace = true
 stencil-ui.workspace = true
 stencil-vcs.workspace = true
+stencil-webview.workspace = true
 stencil-window.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 # Content identity (FxHash): the file hub, notebook output images and pages.
 rustc-hash.workspace = true
+# The process profiler (`profiling`): Rust symbols in sampled stacks.
+rustc-demangle.workspace = true
 web-time.workspace = true
 yaml-rust.workspace = true
 
 # Programs, sockets and the network: a browser tab has none of them (its
 # panes live in the daemon `tern web serve` fronts).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-# SSH keys (`sshkey`): Ed25519 and the NIST curves of ECDSA keys; RSA below.
-ed25519-dalek.workspace = true
 getrandom.workspace = true
 iroh.workspace = true
 libc.workspace = true
@@ -95,18 +112,17 @@ libc.workspace = true
 stencil-login.workspace = true
 # Plugins' window half: Luau handlers on the UI thread (`plugins::window`).
 mlua.workspace = true
+# The devtools (`devtools` in the keymap); the crate is empty on the web.
+stencil-devtools.workspace = true
 # The file hub: hot-exit journals (deflate).
 miniz_oxide.workspace = true
 # The global allocator (`main.rs`; `lib.rs` on Android).
 mimalloc.workspace = true
-n0-error.workspace = true
 noq.workspace = true
-p256.workspace = true
-p384.workspace = true
-p521.workspace = true
-rsa.workspace = true
 rustls.workspace = true
 sha1.workspace = true
+stencil-net.workspace = true
+stencil-sshkey.workspace = true
 tokio.workspace = true
 url.workspace = true
 # The daemon's state file: its chunks' identity and its saves' checksums.
@@ -117,9 +133,8 @@ ureq.workspace = true
 
 # Desktop windows only.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
-# The remote service's host key and access policy: it serves from a
-# desktop host; iOS is only a client.
-rcgen.workspace = true
+# The serving side of the transport: host key files, policies, publishing.
+stencil-net = { workspace = true, features = ["server"] }
 toml.workspace = true
 # "Connect from mobile": the pairing link as a QR code.
 qrcodegen.workspace = true

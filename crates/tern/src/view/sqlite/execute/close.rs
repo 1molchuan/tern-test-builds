@@ -10,7 +10,7 @@
 
 use std::{collections::VecDeque, path::Path};
 
-use stencil_window::{MessageBox, MessageKind};
+use stencil_system::{MessageBox, MessageKind};
 
 use super::{Asked, run, tabs};
 use crate::{

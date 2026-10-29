@@ -32,15 +32,16 @@ use stencil_db::{
 		schema::Schema,
 	},
 };
-use stencil_icons::Icon;
 use stencil_kit::{
 	CheckState, Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, FieldHandle, Select,
 	SelectHandle, SelectOption, TextField, ToastLevel, form, toast_level,
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, Ui, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::grammar::OnOff;
-use stencil_window::{DialogResult, FileFilter, OpenDialog, Pick, SaveDialog, grammar::Grammar};
+use stencil_system::{DialogResult, FileFilter, OpenDialog, Pick, SaveDialog};
+use stencil_window::grammar::Grammar;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::Words;

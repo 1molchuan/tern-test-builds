@@ -216,7 +216,7 @@ fn pointermove(app: &mut Tern, ev: &mut Event) {
 	let (data, allowed) = if hosts::on_this_machine(host) {
 		let urls = paths
 			.iter()
-			.filter_map(|p| stencil_platform::path::file_url(p))
+			.filter_map(|p| stencil_sys::path::file_url(p))
 			.collect();
 		(
 			DragData { files: paths.clone(), text: Some(text), urls, ..DragData::default() },
@@ -837,7 +837,7 @@ fn pane_drop(app: &mut Tern, pane: u64, body: NodeId, ev: &mut Event) {
 		return;
 	};
 	if p.page().is_some() {
-		if let Some(url) = stencil_platform::path::file_url(first) {
+		if let Some(url) = stencil_sys::path::file_url(first) {
 			app.session.navigate(pane, &url);
 		}
 	} else if host != hosts::host_of(pane) {

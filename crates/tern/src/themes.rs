@@ -163,7 +163,7 @@ pub struct Theme {
 /// Themes", beside Plugins); `None` without either directory.
 pub fn folder() -> Option<PathBuf> {
 	if cfg!(any(target_os = "ios", target_os = "android")) {
-		return stencil_platform::user::home().map(|home| home.join("Documents").join("Themes"));
+		return stencil_sys::user::home().map(|home| home.join("Documents").join("Themes"));
 	}
 	crate::settings::config_dir().map(|dir| dir.join("themes"))
 }
@@ -241,7 +241,7 @@ impl Source {
 		if folder.trim().is_empty() {
 			return Self::automatic();
 		}
-		let home = stencil_platform::user::home();
+		let home = stencil_sys::user::home();
 		let dir = crate::view::git::pathpick::expand(folder, home.as_deref());
 		Some(Self { dir, profile: None })
 	}

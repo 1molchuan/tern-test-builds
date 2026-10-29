@@ -372,7 +372,7 @@ fn drawn_text<A: 'static>(ui: &Ui<A>, el: NodeId) -> (String, Vec<(usize, NodeId
 				text.push_str(t);
 			},
 			NodeKind::Element(_) => {
-				let style = &node.style.computed;
+				let style = &node.style().computed;
 				let other = n != el && (ui.attr(n, "data-id").is_some() || ui.has_class(n, "sf-deco"));
 				if other || style.is(Property::Display, Keyword::None) {
 					continue;

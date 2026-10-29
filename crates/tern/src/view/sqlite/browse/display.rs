@@ -64,7 +64,7 @@ pub fn open(app: &mut Tern, id: u64, col: usize) {
 	close(app, id);
 	let dialog = Dialog::<Tern>::new(format!("Display format of \u{201c}{name}\u{201d}"))
 		.subtitle(format!("{} \u{b7} cells show, and filters match, the formatted value", table.name))
-		.icon(stencil_icons::Icon::Type)
+		.icon(stencil_tern_icons::Icon::Type)
 		.size(DialogSize::Md)
 		.primary("Apply", move |app: &mut Tern| apply(app, id))
 		.cancel("Cancel")

@@ -28,7 +28,8 @@ use stencil_git::{
 	model::{DiffDoc, FileDoc, Line, Rev, RowKind, Scope, short},
 	repo::{Lines, Open, OpenMode, RowAction},
 };
-use stencil_kit::highlight::{Grammar, Job, Spans, Token};
+use stencil_highlight::{Grammar, Job, Spans, Token};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, Items, NodeId, PointerButton, ScrollBehavior, Tag, Ui,
 	css::{Length, Property as P, TransformFn},

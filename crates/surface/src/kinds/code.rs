@@ -64,9 +64,9 @@ use std::{
 };
 
 use rustc_hash::FxHashMap;
-use stencil_icons::Icon;
-use stencil_kit::highlight::{Grammar, Job, Spans};
+use stencil_highlight::{Grammar, Job, Spans};
 use stencil_term::Node;
+use stencil_tern_icons::Icon;
 use stencil_thread::Wake;
 use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui, css::Length};
 

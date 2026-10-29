@@ -1,7 +1,7 @@
 //! Profile blocks: a process's sampled call stacks as a flame graph among
 //! the terminals.
 //!
-//! The platform's profiler samples them (`stencil_platform::profile`:
+//! The platform's profiler samples them ([`crate::profiling`]:
 //! `sample` on macOS, `perf` on Linux, a `DbgHelp` sampler on Windows).
 //!
 //! A task-manager block's row menu (Profile, or the palette's Profile
@@ -47,7 +47,7 @@ pub mod world;
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc};
 
 use stencil_kit::{Kbds, Segmented, SegmentedHandle, ToastLevel};
-use stencil_platform::profile::{self, Function, Label, Profile, Shape, Tree};
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component, EventKind, Items, NodeId, TimerId, Ui, css::Property as P, ui};
 
 pub use self::world::Script;
@@ -62,6 +62,7 @@ use crate::{
 		profile::{Key, ProfileReply, Progress, Recorded},
 	},
 	files::wire,
+	profiling::{self as profile, Function, Label, Profile, Shape, Tree},
 	session::{
 		Pane,
 		file::{FileRef, Open, Where},
@@ -181,8 +182,9 @@ fn now_ms() -> u64 {
 mod live {
 	use std::{collections::HashMap, path::PathBuf, time::Duration};
 
-	use stencil_platform::profile::{Error, Phase, Profile, Recording};
 	use stencil_thread::Wake;
+
+	use crate::profiling::{Error, Phase, Profile, Recording};
 
 	/// What a recording this window runs is doing.
 	#[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1300,7 +1302,7 @@ fn arrange(ui: &mut Ui<Tern>, view: &mut ProfilerView) {
 		.picked
 		.and_then(|p| view.rows.iter().position(|&i| view.functions[i].frame == p));
 	view.epoch += 1;
-	ui.set_text(view.side_n, &stencil_editor::find::thousands(view.rows.len()));
+	ui.set_text(view.side_n, &stencil_code::find::thousands(view.rows.len()));
 	for (head, sort) in view.heads.into_iter().zip([Sort::Own, Sort::Total]) {
 		ui.toggle_class(head, "on", view.sort == sort);
 		ui.set_attr(
@@ -1401,7 +1403,7 @@ fn sync_facts(ui: &mut Ui<Tern>, view: &ProfilerView, block: &ProfileBlock) {
 		return;
 	};
 	let mut facts =
-		vec![format!("{} samples", stencil_editor::find::thousands(to_usize(tree.nodes[0].total)))];
+		vec![format!("{} samples", stencil_code::find::thousands(to_usize(tree.nodes[0].total)))];
 	let ms = match block.take {
 		Take::Recorded { ms } if ms > 0 => ms,
 		_ => profile.meta.duration_ms,
@@ -1536,12 +1538,12 @@ fn foot(ui: &mut Ui<Tern>, view: &ProfilerView, selected: Option<u32>) {
 		format!(
 			"total {} · {}",
 			functions::share(node.total, whole),
-			stencil_editor::find::thousands(to_usize(node.total))
+			stencil_code::find::thousands(to_usize(node.total))
 		),
 		format!(
 			"self {} · {}",
 			functions::share(node.own, whole),
-			stencil_editor::find::thousands(to_usize(node.own))
+			stencil_code::find::thousands(to_usize(node.own))
 		),
 	];
 	if let Label::Frame(f) = node.label {
@@ -1787,7 +1789,7 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 	if name.is_empty() {
 		return false;
 	}
-	app.ui.input.copied = Some(name);
+	app.ui.copy(name);
 	true
 }
 

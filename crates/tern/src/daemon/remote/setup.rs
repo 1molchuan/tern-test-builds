@@ -79,13 +79,12 @@ use stencil_encoding::{
 	base64::{Engine as _, STANDARD},
 	hex,
 };
+use stencil_net::{Interfaces, NodeId, pins::KnownHosts};
 use stencil_window::grammar::Grammar;
 
 use super::{
-	DEFAULT_PORT, HostSpec, KnownHosts,
+	DEFAULT_PORT, HostSpec,
 	client::{self, ConnectError, Options},
-	network::Interfaces,
-	tls,
 };
 use crate::{
 	account::{self, Access},
@@ -708,7 +707,7 @@ pub struct SetupOptions {
 	/// this process's terminal; otherwise it runs with `BatchMode=yes`.
 	pub interactive: bool,
 	/// The `known_hosts` the host's key is pinned in
-	/// ([`KnownHosts::default_path`]).
+	/// ([`known_hosts_path`](super::known_hosts_path)).
 	pub known_hosts: PathBuf,
 }
 
@@ -1381,7 +1380,7 @@ impl Scratch {
 		for attempt in 0..16u32 {
 			let path =
 				base.join(format!("tern-setup-{}-{}", std::process::id(), stamp.wrapping_add(attempt)));
-			match stencil_platform::fs::private_dirs().create(&path) {
+			match stencil_sys::fs::private_dirs().create(&path) {
 				Ok(()) => return Ok(Self(path)),
 				Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {},
 				Err(error) => return Err(error),
@@ -1439,7 +1438,7 @@ impl<'a> Ssh<'a> {
 	fn bare(&self) -> Command {
 		let mut command = Command::new("ssh");
 		if !self.interactive {
-			stencil_platform::console::windowless(&mut command);
+			stencil_sys::console::windowless(&mut command);
 		}
 		if let Some(port) = self.destination.port {
 			command.arg("-p").arg(port.to_string());
@@ -1823,7 +1822,7 @@ impl<'a> Ssh<'a> {
 		let _span = tracing::debug_span!("remote_setup_service").entered();
 		let step = SetupStep::Service;
 		let host = self.host();
-		let key = crate::device::key(&stencil_window::secrets())
+		let key = crate::device::key(&stencil_secrets::secrets())
 			.map_err(|e| Halt::failed(step, crate::device::unavailable(&e)))?;
 		let line = crate::device::public_line(&key);
 		let start = Start::plan(report);
@@ -1943,7 +1942,7 @@ impl<'a> Ssh<'a> {
 			.filter(|spec| {
 				spec
 					.endpoint_id()
-					.is_some_and(|id| tls::endpoint_fingerprint(&id) == key.fingerprint)
+					.is_some_and(|id| NodeId(id).fingerprint() == key.fingerprint)
 			})
 			.ok_or_else(|| {
 				Halt::failed(step, format!("{host} reported a host key that doesn't add up"))
@@ -2254,12 +2253,12 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		eprintln!("{USAGE}");
 		return ExitCode::from(2);
 	};
-	let Some(known_hosts) = KnownHosts::default_path() else {
+	let Some(known_hosts) = super::known_hosts_path() else {
 		eprintln!("tern remote setup: no config directory to pin the host's key in");
 		return ExitCode::FAILURE;
 	};
 	let interactive = io::stdin().is_terminal() && io::stderr().is_terminal();
-	let worker = account::Worker::start(stencil_window::secrets(), stencil_thread::Wake::Noop)
+	let worker = account::Worker::start(stencil_secrets::secrets(), stencil_thread::Wake::Noop)
 		.inspect_err(|error| tracing::warn!(%error, "account worker did not start"))
 		.ok();
 	let options = SetupOptions {

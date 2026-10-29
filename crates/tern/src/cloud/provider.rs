@@ -148,7 +148,7 @@ impl Provider {
 				Err(error) => return Err(ProviderError::Key(error.to_string())),
 			};
 			self_hosted_key(environment, || {
-				stencil_window::secrets()
+				stencil_secrets::secrets()
 					.get(API_KEY_ACCOUNT)
 					.map_err(|e| ProviderError::Key(e.to_string()))?
 					.map(String::from_utf8)

@@ -26,7 +26,6 @@ use serde_json::Value;
 use stencil_textbuf::segment;
 use stencil_ui::{
 	NodeId, Tag, Ui,
-	anim::beat_floor,
 	css::{Property as P, Value as CssValue},
 };
 
@@ -301,9 +300,10 @@ fn is_key_id(text: &str) -> bool {
 /// document clock's phase, on the beat, and carries on instead of restarting.
 pub fn effect<A: 'static>(ui: &mut Ui<A>, el: NodeId, fx: &str) {
 	ui.add_class(el, &format!("sf-fx-{fx}"));
+	let phase = ui.frame_policy().beat_floor(ui.now);
 	// A negative delay: `Duration` cannot say it, so the seconds go in as-is.
 	#[expect(clippy::cast_possible_truncation, reason = "CSS times are f32 seconds")]
-	let delay = CssValue::Times([(-beat_floor(ui.now) / 1000.0) as f32].into());
+	let delay = CssValue::Times([(-phase / 1000.0) as f32].into());
 	ui.style(el).set(P::AnimationDelay, delay);
 }
 

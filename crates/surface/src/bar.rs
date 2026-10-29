@@ -207,13 +207,13 @@ const SLACK: f32 = 0.5;
 /// (px, 0 or less when they fit; exact while they overflow, as no free space
 /// is left to spread).
 fn overflow<A: 'static>(ui: &Ui<A>, el: NodeId) -> f32 {
-	let l = &ui.node(el).layout;
+	let l = ui.node(el).layout();
 	let right = l.width - l.border[1] - l.padding[1];
 	ui.children(el)
 		.iter()
 		.map(|&c| ui.node(c))
-		.filter(|n| n.layout.has_box && !n.style.computed.is(Property::Position, Keyword::Absolute))
-		.map(|n| n.layout.x + n.layout.width - right)
+		.filter(|n| n.layout().has_box && !n.style().computed.is(Property::Position, Keyword::Absolute))
+		.map(|n| n.layout().x + n.layout().width - right)
 		.fold(f32::NEG_INFINITY, f32::max)
 }
 

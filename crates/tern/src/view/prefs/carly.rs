@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use stencil_carly::schedule::TaskId;
 use stencil_kit::prefs::{Steps, actions, section, stepper, switch, text};
+use stencil_tern_icons::Icon;
 use stencil_ui::{Event, NodeId, ui};
 
 use super::{

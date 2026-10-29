@@ -31,8 +31,8 @@ use stencil_db::sqlite::{
 	import::Source,
 	ops::{Dest, Op, Reply, Ticket},
 };
-use stencil_icons::Icon;
 use stencil_kit::{Dialog, DialogHandle, DialogSize, MenuItem};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, NodeId, Ui,
 	css::{Length, Property as P},
@@ -40,10 +40,8 @@ use stencil_ui::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
-use stencil_window::{
-	DialogResult, MessageBox, OpenDialog, SaveDialog,
-	grammar::{self, Arg, Grammar},
-};
+use stencil_system::{DialogResult, MessageBox, OpenDialog, SaveDialog};
+use stencil_window::grammar::{self, Arg, Grammar};
 
 use super::{AreaAsk, SqliteView};
 use crate::{
@@ -547,7 +545,7 @@ pub fn mount(ui: &mut Ui<Tern>, root: NodeId, id: u64) -> DialogsView {
 pub fn dropped(app: &mut Tern, id: u64, files: Vec<PathBuf>) {
 	let n = files.len();
 	let message = MessageBox {
-		kind:     stencil_window::MessageKind::Question,
+		kind:     stencil_system::MessageKind::Question,
 		title:    Some(String::from("Dropped files")),
 		message:  if n == 1 {
 			String::from("What should happen with the dropped file?")

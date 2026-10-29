@@ -82,10 +82,10 @@ use stencil_db::sqlite::{
 	project::Project,
 	schema::Schema,
 };
-use stencil_icons::Icon;
 use stencil_kit::{Kbds, MenuItem, Segmented, SegmentedHandle, ToastLevel};
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, Key, NodeId, PointerButton, Ui, css::Length, ui};
-use stencil_window::{DialogId, DialogResult, FileFilter, MessageBox, MessageKind};
+use stencil_system::{DialogId, DialogResult, FileFilter, MessageBox, MessageKind};
 
 use super::{
 	Tern, guard,
@@ -439,7 +439,7 @@ pub struct SqliteView {
 	/// The watch on a read-only database's file (the Databases preference
 	/// "Refresh read-only databases").
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	watch:            Option<stencil_platform::watch::FileWatch>,
+	watch:            Option<stencil_sys::watch::FileWatch>,
 	/// Set by the watch when the file changed; the next poll refreshes.
 	file_changed:     Arc<std::sync::atomic::AtomicBool>,
 	/// The database's path as the log names it, once it opened.
@@ -1154,11 +1154,11 @@ fn watch_here(view: &mut SqliteView, session: &Session, want: bool, wake: &stenc
 		(true, Some(path), false) => {
 			let changed = Arc::clone(&view.file_changed);
 			let wake = wake.clone();
-			let sink: stencil_platform::watch::Sink = Box::new(move |_events| {
+			let sink: stencil_sys::watch::Sink = Box::new(move |_events| {
 				changed.store(true, std::sync::atomic::Ordering::Relaxed);
 				wake.wake();
 			});
-			match stencil_platform::watch::files(WATCH_LATENCY, sink) {
+			match stencil_sys::watch::files(WATCH_LATENCY, sink) {
 				Ok(watch) => {
 					watch.add(&path);
 					tracing::debug!(id = view.id, path = %path.display(), "watching database file");
@@ -3746,8 +3746,8 @@ pub fn code_of(id: u64) -> Option<(u64, u32)> {
 }
 
 /// The code view editor id `id` names, with its document
-/// (`EditorHost::code` for SQLite editors).
-pub fn code(app: &mut Tern, id: u64) -> Option<stencil_editor::CodeMut<'_, Tern>> {
+/// (`CodeHost::code` for SQLite editors).
+pub fn code(app: &mut Tern, id: u64) -> Option<stencil_code::CodeMut<'_, Tern>> {
 	let (block, slot) = code_of(id)?;
 	if slot == cell::SLOT {
 		return cell::code(app, block);
@@ -3755,7 +3755,7 @@ pub fn code(app: &mut Tern, id: u64) -> Option<stencil_editor::CodeMut<'_, Tern>
 	execute::code(app, block, slot)
 }
 
-/// An edit in SQLite editor `id` (`EditorHost::edited`).
+/// An edit in SQLite editor `id` (`CodeHost::edited`).
 pub fn edited(app: &mut Tern, id: u64, tx: &stencil_textbuf::Transaction) {
 	if let Some((block, slot)) = code_of(id) {
 		if slot == cell::SLOT {
@@ -3786,7 +3786,7 @@ pub fn refused(app: &mut Tern, id: u64) {
 }
 
 /// SQLite editor `id`'s context menu at viewport (`x`, `y`).
-pub fn editor_menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &stencil_editor::MenuContext) {
+pub fn editor_menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &stencil_code::MenuContext) {
 	if let Some((block, slot)) = code_of(id) {
 		if slot == cell::SLOT {
 			return cell::menu(app, block, x, y, at);
@@ -3823,7 +3823,7 @@ pub fn set_font_size(app: &mut Tern, id: u64, px: u16) {
 }
 
 /// Whether the focused SQLite block keeps key `press` from its editor
-/// (`EditorHost::keeps`: the completion list's keys).
+/// (`CodeHost::keeps`: the completion list's keys).
 pub fn keeps(app: &Tern, press: &stencil_ui::KeyPress) -> bool {
 	execute::keeps(app, press)
 }

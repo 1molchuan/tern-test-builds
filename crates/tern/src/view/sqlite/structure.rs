@@ -41,14 +41,15 @@ use stencil_db::sqlite::{
 	project::ExpandedItem,
 	schema::{Objects, Schema},
 };
-use stencil_icons::Icon;
 use stencil_kit::{MenuItem, ToastLevel};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, DragData, DragOps, DropOp, Event, Key, NodeId, PointerButton, Ui, css::Length, ui,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
-use stencil_window::{MessageBox, MessageKind, grammar::Grammar};
+use stencil_system::{MessageBox, MessageKind};
+use stencil_window::grammar::Grammar;
 
 use super::{Inbox, Reload, SqliteView, browse, dialogs, execute, tools};
 use crate::{
@@ -1735,7 +1736,7 @@ fn copy_create(app: &mut Tern, id: u64, sheet: bool) -> bool {
 	if text.is_empty() {
 		return false;
 	}
-	app.ui.input.copied = Some(text);
+	app.ui.copy(text);
 	stencil_kit::toast_level(&mut app.ui, ToastLevel::Success, "Copied the create statement", "");
 	true
 }
@@ -1753,7 +1754,7 @@ fn copy_names(app: &mut Tern, id: u64, sheet: bool) {
 	if names.is_empty() {
 		return;
 	}
-	app.ui.input.copied = Some(names.join("\n"));
+	app.ui.copy(names.join("\n"));
 	let what = if names.len() == 1 {
 		String::from("Copied the name")
 	} else {
@@ -1777,7 +1778,7 @@ fn copy_drop(app: &mut Tern, id: u64, sheet: bool) {
 	if items.is_empty() {
 		return;
 	}
-	app.ui.input.copied = Some(drop_text(&items, opts));
+	app.ui.copy(drop_text(&items, opts));
 }
 
 /// ⌘C in block `id`: the Schema sheet copies its selection as a drop

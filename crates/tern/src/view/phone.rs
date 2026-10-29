@@ -50,10 +50,10 @@
 //! back when it goes ([`apply`]), so each keeps its one set of handlers.
 
 use serde_json::{Value, json};
-use stencil_icons::Icon;
 use stencil_kit::{DotState, StatusDot};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, ImageKey, Key, NodeId, PointerButton, TimerId,
+	Component, Event, ImageKey, Key, NodeId, PointerButton, Retention, TimerId,
 	css::{Property as P, TransformFn},
 	ui,
 };
@@ -349,7 +349,7 @@ pub fn mount(app: &mut Tern) {
 	);
 	// Scrolling a pane must not rasterize the phone's unchanged vector
 	// chrome again. Its own updates still damage this small retained canvas.
-	ui.set_fragment(t.root, true);
+	ui.set_retention(t.root, Retention::FRAGMENT);
 	let dot = StatusDot::new(DotState::Live)
 		.title("Running")
 		.mount(ui, t.run)
@@ -406,7 +406,7 @@ pub fn mount(app: &mut Tern) {
 	);
 	// The drawer translates as one surface; its text and vector icons only
 	// need rasterizing when the account, sessions or selection change.
-	ui.set_fragment(d.root, true);
+	ui.set_retention(d.root, Retention::FRAGMENT);
 	stencil_kit::focus::contain(ui, d.root);
 	// The strip a finger pulls the drawer in from.
 	let edge = ui!(ui, body =>

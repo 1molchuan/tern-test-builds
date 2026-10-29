@@ -26,7 +26,7 @@ use std::{
 	time::Instant,
 };
 
-use stencil_platform::fd::OnExec;
+use stencil_sys::fd::OnExec;
 use stencil_term::{Lenses, Screen, Terminal};
 
 use super::{Daemon, Note, Pane};
@@ -98,7 +98,7 @@ impl Daemon {
 			listener,
 			lock,
 			scrollback: u64::try_from(self.scrollback).unwrap_or(u64::MAX),
-			open_files: stencil_platform::open_files::inherited(),
+			open_files: stencil_sys::open_files::inherited(),
 		};
 		if let Err(error) = state::write(&path, &handoff.encode()) {
 			self.resume_reading();
@@ -274,7 +274,7 @@ pub(super) fn take(path: &Path) -> Option<Handoff> {
 		})
 		.ok()?;
 	if let Some(limit) = handoff.open_files {
-		stencil_platform::open_files::inherit(limit);
+		stencil_sys::open_files::inherit(limit);
 	}
 	Some(handoff)
 }
@@ -298,7 +298,7 @@ fn set_on_exec(fds: &[RawFd], on_exec: OnExec) -> std::io::Result<()> {
 		// SAFETY: the daemon's lock, listener and pane masters, which it
 		// keeps open while it runs.
 		let fd = unsafe { BorrowedFd::borrow_raw(fd) };
-		stencil_platform::fd::set_on_exec(fd, on_exec)?;
+		stencil_sys::fd::set_on_exec(fd, on_exec)?;
 	}
 	Ok(())
 }

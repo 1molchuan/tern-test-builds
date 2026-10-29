@@ -49,11 +49,18 @@ pub fn open_data(dir: &Path) -> Result<Rc<Shared>, StoreError> {
 /// A window: the pet opens in Tern only.
 #[stencil_window::app(
 	name = "clawdi",
+	id = "so.stencil.clawdi",
 	display_name = "Clawdi",
 	world = World,
 	window = pet::options,
 	goldens = "goldens",
 	companions = companions,
+	extensions = [
+		stencil_chrome::Chrome,
+		stencil_devtools::Devtools,
+		stencil_system::Integration,
+		stencil_spelling::Spelling
+	],
 	state = state
 )]
 pub fn boot(_args: &[String], mode: Mode) -> Result<Pet, String> {
@@ -68,7 +75,7 @@ pub fn boot(_args: &[String], mode: Mode) -> Result<Pet, String> {
 fn companions(pet: &Pet) -> Vec<Companion> {
 	vec![Companion {
 		name:    "editor",
-		doc:     Box::new(PatternEditor::new(Rc::clone(&pet.shared))),
+		doc:     Box::new(pet.pattern_editor()),
 		options: PatternEditor::options(),
 	}]
 }

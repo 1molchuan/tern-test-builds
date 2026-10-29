@@ -27,6 +27,7 @@ versions (`src/changelog.rs`).
 - `tern browser` opens a page out of sight with `"show": false`: it starts parked, so it never flashes on screen or takes the focus
 - Plugins and SDK programs can set `typeahead` on a text field while they cannot read input yet: Tern keeps and shows what is typed into it and sends it once they clear it
 - Surface programs can open with `closable`, so closing their pane skips the running-program prompt (all four SDKs)
+- Plugin and theme stylesheets can use cascade layers (`@layer`), `accent-color`, and `::spelling-error` to recolor the spelling dots in text fields
 - Files dropped on the New tab button (+) open each in a tab of its own
 - Settings › Terminal › Scrolling › Scrollbar: Automatic, Always or Never; Always keeps the draggable scrollbar in view whenever there's scrollback
 - Tabs show a × to close them while the pointer is on them, and on the active tab, in the tab bar and the vertical tab list
@@ -122,6 +123,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - Plugins hear `pane_created` for browser, file, git, database and every other kind of block, not only terminals
+- Plugin stylesheets no longer accept `-stencil-descendant-animation-delay`; set `animation-delay` on the elements instead
 
 #### Canvas blocks
 
@@ -173,8 +175,8 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
-- What you type into omp's composer while omp is still starting shows as you type, instead of all at once when it is ready (with the next omp release)
 - omp's composer text no longer shifts and rewraps when you switch between Vim insert and normal mode
+- What you type into omp's composer while omp is still starting shows as you type, instead of all at once when it is ready (with the next omp release)
 - omp's composer no longer shows a jagged, dashed top edge while omp starts and its context usage isn't known yet
 - A long intent on the working line no longer shimmers in several separate places at once: one band of light sweeps the whole line, faster
 - Key/value lists and tables with Chinese, Japanese or Korean text no longer run a key into its value or cut off a cell that has room

@@ -1,12 +1,13 @@
 //! The shared icon table (`docs/src/elements/data.md`): icon names and
 //! roles to Tern's icons.
 //!
-//! Names and roles resolve to `crates/icons/svg`; `provider:<id>` names a
+//! Names and roles resolve to Tern's icon set (`stencil-tern-icons`: the
+//! framework's glyphs and `crates/tern-icons/svg`); `provider:<id>` names a
 //! model provider's logo by omp's provider id ([`named`]). Icon glyphs inside
 //! text arrive as Nerd Font codepoints in `icon` spans and render in the
 //! Nerd-patched mono face instead ([`crate::text`]).
 
-use stencil_icons::Icon;
+use stencil_tern_icons::Icon;
 
 /// omp's icon names (its `symbols.ts` keys without the `icon.`/`status.`
 /// prefix, and common aliases) that differ from Tern's.

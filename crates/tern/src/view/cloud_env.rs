@@ -25,11 +25,11 @@ use std::{
 
 use flume::{Receiver, Sender, TryRecvError};
 use jiff::Timestamp;
-use stencil_icons::Icon;
 use stencil_kit::{
 	Dialog, DialogHandle, DialogSize, FieldHandle, Segmented, SegmentedHandle, TextField,
 	ToastLevel, form,
 };
+use stencil_tern_icons::Icon;
 use stencil_thread::Wake;
 use stencil_ui::{Component, Event, NodeId, TimerId, Ui, ui};
 
@@ -691,7 +691,7 @@ fn apply(app: &mut Tern, reply: Reply) {
 /// directory on the machine as Send to cloud lands it, the preferred size,
 /// no scripts.
 fn fresh(cloud: &CloudSettings, root: &Path) -> Definition {
-	let home = stencil_platform::user::home();
+	let home = stencil_sys::user::home();
 	Definition {
 		dir:         crate::cloud::destination(root, home.as_deref()),
 		size:        cloud.size,

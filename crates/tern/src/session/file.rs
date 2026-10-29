@@ -24,7 +24,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use stencil_editor::{Kind, Mode};
+use stencil_code::{Kind, Mode};
 use stencil_encoding::hex;
 
 use super::{
@@ -601,8 +601,8 @@ pub enum FileGlyph {
 
 impl FileGlyph {
 	/// Its icon (the file tree's for the same kinds of file).
-	pub const fn icon(self) -> stencil_icons::Icon {
-		use stencil_icons::Icon;
+	pub const fn icon(self) -> stencil_tern_icons::Icon {
+		use stencil_tern_icons::Icon;
 		match self {
 			Self::Note => Icon::Note,
 			Self::Markdown => Icon::Markdown,
@@ -630,8 +630,8 @@ impl FileGlyph {
 
 	/// Its full-color app icon (`tile-*`), the one a file block's Deck card
 	/// shows: a language's own where it has one, else the kind of file's.
-	pub const fn tile(self) -> stencil_icons::Icon {
-		use stencil_icons::Icon;
+	pub const fn tile(self) -> stencil_tern_icons::Icon {
+		use stencil_tern_icons::Icon;
 		match self {
 			Self::Note => Icon::TileNote,
 			Self::Markdown => Icon::TileMarkdown,

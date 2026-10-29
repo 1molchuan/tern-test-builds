@@ -30,17 +30,18 @@ use stencil_db::sqlite::{
 		Field, ForeignKey, IndexedColumn, NotNull, PrimaryKey, Schema, Table, Unique, UniqueKey,
 	},
 };
-use stencil_icons::Icon;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_kit::FieldHandle;
 use stencil_kit::{
 	Checkbox, CheckboxHandle, Combo, Dialog, DialogHandle, DialogSize, Select, SelectHandle,
 	SelectOption, TextField, ToastLevel, form,
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, Key, NodeId, Tag, Ui, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::grammar::{Arg, OnOff};
-use stencil_window::{DialogResult, MessageBox, MessageKind, grammar::Grammar};
+use stencil_system::{DialogResult, MessageBox, MessageKind};
+use stencil_window::grammar::Grammar;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::Words;
@@ -822,7 +823,7 @@ pub(super) fn open(app: &mut Tern, id: u64, table: Option<ObjectId>) {
 				app,
 				id,
 				MessageBox {
-					kind:     stencil_window::MessageKind::Question,
+					kind:     stencil_system::MessageKind::Question,
 					title:    Some(String::from("Modify table")),
 					message:  String::from(
 						"Editing the table requires to save all pending changes now.",
@@ -1813,7 +1814,7 @@ fn ask_remove(app: &mut Tern, id: u64) {
 		app,
 		id,
 		MessageBox {
-			kind:     stencil_window::MessageKind::Warning,
+			kind:     stencil_system::MessageKind::Warning,
 			title:    Some(String::from("Remove field")),
 			message:  format!("Are you sure you want to delete the field '{name}'?"),
 			detail:   Some(String::from("All data currently stored in this field will be lost.")),
@@ -2041,7 +2042,7 @@ pub(super) fn accept(app: &mut Tern, id: u64) {
 
 /// Shows `text` in a native message box (DB4S's warnings after the
 /// dialog).
-fn notice_box(app: &mut Tern, id: u64, kind: stencil_window::MessageKind, text: &str) {
+fn notice_box(app: &mut Tern, id: u64, kind: stencil_system::MessageKind, text: &str) {
 	super::ask_message(
 		app,
 		id,

@@ -33,8 +33,8 @@
 //! button.sf-block-opt × 2, button.sf-block-copy] + div.sf-block-body (the
 //! shown child) + div.sf-block-foot > [span.sf-badge + span.sf-block-took]`.
 
-use stencil_icons::Icon;
 use stencil_term::{Kind, Node};
+use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui};
 
 use crate::{

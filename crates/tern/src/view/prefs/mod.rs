@@ -73,8 +73,8 @@ mod segments;
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
-use stencil_icons::Icon;
 use stencil_kit::prefs::{self as kit, Form, Group, PrefsApp};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, Key, Modifiers, NodeId, PointerButton, ScrollBehavior, ScrollBlock, css::Length, ui,
 };
@@ -158,6 +158,8 @@ impl Page {
 }
 
 impl kit::Page for Page {
+	type Icon = Icon;
+
 	fn title(self) -> &'static str {
 		match self {
 			Self::General => "General",
@@ -317,7 +319,7 @@ pub struct Prefs {
 	/// Scheduled task disclosures and the unsaved inline editor.
 	carly:          carly::TaskPrefs,
 	/// The open dialog the Databases page waits on, and what it picks.
-	dialog:         Option<(stencil_window::DialogId, databases::Picking)>,
+	dialog:         Option<(stencil_system::DialogId, databases::Picking)>,
 	/// The Plugins page's Install… field and running install.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	install:        plugins::Install,

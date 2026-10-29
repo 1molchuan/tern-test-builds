@@ -21,6 +21,7 @@ use stencil_kit::{
 	prefs::{self as kit, KeyEdit, actions, keys, section, segmented, switch},
 	toast_action,
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{Key, KeyPress, Modifiers, Shortcut, ui};
 
 use super::Tern;
@@ -560,11 +561,8 @@ fn digit_row(press: &KeyPress) -> Option<Vec<Key>> {
 			.expect("digit keys parse")
 			.key
 	};
-	if press
-		.physical
-		.code
-		.is_some_and(|code| (0..=9).any(|n| physical(n) == Key::Other(code)))
-	{
+	let code = press.physical.code;
+	if (0..=9).any(|n| physical(n) == Key::Other(code)) {
 		return Some((1..=9).map(physical).collect());
 	}
 	match Shortcut::recorded(press)?.key {
@@ -688,9 +686,9 @@ fn hint(action: &Action) -> String {
 		},
 		Action::Edit(_) => "In editors and text fields.",
 		Action::Code(
-			stencil_editor::keys::Chord::Find(_)
-			| stencil_editor::keys::Chord::FindStep(_)
-			| stencil_editor::keys::Chord::UseSelection,
+			stencil_code::keys::Chord::Find(_)
+			| stencil_code::keys::Chord::FindStep(_)
+			| stencil_code::keys::Chord::UseSelection,
 		) => "In code and hex views and rendered Markdown.",
 		Action::Code(_) => "In code and hex views.",
 		Action::Markdown(_) => "In rendered Markdown.",
@@ -874,7 +872,7 @@ mod tests {
 		let azerty = KeyPress {
 			key:      Key::Char('&'),
 			mods:     cmd,
-			physical: Physical { code: Some(0x12), unshifted: Some('&') },
+			physical: Physical { code: stencil_ui::Code::Digit1, unshifted: Some('&') },
 		};
 		let keys = digit_row(&azerty).expect("a digit key");
 		assert_eq!(

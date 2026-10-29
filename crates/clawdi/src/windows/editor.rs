@@ -32,10 +32,11 @@ use stencil_ui::{
 	Component, Event, EventKind, Handle, HasUi, Key, NodeId, PointerButton, ScrollBlock, Sheet, Tag,
 	Ui, css::Property as P, sheet,
 };
-use stencil_window::{
-	DialogId, DialogResult, Doc, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog,
+use stencil_system::{
+	DialogId, DialogResult, FileFilter, HasSystem, MessageBox, MessageKind, OpenDialog, SaveDialog,
 	System, SystemEvent,
 };
+use stencil_window::Doc;
 
 use self::{
 	grid::GridLook,
@@ -1037,6 +1038,8 @@ impl Drop for PatternEditor {
 }
 
 impl Doc for PatternEditor {
+	const SERVICES: &'static [stencil_window::Service] = &[stencil_system::service::<Self>()];
+
 	/// Shows a stroke's pending changes on the pet once they are due.
 	fn tick(&mut self, _now_ms: f64) -> bool {
 		if let Some(due) = self.preview_at {
@@ -1069,9 +1072,11 @@ impl Doc for PatternEditor {
 	fn appearance(&mut self, dark: bool) {
 		if dark { Theme::Dark } else { Theme::Light }.apply(&mut self.ui);
 	}
+}
 
-	fn system(&mut self) -> Option<&mut System> {
-		Some(&mut self.system)
+impl HasSystem for PatternEditor {
+	fn system(&mut self) -> &mut System {
+		&mut self.system
 	}
 
 	fn system_event(&mut self, event: &SystemEvent) {

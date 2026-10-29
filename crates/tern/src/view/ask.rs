@@ -15,8 +15,8 @@
 //! [`Settings::hyperlinks`]: crate::settings::Settings::hyperlinks
 
 use stencil_term::ClipboardTarget;
-use stencil_ui::WebProfile;
-use stencil_window::{DialogId, DialogResult, MessageBox, MessageKind};
+use stencil_webview::{WebDocument as _, WebProfile};
+use stencil_system::{DialogId, DialogResult, MessageBox, MessageKind};
 
 use super::{Tern, guard};
 use crate::{
@@ -579,20 +579,20 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 	};
 	match ask {
 		Ask::Copy { target: ClipboardTarget::Clipboard, text, .. } if button == 0 => {
-			app.ui.input.copied = Some(text);
+			app.ui.copy(text);
 		},
 		Ask::Copy { target: ClipboardTarget::PrimarySelection, text, .. } if button == 0 => {
-			app.ui.input.primary = Some(text);
+			app.ui.set_primary_selection(text);
 		},
 		Ask::Link { open, .. } if button == 0 => open(app),
-		Ask::Link { url, .. } if button == 1 => app.ui.input.copied = Some(url),
+		Ask::Link { url, .. } if button == 1 => app.ui.copy(url),
 		Ask::Paste { pane, mut choices, flavors } if button < choices.len() => {
 			app.paste_into(pane, &choices.swap_remove(button), flavors);
 		},
 		Ask::Quit { host, targets, force } => {
 			let signal = match (force, button) {
-				(false, 0) => stencil_platform::process::Signal::Terminate,
-				(false, 1) | (true, 0) => stencil_platform::process::Signal::Kill,
+				(false, 0) => stencil_sys::process::Signal::Terminate,
+				(false, 1) | (true, 0) => stencil_sys::process::Signal::Kill,
 				_ => return true,
 			};
 			super::procs::signal(app, host, targets, signal);

@@ -48,8 +48,8 @@
 
 use rustc_hash::FxHashMap;
 use serde_json::{Map, Value, json};
-use stencil_icons::Icon;
 use stencil_term::{Kind, Node};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, HasUi, NodeId, ScrollBlock, Tag, Ui,
 	css::{Length, Property},

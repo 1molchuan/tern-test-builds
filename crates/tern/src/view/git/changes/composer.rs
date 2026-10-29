@@ -9,8 +9,8 @@
 //! commit), never while the stamp is the one already shown.
 
 use stencil_git::repo::{AiAsk, AiState, RepoSession};
-use stencil_icons::Icon;
 use stencil_kit::MenuItem;
+use stencil_tern_icons::Icon;
 use stencil_ui::{Event, Key, NodeId, ui};
 
 use super::{View, origin};

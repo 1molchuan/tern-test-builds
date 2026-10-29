@@ -17,9 +17,10 @@
 //! Only macOS and Linux keep pages in stores of their choosing
 //! ([`STORES`]); elsewhere the chip stays hidden.
 
-use stencil_icons::Icon;
 use stencil_kit::MenuItem;
-use stencil_ui::{NodeId, WebProfile};
+use stencil_tern_icons::Icon;
+use stencil_ui::NodeId;
+use stencil_webview::{WebDocument as _, WebProfile};
 
 use super::{Tern, ask, menus};
 use crate::session::{

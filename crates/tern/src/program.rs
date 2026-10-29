@@ -20,8 +20,8 @@
 
 use std::{collections::BTreeMap, path::Path};
 
-use stencil_icons::Icon;
 use stencil_lens::command::{program_name, words};
+use stencil_tern_icons::Icon;
 
 use crate::session::{Pane, dir_name, file::FileGlyph};
 

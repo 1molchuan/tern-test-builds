@@ -732,7 +732,7 @@ pub fn attach_image(app: &mut Tern, id: u64, image: &stencil_window::Image) -> b
 		tx
 	};
 	if let Some(tx) = tx {
-		<Tern as stencil_editor::EditorHost>::edited(app, code_id(id, key), &tx);
+		<Tern as stencil_code::CodeHost>::edited(app, code_id(id, key), &tx);
 	}
 	app.render();
 	true

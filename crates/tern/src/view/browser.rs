@@ -41,7 +41,8 @@ use stencil_kit::browser::{BrowserHost, BrowserMut, BrowserView, Page, address};
 use stencil_kit::browser::{predict_url, predictions, target};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::{Qos, Wake};
-use stencil_ui::{Event, EventKind, NodeId, Ui, WebEvent, WebInspector, WebNav, WebProfile};
+use stencil_ui::{Event, EventKind, NodeId, Ui};
+use stencil_webview::{WebDocument as _, WebEvent, WebInspector, WebNav, WebProfile};
 use stencil_window::grammar::Grammar;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
@@ -473,8 +474,11 @@ pub fn sync(app: &mut Tern) {
 	let zoom = super::zoom::factor(app);
 	let Tern { ui, stage, session, .. } = app;
 	let root = stage.root();
-	for i in 0..ui.web_slots().len() {
-		let page = ui.web_slots()[i].node;
+	for i in 0..ui.native_slots().len() {
+		let page = ui.native_slots()[i].node;
+		if ui.web_slot(page).is_none() {
+			continue;
+		}
 		if ui.ancestors(page).any(|a| a == root) {
 			ui.set_web_hidden(page, covered);
 		}
@@ -495,7 +499,7 @@ pub fn sync(app: &mut Tern) {
 		if let Some(external) = view.external() {
 			let want = !covered
 				&& focus == Some(id)
-				&& view.mode() == stencil_editor::Mode::External
+				&& view.mode() == stencil_code::Mode::External
 				&& !view.editing_location(ui);
 			ui.web_focus(external.page(), want);
 		}

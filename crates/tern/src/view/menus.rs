@@ -11,10 +11,10 @@
 
 use std::num::{NonZeroU16, NonZeroU32};
 
-use stencil_icons::Icon;
 use stencil_kit::{Menu, MenuHandle, MenuItem, Slider, place_at};
 use stencil_surface::Misspelling;
 use stencil_termview::{GridMenu, TermHost};
+use stencil_tern_icons::Icon;
 use stencil_ui::{Event, Key, Modifiers, NodeId, Tag, Ui, ui};
 
 use super::{Tern, ask, browser, commands::Command, file, guard, keys, tabbar};
@@ -74,15 +74,15 @@ struct Draft {
 /// Copies SVG figure `source` as an image (Copy Image on a figure): drawn
 /// in the figure's `palette` at the device scale (at least 2×) over the
 /// page background.
-fn copy_figure(app: &mut Tern, source: &str, palette: &stencil_kit::figure::Palette) {
+fn copy_figure(app: &mut Tern, source: &str, palette: &stencil_diagram_view::figure::Palette) {
 	let page = app
 		.ui
 		.node(app.ui.body())
-		.style
+		.style()
 		.computed
 		.var_color("--page")
 		.map_or(stencil_ui::color::Rgba8([0, 0, 0, 255]), |c| c.to_rgba8());
-	let Some(raster) = stencil_kit::figure::raster(source, palette, app.ui.scale.max(2.0), page)
+	let Some(raster) = stencil_diagram_view::figure::raster(source, palette, app.ui.scale.max(2.0), page)
 	else {
 		return;
 	};
@@ -325,7 +325,7 @@ fn open_pane_menu(
 		app.render();
 	}
 	if app.session.pane(id).and_then(|p| p.file()).is_some() {
-		super::file::menu(app, id, x, y, &stencil_editor::MenuContext::Block);
+		super::file::menu(app, id, x, y, &stencil_code::MenuContext::Block);
 		return;
 	}
 	let multi = app.session.tab().is_some_and(|t| t.root.leaves().len() > 1);
@@ -581,7 +581,7 @@ fn open_item(
 fn copy_item(label: &str, text: String) -> MenuItem<Tern> {
 	MenuItem::new(label)
 		.lead(Icon::Copy)
-		.on_click(move |app: &mut Tern| app.ui.input.copied = Some(text.clone()))
+		.on_click(move |app: &mut Tern| app.ui.copy(text.clone()))
 }
 
 /// The tab menu, about the active tab (a secondary press on a tab selects

@@ -59,14 +59,15 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use stencil_platform::user::{self, Account};
+#[cfg(unix)]
+use stencil_net::policy::{self, Method, Policy, Privilege};
+use stencil_net::{KeyFiles, NodeKey};
+use stencil_sys::user::{self, Account};
 use stencil_thread::{Builder, Qos};
 
 #[cfg(unix)]
-use super::policy::{self, Policy, Privilege};
-use super::{serve, tls::HostKey};
-#[cfg(unix)]
-use crate::daemon::identity::Method;
+use super::access;
+use super::serve;
 
 /// The system's systemd unit.
 #[cfg(unix)]
@@ -277,7 +278,7 @@ fn files(service: &Service<'_>, host: &Path) -> Vec<File> {
 	let mut out = Vec::new();
 	if service.home.is_none() {
 		out.push(File {
-			path: service.state.join(policy::FILE_NAME),
+			path: service.state.join(policy::POLICY_FILE),
 			text: policy_text(service.allow),
 			mode: 0o644,
 		});
@@ -649,7 +650,8 @@ fn proxy_env() -> Vec<(String, String)> {
 /// # Errors
 /// The key could not be read or made.
 fn show_host_key(keys: &Path) -> Result<(), String> {
-	let host = HostKey::load_or_create(keys).map_err(|e| format!("host key: {e}"))?;
+	let host =
+		NodeKey::load_or_create(keys, KeyFiles::TERN).map_err(|e| format!("host key: {e}"))?;
 	println!("host key {} ({})", host.fingerprint(), keys.join("host_key").display());
 	println!(
 		"endpoint id {} (clients reach [user@]<endpoint id> over iroh from anywhere, no inbound UDP \
@@ -681,7 +683,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		Ok(exe) => exe,
 		Err(error) => return fail(&error.to_string()),
 	};
-	let root = user::is_root();
+	let root = stencil_sys::user::is_root();
 	let account = if args.user {
 		match Account::current() {
 			Some(account) => Some(account),
@@ -703,7 +705,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	{
 		return fail(&why);
 	}
-	let access = state.join(policy::FILE_NAME);
+	let access = state.join(policy::POLICY_FILE);
 	let existing = under(&prefix, &access).exists();
 	let mut allow = args.allow.clone();
 	if !args.user
@@ -836,7 +838,7 @@ fn register(exe: &Path, state: &Path) -> Result<bool, String> {
 /// how to start it.
 #[cfg(unix)]
 fn system_next(access: &Path, existing: bool, allow: &[String]) {
-	let policy = Policy::load(access);
+	let policy = access::load(access).map(|(policy, _)| policy);
 	if existing {
 		match &policy {
 			Ok(policy) => {
@@ -913,7 +915,7 @@ pub(super) fn enable_user() -> Result<(), String> {
 			Err(error) => return Err(format!("{}: {error}", file.path.display())),
 		}
 	}
-	HostKey::load_or_create(&state).map_err(|e| format!("host key: {e}"))?;
+	NodeKey::load_or_create(&state, KeyFiles::TERN).map_err(|e| format!("host key: {e}"))?;
 	start_user(&account)
 }
 
@@ -934,7 +936,7 @@ pub(super) fn enable_user() -> Result<(), String> {
 	if register(&exe, &state)? {
 		tracing::info!(value = RUN_VALUE, "remote service sign-in entry written");
 	}
-	HostKey::load_or_create(&state).map_err(|e| format!("host key: {e}"))?;
+	NodeKey::load_or_create(&state, KeyFiles::TERN).map_err(|e| format!("host key: {e}"))?;
 	start_detached()
 }
 
@@ -1038,7 +1040,7 @@ pub(super) fn start_detached() -> Result<(), String> {
 }
 
 /// Runs `program` with `args` detached
-/// ([`stencil_platform::process::spawn_detached`]), its output in
+/// ([`stencil_sys::process::spawn_detached`]), its output in
 /// [`DETACHED_LOG`]; reaped once it stops. Blocks for [`DETACHED_GRACE`].
 ///
 /// # Errors
@@ -1061,7 +1063,7 @@ fn run_detached(program: &str, args: &[String]) -> Result<(), String> {
 		.stdin(Stdio::null())
 		.stdout(output)
 		.stderr(stderr);
-	let mut child = stencil_platform::process::spawn_detached(&mut command)
+	let mut child = stencil_sys::process::spawn_detached(&mut command)
 		.map_err(|e| format!("{program}: {e}"))?;
 	tracing::info!(pid = child.id(), "remote service started detached");
 	let deadline = Instant::now() + DETACHED_GRACE;
@@ -1286,10 +1288,10 @@ fn runs_replaced(pid: u32, _program: &Path) -> bool {
 
 /// Whether process `pid` runs an older build than `program` holds now: it
 /// started before the program file last changed (an update renames a new
-/// one into place: [`stencil_platform::fs::changed`]).
+/// one into place: [`stencil_sys::fs::changed`]).
 #[cfg(windows)]
 fn runs_replaced(pid: u32, program: &Path) -> bool {
-	match (stencil_platform::process::started(pid), stencil_platform::fs::changed(program)) {
+	match (stencil_sys::process::started(pid), stencil_sys::fs::changed(program)) {
 		(Some(started), Some(changed)) => started < changed,
 		_ => false,
 	}
@@ -1409,7 +1411,7 @@ mod tests {
 			"a second run changes nothing"
 		);
 		// Without --allow the policy allows nobody.
-		let policy = Policy::parse(&policy_text(&[])).expect("parses");
+		let (policy, _) = access::parse(&policy_text(&[])).expect("parses");
 		assert!(policy.is_empty());
 	}
 
@@ -1427,8 +1429,8 @@ mod tests {
 		for file in files(&service, Path::new("/")) {
 			assert!(install(&prefix, &file).expect("installs"));
 		}
-		let access = under(&prefix, &state.join(policy::FILE_NAME));
-		let policy = Policy::load(&access).expect("the loader accepts it");
+		let access = under(&prefix, &state.join(policy::POLICY_FILE));
+		let (policy, _) = access::load(&access).expect("the loader accepts it");
 		assert!(policy.allows(Method::SshKey, "SHA256:alices-key", "alice", Privilege::User));
 		assert!(
 			!policy.allows(Method::SshKey, "SHA256:alices-key", "bob", Privilege::User),
@@ -1455,7 +1457,7 @@ mod tests {
 	#[cfg(unix)]
 	#[test]
 	fn without_a_choice_the_policy_allows_nobody_and_the_warning_says_how_to_fix_it() {
-		let policy = Policy::parse(&policy_text(&[])).expect("parses");
+		let (policy, _) = access::parse(&policy_text(&[])).expect("parses");
 		assert!(policy.is_empty(), "never allow-all by default");
 		let warning = nobody_warning(Path::new("/etc/tern/access.toml"), "carol");
 		assert!(warning.contains("allows nobody"), "{warning}");
@@ -1469,7 +1471,7 @@ mod tests {
 			.map(str::trim)
 			.collect::<Vec<_>>()
 			.join("\n");
-		let fixed = Policy::parse(&printed).expect("a valid rule");
+		let (fixed, _) = access::parse(&printed).expect("a valid rule");
 		assert!(fixed.allows(Method::SshKey, "SHA256:k", "carol", Privilege::User), "{printed}");
 		assert!(!fixed.allows(Method::SshKey, "SHA256:k", "dave", Privilege::User), "{printed}");
 		assert!(!admits(&policy, "carol") && admits(&fixed, "carol"));

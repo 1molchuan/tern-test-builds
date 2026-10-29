@@ -20,11 +20,12 @@
 
 use std::time::Duration;
 
-use stencil_icons::Icon;
+use stencil_effects::glyph::DocumentGlyphEffects as _;
 use stencil_kit::{
 	Kbd, Kbds,
 	motion::{Frame, frames, timing},
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, Key, NodeId, ScrollBlock,
 	anim::Fill,

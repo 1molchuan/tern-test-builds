@@ -195,7 +195,7 @@ pub fn attach(app: &mut Tern, wake: stencil_thread::Wake) {
 /// Keeps the process's global hotkey in step with window `app`'s
 /// `global_hotkey` setting: a change it sees names the key for the
 /// process (a toast says why a spelling names none) and wakes the first
-/// window, which registers it through its [`stencil_window::System`].
+/// window, which registers it through its [`stencil_system::System`].
 fn sync_hotkey(app: &mut Tern) {
 	let spelled = app.session.settings.global_hotkey.clone();
 	if app.windows.seen.as_ref() != Some(&spelled) {

@@ -23,7 +23,7 @@ use stencil_db::sqlite::{
 	lexer::{self, Kind as TokenKind},
 	schema::Schema,
 };
-use stencil_icons::Icon;
+use stencil_tern_icons::Icon;
 use stencil_ui::Ui;
 
 use crate::{

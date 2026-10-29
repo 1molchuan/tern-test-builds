@@ -29,7 +29,7 @@ use std::{
 	sync::atomic::{AtomicU64, Ordering},
 };
 
-use stencil_ui::WebProfile;
+use stencil_webview::WebProfile;
 
 use super::{
 	Session,

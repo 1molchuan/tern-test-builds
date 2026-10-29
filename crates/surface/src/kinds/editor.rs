@@ -72,7 +72,7 @@ mod markdown;
 use std::{ops::Range, rc::Rc};
 
 use serde_json::{Value, json};
-use stencil_kit::highlight::{Grammar, Spans, Token};
+use stencil_highlight::{Grammar, Spans, Token};
 use stencil_term::{Document, Kind, Node};
 use stencil_textbuf::segment;
 use stencil_ui::{
@@ -851,7 +851,7 @@ pub fn accepts<A: 'static>(ui: &Ui<A>, m: &Mounted, op: Op<'_>) -> bool {
 	let (Some(d), Some(flow)) = (&ed.drawn, ed.text) else {
 		return false;
 	};
-	let current = !ui.styles.dirty && !ui.layout.dirty;
+	let current = !ui.styles().dirty && !ui.layout().dirty;
 	let mut goal = ed.goal;
 	editing::plan(&d.text, ed.cursor, ed.sel, op, |at, m| {
 		let runs = runs(ui, flow, d.text.len()).filter(|_| current);

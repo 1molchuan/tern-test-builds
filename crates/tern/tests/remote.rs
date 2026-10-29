@@ -55,10 +55,12 @@ use stencil_files::{
 	ops::{Op, UndoRecord},
 	proto::{Change, Event as FsEvent, Opts, Prio, Request as FsRequest},
 };
+use stencil_net::pins::KnownHosts;
 use stencil_screen::{
 	Button, Buttons, Mods as ScreenMods,
 	proto::{Event as ScreenEvent, Open, Request as ScreenRequest},
 };
+use stencil_sshkey::{Key, PrivateKey};
 use stencil_term::{Config, SurfaceEnv, SurfaceMode, Terminal, Theme};
 use stencil_tern::{
 	browse::{Listing, Source},
@@ -66,7 +68,7 @@ use stencil_tern::{
 		client::{Client, Depth, FsSession, LinkState, ScreenSession, Update},
 		identity::Method,
 		remote::{
-			Auth, ConnectError, Denial, DenialStage, HostSpec, KnownHosts, Options, Unreachable, Way,
+			Auth, ConnectError, Denial, DenialStage, HostSpec, Options, Unreachable, Way,
 			connect_with, iroh_hint, iroh_use_infra,
 		},
 		wire::Spawn,
@@ -79,7 +81,6 @@ use stencil_tern::{
 		hosts::{self, HostId, host_of},
 	},
 	settings::Settings,
-	sshkey::{Key, PrivateKey},
 	view::{self, Tern},
 };
 use stencil_window::{ClipboardData, Doc, Image};
@@ -1537,7 +1538,7 @@ fn a_task_manager_block_in_a_remote_window_lists_and_signals_the_hosts_processes
 		.spawn()
 		.expect("sleep starts");
 	let target = vec![(sleeper.id(), String::from("sleep"))];
-	view::procs::signal(&mut app, host, target, stencil_platform::process::Signal::Terminate);
+	view::procs::signal(&mut app, host, target, stencil_sys::process::Signal::Terminate);
 	view_until(&mut app, "the host ending the process", |_| {
 		sleeper.try_wait().expect("waits").map(|_| ())
 	});
@@ -1854,7 +1855,7 @@ fn the_devices_own_key_logs_in_without_an_agent_or_key_files() {
 	// Whatever the agent and `~/.ssh` hold, the host authorizes only the
 	// device key: the login below proves it is offered and signs.
 	let device = key(&dir.join("id_device"));
-	stencil_tern::device::import(&stencil_window::secrets(), &dir.join("id_device"))
+	stencil_tern::device::import(&stencil_secrets::secrets(), &dir.join("id_device"))
 		.expect("the device key");
 	std::fs::remove_file(dir.join("id_device")).expect("no key file left");
 	authorize(&dir, &[&device]);
@@ -1875,7 +1876,7 @@ fn the_devices_own_key_logs_in_without_an_agent_or_key_files() {
 mod system {
 	use std::os::unix::fs::{OpenOptionsExt as _, chown};
 
-	use stencil_platform::user::Account;
+	use stencil_sys::user::Account;
 
 	use super::*;
 
@@ -2037,7 +2038,7 @@ mod system {
 	#[test]
 	#[ignore = "needs root: sudo -E cargo test -p stencil-tern --test remote -- --ignored"]
 	fn the_system_service_logs_the_sudo_user_in_for_real() {
-		if !stencil_platform::user::is_root() {
+		if !stencil_sys::user::is_root() {
 			eprintln!(
 				"skipped: the system service needs root; run `sudo -E cargo test -p stencil-tern \
 				 --test remote -- --ignored`"

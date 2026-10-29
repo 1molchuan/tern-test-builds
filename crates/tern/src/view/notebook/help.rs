@@ -15,6 +15,7 @@
 //! ```
 
 use stencil_notebook::{MimeBundle, kernel::RequestId};
+use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, Ui, ui};
 
 use super::{complete::caret, kernel, output::text};

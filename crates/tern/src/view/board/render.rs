@@ -11,6 +11,7 @@ use std::collections::HashMap;
 
 use stencil_board::{Board, Card, CardId, Date, LaneId, Span};
 use stencil_kit::{Segmented, SegmentedHandle, motion};
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component, EventKind, NodeId, ScrollBlock, Tag, Ui, anim::Fill, gfx::Rect, ui};
 
 use super::{BoardView, Phase, Shown, drag, ops, ops::Edit};
@@ -718,14 +719,14 @@ fn fill_card(ui: &mut Ui<Tern>, nodes: &mut CardNodes, card: &Card, today: Date)
 			ui,
 			nodes.meta,
 			"bd-subs",
-			Some(stencil_icons::Icon::ListChecks),
+			Some(stencil_tern_icons::Icon::ListChecks),
 			&format!("{done}/{all}"),
 		);
 		ui.toggle_class(chip, "all", done == all);
 		ui.set_attr(chip, "title", format!("{done} of {all} subtasks done"));
 	}
 	if key.notes {
-		let chip = chip(ui, nodes.meta, "bd-notes", Some(stencil_icons::Icon::Note), "");
+		let chip = chip(ui, nodes.meta, "bd-notes", Some(stencil_tern_icons::Icon::Note), "");
 		ui.set_attr(chip, "title", "Has notes");
 		ui.set_attr(chip, "aria-label", "Has notes");
 	}
@@ -775,7 +776,7 @@ fn chip(
 	ui: &mut Ui<Tern>,
 	parent: NodeId,
 	class: &str,
-	icon: Option<stencil_icons::Icon>,
+	icon: Option<stencil_tern_icons::Icon>,
 	text: &str,
 ) -> NodeId {
 	let node = ui.create(Tag::Span);
@@ -800,7 +801,7 @@ fn chips(ui: &mut Ui<Tern>, parent: NodeId, tags: &[String], due: Option<Date>, 
 	}
 	if let Some(due) = due {
 		let node =
-			chip(ui, parent, "bd-due", Some(stencil_icons::Icon::Clock), &due_label(due, today));
+			chip(ui, parent, "bd-due", Some(stencil_tern_icons::Icon::Clock), &due_label(due, today));
 		let days = days(due) - days(today);
 		ui.toggle_class(node, "late", days < 0);
 		ui.toggle_class(node, "today", days == 0);

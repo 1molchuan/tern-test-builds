@@ -19,6 +19,7 @@ use stencil_kit::{
 	Grid, GridEvent, MenuItem,
 	grid::{Cell, CellKind, GridCtx, GridModel, Header, MenuTarget, Pos, SelectMode},
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, Ui, ui};
 use stencil_window::grammar::Grammar;
 

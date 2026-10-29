@@ -1638,7 +1638,7 @@ pub struct Handoff {
 	/// The lines of scrollback each pane keeps.
 	pub scrollback: u64,
 	/// The soft open-file limit programs get
-	/// (`stencil_platform::open_files::inherited`): the one the daemon found
+	/// (`stencil_sys::open_files::inherited`): the one the daemon found
 	/// before it raised its own, which the `exec` keeps. `None` when none
 	/// was recorded, or from a build before it.
 	pub open_files: Option<u64>,
@@ -3396,6 +3396,21 @@ mod tests {
 	use stencil_term::Layout;
 
 	use super::*;
+	/// The daemon's frames and remoting's (`stencil_net::frame`) are two
+	/// copies by design (this one also serves wasm); their bytes agree.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn daemon_and_remoting_frames_share_their_length_prefix() {
+		for len in [0, 1, 65_536, u32::MAX as usize] {
+			assert_eq!(
+				frame_prefix(len).expect("fits"),
+				stencil_net::frame::prefix(len).expect("fits"),
+				"{len}"
+			);
+		}
+		#[cfg(target_pointer_width = "64")]
+		assert!(frame_prefix(u32::MAX as usize + 1).is_err());
+	}
 
 	#[cfg(not(target_arch = "wasm32"))]
 	#[tokio::test]

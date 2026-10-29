@@ -13,12 +13,10 @@ use std::{
 	fmt, io,
 	net::SocketAddr,
 	path::PathBuf,
-	pin::Pin,
 	sync::{
 		Arc, LazyLock, Weak,
 		atomic::{AtomicU64, Ordering},
 	},
-	task::Poll,
 	time::Duration,
 };
 
@@ -26,18 +24,26 @@ use bytes::Bytes;
 use flume::Sender;
 use noq::{RecvStream, SendStream};
 use parking_lot::Mutex;
+use stencil_net::{
+	Conn, Interfaces, Network, NodeId,
+	frame::{read_frame, read_stream_header, write_frame},
+	live::{self, Liveness, Watchdog},
+	pins::KnownHosts,
+	proof::{
+		self, agent,
+		ssh::{Credential, KeySource},
+		ssh_config,
+	},
+	race, tls,
+};
+use stencil_sshkey::PrivateKey;
 use tokio::{sync::mpsc, time::Instant};
 
 use super::{
-	HostSpec, agent,
-	auth::{self, Credential, KeySource},
-	conn::Conn,
-	known::KnownHosts,
-	network::{Interfaces, Network},
-	overlay,
+	HostSpec, endpoint, profile,
 	proto::{self, Build, ClientMsg, ServerMsg},
 	service::Service,
-	spec, ssh_config, tls,
+	spec,
 };
 use crate::daemon::{
 	client::{Client, LinkState, Shared, Transport, Update, Welcome},
@@ -85,7 +91,7 @@ impl Default for Options {
 	fn default() -> Self {
 		Self {
 			auth:        Auth::Auto,
-			known_hosts: KnownHosts::default_path().unwrap_or_else(|| PathBuf::from("known_hosts")),
+			known_hosts: super::known_hosts_path().unwrap_or_else(|| PathBuf::from("known_hosts")),
 			timeout:     Duration::from_secs(10),
 			window:      String::new(),
 			pair:        None,
@@ -410,7 +416,7 @@ impl ConnectError {
 /// When there is no config directory, the fingerprint is malformed or the
 /// file cannot be written.
 pub fn trust(spec: &HostSpec, fingerprint: &str) -> io::Result<()> {
-	let path = KnownHosts::default_path().ok_or_else(|| io::Error::other("no config directory"))?;
+	let path = super::known_hosts_path().ok_or_else(|| io::Error::other("no config directory"))?;
 	KnownHosts::at(path).trust(&spec.authority(), fingerprint)
 }
 
@@ -465,6 +471,30 @@ pub fn connect_with(spec: &HostSpec, options: &Options) -> Result<(Client, Welco
 	}
 }
 
+/// The keys `source` offers before any other ([`proof::ssh::inventory`]'s
+/// `preferred`): for `Auto` this device's key, none otherwise. Blocks.
+pub(super) fn preferred_keys(source: &KeySource) -> Vec<PrivateKey> {
+	if *source == KeySource::Auto {
+		device_key().into_iter().collect()
+	} else {
+		Vec::new()
+	}
+}
+
+/// This device's key: on iOS, which has neither agent nor `~/.ssh`, made
+/// on first use; elsewhere only one Send to cloud already made (a cloud
+/// machine authorizes it).
+fn device_key() -> Option<PrivateKey> {
+	let secrets = stencil_secrets::secrets();
+	#[cfg(any(target_os = "ios", target_os = "android"))]
+	let key = crate::device::key(&secrets).map(Some);
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	let key = crate::device::stored(&secrets);
+	key.inspect_err(|error| tracing::debug!(error = %error, "device key unavailable"))
+		.ok()
+		.flatten()
+}
+
 /// Dials `spec`, checks its pinned key and authenticates, then hangs up
 /// before the daemon's hello: whether a login would work — the identity
 /// chain the host verified — and why not (`tern remote doctor`). Pins
@@ -490,7 +520,7 @@ pub(super) fn probe(spec: &HostSpec, options: &Options) -> Result<Identity, Conn
 		let outcome = tokio::time::timeout(options.timeout, login).await;
 		let login = settle(outcome, &tried.lock(), options.timeout)?;
 		login.conn.close(0, b"bye");
-		let _ = tokio::time::timeout(options.timeout, dialer.wait_idle()).await;
+		let _ = tokio::time::timeout(options.timeout, dialer.endpoints.wait_idle()).await;
 		Ok(login.identity)
 	})
 }
@@ -516,7 +546,7 @@ fn update_login<T>(
 		let mut login = settle(outcome, &tried.lock(), options.timeout).map_err(|e| e.to_string())?;
 		let result = then(&mut login).await;
 		login.conn.close(0, b"bye");
-		let _ = tokio::time::timeout(options.timeout, dialer.wait_idle()).await;
+		let _ = tokio::time::timeout(options.timeout, dialer.endpoints.wait_idle()).await;
 		result
 	})
 }
@@ -584,7 +614,7 @@ pub(super) fn update_service(
 fn remember(spec: &HostSpec, known: &KnownHosts, pinned: Option<&str>, seen: Option<String>) {
 	let proven = spec
 		.endpoint_id()
-		.map(|id| tls::endpoint_fingerprint(&id))
+		.map(|id| NodeId(id).fingerprint())
 		.or(seen);
 	if let Some(fingerprint) = proven
 		&& pinned != Some(fingerprint.as_str())
@@ -752,7 +782,7 @@ fn write_control(
 	tokio::spawn(tracing::Instrument::instrument(
 		async move {
 			while let Some(frame) = queue.recv().await {
-				let outcome = proto::write_frame(&mut control, &frame).await;
+				let outcome = write_frame(&mut control, &frame).await;
 				let failed = outcome.is_err();
 				if done.send(outcome).is_err() || failed {
 					return;
@@ -802,11 +832,12 @@ struct Link {
 struct Dialer {
 	/// The lanes, the spec's first ([`Link::ways`]).
 	lanes:     Vec<Lane>,
-	/// The endpoints direct ways dial from, the IPv4 one and the IPv6 one,
-	/// each made when a way of its family first needs it.
-	endpoints: [Mutex<Option<noq::Endpoint>>; 2],
-	/// The process's shared iroh endpoint, once an iroh way needed it.
-	iroh:      Mutex<Option<overlay::Client>>,
+	/// The lanes' ways as a race takes them ([`race::race`]), in order.
+	ways:      Vec<stencil_net::Way>,
+	/// What the lanes dial from: the endpoints direct ways dial from, the
+	/// IPv4 one and the IPv6 one, and the process's shared iroh endpoint,
+	/// each made when a way first needs it.
+	endpoints: race::Dialer<endpoint::Client>,
 }
 
 /// A way to the host, and what dialing it keeps between attempts.
@@ -829,18 +860,6 @@ enum Leg {
 	Iroh(iroh::EndpointId),
 }
 
-/// How a way reaches the host this attempt, which orders the race
-/// ([`order`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Class {
-	/// Directly, over a private network ([`Interfaces::toward`]).
-	Network,
-	/// Over iroh.
-	Iroh,
-	/// Directly, any other way (or not at all: its name did not resolve).
-	Direct,
-}
-
 /// What the lanes of one connection attempt share.
 struct Attempt<'a> {
 	/// The ways dialed so far, in order; only the winner's once one won.
@@ -853,10 +872,6 @@ struct Attempt<'a> {
 	/// This machine's private networks, listed when a way first asks.
 	interfaces:  LazyLock<Interfaces>,
 }
-
-/// A lane's address and the network the system routes it over, or why it
-/// has none.
-type Resolved = Result<(SocketAddr, Option<Network>), ConnectError>;
 
 /// A way's handshake, done as far as the host's key.
 struct Reached {
@@ -875,25 +890,15 @@ struct Reached {
 
 /// How often [`Link::pump`] looks at what the connection heard.
 const TICK: Duration = Duration::from_millis(250);
-/// The least silence after which a connection counts as stalled: three
-/// keep-alive intervals ([`tls::KEEP_ALIVE`]) without a packet.
-const STALL: Duration = Duration::from_secs(3);
 /// The silence after the app came back to the front ([`Ask::Check`]) past
 /// which a connection counts as stalled: a keep-alive interval and a half,
 /// as a live one answers the first keep-alive (or a direct one's move to a
 /// fresh socket) by then.
 const WAKE_STALL: Duration = Duration::from_millis(1500);
-/// The most a reconnect attempt's login may take: a network that is gone
-/// gets a fresh attempt (and socket) this often rather than once per
-/// [`Options::timeout`].
-const RECONNECT_DEADLINE: Duration = Duration::from_secs(4);
 /// The most a handshake may take in all while the host keeps sending its
 /// welcome ([`Watch`]): a link that only trickles gets a fresh attempt
 /// rather than holding this one forever.
 const WELCOME_MOST: Duration = Duration::from_mins(2);
-/// How long a race gives each way before the next one starts too (at once
-/// when one fails, [`Link::race`]).
-const STAGGER: Duration = Duration::from_millis(250);
 
 /// A reconnect's attempts: which comes next.
 #[derive(Clone, Copy, Debug, Default)]
@@ -903,7 +908,7 @@ struct Retries {
 }
 
 impl Retries {
-	/// Starts the next attempt: its number, from 1 (its [`backoff`]).
+	/// Starts the next attempt: its number, from 1 (its [`live::backoff`]).
 	const fn next_attempt(&mut self) -> u32 {
 		self.started += 1;
 		self.started
@@ -979,90 +984,19 @@ impl Watch {
 	}
 }
 
-/// Backoff before reconnect attempt `attempt` (from 1): none for the
-/// first, then 250 ms doubling to 2 s, less up to a fifth at random so
-/// windows do not stampede.
-fn backoff(attempt: u32) -> Duration {
-	if attempt <= 1 {
-		return Duration::ZERO;
-	}
-	let base = Duration::from_millis(250)
-		.saturating_mul(1 << (attempt - 2).min(3))
-		.min(Duration::from_secs(2));
-	let mut jitter = [0u8; 1];
-	let _ = getrandom::fill(&mut jitter);
-	base.saturating_sub(base / 5 * u32::from(jitter[0]) / 255)
-}
-
-/// How long a connection whose round trip takes `rtt` may go unheard
-/// before it counts as stalled: [`STALL`], or four round trips on a slow
-/// path.
-fn stall_after(rtt: Option<Duration>) -> Duration {
-	rtt.map_or(STALL, |rtt| STALL.max(rtt.saturating_mul(4)))
-}
-
-/// Moves `endpoint` to a fresh UDP socket of its address family: the old
-/// one may be bound to a network that is gone, and QUIC migrates its
-/// connection, if any, to the new one (iroh follows network changes by
-/// itself).
-fn rebind(endpoint: &noq::Endpoint) {
-	let local = endpoint
-		.local_addr()
-		.map_or_else(|_| SocketAddr::from(([0u8; 4], 0)), |a| SocketAddr::new(a.ip(), 0));
-	match std::net::UdpSocket::bind(local).and_then(|socket| endpoint.rebind(socket)) {
-		Ok(()) => tracing::debug!("remote client moved to a fresh socket"),
-		Err(error) => tracing::debug!(error = %error, "cannot move remote client to a fresh socket"),
-	}
-}
-
 impl Dialer {
-	/// The endpoint direct ways of an address family (`v6`) dial from,
-	/// made on first use.
-	fn endpoint(&self, v6: bool) -> Result<noq::Endpoint, ConnectError> {
-		let mut slot = self.endpoints[usize::from(v6)].lock();
-		if let Some(endpoint) = &*slot {
-			return Ok(endpoint.clone());
-		}
-		let any = if v6 {
-			SocketAddr::from(([0u16; 8], 0))
-		} else {
-			SocketAddr::from(([0u8; 4], 0))
-		};
-		let endpoint = noq::Endpoint::client(any).map_err(ConnectError::unreachable)?;
-		*slot = Some(endpoint.clone());
-		Ok(endpoint)
-	}
-
 	/// The process's iroh endpoint, made on first use (off the loop: making
 	/// it blocks until it is bound).
-	async fn iroh(&self) -> Result<overlay::Client, ConnectError> {
-		let made = self.iroh.lock().clone();
-		if let Some(client) = made {
-			return Ok(client);
-		}
-		let client = tokio::task::spawn_blocking(overlay::client)
+	async fn iroh(&self) -> Result<endpoint::Client, ConnectError> {
+		self
+			.endpoints
+			.iroh(|| async {
+				match tokio::task::spawn_blocking(endpoint::client).await {
+					Ok(made) => made.map_err(|e| ConnectError::unreachable(format!("iroh: {e}"))),
+					Err(e) => Err(ConnectError::unreachable(e)),
+				}
+			})
 			.await
-			.map_err(ConnectError::unreachable)?
-			.map_err(|e| ConnectError::unreachable(format!("iroh: {e}")))?;
-		*self.iroh.lock() = Some(client.clone());
-		Ok(client)
-	}
-
-	/// The direct endpoints made so far.
-	fn made(&self) -> impl Iterator<Item = noq::Endpoint> {
-		self.endpoints.iter().filter_map(|slot| slot.lock().clone())
-	}
-
-	/// Moves every direct endpoint to a fresh socket ([`rebind`]).
-	fn rebind(&self) {
-		self.made().for_each(|endpoint| rebind(&endpoint));
-	}
-
-	/// Waits until every direct endpoint's connections have closed.
-	async fn wait_idle(&self) {
-		for endpoint in self.made() {
-			endpoint.wait_idle().await;
-		}
 	}
 }
 
@@ -1096,14 +1030,14 @@ impl Link {
 				.entries()
 				.iter()
 				.filter_map(|(authority, _)| spec::endpoint_id(authority))
-				.map(|id| tls::endpoint_fingerprint(&id))
+				.map(|id| NodeId(id).fingerprint())
 				.collect()
 		} else {
 			Vec::new()
 		};
 		let key = spec
 			.endpoint_id()
-			.map(|id| tls::endpoint_fingerprint(&id))
+			.map(|id| NodeId(id).fingerprint())
 			.or_else(|| pinned.clone());
 		// A host is its key: whatever else is pinned to it reaches it too.
 		let mut ways = vec![spec.clone()];
@@ -1176,7 +1110,7 @@ impl Link {
 					tracing::info!("remote client disconnected");
 					session.conn.close(0, b"bye");
 					// The shared iroh endpoint sends the close on its own.
-					dialer.wait_idle().await;
+					dialer.endpoints.wait_idle().await;
 					return;
 				},
 			};
@@ -1215,22 +1149,35 @@ impl Link {
 				},
 				Some(Err(_)) => continue,
 				None => Leg::Direct(
-					tls::client_config(trusted.clone(), Arc::clone(&seen), self.options.timeout)
-						.map_err(|e| ConnectError::Protocol(e.to_string()))?,
+					tls::client_config(
+						trusted.clone(),
+						Arc::clone(&seen),
+						&profile::tls(self.options.timeout),
+					)
+					.map_err(|e| ConnectError::Protocol(e.to_string()))?,
 				),
 			};
 			lanes.push(Lane { spec: spec.clone(), leg, seen });
 		}
+		let ways = lanes
+			.iter()
+			.map(|lane| match &lane.leg {
+				Leg::Direct(_) => {
+					stencil_net::Way::Direct { host: lane.spec.host.clone(), port: lane.spec.port }
+				},
+				Leg::Iroh(id) => stencil_net::Way::Iroh { id: NodeId::from(*id), relay: None },
+			})
+			.collect();
 		tracing::debug!(ways = lanes.len(), "remote dialer ready");
-		Ok(Dialer { lanes, endpoints: Default::default(), iroh: Mutex::new(None) })
+		Ok(Dialer { lanes, ways, endpoints: race::Dialer::new() })
 	}
 
 	/// Applies replies and sends requests until the connection drops
 	/// ([`Pumped::Lost`]) or the client leaves ([`Pumped::Done`]).
 	///
-	/// A connection that hears nothing for [`stall_after`] its round trip
-	/// (keep-alives make sure a live one hears something every second) is
-	/// [`LinkState::Stalled`]: a direct one moves to a fresh socket, in
+	/// A connection that hears nothing for [`live::stall_after`] its round
+	/// trip (keep-alives make sure a live one hears something every second)
+	/// is [`LinkState::Stalled`]: a direct one moves to a fresh socket, in
 	/// case the network under the old one went, and requests keep going
 	/// into the connection, which delivers them when the path is back. The
 	/// first packet heard after that makes it [`LinkState::Connected`]
@@ -1244,9 +1191,9 @@ impl Link {
 	/// neither the stall watch nor the idle timeout counted the time the
 	/// host may have hung up in. A direct one moves to a fresh socket at
 	/// once; then, silent for [`WAKE_STALL`], it is stalled, and silent
-	/// for [`stall_after`] its round trip, it reconnects without waiting
-	/// out the idle timeout (up to [`Options::timeout`], or the 30 s iroh
-	/// keeps a relayed path).
+	/// for [`live::stall_after`] its round trip, it reconnects without
+	/// waiting out the idle timeout (up to [`Options::timeout`], or the 30 s
+	/// iroh keeps a relayed path).
 	async fn pump(
 		&self,
 		dialer: &Dialer,
@@ -1257,9 +1204,9 @@ impl Link {
 	) -> Pumped {
 		let mut tick = tokio::time::interval(TICK);
 		tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-		// The datagrams received so far, and when that count last moved.
-		let mut heard = (session.conn.received(), Instant::now());
-		let mut stalled = false;
+		// The datagrams received so far, when that count last moved, and
+		// whether the connection stalled since.
+		let mut watch = Watchdog::new(session.conn.received(), Instant::now());
 		// The app came back to the front and nothing was heard since.
 		let mut woke = false;
 		// A frame is with the writer: the next request waits in the queue.
@@ -1298,7 +1245,7 @@ impl Link {
 					None => return Pumped::Lost(gone()),
 				},
 				Some(ask) = retry.recv() => {
-					if stalled {
+					if watch.is_stalled() {
 						tracing::info!(?ask, "remote link reconnecting as asked");
 						session.conn.close(0, b"bye");
 						return Pumped::Lost(String::from("reconnecting as asked"));
@@ -1306,8 +1253,8 @@ impl Link {
 					if ask == Ask::Check {
 						tracing::debug!("remote link checked after the app came back");
 						woke = true;
-						heard = (session.conn.received(), Instant::now());
-						dialer.rebind();
+						watch.reset(session.conn.received(), Instant::now());
+						dialer.endpoints.rebind();
 					}
 				},
 				_ = tick.tick() => {
@@ -1320,28 +1267,34 @@ impl Link {
 						self.rtt.store(micros, Ordering::Relaxed);
 					}
 					let received = session.conn.received();
-					let quiet = if woke { WAKE_STALL } else { stall_after(rtt) };
-					if received != heard.0 {
-						heard = (received, Instant::now());
+					let now = Instant::now();
+					let quiet = if woke { WAKE_STALL } else { live::stall_after(rtt) };
+					if watch.moved(received) {
 						woke = false;
-						if std::mem::take(&mut stalled) {
-							tracing::info!("remote link answering again");
-							state.push(Update::Link(LinkState::Connected));
-							state.wake();
-						}
-					} else if woke && heard.1.elapsed() >= stall_after(rtt) {
+					} else if woke && watch.silent(now) >= live::stall_after(rtt) {
 						tracing::info!(
-							silent_ms = heard.1.elapsed().as_millis(),
+							silent_ms = watch.silent(now).as_millis(),
 							"remote link silent since the app came back"
 						);
 						session.conn.close(0, b"bye");
 						return Pumped::Lost(String::from("no answer since the app came back"));
-					} else if !stalled && heard.1.elapsed() >= quiet {
-						stalled = true;
-						tracing::info!(silent_ms = heard.1.elapsed().as_millis(), "remote link stalled");
-						state.push(Update::Link(LinkState::Stalled));
-						state.wake();
-						dialer.rebind();
+					}
+					match watch.heard(received, now, quiet) {
+						Some(Liveness::Resumed) => {
+							tracing::info!("remote link answering again");
+							state.push(Update::Link(LinkState::Connected));
+							state.wake();
+						},
+						Some(Liveness::Stalled) => {
+							tracing::info!(
+								silent_ms = watch.silent(now).as_millis(),
+								"remote link stalled"
+							);
+							state.push(Update::Link(LinkState::Stalled));
+							state.wake();
+							dialer.endpoints.rebind();
+						},
+						None => {},
 					}
 				},
 			}
@@ -1382,15 +1335,15 @@ impl Link {
 				state.push(Update::Link(LinkState::Reconnecting { attempt, error: error.clone() }));
 				state.wake();
 			}
-			if wait_out(backoff(attempt), retry).await {
+			if wait_out(live::backoff(attempt), retry).await {
 				retries.restart();
 				continue;
 			}
 			if requests.is_closed() || shared.strong_count() == 0 {
 				return None;
 			}
-			dialer.rebind();
-			let deadline = self.options.timeout.min(RECONNECT_DEADLINE);
+			dialer.endpoints.rebind();
+			let deadline = self.options.timeout.min(live::RECONNECT_DEADLINE);
 			match self.establish(dialer, shared, deadline, measured).await {
 				Ok((session, welcome)) => {
 					let state = shared.upgrade()?;
@@ -1465,7 +1418,7 @@ impl Link {
 				state.serviced(service.unwrap_or_default());
 			}
 			if !greeted {
-				proto::write_frame(&mut send, &hello)
+				write_frame(&mut send, &hello)
 					.await
 					.map_err(ConnectError::unreachable)?;
 			}
@@ -1567,8 +1520,15 @@ impl Link {
 		};
 		let (host, user) = (self.spec.host.clone(), self.spec.user.clone());
 		tokio::task::spawn_blocking(move || {
-			let ssh = ssh_config::lookup(&host, user.as_deref());
-			auth::credentials(&source, agent::socket(&ssh).as_deref(), &ssh.identity_files)
+			let home = crate::session::home_dir();
+			let ssh = ssh_config::lookup(&home, &host, user.as_deref());
+			proof::ssh::credentials(
+				&source,
+				agent::socket(&ssh).as_deref(),
+				&ssh.identity_files,
+				&home,
+				preferred_keys(&source),
+			)
 		})
 		.await
 		.map_err(|e| ConnectError::NoCredentials(e.to_string()))?
@@ -1576,8 +1536,9 @@ impl Link {
 	}
 
 	/// Dials lane `index` as far as the host's key, noting its way in the
-	/// attempt's `tried`: resolves it (unless `resolved` says where it is
-	/// and over which network), checks there is something to log in with
+	/// attempt's `tried`: resolves it to the first address the system gives
+	/// (unless `resolved` says where it is and over which network, or why
+	/// it is nowhere), checks there is something to log in with
 	/// that way, and shakes hands, 0-RTT allowed when `early`
 	/// ([`Self::dial`]). A key that is not the host's is
 	/// [`ConnectError::UnknownHost`] or [`ConnectError::HostKeyMismatch`];
@@ -1586,7 +1547,7 @@ impl Link {
 		&self,
 		dialer: &Dialer,
 		index: usize,
-		resolved: Option<Resolved>,
+		resolved: Option<race::Resolved>,
 		attempt: &Attempt<'_>,
 		early: bool,
 	) -> Result<Reached, ConnectError> {
@@ -1594,10 +1555,14 @@ impl Link {
 		let offers = matches!(self.options.auth, Auth::Auto | Auth::Tailscale);
 		let (way, addr, tailscale) = match &lane.leg {
 			Leg::Direct(_) => {
+				let unresolved =
+					|e: io::Error| ConnectError::unreachable(format!("{}: {e}", lane.spec.host));
 				let (addr, network) = if let Some(resolved) = resolved {
-					resolved?
+					resolved.map_err(unresolved)?
 				} else {
-					let addr = resolve(&lane.spec).await?;
+					let addr = race::resolve(&lane.spec.host, lane.spec.port)
+						.await
+						.map_err(unresolved)?;
 					(addr, offers.then(|| attempt.interfaces.toward(addr)).flatten())
 				};
 				(Way::Udp(addr), Some(addr), offers && network == Some(Network::Tailscale))
@@ -1652,10 +1617,17 @@ impl Link {
 		match &lane.leg {
 			Leg::Direct(config) => {
 				let addr = addr.ok_or_else(|| unreachable(&"no address"))?;
-				let endpoint = dialer.endpoint(addr.is_ipv6())?;
+				let endpoint = dialer
+					.endpoints
+					.endpoint(addr.is_ipv6())
+					.map_err(ConnectError::unreachable)?;
 				let mut config = config.clone();
 				if rtt.is_some() {
-					config.transport_config(tls::client_transport(self.options.timeout, rtt));
+					config.transport_config(tls::client_transport(
+						self.options.timeout,
+						rtt,
+						tls::DEFAULT_UDP_PAYLOAD,
+					));
 				}
 				let mut connecting = endpoint
 					.connect_with(config, addr, "tern")
@@ -1680,7 +1652,7 @@ impl Link {
 			},
 			Leg::Iroh(id) => {
 				let client = dialer.iroh().await?;
-				let conn = overlay::connect(&client, *id, self.options.timeout)
+				let conn = endpoint::connect(&client, *id, self.options.timeout)
 					.await
 					.map_err(|e| unreachable(&e))?;
 				Ok((Conn::Iroh(conn), None))
@@ -1688,48 +1660,34 @@ impl Link {
 		}
 	}
 
-	/// Races the ways (more than one): the spec's at once, the others in
-	/// [`order`] once their names resolved, each [`STAGGER`] after the one
-	/// before (at once when one fails), each a handshake as far as the
-	/// host's key, without early data. The first there wins; the others are
-	/// dropped, closing their connections. When every way fails: a key that
-	/// is not the host's, else the ways that went unanswered ([`failed`]).
+	/// Races the ways (more than one, [`race::race`]): the spec's at once,
+	/// the others in [`race::order`] once their names resolved, each
+	/// [`race::STAGGER`] after the one before (at once when one fails), each
+	/// a handshake as far as the host's key, without early data. The first
+	/// there wins; the others are dropped, closing their connections. When
+	/// every way fails: a key that is not the host's, else the ways that
+	/// went unanswered ([`failed`]).
 	async fn race(&self, dialer: &Dialer, attempt: &Attempt<'_>) -> Result<Reached, ConnectError> {
-		let start = move |seq: usize, index: usize, resolved: Option<Resolved>| {
-			Box::pin(async move { (seq, self.reach(dialer, index, resolved, attempt, false).await) })
-		};
-		let mut running = vec![start(0, 0, None)];
-		let mut started = 1;
-		let mut ordering = std::pin::pin!(ordered(dialer, attempt));
-		let mut queue: Option<std::vec::IntoIter<(usize, Option<Resolved>)>> = None;
-		let mut next = std::pin::pin!(tokio::time::sleep(STAGGER));
-		let mut failures = Vec::new();
-		loop {
-			tokio::select! {
-				(seq, outcome) = first(&mut running), if !running.is_empty() => match outcome {
-					Ok(reached) => {
-						tracing::debug!(way = %reached.way, "remote way answered first");
-						return Ok(reached);
-					},
-					Err(error) => {
-						tracing::debug!(error = %error, "remote way failed");
-						failures.push((seq, error));
-						next.as_mut().reset(Instant::now());
-					},
-				},
-				rest = &mut ordering, if queue.is_none() => queue = Some(rest.into_iter()),
-				() = &mut next, if queue.as_ref().is_some_and(|rest| !rest.as_slice().is_empty()) => {
-					if let Some((index, resolved)) = queue.as_mut().and_then(Iterator::next) {
-						running.push(start(started, index, resolved));
-						started += 1;
-					}
-					next.as_mut().reset(Instant::now() + STAGGER);
-				},
-				else => break,
-			}
+		let raced = race::race(
+			&dialer.ways,
+			|addr| attempt.interfaces.toward(addr),
+			race::STAGGER,
+			move |index, resolved| async move {
+				let reached = self.reach(dialer, index, resolved, attempt, false).await;
+				if let Err(error) = &reached {
+					tracing::debug!(error = %error, "remote way failed");
+				}
+				reached
+			},
+		)
+		.await;
+		match raced {
+			Ok((_, reached)) => {
+				tracing::debug!(way = %reached.way, "remote way answered first");
+				Ok(reached)
+			},
+			Err(failures) => Err(failed(failures)),
 		}
-		failures.sort_by_key(|&(seq, _)| seq);
-		Err(failed(failures.into_iter().map(|(_, error)| error).collect()))
 	}
 
 	/// A failed handshake as the user should see it, `seen` holding the key
@@ -1794,57 +1752,6 @@ async fn greet(
 	if rejected { open().await } else { first }
 }
 
-/// The address `spec` names (the first the system resolves it to).
-async fn resolve(spec: &HostSpec) -> Result<SocketAddr, ConnectError> {
-	tokio::net::lookup_host(spec.authority())
-		.await
-		.map_err(|e| ConnectError::unreachable(format!("{}: {e}", spec.host)))?
-		.next()
-		.ok_or_else(|| ConnectError::unreachable(format!("{}: no address", spec.host)))
-}
-
-/// The ways after the spec's, in the order this attempt races them
-/// ([`order`]): every direct one's name resolved (all at once), with the
-/// network the system routes its address over.
-async fn ordered(dialer: &Dialer, attempt: &Attempt<'_>) -> Vec<(usize, Option<Resolved>)> {
-	let lanes = &dialer.lanes;
-	let mut lookups: Vec<_> = (1..lanes.len())
-		.filter(|&at| matches!(lanes[at].leg, Leg::Direct(_)))
-		.map(|at| Box::pin(async move { (at, resolve(&lanes[at].spec).await) }))
-		.collect();
-	let mut resolved: Vec<Option<Resolved>> =
-		std::iter::repeat_with(|| None).take(lanes.len()).collect();
-	while !lookups.is_empty() {
-		let (at, addr) = first(&mut lookups).await;
-		resolved[at] = Some(addr.map(|addr| (addr, attempt.interfaces.toward(addr))));
-	}
-	let classes: Vec<Class> = lanes
-		.iter()
-		.zip(&resolved)
-		.map(|(lane, resolved)| match (&lane.leg, resolved) {
-			(Leg::Iroh(_), _) => Class::Iroh,
-			(Leg::Direct(_), Some(Ok((_, Some(_))))) => Class::Network,
-			(Leg::Direct(_), _) => Class::Direct,
-		})
-		.collect();
-	order(&classes)
-		.into_iter()
-		.skip(1)
-		.map(|at| (at, resolved[at].take()))
-		.collect()
-}
-
-/// The order a race tries ways of `classes` in: the first (the spec's own)
-/// first, then those over a private network, over iroh, and any other,
-/// each kind in `known_hosts` order.
-fn order(classes: &[Class]) -> Vec<usize> {
-	let mut order: Vec<usize> = (0..classes.len()).collect();
-	if let Some(rest) = order.get_mut(1..) {
-		rest.sort_by_key(|&at| classes[at]);
-	}
-	order
-}
-
 /// What a race comes to when every way failed (`failures`, in the order
 /// the ways started): a key that is not the host's (the user must act),
 /// else the unanswered ways as one, else the first way's failure.
@@ -1878,27 +1785,8 @@ fn failed(mut failures: Vec<ConnectError>) -> ConnectError {
 		.unwrap_or_else(|| ConnectError::unreachable("no way to the host"))
 }
 
-/// The output of whichever of `futures` is ready first, taken out of them
-/// (pending while there are none).
-fn first<F: Future + Send>(futures: &mut Vec<Pin<Box<F>>>) -> impl Future<Output = F::Output> {
-	std::future::poll_fn(move |cx| {
-		let ready =
-			futures
-				.iter_mut()
-				.enumerate()
-				.find_map(|(at, future)| match future.as_mut().poll(cx) {
-					Poll::Ready(output) => Some((at, output)),
-					Poll::Pending => None,
-				});
-		ready.map_or(Poll::Pending, |(at, output)| {
-			futures.remove(at);
-			Poll::Ready(output)
-		})
-	})
-}
-
 /// Runs `work`, a handshake past its login on `conn`, while `watch` lets
-/// it, the host unheard for at most [`stall_after`] the round trip.
+/// it, the host unheard for at most [`live::stall_after`] the round trip.
 async fn watched<T>(
 	mut watch: Watch,
 	conn: &Conn,
@@ -1911,7 +1799,7 @@ async fn watched<T>(
 		tokio::select! {
 			outcome = &mut work => return outcome,
 			_ = tick.tick() => {
-				let quiet = stall_after(conn.rtt());
+				let quiet = live::stall_after(conn.rtt());
 				let checked = watch.check(conn.streamed(), Instant::now(), quiet);
 				checked.map_err(ConnectError::unreachable)?;
 			},
@@ -1981,20 +1869,27 @@ async fn authenticate(
 						ConnectError::Protocol(String::from("challenged for a key never offered"))
 					})?;
 				challenged = Some((credential, user.clone()));
-				let exporter = tls::exporter(conn).map_err(broken)?;
-				let message = auth::transcript(&exporter, &nonce, &user, &credential.openssh());
+				let exporter = tls::exporter(conn, &profile::DOMAIN).map_err(broken)?;
+				let message = proof::ssh::transcript(
+					&profile::DOMAIN,
+					&exporter,
+					&nonce,
+					&user,
+					&credential.openssh(),
+				);
 				// Signing may wait on the agent (a confirmation, a hardware
 				// key): off the loop.
 				let credential = credential.clone();
-				let signature = tokio::task::spawn_blocking(move || credential.sign(&message))
-					.await
-					.map_err(|e| ConnectError::NoCredentials(e.to_string()))?
-					.map_err(|e| ConnectError::NoCredentials(e.to_string()))?;
+				let signature =
+					tokio::task::spawn_blocking(move || credential.sign(&profile::DOMAIN, &message))
+						.await
+						.map_err(|e| ConnectError::NoCredentials(e.to_string()))?
+						.map_err(|e| ConnectError::NoCredentials(e.to_string()))?;
 				proto::write_msg(send, &ClientMsg::Proof { signature })
 					.await
 					.map_err(broken)?;
 				if let Some(frame) = hello.take() {
-					proto::write_frame(send, frame).await.map_err(broken)?;
+					write_frame(send, frame).await.map_err(broken)?;
 				}
 			},
 			ServerMsg::Accepted { identity, service } => return Ok((identity, service)),
@@ -2034,7 +1929,7 @@ fn receive(conn: &Conn, mut control: RecvStream) -> mpsc::UnboundedReceiver<Repl
 	let tx_control = tx.clone();
 	tokio::spawn(tracing::Instrument::instrument(
 		async move {
-			while let Ok(payload) = proto::read_frame(&mut control, wire::MAX_FRAME).await {
+			while let Ok(payload) = read_frame(&mut control, wire::MAX_FRAME).await {
 				let bytes = payload.len();
 				match Reply::decode(Bytes::from(payload)) {
 					Ok(reply) => {
@@ -2060,10 +1955,10 @@ fn receive(conn: &Conn, mut control: RecvStream) -> mpsc::UnboundedReceiver<Repl
 				let tx = tx.clone();
 				tokio::spawn(tracing::Instrument::instrument(
 					async move {
-						if proto::read_stream_header(&mut stream).await.is_err() {
+						if read_stream_header(&mut stream).await.is_err() {
 							return;
 						}
-						while let Ok(payload) = proto::read_frame(&mut stream, wire::MAX_FRAME).await {
+						while let Ok(payload) = read_frame(&mut stream, wire::MAX_FRAME).await {
 							let bytes = payload.len();
 							match Reply::decode(Bytes::from(payload)) {
 								Ok(reply) => {
@@ -2137,6 +2032,7 @@ mod tests {
 		repos::Link as _,
 		worker::{Event, Job},
 	};
+	use stencil_net::live::{RECONNECT_DEADLINE, STALL, backoff};
 
 	use super::*;
 	use crate::daemon::git::GitRequest;
@@ -2347,17 +2243,6 @@ mod tests {
 		});
 	}
 
-	/// A race tries the spec's own way first whatever it is, then the ways
-	/// over a private network, the iroh way and the rest, each kind in
-	/// `known_hosts` order.
-	#[test]
-	fn a_race_tries_the_spec_then_private_networks_then_iroh_then_the_rest() {
-		use Class::{Direct, Iroh, Network};
-		assert_eq!(order(&[Direct, Direct, Iroh, Network, Direct, Network]), [0, 3, 5, 2, 1, 4]);
-		assert_eq!(order(&[Iroh, Direct, Network]), [0, 2, 1]);
-		assert_eq!(order(&[Direct]), [0]);
-	}
-
 	/// When every way fails, a key that is not the host's is what the user
 	/// must hear; else the ways that went unanswered, named together.
 	#[test]
@@ -2399,7 +2284,7 @@ mod tests {
 	#[tokio::test(flavor = "current_thread")]
 	async fn a_json_era_service_answered_and_a_cut_answer_did_not() {
 		let mut json = Vec::new();
-		proto::write_frame(&mut json, br#"{"type":"denied","reason":"permission denied"}"#)
+		write_frame(&mut json, br#"{"type":"denied","reason":"permission denied"}"#)
 			.await
 			.expect("write");
 		let read = proto::read_server(&mut json.as_slice()).await;

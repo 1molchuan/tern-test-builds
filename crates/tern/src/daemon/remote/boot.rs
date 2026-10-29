@@ -58,7 +58,7 @@ pub(crate) fn launch_start_with(
 		.stdout(output.try_clone()?)
 		.stderr(output);
 	#[cfg(unix)]
-	stencil_platform::process::in_new_session(&mut command);
+	stencil_sys::process::in_new_session(&mut command);
 	spawn(&mut command)
 }
 
@@ -191,11 +191,9 @@ mod runtime {
 	use serde::Serialize;
 	use sha2::{Digest, Sha256};
 	use stencil_encoding::hex;
+	use stencil_net::{KeyFiles, NodeKey};
 
-	use super::{
-		super::{serve, tls::HostKey},
-		Boot, BuildJob, Keepalive, Mode, Seed, Source,
-	};
+	use super::{super::serve, Boot, BuildJob, Keepalive, Mode, Seed, Source};
 	use crate::cloud::environment::{EnvironmentFile, ProjectKey};
 
 	/// Boot failures.
@@ -268,7 +266,7 @@ mod runtime {
 		fs::create_dir_all(&dir)?;
 		fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
 		let path = dir.join("authorized_keys");
-		let mut file = stencil_platform::fs::private_files()
+		let mut file = stencil_sys::fs::private_files()
 			.read(true)
 			.append(true)
 			.create(true)
@@ -299,7 +297,7 @@ mod runtime {
 		} else {
 			remove(&machine)?;
 		}
-		let host = HostKey::load_or_create_seeded(&dir, &seed.0)?;
+		let host = NodeKey::load_or_create_seeded(&dir, KeyFiles::TERN, &seed.0)?;
 		json_file(
 			&dir.join("host-key.json"),
 			&serde_json::json!({"endpoint_id": host.secret_key().public().to_string(), "fingerprint": host.fingerprint()}),
@@ -386,7 +384,7 @@ mod runtime {
 					let mut response = ureq::get(url)
 						.call()
 						.map_err(|e| BootError::Download(e.to_string()))?;
-					let mut file = stencil_platform::fs::private_files()
+					let mut file = stencil_sys::fs::private_files()
 						.write(true)
 						.create(true)
 						.truncate(true)
@@ -450,9 +448,9 @@ mod runtime {
 				}
 				if setup_started.elapsed() >= Duration::from_secs(u64::from(job.timeout_s)) {
 					// The child leads its own newly created process group.
-					let _ = stencil_platform::process::signal_group(
+					let _ = stencil_sys::process::signal_group(
 						child.id(),
-						stencil_platform::process::Signal::Kill,
+						stencil_sys::process::Signal::Kill,
 					);
 					let status = child.wait()?;
 					setup_ms = setup_started.elapsed().as_millis();
@@ -572,7 +570,7 @@ mod runtime {
 				);
 			}
 			let dir = home.path().join(".config/tern");
-			let host = HostKey::load_or_create(&dir).unwrap();
+			let host = NodeKey::load_or_create(&dir, KeyFiles::TERN).unwrap();
 			let value: serde_json::Value =
 				serde_json::from_slice(&fs::read(dir.join("host-key.json")).unwrap()).unwrap();
 			assert_eq!(

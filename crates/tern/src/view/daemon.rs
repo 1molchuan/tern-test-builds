@@ -40,7 +40,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use stencil_kit::ToastLevel;
-use stencil_window::{DialogId, DialogResult, MessageBox, MessageKind};
+use stencil_system::{DialogId, DialogResult, MessageBox, MessageKind};
 
 use super::Tern;
 

@@ -1157,7 +1157,7 @@ fn arc_key<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 		return;
 	};
 	let ui = app.ui();
-	let Some(k) = ev.key.clone() else {
+	let Some(k) = ev.key else {
 		return;
 	};
 	if matches!(k, Key::Enter | Key::Space) && ui.closest(ev.target, "button").is_some() {

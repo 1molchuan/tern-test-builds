@@ -170,7 +170,7 @@ pub fn selection(app: &Tern, id: u64) -> Option<String> {
 	if cells.is_some() {
 		return cells;
 	}
-	let anchor = app.ui.input.selection?.anchor.node;
+	let anchor = app.ui.input().selection()?.anchor.node;
 	let root = app.stage.pane_root(id)?;
 	(anchor == root || app.ui.ancestors(anchor).any(|a| a == root))
 		.then(|| stencil_ui::input::selection_text(&app.ui))

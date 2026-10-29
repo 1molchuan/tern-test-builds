@@ -39,7 +39,7 @@ use serde::{Deserialize, Serialize};
 use stencil_kit::{ToastLevel, browser::Page};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::Wake;
-use stencil_ui::WebProfile;
+use stencil_webview::WebProfile;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::hosts::Restore;

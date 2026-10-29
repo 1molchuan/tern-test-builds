@@ -105,7 +105,7 @@ fn file_lease(app: &mut Tern) -> bool {
 		return true;
 	}
 	app.carly.tasks.lease = None;
-	let Some(cache) = stencil_platform::user::Env::current().cache_dir("Tern") else {
+	let Some(cache) = stencil_sys::user::Env::current().cache_dir("Tern") else {
 		return true;
 	};
 	let name = if key.is_empty() { "main" } else { key };
@@ -201,7 +201,7 @@ fn store(app: &Tern) -> RefMut<'_, Schedule> {
 		None if hosted(app) => *slot = Some(Schedule::mirror()),
 		None => {
 			let defs = super::workspace().map(|p| p.join("schedule.json"));
-			let runs = stencil_platform::user::Env::current()
+			let runs = stencil_sys::user::Env::current()
 				.cache_dir("Tern")
 				.map(|p| p.join("carly/runs.json"));
 			*slot = Some(if app.session.ephemeral() {
@@ -491,7 +491,7 @@ fn no_checks(task: &Task) -> Result<(), String> {
 #[cfg(not(target_arch = "wasm32"))]
 fn compile(app: &Tern, id: TaskId, source: &str) -> Result<Check, String> {
 	let dir = super::workspace().ok_or("check: no Carly workspace")?;
-	let cache = stencil_platform::user::Env::current()
+	let cache = stencil_sys::user::Env::current()
 		.cache_dir("Tern")
 		.ok_or("check: no cache directory")?;
 	let vm = Vm::new(Setup {

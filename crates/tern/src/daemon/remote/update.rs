@@ -35,7 +35,7 @@ use std::time::Duration;
 use std::{path::Path, process::ExitCode};
 
 #[cfg(unix)]
-use stencil_platform::user::Account;
+use stencil_sys::user::Account;
 
 #[cfg(windows)]
 use super::install;
@@ -124,7 +124,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	let (user, exe) = {
 		let user =
 			Account::current().is_some_and(|account| user_service_path(&account.home).exists());
-		if !user && !stencil_platform::user::is_root() {
+		if !user && !stencil_sys::user::is_root() {
 			return fail(
 				"run it as root, as the service runs: sudo tern remote update (or install your own \
 				 with tern remote install --user)",
@@ -248,7 +248,7 @@ pub(super) fn restart(user: bool) -> Result<(), String> {
 fn manager(user: bool, systemctl: &[&str], launchctl: &[&str]) -> Command {
 	if cfg!(target_os = "macos") {
 		let domain = if user {
-			format!("gui/{}", stencil_platform::user::uid())
+			format!("gui/{}", stencil_sys::user::uid())
 		} else {
 			String::from("system")
 		};

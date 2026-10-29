@@ -7,8 +7,8 @@
 //! DOM: `span.sf-badge[data-tone]` with its text; `span.sf-kbd(role=img,
 //! aria-label="Control O") > span.kbd…`; `span.sf-icon > svg.ico`.
 
-use stencil_icons::Icon;
 use stencil_term::{Kind, Node};
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component, HasUi, NodeId, Tag, Ui};
 
 use crate::{

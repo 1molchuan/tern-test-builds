@@ -14,6 +14,7 @@
 //! (`view::tabswipe`).
 
 use stencil_git::repo::{Selection, Travel};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, NodeId, ScrollPhase, SwipeDirection, SwipeKind,
 	css::{Property as P, TransformFn},

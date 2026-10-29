@@ -50,8 +50,8 @@ use std::{
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use serde_json::{Value, json};
-use stencil_icons::Icon;
 use stencil_term::{Node, RevealAt};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, HasUi, NodeId, ScrollBehavior, Tag, Ui,
 	css::{Length, Property as P, TransformFn},
@@ -625,7 +625,7 @@ fn bar_need<A: 'static>(ui: &Ui<A>, bar: NodeId) -> f32 {
 	let Some(&last) = ui.children(bar).last() else {
 		return 0.0;
 	};
-	ui.offset_in(last, bar)[0] + ui.box_size(last)[0] + ui.node(bar).layout.padding[1]
+	ui.offset_in(last, bar)[0] + ui.box_size(last)[0] + ui.node(bar).layout().padding[1]
 }
 
 impl PickerState {
@@ -2217,7 +2217,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		let chrome = ui.box_size(dom.sheet)[1] - ui.client_size(dom.scroll)[1];
 		let rows = ui.offset_in(dom.rows, dom.scroll)[1]
 			+ ui.box_size(dom.rows)[1]
-			+ ui.node(dom.scroll).layout.padding[2];
+			+ ui.node(dom.scroll).layout().padding[2];
 		let fit = ((chrome + rows) / zoom).ceil();
 		let fit = if ps.filtering { fit.max(ps.fit_h) } else { fit };
 		if (fit - ps.fit_h).abs() > 0.5 {
@@ -2266,12 +2266,12 @@ fn reveal_preview_focus<A: 'static>(ui: &mut Ui<A>, dom: Dom, ps: &mut PickerSta
 		return;
 	}
 	// `display: none` keeps the sizes last laid out: only a box tells.
-	if focused.is_some() && !ui.node(dom.pv).layout.has_box {
+	if focused.is_some() && !ui.node(dom.pv).layout().has_box {
 		return;
 	}
 	ps.pv_focus = focused;
 	let Some(section) = focused else { return };
-	let top = ui.offset_in(section, dom.pv)[1] - ui.node(dom.pv).layout.border[0];
+	let top = ui.offset_in(section, dom.pv)[1] - ui.node(dom.pv).layout().border[0];
 	let h = ui.box_size(section)[1];
 	let [left, current] = ui.node(dom.pv).scroll;
 	let view_h = ui.client_size(dom.pv)[1];

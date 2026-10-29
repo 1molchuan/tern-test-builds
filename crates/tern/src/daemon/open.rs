@@ -710,7 +710,7 @@ fn launch_window(dir: &Path) -> io::Result<()> {
 		command.process_group(0);
 		// SAFETY: `restore` is async-signal-safe. The window's shells get
 		// the user's open-file limit, not one this process raised to.
-		unsafe { command.pre_exec(stencil_platform::open_files::restore) };
+		unsafe { command.pre_exec(stencil_sys::open_files::restore) };
 	}
 	command
 		.spawn()

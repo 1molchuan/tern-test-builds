@@ -44,6 +44,7 @@
 //! Move pane to session… are the drops onto a tab and a session (see
 //! `keys`).
 
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	DragData, DragOps, DropOp, Event, EventKind, InlineStyle, NodeId, PointerButton,
 	css::{Length, Property as P},
@@ -683,7 +684,7 @@ mod tests {
 		let kinds = DragKinds { text: true, ..DragKinds::default() };
 		let input = |app: &mut Tern, ev| Ui::handle_input(app, |app: &mut Tern| &mut app.ui, ev);
 		input(&mut app, InputEvent::DragEnter { x, y, kinds, allowed: DragOps::MOVE, mods });
-		assert_eq!(app.ui.input.drop_operation(), Some(DropOp::Move), "the pane takes it");
+		assert_eq!(app.ui.input().drop_operation(), Some(DropOp::Move), "the pane takes it");
 		let data = DragData { text: Some(format!("{PAYLOAD}{other}")), ..DragData::default() };
 		input(&mut app, InputEvent::Drop { x, y, data, op: DropOp::Move });
 		app.render();

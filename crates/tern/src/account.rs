@@ -59,7 +59,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
-use stencil_window::Secrets;
+use stencil_secrets::Secrets;
 use ureq::{
 	tls::{RootCerts, TlsConfig, TlsProvider},
 	unversioned::resolver::DefaultResolver,
@@ -1313,7 +1313,7 @@ mod tests {
 
 	#[test]
 	fn stored_round_trips_and_goes_stale_after_a_day() {
-		let secrets = stencil_window::secrets();
+		let secrets = stencil_secrets::secrets();
 		let stored = Stored {
 			refresh_token: Some(String::from("rt")),
 			account:       Account {

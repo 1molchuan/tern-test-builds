@@ -1,8 +1,8 @@
 //! The daemon's local transport (see the [module docs](super)): a Unix
 //! domain socket on Unix, a named pipe on Windows. Synchronous clients —
-//! windows, scripts, `tern whoami`, the `ssh-agent` client — use
+//! windows, scripts, `tern whoami` — use [`connect`] and
 //! [`Stream`], which has `UnixStream`'s
-//! calls on both (`connect`, `try_clone`, `set_read_timeout`,
+//! calls on both (`try_clone`, `set_read_timeout`,
 //! `set_write_timeout`, `shutdown`, `Read`, `Write`), and the daemon
 //! listens through [`bind`].
 //!
@@ -38,13 +38,11 @@ mod pipe;
 #[cfg(windows)]
 pub(in crate::daemon) mod sid;
 
-/// A connection to the daemon (or to another local service, like
-/// `ssh-agent`).
+/// A connection to the daemon.
 #[cfg(unix)]
 pub(in crate::daemon) use std::os::unix::net::UnixStream as Stream;
 
-/// A connection to the daemon (or to another local service, like
-/// `ssh-agent`).
+/// A connection to the daemon.
 #[cfg(windows)]
 pub(in crate::daemon) use pipe::Pipe as Stream;
 
@@ -311,7 +309,7 @@ pub(in crate::daemon) fn bind(socket: &Path) -> io::Result<Option<(Claim, Listen
 	};
 	let stop = Arc::new(Notify::new());
 	let claim = Claim { socket: socket.to_path_buf(), file, lock, stop: Arc::clone(&stop) };
-	let me = stencil_platform::user::uid();
+	let me = stencil_sys::user::uid();
 	Ok(Some((claim, Listener { socket: listener, me, stop })))
 }
 
@@ -375,7 +373,7 @@ pub(in crate::daemon) fn adopt(
 		lock,
 		stop: Arc::clone(&stop),
 	};
-	let me = stencil_platform::user::uid();
+	let me = stencil_sys::user::uid();
 	Ok((claim, Listener { socket: listener, me, stop }))
 }
 
@@ -416,11 +414,9 @@ fn lock_path(socket: &Path) -> PathBuf {
 /// When it cannot be created or is not safe.
 #[cfg(unix)]
 pub(in crate::daemon) fn prepare_dir(dir: &Path) -> io::Result<()> {
-	stencil_platform::fs::private_dirs()
-		.recursive(true)
-		.create(dir)?;
+	stencil_sys::fs::private_dirs().recursive(true).create(dir)?;
 	let meta = std::fs::metadata(dir)?;
-	let me = stencil_platform::user::uid();
+	let me = stencil_sys::user::uid();
 	// `S_ISVTX`, which libc types `u16` on macOS and `u32` on Linux.
 	let sticky = meta.mode() & 0o1000 != 0;
 	if (meta.uid() == me && meta.mode() & 0o022 == 0)
@@ -445,12 +441,12 @@ pub(in crate::daemon) fn prepare_dir(dir: &Path) -> io::Result<()> {
 /// account, which `umask 002` setups hand down to every folder (sshd's
 /// `StrictModes` allows it on Debian too, [`strict`]).
 ///
-/// [`strict`]: super::remote::strict
+/// [`strict`]: stencil_sys::strict
 #[cfg(unix)]
 fn own_group_only(meta: &std::fs::Metadata, me: libc::uid_t) -> bool {
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	{
-		meta.uid() == me && super::remote::strict::foreign_writers(meta, me).is_none()
+		meta.uid() == me && stencil_sys::strict::foreign_writers(meta, me).is_none()
 	}
 	#[cfg(any(target_os = "ios", target_os = "android"))]
 	{
@@ -576,7 +572,7 @@ mod tests {
 		assert!(!admits(502, 501));
 		// Our own connection passes the real check.
 		let (a, _b) = UnixStream::pair().expect("pair");
-		assert_eq!(peer_uid(&a).expect("peer"), stencil_platform::user::uid());
+		assert_eq!(peer_uid(&a).expect("peer"), stencil_sys::user::uid());
 	}
 
 	#[test]

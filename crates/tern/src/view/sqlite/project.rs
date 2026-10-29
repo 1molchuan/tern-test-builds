@@ -21,9 +21,9 @@ use stencil_db::sqlite::{
 	project::{self as sqbpro, Project},
 };
 use stencil_editor::Load;
-use stencil_icons::Icon;
 use stencil_kit::{MenuItem, ToastLevel};
-use stencil_window::{FileFilter, MessageBox, MessageKind};
+use stencil_tern_icons::Icon;
+use stencil_system::{FileFilter, MessageBox, MessageKind};
 
 use super::{Reload, SqliteView, execute, structure, tools};
 use crate::{
@@ -429,7 +429,7 @@ pub fn modified(app: &Tern, id: u64) -> bool {
 /// DB4S "Do you want to save the
 /// changes made to the project file?": Save / Don't Save / Cancel; the
 /// caller routes the answer. `None` when the block has no project file.
-pub fn ask_close(app: &mut Tern, id: u64) -> Option<stencil_window::DialogId> {
+pub fn ask_close(app: &mut Tern, id: u64) -> Option<stencil_system::DialogId> {
 	let file = app
 		.session
 		.pane(id)

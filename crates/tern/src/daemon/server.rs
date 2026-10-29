@@ -1008,7 +1008,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	let (wakeup, notes) = channel()?;
 	if process {
 		#[cfg(unix)]
-		stencil_platform::signal::catch(&STOP_SIGNALS)?;
+		stencil_sys::signal::catch(&STOP_SIGNALS)?;
 	}
 	if let Some(dir) = profile::blob_cache() {
 		stencil_thread::Builder::new("tern-daemon-prune", stencil_thread::Qos::Background)
@@ -1310,7 +1310,7 @@ impl Daemon {
 			carly_launcher: Arc::new(crate::omp::carly_command),
 			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			carly_dirs: crate::settings::config_dir()
-				.zip(stencil_platform::user::Env::current().cache_dir("Tern"))
+				.zip(stencil_sys::user::Env::current().cache_dir("Tern"))
 				.map(|(config, cache)| CarlyDirs {
 					workspace: config.join("carly"),
 					cache:     cache.join("carly"),
@@ -1752,7 +1752,7 @@ impl Daemon {
 				return End::Failed;
 			}
 			#[cfg(unix)]
-			if let Some(signal) = stencil_platform::signal::take().first(&STOP_SIGNALS) {
+			if let Some(signal) = stencil_sys::signal::take().first(&STOP_SIGNALS) {
 				return End::Stopped(Some(signal));
 			}
 			if self.stopping {
@@ -1853,7 +1853,7 @@ impl Daemon {
 	fn wait(&mut self, wakeup: &Wakeup, timeout: i32) -> bool {
 		// The stop signals' socket too ([`STOP_SIGNALS`]; -1, skipped, in a
 		// daemon that does not catch them): the loop takes them after.
-		let signals = stencil_platform::signal::fd().map_or(-1, |fd| fd.as_raw_fd());
+		let signals = stencil_sys::signal::fd().map_or(-1, |fd| fd.as_raw_fd());
 		let mut fds = [
 			libc::pollfd { fd: wakeup.poke.as_raw_fd(), events: libc::POLLIN, revents: 0 },
 			libc::pollfd { fd: signals, events: libc::POLLIN, revents: 0 },
@@ -3216,7 +3216,7 @@ impl Daemon {
 				let wake = stencil_thread::Wake::new(move || {
 					notes.send(Note::Git { client: from, id });
 				});
-				let cache = stencil_platform::user::Env::current()
+				let cache = stencil_sys::user::Env::current()
 					.cache_dir("Tern")
 					.map(|dir| dir.join("git"));
 				let repo = Repo { root: PathBuf::from(root), config };
@@ -3337,7 +3337,7 @@ impl Daemon {
 				let results = targets
 					.into_iter()
 					.map(|(pid, name)| {
-						let refusal = stencil_platform::process::signal(pid, signal)
+						let refusal = stencil_sys::process::signal(pid, signal)
 							.err()
 							.map(|error| Refusal::from(&error));
 						(pid, name, refusal)
@@ -4890,7 +4890,7 @@ struct GitAvatars {
 impl GitAvatars {
 	/// Starts client `client`'s fetcher, nudging the loop through `notes`.
 	fn new(client: u64, notes: Arc<Notes>) -> Self {
-		let cache = stencil_platform::user::Env::current()
+		let cache = stencil_sys::user::Env::current()
 			.cache_dir("Tern")
 			.map(|dir| dir.join("git"));
 		let wake = stencil_thread::Wake::new(move || {
@@ -4935,7 +4935,7 @@ fn retire<T: Send + 'static>(engines: Vec<T>) {
 }
 
 /// The signals that stop `tern daemon` ([`serve_process`]): the loop polls
-/// their socket ([`stencil_platform::signal`]) beside its wake socket, so it
+/// their socket ([`stencil_sys::signal`]) beside its wake socket, so it
 /// notices at once and writes the state off the handler.
 #[cfg(unix)]
 const STOP_SIGNALS: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGHUP, libc::SIGINT];
@@ -5339,7 +5339,7 @@ done
 		let Some((3, ProfileReply::Started { path })) = replies.first() else {
 			panic!("not started: {replies:?}");
 		};
-		let cache = stencil_platform::user::Env::current()
+		let cache = stencil_sys::user::Env::current()
 			.cache_dir("Tern")
 			.expect("a cache folder");
 		assert!(Path::new(path).starts_with(cache.join("profiles")), "{path}");

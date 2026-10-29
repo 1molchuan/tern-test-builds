@@ -227,7 +227,7 @@ fn create(app: &Tern) -> Result<State, String> {
 	let workspace = super::workspace().ok_or("Carly needs a configuration directory")?;
 	let snippets = workspace.join("snippets");
 	std::fs::create_dir_all(&snippets).map_err(|e| format!("cannot create Carly snippets: {e}"))?;
-	let cache = stencil_platform::user::Env::current()
+	let cache = stencil_sys::user::Env::current()
 		.cache_dir("Tern")
 		.ok_or("Carly needs a cache directory")?;
 	let key = app.session.window_key();

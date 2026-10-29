@@ -72,10 +72,10 @@ impl Frame {
 	pub fn draw(&self, scene: &mut gfx::Scene, rect: gfx::Rect, transform: Mat4) {
 		let mut layer = gfx::Layer::new(rect);
 		layer.transform = transform;
-		layer.filters = vec![gfx::Filter::Outline {
-			radius: rect.w / self.view_box.width.max(f64::EPSILON) as f32,
-			color:  self.outline.into(),
-		}];
+		layer.filters = vec![super::outline::outline(
+			rect.w / self.view_box.width.max(f64::EPSILON) as f32,
+			self.outline.into(),
+		)];
 		scene.push_layer(layer);
 		scene.fragment(rect, &self.fragment);
 		scene.pop_layer();

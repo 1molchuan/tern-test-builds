@@ -64,13 +64,13 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use stencil_icons::Icon;
 use stencil_kit::{MenuItem, Segmented, SegmentedHandle, Select, SelectHandle};
 use stencil_notebook::{CellKind, store::Export};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, Key, NodeId, PointerButton, ScrollBehavior, Ui, css::Length, ui,
 };
-use stencil_window::{DialogId, DialogResult};
+use stencil_system::{DialogId, DialogResult};
 
 pub use self::io::{new_notebook, open_dialog};
 use self::{
@@ -615,7 +615,7 @@ fn fetch_images(app: &mut Tern) {
 		}
 	}
 	// A browser tab decodes in the cooperative work queue.
-	stencil_editor::work::drive(&mut app.ui);
+	stencil_code::work::drive(&mut app.ui);
 }
 
 /// Brings every notebook block's view up to date: loads files not read
@@ -948,7 +948,7 @@ pub fn fit(app: &mut Tern) {
 	let Tern { ui, stage, .. } = app;
 	for view in stage.notebook_views() {
 		// The room in the toolbar's own px: it follows the font size.
-		let width = ui.box_size(view.root)[0] / ui.node(view.bar).style.computed.zoom();
+		let width = ui.box_size(view.root)[0] / ui.node(view.bar).style().computed.zoom();
 		if width <= 0.0 || (width - view.width).abs() < 1.0 {
 			continue;
 		}
@@ -1871,8 +1871,8 @@ pub fn code_of(id: u64) -> Option<(u64, u32)> {
 	Some((crate::view::editor_block(id & ((1 << CODE_BLOCK_BITS) - 1))?, key))
 }
 
-/// Cell editor `id`'s code view with its document (`EditorHost::code`).
-pub fn code(app: &mut Tern, id: u64) -> Option<stencil_editor::CodeMut<'_, Tern>> {
+/// Cell editor `id`'s code view with its document (`CodeHost::code`).
+pub fn code(app: &mut Tern, id: u64) -> Option<stencil_code::CodeMut<'_, Tern>> {
 	let (block, key) = code_of(id)?;
 	if properties::owns(key) {
 		return properties::code(app, block, key);
@@ -1886,14 +1886,14 @@ pub fn code(app: &mut Tern, id: u64) -> Option<stencil_editor::CodeMut<'_, Tern>
 		.iter_mut()
 		.find(|c| c.key == key)?;
 	let code = view.views.get_mut(&key)?.code.as_mut()?;
-	Some(stencil_editor::CodeMut {
+	Some(stencil_code::CodeMut {
 		ui,
 		view: code,
-		doc: stencil_editor::DocMut::from(&mut cell.doc),
+		doc: stencil_code::DocMut::from(&mut cell.doc),
 	})
 }
 
-/// An edit in cell editor `id` (`EditorHost::edited`): the notebook turns
+/// An edit in cell editor `id` (`CodeHost::edited`): the notebook turns
 /// dirty.
 pub fn edited(app: &mut Tern, id: u64, tx: &stencil_textbuf::Transaction) {
 	let Some((block, key)) = code_of(id) else {
@@ -1913,7 +1913,7 @@ pub fn edited(app: &mut Tern, id: u64, tx: &stencil_textbuf::Transaction) {
 	}
 }
 
-/// The caret moved in cell editor `id` (`EditorHost::selection_changed`):
+/// The caret moved in cell editor `id` (`CodeHost::selection_changed`):
 /// the completion list and the tooltip close once it leaves their spot,
 /// the Help sheet follows it.
 pub fn selection_changed(app: &mut Tern, id: u64) {
@@ -1958,7 +1958,7 @@ fn follow_caret(app: &mut Tern, id: u64) {
 }
 
 /// Whether the focused block keeps `press` from its cell editor
-/// (`EditorHost::keeps`): the completion list's and the tooltip's keys
+/// (`CodeHost::keeps`): the completion list's and the tooltip's keys
 /// while they show.
 pub fn keeps(app: &Tern, press: &stencil_ui::KeyPress) -> bool {
 	complete::keeps(app, press) || inspect::keeps(app, press)
@@ -2013,26 +2013,26 @@ fn section_key(app: &mut Tern, id: u64, ev: &mut Event) {
 
 /// Cell editor `id`'s context menu at (`x`, `y`): the text commands, then
 /// the cell's run and split.
-pub fn editor_menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &stencil_editor::MenuContext) {
+pub fn editor_menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &stencil_code::MenuContext) {
 	let Some((block, _)) = code_of(id) else {
 		return;
 	};
-	let stencil_editor::MenuContext::Text { selection, read_only, .. } = *at else {
+	let stencil_code::MenuContext::Text { selection, read_only, .. } = *at else {
 		return;
 	};
 	let cell = code_of(id).is_some_and(|(_, key)| !properties::owns(key));
-	use stencil_editor::keys::Chord as CodeChord;
+	use stencil_code::keys::Chord as CodeChord;
 	use stencil_ui::EditCommand;
 	let item = |label: &'static str, keys: &'static str, disabled: bool, cmd: EditCommand| {
 		MenuItem::new(label)
 			.sub(keys)
 			.disabled(disabled)
-			.on_click(move |app: &mut Tern| stencil_editor::code::command(app, id, 0, cmd))
+			.on_click(move |app: &mut Tern| stencil_code::command(app, id, 0, cmd))
 	};
 	let code_chord = |label: &'static str, keys: &'static str, c: CodeChord| {
 		MenuItem::new(label)
 			.sub(keys)
-			.on_click(move |app: &mut Tern| stencil_editor::code::run_chord(app, id, 0, c))
+			.on_click(move |app: &mut Tern| stencil_code::run_chord(app, id, 0, c))
 	};
 	let mut items = vec![
 		code_chord("Undo", "⌘Z", CodeChord::Undo),
@@ -2093,21 +2093,21 @@ pub fn activate(app: &mut Tern, id: u64) {
 	}
 }
 
-/// The caret leaves cell editor `id` (`EditorHost::code_exit`): Esc goes
+/// The caret leaves cell editor `id` (`CodeHost::code_exit`): Esc goes
 /// to command mode; ↑ on its first row and ↓ on its last move to the
 /// neighbour cell (its editor, or the selection for rendered markdown).
-pub fn code_exit(app: &mut Tern, id: u64, exit: stencil_editor::Exit) {
+pub fn code_exit(app: &mut Tern, id: u64, exit: stencil_code::Exit) {
 	let Some((block, key)) = code_of(id) else {
 		return;
 	};
 	match exit {
-		stencil_editor::Exit::Escape | stencil_editor::Exit::Leave => {
+		stencil_code::Exit::Escape | stencil_code::Exit::Leave => {
 			if let Some(view) = app.stage.notebook_mut(block) {
 				view.refocus = Some(Focus::List);
 			}
 		},
-		stencil_editor::Exit::Up => ops::step_editor(app, block, key, -1),
-		stencil_editor::Exit::Down => ops::step_editor(app, block, key, 1),
+		stencil_code::Exit::Up => ops::step_editor(app, block, key, -1),
+		stencil_code::Exit::Down => ops::step_editor(app, block, key, 1),
 	}
 	app.render();
 }

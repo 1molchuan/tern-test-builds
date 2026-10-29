@@ -20,13 +20,13 @@
 
 use std::path::Path;
 
-use stencil_icons::Icon;
 use stencil_kit::{
 	ToastLevel,
 	prefs::{actions, section as prefs_section},
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, ui};
-use stencil_window::{DialogId, DialogResult, MessageBox, MessageKind};
+use stencil_system::{DialogId, DialogResult, MessageBox, MessageKind};
 
 use super::{Tern, git::pathpick::tilde};
 use crate::omp::{Busy, Manager, OfferKind, Origin, Other, Report, Source, Theirs, Via};
@@ -209,7 +209,7 @@ fn dev(report: &Report) -> Option<&Path> {
 
 /// `path` for display, the home folder as `~`.
 fn shown(path: &Path) -> String {
-	tilde(path, stencil_platform::user::home().as_deref())
+	tilde(path, stencil_sys::user::home().as_deref())
 }
 
 /// How the other omp reads: `~/.bun/bin/omp (npm/bun global)`, or for a

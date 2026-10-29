@@ -27,8 +27,8 @@
 //! omp's thoughts under Tern's "Expand thoughts" never collapse
 //! ([`Cx::held_open`]).
 
-use stencil_icons::Icon;
 use stencil_term::{Kind, Node};
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component, EventKind, HasUi, Key, NodeId, Tag, Ui, css::Length};
 
 use crate::{
@@ -491,7 +491,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 pub fn content_height<A: 'static>(ui: &Ui<A>, body: NodeId) -> f32 {
 	let (mut top, mut bottom) = (f32::INFINITY, f32::NEG_INFINITY);
 	for &kid in ui.children(body) {
-		let l = &ui.node(kid).layout;
+		let l = ui.node(kid).layout();
 		if l.has_box && l.height > 0.0 {
 			top = top.min(l.y);
 			bottom = bottom.max(l.y + l.height);

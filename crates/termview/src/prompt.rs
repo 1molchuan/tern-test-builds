@@ -20,7 +20,6 @@
 
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-use stencil_icons::Icon;
 use stencil_term::{
 	Attrs, Color, Pen, PromptBar, Run, Screen, Underline,
 	prompt_bar::{
@@ -28,6 +27,7 @@ use stencil_term::{
 		StyledText, Tone,
 	},
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, InlineStyle, NodeId, Tag, Ui,
 	css::{Length, Property as P},

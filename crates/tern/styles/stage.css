@@ -51,13 +51,11 @@
 	   back does (`.sf-back`): a parked pane laid out out of sight for its
 	   card's face (view/park/face.rs) holds its animations (`.sf-paused`), so
 	   messages it mounts then would otherwise stay at their first, invisible
-	   frame. Its descendants' animations run 60s in, as
-	   `animation-delay: -60s !important` on `.tn-pane.off.still *` would,
-	   without restyling every element of the pane as `.still` toggles. */
+	   frame. Its descendants' animations run 60s in (view/stage.rs
+	   `retime_still`). */
 	&.off.still {
 		display: flex;
 		transform: translateX(-30000px);
-		-stencil-descendant-animation-delay: -60s;
 	}
 	&.leaving {
 		pointer-events: none;

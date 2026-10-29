@@ -24,6 +24,7 @@ use stencil_tern::daemon::{
 	client::{Client, Update, Welcome},
 	wire::ClientKind,
 };
+use stencil_webview::WebDocument as _;
 
 /// A daemon on its own socket, killed when dropped.
 struct Daemon {
@@ -330,7 +331,7 @@ fn a_headless_snapshot_fails_without_driving_and_keeps_the_sync_page_read() {
 		vm::{Awaitable, Context, Owner, Profile, Setup, Vm},
 	};
 	use stencil_tern::view::{automation, read};
-	use stencil_ui::WebEvent;
+	use stencil_webview::WebEvent;
 
 	let d = daemon("snapshot");
 	let (mut session, _) = window(&d.socket);
@@ -479,7 +480,7 @@ fn a_headless_window_opens_a_browser_over_the_owner_and_answers_its_ops() {
 			.pane(block)
 			.and_then(|p| p.page())
 			.map(|p| &p.profile),
-		Some(&stencil_ui::WebProfile::Named(String::from("agent")))
+		Some(&stencil_webview::WebProfile::Named(String::from("agent")))
 	);
 	let deadline = Instant::now() + Duration::from_secs(10);
 	loop {
@@ -629,7 +630,7 @@ fn a_driven_browser_follows_the_user_to_other_tabs_unless_they_hide_it() {
 #[cfg(target_os = "macos")]
 #[test]
 fn a_goto_to_the_address_the_page_shows_reloads_it() {
-	use stencil_ui::WebNav;
+	use stencil_webview::WebNav;
 
 	let d = daemon("reload");
 	let (mut session, shell) = window(&d.socket);

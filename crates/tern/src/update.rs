@@ -85,7 +85,7 @@ use flume::{Receiver, RecvTimeoutError, Sender};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use stencil_encoding::hex;
-use stencil_platform::user::Env;
+use stencil_sys::user::Env;
 use stencil_thread::Wake;
 
 use crate::account::{self, Access};
@@ -809,7 +809,7 @@ fn remove(path: &Path) -> io::Result<()> {
 fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
 	let meta = from.symlink_metadata()?;
 	if meta.is_symlink() {
-		return stencil_platform::fs::copy_link(from, to);
+		return stencil_sys::fs::copy_link(from, to);
 	}
 	if meta.is_dir() {
 		fs::create_dir(to)?;
@@ -911,7 +911,7 @@ fn unpack(archive: &Path, root: &Path) -> Result<(), String> {
 		c.arg("-xzf").arg(archive).arg("-C").arg(root);
 		c
 	};
-	let output = stencil_platform::console::windowless(&mut command)
+	let output = stencil_sys::console::windowless(&mut command)
 		.stdin(Stdio::null())
 		.output()
 		.map_err(|e| format!("Couldn't unpack the update: {e}"))?;
@@ -1760,7 +1760,7 @@ pub fn relaunch(why: Relaunch, windows: &[String]) -> Result<(), String> {
 		// SAFETY: `restore` is async-signal-safe. The new Tern finds (and
 		// passes on to its shells) the user's open-file limit, not the one
 		// this process raised to.
-		unsafe { command.pre_exec(stencil_platform::open_files::restore) };
+		unsafe { command.pre_exec(stencil_sys::open_files::restore) };
 	}
 	command
 		.spawn()
@@ -1853,7 +1853,7 @@ pub fn await_predecessor() -> bool {
 		return true;
 	};
 	let _span = tracing::debug_span!("update_await_predecessor", pid).entered();
-	let gone = stencil_platform::process::exited_within(pid, PREDECESSOR_EXIT);
+	let gone = stencil_sys::process::exited_within(pid, PREDECESSOR_EXIT);
 	if !gone {
 		tracing::warn!(pid, "the Tern this restart replaces is still running");
 	}
@@ -1871,7 +1871,7 @@ pub fn after_predecessor(then: impl FnOnce() + Send + 'static) {
 	};
 	let spawned = stencil_thread::Builder::new("tern-predecessor", stencil_thread::Qos::Background)
 		.spawn(move || {
-			while !stencil_platform::process::exited_within(pid, Duration::from_hours(1)) {}
+			while !stencil_sys::process::exited_within(pid, Duration::from_hours(1)) {}
 			tracing::info!(pid, "the Tern this restart replaces exited");
 			then();
 		});

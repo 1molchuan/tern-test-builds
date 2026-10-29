@@ -411,7 +411,8 @@ pub(crate) use server::carly_for_tests;
 pub use server::serve;
 #[cfg(not(target_arch = "wasm32"))]
 pub use state::{handoff_token, own_acp, read_state, state_dir, window_journals};
-use stencil_platform::{Agent, user::Env};
+use stencil_sys::user::Env;
+use stencil_platform::Agent;
 #[cfg(not(target_arch = "wasm32"))]
 pub use whoami::main as whoami;
 
@@ -423,7 +424,8 @@ pub const SOCKET_ENV: &str = "TERN_DAEMON_SOCKET";
 ///
 /// `tern daemon` on the default socket, which launchd starts on macOS when
 /// a window or command finds none running
-/// ([`stencil_platform::start_agent`]). The `#[app]` declaration bundles it.
+/// ([`stencil_platform::start_agent`]). Tern's bundle metadata
+/// (`view::world::BUNDLE`) bundles it.
 pub const AGENT: Agent = Agent::new("daemon", &["daemon"]);
 
 /// What the system runs at login while Settings › Sessions › Start at login
@@ -435,8 +437,8 @@ pub const AGENT: Agent = Agent::new("daemon", &["daemon"]);
 /// window does (on macOS as [`AGENT`]) unless one answers, then exits: the
 /// daemon restores what it kept with no window open, and an omp cut off
 /// mid-turn goes on
-/// ([Crash recovery](self#crash-recovery)). The `#[app]` declaration
-/// bundles it.
+/// ([Crash recovery](self#crash-recovery)). Tern's bundle metadata
+/// (`view::world::BUNDLE`) bundles it.
 pub const LOGIN: Agent = Agent::login("login", &["daemon", "--login"]);
 
 /// Where the daemon listens.

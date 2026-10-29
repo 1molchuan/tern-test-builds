@@ -10,8 +10,8 @@
 //! move the highlight, ⏎/Space (or a double click) moves the item across, and
 //! ⌥↑/⌥↓ reorder the selected columns.
 
-use stencil_icons::Icon;
 use stencil_kit::{Select, SelectHandle, SelectOption, TextField, form};
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, InlineStyle, Key, NodeId, Ui, css::Property as P, ui};
 
 use super::edit_table::{Picked, Target};

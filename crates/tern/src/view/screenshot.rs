@@ -1,20 +1,21 @@
 //! Screenshot (palette): the window framed on a backdrop of the theme's
 //! colors, copied and saved.
 //!
-//! The window renders offscreen ([`stencil_ui::screenshot`]) with rounded
-//! corners, a layered drop shadow and a hairline edge, over a gradient of
-//! the theme's two wash hues lit for its appearance: deep and saturated
-//! behind a dark theme, pastel behind a light one. The PNG goes to the
-//! clipboard and the Desktop (headless sessions only copy it).
+//! The window renders offscreen ([`stencil_ui::screenshot`]) framed
+//! ([`Framing`]) with rounded corners, a layered drop shadow and a hairline
+//! edge, over a gradient of the theme's two wash hues lit for its
+//! appearance: deep and saturated behind a dark theme, pastel behind a
+//! light one. The PNG goes to the clipboard and the Desktop (headless
+//! sessions only copy it).
 
 use std::path::PathBuf;
 
 use stencil_color::{Oklch, Rgb8};
 use stencil_kit::Theme;
 use stencil_platform::{ClipboardData, Image};
-use stencil_ui::{Framing, color::Rgba, gfx};
+use stencil_ui::{color::Rgba, gfx};
 
-use super::Tern;
+use super::{Tern, framing::Framing};
 
 /// The backdrop's hue before a theme is applied (a calm blue).
 const FALLBACK: Oklch = Oklch([0.6, 0.12, 255.0]);
@@ -65,7 +66,8 @@ const LIGHT: Looks = Looks {
 
 /// Takes the screenshot at the next paint, then copies and saves it.
 pub fn take(app: &mut Tern) {
-	app.ui.screenshot(framing(app), taken);
+	let framing = framing(app);
+	app.ui.screenshot(move |capture| framing.compose(capture), taken);
 }
 
 /// The frame for the shown theme: a margin scaled to the window, the theme's

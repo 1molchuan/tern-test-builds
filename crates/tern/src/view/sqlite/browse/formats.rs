@@ -36,6 +36,7 @@ use stencil_kit::{
 	ColorWell, ColorWellHandle, Combo, ComboHandle, NumberField, NumberHandle, NumberRange,
 	grid::{Align as GridAlign, CellStyle},
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, Ui, ui};
 
 use super::super::{Inbox, SqliteView};

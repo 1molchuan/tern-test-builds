@@ -16,11 +16,11 @@
 
 use std::rc::Rc;
 
-use stencil_icons::Icon;
 use stencil_notebook::{
 	CellKind,
 	kernel::{Completion, Completions, RequestId},
 };
+use stencil_tern_icons::Icon;
 use stencil_textbuf::{ChangeSet, EditKind, Selections, Transaction};
 use stencil_ui::{Event, Key, KeyPress};
 

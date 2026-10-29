@@ -23,8 +23,8 @@
 //   its number instead.
 //
 // `remote::proto::VERSION` is the handshake's version: bump it with each
-// such addition. The signed transcript (`remote::auth::transcript`) does
-// not depend on this encoding.
+// such addition. The signed transcript
+// (`stencil_net::proof::ssh::transcript`) does not depend on this encoding.
 syntax = "proto3";
 
 package tern.remote;

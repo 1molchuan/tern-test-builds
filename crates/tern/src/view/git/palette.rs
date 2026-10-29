@@ -28,8 +28,8 @@ use stencil_git::{
 	repo::{OpenMode, RepoSession, RowAction, Selection, Travel},
 	repos::Place,
 };
-use stencil_icons::Icon;
 use stencil_kit::fuzzy::fuzzy;
+use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, Shortcut, ui};
 
 use super::{

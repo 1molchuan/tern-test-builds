@@ -431,12 +431,12 @@ fn type_text(app: &mut Tern, id: u64, text: &str) -> Result<(), CommandError> {
 		})?;
 	let code = super::code_id(id, key);
 	let tx = {
-		let stencil_editor::CodeMut { ui, view, mut doc } =
+		let stencil_code::CodeMut { ui, view, mut doc } =
 			super::code(app, code).ok_or_else(not_loaded)?;
 		view.insert_text(ui, &mut doc, text)
 	};
 	if let Some(tx) = tx {
-		<Tern as stencil_editor::EditorHost>::edited(app, code, &tx);
+		<Tern as stencil_code::CodeHost>::edited(app, code, &tx);
 	}
 	app.render();
 	Ok(())

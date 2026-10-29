@@ -19,6 +19,7 @@
 //! ```
 
 use stencil_notebook::CellKind;
+use stencil_tern_icons::Icon;
 use stencil_ui::{Event, Key, NodeId, ScrollBlock, Ui, ui};
 
 use super::{

@@ -39,8 +39,8 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use flume::Receiver;
-use stencil_icons::Icon;
 use stencil_kit::{Kbd, Kbds};
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, ImageKey, InlineStyle, Key, NodeId, css::Property as P, ui};
 
 use super::{Tern, commands::Command, gate, palette, picture::Picture, sessions};
@@ -1153,7 +1153,7 @@ fn show_device_key(app: &mut Tern) {
 	if app.hosts.dialog.device.is_some() {
 		return;
 	}
-	let key = match crate::device::key(&stencil_window::secrets()) {
+	let key = match crate::device::key(&stencil_secrets::secrets()) {
 		Ok(key) => key,
 		Err(error) => {
 			tracing::warn!(error = %error, "cannot load device key");
@@ -1169,7 +1169,7 @@ fn show_device_key(app: &mut Tern) {
 			<span class="tn-hd-l">"This device"</span>
 			<code class="tn-hd-key" title={line.clone()}>{line}</code>
 			<button class="btn sm quiet" on:click={move |app: &mut Tern, _| {
-				app.ui.input.copied = Some(copied.clone());
+				app.ui.copy(copied.clone());
 				stencil_kit::toast_level(
 					&mut app.ui,
 					stencil_kit::ToastLevel::Info,
@@ -1213,7 +1213,7 @@ fn discover(app: &mut Tern) {
 			let _span = tracing::debug_span!("host_discovery").entered();
 			tracing::debug!("host discovery started");
 			#[cfg(not(any(target_os = "ios", target_os = "android")))]
-			let ssh = crate::daemon::remote::ssh_hosts();
+			let ssh = stencil_net::proof::ssh_config::ssh_hosts(&crate::session::home_dir());
 			#[cfg(any(target_os = "ios", target_os = "android"))]
 			let ssh = Vec::new();
 			let _ = tx.send(Found::Ssh(ssh));

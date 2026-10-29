@@ -28,8 +28,8 @@ use std::sync::{
 };
 
 use serde_json::{Value, json};
-use stencil_icons::Icon;
 use stencil_kit::{Button, DotState, Kbd, StatusDot, ToastLevel};
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, Key, NodeId, ui};
 use stencil_window::grammar::Grammar;
 #[cfg(not(target_arch = "wasm32"))]
@@ -125,7 +125,7 @@ pub struct Gate {
 	worker:    Option<Worker>,
 	/// The secret store, taken on the UI thread at launch.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	secrets:   Option<stencil_window::Secrets>,
+	secrets:   Option<stencil_secrets::Secrets>,
 }
 
 /// Mounts the hidden gate into `<body>`, after every other region.
@@ -581,7 +581,7 @@ pub fn launch(app: &mut Tern) {
 	let gate = &mut app.gate;
 	gate.applies = true;
 	gate.phase = Phase::Reading;
-	gate.secrets = Some(stencil_window::secrets());
+	gate.secrets = Some(stencil_secrets::secrets());
 	app.render();
 }
 

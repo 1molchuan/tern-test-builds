@@ -18,7 +18,6 @@
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use stencil_platform::profile::{Label, Profile, Tree, compact, short};
 use stencil_ui::{
 	PaintCx, Painter, VarColor,
 	color::Rgba,
@@ -27,6 +26,8 @@ use stencil_ui::{
 	style::{font_smoothing, text_snap, text_style},
 	text::{self, GlyphMask, InlineItem, Paragraph, ParagraphStyle, WhiteSpace},
 };
+
+use crate::profiling::{Label, Profile, Tree, compact, short};
 
 /// A row's height at the default font (px).
 pub const ROW: f32 = 20.0;

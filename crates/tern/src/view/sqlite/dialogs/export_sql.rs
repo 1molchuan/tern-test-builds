@@ -32,17 +32,17 @@ use stencil_db::sqlite::{
 	ops::{Op, Reply},
 	schema::Schema,
 };
-use stencil_icons::Icon;
 use stencil_kit::{
 	Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, Select, SelectHandle, SelectOption,
 	ToastLevel,
 	form::{self, FormRow},
 	toast_level,
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, Ui, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::grammar::{Grammar, OnOff};
-use stencil_window::{DialogResult, FileFilter, SaveDialog};
+use stencil_system::{DialogResult, FileFilter, SaveDialog};
 
 use super::{
 	Open,

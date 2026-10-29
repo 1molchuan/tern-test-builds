@@ -1316,7 +1316,7 @@ impl Script {
 				continue;
 			}
 			let path = Path::new(&target.path);
-			let kind = stencil_editor::Kind::guess(path);
+			let kind = stencil_code::Kind::guess(path);
 			let saved = SavedFile {
 				path: target.path.clone(),
 				mode: kind.default_mode(rendered).name().to_owned(),

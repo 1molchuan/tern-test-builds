@@ -4,7 +4,7 @@
 //! trust / retry / disconnect, and Update for one running an older Tern:
 //! [`crate::view::hosts::update`]), saved hosts not connected now (rename /
 //! connect), the host keys Tern pinned (trust on first use,
-//! `daemon::remote::KnownHosts`), each forgettable, and Send to cloud's
+//! `stencil_net::pins::KnownHosts`), each forgettable, and Send to cloud's
 //! preferences ([`crate::settings::cloud`]; the self-hosted API key goes to
 //! the secret store, never `settings.json`).
 
@@ -18,6 +18,7 @@ use stencil_kit::prefs::switch;
 #[cfg(cloud)]
 use stencil_kit::prefs::{Steps, row, segmented, stepper, text};
 use stencil_kit::prefs::{actions, section};
+use stencil_tern_icons::Icon;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_ui::Ui;
 #[cfg(cloud)]
@@ -295,10 +296,9 @@ fn saved(app: &mut Tern, list: NodeId) {
 /// `known_hosts` (none for headless runs).
 #[cfg(not(target_arch = "wasm32"))]
 fn known_path(app: &Tern) -> Option<PathBuf> {
-	use crate::daemon::remote::KnownHosts;
 	app.prefs.known.clone().or_else(|| {
 		(!app.session.is_ephemeral())
-			.then(KnownHosts::default_path)
+			.then(crate::daemon::remote::known_hosts_path)
 			.flatten()
 	})
 }
@@ -511,7 +511,7 @@ fn key_op(app: &mut Tern, op: KeyOp) {
 	}
 	let (tx, rx) = flume::bounded(1);
 	let wake = app.source_wake(crate::view::woken::Source::Prefs);
-	let secrets = stencil_window::secrets();
+	let secrets = stencil_secrets::secrets();
 	let spawned =
 		stencil_thread::Builder::new("tern-api-key", stencil_thread::Qos::User).spawn(move || {
 			let result = match op {
@@ -563,7 +563,7 @@ pub fn poll(app: &mut Tern) {
 /// The pinned host keys, each with Forget.
 #[cfg(not(target_arch = "wasm32"))]
 fn known(app: &mut Tern) {
-	use crate::daemon::remote::KnownHosts;
+	use stencil_net::pins::KnownHosts;
 	let sec = section(app, "Host keys");
 	let path = known_path(app);
 	let entries = path

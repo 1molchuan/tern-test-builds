@@ -57,8 +57,8 @@ use std::{
 };
 
 use stencil_board::{Board, CardId, History, LaneId};
-use stencil_icons::Icon;
 use stencil_kit::MenuItem;
+use stencil_tern_icons::Icon;
 use stencil_textbuf::Rope;
 use stencil_ui::{Event, NodeId, PointerButton};
 
@@ -743,7 +743,7 @@ pub fn markdown_file(app: &Tern) -> Option<FileRef> {
 	let path = &block.file.path;
 	// Another host's POSIX path has a root but no drive on Windows.
 	let full = path.is_absolute() || (!hosts::on_this_machine(block.file.host) && path.has_root());
-	(block.kind == stencil_editor::Kind::Markdown && full).then(|| block.file.clone())
+	(block.kind == stencil_code::Kind::Markdown && full).then(|| block.file.clone())
 }
 
 /// Open board…: asks which Markdown file on the focused pane's host.

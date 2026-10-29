@@ -10,7 +10,7 @@
 
 use std::path::PathBuf;
 
-use stencil_window::{DialogId, DialogResult, FileFilter, OpenDialog, SaveDialog};
+use stencil_system::{DialogId, DialogResult, FileFilter, OpenDialog, SaveDialog};
 
 use super::Tern;
 use crate::session::{

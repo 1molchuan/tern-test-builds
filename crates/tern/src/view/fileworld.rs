@@ -15,7 +15,8 @@ use std::{
 
 use parking_lot::Mutex;
 use serde_json::{Value, json};
-use stencil_editor::{CodeMut, EditorHost, EditorMut, HexMut, Load, MenuContext, Mode, Zoom};
+use stencil_code::{CodeHost, CodeMut, MenuContext, Mode};
+use stencil_editor::{EditorHost, EditorMut, HexMut, Load, Zoom};
 use stencil_textbuf::{Selection, Selections};
 use stencil_window::{
 	CommandError, Settle,
@@ -604,7 +605,7 @@ impl File {
 				view.find_mut().opts.case = *case;
 				view
 					.find_mut()
-					.show(ui, stencil_editor::find::Mode::Find, false, Some(query));
+					.show(ui, stencil_code::find::Mode::Find, false, Some(query));
 				view.find_changed(ui);
 			},
 			Self::Find { query, regex, case } => {

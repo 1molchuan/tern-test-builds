@@ -731,7 +731,7 @@ fn send_tab(
 			}),
 	};
 	let key =
-		device::key(&stencil_window::secrets()).map_err(|error| device::unavailable(&error))?;
+		device::key(&stencil_secrets::secrets()).map_err(|error| device::unavailable(&error))?;
 	let key_line = device::public_line(&key);
 	watch.check()?;
 
@@ -1057,7 +1057,7 @@ fn end_conversations(
 	emit(Event::End(ended.clone()));
 	let deadline = Instant::now() + END_LIMIT;
 	for pid in pids {
-		while !stencil_platform::process::exited_within(pid, TICK) {
+		while !stencil_sys::process::exited_within(pid, TICK) {
 			watch.check()?;
 			if Instant::now() >= deadline {
 				return Err(Halt::Failed(String::from(
@@ -1157,7 +1157,7 @@ fn pack(ended: &[Ended], plan: &Plan, sign_ins: bool, runs_omp: bool) -> Result<
 	if sign_ins {
 		let json = omp(&[OsStr::new("auth"), OsStr::new("export")], "auth export")?;
 		let path = dir.join(SIGN_INS);
-		stencil_platform::fs::private_files()
+		stencil_sys::fs::private_files()
 			.write(true)
 			.create_new(true)
 			.open(&path)
@@ -1323,7 +1323,7 @@ fn provision(
 			let endpoint = spec
 				.endpoint_id()
 				.ok_or_else(|| String::from("The sandbox's host key has no endpoint id"))?;
-			if remote::endpoint_fingerprint(&endpoint) != key.fingerprint {
+			if stencil_net::NodeId(endpoint).fingerprint() != key.fingerprint {
 				return Err(Halt::Failed(String::from("The sandbox's host key fingerprint differs")));
 			}
 			return Ok((spec, sandbox));
@@ -1810,7 +1810,7 @@ mod tests {
 		};
 		let host_key = serde_json::to_vec(&serde_json::json!({
 			"endpoint_id": endpoint,
-			"fingerprint": remote::endpoint_fingerprint(&endpoint_bytes),
+			"fingerprint": stencil_net::NodeId(endpoint_bytes).fingerprint(),
 		}))
 		.unwrap();
 		let server = stencil_thread::Builder::new("job-fixture", stencil_thread::Qos::User)

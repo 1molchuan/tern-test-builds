@@ -153,7 +153,7 @@ impl Hover {
 	/// above the hovered element, or the drawn card's when it is over that.
 	fn over<A: 'static>(&self, ui: &Ui<A>) -> Option<NodeId> {
 		let hovered = ui
-			.input
+			.input()
 			.hovered()
 			.filter(|&n| ui.contains(n) && ui.is_attached(n))?;
 		ui.inclusive_ancestors(hovered)
@@ -169,7 +169,7 @@ impl Hover {
 /// next sync draws it ([`State::dirty`]).
 pub(crate) fn tick<A: 'static>(ui: &Ui<A>, st: &mut State, now: f64) -> Option<f64> {
 	let h = &mut st.hover;
-	let dismissals = ui.input.dismissals();
+	let dismissals = ui.input().dismissals();
 	let dismissed = h
 		.dismissals
 		.replace(dismissals)
@@ -196,7 +196,7 @@ pub(crate) fn tick<A: 'static>(ui: &Ui<A>, st: &mut State, now: f64) -> Option<f
 			}
 		},
 		(_, Some(host)) => {
-			let wait = if ui.input.tooltip_warm(now) {
+			let wait = if ui.input().tooltip_warm(now) {
 				WARM_MS
 			} else {
 				DELAY_MS

@@ -11,7 +11,7 @@
 //! Every PAM call's result is checked: a login whose items (`PAM_RHOST`,
 //! `PAM_TTY`) or steps fail is refused, and failures while ending the
 //! session are logged. Whether a host without libpam may log users in at
-//! all is the policy's call ([`Pam`](super::policy::Pam)).
+//! all is the policy's call ([`Pam`](super::access::Pam)).
 //!
 //! Only the system service (root) opens real sessions; the tests drive the
 //! same code against a stub library.

@@ -45,8 +45,8 @@ use std::{
 	rc::Rc,
 };
 
-use stencil_icons::Icon;
 use stencil_kit::{Kbd, Theme, fuzzy::fuzzy};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, InlineStyle, Key, NodeId, ScrollBlock, Ui,
 	css::{Property as P, TransformFn},

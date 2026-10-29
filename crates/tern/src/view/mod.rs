@@ -75,6 +75,7 @@ pub mod fileworld;
 pub mod find;
 pub mod fixture;
 pub mod fps;
+pub mod framing;
 pub mod gate;
 pub mod git;
 #[cfg(not(target_arch = "wasm32"))]
@@ -90,6 +91,7 @@ pub(crate) mod keys;
 pub mod lightbox;
 pub mod melt;
 pub mod menus;
+pub mod monochrome;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod navworld;
 pub mod notebook;
@@ -334,7 +336,7 @@ pub struct Tern {
 	/// ([`Doc::sync`](stencil_window::Doc::sync)).
 	pub paste:          Option<Paste>,
 	/// Shell calls to the system (open files and links).
-	pub system:         stencil_window::System,
+	pub system:         stencil_system::System,
 	/// Quick pickers (interface style, go to directory, insert path, move
 	/// pane).
 	pub picker:         picker::Picker,
@@ -451,7 +453,7 @@ pub struct Tern {
 	pub close_window:   bool,
 	/// The open question whether to replace a stale daemon ([`daemon::ask`]).
 	#[cfg(not(target_arch = "wasm32"))]
-	pub daemon_ask:     Option<stencil_window::DialogId>,
+	pub daemon_ask:     Option<stencil_system::DialogId>,
 	/// The outdated daemon was upgraded or its restart offered
 	/// ([`daemon::offer`]).
 	#[cfg(not(target_arch = "wasm32"))]
@@ -459,7 +461,7 @@ pub struct Tern {
 	/// The open question whether to restart the outdated daemon
 	/// ([`daemon::offer`]).
 	#[cfg(not(target_arch = "wasm32"))]
-	pub daemon_restart: Option<stencil_window::DialogId>,
+	pub daemon_restart: Option<stencil_system::DialogId>,
 	/// The GPUs that stopped responding while windows drew ([`hangs`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub hangs:          hangs::Hangs,
@@ -527,12 +529,20 @@ impl Tern {
 	/// Boots the document over `session`: design system, stylesheets, the
 	/// shell and every view, then the first render.
 	pub fn new(session: Session) -> Self {
+		stencil_effects::install();
+		monochrome::register();
 		let mut ui = Ui::<Self>::new();
 		stencil_kit::install(&mut ui);
+		stencil_markdown_view::install();
+		stencil_model::install::<Self>();
+		stencil_termview::add_symbols(&mut ui.fonts);
 		stencil_kit::add_sheets(&mut ui, &[stencil_termview::SHEET]);
 		stencil_kit::add_sheets(&mut ui, stencil_surface::SHEETS);
 		stencil_kit::add_sheets(&mut ui, SHEETS);
 		stencil_kit::add_sheets(&mut ui, stencil_editor::SHEETS);
+		// The renderer builds the melt's pipeline with the first frame, not
+		// with the first melt.
+		melt::filter();
 		let git = git::Git::default();
 		let mut app = Self {
 			ui,
@@ -555,7 +565,7 @@ impl Tern {
 			#[cfg(not(target_arch = "wasm32"))]
 			script: world::Script::default(),
 			paste: None,
-			system: stencil_window::System::default(),
+			system: stencil_system::System::default(),
 			picker: picker::Picker::default(),
 			complete: complete::Complete::default(),
 			crumbs: crumbs::Crumbs::default(),
@@ -702,10 +712,15 @@ impl Tern {
 			return;
 		}
 		self.screens_stale = false;
-		self.ui.rubber_band = self.session.settings.overscroll;
-		self.ui.finger_swipes = self.session.settings.three_finger_swipes;
-		self.ui.smooth_scroll = self.session.settings.smooth_scroll;
-		self.ui.wheel_scale = self.session.settings.wheel_scale();
+		let settings = &self.session.settings;
+		let host = stencil_ui::HostConfig {
+			rubber_band: settings.overscroll,
+			finger_swipes: settings.three_finger_swipes,
+			smooth_scroll: settings.smooth_scroll,
+			wheel_scale: settings.wheel_scale(),
+			..*self.ui.host_config()
+		};
+		self.ui.set_host_config(host);
 		let reduce = self
 			.session
 			.settings
@@ -777,10 +792,10 @@ impl Tern {
 			}
 		}
 		if let Some(text) = self.session.clipboard.take() {
-			self.ui.input.copied = Some(text);
+			self.ui.copy(text);
 		}
 		if let Some(text) = self.session.primary.take() {
-			self.ui.input.primary = Some(text);
+			self.ui.set_primary_selection(text);
 		}
 		ask::sync(self);
 		#[cfg(not(target_arch = "wasm32"))]
@@ -1313,6 +1328,8 @@ pub(crate) fn follow_link(
 mod tests {
 	#[test]
 	fn stylesheets_parse() {
+		stencil_effects::install();
+		super::monochrome::register();
 		for sheet in super::SHEETS.iter().chain(stencil_editor::SHEETS) {
 			let (_, errors) = stencil_ui::css::parse_stylesheet(sheet.css, sheet.name);
 			assert!(errors.is_empty(), "{}: {errors:?}", sheet.name);

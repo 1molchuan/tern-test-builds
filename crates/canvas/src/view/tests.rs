@@ -123,7 +123,7 @@ impl App {
 
 	fn key(&mut self, key: Key, mods: Modifiers) {
 		let physical = Physical::default();
-		self.input(InputEvent::KeyDown { key: key.clone(), mods, repeat: false, physical });
+		self.input(InputEvent::KeyDown { key, mods, repeat: false, physical });
 		self.input(InputEvent::KeyUp { key, mods, physical });
 	}
 

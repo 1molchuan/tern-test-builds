@@ -16,10 +16,10 @@ use stencil_git::{
 	ops::Op,
 	repo::{OpenMode, RowAction},
 };
-use stencil_icons::Icon;
 use stencil_kit::{MenuHandle, MenuItem};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-use stencil_platform::console::windowless;
+use stencil_sys::console::windowless;
+use stencil_tern_icons::Icon;
 use stencil_ui::NodeId;
 
 use super::{Origin, dialog::Form, fmt};
@@ -758,7 +758,7 @@ fn item(label: &str, icon: Icon, f: impl Fn(&mut Tern) + 'static) -> MenuItem<Te
 
 /// Copies `text` to the clipboard and says so.
 pub fn copy(app: &mut Tern, text: &str) {
-	app.ui.input.copied = Some(text.to_owned());
+	app.ui.copy(text.to_owned());
 	let shown: String = text.chars().take(48).collect();
 	app.session
 		.repos

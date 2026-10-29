@@ -29,6 +29,7 @@ use std::{
 };
 
 use stencil_kit::ToastLevel;
+use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, TimerId, ui};
 use stencil_window::{CommandError, Settle, grammar::Grammar};
 

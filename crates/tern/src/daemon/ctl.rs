@@ -10,7 +10,7 @@
 
 use std::{fmt, io, path::PathBuf};
 
-use stencil_window::control::Channel;
+use stencil_window::control::{Channel, Source};
 
 use super::{
 	client::Client,
@@ -19,10 +19,15 @@ use super::{
 	wire::{CONTROL_LEVEL, ClientKind},
 };
 
-/// Where a bare `tern ctl` goes (`#[app(ctl_channel)]`): in a daemon pane
+/// The control source of `tern ctl` in a daemon pane
+/// (`#[app(control_sources)]`): its window adds the relayed lines as it
+/// attaches.
+pub const PANE: Source = Source { name: "pane", route: channel };
+
+/// Where a bare `tern ctl` goes ([`PANE`]'s route): in a daemon pane
 /// (`$TERN_PANE_SOCKET`), the window showing it; elsewhere `None` (the
 /// `tern serve` socket).
-pub fn channel() -> Option<io::Result<Box<dyn Channel>>> {
+fn channel() -> Option<io::Result<Box<dyn Channel>>> {
 	let socket = std::env::var_os(PANE_SOCKET_ENV).filter(|s| !s.is_empty())?;
 	Some(Relay::connect(PathBuf::from(socket)).map(|relay| -> Box<dyn Channel> { Box::new(relay) }))
 }

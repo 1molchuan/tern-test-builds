@@ -120,8 +120,8 @@ impl Failure {
 	}
 }
 
-impl From<&stencil_platform::profile::Error> for Failure {
-	fn from(error: &stencil_platform::profile::Error) -> Self {
+impl From<&crate::profiling::Error> for Failure {
+	fn from(error: &crate::profiling::Error) -> Self {
 		Self { title: error.title().to_owned(), detail: error.detail().to_owned() }
 	}
 }
@@ -130,7 +130,7 @@ impl From<&stencil_platform::profile::Error> for Failure {
 /// machine: `<cache>/profiles/<process>-<pid>-<since>.<ext>`.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn profile_path(process: &str, pid: u32, since: u64) -> Option<PathBuf> {
-	let dir = stencil_platform::user::Env::current()
+	let dir = stencil_sys::user::Env::current()
 		.cache_dir("Tern")?
 		.join("profiles");
 	let name: String = process
@@ -144,14 +144,14 @@ pub fn profile_path(process: &str, pid: u32, since: u64) -> Option<PathBuf> {
 		})
 		.take(48)
 		.collect();
-	Some(dir.join(format!("{name}-{pid}-{since}.{}", stencil_platform::profile::EXTENSION)))
+	Some(dir.join(format!("{name}-{pid}-{since}.{}", crate::profiling::EXTENSION)))
 }
 
 /// Removes `path` when it is a profile Tern recorded (in this machine's
 /// cache's `profiles` folder).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn forget(path: &Path) {
-	let ours = stencil_platform::user::Env::current()
+	let ours = stencil_sys::user::Env::current()
 		.cache_dir("Tern")
 		.is_some_and(|c| path.starts_with(c.join("profiles")));
 	if ours

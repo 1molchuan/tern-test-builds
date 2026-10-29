@@ -124,7 +124,8 @@ use std::{
 	str::FromStr,
 };
 
-use stencil_editor::{keys::Chord as CodeChord, markdown::keys::Chord as MarkdownChord};
+use stencil_code::keys::Chord as CodeChord;
+use stencil_editor::markdown::keys::Chord as MarkdownChord;
 use stencil_kit::Kbds;
 use stencil_termview::Keyboard;
 use stencil_ui::{EditCommand, Key, Modifiers, Shortcut, ShortcutError};
@@ -547,7 +548,7 @@ fn escape(bytes: &[u8]) -> String {
 
 /// Tern's default bindings, in priority order per shortcut and, per
 /// action, the chord menus show first. The editor's tables
-/// ([`stencil_editor::keys::DEFAULTS`],
+/// ([`stencil_code::keys::DEFAULTS`],
 /// [`stencil_editor::markdown::keys::DEFAULTS`]) follow, after Tern's
 /// actions on shared keys unless listed here (`cmd+d` adds the next
 /// occurrence where text is edited, before splitting). Written for Apple
@@ -975,7 +976,7 @@ impl Keymap {
 			let action = name.parse().expect("default actions parse");
 			Some((default_keys(keyboard, keys, &prefix, Scope::Tern)?, action))
 		});
-		let editor = stencil_editor::keys::DEFAULTS
+		let editor = stencil_code::keys::DEFAULTS
 			.iter()
 			.map(|&(k, c)| (parse(k), Action::Code(c)));
 		let markdown = stencil_editor::markdown::keys::DEFAULTS
@@ -1771,7 +1772,7 @@ mod tests {
 	fn us_press(key: Key, mods: Modifiers) -> KeyPress {
 		let physical = match key {
 			Key::Char(c) => {
-				let (code, unshifted) = stencil_platform::us_physical(stencil_platform::Key::Char(c));
+				let (code, unshifted) = Key::Char(c).us_physical();
 				Physical { code, unshifted }
 			},
 			_ => Physical::default(),
@@ -1823,30 +1824,31 @@ mod tests {
 
 	#[test]
 	fn other_layouts_reach_the_keys_by_their_own_character_or_position() {
+		use stencil_ui::Code;
 		let press = |key, mods, code, unshifted| KeyPress {
 			key: Key::Char(key),
 			mods,
-			physical: Physical { code: Some(code), unshifted: Some(unshifted) },
+			physical: Physical { code, unshifted: Some(unshifted) },
 		};
 		// Ctrl+Shift, as PC hosts report it.
 		let cs = Modifiers { meta: true, shift: true, ..Modifiers::default() };
 		let pc = |press: KeyPress| first_on(Keyboard::Windows, &press);
 		// Turkish Q: Ctrl+Shift+3 types `^` (US ⇧6), Ctrl+Shift+4 `+` (US ⇧=),
 		// Ctrl+Shift+0 `=`; the font keys are where US `=` and `-` are.
-		assert_eq!(pc(press('^', cs, 0x14, '3')), Some(Action::Tab(2)));
-		assert_eq!(pc(press('+', cs, 0x15, '4')), Some(Action::Tab(3)));
-		assert_eq!(pc(press('=', cs, 0x1d, '0')), Some(Action::Tab(9)));
-		assert_eq!(pc(press('_', cs, 0x18, '-')), Some(Action::Run(Command::FontUp)));
-		assert_eq!(pc(press('?', cs, 0x1b, '*')), Some(Action::Run(Command::FontDown)));
+		assert_eq!(pc(press('^', cs, Code::Digit3, '3')), Some(Action::Tab(2)));
+		assert_eq!(pc(press('+', cs, Code::Digit4, '4')), Some(Action::Tab(3)));
+		assert_eq!(pc(press('=', cs, Code::Digit0, '0')), Some(Action::Tab(9)));
+		assert_eq!(pc(press('_', cs, Code::Equal, '-')), Some(Action::Run(Command::FontUp)));
+		assert_eq!(pc(press('?', cs, Code::Minus, '*')), Some(Action::Run(Command::FontDown)));
 		// AZERTY: the digit row types `&` alone; ⌘ on it is still tab 1.
 		let cmd = Modifiers { meta: true, ..Modifiers::default() };
-		assert_eq!(first_of(&press('&', cmd, 0x12, '&')), Some(Action::Tab(0)));
+		assert_eq!(first_of(&press('&', cmd, Code::Digit1, '&')), Some(Action::Tab(0)));
 		// Russian: the letters read as their US keys, ⌘ on the key typing `е`
 		// (US T) opens a tab, `л` (US K) the palette, Ctrl+Shift+Е on PCs too.
-		assert_eq!(first_of(&press('е', cmd, 0x11, 'е')), run(Command::NewTab));
-		assert_eq!(first_of(&press('л', cmd, 0x28, 'л')), Some(Action::Palette));
-		assert_eq!(pc(press('Е', cs, 0x11, 'е')), run(Command::NewTab));
-		assert_eq!(pc(press('Ц', cs, 0x0d, 'ц')), run(Command::ClosePane));
+		assert_eq!(first_of(&press('е', cmd, Code::KeyT, 'е')), run(Command::NewTab));
+		assert_eq!(first_of(&press('л', cmd, Code::KeyK, 'л')), Some(Action::Palette));
+		assert_eq!(pc(press('Е', cs, Code::KeyT, 'е')), run(Command::NewTab));
+		assert_eq!(pc(press('Ц', cs, Code::KeyW, 'ц')), run(Command::ClosePane));
 	}
 
 	#[test]
@@ -2456,7 +2458,7 @@ mod tests {
 	#[test]
 	fn taps_spell_by_the_key_tapped_and_go_only_with_taps() {
 		// Carly is ⌘ twice on a Mac, Ctrl twice on PCs: hosts report both as
-		// `meta`, the tap of `kVK_Command`.
+		// `meta`, the tap of the left Meta key.
 		let carly = [Action::Run(Command::Carly)];
 		for (keyboard, spelled, cap) in
 			[(Keyboard::Apple, "cmd>cmd", "⌘"), (Keyboard::Windows, "ctrl>ctrl", "Ctrl")]

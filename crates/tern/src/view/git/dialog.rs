@@ -27,7 +27,7 @@ use stencil_git::{
 	repo::{RepoSession, RowAction},
 	repos::Place,
 };
-use stencil_icons::Icon;
+use stencil_tern_icons::Icon;
 use stencil_ui::{Event, Key, NodeId, ui};
 
 use super::{
@@ -840,7 +840,7 @@ fn host_source(app: &Tern) -> Source {
 /// `~` (expanded there) on a remote host.
 fn host_home(app: &Tern) -> Option<PathBuf> {
 	if on_this_machine(host(app)) {
-		stencil_platform::user::home()
+		stencil_sys::user::home()
 	} else {
 		Some(PathBuf::from("~"))
 	}
@@ -964,7 +964,7 @@ fn check(app: &Tern) -> Result<Submit, Problem> {
 				.any(|b| b.remote.is_none() && b.name == name)
 		})
 	};
-	let home = stencil_platform::user::home();
+	let home = stencil_sys::user::home();
 	let path = |f: F| pathpick::expand(&value(app, f), home.as_deref());
 	let here = on_this_machine(host(app));
 	let host_path = |f: F| pathpick::expand(&value(app, f), host_home(app).as_deref());

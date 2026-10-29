@@ -62,7 +62,7 @@
 //! were given (pipes, or the console `tern.com` hands down: the launcher in
 //! `crates/tern-console` that a typed `tern` runs, which waits for them);
 //! run as `tern.exe` from a console without any, they borrow that console
-//! (`stencil_platform::console::attach_parent`). A window opened through
+//! (`stencil_sys::console::attach_parent`). A window opened through
 //! `tern.com` in a console is handed to a fresh `tern.exe` (`hand_off`), so
 //! the console gets its prompt back and closing it leaves the window open;
 //! typed anywhere else, `tern.com` waits for nothing and the `tern.exe` it
@@ -93,6 +93,13 @@ fn main() -> ExitCode {
 	// window's startup timeline counts the waits below too
 	// (`stencil_window::perf`).
 	stencil_window::perf::launch_mark("main");
+	// Every mode is Tern: the daemon, the remote tools and the scripting
+	// commands name launch agents, secrets and data folders after its
+	// identity, as the window does.
+	{
+		use stencil_window::App as _;
+		stencil_platform::set_app_identity(stencil_tern::view::Tern::identity());
+	}
 	let command = std::env::args().nth(1);
 	#[cfg(windows)]
 	stencil_tern::crashlog::install(!command.as_deref().is_some_and(is_command_line));
@@ -137,7 +144,7 @@ fn main() -> ExitCode {
 		// alone, not the daemon, windows and shells it starts.
 		unsafe { std::env::remove_var(LAUNCHER_ENV) };
 		if command.as_deref().is_some_and(is_command_line) {
-			stencil_platform::console::attach_parent();
+			stencil_sys::console::attach_parent();
 		} else if let Some(launcher) = launcher {
 			if launcher != DETACHED && hand_off() {
 				return ExitCode::SUCCESS;
@@ -158,24 +165,24 @@ fn main() -> ExitCode {
 	// The window, the session daemon and the servers hold descriptors for
 	// every pane and connection, past the 256 a launchd service may open:
 	// they raise their open-file limit (and give shells the one they found,
-	// `stencil_platform::open_files`). Commands that run and exit keep it.
+	// `stencil_sys::open_files`). Commands that run and exit keep it.
 	let outcome = match command.as_deref() {
 		#[cfg(not(target_arch = "wasm32"))]
 		Some("daemon") => {
 			#[cfg(unix)]
-			stencil_platform::open_files::raise();
+			stencil_sys::open_files::raise();
 			stencil_tern::daemon::main()
 		},
 		#[cfg(not(target_arch = "wasm32"))]
 		Some("remote") => {
 			#[cfg(unix)]
-			stencil_platform::open_files::raise();
+			stencil_sys::open_files::raise();
 			stencil_tern::daemon::remote::main()
 		},
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		Some("web") => {
 			#[cfg(unix)]
-			stencil_platform::open_files::raise();
+			stencil_sys::open_files::raise();
 			stencil_tern::daemon::web::main()
 		},
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -228,7 +235,7 @@ fn main() -> ExitCode {
 			// in the launch timing.
 			stencil_window::perf::launch_mark("instance");
 			#[cfg(unix)]
-			stencil_platform::open_files::raise();
+			stencil_sys::open_files::raise();
 			stencil_tern::view::world::main()
 		},
 	};
@@ -250,24 +257,26 @@ fn main() -> ExitCode {
 /// commands start theirs in `stencil_window::cli::run`.
 #[cfg(not(target_arch = "wasm32"))]
 fn trace(command: Option<&str>) {
-	use stencil_trace::{Config, init};
+	use stencil_trace::init;
+	let config =
+		|role: &'static str| stencil_tern::trace(stencil_trace::Config::new("Tern", role));
 	match command {
-		Some("daemon") => init(Config::new("Tern", "tern-daemon")),
+		Some("daemon") => init(config("tern-daemon")),
 		// The servers print their operator's lines themselves.
 		Some("remote") => match std::env::args().nth(2).as_deref() {
-			Some("serve") => init(Config::new("Tern", "tern-remote")),
-			Some("login") => init(Config::new("Tern", "tern-login")),
-			_ => init(Config::new("Tern", "tern-remote").without_file()),
+			Some("serve") => init(config("tern-remote")),
+			Some("login") => init(config("tern-login")),
+			_ => init(config("tern-remote").without_file()),
 		},
-		Some("web") => init(Config::new("Tern", "tern-web")),
-		Some("cloud" | "ssh") => init(Config::new("Tern", "tern").without_file()),
+		Some("web") => init(config("tern-web")),
+		Some("cloud" | "ssh") => init(config("tern").without_file()),
 		// The chat owns the terminal: its diagnostics go to the file only.
-		Some("acp") => init(Config::new("Tern", "tern-acp").without_stderr()),
+		Some("acp") => init(config("tern-acp").without_stderr()),
 		// A pane's sandbox launcher prints only its own messages on the pane;
 		// its siblings of every pane would share one log file.
 		Some("sandbox") => {},
 		Some(command) if command == "whoami" || stencil_tern::daemon::cli::handles(command) => {
-			init(Config::new("Tern", "tern").without_file());
+			init(config("tern").without_file());
 		},
 		_ => {},
 	}

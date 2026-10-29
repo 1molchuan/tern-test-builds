@@ -2,7 +2,7 @@
 //!
 //! Each side that has something to show opens in a
 //! [`MediaView`](stencil_editor::MediaView), the media viewer file blocks use:
-//! its bytes are classified by content ([`Kind::sniff`]) and drawn as what
+//! its bytes are classified by content ([`stencil_editor::sniff`]) and drawn as what
 //! they are (PNG, JPEG, GIF, WebP, animations and SVG at any zoom, 3D models,
 //! PDF, video and audio; LFS objects resolved from the store where the
 //! repository is). Empty sides, text beside media, files over the size
@@ -32,8 +32,9 @@
 
 use std::{path::Path, sync::Arc};
 
+use stencil_code::Kind;
 use stencil_editor::{
-	FailureKind, ImageMut, Kind, Media as Content, MediaFacts, MediaMut, MediaView, SNIFF_LEN,
+	FailureKind, ImageMut, Media as Content, MediaFacts, MediaMut, MediaView, SNIFF_LEN,
 	Zoom as ImageZoom,
 	media::{self as editor_media, Link},
 };
@@ -42,8 +43,8 @@ use stencil_git::{
 	model::{LfsOp, short},
 	ops::Op,
 };
-use stencil_icons::Icon;
 use stencil_kit::MenuItem;
+use stencil_tern_icons::Icon;
 use stencil_ui::{Event, NodeId, PointerButton, Ui, ui};
 
 use super::{Zoom, split, surface, surface_mut};
@@ -169,7 +170,7 @@ pub fn bytes(n: u64) -> String {
 pub fn change_kind(assets: &Assets, path: &str) -> &'static str {
 	let previews = |side: &Side| match side {
 		Side::Media { bytes, .. } => matches!(
-			Kind::sniff(Path::new(path), &bytes[..bytes.len().min(SNIFF_LEN)]),
+			stencil_editor::sniff(Path::new(path), &bytes[..bytes.len().min(SNIFF_LEN)]),
 			Kind::Image | Kind::Vector | Kind::Model | Kind::External
 		),
 		_ => false,
@@ -270,7 +271,7 @@ fn side(
 	let path = Path::new(&at.path);
 	let shown = match (side, local.as_deref()) {
 		(Side::Media { bytes, size, .. }, _) if !bytes.is_empty() => {
-			let kind = Kind::sniff(path, &bytes[..bytes.len().min(SNIFF_LEN)]);
+			let kind = stencil_editor::sniff(path, &bytes[..bytes.len().min(SNIFF_LEN)]);
 			Some((kind, *size, Source::Bytes(bytes)))
 		},
 		// Too large to read, but a player streams it from the file itself.

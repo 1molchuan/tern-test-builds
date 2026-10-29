@@ -1,5 +1,5 @@
-//! The authentication handshake on the control stream, and framing for
-//! QUIC streams.
+//! The authentication handshake on the control stream, in
+//! [`stencil_net::frame`]s.
 //!
 //! Before authentication only [`ClientMsg`] and [`ServerMsg`] travel, each
 //! a `tern.remote` protobuf (`proto/remote.proto`, the schema between
@@ -12,7 +12,7 @@
 //! 2. server → [`ServerMsg::Challenge`] (sign with key `key`), or straight
 //!    [`ServerMsg::Accepted`] (Tailscale) or [`ServerMsg::Denied`];
 //! 3. client → [`ClientMsg::Proof`]: an SSHSIG over
-//!    [`super::auth::transcript`];
+//!    [`stencil_net::proof::ssh::transcript`] in [`super::profile::DOMAIN`];
 //! 4. server → `Accepted` with the identity chain, or `Denied`.
 //!
 //! The enums here are the API; each converts to and from its message, and a
@@ -25,12 +25,13 @@
 //! From then on the control stream carries [`wire`](crate::daemon::wire)
 //! frames; each server-opened unidirectional stream starts with the `u64`
 //! id of the pane or screen sharing session it carries
-//! ([`read_stream_header`]).
+//! ([`read_stream_header`](stencil_net::frame::read_stream_header)).
 
 use std::io;
 
 use prost::Message as _;
-use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
+use stencil_net::frame::{read_frame, write_frame};
+use tokio::io::{AsyncRead, AsyncWrite};
 
 use super::service::Service;
 use crate::{
@@ -125,7 +126,7 @@ pub(super) struct Build {
 /// What the server answers before the client is authenticated.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ServerMsg {
-	/// Sign [`super::auth::transcript`] with offered key `key`.
+	/// Sign [`stencil_net::proof::ssh::transcript`] with offered key `key`.
 	Challenge {
 		/// Fresh random bytes.
 		nonce: [u8; 32],
@@ -384,40 +385,6 @@ impl From<Build> for crate::update::Offer {
 	}
 }
 
-/// Reads one frame of at most `max` bytes.
-///
-/// # Errors
-/// When the stream fails or ends, or the frame is larger than `max`.
-#[tracing::instrument(level = "trace", skip_all, name = "quic_read")]
-pub(super) async fn read_frame(
-	r: &mut (impl AsyncRead + Unpin),
-	max: usize,
-) -> io::Result<Vec<u8>> {
-	let len = usize::try_from(r.read_u32_le().await?).unwrap_or(usize::MAX);
-	if len > max {
-		return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
-	}
-	let mut payload = vec![0; len];
-	r.read_exact(&mut payload).await?;
-	Ok(payload)
-}
-
-/// Writes one frame.
-///
-/// # Errors
-/// When the stream fails.
-#[tracing::instrument(level = "trace", skip_all, name = "quic_write", fields(bytes = payload.len()))]
-pub(super) async fn write_frame(
-	w: &mut (impl AsyncWrite + Unpin),
-	payload: &[u8],
-) -> io::Result<()> {
-	let len = u32::try_from(payload.len()).map_err(|_| io::Error::other("frame too large"))?;
-	let mut frame = Vec::with_capacity(payload.len() + 4);
-	frame.extend_from_slice(&len.to_le_bytes());
-	frame.extend_from_slice(payload);
-	w.write_all(&frame).await
-}
-
 /// Reads one client message.
 ///
 /// # Errors
@@ -463,14 +430,6 @@ fn decode<P: prost::Message + Default, M: TryFrom<P, Error = DecodeError>>(
 /// When the stream fails.
 pub(super) async fn write_msg(w: &mut (impl AsyncWrite + Unpin), msg: &impl Msg) -> io::Result<()> {
 	write_frame(w, &msg.encode()).await
-}
-
-/// Reads the pane or screen sharing session id a reply stream starts with.
-///
-/// # Errors
-/// When the stream ends first.
-pub(super) async fn read_stream_header(r: &mut (impl AsyncRead + Unpin)) -> io::Result<u64> {
-	r.read_u64_le().await
 }
 
 #[cfg(test)]

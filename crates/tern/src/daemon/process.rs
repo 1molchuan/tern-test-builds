@@ -330,7 +330,7 @@ pub(super) fn name(pid: u32) -> Option<String> {
 /// Elsewhere only whether it exists is known.
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
 pub(super) fn name(pid: u32) -> Option<String> {
-	stencil_platform::process::alive(pid).then(String::new)
+	stencil_sys::process::alive(pid).then(String::new)
 }
 
 /// Elsewhere the arguments are not read.
@@ -421,9 +421,9 @@ mod tests {
 
 	impl Drop for Shell {
 		fn drop(&mut self) {
-			let _ = stencil_platform::process::signal_group(
+			let _ = stencil_sys::process::signal_group(
 				self.pid(),
-				stencil_platform::process::Signal::Kill,
+				stencil_sys::process::Signal::Kill,
 			);
 			let _ = self.0.wait();
 		}

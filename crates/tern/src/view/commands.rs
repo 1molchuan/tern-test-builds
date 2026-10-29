@@ -9,8 +9,8 @@
 //! preset's, else Tern's default (a ⌘ chord on Apple keyboards, kitty's
 //! Ctrl+Shift one on PCs).
 
-use stencil_icons::Icon;
 use stencil_surface::Chat;
+use stencil_tern_icons::Icon;
 use stencil_ui::Shortcut;
 
 use super::{Tern, find, fps, hosts, keymap, menus, palette, picker, prefs, theme_picker, vtabs};
@@ -374,7 +374,8 @@ pub enum Command {
 	/// Show or hide the frames-per-second meter.
 	Fps,
 	/// Open or close the developer tools on this window (the runtime's
-	/// devtools, bound here so the keys can be rebound or unbound).
+	/// devtools, `stencil_devtools`, bound here so the keys can be rebound or
+	/// unbound).
 	Devtools,
 	/// Copy (and save) the window rendered offscreen on a backdrop of the
 	/// theme's colors.
@@ -1386,7 +1387,7 @@ impl Command {
 			Self::LineEndings | Self::ToggleWrap | Self::FoldAll | Self::UnfoldAll => {
 				file.is_some_and(|b| b.mode.is_code())
 			},
-			Self::ToggleSource => file.is_some_and(|b| b.kind == stencil_editor::Kind::Markdown),
+			Self::ToggleSource => file.is_some_and(|b| b.kind == stencil_code::Kind::Markdown),
 			Self::NextChange | Self::PrevChange => {
 				super::file::focused(app).is_some_and(|id| super::file::has_changes(app, id))
 			},
@@ -2118,7 +2119,8 @@ impl Command {
 				return;
 			},
 			Self::Devtools => {
-				app.system.toggle_devtools();
+				#[cfg(not(target_arch = "wasm32"))]
+				stencil_devtools::toggle(&app.ui);
 				return;
 			},
 			Self::Screenshot => {
@@ -2394,7 +2396,7 @@ const STATE_SNAPSHOT: &str = "tern-state.json";
 /// selection: it is written only when asked for.
 #[cfg(not(target_arch = "wasm32"))]
 fn open_logs(app: &mut Tern) {
-	use stencil_platform::user::Env;
+	use stencil_sys::user::Env;
 
 	use super::file::{FileRef, Open, Where};
 

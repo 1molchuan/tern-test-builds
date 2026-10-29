@@ -10,7 +10,10 @@
 //! [`Shared`]: crate::shared::Shared
 //! [`Shared::revision`]: crate::shared::Shared::revision
 
+use std::rc::Rc;
+
 use super::Pet;
+use crate::windows::editor::PatternEditor;
 
 /// The pattern editor window.
 #[derive(Default)]
@@ -23,6 +26,18 @@ pub struct Windows {
 }
 
 impl Pet {
+	/// A pattern editor over the pet's [`Shared`] state, its fonts set up
+	/// as the pet's ([`Pet::with_fonts`]).
+	///
+	/// [`Shared`]: crate::shared::Shared
+	pub fn pattern_editor(&self) -> PatternEditor {
+		let mut editor = PatternEditor::new(Rc::clone(&self.shared));
+		if let Some(fonts) = self.fonts {
+			fonts(&mut editor.ui.fonts);
+		}
+		editor
+	}
+
 	/// Opens the pattern editor (or brings it to the front) at the next
 	/// sync; headless sessions show it as the `editor` companion instead.
 	pub const fn request_pattern_editor(&mut self) {
@@ -34,10 +49,6 @@ impl Pet {
 	/// Opens the requested pattern editor.
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	pub(super) fn open_pattern_editor(&mut self, host: &mut stencil_platform::Host) {
-		use std::rc::Rc;
-
-		use crate::windows::editor::PatternEditor;
-
 		if !std::mem::take(&mut self.windows.pending) {
 			return;
 		}
@@ -52,7 +63,8 @@ impl Pet {
 		}
 		let opened = stencil_window::open(
 			host,
-			PatternEditor::new(Rc::clone(&self.shared)),
+			self.pattern_editor(),
+			<Pet as stencil_window::App>::extensions(),
 			&PatternEditor::options(),
 			"editor",
 		);

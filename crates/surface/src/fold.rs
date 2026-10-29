@@ -24,8 +24,8 @@
 use std::fmt::Write as _;
 
 use rustc_hash::FxHashSet;
-use stencil_icons::Icon;
 use stencil_term::{Document, Kind, Node};
+use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, HasUi, Key, NodeId, Tag, Ui};
 
 use crate::{

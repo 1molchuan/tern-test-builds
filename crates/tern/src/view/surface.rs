@@ -1251,7 +1251,7 @@ pub fn escape(app: &mut Tern) -> bool {
 pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 	for ask in asks {
 		match ask {
-			Ask::Copy(text) => app.ui.input.copied = Some(text),
+			Ask::Copy(text) => app.ui.copy(text),
 			Ask::Canvas { pane, event } => crate::plugins::canvas_action(app, pane, event),
 			Ask::Open { pane, target, mods } => app.open_url(pane, &target, mods),
 			Ask::Zoom { shots, at } => lightbox::open(app, shots, at),

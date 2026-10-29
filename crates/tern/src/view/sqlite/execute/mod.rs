@@ -30,11 +30,12 @@ mod script;
 mod tabs;
 
 use stencil_db::sqlite::run::Scope;
-use stencil_editor::{CodeMut, MenuContext, keys::Chord as CodeChord};
+use stencil_code::{CodeMut, MenuContext, keys::Chord as CodeChord};
 use stencil_kit::{Axis, DialogHandle, Kbds, Split, SplitHandle};
+use stencil_tern_icons::Icon;
 use stencil_textbuf::Transaction;
 use stencil_ui::{Component, Event, Key, KeyPress, NodeId, Ui, css::Length, ui};
-use stencil_window::DialogResult;
+use stencil_system::DialogResult;
 
 pub use self::{
 	close::{guard_close, project_saved, project_unsaved},
@@ -119,7 +120,7 @@ struct Applied {
 	/// Indent with tabs.
 	tabs:     bool,
 	/// Wrap.
-	wrap:     stencil_editor::WrapMode,
+	wrap:     stencil_code::WrapMode,
 	/// Side by side.
 	tiling:   bool,
 	/// The results' font size.
@@ -354,8 +355,8 @@ pub fn sync(
 }
 
 /// The editor's wrap mode for DB4S's `editor/wrap_lines` setting.
-const fn wrap_mode(wrap: crate::settings::sqlite::Wrap) -> stencil_editor::WrapMode {
-	use stencil_editor::WrapMode;
+const fn wrap_mode(wrap: crate::settings::sqlite::Wrap) -> stencil_code::WrapMode {
+	use stencil_code::WrapMode;
 
 	use crate::settings::sqlite::Wrap;
 	match wrap {
@@ -629,7 +630,7 @@ pub fn find(app: &mut Tern, id: u64) -> bool {
 		return false;
 	};
 	tab.code
-		.open_find(ui, &tab.doc, stencil_editor::find::Mode::Find, false);
+		.open_find(ui, &tab.doc, stencil_code::find::Mode::Find, false);
 	true
 }
 
@@ -795,7 +796,7 @@ pub fn keeps(app: &Tern, press: &KeyPress) -> bool {
 }
 
 /// SQL tab `slot`'s code view of block `block` with its document
-/// (`EditorHost::code`).
+/// (`CodeHost::code`).
 pub fn code(app: &mut Tern, block: u64, slot: u32) -> Option<CodeMut<'_, Tern>> {
 	if slot == log::SLOT {
 		return log::code(app, block);
@@ -807,10 +808,10 @@ pub fn code(app: &mut Tern, block: u64, slot: u32) -> Option<CodeMut<'_, Tern>> 
 		.tabs
 		.iter_mut()
 		.find(|t| t.key == slot)?;
-	Some(CodeMut { ui, view: &mut tab.code, doc: stencil_editor::DocMut::from(&mut tab.doc) })
+	Some(CodeMut { ui, view: &mut tab.code, doc: stencil_code::DocMut::from(&mut tab.doc) })
 }
 
-/// The user edited SQL tab `slot` of block `block` (`EditorHost::edited`):
+/// The user edited SQL tab `slot` of block `block` (`CodeHost::edited`):
 /// it is modified, its text goes into the project soon, completion
 /// follows the typing.
 pub fn edited(app: &mut Tern, block: u64, slot: u32, tx: &Transaction) {
@@ -819,7 +820,7 @@ pub fn edited(app: &mut Tern, block: u64, slot: u32, tx: &Transaction) {
 	}
 }
 
-/// The carets moved in SQL tab `slot` (`EditorHost::selection_changed`):
+/// The carets moved in SQL tab `slot` (`CodeHost::selection_changed`):
 /// a completion list whose word the caret left closes.
 pub fn selection_changed(app: &mut Tern, block: u64, slot: u32) {
 	if slot != log::SLOT {
@@ -857,7 +858,7 @@ pub fn set_font_size(app: &mut Tern, block: u64, px: u16) {
 	app.render();
 }
 
-/// The SQL editor's context menu (`EditorHost::menu`): the text commands,
+/// The SQL editor's context menu (`CodeHost::menu`): the text commands,
 /// find and replace, comment, execution and zoom.
 pub fn menu(app: &mut Tern, block: u64, slot: u32, x: f32, y: f32, at: &MenuContext) {
 	if slot == log::SLOT {
@@ -872,13 +873,13 @@ pub fn menu(app: &mut Tern, block: u64, slot: u32, x: f32, y: f32, at: &MenuCont
 		stencil_kit::MenuItem::new(label)
 			.sub(keys.concat())
 			.disabled(disabled)
-			.on_click(move |app: &mut Tern| stencil_editor::code::command(app, code_id, 0, cmd))
+			.on_click(move |app: &mut Tern| stencil_code::command(app, code_id, 0, cmd))
 	};
 	let chord_item = |label: &str, keys: &[&str], c: CodeChord, disabled: bool| {
 		stencil_kit::MenuItem::new(label)
 			.sub(keys.concat())
 			.disabled(disabled)
-			.on_click(move |app: &mut Tern| stencil_editor::code::run_chord(app, code_id, 0, c))
+			.on_click(move |app: &mut Tern| stencil_code::run_chord(app, code_id, 0, c))
 	};
 	let area = |key: Chord, disabled: bool| {
 		stencil_kit::MenuItem::new(key.label())
@@ -930,7 +931,7 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 		return;
 	};
 	let ready = |k: Chord| applies(app, view, k);
-	let row = |k: Chord, icon: Option<stencil_icons::Icon>| {
+	let row = |k: Chord, icon: Option<stencil_tern_icons::Icon>| {
 		let mut item = stencil_kit::MenuItem::new(k.label())
 			.sub(chord_sub(k))
 			.disabled(!ready(k))
@@ -944,9 +945,9 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 	let saves =
 		vec![row(Chord::ExportCsv, None), row(Chord::ExportJson, None), row(Chord::SaveView, None)];
 	let items = vec![
-		row(Chord::NewTab, Some(stencil_icons::Icon::Plus)),
-		row(Chord::OpenFile, Some(stencil_icons::Icon::Open)),
-		row(Chord::SaveFile, Some(stencil_icons::Icon::Save)),
+		row(Chord::NewTab, Some(stencil_tern_icons::Icon::Plus)),
+		row(Chord::OpenFile, Some(stencil_tern_icons::Icon::Open)),
+		row(Chord::SaveFile, Some(stencil_tern_icons::Icon::Save)),
 		row(Chord::SaveFileAs, None),
 		stencil_kit::MenuItem::separator(),
 		row(Chord::RenameTab, None),
@@ -1026,7 +1027,7 @@ pub fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
 
 /// Asks the native `message` for block `id`'s area; its answer comes back
 /// through [`answer`] as `asked`.
-fn ask(app: &mut Tern, id: u64, message: stencil_window::MessageBox, asked: Asked) {
+fn ask(app: &mut Tern, id: u64, message: stencil_system::MessageBox, asked: Asked) {
 	let dialog = app.system.message_box(message);
 	super::track(app, dialog, id, super::AreaAsk::Execute(asked));
 }

@@ -52,7 +52,6 @@
 
 use std::{borrow::Cow, fmt::Write as _, num::NonZero, str::FromStr};
 
-use stencil_icons::Icon;
 use stencil_kit::{
 	MenuItem,
 	motion::{
@@ -61,6 +60,7 @@ use stencil_kit::{
 		frames, reveal_geometry, timing,
 	},
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, InlineStyle, NodeId, PointerButton, ScrollPhase, Ui,
 	anim::{AnimId, Fill},
@@ -517,7 +517,7 @@ struct Looks {
 
 /// A degree custom property of `node`'s computed style (`8deg` or `8`).
 fn var_deg(ui: &Ui<Tern>, node: NodeId, name: &str) -> Option<f32> {
-	let text = ui.node(node).style.computed.var(name)?.trim().to_owned();
+	let text = ui.node(node).style().computed.var(name)?.trim().to_owned();
 	text
 		.strip_suffix("deg")
 		.unwrap_or(&text)
@@ -528,7 +528,7 @@ fn var_deg(ui: &Ui<Tern>, node: NodeId, name: &str) -> Option<f32> {
 
 /// A px custom property of `node`'s computed style.
 fn var_px(ui: &Ui<Tern>, node: NodeId, name: &str) -> Option<f32> {
-	let text = ui.node(node).style.computed.var(name)?.trim().to_owned();
+	let text = ui.node(node).style().computed.var(name)?.trim().to_owned();
 	text.strip_suffix("px").unwrap_or(&text).trim().parse().ok()
 }
 
@@ -1447,7 +1447,7 @@ fn classes(app: &mut Tern, root: NodeId, p: &Placed) {
 	// card's strip, toolbar and edge (its own page paints after the card and
 	// is not cut). Faded to see through (⌥ or typing), it leaves the page
 	// under it whole.
-	app.ui.set_attr(root, "data-web-hole", !see && !dodge);
+	app.ui.set_native_hole(root, !see && !dodge);
 	let name = app.session.pane(p.pane).map_or_default(|x| x.label());
 	let owner = app
 		.session
@@ -1494,7 +1494,7 @@ pub fn unfloat(app: &mut Tern, root: NodeId, id: u64) {
 	}
 	ui.remove_attr(root, "role");
 	ui.remove_attr(root, "aria-roledescription");
-	ui.remove_attr(root, "data-web-hole");
+	ui.set_native_hole(root, false);
 }
 
 /// Where card `b` shows now: its box plus whatever flight moves it.
@@ -2146,7 +2146,7 @@ fn sync_tabs(app: &mut Tern, tabs: &[Stashed], prev: &[Placed]) {
 		let ui = &mut app.ui;
 		let node = ui!(ui, host => <button class="tn-pip-tab"/>).root;
 		// Over a page, or the page would hide it.
-		ui.set_attr(node, "data-web-hole", true);
+		ui.set_native_hole(node, true);
 		let index = app.pip.tab_pool.len();
 		app.ui
 			.on(node, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {

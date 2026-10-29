@@ -95,7 +95,7 @@ pub fn effects(app: &mut Tern) {
 				};
 				stencil_kit::toast_level(&mut app.ui, level, &text, sub.as_deref().unwrap_or_default());
 			},
-			Effect::Copy(text) => app.ui.input.copied = Some(text),
+			Effect::Copy(text) => app.ui.copy(text),
 			Effect::Open(target) => {
 				let from = pane
 					.filter(|&id| app.session.pane(id).is_some())

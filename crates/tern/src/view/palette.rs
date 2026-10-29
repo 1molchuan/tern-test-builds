@@ -54,8 +54,8 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use stencil_icons::Icon;
 use stencil_kit::{Kbd, Kbds, browser::address, fuzzy::fuzzy};
+use stencil_tern_icons::Icon;
 use stencil_ui::{Event, Key, NodeId, ScrollBlock, Shortcut, Tag, Ui, ui};
 
 use super::{
@@ -535,7 +535,7 @@ pub fn sync(app: &mut Tern) {
 /// trackpad's physical click, slower than a tap, would rarely land). The
 /// first frame after the release re-lists instead ([`tick`]).
 fn refresh(app: &mut Tern) {
-	if app.ui.input.pressed().is_some() {
+	if app.ui.input().pressed().is_some() {
 		app.palette.stale = true;
 	} else {
 		render(app);
@@ -544,7 +544,7 @@ fn refresh(app: &mut Tern) {
 
 /// Re-lists what a press held back once it was released ([`refresh`]).
 pub fn tick(app: &mut Tern) {
-	if app.palette.stale && app.palette.open && app.ui.input.pressed().is_none() {
+	if app.palette.stale && app.palette.open && app.ui.input().pressed().is_none() {
 		render(app);
 	}
 }
@@ -792,7 +792,7 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 		out.push(Item {
 			action: Action::Canvas(chord),
 			group:  "Canvas".into(),
-			icon:   stencil_icons::Icon::Sketch,
+			icon:   stencil_tern_icons::Icon::Sketch,
 			label:  chord.label().to_owned(),
 			sub:    String::new(),
 			keys:   super::keymap::shown_caps(&action),
@@ -1543,7 +1543,7 @@ fn file_items(app: &Tern, query: &str) -> Vec<Item> {
 			let item = Item {
 				action: Action::OpenFile(n, false),
 				group:  group.into(),
-				icon:   stencil_editor::Kind::guess(&file.path).icon(),
+				icon:   stencil_code::Kind::guess(&file.path).icon().into(),
 				label:  file.name().to_owned(),
 				sub:    rel
 					.rsplit_once('/')

@@ -42,7 +42,7 @@ use std::{fmt::NumBuffer, ops::Range, rc::Rc};
 
 use rustc_hash::FxHashMap;
 use serde_json::Value;
-use stencil_kit::highlight::{Grammar, Spans};
+use stencil_highlight::{Grammar, Spans};
 use stencil_term::Node;
 use stencil_ui::{
 	HasUi, NodeId, ScrollBlock, Tag, Ui,

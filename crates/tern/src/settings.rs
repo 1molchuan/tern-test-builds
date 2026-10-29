@@ -19,8 +19,8 @@ use std::{
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use stencil_kit::caret::{CaretShape, CursorStyle, Pulse, Trail};
-use stencil_platform::user::Env;
 use stencil_surface::{Chat, view::TAB_WIDTH};
+use stencil_sys::user::Env;
 use stencil_term::{ClipboardPolicy, PromptConfig, PromptStyle, prompt_bar::design::Parts};
 use stencil_termview::{
 	CellAdjust, FONT_RANGE, Keyboard, OptionAsAlt, Pointer, Scrollbar as GridScrollbar,

@@ -850,7 +850,7 @@ fn surface_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 	let at = DVec2::new(f64::from(ev.x - origin[0]), f64::from(ev.y - origin[1]));
 	// Scrolling as the user likes it elsewhere in the window.
 	let scrolling =
-		Scrolling { smooth: ui.smooth_scroll && !ui.reduced_motion, elastic: ui.rubber_band };
+		Scrolling { smooth: ui.host_config().smooth_scroll && !ui.reduced_motion, elastic: ui.host_config().rubber_band };
 	inner.state.borrow_mut().editor.set_scrolling(scrolling);
 	let mut full = true;
 	match ev.kind {
@@ -946,7 +946,7 @@ fn key_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event, down: bool) {
 	if ui.closest(ev.target, "textarea,input").is_some() {
 		return;
 	}
-	let Some(k) = ev.key.clone() else {
+	let Some(k) = ev.key else {
 		return;
 	};
 	let mods = ev.mods;

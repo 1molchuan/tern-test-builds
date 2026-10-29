@@ -8,7 +8,7 @@
 //!
 //! They follow the needs-attention inbox ([`crate::inbox`]): an entry
 //! recorded while none of Tern's windows is the key window posts one through
-//! [`stencil_window::System::notify`] (Notification Center, a freedesktop
+//! [`stencil_system::System::notify`] (Notification Center, a freedesktop
 //! notification, a Windows toast, the web Notification API), titled with the
 //! pane's label, under its session when that is another one, and saying
 //! what happened. Its id names the pane (`pane:12`), so a newer one about
@@ -17,7 +17,7 @@
 //! active app nothing posts: the banners ([`super::banners`]) say it.
 //! Entries already in the inbox when the window opens never post.
 
-use stencil_window::Notification;
+use stencil_system::Notification;
 
 use super::{
 	Tern,

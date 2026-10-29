@@ -816,8 +816,8 @@ pub fn paste(app: &mut Tern, id: u64, data: stencil_window::ClipboardData) -> bo
 		return true;
 	};
 	if plan.mismatch {
-		let dialog = app.system.message_box(stencil_window::MessageBox {
-			kind:     stencil_window::MessageKind::Question,
+		let dialog = app.system.message_box(stencil_system::MessageBox {
+			kind:     stencil_system::MessageKind::Question,
 			title:    Some(String::from("Paste anyway?")),
 			message:  String::from("The clipboard holds more cells than the range selected."),
 			detail:   Some(String::from("Pasting writes past the selection, from its first cell.")),
@@ -958,13 +958,13 @@ pub fn filter_items(id: u64, p: Pos) -> Vec<MenuItem<Tern>> {
 		MenuItem::new(f.label()).on_click(move |app: &mut Tern| use_as_filter(app, id, p, f))
 	};
 	vec![
-		item(CellFilter::Exact).lead(stencil_icons::Icon::Funnel),
+		item(CellFilter::Exact).lead(stencil_tern_icons::Icon::Funnel),
 		MenuItem::submenu(
 			"Use in Filter Expression",
 			CellFilter::ALL[1..].iter().map(|&f| item(f)).collect(),
 		),
 		MenuItem::new("Edit Conditional Formats…")
-			.lead(stencil_icons::Icon::Palette)
+			.lead(stencil_tern_icons::Icon::Palette)
 			.on_click(move |app: &mut Tern| super::condformats::open(app, id, p.col)),
 		MenuItem::separator(),
 	]

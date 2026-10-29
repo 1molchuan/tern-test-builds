@@ -60,6 +60,7 @@ use stencil_kit::{
 	DotState, Kbd, Kbds, StatusDot,
 	motion::{Frame, OUT, Spring, flip_spring, frames, lerp, px, spring_frames, timing, translate},
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, InlineStyle, Key, Modifiers, NodeId, PointerButton, TimerId,
 	anim::{AnimId, Fill, KeyframeSpec},
@@ -1615,7 +1616,7 @@ fn liquid(over: Rect, (from, to): (Rect, Rect), (lead, trail): (f64, f64), radiu
 		format!("round-rect({} {} {} {} / {})", px(x), px(y), px(w), px(h), px(radius))
 	};
 	Frame::new().set(
-		Property::StencilShape,
+		stencil_effects::shape::property(),
 		format!(
 			"shape-union({}, {}, {})",
 			px(smooth),

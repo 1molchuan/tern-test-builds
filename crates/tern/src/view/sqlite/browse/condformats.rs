@@ -13,6 +13,7 @@ use stencil_kit::{
 	Checkbox, ColorWell, Combo, Dialog, DialogHandle, DialogSize, NumberField, NumberRange, Select,
 	SelectOption, Side, form,
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, InlineStyle, NodeId, Ui,
 	css::{FontFamily, Keyword as K, Property as P, Value},
@@ -72,7 +73,7 @@ pub fn open(app: &mut Tern, id: u64, col: usize) {
 	close(app, id);
 	let dialog = Dialog::<Tern>::new(format!("Conditional formats for \u{201c}{name}\u{201d}"))
 		.subtitle(format!("{} \u{b7} first matching format wins", table.name))
-		.icon(stencil_icons::Icon::Palette)
+		.icon(stencil_tern_icons::Icon::Palette)
 		.size(DialogSize::Lg)
 		.primary("Save", move |app: &mut Tern| save(app, id))
 		.button("Add format", Side::Lead, move |app: &mut Tern| add(app, id))

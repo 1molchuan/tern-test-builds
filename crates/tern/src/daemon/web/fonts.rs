@@ -87,6 +87,7 @@ impl Inner {
 		stencil_kit::register_fonts(&mut text)
 			.inspect_err(|error| tracing::warn!(%error, "the web client's fonts cannot load"))
 			.ok()?;
+		stencil_termview::add_symbols(&mut text);
 		Some(Self {
 			text,
 			chars: FxHashMap::default(),

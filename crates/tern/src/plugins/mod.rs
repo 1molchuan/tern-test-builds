@@ -61,7 +61,7 @@ pub fn dir() -> Option<PathBuf> {
 		return overridden;
 	}
 	if cfg!(any(target_os = "ios", target_os = "android")) {
-		return stencil_platform::user::home().map(|home| home.join("Documents").join("Plugins"));
+		return stencil_sys::user::home().map(|home| home.join("Documents").join("Plugins"));
 	}
 	crate::settings::config_dir().map(|dir| dir.join("plugins"))
 }

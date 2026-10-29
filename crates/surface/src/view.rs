@@ -45,7 +45,7 @@
 //! view mounts the blocks it wants ([`mount_main`]) as it syncs and fits. A
 //! frame streaming into one block restamps only the blocks stamped since
 //! the last sync. The host holds its viewport's top on what shows there
-//! ([`stencil_ui::Document::hold_line`]: a box, or a block by its slot), so
+//! ([`stencil_ui::Document::set_scroll_anchor`]: a box, or a block by its slot), so
 //! blocks measured shorter or taller than estimated move the viewport with
 //! what it shows rather than shift what it shows. Nested columns lay their
 //! children out near the viewport after their first measurement
@@ -87,15 +87,13 @@ use std::{
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use serde_json::{Value, json};
-use stencil_icons::Icon;
-use stencil_kit::{
-	markdown::OnImage,
-	motion::{Frame, frames, timing},
-};
+use stencil_kit::motion::{Frame, frames, timing};
+use stencil_markdown_view::OnImage;
 use stencil_term::{
 	Document, Kind, Node, ProgramFeatures, RevealAt, ScrollBy, Surface, SurfaceMode, Surfaces,
 };
 use stencil_termview::{Docking, Mark};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	EditCommand, Event, EventKind, HasUi, InlineStyle, ItemsRevision, Modifiers, NodeId, NodeKind,
 	PointerButton, SCOPE_ATTR, ScrollBehavior, ScrollBlock, Tag, Ui,
@@ -286,7 +284,7 @@ pub struct Env<'a, A: 'static> {
 	/// off the UI thread, answering [`Picture::Loading`] until the pixels
 	/// are uploaded. `None`: every image shows its chip.
 	///
-	/// [`Picture::Loading`]: stencil_kit::markdown::Picture::Loading
+	/// [`Picture::Loading`]: stencil_markdown_view::Picture::Loading
 	pub images:            Option<OnImage<A>>,
 	/// What the host's images have drawn from: a version the host bumps
 	/// when an image lands ([`Env::images`]). A view that sees a new one
@@ -440,7 +438,7 @@ pub enum Output {
 	Diagram(String),
 	/// Show this SVG figure large, to pan and zoom (a click on its drawing):
 	/// a standalone SVG drawn as the figure shows
-	/// ([`stencil_kit::figure::to_svg`]).
+	/// ([`stencil_diagram_view::figure::to_svg`]).
 	Figure(String),
 	/// Run `code` with `shell` where the program works (a shell code
 	/// block's Run, [`Env::run_code`]) and report what becomes of it under
@@ -517,7 +515,7 @@ pub struct MarkdownAt {
 	pub diagram:  Option<String>,
 	/// The SVG figure under the point, when it is over one: its source and
 	/// the palette it draws with.
-	pub figure:   Option<(String, stencil_kit::figure::Palette)>,
+	pub figure:   Option<(String, stencil_diagram_view::figure::Palette)>,
 	/// The table under the point, when it is over one.
 	pub table:    Option<CopiedTable>,
 	/// The TeX source of the formula under the point (no delimiters), when
@@ -1114,7 +1112,7 @@ impl State {
 			return None;
 		}
 		let e = ui.item_extent(main, index);
-		let top = ui.node(main).layout.border[0] + ui.item_top(main, index);
+		let top = ui.node(main).layout().border[0] + ui.item_top(main, index);
 		Some((top, (e.px - e.after).max(0.0)))
 	}
 
@@ -1841,7 +1839,7 @@ impl View {
 		let st = &mut *guard;
 		// A host fitting outside its frame lays out first.
 		ui.flush();
-		if !ui.node(st.regions[0]).layout.has_box {
+		if !ui.node(st.regions[0]).layout().has_box {
 			// Nothing shows: what arrived meanwhile is simply there when it does.
 			st.arrivals.clear();
 			st.flip = None;
@@ -1983,7 +1981,7 @@ impl View {
 			.copied()
 			.take_while(|&c| c != floor)
 			.find(|&c| {
-				ui.node(c).layout.has_box
+				ui.node(c).layout().has_box
 					&& !ui
 						.attr(c, "data-role")
 						.and_then(|v| v.text())
@@ -2287,7 +2285,7 @@ impl View {
 		// `main`'s padding box in its block.
 		let base = ui
 			.parent(main)
-			.map_or_default(|block| ui.offset_in(main, block)[1] + ui.node(main).layout.border[0]);
+			.map_or_default(|block| ui.offset_in(main, block)[1] + ui.node(main).layout().border[0]);
 		let mut origin = None;
 		let main_node = doc.get("main");
 		let ids = main_node.map_or_default(Node::children);
@@ -2826,7 +2824,7 @@ fn sync_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
 	if folded {
 		cx.st.unfold_end = None;
 		for &row in &rows {
-			if !cx.env.reduce_motion && !cx.ui.node(row).layout.has_box {
+			if !cx.env.reduce_motion && !cx.ui.node(row).layout().has_box {
 				if !cx.st.fold_due.contains(&row) {
 					cx.st.fold_due.push(row);
 				}
@@ -3235,7 +3233,7 @@ fn decor_sig(doc: &Document, block: &Node) -> u64 {
 /// [`decor_sig`] changed (or all were taken).
 fn blocks<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, rebuild: bool, decor: &mut bool) -> bool {
 	let main = cx.st.regions[0];
-	let width = cx.ui.node(main).layout.width;
+	let width = cx.ui.node(main).layout().width;
 	let cols = cx.cols(width);
 	let doc = cx.doc();
 	let ids = node.children();
@@ -3875,7 +3873,7 @@ struct Flip {
 /// Custom property `name` of `el` as a time in ms (`120ms`, `.3s`); `None`
 /// unless set and positive.
 fn var_ms<A: 'static>(ui: &Ui<A>, el: NodeId, name: &str) -> Option<f64> {
-	let text = ui.node(el).style.computed.var(name)?.trim();
+	let text = ui.node(el).style().computed.var(name)?.trim();
 	let ms = match text.strip_suffix("ms") {
 		Some(ms) => ms.trim().parse::<f64>().ok()?,
 		None => text.strip_suffix('s')?.trim().parse::<f64>().ok()? * 1000.0,
@@ -3886,7 +3884,7 @@ fn var_ms<A: 'static>(ui: &Ui<A>, el: NodeId, name: &str) -> Option<f64> {
 /// How long dropped `el` leaves for ([`Ghost`]): its `--sf-exit` when it is
 /// laid out in the dock.
 fn exit_ms<A: 'static>(ui: &Ui<A>, st: &State, el: NodeId) -> Option<f64> {
-	if !ui.contains(el) || !ui.node(el).layout.has_box {
+	if !ui.contains(el) || !ui.node(el).layout().has_box {
 		return None;
 	}
 	let ms = var_ms(ui, el, "--sf-exit")?;
@@ -3922,7 +3920,7 @@ fn revive<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: &str) -> bool {
 	if !ui.contains(g.el) {
 		return false;
 	}
-	let took = ui.node(g.el).layout.has_box;
+	let took = ui.node(g.el).layout().has_box;
 	ui.remove(g.el);
 	took
 }
@@ -3983,7 +3981,7 @@ fn reap<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64> {
 			return false;
 		}
 		if now >= g.until {
-			if let Some(ms) = g.glide.filter(|_| ui.node(g.el).layout.has_box) {
+			if let Some(ms) = g.glide.filter(|_| ui.node(g.el).layout().has_box) {
 				gone = Some(gone.map_or(ms, |m: f64| m.max(ms)));
 			}
 			ui.remove(g.el);
@@ -4011,7 +4009,7 @@ fn glide_in<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let mut ms = None;
 	for el in std::mem::take(&mut cx.st.arrivals) {
 		let ui = &mut *cx.ui;
-		if !ui.contains(el) || !ui.node(el).layout.has_box {
+		if !ui.contains(el) || !ui.node(el).layout().has_box {
 			continue;
 		}
 		let Some(glide) = var_ms(ui, el, "--sf-glide-in") else {
@@ -4021,7 +4019,7 @@ fn glide_in<A: HasUi>(cx: &mut Cx<'_, A>) {
 		if ui.reduced_motion || ui.has_class(cx.st.regions[0], "sf-still") {
 			continue;
 		}
-		let h = cx.st.css(ui.node(el).layout.height);
+		let h = cx.st.css(ui.node(el).layout().height);
 		#[expect(clippy::cast_possible_truncation, reason = "a spring's duration in seconds")]
 		let easing = TimingFunction::Spring { duration: (glide / 1000.0) as f32, bounce: 0.0 };
 		ui.animate(
@@ -4058,13 +4056,13 @@ pub(crate) fn swap_text<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Option<(NodeI
 	let node = ui.node(el);
 	// Layout is in window px; the region's zoom (`--sf-zoom`) unzooms it.
 	let zoom = node
-		.style
+		.style()
 		.computed
 		.var("--sf-zoom")
 		.and_then(|z| z.trim().parse::<f32>().ok())
 		.filter(|z| *z > 0.0)
 		.unwrap_or(1.0);
-	let width = node.layout.width / zoom;
+	let width = node.layout().width / zoom;
 	let still = ui.reduced_motion || ui.ancestors(el).any(|a| ui.has_class(a, "sf-still"));
 	if width > 0.0 && !still {
 		#[expect(clippy::cast_possible_truncation, reason = "a spring's duration in seconds")]
@@ -4414,7 +4412,7 @@ fn scroll<A: HasUi>(cx: &mut Cx<'_, A>) {
 	};
 	let scroller = loop {
 		let scrolls = matches!(
-			cx.ui.node(at).style.computed.keyword(Property::OverflowY),
+			cx.ui.node(at).style().computed.keyword(Property::OverflowY),
 			Some(Keyword::Auto | Keyword::Scroll)
 		);
 		if scrolls && cx.ui.max_scroll(at)[1] > 0.5 {
@@ -4484,7 +4482,7 @@ fn repin<A: HasUi>(cx: &mut Cx<'_, A>) {
 fn respace<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let main = cx.st.regions[0];
 	let spacing = spacing(cx.ui, main);
-	let width = cx.ui.node(main).layout.width;
+	let width = cx.ui.node(main).layout().width;
 	let reflow = cx.st.spacing != spacing || cx.st.flow != width;
 	cx.st.spacing = spacing;
 	cx.st.flow = width;
@@ -4494,7 +4492,7 @@ fn respace<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// `main`'s resolved row gap and content top (px), after layout.
 fn spacing<A: 'static>(ui: &Ui<A>, main: NodeId) -> (f32, f32) {
 	let main = ui.node(main);
-	(main.style.computed.px(Property::RowGap, 0.0), main.layout.border[0] + main.layout.padding[0])
+	(main.style().computed.px(Property::RowGap, 0.0), main.layout().border[0] + main.layout().padding[0])
 }
 
 /// Runs pending fits; true only when they changed the rendered document.

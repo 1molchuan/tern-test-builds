@@ -20,7 +20,9 @@ use stencil_platform::{Display, Rect};
 use stencil_termview::Keyboard;
 use stencil_thread::Wake;
 use stencil_ui::{InputEvent, Modifiers, Ui};
-use stencil_window::{Call, Doc, Menus, RenderOptions, System, SystemEvent, WebCalls, WebReport};
+use stencil_webview::{WebCalls, WebReport};
+use stencil_system::{Call, HasSystem, System, SystemEvent};
+use stencil_window::{Doc, GpuPolicy, Menus, RenderOptions};
 
 use super::{
 	Tern,
@@ -487,7 +489,7 @@ fn flavors(data: stencil_window::ClipboardData) -> Vec<(String, Vec<u8>)> {
 		for url in data
 			.files
 			.iter()
-			.filter_map(|path| stencil_platform::path::file_url(path))
+			.filter_map(|path| stencil_sys::path::file_url(path))
 		{
 			list.push_str(&url);
 			list.push_str("\r\n");
@@ -498,12 +500,15 @@ fn flavors(data: stencil_window::ClipboardData) -> Vec<(String, Vec<u8>)> {
 }
 
 impl Doc for Tern {
+	const SERVICES: &'static [stencil_window::Service] =
+		&[stencil_webview::service::<Self>(), stencil_system::service::<Self>()];
+
 	fn menus(&mut self) -> Option<&mut Menus> {
 		Some(&mut self.bar)
 	}
 
-	fn render_options(&mut self) -> RenderOptions {
-		self.session.settings.render_options()
+	fn gpu(&mut self) -> Option<&mut dyn GpuPolicy> {
+		Some(self)
 	}
 
 	fn menu_action(&mut self, id: &str) {
@@ -551,7 +556,9 @@ impl Doc for Tern {
 		super::csd::request(self, host);
 		// Before it shows, after the window controls that set its frame.
 		reopen(self, host);
-		self.session.enable_control_routes();
+		if let Some(lines) = self.session.enable_control_routes() {
+			stencil_window::control::add_source(crate::daemon::ctl::PANE.name, lines);
+		}
 		self.session.enable_relaunch();
 	}
 
@@ -560,42 +567,6 @@ impl Doc for Tern {
 	#[cfg(target_arch = "wasm32")]
 	fn attached(&mut self, host: &mut Host) {
 		super::phone::touch_first(self, host.touch_first());
-	}
-
-	fn gpu(&mut self, info: &stencil_ui::gfx::GpuInfo) {
-		#[cfg(not(target_arch = "wasm32"))]
-		super::hangs::attach(self);
-		super::prefs::set_gpu(self, info);
-	}
-
-	#[cfg(not(target_arch = "wasm32"))]
-	fn gpu_hung(&mut self, info: &stencil_ui::gfx::GpuInfo, hangs: u64) {
-		super::hangs::stopped(self, info, hangs);
-	}
-
-	#[cfg(not(target_arch = "wasm32"))]
-	fn gpu_lost(&mut self, info: &stencil_ui::gfx::GpuInfo, reason: Option<&str>) {
-		super::hangs::lost(self, info, reason);
-	}
-
-	// The refused window dropped its daemon connection without closing for
-	// good, so the daemon keeps its sessions and the next launch reopens it.
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	fn window_refused(
-		&mut self,
-		_info: &stencil_ui::gfx::GpuInfo,
-		refusal: stencil_window::Refusal,
-	) {
-		let why = match refusal {
-			stencil_window::Refusal::OutOfMemory => "The GPU ran out of memory.",
-			stencil_window::Refusal::Failed => "The GPU couldn't set it up.",
-		};
-		stencil_kit::toast_level(
-			&mut self.ui,
-			stencil_kit::ToastLevel::Error,
-			"A window couldn't open",
-			&format!("{why} Its sessions keep running and reopen at the next launch."),
-		);
 	}
 
 	fn waker(&mut self, wake: Wake) {
@@ -643,11 +614,6 @@ impl Doc for Tern {
 	/// per wake.
 	fn refresh(&mut self) {
 		self.poll_deferred();
-	}
-
-	#[cfg(not(target_arch = "wasm32"))]
-	fn control(&mut self) -> Vec<stencil_window::control::Request> {
-		self.session.take_control_calls()
 	}
 
 	fn host_event(&mut self, host: &mut Host, event: &Event) -> bool {
@@ -787,23 +753,11 @@ impl Doc for Tern {
 		// background parse on.
 		self.session.release_screens();
 	}
+}
 
-	fn system(&mut self) -> Option<&mut System> {
-		Some(&mut self.system)
-	}
-
-	/// The keymap binds the devtools (`devtools`: ⌥⌘I, F12), so they can be
-	/// rebound or unbound and F12 reaches programs once it is.
-	fn devtools_shortcut(&mut self) -> bool {
-		false
-	}
-
-	fn web_calls(&mut self) -> Option<&mut WebCalls> {
-		Some(self.automation.web_calls())
-	}
-
-	fn web_report(&mut self, node: stencil_ui::NodeId, report: WebReport) {
-		super::automation::report(self, node, report);
+impl HasSystem for Tern {
+	fn system(&mut self) -> &mut System {
+		&mut self.system
 	}
 
 	fn system_event(&mut self, event: &SystemEvent) {
@@ -905,6 +859,54 @@ impl Doc for Tern {
 			title,
 			&error.to_string(),
 		);
+	}
+}
+
+impl GpuPolicy for Tern {
+	fn opened(&mut self, info: &stencil_ui::gfx::GpuInfo) {
+		#[cfg(not(target_arch = "wasm32"))]
+		super::hangs::attach(self);
+		super::prefs::set_gpu(self, info);
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	fn hung(&mut self, info: &stencil_ui::gfx::GpuInfo, hangs: u64) {
+		super::hangs::stopped(self, info, hangs);
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	fn lost(&mut self, info: &stencil_ui::gfx::GpuInfo, reason: Option<&str>) {
+		super::hangs::lost(self, info, reason);
+	}
+
+	// The refused window dropped its daemon connection without closing for
+	// good, so the daemon keeps its sessions and the next launch reopens it.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	fn refused(&mut self, _info: &stencil_ui::gfx::GpuInfo, refusal: stencil_window::Refusal) {
+		let why = match refusal {
+			stencil_window::Refusal::OutOfMemory => "The GPU ran out of memory.",
+			stencil_window::Refusal::Failed => "The GPU couldn't set it up.",
+		};
+		stencil_kit::toast_level(
+			&mut self.ui,
+			stencil_kit::ToastLevel::Error,
+			"A window couldn't open",
+			&format!("{why} Its sessions keep running and reopen at the next launch."),
+		);
+	}
+
+	fn render_options(&mut self) -> RenderOptions {
+		self.session.settings.render_options()
+	}
+}
+
+impl stencil_webview::HasWebViews for Tern {
+	fn web_calls(&mut self) -> Option<&mut WebCalls> {
+		Some(self.automation.web_calls())
+	}
+
+	fn web_report(&mut self, node: stencil_ui::NodeId, report: WebReport) {
+		super::automation::report(self, node, report);
 	}
 }
 
@@ -1189,7 +1191,7 @@ mod tests {
 			.keyboard()
 			.physical(Modifiers { ctrl: true, ..Modifiers::default() });
 		for c in ['a', 'e', 'k', 'u', 'w', 'b'] {
-			let (code, unshifted) = stencil_platform::us_physical(stencil_platform::Key::Char(c));
+			let (code, unshifted) = Key::Char(c).us_physical();
 			let down = InputEvent::KeyDown {
 				key:      Key::Char(c),
 				mods:     ctrl,

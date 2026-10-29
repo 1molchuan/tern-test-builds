@@ -29,9 +29,9 @@
 //! span.sf-seg-k (children: a context `meter`), span.sf-seg-t (spans)]`;
 //! `div.sf-toast` (empty) plus kit's `div.toast` under `<body>`.
 
-use stencil_icons::Icon;
 use stencil_kit::ToastLevel;
 use stencil_term::{Document, Kind, Node};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	HasUi, InlineStyle, NodeId, Tag, Ui,
 	anim::{Fill, KeyframeSpec, Timing},

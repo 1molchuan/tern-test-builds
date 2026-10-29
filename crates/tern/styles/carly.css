@@ -187,8 +187,10 @@
 	/* What a paste became (view/carly/attach.rs) sits in the text as a token
 	   (the field's atom: the Nerd glyph, then `#N`), in the accent as omp's
 	   composer shows its own; the Nerd-patched mono face draws the glyph. */
+	.cy-input::highlight(carly-attachment) {
+		color: var(--accent-ink);
+	}
 	.cy-input {
-		--input-atom-color: var(--accent-ink);
 		position: relative;
 		z-index: 2;
 		flex: 1;

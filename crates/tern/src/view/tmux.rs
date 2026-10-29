@@ -27,6 +27,7 @@
 //! [`Session::tmux_window`]: crate::session::Session::tmux_window
 
 use stencil_termview::{Grid, Options};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	EventKind, InlineStyle, NodeId, Ui,
 	css::{Length, Property},

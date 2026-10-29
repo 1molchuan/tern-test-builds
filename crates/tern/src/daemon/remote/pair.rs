@@ -28,13 +28,17 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
+use stencil_encoding::{
+	base32,
+	base64::{Engine as _, URL_SAFE_NO_PAD},
+};
+use stencil_net::NodeId;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+use stencil_net::{Interfaces, KeyFiles, Network, NodeKey};
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+use stencil_sshkey::{self as sshkey, PublicKey};
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-use super::network::{Interfaces, Network};
-use super::{HostSpec, spec, tls};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-use crate::sshkey::{self, PublicKey};
+use super::{HostSpec, spec};
 
 /// The link's scheme (declared in the app's `Info.plist`s).
 pub const SCHEME: &str = "tern";
@@ -185,7 +189,7 @@ impl Link {
 			.and_then(|spec| spec.endpoint_id())
 			.ok_or(LinkError::BadId)?;
 		let fingerprint = fp.ok_or(LinkError::Missing("fingerprint"))?;
-		if fingerprint != tls::endpoint_fingerprint(&id) {
+		if fingerprint != NodeId(id).fingerprint() {
 			return Err(LinkError::Fingerprint);
 		}
 		let name = name.ok_or(LinkError::Missing("host name"))?;
@@ -223,7 +227,7 @@ impl Link {
 		let mut query = url::form_urlencoded::Serializer::new(String::new());
 		query
 			.append_pair("v", VERSION)
-			.append_pair("id", &spec::base32_text(&self.id))
+			.append_pair("id", &base32::encode(&self.id))
 			.append_pair("fp", &self.fingerprint)
 			.append_pair("name", &self.name)
 			.append_pair("user", &self.user)
@@ -323,8 +327,7 @@ fn entries(text: &str) -> Vec<Entry> {
 /// when missing, too big or not to be trusted.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn read(dir: &Path) -> Vec<Entry> {
-	let Ok(file) =
-		stencil_platform::fs::open_no_follow(&dir.join(OFFERS), OpenOptions::new().read(true))
+	let Ok(file) = stencil_sys::fs::open_no_follow(&dir.join(OFFERS), OpenOptions::new().read(true))
 	else {
 		return Vec::new();
 	};
@@ -352,18 +355,18 @@ fn read(dir: &Path) -> Vec<Entry> {
 fn private(file: &std::fs::File) -> io::Result<bool> {
 	use std::os::unix::fs::MetadataExt as _;
 	let meta = file.metadata()?;
-	Ok(meta.is_file() && meta.uid() == stencil_platform::user::uid() && meta.mode() & 0o077 == 0)
+	Ok(meta.is_file() && meta.uid() == stencil_sys::user::uid() && meta.mode() & 0o077 == 0)
 }
 
 /// Whether the offers `file` is a regular file this user's alone: theirs
 /// (the state directory's inherited ACL keeps others out, as
-/// [`stencil_platform::fs::private_files`] relies on).
+/// [`stencil_sys::fs::private_files`] relies on).
 ///
 /// # Errors
 /// When its metadata or owner cannot be read.
 #[cfg(windows)]
 fn private(file: &std::fs::File) -> io::Result<bool> {
-	Ok(file.metadata()?.is_file() && crate::daemon::transport::sid::owned_by_me(file)?)
+	Ok(file.metadata()?.is_file() && stencil_sys::fs::owned_by_me(file)?)
 }
 
 /// Rewrites the offers file in `dir` with what `change` makes of its
@@ -371,10 +374,8 @@ fn private(file: &std::fs::File) -> io::Result<bool> {
 /// throughout; returns what `change` returned.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn rewrite<T>(dir: &Path, now: i64, change: impl FnOnce(&mut Vec<Entry>) -> T) -> io::Result<T> {
-	use stencil_platform::fs::{open_no_follow, private_files};
-	stencil_platform::fs::private_dirs()
-		.recursive(true)
-		.create(dir)?;
+	use stencil_sys::fs::{open_no_follow, private_files};
+	stencil_sys::fs::private_dirs().recursive(true).create(dir)?;
 	let lock = open_no_follow(
 		&dir.join(format!(".{OFFERS}.lock")),
 		private_files()
@@ -530,7 +531,7 @@ pub(super) fn admit(
 /// cannot be read or written.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub(super) fn authorize(path: &Path, key: &PublicKey, today: &str) -> io::Result<bool> {
-	use stencil_platform::fs::{open_no_follow, private_files};
+	use stencil_sys::fs::{open_no_follow, private_files};
 	if !matches!(key.key(), sshkey::Key::Ed25519(_)) {
 		return Err(io::Error::new(
 			io::ErrorKind::InvalidInput,
@@ -546,9 +547,7 @@ pub(super) fn authorize(path: &Path, key: &PublicKey, today: &str) -> io::Result
 		return Ok(false);
 	}
 	if let Some(dir) = path.parent().filter(|d| !d.is_empty()) {
-		stencil_platform::fs::private_dirs()
-			.recursive(true)
-			.create(dir)?;
+		stencil_sys::fs::private_dirs().recursive(true).create(dir)?;
 	}
 	let mut line = String::new();
 	if !existing.is_empty() && !existing.ends_with('\n') {
@@ -579,7 +578,7 @@ pub fn service_dir() -> Option<PathBuf> {
 /// When the key cannot be read or made.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub fn host_key(dir: &Path) -> io::Result<([u8; 32], String)> {
-	let key = tls::HostKey::load_or_create(dir)?;
+	let key = NodeKey::load_or_create(dir, KeyFiles::TERN)?;
 	Ok((*key.secret_key().public().as_bytes(), key.fingerprint().to_owned()))
 }
 
@@ -587,7 +586,7 @@ pub fn host_key(dir: &Path) -> io::Result<([u8; 32], String)> {
 /// fingerprint for screenshots, which must not depend on the machine.
 pub fn sample_host() -> ([u8; 32], String) {
 	let id = *iroh::SecretKey::from_bytes(&[7; 32]).public().as_bytes();
-	let fingerprint = tls::endpoint_fingerprint(&id);
+	let fingerprint = NodeId(id).fingerprint();
 	(id, fingerprint)
 }
 
@@ -682,7 +681,7 @@ mod tests {
 		assert_eq!(bare.addr_specs().next(), None);
 		// Unknown fields are skipped; hex ids are read too.
 		let hex = bare.to_url().replace(
-			&format!("id={}", spec::base32_text(&bare.id)),
+			&format!("id={}", base32::encode(&bare.id)),
 			&format!("id={}&later=1", stencil_encoding::hex::encode(&bare.id)),
 		);
 		assert_eq!(Link::parse(&hex), Ok(bare));
@@ -702,7 +701,7 @@ mod tests {
 		assert_eq!(Link::parse(&swap("v=1", "v=2")), Err(LinkError::Version));
 		assert_eq!(Link::parse(&format!("{good}&v=1")), Err(LinkError::Twice(String::from("v"))));
 		assert_eq!(Link::parse(&swap("&user=can", "")), Err(LinkError::Missing("user")));
-		let id = spec::base32_text(&link().id);
+		let id = base32::encode(&link().id);
 		assert_eq!(Link::parse(&swap(&id, &id[..51])), Err(LinkError::BadId));
 		assert_eq!(Link::parse(&swap(&id, &format!("me@{id}"))), Err(LinkError::BadId));
 		// A fingerprint that is not the id's: someone else's key.
@@ -769,15 +768,17 @@ mod tests {
 	fn authorizing_appends_an_ed25519_key_once_and_refuses_others() {
 		let dir = tempfile::tempdir().expect("tmp");
 		let path = dir.path().join(".ssh/authorized_keys");
-		let phone = crate::sshkey::PrivateKey::ed25519("tern@iphone").expect("key");
+		let phone = stencil_sshkey::PrivateKey::ed25519("tern@iphone").expect("key");
 		assert!(authorize(&path, phone.public(), "2026-10-12").expect("first"));
 		assert!(!authorize(&path, phone.public(), "2026-10-13").expect("again"), "idempotent");
 		let text = std::fs::read_to_string(&path).expect("read");
 		assert_eq!(text.lines().count(), 1);
 		assert!(text.ends_with(" tern-paired 2026-10-12\n"), "{text}");
-		assert!(crate::sshkey::authorized_keys(&text).any(|e| e.key.blob() == phone.public().blob()));
+		assert!(
+			stencil_sshkey::authorized_keys(&text).any(|e| e.key.blob() == phone.public().blob())
+		);
 		// A file without a final newline keeps its last line whole.
-		let laptop = crate::sshkey::PrivateKey::ed25519("me@laptop").expect("key");
+		let laptop = stencil_sshkey::PrivateKey::ed25519("me@laptop").expect("key");
 		std::fs::write(&path, laptop.public().to_openssh()).expect("write");
 		assert!(authorize(&path, phone.public(), "2026-10-12").expect("append"));
 		assert_eq!(
@@ -790,8 +791,8 @@ mod tests {
 		// Not Ed25519: refused, at the service too (before the offer is
 		// spent).
 		let mut blob = Vec::new();
-		crate::sshkey::put_string(&mut blob, b"ssh-dss");
-		crate::sshkey::put_string(&mut blob, b"not a key Tern takes");
+		stencil_sshkey::put_string(&mut blob, b"ssh-dss");
+		stencil_sshkey::put_string(&mut blob, b"not a key Tern takes");
 		let dsa = PublicKey::from_blob(&blob).expect("key");
 		assert!(authorize(&path, &dsa, "2026-10-12").is_err());
 		let offers = dir.path().join("state");
@@ -799,7 +800,7 @@ mod tests {
 		let refused = admit(&offers, &offer.secret, Some(&dsa.to_openssh()), &path, 100, "d");
 		assert!(matches!(refused, Err(PairError::NotEd25519(_))), "{refused:?}");
 		assert!(pending(&offers, &offer.id, 100), "the code is still good");
-		let other = crate::sshkey::PrivateKey::ed25519("").expect("key");
+		let other = stencil_sshkey::PrivateKey::ed25519("").expect("key");
 		let line = other.public().to_openssh();
 		let (key, added) =
 			admit(&offers, &offer.secret, Some(&line), &path, 101, "2026-10-12").expect("admit");

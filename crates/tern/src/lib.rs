@@ -12,8 +12,8 @@
 //! control of splits, focus and zoom.
 //!
 //! [`daemon`] keeps the programs running between windows; [`device`] is the
-//! key a client without `~/.ssh` (iOS) signs in to remote hosts with, and
-//! [`sshkey`] reads and checks the OpenSSH keys and signatures they use;
+//! key a client without `~/.ssh` (iOS) signs in to remote hosts with
+//! (`stencil-sshkey` reads and checks the OpenSSH keys and signatures);
 //! `account` is the Stencil account a desktop window signs in with during
 //! the closed beta (OAuth with PKCE, the session in the secret store; the
 //! gate in `view::gate` shows it), and `update` keeps a packaged desktop
@@ -43,8 +43,6 @@ pub mod account;
 pub mod acp;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod agents;
-#[cfg(not(target_arch = "wasm32"))]
-mod bounded;
 pub mod browse;
 pub mod canvas;
 pub mod changelog;
@@ -75,6 +73,7 @@ pub mod pathlink;
 mod pb;
 pub mod plugins;
 pub mod profile;
+pub mod profiling;
 pub mod program;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod sandbox;
@@ -84,8 +83,6 @@ pub mod settings;
 pub mod snippet;
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 pub mod ssh;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod sshkey;
 pub mod themes;
 pub mod unwind;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -135,6 +132,13 @@ pub fn exe() -> Option<&'static str> {
 		exe.into_string().ok()
 	});
 	EXE.as_deref()
+}
+
+/// Tern's diagnostics identity on top of `config`: a profile records
+/// gitoxide's coarse spans too. Every Tern process starts its diagnostics
+/// with it (`#[app(trace)]`, `main.rs`, the web module).
+pub fn trace(config: stencil_trace::Config<'_>) -> stencil_trace::Config<'_> {
+	config.with_profile("gix=info")
 }
 
 /// The allocator of `libtern.so`, as `main.rs` declares it for the binary.

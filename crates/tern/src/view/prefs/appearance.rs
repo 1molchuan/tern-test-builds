@@ -27,6 +27,7 @@ use stencil_kit::{
 };
 use stencil_surface::{Chat, view::TAB_WIDTH};
 use stencil_termview::{CellAdjust, FONT_RANGE};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, InlineStyle, Key, NodeId, ScrollBlock, Ui, css::Property as P, ui,
 };

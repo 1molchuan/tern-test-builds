@@ -136,7 +136,7 @@ pub const fn runs_git_here(host: HostId) -> bool {
 /// compared case-insensitively, with either side's short name (before the
 /// first `.`) accepted too. A browser tab has no machine of its own.
 pub fn names_this_machine(host: &str) -> bool {
-	stencil_platform::user::host_name().is_some_and(|me| same_host(host, &me))
+	stencil_sys::user::host_name().is_some_and(|me| same_host(host, &me))
 }
 
 /// Whether `name` (a shell's OSC 7 host) names the machine host `host`'s shells
@@ -974,8 +974,8 @@ impl Session {
 		// Every way pinned to the key is one connecting tries.
 		let mut pins = vec![spec.authority()];
 		pins.extend(link.addr_specs().map(|s| s.authority()));
-		if let Some(path) = remote::KnownHosts::default_path() {
-			let known = remote::KnownHosts::at(path);
+		if let Some(path) = remote::known_hosts_path() {
+			let known = stencil_net::pins::KnownHosts::at(path);
 			for authority in &pins {
 				if let Err(error) = known.trust(authority, &link.fingerprint) {
 					tracing::warn!(error = %error, "cannot pin the paired host's key");
@@ -1009,7 +1009,7 @@ impl Session {
 			pair: Some(link.secret.clone()),
 			..remote::Options::default()
 		};
-		let secrets = stencil_window::secrets();
+		let secrets = stencil_secrets::secrets();
 		let spawned =
 			stencil_thread::Builder::new("tern-pair", stencil_thread::Qos::User).spawn(move || {
 				let _span = tracing::debug_span!("remote_pair", host = id).entered();
@@ -1348,7 +1348,7 @@ impl Session {
 			..remote::Options::default()
 		};
 		#[cfg(not(any(target_os = "ios", target_os = "android")))]
-		let secrets = stencil_window::secrets();
+		let secrets = stencil_secrets::secrets();
 		let spawned =
 			stencil_thread::Builder::new("tern-connect", stencil_thread::Qos::User).spawn(move || {
 				let _span = tracing::debug_span!("remote_handshake", host = id).entered();
@@ -1403,7 +1403,7 @@ impl Session {
 		resume.last_attempt = Some(started);
 		let tx = self.attempts.tx.clone();
 		let wake = self.wake.clone();
-		let secrets = stencil_window::secrets();
+		let secrets = stencil_secrets::secrets();
 		let spawned =
 			stencil_thread::Builder::new("tern-resume", stencil_thread::Qos::User).spawn(move || {
 				let _span = tracing::debug_span!("remote_resume", host = id).entered();
@@ -1791,7 +1791,7 @@ struct CloudRecovery {
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn cloud_recovery(
 	host: &str,
-	secrets: stencil_window::Secrets,
+	secrets: stencil_secrets::Secrets,
 ) -> Result<Option<CloudRecovery>, String> {
 	use crate::cloud::{machines, provider::Provider};
 	let store = machines::Store::load().map_err(|error| error.to_string())?;
@@ -1828,7 +1828,7 @@ fn cloud_recovery(
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn wake_cloud(
 	host: &str,
-	secrets: stencil_window::Secrets,
+	secrets: stencil_secrets::Secrets,
 	resuming: impl FnOnce(),
 ) -> Result<Option<ResumeAction>, String> {
 	let Some(CloudRecovery { mut store, sandbox, provider }) = cloud_recovery(host, secrets)? else {
@@ -1855,7 +1855,7 @@ fn wake_cloud(
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn resume_cloud(
 	host: &str,
-	secrets: stencil_window::Secrets,
+	secrets: stencil_secrets::Secrets,
 	resuming: impl FnOnce(),
 	reconnect: impl FnOnce(),
 ) -> Result<Option<ResumeAction>, String> {

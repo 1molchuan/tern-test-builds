@@ -8,7 +8,7 @@
 //! - [`body`]: the virtualized rows (unified, split, or the provisional file
 //!   view of a diff still streaming in; the whole file is the read-only code
 //!   view, [`super::editor`]) with background syntax highlighting
-//!   ([`stencil_kit::highlight::Job`]), intraline marks, find hits, line
+//!   ([`stencil_highlight::Job`]), intraline marks, find hits, line
 //!   picking, the unchanged lines folded into gap rows around the hunks (and
 //!   revealed on demand) and the load / binary / error states; [`model`] maps
 //!   visual rows to diff rows.
@@ -31,6 +31,7 @@ mod minimap;
 mod model;
 
 use stencil_git::repo::{Open, OpenMode};
+use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, NodeId, ScrollBehavior, ScrollPhase, Ui, ui};
 
 pub use self::{
@@ -344,7 +345,7 @@ pub fn file_marks(
 	app: &mut Tern,
 	id: u64,
 	lines: usize,
-	hunks: &[(usize, usize, stencil_editor::code::git::Kind)],
+	hunks: &[(usize, usize, stencil_code::git::Kind)],
 	cur: Option<usize>,
 	view: (f32, f32),
 ) {

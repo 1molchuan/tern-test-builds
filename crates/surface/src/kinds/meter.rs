@@ -24,8 +24,8 @@
 use std::fmt::Write as _;
 
 use serde_json::Value;
-use stencil_icons::Icon;
 use stencil_term::Node;
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	HasUi, NodeId, Tag, Ui,
 	anim::{KeyframeSpec, Timing},

@@ -24,8 +24,8 @@ use stencil_db::sqlite::{
 	ops::{Op, Paused, Reply, Ticket},
 	run::{self, Outcome, Scope, Statement, Step},
 };
-use stencil_editor::Diagnostic;
-use stencil_window::{MessageBox, MessageKind};
+use stencil_code::Diagnostic;
+use stencil_system::{MessageBox, MessageKind};
 
 use super::{Asked, results};
 use crate::view::{

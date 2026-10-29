@@ -4,12 +4,12 @@
 use std::fmt::Write as _;
 
 use serde_json::{Value, json};
-use stencil_icons::Icon;
 use stencil_surface::{
 	Chat, EditOp, Env, Hosts, Output, Place, Ran, RunId, Shell, View,
 	view::{DESIGN_FONT, TAB_WIDTH},
 };
 use stencil_term::{Config, Screen};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	EditCommand, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior, Tag,
 	TextPos, Ui,
@@ -76,9 +76,12 @@ impl Pane {
 
 	/// A pane whose program's `hello` lists `features`.
 	fn for_program(features: &[&str]) -> Self {
+		stencil_effects::install();
 		let mut app = App { ui: Ui::new() };
 		let ui = &mut app.ui;
 		stencil_kit::install(ui);
+		stencil_markdown_view::install();
+		stencil_termview::add_symbols(&mut ui.fonts);
 		// As the hosts do: the grid's sheet lays out the mini terminals.
 		stencil_kit::add_sheets(ui, &[stencil_termview::SHEET]);
 		stencil_kit::add_sheets(ui, stencil_surface::SHEETS);
@@ -277,7 +280,7 @@ impl Pane {
 			.iter()
 			.filter(|&&c| {
 				!ui.node(c)
-					.style
+					.style()
 					.computed
 					.is(Property::Display, Keyword::None)
 			})
@@ -367,6 +370,7 @@ fn apc(verb: &str, body: &Value) -> Vec<u8> {
 
 #[test]
 fn stylesheets_parse() {
+	stencil_effects::install();
 	for sheet in stencil_surface::SHEETS {
 		let (_, errors) = stencil_ui::css::parse_stylesheet(sheet.css, sheet.name);
 		assert!(errors.is_empty(), "{}: {errors:?}", sheet.name);
@@ -707,7 +711,7 @@ fn console_thinking_stays_whole_then_folds_and_reopens() {
 					.app
 					.ui
 					.node(body)
-					.style
+					.style()
 					.computed
 					.is(Property::Visibility, Keyword::Visible),
 				"the thought keeps painting during its exit"
@@ -720,7 +724,7 @@ fn console_thinking_stays_whole_then_folds_and_reopens() {
 				.app
 				.ui
 				.node(body)
-				.style
+				.style()
 				.computed
 				.is(Property::Visibility, Keyword::Hidden),
 			"collapsed content is hidden from focus and accessibility"
@@ -738,7 +742,7 @@ fn console_thinking_stays_whole_then_folds_and_reopens() {
 				.app
 				.ui
 				.node(body)
-				.style
+				.style()
 				.computed
 				.is(Property::Visibility, Keyword::Visible)
 		);
@@ -850,7 +854,7 @@ fn svg_image_text_draws_in_the_figure_font() {
 	})
 	.find(|&node| ui.node(node).tag() == Some(Tag::Text))
 	.expect("mounted text");
-	let css::Value::FontFamilies(families) = ui.node(text).style.computed.get(Property::FontFamily)
+	let css::Value::FontFamilies(families) = ui.node(text).style().computed.get(Property::FontFamily)
 	else {
 		panic!("text has a family list");
 	};
@@ -946,7 +950,7 @@ fn raster_images_recover_from_late_blobs_and_update_after_virtualization() {
 			.app
 			.ui
 			.node(frame)
-			.style
+			.style()
 			.computed
 			.px(Property::MaxHeight, 0.0),
 		44.0
@@ -963,7 +967,7 @@ fn a_code_block_scrolled_back_in_shows_its_colors_at_once() {
 	));
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
 	pane.sync();
-	stencil_kit::highlight::settle();
+	stencil_highlight::settle();
 	pane.app.ui.update(pane.now);
 	stencil_ui::run_callbacks(&mut pane.app);
 	assert!(!with_class(&pane, "tk-keyword").is_empty(), "highlighted");
@@ -984,7 +988,7 @@ fn a_code_block_shown_again_in_a_new_pane_shows_its_colors_at_once() {
 	let mut pane = Pane::new();
 	pane.frame(frame.clone());
 	pane.sync();
-	stencil_kit::highlight::settle();
+	stencil_highlight::settle();
 	pane.app.ui.update(pane.now);
 	stencil_ui::run_callbacks(&mut pane.app);
 	assert!(!with_class(&pane, "tk-keyword").is_empty(), "highlighted");
@@ -1012,7 +1016,7 @@ fn a_long_diff_lays_out_only_its_row_groups_near_view() {
 	let laid_out = |g: NodeId| {
 		ui.children(g)
 			.iter()
-			.map(|&r| ui.node(r).layout.has_box)
+			.map(|&r| ui.node(r).layout().has_box)
 			.collect::<Vec<_>>()
 	};
 	assert_eq!(laid_out(groups[0]), [true; 64], "the first group's rows are laid out");
@@ -1036,16 +1040,16 @@ fn a_line_streaming_into_a_diff_redraws_only_its_row() {
 		pane.main(&[json!({"id": "d", "k": "diff",
 			"p": {"lang": "rust", "mode": "unified", "hunks": hunks(n)}})]);
 		pane.sync();
-		stencil_kit::highlight::settle();
+		stencil_highlight::settle();
 		pane.app.ui.update(pane.now);
 		stencil_ui::run_callbacks(&mut pane.app);
 		pane.app.ui.flush();
 		let colored = with_class(&pane, "tk-keyword").len();
 		assert!(colored >= n, "highlighted");
-		let _ = std::mem::take(&mut pane.app.ui.flush_times);
+		let _ = pane.app.ui.take_flush_times();
 		pane.frame(json!([["set", "d", {"hunks": hunks(n + 1)}]]));
 		assert!(pane.sync());
-		let work = std::mem::take(&mut pane.app.ui.flush_times);
+		let work = pane.app.ui.take_flush_times();
 		assert_eq!(with_class(&pane, "tk-keyword").len(), colored, "no line lost its colors");
 		let rows = all(&pane, "[data-id='d'] .sf-dl");
 		assert_eq!(rows.len(), n + 4);
@@ -1104,7 +1108,7 @@ fn raster_completion_uses_latest_props_and_shares_one_upload() {
 			.app
 			.ui
 			.node(frame)
-			.style
+			.style()
 			.computed
 			.px(Property::MaxHeight, 0.0),
 		34.0
@@ -1392,7 +1396,7 @@ fn blocks_scrolled_back_into_the_window_skip_their_arrival() {
 			.app
 			.ui
 			.node(el)
-			.style
+			.style()
 			.computed
 			.number(Property::Opacity)
 	};
@@ -1426,7 +1430,7 @@ fn a_moved_node_keeps_its_element_and_its_arrival_does_not_replay() {
 			.app
 			.ui
 			.node(el)
-			.style
+			.style()
 			.computed
 			.number(Property::Opacity)
 	};
@@ -1921,7 +1925,7 @@ fn rust_lines(n: usize) -> String {
 impl Pane {
 	/// Whether `el` is laid out (not `display:none`).
 	fn shown(&self, el: NodeId) -> bool {
-		self.app.ui.node(el).layout.has_box
+		self.app.ui.node(el).layout().has_box
 	}
 
 	/// Node `id`'s `.sf-code-more` text, `None` while hidden.
@@ -2278,10 +2282,10 @@ fn typing_in_the_dock_leaves_the_transcript_alone() {
 		]));
 		pane.sync();
 		pane.sync();
-		let _ = std::mem::take(&mut pane.app.ui.flush_times);
+		let _ = pane.app.ui.take_flush_times();
 		pane.frame(json!([["set", "ed", {"text": "hell", "cursor": 4}]]));
 		assert!(pane.sync());
-		let t = std::mem::take(&mut pane.app.ui.flush_times);
+		let t = pane.app.ui.take_flush_times();
 		(t.restyled, t.laid_out, t.emitted)
 	};
 	assert_eq!(keystroke(3), keystroke(60), "(restyled, laid out, emitted) grew with main");
@@ -3622,7 +3626,7 @@ fn ids_and_heads_beside_a_long_command_show_whole() {
 		let shown = ui.client_size(cell)[0] - 14.0;
 		let needed = ui
 			.node(cell)
-			.layout
+			.layout()
 			.inline
 			.as_ref()
 			.map_or_default(|i| i.paragraph.max_content);
@@ -4834,7 +4838,7 @@ fn a_section_focused_while_the_preview_is_hidden_shows_once_it_widens() {
 			.find(|id| ui.is_attached(*id) && ui.has_class(*id, "pk-pv"))
 			.expect("the preview is drawn")
 	};
-	assert!(!pane.app.ui.node(pv).layout.has_box, "the narrow sheet hides its preview");
+	assert!(!pane.app.ui.node(pv).layout().has_box, "the narrow sheet hides its preview");
 	pane.frame(json!([["set", "pk", {"focus": "preview"}],
 		["set", "b0", {"role": "omp.picker.block.focused"}]]));
 	pane.sync();
@@ -5397,7 +5401,7 @@ fn a_program_sheet_styles_its_surface_alone_until_removed() {
 			.app
 			.ui
 			.node(el)
-			.style
+			.style()
 			.computed
 			.is(Property::Display, Keyword::None)
 	};
@@ -5604,7 +5608,7 @@ fn a_lang_editor_takes_no_markdown_code_block_look() {
 	);
 	let ui = &pane.app.ui;
 	let look = |el: NodeId| {
-		let c = &ui.node(el).style.computed;
+		let c = &ui.node(el).style().computed;
 		[Property::BackgroundColor, Property::MarginTop, Property::MarginBottom, Property::BoxShadow]
 			.map(|p| c.get(p).clone())
 	};
@@ -5633,7 +5637,7 @@ fn vim_mode_looks_belong_to_omps_composer() {
 	let chip = |id: &str| classed_under(&pane, id, "sf-ed-mode");
 	let shown = |id: &str| {
 		!ui.node(chip(id))
-			.style
+			.style()
 			.computed
 			.is(Property::Display, Keyword::None)
 	};
@@ -5641,7 +5645,7 @@ fn vim_mode_looks_belong_to_omps_composer() {
 	assert!(!shown("omp.ins"), "omp's composer hides its insert chip");
 	let ink = |id: &str| {
 		ui.node(chip(id))
-			.style
+			.style()
 			.computed
 			.get(Property::Color)
 			.clone()
@@ -5687,7 +5691,7 @@ fn a_ring_parts_start_eases_with_its_length() {
 		.app
 		.ui
 		.node(second)
-		.style
+		.style()
 		.computed
 		.get(Property::StrokeDashoffset)
 	{
@@ -6667,13 +6671,13 @@ fn a_fitter_observes_descendant_layout_becoming_available_while_offscreen() {
 	let size = pane.app.ui.box_size(probe);
 	let sight = pane.app.ui.visible_part(probe);
 	let revision = pane.app.ui.layout_revision(probe);
-	assert!(!pane.app.ui.node(row).layout.has_box, "offscreen contents start skipped");
+	assert!(!pane.app.ui.node(row).layout().has_box, "offscreen contents start skipped");
 	assert!(!pane.app.ui.has_class(second, "sf-drop"), "zero-width segments initially fit");
 
 	// Preparation can make offscreen content available before presentation.
 	pane.app.ui.add_class(probe, "prepared");
 	pane.app.ui.flush();
-	assert!(pane.app.ui.node(row).layout.has_box);
+	assert!(pane.app.ui.node(row).layout().has_box);
 	assert!(pane.app.ui.layout_revision(probe) > revision);
 	assert_eq!(pane.app.ui.box_size(probe), size);
 	assert_eq!(pane.app.ui.visible_part(probe), sight);
@@ -6708,9 +6712,9 @@ fn a_fit_with_nothing_changed_does_no_work() {
 		pane.sync();
 	}
 	let generation = pane.app.ui.generation();
-	let _ = std::mem::take(&mut pane.app.ui.flush_times);
+	let _ = pane.app.ui.take_flush_times();
 	assert!(!pane.sync(), "nothing changed");
-	let t = std::mem::take(&mut pane.app.ui.flush_times);
+	let t = pane.app.ui.take_flush_times();
 	assert_eq!((t.restyled, t.laid_out), (0, 0), "an idle fit restyles and lays out nothing");
 	assert_eq!(pane.app.ui.generation(), generation, "an idle fit writes nothing");
 	// A change fits again: the preview's note follows the longer output.
@@ -6793,7 +6797,7 @@ fn a_wrapped_code_block_mounted_again_keeps_its_height() {
 		}
 		pane.scroll_to(y);
 		pane.sync();
-		stencil_kit::highlight::settle();
+		stencil_highlight::settle();
 		pane.app.ui.update(pane.now);
 		stencil_ui::run_callbacks(&mut pane.app);
 		pane.sync();
@@ -6814,7 +6818,7 @@ fn a_wrapped_code_block_mounted_again_keeps_its_height() {
 
 /// Custom property `name` of `el` as computed, as a number.
 fn var_num(pane: &Pane, el: NodeId, name: &str) -> f64 {
-	let text = pane.app.ui.node(el).style.computed.var(name).expect("set");
+	let text = pane.app.ui.node(el).style().computed.var(name).expect("set");
 	text.trim().parse().expect("a number")
 }
 
@@ -6985,7 +6989,7 @@ fn a_hovercard_opens_once_the_pointer_rests_on_its_node_and_closes_after_it_leav
 	assert!(ui.has_class(pill, "sf-hc-open"));
 	assert_eq!(attr(&pane, pill, "title").as_deref(), Some(""));
 	wait(&mut pane, 300.0);
-	assert!(pane.app.ui.input.tooltip.is_none(), "no tooltip over the card");
+	assert!(pane.app.ui.input().tooltip().is_none(), "no tooltip over the card");
 	// Beside the pill, clear of it.
 	let (p, c) = (client_rect(&pane.app.ui, pill), client_rect(&pane.app.ui, card));
 	assert!(c.y + c.h <= p.y + 0.5 || c.y >= p.y + p.h - 0.5, "{c:?} clear of {p:?}");

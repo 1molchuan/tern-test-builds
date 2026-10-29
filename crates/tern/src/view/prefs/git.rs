@@ -22,13 +22,13 @@ use stencil_git::{
 	repos::Opening,
 	settings::{GitSettings, MIN_INITIAL_COMMITS, Profile},
 };
-use stencil_icons::Icon;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use stencil_kit::prefs::{row, save_soon, stack};
 use stencil_kit::{
 	focus::{self, Axis},
 	prefs::{self as kit, Steps, actions, save, section, segmented, stepper, switch, text},
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, Key as KeyName, NodeId, css::Property as P, ui};
 
 use super::Tern;
@@ -574,7 +574,7 @@ fn ssh_keys(app: &mut Tern, sec: NodeId) {
 	ui!(ui, ctl =>
 		<button class="btn sm" on:click={|app: &mut Tern, _| {
 			let text = app.session.settings.git.ssh_public_key.clone();
-			let file = pathpick::expand(&text, stencil_platform::user::home().as_deref());
+			let file = pathpick::expand(&text, stencil_sys::user::home().as_deref());
 			match std::fs::read_to_string(&file) {
 				Ok(key) if !text.trim().is_empty() => menus::copy(app, key.trim()),
 				result => {

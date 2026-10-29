@@ -50,12 +50,12 @@
 //! they were ([`FADE_OUT_MS`], on a layer over the list, `.tn-vt-ghosts`)
 //! and rows that come fade in ([`FADE_IN_MS`]) as the others slide past.
 
-use stencil_icons::Icon;
 use stencil_kit::{
 	NavGroup, NavRow,
 	fuzzy::fuzzy,
 	motion::{Frame, OUT, flip, frames, timing},
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, InlineStyle, Key, NodeId, PointerButton, ScrollBlock,
 	anim::Fill,

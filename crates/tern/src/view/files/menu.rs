@@ -2,8 +2,8 @@
 //! ([`crate::view::menus`]): a row's (file, folder or several items), the
 //! empty area's and the header ⋯ button's.
 
-use stencil_icons::Icon;
 use stencil_kit::MenuItem;
+use stencil_tern_icons::Icon;
 use stencil_ui::NodeId;
 
 use super::{

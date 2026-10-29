@@ -23,6 +23,7 @@ use stencil_db::sqlite::{
 	ops::{Op, Reply, Ticket},
 };
 use stencil_kit::{FieldHandle, TextField};
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component as _, EventKind, Key, NodeId, Ui, ui};
 
 use super::{Chord, SqliteView, tab, title, with_current};

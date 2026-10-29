@@ -5,8 +5,8 @@
 //! user dismissed the picker.
 
 use mlua::{AnyUserData, Lua, Table, UserDataMethods, Value};
-use stencil_icons::Icon;
 use stencil_plugins::vm::Awaitable;
+use stencil_tern_icons::Icon;
 
 use super::{Cx, borrow};
 use crate::view::{

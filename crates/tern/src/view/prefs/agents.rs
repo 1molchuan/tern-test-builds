@@ -16,13 +16,13 @@ use std::{collections::BTreeMap, rc::Rc};
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use stencil_acp::catalog::{Agent, Launch, Source};
-use stencil_icons::Icon;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use stencil_kit::prefs::actions;
 use stencil_kit::{
 	MenuItem,
 	prefs::{self as kit, row, section, segmented, switch, text},
 };
+use stencil_tern_icons::Icon;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use stencil_ui::{Event, NodeId, Ui};
 use stencil_ui::{EventKind, ui};

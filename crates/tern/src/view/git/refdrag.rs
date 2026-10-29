@@ -18,6 +18,7 @@
 //! of the repository in its `data-repo`; [`attach`] makes one draggable
 //! too.
 
+use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, NodeId, PointerButton, css::Property as P, paint, ui};
 
 use super::{Origin, menus::RefTarget};
@@ -128,7 +129,7 @@ fn drag_move(app: &mut Tern, ev: &mut Event) {
 	if app.git.drag.is_none() {
 		return;
 	}
-	if app.ui.input.pressed() != Some(PointerButton::Primary) {
+	if app.ui.input().pressed() != Some(PointerButton::Primary) {
 		cancel(app);
 		return;
 	}

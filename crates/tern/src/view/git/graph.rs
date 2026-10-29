@@ -41,8 +41,8 @@ use stencil_git::{
 	ops::Op,
 	repo::Selection,
 };
-use stencil_icons::Icon;
 use stencil_kit::{MenuItem, Theme};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, InlineStyle, Items, Key, NodeId, PaintCx, PointerButton, ScrollBehavior, Tag,
 	css::{Length, Property as P, TransformFn},

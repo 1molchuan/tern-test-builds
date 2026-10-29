@@ -22,8 +22,8 @@
 //! - without `rev`, the file's hub says what it is ([`file::stat`]); a PDF,
 //!   video or audio file on this machine shows from disk, one on another host
 //!   is streamed to a [`LocalCopy`] first; anything else up to
-//!   [`stencil_editor::limits::FULL`] is read whole and classified by its
-//!   content ([`Kind::sniff`]);
+//!   [`stencil_code::limits::FULL`] is read whole and classified by its
+//!   content ([`stencil_editor::sniff`]);
 //! - with `rev`, the repository holding the file's directory reads git object
 //!   `<rev>:<path in the repository>` where it runs
 //!   ([`RepoSession::read_blob`](stencil_git::repo::RepoSession::read_blob),
@@ -64,19 +64,19 @@ use std::{
 	sync::Arc,
 };
 
+use stencil_code::{Kind, limits::FULL};
 use stencil_editor::{
-	EditorHost, ImageMut, Kind, MediaMut, MediaView, SNIFF_LEN,
+	EditorHost, ImageMut, MediaMut, MediaView, SNIFF_LEN,
 	file::human_size,
-	limits::FULL,
 	media::{self, Link, Media, Zoom},
 };
 use stencil_git::{
 	asset::Blob,
 	repos::{Opening, Place},
 };
-use stencil_icons::Icon;
 use stencil_kit::MenuItem;
 use stencil_term::{NamedMedia, SurfaceId, SurfaceMode};
+use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, Ui, ui};
 use stencil_window::grammar::Grammar;
 #[cfg(not(target_arch = "wasm32"))]
@@ -811,7 +811,7 @@ fn show_bytes(app: &mut Tern, id: u64, bytes: &Arc<[u8]>) {
 	let Some(file) = h.file.clone() else {
 		return;
 	};
-	let kind = Kind::sniff(&file.path, &bytes[..bytes.len().min(SNIFF_LEN)]);
+	let kind = stencil_editor::sniff(&file.path, &bytes[..bytes.len().min(SNIFF_LEN)]);
 	if kind != Kind::External {
 		h.shot = Some(Arc::clone(bytes));
 		show(app, id, Media::of(kind, bytes, None));

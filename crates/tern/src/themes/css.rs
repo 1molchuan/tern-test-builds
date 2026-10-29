@@ -4,11 +4,11 @@
 //! builds on in a leading `@import "dark-gruvbox";`, any theme of the
 //! catalog (a CSS one too); without one it builds on omp's default for the
 //! appearance its `:root` `color-scheme` names, dark when it names neither.
-//! The view lays the sheets of the chain over the base's colors with every
-//! declaration `!important` ([`stencil_ui::Document::replace_overlay_sheet`]),
-//! so a theme restyles anything in Tern. What Tern draws or tells programs
-//! outside CSS (picker swatches, OSC 4/10/11/12 answers) follows its `:root`
-//! colors ([`Sheet::apply`]).
+//! The view lays the sheets of the chain over the base's colors in the
+//! override origin, every declaration `!important`
+//! ([`stencil_ui::SheetOrigin::Override`]), so a theme restyles anything in
+//! Tern. What Tern draws or tells programs outside CSS (picker swatches,
+//! OSC 4/10/11/12 answers) follows its `:root` colors ([`Sheet::apply`]).
 //!
 //! ```css
 //! @import "dark-gruvbox";

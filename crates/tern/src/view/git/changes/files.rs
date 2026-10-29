@@ -30,6 +30,7 @@ use stencil_git::{
 	repo::{OpenMode, RepoSession},
 	repos::Place,
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, Items, Key, NodeId, PointerButton, ScrollBlock, Tag, css::Property as P, ui,
 };

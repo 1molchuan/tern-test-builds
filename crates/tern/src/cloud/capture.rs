@@ -153,7 +153,7 @@ pub(super) fn temp_dir() -> Result<PathBuf, String> {
 		.duration_since(UNIX_EPOCH)
 		.map_or_default(|d| d.as_nanos());
 	let dir = std::env::temp_dir().join(format!("tern-cloud-{}-{nanos}", std::process::id()));
-	stencil_platform::fs::private_dirs()
+	stencil_sys::fs::private_dirs()
 		.create(&dir)
 		.map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
 	Ok(dir)

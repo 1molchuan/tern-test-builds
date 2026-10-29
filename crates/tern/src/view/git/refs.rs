@@ -32,8 +32,8 @@ use stencil_git::{
 	ops::Op,
 	repos::Place,
 };
-use stencil_icons::Icon;
 use stencil_kit::{DotState, NavGroup, NavGroupHandle, StatusDot};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, Key, NodeId, PointerButton, ScrollBlock,
 	css::{Keyword as K, Property as P},

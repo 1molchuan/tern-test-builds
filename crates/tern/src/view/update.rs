@@ -25,11 +25,11 @@
 use std::{fmt, str::FromStr};
 
 use serde_json::{Value, json};
-use stencil_icons::Icon;
 use stencil_kit::{
 	ToastLevel,
 	prefs::{actions, section as prefs_section, switch},
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, TimerId, Ui, ui};
 use stencil_window::{
 	CommandError, Settle,

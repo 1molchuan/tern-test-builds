@@ -1621,7 +1621,7 @@ impl Gesture for Select {
 
 #[cfg(test)]
 mod tests {
-	use stencil_ui::PointerType;
+	use stencil_ui::{Code, PointerType};
 
 	use super::*;
 	use crate::{
@@ -2349,7 +2349,7 @@ mod tests {
 		feed(&mut select, &mut core, 'd', &mouse(150.0, 150.0, 0.0));
 		feed(&mut select, &mut core, 'm', &mouse(200.0, 150.0, 10.0));
 		feed(&mut select, &mut core, 'm', &mouse(250.0, 150.0, 20.0));
-		select.key(&mut core, &Key::Other(58), alt, true);
+		select.key(&mut core, &Key::Other(Code::AltLeft), alt, true);
 		assert_eq!(count(&core), 2);
 		assert_eq!(at(&core, id), DVec2::new(100.0, 100.0), "the original goes back");
 		let copy = core.selection[0];
@@ -2377,7 +2377,7 @@ mod tests {
 		feed(&mut select, &mut core, 'm', &mouse(250.0, 170.0, 20.0));
 		assert_eq!(at(&core, id), DVec2::new(200.0, 120.0));
 		// Shift goes down without the pointer moving: the move locks to x.
-		assert!(!select.key(&mut core, &Key::Other(56), SHIFT, true));
+		assert!(!select.key(&mut core, &Key::Other(Code::ShiftLeft), SHIFT, true));
 		assert_eq!(at(&core, id), DVec2::new(200.0, 100.0));
 		feed(&mut select, &mut core, 'u', &with(SHIFT, mouse(250.0, 170.0, 30.0)));
 	}

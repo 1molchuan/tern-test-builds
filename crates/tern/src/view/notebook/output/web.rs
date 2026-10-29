@@ -16,6 +16,7 @@ use std::{
 #[cfg(not(target_arch = "wasm32"))]
 use rustc_hash::FxHasher;
 use stencil_ui::{EventKind, InlineStyle, NodeId, PointerButton, Tag, Ui, css::Property as P};
+use stencil_webview::{WebDocument as _, WebEvent};
 
 use crate::view::Tern;
 
@@ -193,8 +194,8 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, url: &str, isolated: bool) {
 	// The page's last reported height.
 	let reported: Rc<Cell<Option<f32>>> = Rc::default();
 	let (fixed, last) = (Rc::clone(&manual), Rc::clone(&reported));
-	ui.on(page, EventKind::WebView, move |app: &mut Tern, ev| {
-		let Some(stencil_ui::WebEvent::Title(title)) = &ev.web else {
+	ui.on(page, EventKind::Native, move |app: &mut Tern, ev| {
+		let Some(WebEvent::Title(title)) = WebEvent::of(ev) else {
 			return;
 		};
 		let Some(h) = reported_height(title) else {

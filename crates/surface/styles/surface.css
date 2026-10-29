@@ -263,7 +263,7 @@ mark.sf-mark {
 	border-radius: 3px;
 	box-shadow: 0 0 0 1px rgb(from var(--accent) r g b/10%);
 }
-/* a misspelled word: the text fields' spelling dots (2px every 3px, `--spelling-error-color`) along its foot */
+/* a misspelled word: dots like the text fields' spelling marks (2px every 3px, in `--spelling-error-color`) along its foot */
 .sf-t-typo {
 	background: radial-gradient(
 			circle,

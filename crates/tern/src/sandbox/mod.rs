@@ -211,7 +211,7 @@ fn parse(words: impl IntoIterator<Item = OsString>) -> Result<Args, Usage> {
 /// sessions' state) in: `<cache>/sandbox/<name>`.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn state_dir(name: &str) -> Option<std::path::PathBuf> {
-	stencil_platform::user::Env::current()
+	stencil_sys::user::Env::current()
 		.cache_dir("Tern")
 		.map(|cache| cache.join("sandbox").join(name))
 }

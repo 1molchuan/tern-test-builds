@@ -16,11 +16,12 @@ use stencil_db::sqlite::{
 	conn::{Entry, Source},
 	ops::Engine,
 };
-use stencil_editor::{
+use stencil_code::{
 	CodeMut, CodeView, DocMut, Document, FileMeta, Kind, Layout, MenuContext, WrapMode,
 	keys::Chord as CodeChord,
 };
 use stencil_kit::{MenuItem, Segmented, SegmentedHandle};
+use stencil_tern_icons::Icon;
 use stencil_textbuf::Rope;
 use stencil_ui::{Component, NodeId, Ui, ui};
 
@@ -339,7 +340,7 @@ pub fn find(app: &mut Tern, id: u64) -> bool {
 		return false;
 	};
 	log.code
-		.open_find(ui, doc, stencil_editor::find::Mode::Find, false);
+		.open_find(ui, doc, stencil_code::find::Mode::Find, false);
 	tracing::debug!(block = id, "sql log find");
 	true
 }
@@ -371,7 +372,7 @@ pub fn set_source(app: &mut Tern, id: u64, source: Source) {
 	app.render();
 }
 
-/// The log's code view with its document (`EditorHost::code` for
+/// The log's code view with its document (`CodeHost::code` for
 /// [`SLOT`]).
 pub fn code(app: &mut Tern, id: u64) -> Option<CodeMut<'_, Tern>> {
 	let Tern { ui, stage, .. } = app;
@@ -380,7 +381,7 @@ pub fn code(app: &mut Tern, id: u64) -> Option<CodeMut<'_, Tern>> {
 	Some(CodeMut { ui, view: &mut log.code, doc: DocMut::Ref(doc) })
 }
 
-/// The log's context menu (`EditorHost::menu` for [`SLOT`]): copy,
+/// The log's context menu (`CodeHost::menu` for [`SLOT`]): copy,
 /// select all, find, clear.
 pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 	let MenuContext::Text { selection, .. } = *at else {
@@ -393,19 +394,19 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 			.sub("⌘C")
 			.disabled(!selection)
 			.on_click(move |app: &mut Tern| {
-				stencil_editor::code::command(app, code_id, 0, stencil_ui::EditCommand::Copy);
+				stencil_code::command(app, code_id, 0, stencil_ui::EditCommand::Copy);
 			}),
 		MenuItem::new("Select All")
 			.sub("⌘A")
 			.disabled(empty)
 			.on_click(move |app: &mut Tern| {
-				stencil_editor::code::command(app, code_id, 0, stencil_ui::EditCommand::SelectAll);
+				stencil_code::command(app, code_id, 0, stencil_ui::EditCommand::SelectAll);
 			}),
 		MenuItem::separator(),
 		MenuItem::new("Find…")
 			.sub("⌘F")
 			.on_click(move |app: &mut Tern| {
-				stencil_editor::code::run_chord(app, code_id, 0, CodeChord::Find(false));
+				stencil_code::run_chord(app, code_id, 0, CodeChord::Find(false));
 			}),
 		MenuItem::separator(),
 		MenuItem::new("Clear")

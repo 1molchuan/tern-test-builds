@@ -219,7 +219,7 @@ fn ask_again() -> Option<String> {
 /// login shell doesn't answer.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn survey(root: &Root) -> Option<Other> {
-	let home = stencil_platform::user::home()?;
+	let home = stencil_sys::user::home()?;
 	let path = login_path()?;
 	survey_in(root, &home, path)
 }
@@ -254,7 +254,7 @@ pub(super) fn survey_in(root: &Root, home: &Path, path: &str) -> Option<Other> {
 /// while the login shell doesn't answer, what `state` says Tern made stays.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn link(root: &Root, state: &State) -> Linked {
-	let (Some(home), Some(path)) = (stencil_platform::user::home(), login_path()) else {
+	let (Some(home), Some(path)) = (stencil_sys::user::home(), login_path()) else {
 		let exe = root.command();
 		let link = state
 			.link
@@ -363,7 +363,7 @@ fn place(root: &Root, home: &Path, path: &str, made: Option<&Path>) -> Linked {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn unlink(root: &Root, state: &State) {
 	let exe = root.command();
-	let mut spots: Vec<PathBuf> = stencil_platform::user::home().map_or_default(|home| {
+	let mut spots: Vec<PathBuf> = stencil_sys::user::home().map_or_default(|home| {
 		firstrun::bin_dirs(&home)
 			.into_iter()
 			.map(|dir| dir.join(super::EXE))
@@ -482,7 +482,7 @@ impl UserPath for MemoryPath {
 /// `Path`, then the user's, each folder's `omp` by `PATHEXT`'s order.
 #[cfg(windows)]
 pub(super) fn survey(root: &Root) -> Option<Other> {
-	let home = stencil_platform::user::home().unwrap_or_default();
+	let home = stencil_sys::user::home().unwrap_or_default();
 	let search = registry::search_path()?;
 	let bin = root.bin().to_string_lossy().into_owned();
 	let mut ours = false;

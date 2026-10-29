@@ -1,7 +1,7 @@
 //! The General, Terminal, Sessions and Advanced pages.
 
-use stencil_icons::Icon;
 use stencil_kit::prefs::{Steps, actions, row, section, segmented, stack, stepper, switch, text};
+use stencil_tern_icons::Icon;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use stencil_ui::Event;
 use stencil_ui::{Modifiers, NodeId, ui};
@@ -925,7 +925,7 @@ fn omp_folder(app: &mut Tern, sec: NodeId) {
 	use crate::view::git::pathpick;
 
 	let value = app.session.settings.omp_dir.clone();
-	let home = stencil_platform::user::home();
+	let home = stencil_sys::user::home();
 	let automatic = crate::themes::Source::automatic();
 	let placeholder = automatic
 		.as_ref()

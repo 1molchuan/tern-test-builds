@@ -62,6 +62,7 @@ use stencil_kit::{
 	ToastLevel, TypeAhead,
 	motion::{OUT, flip, timing},
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, Items, NodeId, PointerButton, ScrollBlock, TimerId,
 	anim::{AnimId, Fill},
@@ -222,7 +223,7 @@ pub struct TreeView {
 	/// The filter field shows.
 	filter_on:    bool,
 	/// An Open folder… dialog is up.
-	dialog:       Option<stencil_window::DialogId>,
+	dialog:       Option<stencil_system::DialogId>,
 	/// The active file auto-reveal last revealed.
 	revealed:     Option<FileRef>,
 	/// A compact row's earlier segment the row acts on (row, folder,
@@ -939,7 +940,7 @@ fn sync_plugin_buttons(app: &mut Tern) {
 	let ui = &mut app.ui;
 	ui.clear_children(host);
 	for b in &buttons {
-		let icon = stencil_surface::icons::named(&b.icon).unwrap_or(stencil_icons::Icon::Puzzle);
+		let icon = stencil_surface::icons::named(&b.icon).unwrap_or(stencil_tern_icons::Icon::Puzzle);
 		let button = ui!(ui, host =>
 			<button class="icon-btn ft-hb ft-rv ft-plugin" data-plugin={b.plugin.clone()}
 				data-id={b.id.clone()} title={b.title.clone()}
@@ -1276,11 +1277,11 @@ pub fn collapse_all(app: &mut Tern) {
 
 /// Picks a local folder and pins it (Open folder…).
 pub fn open_folder(app: &mut Tern) {
-	let id = app.system.open_dialog(stencil_window::OpenDialog {
+	let id = app.system.open_dialog(stencil_system::OpenDialog {
 		title: Some(String::from("Open folder")),
 		button: Some(String::from("Open")),
-		pick: stencil_window::Pick::Directories,
-		..stencil_window::OpenDialog::default()
+		pick: stencil_system::Pick::Directories,
+		..stencil_system::OpenDialog::default()
 	});
 	app.tree.dialog = Some(id);
 }
@@ -1289,14 +1290,14 @@ pub fn open_folder(app: &mut Tern) {
 /// the dialog was ours.
 pub fn dialog(
 	app: &mut Tern,
-	id: stencil_window::DialogId,
-	result: &stencil_window::DialogResult,
+	id: stencil_system::DialogId,
+	result: &stencil_system::DialogResult,
 ) -> bool {
 	if app.tree.dialog != Some(id) {
 		return ops::dialog(app, id, result);
 	}
 	app.tree.dialog = None;
-	if let stencil_window::DialogResult::Open { files, .. } = result
+	if let stencil_system::DialogResult::Open { files, .. } = result
 		&& let Some(path) = files.first()
 	{
 		open_dir(app, &FileRef { host: hosts::LOCAL, path: path.clone() });

@@ -22,6 +22,7 @@
 use stencil_surface::find::{self as surface_find, Query};
 use stencil_term::Marker;
 use stencil_termview::{Align, Target};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, InlineStyle, Key, NodeId,
 	css::{Calc, Length, Property as P, TransformFn},

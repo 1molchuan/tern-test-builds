@@ -111,7 +111,7 @@ pub struct Save {
 
 /// Creates `dir` (and its parents) private to this user.
 fn create_dir(dir: &Path) -> io::Result<()> {
-	stencil_platform::fs::private_dirs()
+	stencil_sys::fs::private_dirs()
 		.recursive(true)
 		.create(dir)
 }

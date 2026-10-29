@@ -2,13 +2,13 @@
 //! pinch, hover card, box menu), the functions sheet (pick, sort), the
 //! search, the thread picker and the bar's switches.
 
-use stencil_icons::Icon;
 use stencil_kit::MenuItem;
-use stencil_platform::profile::{Label, short};
+use stencil_tern_icons::Icon;
 use stencil_ui::{Event, Key, PointerButton, ScrollBlock};
 
 use super::{ProfilerView, Show, Sort, Tern, functions};
 use crate::{
+	profiling::{Label, short},
 	session::Pane,
 	view::{menus, vrows},
 };
@@ -206,7 +206,7 @@ fn tip(app: &mut Tern, id: u64, node: Option<u32>, vx: f32, vy: f32) {
 		Label::Thread(_) => String::from("thread"),
 		Label::Root => String::new(),
 	};
-	let samples = |s: u64| stencil_editor::find::thousands(usize::try_from(s).unwrap_or(usize::MAX));
+	let samples = |s: u64| stencil_code::find::thousands(usize::try_from(s).unwrap_or(usize::MAX));
 	let total = format!("{}  {}", functions::share(n.total, whole), samples(n.total));
 	let own = format!("{}  {}", functions::share(n.own, whole), samples(n.own));
 	let (tname, tfrom, ttotal, town, graph) =
@@ -435,12 +435,12 @@ fn node_menu(app: &mut Tern, id: u64, node: u32, x: f32, y: f32) {
 		MenuItem::new("Copy Name")
 			.lead(Icon::Copy)
 			.sub("⌘C")
-			.on_click(move |app: &mut Tern| app.ui.input.copied = Some(name.clone())),
+			.on_click(move |app: &mut Tern| app.ui.copy(name.clone())),
 	);
 	items.push(
 		MenuItem::new("Copy Stack")
 			.lead(Icon::Stack)
-			.on_click(move |app: &mut Tern| app.ui.input.copied = Some(stack.join("\n"))),
+			.on_click(move |app: &mut Tern| app.ui.copy(stack.join("\n"))),
 	);
 	if focus != 0 {
 		let parent = tree.nodes[focus as usize].parent;

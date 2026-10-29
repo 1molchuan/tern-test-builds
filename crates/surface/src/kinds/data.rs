@@ -52,8 +52,8 @@ use std::{
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use serde_json::{Value, json};
-use stencil_icons::Icon;
 use stencil_term::{Kind, Node};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	EventKind, HasUi, InlineStyle, NodeId, Tag, Ui,
 	css::{Length, Property as P, TrackSize, Value as CssValue},

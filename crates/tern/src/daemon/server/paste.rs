@@ -17,7 +17,7 @@ use std::{
 };
 
 use bytes::Bytes;
-use stencil_platform::user::Env;
+use stencil_sys::user::Env;
 use xxhash_rust::xxh3::xxh3_64;
 
 use super::Daemon;
@@ -79,7 +79,7 @@ fn save(png: &[u8]) -> io::Result<PathBuf> {
 		.cache_dir("Tern")
 		.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no cache folder"))?
 		.join("pastes");
-	stencil_platform::fs::private_dirs()
+	stencil_sys::fs::private_dirs()
 		.recursive(true)
 		.create(&dir)?;
 	prune(&dir);

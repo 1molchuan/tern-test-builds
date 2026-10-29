@@ -101,7 +101,7 @@ impl PutJob {
 			{
 				fs::create_dir_all(parent)?;
 			}
-			stencil_platform::fs::private_files()
+			stencil_sys::fs::private_files()
 				.write(true)
 				.create(true)
 				.truncate(true)
@@ -135,10 +135,7 @@ fn attachments(target: &Path) {
 	if target.parent().and_then(Path::parent) != Some(dir.as_path()) {
 		return;
 	}
-	match stencil_platform::fs::private_dirs()
-		.recursive(true)
-		.create(&dir)
-	{
+	match stencil_sys::fs::private_dirs().recursive(true).create(&dir) {
 		Ok(()) => super::paste::prune(&dir),
 		Err(error) => tracing::warn!(%error, "cannot make the attachments folder"),
 	}

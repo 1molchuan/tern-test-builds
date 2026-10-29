@@ -11,8 +11,8 @@
 use std::io;
 
 use serde::{Deserialize, Serialize};
-use stencil_platform::process::Signal;
 use stencil_procs::Snapshot;
+use stencil_sys::process::Signal;
 
 /// What a window asks a process session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -12,7 +12,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use crate::bounded::{self, Bounded};
+use stencil_thread::bounded::{self, Bounded};
 
 /// How long `gh` or the credential helper gets to answer.
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -33,7 +33,7 @@ fn gh() -> Option<String> {
 	if let Some(env) = stencil_login::env::pane("gh", &args) {
 		command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
 	}
-	stencil_platform::console::windowless(&mut command).args(args);
+	stencil_sys::console::windowless(&mut command).args(args);
 	match bounded::output(command, None, Instant::now() + TIMEOUT, LIMIT) {
 		Ok(out) => Some(String::from_utf8_lossy(&out).trim().to_owned()).filter(|t| !t.is_empty()),
 		Err(Bounded::NotFound) => {
@@ -55,7 +55,7 @@ fn credential() -> Option<String> {
 	if let Some(env) = stencil_login::env::pane("git", &args) {
 		command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
 	}
-	stencil_platform::console::windowless(&mut command)
+	stencil_sys::console::windowless(&mut command)
 		.env("GIT_TERMINAL_PROMPT", "0")
 		.env("GCM_INTERACTIVE", "never")
 		.args(args);

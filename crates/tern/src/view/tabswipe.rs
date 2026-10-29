@@ -16,6 +16,7 @@
 //! three-finger swipe (a lone `Ended`) switches directly. Two fingers stay
 //! a git block's back / forward.
 
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, InlineStyle, NodeId, ScrollPhase, SwipeDirection, SwipeKind,
 	css::{Property as P, TransformFn},

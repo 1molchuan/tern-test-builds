@@ -30,8 +30,9 @@ use stencil_editor::{
 	EditorHost, ImageMut, ImageView, Zoom,
 	media::{copy_color, copy_image},
 };
-use stencil_icons::Icon;
-use stencil_kit::{MarkdownView, MenuItem};
+use stencil_kit::MenuItem;
+use stencil_markdown_view::MarkdownView;
+use stencil_tern_icons::Icon;
 use stencil_ui::{Event, Key, Modifiers, NodeId, ui};
 
 use super::Tern;
@@ -145,7 +146,7 @@ pub fn open(app: &mut Tern, shots: Vec<Shot>, at: usize) {
 /// Shows mermaid diagram `source` large (a figure's Open): drawn for the
 /// overlay's dark theme as a vector, so it pans and zooms sharp.
 pub fn open_diagram(app: &mut Tern, source: &str) {
-	let Some(svg) = stencil_kit::diagram_svg(source, stencil_kit::Theme::Dark) else {
+	let Some(svg) = stencil_diagram_view::diagram_svg(source, stencil_kit::Theme::Dark) else {
 		return;
 	};
 	let name = String::from("Mermaid diagram");
@@ -160,7 +161,7 @@ pub fn open_diagram(app: &mut Tern, source: &str) {
 /// say "Copied" and copy nothing.
 pub fn hooked(view: MarkdownView<Tern>) -> MarkdownView<Tern> {
 	view
-		.on_copy(|app: &mut Tern, text: &str| app.ui.input.copied = Some(text.to_owned()))
+		.on_copy(|app: &mut Tern, text: &str| app.ui.copy(text.to_owned()))
 		.on_open(|app: &mut Tern, _, source: &str, _| {
 			// After the click finishes bubbling, as surfaces' figures open
 			// it (their asks run after the event).
@@ -263,7 +264,7 @@ fn key(app: &mut Tern, ev: &mut Event) {
 	ev.stop();
 }
 
-/// Whether the lightbox's view gives `key` up to it ([`EditorHost::keeps`]):
+/// Whether the lightbox's view gives `key` up to it ([`CodeHost::keeps`](stencil_code::CodeHost::keeps)):
 /// plain ←/→ while there are images to step to.
 pub fn keeps(app: &Tern, key: &Key, mods: Modifiers) -> bool {
 	let plain = !mods.meta && !mods.ctrl && !mods.alt;

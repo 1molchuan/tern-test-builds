@@ -15,7 +15,8 @@
 
 use std::fmt::Write as _;
 
-use stencil_icons::Icon;
+use stencil_effects::glyph::DocumentGlyphEffects as _;
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, NodeId, Ui,
 	css::{Keyword as K, Property as P},

@@ -21,7 +21,7 @@ use stencil_board::Board;
 use stencil_editor::Load;
 use stencil_kit::ToastLevel;
 use stencil_textbuf::{ChangeSet, Rope, Side};
-use stencil_window::FileFilter;
+use stencil_system::FileFilter;
 
 use super::{BoardView, Phase};
 use crate::{

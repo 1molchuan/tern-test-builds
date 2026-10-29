@@ -79,7 +79,7 @@ pub use global::{Origin, Other};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use stencil_encoding::hex;
-use stencil_platform::user::Env;
+use stencil_sys::user::Env;
 use stencil_thread::Wake;
 
 use crate::{account, update};
@@ -799,7 +799,7 @@ pub fn version_in(out: &[u8]) -> Option<String> {
 fn run_version(file: &Path) -> Option<String> {
 	let mut command = std::process::Command::new(file);
 	command.arg("--version");
-	let out = crate::bounded::output(command, None, Instant::now() + VERSION_TIMEOUT, 4096)
+	let out = stencil_thread::bounded::output(command, None, Instant::now() + VERSION_TIMEOUT, 4096)
 		.inspect_err(|e| tracing::debug!(error = ?e, "other omp's version unknown"))
 		.ok()?;
 	version_in(&out)
@@ -1038,10 +1038,10 @@ fn switch(root: &Root, version: &str) -> io::Result<()> {
 	fs::create_dir_all(&bin)?;
 	let staged = bin.join(format!(".{EXE}.link-{}", std::process::id()));
 	let _ = fs::remove_file(&staged);
-	stencil_platform::fs::symlink(
+	stencil_sys::fs::symlink(
 		Path::new("..").join("versions").join(version),
 		&staged,
-		stencil_platform::fs::LinkTo::File,
+		stencil_sys::fs::LinkTo::File,
 	)?;
 	fs::rename(&staged, root.command()).inspect_err(|_| {
 		let _ = fs::remove_file(&staged);

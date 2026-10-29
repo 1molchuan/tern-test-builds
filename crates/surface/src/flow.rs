@@ -52,7 +52,7 @@ pub fn skippable<A: HasUi>(cx: &Cx<'_, A>, node: &Node, style: InlineStyle) -> I
 		return style;
 	}
 	let main = cx.st.regions[0];
-	let cols = cx.cols(cx.ui.node(main).layout.width);
+	let cols = cx.cols(cx.ui.node(main).layout().width);
 	let px = cx
 		.st
 		.css(view::content_rows(doc, node, cols).max(1.0) * cx.st.line);

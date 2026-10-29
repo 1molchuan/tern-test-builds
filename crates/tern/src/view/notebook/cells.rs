@@ -20,9 +20,10 @@
 
 use std::path::Path;
 
-use stencil_editor::{CodeView, Layout, WrapMode};
-use stencil_kit::{MarkdownHandle, MarkdownView};
+use stencil_code::{CodeView, Layout, WrapMode};
+use stencil_markdown_view::{MarkdownHandle, MarkdownView};
 use stencil_notebook::CellKind;
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, Key, NodeId, Ui, ui};
 
 use super::{

@@ -50,12 +50,12 @@ pub mod world;
 
 use std::{cell::RefCell, fmt::Write as _, rc::Rc};
 
-use stencil_icons::Icon;
 use stencil_kit::{MenuItem, Segmented, SegmentedHandle};
 use stencil_screen::{
 	Display, Failure, FailureKind, Mirror, Os, Region,
 	proto::{Cursor, Event, Open, Request},
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event as UiEvent, EventKind, ImageKey, NodeId, Ui,
 	css::{Length, Property as P},
@@ -681,7 +681,7 @@ pub fn poll(app: &mut Tern) {
 /// Takes `view`'s events and frames; whether its chrome may have changed.
 fn receive(
 	ui: &mut Ui<Tern>,
-	system: &mut stencil_window::System,
+	system: &mut stencil_system::System,
 	view: &mut ScreenView,
 	control: bool,
 ) -> bool {

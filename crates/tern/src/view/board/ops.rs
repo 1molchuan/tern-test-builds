@@ -8,8 +8,8 @@
 //! hidden one keeps it where it was.
 
 use stencil_board::{Board, CardId};
-use stencil_icons::Icon;
 use stencil_kit::{MenuItem, ToastLevel};
+use stencil_tern_icons::Icon;
 use stencil_ui::{Event, Key, PointerButton};
 
 use super::{BoardView, Phase, io, render};

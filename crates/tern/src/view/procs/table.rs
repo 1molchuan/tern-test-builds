@@ -6,8 +6,9 @@ use std::{
 	collections::{HashMap, HashSet},
 };
 
-use stencil_icons::{Icon, IconHandle};
+use stencil_icons::IconHandle;
 use stencil_procs::{Proc, State};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, NodeId, Tag, Ui,
 	css::{BgSize, Length, Property as P, Value},

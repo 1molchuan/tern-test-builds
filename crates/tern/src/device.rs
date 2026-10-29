@@ -9,9 +9,9 @@
 
 use std::{io, path::Path};
 
-use stencil_window::Secrets;
+use stencil_secrets::Secrets;
 
-use crate::sshkey::{self, PrivateKey};
+use stencil_sshkey::{self as sshkey, PrivateKey};
 
 /// The secure-store account holding the key.
 pub const ACCOUNT: &str = "device-key";
@@ -111,7 +111,7 @@ mod tests {
 
 	#[test]
 	fn the_key_is_made_once_and_an_imported_one_replaces_it() {
-		let secrets = stencil_window::secrets();
+		let secrets = stencil_secrets::secrets();
 		let first = key(&secrets).expect("generate");
 		assert_eq!(public_line(&key(&secrets).expect("reload")), public_line(&first));
 		let dir = std::env::temp_dir().join(format!("tern-device-{}", std::process::id()));

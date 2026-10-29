@@ -15,7 +15,7 @@
 //! mermaid fence it leaves open shows as code
 //! ([`MarkdownView::streaming`]) and becomes a diagram once it closes or the
 //! stream ends, so no half-written diagram is laid out per append. An SVG
-//! fence instead draws as it arrives ([`stencil_kit::figure`]), in the
+//! fence instead draws as it arrives ([`stencil_diagram_view::figure`]), in the
 //! surface's colors (`--fig-*` from the theme's `--omp-*`, `content.css`).
 //!
 //! An image (`![alt](src)`) resolves through the host ([`crate::Env::images`],
@@ -61,7 +61,8 @@ use std::{
 	rc::{Rc, Weak},
 };
 
-use stencil_kit::{MarkdownHandle, MarkdownView, figure, markdown::OnImage};
+use stencil_diagram_view::figure;
+use stencil_markdown_view::{MarkdownHandle, MarkdownView, OnImage};
 use stencil_markdown::{Block, Definitions, Options};
 use stencil_term::{Kind, Node};
 use stencil_termview::pathlink::{self, Found};
@@ -253,7 +254,7 @@ fn standalone_figure<A: 'static>(ui: &Ui<A>, fig: NodeId) -> Option<String> {
 	let palette = figure::palette_at(ui, fig)?;
 	let page = ui
 		.node(fig)
-		.style
+		.style()
 		.computed
 		.var_color("--page")?
 		.to_rgba8()
@@ -496,8 +497,8 @@ pub fn block_of<A: 'static>(ui: &Ui<A>, m: &Mounted, el: NodeId) -> Option<Markd
 		.inclusive_ancestors(el)
 		.find(|&n| ui.node(n).tag() == Some(Tag::Table))
 		.and_then(|table| copied_table(ui, view.root, table, &chunk.src, &state.defs));
-	let figure = stencil_kit::figure::source_at(ui, el)
-		.zip(stencil_kit::figure::palette_at(ui, el))
+	let figure = stencil_diagram_view::figure::source_at(ui, el)
+		.zip(stencil_diagram_view::figure::palette_at(ui, el))
 		.filter(|_| inside(view.root));
 	Some(MarkdownAt { markdown: chunk.src.trim_end().to_owned(), diagram, figure, table, tex })
 }

@@ -1202,7 +1202,7 @@ mod tests {
 	#[test]
 	fn a_cell_whose_ink_overflows_its_room_rasterizes_smaller() {
 		// Ioskeley Mono Term has no `nf-fa-question_circle` (U+F059); the
-		// built-in Symbols Nerd Font draws it 0.92 em of ink wide, where a
+		// registered Symbols Nerd Font draws it 0.92 em of ink wide, where a
 		// cell is 0.6 em: half a cell over whatever follows it.
 		const SIZE: f32 = 13.0;
 		// Ioskeley Mono Term advances 0.6 em: 7.8 px cells at 13 px.
@@ -1342,7 +1342,8 @@ mod tests {
 	}
 
 	/// A font system with the repository's Ioskeley Mono Term (Regular and
-	/// Medium) and Excalifont (one upright face).
+	/// Medium), Excalifont (one upright face) and the Nerd Fonts symbols for
+	/// private-use characters, as Tern registers them.
 	fn fonts() -> FontSystem {
 		let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts"));
 		let mut fonts = FontSystem::new();
@@ -1355,6 +1356,7 @@ mod tests {
 				.add_face(family, &dir.join(file), weight, false)
 				.unwrap();
 		}
+		crate::add_symbols(&mut fonts);
 		fonts
 	}
 
@@ -1426,27 +1428,27 @@ mod tests {
 		};
 		let shaped = |frame: &Frame| frame.rows.iter().filter(|row| row.shaped.is_some()).count();
 		ui.flush();
-		frame.sync_faces(&ui.node(rows).style.computed, 0);
+		frame.sync_faces(&ui.node(rows).style().computed, 0);
 		shape(&mut frame);
 		// Painted again unchanged: the rows keep their shaping.
-		frame.sync_faces(&ui.node(rows).style.computed, 0);
+		frame.sync_faces(&ui.node(rows).style().computed, 0);
 		assert_eq!(shaped(&frame), 3);
 		// The host's Font weight on an ancestor (Tern's stage) after rows
 		// were painted: they shape again in it.
 		ui.style(body).var("--tv-weight", 600u32);
 		ui.flush();
-		assert_eq!(ui.node(rows).style.computed.number(P::FontWeight), Some(600.0));
-		frame.sync_faces(&ui.node(rows).style.computed, 0);
+		assert_eq!(ui.node(rows).style().computed.number(P::FontWeight), Some(600.0));
+		frame.sync_faces(&ui.node(rows).style().computed, 0);
 		assert_eq!(shaped(&frame), 0);
 		// So does a new family.
 		shape(&mut frame);
 		ui.style(body).var("--tv-font", "monospace");
 		ui.flush();
-		frame.sync_faces(&ui.node(rows).style.computed, 0);
+		frame.sync_faces(&ui.node(rows).style().computed, 0);
 		assert_eq!(shaped(&frame), 0);
 		// And a face registered for characters the rows drew as boxes.
 		shape(&mut frame);
-		frame.sync_faces(&ui.node(rows).style.computed, 1);
+		frame.sync_faces(&ui.node(rows).style().computed, 1);
 		assert_eq!(shaped(&frame), 0);
 	}
 

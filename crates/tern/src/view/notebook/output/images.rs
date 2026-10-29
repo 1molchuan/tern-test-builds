@@ -29,7 +29,7 @@ use std::{
 use rustc_hash::{FxHashMap, FxHasher};
 use stencil_encoding::base64::{decode_forgiving, decode_head};
 use stencil_image::{Format, Limits, PremulBitmap};
-use stencil_kit::markdown::{OnImage, Picture};
+use stencil_markdown_view::{OnImage, Picture};
 use stencil_notebook::MimeBundle;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::{Builder, Qos};
@@ -37,7 +37,7 @@ use stencil_ui::{
 	ImageKey, Ui,
 	gfx::{self, ImageData, ImageFormat},
 };
-use stencil_window::DialogId;
+use stencil_system::DialogId;
 
 use crate::{
 	session::hosts::{self, HostId},
@@ -196,7 +196,7 @@ struct State {
 	results:  Option<Results>,
 	/// The decodes queued in the cooperative work queue.
 	#[cfg(target_arch = "wasm32")]
-	tasks:    Vec<stencil_editor::work::Handle<Done>>,
+	tasks:    Vec<stencil_code::work::Handle<Done>>,
 	/// Wakes the window when a job is done.
 	wake:     stencil_thread::Wake,
 	/// Use counter.
@@ -502,7 +502,7 @@ impl State {
 		let wake = self.wake.clone();
 		self
 			.tasks
-			.push(stencil_editor::work::spawn(Decode(Some(job)), wake));
+			.push(stencil_code::work::spawn(Decode(Some(job)), wake));
 	}
 
 	/// The bytes for `key` came (decoded next), or why they didn't.
@@ -616,10 +616,10 @@ fn read_file(path: &Path) -> Result<Vec<u8>, String> {
 struct Decode(Option<Job>);
 
 #[cfg(target_arch = "wasm32")]
-impl stencil_editor::work::Task for Decode {
+impl stencil_code::work::Task for Decode {
 	type Out = Done;
 
-	fn run(&mut self, _budget: &stencil_editor::work::Budget, out: &mut Vec<Done>) -> bool {
+	fn run(&mut self, _budget: &stencil_code::work::Budget, out: &mut Vec<Done>) -> bool {
 		if let Some(job) = self.0.take() {
 			let _span = tracing::debug_span!("notebook_image").entered();
 			let result = run(&job.source);

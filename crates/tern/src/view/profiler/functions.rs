@@ -4,11 +4,13 @@
 
 use std::cmp::Reverse;
 
-use stencil_platform::profile::{Function, Profile, compact, short};
 use stencil_ui::{NodeId, Tag, Ui, css::Length};
 use stencil_window::grammar::Grammar;
 
-use crate::view::Tern;
+use crate::{
+	profiling::{Function, Profile, compact, short},
+	view::Tern,
+};
 
 /// What the sheet sorts by, by its name in world commands and `state`
 /// (`profile sort total`).

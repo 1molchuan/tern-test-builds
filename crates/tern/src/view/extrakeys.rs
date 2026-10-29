@@ -219,7 +219,7 @@ fn held_key(app: &mut Tern, ev: &mut Event) {
 /// character.
 fn press(app: &mut Tern, key: Key, held: Held) {
 	let mods = modifiers(app, held);
-	let (code, unshifted) = stencil_platform::us_physical(key);
+	let (code, unshifted) = key.us_physical();
 	let physical = Physical { code, unshifted };
 	let typed = match key {
 		Key::Char(c) => Some(c),

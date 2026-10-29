@@ -166,7 +166,7 @@ const fn apple_command(key: &Key, m: Modifiers) -> Option<EditCommand> {
 pub(super) fn focused_grid(app: &Tern) -> Option<u64> {
 	app.ui
 		.focused()
-		.is_some_and(|n| app.ui.has_class(n, "tv-input") && app.ui.node(n).input.preedit.is_none())
+		.is_some_and(|n| app.ui.has_class(n, "tv-input") && app.ui.node(n).input().preedit.is_none())
 		.then(|| app.session.focus_id())
 		.flatten()
 }
@@ -281,8 +281,8 @@ pub fn reply_quote(app: &Tern, id: u64) -> Option<String> {
 	// Text selected in the dock is the composer's own or its chips'.
 	let in_dock = app
 		.ui
-		.input
-		.selection
+		.input()
+		.selection()
 		.is_some_and(|s| app.ui.ancestors(s.anchor.node).any(|a| a == dock));
 	if in_dock {
 		return None;
@@ -352,7 +352,7 @@ fn apply(app: &mut Tern, op: EditOp<'_>) -> bool {
 		term.respond(|s| s.surface_event(event));
 	}
 	if let Some(text) = edited.copy {
-		ui.input.copied = Some(text);
+		ui.copy(text);
 	}
 	app.render();
 	true
@@ -424,26 +424,26 @@ mod tests {
 
 	#[test]
 	fn clipboard_chords_read_non_latin_letters_as_their_us_keys() {
-		use stencil_ui::Physical;
-		// Korean 2-Set types ㅊ and ㅌ on the C and X keys (kVK_ANSI_C,
-		// kVK_ANSI_X), a Russian layout с and ч.
-		let press = |c: char, code: u16, mods| KeyPress {
+		use stencil_ui::{Code, Physical};
+		// Korean 2-Set types ㅊ and ㅌ on the C and X keys, a Russian layout
+		// с and ч.
+		let press = |c: char, code: Code, mods| KeyPress {
 			key: Key::Char(c),
 			mods,
-			physical: Physical { code: Some(code), unshifted: Some(c) },
+			physical: Physical { code, unshifted: Some(c) },
 		};
 		let cmd = mods(false, false, true);
 		let apple = |p: &KeyPress| press_command(Keyboard::Apple, p);
-		assert_eq!(apple(&press('ㅊ', 0x08, cmd)), Some(EditCommand::Copy));
-		assert_eq!(apple(&press('ㅌ', 0x07, cmd)), Some(EditCommand::Cut));
-		assert_eq!(apple(&press('с', 0x08, cmd)), Some(EditCommand::Copy));
-		assert_eq!(apple(&press('ㅁ', 0x00, cmd)), Some(EditCommand::SelectAll));
+		assert_eq!(apple(&press('ㅊ', Code::KeyC, cmd)), Some(EditCommand::Copy));
+		assert_eq!(apple(&press('ㅌ', Code::KeyX, cmd)), Some(EditCommand::Cut));
+		assert_eq!(apple(&press('с', Code::KeyC, cmd)), Some(EditCommand::Copy));
+		assert_eq!(apple(&press('ㅁ', Code::KeyA, cmd)), Some(EditCommand::SelectAll));
 		// Hosts of PC keyboards report Ctrl as `meta`.
 		for keyboard in [Keyboard::Windows, Keyboard::Linux] {
-			assert_eq!(press_command(keyboard, &press('ч', 0x07, cmd)), Some(EditCommand::Cut));
+			assert_eq!(press_command(keyboard, &press('ч', Code::KeyX, cmd)), Some(EditCommand::Cut));
 		}
 		// A Latin layout keeps its own letters: AZERTY's `a` on the US Q key.
-		assert_eq!(apple(&press('a', 0x0c, cmd)), Some(EditCommand::SelectAll));
+		assert_eq!(apple(&press('a', Code::KeyQ, cmd)), Some(EditCommand::SelectAll));
 	}
 
 	#[test]

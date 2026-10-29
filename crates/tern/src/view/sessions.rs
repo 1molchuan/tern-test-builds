@@ -3,6 +3,7 @@
 //! A press opens the palette's Sessions scope, the session switcher (⌃⌘K); a
 //! pane dropped on it breaks out into a new tab of the session.
 
+use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, ui};
 
 use super::{Tern, commands::Command, palette, panedrag, tabbar};

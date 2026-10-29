@@ -30,8 +30,8 @@
 //! inside it ([`Cx::opened`]): whenever its open state flips they refit.
 
 use serde_json::Value;
-use stencil_icons::Icon;
 use stencil_term::{Kind, Node};
+use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, HasUi, Key, NodeId, Tag, Ui, css::Length};
 
 use crate::{

@@ -161,11 +161,11 @@ pub fn file_marks(
 	app: &mut Tern,
 	id: u64,
 	lines: usize,
-	hunks: &[(usize, usize, stencil_editor::code::git::Kind)],
+	hunks: &[(usize, usize, stencil_code::git::Kind)],
 	cur: Option<usize>,
 	view: (f32, f32),
 ) {
-	use stencil_editor::code::git::Kind;
+	use stencil_code::git::Kind;
 	let dark = app.theme == stencil_kit::Theme::Dark;
 	let Some((mini, node)) = surface(app, id).map(|d| (Rc::clone(&d.body.mini), d.n.mini)) else {
 		return;

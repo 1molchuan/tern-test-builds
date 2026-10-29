@@ -693,7 +693,7 @@ fn tree_key(app: &mut Tern, key: &Key, m: Modifiers, now: f64) -> bool {
 			super::ops::trash_selection(app);
 			true
 		},
-		Key::Other(0x78) if !cmd => {
+		Key::F(2) if !cmd => {
 			super::ops::rename_cursor(app);
 			true
 		},

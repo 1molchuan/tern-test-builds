@@ -14,7 +14,7 @@ use std::{
 	str::FromStr,
 };
 
-use stencil_encoding::hex;
+use stencil_encoding::{base32, hex};
 
 /// The UDP port `tern remote serve` listens on ("TERN" on a phone keypad).
 pub const DEFAULT_PORT: u16 = 8376;
@@ -74,55 +74,6 @@ impl HostSpec {
 /// case).
 pub(super) fn endpoint_id(text: &str) -> Option<[u8; 32]> {
 	hex::decode_array(text.as_bytes())
-}
-
-/// The 32 bytes a 52-character RFC 4648 base32 endpoint id (either case, no
-/// padding, the spare low bits zero) encodes.
-fn base32_id(text: &str) -> Option<[u8; 32]> {
-	if text.len() != 52 {
-		return None;
-	}
-	let mut out = [0; 32];
-	let (mut acc, mut bits, mut at) = (0u32, 0u32, 0);
-	for c in text.bytes() {
-		let value = match c.to_ascii_uppercase() {
-			c @ b'A'..=b'Z' => c - b'A',
-			c @ b'2'..=b'7' => c - b'2' + 26,
-			_ => return None,
-		};
-		acc = acc << 5 | u32::from(value);
-		bits += 5;
-		if bits >= 8 {
-			bits -= 8;
-			*out.get_mut(at)? = u8::try_from(acc >> bits & 0xff).ok()?;
-			at += 1;
-			acc &= (1 << bits) - 1;
-		}
-	}
-	(at == 32 && acc == 0).then_some(out)
-}
-
-/// `id` as the 52-character lowercase RFC 4648 base32 endpoint id that
-/// [`base32_id`] reads: shorter than hex, so a "Connect from mobile" code
-/// carries it in fewer QR modules ([`super::pair::Link`]).
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) fn base32_text(id: &[u8; 32]) -> String {
-	const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
-	let mut out = String::with_capacity(52);
-	let (mut acc, mut bits) = (0u32, 0u32);
-	for &byte in id {
-		acc = acc << 8 | u32::from(byte);
-		bits += 8;
-		while bits >= 5 {
-			bits -= 5;
-			out.push(char::from(ALPHABET[usize::try_from(acc >> bits & 31).unwrap_or_default()]));
-		}
-		acc &= (1 << bits) - 1;
-	}
-	if bits > 0 {
-		out.push(char::from(ALPHABET[usize::try_from(acc << (5 - bits) & 31).unwrap_or_default()]));
-	}
-	out
 }
 
 /// Whether `bytes` is an Ed25519 public key (a point on the curve), as an
@@ -190,7 +141,7 @@ impl FromStr for HostSpec {
 			Some((id, port)) if !id.contains(':') => (id, Some(port)),
 			_ => (rest, None),
 		};
-		if let Some(bytes) = endpoint_id(id).or_else(|| base32_id(id)) {
+		if let Some(bytes) = endpoint_id(id).or_else(|| base32::decode_array(id.as_bytes())) {
 			if !valid_key(&bytes) {
 				return Err(ParseError::BadEndpointId);
 			}

@@ -19,7 +19,7 @@ use stencil_kit::ToastLevel;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use stencil_notebook::store;
 use stencil_notebook::{Notebook, store::Export};
-use stencil_window::{DialogId, DialogResult, FileFilter, MessageBox, MessageKind};
+use stencil_system::{DialogId, DialogResult, FileFilter, MessageBox, MessageKind};
 
 use super::{Phase, kernel, model::Model};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]

@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-/// Secret-store account (`stencil_window::secrets()`) holding the
+/// Secret-store account (`stencil_secrets::secrets()`) holding the
 /// self-hosted E2B API key.
 pub const API_KEY_ACCOUNT: &str = "e2b-api-key";
 

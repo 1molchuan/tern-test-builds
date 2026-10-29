@@ -16,8 +16,8 @@ use stencil_git::{
 	ops::Op,
 	repo::{AiAsk, AiPanel, AiState, RepoSession},
 };
-use stencil_icons::Icon;
-use stencil_kit::MarkdownView;
+use stencil_markdown_view::MarkdownView;
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, NodeId,
 	css::{Keyword as K, Property as P},

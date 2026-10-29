@@ -5,7 +5,7 @@
 //! ([`Settings::auto_secure_input`]) or always
 //! ([`Settings::secure_keyboard_entry`]: the app menu's checkbox, the
 //! palette's Toggle Secure Keyboard Entry). The window asks for it
-//! ([`stencil_window::System::set_secure_input`]), which holds only while
+//! ([`stencil_system::System::set_secure_input`]), which holds only while
 //! the window is focused; a lock badge in the focused pane's corner says
 //! it is on ([`Settings::secure_input_indication`]). On every platform the
 //! cursor of a pane waiting for a password draws as a lock.

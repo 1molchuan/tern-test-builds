@@ -33,7 +33,7 @@ const RETRY: Duration = Duration::from_secs(1);
 /// socket_path_in`], never `-admin`: an elevated service and an unelevated
 /// one would take the same UDP port) with `-remote` added.
 fn path() -> Option<PathBuf> {
-	let socket = crate::daemon::socket_path_in(stencil_platform::user::Env::current())?;
+	let socket = crate::daemon::socket_path_in(stencil_sys::user::Env::current())?;
 	let mut name = socket.into_os_string();
 	name.push("-remote");
 	Some(PathBuf::from(name))
@@ -134,7 +134,7 @@ pub(super) fn stop(wait: Duration) -> Result<bool, String> {
 		.write_all(STOP)
 		.map_err(|e| format!("Couldn't ask Tern's remote service to stop: {e}"))?;
 	drop(stream);
-	if stencil_platform::process::exited_within(pid, wait) {
+	if stencil_sys::process::exited_within(pid, wait) {
 		Ok(true)
 	} else {
 		Err(format!("Tern's remote service (pid {pid}) didn't stop"))

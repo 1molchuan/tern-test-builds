@@ -33,9 +33,11 @@ use bytes::Bytes;
 use flume::{Receiver, RecvTimeoutError, Sender};
 use parking_lot::Mutex;
 use stencil_files::proto as fs;
+use stencil_sys::user::Env;
 #[cfg(target_os = "macos")]
-use stencil_platform::{AgentError, user::Env};
+use stencil_platform::AgentError;
 use stencil_screen::{Mirror, proto as screen};
+use stencil_sys::user::Env;
 use stencil_term::{
 	CaptureFormat, Config, Inbox, Link, Mods, MouseAction, MouseButton, PromptConfig, RelayedBlob,
 	RelayedImage, Screen, Terminal,
@@ -4144,7 +4146,7 @@ impl ProcsSession {
 
 	/// Sends `signal` to each of `targets` (id, name) on the host; how it
 	/// went comes as a [`super::procs::ProcsReply::Signaled`].
-	pub fn signal(&self, signal: stencil_platform::process::Signal, targets: Vec<(u32, String)>) {
+	pub fn signal(&self, signal: stencil_sys::process::Signal, targets: Vec<(u32, String)>) {
 		send_procs(&self.shared, self.id, &super::procs::ProcsRequest::Signal { signal, targets });
 	}
 
@@ -4833,7 +4835,7 @@ fn gone_within(socket: &Path, wait: Duration) -> bool {
 /// accepts connections after both signals.
 #[cfg(unix)]
 fn stop(pid: u32, socket: &Path) -> Result<(), String> {
-	use stencil_platform::process::{Signal, signal};
+	use stencil_sys::process::{Signal, signal};
 
 	outlive_pane(socket);
 	for sent in [Signal::Terminate, Signal::Kill] {
@@ -4854,7 +4856,7 @@ fn stop(pid: u32, socket: &Path) -> Result<(), String> {
 /// `TERN_PANE_SOCKET` names that socket), which it is about to stop: the
 /// shell passes SIGHUP on to its jobs as the daemon ends it, and the
 /// signal's default action would end this window with them. SIGHUP is
-/// caught and left unread ([`stencil_platform::signal`]) rather than set to
+/// caught and left unread ([`stencil_sys::signal`]) rather than set to
 /// `SIG_IGN`, which every program this process starts from then on would
 /// inherit.
 #[cfg(unix)]
@@ -4862,7 +4864,7 @@ fn outlive_pane(socket: &Path) {
 	if std::env::var_os(PANE_SOCKET_ENV).is_none_or(|own| Path::new(&own) != socket) {
 		return;
 	}
-	if let Err(error) = stencil_platform::signal::catch(&[libc::SIGHUP]) {
+	if let Err(error) = stencil_sys::signal::catch(&[libc::SIGHUP]) {
 		tracing::warn!(%error, "cannot outlive the pane's hang-up");
 	}
 }
@@ -4876,7 +4878,7 @@ fn outlive_pane(socket: &Path) {
 /// could not be opened or terminated, or did not exit).
 #[cfg(windows)]
 fn stop(pid: u32, socket: &Path) -> Result<(), String> {
-	use stencil_platform::process::{Signal, signal};
+	use stencil_sys::process::{Signal, signal};
 
 	// A failure (the daemon may be exiting already) shows in whether the
 	// pipe goes.
@@ -4932,7 +4934,7 @@ pub(super) fn start_daemon(exe: &Path, socket: &Path) -> io::Result<()> {
 		command.process_group(0);
 		// SAFETY: `restore` is async-signal-safe. The daemon's shells get
 		// the user's open-file limit, not the one this process raised to.
-		unsafe { command.pre_exec(stencil_platform::open_files::restore) };
+		unsafe { command.pre_exec(stencil_sys::open_files::restore) };
 	}
 	#[cfg(windows)]
 	{
@@ -4941,7 +4943,7 @@ pub(super) fn start_daemon(exe: &Path, socket: &Path) -> io::Result<()> {
 		use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, DETACHED_PROCESS};
 		// No new process group: it would start the daemon ignoring Ctrl+C,
 		// which each pane spawn has to undo for its program
-		// (`stencil_platform::console::heed_ctrl_c`).
+		// (`stencil_sys::console::heed_ctrl_c`).
 		command.creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW);
 	}
 	let mut child = command.spawn().inspect_err(|error| {

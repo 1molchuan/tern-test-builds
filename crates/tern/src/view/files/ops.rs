@@ -17,7 +17,8 @@ use stencil_files::{
 };
 use stencil_kit::{TREE_ROW, ToastLevel};
 use stencil_ui::{Event, EventKind, Key, NodeId, Tag, css::Property as P};
-use stencil_window::{ClipboardData, DialogId, DialogResult, MessageBox, MessageKind};
+use stencil_system::{DialogId, DialogResult, MessageBox, MessageKind};
+use stencil_window::ClipboardData;
 
 use super::{Tern, file, input};
 use crate::{

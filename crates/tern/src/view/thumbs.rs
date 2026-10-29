@@ -41,7 +41,7 @@ use std::{
 
 use stencil_term::SurfaceId;
 use stencil_ui::{
-	AttrValue, InlineStyle, NodeId, NodeKind, PaintCx, Painter,
+	AttrValue, InlineStyle, NodeId, NodeKind, PaintCx, Painter, Retention,
 	css::{Length, Property as P},
 	gfx,
 	snapshot::SnapshotError,
@@ -766,6 +766,7 @@ pub fn take(app: &mut Tern, tab: u64, panes: &[(u64, Rect)]) {
 		for (root, ..) in old.panes {
 			if app.ui.contains(root) {
 				app.ui.remove_class(root, "still");
+				super::stage::retime_still(&mut app.ui, root);
 			}
 		}
 	}
@@ -774,6 +775,7 @@ pub fn take(app: &mut Tern, tab: u64, panes: &[(u64, Rect)]) {
 	let mut recordings = Vec::with_capacity(roots.len());
 	for (at, ((root, r), &(id, _))) in roots.into_iter().zip(panes).enumerate() {
 		app.ui.add_class(root, "still");
+		super::stage::retime_still(&mut app.ui, root);
 		app.ui
 			.record_fragment_then(root, move |app: &mut Tern, recorded| {
 				arrived(app, tab, token, at, recorded);
@@ -854,11 +856,13 @@ pub fn retire(app: &mut Tern) {
 			.any(|t| t.panes.iter().any(|&(r, ..)| r == root));
 		if !taking && app.ui.contains(root) {
 			app.ui.remove_class(root, "still");
+			super::stage::retime_still(&mut app.ui, root);
 		}
 	}
 }
 
 fn freeze_page(app: &mut Tern, id: u64) -> bool {
+	use stencil_webview::WebDocument as _;
 	if cfg!(target_arch = "wasm32") {
 		return false;
 	}
@@ -1055,7 +1059,7 @@ fn native_recorded(
 	recorded: Recorded,
 ) {
 	if app.ui.contains(body) {
-		app.ui.set_fragment(body, false);
+		app.ui.set_retention(body, Retention::NONE);
 	}
 	let Some(native) = app
 		.thumbs

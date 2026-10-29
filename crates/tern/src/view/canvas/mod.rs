@@ -50,13 +50,11 @@ use stencil_canvas::{
 		Pasteboard, Standard,
 	},
 };
-use stencil_icons::Icon;
 use stencil_kit::{MenuItem, Theme, ToastLevel};
+use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, Ui, ui};
-use stencil_window::{
-	Accelerator, Action, Clipboard, ClipboardData, DialogId, DialogResult, FileFilter, Menu,
-	OpenDialog, Submenu,
-};
+use stencil_system::{DialogId, DialogResult, FileFilter, OpenDialog};
+use stencil_window::{Accelerator, Action, Clipboard, ClipboardData, Menu, Submenu};
 
 use super::{Tern, keymap::CanvasChord};
 use crate::{
@@ -1070,7 +1068,7 @@ fn export_dialog(app: &mut Tern, id: u64, what: Export) {
 		Export::Svg => ("Export as SVG", "Export", "svg", "SVG image"),
 		Export::Canvas => ("Save as canvas file", "Save", export::EXTENSION, "Canvas file"),
 	};
-	let dialog = app.system.save_dialog(stencil_window::SaveDialog {
+	let dialog = app.system.save_dialog(stencil_system::SaveDialog {
 		title:       Some(String::from(title)),
 		message:     None,
 		button:      Some(String::from(button)),

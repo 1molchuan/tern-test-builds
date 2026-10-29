@@ -17,7 +17,7 @@
 //! Markdown and raw cells holding matches show their source while the bar
 //! is open (rendered again when it closes); every mounted editor paints the
 //! matches with its own find marks
-//! ([`stencil_editor::CodeView::mark_matches`]). Collapsed headings hiding the
+//! ([`stencil_code::CodeView::mark_matches`]). Collapsed headings hiding the
 //! current match expand.
 //!
 //! Replace and Replace all are cell operations: Undo cell operation (Z in
@@ -29,8 +29,9 @@ use std::{
 	ops::Range,
 };
 
-use stencil_editor::find::thousands;
+use stencil_code::find::thousands;
 use stencil_notebook::CellKind;
+use stencil_tern_icons::Icon;
 use stencil_textbuf::{
 	Rope, Selection, Selections,
 	search::{Matcher, Query},

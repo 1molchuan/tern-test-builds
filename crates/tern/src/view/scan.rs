@@ -13,7 +13,7 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use parking_lot::Mutex;
-use stencil_platform::camera::{self, Camera, CameraError, Frame};
+use stencil_platform::camera::{self, Camera, CameraConfig, CameraError, Crop, Frame};
 use stencil_thread::Wake;
 use stencil_ui::{
 	Event, ImageKey, Key, NodeId, PaintCx, Painter,
@@ -26,6 +26,12 @@ use crate::daemon::remote::pair::is_pair_link;
 
 /// How long "That's not a Tern code" stays after the last such frame (ms).
 const OTHER_MS: f64 = 2500.0;
+
+/// The scanner's frames: the center square, as luma to read and RGBA to
+/// show, at most 720 px (enough for a code across a third of the picture,
+/// little enough to convert every frame).
+const CAMERA: CameraConfig =
+	CameraConfig { crop: Crop::CenterSquare, max_side: 720, luma: true, rgba: true };
 
 /// The sheet's state.
 #[derive(Default)]
@@ -156,9 +162,9 @@ fn run(app: &mut Tern) {
 	let inbox = Arc::clone(&app.scan.inbox);
 	let wake = app.scan.wake.clone();
 	let sink = Box::new(move |frame: Frame| {
-		let read = read(&frame.luma, frame.side as usize);
+		let read = read(&frame.luma, frame.width as usize);
 		let mut held = inbox.lock();
-		held.frame = Some((frame.side, frame.rgba));
+		held.frame = Some((frame.width, frame.rgba));
 		match read {
 			Some(Read::Pair(link)) => {
 				held.link.get_or_insert(link);
@@ -169,7 +175,7 @@ fn run(app: &mut Tern) {
 		drop(held);
 		wake.wake();
 	});
-	app.scan.phase = match camera::open(sink) {
+	app.scan.phase = match camera::open(CAMERA, sink) {
 		Ok(camera) => {
 			app.scan.camera = Some(camera);
 			Phase::Starting

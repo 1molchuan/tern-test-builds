@@ -15,7 +15,7 @@ use stencil_git::{
 	ops::Op,
 	repo::RepoSession,
 };
-use stencil_icons::Icon;
+use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, NodeId, ui};
 
 use super::{

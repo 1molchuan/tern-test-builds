@@ -9,7 +9,7 @@
 //! a modifier belongs to it. A focused grid hands every key that resolves
 //! to a Tern action or a sequence to the app ([`kept`], through
 //! `TermHost::grid_keeps`); everything else goes to the program. A file
-//! view does the same ([`kept_in_file`], through `EditorHost::keeps`) and
+//! view does the same ([`kept_in_file`], through `CodeHost::keeps`) and
 //! runs the editor chords the key resolves to ([`code_chord`],
 //! [`markdown_chord`]). What programs read (`text:` bindings,
 //! `scroll_top_at_shell`) applies only while a grid has focus, the latter
@@ -135,7 +135,7 @@
 //! | ⌦ ⌫ | discard the whole file (asks first) |
 //!
 //! **File blocks.** While a file block has focus, its view owns the editing
-//! keys (the table in `stencil_editor::keys`): copy/paste/cut, find and its
+//! keys (the table in `stencil_code::keys`): copy/paste/cut, find and its
 //! steps, ⌃⇧↑↓ (add a caret above/below in text), page and document
 //! scrolling, ⌘↑↓ (document start/end), ⌘D (add the next occurrence in
 //! text; split right stays on the header and the palette), ⌘L (select
@@ -159,10 +159,12 @@
 
 mod git;
 
-use stencil_editor::{Mode, keys::Chord as CodeChord, markdown::keys::Chord as MarkdownChord};
+use stencil_code::{Mode, keys::Chord as CodeChord};
+use stencil_editor::markdown::keys::Chord as MarkdownChord;
 use stencil_termview::{GridMut, TermHost as _};
 use stencil_ui::{
-	EditCommand, Event, EventKind, InputEvent, Key, KeyPress, Modifiers, NodeId, Shortcut, Tag, Ui,
+	Code, EditCommand, Event, EventKind, InputEvent, Key, KeyPress, Modifiers, NodeId, Shortcut,
+	Tag, Ui,
 };
 
 use super::{
@@ -173,14 +175,8 @@ use super::{
 	menus, palette, prefs, tabbar,
 };
 
-/// The macOS key code of the left Option key (`kVK_Option`), which every
-/// host reports its left Alt key as.
-const OPTION: u16 = 0x3a;
-/// The macOS key codes of the modifier keys: `kVK_RightCommand` to
-/// `kVK_Function`.
-const FIRST_MODIFIER: u16 = 0x36;
-/// See [`FIRST_MODIFIER`].
-const LAST_MODIFIER: u16 = 0x3f;
+/// The left Option / Alt key.
+const OPTION: Key = Key::Other(Code::AltLeft);
 
 /// How long after a sequence moves focus or a divider its last key alone
 /// does it again (ms): tmux's `repeat-time` for its `bind -r` keys.
@@ -295,7 +291,7 @@ pub fn resolve(app: &Tern, press: &KeyPress) -> Option<Resolved> {
 /// no text field here), and the right Option types the layout's characters
 /// (`[` on German ⌥5; `macos-option-as-alt = left`).
 fn advance(app: &Tern, press: &KeyPress) -> (Option<Resolved>, Sequence) {
-	if matches!(press.key, Key::Other(FIRST_MODIFIER..=LAST_MODIFIER)) {
+	if matches!(press.key, Key::Other(code) if code.is_modifier()) {
 		return (None, app.sequence.clone());
 	}
 	let keymap = keymap::current();
@@ -588,12 +584,12 @@ pub fn closes_popover(app: &Tern, press: &KeyPress) -> bool {
 }
 
 /// Whether a focused file view hands `press` to the app
-/// (`EditorHost::keeps`).
+/// (`CodeHost::keeps`).
 pub fn kept_in_file(app: &Tern, press: &KeyPress) -> bool {
 	kept(app, press)
 }
 
-/// The code or hex view chord `press` runs (`EditorHost::chord`).
+/// The code or hex view chord `press` runs (`CodeHost::chord`).
 pub fn code_chord(app: &Tern, press: &KeyPress) -> Option<CodeChord> {
 	match resolve(app, press)? {
 		Resolved::Run(Action::Code(chord)) => Some(chord),
@@ -732,7 +728,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		return;
 	}
 	super::termlinks::modifiers(app, ev.mods);
-	if matches!(key, Key::Other(OPTION)) {
+	if matches!(key, OPTION) {
 		super::pip::option(app, true);
 	}
 	// The palette's own shortcuts still reach it while it is open: pressed
@@ -803,7 +799,7 @@ fn keyup(app: &mut Tern, ev: &mut Event) {
 	let Some(up) = ev.key_press() else {
 		return;
 	};
-	if matches!(up.key, Key::Other(OPTION)) || !ev.mods.alt {
+	if matches!(up.key, OPTION) || !ev.mods.alt {
 		super::pip::option(app, false);
 	}
 	let keymap = keymap::current();
@@ -828,8 +824,8 @@ fn numbers(shown: bool, press: &KeyPress, down: bool) -> bool {
 	let m = press.mods;
 	let others = m.ctrl || m.shift || m.meta;
 	match press.key {
-		Key::Other(OPTION) => down && !others,
-		Key::Other(FIRST_MODIFIER..=LAST_MODIFIER) => false,
+		OPTION => down && !others,
+		Key::Other(code) if code.is_modifier() => false,
 		_ => shown && m.alt && !m.right_alt && !others && (!down || digit(press)),
 	}
 }
@@ -916,7 +912,7 @@ pub(super) fn run(app: &mut Tern, action: Action) {
 			if let Some(id) = super::file::focused(app)
 				&& !stencil_editor::markdown::find_chord(app, id, chord)
 			{
-				stencil_editor::code::run_chord(app, id, 0, chord);
+				stencil_code::run_chord(app, id, 0, chord);
 			}
 		},
 		Action::Markdown(chord) => {
@@ -1083,8 +1079,8 @@ mod tests {
 		assert!(next(&map, &again, 1000.0 + 3.0 * REPEAT_MS, &right, all).is_none());
 	}
 
-	/// The left ⌘ key (`kVK_Command`; a PC's Ctrl, by role).
-	const CMD: Key = Key::Other(0x37);
+	/// The left ⌘ key (a PC's Ctrl, by role).
+	const CMD: Key = Key::Other(Code::MetaLeft);
 	const META: Modifiers = mods(false, false, false, true);
 
 	/// ⌘ pressed at `at` with `down` held and released `held` ms later with
@@ -1138,7 +1134,7 @@ mod tests {
 	/// A US keyboard's press of letter `c` (lowercase) with `mods` as the host
 	/// reports them, typing the capital with ⇧.
 	fn letter(c: char, mods: Modifiers) -> KeyPress {
-		let (code, unshifted) = stencil_platform::us_physical(stencil_platform::Key::Char(c));
+		let (code, unshifted) = Key::Char(c).us_physical();
 		let key = Key::Char(if mods.shift {
 			c.to_ascii_uppercase()
 		} else {
@@ -1314,7 +1310,7 @@ mod tests {
 				&mut app.ui,
 				parent,
 				1,
-				stencil_editor::Kind::Markdown,
+				stencil_code::Kind::Markdown,
 				Mode::Rendered,
 				true,
 				stencil_thread::Wake::Noop,
@@ -1391,7 +1387,7 @@ mod tests {
 	/// (PCs: Ctrl+Shift+[) still steps to the previous block.
 	#[test]
 	fn history_keys_go_back_in_a_browser_block_and_step_blocks_elsewhere() {
-		use stencil_ui::WebNav;
+		use stencil_webview::{WebDocument as _, WebNav};
 
 		use crate::view::keymap::BrowserKey;
 
@@ -1491,7 +1487,7 @@ mod tests {
 	fn numbers_show_while_left_option_alone_is_held() {
 		let alt = mods(false, false, true, false);
 		let chord = KeyPress::new;
-		let option = Key::Other(OPTION);
+		let option = OPTION;
 		// macOS and the web report ⌥'s own flag after the change, Wayland
 		// before it.
 		assert!(numbers(false, &chord(option.clone(), alt), true));
@@ -1511,15 +1507,15 @@ mod tests {
 		assert!(!numbers(true, &chord(Key::Backspace, alt), true), "⌥⌫");
 		assert!(!numbers(true, &chord(Key::Char('b'), alt), true), "⌥B");
 		let azerty_2 = KeyPress {
-			physical: Physical { code: Some(0x13), unshifted: Some('é') },
+			physical: Physical { code: Code::Digit2, unshifted: Some('é') },
 			..chord(Key::Char('é'), alt)
 		};
 		assert!(numbers(true, &azerty_2, true));
 		// Another modifier joining, before or after ⌥, hides them.
-		assert!(!numbers(true, &chord(Key::Other(FIRST_MODIFIER + 2), alt), true), "⇧ down");
+		assert!(!numbers(true, &chord(Key::Other(Code::ShiftLeft), alt), true), "⇧ down");
 		assert!(!numbers(true, &chord(Key::Char('2'), mods(false, false, true, true)), true));
 		assert!(!numbers(false, &chord(option, mods(true, false, true, false)), true));
 		// The right Option types characters: no numbers.
-		assert!(!numbers(false, &chord(Key::Other(OPTION + 3), alt), true));
+		assert!(!numbers(false, &chord(Key::Other(Code::AltRight), alt), true));
 	}
 }

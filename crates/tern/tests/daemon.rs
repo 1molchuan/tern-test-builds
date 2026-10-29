@@ -25,11 +25,11 @@ use std::{
 use bytes::Bytes;
 use json_script::JsonScript;
 use serde_json::json;
-use stencil_platform::process::{Signal, signal};
 use stencil_screen::{
 	Button, Buttons, FailureKind, Mods as ScreenMods,
 	proto::{Event as ScreenEvent, Open, Request as ScreenRequest},
 };
+use stencil_sys::process::{Signal, signal};
 use stencil_term::{CaptureFormat, Config, ProgressState, SurfaceEnv, Terminal};
 use stencil_tern::{
 	daemon::{

@@ -16,7 +16,7 @@ mod detail;
 use std::{fmt, rc::Rc};
 
 use stencil_git::repo::Selection;
-use stencil_icons::Icon;
+use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, ScrollBehavior, Ui, ui};
 
 use super::changes::files::{self, Lists, Sheet};

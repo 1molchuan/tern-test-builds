@@ -45,10 +45,12 @@
 
 use std::cmp::Ordering;
 
+use stencil_effects::glyph::DocumentGlyphEffects as _;
 use stencil_files::sort::natural_cmp;
-use stencil_icons::{Entry, Icon};
+use stencil_icons::Entry;
 use stencil_kit::fuzzy::fuzzy;
 use stencil_term::completion::{self, Found, Item, ItemKind, Request};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, InlineStyle, Key, Modifiers, NodeId, ScrollBlock, Ui,
 	css::Property as P, ui,
@@ -789,7 +791,7 @@ fn icon(item: &Item) -> Icon {
 		ItemKind::Env => return Icon::Key,
 		ItemKind::Other => return Icon::Type,
 	};
-	Icon::for_entry(last_part(&item.word).trim_end_matches('/'), entry)
+	Icon::from(stencil_icons::Icon::for_entry(last_part(&item.word).trim_end_matches('/'), entry))
 }
 
 #[cfg(test)]

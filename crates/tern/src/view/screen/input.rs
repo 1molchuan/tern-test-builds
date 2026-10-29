@@ -4,7 +4,7 @@
 //! Points speak the display's own px: viewport px to the canvas, the canvas
 //! to the frame's place in it ([`paint::placement`]), the frame to the
 //! display. A press outside the frame (the letterbox) stays here. Keys go
-//! by their physical position (macOS key codes, which every host reports,
+//! by their physical position (W3C key codes, which every host reports,
 //! to USB HID) with the modifiers held after them; text an input method
 //! commits, or a key without a position types, goes as text. A key goes one
 //! way or the other, never both: a key sent is consumed before it can type.
@@ -140,7 +140,7 @@ fn locate(ui: &mut Ui<Tern>, view: &ScreenView, x: f32, y: f32) -> Option<Spot> 
 /// Whether an input method composes in `view`'s input, which then shows
 /// what it composes (the text goes to the host once committed).
 fn composing(ui: &mut Ui<Tern>, view: &ScreenView) -> bool {
-	let on = ui.node(view.input).input.preedit.is_some();
+	let on = ui.node(view.input).input().preedit.is_some();
 	ui.toggle_class(view.input, "ime", on);
 	on
 }
@@ -368,7 +368,7 @@ pub fn key_down(app: &mut Tern, id: u64, ev: &mut Event) {
 	let Some(view) = app.stage.screen_mut(id) else {
 		return;
 	};
-	let Some(code) = ev.physical.code.and_then(Code::from_mac) else {
+	let Some(code) = Code::from_key(ev.physical.code) else {
 		ev.stop();
 		return;
 	};
@@ -395,7 +395,7 @@ pub fn key_up(app: &mut Tern, id: u64, ev: &mut Event) {
 		return;
 	};
 	composing(ui, view);
-	let Some(code) = ev.physical.code.and_then(Code::from_mac) else {
+	let Some(code) = Code::from_key(ev.physical.code) else {
 		return;
 	};
 	if modifier(code).is_none()
@@ -456,7 +456,7 @@ fn pass(app: &mut Tern, id: u64, ev: &mut Event) {
 	app.session.set_screen_control(id, true);
 	if let Some(view) = app.stage.screen_mut(id) {
 		view.released = None;
-		if let Some(code) = ev.physical.code.and_then(Code::from_mac) {
+		if let Some(code) = Code::from_key(ev.physical.code) {
 			tap(view, code, mods(ev.mods));
 		}
 	}

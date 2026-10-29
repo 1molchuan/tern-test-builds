@@ -104,7 +104,7 @@ impl Staging {
 	/// Makes the directory (owner only).
 	fn make(&mut self) -> io::Result<()> {
 		if !self.made {
-			stencil_platform::fs::private_dirs()
+			stencil_sys::fs::private_dirs()
 				.recursive(true)
 				.create(&self.dir)?;
 			self.made = true;
@@ -347,7 +347,7 @@ fn upload_name(upload: u64) -> String {
 
 /// A new staged file at `path` (owner only).
 fn create(path: &Path) -> io::Result<File> {
-	stencil_platform::fs::private_files()
+	stencil_sys::fs::private_files()
 		.write(true)
 		.create(true)
 		.truncate(true)

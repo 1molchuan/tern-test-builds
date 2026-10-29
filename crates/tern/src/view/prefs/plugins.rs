@@ -4,6 +4,7 @@
 
 use stencil_kit::prefs::{actions, row, section, switch};
 use stencil_plugins::catalog::{Entry, Status};
+use stencil_tern_icons::Icon;
 use stencil_ui::{Event, NodeId, ui};
 
 use super::Tern;

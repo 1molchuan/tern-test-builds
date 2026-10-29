@@ -40,7 +40,7 @@ pub fn choice() -> GpuChoice {
 	let choice = choice_in(Settings::saved_renderer(), dir().as_deref());
 	tracing::info!(?choice, "renderer");
 	#[cfg(windows)]
-	if let Some(root) = stencil_platform::user::Env::current().cache_dir("Tern") {
+	if let Some(root) = stencil_sys::user::Env::current().cache_dir("Tern") {
 		stencil_ui::gfx::set_shader_cache(shader_cache(&root.join(SHADERS), crate::VERSION));
 	}
 	#[cfg(target_os = "linux")]

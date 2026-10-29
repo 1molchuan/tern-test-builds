@@ -64,7 +64,7 @@ use std::{
 
 use bytes::Bytes;
 use flume::{Receiver, Sender};
-use stencil_platform::user::Env;
+use stencil_sys::user::Env;
 use stencil_term::{Config, Prompt, Screen};
 
 use self::file::Log;
@@ -893,14 +893,12 @@ fn write_all(path: &Path, rx: &Receiver<State>) {
 /// When the directory or the file cannot be written.
 pub(super) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 	if let Some(dir) = path.parent().filter(|d| !d.is_empty()) {
-		stencil_platform::fs::private_dirs()
-			.recursive(true)
-			.create(dir)?;
+		stencil_sys::fs::private_dirs().recursive(true).create(dir)?;
 	}
 	let tmp = path.with_added_extension("tmp");
 	// A dead writer's leftover may have other permissions.
 	let _ = std::fs::remove_file(&tmp);
-	let mut file = stencil_platform::fs::private_files()
+	let mut file = stencil_sys::fs::private_files()
 		.write(true)
 		.create_new(true)
 		.open(&tmp)?;

@@ -2,9 +2,9 @@
 //! logins.
 //!
 //! `tern remote serve` ([`serve`]) listens on UDP port [`DEFAULT_PORT`] and
-//! on iroh ([`overlay`]), authenticates each client, maps it to a local
-//! user through the access policy ([`policy`]), finds or starts that user's
-//! session daemon
+//! on iroh ([`stencil_net::overlay`]), authenticates each client, maps it
+//! to a local user through the access policy ([`access`]), finds or starts that
+//! user's session daemon
 //! ([`super`]) and proxies the client to it. A window connects with
 //! [`connect`] and gets the same [`Client`](super::client::Client) a local
 //! window has: panes, scrollback, structure, directory listings, several
@@ -56,9 +56,10 @@
 //! One QUIC connection per window ([`noq`], TLS 1.3 on *ring*): it
 //! survives address changes (roaming), keeps alive through NAT, and
 //! multiplexes every pane. It reaches the host one of two ways, behind one
-//! connection type ([`conn`]):
+//! connection type ([`stencil_net::Conn`]):
 //! - **Directly**: `host[:port]` ([`HostSpec`]) over UDP — the LAN, a public
-//!   address, a private network ([`network`]: a tailnet, Cloudflare Mesh).
+//!   address, a private network ([`stencil_net::Network`]: a tailnet,
+//!   Cloudflare Mesh).
 //! - **Over iroh**: `<endpoint id>` — the host key's public half — from
 //!   anywhere, without Tailscale. iroh punches through NATs where it can and
 //!   otherwise relays through `https://iroh.stencil.so`; the service
@@ -101,9 +102,9 @@
 //! screen sharing session (its `u64` session id, then everything the session
 //! reports), finished when the client closes the session, so frames never delay
 //! output or control replies. The server starts each connection with a 64 KiB
-//! congestion window ([`tls::INITIAL_WINDOW`]), so a welcome with several
-//! panes' screens goes out in the first round trip rather than at slow start's
-//! pace.
+//! congestion window ([`stencil_net::tls::INITIAL_WINDOW`]), so a welcome
+//! with several panes' screens goes out in the first round trip rather than
+//! at slow start's pace.
 //!
 //! Both sides send a keep-alive after a second without a packet, so a
 //! live connection is heard every second. A connection unheard for 3 s (or
@@ -117,8 +118,8 @@
 //! keeps its window and reconnects — the first attempt at once, then after
 //! 250 ms doubling to 2 s, each attempt's login given at most 4 s so a dead
 //! network gets fresh attempts often, a direct link's attempts guessing the
-//! round trip it last measured ([`tls::INITIAL_RTT`]) so a lost handshake
-//! packet is sent again after a few round trips rather than a second
+//! round trip it last measured ([`stencil_net::tls::INITIAL_RTT`]) so a lost
+//! handshake packet is sent again after a few round trips rather than a second
 //! (resuming TLS; the handshake's first flight carries its hello as 0-RTT
 //! when it can), re-authenticates, and resyncs from fresh snapshots
 //! ([`Update::Resync`](super::client::Update::Resync));
@@ -139,26 +140,28 @@
 //!
 //! # Authentication
 //!
-//! - **The server** proves itself with a host key ([`tls`]) generated on first
-//!   run. Clients pin its fingerprint trust-on-first-use in `known_hosts` in
-//!   Tern's config directory ([`known`]): first contact asks
-//!   ([`ConnectError::UnknownHost`]), a changed key is a hard error. Over iroh
-//!   the address *is* the key: iroh's TLS accepts only the endpoint id named,
-//!   so nothing is asked; the id's fingerprint is pinned (under the id), and a
-//!   host later reached by name that presents a key some pinned id names is
-//!   trusted and pinned under its name too.
-//! - **The client** proves who it is one of two ways ([`auth`]):
+//! - **The server** proves itself with a host key ([`stencil_net::NodeKey`])
+//!   generated on first run. Clients pin its fingerprint trust-on-first-use in
+//!   `known_hosts` in Tern's config directory ([`stencil_net::pins`]): first
+//!   contact asks ([`ConnectError::UnknownHost`]), a changed key is a hard
+//!   error. Over iroh the address *is* the key: iroh's TLS accepts only the
+//!   endpoint id named, so nothing is asked; the id's fingerprint is pinned
+//!   (under the id), and a host later reached by name that presents a key some
+//!   pinned id names is trusted and pinned under its name too.
+//! - **The client** proves who it is one of two ways
+//!   ([`proof::ssh`](stencil_net::proof::ssh)):
 //!   - an SSH key, from `ssh-agent` or a key file (honoring the host's
-//!     `IdentityAgent` and `IdentityFile` in `~/.ssh/config`, [`ssh_config`]),
-//!     signing a challenge that includes the TLS exporter of this very
-//!     connection (SSHSIG, namespace `tern-auth@stencil.so`); the key must be
-//!     listed in the target user's `authorized_keys`;
+//!     `IdentityAgent` and `IdentityFile` in `~/.ssh/config`,
+//!     [`ssh_config`](stencil_net::proof::ssh_config)), signing a challenge
+//!     that includes the TLS exporter of this very connection (SSHSIG,
+//!     namespace `tern-auth@stencil.so`); the key must be listed in the target
+//!     user's `authorized_keys`;
 //!   - Tailscale, when the policy turns it on (`tailscale = true`): a peer
 //!     whose connection arrived directly on this host's Tailscale interface
-//!     ([`network`]) is identified by Tailscale's `LocalAPI` `whois`
-//!     ([`tailscale`]), e.g. `alice@github`. Never over iroh, whatever path
-//!     it took, and never over Cloudflare Mesh, which says nothing of who
-//!     connects.
+//!     ([`stencil_net::Interfaces`]) is identified by Tailscale's `LocalAPI`
+//!     `whois` ([`stencil_net::tailscale`]), e.g. `alice@github`. Never
+//!     over iroh, whatever path it took, and never over Cloudflare Mesh, which
+//!     says nothing of who connects.
 //!
 //!   The policy then decides which local user that identity may act as.
 //!   The resulting [identity chain](super::identity) goes to the daemon,
@@ -182,13 +185,14 @@
 //!   any of them (withholding flow-control credit, say) loses its slot.
 //!   Tailscale lookups are few at once and each killed after 3 s. Failed
 //!   attempts are rate-limited per IPv4 address and per IPv6 `/64` (over iroh
-//!   per endpoint id), and in total ([`limit`]), and answered after a delay
-//!   with one undifferentiated "permission denied" (the client can tell only
-//!   what the protocol shows it: whether a key was challenged). Which check
-//!   failed — every offered key's fingerprint, whether the user's
-//!   `authorized_keys` lists it, whether an `[[allow]]` rule of which policy
-//!   file lets it act as the user, or the proof — goes to the service's log
-//!   alone. iroh connections share the same handshake slots and deadline.
+//!   per endpoint id), and in total ([`limit`](stencil_net::limit)), and
+//!   answered after a delay with one undifferentiated "permission denied" (the
+//!   client can tell only what the protocol shows it: whether a key was
+//!   challenged). Which check failed — every offered key's fingerprint, whether
+//!   the user's `authorized_keys` lists it, whether an `[[allow]]` rule of
+//!   which policy file lets it act as the user, or the proof — goes to the
+//!   service's log alone. iroh connections share the same handshake slots and
+//!   deadline.
 //! - **The relay and the pkarr server**: the relay forwards QUIC packets it
 //!   cannot read (TLS 1.3 end to end, the host's key checked by the client) and
 //!   learns only which endpoint ids talk, when and how much; pkarr records are
@@ -204,8 +208,9 @@
 //!   rather than widened; the system service reads a user's `authorized_keys`
 //!   only if it, `.ssh` and the home are the user's (or root's) and writable by
 //!   nobody else — a group of the user's alone counts as nobody, as for
-//!   Debian's sshd ([`strict`]) — checking each as opened with no symlinks
-//!   below the home, so nothing can be swapped in between check and read.
+//!   Debian's sshd ([`stencil_sys::strict`]) — checking each as opened with no
+//!   symlinks below the home, so nothing can be swapped in between check and
+//!   read.
 //! - **Spoofed tailnet sources**: Tailscale identities count only when the
 //!   policy turns them on and the connection was addressed to this host's
 //!   tailnet address on the Tailscale interface — told by its name, or on macOS
@@ -284,16 +289,13 @@ pub use spec::{
 	rename_host, saved_name, set_last_shown,
 };
 
+// The service's policy file: stencil-net's policy and Tern's `pam` switch.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+mod access;
 // The client side (QUIC, keys from ssh-agent or files, pinned host keys,
 // discovery) runs wherever there are sockets: Unix and Windows.
 #[cfg(not(target_arch = "wasm32"))]
-mod agent;
-#[cfg(not(target_arch = "wasm32"))]
-mod auth;
-#[cfg(not(target_arch = "wasm32"))]
 mod client;
-#[cfg(not(target_arch = "wasm32"))]
-mod conn;
 #[cfg(not(target_arch = "wasm32"))]
 mod discover;
 // The doctor checks the service's side where it serves (the system
@@ -309,43 +311,28 @@ mod install;
 #[cfg(windows)]
 mod control;
 #[cfg(not(target_arch = "wasm32"))]
-mod known;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-mod limit;
+mod endpoint;
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 mod login;
-#[cfg(not(target_arch = "wasm32"))]
-mod network;
-#[cfg(not(target_arch = "wasm32"))]
-mod overlay;
 // "Connect from mobile": the link every client reads; offers on the
 // serving side.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pair;
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 mod pam;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-mod policy;
+#[cfg(not(target_arch = "wasm32"))]
+mod profile;
 #[cfg(not(target_arch = "wasm32"))]
 mod proto;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod serve;
-// Also what the daemon's socket directory is held to (`transport`).
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
-pub(in crate::daemon) mod strict;
 // Setting a host up runs the system's `ssh`; an iOS app has none.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod setup;
+/// `known_hosts` in Tern's config directory: the host keys it pins.
 #[cfg(not(target_arch = "wasm32"))]
-mod ssh_config;
-#[cfg(not(target_arch = "wasm32"))]
-mod tailscale;
-#[cfg(not(target_arch = "wasm32"))]
-mod tls;
-/// Returns the host-key fingerprint corresponding to an iroh endpoint identity.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn endpoint_fingerprint(id: &[u8; 32]) -> String {
-	tls::endpoint_fingerprint(id)
+pub fn known_hosts_path() -> Option<std::path::PathBuf> {
+	crate::settings::config_dir().map(|dir| dir.join("known_hosts"))
 }
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod update;
@@ -366,14 +353,10 @@ pub use client::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use discover::{Peer, PeerSource, discover};
 #[cfg(not(target_arch = "wasm32"))]
-pub use known::{Check, KnownHosts};
-#[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
-pub use overlay::{hint as iroh_hint, use_infra as iroh_use_infra};
+pub use endpoint::{hint as iroh_hint, use_infra as iroh_use_infra};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub use setup::{Setup, SetupDone, SetupEvent, SetupOptions, SetupStep};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-pub use ssh_config::ssh_hosts;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub use upgrade::{HostUpdate, UpdateEvent};
 
@@ -460,13 +443,11 @@ pub fn main() -> ExitCode {
 	}
 }
 
-/// Makes this process's secret store the one Tern's windows use: the same
-/// app identity first, which names the store.
+/// Makes this process's secret store the one Tern's windows use (named by
+/// the app identity `main` set).
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn use_window_secrets() {
-	use stencil_window::App as _;
-	stencil_platform::set_app_identity(crate::view::Tern::identity());
-	stencil_window::use_window_store();
+	stencil_secrets::use_window_store();
 }
 
 /// Whether this user's sessions may be served beyond their own windows
@@ -490,7 +471,7 @@ pub(super) fn ensure_sharing_on() -> Result<(), &'static str> {
 /// host's `local` address over Tailscale, when the access policy at
 /// `access` turns Tailscale on and lets the peer's login act as this
 /// process's user: how `tern web serve` admits browsers on the tailnet
-/// without a token. Blocks for at most [`tailscale::TIMEOUT`].
+/// without a token. Blocks for at most [`stencil_net::tailscale::TIMEOUT`].
 ///
 /// # Errors
 /// Why the peer is not admitted (for the log).
@@ -501,20 +482,25 @@ pub(super) fn tailnet_identity(
 	local: std::net::IpAddr,
 ) -> Result<super::identity::Identity, String> {
 	use super::identity::{self, Hop, Identity, Method};
-	let policy = policy::Policy::load(access)?;
+	let (policy, _) = access::load(access)?;
 	// As for the network service: only when the policy turns Tailscale on
 	// and the connection came in over the Tailscale interface.
 	if !policy.tailscale()
-		|| !tailscale::is_tailnet(peer.ip())
-		|| network::Interfaces::current().carrying(local) != Some(network::Network::Tailscale)
+		|| !stencil_net::tailscale::is_tailnet(peer.ip())
+		|| stencil_net::Interfaces::current().carrying(local) != Some(stencil_net::Network::Tailscale)
 	{
 		return Err(String::from("not a Tailscale connection the policy lets in"));
 	}
-	let who = tailscale::whois(peer).map_err(|e| format!("tailscale whois: {e}"))?;
-	let account = stencil_platform::user::Account::current()
-		.ok_or("this user has no password database entry")?;
-	let privilege = policy::Privilege::of(account.uid);
-	if !policy.allows(Method::Tailscale, &who.principal, &account.name, privilege) {
+	let who = stencil_net::tailscale::whois(peer).map_err(|e| format!("tailscale whois: {e}"))?;
+	let account =
+		stencil_sys::user::Account::current().ok_or("this user has no password database entry")?;
+	let privilege = stencil_net::policy::Privilege::of(account.uid);
+	if !policy.allows(
+		stencil_net::policy::Method::Tailscale,
+		&who.principal,
+		&account.name,
+		privilege,
+	) {
 		return Err(format!("tailscale identity {} may not act as {}", who.principal, account.name));
 	}
 	let from = peer.ip().to_canonical().to_string();

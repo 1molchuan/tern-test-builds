@@ -39,8 +39,9 @@ use stencil_color::Rgba;
 use stencil_platform::{Chrome as WindowChrome, Level, Point, Rect, Size};
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use stencil_platform::{Display, Host};
-use stencil_ui::{HasUi, Sheet, Ui, sheet};
-use stencil_window::{Doc, GlobalInput, Menus, Mode, System, SystemEvent, WindowOptions};
+use stencil_ui::{HasUi, Sheet, Ui, sheet, text::FontSystem};
+use stencil_system::{GlobalInput, HasSystem, System, SystemEvent};
+use stencil_window::{Doc, Menus, Mode, WindowOptions};
 
 pub use self::{agents::Agents, chrome::Chrome, sound::SoundPlayer, tick::Motion, world::World};
 use self::{
@@ -162,6 +163,8 @@ pub struct Pet {
 	pub hide_requested: bool,
 	/// Tells the host the user hid the pet ([`Pet::on_hide`]).
 	on_hide:            Option<Box<dyn Fn()>>,
+	/// Sets up the fonts of the pet's documents ([`Pet::with_fonts`]).
+	fonts:              Option<fn(&mut FontSystem)>,
 	/// The document runs in a window.
 	windowed:           bool,
 	/// Clicks pass through the window: where the cursor is (macOS,
@@ -177,7 +180,7 @@ pub struct Pet {
 	/// The pattern editor window.
 	windows:            Windows,
 	/// The Accessibility guide alert while it shows.
-	guide:              Option<stencil_window::DialogId>,
+	guide:              Option<stencil_system::DialogId>,
 	/// When the next scheduled stretch runs, document seconds; `None` off.
 	stretch_due:        Option<f64>,
 	/// The stretch interval scheduled, minutes.
@@ -251,6 +254,7 @@ impl Pet {
 			applied: Applied { revision: shared.revision(), pet_size: settings.pet_size },
 			hide_requested: false,
 			on_hide: None,
+			fonts: None,
 			windowed: false,
 			click_through: true,
 			#[cfg(target_os = "linux")]
@@ -274,6 +278,16 @@ impl Pet {
 	/// just before its window closes: the host turns the pet off for good.
 	pub fn on_hide(mut self, hide: impl Fn() + 'static) -> Self {
 		self.on_hide = Some(Box::new(hide));
+		self
+	}
+
+	/// Has `fonts` set up the font system of the pet's document and of the
+	/// pattern editors it opens, after the design system's: the host's own
+	/// faces (Tern registers the Nerd Fonts symbols for the icons its
+	/// sessions' titles may carry).
+	pub fn with_fonts(mut self, fonts: fn(&mut FontSystem)) -> Self {
+		fonts(&mut self.ui.fonts);
+		self.fonts = Some(fonts);
 		self
 	}
 
@@ -571,6 +585,8 @@ impl HasUi for Pet {
 }
 
 impl Doc for Pet {
+	const SERVICES: &'static [stencil_window::Service] = &[stencil_system::service::<Self>()];
+
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	fn attached(&mut self, host: &mut Host) {
 		self.windowed = true;
@@ -671,9 +687,11 @@ impl Doc for Pet {
 		self.stamp_now();
 		self.run_menu_action(id);
 	}
+}
 
-	fn system(&mut self) -> Option<&mut System> {
-		Some(&mut self.system)
+impl HasSystem for Pet {
+	fn system(&mut self) -> &mut System {
+		&mut self.system
 	}
 
 	fn system_event(&mut self, event: &SystemEvent) {

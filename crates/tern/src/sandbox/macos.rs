@@ -35,7 +35,7 @@ use std::{
 };
 
 use serde::Deserialize;
-use stencil_platform::signal;
+use stencil_sys::signal;
 
 use super::{Args, say};
 
@@ -144,9 +144,9 @@ const fn io(what: &'static str) -> impl FnOnce(io::Error) -> Error {
 pub(super) fn run(args: Args) -> Result<ExitCode, Error> {
 	let path = std::env::var_os("PATH").unwrap_or_default();
 	let container =
-		stencil_platform::path::which("container", &path, None).ok_or(Error::NoContainer)?;
+		stencil_sys::path::which("container", &path, None).ok_or(Error::NoContainer)?;
 	signal::catch(&CAUGHT).map_err(io("can't watch for signals"))?;
-	let home = stencil_platform::user::home().ok_or(Error::NoHome)?;
+	let home = stencil_sys::user::home().ok_or(Error::NoHome)?;
 	let state = super::state_dir(&args.name).ok_or(Error::NoCache)?;
 	let run_dir = state.join("run");
 	let cwd = std::env::current_dir().ok();
@@ -373,8 +373,8 @@ impl Vm<'_> {
 		let mut setup = self.command();
 		setup
 			.args(["exec", self.name, "/bin/sh", "-c", SETUP, "sh"])
-			.arg(stencil_platform::user::uid().to_string())
-			.arg(stencil_platform::user::gid().to_string())
+			.arg(stencil_sys::user::uid().to_string())
+			.arg(stencil_sys::user::gid().to_string())
 			.arg(user_name())
 			.arg(home)
 			.stdout(Stdio::null());
@@ -396,9 +396,9 @@ impl Vm<'_> {
 		}
 		command
 			.arg("--uid")
-			.arg(stencil_platform::user::uid().to_string())
+			.arg(stencil_sys::user::uid().to_string())
 			.arg("--gid")
-			.arg(stencil_platform::user::gid().to_string())
+			.arg(stencil_sys::user::gid().to_string())
 			.arg("--workdir")
 			.arg(workdir);
 		// Named alone, the client passes each on from its environment.
@@ -411,7 +411,7 @@ impl Vm<'_> {
 		// they are its paths, the VM mounting them where they are here, so
 		// the window keeps treating them as this machine's. Bash takes the
 		// host name from `HOSTNAME` when it is set.
-		if let Some(host) = stencil_platform::user::host_name() {
+		if let Some(host) = stencil_sys::user::host_name() {
 			command.env("HOSTNAME", host).args(["--env", "HOSTNAME"]);
 		}
 		command
@@ -554,7 +554,7 @@ fn token() -> io::Result<String> {
 /// The user's name for the VM's password file: the host's, `tern` when it
 /// has none that fits there.
 fn user_name() -> String {
-	stencil_platform::user::name()
+	stencil_sys::user::name()
 		.filter(|name| {
 			!name.is_empty()
 				&& !name.starts_with('-')
@@ -565,7 +565,7 @@ fn user_name() -> String {
 		.unwrap_or_else(|| String::from("tern"))
 }
 
-/// The signals the launcher catches ([`stencil_platform::signal`]): those
+/// The signals the launcher catches ([`stencil_sys::signal`]): those
 /// that stop it ([`STOPPING`]: the pane closing) and `SIGCHLD`, which tells
 /// it the client changed.
 const CAUGHT: [libc::c_int; 4] = [libc::SIGHUP, libc::SIGTERM, libc::SIGINT, libc::SIGCHLD];

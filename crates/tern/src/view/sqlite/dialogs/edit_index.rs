@@ -25,11 +25,11 @@ use stencil_db::sqlite::{
 	ops::{Op, Reply},
 	schema::{Create, Field, Index, IndexedColumn, Order, Schema, Table},
 };
-use stencil_icons::Icon;
 use stencil_kit::{
 	Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, FieldHandle, Select, SelectHandle,
 	SelectOption, TextField, ToastLevel, form,
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, Key, NodeId, Tag, Ui, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::grammar::{Grammar, OnOff};

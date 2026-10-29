@@ -12,8 +12,10 @@
 
 use stencil_color::Rgba;
 use stencil_kit::{Kbd, fuzzy::fuzzy};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, InlineStyle, Key, NodeId, ScrollBlock, TimerId, css::Property as P, ui,
+	Event, EventKind, InlineStyle, Key, NodeId, ScrollBlock, SheetOrigin, TimerId,
+	css::Property as P, ui,
 };
 
 use super::{Tern, palette};
@@ -243,7 +245,7 @@ pub fn tint(app: &mut Tern, variant: &Variant, sheet: Option<&str>, fade: bool) 
 	}
 	match sheet {
 		Some(css) => {
-			app.ui.replace_overlay_sheet(OVERLAY, css);
+			app.ui.replace_sheet_in(OVERLAY, css, SheetOrigin::Override);
 		},
 		None => {
 			app.ui.remove_sheet(OVERLAY);

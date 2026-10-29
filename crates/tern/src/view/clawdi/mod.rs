@@ -210,12 +210,19 @@ fn bring_out(app: &mut Tern, host: &mut Host) {
 		},
 	};
 	let hidden = PET.with_borrow(|p| Rc::clone(&p.hidden));
-	let pet = Pet::new(shared, Mode::Window).on_hide(move || {
-		hidden.set(true);
-		super::windows::wake_all();
-	});
+	let pet = Pet::new(shared, Mode::Window)
+		.with_fonts(stencil_termview::add_symbols)
+		.on_hide(move || {
+			hidden.set(true);
+			super::windows::wake_all();
+		});
 	let feed = pet.feed();
-	let window = stencil_window::open(host, pet, &stencil_clawdi::pet::options(), TARGET);
+	// The pet's window has no keymap: ⌥⌘I and F12 toggle its devtools.
+	let extensions = stencil_window::Extensions::default()
+		.with(stencil_chrome::Chrome::default())
+		.with(stencil_devtools::Devtools::new());
+	let window =
+		stencil_window::open(host, pet, extensions, &stencil_clawdi::pet::options(), TARGET);
 	PET.with_borrow_mut(|p| p.out = Some(Out { window, feed, working: BTreeMap::new() }));
 	// Every window tells the new pet what its panes show now.
 	super::windows::wake_all();

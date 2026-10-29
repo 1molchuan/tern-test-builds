@@ -4,7 +4,7 @@
 //! once a tab has several panes, a `stencil_termview::Grid`, a progress
 //! bar and the exit/error card), so switching tabs never rebuilds a grid;
 //! panes outside the active tab are hidden. Each `.tn-pane` paints into its
-//! own retained fragment (`Document::set_fragment`): a frame re-records only
+//! own retained fragment (`Document::set_retention`): a frame re-records only
 //! the panes something changed in. Panes sit at percentages of the
 //! stage, so the panel's resizes need no layout pass here; dividers are
 //! 7 px grips over the split lines, dragged to change a split's ratio
@@ -46,14 +46,17 @@ use stencil_kit::{
 };
 use stencil_term::{ProgressState, Terminal};
 use stencil_termview::{Grid, GridMenu, Options};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, HiddenStyles, InlineStyle, NodeId, TimerId, WebEvent,
+	Component, Event, EventKind, InlineStyle, NodeId, Retention, TimerId,
 	anim::{AnimId, Fill, Timing},
 	css::{Length, Property},
 	gfx,
 	paint::client_rect,
+	retention::{Recording, Styling},
 	ui,
 };
+use stencil_webview::WebEvent;
 
 use super::{Tern, commands::Command, find, menus, palette};
 use crate::{
@@ -219,7 +222,7 @@ struct FileHead {
 	/// Where the caret is, or the image's size (`Ln 12, Col 4`, `1920 × 1080`).
 	facts:   String,
 	/// The file's type icon (the header glyph; follows the shown file).
-	icon:    stencil_icons::Icon,
+	icon:    stencil_tern_icons::Icon,
 }
 
 /// What a pane's card shows over the grid.
@@ -972,6 +975,20 @@ impl Stage {
 	}
 }
 
+/// How far in, ms, the CSS animations inside a parked pane laid out for a
+/// still (`.tn-pane.off.still`, stage.css) run: what arrived shows as arrived.
+const STILL_DELAY_MS: f64 = -60_000.0;
+
+/// Retimes the CSS animations inside pane view `root` after its `off` or
+/// `still` class changed: [`STILL_DELAY_MS`] in while it is both, as
+/// `animation-delay: -60s !important` on `.tn-pane.off.still *` would,
+/// without restyling every element of the pane as `.still` toggles; their
+/// own delays otherwise.
+pub fn retime_still(ui: &mut stencil_ui::Document, root: NodeId) {
+	let parked = ui.has_class(root, "off") && ui.has_class(root, "still");
+	ui.retime_subtree(root, parked.then_some(STILL_DELAY_MS));
+}
+
 /// Mounts the stage and its empty state into the panel.
 pub fn mount(app: &mut Tern) {
 	let panel = app.regions.panel;
@@ -1173,16 +1190,18 @@ fn mount_pane(app: &mut Tern, id: u64) {
 			<div ref=body class="tn-body"/>
 		</section>
 	);
-	// Retained tabs need no descendant style work until they are shown.
-	ui.set_hidden_styles(r.root, HiddenStyles::Deferred);
 	// Its own retained fragment: output in one pane re-records that pane
-	// alone, and previews draw its recordings.
-	ui.set_fragment(r.root, true);
+	// alone, and previews draw its recordings. Retained tabs need no
+	// descendant style work until they are shown.
+	ui.set_retention(
+		r.root,
+		Retention { recording: Recording::Fragment, styling: Styling::Deferred },
+	);
 	// The grid (or page, or file) first: the card and the veil stack over
 	// it.
 	let body = if let Some(page) = page {
 		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_icons::Icon::Globe, ui, r.glyph);
+		Component::<Tern>::mount(stencil_tern_icons::Icon::Globe, ui, r.glyph);
 		ui.add_class(r.root, "web");
 		BodyView::Web(Box::new(super::browser::mount(ui, r.body, id, page)))
 	} else if let Some((kind, mode, icon)) = file {
@@ -1192,22 +1211,22 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		BodyView::File(Box::new(FileView::mount(ui, r.body, id, kind, mode, rendered, waker)))
 	} else if let Some(block) = procs {
 		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_icons::Icon::Activity, ui, r.glyph);
+		Component::<Tern>::mount(stencil_tern_icons::Icon::Activity, ui, r.glyph);
 		ui.add_class(r.root, "procs");
 		BodyView::Procs(Box::new(super::procs::mount(ui, r.body, id, block)))
 	} else if let Some(block) = screen {
 		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_icons::Icon::Monitor, ui, r.glyph);
+		Component::<Tern>::mount(stencil_tern_icons::Icon::Monitor, ui, r.glyph);
 		ui.add_class(r.root, "screen");
 		BodyView::Screen(Box::new(super::screen::mount(ui, r.body, id, &block)))
 	} else if let Some(block) = git {
 		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_icons::Icon::Branch, ui, r.glyph);
+		Component::<Tern>::mount(stencil_tern_icons::Icon::Branch, ui, r.glyph);
 		ui.add_class(r.root, "git");
 		mount_git(ui, r.body, id, block)
 	} else if let Some(block) = sqlite {
 		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_icons::Icon::Database, ui, r.glyph);
+		Component::<Tern>::mount(stencil_tern_icons::Icon::Database, ui, r.glyph);
 		ui.add_class(r.root, "sqlite");
 		// A block like any other: its toolbar (location, area switch,
 		// actions) is the top row of its body, as a git or file block's;
@@ -1215,27 +1234,27 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		BodyView::Sqlite(Box::new(super::sqlite::mount(ui, r.body, id, &block)))
 	} else if let Some(block) = notebook {
 		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_icons::Icon::AppPython, ui, r.glyph);
+		Component::<Tern>::mount(stencil_tern_icons::Icon::AppPython, ui, r.glyph);
 		ui.add_class(r.root, "notebook");
 		BodyView::Notebook(Box::new(super::notebook::mount(ui, r.body, id, &block)))
 	} else if let Some(block) = board {
 		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_icons::Icon::Kanban, ui, r.glyph);
+		Component::<Tern>::mount(stencil_tern_icons::Icon::Kanban, ui, r.glyph);
 		ui.add_class(r.root, "board");
 		BodyView::Board(Box::new(super::board::mount(ui, r.body, id, &block)))
 	} else if let Some(block) = canvas {
 		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_icons::Icon::Sketch, ui, r.glyph);
+		Component::<Tern>::mount(stencil_tern_icons::Icon::Sketch, ui, r.glyph);
 		ui.add_class(r.root, "canvas");
 		BodyView::Canvas(Box::new(super::canvas::mount(ui, r.body, id, &block, canvas_seed)))
 	} else if let Some(block) = profiled {
 		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_icons::Icon::Flame, ui, r.glyph);
+		Component::<Tern>::mount(stencil_tern_icons::Icon::Flame, ui, r.glyph);
 		ui.add_class(r.root, "profile");
 		BodyView::Profile(Box::new(super::profiler::mount(ui, r.body, id, &block)))
 	} else if carly {
 		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_icons::Icon::Message, ui, r.glyph);
+		Component::<Tern>::mount(stencil_tern_icons::Icon::Message, ui, r.glyph);
 		ui.add_class(r.root, "carly");
 		BodyView::Carly(Box::new(super::carly::block::mount(ui, r.body, id)))
 	} else {
@@ -1292,8 +1311,8 @@ fn mount_pane(app: &mut Tern, id: u64) {
 			claim(app, id);
 		}
 	});
-	ui.on_capture(r.body, EventKind::WebView, move |app: &mut Tern, ev| {
-		if matches!(ev.web, Some(WebEvent::Focus(true))) {
+	ui.on_capture(r.body, EventKind::Native, move |app: &mut Tern, ev| {
+		if matches!(WebEvent::of(ev), Some(WebEvent::Focus(true))) {
 			claim(app, id);
 		}
 	});
@@ -1490,7 +1509,7 @@ fn typed_in(app: &Tern, focus: Option<u64>) -> Option<u64> {
 	let pressed = app
 		.stage
 		.pressed
-		.filter(|_| app.ui.input.pressed().is_some());
+		.filter(|_| app.ui.input().pressed().is_some());
 	focus.filter(|&id| pressed != Some(id) && super::softkeys::may_focus(app))
 }
 
@@ -1672,6 +1691,7 @@ pub fn sync(app: &mut Tern) {
 			placed(&rects).or_else(|| placed(&held))
 		};
 		ui.toggle_class(view.root, "off", rect.is_none());
+		retime_still(ui, view.root);
 		// The page follows the session out of sight too: a page pointed
 		// elsewhere in a tab not shown, or a PiP not placed, still loads.
 		if let (Some(web_view), Some(web)) =
@@ -2565,19 +2585,19 @@ fn sync_head(
 	let keys = Command::Zoom.shortcut();
 	let (icon, label, name) = match head.float {
 		Some(true) => (
-			stencil_icons::Icon::Shrink,
+			stencil_tern_icons::Icon::Shrink,
 			format!("Restore picture in picture  {keys}"),
 			"Restore picture in picture",
 		),
 		Some(false) => (
-			stencil_icons::Icon::Expand,
+			stencil_tern_icons::Icon::Expand,
 			format!("Expand picture in picture  {keys}"),
 			"Expand picture in picture",
 		),
 		None if head.zoomed => {
-			(stencil_icons::Icon::Shrink, format!("Restore pane  {keys}"), "Restore pane")
+			(stencil_tern_icons::Icon::Shrink, format!("Restore pane  {keys}"), "Restore pane")
 		},
-		None => (stencil_icons::Icon::Expand, Command::Zoom.title(), "Zoom block"),
+		None => (stencil_tern_icons::Icon::Expand, Command::Zoom.title(), "Zoom block"),
 	};
 	Component::<Tern>::mount(icon, ui, view.zoom);
 	ui.set_attr(view.zoom, "title", label);
@@ -2586,9 +2606,9 @@ fn sync_head(
 	ui.clear_children(view.pipb);
 	let pip = Command::Pip.shortcut();
 	let (icon, label, name) = if head.float.is_some() {
-		(stencil_icons::Icon::PipExit, format!("Return to split  {pip}"), "Return to split")
+		(stencil_tern_icons::Icon::PipExit, format!("Return to split  {pip}"), "Return to split")
 	} else {
-		(stencil_icons::Icon::Pip, Command::Pip.title(), "Picture in picture")
+		(stencil_tern_icons::Icon::Pip, Command::Pip.title(), "Picture in picture")
 	};
 	Component::<Tern>::mount(icon, ui, view.pipb);
 	ui.set_attr(view.pipb, "title", label);

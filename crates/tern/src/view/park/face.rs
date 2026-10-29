@@ -252,6 +252,7 @@ fn shoot(app: &mut Tern, pane: u64, tries: u8) {
 		None
 	};
 	app.ui.add_class(root, "still");
+	crate::view::stage::retime_still(&mut app.ui, root);
 	let settled = !off || draw_hidden(app, pane);
 	let size = app.ui.box_size(root);
 	if size[0] <= 0.0 || size[1] <= 0.0 {
@@ -326,6 +327,7 @@ fn restore(app: &mut Tern, root: NodeId, hidden: Option<(Option<Box<InlineStyle>
 		return;
 	}
 	app.ui.remove_class(root, "still");
+	crate::view::stage::retime_still(&mut app.ui, root);
 	let Some((inline, paused)) = hidden else {
 		return;
 	};

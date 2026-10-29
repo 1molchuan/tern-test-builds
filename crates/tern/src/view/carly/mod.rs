@@ -7,7 +7,7 @@
 //! over a card holding her last answer, no thread: each question replaces
 //! it, while omp keeps the conversation. She stays
 //! above web pages: the pill, the card and the × cut holes in the native
-//! views under them (`data-web-hole`).
+//! views under them (native-view holes, `Document::set_native_hole`).
 //!
 //! She runs on the user's omp ([`stencil_carly`]: `omp --mode rpc` on the
 //! model Settings › Carly picks, `@smol` by default): in a desktop window's
@@ -66,9 +66,10 @@ use stencil_carly::{
 	history::Exchange,
 	prompt::{Asked, Mention, MentionKind},
 };
-use stencil_icons::Icon;
-use stencil_kit::{MarkdownHandle, MarkdownView, ToastLevel};
+use stencil_kit::ToastLevel;
+use stencil_markdown_view::{MarkdownHandle, MarkdownView};
 use stencil_termview::TermHost as _;
+use stencil_tern_icons::Icon;
 use stencil_thread::Wake;
 use stencil_ui::{
 	Component as _, Event as UiEvent, EventKind, Key, NodeId, PointerButton, Tag, Ui,
@@ -379,7 +380,7 @@ pub fn mount(app: &mut Tern) {
 	let r = ui!(ui, body =>
 		<div id="carly" class="tn-carly" role="dialog" aria-label="Carly" tabindex="-1" hidden
 			data-phase="idle" on:keydown={escape}>
-			<div class="cy-pill" data-web-hole
+			<div ref=pill class="cy-pill"
 				on:pointerenter={|app: &mut Tern, _| hover(app, true)}
 				on:pointerleave={|app: &mut Tern, _| hover(app, false)}>
 				<span class="cy-glow" aria-hidden="true"></span>
@@ -407,7 +408,7 @@ pub fn mount(app: &mut Tern) {
 				on:click={|app: &mut Tern, _| close(app)}>
 				<i:x/>
 			</button>
-			<div ref=card class="cy-card" data-web-hole hidden>
+			<div ref=card class="cy-card" hidden>
 				<div ref=link class="cy-link" role="status" hidden>
 					<span ref=link_t class="cy-link-t"></span>
 					<button ref=take class="btn sm cy-take" hidden
@@ -418,6 +419,8 @@ pub fn mount(app: &mut Tern) {
 			</div>
 		</div>
 	);
+	ui.set_native_hole(r.pill, true);
+	ui.set_native_hole(r.card, true);
 	// The ticks go round the ring; `--i` staggers their fade (carly.css).
 	for i in 0..SPIN_TICKS {
 		let tick = ui.create(Tag::Span);
@@ -597,7 +600,7 @@ fn agent(app: &Tern) -> Option<stencil_carly::Agent> {
 	let workspace = workspace()?;
 	let key = app.session.window_key();
 	let window = if key.is_empty() { "main" } else { key };
-	let state = stencil_platform::user::Env::current()
+	let state = stencil_sys::user::Env::current()
 		.cache_dir("Tern")?
 		.join("carly")
 		.join(window);
@@ -885,7 +888,7 @@ pub fn act(app: &mut Tern, pane: u64, payload: &str) {
 /// `:hover`); over a web page it cuts through the page then, as the pill
 /// and the card always do.
 fn hover(app: &mut Tern, on: bool) {
-	app.ui.set_attr(app.carly.nodes.close, "data-web-hole", on);
+	app.ui.set_native_hole(app.carly.nodes.close, on);
 }
 
 /// Starts a new conversation: Carly saves what matters first.
@@ -1335,11 +1338,11 @@ fn task_alert(app: &mut Tern, id: stencil_carly::schedule::TaskId, title: &str, 
 
 fn notify_task(app: &mut Tern, text: &str) {
 	if !app.session.window_focused {
-		app.system.notify(stencil_window::Notification {
+		app.system.notify(stencil_system::Notification {
 			id: String::from(NOTIFICATION),
 			title: String::from("Carly"),
 			body: clip(text, 240),
-			..stencil_window::Notification::default()
+			..stencil_system::Notification::default()
 		});
 	}
 }

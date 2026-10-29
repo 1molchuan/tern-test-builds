@@ -92,7 +92,7 @@ pub struct Window {
 	formatters:    Formatters,
 	/// `tern.chrome.program_icon` choices, the first plugin's for a key
 	/// (plugin id order); the session wears them ([`settle`]).
-	program_icons: Vec<(String, stencil_icons::Icon)>,
+	program_icons: Vec<(String, stencil_tern_icons::Icon)>,
 	/// The style sheets installed (`plugin:local:<id>:<name>`).
 	sheets:        Vec<String>,
 	/// Bumped on every (re)load and registration change.
@@ -167,7 +167,7 @@ struct Handlers {
 	status:        Option<Function>,
 	/// `tern.chrome.program_icon`: program key or command name
 	/// (lowercase), icon.
-	program_icons: Vec<(String, stencil_icons::Icon)>,
+	program_icons: Vec<(String, stencil_tern_icons::Icon)>,
 	/// `tern.files.button` buttons.
 	files:         Vec<ButtonDef>,
 	/// `tern.on`: event name, handler.
@@ -1745,8 +1745,8 @@ mod tests {
 		app.plugins.rebuild();
 		settle(&mut app);
 		assert_eq!(app.session.plugin_icons, [
-			(String::from("codex"), stencil_icons::Icon::ProviderOpenai),
-			(String::from("npm"), stencil_icons::Icon::Box),
+			(String::from("codex"), stencil_tern_icons::Icon::ProviderOpenai),
+			(String::from("npm"), stencil_tern_icons::Icon::Box),
 		]);
 	}
 }

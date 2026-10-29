@@ -37,8 +37,8 @@
 use jiff::{SignedDuration, Timestamp, Zoned};
 use serde_json::{Value, json};
 use stencil_carly::prompt::MentionKind;
-use stencil_icons::Icon;
-use stencil_kit::{MarkdownHandle, MarkdownView};
+use stencil_markdown_view::{MarkdownHandle, MarkdownView};
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component as _, Event as UiEvent, EventKind, Key, NodeId, Ui, ui};
 
 use super::{Carly, Kind, Past, StepsDom, Turn, attach, draw_steps};

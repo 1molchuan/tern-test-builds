@@ -409,7 +409,7 @@ impl Command {
 	/// The command a key press runs by default on this platform.
 	#[must_use]
 	pub fn from_key(key: &Key, mods: Modifiers) -> Option<Self> {
-		let mut presses = vec![KeyPress::new(key.clone(), mods)];
+		let mut presses = vec![KeyPress::new(*key, mods)];
 		// Without the physical key, read a US keyboard's shifted digits and
 		// symbols as their keys.
 		if let Key::Char(c) = key

@@ -31,17 +31,18 @@ use stencil_db::sqlite::{
 	},
 	ops::{self, CsvReply, Op},
 };
-use stencil_icons::Icon;
 use stencil_kit::{
 	Checkbox, CheckboxHandle, Combo, ComboHandle, Dialog, DialogHandle, DialogSize, FieldHandle,
 	NumberField, NumberHandle, NumberRange, Select, SelectHandle, SelectOption, TextField,
 	ToastLevel, form,
 	grid::{Cell, CellKind, EditMode, Grid, GridCtx, GridEvent, GridModel, Header},
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, Ui, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::grammar::OnOff;
-use stencil_window::{DialogResult, FileFilter, OpenDialog, Pick, grammar::Grammar};
+use stencil_system::{DialogResult, FileFilter, OpenDialog, Pick};
+use stencil_window::grammar::Grammar;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::Words;

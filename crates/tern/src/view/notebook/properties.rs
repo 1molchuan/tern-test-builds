@@ -21,9 +21,10 @@
 //! removing a tag changes every one) and a note instead of the metadata.
 
 use serde_json::{Map, Value};
-use stencil_editor::{CodeView, Document, Layout, WrapMode};
+use stencil_code::{CodeView, Document, Layout, WrapMode};
 use stencil_kit::{Select, SelectHandle, SelectOption};
 use stencil_notebook::CellKind;
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, EventKind, Key, NodeId, Ui, ui};
 
 use super::{CODE_KEYS, NotebookView, code_id, model};
@@ -501,8 +502,8 @@ pub fn apply_focused(app: &mut Tern, id: u64) {
 	}
 }
 
-/// A JSON editor's code view and document (`EditorHost::code`).
-pub fn code(app: &mut Tern, block: u64, key: u32) -> Option<stencil_editor::CodeMut<'_, Tern>> {
+/// A JSON editor's code view and document (`CodeHost::code`).
+pub fn code(app: &mut Tern, block: u64, key: u32) -> Option<stencil_code::CodeMut<'_, Tern>> {
 	let Tern { ui, stage, .. } = app;
 	let pane = stage.notebook_mut(block)?.sheets.properties.as_mut()?;
 	let e = if key == CELL_KEY {
@@ -510,10 +511,10 @@ pub fn code(app: &mut Tern, block: u64, key: u32) -> Option<stencil_editor::Code
 	} else {
 		&mut pane.nb_json
 	};
-	Some(stencil_editor::CodeMut {
+	Some(stencil_code::CodeMut {
 		ui,
 		view: &mut e.code,
-		doc: stencil_editor::DocMut::from(&mut e.doc),
+		doc: stencil_code::DocMut::from(&mut e.doc),
 	})
 }
 

@@ -7,15 +7,15 @@
 //! both are granted. The permissions are Tern's: the pet runs in its
 //! process.
 
-use stencil_window::{DialogResult, Permission, SystemEvent};
+use stencil_system::{DialogResult, Permission, SystemEvent};
 
 use super::Pet;
 
 /// The Accessibility guide alert (Swift's text and buttons).
 #[cfg(target_os = "macos")]
-fn accessibility_guide() -> stencil_window::MessageBox {
+fn accessibility_guide() -> stencil_system::MessageBox {
 	let buttons = ["Open Accessibility", "Open Input Monitoring", "Later"];
-	stencil_window::MessageBox {
+	stencil_system::MessageBox {
 		message: "Clawdi needs Accessibility permission".to_owned(),
 		detail: Some(
 			"Grant Tern Accessibility permission so Clawdi can react to typing and scrolling \
@@ -26,7 +26,7 @@ fn accessibility_guide() -> stencil_window::MessageBox {
 		buttons: buttons.map(str::to_owned).into(),
 		default: 0,
 		cancel: Some(buttons.len() - 1),
-		..stencil_window::MessageBox::default()
+		..stencil_system::MessageBox::default()
 	}
 }
 

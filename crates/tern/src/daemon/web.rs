@@ -430,7 +430,7 @@ fn load_or_create_token(path: &Path) -> io::Result<String> {
 			let mut bytes = [0; 32];
 			getrandom::fill(&mut bytes).map_err(io::Error::other)?;
 			let token = hex::encode(&bytes);
-			let mut file = stencil_platform::fs::private_files()
+			let mut file = stencil_sys::fs::private_files()
 				.write(true)
 				.create_new(true)
 				.open(path)?;

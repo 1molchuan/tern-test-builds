@@ -10,8 +10,8 @@ use stencil_git::{
 	model::{Head, LfsOp, PullMode, short},
 	ops::Op,
 };
-use stencil_icons::Icon;
 use stencil_kit::MenuItem;
+use stencil_tern_icons::Icon;
 use stencil_ui::{Event, NodeId, Ui, ui};
 
 use super::{Origin, dialog::Form, menus, view, view_mut};

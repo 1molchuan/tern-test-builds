@@ -310,7 +310,7 @@ impl UserData for Cx<'_> {
 			},
 		);
 		methods.add_method("copy", |_, cx, text: String| {
-			borrow(&cx.app)?.ui.input.copied = Some(text);
+			borrow(&cx.app)?.ui.copy(text);
 			Ok(())
 		});
 		// What `tern … --window` takes and `tern inspect` lists: "" for the

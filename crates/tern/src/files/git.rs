@@ -28,7 +28,7 @@ use super::wire::GitBases;
 
 /// The largest stored version read (the editor's fully featured tier:
 /// larger files show no git changes).
-const MAX_BLOB: usize = stencil_editor::limits::FULL as usize;
+const MAX_BLOB: usize = stencil_code::limits::FULL as usize;
 
 /// What [`read`] found.
 #[derive(Debug, Default)]

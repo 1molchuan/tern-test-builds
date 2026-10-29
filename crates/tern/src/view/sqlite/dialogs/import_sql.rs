@@ -19,7 +19,7 @@ use stencil_db::sqlite::{
 	run::Batch,
 };
 use stencil_kit::ToastLevel;
-use stencil_window::{
+use stencil_system::{
 	DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, Pick, SaveDialog,
 };
 

@@ -204,20 +204,20 @@ impl Body {
 
 	/// The glyph lists of blocks show for it: a terminal, a globe, the
 	/// file's type, the activity trace.
-	pub fn icon(&self) -> stencil_icons::Icon {
+	pub fn icon(&self) -> stencil_tern_icons::Icon {
 		match self {
-			Self::Program => stencil_icons::Icon::Terminal,
-			Self::Browser(_) => stencil_icons::Icon::Globe,
+			Self::Program => stencil_tern_icons::Icon::Terminal,
+			Self::Browser(_) => stencil_tern_icons::Icon::Globe,
 			Self::File(block) => block.glyph().icon(),
-			Self::Procs(_) => stencil_icons::Icon::Activity,
-			Self::Git(_) => stencil_icons::Icon::Branch,
-			Self::Sqlite(_) => stencil_icons::Icon::Database,
-			Self::Notebook(_) => stencil_icons::Icon::AppPython,
-			Self::Board(_) => stencil_icons::Icon::Kanban,
-			Self::Canvas(_) => stencil_icons::Icon::Sketch,
-			Self::Screen(_) => stencil_icons::Icon::Monitor,
-			Self::Profile(_) => stencil_icons::Icon::Flame,
-			Self::Carly => stencil_icons::Icon::Message,
+			Self::Procs(_) => stencil_tern_icons::Icon::Activity,
+			Self::Git(_) => stencil_tern_icons::Icon::Branch,
+			Self::Sqlite(_) => stencil_tern_icons::Icon::Database,
+			Self::Notebook(_) => stencil_tern_icons::Icon::AppPython,
+			Self::Board(_) => stencil_tern_icons::Icon::Kanban,
+			Self::Canvas(_) => stencil_tern_icons::Icon::Sketch,
+			Self::Screen(_) => stencil_tern_icons::Icon::Monitor,
+			Self::Profile(_) => stencil_tern_icons::Icon::Flame,
+			Self::Carly => stencil_tern_icons::Icon::Message,
 		}
 	}
 }
@@ -532,10 +532,10 @@ impl Pane {
 
 	/// The glyph lists of blocks show for it: its body's, or a plugin
 	/// block's own icon.
-	pub fn icon(&self) -> stencil_icons::Icon {
+	pub fn icon(&self) -> stencil_tern_icons::Icon {
 		match &self.plugin {
 			Some(plugin) => {
-				stencil_surface::icons::named(&plugin.icon).unwrap_or(stencil_icons::Icon::Puzzle)
+				stencil_surface::icons::named(&plugin.icon).unwrap_or(stencil_tern_icons::Icon::Puzzle)
 			},
 			None => self.body.icon(),
 		}
@@ -919,14 +919,11 @@ pub struct Session {
 	/// The owning view consumes relayed opens ([`Self::enable_open_routes`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	open_routes:           bool,
-	/// The owning view runs relayed control lines
-	/// ([`Self::enable_control_routes`]).
+	/// Where control lines this machine's daemon relayed go, for the window
+	/// to run (the control source [`Self::enable_control_routes`] made);
+	/// `None` until the owning view runs them.
 	#[cfg(not(target_arch = "wasm32"))]
-	control_routes:        bool,
-	/// Control lines this machine's daemon relayed, oldest first, for the
-	/// view to run ([`Self::take_control_calls`]).
-	#[cfg(not(target_arch = "wasm32"))]
-	control_calls:         Vec<stencil_window::control::Request>,
+	control_calls:         Option<flume::Sender<stencil_window::control::Request>>,
 	/// The owning view starts Tern again when a restart asks
 	/// ([`Self::enable_relaunch`]).
 	#[cfg(not(target_arch = "wasm32"))]
@@ -1071,7 +1068,7 @@ pub struct Session {
 	/// The icons this window's plugins chose for programs
 	/// (`tern.chrome.program_icon`: program key or command name, icon),
 	/// first registered first; [`Self::set_plugin_icons`] keeps it.
-	pub plugin_icons:      Vec<(String, stencil_icons::Icon)>,
+	pub plugin_icons:      Vec<(String, stencil_tern_icons::Icon)>,
 	/// Lens views that arrived before their block ([`plugin`]), retried
 	/// on every poll for a while.
 	pending_views:         Vec<plugin::PendingView>,
@@ -1165,9 +1162,7 @@ impl Session {
 			#[cfg(not(target_arch = "wasm32"))]
 			open_routes: false,
 			#[cfg(not(target_arch = "wasm32"))]
-			control_routes: false,
-			#[cfg(not(target_arch = "wasm32"))]
-			control_calls: Vec::new(),
+			control_calls: None,
 			#[cfg(not(target_arch = "wasm32"))]
 			relaunches: false,
 			#[cfg(not(target_arch = "wasm32"))]
@@ -1369,7 +1364,7 @@ impl Session {
 	/// Takes `icons` as the window plugins' program icons
 	/// ([`Self::plugin_icons`]); a change redraws the views that show
 	/// programs' icons.
-	pub fn set_plugin_icons(&mut self, icons: Vec<(String, stencil_icons::Icon)>) {
+	pub fn set_plugin_icons(&mut self, icons: Vec<(String, stencil_tern_icons::Icon)>) {
 		if self.plugin_icons != icons {
 			self.plugin_icons = icons;
 			self.touch();
@@ -1383,7 +1378,7 @@ impl Session {
 		&self,
 		pane: &Pane,
 		program: crate::program::Program,
-	) -> Option<stencil_icons::Icon> {
+	) -> Option<stencil_tern_icons::Icon> {
 		if self.plugin_icons.is_empty() && self.settings.program_icons.is_empty() {
 			return None;
 		}
@@ -4552,7 +4547,7 @@ pub fn home_dir() -> PathBuf {
 	if cfg!(target_arch = "wasm32") {
 		return hosts::remote_home();
 	}
-	stencil_platform::user::home().unwrap_or_else(|| PathBuf::from("/"))
+	stencil_sys::user::home().unwrap_or_else(|| PathBuf::from("/"))
 }
 
 /// `path` with the home directory abbreviated to `~`.
@@ -5279,7 +5274,7 @@ mod tests {
 		let p = s.pane_mut(id).expect("the pane");
 		(p.cwd, p.cwd_host) = (home_dir(), None);
 		assert_eq!(label(&mut s, "can@far.invalid: ~"), "can@far.invalid: ~");
-		if let Some(me) = stencil_platform::user::host_name() {
+		if let Some(me) = stencil_sys::user::host_name() {
 			assert_eq!(label(&mut s, &format!("can@{me}: ~")), "~");
 		}
 	}

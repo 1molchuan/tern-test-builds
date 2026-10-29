@@ -18,7 +18,9 @@
 //! IME composition is drawn inline (`compose.rs`): the marked text in the
 //! cells from the cursor, underlined, in the grid's face and colors, the
 //! cursor and the textarea (where the system anchors its candidate window)
-//! at the IME's caret in it.
+//! at the IME's caret in it. Screen readers read the cells as a read-only
+//! text area, one line per row with the cursor as its caret (`a11y.rs`,
+//! [`stencil_ui::a11y::AccessibleContent`]), built only when one asks.
 //! Kitty graphics placements paint with the cells (`images.rs`: under the
 //! text for a negative z-index, over it otherwise; Unicode placeholder cells
 //! blank, their image showing through), animations stepped by
@@ -103,8 +105,8 @@
 //! pixel ↔ row conversion (selection, mouse reports, URLs, find hits, the
 //! cursor, the scrollbar, the wheel) goes through the segmented layout;
 //! blocks always scroll by pixels, cells too when smooth scrolling is on.
-//! Inside a block the viewport's top is a line the engine holds on what
-//! lies there ([`stencil_ui::Document::hold_line`]: the box at it, or the
+//! Inside a block the viewport's top is a line the engine anchors on what
+//! lies there ([`stencil_ui::Document::set_scroll_anchor`]: the box at it, or the
 //! item of the view's virtual list standing there), so content settling
 //! above it, a reflow or the view remounting its window never move what it
 //! shows, and at the end the view stays tail-locked above the dock. That
@@ -149,6 +151,7 @@
 //! repainted whenever [`Grid::draw`] changes them. Mirrors have no cursor or
 //! input; hosts scale them with a CSS `transform`.
 
+mod a11y;
 mod blocks;
 mod boxdraw;
 mod cell;
@@ -168,7 +171,6 @@ mod shape;
 
 use std::{cell::RefCell, rc::Rc};
 
-use stencil_icons::Icon;
 use stencil_kit::{
 	caret::{self, CaretShape, CursorStyle},
 	scroll::{self, AUTO_MS, Pull, SETTLE_MS},
@@ -179,9 +181,10 @@ use stencil_term::{
 	MouseEvent, SelectionMode, SurfaceId, Terminal,
 	prompt_bar::{BarLook, BarState},
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, InlineStyle, KeyPress, Modifiers, NodeId, PointerButton,
-	ScrollPhase, Sheet, TimerId, Ui, WheelScroll,
+	Retention, ScrollPhase, Sheet, TimerId, Ui, WheelScroll,
 	css::{Length, Property as P, TransformFn},
 	gfx,
 	input::{FLING_DECAY, FLING_MIN, FLING_STOP, Preedit},
@@ -208,6 +211,20 @@ use self::{
 /// The grid stylesheet: palette tokens for both themes, rows, runs, cursor,
 /// IME field and the back-to-live pill. Apps add it after kit's sheets.
 pub const SHEET: Sheet = sheet!("termview.css", "../styles/termview.css");
+
+/// Nerd Fonts' icons (Symbols Nerd Font 3.5.1, the proportional one), the
+/// face private-use characters take when no family of their style maps them
+/// ([`add_symbols`]).
+const SYMBOLS: &[u8] = include_bytes!("../../../assets/fonts/SymbolsNerdFont-Regular.ttf");
+
+/// Registers the Nerd Fonts symbols as `fonts`' private-use fallback
+/// ([`text::FontSystem::add_private_use_fallback`]), so the icons of
+/// prompts, `eza --icons` and omp's text draw as icons, not as whatever an
+/// installed font puts at their codepoints. Hosts of grids and surfaces
+/// (Tern's documents) call it after `stencil_kit::install`.
+pub fn add_symbols(fonts: &mut text::FontSystem) {
+	fonts.add_private_use_fallback(SYMBOLS);
+}
 
 /// Cursor blink half-period (ms).
 const BLINK_MS: f64 = 530.0;
@@ -359,7 +376,7 @@ pub trait TermHost: HasUi + Sized + 'static {
 	/// ⌘-click (⌃-click off macOS) on a URL in grid `id`, or a plain click
 	/// under [`TermHost::plain_links`], with the modifiers held (`mods`):
 	/// opens it. Hosts route it to the platform (e.g.
-	/// `stencil_window::System::open_url`), or elsewhere by their settings
+	/// `stencil_system::System::open_url`), or elsewhere by their settings
 	/// and the modifiers (Tern: a browser block, ⌥ the other place).
 	fn open_url(&mut self, id: u64, url: &str, mods: Modifiers);
 
@@ -635,6 +652,8 @@ pub struct Grid {
 	body:          NodeId,
 	/// What the cells' painter draws.
 	frame:         Rc<RefCell<Frame>>,
+	/// The cells' text for assistive technologies.
+	text:          Rc<a11y::Text>,
 	/// Requested font size (px).
 	font:          u16,
 	/// The measured cell.
@@ -833,7 +852,7 @@ pub struct Grid {
 
 /// Where the viewport's top is held inside the surface block it falls in:
 /// a line the engine keeps on what lies there through layouts
-/// ([`stencil_ui::Document::hold_line`] on the block's element).
+/// ([`stencil_ui::Document::set_scroll_anchor`] on the block's element).
 #[derive(Clone, Copy, Debug)]
 struct Hold {
 	/// The block's surface.
@@ -1150,7 +1169,7 @@ impl Grid {
 				on:pointerup={move |app: &mut A, ev| pointerup(app, id, ev)}
 				on:wheel={move |app: &mut A, ev| wheel(app, id, ev)}>
 				<div ref=body class="tv-grid">
-					<div ref=rows class="tv-rows"/>
+					<div ref=rows class="tv-rows" aria-label="Terminal"/>
 					<div ref=pbars class="tv-pbars" aria-hidden="true"/>
 					<div ref=blocks class="tv-blocks"/>
 					<div ref=flashes class="tv-flashes" aria-hidden="true"/>
@@ -1193,6 +1212,9 @@ impl Grid {
 		});
 		let frame = Rc::new(RefCell::new(Frame::default()));
 		ui.set_painter(r.rows, Some(painter(Rc::clone(&frame))));
+		let text = Rc::new(a11y::Text::new(Rc::clone(&frame), r.rows));
+		let content: Rc<dyn stencil_ui::a11y::AccessibleContent> = Rc::clone(&text);
+		ui.set_accessible_content(r.rows, Some(content));
 		let fx_shapes = Rc::new(RefCell::new(Vec::new()));
 		ui.set_painter(r.fx, Some(caret::painter(Rc::clone(&fx_shapes))));
 		let top_shapes = Rc::new(RefCell::new(Vec::new()));
@@ -1202,6 +1224,7 @@ impl Grid {
 		let mut grid = Self {
 			id,
 			frame,
+			text,
 			root: r.root,
 			rows_el: r.rows,
 			cursor: r.cursor,
@@ -1550,7 +1573,7 @@ impl Grid {
 		let Some(hold) = self.spot.filter(|_| !self.pos.follow) else {
 			return true;
 		};
-		ui.held_line(hold.el)
+		ui.scroll_anchor(hold.el)
 			.is_none_or(|y| (f64::from(y) - hold.at).abs() < 0.5)
 	}
 
@@ -1558,7 +1581,7 @@ impl Grid {
 	/// surface caret ([`Grid::set_caret`]) the cells leave it to the host,
 	/// which draws it in the editor (`stencil_surface::View::compose`).
 	pub fn composition<'a, A: 'static>(&self, ui: &'a Ui<A>) -> Option<&'a Preedit> {
-		ui.node(self.input).input.preedit.as_ref()
+		ui.node(self.input).input().preedit.as_ref()
 	}
 
 	/// Puts the IME field at a focused surface editor's caret element, or
@@ -1745,7 +1768,7 @@ impl Grid {
 	fn row_height<A: 'static>(&self, ui: &mut Ui<A>, font: u16) -> f32 {
 		let face = text::TextStyle {
 			size: f32::from(font),
-			..text_style(&ui.node(self.probe).style.computed)
+			..text_style(&ui.node(self.probe).style().computed)
 		};
 		let (Options { line_height, cell_height, .. }, scale) = (self.options, ui.scale);
 		cell::row_height(&mut ui.fonts, &face, line_height, cell_height, scale)
@@ -1839,7 +1862,7 @@ impl Grid {
 		// The flush resolves the probe wherever the grid shows; where it does
 		// not (a hidden tab's deferred styles), it has no box and nothing fits.
 		ui.flush();
-		let probe = &ui.node(self.probe).style.computed;
+		let probe = &ui.node(self.probe).style().computed;
 		let refaced = !self.face.as_ref().is_some_and(|face| face.is(probe));
 		let resized = self.metrics.is_none_or(|m| m.font != font) || self.scale != ui.scale;
 		if refaced || resized {
@@ -1852,7 +1875,7 @@ impl Grid {
 			let w = self.options.cell_width.apply(advance, scale);
 			// The rows published before layout were the last face's.
 			ui.style(self.root).var("--tv-lh", Length::Px(h));
-			self.face = Some(Face::of(&ui.node(self.probe).style.computed));
+			self.face = Some(Face::of(&ui.node(self.probe).style().computed));
 			self.scale = scale;
 			self.metrics = Some(Metrics { font, w, h, advance });
 			let mut frame = self.frame.borrow_mut();
@@ -1919,7 +1942,7 @@ impl Grid {
 		};
 		let docked = self.docked;
 		self.lay_out(ui, term, m);
-		let preedit = ui.node(self.input).input.preedit.clone();
+		let preedit = ui.node(self.input).input().preedit.clone();
 		let recomposed = preedit != self.preedit;
 		self.preedit = preedit;
 		let screen = term.screen();
@@ -2057,6 +2080,7 @@ impl Grid {
 		if changed {
 			self.repaint(ui);
 		}
+		self.text.note(n, cursor, changed);
 		self.blinking = frame
 			.rows
 			.iter()
@@ -2154,7 +2178,7 @@ impl Grid {
 				let (font, pixel) = (f32::from(m.font), 1.0 / ui.scale);
 				self.cursor_font = covered.filter(|_| sprite.is_none()).and_then(|ch| {
 					let style =
-						text::TextStyle { size: font, ..text_style(&ui.node(self.root).style.computed) };
+						text::TextStyle { size: font, ..text_style(&ui.node(self.root).style().computed) };
 					let pitch = f32::from(caret.cols) * m.room();
 					paint::cell_fit(&mut ui.fonts, style, ch, pitch, pixel).map(|f| font * f)
 				});
@@ -2378,7 +2402,7 @@ impl Grid {
 			// while the display offset stays at the live end. The line is
 			// where the layout as flushed left it.
 			top = row;
-			if let Some(y) = ui.held_line(hold.el) {
+			if let Some(y) = ui.scroll_anchor(hold.el) {
 				self.pos.px = f64::from(y);
 				hold.at = self.pos.px;
 			} else {
@@ -2407,7 +2431,7 @@ impl Grid {
 		} else if self.spot.is_none()
 			&& !self.clamped
 			&& !self.stale
-			&& ui.node(self.root).layout.has_box
+			&& ui.node(self.root).layout().has_box
 		{
 			// A grid out of the render tree (a hidden tab's pane, drawn for
 			// its thumbnails) has nothing laid out to anchor on, and a
@@ -2420,7 +2444,7 @@ impl Grid {
 	/// Lets go of the lines held on every block but `except`'s element.
 	fn let_go<A: 'static>(&self, ui: &mut Ui<A>, except: Option<NodeId>) {
 		for block in self.blocks.iter().filter(|b| Some(b.el) != except) {
-			ui.hold_line(block.el, None);
+			ui.set_scroll_anchor(block.el, None);
 		}
 	}
 
@@ -2437,7 +2461,7 @@ impl Grid {
 		else {
 			return Docked { h: dock, under: 0.0, fade: 0.0, floor: 0.0, bare: 0.0, docking };
 		};
-		let drawn = |&e: &NodeId| ui.contains(e) && ui.node(e).layout.has_box;
+		let drawn = |&e: &NodeId| ui.contains(e) && ui.node(e).layout().has_box;
 		let top = |e: NodeId| ui.offset_in(e, self.dock)[1];
 		let floor = self.floor.filter(drawn).map(|f| top(f).clamp(0.0, dock));
 		let under = match docking {
@@ -2492,8 +2516,12 @@ impl Grid {
 		// Recorded as a fragment the blocks draw into a canvas of their own,
 		// which the edge's mask and blur apply to as it composites: a change
 		// redraws its tile there instead of the whole edge layer.
-		let fragment = !edge.0.is_empty() || !edge.1.is_empty();
-		ui.set_fragment(self.blocks_el, fragment);
+		let retention = if !edge.0.is_empty() || !edge.1.is_empty() {
+			Retention::FRAGMENT
+		} else {
+			Retention::NONE
+		};
+		ui.set_retention(self.blocks_el, retention);
 		self.edge = edge;
 	}
 
@@ -2610,7 +2638,7 @@ impl Grid {
 			.map(|b| Hold { key: b.key, el: b.el, at: into });
 		self.let_go(ui, hold.map(|h| h.el));
 		if let Some(h) = hold {
-			ui.hold_line(h.el, Some(h.at as f32));
+			ui.set_scroll_anchor(h.el, Some(h.at as f32));
 		}
 		hold
 	}
@@ -2639,7 +2667,7 @@ impl Grid {
 		let moved = self
 			.spot
 			.filter(|_| !self.clamped && !self.anchor_held(ui))
-			.and_then(|h| Some((h.key, f64::from(ui.held_line(h.el)?) + (s - self.scroll))));
+			.and_then(|h| Some((h.key, f64::from(ui.scroll_anchor(h.el)?) + (s - self.scroll))));
 		self.pos.follow = s >= tail - 0.5;
 		self.settle(term, s);
 		self.spot = self.hold(ui);
@@ -2648,7 +2676,7 @@ impl Grid {
 			&& hold.key == key
 		{
 			hold.at = y;
-			ui.hold_line(hold.el, Some(y as f32));
+			ui.set_scroll_anchor(hold.el, Some(y as f32));
 		}
 		self.show_bar(ui);
 		self.draw(ui, term);
@@ -3243,7 +3271,7 @@ impl Grid {
 	) -> bool {
 		let _span = tracing::trace_span!("grid_tick", id = self.id).entered();
 		self.window = window;
-		let recomposed = ui.node(self.input).input.preedit != self.preedit;
+		let recomposed = ui.node(self.input).input().preedit != self.preedit;
 		if let Some(term) = term {
 			// An overdue echo is judged on a frame, output or not.
 			let judged = self.predict.pending() && self.predict.cull(term.screen(), ui.now);
@@ -3259,7 +3287,7 @@ impl Grid {
 		} else {
 			self.motion.clear();
 			if recomposed {
-				self.preedit.clone_from(&ui.node(self.input).input.preedit);
+				self.preedit.clone_from(&ui.node(self.input).input().preedit);
 				self.place_input(ui);
 			}
 		}
@@ -3467,8 +3495,8 @@ impl Grid {
 		let text = term
 			.and_then(|t| t.screen().selection_text())
 			.filter(|t| !t.is_empty());
-		if text.is_some() {
-			ui.input.copied = text;
+		if let Some(text) = text {
+			ui.copy(text);
 			self.flash_copied(ui);
 			return true;
 		}
@@ -3477,7 +3505,7 @@ impl Grid {
 		if text.is_empty() {
 			return false;
 		}
-		ui.input.copied = Some(text);
+		ui.copy(text);
 		self.flash_selection(ui);
 		true
 	}
@@ -3572,7 +3600,7 @@ const fn px(v: f64) -> f32 {
 }
 
 /// Records what block host `el` holds into windowed fragments
-/// ([`stencil_ui::Document::set_windowed_fragment`]), each the part near
+/// ([`stencil_ui::retention::Recording::Windowed`]), each the part near
 /// what shows: moving the host with the scroll ([`place_block`]) then only
 /// places their recordings anew, the content as it was not painted again,
 /// however tall it is.
@@ -3580,7 +3608,7 @@ fn window_content<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
 	for i in 0..ui.children(el).len() {
 		let child = ui.children(el)[i];
 		if !ui.node(child).is_text() {
-			ui.set_windowed_fragment(child, true);
+			ui.set_retention(child, Retention::WINDOWED);
 		}
 	}
 }
@@ -3650,7 +3678,7 @@ fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
 			return;
 		};
-		let composing = ui.node(grid.input).input.preedit.is_some();
+		let composing = ui.node(grid.input).input().preedit.is_some();
 		let option = grid.options.option_as_alt.unwrap_or_else(|| {
 			if ev.mods.alt {
 				OptionAsAlt::for_layout(stencil_platform::keyboard_layout().as_deref())
@@ -4082,7 +4110,7 @@ fn pointermove<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 	grab_hover(ui, grid, term, ev);
 	if let Some(touch) = &mut grid.touch {
 		// A finger that long-pressed surface text extends that selection.
-		if ui.input.selecting_text() {
+		if ui.input().selecting_text() {
 			return;
 		}
 		let dy = touch.y - ev.y;
@@ -4646,6 +4674,7 @@ mod tests {
 	#[test]
 	fn minimap_and_thumb_reset_when_overflow_ends_or_alt_screen_starts() {
 		for alternate in [false, true] {
+			stencil_effects::install();
 			let mut ui = Ui::<BarApp>::new();
 			ui.add_compiled(&SHEET);
 			ui.set_viewport(800.0, 600.0, 1.0);
@@ -4680,7 +4709,7 @@ mod tests {
 			assert!(!ui.has_class(grid.bar, "on"));
 			ui.flush();
 			assert_eq!(
-				ui.node(grid.bar).style.computed.keyword(P::Visibility),
+				ui.node(grid.bar).style().computed.keyword(P::Visibility),
 				Some(stencil_ui::css::Keyword::Hidden)
 			);
 			// Returning to overflow rebuilds live marks and thumb geometry.
@@ -4713,6 +4742,7 @@ mod tests {
 
 	#[test]
 	fn a_bar_stays_live_through_its_command_and_the_next_prompt_supersedes_it_in_one_draw() {
+		stencil_effects::install();
 		let mut ui = Ui::<BarApp>::new();
 		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
@@ -4805,6 +4835,7 @@ mod tests {
 
 	#[test]
 	fn a_shaped_bar_draws_its_blocks_as_shapes_without_powerline_glyphs() {
+		stencil_effects::install();
 		let mut ui = Ui::<BarApp>::new();
 		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
@@ -4851,6 +4882,7 @@ mod tests {
 
 	#[test]
 	fn prompt_jumps_move_a_smooth_view_to_the_marks_and_hold_there() {
+		stencil_effects::install();
 		let mut ui = Ui::<BarApp>::new();
 		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
@@ -4904,6 +4936,7 @@ mod tests {
 
 	#[test]
 	fn typing_into_a_field_in_the_content_keeps_the_view_where_it_is() {
+		stencil_effects::install();
 		let mut ui = Ui::<BarApp>::new();
 		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
@@ -4955,6 +4988,7 @@ mod tests {
 	#[test]
 	fn pointer_option_picks_the_cells_cursor_and_links_keep_the_hand() {
 		use stencil_ui::css::Keyword;
+		stencil_effects::install();
 		let mut ui = Ui::<BarApp>::new();
 		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
@@ -4962,7 +4996,7 @@ mod tests {
 		let mut grid = Grid::mount(&mut ui, body, 1);
 		let cursor = |ui: &mut Ui<BarApp>, grid: &Grid| {
 			ui.flush();
-			let of = |n: NodeId| ui.node(n).style.computed.keyword(P::Cursor);
+			let of = |n: NodeId| ui.node(n).style().computed.keyword(P::Cursor);
 			let (root, rows) = (of(grid.root), of(grid.rows_el));
 			assert_eq!(root, rows, "the cells take the grid's pointer");
 			root
@@ -4981,6 +5015,7 @@ mod tests {
 	#[test]
 	fn mouse_tracking_shows_the_arrow_until_shift_bypasses_it() {
 		use stencil_ui::css::Keyword;
+		stencil_effects::install();
 		let mut ui = Ui::<BarApp>::new();
 		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
@@ -4993,7 +5028,7 @@ mod tests {
 			ev.mods.shift = shift;
 			grab_hover(&mut ui, grid, term, &ev);
 			ui.flush();
-			ui.node(grid.rows_el).style.computed.keyword(P::Cursor)
+			ui.node(grid.rows_el).style().computed.keyword(P::Cursor)
 		};
 		assert_eq!(cursor(&mut grid, &term, false), Some(Keyword::Text), "no tracking: I-beam");
 		for mode in ["1000", "1002", "1003"] {
@@ -5079,6 +5114,7 @@ mod tests {
 		/// Twenty 100 px children, read from 1000 px down the block: the
 		/// top of child 10, as the user scrolled there.
 		fn new() -> Self {
+			stencil_effects::install();
 			let mut ui = Ui::<BarApp>::new();
 			ui.add_compiled(&SHEET);
 			ui.set_viewport(800.0, 600.0, 1.0);
@@ -5152,7 +5188,7 @@ mod tests {
 		/// The line the reading position is held on, in the block (px).
 		fn held(&self) -> f32 {
 			let hold = self.grid.spot.expect("held in the block");
-			self.ui.held_line(hold.el).expect("the engine holds it")
+			self.ui.scroll_anchor(hold.el).expect("the engine holds it")
 		}
 	}
 

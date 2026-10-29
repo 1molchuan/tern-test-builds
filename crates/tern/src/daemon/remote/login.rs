@@ -39,9 +39,9 @@ use std::{
 };
 
 use stencil_login::env::basics;
-use stencil_platform::user::{self, Account, Env};
+use stencil_sys::user::{Account, Env};
 
-use super::{pam, policy::Pam, utmp};
+use super::{access::Pam, pam, utmp};
 use crate::daemon::{
 	client::{Client, Welcome, upgrades_in_place},
 	identity::{IDENTITY_ENV, Identity},
@@ -241,7 +241,7 @@ fn start_daemon_as(
 	// before the fork.
 	unsafe {
 		command.pre_exec(move || {
-			stencil_platform::process::new_session()?;
+			stencil_sys::process::new_session()?;
 			#[cfg(target_os = "macos")]
 			if libc::setlogin(name.as_ptr()) != 0 {
 				return Err(io::Error::last_os_error());
@@ -255,7 +255,7 @@ fn start_daemon_as(
 				return Err(io::Error::other("could not drop root"));
 			}
 			// The service's own open-file limit, not the one it raised to.
-			stencil_platform::open_files::restore()?;
+			stencil_sys::open_files::restore()?;
 			close_inherited();
 			Ok(())
 		});
@@ -395,7 +395,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		Ok(args) => args,
 		Err(error) => return fail(&error),
 	};
-	if !user::is_root() {
+	if !stencil_sys::user::is_root() {
 		return fail("tern remote login runs as root (the system service starts it)");
 	}
 	let Some(account) = Account::lookup(&args.user) else {
@@ -604,7 +604,7 @@ mod tests {
 		let dir = tempfile::tempdir().expect("tmp");
 		let path = dir.path().join("d.sock");
 		let _listener = std::os::unix::net::UnixListener::bind(&path).expect("bind");
-		let me = user::uid();
+		let me = stencil_sys::user::uid();
 		assert!(connect_owned(&path, me).is_ok());
 		let other = connect_owned(&path, me + 1).expect_err("someone else's");
 		assert_eq!(other.kind(), io::ErrorKind::PermissionDenied);

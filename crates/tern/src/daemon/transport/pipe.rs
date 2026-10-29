@@ -22,6 +22,7 @@ use std::{
 };
 
 use parking_lot::{Mutex, RwLock};
+use stencil_sys::sid::User;
 use tokio::net::windows::named_pipe::{NamedPipeClient, NamedPipeServer, ServerOptions};
 use windows_sys::{
 	Win32::{
@@ -45,8 +46,6 @@ use windows_sys::{
 	},
 	core::BOOL,
 };
-
-use super::sid::User;
 
 /// Each direction's buffer in the pipe.
 const BUFFER: u32 = 64 << 10;
@@ -117,21 +116,13 @@ impl Pipe {
 		})
 	}
 
-	/// Connects to the pipe `path` names (`\\.\pipe\…`), waiting a moment
-	/// while every instance is busy.
+	/// Connects to the daemon's pipe `path` (`\\.\pipe\…`), waiting a moment
+	/// while every instance is busy, if its server runs as this user, which
+	/// may only identify this client (not act as it).
 	///
 	/// # Errors
-	/// When there is no such pipe (`NotFound`) or it cannot be opened.
-	pub(in crate::daemon) fn connect(path: impl AsRef<Path>) -> io::Result<Self> {
-		Self::open(path.as_ref(), 0)
-	}
-
-	/// Connects to the daemon's pipe `path` if its server runs as this
-	/// user, which may only identify this client (not act as it).
-	///
-	/// # Errors
-	/// As [`Pipe::connect`]; `PermissionDenied` when another user serves
-	/// the pipe.
+	/// When there is no such pipe (`NotFound`) or it cannot be opened;
+	/// `PermissionDenied` when another user serves the pipe.
 	pub(super) fn connect_own(path: &Path) -> io::Result<Self> {
 		let pipe = Self::open(path, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION)?;
 		if !User::of_process(pipe.server_pid()?)?.same(&User::current()?) {

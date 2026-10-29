@@ -13,15 +13,15 @@
 use std::rc::Rc;
 
 use stencil_db::sqlite::ident::Quotes;
-use stencil_icons::Icon;
 use stencil_kit::{
 	MenuItem,
 	prefs::{
 		self as kit, Get, Set, Steps, actions, row, section, segmented, stack, stepper, switch, text,
 	},
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, InlineStyle, NodeId, css::Property as P, ui};
-use stencil_window::{DialogId, DialogResult, FileFilter, OpenDialog, Pick};
+use stencil_system::{DialogId, DialogResult, FileFilter, OpenDialog, Pick};
 
 use super::Tern;
 use crate::{

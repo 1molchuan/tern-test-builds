@@ -1,6 +1,6 @@
 //! `tern.secrets.get(name)` / `tern.secrets.set(name, value?)`: a window
 //! plugin's credentials in the app's secure storage
-//! ([`stencil_window::secrets`]: the system keychain in a window, a fresh
+//! ([`stencil_secrets::secrets`]: the system keychain in a window, a fresh
 //! in-memory store per boot in a headless session), each under the account
 //! `plugin.<id>.<name>`, so one plugin never reads another's.
 //!
@@ -36,7 +36,7 @@ pub(super) fn install(vm: &Vm) -> mlua::Result<()> {
 				Ok(account) => account,
 				Err(error) => return failed(lua, format!("tern.secrets.get: {error}")),
 			};
-			let store = stencil_window::secrets();
+			let store = stencil_secrets::secrets();
 			Awaitable::off_thread(lua, KIND, THREAD, move || {
 				store
 					.get(&account)
@@ -63,7 +63,7 @@ pub(super) fn install(vm: &Vm) -> mlua::Result<()> {
 				Some(bytes) => Some(bytes.to_vec()),
 				None => None,
 			};
-			let store = stencil_window::secrets();
+			let store = stencil_secrets::secrets();
 			Awaitable::off_thread(lua, KIND, THREAD, move || {
 				let stored = match value {
 					Some(value) => store.set(&account, &value),
@@ -165,7 +165,7 @@ mod tests {
 		assert_eq!(run(&vm, r#"return tern.secrets.set("api.key", "s3\0\255")"#), Ok(None));
 		assert_eq!(run(&vm, r#"return tern.secrets.get("api.key")"#), Ok(Some(b"s3\0\xff".to_vec())));
 		assert_eq!(
-			stencil_window::secrets().get("plugin.roundtrip.api.key"),
+			stencil_secrets::secrets().get("plugin.roundtrip.api.key"),
 			Ok(Some(b"s3\0\xff".to_vec())),
 			"stored under the plugin's account"
 		);
@@ -203,7 +203,7 @@ mod tests {
 			run(&vm, "return tern.secrets.set('big', string.rep('x', 64 * 1024 + 1))").unwrap_err();
 		assert!(error.contains("more than 65536"), "{error}");
 		assert_eq!(run(&vm, "return tern.secrets.set('big', string.rep('x', 64 * 1024))"), Ok(None));
-		let accounts: Vec<String> = stencil_window::secrets()
+		let accounts: Vec<String> = stencil_secrets::secrets()
 			.accounts()
 			.unwrap()
 			.into_iter()

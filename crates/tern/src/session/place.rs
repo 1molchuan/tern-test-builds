@@ -20,7 +20,7 @@ use std::{
 	sync::LazyLock,
 };
 
-use stencil_icons::Icon;
+use stencil_tern_icons::Icon;
 
 use super::tilde;
 use crate::gitinfo::Checkout;

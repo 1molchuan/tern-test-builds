@@ -104,7 +104,7 @@ pub enum World {
 	#[op("focus {to}")]
 	Focus(Step),
 	/// Resizes the focused pane.
-	#[op("resize {dir}")]
+	#[op("resize-pane {dir}")]
 	Resize(Dir),
 	/// Opens, switches to or closes a tab.
 	#[op("tab {op}")]
@@ -211,7 +211,7 @@ pub enum World {
 	#[op("melt [{progress}]")]
 	Melt(Option<super::melt::Progress>),
 	/// Plays a GPU hang: the window's device, renamed to the adapter given,
-	/// hung on a command buffer (`Doc::gpu_hung`). Headless sessions keep
+	/// hung on a command buffer (`GpuPolicy::hung`). Headless sessions keep
 	/// the record in memory.
 	#[op("gpu-hang {adapter...}")]
 	GpuHang(String),
@@ -621,7 +621,7 @@ impl scenario::World for World {
 				info.name.clone_from(adapter);
 				info.software = false;
 				info.cpu = false;
-				stencil_window::Doc::gpu_hung(app, &info, 1);
+				stencil_window::GpuPolicy::hung(app, &info, 1);
 				return Ok(Settle::After(SETTLED_MS));
 			},
 			Self::Qol(command) => {
@@ -913,6 +913,111 @@ const HELP: stencil_window::Help = stencil_window::Help {
 	],
 };
 
+/// Tern's packaging metadata (`#[app(bundle)]`): its file types and folders,
+/// the session daemon's launch agents, the privacy reasons programs in its
+/// panes are asked about, a browser's `Info.plist` policy and a terminal
+/// emulator's Linux desktop entry.
+pub const BUNDLE: stencil_window::BundleConfig = stencil_window::BundleConfig {
+	// Every program in a pane asks macOS as Tern (its responsible process), so
+	// each protected resource needs a reason here or the request fails without
+	// a prompt. The set includes the access levels macOS 14 split Calendar and
+	// Reminders into (full, write-only); the old keys stay for programs built
+	// against earlier SDKs.
+	usage:        &[
+		(
+			"NSMicrophoneUsageDescription",
+			"A program running in Tern would like to use your microphone.",
+		),
+		("NSCameraUsageDescription", "A program running in Tern would like to use the camera."),
+		(
+			"NSAudioCaptureUsageDescription",
+			"A program running in Tern would like to access your system's audio.",
+		),
+		(
+			"NSSpeechRecognitionUsageDescription",
+			"A program running in Tern would like to use speech recognition.",
+		),
+		(
+			"NSAppleEventsUsageDescription",
+			"A program running in Tern would like to use AppleScript.",
+		),
+		(
+			"NSLocalNetworkUsageDescription",
+			"A program running in Tern would like to access the local network.",
+		),
+		(
+			"NSBluetoothAlwaysUsageDescription",
+			"A program running in Tern would like to use Bluetooth.",
+		),
+		(
+			"NSLocationUsageDescription",
+			"A program running in Tern would like to access your location information.",
+		),
+		(
+			"NSContactsUsageDescription",
+			"A program running in Tern would like to access your Contacts.",
+		),
+		(
+			"NSCalendarsUsageDescription",
+			"A program running in Tern would like to access your Calendar.",
+		),
+		(
+			"NSCalendarsFullAccessUsageDescription",
+			"A program running in Tern would like to access your Calendar.",
+		),
+		(
+			"NSCalendarsWriteOnlyAccessUsageDescription",
+			"A program running in Tern would like to add events to your Calendar.",
+		),
+		(
+			"NSRemindersUsageDescription",
+			"A program running in Tern would like to access your reminders.",
+		),
+		(
+			"NSRemindersFullAccessUsageDescription",
+			"A program running in Tern would like to access your reminders.",
+		),
+		(
+			"NSPhotoLibraryUsageDescription",
+			"A program running in Tern would like to access your Photo Library.",
+		),
+		("NSMotionUsageDescription", "A program running in Tern would like to access motion data."),
+		(
+			"NSSystemAdministrationUsageDescription",
+			"A program running in Tern requires elevated privileges.",
+		),
+	],
+	agents:       &[crate::daemon::AGENT, crate::daemon::LOGIN],
+	associations: super::file::associations,
+	mac:          stencil_window::MacBundle {
+		// Web views are a browser: they load plain `http://` from anywhere
+		// (dev servers on the network, tailnet names, sites without TLS),
+		// which App Transport Security refuses by default.
+		web_content_arbitrary_loads: true,
+		// Only explicitly marked code-entry fields should receive security
+		// codes from Mail or Messages, never terminals or prose composers.
+		one_time_codes_need_content_type: true,
+		..stencil_window::MacBundle::DEFAULT
+	},
+	// A terminal emulator: started in a folder (a file manager's "Open
+	// Terminal Here") it opens a tab there, and `tern -e COMMAND [ARGS…]`
+	// runs the command in one.
+	desktop:      stencil_window::DesktopEntry {
+		categories:   &["System", "TerminalEmulator"],
+		command_flag: Some("-e"),
+	},
+};
+
+/// What Tern's browser blocks let pages do (`#[app(web_views)]`): Safari's
+/// user agent tokens (sites such as Atlassian's refuse WebKit's bare agent),
+/// the keyboard staying where Tern puts it (a page focusing an element must
+/// not take it from the focused pane), the Web Inspector always.
+pub const WEB_VIEWS: stencil_window::WebViewPolicy = stencil_window::WebViewPolicy {
+	user_agent:       stencil_window::UserAgent::SafariCompatible,
+	page_takes_focus: false,
+	inspectable:      true,
+};
+
 /// Opens Tern with one tab in `--dir DIR` or the first positional.
 ///
 /// The directory defaults to the current one. Headless: default settings
@@ -921,6 +1026,7 @@ const HELP: stencil_window::Help = stencil_window::Help {
 /// flags (launch services' `-psn_…`) are ignored.
 #[stencil_window::app(
 	name = "tern",
+	id = "so.stencil.tern",
 	display_name = "Tern",
 	icon = "assets/icon/tern",
 	world = World,
@@ -933,80 +1039,21 @@ const HELP: stencil_window::Help = stencil_window::Help {
 	goldens = "goldens",
 	state = Tern::state,
 	gpu_choice = crate::gpu::choice,
-	ctl_channel = crate::daemon::ctl::channel,
-	associations = super::file::associations,
-	agents = [crate::daemon::AGENT, crate::daemon::LOGIN],
-	// Every program in a pane asks macOS as Tern (its responsible process), so
-	// each protected resource needs a reason here or the request fails without
-	// a prompt. The set includes the access levels macOS 14 split Calendar and
-	// Reminders into (full, write-only); the old keys stay for programs built
-	// against earlier SDKs.
-	usage = [
-		(
-			"NSMicrophoneUsageDescription",
-			"A program running in Tern would like to use your microphone."
-		),
-		("NSCameraUsageDescription", "A program running in Tern would like to use the camera."),
-		(
-			"NSAudioCaptureUsageDescription",
-			"A program running in Tern would like to access your system's audio."
-		),
-		(
-			"NSSpeechRecognitionUsageDescription",
-			"A program running in Tern would like to use speech recognition."
-		),
-		(
-			"NSAppleEventsUsageDescription",
-			"A program running in Tern would like to use AppleScript."
-		),
-		(
-			"NSLocalNetworkUsageDescription",
-			"A program running in Tern would like to access the local network."
-		),
-		(
-			"NSBluetoothAlwaysUsageDescription",
-			"A program running in Tern would like to use Bluetooth."
-		),
-		(
-			"NSLocationUsageDescription",
-			"A program running in Tern would like to access your location information."
-		),
-		(
-			"NSContactsUsageDescription",
-			"A program running in Tern would like to access your Contacts."
-		),
-		(
-			"NSCalendarsUsageDescription",
-			"A program running in Tern would like to access your Calendar."
-		),
-		(
-			"NSCalendarsFullAccessUsageDescription",
-			"A program running in Tern would like to access your Calendar."
-		),
-		(
-			"NSCalendarsWriteOnlyAccessUsageDescription",
-			"A program running in Tern would like to add events to your Calendar."
-		),
-		(
-			"NSRemindersUsageDescription",
-			"A program running in Tern would like to access your reminders."
-		),
-		(
-			"NSRemindersFullAccessUsageDescription",
-			"A program running in Tern would like to access your reminders."
-		),
-		(
-			"NSPhotoLibraryUsageDescription",
-			"A program running in Tern would like to access your Photo Library."
-		),
-		("NSMotionUsageDescription", "A program running in Tern would like to access motion data."),
-		(
-			"NSSystemAdministrationUsageDescription",
-			"A program running in Tern requires elevated privileges."
-		)
-	]
+	extensions = [
+		stencil_chrome::Chrome,
+		stencil_webview::WebViews,
+		stencil_devtools::Devtools::new().shortcut(false),
+		stencil_system::Integration,
+		stencil_spelling::Spelling,
+		stencil_secrets::Accounts,
+	],
+	trace = crate::trace,
+	control_sources = [crate::daemon::ctl::PANE],
+	bundle = BUNDLE,
+	web_views = WEB_VIEWS
 )]
 pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
+	stencil_secrets::boot(mode);
 	let headless = mode == Mode::Headless;
 	let launch = Launch::parse(args, Path::new(""))?;
 	let settings = if headless {
@@ -1081,7 +1128,7 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	}
 	// VRML worlds keep real time in windows; headless runs keep a fixed
 	// epoch, so their shots are the same every run.
-	stencil_kit::model::set_wall_clock(!headless);
+	stencil_model::set_wall_clock(!headless);
 	let mut app = Tern::new(session);
 	// The view built: the kit, its fonts and the plugins loaded.
 	stencil_window::perf::launch_mark("ui");
@@ -1462,7 +1509,7 @@ pub const DEVICE_KEY_ENV: &str = "TERN_DEVICE_KEY";
 /// (`phone`'s welcome).
 #[cfg(any(target_os = "ios", target_os = "android"))]
 fn ios_launch(app: &mut Tern) {
-	let secrets = stencil_window::secrets();
+	let secrets = stencil_secrets::secrets();
 	let key = match std::env::var_os(DEVICE_KEY_ENV) {
 		Some(path) => crate::device::import(&secrets, std::path::Path::new(&path)),
 		None => crate::device::key(&secrets),
@@ -1598,7 +1645,12 @@ impl Tern {
 			"file_blocks": file_blocks,
 			"pip_commits": self.pip.commits(),
 			"melt": self.ui.effect_playing().map(|(effect, progress)| {
-				json!({ "effect": format!("{effect:?}").to_lowercase(), "progress": progress })
+				let effect = match effect {
+					stencil_ui::Effect::Fade => "fade",
+					stencil_ui::Effect::Filter(f) if f.kind == super::melt::filter() => "melt",
+					stencil_ui::Effect::Filter(_) => "filter",
+				};
+				json!({ "effect": effect, "progress": progress })
 			}),
 		});
 		let face =
@@ -1648,6 +1700,8 @@ impl Tern {
 
 #[cfg(test)]
 mod tests {
+	use stencil_window::commands::Commands;
+
 	use super::*;
 
 	fn strings(words: &[&str]) -> Vec<String> {
@@ -1721,7 +1775,8 @@ mod tests {
 
 	#[test]
 	fn font_commands_reject_extra_arguments_rather_than_reset_the_font() {
-		let parsed = |line: &str| match scenario::parse_line::<World>(line) {
+		let commands = Commands::world::<World>();
+		let parsed = |line: &str| match scenario::parse_line::<World>(&commands, line) {
 			Ok(Some(scenario::Command::World(world))) => Ok(world),
 			other => Err(format!("{other:?}")),
 		};
@@ -1740,7 +1795,8 @@ mod tests {
 
 	#[test]
 	fn palette_takes_the_rest_of_the_line_as_its_query() {
-		let parsed = |line: &str| match scenario::parse_line::<World>(line) {
+		let commands = Commands::world::<World>();
+		let parsed = |line: &str| match scenario::parse_line::<World>(&commands, line) {
 			Ok(Some(scenario::Command::World(world))) => Ok(world),
 			other => Err(format!("{other:?}")),
 		};

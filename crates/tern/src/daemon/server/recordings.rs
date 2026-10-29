@@ -13,11 +13,11 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use stencil_platform::profile::{Phase, Recording};
 use stencil_thread::Wake;
 
-use crate::daemon::profile::{
-	Failure, Key, ProfileReply, Progress, Recorded, forget, profile_path,
+use crate::{
+	daemon::profile::{Failure, Key, ProfileReply, Progress, Recorded, forget, profile_path},
+	profiling::{Phase, Recording},
 };
 
 /// Most recordings sampling at once on this daemon: each runs `sample` or

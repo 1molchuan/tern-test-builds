@@ -6,7 +6,7 @@
 //! outside closes it. One peek is open in the window at a time.
 
 use stencil_git::model::{RefKind, RefLabel};
-use stencil_icons::Icon;
+use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, css::Property as P, ui};
 
 use super::{avatar, fmt};

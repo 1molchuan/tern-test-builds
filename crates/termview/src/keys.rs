@@ -246,7 +246,8 @@ pub fn press(
 		Key::PageDown if mods.shift && !mods.ctrl && !mods.alt => Press::Page(-1),
 		Key::PageUp => send(TermKey::PageUp),
 		Key::PageDown => send(TermKey::PageDown),
-		Key::Other(code) => function_key(*code).map_or(Press::App, |n| send(TermKey::F(n))),
+		Key::F(n @ 1..=12) => send(TermKey::F(*n)),
+		Key::F(_) | Key::Other(_) => Press::App,
 	}
 }
 
@@ -297,28 +298,9 @@ fn term_key(key: &Key, shift: bool) -> Option<TermKey> {
 		Key::End => TermKey::End,
 		Key::PageUp => TermKey::PageUp,
 		Key::PageDown => TermKey::PageDown,
-		Key::Other(code) => TermKey::F(function_key(*code)?),
+		Key::F(n @ 1..=12) => TermKey::F(*n),
+		Key::F(_) | Key::Other(_) => return None,
 	})
-}
-
-/// The function key number of a macOS virtual key code (`kVK_F1`…), which
-/// every host reports its function keys as.
-const fn function_key(code: u16) -> Option<u8> {
-	match code {
-		0x7a => Some(1),
-		0x78 => Some(2),
-		0x63 => Some(3),
-		0x76 => Some(4),
-		0x60 => Some(5),
-		0x61 => Some(6),
-		0x62 => Some(7),
-		0x64 => Some(8),
-		0x65 => Some(9),
-		0x6d => Some(10),
-		0x67 => Some(11),
-		0x6f => Some(12),
-		_ => None,
-	}
 }
 
 /// Presses and encodes `key` with `mods` (the shifted character of a letter
@@ -389,7 +371,7 @@ mod tests {
 
 	/// A press of the key at US `code` typing `c` alone on a Russian layout
 	/// (`с` on US C), with `shift` typing `c` upper case.
-	fn russian(c: char, code: u16, mods: Modifiers) -> KeyPress {
+	fn russian(c: char, code: stencil_ui::Code, mods: Modifiers) -> KeyPress {
 		let key = if mods.shift {
 			c.to_uppercase().next().unwrap_or(c)
 		} else {
@@ -398,16 +380,16 @@ mod tests {
 		KeyPress {
 			key: Key::Char(key),
 			mods,
-			physical: stencil_ui::Physical { code: Some(code), unshifted: Some(c) },
+			physical: stencil_ui::Physical { code, unshifted: Some(c) },
 		}
 	}
 
-	/// `kVK_ANSI_C`.
-	const KEY_C: u16 = 0x08;
-	/// `kVK_ANSI_V`.
-	const KEY_V: u16 = 0x09;
-	/// `kVK_ANSI_D`.
-	const KEY_D: u16 = 0x02;
+	/// The US C key.
+	const KEY_C: stencil_ui::Code = stencil_ui::Code::KeyC;
+	/// The US V key.
+	const KEY_V: stencil_ui::Code = stencil_ui::Code::KeyV;
+	/// The US D key.
+	const KEY_D: stencil_ui::Code = stencil_ui::Code::KeyD;
 
 	/// [`press`] on an Apple keyboard with both Option keys typing
 	/// characters.
@@ -765,7 +747,7 @@ mod tests {
 		let azerty_q = KeyPress {
 			key:      Key::Char('q'),
 			mods:     CTRL,
-			physical: stencil_ui::Physical { code: Some(0x00), unshifted: Some('q') },
+			physical: stencil_ui::Physical { code: stencil_ui::Code::KeyA, unshifted: Some('q') },
 		};
 		assert_eq!(sent(&azerty_q), b"\x11");
 	}
@@ -773,13 +755,13 @@ mod tests {
 	#[test]
 	fn unknown_platform_keys_are_not_consumed() {
 		// Modifier-only presses arrive as `Other` key codes.
-		assert_eq!(typing(&Key::Other(0x38), SHIFT, false), Press::App);
+		assert_eq!(typing(&Key::Other(stencil_ui::Code::ShiftLeft), SHIFT, false), Press::App);
 	}
 
 	#[test]
 	fn function_keys_are_encoded() {
-		assert_eq!(typing(&Key::Other(0x7a), NONE, false), Press::Send(TermKey::F(1), Mods::EMPTY));
-		assert_eq!(typing(&Key::Other(0x60), NONE, false), Press::Send(TermKey::F(5), Mods::EMPTY));
-		assert_eq!(typing(&Key::Other(0x6f), NONE, false), Press::Send(TermKey::F(12), Mods::EMPTY));
+		assert_eq!(typing(&Key::F(1), NONE, false), Press::Send(TermKey::F(1), Mods::EMPTY));
+		assert_eq!(typing(&Key::F(5), NONE, false), Press::Send(TermKey::F(5), Mods::EMPTY));
+		assert_eq!(typing(&Key::F(12), NONE, false), Press::Send(TermKey::F(12), Mods::EMPTY));
 	}
 }

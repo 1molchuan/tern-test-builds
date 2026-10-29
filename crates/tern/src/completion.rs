@@ -918,7 +918,7 @@ fn hosts(answer: &mut Answer) {
 		answer.add(Group::Hosts, &spec, host.name.unwrap_or_default());
 		seen.push(spec);
 	}
-	for host in remote::ssh_hosts() {
+	for host in stencil_net::proof::ssh_config::ssh_hosts(&crate::session::home_dir()) {
 		if !seen.contains(&host) {
 			answer.add(Group::Hosts, &host, "from ~/.ssh/config");
 		}

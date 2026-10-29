@@ -42,8 +42,9 @@ use std::{
 };
 
 use stencil_editor::Crumb;
-use stencil_icons::{Entry as IconEntry, Icon};
+use stencil_icons::Entry as IconEntry;
 use stencil_kit::fuzzy::fuzzy;
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, InlineStyle, Key, Modifiers, NodeId, ScrollBlock, Ui, css::Property as P, ui,
 };
@@ -788,7 +789,7 @@ fn mount_row(
 	} else {
 		IconEntry::File { exec: false }
 	};
-	stencil_ui::Component::<Tern>::mount(Icon::for_entry(&node.name, entry), ui, r.ic);
+	stencil_ui::Component::<Tern>::mount(stencil_icons::Icon::for_entry(&node.name, entry), ui, r.ic);
 	mark_hits(ui, r.nm, &node.name, hits);
 	ui.on(root, EventKind::PointerMove, move |app: &mut Tern, _| {
 		if let Some(i) = row_of(app, root) {

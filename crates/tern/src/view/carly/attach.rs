@@ -214,8 +214,12 @@ fn held(ui: &Ui<Tern>, input: NodeId, attached: &Attached) -> bool {
 	let (value, token) = (ui.input_value(input), attached.token());
 	ui.input_atoms(input)
 		.iter()
-		.any(|atom| value[atom.clone()] == token)
+		.any(|atom| value[atom.range.clone()] == token)
 }
+
+/// The custom highlight attachment tokens paint in: the Carly fields'
+/// `::highlight(carly-attachment)` (`carly.css`, `carly-block.css`).
+const HIGHLIGHT: &str = "carly-attachment";
 
 /// Puts `body`'s token at field `input`'s caret as `#N`, one past the
 /// highest still there.
@@ -234,7 +238,7 @@ fn add(app: &mut Tern, input: NodeId, body: Attachment) {
 		.unwrap_or(0)
 		+ 1;
 	let attached = Attached { input, n, body };
-	app.ui.insert_input_atom(input, &attached.token());
+	app.ui.insert_input_atom(input, &attached.token(), HIGHLIGHT);
 	app.carly.attached.push(attached);
 }
 
@@ -249,7 +253,7 @@ pub(super) fn take(app: &mut Tern, input: NodeId) -> (String, Vec<(u32, Attachme
 		.extract_if(.., |a| a.input == input)
 		.collect();
 	let (mut text, mut kept, mut at) = (String::with_capacity(value.len()), Vec::new(), 0);
-	for atom in app.ui.input_atoms(input) {
+	for atom in app.ui.input_atoms(input).iter().map(|a| &a.range) {
 		let token = &value[atom.clone()];
 		let Some(i) = attached.iter().position(|a| a.token() == token) else {
 			continue;

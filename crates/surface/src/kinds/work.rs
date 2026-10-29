@@ -39,8 +39,8 @@
 use std::collections::HashSet;
 
 use serde_json::Value;
-use stencil_icons::Icon;
 use stencil_term::{Kind, Node};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	EventKind, HasUi, Key, NodeId, Tag, Ui,
 	css::{Length, Property as P, Value as CssValue},

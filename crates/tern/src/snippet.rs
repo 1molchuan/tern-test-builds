@@ -26,8 +26,8 @@ use std::{
 
 use flume::{Receiver, Sender};
 use parking_lot::Mutex;
-use stencil_platform::process::{self, Signal};
 use stencil_surface::Shell;
+use stencil_sys::process::{self, Signal};
 use stencil_thread::Wake;
 
 /// How long an interrupted run gets to end before its group is killed.

@@ -48,10 +48,10 @@ use std::{
 	time::Duration,
 };
 
-use stencil_icons::Icon;
 use stencil_kit::{Kbds, MenuItem, Segmented, SegmentedHandle, ToastLevel};
-use stencil_platform::process::Signal;
 use stencil_procs::{Proc, Snapshot};
+use stencil_sys::process::Signal;
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, Items, Key, NodeId, PointerButton, ScrollBlock, Ui,
 	css::{Length, Property as P},
@@ -283,8 +283,8 @@ impl Feed {
 mod live {
 	use std::{io, sync::Arc, time::Duration};
 
-	use stencil_platform::process::Signal;
 	use stencil_procs::{Monitor, Snapshot};
+	use stencil_sys::process::Signal;
 
 	/// The sampler thread, while a block shows.
 	#[derive(Default)]
@@ -337,9 +337,9 @@ mod live {
 		}
 	}
 
-	/// Sends `signal` to `pid` ([`stencil_platform::process::signal`]).
+	/// Sends `signal` to `pid` ([`stencil_sys::process::signal`]).
 	pub fn signal(pid: u32, signal: Signal) -> io::Result<()> {
-		stencil_platform::process::signal(pid, signal)
+		stencil_sys::process::signal(pid, signal)
 	}
 }
 
@@ -349,8 +349,8 @@ mod live {
 mod live {
 	use std::{io, sync::Arc, time::Duration};
 
-	use stencil_platform::process::Signal;
 	use stencil_procs::Snapshot;
+	use stencil_sys::process::Signal;
 
 	/// No sampler here.
 	#[derive(Default)]
@@ -996,7 +996,7 @@ fn own(id: u64) -> Option<u32> {
 /// Whether block `id`'s processes can be profiled: another host's (its
 /// daemon samples them), or this machine's where processes can be sampled.
 fn profiles(id: u64) -> bool {
-	!hosts::on_this_machine(hosts::host_of(id)) || stencil_platform::profile::SUPPORTED
+	!hosts::on_this_machine(hosts::host_of(id)) || crate::profiling::SUPPORTED
 }
 
 /// The bar's controls: the list/tree switch, pause, the interval, the
@@ -1562,7 +1562,7 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 		return false;
 	}
 	let count = lines.len();
-	app.ui.input.copied = Some(lines.join("\n"));
+	app.ui.copy(lines.join("\n"));
 	let what = if count == 1 {
 		String::from("Copied 1 process")
 	} else {
@@ -1789,14 +1789,14 @@ fn row_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 			MenuItem::new("Copy PID")
 				.lead(Icon::Hash)
 				.on_click(move |app: &mut Tern| {
-					app.ui.input.copied = Some(pid.to_string());
+					app.ui.copy(pid.to_string());
 				}),
 		);
 		if !cmd.is_empty() {
 			items.push(
 				MenuItem::new("Copy Command Line")
 					.lead(Icon::Terminal)
-					.on_click(move |app: &mut Tern| app.ui.input.copied = Some(cmd.clone())),
+					.on_click(move |app: &mut Tern| app.ui.copy(cmd.clone())),
 			);
 		}
 	}

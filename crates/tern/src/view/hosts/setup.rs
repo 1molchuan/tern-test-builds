@@ -11,11 +11,12 @@
 //! `tern remote setup` where ssh can ask.
 
 use stencil_kit::Kbd;
+use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, ui};
 
 use super::{Tern, address, cancel_dialog, show_error, sync_dialog};
 use crate::{
-	daemon::remote::{HostSpec, KnownHosts, Setup, SetupDone, SetupEvent, SetupOptions, SetupStep},
+	daemon::remote::{HostSpec, Setup, SetupDone, SetupEvent, SetupOptions, SetupStep},
 	session::hosts::HostState,
 };
 
@@ -170,7 +171,7 @@ fn start(app: &mut Tern, destination: &str) {
 	cancel(app);
 	let access = super::gate::access(app).filter(|_| super::gate::signed_in(app));
 	let wake = app.source_wake(crate::view::woken::Source::Hosts);
-	let started = KnownHosts::default_path()
+	let started = crate::daemon::remote::known_hosts_path()
 		.ok_or_else(|| String::from("Tern has no config directory to pin the host's key in"))
 		.and_then(|known_hosts| {
 			let options = SetupOptions { access, interactive: false, known_hosts };

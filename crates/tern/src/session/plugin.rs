@@ -1133,7 +1133,7 @@ mod tests {
 		let pane = s.pane(id).expect("the pane");
 		assert_eq!(pane.plugin.as_ref().map(|p| p.args.clone()), Some(vec![String::from("3")]));
 		assert_eq!(pane.title(), Some("Counter"));
-		assert_eq!(pane.icon(), stencil_icons::Icon::Puzzle);
+		assert_eq!(pane.icon(), stencil_tern_icons::Icon::Puzzle);
 		assert!(!pane.runs_program(), "closing a block asks nothing");
 		assert_eq!(s.focus_id(), Some(id));
 	}

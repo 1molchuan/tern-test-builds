@@ -35,14 +35,15 @@ use std::{
 	sync::Arc,
 };
 
+use stencil_code::{CodeHost, DocMut, Document, FileMeta, Kind, MenuContext, Mode, OpenTarget};
 use stencil_editor::{
-	Bar, Crumb, DocMut, Document, EditorHost, EditorMut, Failure, FailureKind, FileAction, FileMeta,
-	FileView, Kind, Load, MenuContext, Mode, OpenTarget, SaveFailed, SaveRequest, Status,
+	Bar, Crumb, EditorHost, EditorMut, Failure, FailureKind, FileAction, FileView, Load, SaveFailed,
+	SaveRequest, Status,
 };
 use stencil_kit::{MenuHandle, MenuItem};
 use stencil_textbuf::{ChangeSet, Rope, Transaction};
 use stencil_ui::{KeyPress, Modifiers, NodeId, Ui};
-use stencil_window::{DialogId, DialogResult, MessageBox, MessageKind, SaveDialog};
+use stencil_system::{DialogId, DialogResult, MessageBox, MessageKind, SaveDialog};
 
 use super::Tern;
 pub use crate::session::file::{FileRef, Open, Where};
@@ -466,7 +467,7 @@ struct Doc {
 	/// The text version a note's title was taken from.
 	titled:      Option<u64>,
 	/// Its stored versions in its repository (the inline git diff).
-	git:         Option<stencil_editor::code::git::Bases>,
+	git:         Option<stencil_code::git::Bases>,
 	/// The hub said what they are (none, too).
 	git_known:   bool,
 	/// Stages sent and not answered.
@@ -602,7 +603,7 @@ pub fn open_page(app: &mut Tern, open: &Open) -> Option<u64> {
 	{
 		return None;
 	}
-	let url = stencil_platform::path::file_url(path)?;
+	let url = stencil_sys::path::file_url(path)?;
 	let reuse = matches!(open.how, Where::Default | Where::Preview | Where::Replace(_));
 	let id = if let Some(id) = app.session.browser_showing(&url).filter(|_| reuse) {
 		app.session.focus(id);
@@ -673,8 +674,9 @@ pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
 ///
 /// An alternate handler ("Open With"), never the default, for text, source
 /// code, Markdown, images and SVG; folders get "Open in Tern"
-/// ([`open_files`]); and a terminal emulator file managers can start in a
-/// folder (`crate::view::world::boot`'s launch directory). The `tern:`
+/// ([`open_files`]); file managers start the terminal emulator in a folder
+/// (`crate::view::world::BUNDLE`'s desktop entry,
+/// `crate::view::world::boot`'s launch directory). The `tern:`
 /// scheme carries "Connect from mobile" codes (`tern://pair?…`,
 /// [`super::pair`]).
 pub fn associations() -> stencil_window::Associations {
@@ -729,7 +731,6 @@ pub fn associations() -> stencil_window::Associations {
 		}))
 		.collect(),
 		folders:    true,
-		terminal:   true,
 	}
 }
 
@@ -1032,7 +1033,7 @@ pub fn tick(app: &mut Tern, visible: &[u64], window: bool) -> bool {
 	});
 	frames |= super::quicklook::tick(app, window);
 	frames |= super::lightbox::tick(app);
-	stencil_editor::work::drive(&mut app.ui);
+	stencil_code::work::drive(&mut app.ui);
 	frames
 }
 
@@ -1190,7 +1191,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			d.new_file = meta.disk.is_none() && first;
 			d.disk = meta.disk;
 			d.mtime = meta.disk.map(|disk| disk.mtime);
-			let tier = stencil_editor::limits::Tier::of(size);
+			let tier = stencil_code::limits::Tier::of(size);
 			d.read_only = if tier.editable() {
 				meta
 					.read_only
@@ -1264,7 +1265,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					let head = text
 						.text
 						.text(0..text.text.floor_char(len.min(stencil_editor::SNIFF_LEN)));
-					let kind = Kind::sniff(&d.file.path, head.as_bytes());
+					let kind = stencil_editor::sniff(&d.file.path, head.as_bytes());
 					if matches!(kind, Kind::Code | Kind::Model) && kind != d.kind {
 						d.kind = kind;
 						text.meta.kind = kind;
@@ -1349,7 +1350,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				let head = &buffer[..buffer.len().min(stencil_editor::SNIFF_LEN)];
 				// The hub found it binary: content that sniffs as text
 				// (NULs past the window) still shows as hex.
-				let kind = Kind::sniff(&d.file.path, head);
+				let kind = stencil_editor::sniff(&d.file.path, head);
 				d.kind = if kind.is_text() { Kind::Hex } else { kind };
 				d.bytes = Some(Arc::from(buffer));
 				d.load = Load::Ready;
@@ -1544,7 +1545,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			let Some(d) = app.files.doc_mut(doc) else {
 				return false;
 			};
-			let bases = bases.map(|b| stencil_editor::code::git::Bases {
+			let bases = bases.map(|b| stencil_code::git::Bases {
 				index: b.index.map(|s| Rope::from(s.as_str())),
 				head:  b.head.map(|s| Rope::from(s.as_str())),
 				stage: b.stage,
@@ -1647,7 +1648,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					let (id, file) = (d.id, d.file.clone());
 					match open_pages(&file) {
 						Ok((pages, head)) => {
-							let kind = Kind::sniff(&file.path, &head);
+							let kind = stencil_editor::sniff(&file.path, &head);
 							if matches!(kind, Kind::Image | Kind::Vector | Kind::Model) {
 								fetch_whole(app, &file, size);
 							} else if let Some(d) = app.files.doc_mut(id) {
@@ -1672,7 +1673,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 						Ok((pages, _)) => {
 							d.kind = Kind::Hex;
 							d.pages = Some(pages);
-							d.read_only = stencil_editor::limits::Tier::of(size)
+							d.read_only = stencil_code::limits::Tier::of(size)
 								.reason()
 								.map(str::to_owned);
 							d.load = Load::Ready;
@@ -2755,7 +2756,7 @@ pub(super) fn read_content(app: &Tern, id: u64, caps: &super::read::Caps) -> ser
 			.map_or_else(
 				|| prefix.chars().count(),
 				|tab| {
-					stencil_editor::code::cells::col_from(&prefix, (0, 0), prefix.len(), tab) as usize
+					stencil_code::cells::col_from(&prefix, (0, 0), prefix.len(), tab) as usize
 				},
 			);
 		value["caret"] = json!({ "line": line + 1, "col": col + 1 });
@@ -2890,7 +2891,7 @@ pub(crate) fn document_edit(
 	};
 	text.apply(&tx);
 	drop(text);
-	EditorHost::edited(app, id, &tx);
+	CodeHost::edited(app, id, &tx);
 	app.render();
 	Ok(())
 }
@@ -3469,7 +3470,7 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 /// apply there, then the file's.
 pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 	use stencil_editor::{ContextCommand as C, encoding_entries, line_ending_entries};
-	use stencil_icons::Icon;
+	use stencil_tern_icons::Icon;
 
 	use super::{commands::Command, keymap::chord_label, menus::item};
 	if app.session.focus_id() != Some(id) {
@@ -3548,7 +3549,7 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 					("Open", Icon::Open)
 				};
 				items.push(MenuItem::new(label).lead(icon).on_click(move |app: &mut Tern| {
-					EditorHost::open(app, id, &target, Modifiers::default());
+					CodeHost::open(app, id, &target, Modifiers::default());
 					app.render();
 				}));
 			}
@@ -3710,11 +3711,11 @@ pub fn command(app: &mut Tern, command: super::commands::Command) {
 		},
 		Command::FoldAll | Command::UnfoldAll => {
 			let chord = if command == Command::FoldAll {
-				stencil_editor::keys::Chord::FoldAll
+				stencil_code::keys::Chord::FoldAll
 			} else {
-				stencil_editor::keys::Chord::UnfoldAll
+				stencil_code::keys::Chord::UnfoldAll
 			};
-			stencil_editor::code::run_chord(app, id, 0, chord);
+			stencil_code::run_chord(app, id, 0, chord);
 		},
 		Command::ToggleSource => {
 			let mode = app.session.pane(id).and_then(Pane::file).map(|b| b.mode);
@@ -3761,7 +3762,7 @@ pub fn has_changes(app: &Tern, id: u64) -> bool {
 
 /// Puts `text` on the clipboard with the copy feedback.
 fn copy_text(app: &mut Tern, text: &str) {
-	app.ui.input.copied = Some(text.to_owned());
+	app.ui.copy(text.to_owned());
 	stencil_kit::toast(&mut app.ui, "Copied", text);
 }
 
@@ -4051,29 +4052,8 @@ fn fold_posix(path: &str) -> String {
 	if rooted { format!("/{joined}") } else { joined }
 }
 
-impl EditorHost for Tern {
-	const VIEWS_DIAGRAMS: bool = true;
-
-	fn editor(&mut self, id: u64) -> Option<EditorMut<'_, Self>> {
-		if id == super::quicklook::BLOCK {
-			return super::quicklook::editor(self);
-		}
-		if super::git::editor::hosts(self, id) {
-			return super::git::editor::editor(self, id);
-		}
-		let Self { ui, stage, files, .. } = self;
-		let view = stage.file_mut(id)?;
-		let doc = files
-			.blocks
-			.iter()
-			.find(|s| s.id == id)
-			.and_then(|s| files.docs.iter().find(|d| d.id == s.doc))
-			.and_then(|d| d.text.as_ref())
-			.map(|t| DocMut::from(t.borrow_mut()));
-		Some(EditorMut { ui, view, doc })
-	}
-
-	fn code(&mut self, id: u64, slot: u32) -> Option<stencil_editor::CodeMut<'_, Self>> {
+impl CodeHost for Tern {
+	fn code(&mut self, id: u64, slot: u32) -> Option<stencil_code::CodeMut<'_, Self>> {
 		if super::sqlite::code_of(id).is_some() {
 			return super::sqlite::code(self, id);
 		}
@@ -4085,7 +4065,7 @@ impl EditorHost for Tern {
 		}
 		let EditorMut { ui, view, doc } = self.editor(id)?;
 		let doc = doc?;
-		Some(stencil_editor::CodeMut { ui, view: view.code_mut()?, doc })
+		Some(stencil_code::CodeMut { ui, view: view.code_mut()?, doc })
 	}
 
 	fn edited(&mut self, id: u64, tx: &Transaction) {
@@ -4147,6 +4127,229 @@ impl EditorHost for Tern {
 				}
 			}
 		}
+	}
+
+	fn open(&mut self, id: u64, target: &OpenTarget, mods: Modifiers) {
+		// A link in the peek opens as one in the block it peeks from.
+		let id = if id == super::quicklook::BLOCK {
+			super::quicklook::owner(self).unwrap_or(id)
+		} else {
+			id
+		};
+		match target {
+			OpenTarget::Path { path, line, col, .. } if path.is_empty() => {
+				if let Some(line) = line {
+					goto(self, id, line.saturating_sub(1), col.unwrap_or(1).saturating_sub(1));
+				}
+			},
+			OpenTarget::Path { path, line, col, fragment } => {
+				let Some(file) = linked_file(self, id, path) else {
+					return;
+				};
+				let how = if mods.alt {
+					Where::Beside
+				} else {
+					Where::Replace(id)
+				};
+				let open = Open { file, line: *line, col: *col, how };
+				let opened = open_from(self, open, plugins::Origin::Link);
+				// A scene's viewpoint binds once its model view parsed it.
+				if let (Some(name), Some(block)) = (
+					fragment,
+					opened
+						.and_then(|b| self.session.pane_mut(b))
+						.and_then(Pane::file_mut),
+				) {
+					block.viewpoint = Some(name.clone());
+					self.render();
+				}
+			},
+			OpenTarget::Url(url) => {
+				if super::routed_link(self, id, url, mods) {
+					return;
+				}
+				if mods.alt {
+					self.session.focus(id);
+					super::browser::open(self, url);
+				} else {
+					self.system.open_url(url.clone());
+				}
+			},
+			OpenTarget::Anchor(anchor) => {
+				let Self { ui, stage, files, .. } = self;
+				if let (Some(view), Some(text)) =
+					(stage.file_mut(id), files.doc_of_block(id).and_then(|d| d.text.clone()))
+				{
+					view.goto_anchor(ui, &text.borrow(), anchor);
+				}
+			},
+		}
+	}
+
+	fn menu(&mut self, id: u64, x: f32, y: f32, at: MenuContext) {
+		if super::surface_media::owns(id) {
+			if let MenuContext::Image { pixel } = at {
+				super::surface_media::menu(self, id, x, y, pixel.is_some());
+			}
+			return;
+		}
+		if super::sqlite::code_of(id).is_some() {
+			super::sqlite::editor_menu(self, id, x, y, &at);
+			return;
+		}
+		if super::notebook::code_of(id).is_some() {
+			super::notebook::editor_menu(self, id, x, y, &at);
+			return;
+		}
+		if id == super::lightbox::BLOCK {
+			if let MenuContext::Image { pixel } = at {
+				super::lightbox::menu(self, x, y, pixel.is_some());
+			}
+			return;
+		}
+		if super::git::editor::hosts(self, id) {
+			super::git::editor::menu(self, id, x, y, at);
+			return;
+		}
+		menu(self, id, x, y, &at);
+	}
+
+	fn keeps(&self, press: &KeyPress) -> bool {
+		if super::git::editor::keeps(self, press) {
+			return true;
+		}
+		if super::sqlite::keeps(self, press) {
+			return true;
+		}
+		if super::notebook::keeps(self, press) {
+			return true;
+		}
+		super::lightbox::keeps(self, &press.key, press.mods) || super::keys::kept_in_file(self, press)
+	}
+
+	fn chord(&self, press: &KeyPress) -> Option<stencil_code::keys::Chord> {
+		super::keys::code_chord(self, press)
+	}
+
+	fn set_font_size(&mut self, id: u64, px: u16) {
+		if super::git::editor::hosts(self, id) {
+			super::git::diff::set_font_size(self, id, px);
+			return;
+		}
+		if super::sqlite::code_of(id).is_some() {
+			super::sqlite::set_font_size(self, id, px);
+			return;
+		}
+		if super::notebook::code_of(id).is_some() {
+			super::notebook::set_font_size(self, id, px);
+			return;
+		}
+		self.session.zoom_font(px);
+		self.render();
+	}
+
+	fn toggle_wrap(&mut self, id: u64) {
+		EditorHost::action(self, id, FileAction::ToggleWrap);
+	}
+
+	fn selection_changed(&mut self, id: u64) {
+		if super::git::editor::hosts(self, id) {
+			super::git::editor::selection_changed(self, id);
+			return;
+		}
+		if super::sqlite::code_of(id).is_some() {
+			super::sqlite::selection_changed(self, id);
+			return;
+		}
+		if super::notebook::code_of(id).is_some() {
+			super::notebook::selection_changed(self, id);
+			return;
+		}
+		super::stage::sync_heads(self);
+		super::tabbar::sync_line(self);
+		record_soon(self);
+	}
+
+	fn stage(&mut self, id: u64, hunk: String) {
+		if super::git::editor::hosts(self, id) {
+			super::git::editor::stage(self, id, hunk);
+			return;
+		}
+		let Some(doc) = self.files.blocks.iter().find(|s| s.id == id).map(|s| s.doc) else {
+			return;
+		};
+		self.files.client.stage(doc, hunk);
+		if let Some(d) = self.files.doc_mut(doc) {
+			d.staging += 1;
+		}
+	}
+
+	fn peek(&mut self, id: u64, target: &OpenTarget, at: stencil_ui::gfx::Rect) -> bool {
+		id != super::quicklook::BLOCK && super::quicklook::open(self, id, target, at)
+	}
+
+	fn code_exit(&mut self, id: u64, _slot: u32, exit: stencil_code::Exit) {
+		if super::notebook::code_of(id).is_some() {
+			super::notebook::code_exit(self, id, exit);
+		}
+	}
+
+	fn refused(&mut self, id: u64) {
+		if super::git::editor::hosts(self, id) {
+			super::git::editor::refused(self, id);
+			return;
+		}
+		if super::sqlite::code_of(id).is_some() {
+			super::sqlite::refused(self, id);
+			return;
+		}
+		if super::notebook::code_of(id).is_some() {
+			return;
+		}
+		if let Some(view) = self.stage.file(id) {
+			view.flash_lock(&mut self.ui);
+		}
+		if self.files.told.contains(&id) {
+			return;
+		}
+		self.files.told.push(id);
+		let Some(name) = self
+			.session
+			.pane(id)
+			.and_then(Pane::file)
+			.map(|b| b.file.name().to_owned())
+		else {
+			return;
+		};
+		stencil_kit::toast_level(
+			&mut self.ui,
+			stencil_kit::ToastLevel::Info,
+			&format!("{name} is read-only"),
+			"Save As… to keep changes  ⌥⇧⌘S",
+		);
+	}
+}
+
+impl EditorHost for Tern {
+	const VIEWS_DIAGRAMS: bool = true;
+
+	fn editor(&mut self, id: u64) -> Option<EditorMut<'_, Self>> {
+		if id == super::quicklook::BLOCK {
+			return super::quicklook::editor(self);
+		}
+		if super::git::editor::hosts(self, id) {
+			return super::git::editor::editor(self, id);
+		}
+		let Self { ui, stage, files, .. } = self;
+		let view = stage.file_mut(id)?;
+		let doc = files
+			.blocks
+			.iter()
+			.find(|s| s.id == id)
+			.and_then(|s| files.docs.iter().find(|d| d.id == s.doc))
+			.and_then(|d| d.text.as_ref())
+			.map(|t| DocMut::from(t.borrow_mut()));
+		Some(EditorMut { ui, view, doc })
 	}
 
 	fn save(&mut self, id: u64, req: SaveRequest) {
@@ -4230,63 +4433,6 @@ impl EditorHost for Tern {
 		self.files.waker.clone()
 	}
 
-	fn open(&mut self, id: u64, target: &OpenTarget, mods: Modifiers) {
-		// A link in the peek opens as one in the block it peeks from.
-		let id = if id == super::quicklook::BLOCK {
-			super::quicklook::owner(self).unwrap_or(id)
-		} else {
-			id
-		};
-		match target {
-			OpenTarget::Path { path, line, col, .. } if path.is_empty() => {
-				if let Some(line) = line {
-					goto(self, id, line.saturating_sub(1), col.unwrap_or(1).saturating_sub(1));
-				}
-			},
-			OpenTarget::Path { path, line, col, fragment } => {
-				let Some(file) = linked_file(self, id, path) else {
-					return;
-				};
-				let how = if mods.alt {
-					Where::Beside
-				} else {
-					Where::Replace(id)
-				};
-				let open = Open { file, line: *line, col: *col, how };
-				let opened = open_from(self, open, plugins::Origin::Link);
-				// A scene's viewpoint binds once its model view parsed it.
-				if let (Some(name), Some(block)) = (
-					fragment,
-					opened
-						.and_then(|b| self.session.pane_mut(b))
-						.and_then(Pane::file_mut),
-				) {
-					block.viewpoint = Some(name.clone());
-					self.render();
-				}
-			},
-			OpenTarget::Url(url) => {
-				if super::routed_link(self, id, url, mods) {
-					return;
-				}
-				if mods.alt {
-					self.session.focus(id);
-					super::browser::open(self, url);
-				} else {
-					self.system.open_url(url.clone());
-				}
-			},
-			OpenTarget::Anchor(anchor) => {
-				let Self { ui, stage, files, .. } = self;
-				if let (Some(view), Some(text)) =
-					(stage.file_mut(id), files.doc_of_block(id).and_then(|d| d.text.clone()))
-				{
-					view.goto_anchor(ui, &text.borrow(), anchor);
-				}
-			},
-		}
-	}
-
 	fn asset(&mut self, id: u64, path: &str) {
 		if super::surface_media::owns(id) {
 			super::surface_media::asset(self, id, path);
@@ -4355,34 +4501,6 @@ impl EditorHost for Tern {
 		relative_link(&block.file.dir(), path)
 	}
 
-	fn menu(&mut self, id: u64, x: f32, y: f32, at: MenuContext) {
-		if super::surface_media::owns(id) {
-			if let MenuContext::Image { pixel } = at {
-				super::surface_media::menu(self, id, x, y, pixel.is_some());
-			}
-			return;
-		}
-		if super::sqlite::code_of(id).is_some() {
-			super::sqlite::editor_menu(self, id, x, y, &at);
-			return;
-		}
-		if super::notebook::code_of(id).is_some() {
-			super::notebook::editor_menu(self, id, x, y, &at);
-			return;
-		}
-		if id == super::lightbox::BLOCK {
-			if let MenuContext::Image { pixel } = at {
-				super::lightbox::menu(self, x, y, pixel.is_some());
-			}
-			return;
-		}
-		if super::git::editor::hosts(self, id) {
-			super::git::editor::menu(self, id, x, y, at);
-			return;
-		}
-		menu(self, id, x, y, &at);
-	}
-
 	fn popup(
 		&mut self,
 		_id: u64,
@@ -4406,74 +4524,8 @@ impl EditorHost for Tern {
 		went
 	}
 
-	fn keeps(&self, press: &KeyPress) -> bool {
-		if super::git::editor::keeps(self, press) {
-			return true;
-		}
-		if super::sqlite::keeps(self, press) {
-			return true;
-		}
-		if super::notebook::keeps(self, press) {
-			return true;
-		}
-		super::lightbox::keeps(self, &press.key, press.mods) || super::keys::kept_in_file(self, press)
-	}
-
-	fn chord(&self, press: &KeyPress) -> Option<stencil_editor::keys::Chord> {
-		super::keys::code_chord(self, press)
-	}
-
 	fn markdown_chord(&self, press: &KeyPress) -> Option<stencil_editor::markdown::keys::Chord> {
 		super::keys::markdown_chord(self, press)
-	}
-
-	fn set_font_size(&mut self, id: u64, px: u16) {
-		if super::git::editor::hosts(self, id) {
-			super::git::diff::set_font_size(self, id, px);
-			return;
-		}
-		if super::sqlite::code_of(id).is_some() {
-			super::sqlite::set_font_size(self, id, px);
-			return;
-		}
-		if super::notebook::code_of(id).is_some() {
-			super::notebook::set_font_size(self, id, px);
-			return;
-		}
-		self.session.zoom_font(px);
-		self.render();
-	}
-
-	fn selection_changed(&mut self, id: u64) {
-		if super::git::editor::hosts(self, id) {
-			super::git::editor::selection_changed(self, id);
-			return;
-		}
-		if super::sqlite::code_of(id).is_some() {
-			super::sqlite::selection_changed(self, id);
-			return;
-		}
-		if super::notebook::code_of(id).is_some() {
-			super::notebook::selection_changed(self, id);
-			return;
-		}
-		super::stage::sync_heads(self);
-		super::tabbar::sync_line(self);
-		record_soon(self);
-	}
-
-	fn stage(&mut self, id: u64, hunk: String) {
-		if super::git::editor::hosts(self, id) {
-			super::git::editor::stage(self, id, hunk);
-			return;
-		}
-		let Some(doc) = self.files.blocks.iter().find(|s| s.id == id).map(|s| s.doc) else {
-			return;
-		};
-		self.files.client.stage(doc, hunk);
-		if let Some(d) = self.files.doc_mut(doc) {
-			d.staging += 1;
-		}
 	}
 
 	/// Auto-save on focus change: focus went somewhere outside block `id`.
@@ -4489,10 +4541,6 @@ impl EditorHost for Tern {
 		if let Some(doc) = self.files.doc_of_block(id).map(|d| d.id) {
 			auto_save(self, doc);
 		}
-	}
-
-	fn peek(&mut self, id: u64, target: &OpenTarget, at: stencil_ui::gfx::Rect) -> bool {
-		id != super::quicklook::BLOCK && super::quicklook::open(self, id, target, at)
 	}
 
 	/// A notebook's cell editor makes its cell the selection; which pane
@@ -4542,50 +4590,9 @@ impl EditorHost for Tern {
 		});
 	}
 
-	fn code_exit(&mut self, id: u64, _slot: u32, exit: stencil_editor::Exit) {
-		if super::notebook::code_of(id).is_some() {
-			super::notebook::code_exit(self, id, exit);
-		}
-	}
-
 	fn request_paste(&mut self, _id: u64) {
 		// The window reads the clipboard and pastes into the focused view.
 		self.paste = Some(super::Paste::Text);
-	}
-
-	fn refused(&mut self, id: u64) {
-		if super::git::editor::hosts(self, id) {
-			super::git::editor::refused(self, id);
-			return;
-		}
-		if super::sqlite::code_of(id).is_some() {
-			super::sqlite::refused(self, id);
-			return;
-		}
-		if super::notebook::code_of(id).is_some() {
-			return;
-		}
-		if let Some(view) = self.stage.file(id) {
-			view.flash_lock(&mut self.ui);
-		}
-		if self.files.told.contains(&id) {
-			return;
-		}
-		self.files.told.push(id);
-		let Some(name) = self
-			.session
-			.pane(id)
-			.and_then(Pane::file)
-			.map(|b| b.file.name().to_owned())
-		else {
-			return;
-		};
-		stencil_kit::toast_level(
-			&mut self.ui,
-			stencil_kit::ToastLevel::Info,
-			&format!("{name} is read-only"),
-			"Save As… to keep changes  ⌥⇧⌘S",
-		);
 	}
 }
 
@@ -4647,9 +4654,9 @@ mod tests {
 		// `me` is this machine; any other name is a server.
 		let open = |url: &str| file_url_text(url, true, |server| server != "me");
 		let path = |p: &str| {
-			let url = stencil_platform::path::file_url_of(
+			let url = stencil_sys::path::file_url_of(
 				p.as_bytes(),
-				stencil_platform::path::PathStyle::Windows,
+				stencil_sys::path::PathStyle::Windows,
 			)?;
 			open(&url).map(|(path, ..)| path)
 		};

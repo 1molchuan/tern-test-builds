@@ -761,8 +761,10 @@
 
 	/* What a paste became (view/carly/attach.rs) sits in the text as a
 	   token, in the accent; the Nerd-patched mono face draws its glyph. */
+	.cb-input::highlight(carly-attachment) {
+		color: var(--accent-ink);
+	}
 	.cb-input {
-		--input-atom-color: var(--accent-ink);
 		flex: 1;
 		min-width: 0;
 		height: calc(var(--cb-lines, 1) * 20px);

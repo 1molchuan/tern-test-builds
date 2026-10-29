@@ -30,7 +30,7 @@ use std::{
 	rc::Rc,
 };
 
-use stencil_icons::Icon;
+use stencil_tern_icons::Icon;
 use stencil_ui::{Event, Key, NodeId, ScrollBlock, ui};
 
 use crate::{browse::Source, daemon::client::Depth, view::Tern};
@@ -293,7 +293,7 @@ fn fill(app: &mut Tern, picker: &mut Picker) {
 		render(app, picker, &prefix, || String::from("Listing…"));
 		return;
 	}
-	let home = stencil_platform::user::home();
+	let home = stencil_sys::user::home();
 	picker.entries = completions(&text, picker.kind, home.as_deref());
 	picker.pending = None;
 	let dir_path = expand(&dir, home.as_deref());

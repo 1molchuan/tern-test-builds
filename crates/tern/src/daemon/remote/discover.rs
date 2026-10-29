@@ -8,11 +8,11 @@
 //! hangs up as soon as the handshake is done). Peers already added (by
 //! name, `MagicDNS` name or address) are listed once, as added.
 
-use std::{fmt, net::SocketAddr, sync::Arc, time::Duration};
+use std::{fmt, net::SocketAddr, time::Duration};
 
-use parking_lot::Mutex;
+use stencil_net::tailscale;
 
-use super::{DEFAULT_PORT, HostSpec, hosts, tailscale, tls};
+use super::{DEFAULT_PORT, HostSpec, hosts, profile};
 
 /// How long a probe waits for a peer's host key.
 pub const PROBE_TIMEOUT: Duration = Duration::from_millis(800);
@@ -118,55 +118,10 @@ fn merge(
 
 /// Whether each address answers as a Tern host (probed in parallel).
 fn probe_all(addrs: &[SocketAddr]) -> Vec<bool> {
-	let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-		.enable_all()
-		.build()
-	else {
-		return vec![false; addrs.len()];
-	};
-	runtime.block_on(async {
-		let probes: Vec<_> = addrs
-			.iter()
-			.map(|&addr| {
-				tokio::spawn(tracing::Instrument::instrument(
-					probe(addr),
-					tracing::debug_span!("remote_probe", address = %addr),
-				))
-			})
-			.collect();
-		let mut out = Vec::with_capacity(probes.len());
-		for probe in probes {
-			out.push(probe.await.unwrap_or(false));
-		}
-		out
-	})
-}
-
-/// Whether `addr` presents a Tern host key: the handshake takes whichever
-/// it presents, then the probe closes the connection and waits (up to
-/// [`PROBE_TIMEOUT`]) for the host's answering close, so the host lets the
-/// connection go at once instead of holding its handshake slot until its
-/// deadline.
-async fn probe(addr: SocketAddr) -> bool {
-	let seen = Arc::new(Mutex::new(None));
-	let Ok(config) = tls::probe_config(Arc::clone(&seen), PROBE_TIMEOUT) else {
-		return false;
-	};
-	let local = if addr.is_ipv6() {
-		SocketAddr::from(([0u16; 8], 0))
-	} else {
-		SocketAddr::from(([0u8; 4], 0))
-	};
-	let Ok(endpoint) = noq::Endpoint::client(local) else {
-		return false;
-	};
-	if let Ok(connecting) = endpoint.connect_with(config, addr, "tern")
-		&& let Ok(Ok(conn)) = tokio::time::timeout(PROBE_TIMEOUT, connecting).await
-	{
-		conn.close(0u32.into(), b"probe");
-		let _ = tokio::time::timeout(PROBE_TIMEOUT, endpoint.wait_all_draining()).await;
-	}
-	seen.lock().is_some()
+	stencil_net::probe::probe_all(addrs, profile::ALPN, PROBE_TIMEOUT)
+		.into_iter()
+		.map(|key| key.is_some())
+		.collect()
 }
 
 #[cfg(test)]

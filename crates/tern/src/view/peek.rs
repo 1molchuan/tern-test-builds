@@ -825,8 +825,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		true
 	} else {
 		match key {
-			// Every host reports F10 as kVK_F10.
-			Key::Other(0x6d) if ev.mods.shift => {
+			Key::F(10) if ev.mods.shift => {
 				if let Some((node, _)) = app.peek.selection() {
 					let r = app.ui.rect(node);
 					card_menu(app, r.x, r.y + r.h);
@@ -1033,9 +1032,9 @@ pub fn ready(app: &Tern) -> bool {
 	// a cold overlay is photographed while its bounded queue still runs.
 	let (host, shown) = images(&app.peek);
 	if !shown.is_empty()
-		&& (!app.ui.node(host).layout.has_box
+		&& (!app.ui.node(host).layout().has_box
 			|| shown.iter().any(|&(_, node)| {
-				!app.ui.node(node).layout.has_box
+				!app.ui.node(node).layout().has_box
 					|| app.ui.box_size(node).iter().any(|&size| size <= 0.0)
 			})) {
 		return false;

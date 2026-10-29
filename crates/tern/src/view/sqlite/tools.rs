@@ -21,18 +21,16 @@ use stencil_db::sqlite::{
 	ident::ObjectId,
 	ops::{Op, Reply, Ticket},
 };
-use stencil_icons::Icon;
 use stencil_kit::{
 	Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, FieldHandle, MenuItem, TextField,
 	ToastLevel, form,
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
-use stencil_window::{
-	DialogId, DialogResult, FileFilter, MessageBox, MessageKind,
-	grammar::{Grammar, OnOff},
-};
+use stencil_system::{DialogId, DialogResult, FileFilter, MessageBox, MessageKind};
+use stencil_window::grammar::{Grammar, OnOff};
 
 use super::{AreaAsk, Reload, SqliteView, execute, project, structure};
 use crate::{

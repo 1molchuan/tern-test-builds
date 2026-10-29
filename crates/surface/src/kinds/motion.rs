@@ -16,7 +16,7 @@
 //!   (`company/brand/thinking.html`): `span.sf-spindle`, painted from frames
 //!   rasterized once each and replayed every loop, also while it moves. It
 //!   repaints at 40 Hz on the document's beat, so it paints into a fragment of
-//!   its own (`Document::set_fragment`, its ink within its box): a frame
+//!   its own (`Document::set_retention`, its ink within its box): a frame
 //!   records it alone, not the pane around it.
 //! - `span.sf-shimmer[.kitt] > span.sf-fx-shimmer > span.sf-t-*`: the
 //!   token-styled spans inside one sweep ([`text::effect`]), so a single band
@@ -41,8 +41,7 @@ use std::{
 use rustc_hash::FxHasher;
 use stencil_term::{Document, Kind, Node};
 use stencil_ui::{
-	HasUi, NodeId, PaintCx, Painter, Tag, Ui,
-	anim::{BEAT_MS, beat_floor},
+	HasUi, NodeId, PaintCx, Painter, Retention, Tag, Ui,
 	css::{Length, Property},
 	gfx,
 };
@@ -73,10 +72,11 @@ const SPINDLE_MS: f64 = 1200.0;
 /// .12 s after the one above, so the last turn ends as the first starts
 /// again and the stack never rests.
 const LAYER_LAG_MS: [f64; 3] = [0.0, 120.0, 240.0];
-/// How long each loop frame shows, ms: half the document's beat, so the mark
-/// wakes the window 40 times a second and every other frame lands on the
-/// frames CSS animations step on.
-const SPINDLE_FRAME_MS: f64 = BEAT_MS / 2.0;
+/// How long each loop frame shows, ms: half the default beat
+/// ([`stencil_ui::anim::FramePolicy`]), so the mark wakes the window 40
+/// times a second and every other frame lands on the frames CSS animations
+/// step on.
+const SPINDLE_FRAME_MS: f64 = 25.0;
 /// Frames per loop, each rasterized once and then replayed.
 #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "48")]
 const SPINDLE_FRAMES: u32 = (SPINDLE_MS / SPINDLE_FRAME_MS) as u32;
@@ -269,12 +269,13 @@ fn mark<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
 	let mark = ui.create(Tag::Span);
 	ui.add_class(mark, "sf-spindle");
 	ui.set_attr(mark, "aria-hidden", "true");
-	let spindle = Spindle { start: Cell::new(Some(beat_floor(ui.now))), placed: Cell::new(None) };
+	let start = ui.frame_policy().beat_floor(ui.now);
+	let spindle = Spindle { start: Cell::new(Some(start)), placed: Cell::new(None) };
 	let painter: Painter = Rc::new(move |cx: &mut PaintCx<'_>| paint_spindle(&spindle, cx));
 	ui.set_painter(mark, Some(painter));
 	ui.append(el, mark);
 	// Its repaint every loop frame records it alone.
-	ui.set_fragment(mark, true);
+	ui.set_retention(mark, Retention::FRAGMENT);
 }
 
 /// A Spindle mark's paint state.
@@ -371,7 +372,10 @@ fn paint_spindle(spindle: &Spindle, cx: &mut PaintCx<'_>) {
 		.var("--sf-spindle")
 		.is_none_or(|v| v.trim() != "still");
 	let frame = if running {
-		let t0 = spindle.start.get().unwrap_or_else(|| beat_floor(cx.now));
+		let t0 = spindle
+			.start
+			.get()
+			.unwrap_or_else(|| cx.doc.frame_policy().beat_floor(cx.now));
 		spindle.start.set(Some(t0));
 		let elapsed = cx.now - t0;
 		let shown = (elapsed / SPINDLE_FRAME_MS).floor();
@@ -543,7 +547,12 @@ fn shimmer<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, p: Props<'_>, m: &mut Moun
 	let working = in_working_row(cx.doc(), node);
 	let ui = &mut *cx.ui;
 	let el = m.el;
-	ui.set_fragment(el, working);
+	let retention = if working {
+		Retention::FRAGMENT
+	} else {
+		Retention::NONE
+	};
+	ui.set_retention(el, retention);
 	ui.toggle_class(el, "kitt", mode == "kitt");
 	if let Some(palette) = p.obj("palette") {
 		for (key, var) in [("low", "--sh-lo"), ("mid", "--sh-mid"), ("high", "--sh-hi")] {

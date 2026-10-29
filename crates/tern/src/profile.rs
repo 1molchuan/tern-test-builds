@@ -28,7 +28,7 @@ use std::{
 };
 
 use stencil_kit::caret::CursorStyle;
-use stencil_platform::user::Env;
+use stencil_sys::user::Env;
 use stencil_term::{Config, Lenses, TermProgram, Theme};
 use stencil_termview::{CellAdjust, Keyboard, Options, Pointer, Scrollbar};
 use stencil_ui::text::{Family, FontSystem, LineHeight, TextStyle};

@@ -39,7 +39,7 @@
 //! replacement where it loses nothing, else in place). The hub remembers
 //! the disk state (stat and content hash) each buffer last matched, so its
 //! own writes are not mistaken for outside changes. Every open file is
-//! watched (`stencil_platform::watch::files`, 50 ms coalescing); an event
+//! watched (`stencil_sys::watch::files`, 50 ms coalescing); an event
 //! stats the file, and only a changed stat reads and hashes it. A clean
 //! buffer then follows the disk *as an edit* ([`diff::line_changes`], origin
 //! [`DISK`]); a dirty one reports [`DiskChange::Modified`] once per disk
@@ -121,11 +121,11 @@ use crate::pb;
 pub const LINGER: Duration = Duration::from_secs(120);
 
 /// The largest file opened as text (larger ones are read by range).
-pub const MAX_TEXT: u64 = stencil_editor::limits::TEXT;
+pub const MAX_TEXT: u64 = stencil_code::limits::TEXT;
 
 /// The largest text file opened for editing: larger ones stream to the
-/// window read-only ([`stencil_editor::limits::Tier::Paged`]).
-const MAX_EDITABLE: u64 = stencil_editor::limits::EDITABLE;
+/// window read-only ([`stencil_code::limits::Tier::Paged`]).
+const MAX_EDITABLE: u64 = stencil_code::limits::EDITABLE;
 
 /// How long after its last edit a dirty buffer is journaled.
 const JOURNAL_AFTER: Duration = Duration::from_secs(1);
@@ -342,7 +342,7 @@ pub fn note_ids_in(text: &str) -> Vec<String> {
 /// Creates note file `path` (and its private directory) when missing.
 fn create_note(path: &Path) -> io::Result<()> {
 	if let Some(dir) = path.parent() {
-		stencil_platform::fs::private_dirs()
+		stencil_sys::fs::private_dirs()
 			.recursive(true)
 			.create(dir)?;
 	}
@@ -451,8 +451,8 @@ impl Drop for Hub {
 /// platform has no watching, or it could not start: buffers then follow
 /// the disk only when saved or reverted).
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-fn watcher(tx: &Sender<Msg>) -> Option<stencil_platform::watch::FileWatch> {
-	use stencil_platform::watch::{self, Event};
+fn watcher(tx: &Sender<Msg>) -> Option<stencil_sys::watch::FileWatch> {
+	use stencil_sys::watch::{self, Event};
 	let tx = tx.clone();
 	let sink: watch::Sink = Box::new(move |events: Vec<Event>| {
 		let paths = events
@@ -492,7 +492,7 @@ impl NoWatch {
 
 /// The watch type of this platform.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-type Watch = stencil_platform::watch::FileWatch;
+type Watch = stencil_sys::watch::FileWatch;
 /// The watch type of this platform.
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 type Watch = NoWatch;

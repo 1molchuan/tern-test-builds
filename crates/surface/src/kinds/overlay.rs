@@ -26,8 +26,8 @@
 //! presses Escape for the program ([`Output::Escape`]), which closes them.
 
 use serde_json::Value;
-use stencil_icons::Icon;
 use stencil_term::Node;
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	EventKind, HasUi, InlineStyle, NodeId, PointerButton, Tag, css::Property as P, gfx,
 	paint::client_rect,

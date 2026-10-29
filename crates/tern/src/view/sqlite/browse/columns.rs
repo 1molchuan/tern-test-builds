@@ -33,6 +33,7 @@ use stencil_kit::{
 	SearchField, TextField, form,
 	grid::{Pos, SelectMode, Sort},
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, EventKind, Key, Modifiers, NodeId, Ui, ui};
 use stencil_window::grammar::{Arg, Grammar, OnOff};
 #[cfg(not(target_arch = "wasm32"))]
@@ -527,7 +528,7 @@ fn copy_name(app: &mut Tern, id: u64, col: usize) {
 		"Copied column name",
 		&name,
 	);
-	app.ui.input.copied = Some(name);
+	app.ui.copy(name);
 }
 
 /// Stores resized widths (DB4S `updateColumnWidth`).
@@ -635,7 +636,7 @@ fn ask_view(app: &mut Tern, id: u64) {
 	let sub = tab.table.name.clone();
 	let dialog = Dialog::<Tern>::new("Save as view")
 		.subtitle(format!("The filtered, sorted rows of {sub} as a view"))
-		.icon(stencil_icons::Icon::Layers)
+		.icon(stencil_tern_icons::Icon::Layers)
 		.size(DialogSize::Sm)
 		.primary("Create view", move |app: &mut Tern| {
 			let name = prompt_parts(app, id)
@@ -826,7 +827,7 @@ fn unlock(app: &mut Tern, id: u64) {
 	let columns = tab.query.columns.clone();
 	let dialog = Dialog::<Tern>::new("Unlock view editing")
 		.subtitle("Pick a pseudo primary key: columns whose values identify each row")
-		.icon(stencil_icons::Icon::Lock)
+		.icon(stencil_tern_icons::Icon::Lock)
 		.size(DialogSize::Sm)
 		.primary("Unlock", move |app: &mut Tern| {
 			let Some((_, _, checks)) = prompt_parts(app, id) else {

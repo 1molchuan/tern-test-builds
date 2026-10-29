@@ -31,11 +31,12 @@ use stencil_ui::{
 	HasUi, InputEvent, Modifiers, Pencil, PencilAction, PencilGesture, Pointer, PointerButton,
 	PointerType, ScrollPhase, Ui,
 };
+use stencil_system::{
+	DialogId, DialogResult, FileFilter, HasSystem, OpenDialog, SaveDialog, System, SystemEvent,
+};
 use stencil_window::{
-	Clipboard, ClipboardData, CommandError, DialogId, DialogResult, Doc, FileFilter, Mode,
-	OpenDialog, SaveDialog, Settle, System, SystemEvent, WindowOptions,
-	grammar::{Arg, Grammar},
-	scenario::World as WorldCommand,
+	Clipboard, ClipboardData, CommandError, Doc, Mode, Settle, WindowOptions,
+	grammar::{Arg, Grammar}, scenario::World as WorldCommand,
 };
 
 /// The one canvas's key.
@@ -180,6 +181,8 @@ impl CanvasHost for App {
 }
 
 impl Doc for App {
+	const SERVICES: &'static [stencil_window::Service] = &[stencil_system::service::<Self>()];
+
 	fn appearance(&mut self, dark: bool) {
 		let theme = if dark { Theme::Dark } else { Theme::Light };
 		theme.apply(&mut self.ui);
@@ -204,9 +207,11 @@ impl Doc for App {
 			CanvasView::paste_board(self, KEY, &Board(&*host), at, false);
 		}
 	}
+}
 
-	fn system(&mut self) -> Option<&mut System> {
-		Some(&mut self.system)
+impl HasSystem for App {
+	fn system(&mut self) -> &mut System {
+		&mut self.system
 	}
 
 	fn system_event(&mut self, event: &SystemEvent) {
@@ -337,18 +342,32 @@ fn options() -> WindowOptions {
 	}
 }
 
+/// Nerd Fonts' icons (Symbols Nerd Font 3.5.1, the proportional one), the
+/// face private-use characters in the canvas's text take when no family of
+/// their style maps them ([`boot`]).
+const SYMBOLS: &[u8] = include_bytes!("../../../assets/fonts/SymbolsNerdFont-Regular.ttf");
+
 /// Boots the app with an empty canvas.
 #[stencil_window::app(
 	name = "canvas_app",
+	id = "so.stencil.canvas-app",
 	world = World,
 	window = options,
 	goldens = "goldens/canvas_app",
 	appearances = [false, true],
+	extensions = [
+		stencil_chrome::Chrome,
+		stencil_devtools::Devtools,
+		stencil_system::Integration,
+		stencil_spelling::Spelling
+	],
 	state = App::state
 )]
 pub fn boot(_args: &[String], mode: Mode) -> Result<App, String> {
+	stencil_effects::install();
 	let mut ui = Ui::new();
 	stencil_kit::install(&mut ui);
+	ui.fonts.add_private_use_fallback(SYMBOLS);
 	ui.add_compiled(&view::SHEET);
 	ui.add_sheet("canvas_app.css", "body{margin:0;overflow:hidden;background:var(--page)}");
 	let seed = match mode {

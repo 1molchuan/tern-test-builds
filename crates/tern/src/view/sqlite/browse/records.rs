@@ -13,8 +13,8 @@ use stencil_db::sqlite::{
 	ObjectId, Value,
 	ops::{Op, Reply, Ticket},
 };
-use stencil_icons::Icon;
 use stencil_kit::{MenuItem, ToastLevel};
+use stencil_tern_icons::Icon;
 use stencil_ui::NodeId;
 
 use super::{Chord, chord_item, tab, tab_mut};

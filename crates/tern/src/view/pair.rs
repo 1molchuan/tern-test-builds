@@ -61,7 +61,7 @@ mod tests {
 	use std::path::PathBuf;
 
 	use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
-	use stencil_window::{Doc as _, SystemEvent};
+	use stencil_system::{HasSystem as _, SystemEvent};
 
 	use super::*;
 	use crate::{

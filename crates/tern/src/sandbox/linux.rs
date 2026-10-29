@@ -92,7 +92,7 @@ pub(super) fn run(args: Args) -> Result<ExitCode, Error> {
 	if state.trim() != "active" {
 		// Kept open across `systemd-run`'s exec into the joined run, which
 		// lets it go once the scope exists.
-		stencil_platform::fd::set_on_exec(&lock, stencil_platform::fd::OnExec::Inherit)
+		stencil_sys::fd::set_on_exec(&lock, stencil_sys::fd::OnExec::Inherit)
 			.map_err(io("can't pass the sandbox's lock on"))?;
 		let exe = std::env::current_exe().map_err(io("can't find this tern executable"))?;
 		let mut command = Command::new("systemd-run");
@@ -198,7 +198,7 @@ fn systemctl(args: &[&str]) -> Result<String, Error> {
 /// Points `command` at the user's runtime directory (where the user
 /// manager's bus is), also when this process's environment names none.
 fn with_runtime_dir(command: &mut Command) {
-	command.env("XDG_RUNTIME_DIR", stencil_platform::user::runtime_dir());
+	command.env("XDG_RUNTIME_DIR", stencil_sys::user::runtime_dir());
 }
 
 /// The cgroup v2 directory of `cgroup` (a path below the hierarchy's root).

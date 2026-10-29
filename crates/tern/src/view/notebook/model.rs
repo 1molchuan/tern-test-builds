@@ -13,7 +13,7 @@
 use std::{collections::BTreeMap, ops::Range, time::Duration};
 
 use serde_json::{Map, Value};
-use stencil_editor::{Document, FileMeta, Kind};
+use stencil_code::{Document, FileMeta, Kind};
 use stencil_notebook::{Cell as NbCell, CellKind, MimeBundle, Notebook, outputs::Outputs};
 use stencil_textbuf::{Rope, encoding};
 

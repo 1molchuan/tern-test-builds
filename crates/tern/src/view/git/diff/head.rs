@@ -5,6 +5,7 @@ use stencil_git::{
 	ops::Op,
 	repo::{OpenMode, RowAction},
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{Event, Key, NodeId, ui};
 
 use super::{nodes, open, surface, surface_mut};

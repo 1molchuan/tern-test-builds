@@ -20,6 +20,7 @@
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use stencil_platform::Decorations;
+use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, ui};
 use stencil_window::grammar::Grammar;
 

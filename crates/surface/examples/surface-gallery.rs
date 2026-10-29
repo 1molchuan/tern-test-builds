@@ -63,9 +63,12 @@ fn main() {
 	let mut screen = Screen::with_config(120, 40, Config { surfaces: true, ..Config::default() });
 	screen.set_surface_clock(1_000);
 	feed(&mut screen);
+	stencil_effects::install();
 	let mut app = App { ui: Ui::new() };
 	let ui = &mut app.ui;
 	stencil_kit::install(ui);
+	stencil_markdown_view::install();
+	stencil_termview::add_symbols(&mut ui.fonts);
 	stencil_kit::add_sheets(ui, &[stencil_termview::SHEET]);
 	stencil_kit::add_sheets(ui, stencil_surface::SHEETS);
 	let errors = ui.add_sheet("gallery.css", PAGE_CSS);
@@ -236,7 +239,7 @@ fn shoot(
 	now: f64,
 	path: &Path,
 ) {
-	if stencil_kit::highlight::settle() {
+	if stencil_highlight::settle() {
 		app.ui.update(now);
 		stencil_ui::run_callbacks(app);
 	}

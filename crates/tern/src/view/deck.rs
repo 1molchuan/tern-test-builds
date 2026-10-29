@@ -14,7 +14,7 @@
 //!
 //! **Catalog.** [`Program::icon`] gives every program its app icon: an
 //! Apple-style squircle with its own colors, artwork and lighting
-//! (`crates/icons/svg/tile-*`, made by `tools/icons/tiles.ts`); the card
+//! (`crates/tern-icons/svg/tile-*`, made by `tools/icons/tiles.ts`); the card
 //! adds the shadow it sits on and its state badges (`styles/deck.css`). A
 //! plugin (`tern.chrome.program_icon`) or the `program_icons` setting may
 //! choose another icon for a program ([`Card::icon`]); every icon carries
@@ -34,13 +34,14 @@
 //! [`Mark`], one state at a time: what its program says it is doing, else
 //! what happened there out of sight. A flat face is a monochrome symbol
 //! that a mark recolors (a color emoji drawn in one ink by CSS `filter:
-//! monochrome()`, as a monochrome font would); a full-color tile wears the
+//! monochrome()`, which Tern registers ([`super::monochrome`]), as a
+//! monochrome font would); a full-color tile wears the
 //! mark as a pip on its corner. A mark that changes on a mounted icon
 //! ([`remark`]) eases in; icons mounted again show theirs at rest. Reduced
 //! motion shows every state without the movement (`kit/styles/motion.css`).
 
-use stencil_icons::Icon;
 use stencil_term::status::State;
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	AttrValue, NodeId, Ui,
 	css::{Keyword, Length, Property},
