@@ -177,7 +177,7 @@ fn announce(app: &mut Tern, release: &Release) {
 		&if app.session.settings.auto_update {
 			format!("Tern {} installs when you quit", release.label())
 		} else {
-			format!("Tern {} installs when you restart to update", release.label())
+			format!("Restart to install Tern {}", release.label())
 		},
 		"Restart",
 		"",
