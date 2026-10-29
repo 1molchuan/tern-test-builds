@@ -57,6 +57,10 @@ quitting. The window half sees and changes one window. See
   run command by command, from opening panes to screenshots.
 - **Recolor or restyle Tern:** a [custom theme](guides/themes.md) is a CSS
   file laid over any theme, no plugin needed.
+- **Use plugins other people wrote:** there is no official registry;
+  [Finding and sharing plugins](guides/distribution.md#finding-and-sharing-plugins)
+  points to the community catalog and shows how to install a plugin from a
+  GitHub repository or one of its folders.
 
 Start with [Getting Started](guides/getting-started.md), then read the
 [example plugins](examples/index.md): each is a complete, realistic plugin.

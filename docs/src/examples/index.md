@@ -54,3 +54,8 @@ or `tern plugin remove jsonx` takes it out again. Every example starts
 with `--!strict` and type-checks against the definitions file that
 `tern plugin types DIR` writes; see
 [Getting Started](../guides/getting-started.md) for the luau-lsp settings.
+
+Plugins written outside the SDK install the same way, from their own
+repositories; see
+[Finding and sharing plugins](../guides/distribution.md#finding-and-sharing-plugins)
+for the community catalog.

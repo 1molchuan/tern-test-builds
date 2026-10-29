@@ -4,8 +4,8 @@ A plugin ships as a directory with `plugin.toml` at its root, usually a git
 repository. Users install it with `tern plugin install`, which copies it into
 their plugins folder; while you develop, `tern plugin link` loads it from
 where it is. This page covers laying out a repository, every `tern plugin`
-verb that changes the folder, turning plugins on and off, versioning, and
-where to install for iOS and remote hosts.
+verb that changes the folder, turning plugins on and off, versioning,
+where to install for iOS and remote hosts, and finding and sharing plugins.
 
 ```sh
 tern plugin install github.com/you/tern-k8s
@@ -247,6 +247,45 @@ sheets don't reach them; only its manifest styles do. See
 [Architecture](../concepts/architecture.md#where-each-half-runs) and
 [Chrome and Styling](chrome.md#global-css).
 
+## Finding and sharing plugins
+
+Tern has no official plugin registry and no gallery in the app: Preferences
+› Plugins installs only a source you give it. Plugins other people have
+written are listed in [Awesome Tern](https://github.com/theblazehen/awesome-tern),
+a community catalog of Tern plugins, Surface Protocol apps and tools;
+entries of kind `plugin` are Luau plugins. Stencil doesn't run or review
+the catalog. Many authors also tag their repositories with the
+[`tern-plugin`](https://github.com/topics/tern-plugin) GitHub topic.
+
+Install a plugin from a GitHub repository by its path, adding the folder
+when the package isn't at the repository root:
+
+```sh
+tern plugin install github.com/OWNER/REPO
+tern plugin install github.com/OWNER/REPO/PATH
+```
+
+The folder must hold `plugin.toml`; a repository that keeps several plugins
+in subfolders needs the subfolder. A link to a subfolder in GitHub's web
+view, `https://github.com/OWNER/REPO/tree/BRANCH/PATH`, installs as
+`github.com/OWNER/REPO/PATH`: leave out `https://` and `tree/BRANCH`, since
+an install always takes the default branch (see [Installing](#installing)).
+The same source works in Preferences › Plugins › **Install…**. For other
+git hosts give the full git URL; that installs from the repository root.
+
+To share a plugin:
+
+1. Publish it as a public git repository that installs with
+   `tern plugin install`, with `plugin.toml` at its root or in a folder of
+   its own ([Packaging a repository](#packaging-a-repository)).
+2. Put the exact install command in its README, with anything it needs on
+   `PATH` and the halves it has ([Remote hosts](#remote-hosts)).
+3. Add the `tern-plugin` topic to the repository.
+4. Propose it for the catalog with a pull request that adds an entry to the
+   catalog's `list.yml`, as its
+   [contribution guidelines](https://github.com/theblazehen/awesome-tern/blob/main/CONTRIBUTING.md)
+   describe.
+
 ## Trust
 
 Installing a plugin runs its code with your account's access: `tern.fs` and
@@ -260,3 +299,5 @@ and prefer sources you can review at the commit you install. See
   manifest.
 - [Command Line](../reference/cli.md): `tern plugin` in full.
 - [Debugging](debugging.md): reading what an install printed.
+- [Awesome Tern](https://github.com/theblazehen/awesome-tern): the community
+  catalog of plugins.
