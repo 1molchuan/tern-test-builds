@@ -80,7 +80,7 @@ use stencil_termview::{Align, Fit, Grid, Target, TermHost};
 use stencil_ui::{Modifiers, NodeId, Ui, ui};
 use stencil_window::grammar::{Arg, Grammar};
 #[cfg(not(target_arch = "wasm32"))]
-use stencil_window::{CommandError, Settle};
+use stencil_harness::{CommandError, Settle};
 
 use super::{Tern, fixture::Fixture, lightbox, menus, runs, surface_media};
 #[cfg(not(target_arch = "wasm32"))]

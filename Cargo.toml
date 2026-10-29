@@ -50,6 +50,7 @@ stencil-engine = { path = "crates/engine" }
 stencil-files = { path = "crates/files" }
 stencil-gfx = { path = "crates/gfx" }
 stencil-git = { path = "crates/git" }
+stencil-harness = { path = "crates/harness" }
 stencil-highlight = { path = "crates/highlight" }
 stencil-hpatch = { path = "crates/hpatch" }
 stencil-icons = { path = "crates/icons" }

@@ -15,11 +15,9 @@ use stencil_canvas::{
 	model::Look,
 	view::CanvasView,
 };
+use stencil_harness::{CommandError, Settle};
 use stencil_ui::{Key, Modifiers, PointerType};
-use stencil_window::{
-	CommandError, Settle,
-	grammar::{Arg, Grammar},
-};
+use stencil_window::grammar::{Arg, Grammar};
 
 use super::Phase;
 use crate::{

@@ -553,23 +553,23 @@ impl Toolbar {
 			.label("Font size")
 			.range(NumberRange { min: 1, max: 96, step: 1 })
 			.unit("pt")
-			.on_change(move |app: &mut Tern, v: i64| {
+			.on_change(move |app: &mut Tern, &v: &i64| {
 				#[expect(clippy::cast_precision_loss, reason = "point sizes are tiny")]
 				change(app, id, &Change::Size(v as f32));
 			})
 			.mount(ui, r.size);
 		let fg = ColorWell::<Tern>::default()
 			.label("Text color")
-			.on_change(move |app: &mut Tern, c: Option<String>| {
-				if let Some(c) = c {
+			.on_change(move |app: &mut Tern, c: &Option<String>| {
+				if let Some(c) = c.clone() {
 					change(app, id, &Change::Fg(c));
 				}
 			})
 			.mount(ui, r.fg);
 		let bg = ColorWell::<Tern>::default()
 			.label("Background color")
-			.on_change(move |app: &mut Tern, c: Option<String>| {
-				if let Some(c) = c {
+			.on_change(move |app: &mut Tern, c: &Option<String>| {
+				if let Some(c) = c.clone() {
 					change(app, id, &Change::Bg(c));
 				}
 			})

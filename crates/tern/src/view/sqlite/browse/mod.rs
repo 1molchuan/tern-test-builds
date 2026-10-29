@@ -58,7 +58,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{Component as _, EventKind, NodeId, Ui, css::Length, ui};
 use stencil_window::grammar::{Arg, Grammar};
 #[cfg(not(target_arch = "wasm32"))]
-use stencil_window::{CommandError, Settle};
+use stencil_harness::{CommandError, Settle};
 
 use self::model::{Display, QueryModel, RowCount, Source};
 use super::{
@@ -1182,7 +1182,7 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &mut SqliteView, block: &SqliteBlock) {
 	let open = view.is_open();
 	let schema_seq = view.schema_seq;
 	let browse = &mut view.browse;
-	if browse.shown.schema != schema_seq || browse.picker.value().is_none() {
+	if browse.shown.schema != schema_seq || browse.picker.value(ui).is_none() {
 		let options: Vec<SelectOption<ObjectId>> = view
 			.schema
 			.browsables()

@@ -470,7 +470,7 @@ impl Picker {
 			Checkbox::<Tern>::default()
 				.label(label)
 				.title("Select all or none")
-				.on_change(move |app: &mut Tern, on| pick::<D>(app, id, |ui, p| p.set_all(ui, on))),
+				.on_change(move |app: &mut Tern, &on| pick::<D>(app, id, |ui, p| p.set_all(ui, on))),
 			ui,
 			r.head,
 		);
@@ -503,7 +503,7 @@ impl Picker {
 				Checkbox::<Tern>::default()
 					.label(name)
 					.checked(on)
-					.on_change(move |app: &mut Tern, on| {
+					.on_change(move |app: &mut Tern, &on| {
 						pick::<D>(app, id, |ui, p| {
 							p.set(ui, &target, on);
 						});
@@ -902,7 +902,7 @@ pub(super) fn open(app: &mut Tern, id: u64, kind: DataKind, source: Source) {
 					.label("Pretty print")
 					.checked(pretty)
 					.title("Indent by four spaces; off writes one compact line")
-					.on_change(move |app: &mut Tern, on| edit(app, id, |_, d| d.pretty = on)),
+					.on_change(move |app: &mut Tern, &on| edit(app, id, |_, d| d.pretty = on)),
 				ui,
 				row.control,
 			);
@@ -935,7 +935,7 @@ fn mount_csv(ui: &mut Ui<Tern>, rows: NodeId, id: u64, c: &CsvChoices) -> CsvCon
 		Checkbox::<Tern>::default()
 			.label("Column names in first line")
 			.checked(c.header)
-			.on_change(move |app: &mut Tern, on| edit(app, id, |_, d| d.csv.header = on)),
+			.on_change(move |app: &mut Tern, &on| edit(app, id, |_, d| d.csv.header = on)),
 		ui,
 		head.control,
 	);

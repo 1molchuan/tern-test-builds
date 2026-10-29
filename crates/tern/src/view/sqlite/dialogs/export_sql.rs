@@ -404,7 +404,7 @@ pub(super) fn open(app: &mut Tern, id: u64, tables: Vec<String>) {
 			.label("Keep original CREATE statements")
 			.title("Write each CREATE as SQLite stored it instead of regenerating it")
 			.checked(choices.keep_original)
-			.on_change(move |app: &mut Tern, on| edit(app, id, |c| c.keep_original = on)),
+			.on_change(move |app: &mut Tern, &on| edit(app, id, |c| c.keep_original = on)),
 		ui,
 		row.control,
 	);
@@ -415,7 +415,7 @@ pub(super) fn open(app: &mut Tern, id: u64, tables: Vec<String>) {
 		Checkbox::<Tern>::default()
 			.label("Keep column names in INSERT INTO")
 			.checked(choices.column_names)
-			.on_change(move |app: &mut Tern, on| edit(app, id, |c| c.column_names = on)),
+			.on_change(move |app: &mut Tern, &on| edit(app, id, |c| c.column_names = on)),
 		ui,
 		row.control,
 	);
@@ -424,7 +424,7 @@ pub(super) fn open(app: &mut Tern, id: u64, tables: Vec<String>) {
 		Checkbox::<Tern>::default()
 			.label("Multiple rows (VALUES) per INSERT statement")
 			.checked(choices.multi_row)
-			.on_change(move |app: &mut Tern, on| edit(app, id, |c| c.multi_row = on)),
+			.on_change(move |app: &mut Tern, &on| edit(app, id, |c| c.multi_row = on)),
 		ui,
 		row.control,
 	);

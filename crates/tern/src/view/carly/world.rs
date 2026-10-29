@@ -9,8 +9,9 @@ use stencil_carly::{
 	schedule::{By, TaskId},
 };
 use stencil_color::Rgba8;
+use stencil_harness::{CommandError, Settle};
 use stencil_window::{
-	ClipboardData, CommandError, Settle,
+	ClipboardData,
 	grammar::{self, Arg, Grammar, Token},
 };
 

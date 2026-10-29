@@ -923,7 +923,7 @@ pub struct Session {
 	/// to run (the control source [`Self::enable_control_routes`] made);
 	/// `None` until the owning view runs them.
 	#[cfg(not(target_arch = "wasm32"))]
-	control_calls:         Option<flume::Sender<stencil_window::control::Request>>,
+	control_calls:         Option<flume::Sender<stencil_harness::control::Request>>,
 	/// The owning view starts Tern again when a restart asks
 	/// ([`Self::enable_relaunch`]).
 	#[cfg(not(target_arch = "wasm32"))]

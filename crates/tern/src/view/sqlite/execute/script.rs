@@ -10,7 +10,7 @@ use stencil_db::sqlite::conn::Source;
 use stencil_db::sqlite::run::Scope;
 use stencil_window::grammar::{self, Arg, Grammar, OnOff, Token};
 #[cfg(not(target_arch = "wasm32"))]
-use stencil_window::{CommandError, Settle};
+use stencil_harness::{CommandError, Settle};
 
 use super::{Chord, results};
 #[cfg(not(target_arch = "wasm32"))]

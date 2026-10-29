@@ -9,8 +9,9 @@
 
 mod hermetic;
 
+use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
-use stencil_window::{Json, Session, Viewport};
+use stencil_window::Json;
 
 /// The release chord as the host reports it: PCs report Ctrl as `meta`.
 const COMBO: &str = if cfg!(target_os = "macos") {

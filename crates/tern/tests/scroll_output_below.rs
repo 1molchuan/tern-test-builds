@@ -20,8 +20,9 @@ mod hermetic;
 use std::fmt::Write;
 
 use serde_json::json;
+use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
-use stencil_window::{Json, Session, Viewport};
+use stencil_window::Json;
 
 /// The viewport's height (px).
 const HEIGHT: f32 = 800.0;

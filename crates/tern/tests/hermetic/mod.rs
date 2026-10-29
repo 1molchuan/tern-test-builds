@@ -2,7 +2,7 @@
 //! while a test measures.
 
 use stencil_tern::view::Tern;
-use stencil_window::Session;
+use stencil_harness::Session;
 
 /// The directory [`session`] `name`'s panes start in (its work directory):
 /// files a test has a pane name relatively go here.

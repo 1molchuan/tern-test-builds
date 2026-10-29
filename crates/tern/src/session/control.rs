@@ -2,11 +2,11 @@
 //! drives the window showing it. The daemon relays each line
 //! ([`crate::daemon::client::Update::ControlCall`]) only to windows that
 //! said they run them ([`Session::enable_control_routes`]); the session
-//! sends it as a [`stencil_window::control::Request`] along the window's
+//! sends it as a [`stencil_harness::control::Request`] along the window's
 //! control source ([`crate::daemon::ctl::PANE`]) and sends the window's
 //! reply line back.
 
-use stencil_window::control::Request;
+use stencil_harness::control::Request;
 
 use super::{
 	Session,
@@ -57,7 +57,7 @@ impl Session {
 		}
 		let Some(calls) = &self.control_calls else {
 			let why = "the window does not run commands yet".to_owned();
-			client.answer_control(call, stencil_window::control::reply(Err(why)));
+			client.answer_control(call, stencil_harness::control::reply(Err(why)));
 			return;
 		};
 		let (reply, answer) = flume::bounded::<String>(1);
@@ -73,12 +73,12 @@ impl Session {
 		if let Err(error) = spawned {
 			tracing::warn!(%error, call, "could not start a control answer thread");
 			let why = format!("the window could not take the command: {error}");
-			client.answer_control(call, stencil_window::control::reply(Err(why)));
+			client.answer_control(call, stencil_harness::control::reply(Err(why)));
 			return;
 		}
 		if calls.send(Request { line, reply }).is_err() {
 			let why = "the window no longer runs commands".to_owned();
-			client.answer_control(call, stencil_window::control::reply(Err(why)));
+			client.answer_control(call, stencil_harness::control::reply(Err(why)));
 			return;
 		}
 		self.waker_for(Source::All).wake();

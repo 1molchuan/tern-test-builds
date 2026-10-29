@@ -115,6 +115,8 @@ stencil-login.workspace = true
 mlua.workspace = true
 # The devtools (`devtools` in the keymap); the crate is empty on the web.
 stencil-devtools.workspace = true
+# World commands, shots, `tern ctl` and the control endpoint (`view::world`).
+stencil-harness.workspace = true
 # The file hub: hot-exit journals (deflate).
 miniz_oxide.workspace = true
 # The global allocator (`main.rs`; `lib.rs` on Android).

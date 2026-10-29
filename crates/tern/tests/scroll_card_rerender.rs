@@ -16,8 +16,9 @@ mod hermetic;
 use std::fmt::Write;
 
 use serde_json::{Value, json};
+use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
-use stencil_window::{Json, Session, Viewport};
+use stencil_window::Json;
 
 /// Updates replayed, each during a wheel step's glide.
 const UPDATES: u64 = 3;

@@ -13,8 +13,9 @@
 
 mod hermetic;
 
+use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
-use stencil_window::{Json, Session, Viewport};
+use stencil_window::Json;
 
 /// The `launch` board fixture, as `board fixture launch` copies it.
 const LAUNCH: &str = include_str!("../goldens/fixtures/board/launch.md");

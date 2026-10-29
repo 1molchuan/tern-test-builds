@@ -1025,7 +1025,7 @@ fn mount_body(
 				"WITHOUT ROWID: the primary key is the storage key (needs a primary key without \
 				 autoincrement)",
 			)
-			.on_change(move |app: &mut Tern, on| {
+			.on_change(move |app: &mut Tern, &on| {
 				update(app, id, move |d| d.model.set_without_rowid(on));
 			}),
 		ui,
@@ -1036,7 +1036,7 @@ fn mount_body(
 			.label("Strict")
 			.checked(model.table.strict)
 			.title("STRICT: values must match the column types (INT, INTEGER, TEXT, BLOB, REAL, ANY)")
-			.on_change(move |app: &mut Tern, on| {
+			.on_change(move |app: &mut Tern, &on| {
 				update(app, id, move |d| {
 					d.model.set_strict(on);
 					Ok(())
@@ -1329,7 +1329,7 @@ fn render_fields(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 					.aria_label(format!("{label} ({})", f.name))
 					.title(label)
 					.checked(d.model.flag(i, flag))
-					.on_change(move |app: &mut Tern, on| set_flag(app, id, i, flag, on)),
+					.on_change(move |app: &mut Tern, &on| set_flag(app, id, i, flag, on)),
 				ui,
 				cell,
 			);

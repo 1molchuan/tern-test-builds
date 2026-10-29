@@ -25,16 +25,14 @@
 use std::{fmt, str::FromStr};
 
 use serde_json::{Value, json};
+use stencil_harness::{CommandError, Settle};
 use stencil_kit::{
 	ToastLevel,
 	prefs::{actions, section as prefs_section, switch},
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, TimerId, Ui, ui};
-use stencil_window::{
-	CommandError, Settle,
-	grammar::{Arg, Grammar},
-};
+use stencil_window::grammar::{Arg, Grammar};
 
 use super::{Tern, inbox};
 use crate::update::{self, Relaunch, Release, Status, Updater};

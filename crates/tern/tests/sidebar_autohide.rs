@@ -18,8 +18,9 @@
 
 mod hermetic;
 
+use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
-use stencil_window::{Json, Session, Viewport};
+use stencil_window::Json;
 
 /// Most elements a frame of the column sliding out or back may restyle:
 /// the column, its grip and the bar heading it, far fewer than the

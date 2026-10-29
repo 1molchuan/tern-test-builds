@@ -8,10 +8,8 @@
 
 use std::{fmt, str::FromStr, time::Duration};
 
-use stencil_window::{
-	CommandError, Settle,
-	grammar::{self, Arg, Grammar},
-};
+use stencil_harness::{CommandError, Settle};
+use stencil_window::grammar::{self, Arg, Grammar};
 
 use super::{Tern, hosts, world};
 #[cfg(not(any(target_os = "ios", target_os = "android")))]

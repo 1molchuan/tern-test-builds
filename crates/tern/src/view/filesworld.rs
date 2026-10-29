@@ -9,10 +9,8 @@ use std::{
 };
 
 use stencil_files::{model::Load, proto::Prio};
-use stencil_window::{
-	CommandError, Settle,
-	grammar::{self, Arg, Grammar},
-};
+use stencil_harness::{CommandError, Settle};
+use stencil_window::grammar::{self, Arg, Grammar};
 
 use super::{Tern, files};
 use crate::filetree::{self, RootKey};

@@ -23,10 +23,11 @@ use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 use flume::Receiver;
 use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
+use stencil_harness::{CommandError, Settle};
 use stencil_kit::Kbd;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, Key, NodeId, PaintCx, TimerId, color::Rgba, gfx, ui};
-use stencil_window::{CommandError, Settle, grammar::Grammar};
+use stencil_window::grammar::Grammar;
 
 use super::super::{Tern, palette};
 use crate::daemon::remote::pair::{self, LIFETIME, Link, SECRET_LEN};

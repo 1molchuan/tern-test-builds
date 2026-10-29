@@ -11,11 +11,9 @@
 
 use std::{convert::Infallible, fmt, path::PathBuf, str::FromStr};
 
+use stencil_harness::{CommandError, Settle};
 use stencil_notebook::CellKind;
-use stencil_window::{
-	CommandError, Settle,
-	grammar::{self, Arg, Grammar, Token},
-};
+use stencil_window::grammar::{self, Arg, Grammar, Token};
 
 use super::{Focus, kernel, ops};
 use crate::{
@@ -456,7 +454,7 @@ fn fixture(name: &str) -> Result<PathBuf, String> {
 
 /// Where committed fixture `name` is.
 fn fixture_source(name: &str) -> Result<PathBuf, String> {
-	Ok(stencil_window::fixture_root!()
+	Ok(stencil_harness::fixture_root!()
 		.map_err(|e| e.to_string())?
 		.join(FIXTURES)
 		.join(format!("{name}.ipynb")))

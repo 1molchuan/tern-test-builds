@@ -67,7 +67,7 @@ use stencil_textbuf::{Rope, Transaction};
 use stencil_ui::{Component, Event, Key, NodeId, Ui, css::Length, ui};
 use stencil_window::grammar::{Arg, Grammar, OnOff};
 #[cfg(not(target_arch = "wasm32"))]
-use stencil_window::{CommandError, Settle};
+use stencil_harness::{CommandError, Settle};
 
 use self::hex::HexEditor;
 use super::{AreaAsk, SqliteView};

@@ -11,8 +11,9 @@
 
 mod hermetic;
 
+use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
-use stencil_window::{Json, Session, Viewport};
+use stencil_window::Json;
 
 /// The commands measured, in order, from the second tab of `main`: its
 /// first tab and back (`tab prev|next` stay in the session, where `tab <n>`

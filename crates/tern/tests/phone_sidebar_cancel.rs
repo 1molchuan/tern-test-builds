@@ -4,8 +4,9 @@
 
 mod hermetic;
 
+use stencil_harness::{Session, Viewport};
 use stencil_tern::view::{Tern, phone};
-use stencil_window::{Json, Session, Viewport};
+use stencil_window::Json;
 
 /// Runs a scenario command against the real document.
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {

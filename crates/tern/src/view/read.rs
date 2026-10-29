@@ -316,7 +316,7 @@ pub fn surface(app: &Tern, id: u64, root: Option<&str>, caps: &Caps) -> Option<V
 #[cfg(not(target_arch = "wasm32"))]
 pub fn view(app: &mut Tern, id: u64, caps: &Caps) -> Option<Value> {
 	let root = stencil_ui::a11y::node_id(app.stage.pane_root(id)?);
-	let mut value = stencil_window::control::a11y_subtree_json(&mut app.ui, root)?;
+	let mut value = stencil_harness::control::a11y_subtree_json(&mut app.ui, root)?;
 	fn trim(value: &mut Value, left: &mut usize, depth: usize) {
 		*left -= 1;
 		let Some(fields) = value.as_object_mut() else {

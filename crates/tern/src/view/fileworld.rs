@@ -17,11 +17,9 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use stencil_code::{CodeHost, CodeMut, MenuContext, Mode};
 use stencil_editor::{EditorHost, EditorMut, HexMut, Load, Zoom};
+use stencil_harness::{CommandError, Settle};
 use stencil_textbuf::{Selection, Selections};
-use stencil_window::{
-	CommandError, Settle,
-	grammar::{Arg, Grammar},
-};
+use stencil_window::grammar::{Arg, Grammar};
 
 use super::{
 	Tern,
@@ -306,7 +304,7 @@ impl FromStr for OpenPath {
 
 	fn from_str(spec: &str) -> Result<Self, String> {
 		if !Path::new(spec).is_absolute()
-			&& let Ok(root) = stencil_window::fixture_root!()
+			&& let Ok(root) = stencil_harness::fixture_root!()
 		{
 			let committed = root.join(FIXTURES).join(spec);
 			if committed.exists() {
@@ -847,7 +845,7 @@ fn make_writable(dir: &Path) -> std::io::Result<()> {
 /// Copies committed fixture `name` into a fresh directory; returns the
 /// copy.
 fn scratch(name: &str) -> std::io::Result<PathBuf> {
-	let from = stencil_window::fixture_root!()?.join(FIXTURES).join(name);
+	let from = stencil_harness::fixture_root!()?.join(FIXTURES).join(name);
 	let to = fresh(name)?.join(name);
 	std::fs::copy(&from, &to)?;
 	Ok(to)
@@ -856,7 +854,7 @@ fn scratch(name: &str) -> std::io::Result<PathBuf> {
 /// Generates `fixture`; returns the file to open.
 fn generate(fixture: Generated) -> std::io::Result<PathBuf> {
 	let sample =
-		|| stencil_window::fixture_root!().map(|root| root.join(FIXTURES).join("sample.rs"));
+		|| stencil_harness::fixture_root!().map(|root| root.join(FIXTURES).join("sample.rs"));
 	match fixture {
 		Generated::Large => cached("large.rs", large),
 		Generated::LongLine => cached("longline.min.js", longline),
@@ -914,7 +912,7 @@ fn generate(fixture: Generated) -> std::io::Result<PathBuf> {
 			lines.splice(40..40, ["// Added line one.", "// Added line two."]);
 		}),
 		Generated::GitMd => {
-			let notes = stencil_window::fixture_root!()?
+			let notes = stencil_harness::fixture_root!()?
 				.join(FIXTURES)
 				.join("notes.md");
 			committed("gitmd", &notes, |lines| {

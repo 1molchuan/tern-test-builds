@@ -245,8 +245,8 @@ fn row(
 	ColorWell::<Tern>::default()
 		.label("Text color")
 		.value(Some(f.fg.clone()))
-		.on_change(move |app: &mut Tern, c: Option<String>| {
-			if let Some(c) = c {
+		.on_change(move |app: &mut Tern, c: &Option<String>| {
+			if let Some(c) = c.clone() {
 				set(app, id, i, |f| f.fg = c);
 			}
 		})
@@ -254,8 +254,8 @@ fn row(
 	ColorWell::<Tern>::default()
 		.label("Background")
 		.value(Some(f.bg.clone()))
-		.on_change(move |app: &mut Tern, c: Option<String>| {
-			if let Some(c) = c {
+		.on_change(move |app: &mut Tern, c: &Option<String>| {
+			if let Some(c) = c.clone() {
 				set(app, id, i, |f| f.bg = c);
 			}
 		})
@@ -279,7 +279,7 @@ fn row(
 		.number(size.max(1))
 		.range(NumberRange { min: 1, max: 96, step: 1 })
 		.unit("pt")
-		.on_change(move |app: &mut Tern, v: i64| {
+		.on_change(move |app: &mut Tern, &v: &i64| {
 			#[expect(clippy::cast_precision_loss, reason = "point sizes are tiny")]
 			set(app, id, i, |f| f.size = v as f32);
 		})
@@ -290,7 +290,7 @@ fn row(
 		Checkbox::<Tern>::default()
 			.label(label)
 			.checked(on)
-			.on_change(move |app: &mut Tern, on: bool| {
+			.on_change(move |app: &mut Tern, &on: &bool| {
 				set(app, id, i, |f| match which {
 					0 => f.bold = on,
 					1 => f.italic = on,

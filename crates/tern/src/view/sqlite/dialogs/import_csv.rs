@@ -939,7 +939,7 @@ fn build(
 			let mut b = Checkbox::<Tern>::default()
 				.label(label)
 				.checked(on)
-				.on_change(move |app: &mut Tern, on: bool| set_flag(app, id, which, on));
+				.on_change(move |app: &mut Tern, &on: &bool| set_flag(app, id, which, on));
 			if !title.is_empty() {
 				b = b.title(title);
 			}
@@ -1157,7 +1157,7 @@ fn char_controls(
 			.label(format!("{label}: code"))
 			.number(i64::from(setting.code))
 			.range(NumberRange { min: 0, max: 0x10_ffff, step: 1 })
-			.on_change(move |app: &mut Tern, n: i64| {
+			.on_change(move |app: &mut Tern, &n: &i64| {
 				let n = u32::try_from(n).unwrap_or(0);
 				edit_char(app, id, which, |s| s.code = n);
 			}),
@@ -1197,7 +1197,7 @@ fn file_row(ui: &mut Ui<Tern>, id: u64, list: NodeId, i: usize, e: &Entry) -> Fi
 		Checkbox::<Tern>::default()
 			.aria_label(format!("Import {}", e.label))
 			.checked(e.checked)
-			.on_change(move |app: &mut Tern, on: bool| set_file_checked(app, id, i, on)),
+			.on_change(move |app: &mut Tern, &on: &bool| set_file_checked(app, id, i, on)),
 		ui,
 		r.check,
 	);

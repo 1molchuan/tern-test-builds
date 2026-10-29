@@ -7,9 +7,10 @@
 //! arrival. A wide omp pane, whose chat reads on a measure centered in the
 //! pane, shows that chat, not the empty margin left of it.
 
+use stencil_harness::{Session, Viewport};
 use stencil_image::{Format, Limits};
 use stencil_tern::view::{Tern, park};
-use stencil_window::{Json, Session, Viewport};
+use stencil_window::Json;
 
 /// Runs control line `line`; panics on an error.
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {

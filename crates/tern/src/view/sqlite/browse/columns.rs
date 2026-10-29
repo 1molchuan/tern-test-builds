@@ -37,7 +37,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, EventKind, Key, Modifiers, NodeId, Ui, ui};
 use stencil_window::grammar::{Arg, Grammar, OnOff};
 #[cfg(not(target_arch = "wasm32"))]
-use stencil_window::{CommandError, Settle};
+use stencil_harness::{CommandError, Settle};
 
 use super::{
 	super::{Inbox, SqliteView, dialogs},

@@ -6,11 +6,9 @@
 
 use std::{fmt, str::FromStr, time::Duration};
 
+use stencil_harness::{CommandError, Settle};
 use stencil_screen::{Buttons, Mods, keys::Code, proto::Request};
-use stencil_window::{
-	CommandError, Settle,
-	grammar::{Arg, Grammar, OnOff},
-};
+use stencil_window::grammar::{Arg, Grammar, OnOff};
 
 use super::{Phase, ScreenView, Tern, focused, input::send, open};
 

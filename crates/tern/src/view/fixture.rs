@@ -54,7 +54,7 @@ impl FromStr for Fixture {
 /// `path` under the crate directory (`STENCIL_FIXTURE_ROOT`).
 #[cfg(not(target_arch = "wasm32"))]
 fn under_crate(path: PathBuf) -> Result<PathBuf, String> {
-	stencil_window::fixture_root!()
+	stencil_harness::fixture_root!()
 		.map(|root| root.join(path))
 		.map_err(|e| e.to_string())
 }

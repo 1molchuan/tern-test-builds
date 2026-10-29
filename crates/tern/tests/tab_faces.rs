@@ -3,8 +3,9 @@
 //! on it, at any interface size: fitted at the size it first shows at, and
 //! again when the size changes.
 
+use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
-use stencil_window::{Json, Session, Viewport};
+use stencil_window::Json;
 
 /// How much of its face an icon's ink spans (`deck::FACE_INK`).
 const FACE_INK: f32 = 0.78;

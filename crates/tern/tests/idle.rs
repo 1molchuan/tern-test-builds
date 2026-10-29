@@ -8,8 +8,9 @@
 
 mod hermetic;
 
+use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
-use stencil_window::{Json, Session, Viewport};
+use stencil_window::Json;
 
 /// How long the window idles (ms): a few blink phases.
 const IDLE_MS: u64 = 2_000;

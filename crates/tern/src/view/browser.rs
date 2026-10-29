@@ -46,7 +46,7 @@ use stencil_ui::{Event, EventKind, NodeId, Ui};
 use stencil_webview::{WebDocument as _, WebEvent, WebInspector, WebNav, WebProfile};
 use stencil_window::grammar::Grammar;
 #[cfg(not(target_arch = "wasm32"))]
-use stencil_window::{CommandError, Settle};
+use stencil_harness::{CommandError, Settle};
 
 use super::{Tern, commands::Command, keymap::BrowserKey};
 use crate::{

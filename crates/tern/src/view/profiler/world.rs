@@ -4,7 +4,7 @@
 
 use stencil_window::grammar::{Grammar, OnOff};
 #[cfg(not(target_arch = "wasm32"))]
-use stencil_window::{CommandError, Settle};
+use stencil_harness::{CommandError, Settle};
 
 use super::Sort;
 #[cfg(not(target_arch = "wasm32"))]
@@ -92,7 +92,7 @@ impl Script {
 		const SETTLED_MS: f64 = 400.0;
 		match self {
 			Self::Fixture(name) => {
-				let dir = stencil_window::fixture_root!()
+				let dir = stencil_harness::fixture_root!()
 					.map_err(|e| CommandError::Failed(e.to_string()))?
 					.join(FIXTURES);
 				let path = ["sample.txt", "folded"]

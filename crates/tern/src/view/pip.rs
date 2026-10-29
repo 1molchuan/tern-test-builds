@@ -3640,8 +3640,8 @@ impl Script {
 	pub fn run(
 		&self,
 		app: &mut Tern,
-	) -> Result<stencil_window::Settle<Tern>, stencil_window::CommandError> {
-		use stencil_window::{CommandError, Settle};
+	) -> Result<stencil_harness::Settle<Tern>, stencil_harness::CommandError> {
+		use stencil_harness::{CommandError, Settle};
 		let missing = || CommandError::Failed(String::from("no picture in picture to act on"));
 		app.render();
 		match self {
@@ -3785,9 +3785,9 @@ impl Script {
 
 /// Lifts `PiP` `id` as a press on its center would (scripts).
 #[cfg(not(target_arch = "wasm32"))]
-fn grab(app: &mut Tern, id: u64) -> Result<(), stencil_window::CommandError> {
+fn grab(app: &mut Tern, id: u64) -> Result<(), stencil_harness::CommandError> {
 	let fail =
-		|| stencil_window::CommandError::Failed(String::from("that picture in picture is not shown"));
+		|| stencil_harness::CommandError::Failed(String::from("that picture in picture is not shown"));
 	let root = app.stage.pane_root(id).ok_or_else(fail)?;
 	let base = app
 		.pip

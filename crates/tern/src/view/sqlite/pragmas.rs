@@ -30,7 +30,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, Ui, ui};
 use stencil_window::grammar::Grammar;
 #[cfg(not(target_arch = "wasm32"))]
-use stencil_window::{CommandError, Settle};
+use stencil_harness::{CommandError, Settle};
 
 use super::{Inbox, Reload, SqliteView, tools};
 use crate::{
@@ -478,7 +478,7 @@ fn mount_row(ui: &mut Ui<Tern>, list: NodeId, p: &'static Pragma, id: u64) -> Ro
 		Control::Check => Handle::Check(Component::mount(
 			Checkbox::<Tern>::default()
 				.aria_label(p.label)
-				.on_change(move |app: &mut Tern, on| {
+				.on_change(move |app: &mut Tern, &on| {
 					edit(app, id, name, String::from(if on { "1" } else { "0" }));
 				}),
 			ui,

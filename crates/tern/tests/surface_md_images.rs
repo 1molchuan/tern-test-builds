@@ -11,8 +11,9 @@
 mod hermetic;
 
 use serde_json::{Value, json};
+use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
-use stencil_window::{Json, Session, Viewport};
+use stencil_window::Json;
 
 /// A 1200×400 PNG.
 const PNG: &[u8] = include_bytes!("../goldens/fixtures/files/wide.png");

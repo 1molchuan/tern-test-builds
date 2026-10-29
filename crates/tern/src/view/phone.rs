@@ -59,7 +59,7 @@ use stencil_ui::{
 };
 use stencil_window::grammar::{Grammar, OnOff};
 #[cfg(not(target_arch = "wasm32"))]
-use stencil_window::{CommandError, Settle};
+use stencil_harness::{CommandError, Settle};
 
 use super::{
 	Tern,

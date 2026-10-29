@@ -11,7 +11,7 @@
 //! the app crate directory (for Tern, `crates/tern`, containing `goldens`;
 //! plugins are in the sibling `../plugins/fixtures`). Developer builds default
 //! to this crate in the checkout, found at run time
-//! ([`stencil_window::SourceCrate`]). Shipping builds require this override
+//! ([`stencil_harness::SourceCrate`]). Shipping builds require this override
 //! only for built-in fixtures; explicit file paths and ordinary commands work
 //! without it.
 
@@ -27,11 +27,11 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use stencil_harness::{CommandError, Settle, scenario};
 use stencil_termview::{CellAdjust, GridMenu};
 use stencil_window::{
-	CommandError, Mode, Settle,
+	Mode,
 	grammar::{Arg, Grammar, OnOff},
-	scenario,
 };
 
 use super::{Tern, csd::Controls, find, fixture::Fixture, menus, palette, stage};
@@ -458,7 +458,7 @@ impl scenario::World for World {
 					reason = "`{fixtures}` is the scenario command's own placeholder"
 				)]
 				let line = if line.contains("{fixtures}") {
-					let fixtures = stencil_window::fixture_root!()
+					let fixtures = stencil_harness::fixture_root!()
 						.map_err(|e| CommandError::Failed(e.to_string()))?
 						.join(super::fileworld::FIXTURES);
 					std::borrow::Cow::Owned(line.replace("{fixtures}", &fixtures.to_string_lossy()))
@@ -703,7 +703,7 @@ impl scenario::World for World {
 						"plugins fixtures: a daemon runs this machine's panes, with its own plugins",
 					)));
 				}
-				let fixtures = stencil_window::fixture_root!()
+				let fixtures = stencil_harness::fixture_root!()
 					.map_err(|e| CommandError::Failed(e.to_string()))?
 					.join("../plugins/fixtures");
 				crate::plugins::use_dir(fixtures);
@@ -827,7 +827,7 @@ fn printed(text: &str) -> Vec<u8> {
 /// What `tern help` says: the window, the daemon's commands `main.rs` runs
 /// before the runtime, and the environment (`tern help dev` adds the
 /// [`World`] forms).
-const HELP: stencil_window::Help = stencil_window::Help {
+const HELP: stencil_harness::Help = stencil_harness::Help {
 	about:       "a multiplexing terminal",
 	commands:    &[
 		(
@@ -1632,7 +1632,7 @@ impl Tern {
 			"theme": format!("{:?}", self.theme).to_lowercase(),
 			"viewport": self.ui.viewport,
 			"csd": self.ui.has_class(self.ui.root(), "csd"),
-			"focused_element": stencil_window::dump::focused_json(&self.ui),
+			"focused_element": stencil_harness::dump::focused_json(&self.ui),
 			"inbox": super::inbox::state(self),
 			"hosts": super::hosts::state(self),
 			"prefs": super::prefs::state(self),
@@ -1697,7 +1697,7 @@ impl Tern {
 
 #[cfg(test)]
 mod tests {
-	use stencil_window::commands::Commands;
+	use stencil_harness::commands::Commands;
 
 	use super::*;
 

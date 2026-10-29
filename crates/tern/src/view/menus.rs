@@ -823,7 +823,7 @@ fn limit_slider<T: Copy + Ord + 'static>(
 	Slider::new(label, texts)
 		.value(value)
 		.disabled(why.is_some())
-		.on_input(move |app: &mut Tern, i| {
+		.on_input(move |app: &mut Tern, &i| {
 			if let (Some(d), Some(&v)) = (app.menus.draft.as_mut(), steps.get(i)) {
 				set(&mut d.now, v);
 			}

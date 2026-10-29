@@ -22,8 +22,9 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
-use stencil_window::{Json, Session, Viewport};
+use stencil_window::Json;
 
 /// Sections of the document: three runs of blocks.
 const SECTIONS: usize = 39;

@@ -20,7 +20,7 @@ use stencil_platform::{Display, Rect};
 use stencil_system::{Call, HasSystem, System, SystemEvent};
 use stencil_termview::Keyboard;
 use stencil_thread::Wake;
-use stencil_ui::{InputEvent, Modifiers, Ui};
+use stencil_ui::{InputEvent, Modifiers, Preferences, Ui};
 use stencil_webview::{WebCalls, WebReport};
 use stencil_window::{Doc, GpuPolicy, Menus, RenderOptions};
 
@@ -557,7 +557,7 @@ impl Doc for Tern {
 		// Before it shows, after the window controls that set its frame.
 		reopen(self, host);
 		if let Some(lines) = self.session.enable_control_routes() {
-			stencil_window::control::add_source(crate::daemon::ctl::PANE.name, lines);
+			stencil_harness::control::add_source(crate::daemon::ctl::PANE.name, lines);
 		}
 		self.session.enable_relaunch();
 	}
@@ -600,14 +600,16 @@ impl Doc for Tern {
 		self.woken = Some(woken);
 	}
 
-	fn appearance(&mut self, dark: bool) {
-		self.dark = dark;
+	/// Tern's theme and motion settings pick over the system's.
+	fn preferences(&mut self, system: Preferences) -> Preferences {
+		self.dark = system.dark;
+		self.system_motion = system.reduce_motion;
 		self.render();
-	}
-
-	fn reduce_motion(&mut self, on: bool) {
-		self.system_motion = on;
-		self.render();
+		Preferences {
+			dark: self.dark_slot(),
+			reduce_motion: self.session.settings.reduce_motion.applies(system.reduce_motion),
+			..system
+		}
 	}
 
 	/// Drains tagged wake producers and shared consumers without redrawing grids

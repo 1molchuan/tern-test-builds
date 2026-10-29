@@ -407,7 +407,7 @@ fn mount(
 			.label("Unique")
 			.title("No two rows may have the same values in the index's columns")
 			.checked(draft.unique)
-			.on_change(move |app: &mut Tern, on: bool| update(app, id, move |d| d.index.unique = on)),
+			.on_change(move |app: &mut Tern, &on: &bool| update(app, id, move |d| d.index.unique = on)),
 		ui,
 		name_row.control,
 	);
@@ -507,7 +507,7 @@ fn controls(ui: &mut Ui<Tern>, d: &EditIndex) {
 	if d.nodes.unique.checked(ui) != d.index.unique {
 		d.nodes.unique.set_state(ui, d.index.unique);
 	}
-	if d.nodes.table.value() != d.table {
+	if d.nodes.table.value(ui) != d.table {
 		d.nodes.table.set_value(ui, d.table.clone());
 	}
 }

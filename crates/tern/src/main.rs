@@ -6,8 +6,8 @@
 //! `tern -e COMMAND [ARGS…]` runs `COMMAND` in that tab. On Windows and
 //! Linux a window launch while Tern runs (or starts) goes to that Tern,
 //! which comes to the front and opens what the launch asked for
-//! (`stencil_tern::view::world::hand_over`). On the generic runtime
-//! (`stencil_window::cli`):
+//! (`stencil_tern::view::world::hand_over`). On the generic runtime and its
+//! harness (`stencil_harness::cli`):
 //!
 //! - `tern --control EP [DIR]` also serves the automation endpoint (a socket
 //!   path or a TCP port; 0 = any, printed as
@@ -254,7 +254,7 @@ fn main() -> ExitCode {
 /// terminal) to `tern-acp.log` alone, `tern sandbox` (a pane's launcher)
 /// nowhere; the other remote tools and the
 /// scripting commands to standard error only. The window and the runtime's
-/// commands start theirs in `stencil_window::cli::run`.
+/// commands start theirs in `stencil_harness::cli::run`.
 #[cfg(not(target_arch = "wasm32"))]
 fn trace(command: Option<&str>) {
 	use stencil_trace::init;
@@ -318,7 +318,7 @@ fn hand_off() -> bool {
 
 /// Whether `tern COMMAND …` runs on the command line rather than opening a
 /// window: `--version`, [`stencil_tern::daemon`]'s commands and the runtime's
-/// own (`stencil_window::cli::run`: `shot`, `serve`, `ctl`, `register`,
+/// own (`stencil_harness::cli::run`: `shot`, `serve`, `ctl`, `register`,
 /// `unregister`, `bundle`, `help`). On Windows these borrow the console;
 /// they never go to a running Tern.
 #[cfg(any(windows, target_os = "linux"))]

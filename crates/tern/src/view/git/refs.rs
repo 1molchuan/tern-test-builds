@@ -356,7 +356,7 @@ pub fn mount(app: &mut Tern) {
 		let mut g = NavGroup::<Tern>::default()
 			.key(kind.key())
 			.label(kind.label())
-			.on_toggle(move |app: &mut Tern, folded| fold(app, kind, folded));
+			.on_toggle(move |app: &mut Tern, &folded| fold(app, kind, folded));
 		if let Some(action) = kind.action() {
 			g = g
 				.action(action)

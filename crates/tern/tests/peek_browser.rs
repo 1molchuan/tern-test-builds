@@ -4,11 +4,12 @@
 //! or shows the page's card when none comes; the live page comes back as
 //! the peek closes.
 
+use stencil_harness::{Session, Viewport};
 use stencil_image::{Bitmap, Format, Limits};
 use stencil_tern::view::{Tern, peek, thumbs};
 use stencil_ui::{HasUi, NodeId, gfx};
 use stencil_webview::{WebDocument as _, WebEvent};
-use stencil_window::{Json, Session, Viewport};
+use stencil_window::Json;
 
 /// The page's still: one opaque color nothing else in Tern draws.
 const PAGE: [u8; 4] = [255, 0, 255, 255];

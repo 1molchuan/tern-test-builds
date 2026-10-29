@@ -33,7 +33,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, Key, NodeId, ui};
 use stencil_window::grammar::Grammar;
 #[cfg(not(target_arch = "wasm32"))]
-use stencil_window::{CommandError, Settle};
+use stencil_harness::{CommandError, Settle};
 
 use super::{Tern, fixture::Fixture, menus, palette, picture::Source};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]

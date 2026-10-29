@@ -28,10 +28,11 @@ use std::{
 	path::{Path, PathBuf},
 };
 
+use stencil_harness::{CommandError, Settle};
 use stencil_kit::ToastLevel;
 use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, TimerId, ui};
-use stencil_window::{CommandError, Settle, grammar::Grammar};
+use stencil_window::grammar::Grammar;
 
 use super::{Tern, ask, gate, inbox};
 use crate::{

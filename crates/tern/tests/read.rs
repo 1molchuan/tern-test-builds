@@ -11,7 +11,7 @@ use stencil_tern::view::{
 	Tern,
 	read::{self, Caps},
 };
-use stencil_window::{Session, Viewport};
+use stencil_harness::{Session, Viewport};
 
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Value> {
 	let (result, _) = session.control(line);

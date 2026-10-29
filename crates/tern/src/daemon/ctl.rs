@@ -6,11 +6,11 @@
 //! [module docs](super#control-relay)), so `tern ctl "css reload"` restyles
 //! the window it is typed in. Outside a daemon pane, and with `--control`,
 //! `tern ctl` reaches a control endpoint as every app's does
-//! (`stencil_window::cli`).
+//! (`stencil_harness::cli`).
 
 use std::{fmt, io, path::PathBuf};
 
-use stencil_window::control::{Channel, Source};
+use stencil_harness::control::{Channel, Source};
 
 use super::{
 	client::Client,

@@ -14,10 +14,8 @@ use stencil_git::{
 	model::{DiffDoc, DiffRequest, Head, RowKind, Scope, Snapshot, Whitespace},
 	repo::{AiAsk, AiPanel, AiStaging, AiState, Open, OpenMode, RepoSession, Selection, Travel},
 };
-use stencil_window::{
-	CommandError, Settle,
-	grammar::{Arg, Grammar, OnOff},
-};
+use stencil_harness::{CommandError, Settle};
+use stencil_window::grammar::{Arg, Grammar, OnOff};
 
 use super::{
 	Tern,

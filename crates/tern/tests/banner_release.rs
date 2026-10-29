@@ -19,8 +19,9 @@
 
 mod hermetic;
 
+use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
-use stencil_window::{Json, Session, Viewport};
+use stencil_window::Json;
 
 /// Window size (CSS px).
 const VIEWPORT: Viewport = Viewport { width: 1280.0, height: 800.0, scale: 1.0 };

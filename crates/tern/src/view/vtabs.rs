@@ -560,7 +560,7 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 				app.session.new_tab();
 				app.render();
 			})
-			.on_toggle(move |app: &mut Tern, folded| {
+			.on_toggle(move |app: &mut Tern, &folded| {
 				app.session.set_folded(space, folded);
 				// The group already shows it: no rebuild.
 				if let Some(shown) = &mut app.vtabs.shown {

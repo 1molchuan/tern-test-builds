@@ -6,7 +6,8 @@
 use std::path::{Path, PathBuf};
 
 use stencil_editor::Crumb;
-use stencil_window::{CommandError, Settle, grammar::Grammar};
+use stencil_harness::{CommandError, Settle};
+use stencil_window::grammar::Grammar;
 
 use super::super::{
 	Tern,
@@ -127,7 +128,7 @@ fn checkout() -> std::io::Result<PathBuf> {
 	if dir.exists() {
 		std::fs::remove_dir_all(&dir)?;
 	}
-	let sample = stencil_window::fixture_root!()?
+	let sample = stencil_harness::fixture_root!()?
 		.join(FIXTURES)
 		.join("sample.rs");
 	let text = std::fs::read_to_string(sample)?;

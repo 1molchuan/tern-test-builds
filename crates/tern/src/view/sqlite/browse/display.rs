@@ -138,7 +138,7 @@ fn typed(app: &mut Tern, id: u64) {
 	else {
 		return;
 	};
-	if e.choice.value() != Some(format::CUSTOM) {
+	if e.choice.value(&app.ui) != Some(format::CUSTOM) {
 		e.choice.set_value(&mut app.ui, Some(format::CUSTOM));
 	}
 	e.dialog.set_error(&mut app.ui, None);
@@ -170,7 +170,7 @@ fn apply(app: &mut Tern, id: u64) {
 	let Some(e) = view.browse.columns.display.as_ref() else {
 		return;
 	};
-	let key = e.choice.value().unwrap_or(format::DEFAULT);
+	let key = e.choice.value(&app.ui).unwrap_or(format::DEFAULT);
 	let expr = e.expr.value(&app.ui);
 	let (col, name, dialog) = (e.col, e.name.clone(), e.dialog);
 	if key != format::CUSTOM {

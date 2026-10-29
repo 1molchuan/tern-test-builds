@@ -1,6 +1,7 @@
 //! World commands for sessions and blocks (see `world`).
 
-use stencil_window::{CommandError, Settle, grammar::Grammar};
+use stencil_harness::{CommandError, Settle};
+use stencil_window::grammar::Grammar;
 
 use super::{Tern, palette, world};
 use crate::settings::{BlockKind, ConfirmClose};

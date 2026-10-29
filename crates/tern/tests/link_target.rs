@@ -12,7 +12,7 @@ use serde_json::Value;
 use stencil_termview::TermHost as _;
 use stencil_tern::{settings::LinkTarget, view::Tern};
 use stencil_ui::Modifiers;
-use stencil_window::{Session, Viewport};
+use stencil_harness::{Session, Viewport};
 
 /// Runs control line `line`; panics on an error.
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Value> {

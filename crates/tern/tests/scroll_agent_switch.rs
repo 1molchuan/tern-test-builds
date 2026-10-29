@@ -14,8 +14,9 @@
 mod hermetic;
 
 use serde_json::{Value, json};
+use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
-use stencil_window::{Json, Session, Viewport};
+use stencil_window::Json;
 
 /// Turns in each transcript.
 const TURNS: usize = 16;

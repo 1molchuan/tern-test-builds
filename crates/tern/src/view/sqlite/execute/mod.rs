@@ -232,7 +232,7 @@ fn mount_panes(
 		.default_fraction(0.5)
 		.min(80.0, 96.0)
 		.label("Resize the editor and the results")
-		.on_resize(move |app: &mut Tern, f| save_split(app, f, true))
+		.on_resize(move |app: &mut Tern, &f| save_split(app, f, true))
 		.mount(ui, frame);
 	let eds = ui!(ui, split.first =>
 		<div class="sq-x-eds" on:keydown={move |app: &mut Tern, ev| editor_keys(app, id, ev)}
@@ -259,7 +259,7 @@ fn mount_panes(
 		.default_fraction(0.72)
 		.min(64.0, 44.0)
 		.label("Resize the results and the messages")
-		.on_resize(move |app: &mut Tern, f| save_split(app, f, false))
+		.on_resize(move |app: &mut Tern, &f| save_split(app, f, false))
 		.mount(ui, split.second);
 	let res = results::mount(ui, lower.first, lower.second, id);
 	(split, lower, eds, res)
@@ -435,7 +435,7 @@ fn retile(
 		.default_fraction(0.5)
 		.min(80.0, 96.0)
 		.label("Resize the editor and the results")
-		.on_resize(move |app: &mut Tern, f| save_split(app, f, true))
+		.on_resize(move |app: &mut Tern, &f| save_split(app, f, true))
 		.mount(ui, x.frame);
 	let lower = Split::<Tern>::default()
 		.axis(Axis::Column)
@@ -443,7 +443,7 @@ fn retile(
 		.default_fraction(0.72)
 		.min(64.0, 44.0)
 		.label("Resize the results and the messages")
-		.on_resize(move |app: &mut Tern, f| save_split(app, f, false))
+		.on_resize(move |app: &mut Tern, &f| save_split(app, f, false))
 		.mount(ui, split.second);
 	ui.append(split.first, old.1);
 	ui.append(lower.first, old.2);

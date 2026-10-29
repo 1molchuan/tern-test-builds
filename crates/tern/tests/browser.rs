@@ -246,8 +246,8 @@ fn browser_error_json() -> String {
 /// A headless Tern window attached to the daemon on `socket`, showing one
 /// block (returned once the daemon has its structure).
 #[cfg(target_os = "macos")]
-fn window(socket: &Path) -> (stencil_window::Session<stencil_tern::view::Tern>, u64) {
-	use stencil_window::{Session, Viewport};
+fn window(socket: &Path) -> (stencil_harness::Session<stencil_tern::view::Tern>, u64) {
+	use stencil_harness::{Session, Viewport};
 	let args = vec![String::from("--dir"), std::env::temp_dir().to_string_lossy().into_owned()];
 	let mut session = Session::<stencil_tern::view::Tern>::new(args).expect("a GPU and a boot");
 	let viewport = Viewport { width: 1200.0, height: 800.0, scale: 1.0 };
@@ -274,7 +274,7 @@ fn window(socket: &Path) -> (stencil_window::Session<stencil_tern::view::Tern>, 
 
 /// Lets `session` run `ms` milliseconds of frames, in real time too.
 #[cfg(target_os = "macos")]
-fn frames(session: &mut stencil_window::Session<stencil_tern::view::Tern>, ms: u64) {
+fn frames(session: &mut stencil_harness::Session<stencil_tern::view::Tern>, ms: u64) {
 	let (result, _) = session.control(&format!("wait {ms}"));
 	result.expect("wait");
 	thread::sleep(Duration::from_millis(ms));
@@ -310,7 +310,7 @@ fn listed(socket: &Path) -> Vec<u64> {
 /// whether it exited 0.
 #[cfg(target_os = "macos")]
 fn run(
-	session: &mut stencil_window::Session<stencil_tern::view::Tern>,
+	session: &mut stencil_harness::Session<stencil_tern::view::Tern>,
 	socket: &Path,
 	op: &Value,
 ) -> (Value, bool) {
@@ -585,7 +585,7 @@ fn a_driven_browser_follows_the_user_to_other_tabs_unless_they_hide_it() {
 	let (answer, ok) = run(&mut session, &d.socket, &json!({ "op": "open", "owner": shell }));
 	assert!(ok, "{answer}");
 	let block = answer["ok"]["block"].as_u64().expect("the new block");
-	let shown = |session: &mut stencil_window::Session<stencil_tern::view::Tern>| {
+	let shown = |session: &mut stencil_harness::Session<stencil_tern::view::Tern>| {
 		let (state, _) = run(session, &d.socket, &json!({ "op": "state", "block": block }));
 		state["ok"]["shown"].clone()
 	};

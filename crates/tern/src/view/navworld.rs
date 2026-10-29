@@ -11,10 +11,8 @@
 
 use std::time::Instant;
 
-use stencil_window::{
-	CommandError, Settle,
-	grammar::{Grammar, OnOff},
-};
+use stencil_harness::{CommandError, Settle};
+use stencil_window::grammar::{Grammar, OnOff};
 
 use super::{Tern, panedrag, picker, vtabs};
 use crate::{

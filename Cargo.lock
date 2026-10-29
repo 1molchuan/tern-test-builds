@@ -7735,6 +7735,7 @@ dependencies = [
  "stencil-diagram-view",
  "stencil-effects",
  "stencil-engine",
+ "stencil-harness",
  "stencil-highlight",
  "stencil-icons",
  "stencil-icons-build",
@@ -7774,6 +7775,7 @@ dependencies = [
  "stencil-effects",
  "stencil-encoding",
  "stencil-gfx",
+ "stencil-harness",
  "stencil-icons",
  "stencil-image",
  "stencil-kit",
@@ -7812,6 +7814,7 @@ dependencies = [
 name = "stencil-chrome"
 version = "0.1.0"
 dependencies = [
+ "stencil-harness",
  "stencil-kit",
  "stencil-platform",
  "stencil-theme-geist",
@@ -7843,6 +7846,7 @@ dependencies = [
  "stencil-chrome",
  "stencil-color",
  "stencil-devtools",
+ "stencil-harness",
  "stencil-kit",
  "stencil-platform",
  "stencil-spelling",
@@ -7944,6 +7948,7 @@ dependencies = [
  "stencil-chrome",
  "stencil-code",
  "stencil-diff",
+ "stencil-harness",
  "stencil-highlight",
  "stencil-icons",
  "stencil-kit",
@@ -8158,6 +8163,25 @@ dependencies = [
  "tracing",
  "ureq",
  "web-time",
+]
+
+[[package]]
+name = "stencil-harness"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "flume",
+ "serde",
+ "serde_json",
+ "stencil-platform",
+ "stencil-sys",
+ "stencil-thread",
+ "stencil-trace",
+ "stencil-ui",
+ "stencil-window",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -8587,6 +8611,7 @@ dependencies = [
  "stencil-code",
  "stencil-devtools",
  "stencil-encoding",
+ "stencil-harness",
  "stencil-highlight",
  "stencil-icons",
  "stencil-icons-build",
@@ -8647,6 +8672,7 @@ dependencies = [
  "parking_lot",
  "serde_json",
  "stencil-encoding",
+ "stencil-harness",
  "stencil-platform",
  "stencil-sys",
  "stencil-ui",
@@ -8661,6 +8687,7 @@ version = "0.1.0"
 dependencies = [
  "parking_lot",
  "serde_json",
+ "stencil-harness",
  "stencil-platform",
  "stencil-thread",
  "stencil-ui",
@@ -8745,6 +8772,7 @@ dependencies = [
  "parking_lot",
  "serde_json",
  "stencil-color",
+ "stencil-harness",
  "stencil-platform",
  "stencil-thread",
  "stencil-ui",
@@ -8867,6 +8895,7 @@ dependencies = [
  "stencil-encoding",
  "stencil-files",
  "stencil-git",
+ "stencil-harness",
  "stencil-highlight",
  "stencil-hpatch",
  "stencil-icons",
@@ -9102,6 +9131,7 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "stencil-encoding",
+ "stencil-harness",
  "stencil-platform",
  "stencil-ui",
  "stencil-window",
@@ -9112,14 +9142,12 @@ dependencies = [
 name = "stencil-window"
 version = "0.1.0"
 dependencies = [
- "bytemuck",
- "flume",
  "parking_lot",
- "serde",
  "serde_json",
  "stencil-chrome",
  "stencil-devtools",
  "stencil-effects",
+ "stencil-harness",
  "stencil-kit",
  "stencil-macros",
  "stencil-platform",
@@ -9129,7 +9157,6 @@ dependencies = [
  "stencil-thread",
  "stencil-trace",
  "stencil-ui",
- "tempfile",
  "thiserror 2.0.21",
  "tracing",
  "web-time",

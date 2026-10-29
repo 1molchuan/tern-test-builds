@@ -57,7 +57,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, InlineStyle, NodeId, Tag, Ui, css::Property as P, ui};
 use stencil_window::grammar::{Arg, Grammar, OnOff};
 #[cfg(not(target_arch = "wasm32"))]
-use stencil_window::{CommandError, Settle};
+use stencil_harness::{CommandError, Settle};
 
 use self::chart::{ColumnType, Data, Options, Scene, Series, YAxis, Zoom};
 use super::{AreaAsk, SqliteView};
@@ -1191,7 +1191,9 @@ fn pick_color(app: &mut Tern, id: u64, axis: YAxis, name: &str, anchor: NodeId) 
 		.value(current)
 		.none("Don't plot")
 		.recent(recent)
-		.on_pick(move |app: &mut Tern, color: Option<String>| set_color(app, id, axis, &name, color))
+		.on_pick(move |app: &mut Tern, color: &Option<String>| {
+			set_color(app, id, axis, &name, color.clone());
+		})
 		.open_below(&mut app.ui, anchor);
 	if let Some(view) = app.stage.sqlite_mut(id)
 		&& let Some(old) = view.plot.picker.replace(handle)

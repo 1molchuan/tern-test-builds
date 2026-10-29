@@ -14,8 +14,9 @@
 mod hermetic;
 
 use serde_json::{Value, json};
+use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
-use stencil_window::{Json, Session, Viewport};
+use stencil_window::Json;
 
 /// Prose and tool card pairs in the transcript.
 const PAIRS: usize = 40;
