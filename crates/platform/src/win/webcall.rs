@@ -1602,7 +1602,7 @@ fn set_cookie(web: &ICoreWebView2, cookie: &WebCookie) -> Result<WebAnswer, Stri
 		});
 	// SAFETY: a cookie made and stored through the web view's own manager,
 	// on its thread.
-	let stored = unsafe {
+	let stored = (|| unsafe {
 		let made = manager.CreateCookie(
 			&HSTRING::from(cookie.name.as_str()),
 			&HSTRING::from(cookie.value.as_str()),
@@ -1618,7 +1618,7 @@ fn set_cookie(web: &ICoreWebView2, cookie: &WebCookie) -> Result<WebAnswer, Stri
 			made.SetSameSite(same_site)?;
 		}
 		manager.AddOrUpdateCookie(&made)
-	};
+	})();
 	stored
 		.map(|()| WebAnswer::Done)
 		.map_err(|e| format!("set_cookie: {}", e.message()))
