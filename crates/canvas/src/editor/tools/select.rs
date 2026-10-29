@@ -701,7 +701,7 @@ impl Select {
 		let corners = core.box_corners(&ids)?;
 		let pose = core
 			.selection_chrome()
-			.map_or(0.0, |sel| rotate_pose(&sel.corners.map(|p| core.camera.to_view(p)), handle));
+			.map_or_default(|sel| rotate_pose(&sel.corners.map(|p| core.camera.to_view(p)), handle));
 		let pivot = (corners[0] + corners[2]) * 0.5;
 		let single = ids.len() == 1;
 		let base = if single {
@@ -1028,7 +1028,7 @@ impl Select {
 				| State::Crop(_)
 		);
 		let now = core.now;
-		let dt = self.ticked.map_or(0.0, |t| (now - t).clamp(0.0, 100.0));
+		let dt = self.ticked.map_or_default(|t| (now - t).clamp(0.0, 100.0));
 		self.ticked = Some(now);
 		let factor = DVec2::new(proximity(self.at.x, core.view.x), proximity(self.at.y, core.view.y));
 		if !dragging || factor == DVec2::ZERO {
@@ -1810,8 +1810,8 @@ mod tests {
 			(100.0, 400.0),
 		];
 		let mut path = vec![DVec2::new(100.0, 100.0)];
-		for w in corners.windows(2) {
-			let (a, b) = (DVec2::from(w[0]), DVec2::from(w[1]));
+		for &[a, b] in corners.array_windows() {
+			let (a, b) = (DVec2::from(a), DVec2::from(b));
 			let steps = (a.distance(b) / 5.0) as usize;
 			path.extend((1..=steps).map(|i| a.lerp(b, i as f64 / steps as f64)));
 		}

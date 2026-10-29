@@ -53,7 +53,7 @@ pub fn main() -> ExitCode {
 			ExitCode::FAILURE
 		},
 		Err(error) => {
-			eprintln!("tern whoami: {}: {error}", socket.to_string_lossy());
+			eprintln!("tern whoami: {}: {error}", socket.display());
 			ExitCode::FAILURE
 		},
 	}

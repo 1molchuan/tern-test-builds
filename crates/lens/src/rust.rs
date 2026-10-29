@@ -61,11 +61,7 @@ pub(crate) const FAMILY: Family = Family {
 			name:     "Cargo tests",
 			commands: "cargo test, cargo bench, cargo nextest run",
 		},
-		Builtin {
-			id:       "rust.tree",
-			name:     "Cargo dependency trees",
-			commands: "cargo tree",
-		},
+		Builtin { id: "rust.tree", name: "Cargo dependency trees", commands: "cargo tree" },
 		Builtin {
 			id:       "build.diag",
 			name:     "Compiler diagnostics",
@@ -944,7 +940,7 @@ fn finished(rest: &str) -> (&str, &str) {
 		.nth(1)
 		.or_else(|| rest.split_whitespace().next())
 		.unwrap_or("");
-	let took = rest.rsplit_once(" in ").map_or("", |(_, t)| t);
+	let took = rest.rsplit_once(" in ").map_or_default(|(_, t)| t);
 	(profile, took)
 }
 
@@ -1460,7 +1456,10 @@ fn tree_view(lines: &[OutputLine], _exit: Option<i32>, _ctx: &Ctx) -> Option<Nod
 			warnings.push(t);
 			continue;
 		}
-		if ["error:", "error[", "help:", "note:"].iter().any(|p| t.starts_with(p)) {
+		if ["error:", "error[", "help:", "note:"]
+			.iter()
+			.any(|p| t.starts_with(p))
+		{
 			continue;
 		}
 		let Some(branch) = parse::branch(t) else {
@@ -1499,10 +1498,8 @@ fn tree_view(lines: &[OutputLine], _exit: Option<i32>, _ctx: &Ctx) -> Option<Nod
 		summary.push(format!("{several} with more than one version"));
 	}
 	summary.extend(warnings.iter().map(|w| (*w).to_owned()));
-	let mut c = vec![
-		build::text(vec![span(summary.join(" · "), "muted")]),
-		build::tree(forest.finish()),
-	];
+	let mut c =
+		vec![build::text(vec![span(summary.join(" · "), "muted")]), build::tree(forest.finish())];
 	if rows > MAX_ROWS {
 		c.push(build::overflow(rows - MAX_ROWS));
 	}
@@ -1694,7 +1691,7 @@ fn just_list_view(lines: &[OutputLine], _exit: Option<i32>, _ctx: &Ctx) -> Optio
 			continue;
 		}
 		let t = line.trim();
-		if let Some(g) = t.strip_prefix('[').and_then(|g| g.strip_suffix(']')) {
+		if let Some(g) = t.strip_circumfix('[', ']') {
 			groups.push((Some(g), Vec::new()));
 			doc.clear();
 			continue;
@@ -1782,8 +1779,8 @@ fn xctest<'a>(t: &'a str, run: &mut Run<'a>) -> Option<()> {
 	let took = rest
 		.split_once('(')
 		.and_then(|(_, r)| r.split_once(')'))
-		.map_or("", |(d, _)| d);
-	let bare = name.strip_prefix("-[").and_then(|n| n.strip_suffix(']'));
+		.map_or_default(|(d, _)| d);
+	let bare = name.strip_circumfix("-[", ']');
 	let (class, test) = match bare {
 		Some(n) => n.split_once(' ')?,
 		None => name.rsplit_once('.')?,
@@ -1856,9 +1853,9 @@ fn swift_view(lines: &[OutputLine], exit: Option<i32>, ctx: &Ctx) -> Option<Node
 		if let Some(pr) = step_progress(t) {
 			progress = Some(pr);
 		} else if let Some(r) = t.strip_prefix("Build complete!") {
-			took = r.trim().strip_prefix('(').and_then(|r| r.strip_suffix(')'));
+			took = r.trim().strip_circumfix('(', ')');
 			outcome = Some(("Build complete", "success"));
-		} else if let Some(r) = t.strip_prefix("** ").and_then(|r| r.strip_suffix(" **")) {
+		} else if let Some(r) = t.strip_circumfix("** ", " **") {
 			outcome = Some((
 				r,
 				if r.ends_with("SUCCEEDED") {
@@ -2425,7 +2422,10 @@ mod tests {
 			"tempfile v3.27.0",
 		]);
 		let gfx = child(dev, "stencil-gfx");
-		let groups = serde_json::to_string(gfx).unwrap().matches("[build-dependencies]").count();
+		let groups = serde_json::to_string(gfx)
+			.unwrap()
+			.matches("[build-dependencies]")
+			.count();
 		assert_eq!(groups, 4, "build groups nest inside the dev group");
 
 		let top = child(root, "[dev-dependencies]");
@@ -2490,16 +2490,17 @@ mod tests {
 	#[test]
 	fn cargo_tree_errors_stay_plain_and_long_trees_overflow() {
 		let ctx = Ctx::default();
-		let missing = "error: could not find `Cargo.toml` in `/private/tmp` or any parent directory\n";
+		let missing =
+			"error: could not find `Cargo.toml` in `/private/tmp` or any parent directory\n";
 		assert!(tree_view(&lines(missing), Some(101), &ctx).is_none());
-		let spec = "error: package ID specification `nope` did not match any packages\n\n\
-		            help: a package with a similar name exists: `nom`\n";
+		let spec = "error: package ID specification `nope` did not match any packages\n\nhelp: a \
+		            package with a similar name exists: `nom`\n";
 		assert!(tree_view(&lines(spec), Some(101), &ctx).is_none());
 
-		let long = (0..MAX_ROWS).fold(
-			String::from("warning: unused manifest key: foo\na v1.0.0\n"),
-			|acc, i| acc + &format!("├── b{i} v1.0.0\n"),
-		);
+		let long = (0..MAX_ROWS)
+			.fold(String::from("warning: unused manifest key: foo\na v1.0.0\n"), |acc, i| {
+				acc + &format!("├── b{i} v1.0.0\n")
+			});
 		let v = tree_view(&lines(&long), Some(0), &ctx).unwrap();
 		let texts = lines_of(&v);
 		assert_eq!(texts[0], "5001 crates · warning: unused manifest key: foo");

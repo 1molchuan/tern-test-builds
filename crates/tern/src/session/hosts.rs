@@ -2123,7 +2123,7 @@ mod tests {
 			Ok(State::Paused),
 			|| resuming.set(true),
 			|| {
-				connects.set(connects.get() + 1);
+				connects.update(|n| n + 1);
 				Ok(())
 			},
 			|| {

@@ -182,7 +182,7 @@ pub fn copy(picked: &Picked, source: &dyn Source, mode: Copy, table: Option<&Obj
 	);
 	let mut insert = String::new();
 	if sql {
-		let target = table.map_or_else(String::new, ObjectId::sql);
+		let target = table.map_or_default(ObjectId::sql);
 		let names: Vec<String> = picked
 			.cols
 			.iter()
@@ -442,7 +442,7 @@ impl Stats {
 pub fn stats<'a>(values: impl IntoIterator<Item = Option<&'a Value>>) -> Option<Stats> {
 	let mut out: Option<Stats> = None;
 	for value in values {
-		let x = value.map_or(0.0, number);
+		let x = value.map_or_default(number);
 		out = Some(match out {
 			None => Stats { count: 1, sum: x, min: x, max: x },
 			Some(s) => {

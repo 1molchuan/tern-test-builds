@@ -301,14 +301,10 @@ pub(super) fn tail(mut reader: impl Read, limit: usize) -> io::Result<Vec<u8>> {
 }
 
 fn log_text(bytes: Vec<u8>) -> String {
-	let mut text = String::from_utf8_lossy(&bytes).into_owned();
+	let mut text = String::from_utf8_lossy_owned(bytes);
 	// Lossy decoding can expand invalid UTF-8; keep the public byte limit too.
 	if text.len() > LOG_TAIL {
-		let mut start = text.len() - LOG_TAIL;
-		while !text.is_char_boundary(start) {
-			start += 1;
-		}
-		text.drain(..start);
+		text.drain(..text.ceil_char_boundary(text.len() - LOG_TAIL));
 	}
 	text
 }

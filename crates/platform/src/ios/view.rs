@@ -566,7 +566,7 @@ define_class!(
 
 		#[unsafe(method(setMarkedText:selectedRange:))]
 		fn set_marked_text(&self, marked: Option<&NSString>, selected: NSRange) {
-			self.compose(marked.map_or_else(String::new, NSString::to_string), selected);
+			self.compose(marked.map_or_default(NSString::to_string), selected);
 		}
 
 		#[unsafe(method(unmarkText))]
@@ -637,7 +637,7 @@ define_class!(
 		fn offset_from_position(&self, from: &UITextPosition, to: &UITextPosition) -> isize {
 			let (from, to) = (text::offset_of(Some(from)), text::offset_of(Some(to)));
 			let signed = |v: usize| isize::try_from(v).unwrap_or(isize::MAX);
-			to.zip(from).map_or(0, |(to, from)| signed(to) - signed(from))
+			to.zip(from).map_or_default(|(to, from)| signed(to) - signed(from))
 		}
 
 		#[unsafe(method_id(inputDelegate))]
@@ -781,7 +781,7 @@ define_class!(
 			cg(fields
 				.iter()
 				.find(|field| Some(field.id) == id)
-				.map_or_else(Rect::default, |field| field.frame))
+				.map_or_default(|field| field.frame))
 		}
 
 		#[unsafe(method(indirectScribbleInteraction:focusElementIfNeeded:referencePoint:completion:))]
@@ -1622,7 +1622,7 @@ impl StencilView {
 	/// The window menu's accelerators apply to hardware keys (`None`
 	/// removes them).
 	pub(crate) fn set_menu(&self, menu: Option<&crate::Menu>) {
-		let entries = menu.map_or_else(Vec::new, |menu| {
+		let entries = menu.map_or_default(|menu| {
 			menu::resolve(menu, menu::Target::Web(Keymap::Apple), &crate::app_identity().name)
 		});
 		self.ivars().menu.replace(entries);
@@ -1733,8 +1733,7 @@ impl StencilView {
 				Key::Char(ch) => Some(ch),
 				_ => None,
 			})
-			.map(String::from)
-			.unwrap_or_default();
+			.map_or_default(String::from);
 		let mods = held.modifiers(Keymap::Apple);
 		let (code, unshifted) = match key {
 			Key::Char(_) => (None, None),
@@ -2045,7 +2044,7 @@ impl StencilView {
 			(Some(_), Some(key)) => touches
 				.iter()
 				.find(|touch| touch_key(touch) == key)
-				.map_or_else(Vec::new, |touch| self.samples(touch, event, true))
+				.map_or_default(|touch| self.samples(touch, event, true))
 				.into_iter()
 				.map(|sample| PointerSample {
 					pos:      sample.pos,
@@ -2084,7 +2083,7 @@ impl StencilView {
 			}
 		};
 		let key = touch_key(touch);
-		list.map_or_else(Vec::new, |list| {
+		list.map_or_default(|list| {
 			list
 				.iter()
 				.map(|sample| Touch { key, ..self.touch(&sample) })

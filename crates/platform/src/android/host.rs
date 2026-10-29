@@ -371,9 +371,8 @@ impl Host {
 	/// The window menu (`None` removes it): no menu shows, but its
 	/// accelerators apply to the keys the app leaves unconsumed.
 	pub fn set_menu(&mut self, menu: Option<&Menu>) {
-		let entries = menu.map_or_else(Vec::new, |menu| {
-			menu::resolve(menu, Target::Linux, &crate::app_identity().name)
-		});
+		let entries = menu
+			.map_or_default(|menu| menu::resolve(menu, Target::Linux, &crate::app_identity().name));
 		self.state.menu.replace(entries);
 	}
 

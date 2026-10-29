@@ -880,7 +880,7 @@ impl NodeViews<Host> for Figures {
 		let text = node.text_content();
 		text
 			.find("fn")
-			.map_or_else(Vec::new, |at| vec![Highlight { range: at..at + 2, class: Rc::from("kw") }])
+			.map_or_default(|at| vec![Highlight { range: at..at + 2, class: Rc::from("kw") }])
 	}
 
 	fn destroy(&mut self, _ui: &mut Ui<Host>, _dom: NodeId) {

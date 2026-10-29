@@ -383,7 +383,7 @@ impl Repos {
 	/// and what was found there is forgotten: the views open them again
 	/// through the new one.
 	pub fn set_link(&mut self, host: u8, link: Result<Box<dyn Link>, String>) {
-		let generation = self.links.get(&host).map_or(0, |l| l.generation + 1);
+		let generation = self.links.get(&host).map_or_default(|l| l.generation + 1);
 		let (link, missing) = match link {
 			Ok(link) => (Some(link), String::new()),
 			Err(why) => (None, why),
@@ -424,7 +424,7 @@ impl Repos {
 
 	/// Host `host`'s link generation (0 for hosts never linked).
 	fn generation(&self, host: u8) -> u64 {
-		self.links.get(&host).map_or(0, |l| l.generation)
+		self.links.get(&host).map_or_default(|l| l.generation)
 	}
 
 	/// Whether host `host`'s repositories run in process: [`LOCAL`] without
@@ -992,10 +992,9 @@ impl Repos {
 		}
 		let mut changed = false;
 		for list in answers.values_mut() {
-			let (asked, rest): (Vec<_>, Vec<_>) = std::mem::take(list)
-				.into_iter()
-				.partition(|(ticket, _)| self.asks.contains_key(ticket));
-			*list = rest;
+			let asked: Vec<_> = list
+				.extract_if(.., |(ticket, _)| self.asks.contains_key(ticket))
+				.collect();
 			for (ticket, answer) in asked {
 				let Some((root, task)) = self.asks.remove(&ticket) else {
 					continue;

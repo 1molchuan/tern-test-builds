@@ -220,7 +220,7 @@ pub fn system_https_proxy() -> Option<(String, String)> {
 	};
 	let bypass = get("ExceptionsList")
 		.and_then(|value| value.downcast::<CFArray>().ok())
-		.map_or_else(Default::default, |list| {
+		.map_or_default(|list| {
 			// SAFETY: the exceptions are an array of CF values (strings).
 			let list = unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(list) };
 			list

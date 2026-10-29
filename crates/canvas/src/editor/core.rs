@@ -465,7 +465,7 @@ impl Core {
 	/// The page rotation of `id`'s local frame (radians).
 	#[must_use]
 	pub fn page_rotation(&self, id: Option<Id>) -> f64 {
-		id.map_or(0.0, |id| {
+		id.map_or_default(|id| {
 			let m = self.doc.transform(id).matrix2;
 			m.x_axis.y.atan2(m.x_axis.x)
 		})
@@ -749,10 +749,9 @@ impl Core {
 					let points = geom::line_points(l);
 					let adds = geom::line_midpoints(l)
 						.into_iter()
-						.zip(points.windows(2))
-						.map(|(mid, span)| {
-							(span[0].distance(span[1]) * self.camera.zoom >= ADD_SPAN_PX)
-								.then(|| page(mid))
+						.zip(points.array_windows())
+						.map(|(mid, &[a, b])| {
+							(a.distance(b) * self.camera.zoom >= ADD_SPAN_PX).then(|| page(mid))
 						})
 						.collect();
 					Selection {

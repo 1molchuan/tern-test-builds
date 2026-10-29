@@ -387,7 +387,7 @@ impl Formatter<'_> {
 			String::from("✦")
 		};
 		if jobs > 1 {
-			text += &jobs.to_string();
+			text += jobs.format_into(&mut std::fmt::NumBuffer::new());
 		}
 		Some(
 			self.seg("background_jobs", Role::Jobs, "BACKGROUND_JOBS_ICON", vec![Piece::plain(text)]),

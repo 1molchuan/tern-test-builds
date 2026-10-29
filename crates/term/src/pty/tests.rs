@@ -912,7 +912,7 @@ fn zsh_shell_integration_is_sourced_when_spawned() {
 	}
 	let Some(home) = std::env::var_os("HOME")
 		.map(PathBuf::from)
-		.filter(|h| !h.as_os_str().is_empty())
+		.filter(|h| !h.is_empty())
 	else {
 		return;
 	};
@@ -1186,11 +1186,8 @@ fn one_live_prompt(term: &Terminal) -> bool {
 
 /// Pumps until `one_live_prompt` and `check` hold; the screen on failure.
 fn settle(term: &mut Terminal, check: impl Fn(&Terminal) -> bool) -> Result<(), String> {
-	if wait_until(term, Duration::from_secs(10), |term| one_live_prompt(term) && check(term)) {
-		Ok(())
-	} else {
-		Err(format!("bars {:?}:\n{}", bar_states(term), drawn_text(term)))
-	}
+	wait_until(term, Duration::from_secs(10), |term| one_live_prompt(term) && check(term))
+		.ok_or_else(|| format!("bars {:?}:\n{}", bar_states(term), drawn_text(term)))
 }
 
 #[test]

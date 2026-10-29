@@ -331,7 +331,7 @@ fn model_content(path: &Path, head: &[u8]) -> bool {
 		Some("gltf") => !binary && text.trim_ascii_start().starts_with(b"{"),
 		Some("usdz") => head.starts_with(ZIP),
 		Some("3ds") => head.starts_with(b"MM"),
-		Some("fbx") => !binary && text.windows(18).any(|w| w == b"FBXHeaderExtension"),
+		Some("fbx") => !binary && text.array_windows().any(|w| w == b"FBXHeaderExtension"),
 		_ => false,
 	}
 }

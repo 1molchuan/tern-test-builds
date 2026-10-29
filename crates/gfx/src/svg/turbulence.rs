@@ -164,7 +164,7 @@ impl Turbulence {
 /// A color matrix kind as row-major 4×5 values, as Blink builds them.
 fn color_matrix(kind: &ColorMatrixKind) -> Option<[f32; 20]> {
 	match kind {
-		ColorMatrixKind::Matrix(v) => v.as_slice().try_into().ok(),
+		ColorMatrixKind::Matrix(v) => v.as_array().copied(),
 		ColorMatrixKind::Saturate(s) => {
 			let s = s.get();
 			Some([

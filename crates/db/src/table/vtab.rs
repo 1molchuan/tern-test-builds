@@ -470,7 +470,10 @@ fn walk(
 					.and_then(|n| u64::try_from(n).ok());
 			},
 			Step::Offset => {
-				offset = args.get::<i64>(arg()).ok().map_or(0, |n| n.max(0) as u64);
+				offset = args
+					.get::<i64>(arg())
+					.ok()
+					.map_or_default(|n| n.max(0) as u64);
 			},
 			Step::Sort(key) => keys.push(key),
 			Step::Used(mask) => {
@@ -546,7 +549,7 @@ fn dequote(arg: &[u8]) -> String {
 	let text = String::from_utf8_lossy(arg);
 	let text = text.trim();
 	for quote in ['\'', '"'] {
-		if let Some(inner) = text.strip_prefix(quote).and_then(|t| t.strip_suffix(quote)) {
+		if let Some(inner) = text.strip_circumfix(quote, quote) {
 			return inner.replace(&format!("{quote}{quote}"), &quote.to_string());
 		}
 	}

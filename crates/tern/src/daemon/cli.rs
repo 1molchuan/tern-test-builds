@@ -393,13 +393,12 @@ impl Args {
 	/// that answers ([`Self::script`]); with no daemon there is nothing to
 	/// check (opening starts Tern).
 	fn check_window(&self) -> Result<(), Fail> {
-		match self.value("--window") {
-			Some(key) => match Script::connect(key) {
-				Ok(script) => Ok(script.check_window(key)?),
-				Err(_) => Ok(()),
-			},
-			None => Ok(()),
+		if let Some(key) = self.value("--window")
+			&& let Ok(script) = Script::connect(key)
+		{
+			script.check_window(key)?;
 		}
+		Ok(())
 	}
 
 	/// Whether flag `name` is given.
@@ -896,7 +895,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 		},
 		("plugin", ["reload", rest @ ..]) if rest.len() <= 1 => {
 			args.allow(&[])?;
-			let id = rest.first().map_or("", |id| *id);
+			let id = rest.first().map_or_default(|id| *id);
 			let catalog = plugin::reload(&args.window(), id)?;
 			if json {
 				print_json(&catalog)?;
@@ -1224,7 +1223,7 @@ fn tree_text(tree: &Tree, detail: bool) -> String {
 fn inspection_text(inspection: &Inspection) -> String {
 	let now = SystemTime::now()
 		.duration_since(SystemTime::UNIX_EPOCH)
-		.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+		.map_or_default(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
 	let mut text = tree_text(&inspection.tree, true);
 	text.push_str("\nclients");
 	for client in &inspection.clients {

@@ -58,7 +58,7 @@ pub(super) fn run(text: &str, text_font: TextFont, st: St, color: Option<Rgba8>)
 /// `ch` (decomposed) with `marks` as its base letter under one accent node
 /// per combining mark; `None` when there is no mark.
 fn accented(ch: char, marks: &[char], text_font: TextFont) -> Option<Node<'static>> {
-	let decomposed = ch.encode_utf8(&mut [0; 4]).to_nfd();
+	let decomposed = ch.encode_utf8(&mut [0; char::MAX_LEN_UTF8]).to_nfd();
 	let mut parts = decomposed.chars().chain(marks.iter().copied());
 	let base = parts.next()?;
 	let mut node = Node::Text { text: Cow::Owned(base.to_string()), font: text_font };

@@ -225,7 +225,7 @@ impl<R: Read> Read for Counting<R> {
 		let n = self.inner.read(buf)?;
 		self
 			.count
-			.set(self.count.get() + u64::try_from(n).unwrap_or(0));
+			.update(|count| count + u64::try_from(n).unwrap_or(0));
 		Ok(n)
 	}
 }
@@ -427,11 +427,7 @@ fn cut(text: &str, max: usize) -> &str {
 	if text.len() <= max {
 		return text;
 	}
-	let mut end = max;
-	while !text.is_char_boundary(end) {
-		end -= 1;
-	}
-	&text[..end]
+	&text[..text.floor_char_boundary(max)]
 }
 
 /// Whether two files have the same columns by name (DB4S "Match Similar"

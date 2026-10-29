@@ -661,7 +661,7 @@ mod tests {
 			.cells()
 			.iter()
 			.rposition(|cell| cell.ch() != '\0' || cell.has_extra() || cell.width() == Width::Spacer)
-			.map_or(0, |last| last + 1);
+			.map_or_default(|last| last + 1);
 		let mut out = String::new();
 		for col in 0..end {
 			line.push_text(col, &mut out);

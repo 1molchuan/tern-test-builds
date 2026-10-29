@@ -264,7 +264,7 @@ pub fn spoken(cards: &[Card]) -> String {
 		.iter()
 		.filter_map(|c| c.mark)
 		.min()
-		.map_or_else(String::new, |mark| format!(" · {}", mark.label()))
+		.map_or_default(|mark| format!(" · {}", mark.label()))
 }
 
 /// The class of a card `depth` cards back.

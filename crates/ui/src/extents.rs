@@ -147,7 +147,7 @@ impl Fenwick {
 		let n = self.tree.len().saturating_sub(1);
 		let mut at = 0;
 		let mut left = bound;
-		let mut step = if n == 0 { 0 } else { 1 << n.ilog2() };
+		let mut step = n.isolate_highest_one();
 		while step > 0 {
 			let next = at + step;
 			if next <= n && self.tree[next] <= left {
@@ -526,7 +526,7 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 	/// The part of item `index`'s extent after its box (its bottom
 	/// margin): as laid out, else 0.
 	pub fn after(&self, index: usize) -> f32 {
-		self.items[index].measure.map_or(0.0, |m| m.after)
+		self.items[index].measure.map_or_default(|m| m.after)
 	}
 
 	/// The space between consecutive items (px).
@@ -547,7 +547,7 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 	/// not its content changed since: what its extent's width wraps to; 0
 	/// when never laid out under one of this list's constraints.
 	pub fn laid_out_in(&self, index: usize) -> u32 {
-		self.items[index].measure.map_or(0, |m| m.epoch)
+		self.items[index].measure.map_or_default(|m| m.epoch)
 	}
 
 	/// The top (px from the first item's) of the item at `count` items in,
@@ -574,7 +574,7 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 	fn leading(&self, from: usize, to: usize, pred: impl Fn(f64) -> bool) -> usize {
 		let (mut lo, mut hi) = (from, to);
 		while lo < hi {
-			let mid = lo + (hi - lo) / 2;
+			let mid = lo.midpoint(hi);
 			if pred(self.top_at(mid)) {
 				lo = mid + 1;
 			} else {

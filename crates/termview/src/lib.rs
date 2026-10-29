@@ -1461,7 +1461,7 @@ impl Grid {
 	/// wide the sheet is, and the next [`Grid::fit`] resizes the terminal
 	/// to what is left.
 	pub fn set_aside<A: 'static>(&mut self, ui: &mut Ui<A>, width: Option<f32>) {
-		let w = width.map_or(0.0, |want| {
+		let w = width.map_or_default(|want| {
 			ui.flush();
 			want.min(ui.box_size(self.root)[0] * ASIDE_SHARE).round()
 		});
@@ -1518,7 +1518,7 @@ impl Grid {
 	/// block is not laid out.
 	pub fn block_view(&self, key: SurfaceId) -> Option<(f32, f32)> {
 		let (top, h) = self.blocks.iter().find(|b| b.key == key)?.shown?;
-		let under = self.docked.map_or(0.0, |d| d.under);
+		let under = self.docked.map_or_default(|d| d.under);
 		let view = px(self.view_h.max(self.layout.row_h)) + under;
 		Some(((-top).clamp(0.0, h), (view - top).clamp(0.0, h)))
 	}
@@ -1675,7 +1675,7 @@ impl Grid {
 	/// The top of visible row `row` (px below the cells' origin).
 	fn row_top(&self, row: u16) -> f32 {
 		let frame = self.frame.borrow();
-		let h = frame.metrics.map_or(0.0, |m| m.h);
+		let h = frame.metrics.map_or_default(|m| m.h);
 		frame
 			.tops
 			.get(usize::from(row))
@@ -2267,7 +2267,7 @@ impl Grid {
 					.blocks
 					.iter_mut()
 					.find(|b| b.key == key)
-					.map_or(0.0, |b| {
+					.map_or_default(|b| {
 						b.height = ui.box_size(b.el)[1];
 						b.height
 					});
@@ -3148,7 +3148,7 @@ impl Grid {
 		let rects: Vec<gfx::Rect> = spans
 			.iter()
 			.map(|&(r, from, to)| {
-				let top = u16::try_from(r).map_or(0.0, |r| self.row_top(r));
+				let top = u16::try_from(r).map_or_default(|r| self.row_top(r));
 				gfx::Rect::new(f32::from(from) * m.w, top, f32::from(to - from) * m.w, m.h)
 			})
 			.collect();
@@ -3318,7 +3318,7 @@ impl Grid {
 		}
 		let live = !ui.reduced_motion && self.window && self.focused(ui);
 		let still = |style: CursorStyle| if live { style } else { style.still() };
-		let row = self.metrics.map_or(0.0, |m| m.h);
+		let row = self.metrics.map_or_default(|m| m.h);
 		let mut shapes = self.fx_shapes.borrow_mut();
 		let drew = !shapes.is_empty();
 		self
@@ -3370,7 +3370,7 @@ impl Grid {
 		let now = Instant::now();
 		let next = term.screen_mut().graphics_animate(now);
 		let was = self.anim_due;
-		self.anim_due = next.map_or(0.0, |at| {
+		self.anim_due = next.map_or_default(|at| {
 			ui.now
 				+ at
 					.saturating_duration_since(now)

@@ -402,8 +402,8 @@ fn every_prompt_sends_one_state_and_prints_no_lines_of_its_own() {
 	assert_eq!(rows_in(&session.term, BarState::Collapsed), rows[..3], "{}", dump(&session.term));
 	// Each prompt: its command line, the output, the next prompt (the
 	// terminal spaces the bars).
-	for pair in rows.windows(2) {
-		assert_eq!(pair[1], pair[0] + 2, "{}", dump(&session.term));
+	for &[a, b] in rows.array_windows() {
+		assert_eq!(b, a + 2, "{}", dump(&session.term));
 	}
 	// A cleared screen starts with the prompt.
 	assert_eq!(session.run("clear"), 0, "{}", dump(&session.term));

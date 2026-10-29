@@ -752,7 +752,7 @@ fn metal_kind(adapter: &wgpu::Adapter) -> (bool, bool) {
 	use objc2_metal::MTLDevice as _;
 	// SAFETY: the Metal device is only read, and the guard drops before
 	// returning.
-	unsafe { adapter.as_hal::<wgpu::hal::api::Metal>() }.map_or((false, false), |hal| {
+	unsafe { adapter.as_hal::<wgpu::hal::api::Metal>() }.map_or_default(|hal| {
 		let device = hal.raw_device();
 		(device.isLowPower(), device.isHeadless())
 	})

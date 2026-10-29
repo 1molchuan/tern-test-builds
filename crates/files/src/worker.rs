@@ -836,7 +836,7 @@ impl Main {
 				summary,
 				ms: root
 					.status_end
-					.map_or(0.0, |(_, took)| took.as_secs_f32() * 1000.0),
+					.map_or_default(|(_, took)| took.as_secs_f32() * 1000.0),
 			});
 			let needs_status = status_stale && !root.status_run;
 			self.root = Some(root);
@@ -1497,7 +1497,7 @@ fn entry_facts(cache: &FxHashMap<RelPath, Listing>, dir: &[u8]) -> (bool, bool) 
 	cache
 		.get(parent(dir))
 		.and_then(|l| l.find(name, true).map(|i| l.get(i)))
-		.map_or((false, false), |e| (e.flags.has(Flags::IGNORED), e.kind == Kind::SymlinkDir))
+		.map_or_default(|e| (e.flags.has(Flags::IGNORED), e.kind == Kind::SymlinkDir))
 }
 
 /// Whether a change in `.git` (relative path) can change `git status`.

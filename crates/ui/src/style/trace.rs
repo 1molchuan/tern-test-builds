@@ -421,7 +421,7 @@ impl Trace {
 			.sheets
 			.iter()
 			.find(|s| s.slot == rule.sheet)
-			.map_or_else(String::new, |s| s.name.to_string());
+			.map_or_default(|s| s.name.to_string());
 		TracedRule {
 			pseudo: m.pseudo,
 			selectors: rule.source.clone(),

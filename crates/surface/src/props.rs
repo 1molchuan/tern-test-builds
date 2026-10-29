@@ -62,12 +62,12 @@ impl<'a> Props<'a> {
 			.0
 			.get(key)
 			.and_then(Value::as_array)
-			.map_or(&[], Vec::as_slice)
+			.map_or_default(Vec::as_slice)
 	}
 
 	/// A `TspText` prop (a plain string or spans), as spans.
 	pub fn text(self, key: &str) -> Vec<Span> {
-		self.0.get(key).map_or_else(Vec::new, Span::parse)
+		self.0.get(key).map_or_default(Span::parse)
 	}
 
 	/// The node's text as spans: `spans` when given, else `text`.

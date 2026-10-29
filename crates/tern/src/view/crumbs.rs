@@ -227,14 +227,14 @@ enum Refocus {
 impl Crumbs {
 	/// The folder crumbs of `file`'s location, outermost first.
 	pub fn trail(&mut self, file: &FileRef) -> Vec<Step> {
-		if file.is_note() || file.path.as_os_str().is_empty() {
+		if file.is_note() || file.path.is_empty() {
 			return Vec::new();
 		}
 		let local = on_this_machine(file.host);
 		let checkout = local
 			.then(|| file.path.parent())
 			.flatten()
-			.filter(|dir| !dir.as_os_str().is_empty())
+			.filter(|dir| !dir.is_empty())
 			.and_then(|dir| self.root_of(dir));
 		let home = local.then(crate::session::home_dir);
 		steps(&file.path, checkout.as_deref(), home.as_deref())
@@ -259,7 +259,7 @@ impl Crumbs {
 /// from the filesystem root (`/`, a Windows drive as one crumb) or, for a
 /// relative spelling such as a remote `~/src`, its first part.
 fn steps(file: &Path, checkout: Option<&Path>, home: Option<&Path>) -> Vec<Step> {
-	let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) else {
+	let Some(dir) = file.parent().filter(|d| !d.is_empty()) else {
 		return Vec::new();
 	};
 	if let Some(root) = checkout
@@ -368,7 +368,7 @@ pub fn open(app: &mut Tern, block: u64, at: Crumb, crumb: NodeId) {
 	};
 	let dir = target
 		.parent()
-		.filter(|p| !p.as_os_str().is_empty())
+		.filter(|p| !p.is_empty())
 		.map_or_else(|| target.clone(), Path::to_path_buf);
 	let source = app.session.source_of(block);
 	let hidden = app.session.settings.file_tree.hidden;

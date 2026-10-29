@@ -559,7 +559,7 @@ fn pan_to(doc: &mut Document, pan: &mut Pan, pos: [f32; 2], phase: ScrollPhase) 
 fn end_pinch<A: 'static>(app: &mut A, ui_of: UiOf<A>, target: NodeId, phase: ScrollPhase) -> bool {
 	let doc: &mut Document = ui_of(app);
 	let pos = span(&doc.input.touch.contacts).map_or_else(
-		|| doc.input.touch.contacts.first().map_or([0.0; 2], |c| c.pos),
+		|| doc.input.touch.contacts.first().map_or_default(|c| c.pos),
 		|(centroid, ..)| centroid,
 	);
 	pinch_step(app, ui_of, target, pos, 1.0, 0.0, phase)

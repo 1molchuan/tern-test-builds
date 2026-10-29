@@ -108,7 +108,7 @@ impl Occur {
 		let ticked = self.done && !self.starts.is_empty();
 		self.key = Some(key);
 		self.matcher = query.and_then(|q| Matcher::new(q).ok());
-		self.len = query.map_or(0, |q| q.pattern.len());
+		self.len = query.map_or_default(|q| q.pattern.len());
 		self.visible.clear();
 		self.span = None;
 		self.counting = None;

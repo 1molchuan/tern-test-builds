@@ -339,7 +339,7 @@ pub fn view(app: &mut Tern, id: u64, caps: &Caps) -> Option<Value> {
 			fn count(node: &Value) -> usize {
 				1 + node["children"]
 					.as_array()
-					.map_or(0, |children| children.iter().map(count).sum::<usize>())
+					.map_or_default(|children| children.iter().map(count).sum::<usize>())
 			}
 			let more = children[keep..].iter().map(count).sum::<usize>();
 			children.truncate(keep);
@@ -390,40 +390,36 @@ pub fn text(kind: &str, value: &Value, chars: usize) -> String {
 			omitted(&mut out, value, "more", "lines/from");
 			clipped(&mut out, value, "chars_clipped");
 		},
-		"board" => {
-			if let Some(lanes) = value["lanes"].as_array() {
-				for lane in lanes {
-					let _ = writeln!(out, "## {}", string(lane, "title"));
-					if let Some(cards) = lane["cards"].as_array() {
-						for card in cards {
+		"board" if let Some(lanes) = value["lanes"].as_array() => {
+			for lane in lanes {
+				let _ = writeln!(out, "## {}", string(lane, "title"));
+				if let Some(cards) = lane["cards"].as_array() {
+					for card in cards {
+						let _ = write!(
+							out,
+							"- [{}] {}",
+							if card["done"].as_bool() == Some(true) {
+								"x"
+							} else {
+								" "
+							},
+							string(card, "text")
+						);
+						if !card["subtasks"].is_null() {
 							let _ = write!(
 								out,
-								"- [{}] {}",
-								if card["done"].as_bool() == Some(true) {
-									"x"
-								} else {
-									" "
-								},
-								string(card, "text")
+								" ({}/{})",
+								card["subtasks"]["done"], card["subtasks"]["total"]
 							);
-							if !card["subtasks"].is_null() {
-								let _ = write!(
-									out,
-									" ({}/{})",
-									card["subtasks"]["done"], card["subtasks"]["total"]
-								);
-							}
-							if card["cursor"] == true {
-								out.push_str(" ◀");
-							}
-							out.push('\n');
-							clipped(&mut out, card, "text_clipped");
 						}
+						if card["cursor"] == true {
+							out.push_str(" ◀");
+						}
+						out.push('\n');
+						clipped(&mut out, card, "text_clipped");
 					}
-					omitted(&mut out, lane, "more", "rows");
 				}
-			} else {
-				facts(&mut out, value, 0);
+				omitted(&mut out, lane, "more", "rows");
 			}
 		},
 		"notebook" => {

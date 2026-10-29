@@ -46,8 +46,7 @@ pub fn available() -> bool {
 pub fn languages() -> Vec<String> {
 	run(|service| {
 		// SAFETY: a plain call on the factory this thread created.
-		unsafe { service.factory.SupportedLanguages() }
-			.map_or_else(|_| Vec::new(), |list| strings(&list))
+		unsafe { service.factory.SupportedLanguages() }.map_or_default(|list| strings(&list))
 	})
 	.unwrap_or_default()
 }
@@ -290,8 +289,7 @@ impl Service {
 			return Vec::new();
 		};
 		// SAFETY: `word` is NUL-terminated and outlives the call.
-		unsafe { checker.Suggest(PCWSTR(word.as_ptr())) }
-			.map_or_else(|_| Vec::new(), |list| strings(&list))
+		unsafe { checker.Suggest(PCWSTR(word.as_ptr())) }.map_or_default(|list| strings(&list))
 	}
 
 	/// The autocorrect replacement for `word` (NUL-terminated), if any.

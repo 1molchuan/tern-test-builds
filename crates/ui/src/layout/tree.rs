@@ -808,10 +808,7 @@ impl Tree<'_> {
 		} else {
 			let mut content = field.value.clone();
 			if let Some(preedit) = &field.preedit {
-				let mut at = field.caret.min(content.len());
-				while !content.is_char_boundary(at) {
-					at -= 1;
-				}
+				let at = content.floor_char_boundary(field.caret);
 				content.insert_str(at, &preedit.text);
 			}
 			// A trailing line break opens an empty last line for the caret; a
@@ -1447,7 +1444,7 @@ impl Tree<'_> {
 		let il = &self.doc.nodes[item].layout;
 		let content_left = il.border[3] + il.padding[3];
 		let content_top = il.border[0] + il.padding[0];
-		let own_baseline = paragraph.lines.first().map_or(0.0, |l| l.baseline);
+		let own_baseline = paragraph.lines.first().map_or_default(|l| l.baseline);
 		let baseline = self
 			.first_baseline(item, 0)
 			.unwrap_or(content_top + own_baseline);

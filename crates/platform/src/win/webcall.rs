@@ -1152,13 +1152,13 @@ impl Inner {
 		};
 		let playing = Rc::clone(&self.playing);
 		if key {
-			playing.set(playing.get() + 1);
+			playing.update(|n| n + 1);
 		}
 		let this = Rc::downgrade(self);
 		let page = web.clone();
 		cdp(web, method, &params, move |answer| {
 			if key {
-				playing.set(playing.get().saturating_sub(1));
+				playing.update(|n| n.saturating_sub(1));
 			}
 			let Some(this) = this.upgrade() else {
 				return;
@@ -1497,15 +1497,12 @@ fn on_response(inner: &Inner, params: &Value) {
 		let state = inner.state.borrow();
 		state.main_frame.is_some() && params["frameId"].as_str() == state.main_frame.as_deref()
 	};
-	let headers: Vec<(String, String)> =
-		response["headers"]
-			.as_object()
-			.map_or_else(Vec::new, |headers| {
-				headers
-					.iter()
-					.map(|(name, value)| (name.clone(), value.as_str().unwrap_or_default().to_owned()))
-					.collect()
-			});
+	let headers: Vec<(String, String)> = response["headers"].as_object().map_or_default(|headers| {
+		headers
+			.iter()
+			.map(|(name, value)| (name.clone(), value.as_str().unwrap_or_default().to_owned()))
+			.collect()
+	});
 	let url = inner.shown(response["url"].as_str().unwrap_or_default().to_owned());
 	let status = response["status"]
 		.as_u64()

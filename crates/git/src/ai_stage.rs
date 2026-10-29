@@ -346,7 +346,7 @@ pub fn parse_level(reply: &str, key: &str) -> Option<f64> {
 		let p = numbers
 			.iter()
 			.find(|(k, _)| *k == key)
-			.map_or(0.0, |(_, p)| *p);
+			.map_or_default(|(_, p)| *p);
 		return Some((p / total).clamp(0.0, 1.0));
 	}
 	["level", "answer", "choice"]
@@ -479,10 +479,9 @@ impl Judge {
 		tickets: &mut u64,
 		answers: &mut Vec<(u64, Result<Value, String>)>,
 	) -> Option<Result<Plan, String>> {
-		let (mine, others): (Vec<_>, Vec<_>) = std::mem::take(answers)
-			.into_iter()
-			.partition(|(ticket, _)| self.in_flight.contains_key(ticket));
-		*answers = others;
+		let mine: Vec<_> = answers
+			.extract_if(.., |(ticket, _)| self.in_flight.contains_key(ticket))
+			.collect();
 		for (ticket, answer) in mine {
 			match self.in_flight.remove(&ticket) {
 				Some(Slot::Unit(at)) => {
@@ -711,7 +710,7 @@ mod tests {
 			};
 			let answer = json!({ "choices": [{ "message": { "content": reply } }] });
 			self.answers.borrow_mut().push((ticket, Ok(answer)));
-			self.posted.set(self.posted.get() + 1);
+			self.posted.update(|n| n + 1);
 		}
 
 		fn cancel(&self, _: u64) {}

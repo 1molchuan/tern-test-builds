@@ -149,9 +149,7 @@ pub fn entries(cells: &[(u32, Vec<Heading>, bool, bool)], active: u32) -> Vec<En
 	let mut live_cells: Vec<(usize, bool)> = Vec::new();
 	for (key, heads, collapsed, live) in cells {
 		for (i, h) in heads.iter().enumerate() {
-			while stack.last().is_some_and(|&l| l >= h.level) {
-				stack.pop();
-			}
+			while stack.pop_if(|l| *l >= h.level).is_some() {}
 			let depth = stack.len();
 			stack.push(h.level);
 			let at = usize::from(h.level.clamp(1, 6)) - 1;

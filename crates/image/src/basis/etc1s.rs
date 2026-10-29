@@ -238,7 +238,7 @@ impl Huffman {
 					} else {
 						reader.bits(7) + 7
 					};
-					let previous = at.checked_sub(1).map_or(0, |i| lengths[i]);
+					let previous = at.checked_sub(1).map_or_default(|i| lengths[i]);
 					if previous == 0 {
 						return Err(invalid());
 					}
@@ -342,8 +342,8 @@ impl Codebooks {
 		let (mut previous, mut selector_run) = (0usize, 0usize);
 		for block_y in 0..blocks_y {
 			for block_x in 0..blocks_x {
-				if block_x % 2 == 0 {
-					if block_y % 2 == 0 {
+				if block_x.is_multiple_of(2) {
+					if block_y.is_multiple_of(2) {
 						if pred_repeat > 0 {
 							pred_repeat -= 1;
 							preds = last_preds;
@@ -571,13 +571,18 @@ pub fn ktx2_etc1s(
 ) -> Result<Vec<Rgba8>, Error> {
 	let short = || malformed("truncated BasisLZ global data");
 	let u16_at = |at: usize| -> Result<usize, Error> {
-		let bytes = global.get(at..at + 2).ok_or_else(short)?;
-		Ok(usize::from(u16::from_le_bytes([bytes[0], bytes[1]])))
+		let bytes = global
+			.get(at..)
+			.and_then(<[u8]>::first_chunk)
+			.ok_or_else(short)?;
+		Ok(usize::from(u16::from_le_bytes(*bytes)))
 	};
 	let u32_at = |at: usize| -> Result<usize, Error> {
-		let bytes = global.get(at..at + 4).ok_or_else(short)?;
-		usize::try_from(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
-			.map_err(|_| short())
+		let bytes = global
+			.get(at..)
+			.and_then(<[u8]>::first_chunk)
+			.ok_or_else(short)?;
+		usize::try_from(u32::from_le_bytes(*bytes)).map_err(|_| short())
 	};
 	let endpoint_count = u16_at(0)?;
 	let selector_count = u16_at(2)?;
@@ -588,7 +593,7 @@ pub fn ktx2_etc1s(
 		.iter()
 		.try_fold(global.len().checked_sub(20).ok_or_else(short)?, |left, &len| left.checked_sub(len))
 		.ok_or_else(short)?;
-	if descs == 0 || descs % 20 != 0 {
+	if descs == 0 || !descs.is_multiple_of(20) {
 		return Err(malformed("invalid BasisLZ image descriptors"));
 	}
 	let [endpoint_len, selector_len, table_len, _] = lengths;

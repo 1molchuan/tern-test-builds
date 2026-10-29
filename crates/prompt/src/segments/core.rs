@@ -478,8 +478,8 @@ fn parse_status(out: &str) -> (Vcs, String) {
 				"branch.upstream" => value.clone_into(&mut upstream),
 				"branch.ab" => {
 					let mut ab = value.split(' ');
-					vcs.ahead = ab.next().map_or(0, num);
-					vcs.behind = ab.next().map_or(0, num);
+					vcs.ahead = ab.next().map_or_default(num);
+					vcs.behind = ab.next().map_or_default(num);
 				},
 				"stash" => vcs.stashes = num(value),
 				_ => {},

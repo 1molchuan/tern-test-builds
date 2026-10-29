@@ -66,9 +66,7 @@ impl Icon {
 /// `name`'s last [`TAIL`] bytes (from a character boundary) ASCII-lowercased
 /// into `buf`, and whether that is all of it.
 fn lowercase<'a>(name: &str, buf: &'a mut [u8; TAIL]) -> (&'a str, bool) {
-	let start = (name.len().saturating_sub(TAIL)..name.len())
-		.find(|&i| name.is_char_boundary(i))
-		.unwrap_or(name.len());
+	let start = name.ceil_char_boundary(name.len().saturating_sub(TAIL));
 	let tail = &mut buf[..name.len() - start];
 	tail.copy_from_slice(&name.as_bytes()[start..]);
 	tail.make_ascii_lowercase();

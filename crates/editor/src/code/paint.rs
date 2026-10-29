@@ -1260,7 +1260,7 @@ fn place(
 	glyphs.clear();
 	let mut col = row.col0;
 	let mut span = 0;
-	let mut picture = [0u8; 4];
+	let mut picture = [0u8; char::MAX_LEN_UTF8];
 	for (at, cluster) in Clusters::from(&row.text, 0) {
 		let w = advance(cluster, col, tab);
 		let dcol = col - row.col0 + row.x0;

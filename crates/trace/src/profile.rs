@@ -366,12 +366,16 @@ impl Visit for Args {
 
 	fn record_i64(&mut self, field: &Field, value: i64) {
 		self.key(field.name());
-		let _ = write!(self.members, "{value}");
+		self
+			.members
+			.push_str(value.format_into(&mut fmt::NumBuffer::new()));
 	}
 
 	fn record_u64(&mut self, field: &Field, value: u64) {
 		self.key(field.name());
-		let _ = write!(self.members, "{value}");
+		self
+			.members
+			.push_str(value.format_into(&mut fmt::NumBuffer::new()));
 	}
 
 	fn record_f64(&mut self, field: &Field, value: f64) {

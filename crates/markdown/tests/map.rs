@@ -410,8 +410,8 @@ fn chunked_parses_with_definitions_equal_a_whole_parse() {
 		let parts = chunks(&src);
 		let tiled = parts.first().is_none_or(|p| p.start == 0)
 			&& parts
-				.windows(2)
-				.all(|w| w[0].end == w[1].start && w[0].start < w[0].end)
+				.array_windows()
+				.all(|[a, b]| !a.is_empty() && a.end == b.start)
 			&& parts.last().is_none_or(|p| p.end == src.len());
 		assert!(tiled, "{name}: chunks do not tile the source: {parts:?}");
 		let defs = definitions(&src);

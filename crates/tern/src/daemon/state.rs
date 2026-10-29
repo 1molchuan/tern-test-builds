@@ -374,10 +374,7 @@ impl Flavor {
 				}
 			},
 			Self::Nu => {
-				if let Some(inside) = literal
-					.strip_prefix('\'')
-					.and_then(|l| l.strip_suffix('\''))
-				{
+				if let Some(inside) = literal.strip_circumfix('\'', '\'') {
 					return (!inside.contains('\'')).then(|| inside.to_owned());
 				}
 				let mut chars = literal.strip_prefix('"')?.chars();
@@ -797,9 +794,7 @@ impl Store {
 	/// file>.handoff`.
 	#[cfg(unix)]
 	pub(super) fn handoff(&self) -> Option<PathBuf> {
-		let mut name = self.path.as_ref()?.as_os_str().to_owned();
-		name.push(".handoff");
-		Some(PathBuf::from(name))
+		Some(self.path.as_ref()?.with_added_extension("handoff"))
 	}
 
 	/// The state a daemon before this one left, if it is readable.
@@ -897,14 +892,12 @@ fn write_all(path: &Path, rx: &Receiver<State>) {
 /// # Errors
 /// When the directory or the file cannot be written.
 pub(super) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-	if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+	if let Some(dir) = path.parent().filter(|d| !d.is_empty()) {
 		stencil_platform::fs::private_dirs()
 			.recursive(true)
 			.create(dir)?;
 	}
-	let mut name = path.as_os_str().to_owned();
-	name.push(".tmp");
-	let tmp = PathBuf::from(name);
+	let tmp = path.with_added_extension("tmp");
 	// A dead writer's leftover may have other permissions.
 	let _ = std::fs::remove_file(&tmp);
 	let mut file = stencil_platform::fs::private_files()
@@ -949,7 +942,7 @@ fn trim(history: &mut Bytes, cols: u16, cap: usize) {
 	if history.len() <= cap {
 		return;
 	}
-	let mut lines = kept(history, cols, usize::MAX).map_or(0, |s| s.history_len());
+	let mut lines = kept(history, cols, usize::MAX).map_or_default(|s| s.history_len());
 	let mut size = history.len();
 	loop {
 		// Lines in proportion to the bytes allowed, a tenth under, so a pass
@@ -1022,7 +1015,7 @@ pub(super) fn seed(saved: &PaneState, config: Config) -> Option<Seed> {
 	let used = (0..prompt.unwrap_or(rows))
 		.rev()
 		.find(|&row| anchored.contains(&row) || !screen.runs(row).is_empty())
-		.map_or(0, |row| usize::from(row) + 1);
+		.map_or_default(|row| usize::from(row) + 1);
 	screen.feed(format!("\x1b[{rows};1H").as_bytes());
 	screen.feed(&b"\n".repeat(used));
 	Some(Seed {

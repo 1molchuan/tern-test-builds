@@ -274,7 +274,7 @@ impl TryFrom<pb::ServerMsg> for ServerMsg {
 	fn try_from(msg: pb::ServerMsg) -> Result<Self, DecodeError> {
 		Ok(match msg.kind.ok_or(DecodeError::Unknown)? {
 			server_msg::Kind::Challenge(m) => Self::Challenge {
-				nonce: <[u8; 32]>::try_from(&m.nonce[..]).map_err(|_| DecodeError::Malformed)?,
+				nonce: *m.nonce.as_array().ok_or(DecodeError::Malformed)?,
 				key:   m.key,
 				user:  m.user,
 			},

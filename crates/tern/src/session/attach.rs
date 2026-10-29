@@ -389,7 +389,7 @@ impl Session {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn attach_daemon(&mut self) {
 		let _span = tracing::debug_span!("daemon_handshake").entered();
-		self.restore.get_or_insert_with(Restore::default);
+		self.restore.get_or_insert_default();
 		// A launch while another window here shows this key opens a window
 		// of its own, as New Window does (one another machine's window shows
 		// it mirrors); a restart's replacement takes its predecessor's.
@@ -428,7 +428,7 @@ impl Session {
 	pub fn join_daemon(&mut self, attach: Attach) -> Result<(), ConnectError> {
 		let _span = tracing::debug_span!("daemon_handshake").entered();
 		let (client, welcome) = Client::connect_running(&self.window_key, attach)?;
-		self.restore.get_or_insert_with(Restore::default);
+		self.restore.get_or_insert_default();
 		self.attach(client, welcome);
 		Ok(())
 	}
@@ -1072,7 +1072,7 @@ impl Session {
 					park:   s.park.filter_map(|id| on(id).then_some(native(id))),
 				})
 				.collect(),
-			space: space.map_or(0, native),
+			space: space.map_or_default(native),
 			tabs: self
 				.tabs
 				.iter()
@@ -1119,7 +1119,7 @@ impl Session {
 					}),
 					private:        p.page().is_some_and(|w| w.profile == WebProfile::Private),
 					zoom:           p.page().map(|w| w.zoom).filter(|&zoom| zoom != 1.0),
-					sent:           p.page().map_or(0, |w| w.sent),
+					sent:           p.page().map_or_default(|w| w.sent),
 					file:           p.file().map(super::file::FileBlock::saved),
 					procs:          p.procs().copied(),
 					git:            p.git().cloned(),
@@ -1221,10 +1221,10 @@ impl Session {
 		let tag = |id: u64| tagged(host, id);
 		let shown = self.tab().map(|t| t.id);
 		let config = profile::config(self.colors, self.scrollback, self.host_lenses(host));
-		let (mut old, others): (Vec<Pane>, Vec<Pane>) = std::mem::take(&mut self.panes)
-			.into_iter()
-			.partition(|p| host_of(p.id) == host);
-		self.panes = others;
+		let mut old: Vec<Pane> = self
+			.panes
+			.extract_if(.., |p| host_of(p.id) == host)
+			.collect();
 		// A safe start: a pane whose restore panics is skipped, the others
 		// restore (#113).
 		let mut skipped = Vec::new();
@@ -1265,17 +1265,12 @@ impl Session {
 			.collect();
 		// Another window or a script ending sessions: this window's plugins
 		// hear of each (`session_ended`).
-		let before: Vec<(u64, String)> = if mode == Adopt::Update {
-			self
-				.spaces
-				.iter()
-				.filter(|x| host_of(x.id) == host)
-				.map(|x| (x.id, x.name.clone()))
-				.collect()
-		} else {
-			Vec::new()
-		};
-		self.spaces.retain(|x| host_of(x.id) != host);
+		let before: Vec<(u64, String)> = self
+			.spaces
+			.extract_if(.., |x| host_of(x.id) == host)
+			.filter(|_| mode == Adopt::Update)
+			.map(|x| (x.id, x.name))
+			.collect();
 		let at = at.min(self.spaces.len());
 		let spaces: Vec<Space> = s
 			.spaces
@@ -1987,7 +1982,7 @@ impl Session {
 			.attached
 			.presence
 			.get(&host)
-			.map_or(&[], |p| p.peers.as_slice())
+			.map_or_default(|p| p.peers.as_slice())
 	}
 
 	/// The peer on host `host` that last changed the structure there.

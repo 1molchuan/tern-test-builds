@@ -80,7 +80,7 @@ fn convert(
 		Value::String(s) => Json::String(s.to_string_lossy()),
 		Value::Table(t) => {
 			let id = if path.is_some() {
-				t.to_pointer() as usize
+				t.to_pointer().addr()
 			} else {
 				0
 			};

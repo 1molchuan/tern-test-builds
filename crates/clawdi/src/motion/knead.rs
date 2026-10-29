@@ -26,7 +26,9 @@ impl KneadMotion {
 	/// Advances toward 1 while `eligible` and back to 0 otherwise, at the ramp
 	/// rates, integrating the time since the previous step.
 	pub fn step(&mut self, now: f64, eligible: bool) -> f64 {
-		let dt = self.last_step_at.map_or(0.0, |last| (now - last).max(0.0));
+		let dt = self
+			.last_step_at
+			.map_or_default(|last| (now - last).max(0.0));
 		self.last_step_at = Some(now);
 		if eligible {
 			self.intensity = (self.intensity + dt / Self::RAMP_IN).min(1.0);

@@ -115,7 +115,7 @@ impl Panel {
 		}
 		let note = original
 			.filter(|o| *o != [width, height, scale])
-			.map_or_else(String::new, |[w, h, s]| {
+			.map_or_default(|[w, h, s]| {
 				format!("window {} × {} @{}", number(w), number(h), number(s))
 			});
 		ui.set_text(panel.note, &note);

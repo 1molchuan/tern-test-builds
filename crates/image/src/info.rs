@@ -258,8 +258,9 @@ fn png(bytes: &[u8]) -> Result<Info, Error> {
 fn jpeg(bytes: &[u8]) -> Result<Info, Error> {
 	let be16 = |at: usize| {
 		bytes
-			.get(at..at + 2)
-			.map(|b| usize::from(u16::from_be_bytes([b[0], b[1]])))
+			.get(at..)
+			.and_then(<[u8]>::first_chunk)
+			.map(|&b| usize::from(u16::from_be_bytes(b)))
 	};
 	let mut frame = None;
 	let (mut jfif_density, mut adobe, mut exif) = (None, None, None);
@@ -360,8 +361,9 @@ fn gif_keyed(bytes: &[u8]) -> Result<(Info, bool), Error> {
 	let mut keyed = false;
 	let le16 = |at: usize| {
 		bytes
-			.get(at..at + 2)
-			.map(|b| u16::from_le_bytes([b[0], b[1]]))
+			.get(at..)
+			.and_then(<[u8]>::first_chunk)
+			.map(|&b| u16::from_le_bytes(b))
 	};
 	let (Some(width), Some(height), Some(&packed)) = (le16(6), le16(8), bytes.get(10)) else {
 		return Err(malformed("truncated GIF header"));
@@ -765,7 +767,7 @@ mod tests {
 		let bytes = gif_with(&[5; 4], None);
 		let mut last = 0;
 		for len in 13..bytes.len() {
-			let frames = info(&bytes[..len]).map_or(0, |i| i.frames);
+			let frames = info(&bytes[..len]).map_or_default(|i| i.frames);
 			assert!(frames >= last && frames <= 4, "frames never regress with more data");
 			last = frames;
 		}

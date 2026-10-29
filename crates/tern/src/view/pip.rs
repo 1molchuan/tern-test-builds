@@ -979,7 +979,8 @@ fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stashed>) {
 				let room_here = avail - if other > 0.0 { other + GAP } else { 0.0 };
 				let step = if fanned && col.len() > 1 {
 					#[expect(clippy::cast_precision_loss, reason = "few cards")]
-					let fit = (room_here - col.last().map_or(0.0, |x| x.2.1)) / (col.len() - 1) as f32;
+					let fit =
+						(room_here - col.last().map_or_default(|x| x.2.1)) / (col.len() - 1) as f32;
 					let natural = col
 						.iter()
 						.map(|x| x.2.1 + GAP)
@@ -1524,7 +1525,7 @@ fn offset_now(app: &Tern, pane: u64) -> (f64, f64) {
 		.flights
 		.iter()
 		.rfind(|f| f.pane == pane)
-		.map_or((0.0, 0.0), |f| {
+		.map_or_default(|f| {
 			let ([x, y], _) = flight_state(f, app.ui.now);
 			(x, y)
 		})
@@ -1861,7 +1862,7 @@ fn leave(app: &mut Tern, b: &Placed, tabs: &[Stashed]) {
 		.pip
 		.landing
 		.filter(|l| l.pane == b.pane)
-		.map_or([0.0, 0.0], |l| [l.v.0, l.v.1]);
+		.map_or_default(|l| [l.v.0, l.v.1]);
 	app.pip.landing = None;
 	catch(app, b.pane);
 	if app.ui.reduced_motion {
@@ -2339,7 +2340,7 @@ pub fn press(app: &mut Tern, id: u64, ev: &mut Event, head: bool) {
 	if let Some(l) = lean {
 		app.pip.leans.push(Lean { to: (0.0, 0.0), ..l });
 	}
-	let (grabbed, v) = caught.map_or(((0.0, 0.0), [0.0, 0.0]), |(x, v)| ((x[0], x[1]), v));
+	let (grabbed, v) = caught.map_or_default(|(x, v)| ((x[0], x[1]), v));
 	let mut tracker = VelocityTracker::default();
 	tracker.seed((v[0], v[1]));
 	tracker.add(ev.time, f64::from(ev.x), f64::from(ev.y));
@@ -2614,7 +2615,7 @@ fn dock_band(app: &mut Tern, local: (f32, f32), v: (f64, f64), shift: bool, now:
 					.pip
 					.drag
 					.as_ref()
-					.map_or((0.0, 0.0), |d| d.tracker.velocity(now));
+					.map_or_default(|d| d.tracker.velocity(now));
 				dock_band(app, at, v, false, now);
 			}
 		});
@@ -3796,7 +3797,7 @@ fn grab(app: &mut Tern, id: u64) -> Result<(), stencil_window::CommandError> {
 		.map(|p| p.bx)
 		.ok_or_else(fail)?;
 	let caught = catch(app, id);
-	let grabbed = caught.map_or((0.0, 0.0), |(x, _)| (x[0], x[1]));
+	let grabbed = caught.map_or_default(|(x, _)| (x[0], x[1]));
 	let o = app.ui.rect(app.stage.root());
 	let start = (o.x + base.x + base.w / 2.0, o.y + base.y + base.h / 2.0);
 	let mut tracker = VelocityTracker::default();

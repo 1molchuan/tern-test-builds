@@ -43,8 +43,8 @@ impl Scene<'_, '_, '_> {
 	) {
 		let color = self
 			.doubles(index, "model:drawModeColor")
-			.filter(|c| c.len() >= 3)
-			.map_or(DRAW_MODE_COLOR, |c| [c[0], c[1], c[2]]);
+			.and_then(|c| c.first_chunk().copied())
+			.unwrap_or(DRAW_MODE_COLOR);
 		let plain = Some(self.standin_material(color, false));
 		match ctx.draw_mode {
 			DrawMode::Origin => {

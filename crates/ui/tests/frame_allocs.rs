@@ -123,7 +123,7 @@ fn steady_scroll_frames_allocate_nothing() {
 	let painted = Rc::new(Cell::new(0u64));
 	let seen = Rc::clone(&painted);
 	let painter: Painter = Rc::new(move |cx| {
-		seen.set(seen.get() + 1);
+		seen.update(|n| n + 1);
 		let c = cx.content;
 		let paint = gfx::Paint::Solid(Rgba::new(0.5, 0.5, 0.5, 1.0));
 		for i in 0..ROWS {

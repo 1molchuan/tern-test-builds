@@ -382,9 +382,7 @@ pub use upgrade::{HostUpdate, UpdateEvent};
 #[cfg(not(target_arch = "wasm32"))]
 pub fn main() -> ExitCode {
 	let args: Vec<String> = std::env::args().skip(2).collect();
-	let (command, rest) = args
-		.split_first()
-		.map_or(("", &[][..]), |(c, r)| (c.as_str(), r));
+	let (command, rest) = args.split_first().map_or_default(|(c, r)| (c.as_str(), r));
 	// Acting as this user's client, the command line offers (and `setup`
 	// authorizes) the device key and the Stencil sign-in the user's windows
 	// keep; without this they would be a throwaway in-memory store's. The
@@ -482,14 +480,10 @@ fn use_window_secrets() {
 /// [`Settings::share_sessions`]: crate::settings::Settings::share_sessions
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub(super) fn ensure_sharing_on() -> Result<(), &'static str> {
-	if crate::settings::Settings::load().share_sessions {
-		Ok(())
-	} else {
-		Err(
-			"sharing your sessions is off in your Tern settings (Settings › Hosts › Share sessions); \
-			 turn it on to serve them",
-		)
-	}
+	crate::settings::Settings::load().share_sessions.ok_or(
+		"sharing your sessions is off in your Tern settings (Settings › Hosts › Share sessions); \
+		 turn it on to serve them",
+	)
 }
 
 /// The identity chain of the peer at `peer` whose connection reached this

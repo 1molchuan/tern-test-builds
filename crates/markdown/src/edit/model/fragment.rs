@@ -73,7 +73,7 @@ impl Fragment {
 
 	/// The total size of the children.
 	pub fn size(&self) -> usize {
-		self.kids().last().map_or(0, |k| k.end as usize)
+		self.kids().last().map_or_default(|k| k.end as usize)
 	}
 
 	/// The number of children.

@@ -328,7 +328,7 @@ fn fake_tool(bin: &Path, name: &str, output: &str) {
 
 #[cfg(unix)]
 fn runs(bin: &Path, name: &str) -> usize {
-	fs::read_to_string(bin.join(format!("{name}.log"))).map_or(0, |l| l.lines().count())
+	fs::read_to_string(bin.join(format!("{name}.log"))).map_or_default(|l| l.lines().count())
 }
 
 #[cfg(unix)]

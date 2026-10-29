@@ -472,8 +472,8 @@ fn arc(samples: &[DVec2]) -> Option<Recognized> {
 	// The angle swept, step by step; every step turns the same way.
 	let angle = |p: DVec2| (p - center).to_angle();
 	let steps: Vec<f64> = samples
-		.windows(2)
-		.map(|w| normalize_angle(angle(w[1]) - angle(w[0])))
+		.array_windows()
+		.map(|&[a, b]| normalize_angle(angle(b) - angle(a)))
 		.collect();
 	let sweep: f64 = steps.iter().sum();
 	let backwards: f64 = steps

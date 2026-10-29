@@ -796,7 +796,7 @@ fn select_active(app: &mut Tern) {
 	let s = &app.session;
 	let p = &app.peek;
 	let at = if p.level == Level::Mission {
-		let (tab, focus) = s.tab().map_or((0, 0), |t| (t.id, t.focus));
+		let (tab, focus) = s.tab().map_or_default(|t| (t.id, t.focus));
 		p.blocks
 			.iter()
 			.position(|b| b.tab == tab && b.pane == focus)

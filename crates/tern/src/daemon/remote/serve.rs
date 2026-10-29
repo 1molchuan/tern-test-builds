@@ -1991,8 +1991,9 @@ impl<'a> Checker<'a> {
 			}),
 			account,
 		});
-		self.targets.push(Target { user: user.to_owned(), found });
-		&self.targets[self.targets.len() - 1]
+		self
+			.targets
+			.push_mut(Target { user: user.to_owned(), found })
 	}
 }
 
@@ -2149,11 +2150,9 @@ fn admit_resolved(
 	// A Windows service serves its own account, never root.
 	#[cfg(windows)]
 	let privilege = Privilege::User;
-	if policy.allows(method, principal, &account.name, privilege) {
-		Ok(())
-	} else {
-		Err(Refusal::NoRule)
-	}
+	policy
+		.allows(method, principal, &account.name, privilege)
+		.ok_or(Refusal::NoRule)
 }
 
 /// Opens `name` (relative to `dir` when given) with `flags` and checks the
@@ -2260,7 +2259,7 @@ async fn own_daemon() -> io::Result<AsyncClientStream> {
 	// What the daemon would refuse to start in, said here rather than as
 	// its socket missing.
 	#[cfg(unix)]
-	if let Some(dir) = socket.parent().filter(|d| !d.as_os_str().is_empty()) {
+	if let Some(dir) = socket.parent().filter(|d| !d.is_empty()) {
 		crate::daemon::transport::prepare_dir(dir)?;
 	}
 	crate::daemon::client::start_daemon(&std::env::current_exe()?, &socket)?;
@@ -2269,8 +2268,8 @@ async fn own_daemon() -> io::Result<AsyncClientStream> {
 		match connect_daemon(&socket).await {
 			Ok(daemon) => return Ok(daemon),
 			Err(error) if Instant::now() >= deadline => {
-				let log = stencil_trace::log_dir()
-					.map_or_else(String::new, |dir| format!(" in {}", dir.display()));
+				let log =
+					stencil_trace::log_dir().map_or_default(|dir| format!(" in {}", dir.display()));
 				return Err(io::Error::new(
 					error.kind(),
 					format!(

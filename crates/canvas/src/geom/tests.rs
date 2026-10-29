@@ -949,9 +949,9 @@ fn an_arrow_label_sits_at_its_share_of_every_route() {
 fn ink_loop(closed: bool, fill: Option<Color>) -> Ink {
 	let corners = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0), (0.0, 6.0)];
 	let points = corners
-		.windows(2)
-		.flat_map(|w| {
-			let (a, b) = (DVec2::from(w[0]), DVec2::from(w[1]));
+		.array_windows()
+		.flat_map(|&[a, b]| {
+			let (a, b) = (DVec2::from(a), DVec2::from(b));
 			(0..10).map(move |i| a.lerp(b, f64::from(i) / 10.0))
 		})
 		.chain([DVec2::new(0.0, 6.0)])

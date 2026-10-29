@@ -396,7 +396,7 @@ fn model(app: &mut Tern, n: usize) -> Result<(), String> {
 	for (f, dir) in dirs.into_iter().enumerate() {
 		let mut files = Listing::with_capacity(per);
 		for i in 0..per {
-			let kind = if i % 7 == 0 { "md" } else { "rs" };
+			let kind = if i.is_multiple_of(7) { "md" } else { "rs" };
 			files.push(format!("file{f:03}_{i:06}.{kind}").as_bytes(), Kind::File, Flags(0));
 		}
 		files.sort();
@@ -532,11 +532,9 @@ fn build(dir: &Path, tree: Tree) -> io::Result<()> {
 					.env("GIT_COMMITTER_NAME", "Tern")
 					.env("GIT_COMMITTER_EMAIL", "tern@example.com")
 					.output()?;
-				if out.status.success() {
-					Ok(())
-				} else {
-					Err(io::Error::other(String::from_utf8_lossy(&out.stderr).into_owned()))
-				}
+				out.status
+					.success()
+					.ok_or_else(|| io::Error::other(String::from_utf8_lossy_owned(out.stderr)))
 			};
 			git(&["init", "-q", "-b", "main"])?;
 			for rel in [
@@ -628,7 +626,7 @@ impl Tern {
 		let rel = |i: usize| {
 			flat
 				.get(i)
-				.map(|r| String::from_utf8_lossy(&tree.rel(r.tail)).into_owned())
+				.map(|r| String::from_utf8_lossy_owned(tree.rel(r.tail)))
 		};
 		let (nodes, names, kids) = root.tree.bytes();
 		serde_json::json!({

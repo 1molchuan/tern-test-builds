@@ -274,7 +274,7 @@ mod tests {
 		let loses = |answer: bool| {
 			let asked = &asked;
 			move || {
-				asked.set(asked.get() + 1);
+				asked.update(|n| n + 1);
 				answer
 			}
 		};

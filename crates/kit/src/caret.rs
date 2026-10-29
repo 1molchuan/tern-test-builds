@@ -949,12 +949,7 @@ mod tests {
 			})
 			.collect();
 		assert_eq!(ghosts.len(), 5);
-		assert!(
-			ghosts
-				.windows(2)
-				.all(|w| w[1].0 > w[0].0 && w[1].1 > w[0].1),
-			"{ghosts:?}"
-		);
+		assert!(ghosts.is_sorted_by(|a, b| a.0 < b.0 && a.1 < b.1), "{ghosts:?}");
 	}
 
 	#[test]

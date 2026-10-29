@@ -183,7 +183,7 @@ fn open(name: &str, text: Rope, paint: &mut Option<Paint>, now: &mut f64) -> App
 
 /// The view's content height (px): rows shown, so it drops as lines fold.
 fn total(app: &App) -> f64 {
-	app.view.as_ref().map_or(0.0, CodeView::total)
+	app.view.as_ref().map_or_default(CodeView::total)
 }
 
 /// Runs chord `c` and the frame after it.

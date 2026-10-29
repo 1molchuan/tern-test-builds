@@ -467,7 +467,7 @@ pub fn socket_path_in(env: Env<'_>) -> Option<PathBuf> {
 	}
 	if cfg!(windows) {
 		let user = env.var("USERNAME")?;
-		return Some(PathBuf::from(format!(r"\\.\pipe\tern-{}", user.to_string_lossy())));
+		return Some(PathBuf::from(format!(r"\\.\pipe\tern-{}", user.display())));
 	}
 	let dir = env
 		.runtime_dir("Tern")

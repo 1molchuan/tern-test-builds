@@ -317,11 +317,11 @@ impl Inbox {
 
 	/// The statements `ticket` ran since the last take, oldest first.
 	pub fn take_ran(&mut self, ticket: Ticket) -> Vec<stencil_db::sqlite::run::Statement> {
-		let (taken, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.ran)
-			.into_iter()
-			.partition(|(t, _)| *t == ticket);
-		self.ran = kept;
-		taken.into_iter().map(|(_, statement)| statement).collect()
+		self
+			.ran
+			.extract_if(.., |(t, _)| *t == ticket)
+			.map(|(_, statement)| statement)
+			.collect()
 	}
 
 	/// `ticket`'s latest progress since the last fill: units done and in
@@ -2172,7 +2172,7 @@ fn grip_down(app: &mut Tern, id: u64, ev: &mut Event) {
 		.session
 		.pane(id)
 		.and_then(Pane::sqlite)
-		.map_or(0, |b| b.sheet_width);
+		.map_or_default(|b| b.sheet_width);
 	app.ui.add_class(ev.current, "dragging");
 	if let Some(view) = app.stage.sqlite_mut(id) {
 		view.grip = Some((ev.x, f32::from(width)));

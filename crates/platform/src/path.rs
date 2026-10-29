@@ -120,10 +120,7 @@ pub fn from_vec(bytes: Vec<u8>) -> PathBuf {
 	}
 	#[cfg(not(unix))]
 	{
-		PathBuf::from(
-			String::from_utf8(bytes)
-				.unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned()),
-		)
+		PathBuf::from(String::from_utf8_lossy_owned(bytes))
 	}
 }
 

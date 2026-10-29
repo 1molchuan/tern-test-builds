@@ -222,7 +222,7 @@ pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -
 			x += w + spacing;
 		}
 		if perform {
-			let top = group.map_or(0.0, |(_, t)| t);
+			let top = group.map_or_default(|(_, t)| t);
 			let origin = if row_group.is_some() {
 				[0.0, y - top]
 			} else {

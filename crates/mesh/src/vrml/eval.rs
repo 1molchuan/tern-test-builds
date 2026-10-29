@@ -671,7 +671,7 @@ impl Eval {
 		let mut nav = stacks
 			.navigation
 			.last()
-			.map_or_else(Navigation::default, |&id| navigation(world.node(id)));
+			.map_or_default(|&id| navigation(world.node(id)));
 		nav.speed *= scale;
 		nav.avatar = nav.avatar.map(|v| v * scale);
 		nav.visibility_limit *= scale;
@@ -711,7 +711,7 @@ impl Eval {
 		};
 		let angles = |name: &[u8]| node.nums(name).0.iter().map(|&v| v as f32).collect();
 		let placement = self.placements.get(&node.id());
-		let base = placement.map_or("", |p| self.bases[p.base as usize].as_str());
+		let base = placement.map_or_default(|p| self.bases[p.base as usize].as_str());
 		let face = |name: &[u8]| {
 			let urls: Vec<String> = node
 				.strs(name)
@@ -901,9 +901,8 @@ impl Walk<'_> {
 		}
 		let node = self.world.node(id);
 		let inner = Frame { depth: frame.depth + 1, ..frame };
-		let kids = |name: &[u8]| -> &[NodeId] {
-			self.world.value_ref(id, name).map_or(&[][..], Value::nodes)
-		};
+		let kids =
+			|name: &[u8]| -> &[NodeId] { self.world.value_ref(id, name).map_or_default(Value::nodes) };
 		let shown = !frame.hidden && frame.draw;
 		match node.kind() {
 			b"Transform" => {
@@ -1248,7 +1247,7 @@ impl Walk<'_> {
 			let start = parts
 				.iter()
 				.find(|p| (p.primitive, p.material, p.scope) == (primitive, Some(material), scope))
-				.map_or(0, |p| p.range.start);
+				.map_or_default(|p| p.range.start);
 			record.indices = start + record.indices.start..start + record.indices.end;
 		}
 		let (proxy_indices, proxy_parts) = self.proxies.groups.finish();
@@ -1258,7 +1257,7 @@ impl Walk<'_> {
 			let start = parts
 				.iter()
 				.find(|p| (p.primitive, p.material, p.scope) == (primitive, Some(material), scope))
-				.map_or(0, |p| p.range.start);
+				.map_or_default(|p| p.range.start);
 			instance.indices = start + instance.indices.start..start + instance.indices.end;
 		}
 		eval.proxy = Proxy { positions: self.proxies.positions, indices: proxy_indices };
@@ -1669,7 +1668,7 @@ impl Scene {
 				let [u, v] = uv.unwrap_or_default().map(f32::to_bits);
 				let key = [
 					point,
-					color.map_or(0, |c| u32::from_ne_bytes(c.0)),
+					color.map_or_default(|c| u32::from_ne_bytes(c.0)),
 					u,
 					v,
 					n.x.to_bits(),
@@ -1722,7 +1721,7 @@ impl Scene {
 			for k in run {
 				let point = s.corners[k];
 				let color = s.colors.as_ref().map(|c| c[k]);
-				let key = [point, color.map_or(0, |c| u32::from_ne_bytes(c.0))];
+				let key = [point, color.map_or_default(|c| u32::from_ne_bytes(c.0))];
 				let id = match seen.get(&key) {
 					Some(&id) if self.dedup => id,
 					_ => {
@@ -1734,7 +1733,7 @@ impl Scene {
 				ids.push(id);
 			}
 			let target = self.target(key);
-			for pair in ids.windows(2) {
+			for pair in ids.array_windows::<2>() {
 				target.extend_from_slice(pair);
 			}
 			emitted += size as usize - 1;

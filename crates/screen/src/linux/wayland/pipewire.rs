@@ -265,27 +265,27 @@ impl Lib {
 		// up its own state.
 		let library = unsafe { libloading::Library::new(LIBRARY) }.map_err(|e| e.to_string())?;
 		let init: unsafe extern "C" fn(*mut c_int, *mut *mut *mut c_char) =
-			symbol(&library, b"pw_init\0")?;
+			symbol(&library, c"pw_init")?;
 		let lib = Self {
-			thread_loop_new:       symbol(&library, b"pw_thread_loop_new\0")?,
-			thread_loop_get_loop:  symbol(&library, b"pw_thread_loop_get_loop\0")?,
-			thread_loop_start:     symbol(&library, b"pw_thread_loop_start\0")?,
-			thread_loop_stop:      symbol(&library, b"pw_thread_loop_stop\0")?,
-			thread_loop_destroy:   symbol(&library, b"pw_thread_loop_destroy\0")?,
-			thread_loop_lock:      symbol(&library, b"pw_thread_loop_lock\0")?,
-			thread_loop_unlock:    symbol(&library, b"pw_thread_loop_unlock\0")?,
-			context_new:           symbol(&library, b"pw_context_new\0")?,
-			context_destroy:       symbol(&library, b"pw_context_destroy\0")?,
-			context_connect_fd:    symbol(&library, b"pw_context_connect_fd\0")?,
-			core_disconnect:       symbol(&library, b"pw_core_disconnect\0")?,
-			properties_new_string: symbol(&library, b"pw_properties_new_string\0")?,
-			stream_new:            symbol(&library, b"pw_stream_new\0")?,
-			stream_add_listener:   symbol(&library, b"pw_stream_add_listener\0")?,
-			stream_connect:        symbol(&library, b"pw_stream_connect\0")?,
-			stream_disconnect:     symbol(&library, b"pw_stream_disconnect\0")?,
-			stream_destroy:        symbol(&library, b"pw_stream_destroy\0")?,
-			stream_dequeue_buffer: symbol(&library, b"pw_stream_dequeue_buffer\0")?,
-			stream_queue_buffer:   symbol(&library, b"pw_stream_queue_buffer\0")?,
+			thread_loop_new:       symbol(&library, c"pw_thread_loop_new")?,
+			thread_loop_get_loop:  symbol(&library, c"pw_thread_loop_get_loop")?,
+			thread_loop_start:     symbol(&library, c"pw_thread_loop_start")?,
+			thread_loop_stop:      symbol(&library, c"pw_thread_loop_stop")?,
+			thread_loop_destroy:   symbol(&library, c"pw_thread_loop_destroy")?,
+			thread_loop_lock:      symbol(&library, c"pw_thread_loop_lock")?,
+			thread_loop_unlock:    symbol(&library, c"pw_thread_loop_unlock")?,
+			context_new:           symbol(&library, c"pw_context_new")?,
+			context_destroy:       symbol(&library, c"pw_context_destroy")?,
+			context_connect_fd:    symbol(&library, c"pw_context_connect_fd")?,
+			core_disconnect:       symbol(&library, c"pw_core_disconnect")?,
+			properties_new_string: symbol(&library, c"pw_properties_new_string")?,
+			stream_new:            symbol(&library, c"pw_stream_new")?,
+			stream_add_listener:   symbol(&library, c"pw_stream_add_listener")?,
+			stream_connect:        symbol(&library, c"pw_stream_connect")?,
+			stream_disconnect:     symbol(&library, c"pw_stream_disconnect")?,
+			stream_destroy:        symbol(&library, c"pw_stream_destroy")?,
+			stream_dequeue_buffer: symbol(&library, c"pw_stream_dequeue_buffer")?,
+			stream_queue_buffer:   symbol(&library, c"pw_stream_queue_buffer")?,
 			_library:              library,
 		};
 		// SAFETY: `pw_init` takes no arguments when both are null, and is
@@ -295,11 +295,11 @@ impl Lib {
 	}
 }
 
-/// The function `name` (nul-terminated) of `library` as `T`.
-fn symbol<T: Copy>(library: &libloading::Library, name: &[u8]) -> Result<T, String> {
+/// The function `name` of `library` as `T`.
+fn symbol<T: Copy>(library: &libloading::Library, name: &CStr) -> Result<T, String> {
 	// SAFETY: every caller names a libpipewire 0.3 function and asks for it
 	// as the function pointer type of its C declaration.
-	unsafe { library.get::<T>(name) }
+	unsafe { library.get::<T>(name.to_bytes_with_nul()) }
 		.map(|symbol| *symbol)
 		.map_err(|e| e.to_string())
 }

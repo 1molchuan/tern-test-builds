@@ -232,7 +232,7 @@ impl Surf {
 	}
 
 	fn clip_hash(&self) -> u64 {
-		self.clips.last().map_or(0, |c| c.hash)
+		self.clips.last().map_or_default(|c| c.hash)
 	}
 
 	/// Grows the current command's drawn bounds.
@@ -536,8 +536,7 @@ fn stroke_tiles(pts: &[[f32; 2]], area: Rect, pad: f32, min_tile: f32) -> Vec<(R
 	let ny = ((area.h / tile).ceil() as usize).max(1);
 	let mut lists: Vec<Vec<u32>> = vec![Vec::new(); nx * ny];
 	let reach = pad + tile * std::f32::consts::FRAC_1_SQRT_2;
-	for (s, pair) in pts.windows(2).enumerate() {
-		let (a, b) = (pair[0], pair[1]);
+	for (s, &[a, b]) in pts.array_windows().enumerate() {
 		let sb = Rect::new(a[0].min(b[0]), a[1].min(b[1]), (a[0] - b[0]).abs(), (a[1] - b[1]).abs())
 			.outset(pad);
 		let fx0 = ((sb.x - area.x) / tile).floor();
@@ -1142,7 +1141,7 @@ impl Canvas {
 		self.clear_params = self.push_fparams(fill);
 		// A fragment canvas's frame holds its window: the root surface starts
 		// there, and everything outside it is culled.
-		let origin = window.map_or([0.0; 2], |v| v.at.map(|t| t as f32 / scale));
+		let origin = window.map_or_default(|v| v.at.map(|t| t as f32 / scale));
 		let mut surf = self.new_surf(sh, root, origin, [w, h], scale, c, 0);
 		// Glyph keys and bearings are baked at the frame's device density
 		// (a fragment's canvas may raster below it, like a scaled layer).
@@ -2840,9 +2839,11 @@ impl Canvas {
 		// texel its anchor fell in.
 		let (items, child_items, [dx, dy]) = match items_at {
 			// The layer's chain depth is past its parent's.
-			Some(depth) if depth > parent.depth && depth < self.items.len() => {
-				let (head, tail) = self.items.split_at_mut(depth);
-				(&mut head[parent.depth], &tail[0], base)
+			Some(depth) if depth > parent.depth => {
+				let Ok([items, child]) = self.items.get_disjoint_mut([parent.depth, depth]) else {
+					return;
+				};
+				(items, &*child, base)
 			},
 			Some(_) => return,
 			None => match self.cache.get(&key) {
@@ -3414,7 +3415,7 @@ impl Canvas {
 			if i == 0 {
 				root_read = Some(region.unwrap_or(Rect::new(-1e9, -1e9, 2e9, 2e9)));
 			}
-			for (b, item) in self.items.get(i).map_or(&[][..], Vec::as_slice) {
+			for (b, item) in self.items.get(i).map_or_default(Vec::as_slice) {
 				if region.is_none_or(|r| r.intersects(b)) {
 					h.write_u64(*item);
 				}
@@ -3466,7 +3467,7 @@ impl Canvas {
 				parent.segs.push(Seg::Ops(Vec::new()));
 				parent.batch = Some(BackdropBatch {
 					seg:    parent.segs.len() - 1,
-					mark:   self.items.get(parent.depth).map_or(0, Vec::len),
+					mark:   self.items.get(parent.depth).map_or_default(Vec::len),
 					late:   Vec::new(),
 					groups: Vec::new(),
 				});
@@ -3538,7 +3539,7 @@ impl Canvas {
 		// A result computed this frame gets its slot once its batch is packed.
 		let (src, ext) = job
 			.1
-			.map_or(([0.0; 4], [0.0; 2]), |origin| self.backdrop_src(job.0, origin, tex_origin));
+			.map_or_default(|origin| self.backdrop_src(job.0, origin, tex_origin));
 		let comp = Comp {
 			m: m.to_cols_array(),
 			quad: r4(&shape.outset(1.5 / scale)),

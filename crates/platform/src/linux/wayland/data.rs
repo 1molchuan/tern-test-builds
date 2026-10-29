@@ -723,10 +723,7 @@ impl Dispatch<WlDataSource, Arc<Payload>> for State {
 					data.end_drag(shared, None);
 					return;
 				}
-				let mut own = data.own.borrow_mut();
-				if own.as_ref().is_some_and(|(s, _)| s == source) {
-					own.take();
-				}
+				data.own.borrow_mut().take_if(|(s, _)| s == source);
 				source.destroy();
 			},
 			_ => {},
@@ -783,10 +780,12 @@ impl Dispatch<ZwpPrimarySelectionSourceV1, Arc<Payload>> for State {
 				Data::send(payload, &mime_type, fd);
 			},
 			zwp_primary_selection_source_v1::Event::Cancelled => {
-				let mut own = state.wl.data.own_primary.borrow_mut();
-				if own.as_ref().is_some_and(|(s, _)| s == source) {
-					own.take();
-				}
+				state
+					.wl
+					.data
+					.own_primary
+					.borrow_mut()
+					.take_if(|(s, _)| s == source);
 				source.destroy();
 			},
 			_ => {},

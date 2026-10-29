@@ -1024,7 +1024,7 @@ impl Pointer {
 	/// shown.
 	fn position(&self) -> Option<(f32, f32)> {
 		let at = self.at.filter(|_| self.visible)?;
-		let [hx, hy] = self.shape.as_ref().map_or([0, 0], |s| s.hotspot);
+		let [hx, hy] = self.shape.as_ref().map_or_default(|s| s.hotspot);
 		Some(((at.x + hx as i32) as f32, (at.y + hy as i32) as f32))
 	}
 }

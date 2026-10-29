@@ -140,7 +140,7 @@ fn content_left(app: &mut Tern, pane: u64, root: NodeId) -> f32 {
 	};
 	let room = session.settings.padding().0;
 	let r = ui.rect(root);
-	surface::left(ui, views, [r.y, r.y + r.h]).map_or(0.0, |x| (x - r.x - room).max(0.0))
+	surface::left(ui, views, [r.y, r.y + r.h]).map_or_default(|x| (x - r.x - room).max(0.0))
 }
 
 /// A capture under way.

@@ -270,7 +270,7 @@ pub fn git_input(repo: &Repo, args: &[&str], input: Option<&[u8]>) -> Result<Str
 	let mut command = repo.command(args)?;
 	command.env("GIT_EDITOR", "true");
 	let out = run(command, &repo.config.program, args, input)?;
-	Ok(String::from_utf8_lossy(&out).into_owned())
+	Ok(String::from_utf8_lossy_owned(out))
 }
 
 /// Whether the full ref `name` exists.
@@ -482,7 +482,7 @@ fn commit(
 	outcome.message = format!(
 		"{} {}",
 		if amend { "Amended" } else { "Committed" },
-		rev(repo, "HEAD")?.as_deref().map_or("", short)
+		rev(repo, "HEAD")?.as_deref().map_or_default(short)
 	);
 	if push_after {
 		outcome.message = match push(repo, false) {
@@ -538,7 +538,7 @@ fn capitalized(label: &str) -> String {
 	let mut chars = label.chars();
 	chars
 		.next()
-		.map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
+		.map_or_default(|first| first.to_uppercase().chain(chars).collect())
 }
 
 /// Runs `args`, recording `HEAD`'s move under `label` with `mode`.
@@ -1082,7 +1082,7 @@ pub mod tests {
 
 	impl Drop for TempRepo {
 		fn drop(&mut self) {
-			if !self.dir.as_os_str().is_empty() {
+			if !self.dir.is_empty() {
 				let _ = std::fs::remove_dir_all(&self.dir);
 			}
 		}

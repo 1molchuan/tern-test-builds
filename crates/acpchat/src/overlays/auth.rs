@@ -558,10 +558,7 @@ impl Overlay for Auth {
 				}
 				Step::Stay
 			},
-			Action::Activate(item) => match item_key(&item).parse() {
-				Ok(i) => self.pick(i),
-				Err(_) => Step::Stay,
-			},
+			Action::Activate(item) if let Ok(i) = item_key(&item).parse() => self.pick(i),
 			Action::Act(act) if act == "later" => Step::Finish(Effect::NotSignedIn),
 			Action::Act(act) if act == "sign-in" => self.pick(self.selected),
 			_ => Step::Stay,

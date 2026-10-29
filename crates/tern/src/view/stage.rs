@@ -1325,7 +1325,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		surfaces: super::surface::Views::default(),
 		bells: 0,
 		ripple: None,
-		turns: app.session.pane(id).map_or(0, |p| p.turns),
+		turns: app.session.pane(id).map_or_default(|p| p.turns),
 		finish: None,
 		head: None,
 		shown: None,
@@ -2043,7 +2043,7 @@ fn start_motion(
 		end_motion(app);
 		app.render();
 	});
-	let motion = app.stage.motion.get_or_insert_with(Motion::default);
+	let motion = app.stage.motion.get_or_insert_default();
 	motion.anims = anims;
 	motion.ghosts = gone;
 	motion.timer = Some(timer);
@@ -2426,7 +2426,7 @@ fn sync_head(
 	let size = pane
 		.term
 		.as_ref()
-		.map_or((0, 0), |t| (t.screen().cols(), t.screen().rows()));
+		.map_or_default(|t| (t.screen().cols(), t.screen().rows()));
 	// A browser block's header names its site where a shell's names its
 	// directory.
 	let web = pane.page();

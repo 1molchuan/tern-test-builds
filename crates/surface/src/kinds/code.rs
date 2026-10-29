@@ -350,7 +350,7 @@ fn runs<A: 'static>(
 	if range.is_empty() {
 		return;
 	}
-	let spans = spans.map_or(&[][..], Vec::as_slice);
+	let spans = spans.map_or_default(Vec::as_slice);
 	// Spans are sorted and disjoint: start at the first one reaching into
 	// `range`, so painting a line's many `emph` ranges stays linear.
 	let first = spans.partition_point(|(_, r)| r.end <= range.start);

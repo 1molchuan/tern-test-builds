@@ -275,7 +275,9 @@ fn set_language(cx: &mut Cx<'_>, pos: usize, lang: &str) -> bool {
 		return false;
 	};
 	let rest = info.trim_start();
-	let rest = rest.find(char::is_whitespace).map_or("", |k| &rest[k..]);
+	let rest = rest
+		.find(char::is_whitespace)
+		.map_or_default(|k| &rest[k..]);
 	let new = format!("{lang}{rest}");
 	if *info.as_ref() == new {
 		return false;

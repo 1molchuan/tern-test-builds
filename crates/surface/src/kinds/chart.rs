@@ -113,7 +113,7 @@ fn heatmap<A: 'static>(ui: &mut Ui<A>, el: NodeId, p: Props<'_>) {
 	let rows = p.arr("rows");
 	let ncols = cells
 		.iter()
-		.map(|r| r.as_array().map_or(0, Vec::len))
+		.map(|r| r.as_array().map_or_default(Vec::len))
 		.max()
 		.unwrap_or(0);
 	let hm = ui.create(Tag::Div);

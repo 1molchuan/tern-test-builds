@@ -921,7 +921,7 @@ mod tests {
 		doc.set_painter(
 			cancel_node,
 			Some(Rc::new(move |_| {
-				seen.set(seen.get() + 1);
+				seen.update(|n| n + 1);
 				if seen.get() == 2 {
 					during_capture.release();
 				}

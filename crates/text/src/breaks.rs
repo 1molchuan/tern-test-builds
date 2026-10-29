@@ -213,7 +213,7 @@ const fn ascii_pair(a: char, b: char) -> bool {
 /// Latin-1 pairs outside printable ASCII: the UAX #14 result for the two
 /// characters alone (Blink precomputes ICU on isolated pairs).
 fn isolated_pair(a: char, b: char) -> bool {
-	let mut buf = [0u8; 8];
+	let mut buf = [0u8; 2 * char::MAX_LEN_UTF8];
 	let first = a.encode_utf8(&mut buf).len();
 	let second = b.encode_utf8(&mut buf[first..]).len();
 	let Ok(pair) = std::str::from_utf8(&buf[..first + second]) else {

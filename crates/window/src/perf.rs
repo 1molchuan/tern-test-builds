@@ -64,7 +64,7 @@ pub fn launch_mark(name: &'static str) {
 	let (origin, _, _, marks) = launch.get_or_insert_with(|| {
 		let epoch = web_time::SystemTime::now()
 			.duration_since(web_time::UNIX_EPOCH)
-			.map_or(0.0, |d| d.as_secs_f64() * 1000.0);
+			.map_or_default(|d| d.as_secs_f64() * 1000.0);
 		#[cfg(windows)]
 		let before = stencil_platform::process::age().map(|age| age.as_secs_f64() * 1000.0);
 		#[cfg(not(windows))]
@@ -369,7 +369,7 @@ impl Window {
 		let of =
 			|f: fn(&Sample) -> f64| Self::stats(self.frames.iter().map(|x| f(&x.sample)).collect());
 		let gaps: Vec<f64> = self.frames.iter().filter_map(|f| f.gap).collect();
-		let secs = self.since.map_or(0.0, |s| s.elapsed().as_secs_f64());
+		let secs = self.since.map_or_default(|s| s.elapsed().as_secs_f64());
 		#[expect(clippy::cast_precision_loss, reason = "frame counts are small")]
 		let (drawn, idle) = (self.frames.len() as f64, self.idle as f64);
 		let mut worst: Vec<&Frame> = self.frames.iter().collect();
@@ -493,7 +493,7 @@ impl Perf {
 	pub fn from_env() -> Self {
 		let every = std::env::var("STENCIL_PERF")
 			.ok()
-			.map_or(0, |v| match v.trim() {
+			.map_or_default(|v| match v.trim() {
 				"" | "0" => 0,
 				"1" => REPORT_EVERY,
 				n => n.parse().unwrap_or(REPORT_EVERY),

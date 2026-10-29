@@ -293,7 +293,7 @@ fn fill(
 	let (link, rest) = data
 		.urls
 		.split_first()
-		.map_or((None, &[][..]), |(first, rest)| (Some(first), rest));
+		.map_or_default(|(first, rest)| (Some(first), rest));
 	let uri = link.and_then(|link| Uri::CreateUri(&HSTRING::from(link.as_str())).ok());
 	let mut lines: Vec<&str> = data.text.as_deref().into_iter().collect();
 	if uri.is_none() {

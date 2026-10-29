@@ -263,7 +263,7 @@ fn in_network(entry: &str, ip: IpAddr) -> bool {
 		(IpAddr::V6(net), IpAddr::V6(ip)) => (u128::from(net), u128::from(ip), 128),
 		_ => return false,
 	};
-	bits <= width && (net ^ ip).checked_shr(width - bits).unwrap_or(0) == 0
+	bits <= width && (net ^ ip).unbounded_shr(width - bits) == 0
 }
 
 /// `url` without its credentials, for logs.

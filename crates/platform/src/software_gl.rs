@@ -99,7 +99,7 @@ pub unsafe fn prepare(cpu: bool) {
 /// The variables [`prepare`] set in this process ([`ADDED`]).
 #[cfg(target_os = "linux")]
 pub fn added() -> Vec<&'static str> {
-	std::env::var_os(ADDED).map_or_else(Vec::new, |marker| added_in(&marker).collect())
+	std::env::var_os(ADDED).map_or_default(|marker| added_in(&marker).collect())
 }
 
 /// Starts `command` without what [`prepare`] set: a desktop program draws
@@ -208,10 +208,7 @@ fn is_lavapipe(name: &OsStr) -> bool {
 	let Some(name) = name.to_str() else {
 		return false;
 	};
-	let Some(rest) = name
-		.strip_prefix("lvp_icd")
-		.and_then(|rest| rest.strip_suffix(".json"))
-	else {
+	let Some(rest) = name.strip_circumfix("lvp_icd", ".json") else {
 		return false;
 	};
 	rest.is_empty() || rest.strip_prefix('.') == Some(std::env::consts::ARCH)

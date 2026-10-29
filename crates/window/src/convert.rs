@@ -68,7 +68,7 @@ pub fn text_input(doc: &Document, fields: bool) -> Option<platform::TextInput> {
 		.map(|node| text_field(doc, node));
 	Some(platform::TextInput {
 		caret: host_rect(gfx::Rect::new(x, y, w, h)),
-		element: focused.map_or(0, |node| a11y::node_id(node).0),
+		element: focused.map_or_default(|node| a11y::node_id(node).0),
 		autocorrect: focused.is_some_and(|node| doc.spellchecks(node)),
 		field,
 	})

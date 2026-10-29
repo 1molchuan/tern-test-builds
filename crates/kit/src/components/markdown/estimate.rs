@@ -52,7 +52,7 @@ pub(super) fn block_height(block: &Block<'_>, streaming: bool) -> f32 {
 		Block::Code { text, .. } => code_height(text),
 		Block::Mermaid { source, .. } => code_height(source),
 		Block::Svg { source, .. } => {
-			CODE_HEAD + crate::figure::root_size(source).map_or(0.0, |[_, h]| h) + 24.0
+			CODE_HEAD + crate::figure::root_size(source).map_or_default(|[_, h]| h) + 24.0
 		},
 		Block::Model { lang, source, closed }
 			if Format::from_name(lang)

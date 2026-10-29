@@ -234,7 +234,7 @@ fn element_children(doc: &Document, node: NodeId) -> impl Iterator<Item = NodeId
 
 /// The element's tag name.
 fn tag_name(doc: &Document, node: NodeId) -> &'static str {
-	doc.node(node).tag().map_or("", |t| t.name())
+	doc.node(node).tag().map_or_default(|t| t.name())
 }
 
 /// `id` attribute text, if non-empty.

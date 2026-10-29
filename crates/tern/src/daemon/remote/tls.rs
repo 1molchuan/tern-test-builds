@@ -182,11 +182,8 @@ impl HostKey {
 /// The 32-byte seed in the DER of an Ed25519 PKCS#8 key.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn seed(der: &[u8]) -> Option<[u8; 32]> {
-	let at = der
-		.windows(ED25519_PKCS8_SEED.len())
-		.position(|w| w == ED25519_PKCS8_SEED)?
-		+ ED25519_PKCS8_SEED.len();
-	der.get(at..at + 32)?.try_into().ok()
+	let at = der.array_windows().position(|w| w == &ED25519_PKCS8_SEED)? + ED25519_PKCS8_SEED.len();
+	der.get(at..)?.first_chunk().copied()
 }
 
 /// `SHA256:…` of the host key whose public half is endpoint id `id`: the

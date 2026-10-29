@@ -80,7 +80,7 @@ impl<'a> Pcm<'a> {
 			.0
 			.iter()
 			.map(|pair| {
-				let sample = f32::from(i16::from_le_bytes([pair[0], pair[1]]));
+				let sample = f32::from(i16::from_le_bytes(*pair));
 				(sample * volume).round() as i16
 			})
 			.collect()

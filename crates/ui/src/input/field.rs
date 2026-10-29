@@ -112,7 +112,7 @@ fn display_caret(input: &NodeInput) -> usize {
 		+ input
 			.preedit
 			.as_ref()
-			.map_or(0, |p| p.cursor.map_or(p.text.len(), |c| c.1))
+			.map_or_default(|p| p.cursor.map_or(p.text.len(), |c| c.1))
 }
 
 /// Restarts the blink, schedules caret reveal and invalidates the field.
@@ -176,7 +176,7 @@ fn record(input: &mut NodeInput, group: Group) {
 		anchor: input.anchor,
 		atoms:  input.atoms.clone(),
 	};
-	let history = input.history.get_or_insert_with(Box::default);
+	let history = input.history.get_or_insert_default();
 	history.redo.clear();
 	if group != Group::None && history.group == group {
 		return;
@@ -384,7 +384,7 @@ fn line_at(para: &Paragraph, y: f32) -> usize {
 fn line_start(para: &Paragraph, value: &str, line: usize) -> usize {
 	if para.is_bidi() {
 		// The logical start is not at a visual end.
-		let start = para.line_bounds(line).map_or(0, |(start, _)| start.1);
+		let start = para.line_bounds(line).map_or_default(|(start, _)| start.1);
 		return segment::snap(value, start);
 	}
 	let l = &para.lines[line];

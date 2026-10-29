@@ -26,8 +26,8 @@ fn invert_undoes_and_compose_equals_sequence() {
 		rope.apply(&ab);
 		assert_eq!(rope, *s2);
 		// Canonical: sorted, strictly separated, no no-ops.
-		for w in ab.edits().windows(2) {
-			assert!(w[0].range.end < w[1].range.start);
+		for [a, b] in ab.edits().array_windows() {
+			assert!(a.range.end < b.range.start);
 		}
 		assert!(
 			ab.edits()

@@ -567,8 +567,7 @@ fn resolve(repo: &RepoSession, rev: &str) -> Option<(String, bool)> {
 		return snap.head.oid().map(|oid| (oid.to_owned(), false));
 	}
 	if let Some(n) = rev
-		.strip_prefix("stash@{")
-		.and_then(|n| n.strip_suffix('}'))
+		.strip_circumfix("stash@{", '}')
 		.and_then(|n| n.parse::<usize>().ok())
 	{
 		return snap

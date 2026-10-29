@@ -1822,9 +1822,9 @@ impl State {
 			.iter()
 			.map(|p| {
 				let args: usize = p.args.iter().map(String::len).sum();
-				let file = p.omp_session_file.as_ref().map_or(0, String::len);
-				let acp = p.acp_session.as_ref().map_or(0, String::len);
-				let command = p.command.as_ref().map_or(0, String::len);
+				let file = p.omp_session_file.as_ref().map_or_default(String::len);
+				let acp = p.acp_session.as_ref().map_or_default(String::len);
+				let command = p.command.as_ref().map_or_default(String::len);
 				PANE_FRAMING
 					+ p.program.len()
 					+ args
@@ -2181,7 +2181,7 @@ impl From<SurfaceEnv> for pb::SurfaceEnv {
 			hour12,
 			// Older daemons read only this.
 			whole_output: fold_lines.is_none(),
-			fold_lines: fold_lines.map_or(0, NonZeroU32::get),
+			fold_lines: fold_lines.map_or_default(NonZeroU32::get),
 		}
 	}
 }
@@ -2226,8 +2226,8 @@ impl From<&TabLimits> for pb::TabLimits {
 		let Limits { cpus, memory_mib } = limits.limits;
 		Self {
 			tab:        limits.tab,
-			cpus:       cpus.map_or(0, |n| u32::from(n.get())),
-			memory_mib: memory_mib.map_or(0, NonZeroU32::get),
+			cpus:       cpus.map_or_default(|n| u32::from(n.get())),
+			memory_mib: memory_mib.map_or_default(NonZeroU32::get),
 		}
 	}
 }

@@ -170,7 +170,7 @@ impl Phantoms {
 			.at
 			.get(i)
 			.filter(|&&(l, _)| l == line)
-			.map_or(0, |&(_, n)| n);
+			.map_or_default(|&(_, n)| n);
 		(self.before.get(i).copied().unwrap_or(0), own)
 	}
 }
@@ -327,7 +327,7 @@ impl Folds {
 		if n == 0 {
 			return (pos, acc);
 		}
-		let mut step = 1 << n.ilog2();
+		let mut step = n.isolate_highest_one();
 		while step > 0 {
 			let next = pos + step;
 			if next <= n {
@@ -792,7 +792,7 @@ impl DisplayMap {
 		// first rows grow with the line).
 		let (mut lo, mut hi) = (0, p.at.len());
 		while lo < hi {
-			let mid = lo + (hi - lo) / 2;
+			let mid = lo.midpoint(hi);
 			let top = self.text_row_of(self.clamp_line(p.at[mid].0)) + p.before[mid];
 			if top <= row {
 				lo = mid + 1;
@@ -1374,7 +1374,7 @@ impl DisplayMap {
 				// is left of the byte's starts before it; the ones after it may
 				// start at the byte's own cluster.
 				let col = u64::from(self.col(text, line, byte));
-				let cols = u64::from(self.index(text, line).map_or(0, ColumnIndex::cols)).max(1);
+				let cols = u64::from(self.index(text, line).map_or_default(ColumnIndex::cols)).max(1);
 				let n = u64::from(rows);
 				let mut k = ((col * n).saturating_sub(1) / cols).min(n - 1) as u32;
 				while k + 1 < rows && self.stand_in(text, line, k + 1, rows).byte as usize <= byte {
@@ -1486,14 +1486,14 @@ impl DisplayMap {
 	fn checkpoint_byte(&mut self, text: &Rope, line: usize, byte: usize) -> (usize, u32) {
 		self
 			.index(text, line)
-			.map_or((0, 0), |ix| ix.before_byte(byte))
+			.map_or_default(|ix| ix.before_byte(byte))
 	}
 
 	/// The checkpoint at or before logical column `col` of line `line`.
 	fn checkpoint_col(&mut self, text: &Rope, line: usize, col: f64) -> (usize, u32) {
 		self
 			.index(text, line)
-			.map_or((0, 0), |ix| ix.before_col(col))
+			.map_or_default(|ix| ix.before_col(col))
 	}
 
 	/// The column index of line `line` when it is long, built on first
@@ -1920,10 +1920,7 @@ mod tests {
 		let text = rope(&format!("{line}\n"));
 		let mut map = DisplayMap::new(0..text.len_lines(), 4);
 		for byte in [0, 3, 6, 70_001, 139_999] {
-			let byte = (0..=byte)
-				.rev()
-				.find(|&b| line.is_char_boundary(b))
-				.unwrap_or(0);
+			let byte = line.floor_char_boundary(byte);
 			let (_, _, col) = map.point(&text, byte);
 			assert_eq!(col, cells::col_from(&line, (0, 0), byte, 4));
 			assert_eq!(map.hit(&text, 0, f64::from(col)), byte, "{byte}");

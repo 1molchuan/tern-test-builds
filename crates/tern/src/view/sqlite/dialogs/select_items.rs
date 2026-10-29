@@ -338,8 +338,8 @@ fn list_key(app: &mut Tern, id: u64, side: usize, ev: &mut Event) {
 	match key {
 		Key::Up if alt && side == 1 => reorder(app, id, true),
 		Key::Down if alt && side == 1 => reorder(app, id, false),
-		Key::Up if len > 0 => highlight(app, id, side, at.map_or(0, |i| i.saturating_sub(1))),
-		Key::Down if len > 0 => highlight(app, id, side, at.map_or(0, |i| (i + 1).min(len - 1))),
+		Key::Up if len > 0 => highlight(app, id, side, at.map_or_default(|i| i.saturating_sub(1))),
+		Key::Down if len > 0 => highlight(app, id, side, at.map_or_default(|i| (i + 1).min(len - 1))),
 		Key::Enter | Key::Space => shift(app, id, side),
 		_ => return,
 	}

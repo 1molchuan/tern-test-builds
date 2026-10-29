@@ -281,7 +281,7 @@ pub fn new_cell_id() -> String {
 	hasher.write_u128(
 		SystemTime::now()
 			.duration_since(UNIX_EPOCH)
-			.map_or(0, |d| d.as_nanos()),
+			.map_or_default(|d| d.as_nanos()),
 	);
 	format!("{:08x}", hasher.finish() >> 32)
 }
@@ -325,7 +325,7 @@ pub(crate) fn split_lines(text: &str) -> impl Iterator<Item = &str> {
 						i + 1
 					};
 				},
-				Some((i, c)) if is_line_break(c) => break i + c.len_utf8(),
+				Some((_, c)) if is_line_break(c) => break chars.offset(),
 				Some(_) => {},
 			}
 		};

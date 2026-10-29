@@ -671,10 +671,7 @@ impl Styles {
 	/// Accumulated flags (`explicit_inherit`, `uses_position`, `deps`) are
 	/// left set: a restyle does extra work, never the wrong work.
 	fn remove_sheets(&mut self, name: &str) -> usize {
-		let sheets = std::mem::take(&mut self.sheets);
-		let (removed, kept): (Vec<SheetRecord>, Vec<SheetRecord>) =
-			sheets.into_iter().partition(|s| &*s.name == name);
-		self.sheets = kept;
+		let removed: Vec<SheetRecord> = self.sheets.extract_if(.., |s| &*s.name == name).collect();
 		self.forget(&removed);
 		removed.len()
 	}
@@ -1754,7 +1751,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	// re-match every sibling and its whole subtree.
 	let (resibling, resibling_below) = if pass.resibling && n.pseudo.is_none() {
 		// `+` selectors see only the previous sibling: whether it changed.
-		let prev = pass.prev.map_or(0, |p| {
+		let prev = pass.prev.map_or_default(|p| {
 			let mut hasher = FxHasher::default();
 			hash_sibling(doc, p, &mut hasher);
 			hasher.finish() | 1
@@ -2599,7 +2596,7 @@ fn adopts(doc: &Document, node: NodeId, changed: &Longhands) -> bool {
 		.iter()
 		.filter(|m| m.pseudo.is_none())
 		.flat_map(|m| m.rule.declarations.iter())
-		.chain(inline.map_or(&[][..], InlineStyle::rest))
+		.chain(inline.map_or_default(InlineStyle::rest))
 		.chain(&hints);
 	for d in declarations {
 		let p = d.property;
@@ -2680,7 +2677,7 @@ fn keeps_style(doc: &Document, node: NodeId, changed: &Longhands) -> bool {
 		.iter()
 		.filter(|m| m.pseudo.is_none())
 		.flat_map(|m| m.rule.declarations.iter())
-		.chain(inline.map_or(&[][..], InlineStyle::rest))
+		.chain(inline.map_or_default(InlineStyle::rest))
 		.chain(&hints);
 	for d in declarations {
 		let p = d.property;
@@ -2789,7 +2786,7 @@ fn revar(doc: &Document, node: NodeId, parent: VarMask) -> Revar {
 		.matched
 		.iter()
 		.flat_map(|m| m.rule.declarations.iter())
-		.chain(n.inline.as_deref().map_or(&[][..], InlineStyle::rest))
+		.chain(n.inline.as_deref().map_or_default(InlineStyle::rest))
 		.chain(&hints)
 		.any(|d| matches!(&d.value, DeclValue::Unresolved(raw) if changed.read_by(raw)));
 	if reads {
@@ -2875,9 +2872,9 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 		let key: SelectionKey = (
 			selection_rules
 				.iter()
-				.map(|m| Rc::as_ptr(&m.rule) as usize)
+				.map(|m| Rc::as_ptr(&m.rule).addr())
 				.collect(),
-			Rc::as_ptr(&host.vars) as usize,
+			Rc::as_ptr(&host.vars).addr(),
 		);
 		let cached = styles
 			.selection_cache

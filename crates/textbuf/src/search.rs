@@ -454,7 +454,7 @@ impl Matches<'_> {
 	fn next_chunked(&mut self) -> Option<Range<usize>> {
 		let (m, text, len) = (self.m, self.text, self.text.len());
 		let max_len = m.max_len();
-		let mut leaves = 0;
+		let mut leaves = 0usize;
 		loop {
 			let State::Chunks { cursor, buf } = &mut self.state else {
 				unreachable!("chunked")
@@ -495,7 +495,7 @@ impl Matches<'_> {
 			cursor.next_leaf();
 			self.from = self.from.max(cursor.offset());
 			leaves += 1;
-			if leaves % POLL_LEAVES == 0 && self.poll() {
+			if leaves.is_multiple_of(POLL_LEAVES) && self.poll() {
 				return None;
 			}
 		}
@@ -506,7 +506,7 @@ impl Matches<'_> {
 		let Engine::Regex(re) = &self.m.engine else {
 			unreachable!("regex")
 		};
-		let mut lines = 0;
+		let mut lines = 0usize;
 		loop {
 			if self.from >= self.bound {
 				return None;
@@ -519,7 +519,7 @@ impl Matches<'_> {
 				if cur.is_none() {
 					return None;
 				}
-				let poll = lines % POLL_LINES == 0;
+				let poll = lines.is_multiple_of(POLL_LINES);
 				lines += 1;
 				if poll && self.poll() {
 					return None;

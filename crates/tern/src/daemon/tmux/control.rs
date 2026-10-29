@@ -161,7 +161,7 @@ impl Parser {
 		if let Some(rest) = line.strip_prefix(b"%extended-output ") {
 			let (pane, rest) = split_once(rest, b' ')?;
 			let pane = id(pane, b'%')?;
-			let at = rest.windows(3).position(|w| w == b" : ")?;
+			let at = rest.array_windows().position(|w| w == b" : ")?;
 			return Some(Message::Output { pane, bytes: unescape(&rest[at + 3..]) });
 		}
 		let (name, args) = split_once(line, b' ').unwrap_or((line, b""));

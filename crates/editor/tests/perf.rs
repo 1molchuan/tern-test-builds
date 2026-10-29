@@ -205,7 +205,7 @@ fn a_million_lines_scroll_without_allocating_and_take_keystrokes() {
 	let seen = Rc::clone(&painted);
 	let wrapped: Painter = Rc::new(move |cx| {
 		let ((), n) = counted(|| inner(cx));
-		seen.set(seen.get() + n);
+		seen.update(|seen| seen + n);
 	});
 	app.ui.set_painter(text_node, Some(wrapped));
 	if let Some(view) = &mut app.view {

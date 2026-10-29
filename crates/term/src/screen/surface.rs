@@ -242,7 +242,7 @@ impl Screen {
 			.grid
 			.iter()
 			.rposition(|line| line.surface.is_some() || line.has_text())
-			.map_or(0, |row| row + 1);
+			.map_or_default(|row| row + 1);
 		let used = content.max(self.cursor.row + 1).min(self.rows);
 		u16::try_from(used).unwrap_or(u16::MAX)
 	}

@@ -630,7 +630,7 @@ fn stamp(dirs: &Dirs) -> Stamp {
 		.map(|path| {
 			let meta = std::fs::metadata(&path).ok();
 			let modified = meta.as_ref().and_then(|m| m.modified().ok());
-			let len = meta.map_or(0, |m| m.len());
+			let len = meta.map_or_default(|m| m.len());
 			(path, modified, len)
 		})
 		.collect();

@@ -136,7 +136,7 @@ pub fn fit(
 	let (mut lo, mut hi) = (0u128, f64::from(start - MIN_SIZE).ceil() as u128);
 	let mut best = None;
 	while hi - lo > 1 {
-		let mid = lo + (hi - lo) / 2;
+		let mid = lo.midpoint(hi);
 		let laid = layout_at(fonts, text, style, look, size_at(mid), Some(w));
 		if laid.height <= h {
 			hi = mid;

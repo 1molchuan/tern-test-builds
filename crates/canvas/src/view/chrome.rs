@@ -1046,7 +1046,7 @@ fn shapes_menu<A: CanvasHost>(app: &mut A, key: u64) {
 	// Narrow layouts put the view pill at the top: stay below it.
 	let ceiling = if layout.narrow() {
 		ui.parent(undo)
-			.map_or(0.0, |pill| ui.rect(pill).y + ui.rect(pill).h)
+			.map_or_default(|pill| ui.rect(pill).y + ui.rect(pill).h)
 	} else {
 		0.0
 	};

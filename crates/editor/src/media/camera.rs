@@ -315,7 +315,7 @@ impl Camera {
 		}
 		let v = self
 			.flight
-			.map_or(0.0, |f| if f.x < 1.0 { f.v.max(0.0) } else { 0.0 });
+			.map_or_default(|f| if f.x < 1.0 { f.v.max(0.0) } else { 0.0 });
 		self.stop();
 		self.fit = false;
 		self.flight = Some(Flight { from: self.pose, to: pose, x: 0.0, v: v * 0.5, at: None, fit });
@@ -566,7 +566,7 @@ impl Camera {
 			self.settle_about(self.center(), instant);
 		}
 		if let Some((mut v, at)) = self.fling {
-			let dt = at.map_or(0.0, |at| (now - at).max(0.0));
+			let dt = at.map_or_default(|at| (now - at).max(0.0));
 			let decay = DECELERATION.powf(dt) as f32;
 			let mut stopped = true;
 			for axis in 0..2 {
@@ -599,7 +599,7 @@ impl Camera {
 		if let Some(mut flight) = self.flight {
 			let dt = flight
 				.at
-				.map_or(0.0, |at| ((now - at) / 1000.0).clamp(0.0, 0.05));
+				.map_or_default(|at| ((now - at) / 1000.0).clamp(0.0, 0.05));
 			let spring = SpringParams::from_response(FLIGHT_RESPONSE, 1.0);
 			let (x, v) = spring.eval(flight.x - 1.0, flight.v, dt);
 			flight.x = x + 1.0;

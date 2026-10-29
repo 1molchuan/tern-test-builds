@@ -811,10 +811,10 @@ fn latex(tex: &str) -> String {
 	if t.starts_with('$') {
 		return t.to_owned();
 	}
-	if let Some(inner) = t.strip_prefix("\\[").and_then(|r| r.strip_suffix("\\]")) {
+	if let Some(inner) = t.strip_circumfix("\\[", "\\]") {
 		return format!("$$\n{}\n$$", inner.trim());
 	}
-	if let Some(inner) = t.strip_prefix("\\(").and_then(|r| r.strip_suffix("\\)")) {
+	if let Some(inner) = t.strip_circumfix("\\(", "\\)") {
 		return format!("${}$", inner.trim());
 	}
 	format!("$$\n{t}\n$$")

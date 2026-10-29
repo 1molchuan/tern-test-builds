@@ -166,7 +166,7 @@ impl Shared {
 		self.bump();
 		self
 			.presets_revision
-			.set(self.presets_revision.get().wrapping_add(1));
+			.update(|revision| revision.wrapping_add(1));
 		if let Some(files) = &self.files {
 			write_atomic(&files.paths.custom_presets, json.as_bytes())?;
 		}
@@ -175,6 +175,6 @@ impl Shared {
 
 	/// Marks a change.
 	fn bump(&self) {
-		self.revision.set(self.revision.get().wrapping_add(1));
+		self.revision.update(|revision| revision.wrapping_add(1));
 	}
 }

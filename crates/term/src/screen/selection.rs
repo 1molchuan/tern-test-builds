@@ -280,7 +280,7 @@ impl Screen {
 		insert_newlines: bool,
 		strip_trailing_whitespace: bool,
 	) -> Vec<String> {
-		self.selection.map_or_else(Vec::new, |selection| {
+		self.selection.map_or_default(|selection| {
 			self.text_for_range(selection, insert_newlines, strip_trailing_whitespace)
 		})
 	}

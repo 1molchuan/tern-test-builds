@@ -732,7 +732,7 @@ impl<'a> Emitter<'a> {
 			held => {
 				let scene = spare
 					.and_then(Arc::into_inner)
-					.map_or_else(gfx::Scene::default, |spare| spare.scene);
+					.map_or_default(|spare| spare.scene);
 				(scene, held.and_then(Result::err))
 			},
 		};
@@ -1730,7 +1730,7 @@ pub fn ink(doc: &Document, node: NodeId) -> gfx::Rect {
 		.paint
 		.effects
 		.get(&node)
-		.map_or(0.0, |e| gfx::filter_margin(&e.filters));
+		.map_or_default(|e| gfx::filter_margin(&e.filters));
 	if margin > 0.0 {
 		bounds = bounds.outset(margin);
 	}
@@ -2056,7 +2056,7 @@ mod tests {
 		doc.set_painter(
 			sprite,
 			Some(Rc::new(move |cx: &mut super::super::PaintCx<'_>| {
-				count.set(count.get() + 1);
+				count.update(|n| n + 1);
 				if cx.in_view(cx.content) {
 					cx.request_frame_at((cx.now / 100.0).floor() * 100.0 + 100.0);
 				}
@@ -2110,7 +2110,7 @@ mod tests {
 		doc.set_painter(
 			sprite,
 			Some(Rc::new(move |cx: &mut super::super::PaintCx<'_>| {
-				count.set(count.get() + 1);
+				count.update(|n| n + 1);
 				cx.request_frame_at((cx.now / 100.0).floor() * 100.0 + 100.0);
 			})),
 		);

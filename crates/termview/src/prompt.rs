@@ -605,7 +605,7 @@ fn glyph(span: &Span) -> &'static str {
 	]
 	.into_iter()
 	.find(|&(token, _)| span.is(token))
-	.map_or("", |(_, glyph)| glyph)
+	.map_or_default(|(_, glyph)| glyph)
 }
 
 /// How much a right-hand segment is worth keeping when the row is

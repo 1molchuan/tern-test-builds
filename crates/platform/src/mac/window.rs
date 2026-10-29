@@ -621,7 +621,7 @@ fn vibrancy(
 fn primary_screen_height(mtm: MainThreadMarker) -> f64 {
 	NSScreen::screens(mtm)
 		.firstObject()
-		.map_or(0.0, |screen| screen.frame().size.height)
+		.map_or_default(|screen| screen.frame().size.height)
 }
 
 /// An AppKit screen rect (bottom-left origin, y up) in top-left screen

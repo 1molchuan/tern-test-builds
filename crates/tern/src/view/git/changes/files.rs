@@ -234,8 +234,8 @@ impl Entry {
 				.clone()
 				.filter(|_| matches!(change, Change::Renamed | Change::Copied)),
 			change:   Some(change),
-			adds:     stat.map_or(0, |(a, _)| a),
-			dels:     stat.map_or(0, |(_, d)| d),
+			adds:     stat.map_or_default(|(a, _)| a),
+			dels:     stat.map_or_default(|(_, d)| d),
 			binary:   false,
 			stats:    stat.is_some(),
 		}
@@ -683,7 +683,7 @@ fn marks(app: &Tern, sheet: Sheet, kind: &ListKind) -> Marks {
 /// changed, and keeps the row stride at the sheet's zoom.
 pub fn refill(app: &mut Tern, sheet: Sheet) {
 	let _span = tracing::trace_span!("git_files_fill").entered();
-	let count = sheet.lists(app).map_or(0, |l| l.all.len());
+	let count = sheet.lists(app).map_or_default(|l| l.all.len());
 	for i in 0..count {
 		let Some((host, len, kind)) = sheet
 			.lists(app)

@@ -320,8 +320,7 @@ impl GridSelection {
 		}
 		cuts.sort_unstable();
 		cuts.dedup();
-		cuts.windows(2).all(|band| {
-			let row = band[0];
+		cuts.array_windows().all(|&[row, _]| {
 			let cols = merged(
 				self
 					.ranges
@@ -374,9 +373,9 @@ impl GridSelection {
 			}
 			cuts.sort_unstable();
 			cuts.dedup();
-			for w in cuts.windows(2) {
-				if self.covers(&CellRange { rows: w[0]..w[1], cols: 0..cols }) {
-					push(&mut out, w[0]..w[1]);
+			for &[a, b] in cuts.array_windows() {
+				if self.covers(&CellRange { rows: a..b, cols: 0..cols }) {
+					push(&mut out, a..b);
 				}
 			}
 		}
@@ -398,9 +397,9 @@ impl GridSelection {
 			}
 			cuts.sort_unstable();
 			cuts.dedup();
-			for w in cuts.windows(2) {
-				if self.covers(&CellRange { rows: 0..rows, cols: w[0]..w[1] }) {
-					push(&mut out, w[0]..w[1]);
+			for &[a, b] in cuts.array_windows() {
+				if self.covers(&CellRange { rows: 0..rows, cols: a..b }) {
+					push(&mut out, a..b);
 				}
 			}
 		}

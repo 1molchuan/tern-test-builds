@@ -870,11 +870,7 @@ pub fn poll(app: &mut Tern) {
 
 fn poll_back(app: &mut Tern) -> bool {
 	use crate::cloud::back::Event as BackEvent;
-	let events = app
-		.cloud
-		.back
-		.as_ref()
-		.map_or_else(Vec::new, |job| job.poll());
+	let events = app.cloud.back.as_ref().map_or_default(|job| job.poll());
 	let changed = !events.is_empty();
 	for event in events {
 		match event {
@@ -1236,7 +1232,7 @@ pub fn sync(app: &mut Tern) {
 		(None, scripted) => scripted.as_deref(),
 	};
 	let name = app.cloud.back.as_ref().map(|job| job.name()).or(name);
-	let title = name.map_or_else(String::new, |n| format!("Cloud transfer · {n} · Click to stop"));
+	let title = name.map_or_default(|n| format!("Cloud transfer · {n} · Click to stop"));
 	let running = name.is_some() && !gate::is_shown(app);
 	if running != app.ui.has_class(html, "tn-cloud") {
 		app.ui.toggle_class(html, "tn-cloud", running);

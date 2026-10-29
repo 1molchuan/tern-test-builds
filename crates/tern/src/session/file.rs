@@ -1056,7 +1056,7 @@ impl Session {
 				})
 				.ok();
 		}
-		self.opens.as_ref().map_or_else(Vec::new, |opens| {
+		self.opens.as_ref().map_or_default(|opens| {
 			vec![
 				(String::from(WINDOW_SOCKET_ENV), opens.socket().to_string_lossy().into_owned()),
 				(String::from(WINDOW_PANE_ENV), pane.to_string()),
@@ -1071,7 +1071,7 @@ impl Session {
 		self
 			.opens
 			.as_ref()
-			.map_or_else(Vec::new, crate::daemon::open::Listener::take)
+			.map_or_default(crate::daemon::open::Listener::take)
 	}
 
 	/// Enables relay routing once a view owns this session and consumes

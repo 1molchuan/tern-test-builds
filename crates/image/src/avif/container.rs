@@ -159,7 +159,7 @@ impl Clap {
 		(off_num, off_den): (i32, u32),
 		size: u32,
 	) -> Option<(u32, u32)> {
-		if den == 0 || off_den == 0 || num % den != 0 {
+		if den == 0 || off_den == 0 || !num.is_multiple_of(den) {
 			return None;
 		}
 		let length = num / den;
@@ -587,7 +587,7 @@ impl<'a> Meta<'a> {
 		meta.items.sort_by_key(|item| item.id);
 		meta.locations.sort_by_key(|&(id, _)| id);
 		meta.associations.sort_by_key(|&(id, _)| id);
-		if meta.items.windows(2).any(|pair| pair[0].id == pair[1].id) {
+		if meta.items.array_windows().any(|[a, b]| a.id == b.id) {
 			return Err(malformed("duplicate AVIF item IDs"));
 		}
 		Ok(meta)

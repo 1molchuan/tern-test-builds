@@ -54,17 +54,15 @@ pub fn read() -> ClipboardData {
 	let urls: Option<Retained<NSArray<NSURL>>> = unsafe { msg_send![&*board, URLs] };
 	ClipboardData {
 		text:   text(),
-		html:   data(HTML).map(|html| String::from_utf8_lossy(&html.to_vec()).into_owned()),
+		html:   data(HTML).map(|html| String::from_utf8_lossy_owned(html.to_vec())),
 		image:  data(PNG).and_then(|png| decode(&png.to_vec())),
-		files:  urls
-			.map(|urls| {
-				urls
-					.iter()
-					.filter(|u| u.isFileURL())
-					.filter_map(|u| u.to_file_path())
-					.collect()
-			})
-			.unwrap_or_default(),
+		files:  urls.map_or_default(|urls| {
+			urls
+				.iter()
+				.filter(|u| u.isFileURL())
+				.filter_map(|u| u.to_file_path())
+				.collect()
+		}),
 		custom: Vec::new(),
 	}
 }
@@ -75,14 +73,12 @@ fn item_types(board: &UIPasteboard) -> Vec<Vec<String>> {
 	// array holding each item's array of type strings, or nil.
 	let types: Option<Retained<NSArray<NSArray<NSString>>>> =
 		unsafe { msg_send![board, pasteboardTypesForItemSet: Option::<&NSIndexSet>::None] };
-	types
-		.map(|items| {
-			items
-				.iter()
-				.map(|item| item.iter().map(|kind| kind.to_string()).collect())
-				.collect()
-		})
-		.unwrap_or_default()
+	types.map_or_default(|items| {
+		items
+			.iter()
+			.map(|item| item.iter().map(|kind| kind.to_string()).collect())
+			.collect()
+	})
 }
 
 /// The distinct types (UTIs) of every pasteboard item, in pasteboard order.

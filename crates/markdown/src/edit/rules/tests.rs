@@ -96,7 +96,7 @@ fn hr_of(ch: u8) -> Built {
 
 /// A table with `cols` unaligned columns.
 fn table_of(cols: usize, rows: Vec<Built>) -> Built {
-	let aligns: Arc<[Align]> = (0..cols).map(|_| Align::Left).collect();
+	let aligns: Arc<[Align]> = std::iter::repeat_n(Align::Left, cols).collect();
 	block(NodeType::Table, Some(Attrs::Table(aligns)), rows.into_iter().map(Into::into).collect())
 }
 

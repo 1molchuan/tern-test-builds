@@ -32,7 +32,7 @@ pub(super) fn todo(tool: &Tool, _cx: &Cx<'_>) -> Card {
 		_ => todos(tool),
 	};
 	let settled = tool.status.settled();
-	card.target = Some(ops(tool, given, items.as_ref().map_or(0, Vec::len)));
+	card.target = Some(ops(tool, given, items.as_ref().map_or_default(Vec::len)));
 	if let Some(change) = tool_response(tool)
 		.and_then(|r| r.get("statusChange"))
 		.and_then(|c| Some((c.get("from")?.as_str()?, c.get("to")?.as_str()?)))
@@ -73,7 +73,7 @@ fn ops(tool: &Tool, given: &str, items: usize) -> String {
 					.and_then(Value::as_u64)
 					.map(|n| n.to_string())
 			})
-			.map_or_else(String::new, |id| format!(" #{id}"))
+			.map_or_default(|id| format!(" #{id}"))
 	};
 	match given {
 		"TaskCreate" => {

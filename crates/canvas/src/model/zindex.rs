@@ -282,9 +282,7 @@ fn n_keys(a: Option<&str>, b: Option<&str>, n: usize, out: &mut Vec<String>) {
 			let mid = n / 2;
 			let c = key_between(a, b);
 			n_keys(a, Some(&c), mid, out);
-			let at = out.len();
-			out.push(c);
-			let c = out[at].clone();
+			let c = out.push_mut(c).clone();
 			n_keys(Some(&c), b, n - mid - 1, out);
 		},
 	}
@@ -389,7 +387,7 @@ mod tests {
 			assert!(k > a, "{k:?}");
 		}
 		let ks = ZIndex::n_between(Some(&a), Some(&key("a1")), 3);
-		assert!(ks.windows(2).all(|w| w[0] < w[1]) && ks[0] > a);
+		assert!(ks.is_sorted_by(|a, b| a < b) && ks[0] > a);
 	}
 
 	#[test]
@@ -399,7 +397,7 @@ mod tests {
 			for n in [0, 1, 2, 7, 100] {
 				let ks = ZIndex::n_between(l, h, n);
 				assert_eq!(ks.len(), n);
-				assert!(ks.windows(2).all(|w| w[0] < w[1]));
+				assert!(ks.is_sorted_by(|a, b| a < b));
 				assert!(
 					ks.iter()
 						.all(|k| l.is_none_or(|l| k > l) && h.is_none_or(|h| k < h))
@@ -419,7 +417,7 @@ mod tests {
 		assert!(below < second, "{below:?}");
 		assert!(ZIndex::parse(below.as_str()).is_some(), "{below:?} is a key");
 		let lower = ZIndex::n_between(None, Some(&second), 3);
-		assert!(lower.windows(2).all(|w| w[0] < w[1]) && lower[2] < second);
+		assert!(lower.is_sorted_by(|a, b| a < b) && lower[2] < second);
 		assert!(lower.iter().all(|k| ZIndex::parse(k.as_str()).is_some()), "{lower:?}");
 	}
 

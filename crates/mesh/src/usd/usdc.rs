@@ -129,8 +129,9 @@ struct Cursor<'a> {
 
 /// The `u64` at `at`.
 fn read_u64(src: &[u8], at: usize) -> R<u64> {
-	src.get(at..at.saturating_add(8))
-		.map(|b| u64::from_le_bytes(b.try_into().unwrap_or_default()))
+	src.get(at..)
+		.and_then(<[u8]>::first_chunk)
+		.map(|&b| u64::from_le_bytes(b))
 		.ok_or_else(|| bad("read past the end"))
 }
 
@@ -957,9 +958,7 @@ impl File<'_> {
 	fn time_samples(&self, c: &mut Cursor<'_>, depth: usize) -> R<Value> {
 		let times = recursive_rep(c)?;
 		let times = match self.value(times, depth + 1)? {
-			Some(v) => v
-				.doubles()
-				.map_or_else(Vec::new, std::borrow::Cow::into_owned),
+			Some(v) => v.doubles().map_or_default(std::borrow::Cow::into_owned),
 			None => Vec::new(),
 		};
 		let start = c.pos;
@@ -1161,7 +1160,7 @@ impl Build {
 				let name = layer
 					.specs
 					.get(*child as usize)
-					.map_or("", |s| names.text(s.name));
+					.map_or_default(|s| names.text(s.name));
 				order
 					.iter()
 					.position(|o| &**o == name)

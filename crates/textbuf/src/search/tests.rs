@@ -238,8 +238,8 @@ fn replacement_expands_groups_and_shares_literal_text() {
 		.unwrap();
 	assert!(
 		cs.edits()
-			.windows(2)
-			.all(|w| Arc::ptr_eq(&w[0].text, &w[1].text))
+			.array_windows()
+			.all(|[a, b]| Arc::ptr_eq(&a.text, &b.text))
 	);
 	let mut out = String::from(&rope);
 	cs.apply_to_string(&mut out);

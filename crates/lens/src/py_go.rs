@@ -409,16 +409,13 @@ impl Pytest {
 				} else {
 					self
 						.files
-						.push(FileRow { path: path.to_owned(), ..FileRow::default() });
-					let last = self.files.len() - 1;
-					&mut self.files[last]
+						.push_mut(FileRow { path: path.to_owned(), ..FileRow::default() })
 				}
 			} else {
-				if self.files.is_empty() {
-					self.files.push(FileRow::default());
+				match self.files.last_mut() {
+					Some(row) => row,
+					None => self.files.push_mut(FileRow::default()),
 				}
-				let last = self.files.len() - 1;
-				&mut self.files[last]
 			};
 			for o in outcomes {
 				row.add(o);
@@ -621,7 +618,7 @@ fn pip_list(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Nod
 				.iter()
 				.enumerate()
 				.map(|(i, &head)| {
-					let cell = row.get(i).map_or("", String::as_str);
+					let cell = row.get(i).map_or_default(String::as_str);
 					match head {
 						_ if cell.is_empty() => Vec::new(),
 						"Package" => vec![span(cell, "strong")],
@@ -1420,10 +1417,10 @@ fn log(output: &mut Vec<(String, Vec<String>)>, name: &str, line: &str) {
 
 /// Removes and returns the output of test `name`.
 fn take(output: &mut Vec<(String, Vec<String>)>, name: &str) -> Vec<String> {
-	match output.iter().position(|(n, _)| n == name) {
-		Some(i) => output.remove(i).1,
-		None => Vec::new(),
-	}
+	output
+		.iter()
+		.position(|(n, _)| n == name)
+		.map_or_default(|i| output.remove(i).1)
 }
 
 /// Lines with their common leading indentation removed.

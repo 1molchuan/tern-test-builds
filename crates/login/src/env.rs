@@ -302,7 +302,7 @@ fn path_ending(env: &[(String, String)], dir: &str) -> Vec<(String, String)> {
 	let path = env
 		.iter()
 		.find(|(key, _)| key == "PATH")
-		.map_or("", |(_, path)| path.as_str());
+		.map_or_default(|(_, path)| path.as_str());
 	if !path.split(':').any(|entry| entry == dir) {
 		let path = if path.is_empty() {
 			dir.to_owned()
@@ -658,7 +658,7 @@ fn login_shell(
 					.find(|p| named(p))
 			})
 		})
-		.and_then(|p| p.into_os_string().into_string().ok())
+		.and_then(|p| p.into_string().ok())
 		.unwrap_or_else(|| String::from("/bin/sh"))
 }
 

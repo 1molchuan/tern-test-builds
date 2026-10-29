@@ -213,14 +213,14 @@ impl UnitBezier {
 		let mut t1 = 0.0;
 		let mut t2 = x;
 		let mut upper = 0.0;
-		for pair in self.samples.windows(2) {
+		for &[lo, hi] in self.samples.array_windows() {
 			upper += SAMPLE_DELTA;
-			if x <= pair[1] {
+			if x <= hi {
 				t1 = upper;
 				t0 = t1 - SAMPLE_DELTA;
-				let span = pair[1] - pair[0];
+				let span = hi - lo;
 				t2 = if span.abs() > 0.0 {
-					t0 + (t1 - t0) * (x - pair[0]) / span
+					t0 + (t1 - t0) * (x - lo) / span
 				} else {
 					t0
 				};

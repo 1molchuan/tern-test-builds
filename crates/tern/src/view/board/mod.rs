@@ -559,7 +559,7 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 /// then under each folder above it.
 fn git_paths(dir: &Path) -> Vec<PathBuf> {
 	dir.ancestors()
-		.filter(|a| !a.as_os_str().is_empty())
+		.filter(|a| !a.is_empty())
 		.map(|a| a.join(".git"))
 		.collect()
 }
@@ -568,7 +568,7 @@ fn git_paths(dir: &Path) -> Vec<PathBuf> {
 /// (`found[i]` answers [`git_paths`]'s `i`th), else `dir`.
 fn root_of(dir: &Path, found: &[bool]) -> PathBuf {
 	dir.ancestors()
-		.filter(|a| !a.as_os_str().is_empty())
+		.filter(|a| !a.is_empty())
 		.zip(found)
 		.find(|&(_, &found)| found)
 		.map_or_else(|| dir.to_path_buf(), |(a, _)| a.to_path_buf())
@@ -856,7 +856,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 				.iter()
 				.enumerate()
 				.map(|(l, lane)| {
-					let shown = v.visible.get(l).map_or(0, Vec::len);
+					let shown = v.visible.get(l).map_or_default(Vec::len);
 					let cards: Vec<serde_json::Value> = lane
 						.cards
 						.iter()

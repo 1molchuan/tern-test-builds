@@ -832,7 +832,7 @@ fn release(seed: u8, size: usize) -> Vec<u8> {
 
 /// `path` with `.ext` added: `omp.version`.
 fn beside(path: &Path, ext: &str) -> PathBuf {
-	PathBuf::from(format!("{}.{ext}", path.display()))
+	path.with_added_extension(ext)
 }
 
 /// As [`NOWHERE`], but another omp's `--version` prints what
@@ -1093,7 +1093,7 @@ fn a_missing_local_bin_is_made_and_linked_once_the_login_path_has_it() {
 	let after = format!("{}:{before}", local.display());
 	let asked = Cell::new(0);
 	let again = || {
-		asked.set(asked.get() + 1);
+		asked.update(|n| n + 1);
 		Some(after.clone())
 	};
 	let linked = global::link_in(&root, &home, &before, None, &again);
@@ -1111,7 +1111,7 @@ fn a_missing_local_bin_is_made_and_linked_once_the_login_path_has_it() {
 	// it isn't asked again.
 	let (local, home, root) = at("plain");
 	let same = || {
-		asked.set(asked.get() + 1);
+		asked.update(|n| n + 1);
 		Some(before.clone())
 	};
 	let linked = global::link_in(&root, &home, &before, None, &same);

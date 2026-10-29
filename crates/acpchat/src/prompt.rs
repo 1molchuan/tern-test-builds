@@ -70,7 +70,7 @@ pub fn build(
 			let Ok(name) = abs.strip_prefix(root) else {
 				continue;
 			};
-			if name.as_os_str().is_empty() || !links.insert(abs.clone()) {
+			if name.is_empty() || !links.insert(abs.clone()) {
 				continue;
 			}
 			let Some(uri) = stencil_platform::path::file_url(&abs) else {
@@ -138,7 +138,7 @@ fn text_mime(path: &Path) -> String {
 	let ext = path
 		.extension()
 		.and_then(|ext| ext.to_str())
-		.map_or_else(String::new, str::to_ascii_lowercase);
+		.map_or_default(str::to_ascii_lowercase);
 	match ext.as_str() {
 		"rs" => "text/x-rust",
 		"md" | "markdown" => "text/markdown",

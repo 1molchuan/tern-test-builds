@@ -111,9 +111,7 @@ fn ty(name: &str, array: bool) -> Ty {
 		_ => {},
 	}
 	let bytes = name.as_bytes();
-	if let Some(n) = name
-		.strip_prefix("matrix")
-		.and_then(|r| r.strip_suffix('d'))
+	if let Some(n) = name.strip_circumfix("matrix", 'd')
 		&& let Ok(n) = n.parse::<usize>()
 		&& (2..=4).contains(&n)
 	{
@@ -239,7 +237,7 @@ impl<'s> Parser<'s, '_> {
 				b'/' if src.get(self.pos + 1) == Some(&b'/') => self.skip_line(),
 				b'/' if src.get(self.pos + 1) == Some(&b'*') => {
 					self.pos = src[self.pos + 2..]
-						.windows(2)
+						.array_windows()
 						.position(|w| w == b"*/")
 						.map_or(src.len(), |at| self.pos + 2 + at + 2);
 				},

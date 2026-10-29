@@ -97,7 +97,7 @@ fn resolved() -> Cow<'static, Resolved> {
 	}
 	let (login, fallback) = LOGIN_PATH
 		.get()
-		.map_or((None, None), |path| ((path.login)(), Some((path.fallback)())));
+		.map_or_default(|path| ((path.login)(), Some((path.fallback)())));
 	let process = std::env::var_os("PATH");
 	let cwd = std::env::current_dir().ok();
 	let paths: Vec<&OsStr> = [login.map(OsStr::new), process.as_deref(), fallback.map(OsStr::new)]
@@ -132,7 +132,7 @@ fn resolve(
 	for dir in dirs {
 		// An empty entry means whatever directory the process happens to be
 		// in: never a git to trust.
-		if dir.as_os_str().is_empty() {
+		if dir.is_empty() {
 			continue;
 		}
 		let dir = if dir.is_absolute() {

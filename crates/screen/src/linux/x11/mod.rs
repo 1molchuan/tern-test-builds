@@ -286,7 +286,7 @@ fn monitor_id(conn: &RustConnection, name: xproto::Atom) -> Result<String, Failu
 		.map_err(gone)?
 		.reply()
 		.map_err(failed)?;
-	Ok(String::from_utf8_lossy(&reply.name).into_owned())
+	Ok(String::from_utf8_lossy_owned(reply.name))
 }
 
 /// The product name in the EDID of the monitor's first output

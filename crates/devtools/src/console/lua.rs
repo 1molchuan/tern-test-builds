@@ -1231,7 +1231,7 @@ fn resolve(lua: &Lua, base: &str) -> mlua::Result<Value> {
 		let callee = &base[..open];
 		let name_start = callee
 			.rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$'))
-			.map_or(0, |i| i + 1);
+			.map_or_default(|i| i + 1);
 		let value = match &callee[name_start..] {
 			"$" | "query" | "closest" => Value::UserData(lua.create_userdata(El(NodeId::default()))?),
 			"sheet" => Value::UserData(lua.create_userdata(Sheet(String::new()))?),
@@ -1292,7 +1292,7 @@ fn member_names(lua: &Lua, value: &Value, sep: char) -> Vec<String> {
 		Value::String(_) if sep == ':' => lua
 			.globals()
 			.get::<Table>("string")
-			.map_or_else(|_| Vec::new(), |t| table_keys(&t)),
+			.map_or_default(|t| table_keys(&t)),
 		Value::UserData(ud) if ud.borrow::<El>().is_ok() => pick(EL_FIELDS, EL_METHODS),
 		Value::UserData(ud) if ud.borrow::<Doc>().is_ok() => pick(DOC_FIELDS, DOC_METHODS),
 		Value::UserData(ud) if ud.borrow::<Sheet>().is_ok() => pick(SHEET_FIELDS, SHEET_METHODS),

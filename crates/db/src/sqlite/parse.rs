@@ -195,19 +195,11 @@ impl<'a> Parser<'a> {
 	}
 
 	fn expect_word(&mut self, word: &str) -> Result<()> {
-		if self.eat_word(word) {
-			Ok(())
-		} else {
-			Err(self.error(word))
-		}
+		self.eat_word(word).ok_or_else(|| self.error(word))
 	}
 
 	fn expect(&mut self, kind: Kind, what: &str) -> Result<()> {
-		if self.eat(kind) {
-			Ok(())
-		} else {
-			Err(self.error(what))
-		}
+		self.eat(kind).ok_or_else(|| self.error(what))
 	}
 
 	/// A name: a bare word, a quoted identifier or a string literal, its

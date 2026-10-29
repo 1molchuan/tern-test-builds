@@ -78,10 +78,10 @@ impl Show {
 			Self::Error(e) => ShowKey::Error(e.clone()),
 			Self::Binary => ShowKey::Binary,
 			Self::Empty(t, _) => ShowKey::Empty(t),
-			Self::Diff(d) => ShowKey::Diff(Rc::as_ptr(d) as usize),
-			Self::File(f) => ShowKey::File(Rc::as_ptr(f) as usize),
+			Self::Diff(d) => ShowKey::Diff(Rc::as_ptr(d).addr()),
+			Self::File(f) => ShowKey::File(Rc::as_ptr(f).addr()),
 			Self::Stream(stream) => ShowKey::Stream(*stream),
-			Self::Assets(d) => ShowKey::Assets(Rc::as_ptr(d) as usize),
+			Self::Assets(d) => ShowKey::Assets(Rc::as_ptr(d).addr()),
 		}
 	}
 }
@@ -469,7 +469,7 @@ pub fn sync(app: &mut Tern, id: u64) {
 	let Some(n) = nodes(app, id) else {
 		return;
 	};
-	let reveal = surface(app, id).map_or_else(Reveal::default, |d| d.body.fold.reveal.clone());
+	let reveal = surface(app, id).map_or_default(|d| d.body.fold.reveal.clone());
 	let settings = &app.session.settings.git;
 	let key = BodyKey {
 		show: show.key(),
@@ -591,7 +591,7 @@ fn highlight(app: &mut Tern, id: u64, show: &Show, content_changed: bool) {
 			Show::Stream(stream) => Some(HlSource::Sides(*stream)),
 			Show::Diff(doc) => Some(match &sides {
 				Some((stream, true, ..)) => HlSource::Sides(*stream),
-				_ => HlSource::Hunks(Rc::as_ptr(doc) as usize),
+				_ => HlSource::Hunks(Rc::as_ptr(doc).addr()),
 			}),
 			_ => None,
 		}
@@ -655,8 +655,7 @@ fn rebuild(app: &mut Tern, id: u64, show: &Show, key: BodyKey) {
 	b.pad = font / f32::from(crate::settings::DEFAULT_FONT);
 	if content_changed {
 		b.kx = 0.0;
-		(b.sides, b.regions) =
-			context.map_or((None, Vec::new()), |(sides, regions)| (Some(sides), regions));
+		(b.sides, b.regions) = context.map_or_default(|(sides, regions)| (Some(sides), regions));
 	}
 	if !same_content {
 		b.doc = None;
@@ -749,7 +748,7 @@ fn shape(b: &mut Body, show: &Show, key: &BodyKey) {
 					full
 						.vis
 						.iter()
-						.map(|&v| b.ctx_text(v).map_or(0, |[o, n]| o.len().max(n.len()))),
+						.map(|&v| b.ctx_text(v).map_or_default(|[o, n]| o.len().max(n.len()))),
 				)
 				.max()
 				.unwrap_or(0);
@@ -811,8 +810,8 @@ impl Body {
 				.iter()
 				.rev()
 				.find_map(|r| {
-					let o = r.old.as_ref().map_or(0, |l| l.no);
-					let n = r.new.as_ref().map_or(0, |l| l.no);
+					let o = r.old.as_ref().map_or_default(|l| l.no);
+					let n = r.new.as_ref().map_or_default(|l| l.no);
 					(o > 0 || n > 0).then_some(o.max(n) as usize)
 				})
 				.unwrap_or(0)
@@ -821,9 +820,9 @@ impl Body {
 						.sides
 						.as_ref()
 						.filter(|_| !self.regions.is_empty())
-						.map_or(0, |[old, new]| old.len().max(new.len())),
+						.map_or_default(|[old, new]| old.len().max(new.len())),
 				),
-			None => self.stream.as_ref().map_or(0, Lines::len),
+			None => self.stream.as_ref().map_or_default(Lines::len),
 		};
 		most.to_string().len().max(3)
 	}
@@ -918,7 +917,7 @@ fn cols(app: &mut Tern, id: u64, show: &Show, split: bool) {
 		return;
 	};
 	let n = diff.n;
-	let lines = diff.body.stream.as_ref().map_or(0, Lines::len);
+	let lines = diff.body.stream.as_ref().map_or_default(Lines::len);
 	let ui = &mut app.ui;
 	ui.clear_children(n.cols);
 	match show {
@@ -1584,8 +1583,7 @@ fn code(
 	cuts.sort_unstable();
 	cuts.dedup();
 	let mut tok = 0;
-	for w in cuts.windows(2) {
-		let (a, z) = (w[0], w[1]);
+	for &[a, z] in cuts.array_windows() {
 		while tok < tokens.len() && tokens[tok].1.end <= a {
 			tok += 1;
 		}

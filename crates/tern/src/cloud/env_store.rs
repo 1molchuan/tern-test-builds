@@ -123,7 +123,7 @@ pub(super) fn atomic_write(path: &Path, value: &impl Serialize) -> io::Result<()
 	static NEXT: AtomicU64 = AtomicU64::new(0);
 	let parent = path
 		.parent()
-		.filter(|p| !p.as_os_str().is_empty())
+		.filter(|p| !p.is_empty())
 		.unwrap_or_else(|| Path::new("."));
 	fs::create_dir_all(parent)?;
 	let (temp, mut file) = loop {
@@ -132,11 +132,7 @@ pub(super) fn atomic_write(path: &Path, value: &impl Serialize) -> io::Result<()
 			std::process::id(),
 			NEXT.fetch_add(1, Ordering::Relaxed)
 		));
-		match fs::OpenOptions::new()
-			.write(true)
-			.create_new(true)
-			.open(&temp)
-		{
+		match fs::File::create_new(&temp) {
 			Ok(file) => break (temp, file),
 			Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {},
 			Err(error) => return Err(error),

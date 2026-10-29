@@ -122,7 +122,7 @@ pub fn audit_goldens<A: App>(shard: Shard, args: &[String]) -> Result<Vec<String
 	for file in &files {
 		let scenario = file
 			.file_stem()
-			.map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+			.map_or_default(|s| s.to_string_lossy().into_owned());
 		let mut seen = |session: &mut Session<A>, _: &str| {
 			for (name, doc) in session.documents() {
 				for finding in audit(doc) {

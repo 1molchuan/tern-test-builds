@@ -325,8 +325,8 @@ impl<R: AsyncRead + Unpin + Send> Reader<R> {
 				match opcode {
 					CLOSE => {
 						let code = payload
-							.get(..2)
-							.map_or(NORMAL, |c| u16::from_be_bytes([c[0], c[1]]));
+							.first_chunk()
+							.map_or(NORMAL, |&c| u16::from_be_bytes(c));
 						self.writer.close(code, "").await;
 						return Ok(None);
 					},

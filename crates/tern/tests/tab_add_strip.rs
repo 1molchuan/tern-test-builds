@@ -20,7 +20,7 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 /// How many elements `selector` matches.
 fn count(session: &mut Session<Tern>, selector: &str) -> usize {
 	let dump = run(session, &format!("dump {selector}")).expect("dump");
-	dump["elements"].as_array().map_or(0, Vec::len)
+	dump["elements"].as_array().map_or_default(Vec::len)
 }
 
 /// The first shown element `selector` matches (other tabs' panes keep

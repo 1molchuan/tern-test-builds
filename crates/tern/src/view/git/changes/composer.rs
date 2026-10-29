@@ -140,7 +140,7 @@ fn apply(app: &mut Tern, r: &Refs, s: &State) {
 	let ui = &mut app.ui;
 	ui.toggle_class(r.amend, "on", s.amend);
 	ui.set_attr(r.amend, "aria-checked", if s.amend { "true" } else { "false" });
-	ui.set_text(r.count, &s.len.to_string());
+	ui.set_text(r.count, s.len.format_into(&mut std::fmt::NumBuffer::new()));
 	ui.toggle_class(r.count, "warn", s.len > LIMIT);
 	ui.toggle_class(r.count, "zero", s.len == 0);
 	ui.toggle_class(r.ai, "busy", s.ai);

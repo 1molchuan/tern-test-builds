@@ -18,15 +18,15 @@ use crate::{
 };
 
 fn be16(b: &[u8], at: usize) -> Option<u16> {
-	Some(u16::from_be_bytes(b.get(at..at.checked_add(2)?)?.try_into().ok()?))
+	Some(u16::from_be_bytes(*b.get(at..)?.first_chunk()?))
 }
 
 fn be32(b: &[u8], at: usize) -> Option<u32> {
-	Some(u32::from_be_bytes(b.get(at..at.checked_add(4)?)?.try_into().ok()?))
+	Some(u32::from_be_bytes(*b.get(at..)?.first_chunk()?))
 }
 
 fn be64(b: &[u8], at: usize) -> Option<u64> {
-	Some(u64::from_be_bytes(b.get(at..at.checked_add(8)?)?.try_into().ok()?))
+	Some(u64::from_be_bytes(*b.get(at..)?.first_chunk()?))
 }
 
 /// Whether `bytes` start with a PSD (version 1) or PSB (version 2) header.
@@ -279,9 +279,9 @@ pub fn decode(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
 				let y = i / w;
 				let at = y * row + (i % w) * 4;
 				plane
-					.get(at..at + 4)
-					.and_then(|b| b.try_into().ok())
-					.map_or(0.0, f32::from_be_bytes)
+					.get(at..)
+					.and_then(<[u8]>::first_chunk)
+					.map_or_default(|&b| f32::from_be_bytes(b))
 			};
 			let color = &planes[..document.mode.colors(document.channels)];
 			let linear: Vec<[f32; 4]> = (0..len)
@@ -370,12 +370,12 @@ fn sample8(plane: &[u8], depth: u16, row: usize, width: usize, i: usize) -> u8 {
 			}
 		},
 		8 => plane.get(line + x).copied().unwrap_or(0),
-		16 => be16(plane, line + x * 2).map_or(0, texture::unorm16),
+		16 => be16(plane, line + x * 2).map_or_default(texture::unorm16),
 		_ => {
 			let value = plane
-				.get(line + x * 4..line + x * 4 + 4)
-				.and_then(|b| b.try_into().ok())
-				.map_or(0.0, f32::from_be_bytes);
+				.get(line + x * 4..)
+				.and_then(<[u8]>::first_chunk)
+				.map_or_default(|&b| f32::from_be_bytes(b));
 			texture::unit8(linear_to_srgb(value.clamp(0.0, 1.0)))
 		},
 	}
@@ -389,9 +389,9 @@ fn lab_sample(plane: &[u8], depth: u16, row: usize, width: usize, i: usize, chro
 		8 => f32::from(plane.get(line + x).copied().unwrap_or(0)) / 255.0,
 		16 => f32::from(be16(plane, line + x * 2).unwrap_or(0)) / 65535.0,
 		_ => plane
-			.get(line + x * 4..line + x * 4 + 4)
-			.and_then(|b| b.try_into().ok())
-			.map_or(0.0, f32::from_be_bytes),
+			.get(line + x * 4..)
+			.and_then(<[u8]>::first_chunk)
+			.map_or_default(|&b| f32::from_be_bytes(b)),
 	};
 	if chroma {
 		unit.mul_add(255.0, -128.0)
@@ -539,8 +539,8 @@ fn unpredict(line: &mut [u8], depth: u16, width: usize) {
 		16 => {
 			let mut previous = 0u16;
 			for pair in line.as_chunks_mut::<2>().0 {
-				previous = previous.wrapping_add(u16::from_be_bytes([pair[0], pair[1]]));
-				pair.copy_from_slice(&previous.to_be_bytes());
+				previous = previous.wrapping_add(u16::from_be_bytes(*pair));
+				*pair = previous.to_be_bytes();
 			}
 		},
 		32 => {

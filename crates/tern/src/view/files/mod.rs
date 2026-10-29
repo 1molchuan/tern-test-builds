@@ -669,7 +669,11 @@ fn rezoom(app: &mut Tern) -> bool {
 /// [`rows::stride`] (a pending scroll reveals over the new count; a new zoom
 /// moves every row).
 fn set_rows_len(app: &mut Tern) {
-	let len = app.session.files.root().map_or(0, |r| r.shown().1.len());
+	let len = app
+		.session
+		.files
+		.root()
+		.map_or_default(|r| r.shown().1.len());
 	let stride = rows::stride(app);
 	if let Some(items) = app.tree.items {
 		app.ui.set_uniform_items(items, len, stride);
@@ -692,7 +696,7 @@ fn remember_scroll(app: &mut Tern) {
 		r.scroll = scroll;
 	}
 	app.tree.last_root = key;
-	let to = app.session.files.root().map_or(0.0, |r| r.scroll);
+	let to = app.session.files.root().map_or_default(|r| r.scroll);
 	app.ui.set_scroll(body, 0.0, to * z);
 	app.tree.shown = None;
 	app.tree.head = None;
@@ -1002,7 +1006,7 @@ fn sync_filter(app: &mut Tern) {
 	} else {
 		app.ui.set_attr(filter, "hidden", true);
 	}
-	let text = info.as_ref().map_or("", |(_, t)| t.as_str());
+	let text = info.as_ref().map_or_default(|(_, t)| t.as_str());
 	app.ui.set_text(count, text);
 	if info.is_none() && !focused && !app.ui.input_value(input).is_empty() {
 		app.ui.set_input_value(input, "");
@@ -1068,11 +1072,11 @@ fn rows_key(app: &Tern) -> Option<RowsKey> {
 		mix(r.end as u64);
 	}
 	mix(sel.cursor().map_or(u64::MAX, |c| c as u64));
-	let mut marks: u64 = here(app).map_or(0, |n| u64::from(n.0) + 1);
+	let mut marks: u64 = here(app).map_or_default(|n| u64::from(n.0) + 1);
 	marks = marks.wrapping_mul(31).wrapping_add(app.session.version);
 	marks = marks
 		.wrapping_mul(31)
-		.wrapping_add(files.cut.as_ref().map_or(0, |(_, c)| c.len() as u64));
+		.wrapping_add(files.cut.as_ref().map_or_default(|(_, c)| c.len() as u64));
 	Some(RowsKey {
 		root: files.roots.len(),
 		tree: tree.generation(),
@@ -1198,7 +1202,7 @@ fn clear_stack(app: &mut Tern, i: usize) {
 	for _ in 0..=rows::STICKY {
 		let scroll = app.ui.node(body).scroll[1] / z;
 		let (stack, tops) = rows::stack(flat, scroll, row_h);
-		let bottom = tops.last().map_or(0.0, |t| t + row_h);
+		let bottom = tops.last().map_or_default(|t| t + row_h);
 		if stack.contains(&i) || top >= scroll + bottom - 0.5 {
 			return;
 		}
@@ -1433,7 +1437,7 @@ pub fn poll(app: &mut Tern) {
 			},
 			Effect::Scroll(i) => app.session.files.pending_scroll = Some(i),
 			Effect::Restored => {
-				let to = app.session.files.root().map_or(0.0, |r| r.scroll) * zoom::factor(app);
+				let to = app.session.files.root().map_or_default(|r| r.scroll) * zoom::factor(app);
 				let body = app.tree.body;
 				app.ui.set_scroll(body, 0.0, to);
 			},

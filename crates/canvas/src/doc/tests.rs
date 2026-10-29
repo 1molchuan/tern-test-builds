@@ -107,7 +107,7 @@ fn assert_matches_rebuild(doc: &Doc, rng: &mut Rng) {
 			.iter()
 			.map(|&k| (&doc.shape(k).unwrap().index, k))
 			.collect();
-		assert!(keys.windows(2).all(|w| w[0] < w[1]), "children sorted by (index, id)");
+		assert!(keys.is_sorted_by(|a, b| a < b), "children sorted by (index, id)");
 		listed += kids.len();
 	}
 	assert_eq!(listed, doc.records().shapes().len(), "every shape listed exactly once");

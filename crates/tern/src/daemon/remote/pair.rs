@@ -261,7 +261,7 @@ impl Link {
 /// The bytes of base64url `secret`, when they are a secret's.
 fn decode_secret(secret: &str) -> Option<[u8; SECRET_LEN]> {
 	let bytes = URL_SAFE_NO_PAD.decode(secret).ok()?;
-	<[u8; SECRET_LEN]>::try_from(bytes.as_slice()).ok()
+	bytes.as_array().copied()
 }
 
 /// SHA-256 of `bytes`.
@@ -545,7 +545,7 @@ pub(super) fn authorize(path: &Path, key: &PublicKey, today: &str) -> io::Result
 	if sshkey::authorized_keys(&existing).any(|entry| entry.key.blob() == key.blob()) {
 		return Ok(false);
 	}
-	if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+	if let Some(dir) = path.parent().filter(|d| !d.is_empty()) {
 		stencil_platform::fs::private_dirs()
 			.recursive(true)
 			.create(dir)?;

@@ -183,7 +183,7 @@ impl<'s, 'r, 'a> Shader<'s, 'r, 'a> {
 		let index = self.stage.prim_at(path)?;
 		let name = path
 			.last()
-			.map_or("", |&n| self.stage.names.text(n))
+			.map_or_default(|&n| self.stage.names.text(n))
 			.to_owned();
 		let mut outputs = vec!["outputs:surface".to_owned(), "outputs:mtlx:surface".to_owned()];
 		for prop in self.stage.property_names(&index) {

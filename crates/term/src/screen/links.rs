@@ -85,7 +85,10 @@ impl HyperlinkPool {
 
 	/// The URL of `id`, or the empty string when it is gone.
 	fn raw_url(&self, id: u32) -> &str {
-		self.entries.get(id as usize).map_or("", |e| e.url.as_str())
+		self
+			.entries
+			.get(id as usize)
+			.map_or_default(|e| e.url.as_str())
 	}
 
 	/// The id for (`id`, `url`), adding it to the pool if new. `None` when
@@ -287,7 +290,7 @@ fn remap_line(
 		let key = pool
 			.entries
 			.get(old as usize)
-			.map_or_else(Vec::new, |e| e.key.clone());
+			.map_or_default(|e| e.key.clone());
 		let url = pool.raw_url(old).to_owned();
 		let new = entries.len() as u32;
 		keys.insert(key.clone(), new);

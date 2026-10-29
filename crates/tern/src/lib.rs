@@ -132,7 +132,7 @@ pub fn exe() -> Option<&'static str> {
 			let launcher = exe.with_file_name("tern.com");
 			if launcher.is_file() { launcher } else { exe }
 		};
-		exe.into_os_string().into_string().ok()
+		exe.into_string().ok()
 	});
 	EXE.as_deref()
 }

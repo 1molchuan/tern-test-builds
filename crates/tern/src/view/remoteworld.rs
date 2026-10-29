@@ -561,7 +561,7 @@ fn peer_join(app: &mut Tern, from: &str, identity: &str) -> Result<(), String> {
 	let conn = 1000 + u64::try_from(app.session.peers(id).len()).unwrap_or(0);
 	let since = std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)
-		.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+		.map_or_default(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
 	app.session.stage_peer(id, ClientInfo {
 		conn,
 		identity: Identity { hops: vec![hop] },
@@ -575,11 +575,9 @@ fn peer_join(app: &mut Tern, from: &str, identity: &str) -> Result<(), String> {
 /// Detaches the staged clients from machine `from`.
 fn peer_leave(app: &mut Tern, from: &str) -> Result<(), String> {
 	let id = app.session.current_host();
-	if app.session.drop_peer(id, from) {
-		Ok(())
-	} else {
-		Err(format!("nobody from “{from}” is attached"))
-	}
+	app.session
+		.drop_peer(id, from)
+		.ok_or_else(|| format!("nobody from “{from}” is attached"))
 }
 
 #[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]

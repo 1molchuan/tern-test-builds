@@ -379,11 +379,8 @@ fn list_key(app: &mut Tern, id: u64, ev: &mut stencil_ui::Event) {
 	}
 	let last = editing.shown.len() - 1;
 	let next = match ev.key {
-		Some(Key::Down) => editing.highlighted.map_or(0, |h| (h + 1).min(last)),
-		Some(Key::Up) => match editing.highlighted {
-			Some(h) => h.saturating_sub(1),
-			None => return,
-		},
+		Some(Key::Down) => editing.highlighted.map_or_default(|h| (h + 1).min(last)),
+		Some(Key::Up) if let Some(h) = editing.highlighted => h.saturating_sub(1),
 		_ => return,
 	};
 	ev.prevent();

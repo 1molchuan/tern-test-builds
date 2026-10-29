@@ -383,7 +383,7 @@ fn codes((counts, symbols): ([u8; 16], &[u8])) -> [(u32, u32); 256] {
 
 /// The magnitude category of `v` and its bits as coded.
 const fn category(v: i32) -> (u32, u32) {
-	let size = 32 - v.unsigned_abs().leading_zeros();
+	let size = v.unsigned_abs().bit_width();
 	let bits = if v < 0 {
 		(v - 1) as u32 & ((1 << size) - 1)
 	} else {

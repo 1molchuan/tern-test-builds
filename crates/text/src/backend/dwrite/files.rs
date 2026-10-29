@@ -56,7 +56,7 @@ impl FileRef {
 		let loader = self
 			.loader
 			.cast::<IUnknown>()
-			.map_or(0, |unknown| unknown.as_raw() as usize);
+			.map_or_default(|unknown| unknown.as_raw() as usize);
 		(loader, self.key.clone())
 	}
 

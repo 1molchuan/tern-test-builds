@@ -12,9 +12,8 @@ const MAX_NAME: usize = 96;
 /// The profile's description, trimmed; `None` when it has none or it is
 /// unreadable.
 pub fn name(profile: &[u8]) -> Option<String> {
-	let be32 = |at: usize| -> Option<u32> {
-		Some(u32::from_be_bytes(profile.get(at..at.checked_add(4)?)?.try_into().ok()?))
-	};
+	let be32 =
+		|at: usize| -> Option<u32> { Some(u32::from_be_bytes(*profile.get(at..)?.first_chunk()?)) };
 	let tags = be32(128)? as usize;
 	let (offset, size) = (0..tags.min(profile.len() / 12)).find_map(|i| {
 		let at = 132 + i * 12;
@@ -24,7 +23,7 @@ pub fn name(profile: &[u8]) -> Option<String> {
 	let tag = profile.get(offset..offset.checked_add(size)?)?;
 	let text = match tag.get(..4)? {
 		b"desc" => {
-			let len = u32::from_be_bytes(tag.get(8..12)?.try_into().ok()?) as usize;
+			let len = u32::from_be_bytes(*tag.get(8..)?.first_chunk()?) as usize;
 			let ascii = tag.get(12..12usize.checked_add(len)?)?;
 			let ascii = ascii.split(|&b| b == 0).next().unwrap_or_default();
 			String::from_utf8_lossy(ascii).into_owned()

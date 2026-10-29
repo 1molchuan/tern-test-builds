@@ -354,7 +354,7 @@ pub fn unquote(text: &str) -> Cow<'_, str> {
 	}
 	let quote = char::from(close);
 	let doubled: [u8; 2] = [close, close];
-	if inner.as_bytes().windows(2).any(|w| w == doubled) {
+	if inner.as_bytes().array_windows().any(|&w| w == doubled) {
 		let mut out = String::with_capacity(inner.len());
 		let mut chars = inner.chars().peekable();
 		while let Some(c) = chars.next() {

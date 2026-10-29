@@ -435,7 +435,7 @@ impl State {
 		let now = Instant::now();
 		let gap = now.saturating_duration_since(self.checked.replace(now));
 		if gap < NATIVE_GAP {
-			self.lua_time.set(self.lua_time.get() + gap);
+			self.lua_time.update(|time| time + gap);
 		}
 		if let Some(slice) = self.slicing.borrow().as_ref() {
 			if self.tripped.get() || now >= slice.hard {
@@ -575,7 +575,7 @@ impl Vm {
 	pub fn callback_scope(lua: &Lua) -> u64 {
 		lua.app_data_ref::<Weak<State>>()
 			.and_then(|state| state.upgrade())
-			.map_or(0, |state| state.callback_scope.get())
+			.map_or_default(|state| state.callback_scope.get())
 	}
 
 	/// Whether the innermost hook in this VM was a user command or function

@@ -431,7 +431,7 @@ impl<W: Write> Writer<W> {
 	}
 
 	fn quoted(&mut self, quote: char, text: &str) -> io::Result<()> {
-		let mut buf = [0; 4];
+		let mut buf = [0; char::MAX_LEN_UTF8];
 		let quote = quote.encode_utf8(&mut buf);
 		let doubled = quote.repeat(2);
 		write!(self.out, "{quote}{}{quote}", text.replace(&*quote, &doubled))

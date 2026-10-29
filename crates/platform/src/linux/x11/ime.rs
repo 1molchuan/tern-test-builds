@@ -770,8 +770,9 @@ impl Ime {
 				_ => Vec::new(),
 			};
 			let size = message
-				.get(2..4)
-				.map_or(0, |len| 4 + usize::from(u16::from_ne_bytes([len[0], len[1]])) * 4);
+				.get(2..)
+				.and_then(<[u8]>::first_chunk)
+				.map_or_default(|&len| 4 + usize::from(u16::from_ne_bytes(len)) * 4);
 			if size >= 4
 				&& let Some(packet) = message.get(..size)
 			{
@@ -1441,6 +1442,13 @@ impl<'a> Reader<'a> {
 		Some(bytes)
 	}
 
+	/// The next `N` bytes.
+	fn array<const N: usize>(&mut self) -> Option<[u8; N]> {
+		let bytes = *self.data.get(self.at..)?.first_chunk()?;
+		self.at += N;
+		Some(bytes)
+	}
+
 	/// Skips `len` bytes.
 	const fn skip(&mut self, len: usize) {
 		self.at += len;
@@ -1458,14 +1466,12 @@ impl<'a> Reader<'a> {
 
 	/// A `CARD16`.
 	fn u16(&mut self) -> Option<u16> {
-		self.bytes(2).map(|b| u16::from_ne_bytes([b[0], b[1]]))
+		self.array().map(u16::from_ne_bytes)
 	}
 
 	/// A `CARD32`.
 	fn u32(&mut self) -> Option<u32> {
-		self
-			.bytes(4)
-			.map(|b| u32::from_ne_bytes([b[0], b[1], b[2], b[3]]))
+		self.array().map(u32::from_ne_bytes)
 	}
 
 	/// An `INT32`.
@@ -1686,7 +1692,7 @@ fn decode_ctext(bytes: &[u8]) -> String {
 					(b"%", b'G') => {
 						let rest = &bytes[at..];
 						let end = rest
-							.windows(3)
+							.array_windows()
 							.position(|w| w == b"\x1b%@")
 							.unwrap_or(rest.len());
 						out.flush();

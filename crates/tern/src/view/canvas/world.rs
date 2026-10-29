@@ -366,8 +366,7 @@ fn drag(app: &mut Tern, id: u64, points: &[DVec2]) {
 	let mut time = app.ui.now;
 	CanvasView::edit(app, id, |e, _| {
 		e.pointer_down(&pointer(points[0], time));
-		for pair in points.windows(2) {
-			let (a, b) = (pair[0], pair[1]);
+		for &[a, b] in points.array_windows() {
 			let steps = (a.distance(b) / STEP).ceil().max(1.0) as u32;
 			for step in 1..=steps {
 				time += 8.0;

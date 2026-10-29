@@ -502,7 +502,7 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 		sample(state, cx);
 		changed = true;
 	}
-	cx.again(SAMPLE - state.sampled.map_or(0.0, |at| cx.now - at));
+	cx.again(SAMPLE - state.sampled.map_or_default(|at| cx.now - at));
 	if opened || (state.fresh && cx.due(&mut state.last, EVERY)) {
 		state.last = cx.now;
 		changed = true;

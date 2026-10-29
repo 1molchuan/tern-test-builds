@@ -59,12 +59,11 @@ pub fn columns(lines: &[&str]) -> Option<Columns> {
 		}
 		groups.push((start, end));
 	}
-	if groups.len() < 2 || !groups.windows(2).any(|p| p[1].0 - p[0].1 >= 2) {
+	if groups.len() < 2 || !groups.array_windows().any(|&[(_, e), (s, _)]| s - e >= 2) {
 		return None;
 	}
 	let mut starts = vec![0];
-	for pair in groups.windows(2) {
-		let (prev_end, (mut start, _)) = (pair[0].1, pair[1]);
+	for &[(_, prev_end), (mut start, _)] in groups.array_windows() {
 		while start > prev_end && !blank[start - 1] {
 			start -= 1;
 		}
@@ -534,10 +533,7 @@ mod tests {
 	fn forest(text: &str) -> Vec<String> {
 		let mut forest = Forest::default();
 		for b in text.lines().filter_map(branch) {
-			forest.push(&b, |_| TreeNode {
-				label: vec![span(b.label(), "")],
-				..TreeNode::default()
-			});
+			forest.push(&b, |_| TreeNode { label: vec![span(b.label(), "")], ..TreeNode::default() });
 		}
 		let mut out = Vec::new();
 		outline(&forest.finish(), 0, &mut out);
@@ -596,7 +592,8 @@ k v1
 			"0:k v1",
 			"1:l v1",
 		]);
-		let pnpm = "p@1 /x\n│\n│   dependencies:\n├─┬ a@1\n│ └── b@1\n│\n│   devDependencies:\n└── c@1\n";
+		let pnpm =
+			"p@1 /x\n│\n│   dependencies:\n├─┬ a@1\n│ └── b@1\n│\n│   devDependencies:\n└── c@1\n";
 		assert_eq!(forest(pnpm), [
 			"0:p@1 /x",
 			"1:dependencies:",

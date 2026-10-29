@@ -742,7 +742,7 @@ fn callout_kind(name: &str) -> Option<CalloutKind> {
 
 /// The kind name of a `[!KIND]` marker that is all of `s`.
 fn callout_marker(s: &str) -> Option<&str> {
-	let name = s.strip_prefix("[!")?.strip_suffix(']')?;
+	let name = s.strip_circumfix("[!", ']')?;
 	callout_kind(name).map(|_| name)
 }
 
@@ -779,7 +779,7 @@ fn find_ordered(text: &str) -> Option<RuleMatch> {
 /// `^\s*(\[([( |xX])?\])\s$`.
 fn find_task(text: &str) -> Option<RuleMatch> {
 	let checkbox = trim_space_start(strip_space(text)?);
-	let inner = checkbox.strip_prefix('[')?.strip_suffix(']')?;
+	let inner = checkbox.strip_circumfix('[', ']')?;
 	if !matches!(inner, "" | "(" | " " | "x" | "X") {
 		return None;
 	}
@@ -843,11 +843,11 @@ fn row_bounds(line: &str) -> Option<Vec<Range<usize>>> {
 		return None;
 	}
 	let cells: Vec<Range<usize>> = pipes
-		.windows(2)
-		.map(|w| {
-			let seg = &line[w[0] + 1..w[1]];
-			let s = w[0] + 1 + (seg.len() - seg.trim_start().len());
-			let e = (w[1] - (seg.len() - seg.trim_end().len())).max(s);
+		.array_windows()
+		.map(|&[a, b]| {
+			let seg = &line[a + 1..b];
+			let s = a + 1 + (seg.len() - seg.trim_start().len());
+			let e = (b - (seg.len() - seg.trim_end().len())).max(s);
 			s..e
 		})
 		.collect();
@@ -926,7 +926,7 @@ fn image_tail(r: &str) -> Option<(&str, Option<&str>)> {
 		return None;
 	}
 	let rest = trim_space_start(&r[w..]).strip_suffix(')')?;
-	let title = rest.strip_prefix(['"', '\''])?.strip_suffix(['"', '\''])?;
+	let title = rest.strip_circumfix(['"', '\''], ['"', '\''])?;
 	(!title.is_empty() && !title.contains(is_space)).then_some((src, Some(title)))
 }
 
@@ -944,7 +944,7 @@ fn delimited<'t>(
 ) -> Option<(usize, &'t str)> {
 	let ban = delim.chars().next()?;
 	let body = text.strip_suffix(delim)?;
-	let content_start = body.rfind(ban).map_or(0, |i| i + ban.len_utf8());
+	let content_start = body.rfind(ban).map_or_default(|i| i + ban.len_utf8());
 	let content = &body[content_start..];
 	if content.is_empty() || !blank_ok && content.chars().all(is_space) {
 		return None;

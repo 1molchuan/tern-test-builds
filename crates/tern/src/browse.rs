@@ -424,7 +424,7 @@ pub fn insert_text(cwd: &Path, targets: &[PathBuf]) -> String {
 	let mut out = String::new();
 	for target in targets {
 		let text = match target.strip_prefix(cwd) {
-			Ok(rel) if rel.as_os_str().is_empty() => String::from("."),
+			Ok(rel) if rel.is_empty() => String::from("."),
 			Ok(rel) => rel.to_string_lossy().into_owned(),
 			Err(_) => crate::session::display_path(target),
 		};

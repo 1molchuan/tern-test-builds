@@ -936,7 +936,9 @@ fn unit_card(lines: &[OutputLine]) -> Node {
 
 /// The `CGroup:` tree lines (`├─845 nginx: master`, `│ └─…`) as nested nodes.
 fn cgroup_tree(lines: &[&str]) -> Vec<TreeNode> {
-	let base = lines.first().map_or(0, |l| l.len() - l.trim_start().len());
+	let base = lines
+		.first()
+		.map_or_default(|l| l.len() - l.trim_start().len());
 	let mut roots = Vec::new();
 	let mut stack: Vec<TreeNode> = Vec::new();
 	for line in lines {
@@ -1099,7 +1101,7 @@ enum LogLine<'a> {
 /// `short-monotonic` formats.
 fn log_line(line: &OutputLine) -> LogLine<'_> {
 	let t = line.text.as_str();
-	if let Some(inner) = t.strip_prefix("-- ").and_then(|s| s.strip_suffix(" --")) {
+	if let Some(inner) = t.strip_circumfix("-- ", " --") {
 		return match inner.strip_prefix("Boot ") {
 			Some(id) => LogLine::Boot(id),
 			None if inner == "Reboot" => LogLine::Boot(""),

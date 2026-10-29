@@ -315,7 +315,7 @@ fn picture(app: &mut Tern, args: &Value) -> Result<Answer, String> {
 	}
 	let scale = (SHOT_SIDE / area.w.max(area.h)).min(SHOT_SCALE);
 	let png = canvas::shot(app, id, area, scale as f32)?;
-	let (width, height) = stencil_image::info(&png).map_or((0, 0), |i| (i.width, i.height));
+	let (width, height) = stencil_image::info(&png).map_or_default(|i| (i.width, i.height));
 	let round = script::round;
 	let (x, y, s) = (round(area.x), round(area.y), (scale * 1000.0).round() / 1000.0);
 	let text = format!(

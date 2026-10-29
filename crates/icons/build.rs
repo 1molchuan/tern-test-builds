@@ -89,7 +89,7 @@ fn entry(path: &Path) -> Entry {
 			let mut chars = part.chars();
 			chars
 				.next()
-				.map_or_else(String::new, |c| c.to_ascii_uppercase().to_string() + chars.as_str())
+				.map_or_default(|c| c.to_ascii_uppercase().to_string() + chars.as_str())
 		})
 		.collect();
 	let style = if attr(root, "stroke").is_some() {

@@ -240,7 +240,7 @@ fn conda_label(prefix: &Path, env: Option<&[(String, String)]>) -> String {
 	if var(env, "CONDA_PREFIX").is_some_and(|p| Path::new(&p) == prefix)
 		&& let Some(name) = var(env, "CONDA_DEFAULT_ENV")
 	{
-		return format!("conda: {}", name.to_string_lossy());
+		return format!("conda: {}", name.display());
 	}
 	let parent = prefix.parent().map_or_default(dir_name);
 	if parent == "envs" {

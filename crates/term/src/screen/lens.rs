@@ -16,7 +16,7 @@
 //! by their place, so the nodes a growing output left as they were stay
 //! drawn and only what changed is redrawn.
 
-use std::{fmt::Write as _, path::PathBuf};
+use std::path::PathBuf;
 
 use serde_json::{Map, Value, json};
 
@@ -156,7 +156,7 @@ fn grid_lines(scratch: &Screen, line: &mut OutputLine, emit: &mut dyn FnMut(&Out
 				.iter()
 				.any(|c| !c.is_blank() && !c.ch().is_whitespace())
 		})
-		.map_or(0, |row| row + 1);
+		.map_or_default(|row| row + 1);
 	for row in scratch.grid.range(..used) {
 		push_row(scratch, line, row, emit);
 	}
@@ -179,7 +179,7 @@ fn push_row(
 		row.cells()
 			.iter()
 			.rposition(|c| !c.is_blank())
-			.map_or(0, |i| i + 1)
+			.map_or_default(|i| i + 1)
 	};
 	for (col, cell) in row.cells()[..used].iter().enumerate() {
 		let start = line.text.len();
@@ -544,7 +544,7 @@ impl Screen {
 	pub(crate) fn lens_wait(&self) -> Option<u64> {
 		let cap = self.lens.as_deref().filter(|cap| cap.dirty)?;
 		let tick = u64::try_from(LENS_TICK.as_millis()).unwrap_or(u64::MAX);
-		let due = cap.viewed.map_or(0, |at| at.saturating_add(tick));
+		let due = cap.viewed.map_or_default(|at| at.saturating_add(tick));
 		Some(due.saturating_sub(self.surfaces.clock).max(1))
 	}
 
@@ -572,7 +572,7 @@ impl Screen {
 		let took = surface
 			.and_then(|s| s.doc.get("b"))
 			.and_then(|b| b.age_at(clock))
-			.map_or(0, |a| a.max(0));
+			.map_or_default(|a| a.max(0));
 		let mut ops = Vec::new();
 		cap.flush(&mut ops);
 		if let Some(view) = view
@@ -742,6 +742,7 @@ const fn aborts(mode: u32) -> bool {
 /// Appends `csi` as canonical bytes: the parser reads them back as the same
 /// sequence.
 fn encode_csi(csi: &Csi<'_>, out: &mut String) {
+	let mut buf = std::fmt::NumBuffer::<u32>::new();
 	out.push_str("\x1b[");
 	if let Some(leader) = csi.leader {
 		out.push(char::from(leader));
@@ -754,7 +755,7 @@ fn encode_csi(csi: &Csi<'_>, out: &mut String) {
 			if j > 0 {
 				out.push(':');
 			}
-			let _ = write!(out, "{value}");
+			out.push_str(value.format_into(&mut buf));
 		}
 	}
 	out.extend(csi.intermediates.iter().copied().map(char::from));

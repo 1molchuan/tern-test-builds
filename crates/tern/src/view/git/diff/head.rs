@@ -100,7 +100,7 @@ fn key(app: &Tern, id: u64) -> Option<HeadKey> {
 	let wip = matches!(req.scope, Scope::Staged | Scope::Unstaged);
 	let sides = wip.then(|| {
 		let file = repo.snap.working.files.iter().find(|f| f.path == req.path);
-		file.map_or((false, false), |f| (f.staged.is_some(), f.unstaged.is_some()))
+		file.map_or_default(|f| (f.staged.is_some(), f.unstaged.is_some()))
 	});
 	let busy = repo.running.iter().any(|p| {
 		p.label.starts_with("Stage")
@@ -111,7 +111,7 @@ fn key(app: &Tern, id: u64) -> Option<HeadKey> {
 	let hunks = if file_mode {
 		editor::change_position(app, id).unwrap_or((0, 0))
 	} else {
-		(open.hunk, doc.map_or(0, |d| d.hunks.len()))
+		(open.hunk, doc.map_or_default(|d| d.hunks.len()))
 	};
 	let settings = &app.session.settings.git;
 	let origin = Origin::repo(repo.location());

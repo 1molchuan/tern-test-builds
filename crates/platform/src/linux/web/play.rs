@@ -168,7 +168,7 @@ impl Player {
 				}
 			},
 			Step::Text(text) => {
-				let (command, text) = (glib::c_string("InsertText"), glib::c_string(&text));
+				let (command, text) = (c"InsertText", glib::c_string(&text));
 				// SAFETY: a live view; WebKit copies the command and text.
 				unsafe {
 					(inner

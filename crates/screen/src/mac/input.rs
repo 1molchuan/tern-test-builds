@@ -168,15 +168,13 @@ impl Injector {
 				trusted
 			},
 		};
-		if trusted {
-			Ok(())
-		} else {
-			Err(Failure::new(
+		trusted.ok_or_else(|| {
+			Failure::new(
 				FailureKind::InputPermission,
 				"This Mac does not allow Tern to control it. Open System Settings › Privacy & \
 				 Security › Accessibility and allow Tern.",
-			))
-		}
+			)
+		})
 	}
 
 	/// The events' source, made on first use.
@@ -376,7 +374,7 @@ impl Injector {
 		let flags = self.flags();
 		let mut events = Vec::new();
 		let mut chunk: Vec<u16> = Vec::with_capacity(TEXT_CHUNK);
-		let mut units = [0; 2];
+		let mut units = [0; char::MAX_LEN_UTF16];
 		let mut chars = text.chars().peekable();
 		while let Some(char) = chars.next() {
 			chunk.extend_from_slice(char.encode_utf16(&mut units));

@@ -233,7 +233,7 @@ fn candidates(root: &Map<String, Value>) -> (Vec<Group>, Vec<Item>, bool) {
 		root
 			.get(key)
 			.and_then(Value::as_array)
-			.map_or(&[][..], Vec::as_slice)
+			.map_or_default(Vec::as_slice)
 	};
 	let groups = array("groups")
 		.iter()

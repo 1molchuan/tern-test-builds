@@ -820,7 +820,7 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			Command::Theme => s
 				.themes
 				.get(s.theme(app.dark_slot()))
-				.map_or_else(String::new, |t| t.name.clone()),
+				.map_or_default(|t| t.name.clone()),
 			Command::Appearance(a) if a == s.settings.theme => String::from("Current"),
 			Command::CopyOnSelect => String::from(if s.settings.copy_on_select {
 				"On"
@@ -1122,7 +1122,12 @@ fn render(app: &mut Tern) {
 			}
 		}
 	}
-	let best_of = |g: &str| best.iter().find(|(x, _)| x == g).map_or(0.0, |(_, s)| *s);
+	let best_of = |g: &str| {
+		best
+			.iter()
+			.find(|(x, _)| x == g)
+			.map_or_default(|(_, s)| *s)
+	};
 	hits.sort_by(|a, b| {
 		group_rank(&a.0.group)
 			.cmp(&group_rank(&b.0.group))
@@ -1482,8 +1487,8 @@ fn file_score(query: &str, path: &str) -> f64 {
 		return 0.0;
 	}
 	let name = path.rsplit('/').next().unwrap_or(path);
-	let on_name = fuzzy(q, name).map_or(0.0, |m| m.score * 2.0);
-	let on_path = fuzzy(q, path).map_or(0.0, |m| m.score);
+	let on_name = fuzzy(q, name).map_or_default(|m| m.score * 2.0);
+	let on_path = fuzzy(q, path).map_or_default(|m| m.score);
 	on_name.max(on_path)
 }
 

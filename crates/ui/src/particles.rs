@@ -537,9 +537,7 @@ impl CssParticles {
 		};
 		let tint = style.color(Property::Color);
 		let zoom = style.zoom();
-		let runs = self
-			.runs
-			.get_or_insert_with(|| Box::new(FxHashMap::default()));
+		let runs = self.runs.get_or_insert_default();
 		let run = runs
 			.entry(node)
 			.or_insert_with(|| CssRun::new(parameters, tint, zoom));

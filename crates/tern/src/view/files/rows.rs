@@ -543,7 +543,7 @@ impl Fill<'_> {
 				.rev()
 				.filter(|&(_, &c)| c == b'/')
 				.nth(usize::from(r.span))
-				.map_or(0, |(i, _)| i + 1);
+				.map_or_default(|(i, _)| i + 1);
 			self.text.push_str(&String::from_utf8_lossy(&path[start..]));
 		} else {
 			self.text.push_str(&tree.name_str(tail));
@@ -586,7 +586,7 @@ impl Fill<'_> {
 		let ext = if dir {
 			""
 		} else {
-			ext_at(&slot.name_lc).map_or("", |at| &slot.name_lc[at + 1..])
+			ext_at(&slot.name_lc).map_or_default(|at| &slot.name_lc[at + 1..])
 		};
 		for n in [node, slot.ic] {
 			ui.set_attr(n, "data-name", slot.name_lc.clone());
@@ -951,7 +951,7 @@ fn run(app: &mut Tern, step: Step) {
 		.cut
 		.as_ref()
 		.filter(|(h, _)| *h == root.key.host)
-		.map_or_else(HashSet::new, |(_, paths)| {
+		.map_or_default(|(_, paths)| {
 			paths
 				.iter()
 				.filter_map(|p| stencil_files::proto::rel_of(&root.key.path, p))
@@ -1042,7 +1042,7 @@ fn sticky(
 	let (rows, tops) = stack(fill.flat, scroll, stencil_kit::TREE_ROW);
 	let bottom = tops
 		.last()
-		.map_or(0.0, |t| t + stencil_kit::TREE_ROW)
+		.map_or_default(|t| t + stencil_kit::TREE_ROW)
 		.max(0.0);
 	let clip = if bottom > 0.0 {
 		Value::ClipInset(Box::new(InsetRect {

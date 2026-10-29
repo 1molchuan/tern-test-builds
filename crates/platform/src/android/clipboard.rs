@@ -281,10 +281,10 @@ fn description_types(env: &mut Env<'_>, description: &JObject<'_>) -> Result<Vec
 				.l()?;
 			string(env, kind)
 		})?;
-		if let Some(kind) = kind {
-			if !types.contains(&kind) {
-				types.push(kind);
-			}
+		if let Some(kind) = kind
+			&& !types.contains(&kind)
+		{
+			types.push(kind);
 		}
 	}
 	Ok(types)

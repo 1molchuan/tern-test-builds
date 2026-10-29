@@ -163,9 +163,9 @@ pub(crate) fn compile() -> Vec<u8> {
 /// offsets and string table, each sized up to the last slot the entry fills.
 #[cfg(not(target_arch = "wasm32"))]
 fn standard_sections() -> (Vec<u8>, Vec<u16>, Vec<u16>, Vec<u8>) {
-	let mut bools = vec![0u8; last_index(Kind::Bool).map_or(0, |i| i as usize + 1)];
-	let mut nums = vec![u16::MAX; last_index(Kind::Num).map_or(0, |i| i as usize + 1)];
-	let mut offsets = vec![u16::MAX; last_index(Kind::Str).map_or(0, |i| i as usize + 1)];
+	let mut bools = vec![0u8; last_index(Kind::Bool).map_or_default(|i| i as usize + 1)];
+	let mut nums = vec![u16::MAX; last_index(Kind::Num).map_or_default(|i| i as usize + 1)];
+	let mut offsets = vec![u16::MAX; last_index(Kind::Str).map_or_default(|i| i as usize + 1)];
 	let mut strings = Vec::new();
 
 	for cap in table::CAPS {
@@ -659,7 +659,7 @@ fn os_name() -> String {
 		.take_while(|c| **c != 0)
 		.map(|c| *c as u8)
 		.collect();
-	String::from_utf8_lossy(&bytes).into_owned()
+	String::from_utf8_lossy_owned(bytes)
 }
 
 /// The name of the operating system where there is no `uname` (Rust's
@@ -758,9 +758,8 @@ mod tests {
 	/// answer had no value.
 	fn answer_value(info: &QueryInfo, name: &str) -> Option<String> {
 		let reply = query_with(info, &[name]);
-		let value = reply
-			.strip_prefix(&format!("\x1bP1+r{}=", hex::encode(name.as_bytes())))?
-			.strip_suffix("\x1b\\")?;
+		let value =
+			reply.strip_circumfix(&format!("\x1bP1+r{}=", hex::encode(name.as_bytes())), "\x1b\\")?;
 		String::from_utf8(hex::decode(value.as_bytes())?).ok()
 	}
 
@@ -846,10 +845,7 @@ mod tests {
 	fn xtgettcap_reports_the_os_name() {
 		let reply = query(&["query-os-name"]);
 		let prefix = format!("\x1bP1+r{}=", hex::encode(b"query-os-name"));
-		let name = reply
-			.strip_prefix(&prefix)
-			.and_then(|v| v.strip_suffix("\x1b\\"))
-			.expect("framed");
+		let name = reply.strip_circumfix(&prefix, "\x1b\\").expect("framed");
 		assert!(!name.is_empty(), "the system has a name");
 		assert_eq!(hex::decode(name.as_bytes()).as_deref(), Some(os_name().as_bytes()));
 	}

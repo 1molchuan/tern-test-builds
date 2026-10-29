@@ -336,10 +336,10 @@ fn override_destination(plan: &mut Plan, primary: usize, dir: &str) {
 				.cwd
 				.strip_prefix(&plan.roots[primary].path)
 				.unwrap_or_else(|_| Path::new(""));
-			pane.dir = if relative.as_os_str().is_empty() {
+			pane.dir = if relative.is_empty() {
 				dir.clone()
 			} else {
-				format!("{}/{}", dir.trim_end_matches('/'), relative.to_string_lossy())
+				format!("{}/{}", dir.trim_end_matches('/'), relative.display())
 			};
 		}
 	}

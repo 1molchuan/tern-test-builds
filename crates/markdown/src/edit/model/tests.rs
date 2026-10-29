@@ -245,7 +245,7 @@ fn resolve_reflects_the_document_structure() {
 		let r = d.resolve(pos);
 		assert_eq!(r.depth(), depth, "depth at {pos}");
 		assert_eq!(r.parent_offset(), offset, "offset at {pos}");
-		let text = |n: Option<Node>| n.map_or_else(String::new, |n| n.text_content());
+		let text = |n: Option<Node>| n.map_or_default(|n| n.text_content());
 		assert_eq!(text(r.node_before()), before, "before {pos}");
 		assert_eq!(text(r.node_after()), after, "after {pos}");
 	}

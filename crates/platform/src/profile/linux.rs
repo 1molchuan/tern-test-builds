@@ -316,11 +316,7 @@ fn parse_frame(frame: &str) -> Option<(Name<'_>, Option<&str>)> {
 		Name::Symbol(symbol)
 	} else if let Some(module) = module.filter(|_| !dso.starts_with('[')) {
 		Name::Address { module, ip }
-	} else if let Some(kind) = dso
-		.strip_prefix('[')
-		.and_then(|d| d.strip_suffix(']'))
-		.filter(|d| *d != "unknown")
-	{
+	} else if let Some(kind) = dso.strip_circumfix('[', ']').filter(|d| *d != "unknown") {
 		// Unnamed kernel or vDSO code: its addresses tell the user nothing.
 		Name::Symbol(if dso.starts_with("[kernel.") {
 			"[kernel]"
@@ -362,7 +358,7 @@ fn module(dso: &str) -> Option<&str> {
 	if dso.starts_with("[kernel.") {
 		return Some("kernel");
 	}
-	if let Some(inner) = dso.strip_prefix('[').and_then(|d| d.strip_suffix(']')) {
+	if let Some(inner) = dso.strip_circumfix('[', ']') {
 		return Some(inner);
 	}
 	Some(dso.rsplit('/').next().unwrap_or(dso))
@@ -449,7 +445,7 @@ fn drain(pipe: Option<ChildStderr>) -> Option<JoinHandle<String>> {
 			let mut bytes = Vec::new();
 			let _ = pipe.by_ref().take(STDERR_CAP).read_to_end(&mut bytes);
 			let _ = io::copy(&mut pipe, &mut io::sink());
-			String::from_utf8_lossy(&bytes).into_owned()
+			String::from_utf8_lossy_owned(bytes)
 		})
 		.ok()
 }

@@ -320,7 +320,7 @@ impl Screen {
 		}
 		let text = String::from_utf8_lossy(&self.pager).into_owned();
 		let mut out: Vec<u8> = Vec::with_capacity(text.len() + text.len() / cols.max(1) + 1);
-		let mut buffer = [0u8; 4];
+		let mut buffer = [0u8; char::MAX_LEN_UTF8];
 		let mut count: i32 = 0;
 		let mut chars = text.chars().peekable();
 		while let Some(ch) = chars.next() {
@@ -383,7 +383,7 @@ impl Screen {
 					out.push_str("\x1b]8;;\x1b\\");
 				} else if let Some(url) = self.hyperlink(link) {
 					out.push_str("\x1b]8;id=");
-					out.push_str(&link.to_string());
+					out.push_str(link.format_into(&mut std::fmt::NumBuffer::new()));
 					out.push(';');
 					out.push_str(url);
 					out.push_str("\x1b\\");
@@ -768,7 +768,7 @@ fn utf8_start(bytes: &[u8]) -> usize {
 /// Copies the rest of an escape sequence (the `[`-CSI or `]`-OSC kind) from
 /// `chars` into `out`.
 fn copy_escape_sequence(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, out: &mut Vec<u8>) {
-	let mut buffer = [0u8; 4];
+	let mut buffer = [0u8; char::MAX_LEN_UTF8];
 	let Some(&kind) = chars.peek() else {
 		return;
 	};
@@ -854,14 +854,19 @@ fn write_color(color: Color, foreground: bool, out: &mut String) {
 
 /// The `;5;n` or `;2;r;g;b` tail of a color.
 fn write_color_body(color: Color, out: &mut String) {
-	use std::fmt::Write as _;
+	let mut buf = std::fmt::NumBuffer::new();
 	match color {
 		Color::Default => {},
 		Color::Indexed(index) => {
-			let _ = write!(out, ";5;{index}");
+			out.push_str(";5;");
+			out.push_str(index.format_into(&mut buf));
 		},
-		Color::Rgb(Rgb8([red, green, blue])) => {
-			let _ = write!(out, ";2;{red};{green};{blue}");
+		Color::Rgb(Rgb8(rgb)) => {
+			out.push_str(";2");
+			for channel in rgb {
+				out.push(';');
+				out.push_str(channel.format_into(&mut buf));
+			}
 		},
 	}
 }

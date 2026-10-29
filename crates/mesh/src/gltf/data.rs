@@ -90,7 +90,7 @@ impl<'a> Data<'a> {
 
 	/// Counts data that could not be read.
 	pub fn skip(&self) {
-		self.skipped.set(self.skipped.get() + 1);
+		self.skipped.update(|n| n + 1);
 	}
 
 	/// The file `path` (resolved), or None: listed in the requires when
@@ -441,7 +441,7 @@ impl Uri {
 	pub fn new(uri: &str) -> Self {
 		let Some(rest) = uri.strip_prefix("data:") else {
 			let decoded = if uri.contains('%') {
-				String::from_utf8_lossy(&percent_decode(uri)).into_owned()
+				String::from_utf8_lossy_owned(percent_decode(uri))
 			} else {
 				uri.to_owned()
 			};

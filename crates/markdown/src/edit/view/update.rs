@@ -571,13 +571,7 @@ fn pieces(
 	let text = child.text_str();
 	let mut out = SmallVec::new();
 	let mut at = 0;
-	let floor = |mut i: usize| {
-		i = i.min(len);
-		while !text.is_char_boundary(i) {
-			i -= 1;
-		}
-		i
-	};
+	let floor = |i: usize| text.floor_char_boundary(i.min(len));
 	for (range, deco) in decos {
 		let start = floor(range.start.saturating_sub(off));
 		let end = floor(range.end.saturating_sub(off));
@@ -1048,13 +1042,11 @@ impl Updater {
 		{
 			last = r.tree.get(l).children.last().copied();
 		}
-		let needs = match last {
-			None => true,
-			Some(l) => r
-				.tree
+		let needs = last.is_none_or(|l| {
+			r.tree
 				.node(l)
-				.is_none_or(|n| !n.is_text() || n.text_str().ends_with('\n')),
-		};
+				.is_none_or(|n| !n.is_text() || n.text_str().ends_with('\n'))
+		});
 		if !needs {
 			return;
 		}

@@ -385,7 +385,7 @@ impl Cx<'_> {
 		let fill = paint(item.style.fill.as_ref());
 		let stroke = item.style.stroke.as_ref();
 		let stroke_color = stroke.and_then(|s| paint(Some(&s.paint)));
-		let stroke_width = stroke.map_or(0.0, |s| s.width.max(0.0)) as f32;
+		let stroke_width = stroke.map_or_default(|s| s.width.max(0.0)) as f32;
 		let class = item.class_name.as_deref().unwrap_or_default();
 		let line_color = stroke_color
 			.or(fill)
@@ -444,7 +444,7 @@ impl Cx<'_> {
 					stroke:     Stroke { color: paper, ..Stroke::default() },
 					fill:       None,
 					label:      Label {
-						text:  text.as_ref().map_or_else(String::new, |t| t.plain.clone()),
+						text:  text.as_ref().map_or_default(|t| t.plain.clone()),
 						style: text_style(text.as_ref(), Align::Center, VAlign::Middle),
 					},
 					fill_style: Default::default(),
@@ -623,7 +623,7 @@ fn text_box(
 ) -> Node {
 	let corners = [DVec2::ZERO, size];
 	let text = Text {
-		text:     text.map_or_else(String::new, |t| t.plain.clone()),
+		text:     text.map_or_default(|t| t.plain.clone()),
 		w:        size.x,
 		h:        size.y,
 		style:    text_style(text, Align::Start, VAlign::Top),
@@ -711,7 +711,7 @@ fn head_of(end: &FreeformConnectorEndpoint) -> Head {
 
 /// A connector's route from its routing name, or from its path's curves.
 fn route_of(routing: Option<&str>, path: Option<&FreeformPath>) -> Route {
-	let routing = routing.map_or_else(String::new, str::to_ascii_lowercase);
+	let routing = routing.map_or_default(str::to_ascii_lowercase);
 	let curved = path.is_some_and(|p| {
 		p.commands.iter().any(|c| {
 			matches!(c, FreeformPathCommand::Quadratic { .. } | FreeformPathCommand::Cubic { .. })
@@ -728,7 +728,7 @@ fn route_of(routing: Option<&str>, path: Option<&FreeformPath>) -> Route {
 
 /// A local path's on-curve points, finite only.
 fn path_points(path: Option<&FreeformPath>) -> Vec<DVec2> {
-	path.map_or_else(Vec::new, |path| {
+	path.map_or_default(|path| {
 		path
 			.commands
 			.iter()
@@ -787,7 +787,7 @@ mod tests {
 	}
 
 	fn assert_ordered(shapes: &[&Shape]) {
-		assert!(shapes.windows(2).all(|w| w[0].index < w[1].index), "keys ascend back to front");
+		assert!(shapes.is_sorted_by(|a, b| a.index < b.index), "keys ascend back to front");
 	}
 
 	#[test]

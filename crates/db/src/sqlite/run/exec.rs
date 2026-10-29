@@ -108,14 +108,14 @@ impl Run {
 	/// still runs to its end.
 	pub fn line(conn: &Conn, text: &str, cursor: usize) -> Self {
 		let cursor = cursor.min(text.len());
-		let line_start = text[..cursor].rfind('\n').map_or(0, |i| i + 1);
+		let line_start = text[..cursor].rfind('\n').map_or_default(|i| i + 1);
 		let line_end = text[cursor..].find('\n').map_or(text.len(), |i| cursor + i);
 		let line_end = if text[..line_end].ends_with('\r') {
 			line_end - 1
 		} else {
 			line_end
 		};
-		let from = text[..line_start].rfind(';').map_or(0, |i| i + 1);
+		let from = text[..line_start].rfind(';').map_or_default(|i| i + 1);
 		Self::new(conn, text.to_owned(), from, line_end)
 	}
 

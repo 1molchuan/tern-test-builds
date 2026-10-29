@@ -381,7 +381,7 @@ impl Decoder {
 				.map(|b| (enc, b.len())),
 			None => sniff_bom(head),
 		};
-		let skip = bom.map_or(0, |(_, len)| len);
+		let skip = bom.map_or_default(|(_, len)| len);
 		self.bom = bom.is_some();
 		self.encoding = bom.map_or_else(|| self.fixed.unwrap_or(UTF_8), |(enc, _)| enc);
 		// The held bytes after the BOM are the text's first bytes.
@@ -409,7 +409,7 @@ impl Decoder {
 		mut block: &[u8],
 		last: bool,
 	) -> Result<Option<std::ops::Range<usize>>, Restart> {
-		let base = block.as_ptr() as usize;
+		let base = block.as_ptr().addr();
 		let held = self.held.1;
 		if held > 0 {
 			// Join the held bytes with the block's leading continuation bytes.
@@ -451,7 +451,7 @@ impl Decoder {
 			},
 			Err(_) => return self.fail(),
 		};
-		let start = block.as_ptr() as usize - base;
+		let start = block.as_ptr().addr() - base;
 		if self.out.is_empty() {
 			return Ok(Some(start..start + valid));
 		}

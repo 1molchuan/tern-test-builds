@@ -65,19 +65,10 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 
 /// Removes and returns the timers due at `now`.
 pub fn due(state: &State, now: Instant) -> Vec<(Instant, Ready)> {
-	let mut timers = state.timers.borrow_mut();
-	let mut due = Vec::new();
-	timers.retain(|t| {
-		if t.due > now {
-			return true;
-		}
-		due.push((t.due, Ready {
-			hook:  "timer",
-			scope: t.scope,
-			func:  t.func.clone(),
-			args:  Vec::new(),
-		}));
-		false
-	});
-	due
+	state
+		.timers
+		.borrow_mut()
+		.extract_if(.., |t| t.due <= now)
+		.map(|t| (t.due, Ready { hook: "timer", scope: t.scope, func: t.func, args: Vec::new() }))
+		.collect()
 }

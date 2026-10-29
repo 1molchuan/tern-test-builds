@@ -223,10 +223,7 @@ impl Overlay for Permission {
 				}
 				Step::Stay
 			},
-			Action::Activate(item) => match item_key(&item).parse::<usize>() {
-				Ok(i) => self.pick(i),
-				Err(_) => Step::Stay,
-			},
+			Action::Activate(item) if let Ok(i) = item_key(&item).parse::<usize>() => self.pick(i),
 			Action::Act(act) if act == "deny" => self.reject(),
 			Action::Act(act) if act == "choose" => self.pick(self.selected),
 			_ => Step::Stay,

@@ -75,7 +75,7 @@ impl PatchHunk<'_> {
 	/// with its leading space).
 	pub fn context(&self) -> &[u8] {
 		let inner = &self.header[2.min(self.header.len())..];
-		find(inner, b"@@").map_or(&[], |at| &inner[at + 2..])
+		find(inner, b"@@").map_or_default(|at| &inner[at + 2..])
 	}
 }
 

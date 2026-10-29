@@ -214,17 +214,13 @@ struct Peak(
 
 impl Peak {
 	fn push(&mut self, at: f64, value: f64) {
-		while self.0.back().is_some_and(|&(_, v)| v <= value) {
-			self.0.pop_back();
-		}
+		while self.0.pop_back_if(|&mut (_, v)| v <= value).is_some() {}
 		self.0.push_back((at, value));
 	}
 
 	/// Forgets the values pushed before `since`.
 	fn expire(&mut self, since: f64) {
-		while self.0.front().is_some_and(|&(at, _)| at < since) {
-			self.0.pop_front();
-		}
+		while self.0.pop_front_if(|&mut (at, _)| at < since).is_some() {}
 	}
 
 	fn most(&self) -> Option<f64> {
@@ -235,7 +231,7 @@ impl Peak {
 /// Adds `step` to the travel a frame sends, which takes the step's time,
 /// place, phases and modifiers.
 fn add(travel: &mut Option<Report>, step: Report) {
-	let sum = travel.map_or([0.0; 2], |t| t.delta);
+	let sum = travel.map_or_default(|t| t.delta);
 	*travel = Some(Report { delta: [sum[0] + step.delta[0], sum[1] + step.delta[1]], ..step });
 }
 

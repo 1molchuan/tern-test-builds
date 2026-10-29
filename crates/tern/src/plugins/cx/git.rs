@@ -255,7 +255,7 @@ fn repo_json(snap: &Snapshot) -> Json {
 	let branch = snap.branches.iter().find(|b| b.current);
 	json!({"root": snap.path, "branch": snap.head.branch(), "head": snap.head.oid(),
 		"upstream": branch.and_then(|b| b.upstream.as_deref()),
-		"ahead": branch.map_or(0, |b| b.ahead), "behind": branch.map_or(0, |b| b.behind),
+		"ahead": branch.map_or_default(|b| b.ahead), "behind": branch.map_or_default(|b| b.behind),
 		"operation": snap.operation.as_ref().map(|op| op.kind.as_str())})
 }
 

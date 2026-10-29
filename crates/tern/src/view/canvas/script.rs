@@ -1153,7 +1153,7 @@ fn style_edits(edit: &Map<String, Value>) -> Result<Vec<(&'static str, StyleEdit
 
 /// A color by its palette name (any case) or as `#rrggbb[aa]`.
 fn color(key: &str, value: &Value) -> Result<Color, String> {
-	let word = value.as_str().map_or("", str::trim);
+	let word = value.as_str().map_or_default(str::trim);
 	if let Some(&swatch) = Swatch::ALL
 		.iter()
 		.find(|s| s.name().eq_ignore_ascii_case(word))

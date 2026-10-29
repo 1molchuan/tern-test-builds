@@ -364,17 +364,18 @@ impl Ftc {
 		if !self.bypass.is_empty() {
 			field(&mut out, "pw", STANDARD.encode(self.bypass.as_bytes()).as_bytes());
 		}
+		let mut num = std::fmt::NumBuffer::new();
 		if self.quiet != 0 {
-			field(&mut out, "q", self.quiet.to_string().as_bytes());
+			field(&mut out, "q", self.quiet.format_into(&mut num).as_bytes());
 		}
 		if self.mtime != -1 {
-			field(&mut out, "mod", self.mtime.to_string().as_bytes());
+			field(&mut out, "mod", self.mtime.format_into(&mut num).as_bytes());
 		}
 		if self.permissions != -1 {
-			field(&mut out, "prm", self.permissions.to_string().as_bytes());
+			field(&mut out, "prm", self.permissions.format_into(&mut num).as_bytes());
 		}
 		if self.size != -1 {
-			field(&mut out, "sz", self.size.to_string().as_bytes());
+			field(&mut out, "sz", self.size.format_into(&mut num).as_bytes());
 		}
 		if !self.name.is_empty() {
 			field(&mut out, "n", STANDARD.encode(self.name.as_bytes()).as_bytes());
@@ -668,7 +669,7 @@ fn relative_path(target: &Path, base: &Path) -> PathBuf {
 		out.push("..");
 	}
 	out.extend(target_parts.map(Component::as_os_str));
-	if out.as_os_str().is_empty() {
+	if out.is_empty() {
 		PathBuf::from(".")
 	} else {
 		out
@@ -739,7 +740,7 @@ fn mtime_nanos(meta: &Metadata) -> i64 {
 			.modified()
 			.ok()
 			.and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-			.map_or(0, |since| since.as_nanos() as i64)
+			.map_or_default(|since| since.as_nanos() as i64)
 	}
 }
 
@@ -807,24 +808,19 @@ fn set_mode(path: &Path, mode: u32, symlink: bool) -> io::Result<()> {
 fn set_times(path: &Path, nanos: i64, symlink: bool) -> io::Result<()> {
 	#[cfg(unix)]
 	{
-		let stamp = libc::timespec {
-			tv_sec:  nanos.div_euclid(1_000_000_000),
-			tv_nsec: nanos.rem_euclid(1_000_000_000) as _,
-		};
-		let times = [stamp, stamp];
-		let bytes = path_to_c_string(path)?;
-		let flags = if symlink {
-			libc::AT_SYMLINK_NOFOLLOW
+		let since = Duration::from_nanos(nanos.unsigned_abs());
+		let time = if nanos < 0 {
+			std::time::UNIX_EPOCH - since
 		} else {
-			0
+			std::time::UNIX_EPOCH + since
 		};
-		// SAFETY: the path is a live NUL terminated string and `times` is an
-		// array of two timestamps, as utimensat requires.
-		let rc = unsafe { libc::utimensat(libc::AT_FDCWD, bytes.as_ptr(), times.as_ptr(), flags) };
-		if rc == 0 {
-			Ok(())
+		let times = std::fs::FileTimes::new()
+			.set_accessed(time)
+			.set_modified(time);
+		if symlink {
+			std::fs::set_times_nofollow(path, times)
 		} else {
-			Err(io::Error::last_os_error())
+			std::fs::set_times(path, times)
 		}
 	}
 	#[cfg(not(unix))]
@@ -1036,7 +1032,7 @@ impl DestFile {
 	/// Creates the parent directories of the file.
 	fn make_parent_dirs(&self) -> io::Result<()> {
 		if let Some(parent) = self.name.parent()
-			&& !parent.as_os_str().is_empty()
+			&& !parent.is_empty()
 		{
 			std::fs::create_dir_all(parent)?;
 		}
@@ -2146,7 +2142,7 @@ impl Transfers {
 						let file_id = session
 							.active
 							.as_ref()
-							.map_or_else(String::new, |file| file.file_id.clone());
+							.map_or_default(|file| file.file_id.clone());
 						if errors {
 							let error = TransferError::from_io(&err, "Failed to read data from file")
 								.for_file(&file_id);

@@ -671,14 +671,12 @@ impl Install {
 			.arg(staged_bundle(root)?)
 			.output()
 			.map_err(|e| format!("Couldn't check the update's signature: {e}"))?;
-		if verified.status.success() {
-			Ok(())
-		} else {
-			Err(format!(
+		verified.status.success().ok_or_else(|| {
+			format!(
 				"The update isn't signed like this Tern: {}",
 				String::from_utf8_lossy(&verified.stderr).trim()
-			))
-		}
+			)
+		})
 	}
 
 	/// The names of the entries an update replaces (their set-aside copies
@@ -918,15 +916,13 @@ fn unpack(archive: &Path, root: &Path) -> Result<(), String> {
 		.output()
 		.map_err(|e| format!("Couldn't unpack the update: {e}"))?;
 	tracing::debug!(
-		program = %command.get_program().to_string_lossy(),
+		program = %command.get_program().display(),
 		status = %output.status,
 		"update unpacker exited"
 	);
-	if output.status.success() {
-		Ok(())
-	} else {
-		Err(format!("Couldn't unpack the update: {}", String::from_utf8_lossy(&output.stderr).trim()))
-	}
+	output.status.success().ok_or_else(|| {
+		format!("Couldn't unpack the update: {}", String::from_utf8_lossy(&output.stderr).trim())
+	})
 }
 
 /// The executable's size and modification time: which build is on disk.
@@ -1903,7 +1899,7 @@ fn claim_restart(dir: &Path, key: &str, now: SystemTime) -> io::Result<bool> {
 		}
 	}
 	let claim = dir.join(format!("{PREFIX}{key}"));
-	let create = || File::options().write(true).create_new(true).open(&claim);
+	let create = || File::create_new(&claim);
 	match create() {
 		Ok(_) => Ok(true),
 		Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {

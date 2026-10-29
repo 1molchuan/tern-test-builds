@@ -1592,10 +1592,7 @@ pub fn run(app: &mut Tern, origin: &Origin, action: Action) {
 				.repos
 				.get(&origin.root)
 				.and_then(|r| r.detail.clone());
-			let (summary, body) = detail.map_or_else(
-				|| (String::new(), String::new()),
-				|d| (d.subject.clone(), d.body.clone()),
-			);
+			let (summary, body) = detail.map_or_default(|d| (d.subject.clone(), d.body.clone()));
 			dialog::open(app, origin, Form::EditMessage { summary, body });
 		},
 		Action::CopySha(id) => menus::copy(app, &id),

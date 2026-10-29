@@ -161,7 +161,7 @@ impl Builder {
 		if code && let Some(t) = node.first_child().and_then(Node::text) {
 			// Code is one text node: cut it to the lines on screen.
 			let rel = |p: usize| p.saturating_sub(start).min(t.len());
-			let lo = t[..rel(from)].rfind('\n').map_or(0, |i| i + 1);
+			let lo = t[..rel(from)].rfind('\n').map_or_default(|i| i + 1);
 			let hi = t[rel(to).max(lo)..]
 				.find('\n')
 				.map_or(t.len(), |i| rel(to).max(lo) + i);
@@ -287,7 +287,7 @@ pub fn publish<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, text: &stenc
 		.editor
 		.view()
 		.pos_at_coords(ui, x, view.y.max(column.y) + 1.0)
-		.map_or(0, |p| p.pos);
+		.map_or_default(|p| p.pos);
 	let to = ed
 		.editor
 		.view()
@@ -301,7 +301,7 @@ pub fn publish<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, text: &stenc
 		let sel = ed.editor.state().selection;
 		(window.at_of(sel.anchor()), window.at_of(sel.head()))
 	};
-	let first = window.segs.first().map_or(0, |s| s.pos);
+	let first = window.segs.first().map_or_default(|s| s.pos);
 	let start_line = text.byte_to_line(ed.editor.offset_of(first).min(text.len()));
 	ui.set_edit_text(root, AccessibleText {
 		text: b.text,
@@ -327,7 +327,7 @@ fn line_rects<A: 'static>(
 			.editor
 			.view()
 			.node_dom(line.block)
-			.map_or_else(gfx::Rect::default, |dom| paint::client_rect(ui, dom));
+			.map_or_default(|dom| paint::client_rect(ui, dom));
 		let rect = if line.whole {
 			block
 		} else {

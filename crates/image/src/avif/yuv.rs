@@ -756,7 +756,7 @@ mod tests {
 		let reds: Vec<u8> = out.iter().map(|px| px.0[0]).collect();
 		// Red falls monotonically across the row, the inner pixels between
 		// the outer ones.
-		assert!(reds.windows(2).all(|w| w[0] > w[1]), "{reds:?}");
+		assert!(reds.is_sorted_by(|a, b| a > b), "{reds:?}");
 		// A crop converts the same pixels.
 		let crop = convert(&planes, None, cicp, false, PixelRect::new(1, 0, 2, 1));
 		assert_eq!(crop, out[1..3]);

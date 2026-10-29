@@ -44,8 +44,10 @@ pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
 		return Ok(());
 	}
 	let error = io::Error::last_os_error();
+	if error.kind() == io::ErrorKind::AlreadyExists {
+		return Err(occupied(to));
+	}
 	match error.raw_os_error() {
-		Some(libc::EEXIST) => Err(occupied(to)),
 		Some(libc::EINVAL | libc::ENOSYS) => {
 			if fs::symlink_metadata(to).is_ok() {
 				return Err(occupied(to));

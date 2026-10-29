@@ -191,9 +191,9 @@ impl GpuTimer {
 			if let Ok(bytes) = slot.buf.slice(..).get_mapped_range() {
 				let stamp = |at: usize| {
 					bytes
-						.get(at..at + 8)
-						.and_then(|b| <[u8; 8]>::try_from(b).ok())
-						.map_or(0, u64::from_le_bytes)
+						.get(at..)
+						.and_then(<[u8]>::first_chunk)
+						.map_or_default(|&b| u64::from_le_bytes(b))
 				};
 				let (t0, t1) = (stamp(0), stamp(8));
 				if t1 > t0 {

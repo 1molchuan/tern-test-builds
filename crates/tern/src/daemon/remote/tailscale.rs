@@ -385,7 +385,7 @@ fn get(
 	stream
 		.limit(remaining(deadline)?)
 		.map_err(|e| e.to_string())?;
-	let auth = token.map_or_else(String::new, |token| {
+	let auth = token.map_or_default(|token| {
 		let basic = STANDARD.encode(format!(":{token}"));
 		format!("Authorization: Basic {basic}\r\n")
 	});
@@ -418,7 +418,7 @@ fn get(
 		response.extend_from_slice(&buf[..n]);
 	}
 	let split = response
-		.windows(4)
+		.array_windows()
 		.position(|w| w == b"\r\n\r\n")
 		.ok_or_else(|| format!("malformed answer: {}", bounded::head(&response)))?;
 	let body = &response[split + 4..];

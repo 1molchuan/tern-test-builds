@@ -1377,7 +1377,7 @@ fn grip_down(app: &mut Tern, id: u64, ev: &mut Event) {
 		.session
 		.pane(id)
 		.and_then(Pane::notebook)
-		.map_or(0, |b| b.sheet_width);
+		.map_or_default(|b| b.sheet_width);
 	app.ui.add_class(ev.current, "dragging");
 	if let Some(view) = app.stage.notebook_mut(id) {
 		view.grip = Some((ev.x, f32::from(width)));

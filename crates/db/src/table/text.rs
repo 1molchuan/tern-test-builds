@@ -8,6 +8,8 @@
 //! served sorts rely on, see [`crate::table::cell::Order::Years`]); other
 //! years get a sign (`-0044-03-15`, `+10000-01-01`).
 
+use std::fmt::NumBuffer;
+
 use arrow_array::{Array, cast::AsArray, types::*};
 use arrow_schema::{DataType, IntervalUnit, TimeUnit};
 
@@ -109,7 +111,7 @@ pub fn json(array: &dyn Array, row: usize, out: &mut String) {
 		T::UInt8 => int(out, array.as_primitive::<UInt8Type>().value(row)),
 		T::UInt16 => int(out, array.as_primitive::<UInt16Type>().value(row)),
 		T::UInt32 => int(out, array.as_primitive::<UInt32Type>().value(row)),
-		T::UInt64 => int(out, array.as_primitive::<UInt64Type>().value(row)),
+		T::UInt64 => uint(out, array.as_primitive::<UInt64Type>().value(row)),
 		T::Float16 => float(out, array.as_primitive::<Float16Type>().value(row).to_f64()),
 		T::Float32 => float(out, f64::from(array.as_primitive::<Float32Type>().value(row))),
 		T::Float64 => float(out, array.as_primitive::<Float64Type>().value(row)),
@@ -288,19 +290,11 @@ const fn civil(days: i64) -> (i64, u64, u64) {
 }
 
 /// Appends `value` in decimal, zero-padded to `width` digits.
-fn digits(out: &mut String, mut value: u64, width: usize) {
-	let mut buf = [b'0'; 20];
-	let mut i = buf.len();
-	loop {
-		i -= 1;
-		buf[i] = b'0' + (value % 10) as u8;
-		value /= 10;
-		if value == 0 {
-			break;
-		}
-	}
-	out.extend(std::iter::repeat_n('0', width.saturating_sub(buf.len() - i)));
-	out.extend(buf[i..].iter().map(|&b| char::from(b)));
+fn digits(out: &mut String, value: u64, width: usize) {
+	let mut buf = NumBuffer::new();
+	let text = value.format_into(&mut buf);
+	out.extend(std::iter::repeat_n('0', width.saturating_sub(text.len())));
+	out.push_str(text);
 }
 
 fn hex(byte: u8, out: &mut String) {
@@ -309,9 +303,13 @@ fn hex(byte: u8, out: &mut String) {
 	out.push(char::from(HEX[usize::from(byte & 0xf)]));
 }
 
-fn int(out: &mut String, value: impl std::fmt::Display) {
-	use std::fmt::Write as _;
-	let _ = write!(out, "{value}");
+fn int(out: &mut String, value: impl Into<i64>) {
+	let value: i64 = value.into();
+	out.push_str(value.format_into(&mut NumBuffer::new()));
+}
+
+fn uint(out: &mut String, value: u64) {
+	out.push_str(value.format_into(&mut NumBuffer::new()));
 }
 
 /// A JSON number, `null` when not finite. `Debug` keeps exponents short

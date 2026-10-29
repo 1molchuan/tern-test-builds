@@ -266,7 +266,7 @@ fn build(
 	}
 	let row = target.and_then(|t| rows.iter().position(|r| r.key == t.0));
 	let detail = selected.map(|sel| {
-		let path = target.map_or_else(Vec::new, chain);
+		let path = target.map_or_default(chain);
 		let path = path
 			.iter()
 			.filter_map(|id| nodes.get(id).map(|n| (id, n)))

@@ -681,7 +681,7 @@ impl Popup {
 				// Type-ahead: the next row whose label starts with `ch`.
 				let entries = self.entries_at(level);
 				let count = entries.len();
-				let start = active.map_or(0, |index| index + 1);
+				let start = active.map_or_default(|index| index + 1);
 				let next = (0..count)
 					.map(|offset| (start + offset) % count)
 					.find(|&index| {
@@ -931,7 +931,7 @@ pub fn ensure_style(document: &Document, id: &str, css: &str) {
 fn viewport(document: &Document) -> (f64, f64) {
 	document
 		.document_element()
-		.map_or((0.0, 0.0), |root| (f64::from(root.client_width()), f64::from(root.client_height())))
+		.map_or_default(|root| (f64::from(root.client_width()), f64::from(root.client_height())))
 }
 
 /// Start of a panel of `size` along an axis of `extent`: at `preferred`

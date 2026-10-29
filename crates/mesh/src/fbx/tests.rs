@@ -1299,7 +1299,12 @@ fn malformed_and_truncated_input() {
 	// A corrupt compressed array: the mesh has nothing to draw.
 	let mut corrupt =
 		binary(&single(geometry(2, TRIANGLE.to_vec(), vec![0, 1, -3], vec![])), 7400, true);
-	let at = corrupt.windows(8).position(|w| w == b"Vertices").unwrap() + 8 + 13;
+	let at = corrupt
+		.array_windows()
+		.position(|w| w == b"Vertices")
+		.unwrap()
+		+ 8
+		+ 13;
 	corrupt[at..at + 4].copy_from_slice(&[0xff; 4]);
 	assert!(matches!(parse_bytes(&corrupt), Err(Error::Empty)));
 }
@@ -1315,7 +1320,7 @@ fn unknown_property_types_are_skipped() {
 		7400,
 		false,
 	);
-	let at = bytes.windows(4).position(|w| w == b"Misc").unwrap() + 4;
+	let at = bytes.array_windows().position(|w| w == b"Misc").unwrap() + 4;
 	bytes[at] = b'Q';
 	let mesh = parse_bytes(&bytes).unwrap();
 	assert_eq!(mesh.stats.triangles, 1);

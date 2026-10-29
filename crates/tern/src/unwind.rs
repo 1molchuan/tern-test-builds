@@ -34,13 +34,13 @@ pub fn isolate<T>(
 	id: u64,
 	restore: impl FnOnce() -> T + UnwindSafe,
 ) -> Option<T> {
-	ISOLATING.set(ISOLATING.get() + 1);
+	ISOLATING.update(|n| n + 1);
 	let restored = catch_unwind(move || {
 		#[cfg(test)]
 		assert!(TRIP.get() != Some((step, id)), "test trip: step {step} of pane {id}");
 		restore()
 	});
-	ISOLATING.set(ISOLATING.get().saturating_sub(1));
+	ISOLATING.update(|n| n.saturating_sub(1));
 	match restored {
 		Ok(value) => Some(value),
 		Err(payload) => {

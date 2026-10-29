@@ -86,10 +86,7 @@ impl Document {
 	/// The caret the app reported (at least a point wide), where the IME
 	/// places its candidates; empty while text input is off.
 	pub fn caret(&self) -> Rect {
-		let caret = self
-			.input
-			.as_ref()
-			.map_or_else(Rect::default, |input| input.caret);
+		let caret = self.input.as_ref().map_or_default(|input| input.caret);
 		Rect { width: caret.width.max(1.0), ..caret }
 	}
 
@@ -376,7 +373,7 @@ impl Document {
 			.rposition(|&(_, x)| x <= at.x)
 			.unwrap_or(0)
 			.min(stops.len().saturating_sub(2));
-		let start = stops.get(index).map_or(0, |stop| stop.0);
+		let start = stops.get(index).map_or_default(|stop| stop.0);
 		let end = stops.get(index + 1).map_or(start, |stop| stop.0);
 		(to_utf16(&field.text, start), to_utf16(&field.text, end))
 	}
@@ -431,13 +428,7 @@ impl Document {
 /// boundaries.
 fn ordered(field: &TextField) -> (usize, usize) {
 	let (a, b) = field.selection;
-	let floor = |at: usize| {
-		let mut at = at.min(field.text.len());
-		while !field.text.is_char_boundary(at) {
-			at -= 1;
-		}
-		at
-	};
+	let floor = |at: usize| field.text.floor_char_boundary(at);
 	(floor(a.min(b)), floor(a.max(b)))
 }
 
@@ -448,12 +439,12 @@ fn contains(rect: Rect, at: Point) -> bool {
 
 /// The byte offset a line starts at.
 fn start_of(line: &TextLine) -> usize {
-	line.stops.first().map_or(0, |stop| stop.0)
+	line.stops.first().map_or_default(|stop| stop.0)
 }
 
 /// The byte offset a line ends at.
 fn end_of(line: &TextLine) -> usize {
-	line.stops.last().map_or(0, |stop| stop.0)
+	line.stops.last().map_or_default(|stop| stop.0)
 }
 
 /// The line byte `at` is on: the last starting at or before it (the end of
@@ -511,11 +502,7 @@ pub fn utf16_len(text: &str) -> usize {
 /// The UTF-16 offset of byte `at` of `text` (clamped to its length and
 /// floored to a character boundary).
 fn to_utf16(text: &str, at: usize) -> usize {
-	let mut at = at.min(text.len());
-	while !text.is_char_boundary(at) {
-		at -= 1;
-	}
-	utf16_len(&text[..at])
+	utf16_len(&text[..text.floor_char_boundary(at)])
 }
 
 /// The part of `text` between UTF-16 offsets `start` and `end`.

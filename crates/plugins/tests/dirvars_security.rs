@@ -85,7 +85,7 @@ fn collect(rt: &Runtime, done: impl Fn(&[Out]) -> bool) -> Vec<Out> {
 
 fn frame(outs: &[Out]) -> bool {
 	outs.iter().any(
-		|out| matches!(out, Out::PaneBytes { bytes, .. } if bytes.windows(6).any(|s| s == b"tsp;f;")),
+		|out| matches!(out, Out::PaneBytes { bytes, .. } if bytes.array_windows().any(|s| s == b"tsp;f;")),
 	)
 }
 

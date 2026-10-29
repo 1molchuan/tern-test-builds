@@ -471,10 +471,7 @@ impl Lease {
 	/// Takes the lease at `path`, or `None` while another handle (in this
 	/// process or another) holds it.
 	pub fn take(path: &Path) -> io::Result<Option<Self>> {
-		if let Some(parent) = path
-			.parent()
-			.filter(|parent| !parent.as_os_str().is_empty())
-		{
+		if let Some(parent) = path.parent().filter(|parent| !parent.is_empty()) {
 			fs::create_dir_all(parent)?;
 		}
 		let file = fs::OpenOptions::new()
@@ -513,7 +510,7 @@ fn stamp(path: &Path) -> Stamp {
 }
 
 fn read_store<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> Result<T, ScheduleError> {
-	if path.as_os_str().is_empty() {
+	if path.is_empty() {
 		return Ok(T::default());
 	}
 	match fs::read(path) {
@@ -524,13 +521,10 @@ fn read_store<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> Result<T, 
 }
 
 fn atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), ScheduleError> {
-	if path.as_os_str().is_empty() {
+	if path.is_empty() {
 		return Ok(());
 	}
-	if let Some(parent) = path
-		.parent()
-		.filter(|parent| !parent.as_os_str().is_empty())
-	{
+	if let Some(parent) = path.parent().filter(|parent| !parent.is_empty()) {
 		fs::create_dir_all(parent)?;
 	}
 	let temp = path.with_extension(format!("{}.tmp", std::process::id()));
@@ -636,7 +630,7 @@ impl Schedule {
 		let mut changed = false;
 		let mut triggers = Vec::new();
 		let defs_stamp = stamp(&self.defs_path);
-		if !self.defs_path.as_os_str().is_empty() && (force || defs_stamp != self.defs_stamp) {
+		if !self.defs_path.is_empty() && (force || defs_stamp != self.defs_stamp) {
 			let mut defs: Definitions = read_store(&self.defs_path)?;
 			defs.tasks.sort_by_key(|task| task.id);
 			if !defs.tasks.iter().any(|task| task.id == TaskId(0)) {
@@ -658,7 +652,7 @@ impl Schedule {
 			changed = true;
 		}
 		let runs_stamp = stamp(&self.runs_path);
-		if !self.runs_path.as_os_str().is_empty() && (force || runs_stamp != self.runs_stamp) {
+		if !self.runs_path.is_empty() && (force || runs_stamp != self.runs_stamp) {
 			self.runtime = read_store(&self.runs_path)?;
 			for state in self.runtime.values_mut() {
 				state.runs.truncate(10);
@@ -750,7 +744,7 @@ impl Schedule {
 		self
 			.runtime
 			.get(&id)
-			.map_or(&[], |state| state.runs.as_slice())
+			.map_or_default(|state| state.runs.as_slice())
 	}
 
 	/// The next wall-clock run, excluding event expirations and paused tasks.
@@ -776,13 +770,13 @@ impl Schedule {
 
 	/// The number of consecutive failures.
 	pub fn failure_count(&self, id: TaskId) -> u32 {
-		self.runtime.get(&id).map_or(0, |state| state.failures)
+		self.runtime.get(&id).map_or_default(|state| state.failures)
 	}
 
 	/// The cumulative number of quiet checks, independent of the ten-run history
 	/// limit.
 	pub fn quiet_count(&self, id: TaskId) -> u64 {
-		self.runtime.get(&id).map_or(0, |state| state.quiet)
+		self.runtime.get(&id).map_or_default(|state| state.quiet)
 	}
 
 	/// The check's persisted JSON state, or null before its first update.
@@ -806,11 +800,12 @@ impl Schedule {
 	}
 
 	fn require(&self, id: TaskId) -> Result<(), ScheduleError> {
-		if self.defs.tasks.iter().any(|task| task.id == id) {
-			Ok(())
-		} else {
-			Err(invalid(format!("id: task {} not found", id.0)))
-		}
+		self
+			.defs
+			.tasks
+			.iter()
+			.any(|task| task.id == id)
+			.ok_or_else(|| invalid(format!("id: task {} not found", id.0)))
 	}
 
 	/// Inserts `TaskId::NEW` or replaces an existing task without losing its
@@ -1436,12 +1431,7 @@ mod tests {
 		assert_eq!(loaded.state(b), serde_json::json!({"count": 4}));
 		assert_eq!(loaded.runs(b).len(), 10);
 		assert_eq!(loaded.quiet_count(b), 12);
-		assert!(
-			loaded
-				.runs(b)
-				.windows(2)
-				.all(|pair| pair[0].at >= pair[1].at)
-		);
+		assert!(loaded.runs(b).is_sorted_by(|x, y| x.at >= y.at));
 		assert!(second.reload());
 		assert!(
 			second

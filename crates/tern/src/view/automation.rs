@@ -1050,26 +1050,21 @@ pub fn forget_gone(app: &mut Tern) {
 		return;
 	}
 	automation.blocks.retain(|d| !gone(d.block));
-	let (closed, opening): (Vec<Opening>, Vec<Opening>) = std::mem::take(&mut automation.opening)
-		.into_iter()
-		.partition(|o| gone(o.block));
-	automation.opening = opening;
-	let mut lost = Vec::new();
-	automation.waiting.retain(|_, waiting| {
-		let kept = !gone(waiting.block());
-		if !kept {
-			match &*waiting {
-				Waiting::Relay { to, block, .. }
-				| Waiting::Read { to, block }
-				| Waiting::Act { to, block, .. }
-				| Waiting::Steps { to, block, .. } => {
-					lost.push((to.clone(), *block));
-				},
-				Waiting::Arm { .. } | Waiting::Own { .. } => {},
-			}
-		}
-		kept
-	});
+	let closed: Vec<Opening> = automation
+		.opening
+		.extract_if(.., |o| gone(o.block))
+		.collect();
+	let lost: Vec<_> = automation
+		.waiting
+		.extract_if(|_, waiting| gone(waiting.block()))
+		.filter_map(|(_, waiting)| match waiting {
+			Waiting::Relay { to, block, .. }
+			| Waiting::Read { to, block }
+			| Waiting::Act { to, block, .. }
+			| Waiting::Steps { to, block, .. } => Some((to, block)),
+			Waiting::Arm { .. } | Waiting::Own { .. } => None,
+		})
+		.collect();
 	for Opening { to, .. } in closed {
 		reply(app, &to, Err(Fail::new("failed", "the browser block closed before its page opened")));
 	}

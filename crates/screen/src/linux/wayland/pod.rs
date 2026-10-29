@@ -406,7 +406,7 @@ fn first_value(kind: u32, body: &[u8]) -> Option<(u32, &[u8])> {
 
 /// The native-endian `u32` at `at`.
 fn word(bytes: &[u8], at: usize) -> Option<u32> {
-	Some(u32::from_ne_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+	Some(u32::from_ne_bytes(*bytes.get(at..)?.first_chunk()?))
 }
 
 #[cfg(test)]

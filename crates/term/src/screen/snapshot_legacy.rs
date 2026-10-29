@@ -86,11 +86,7 @@ pub(super) fn screen_v5(bytes: &[u8], config: Config) -> Result<Screen, Corrupt>
 		s.cwd = Some(r.str()?.into());
 	}
 	for stack in &mut s.key_flags {
-		let entries = r
-			.take(KeyFlagStack::DEPTH)?
-			.try_into()
-			.map_err(|_| Corrupt)?;
-		*stack = KeyFlagStack::from_entries(entries);
+		*stack = KeyFlagStack::from_entries(r.array()?);
 	}
 	s.cursor_shape = shape_from(r.u8()?)?;
 	s.cursor_shape_set = r.bool()?;

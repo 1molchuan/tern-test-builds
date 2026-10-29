@@ -839,7 +839,7 @@ fn describe(command: &Command) -> String {
 	let program = PathBuf::from(command.get_program());
 	let program = program
 		.file_name()
-		.map_or_else(String::new, |p| p.to_string_lossy().into_owned());
+		.map_or_default(|p| p.to_string_lossy().into_owned());
 	let mut args = command.get_args().map(|a| a.to_string_lossy());
 	let mut subcommand = args.next();
 	if subcommand.as_deref() == Some("-C") {

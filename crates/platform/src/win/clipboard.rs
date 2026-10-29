@@ -5,7 +5,7 @@
 //! line breaks; the app sees `\n` like on macOS.
 
 use std::{
-	mem, ptr, slice,
+	ptr, slice,
 	sync::{Arc, LazyLock},
 	thread,
 	time::Duration,
@@ -471,8 +471,9 @@ fn encode_png(image: &Image) -> Option<Vec<u8>> {
 fn decode_dib(bytes: &[u8]) -> Option<(u32, u32, Vec<Rgba8>)> {
 	let u32_at = |offset: usize| {
 		bytes
-			.get(offset..offset + 4)
-			.map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+			.get(offset..)
+			.and_then(<[u8]>::first_chunk)
+			.map(|&b| u32::from_le_bytes(b))
 	};
 	let header = u32_at(0)? as usize;
 	let (width, height) = (u32_at(4)? as i32, u32_at(8)? as i32);
@@ -618,7 +619,7 @@ pub fn global_text(data: HANDLE) -> Option<String> {
 /// A new movable global memory block holding a copy of `items` (the caller
 /// owns it), or `None` when allocation fails.
 pub fn global<T: Copy>(items: &[T]) -> Option<HGLOBAL> {
-	let bytes = mem::size_of_val(items);
+	let bytes = size_of_val(items);
 	// SAFETY: plain allocation; checked for null below.
 	let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.max(1)) };
 	if memory.is_null() {

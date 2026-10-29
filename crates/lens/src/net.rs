@@ -295,7 +295,7 @@ impl Ping {
 
 	/// Records a probe: its RTT, or `None` when lost.
 	fn sample(&mut self, seq: Option<u64>, rtt: Option<f64>) {
-		let seq = seq.map_or_else(String::new, |s| format!("#{s} "));
+		let seq = seq.map_or_default(|s| format!("#{s} "));
 		let entry = if let Some(t) = rtt {
 			self.replies += 1;
 			self.sum += t;
@@ -981,10 +981,7 @@ fn dig_view(texts: &[&str]) -> Option<Node> {
 	let mut current: Option<usize> = None;
 	let (mut rcode, mut stats, mut errors) = (None, Vec::new(), Vec::new());
 	for &line in texts {
-		if let Some(title) = line
-			.strip_prefix(";; ")
-			.and_then(|l| l.strip_suffix(" SECTION:"))
-		{
+		if let Some(title) = line.strip_circumfix(";; ", " SECTION:") {
 			sections.push((title, Vec::new()));
 			current = Some(sections.len() - 1);
 		} else if line.is_empty() {
@@ -1268,7 +1265,7 @@ fn traceroute(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<
 			let tok = toks[i];
 			if tok == "*" {
 				*lost += 1;
-			} else if let Some(ip) = tok.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
+			} else if let Some(ip) = tok.strip_circumfix('(', ')') {
 				if let Some(last) = hop.hosts.last_mut() {
 					last.1 = (last.0 != ip).then(|| ip.to_owned());
 				}
@@ -1366,10 +1363,7 @@ fn mtr(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<Node> {
 			notes: Vec::new(),
 		});
 	}
-	let head = match source {
-		Some(s) => vec![span("from ", "muted"), span(s, "strong")],
-		None => Vec::new(),
-	};
+	let head = source.map_or_default(|s| vec![span("from ", "muted"), span(s, "strong")]);
 	trace_view(head, &hops, true)
 }
 
@@ -1434,7 +1428,7 @@ fn trace_view(mut head: Vec<Span>, hops: &[Hop], mtr: bool) -> Option<Node> {
 				loss_tone(h.loss),
 			)]];
 			if mtr {
-				row.push(vec![span(h.sent.map_or_else(String::new, |s| s.to_string()), "num")]);
+				row.push(vec![span(h.sent.map_or_default(|s| s.to_string()), "num")]);
 				row.push(latency(h.rtt.map(|r| r[0])));
 			}
 			row.push(latency(h.rtt.map(|r| r[1])));

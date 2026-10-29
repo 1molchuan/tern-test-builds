@@ -233,10 +233,9 @@ pub(super) fn inventory(
 					let mut public = match PublicKey::from_blob(&blob) {
 						Ok(public) => public,
 						Err(error) => {
-							let name = sshkey::Reader::new(&blob).string().map_or_else(
-								|_| String::new(),
-								|name| String::from_utf8_lossy(name).into_owned(),
-							);
+							let name = sshkey::Reader::new(&blob)
+								.string()
+								.map_or_default(|name| String::from_utf8_lossy(name).into_owned());
 							skipped.push(Skipped {
 								key:    format!("{name} {comment}"),
 								reason: format!("unreadable public key: {error}"),
@@ -351,7 +350,7 @@ impl std::fmt::Display for Reject {
 /// options Tern cannot honor left out); none when it is missing.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub(super) fn authorized_keys(path: &Path) -> Vec<PublicKey> {
-	std::fs::read_to_string(path).map_or_else(|_| Vec::new(), |text| parse_authorized_keys(&text))
+	std::fs::read_to_string(path).map_or_default(|text| parse_authorized_keys(&text))
 }
 
 /// The keys in `authorized_keys` text that may log in (entries with options
@@ -604,8 +603,7 @@ mod tests {
 
 	/// The keys the `authorized_keys` line in `path.pub` authorizes.
 	fn authorized(path: &Path) -> Vec<PublicKey> {
-		let mut pub_path = path.as_os_str().to_owned();
-		pub_path.push(".pub");
+		let pub_path = path.with_added_extension("pub");
 		parse_authorized_keys(&std::fs::read_to_string(pub_path).expect("public key"))
 	}
 

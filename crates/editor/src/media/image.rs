@@ -1233,7 +1233,7 @@ fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		},
 		Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End if plain => {
 			with(app, id, |ui, v| {
-				let h = v.camera.as_ref().map_or(0.0, |c| c.view()[1]);
+				let h = v.camera.as_ref().map_or_default(|c| c.view()[1]);
 				let dy = match key {
 					Key::Up => NUDGE,
 					Key::Down => -NUDGE,

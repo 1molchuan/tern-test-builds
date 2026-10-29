@@ -778,7 +778,7 @@ impl Win {
 	/// Installs `menu`'s accelerators (Linux shows no menu bar).
 	pub fn set_menu(&self, menu: Option<&Menu>) {
 		*self.menu.borrow_mut() =
-			menu.map_or_else(Vec::new, |menu| resolve(menu, Target::Linux, &self.app_name));
+			menu.map_or_default(|menu| resolve(menu, Target::Linux, &self.app_name));
 	}
 
 	/// Ends a context menu the app drew in its document: runs `chosen` as
@@ -1180,7 +1180,7 @@ impl Win {
 			if !matches!(button, MouseButton::Back | MouseButton::Forward) {
 				self.webviews.blur();
 			}
-			seat.buttons.set(seat.buttons.get() | bit);
+			seat.buttons.update(|held| held | bit);
 			let press = Press::next(self.last_press.get(), now(), pos, button, MULTI_CLICK);
 			self.last_press.set(Some(press));
 			self.pressing.set(true);
@@ -1196,7 +1196,7 @@ impl Win {
 			if seat.buttons.get() & bit == 0 {
 				return;
 			}
-			seat.buttons.set(seat.buttons.get() & !bit);
+			seat.buttons.update(|held| held & !bit);
 			self.dispatch(Event::PointerUp { pos, button, pointer: Pointer::MOUSE, mods });
 		}
 	}

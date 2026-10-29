@@ -102,8 +102,8 @@ use stencil_image::Format;
 
 use crate::model::{
 	Attachment, Block, CardAction, Compaction, CompactionStatus, Entry, Failure, Notice, PlanBody,
-	PlanDoc, TermBuf, Thinking, Tokens, Tone, Tool, ToolStatus, Turn, TurnStatus, User,
-	assistant_only, meta_name, meta_parent,
+	PlanDoc, Thinking, Tokens, Tone, Tool, ToolStatus, Turn, TurnStatus, User, assistant_only,
+	meta_name, meta_parent,
 };
 
 /// Where a tool call lives.
@@ -140,7 +140,7 @@ fn slot_mut(turn: &mut Turn, slot: Slot) -> Option<&mut Tool> {
 pub fn now_ms() -> u64 {
 	SystemTime::now()
 		.duration_since(UNIX_EPOCH)
-		.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+		.map_or_default(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// One entry with its identity and revision.
@@ -1104,7 +1104,7 @@ impl Transcript {
 					call = format!("{id}#{n}");
 				}
 				let owner = owner.and_then(|owner| self.agents.iter().rev().find(|a| a.id == owner));
-				let depth = owner.map_or(0, |owner| owner.depth + 1);
+				let depth = owner.map_or_default(|owner| owner.depth + 1);
 				let parent = owner.map(|owner| owner.call.clone());
 				let mut tool = Tool::new(call.clone(), now);
 				tool.given = Some("Agent".to_owned());
@@ -1182,7 +1182,7 @@ impl Transcript {
 	/// The roster row of `agent`.
 	fn subagent_row(&self, agent: &Agent) -> SubagentRow {
 		let tool = self.tool(&agent.call);
-		let tools = tool.map_or(0, |tool| {
+		let tools = tool.map_or_default(|tool| {
 			tool
 				.children
 				.iter()
@@ -1195,11 +1195,11 @@ impl Transcript {
 			name: agent.name.clone(),
 			task: agent.task.clone(),
 			status,
-			started: tool.map_or(0, |tool| tool.started),
+			started: tool.map_or_default(|tool| tool.started),
 			took: tool.and_then(|tool| tool.took),
 			tools,
 			depth: agent.depth,
-			output: tool.map_or_else(String::new, |tool| tool.said.clone()),
+			output: tool.map_or_default(|tool| tool.said.clone()),
 			session: agent.id.clone(),
 			cancellable: agent.cancellable && !status.settled(),
 		}
@@ -1250,7 +1250,7 @@ impl Transcript {
 		let start = turn.blocks[..i]
 			.iter()
 			.rposition(|b| !read(b))
-			.map_or(0, |p| p + 1);
+			.map_or_default(|p| p + 1);
 		let len = turn.blocks[start..].iter().take_while(|&b| read(b)).count();
 		match &turn.blocks[start] {
 			Block::Tool(first) if len > 1 => Some(first.id.clone()),
@@ -1880,7 +1880,7 @@ impl Transcript {
 		let summary = update
 			.summary
 			.as_opt_ref()
-			.map(|blocks| blocks.map_or_else(String::new, |blocks| summary_text(blocks)));
+			.map(|blocks| blocks.map_or_default(|blocks| summary_text(blocks)));
 		let error = update.error.as_opt_ref().map(Option::<&String>::cloned);
 		self.with_compaction(&id, now, |c| {
 			if let Some(status) = status {
@@ -2094,9 +2094,7 @@ impl Transcript {
 	fn session_message(&mut self, envelope: Option<&str>, message: acp::SessionMessage) {
 		let text = match message.content.as_opt_ref() {
 			None => RelayText::Keep,
-			Some(blocks) => {
-				RelayText::Replace(blocks.map_or_else(String::new, |b| message_text(b.as_slice())))
-			},
+			Some(blocks) => RelayText::Replace(blocks.map_or_default(|b| message_text(b.as_slice()))),
 		};
 		let id = message.message_id.0.to_string();
 		let (sender, recipient) =
@@ -2284,7 +2282,7 @@ fn plan_file(uri: &str) -> Option<String> {
 		tracing::warn!(path = path.as_str(), %err, "plan file unreadable");
 		return None;
 	}
-	Some(String::from_utf8_lossy(&bytes).into_owned())
+	Some(String::from_utf8_lossy_owned(bytes))
 }
 
 /// The absolute path a local `file://` URI names (`%XX` escapes decoded).
@@ -2595,13 +2593,11 @@ fn merge_meta(tool: &mut Tool, meta: Option<&acp::Meta>) {
 	for (key, value) in meta {
 		match key.as_str() {
 			"terminal_output" => {},
-			"claudeCode" => match (tool.meta.get_mut(key), value) {
-				(Some(Value::Object(old)), Value::Object(new)) => {
-					old.extend(new.iter().map(|(k, v)| (k.clone(), v.clone())));
-				},
-				_ => {
-					tool.meta.insert(key.clone(), value.clone());
-				},
+			"claudeCode"
+				if let (Some(Value::Object(old)), Value::Object(new)) =
+					(tool.meta.get_mut(key), value) =>
+			{
+				old.extend(new.iter().map(|(k, v)| (k.clone(), v.clone())));
 			},
 			_ => {
 				tool.meta.insert(key.clone(), value.clone());
@@ -2637,13 +2633,13 @@ fn terminal_meta(tool: &mut Tool, meta: &acp::Meta) {
 			.map(str::to_owned)
 	};
 	if let Some(info) = meta.get("terminal_info") {
-		let buf = tool.term.get_or_insert_with(TermBuf::default);
+		let buf = tool.term.get_or_insert_default();
 		if let Some(id) = id_of(info) {
 			buf.id = id;
 		}
 	}
 	if let Some(out) = meta.get("terminal_output") {
-		let buf = tool.term.get_or_insert_with(TermBuf::default);
+		let buf = tool.term.get_or_insert_default();
 		if let Some(id) = id_of(out) {
 			buf.id = id;
 		}
@@ -2652,7 +2648,7 @@ fn terminal_meta(tool: &mut Tool, meta: &acp::Meta) {
 		}
 	}
 	if let Some(exit) = meta.get("terminal_exit") {
-		let buf = tool.term.get_or_insert_with(TermBuf::default);
+		let buf = tool.term.get_or_insert_default();
 		buf.exit = exit
 			.get("exit_code")
 			.and_then(Value::as_i64)

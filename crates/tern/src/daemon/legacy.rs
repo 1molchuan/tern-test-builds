@@ -194,7 +194,13 @@ impl<'a> Reader<'a> {
 
 	/// The next `N` bytes as an array.
 	fn array<const N: usize>(&mut self) -> Result<[u8; N], DecodeError> {
-		self.take(N)?.try_into().map_err(|_| DecodeError::Malformed)
+		let out = self
+			.buf
+			.get(self.at..)
+			.and_then(<[u8]>::first_chunk)
+			.ok_or(DecodeError::Malformed)?;
+		self.at += N;
+		Ok(*out)
 	}
 
 	/// One byte.

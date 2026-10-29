@@ -602,13 +602,13 @@ impl Palette {
 				if !parts.len().is_multiple_of(2) {
 					return replies;
 				}
-				for pair in parts.chunks(2) {
-					let Ok(index) = pair[0].trim().parse::<u8>() else {
+				for &[index, value] in parts.as_chunks::<2>().0 {
+					let Ok(index) = index.trim().parse::<u8>() else {
 						continue;
 					};
-					if pair[1] == "?" {
+					if value == "?" {
 						replies.push(format!("4;{index};{}", serialize_16(self.palette(index))));
-					} else if let Some(color) = kitty::parse(pair[1]) {
+					} else if let Some(color) = kitty::parse(value) {
 						self.state.table[usize::from(index)] = color;
 						self.dirty = true;
 					}
@@ -819,7 +819,7 @@ impl Palette {
 		}
 		if value == "?" {
 			let answer = if let Some(which) = which {
-				self.dynamic(which).map_or_else(String::new, serialize_8)
+				self.dynamic(which).map_or_default(serialize_8)
 			} else if let Some(index) = index {
 				serialize_8(self.palette(index))
 			} else {

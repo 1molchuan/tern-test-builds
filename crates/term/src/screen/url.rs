@@ -46,7 +46,7 @@ struct Row<'a> {
 impl Row<'_> {
 	/// The character at `col`; an erased cell past the stored ones.
 	fn ch(&self, col: usize) -> char {
-		self.cells.get(col).map_or('\0', |cell| cell.ch())
+		self.cells.get(col).map_or_default(|cell| cell.ch())
 	}
 
 	/// Whether `col` is the second column of a wide character.
@@ -143,7 +143,7 @@ impl Screen {
 		{
 			x -= 1;
 		}
-		let link = cells.get(x).map_or(0, |cell| cell.link());
+		let link = cells.get(x).map_or_default(|cell| cell.link());
 		if link != 0
 			&& let Some(url) = self.hyperlink(link)
 		{

@@ -588,7 +588,7 @@ fn unquote(raw: &str) -> &str {
 fn want(words: &[String]) -> (Want, Option<&str>) {
 	let (current, done) = words
 		.split_last()
-		.map_or(("", &[][..]), |(current, done)| (unquote(current), done));
+		.map_or_default(|(current, done)| (unquote(current), done));
 	let mut cmd: &'static Cmd = &ROOT;
 	// The verbs given; the root's flags are the window's alone.
 	let mut chain: Vec<&'static Cmd> = Vec::new();
@@ -849,7 +849,7 @@ fn offer(answer: &mut Answer, arg: Arg, current: &str, window: Option<&str>) {
 
 /// Event kinds after the ones `current` lists before its last comma.
 fn events(answer: &mut Answer, current: &str) {
-	let listed = current.rfind(',').map_or("", |at| &current[..=at]);
+	let listed = current.rfind(',').map_or_default(|at| &current[..=at]);
 	let taken: Vec<&str> = listed.split(',').map(str::trim).collect();
 	for kind in Events::names() {
 		if !taken.contains(&kind) {
@@ -931,7 +931,7 @@ pub fn main() -> ExitCode {
 		.skip(2)
 		.map(|arg| arg.to_string_lossy().into_owned())
 		.collect();
-	let current = words.last().map_or("", |word| unquote(word));
+	let current = words.last().map_or_default(|word| unquote(word));
 	let (want, window) = want(&words);
 	let answer = answer(want, current, window);
 	// A shell that stopped reading has moved on.

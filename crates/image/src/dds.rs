@@ -157,9 +157,9 @@ struct Header {
 
 /// The little-endian `u32` at `at`.
 fn u32_at(b: &[u8], at: usize) -> Result<u32, Error> {
-	b.get(at..at.wrapping_add(4))
-		.and_then(|s| s.try_into().ok())
-		.map(u32::from_le_bytes)
+	b.get(at..)
+		.and_then(<[u8]>::first_chunk)
+		.map(|&s| u32::from_le_bytes(s))
 		.ok_or_else(|| malformed("the DDS header is truncated"))
 }
 
@@ -527,7 +527,7 @@ fn bump(
 	let size = usize::from(size);
 	let len = width.checked_mul(height as usize);
 	let data = take(data, len.and_then(|len| len.checked_mul(size)))?;
-	let fields = masks.map(|m| (m, if m == 0 { 0 } else { m.trailing_zeros() }, m.count_ones()));
+	let fields = masks.map(|m| (m, m.lowest_one().unwrap_or(0), m.count_ones()));
 	let signed = [true, true, !luminance, false];
 	// Two signed channels are a normal map's X and Y.
 	let normal = masks[2] == 0 && masks[3] == 0;
@@ -622,7 +622,7 @@ fn pair(
 	for row in data.chunks_exact(stride.max(1)).take(height as usize) {
 		for x in 0..width {
 			let group = row.get(x / 2 * 4 * size..).unwrap_or_default();
-			let luma = sample(group, if x % 2 == 0 { first } else { second });
+			let luma = sample(group, if x.is_multiple_of(2) { first } else { second });
 			let (cu, cv) = (sample(group, u), sample(group, v));
 			pixels.push(if rgb {
 				Rgba8([cu as u8, luma as u8, cv as u8, 255])

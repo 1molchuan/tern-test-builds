@@ -162,7 +162,7 @@ impl Store {
 		}
 		let used = SystemTime::now()
 			.duration_since(UNIX_EPOCH)
-			.map_or(0, |d| d.as_secs());
+			.map_or_default(|d| d.as_secs());
 		self
 			.doc
 			.roots

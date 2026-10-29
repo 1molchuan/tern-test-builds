@@ -179,11 +179,7 @@ fn merge_mark(old: Option<&MarkAttrs>, mark: &Mark) -> Mark {
 
 /// `s` cut to at most `n` bytes, on a char boundary.
 fn prefix(s: &str, n: usize) -> &str {
-	let mut n = n.min(s.len());
-	while !s.is_char_boundary(n) {
-		n -= 1;
-	}
-	&s[..n]
+	&s[..s.floor_char_boundary(n)]
 }
 
 /// Whether `node` is empty.

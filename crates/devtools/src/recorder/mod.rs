@@ -430,11 +430,11 @@ fn script<'a>(lines: impl Iterator<Item = &'a str>) -> String {
 
 /// Writes `text` to `path`, creating its directories.
 fn save(path: &std::path::Path, text: &str) -> Result<(), String> {
-	if path.as_os_str().is_empty() {
+	if path.is_empty() {
 		return Err("Choose a file to save to".to_owned());
 	}
 	if let Some(dir) = path.parent()
-		&& !dir.as_os_str().is_empty()
+		&& !dir.is_empty()
 	{
 		std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
 	}

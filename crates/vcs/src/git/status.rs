@@ -66,7 +66,7 @@ impl GitRepo {
 			out.stdout
 				.iter()
 				.rposition(|&b| b == 0)
-				.map_or(&[][..], |end| &out.stdout[..=end])
+				.map_or_default(|end| &out.stdout[..=end])
 		} else {
 			&out.stdout[..]
 		};

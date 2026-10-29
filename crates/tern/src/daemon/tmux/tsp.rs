@@ -197,10 +197,7 @@ mod tests {
 	#[test]
 	fn the_gone_event_reads_back_as_tsp() {
 		let bytes = gone("s\"1");
-		let body = bytes
-			.strip_prefix(b"\x1b_tsp;e;")
-			.and_then(|b| b.strip_suffix(END))
-			.expect("framed");
+		let body = bytes.strip_circumfix(b"\x1b_tsp;e;", END).expect("framed");
 		let json: serde_json::Value = serde_json::from_slice(body).expect("json");
 		assert_eq!(json, serde_json::json!({"ev": "gone", "sf": "s\"1", "ids": ["s\"1"]}));
 	}

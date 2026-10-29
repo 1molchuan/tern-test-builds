@@ -535,7 +535,7 @@ impl QueryModel {
 
 	/// Leading values per row that are not columns.
 	pub fn offset(&self) -> usize {
-		self.source.as_ref().map_or(0, |s| s.offset)
+		self.source.as_ref().map_or_default(|s| s.offset)
 	}
 
 	/// Row `r` with its leading values, if loaded.
@@ -699,7 +699,7 @@ impl GridModel for Plain<'_> {
 	}
 
 	fn header(&self, col: usize) -> Header<'_> {
-		Header::new(self.model.columns().get(col).map_or("", String::as_str))
+		Header::new(self.model.columns().get(col).map_or_default(String::as_str))
 	}
 
 	fn cell(&self, row: usize, col: usize) -> Cell<'_> {

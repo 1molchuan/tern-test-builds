@@ -229,7 +229,7 @@ impl Patcher {
 	/// `src` with the given block size.
 	pub(crate) fn new(src: File, out: File, block_size: u32) -> Self {
 		let block_size = block_size as usize;
-		let src_len = src.metadata().map_or(0, |m| m.len());
+		let src_len = src.metadata().map_or_default(|m| m.len());
 		Self {
 			src,
 			out,
@@ -631,7 +631,7 @@ impl Differ {
 
 	/// Parses the 12 byte signature header.
 	fn read_header(&mut self) -> io::Result<()> {
-		let header: [u8; HEADER_SIZE] = self.pending[..HEADER_SIZE].try_into().unwrap();
+		let &header = self.pending.first_chunk::<HEADER_SIZE>().unwrap();
 		if u16::from_le_bytes(header[0..2].try_into().unwrap()) != 0 {
 			return Err(invalid("Invalid version in signature header".to_owned()));
 		}
@@ -661,21 +661,24 @@ impl Differ {
 
 	/// Consumes every complete signature record in `pending`.
 	fn read_blocks(&mut self) -> io::Result<()> {
-		while self.pending.len() >= BLOCK_HASH_SIZE {
-			{
-				let record: [u8; BLOCK_HASH_SIZE] = self.pending[..BLOCK_HASH_SIZE].try_into().unwrap();
-				let index = u64::from_le_bytes(record[0..8].try_into().unwrap());
-				let weak = u32::from_le_bytes(record[8..12].try_into().unwrap());
-				let strong = u64::from_le_bytes(record[12..20].try_into().unwrap());
-				self.lookup.entry(weak).or_default().push((index, strong));
-			}
-			self.pending.drain(..BLOCK_HASH_SIZE);
+		let (records, _) = self.pending.as_chunks::<BLOCK_HASH_SIZE>();
+		let mut used = 0;
+		let mut result = Ok(());
+		for record in records {
+			let index = u64::from_le_bytes(record[0..8].try_into().unwrap());
+			let weak = u32::from_le_bytes(record[8..12].try_into().unwrap());
+			let strong = u64::from_le_bytes(record[12..20].try_into().unwrap());
+			self.lookup.entry(weak).or_default().push((index, strong));
+			used += BLOCK_HASH_SIZE;
 			self.num_blocks += 1;
 			if self.num_blocks as usize > MAX_SIGNATURE_BLOCKS {
-				return Err(invalid("too many blocks in the signature data".to_owned()));
+				result = Err(invalid("too many blocks in the signature data".to_owned()));
+				break;
 			}
 		}
-		Ok(())
+		// One drain for every record consumed, not one per record.
+		self.pending.drain(..used);
+		result
 	}
 }
 

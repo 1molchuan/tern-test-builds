@@ -185,7 +185,7 @@ fn systemctl(args: &[&str]) -> Result<String, Error> {
 		})?;
 	let said = || String::from_utf8_lossy(&output.stderr).trim().to_owned();
 	if output.status.success() {
-		return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+		return Ok(String::from_utf8_lossy_owned(output.stdout));
 	}
 	if args.first() == Some(&"show") {
 		// `show` answers for any unit, known or not: failing, it couldn't
@@ -256,6 +256,6 @@ fn exec(command: &mut Command) -> Error {
 	let error = command.exec();
 	Error::Step {
 		what: "the program didn't start",
-		why:  format!("{}: {error}", command.get_program().to_string_lossy()),
+		why:  format!("{}: {error}", command.get_program().display()),
 	}
 }

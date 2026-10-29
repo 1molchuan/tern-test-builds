@@ -116,8 +116,8 @@ fn sequence(assembly: Assembly, repeats: usize) -> Vec<Part> {
 fn max_overlap(parts: &[Part], scale: f32) -> f32 {
 	let minimum = font().min_overlap() * scale;
 	parts
-		.windows(2)
-		.map(|pair| pair[0].end.min(pair[1].start) * scale)
+		.array_windows()
+		.map(|[a, b]| a.end.min(b.start) * scale)
 		.fold(f32::INFINITY, f32::min)
 		.max(minimum)
 }

@@ -203,7 +203,7 @@ fn families(tab: Option<&str>, host: &Settings) -> String {
 	let tab = tab
 		.filter(|list| list.len() <= MAX_FAMILIES)
 		.and_then(stencil_editor::file::percent_decode)
-		.map_or_else(Default::default, |list| profile::quoted_families(&list));
+		.map_or_default(|list| profile::quoted_families(&list));
 	let host = profile::configured_families(host);
 	[tab, host]
 		.into_iter()
@@ -225,7 +225,7 @@ pub(super) fn serve(server: &Server, head: &Head, peer: SocketAddr, local: IpAdd
 		return respond("401 Unauthorized", "", "a token is needed (?token=…)\n");
 	}
 	// A page of another origin `--allow-origin` lists reads them too.
-	let cors = origin.map_or_else(String::new, |origin| {
+	let cors = origin.map_or_default(|origin| {
 		format!("Access-Control-Allow-Origin: {origin}\r\nVary: Origin\r\n")
 	});
 	if let Some(id) = head.path.strip_prefix("/fonts/") {

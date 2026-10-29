@@ -208,7 +208,7 @@ pub fn only_hunk(doc: &DiffDoc, layout: &Layout, hunk: usize) -> Layout {
 	let start = layout.vis[..head]
 		.iter()
 		.rposition(|v| v.row().is_some())
-		.map_or(0, |at| at + 1);
+		.map_or_default(|at| at + 1);
 	let end = layout.vis[head + 1..]
 		.iter()
 		.position(|v| matches!(v, Vis::Hunk { .. }))
@@ -234,7 +234,7 @@ fn chars(text: &str) -> usize {
 /// split pair; hunk headers and gaps never wrap). Revealed context is not
 /// in `doc`: its sides' text is measured by the caller.
 pub fn vis_width(doc: &DiffDoc, v: Vis) -> usize {
-	let len = |l: &Option<Line>| l.as_ref().map_or(0, |l| chars(&l.text));
+	let len = |l: &Option<Line>| l.as_ref().map_or_default(|l| chars(&l.text));
 	match v {
 		Vis::Line { row, side: Side::Old } => len(&doc.rows[row].old),
 		Vis::Line { row, .. } => len(&doc.rows[row].new),
@@ -552,7 +552,7 @@ fn match_len(text: &str, query: &str) -> Option<usize> {
 			return None;
 		}
 	}
-	Some(t.next().map_or(text.len(), |(i, _)| i))
+	Some(t.offset())
 }
 
 /// What a minimap band marks.

@@ -51,9 +51,11 @@ impl Pending {
 	fn pop(&mut self) -> Option<(u64, Job)> {
 		let (mut ticket, job) = self.jobs.pop_front()?;
 		if job == Job::Refresh {
-			while let Some((next, Job::Refresh)) = self.jobs.front() {
-				ticket = *next;
-				self.jobs.pop_front();
+			while let Some((next, _)) = self
+				.jobs
+				.pop_front_if(|(_, job)| matches!(job, Job::Refresh))
+			{
+				ticket = next;
 			}
 		}
 		Some((ticket, job))

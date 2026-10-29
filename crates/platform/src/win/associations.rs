@@ -600,14 +600,8 @@ pub(super) fn text(raw: &Raw) -> String {
 	if !matches!(raw.kind, REG_SZ | REG_EXPAND_SZ) {
 		return String::new();
 	}
-	let units: Vec<u16> = raw
-		.bytes
-		.as_chunks::<2>()
-		.0
-		.iter()
-		.map(|&pair| u16::from_le_bytes(pair))
-		.collect();
-	String::from_utf16_lossy(&units)
+	// A trailing odd byte is not a code unit: dropped, not replaced.
+	String::from_utf16le_lossy(raw.bytes.as_chunks::<2>().0.as_flattened())
 		.trim_end_matches('\0')
 		.to_owned()
 }

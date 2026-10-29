@@ -80,7 +80,7 @@ fn run(program: &str, args: &[&str]) -> Result<String, HostError> {
 		"program finished"
 	);
 	if output.status.success() {
-		Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+		Ok(String::from_utf8_lossy_owned(output.stdout))
 	} else {
 		let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
 		Err(HostError::Failed(if message.is_empty() {

@@ -902,7 +902,9 @@ impl BrowserView {
 		ui.set_attr(self.media, "hidden", page.media_hint.is_none() || self.hint_shut);
 		ui.toggle_class(self.root, "failed", page.error.is_some());
 		ui.toggle_class(self.loading, "on", page.loading.is_some());
-		let width = page.loading.map_or(0.0, |p| (p * 100.0).clamp(8.0, 100.0));
+		let width = page
+			.loading
+			.map_or_default(|p| (p * 100.0).clamp(8.0, 100.0));
 		ui.style(self.loading).set(P::Width, Length::Percent(width));
 		self.page = page.clone();
 	}

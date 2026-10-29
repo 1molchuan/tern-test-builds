@@ -513,7 +513,7 @@ pub(super) fn on_path() -> Option<bool> {
 		search
 			.split(';')
 			.map(|entry| PathBuf::from(entry.trim().trim_matches('"')))
-			.filter(|dir| !dir.as_os_str().is_empty())
+			.filter(|dir| !dir.is_empty())
 			.any(|dir| {
 				["omp.com", "omp.exe", "omp.bat", "omp.cmd"]
 					.iter()

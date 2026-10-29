@@ -118,7 +118,7 @@ impl<'a> Archive<'a> {
 		let shift = match usize::try_from(offset) {
 			Ok(at) if at == start => 0,
 			_ if u32_at(bytes, start) == Some(CENTRAL) || size == 0 => {
-				u64::try_from(start).map_or(0, |s| s.saturating_sub(offset))
+				u64::try_from(start).map_or_default(|s| s.saturating_sub(offset))
 			},
 			_ => return Err(malformed("its ZIP central directory is missing")),
 		};
@@ -369,20 +369,17 @@ fn early() -> Error {
 
 /// The little-endian `u16` at `at`.
 fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
-	let b = bytes.get(at..at.checked_add(2)?)?;
-	Some(u16::from_le_bytes([b[0], b[1]]))
+	Some(u16::from_le_bytes(*bytes.get(at..)?.first_chunk()?))
 }
 
 /// The little-endian `u32` at `at`.
 fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
-	let b = bytes.get(at..at.checked_add(4)?)?;
-	Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+	Some(u32::from_le_bytes(*bytes.get(at..)?.first_chunk()?))
 }
 
 /// The little-endian `u64` at `at`.
 fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
-	let b = bytes.get(at..at.checked_add(8)?)?;
-	Some(u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]))
+	Some(u64::from_le_bytes(*bytes.get(at..)?.first_chunk()?))
 }
 
 #[cfg(test)]

@@ -426,7 +426,7 @@ impl TextureFile {
 				.filter(|_| !matches!(self.state, TextureState::Missing))
 				.or_else(|| candidates.first().filter(|_| *given > 0))
 				.or_else(|| self.failed.first().map(|(path, _)| path))
-				.map_or("", String::as_str),
+				.map_or_default(String::as_str),
 			Source::Encoded { name, .. } => name,
 		}
 	}
@@ -1260,7 +1260,7 @@ impl ModelView {
 		};
 		let s = mesh.stats;
 		ModelFacts {
-			format:    self.format.map_or("", Format::label),
+			format:    self.format.map_or_default(Format::label),
 			vertices:  s.vertices,
 			faces:     s.faces,
 			triangles: s.triangles,

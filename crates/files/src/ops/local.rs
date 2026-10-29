@@ -224,11 +224,7 @@ fn create(out: &mut Outcome, path: &Path, dir: bool) {
 		if dir {
 			fs::create_dir(path)
 		} else {
-			fs::OpenOptions::new()
-				.write(true)
-				.create_new(true)
-				.open(path)
-				.map(drop)
+			fs::File::create_new(path).map(drop)
 		}
 	});
 	match made {
@@ -600,10 +596,7 @@ fn copy_file(src: &Path, dst: &Path, made: &mut bool) -> io::Result<()> {
 /// Claims `dst` (failing if it exists), then copies `src`'s bytes and
 /// permissions into it.
 fn copy_bytes(src: &Path, dst: &Path, made: &mut bool) -> io::Result<()> {
-	fs::OpenOptions::new()
-		.write(true)
-		.create_new(true)
-		.open(dst)?;
+	fs::File::create_new(dst)?;
 	*made = true;
 	fs::copy(src, dst).map(drop)
 }

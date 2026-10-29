@@ -208,7 +208,7 @@ fn read_selection(
 		.and_then(|fd| read_all(fd.into(), Instant::now() + TRANSFER_DEADLINE));
 	match read {
 		Ok(bytes) => {
-			*clipboard.incoming.lock() = Some(String::from_utf8_lossy(&bytes).into_owned());
+			*clipboard.incoming.lock() = Some(String::from_utf8_lossy_owned(bytes));
 		},
 		Err(e) => tracing::debug!(error = %e, "cannot read the host's clipboard"),
 	}

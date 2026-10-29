@@ -220,7 +220,7 @@ fn raise(map: &mut FxHashMap<Box<[u8]>, Status>, at: &[u8], status: Status) {
 pub fn parent(rel: &[u8]) -> &[u8] {
 	rel.iter()
 		.rposition(|&c| c == b'/')
-		.map_or(&[], |at| &rel[..at])
+		.map_or_default(|at| &rel[..at])
 }
 
 #[cfg(test)]

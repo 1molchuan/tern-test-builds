@@ -204,7 +204,7 @@ fn capped(event: Event) -> Event {
 	let Event::Output { request, .. } = &event else {
 		return event;
 	};
-	let size = serde_json::to_string(&event).map_or(0, |json| json.len());
+	let size = serde_json::to_string(&event).map_or_default(|json| json.len());
 	if size <= NOTEBOOK_EVENT_MAX {
 		return event;
 	}
@@ -331,9 +331,8 @@ fn send_notebook(tx: &Sender<Bytes>, id: u64, reply: &NotebookReply) {
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn path_string(path: PathBuf) -> Result<String, String> {
 	path
-		.into_os_string()
 		.into_string()
-		.map_err(|path| format!("{} isn't UTF-8", Path::new(&path).display()))
+		.map_err(|path| format!("{} isn't UTF-8", path.display()))
 }
 
 impl Daemon {
@@ -1016,7 +1015,7 @@ mod tests {
 				_ => None,
 			})
 			.collect();
-		assert!(seqs.windows(2).all(|w| w[1] == w[0] + 1), "numbered in order: {seqs:?}");
+		assert!(seqs.array_windows().all(|&[a, b]| b == a + 1), "numbered in order: {seqs:?}");
 		send(&mut daemon, 1, 1, &NotebookRequest::Close);
 		assert!(daemon.kernels.live.is_empty());
 	}

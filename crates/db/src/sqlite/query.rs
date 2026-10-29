@@ -46,7 +46,7 @@ pub fn rowid_value(values: &[Value]) -> String {
 	let mut out = String::new();
 	for value in values {
 		let text = value.text();
-		out.push_str(&text.len().to_string());
+		out.push_str(text.len().format_into(&mut std::fmt::NumBuffer::new()));
 		out.push(':');
 		out.push_str(&text);
 	}

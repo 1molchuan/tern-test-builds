@@ -239,7 +239,7 @@ impl Preview {
 			self.looks.push((at.clone(), look));
 			self.hide(marker.start..marker.end + blanks, at);
 		} else if &text[marker.clone()] == "-" {
-			let line = text[..marker.start].rfind('\n').map_or(0, |i| i + 1)
+			let line = text[..marker.start].rfind('\n').map_or_default(|i| i + 1)
 				..text[marker.end..]
 					.find('\n')
 					.map_or(text.len(), |i| marker.end + i);

@@ -212,14 +212,14 @@ fn token<'a>(rest: &'a str, meta: &mut Meta) -> Option<&'a str> {
 	}
 	let (date, after) = if let Some(after) = rest.strip_prefix('📅') {
 		let after = after.trim_start_matches(' ');
-		(after.get(..10)?, after.get(10..)?)
+		after.split_at_checked(10)?
 	} else if let Some(after) = rest.strip_prefix("@{") {
-		(after.get(..10)?, after.get(10..)?.strip_prefix('}')?)
-	} else if rest
-		.get(..4)
-		.is_some_and(|key| key.eq_ignore_ascii_case("due:"))
+		let (date, after) = after.split_at_checked(10)?;
+		(date, after.strip_prefix('}')?)
+	} else if let Some((key, after)) = rest.split_at_checked(4)
+		&& key.eq_ignore_ascii_case("due:")
 	{
-		(rest.get(4..14)?, rest.get(14..)?)
+		after.split_at_checked(10)?
 	} else {
 		return None;
 	};

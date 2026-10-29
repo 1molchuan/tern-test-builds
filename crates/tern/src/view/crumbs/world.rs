@@ -105,7 +105,7 @@ fn target(app: &Tern) -> Option<u64> {
 /// The current tab's file blocks, with when each was focused.
 fn blocks(app: &Tern) -> Vec<(u64, u64)> {
 	let s = &app.session;
-	s.tabs.get(s.active).map_or_else(Vec::new, |tab| {
+	s.tabs.get(s.active).map_or_default(|tab| {
 		tab.root
 			.leaves()
 			.into_iter()
@@ -173,9 +173,5 @@ fn git(dir: &Path, args: &[&str]) -> std::io::Result<()> {
 		.stderr(std::process::Stdio::null())
 		.status()?
 		.success();
-	if ok {
-		Ok(())
-	} else {
-		Err(std::io::Error::other(format!("git {}", args.join(" "))))
-	}
+	ok.ok_or_else(|| std::io::Error::other(format!("git {}", args.join(" "))))
 }

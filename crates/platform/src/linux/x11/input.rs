@@ -376,7 +376,7 @@ pub fn keyboard(x: &Conn) -> Keyboard {
 			.get_property(false, x.root, x.atom("_XKB_RULES_NAMES"), AtomEnum::STRING, 0, 1024)
 			.ok()
 			.and_then(|cookie| cookie.reply().ok())
-			.map_or_else(Names::default, |reply| Names::from_x11(&reply.value));
+			.map_or_default(|reply| Names::from_x11(&reply.value));
 		Keyboard::fallback(&names, StateFrom::Server)
 	})
 }

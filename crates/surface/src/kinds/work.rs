@@ -799,7 +799,7 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 		if let Some(tools) = st.count("tools").filter(|&n| n > 0) {
 			let t = el(ui, stats_el, Tag::Span, "tools");
 			chips::append_icon(ui, t, Icon::Wrench);
-			ui.append_text(t, &tools.to_string());
+			ui.append_text(t, tools.format_into(&mut std::fmt::NumBuffer::new()));
 			ui.set_attr(t, "title", format!("{tools} tool calls"));
 		}
 		if let Some(req) = st.count("requests").filter(|&n| n > 0) {
@@ -876,7 +876,7 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 	let mut sub_t = None;
 	if let Some(r) = retry {
 		let (attempt, max) = (r.count("attempt").unwrap_or(1), r.count("max").unwrap_or(1));
-		let left = r.num("delay").unwrap_or(0.0) - r.num("age").map_or(0.0, |a| aged("retry", a));
+		let left = r.num("delay").unwrap_or(0.0) - r.num("age").map_or_default(|a| aged("retry", a));
 		let w = el(ui, line2, Tag::Span, "retry");
 		ui.append_text(w, &format!("\u{21bb} retry {attempt}/{max} in "));
 		let t = el(ui, w, Tag::Span, "time");

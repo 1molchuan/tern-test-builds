@@ -420,7 +420,7 @@ struct Other {
 fn others(app: &Tern, host: HostId) -> Vec<Other> {
 	let now = web_time::SystemTime::now()
 		.duration_since(web_time::UNIX_EPOCH)
-		.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+		.map_or_default(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
 	group_others(app.session.peers(host), app.session.peer_editor(host), now)
 }
 

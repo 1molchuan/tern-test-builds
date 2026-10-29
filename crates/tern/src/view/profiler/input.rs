@@ -549,8 +549,8 @@ pub fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
 		return;
 	}
 	let row = match key {
-		Key::Up => Some(view.cursor.map_or(0, |c| c.saturating_sub(1))),
-		Key::Down => Some(view.cursor.map_or(0, |c| (c + 1).min(len - 1))),
+		Key::Up => Some(view.cursor.map_or_default(|c| c.saturating_sub(1))),
+		Key::Down => Some(view.cursor.map_or_default(|c| (c + 1).min(len - 1))),
 		Key::Home => Some(0),
 		Key::End => Some(len - 1),
 		_ => None,

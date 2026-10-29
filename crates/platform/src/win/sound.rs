@@ -9,7 +9,7 @@
 //! plays there; stopping a key or closing its window stops and frees its
 //! device.
 
-use std::{cell::RefCell, mem, ptr};
+use std::{cell::RefCell, ptr};
 
 use windows_sys::{
 	Win32::{
@@ -30,7 +30,7 @@ use super::accessory;
 use crate::{HostError, Sound, wav::Pcm};
 
 /// `cbwh` of the `waveOut` header calls.
-const HEADER_SIZE: u32 = mem::size_of::<WAVEHDR>() as u32;
+const HEADER_SIZE: u32 = size_of::<WAVEHDR>() as u32;
 
 /// A window's device playing a sound under a key.
 struct Player {
@@ -81,8 +81,7 @@ pub fn play(owner: HWND, key: &'static str, sound: Sound) -> Result<(), HostErro
 	if samples.is_empty() {
 		return Ok(());
 	}
-	let length =
-		u32::try_from(mem::size_of_val(&*samples)).map_err(|_| failed("too long".into()))?;
+	let length = u32::try_from(size_of_val(&*samples)).map_err(|_| failed("too long".into()))?;
 	let (block, bytes_per_second) = accessory::wave_format(pcm.channels, pcm.sample_rate);
 	let format = WAVEFORMATEX {
 		wFormatTag:      WAVE_FORMAT_PCM as u16,

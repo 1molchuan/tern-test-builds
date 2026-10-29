@@ -396,7 +396,7 @@ pub fn step_caret<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, now: f64)
 			o.glide = Some(at);
 		}
 	}
-	let row = o.caret.map_or(0.0, |c| c.h);
+	let row = o.caret.map_or_default(|c| c.h);
 	ed.travel.effects(now, style, row, &mut o.fx);
 	let draws = o.glide.is_some() || !o.fx.is_empty();
 	drop(o);

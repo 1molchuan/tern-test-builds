@@ -104,7 +104,10 @@ pub fn decode_forgiving(text: &[u8]) -> Result<Vec<u8>, DecodeError> {
 pub fn decode_lenient(text: &[u8]) -> Vec<u8> {
 	// Trailing padding is the usual non-symbol; dropping it here keeps
 	// well-formed input on the borrowed path.
-	let end = text.iter().rposition(|&b| b != b'=').map_or(0, |at| at + 1);
+	let end = text
+		.iter()
+		.rposition(|&b| b != b'=')
+		.map_or_default(|at| at + 1);
 	let text = &text[..end];
 	let symbols: Cow<'_, [u8]> = if text.iter().all(|&b| is_symbol(b)) {
 		Cow::Borrowed(text)

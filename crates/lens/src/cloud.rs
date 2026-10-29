@@ -538,7 +538,7 @@ impl Cell {
 				let full = cell
 					.split_once('/')
 					.and_then(|(a, b)| Some(a.parse::<u32>().ok()? >= b.parse::<u32>().ok()?));
-				vec![span(cell, full.map_or("", |f| if f { "success" } else { "warning" }))]
+				vec![span(cell, full.map_or_default(|f| if f { "success" } else { "warning" }))]
 			},
 			Self::Restarts => {
 				let n = cell
@@ -601,7 +601,7 @@ fn table_node(c: &Columns) -> Option<Node> {
 				.and_then(|i| r.get(i))
 				.is_some_and(|t| t == "Warning");
 			(0..c.head.len())
-				.map(|j| kinds[j].spans(r.get(j).map_or("", String::as_str), max[j], warn))
+				.map(|j| kinds[j].spans(r.get(j).map_or_default(String::as_str), max[j], warn))
 				.collect()
 		})
 		.collect();
@@ -664,7 +664,7 @@ fn top(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<Node> {
 					.head
 					.iter()
 					.position(|h| h.starts_with(m) && !h.ends_with("(%)"));
-				let max = abs.map_or(0.0, |j| {
+				let max = abs.map_or_default(|j| {
 					c.rows
 						.iter()
 						.filter_map(|r| amount(r.get(j)?))
@@ -768,7 +768,7 @@ fn describe(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<No
 	for (n, &start) in starts.iter().enumerate() {
 		let end = starts.get(n + 1).copied().unwrap_or(texts.len());
 		let object = &texts[start..end];
-		let name = field(object[0]).map_or("", |(_, v)| v);
+		let name = field(object[0]).map_or_default(|(_, v)| v);
 		let namespace = object
 			.iter()
 			.find_map(|l| field(l).filter(|(k, _)| *k == "Namespace" && indent(l) == 0))
@@ -1308,9 +1308,9 @@ fn byte_progress(s: &str) -> Option<f64> {
 	let words: Vec<&str> = s.split_whitespace().collect();
 	let pair = |a: &str, b: &str| Some(amount(a)? / amount(b)?).filter(|v| v.is_finite());
 	words
-		.windows(3)
-		.find(|w| w[1] == "/")
-		.and_then(|w| pair(w[0], w[2]))
+		.array_windows()
+		.find(|&&[_, slash, _]| slash == "/")
+		.and_then(|&[a, _, b]| pair(a, b))
 		.or_else(|| {
 			words
 				.iter()

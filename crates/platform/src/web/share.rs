@@ -63,7 +63,7 @@ fn payload(data: &ShareData) -> Object {
 	let (url, rest) = data
 		.urls
 		.split_first()
-		.map_or((None, &[][..]), |(first, rest)| (Some(first), rest));
+		.map_or_default(|(first, rest)| (Some(first), rest));
 	let text = match (&data.text, rest.is_empty()) {
 		(text, true) => text.clone(),
 		(Some(text), false) => Some(format!("{text}\n{}", rest.join("\n"))),

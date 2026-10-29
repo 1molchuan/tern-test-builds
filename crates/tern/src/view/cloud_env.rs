@@ -1201,10 +1201,7 @@ fn show_log(app: &mut Tern, text: String) {
 	if let Some(log) = open.log.take() {
 		log.close(&mut app.ui);
 	}
-	let subtitle = open
-		.project
-		.as_ref()
-		.map_or_else(String::new, ToString::to_string);
+	let subtitle = open.project.as_ref().map_or_default(ToString::to_string);
 	let panel = app.regions.panel;
 	let handle = Dialog::<Tern>::new("Build log")
 		.subtitle(subtitle)

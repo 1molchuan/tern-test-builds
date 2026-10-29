@@ -99,11 +99,7 @@ impl NotebookSettings {
 	pub fn clamp(&mut self) {
 		self.autosave_secs = self.autosave_secs.min(MAX_AUTOSAVE_SECS);
 		self.scroll_outputs_lines = self.scroll_outputs_lines.min(MAX_SCROLL_OUTPUTS_LINES);
-		if self
-			.python
-			.as_ref()
-			.is_some_and(|p| p.as_os_str().is_empty())
-		{
+		if self.python.as_ref().is_some_and(|p| p.is_empty()) {
 			self.python = None;
 		}
 	}

@@ -192,7 +192,7 @@ fn diff_rows(ui: &mut Ui<Devtools>, parent: NodeId, hunk: &Hunk) {
 	ui!(ui, parent => <div class="dt-chg-hunk">{header}</div>);
 	let (mut old, mut new) = (hunk.old_start, hunk.new_start);
 	for line in &hunk.lines {
-		let (sign, text) = line.split_at(line.chars().next().map_or(0, char::len_utf8));
+		let (sign, text) = line.split_at(line.chars().next().map_or_default(char::len_utf8));
 		let (class, old_no, new_no) = match sign {
 			"+" => {
 				new += 1;

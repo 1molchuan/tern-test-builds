@@ -125,7 +125,7 @@ impl Transaction {
 	pub fn new(state: &EditorState) -> Self {
 		let time_ms = SystemTime::now()
 			.duration_since(UNIX_EPOCH)
-			.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+			.map_or_default(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
 		Self {
 			transform: Transform::new(state.doc.clone()),
 			time_ms,

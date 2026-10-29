@@ -12,8 +12,7 @@ struct Data {
 
 impl Data {
 	fn u16(self, offset: usize) -> Option<u16> {
-		let bytes = self.bytes.get(offset..offset + 2)?;
-		Some(u16::from_be_bytes([bytes[0], bytes[1]]))
+		Some(u16::from_be_bytes(*self.bytes.get(offset..)?.first_chunk()?))
 	}
 
 	fn i16(self, offset: usize) -> Option<i16> {
@@ -319,7 +318,7 @@ impl MathTable {
 			constants,
 			min_overlap: variants
 				.and_then(|v| v.u16(0))
-				.map_or(0.0, |v| f32::from(v) * unit),
+				.map_or_default(|v| f32::from(v) * unit),
 			italics: glyph_info.and_then(|info| info.table(0)),
 			top_accents: glyph_info.and_then(|info| info.table(2)),
 			extended_shapes: glyph_info.and_then(|info| info.table(4)),

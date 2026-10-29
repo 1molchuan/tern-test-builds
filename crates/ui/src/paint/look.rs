@@ -309,7 +309,7 @@ fn spill(style: &ComputedStyle) -> u32 {
 	{
 		return u32::MAX;
 	}
-	let mut spill = super::emit::outline(style).map_or(0.0, |(outset, ..)| outset.max(0.0));
+	let mut spill = super::emit::outline(style).map_or_default(|(outset, ..)| outset.max(0.0));
 	for s in convert::shadows(style).iter().filter(|s| !s.inset) {
 		let s = convert::shadow(style, s);
 		if s.color.a() > 0.0 {

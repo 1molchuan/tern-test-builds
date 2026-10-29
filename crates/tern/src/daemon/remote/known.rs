@@ -128,7 +128,7 @@ impl KnownHosts {
 		let dir = self
 			.path
 			.parent()
-			.filter(|d| !d.as_os_str().is_empty())
+			.filter(|d| !d.is_empty())
 			.unwrap_or_else(|| Path::new("."));
 		let file = match open_no_follow(&self.path, OpenOptions::new().read(true)) {
 			Ok(file) => file,
@@ -240,7 +240,7 @@ impl KnownHosts {
 		let dir = self
 			.path
 			.parent()
-			.filter(|d| !d.as_os_str().is_empty())
+			.filter(|d| !d.is_empty())
 			.unwrap_or_else(|| Path::new("."));
 		private_dirs().recursive(true).create(dir)?;
 		check_dir(dir)?;

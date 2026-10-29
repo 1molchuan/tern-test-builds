@@ -135,7 +135,7 @@ fn drag_pane(
 	n: usize,
 	over: Option<(usize, Place)>,
 ) -> Result<Settle<Tern>, CommandError> {
-	let leaves = app.session.tab().map_or_else(Vec::new, |t| t.root.leaves());
+	let leaves = app.session.tab().map_or_default(|t| t.root.leaves());
 	let pick = |n: usize| {
 		leaves
 			.get(n.wrapping_sub(1))

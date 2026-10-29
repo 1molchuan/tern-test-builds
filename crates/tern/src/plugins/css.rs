@@ -65,7 +65,7 @@ fn relative(url: &str) -> Option<std::path::PathBuf> {
 			part => rel.push(part),
 		}
 	}
-	(!rel.as_os_str().is_empty()).then_some(rel)
+	(!rel.is_empty()).then_some(rel)
 }
 
 #[cfg(test)]

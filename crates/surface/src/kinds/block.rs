@@ -161,7 +161,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	let body = b.body;
 	let shown: Vec<&str> = (if show_raw { raw } else { native }).into_iter().collect();
-	m.kids = body.map_or_else(Vec::new, |body| cx.place_children(body, &shown));
+	m.kids = body.map_or_default(|body| cx.place_children(body, &shown));
 	m.slot = body;
 }
 

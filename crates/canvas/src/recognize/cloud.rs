@@ -30,7 +30,7 @@ impl Template {
 
 /// The polyline length of `points`.
 pub(super) fn length(points: &[DVec2]) -> f64 {
-	points.windows(2).map(|w| w[0].distance(w[1])).sum()
+	points.array_windows().map(|&[a, b]| a.distance(b)).sum()
 }
 
 /// A stroke as a matchable cloud.
@@ -182,7 +182,7 @@ fn cloud_distance(points: &[DVec2], template: &[DVec2], start: usize) -> f64 {
 }
 
 fn greedy_match(points: &[DVec2], template: &[DVec2]) -> f64 {
-	let step = ((points.len() as f64).sqrt() as usize).max(1);
+	let step = points.len().isqrt().max(1);
 	let min = (0..points.len())
 		.step_by(step)
 		.map(|i| cloud_distance(points, template, i).min(cloud_distance(template, points, i)))

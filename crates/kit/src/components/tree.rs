@@ -858,14 +858,14 @@ fn is_parent<A: 'static>(ui: &Ui<A>, node: NodeId) -> bool {
 fn node_id<A: 'static>(ui: &Ui<A>, node: NodeId) -> String {
 	ui.attr(node, "data-id")
 		.and_then(|v| v.text())
-		.map_or_else(String::new, |v| v.into_owned())
+		.map_or_default(|v| v.into_owned())
 }
 
 /// The node's label (`aria-label`).
 fn label<A: 'static>(ui: &Ui<A>, node: NodeId) -> String {
 	ui.attr(node, "aria-label")
 		.and_then(|v| v.text())
-		.map_or_else(String::new, |v| v.into_owned())
+		.map_or_default(|v| v.into_owned())
 }
 
 #[cfg(test)]

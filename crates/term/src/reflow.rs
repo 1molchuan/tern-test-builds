@@ -259,7 +259,7 @@ pub(crate) fn has_content(line: &Line) -> bool {
 pub(crate) fn content_rows<'a>(
 	mut lines: impl DoubleEndedIterator<Item = &'a Line> + ExactSizeIterator,
 ) -> usize {
-	lines.rposition(has_content).map_or(0, |row| row + 1)
+	lines.rposition(has_content).map_or_default(|row| row + 1)
 }
 
 /// How many cells of `line` take part in the reflow.

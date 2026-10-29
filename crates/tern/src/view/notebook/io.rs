@@ -491,7 +491,7 @@ fn moved(app: &mut Tern, id: u64, to: PathBuf, rename: Option<FileRef>) {
 	}
 	let shown = to
 		.file_name()
-		.map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+		.map_or_default(|n| n.to_string_lossy().into_owned());
 	stencil_kit::toast_level(
 		&mut app.ui,
 		ToastLevel::Info,
@@ -1006,7 +1006,7 @@ fn exported(app: &mut Tern, path: &Path, result: std::io::Result<()>) {
 				"Exported {}",
 				path
 					.file_name()
-					.map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+					.map_or_default(|n| n.to_string_lossy().into_owned())
 			),
 			&crate::session::display_path(path),
 		),

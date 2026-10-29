@@ -100,7 +100,7 @@ impl Place {
 
 /// The path `rest` below a root, `None` for the root itself.
 fn below(rest: &Path) -> Option<String> {
-	(!rest.as_os_str().is_empty()).then(|| rest.display().to_string())
+	(!rest.is_empty()).then(|| rest.display().to_string())
 }
 
 /// `dir`'s label in the linked worktree `git` names; `None` in a primary

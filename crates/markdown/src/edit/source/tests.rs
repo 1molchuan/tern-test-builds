@@ -88,7 +88,7 @@ fn fixtures() -> Vec<(String, String)> {
 		if !out.iter().any(|(_, s)| *s == src) {
 			let name = path
 				.file_name()
-				.map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+				.map_or_default(|n| n.to_string_lossy().into_owned());
 			out.push((name, src));
 		}
 	}
@@ -126,10 +126,10 @@ fn parts_match(name: &str, src: &str) {
 	starts.push(src.len());
 	starts.dedup();
 	let (mut nodes, mut blocks) = (Vec::new(), Vec::new());
-	for w in starts.windows(2) {
-		let (n, b) = super::parse::parse_part(&src[w[0]..w[1]], &defs, w[0] == 0, w[1] == src.len());
+	for &[lo, hi] in starts.array_windows() {
+		let (n, b) = super::parse::parse_part(&src[lo..hi], &defs, lo == 0, hi == src.len());
 		nodes.extend(n);
-		blocks.extend(b.into_iter().map(|r| r.start + w[0]..r.end + w[0]));
+		blocks.extend(b.into_iter().map(|r| r.start + lo..r.end + lo));
 	}
 	if nodes.is_empty() {
 		return;

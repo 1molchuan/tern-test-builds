@@ -289,11 +289,9 @@ fn borders(state: &mut State, cx: &mut Cx<'_>) {
 fn hud(state: &mut State, now: f64) -> [f64; 2] {
 	while state
 		.frames
-		.front()
-		.is_some_and(|(at, _)| *at <= now - 1000.0)
-	{
-		state.frames.pop_front();
-	}
+		.pop_front_if(|(at, _)| *at <= now - 1000.0)
+		.is_some()
+	{}
 	let n = perf::float(state.frames.len());
 	let ms = if n > 0.0 {
 		state.frames.iter().map(|(_, ms)| ms).sum::<f64>() / n
@@ -433,11 +431,9 @@ pub(crate) fn frame(state: &mut State, stats: &FrameStats) {
 	}
 	while state
 		.frames
-		.front()
-		.is_some_and(|(at, _)| *at <= stats.at - 1000.0)
-	{
-		state.frames.pop_front();
-	}
+		.pop_front_if(|(at, _)| *at <= stats.at - 1000.0)
+		.is_some()
+	{}
 	state.frames.push_back((stats.at, perf::cost(stats)));
 }
 

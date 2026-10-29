@@ -262,7 +262,7 @@ mod tests {
 		assert_eq!(inbox.entries()[0].alert, Alert::Done(2));
 		assert_eq!(inbox.entries()[0].count, 2);
 		let order: Vec<u64> = inbox.entries().iter().map(|e| e.seq).collect();
-		assert!(order.windows(2).all(|w| w[0] > w[1]), "{order:?}");
+		assert!(order.is_sorted_by(|a, b| a > b), "{order:?}");
 		assert_eq!(inbox.latest(1), Some(Alert::Bell));
 	}
 

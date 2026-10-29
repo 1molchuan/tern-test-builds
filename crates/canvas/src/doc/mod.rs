@@ -122,7 +122,7 @@ impl Doc {
 			.derived
 			.children
 			.get(&parent)
-			.map_or(&[], Vec::as_slice)
+			.map_or_default(Vec::as_slice)
 	}
 
 	/// Every non-group shape, back to front as painted (a group's children
@@ -159,7 +159,7 @@ impl Doc {
 	/// absent shape the default rectangle.
 	#[must_use]
 	pub fn bounds(&self, id: Id) -> Rect {
-		self.derived.nodes.get(&id).map_or_else(Rect::default, |n| {
+		self.derived.nodes.get(&id).map_or_default(|n| {
 			n.bounds.unwrap_or_else(|| {
 				let origin = n.transform.translation;
 				Rect::new(origin.x, origin.y, 0.0, 0.0)
@@ -190,7 +190,11 @@ impl Doc {
 	/// The arrows with an end bound to `target`, sorted by id.
 	#[must_use]
 	pub fn bound_to(&self, target: Id) -> &[Id] {
-		self.derived.bound.get(&target).map_or(&[], Vec::as_slice)
+		self
+			.derived
+			.bound
+			.get(&target)
+			.map_or_default(Vec::as_slice)
 	}
 
 	/// A number that changes whenever anything shape `id` paints changes:
@@ -206,7 +210,7 @@ impl Doc {
 			.derived
 			.nodes
 			.get(&id)
-			.map_or(0, |n| n.stamp.max(self.derived.look_stamp))
+			.map_or_default(|n| n.stamp.max(self.derived.look_stamp))
 	}
 
 	/// A number that changes with every [`Doc::apply`] and differs between
@@ -641,7 +645,7 @@ impl Derived {
 			order: Vec::with_capacity(self.nodes.len()),
 			depth: FxHashMap::with_capacity_and_hasher(self.nodes.len(), Default::default()),
 		};
-		let list = |parent: Option<Id>| self.children.get(&parent).map_or(&[][..], Vec::as_slice);
+		let list = |parent: Option<Id>| self.children.get(&parent).map_or_default(Vec::as_slice);
 		// (group being walked, its children, next child)
 		let mut stack: Vec<(Option<Id>, &[Id], usize)> = vec![(None, list(None), 0)];
 		while let Some((group, kids, next)) = stack.last_mut() {

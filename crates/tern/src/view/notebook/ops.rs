@@ -714,7 +714,7 @@ pub fn attach_image(app: &mut Tern, id: u64, image: &stencil_window::Image) -> b
 		let Some(cell) = model.get_mut(key) else {
 			return false;
 		};
-		let attachments = cell.attachments.get_or_insert_with(Default::default);
+		let attachments = cell.attachments.get_or_insert_default();
 		let mut name = String::from("image.png");
 		let mut n = 1;
 		while attachments.contains_key(&name) {

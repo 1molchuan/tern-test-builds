@@ -90,10 +90,8 @@ fn pressed<A: 'static>(app: &mut A, ui_of: UiOf<A>, press: KeyPress) -> bool {
 		Key::Enter if textarea.is_some() => {
 			textarea.is_some_and(|node| field::command(doc, node, EditCommand::InsertNewline))
 		},
-		Key::Enter if button.is_some() => {
-			if let Some(button) = button {
-				activate(app, ui_of, button);
-			}
+		Key::Enter if let Some(button) = button => {
+			activate(app, ui_of, button);
 			true
 		},
 		// Space activates on release; swallow the press.

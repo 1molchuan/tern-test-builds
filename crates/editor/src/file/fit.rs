@@ -146,7 +146,7 @@ impl Widths {
 		self
 			.steps
 			.last()
-			.map_or(0.0, |last| all.min(self.gap + last))
+			.map_or_default(|last| all.min(self.gap + last))
 	}
 
 	/// The least giving way that fits `room` with facts `cells` long, and

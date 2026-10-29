@@ -481,8 +481,9 @@ impl<'a> Walk<'a> {
 				_ => {},
 			}
 			let len = bytes
-				.get(self.at..self.at + 2)
-				.map(|b| usize::from(u16::from_be_bytes([b[0], b[1]])))
+				.get(self.at..)
+				.and_then(<[u8]>::first_chunk)
+				.map(|&b| usize::from(u16::from_be_bytes(b)))
 				.filter(|&len| len >= 2)
 				.ok_or_else(|| malformed("truncated JPEG segment"))?;
 			let seg = bytes
@@ -496,8 +497,8 @@ impl<'a> Walk<'a> {
 				0xc4 => self.dht(seg)?,
 				0xdb => self.dqt(seg)?,
 				0xdd => {
-					let b = seg.get(..2).ok_or_else(|| malformed("short DRI"))?;
-					self.restart = usize::from(u16::from_be_bytes([b[0], b[1]]));
+					let b = seg.first_chunk().ok_or_else(|| malformed("short DRI"))?;
+					self.restart = usize::from(u16::from_be_bytes(*b));
 				},
 				0xc0..=0xcf if self.frame.is_none() => self.frame = Some(sof(marker, seg)?),
 				0xda => {
@@ -537,10 +538,7 @@ impl<'a> Walk<'a> {
 	/// Huffman tables.
 	fn dht(&mut self, mut seg: &[u8]) -> Result<(), Error> {
 		while let Some((&tc, rest)) = seg.split_first() {
-			let counts: &[u8; 16] = rest
-				.get(..16)
-				.and_then(|c| c.try_into().ok())
-				.ok_or_else(|| malformed("short DHT"))?;
+			let counts: &[u8; 16] = rest.first_chunk().ok_or_else(|| malformed("short DHT"))?;
 			let total: usize = counts.iter().map(|&c| usize::from(c)).sum();
 			let symbols = rest
 				.get(16..16 + total)
@@ -691,7 +689,7 @@ fn bands(
 		}
 	}
 	edges.push(layout.rows);
-	let bands: Vec<Range<usize>> = edges.windows(2).map(|w| w[0]..w[1]).collect();
+	let bands: Vec<Range<usize>> = edges.array_windows().map(|&[a, b]| a..b).collect();
 	(bands.len() >= 2).then_some(bands)
 }
 
@@ -803,8 +801,8 @@ impl<'a> Bits<'a> {
 	#[inline]
 	fn refill(&mut self) {
 		// Eight bytes without a 0xFF go in at once.
-		if let Some(chunk) = self.data.get(self.pos..self.pos + 8) {
-			let x = u64::from_be_bytes(chunk.try_into().unwrap_or_default());
+		if let Some(&chunk) = self.data.get(self.pos..).and_then(<[u8]>::first_chunk) {
+			let x = u64::from_be_bytes(chunk);
 			let inv = !x;
 			if inv.wrapping_sub(0x0101_0101_0101_0101) & !inv & 0x8080_8080_8080_8080 == 0 {
 				let take = (64 - self.n) / 8;
@@ -1534,7 +1532,7 @@ pub mod tests {
 
 	/// Magnitude category and bits of `v`.
 	fn category(v: i32) -> (u32, u32) {
-		let size = 32 - v.unsigned_abs().leading_zeros();
+		let size = v.unsigned_abs().bit_width();
 		let bits = if v < 0 {
 			(v - 1) as u32 & ((1 << size) - 1)
 		} else {
@@ -1706,7 +1704,7 @@ pub mod tests {
 			let mut preds = [0i32; 3];
 			let (mut count, mut rst) = (0usize, 0u8);
 			let mut restart = |wr: &mut Writer, preds: &mut [i32; 3]| {
-				if enc.restart > 0 && count > 0 && count % usize::from(enc.restart) == 0 {
+				if enc.restart > 0 && count > 0 && count.is_multiple_of(usize::from(enc.restart)) {
 					wr.flush();
 					wr.out.extend_from_slice(&[0xff, 0xd0 + rst % 8]);
 					rst += 1;
@@ -1988,7 +1986,10 @@ pub mod tests {
 		assert_eq!(decode_reduced(Format::Png, &jpeg, Limits::NONE, 1), Ok(None));
 		// Arithmetic coding (SOF9).
 		let mut arith = jpeg.clone();
-		let sof = arith.windows(2).position(|w| w == [0xff, 0xc0]).unwrap();
+		let sof = arith
+			.array_windows()
+			.position(|&w| w == [0xff, 0xc0])
+			.unwrap();
 		arith[sof + 1] = 0xc9;
 		assert_eq!(decode_reduced(Format::Jpeg, &arith, Limits::NONE, 1), Ok(None));
 		assert_eq!(

@@ -892,14 +892,13 @@ fn gradient(
 fn unpremultiplied(stops: Vec<gfx::Stop>) -> Vec<gfx::Stop> {
 	const STEPS: u8 = 8;
 	if stops
-		.windows(2)
-		.all(|w| (w[0].color.a() - w[1].color.a()).abs() < 0.01)
+		.array_windows()
+		.all(|[a, b]| (a.color.a() - b.color.a()).abs() < 0.01)
 	{
 		return stops;
 	}
 	let mut out = Vec::with_capacity(stops.len() * usize::from(STEPS));
-	for w in stops.windows(2) {
-		let (a, b) = (w[0], w[1]);
+	for &[a, b] in stops.array_windows() {
 		out.push(a);
 		if (a.color.a() - b.color.a()).abs() < 0.01 || b.offset <= a.offset {
 			continue;

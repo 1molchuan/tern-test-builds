@@ -752,7 +752,7 @@ pub fn percent_decode(text: &str) -> String {
 			i += 1;
 		}
 	}
-	String::from_utf8_lossy(&out).into_owned()
+	String::from_utf8_lossy_owned(out)
 }
 
 /// The file image source `src` names: `file://`, absolute, `~/`, or
@@ -790,12 +790,11 @@ pub fn header_size(src: Src<'_>) -> Option<[f32; 2]> {
 /// Width and height from a PNG (`IHDR`) or GIF (logical screen) header.
 fn dimensions(head: &[u8]) -> Option<[u32; 2]> {
 	if head.starts_with(b"\x89PNG\r\n\x1a\n") && head.get(12..16) == Some(b"IHDR") {
-		let be = |at: usize| Some(u32::from_be_bytes(head.get(at..at + 4)?.try_into().ok()?));
+		let be = |at: usize| Some(u32::from_be_bytes(*head.get(at..)?.first_chunk()?));
 		return Some([be(16)?, be(20)?]).filter(|[w, h]| *w > 0 && *h > 0);
 	}
 	if head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a") {
-		let le =
-			|at: usize| Some(u32::from(u16::from_le_bytes(head.get(at..at + 2)?.try_into().ok()?)));
+		let le = |at: usize| Some(u32::from(u16::from_le_bytes(*head.get(at..)?.first_chunk()?)));
 		return Some([le(6)?, le(8)?]).filter(|[w, h]| *w > 0 && *h > 0);
 	}
 	None

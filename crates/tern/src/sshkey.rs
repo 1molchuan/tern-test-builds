@@ -189,7 +189,7 @@ impl Key {
 fn bits(digits: &[u8]) -> usize {
 	digits
 		.first()
-		.map_or(0, |top| digits.len() * 8 - top.leading_zeros() as usize)
+		.map_or_default(|top| digits.len() * 8 - top.leading_zeros() as usize)
 }
 
 /// A public key with its comment.
@@ -383,7 +383,7 @@ impl PublicKey {
 
 /// An Ed25519 point (32 bytes).
 fn point(bytes: &[u8]) -> Result<[u8; 32]> {
-	bytes.try_into().map_err(|_| Error::Malformed)
+	bytes.as_array().copied().ok_or(Error::Malformed)
 }
 
 /// An ECDSA key's curve name and point, the name matching `curve`.
@@ -629,14 +629,13 @@ fn private_fields(p: &mut Reader<'_>, public: &PublicKey) -> Result<Secret> {
 	if p.str()? != public.algorithm() {
 		return Err(Error::Mismatch);
 	}
-	let mismatch = |ok: bool| if ok { Ok(()) } else { Err(Error::Mismatch) };
+	let mismatch = |ok: bool| ok.ok_or(Error::Mismatch);
 	Ok(match public.key() {
 		Key::Ed25519(point) => {
 			mismatch(p.string()? == point)?;
 			let pair = p.string()?;
-			let (seed, half) = pair.split_at_checked(32).ok_or(Error::Malformed)?;
-			let seed: [u8; 32] = seed.try_into().map_err(|_| Error::Malformed)?;
-			let key = ed25519_dalek::SigningKey::from_bytes(&seed);
+			let (seed, half) = pair.split_first_chunk::<32>().ok_or(Error::Malformed)?;
+			let key = ed25519_dalek::SigningKey::from_bytes(seed);
 			mismatch(half == point && key.verifying_key().as_bytes() == point)?;
 			Secret::Ed25519(key)
 		},

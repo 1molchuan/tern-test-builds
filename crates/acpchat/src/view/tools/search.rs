@@ -660,7 +660,7 @@ fn truncated_badge() -> BadgeSpec {
 fn unquote(s: &str) -> &str {
 	let s = s.trim();
 	for q in ['\'', '"', '`'] {
-		if let Some(inner) = s.strip_prefix(q).and_then(|r| r.strip_suffix(q)) {
+		if let Some(inner) = s.strip_circumfix(q, q) {
 			return inner;
 		}
 	}

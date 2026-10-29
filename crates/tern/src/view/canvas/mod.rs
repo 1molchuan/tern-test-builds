@@ -133,7 +133,7 @@ fn salt() -> u64 {
 	}
 	web_time::SystemTime::now()
 		.duration_since(web_time::UNIX_EPOCH)
-		.map_or(0, |d| d.as_nanos() as u64)
+		.map_or_default(|d| d.as_nanos() as u64)
 }
 
 impl Canvases {

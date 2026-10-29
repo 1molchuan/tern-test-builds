@@ -1264,7 +1264,7 @@ pub const fn selection_changed(_app: &mut Tern, _id: u64) {}
 /// The user tried to edit a read-only cell (`EditorHost::refused`): says
 /// why.
 pub fn refused(app: &mut Tern, id: u64) {
-	let why = app.stage.sqlite(id).map_or("", |v| v.cell.why);
+	let why = app.stage.sqlite(id).map_or_default(|v| v.cell.why);
 	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "This cell is read-only", why);
 }
 
@@ -1703,7 +1703,7 @@ fn apply_to(app: &mut Tern, id: u64, cell: CellRef) {
 				};
 				let new = [cv.bom.as_slice(), new.as_bytes()].concat();
 				if cell.value.is_null() || old != new {
-					write(app, id, &cell, Value::Text(String::from_utf8_lossy(&new).into_owned()));
+					write(app, id, &cell, Value::Text(String::from_utf8_lossy_owned(new)));
 				} else {
 					done(app, id);
 				}
@@ -1850,7 +1850,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 					// `evaluateText`).
 					let value = match value {
 						Value::Blob(b) if data::is_text_only(&b, None, data::Check::Full) => {
-							Value::Text(String::from_utf8_lossy(&b).into_owned())
+							Value::Text(String::from_utf8_lossy_owned(b))
 						},
 						Value::Text(t) if !data::is_text_only(t.as_bytes(), None, data::Check::Full) => {
 							Value::Blob(t.into_bytes())
@@ -2152,7 +2152,7 @@ pub fn open_external(app: &mut Tern, id: u64) {
 	let ext = extension(data::kind(&bytes), cv.mode);
 	let stamp = std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)
-		.map_or(0, |d| d.as_nanos() % 1_000_000);
+		.map_or_default(|d| d.as_nanos() % 1_000_000);
 	let path = std::env::temp_dir().join(format!("Tern-cell-{id}-{stamp:06}.{ext}"));
 	if let Err(e) = std::fs::write(&path, &bytes) {
 		tracing::warn!(block = id, path = %path.display(), error = %e, "cell temp file failed");
@@ -2295,7 +2295,7 @@ pub fn open_default(app: &mut Tern, id: u64) {
 	let Some(bytes) = view.cell.bytes(&app.ui) else {
 		return;
 	};
-	let text = String::from_utf8_lossy(&bytes).into_owned();
+	let text = String::from_utf8_lossy_owned(bytes);
 	let base = app.session.pane(id).and_then(Pane::sqlite).and_then(|b| {
 		b.target
 			.path()

@@ -108,10 +108,7 @@ impl Parsed {
 		let _span = tracing::trace_span!("pty_parse", bytes = self.backlog.len() - start).entered();
 		let mut stored = false;
 		loop {
-			while let Some(&(at, _)) = self.blobs.front()
-				&& at <= self.cursor
-				&& let Some((_, blob)) = self.blobs.pop_front()
-			{
+			while let Some((_, blob)) = self.blobs.pop_front_if(|(at, _)| *at <= self.cursor) {
 				self.screen.store_relayed_blob(blob);
 				stored = true;
 			}

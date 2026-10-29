@@ -50,9 +50,7 @@ impl Drop for Daemon {
 
 /// The state file of the daemon on `socket`.
 fn state_of(socket: &Path) -> PathBuf {
-	let mut name = socket.as_os_str().to_owned();
-	name.push(".state");
-	PathBuf::from(name)
+	socket.with_added_extension("state")
 }
 
 /// Starts `tern daemon` on a fresh socket; blocks run `/bin/sh` as their

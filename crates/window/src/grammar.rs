@@ -542,10 +542,7 @@ impl<'t> Parse<'t> {
 				},
 			}
 		});
-		match flow {
-			ControlFlow::Break(command) => Some(command),
-			ControlFlow::Continue(()) => None,
-		}
+		flow.break_value()
 	}
 
 	/// The answer once no form read the line: the first argument error of a
@@ -605,10 +602,9 @@ fn bind<'t, B>(
 			bind(&after, tokens, slots, done)
 		},
 		Piece::Arg { slot, .. } => {
-			if tokens.is_empty() {
+			let Some((one, more)) = tokens.split_at_checked(1) else {
 				return ControlFlow::Continue(());
-			}
-			let (one, more) = tokens.split_at(1);
+			};
 			slots[slot] = Some(one);
 			let flow = bind(&after, more, slots, done);
 			slots[slot] = None;
@@ -740,14 +736,7 @@ impl<'a, 'f> Spell<'a, 'f> {
 	/// Writes a `{name...}` argument ([`Arg::spell_rest`]); nothing when that
 	/// is empty.
 	pub fn rest(&mut self, value: &impl Arg) -> fmt::Result {
-		/// `spell_rest` as `Display`.
-		struct Rest<'v, T>(&'v T);
-		impl<T: Arg> fmt::Display for Rest<'_, T> {
-			fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-				self.0.spell_rest(f)
-			}
-		}
-		let text = Rest(value).to_string();
+		let text = fmt::from_fn(|f| value.spell_rest(f)).to_string();
 		if text.is_empty() {
 			return Ok(());
 		}

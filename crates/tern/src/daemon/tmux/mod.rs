@@ -127,7 +127,7 @@ fn anchor(socket: [String; 2], cwd: impl FnOnce() -> Option<String>) -> Option<[
 		return Some([flag, path]);
 	}
 	let full = Path::new(&cwd()?).join(&path);
-	Some([flag, full.into_os_string().into_string().ok()?])
+	Some([flag, full.into_string().ok()?])
 }
 
 /// The socket a tmux started with `argv` talks to: `-S` over `-L`, as tmux

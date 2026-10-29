@@ -181,9 +181,7 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 	if let Some(parent) = path.parent() {
 		fs::create_dir_all(parent)?;
 	}
-	let mut tmp = path.as_os_str().to_owned();
-	tmp.push(".tmp");
-	let tmp = PathBuf::from(tmp);
+	let tmp = path.with_added_extension("tmp");
 	fs::write(&tmp, bytes)?;
 	fs::rename(&tmp, path).inspect_err(|_| {
 		let _ = fs::remove_file(&tmp);

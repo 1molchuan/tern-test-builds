@@ -52,7 +52,7 @@ impl AppIcon {
 			.iter()
 			.find(|&&(size, _)| size >= px)
 			.or_else(|| self.png.last())
-			.map_or(&[], |&(_, bytes)| bytes)
+			.map_or_default(|&(_, bytes)| bytes)
 	}
 }
 

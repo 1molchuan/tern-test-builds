@@ -95,7 +95,7 @@ impl Stat {
 					"file modification time unavailable");
 			})
 			.ok()
-			.map_or(0, |t| match t.duration_since(UNIX_EPOCH) {
+			.map_or_default(|t| match t.duration_since(UNIX_EPOCH) {
 				Ok(d) => i64::try_from(d.as_nanos()).unwrap_or(i64::MAX),
 				Err(e) => -i64::try_from(e.duration().as_nanos()).unwrap_or(i64::MAX),
 			});
@@ -365,7 +365,7 @@ pub fn target(path: &Path) -> io::Result<PathBuf> {
 					.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
 				let dir = path
 					.parent()
-					.filter(|d| !d.as_os_str().is_empty())
+					.filter(|d| !d.is_empty())
 					.unwrap_or_else(|| Path::new("."));
 				return Ok(dunce::canonicalize(dir)?.join(name));
 			},

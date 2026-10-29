@@ -421,7 +421,7 @@ impl StencilViewController {
 			let window: Option<Retained<UIWindow>> = msg_send![&*self.root(), window];
 			let scene: Option<Retained<UIWindowScene>> =
 				window.and_then(|window| msg_send![&*window, windowScene]);
-			scene.map_or(0, |scene| msg_send![&*scene, interfaceOrientation])
+			scene.map_or_default(|scene| msg_send![&*scene, interfaceOrientation])
 		}
 	}
 

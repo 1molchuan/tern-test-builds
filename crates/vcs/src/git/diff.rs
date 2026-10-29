@@ -440,7 +440,7 @@ fn map_hunk_error(err: std::io::Error, budget: Option<RenderBudget>) -> Error {
 	{
 		Error::OutputTooLarge {
 			operation: "diffText",
-			limit:     budget.map_or(0, |budget| budget.limit),
+			limit:     budget.map_or_default(|budget| budget.limit),
 		}
 	} else {
 		Error::backend("git diff", err)
@@ -504,13 +504,13 @@ fn change_input_bytes(repo: &gix::Repository, change: &FileChange) -> usize {
 			.try_find_header(id)
 			.ok()
 			.flatten()
-			.map_or(0, |header| usize::try_from(header.size()).unwrap_or(usize::MAX))
+			.map_or_default(|header| usize::try_from(header.size()).unwrap_or(usize::MAX))
 	};
 	let new_bytes = if change.worktree_new {
 		repo
 			.workdir()
 			.and_then(|dir| std::fs::symlink_metadata(dir.join(&change.new_path)).ok())
-			.map_or(0, |meta| usize::try_from(meta.len()).unwrap_or(usize::MAX))
+			.map_or_default(|meta| usize::try_from(meta.len()).unwrap_or(usize::MAX))
 	} else {
 		blob_bytes(change.new_id)
 	};
@@ -754,7 +754,7 @@ fn git_funcname(line: &[u8]) -> Option<&[u8]> {
 	let end = line
 		.iter()
 		.rposition(|byte| !matches!(byte, b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r'))
-		.map_or(0, |index| index + 1);
+		.map_or_default(|index| index + 1);
 	Some(&line[..end])
 }
 
@@ -1249,10 +1249,11 @@ const fn zero_start(start: u32, len: u32) -> u32 {
 }
 
 fn push_range(out: &mut String, start: u32, len: u32) {
-	out.push_str(&start.to_string());
+	let mut buf = std::fmt::NumBuffer::new();
+	out.push_str(start.format_into(&mut buf));
 	if len != 1 {
 		out.push(',');
-		out.push_str(&len.to_string());
+		out.push_str(len.format_into(&mut buf));
 	}
 }
 

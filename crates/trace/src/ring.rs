@@ -180,13 +180,13 @@ mod tests {
 		}
 		let first = ring.since(0);
 		assert_eq!(messages(&first), ["a", "b", "c"]);
-		let seen = first.last().map_or(0, |r| r.seq);
+		let seen = first.last().map_or_default(|r| r.seq);
 		assert!(ring.since(seen).is_empty(), "nothing new, nothing again");
 		ring.push(record("d"), 8);
 		ring.push(record("e"), 8);
 		let next = ring.since(seen);
 		assert_eq!(messages(&next), ["d", "e"]);
-		assert!(next.windows(2).all(|w| w[0].seq + 1 == w[1].seq));
+		assert!(next.array_windows().all(|[a, b]| a.seq + 1 == b.seq));
 	}
 
 	#[test]

@@ -615,16 +615,16 @@ impl Screen {
 			return;
 		}
 		let oldest = self.pushed - self.history.len() as u64;
-		while self.bar_index.front().is_some_and(|(abs, _)| *abs < oldest) {
-			self.bar_index.pop_front();
-		}
 		while self
 			.bar_index
-			.back()
-			.is_some_and(|(abs, _)| *abs >= self.pushed)
-		{
-			self.bar_index.pop_back();
-		}
+			.pop_front_if(|(abs, _)| *abs < oldest)
+			.is_some()
+		{}
+		while self
+			.bar_index
+			.pop_back_if(|(abs, _)| *abs >= self.pushed)
+			.is_some()
+		{}
 	}
 
 	/// The scrollback was cleared.

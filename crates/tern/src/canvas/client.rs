@@ -416,7 +416,7 @@ fn client_id() -> u64 {
 	static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 	let nanos = web_time::SystemTime::now()
 		.duration_since(web_time::UNIX_EPOCH)
-		.map_or(0, |d| d.as_nanos() as u64);
+		.map_or_default(|d| d.as_nanos() as u64);
 	let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 	// SplitMix64's finalizer.
 	let mut z = nanos ^ count.wrapping_mul(0x9e37_79b9_7f4a_7c15);
@@ -875,8 +875,7 @@ impl Canvases {
 				// anew.
 				self.refused.retain(|(h, c, _)| *h != host || c != canvas);
 				// The acknowledgement: this change and every one before it.
-				while d.pending.front().is_some_and(|p| p.number <= number) {
-					d.pending.pop_front();
+				while d.pending.pop_front_if(|p| p.number <= number).is_some() {
 					d.sent = d.sent.saturating_sub(1);
 				}
 				if d.awaiting {

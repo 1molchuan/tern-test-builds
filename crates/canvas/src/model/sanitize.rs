@@ -304,6 +304,6 @@ mod tests {
 		};
 		assert_eq!(i.points.len(), MAX_POINTS);
 		assert_eq!((i.points[0].x, i.points[MAX_POINTS - 1].x), (0.0, (n - 1) as f32));
-		assert!(i.points.windows(2).all(|w| w[0].x < w[1].x), "order is kept");
+		assert!(i.points.is_sorted_by(|a, b| a.x < b.x), "order is kept");
 	}
 }

@@ -120,7 +120,7 @@ pub fn svg(
 	options: &Options,
 	fonts: &mut FontSystem,
 ) -> Result<String, ExportError> {
-	let _span = tracing::debug_span!("export_svg", ids = ids.map_or(0, <[Id]>::len)).entered();
+	let _span = tracing::debug_span!("export_svg", ids = ids.map_or_default(<[Id]>::len)).entered();
 	Ok(svg::write(doc, ids, dark, options, fonts, false)?.svg)
 }
 

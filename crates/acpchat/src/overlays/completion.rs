@@ -77,7 +77,7 @@ fn len16(text: &str) -> usize {
 /// The `input.hint` of the agent command `before` reads as `/name ` (one
 /// space, no argument yet).
 fn input_hint(before: &str, agent: &[acp::AvailableCommand]) -> Option<String> {
-	let name = before.strip_prefix('/')?.strip_suffix(' ')?;
+	let name = before.strip_circumfix('/', ' ')?;
 	if name.is_empty() || name.contains(char::is_whitespace) {
 		return None;
 	}
@@ -136,7 +136,7 @@ impl Completion {
 			self.from = 0;
 			query.clone_into(&mut self.query);
 		} else {
-			let start = before.rfind(char::is_whitespace).map_or(0, |i| i + 1);
+			let start = before.rfind(char::is_whitespace).map_or_default(|i| i + 1);
 			let Some(query) = before[start..].strip_prefix('@') else {
 				return;
 			};

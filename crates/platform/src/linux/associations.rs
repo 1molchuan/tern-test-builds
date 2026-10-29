@@ -349,10 +349,7 @@ fn folders_have_default(env: Env) -> bool {
 fn defaults<'a>(text: &'a str, mime: &str) -> Vec<&'a str> {
 	let mut section = "";
 	for line in text.lines().map(str::trim) {
-		if let Some(name) = line
-			.strip_prefix('[')
-			.and_then(|line| line.strip_suffix(']'))
-		{
+		if let Some(name) = line.strip_circumfix('[', ']') {
 			section = name;
 		} else if section == "Default Applications"
 			&& let Some((key, ids)) = line.split_once('=')

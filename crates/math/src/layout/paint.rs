@@ -48,9 +48,7 @@ pub(super) fn paint(formula: &MathBox) -> Math {
 }
 
 fn push_shape(shapes: &mut Vec<Shape>, color: Option<Rgba8>, paint: Paint) -> &mut Shape {
-	shapes.push(Shape { d: String::new(), color, paint });
-	let last = shapes.len() - 1;
-	&mut shapes[last]
+	shapes.push_mut(Shape { d: String::new(), color, paint })
 }
 
 /// The shape painting with `color` and `paint`, created on first use.

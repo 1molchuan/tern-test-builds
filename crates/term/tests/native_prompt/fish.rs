@@ -145,7 +145,7 @@ impl Session {
 			.expect("a shell state");
 		let body = &self.raw[at + needle.len()..];
 		let end = body
-			.windows(2)
+			.array_windows()
 			.position(|window| window == b"\x1b\\")
 			.expect("the state's end");
 		serde_json::from_slice(&body[..end]).expect("the state is JSON")
@@ -389,8 +389,8 @@ fn fish_keeps_one_current_bar_that_follows_the_prompt() {
 		rows.push(session.run(line));
 	}
 	// Each prompt: the command's output, then the next prompt's row.
-	for pair in rows.windows(2) {
-		assert_eq!(pair[1], pair[0] + 2, "{}", dump(&session.term));
+	for &[a, b] in rows.array_windows() {
+		assert_eq!(b, a + 2, "{}", dump(&session.term));
 	}
 	assert_eq!(states_sent(&session.raw), rows.len(), "one state per prompt");
 	let expected = [BarState::Collapsed, BarState::Collapsed, BarState::Collapsed, BarState::Live];

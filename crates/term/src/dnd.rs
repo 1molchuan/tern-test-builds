@@ -868,7 +868,7 @@ impl Dnd {
 			.dir_handles
 			.iter()
 			.find(|d| Some(d.id) == handle)
-			.map_or(Vec::new(), |d| d.entries[entry].clone());
+			.map_or_default(|d| d.entries[entry].clone());
 		let path = join_raw(&path, &name);
 		out.push(DndAction::ReadPath { path: path.clone() });
 		self.drop.pending = Some(Pending::Path { path });

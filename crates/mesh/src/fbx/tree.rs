@@ -141,7 +141,7 @@ impl<'t, 'a> Iterator for Children<'t, 'a> {
 			return None;
 		}
 		let id = self.next;
-		self.next = self.tree.nodes.get(id as usize).map_or(0, |e| e.next);
+		self.next = self.tree.nodes.get(id as usize).map_or_default(|e| e.next);
 		Some(Node { tree: self.tree, id })
 	}
 }

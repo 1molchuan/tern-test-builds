@@ -81,7 +81,7 @@ impl Sampler {
 		let now = Instant::now();
 		let secs = self
 			.at
-			.map_or(0.0, |at| now.duration_since(at).as_secs_f64());
+			.map_or_default(|at| now.duration_since(at).as_secs_f64());
 		self.at = Some(now);
 
 		let processes = self.sys.processes();
@@ -111,7 +111,7 @@ impl Sampler {
 				.get(&pid)
 				.filter(|c| c.started == now.started && secs > 0.0);
 			let rate = |now: u64, before: u64| (now.saturating_sub(before) as f64 / secs) as u64;
-			let (cpu, disk_read, disk_write) = before.map_or((0.0, 0, 0), |b| {
+			let (cpu, disk_read, disk_write) = before.map_or_default(|b| {
 				let cpu = now.cpu.saturating_sub(b.cpu) as f64 / 10.0 / secs;
 				(cpu as f32, rate(now.read, b.read), rate(now.written, b.written))
 			});

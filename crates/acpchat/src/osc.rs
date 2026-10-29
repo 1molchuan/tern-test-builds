@@ -110,12 +110,8 @@ fn status_line(text: &str) -> Option<String> {
 			if sep == 1 && line.len() < STATUS_MSG_MAX {
 				line.push(' ');
 			}
-			for c in word.chars() {
-				if line.len() + c.len_utf8() > STATUS_MSG_MAX {
-					break;
-				}
-				line.push(c);
-			}
+			let room = STATUS_MSG_MAX.saturating_sub(line.len());
+			line.push_str(&word[..word.floor_char_boundary(room)]);
 			break;
 		}
 		if sep == 1 {
@@ -150,7 +146,7 @@ pub fn session(agent: &str, session: &str) -> Vec<u8> {
 /// folder and splits start there; nothing for a relative `dir`.
 pub fn place(dir: &Path) -> Vec<u8> {
 	stencil_platform::path::file_url(dir)
-		.map_or_else(Vec::new, |url| format!("\x1b]7;{url}\x07").into_bytes())
+		.map_or_default(|url| format!("\x1b]7;{url}\x07").into_bytes())
 }
 
 /// OSC 52: `text` onto the system clipboard.
@@ -165,7 +161,7 @@ mod tests {
 	/// The decoded `msg` of report `bytes`.
 	fn msg_of(bytes: &[u8]) -> Option<String> {
 		let text = std::str::from_utf8(bytes).expect("utf-8");
-		let body = text.strip_prefix("\x1b]7501;")?.strip_suffix("\x1b\\")?;
+		let body = text.strip_circumfix("\x1b]7501;", "\x1b\\")?;
 		let encoded = body.split(':').find_map(|f| f.strip_prefix("msg="))?;
 		let decoded = STANDARD.decode(encoded).expect("base64");
 		Some(String::from_utf8(decoded).expect("utf-8"))

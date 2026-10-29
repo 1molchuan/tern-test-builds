@@ -89,8 +89,8 @@ pub fn closes(ink: &Ink, zoom: f64) -> bool {
 	let size = f64::from(ink.size);
 	let length: f64 = ink
 		.points
-		.windows(2)
-		.map(|w| pos(&w[0]).distance(pos(&w[1])))
+		.array_windows()
+		.map(|[a, b]| pos(a).distance(pos(b)))
 		.sum();
 	let reach = 6.0 + 2.0 * (size * 0.8).sqrt() + 100.0 / (1.0 + (zoom / 0.18).powi(3));
 	let gap = pos(first).distance(pos(last));
@@ -145,7 +145,7 @@ pub fn bounds(ink: &Ink) -> Rect {
 		.points
 		.iter()
 		.map(|p| DVec2::new(f64::from(p.x), f64::from(p.y)));
-	Rect::from_points(points).map_or_else(Rect::default, |r| r.inflate(opts.max_radius()))
+	Rect::from_points(points).map_or_default(|r| r.inflate(opts.max_radius()))
 }
 
 /// One endpoint-preserving Chaikin pass: cuts every corner at a quarter and

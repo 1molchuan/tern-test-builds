@@ -243,10 +243,11 @@ fn add(app: &mut Tern, input: NodeId, body: Attachment) {
 /// behind.
 pub(super) fn take(app: &mut Tern, input: NodeId) -> (String, Vec<(u32, Attachment)>) {
 	let value = app.ui.input_value(input);
-	let (mut attached, others): (Vec<_>, Vec<_>) = std::mem::take(&mut app.carly.attached)
-		.into_iter()
-		.partition(|a| a.input == input);
-	app.carly.attached = others;
+	let mut attached: Vec<_> = app
+		.carly
+		.attached
+		.extract_if(.., |a| a.input == input)
+		.collect();
 	let (mut text, mut kept, mut at) = (String::with_capacity(value.len()), Vec::new(), 0);
 	for atom in app.ui.input_atoms(input) {
 		let token = &value[atom.clone()];

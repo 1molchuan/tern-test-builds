@@ -105,7 +105,7 @@ impl Log {
 			.lock()
 			.entries
 			.get(seen..)
-			.map_or_else(Vec::new, <[Entry]>::to_vec)
+			.map_or_default(<[Entry]>::to_vec)
 	}
 
 	/// Appends entries taken from another log (a mirror).
@@ -370,14 +370,8 @@ pub fn coerce_edit(text: &str, column: EditColumn) -> Value {
 		text
 	};
 	match column.class {
-		Class::Integer => match text.trim().parse::<i64>() {
-			Ok(i) => Value::Integer(i),
-			Err(_) => Value::Text(text.to_owned()),
-		},
-		Class::Real => match text.trim().parse::<f64>() {
-			Ok(f) => Value::Real(f),
-			Err(_) => Value::Text(text.to_owned()),
-		},
+		Class::Integer if let Ok(i) = text.trim().parse::<i64>() => Value::Integer(i),
+		Class::Real if let Ok(f) = text.trim().parse::<f64>() => Value::Real(f),
 		_ => Value::Text(text.to_owned()),
 	}
 }
@@ -388,7 +382,7 @@ pub fn coerce_edit(text: &str, column: EditColumn) -> Value {
 pub fn generate_savepoint_name(identifier: &str) -> String {
 	let nanos = SystemTime::now()
 		.duration_since(UNIX_EPOCH)
-		.map_or(0, |d| d.as_nanos());
+		.map_or_default(|d| d.as_nanos());
 	format!("db4s_{identifier}_{nanos}")
 }
 

@@ -285,8 +285,7 @@ impl Account {
 				// NUL-terminated string in `buf`, alive here.
 				unsafe { CStr::from_ptr(p) }.to_bytes().to_vec()
 			};
-			let name = String::from_utf8(copy(pw.pw_name))
-				.unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+			let name = String::from_utf8_lossy_owned(copy(pw.pw_name));
 			let shell = copy(pw.pw_shell);
 			return Some(Self {
 				name,

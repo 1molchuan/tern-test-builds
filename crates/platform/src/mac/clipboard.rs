@@ -46,7 +46,7 @@ pub fn read() -> ClipboardData {
 fn items() -> Vec<Retained<NSPasteboardItem>> {
 	NSPasteboard::generalPasteboard()
 		.pasteboardItems()
-		.map_or_else(Vec::new, |items| items.to_vec())
+		.map_or_default(|items| items.to_vec())
 }
 
 /// The distinct types (UTIs) of every item on the general pasteboard, in

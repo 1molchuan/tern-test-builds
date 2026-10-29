@@ -132,7 +132,7 @@ pub fn names_file(text: &[char], found: &Found) -> bool {
 	{
 		return false;
 	}
-	let name = &path[path.iter().rposition(sep).map_or(0, |i| i + 1)..];
+	let name = &path[path.iter().rposition(sep).map_or_default(|i| i + 1)..];
 	let Some(dot) = name.iter().rposition(|&c| c == '.') else {
 		return false;
 	};
@@ -148,7 +148,7 @@ fn token(text: &[char], i: usize) -> Range<usize> {
 	let start = text[..i]
 		.iter()
 		.rposition(|&c| breaks(c))
-		.map_or(0, |b| b + 1);
+		.map_or_default(|b| b + 1);
 	let end = text[i..]
 		.iter()
 		.position(|&c| breaks(c))
@@ -175,7 +175,7 @@ fn link(text: &[char], t: Range<usize>) -> Option<Found> {
 		&& path
 			.iter()
 			.any(|c| !matches!(c, '0'..='9' | '.' | ':' | '-' | '+' | '%'))
-		&& !path.windows(3).any(|w| w == [':', '/', '/']);
+		&& !path.array_windows().any(|&w| w == [':', '/', '/']);
 	plausible.then_some(Found {
 		span: s..w.span_end,
 		path: s..w.path_end,
@@ -347,7 +347,7 @@ mod tests {
 		};
 		let s = |r: Range<usize>| text[r].iter().collect::<String>();
 		let n = |v: Option<u32>| v.map_or_else(|| String::from("-"), |v| v.to_string());
-		let end = found.end.map_or_else(String::new, |e| format!("-{e}"));
+		let end = found.end.map_or_default(|e| format!("-{e}"));
 		format!("{} | {} | {}:{}{end}", s(found.span), s(found.path), n(found.line), n(found.col))
 	}
 

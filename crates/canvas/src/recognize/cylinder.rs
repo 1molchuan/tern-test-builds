@@ -49,15 +49,15 @@ fn loop_end(points: &[DVec2]) -> Option<usize> {
 	let start = points[0];
 	let mut travelled = 0.0;
 	let mut best: Option<(usize, f64)> = None;
-	for (i, pair) in points.windows(2).enumerate() {
-		travelled += pair[0].distance(pair[1]);
+	for (i, &[p, q]) in points.array_windows().enumerate() {
+		travelled += p.distance(q);
 		if travelled < 0.2 * total {
 			continue;
 		}
 		if travelled > 0.75 * total {
 			break;
 		}
-		let d = pair[1].distance(start);
+		let d = q.distance(start);
 		match best {
 			// Past the closest approach of this return.
 			Some((_, b)) if d > b && b <= near => break,

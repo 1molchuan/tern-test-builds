@@ -321,7 +321,7 @@ impl Conn {
 			.intern_atom(false, name.as_bytes())
 			.ok()
 			.and_then(|cookie| cookie.reply().ok())
-			.map_or(0, |reply| reply.atom);
+			.map_or_default(|reply| reply.atom);
 		self.interned.borrow_mut().insert(name.to_owned(), atom);
 		atom
 	}
@@ -481,7 +481,7 @@ impl Conn {
 				(mx..mx + mw).contains(&cx) && (my..my + mh).contains(&cy)
 			})
 			.or_else(|| monitors.iter().find(|m| m.primary))
-			.map_or(0.0, |m| m.refresh);
+			.map_or_default(|m| m.refresh);
 		if refresh > 1.0 {
 			1.0 / refresh
 		} else {

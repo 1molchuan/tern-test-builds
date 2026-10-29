@@ -146,9 +146,7 @@ pub fn paste_markdown_image(app: &mut Tern, image: stencil_window::Image) -> boo
 fn save_pasted(app: &Tern, id: u64, image: &stencil_window::Image) -> Option<String> {
 	let block = app.session.pane(id).and_then(Pane::file)?;
 	let path = &block.file.path;
-	if block.is_note()
-		|| path.as_os_str().is_empty()
-		|| !crate::session::hosts::on_this_machine(block.file.host)
+	if block.is_note() || path.is_empty() || !crate::session::hosts::on_this_machine(block.file.host)
 	{
 		return None;
 	}
@@ -1734,7 +1732,10 @@ fn fetch_whole(app: &mut Tern, file: &FileRef, size: u64) {
 
 /// The id of the document showing `file`.
 fn ticket_owner(docs: &[Doc], file: &FileRef) -> u64 {
-	docs.iter().find(|d| &d.file == file).map_or(0, |d| d.id)
+	docs
+		.iter()
+		.find(|d| &d.file == file)
+		.map_or_default(|d| d.id)
 }
 
 /// What the error card says for a hub error.
@@ -2475,7 +2476,7 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 					.session
 					.pane(block)
 					.and_then(Pane::file)
-					.map_or(0, |b| b.file.host);
+					.map_or_default(|b| b.file.host);
 				let file = FileRef { host, path: to };
 				let from = app
 					.session
@@ -2544,7 +2545,7 @@ pub fn save(app: &mut Tern, id: u64) {
 		.files
 		.doc_of_block(id)
 		.and_then(|d| d.text.as_ref())
-		.map_or(0, |t| t.borrow().version);
+		.map_or_default(|t| t.borrow().version);
 	EditorHost::save(app, id, SaveRequest { version, as_path: None, ask: false });
 }
 
@@ -2667,7 +2668,7 @@ fn auto_save(app: &mut Tern, doc: u64) {
 		&& d.text.is_some()
 		&& d.load == Load::Ready
 		&& !d.file.is_note()
-		&& !d.file.path.as_os_str().is_empty()
+		&& !d.file.path.is_empty()
 		&& d.read_only.is_none()
 		&& d.bar == Bar::None
 		&& d.save_failed.is_none()
@@ -2941,7 +2942,7 @@ fn state_of(doc: &Doc, client: &client::Files) -> DocState {
 	let text = doc.text.as_ref().map(|t| t.borrow());
 	DocState {
 		load:      doc.load.clone(),
-		version:   text.as_ref().map_or(0, |t| t.version),
+		version:   text.as_ref().map_or_default(|t| t.version),
 		text:      text.as_ref().map(|t| t.text.clone()),
 		disk_seq:  doc.disk_seq,
 		clean:     !client.dirty(doc.id),
@@ -3133,12 +3134,9 @@ pub fn fetch_bytes(app: &mut Tern, block: u64, file: &FileRef, key: String) {
 /// Block `block`'s [`fetch_bytes`] that ended since the last call: key,
 /// and the bytes or why not.
 pub fn fetched_bytes(app: &mut Tern, block: u64) -> Vec<(String, Fetched)> {
-	let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut app.files.arrived)
-		.into_iter()
-		.partition(|(b, ..)| *b == block);
-	app.files.arrived = rest;
-	mine
-		.into_iter()
+	app.files
+		.arrived
+		.extract_if(.., |(b, ..)| *b == block)
 		.map(|(_, key, bytes)| (key, bytes))
 		.collect()
 }
@@ -3360,7 +3358,7 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 				.files
 				.doc_of_block(id)
 				.and_then(|d| d.text.as_ref())
-				.map_or(0, |t| t.borrow().version);
+				.map_or_default(|t| t.borrow().version);
 			EditorHost::save(app, id, SaveRequest { version, as_path: None, ask: true });
 		},
 		FileAction::Revert | FileAction::UseDisk | FileAction::Discard => {
@@ -3630,7 +3628,7 @@ pub(super) fn openers(app: &Tern, file: &FileRef) -> Vec<(String, String)> {
 	let Some(name) = file.path.file_name().map(|n| n.to_string_lossy()) else {
 		return Vec::new();
 	};
-	app.session.host(file.host).map_or_else(Vec::new, |h| {
+	app.session.host(file.host).map_or_default(|h| {
 		h.catalog
 			.openers(&name)
 			.into_iter()
@@ -3960,7 +3958,7 @@ fn file_url_text(
 			path = format!(r"\\{authority}{}", path.replace('/', "\\"));
 		}
 	}
-	let (line, col) = fragment.map_or((None, None), stencil_editor::file::fragment_position);
+	let (line, col) = fragment.map_or_default(stencil_editor::file::fragment_position);
 	Some((path, line, col))
 }
 
@@ -4210,7 +4208,7 @@ impl EditorHost for Tern {
 				&& self
 					.files
 					.doc_mut(doc)
-					.is_some_and(|d| d.new_file && d.file.path.as_os_str().is_empty())
+					.is_some_and(|d| d.new_file && d.file.path.is_empty())
 		{
 			if crate::session::hosts::on_this_machine(block.file.host) {
 				let dialog = self.system.save_dialog(SaveDialog {
@@ -4742,9 +4740,8 @@ mod tests {
 		let socket = crate::daemon::private_socket(dir.path());
 		// The daemon's notes: `<socket>.state` → `<socket>.buffers` →
 		// `<socket>.notes`.
-		let mut journals = socket.clone().into_os_string();
-		journals.push(".buffers");
-		let notes = crate::files::hub::notes_dir(Path::new(&journals));
+		let journals = socket.with_added_extension("buffers");
+		let notes = crate::files::hub::notes_dir(&journals);
 		std::fs::create_dir_all(&notes).expect("notes dir");
 		let id = "0123456789abcdef0123456789abcdef";
 		std::fs::write(notes.join(format!("{id}.md")), "kept by the daemon\n").expect("note");
@@ -4987,7 +4984,7 @@ mod tests {
 		assert_eq!(app.files.doc_of_block(shown).map(|d| d.id), doc);
 
 		let state = document(&app, h).expect("open");
-		let changes = ChangeSet::insert(state.text.as_ref().map_or(0, Rope::len), 0, "zero\n");
+		let changes = ChangeSet::insert(state.text.as_ref().map_or_default(Rope::len), 0, "zero\n");
 		change_document(&mut app, h, state.version, &changes).expect("the change");
 		assert!(
 			change_document(&mut app, h, state.version, &changes).is_err(),

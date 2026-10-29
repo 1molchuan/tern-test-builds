@@ -758,7 +758,7 @@ fn row_cells(row: &str) -> Vec<Vec<&str>> {
 			.rev()
 			.take_while(|&&c| c == b'\\')
 			.count();
-		if slashes % 2 == 0 {
+		if slashes.is_multiple_of(2) {
 			end -= 1;
 		}
 	}
@@ -1009,11 +1009,8 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 				&& let Some(end) = self.env_end(container - usize::from(para_like), name)
 			{
 				let mut lines = Vec::new();
-				if paragraph
-					&& let Kind::Paragraph(para) = &mut self.nodes[self.open[container]].kind
-					&& para.last().is_some_and(|l| math::pulls_into_env(l.text))
-				{
-					lines.extend(para.pop());
+				if paragraph && let Kind::Paragraph(para) = &mut self.nodes[self.open[container]].kind {
+					lines.extend(para.pop_if(|l| math::pulls_into_env(l.text)));
 				}
 				if let Some(first) = lines.first() {
 					self.here = self.at(first.text);
@@ -1221,11 +1218,9 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 			Kind::Paragraph(lines) => extract_definitions(self.src, lines, &mut self.refs),
 			Kind::Indented(lines) => {
 				while lines
-					.last()
-					.is_some_and(|l| l.text.trim_matches([' ', '\t']).is_empty())
-				{
-					lines.pop();
-				}
+					.pop_if(|l| l.text.trim_matches([' ', '\t']).is_empty())
+					.is_some()
+				{}
 			},
 			Kind::List { .. } => {
 				let tight = self.is_tight(id);
@@ -1623,8 +1618,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 						.first()?
 						.text
 						.trim_end_matches([' ', '\t'])
-						.strip_prefix("[!")?
-						.strip_suffix(']')?;
+						.strip_circumfix("[!", ']')?;
 					CalloutKind::from_name(name).map(|kind| (kind, &lines[1..]))
 				},
 				_ => None,
@@ -1665,12 +1659,12 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 			.and_then(|&first| match &self.nodes[first].kind {
 				Kind::Paragraph(lines) => {
 					let text = lines.first()?.text;
-					let done = match text.get(..3)? {
+					let (checkbox, after) = text.split_at_checked(3)?;
+					let done = match checkbox {
 						"[ ]" => false,
 						"[x]" | "[X]" => true,
 						_ => return None,
 					};
-					let after = &text[3..];
 					if !(after.is_empty() || after.starts_with([' ', '\t'])) {
 						return None;
 					}

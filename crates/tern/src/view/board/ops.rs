@@ -154,7 +154,7 @@ pub(super) fn slot_index(view: &BoardView, lane: usize, slot: usize, card: CardI
 	let at = |c: &CardId| rest.iter().position(|r| r == c);
 	match shown.get(slot) {
 		Some(next) => at(next).unwrap_or(rest.len()),
-		None => shown.last().and_then(at).map_or(0, |p| p + 1),
+		None => shown.last().and_then(at).map_or_default(|p| p + 1),
 	}
 }
 
@@ -335,7 +335,7 @@ fn lane_step(app: &mut Tern, id: u64, delta: isize) {
 	let index = view
 		.cursor
 		.and_then(|c| view.shown_at(c))
-		.map_or(0, |(_, i)| i);
+		.map_or_default(|(_, i)| i);
 	let to = view.lane.saturating_add_signed(delta).min(lanes - 1);
 	if to == view.lane && view.cursor.is_some() {
 		return;
@@ -466,7 +466,7 @@ fn new_card(app: &mut Tern, id: u64, below: bool) {
 	let edit = if let Some((lane, at)) = view.cursor.and_then(|c| view.shown_at(c)) {
 		Edit::New { lane, at: if below { at + 1 } else { at } }
 	} else {
-		let shown = view.visible.get(view.lane).map_or(0, Vec::len);
+		let shown = view.visible.get(view.lane).map_or_default(Vec::len);
 		Edit::New { lane: view.lane, at: if below { shown } else { 0 } }
 	};
 	start(view, edit);
@@ -773,7 +773,7 @@ pub(super) fn click(app: &mut Tern, id: u64, ev: &mut Event) {
 			.stage
 			.board(id)
 			.and_then(|v| v.visible.get(lane))
-			.map_or(0, Vec::len);
+			.map_or_default(Vec::len);
 		add_card(app, id, lane, shown);
 	} else if app.ui.closest(t, ".bd-lplus").is_some() {
 		add_card(app, id, lane, 0);
@@ -844,7 +844,7 @@ pub(super) fn card_menu(app: &mut Tern, id: u64, card: CardId, x: f32, y: f32) {
 	let Some(done) = view.board.card(card).map(stencil_board::Card::done) else {
 		return;
 	};
-	let here = view.board.find(card).map_or(0, |(l, _)| l);
+	let here = view.board.find(card).map_or_default(|(l, _)| l);
 	let lanes: Vec<MenuItem<Tern>> = view
 		.board
 		.lanes
@@ -1164,7 +1164,7 @@ pub(super) fn press_card(app: &mut Tern, id: u64, ev: &mut Event) -> Option<Card
 				.stage
 				.board(id)
 				.and_then(|v| v.board.find(card))
-				.map_or(0, |(l, _)| l);
+				.map_or_default(|(l, _)| l);
 			select(app, id, Some(card), lane);
 			app.render();
 			card_menu(app, id, card, ev.x, ev.y);
@@ -1193,7 +1193,7 @@ pub(super) fn press_card(app: &mut Tern, id: u64, ev: &mut Event) -> Option<Card
 		.stage
 		.board(id)
 		.and_then(|v| v.board.find(card))
-		.map_or(0, |(l, _)| l);
+		.map_or_default(|(l, _)| l);
 	if let Some(view) = view_mut(app, id) {
 		view.cursor = Some(card);
 		view.lane = lane;

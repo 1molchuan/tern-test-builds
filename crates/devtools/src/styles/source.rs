@@ -340,7 +340,7 @@ impl Run {
 	fn separator(&self, source: &str) -> String {
 		if let Some(first) = self.decls.first() {
 			let before = &source[..first.span.start];
-			let line = before.rfind(['\n', '\r']).map_or(0, |i| i + 1);
+			let line = before.rfind(['\n', '\r']).map_or_default(|i| i + 1);
 			if before[line..].trim().is_empty() {
 				return format!("\n{}", &before[line..]);
 			}
@@ -351,7 +351,7 @@ impl Run {
 			return " ".to_owned();
 		}
 		let at = self.prelude.as_ref().map_or(self.start, |p| p.start);
-		let line = source[..at].rfind(['\n', '\r']).map_or(0, |i| i + 1);
+		let line = source[..at].rfind(['\n', '\r']).map_or_default(|i| i + 1);
 		let indent: String = source[line..at]
 			.chars()
 			.take_while(|c| *c == ' ' || *c == '\t')

@@ -234,10 +234,7 @@ fn identity_agent(value: &str, ctx: &Context<'_>) -> IdentityAgent {
 	} else if value == "SSH_AUTH_SOCK" {
 		IdentityAgent::Env(value.to_owned())
 	} else if let Some(name) = value.strip_prefix('$') {
-		let name = name
-			.strip_prefix('{')
-			.and_then(|n| n.strip_suffix('}'))
-			.unwrap_or(name);
+		let name = name.strip_circumfix('{', '}').unwrap_or(name);
 		IdentityAgent::Env(name.to_owned())
 	} else {
 		IdentityAgent::Path(PathBuf::from(expand(value, ctx)))

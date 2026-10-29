@@ -197,7 +197,7 @@ impl Mini {
 
 	/// Row height in px (0 before [`Mini::set_cell`]).
 	pub fn line_height(&self) -> f32 {
-		self.inner.borrow().metrics().map_or(0.0, |m| m.h)
+		self.inner.borrow().metrics().map_or_default(|m| m.h)
 	}
 
 	/// Paints lines `first .. first + count` (clamped to the output) and
@@ -209,7 +209,7 @@ impl Mini {
 		let lines = inner.lines();
 		let first = first.min(lines);
 		let count = count.min(lines - first);
-		let h = inner.metrics().map_or(0.0, |m| m.h);
+		let h = inner.metrics().map_or_default(|m| m.h);
 		#[expect(clippy::cast_precision_loss, reason = "line counts far below 2^24")]
 		let (top, height, total_h) = (first as f32 * h, count as f32 * h, total as f32 * h);
 		ui.style(self.root).set(P::Height, total_h);
@@ -265,11 +265,11 @@ impl Inner {
 		let used = (0..rows)
 			.rev()
 			.find(|&r| !self.screen.runs(r).is_empty())
-			.map_or(0, |r| r + 1);
+			.map_or_default(|r| r + 1);
 		let cursor = self
 			.screen
 			.cursor()
-			.map_or(0, |(r, c)| if c > 0 { r + 1 } else { r });
+			.map_or_default(|(r, c)| if c > 0 { r + 1 } else { r });
 		history + usize::from(used.max(cursor))
 	}
 

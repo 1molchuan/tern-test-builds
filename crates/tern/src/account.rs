@@ -240,7 +240,7 @@ impl Stored {
 pub fn now() -> u64 {
 	SystemTime::now()
 		.duration_since(UNIX_EPOCH)
-		.map_or(0, |d| d.as_secs())
+		.map_or_default(|d| d.as_secs())
 }
 
 // ------------------------------------------------------------------ tokens
@@ -812,7 +812,7 @@ pub fn parse_callback(method: &str, target: &str, state: &str) -> Callback {
 fn read_request(stream: &mut TcpStream) -> Option<(String, String)> {
 	let mut head = Vec::new();
 	let mut buf = [0; 2048];
-	while !head.windows(4).any(|w| w == b"\r\n\r\n") && head.len() < MAX_REQUEST {
+	while !head.array_windows().any(|w| w == b"\r\n\r\n") && head.len() < MAX_REQUEST {
 		match stream.read(&mut buf) {
 			Ok(0) | Err(_) => break,
 			Ok(n) => head.extend_from_slice(&buf[..n]),
@@ -921,7 +921,7 @@ fn decode(text: &str) -> String {
 		}
 		i += 1;
 	}
-	String::from_utf8_lossy(&out).into_owned()
+	String::from_utf8_lossy_owned(out)
 }
 
 // ------------------------------------------------------------------ worker

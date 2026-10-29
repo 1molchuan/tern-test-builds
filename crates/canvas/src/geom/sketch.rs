@@ -130,8 +130,8 @@ pub fn line(rng: &mut Rng, a: DVec2, b: DVec2, roughness: f64) -> Vec<Stroke> {
 /// Open passes along a polyline, edge by edge.
 pub fn polyline(rng: &mut Rng, path: &[DVec2], roughness: f64) -> Vec<Stroke> {
 	path
-		.windows(2)
-		.flat_map(|w| line(rng, w[0], w[1], roughness))
+		.array_windows()
+		.flat_map(|&[a, b]| line(rng, a, b, roughness))
 		.collect()
 }
 
@@ -304,7 +304,7 @@ pub fn path(rng: &mut Rng, path: &super::Path, roughness: f64) -> Vec<Stroke> {
 						},
 						_ => {
 							let mut turn = |piece: Option<&Piece>| {
-								piece.map_or(0.0, |p| {
+								piece.map_or_default(|p| {
 									let limit = max_turn(p, roughness);
 									rng.range(-limit, limit)
 								})
@@ -439,8 +439,8 @@ mod tests {
 				.collect();
 			assert!(k.iter().all(|k| (k - 1.0).abs() < 0.06), "seed {seed}: stays round");
 			let bead = k
-				.windows(2)
-				.map(|w| (w[1] - w[0]).abs())
+				.array_windows()
+				.map(|&[a, b]| (b - a).abs())
 				.fold(0.0, f64::max);
 			assert!(bead < 0.01, "seed {seed}: drifts slowly, never beads ({bead})");
 			// The direction it ends in lies past where it began.
@@ -515,8 +515,8 @@ mod tests {
 			.line_to(DVec2::new(-150.0, 100.0));
 		for seed in 1..20 {
 			for pass in path(&mut Rng::new(seed), &arc, 1.0) {
-				for w in pass.windows(3) {
-					let (u, v) = ((w[1] - w[0]).normalize(), (w[2] - w[1]).normalize());
+				for &[a, b, c] in pass.array_windows() {
+					let (u, v) = ((b - a).normalize(), (c - b).normalize());
 					let turn = u.perp_dot(v).atan2(u.dot(v)).abs();
 					assert!(turn < 15.0_f64.to_radians(), "seed {seed}: a kink of {turn} rad");
 				}

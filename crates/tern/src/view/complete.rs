@@ -430,7 +430,7 @@ fn render(app: &mut Tern) {
 	} else {
 		(found, format!(" of {total}"))
 	};
-	ui.set_text(found_n, &n.to_string());
+	ui.set_text(found_n, n.format_into(&mut std::fmt::NumBuffer::new()));
 	ui.set_text(of, &rest);
 	let mut rows = Vec::with_capacity(hits.len());
 	let mut group = None;
@@ -582,7 +582,7 @@ fn run(app: &mut Tern, act: Act) {
 			}
 		},
 		Act::Accept => {
-			let sel = app.complete.open.as_ref().map_or(0, |o| o.sel);
+			let sel = app.complete.open.as_ref().map_or_default(|o| o.sel);
 			accept(app, sel);
 		},
 		Act::Dismiss => dismiss(app),

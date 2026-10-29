@@ -303,7 +303,7 @@ fn build<'a>(
 	let columns = (0..width)
 		.map(|i| match pattern {
 			Columns::Fixed(align) => align,
-			Columns::Align if i % 2 == 0 => ColumnAlign::Right,
+			Columns::Align if i.is_multiple_of(2) => ColumnAlign::Right,
 			Columns::Align => ColumnAlign::Left,
 			Columns::Eqnarray => match i {
 				0 => ColumnAlign::Right,

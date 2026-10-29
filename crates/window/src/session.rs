@@ -1161,7 +1161,7 @@ impl<A: App> Session<A> {
 	/// Hands the frame `sample` to the devtools' agent (Performance).
 	fn devtools_frame(&mut self, sample: &perf::Sample, gpu: Option<f64>) {
 		if let Some(inspector) = &mut self.devtools {
-			let pending = self.perf.as_ref().map_or((0, 0), Perf::pending);
+			let pending = self.perf.as_ref().map_or_default(Perf::pending);
 			let stats = devtools::frame_stats(sample, gpu, pending, self.now);
 			inspector.frame(&stats);
 		}
@@ -2119,7 +2119,12 @@ pub fn run_file_observed<A: App>(
 	}
 	if let Some(Err(message)) = session.stop_recording() {
 		let src = String::from("record stop");
-		return Err(RunError::Step { file, line: steps.last().map_or(0, |s| s.line), src, message });
+		return Err(RunError::Step {
+			file,
+			line: steps.last().map_or_default(|s| s.line),
+			src,
+			message,
+		});
 	}
 	seen(session, "end");
 	Ok(shots)

@@ -184,11 +184,9 @@ fn replace_outer(
 
 /// Fails unless `sub`'s content can join onto `main`.
 fn check_join(main: &Node, sub: &Node) -> Result<(), ReplaceError> {
-	if sub.kind().compatible_content(main.kind()) {
-		Ok(())
-	} else {
-		Err(ReplaceError::Join(main.kind(), sub.kind()))
-	}
+	sub.kind()
+		.compatible_content(main.kind())
+		.ok_or_else(|| ReplaceError::Join(main.kind(), sub.kind()))
 }
 
 /// The node at `depth` of `before`, if `after`'s node there can join it.

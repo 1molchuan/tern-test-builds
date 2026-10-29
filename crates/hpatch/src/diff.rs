@@ -161,8 +161,8 @@ impl Index {
 		Ok(index)
 	}
 
-	fn bucket(&self, bytes: &[u8]) -> usize {
-		let mut word = u64::from_le_bytes(bytes[..ANCHOR].try_into().expect("anchor length"));
+	const fn bucket(&self, bytes: &[u8]) -> usize {
+		let mut word = u64::from_le_bytes(*bytes.first_chunk::<ANCHOR>().expect("anchor length"));
 		word ^= word >> 33;
 		word = word.wrapping_mul(0xff51_afd7_ed55_8ccd);
 		word ^= word >> 33;
@@ -282,9 +282,7 @@ impl<'a> Encoder<'a> {
 		}
 		// A zero-length literal run bridges covers, but is unnecessary after
 		// the last cover of a step. Nonzero residual data never ends in zero.
-		if self.residuals.last() == Some(&0) {
-			self.residuals.pop();
-		}
+		self.residuals.pop_if(|r| *r == 0);
 		self.step_memory = self
 			.step_memory
 			.max(self.covers.len() + self.residuals.len());

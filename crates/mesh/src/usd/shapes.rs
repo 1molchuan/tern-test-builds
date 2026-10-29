@@ -307,7 +307,7 @@ fn basis(knots: &[f64], s: usize, p: usize, t: f64, out: &mut Vec<f64>) {
 
 /// Whether `order` and `knots` describe a curve over `n` points.
 fn valid(n: usize, order: usize, knots: &[f64]) -> bool {
-	order >= 2 && n >= order && knots.len() == n + order && knots.windows(2).all(|w| w[0] <= w[1])
+	order >= 2 && n >= order && knots.len() == n + order && knots.is_sorted()
 }
 
 /// The polyline of a rational B-spline curve; empty when malformed.

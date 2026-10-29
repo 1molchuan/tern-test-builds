@@ -3625,7 +3625,7 @@ fn ids_and_heads_beside_a_long_command_show_whole() {
 			.layout
 			.inline
 			.as_ref()
-			.map_or(0.0, |i| i.paragraph.max_content);
+			.map_or_default(|i| i.paragraph.max_content);
 		assert!(needed <= shown, "{:?} needs {needed}px in {shown}px", ui.text_content(cell));
 	}
 }
@@ -4366,8 +4366,7 @@ fn a_virtual_list_grows_its_rows_to_a_second_line_a_sheet_gives_them() {
 			"the second line is inside its row: {r:?} {detail:?}"
 		);
 	}
-	for pair in boxes.windows(2) {
-		let (a, b) = (pair[0].0, pair[1].0);
+	for &[(a, _), (b, _)] in boxes.array_windows() {
 		assert!(b.y >= a.y + a.h - 0.5, "rows do not overlap: {a:?} {b:?}");
 	}
 }
@@ -4573,7 +4572,7 @@ fn a_picker_filtered_in_place_draws_each_row_at_its_own_slot() {
 		.map(|id| ui.offset_in(all(&pane, &format!("#pk-{id}"))[0], rows)[1])
 		.collect();
 	assert!(
-		tops.windows(2).all(|w| w[1] - w[0] >= 20.0),
+		tops.array_windows().all(|&[a, b]| b - a >= 20.0),
 		"each row sits below the one before: {tops:?}"
 	);
 }

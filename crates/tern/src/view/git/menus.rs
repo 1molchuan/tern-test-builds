@@ -141,10 +141,7 @@ pub fn commit(app: &mut Tern, origin: &Origin, id: &str, x: f32, y: f32) {
 				.repos
 				.get(&o.root)
 				.and_then(|r| r.detail.clone());
-			let (summary, body) = detail.map_or_else(
-				|| (String::new(), String::new()),
-				|d| (d.subject.clone(), d.body.clone()),
-			);
+			let (summary, body) = detail.map_or_default(|d| (d.subject.clone(), d.body.clone()));
 			super::dialog::open(app, &o, Form::EditMessage { summary, body });
 		}));
 	}

@@ -813,7 +813,7 @@ fn select<T: Copy + PartialEq + 'static>(
 	let shown = options
 		.iter()
 		.find(|(v, _)| *v == current)
-		.map_or("", |&(_, name)| name)
+		.map_or_default(|&(_, name)| name)
 		.to_owned();
 	let options: Rc<[(T, String)]> = options
 		.iter()

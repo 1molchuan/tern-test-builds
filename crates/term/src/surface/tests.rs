@@ -1698,7 +1698,7 @@ fn stylesheets_are_set_replaced_and_removed_by_name_under_a_cap() {
 	let version = |s: &Screen| {
 		s.surfaces()
 			.get(key)
-			.map_or(0, crate::Surface::sheets_version)
+			.map_or_default(crate::Surface::sheets_version)
 	};
 	assert_eq!(version(&s), 0, "never had any");
 	let mut last = 0;

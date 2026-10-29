@@ -1203,17 +1203,12 @@ impl Graphics {
 			},
 			DeleteKind::Number => {
 				if let Some(image_id) = self.image_by_client_number(cmd.image_number) {
-					let ref_ids: Vec<u64> = self.images[&image_id]
+					let image = self.images.get_mut(&image_id).expect("the image exists");
+					let removed = image
 						.placements
-						.iter()
-						.filter(|(_, p)| cmd.placement_id == 0 || cmd.placement_id == p.client_id)
-						.map(|(id, _)| *id)
-						.collect();
-					if !ref_ids.is_empty() {
-						let image = self.images.get_mut(&image_id).expect("the image exists");
-						for id in ref_ids {
-							image.placements.remove(&id);
-						}
+						.extract_if(.., |_, p| cmd.placement_id == 0 || cmd.placement_id == p.client_id)
+						.count();
+					if removed > 0 {
 						self.touch();
 					}
 					let image = self.images.get(&image_id).expect("the image exists");

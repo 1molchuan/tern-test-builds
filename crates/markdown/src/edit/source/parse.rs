@@ -286,7 +286,7 @@ const fn range(r: &Range<u32>) -> Range<usize> {
 impl<'s> Builder<'s> {
 	/// The number of anchors recorded.
 	fn anchored(&self) -> usize {
-		self.anchors.as_ref().map_or(0, Vec::len)
+		self.anchors.as_ref().map_or_default(Vec::len)
 	}
 
 	/// Records `anchor` (when recording).
@@ -574,7 +574,7 @@ impl<'s> Builder<'s> {
 		let sources = |i: usize| -> Vec<&'s str> {
 			lines
 				.get(i)
-				.map_or_else(Vec::new, |r| row_cells(&self.src[range(r)]))
+				.map_or_default(|r| row_cells(&self.src[range(r)]))
 		};
 		let cell = |node: Node, sources: &[&str], i: usize| {
 			node.with_source(Arc::from(sources.get(i).copied().unwrap_or("")))
@@ -584,7 +584,7 @@ impl<'s> Builder<'s> {
 			for (r, n) in std::iter::once((0, head.len()))
 				.chain(rows.iter().enumerate().map(|(r, c)| (r + 2, c.len())))
 			{
-				let row_end = lines.get(r).map_or(0, |l| l.end as usize);
+				let row_end = lines.get(r).map_or_default(|l| l.end as usize);
 				let src = sources(r);
 				for i in 0..n {
 					let at = src
@@ -890,7 +890,7 @@ fn row_cells(row: &str) -> Vec<&str> {
 			.rev()
 			.take_while(|&&c| c == b'\\')
 			.count();
-		if slashes % 2 == 0 {
+		if slashes.is_multiple_of(2) {
 			end -= 1;
 		}
 	}

@@ -66,9 +66,8 @@ pub fn sync(app: &mut Tern, id: u64) {
 	let Some(n) = nodes(app, id) else {
 		return;
 	};
-	let (on, commits, picked) = open(app, id).map_or((false, None, None), |o| {
-		(o.mode == OpenMode::History, o.history.clone(), o.picked.clone())
-	});
+	let (on, commits, picked) = open(app, id)
+		.map_or_default(|o| (o.mode == OpenMode::History, o.history.clone(), o.picked.clone()));
 	let Some((ui, diff)) = split(app, id) else {
 		return;
 	};
@@ -82,7 +81,7 @@ pub fn sync(app: &mut Tern, id: u64) {
 	}
 	let key = commits
 		.as_ref()
-		.map_or(Shown::Skeleton, |c| Shown::List(Rc::as_ptr(c) as usize));
+		.map_or(Shown::Skeleton, |c| Shown::List(Rc::as_ptr(c).addr()));
 	if h.shown != key {
 		h.shown = key;
 		h.commits.clone_from(&commits);

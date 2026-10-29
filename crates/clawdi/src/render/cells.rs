@@ -155,7 +155,7 @@ impl CellMappings {
 	/// cell outside the grid or one that paints nothing.
 	pub fn pixels(&self, pose: &str, element: &str, x: i32, y: i32) -> Option<Vec<(f64, f64)>> {
 		let mapping = self.mapping(pose, element)?;
-		Some(mapping.points(x, y).map_or_else(Vec::new, <[_]>::to_vec))
+		Some(mapping.points(x, y).map_or_default(<[_]>::to_vec))
 	}
 
 	/// The design grid size of `element` in `pose`.

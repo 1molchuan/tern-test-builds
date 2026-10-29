@@ -286,8 +286,8 @@ fn key(dt: &mut Devtools, ev: &mut Event) {
 	}
 	let at = dt.panels.layers.selected;
 	let next = match ev.key {
-		Some(Key::Down) => at.map_or(0, |i| (i + 1).min(n - 1)),
-		Some(Key::Up) => at.map_or(0, |i| i.saturating_sub(1)),
+		Some(Key::Down) => at.map_or_default(|i| (i + 1).min(n - 1)),
+		Some(Key::Up) => at.map_or_default(|i| i.saturating_sub(1)),
 		Some(Key::Home) => 0,
 		Some(Key::End) => n - 1,
 		_ => return,

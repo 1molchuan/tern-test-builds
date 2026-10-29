@@ -477,23 +477,13 @@ const fn ctrled(key: u8) -> u8 {
 
 /// Appends the decimal digits of `value` to `out`.
 fn push_decimal(out: &mut Vec<u8>, value: u32) {
-	let mut buf = [0u8; 10];
-	let mut at = buf.len();
-	let mut rest = value;
-	loop {
-		at -= 1;
-		buf[at] = b'0' + (rest % 10) as u8;
-		rest /= 10;
-		if rest == 0 {
-			break;
-		}
-	}
-	out.extend_from_slice(&buf[at..]);
+	let mut buf = std::fmt::NumBuffer::new();
+	out.extend_from_slice(value.format_into(&mut buf).as_bytes());
 }
 
 /// The UTF-8 bytes of a key number that can be one (a plain character).
 fn utf8(code: u32) -> Vec<u8> {
-	char::from_u32(code).map_or_else(Vec::new, |c| c.to_string().into_bytes())
+	char::from_u32(code).map_or_default(|c| c.to_string().into_bytes())
 }
 
 /// An event the encoder works from: the keypad already folded, the lock bits
@@ -963,7 +953,9 @@ impl KeyFlagStack {
 	/// The flags in force: the topmost entry, or 0 when the stack is empty.
 	#[must_use]
 	pub(crate) fn current(&self) -> u8 {
-		self.top().map_or(0, |top| self.entries[top] & !Self::LIVE)
+		self
+			.top()
+			.map_or_default(|top| self.entries[top] & !Self::LIVE)
 	}
 
 	/// `CSI = flags ; mode u`: mode 1 replaces the current flags, 2 sets the

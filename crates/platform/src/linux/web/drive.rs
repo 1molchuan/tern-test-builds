@@ -1043,7 +1043,7 @@ impl Inner {
 				if let Some(shared) = this.shared.upgrade() {
 					tracing::debug!(
 						bytes = text.len(),
-						html_bytes = html.as_ref().map_or(0, String::len),
+						html_bytes = html.as_ref().map_or_default(String::len),
 						"web copy placed on the clipboard"
 					);
 					let data = ClipboardData { text: Some(text), html, ..ClipboardData::default() };

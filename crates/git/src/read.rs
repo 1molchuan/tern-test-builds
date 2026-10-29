@@ -532,7 +532,7 @@ fn signature<'a>(
 		},
 		HeadRef::Detached(oid) => hash.write(oid.as_bytes()),
 	}
-	let stash_log = fs::metadata(common.join("logs/refs/stash")).map_or(0, |m| m.len());
+	let stash_log = fs::metadata(common.join("logs/refs/stash")).map_or_default(|m| m.len());
 	hash.write(&stash_log.to_le_bytes());
 	hash.finish()
 }
@@ -764,7 +764,7 @@ fn changes_in(repo: &Repo, path: &Path) -> usize {
 		return 0;
 	};
 	command.arg("-C").arg(path).args(args);
-	crate::run(command, &repo.config.program, &args, None).map_or(0, |out| {
+	crate::run(command, &repo.config.program, &args, None).map_or_default(|out| {
 		out.split(|&b| b == b'\n')
 			.filter(|line| !line.is_empty())
 			.count()
@@ -814,7 +814,7 @@ fn parse_worktrees(out: &str) -> Vec<WorktreeEntry> {
 				_ => {},
 			}
 		}
-		if entry.worktree.path.as_os_str().is_empty() {
+		if entry.worktree.path.is_empty() {
 			continue;
 		}
 		entry.worktree.name = entry
@@ -830,10 +830,11 @@ fn parse_worktrees(out: &str) -> Vec<WorktreeEntry> {
 /// Undoes git's C-style path quoting (`"a\tb"`); unquoted text is returned
 /// as is.
 fn unquote(text: &str) -> String {
-	let Some(inner) = text.strip_prefix('"').and_then(|t| t.strip_suffix('"')) else {
+	let Some(inner) = text.strip_circumfix('"', '"') else {
 		return text.to_owned();
 	};
 	let mut bytes = Vec::with_capacity(inner.len());
+	#[expect(clippy::unused_peekable, reason = "`next_if_map` consumes octal digits")]
 	let mut iter = inner.bytes().peekable();
 	while let Some(b) = iter.next() {
 		if b != b'\\' {
@@ -851,9 +852,8 @@ fn unquote(text: &str) -> String {
 			Some(d @ b'0'..=b'7') => {
 				let mut value = u32::from(d - b'0');
 				for _ in 0..2 {
-					if let Some(&next @ b'0'..=b'7') = iter.peek() {
-						value = value * 8 + u32::from(next - b'0');
-						iter.next();
+					if let Some(digit) = iter.next_if_map(|b| char::from(b).to_digit(8).ok_or(b)) {
+						value = value * 8 + digit;
 					}
 				}
 				bytes.push(value as u8);
@@ -862,7 +862,7 @@ fn unquote(text: &str) -> String {
 			None => bytes.push(b'\\'),
 		}
 	}
-	String::from_utf8_lossy(&bytes).into_owned()
+	String::from_utf8_lossy_owned(bytes)
 }
 
 /// Submodules from `git submodule status`.
@@ -1343,11 +1343,8 @@ fn truncate(mut text: String, max_bytes: usize) -> String {
 	if total <= max_bytes {
 		return text;
 	}
-	let mut end = max_bytes;
-	while !text.is_char_boundary(end) {
-		end -= 1;
-	}
-	end = text[..end].rfind('\n').map_or(end, |i| i + 1);
+	let end = text.floor_char_boundary(max_bytes);
+	let end = text[..end].rfind('\n').map_or(end, |i| i + 1);
 	text.truncate(end);
 	if !text.is_empty() && !text.ends_with('\n') {
 		text.push('\n');

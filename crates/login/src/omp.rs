@@ -64,7 +64,7 @@ fn launch(program: &Path, env: Option<&[(String, String)]>) -> Command {
 	let path = search_path(env);
 	if let Some(dir) = program
 		.parent()
-		.filter(|dir| !dir.as_os_str().is_empty() && !path.iter().any(|entry| entry == dir))
+		.filter(|dir| !dir.is_empty() && !path.iter().any(|entry| entry == dir))
 		&& let Ok(joined) =
 			std::env::join_paths(std::iter::once(dir).chain(path.iter().map(PathBuf::as_path)))
 	{
@@ -124,7 +124,7 @@ fn var(env: Option<&[(String, String)]>, key: &str) -> Option<OsString> {
 fn search_path(env: Option<&[(String, String)]>) -> Vec<PathBuf> {
 	var(env, "PATH").map_or_default(|path| {
 		std::env::split_paths(&path)
-			.filter(|dir| !dir.as_os_str().is_empty())
+			.filter(|dir| !dir.is_empty())
 			.collect()
 	})
 }

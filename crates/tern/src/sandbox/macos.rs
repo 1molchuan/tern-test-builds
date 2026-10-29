@@ -474,11 +474,7 @@ impl Vm<'_> {
 fn step(command: &mut Command, why: &'static str) -> Result<(), Error> {
 	let status = command.status().map_err(io(why));
 	stopped()?;
-	if status?.success() {
-		Ok(())
-	} else {
-		Err(Error::Step(why))
-	}
+	status?.success().ok_or(Error::Step(why))
 }
 
 /// Fails when a signal stopping the launcher came.

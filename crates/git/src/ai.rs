@@ -448,10 +448,7 @@ fn cut_patch(patch: &str) -> String {
 	if patch.len() <= MAX_PATCH {
 		return patch.to_owned();
 	}
-	let mut end = MAX_PATCH;
-	while !patch.is_char_boundary(end) {
-		end -= 1;
-	}
+	let end = patch.floor_char_boundary(MAX_PATCH);
 	let end = patch[..end].rfind('\n').unwrap_or(end);
 	format!("{}\n… patch truncated ({} bytes omitted)", &patch[..end], patch.len() - end)
 }
@@ -514,7 +511,7 @@ pub(crate) fn strip_fences(content: &str) -> &str {
 	// The rest of the opening fence line is its info string (`json`).
 	let inner = text[start + 3..]
 		.split_once('\n')
-		.map_or("", |(_, rest)| rest);
+		.map_or_default(|(_, rest)| rest);
 	inner.find("```").map_or(inner, |end| &inner[..end]).trim()
 }
 

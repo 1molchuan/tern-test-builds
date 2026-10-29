@@ -602,9 +602,7 @@ impl Comctl6 {
 		// SAFETY: `request` points at the NUL-terminated manifest path, which
 		// is read before the call returns.
 		let context = unsafe { CreateActCtxW(&request) };
-		let created = (context != INVALID_HANDLE_VALUE)
-			.then_some(())
-			.ok_or_else(std::io::Error::last_os_error);
+		let created = (context != INVALID_HANDLE_VALUE).ok_or_else(std::io::Error::last_os_error);
 		let _ = fs::remove_file(&manifest);
 		if let Err(e) = created {
 			tracing::warn!(error = %e, "cannot create the comctl6 activation context");
@@ -802,7 +800,7 @@ fn task_dialog(
 			.as_ref()
 			.map_or(ptr::null(), |label| label.as_ptr()),
 		pfCallback: Some(task_callback),
-		lpCallbackData: &context as *const TaskContext as isize,
+		lpCallbackData: &raw const context as isize,
 		..Default::default()
 	};
 	let (mut chosen, mut checked): (i32, BOOL) = (0, 0);

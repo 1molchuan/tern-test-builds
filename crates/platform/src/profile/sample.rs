@@ -141,10 +141,7 @@ fn close(
 	thread: u32,
 	depth: usize,
 ) {
-	while open.last().is_some_and(|o| o.depth >= depth) {
-		let Some(node) = open.pop() else {
-			break;
-		};
+	while let Some(node) = open.pop_if(|o| o.depth >= depth) {
 		let Some(frame) = node.frame else {
 			continue;
 		};
@@ -244,7 +241,7 @@ fn frame(what: &str) -> (String, Option<&str>) {
 	if symbol == "???" {
 		let offset = after
 			.rsplit_once("+ ")
-			.map_or("", |(_, offset)| offset.trim());
+			.map_or_default(|(_, offset)| offset.trim());
 		let name = if offset.is_empty() {
 			format!("??? ({module})")
 		} else {

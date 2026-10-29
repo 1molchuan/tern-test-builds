@@ -82,7 +82,7 @@ pub fn tilde(path: &Path, home: Option<&Path>) -> String {
 	if let Some(home) = home
 		&& let Ok(rest) = path.strip_prefix(home)
 	{
-		if rest.as_os_str().is_empty() {
+		if rest.is_empty() {
 			return String::from("~");
 		}
 		return format!("~/{}", rest.display());

@@ -112,9 +112,7 @@ pub(super) fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResul
 			super::ask_message(app, id, message, super::Asked::Sql(Asked::NewDatabase(script)));
 		},
 		(Asked::NewDatabase(script), DialogResult::Message { button: 0, .. }) => {
-			let name = script
-				.file_stem()
-				.map(|s| format!("{}.db", s.to_string_lossy()));
+			let name = script.file_stem().map(|s| format!("{}.db", s.display()));
 			let filters = super::super::database_filters(&app.session.settings.sqlite);
 			let dialog = SaveDialog {
 				title: Some(String::from("Choose a filename to save under")),
@@ -166,7 +164,7 @@ pub(super) fn start(app: &mut Tern, id: u64, script: ImportFile, new: Option<Pat
 	};
 	if db.exists() {
 		let message =
-			format!("File {} already exists. Please choose a different name.", db.to_string_lossy());
+			format!("File {} already exists. Please choose a different name.", db.display());
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,

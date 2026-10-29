@@ -173,7 +173,7 @@ pub(super) fn marks<A: 'static>(
 		.editor
 		.view()
 		.pos_at_coords(ui, x, view.y.max(column.y) + 1.0)
-		.map_or(0, |p| p.pos);
+		.map_or_default(|p| p.pos);
 	let last = ed
 		.editor
 		.view()

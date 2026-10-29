@@ -100,7 +100,7 @@ impl StretchSequence {
 		frame.in_progress = self.in_progress();
 		frame.pose_progress = self
 			.pose_started_at
-			.map_or(0.0, |at| Self::pose_envelope((now - at) / Self::POSE_DURATION));
+			.map_or_default(|at| Self::pose_envelope((now - at) / Self::POSE_DURATION));
 		frame.heat_target = if now < self.heat_until { 1.0 } else { 0.0 };
 		frame
 	}

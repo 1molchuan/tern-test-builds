@@ -573,7 +573,7 @@ fn sibling(dir: &Path, name: &str, what: &str) -> PathBuf {
 fn nanos() -> u128 {
 	SystemTime::now()
 		.duration_since(UNIX_EPOCH)
-		.map_or(0, |d| d.as_nanos())
+		.map_or_default(|d| d.as_nanos())
 }
 
 /// A scratch directory, removed when dropped.

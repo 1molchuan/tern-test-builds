@@ -1103,7 +1103,11 @@ fn underline(
 			let points: Vec<[f32; 2]> = (0..=n)
 				.map(|i| {
 					let px = (x + i as f32 * step).min(x + width);
-					let py = if i % 2 == 0 { y } else { y + 2.0 * amp };
+					let py = if i.is_multiple_of(2) {
+						y
+					} else {
+						y + 2.0 * amp
+					};
 					[px, py]
 				})
 				.collect();
@@ -1320,7 +1324,7 @@ mod tests {
 		let text: Vec<&str> = frame
 			.rows
 			.iter()
-			.map(|row| row.runs.as_deref().map_or("", |r| r[0].text.as_str()))
+			.map(|row| row.runs.as_deref().map_or_default(|r| r[0].text.as_str()))
 			.collect();
 		assert_eq!(text, ["-1", "0", "1", "-2"]);
 		for (r, row) in (-1..).zip(&mut frame.rows) {

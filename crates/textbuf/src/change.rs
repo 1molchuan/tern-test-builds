@@ -477,7 +477,7 @@ impl ChangeBuilder {
 		let set = &mut self.set;
 		assert!(range.start <= range.end, "edit {range:?} is reversed");
 		assert!(range.end <= set.base_len, "edit {range:?} out of bounds ({} bytes)", set.base_len);
-		let prev_end = set.edits.last().map_or(0, |e| e.range.end);
+		let prev_end = set.edits.last().map_or_default(|e| e.range.end);
 		assert!(range.start >= prev_end, "edits must be ascending and disjoint");
 		let s = text.as_ref();
 		if range.is_empty() && s.is_empty() {

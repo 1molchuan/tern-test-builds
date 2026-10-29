@@ -1401,7 +1401,7 @@ impl Page {
 			if since < double {
 				self
 					.skew
-					.set(self.skew.get().wrapping_add(double - since + 1));
+					.update(|skew| skew.wrapping_add(double - since + 1));
 				time = self.clock();
 			}
 		}

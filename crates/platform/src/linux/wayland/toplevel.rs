@@ -143,7 +143,7 @@ impl Layer {
 		let screens: Vec<Rect> = wl.displays().iter().map(|display| display.frame).collect();
 		let at = output_at(&screens, options.position);
 		let output = at.and_then(|i| wl.outputs.borrow().get(i).map(|o| o.proxy.clone()));
-		let screen = at.map_or_else(Rect::default, |i| screens[i]);
+		let screen = at.map_or_default(|i| screens[i]);
 		let origin = Point { x: screen.x, y: screen.y };
 		let points = |v: f64| v.round().max(1.0) as u32;
 		let size = (points(options.size.width), points(options.size.height));
@@ -736,7 +736,7 @@ impl Toplevel {
 	/// Returns the display's refresh period.
 	pub fn begin_frame(&self, win: &Win, start: f64) -> f64 {
 		let _ = self.surface.frame(&self.wl.qh, win.id);
-		self.callbacks.set(self.callbacks.get() + 1);
+		self.callbacks.update(|n| n + 1);
 		self.requested.set(start);
 		self.wl.refresh_period(&self.outputs.borrow())
 	}
@@ -749,7 +749,7 @@ impl Toplevel {
 
 	/// A frame callback arrived: the compositor is ready for the next frame.
 	pub fn frame_done(&self) {
-		self.callbacks.set(self.callbacks.get().saturating_sub(1));
+		self.callbacks.update(|n| n.saturating_sub(1));
 	}
 
 	// ------------------------------------------------------------ window

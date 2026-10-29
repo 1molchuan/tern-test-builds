@@ -426,7 +426,7 @@ pub(super) fn sync(app: &mut Tern, hidden: bool) {
 	let (error, terminal, retry) = (panel.error, panel.terminal, panel.retry);
 	let needs_terminal = view.failed.as_ref().is_some_and(|(_, t)| *t);
 	ui.set_attr(error, "hidden", view.failed.is_none());
-	ui.set_text(error, view.failed.as_ref().map_or("", |(e, _)| e.as_str()));
+	ui.set_text(error, view.failed.as_ref().map_or_default(|(e, _)| e.as_str()));
 	ui.set_attr(terminal, "hidden", !needs_terminal);
 	ui.set_attr(retry, "hidden", view.failed.is_none());
 	// One primary action: Open in terminal when ssh needs one to ask.

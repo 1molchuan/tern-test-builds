@@ -337,10 +337,8 @@ fn file(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node> {
 		if status != 0 && complaint(line, &ctx.program) {
 			out.push(text(vec![span(line, "error")]));
 		} else if let Some(name) = header(line).filter(|n| show.files.contains(n)) {
-			if let Some((_, body)) = parts.last_mut()
-				&& body.last() == Some(&"")
-			{
-				body.pop();
+			if let Some((_, body)) = parts.last_mut() {
+				body.pop_if(|l| l.is_empty());
 			}
 			parts.push((name, Vec::new()));
 		} else {
@@ -414,7 +412,7 @@ fn numbered<S: AsRef<str>>(lines: &[S], lang: Option<&str>, start: Option<u32>) 
 
 /// The file named by a `==> name <==` separator of `head`/`tail`.
 fn header(line: &str) -> Option<&str> {
-	line.strip_prefix("==> ")?.strip_suffix(" <==")
+	line.strip_circumfix("==> ", " <==")
 }
 
 /// Whether `line` is the program's own complaint (`head: x: No such file or
@@ -614,7 +612,7 @@ fn untab(line: &str) -> Vec<String> {
 			.iter()
 			.position(|&c| c != ' ')
 			.map_or(chars.len(), |n| i + n);
-		if end % 8 == 0 && end < chars.len() {
+		if end.is_multiple_of(8) && end < chars.len() {
 			fields.push(std::mem::take(&mut field));
 			for _ in 1..(end / 8 - i / 8) {
 				fields.push(String::new());
@@ -695,7 +693,7 @@ fn grid(head: Vec<String>, rows: Vec<Vec<String>>) -> Option<Node> {
 		.take(MAX_ROWS)
 		.map(|r| {
 			(0..width)
-				.map(|j| cell(r.get(j).map_or("", String::as_str), nums[j]))
+				.map(|j| cell(r.get(j).map_or_default(String::as_str), nums[j]))
 				.collect()
 		})
 		.collect();
@@ -918,9 +916,7 @@ fn words(line: &str) -> Vec<&str> {
 
 /// `v` without surrounding double quotes.
 fn unquote(v: &str) -> &str {
-	v.strip_prefix('"')
-		.and_then(|v| v.strip_suffix('"'))
-		.unwrap_or(v)
+	v.strip_circumfix('"', '"').unwrap_or(v)
 }
 
 /// A plain log line: a leading timestamp, and a level word among the first
@@ -1493,7 +1489,7 @@ fn joints(rule: &str) -> Vec<(usize, usize)> {
 		.filter(|&(_, c)| JOINTS.contains(c))
 		.map(|(i, _)| i)
 		.collect();
-	at.windows(2).map(|w| (w[0] + 1, w[1])).collect()
+	at.array_windows().map(|&[a, b]| (a + 1, b)).collect()
 }
 
 /// Trimmed cells of `line` in character ranges `ranges`.

@@ -144,7 +144,7 @@ pub fn rebuild(app: &mut Tern, id: u64, dark: bool) {
 	let layout = b.layout();
 	let bands = b
 		.doc_ref()
-		.map_or_else(Vec::new, |doc| model::bands(layout.len(), |i| model::band(doc, layout.vis[i])));
+		.map_or_default(|doc| model::bands(layout.len(), |i| model::band(doc, layout.vis[i])));
 	let total = layout.len();
 	let mut m = b.mini.borrow_mut();
 	m.bands = bands;

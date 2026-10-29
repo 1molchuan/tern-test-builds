@@ -419,7 +419,7 @@ fn strip_reminders(text: &str) -> String {
 		out.push_str(&rest[..i]);
 		rest = rest[i..]
 			.find(CLOSE)
-			.map_or("", |j| &rest[i + j + CLOSE.len()..]);
+			.map_or_default(|j| &rest[i + j + CLOSE.len()..]);
 	}
 	out.push_str(rest);
 	out.truncate(out.trim_end().len());
@@ -524,7 +524,7 @@ fn read_url(tool: &Tool, url: &str) -> Card {
 /// omp's URL label: `domain /path` (the host without `www.`).
 fn url_label(url: &str) -> String {
 	let rest = url.split_once("://").map_or(url, |(_, r)| r);
-	let path = rest.find(['/', '?', '#']).map_or("", |i| &rest[i..]);
+	let path = rest.find(['/', '?', '#']).map_or_default(|i| &rest[i..]);
 	let domain = url_domain(url);
 	if path.is_empty() {
 		domain.to_owned()

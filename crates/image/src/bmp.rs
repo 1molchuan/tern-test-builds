@@ -82,11 +82,11 @@ impl Dib {
 }
 
 fn u16_at(b: &[u8], at: usize) -> Option<u16> {
-	Some(u16::from_le_bytes(b.get(at..at.checked_add(2)?)?.try_into().ok()?))
+	Some(u16::from_le_bytes(*b.get(at..)?.first_chunk()?))
 }
 
 fn u32_at(b: &[u8], at: usize) -> Option<u32> {
-	Some(u32::from_le_bytes(b.get(at..at.checked_add(4)?)?.try_into().ok()?))
+	Some(u32::from_le_bytes(*b.get(at..)?.first_chunk()?))
 }
 
 fn i32_at(b: &[u8], at: usize) -> Option<i32> {
@@ -307,9 +307,7 @@ fn pixels(dib: &Dib, data: &[u8], limits: Limits, icon: bool) -> Result<Bitmap, 
 	let stride = dib.stride().ok_or(Error::TooLarge)?;
 	let rows = |y: usize| {
 		let at = (if dib.top_down { y } else { h - 1 - y }) * stride;
-		data
-			.get(at..)
-			.map_or(&[][..], |r| &r[..r.len().min(stride)])
+		data.get(at..).map_or_default(|r| &r[..r.len().min(stride)])
 	};
 	let channels = dib.masks.map(Channel::new);
 	// A 32-bit BI_RGB BMP uses its fourth byte only when some pixel sets it.

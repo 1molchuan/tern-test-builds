@@ -33,7 +33,7 @@
 //! [`NavigatorHandle::focus_filter`] and [`NavigatorHandle::kinds`] and show
 //! them through [`NavToggle::keys`] / [`NavKind::keys`] (keycaps in titles).
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, fmt::NumBuffer, rc::Rc};
 
 use stencil_icons::Icon;
 use stencil_ui::{
@@ -729,7 +729,7 @@ impl NavigatorHandle {
 		};
 		if s.idle.is_none() {
 			ui.set_text(self.head, &k.label);
-			ui.set_text(self.count, &k.count.to_string());
+			ui.set_text(self.count, k.count.format_into(&mut NumBuffer::new()));
 		}
 		ui.set_attr(self.input, "placeholder", format!("Filter {}", k.label.to_lowercase()));
 		ui.clear_children(self.act);
@@ -782,9 +782,7 @@ impl NavigatorHandle {
 	/// The active kind's key.
 	pub fn kind(&self) -> String {
 		let s = self.state.borrow();
-		s.kinds
-			.get(s.kind)
-			.map_or_else(String::new, |k| k.key.clone())
+		s.kinds.get(s.kind).map_or_default(|k| k.key.clone())
 	}
 
 	/// The kinds' keys in order (for shortcuts that pick one).
@@ -900,7 +898,7 @@ impl NavigatorHandle {
 			(None, None) => (String::new(), 0),
 		};
 		ui.set_text(self.head, &label);
-		ui.set_text(self.count, &n.to_string());
+		ui.set_text(self.count, n.format_into(&mut NumBuffer::new()));
 	}
 
 	/// Sets the foot's rail button: its icon, title and pip (empty: none;
@@ -1169,7 +1167,7 @@ impl NavigatorHandle {
 		m.fade(ui, self.foot);
 		// The foot's rail icon takes over from the foot's leading icon (its
 		// pip only shows away from the foot's text).
-		let from = strip.lead.map_or((0.0, 0.0), |l| {
+		let from = strip.lead.map_or_default(|l| {
 			let (cl, cr) = (center(l), center(b.rfoot));
 			(cl.0 - cr.0, cl.1 - cr.1)
 		});
@@ -1232,7 +1230,7 @@ mod tests {
 	fn attr(ui: &Ui<App>, node: stencil_ui::NodeId, name: &str) -> String {
 		ui.attr(node, name)
 			.and_then(|v| v.text())
-			.map_or_else(String::new, |v| v.into_owned())
+			.map_or_default(|v| v.into_owned())
 	}
 
 	#[test]

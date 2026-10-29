@@ -330,10 +330,7 @@ pub fn structured_patch_hunks(old: &str, new: &str, context: Option<u32>) -> Vec
 			lines:     hunk
 				.lines
 				.into_iter()
-				.map(|line| {
-					String::from_utf8(line)
-						.unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
-				})
+				.map(String::from_utf8_lossy_owned)
 				.collect(),
 		})
 		.collect()

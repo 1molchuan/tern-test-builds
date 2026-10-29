@@ -470,7 +470,7 @@ fn hover_hit_tests_only_where_content_moved() {
 	send(&mut app, move_to(), Some(a));
 	let hits = std::cell::Cell::new(0);
 	let counting = |_: &Document, _: f32, _: f32| {
-		hits.set(hits.get() + 1);
+		hits.update(|n| n + 1);
 		Hits::both(Some(a))
 	};
 	let frame = |app: &mut App, now: f64| {
@@ -524,7 +524,7 @@ fn scroll_extent_changes_keep_hover_invalidation_inside_the_port() {
 	let size = [app.ui.node(far).layout.width, app.ui.node(far).layout.height];
 	let hits = std::cell::Cell::new(0);
 	let counting = |doc: &Document, x: f32, y: f32| {
-		hits.set(hits.get() + 1);
+		hits.update(|n| n + 1);
 		crate::paint::hits(doc, x, y)
 	};
 	let frame = |app: &mut App, now: f64| {
@@ -2374,7 +2374,7 @@ fn smooth_scroll_to_eases_to_the_target() {
 		assert!(top < 400.0, "running until the target: {top} at {t}");
 	}
 	assert_eq!(*tops.last().unwrap(), 400.0, "ends exactly on the target");
-	assert!(tops[2..].windows(2).all(|w| w[0] < w[1]), "strictly monotonic: {tops:?}");
+	assert!(tops[2..].is_sorted_by(|a, b| a < b), "strictly monotonic: {tops:?}");
 	assert!(events > 10, "animated over many frames: {tops:?}");
 
 	app.ui.scroll_to(s, 0.0, 50.0, ScrollBehavior::Instant);
@@ -3911,9 +3911,9 @@ fn momentum_carries_a_flung_pan_on_and_decays_to_rest() {
 	}
 	let end = *tops.last().unwrap();
 	assert!(end > lifted + 200.0 && end < 900.0, "flung on: {end}");
-	let steps: Vec<f32> = tops.windows(2).map(|w| w[1] - w[0]).collect();
+	let steps: Vec<f32> = tops.array_windows().map(|&[a, b]| b - a).collect();
 	assert!(steps[0] > 5.0, "moves at the lift velocity at once: {steps:?}");
-	assert!(steps.windows(2).all(|w| w[1] <= w[0] + 1e-3), "decays: {steps:?}");
+	assert!(steps.array_windows().all(|&[a, b]| b <= a + 1e-3), "decays: {steps:?}");
 	assert!(app.log.len() > 10, "Scroll events arrive while it moves: {}", app.log.len());
 	assert_eq!(app.ui.node(s).input.overscroll, [0.0; 2]);
 }
@@ -3967,7 +3967,7 @@ fn kinetic_wheel_coasts_a_lifted_trackpad_scroll_on_as_momentum_wheels() {
 	let deltas: Vec<f32> = app.log.iter().map(delta).collect();
 	assert!(deltas.len() > 50, "Wheel handlers see the momentum: {}", deltas.len());
 	assert!((deltas[0] - 9.4).abs() < 0.2, "at the lift velocity at once: {deltas:?}");
-	assert!(deltas.windows(2).all(|w| w[1] <= w[0]), "decays: {deltas:?}");
+	assert!(deltas.is_sorted_by(|a, b| a >= b), "decays: {deltas:?}");
 	assert_eq!(deltas.last(), Some(&0.0), "ends with a still Ended");
 
 	// Off (the platform supplies momentum): the scroll stops at the lift.
@@ -4039,7 +4039,7 @@ fn overscroll_stretches_with_resistance_and_springs_back() {
 		assert!(t < 10_000.0, "never settles");
 	}
 	assert!(
-		overs.windows(2).all(|w| w[1] >= w[0] && w[1] <= 0.0),
+		overs.array_windows().all(|&[a, b]| b >= a && b <= 0.0),
 		"back to the edge, no bounce past it: {overs:?}"
 	);
 	assert_eq!((scroll_top(&app, s), *overs.last().unwrap()), (0.0, 0.0));

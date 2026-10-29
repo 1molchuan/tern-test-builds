@@ -283,9 +283,9 @@ fn set_font(app: &mut Tern, id: u64, anchor: Option<f32>, resize: impl FnOnce(&m
 	let (scroll, old_rh) = (diff.n.scroll, diff.body.row_height());
 	let rect = app.ui.rect(scroll);
 	let [x, top] = app.ui.node(scroll).scroll;
-	let ay = anchor.map_or(0.0, |y| (y - rect.y).clamp(0.0, rect.h));
+	let ay = anchor.map_or_default(|y| (y - rect.y).clamp(0.0, rect.h));
 	sync(app, id);
-	let rh = surface(app, id).map_or(0.0, |d| d.body.row_height());
+	let rh = surface(app, id).map_or_default(|d| d.body.row_height());
 	if old_rh > 0.0 && rh > 0.0 {
 		let y = ((top + ay) * rh / old_rh - ay).max(0.0);
 		app.ui.scroll_to(scroll, x, y, ScrollBehavior::Instant);

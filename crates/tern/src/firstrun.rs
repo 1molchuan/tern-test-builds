@@ -305,11 +305,9 @@ fn ditto(from: &Path, to: &Path) -> Result<(), String> {
 		.output()
 		.map_err(|e| format!("Couldn't copy Tern: {e}"))?;
 	tracing::debug!(program = "ditto", status = %output.status, "bundle copy exited");
-	if output.status.success() {
-		Ok(())
-	} else {
-		Err(format!("Couldn't copy Tern: {}", String::from_utf8_lossy(&output.stderr).trim()))
-	}
+	output.status.success().ok_or_else(|| {
+		format!("Couldn't copy Tern: {}", String::from_utf8_lossy(&output.stderr).trim())
+	})
 }
 
 /// Puts the older bundle at `path` in the Trash; where there is none,
@@ -610,7 +608,7 @@ pub(crate) fn link(exe: &Path, at: &Path, replace_dead: bool) -> io::Result<bool
 		},
 		Link::Replace => {
 			// A new link renamed over the dead one: never a moment without.
-			let staged = bin.join(format!(".{}.link-{}", name.to_string_lossy(), std::process::id()));
+			let staged = bin.join(format!(".{}.link-{}", name.display(), std::process::id()));
 			let _ = fs::remove_file(&staged);
 			stencil_platform::fs::symlink(exe, &staged, LinkTo::File)?;
 			fs::rename(&staged, at)?;

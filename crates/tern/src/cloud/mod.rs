@@ -113,7 +113,7 @@ pub fn project_name(root: &Path) -> String {
 /// name.
 pub fn destination(root: &Path, home: Option<&Path>) -> String {
 	if let Some(relative) = home.and_then(|home| root.strip_prefix(home).ok())
-		&& !relative.as_os_str().is_empty()
+		&& !relative.is_empty()
 	{
 		return PathBuf::from("~")
 			.join(relative)

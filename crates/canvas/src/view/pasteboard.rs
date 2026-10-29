@@ -172,7 +172,7 @@ fn strip_html(html: &str) -> String {
 		out.push_str(&rest[..open]);
 		rest = &rest[open..];
 		if let Some(after) = rest.strip_prefix("<!--") {
-			rest = after.find("-->").map_or("", |end| &after[end + 3..]);
+			rest = after.find("-->").map_or_default(|end| &after[end + 3..]);
 			continue;
 		}
 		let Some(close) = rest.find('>') else {
@@ -190,7 +190,7 @@ fn strip_html(html: &str) -> String {
 			rest = rest
 				.to_ascii_lowercase()
 				.find(&end)
-				.map_or("", |at| &rest[at..]);
+				.map_or_default(|at| &rest[at..]);
 			continue;
 		}
 		if matches!(name, "br" | "p" | "div" | "li" | "tr" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6")

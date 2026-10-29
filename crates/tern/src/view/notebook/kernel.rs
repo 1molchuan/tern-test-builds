@@ -363,7 +363,7 @@ fn folder(app: &Tern, id: u64) -> PathBuf {
 		.pane(id)
 		.and_then(Pane::notebook)
 		.and_then(|b| b.path.parent().map(Path::to_path_buf))
-		.filter(|d| !d.as_os_str().is_empty())
+		.filter(|d| !d.is_empty())
 		.unwrap_or_else(|| {
 			if on_this_machine(host_of(id)) {
 				crate::session::home_dir()

@@ -377,7 +377,7 @@ fn dir_name(dir: Dir) -> &'static str {
 	DIRS
 		.iter()
 		.find(|&&(_, d)| d == dir)
-		.map_or("", |&(name, _)| name)
+		.map_or_default(|&(name, _)| name)
 }
 
 impl FromStr for Action {

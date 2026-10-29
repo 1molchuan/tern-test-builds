@@ -11,7 +11,7 @@
 //! walk the history, ⇥ completes (↑/↓ pick, ⏎/⇥ take, Esc closes the list).
 //! ⌘K (Ctrl+L) clears the console.
 
-use std::{collections::VecDeque, rc::Rc};
+use std::{collections::VecDeque, fmt::NumBuffer, rc::Rc};
 
 use stencil_kit::{
 	Menu, MenuItem,
@@ -340,7 +340,7 @@ fn counters(ui: &mut Ui<Devtools>, p: &Panel, model: &Model) {
 		[(p.warn_issue, model.warnings, "warning"), (p.error_issue, model.errors, "error")]
 	{
 		ui.toggle_class(button, "on", count > 0);
-		ui.set_text(number, &count.to_string());
+		ui.set_text(number, count.format_into(&mut NumBuffer::new()));
 		let plural = if count == 1 { "" } else { "s" };
 		ui.set_attr(button, "aria-label", format!("{count} {what}{plural}"));
 		ui.set_attr(button, "title", format!("{count} {what}{plural} · show in the Console"));
@@ -367,10 +367,8 @@ fn sync(ui: &mut Ui<Devtools>, p: &mut Panel, model: &Model) {
 		p.stick = true;
 	}
 	let first = model.entries.front().map_or(u64::MAX, |e| e.seq);
-	while p.rows.front().is_some_and(|r| r.seq < first) {
-		if let Some(row) = p.rows.pop_front() {
-			ui.remove(row.node);
-		}
+	while let Some(row) = p.rows.pop_front_if(|r| r.seq < first) {
+		ui.remove(row.node);
 	}
 	if let Some(last) = p.rows.back_mut()
 		&& let Ok(at) = model.entries.binary_search_by_key(&last.seq, |e| e.seq)
@@ -378,12 +376,12 @@ fn sync(ui: &mut Ui<Devtools>, p: &mut Panel, model: &Model) {
 		let entry = &model.entries[at];
 		if entry.count != last.count {
 			last.count = entry.count;
-			ui.set_text(last.badge, &entry.count.to_string());
+			ui.set_text(last.badge, entry.count.format_into(&mut NumBuffer::new()));
 			ui.toggle_class(last.node, "rep", entry.count > 1);
 			ui.set_text(last.time, &entry.time);
 		}
 	}
-	let after = p.rows.back().map_or(0, |r| r.seq);
+	let after = p.rows.back().map_or_default(|r| r.seq);
 	let start = model.entries.partition_point(|e| e.seq <= after);
 	let mut code = Vec::new();
 	for entry in model.entries.range(start..) {
@@ -461,7 +459,7 @@ fn row(
 	ui.add_class(r.root, kind);
 	ui.add_class(r.root, level);
 	ui.toggle_class(r.root, "rep", entry.count > 1);
-	ui.set_text(r.badge, &entry.count.to_string());
+	ui.set_text(r.badge, entry.count.format_into(&mut NumBuffer::new()));
 	ui.set_text(r.time, &entry.time);
 	match (entry.kind, entry.level) {
 		(Kind::Input, _) => {

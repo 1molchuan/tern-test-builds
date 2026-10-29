@@ -791,7 +791,9 @@ impl Table {
 
 	/// The primary key's columns (none without a primary key).
 	pub fn primary_key_columns(&self) -> &[IndexedColumn] {
-		self.primary_key().map_or(&[], |pk| pk.columns.as_slice())
+		self
+			.primary_key()
+			.map_or_default(|pk| pk.columns.as_slice())
 	}
 
 	/// Whether the column `name` is part of the primary key.

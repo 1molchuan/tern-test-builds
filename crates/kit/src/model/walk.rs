@@ -351,7 +351,7 @@ impl Rover {
 	) -> bool {
 		let dt = self
 			.last
-			.map_or(0.0, |last| ((now - last) / 1000.0).clamp(0.0, f64::from(MAX_STEP)))
+			.map_or_default(|last| ((now - last) / 1000.0).clamp(0.0, f64::from(MAX_STEP)))
 			as f32;
 		if let Some(trip) = self.flight {
 			self.last = Some(now);

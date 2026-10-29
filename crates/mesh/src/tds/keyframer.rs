@@ -127,7 +127,7 @@ fn read_node(kind: Kind, id: u16, body: &[u8]) -> Node {
 		match chunk.id {
 			NODE_ID => node.id = r.u16().unwrap_or(node.id),
 			NODE_HDR => {
-				node.name = r.cstr().map_or_else(String::new, text);
+				node.name = r.cstr().map_or_default(text);
 				let flags = r.u16().unwrap_or(0);
 				let _flags2 = r.u16();
 				node.parent = r.u16().unwrap_or(NO_PARENT);

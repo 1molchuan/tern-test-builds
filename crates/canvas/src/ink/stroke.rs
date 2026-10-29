@@ -381,7 +381,7 @@ impl Drawing {
 	fn step(&self, page: DVec2) -> f32 {
 		self
 			.last
-			.map_or(0.0, |last| (last.distance(page) / f64::from(self.params.size)) as f32)
+			.map_or_default(|last| (last.distance(page) / f64::from(self.params.size)) as f32)
 	}
 
 	/// `page` as a local point, the first one fixing the local origin.
@@ -524,8 +524,8 @@ fn median_segment(points: &[InkPoint]) -> f64 {
 	}
 	let start = points.len().saturating_sub(MEDIAN_WINDOW).max(1);
 	let mut lengths: Vec<f64> = points[start - 1..]
-		.windows(2)
-		.map(|w| pos(w[0]).distance(pos(w[1])))
+		.array_windows()
+		.map(|&[a, b]| pos(a).distance(pos(b)))
 		.collect();
 	lengths.sort_by(f64::total_cmp);
 	let mid = lengths.len() / 2;

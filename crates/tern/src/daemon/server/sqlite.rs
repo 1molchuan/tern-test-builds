@@ -351,13 +351,10 @@ impl Feed {
 	/// The held events whose files all went, numbered and encoded.
 	fn release(&mut self) -> Vec<(u64, String)> {
 		let mut out = Vec::new();
-		let mut i = 0;
-		while i < self.held.len() {
-			if self.held[i].transfers.iter().any(|&t| self.staging.busy(t)) {
-				i += 1;
-				continue;
-			}
-			let held = self.held.remove(i);
+		let released = self
+			.held
+			.extract_if(.., |h| !h.transfers.iter().any(|&t| self.staging.busy(t)));
+		for held in released {
 			if let Some(json) = event_json(self.seq + 1, held.ticket, held.event) {
 				self.seq += 1;
 				out.push((self.seq, json));
@@ -436,11 +433,7 @@ fn cut(sql: &mut String) {
 	if sql.len() <= LOG_SQL_MAX {
 		return;
 	}
-	let mut end = LOG_SQL_MAX;
-	while !sql.is_char_boundary(end) {
-		end -= 1;
-	}
-	sql.truncate(end);
+	sql.truncate(sql.floor_char_boundary(LOG_SQL_MAX));
 	sql.push('…');
 }
 

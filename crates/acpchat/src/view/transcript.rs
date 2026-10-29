@@ -50,9 +50,7 @@ pub fn tool_node(transcript: &Transcript, id: &str) -> Option<String> {
 			Some(thread) => vec![thread],
 			None => input("receiverThreadIds")
 				.and_then(serde_json::Value::as_array)
-				.map_or_else(Vec::new, |ids| {
-					ids.iter().filter_map(serde_json::Value::as_str).collect()
-				}),
+				.map_or_default(|ids| ids.iter().filter_map(serde_json::Value::as_str).collect()),
 		};
 		return Some(match threads[..] {
 			[thread] => format!("{card}.{}/{thread}.{}", parent.id, tools::key(id)),
@@ -282,7 +280,7 @@ fn turn_node(
 			let (code, message) = turn
 				.error
 				.as_ref()
-				.map_or((None, ""), |e| (Some(e.code.to_string()), e.message.as_str()));
+				.map_or_default(|e| (Some(e.code.to_string()), e.message.as_str()));
 			children.push(error_card(
 				"error",
 				&format!("{id}.error"),
@@ -524,12 +522,12 @@ fn usage(turn: &Turn) -> Option<Node<Msg>> {
 	let cost = turn
 		.cost
 		.as_ref()
-		.map_or_else(String::new, |c| format!(" · {}", money(c)));
+		.map_or_default(|c| format!(" · {}", money(c)));
 	let cached = turn
 		.quota
 		.as_ref()
 		.filter(|q| q.cached > 0)
-		.map_or_else(String::new, |q| format!(" · {} cached", grouped(q.cached)));
+		.map_or_default(|q| format!(" · {} cached", grouped(q.cached)));
 	let mut title = format!(
 		"This turn: {} · {} tokens ({} in{cached} · {} out){cost}",
 		duration(ms),

@@ -274,12 +274,11 @@ fn is_owner(key: &HotKey, owner: &StencilView) -> bool {
 /// Unregisters and forgets the hot keys matching `matches`.
 fn release(matches: impl Fn(&HotKey) -> bool) {
 	let removed: Vec<HotKey> = HOT_KEYS.with(|registry| {
-		let mut registry = registry.borrow_mut();
-		let (removed, kept) = std::mem::take(&mut registry.keys)
-			.into_iter()
-			.partition(|key| matches(key));
-		registry.keys = kept;
-		removed
+		registry
+			.borrow_mut()
+			.keys
+			.extract_if(.., |key| matches(key))
+			.collect()
 	});
 	for key in removed {
 		// SAFETY: the handle came from `RegisterEventHotKey` and is

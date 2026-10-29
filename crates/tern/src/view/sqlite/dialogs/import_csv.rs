@@ -141,7 +141,7 @@ impl CharSetting {
 	/// a named character, None when offered, a printable character typed
 	/// in, else its code.
 	fn of(c: Option<char>, presets: &[char], offers_none: bool) -> Self {
-		let code = c.map_or(0, u32::from);
+		let code = c.map_or_default(u32::from);
 		let pick = match c {
 			None if offers_none => CharPick::None,
 			None => CharPick::Code,
@@ -599,11 +599,11 @@ struct Model<'a> {
 
 impl GridModel for Model<'_> {
 	fn rows(&self) -> usize {
-		self.preview.map_or(0, |p| p.rows.len())
+		self.preview.map_or_default(|p| p.rows.len())
 	}
 
 	fn columns(&self) -> usize {
-		self.preview.map_or(0, |p| p.fields.len())
+		self.preview.map_or_default(|p| p.fields.len())
 	}
 
 	fn header(&self, col: usize) -> Header<'_> {
@@ -2044,7 +2044,7 @@ enum Verb {
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), String> {
 	let verb: Verb = words.read()?;
-	let files = get(app, id).map_or(0, |d| d.files.len());
+	let files = get(app, id).map_or_default(|d| d.files.len());
 	match verb {
 		Verb::Flag(flag, on) => set_flag(app, id, flag, on.on()),
 		Verb::Advanced(on) => set_advanced(app, id, Some(on.on())),
@@ -2068,7 +2068,7 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 		Verb::Table(name) => {
 			let per_file = get(app, id).is_some_and(|d| d.several() && d.opts.separate_tables);
 			if per_file {
-				let i = get(app, id).map_or(0, |d| d.selected);
+				let i = get(app, id).map_or_default(|d| d.selected);
 				set_file_table(app, id, i, &name);
 			} else {
 				set_name(app, id, &name);

@@ -51,7 +51,7 @@ pub fn list(app: &mut Tern, query: Option<&str>) -> Vec<Value> {
 			let bound: Vec<_> = id
 				.parse::<keymap::Action>()
 				.ok()
-				.map_or_else(Vec::new, |action| map.keys(&action).map(keymap::spelled).collect());
+				.map_or_default(|action| map.keys(&action).map(keymap::spelled).collect());
 			row["keys"] = json!(bound);
 			row["available"] = json!(Command::from_id(&id).map_or_else(
 				|| available.iter().any(|command| command.action == id) || row.get("chord").is_some(),

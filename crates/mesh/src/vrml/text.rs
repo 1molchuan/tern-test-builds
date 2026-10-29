@@ -104,7 +104,7 @@ pub fn build<'a>(node: impl Fields<'a>, textured: bool, fonts: Option<&dyn FontS
 		.iter()
 		.zip(&faces)
 		.map(|(font, face)| {
-			font.as_ref().map_or_else(Location::default, |font| {
+			font.as_ref().map_or_default(|font| {
 				font.axes().location(
 					face
 						.variations
@@ -307,7 +307,7 @@ impl Style {
 	/// None when `size` is outside (0, ∞) or `spacing` outside [0, ∞).
 	fn of<'a>(node: Option<impl Fields<'a>>) -> Option<Self> {
 		let flag = |name: &[u8]| node.is_none_or(|n| n.flag(name, true));
-		let strs = |name: &[u8]| node.map_or(&[][..], |n| n.strs(name));
+		let strs = |name: &[u8]| node.map_or_default(|n| n.strs(name));
 		let size = node.map_or(1.0, |n| n.float(b"size", 1.0));
 		let spacing = node.map_or(1.0, |n| n.float(b"spacing", 1.0));
 		if !(size > 0.0 && size.is_finite() && spacing >= 0.0 && spacing.is_finite()) {
@@ -727,8 +727,7 @@ fn fill(contours: &[Vec<Vec2>]) -> Option<Fill> {
 	let mut open: Vec<Trapezoid> = Vec::new();
 	let mut traps: Vec<Trapezoid> = Vec::new();
 	let mut active: Vec<(f64, usize)> = Vec::new();
-	for band in ys.windows(2) {
-		let (y0, y1) = (band[0], band[1]);
+	for &[y0, y1] in ys.array_windows() {
 		let middle = f64::midpoint(y0, y1);
 		active.clear();
 		active.extend(

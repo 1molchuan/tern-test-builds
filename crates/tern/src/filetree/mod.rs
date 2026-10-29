@@ -686,7 +686,7 @@ fn host_identity(session: &Session, host: HostId) -> String {
 	if host == LOCAL {
 		return String::from("local");
 	}
-	session.host(host).map_or_else(String::new, |h| {
+	session.host(host).map_or_default(|h| {
 		h.identity
 			.as_ref()
 			.map_or_else(|| h.address().to_owned(), ToString::to_string)
@@ -707,7 +707,7 @@ fn remember(files: &mut Files, identity: &str, i: usize) {
 	while let Some(at) = stack.pop() {
 		for &kid in tree.kids(at) {
 			if tree.kind(kid).is_dir() && tree.is_open(kid) && tree.load(kid) == Load::Loaded {
-				open.push(String::from_utf8_lossy(&tree.rel(kid)).into_owned());
+				open.push(String::from_utf8_lossy_owned(tree.rel(kid)));
 				stack.push(kid);
 			}
 		}
@@ -718,7 +718,7 @@ fn remember(files: &mut Files, identity: &str, i: usize) {
 	let top_row = (root.scroll / stencil_kit::TREE_ROW) as usize;
 	let top = root.flat.get(top_row).map(|r| {
 		(
-			String::from_utf8_lossy(&tree.rel(r.node)).into_owned(),
+			String::from_utf8_lossy_owned(tree.rel(r.node)),
 			root.scroll - top_row as f32 * stencil_kit::TREE_ROW,
 		)
 	});
@@ -727,7 +727,7 @@ fn remember(files: &mut Files, identity: &str, i: usize) {
 		.iter()
 		.take(64)
 		.filter_map(|i| root.flat.get(i))
-		.map(|r| String::from_utf8_lossy(&tree.rel(r.tail)).into_owned())
+		.map(|r| String::from_utf8_lossy_owned(tree.rel(r.tail)))
 		.collect();
 	let path = root.key.path.clone();
 	files
@@ -1531,7 +1531,7 @@ fn op_done(session: &mut Session, id: u32, outcome: Outcome, effects: &mut Vec<E
 			.as_ref()
 			.and_then(|b| rel_of(b, p))
 			.filter(|rel| !rel.is_empty())
-			.map_or_else(|| p.display().to_string(), |rel| String::from_utf8_lossy(&rel).into_owned())
+			.map_or_else(|| p.display().to_string(), String::from_utf8_lossy_owned)
 	};
 	let sub = outcome
 		.errors
@@ -1612,7 +1612,7 @@ fn lower_first(text: &str) -> String {
 	let mut chars = text.chars();
 	chars
 		.next()
-		.map_or_else(String::new, |c| c.to_lowercase().chain(chars).collect())
+		.map_or_default(|c| c.to_lowercase().chain(chars).collect())
 }
 
 /// Rebuilds every root's rows (a view setting changed).

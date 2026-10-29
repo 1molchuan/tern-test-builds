@@ -80,7 +80,7 @@ impl Outputs {
 				{
 					// Text before the last line feed is final: overwrites
 					// never reach past a line feed.
-					let line = merged.rfind('\n').map_or(0, |i| i + 1);
+					let line = merged.rfind('\n').map_or_default(|i| i + 1);
 					let mut tail = merged.split_off(line);
 					tail.push_str(&text);
 					merged.push_str(&fix_overwrites(&tail));
@@ -216,9 +216,7 @@ fn fix_carriage_returns(text: &str) -> String {
 		};
 		let trailing = line.ends_with('\r');
 		let mut segments = line.split('\r').filter(|s| !s.is_empty());
-		let mut current: Vec<char> = segments
-			.next()
-			.map_or_else(Vec::new, |s| s.chars().collect());
+		let mut current: Vec<char> = segments.next().map_or_default(|s| s.chars().collect());
 		for segment in segments {
 			for (i, c) in segment.chars().enumerate() {
 				match current.get_mut(i) {

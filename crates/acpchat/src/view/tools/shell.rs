@@ -96,10 +96,7 @@ pub(super) fn bash(tool: &Tool, cx: &Cx<'_>) -> Card {
 	let mut notice = None;
 	let trimmed = output.trim_end();
 	let (head, last) = trimmed.rsplit_once('\n').unwrap_or(("", trimmed));
-	if let Some(inner) = last
-		.strip_prefix("[Output truncated")
-		.and_then(|s| s.strip_suffix(']'))
-	{
+	if let Some(inner) = last.strip_circumfix("[Output truncated", ']') {
 		notice = Some(format!("Output truncated{inner}"));
 		output = head;
 	}
@@ -548,7 +545,7 @@ fn unwrap_shell(command: &str) -> &str {
 	};
 	let script = script.trim();
 	for q in ['\'', '"'] {
-		if let Some(inner) = script.strip_prefix(q).and_then(|s| s.strip_suffix(q)) {
+		if let Some(inner) = script.strip_circumfix(q, q) {
 			return inner;
 		}
 	}

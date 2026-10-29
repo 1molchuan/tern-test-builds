@@ -184,8 +184,8 @@ pub fn insert(cx: &Ctx<'_>, s: &str) -> Outcome {
 			// Wrap a selection in the pair.
 			Some((open, close)) if !sel.is_empty() => {
 				let (o, c) = (open.len_utf8(), close.len_utf8());
-				b.insert(r.start, open.encode_utf8(&mut [0; 4]).to_owned());
-				b.insert(r.end, close.encode_utf8(&mut [0; 4]).to_owned());
+				b.insert(r.start, open.encode_utf8(&mut [0; char::MAX_LEN_UTF8]).to_owned());
+				b.insert(r.end, close.encode_utf8(&mut [0; char::MAX_LEN_UTF8]).to_owned());
 				carets.push(
 					Selection::new(at(r.start) + o, at(r.end) + o)
 						.with_range(at(r.start) + o, at(r.end) + o),

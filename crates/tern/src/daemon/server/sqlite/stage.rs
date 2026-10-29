@@ -146,7 +146,7 @@ impl Staging {
 			.decode(data)
 			.map_err(|error| format!("The host can't read the upload: {error}"))?;
 		let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-		let size = self.uploads.get(&upload).map_or(0, |u| u.size);
+		let size = self.uploads.get(&upload).map_or_default(|u| u.size);
 		if offset != size || self.uploads.get(&upload).is_some_and(|u| u.file.is_none()) {
 			return Err(String::from("The upload reached the host out of order"));
 		}

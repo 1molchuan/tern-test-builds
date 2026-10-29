@@ -308,10 +308,10 @@ fn open(key: &Key, sealed: &[u8]) -> Result<Vec<u8>, HostError> {
 	if sealed.len() < OVERHEAD || sealed[0] != VERSION {
 		return Err(foreign());
 	}
-	let (nonce, rest) = sealed[1..].split_at(NONCE_LEN);
-	let (body, tag) = rest.split_at(rest.len() - TAG_LEN);
-	let nonce: [u8; NONCE_LEN] = nonce.try_into().map_err(|_| foreign())?;
-	let tag: [u8; TAG_LEN] = tag.try_into().map_err(|_| foreign())?;
+	let (&nonce, rest) = sealed[1..]
+		.split_first_chunk::<NONCE_LEN>()
+		.ok_or_else(foreign)?;
+	let (body, &tag) = rest.split_last_chunk::<TAG_LEN>().ok_or_else(foreign)?;
 	let mut plain = vec![0; body.len()];
 	let buffer = InOutBuf::new(body, &mut plain).map_err(|_| foreign())?;
 	Aes256Gcm::new(key.into())

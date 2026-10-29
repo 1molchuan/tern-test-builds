@@ -290,7 +290,7 @@ impl Tree {
 		self
 			.get(id)
 			.parent
-			.map_or(0, |p| self.pos_before_child(p, id))
+			.map_or_default(|p| self.pos_before_child(p, id))
 	}
 
 	/// The position after `id`.
@@ -300,10 +300,10 @@ impl Tree {
 
 	/// The position at the start of `id`'s content.
 	pub fn pos_at_start(&self, id: DescId) -> usize {
-		match self.get(id).parent {
-			Some(p) => self.pos_before_child(p, id) + self.border(id),
-			None => 0,
-		}
+		self
+			.get(id)
+			.parent
+			.map_or_default(|p| self.pos_before_child(p, id) + self.border(id))
 	}
 
 	/// The position at the end of `id`'s content.

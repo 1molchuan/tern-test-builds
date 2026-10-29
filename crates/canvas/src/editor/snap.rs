@@ -250,7 +250,7 @@ pub fn snap(moving: Rect, targets: &[Rect], threshold: f64, axes: [bool; 2]) -> 
 	let sx = axes[0].then(|| axis(true)).flatten();
 	let sy = axes[1].then(|| axis(false)).flatten();
 	let delta =
-		DVec2::new(sx.as_ref().map_or(0.0, |s| s.delta), sy.as_ref().map_or(0.0, |s| s.delta));
+		DVec2::new(sx.as_ref().map_or_default(|s| s.delta), sy.as_ref().map_or_default(|s| s.delta));
 	let snapped = Rect { x: moving.x + delta.x, y: moving.y + delta.y, ..moving };
 	let mut out = Vec::new();
 	if let Some(s) = &sx {
@@ -314,10 +314,11 @@ pub fn snap_edges(moving: Rect, targets: &[Rect], threshold: f64, follow: [Follo
 	};
 	let sx = follow[0].and_then(|w| axis(true, w));
 	let sy = follow[1].and_then(|w| axis(false, w));
-	let handle = DVec2::new(sx.as_ref().map_or(0.0, |s| s.0), sy.as_ref().map_or(0.0, |s| s.0));
+	let handle =
+		DVec2::new(sx.as_ref().map_or_default(|s| s.0), sy.as_ref().map_or_default(|s| s.0));
 	let (ws, we) = (
-		DVec2::new(follow[0].map_or(0.0, |w| w.0), follow[1].map_or(0.0, |w| w.0)),
-		DVec2::new(follow[0].map_or(0.0, |w| w.1), follow[1].map_or(0.0, |w| w.1)),
+		DVec2::new(follow[0].map_or_default(|w| w.0), follow[1].map_or_default(|w| w.0)),
+		DVec2::new(follow[0].map_or_default(|w| w.1), follow[1].map_or_default(|w| w.1)),
 	);
 	let (min, max) = (moving.min() + ws * handle, moving.max() + we * handle);
 	let snapped = Rect::new(min.x, min.y, max.x - min.x, max.y - min.y);

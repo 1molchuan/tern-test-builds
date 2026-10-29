@@ -456,9 +456,10 @@ fn heading(kind: &Kind) -> f64 {
 	let chord = match kind {
 		Kind::Line(line) => line.end - line.start,
 		Kind::Arrow(arrow) => arrow.end.point - arrow.start.point,
-		Kind::Curve(curve) => match (curve.points.first(), curve.points.last()) {
-			(Some(&a), Some(&b)) => b - a,
-			_ => DVec2::X,
+		Kind::Curve(curve)
+			if let (Some(&a), Some(&b)) = (curve.points.first(), curve.points.last()) =>
+		{
+			b - a
 		},
 		_ => DVec2::X,
 	};
@@ -716,9 +717,9 @@ mod tests {
 	/// Points every 10 units along the polyline through `corners`.
 	fn path(corners: &[DVec2]) -> Vec<DVec2> {
 		let mut out = vec![corners[0]];
-		for w in corners.windows(2) {
-			let n = (w[0].distance(w[1]) / 10.0).ceil().max(1.0) as usize;
-			out.extend((1..=n).map(|i| w[0].lerp(w[1], i as f64 / n as f64)));
+		for &[a, b] in corners.array_windows() {
+			let n = (a.distance(b) / 10.0).ceil().max(1.0) as usize;
+			out.extend((1..=n).map(|i| a.lerp(b, i as f64 / n as f64)));
 		}
 		out
 	}

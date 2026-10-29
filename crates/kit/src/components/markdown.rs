@@ -893,7 +893,11 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				self.out.headings.push((id.clone(), el));
 			}
 			if self.backing.is_some() {
-				let at = self.out.sections.last().map_or(0, |(range, _)| range.end);
+				let at = self
+					.out
+					.sections
+					.last()
+					.map_or_default(|(range, _)| range.end);
 				let range = self.drawn.take().unwrap_or(at..at);
 				self.out.sections.push((range, el));
 			}
@@ -958,14 +962,10 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		let Some(source) = &self.backing else {
 			return;
 		};
-		let Some(start) = (text.as_ptr() as usize).checked_sub(source.as_ptr() as usize) else {
+		let Some(range) = source.substr_range(text) else {
 			return;
 		};
-		let end = start.saturating_add(text.len());
-		if end > source.len() {
-			return;
-		}
-		self.include(start..end);
+		self.include(range.start..range.end);
 	}
 
 	/// The bytes of `text` in the source backing, the first occurrence after
@@ -1353,9 +1353,8 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		let lang = lang.to_ascii_lowercase();
 		self.text(label, if lang.is_empty() { "text" } else { &lang });
 		let (full, copied) = if let Some(source) = &self.backing {
-			let start = (text.as_ptr() as usize).checked_sub(source.as_ptr() as usize);
-			if let Some(start) = start.filter(|&start| start + text.len() <= source.len()) {
-				(Arc::clone(source), start..start + text.len())
+			if let Some(range) = source.substr_range(text) {
+				(Arc::clone(source), range.start..range.end)
 			} else {
 				(Arc::from(text), 0..text.len())
 			}
@@ -1390,7 +1389,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 					self.ui.append_text(parent, "\n");
 				}
 			}
-			if grouped && row % FENCE_GROUP == 0 {
+			if grouped && row.is_multiple_of(FENCE_GROUP) {
 				parent = self.el(code, Tag::Span, &["md-lines"]);
 				let rows = (count - row).min(FENCE_GROUP);
 				lazy_box(self.ui, parent, rows as f32 * estimate::CODE_LINE);

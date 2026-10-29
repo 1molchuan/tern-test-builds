@@ -434,7 +434,7 @@ fn caller(app: &Tern, call: &Call) -> Caller {
 			.carly
 			.brain
 			.as_ref()
-			.map_or(0, super::brain::Brain::turn),
+			.map_or_default(super::brain::Brain::turn),
 	}
 }
 
@@ -910,8 +910,7 @@ fn outline(app: &Tern, out: &mut String) {
 				} else {
 					""
 				},
-				tab.color
-					.map_or(String::new(), |c| format!(" ({})", c.key()))
+				tab.color.map_or_default(|c| format!(" ({})", c.key()))
 			)) {
 				return;
 			}

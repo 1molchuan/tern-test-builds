@@ -391,7 +391,7 @@ mod tests {
 			let length = request
 				.headers
 				.get("content-length")
-				.map_or(0, |value| value.parse::<usize>().unwrap());
+				.map_or_default(|value| value.parse::<usize>().unwrap());
 			drain_body(&mut reader, length, &mut request, reply.drain, received.as_deref());
 		}
 		let reason = ureq::http::StatusCode::from_u16(reply.status)

@@ -87,7 +87,7 @@ impl Columns {
 	/// The columns for a file of `len` bytes (at least eight offset
 	/// digits).
 	pub fn for_len(len: u64) -> Self {
-		let bits = 64 - len.saturating_sub(1).leading_zeros();
+		let bits = len.saturating_sub(1).bit_width();
 		Self { digits: bits.div_ceil(4).max(8) }
 	}
 
@@ -915,7 +915,7 @@ impl HexView {
 
 	/// The largest horizontal offset (px).
 	fn max_x(&self) -> f64 {
-		self.metrics.map_or(0.0, |m| {
+		self.metrics.map_or_default(|m| {
 			(f64::from(self.cols.width() + 1) * f64::from(m.w) - f64::from(self.size[0])).max(0.0)
 		})
 	}
@@ -1815,7 +1815,7 @@ mod tests {
 		assert!(s.starts_with("00000010  74 61 69 6c "));
 		assert_eq!(s.find('|'), Some(cols.ascii(0) as usize - 1));
 		assert!(s.ends_with("|tail|"));
-		assert!(spans.windows(2).all(|w| w[0].1 <= w[1].1));
+		assert!(spans.is_sorted_by(|a, b| a.1 <= b.1));
 	}
 
 	#[test]

@@ -95,7 +95,7 @@ impl Board {
 		let Some((i, line)) = line::tasks(&card.body).nth(n).map(|(i, item)| {
 			let mark = if line::is_done(item.mark) { ' ' } else { 'x' };
 			let start = item.prefix.len();
-			let end = start + 1 + item.mark.map_or(0, char::len_utf8);
+			let end = start + 1 + item.mark.map_or_default(char::len_utf8);
 			let line = &card.body[i];
 			(i, format!("{}[{mark}{}", &line[..start], &line[end..]))
 		}) else {
@@ -157,7 +157,7 @@ impl Board {
 		let gap = self.lane_gap();
 		// A lane added last takes over the file's trailing blank lines.
 		let outro = if at == self.lanes.len() {
-			self.lanes.last_mut().map_or(0, |last| {
+			self.lanes.last_mut().map_or_default(|last| {
 				let tail = line::trailing_blanks(&last.outro);
 				set_trailing_blanks(&mut last.outro, gap);
 				tail

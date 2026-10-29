@@ -491,10 +491,7 @@ impl<T> NodeMap<T> {
 
 	/// Records `value` for `node`.
 	fn insert(&mut self, node: NodeId, value: T) {
-		self
-			.0
-			.get_or_insert_with(SecondaryMap::new)
-			.insert(node, value);
+		self.0.get_or_insert_default().insert(node, value);
 	}
 
 	/// Forgets every node, keeping the capacity.
@@ -1106,7 +1103,7 @@ impl Plan {
 			Step::Place { node, geo, base, parent, scroll, sticky } => {
 				let l = &doc.node(node).layout;
 				let base = self.geos[base as usize].origin;
-				let scroll = scroll.map_or([0.0; 2], |p| doc.node(p).painted_scroll());
+				let scroll = scroll.map_or_default(|p| doc.node(p).painted_scroll());
 				let sticky = if sticky {
 					geometry::sticky_offset(doc, node)
 				} else {

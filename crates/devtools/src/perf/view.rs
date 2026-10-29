@@ -128,7 +128,7 @@ fn fill_row(dt: &mut Devtools, node: NodeId, slot: &mut Cells, row: usize) {
 	let Some(f) = recorded.get(row) else {
 		return;
 	};
-	let start = recorded.first().map_or(0.0, |f| f.at);
+	let start = recorded.first().map_or_default(|f| f.at);
 	let total = super::cost(f);
 	ui.toggle_class(node, "over", total > BUDGET);
 	let texts = [
@@ -431,10 +431,9 @@ impl Panel {
 		let recording = model.recording.is_some();
 		ui.toggle_class(self.record, "on", recording);
 		ui.set_attr(self.record, "aria-pressed", if recording { "true" } else { "false" });
-		let status = match model.recording {
-			Some(n) => format!("Recording · {} frames", count(n)),
-			None => String::new(),
-		};
+		let status = model
+			.recording
+			.map_or_default(|n| format!("Recording · {} frames", count(n)));
 		ui.set_text(self.status, &status);
 		ui.toggle_class(self.status, "on", recording);
 		let tracing = model.trace.recording.is_some();
@@ -561,7 +560,7 @@ impl Panel {
 			ui.set_text(*node, &count(n));
 		}
 		let worst = s.worst;
-		let first = model.recorded.first().map_or(0.0, |f| f.at);
+		let first = model.recorded.first().map_or_default(|f| f.at);
 		let shown = Some((model.recorded.len(), first.to_bits()));
 		if self.frames.shown != shown {
 			self.frames.shown = shown;
@@ -732,8 +731,7 @@ fn spark_painter(data: Rc<RefCell<Spark>>) -> Painter {
 			.collect();
 		let color = spark.color.get(Rgba::new(0.2, 0.5, 1.0, 1.0));
 		let area = Paint::Solid(color.with_alpha(color.a() * 0.12));
-		for pair in points.windows(2) {
-			let (a, b) = (pair[0], pair[1]);
+		for &[a, b] in points.array_windows() {
 			let top = a[1].min(b[1]);
 			cx.scene
 				.fill(Rect::new(a[0], top, b[0] - a[0], r.bottom() - top), Radii::all(0.0), &area);

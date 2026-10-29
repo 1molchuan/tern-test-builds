@@ -692,7 +692,7 @@ impl<'a> FieldAtoms<'a> {
 		Some(Self {
 			ranges,
 			caret: n.input.caret,
-			shift: n.input.preedit.as_ref().map_or(0, |p| p.text.len()),
+			shift: n.input.preedit.as_ref().map_or_default(|p| p.text.len()),
 			paint: gfx::Paint::Solid(color),
 		})
 	}
@@ -1172,7 +1172,7 @@ fn spelling_marks(
 	let para = &inline.paragraph;
 	let (dx, dy) = (bx + inline.origin[0], by + inline.origin[1]);
 	// The paragraph shows the value with the preedit spliced in at the caret.
-	let (caret, shift) = (n.input.caret, n.input.preedit.as_ref().map_or(0, |p| p.text.len()));
+	let (caret, shift) = (n.input.caret, n.input.preedit.as_ref().map_or_default(|p| p.text.len()));
 	let display = |at: usize| if at > caret { at + shift } else { at };
 	for range in ranges {
 		for (x, y, w, h) in para.selection_rects((0, display(range.start)), (0, display(range.end))) {

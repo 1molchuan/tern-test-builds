@@ -165,8 +165,9 @@ impl Format {
 /// USD layer, as USDZ requires.
 fn usdz_first_entry_is_layer(head: &[u8]) -> bool {
 	let Some(len) = head
-		.get(26..28)
-		.map(|b| usize::from(u16::from_le_bytes([b[0], b[1]])))
+		.get(26..)
+		.and_then(<[u8]>::first_chunk)
+		.map(|&b| usize::from(u16::from_le_bytes(b)))
 	else {
 		return false;
 	};

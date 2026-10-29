@@ -101,7 +101,7 @@ pub(super) fn exe(pid: u32) -> Option<std::path::PathBuf> {
 	let len = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
 	let len = usize::try_from(len).ok().filter(|&n| n > 0)?;
 	buf.truncate(len);
-	Some(std::path::PathBuf::from(String::from_utf8_lossy(&buf).into_owned()))
+	Some(std::path::PathBuf::from(String::from_utf8_lossy_owned(buf)))
 }
 
 /// Its arguments and environment from `KERN_PROCARGS2` ([`split_procargs`]).
@@ -152,8 +152,8 @@ fn procargs(pid: u32) -> Option<(Vec<String>, Vec<String>)> {
 /// the environment up to an empty string, each NUL-terminated.
 #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
 fn split_procargs(buf: &[u8]) -> Option<(Vec<String>, Vec<String>)> {
-	let argc = usize::try_from(i32::from_ne_bytes(buf.get(..4)?.try_into().ok()?)).ok()?;
-	let rest = &buf[4..];
+	let (&argc, rest) = buf.split_first_chunk()?;
+	let argc = usize::try_from(i32::from_ne_bytes(argc)).ok()?;
 	// Skip the executable path and the NULs padding it.
 	let path_end = rest.iter().position(|&b| b == 0)?;
 	let start = rest[path_end..].iter().position(|&b| b != 0)? + path_end;

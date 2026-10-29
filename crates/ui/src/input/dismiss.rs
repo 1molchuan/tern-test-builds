@@ -100,7 +100,7 @@ pub(super) fn outside<A: 'static>(
 	let doc = &ui.doc;
 	let keep = target
 		.and_then(|t| ui.popups.0.iter().rposition(|p| holds(doc, p, t)))
-		.map_or(0, |i| i + 1);
+		.map_or_default(|i| i + 1);
 	let doomed = ui.popups.0.split_off(keep);
 	let mut ran = false;
 	for popup in doomed.into_iter().rev() {

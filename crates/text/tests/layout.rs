@@ -104,8 +104,8 @@ fn long_paragraph_wraps_within_width() {
 			.fold(0.0, f32::max);
 		assert!(right <= 200.0 + 1e-3, "run edge {right}");
 	}
-	for pair in paragraph.lines.windows(2) {
-		assert_eq!(pair[1].y, pair[0].y + pair[0].height);
+	for [a, b] in paragraph.lines.array_windows() {
+		assert_eq!(b.y, a.y + a.height);
 	}
 	assert!(paragraph.min_content < 200.0 && paragraph.min_content > 0.0);
 }

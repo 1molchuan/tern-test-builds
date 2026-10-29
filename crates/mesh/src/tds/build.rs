@@ -354,7 +354,7 @@ fn seam_shifts(mesh: &TriMesh, face: Face) -> [u8; 3] {
 		}
 		let t = face
 			.corners
-			.map(|c| mesh.uvs.get(usize::from(c)).map_or(0.0, |uv| uv[axis]));
+			.map(|c| mesh.uvs.get(usize::from(c)).map_or_default(|uv| uv[axis]));
 		let max = t[0].max(t[1]).max(t[2]);
 		for (shift, t) in shifts.iter_mut().zip(t) {
 			if t < max - 0.5 {

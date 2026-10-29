@@ -269,7 +269,7 @@ pub fn follow(app: &mut Tern) {
 	let bar = ui.rect(find.root);
 	// The bar where it sits without the nudge.
 	let top = bar.y - find.nudge;
-	let wanted = hit.map_or(0.0, |h| {
+	let wanted = hit.map_or_default(|h| {
 		let across = h.x < bar.x + bar.w && h.x + h.w > bar.x;
 		let covers = h.y < top + bar.h + DODGE_GAP && h.y + h.h > top - DODGE_GAP;
 		if across && covers {

@@ -570,9 +570,7 @@ pub fn shell_tokens(cmd: &str) -> Vec<(&'static str, &str)> {
 		{
 			i += 1;
 		}
-		while !cmd.is_char_boundary(i) {
-			i += 1;
-		}
+		i = cmd.ceil_char_boundary(i);
 		let word = &cmd[start..i];
 		let class = if c == b'$' {
 			"var"
@@ -592,7 +590,7 @@ pub fn shell_tokens(cmd: &str) -> Vec<(&'static str, &str)> {
 /// A path: the directory dim, the name strong, a `:line` suffix quiet.
 fn path<A: 'static>(ui: &mut Ui<A>, parent: NodeId, raw: &str) {
 	let (file, suffix) = text::split_line_suffix(raw);
-	let cut = file.rfind('/').map_or(0, |i| i + 1);
+	let cut = file.rfind('/').map_or_default(|i| i + 1);
 	if cut > 0 {
 		let d = el(ui, parent, Tag::Span, "dir");
 		ui.append_text(d, &file[..cut]);

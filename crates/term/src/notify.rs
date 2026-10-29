@@ -729,8 +729,8 @@ impl IconCache {
 	fn get(&mut self, key: &str) -> Option<&[u8]> {
 		let at = self.entries.iter().position(|(name, _)| name == key)?;
 		let entry = self.entries.remove(at);
-		self.entries.push(entry);
-		self.entries.last().map(|(_, data)| data.as_slice())
+		let (_, data) = self.entries.push_mut(entry);
+		Some(data)
 	}
 
 	/// Forgets everything.
@@ -990,7 +990,7 @@ impl Notifications {
 		if !notification.report_requested() {
 			return None;
 		}
-		let button = button.map_or_else(String::new, |button| button.to_string());
+		let button = button.map_or_default(|button| button.to_string());
 		Some(format!("99;i={};{button}", notification.id_or_zero()).into_bytes())
 	}
 
@@ -1258,7 +1258,7 @@ mod tests {
 		// At most 8 buttons, each at most 256 characters.
 		assert!(n.osc99(b"99;i=2:d=0;again").is_empty());
 		let long = "x".repeat(300);
-		let payload: Vec<String> = (0..10).map(|_| long.clone()).collect();
+		let payload: Vec<String> = std::iter::repeat_n(long, 10).collect();
 		let notification =
 			shown(n.osc99(format!("99;i=2:p=buttons;{}", payload.join("\u{2028}")).as_bytes()));
 		assert_eq!(notification.buttons.len(), 8);

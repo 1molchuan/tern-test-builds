@@ -90,9 +90,9 @@ fn collect(list: &[Node<'_>], st: St, ctx: Ctx, atoms: &mut Vec<Atom>) {
 				atoms.push(Atom { class: None, style: st, bx: MathBox::kern(width * st.scale()) });
 			},
 			Node::Middle(ch) => {
-				let bx = ctx.middle.map_or_else(MathBox::default, |size| {
-					delimiter::delimiter(*ch, size, st, ctx.color)
-				});
+				let bx = ctx
+					.middle
+					.map_or_default(|size| delimiter::delimiter(*ch, size, st, ctx.color));
 				atoms.push(Atom { class: Some(Class::Open), style: st, bx });
 			},
 			_ => {

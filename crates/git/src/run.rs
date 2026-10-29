@@ -40,7 +40,7 @@ impl Repo {
 	pub fn git(&self, args: &[&str]) -> Result<String, GitError> {
 		self
 			.git_bytes(args, None)
-			.map(|out| String::from_utf8_lossy(&out).into_owned())
+			.map(String::from_utf8_lossy_owned)
 	}
 
 	/// Runs `git <args>` with `input` on stdin and returns stdout.

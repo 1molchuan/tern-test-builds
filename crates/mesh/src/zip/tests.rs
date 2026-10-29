@@ -292,8 +292,8 @@ fn unicode_path_extra_field_names_the_entry() {
 		.finish(b"");
 	// Splice the extra field into the central header (after its name).
 	let central = zip
-		.windows(4)
-		.position(|w| w == CENTRAL.to_le_bytes())
+		.array_windows()
+		.position(|&w| w == CENTRAL.to_le_bytes())
 		.unwrap();
 	zip[central + 30..central + 32].copy_from_slice(&(extra.len() as u16).to_le_bytes());
 	let name_end = central + CENTRAL_LEN + raw.len();
@@ -313,8 +313,8 @@ fn first_is_the_lowest_offset() {
 		.finish(b"");
 	// Swap the two central headers: directory order no longer matches.
 	let start = zip
-		.windows(4)
-		.position(|w| w == CENTRAL.to_le_bytes())
+		.array_windows()
+		.position(|&w| w == CENTRAL.to_le_bytes())
 		.unwrap();
 	let len = CENTRAL_LEN + "a.usda".len();
 	let first: Vec<u8> = zip[start..start + len].to_vec();
@@ -346,8 +346,8 @@ fn corruption_is_malformed() {
 	assert!(malformed(&crc));
 	let mut directory = zip.clone();
 	let at = directory
-		.windows(4)
-		.position(|w| w == CENTRAL.to_le_bytes())
+		.array_windows()
+		.position(|&w| w == CENTRAL.to_le_bytes())
 		.unwrap();
 	directory[at] = b'X';
 	assert!(malformed(&directory));
@@ -364,8 +364,8 @@ fn corruption_is_malformed() {
 fn deflate_lies_are_malformed() {
 	let zip = Builder::new().deflated("a.txt", &text()).finish(b"");
 	let at = zip
-		.windows(4)
-		.position(|w| w == CENTRAL.to_le_bytes())
+		.array_windows()
+		.position(|&w| w == CENTRAL.to_le_bytes())
 		.unwrap();
 	for claimed in [1u32, 0x7fff_ffff] {
 		let mut lie = zip.clone();
@@ -388,8 +388,8 @@ fn encrypted_and_unknown_methods_are_unsupported() {
 	assert!(matches!(archive.read(&archive.entries()[0]), Err(Error::Unsupported(_))));
 	let mut lzma = Builder::new().stored("a", b"x").finish(b"");
 	let at = lzma
-		.windows(4)
-		.position(|w| w == CENTRAL.to_le_bytes())
+		.array_windows()
+		.position(|&w| w == CENTRAL.to_le_bytes())
 		.unwrap();
 	lzma[at + 10] = 14;
 	let archive = Archive::open(&lzma).unwrap();

@@ -577,7 +577,7 @@ impl Style<'_> {
 	/// drops an emptied style.
 	fn edit(&mut self, f: impl FnOnce(&mut InlineStyle) -> bool) -> &mut Self {
 		let node = &mut self.doc.nodes[self.id];
-		let inline = node.inline.get_or_insert_with(Box::default);
+		let inline = node.inline.get_or_insert_default();
 		let changed = f(inline);
 		if changed {
 			self.doc.styles.register_inline_glyph_effects(inline);

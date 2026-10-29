@@ -142,10 +142,7 @@ pub fn poll(app: &mut Tern) {
 /// Applies host `id`'s update `events` in order: the download moves its
 /// row on, the end says so in a toast too.
 pub fn apply(app: &mut Tern, id: HostId, events: Vec<UpdateEvent>) {
-	let name = app
-		.session
-		.host(id)
-		.map_or_else(String::new, |h| h.name.clone());
+	let name = app.session.host(id).map_or_default(|h| h.name.clone());
 	for event in events {
 		let status = match event {
 			UpdateEvent::Downloading { build, downloaded, size } => {

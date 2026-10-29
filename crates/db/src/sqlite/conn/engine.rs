@@ -1563,7 +1563,7 @@ fn check_pragma_name(name: &str) -> Result<()> {
 /// in a read-only directory read-only: SQLite can't create its journal).
 fn dir_writable(path: &Path) -> bool {
 	let dir = match path.parent() {
-		Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+		Some(dir) if !dir.is_empty() => dir.to_path_buf(),
 		_ => PathBuf::from("."),
 	};
 	std::fs::metadata(dir).is_ok_and(|m| !m.permissions().readonly())

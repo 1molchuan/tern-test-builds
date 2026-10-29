@@ -236,7 +236,7 @@ pub fn pattern_from_pb(pattern: Option<pb::Pattern>) -> Result<PatternModel, Bui
 		(PatternPart::EarR, pattern.ear_r),
 	];
 	for (part, spots) in parts {
-		let cells = spots.map_or_else(Vec::new, |spots| spots.cells);
+		let cells = spots.map_or_default(|spots| spots.cells);
 		let (triples, rest) = cells.as_chunks::<3>();
 		if !rest.is_empty() {
 			return Err(BuiltInPresetError::BadSpot);
@@ -310,7 +310,7 @@ impl PresetStore {
 	pub fn load_custom(&mut self, bytes: Option<&[u8]>) {
 		let file = bytes
 			.and_then(|bytes| serde_json::from_slice::<CustomPresetsFile>(bytes).ok())
-			.map_or_else(Vec::new, |file| file.presets);
+			.map_or_default(|file| file.presets);
 		self.custom = file
 			.into_iter()
 			.filter(|preset| !preset.id.is_empty())
@@ -358,7 +358,7 @@ impl PresetStore {
 	pub fn default_pattern(&self) -> PatternModel {
 		self
 			.get(Self::DEFAULT_PRESET_ID)
-			.map_or_else(PatternModel::default, |preset| preset.pattern.clone())
+			.map_or_default(|preset| preset.pattern.clone())
 	}
 
 	/// The first preset that looks exactly like `pattern`.

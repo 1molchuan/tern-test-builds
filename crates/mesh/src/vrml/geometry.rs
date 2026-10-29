@@ -240,8 +240,8 @@ impl Polys {
 			let c = &corners[start..end];
 			let a = points[c[0] as usize];
 			let n = c[1..]
-				.windows(2)
-				.map(|w| (points[w[0] as usize] - a).cross(points[w[1] as usize] - a))
+				.array_windows()
+				.map(|&[i, j]| (points[i as usize] - a).cross(points[j as usize] - a))
 				.sum::<Vec3>();
 			area.push(n);
 			face_of.extend(std::iter::repeat_n(f as u32, c.len()));
@@ -347,7 +347,7 @@ pub fn estimate<'a>(node: impl Fields<'a>) -> (usize, usize) {
 		b"PointSet" => {
 			let n = node
 				.child(b"coord")
-				.map_or(0, |c| c.nums(b"point").0.len() / 3);
+				.map_or_default(|c| c.nums(b"point").0.len() / 3);
 			(n, n)
 		},
 		b"ElevationGrid" => {
@@ -418,7 +418,7 @@ fn colors_of<'a>(node: Option<impl Fields<'a>>) -> Option<Vec<Rgba8>> {
 fn points_of<'a>(node: Option<impl Fields<'a>>) -> Vec<Vec3> {
 	node
 		.filter(|n| n.is(b"Coordinate"))
-		.map_or_else(Vec::new, |n| vec3s(n.nums(b"point").0))
+		.map_or_default(|n| vec3s(n.nums(b"point").0))
 }
 
 /// A rotation from a VRML axis-angle (a zero axis: none).
@@ -578,8 +578,8 @@ fn indexed_faces<'a>(node: impl Fields<'a>, textured: bool, partial: bool) -> (P
 				let uv = match &tex {
 					Some(tex) => pick(true, tex_index, pos, face, point)
 						.and_then(|i| tex.get(i))
-						.map_or([0.0; 2], |v| v.to_array()),
-					None => mapping.as_ref().map_or([0.0; 2], |m| m.at(points[point])),
+						.map_or_default(|v| v.to_array()),
+					None => mapping.as_ref().map_or_default(|m| m.at(points[point])),
 				};
 				out.push(uv);
 			}
@@ -738,11 +738,10 @@ impl Solid {
 
 /// Whether every one of `values` is in (0, ∞), the range of primitive sizes.
 fn positive(values: &[f32]) -> Result<(), Nothing> {
-	if values.iter().all(|&v| v > 0.0 && v.is_finite()) {
-		Ok(())
-	} else {
-		Err(Nothing::Invalid)
-	}
+	values
+		.iter()
+		.all(|&v| v > 0.0 && v.is_finite())
+		.ok_or(Nothing::Invalid)
 }
 
 /// `Box`; its size components in (0, ∞) (§6.7).
@@ -882,7 +881,7 @@ fn elevation_grid<'a>(node: impl Fields<'a>, textured: bool) -> Result<Polys, No
 				if let Some(out) = &mut polys.uvs {
 					let (px, pz) = (point % xd, point / xd);
 					let uv = match &tex {
-						Some(tex) => tex.get(point).map_or([0.0; 2], |v| v.to_array()),
+						Some(tex) => tex.get(point).map_or_default(|v| v.to_array()),
 						None => [px as f32 / (xd - 1) as f32, pz as f32 / (zd - 1) as f32],
 					};
 					out.push(uv);
@@ -898,9 +897,9 @@ fn elevation_grid<'a>(node: impl Fields<'a>, textured: bool) -> Result<Polys, No
 /// no length).
 fn arc_fractions<T: Copy>(points: &[T], distance: impl Fn(T, T) -> f32) -> Vec<f32> {
 	let mut acc = vec![0.0f32];
-	for w in points.windows(2) {
+	for &[a, b] in points.array_windows() {
 		let last = acc[acc.len() - 1];
-		acc.push(last + distance(w[0], w[1]));
+		acc.push(last + distance(a, b));
 	}
 	let total = acc[acc.len() - 1];
 	let n = (points.len().max(2) - 1) as f32;

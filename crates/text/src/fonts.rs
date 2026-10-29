@@ -333,7 +333,7 @@ impl Face {
 		let glyph = skrifa::FontRef::from_index(&self.data, self.index)
 			.ok()
 			.and_then(|font| font.charmap().map(ch))
-			.map_or(0, |glyph| glyph.to_u32() as u16);
+			.map_or_default(|glyph| glyph.to_u32() as u16);
 		self.cmap.insert(ch as u32, glyph);
 		glyph
 	}
@@ -866,7 +866,7 @@ impl FontSystem {
 	pub fn face_for_char(&mut self, style: &TextStyle, ch: char) -> Option<(FaceId, &Face)> {
 		let mut chain = Vec::new();
 		self.resolve_chain(style, &mut chain);
-		let mut utf8 = [0; 4];
+		let mut utf8 = [0; char::MAX_LEN_UTF8];
 		let id = self
 			.face_for_cluster(&chain, ch.encode_utf8(&mut utf8), style.italic)
 			.face;
@@ -954,7 +954,7 @@ impl FontSystem {
 		} else {
 			font_name(&font, [StringId::TYPOGRAPHIC_SUBFAMILY_NAME, StringId::SUBFAMILY_NAME])
 		};
-		let words = named.as_deref().map_or("", str::trim);
+		let words = named.as_deref().map_or_default(str::trim);
 		if words.is_empty() || words.eq_ignore_ascii_case("regular") {
 			Some(family)
 		} else {
@@ -1601,8 +1601,7 @@ pub fn interpolate(table: &[(f32, f64)], x: f32) -> f64 {
 	if x >= last.0 {
 		return last.1;
 	}
-	for pair in table.windows(2) {
-		let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
+	for &[(x0, y0), (x1, y1)] in table.array_windows() {
 		if x <= x1 {
 			let t = f64::from((x - x0) / (x1 - x0));
 			return y0 + (y1 - y0) * t;

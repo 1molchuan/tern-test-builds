@@ -1027,7 +1027,7 @@ pub(crate) fn push_utf8(cells: &[Cell], len: usize, out: &mut Vec<u8>) {
 		out.extend(cells.iter().map(|cell| cell.bits as u8));
 		return;
 	}
-	let mut buf = [0; 4];
+	let mut buf = [0; char::MAX_LEN_UTF8];
 	for cell in cells {
 		out.extend_from_slice(cell.ch().encode_utf8(&mut buf).as_bytes());
 	}
@@ -1652,7 +1652,10 @@ impl Line {
 	/// Compacts the extras before one more is added when the overwritten ones
 	/// may outnumber the row's cells, or the cells could no longer index them.
 	fn make_room_for_extra(&mut self) {
-		let count = self.extras.as_ref().map_or(0, |extras| extras.spans.len());
+		let count = self
+			.extras
+			.as_ref()
+			.map_or_default(|extras| extras.spans.len());
 		if count >= self.width().max(8) || count >= usize::from(u16::MAX) {
 			self.compact_extras();
 		}
@@ -1797,7 +1800,7 @@ impl Line {
 		words[..end]
 			.iter()
 			.rposition(content)
-			.map_or(0, |last| last + 1)
+			.map_or_default(|last| last + 1)
 	}
 
 	/// Truncates to `len` cells (dropping extras nothing refers to any more

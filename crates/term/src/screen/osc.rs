@@ -251,10 +251,7 @@ impl Screen {
 	fn set_cwd_path(&mut self, payload: &[u8]) {
 		let text = String::from_utf8_lossy(payload).replace('\0', "");
 		let text = text.trim();
-		let path = text
-			.strip_prefix('"')
-			.and_then(|quoted| quoted.strip_suffix('"'))
-			.unwrap_or(text);
+		let path = text.strip_circumfix('"', '"').unwrap_or(text);
 		if !path.is_empty() {
 			self.change_cwd(Some(PathBuf::from(path)), None);
 		}
@@ -735,7 +732,7 @@ fn percent_decode(text: &str) -> String {
 		out.push(bytes[i]);
 		i += 1;
 	}
-	String::from_utf8_lossy(&out).into_owned()
+	String::from_utf8_lossy_owned(out)
 }
 
 /// The value of one hex digit.

@@ -158,9 +158,7 @@ fn place<'a>(
 			}
 		}
 	}
-	while lanes.last().is_some_and(Option::is_none) {
-		lanes.pop();
-	}
+	while lanes.pop_if(|l| l.is_none()).is_some() {}
 	Row {
 		lane: lane_index(lane),
 		color: color(lane),
@@ -303,8 +301,8 @@ mod tests {
 			v
 		};
 		assert!(edge(&layout.rows[0], Y::Top).is_empty());
-		for pair in layout.rows.windows(2) {
-			assert_eq!(edge(&pair[0], Y::Bottom), edge(&pair[1], Y::Top));
+		for [a, b] in layout.rows.array_windows() {
+			assert_eq!(edge(a, Y::Bottom), edge(b, Y::Top));
 		}
 		for row in &layout.rows {
 			assert!(row.lane < layout.width);

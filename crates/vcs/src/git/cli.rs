@@ -123,7 +123,7 @@ pub fn run_sync_capped(
 	limit: usize,
 ) -> Result<CliOutput> {
 	let out = run_sync_bytes(cwd, args, timeout, limit)?;
-	let mut stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+	let mut stdout = String::from_utf8_lossy_owned(out.stdout);
 	if out.truncated {
 		stdout.push_str(TRUNCATION_MARKER);
 	}
@@ -166,7 +166,7 @@ pub fn run_sync_bytes(
 	};
 	// The child has exited (or been killed), so the pipe reaches EOF and the
 	// reader terminates; join can only block briefly on the final drain.
-	let (stdout, truncated) = stdout.map_or_else(Default::default, |h| {
+	let (stdout, truncated) = stdout.map_or_default(|h| {
 		h.join().unwrap_or_else(|_| {
 			tracing::warn!(cmd = subcommand(args), "the git output reader panicked");
 			Default::default()

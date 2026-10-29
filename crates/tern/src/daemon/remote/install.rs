@@ -1201,9 +1201,9 @@ pub(super) fn restart_replaced_user() -> Result<bool, String> {
 	};
 	let words = service_words(&text);
 	let Some(program) = words
-		.windows(3)
-		.find(|w| w[1] == "remote" && w[2] == "serve")
-		.map(|w| PathBuf::from(&w[0]))
+		.array_windows()
+		.find(|[_, verb, mode]| verb == "remote" && mode == "serve")
+		.map(|[program, _, _]| PathBuf::from(program))
 	else {
 		return Ok(false);
 	};

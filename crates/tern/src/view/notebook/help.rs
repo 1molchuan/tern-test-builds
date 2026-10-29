@@ -307,7 +307,7 @@ pub fn answer(app: &mut Tern, id: u64, request: RequestId, found: bool, data: Mi
 	view.help.asked = None;
 	let text = data.text("text/plain").unwrap_or_default();
 	let named = view.help.name.take();
-	let serial = view.help.found.as_ref().map_or(0, |f| f.serial) + 1;
+	let serial = view.help.found.as_ref().map_or_default(|f| f.serial) + 1;
 	if found && !text.trim().is_empty() {
 		view.help.found = Some(Found { text, named, serial });
 	} else if let Some(name) = named {

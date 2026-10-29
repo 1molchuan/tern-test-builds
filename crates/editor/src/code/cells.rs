@@ -271,10 +271,7 @@ mod tests {
 		let index = ColumnIndex::build(&line, tab);
 		assert_eq!(index.cols(), line_cols(&line, tab));
 		for byte in [0, 1, 7, 4_095, 20_000, 55_551, line.len()] {
-			let byte = (0..=byte)
-				.rev()
-				.find(|&b| line.is_char_boundary(b))
-				.unwrap_or(0);
+			let byte = line.floor_char_boundary(byte);
 			let from = index.before_byte(byte);
 			assert!(from.0 <= byte);
 			assert_eq!(col_from(&line, from, byte, tab), col_from(&line, (0, 0), byte, tab));

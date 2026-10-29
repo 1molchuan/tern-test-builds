@@ -211,8 +211,8 @@ pub fn split_text(text: &str, at: &[usize]) -> Vec<String> {
 	cuts.extend(at.iter().map(|&a| a.min(text.len())));
 	cuts.push(text.len());
 	cuts
-		.windows(2)
-		.map(|w| text[w[0]..w[1]].trim_matches('\n').to_owned())
+		.array_windows()
+		.map(|&[a, b]| text[a..b].trim_matches('\n').to_owned())
 		.collect()
 }
 
@@ -464,7 +464,7 @@ impl Model {
 		let (Some(a), Some(b)) =
 			(self.index(self.selection.active), self.index(self.selection.anchor))
 		else {
-			return self.active().map_or(0..0, |a| a..a + 1);
+			return self.active().map_or_default(|a| a..a + 1);
 		};
 		a.min(b)..a.max(b) + 1
 	}
@@ -611,7 +611,7 @@ impl Model {
 	fn fix_selection(&mut self) {
 		let has = |key: u32| self.cells.iter().any(|c| c.key == key);
 		if !has(self.selection.active) {
-			let first = self.cells.first().map_or(0, |c| c.key);
+			let first = self.cells.first().map_or_default(|c| c.key);
 			self.selection.active = first;
 		}
 		if !has(self.selection.anchor) {
@@ -652,7 +652,7 @@ impl Model {
 			.cells
 			.get(range.end)
 			.or_else(|| range.start.checked_sub(1).and_then(|i| self.cells.get(i)))
-			.map_or(0, |c| c.key);
+			.map_or_default(|c| c.key);
 		self.replace(range, Vec::new(), Selection { active: next, anchor: next });
 	}
 

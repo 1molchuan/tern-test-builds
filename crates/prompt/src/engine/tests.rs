@@ -248,7 +248,7 @@ fn results_for_a_previous_directory_are_dropped() {
 		name:    "where",
 		watch:   Watch { cwd: true, ..Watch::NONE },
 		compute: |cx| {
-			if cx.cwd() == Path::new("/a") {
+			if cx.cwd() == "/a" {
 				STARTED.fetch_add(1, Ordering::SeqCst);
 				GATE.pass();
 			}
@@ -524,5 +524,5 @@ fn env_keys_cover_the_catalog() {
 	for key in ["PATH", "HOME", "VIRTUAL_ENV", "SSH_CONNECTION"] {
 		assert!(keys.contains(&key), "{key}");
 	}
-	assert!(keys.windows(2).all(|w| w[0] < w[1]));
+	assert!(keys.is_sorted_by(|a, b| a < b));
 }

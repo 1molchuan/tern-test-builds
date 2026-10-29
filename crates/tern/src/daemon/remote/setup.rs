@@ -1377,7 +1377,7 @@ impl Scratch {
 		let base = env::temp_dir();
 		let stamp = SystemTime::now()
 			.duration_since(UNIX_EPOCH)
-			.map_or(0, |d| d.subsec_nanos());
+			.map_or_default(|d| d.subsec_nanos());
 		for attempt in 0..16u32 {
 			let path =
 				base.join(format!("tern-setup-{}-{}", std::process::id(), stamp.wrapping_add(attempt)));
@@ -1489,11 +1489,10 @@ impl<'a> Ssh<'a> {
 		let step = SetupStep::Login;
 		let Some(control) = &self.control else {
 			let ran = self.run(step, "true", None, &mut |_, _| {})?;
-			return if ran.status.success() {
-				Ok(())
-			} else {
-				Err(self.ssh_failure(step, &ran.stderr))
-			};
+			return ran
+				.status
+				.success()
+				.ok_or_else(|| self.ssh_failure(step, &ran.stderr));
 		};
 		let log = self.scratch.0.join("master.log");
 		let file =
@@ -1587,7 +1586,7 @@ impl<'a> Ssh<'a> {
 					if let Some(mut stderr) = stderr {
 						let _ = stderr.read_to_end(&mut bytes);
 					}
-					String::from_utf8_lossy(&bytes).into_owned()
+					String::from_utf8_lossy_owned(bytes)
 				});
 			if let Err(error) = &errors {
 				tracing::warn!(%error, "cannot start the setup stderr reader");
@@ -2499,13 +2498,7 @@ mod tests {
 				.all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
 		);
 		let bytes = STANDARD.decode(encoded).expect("base64");
-		let units: Vec<u16> = bytes
-			.as_chunks::<2>()
-			.0
-			.iter()
-			.map(|&pair| u16::from_le_bytes(pair))
-			.collect();
-		assert_eq!(String::from_utf16(&units).expect("UTF-16"), BOOTSTRAP);
+		assert_eq!(String::from_utf16le(&bytes).expect("UTF-16"), BOOTSTRAP);
 	}
 
 	#[test]

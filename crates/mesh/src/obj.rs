@@ -433,7 +433,7 @@ impl Parser {
 	/// colored) when a group is malformed.
 	fn polypaint(&mut self, record: &[u8]) -> bool {
 		let well_formed =
-			tokens(record).all(|t| t.len() % 8 == 0 && t.iter().all(u8::is_ascii_hexdigit));
+			tokens(record).all(|t| t.len().is_multiple_of(8) && t.iter().all(u8::is_ascii_hexdigit));
 		if !well_formed || tokens(record).next().is_none() {
 			return false;
 		}
@@ -448,14 +448,14 @@ impl Parser {
 	/// `vt u [v [w]]`.
 	fn texcoord(&mut self, rest: &[u8]) -> bool {
 		let parsed = floats::<2>(rest).filter(|&(_, n)| n >= 1);
-		self.texcoords.push(parsed.map_or([0.0; 2], |(uv, _)| uv));
+		self.texcoords.push(parsed.map_or_default(|(uv, _)| uv));
 		parsed.is_some()
 	}
 
 	/// `vn x y z`.
 	fn normal(&mut self, rest: &[u8]) -> bool {
 		let parsed = floats::<3>(rest).filter(|&(_, n)| n == 3);
-		self.normals.push(parsed.map_or([0.0; 3], |(n, _)| unit(n)));
+		self.normals.push(parsed.map_or_default(|(n, _)| unit(n)));
 		parsed.is_some()
 	}
 
@@ -618,7 +618,7 @@ impl Parser {
 		self.emit_corners(0);
 		let ids = std::mem::take(&mut self.ids);
 		let target = self.target(Primitive::Lines, mapped);
-		for pair in ids.windows(2) {
+		for pair in ids.array_windows::<2>() {
 			target.extend_from_slice(pair);
 		}
 		self.lines += ids.len() - 1;

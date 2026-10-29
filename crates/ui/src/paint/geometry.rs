@@ -212,7 +212,7 @@ fn to_parent_in(doc: &Document, node: NodeId, content: bool) -> (Option<NodeId>,
 	let l = &n.layout;
 	let parent = layout::layout_parent(doc, node);
 	let fixed = n.style.computed.is(Property::Position, css::Keyword::Fixed);
-	let painted = parent.map_or([0.0; 2], |p| doc.node(p).painted_scroll());
+	let painted = parent.map_or_default(|p| doc.node(p).painted_scroll());
 	let scroll = match (content, fixed) {
 		(false, false) => painted,
 		(true, true) => [-painted[0], -painted[1]],

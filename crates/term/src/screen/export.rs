@@ -161,19 +161,15 @@ impl Screen {
 		for line in &mut lines {
 			if let Captured::Cells(cells) = line {
 				while cells
-					.last()
-					.is_some_and(|&(line, col)| plain_blank(line, col))
-				{
-					cells.pop();
-				}
+					.pop_if(|&mut (line, col)| plain_blank(line, col))
+					.is_some()
+				{}
 			}
 		}
 		while lines
-			.last()
-			.is_some_and(|line| matches!(line, Captured::Cells(cells) if cells.is_empty()))
-		{
-			lines.pop();
-		}
+			.pop_if(|line| matches!(line, Captured::Cells(cells) if cells.is_empty()))
+			.is_some()
+		{}
 		lines
 	}
 

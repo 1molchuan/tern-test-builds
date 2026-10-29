@@ -221,7 +221,7 @@ impl<'a> Parser<'a> {
 		let at = self.pos;
 		let rest = &self.src[at + 1..];
 		let len = match rest.bytes().position(|b| !b.is_ascii_alphabetic()) {
-			Some(0) => rest.chars().next().map_or(0, char::len_utf8),
+			Some(0) => rest.chars().next().map_or_default(char::len_utf8),
 			Some(letters) => letters,
 			None => rest.len(),
 		};

@@ -1267,7 +1267,7 @@ impl Worker {
 		let len = view.text.len();
 		let known = g.known;
 		let (mut line, mut state) = g.start_for(known, lang);
-		let mut last_ck = g.ckpt_before(line).map_or(0, |i| g.ckpts[i].0);
+		let mut last_ck = g.ckpt_before(line).map_or_default(|i| g.ckpts[i].0);
 		// A (possibly stale) checkpoint at the frontier itself is compared
 		// too: the pass may start from the frontier's own state.
 		let mut next_ck = g
@@ -1476,7 +1476,7 @@ fn pre_start(shared: &Arc<Shared>, g: &mut Inner, lang: Lang) {
 	}
 	// Everything the helper lexes lies past what any pass lexed before, so
 	// its states never have to be reconciled with stored checkpoints.
-	let target = g.known + (len - g.known) / 2;
+	let target = g.known.midpoint(len);
 	if target < g.reach + SAFE_LOOK {
 		return;
 	}
@@ -1843,10 +1843,7 @@ mod tests {
 					_ => {
 						let s = SNIPPETS[rng.below(SNIPPETS.len())];
 						let col = rng.below(lines[at].len() + 1);
-						let col = (0..=col)
-							.rev()
-							.find(|&c| lines[at].is_char_boundary(c))
-							.unwrap_or(0);
+						let col = lines[at].floor_char_boundary(col);
 						lines[at].insert_str(col, s);
 						(1, 1)
 					},

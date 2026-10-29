@@ -384,7 +384,7 @@ impl AncestorDeps {
 			Feature::Attr(name) => self.descendant_attrs.get(&name),
 			Feature::State(state) => state_index(state).map(|i| &self.descendant_states[i]),
 		};
-		for entry in entries.map_or(&[][..], Vec::as_slice) {
+		for entry in entries.map_or_default(Vec::as_slice) {
 			if !(entry.filter.matches(tag, old.0, old.1) || entry.filter.matches(tag, new.0, new.1)) {
 				continue;
 			}
@@ -1037,9 +1037,9 @@ impl MatchCx<'_> {
 			CompiledPseudo::LastChild => is_last_child(self.doc, id),
 			CompiledPseudo::OnlyChild => is_first_child(self.doc, id) && is_last_child(self.doc, id),
 			CompiledPseudo::NthChild { nth, last, of } => {
-				let counts = |s: NodeId| match of {
-					Some(list) => list.iter().any(|c| self.compound_matches(c, s)),
-					None => true,
+				let counts = |s: NodeId| {
+					of.as_ref()
+						.is_none_or(|list| list.iter().any(|c| self.compound_matches(c, s)))
 				};
 				counts(id) && nth.matches(self.index(id, *last, counts))
 			},

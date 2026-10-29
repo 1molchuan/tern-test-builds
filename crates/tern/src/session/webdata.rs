@@ -152,7 +152,7 @@ pub fn space_key() -> String {
 		tracing::warn!("no randomness for a session key; using the clock");
 		let nanos = web_time::SystemTime::now()
 			.duration_since(web_time::UNIX_EPOCH)
-			.map_or(0, |d| d.as_nanos());
+			.map_or_default(|d| d.as_nanos());
 		nanos ^ (u128::from(MADE.fetch_add(1, Ordering::Relaxed)) << 96)
 	});
 	format!("{key:032x}")

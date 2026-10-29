@@ -863,11 +863,10 @@ fn connect(app: &mut Tern, host: HostId) {
 /// Why the host's processes can't be read here.
 pub fn request(app: &mut Tern, host: HostId) -> Result<(), String> {
 	if hosts::on_this_machine(host) {
-		return if app.procs.request_snapshot() {
-			Ok(())
-		} else {
-			Err(String::from("Process sampling is unavailable on this platform."))
-		};
+		return app
+			.procs
+			.request_snapshot()
+			.ok_or_else(|| String::from("Process sampling is unavailable on this platform."));
 	}
 	app.procs.kept.insert(host, web_time::Instant::now() + KEEP);
 	connect(app, host);
@@ -936,7 +935,7 @@ fn sync_view(
 	view.cursor = view.cursor.filter(|pid| alive.contains(pid));
 	if !view.query.is_empty() {
 		let found = view.rows.iter().filter(|r| !r.context).count();
-		ui.set_text(view.count, &found.to_string());
+		ui.set_text(view.count, found.format_into(&mut std::fmt::NumBuffer::new()));
 	}
 	let empty = view.rows.is_empty();
 	ui.toggle_class(view.root, "noted", empty);
@@ -1062,7 +1061,7 @@ fn sync_meters(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot, history: &V
 	trace(ui, cpu, history.iter().map(|h| h[0]));
 	let used = format!("{} of {}", units::size(t.memory_used), units::size(t.memory_total));
 	ui.set_text(mem.value, &used);
-	let share = history.back().map_or(0.0, |h| h[2]);
+	let share = history.back().map_or_default(|h| h[2]);
 	ui.style(mem.paint[0])
 		.set(P::Width, Length::Percent(share * 100.0));
 	ui.toggle_class(mem.root, "high", share > 0.9);
@@ -1198,7 +1197,7 @@ fn facts(p: &Proc, snap: &Snapshot) -> String {
 	}));
 	let now = web_time::SystemTime::now()
 		.duration_since(web_time::UNIX_EPOCH)
-		.map_or(0, |d| d.as_secs());
+		.map_or_default(|d| d.as_secs());
 	if p.started > 0 {
 		let ago = units::ago(p.started, now);
 		out.push(if ago == "just now" {
@@ -1364,12 +1363,12 @@ fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
 	let at = view.cursor.and_then(|pid| view.row_of(&snap, pid));
 	let target = |to: usize| to.min(len.saturating_sub(1));
 	let goto = match key {
-		Key::Up if !m.meta => Some(at.map_or(0, |a| a.saturating_sub(1))),
-		Key::Down if !m.meta => Some(at.map_or(0, |a| target(a + 1))),
+		Key::Up if !m.meta => Some(at.map_or_default(|a| a.saturating_sub(1))),
+		Key::Down if !m.meta => Some(at.map_or_default(|a| target(a + 1))),
 		Key::Home => Some(0),
 		Key::End => Some(target(usize::MAX)),
-		Key::PageUp => Some(at.map_or(0, |a| a.saturating_sub(page))),
-		Key::PageDown => Some(at.map_or(0, |a| target(a + page))),
+		Key::PageUp => Some(at.map_or_default(|a| a.saturating_sub(page))),
+		Key::PageDown => Some(at.map_or_default(|a| target(a + page))),
 		_ => None,
 	};
 	if let Some(to) = goto.filter(|_| len > 0) {
@@ -1598,7 +1597,7 @@ fn profile_selected(app: &mut Tern, id: u64) {
 
 /// The selected processes of block `id` as signal targets: id and name.
 fn targets(app: &mut Tern, id: u64) -> Vec<(u32, String)> {
-	view_of(app, id).map_or_else(Vec::new, |(view, snap)| {
+	view_of(app, id).map_or_default(|(view, snap)| {
 		view
 			.picked(&snap)
 			.iter()

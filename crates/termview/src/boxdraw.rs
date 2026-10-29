@@ -373,8 +373,7 @@ fn region(pos: &[gfx::Rect], neg: &[gfx::Rect]) -> Vec<gfx::Rect> {
 	let mut out: Vec<gfx::Rect> = Vec::new();
 	// The previous slab's spans and the rects they extend.
 	let mut above: (Vec<(f32, f32)>, std::ops::Range<usize>) = (Vec::new(), 0..0);
-	for w in ys.windows(2) {
-		let (ya, yb) = (w[0], w[1]);
+	for &[ya, yb] in ys.array_windows() {
 		let spans = subtract(&spans_at(pos, ya, yb), &spans_at(neg, ya, yb));
 		let joins = !spans.is_empty()
 			&& spans == above.0

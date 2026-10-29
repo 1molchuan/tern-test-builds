@@ -401,8 +401,7 @@ pub fn pieces(form: Form, strip: &Strip) -> Vec<Piece> {
 		})),
 	}
 	let edge = divider(edges.divider);
-	for (i, pair) in blocks.windows(2).enumerate() {
-		let (a, b) = (pair[0], pair[1]);
+	for (i, &[a, b]) in blocks.array_windows().enumerate() {
 		let col = a.at + a.cols;
 		// Joined: no divider.
 		if b.at == col {

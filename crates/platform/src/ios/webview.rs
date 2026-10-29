@@ -278,14 +278,13 @@ impl Watcher {
 			Some(match path {
 				"title" => {
 					let title: Option<Retained<NSString>> = msg_send![web, title];
-					WebViewEvent::Title(title.map(|t| t.to_string()).unwrap_or_default())
+					WebViewEvent::Title(title.map_or_default(|t| t.to_string()))
 				},
 				"URL" => {
 					let url: Option<Retained<NSURL>> = msg_send![web, URL];
 					WebViewEvent::Url(
 						url.and_then(|url| url.absoluteString())
-							.map(|url| url.to_string())
-							.unwrap_or_default(),
+							.map_or_default(|url| url.to_string()),
 					)
 				},
 				"estimatedProgress" => WebViewEvent::Progress(msg_send![web, estimatedProgress]),

@@ -8,8 +8,8 @@
 //! every earlier one out. Past the first half of the budget a marker line
 //! goes in; once the lines after it outgrow the other half, whole cold
 //! pages right after the marker leave the scrollback as they were packed
-//! (the *overflow*) while the newest lines keep coming. The overflow stays aside
-//! (up to [`KEEP_BYTES`] of packed lines per screen, the oldest going
+//! (the *overflow*) while the newest lines keep coming. The overflow stays
+//! aside (up to [`KEEP_BYTES`] of packed lines per screen, the oldest going
 //! first, so a `seq 1 500000` or a long `git log` is kept whole), the
 //! marker counts it, and clicking the marker hands the embedder the
 //! command's whole output as text ([`Screen::click_marker`]).

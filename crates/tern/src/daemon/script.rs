@@ -681,8 +681,8 @@ impl Script {
 				.and_then(|p| p.profiler.as_ref())
 				.map(|b| b.process.clone()),
 			carly: saved.is_some_and(|p| p.carly),
-			cols: info.map_or(0, |p| p.cols),
-			rows: info.map_or(0, |p| p.rows),
+			cols: info.map_or_default(|p| p.cols),
+			rows: info.map_or_default(|p| p.rows),
 			exited: info.and_then(|p| p.exited),
 			keep_open: info.is_some_and(|p| p.keep_open),
 			end_on_success: saved.is_some_and(|p| p.end_on_success),
@@ -2067,10 +2067,7 @@ impl Structure {
 			}
 			return Vec::new();
 		}
-		let (carried, kept) = std::mem::take(&mut tab.pips)
-			.into_iter()
-			.partition(|p| p.owner == pane);
-		tab.pips = kept;
+		let carried: Vec<_> = tab.pips.extract_if(.., |p| p.owner == pane).collect();
 		if tab.root == Node::Leaf(pane) {
 			self.drop_tab(at);
 			return carried;

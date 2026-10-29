@@ -99,7 +99,7 @@ fn count(ui: &mut Ui<Tern>, node: NodeId, n: u32) {
 	if n == 0 {
 		return;
 	}
-	ui.set_text(node, &n.to_string());
+	ui.set_text(node, n.format_into(&mut std::fmt::NumBuffer::new()));
 	if appears {
 		ui.clear_glyph_effects(node);
 	}

@@ -93,7 +93,7 @@ pub fn start(
 	carly: bool,
 ) -> Result<u64, String> {
 	let command = command.unwrap_or_else(|| app.session.settings.agent_command.clone());
-	if command.trim().is_empty() || cwd.as_os_str().is_empty() || prompt.trim().is_empty() {
+	if command.trim().is_empty() || cwd.is_empty() || prompt.trim().is_empty() {
 		return Err(String::from("agent command, cwd and prompt must not be blank"));
 	}
 	let id = app.session.new_agent(cwd, command, placement);

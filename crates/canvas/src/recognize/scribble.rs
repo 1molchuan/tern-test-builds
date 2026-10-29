@@ -208,14 +208,14 @@ fn opposed_turns(points: &[DVec2], diag: f64) -> usize {
 	}
 	ends.push(samples.len() - 1);
 	let chords: Vec<DVec2> = ends
-		.windows(2)
-		.map(|w| samples[w[1]] - samples[w[0]])
+		.array_windows()
+		.map(|&[a, b]| samples[b] - samples[a])
 		.filter(|c| c.length() > 2.0 * step)
 		.map(DVec2::normalize)
 		.collect();
 	chords
-		.windows(2)
-		.filter(|w| w[0].dot(w[1]) < OPPOSED_COS)
+		.array_windows()
+		.filter(|&&[a, b]| a.dot(b) < OPPOSED_COS)
 		.count()
 }
 
@@ -226,8 +226,7 @@ fn resample(points: &[DVec2], step: f64) -> Vec<DVec2> {
 	};
 	let mut out = vec![first];
 	let mut carried = 0.0;
-	for w in points.windows(2) {
-		let (a, b) = (w[0], w[1]);
+	for &[a, b] in points.array_windows() {
 		let length = a.distance(b);
 		let first = step - carried;
 		if first > length {
@@ -252,8 +251,8 @@ fn is_closed_loop(points: &[DVec2], bounds: Rect, diag: f64) -> bool {
 		return false;
 	}
 	let area = points
-		.windows(2)
-		.map(|w| w[0].perp_dot(w[1]))
+		.array_windows()
+		.map(|&[a, b]| a.perp_dot(b))
 		.sum::<f64>()
 		.abs()
 		/ 2.0;
@@ -263,8 +262,8 @@ fn is_closed_loop(points: &[DVec2], bounds: Rect, diag: f64) -> bool {
 fn axis_reversals(points: &[DVec2], tolerance: f64) -> usize {
 	let mut reversals = 0;
 	let mut signs = [0.0_f64; 2];
-	for w in points.windows(2) {
-		let d = w[1] - w[0];
+	for &[a, b] in points.array_windows() {
+		let d = b - a;
 		for (axis, sign) in [d.x, d.y].into_iter().zip(&mut signs) {
 			if axis.abs() > tolerance {
 				let next = axis.signum();
@@ -283,8 +282,8 @@ fn raster_density(points: &[DVec2], bounds: Rect) -> f64 {
 	let n = RASTER_SIZE;
 	let mut cells = vec![false; n * n];
 	let scale = DVec2::new((n - 1) as f64 / bounds.w, (n - 1) as f64 / bounds.h);
-	for w in points.windows(2) {
-		let (a, d) = (w[0], w[1] - w[0]);
+	for &[a, b] in points.array_windows() {
+		let d = b - a;
 		let steps = (d.abs() * scale).max_element().ceil().max(1.0) as usize;
 		for step in 0..=steps {
 			let cell = ((a + d * (step as f64 / steps as f64) - bounds.min()) * scale).round();

@@ -589,7 +589,7 @@ pub fn join_up(cx: &mut Cx<'_>) -> bool {
 			let size = doc
 				.resolve(point)
 				.node_before()
-				.map_or(0, |n| n.node_size());
+				.map_or_default(|n| n.node_size());
 			let sel = Selection::node(tr.doc(), point - size);
 			tr.set_selection(sel);
 		}
@@ -1132,11 +1132,11 @@ pub fn toggle_mark(mark: Mark, options: ToggleMarkOptions) -> impl Fn(&mut Cx<'_
 					let space_start = rfrom
 						.node_after()
 						.filter(Node::is_text)
-						.map_or(0, |n| n.text_str().len() - n.text_str().trim_start().len());
+						.map_or_default(|n| n.text_str().len() - n.text_str().trim_start().len());
 					let space_end = rto
 						.node_before()
 						.filter(Node::is_text)
-						.map_or(0, |n| n.text_str().len() - n.text_str().trim_end().len());
+						.map_or_default(|n| n.text_str().len() - n.text_str().trim_end().len());
 					if from + space_start < to {
 						from += space_start;
 						to -= space_end;
@@ -1176,8 +1176,7 @@ pub fn auto_join(
 		// The joinable boundaries between children of their parents.
 		let doc = cx.doc();
 		let mut joinable: Vec<usize> = Vec::new();
-		for pair in ranges.chunks(2) {
-			let (from, to) = (pair[0], pair[1]);
+		for &[from, to] in ranges.as_chunks::<2>().0 {
 			let rfrom = doc.resolve(from);
 			let depth = rfrom.shared_depth(to);
 			let parent = rfrom.node(depth);

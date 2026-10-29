@@ -484,7 +484,10 @@ impl MarkdownEditor {
 		let at = offset.min(self.editor.text().len());
 		self.select(ui, at, at);
 		let head = self.editor.state().selection.head();
-		let h = self.editor.coords_at_pos(ui, head, 1).map_or(0.0, |r| r.h);
+		let h = self
+			.editor
+			.coords_at_pos(ui, head, 1)
+			.map_or_default(|r| r.h);
 		let view = self.viewport(ui);
 		self.place(ui, head, (view.h - h) / 2.0);
 		overlay::update(self, ui);
@@ -600,7 +603,7 @@ impl MarkdownEditor {
 		let y = self
 			.editor
 			.coords_at_pos(ui, pos, 1)
-			.map_or(0.0, |r| r.y - view.y);
+			.map_or_default(|r| r.y - view.y);
 		(self.editor.offset_of(pos), y)
 	}
 
@@ -871,7 +874,8 @@ impl MarkdownEditor {
 			overlay::update_marks(self, ui, &doc.text);
 		}
 		// A glance hides the overlay: nothing to glide.
-		if !crate::code::within(ui, self.root, "pip-glance") && overlay::step_caret(self, ui, ui.now) {
+		if !crate::code::within(ui, self.root, "pip-glance") && overlay::step_caret(self, ui, ui.now)
+		{
 			let now = ui.now;
 			ui.wake_at(now);
 		}

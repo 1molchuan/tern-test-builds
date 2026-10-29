@@ -67,11 +67,11 @@ impl<A: HasUi> Builder<'_, A> {
 	/// among the SVG and model figures already under `root`, counted from
 	/// the top of the offset range so the two never meet.
 	pub(super) fn fence_at(&self, source: &str, root: NodeId) -> usize {
-		let backed = self.backing.as_ref().and_then(|backing| {
-			let start = (source.as_ptr() as usize).checked_sub(backing.as_ptr() as usize)?;
-			(start + source.len() <= backing.len()).then_some(start)
-		});
-		backed.unwrap_or_else(|| usize::MAX - self.figures_in(root))
+		let backed = self
+			.backing
+			.as_ref()
+			.and_then(|backing| backing.substr_range(source));
+		backed.map_or_else(|| usize::MAX - self.figures_in(root), |range| range.start)
 	}
 
 	/// How many SVG and model figures `node`'s subtree holds.

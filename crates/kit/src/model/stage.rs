@@ -550,9 +550,7 @@ impl ModelStage {
 		if let Some(built) = &built {
 			st.frame(bounds(&built.model), viewpoint);
 		}
-		st.look = built
-			.as_ref()
-			.map_or_else(Arc::default, |b| Arc::clone(&b.state));
+		st.look = built.as_ref().map_or_default(|b| Arc::clone(&b.state));
 		st.built = built;
 		release(ui, &st);
 		repaint(ui, &st);
@@ -647,7 +645,7 @@ impl ModelStage {
 		let st = self.state.borrow();
 		st.scene
 			.as_ref()
-			.map_or_else(Vec::new, |scene| described(&scene.world))
+			.map_or_default(|scene| described(&scene.world))
 	}
 
 	/// The index (in `world.mesh().viewpoints`) of the viewpoint bound now;
@@ -695,7 +693,12 @@ impl ModelStage {
 
 	/// How many of the scene's lights do not shine (past the GPU's cap).
 	pub fn lights_dropped(&self) -> usize {
-		self.state.borrow().built.as_ref().map_or(0, |b| b.dropped)
+		self
+			.state
+			.borrow()
+			.built
+			.as_ref()
+			.map_or_default(|b| b.dropped)
 	}
 
 	/// Flies the camera home (jumps under reduced motion).
@@ -1287,11 +1290,11 @@ fn key<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
 			true
 		},
 		(Key::Char('n' | 'N'), _) if st.scene.as_ref().is_some_and(|s| s.modes.len() > 1) => {
-			let modes = st.scene.as_ref().map_or_else(Vec::new, |s| s.modes.clone());
+			let modes = st.scene.as_ref().map_or_default(|s| s.modes.clone());
 			let at = modes
 				.iter()
 				.position(|m| *m == st.mode)
-				.map_or(0, |at| at + 1);
+				.map_or_default(|at| at + 1);
 			st.switch(modes[at % modes.len()]);
 			release(ui, &st);
 			true

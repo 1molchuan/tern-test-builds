@@ -370,11 +370,9 @@ fn git(cwd: &Path, at: i64, args: &[&str]) -> Result<(), String> {
 		.env_remove("GIT_INDEX_FILE")
 		.output()
 		.map_err(|e| format!("git: {e}"))?;
-	if out.status.success() {
-		Ok(())
-	} else {
-		Err(format!("git {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()))
-	}
+	out.status.success().ok_or_else(|| {
+		format!("git {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim())
+	})
 }
 
 /// `orbit`'s `README.md`.

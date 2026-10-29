@@ -133,10 +133,7 @@ fn leave(forks: &Path, handoff: &Handoff, now: SystemTime) -> io::Result<PathBuf
 	sweep(forks, now);
 	let temp = forks.join(format!("{stem}.tmp"));
 	let entry = forks.join(format!("{stem}.json"));
-	let written = fs::OpenOptions::new()
-		.write(true)
-		.create_new(true)
-		.open(&temp)
+	let written = fs::File::create_new(&temp)
 		.and_then(|mut file| io::Write::write_all(&mut file, &json))
 		.and_then(|()| fs::rename(&temp, &entry));
 	if let Err(error) = written {

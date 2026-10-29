@@ -402,7 +402,7 @@ fn render_styles(dt: &mut Devtools) {
 		let forced = s
 			.node
 			.and_then(|n| model.elements.forced.iter().find(|(f, _)| *f == n))
-			.map_or_else(ElementState::default, |(_, flags)| *flags);
+			.map_or_default(|(_, flags)| *flags);
 		(
 			s.node,
 			s.classes.clone(),
@@ -1448,7 +1448,7 @@ fn step_number(dt: &mut Devtools, by: f64) {
 	};
 	let decimals = text[range.clone()]
 		.split_once('.')
-		.map_or(0, |(_, d)| d.len());
+		.map_or_default(|(_, d)| d.len());
 	let places = if by.fract() == 0.0 {
 		decimals
 	} else {
@@ -1567,7 +1567,7 @@ fn finish(dt: &mut Devtools, mv: Move) {
 				}
 				dt.send(Top::Styles(Request::Set { block: e.block.clone(), index: e.index, text }));
 			}
-			let count = section(&dt.panels.styles, e.sec).map_or(0, |s| s.decls.len());
+			let count = section(&dt.panels.styles, e.sec).map_or_default(|s| s.decls.len());
 			match (mv, e.field) {
 				(Move::Close, _) => {},
 				(Move::Next, Field::Name) => begin(dt, e.sec, e.index, Field::Value),

@@ -75,7 +75,7 @@ impl Text for str {
 	fn line_around(&self, at: usize) -> (usize, usize) {
 		let b = self.as_bytes();
 		let at = back_off_crlf(b, self.floor_char_boundary(at));
-		let start = lines::last_break_before(b, at).map_or(0, |r| r.end);
+		let start = lines::last_break_before(b, at).map_or_default(|r| r.end);
 		let end = lines::next_break(b, at).map_or(b.len(), |r| r.start);
 		(start, end)
 	}
@@ -300,7 +300,7 @@ fn ceil_char<T: Text + ?Sized>(t: &T, at: usize) -> usize {
 	if floor == at {
 		at
 	} else {
-		floor + t.chars_from(floor).next().map_or(0, char::len_utf8)
+		floor + t.chars_from(floor).next().map_or_default(char::len_utf8)
 	}
 }
 

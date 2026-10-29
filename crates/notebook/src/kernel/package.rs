@@ -69,7 +69,7 @@ pub fn install(runtime: &Path) -> io::Result<PathBuf> {
 	fs::create_dir_all(runtime)?;
 	let nanos = SystemTime::now()
 		.duration_since(UNIX_EPOCH)
-		.map_or(0, |since| since.as_nanos());
+		.map_or_default(|since| since.as_nanos());
 	let temp = runtime.join(format!(".{}-{}-{nanos}.tmp", hash(), std::process::id()));
 	let written = write_files(&temp.join(PACKAGE));
 	if let Err(error) = written {

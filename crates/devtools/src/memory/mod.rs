@@ -183,7 +183,7 @@ impl Snapshot {
 			.tags
 			.iter()
 			.find(|t| t.tag == tag)
-			.map_or(0, |t| t.count)
+			.map_or_default(|t| t.count)
 	}
 }
 

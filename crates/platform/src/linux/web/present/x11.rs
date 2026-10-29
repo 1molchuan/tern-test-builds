@@ -294,7 +294,7 @@ impl Presenter {
 			.translate_coordinates(parent, x.root, 0, 0)
 			.ok()
 			.and_then(|cookie| cookie.reply().ok())
-			.map_or((0, 0), |r| (i32::from(r.dst_x), i32::from(r.dst_y)));
+			.map_or_default(|r| (i32::from(r.dst_x), i32::from(r.dst_y)));
 		let period = x.refresh_period([origin.0, origin.1, 1, 1]);
 		tracing::debug!(view = view.0, window, depth = target.depth, shape, "page window made");
 		Ok(Self {

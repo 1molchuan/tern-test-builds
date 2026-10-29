@@ -1849,7 +1849,7 @@ impl Settings {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn load() -> Self {
 		flush();
-		config_dir().map_or_else(Self::default, |dir| Self::load_from(&dir))
+		config_dir().map_or_default(|dir| Self::load_from(&dir))
 	}
 
 	/// The saved [`Settings::renderer`] alone, or the default: read while the

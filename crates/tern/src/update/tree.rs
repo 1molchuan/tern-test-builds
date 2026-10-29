@@ -286,11 +286,7 @@ fn write_file(
 		},
 		None => None,
 	};
-	let out = File::options()
-		.write(true)
-		.create_new(true)
-		.open(dest)
-		.map_err(|e| format!("{}: {e}", dest.display()))?;
+	let out = File::create_new(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
 	let mut out = Digesting {
 		inner: BufWriter::with_capacity(256 * 1024, out),
 		hasher: Sha256::new(),
@@ -597,11 +593,7 @@ pub mod tests {
 		let total = (B.len() + b"kept".len() + C.len()) as u64;
 		assert_eq!(seen.first(), Some(&(0, total)));
 		assert_eq!(seen.last(), Some(&(total, total)));
-		assert!(
-			seen
-				.windows(2)
-				.all(|w| w[0].0 <= w[1].0 && w[0].1 == w[1].1)
-		);
+		assert!(seen.array_windows().all(|[a, b]| a.0 <= b.0 && a.1 == b.1));
 	}
 
 	#[test]

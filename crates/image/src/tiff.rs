@@ -283,7 +283,7 @@ pub fn decode(bytes: &[u8], limits: Limits) -> Result<(Bitmap, Orientation), Err
 				RGB => [s[0], s[1], s[2]],
 				PALETTE => {
 					let i = usize::from(s[0]);
-					let at = |k: usize| map.get(k * colors + i).map_or(0, |v| (v >> 8) as u8);
+					let at = |k: usize| map.get(k * colors + i).map_or_default(|v| (v >> 8) as u8);
 					[at(0), at(1), at(2)]
 				},
 				_ => {
@@ -306,17 +306,20 @@ pub fn decode(bytes: &[u8], limits: Limits) -> Result<(Bitmap, Orientation), Err
 /// byte order); 0 past the row's end.
 fn sample(row: &[u8], i: usize, bits: usize, little: bool) -> u16 {
 	match bits {
-		8 => row.get(i).map_or(0, |&b| u16::from(b)),
-		16 => row.get(i * 2..i * 2 + 2).map_or(0, |b| {
-			if little {
-				u16::from_le_bytes([b[0], b[1]])
-			} else {
-				u16::from_be_bytes([b[0], b[1]])
-			}
-		}),
+		8 => row.get(i).map_or_default(|&b| u16::from(b)),
+		16 => row
+			.get(i * 2..)
+			.and_then(<[u8]>::first_chunk)
+			.map_or_default(|&b| {
+				if little {
+					u16::from_le_bytes(b)
+				} else {
+					u16::from_be_bytes(b)
+				}
+			}),
 		_ => {
 			let bit = i * bits;
-			row.get(bit / 8).map_or(0, |&byte| {
+			row.get(bit / 8).map_or_default(|&byte| {
 				u16::from((byte >> (8 - bits - bit % 8)) & ((1u16 << bits) - 1) as u8)
 			})
 		},
@@ -375,8 +378,7 @@ fn undo_predictor(
 			}
 		},
 		(2, 16) => {
-			let get = |b: &[u8], i: usize| {
-				let pair = [b[i * 2], b[i * 2 + 1]];
+			let get = |pair: [u8; 2]| {
 				if little {
 					u16::from_le_bytes(pair)
 				} else {
@@ -384,14 +386,14 @@ fn undo_predictor(
 				}
 			};
 			for row in buf.chunks_exact_mut(row_bytes) {
-				for i in per..row.len() / 2 {
-					let v = get(row, i).wrapping_add(get(row, i - per));
-					let pair = if little {
+				let (pairs, _) = row.as_chunks_mut::<2>();
+				for i in per..pairs.len() {
+					let v = get(pairs[i]).wrapping_add(get(pairs[i - per]));
+					pairs[i] = if little {
 						v.to_le_bytes()
 					} else {
 						v.to_be_bytes()
 					};
-					row[i * 2..i * 2 + 2].copy_from_slice(&pair);
 				}
 			}
 		},

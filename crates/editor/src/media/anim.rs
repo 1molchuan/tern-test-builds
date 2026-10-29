@@ -286,7 +286,7 @@ impl Player {
 
 	/// The shown frame's index in its loop (from 0).
 	pub fn index(&self) -> u32 {
-		self.shown.as_ref().map_or(0, |s| s.index)
+		self.shown.as_ref().map_or_default(|s| s.index)
 	}
 
 	/// Decoded frames held (the ring).
@@ -405,11 +405,9 @@ impl Player {
 		// Old frames leave the ring.
 		while self
 			.ring
-			.front()
-			.is_some_and(|s| s.seq + (BEHIND as u64) < self.cur)
-		{
-			self.ring.pop_front();
-		}
+			.pop_front_if(|s| s.seq + (BEHIND as u64) < self.cur)
+			.is_some()
+		{}
 		let changed = self.show(ui, level, wake, draws);
 		// The clock starts once the first frame is on screen.
 		if self.playing && self.due.is_none() && self.shown.is_some() {

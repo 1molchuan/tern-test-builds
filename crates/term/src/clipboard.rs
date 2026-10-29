@@ -786,7 +786,7 @@ impl Clipboard {
 		let reply = self
 			.write
 			.take()
-			.map_or_else(Vec::new, |state| state.reply(status));
+			.map_or_default(|state| state.reply(status));
 		ClipboardAction::Reply(reply)
 	}
 

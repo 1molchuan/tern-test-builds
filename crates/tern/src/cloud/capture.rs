@@ -151,7 +151,7 @@ impl Drop for Capture {
 pub(super) fn temp_dir() -> Result<PathBuf, String> {
 	let nanos = SystemTime::now()
 		.duration_since(UNIX_EPOCH)
-		.map_or(0, |d| d.as_nanos());
+		.map_or_default(|d| d.as_nanos());
 	let dir = std::env::temp_dir().join(format!("tern-cloud-{}-{nanos}", std::process::id()));
 	stencil_platform::fs::private_dirs()
 		.create(&dir)

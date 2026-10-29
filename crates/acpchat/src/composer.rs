@@ -485,7 +485,7 @@ fn byte_of(text: &str, at: usize) -> usize {
 
 /// The start of the line holding byte offset `at`.
 fn line_start(text: &str, at: usize) -> usize {
-	text[..at].rfind('\n').map_or(0, |i| i + 1)
+	text[..at].rfind('\n').map_or_default(|i| i + 1)
 }
 
 /// The end of the line holding byte offset `at` (its newline).
@@ -532,7 +532,7 @@ fn prev_word(text: &str, at: usize) -> usize {
 	let mut chars = text[..at].char_indices().rev().peekable();
 	while chars.next_if(|&(_, c)| !is_word(c)).is_some() {}
 	while chars.next_if(|&(_, c)| is_word(c)).is_some() {}
-	chars.peek().map_or(0, |&(i, c)| i + c.len_utf8())
+	chars.peek().map_or_default(|&(i, c)| i + c.len_utf8())
 }
 
 /// The end of the word after byte offset `at`.

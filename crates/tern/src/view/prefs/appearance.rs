@@ -873,7 +873,7 @@ fn gallery(app: &mut Tern, sec: NodeId) {
 /// Tern reads, or Tern's own with a way back to omp's.
 fn follow(app: &mut Tern, sec: NodeId) {
 	let themes = &app.session.themes;
-	let from = themes.source().map_or_else(String::new, |source| {
+	let from = themes.source().map_or_default(|source| {
 		let dir = crate::session::display_path(&source.dir);
 		match &source.profile {
 			Some(name) => format!(" From omp profile {name} ({dir})."),
@@ -886,7 +886,7 @@ fn follow(app: &mut Tern, sec: NodeId) {
 		let named = |dark: bool| {
 			themes
 				.get(app.session.theme(dark))
-				.map_or_else(String::new, |t| t.name.clone())
+				.map_or_default(|t| t.name.clone())
 		};
 		let lead = if omp.dark.is_some() || omp.light.is_some() {
 			"The themes omp's config.yml chooses"

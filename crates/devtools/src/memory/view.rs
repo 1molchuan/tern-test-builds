@@ -353,7 +353,7 @@ impl Panel {
 			let width = b * 100 / most;
 			ui.set_style(slot.cells[1], format!("--w:{width}%").as_str());
 			ui.set_text(slot.cells[2], &bytes(b));
-			ui.set_text(slot.cells[3], &d.map_or_else(String::new, signed_bytes));
+			ui.set_text(slot.cells[3], &d.map_or_default(signed_bytes));
 			ui.toggle_class(slot.cells[3], "up", d.is_some_and(|d| d > 0));
 			ui.toggle_class(slot.cells[3], "down", d.is_some_and(|d| d < 0));
 			ui.set_attr(slot.row, "aria-label", format!("{kind}, {}", bytes(b)));
@@ -500,7 +500,7 @@ impl Panel {
 			let width = n * 100 / most;
 			ui.set_style(slot.cells[1], format!("--w:{width}%").as_str());
 			ui.set_text(slot.cells[2], &count(n));
-			ui.set_text(slot.cells[3], &d.map_or_else(String::new, signed));
+			ui.set_text(slot.cells[3], &d.map_or_default(signed));
 			ui.toggle_class(slot.cells[3], "up", d.is_some_and(|d| d > 0));
 			ui.toggle_class(slot.cells[3], "down", d.is_some_and(|d| d < 0));
 			ui.set_text(
@@ -606,7 +606,7 @@ fn fill_cards<const N: usize>(
 	for (i, (card, (_, value, shown))) in cards.iter().zip(now).enumerate() {
 		ui.set_text(card.value, shown);
 		let delta = before.map(|p| i128::from(*value) - i128::from(p[i].1));
-		ui.set_text(card.delta, &delta.map_or_else(String::new, signed));
+		ui.set_text(card.delta, &delta.map_or_default(signed));
 		ui.toggle_class(card.delta, "up", delta.is_some_and(|d| d > 0));
 		ui.toggle_class(card.delta, "down", delta.is_some_and(|d| d < 0));
 	}

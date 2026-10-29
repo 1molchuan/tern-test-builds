@@ -3,7 +3,7 @@
 //! editor's box, fitting columns to content, and the programmatic API that
 //! drives them.
 
-use std::rc::Rc;
+use std::{fmt::NumBuffer, rc::Rc};
 
 use stencil_icons::Icon;
 use stencil_ui::{
@@ -155,20 +155,6 @@ fn set_hidden<A: 'static>(ui: &mut Ui<A>, node: NodeId, last: &mut bool, hidden:
 		*last = hidden;
 		ui.set_attr(node, "hidden", hidden);
 	}
-}
-
-/// `n` in decimal into `buf`, without allocating.
-fn decimal(mut n: usize, buf: &mut [u8; 20]) -> &str {
-	let mut i = buf.len();
-	loop {
-		i -= 1;
-		buf[i] = b'0' + u8::try_from(n % 10).expect("a digit");
-		n /= 10;
-		if n == 0 {
-			break;
-		}
-	}
-	std::str::from_utf8(&buf[i..]).expect("ascii digits")
 }
 
 /// The class of a cell kind.
@@ -395,11 +381,11 @@ impl HeadSlot {
 			ui.set_attr(self.sort_el, "hidden", h.sort.is_none());
 			ui.toggle_class(self.node, "sorted", h.sort.is_some());
 			ui.toggle_class(self.sort_el, "up", h.sort.is_some_and(|s| !s.descending));
-			let mut buf = [0; 20];
+			let mut buf = NumBuffer::new();
 			let ord = h
 				.sort
 				.and_then(|s| s.ordinal)
-				.map(|o| decimal(usize::from(o), &mut buf));
+				.map(|o| o.format_into(&mut buf));
 			ui.set_text(self.ordinal, ord.unwrap_or(""));
 			let aria = match h.sort {
 				Some(s) if s.descending => "descending",
@@ -444,8 +430,7 @@ impl RowSlot {
 		let fz = el(ui, Tag::Div, "gr-fz", node);
 		let num = el(ui, Tag::Div, "gr-rh", fz);
 		ui.set_attr(num, "role", "rowheader");
-		let mut buf = [0; 20];
-		ui.append_text(num, decimal(row + 1, &mut buf));
+		ui.append_text(num, (row + 1).format_into(&mut NumBuffer::new()));
 		Self { node, fz, num, frozen: Vec::new(), cells: Vec::new(), row, on: false }
 	}
 }
@@ -485,8 +470,7 @@ fn mark_row<A: 'static>(
 
 /// The row header's width for `rows` rows (room for the longest number).
 fn number_width(rows: usize) -> f32 {
-	let mut buf = [0; 20];
-	let digits = decimal(rows.max(1), &mut buf).len().max(2);
+	let digits = rows.max(1).format_into(&mut NumBuffer::new()).len().max(2);
 	#[expect(clippy::cast_precision_loss, reason = "at most 20 digits")]
 	let digits = digits as f32;
 	7.0f32.mul_add(digits, 18.0)
@@ -1063,7 +1047,7 @@ impl Grid {
 	/// Selects whole columns: `col` in `mode` (the app calls it from a
 	/// header click when it selects rather than sorts).
 	pub fn select_columns<A: 'static>(&mut self, ui: &mut Ui<A>, col: usize, mode: SelectMode) {
-		let row = self.sel.cursor().map_or(0, |c| c.row);
+		let row = self.sel.cursor().map_or_default(|c| c.row);
 		self.sel.columns(col, row, self.rows, mode);
 		self.mark(ui);
 	}
@@ -1191,8 +1175,7 @@ impl Grid {
 				decorative_icon(ui, Icon::ArrowDown, so);
 				if let Some(o) = sort.ordinal {
 					let b = el(ui, Tag::B, "", so);
-					let mut buf = [0; 20];
-					ui.append_text(b, decimal(usize::from(o), &mut buf));
+					ui.append_text(b, o.format_into(&mut NumBuffer::new()));
 				}
 			}
 			items.push((col, node));

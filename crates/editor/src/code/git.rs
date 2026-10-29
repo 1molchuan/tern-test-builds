@@ -271,11 +271,9 @@ fn middle(
 /// final line and its break): its last line was modified.
 fn fix_end(out: &mut Vec<Hunk>, end: usize) {
 	if end > 0
-		&& let Some(last) = out.last()
-		&& last.kind == Kind::Deleted
-		&& last.new.start == end
+		&& let Some(Hunk { old: deleted, .. }) =
+			out.pop_if(|last| last.kind == Kind::Deleted && last.new.start == end)
 	{
-		let deleted = out.pop().map_or(0..0, |h| h.old);
 		match out.last_mut() {
 			Some(prev) if prev.new.end == end => {
 				prev.kind = Kind::Modified;
@@ -367,14 +365,14 @@ fn mark(dirty: &mut Vec<Dirty>, s: Splice) {
 	let i = dirty.partition_point(|d| d.now.end < at);
 	let j = i + dirty[i..].partition_point(|d| d.now.start <= end);
 	// The offset of the lines after range `k - 1`.
-	let offset = |k: usize| k.checked_sub(1).map_or(0, |k| dirty[k].offset());
+	let offset = |k: usize| k.checked_sub(1).map_or_default(|k| dirty[k].offset());
 	let (start, was_start) = match dirty[i..j].first() {
 		Some(d) if d.now.start <= at => (d.now.start, d.was.start),
-		_ => (at, at.wrapping_add_signed(-offset(i))),
+		_ => (at, at.wrapping_sub_signed(offset(i))),
 	};
 	let (stop, was_stop) = match dirty[i..j].last() {
 		Some(d) if d.now.end >= end => (d.now.end, d.was.end),
-		_ => (end, end.wrapping_add_signed(-offset(j))),
+		_ => (end, end.wrapping_sub_signed(offset(j))),
 	};
 	let delta = s.inserted as isize - s.removed as isize;
 	let merged = Dirty { was: was_start..was_stop, now: start..stop.wrapping_add_signed(delta) };
@@ -420,7 +418,7 @@ fn moved(h: &Hunk, shift: isize) -> Hunk {
 /// above it (the ones it overlaps keep its lines until the next diff).
 fn through(h: &Hunk, dirty: &[Dirty]) -> Hunk {
 	let above = dirty.partition_point(|d| d.was.end <= h.new.start);
-	moved(h, above.checked_sub(1).map_or(0, |i| dirty[i].offset()))
+	moved(h, above.checked_sub(1).map_or_default(|i| dirty[i].offset()))
 }
 
 /// The hunks from `kept` (the last diff's, of the text `base` and `text`
@@ -440,7 +438,7 @@ fn redo_hunks(
 		// The unchanged lines above hunk `k` (above the end past the last).
 		let run = |k: usize| {
 			let start = kept.get(k).map_or(was_len, |h| h.new.start);
-			start - k.checked_sub(1).map_or(0, |k| kept[k].new.end)
+			start - k.checked_sub(1).map_or_default(|k| kept[k].new.end)
 		};
 		let mut a = kept.partition_point(|h| h.new.end < was.start);
 		let mut b = kept.partition_point(|h| h.new.start <= was.end);
@@ -471,7 +469,7 @@ fn redo_hunks(
 		return true;
 	};
 	// The last diffed text's length.
-	let was_len = text.len().wrapping_add_signed(-last.offset());
+	let was_len = text.len().wrapping_sub_signed(last.offset());
 	let (mut shift, mut copied, mut budget, mut i) = (0isize, 0, SYNC_LINES, 0);
 	while i < dirty.len() {
 		// Windows whose hunks meet redo as one.
@@ -489,7 +487,7 @@ fn redo_hunks(
 		let (old_lo, new_lo) = hunks
 			.start
 			.checked_sub(1)
-			.map_or((0, 0), |k| (kept[k].old.end, kept[k].new.end));
+			.map_or_default(|k| (kept[k].old.end, kept[k].new.end));
 		let (old_hi, new_hi) = kept
 			.get(hunks.end)
 			.map_or((base.len(), was_len), |h| (h.old.start, h.new.start));
@@ -594,7 +592,7 @@ fn carry_words(
 		if dirty.get(d).is_some_and(|d| d.now.start <= line) {
 			return None;
 		}
-		Some(line.wrapping_add_signed(-d.checked_sub(1).map_or(0, |d| dirty[d].offset())))
+		Some(line.wrapping_sub_signed(d.checked_sub(1).map_or_default(|d| dirty[d].offset())))
 	};
 	out.clear();
 	// `k` walks `kept` by base line.

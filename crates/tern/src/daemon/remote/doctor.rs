@@ -282,7 +282,7 @@ fn resolve(
 	match first {
 		Ok(addr) => {
 			let network = Interfaces::current().toward(addr);
-			let over = network.map_or_else(String::new, |network| format!(" on {network}"));
+			let over = network.map_or_default(|network| format!(" on {network}"));
 			report.add(Check::ok("spec", format!("{spec}{via} is {addr}{over}, reached over UDP")));
 			Some((spec, Some(addr), network))
 		},
@@ -416,10 +416,7 @@ fn udp_check(
 	let instead = match id {
 		Some(id) => format!(
 			"reach it by endpoint id over iroh instead: tern remote doctor {}{id}",
-			spec
-				.user
-				.as_deref()
-				.map_or_else(String::new, |u| format!("{u}@"))
+			spec.user.as_deref().map_or_default(|u| format!("{u}@"))
 		),
 		None => String::from(
 			"reach it by endpoint id over iroh instead (`tern remote host-key` on the host prints \
@@ -607,9 +604,7 @@ fn auth_check(spec: &HostSpec) -> Check {
 					Some(format!(
 						"on the host, `sudo tern remote doctor --host{}` checks the PAM profile and the \
 						 service",
-						user
-							.as_deref()
-							.map_or_else(String::new, |u| format!(" --user {u}"))
+						user.as_deref().map_or_default(|u| format!(" --user {u}"))
 					)),
 				),
 			};
@@ -1246,9 +1241,7 @@ mod host {
 			};
 		};
 		if service.active {
-			let pid = service
-				.pid
-				.map_or_else(String::new, |pid| format!(", pid {pid}"));
+			let pid = service.pid.map_or_default(|pid| format!(", pid {pid}"));
 			return Check::ok("service", format!("running ({}{pid})", unit.display()));
 		}
 		let state = service

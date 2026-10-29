@@ -67,7 +67,7 @@ pub(super) fn layout(node: &Node<'_>, st: St, ctx: Ctx) -> Laid {
 		},
 		Node::Middle(ch) => Laid::plain(
 			ctx.middle
-				.map_or_else(MathBox::default, |size| delimiter::delimiter(*ch, size, st, ctx.color)),
+				.map_or_default(|size| delimiter::delimiter(*ch, size, st, ctx.color)),
 		),
 		Node::SizedDelim { ch, size, .. } => Laid::plain(delimiter::sized(*ch, *size, st, ctx.color)),
 		Node::Accent { accent, body, stretchy, under } => {
@@ -159,7 +159,7 @@ fn unstyled(ch: char) -> Option<char> {
 	if !matches!(ch, '\u{1d400}'..='\u{1d7ff}' | '\u{2100}'..='\u{214f}') {
 		return None;
 	}
-	let plain = ch.encode_utf8(&mut [0; 4]).to_nfkd();
+	let plain = ch.encode_utf8(&mut [0; char::MAX_LEN_UTF8]).to_nfkd();
 	let mut plain = plain.chars();
 	plain
 		.next()

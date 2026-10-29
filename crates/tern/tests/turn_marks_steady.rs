@@ -38,7 +38,7 @@ fn tops(session: &mut Session<Tern>, selector: &str) -> Vec<f64> {
 	let dump = run(session, &format!("dump {selector}")).expect("dump");
 	dump["elements"]
 		.as_array()
-		.map_or_else(Vec::new, |els| els.iter().filter_map(|e| e["rect"][1].as_f64()).collect())
+		.map_or_default(|els| els.iter().filter_map(|e| e["rect"][1].as_f64()).collect())
 }
 
 #[test]

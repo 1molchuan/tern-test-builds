@@ -38,7 +38,7 @@
 //! `content-visibility: auto` box standing in at its rows' estimated
 //! height, so only the groups near view are laid out.
 
-use std::{ops::Range, rc::Rc};
+use std::{fmt::NumBuffer, ops::Range, rc::Rc};
 
 use rustc_hash::FxHashMap;
 use serde_json::Value;
@@ -400,7 +400,7 @@ impl Model {
 				.last()
 				.map(|p| p.old_start + p.lines.iter().filter(|(op, _)| *op != Op::Add).count());
 			m.gaps
-				.push(prev_end.map_or(0, |end| h.old_start.saturating_sub(end)));
+				.push(prev_end.map_or_default(|end| h.old_start.saturating_sub(end)));
 			m.heads.push(h.head.clone());
 			if k > 0 {
 				m.rows.push(Row::Sep(k));
@@ -542,7 +542,7 @@ impl DiffState {
 					continue;
 				};
 				if to.num != line.num {
-					ui.set_text(cells.num, &to.num.to_string());
+					ui.set_text(cells.num, to.num.format_into(&mut NumBuffer::new()));
 				}
 				if to.emph != line.emph {
 					code::paint_line(ui, cells.text, &to.text, to.spans.as_ref(), &to.emph);
@@ -643,7 +643,7 @@ fn cells<A: 'static>(
 ) -> Cells {
 	let g = el(ui, row, Tag::Span, "sf-dg");
 	ui.set_attr(g, "aria-hidden", "true");
-	ui.append_text(g, &line.num.to_string());
+	ui.append_text(g, line.num.format_into(&mut NumBuffer::new()));
 	let m = el(ui, row, Tag::Span, "sf-dm");
 	ui.set_attr(m, "aria-hidden", "true");
 	ui.append_text(m, marker);
@@ -679,7 +679,7 @@ fn indent(text: &str, tab: usize) -> Option<(usize, usize)> {
 	}
 	let unit = if tabs {
 		tab
-	} else if width % 4 == 0 {
+	} else if width.is_multiple_of(4) {
 		4
 	} else {
 		2

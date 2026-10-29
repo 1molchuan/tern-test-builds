@@ -51,9 +51,7 @@ impl AssetId {
 	#[must_use]
 	pub fn of(bytes: &[u8]) -> Self {
 		let digest = Sha256::digest(bytes);
-		let mut head = [0u8; 16];
-		head.copy_from_slice(&digest[..16]);
-		Self(u128::from_be_bytes(head))
+		Self(u128::from_be_bytes(*digest.first_chunk().expect("SHA-256 digests are 32 bytes")))
 	}
 }
 

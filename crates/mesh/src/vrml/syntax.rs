@@ -252,7 +252,7 @@ fn string(raw: &[u8]) -> String {
 		out.push(raw[i]);
 		i += 1;
 	}
-	String::from_utf8_lossy(&out).into_owned()
+	String::from_utf8_lossy_owned(out)
 }
 
 /// A parsed node: its type and the fields read.
@@ -969,7 +969,7 @@ impl<'a> Parser<'a> {
 		}
 		let index = self.homes.len();
 		self.homes.push(Rc::new(Vec::new()));
-		let folder = path.rfind('/').map_or("", |at| &path[..at]).to_owned();
+		let folder = path.rfind('/').map_or_default(|at| &path[..at]).to_owned();
 		self.chain.push(path.to_owned());
 		let lex = std::mem::replace(&mut self.lex, Lexer::new(bytes, false));
 		let protos = std::mem::take(&mut self.protos);
@@ -1084,7 +1084,7 @@ impl<'a> Parser<'a> {
 				return None;
 			},
 		}
-		let body = proto.body.map_or(0, <[u8]>::len);
+		let body = proto.body.map_or_default(<[u8]>::len);
 		if self.depth >= MAX_DEPTH
 			|| self.instances >= MAX_INSTANCES
 			|| self.reread + body > MAX_INSTANCED_BYTES

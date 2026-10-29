@@ -820,9 +820,7 @@ pub fn path_bytes(p: &std::path::Path) -> std::borrow::Cow<'_, [u8]> {
 pub fn path_string(p: &std::path::Path) -> String {
 	match path_bytes(p) {
 		std::borrow::Cow::Borrowed(b) => String::from_utf8_lossy(b).into_owned(),
-		std::borrow::Cow::Owned(b) => {
-			String::from_utf8(b).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
-		},
+		std::borrow::Cow::Owned(b) => String::from_utf8_lossy_owned(b),
 	}
 }
 

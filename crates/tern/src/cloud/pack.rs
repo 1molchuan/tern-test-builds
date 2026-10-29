@@ -198,7 +198,7 @@ fn execute_with(
 }
 
 fn expand(home: &Path, path: &Path) -> PathBuf {
-	if path == Path::new("~") {
+	if path == "~" {
 		home.to_path_buf()
 	} else if let Ok(relative) = path.strip_prefix("~") {
 		home.join(relative)

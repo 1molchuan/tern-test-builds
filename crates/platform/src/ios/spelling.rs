@@ -86,9 +86,7 @@ fn utf16_range(text: &str, word: &Range<usize>) -> NSRange {
 
 /// The strings of an optional array.
 fn strings(values: Option<Retained<NSArray<NSString>>>) -> Vec<String> {
-	values
-		.map(|values| values.iter().map(|v| v.to_string()).collect())
-		.unwrap_or_default()
+	values.map_or_default(|values| values.iter().map(|v| v.to_string()).collect())
 }
 
 /// `true`: every iOS has the checker.

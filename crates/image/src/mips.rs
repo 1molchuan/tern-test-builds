@@ -50,7 +50,7 @@ fn halve_with<P: Copy>(bitmap: &Bitmap<P>, load: impl Fn(P) -> PremulRgba8 + Cop
 		return Bitmap::default();
 	}
 	let (dw, dh) = (w.div_ceil(2), h.div_ceil(2));
-	let pixels = if w % 2 == 0 && h % 2 == 0 {
+	let pixels = if w.is_multiple_of(2) && h.is_multiple_of(2) {
 		halve_even(&bitmap.pixels, w as usize, load)
 	} else {
 		halve_any(&bitmap.pixels, [w, h, dw, dh], load)

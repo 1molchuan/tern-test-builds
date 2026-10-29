@@ -416,9 +416,9 @@ impl Region {
 		cuts.sort_unstable_by(f64::total_cmp);
 		let length = d.length();
 		cuts
-			.windows(2)
-			.filter(|w| w[1] > w[0] && self.contains(a + d * f64::midpoint(w[0], w[1])))
-			.map(|w| (w[1] - w[0]) * length)
+			.array_windows()
+			.filter(|&&[t0, t1]| t1 > t0 && self.contains(a + d * f64::midpoint(t0, t1)))
+			.map(|&[t0, t1]| (t1 - t0) * length)
 			.sum()
 	}
 
@@ -699,8 +699,8 @@ mod tests {
 		assert_eq!(lines.len(), 1);
 		let pts = &lines[0].points;
 		assert!(pts.len() > 8);
-		for w in pts.windows(2) {
-			let mid = (w[0] + w[1]) * 0.5;
+		for &[a, b] in pts.array_windows() {
+			let mid = (a + b) * 0.5;
 			// exact curve point nearest the chord midpoint lies within tolerance
 			let best = (0..=2000)
 				.map(|i| {
@@ -853,8 +853,8 @@ mod tests {
 		assert_eq!(out, [DVec2::ZERO, DVec2::new(100.0, 0.0), DVec2::new(100.0, 50.0)]);
 		for p in &line {
 			let near = out
-				.windows(2)
-				.map(|w| segment_distance(*p, w[0], w[1]))
+				.array_windows()
+				.map(|&[a, b]| segment_distance(*p, a, b))
 				.fold(f64::INFINITY, f64::min);
 			assert!(near <= 0.5, "{p} strays {near}");
 		}
@@ -887,7 +887,7 @@ mod tests {
 			out.iter()
 				.any(|p| p.distance(DVec2::new(100.0, 0.0)) < 1e-9)
 		);
-		assert!(out.windows(2).all(|w| w[0].distance(w[1]) <= 3.0), "dense samples");
+		assert!(out.array_windows().all(|&[a, b]| a.distance(b) <= 3.0), "dense samples");
 		let past = |p: &DVec2| p.x > 100.0 + 1e-9 || p.y < -1e-9;
 		assert!(!out.iter().any(past), "a right angle stays a corner: {out:?}");
 		// A hairpin with a tiny last span stays near its points.

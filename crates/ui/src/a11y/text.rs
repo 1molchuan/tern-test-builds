@@ -46,7 +46,7 @@ pub fn next_char(s: &str, at: usize) -> usize {
 	if u8::try_from(next - at).is_ok() {
 		next
 	} else {
-		at + s[at..].chars().next().map_or(0, char::len_utf8)
+		at + s[at..].chars().next().map_or_default(char::len_utf8)
 	}
 }
 
@@ -108,7 +108,7 @@ pub fn edit_runs(text: &AccessibleText, out: &mut Vec<Run>) {
 	}
 	if out.is_empty() || value.ends_with('\n') {
 		// An empty window, or the empty last line after a final newline.
-		let line = out.last().and_then(|r| r.line).map_or(0, |l| l + 1);
+		let line = out.last().and_then(|r| r.line).map_or_default(|l| l + 1);
 		out.push(Run {
 			start:     value.len(),
 			end:       value.len(),
@@ -282,7 +282,7 @@ pub(super) fn push_runs(
 	let n = doc.node(field);
 	let value = n.input.value.as_str();
 	let para = glyphs::paragraph(doc, field);
-	let origin = n.layout.inline.as_ref().map_or([0.0; 2], |i| i.origin);
+	let origin = n.layout.inline.as_ref().map_or_default(|i| i.origin);
 	let scroll = if n.tag() == Some(Tag::Textarea) {
 		n.scroll
 	} else {

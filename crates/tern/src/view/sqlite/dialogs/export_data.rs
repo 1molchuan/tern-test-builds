@@ -1119,9 +1119,8 @@ pub(super) fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResul
 	let folder = asked == Asked::Folder;
 	let path = match (asked, result) {
 		(Asked::File, DialogResult::Save(Some(path))) => path.clone(),
-		(Asked::Folder, DialogResult::Open { files, .. }) => match files.first() {
-			Some(dir) => dir.clone(),
-			None => return,
+		(Asked::Folder, DialogResult::Open { files, .. }) if let Some(dir) = files.first() => {
+			dir.clone()
 		},
 		_ => return,
 	};

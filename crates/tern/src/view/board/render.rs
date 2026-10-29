@@ -592,7 +592,7 @@ fn sync_lanes(ui: &mut Ui<Tern>, view: &mut BoardView, today: Date) {
 		ui.toggle_class(nodes.title, "untitled", lane.title.is_none());
 		// A plain checklist (one lane, no heading) needs no section header.
 		ui.toggle_class(nodes.root, "solo", lanes == 1 && lane.title.is_none());
-		ui.set_text(nodes.count, &shown.len().to_string());
+		ui.set_text(nodes.count, shown.len().format_into(&mut std::fmt::NumBuffer::new()));
 		ui.toggle_class(nodes.root, "done-lane", done_lane == Some(l));
 		ui.toggle_class(nodes.root, "folded", view.folded.contains(&lane.id));
 		ui.toggle_class(nodes.root, "cur", view.cursor.is_none() && view.lane == l);
@@ -626,17 +626,12 @@ fn sync_lanes(ui: &mut Ui<Tern>, view: &mut BoardView, today: Date) {
 			}
 		}
 	}
-	let gone: Vec<CardId> = view
+	let gone = view
 		.cards
-		.keys()
-		.copied()
-		.filter(|c| !seen.contains(c) && dragged != Some(*c))
-		.collect();
-	for card in gone {
-		if let Some(nodes) = view.cards.remove(&card) {
-			view.owner.remove(&nodes.root);
-			ui.remove(nodes.root);
-		}
+		.extract_if(|c, _| !seen.contains(c) && dragged != Some(*c));
+	for (_, nodes) in gone {
+		view.owner.remove(&nodes.root);
+		ui.remove(nodes.root);
 	}
 	// Lanes that went go last: removing one frees the cards still in it, and
 	// a re-read file numbers its lanes anew, so a lane's cards often live on

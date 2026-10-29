@@ -551,10 +551,11 @@ fn lists(ui: &mut Ui<Tern>, d: &mut EditIndex) {
 		ui.set_attr(r.root, "title", format!("{} · double-click to add", field.name));
 		d.nodes.avail_rows.push(r.root);
 	}
-	ui.set_text(d.nodes.avail_n, &avail.len().to_string());
+	let mut buf = std::fmt::NumBuffer::new();
+	ui.set_text(d.nodes.avail_n, avail.len().format_into(&mut buf));
 	let n = d.index.columns.len();
 	d.picked_col = d.picked_col.filter(|_| n > 0).map(|p| p.min(n - 1));
-	ui.set_text(d.nodes.cols_n, &n.to_string());
+	ui.set_text(d.nodes.cols_n, n.format_into(&mut buf));
 	if n == 0 {
 		let r = ui!(ui, d.nodes.cols =>
 			<div class="sq-lt-empty">"Double-click a table column or press → to add it; { } adds an expression."</div>

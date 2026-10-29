@@ -648,7 +648,7 @@ fn update<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, x: f32, y: f32) {
 			let above = s
 				.checked_sub(1)
 				.and_then(|i| geo[i])
-				.map_or(0.0, |p| first.0 - (p.0 + p.1));
+				.map_or_default(|p| first.0 - (p.0 + p.1));
 			height + above.max(0.0)
 		},
 		|next| next.0 - first.0,

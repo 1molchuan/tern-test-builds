@@ -1522,7 +1522,7 @@ impl Script {
 			let z = crate::view::zoom::factor(app);
 			root
 				.map(|root| app.ui.rect(root))
-				.map_or((0.0, 0.0), |r| (r.x + (x + 40.0) * z, r.y + 24.0 * z))
+				.map_or_default(|r| (r.x + (x + 40.0) * z, r.y + 24.0 * z))
 		};
 		match self {
 			Self::Filter(c, text) => {

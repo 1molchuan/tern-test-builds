@@ -95,7 +95,10 @@ fn row_node(app: &Tern, i: usize) -> Option<NodeId> {
 
 /// Rows shown now.
 fn len(app: &Tern) -> usize {
-	app.session.files.root().map_or(0, |r| r.shown().1.len())
+	app.session
+		.files
+		.root()
+		.map_or_default(|r| r.shown().1.len())
 }
 
 /// The cursor row.
@@ -316,7 +319,7 @@ pub(super) fn set_title(app: &mut Tern, node: NodeId, i: usize) {
 	let title = app.session.files.root().and_then(|r| {
 		let (tree, flat, _) = r.shown();
 		flat.get(i).map(|row| {
-			let mut t = String::from_utf8_lossy(&tree.rel(row.tail)).into_owned();
+			let mut t = String::from_utf8_lossy_owned(tree.rel(row.tail));
 			if tree.flags(row.node).has(Flags::IGNORED) {
 				t.push_str(" · ignored");
 			}
@@ -560,14 +563,14 @@ fn tree_key(app: &mut Tern, key: &Key, m: Modifiers, now: f64) -> bool {
 	};
 	match key {
 		Key::Down if !cmd && !alt => {
-			let to = cur.map_or(0, |c| (c + 1).min(n.saturating_sub(1)));
+			let to = cur.map_or_default(|c| (c + 1).min(n.saturating_sub(1)));
 			if n > 0 {
 				step(app, to, shift);
 			}
 			true
 		},
 		Key::Up if !cmd && !alt => {
-			let to = cur.map_or(0, |c| c.saturating_sub(1));
+			let to = cur.map_or_default(|c| c.saturating_sub(1));
 			if n > 0 {
 				step(app, to, shift);
 			}
@@ -651,8 +654,8 @@ fn tree_key(app: &mut Tern, key: &Key, m: Modifiers, now: f64) -> bool {
 					- 1
 			});
 			let to = match key {
-				Key::PageDown => cur.map_or(0, |c| (c + page).min(n.saturating_sub(1))),
-				_ => cur.map_or(0, |c| c.saturating_sub(page)),
+				Key::PageDown => cur.map_or_default(|c| (c + page).min(n.saturating_sub(1))),
+				_ => cur.map_or_default(|c| c.saturating_sub(page)),
 			};
 			if n > 0 {
 				step(app, to, shift);

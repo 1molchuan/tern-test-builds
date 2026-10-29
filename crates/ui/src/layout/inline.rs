@@ -330,7 +330,7 @@ impl Tree<'_> {
 		// far below its own; percentages refer to the box's line-height.
 		let raise = cs
 			.length(P::VerticalAlign)
-			.map_or(0.0, |l| l.resolve(&cs.length_context(self.line_height(node))));
+			.map_or_default(|l| l.resolve(&cs.length_context(self.line_height(node))));
 		(
 			[width + m[1] + m[3], height + m[0] + m[2]],
 			m[0] + inner_baseline + raise,
@@ -611,9 +611,9 @@ pub(super) fn placements(
 	elements: &[InlineElement],
 ) -> Vec<Placement> {
 	let mut span_lines = vec![NO_LINES; spans.len()];
-	for (line, range) in lines.windows(2).enumerate() {
+	for (line, &[start, end]) in lines.array_windows().enumerate() {
 		let line = index(line);
-		for s in &segments[range[0] as usize..range[1] as usize] {
+		for s in &segments[start as usize..end as usize] {
 			if let Some(r) = span_lines.get_mut(s.span as usize) {
 				r.start = r.start.min(line);
 				r.end = r.end.max(line + 1);
@@ -661,7 +661,7 @@ pub(super) fn span_rects(ifc: &InlineLayout, node: NodeId) -> Fragments<'_> {
 		.binary_search_by_key(&node, |p| p.node)
 		.ok()
 		.map(|i| &ifc.placements[i]);
-	Fragments { ifc, line: place.map_or(0, |p| p.lines.start), place }
+	Fragments { ifc, line: place.map_or_default(|p| p.lines.start), place }
 }
 
 /// The per-line fragments of one node of an inline formatting context

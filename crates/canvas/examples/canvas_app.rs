@@ -622,10 +622,7 @@ impl WorldCommand for World {
 				CanvasView::edit(app, KEY, |e, _| e.select(&ids));
 			},
 			Self::ObjectMenu(x, y) => {
-				let facts = app
-					.view
-					.as_ref()
-					.map_or_else(MenuFacts::default, |v| v.editor().menu());
+				let facts = app.view.as_ref().map_or_default(|v| v.editor().menu());
 				CanvasView::open_menu(app, KEY, x, y, &facts);
 			},
 			Self::PenDown { x, y, pressure } => {

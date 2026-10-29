@@ -251,7 +251,7 @@ fn iloc_versions_and_construction_methods() {
 	let method = single(|data| iloc(1, [4, 4, 0, 0], &[(1, 2, 0, &[(data, 1)])]), vec![], &mdat);
 	assert!(container::parse(&method).is_err());
 	let mut odd = single(|data| iloc(0, [4, 4, 0, 0], &[(1, 0, 0, &[(data, 1)])]), vec![], &mdat);
-	let at = odd.windows(4).position(|w| w == b"iloc").unwrap() + 8;
+	let at = odd.array_windows().position(|w| w == b"iloc").unwrap() + 8;
 	odd[at] = 0x34;
 	assert!(container::parse(&odd).is_err());
 	odd[at - 4] = 3;
@@ -464,26 +464,26 @@ fn malformed_containers_fail() {
 	}
 	// No picture handler.
 	let mut handler = good.clone();
-	let at = handler.windows(4).position(|w| w == b"pict").unwrap();
+	let at = handler.array_windows().position(|w| w == b"pict").unwrap();
 	handler[at..at + 4].copy_from_slice(b"vide");
 	assert!(container::parse(&handler).is_err());
 	// No primary item, or one of an unknown type.
 	let mut primary = good.clone();
-	let at = primary.windows(4).position(|w| w == b"pitm").unwrap();
+	let at = primary.array_windows().position(|w| w == b"pitm").unwrap();
 	primary[at..at + 4].copy_from_slice(b"pitn");
 	assert!(container::parse(&primary).is_err());
 	let mut kind = good.clone();
-	let at = kind.windows(4).position(|w| w == b"av01").unwrap();
+	let at = kind.array_windows().position(|w| w == b"av01").unwrap();
 	kind[at..at + 4].copy_from_slice(b"hvc1");
 	assert!(container::parse(&kind).is_err());
 	// No size.
 	let mut size = good.clone();
-	let at = size.windows(4).position(|w| w == b"ispe").unwrap();
+	let at = size.array_windows().position(|w| w == b"ispe").unwrap();
 	size[at..at + 4].copy_from_slice(b"ispf");
 	assert!(container::parse(&size).is_err());
 	// A box overrunning its parent.
 	let mut overrun = good;
-	let at = overrun.windows(4).position(|w| w == b"iinf").unwrap() - 4;
+	let at = overrun.array_windows().position(|w| w == b"iinf").unwrap() - 4;
 	overrun[at..at + 4].copy_from_slice(&0x1000u32.to_be_bytes());
 	assert!(container::parse(&overrun).is_err());
 	// Not a box tree at all.
@@ -692,7 +692,7 @@ fn sequences_decode_their_first_frame() {
 	// The file's primary item, then (without its `meta`) its track.
 	red(SEQUENCE);
 	let mut tracks = SEQUENCE.to_vec();
-	let at = tracks.windows(4).position(|w| w == b"meta").unwrap();
+	let at = tracks.array_windows().position(|w| w == b"meta").unwrap();
 	tracks[at..at + 4].copy_from_slice(b"free");
 	assert!(container::parse(&tracks).is_ok_and(|image| image.exif.is_none()));
 	red(&tracks);

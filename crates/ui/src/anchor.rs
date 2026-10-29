@@ -258,7 +258,7 @@ pub fn select(doc: &mut Document) {
 			continue;
 		}
 		let line = if held {
-			doc.anchors.get(&c).map_or(0.0, |a| a.line)
+			doc.anchors.get(&c).map_or_default(|a| a.line)
 		} else {
 			doc.nodes[c].scroll[1]
 		};
@@ -278,8 +278,8 @@ pub fn select(doc: &mut Document) {
 			Pick::Box(node) => Some(node),
 			Pick::Slot | Pick::Nothing => None,
 		};
-		let top = node.map_or(0.0, |n| doc.offset_in(n, c)[1]);
-		let chain = node.map_or_else(SmallVec::new, |n| chain(doc, c, n));
+		let top = node.map_or_default(|n| doc.offset_in(n, c)[1]);
+		let chain = node.map_or_default(|n| chain(doc, c, n));
 		doc.anchors.insert(c, Anchor {
 			node,
 			top,
@@ -457,7 +457,7 @@ fn edge(doc: &Document, c: NodeId, container: NodeId, index: usize) -> f32 {
 	let at = doc
 		.virtuals
 		.get(&container)
-		.map_or(0.0, |v| v.items_origin() + v.slot_top(index));
+		.map_or_default(|v| v.items_origin() + v.slot_top(index));
 	doc.offset_in(container, c)[1] + doc.nodes[container].layout.border[0] + at
 }
 

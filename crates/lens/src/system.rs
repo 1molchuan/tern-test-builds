@@ -745,10 +745,9 @@ fn sockets(lines: &[OutputLine], _: Option<i32>, ctx: &Ctx) -> Option<Node> {
 				vec![span(&s.state, if tone == "neutral" { "" } else { tone })],
 			];
 			if procs {
-				row.push(match &s.process {
-					Some((name, pid)) => vec![span(name, ""), span(format!(" {pid}"), "muted")],
-					None => Vec::new(),
-				});
+				row.push(s.process.as_ref().map_or_default(|(name, pid)| {
+					vec![span(name, ""), span(format!(" {pid}"), "muted")]
+				}));
 			}
 			row
 		})
@@ -894,7 +893,7 @@ fn netstat(texts: &[&str]) -> Option<Vec<Sock>> {
 			proto:   f[h.proto].to_owned(),
 			local:   f[h.local].to_owned(),
 			remote:  f[h.remote].to_owned(),
-			state:   h.state.map_or("", |i| f[i]).to_owned(),
+			state:   h.state.map_or_default(|i| f[i]).to_owned(),
 			process: h.process.and_then(|i| net_process(f[i])),
 		});
 	}
@@ -1117,7 +1116,7 @@ fn free(texts: &[&str], args: &[String]) -> Option<Node> {
 					.get(i)
 					.copied()
 					.flatten()
-					.map_or_else(Vec::new, |b| vec![span(human(b), "num")])
+					.map_or_default(|b| vec![span(human(b), "num")])
 			}));
 			row
 		})
@@ -1147,7 +1146,12 @@ fn vm_stat(texts: &[&str]) -> Option<Node> {
 	if stats.is_empty() {
 		return None;
 	}
-	let get = |k: &str| stats.iter().find(|s| s.0 == k).map_or(0, |s| s.1 * page);
+	let get = |k: &str| {
+		stats
+			.iter()
+			.find(|s| s.0 == k)
+			.map_or_default(|s| s.1 * page)
+	};
 	let items = stats
 		.iter()
 		.map(|(k, n)| {
@@ -1444,7 +1448,7 @@ fn brew(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node> {
 		.args
 		.iter()
 		.find(|a| !a.starts_with('-'))
-		.map_or("", String::as_str);
+		.map_or_default(String::as_str);
 	match sub {
 		"list" | "ls" if ctx.args.iter().any(|a| a == "--versions") => brew_versions(texts),
 		"list" | "ls" | "search" => brew_names(texts),
@@ -1634,8 +1638,8 @@ fn brew_outdated(texts: &[&str]) -> Option<Node> {
 		.map(|(name, cur, new)| {
 			let mut row = vec![vec![span(name, "strong")]];
 			if versions {
-				row.push(cur.map_or_else(Vec::new, |c| vec![span(c, "muted")]));
-				row.push(new.map_or_else(Vec::new, |n| vec![span(n, "success")]));
+				row.push(cur.map_or_default(|c| vec![span(c, "muted")]));
+				row.push(new.map_or_default(|n| vec![span(n, "success")]));
 			}
 			row
 		})

@@ -209,7 +209,7 @@ fn frame(reply: &Reply) -> Option<Bytes> {
 pub fn canvases_dir(journals: &Path) -> PathBuf {
 	let name = journals
 		.file_name()
-		.map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+		.map_or_default(|n| n.to_string_lossy().into_owned());
 	let canvases = if name.contains("buffers") {
 		name.replacen("buffers", "canvases", 1)
 	} else {
@@ -995,11 +995,7 @@ impl State {
 			})
 			.map(|(name, ..)| name)
 			.collect();
-		if failed.is_empty() {
-			Ok(())
-		} else {
-			Err(FlushError::Failed(failed))
-		}
+		failed.is_empty().ok_or(FlushError::Failed(failed))
 	}
 
 	/// Deletes `canvas`: windows holding it hear it is gone, its changes not

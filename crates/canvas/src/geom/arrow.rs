@@ -115,7 +115,7 @@ pub fn bend_to(arrow: &mut Arrow, p: DVec2, straighten: f64) {
 		(Route::Straight | Route::Curve, []) => {
 			let off = (e - s)
 				.try_normalize()
-				.map_or(0.0, |u| u.perp_dot(p - s).abs());
+				.map_or_default(|u| u.perp_dot(p - s).abs());
 			if off <= straighten {
 				arrow.route = Route::Straight;
 				arrow.bend = None;
@@ -319,7 +319,10 @@ pub(super) fn line_line(line: &Line) -> Polyline {
 pub fn line_midpoints(line: &Line) -> Vec<DVec2> {
 	let points = line_points(line);
 	if !line.spline || points.len() < 3 {
-		return points.windows(2).map(|w| (w[0] + w[1]) * 0.5).collect();
+		return points
+			.array_windows()
+			.map(|&[a, b]| (a + b) * 0.5)
+			.collect();
 	}
 	spline_spans(&points)
 		.map(|[a, c1, c2, b]| {

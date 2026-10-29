@@ -655,9 +655,11 @@ unsafe extern "C" fn on_notify(view: *mut c_void, pspec: *mut c_void, data: *mut
 			"title" => WebViewEvent::Title(
 				glib::text((api.webkit_web_view_get_title)(view)).unwrap_or_default(),
 			),
-			"uri" => match glib::text((api.webkit_web_view_get_uri)(view)) {
-				Some(uri) if !uri.is_empty() => WebViewEvent::Url(uri),
-				_ => return,
+			"uri"
+				if let Some(uri) = glib::text((api.webkit_web_view_get_uri)(view))
+					&& !uri.is_empty() =>
+			{
+				WebViewEvent::Url(uri)
 			},
 			"estimated-load-progress" => {
 				let progress = (api.webkit_web_view_get_estimated_load_progress)(view);

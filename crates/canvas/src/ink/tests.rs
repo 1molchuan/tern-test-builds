@@ -185,7 +185,7 @@ fn pen_pressure_shapes_the_width_evenly() {
 		.into_iter()
 		.map(pen_half_width)
 		.collect();
-	assert!(widths.windows(2).all(|w| w[1] > w[0]), "heavier is wider: {widths:?}");
+	assert!(widths.is_sorted_by(|a, b| a < b), "heavier is wider: {widths:?}");
 	let [feather, _, writing, average, heavy, firm, full] = widths[..] else {
 		unreachable!()
 	};
@@ -329,8 +329,8 @@ fn zigzags_turn_sharply_without_knees() {
 	// knee), and no outline point pokes past the tip (the library's spur).
 	let corners = [(0.0, 0.0), (30.0, 60.0), (60.0, 0.0), (90.0, 60.0), (120.0, 0.0)];
 	let mut samples = Vec::new();
-	for w in corners.windows(2) {
-		let (a, b) = (DVec2::new(w[0].0, w[0].1), DVec2::new(w[1].0, w[1].1));
+	for &[(ax, ay), (bx, by)] in corners.array_windows() {
+		let (a, b) = (DVec2::new(ax, ay), DVec2::new(bx, by));
 		let n = (a.distance(b) / 4.0).ceil() as u32;
 		samples.extend((0..n).map(|i| a.lerp(b, f64::from(i) / f64::from(n))));
 	}
@@ -345,9 +345,9 @@ fn zigzags_turn_sharply_without_knees() {
 			.collect();
 		let off = |p: DVec2| {
 			line
-				.windows(2)
-				.map(|s| {
-					let (a, d) = (s[0], s[1] - s[0]);
+				.array_windows()
+				.map(|&[a, b]| {
+					let d = b - a;
 					let t = ((p - a).dot(d) / d.length_squared()).clamp(0.0, 1.0);
 					p.distance(a + d * t)
 				})
@@ -600,10 +600,10 @@ fn square(gap: f64) -> Ink {
 		DVec2::new(0.0, gap),
 	];
 	let mut points = vec![(0.0, 0.0, 0.5)];
-	for w in corners.windows(2) {
-		let n = (w[0].distance(w[1]) / 5.0).ceil() as usize;
+	for &[a, b] in corners.array_windows() {
+		let n = (a.distance(b) / 5.0).ceil() as usize;
 		points.extend((1..=n).map(|i| {
-			let p = w[0].lerp(w[1], i as f64 / n as f64);
+			let p = a.lerp(b, i as f64 / n as f64);
 			(p.x, p.y, 0.5)
 		}));
 	}

@@ -194,7 +194,7 @@ pub fn parse_transform(s: &str) -> Affine2 {
 /// The id in a `url(#id)` reference (quotes allowed).
 pub fn url_id(s: &str) -> Option<&str> {
 	let s = s.trim();
-	let inner = s.strip_prefix("url(")?.strip_suffix(')')?.trim();
+	let inner = s.strip_circumfix("url(", ')')?.trim();
 	let inner = inner.trim_matches(|c| c == '"' || c == '\'');
 	inner.strip_prefix('#')
 }

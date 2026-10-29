@@ -1961,13 +1961,13 @@ pub fn state(view: &SqliteView) -> serde_json::Value {
 		"y1": active(&plot.settings.y1),
 		"y2": active(&plot.settings.y2),
 		"options": Toggle::ALL.iter().filter(|t| t.on(&plot.settings)).map(Toggle::to_string).collect::<Vec<_>>(),
-		"rows": plot.data.as_ref().map_or(0, |d| d.x.len()),
+		"rows": plot.data.as_ref().map_or_default(|d| d.x.len()),
 		"loaded": plot.loaded.0,
 		"total": plot.loaded.1,
 		"bars": plot.data.as_ref().is_some_and(Data::bars),
 		"sorted": plot.data.as_ref().is_some_and(|d| d.sorted),
 		"x_type": plot.data.as_ref().map(|d| d.x_type.label()),
-		"drawn": plot.scene.as_ref().map_or(0, |s| s.drawn),
+		"drawn": plot.scene.as_ref().map_or_default(|s| s.drawn),
 		"x_ticks": plot.scene.as_ref().map(|s| s.x_ticks.iter().map(|t| t.text.clone()).collect::<Vec<_>>()),
 		"zoomed": plot.zoom != Zoom::default(),
 		"selected": [plot.selected.start, plot.selected.end],
@@ -2103,7 +2103,6 @@ impl Script {
 			app.stage
 				.sqlite(id)
 				.is_some_and(|v| v.plot.columns.iter().any(|c| c.name == name))
-				.then_some(())
 				.ok_or_else(|| CommandError::Failed(format!("the plot has no column {name:?}")))
 		};
 		match self {

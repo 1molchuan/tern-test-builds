@@ -102,8 +102,7 @@ type Undecided = (bool, usize, usize, String);
 /// two characters).
 #[cfg(not(target_arch = "wasm32"))]
 fn regex_pattern(filter: &str) -> Option<&str> {
-	(filter.len() > 2 && filter.starts_with('/') && filter.ends_with('/'))
-		.then(|| &filter[1..filter.len() - 1])
+	filter.strip_circumfix('/', '/').filter(|p| !p.is_empty())
 }
 
 /// A format's look as a grid style.

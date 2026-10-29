@@ -1831,7 +1831,7 @@ fn one_time_password() -> String {
 	hasher.write_u128(
 		web_time::SystemTime::now()
 			.duration_since(web_time::UNIX_EPOCH)
-			.map_or(0, |since| since.as_nanos()),
+			.map_or_default(|since| since.as_nanos()),
 	);
 	format!("{:016x}", hasher.finish())
 }

@@ -661,7 +661,7 @@ impl PickerState {
 		self
 			.entries
 			.get(i)
-			.map_or(0.0, |e| entry_h(self.layout, &self.items, e))
+			.map_or_default(|e| entry_h(self.layout, &self.items, e))
 	}
 
 	/// Gives the rows container the entries as keyed items at their heights.
@@ -1623,7 +1623,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				let c = Props(c.as_object()?);
 				let fmt = Fmt::parse(c.str("format"));
 				#[expect(clippy::cast_precision_loss, reason = "small ch counts")]
-				let min = c.count("min").map_or(0.0, |ch| ch as f32 * FACT_CH + 4.0);
+				let min = c
+					.count("min")
+					.map_or_default(|ch| ch as f32 * FACT_CH + 4.0);
 				let width = fmt.width().max(min);
 				Some(Column {
 					id: c.str("id")?.to_owned(),

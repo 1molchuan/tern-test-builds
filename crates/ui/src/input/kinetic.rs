@@ -256,7 +256,7 @@ mod tests {
 		assert_eq!(steps.last().unwrap(), &([0.0; 2], ScrollPhase::Ended));
 		let dys: Vec<f32> = steps.iter().map(|s| s.0[1]).collect();
 		assert!((dys[0] - 31.5).abs() < 0.1, "moves at the lift velocity at once: {}", dys[0]);
-		assert!(dys.windows(2).all(|w| w[1] < w[0]), "decays: {dys:?}");
+		assert!(dys.is_sorted_by(|a, b| a > b), "decays: {dys:?}");
 		// Coasting to FLING_STOP covers (v − FLING_STOP) / −ln FLING_DECAY.
 		let total: f32 = dys.iter().sum();
 		let expected = (v - FLING_STOP) / -FLING_DECAY.ln();

@@ -205,7 +205,7 @@ pub fn shift(app: &Tern, node: NodeId) -> [f32; 2] {
 		.landing
 		.iter()
 		.find(|&&(n, _)| n == node)
-		.map_or([0.0; 2], |&(_, at)| at)
+		.map_or_default(|&(_, at)| at)
 }
 
 /// After the lists synced: a drag whose list was rebuilt picks up the new

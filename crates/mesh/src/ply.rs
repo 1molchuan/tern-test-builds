@@ -96,11 +96,10 @@ impl Ty {
 	}
 
 	/// The value at the start of `b` (at least [`Ty::size`] bytes).
-	fn read(self, b: &[u8], big: bool) -> f64 {
+	const fn read(self, b: &[u8], big: bool) -> f64 {
 		macro_rules! num {
 			($t:ty, $n:literal) => {{
-				let mut a = [0; $n];
-				a.copy_from_slice(&b[..$n]);
+				let a: [u8; $n] = *b.first_chunk().unwrap();
 				(if big {
 					<$t>::from_be_bytes(a)
 				} else {
@@ -207,7 +206,7 @@ pub fn parse(bytes: &[u8], input: Input) -> Result<Mesh, Error> {
 				Input::Partial => data
 					.iter()
 					.rposition(u8::is_ascii_whitespace)
-					.map_or(&[][..], |e| &data[..=e]),
+					.map_or_default(|e| &data[..=e]),
 			};
 			Reader::Ascii { data, pos: 0 }
 		},
@@ -1717,7 +1716,7 @@ mod tests {
 	fn partial_binary_uses_whole_records() {
 		let bytes = binary(false);
 		let header_end = bytes
-			.windows(11)
+			.array_windows()
 			.position(|w| w == b"end_header\n")
 			.unwrap()
 			+ 11;

@@ -225,7 +225,7 @@ impl<'a> Tiff<'a> {
 	}
 
 	fn bytes<const N: usize>(&self, at: usize) -> Option<[u8; N]> {
-		self.data.get(at..at.checked_add(N)?)?.try_into().ok()
+		self.data.get(at..)?.first_chunk().copied()
 	}
 
 	pub(crate) fn u16(&self, at: usize) -> Option<u16> {

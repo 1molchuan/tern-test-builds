@@ -307,7 +307,7 @@ fn last_record(bytes: &[u8]) -> Option<(usize, &[u8])> {
 		}
 		// A save cut short: the trailer before it.
 		let before = &bytes[..end.checked_sub(1)?];
-		end = before.windows(MAGIC.len()).rposition(|w| w == MAGIC)? + MAGIC.len();
+		end = before.array_windows().rposition(|w| w == MAGIC)? + MAGIC.len();
 	}
 }
 

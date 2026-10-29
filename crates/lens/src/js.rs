@@ -302,7 +302,7 @@ impl Open {
 				true
 			},
 			Shape::Miette => {
-				if let Some(at) = t.strip_prefix("╭─[").and_then(|s| s.strip_suffix(']')) {
+				if let Some(at) = t.strip_circumfix("╭─[", ']') {
 					match location(at) {
 						Some((path, l, c, _)) => {
 							self.diag.path = Some(path.to_owned());
@@ -1922,8 +1922,7 @@ fn tree_chatter(t: &str) -> bool {
 /// A count the manager prints under its tree (`17 packages`, `7 packages in
 /// 3 projects`, `Found 2 versions of ms`).
 fn tree_count(t: &str) -> bool {
-	t.starts_with("Found ")
-		|| digits(t).is_some_and(|(_, rest)| rest.starts_with(" package"))
+	t.starts_with("Found ") || digits(t).is_some_and(|(_, rest)| rest.starts_with(" package"))
 }
 
 /// `name@version` / `name version` of a package label, when the version is
@@ -1938,7 +1937,9 @@ fn package_id(label: &str) -> Option<&str> {
 			(&label[..first.len() + 1 + version.len()], version)
 		},
 	};
-	version.starts_with(|c: char| c.is_ascii_digit()).then_some(id)
+	version
+		.starts_with(|c: char| c.is_ascii_digit())
+		.then_some(id)
 }
 
 /// A package tree as `npm ls`, `pnpm ls`/`why`, `bun pm ls`/`why` and
@@ -2628,14 +2629,11 @@ mod tests {
 		let workspace = ran("pnpm ls -r --depth 1", fixture!("pnpm_ls_r.txt"));
 		assert_eq!(texts(&workspace)[0], "14 packages in 3 projects");
 		let projects = roots(&workspace);
-		assert_eq!(
-			projects.iter().map(label).collect::<Vec<_>>(),
-			[
-				"ws@1.0.0 /private/tmp/jsx/ws (PRIVATE)",
-				"a@0.1.0 /private/tmp/jsx/ws/packages/a",
-				"b@0.2.0 /private/tmp/jsx/ws/packages/b",
-			]
-		);
+		assert_eq!(projects.iter().map(label).collect::<Vec<_>>(), [
+			"ws@1.0.0 /private/tmp/jsx/ws (PRIVATE)",
+			"a@0.1.0 /private/tmp/jsx/ws/packages/a",
+			"b@0.2.0 /private/tmp/jsx/ws/packages/b",
+		]);
 		assert!(projects.iter().all(|p| p["open"] == true));
 		let a = kid(&projects[1], "dependencies");
 		assert_eq!(kids(a), ["b@link:../b", "debug@3.2.7"]);

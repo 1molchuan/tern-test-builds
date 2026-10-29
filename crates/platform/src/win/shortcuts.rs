@@ -171,7 +171,7 @@ fn fixed_key(key: Key) -> Option<VIRTUAL_KEY> {
 /// The virtual key and modifiers typing `ch` on the thread's keyboard
 /// layout (`VkKeyScanW`); `None` when the layout has no key for it.
 fn layout_key(ch: char) -> Option<(VIRTUAL_KEY, HOT_KEY_MODIFIERS)> {
-	let mut buffer = [0u16; 2];
+	let mut buffer = [0u16; char::MAX_LEN_UTF16];
 	let [unit] = ch.encode_utf16(&mut buffer) else {
 		return None;
 	};

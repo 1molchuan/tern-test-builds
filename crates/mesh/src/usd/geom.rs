@@ -485,7 +485,7 @@ fn op_matrix(kind: &str, v: &[f64]) -> Option<DMat4> {
 			}
 			DMat4::from_quat(q.normalize())
 		},
-		"transform" => DMat4::from_cols_array(v.get(..16)?.try_into().ok()?),
+		"transform" => DMat4::from_cols_array(v.first_chunk()?),
 		_ => return None,
 	})
 }
@@ -493,7 +493,7 @@ fn op_matrix(kind: &str, v: &[f64]) -> Option<DMat4> {
 /// The matrix of 16 numbers (USD row-major, row vectors) as column-vector
 /// glam.
 pub(super) fn matrix(v: &[f64]) -> Option<DMat4> {
-	Some(DMat4::from_cols_array(v.get(..16)?.try_into().ok()?))
+	Some(DMat4::from_cols_array(v.first_chunk()?))
 }
 
 /// Linear color to sRGB bytes.
@@ -1431,7 +1431,7 @@ impl Scene<'_, '_, '_> {
 					let face = f as usize;
 					let corner = corner as usize;
 					let normal = match (&normals, &smooth_normals) {
-						(Some(pv), _) => pv.at(face, corner, point).map_or([0.0; 3], |n| {
+						(Some(pv), _) => pv.at(face, corner, point).map_or_default(|n| {
 							let mut n = DVec3::new(f64::from(n[0]), f64::from(n[1]), f64::from(n[2]));
 							if let Some(rot) = &rotations {
 								n = rot.get(point).map_or(n, |r: &DMat3| *r * n);
@@ -1606,7 +1606,7 @@ impl Scene<'_, '_, '_> {
 				.map(|e| e.1)
 				.collect();
 			faces.sort_unstable();
-			indices.extend(faces.into_iter().flatten());
+			indices.extend_from_slice(faces.as_flattened());
 		}
 		let soup = Soup { positions: points, normals: Vec::new(), indices };
 		let one_sided = !self.boolean(index, "doubleSided").unwrap_or(false);
@@ -1893,7 +1893,7 @@ impl Scene<'_, '_, '_> {
 		let index = self.stage.prim_at(path)?;
 		let saved_geo = std::mem::replace(&mut self.geo, Geo::new(Some(DVec3::ZERO)));
 		let saved_root = std::mem::replace(&mut self.root, DMat4::IDENTITY);
-		let mut levels = self.levels_of(path.split_last().map_or(&[][..], |(_, p)| p));
+		let mut levels = self.levels_of(path.split_last().map_or_default(|(_, p)| p));
 		let proto =
 			Ctx { world: DMat4::IDENTITY, depth: path.len().saturating_sub(1) as u32, ..ctx.clone() };
 		let mut walk_path = path.to_vec();

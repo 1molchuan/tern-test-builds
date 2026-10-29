@@ -503,7 +503,7 @@ pub(crate) fn serve(state: &mut State, cx: &mut Cx<'_>, _model: &mut Model, requ
 		Request::SearchStep(forward) => {
 			let n = state.matches.len();
 			if n > 0 {
-				let at = state.current.map_or(0, |c| {
+				let at = state.current.map_or_default(|c| {
 					if forward {
 						(c + 1) % n
 					} else {
@@ -684,7 +684,7 @@ fn force(state: &mut State, cx: &mut Cx<'_>, node: NodeId, flag: ElementState, o
 		return;
 	}
 	let at = state.forced.iter().position(|(n, _)| *n == node);
-	let mut flags = at.map_or_else(ElementState::default, |i| state.forced[i].1);
+	let mut flags = at.map_or_default(|i| state.forced[i].1);
 	flags.set(flag, on);
 	match at {
 		Some(i) if flags == ElementState::default() => {

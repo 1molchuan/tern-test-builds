@@ -154,7 +154,7 @@ impl<A: HasUi> State<A> {
 	/// `aria-valuetext`, `.min` on the first step.
 	fn show(&self, ui: &mut Ui<A>, i: usize) {
 		self.value.set(i);
-		let text = self.steps.get(i).map_or("", String::as_str);
+		let text = self.steps.get(i).map_or_default(String::as_str);
 		let max = self.max();
 		let pct = if max == 0 {
 			0.0
@@ -401,7 +401,7 @@ mod tests {
 		app.ui
 			.attr(handle.track, name)
 			.and_then(|v| v.text())
-			.map_or_else(String::new, |v| v.into_owned())
+			.map_or_default(|v| v.into_owned())
 	}
 
 	#[test]

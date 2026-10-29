@@ -668,7 +668,7 @@ impl CodeView {
 		let (_, _, end) = self.map.point(&doc.text, doc.text.line_range(line).end);
 		let past = col - f64::from(end);
 		let chip = f64::from(paint::CHIP_GAP + paint::CHIP_COLS) + 0.25;
-		let closer = self.joined_closer(doc, line).map_or(0.0, |(_, r)| {
+		let closer = self.joined_closer(doc, line).map_or_default(|(_, r)| {
 			f64::from(paint::CLOSER_COL + cols(&doc.text.text(r), self.map.tab()))
 		});
 		(0.25..chip.max(closer)).contains(&past).then_some(line)

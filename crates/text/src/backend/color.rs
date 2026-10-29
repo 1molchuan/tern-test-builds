@@ -250,7 +250,7 @@ fn colr(
 	let mut painter = Painter {
 		outlines: &outlines,
 		location,
-		colors: palette.as_ref().map_or(&[], |palette| palette.colors()),
+		colors: palette.as_ref().map_or_default(|palette| palette.colors()),
 		transforms: vec![to_device.post_translate(-left, -top)],
 		clips: vec![None],
 		layers: vec![Pixmap::new(width, height)?],

@@ -52,7 +52,7 @@ fuzz_target!(|input: &[u8]| {
 	}
 	// Independently exercise the production encoder with arbitrary byte strings.
 	// This oracle does not depend on the crafted raw patch encoder below.
-	let split = input.first().copied().map_or(0, usize::from) * 8;
+	let split = input.first().copied().map_or_default(usize::from) * 8;
 	let (source, target) = input.split_at(split.min(input.len()));
 	let source = &source[..source.len().min(2048)];
 	let target = &target[..target.len().min(2048)];

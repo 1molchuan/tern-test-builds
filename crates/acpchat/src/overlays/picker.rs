@@ -570,7 +570,7 @@ fn session_row(info: acp::SessionInfo, folder: Option<String>, now: jiff::Timest
 		.clone()
 		.filter(|t| !t.trim().is_empty())
 		.unwrap_or_else(|| "Untitled session".to_owned());
-	let cwd = (!info.cwd.as_os_str().is_empty()).then_some(info.cwd);
+	let cwd = (!info.cwd.is_empty()).then_some(info.cwd);
 	Row {
 		id: info.session_id.0.to_string(),
 		label,
@@ -587,11 +587,11 @@ fn session_row(info: acp::SessionInfo, folder: Option<String>, now: jiff::Timest
 /// [`canonical`]; `cwd` is compared canonicalized, so paths differing only
 /// by symlinks (`/tmp/x`, `/private/tmp/x`) are the same folder.
 fn folder_label(cwd: &Path, chat: Option<&Path>, home: Option<&Path>) -> Option<String> {
-	if cwd.as_os_str().is_empty() || chat.is_some_and(|chat| *canonical(cwd) == *chat) {
+	if cwd.is_empty() || chat.is_some_and(|chat| *canonical(cwd) == *chat) {
 		return None;
 	}
 	if let Some(rel) = home.and_then(|home| cwd.strip_prefix(home).ok()) {
-		return Some(if rel.as_os_str().is_empty() {
+		return Some(if rel.is_empty() {
 			"~".to_owned()
 		} else {
 			format!("~/{}", rel.display())

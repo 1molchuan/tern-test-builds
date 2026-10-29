@@ -332,7 +332,7 @@ impl Workspace {
 		let normal = relative
 			.components()
 			.all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
-		if relative.as_os_str().is_empty() || !normal {
+		if relative.is_empty() || !normal {
 			return Err(format!("{path} is not a file in Carly's workspace"));
 		}
 		Ok(self.root.join(relative))
@@ -394,11 +394,7 @@ fn clip(text: &str, max: usize) -> &str {
 	if text.len() <= max {
 		return text;
 	}
-	let mut end = max;
-	while !text.is_char_boundary(end) {
-		end -= 1;
-	}
-	&text[..end]
+	&text[..text.floor_char_boundary(max)]
 }
 
 /// Writes `text` to `path` through a temporary file and a rename, so a

@@ -527,10 +527,8 @@ impl WebViews {
 	pub fn order(&self, win: &Win, order: &[WebViewId]) {
 		win.commit_soon();
 		let mut views = self.views.borrow_mut();
-		let (mut listed, rest): (Vec<_>, Vec<_>) =
-			views.drain(..).partition(|w| order.contains(&w.id));
+		let mut listed: Vec<_> = views.extract_if(.., |w| order.contains(&w.id)).collect();
 		listed.sort_by_key(|w| order.iter().position(|id| *id == w.id));
-		views.extend(rest);
 		views.extend(listed);
 		let mut below: Option<Rc<Web>> = None;
 		for web in views.iter() {
@@ -870,13 +868,13 @@ impl WebViews {
 		let held = win.shared.seat.held.get();
 		let mut clicks = 1;
 		if pressed {
-			self.buttons.set(self.buttons.get() | bit);
+			self.buttons.update(|held| held | bit);
 			let press = Press::next(self.last_press.get(), now(), over.pos, button, MULTI_CLICK);
 			self.last_press.set(Some(press));
 			clicks = press.clicks;
 			self.focus_page(win, over.view);
 		} else {
-			self.buttons.set(self.buttons.get() & !bit);
+			self.buttons.update(|held| held & !bit);
 		}
 		let buttons = self.buttons.get();
 		web.with_page(|page| {

@@ -512,7 +512,7 @@ type Focus = SmallVec<[NodeId; 4]>;
 
 /// The `auto` inclusive ancestors of `doc`'s focused element.
 fn focus_of(doc: &Document) -> Focus {
-	doc.focused().map_or_else(SmallVec::new, |f| {
+	doc.focused().map_or_default(|f| {
 		doc.inclusive_ancestors(f)
 			.filter(|&a| doc.nodes[a].visibility.auto)
 			.collect()

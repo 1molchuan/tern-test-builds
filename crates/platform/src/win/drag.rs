@@ -15,7 +15,7 @@
 use std::{
 	cell::{Cell, OnceCell, RefCell},
 	ffi::OsString,
-	mem::{self, ManuallyDrop},
+	mem::ManuallyDrop,
 	os::windows::ffi::{OsStrExt, OsStringExt},
 	path::{self, PathBuf},
 	ptr,
@@ -598,7 +598,7 @@ fn offers(data: &IDataObject, format_id: u16) -> bool {
 /// What a drag carries, before the drop: the `CF_HDROP` file count and
 /// whether text and a URL are offered.
 fn kinds(data: &IDataObject, formats: Formats) -> DragKinds {
-	let files = Medium::get(data, CF_HDROP.0).map_or(0, |medium| {
+	let files = Medium::get(data, CF_HDROP.0).map_or_default(|medium| {
 		// SAFETY: `CF_HDROP` global memory is an `HDROP`; index `u32::MAX`
 		// asks for the count.
 		unsafe { DragQueryFileW(HDROP(medium.global().0), u32::MAX, None) as usize }
@@ -613,8 +613,7 @@ fn read(data: &IDataObject, formats: Formats) -> DragData {
 		Medium::get(data, format_id).and_then(|medium| clipboard::global_text(medium.global().0))
 	};
 	DragData {
-		files: Medium::get(data, CF_HDROP.0)
-			.map_or_else(Vec::new, |medium| files(HDROP(medium.global().0))),
+		files: Medium::get(data, CF_HDROP.0).map_or_default(|medium| files(HDROP(medium.global().0))),
 		blobs: Vec::new(),
 		text:  text(CF_UNICODETEXT.0),
 		urls:  text(formats.url)
@@ -651,7 +650,7 @@ fn stored_effect(data: &IDataObject, format_id: u16) -> Option<DropOp> {
 		return None;
 	}
 	// SAFETY: the handle is valid while `medium` lives.
-	let whole = unsafe { GlobalSize(global) } >= mem::size_of::<u32>();
+	let whole = unsafe { GlobalSize(global) } >= size_of::<u32>();
 	// SAFETY: the locked block holds at least one DWORD when `whole`.
 	let value = whole.then(|| unsafe { locked.read_unaligned() });
 	// SAFETY: balances the `GlobalLock` above.
@@ -712,7 +711,7 @@ fn set_global<T: Copy>(object: &IDataObject, format_id: u16, items: &[T]) {
 /// point, wide characters) followed by the absolute paths as NUL-terminated
 /// UTF-16, ending with an extra NUL.
 pub fn drop_files(paths: &[PathBuf]) -> Vec<u16> {
-	const HEADER: usize = mem::size_of::<DROPFILES>();
+	const HEADER: usize = size_of::<DROPFILES>();
 	const _: () = assert!(HEADER == 20, "DROPFILES is five packed DWORDs");
 	// `pFiles`, `pt.x`, `pt.y`, `fNC`, `fWide`, as little-endian halves.
 	let header = [HEADER as u32, 0, 0, 0, 1];

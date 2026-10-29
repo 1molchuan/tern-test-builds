@@ -78,7 +78,7 @@ fn mounts_elements_refs_and_control_flow() {
 		ui.node(r.root)
 			.inline
 			.as_deref()
-			.map_or(0, InlineStyle::len),
+			.map_or_default(InlineStyle::len),
 		3
 	);
 }

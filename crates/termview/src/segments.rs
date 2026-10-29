@@ -42,7 +42,7 @@ struct Mark {
 impl Mark {
 	/// Px it adds itself: its gap and its block's height beyond a row's.
 	fn adds(&self, row_h: f64) -> f64 {
-		self.gap + self.block.map_or(0.0, |h| h - row_h)
+		self.gap + self.block.map_or_default(|h| h - row_h)
 	}
 }
 
@@ -113,7 +113,7 @@ impl Layout {
 
 	/// The gap above `row` (px, 0 for none).
 	pub fn gap(&self, row: i64) -> f64 {
-		self.mark(row).map_or(0.0, |m| m.gap)
+		self.mark(row).map_or_default(|m| m.gap)
 	}
 
 	/// Content y of the top of `row` itself, below its gap (rows past the

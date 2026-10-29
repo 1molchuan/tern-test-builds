@@ -228,7 +228,7 @@ fn run(
 			 group."
 		),
 		depth > MAX_DEPTH,
-		deepest.map_or_else(Vec::new, |n| vec![element(doc, n, format!("depth {depth}"))]),
+		deepest.map_or_default(|n| vec![element(doc, n, format!("depth {depth}"))]),
 	);
 	let wide: Vec<Target> = els
 		.iter()
@@ -621,7 +621,7 @@ mod tests {
 	}
 
 	fn targets(cats: &[Category], title: &str) -> Vec<String> {
-		issue(cats, title).map_or_else(Vec::new, |i| {
+		issue(cats, title).map_or_default(|i| {
 			i.targets
 				.iter()
 				.map(|t| match t {

@@ -172,7 +172,7 @@ struct Read {
 fn now_ms() -> u64 {
 	web_time::SystemTime::now()
 		.duration_since(web_time::UNIX_EPOCH)
-		.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+		.map_or_default(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// This machine's processes' recordings, run in the window (a browser tab
@@ -443,7 +443,7 @@ impl ProfilerView {
 
 	/// The samples the tree shows.
 	fn whole(&self) -> u64 {
-		self.tree.as_ref().map_or(0, |t| t.nodes[0].total)
+		self.tree.as_ref().map_or_default(|t| t.nodes[0].total)
 	}
 
 	/// The name of what node `node` stands for.
@@ -770,8 +770,7 @@ pub fn again(app: &mut Tern, id: u64) {
 		};
 		// The host removes the old file, when it recorded it.
 		let key = Key { block: id, since };
-		let forget =
-			(!block.path.as_os_str().is_empty()).then(|| block.path.to_string_lossy().into_owned());
+		let forget = (!block.path.is_empty()).then(|| block.path.to_string_lossy().into_owned());
 		session.record(key, block.pid, block.process, SECONDS, forget);
 		app.profiles.hosted.insert(id, Hosted::new(session, key));
 		(PathBuf::new(), true)
@@ -1414,7 +1413,7 @@ fn sync_facts(ui: &mut Ui<Tern>, view: &ProfilerView, block: &ProfileBlock) {
 	}
 	let every = profile.meta.interval_us;
 	if every > 0 {
-		facts.push(if every % 1000 == 0 {
+		facts.push(if every.is_multiple_of(1000) {
 			format!("every {} ms", every / 1000)
 		} else {
 			#[expect(clippy::cast_precision_loss, reason = "a sampling interval")]

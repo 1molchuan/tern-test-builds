@@ -480,7 +480,7 @@ impl PointShape {
 			Self::Dot => 1,
 			other => {
 				let at = Self::CHOICES.iter().position(|s| *s == other).unwrap_or(0);
-				i32::try_from(at).map_or(0, |at| at + 1)
+				i32::try_from(at).map_or_default(|at| at + 1)
 			},
 		}
 	}
@@ -656,7 +656,7 @@ pub fn write(
 	let path = project
 		.db
 		.as_deref()
-		.map_or_else(String::new, |db| db_path_text(db, project_path));
+		.map_or_default(|db| db_path_text(db, project_path));
 	let mut db_attrs = vec![("path", path), ("readonly", bool_text(project.read_only).to_owned())];
 	for (name, value) in project.pragmas.entries() {
 		db_attrs.push((name, value.unwrap_or_default().to_owned()));
@@ -751,7 +751,7 @@ impl Node {
 	/// An attribute as an integer the way Qt's `toInt` reads it (0 when
 	/// missing or malformed).
 	fn int(&self, name: &str) -> i64 {
-		self.attr(name).map_or(0, to_int)
+		self.attr(name).map_or_default(to_int)
 	}
 }
 

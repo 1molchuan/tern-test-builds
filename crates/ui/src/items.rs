@@ -917,7 +917,7 @@ impl Document {
 		self
 			.virtuals
 			.get(&container)
-			.map_or(0..0, |v| v.wanted.clone())
+			.map_or_default(|v| v.wanted.clone())
 	}
 
 	/// The items mounted in `container` ([`Self::set_mounted_items`]).
@@ -925,7 +925,7 @@ impl Document {
 		self
 			.virtuals
 			.get(&container)
-			.map_or(0..0, |v| v.window.clone())
+			.map_or_default(|v| v.window.clone())
 	}
 
 	/// Whether `container`'s mounted items differ from the wanted ones.
@@ -952,17 +952,13 @@ impl Document {
 		// Items leaving the window that the app has not removed yet leave
 		// what they measured behind ([`crate::memo`]) while they are still
 		// known as items.
-		let leaving: SmallVec<[NodeId; 8]> =
-			self
-				.virtuals
-				.get(&container)
-				.map_or_else(SmallVec::new, |v| {
-					v.elements
-						.iter()
-						.copied()
-						.filter(|el| !elements.contains(el))
-						.collect()
-				});
+		let leaving: SmallVec<[NodeId; 8]> = self.virtuals.get(&container).map_or_default(|v| {
+			v.elements
+				.iter()
+				.copied()
+				.filter(|el| !elements.contains(el))
+				.collect()
+		});
 		for el in leaving {
 			if self.contains(el) {
 				crate::memo::leaving(self, el);
@@ -1102,12 +1098,15 @@ impl Document {
 		self
 			.virtuals
 			.get(&container)
-			.map_or(0.0, |v| v.model.total())
+			.map_or_default(|v| v.model.total())
 	}
 
 	/// How many items `container` has.
 	pub fn items_len(&self, container: NodeId) -> usize {
-		self.virtuals.get(&container).map_or(0, |v| v.model.len())
+		self
+			.virtuals
+			.get(&container)
+			.map_or_default(|v| v.model.len())
 	}
 
 	/// The version of `container`'s items: moves whenever an item's

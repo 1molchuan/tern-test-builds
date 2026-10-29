@@ -563,9 +563,7 @@ pub(super) fn replace_range(
 		.map(|d| d as isize)
 		.collect();
 	// The whole document cannot be replaced.
-	if target_depths.last() == Some(&0) {
-		target_depths.pop();
-	}
+	target_depths.pop_if(|d| *d == 0);
 	// Negative: not expanding over the node at that depth, but replacing
 	// from `$from.before(-d)` to `to`.
 	let mut preferred_target = -(rf.depth() as isize + 1);

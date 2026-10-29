@@ -55,7 +55,7 @@ pub fn attach(app: &mut Tern) {
 
 /// [`attach`] with `gpu.json` in `dir`.
 fn attach_in(app: &mut Tern, dir: Option<PathBuf>) {
-	app.hangs.hung = dir.as_deref().map_or_else(Vec::new, crate::gpu::hung);
+	app.hangs.hung = dir.as_deref().map_or_default(crate::gpu::hung);
 	app.hangs.dir = dir;
 	app.hangs.started = app.session.settings.renderer;
 }

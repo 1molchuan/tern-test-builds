@@ -70,7 +70,7 @@ const TICK: Duration = Duration::from_millis(250);
 /// with `fix`, the saved definition and its failed build's log (the last
 /// [`LOG_LINES`] lines go), asking to fix `setup`.
 pub fn render(project: &ProjectKey, dir: &str, fix: Option<(&Definition, &str)>) -> String {
-	let (definition, log) = fix.map_or_else(Default::default, |(definition, log)| {
+	let (definition, log) = fix.map_or_default(|(definition, log)| {
 		let json = serde_json::to_string_pretty(definition)
 			.expect("serializing strings and a string map cannot fail");
 		(fenced(&json, "json"), fenced(tail(log, LOG_LINES), "text"))

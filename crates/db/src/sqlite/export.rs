@@ -45,11 +45,7 @@ const PROGRESS_EVERY: u64 = 256;
 #[cfg(not(target_arch = "wasm32"))]
 /// Reports `done` and fails with [`Error::Interrupted`] when canceled.
 fn report(progress: &mut dyn FnMut(Progress) -> bool, done: u64, total: Option<u64>) -> Result<()> {
-	if progress(Progress { done, total }) {
-		Ok(())
-	} else {
-		Err(Error::Interrupted)
-	}
+	progress(Progress { done, total }).ok_or(Error::Interrupted)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -278,7 +274,7 @@ fn json_object<'v>(
 		text.push_str(if pretty { ": " } else { ":" });
 		match value(*column)? {
 			ValueRef::Null => text.push_str("null"),
-			ValueRef::Integer(i) => text.push_str(&i.to_string()),
+			ValueRef::Integer(i) => text.push_str(i.format_into(&mut std::fmt::NumBuffer::new())),
 			ValueRef::Real(f) => text.push_str(&json_number(f)),
 			ValueRef::Text(bytes) => json_string(text, &String::from_utf8_lossy(bytes)),
 			ValueRef::Blob(bytes) => {

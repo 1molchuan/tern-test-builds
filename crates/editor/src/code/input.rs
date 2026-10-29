@@ -555,7 +555,7 @@ impl CodeView {
 	fn text_left<A: 'static>(&self, ui: &mut Ui<A>, doc: &crate::Document) -> f32 {
 		let gutter = self
 			.metrics
-			.map_or(0.0, |m| self.gutter_cols(doc) as f32 * m.w);
+			.map_or_default(|m| self.gutter_cols(doc) as f32 * m.w);
 		ui.rect(self.text_el).x + gutter
 	}
 
@@ -776,7 +776,7 @@ fn before_input<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) 
 						.rows
 						.iter()
 						.find(|r| r.line != usize::MAX)
-						.map_or(0, |r| r.line)
+						.map_or_default(|r| r.line)
 				};
 				let base = doc.text.line_to_byte(first);
 				let len = doc.text.len();
@@ -1563,7 +1563,9 @@ pub fn link_at(
 	}
 	let s = text.text(range.clone());
 	let local = at - range.start;
-	let start = s[..local].rfind(char::is_whitespace).map_or(0, |i| i + 1);
+	let start = s[..local]
+		.rfind(char::is_whitespace)
+		.map_or_default(|i| i + 1);
 	let end = s[local..]
 		.find(char::is_whitespace)
 		.map_or(s.len(), |i| local + i);
@@ -1710,7 +1712,7 @@ fn autoscroll<A: EditorHost>(app: &mut A, id: u64, slot: u32) {
 		return;
 	}
 	let h = view.row_h();
-	let w = view.metrics.map_or(0.0, |m| m.w);
+	let w = view.metrics.map_or_default(|m| m.w);
 	let rows = scrollbar::auto_lines(dy.abs(), h as f32) as f64 * f64::from(dy.signum());
 	let cells = scrollbar::auto_lines(dx.abs(), w) as f64 * f64::from(dx.signum());
 	view.scroll_px(ui, &doc, cells * f64::from(w), rows * h);

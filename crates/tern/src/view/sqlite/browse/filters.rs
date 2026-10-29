@@ -137,7 +137,7 @@ pub fn sync(
 		let Some(field) = state.field(col) else {
 			continue;
 		};
-		let text = filters.get(name).map_or("", String::as_str);
+		let text = filters.get(name).map_or_default(String::as_str);
 		if focused != Some(field.handle.input) && field.handle.value(ui) != text {
 			field.handle.set_value(ui, text);
 		}
@@ -164,8 +164,7 @@ fn mark(ui: &mut Ui<Tern>, field: FieldHandle, text: &str) {
 /// Why filter `text` cannot run (`None`: it can): a `/regex/` the
 /// connection's `REGEXP` would reject.
 pub fn invalid(text: &str) -> Option<String> {
-	let pattern = (text.len() > 2 && text.starts_with('/') && text.ends_with('/'))
-		.then(|| &text[1..text.len() - 1])?;
+	let pattern = text.strip_circumfix('/', '/').filter(|p| !p.is_empty())?;
 	pattern_error(pattern)
 }
 

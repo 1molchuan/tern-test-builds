@@ -49,10 +49,10 @@ impl Composition {
 		scratch.feed(UNDERLINE);
 		let mut after = Vec::with_capacity(chars.len() + 1);
 		after.push(0);
-		let mut buf = [0; 4];
+		let mut buf = [0; char::MAX_LEN_UTF8];
 		for &(_, c) in &chars {
 			scratch.feed(c.encode_utf8(&mut buf).as_bytes());
-			after.push(scratch.cursor_cell().map_or(0, |(_, at)| at));
+			after.push(scratch.cursor_cell().map_or_default(|(_, at)| at));
 		}
 		let total = after.last().copied().unwrap_or(0);
 		let tail_caret = u16::from(caret == chars.len());

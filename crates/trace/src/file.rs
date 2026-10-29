@@ -125,7 +125,7 @@ impl Disk {
 	/// Opens `path` for appending.
 	fn open(path: PathBuf) -> io::Result<Self> {
 		let file = append(&path)?;
-		let len = file.metadata().map_or(0, |m| m.len());
+		let len = file.metadata().map_or_default(|m| m.len());
 		Ok(Self { path, file: Some(file), len, failed: false })
 	}
 
@@ -159,7 +159,7 @@ impl Disk {
 			.file
 			.as_ref()
 			.and_then(|f| f.metadata().ok())
-			.map_or(0, |m| m.len());
+			.map_or_default(|m| m.len());
 	}
 }
 

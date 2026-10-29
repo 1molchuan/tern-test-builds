@@ -326,7 +326,7 @@ pub fn map_cwd(machine: &Machine, landed: &[PathBuf], cwd: &str) -> PathBuf {
 			.and_then(|(cwd, dir)| cwd.strip_prefix(dir).ok());
 		if let Some(relative) = remote.or_else(|| path.strip_prefix(&checkout.root).ok()) {
 			// `join("")` would add a trailing separator to the checkout root.
-			return if relative.as_os_str().is_empty() {
+			return if relative.is_empty() {
 				root.clone()
 			} else {
 				root.join(relative)
@@ -724,7 +724,7 @@ fn return_run(
 		std::process::id(),
 		std::time::SystemTime::now()
 			.duration_since(std::time::UNIX_EPOCH)
-			.map_or(0, |d| d.as_nanos())
+			.map_or_default(|d| d.as_nanos())
 	);
 	let request = super::pack::Request {
 		checkouts: order

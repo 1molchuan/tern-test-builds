@@ -608,7 +608,7 @@ impl Model {
 		let mips = self.mips.get(texture);
 		let first = image.map(|i| ([i.width, i.height], i.bytes.as_slice()));
 		let mut size = image.map_or([1, 1], |i| [i.width, i.height]);
-		let mut rest = mips.map_or(&[][..], |m| m.bytes.as_slice());
+		let mut rest = mips.map_or_default(|m| m.bytes.as_slice());
 		first.into_iter().chain(std::iter::from_fn(move || {
 			if size == [1, 1] {
 				return None;
@@ -862,7 +862,7 @@ fn rgba(image: Arc<ImageData>) -> Arc<ImageData> {
 		.bytes
 		.len()
 		.checked_div(row)
-		.map_or(0, |r| r.min(image.height as usize));
+		.map_or_default(|r| r.min(image.height as usize));
 	if rows == 0 {
 		return Arc::new(ImageData {
 			width:  1,
@@ -960,8 +960,9 @@ fn halve(src: &[u8], size: [usize; 2], dst: &mut [u8], dst_size: [usize; 2], col
 	let [w, h] = size;
 	let texel = |x: usize, y: usize| -> [u8; 4] {
 		let at = (y.min(h - 1) * w + x.min(w - 1)) * 4;
-		src.get(at..at + 4)
-			.and_then(|p| <[u8; 4]>::try_from(p).ok())
+		src.get(at..)
+			.and_then(<[u8]>::first_chunk)
+			.copied()
 			.unwrap_or([0; 4])
 	};
 	let (decode, encode) = (&*DECODE, &*ENCODE);

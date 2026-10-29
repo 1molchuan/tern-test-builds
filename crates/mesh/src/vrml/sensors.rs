@@ -163,7 +163,7 @@ impl World {
 			b"LOD" => b"level",
 			_ => b"children",
 		};
-		self.value_ref(id, field).map_or(&[], Value::nodes)
+		self.value_ref(id, field).map_or_default(Value::nodes)
 	}
 
 	/// The viewer at `viewer` now: proximity and visibility sensors
@@ -379,9 +379,8 @@ impl World {
 		} else {
 			None
 		};
-		let lowest = hit.map_or_else(Lowest::default, |h| {
-			self.lowest(self.eval.instances[h.instance as usize].trail)
-		});
+		let lowest =
+			hit.map_or_default(|h| self.lowest(self.eval.instances[h.instance as usize].trail));
 		let was_down = std::mem::replace(&mut self.events.sensors.down, pointer.down);
 		let took = if let Some(press) = self.events.sensors.press.take() {
 			self.hold(press, pointer, hit.as_ref(), &lowest);

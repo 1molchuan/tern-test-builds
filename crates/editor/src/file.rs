@@ -563,7 +563,7 @@ impl FileView {
 		if self.mode != Mode::External {
 			return;
 		}
-		let name = self.shown.as_ref().map_or_else(String::new, |s| {
+		let name = self.shown.as_ref().map_or_default(|s| {
 			Path::new(&s.path)
 				.file_name()
 				.map_or_else(|| s.path.clone(), |n| n.to_string_lossy().into_owned())
@@ -1723,9 +1723,13 @@ impl FileView {
 	/// ([`crate::markdown::MarkdownEditor::fit`]). Hosts that can show
 	/// rendered Markdown call it every frame they call [`Self::tick`].
 	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, doc: Option<&Document>) {
-		if let (Some(md), Some(doc)) =
-			(self.markdown.as_mut().filter(|_| self.mode == Mode::Rendered), doc)
-		{
+		if let (Some(md), Some(doc)) = (
+			self
+				.markdown
+				.as_mut()
+				.filter(|_| self.mode == Mode::Rendered),
+			doc,
+		) {
 			md.fit(ui, doc);
 		}
 	}
@@ -2439,7 +2443,7 @@ pub fn path_link(href: &str) -> (String, Option<u32>, Option<u32>) {
 	if line.is_some() {
 		return (path.to_owned(), line, col);
 	}
-	let (line, col) = fragment.map_or((None, None), fragment_position);
+	let (line, col) = fragment.map_or_default(fragment_position);
 	(path.to_owned(), line, col)
 }
 

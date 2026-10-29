@@ -171,7 +171,9 @@ fn shrink_small_label(svg: &str, object: Node, advances: &Advances, edits: &mut 
 /// the characters `advances` lists advance beyond `0.6em`.
 fn row_width(row: &str, advance: f64, advances: &Advances) -> f64 {
 	let (count, extra_em) = row.chars().fold((0_usize, 0.0), |(count, extra_em), ch| {
-		let extra = advances.get(&ch).map_or(0.0, |own| own - MONO_ADVANCE_EM);
+		let extra = advances
+			.get(&ch)
+			.map_or_default(|own| own - MONO_ADVANCE_EM);
 		(count + 1, extra_em + extra)
 	});
 	#[expect(clippy::cast_precision_loss, reason = "label lengths are far below 2^52")]

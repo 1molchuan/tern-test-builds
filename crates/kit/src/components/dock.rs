@@ -795,7 +795,7 @@ mod tests {
 	fn attr(ui: &Ui<App>, node: stencil_ui::NodeId, name: &str) -> String {
 		ui.attr(node, name)
 			.and_then(|v| v.text())
-			.map_or_else(String::new, |v| v.into_owned())
+			.map_or_default(|v| v.into_owned())
 	}
 
 	fn pointer(app: &mut App, event: InputEvent) {

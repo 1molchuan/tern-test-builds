@@ -464,7 +464,7 @@ fn tones(profile: &Profile) -> Vec<Tone> {
 			let module = f
 				.module
 				.and_then(|m| profile.modules.get(m as usize))
-				.map_or("", String::as_str);
+				.map_or_default(String::as_str);
 			let family = family(&f.name, module);
 			let slot = if f.idle {
 				IDLE

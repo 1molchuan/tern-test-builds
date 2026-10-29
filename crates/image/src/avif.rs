@@ -33,10 +33,10 @@ use crate::{
 /// Whether `bytes` start with an `ftyp` box naming the `avif` (still) or
 /// `avis` (sequence) brand, as major or compatible brand.
 pub fn sniff(bytes: &[u8]) -> bool {
-	let (Some(size), Some(b"ftyp")) = (bytes.get(..4), bytes.get(4..8)) else {
+	let (Some(&size), Some(b"ftyp")) = (bytes.first_chunk(), bytes.get(4..8)) else {
 		return false;
 	};
-	let size = u32::from_be_bytes([size[0], size[1], size[2], size[3]]) as usize;
+	let size = u32::from_be_bytes(size) as usize;
 	let Some(brands) = bytes.get(8..size.min(bytes.len())) else {
 		return false;
 	};

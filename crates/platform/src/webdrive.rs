@@ -50,7 +50,7 @@ pub fn eval_body(function: &str) -> String {
 
 /// The answer an [`eval_body`]'s tagged text stands for.
 pub fn tagged(text: &str) -> Result<WebAnswer, String> {
-	let (tag, rest) = text.split_at(text.chars().next().map_or(0, char::len_utf8));
+	let (tag, rest) = text.split_at(text.chars().next().map_or_default(char::len_utf8));
 	match tag {
 		"u" => Ok(WebAnswer::Value(None)),
 		"v" => Ok(WebAnswer::Value(Some(rest.to_owned()))),

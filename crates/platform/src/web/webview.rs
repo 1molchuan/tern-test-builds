@@ -282,7 +282,7 @@ pub fn order(shared: &Shared, order: &[WebViewId]) {
 		let rank = order
 			.iter()
 			.position(|id| *id == frame.id)
-			.map_or(0, |at| at + 1);
+			.map_or_default(|at| at + 1);
 		let _ = frame
 			.element
 			.style()

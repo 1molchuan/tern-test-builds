@@ -802,14 +802,11 @@ impl Recycler {
 	pub(crate) fn age(&self, frame: u64) {
 		let mut r = self.0.lock();
 		r.now = frame;
-		while r
+		while let Some((old, _)) = r
 			.free
-			.front()
-			.is_some_and(|(_, since)| frame.saturating_sub(*since) >= RECYCLE_FRAMES)
+			.pop_front_if(|(_, since)| frame.saturating_sub(*since) >= RECYCLE_FRAMES)
 		{
-			if let Some((old, _)) = r.free.pop_front() {
-				r.bytes -= old.bytes();
-			}
+			r.bytes -= old.bytes();
 		}
 	}
 
@@ -2260,7 +2257,7 @@ impl FragCanvas {
 				.collect();
 			self.images = Some((Arc::downgrade(recording), ids));
 		}
-		self.images.as_ref().map_or(0, |(_, ids)| {
+		self.images.as_ref().map_or_default(|(_, ids)| {
 			ids.iter()
 				.fold(0, |h, &id| crate::damage::mix(h, crate::damage::image_hash(images, id)))
 		})
@@ -2592,7 +2589,7 @@ fn moved_tiles(prev: &[u64], from: [u32; 4], to: [u32; 4]) -> Option<Vec<u64>> {
 	let t = crate::damage::TILE;
 	let [fx, fy, fw, fh] = from;
 	let [tx, ty, tw, th] = to;
-	if fx.abs_diff(tx) % t != 0 || fy.abs_diff(ty) % t != 0 {
+	if !fx.abs_diff(tx).is_multiple_of(t) || !fy.abs_diff(ty).is_multiple_of(t) {
 		return None;
 	}
 	let fnx = fw.div_ceil(t) as usize;
@@ -2805,7 +2802,7 @@ impl Fragments {
 				clip: Some(Rect::new(0.0, 0.0, frag.size[0], frag.size[1])),
 				window: Some(window),
 			});
-			let level = below.map_or(0, |l| l + 1);
+			let level = below.map_or_default(|l| l + 1);
 			level_of.insert(id, level);
 			if levels.len() <= level {
 				levels.resize_with(level + 1, Vec::new);
@@ -3020,19 +3017,16 @@ impl Fragments {
 		}
 		let costs: Vec<f64> = readers
 			.iter()
-			.map(|id| self.map.get(id).map_or(0.0, FragCanvas::estimate))
+			.map(|id| self.map.get(id).map_or_default(FragCanvas::estimate))
 			.collect();
 		let off = offload(&costs, lanes());
 		if !off.contains(&true) {
 			return readers;
 		}
-		let remote: Vec<FragmentId> = readers
-			.iter()
-			.zip(&off)
-			.filter_map(|(&id, &o)| o.then_some(id))
-			.collect();
 		let mut at = off.iter();
-		readers.retain(|_| at.next() == Some(&false));
+		let remote: Vec<FragmentId> = readers
+			.extract_if(.., |_| at.next() != Some(&false))
+			.collect();
 		tracing::trace!(remote = remote.len(), caller = readers.len(), "fragment level in parallel");
 		self.render_parallel(sh, device, views, schedule, (&remote, &readers), stamp, out);
 		Vec::new()
@@ -4125,7 +4119,7 @@ mod tests {
 		let f = renderer.fragments.get(id).unwrap();
 		let (window, px) = (f.window, f.px);
 		assert!(px[1] <= 64 + 2 * (WINDOW_MARGIN + crate::damage::TILE) + 2, "{px:?}");
-		let texture = f.canvas.frame_target.as_ref().map_or(0, |(t, _)| t.h);
+		let texture = f.canvas.frame_target.as_ref().map_or_default(|(t, _)| t.h);
 		assert!(texture <= window.cap[1].next_multiple_of(64), "the target holds the window");
 		assert!(texture < 2048, "not the fragment's 4000 px");
 		check(&mut renderer, 1000.0);

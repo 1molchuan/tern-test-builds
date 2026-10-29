@@ -83,15 +83,10 @@ pub fn update<'k>(
 	let fills = list!(new, AnimationFillMode, Keywords);
 	let states = list!(new, AnimationPlayState, Keywords);
 
-	let mut previous = Vec::new();
-	let mut i = 0;
-	while i < anim.effects.len() {
-		if matches!(anim.effects[i].kind, Kind::Css { .. }) {
-			previous.push(anim.effects.remove(i));
-		} else {
-			i += 1;
-		}
-	}
+	let mut previous: Vec<_> = anim
+		.effects
+		.extract_if(.., |e| matches!(e.kind, Kind::Css { .. }))
+		.collect();
 
 	for (position, name) in names.iter().enumerate() {
 		let Some(name) = name else {

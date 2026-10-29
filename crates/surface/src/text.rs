@@ -235,7 +235,7 @@ pub fn append<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) {
 		} else if classes.contains(&"path") {
 			// Dim directory, strong file name, quiet position.
 			let (file, position) = split_line_suffix(&span.t);
-			let cut = file.rfind('/').map_or(0, |i| i + 1);
+			let cut = file.rfind('/').map_or_default(|i| i + 1);
 			if cut > 0 {
 				let dir = ui.create(Tag::Span);
 				ui.add_class(dir, "dir");

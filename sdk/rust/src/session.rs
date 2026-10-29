@@ -382,7 +382,7 @@ impl Out {
 		let mut ops = state
 			.pending
 			.as_ref()
-			.map_or_else(Vec::new, |doc| state.sent.ops(doc, &state.id));
+			.map_or_default(|doc| state.sent.ops(doc, &state.id));
 		if state.reset_main && (state.pending.is_some() || !state.queued.is_empty()) {
 			ops.insert(0, Op::Del { id: "main".into() });
 		}

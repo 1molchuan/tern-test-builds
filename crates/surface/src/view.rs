@@ -2287,10 +2287,10 @@ impl View {
 		// `main`'s padding box in its block.
 		let base = ui
 			.parent(main)
-			.map_or(0.0, |block| ui.offset_in(main, block)[1] + ui.node(main).layout.border[0]);
+			.map_or_default(|block| ui.offset_in(main, block)[1] + ui.node(main).layout.border[0]);
 		let mut origin = None;
 		let main_node = doc.get("main");
-		let ids = main_node.map_or(&[][..], Node::children);
+		let ids = main_node.map_or_default(Node::children);
 		// In step with `main`, the engine has every block as its item and
 		// `blocks` whether it is a prompt: no block's id or props need
 		// looking up.
@@ -2489,7 +2489,7 @@ fn prompt_label(doc: &Document, node: &Node) -> String {
 		}
 		doc.children(node).find_map(|kid| first_md(doc, kid))
 	}
-	let text = first_md(doc, node).map_or("", Node::text);
+	let text = first_md(doc, node).map_or_default(Node::text);
 	let mut label = String::new();
 	let mut chars = 0;
 	for word in text.split_whitespace() {
@@ -3242,7 +3242,7 @@ fn blocks<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, rebuild: bool, decor: &mut 
 	let force = cx.st.force;
 	let line = cx.st.line;
 	let b = &mut cx.st.blocks;
-	let stamp = |id: &str| doc.get(id).map_or(0, Node::subtree);
+	let stamp = |id: &str| doc.get(id).map_or_default(Node::subtree);
 	// A new child list (or a redraw of everything) takes every mark again.
 	let fresh = force || b.version != node.version() || b.sigs.len() != ids.len();
 	if fresh {
@@ -3264,7 +3264,7 @@ fn blocks<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, rebuild: bool, decor: &mut 
 		b.prompts.clear();
 		for id in ids {
 			let block = doc.get(id);
-			b.sigs.push(block.map_or(0, |n| decor_sig(doc, n)));
+			b.sigs.push(block.map_or_default(|n| decor_sig(doc, n)));
 			b.prompts.push(block.is_some_and(is_prompt));
 		}
 		b.wraps.retain(|id| keys.contains_key(id));
@@ -3423,7 +3423,7 @@ fn content_lines(doc: &Document, block: &Node, line: impl FnMut(usize, bool)) {
 				{
 					let cells = diff_line
 						.as_str()
-						.map_or(0, stencil_textbuf::segment::width);
+						.map_or_default(stencil_textbuf::segment::width);
 					(lines.line)(cells, true);
 				}
 			}
@@ -4399,7 +4399,7 @@ fn reveal<A: HasUi>(cx: &mut Cx<'_, A>) {
 /// doesn't drive.
 fn scroll<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let request = cx.surface.scroll();
-	let serial = request.map_or(0, |s| s.serial);
+	let serial = request.map_or_default(|s| s.serial);
 	let Some(handled) = cx.st.scroll.replace(serial) else {
 		return;
 	};

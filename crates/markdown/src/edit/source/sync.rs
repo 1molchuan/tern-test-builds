@@ -259,7 +259,7 @@ impl Index {
 		let n = self.len();
 		let mut at = 0;
 		let mut rem = off;
-		let mut step = if n == 0 { 0 } else { 1 << n.ilog2() };
+		let mut step = n.isolate_highest_one();
 		while step > 0 {
 			let k = at + step;
 			if k <= n && self.tree[k] < rem {
@@ -506,7 +506,7 @@ fn line_done(text: &str) -> bool {
 /// Where a document's blocks after its front matter parse from: the line
 /// after the front matter's closing fence, or the start.
 fn rest_of(src: &str, front: Option<Range<usize>>) -> usize {
-	front.map_or(0, |span| {
+	front.map_or_default(|span| {
 		memchr::memchr(b'\n', &src.as_bytes()[span.end..]).map_or(src.len(), |k| span.end + k + 1)
 	})
 }
@@ -625,7 +625,7 @@ impl Source {
 	/// Counts `n` bytes of work.
 	#[cfg(test)]
 	fn count(&self, n: usize) {
-		self.work.set(self.work.get() + n);
+		self.work.update(|work| work + n);
 	}
 
 	/// Counts `n` bytes of work (in tests).
@@ -687,7 +687,7 @@ impl Source {
 			}
 			text.push_str(&src[at..]);
 			self.count(text.len());
-			let rest = front_matter(&text).map_or(0, |f| f.rest);
+			let rest = front_matter(&text).map_or_default(|f| f.rest);
 			if may_drop_orphan_fence(&text[rest..]) {
 				let all = vec![(0..before.child_count(), 0..after.child_count())];
 				patches = self.patches(before, after, src, all);
@@ -851,7 +851,7 @@ impl Source {
 		// The first lines of the blocks after the separators.
 		let run_line = spans
 			.first()
-			.map_or("", |s| &run[s.start..line_end(&run, s.start)]);
+			.map_or_default(|s| &run[s.start..line_end(&run, s.start)]);
 		let r_line = &src[to..line_end(src, to)];
 		let (left, right): (Cow<'_, str>, Cow<'_, str>) = if nb == 1 && is_empty(old.child(0)) {
 			// A blank document's separators follow no convention.
@@ -1204,7 +1204,7 @@ impl Source {
 			|| holds.lone_cr > 0
 			|| may_drop_orphan_fence(&new_src[a..b]);
 		if held.defs || holds.defs {
-			let rest = front_matter(new_src).map_or(0, |f| f.rest);
+			let rest = front_matter(new_src).map_or_default(|f| f.rest);
 			let defs = definitions(&new_src[rest..]);
 			self.count(new_src.len());
 			if defs != self.defs {
@@ -1213,7 +1213,7 @@ impl Source {
 			}
 		}
 		if whole && (a, b) != (0, new_src.len()) {
-			let rest = front_matter(new_src).map_or(0, |f| f.rest);
+			let rest = front_matter(new_src).map_or_default(|f| f.rest);
 			self.count(new_src.len());
 			(ia, a, ib, b) = (0, 0, n, new_src.len());
 			starts = std::iter::once(rest)
@@ -1225,7 +1225,7 @@ impl Source {
 				.collect();
 		}
 		if (a, b) == (0, new_src.len()) {
-			let rest = front_matter(new_src).map_or(0, |f| f.rest);
+			let rest = front_matter(new_src).map_or_default(|f| f.rest);
 			self.orphans = may_drop_orphan_fence(&new_src[rest..]);
 		}
 		// Re-read, with the chunk after the region: while the edit changes how
@@ -1710,10 +1710,7 @@ fn seg_pos(text: &str, segs: &[Seg], o: usize) -> usize {
 		match s.unit {
 			Unit::Hidden if o < s.e => return s.u,
 			Unit::Text if o <= s.e => {
-				let mut at = o;
-				while at < s.e && !text.is_char_boundary(at) {
-					at += 1;
-				}
+				let at = text.ceil_char_boundary(o).min(s.e);
 				return s.u + (at - s.s).min(s.w);
 			},
 			Unit::Atom if o <= s.e => return if o == s.s { s.u } else { s.u + s.w },

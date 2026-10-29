@@ -276,8 +276,8 @@ fn list_members(key: &str, family: &str) -> Vec<Member> {
 			.map(|data| unsafe { data.as_bytes_unchecked() });
 		let class = |at: usize| {
 			classes
-				.and_then(|bytes| bytes.get(at..at + 2))
-				.map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]]))
+				.and_then(|bytes| bytes.get(at..)?.first_chunk())
+				.map(|&bytes| u16::from_be_bytes(bytes))
 		};
 		let trait_weight = || {
 			// SAFETY: plain getter on a live font; the traits dictionary maps
@@ -295,7 +295,7 @@ fn list_members(key: &str, family: &str) -> Vec<Member> {
 			Some(class) if !variable && class >= 100 => f32::from(class.min(1000)),
 			_ => trait_weight(),
 		};
-		let width = class(6).map_or(0, |class| class.abs_diff(5));
+		let width = class(6).map_or_default(|class| class.abs_diff(5));
 		let italic = is_italic(&font);
 		faces.push(Member { descriptor, style: FaceStyle { weight, width, italic } });
 	}
@@ -551,7 +551,7 @@ fn has_glyph_tables(font: &CTFont) -> bool {
 
 /// Whether `font` maps `ch` (`CTFontGetGlyphsForCharacters`).
 fn maps(font: &CTFont, ch: char) -> bool {
-	let mut units = [0u16; 2];
+	let mut units = [0u16; char::MAX_LEN_UTF16];
 	let units = ch.encode_utf16(&mut units);
 	let mut glyphs = [0u16; 2];
 	// SAFETY: `units.len()` UTF-16 units and as many glyph slots, both live for
@@ -675,7 +675,7 @@ pub fn fallback(
 		Presentation::Text if emoji_presentation(ch) => Some('\u{FE0E}'),
 		_ => None,
 	};
-	let mut utf8 = [0u8; 8];
+	let mut utf8 = [0u8; 2 * char::MAX_LEN_UTF8];
 	let mut len = ch.encode_utf8(&mut utf8).len();
 	if let Some(selector) = selector {
 		len += selector.encode_utf8(&mut utf8[len..]).len();

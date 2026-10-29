@@ -127,9 +127,7 @@ pub(super) fn read(body: &[u8]) -> Entry {
 	for chunk in Chunks::new(body) {
 		match chunk.id {
 			MAT_NAME => {
-				m.name = Reader::new(chunk.body)
-					.cstr()
-					.map_or_else(String::new, text);
+				m.name = Reader::new(chunk.body).cstr().map_or_default(text);
 			},
 			MAT_DIFFUSE => diffuse = color(chunk.body).or(diffuse),
 			MAT_SPECULAR => specular = color(chunk.body).or(specular),
@@ -300,7 +298,7 @@ fn texture(body: &[u8]) -> Option<Texture> {
 					t.amount = (if p > 1.0 { p / 100.0 } else { p }).clamp(0.0, 1.0);
 				}
 			},
-			MAT_MAPNAME => t.name = r.cstr().map_or_else(String::new, text),
+			MAT_MAPNAME => t.name = r.cstr().map_or_default(text),
 			MAT_MAP_TILING => t.tiling = r.u16().unwrap_or(0),
 			MAT_MAP_USCALE => t.scale[0] = finite(r.f32()).unwrap_or(1.0),
 			MAT_MAP_VSCALE => t.scale[1] = finite(r.f32()).unwrap_or(1.0),

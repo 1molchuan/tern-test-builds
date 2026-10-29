@@ -487,7 +487,7 @@ fn unfence(text: &str) -> &str {
 	};
 	body
 		.split_once('\n')
-		.map_or("", |(_, b)| b)
+		.map_or_default(|(_, b)| b)
 		.trim_end_matches('\n')
 }
 
@@ -505,14 +505,11 @@ fn content_body(tool: &Tool) -> Vec<Node<Msg>> {
 			acp::ContentBlock::Text(t) if !t.text.trim().is_empty() => {
 				ui::md(t.text.as_str()).key(key).into()
 			},
-			acp::ContentBlock::Image(image) => match tool.image(i) {
-				Some(blob) => ui::image()
-					.key(key)
-					.blob(blob)
-					.alt(image.mime_type.as_str())
-					.into(),
-				None => continue,
-			},
+			acp::ContentBlock::Image(image) if let Some(blob) = tool.image(i) => ui::image()
+				.key(key)
+				.blob(blob)
+				.alt(image.mime_type.as_str())
+				.into(),
 			acp::ContentBlock::ResourceLink(link) => match tool.image(i) {
 				Some(blob) => ui::image()
 					.key(key)
@@ -564,7 +561,7 @@ fn absolute(path: &Path, cwd: &Path) -> PathBuf {
 fn display_path(path: &Path, cwd: &Path) -> String {
 	let abs = absolute(path, cwd);
 	if let Ok(rel) = abs.strip_prefix(cwd)
-		&& !rel.as_os_str().is_empty()
+		&& !rel.is_empty()
 	{
 		return rel.to_string_lossy().into_owned();
 	}
@@ -731,7 +728,7 @@ struct FileRow<'a> {
 fn file_row(path: &str, p: FileRow<'_>) -> Node<Msg> {
 	let dir = path.ends_with('/');
 	let bare = path.strip_suffix('/').unwrap_or(path);
-	let cut = bare.rfind('/').map_or(0, |i| i + 1);
+	let cut = bare.rfind('/').map_or_default(|i| i + 1);
 	let mut spans = Vec::with_capacity(3);
 	if cut > 0 {
 		spans.push(Span::new(&bare[..cut]).style("dim"));

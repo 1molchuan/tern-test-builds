@@ -68,10 +68,12 @@ pub const fn shell() -> &'static str {
 /// `C:\Program Files\Git\bin\ZSH.EXE` are all `zsh`).
 pub fn shell_name(program: &str) -> String {
 	let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
-	let stem = match name.len().checked_sub(4) {
-		Some(at) if name.is_char_boundary(at) && name[at..].eq_ignore_ascii_case(".exe") => {
-			&name[..at]
-		},
+	let stem = match name
+		.len()
+		.checked_sub(4)
+		.and_then(|at| name.split_at_checked(at))
+	{
+		Some((stem, ext)) if ext.eq_ignore_ascii_case(".exe") => stem,
 		_ => name,
 	};
 	stem.trim_start_matches('-').to_ascii_lowercase()

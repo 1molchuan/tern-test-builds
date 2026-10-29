@@ -382,7 +382,7 @@ mod tests {
 		fs::write(&data, "one").expect("write");
 		let path = format!("{}:/bin:/usr/bin", dir.path().display());
 		let fx = Fixture::new(dir.path(), &[("PATH", &path)]);
-		let runs = || fs::read_to_string(&log).map_or(0, |l| l.lines().count());
+		let runs = || fs::read_to_string(&log).map_or_default(|l| l.lines().count());
 		let cx = fx.cx(&crate::segments::core::TIME);
 		assert_eq!(cx.run_keyed("count", &[], &[&data]).as_deref(), Some("one"));
 		assert_eq!(cx.run_keyed("count", &[], &[&data]).as_deref(), Some("one"));

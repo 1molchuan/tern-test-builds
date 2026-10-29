@@ -38,9 +38,7 @@ impl Drop for Daemon {
 		let _ = self.child.kill();
 		let _ = self.child.wait();
 		let _ = std::fs::remove_file(&self.socket);
-		let mut state = self.socket.as_os_str().to_owned();
-		state.push(".state");
-		let _ = std::fs::remove_file(state);
+		let _ = std::fs::remove_file(self.socket.with_added_extension("state"));
 	}
 }
 

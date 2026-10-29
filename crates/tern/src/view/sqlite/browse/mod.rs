@@ -1872,11 +1872,11 @@ fn run(app: &mut Tern, id: u64, chord: Chord) {
 		Chord::NextTable => step_table(app, id, false),
 		Chord::NewTab => new_tab(app, id, None),
 		Chord::RenameTab => {
-			let i = app.stage.sqlite(id).map_or(0, |v| v.browse.current);
+			let i = app.stage.sqlite(id).map_or_default(|v| v.browse.current);
 			rename_tab(app, id, i);
 		},
 		Chord::CloseTab => {
-			let i = app.stage.sqlite(id).map_or(0, |v| v.browse.current);
+			let i = app.stage.sqlite(id).map_or_default(|v| v.browse.current);
 			close_tab(app, id, i);
 		},
 		Chord::NewRecord => records::new_record(app, id),
@@ -2432,7 +2432,7 @@ impl Script {
 			},
 			Self::Tab(TabOp::New) => new_tab(app, id, None),
 			Self::Tab(TabOp::Close) => {
-				let i = app.stage.sqlite(id).map_or(0, |v| v.browse.current);
+				let i = app.stage.sqlite(id).map_or_default(|v| v.browse.current);
 				close_tab(app, id, i);
 			},
 			Self::Tab(TabOp::Nth(n)) => set_current(app, id, n.saturating_sub(1)),

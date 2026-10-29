@@ -381,7 +381,7 @@ impl Fingers {
 	fn magnify(&self, delta: f64, phase: ScrollPhase) -> Event {
 		let pos = match self.pair() {
 			Some((_, centroid)) => centroid,
-			None => self.contacts.first().map_or_else(Point::default, |c| c.pos),
+			None => self.contacts.first().map_or_default(|c| c.pos),
 		};
 		Event::Magnify { pos, delta, phase }
 	}

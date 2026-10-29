@@ -186,7 +186,7 @@ fn swipe(app: &mut Tern, ev: &mut Event) {
 			land(app);
 			if ev.progress >= 1.0 && can(app, way) {
 				ev.prevent();
-				let from = app.session.tab().map_or(0, |t| t.id);
+				let from = app.session.tab().map_or_default(|t| t.id);
 				if switch(app, Swipe { way, from, follow: false }) {
 					arrive(app, way);
 				}

@@ -243,7 +243,7 @@ impl Records {
 			return Some(app);
 		}
 		while !id.is_empty() {
-			id = id.rfind('/').map_or("", |at| &id[..at]);
+			id = id.rfind('/').map_or_default(|at| &id[..at]);
 			if let Some(app) = self.get(id).and_then(|r| r.app.as_deref()) {
 				return Some(app);
 			}

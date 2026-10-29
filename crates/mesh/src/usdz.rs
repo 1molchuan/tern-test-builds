@@ -282,7 +282,7 @@ fn nesting(id: &str) -> usize {
 
 /// The folder of `path` (empty: the model's).
 fn folder(path: &str) -> &str {
-	path.rfind('/').map_or("", |at| &path[..at])
+	path.rfind('/').map_or_default(|at| &path[..at])
 }
 
 /// Whether `path` names a USDZ package by its extension.

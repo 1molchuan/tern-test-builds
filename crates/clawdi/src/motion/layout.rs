@@ -451,8 +451,8 @@ mod tests {
 		// Source crops tile the full frame height with no gaps or overlaps.
 		assert_eq!(bands[0].source.y, 0.0);
 		assert_eq!(max_y(bands[bands.len() - 1].source), 145.0);
-		for pair in bands.windows(2) {
-			assert_eq!(max_y(pair[0].source), pair[1].source.y);
+		for [a, b] in bands.array_windows() {
+			assert_eq!(max_y(a.source), b.source.y);
 		}
 		// Destinations tile `fitted` exactly, top to bottom.
 		let min_dest = bands.iter().map(|b| b.dest.y).fold(f64::INFINITY, f64::min);

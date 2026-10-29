@@ -165,12 +165,11 @@ fn glb(bytes: &[u8]) -> Result<(&[u8], Option<&[u8]>), Error> {
 	let end = json
 		.iter()
 		.rposition(|&b| !matches!(b, 0 | b' ' | b'\t' | b'\r' | b'\n'))
-		.map_or(0, |p| p + 1);
+		.map_or_default(|p| p + 1);
 	Ok((&json[..end], bin))
 }
 
 /// The little-endian `u32` at `at`, if `bytes` holds it.
 fn word(bytes: &[u8], at: usize) -> Option<usize> {
-	let b = bytes.get(at..at.checked_add(4)?)?;
-	Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
+	Some(u32::from_le_bytes(*bytes.get(at..)?.first_chunk()?) as usize)
 }

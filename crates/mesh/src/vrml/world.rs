@@ -490,7 +490,7 @@ impl<'w> NodeRef<'w> {
 		let world = self.world;
 		self
 			.get(name)
-			.map_or(&[][..], Value::nodes)
+			.map_or_default(Value::nodes)
 			.iter()
 			.filter_map(move |&id| world.resolve(id))
 			.map(move |id| Self { world, id })
@@ -829,7 +829,7 @@ impl World {
 		self
 			.nodes
 			.get(id.index())
-			.map_or(0, |node| node.values.len())
+			.map_or_default(|node| node.values.len())
 	}
 
 	/// Declaration `field` of node `id`: name, access and type.

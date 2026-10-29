@@ -212,7 +212,7 @@ impl Drop for WebCallback {
 /// every window's host actions (dialogs, menus, drags, closing windows)
 /// wait for [`WM_WEBVIEW`], posted when the outermost callback returns.
 pub fn web_callback() -> WebCallback {
-	WEB_CALLBACKS.set(WEB_CALLBACKS.get() + 1);
+	WEB_CALLBACKS.update(|n| n + 1);
 	WebCallback(())
 }
 
@@ -1902,7 +1902,7 @@ impl Shared {
 				// SAFETY: captures the mouse for this thread's window.
 				unsafe { SetCapture(self.hwnd()) };
 			}
-			self.buttons.set(self.buttons.get() | bit);
+			self.buttons.update(|held| held | bit);
 			let press =
 				Press::next(self.last_press.get(), clock::now(), pos, button, self.multi_click());
 			self.last_press.set(Some(press));

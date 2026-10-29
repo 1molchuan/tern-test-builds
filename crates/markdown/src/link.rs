@@ -202,14 +202,11 @@ pub fn unescape<'a>(content: &Content<'a>, range: Range<usize>) -> Cow<'a, str> 
 				plain = i + 1;
 				i += 2;
 			},
-			b'&' => match entity::decode(&s[i..]) {
-				Some((text, len)) => {
-					out.push_str(&s[plain..i]);
-					out.push_str(&text);
-					i += len;
-					plain = i;
-				},
-				None => i += 1,
+			b'&' if let Some((text, len)) = entity::decode(&s[i..]) => {
+				out.push_str(&s[plain..i]);
+				out.push_str(&text);
+				i += len;
+				plain = i;
 			},
 			_ => i += 1,
 		}

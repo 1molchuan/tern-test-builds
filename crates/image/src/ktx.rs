@@ -122,7 +122,7 @@ fn flipped(kvd: &[u8], big: bool) -> bool {
 			break;
 		};
 		if let Some(value) = entry.strip_prefix(ORIENTATION_KEY) {
-			return value.windows(3).any(|w| w == b"T=u");
+			return value.array_windows().any(|w| w == b"T=u");
 		}
 		let Some(next) = len
 			.checked_next_multiple_of(4)
@@ -483,7 +483,7 @@ fn parse_ktx2(bytes: &[u8]) -> Result<Ktx2<'_>, Error> {
 	let block_size = dfd
 		.get(10..)
 		.and_then(<[u8]>::first_chunk::<2>)
-		.map_or(0, |b| u16::from_le_bytes(*b));
+		.map_or_default(|b| u16::from_le_bytes(*b));
 	let samples = usize::from(block_size.saturating_sub(24) / 16);
 	let channels = (0..samples)
 		.filter_map(|i| dfd.get(28 + 16 * i + 3).map(|t| t & 0x0f))

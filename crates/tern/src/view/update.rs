@@ -353,7 +353,7 @@ pub fn sync(app: &mut Tern) {
 		let title = shown
 			.1
 			.as_ref()
-			.map_or_else(String::new, |l| format!("Tern {l} is ready · Restart to update"));
+			.map_or_default(|l| format!("Tern {l} is ready · Restart to update"));
 		for &pill in &app.update.pills {
 			app.ui.set_attr(pill, "title", title.clone());
 		}

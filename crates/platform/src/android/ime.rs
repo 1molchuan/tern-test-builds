@@ -191,7 +191,9 @@ impl Ime {
 			return false;
 		}
 		if restart {
-			self.generation.set(self.generation.get().wrapping_add(1));
+			self
+				.generation
+				.update(|generation| generation.wrapping_add(1));
 		}
 		// The old connection's own cancel arrives under its stale generation.
 		let canceled = restart && self.composing.replace(false);

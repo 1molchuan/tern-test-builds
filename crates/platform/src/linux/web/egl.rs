@@ -250,7 +250,7 @@ fn primary_of(render: &CStr) -> Option<CString> {
 				.and_then(|c| c.strip_prefix("card"))
 				.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 		})
-		.and_then(|card| CString::new(format!("/dev/dri/{}", card.to_string_lossy())).ok())
+		.and_then(|card| CString::new(format!("/dev/dri/{}", card.display())).ok())
 }
 
 /// Opens EGL on `display`'s server.

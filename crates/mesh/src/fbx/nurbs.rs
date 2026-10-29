@@ -77,7 +77,7 @@ fn spline(
 			return None;
 		},
 	};
-	if points == 0 || knots.windows(2).any(|w| w[1] < w[0] || !w[0].is_finite()) {
+	if points == 0 || knots.array_windows().any(|&[a, b]| b < a || !a.is_finite()) {
 		return None;
 	}
 	let (lo, hi) = (knots[p], knots[count]);

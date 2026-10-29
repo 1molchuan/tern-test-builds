@@ -90,9 +90,8 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 				m = m.item(act("files.open_default", "Open with Default App", "", true));
 			}
 			let file = rows.first().and_then(|&i| super::row_path(app, i));
-			let openers = file.map_or_else(Vec::new, |(host, path, _)| {
-				super::file::openers(app, &FileRef { host, path })
-			});
+			let openers = file
+				.map_or_default(|(host, path, _)| super::file::openers(app, &FileRef { host, path }));
 			for (i, (_, title)) in openers.into_iter().enumerate() {
 				m = m.item(act(
 					&format!("files.open_with.{i}"),

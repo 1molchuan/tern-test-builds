@@ -36,7 +36,10 @@ pub(super) fn tick(doc: &mut Document) -> bool {
 		return false;
 	};
 	let now = doc.now;
-	let dt = doc.input.autoscroll_at.map_or(0.0, |at| (now - at) as f32);
+	let dt = doc
+		.input
+		.autoscroll_at
+		.map_or_default(|at| (now - at) as f32);
 	let anchor = origin.0.node;
 	if !doc.contains(anchor) {
 		doc.input.autoscroll_at = None;

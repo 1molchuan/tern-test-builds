@@ -765,7 +765,7 @@ unsafe extern "C-unwind" fn by_rank(
 		let view = unsafe { view.as_ref() };
 		view
 			.downcast_ref::<WebFrame>()
-			.map_or(0, |frame| frame.ivars().rank.get() + 1)
+			.map_or_default(|frame| frame.ivars().rank.get() + 1)
 	};
 	rank(a).cmp(&rank(b)).into()
 }
@@ -1148,7 +1148,7 @@ impl WebViews {
 	pub fn order(&self, view: &StencilView, order: &[WebViewId]) {
 		for entry in &self.0 {
 			let at = order.iter().position(|id| *id == entry.web.ivars().id);
-			entry.frame.ivars().rank.set(at.map_or(0, |at| at + 1));
+			entry.frame.ivars().rank.set(at.map_or_default(|at| at + 1));
 		}
 		// SAFETY: the comparator only reads ranks of the view's own subviews.
 		unsafe { view.sortSubviewsUsingFunction_context(by_rank, std::ptr::null_mut()) };

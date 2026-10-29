@@ -237,11 +237,7 @@ pub(super) fn restart(user: bool) -> Result<(), String> {
 #[cfg(unix)]
 pub(super) fn restart(user: bool) -> Result<(), String> {
 	let mut command = manager(user, &["restart"], &["kickstart", "-k"]);
-	if status(&mut command)? {
-		Ok(())
-	} else {
-		Err(format!("{} failed", command.get_program().to_string_lossy()))
-	}
+	status(&mut command)?.ok_or_else(|| format!("{} failed", command.get_program().display()))
 }
 
 /// The service manager's command about the service: `systemctl
@@ -282,5 +278,5 @@ fn status(command: &mut Command) -> Result<bool, String> {
 		.stdout(Stdio::null())
 		.status()
 		.map(|s| s.success())
-		.map_err(|e| format!("{}: {e}", command.get_program().to_string_lossy()))
+		.map_err(|e| format!("{}: {e}", command.get_program().display()))
 }

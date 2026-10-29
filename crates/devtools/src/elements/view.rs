@@ -16,9 +16,7 @@ use std::rc::Rc;
 
 use stencil_icons::Icon;
 use stencil_kit::{Menu, MenuItem};
-use stencil_ui::{
-	Component, ElementState, Event, EventKind, Key, NodeId, PointerButton, Tag, Ui, paint,
-};
+use stencil_ui::{Component, Event, EventKind, Key, NodeId, PointerButton, Tag, Ui, paint};
 
 use super::{Badges, Copy, Crumb, Request as R, Row, RowKind, STATES};
 use crate::{
@@ -918,7 +916,7 @@ fn context_menu(dt: &mut Devtools, i: usize, r: &Row, x: f32, y: f32) {
 		.forced
 		.iter()
 		.find(|(n, _)| *n == node)
-		.map_or_else(ElementState::default, |(_, f)| *f);
+		.map_or_default(|(_, f)| *f);
 	let checked = r.attrs.iter().any(|(k, _)| k == "checked");
 	let first = r.attrs.first().map(|(k, _)| k.clone());
 	let send =

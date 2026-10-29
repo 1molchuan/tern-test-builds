@@ -181,7 +181,7 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &mut NotebookView, opened:
 	ui.clear_children(pane.table);
 	let vars: Vec<&Variable> =
 		listing.map_or_default(|(_, v)| v.iter().filter(|v| passes(v, &filter)).collect());
-	let total = listing.map_or(0, |(_, v)| v.len());
+	let total = listing.map_or_default(|(_, v)| v.len());
 	ui.set_text(pane.count, &match total {
 		0 => String::new(),
 		1 => String::from("1 variable"),

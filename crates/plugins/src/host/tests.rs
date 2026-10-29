@@ -76,7 +76,7 @@ fn greeting(view: &Value) -> (usize, String) {
 	assert_eq!(tables.len(), 1, "{view}");
 	assert_eq!(badges.len(), 1, "{view}");
 	assert_eq!(badges[0]["p"]["actions"], json!({"click": "flip"}));
-	let rows = tables[0]["p"]["rows"].as_array().map_or(0, Vec::len);
+	let rows = tables[0]["p"]["rows"].as_array().map_or_default(Vec::len);
 	(
 		rows,
 		badges[0]["p"]["text"]

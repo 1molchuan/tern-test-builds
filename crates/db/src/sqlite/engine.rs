@@ -663,11 +663,7 @@ fn cut(value: &mut Value, max: usize) -> Option<u64> {
 	match value {
 		Value::Text(text) if text.len() > max => {
 			let full = u64::try_from(text.len()).unwrap_or(u64::MAX);
-			let mut at = max;
-			while !text.is_char_boundary(at) {
-				at -= 1;
-			}
-			text.truncate(at);
+			text.truncate(text.floor_char_boundary(max));
 			Some(full)
 		},
 		Value::Blob(blob) if blob.len() > max => {

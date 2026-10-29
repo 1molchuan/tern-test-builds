@@ -1166,7 +1166,7 @@ fn trace_line(
 				.zip(&rule.matched)
 				.find(|(_, m)| **m)
 				.or_else(|| rule.selectors.iter().zip(&rule.matched).next())
-				.map_or_else(String::new, |(s, _)| s.to_string());
+				.map_or_default(|(s, _)| s.to_string());
 			(selector, rule.sheet.clone(), rule.line, rule.column)
 		},
 	};

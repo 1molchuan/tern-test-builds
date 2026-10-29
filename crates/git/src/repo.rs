@@ -955,8 +955,7 @@ impl RepoSession {
 			.files
 			.iter()
 			.find(|f| f.path == open.request.path);
-		let (staged, unstaged) =
-			file.map_or((false, false), |f| (f.staged.is_some(), f.unstaged.is_some()));
+		let (staged, unstaged) = file.map_or_default(|f| (f.staged.is_some(), f.unstaged.is_some()));
 		let next = match scope {
 			Scope::Staged if staged => Some(Scope::Staged),
 			Scope::Unstaged if unstaged => Some(Scope::Unstaged),
@@ -1152,10 +1151,8 @@ impl RepoSession {
 			Selection::Commits { anchor, .. } => commits.iter().position(|c| &c.id == anchor),
 			_ => None,
 		};
-		let next = match current {
-			Some(at) => at.saturating_add_signed(delta).min(commits.len() - 1),
-			None => 0,
-		};
+		let next =
+			current.map_or_default(|at| at.saturating_add_signed(delta).min(commits.len() - 1));
 		let id = commits[next].id.clone();
 		self.select_commit(&id, false, false);
 		self.reveal = Some(next);
@@ -1433,12 +1430,12 @@ impl RepoSession {
 				.detail
 				.as_ref()
 				.filter(|d| &d.id == id)
-				.map_or_else(Vec::new, |d| committed(&d.files, scope)),
+				.map_or_default(|d| committed(&d.files, scope)),
 			scope @ Scope::Range { oldest, newest } => self
 				.range
 				.as_ref()
 				.filter(|r| &r.oldest == oldest && &r.newest == newest)
-				.map_or_else(Vec::new, |r| committed(&r.files, scope)),
+				.map_or_default(|r| committed(&r.files, scope)),
 		}
 	}
 
@@ -1473,7 +1470,7 @@ impl RepoSession {
 			.doc
 			.as_ref()
 			.filter(|d| d.request == open.request)
-			.map_or(0, |d| d.hunks.len());
+			.map_or_default(|d| d.hunks.len());
 		match hunk_move(open.hunk, hunks, delta) {
 			HunkMove::To(hunk) => {
 				open.hunk = hunk;

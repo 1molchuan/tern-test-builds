@@ -312,10 +312,7 @@ fn conflict(word: &str) -> Option<(&'static str, &'static str)> {
 /// A path as git prints it, surrounding quotes removed.
 fn unquote(p: &str) -> String {
 	let p = p.trim();
-	p.strip_prefix('"')
-		.and_then(|p| p.strip_suffix('"'))
-		.unwrap_or(p)
-		.to_owned()
+	p.strip_circumfix('"', '"').unwrap_or(p).to_owned()
 }
 
 /// `old -> new` into `(new, Some(old))`, a plain path into `(path, None)`.
@@ -675,8 +672,11 @@ fn unprefix(s: &str) -> String {
 /// The path of `diff --git a/x b/x` (both sides equal), else its second side.
 fn git_header_path(h: &str) -> String {
 	let n = h.len();
-	if n % 2 == 1 && h.is_char_boundary(n / 2) && h.as_bytes()[n / 2] == b' ' {
-		let (a, b) = (unprefix(&h[..n / 2]), unprefix(&h[n / 2 + 1..]));
+	if n % 2 == 1
+		&& let Some((a, b)) = h.split_at_checked(n / 2)
+		&& let Some(b) = b.strip_prefix(' ')
+	{
+		let (a, b) = (unprefix(a), unprefix(b));
 		if a == b {
 			return b;
 		}
@@ -989,11 +989,11 @@ fn branch(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<Node
 		if t.is_empty() {
 			continue;
 		}
-		let marker = t.get(..2)?;
+		let (marker, name) = t.split_at_checked(2)?;
 		if !matches!(marker, "* " | "  " | "+ ") {
 			return None;
 		}
-		items.push(branch_item(marker, &t[2..]));
+		items.push(branch_item(marker, name));
 	}
 	(!items.is_empty()).then(|| build::col(capped(items)))
 }

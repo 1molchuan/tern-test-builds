@@ -238,6 +238,17 @@ impl<'a> Reader<'a> {
 		Ok(out)
 	}
 
+	/// The next `N` bytes.
+	pub(crate) fn array<const N: usize>(&mut self) -> Result<[u8; N], Corrupt> {
+		let out = self
+			.buf
+			.get(self.at..)
+			.and_then(<[u8]>::first_chunk)
+			.ok_or(Corrupt)?;
+		self.at += N;
+		Ok(*out)
+	}
+
 	/// One byte.
 	pub(crate) fn u8(&mut self) -> Result<u8, Corrupt> {
 		Ok(self.take(1)?[0])
@@ -293,10 +304,7 @@ impl<'a> Reader<'a> {
 		Ok(match self.u8()? {
 			0 => Color::Default,
 			1 => Color::Indexed(self.u8()?),
-			2 => {
-				let rgb = self.take(3)?;
-				Color::Rgb(Rgb8([rgb[0], rgb[1], rgb[2]]))
-			},
+			2 => Color::Rgb(Rgb8(self.array()?)),
 			_ => return Err(Corrupt),
 		})
 	}

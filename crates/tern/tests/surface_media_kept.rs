@@ -33,7 +33,7 @@ fn slots(session: &mut Session<Tern>, role: &str) -> (usize, usize) {
 		let line = format!("tree [data-surface='{role}'] {selector}");
 		run(session, &line).expect("tree")["nodes"]
 			.as_array()
-			.map_or(0, Vec::len)
+			.map_or_default(Vec::len)
 	};
 	(count(".tn-smedia-full"), count(".ed-mcard"))
 }

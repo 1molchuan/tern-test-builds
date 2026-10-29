@@ -112,7 +112,7 @@ pub unsafe fn prepare_environment(window: bool, headless: bool) {
 /// hung (a chosen device is used even when it hung).
 pub fn choice_in(renderer: Renderer, dir: Option<&Path>) -> GpuChoice {
 	match renderer {
-		Renderer::Auto => GpuChoice::Auto { avoid: dir.map_or_else(Vec::new, hung) },
+		Renderer::Auto => GpuChoice::Auto { avoid: dir.map_or_default(hung) },
 		Renderer::Gpu => GpuChoice::Discrete,
 		Renderer::Integrated => GpuChoice::Integrated,
 		Renderer::Cpu => GpuChoice::Cpu,

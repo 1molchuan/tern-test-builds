@@ -904,7 +904,7 @@ fn until_next_tick(every: Duration) -> Duration {
 	let every_ms = u64::try_from(every.as_millis()).unwrap_or(u64::MAX).max(1);
 	let now_ms = SystemTime::now()
 		.duration_since(SystemTime::UNIX_EPOCH)
-		.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
+		.map_or_default(|d| u64::try_from(d.as_millis()).unwrap_or(0));
 	Duration::from_millis(every_ms - now_ms % every_ms + 5)
 }
 

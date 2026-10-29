@@ -382,10 +382,7 @@ impl SourceMap {
 		match run.kind {
 			RunKind::Text(_) => {
 				let text = slice(src, &run.src);
-				let mut at = (offset - run.src.start) as usize;
-				while !text.is_char_boundary(at) {
-					at += 1;
-				}
+				let at = text.ceil_char_boundary((offset - run.src.start) as usize);
 				Some(self.pos(i, u32::try_from(at).expect("run length fits u32")))
 			},
 			RunKind::Break => self.stop_from(i + 1).or_else(|| self.last_stop(src)),

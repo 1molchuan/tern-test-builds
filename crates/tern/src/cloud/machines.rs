@@ -186,7 +186,7 @@ impl Store {
 		let parent = self
 			.path
 			.parent()
-			.filter(|p| !p.as_os_str().is_empty())
+			.filter(|p| !p.is_empty())
 			.unwrap_or_else(|| std::path::Path::new("."));
 		fs::create_dir_all(parent)?;
 		let (temp, mut file) = loop {
@@ -195,11 +195,7 @@ impl Store {
 				std::process::id(),
 				NEXT.fetch_add(1, Ordering::Relaxed)
 			));
-			match fs::OpenOptions::new()
-				.write(true)
-				.create_new(true)
-				.open(&temp)
-			{
+			match fs::File::create_new(&temp) {
 				Ok(file) => break (temp, file),
 				Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {},
 				Err(e) => return Err(e),

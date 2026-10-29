@@ -127,9 +127,9 @@ fn tools(app: &Tern, id: u64) -> Tools {
 	});
 	let ab = repo
 		.and_then(|r| r.snap.branches.iter().find(|b| b.current))
-		.map_or((0, 0), |b| (b.ahead, b.behind));
-	let busy = repo.map_or_else(Vec::new, |r| r.running.iter().map(|p| p.label.clone()).collect());
-	let undo = repo.map_or((false, false), |r| (!r.undo.is_empty(), !r.redo.is_empty()));
+		.map_or_default(|b| (b.ahead, b.behind));
+	let busy = repo.map_or_default(|r| r.running.iter().map(|p| p.label.clone()).collect());
+	let undo = repo.map_or_default(|r| (!r.undo.is_empty(), !r.redo.is_empty()));
 	let back = app
 		.session
 		.pane(id)

@@ -33,7 +33,7 @@ impl Triangulator {
 	/// ```
 	pub fn run(&mut self, corners: &[[f32; 3]], out: &mut Vec<u32>) -> usize {
 		let n = corners.len();
-		if n < 3 || corners.iter().flatten().any(|c| !c.is_finite()) {
+		if n < 3 || corners.as_flattened().iter().any(|c| !c.is_finite()) {
 			return 0;
 		}
 		let normal = newell(corners);

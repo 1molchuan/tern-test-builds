@@ -430,7 +430,7 @@ impl World {
 		};
 		let mut list = self
 			.value(id, children)
-			.map_or_else(Vec::new, |v| v.nodes().to_vec());
+			.map_or_default(|v| v.nodes().to_vec());
 		let incoming = value.nodes();
 		if add {
 			for &n in incoming {

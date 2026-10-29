@@ -246,7 +246,7 @@ pub fn plan(
 /// tell visual lines.
 pub fn step(text: &str, at: usize, m: Motion) -> usize {
 	let b = utf16_to_byte(text, at);
-	let line_start = |b: usize| text[..b].rfind('\n').map_or(0, |i| i + 1);
+	let line_start = |b: usize| text[..b].rfind('\n').map_or_default(|i| i + 1);
 	let line_end = |b: usize| text[b..].find('\n').map_or(text.len(), |i| b + i);
 	let to = match m {
 		Motion::Left => segment::prev_grapheme(text, b),
@@ -268,7 +268,7 @@ pub fn step(text: &str, at: usize, m: Motion) -> usize {
 /// layout cannot tell drawn lines.
 pub fn line(text: &str, at: usize, down: bool) -> Option<usize> {
 	let b = utf16_to_byte(text, at);
-	let line_start = |b: usize| text[..b].rfind('\n').map_or(0, |i| i + 1);
+	let line_start = |b: usize| text[..b].rfind('\n').map_or_default(|i| i + 1);
 	let line_end = |b: usize| text[b..].find('\n').map_or(text.len(), |i| b + i);
 	let start = line_start(b);
 	let col = text[start..b].chars().count();

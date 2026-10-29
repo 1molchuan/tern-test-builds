@@ -271,7 +271,7 @@ impl ShapeSet {
 		} else {
 			0.0
 		};
-		bounds.map_or_else(Rect::default, |b| b.outset(smoothness * 0.25 * (count - 1) as f32))
+		bounds.map_or_default(|b| b.outset(smoothness * 0.25 * (count - 1) as f32))
 	}
 }
 

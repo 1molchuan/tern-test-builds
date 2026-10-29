@@ -179,8 +179,7 @@ pub fn pieces(text: &str, cursor: usize, anchor: Option<usize>, decor: &[Decor])
 	cuts.sort_unstable();
 	cuts.dedup();
 	let mut out = Vec::new();
-	for pair in cuts.windows(2) {
-		let (a, b) = (pair[0], pair[1]);
+	for &[a, b] in cuts.array_windows() {
 		if a == caret {
 			out.push(Piece::Caret);
 		}
@@ -798,7 +797,11 @@ pub fn keep<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, op: Op<'_>) -> bool {
 /// a key it does not keep; it draws until the program's text shows it.
 pub fn send_kept(m: &mut Mounted) -> Option<String> {
 	let ed = m.state::<Ed>();
-	let text = ed.drawn.as_ref().map_or("", |d| d.text.as_str()).to_owned();
+	let text = ed
+		.drawn
+		.as_ref()
+		.map_or_default(|d| d.text.as_str())
+		.to_owned();
 	ed.ahead.send(&text)
 }
 
@@ -1547,7 +1550,7 @@ pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			let max = (content[1] - view[1]).max(0.0);
 			let scale = if view[1] > 0.0 { s.h / view[1] } else { 1.0 };
 			let y = line_rect(ui, ed, top)
-				.map_or(0.0, |r| (r.y - s.y) / scale.max(f32::EPSILON) + at[1])
+				.map_or_default(|r| (r.y - s.y) / scale.max(f32::EPSILON) + at[1])
 				.clamp(0.0, max);
 			ui.set_scroll(scroll, at[0], y);
 			return;
@@ -1589,7 +1592,7 @@ fn place_gutters<A: 'static>(ui: &mut Ui<A>, ed: &Ed, zoom: f32) {
 			.and_then(|value| value.text())
 			.and_then(|offset| offset.parse::<usize>().ok());
 		let rect = offset.and_then(|offset| pos_of(&runs, offset).and_then(|pos| ui.caret_rect(pos)));
-		let top = rect.map_or(0.0, |rect| (rect.y - origin.y) / (scale * zoom).max(f32::EPSILON));
+		let top = rect.map_or_default(|rect| (rect.y - origin.y) / (scale * zoom).max(f32::EPSILON));
 		ui.style(gutter).set(P::Top, top);
 	}
 }
@@ -1642,7 +1645,7 @@ fn place_caret<A: 'static>(ui: &mut Ui<A>, ed: &mut Ed, zoom: f32) {
 	};
 	let nudge = to
 		.filter(|to| (to.y - laid[1]).abs() >= drawn.h * 0.5)
-		.map_or([0.0; 2], |to| [to.x - laid[0], to.y - laid[1]]);
+		.map_or_default(|to| [to.x - laid[0], to.y - laid[1]]);
 	if nudge != ed.nudge {
 		ed.nudge = nudge;
 		if nudge == [0.0; 2] {

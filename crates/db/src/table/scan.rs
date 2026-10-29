@@ -244,7 +244,7 @@ fn gather(source: &Source, columns: &[usize], rows: &[u32]) -> Result<Vec<ArrayR
 	}
 	let positions = rows
 		.iter()
-		.map(|row| ascending.binary_search(row).map_or(0, |i| i as u32))
+		.map(|row| ascending.binary_search(row).map_or_default(|i| i as u32))
 		.collect::<UInt32Array>();
 	source
 		.table

@@ -1085,7 +1085,7 @@ fn set_typing(app: &mut Tern, on: bool) {
 
 /// The focused pane's status, with the plugins' segments for it.
 pub fn status(s: &Session, plugins: &crate::plugins::Window) -> Status {
-	s.focused().map_or_else(Status::default, |p| Status {
+	s.focused().map_or_default(|p| Status {
 		pane:    p.id,
 		plugin:  if plugins.formatters().status {
 			plugins.status(&crate::plugins::PaneInput::of(s, p))
@@ -1101,11 +1101,11 @@ pub fn status(s: &Session, plugins: &crate::plugins::Window) -> Status {
 			.filter(|l| !l.is_empty()),
 		busy:    p.busy(),
 		last:    p.last.as_ref().map(|l| (l.status, duration(l.took))),
-		lines:   p.term.as_ref().map_or(0, |t| t.screen().history_len()),
+		lines:   p.term.as_ref().map_or_default(|t| t.screen().history_len()),
 		size:    p
 			.term
 			.as_ref()
-			.map_or((0, 0), |t| (t.screen().cols(), t.screen().rows())),
+			.map_or_default(|t| (t.screen().cols(), t.screen().rows())),
 	})
 }
 

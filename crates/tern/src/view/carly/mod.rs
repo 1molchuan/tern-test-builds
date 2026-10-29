@@ -1499,7 +1499,7 @@ fn keydown(app: &mut Tern, ev: &mut UiEvent) {
 			app.ui.set_input_value(input, &text);
 		},
 		Some(Key::Down) if app.carly.recall.is_some() => {
-			let next = app.carly.recall.map_or(0, |n| n + 1);
+			let next = app.carly.recall.map_or_default(|n| n + 1);
 			let text = app.carly.history.get(next).cloned().unwrap_or_default();
 			app.carly.recall = (next < app.carly.history.len()).then_some(next);
 			app.ui.set_input_value(input, &text);
@@ -1533,7 +1533,7 @@ pub fn sync(app: &mut Tern) {
 			.carly
 			.shown
 			.as_ref()
-			.map_or((false, false), |(p, _, held)| (p == "thinking", *held));
+			.map_or_default(|(p, _, held)| (p == "thinking", *held));
 		if (busy, shown.2) != was {
 			// A notice holds the field as thinking does.
 			hold_field(app, busy || shown.2);

@@ -116,8 +116,8 @@ impl<'a> Condition<'a> {
 			} else {
 				op = "=";
 			}
-		} else if value.len() > 2 && value.starts_with('/') && value.ends_with('/') {
-			(op, val) = ("REGEXP", Cow::Borrowed(&value[1..value.len() - 1]));
+		} else if let Some(re) = value.strip_circumfix('/', '/').filter(|re| !re.is_empty()) {
+			(op, val) = ("REGEXP", Cow::Borrowed(re));
 		} else {
 			like_escape = escape;
 			// Wildcards around what was typed, unless the user placed their own.
@@ -152,7 +152,7 @@ impl<'a> Condition<'a> {
 		}
 		if let Some(c) = self.escape {
 			sql.push_str(" ESCAPE ");
-			sql.push_str(&ident::string(c.encode_utf8(&mut [0; 4])));
+			sql.push_str(&ident::string(c.encode_utf8(&mut [0; char::MAX_LEN_UTF8])));
 		}
 		sql
 	}

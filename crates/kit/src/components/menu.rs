@@ -1067,9 +1067,7 @@ mod tests {
 
 	/// The focused element's text.
 	fn focused(app: &App) -> String {
-		app.ui
-			.focused()
-			.map_or_else(String::new, |f| app.ui.text_content(f))
+		app.ui.focused().map_or_default(|f| app.ui.text_content(f))
 	}
 
 	/// An app with a `viewport` and a button at (`x`, `y`) opening `menu`

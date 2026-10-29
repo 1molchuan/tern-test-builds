@@ -346,11 +346,7 @@ fn create_note(path: &Path) -> io::Result<()> {
 			.recursive(true)
 			.create(dir)?;
 	}
-	match std::fs::OpenOptions::new()
-		.write(true)
-		.create_new(true)
-		.open(path)
-	{
+	match std::fs::File::create_new(path) {
 		Ok(_) => Ok(()),
 		Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
 		Err(e) => Err(e),
@@ -1569,8 +1565,7 @@ impl State {
 		let new = self.files[&handle].git_files.clone();
 		self.watch_git(&new, &old);
 		let entry = &self.files[&handle];
-		let (stager, mut result) =
-			staged.map_or((None, None), |(conn, result)| (Some(conn), Some(result)));
+		let (stager, mut result) = staged.map_or_default(|(conn, result)| (Some(conn), Some(result)));
 		for conn in entry.replicas.iter().filter_map(|r| r.conn) {
 			if Some(conn) == stager {
 				self.send(conn, Reply::Git { handle, bases: entry.git.clone(), staged: result.take() });
@@ -2436,7 +2431,7 @@ impl SaveJob {
 			bytes = self.rope.len())
 		.entered();
 		let failed = |error: io::Error| SaveFailure::Error(error.into());
-		if let Some(dir) = self.path.parent().filter(|d| !d.as_os_str().is_empty())
+		if let Some(dir) = self.path.parent().filter(|d| !d.is_empty())
 			&& !dir.exists()
 		{
 			if !self.create_dirs {

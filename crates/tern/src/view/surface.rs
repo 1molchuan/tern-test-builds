@@ -422,13 +422,11 @@ fn env<'a>(
 		fold_unfocused: cx.fold_unfocused,
 		window_focused: cx.window_focused,
 		caption: pane.caption,
-		place: pane
-			.place
-			.map_or_else(stencil_surface::Place::default, |p| stencil_surface::Place {
-				label: &p.label,
-				path:  &p.path,
-				icon:  p.icon,
-			}),
+		place: pane.place.map_or_default(|p| stencil_surface::Place {
+			label: &p.label,
+			path:  &p.path,
+			icon:  p.icon,
+		}),
 		native_editing: cx.native_editing,
 		markdown_composer: cx.markdown_composer,
 		plain_links: cx.plain_links,
@@ -1357,10 +1355,7 @@ pub fn unmirror(app: &mut Tern, pane: u64, mirror: NodeId) {
 		return;
 	};
 	for m in &mut views.mounted {
-		let (gone, kept): (Vec<_>, Vec<_>) =
-			m.copies.drain(..).partition(|(node, _)| *node == mirror);
-		m.copies = kept;
-		for (_, view) in gone {
+		for (_, view) in m.copies.extract_if(.., |(node, _)| *node == mirror) {
 			// A copy's media slots stay empty: it tells the host nothing.
 			drop(view.unmount(ui));
 		}
@@ -1619,7 +1614,7 @@ impl Play {
 				"a paced recording is still playing in the focused pane",
 			)));
 		}
-		let first = messages.first().map_or(0.0, |(t, _)| *t);
+		let first = messages.first().map_or_default(|(t, _)| *t);
 		let queue = messages
 			.into_iter()
 			.map(|(t, bytes)| (t - first, bytes))
@@ -1673,10 +1668,7 @@ fn pump(app: &mut Tern) {
 			return false;
 		};
 		let due = |at: f64| play.start + at / play.times;
-		while let Some((at, _)) = play.queue.front()
-			&& due(*at) <= now
-			&& let Some((_, bytes)) = play.queue.pop_front()
-		{
+		while let Some((_, bytes)) = play.queue.pop_front_if(|(at, _)| due(*at) <= now) {
 			term.screen_mut().feed(&bytes);
 			fed = true;
 		}

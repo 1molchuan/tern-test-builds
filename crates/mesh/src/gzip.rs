@@ -86,8 +86,11 @@ fn header(bytes: &[u8]) -> Result<&[u8], Error> {
 	let flags = fixed[3];
 	let mut at = 10;
 	if flags & FEXTRA != 0 {
-		let len = bytes.get(at..at + 2).ok_or(Error::Gzip(EARLY))?;
-		at += 2 + usize::from(u16::from_le_bytes([len[0], len[1]]));
+		let len = bytes
+			.get(at..)
+			.and_then(<[u8]>::first_chunk)
+			.ok_or(Error::Gzip(EARLY))?;
+		at += 2 + usize::from(u16::from_le_bytes(*len));
 	}
 	for field in [FNAME, FCOMMENT] {
 		if flags & field != 0 {

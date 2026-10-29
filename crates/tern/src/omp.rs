@@ -1065,7 +1065,7 @@ fn switch(root: &Root, version: &str) -> io::Result<()> {
 	fs::copy(root.version_file(version), &staged)?;
 	let stamp = std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)
-		.map_or(0, |d| d.as_nanos());
+		.map_or_default(|d| d.as_nanos());
 	let aside = bin.join(format!(".{EXE}.old-{stamp}"));
 	let had = match fs::rename(&exe, &aside) {
 		Ok(()) => true,
@@ -1216,7 +1216,7 @@ fn path_first(env: &mut Vec<(String, String)>, base: Option<&[(String, String)]>
 	});
 	let rest = current.map_or_default(|path| {
 		std::env::split_paths(&path)
-			.filter(|entry| !entry.as_os_str().is_empty() && entry != dir)
+			.filter(|entry| !entry.is_empty() && entry != dir)
 			.collect::<Vec<_>>()
 	});
 	let Some(path) = std::env::join_paths(std::iter::once(dir.to_path_buf()).chain(rest))

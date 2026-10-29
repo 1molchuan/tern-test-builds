@@ -504,7 +504,8 @@ pub fn tick(app: &mut Tern, window: bool) -> bool {
 	frames || pop.goto.is_some()
 }
 
-/// Fits the peek's view to the frame's layout ([`stencil_editor::FileView::fit`]).
+/// Fits the peek's view to the frame's layout
+/// ([`stencil_editor::FileView::fit`]).
 pub fn fit(app: &mut Tern) {
 	let Tern { ui, quicklook, .. } = app;
 	if let Some(pop) = quicklook.pop.as_mut()

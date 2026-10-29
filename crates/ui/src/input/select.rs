@@ -359,8 +359,10 @@ fn word_range(doc: &Document, at: TextPos) -> (TextPos, TextPos) {
 
 /// The whole inline formatting context around text position `at`.
 fn paragraph_range(doc: &Document, at: TextPos) -> (TextPos, TextPos) {
-	let whole =
-		(TextPos::new(at.node, 0), TextPos::new(at.node, text_of(doc, at.node).map_or(0, str::len)));
+	let whole = (
+		TextPos::new(at.node, 0),
+		TextPos::new(at.node, text_of(doc, at.node).map_or_default(str::len)),
+	);
 	let Some((_, inline)) = inline_layout(doc, at.node) else {
 		return whole;
 	};
@@ -729,7 +731,7 @@ fn marker_width(doc: &Document, li: NodeId) -> usize {
 				&& !node.style.computed.is(Property::Display, Keyword::None)
 		})
 		.find_map(|&m| doc.children(m).iter().find_map(|&t| text_of(doc, t)))
-		.map_or(0, |text| match text.trim_end().chars().count() {
+		.map_or_default(|text| match text.trim_end().chars().count() {
 			0 => 0,
 			n => n + 1,
 		})

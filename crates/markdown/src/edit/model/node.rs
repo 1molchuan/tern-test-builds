@@ -584,10 +584,8 @@ impl NodeType {
 	///
 	/// [`ReplaceError::Content`] when it is not.
 	pub fn check_content(self, content: &Fragment) -> Result<(), ReplaceError> {
-		if self.valid_content(content) {
-			Ok(())
-		} else {
-			Err(ReplaceError::Content(self))
-		}
+		self
+			.valid_content(content)
+			.ok_or(ReplaceError::Content(self))
 	}
 }

@@ -106,8 +106,8 @@ impl Outbox {
 
 /// Appends `event`, replacing a reply so far that it supersedes.
 fn coalesce(events: &mut Vec<Event>, event: Event) {
-	if matches!(event, Event::Reply(_)) && matches!(events.last(), Some(Event::Reply(_))) {
-		events.pop();
+	if matches!(event, Event::Reply(_)) {
+		events.pop_if(|last| matches!(last, Event::Reply(_)));
 	}
 	events.push(event);
 }

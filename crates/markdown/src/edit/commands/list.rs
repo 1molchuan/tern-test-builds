@@ -198,7 +198,7 @@ fn do_wrap_in_list(
 	let found = wrappers
 		.iter()
 		.rposition(|w| w.0 == kind)
-		.map_or(0, |i| i + 1);
+		.map_or_default(|i| i + 1);
 	let split_depth = wrappers.len() - found;
 	let mut split_pos = range.start() + wrappers.len() - back;
 	let parent = range.parent();

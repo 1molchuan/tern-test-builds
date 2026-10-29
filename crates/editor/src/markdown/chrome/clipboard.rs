@@ -318,7 +318,7 @@ fn dropped<A: EditorHost>(app: &A, id: u64, data: &DragData) -> Option<Dropped> 
 			.unwrap_or_else(|| path.to_string_lossy().into_owned());
 		let name = path
 			.file_stem()
-			.map_or_else(String::new, |s| escape_label(&s.to_string_lossy()));
+			.map_or_default(|s| escape_label(&s.to_string_lossy()));
 		let dest = destination_of(&link);
 		lines.push(if is_image(path) {
 			format!("![{name}]({dest})")

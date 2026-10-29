@@ -100,7 +100,7 @@ impl Document {
 			.layout
 			.inline
 			.as_ref()
-			.map_or([0.0; 2], |inline| inline.origin);
+			.map_or_default(|inline| inline.origin);
 		let scroll = if n.tag() == Some(Tag::Textarea) {
 			n.scroll
 		} else {

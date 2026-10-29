@@ -159,7 +159,7 @@ fn rekey(core: &Core, order: &[Id], picked: &dyn Fn(&Id) -> bool) -> Vec<Op> {
 		let lo = start.checked_sub(1).and_then(|j| key(order[j]));
 		let hi = order.get(i).and_then(|&id| key(id));
 		let keys: Vec<Option<ZIndex>> = run.iter().map(|&id| key(id)).collect();
-		let fits = keys.windows(2).all(|w| w[0] < w[1])
+		let fits = keys.is_sorted_by(|a, b| a < b)
 			&& keys.first().is_some_and(|k| lo.is_none() || *k > lo)
 			&& keys
 				.last()

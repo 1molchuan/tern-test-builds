@@ -377,7 +377,7 @@ mod tests {
 	fn pen_pressure_curve_rises_from_a_floor_and_saturates() {
 		assert_eq!(curve(0.0), CURVE_FLOOR, "a feather touch still draws");
 		let samples: Vec<f32> = (0..=100).map(|i| curve(i as f32 / 100.0)).collect();
-		assert!(samples.windows(2).all(|w| w[1] > w[0]), "strictly rising");
+		assert!(samples.is_sorted_by(|a, b| a < b), "strictly rising");
 		assert_eq!(curve(1.0), 1.0);
 		assert_eq!(curve(f32::NAN), curve(0.5), "nonsense reads as half pressure");
 		assert_eq!(curve(3.0), 1.0);
@@ -453,6 +453,6 @@ mod tests {
 		assert!(settle(4, 0.25) < settle(40, 0.25), "pressure keeps rising past the ramp");
 		// Rising pressure only ever widens.
 		let widths: Vec<f32> = (0..30).map(|n| settle(n, 0.25)).collect();
-		assert!(widths.windows(2).all(|w| w[1] >= w[0]));
+		assert!(widths.is_sorted());
 	}
 }

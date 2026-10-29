@@ -310,7 +310,7 @@ impl Scene {
 			.map(|v| (v.floor() as i64).rem_euclid(32) as u32);
 		self.fill(STRIPES, |x, y| {
 			let (x, y) = (x - STRIPES.x + sx, y - STRIPES.y + sy);
-			if (x / 16 + y / 16) % 2 == 0 {
+			if (x / 16 + y / 16).is_multiple_of(2) {
 				[40, 120, 200]
 			} else {
 				[230, 240, 250]

@@ -332,8 +332,7 @@ impl Data {
 /// Whether `x` never decreases, gaps aside (DB4S compares neighbors, NaN
 /// comparisons pass).
 pub fn is_sorted(x: &[f64]) -> bool {
-	x.windows(2)
-		.all(|w| !matches!(w[0].partial_cmp(&w[1]), Some(std::cmp::Ordering::Greater)))
+	x.is_sorted_by(|a, b| a.partial_cmp(b) != Some(std::cmp::Ordering::Greater))
 }
 
 /// The context menu's toggles.
@@ -541,7 +540,8 @@ fn superscript(n: i32) -> String {
 	if n < 0 {
 		out.push('⁻');
 	}
-	for d in n.unsigned_abs().to_string().bytes() {
+	let mut buf = std::fmt::NumBuffer::new();
+	for d in n.unsigned_abs().format_into(&mut buf).bytes() {
 		out.push(SUP[usize::from(d - b'0')]);
 	}
 	out
@@ -954,7 +954,7 @@ pub fn scene(data: &Data, opts: Options, zoom: Zoom, size: [f32; 2]) -> Scene {
 		.into_iter()
 		.map(|v| Tick { at: y1.px(v), text: tick_text(v, y1r) })
 		.collect();
-	let y2_ticks: Vec<Tick> = y2.map_or_else(Vec::new, |s| {
+	let y2_ticks: Vec<Tick> = y2.map_or_default(|s| {
 		y_ticks(y2r, fh)
 			.into_iter()
 			.map(|v| Tick { at: s.px(v), text: tick_text(v, y2r) })
@@ -1333,7 +1333,7 @@ pub fn rows_between(data: &Data, scene: &Scene, a: f32, b: f32) -> std::ops::Ran
 			last = row;
 		}
 	}
-	first.map_or(0..0, |f| f..last + 1)
+	first.map_or_default(|f| f..last + 1)
 }
 
 /// Colors an exported plot is drawn in (the theme's, resolved).
@@ -1613,8 +1613,8 @@ mod tests {
 		let hours = time_ticks(day, day + 86_400.0, 6);
 		assert!(
 			hours
-				.windows(2)
-				.all(|w| w[1] - w[0] == 14_400.0 || w[1] - w[0] == 21_600.0),
+				.array_windows()
+				.all(|&[a, b]| b - a == 14_400.0 || b - a == 21_600.0),
 			"{hours:?}"
 		);
 		// Month starts across two years.
@@ -1658,7 +1658,7 @@ mod tests {
 			.collect();
 		let rows = decimate(&x, &y, [0.0, f64::from(n)], 500);
 		assert!(rows.len() <= 500 * 4 + 4, "{}", rows.len());
-		assert!(rows.windows(2).all(|w| w[0] < w[1]), "row order");
+		assert!(rows.is_sorted_by(|a, b| a < b), "row order");
 		assert!(rows.contains(&25_123), "the spike survives");
 		assert_eq!(rows.first(), Some(&0));
 		assert_eq!(rows.last(), Some(&(n as usize - 1)));

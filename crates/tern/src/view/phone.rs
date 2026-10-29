@@ -868,7 +868,7 @@ fn sync_drawer(app: &mut Tern) {
 		list_space(ui, d.spaces, space);
 	}
 	ui.set_attr(d.parked, "hidden", next.parked == 0);
-	ui.set_text(d.pcount, &next.parked.to_string());
+	ui.set_text(d.pcount, next.parked.format_into(&mut std::fmt::NumBuffer::new()));
 	ui.set_text(
 		d.hosts,
 		&if next.hosts > 0 {

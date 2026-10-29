@@ -983,16 +983,15 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	let process = matches!(host, Host::Process(_));
 	let (claimed, handoff): (_, Option<wire::Handoff>) = match host {
 		#[cfg(unix)]
-		Host::Process(Some(path)) => match handoff::take(path) {
-			Some(taken) => match transport::adopt(socket, taken.lock, taken.listener) {
+		Host::Process(Some(path)) if let Some(taken) = handoff::take(path) => {
+			match transport::adopt(socket, taken.lock, taken.listener) {
 				Ok(claimed) => (Some(claimed), Some(taken)),
 				Err(error) => {
 					tracing::error!(error = %error, "cannot take over the daemon's socket");
 					handoff::release(&taken);
 					(transport::bind(socket)?, None)
 				},
-			},
-			None => (transport::bind(socket)?, None),
+			}
 		},
 		_ => (transport::bind(socket)?, None),
 	};
@@ -3731,16 +3730,7 @@ impl Daemon {
 	/// (`park`) for a reconnect to adopt, releasing her lease, or is retired.
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn carly_release(&mut self, held: impl Fn((u64, u64)) -> bool, park: bool) {
-		let keys: Vec<CarlyKey> = self
-			.carlys
-			.iter()
-			.filter(|(_, hosted)| held(hosted.holder))
-			.map(|(key, _)| key.clone())
-			.collect();
-		for key in keys {
-			let Some(mut hosted) = self.carlys.remove(&key) else {
-				continue;
-			};
+		for (key, mut hosted) in self.carlys.extract_if(|_, hosted| held(hosted.holder)) {
 			if !park {
 				retire(vec![hosted]);
 				continue;
@@ -3938,7 +3928,7 @@ impl Daemon {
 		}
 		client.since = SystemTime::now()
 			.duration_since(SystemTime::UNIX_EPOCH)
-			.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+			.map_or_default(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
 		let ids = self.next_block;
 		self.next_block += ID_BLOCK;
 		client.next_id = ids;
@@ -6501,7 +6491,7 @@ done
 		run_until(&mut daemon, &wakeup, &[&first], |_, seen| {
 			seen[0].iter().any(|r| {
 				matches!(r, Reply::Output { pane: p, bytes } if *p == pane
-					&& bytes.windows(5).any(|w| w == b" done"))
+					&& bytes.array_windows().any(|w| w == b" done"))
 			})
 		});
 		thread::sleep(Duration::from_millis(400));

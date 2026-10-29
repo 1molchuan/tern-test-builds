@@ -497,15 +497,13 @@ impl Document {
 	/// asked: a load of its address, history commands, a focus change, a
 	/// still, the Web Inspector.
 	pub fn take_web_requests(&mut self, node: NodeId) -> WebRequests {
-		self
-			.web_slot_mut(node)
-			.map_or_else(WebRequests::default, |slot| WebRequests {
-				load:     std::mem::take(&mut slot.load),
-				navs:     std::mem::take(&mut slot.navs),
-				focus:    slot.focus.take(),
-				snapshot: std::mem::take(&mut slot.snapshot),
-				inspect:  std::mem::take(&mut slot.inspect),
-			})
+		self.web_slot_mut(node).map_or_default(|slot| WebRequests {
+			load:     std::mem::take(&mut slot.load),
+			navs:     std::mem::take(&mut slot.navs),
+			focus:    slot.focus.take(),
+			snapshot: std::mem::take(&mut slot.snapshot),
+			inspect:  std::mem::take(&mut slot.inspect),
+		})
 	}
 
 	/// Takes the stores whose website data the driver is to erase

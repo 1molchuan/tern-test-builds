@@ -879,7 +879,7 @@ impl Screen {
 		let row = usize::from(row);
 		self
 			.visible_line(row)
-			.map_or_else(Vec::new, |line| Self::line_runs(line, self.selection, self.abs_row(row)))
+			.map_or_default(|line| Self::line_runs(line, self.selection, self.abs_row(row)))
 	}
 
 	/// The runs of `line`, absolute line `abs`, with `selection` highlighted
@@ -894,7 +894,7 @@ impl Screen {
 			.enumerate()
 			.rposition(|(col, cell)| !cell.is_default_blank() || selected(col))
 			// A wide character's spacer, a default blank itself, goes with it.
-			.map_or(0, |last| {
+			.map_or_default(|last| {
 				let wide = line.cells()[last].width() == Width::Wide;
 				(last + 1 + usize::from(wide)).min(line.cells().len())
 			});
@@ -1020,8 +1020,8 @@ impl Screen {
 			// writing into the destination scrollback until the source reaches
 			// its grid, so the rows before that point are the new scrollback.
 			(
-				history_len + main_saved.map_or(0, |saved| saved.0),
-				main_saved.map_or(0, |saved| saved.1),
+				history_len + main_saved.map_or_default(|saved| saved.0),
+				main_saved.map_or_default(|saved| saved.1),
 			),
 			(history_len + cursor.0, cursor.1),
 			(history_len, 0),
@@ -1034,7 +1034,7 @@ impl Screen {
 			self
 				.history
 				.rposition(reflow::has_content)
-				.map_or(0, |row| row + 1)
+				.map_or_default(|row| row + 1)
 		};
 		let end = reflow::content_end(content, &track, |row| match row.checked_sub(history_len) {
 			Some(row) => main_grid.get(row),
@@ -1148,8 +1148,8 @@ impl Screen {
 			saved
 		});
 		self.saved[1] = self.saved[1].map(|mut saved| {
-			saved.cursor.row = alt_saved.map_or(0, |saved| saved.0).min(rows - 1);
-			saved.cursor.col = alt_saved.map_or(0, |saved| saved.1).min(cols - 1);
+			saved.cursor.row = alt_saved.map_or_default(|saved| saved.0).min(rows - 1);
+			saved.cursor.col = alt_saved.map_or_default(|saved| saved.1).min(cols - 1);
 			saved
 		});
 		self.top = 0;
@@ -1310,10 +1310,7 @@ impl Screen {
 	/// ([`Screen::set_surface_answers_apart`]); empty otherwise, where they
 	/// are among [`Screen::take_replies`].
 	pub fn take_surface_answers(&mut self) -> Vec<u8> {
-		self
-			.surface_answers
-			.as_mut()
-			.map_or_else(Vec::new, std::mem::take)
+		self.surface_answers.as_mut().map_or_default(std::mem::take)
 	}
 
 	/// Queues a `kitten ssh` request. A screen nobody answers for (a
@@ -2064,7 +2061,9 @@ fn blank_grid(cols: usize, rows: usize) -> VecDeque<Line> {
 
 /// Tab stops every 8 columns.
 fn default_tabs(cols: usize) -> Vec<bool> {
-	(0..cols).map(|col| col % 8 == 0 && col > 0).collect()
+	(0..cols)
+		.map(|col| col.is_multiple_of(8) && col > 0)
+		.collect()
 }
 
 /// The tab stops for a `cols`-wide screen: the old stops that still fit, with

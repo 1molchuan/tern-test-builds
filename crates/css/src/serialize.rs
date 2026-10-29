@@ -861,21 +861,7 @@ impl Value {
 	/// numbers the property gives a unit ([`Property::coerce`]).
 	#[must_use]
 	pub fn css(&self, property: Property) -> impl Display + '_ {
-		ValueCss { value: self, property: Some(property) }
-	}
-}
-
-/// A value serialized for an optional property.
-struct ValueCss<'a> {
-	/// The value.
-	value:    &'a Value,
-	/// The property whose grammar the text follows, if known.
-	property: Option<Property>,
-}
-
-impl Display for ValueCss<'_> {
-	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-		write_value(self.value, self.property, f)
+		fmt::from_fn(move |f| write_value(self, Some(property), f))
 	}
 }
 

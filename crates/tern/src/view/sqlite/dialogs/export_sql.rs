@@ -298,7 +298,7 @@ impl ExportSql {
 				.columns
 				.iter()
 				.find(|(n, _)| n == t)
-				.map_or(&[][..], |(_, c)| c.as_slice());
+				.map_or_default(|(_, c)| c.as_slice());
 			(t.as_str(), columns)
 		});
 		sketch(self.choices, first, tables.len().saturating_sub(1))
@@ -486,8 +486,7 @@ pub(super) fn accept(app: &mut Tern, id: u64, path: Option<PathBuf>) {
 	let (name, directory) = match (tables.as_slice(), &db) {
 		([one], _) => (Some(format!("{one}.sql")), None),
 		(_, Some(db)) if all => (
-			db.file_name()
-				.map(|n| format!("{}.sql", n.to_string_lossy())),
+			db.file_name().map(|n| format!("{}.sql", n.display())),
 			db.parent().map(Path::to_path_buf),
 		),
 		_ => (None, None),

@@ -214,7 +214,7 @@ impl Images {
 		let next = u32::try_from(self.list.len()).unwrap_or(u32::MAX);
 		let at = *self
 			.by_image
-			.entry(Arc::as_ptr(&texture.image) as usize)
+			.entry(Arc::as_ptr(&texture.image).addr())
 			.or_insert_with(|| {
 				self.list.push(Arc::clone(&texture.image));
 				next
@@ -228,7 +228,7 @@ impl Images {
 		let MapSource::Pixels(pixels) = &map.source else {
 			return None;
 		};
-		let key = Arc::as_ptr(pixels) as usize;
+		let key = Arc::as_ptr(pixels).addr();
 		if let Some(&loaded) = self.embedded.get(&key) {
 			return loaded;
 		}
@@ -689,7 +689,7 @@ impl Geometry<StdOps> for Faces<'_> {
 
 	fn set_tangent(&mut self, tangent: Option<TangentSpace>, face: usize, vert: usize) {
 		if let Some(slot) = self.out.get_mut(face * 3 + vert) {
-			*slot = tangent.map_or([0.0; 4], |t| t.tangent_encoded());
+			*slot = tangent.map_or_default(|t| t.tangent_encoded());
 		}
 	}
 }
@@ -790,7 +790,7 @@ fn material(
 ) -> ModelMaterial {
 	let diffuse_map = loaded[0].and(m.diffuse_map.as_ref());
 	let vrml = diffuse_map.is_some_and(|map| map.blend == Blend::Vrml);
-	let components = loaded[0].map_or(0, |l| l.components);
+	let components = loaded[0].map_or_default(|l| l.components);
 	// VRML97 Table 4.5: an RGB(A) image replaces the diffuse and the colors.
 	let replaces = vrml && components >= 3;
 	// Table 4.6: an image with alpha replaces the transparency.

@@ -1377,7 +1377,7 @@ mod tests {
 	fn cell(row: &Value, col: &str) -> String {
 		row["cells"][col]
 			.as_array()
-			.map_or_else(String::new, |spans| spans.iter().filter_map(|s| s["t"].as_str()).collect())
+			.map_or_default(|spans| spans.iter().filter_map(|s| s["t"].as_str()).collect())
 	}
 
 	fn styles(row: &Value, col: &str) -> Vec<String> {

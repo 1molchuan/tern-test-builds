@@ -415,7 +415,7 @@ fn chisel(at: DVec2, o: f64, corner: f64, turn: DVec2) -> Vec<DVec2> {
 	geom::rounded_contours(2.0 * o, 2.0 * o, corner)
 		.into_iter()
 		.next()
-		.map_or_else(Vec::new, |contour| {
+		.map_or_default(|contour| {
 			contour
 				.points
 				.iter()

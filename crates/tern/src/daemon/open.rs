@@ -383,7 +383,7 @@ impl Listener {
 	pub fn start(wake: Wake) -> io::Result<Self> {
 		let nonce = SystemTime::now()
 			.duration_since(SystemTime::UNIX_EPOCH)
-			.map_or(0, |d| d.subsec_nanos());
+			.map_or_default(|d| d.subsec_nanos());
 		let dir = std::env::temp_dir().join(format!("tern-{}-{nonce:08x}", std::process::id()));
 		// Pipes live apart from the filesystem on Windows.
 		let socket = if cfg!(windows) {

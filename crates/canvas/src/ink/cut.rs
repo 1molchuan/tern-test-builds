@@ -32,8 +32,7 @@ pub fn cut(
 	if !touched {
 		run.push(first);
 	}
-	for w in points.windows(2) {
-		let (p, q) = (w[0], w[1]);
+	for &[p, q] in points.array_windows() {
 		let (pp, pq) = (pos(p), pos(q));
 		let outside_box = pp.min(pq).cmpgt(hi).any() || pp.max(pq).cmplt(lo).any();
 		let erased = if outside_box {
@@ -127,5 +126,7 @@ fn lerp(p: InkPoint, q: InkPoint, t: f64) -> InkPoint {
 
 /// A run's length along its points.
 fn length(run: &[InkPoint]) -> f64 {
-	run.windows(2).map(|w| pos(w[0]).distance(pos(w[1]))).sum()
+	run.array_windows()
+		.map(|&[a, b]| pos(a).distance(pos(b)))
+		.sum()
 }

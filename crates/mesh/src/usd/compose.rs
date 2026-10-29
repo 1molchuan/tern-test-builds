@@ -332,7 +332,7 @@ impl<'r, 'a> Stage<'r, 'a> {
 		let meta = loaded.layer.meta();
 		let subs: Vec<Box<str>> = field(meta, "subLayers")
 			.and_then(Value::tokens)
-			.map_or_else(Vec::new, Cow::into_owned);
+			.map_or_default(Cow::into_owned);
 		let offsets = match field(meta, "subLayerOffsets") {
 			Some(Value::Offsets(o)) => o.clone(),
 			_ => Vec::new(),

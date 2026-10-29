@@ -196,7 +196,7 @@ impl<T> RowCache<T> {
 		if visible.is_empty() || self.missing(visible.clone()).is_empty() {
 			return None;
 		}
-		let center = visible.start + (visible.end - visible.start) / 2;
+		let center = visible.start.midpoint(visible.end);
 		let half = chunk / 2;
 		let start = center.saturating_sub(half).min(visible.start);
 		let mut end = start.saturating_add(chunk).max(visible.end);

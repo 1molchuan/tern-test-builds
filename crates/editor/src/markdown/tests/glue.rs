@@ -234,7 +234,7 @@ fn the_host_caret_style_shapes_the_caret() {
 	let (md, ui, _) = app.parts();
 	md.set_cursor(ui, block);
 	after(&mut app, 16.0);
-	let w = app.md().overlay.borrow().caret.map_or(0.0, |c| c.w);
+	let w = app.md().overlay.borrow().caret.map_or_default(|c| c.w);
 	assert!(w > 6.0, "a block as wide as `W`: {w}");
 }
 
@@ -272,7 +272,7 @@ fn git_changes_mark_the_margin_and_the_caret_steps_between_them() {
 		.iter()
 		.map(|m| m.0)
 		.collect();
-	assert!(marks.windows(2).all(|w| w[0].y < w[1].y), "in document order: {marks:?}");
+	assert!(marks.is_sorted_by(|a, b| a.y < b.y), "in document order: {marks:?}");
 	assert!(marks[0].h > 4.0 && marks[2].h > 4.0, "bars span their blocks: {marks:?}");
 
 	goto(&mut app, 0);

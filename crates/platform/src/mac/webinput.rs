@@ -82,7 +82,7 @@ thread_local! {
 
 /// The address a page's view is known by in this module's registries.
 fn address<T>(web: &T) -> usize {
-	std::ptr::from_ref(web).cast::<()>() as usize
+	std::ptr::from_ref(web).addr()
 }
 
 /// Whether the context menu `web`'s page asks for now comes from a played
@@ -481,7 +481,7 @@ impl Player {
 				// `WebKit` reads as the window point: place it there.
 				let top = NSScreen::screens(web.mtm())
 					.firstObject()
-					.map_or(0.0, |screen| screen.frame().size.height);
+					.map_or_default(|screen| screen.frame().size.height);
 				let cg = CGEvent::new_scroll_wheel_event2(
 					None,
 					CGScrollEventUnit::Pixel,

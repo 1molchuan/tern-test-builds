@@ -216,7 +216,7 @@ struct Ascii<'a> {
 impl<'a> Ascii<'a> {
 	/// Views `path`, which must be ASCII.
 	fn new(path: &'a [u8]) -> Self {
-		Self { path, name: memrchr(b'/', path).map_or(0, |i| i + 1) }
+		Self { path, name: memrchr(b'/', path).map_or_default(|i| i + 1) }
 	}
 }
 

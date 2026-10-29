@@ -564,7 +564,7 @@ fn cell_at(ui: &mut Ui<Tern>, grid: &Grid, screen: &Screen, x: f32, y: f32) -> O
 	} else {
 		let (mut lo, mut hi) = (0, rows);
 		while lo + 1 < hi {
-			let mid = lo + (hi - lo) / 2;
+			let mid = lo.midpoint(hi);
 			if on(ui, mid)?.0 {
 				lo = mid;
 			} else {

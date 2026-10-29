@@ -65,8 +65,9 @@ impl Us {
 		let [_, _, mut locked] = self.mods.get();
 		if let Some(i) = MODIFIER_KEYS.iter().position(|&(key, _)| key == code) {
 			let bit = 1 << i;
-			let keys = self.down.get();
-			self.down.set(if down { keys | bit } else { keys & !bit });
+			self
+				.down
+				.update(|keys| if down { keys | bit } else { keys & !bit });
 		} else if down && let Some(&(_, lock)) = LOCK_KEYS.iter().find(|&&(key, _)| key == code) {
 			locked ^= lock;
 		}

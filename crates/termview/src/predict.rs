@@ -952,7 +952,7 @@ impl Cells {
 			.slots
 			.iter()
 			.rposition(|s| !matches!(s, Slot::Cell(run) if *run == blank(run.col)))
-			.map_or(0, |last| last + 1);
+			.map_or_default(|last| last + 1);
 		let mut out: Vec<Run> = Vec::new();
 		let mut kept: Option<usize> = None;
 		for slot in self.slots.into_iter().take(end) {
@@ -1055,7 +1055,7 @@ mod tests {
 	/// Judges `p` once every echo from before `now` is overdue; returns
 	/// that time.
 	fn settle(p: &mut Predictor, screen: &Screen, now: f64) -> f64 {
-		let later = now + patience(p.echo.map_or(0.0, |e| e.srtt)) + 1.0;
+		let later = now + patience(p.echo.map_or_default(|e| e.srtt)) + 1.0;
 		p.cull(screen, later);
 		later
 	}

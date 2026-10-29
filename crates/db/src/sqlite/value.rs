@@ -110,9 +110,8 @@ impl Value {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn encoded(&self, encoding: Option<&'static encoding_rs::Encoding>) -> Encoded<'_> {
 		let text = match self {
-			Self::Text(s) => match encode_text(s, encoding) {
-				std::borrow::Cow::Owned(bytes) => Some(bytes),
-				std::borrow::Cow::Borrowed(_) => None,
+			Self::Text(s) if let std::borrow::Cow::Owned(bytes) = encode_text(s, encoding) => {
+				Some(bytes)
 			},
 			_ => None,
 		};
@@ -133,9 +132,12 @@ pub fn encode_text<'a>(
 ) -> std::borrow::Cow<'a, [u8]> {
 	use std::borrow::Cow;
 	match encoding {
-		Some(encoding) if encoding != encoding_rs::UTF_8 => match encoding.encode(text).0 {
-			Cow::Owned(bytes) if bytes != text.as_bytes() => Cow::Owned(bytes),
-			_ => Cow::Borrowed(text.as_bytes()),
+		Some(encoding)
+			if encoding != encoding_rs::UTF_8
+				&& let Cow::Owned(bytes) = encoding.encode(text).0
+				&& bytes != text.as_bytes() =>
+		{
+			Cow::Owned(bytes)
 		},
 		_ => Cow::Borrowed(text.as_bytes()),
 	}

@@ -731,13 +731,10 @@ impl Histories {
 		};
 		apply(reply);
 		self.shown.insert(pane);
-		if self.held.iter().any(|r| history_of(r) == Some(pane)) {
-			let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held)
-				.into_iter()
-				.partition(|r| history_of(r) == Some(pane));
-			self.held = later;
-			now.into_iter().for_each(apply);
-		}
+		self
+			.held
+			.extract_if(.., |r| history_of(r) == Some(pane))
+			.for_each(apply);
 	}
 }
 

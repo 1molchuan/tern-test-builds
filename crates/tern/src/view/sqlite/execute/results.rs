@@ -241,7 +241,7 @@ impl GridModel for Fixed<'_> {
 	}
 
 	fn header(&self, col: usize) -> Header<'_> {
-		Header::new(self.rows.columns.get(col).map_or("", String::as_str))
+		Header::new(self.rows.columns.get(col).map_or_default(String::as_str))
 	}
 
 	fn cell(&self, row: usize, col: usize) -> Cell<'_> {
@@ -428,8 +428,8 @@ pub fn sync(
 	}
 	ui.toggle_class(res.save, "dis", !has);
 	let identity = match &tab.results {
-		Results::Query { model, .. } => std::ptr::from_ref::<QueryModel>(model.as_ref()) as usize,
-		Results::Rows(rows) => std::ptr::from_ref::<Rows>(rows) as usize,
+		Results::Query { model, .. } => std::ptr::from_ref::<QueryModel>(model.as_ref()).addr(),
+		Results::Rows(rows) => std::ptr::from_ref::<Rows>(rows).addr(),
 		Results::None => 0,
 	};
 	let fit = has && res.fitted != Some((tab.key, identity)) && !tab.results.columns().is_empty();
@@ -519,7 +519,7 @@ struct Copied<'a>(&'a Results);
 
 impl clipboard::Source for Copied<'_> {
 	fn name(&self, col: usize) -> Cow<'_, str> {
-		Cow::Borrowed(self.0.columns().get(col).map_or("", String::as_str))
+		Cow::Borrowed(self.0.columns().get(col).map_or_default(String::as_str))
 	}
 
 	fn value(&self, row: usize, col: usize) -> Option<&Value> {

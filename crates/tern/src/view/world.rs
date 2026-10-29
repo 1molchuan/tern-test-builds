@@ -1156,7 +1156,7 @@ impl Launch {
 						if std::fs::metadata(&candidate).is_ok_and(|m| m.is_file()) {
 							let parent = candidate
 								.parent()
-								.filter(|p| !p.as_os_str().is_empty())
+								.filter(|p| !p.is_empty())
 								.map_or_else(|| PathBuf::from("."), Path::to_path_buf);
 							launch.target = Some(parent);
 							launch.file = Some((candidate, line, col));

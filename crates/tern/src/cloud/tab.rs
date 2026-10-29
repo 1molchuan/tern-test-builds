@@ -271,12 +271,12 @@ fn under(base: &str, relative: Option<&Path>) -> String {
 	let mut out = base.to_owned();
 	for component in relative.components() {
 		match component {
-			Component::Normal(part) => match part.to_str() {
-				Some(part) if !part.is_empty() => {
-					out.push('/');
-					out.push_str(part);
-				},
-				_ => return base.to_owned(),
+			Component::Normal(part)
+				if let Some(part) = part.to_str()
+					&& !part.is_empty() =>
+			{
+				out.push('/');
+				out.push_str(part);
 			},
 			Component::CurDir => {},
 			_ => return base.to_owned(),
@@ -291,8 +291,8 @@ pub fn size_for(limits: Limits, default: MachineSize) -> MachineSize {
 	if limits.is_none() {
 		return default;
 	}
-	let cpus = limits.cpus.map_or(0, |c| c.get());
-	let memory = limits.memory_mib.map_or(0, |m| m.get());
+	let cpus = limits.cpus.map_or_default(|c| c.get());
+	let memory = limits.memory_mib.map_or_default(|m| m.get());
 	MachineSize::ALL
 		.into_iter()
 		.find(|size| cpus <= size.vcpus() && memory <= size.memory_mib())

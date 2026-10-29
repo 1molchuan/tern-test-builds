@@ -92,7 +92,9 @@ impl SideState {
 
 	/// Line `index` without its `\n`.
 	fn line(&self, index: usize) -> &[u8] {
-		let start = index.checked_sub(1).map_or(0, |prev| self.line_ends[prev]);
+		let start = index
+			.checked_sub(1)
+			.map_or_default(|prev| self.line_ends[prev]);
 		let line = &self.bytes[start..self.line_ends[index]];
 		line.strip_suffix(b"\n").unwrap_or(line)
 	}

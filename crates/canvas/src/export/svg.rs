@@ -105,7 +105,7 @@ pub(super) fn write(
 	body.insert_str(0, &svg);
 	body.push_str("</svg>");
 	let svg = body;
-	let faces = w.faces.map_or_else(Vec::new, |f| f.found);
+	let faces = w.faces.map_or_default(|f| f.found);
 	Ok(Written { svg, view, faces })
 }
 

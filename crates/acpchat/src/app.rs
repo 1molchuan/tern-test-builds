@@ -378,9 +378,8 @@ impl Scope {
 	fn of(scope: &acp::ElicitationScope) -> Self {
 		match scope {
 			acp::ElicitationScope::Session(s) => Self::Session(s.session_id.0.to_string()),
-			acp::ElicitationScope::Request(r) => match &r.request_id {
-				acp::RequestId::Number(n) => u64::try_from(*n).map_or(Self::Unscoped, Self::Request),
-				_ => Self::Unscoped,
+			acp::ElicitationScope::Request(r) if let acp::RequestId::Number(n) = &r.request_id => {
+				u64::try_from(*n).map_or(Self::Unscoped, Self::Request)
 			},
 			_ => Self::Unscoped,
 		}
@@ -852,10 +851,10 @@ fn merge_methods(methods: &mut Vec<acp::AuthMethod>, carried: Vec<acp::AuthMetho
 /// naming another session (or any while none is open) isn't; one naming
 /// none is taken as ours.
 fn turn_is_ours(params: &Value, open: Option<&acp::SessionId>) -> bool {
-	match params.get("sessionId").and_then(Value::as_str) {
-		Some(id) => open.is_some_and(|open| &*open.0 == id),
-		None => true,
-	}
+	params
+		.get("sessionId")
+		.and_then(Value::as_str)
+		.is_none_or(|id| open.is_some_and(|open| &*open.0 == id))
 }
 
 /// How a turn that ended `end` settles the program status: stopped,
@@ -1133,7 +1132,7 @@ const fn taken(outcome: Option<SteerOutcome>) -> bool {
 impl App {
 	/// The chat for `launch`, its welcome card on screen.
 	fn new(launch: Launch, options: Options, ui: &mut Ui) -> Self {
-		let history = History::path().map_or_else(History::default, History::load);
+		let history = History::path().map_or_default(History::load);
 		let logo = view::welcome::logo_svg(&launch.agent.icon).and_then(|bytes| {
 			let id = ui.tern.blob(bytes.clone(), Some("image/svg+xml")).ok()?;
 			Some((bytes, id))
@@ -1659,14 +1658,10 @@ impl App {
 	/// other one is dropped and the first of this one fetched.
 	fn rescope(&mut self, scope: overlay::Scope) {
 		self.scope = scope;
-		let stale: Vec<u64> = self
+		let stale = self
 			.pending
-			.iter()
-			.filter(|(_, r)| matches!(r.what, Pending::Sessions))
-			.map(|(id, _)| *id)
-			.collect();
-		for id in stale {
-			self.pending.remove(&id);
+			.extract_if(|_, r| matches!(r.what, Pending::Sessions));
+		for (id, _) in stale {
 			if let Some(client) = &self.client {
 				client.cancel_request(id);
 			}
@@ -3558,7 +3553,7 @@ impl App {
 				.available_modes
 				.iter()
 				.position(|m| Some(&*m.id.0) == current);
-			let next = at.map_or(0, |i| (i + 1) % modes.available_modes.len());
+			let next = at.map_or_default(|i| (i + 1) % modes.available_modes.len());
 			let id = modes.available_modes[next].id.clone();
 			return self.set_mode(id);
 		}

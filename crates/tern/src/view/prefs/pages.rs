@@ -929,10 +929,10 @@ fn omp_folder(app: &mut Tern, sec: NodeId) {
 	let automatic = crate::themes::Source::automatic();
 	let placeholder = automatic
 		.as_ref()
-		.map_or_else(String::new, |s| pathpick::tilde(&s.dir, home.as_deref()));
+		.map_or_default(|s| pathpick::tilde(&s.dir, home.as_deref()));
 	let profile = automatic
 		.and_then(|s| s.profile)
-		.map_or_else(String::new, |name| format!(" (omp profile {name})"));
+		.map_or_default(|name| format!(" (omp profile {name})"));
 	let android = if cfg!(target_os = "android") {
 		" Termux's home is private to Termux: keep omp's folder in shared storage (/sdcard/omp), \
 		 link ~/.omp/agent to it in Termux, name it here and allow all files access."

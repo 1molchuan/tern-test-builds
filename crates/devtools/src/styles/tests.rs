@@ -55,7 +55,7 @@ fn source(doc: &Document, name: &str) -> String {
 	doc.sheets()
 		.into_iter()
 		.find(|s| s.name == name)
-		.map_or_else(String::new, |s| s.source.to_owned())
+		.map_or_default(|s| s.source.to_owned())
 }
 
 /// A computed value of `node`.

@@ -525,7 +525,7 @@ mod tests {
 			assert!(pdf[offset..].starts_with(head.as_bytes()), "object {n} at its offset");
 			let rest = &pdf[offset + head.len()..];
 			let end = rest
-				.windows(7)
+				.array_windows()
 				.position(|w| w == b"endobj\n")
 				.expect("endobj");
 			bodies.push(String::from_utf8_lossy(&rest[..end]).into_owned());

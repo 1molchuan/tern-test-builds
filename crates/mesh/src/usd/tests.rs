@@ -971,7 +971,7 @@ fn encode_ints(values: &[i32]) -> Vec<u8> {
 	let common = counts
 		.iter()
 		.max_by_key(|(_, c)| **c)
-		.map_or(0, |(d, _)| *d);
+		.map_or_default(|(d, _)| *d);
 	let mut out = common.to_le_bytes().to_vec();
 	let mut codes = vec![0u8; values.len().div_ceil(4)];
 	let mut rest = Vec::new();

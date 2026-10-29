@@ -860,9 +860,9 @@ mod tests {
 	fn held(core: &mut Core, corners: &[DVec2]) {
 		let mut tool = super::super::draw::Draw::new(crate::model::Pen::Ink);
 		let mut points = vec![corners[0]];
-		for w in corners.windows(2) {
-			let n = (w[0].distance(w[1]) / 10.0).ceil().max(1.0) as usize;
-			points.extend((1..=n).map(|i| w[0].lerp(w[1], i as f64 / n as f64)));
+		for &[a, b] in corners.array_windows() {
+			let n = (a.distance(b) / 10.0).ceil().max(1.0) as usize;
+			points.extend((1..=n).map(|i| a.lerp(b, i as f64 / n as f64)));
 		}
 		let pen = |p: DVec2, time: f64| crate::editor::Pointer {
 			pressure: 0.6,
@@ -1147,8 +1147,8 @@ mod tests {
 		let path = geom::flatten::flatten(&geom::route(&a), 0.1);
 		let near = path[0]
 			.points
-			.windows(2)
-			.map(|w| geom::flatten::segment_distance(DVec2::new(100.0, 60.0), w[0], w[1]))
+			.array_windows()
+			.map(|&[a, b]| geom::flatten::segment_distance(DVec2::new(100.0, 60.0), a, b))
 			.fold(f64::INFINITY, f64::min);
 		assert!(near < 0.2, "the curve passes the handle: {near}");
 		handle.drag(&mut core, DVec2::new(100.0, 4.0), NONE);

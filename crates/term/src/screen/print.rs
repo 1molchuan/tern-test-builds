@@ -176,7 +176,7 @@ impl Screen {
 			return;
 		};
 		let mut n = if n == 0 { 1 } else { n }.min(REP_MAX);
-		let mut unit = [0; 4];
+		let mut unit = [0; char::MAX_LEN_UTF8];
 		let unit = c.encode_utf8(&mut unit).as_bytes();
 		let per_call = BUF / unit.len();
 		let mut buf = [unit[0]; BUF];
@@ -371,7 +371,7 @@ impl Screen {
 		}
 		// Each character takes at least a byte, so a continuation this short
 		// is under the cap without counting its characters.
-		let mut joined = line.extra(origin).map_or(0, str::len);
+		let mut joined = line.extra(origin).map_or_default(str::len);
 		let mut at = 0;
 		while let Some(&lead) = bytes.get(at)
 			&& lead >= 0x80
@@ -556,7 +556,7 @@ impl Screen {
 			&& (width == Width::Wide || block.is_some_and(|block| block.width() == 2))
 			&& emoji();
 		let widens = c == VS16 && width == Width::Narrow && block.is_none() && emoji();
-		self.grid[row].push_extra(origin, c.encode_utf8(&mut [0; 4]));
+		self.grid[row].push_extra(origin, c.encode_utf8(&mut [0; char::MAX_LEN_UTF8]));
 		if widens {
 			self.widen(row, origin, state);
 		} else if narrows {
@@ -1218,23 +1218,9 @@ const fn spacer_for(cell: Cell) -> Cell {
 /// Decodes an OSC 66 payload: invalid UTF-8 is dropped and C0 and C1 control
 fn decode_safe_utf8(bytes: &[u8]) -> String {
 	let mut out = String::with_capacity(bytes.len());
-	let mut rest = bytes;
-	while !rest.is_empty() {
-		match std::str::from_utf8(rest) {
-			Ok(text) => {
-				push_visible(&mut out, text);
-				break;
-			},
-			Err(error) => {
-				if let Ok(text) = std::str::from_utf8(&rest[..error.valid_up_to()]) {
-					push_visible(&mut out, text);
-				}
-				let Some(len) = error.error_len() else {
-					break; // an incomplete sequence at the end is dropped
-				};
-				rest = &rest[error.valid_up_to() + len..];
-			},
-		}
+	// Invalid sequences, an incomplete one at the end included, are dropped.
+	for chunk in bytes.utf8_chunks() {
+		push_visible(&mut out, chunk.valid());
 	}
 	out
 }

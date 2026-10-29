@@ -147,8 +147,7 @@ fn watched(repo: &GitRepo) -> Vec<PathBuf> {
 /// endings were converted (LF stored, CRLF checked out).
 fn decode(bytes: Vec<u8>, text: TextMeta) -> (String, bool) {
 	let mut s = if std::ptr::eq(text.encoding, UTF_8) {
-		let s = String::from_utf8(bytes)
-			.unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+		let s = String::from_utf8_lossy_owned(bytes);
 		match s.strip_prefix('\u{feff}') {
 			Some(rest) => rest.to_owned(),
 			None => s,

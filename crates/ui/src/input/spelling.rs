@@ -130,7 +130,7 @@ fn request(doc: &mut Document, node: NodeId) {
 		return;
 	}
 	let input = &mut doc.node_mut(node).input;
-	input.spelling.get_or_insert_with(Box::default);
+	input.spelling.get_or_insert_default();
 	let queued = &mut doc.input.spelling.queued;
 	if !queued.contains(&node) {
 		queued.push(node);
@@ -403,7 +403,7 @@ impl Document {
 			end = end.max(r.end);
 			apart
 		});
-		let state = input.spelling.get_or_insert_with(Box::default);
+		let state = input.spelling.get_or_insert_default();
 		if state.ranges != ranges {
 			state.ranges = ranges;
 			self.mark_paint(field);

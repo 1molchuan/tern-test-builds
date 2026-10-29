@@ -572,9 +572,9 @@ fn prop_of<'t, 'a>(node: Node<'t, 'a>) -> Option<Prop<'t, 'a>> {
 /// An object name without its class: `Cube\0\x01Model` (binary) and
 /// `Model::Cube` (ASCII) are both `Cube`.
 pub fn display_name(full: &[u8]) -> &[u8] {
-	if let Some(i) = full.windows(2).position(|w| w == b"\0\x01") {
+	if let Some(i) = full.array_windows().position(|w| w == b"\0\x01") {
 		&full[..i]
-	} else if let Some(i) = full.windows(2).position(|w| w == b"::") {
+	} else if let Some(i) = full.array_windows().position(|w| w == b"::") {
 		&full[i + 2..]
 	} else {
 		full

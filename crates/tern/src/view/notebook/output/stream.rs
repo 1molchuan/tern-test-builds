@@ -88,8 +88,8 @@ impl StreamView {
 		}
 		new.clone_into(&mut text);
 		let text = &*text;
-		let from = self.chunks.last().map_or(0, |c| c.range.end);
-		let mut style = self.chunks.last().map_or_else(Style::default, |c| c.end);
+		let from = self.chunks.last().map_or_default(|c| c.range.end);
+		let mut style = self.chunks.last().map_or_default(|c| c.end);
 		let ranges = split(text, from);
 		let total = self.chunks.iter().map(|c| c.lines).sum::<usize>()
 			+ ranges.iter().map(|(_, lines)| lines).sum::<usize>();

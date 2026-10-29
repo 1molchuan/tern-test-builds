@@ -737,7 +737,7 @@ impl StyledRun {
 					let color = match codes.next() {
 						Some(5) => codes.next().map(|i| Color::Indexed(i.min(255) as u8)),
 						Some(2) => {
-							let mut c = || codes.next().map_or(0, |v| v.min(255) as u8);
+							let mut c = || codes.next().map_or_default(|v| v.min(255) as u8);
 							Some(Color::Rgb(Rgb8::new(c(), c(), c())))
 						},
 						_ => None,
@@ -996,7 +996,7 @@ impl ShapedBar {
 			indent: shaped
 				.get("indent")
 				.and_then(Value::as_u64)
-				.map_or(0, |n| u16::try_from(n).unwrap_or(u16::MAX)),
+				.map_or_default(|n| u16::try_from(n).unwrap_or(u16::MAX)),
 			end:    text("end"),
 			form:   shaped
 				.get("shape")
@@ -1083,7 +1083,7 @@ impl StyledBar {
 			indent: styled
 				.get("indent")
 				.and_then(Value::as_u64)
-				.map_or(0, |n| u16::try_from(n).unwrap_or(u16::MAX)),
+				.map_or_default(|n| u16::try_from(n).unwrap_or(u16::MAX)),
 		}
 	}
 }

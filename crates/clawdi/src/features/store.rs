@@ -116,9 +116,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
 	if let Some(dir) = path.parent() {
 		create_dir(dir)?;
 	}
-	let mut tmp = path.to_path_buf().into_os_string();
-	tmp.push(".tmp");
-	let tmp = PathBuf::from(tmp);
+	let tmp = path.with_added_extension("tmp");
 	std::fs::write(&tmp, bytes).map_err(|source| StoreError::Io {
 		action: "write",
 		path: tmp.clone(),

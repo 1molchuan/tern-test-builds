@@ -381,10 +381,7 @@ fn bind(v: &syn::Variant, args: Vec<(String, How)>, lit: &LitStr) -> syn::Result
 				indices.push(index);
 			}
 			if let Some(f) = (0..fields.len()).find(|i| !indices.contains(i)) {
-				let field = fields[f]
-					.ident
-					.as_ref()
-					.map_or_else(String::new, ToString::to_string);
+				let field = fields[f].ident.as_ref().map_or_default(ToString::to_string);
 				return Err(error(format!("field `{field}` is no argument of the form")));
 			}
 			indices
@@ -437,9 +434,11 @@ fn option_of(ty: &Type) -> Option<Type> {
 /// The doc comment's first paragraph, its lines joined.
 fn help(attrs: &[Attribute]) -> String {
 	let docs = attrs.iter().filter_map(|a| match &a.meta {
-		Meta::NameValue(nv) if nv.path.is_ident("doc") => match &nv.value {
-			Expr::Lit(ExprLit { lit: Lit::Str(s), .. }) => Some(s.value()),
-			_ => None,
+		Meta::NameValue(nv)
+			if nv.path.is_ident("doc")
+				&& let Expr::Lit(ExprLit { lit: Lit::Str(s), .. }) = &nv.value =>
+		{
+			Some(s.value())
 		},
 		_ => None,
 	});

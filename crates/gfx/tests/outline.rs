@@ -42,7 +42,7 @@ fn covered_columns(img: &Image, y: u32) -> std::ops::Range<u32> {
 	let xs: Vec<u32> = (0..img.width)
 		.filter(|&x| img.pixel(x, y).0[3] > 0)
 		.collect();
-	xs.first().copied().unwrap_or(0)..xs.last().map_or(0, |x| x + 1)
+	xs.first().copied().unwrap_or(0)..xs.last().map_or_default(|x| x + 1)
 }
 
 #[test]

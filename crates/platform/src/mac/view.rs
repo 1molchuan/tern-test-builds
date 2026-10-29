@@ -1242,7 +1242,7 @@ impl StencilView {
 		self
 			.window()
 			.and_then(|window| window::traffic_light_metrics(&window, &iv.traffic_light_metrics))
-			.map_or(0.0, |metrics| metrics.inset(iv.config.traffic_lights_x))
+			.map_or_default(|metrics| metrics.inset(iv.config.traffic_lights_x))
 	}
 
 	/// Who draws the window's controls: AppKit in full screen; otherwise

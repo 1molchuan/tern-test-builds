@@ -10,8 +10,7 @@ use crate::map::{Marks, Pair, Run, RunKind};
 
 /// Byte offset of `part` inside `src`, when `part` points into `src`.
 pub fn offset_in(src: &str, part: &str) -> Option<usize> {
-	let at = part.as_ptr().addr().wrapping_sub(src.as_ptr().addr());
-	(at <= src.len() && part.len() <= src.len() - at).then_some(at)
+	src.substr_range(part).map(|range| range.start)
 }
 
 /// A leaf's text: `text` is the pieces joined, borrowed from the source when
@@ -33,10 +32,10 @@ impl<'a> Content<'a> {
 			[one] => return Self { text: Cow::Borrowed(one), map: Vec::new() },
 			_ => {},
 		}
-		let adjacent = parts.windows(2).all(|w| {
+		let adjacent = parts.array_windows().all(|&[p, q]| {
 			matches!(
-				(offset_in(src, w[0]), offset_in(src, w[1])),
-				(Some(a), Some(b)) if a + w[0].len() == b
+				(offset_in(src, p), offset_in(src, q)),
+				(Some(a), Some(b)) if a + p.len() == b
 			)
 		});
 		if adjacent && let (Some(first), Some(last)) = (parts.first(), parts.last()) {

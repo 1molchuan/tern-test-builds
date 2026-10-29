@@ -674,9 +674,7 @@ pub fn resolve(menu: &Menu, target: Target, app: &str) -> Vec<Entry> {
 		};
 		entries.push(entry);
 	}
-	if matches!(entries.last(), Some(Entry::Separator)) {
-		entries.pop();
-	}
+	entries.pop_if(|e| matches!(e, Entry::Separator));
 	entries
 }
 

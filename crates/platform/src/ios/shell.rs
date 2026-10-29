@@ -37,10 +37,7 @@ pub fn reveal(path: &Path) -> Result<(), HostError> {
 	}
 	let file = NSURL::from_file_path(path)
 		.ok_or_else(|| HostError::Failed(format!("{}: not a file URL", path.display())))?;
-	let address = file
-		.absoluteString()
-		.map(|a| a.to_string())
-		.unwrap_or_default();
+	let address = file.absoluteString().map_or_default(|a| a.to_string());
 	let files = address.replacen("file://", "shareddocuments://", 1);
 	open_url(&files)
 }

@@ -144,7 +144,7 @@ impl Sheet {
 		let raw = self.vars.get(name).or_else(|| tokens.get(name))?;
 		let text = css::pick_light_dark(raw, scheme);
 		let text = text.trim();
-		let Some(inner) = text.strip_prefix("var(").and_then(|t| t.strip_suffix(')')) else {
+		let Some(inner) = text.strip_circumfix("var(", ')') else {
 			return parse(text);
 		};
 		let (var, fallback) = inner

@@ -97,7 +97,7 @@ impl PutJob {
 		let mut file = if self.offset == 0 {
 			attachments(&self.target);
 			if let Some(parent) = self.target.parent()
-				&& !parent.as_os_str().is_empty()
+				&& !parent.is_empty()
 			{
 				fs::create_dir_all(parent)?;
 			}

@@ -768,12 +768,11 @@ fn sync_cards(app: &mut Tern) {
 	let park = app.session.park();
 	let (quiet, calling) = (park.quiet.len(), park.calling.len());
 	let order: Vec<u64> = park.cards().collect();
-	let gone: Vec<Card> = {
-		let cards = std::mem::take(&mut app.park.cards);
-		let (keep, gone) = cards.into_iter().partition(|c| order.contains(&c.pane));
-		app.park.cards = keep;
-		gone
-	};
+	let gone: Vec<Card> = app
+		.park
+		.cards
+		.extract_if(.., |c| !order.contains(&c.pane))
+		.collect();
 	for card in gone {
 		app.ui.remove(card.node);
 	}

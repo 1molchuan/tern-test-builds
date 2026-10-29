@@ -1179,7 +1179,7 @@ fn row(
 	match counts {
 		Some(c) if object.kind.browsable() && object.id.schema == "main" => {
 			match (c.by_name.get(&object.id.name), &c.error, c.pending.is_some()) {
-				(Some(n), ..) => ui.set_text(r.count, &n.to_string()),
+				(Some(n), ..) => ui.set_text(r.count, n.format_into(&mut std::fmt::NumBuffer::new())),
 				(None, Some(e), _) => {
 					ui.set_text(r.count, "!");
 					ui.add_class(r.count, "bad");
@@ -1411,8 +1411,8 @@ fn key(app: &mut Tern, id: u64, sheet: bool, ev: &mut Event) {
 		.and_then(|s| listing.rows.iter().position(|r| &r.key == s));
 	let last = listing.rows.len() - 1;
 	let to = match key {
-		Key::Down => at.map_or(0, |a| (a + 1).min(last)),
-		Key::Up => at.map_or(0, |a| a.saturating_sub(1)),
+		Key::Down => at.map_or_default(|a| (a + 1).min(last)),
+		Key::Up => at.map_or_default(|a| a.saturating_sub(1)),
 		Key::Home => 0,
 		Key::End => last,
 		Key::Left | Key::Right => {

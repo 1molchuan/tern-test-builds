@@ -451,7 +451,7 @@ impl Engine {
 	pub fn stage_paste(&self, text: &str, html: Option<&str>) {
 		tracing::debug!(
 			bytes = text.len(),
-			html_bytes = html.map_or(0, str::len),
+			html_bytes = html.map_or_default(str::len),
 			"web paste staged"
 		);
 		let wpe = match &self.backend {
@@ -974,14 +974,12 @@ fn sandbox_starts() -> Result<(), String> {
 		elapsed = ?started.elapsed(),
 		"sandbox probe finished"
 	);
-	if ran.is_ok_and(|status| status.success()) {
-		Ok(())
-	} else {
-		Err(String::from(
+	ran.is_ok_and(|status| status.success()).ok_or_else(|| {
+		String::from(
 			"bubblewrap cannot sandbox its web processes here \
 			 (WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 runs them unsandboxed)",
-		))
-	}
+		)
+	})
 }
 
 /// Where a page's Web Inspector is: the index of WebKit's inspector server,

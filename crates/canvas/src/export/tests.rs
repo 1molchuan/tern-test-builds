@@ -271,7 +271,11 @@ fn svg_and_png_draw_every_form() {
 				.count();
 			// A note is its paper in either look, filled or not (its shadows
 			// are blurred rects).
-			let expected = if form == Form::Note { 2 } else { usize::from(!form.is_open()) };
+			let expected = if form == Form::Note {
+				2
+			} else {
+				usize::from(!form.is_open())
+			};
 			assert_eq!(fills, expected, "{form:?} in {look:?}: {svg}");
 			let bytes = png(&doc, None, false, &Options::default(), &mut fonts(), 1.0).unwrap();
 			assert!(bytes.starts_with(b"\x89PNG"), "{form:?}");

@@ -423,7 +423,7 @@ impl Platform {
 			(shared.api.g_object_set_data)(
 				view,
 				STATE_KEY.as_ptr(),
-				std::ptr::from_ref(&*state).cast_mut().cast(),
+				(&raw const *state).cast_mut().cast(),
 			);
 			(shared.api.wpe_view_map)(view);
 		}
@@ -837,7 +837,7 @@ impl Surface {
 					let (dx, dy) = self
 						.pointer
 						.replace(Some((x, y)))
-						.map_or((0.0, 0.0), |(px, py)| (x - px, y - py));
+						.map_or_default(|(px, py)| (x - px, y - py));
 					(api.wpe_event_pointer_move_new)(
 						event::POINTER_MOVE,
 						view,

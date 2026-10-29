@@ -406,7 +406,7 @@ fn stroke(state: &State, stroke: Stroke, mut dispatch: impl FnMut(Event) -> bool
 	let chars = typed
 		.filter(|ch| !ch.is_control())
 		.or_else(|| conventions::named_characters(key))
-		.map_or_else(String::new, String::from);
+		.map_or_default(String::from);
 	let consumed =
 		dispatch(Event::Key { key, code: physical, unshifted, chars, mods, repeat, down });
 	if !down || consumed {

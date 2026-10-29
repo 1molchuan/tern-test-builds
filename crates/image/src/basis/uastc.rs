@@ -218,8 +218,8 @@ struct Bits {
 impl Bits {
 	/// The next `n` (at most 8) bits.
 	#[expect(clippy::cast_possible_truncation, reason = "masked to at most 8 bits")]
-	fn read(&mut self, n: u32) -> u8 {
-		let value = self.bits.checked_shr(self.pos).unwrap_or(0) & ((1 << n) - 1);
+	const fn read(&mut self, n: u32) -> u8 {
+		let value = self.bits.unbounded_shr(self.pos) & ((1 << n) - 1);
 		self.pos += n;
 		value as u8
 	}

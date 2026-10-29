@@ -663,7 +663,7 @@ impl Grid {
 
 	/// Hides exactly `cols` (model columns). Applied by [`Grid::refresh`].
 	pub fn set_hidden(&mut self, cols: &[usize]) {
-		let mut hidden = vec![false; self.cols.max(cols.iter().max().map_or(0, |m| m + 1))];
+		let mut hidden = vec![false; self.cols.max(cols.iter().max().map_or_default(|m| m + 1))];
 		for &c in cols {
 			hidden[c] = true;
 		}

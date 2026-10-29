@@ -380,7 +380,7 @@ fn command(spec: &Spec, root: &Path) -> Command {
 	}
 	let mut paths = vec![root.to_path_buf()];
 	if let Some(existing) = lookup(env, "PYTHONPATH") {
-		paths.extend(std::env::split_paths(&existing).filter(|path| !path.as_os_str().is_empty()));
+		paths.extend(std::env::split_paths(&existing).filter(|path| !path.is_empty()));
 	}
 	if let Ok(joined) = std::env::join_paths(paths) {
 		command.env("PYTHONPATH", joined);

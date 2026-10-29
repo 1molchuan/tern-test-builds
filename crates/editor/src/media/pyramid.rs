@@ -83,14 +83,14 @@ pub struct Live;
 impl Live {
 	/// Registers a view.
 	pub fn new() -> Self {
-		LIVE.with(|live| live.set(live.get() + 1));
+		LIVE.update(|live| live + 1);
 		Self
 	}
 }
 
 impl Drop for Live {
 	fn drop(&mut self) {
-		LIVE.with(|live| live.set(live.get().saturating_sub(1)));
+		LIVE.update(|live| live.saturating_sub(1));
 	}
 }
 
@@ -842,17 +842,9 @@ impl Pyramid {
 		self.crop = None;
 		self.asked.clear();
 		self.queue.clear();
-		let gone: Vec<Cell3> = self
-			.resident
-			.keys()
-			.filter(|&&(n, ..)| n != cover)
-			.copied()
-			.collect();
-		for cell in gone {
-			if let Some(res) = self.resident.remove(&cell) {
-				ui.remove_image(res.key);
-				self.bytes -= res.size;
-			}
+		for (_, res) in self.resident.extract_if(|&(n, ..), _| n != cover) {
+			ui.remove_image(res.key);
+			self.bytes -= res.size;
 		}
 	}
 

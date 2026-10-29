@@ -78,7 +78,7 @@ fn in_home(cx: &Cx<'_>, rest: &str) -> Option<PathBuf> {
 fn now() -> i64 {
 	SystemTime::now()
 		.duration_since(UNIX_EPOCH)
-		.map_or(0, |d| d.as_secs() as i64)
+		.map_or_default(|d| d.as_secs() as i64)
 }
 
 /// What a marker shows while its variable is set.
@@ -862,7 +862,7 @@ impl Taskwarrior {
 				"rc.report.list.columns=due.epoch",
 			];
 			cx.run_fresh("task", &args, TOOL_TIMEOUT)
-				.map_or(0, |list| next_due(&list, now))
+				.map_or_default(|list| next_due(&list, now))
 		} else {
 			0
 		};

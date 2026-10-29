@@ -231,11 +231,11 @@ fn read_mesh(body: &[u8]) -> TriMesh {
 		let mut r = Reader::new(chunk.body);
 		match chunk.id {
 			POINT_ARRAY => {
-				let count = r.u16().map_or(0, usize::from);
+				let count = r.u16().map_or_default(usize::from);
 				mesh.points = r.records(count, 12, Reader::vec3);
 			},
 			TEX_VERTS => {
-				let count = r.u16().map_or(0, usize::from);
+				let count = r.u16().map_or_default(usize::from);
 				mesh.uvs = r.records(count, 8, |r| Some([r.f32()?, r.f32()?]));
 			},
 			FACE_ARRAY => read_faces(&mut mesh, chunk.body),
@@ -260,7 +260,7 @@ fn read_matrix(r: &mut Reader) -> Option<Mat4> {
 /// smoothing groups.
 fn read_faces(mesh: &mut TriMesh, body: &[u8]) {
 	let mut r = Reader::new(body);
-	let count = r.u16().map_or(0, usize::from);
+	let count = r.u16().map_or_default(usize::from);
 	mesh.faces = r.records(count, 8, |r| {
 		Some(Face { corners: [r.u16()?, r.u16()?, r.u16()?], flags: r.u16()? })
 	});
@@ -388,7 +388,9 @@ impl<'a> Reader<'a> {
 
 	/// The next `N` bytes as an array.
 	fn array<const N: usize>(&mut self) -> Option<[u8; N]> {
-		self.take(N)?.try_into().ok()
+		let (head, rest) = self.bytes.split_first_chunk()?;
+		self.bytes = rest;
+		Some(*head)
 	}
 
 	/// A u16.

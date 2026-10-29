@@ -8,7 +8,7 @@ fn clusters_keep_marks_modifiers_and_flags_together() {
 	while *stops.last().unwrap() < s.len() {
 		stops.push(next_grapheme(s, *stops.last().unwrap()));
 	}
-	let clusters: Vec<&str> = stops.windows(2).map(|w| &s[w[0]..w[1]]).collect();
+	let clusters: Vec<&str> = stops.array_windows().map(|&[a, b]| &s[a..b]).collect();
 	assert_eq!(clusters, ["a", "e\u{301}", "👍🏽", "🇫🇷", "👩\u{200D}💻", "\r\n", "z"]);
 	assert_eq!(prev_grapheme(s, s.len()), s.len() - 1);
 	assert_eq!(prev_grapheme(s, 4), 1);

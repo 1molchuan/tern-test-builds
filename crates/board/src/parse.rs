@@ -24,7 +24,7 @@ pub fn parse(text: &str) -> Board {
 			.map(|line| line.strip_suffix('\r').unwrap_or(line))
 			.collect(),
 	};
-	let start = frontmatter(&lines).map_or(0, |end| end + 1);
+	let start = frontmatter(&lines).map_or_default(|end| end + 1);
 	let end = epilogue(&lines, start);
 	let mut scan = Scan {
 		preamble: lines[..start].iter().map(ToString::to_string).collect(),

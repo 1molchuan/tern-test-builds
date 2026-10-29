@@ -492,10 +492,11 @@ const HELD_KEEP: usize = 1 << 20;
 
 /// Appends the reference to relayed image `serial` ([`IMAGE_REF`]).
 fn write_image_ref(serial: u64, out: &mut Vec<u8>) {
-	use std::io::Write as _;
 	out.extend_from_slice(b"\x1b_");
 	out.extend_from_slice(IMAGE_REF);
-	let _ = write!(out, "{serial}\x1b\\");
+	let mut buf = std::fmt::NumBuffer::new();
+	out.extend_from_slice(serial.format_into(&mut buf).as_bytes());
+	out.extend_from_slice(b"\x1b\\");
 }
 
 /// One copy of the output for mirrors ([`Parser::advance_tee`]).

@@ -419,7 +419,7 @@ impl Filter {
 					}
 				}
 			},
-			(Self::Exponential, s) if s % 4 == 0 => {
+			(Self::Exponential, s) if s.is_multiple_of(4) => {
 				for e in data.as_chunks_mut::<4>().0 {
 					let v = i32::from_le_bytes(*e);
 					let m = (v << 8) >> 8;

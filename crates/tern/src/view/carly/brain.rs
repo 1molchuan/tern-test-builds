@@ -490,10 +490,7 @@ impl HostBrain {
 
 	/// Files what came from her host and hands over her events.
 	fn poll(&mut self) -> Vec<Event> {
-		let replies = self
-			.session
-			.as_ref()
-			.map_or_else(Vec::new, OmpSession::take_agent);
+		let replies = self.session.as_ref().map_or_default(OmpSession::take_agent);
 		for reply in replies {
 			self.reply(reply);
 		}

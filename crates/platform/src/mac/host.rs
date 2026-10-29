@@ -1216,7 +1216,7 @@ impl Window {
 			.window
 			.screen()
 			.or_else(|| NSScreen::mainScreen(mtm))
-			.map_or_else(Rect::default, |screen| window::rect_from_screen(mtm, screen.visibleFrame()))
+			.map_or_default(|screen| window::rect_from_screen(mtm, screen.visibleFrame()))
 	}
 
 	/// Schedules a [`frame`](crate::App::frame) of this window's app on the

@@ -211,7 +211,7 @@ impl PaintCx<'_> {
 	pub fn request_frame_at(&self, at_ms: f64) {
 		self
 			.wake
-			.set(Some(self.wake.get().map_or(at_ms, |at| at.min(at_ms))));
+			.update(|wake| Some(wake.map_or(at_ms, |at| at.min(at_ms))));
 	}
 
 	/// Whether `rect` (scene coordinates) may show inside the clips around

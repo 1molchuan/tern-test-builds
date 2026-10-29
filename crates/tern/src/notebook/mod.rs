@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 pub fn checkpoint(path: &Path) -> PathBuf {
 	let stem = path
 		.file_stem()
-		.map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+		.map_or_default(|s| s.to_string_lossy().into_owned());
 	path
 		.parent()
 		.unwrap_or_else(|| Path::new("."))

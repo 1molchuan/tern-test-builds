@@ -316,7 +316,7 @@ impl FontsInner {
 /// The PostScript name of database face `id`, for logs.
 fn font_name(db: &fontdb::Database, id: fontdb::ID) -> &str {
 	db.face(id)
-		.map_or("", |face| face.post_script_name.as_str())
+		.map_or_default(|face| face.post_script_name.as_str())
 }
 
 impl Fonts {

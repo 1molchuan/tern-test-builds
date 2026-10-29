@@ -209,9 +209,9 @@ fn read_scanline<'a>(data: &'a [u8], out: &mut [[u8; 4]]) -> Result<&'a [u8], Er
 	let mut x = 0;
 	let mut shift = 0;
 	while x < length {
-		let px: [u8; 4] = data
-			.get(at..at + 4)
-			.and_then(|p| p.try_into().ok())
+		let &px = data
+			.get(at..)
+			.and_then(<[u8]>::first_chunk::<4>)
 			.ok_or_else(truncated)?;
 		at += 4;
 		if px[..3] == [1, 1, 1] {

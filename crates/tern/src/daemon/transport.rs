@@ -288,7 +288,7 @@ fn widen(stream: &impl AsRawFd) {
 #[cfg(unix)]
 pub(in crate::daemon) fn bind(socket: &Path) -> io::Result<Option<(Claim, Listener)>> {
 	let _span = tracing::debug_span!("daemon_bind", path = %socket.display()).entered();
-	if let Some(dir) = socket.parent().filter(|d| !d.as_os_str().is_empty()) {
+	if let Some(dir) = socket.parent().filter(|d| !d.is_empty()) {
 		prepare_dir(dir)?;
 	}
 	let lock = File::create(lock_path(socket))?;

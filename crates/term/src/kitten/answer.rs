@@ -311,9 +311,7 @@ mod ask {
 		fn erase(&mut self, count: usize, show: &mut Vec<u8>) {
 			for _ in 0..count {
 				// A character's continuation bytes, then its first.
-				while self.typed.last().is_some_and(|&b| b & 0xc0 == 0x80) {
-					self.typed.pop();
-				}
+				while self.typed.pop_if(|b| *b & 0xc0 == 0x80).is_some() {}
 				if self.typed.pop().is_none() {
 					return;
 				}

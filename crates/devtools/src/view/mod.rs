@@ -409,7 +409,7 @@ impl Devtools {
 			ui.toggle_class(self.shell.drawer[i], "on", on);
 			ui.set_attr(self.shell.drawer[i], "aria-selected", if on { "true" } else { "false" });
 		}
-		ui.set_attr(root, "data-drawer", view.drawer.map_or("", drawer_key));
+		ui.set_attr(root, "data-drawer", view.drawer.map_or_default(drawer_key));
 		self.shell.body.set_second_shown(ui, view.drawer.is_some());
 		ui.toggle_class(root, "device", view.device);
 		ui.toggle_class(self.shell.device, "on", view.device);

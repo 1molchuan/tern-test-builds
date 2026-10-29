@@ -638,7 +638,10 @@ fn raw_width(value: &Value) -> usize {
 			.iter()
 			.map(|span| match span {
 				Value::String(s) => text::cells(s),
-				Value::Object(o) => o.get("t").and_then(Value::as_str).map_or(0, text::cells),
+				Value::Object(o) => o
+					.get("t")
+					.and_then(Value::as_str)
+					.map_or_default(text::cells),
 				_ => 0,
 			})
 			.sum(),
@@ -834,7 +837,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		.iter()
 		.enumerate()
 		.map(|(i, &n)| {
-			let head = s.measures.get(i).map_or(0.0, |&h| ui.box_size(h)[0]);
+			let head = s.measures.get(i).map_or_default(|&h| ui.box_size(h)[0]);
 			(n as f32 * cw + pad).max(head).ceil()
 		})
 		.collect();
@@ -997,14 +1000,14 @@ fn tree<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool)
 	let t = m.state::<Tree>();
 	let p = Props(node.props());
 	if is_json && t.json.as_ref().map(|(v, _)| *v) != Some(node.version()) {
-		let open = p.num("open").map_or(0, |n| n.max(0.0) as usize);
+		let open = p.num("open").map_or_default(|n| n.max(0.0) as usize);
 		let items = json::items(p.get("value").unwrap_or(&Value::Null), open);
 		t.json = Some((node.version(), items.into()));
 	}
 	let items = t
 		.json
 		.as_ref()
-		.map_or_else(Rc::default, |(_, items)| Rc::clone(items));
+		.map_or_default(|(_, items)| Rc::clone(items));
 	let source = if is_json { &items[..] } else { p.arr("nodes") };
 	if t.version != Some(node.version()) {
 		let mut seen = FxHashSet::default();

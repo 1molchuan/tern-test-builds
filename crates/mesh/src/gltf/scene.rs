@@ -271,7 +271,7 @@ impl<'a, 'd> Builder<'a, 'd> {
 		};
 		(0..count)
 			.map(|i| {
-				let translation = t.as_ref().map_or([0.0; 3], |v| v.get(i, [0.0; 3]));
+				let translation = t.as_ref().map_or_default(|v| v.get(i, [0.0; 3]));
 				let rotation = r
 					.as_ref()
 					.map_or([0.0, 0.0, 0.0, 1.0], |v| v.get(i, [0.0, 0.0, 0.0, 1.0]));
@@ -472,7 +472,7 @@ impl<'a, 'd> Builder<'a, 'd> {
 				.transform_point3(DVec3::from(p.map(f64::from)))
 				- origin;
 			mesh.positions.push(world.as_vec3().to_array());
-			mesh.normals.push(n.map_or([0.0; 3], |n| linear.normal(n)));
+			mesh.normals.push(n.map_or_default(|n| linear.normal(n)));
 			if let Some(t) = t {
 				let tangents = slot(&mut mesh.tangents, start + i, [1.0, 0.0, 0.0, 1.0]);
 				tangents.push(linear.tangent(t));
@@ -561,7 +561,7 @@ impl<'a, 'd> Builder<'a, 'd> {
 			// No orthographic lens: a narrow perspective whose view, at the
 			// depth of the bounds' center, spans the camera's extent.
 			let half = f64::from(o.xmag.abs().min(o.ymag.abs()));
-			let depth = bounds.map_or(0.0, |b| {
+			let depth = bounds.map_or_default(|b| {
 				(DVec3::from(b.center().map(f64::from)) - position)
 					.dot(direction)
 					.max(0.0)
@@ -661,7 +661,7 @@ fn add<const N: usize>(v: &mut [f32; N], delta: Option<&Values>, i: usize, w: f3
 /// The vertex attribute vector `attribute`, materialized (with `fill` for
 /// the vertices before) and padded to `len` with `fill`, for a push.
 fn slot<T: Clone>(attribute: &mut Option<Vec<T>>, len: usize, fill: T) -> &mut Vec<T> {
-	let values = attribute.get_or_insert_with(Vec::new);
+	let values = attribute.get_or_insert_default();
 	if values.len() < len {
 		values.resize(len, fill);
 	}
@@ -710,8 +710,8 @@ fn assemble(mode: u32, raw: &[u32], count: usize) -> Option<(Primitive, Vec<u32>
 					segment(a, b);
 				}
 			} else {
-				for pair in raw.windows(2) {
-					segment(pair[0], pair[1]);
+				for &[a, b] in raw.array_windows() {
+					segment(a, b);
 				}
 				if mode == 2 && raw.len() > 2 {
 					segment(raw[raw.len() - 1], raw[0]);
@@ -727,15 +727,15 @@ fn assemble(mode: u32, raw: &[u32], count: usize) -> Option<(Primitive, Vec<u32>
 			Primitive::Triangles
 		},
 		5 => {
-			for (i, w) in raw.windows(3).enumerate() {
+			for (i, &[a, b, c]) in raw.array_windows().enumerate() {
 				// Every other triangle swaps its last two corners to keep
 				// the winding.
 				triangle(
 					&mut out,
-					if i % 2 == 0 {
-						[w[0], w[1], w[2]]
+					if i.is_multiple_of(2) {
+						[a, b, c]
 					} else {
-						[w[0], w[2], w[1]]
+						[a, c, b]
 					},
 				);
 			}
@@ -743,8 +743,8 @@ fn assemble(mode: u32, raw: &[u32], count: usize) -> Option<(Primitive, Vec<u32>
 		},
 		6 => {
 			if let Some((&first, rest)) = raw.split_first() {
-				for pair in rest.windows(2) {
-					triangle(&mut out, [pair[0], pair[1], first]);
+				for &[a, b] in rest.array_windows() {
+					triangle(&mut out, [a, b, first]);
 				}
 			}
 			Primitive::Triangles

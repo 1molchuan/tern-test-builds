@@ -302,7 +302,7 @@ pub fn material(
 		let scale = find(b"uvscale").and_then(Prop::vec3);
 		if offset.is_some() || scale.is_some() {
 			let s = scale.map_or([1.0; 2], |s| [s[0] as f32, s[1] as f32]);
-			let o = offset.map_or([0.0; 2], |o| [o[0] as f32, o[1] as f32]);
+			let o = offset.map_or_default(|o| [o[0] as f32, o[1] as f32]);
 			for slot in Slot::ALL {
 				if let Some(map) = m.map_mut(slot) {
 					prepend_transform(map, s, o);
@@ -421,8 +421,7 @@ pub fn texture_map(scene: &Scene, t: u32, uv_names: &[&[u8]], videos: &mut Video
 		object
 			.node
 			.child_floats(name)
-			.filter(|v| v.len() >= 2)
-			.map(|v| [v[0], v[1]])
+			.and_then(|v| v.first_chunk().copied())
 	};
 	let model_scale = pair(b"ModelUVScaling").unwrap_or([1.0; 2]);
 	let model_offset = pair(b"ModelUVTranslation").unwrap_or([0.0; 2]);

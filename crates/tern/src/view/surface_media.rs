@@ -630,11 +630,9 @@ fn drop_snaps(app: &mut Tern, which: impl Fn(&Snap) -> bool) -> bool {
 	let ids: Vec<u64> = app
 		.surface_media
 		.snaps
-		.iter()
-		.filter(|s| which(s))
+		.extract_if(.., |s| which(s))
 		.map(|s| s.id)
 		.collect();
-	app.surface_media.snaps.retain(|s| !ids.contains(&s.id));
 	for &id in &ids {
 		file::cancel_fetches(app, id);
 	}
@@ -695,10 +693,7 @@ pub fn expand(app: &mut Tern, id: u64) -> bool {
 	};
 	let shot = Shot {
 		bytes: Arc::clone(bytes),
-		name:  h
-			.file
-			.as_ref()
-			.map_or_else(String::new, |f| f.name().to_owned()),
+		name:  h.file.as_ref().map_or_default(|f| f.name().to_owned()),
 		href:  None,
 	};
 	lightbox::open(app, vec![shot], 0);

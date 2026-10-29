@@ -49,7 +49,7 @@ pub fn lines(ansi: &str) -> Vec<OutputLine> {
 		let runs = screen.runs(row);
 		append(&mut current, &runs, &screen);
 		if screen.wrapped(row) {
-			let used = runs.last().map_or(0, |r| usize::from(r.col + r.cols));
+			let used = runs.last().map_or_default(|r| usize::from(r.col + r.cols));
 			current
 				.text
 				.extend(std::iter::repeat_n(' ', usize::from(COLS).saturating_sub(used)));
@@ -60,8 +60,8 @@ pub fn lines(ansi: &str) -> Vec<OutputLine> {
 	if !current.text.is_empty() {
 		out.push(finished(current));
 	}
-	if cursor_col == 0 && out.last().is_some_and(|l| l.text.is_empty()) {
-		out.pop();
+	if cursor_col == 0 {
+		out.pop_if(|l| l.text.is_empty());
 	}
 	out
 }

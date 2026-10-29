@@ -1208,7 +1208,7 @@ impl Walk<'_> {
 			e.live = false;
 			let kids = match self.sink.old_kids.get(&id) {
 				Some(kids) => kids.as_slice(),
-				None => e.out.node().map_or(&[][..], Node::children),
+				None => e.out.node().map_or_default(Node::children),
 			};
 			stack.extend(
 				kids

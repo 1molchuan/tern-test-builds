@@ -195,16 +195,14 @@ impl Reassembler {
 		let mut dropped = self.expire(now);
 		let chunk = message.param("c").map(str::to_owned);
 		let more = message.param("m") == Some("1");
-		if let Some(pending) = &self.pending
-			&& (chunk.as_deref() != Some(pending.chunk.as_str()) || message.verb != pending.verb)
+		if let Some(pending) = self.pending.take_if(|pending| {
+			chunk.as_deref() != Some(pending.chunk.as_str()) || message.verb != pending.verb
+		}) && pending.body.is_some()
 		{
-			let pending = self.pending.take().expect("checked");
-			if pending.body.is_some() {
-				dropped = Some(format!(
-					"chunked {} message c={} dropped: interrupted",
-					pending.verb, pending.chunk
-				));
-			}
+			dropped = Some(format!(
+				"chunked {} message c={} dropped: interrupted",
+				pending.verb, pending.chunk
+			));
 		}
 		let Some(chunk) = chunk else {
 			return (Some(Joined::Whole(message)), dropped);

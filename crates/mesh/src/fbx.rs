@@ -774,8 +774,8 @@ fn in_between(targets: &[(f64, u32)], percent: f64) -> Vec<(u32, f64)> {
 		};
 	}
 	let k = targets
-		.windows(2)
-		.position(|w| percent <= w[1].0)
+		.array_windows()
+		.position(|&[_, (upper, _)]| percent <= upper)
 		.unwrap_or(targets.len() - 2);
 	let ((wa, a), (wb, b)) = (targets[k], targets[k + 1]);
 	if wb == wa {

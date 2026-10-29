@@ -51,7 +51,7 @@ fn fixtures() -> Vec<(String, String)> {
 		if !out.iter().any(|(_, s)| *s == src) {
 			let name = path
 				.file_name()
-				.map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+				.map_or_default(|n| n.to_string_lossy().into_owned());
 			out.push((name, src));
 		}
 	}
@@ -122,7 +122,7 @@ fn first_diff_sources(a: &Node, b: &Node) -> String {
 			(Some(x), Some(y)) => !same_sources(x, y),
 			_ => true,
 		})
-		.map_or_else(String::new, |i| {
+		.map_or_default(|i| {
 			let show = |n: Option<&Node>| n.map(|n| format!("{n:?} source {:?}", n.source()));
 			format!(
 				"child {i}:\n  tree  {:?}\n  parse {:?}",
@@ -137,7 +137,7 @@ fn first_diff(a: &Node, b: &Node) -> String {
 	let n = a.child_count().max(b.child_count());
 	(0..n)
 		.find(|&i| a.content().maybe_child(i) != b.content().maybe_child(i))
-		.map_or_else(String::new, |i| {
+		.map_or_default(|i| {
 			format!(
 				"child {i}:\n  tree  {:?}\n  parse {:?}",
 				a.content().maybe_child(i),
@@ -221,8 +221,8 @@ fn transact(
 	let after = tr.doc().clone();
 	let before_spans: Vec<Range<usize>> = (0..source.index.len()).map(|i| source.span(i)).collect();
 	let edits = source.write_tr(doc, &after, tr.mapping(), src);
-	for w in edits.windows(2) {
-		assert!(w[0].range.end <= w[1].range.start, "{what}: edits ascend: {edits:?}");
+	for [a, b] in edits.array_windows() {
+		assert!(a.range.end <= b.range.start, "{what}: edits ascend: {edits:?}");
 	}
 	let new_src = apply(src, &edits);
 	let reread = parse(&new_src).doc;
@@ -482,14 +482,8 @@ fn read_back_as_a_whole_parse(salt: u64) {
 			let (range, new) = random_edit(&mut rng, &src);
 			let what = format!(
 				"{name} step {step}: {range:?} → {new:?} (was {:?})",
-				&src[(0..=range.start.saturating_sub(40))
-					.rev()
-					.find(|&i| src.is_char_boundary(i))
-					.unwrap_or(0)
-					..(range.end + 40..=src.len().max(range.end + 40))
-						.find(|&i| i >= src.len() || src.is_char_boundary(i))
-						.unwrap_or(src.len())
-						.min(src.len())]
+				&src[src.floor_char_boundary(range.start.saturating_sub(40))
+					..src.ceil_char_boundary(range.end + 40)]
 			);
 			(src, doc) = read(&mut source, &doc, &src, range, &new, &what);
 		}

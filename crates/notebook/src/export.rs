@@ -905,7 +905,7 @@ fn dedent(text: &str) -> String {
 			},
 		});
 	}
-	let margin = margin.map_or(0, str::len);
+	let margin = margin.map_or_default(str::len);
 	text
 		.split('\n')
 		.map(|line| if blank(line) { "" } else { &line[margin..] })

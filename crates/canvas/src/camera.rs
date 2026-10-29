@@ -721,7 +721,7 @@ impl Motion {
 		let was = self.moving();
 		let dt = self
 			.clock
-			.map_or(0.0, |clock| ((time - clock) / 1000.0).max(0.0));
+			.map_or_default(|clock| ((time - clock) / 1000.0).max(0.0));
 		self.clock = Some(time);
 		let step = dt.min(MAX_STEP_S);
 		let travel = (1.0 - (-DECAY * step).exp()) / DECAY;
@@ -1059,8 +1059,8 @@ mod tests {
 		}
 		assert!(stretch[0] < 0.0, "inside the room the view follows freely");
 		assert!(stretch[7] > 0.0 && stretch[7] < 800.0, "stretched, at most a view: {stretch:?}");
-		let gains: Vec<f64> = stretch.windows(2).map(|w| w[1] - w[0]).collect();
-		assert!(gains.windows(2).skip(1).all(|g| g[1] < g[0]), "ever stiffer: {gains:?}");
+		let gains: Vec<f64> = stretch.array_windows().map(|&[a, b]| b - a).collect();
+		assert!(gains.array_windows().skip(1).all(|&[a, b]| b < a), "ever stiffer: {gains:?}");
 		// Held still, then lifted: back to the limit, no fling.
 		motion.release(&mut camera, DVec2::new(2000.0, 0.0), 600.0, &room);
 		assert!(motion.moving(), "springs back");
@@ -1295,7 +1295,7 @@ mod tests {
 			assert!(camera.to_page(at).distance(page) < 1e-9, "the pinch is anchored");
 		}
 		assert!(zooms[1] > MAX_ZOOM, "stretches past the limit");
-		assert!(zooms.windows(2).all(|w| w[1] > w[0]), "keeps stretching");
+		assert!(zooms.is_sorted_by(|a, b| a < b), "keeps stretching");
 		assert!(zooms[5] < MAX_ZOOM * STRETCH.exp(), "but never past the band");
 		let overshoot = |i: usize| zooms[i] / zooms[i - 1];
 		assert!(overshoot(5) < overshoot(2), "ever slower");

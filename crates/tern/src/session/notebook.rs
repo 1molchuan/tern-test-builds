@@ -192,7 +192,7 @@ impl Session {
 		let cwd = block
 			.path
 			.parent()
-			.filter(|p| !p.as_os_str().is_empty())
+			.filter(|p| !p.is_empty())
 			.map_or_else(|| self.start_dir(), Path::to_path_buf);
 		let focus = self.focus_id();
 		let id = self.id_on(host);

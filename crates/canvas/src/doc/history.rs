@@ -177,10 +177,7 @@ impl History {
 			return;
 		}
 		self.undone.clear();
-		self
-			.open
-			.get_or_insert_with(Step::default)
-			.push(forward, inverse);
+		self.open.get_or_insert_default().push(forward, inverse);
 	}
 
 	/// Seals the open step: the next recorded change starts a new one.

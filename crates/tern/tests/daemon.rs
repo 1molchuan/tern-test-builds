@@ -89,9 +89,7 @@ fn daemon_with(name: &str, env: &[(&str, &str)]) -> Daemon {
 /// The state file of the daemon on `socket` (beside it, as the socket is
 /// not the user's own).
 fn state_of(socket: &Path) -> PathBuf {
-	let mut name = socket.as_os_str().to_owned();
-	name.push(".state");
-	PathBuf::from(name)
+	socket.with_added_extension("state")
 }
 
 /// Starts `tern daemon` on `socket` with `env` set.
@@ -1311,9 +1309,7 @@ fn an_upload_lands_whole_as_the_users_own_and_chunks_out_of_order_are_refused() 
 		.permissions()
 		.mode();
 	assert_eq!(mode & 0o777, 0o600, "the daemon user's alone");
-	let mut part = target.as_os_str().to_owned();
-	part.push(".part");
-	assert!(!Path::new(&part).exists(), "no part is left behind");
+	assert!(!target.with_added_extension("part").exists(), "no part is left behind");
 	let empty = dir.join("empty");
 	let sent = script
 		.upload(empty.to_str().expect("utf-8"), &mut std::io::empty(), &mut |_| {})
@@ -1416,8 +1412,8 @@ fn a_key_is_encoded_in_the_programs_cursor_key_mode() {
 	capture_until(&script, id, "ESC O A", |t| {
 		t.split_whitespace()
 			.collect::<Vec<_>>()
-			.windows(3)
-			.any(|w| w == ["1b", "4f", "41"])
+			.array_windows()
+			.any(|&w| w == ["1b", "4f", "41"])
 	});
 	assert!(script.key(id, "Hyper+Nope").is_err(), "unknown keys are refused here");
 }
@@ -1669,9 +1665,7 @@ fn stale_daemon_stand_in() {
 	let Some(socket) = std::env::var_os(STALE_SOCKET).map(PathBuf::from) else {
 		return;
 	};
-	let mut lock = socket.as_os_str().to_owned();
-	lock.push(".lock");
-	let lock = std::fs::File::create(lock).expect("the lock file");
+	let lock = std::fs::File::create(socket.with_added_extension("lock")).expect("the lock file");
 	lock.try_lock().expect("the socket's lock");
 	let _ = std::fs::remove_file(&socket);
 	let listener = std::os::unix::net::UnixListener::bind(&socket).expect("the socket");
@@ -1714,8 +1708,7 @@ fn a_stale_daemon_is_replaced_by_this_builds_daemon() {
 	assert_eq!(stale.pid, Some(stand_in.0.id()), "the socket's peer is the stand-in");
 
 	let (client, welcome) =
-		Client::replace(&checkout::tern(), &socket, &stale, "", Attach::Fresh)
-			.expect("replaced");
+		Client::replace(&checkout::tern(), &socket, &stale, "", Attach::Fresh).expect("replaced");
 	let status = stand_in.0.wait().expect("the stand-in's status");
 	assert_eq!(status.signal(), Some(libc::SIGTERM), "stopped politely: {status:?}");
 
@@ -1768,8 +1761,7 @@ fn replacer_in_a_stale_pane() {
 		Ok(_) => panic!("the stand-in welcomed a window"),
 	});
 	let (client, _) =
-		Client::replace(&checkout::tern(), &socket, &stale, "", Attach::Fresh)
-			.expect("replaced");
+		Client::replace(&checkout::tern(), &socket, &stale, "", Attach::Fresh).expect("replaced");
 	// Long enough for the hang-up to arrive.
 	thread::sleep(Duration::from_secs(2));
 	client.detach();

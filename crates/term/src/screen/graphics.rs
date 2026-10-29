@@ -1050,8 +1050,8 @@ mod tests {
 			// One reference per image relayed; the program's own are emptied.
 			let references = mirrored
 				.imageless
-				.windows(11)
-				.filter(|w| w == b"\x1b_tern;img;");
+				.array_windows()
+				.filter(|&w| w == b"\x1b_tern;img;");
 			assert_eq!(references.count(), mirrored.relayed.len(), "seed {seed}");
 			relayed += mirrored.relayed.len();
 		}

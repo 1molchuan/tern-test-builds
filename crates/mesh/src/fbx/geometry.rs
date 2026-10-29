@@ -424,8 +424,8 @@ pub fn mesh(node: Node, shapes: &[Shape], uv1: Option<&[u8]>, tri: &mut Triangul
 		for c in range.clone() {
 			let a = at(c);
 			let normal = if n >= 3 { corner_normals[c] } else { [0.0; 3] };
-			let uv = uv0.map(|e| e.get(a).map_or([0.0; 2], |v| [v[0] as f32, v[1] as f32]));
-			let uv1v = uv1.map(|e| e.get(a).map_or([0.0; 2], |v| [v[0] as f32, v[1] as f32]));
+			let uv = uv0.map(|e| e.get(a).map_or_default(|v| [v[0] as f32, v[1] as f32]));
+			let uv1v = uv1.map(|e| e.get(a).map_or_default(|v| [v[0] as f32, v[1] as f32]));
 			let color = colors
 				.as_ref()
 				.map(|e| e.get(a).map_or(Rgba8([255; 4]), color8));
@@ -448,7 +448,7 @@ pub fn mesh(node: Node, shapes: &[Shape], uv1: Option<&[u8]>, tri: &mut Triangul
 				normal:  normal.map(f32::to_bits),
 				uv:      uv.unwrap_or_default().map(f32::to_bits),
 				uv1:     uv1v.unwrap_or_default().map(f32::to_bits),
-				color:   color.map_or([0; 4], |c| c.0),
+				color:   color.map_or_default(|c| c.0),
 				tangent: tangent.unwrap_or_default().map(f32::to_bits),
 			};
 			let next = m.positions.len() as u32;
@@ -616,7 +616,7 @@ fn corner_edges(polygons: &Polygons, edges: Option<&[i32]>) -> Vec<u32> {
 			map.entry(key(c)).or_insert(e as u32);
 		}
 	}
-	let mut count = edges.map_or(0, |e| e.len() as u32);
+	let mut count = edges.map_or_default(|e| e.len() as u32);
 	(0..polygons.cp.len())
 		.map(|c| {
 			*map.entry(key(c)).or_insert_with(|| {
@@ -703,7 +703,7 @@ fn computed_normals(
 				.map(|c| {
 					let n = stale
 						.get(at(c))
-						.map_or([0; 3], |v| [v[0], v[1], v[2]].map(|f| (f as f32).to_bits()));
+						.map_or_default(|v| [v[0], v[1], v[2]].map(|f| (f as f32).to_bits()));
 					let next = ids.len() as u32;
 					*ids.entry((polygons.cp[c], n)).or_insert(next)
 				})

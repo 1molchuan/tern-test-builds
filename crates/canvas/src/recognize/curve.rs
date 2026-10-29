@@ -82,7 +82,7 @@ pub(super) fn unhooked(points: &[DVec2]) -> &[DVec2] {
 	let start = (0..head)
 		.rev()
 		.find(|&i| off(points[i], points[i + 1], way_in))
-		.map_or(0, |i| i + 1);
+		.map_or_default(|i| i + 1);
 	let end = (tail..n - 1)
 		.find(|&i| off(points[i], points[i + 1], way_out))
 		.unwrap_or(n - 1);
@@ -133,8 +133,8 @@ pub(super) fn loose(points: &[DVec2]) -> Option<Recognized> {
 	}
 	// The turning in runs of one sign, wobbles left out.
 	let mut runs: Vec<f64> = Vec::new();
-	for w in s.windows(3) {
-		let t = (w[1] - w[0]).angle_to(w[2] - w[1]);
+	for &[a, b, c] in s.array_windows() {
+		let t = (b - a).angle_to(c - b);
 		if !t.is_finite() {
 			continue;
 		}

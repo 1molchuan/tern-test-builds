@@ -101,7 +101,7 @@ fn ascii(bytes: &[u8], input: Input) -> Mesh {
 		Input::Partial => bytes
 			.iter()
 			.rposition(|&b| b == b'\n' || b == b'\r')
-			.map_or(&[][..], |end| &bytes[..end]),
+			.map_or_default(|end| &bytes[..end]),
 	};
 	// An ASCII facet takes about 250 bytes.
 	let mut builder = Builder::new(text.len() / 256, false);
@@ -367,7 +367,7 @@ impl Builder {
 
 /// Whether the triangle has a non-finite corner or no area.
 fn degenerate(corners: [[f32; 3]; 3]) -> bool {
-	if corners.iter().flatten().any(|c| !c.is_finite()) {
+	if corners.as_flattened().iter().any(|c| !c.is_finite()) {
 		return true;
 	}
 	let [a, b, c] = corners.map(|p| p.map(f64::from));

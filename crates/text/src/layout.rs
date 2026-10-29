@@ -913,22 +913,13 @@ impl Prepared {
 	/// Attaches shaped glyph groups to grapheme clusters, splitting ligature
 	/// advances evenly over the graphemes they cover.
 	fn distribute(&mut self, shaped: &[ShapedGlyph], range: Range<usize>, base: u32, run_end: u32) {
-		let mut group = 0;
 		let mut owner = range.start;
-		while group < shaped.len() {
-			let cluster = shaped[group].cluster;
-			let mut next = group;
-			let mut total = 0.0;
-			while next < shaped.len() && shaped[next].cluster == cluster {
-				total += shaped[next].advance;
-				next += 1;
-			}
+		let mut groups = shaped.chunk_by(|a, b| a.cluster == b.cluster).peekable();
+		while let Some(group) = groups.next() {
+			let cluster = group[0].cluster;
+			let total = group.iter().fold(0.0, |total, glyph| total + glyph.advance);
 			let at = base + cluster;
-			let next_at = if next < shaped.len() {
-				base + shaped[next].cluster
-			} else {
-				run_end
-			};
+			let next_at = groups.peek().map_or(run_end, |next| base + next[0].cluster);
 			while owner + 1 < range.end && self.clusters[owner + 1].start <= at {
 				owner += 1;
 			}
@@ -941,7 +932,7 @@ impl Prepared {
 				target.glyphs.0 = self.glyphs.len() as u32;
 			}
 			let mut pen = target.width;
-			for glyph in &shaped[group..next] {
+			for glyph in group {
 				self.glyphs.push(Glyph {
 					id: glyph.glyph,
 					x:  pen + glyph.x_offset,
@@ -954,7 +945,6 @@ impl Prepared {
 			for cluster in &mut self.clusters[owner..covered] {
 				cluster.width += share;
 			}
-			group = next;
 		}
 	}
 
@@ -970,19 +960,13 @@ impl Prepared {
 		base: u32,
 		run_end: u32,
 	) {
-		let mut group = 0;
 		let mut owner = range.end - 1;
 		let mut upper = run_end;
 		// Pen from the run's left edge.
 		let mut pen = 0.0f32;
-		while group < shaped.len() {
-			let cluster = shaped[group].cluster;
-			let mut next = group;
-			let mut total = 0.0;
-			while next < shaped.len() && shaped[next].cluster == cluster {
-				total += shaped[next].advance;
-				next += 1;
-			}
+		for group in shaped.chunk_by(|a, b| a.cluster == b.cluster) {
+			let cluster = group[0].cluster;
+			let total = group.iter().fold(0.0, |total, glyph| total + glyph.advance);
 			let at = base + cluster;
 			while owner > range.start && self.clusters[owner].start > at {
 				owner -= 1;
@@ -995,7 +979,7 @@ impl Prepared {
 			if target.glyphs.0 == target.glyphs.1 {
 				target.glyphs.0 = self.glyphs.len() as u32;
 			}
-			for glyph in &shaped[group..next] {
+			for glyph in group {
 				self.glyphs.push(Glyph {
 					id: glyph.glyph,
 					x:  pen + glyph.x_offset,
@@ -1009,7 +993,6 @@ impl Prepared {
 				cluster.width += share;
 			}
 			upper = at;
-			group = next;
 		}
 		let mut left = 0.0f32;
 		for index in range.rev() {
@@ -1528,7 +1511,7 @@ impl Prepared {
 			cut += 1;
 		}
 		let x = xs[cut - range.start];
-		let cluster = self.clusters.get(cut).map_or(0, |c| c.orig.0);
+		let cluster = self.clusters.get(cut).map_or_default(|c| c.orig.0);
 		let mut pen = x;
 		let glyphs = glyphs
 			.iter()
@@ -1607,7 +1590,7 @@ impl Prepared {
 			};
 
 			let (mut above, mut below) =
-				first_strut.map_or((0.0, 0.0), |(index, strut)| self.items[index].scaled(strut, scale));
+				first_strut.map_or_default(|(index, strut)| self.items[index].scaled(strut, scale));
 			let mut include = |info: (f32, f32)| {
 				above = above.max(info.0);
 				below = below.max(info.1);
@@ -1788,7 +1771,7 @@ impl Prepared {
 				stop.x1 += offset;
 			}
 		}
-		paragraph.empty_caret = (offset_for(0.0), first_strut.map_or(0.0, |(_, (a, b))| a + b));
+		paragraph.empty_caret = (offset_for(0.0), first_strut.map_or_default(|(_, (a, b))| a + b));
 		paragraph
 	}
 
@@ -2286,7 +2269,7 @@ impl Paragraph {
 		let next = self
 			.line_stops
 			.get(line + 1)
-			.map_or(&[][..], |r| &self.stops[r.start as usize..r.end as usize]);
+			.map_or_default(|r| &self.stops[r.start as usize..r.end as usize]);
 		let starts = |span: u32, at: u32| {
 			stops
 				.iter()
@@ -2333,7 +2316,7 @@ impl Paragraph {
 		}
 		match self.lines.first() {
 			Some(line) => {
-				let x = self.stops.first().map_or(0.0, |stop| stop.x0);
+				let x = self.stops.first().map_or_default(|stop| stop.x0);
 				(x, line.y, line.height)
 			},
 			None => (self.empty_caret.0, 0.0, self.empty_caret.1),
@@ -2363,7 +2346,7 @@ impl Paragraph {
 			let line = &self.lines[line_index];
 			let range = &self.line_stops[line_index];
 			let stops = &self.stops[range.start as usize..range.end as usize];
-			let left = stops.first().map_or(0.0, |s| s.x0);
+			let left = stops.first().map_or_default(|s| s.x0);
 			let right = stops.iter().map(|s| s.x1).fold(left, f32::max);
 			let x0 = if line_index == start.0 { start.1 } else { left };
 			let x1 = if line_index == end.0 { end.1 } else { right };
@@ -2421,7 +2404,7 @@ fn hit_bidi(stops: &[Stop], x: f32) -> (u32, usize) {
 	let Some(&first) = text.peek() else {
 		return stops
 			.first()
-			.map_or((0, 0), |stop| (stop.span, stop.start as usize));
+			.map_or_default(|stop| (stop.span, stop.start as usize));
 	};
 	let mut last = first;
 	for stop in text {

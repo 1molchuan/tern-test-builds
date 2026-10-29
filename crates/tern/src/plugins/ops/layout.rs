@@ -27,7 +27,7 @@ fn home(_: hosts::HostId) -> PathBuf {
 /// Expands a launch directory using the target host's shell home.
 pub fn launch_dir(host: hosts::HostId, cwd: Option<&Path>, fallback: &Path) -> PathBuf {
 	match cwd {
-		Some(path) if path == Path::new("~") => home(host),
+		Some(path) if path == "~" => home(host),
 		Some(path) => match path.strip_prefix("~") {
 			Ok(rest) => home(host).join(rest),
 			Err(_) => path.to_path_buf(),

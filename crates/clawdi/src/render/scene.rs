@@ -507,7 +507,7 @@ impl SceneNode {
 	pub fn new(tag: String, attrs: HashMap<String, String>, children: Vec<Self>) -> Self {
 		let id = attrs.get("id").cloned();
 		let transform = parse_transform(attrs.get("transform").map(String::as_str));
-		let classes: Vec<String> = attrs.get("class").map_or_else(Vec::new, |raw| {
+		let classes: Vec<String> = attrs.get("class").map_or_default(|raw| {
 			raw.split(' ')
 				.filter(|c| !c.is_empty())
 				.map(str::to_owned)
@@ -635,7 +635,7 @@ fn translate_point(raw: &str) -> Option<(f64, f64)> {
 	let close = open + 1 + raw[open + 1..].find(')')?;
 	let nums = numbers(&raw[open + 1..close]);
 	let x = *nums.first()?;
-	Some((f64::from(x), nums.get(1).copied().map_or(0.0, f64::from)))
+	Some((f64::from(x), nums.get(1).copied().map_or_default(f64::from)))
 }
 
 #[cfg(test)]

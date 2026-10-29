@@ -278,7 +278,7 @@ pub fn ask_save_as(app: &mut Tern, id: u64, close: bool) {
 	let base = current.as_deref().or(db.as_deref());
 	let name = base
 		.and_then(Path::file_stem)
-		.map(|s| format!("{}.{PROJECT_EXTENSION}", s.to_string_lossy()));
+		.map(|s| format!("{}.{PROJECT_EXTENSION}", s.display()));
 	let host = hosts::host_of(id);
 	let dir = base
 		.and_then(Path::parent)

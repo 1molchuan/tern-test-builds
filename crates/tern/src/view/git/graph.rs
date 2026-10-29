@@ -977,7 +977,11 @@ fn set_foot(app: &mut Tern, id: u64, foot: Foot) {
 		Foot::Skeleton => {
 			ui.add_class(node, "skeleton");
 			for i in 0..SKELETON_ROWS {
-				let refs = if i % 4 == 0 { (i * 37 % 50) + 44 } else { 0 };
+				let refs = if i.is_multiple_of(4) {
+					(i * 37 % 50) + 44
+				} else {
+					0
+				};
 				let widths = [refs, (i * 53 % 160) + 160, (i * 29 % 40) + 70];
 				let dot = LANE_PAD + LANE_W / 2.0 - DOT_R;
 				let r = ui!(ui, node =>
@@ -1039,7 +1043,7 @@ fn reveal(app: &mut Tern, id: u64) {
 	let Some(g) = graph(&app.stage, id) else {
 		return;
 	};
-	let wips = g.model.as_ref().map_or(0, |m| m.wips.len());
+	let wips = g.model.as_ref().map_or_default(|m| m.wips.len());
 	let (scroller, rows) = (g.scroller, g.rows);
 	let z = app.ui.current_zoom(scroller);
 	let height = app.ui.rect(scroller).h / z;
@@ -1062,7 +1066,7 @@ fn on_scroll(app: &mut Tern, id: u64) {
 		return;
 	};
 	let (scroller, track, root, rows) = (g.scroller, g.track, g.root, g.rows);
-	let wips = g.model.as_ref().map_or(0, |m| m.wips.len());
+	let wips = g.model.as_ref().map_or_default(|m| m.wips.len());
 	let [left, top] = app.ui.node(scroller).scroll;
 	let z = app.ui.current_zoom(scroller);
 	app.ui
@@ -1143,7 +1147,7 @@ fn sync_states(app: &mut Tern, id: u64, snap: &Snapshot, wips: usize) {
 	let (hits, cur): (&[usize], Option<usize>) = repo
 		.search
 		.as_ref()
-		.map_or((&[], None), |s| (s.hits.as_slice(), s.hits.get(s.cur).copied()));
+		.map_or_default(|s| (s.hits.as_slice(), s.hits.get(s.cur).copied()));
 	for slot in &mut g.slots {
 		let item = slot.item;
 		let state = if item < wips {
@@ -1154,7 +1158,7 @@ fn sync_states(app: &mut Tern, id: u64, snap: &Snapshot, wips: usize) {
 			RowState { sel: wip && main, hit: false, cur: false }
 		} else {
 			let row = item - wips;
-			let id = snap.commits.get(row).map_or("", |c| c.id.as_str());
+			let id = snap.commits.get(row).map_or_default(|c| c.id.as_str());
 			RowState {
 				sel: ids.contains(id),
 				hit: hits.binary_search(&row).is_ok(),
@@ -1287,7 +1291,7 @@ fn fill_commit(
 	links: Vec<Dashed>,
 ) {
 	let layout = snap.layout.rows.get(row);
-	let (lane, color) = layout.map_or((0, 0), |l| (l.lane, l.color));
+	let (lane, color) = layout.map_or_default(|l| (l.lane, l.color));
 	let head = snap.head.oid() == Some(commit.id.as_str());
 	let avatar = layout.is_some_and(|l| l.avatar);
 	let kind = if avatar {
@@ -1975,7 +1979,7 @@ fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool) {
 	scene.push_clip(gfx::Rect::new(rect.x, rect.y - 1.0, rect.w, rect.h + 2.0), gfx::Radii::ZERO);
 	let node = paint.node;
 	let center = node.map(|n| at(n.lane, Y::Mid));
-	let clearance = node.map_or(0.0, |n| n.kind.clearance() * z);
+	let clearance = node.map_or_default(|n| n.kind.clearance() * z);
 	// A commit's band: a faint strip of its lane color from the node to the
 	// column's edge (the message cell's `.kg-bar` closes it).
 	if let (Some(n), Some(c)) = (node, center)
@@ -2176,21 +2180,21 @@ mod tests {
 		}
 		assert!(
 			points
-				.windows(2)
-				.all(|w| w[1][0] >= w[0][0] && w[1][1] >= w[0][1])
+				.array_windows()
+				.all(|[a, b]| b[0] >= a[0] && b[1] >= a[1])
 		);
 		// Right and up (a lane from the right ending in the node).
 		let points = elbow([0.0, 0.0], [18.0, -12.0], 6.0);
 		assert!((points[1][0] - 12.0).abs() < 1e-3, "{points:?}");
 		assert!(
 			points
-				.windows(2)
-				.all(|w| w[1][0] >= w[0][0] && w[1][1] <= w[0][1])
+				.array_windows()
+				.all(|[a, b]| b[0] >= a[0] && b[1] <= a[1])
 		);
 		// The corner shrinks to the room there is, with no repeated points.
 		let tight = elbow([0.0, 0.0], [4.0, 12.0], 6.0);
 		assert_eq!(tight.first(), Some(&[0.0, 0.0]));
-		assert!(tight.windows(2).all(|w| w[0] != w[1]), "{tight:?}");
+		assert!(tight.array_windows().all(|[a, b]| a != b), "{tight:?}");
 		// One lane: a straight line.
 		assert_eq!(elbow([10.0, 0.0], [10.0, 14.0], 6.0), vec![[10.0, 0.0], [10.0, 14.0]]);
 	}

@@ -155,7 +155,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 			Some(r)
 		}
 	});
-	let height = host.map_or(0.0, |h| cx.ui.client_size(h)[1]);
+	let height = host.map_or_default(|h| cx.ui.client_size(h)[1]);
 	if height > 0.0 && (height - pf.height).abs() > 0.5 {
 		pf.height = height;
 		cx.ui.style(el).set(Property::Height, cx.st.css(height));
@@ -474,7 +474,7 @@ fn draw_nav<A: 'static>(ui: &mut Ui<A>, pf: &Pf, p: Props<'_>, page: Option<&str
 		if let Some(n) = e.count("changed").filter(|&n| n > 0) {
 			let meta = span(ui, row, "meta pf-changed");
 			ui.set_attr(meta, "title", format!("{n} changed from default"));
-			ui.append_text(meta, &n.to_string());
+			ui.append_text(meta, n.format_into(&mut std::fmt::NumBuffer::new()));
 		}
 		ui.append(items, row);
 	}
@@ -539,7 +539,11 @@ fn draw_doc<A: 'static>(ui: &mut Ui<A>, pf: &mut Pf, p: Props<'_>, query: &str) 
 	}
 	let hits: usize = sections
 		.iter()
-		.map(|s| s.get("rows").and_then(Value::as_array).map_or(0, Vec::len))
+		.map(|s| {
+			s.get("rows")
+				.and_then(Value::as_array)
+				.map_or_default(Vec::len)
+		})
 		.sum();
 	let head = ui.create(Tag::Header);
 	ui.add_class(head, "pf-head");
@@ -1108,7 +1112,7 @@ fn keys<A: 'static>(ui: &mut Ui<A>, row: NodeId, slot: NodeId, c: Props<'_>) {
 	ui.add_class(row, "pf-key");
 	for chord in c.arr("keys") {
 		let group = span(ui, slot, "pf-chord");
-		for key in chord.as_array().map_or(&[][..], Vec::as_slice) {
+		for key in chord.as_array().map_or_default(Vec::as_slice) {
 			if let Some(k) = key.as_str() {
 				let cap = span(ui, group, "kbd");
 				ui.append_text(cap, &keycap(k));

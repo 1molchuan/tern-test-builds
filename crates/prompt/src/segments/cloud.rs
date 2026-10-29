@@ -83,7 +83,7 @@ fn first_word(text: &str) -> Option<&str> {
 /// cases config files use).
 fn unquote(text: &str) -> &str {
 	for q in ['"', '\''] {
-		if let Some(inner) = text.strip_prefix(q).and_then(|t| t.strip_suffix(q)) {
+		if let Some(inner) = text.strip_circumfix(q, q) {
 			return inner;
 		}
 	}
@@ -196,7 +196,7 @@ impl Kubecontext {
 	fn files(cx: &Cx<'_>) -> Vec<PathBuf> {
 		match var(cx, "KUBECONFIG") {
 			Some(list) => std::env::split_paths(list)
-				.filter(|p| !p.as_os_str().is_empty())
+				.filter(|p| !p.is_empty())
 				.map(|p| absolute(cx, p))
 				.collect(),
 			None => in_home(cx, ".kube/config").into_iter().collect(),

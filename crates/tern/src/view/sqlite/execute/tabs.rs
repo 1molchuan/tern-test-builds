@@ -219,7 +219,7 @@ pub fn apply_to(ui: &mut Ui<Tern>, tab: &mut Tab, applied: &Applied) {
 /// A file on this machine's text (UTF-8, invalid bytes replaced).
 fn read_file(path: &Path) -> Result<String, String> {
 	std::fs::read(path)
-		.map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+		.map(String::from_utf8_lossy_owned)
 		.map_err(|e| e.to_string())
 }
 
@@ -909,8 +909,8 @@ fn saved(app: &mut Tern, id: u64, key: u32, state: SaveState) {
 			if on_this_machine(host_of(id)) {
 				super::super::note_dir(app, &s.path);
 			}
-			let seq = file::document(app, s.handle).map_or(0, |d| d.disk_seq);
-			let (close_now, old) = app.stage.sqlite_mut(id).map_or((false, None), |view| {
+			let seq = file::document(app, s.handle).map_or_default(|d| d.disk_seq);
+			let (close_now, old) = app.stage.sqlite_mut(id).map_or_default(|view| {
 				let x = &mut view.execute;
 				let close = x.close_after_save == Some(key);
 				if close {

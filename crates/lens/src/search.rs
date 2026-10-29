@@ -444,24 +444,27 @@ struct Results {
 impl Results {
 	/// Appends `hit` (with its match `ranges` in `hit.text`) to `path`.
 	fn push(&mut self, path: &str, hit: &Hit<'_>, ranges: Vec<Range<usize>>) {
-		if self.files.last().is_none_or(|f| f.path != path) {
-			self
-				.files
-				.push(File { path: path.to_owned(), runs: Vec::new(), matches: 0 });
-			self.broken = true;
-		}
-		let file = self.files.last_mut().expect("pushed above");
+		let file = match self.files.last_mut() {
+			Some(file) if file.path == path => file,
+			_ => {
+				self.broken = true;
+				self
+					.files
+					.push_mut(File { path: path.to_owned(), runs: Vec::new(), matches: 0 })
+			},
+		};
 		let next = file
 			.runs
 			.last()
 			.and_then(|r| Some(r.start? + r.text.len() as u32));
-		let contiguous =
-			!self.broken && !file.runs.is_empty() && (hit.number.is_none() || next == hit.number);
-		if !contiguous {
-			file.runs.push(Run { start: hit.number, ..Run::default() });
-		}
+		let contiguous = !self.broken && (hit.number.is_none() || next == hit.number);
+		let run = match file.runs.last_mut() {
+			Some(run) if contiguous => run,
+			_ => file
+				.runs
+				.push_mut(Run { start: hit.number, ..Run::default() }),
+		};
 		self.broken = false;
-		let run = file.runs.last_mut().expect("pushed above");
 		run.text.push(hit.text.to_owned());
 		if hit.matched {
 			let line = match run.start {

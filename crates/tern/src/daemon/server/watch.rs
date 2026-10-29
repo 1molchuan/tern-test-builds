@@ -587,7 +587,7 @@ impl Daemon {
 		helper.shadows.insert(tmux, pane);
 		let window = helper.window.clone();
 		tracing::debug!(id = pane, helper = id, tmux, cols, rows, "tmux pane mirrored");
-		self.panes.insert(pane, Pane {
+		let p = self.panes.entry(pane).insert_entry(Pane {
 			term,
 			open: true,
 			exited: None,
@@ -612,18 +612,16 @@ impl Daemon {
 			shadow: Some(Shadow { helper: id, tmux, probe: Some(Probe::default()), gone, writer }),
 			limits: None,
 		});
-		if let Some(p) = self.panes.get(&pane) {
-			let screen = p.term.screen();
-			let blank = Reply::Snapshot {
-				pane,
-				cols: screen.cols(),
-				rows: screen.rows(),
-				exited: None,
-				keep_open: false,
-				screen: Bytes::from(screen.save()),
-			};
-			self.tell_pane_at(pane, &blank, takes_tmux);
-		}
+		let screen = p.get().term.screen();
+		let blank = Reply::Snapshot {
+			pane,
+			cols: screen.cols(),
+			rows: screen.rows(),
+			exited: None,
+			keep_open: false,
+			screen: Bytes::from(screen.save()),
+		};
+		self.tell_pane_at(pane, &blank, takes_tmux);
 		self.tmux_feed(pane, start);
 		self.tmux_views(id);
 	}

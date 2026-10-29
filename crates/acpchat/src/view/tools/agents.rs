@@ -153,7 +153,7 @@ fn collab<'a>(tool: &'a Tool, cx: &Cx<'a>, card: &mut Card) {
 		Some(thread) => vec![thread],
 		None => input_value(tool, "receiverThreadIds")
 			.and_then(Value::as_array)
-			.map_or_else(Vec::new, |ids| ids.iter().filter_map(Value::as_str).collect()),
+			.map_or_default(|ids| ids.iter().filter_map(Value::as_str).collect()),
 	};
 	let prompt = input(tool, "prompt");
 	let op = match legacy {
@@ -522,7 +522,7 @@ fn questions(tool: &Tool) -> Vec<Question> {
 			})
 			.collect();
 	}
-	input(tool, "question").map_or_else(Vec::new, |text| {
+	input(tool, "question").map_or_default(|text| {
 		vec![Question {
 			text:    text.to_owned(),
 			options: labels(input_value(tool, "options")),
@@ -533,18 +533,16 @@ fn questions(tool: &Tool) -> Vec<Question> {
 
 /// The labels of `options`: strings or `{label}`s.
 fn labels(options: Option<&Value>) -> Vec<String> {
-	options
-		.and_then(Value::as_array)
-		.map_or_else(Vec::new, |o| {
-			o.iter()
-				.filter_map(|option| {
-					option
-						.as_str()
-						.or_else(|| option.get("label").and_then(Value::as_str))
-						.map(str::to_owned)
-				})
-				.collect()
-		})
+	options.and_then(Value::as_array).map_or_default(|o| {
+		o.iter()
+			.filter_map(|option| {
+				option
+					.as_str()
+					.or_else(|| option.get("label").and_then(Value::as_str))
+					.map(str::to_owned)
+			})
+			.collect()
+	})
 }
 
 /// The answers per question, in order: Claude's structured

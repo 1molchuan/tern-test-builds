@@ -259,7 +259,7 @@ fn unsaved_text_survives_a_crash_through_its_journal() {
 	let mut a = Window::open(&crashed, &path);
 	a.type_at(0, "unsaved ");
 	let start = Instant::now();
-	while std::fs::read_dir(&journals).map_or(0, |d| {
+	while std::fs::read_dir(&journals).map_or_default(|d| {
 		d.filter_map(Result::ok)
 			.filter(|e| e.path().extension().is_some_and(|x| x == "journal"))
 			.count()

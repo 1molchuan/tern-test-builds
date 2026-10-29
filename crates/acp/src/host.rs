@@ -436,7 +436,7 @@ fn read_text_file(request: &acp::ReadTextFileRequest) -> Result<Value, RpcError>
 	let content = if request.line.is_none() && request.limit.is_none() {
 		text.into_owned()
 	} else {
-		let skip = request.line.map_or(0, |line| line.saturating_sub(1));
+		let skip = request.line.map_or_default(|line| line.saturating_sub(1));
 		let take = request
 			.limit
 			.map_or(usize::MAX, |limit| usize::try_from(limit).unwrap_or(usize::MAX));
@@ -775,7 +775,7 @@ fn quote_powershell(word: &str) -> Cow<'_, str> {
 	let mut quotes = 0;
 	let wrapped = word.chars().any(|c| {
 		quotes += usize::from(c == '"');
-		c.is_whitespace() && quotes % 2 == 0
+		c.is_whitespace() && quotes.is_multiple_of(2)
 	});
 	let escaped = quote_windows(word, !wrapped);
 	if powershell_special(word) {

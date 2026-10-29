@@ -327,7 +327,7 @@ fn code_lines(cx: &Cx<'_>) -> Option<(usize, String, Vec<usize>)> {
 	if to > from && text[..to].ends_with('\n') {
 		to -= 1;
 	}
-	let first = text[..from].rfind('\n').map_or(0, |i| i + 1);
+	let first = text[..from].rfind('\n').map_or_default(|i| i + 1);
 	let mut lines = vec![first];
 	lines.extend(
 		text[first..to]
@@ -707,7 +707,7 @@ fn select_cell(cx: &mut Cx<'_>, pos: usize) {
 		.tr
 		.doc()
 		.node_at(pos)
-		.map_or(0, |cell| cell.content().size());
+		.map_or_default(|cell| cell.content().size());
 	cx.tr
 		.set_selection(Selection::text(pos + 1, pos + 1 + size))
 		.scroll_into_view();

@@ -1859,7 +1859,7 @@ fn wheel_opts(args: &[Token]) -> Result<WheelOpts, String> {
 		match t.text.as_str() {
 			"lines" => opts.lines = true,
 			which @ ("phase" | "momentum") => {
-				let name = it.next().map_or("", |t| t.text.as_str());
+				let name = it.next().map_or_default(|t| t.text.as_str());
 				let phase = match name {
 					"none" => ScrollPhase::None,
 					"began" => ScrollPhase::Began,

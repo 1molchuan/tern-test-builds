@@ -120,7 +120,7 @@ impl PathIndex {
 
 	/// Where slot `i`'s name (its last component) starts in its path.
 	pub fn name_start(&self, i: usize) -> usize {
-		memchr::memrchr(b'/', self.path(i)).map_or(0, |k| k + 1)
+		memchr::memrchr(b'/', self.path(i)).map_or_default(|k| k + 1)
 	}
 
 	/// Bumps whenever slots are removed or renumbered; a [`Filter`] run

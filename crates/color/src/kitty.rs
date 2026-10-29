@@ -223,7 +223,7 @@ fn byte_from_unit(value: f64) -> u8 {
 /// `oklch(L C H)`, with `,` or spaces between the fields and an optional `%`
 /// on any of them.
 fn parse_oklch(spec: &str) -> Option<Rgb8> {
-	let inner = spec.strip_prefix("oklch(")?.strip_suffix(')')?;
+	let inner = spec.strip_circumfix("oklch(", ')')?;
 	let mut fields = inner.split([' ', ',']).filter(|field| !field.is_empty());
 	let lightness = scaled_float(fields.next()?, 100.0)?;
 	let chroma = scaled_float(fields.next()?, 100.0)?;
@@ -234,7 +234,7 @@ fn parse_oklch(spec: &str) -> Option<Rgb8> {
 /// `lab(L a b)`, with `,` or spaces between the fields and an optional `%` on
 /// any of them.
 fn parse_lab(spec: &str) -> Option<Rgb8> {
-	let inner = spec.strip_prefix("lab(")?.strip_suffix(')')?;
+	let inner = spec.strip_circumfix("lab(", ')')?;
 	let mut fields = inner.split([' ', ',']).filter(|field| !field.is_empty());
 	let lightness = scaled_float(fields.next()?, 1.0)?;
 	let a = scaled_float(fields.next()?, 1.0)?;

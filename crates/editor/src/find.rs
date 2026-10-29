@@ -536,7 +536,7 @@ impl FindBar {
 		let r = matcher.find_next(text, from.min(text.len()), false);
 		if let Ok(count_matcher) = Matcher::new(&query) {
 			let end = query.within.as_ref().map_or(text.len(), |r| r.end);
-			let start = query.within.as_ref().map_or(0, |r| r.start);
+			let start = query.within.as_ref().map_or_default(|r| r.start);
 			self.counting = Some(count(text, count_matcher, start..end, wake));
 		}
 		self.hits.current.clone_from(&r);

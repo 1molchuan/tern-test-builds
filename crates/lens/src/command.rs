@@ -104,7 +104,9 @@ impl Command<'_> {
 	/// Arguments after the subcommand `sub(valued)`.
 	#[must_use]
 	pub fn rest(&self, valued: &[&str]) -> &[String] {
-		self.sub_index(valued).map_or(&[], |i| &self.args[i + 1..])
+		self
+			.sub_index(valued)
+			.map_or_default(|i| &self.args[i + 1..])
 	}
 
 	/// Whether any of `flags` is present: `--long`, `--long=…`, `-x`, and

@@ -80,7 +80,7 @@ impl Source {
 			.enumerate()
 			.map(|(i, field)| {
 				let kind = Kind::of(field);
-				let bounds = table.statistics(i).map_or_else(Vec::new, |statistics| {
+				let bounds = table.statistics(i).map_or_default(|statistics| {
 					bounds(&statistics, chunks.iter().map(|r| r.end - r.start), &kind)
 				});
 				Column {
@@ -103,7 +103,7 @@ impl Source {
 
 	/// How many rows the table holds.
 	pub fn rows(&self) -> u64 {
-		self.chunks().last().map_or(0, |r| r.end)
+		self.chunks().last().map_or_default(|r| r.end)
 	}
 
 	/// The rows of each chunk.
@@ -162,7 +162,7 @@ impl Source {
 			}
 			all
 		});
-		pages.get(chunk).map_or(&[], Vec::as_slice)
+		pages.get(chunk).map_or_default(Vec::as_slice)
 	}
 
 	/// An Arrow failure on this table's data.
@@ -222,9 +222,7 @@ fn clustered(chunks: &[Bounds]) -> bool {
 		},
 		_ => false,
 	};
-	chunks.len() > 1
-		&& (chunks.windows(2).all(|w| before(&w[0], &w[1]))
-			|| chunks.windows(2).all(|w| before(&w[1], &w[0])))
+	chunks.len() > 1 && (chunks.is_sorted_by(&before) || chunks.is_sorted_by(|a, b| before(b, a)))
 }
 
 /// `name` made unique among `taken` ignoring case (SQLite's rule), with

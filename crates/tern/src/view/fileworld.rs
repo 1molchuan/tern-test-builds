@@ -450,7 +450,7 @@ impl FromStr for Ranges {
 		if n.is_empty() || !n.len().is_multiple_of(2) {
 			return Err(String::from("expected <a> <b> pairs"));
 		}
-		Ok(Self(n.chunks(2).map(|p| (p[0], p[1])).collect()))
+		Ok(Self(n.as_chunks::<2>().0.iter().map(|&[a, b]| (a, b)).collect()))
 	}
 }
 
@@ -772,7 +772,7 @@ fn target(app: &Tern) -> Option<u64> {
 /// The current tab's file blocks, with when each was focused.
 fn blocks(app: &Tern) -> Vec<(u64, u64)> {
 	let s = &app.session;
-	s.tabs.get(s.active).map_or_else(Vec::new, |tab| {
+	s.tabs.get(s.active).map_or_default(|tab| {
 		tab.root
 			.leaves()
 			.into_iter()
@@ -981,11 +981,7 @@ fn committed(
 			.stderr(std::process::Stdio::null())
 			.status()?
 			.success();
-		if ok {
-			Ok(())
-		} else {
-			Err(std::io::Error::other(format!("git {}", args.join(" "))))
-		}
+		ok.ok_or_else(|| std::io::Error::other(format!("git {}", args.join(" "))))
 	};
 	git(&["init", "-q"])?;
 	git(&["add", "."])?;
@@ -1031,7 +1027,7 @@ fn large(out: &mut dyn Write) -> std::io::Result<()> {
 		"",
 	];
 	for i in 0..1_000_000u32 {
-		if i % 40 == 0 {
+		if i.is_multiple_of(40) {
 			writeln!(out, "impl Block{} {{", i / 40)?;
 			continue;
 		}

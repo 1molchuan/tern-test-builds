@@ -452,7 +452,10 @@ impl Pane {
 			|| self.plugin.is_some()
 			|| self.exited.is_some()
 			|| self.error.is_some()
-			|| self.term.as_ref().is_some_and(|t| t.screen().surfaces().closable())
+			|| self
+				.term
+				.as_ref()
+				.is_some_and(|t| t.screen().surfaces().closable())
 		{
 			return false;
 		}
@@ -1211,14 +1214,14 @@ impl Session {
 			inbox: crate::inbox::Inbox::new(!ephemeral),
 			melt: false,
 			surface_env: stencil_term::SurfaceEnv {
-				enabled:       native_surfaces,
-				dark:          true,
+				enabled: native_surfaces,
+				dark: true,
 				reduce_motion: false,
 				// The system's clock, read once; headless runs keep 24-hour so
 				// they stay deterministic.
-				hour12:        !ephemeral && stencil_platform::hour12().unwrap_or(false),
-				lenses:        command_lenses,
-				complete:      native_completion,
+				hour12: !ephemeral && stencil_platform::hour12().unwrap_or(false),
+				lenses: command_lenses,
+				complete: native_completion,
 				fold_lines,
 			},
 			clock_origin: (!ephemeral).then(Instant::now),
@@ -1355,7 +1358,7 @@ impl Session {
 	/// first of them shown.
 	#[cfg(any(target_os = "ios", target_os = "android"))]
 	pub fn remote_only(&mut self) {
-		self.restore.get_or_insert_with(hosts::Restore::default);
+		self.restore.get_or_insert_default();
 	}
 
 	/// A fresh id on the current space's host.
@@ -3067,11 +3070,9 @@ impl Session {
 			self.space = next;
 			self.switch_space(next);
 		}
-		self.plugin_events.push(crate::plugins::Event::SessionEnded {
-			session: id,
-			name: gone.name,
-			shown,
-		});
+		self
+			.plugin_events
+			.push(crate::plugins::Event::SessionEnded { session: id, name: gone.name, shown });
 		self.touch();
 	}
 
@@ -3242,10 +3243,7 @@ impl Session {
 			}
 			return Vec::new();
 		}
-		let (carried, kept): (Vec<crate::layout::Pip>, _) = std::mem::take(&mut tab.pips)
-			.into_iter()
-			.partition(|p| p.owner == pane);
-		tab.pips = kept;
+		let carried: Vec<crate::layout::Pip> = tab.pips.extract_if(.., |p| p.owner == pane).collect();
 		// Focus on the pane or on a PiP traveling with it leaves the tab.
 		let focus_leaves = tab.focus == pane || carried.iter().any(|p| p.pane == tab.focus);
 		if tab.root == Node::Leaf(pane) {
@@ -3521,7 +3519,7 @@ impl Session {
 	pub fn surface_clock(&self) -> u64 {
 		self
 			.clock_origin
-			.map_or(0, |t| u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX))
+			.map_or_default(|t| u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX))
 	}
 
 	/// What the surface `hello` tells programs.
@@ -4166,7 +4164,7 @@ impl Session {
 					},
 					Event::Status(record) => {
 						pane.reports |= record.is_some();
-						let (state, msg) = record.map_or((None, None), |r| (Some(r.state), r.msg));
+						let (state, msg) = record.map_or_default(|r| (Some(r.state), r.msg));
 						if state.is_some_and(State::under_way) {
 							// The agent took up the prompt handed to it.
 							if pane.agent_prompt.is_none() {
@@ -4575,7 +4573,7 @@ fn word_base(word: &str) -> &str {
 /// `path` with `home` abbreviated to `~`.
 fn tilde(path: &Path, home: &Path) -> String {
 	match path.strip_prefix(home) {
-		Ok(rest) if rest.as_os_str().is_empty() => String::from("~"),
+		Ok(rest) if rest.is_empty() => String::from("~"),
 		Ok(rest) => format!("~/{}", rest.display()),
 		Err(_) => path.display().to_string(),
 	}
@@ -4896,7 +4894,7 @@ mod tests {
 		play(&mut s, 0, "\x1b]133;A\x07$ \x1b]133;C;cmdline=omp\x07");
 		play(&mut s, 1, "\x1b]133;A\x07$ \x1b]133;C;cmdline=claude\x07");
 		s.focus(agent);
-		let turns = |s: &Session| s.pane(agent).map_or(0, |p| p.turns);
+		let turns = |s: &Session| s.pane(agent).map_or_default(|p| p.turns);
 		let entries = |s: &Session| {
 			s.inbox
 				.entries()

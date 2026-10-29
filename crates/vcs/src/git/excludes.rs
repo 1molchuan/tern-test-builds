@@ -81,7 +81,7 @@ impl Excludes {
 		let parent = rel
 			.iter()
 			.rposition(|&b| b == b'/')
-			.map_or(&[][..], |slash| &rel[..slash]);
+			.map_or_default(|slash| &rel[..slash]);
 		if self.enter(parent) {
 			return true;
 		}
@@ -103,7 +103,7 @@ impl Excludes {
 				.take_while(|&&(end, _)| end <= common && (end == parent.len() || parent[end] == b'/'))
 				.count();
 			self.dirs.truncate(kept);
-			let mut start = self.dirs.last().map_or(0, |&(end, _)| end + 1);
+			let mut start = self.dirs.last().map_or_default(|&(end, _)| end + 1);
 			let mut ignored = self.dirs.last().is_some_and(|&(_, ignored)| ignored);
 			while start < parent.len() {
 				let end = parent[start..]

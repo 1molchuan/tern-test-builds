@@ -661,7 +661,7 @@ impl<'a> Writer<'a> {
 			Attrs::Table(a) => a.clone(),
 			_ => Arc::from([]),
 		};
-		let cols = node.first_child().map_or(0, Node::child_count).max(1);
+		let cols = node.first_child().map_or_default(Node::child_count).max(1);
 		for (r, row) in node.content().iter().enumerate() {
 			if r > 0 {
 				self.newline();
@@ -720,8 +720,7 @@ impl<'a> Writer<'a> {
 		trailing: &mut String,
 	) {
 		let node = parent.maybe_child(index);
-		let mut marks: Vec<Mark> =
-			node.map_or_else(Vec::new, |n| n.marks().iter().cloned().collect());
+		let mut marks: Vec<Mark> = node.map_or_default(|n| n.marks().iter().cloned().collect());
 		if node.is_some_and(|n| n.kind() == NodeType::HardBreak) {
 			// A break last in a mark closes it before the line ends.
 			marks.retain(|m| {

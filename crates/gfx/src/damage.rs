@@ -371,7 +371,7 @@ pub fn hash_of<T: Feed + ?Sized>(v: &T) -> u64 {
 /// draws an image rewritten in place reads as changed and misses the layer
 /// rasters cached from the old texels. A removed image hashes at version 0.
 pub fn image_hash(images: &FxHashMap<u64, ImageEntry>, id: ImageId) -> u64 {
-	mix(id.0, images.get(&id.0).map_or(0, |e| e.version))
+	mix(id.0, images.get(&id.0).map_or_default(|e| e.version))
 }
 
 /// Hash of a filter chain, the content of the displacement maps it samples
@@ -486,7 +486,7 @@ impl SceneHashes {
 		let mut open: Vec<(usize, FxHasher, usize, [f32; 2])> = Vec::new();
 		let mut top = FxHasher::default();
 		for (i, cmd) in scene.cmds.iter().enumerate() {
-			let origin = open.last().map_or([0.0; 2], |o| o.3);
+			let origin = open.last().map_or_default(|o| o.3);
 			let own = match cmd {
 				Cmd::PushLayer(layer) => {
 					let mut h = FxHasher::default();
@@ -506,7 +506,7 @@ impl SceneHashes {
 					let Cmd::PushLayer(layer) = &scene.cmds[at] else {
 						continue;
 					};
-					let parent = open.last().map_or([0.0; 2], |p| p.3);
+					let parent = open.last().map_or_default(|p| p.3);
 					let at = placement(layer, parent);
 					mix(mix(composite_params(layer, images), content), at)
 				},

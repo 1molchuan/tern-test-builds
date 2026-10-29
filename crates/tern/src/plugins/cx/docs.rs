@@ -459,10 +459,7 @@ fn atomic_write(
 		NEXT.fetch_add(1, Ordering::Relaxed)
 	));
 	let result = (|| {
-		let mut output = std::fs::OpenOptions::new()
-			.write(true)
-			.create_new(true)
-			.open(&temporary)?;
+		let mut output = std::fs::File::create_new(&temporary)?;
 		if let Ok(metadata) = std::fs::metadata(path) {
 			let permissions = metadata.permissions();
 			if permissions.readonly() {

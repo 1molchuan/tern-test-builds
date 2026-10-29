@@ -194,7 +194,7 @@ impl Board {
 	/// A card's notes: its body without the indentation its lines share,
 	/// trailing blank lines dropped; empty for an unknown card.
 	pub fn notes(&self, id: CardId) -> String {
-		self.card(id).map_or_else(String::new, Card::notes)
+		self.card(id).map_or_default(Card::notes)
 	}
 }
 
@@ -282,7 +282,7 @@ impl Card {
 	/// dropped.
 	fn notes(&self) -> String {
 		let body = &self.body[..self.body.len() - line::trailing_blanks(&self.body)];
-		let indent = line::common_indent(body).map_or(0, str::len);
+		let indent = line::common_indent(body).map_or_default(str::len);
 		let mut notes = String::new();
 		for (i, line) in body.iter().enumerate() {
 			if i > 0 {

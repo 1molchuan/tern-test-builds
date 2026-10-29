@@ -74,7 +74,7 @@ fn line_start(src: &str, at: usize) -> usize {
 	src.as_bytes()[..at]
 		.iter()
 		.rposition(|&b| b == b'\n' || b == b'\r')
-		.map_or(0, |k| k + 1)
+		.map_or_default(|k| k + 1)
 }
 
 /// The end of the line holding `at` (before its line ending).

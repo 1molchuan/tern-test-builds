@@ -576,7 +576,7 @@ impl Renderer {
 		};
 		self
 			.wet
-			.retain(|key, _| wet.chunks.iter().any(|c| Arc::as_ptr(c) as usize == *key));
+			.retain(|key, _| wet.chunks.iter().any(|c| Arc::as_ptr(c).addr() == *key));
 		let m = affine(&(view * wet.transform));
 		let paint = gfx::Paint::Solid(theme.ink(wet.color));
 		let highlighter = wet.pen == Pen::Highlighter;
@@ -598,7 +598,7 @@ impl Renderer {
 			});
 		}
 		for chunk in &wet.chunks {
-			let key = Arc::as_ptr(chunk) as usize;
+			let key = Arc::as_ptr(chunk).addr();
 			let (_, path) = self
 				.wet
 				.entry(key)

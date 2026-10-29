@@ -65,7 +65,10 @@ fn estimate(board: &Board) -> usize {
 			.sum::<usize>()
 	};
 	let lanes = board.lanes.iter().map(|lane| {
-		lane.heading.as_ref().map_or(0, |heading| heading.len() + 2)
+		lane
+			.heading
+			.as_ref()
+			.map_or_default(|heading| heading.len() + 2)
 			+ lines(&lane.intro)
 			+ lines(&lane.outro)
 			+ cards(lane)

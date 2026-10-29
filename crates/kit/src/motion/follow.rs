@@ -105,7 +105,7 @@ impl Follow {
 		let now = ui.now;
 		let dt = self
 			.last
-			.map_or(0.0, |last| ((now - last) / 1000.0).max(0.0));
+			.map_or_default(|last| ((now - last) / 1000.0).max(0.0));
 		self.last = Some(now);
 		if ui.reduced_motion {
 			self.state.snap(target);

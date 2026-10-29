@@ -242,7 +242,7 @@ pub mod pixels {
 	pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<PremulRgba8>, D::Error> {
 		let text = String::deserialize(d)?;
 		let bytes = STANDARD.decode(text).map_err(D::Error::custom)?;
-		if bytes.len() % 4 != 0 {
+		if !bytes.len().is_multiple_of(4) {
 			return Err(D::Error::custom("pixel bytes are not whole pixels"));
 		}
 		Ok(bytes

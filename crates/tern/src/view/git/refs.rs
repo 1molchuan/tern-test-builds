@@ -609,7 +609,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		.map(|(kind, shown)| {
 			serde_json::json!({
 				"kind": kind.key(),
-				"count": shown.as_ref().map_or(0, |s| s.count),
+				"count": shown.as_ref().map_or_default(|s| s.count),
 				"shown": shown.as_ref().is_some_and(|s| !s.content.is_empty()),
 				"folded": folded(app, *kind),
 			})
@@ -1020,7 +1020,7 @@ fn chrome(app: &Tern) -> Chrome {
 			head,
 			detached,
 			upstream: current.and_then(|b| b.upstream.clone()),
-			ab: current.map_or((0, 0), |b| (b.ahead, b.behind)),
+			ab: current.map_or_default(|b| (b.ahead, b.behind)),
 			running: repo.running.iter().map(|p| p.label.clone()).collect(),
 			fetched: repo.last_fetch,
 			loading: !repo.ready,
@@ -1521,7 +1521,7 @@ fn capitalize(s: &str) -> String {
 	let mut chars = s.chars();
 	chars
 		.next()
-		.map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+		.map_or_default(|c| c.to_uppercase().chain(chars).collect())
 }
 
 #[cfg(test)]

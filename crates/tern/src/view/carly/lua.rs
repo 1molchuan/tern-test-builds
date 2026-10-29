@@ -220,7 +220,7 @@ fn conversation(app: &Tern) -> u64 {
 	app.carly
 		.brain
 		.as_ref()
-		.map_or(0, super::brain::Brain::conversation)
+		.map_or_default(super::brain::Brain::conversation)
 }
 
 fn create(app: &Tern) -> Result<State, String> {
@@ -348,7 +348,7 @@ pub fn canvas_action(app: &mut Tern, event: &serde_json::Value) -> bool {
 			.carly
 			.brain
 			.as_ref()
-			.map_or(0, super::brain::Brain::turn),
+			.map_or_default(super::brain::Brain::turn),
 	};
 	state.callers.insert(n, caller.clone());
 	vm.set_callback_scope(n);
@@ -403,7 +403,7 @@ pub fn run(app: &mut Tern, call: &Call) -> Outcome {
 		.carly
 		.brain
 		.as_ref()
-		.map_or(0, super::brain::Brain::turn);
+		.map_or_default(super::brain::Brain::turn);
 	let state = app.carly.lua.as_mut().expect("Lua state just created");
 	state.next += 1;
 	let thread = match state.vm.load(&format!("lua#{}", state.next), code) {
@@ -818,14 +818,8 @@ fn cap(text: &str, max: usize) -> String {
 	if text.len() <= max {
 		return text.to_owned();
 	}
-	let mut first = 2048.min(max / 4);
-	while !text.is_char_boundary(first) {
-		first -= 1;
-	}
-	let mut last = text.len().saturating_sub(max.saturating_sub(first + 64));
-	while !text.is_char_boundary(last) {
-		last += 1;
-	}
+	let first = text.floor_char_boundary(2048.min(max / 4));
+	let last = text.ceil_char_boundary(text.len().saturating_sub(max.saturating_sub(first + 64)));
 	format!("{}\n… {} bytes cut …\n{}", &text[..first], last - first, &text[last..])
 }
 
@@ -896,7 +890,7 @@ fn inspect(value: &Value, depth: usize, path: &mut HashSet<usize>) -> mlua::Resu
 			}
 		},
 		Value::Table(table) => {
-			let id = table.to_pointer() as usize;
+			let id = table.to_pointer().addr();
 			if path.contains(&id) {
 				return Ok(String::from("<cycle>"));
 			}

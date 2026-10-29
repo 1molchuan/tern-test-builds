@@ -672,7 +672,7 @@ fn shared_texture(
 	else {
 		return upload();
 	};
-	let key = (source.as_ptr() as usize, color);
+	let key = (source.as_ptr().addr(), color);
 	if let Some(entry) = textures.get(&key)
 		&& entry.source.strong_count() > 0
 		&& Weak::ptr_eq(&entry.source, source)
@@ -874,7 +874,8 @@ impl ModelGpu {
 					let view = map
 						.and_then(|map| maps.get(map.texture as usize))
 						.map_or(&pipes.white, |view| &**view);
-					let sampler = map.map_or(0, |map| 3 * address(map.wrap[0]) + address(map.wrap[1]));
+					let sampler =
+						map.map_or_default(|map| 3 * address(map.wrap[0]) + address(map.wrap[1]));
 					entries.push(wgpu::BindGroupEntry {
 						binding:  1 + at as u32,
 						resource: wgpu::BindingResource::TextureView(view),
@@ -1235,7 +1236,7 @@ fn bands(background: &ModelBackground, out: &mut Vec<[f32; 4]>) -> [usize; 2] {
 		let start = out.len();
 		let mut last = 0.0_f32;
 		for (i, &[r, g, b]) in colors.iter().take(angles.len() + 1).enumerate() {
-			let angle = i.checked_sub(1).map_or(0.0, |a| angles[a]);
+			let angle = i.checked_sub(1).map_or_default(|a| angles[a]);
 			last = if angle.is_finite() {
 				angle.clamp(last, most)
 			} else {

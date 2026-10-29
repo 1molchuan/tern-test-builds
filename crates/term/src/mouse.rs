@@ -292,12 +292,18 @@ pub(crate) fn encode_mouse_leave(
 /// Appends the SGR and SGR-pixel body: `< Cb ; x ; y M`, with `m` instead of
 /// `M` for a release.
 fn push_sgr(out: &mut Vec<u8>, cb: u32, x: u32, y: u32, action: MouseAction) {
-	let terminator = if action == MouseAction::Release {
-		'm'
+	let mut buf = std::fmt::NumBuffer::new();
+	out.push(b'<');
+	out.extend_from_slice(cb.format_into(&mut buf).as_bytes());
+	out.push(b';');
+	out.extend_from_slice(x.format_into(&mut buf).as_bytes());
+	out.push(b';');
+	out.extend_from_slice(y.format_into(&mut buf).as_bytes());
+	out.push(if action == MouseAction::Release {
+		b'm'
 	} else {
-		'M'
-	};
-	let _ = write!(out, "<{cb};{x};{y}{terminator}");
+		b'M'
+	});
 }
 
 /// Appends `ch` as UTF-8, one to four bytes. Values outside the Unicode range

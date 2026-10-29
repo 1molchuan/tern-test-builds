@@ -207,10 +207,7 @@ fn clip(text: &str) -> String {
 	if text.len() <= MAX_JSON {
 		return text.to_owned();
 	}
-	let mut end = MAX_JSON;
-	while !text.is_char_boundary(end) {
-		end -= 1;
-	}
+	let end = text.floor_char_boundary(MAX_JSON);
 	let mut clipped = String::with_capacity(end + 40);
 	clipped.push_str(&text[..end]);
 	let _ = write!(clipped, " … [truncated: {} bytes]", text.len());
@@ -302,7 +299,7 @@ impl Recorder {
 	pub(crate) fn record(&self, direction: Direction, line: &[u8], value: Option<&Value>) {
 		let at = Timestamp::now();
 		let text = String::from_utf8_lossy(line);
-		let (method, id, error) = value.map_or((None, None, false), |value| {
+		let (method, id, error) = value.map_or_default(|value| {
 			let method = value
 				.get("method")
 				.and_then(Value::as_str)

@@ -197,7 +197,7 @@ impl CompareView {
 
 	/// The buffer text of hunk `i` (what "Keep mine" remembers).
 	fn mine_text(&self, i: usize) -> String {
-		self.hunks.get(i).map_or_else(String::new, |h| {
+		self.hunks.get(i).map_or_default(|h| {
 			let range = byte_range(&self.mine, h.mine.clone());
 			self.mine.text(range).into_owned()
 		})

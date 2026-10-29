@@ -245,7 +245,7 @@ pub fn demo(app: &mut Tern, origin: &Origin, name: &str) -> bool {
 		.session
 		.repos
 		.get(&origin.root)
-		.map_or_else(String::new, head_name);
+		.map_or_default(head_name);
 	let form = match name {
 		"branch" => Form::CreateBranch { at: Some(id) },
 		"rename" => Form::RenameBranch { name: branch },
@@ -365,7 +365,7 @@ fn head_name(repo: &RepoSession) -> String {
 
 /// HEAD's branch name (or short id).
 fn head_label(app: &Tern) -> String {
-	repo(app).map_or_else(String::new, head_name)
+	repo(app).map_or_default(head_name)
 }
 
 /// The folder new paths start in: the parent of the repository root the
@@ -482,7 +482,7 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 			Spec { wide: true, ..base(Icon::File, "Save patch", commit_line(app, id), "Save") }
 		},
 		Form::Stash => {
-			let n = repo(app).map_or(0, |r| r.snap.working.files.len());
+			let n = repo(app).map_or_default(|r| r.snap.working.files.len());
 			Spec {
 				note: Some((Icon::Info, String::from("Untracked files are included."))),
 				..base(
@@ -499,7 +499,7 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 			..base(if *danger { Icon::Warn } else { Icon::Info }, title, String::new(), action)
 		},
 		Form::AiStage => {
-			let n = repo(app).map_or(0, |r| r.snap.working.unstaged().count());
+			let n = repo(app).map_or_default(|r| r.snap.working.unstaged().count());
 			Spec {
 				note: Some((
 					Icon::Info,

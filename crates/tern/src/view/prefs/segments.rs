@@ -560,7 +560,7 @@ fn refresh(app: &mut Tern, focus_at: Option<(Side, usize)>) {
 			continue;
 		};
 		let names = side.of(&layout);
-		ui.set_text(count, &names.len().to_string());
+		ui.set_text(count, names.len().format_into(&mut std::fmt::NumBuffer::new()));
 		ui.clear_children(list);
 		for (at, name) in names.iter().enumerate() {
 			item(ui, list, side, at, name);
@@ -581,7 +581,7 @@ fn refresh(app: &mut Tern, focus_at: Option<(Side, usize)>) {
 				ui.toggle_class(r, "on", at.is_some());
 				ui.set_attr(r, "aria-selected", at.is_some().to_string());
 				if let Some(&mark) = ui.children(r).last() {
-					ui.set_text(mark, at.map_or("", Side::label));
+					ui.set_text(mark, at.map_or_default(Side::label));
 				}
 			}
 		}
@@ -1101,11 +1101,11 @@ fn drop_at(press: &Press, x: f32, y: f32) -> (Side, usize) {
 	// The held one leaves its own list's slot.
 	let own = (press.from.0 == side).then_some(press.from.1);
 	let mut to = 0;
-	for (i, pair) in slots.windows(2).enumerate() {
+	for (i, &[a, b]) in slots.array_windows().enumerate() {
 		if Some(i) == own {
 			continue;
 		}
-		if y > f32::midpoint(pair[0], pair[1]) {
+		if y > f32::midpoint(a, b) {
 			to += 1;
 		}
 	}
@@ -1137,7 +1137,10 @@ fn follow(app: &mut Tern, ev: &mut Event) {
 	// The room the held segment takes: what the others slide by.
 	let (side, at) = press.from;
 	let own = &press.slots[side.index()];
-	let gap = own.get(at + 1).zip(own.get(at)).map_or(0.0, |(b, a)| b - a);
+	let gap = own
+		.get(at + 1)
+		.zip(own.get(at))
+		.map_or_default(|(b, a)| b - a);
 	for side in Side::BOTH {
 		let Some(list) = lists[side.index()] else {
 			continue;

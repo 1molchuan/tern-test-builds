@@ -751,7 +751,8 @@ impl Document {
 		} else {
 			1.0
 		};
-		self.change_glyph_text(node, &value.to_string(), options, Some(direction));
+		let mut buf = std::fmt::NumBuffer::new();
+		self.change_glyph_text(node, value.format_into(&mut buf), options, Some(direction));
 	}
 
 	fn change_glyph_text(

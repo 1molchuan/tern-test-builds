@@ -1001,7 +1001,7 @@ pub mod vk {
 	pub fn us_physical(key: Key) -> (Option<u16>, Option<char>) {
 		let code = match key {
 			Key::Char(ch) => {
-				return ansi_key(ch).map_or((None, None), |(code, base)| (Some(code), Some(base)));
+				return ansi_key(ch).map_or_default(|(code, base)| (Some(code), Some(base)));
 			},
 			Key::Space => return (Some(SPACE), Some(' ')),
 			Key::Enter => RETURN,

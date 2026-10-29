@@ -209,7 +209,7 @@ pub const fn drive<A: HasUi>(_ui: &mut Ui<A>) {}
 #[cfg(target_arch = "wasm32")]
 thread_local! {
 	/// Queued jobs, front first.
-	static JOBS: RefCell<VecDeque<Box<dyn Job>>> = RefCell::new(VecDeque::new());
+	static JOBS: RefCell<VecDeque<Box<dyn Job>>> = const { RefCell::new(VecDeque::new()) };
 	/// A pump is scheduled with `ui.after(0)`.
 	static SCHEDULED: Cell<bool> = const { Cell::new(false) };
 }

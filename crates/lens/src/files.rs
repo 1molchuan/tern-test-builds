@@ -311,9 +311,8 @@ const fn is_pua(c: char) -> bool {
 fn unquote(name: &str) -> String {
 	// GNU `--quoting-style=locale`/`clocale`: ‘my notes.txt’, “my notes.txt”
 	let curly = name
-		.strip_prefix('‘')
-		.and_then(|n| n.strip_suffix('’'))
-		.or_else(|| name.strip_prefix('“').and_then(|n| n.strip_suffix('”')));
+		.strip_circumfix('‘', '’')
+		.or_else(|| name.strip_circumfix('“', '”'));
 	if let Some(inner) = curly {
 		return inner.to_owned();
 	}
@@ -383,11 +382,10 @@ fn shell_word(word: &str) -> Option<String> {
 fn c_escape(chars: &mut std::iter::Peekable<std::str::Chars>) -> Option<char> {
 	let digits = |chars: &mut std::iter::Peekable<std::str::Chars>, mut v: u32, radix, max| {
 		for _ in 0..max {
-			let Some(d) = chars.peek().and_then(|c| c.to_digit(radix)) else {
+			let Some(d) = chars.next_if_map(|c| c.to_digit(radix).ok_or(c)) else {
 				break;
 			};
 			v = v * radix + d;
-			chars.next();
 		}
 		char::from_u32(v)
 	};
@@ -644,11 +642,8 @@ fn grid<'l>(lines: &[&'l OutputLine], across: bool) -> Option<Vec<(&'l OutputLin
 				.copied()
 				.unwrap_or(line.text.len());
 			let cell = line.text[start..end].trim_end();
-			let run_together = row.windows(3).any(|w| {
-				w[2].start
-					&& w[0].blank
-					&& w[1].blank
-					&& (start + 1..start + cell.len()).contains(&w[2].byte)
+			let run_together = row.array_windows().any(|[a, b, c]| {
+				c.start && a.blank && b.blank && (start + 1..start + cell.len()).contains(&c.byte)
 			});
 			if run_together {
 				return None;
@@ -701,8 +696,8 @@ fn uniform_cells(rows: &[Vec<Glyph>], lines: &[&OutputLine], w: usize) -> Option
 			let width = xutf::width_str(cell);
 			// Two blanks before a word: two names in one column.
 			let run_together = row[i..next]
-				.windows(3)
-				.any(|x| x[2].start && x[0].blank && x[1].blank);
+				.array_windows()
+				.any(|[a, b, c]| c.start && a.blank && b.blank);
 			if width >= w || run_together {
 				return None;
 			}
@@ -1381,7 +1376,7 @@ fn tree_view(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<No
 			continue;
 		}
 		let (depth, at) = tree_prefix(t)?;
-		if depth > flat.last().map_or(0, |f| f.depth + 1) {
+		if depth > flat.last().map_or_default(|f| f.depth + 1) {
 			return None;
 		}
 		let raw = &t[at..];
@@ -1548,8 +1543,8 @@ impl Trie {
 fn find_view(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Node> {
 	let a = &ctx.args;
 	let dirs_only = a
-		.windows(2)
-		.any(|w| matches!(w[0].as_str(), "-type" | "-t" | "--type") && w[1] == "d")
+		.array_windows()
+		.any(|[flag, value]| matches!(flag.as_str(), "-type" | "-t" | "--type") && value == "d")
 		|| a.iter().any(|w| w == "-td" || w == "--type=d");
 	let cwd = ctx.cwd.as_deref();
 	let root_prefix = cwd
@@ -1753,7 +1748,7 @@ fn usage(
 		return None;
 	}
 	rows.sort_by_key(|r| std::cmp::Reverse(r.bytes));
-	let max = rows.first().map_or(0, |r| r.bytes);
+	let max = rows.first().map_or_default(|r| r.bytes);
 	let hidden = rows.len().saturating_sub(MAX_ROWS);
 	rows.truncate(MAX_ROWS);
 	let mut out = Vec::with_capacity(rows.len() + 3);

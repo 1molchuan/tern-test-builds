@@ -1370,7 +1370,7 @@ impl CodeView {
 	fn number_offset(&self) -> isize {
 		self
 			.first_number
-			.map_or(0, |n| n as isize - 1 - self.map.lines().start as isize)
+			.map_or_default(|n| n as isize - 1 - self.map.lines().start as isize)
 	}
 
 	/// Wraps `key: value` lines with their continuation rows under the
@@ -1949,7 +1949,7 @@ impl CodeView {
 			.map(|r| r.line)
 			.filter(|&l| l != usize::MAX);
 		let first = lines.next();
-		first.map_or(0..0, |a| a..lines.next_back().unwrap_or(a) + 1)
+		first.map_or_default(|a| a..lines.next_back().unwrap_or(a) + 1)
 	}
 
 	/// Lines `lines` break into rows elsewhere now: their rows in the frame
@@ -2536,10 +2536,10 @@ impl CodeView {
 	/// `row`, when the row holds it.
 	fn col_in_row(row: &Row, line_start: usize, byte: usize, tab: u32) -> Option<u32> {
 		let local = byte.checked_sub(line_start + row.byte0)?;
-		let pre = row
-			.preedit
-			.map_or(0, |(a, b)| if local as u32 > a { b - a } else { 0 }) as usize;
-		let end = row.text.len() - row.preedit.map_or(0, |(a, b)| (b - a) as usize);
+		let pre =
+			row.preedit
+				.map_or_default(|(a, b)| if local as u32 > a { b - a } else { 0 }) as usize;
+		let end = row.text.len() - row.preedit.map_or_default(|(a, b)| (b - a) as usize);
 		if local > end {
 			return None;
 		}
@@ -2585,7 +2585,7 @@ impl CodeView {
 		// Word marks (byte ranges of a line) as display columns of a row.
 		let word_cols = |row: &mut Row, line_start: usize, marks: Option<&git::Marks>| {
 			row.words.clear();
-			let len = row.text.len() - row.preedit.map_or(0, |(a, b)| (b - a) as usize);
+			let len = row.text.len() - row.preedit.map_or_default(|(a, b)| (b - a) as usize);
 			for r in marks.into_iter().flatten() {
 				let (a, b) = ((r.start as usize).max(row.byte0), (r.end as usize).min(row.byte0 + len));
 				if a >= b {
@@ -2643,7 +2643,7 @@ impl CodeView {
 			};
 			word_cols(row, line_start, marks);
 			let row_start = line_start + row.byte0;
-			let text_len = row.text.len() - row.preedit.map_or(0, |(a, b)| (b - a) as usize);
+			let text_len = row.text.len() - row.preedit.map_or_default(|(a, b)| (b - a) as usize);
 			let row_end = row_start + text_len;
 			let line_end = text.line_range(row.line).end;
 			let at_end = row_end == line_end;
@@ -3069,7 +3069,7 @@ impl CodeView {
 		let p = self.sels.primary();
 		let clamp = |at: usize| at.clamp(start, end) - start;
 		let m = self.metrics;
-		let line_rects = m.map_or_else(Vec::new, |m| {
+		let line_rects = m.map_or_default(|m| {
 			let x = frame.gutter as f32 * m.w;
 			let mut rects: Vec<gfx::Rect> = Vec::new();
 			let mut next = first;

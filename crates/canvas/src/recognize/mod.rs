@@ -272,12 +272,12 @@ fn closed_loop(points: &[DVec2], diag: f64) -> Option<&[DVec2]> {
 	let total = cloud::length(points);
 	let mut travelled = 0.0;
 	let mut best: Option<(usize, f64)> = None;
-	for (i, pair) in points.windows(2).enumerate() {
-		travelled += pair[0].distance(pair[1]);
+	for (i, &[p, q]) in points.array_windows().enumerate() {
+		travelled += p.distance(q);
 		if travelled < total * LOOP_MIN_SHARE {
 			continue;
 		}
-		let d = pair[1].distance(start);
+		let d = q.distance(start);
 		if best.is_none_or(|(_, b)| d < b) {
 			best = Some((i + 1, d));
 		}
@@ -286,8 +286,8 @@ fn closed_loop(points: &[DVec2], diag: f64) -> Option<&[DVec2]> {
 	let near = CLOSED_LOOP_RATIO * diag;
 	let (cut, rest) = points.split_at(end + 1);
 	let retraces = rest.iter().all(|&p| {
-		cut.windows(2)
-			.any(|edge| segment_distance(p, edge[0], edge[1]) <= near)
+		cut.array_windows()
+			.any(|&[a, b]| segment_distance(p, a, b) <= near)
 	});
 	(d <= near && retraces).then_some(cut)
 }

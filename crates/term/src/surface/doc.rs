@@ -654,7 +654,8 @@ impl Document {
 				.get(&hole.node)
 				.and_then(|node| node.snapshot_age(hole.key, now));
 			debug_assert!(age.is_some(), "a written subtree keeps its clocked ages");
-			out.extend_from_slice(age.unwrap_or_default().to_string().as_bytes());
+			let age = age.unwrap_or_default();
+			out.extend_from_slice(age.format_into(&mut std::fmt::NumBuffer::new()).as_bytes());
 			from = hole.at;
 		}
 		out.extend_from_slice(&w.text[from..]);
@@ -797,7 +798,7 @@ impl Document {
 
 	/// Applies one op.
 	fn apply(&mut self, op: &Value, now: u64) -> Result<(), String> {
-		let args: &[Value] = op.as_array().map_or(&[], Vec::as_slice);
+		let args: &[Value] = op.as_array().map_or_default(Vec::as_slice);
 		let arg = |i: usize| args.get(i);
 		let name = match op {
 			Value::Array(items) => items.first().and_then(Value::as_str),
@@ -1133,7 +1134,7 @@ impl Document {
 			.map(|(k, _)| (k.clone(), now))
 			.collect();
 		let slot = out.len();
-		out.push(Node {
+		let node = out.push_mut(Node {
 			id: Arc::clone(&id),
 			kind,
 			props,
@@ -1148,7 +1149,7 @@ impl Document {
 			card: None,
 			shadow: false,
 		});
-		out[slot].weight = weight_of(&out[slot]);
+		node.weight = weight_of(node);
 		match field("c") {
 			None | Some(Value::Null | Value::Bool(false)) => {},
 			Some(Value::Array(children)) => {
@@ -1513,7 +1514,7 @@ fn card_nodes(
 		.map(|(k, _)| (k.clone(), now))
 		.collect();
 	let slot = out.len();
-	out.push(Node {
+	let node = out.push_mut(Node {
 		id: Arc::clone(&id),
 		kind,
 		props,
@@ -1528,7 +1529,7 @@ fn card_nodes(
 		card: None,
 		shadow: true,
 	});
-	out[slot].weight = weight_of(&out[slot]);
+	node.weight = weight_of(node);
 	let Some(Value::Array(children)) = object.get("c") else {
 		return;
 	};

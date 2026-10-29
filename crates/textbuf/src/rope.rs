@@ -241,17 +241,7 @@ impl Leaf {
 		self
 			.buf
 			.copy_within(range.end..len, range.start + text.len());
-		// SAFETY: `range.start + text.len() <= new_len <= LEAF_CAP`, so the
-		// destination is inside `buf`, and `text` cannot alias our buffer
-		// (we hold `&mut self`).
-		unsafe {
-			self
-				.buf
-				.as_mut_ptr()
-				.add(range.start)
-				.cast::<u8>()
-				.copy_from_nonoverlapping(text.as_ptr(), text.len());
-		}
+		self.buf[range.start..range.start + text.len()].write_copy_of_slice(text.as_bytes());
 		self.len = new_len as u16;
 	}
 }
@@ -1416,10 +1406,10 @@ impl PartialEq for Rope {
 		let (mut x, mut y) = (&b""[..], &b""[..]);
 		loop {
 			if x.is_empty() {
-				x = a.next().map_or(&[][..], str::as_bytes);
+				x = a.next().map_or_default(str::as_bytes);
 			}
 			if y.is_empty() {
-				y = b.next().map_or(&[][..], str::as_bytes);
+				y = b.next().map_or_default(str::as_bytes);
 			}
 			if x.is_empty() || y.is_empty() {
 				return x.is_empty() && y.is_empty();
@@ -1625,7 +1615,7 @@ impl<'a> Iterator for Lines<'a> {
 					}),
 				));
 			}
-			owned.get_or_insert_with(String::new).push_str(piece);
+			owned.get_or_insert_default().push_str(piece);
 			let chunk = self.cursor.chunk();
 			if let Some(brk) = lines::next_break(chunk.as_bytes(), 0) {
 				let mut s = owned.expect("started");
@@ -1777,7 +1767,7 @@ impl Builder {
 	/// Bytes pushed so far.
 	#[must_use]
 	pub fn len(&self) -> usize {
-		let mut n = self.buf.len() + self.last.as_ref().map_or(0, |i| i.1.bytes);
+		let mut n = self.buf.len() + self.last.as_ref().map_or_default(|i| i.1.bytes);
 		for level in &self.levels {
 			n += level.iter().map(|i| i.1.bytes).sum::<usize>();
 		}

@@ -157,7 +157,7 @@ fn display_rotation() -> u32 {
 		env.call_method(&display, jni_str!("getRotation"), jni_sig!("()I"), &[])?
 			.i()
 	});
-	quarter.map_or(0, |q| u32::try_from(q.rem_euclid(4)).unwrap_or(0) * 90)
+	quarter.map_or_default(|q| u32::try_from(q.rem_euclid(4)).unwrap_or(0) * 90)
 }
 
 /// A running camera: the NDK objects in the order they were made, undone
@@ -271,7 +271,7 @@ fn pick(manager: *mut ffi::ACameraManager) -> Result<(String, u32), CameraError>
 			let facing =
 				entry(meta, ffi::acamera_metadata_tag::ACAMERA_LENS_FACING.0).map(|e| *e.data.u8_);
 			let orientation = entry(meta, ffi::acamera_metadata_tag::ACAMERA_SENSOR_ORIENTATION.0)
-				.map_or(0, |e| *e.data.i32_);
+				.map_or_default(|e| *e.data.i32_);
 			ffi::ACameraMetadata_free(meta);
 			let back = facing
 				== Some(
@@ -363,7 +363,7 @@ pub fn open(mut sink: Sink) -> Result<Camera, CameraError> {
 	// and the window outlive the device and session (fields of `camera`,
 	// whose Drop closes those first).
 	unsafe {
-		let callbacks = ptr::from_mut(&mut *camera.device_callbacks);
+		let callbacks = &raw mut *camera.device_callbacks;
 		check(
 			ffi::ACameraManager_openCamera(
 				manager.as_ptr(),

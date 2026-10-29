@@ -103,36 +103,27 @@ impl Path {
 					self.segs.push(Seg::Line(cur));
 					true
 				}),
-				b'C' => match (s.point(), s.point(), s.point()) {
-					(Some(a), Some(b), Some(p)) => {
-						let (a, b, p) = (base + a, base + b, base + p);
-						self.segs.push(Seg::Cubic(a, b, p));
-						cubic_ctrl = Some(b);
-						cur = p;
-						true
-					},
-					_ => false,
+				b'C' if let (Some(a), Some(b), Some(p)) = (s.point(), s.point(), s.point()) => {
+					let (a, b, p) = (base + a, base + b, base + p);
+					self.segs.push(Seg::Cubic(a, b, p));
+					cubic_ctrl = Some(b);
+					cur = p;
+					true
 				},
-				b'S' => match (s.point(), s.point()) {
-					(Some(b), Some(p)) => {
-						let a = last_cubic.map_or(cur, |c| cur * 2.0 - c);
-						let (b, p) = (base + b, base + p);
-						self.segs.push(Seg::Cubic(a, b, p));
-						cubic_ctrl = Some(b);
-						cur = p;
-						true
-					},
-					_ => false,
+				b'S' if let (Some(b), Some(p)) = (s.point(), s.point()) => {
+					let a = last_cubic.map_or(cur, |c| cur * 2.0 - c);
+					let (b, p) = (base + b, base + p);
+					self.segs.push(Seg::Cubic(a, b, p));
+					cubic_ctrl = Some(b);
+					cur = p;
+					true
 				},
-				b'Q' => match (s.point(), s.point()) {
-					(Some(a), Some(p)) => {
-						let (a, p) = (base + a, base + p);
-						self.segs.push(Seg::Quad(a, p));
-						quad_ctrl = Some(a);
-						cur = p;
-						true
-					},
-					_ => false,
+				b'Q' if let (Some(a), Some(p)) = (s.point(), s.point()) => {
+					let (a, p) = (base + a, base + p);
+					self.segs.push(Seg::Quad(a, p));
+					quad_ctrl = Some(a);
+					cur = p;
+					true
 				},
 				b'T' => s.point().is_some_and(|p| {
 					let a = last_quad.map_or(cur, |c| cur * 2.0 - c);
@@ -142,17 +133,14 @@ impl Path {
 					cur = p;
 					true
 				}),
-				b'A' => {
-					let args = (s.number(), s.number(), s.number(), s.flag(), s.flag(), s.point());
-					match args {
-						(Some(rx), Some(ry), Some(rot), Some(large), Some(sweep), Some(p)) => {
-							let p = base + p;
-							self.arc(cur, p, rx, ry, rot, large, sweep);
-							cur = p;
-							true
-						},
-						_ => false,
-					}
+				b'A'
+					if let (Some(rx), Some(ry), Some(rot), Some(large), Some(sweep), Some(p)) =
+						(s.number(), s.number(), s.number(), s.flag(), s.flag(), s.point()) =>
+				{
+					let p = base + p;
+					self.arc(cur, p, rx, ry, rot, large, sweep);
+					cur = p;
+					true
 				},
 				_ => false,
 			};
@@ -493,8 +481,8 @@ impl Polylines {
 			.map(|&r| {
 				self
 					.points(r)
-					.windows(2)
-					.map(|w| Vec2::from(w[0]).distance(Vec2::from(w[1])))
+					.array_windows()
+					.map(|&[a, b]| Vec2::from(a).distance(Vec2::from(b)))
 					.sum::<f32>()
 			})
 			.sum()
@@ -533,8 +521,8 @@ impl Polylines {
 			if let [only] = pts {
 				best = best.min(Vec2::from(*only).distance(p));
 			}
-			for w in pts.windows(2) {
-				let (a, b) = (Vec2::from(w[0]), Vec2::from(w[1]));
+			for &[a, b] in pts.array_windows() {
+				let (a, b) = (Vec2::from(a), Vec2::from(b));
 				let ab = b - a;
 				let len2 = ab.length_squared();
 				let t = if len2 > 0.0 {

@@ -117,12 +117,9 @@ impl Shown<'_> {
 			self.screen.ahead_text(row, &mut runs);
 			return runs;
 		};
-		frozen
-			.lines
-			.get(usize::from(row))
-			.map_or_else(Vec::new, |line| {
-				Screen::line_runs(line, frozen.selection, frozen.first + u64::from(row))
-			})
+		frozen.lines.get(usize::from(row)).map_or_default(|line| {
+			Screen::line_runs(line, frozen.selection, frozen.first + u64::from(row))
+		})
 	}
 
 	/// [`Screen::cursor`] of what shows.

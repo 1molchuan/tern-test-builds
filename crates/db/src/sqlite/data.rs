@@ -45,7 +45,7 @@ pub fn split_bom(bytes: &[u8]) -> (&[u8], &[u8]) {
 	let len = BOMS
 		.iter()
 		.find(|bom| bytes.starts_with(bom))
-		.map_or(0, |bom| bom.len());
+		.map_or_default(|bom| bom.len());
 	bytes.split_at(len)
 }
 
@@ -358,7 +358,7 @@ pub fn image(bytes: &[u8]) -> Option<Image> {
 pub fn svg_size(bytes: &[u8]) -> Option<[f32; 2]> {
 	let gzip = bytes.starts_with(&[0x1f, 0x8b]);
 	let head = &bytes[..bytes.len().min(4096)];
-	if !gzip && !head.windows(4).any(|w| w == b"<svg") {
+	if !gzip && !head.array_windows().any(|w| w == b"<svg") {
 		return None;
 	}
 	stencil_image::svg::Svg::parse(bytes)
@@ -492,7 +492,7 @@ impl Invalid {
 			offset -= 1;
 		}
 		let before = &text[..offset];
-		let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+		let line_start = before.rfind('\n').map_or_default(|i| i + 1);
 		Self {
 			message: message.into(),
 			offset,

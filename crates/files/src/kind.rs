@@ -53,7 +53,7 @@ impl FileKind {
 		}
 		let ext = name
 			.rsplit_once('.')
-			.map_or("", |(stem, ext)| if stem.is_empty() { "" } else { ext });
+			.map_or_default(|(stem, ext)| if stem.is_empty() { "" } else { ext });
 		by_ext(ext).unwrap_or(if exec { Self::Script } else { Self::Other })
 	}
 }

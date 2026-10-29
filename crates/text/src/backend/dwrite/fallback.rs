@@ -217,7 +217,7 @@ fn map(
 		Presentation::Text if emoji_presentation(ch) => Some('\u{FE0E}'),
 		_ => None,
 	};
-	let mut text = [0u16; 4];
+	let mut text = [0u16; 2 * char::MAX_LEN_UTF16];
 	let mut len = ch.encode_utf16(&mut text).len();
 	if let Some(selector) = selector {
 		len += selector.encode_utf16(&mut text[len..]).len();
