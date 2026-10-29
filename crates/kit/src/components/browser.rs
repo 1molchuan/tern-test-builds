@@ -3,7 +3,10 @@
 //! A web page with a slim toolbar — back, forward, reload (stop while
 //! loading), the address field, the profile chip, open in the default
 //! browser — over the page area, a loading bar under the toolbar and a
-//! failure note.
+//! failure note. A page whose security key or passkey request (WebAuthn)
+//! the engine refused ([`WebEvent::SecurityKey`]; macOS `WebKit` serves
+//! them only to entitled browsers) gets a note under the toolbar offering
+//! the default browser, until its next navigation or the note is closed.
 //!
 //! The page keeps its cookies, storage and caches in the website data
 //! store its [`Page::profile`] names. Hosts with stores to offer label the
@@ -140,6 +143,10 @@ pub struct Page {
 	pub forward: bool,
 	/// Why the page could not load.
 	pub error:   Option<String>,
+	/// The page asked for a security key or passkey (WebAuthn) the engine
+	/// refused ([`WebEvent::SecurityKey`]) since its navigation started: the
+	/// view offers to open it in the default browser.
+	pub security_key: bool,
 	/// The website data store the page keeps its cookies, storage and
 	/// caches in ([`Document::set_web_profile`](stencil_ui::Document::set_web_profile)):
 	/// another one makes the web view again there, loading the address
@@ -167,6 +174,7 @@ impl Default for Page {
 			forward: false,
 			error:   None,
 			profile: WebProfile::Default,
+			security_key: false,
 			zoom:    1.0,
 			sent:    0,
 		}
@@ -232,6 +240,7 @@ impl Page {
 			WebEvent::Progress(p) => {
 				if self.loading.is_none() {
 					self.error = None;
+					self.security_key = false;
 				}
 				self.loading = Some(*p as f32);
 			},
@@ -243,6 +252,7 @@ impl Page {
 				self.back = *back;
 				self.forward = *forward;
 			},
+			WebEvent::SecurityKey => self.security_key = true,
 			WebEvent::Focus(_)
 			| WebEvent::NewWindow(_)
 			| WebEvent::Snapshot { .. }
@@ -476,6 +486,11 @@ pub struct BrowserView {
 	loading:   NodeId,
 	/// `.kit-web-snap`: where a still of the page draws.
 	snap:      NodeId,
+	/// `.kit-web-key`: the note offering the default browser to a page
+	/// whose security key request the engine refused.
+	key:       NodeId,
+	/// The user closed that note for the page shown.
+	key_shut:  bool,
 	/// `.kit-web-sugg`: the predicted searches under the address field.
 	list:      NodeId,
 	/// What the user typed into the address field, which the predictions
@@ -511,6 +526,10 @@ impl BrowserView {
 	/// (`.kit-web-card`: icon, `.kit-web-t` title, `.kit-web-u` address,
 	/// `.kit-web-note`) `</div><div class="kit-web-prog"/></div>`; `.failed`
 	/// on the root after a failure, `.on` on the loading bar while loading.
+	/// Between the toolbar and the page, `.kit-web-key` (`role="status"`,
+	/// `hidden` unless [`Page::security_key`]) says the page asked for a
+	/// security key the engine refused, with `button.kit-web-key-open`
+	/// (open in the default browser) and `button.kit-web-key-x` (close).
 	pub fn mount<A: BrowserHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, page: Page) -> Self {
 		let r = ui!(ui, parent =>
 			<div class="kit-web">
@@ -546,6 +565,20 @@ impl BrowserView {
 						on:pointerdown={|_app: &mut A, ev| ev.stop()}
 						on:click={move |app: &mut A, _| open_outside(app, id)}><i:open/></button>
 				</div>
+				<div ref=key class="kit-web-key" role="status" hidden>
+					<span class="kit-web-key-ic" aria-hidden="true"><i:key/></span>
+					<span class="kit-web-key-t">
+						"This page asked for a security key or passkey, which can't be used here."
+					</span>
+					<button class="kit-web-key-open"
+						on:pointerdown={|_app: &mut A, ev| ev.stop()}
+						on:click={move |app: &mut A, _| open_outside(app, id)}>
+						"Open in default browser"
+					</button>
+					<button class="icon-btn kit-web-btn kit-web-key-x" title="Close" aria-label="Close"
+						on:pointerdown={|_app: &mut A, ev| ev.stop()}
+						on:click={move |app: &mut A, _| shut_key(app, id)}><i:x/></button>
+				</div>
 				<div ref=page_el class="kit-web-page"
 					on:webview={move |app: &mut A, ev| reported(app, id, ev)}>
 					<div class="kit-web-card">
@@ -576,6 +609,8 @@ impl BrowserView {
 			note: r.note,
 			loading: r.loading,
 			snap: r.snap,
+			key: r.key,
+			key_shut: false,
 			list: r.list,
 			typed: String::new(),
 			predicted: Vec::new(),
@@ -820,6 +855,10 @@ impl BrowserView {
 			(None, None) => String::new(),
 		};
 		set_text(ui, self.note, &note);
+		if !page.security_key {
+			self.key_shut = false;
+		}
+		ui.set_attr(self.key, "hidden", !page.security_key || self.key_shut);
 		ui.toggle_class(self.root, "failed", page.error.is_some());
 		ui.toggle_class(self.loading, "on", page.loading.is_some());
 		let width = page.loading.map_or(0.0, |p| (p * 100.0).clamp(8.0, 100.0));
@@ -939,6 +978,15 @@ fn profile_menu<A: BrowserHost>(app: &mut A, id: u64) {
 		return;
 	};
 	app.profile_menu(id, chip);
+}
+
+/// The security key note's close button: hidden until the page asks again
+/// after its next navigation.
+fn shut_key<A: BrowserHost>(app: &mut A, id: u64) {
+	if let Some(BrowserMut { ui, view }) = app.browser(id) {
+		view.key_shut = true;
+		ui.set_attr(view.key, "hidden", true);
+	}
 }
 
 /// The open button: the page in the default browser.
@@ -1173,11 +1221,19 @@ mod tests {
 		asked: Vec<String>,
 		/// The profile chips pressed (view id, chip).
 		chips: Vec<(u64, NodeId)>,
+		/// The addresses handed to the default browser.
+		opened: Vec<String>,
 	}
 
 	/// An app showing a browser view on `url`.
 	fn app(url: &str) -> App {
-		let mut app = App { ui: Ui::new(), view: None, asked: Vec::new(), chips: Vec::new() };
+		let mut app = App {
+			ui:     Ui::new(),
+			view:   None,
+			asked:  Vec::new(),
+			chips:  Vec::new(),
+			opened: Vec::new(),
+		};
 		crate::install(&mut app.ui);
 		app.ui.set_viewport(900.0, 600.0, 1.0);
 		let body = app.ui.body();
@@ -1198,7 +1254,9 @@ mod tests {
 			Some(BrowserMut { ui: &mut self.ui, view })
 		}
 
-		fn open_outside(&mut self, _id: u64, _url: &str) {}
+		fn open_outside(&mut self, _id: u64, url: &str) {
+			self.opened.push(url.to_owned());
+		}
 
 		fn inspector(&mut self, _id: u64, _inspector: &WebInspector) {}
 
@@ -1341,6 +1399,36 @@ mod tests {
 			pointer,
 			mods,
 		});
+	}
+
+	#[test]
+	fn a_refused_security_key_offers_the_default_browser_until_the_next_load() {
+		let mut app = app("https://login.example.com");
+		let (key, page) = {
+			let view = app.view.as_ref().expect("the view");
+			(view.key, view.page_el)
+		};
+		let shown = |app: &App| app.ui.attr(key, "hidden").is_none();
+		let report = |app: &mut App, event| {
+			Ui::web_event(app, |a| &mut a.ui, page, event);
+			app.ui.update(0.0);
+		};
+		report(&mut app, WebEvent::Progress(1.0));
+		assert!(!shown(&app), "hidden until the page asks");
+		report(&mut app, WebEvent::SecurityKey);
+		assert!(shown(&app));
+		let buttons = app.ui.children(key).to_vec();
+		press(&mut app, buttons[2], PointerButton::Primary);
+		assert_eq!(app.opened, ["https://login.example.com"]);
+		press(&mut app, buttons[3], PointerButton::Primary);
+		assert!(!shown(&app), "closed");
+		report(&mut app, WebEvent::SecurityKey);
+		assert!(!shown(&app), "stays closed on the same page");
+		report(&mut app, WebEvent::Progress(0.2));
+		report(&mut app, WebEvent::Progress(1.0));
+		assert!(!shown(&app), "a new load forgets the request");
+		report(&mut app, WebEvent::SecurityKey);
+		assert!(shown(&app), "and a new request shows the note again");
 	}
 
 	#[test]

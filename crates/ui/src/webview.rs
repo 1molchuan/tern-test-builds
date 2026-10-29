@@ -96,6 +96,10 @@ pub enum WebEvent {
 	/// The Web Inspector asked for with [`Document::web_inspect`] did not
 	/// open in a window of its own: where it is instead.
 	Inspector(WebInspector),
+	/// The page asked for a security key or passkey (WebAuthn) and the
+	/// engine refused it: the app is not entitled to serve them to any site
+	/// (macOS `WebKit`), so the user may want the page in another browser.
+	SecurityKey,
 }
 
 /// Where a page's Web Inspector is when it does not open in a window of its

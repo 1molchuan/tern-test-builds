@@ -11,7 +11,11 @@
 //! reports becoming and resigning first responder. Everything reaches the
 //! view's app as [`Event::WebView`]. A page asking for a new window opens
 //! nothing here: the request is reported ([`WebViewEvent::NewWindow`]). A
-//! page's file chooser shows as an open panel sheet on the window.
+//! page's file chooser shows as an open panel sheet on the window. `WebKit`
+//! refuses security key and passkey requests (WebAuthn) from apps without
+//! Apple's browser public-key-credential entitlement, which Stencil's apps
+//! lack: [`SECURITY_KEY_SCRIPT`] reports each refusal
+//! ([`WebViewEvent::SecurityKey`]), so the app can offer another browser.
 //!
 //! Focus: only a click into the view (`AppKit` routes it) or the app
 //! ([`crate::Host::focus_webview`]) makes it first responder. A page focusing
@@ -73,8 +77,9 @@ use objc2_foundation::{
 use objc2_quartz_core::{CACornerMask, CAShapeLayer, CATransaction, CATransform3DIdentity};
 use objc2_web_kit::{
 	WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationDelegate,
-	WKOpenPanelParameters, WKSnapshotConfiguration, WKUIDelegate, WKUserScript,
-	WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWindowFeatures,
+	WKOpenPanelParameters, WKScriptMessage, WKScriptMessageHandler, WKSnapshotConfiguration,
+	WKUIDelegate, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
+	WKWebViewConfiguration, WKWindowFeatures,
 };
 
 use super::{view::StencilView, webcall::Driver, webinput, webstore};
@@ -88,6 +93,37 @@ use crate::{
 
 /// The web view properties each [`Watcher`] observes.
 const OBSERVED: [&str; 5] = ["title", "URL", "estimatedProgress", "canGoBack", "canGoForward"];
+
+/// The message handler [`SECURITY_KEY_SCRIPT`] posts to, in the page's world.
+const SECURITY_KEY: &str = "stencilSecurityKey";
+
+/// Run in the page's world at the start of every document, in every frame:
+/// wraps `navigator.credentials.get` and `create` so a security key or
+/// passkey request (`publicKey`, not the silent `conditional` autofill one)
+/// the engine refuses posts to [`SECURITY_KEY`]. The page still gets the
+/// refusal; an abort (the page's own) is no refusal.
+const SECURITY_KEY_SCRIPT: &str = r"(() => {
+const handlers = globalThis.webkit && webkit.messageHandlers;
+const handler = handlers && handlers.stencilSecurityKey;
+const credentials = globalThis.navigator && navigator.credentials;
+if (!handler || !credentials) return;
+const post = handler.postMessage.bind(handler);
+const refused = ['NotAllowedError', 'NotSupportedError', 'SecurityError'];
+for (const name of ['get', 'create']) {
+	const original = credentials[name];
+	if (typeof original !== 'function') continue;
+	credentials[name] = function (options) {
+		const asked = original.apply(this, arguments);
+		if (!options || !options.publicKey || options.mediation === 'conditional') return asked;
+		return Promise.resolve(asked).catch((error) => {
+			if (error && refused.includes(error.name)) {
+				try { post(''); } catch (_) {}
+			}
+			throw error;
+		});
+	};
+}
+})();";
 
 /// `NSURLErrorCancelled`: a navigation another one replaced, not a failure.
 const CANCELED: isize = -999;
@@ -317,6 +353,15 @@ define_class!(
 			choose_files(web, parameters, done);
 		}
 	}
+
+	// SAFETY: the method signature matches `WKScriptMessageHandler`.
+	unsafe impl WKScriptMessageHandler for Watcher {
+		#[unsafe(method(userContentController:didReceiveScriptMessage:))]
+		fn received(&self, _content: &WKUserContentController, _message: &WKScriptMessage) {
+			// Only `SECURITY_KEY` is registered with the watcher.
+			self.ivars().target.report(WebViewEvent::SecurityKey);
+		}
+	}
 );
 
 /// Shows a page's file chooser (`<input type="file">`, which `WebKit` leaves
@@ -370,6 +415,17 @@ impl Watcher {
 			web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*this)));
 			web.setUIDelegate(Some(ProtocolObject::from_ref(&*this)));
 		}
+		// SAFETY: the content controller holds its handlers strongly; `close`
+		// removes this one. A main-thread call with valid arguments.
+		unsafe {
+			web.configuration()
+				.userContentController()
+				.addScriptMessageHandler_contentWorld_name(
+					ProtocolObject::from_ref(&*this),
+					&WKContentWorld::pageWorld(web.mtm()),
+					&NSString::from_str(SECURITY_KEY),
+				);
+		}
 		for path in OBSERVED {
 			// SAFETY: KVO on the retained web view with a null context; `close`
 			// undoes it before either side deallocates.
@@ -413,6 +469,15 @@ impl Watcher {
 			// SAFETY: registered in `install` with this observer and path;
 			// both are alive here.
 			unsafe { web.removeObserver_forKeyPath(self, &NSString::from_str(path)) };
+		}
+		// SAFETY: removing the handler `install` added, on the main thread.
+		unsafe {
+			web.configuration()
+				.userContentController()
+				.removeScriptMessageHandlerForName_contentWorld(
+					&NSString::from_str(SECURITY_KEY),
+					&WKContentWorld::pageWorld(web.mtm()),
+				);
 		}
 		// SAFETY: clearing delegates on the main thread.
 		unsafe {
@@ -906,8 +971,9 @@ impl Entry {
 	}
 
 	/// Puts the scripts every document of the page runs at its start in
-	/// place: the one hiding scrollbars while they are hidden, then the
-	/// driver's ([`WebCall::Scripts`](crate::WebCall::Scripts)).
+	/// place: [`SECURITY_KEY_SCRIPT`], the one hiding scrollbars while they
+	/// are hidden, then the driver's
+	/// ([`WebCall::Scripts`](crate::WebCall::Scripts)).
 	fn install_scripts(&self) {
 		let mtm = self.web.mtm();
 		// SAFETY: WebKit calls on the main thread with valid arguments; the
@@ -915,6 +981,14 @@ impl Entry {
 		unsafe {
 			let content = self.web.configuration().userContentController();
 			content.removeAllUserScripts();
+			let keys = WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+				mtm.alloc(),
+				&NSString::from_str(SECURITY_KEY_SCRIPT),
+				WKUserScriptInjectionTime::AtDocumentStart,
+				false,
+				&WKContentWorld::pageWorld(mtm),
+			);
+			content.addUserScript(&keys);
 			if !self.bars.get() {
 				let source = NSString::from_str(crate::webview::scrollbars_script(false));
 				let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
@@ -1025,6 +1099,7 @@ impl WebViews {
 			tilted: Cell::new(false),
 			driver: std::cell::OnceCell::new(),
 		};
+		entry.install_scripts();
 		entry.arrange();
 		self.0.push(entry);
 		tracing::debug!(

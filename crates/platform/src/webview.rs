@@ -109,6 +109,10 @@ pub enum WebViewEvent {
 	/// The page asked for a new window (a `target="_blank"` link,
 	/// `window.open`) at this address; nothing opens unless the app does.
 	NewWindow(String),
+	/// The page asked for a security key or passkey (WebAuthn) and the
+	/// engine refused it: on macOS `WebKit` serves them only to apps holding
+	/// Apple's browser public-key-credential entitlement.
+	SecurityKey,
 	/// The still [`Host::webview_snapshot`](crate::Host::webview_snapshot)
 	/// asked for.
 	Snapshot(WebViewSnapshot),

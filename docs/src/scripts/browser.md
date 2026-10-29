@@ -41,6 +41,7 @@ execute its JavaScript. The command also works in a live window.
 | `webview <selector> new-window <url>` | Reports a request to open another page; ordinarily opens a browser block beside this one. |
 | `webview <selector> inspector-page <url>` | Reports the page's Web Inspector as a page at this address (WPE WebKit's inspector server); opens a browser block on it beside this one. |
 | `webview <selector> inspector-unavailable <message>` | Reports that the page's Web Inspector cannot open in Tern; shows the message as a toast. |
+| `webview <selector> security-key` | Reports that the page asked for a security key or passkey (WebAuthn) and the engine refused it; shows the note under the toolbar offering **Open in default browser**. |
 
 The selector targets the first matching element that has a web view.
 For the focused browser block, use `".tn-pane.on .kit-web-page"`; for a
@@ -56,6 +57,18 @@ ended clears the previous error. Title, URL, progress, failure and history
 reports update the session's page so other windows of that session see them
 too. For a browser driven by browser automation, `new-window` is recorded as
 a report instead of opening a block.
+
+## Security keys and passkeys
+
+On macOS, WebKit serves security keys (YubiKey and other FIDO keys) and
+passkeys only to browsers Apple has granted its browser public-key-credential
+entitlement, which Tern doesn't have. When a page's security key or passkey
+request is refused, the browser block shows a note under its toolbar with an
+**Open in default browser** button, which opens the page in your system
+browser, where you can sign in with the key. The note closes with its ✕
+button and goes away when the page loads again. Silent passkey autofill
+requests (`mediation: "conditional"`) and requests the page aborts itself
+don't show it. Linux and Windows browser blocks don't show the note.
 
 ## State and examples
 

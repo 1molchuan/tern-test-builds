@@ -159,6 +159,7 @@ pub fn web_event(event: platform::WebViewEvent) -> WebIn {
 		E::History { back, forward } => WebEvent::History { back, forward },
 		E::Focus(focused) => WebEvent::Focus(focused),
 		E::NewWindow(url) => WebEvent::NewWindow(url),
+		E::SecurityKey => WebEvent::SecurityKey,
 		E::Snapshot(still) => return WebIn::Still(still),
 		E::Answer { call, result } => return WebIn::Report(WebReport::Answer { call, result }),
 		E::Page(event) => return WebIn::Report(WebReport::Page(event)),
@@ -450,6 +451,7 @@ pub const fn cursor(c: Cursor) -> platform::Cursor {
 		Cursor::NwseResize => P::NwseResize,
 		Cursor::ZoomIn => P::ZoomIn,
 		Cursor::ZoomOut => P::ZoomOut,
+		Cursor::Rotate(degrees) => P::Rotate(degrees),
 	}
 }
 

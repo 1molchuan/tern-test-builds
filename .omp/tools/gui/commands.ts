@@ -571,7 +571,7 @@ export function commands(z: Zod): Command[] {
          name: 'webview',
          tier: 'write',
          description:
-            'What the web view of the first element matching `selector` that has one reports, as its page would (gui_stats lists web views): `title`, `url`, `failed`, `new-window`, `inspector-page` (its Web Inspector served at a URL) or `inspector-unavailable` (a message for the user) with `text`, `loading` with `progress` 0–1 (1: done), `history` with `back`/`forward`, `focus` with `focused`. Fails when no match has a web view.',
+            'What the web view of the first element matching `selector` that has one reports, as its page would (gui_stats lists web views): `title`, `url`, `failed`, `new-window`, `inspector-page` (its Web Inspector served at a URL) or `inspector-unavailable` (a message for the user) with `text`, `loading` with `progress` 0–1 (1: done), `history` with `back`/`forward`, `focus` with `focused`, `security-key` (a refused WebAuthn request). Fails when no match has a web view.',
          params: params({
             selector,
             report: z.enum([
@@ -584,6 +584,7 @@ export function commands(z: Zod): Command[] {
                'new-window',
                'inspector-page',
                'inspector-unavailable',
+               'security-key',
             ]),
             text: z.string().optional(),
             progress: z.number().min(0).max(1).optional(),
@@ -600,6 +601,8 @@ export function commands(z: Zod): Command[] {
                   return words(head, String(p.back ?? false), String(p.forward ?? false));
                case 'focus':
                   return words(head, p.focused === false ? 'off' : 'on');
+               case 'security-key':
+                  return head;
                default:
                   return words(head, quote(p.text ?? ''));
             }
