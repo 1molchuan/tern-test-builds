@@ -11,12 +11,12 @@ use crate::msg::Msg;
 const TIP: &str =
 	"Esc stops a turn · ⇧Tab switches mode · /agent switches agents · @ attaches files";
 
-/// The agent's logo as SVG bytes: the named `stencil-icons` icon, else the
+/// The agent's logo as SVG bytes: the named Tern icon, else the
 /// registry's cached file. Upload it as an `image/svg+xml` blob and pass the
 /// id as `Context::logo`.
 pub fn logo_svg(icon: &AgentIcon) -> Option<Vec<u8>> {
 	match icon {
-		AgentIcon::Named(name) => stencil_icons::Icon::ALL
+		AgentIcon::Named(name) => stencil_tern_icons::Icon::ALL
 			.iter()
 			.find(|i| i.name() == *name)
 			.map(|i| i.source().as_bytes().to_vec()),

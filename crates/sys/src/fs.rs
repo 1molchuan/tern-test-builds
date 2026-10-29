@@ -1,0 +1,238 @@
+//! Files and directories only their owner may use, opening a path without
+//! following a link in its place, and symbolic links on every system.
+//!
+//! [`private_dirs`] and [`private_files`] create directories and files with
+//! mode 0700 and 0600 on Unix; on Windows they inherit their parent's ACL,
+//! which a profile directory's keeps other users out of. [`open_no_follow`]
+//! refuses a symlink (on Windows any reparse point) where the file should
+//! be, and on Unix does not wait on a FIFO. [`symlink`] and [`copy_link`]
+//! make links as Windows needs them, file or directory links; the browser
+//! has no file system to link in. On Windows [`changed`] says when a file
+//! last changed, renames included, and [`owned_by_me`] whether a file is the
+//! user's to trust.
+
+use std::{
+	fs::{DirBuilder, File, OpenOptions},
+	io,
+	path::Path,
+};
+
+/// A builder of directories only their owner may enter: mode 0700 on Unix,
+/// the parent's inherited ACL elsewhere.
+pub fn private_dirs() -> DirBuilder {
+	#[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix sets a mode"))]
+	let mut builder = DirBuilder::new();
+	#[cfg(unix)]
+	std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+	builder
+}
+
+/// Open options whose new files only their owner may read and write: mode
+/// 0600 on Unix, the directory's inherited ACL elsewhere. A file that
+/// exists keeps its permissions.
+pub fn private_files() -> OpenOptions {
+	#[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix sets a mode"))]
+	let mut options = OpenOptions::new();
+	#[cfg(unix)]
+	std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+	options
+}
+
+/// The time a Windows `FILETIME` of `ticks` (100 ns since 1601) names;
+/// `None` when [`std::time::SystemTime`] cannot hold it.
+#[cfg(windows)]
+pub(crate) fn file_time(ticks: u64) -> Option<std::time::SystemTime> {
+	use std::time::{Duration, UNIX_EPOCH};
+
+	/// From 1601, where file times count from, to 1970.
+	const TO_UNIX: Duration = Duration::from_hours(3_234_576);
+	UNIX_EPOCH
+		.checked_sub(TO_UNIX)?
+		.checked_add(Duration::from_nanos(ticks.saturating_mul(100)))
+}
+
+/// When the file at `path` last changed, its data or its metadata (NTFS's
+/// change time).
+///
+/// Renaming a file into place moves it, while its creation time may stay
+/// the replaced file's (file system tunneling hands it to a name reused
+/// within seconds) and its modification time the archive's it came from.
+/// `None` when the file cannot be opened or the file system keeps none
+/// (FAT).
+#[cfg(windows)]
+pub fn changed(path: &Path) -> Option<std::time::SystemTime> {
+	use std::os::windows::io::AsRawHandle as _;
+
+	use windows_sys::Win32::Storage::FileSystem::{
+		FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandleEx,
+	};
+	let file = File::open(path).ok()?;
+	let size = u32::try_from(size_of::<FILE_BASIC_INFO>()).ok()?;
+	// SAFETY: plain data, valid all zeroes.
+	let mut info: FILE_BASIC_INFO = unsafe { std::mem::zeroed() };
+	// SAFETY: an open file's handle; `info` is writable for `size` bytes,
+	// what `FileBasicInfo` fills.
+	let ok = unsafe {
+		GetFileInformationByHandleEx(
+			file.as_raw_handle(),
+			FileBasicInfo,
+			(&raw mut info).cast(),
+			size,
+		)
+	};
+	let ticks = u64::try_from(info.ChangeTime)
+		.ok()
+		.filter(|&ticks| ok != 0 && ticks != 0)?;
+	file_time(ticks)
+}
+
+/// Whether `file` (opened for reading, a directory too) belongs to this
+/// user, the administrators or the system.
+///
+/// The administrators and the system could write anything of the user's
+/// anyway; a file another user made is not the user's to trust. Its DACL is
+/// not examined: files under the user's profile inherit one that admits the
+/// user, the administrators and the system only.
+///
+/// Unix callers compare the owner's uid instead; Windows has no uid.
+///
+/// # Errors
+/// When its owner or this process's user cannot be read.
+#[cfg(windows)]
+pub fn owned_by_me(file: &File) -> io::Result<bool> {
+	use std::{os::windows::io::AsRawHandle as _, ptr};
+
+	use windows_sys::Win32::{
+		Foundation::LocalFree,
+		Security::{
+			Authorization::{GetSecurityInfo, SE_FILE_OBJECT},
+			IsWellKnownSid, OWNER_SECURITY_INFORMATION, PSID, WinBuiltinAdministratorsSid,
+			WinLocalSystemSid,
+		},
+	};
+
+	let me = crate::sid::User::current()?;
+	let mut owner: PSID = ptr::null_mut();
+	let mut descriptor = ptr::null_mut();
+	// SAFETY: a live file handle with read access and out-parameters; the
+	// descriptor holds `owner` and is freed below.
+	let error = unsafe {
+		GetSecurityInfo(
+			file.as_raw_handle(),
+			SE_FILE_OBJECT,
+			OWNER_SECURITY_INFORMATION,
+			&raw mut owner,
+			ptr::null_mut(),
+			ptr::null_mut(),
+			ptr::null_mut(),
+			&raw mut descriptor,
+		)
+	};
+	if error != 0 {
+		return Err(io::Error::from_raw_os_error(error.cast_signed()));
+	}
+	// SAFETY: `owner` points into the live descriptor.
+	let trusted = me.is(owner)
+		|| unsafe {
+			IsWellKnownSid(owner, WinBuiltinAdministratorsSid) != 0
+				|| IsWellKnownSid(owner, WinLocalSystemSid) != 0
+		};
+	// SAFETY: allocated by GetSecurityInfo, freed once.
+	unsafe { LocalFree(descriptor) };
+	Ok(trusted)
+}
+
+/// Opens `path` with `options` without following a link in its place.
+///
+/// On Unix with `O_NOFOLLOW | O_NONBLOCK` (opening a FIFO does not wait for
+/// a writer; the flag stays set), on Windows the reparse point itself, which
+/// is then refused. Replaces custom flags `options` had.
+///
+/// # Errors
+/// When `path` is a symlink (on Windows any reparse point: junctions and
+/// mount points too), or cannot be opened with `options`.
+pub fn open_no_follow(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
+	#[cfg(unix)]
+	{
+		std::os::unix::fs::OpenOptionsExt::custom_flags(options, libc::O_NOFOLLOW | libc::O_NONBLOCK);
+		options.open(path)
+	}
+	#[cfg(windows)]
+	{
+		use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
+
+		use windows_sys::Win32::Storage::FileSystem::{
+			FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+		};
+		let file = options
+			.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+			.open(path)?;
+		if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+			return Err(io::Error::new(io::ErrorKind::InvalidInput, "a link, not followed"));
+		}
+		Ok(file)
+	}
+	#[cfg(not(any(unix, windows)))]
+	{
+		options.open(path)
+	}
+}
+
+/// What a symbolic link points at, which Windows links differently (a file
+/// link to a directory does not open); Unix makes one kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkTo {
+	/// A file, or anything on Unix.
+	File,
+	/// A directory.
+	Dir,
+}
+
+/// Makes `link` a symbolic link to `target`, which is what `to` says.
+///
+/// # Errors
+/// When `link` exists or cannot be made: on Windows also without the
+/// privilege or Developer Mode symlinks need, in the browser always.
+pub fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>, to: LinkTo) -> io::Result<()> {
+	#[cfg(unix)]
+	{
+		let _ = to;
+		std::os::unix::fs::symlink(target, link)
+	}
+	#[cfg(windows)]
+	{
+		match to {
+			LinkTo::File => std::os::windows::fs::symlink_file(target, link),
+			LinkTo::Dir => std::os::windows::fs::symlink_dir(target, link),
+		}
+	}
+	#[cfg(not(any(unix, windows)))]
+	{
+		let _ = (target, link, to);
+		Err(io::ErrorKind::Unsupported.into())
+	}
+}
+
+/// Makes `to` a symbolic link like `from`: the same target, and on Windows
+/// the same kind of link (file or directory).
+///
+/// # Errors
+/// When `from` is not a symlink, or `to` cannot be made ([`symlink`]).
+pub fn copy_link(from: &Path, to: &Path) -> io::Result<()> {
+	let target = std::fs::read_link(from)?;
+	#[cfg(windows)]
+	let kind = {
+		use std::os::windows::fs::FileTypeExt as _;
+		if std::fs::symlink_metadata(from)?
+			.file_type()
+			.is_symlink_dir()
+		{
+			LinkTo::Dir
+		} else {
+			LinkTo::File
+		}
+	};
+	#[cfg(not(windows))]
+	let kind = LinkTo::File;
+	symlink(target, to, kind)
+}

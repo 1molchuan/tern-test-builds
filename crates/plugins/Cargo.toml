@@ -24,8 +24,8 @@ parking_lot.workspace = true
 # `tern.base64`, and plugin blocks' TSP blobs (base64 bodies named by their
 # SHA-256).
 stencil-encoding.workspace = true
-stencil-platform.workspace = true
 stencil-surface.workspace = true
+stencil-sys.workspace = true
 stencil-thread.workspace = true
 tokio.workspace = true
 toml.workspace = true

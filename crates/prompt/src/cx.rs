@@ -235,7 +235,7 @@ impl<'a> Cx<'a> {
 	#[must_use]
 	pub fn which(&self, program: &str) -> Option<PathBuf> {
 		let path = std::ffi::OsStr::new(self.env("PATH").unwrap_or_default());
-		stencil_platform::path::which(program, path, Some(self.cwd))
+		stencil_sys::path::which(program, path, Some(self.cwd))
 	}
 
 	/// Runs a program (resolved with [`Cx::which`], in the directory, with

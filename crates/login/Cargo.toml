@@ -10,7 +10,7 @@ authors.workspace = true
 flume.workspace = true
 # `console::windowless`: omp starts without a console window on Windows;
 # `path::executable`: the login shell.
-stencil-platform.workspace = true
+stencil-sys.workspace = true
 stencil-thread.workspace = true
 tracing.workspace = true
 

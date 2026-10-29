@@ -15,7 +15,7 @@ thiserror.workspace = true
 gix.workspace = true
 parking_lot.workspace = true
 # `console::windowless`: git starts without a console window on Windows.
-stencil-platform.workspace = true
+stencil-sys.workspace = true
 stencil-thread.workspace = true
 tracing.workspace = true
 

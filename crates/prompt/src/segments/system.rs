@@ -1096,7 +1096,7 @@ fn first_per_iface(addrs: impl IntoIterator<Item = (String, Ipv4Addr)>) -> Vec<(
 /// Every up interface's first IPv4 address.
 #[cfg(unix)]
 fn ipv4_up() -> Vec<(String, Ipv4Addr)> {
-	let addrs = stencil_platform::net::addresses().unwrap_or_default();
+	let addrs = stencil_sys::net::addresses().unwrap_or_default();
 	first_per_iface(
 		addrs
 			.into_iter()

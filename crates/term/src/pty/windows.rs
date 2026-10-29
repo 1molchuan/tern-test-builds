@@ -84,7 +84,7 @@ impl Local {
 		match spawn
 			.cwd
 			.to_str()
-			.and_then(stencil_platform::path::legacy_windows)
+			.and_then(stencil_sys::path::legacy_windows)
 		{
 			Some(dir) => command.cwd(dir),
 			None => command.cwd(spawn.cwd),
@@ -95,7 +95,7 @@ impl Local {
 		// The program inherits whether this process ignores Ctrl+C; one a
 		// launcher left ignoring it (a new process group, `start /b`) would
 		// make the pseudoconsole's Ctrl+C stop nothing here.
-		if let Err(error) = stencil_platform::console::heed_ctrl_c() {
+		if let Err(error) = stencil_sys::console::heed_ctrl_c() {
 			tracing::warn!(%error, "cannot stop ignoring Ctrl+C");
 		}
 		let child = pair.slave.spawn_command(command).map_err(|e| {

@@ -14,6 +14,8 @@ parking_lot.workspace = true
 prost.workspace = true
 stencil-color.workspace = true
 stencil-image.workspace = true
+# Viewers name keys by W3C `KeyboardEvent.code` (`keys::Code::from_key`).
+stencil-input.workspace = true
 tracing.workspace = true
 
 # Hosting a screen: the session engine's thread, its queues and the pool that
@@ -37,11 +39,7 @@ objc2-screen-capture-kit.workspace = true
 # Display names: `CoreDisplay`'s private info dictionary, looked up at run
 # time (`dlopen`).
 libc.workspace = true
-
-# The Accessibility permission input posting needs (macOS); the user's
-# runtime directory, where the Wayland socket and session bus live, the
-# portal's private token file and nonblocking pipes (Linux).
-[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+# The Accessibility permission input posting needs.
 stencil-platform.workspace = true
 
 # Windows hosts.
@@ -54,6 +52,9 @@ futures-core.workspace = true
 libc.workspace = true
 libloading.workspace = true
 pollster.workspace = true
+# The user's runtime directory, where the Wayland socket and session bus
+# live, the portal's private token file and nonblocking pipes.
+stencil-sys.workspace = true
 x11rb.workspace = true
 zbus.workspace = true
 

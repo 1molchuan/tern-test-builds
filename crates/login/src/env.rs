@@ -56,7 +56,7 @@ use std::{
 };
 
 #[cfg(unix)]
-use stencil_platform::user::Account;
+use stencil_sys::user::Account;
 #[cfg(unix)]
 use stencil_thread::{Builder, Qos};
 
@@ -630,7 +630,7 @@ pub fn shell() -> &'static str {
 		login_shell(
 			&|key| std::env::var_os(key).map(PathBuf::from),
 			&|| Account::current().and_then(|account| account.shell),
-			&stencil_platform::path::executable,
+			&stencil_sys::path::executable,
 		)
 	});
 	PROGRAM.as_str()
@@ -687,7 +687,7 @@ fn login_vars(shell: &str, env: &[(String, String)], timeout: Duration) -> Optio
 	// and in nu) as a variable the shell lacks is just not printed. `env` by
 	// path when it is there, so no alias or builtin stands in; `-0` ends each
 	// entry with a NUL so a value keeps its newlines.
-	let env_program = env_program(shell, stencil_platform::path::executable(Path::new(USR_BIN_ENV)));
+	let env_program = env_program(shell, stencil_sys::path::executable(Path::new(USR_BIN_ENV)));
 	let script = format!("printf '{MARK}\\n'; {env_program} -0; printf '{MARK}\\n'");
 	let mut command = Command::new(shell);
 	command
@@ -698,7 +698,7 @@ fn login_vars(shell: &str, env: &[(String, String)], timeout: Duration) -> Optio
 		.stdin(Stdio::null())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::null());
-	stencil_platform::process::in_new_session(&mut command);
+	stencil_sys::process::in_new_session(&mut command);
 	let mut child = command
 		.spawn()
 		.inspect_err(|error| {
@@ -743,7 +743,7 @@ fn login_vars(shell: &str, env: &[(String, String)], timeout: Duration) -> Optio
 	};
 	// The child leads its own session's process group until reaped below.
 	let _ =
-		stencil_platform::process::signal_group(child.id(), stencil_platform::process::Signal::Kill);
+		stencil_sys::process::signal_group(child.id(), stencil_sys::process::Signal::Kill);
 	let _ = child.wait();
 	tracing::debug!(
 		elapsed = ?started.elapsed(),

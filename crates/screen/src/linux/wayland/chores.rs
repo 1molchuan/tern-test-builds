@@ -230,7 +230,7 @@ fn write_selection(
 
 /// Reads `fd` to its end (at most [`MAX_TEXT`] bytes) before `deadline`.
 fn read_all(fd: OwnedFd, deadline: Instant) -> io::Result<Vec<u8>> {
-	stencil_platform::fd::set_nonblocking(&fd)?;
+	stencil_sys::fd::set_nonblocking(&fd)?;
 	let mut file = File::from(fd);
 	let mut bytes = Vec::new();
 	let mut chunk = [0; 16 << 10];
@@ -250,7 +250,7 @@ fn read_all(fd: OwnedFd, deadline: Instant) -> io::Result<Vec<u8>> {
 
 /// Writes all of `bytes` to `fd` before `deadline`, then closes it.
 fn write_all(fd: OwnedFd, mut bytes: &[u8], deadline: Instant) -> io::Result<()> {
-	stencil_platform::fd::set_nonblocking(&fd)?;
+	stencil_sys::fd::set_nonblocking(&fd)?;
 	let mut file = File::from(fd);
 	while !bytes.is_empty() {
 		match file.write(bytes) {

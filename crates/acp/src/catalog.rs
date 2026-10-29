@@ -157,7 +157,7 @@ impl Builtin {
 		let entry = inputs
 			.registry
 			.and_then(|registry| registry.get(self.registry));
-		let cli_path = stencil_platform::path::which(self.id, inputs.path, None);
+		let cli_path = stencil_sys::path::which(self.id, inputs.path, None);
 		let (launch, version, installed, available) = match self.launch {
 			BuiltinLaunch::Native(args) => (
 				Launch::Native { args: args.iter().map(|&arg| arg.to_owned()).collect() },
@@ -220,7 +220,7 @@ pub struct Inputs<'a> {
 pub fn detect(inputs: &Inputs<'_>) -> Vec<Agent> {
 	let runner = ["node", "bun"]
 		.iter()
-		.any(|runner| stencil_platform::path::which(runner, inputs.path, None).is_some());
+		.any(|runner| stencil_sys::path::which(runner, inputs.path, None).is_some());
 	BUILTINS
 		.iter()
 		.map(|builtin| builtin.agent(inputs, runner))

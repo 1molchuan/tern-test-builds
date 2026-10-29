@@ -12,7 +12,7 @@ use std::{
 };
 
 #[cfg(not(target_arch = "wasm32"))]
-use stencil_platform::console::windowless;
+use stencil_sys::console::windowless;
 use stencil_thread::{Builder, Qos};
 
 /// Bytes kept of each stream: a version or a status line is far shorter.
@@ -138,7 +138,7 @@ fn kill(child: &mut Child) {
 	// The child leads its group (`process_group(0)`).
 	#[cfg(unix)]
 	let _ =
-		stencil_platform::process::signal_group(child.id(), stencil_platform::process::Signal::Kill);
+		stencil_sys::process::signal_group(child.id(), stencil_sys::process::Signal::Kill);
 	let _ = child.kill();
 	let _ = child.wait();
 }

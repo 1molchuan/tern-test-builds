@@ -10,7 +10,7 @@ authors.workspace = true
 jiff = { workspace = true, features = ["serde"] }
 serde.workspace = true
 serde_json.workspace = true
-stencil-platform.workspace = true
+stencil-sys.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

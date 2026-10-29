@@ -1,10 +1,10 @@
-//! The platform's tree watch where it has one ([`stencil_platform::watch`]:
+//! The platform's tree watch where it has one ([`stencil_sys::watch`]:
 //! macOS, Linux, Windows). Elsewhere (iOS) a watch never starts: the
 //! [`crate::worker`] then reports the root as not live, and folders re-list
 //! when expanded or refreshed.
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-pub use stencil_platform::watch::{Event, Sink, TreeWatch, tree};
+pub use stencil_sys::watch::{Event, Sink, TreeWatch, tree};
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub use self::none::{Event, Sink, TreeWatch, tree};
@@ -17,7 +17,7 @@ mod none {
 		time::Duration,
 	};
 
-	/// One change a watch reports (as [`stencil_platform::watch::Event`]).
+	/// One change a watch reports (as [`stencil_sys::watch::Event`]).
 	#[expect(dead_code, reason = "no watch exists to report one; the worker matches them")]
 	#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 	pub enum Event {

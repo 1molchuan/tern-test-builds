@@ -16,7 +16,7 @@
 //! - `files-op` runs file operations one at a time (their undo records must
 //!   apply in order) and the folders they touched are re-listed at once,
 //!   without waiting for the watcher.
-//! - The platform watcher ([`stencil_platform::watch::tree`]) reports folders;
+//! - The platform watcher ([`stencil_sys::watch::tree`]) reports folders;
 //!   a change in a folder the front end hasn't listed is dropped at once, a
 //!   listed one is re-read at most four times a second. Without a live watcher,
 //!   listed folders are re-read every 5 s while shown. Hidden for 10 s, the
@@ -1270,7 +1270,7 @@ impl Main {
 				return;
 			}
 			root.index_dirty = false;
-			let home = stencil_platform::user::home();
+			let home = stencil_sys::user::home();
 			let cap = if home.as_ref() == Some(&root.path) {
 				HOME_CAP
 			} else {

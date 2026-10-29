@@ -565,7 +565,7 @@ fn display_path(path: &Path, cwd: &Path) -> String {
 	{
 		return rel.to_string_lossy().into_owned();
 	}
-	if let Some(home) = stencil_platform::user::home()
+	if let Some(home) = stencil_sys::user::home()
 		&& let Ok(rel) = abs.strip_prefix(&home)
 	{
 		return format!("~/{}", rel.display());

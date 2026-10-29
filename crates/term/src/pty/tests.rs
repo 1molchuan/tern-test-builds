@@ -344,7 +344,7 @@ fn a_program_starts_with_the_open_file_limit_this_process_inherited() {
 	limit.rlim_cur = inherited;
 	// SAFETY: lowers this test process's own soft limit.
 	assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const limit) }, 0);
-	stencil_platform::open_files::raise();
+	stencil_sys::open_files::raise();
 	let script = "printf 'LIMIT[%s]\\n' \"$(ulimit -n)\"";
 	let mut term = Terminal::spawn_command(
 		"/bin/sh",

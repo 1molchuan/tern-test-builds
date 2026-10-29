@@ -15,7 +15,7 @@ serde.workspace = true
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
 parking_lot.workspace = true
 # `user::Account`: process owners' names.
-stencil-platform.workspace = true
+stencil-sys.workspace = true
 stencil-thread.workspace = true
 sysinfo.workspace = true
 tracing.workspace = true

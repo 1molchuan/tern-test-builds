@@ -16,7 +16,7 @@ regex.workspace = true
 regex-automata.workspace = true
 serde_json.workspace = true
 # `path::file_url`: the links of paths.
-stencil-platform.workspace = true
+stencil-sys.workspace = true
 stencil-term.workspace = true
 tracing.workspace = true
 xutf.workspace = true

@@ -14,7 +14,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use stencil_platform::path::which;
+use stencil_sys::path::which;
 use stencil_thread::Qos;
 use tokio::io::AsyncRead;
 
@@ -211,7 +211,7 @@ fn run(
 	mut command: Command,
 	progress: &mut dyn FnMut(Progress),
 ) -> io::Result<(ExitStatus, String)> {
-	stencil_platform::console::windowless(&mut command)
+	stencil_sys::console::windowless(&mut command)
 		.stdin(Stdio::null())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped());

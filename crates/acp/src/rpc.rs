@@ -185,7 +185,7 @@ pub fn spawn(mut command: Command, wake: Wake) -> Result<Connection, SpawnError>
 		.stdin(Stdio::piped())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped());
-	stencil_platform::console::windowless(&mut command);
+	stencil_sys::console::windowless(&mut command);
 	#[cfg(unix)]
 	detach(&mut command);
 	let runtime = stencil_thread::io(Qos::User);
@@ -224,7 +224,7 @@ pub fn spawn(mut command: Command, wake: Wake) -> Result<Connection, SpawnError>
 /// `session/close`. So on Unix the agent leads a process group of its own,
 /// and on Linux it also gets SIGTERM when the thread that spawned it ends,
 /// should the caller die without closing its stdin (SIGKILL). On Windows
-/// [`windowless`](stencil_platform::console::windowless) already gives it a
+/// [`windowless`](stencil_sys::console::windowless) already gives it a
 /// hidden console of its own, apart from the pane's pseudoconsole and its
 /// close and Ctrl events.
 #[cfg(unix)]
@@ -590,7 +590,7 @@ mod tests {
 		}
 		conn.shutdown();
 		assert!(
-			!stencil_platform::process::alive(pid),
+			!stencil_sys::process::alive(pid),
 			"shutdown returned while the agent still ran"
 		);
 	}

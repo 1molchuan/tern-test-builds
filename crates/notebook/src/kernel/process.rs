@@ -14,7 +14,7 @@ use std::{
 
 use parking_lot::Mutex;
 #[cfg(unix)]
-use stencil_platform::process::{Signal, signal_group};
+use stencil_sys::process::{Signal, signal_group};
 use stencil_thread::{Qos, Wake};
 use tokio::{
 	io::{AsyncBufReadExt, AsyncReadExt, BufReader},
@@ -406,7 +406,7 @@ fn command(spec: &Spec, root: &Path) -> Command {
 		use std::os::unix::process::CommandExt;
 		command.process_group(0);
 	}
-	stencil_platform::console::windowless(&mut command);
+	stencil_sys::console::windowless(&mut command);
 	command
 }
 

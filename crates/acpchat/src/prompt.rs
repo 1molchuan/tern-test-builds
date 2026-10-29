@@ -73,7 +73,7 @@ pub fn build(
 			if name.is_empty() || !links.insert(abs.clone()) {
 				continue;
 			}
-			let Some(uri) = stencil_platform::path::file_url(&abs) else {
+			let Some(uri) = stencil_sys::path::file_url(&abs) else {
 				continue;
 			};
 			let block = if let Some(text) = caps.embedded_context.then(|| embeddable(&abs)).flatten() {

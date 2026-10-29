@@ -31,7 +31,7 @@ web-time.workspace = true
 sha2.workspace = true
 stencil-diff.workspace = true
 # `console::windowless`: git starts without a console window on Windows.
-stencil-platform.workspace = true
+stencil-sys.workspace = true
 ureq.workspace = true
 tokio.workspace = true
 

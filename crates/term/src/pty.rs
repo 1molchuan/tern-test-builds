@@ -1685,10 +1685,10 @@ fn next_window_id() -> u64 {
 }
 
 /// The terminal core's per-user cache directory
-/// ([`Env::cache_dir`](stencil_platform::user::Env::cache_dir)).
+/// ([`Env::cache_dir`](stencil_sys::user::Env::cache_dir)).
 #[cfg(not(target_arch = "wasm32"))]
 fn cache_dir() -> Option<PathBuf> {
-	stencil_platform::user::Env::current().cache_dir("stencil-term")
+	stencil_sys::user::Env::current().cache_dir("stencil-term")
 }
 
 /// Files the terminal keeps in its cache directory for the programs it starts.

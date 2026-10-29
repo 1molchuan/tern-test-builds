@@ -2,10 +2,12 @@
 //! wire, and the tables that turn them into each host's own key codes.
 //!
 //! A viewer reports the key at a position of a US ANSI keyboard whatever
-//! its layout ([`Code::from_mac`] reads the macOS virtual key codes Stencil's
-//! UI reports on every platform); the host types what that key types on its
+//! its layout ([`Code::from_key`] reads the W3C key codes Stencil's UI
+//! reports on every platform); the host types what that key types on its
 //! own layout. Text that must arrive as is goes as
 //! [`crate::proto::Request::Text`] instead.
+
+use stencil_input::Code as KeyCode;
 
 /// A physical key: its USB HID usage id on the Keyboard/Keypad page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -29,11 +31,133 @@ impl Code {
 	/// Right Shift.
 	pub const RIGHT_SHIFT: Self = Self(0xe5);
 
-	/// The key at macOS virtual key code `kvk` (`kVK_*`); `None` for codes
-	/// with no HID key.
-	pub fn from_mac(kvk: u16) -> Option<Self> {
-		let row = *BY_MAC.get(usize::from(kvk))?;
-		(row != EMPTY).then(|| Self(KEYS[usize::from(row)].0))
+	/// The key at W3C `KeyboardEvent.code` `key`; `None` for keys with no
+	/// HID key (Fn, unidentified keys).
+	pub fn from_key(key: KeyCode) -> Option<Self> {
+		use KeyCode as K;
+		let hid = match key {
+			K::KeyA => 0x04,
+			K::KeyB => 0x05,
+			K::KeyC => 0x06,
+			K::KeyD => 0x07,
+			K::KeyE => 0x08,
+			K::KeyF => 0x09,
+			K::KeyG => 0x0a,
+			K::KeyH => 0x0b,
+			K::KeyI => 0x0c,
+			K::KeyJ => 0x0d,
+			K::KeyK => 0x0e,
+			K::KeyL => 0x0f,
+			K::KeyM => 0x10,
+			K::KeyN => 0x11,
+			K::KeyO => 0x12,
+			K::KeyP => 0x13,
+			K::KeyQ => 0x14,
+			K::KeyR => 0x15,
+			K::KeyS => 0x16,
+			K::KeyT => 0x17,
+			K::KeyU => 0x18,
+			K::KeyV => 0x19,
+			K::KeyW => 0x1a,
+			K::KeyX => 0x1b,
+			K::KeyY => 0x1c,
+			K::KeyZ => 0x1d,
+			K::Digit1 => 0x1e,
+			K::Digit2 => 0x1f,
+			K::Digit3 => 0x20,
+			K::Digit4 => 0x21,
+			K::Digit5 => 0x22,
+			K::Digit6 => 0x23,
+			K::Digit7 => 0x24,
+			K::Digit8 => 0x25,
+			K::Digit9 => 0x26,
+			K::Digit0 => 0x27,
+			K::Enter => 0x28,
+			K::Escape => 0x29,
+			K::Backspace => 0x2a,
+			K::Tab => 0x2b,
+			K::Space => 0x2c,
+			K::Minus => 0x2d,
+			K::Equal => 0x2e,
+			K::BracketLeft => 0x2f,
+			K::BracketRight => 0x30,
+			K::Backslash => 0x31,
+			K::Semicolon => 0x33,
+			K::Quote => 0x34,
+			K::Backquote => 0x35,
+			K::Comma => 0x36,
+			K::Period => 0x37,
+			K::Slash => 0x38,
+			K::CapsLock => 0x39,
+			K::F1 => 0x3a,
+			K::F2 => 0x3b,
+			K::F3 => 0x3c,
+			K::F4 => 0x3d,
+			K::F5 => 0x3e,
+			K::F6 => 0x3f,
+			K::F7 => 0x40,
+			K::F8 => 0x41,
+			K::F9 => 0x42,
+			K::F10 => 0x43,
+			K::F11 => 0x44,
+			K::F12 => 0x45,
+			K::Insert => 0x49,
+			K::Home => 0x4a,
+			K::PageUp => 0x4b,
+			K::Delete => 0x4c,
+			K::End => 0x4d,
+			K::PageDown => 0x4e,
+			K::ArrowRight => 0x4f,
+			K::ArrowLeft => 0x50,
+			K::ArrowDown => 0x51,
+			K::ArrowUp => 0x52,
+			K::NumLock => 0x53,
+			K::NumpadDivide => 0x54,
+			K::NumpadMultiply => 0x55,
+			K::NumpadSubtract => 0x56,
+			K::NumpadAdd => 0x57,
+			K::NumpadEnter => 0x58,
+			K::Numpad1 => 0x59,
+			K::Numpad2 => 0x5a,
+			K::Numpad3 => 0x5b,
+			K::Numpad4 => 0x5c,
+			K::Numpad5 => 0x5d,
+			K::Numpad6 => 0x5e,
+			K::Numpad7 => 0x5f,
+			K::Numpad8 => 0x60,
+			K::Numpad9 => 0x61,
+			K::Numpad0 => 0x62,
+			K::NumpadDecimal => 0x63,
+			K::IntlBackslash => 0x64,
+			K::ContextMenu => 0x65,
+			K::NumpadEqual => 0x67,
+			K::F13 => 0x68,
+			K::F14 => 0x69,
+			K::F15 => 0x6a,
+			K::F16 => 0x6b,
+			K::F17 => 0x6c,
+			K::F18 => 0x6d,
+			K::F19 => 0x6e,
+			K::F20 => 0x6f,
+			K::AudioVolumeMute => 0x7f,
+			K::AudioVolumeUp => 0x80,
+			K::AudioVolumeDown => 0x81,
+			K::NumpadComma => 0x85,
+			K::IntlRo => 0x87,
+			K::IntlYen => 0x89,
+			K::Lang1 => 0x90,
+			K::Lang2 => 0x91,
+			K::ControlLeft => 0xe0,
+			K::ShiftLeft => 0xe1,
+			K::AltLeft => 0xe2,
+			K::MetaLeft => 0xe3,
+			K::ControlRight => 0xe4,
+			K::ShiftRight => 0xe5,
+			K::AltRight => 0xe6,
+			K::MetaRight => 0xe7,
+			K::Fn | K::Unidentified => return None,
+		};
+		Some(Self(hid))
 	}
 
 	/// Its macOS virtual key code (`kVK_*`).
@@ -227,49 +351,27 @@ const BY_HID: [u8; 0xe8] = {
 	table
 };
 
-/// [`KEYS`] row by macOS key code. Building it checks that no two keys share
-/// one, so [`Code::from_mac`] inverts [`Code::mac`].
-const BY_MAC: [u8; 0x80] = {
-	let mut table = [EMPTY; 0x80];
-	let mut i = 0;
-	while i < KEYS.len() {
-		let kvk = KEYS[i].1;
-		if kvk != NO {
-			assert!(table[kvk as usize] == EMPTY, "two keys share a macOS key code");
-			table[kvk as usize] = i as u8;
-		}
-		i += 1;
-	}
-	table
-};
-
 #[cfg(test)]
 mod tests {
 	use super::*;
 
 	#[test]
-	fn mac_codes_round_trip() {
-		let mut with_mac = 0;
-		for &(hid, ..) in KEYS {
-			let code = Code(hid);
-			if let Some(kvk) = code.mac() {
-				assert_eq!(Code::from_mac(kvk), Some(code), "kVK {kvk:#x}");
-				with_mac += 1;
+	fn every_key_code_but_fn_is_a_table_key() {
+		for &key in KeyCode::ALL {
+			let code = Code::from_key(key);
+			if matches!(key, KeyCode::Fn | KeyCode::Unidentified) {
+				assert_eq!(code, None, "{key:?}");
+			} else {
+				assert!(code.is_some_and(|c| c.row().is_some()), "{key:?}");
 			}
 		}
-		assert!(with_mac > 100);
-		// Fn and the PowerBook's Enter have no HID key; codes past the table
-		// are not keys.
-		assert_eq!(Code::from_mac(0x3f), None);
-		assert_eq!(Code::from_mac(0x34), None);
-		assert_eq!(Code::from_mac(0x200), None);
 	}
 
 	#[test]
 	fn columns_match_each_host() {
 		let a = Code(0x04);
 		assert_eq!((a.mac(), a.evdev(), a.windows()), (Some(0x00), Some(30), Some((0x1e, false))));
-		assert_eq!(Code::from_mac(0x00), Some(a));
+		assert_eq!(Code::from_key(KeyCode::KeyA), Some(a));
 		let left = Code(0x50);
 		assert_eq!(
 			(left.mac(), left.evdev(), left.windows()),
@@ -282,8 +384,8 @@ mod tests {
 		);
 		assert_eq!(Code(0x58).windows(), Some((0x1c, true)), "keypad Enter is extended");
 		assert_eq!(Code(0x28).windows(), Some((0x1c, false)), "Return is not");
-		assert_eq!(Code::from_mac(0x47), Some(Code(0x53)), "keypad Clear");
-		assert_eq!(Code::from_mac(0x72), Some(Code(0x49)), "Help types Insert");
+		assert_eq!(Code::from_key(KeyCode::NumLock), Some(Code(0x53)), "keypad Clear");
+		assert_eq!(Code::from_key(KeyCode::Insert), Some(Code(0x49)), "Help types Insert");
 		// Keys some hosts lack.
 		assert_eq!(Code(0x46).mac(), None);
 		assert_eq!(Code(0x46).windows(), Some((0x37, true)));

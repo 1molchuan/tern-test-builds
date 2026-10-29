@@ -1,7 +1,7 @@
 //! Watching the plugins directory and every package directory.
 //!
 //! Edits reload the plugins. File-system watches where the platform has them
-//! (`stencil_platform::watch::tree`, 300 ms latency); a 2 s poll of a
+//! (`stencil_sys::watch::tree`, 300 ms latency); a 2 s poll of a
 //! fingerprint (paths, sizes, modification times) where it doesn't, or when
 //! a watch is not live (network volumes, Linux running out of watches).
 
@@ -36,7 +36,7 @@ pub struct Watcher {
 	dirty:  Arc<AtomicBool>,
 	/// The OS watches (dropped first).
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	_trees: Vec<stencil_platform::watch::TreeWatch>,
+	_trees: Vec<stencil_sys::watch::TreeWatch>,
 	/// The fallback poll, when some change could go unseen.
 	_poll:  Option<Poll>,
 }
@@ -84,8 +84,8 @@ fn trees(
 	roots: &[PathBuf],
 	dirty: &Arc<AtomicBool>,
 	wake: &Wake,
-) -> (Vec<stencil_platform::watch::TreeWatch>, bool) {
-	use stencil_platform::watch;
+) -> (Vec<stencil_sys::watch::TreeWatch>, bool) {
+	use stencil_sys::watch;
 
 	let mut trees = Vec::new();
 	let mut live = true;

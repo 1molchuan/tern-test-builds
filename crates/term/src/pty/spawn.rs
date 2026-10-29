@@ -3,7 +3,7 @@
 //! and standard streams, in its working directory, with the default signal
 //! dispositions, nothing blocked, no other descriptor open, and the
 //! open-file limit this process started with
-//! ([`stencil_platform::open_files`]; the process itself raised it to hold
+//! ([`stencil_sys::open_files`]; the process itself raised it to hold
 //! many panes).
 //!
 //! Linux starts the child as `posix_spawn` does, sharing this process's
@@ -118,7 +118,7 @@ fn open(cols: u16, rows: u16) -> io::Result<(OwnedFd, OwnedFd)> {
 	// owns.
 	let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
 	for fd in [&master, &slave] {
-		stencil_platform::fd::set_on_exec(fd, stencil_platform::fd::OnExec::Close)?;
+		stencil_sys::fd::set_on_exec(fd, stencil_sys::fd::OnExec::Close)?;
 	}
 	Ok((master, slave))
 }
@@ -153,7 +153,7 @@ fn resolve(program: &str, cwd: &Path, env: &[(OsString, OsString)]) -> Result<Pa
 		return Ok(PathBuf::from(program));
 	}
 	let path = variable(env, "PATH").unwrap_or_else(|| OsStr::new("/usr/bin:/bin"));
-	stencil_platform::path::which(program, path, Some(cwd))
+	stencil_sys::path::which(program, path, Some(cwd))
 		.ok_or_else(|| format!("{program} is not in PATH"))
 }
 
@@ -354,10 +354,10 @@ impl Plan {
 }
 
 /// The open-file limit programs start with: the soft limit this process
-/// inherited ([`stencil_platform::open_files::inherited`]) under its hard
+/// inherited ([`stencil_sys::open_files::inherited`]) under its hard
 /// limit; `None` when it never raised its own.
 fn limit() -> Option<libc::rlimit> {
-	let inherited = stencil_platform::open_files::inherited()?;
+	let inherited = stencil_sys::open_files::inherited()?;
 	let mut current = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
 	// SAFETY: getrlimit fills the struct the pointer names.
 	if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut current) } != 0 {

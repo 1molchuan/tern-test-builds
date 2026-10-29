@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 
 use prost::Message as _;
-use stencil_platform::{Trashed, path::from_vec};
+use stencil_sys::{path::from_vec, trash::Trashed};
 use stencil_vcs::WorktreeSummary;
 
 use crate::{
@@ -800,7 +800,7 @@ impl TryFrom<pb::Event> for Event {
 pub fn path_bytes(p: &std::path::Path) -> std::borrow::Cow<'_, [u8]> {
 	#[cfg(unix)]
 	{
-		stencil_platform::path::to_bytes(p.as_os_str())
+		stencil_sys::path::to_bytes(p.as_os_str())
 	}
 	#[cfg(not(unix))]
 	{

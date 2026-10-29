@@ -7,9 +7,9 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use stencil_platform::Trashed;
+use stencil_sys::trash::Trashed;
 #[cfg(any(target_vendor = "apple", target_os = "linux", windows))]
-use stencil_platform::rename_new;
+use stencil_sys::trash::rename_new;
 
 use super::{Op, Outcome, Trash, UndoRecord};
 
@@ -331,7 +331,7 @@ fn trash_items(out: &mut Outcome, items: &[PathBuf], trash: &Trash) {
 	let mut trashed = Vec::with_capacity(items.len());
 	match trash {
 		Trash::System => {
-			for (item, result) in items.iter().zip(stencil_platform::trash(items)) {
+			for (item, result) in items.iter().zip(stencil_sys::trash::trash(items)) {
 				match result {
 					Ok(t) => trashed.push(t),
 					Err(e) => out.fail(item, source_message(&e, item)),
@@ -397,7 +397,7 @@ fn untrash(t: &Trashed, trash: &Trash) -> Result<(), String> {
 		return Err(format!("\"{}\" is no longer in the Trash", display_name(&t.from)));
 	}
 	let result = match trash {
-		Trash::System => stencil_platform::untrash(t),
+		Trash::System => stencil_sys::trash::untrash(t),
 		Trash::Sandbox(_) => move_path(&t.to, &t.from),
 	};
 	result.map_err(|e| error_message(&e, &t.from))
@@ -496,7 +496,7 @@ fn move_path(from: &Path, to: &Path) -> io::Result<()> {
 	}
 }
 
-/// A no-replace rename for systems without [`stencil_platform::rename_new`]:
+/// A no-replace rename for systems without [`stencil_sys::trash::rename_new`]:
 /// checks, then renames.
 #[cfg(not(any(target_vendor = "apple", target_os = "linux", windows)))]
 fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
@@ -541,7 +541,7 @@ fn copy_entry(
 ) -> io::Result<()> {
 	let kind = meta.file_type();
 	if kind.is_symlink() {
-		stencil_platform::fs::copy_link(src, dst)?;
+		stencil_sys::fs::copy_link(src, dst)?;
 		*made = true;
 		Ok(())
 	} else if kind.is_dir() {

@@ -91,7 +91,7 @@ struct Shared {
 	throttle: Duration,
 	/// The OS watch of segments' files (none where the platform has none).
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	files:    Option<stencil_platform::watch::FileWatch>,
+	files:    Option<stencil_sys::watch::FileWatch>,
 }
 
 /// The engine's bookkeeping, under one lock held only for bookkeeping (never
@@ -268,7 +268,7 @@ impl Engine {
 			files: {
 				let weak = weak.clone();
 				let sink = Box::new(move |events| Shared::on_files(&weak, events));
-				stencil_platform::watch::files(WATCH_LATENCY, sink)
+				stencil_sys::watch::files(WATCH_LATENCY, sink)
 					.inspect_err(
 						|error| tracing::warn!(error = %error, "prompt segments: no file watch"),
 					)
@@ -695,8 +695,8 @@ impl Shared {
 
 	/// Watched files changed: recompute the segments that depend on them.
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	fn on_files(weak: &Weak<Self>, events: Vec<stencil_platform::watch::Event>) {
-		use stencil_platform::watch::Event;
+	fn on_files(weak: &Weak<Self>, events: Vec<stencil_sys::watch::Event>) {
+		use stencil_sys::watch::Event;
 		let Some(shared) = weak.upgrade() else {
 			return;
 		};

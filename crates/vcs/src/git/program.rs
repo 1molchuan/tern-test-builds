@@ -181,7 +181,7 @@ fn probe_within(path: &Path, timeout: Duration) -> Result<(), String> {
 		.stdin(Stdio::null())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped());
-	stencil_platform::console::windowless(&mut command);
+	stencil_sys::console::windowless(&mut command);
 	let mut child = command.spawn().map_err(|e| e.to_string())?;
 	let deadline = Instant::now() + timeout;
 	let (stdout, stderr) = (Drain::spawn(child.stdout.take()), Drain::spawn(child.stderr.take()));

@@ -622,7 +622,7 @@ fn kill(child: &mut Child) {
 	// a group holding it and what it started, and it is not reaped yet
 	// (callers hold it), so the id is not reused.
 	if let Some(pid) = child.id() {
-		let _ = stencil_platform::process::signal_group(pid, stencil_platform::process::Signal::Kill);
+		let _ = stencil_sys::process::signal_group(pid, stencil_sys::process::Signal::Kill);
 	}
 }
 
@@ -663,7 +663,7 @@ fn shell(command: &str, args: &[String]) -> Command {
 	use std::os::unix::process::CommandExt as _;
 
 	let bash =
-		std::env::var_os("PATH").and_then(|path| stencil_platform::path::which("bash", &path, None));
+		std::env::var_os("PATH").and_then(|path| stencil_sys::path::which("bash", &path, None));
 	let mut shell = Command::new(bash.as_deref().unwrap_or_else(|| Path::new("/bin/sh")));
 	shell
 		.arg("-c")
@@ -677,7 +677,7 @@ fn shell(command: &str, args: &[String]) -> Command {
 #[cfg(windows)]
 fn shell(command: &str, args: &[String]) -> Command {
 	let pwsh =
-		std::env::var_os("PATH").and_then(|path| stencil_platform::path::which("pwsh", &path, None));
+		std::env::var_os("PATH").and_then(|path| stencil_sys::path::which("pwsh", &path, None));
 	let (program, quote): (&Path, fn(&str) -> Cow<'_, str>) = match &pwsh {
 		Some(pwsh) => (pwsh, quote_pwsh),
 		None => (Path::new("powershell"), quote_powershell),
@@ -689,7 +689,7 @@ fn shell(command: &str, args: &[String]) -> Command {
 	}
 	let mut shell = Command::new(program);
 	shell.args(["-NoLogo", "-NoProfile", "-Command"]).arg(line);
-	stencil_platform::console::windowless(&mut shell);
+	stencil_sys::console::windowless(&mut shell);
 	shell
 }
 

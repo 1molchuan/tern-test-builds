@@ -141,10 +141,10 @@ fn var(env: Option<&[(String, String)]>, key: &str) -> Option<OsString> {
 	value.filter(|value| !value.is_empty())
 }
 
-/// The user's home in `env` ([`stencil_platform::user::Env::home`]).
+/// The user's home in `env` ([`stencil_sys::user::Env::home`]).
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn home(env: Option<&[(String, String)]>) -> Option<PathBuf> {
-	stencil_platform::user::Env::new(&|key: &str| var(env, key)).home()
+	stencil_sys::user::Env::new(&|key: &str| var(env, key)).home()
 }
 
 /// The interpreter inside an environment directory (venv or conda).
@@ -608,7 +608,7 @@ fn which(env: Option<&[(String, String)]>, names: &[&str]) -> Option<PathBuf> {
 	let path = var(env, "PATH")?;
 	names
 		.iter()
-		.find_map(|name| stencil_platform::path::which(name, &path, None))
+		.find_map(|name| stencil_sys::path::which(name, &path, None))
 }
 
 /// The interpreter a notebook in `dir` uses unless one was chosen: a folder
@@ -648,7 +648,7 @@ pub fn probe(path: &Path, env: Option<&[(String, String)]>) -> Result<Probe, Err
 		command.env_clear();
 		command.envs(env.iter().map(|(key, value)| (key, value)));
 	}
-	stencil_platform::console::windowless(&mut command);
+	stencil_sys::console::windowless(&mut command);
 	let mut child = command
 		.spawn()
 		.map_err(|source| Error::Spawn { python: path.to_path_buf(), source })?;

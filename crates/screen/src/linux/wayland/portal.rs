@@ -600,7 +600,7 @@ fn session_bus() -> String {
 		.ok()
 		.filter(|address| !address.is_empty())
 		.unwrap_or_else(|| {
-			format!("unix:path={}/bus", stencil_platform::user::runtime_dir().display())
+			format!("unix:path={}/bus", stencil_sys::user::runtime_dir().display())
 		})
 }
 
@@ -767,11 +767,11 @@ fn save_token(token: Option<&str>) {
 	};
 	let saved = (|| {
 		let dir = path.parent().ok_or(std::io::ErrorKind::NotFound)?;
-		stencil_platform::fs::private_dirs()
+		stencil_sys::fs::private_dirs()
 			.recursive(true)
 			.create(dir)?;
 		let partial = path.with_extension("partial");
-		let mut file = stencil_platform::fs::private_files()
+		let mut file = stencil_sys::fs::private_files()
 			.write(true)
 			.create(true)
 			.truncate(true)

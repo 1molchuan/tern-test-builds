@@ -78,7 +78,7 @@ impl Local {
 	) -> Result<Self, TermError> {
 		let io = |e: std::io::Error| TermError::Io(e.to_string());
 		let pid = libc::pid_t::try_from(pid).map_err(|e| TermError::Io(e.to_string()))?;
-		stencil_platform::fd::set_on_exec(&master, stencil_platform::fd::OnExec::Close)
+		stencil_sys::fd::set_on_exec(&master, stencil_sys::fd::OnExec::Close)
 			.map_err(io)?;
 		let local = Self::on(File::from(master), pid, status, queue, wake)?;
 		tracing::debug!(pid, "pty program adopted");
@@ -93,7 +93,7 @@ impl Local {
 		queue: Arc<Mutex<Vec<u8>>>,
 		wake: Wake,
 	) -> Result<Self, TermError> {
-		stencil_platform::fd::set_nonblocking(&master).map_err(|e| TermError::Io(e.to_string()))?;
+		stencil_sys::fd::set_nonblocking(&master).map_err(|e| TermError::Io(e.to_string()))?;
 		let local = Self { port: Port::new(master, Shared::new(queue, wake)), pid, status };
 		local.port.read()?;
 		Ok(local)
@@ -222,7 +222,7 @@ fn environment(vars: &[(String, String)], inherit: bool) -> Vec<(OsString, OsStr
 		env.insert(key.into(), value.into());
 	}
 	if !env.contains_key(OsStr::new("SHELL")) {
-		let shell = stencil_platform::user::Account::current()
+		let shell = stencil_sys::user::Account::current()
 			.and_then(|account| account.shell)
 			.unwrap_or_else(|| "/bin/sh".into());
 		env.insert("SHELL".into(), shell.into_os_string());

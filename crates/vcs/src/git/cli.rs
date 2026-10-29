@@ -148,7 +148,7 @@ pub fn run_sync_bytes(
 		.stdout(Stdio::piped())
 		.stderr(Stdio::null());
 	apply_env(&mut cmd);
-	stencil_platform::console::windowless(&mut cmd);
+	stencil_sys::console::windowless(&mut cmd);
 	let mut child = cmd.spawn().map_err(|err| spawn_error(cwd, err))?;
 	let stdout = spawn_sync_reader("git-cli-stdout", child.stdout.take(), limit);
 

@@ -144,7 +144,7 @@ fn long_dirs_get_unique_prefixes() {
 #[test]
 fn read_only_dirs_are_not_writable() {
 	use std::os::unix::fs::PermissionsExt;
-	if stencil_platform::user::is_root() {
+	if stencil_sys::user::is_root() {
 		return;
 	}
 	let (_tmp, home) = home();
