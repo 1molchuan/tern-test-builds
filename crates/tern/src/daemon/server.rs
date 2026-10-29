@@ -2060,77 +2060,21 @@ impl Daemon {
 		// the user turned it off (read as it starts: the daemon isn't told).
 		let native_prompt = Settings::load().native_prompt;
 		for pane in saved.panes {
-			let window = owners
-				.get(&pane.pane)
-				.copied()
-				.unwrap_or_default()
-				.to_owned();
-			if pane.plugin.is_some() {
-				self.restore_block(pane, window);
-				continue;
-			}
-			let seed =
-				state::seed(&pane, profile::config(self.theme, self.scrollback, self.mirror_lenses()));
-			let restore = pane.omp_restore;
-			let handle = pane.acp_session.map(Handle::Acp).or_else(|| {
-				pane
-					.omp_session_file
-					.map(|file| Handle::Omp { file, restore })
-			});
-			let handle = handle.as_ref();
-			let reopen = handle.map_or(Reopen::Resume, Handle::reopen);
-			let relaunch = state::relaunch(&pane.program, &pane.args, handle, reopen).or_else(|| {
-				pane
-					.exited
-					.is_none()
-					.then(|| state::rerun(&pane.program, &pane.args))
-					.flatten()
-			});
-			let relaunched = relaunch.is_some();
-			let args = relaunch.unwrap_or_else(|| profile::login_args(&pane.program));
-			let typed = seed
-				.as_ref()
-				.is_some_and(|s| s.running)
-				.then(|| {
-					state::typed_reopen(&pane.program, &pane.args, handle, reopen)
-						.or_else(|| state::typed_rerun(&pane.args, pane.command.as_deref()))
-				})
-				.flatten();
-			let spawn = Spawn {
-				pane: pane.pane,
-				cwd: pane.cwd,
-				program: pane.program,
-				args,
-				cols: pane.cols,
-				rows: pane.rows,
-				theme: None,
-				keep_open: pane.keep_open,
-				prompt: pane.prompt.filter(|_| native_prompt),
-				plugin: None,
-				limits: pane.limits,
-			};
-			if let Err(error) = self.start(&spawn, pane.identity, window) {
-				tracing::warn!(id = spawn.pane, error = %error, "cannot restore daemon pane");
-				continue;
-			}
-			if !relaunched {
-				restored.push(pane.pane);
-			}
-			if let Some(p) = self.panes.get_mut(&pane.pane) {
-				p.resize(pane.cols, pane.rows, pane.width, pane.height);
-				p.typed = typed.map(Typed::new);
-				if let Some(seed) = seed {
-					let screen = p.term.screen_mut();
-					screen.seed_surfaces(seed.surfaces.0, &seed.surfaces.1);
-					if let Err(error) = screen.restore_history(&seed.history) {
-						tracing::warn!(id = pane.pane, error = %error, "cannot restore pane history");
-					}
-					// The caption windows seed the pane's title from.
-					let title: String = seed.title.chars().filter(|c| !c.is_control()).collect();
-					if !title.is_empty() {
-						screen.feed(format!("\x1b]2;{title}\x07").as_bytes());
-					}
-				}
+			let id = pane.pane;
+			let window = owners.get(&id).copied().unwrap_or_default().to_owned();
+			// A safe start (#113): a pane whose restore panics is left out,
+			// the others restore. AssertUnwindSafe: a panic leaves at most
+			// this pane half started, which goes below.
+			let restore =
+				std::panic::AssertUnwindSafe(|| self.restore_pane(pane, window, native_prompt));
+			match crate::unwind::isolate("daemon restore", id, restore) {
+				Some(true) => restored.push(id),
+				Some(false) => {},
+				None => {
+					self.panes.remove(&id);
+					self.prompts.close(id);
+					self.sync_panes();
+				},
 			}
 		}
 		self.layouts = saved
@@ -2139,6 +2083,78 @@ impl Daemon {
 			.map(|(window, layout)| (window.clone(), mark_restored(layout, &restored)))
 			.collect();
 		self.tell_notes();
+	}
+
+	/// Starts saved pane `pane` again in window key `window`
+	/// ([`Self::restore`]); true when it runs a login shell in place of its
+	/// program (the structure marks it restored). `native_prompt`: a shell
+	/// may start with its native prompt again.
+	fn restore_pane(&mut self, pane: PaneState, window: String, native_prompt: bool) -> bool {
+		if pane.plugin.is_some() {
+			self.restore_block(pane, window);
+			return false;
+		}
+		let seed =
+			state::seed(&pane, profile::config(self.theme, self.scrollback, self.mirror_lenses()));
+		let restore = pane.omp_restore;
+		let handle = pane.acp_session.map(Handle::Acp).or_else(|| {
+			pane
+				.omp_session_file
+				.map(|file| Handle::Omp { file, restore })
+		});
+		let handle = handle.as_ref();
+		let reopen = handle.map_or(Reopen::Resume, Handle::reopen);
+		let relaunch = state::relaunch(&pane.program, &pane.args, handle, reopen).or_else(|| {
+			pane
+				.exited
+				.is_none()
+				.then(|| state::rerun(&pane.program, &pane.args))
+				.flatten()
+		});
+		let relaunched = relaunch.is_some();
+		let args = relaunch.unwrap_or_else(|| profile::login_args(&pane.program));
+		let typed = seed
+			.as_ref()
+			.is_some_and(|s| s.running)
+			.then(|| {
+				state::typed_reopen(&pane.program, &pane.args, handle, reopen)
+					.or_else(|| state::typed_rerun(&pane.args, pane.command.as_deref()))
+			})
+			.flatten();
+		let spawn = Spawn {
+			pane: pane.pane,
+			cwd: pane.cwd,
+			program: pane.program,
+			args,
+			cols: pane.cols,
+			rows: pane.rows,
+			theme: None,
+			keep_open: pane.keep_open,
+			prompt: pane.prompt.filter(|_| native_prompt),
+			plugin: None,
+			limits: pane.limits,
+		};
+		if let Err(error) = self.start(&spawn, pane.identity, window) {
+			tracing::warn!(id = spawn.pane, error = %error, "cannot restore daemon pane");
+			return false;
+		}
+		if let Some(p) = self.panes.get_mut(&pane.pane) {
+			p.resize(pane.cols, pane.rows, pane.width, pane.height);
+			p.typed = typed.map(Typed::new);
+			if let Some(seed) = seed {
+				let screen = p.term.screen_mut();
+				screen.seed_surfaces(seed.surfaces.0, &seed.surfaces.1);
+				if let Err(error) = screen.restore_history(&seed.history) {
+					tracing::warn!(id = pane.pane, error = %error, "cannot restore pane history");
+				}
+				// The caption windows seed the pane's title from.
+				let title: String = seed.title.chars().filter(|c| !c.is_control()).collect();
+				if !title.is_empty() {
+					screen.feed(format!("\x1b]2;{title}\x07").as_bytes());
+				}
+			}
+		}
+		!relaunched
 	}
 
 	/// Starts saved plugin block pane `pane` again in window key `window`:

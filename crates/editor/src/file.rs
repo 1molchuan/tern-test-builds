@@ -1168,7 +1168,9 @@ impl FileView {
 			return;
 		}
 		if let Some(code) = self.code.as_mut().filter(|_| self.mode.is_text()) {
-			code.goto(ui, doc, line as usize + 1, Some(col + 1));
+			// Saturating: a saved caret target (`tern open FILE:LINE:COL`,
+			// a structure) may name any number.
+			code.goto(ui, doc, (line as usize).saturating_add(1), Some(col.saturating_add(1)));
 		}
 	}
 

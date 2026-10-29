@@ -1088,6 +1088,33 @@ fn sync_face(app: &mut Tern) {
 	crate::web::fonts::follow_settings(app);
 }
 
+/// [`mount_pane`], leaving pane `id` out when its view panics as it opens
+/// (a safe start, [`crate::unwind`]): what it mounted goes, and the session
+/// skips the pane ([`Session::skip_pane`]) and says so; the other panes
+/// open as usual.
+fn mount_isolated(app: &mut Tern, id: u64) {
+	let root = app.stage.root;
+	let before = app.ui.children(root).to_vec();
+	// AssertUnwindSafe: `mount_pane` pushes the pane's view last, so a
+	// panic leaves no half-built view, only nodes under the stage root
+	// (removed below) and the pane, which the session then leaves out.
+	let mount = std::panic::AssertUnwindSafe(|| mount_pane(app, id));
+	if crate::unwind::isolate("mount", id, mount).is_some() {
+		return;
+	}
+	let partial: Vec<NodeId> = app
+		.ui
+		.children(root)
+		.iter()
+		.copied()
+		.filter(|node| !before.contains(node))
+		.collect();
+	for node in partial {
+		app.ui.remove(node);
+	}
+	app.session.skip_pane(id);
+}
+
 /// Mounts pane `id`'s view: a terminal grid, a browser block's toolbar
 /// and page area, a file block's file view or a task-manager block's table.
 fn mount_pane(app: &mut Tern, id: u64) {
@@ -1577,7 +1604,7 @@ pub fn sync(app: &mut Tern) {
 	super::surface_media::keep_panes(app, &alive);
 	for id in alive {
 		if app.stage.pane_root(id).is_none() {
-			mount_pane(app, id);
+			mount_isolated(app, id);
 		}
 	}
 	let empty = tab.is_none();

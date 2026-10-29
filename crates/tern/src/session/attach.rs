@@ -28,7 +28,7 @@
 //! who else is attached there ([`Session::peers`]); tabs another client
 //! changed are counted ([`Session::peer_changes`]) for the tab bar to flash.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, panic::AssertUnwindSafe};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{cmp::Ordering, sync::Arc, thread, time::Duration};
 
@@ -1225,150 +1225,27 @@ impl Session {
 			.into_iter()
 			.partition(|p| host_of(p.id) == host);
 		self.panes = others;
+		// A safe start: a pane whose restore panics is skipped, the others
+		// restore (#113).
+		let mut skipped = Vec::new();
 		for saved in s.panes {
-			let id = tag(saved.id);
-			let found = old.iter().position(|p| p.id == id);
-			let profile = saved.web_profile();
-			let mut pane = match (
-				found,
-				saved.browser,
-				saved.file,
-				saved.procs,
-				saved.git,
-				saved.sqlite,
-				saved.notebook,
-				saved.board,
-				saved.screen,
-				saved.profiler,
-				saved.canvas,
-			) {
-				(
-					Some(at),
-					browser,
-					file,
-					procs,
-					git,
-					sqlite,
-					notebook,
-					board,
-					screen,
-					profiler,
-					canvas,
-				) => {
-					let mut pane = old.swap_remove(at);
-					// Another window sent its browser block elsewhere (an
-					// address, another website data store): this one follows.
-					// Where that window's page went on its own (redirects, form
-					// posts, links clicked in it) stays that window's: each
-					// window's web view keeps its own cookies, and loading the
-					// other's address here would fight it (a consent page one
-					// window keeps landing on, a POST endpoint fetched again).
-					if let (Some(web), Some(url)) = (pane.page_mut(), browser) {
-						if saved.sent > web.sent {
-							*web = Page { profile, sent: saved.sent, ..Page::new(url) };
-						}
-						// Or pinched its page.
-						web.zoom = saved.zoom.unwrap_or(1.0);
-					}
-					// Another window's file block now shows another file.
-					if let (Some(block), Some(file)) = (pane.file_mut(), file) {
-						block.follow(host, &file);
-					}
-					// Another window sorted it differently.
-					if let (Some(block), Some(procs)) = (pane.procs_mut(), procs) {
-						*block = procs;
-					}
-					// Another window's git block went to another repository.
-					if let (Some(block), Some(git)) = (pane.git_mut(), git) {
-						*block = git;
-					}
-					// Another window switched areas or reopened it; how this
-					// window started it stays.
-					if let (Some(block), Some(sqlite)) = (pane.sqlite_mut(), sqlite) {
-						let start = block.start;
-						*block = sqlite;
-						block.start = start;
-					}
-					// Another window saved it under another name or chose
-					// another interpreter or sheet.
-					if let (Some(block), Some(notebook)) = (pane.notebook_mut(), notebook) {
-						*block = notebook;
-					}
-					// Another window switched its view, hid done cards or
-					// pointed it at another file.
-					if let (Some(block), Some(board)) = (pane.board_mut(), board) {
-						*block = board;
-					}
-					// Another window chose another display or mode.
-					if let (Some(block), Some(screen)) = (pane.screen_mut(), screen) {
-						*block = screen;
-					}
-					// Another window finished recording, recorded again or
-					// inverted it.
-					if let (Some(block), Some(profiler)) = (pane.profile_mut(), profiler) {
-						*block = profiler;
-					}
-					// Another window looked elsewhere: where this one's view
-					// looks stays its own until it moves.
-					if let (Some(block), Some(canvas)) = (pane.canvas_mut(), canvas) {
-						block.canvas = canvas.canvas;
-					}
-					pane
+			let (id, label) = (saved.id, saved_label(&saved));
+			// AssertUnwindSafe: the restore shares `old` alone (the client
+			// and config are only read); a panic loses at most the pane it
+			// took out of `old`, the one skipped, and leaves the list whole.
+			let restored = crate::unwind::isolate(
+				"adopt",
+				tag(id),
+				AssertUnwindSafe(|| restore_pane(host, saved, &mut old, &daemon, &config)),
+			);
+			match restored {
+				Some(pane) => self.panes.push(pane),
+				None => {
+					// Its program goes on in the daemon, out of this window.
+					daemon.forget(id);
+					skipped.push(label);
 				},
-				(None, Some(url), ..) => {
-					let zoom = saved.zoom.unwrap_or(1.0);
-					let page = Page { profile, zoom, sent: saved.sent, ..Page::new(url) };
-					Pane::browser(id, saved.cwd, page)
-				},
-				(None, None, Some(file), ..) => {
-					Pane::file_block(id, super::file::FileBlock::restore(host, &file))
-				},
-				(None, None, None, Some(procs), ..) => Pane::procs_block(id, saved.cwd, procs),
-				(None, None, None, None, Some(git), ..) => Pane::git_block(id, git),
-				(None, None, None, None, None, Some(sqlite), ..) => {
-					Pane::sqlite_block(id, saved.cwd, sqlite)
-				},
-				(None, None, None, None, None, None, Some(notebook), ..) => {
-					Pane::notebook_block(id, saved.cwd, notebook)
-				},
-				(None, None, None, None, None, None, None, Some(board), ..) => {
-					Pane::board_block(id, saved.cwd, board)
-				},
-				(None, None, None, None, None, None, None, None, Some(screen), ..) => {
-					Pane::screen_block(id, saved.cwd, screen)
-				},
-				(None, None, None, None, None, None, None, None, None, Some(profiler), _) => {
-					Pane::profile_block(id, saved.cwd, profiler)
-				},
-				(None, None, None, None, None, None, None, None, None, None, Some(canvas)) => {
-					Pane::canvas_block(id, saved.cwd, canvas)
-				},
-				(None, None, None, None, None, None, None, None, None, None, None) if saved.carly => {
-					Pane::carly_block(id, saved.cwd)
-				},
-				(None, None, None, None, None, None, None, None, None, None, None) => {
-					Pane::new(id, saved.cwd, saved.command)
-				},
-			};
-			if saved.restored {
-				// Restored after the daemon crashed: a login shell runs
-				// there now, and ↵ after it exits restarts that.
-				pane.command = None;
 			}
-			pane.note = saved.note;
-			pane.end_on_success = saved.end_on_success;
-			if saved.plugin.is_some() {
-				pane.plugin = saved.plugin;
-			}
-			if pane.term.is_none() && pane.body.is_program() {
-				// New here, or back after its host was lost.
-				pane.term = daemon.take_terminal(saved.id, config.clone());
-				if pane.term.is_some() {
-					pane.error = None;
-				}
-				seed(&mut pane);
-			}
-			self.panes.push(pane);
 		}
 		for gone in old.iter().filter(|p| p.body.is_program()) {
 			daemon.forget(native(gone.id));
@@ -1448,8 +1325,10 @@ impl Session {
 				pips,
 			}
 		}));
+		self.drop_missing_leaves(host);
 		self.settle_parks(host);
 		self.rescue_orphans(host, s.active.map(tag));
+		self.note_skipped(&skipped);
 		if mode != Adopt::Update {
 			self.recent.retain(|&x, _| host_of(x) != host);
 			self
@@ -1496,6 +1375,89 @@ impl Session {
 					.push(crate::plugins::Event::SessionEnded { session: id, name, shown: id == was });
 			}
 		}
+		self.touch();
+	}
+
+	/// Takes the leaves naming panes this window doesn't have (skipped as
+	/// their restore failed, or named by a structure that lacks them) out of
+	/// host `host`'s split trees; a tab of such leaves alone closes. Returns
+	/// the tabs closed.
+	fn drop_missing_leaves(&mut self, host: HostId) -> Vec<u64> {
+		let known: std::collections::HashSet<u64> = self.panes.iter().map(|p| p.id).collect();
+		let mut closed = Vec::new();
+		self.tabs.retain_mut(|tab| {
+			if host_of(tab.id) != host {
+				return true;
+			}
+			let missing: Vec<u64> = tab
+				.root
+				.leaves()
+				.into_iter()
+				.filter(|id| !known.contains(id))
+				.collect();
+			for pane in missing {
+				// `remove` keeps only the root: the tab's last leaf.
+				if !tab.root.remove(pane) {
+					tracing::warn!(tab = tab.id, pane, "tab of a missing pane closed");
+					closed.push(tab.id);
+					return false;
+				}
+				tracing::warn!(tab = tab.id, pane, "missing pane taken out of its tab");
+			}
+			true
+		});
+		closed
+	}
+
+	/// Tells the user which blocks a restore skipped ([`crate::unwind`]),
+	/// by `labels`.
+	fn note_skipped(&mut self, labels: &[String]) {
+		let text = match labels.len() {
+			0 => return,
+			1 => String::from("Couldn't restore a block"),
+			n => format!("Couldn't restore {n} blocks"),
+		};
+		self.toasts.push(Toast {
+			level: ToastLevel::Error,
+			text,
+			sub: labels.join("; "),
+			pane: None,
+		});
+	}
+
+	/// Leaves out pane `id`, whose view panicked as it opened
+	/// ([`crate::unwind`]), as a restore skips a pane: its program goes on
+	/// in its daemon, out of this window; a block opened over a pane gives
+	/// that pane its slot back; a tab of it alone closes.
+	pub(crate) fn skip_pane(&mut self, id: u64) {
+		let Some(at) = self.panes.iter().position(|p| p.id == id) else {
+			return;
+		};
+		let label = self.panes.remove(at).label();
+		let host = host_of(id);
+		if let Some(client) = self.host(host).and_then(|h| h.client.as_ref()) {
+			client.forget(native(id));
+		}
+		self.uncover(id);
+		self
+			.covers
+			.retain(|&(block, under)| block != id && under != id);
+		let shown = self.tab().map(|t| t.id);
+		for tab in self.drop_missing_leaves(host) {
+			self
+				.plugin_events
+				.push(crate::plugins::Event::TabClosed { tab });
+		}
+		self.settle_parks(host);
+		self.rescue_orphans(host, shown);
+		match shown.and_then(|t| self.tabs.iter().position(|x| x.id == t)) {
+			Some(index) => self.active = index,
+			None => self.switch_space(self.space),
+		}
+		self
+			.plugin_events
+			.push(crate::plugins::Event::PaneClosed { pane: id });
+		self.note_skipped(&[label]);
 		self.touch();
 	}
 
@@ -2185,6 +2147,200 @@ fn answer(rx: &mut Option<Receiver<Inspect>>) -> Option<Inspect> {
 	}
 }
 
+/// Pane `saved` of host `host` as this window shows it after an adopt:
+/// the pane it showed already (taken out of `old`) brought up to date,
+/// else a new one from what was saved, with the screen `daemon` sent for
+/// its program (`config` its settings).
+fn restore_pane(
+	host: HostId,
+	saved: SavedPane,
+	old: &mut Vec<Pane>,
+	daemon: &Client,
+	config: &stencil_term::Config,
+) -> Pane {
+	let id = tagged(host, saved.id);
+	let found = old.iter().position(|p| p.id == id);
+	let profile = saved.web_profile();
+	let mut pane = match (
+		found,
+		saved.browser,
+		saved.file,
+		saved.procs,
+		saved.git,
+		saved.sqlite,
+		saved.notebook,
+		saved.board,
+		saved.screen,
+		saved.profiler,
+		saved.canvas,
+	) {
+		(
+			Some(at),
+			browser,
+			file,
+			procs,
+			git,
+			sqlite,
+			notebook,
+			board,
+			screen,
+			profiler,
+			canvas,
+		) => {
+			let mut pane = old.swap_remove(at);
+			// Another window sent its browser block elsewhere (an
+			// address, another website data store): this one follows.
+			// Where that window's page went on its own (redirects, form
+			// posts, links clicked in it) stays that window's: each
+			// window's web view keeps its own cookies, and loading the
+			// other's address here would fight it (a consent page one
+			// window keeps landing on, a POST endpoint fetched again).
+			if let (Some(web), Some(url)) = (pane.page_mut(), browser) {
+				if saved.sent > web.sent {
+					*web = Page { profile, sent: saved.sent, ..Page::new(url) };
+				}
+				// Or pinched its page.
+				web.zoom = saved.zoom.unwrap_or(1.0);
+			}
+			// Another window's file block now shows another file.
+			if let (Some(block), Some(file)) = (pane.file_mut(), file) {
+				block.follow(host, &file);
+			}
+			// Another window sorted it differently.
+			if let (Some(block), Some(procs)) = (pane.procs_mut(), procs) {
+				*block = procs;
+			}
+			// Another window's git block went to another repository.
+			if let (Some(block), Some(git)) = (pane.git_mut(), git) {
+				*block = git;
+			}
+			// Another window switched areas or reopened it; how this
+			// window started it stays.
+			if let (Some(block), Some(sqlite)) = (pane.sqlite_mut(), sqlite) {
+				let start = block.start;
+				*block = sqlite;
+				block.start = start;
+			}
+			// Another window saved it under another name or chose
+			// another interpreter or sheet.
+			if let (Some(block), Some(notebook)) = (pane.notebook_mut(), notebook) {
+				*block = notebook;
+			}
+			// Another window switched its view, hid done cards or
+			// pointed it at another file.
+			if let (Some(block), Some(board)) = (pane.board_mut(), board) {
+				*block = board;
+			}
+			// Another window chose another display or mode.
+			if let (Some(block), Some(screen)) = (pane.screen_mut(), screen) {
+				*block = screen;
+			}
+			// Another window finished recording, recorded again or
+			// inverted it.
+			if let (Some(block), Some(profiler)) = (pane.profile_mut(), profiler) {
+				*block = profiler;
+			}
+			// Another window looked elsewhere: where this one's view
+			// looks stays its own until it moves.
+			if let (Some(block), Some(canvas)) = (pane.canvas_mut(), canvas) {
+				block.canvas = canvas.canvas;
+			}
+			pane
+		},
+		(None, Some(url), ..) => {
+			let zoom = saved.zoom.unwrap_or(1.0);
+			let page = Page { profile, zoom, sent: saved.sent, ..Page::new(url) };
+			Pane::browser(id, saved.cwd, page)
+		},
+		(None, None, Some(file), ..) => {
+			Pane::file_block(id, super::file::FileBlock::restore(host, &file))
+		},
+		(None, None, None, Some(procs), ..) => Pane::procs_block(id, saved.cwd, procs),
+		(None, None, None, None, Some(git), ..) => Pane::git_block(id, git),
+		(None, None, None, None, None, Some(sqlite), ..) => {
+			Pane::sqlite_block(id, saved.cwd, sqlite)
+		},
+		(None, None, None, None, None, None, Some(notebook), ..) => {
+			Pane::notebook_block(id, saved.cwd, notebook)
+		},
+		(None, None, None, None, None, None, None, Some(board), ..) => {
+			Pane::board_block(id, saved.cwd, board)
+		},
+		(None, None, None, None, None, None, None, None, Some(screen), ..) => {
+			Pane::screen_block(id, saved.cwd, screen)
+		},
+		(None, None, None, None, None, None, None, None, None, Some(profiler), _) => {
+			Pane::profile_block(id, saved.cwd, profiler)
+		},
+		(None, None, None, None, None, None, None, None, None, None, Some(canvas)) => {
+			Pane::canvas_block(id, saved.cwd, canvas)
+		},
+		(None, None, None, None, None, None, None, None, None, None, None) if saved.carly => {
+			Pane::carly_block(id, saved.cwd)
+		},
+		(None, None, None, None, None, None, None, None, None, None, None) => {
+			Pane::new(id, saved.cwd, saved.command)
+		},
+	};
+	if saved.restored {
+		// Restored after the daemon crashed: a login shell runs
+		// there now, and ↵ after it exits restarts that.
+		pane.command = None;
+	}
+	pane.note = saved.note;
+	pane.end_on_success = saved.end_on_success;
+	if saved.plugin.is_some() {
+		pane.plugin = saved.plugin;
+	}
+	if pane.term.is_none() && pane.body.is_program() {
+		// New here, or back after its host was lost.
+		pane.term = daemon.take_terminal(saved.id, config.clone());
+		if pane.term.is_some() {
+			pane.error = None;
+		}
+		seed(&mut pane);
+	}
+	pane
+}
+
+/// What pane `saved` is, for the note that its restore was skipped: its
+/// kind with its address, file, repository or directory.
+fn saved_label(saved: &SavedPane) -> String {
+	if let Some(url) = &saved.browser {
+		return format!("Browser block {url}");
+	}
+	if let Some(file) = &saved.file {
+		return format!("File block {}", file.path);
+	}
+	if let Some(git) = &saved.git {
+		return format!("Git block {}", git.root.display());
+	}
+	let kind = if saved.plugin.is_some() {
+		"Plugin block"
+	} else if saved.procs.is_some() {
+		"Task manager block"
+	} else if saved.sqlite.is_some() {
+		"SQLite block"
+	} else if saved.notebook.is_some() {
+		"Notebook block"
+	} else if saved.board.is_some() {
+		"Board block"
+	} else if saved.canvas.is_some() {
+		"Canvas block"
+	} else if saved.screen.is_some() {
+		"Screen block"
+	} else if saved.profiler.is_some() {
+		"Profile block"
+	} else if saved.carly {
+		"Carly block"
+	} else if saved.command.is_some() {
+		"Agent block"
+	} else {
+		"Shell block"
+	};
+	format!("{kind} in {}", saved.cwd.display())
+}
+
 /// Seeds pane `pane`'s caption, directory and progress from the screen it
 /// took from its daemon: a restored screen keeps its program's last title and
 /// the progress and status it reported, which omp sends only as a turn starts
@@ -2445,6 +2601,53 @@ mod tests {
 		assert!(fresh.len() == 32 && fresh != key);
 		let published = s.structure(LOCAL);
 		assert!(published.spaces.iter().all(|x| !x.key.is_empty()));
+	}
+
+	/// A safe start (#113): a saved structure one of whose panes panics as
+	/// it restores brings the others back; the bad one leaves its split, a
+	/// tab of it alone closes, and a toast names it.
+	#[test]
+	fn a_pane_whose_restore_panics_is_skipped_and_the_others_restore() {
+		use crate::session::file::Where;
+
+		let dir = tempfile::tempdir().expect("tmp");
+		let mut s = attached(dir.path());
+		let shell = s.focus_id().expect("the first tab has a pane");
+		let web = s.new_browser("https://a.example/", Where::Beside);
+		let bad = s.new_browser("https://bad.example/", Where::Beside);
+		let lone = s.new_browser("https://lone.example/", Where::Tab);
+		let saved = s.structure(LOCAL);
+		let local_tabs = |s: &Session| s.tabs.iter().filter(|t| host_of(t.id) == LOCAL).count();
+		assert_eq!(local_tabs(&s), 2);
+		let toasted = |s: &Session, sub: &str| {
+			s.toasts
+				.iter()
+				.any(|t| t.text == "Couldn't restore a block" && t.sub == sub)
+		};
+
+		crate::unwind::trip("adopt", bad);
+		s.adopt(LOCAL, saved.clone(), Adopt::Show(Show::Saved));
+		assert!(s.pane(bad).is_none(), "the pane that panicked is skipped");
+		for id in [shell, web, lone] {
+			assert!(s.pane(id).is_some(), "pane {id} restores");
+		}
+		let at = s.tab_of(shell).expect("the split's tab restores");
+		let tab = &s.tabs[at];
+		assert_eq!(tab.root.leaves(), [shell, web], "the bad leaf leaves the split");
+		assert!(tab.holds(tab.focus), "focus moves off the skipped pane");
+		assert_eq!(local_tabs(&s), 2);
+		assert!(toasted(&s, "Browser block https://bad.example/"));
+
+		// A tab whose only pane panics closes; the pane skipped before is
+		// back, its restore no longer failing.
+		crate::unwind::trip("adopt", lone);
+		s.adopt(LOCAL, saved, Adopt::Show(Show::Saved));
+		assert!(s.pane(lone).is_none());
+		assert!(s.pane(bad).is_some());
+		assert_eq!(s.tab_of(lone), None);
+		assert_eq!(local_tabs(&s), 1, "the lone pane's tab closes");
+		assert!(s.tab().is_some(), "a tab still shows");
+		assert!(toasted(&s, "Browser block https://lone.example/"));
 	}
 
 	#[test]

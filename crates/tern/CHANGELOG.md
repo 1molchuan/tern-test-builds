@@ -155,6 +155,7 @@ versions (`src/changelog.rs`).
 - Also attached here lists another machine once, with how many of its windows are attached, instead of one row per window
 - Switch host (⌃⌘H) connects again to a host whose first connection failed
 - Running out of GPU memory while opening windows, as when a relaunch restores many, no longer crashes Tern: that window stays closed and the others say so
+- Restoring a saved workspace leaves out a block that fails to restore instead of stopping Tern, and a notice names what was left out
 - `tern remote setup` run over SSH while the keychain is locked says to run it in a Tern pane or on the machine itself, instead of that the device's key is unavailable
 - Programs built on the Tern SDKs no longer get an unknown id error when they focus a field that was removed while Tern was catching up
 

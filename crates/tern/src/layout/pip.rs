@@ -451,7 +451,9 @@ impl Node {
 		match self {
 			Self::Leaf(_) => None,
 			Self::Split(s) => {
-				if s.a.contains(leaves[0]) {
+				// A saved home may name no siblings: no subtree holds them.
+				let &first = leaves.first()?;
+				if s.a.contains(first) {
 					s.a.find_leaves(leaves)
 				} else {
 					s.b.find_leaves(leaves)
@@ -563,6 +565,13 @@ mod tests {
 		assert_eq!(root, before);
 		let (panes, _) = root.layout(Rect::FULL);
 		assert_eq!(panes.len(), 1);
+		// A saved home naming no siblings (a hand-edited structure) fits
+		// nowhere either, in a split tree too.
+		let mut root = tree();
+		let home = Home { siblings: Vec::new(), ..root.lift(3).expect("lifts") };
+		let before = root.clone();
+		assert!(!root.restore(3, &home));
+		assert_eq!(root, before);
 	}
 
 	#[test]

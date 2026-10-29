@@ -146,7 +146,10 @@ the same block type, started from the state its
 `save` returned last, at its last size, on a blank screen. Nothing outside
 the block's view is kept, and a block is never restored as a shell. If no
 Ready plugin on the host defines the block type any more, the pane is not
-restored (the daemon logs `cannot restore plugin block`).
+restored (the daemon logs `cannot restore plugin block`). A pane whose
+restore fails with an internal error (a panic) is left out the same way
+and the others restore; a window that can't restore a block from its
+saved layout leaves it out of its split and names it in a notice.
 
 **Upgrade in place (Unix).** An upgrade hands the daemon over to the new
 build without ending any program: shells keep their pseudoterminals,

@@ -87,6 +87,7 @@ pub mod ssh;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sshkey;
 pub mod themes;
+pub mod unwind;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod update;
 pub mod view;
