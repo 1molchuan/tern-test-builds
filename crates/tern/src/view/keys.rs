@@ -735,6 +735,19 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	if matches!(key, Key::Other(OPTION)) {
 		super::pip::option(app, true);
 	}
+	// The palette's own shortcuts still reach it while it is open: pressed
+	// again, they close it or switch its scope (`palette::toggle_scope`).
+	if palette::is_open(app)
+		&& let Some(Resolved::Run(
+			action @ (Action::Palette
+			| Action::Run(Command::SwitchSession | Command::ShowCommands)),
+		)) = resolve(app, &press)
+	{
+		pressed(app, action);
+		ev.prevent();
+		ev.stop();
+		return;
+	}
 	if local_keys(app) {
 		return;
 	}
