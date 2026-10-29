@@ -10,7 +10,8 @@
 //! above everything Tern draws; tab thumbnails freeze a block's view and
 //! draw a still of its page, `peek`); the focused block's page has keyboard
 //! focus unless its address field holds it; clicking the page focuses the
-//! block; ⌘L focuses the address field; a page asking for a new window gets
+//! block; ⌘L focuses the address field; ⌘[ ⌘] (PCs Alt+← Alt+→) move the
+//! page back and forward ([`history`]); a page asking for a new window gets
 //! a browser block beside, keeping its data in the opener's website data
 //! store. The profile chip in the address bar names the block's store and
 //! switches it ([`super::webdata`]; macOS and Linux). ⌥⌘I and F12 open the
@@ -45,7 +46,7 @@ use stencil_window::grammar::Grammar;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
 
-use super::{Tern, commands::Command};
+use super::{Tern, commands::Command, keymap::BrowserKey};
 use crate::{
 	session::{Pane, file::Where},
 	settings::LinkTarget,
@@ -376,6 +377,20 @@ pub fn focus_field(app: &mut Tern) {
 	if let Some(view) = app.session.focus_id().and_then(|id| app.stage.web(id)) {
 		view.focus_address(&mut app.ui);
 	}
+}
+
+/// Moves the focused browser block's page back or forward through its
+/// history (⌘[ ⌘], PCs Alt+← Alt+→: `browser.back`, `browser.forward`).
+pub fn history(app: &mut Tern, key: BrowserKey) {
+	let page = app.session.focus_id().and_then(|id| app.stage.web(id)).map(BrowserView::page);
+	let Some(page) = page else {
+		return;
+	};
+	let nav = match key {
+		BrowserKey::Back => WebNav::Back,
+		BrowserKey::Forward => WebNav::Forward,
+	};
+	app.ui.web_nav(page, nav);
 }
 
 /// Opens the focused browser block's Web Inspector (⌥⌘I, F12).

@@ -402,10 +402,10 @@ const fn is_tern(action: &Action) -> bool {
 
 /// Whether `action` applies where focus is: editor chords in their views,
 /// file commands in file blocks, git keys in git blocks and the Files
-/// pane's git tabs, the chords that act on a terminal's content outside
-/// browser pages, file views and git, text editing where text is focused,
-/// find steps while the find bar is open, and what programs read (`text:`,
-/// Home/End) in a terminal.
+/// pane's git tabs, browser keys in browser blocks, the chords that act on
+/// a terminal's content outside browser pages, file views and git, text
+/// editing where text is focused, find steps while the find bar is open,
+/// and what programs read (`text:`, Home/End) in a terminal.
 fn applies(app: &Tern, action: &Action) -> bool {
 	let browser = super::browser::focused(app);
 	let file = super::file::focused(app).and_then(|id| app.session.pane(id)?.file().map(|b| b.mode));
@@ -529,6 +529,8 @@ fn applies(app: &Tern, action: &Action) -> bool {
 				&& !screen
 		},
 		Action::Git(key) => git::applies(app, *key),
+		// In the browser block itself, not the Files pane beside it.
+		Action::Browser(_) => browser && !git && !super::files::has_focus(app),
 		Action::FindStep(_) => file.is_none() && find::is_open(app),
 		Action::Send(_) => grid,
 		Action::Edge(_) => {
@@ -911,6 +913,7 @@ pub(super) fn run(app: &mut Tern, action: Action) {
 			}
 		},
 		Action::Git(key) => git::run(app, key),
+		Action::Browser(key) => super::browser::history(app, key),
 		Action::Sqlite(chord) => super::sqlite::run_chord(app, chord),
 		Action::Notebook(chord) => super::notebook::run_chord(app, chord),
 		Action::Board(chord) => super::board::run_chord(app, chord),
@@ -1369,6 +1372,111 @@ mod tests {
 
 		type_key(&mut app, &close);
 		assert_eq!(app.session.panes.len(), 1);
+	}
+
+	/// ⌘[ ⌘] (PCs: Alt+← Alt+→) go back and forward in a focused browser
+	/// block's page, as in Safari, and focus stays there; in a terminal ⌘[
+	/// (PCs: Ctrl+Shift+[) still steps to the previous block.
+	#[test]
+	fn history_keys_go_back_in_a_browser_block_and_step_blocks_elsewhere() {
+		use stencil_ui::WebNav;
+
+		use crate::view::keymap::BrowserKey;
+
+		let dir = tempfile::tempdir().expect("tmp");
+		let settings = crate::settings::Settings {
+			shell: String::from("/bin/sh"),
+			..Default::default()
+		};
+		let keyboard = settings.keyboard();
+		let mut app =
+			Tern::new(crate::session::Session::new(settings, dir.path().to_path_buf(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		apply(&mut app);
+		let shell = app.session.focus_id().expect("the shell block");
+		let web = app
+			.session
+			.new_browser("https://example.com/", crate::session::file::Where::Beside);
+		app.render();
+		crate::view::browser::sync(&mut app);
+		assert_eq!(app.session.focus_id(), Some(web));
+		let (back, forward, previous) = if keyboard.is_pc() {
+			let alt = mods(false, false, true, false);
+			let ctrl_shift = keyboard.physical(mods(true, true, false, false));
+			(
+				KeyPress::new(Key::Left, alt),
+				KeyPress::new(Key::Right, alt),
+				KeyPress::new(Key::Char('['), ctrl_shift),
+			)
+		} else {
+			(
+				KeyPress::new(Key::Char('['), META),
+				KeyPress::new(Key::Char(']'), META),
+				KeyPress::new(Key::Char('['), META),
+			)
+		};
+
+		let page = app.stage.web(web).expect("the block's view").page();
+		app.ui.take_web_requests(page);
+		for (press, key) in [(&back, BrowserKey::Back), (&forward, BrowserKey::Forward)] {
+			let action = Action::Browser(key);
+			assert_eq!(resolve(&app, press), Some(Resolved::Run(action.clone())), "{key:?}");
+			run(&mut app, action);
+		}
+		assert_eq!(app.ui.take_web_requests(page).navs, [WebNav::Back, WebNav::Forward]);
+		assert_eq!(app.session.focus_id(), Some(web), "focus stays on the browser block");
+
+		app.session.focus(shell);
+		app.render();
+		assert_eq!(app.session.focus_id(), Some(shell));
+		assert_eq!(resolve(&app, &previous), Some(Resolved::Run(Action::Run(Command::PrevPane))));
+		if keyboard.is_pc() {
+			assert_eq!(resolve(&app, &back), None, "Alt+← is the program's in a terminal");
+		}
+	}
+
+	/// Settings' and the palette's shortcuts toggle: open and focused they
+	/// close; Settings open without focus takes focus first; another
+	/// palette scope's shortcut switches scope instead of closing.
+	#[test]
+	fn settings_and_palette_shortcuts_toggle() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let settings = crate::settings::Settings {
+			shell: String::from("/bin/sh"),
+			..Default::default()
+		};
+		let mut app =
+			Tern::new(crate::session::Session::new(settings, dir.path().to_path_buf(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		apply(&mut app);
+		app.render();
+
+		let settings = Action::Run(Command::Preferences);
+		run(&mut app, settings.clone());
+		app.render();
+		assert!(prefs::is_open(&app) && prefs::has_focus(&app));
+		run(&mut app, settings.clone());
+		assert!(!prefs::is_open(&app), "second press closes");
+
+		run(&mut app, settings.clone());
+		app.ui.blur();
+		app.render();
+		assert!(prefs::is_open(&app) && !prefs::has_focus(&app));
+		run(&mut app, settings.clone());
+		app.render();
+		assert!(prefs::is_open(&app) && prefs::has_focus(&app), "unfocused: focuses");
+		run(&mut app, settings.clone());
+		assert!(!prefs::is_open(&app));
+
+		run(&mut app, Action::Palette);
+		app.render();
+		assert!(palette::is_open(&app));
+		run(&mut app, Action::Run(Command::SwitchSession));
+		app.render();
+		assert!(palette::is_open(&app), "another scope's key switches scope");
+		assert_eq!(palette::scope(&app), palette::Scope::Sessions);
+		run(&mut app, Action::Run(Command::SwitchSession));
+		assert!(!palette::is_open(&app), "same scope's key closes");
 	}
 
 	#[test]

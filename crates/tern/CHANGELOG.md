@@ -44,6 +44,7 @@ versions (`src/changelog.rs`).
 - With Settings › General › Updates › Update automatically off, quitting Tern no longer installs a downloaded update; it waits for Restart to Update
 - Files dropped onto a block land where a dragged block would: toward an edge they open in a split on that side, and the center inserts their paths, opens them in a file or browser block, or attaches them in an omp chat (as omp's composer does wherever it sits)
 - A remote host Tern knows several ways to reach (its endpoint id, a tailnet or Mesh address) connects over whichever answers first, each time, so a phone paired over Tailscale or Mesh keeps reconnecting where iroh doesn't get through
+- In a browser block ⌘[ and ⌘] go back and forward in the page, as in Safari, so mouse buttons set to send them navigate instead of switching blocks (PCs: Alt+← and Alt+→)
 - A database holding a single table opens on its rows (Browse) rather than its structure
 - Code in file blocks has the terminal's row height, so Settings › Appearance › Line height applies to it too
 

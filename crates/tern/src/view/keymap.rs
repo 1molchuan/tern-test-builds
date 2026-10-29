@@ -90,6 +90,8 @@
 //! - `editor.ID`: a code and hex view chord ([`CodeChord::id`]:
 //!   `editor.toggle_comment`, …); `markdown.ID`: a rendered Markdown chord
 //!   ([`MarkdownChord::id`]: `markdown.bold`, …);
+//! - `browser.ID`: a browser key ([`BrowserKey::id`]: `browser.back`,
+//!   `browser.forward`), where focus is in a browser block;
 //! - `git.ID`: a git key ([`GitKey::id`]: `git.next_commit`, `git.stage`, …),
 //!   where focus is in a git block or the Files pane's Changes or Refs tab
 //!   (`keys::git`);
@@ -166,6 +168,8 @@ pub enum Action {
 	Markdown(MarkdownChord),
 	/// A git key (`keys::git` runs it).
 	Git(GitKey),
+	/// A browser key (the focused browser block's page runs it).
+	Browser(BrowserKey),
 	/// A SQLite block action (the focused block runs it).
 	Sqlite(SqliteChord),
 	/// A notebook block action (the focused block runs it).
@@ -308,6 +312,42 @@ impl GitKey {
 	}
 }
 
+/// What a browser key does, where focus is in a browser block: its page
+/// moves through its history, as a browser's toolbar buttons do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrowserKey {
+	/// Back to the previous page.
+	Back,
+	/// Forward to the next page.
+	Forward,
+}
+
+impl BrowserKey {
+	/// Every browser key.
+	pub const ALL: [Self; 2] = [Self::Back, Self::Forward];
+
+	/// Its name in the keymap, after `browser.`.
+	pub const fn id(self) -> &'static str {
+		match self {
+			Self::Back => "back",
+			Self::Forward => "forward",
+		}
+	}
+
+	/// Its name in Settings › Keyboard.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Back => "Browser back",
+			Self::Forward => "Browser forward",
+		}
+	}
+
+	/// The browser key named `id` ([`BrowserKey::id`]).
+	pub fn from_id(id: &str) -> Option<Self> {
+		Self::ALL.into_iter().find(|k| k.id() == id)
+	}
+}
+
 /// Why an action name does not parse.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnknownAction(pub String);
@@ -386,6 +426,11 @@ impl FromStr for Action {
 		if let Some(id) = s.strip_prefix("git.") {
 			return GitKey::from_id(id).map(Self::Git).ok_or_else(unknown);
 		}
+		if let Some(id) = s.strip_prefix("browser.") {
+			return BrowserKey::from_id(id)
+				.map(Self::Browser)
+				.ok_or_else(unknown);
+		}
 		if let Some(id) = s.strip_prefix("sqlite.") {
 			return SqliteChord::from_id(id)
 				.map(Self::Sqlite)
@@ -447,6 +492,7 @@ impl fmt::Display for Action {
 			Self::Code(chord) => write!(f, "editor.{}", chord.id()),
 			Self::Markdown(chord) => write!(f, "markdown.{}", chord.id()),
 			Self::Git(key) => write!(f, "git.{}", key.id()),
+			Self::Browser(key) => write!(f, "browser.{}", key.id()),
 			Self::Sqlite(chord) => write!(f, "sqlite.{}", chord.id()),
 			Self::Notebook(chord) => write!(f, "notebook.{}", chord.id()),
 			Self::Board(chord) => write!(f, "board.{}", chord.id()),
@@ -566,6 +612,13 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("apple:shift+cmd+enter", "zoom"),
 	("apple:ctrl+cmd+=", "equalize"),
 	("pc:alt+shift+=", "equalize"),
+	// In a browser block ⌘[ ⌘] go back and forward in its page, as in
+	// Safari (mouse utilities send them for the side buttons); PCs take
+	// Chrome's Alt+← Alt+→. Elsewhere ⌘[ ⌘] step through the blocks.
+	("apple:cmd+[", "browser.back"),
+	("pc:alt+left", "browser.back"),
+	("apple:cmd+]", "browser.forward"),
+	("pc:alt+right", "browser.forward"),
 	("pc:ctrl+shift+]", "next_pane"),
 	("cmd+]", "next_pane"),
 	("pc:ctrl+shift+[", "previous_pane"),
@@ -832,7 +885,8 @@ type Layer = Vec<(Vec<Shortcut>, Vec<Action>)>;
 enum Under {
 	/// Nothing (`keybinds`).
 	Dropped,
-	/// The editor's chords, ahead of its actions (presets).
+	/// The editor's and the blocks' own chords (a browser block's ⌘[ ⌘]
+	/// too), ahead of its actions (presets).
 	EditorKept,
 }
 
@@ -1009,6 +1063,7 @@ impl Keymap {
 								| Action::Notebook(_)
 								| Action::Board(_)
 								| Action::Canvas(_)
+								| Action::Browser(_)
 						) && !actions.contains(a)
 					})
 					.cloned()
@@ -1732,8 +1787,8 @@ mod tests {
 	}
 
 	/// Whether `action` applies only in a view of its own: the editor's
-	/// chords, the git keys (in git blocks and the Files pane's git tabs)
-	/// and the SQLite, notebook and board blocks' chords.
+	/// chords, the git keys (in git blocks and the Files pane's git tabs),
+	/// the browser keys and the SQLite, notebook and board blocks' chords.
 	const fn in_view(action: &Action) -> bool {
 		matches!(
 			action,
@@ -1744,6 +1799,7 @@ mod tests {
 				| Action::Board(_)
 				| Action::Canvas(_)
 				| Action::Git(_)
+				| Action::Browser(_)
 		)
 	}
 
@@ -1980,6 +2036,45 @@ mod tests {
 	}
 
 	#[test]
+	fn browser_history_keys_come_before_the_block_keys_they_share() {
+		let back = Action::Browser(BrowserKey::Back);
+		let forward = Action::Browser(BrowserKey::Forward);
+		// ⌘[ ⌘] go back and forward in a browser block, as in Safari (a
+		// canvas sends shapes to the back and front), and step through the
+		// blocks elsewhere; the Ghostty preset, which binds them to its
+		// splits, keeps the blocks' own first.
+		let canvas = |c| Action::Canvas(CanvasChord::Run(c));
+		for p in [KeymapPreset::Tern, KeymapPreset::Ghostty] {
+			let (map, _) = Keymap::on(Keyboard::Apple, &preset(p, DEFAULT_PREFIX), &[]);
+			assert_eq!(map.get(&keys("cmd+[")), [
+				canvas(stencil_canvas::editor::Command::SendToBack),
+				back.clone(),
+				Action::Run(Command::PrevPane),
+			]);
+			assert_eq!(map.get(&keys("cmd+]")), [
+				canvas(stencil_canvas::editor::Command::BringToFront),
+				forward.clone(),
+				Action::Run(Command::NextPane),
+			]);
+			assert!(runs(map.get(&keys("cmd+[")), &back));
+			assert!(runs(map.get(&keys("cmd+[")), &Action::Run(Command::PrevPane)));
+		}
+		// PCs take Chrome's Alt+← Alt+→ (also a git block's back and forward,
+		// and a board's card moves); Ctrl+Shift+[ ] stay the block keys.
+		let (map, _) = Keymap::on(Keyboard::Windows, &Settings::default(), &[]);
+		let pc_keys = |spelled: &str| keybind_keys(Keyboard::Windows, spelled).expect(spelled);
+		let alt_left = pc_keys("alt+left");
+		assert!(runs(map.get(&alt_left), &back), "{:?}", map.get(&alt_left));
+		assert!(runs(map.get(&alt_left), &Action::Git(GitKey::Back)));
+		assert!(runs(map.get(&pc_keys("alt+right")), &forward));
+		assert_eq!(map.get(&pc_keys("ctrl+shift+[")), [Action::Run(Command::PrevPane)]);
+		assert_eq!(map.keys(&back).next(), Some(alt_left.as_slice()), "Settings shows Alt+←");
+		assert_eq!("browser.back".parse(), Ok(back.clone()));
+		assert_eq!(back.to_string(), "browser.back");
+		assert!("browser.reload".parse::<Action>().is_err());
+	}
+
+	#[test]
 	fn a_user_binding_replaces_every_default_of_its_keys_and_shows_first() {
 		let (map, errors) = Keymap::on(
 			Keyboard::Apple,
@@ -2133,6 +2228,7 @@ mod tests {
 		const TEXT: &[Place] = &[Place::Code, Place::Markdown];
 		let places: &[Place] = match action {
 			Action::Git(_) => &[Place::Git],
+			Action::Browser(_) => &[Place::Browser],
 			// Rendered Markdown finds with the code view's keys.
 			Action::Code(CodeChord::Find(_) | CodeChord::FindStep(_) | CodeChord::UseSelection) => {
 				&[Place::Code, Place::Markdown]
