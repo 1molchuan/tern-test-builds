@@ -254,16 +254,25 @@ mkdir -p {WORKSPACE}
 cd {WORKSPACE}
 git init -q
 git remote add origin {REPO_URL}
-git index-pack --stdin -q < /tmp/stencil-src/src.pack
+git index-pack --stdin < /tmp/stencil-src/src.pack
 {shallow}
 git update-ref refs/remotes/origin/main {sha}
-git checkout -q --detach {sha}
+# As actions/checkout without `lfs: true`; the build's LFS files come from
+# the uploaded objects below (`ci` has git-lfs's filters configured).
+GIT_LFS_SKIP_SMUDGE=1 git checkout -q --detach {sha}
 test "$(git rev-parse HEAD)" = {sha}
-git lfs install --skip-smudge >/dev/null
 mkdir -p .git/lfs/objects
 tar -xf /tmp/stencil-src/lfs.tar -C .git/lfs/objects
 git lfs checkout assets crates
+# Racily clean entries (index written the second the files were) and the
+# fork's new inodes and ctimes would make actions/checkout's
+# `checkout --force` rewrite files, bumping the mtimes the pre-built
+# target/ depends on.
+git config core.checkStat minimal
+git config core.trustctime false
+sleep 1
 git update-index -q --refresh
+git diff-files --quiet
 test -z "$(git status --porcelain --untracked-files=no)"
 rm -rf /tmp/stencil-src
 """
