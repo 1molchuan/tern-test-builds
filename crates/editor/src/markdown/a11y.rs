@@ -6,7 +6,8 @@
 //! textblock (a code block's lines each a line, a hard break starting a
 //! new one; a soft line break reads as the space it draws), and an
 //! object replacement character (U+FFFC) for each inline atom (images,
-//! math, HTML) and leaf block (math and HTML blocks, dividers). An
+//! math) and leaf block (math blocks, dividers). Raw HTML reads as its
+//! source, an HTML block's lines each a line. An
 //! assistive technology's selection in the window comes back through
 //! [`Window::pos_at`]. Find searches the same text over the whole document
 //! ([`document_text`]).

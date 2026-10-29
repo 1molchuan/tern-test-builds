@@ -17,6 +17,8 @@ use stencil_ui::{
 mod glue;
 mod parity;
 
+use stencil_markdown::edit::NodeType;
+
 use super::MarkdownEditor;
 use crate::{
 	Document, EditorHost, EditorMut, FileAction, FileMeta, FileView, Kind, Mode, OpenTarget,
@@ -430,6 +432,42 @@ fn a_click_past_a_line_end_lands_at_that_line_end() {
 			assert_eq!(app.head(), end, "a click at x {x} right of {line:?}");
 		}
 	}
+}
+
+#[test]
+fn raw_html_is_text_the_caret_goes_into() {
+	let text = "Intro.\n\n<settings>\nA = 1\n</settings>\n\nGet this <b>right</b> now.\n";
+	let block = text.find("tings>").expect("in the block");
+	let inline = text.find("<b>").expect("inline") + 1;
+	for at in [block, text.find("</settings>").expect("the closing tag") + 3, inline] {
+		let mut app = app(text);
+		goto(&mut app, at);
+		let rect = app.caret().expect("a caret in the HTML");
+		goto(&mut app, 0);
+		app.click(rect.x + 1.0, rect.y + rect.h / 2.0);
+		stencil_ui::run_callbacks(&mut app);
+		frame(&mut app, 16.0);
+		assert_eq!(app.head(), at, "a click puts the caret on the character clicked");
+		assert!(app.md().editor.state().selection.empty(), "nothing is selected");
+	}
+	// Typed into, the source changes and stays HTML.
+	let mut app = app(text);
+	goto(&mut app, block);
+	app.type_text("X");
+	frame(&mut app, 16.0);
+	let after_b = app.text().find("<b>").expect("inline") + 2;
+	goto(&mut app, after_b);
+	app.type_text("Y");
+	frame(&mut app, 32.0);
+	assert_eq!(
+		app.text(),
+		text
+			.replacen("tings>", "Xtings>", 1)
+			.replacen("<b>", "<bY>", 1)
+	);
+	let doc = app.md().editor.state().doc.clone();
+	assert_eq!(doc.child(1).kind(), NodeType::HtmlBlock);
+	assert_eq!(doc.child(1).text_content(), "<setXtings>");
 }
 
 #[test]

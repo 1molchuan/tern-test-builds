@@ -68,7 +68,7 @@ use stencil_color::Rgba8;
 pub use self::{
 	chunk::{ChunkIter, Definitions, chunk_iter, chunks, definitions},
 	map::{AtomKind, BlockKind, BlockSpan, Marks, Pair, Pos, Run, RunKind, SourceMap},
-	tag::{HtmlToken, html_tokens},
+	tag::{HtmlToken, TagKind, html_tag, html_tokens, is_void, needs_closing, open_elements},
 };
 
 /// Open containers ([`Block::Quote`], lists, their items) inside which a

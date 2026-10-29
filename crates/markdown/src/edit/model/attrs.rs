@@ -60,8 +60,6 @@ pub enum Attrs {
 	Image(Arc<Image>),
 	/// Math: its TeX source.
 	Tex(Arc<str>),
-	/// Raw HTML: its source.
-	Html(Arc<str>),
 	/// A thematic break: the character it is written with (`-`, `*`, `_`).
 	Rule(u8),
 }
@@ -101,7 +99,6 @@ impl Attrs {
 			NodeType::Table => Self::Table(Arc::from([])),
 			NodeType::Image => Self::Image(Arc::default()),
 			NodeType::MathBlock | NodeType::InlineMath => Self::Tex(Arc::from("")),
-			NodeType::HtmlBlock | NodeType::InlineHtml => Self::Html(Arc::from("")),
 			NodeType::HorizontalRule => Self::Rule(b'-'),
 			_ => Self::None,
 		}

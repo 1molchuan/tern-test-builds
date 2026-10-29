@@ -501,17 +501,23 @@ fn a_lone_tag_line_wraps_markdown_instead_of_swallowing_it() {
 		Block::Html(done),
 		Block::Paragraph(_),
 		Block::List { items, .. },
+		Block::Html(close),
 		Block::Html(rules),
 		Block::List { .. },
 	] = &doc[..]
 	else {
 		panic!("{doc:?}");
 	};
-	assert_eq!((&**done, &**rules), ("<done>", "<rules_for_every_agent>"));
-	// A closing tag ending the item's text cannot interrupt it: inline HTML.
+	assert_eq!((&**done, &**close, &**rules), ("<done>", "</done>", "<rules_for_every_agent>"));
+	// The closing tag under the item's text stays on its own line.
+	assert!(matches!(&items[1].blocks[..], [Block::Paragraph(c)] if flat(c) == "two"));
+	let doc = blocks("<settings>\nA = 1\nB = 2\n</settings>");
 	assert!(
-		matches!(&items[1].blocks[..], [Block::Paragraph(c)] if flat(c) == "two\n<html></done></html>")
+		matches!(&doc[..], [Block::Html(_), Block::Paragraph(_), Block::Html(c)] if &**c == "</settings>"),
+		"{doc:?}"
 	);
+	// A tag the inline parser reads as something else stays in the text.
+	assert!(matches!(&blocks("a\n<br>\nb")[..], [Block::Paragraph(_)]));
 	// Markup lines, a tag still open across lines and lines indented 4+
 	// columns stay in the block.
 	let html = "<picture>\n  <source srcset=\"a\">\n<img\n  src=\"b\">\n    text\n</picture>";

@@ -14,12 +14,13 @@
 //! `span.co-ic` and `div.co-body`, `div.tbl > table > thead + tbody`,
 //! `div.code > pre > code`, `hr`, marks as `a`/`strong`/`em`/`del`/`code`,
 //! `span.br`, `span.md-img`, `span.math`, `div.math-display`,
-//! `div.md-html` and `span.md-ihtml` (raw HTML, its markup in `span.tk-*`
-//! pieces). A textblock whose last child is not text ends in a
-//! zero-width text node, so an empty block's caret has the block's own
-//! line box (an empty heading's caret is heading-sized). Top-level blocks
-//! are grouped into `section.mde-chunk`s with `content-visibility: auto`,
-//! so only the sections near the viewport lay out.
+//! `div.md-html` (an HTML block, its text) and `span.md-ihtml` (html-marked
+//! text), raw HTML's markup in `span.tk-*` pieces. A textblock whose last
+//! child is not text ends in a zero-width text node, so an empty block's
+//! caret has the block's own line box (an empty heading's caret is
+//! heading-sized). Top-level blocks are grouped into `section.mde-chunk`s
+//! with `content-visibility: auto`, so only the sections near the viewport
+//! lay out.
 //!
 //! Text the reader decorates keeps its bytes and gains the renderer's
 //! elements around it: hex colors as `span.swatch` (a `span.chip` first),

@@ -1032,6 +1032,7 @@ fn block_name(doc: &Node, sel: TreeSelection) -> &'static str {
 	match rp.parent().kind() {
 		NodeType::CodeBlock if is_mermaid(rp.parent()) => "Diagram",
 		NodeType::CodeBlock | NodeType::FrontMatter => "Code",
+		NodeType::HtmlBlock => "HTML",
 		NodeType::TableCell | NodeType::TableHeader => "Table",
 		_ => text_name(rp.parent(), outer),
 	}

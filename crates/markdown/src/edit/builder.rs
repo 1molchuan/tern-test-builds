@@ -129,6 +129,21 @@ pub fn mark(mark: Mark, children: Vec<Child>) -> Built {
 	Built { nodes, flat: true, tags }
 }
 
+/// Text `s` as written: its `<name>`s are text (raw HTML), not tags.
+pub fn verbatim(s: &str) -> Built {
+	Built { nodes: vec![Node::text_node(s, MarkSet::none())], flat: true, tags: Vec::new() }
+}
+
+/// Inline HTML `raw`: html-marked text.
+pub fn html(raw: &str) -> Built {
+	mark(plain(MarkType::Html), vec![verbatim(raw).into()])
+}
+
+/// An HTML block of `raw`.
+pub fn html_block(raw: &str) -> Built {
+	block(NodeType::HtmlBlock, None, vec![verbatim(raw).into()])
+}
+
 /// An inline or block leaf.
 pub fn leaf(kind: NodeType, attrs: Option<Attrs>) -> Built {
 	Built {

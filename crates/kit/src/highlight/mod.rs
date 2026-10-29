@@ -37,6 +37,7 @@ mod job;
 mod plain;
 #[cfg(not(target_arch = "wasm32"))]
 mod syntax;
+mod tags;
 mod token;
 #[cfg(not(target_arch = "wasm32"))]
 mod tracker;
@@ -46,6 +47,7 @@ pub use self::plain::{Job, Tracker};
 pub use self::{
 	comments::{Comments, comments},
 	fill::{Fill, fill, settle, settle_trackers},
+	tags::{Tags, tags},
 	token::{Exact, Lines, Run, Spans, Token},
 };
 #[cfg(not(target_arch = "wasm32"))]

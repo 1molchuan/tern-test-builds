@@ -93,6 +93,7 @@ mod occur;
 pub(crate) mod paint;
 mod quote;
 pub mod select;
+mod tags;
 #[cfg(test)]
 mod tests;
 mod wrap;
@@ -3342,7 +3343,8 @@ impl CodeView {
 		quoted: &'a dyn Fn(usize) -> bool,
 		now: f64,
 	) -> edit::Ctx<'a> {
-		let comments = comments(&doc.meta.grammar());
+		let grammar = doc.meta.grammar();
+		let comments = comments(&grammar);
 		edit::Ctx {
 			text: &doc.text,
 			sels: &self.sels,
@@ -3351,6 +3353,7 @@ impl CodeView {
 			eol: eol_str(doc.meta.stored.newline),
 			line_cmt: comments.0,
 			block: comments.1,
+			tags: stencil_kit::highlight::tags(&grammar),
 			quoted,
 			now,
 		}

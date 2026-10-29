@@ -7,8 +7,9 @@ use std::sync::Arc;
 use super::*;
 use crate::edit::{
 	builder::{
-		Built, block, blockquote, callout, code, doc_, em, h, h1, img, img_of, inline_math, leaf, li,
-		math_block, ol, p, pre, pre_info, strike, strong, task, td, th, tr, ul,
+		Built, block, blockquote, callout, code, doc_, em, h, h1, html as ih, html_block as hb, img,
+		img_of, inline_math, leaf, li, math_block, ol, p, pre, pre_info, strike, strong, task, td,
+		th, tr, ul,
 	},
 	commands::{self, core},
 };
@@ -447,6 +448,54 @@ fn inline_math_rule() {
 	check(&doc_![p!["<a>"]], "a $x^2$", &doc_![p!["a ", inline_math("x^2"), "<a>"]]);
 	check(&doc_![p!["<a>"]], "$5 and $", &doc_![p!["$5 and $<a>"]]);
 	check(&doc_![p!["<a>"]], "\\$x$", &doc_![p!["\\$x$<a>"]]);
+}
+
+#[test]
+fn typed_tags_become_html_and_close() {
+	// The `>` of an opening tag adds its closing tag, the caret between.
+	let s =
+		check(&doc_![p!["<a>"]], "hello <hi>", &doc_![p!["hello ", ih("<hi>"), "<a>", ih("</hi>")]]);
+	// `</` before that closing tag types over it.
+	check(&doc_![p!["<a>"]], "hello <hi>x</", &doc_![p![
+		"hello ",
+		ih("<hi>"),
+		"x",
+		ih("</hi>"),
+		"<a>"
+	]]);
+	assert_state(&type_text(s, " </"), &doc_![p!["hello ", ih("<hi>"), " ", ih("</hi>"), "<a>"]]);
+	// `</` completes the closing tag of the element still open.
+	check(&doc_![p!["a ", ih("<b>"), "x<a>"]], "</", &doc_![p![
+		"a ",
+		ih("<b>"),
+		"x",
+		ih("</b>"),
+		"<a>"
+	]]);
+	check(&doc_![p!["x<a>"]], "</", &doc_![p!["x</<a>"]]);
+	// Closing tags, void elements, comments and tags already closed add none.
+	check(&doc_![p!["a <a>"]], "<img src=x>", &doc_![p!["a ", ih("<img src=x>"), "<a>"]]);
+	check(&doc_![p!["a <a>"]], "<!-- c -->", &doc_![p!["a ", ih("<!-- c -->"), "<a>"]]);
+	check(&doc_![p!["a <a>", ih("</b>")]], "<b>", &doc_![p!["a ", ih("<b>"), "<a>", ih("</b>")]]);
+	// What the parser reads as something else stays text.
+	check(&doc_![p!["a <a>"]], "<br/>", &doc_![p!["a <br/><a>"]]);
+}
+
+#[test]
+fn a_tag_alone_in_a_paragraph_is_an_html_block() {
+	// Its closing block follows, the caret in the paragraph between.
+	check(&doc_![p!["<a>"]], "<done>", &doc_![hb("<done>"), p!["<a>"], hb("</done>")]);
+	check(&doc_![p!["<a>"], hb("</done>")], "<done>", &doc_![
+		hb("<done>"),
+		p!["<a>"],
+		hb("</done>")
+	]);
+	check(&doc_![hb("<done>"), p!["x"], p!["<a>"]], "</", &doc_![
+		hb("<done>"),
+		p!["x"],
+		hb("</done>"),
+		p!["<a>"]
+	]);
 }
 
 // ---------------------------------------------------------------------------

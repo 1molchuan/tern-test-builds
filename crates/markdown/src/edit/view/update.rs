@@ -26,6 +26,7 @@ use crate::{
 		model::{Attrs, Fragment, Mark, MarkSet, MarkType, Node, NodeType},
 		source,
 	},
+	html_tokens,
 };
 
 /// Positions a section of top-level blocks aims for (about its bytes).
@@ -510,22 +511,33 @@ fn estimate(node: &Node) -> f32 {
 			let rows = node.text_content().matches('\n').count() + 1;
 			20.0 * rows as f32 + 48.0
 		},
+		NodeType::HtmlBlock => {
+			let rows = node.text_content().matches('\n').count() + 1;
+			24.0 * rows as f32 + 14.0
+		},
 		NodeType::Table => 34.0 * node.child_count() as f32 + 18.0,
 		NodeType::HorizontalRule => 33.0,
-		NodeType::MathBlock | NodeType::HtmlBlock => 60.0,
+		NodeType::MathBlock => 60.0,
 		_ if node.is_textblock() => 22.4 * lines(node),
 		_ => node.content().iter().map(estimate).sum::<f32>() + 14.0,
 	}
 }
 
 /// The decorations of textblock `node`'s text, by offset in its content
-/// (sorted, disjoint): a code block's highlights from the host; elsewhere
-/// what the read-only renderer draws over plain text: hex color swatches
-/// (in prose and as whole code spans) and a body cell's severity pill.
+/// (sorted, disjoint): raw HTML's markup colored as the read-only renderer
+/// colors it ([`html_tokens`]), in an HTML block and in html-marked text; a
+/// code block's highlights from the host; elsewhere what the read-only
+/// renderer draws over plain text: hex color swatches (in prose and as
+/// whole code spans) and a body cell's severity pill.
 fn decorations<A: 'static>(
 	node: &Node,
 	views: &mut dyn NodeViews<A>,
 ) -> Vec<(Range<usize>, Rc<Deco>)> {
+	if node.kind() == NodeType::HtmlBlock {
+		let mut out = Vec::new();
+		html_decorations(&node.text_content(), 0, &mut out);
+		return out;
+	}
 	if node.kind().is_code() {
 		return views
 			.highlights(node)
@@ -543,7 +555,9 @@ fn decorations<A: 'static>(
 		if !child.is_text() {
 			continue;
 		}
-		if let Some(color) = source::code_swatch_of(child) {
+		if child.marks().has(MarkType::Html) {
+			html_decorations(child.text_str(), off, &mut out);
+		} else if let Some(color) = source::code_swatch_of(child) {
 			let deco = Deco { classes: Rc::from(""), lead: Lead::Chip(color) };
 			out.push((off..off + child.node_size(), Rc::new(deco)));
 		} else if !child.marks().has(MarkType::Code) {
@@ -554,6 +568,19 @@ fn decorations<A: 'static>(
 		}
 	}
 	out
+}
+
+/// Appends the `span.tk-*` decorations of raw HTML `raw` (at `off` in its
+/// textblock's content): one per piece of markup.
+fn html_decorations(raw: &str, off: usize, out: &mut Vec<(Range<usize>, Rc<Deco>)>) {
+	let mut at = off;
+	html_tokens(raw, |token, text| {
+		if let Some(class) = token.class() {
+			let deco = Deco { classes: Rc::from(class), lead: Lead::None };
+			out.push((at..at + text.len(), Rc::new(deco)));
+		}
+		at += text.len();
+	});
 }
 
 /// `child` (at `off` in its parent's content) in the pieces `decos` cut it

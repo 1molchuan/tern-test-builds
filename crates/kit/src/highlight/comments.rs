@@ -166,21 +166,28 @@ const TABLE: &[(&[&str], Comments)] = &[
 /// path (special file names, GNU as's for `.s` by its instruction set, else
 /// its extension). Unknown: [`Comments::NONE`].
 pub fn comments(grammar: &Grammar) -> Comments {
-	let token = match grammar {
-		Grammar::Name(name) => name.as_str(),
-		Grammar::Path(path) => {
-			let base = path.rsplit(['/', '\\']).next().unwrap_or(path);
-			let ext = base.rsplit_once('.').map_or(base, |(_, ext)| ext);
-			if ext.eq_ignore_ascii_case("s") {
-				return gas(Isa::named(path).unwrap_or(Isa::HOST));
-			}
-			ext
-		},
-	};
+	let token = token(grammar);
+	if let Grammar::Path(path) = grammar
+		&& token.eq_ignore_ascii_case("s")
+	{
+		return gas(Isa::named(path).unwrap_or(Isa::HOST));
+	}
 	TABLE
 		.iter()
 		.find(|(tokens, _)| tokens.iter().any(|t| token.eq_ignore_ascii_case(t)))
 		.map_or(Comments::NONE, |(_, c)| *c)
+}
+
+/// The token the language tables key `grammar` by: its name, or a path's
+/// extension (the whole file name when it has none, as `Makefile`).
+pub(super) fn token(grammar: &Grammar) -> &str {
+	match grammar {
+		Grammar::Name(name) => name,
+		Grammar::Path(path) => {
+			let base = path.rsplit(['/', '\\']).next().unwrap_or(path);
+			base.rsplit_once('.').map_or(base, |(_, ext)| ext)
+		},
+	}
 }
 
 #[cfg(test)]

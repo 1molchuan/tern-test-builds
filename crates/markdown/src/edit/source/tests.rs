@@ -180,6 +180,7 @@ fn anchors_match(name: &str, src: &str) {
 					NodeType::CodeBlock => {
 						matches!(kind, crate::BlockKind::Code { .. } | crate::BlockKind::Mermaid)
 					},
+					NodeType::HtmlBlock => matches!(kind, crate::BlockKind::Html),
 					_ => false,
 				};
 				assert!(ok, "{name}: {node:?} anchored at {kind:?}");
@@ -746,11 +747,10 @@ fn math_and_html() {
 	same("\\$\\$\n\\$\\$", &doc_![p!["$$\n$$"]]);
 	same("a $x$ b", &doc_![p!["a ", inline_math("x"), " b"]]);
 	same("a \\(x \\) b", &doc_![p!["a ", inline_math("x "), " b"]]);
-	let html = crate::edit::builder::leaf(
-		NodeType::HtmlBlock,
-		Some(Attrs::Html(Arc::from("<div>\nhi\n</div>"))),
-	);
-	same("<div>\nhi\n</div>", &doc_![html]);
+	use crate::edit::builder::{html, html_block};
+	same("<div>\nhi\n</div>", &doc_![html_block("<div>\nhi\n</div>")]);
+	// Inline HTML is html-marked text, written back as is.
+	same("a <b x=\"*\">**c**", &doc_![p!["a ", html("<b x=\"*\">"), strong!["c"]]]);
 }
 
 #[test]

@@ -16,6 +16,21 @@ fn after(app: &mut App, ms: f64) {
 	frame(app, now);
 }
 
+/// Frames until the text window is published again: the scroll, the
+/// selection and the text held for [`super::super::a11y::A11Y_MS`]. A
+/// scroll into sections not laid out yet moves once more as they take their
+/// real heights (what shows stays put), which starts the wait over.
+fn published(app: &mut App) {
+	after(app, 16.0);
+	for _ in 0..20 {
+		after(app, 50.0);
+		if app.md().a11y_due == 0.0 {
+			return;
+		}
+	}
+	panic!("the window was never published");
+}
+
 /// The editor's text window as assistive technologies read it: its text,
 /// its lines and the focus as (line, character).
 fn window(app: &mut App) -> (String, Vec<String>, Option<(usize, usize)>) {
@@ -108,8 +123,7 @@ fn the_accessibility_window_follows_the_scroll_and_stays_capped() {
 	assert!(top.starts_with("Section 0\nParagraph 0"), "{:?}", &top[..40]);
 	let root = app.md().root();
 	app.ui.set_scroll(root, 0.0, 6000.0);
-	after(&mut app, 16.0);
-	after(&mut app, 200.0);
+	published(&mut app);
 	let (scrolled, lines, _) = window(&mut app);
 	assert!(!scrolled.contains("Section 0\n"), "the window left the top");
 	let first = lines[0].trim_end();
@@ -117,8 +131,7 @@ fn the_accessibility_window_follows_the_scroll_and_stays_capped() {
 	// The code block: thousands of lines, the window at most its cap.
 	let (md, ui, doc) = app.parts();
 	md.goto(ui, doc, text.len() - 400);
-	after(&mut app, 16.0);
-	after(&mut app, 200.0);
+	published(&mut app);
 	let (code, lines, focus) = window(&mut app);
 	assert!(code.chars().count() <= crate::limits::A11Y_CHARS, "{} chars", code.chars().count());
 	assert!(lines.len() > 20 && code.contains("line 1990"), "{} lines: {code}", lines.len());

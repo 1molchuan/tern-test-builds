@@ -1,6 +1,6 @@
 //! Atom source popovers: a click on (or ⏎ at) a typeset formula, a diagram,
-//! SVG or 3D-model figure, raw HTML or an image opens its source in a text
-//! area under it, edited live.
+//! SVG or 3D-model figure or an image opens its source in a text area under
+//! it, edited live (raw HTML is edited in place: `html.rs`).
 //!
 //! Every keystroke rewrites the atom (its attributes, or the figure's code
 //! block text) so the typeset formula or figure follows the source as it is
@@ -48,8 +48,6 @@ pub(super) const MARGIN: f32 = 8.0;
 enum Kind {
 	/// TeX, typeset in this style (errors shown inline).
 	Math(stencil_math::Style),
-	/// Raw HTML.
-	Html,
 	/// An image, as `![alt](src "title")`.
 	Image,
 	/// A mermaid, SVG or model fence: its code block's text.
@@ -91,9 +89,6 @@ fn source_of(ed: &MarkdownEditor, pos: usize, unit: bool) -> Option<(NodeType, K
 		(NodeType::InlineMath, Attrs::Tex(t)) => {
 			(kind, Kind::Math(stencil_math::Style::Inline), t.to_string())
 		},
-		(NodeType::HtmlBlock | NodeType::InlineHtml, Attrs::Html(h)) => {
-			(kind, Kind::Html, h.to_string())
-		},
 		(NodeType::Image, Attrs::Image(img)) => (kind, Kind::Image, image_source(img)),
 		(NodeType::CodeBlock, attrs)
 			if attrs.language().is_some_and(is_figure) && (!unit || ed.editor.view().is_unit(pos)) =>
@@ -132,7 +127,6 @@ fn parse_image(text: &str) -> Option<stencil_markdown::edit::Image> {
 fn label_of(kind: Kind, node: &Node) -> &'static str {
 	match kind {
 		Kind::Math(_) => "Math",
-		Kind::Html => "HTML",
 		Kind::Image => "Image",
 		Kind::Figure => match node.attrs().language() {
 			Some(l) if l.eq_ignore_ascii_case("mermaid") => "Diagram",
@@ -288,7 +282,6 @@ fn changed<A: EditorHost>(app: &mut A, id: u64) {
 		}
 		let attrs = match kind {
 			Kind::Math(_) => Some(Attrs::Tex(Arc::from(text.as_str()))),
-			Kind::Html => Some(Attrs::Html(Arc::from(text.as_str()))),
 			Kind::Image => parse_image(&text).map(|img| Attrs::Image(Arc::new(img))),
 			Kind::Figure => None,
 		};

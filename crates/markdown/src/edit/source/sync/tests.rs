@@ -845,6 +845,22 @@ fn opening_a_fence_rereads_to_the_end_of_its_chunk() {
 }
 
 #[test]
+fn deleting_the_heading_that_drops_a_stray_fence_keeps_the_fence_out() {
+	// The stray fence is dropped while a heading and a table follow it;
+	// written locally, deleting the heading would open it over the table.
+	let src = "Text\n```\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n## H\n\nEnd\n";
+	let (doc, mut source) = Source::open(src);
+	let heading = (0..doc.child_count())
+		.find(|&i| doc.child(i).kind() == NodeType::Heading)
+		.expect("the heading");
+	let (from, to) = (doc.content().offset(heading), doc.content().offset(heading + 1));
+	let (new_src, after, _) =
+		transact(&mut source, &doc, src, |tr| tr.delete(from, to).is_ok(), "delete")
+			.expect("a change");
+	assert_eq!(parse(&new_src).doc, after, "{new_src:?}");
+}
+
+#[test]
 fn text_loaded_into_an_empty_source_keeps_its_final_line_ending() {
 	// An editor opened empty, then given the file (one outside change).
 	let (empty, mut source) = Source::open("");

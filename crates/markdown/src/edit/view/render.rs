@@ -7,10 +7,7 @@ use std::{ops::Range, rc::Rc};
 
 use stencil_ui::{NodeId, Tag, Ui};
 
-use crate::{
-	edit::model::{Attrs, Mark, MarkAttrs, MarkType, Node, NodeType},
-	html_tokens,
-};
+use crate::edit::model::{Attrs, Mark, MarkAttrs, MarkType, Node, NodeType};
 
 /// A node drawn by the host ([`NodeViews::render`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,11 +164,7 @@ pub(super) fn node_dom<A: 'static>(ui: &mut Ui<A>, node: &Node) -> (NodeId, Opti
 			ui.append_text(code, source(attrs));
 			(dom, None)
 		},
-		NodeType::HtmlBlock => {
-			let dom = el(ui, Tag::Div, &["md-html"]);
-			html(ui, dom, source(attrs));
-			(dom, None)
-		},
+		NodeType::HtmlBlock => same(el(ui, Tag::Div, &["md-html"])),
 		NodeType::HorizontalRule => (el(ui, Tag::Hr, &[]), None),
 		NodeType::BulletList => same(el(ui, Tag::Ul, &[])),
 		NodeType::OrderedList => {
@@ -233,11 +226,6 @@ pub(super) fn node_dom<A: 'static>(ui: &mut Ui<A>, node: &Node) -> (NodeId, Opti
 			ui.append_text(dom, source(attrs));
 			(dom, None)
 		},
-		NodeType::InlineHtml => {
-			let dom = el(ui, Tag::Span, &["md-ihtml"]);
-			html(ui, dom, source(attrs));
-			(dom, None)
-		},
 		NodeType::Text => {
 			let dom = ui.create_text(node.text_str());
 			(dom, None)
@@ -250,26 +238,12 @@ const fn same(dom: NodeId) -> (NodeId, Option<NodeId>) {
 	(dom, Some(dom))
 }
 
-/// The source text of math and HTML.
+/// The source text of math.
 fn source(attrs: &Attrs) -> &str {
 	match attrs {
-		Attrs::Tex(s) | Attrs::Html(s) => s,
+		Attrs::Tex(s) => s,
 		_ => "",
 	}
-}
-
-/// Appends raw HTML's source to `dom` as the read-only renderer draws it: a
-/// `span.tk-*` per piece of markup ([`html_tokens`]), text nodes between.
-fn html<A: 'static>(ui: &mut Ui<A>, dom: NodeId, raw: &str) {
-	html_tokens(raw, |token, text| match token.class() {
-		Some(class) => {
-			let span = child(ui, dom, Tag::Span, &[class]);
-			ui.append_text(span, text);
-		},
-		None => {
-			ui.append_text(dom, text);
-		},
-	});
 }
 
 /// The last path segment of `src`.
@@ -293,5 +267,6 @@ pub(super) fn mark_dom<A: 'static>(ui: &mut Ui<A>, mark: &Mark) -> NodeId {
 		(MarkType::Em, _) => el(ui, Tag::Em, &[]),
 		(MarkType::Strike, _) => el(ui, Tag::Del, &[]),
 		(MarkType::Code, _) => el(ui, Tag::Code, &[]),
+		(MarkType::Html, _) => el(ui, Tag::Span, &["md-ihtml"]),
 	}
 }

@@ -134,6 +134,16 @@ pub fn tag_len(s: &str) -> Option<usize> {
 	None
 }
 
+/// Whether the inline parser reads tag `name` as something other than raw
+/// HTML (`<br>` a hard break, `<span>` and `<text>` nothing, `<code>` a code
+/// span): such a tag on its own line stays in its paragraph, and typed, it
+/// stays text.
+pub fn reread_inline(name: &str) -> bool {
+	["br", "span", "text", "code"]
+		.iter()
+		.any(|t| t.eq_ignore_ascii_case(name))
+}
+
 /// The name of a tag [`tag_len`] accepted, as written.
 pub fn tag_name(tag: &str) -> &str {
 	let start = if tag.starts_with("</") { 2 } else { 1 };
@@ -167,7 +177,9 @@ pub enum HtmlBlock {
 	/// A block-level tag (condition 6): ends at a blank line.
 	Block,
 	/// A lone complete tag (condition 7): ends at a blank line or before
-	/// Markdown ([`Self::ends_before`]); cannot interrupt a paragraph.
+	/// Markdown ([`Self::ends_before`]). Unlike CommonMark, it interrupts a
+	/// paragraph: a tag on its own line under text (an agent prompt's
+	/// `</done>`) stays on its own line, as raw HTML shows as its source.
 	Tag,
 }
 
@@ -249,6 +261,111 @@ impl HtmlBlock {
 	pub fn ends_before(self, last: &str, line: &str, indent: usize) -> bool {
 		self == Self::Tag && indent < 4 && last.trim_end().ends_with('>') && !starts_markup(line)
 	}
+}
+
+/// HTML's void elements: they take no closing tag.
+const VOID: &[&str] = &[
+	"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
+	"track", "wbr",
+];
+
+/// What a tag does to the elements open around it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TagKind {
+	/// `<name …>`: opens one.
+	Open,
+	/// `</name>`: closes one.
+	Close,
+	/// `<name … />` or a void element (`<br>`): opens nothing.
+	Empty,
+}
+
+/// Whether `name` is one of HTML's void elements (`br`, `img`, …), which
+/// take no closing tag; any case.
+pub fn is_void(name: &str) -> bool {
+	VOID.iter().any(|v| v.eq_ignore_ascii_case(name))
+}
+
+/// The kind and name of `raw` when it is one whole tag, as HTML reads it
+/// (void elements open nothing); `None` for anything else (comments, text,
+/// a tag with more after it).
+pub fn html_tag(raw: &str) -> Option<(TagKind, &str)> {
+	if tag_len(raw) != Some(raw.len()) {
+		return None;
+	}
+	let name = tag_name(raw);
+	let kind = if is_closing(raw) {
+		TagKind::Close
+	} else if is_self_closing(raw) || is_void(name) {
+		TagKind::Empty
+	} else {
+		TagKind::Open
+	};
+	Some((kind, name))
+}
+
+/// The elements open after `tags` (kinds and names in order), outermost
+/// first: a closing tag closes the innermost open element `same` names
+/// alike, and every element opened inside it.
+///
+/// With [`needs_closing`], what editors close typed tags by.
+pub fn open_elements<'a>(
+	tags: impl IntoIterator<Item = (TagKind, &'a str)>,
+	same: impl Fn(&str, &str) -> bool,
+) -> Vec<&'a str> {
+	let mut stack = Vec::new();
+	for (kind, name) in tags {
+		match kind {
+			TagKind::Open => stack.push(name),
+			TagKind::Close => {
+				if let Some(i) = stack.iter().rposition(|n| same(n, name)) {
+					stack.truncate(i);
+				}
+			},
+			TagKind::Empty => {},
+		}
+	}
+	stack
+}
+
+/// Whether element `name`, opened inside the elements `open`
+/// ([`open_elements`], outermost first) and followed by the tags `after`,
+/// still lacks its closing tag.
+///
+/// Zed's count: the closing tags of its name that follow at its level,
+/// before one of another name ends the element around them, number fewer
+/// than it and the elements of its name it directly sits in.
+pub fn needs_closing<'a>(
+	open: &[&str],
+	name: &str,
+	after: impl IntoIterator<Item = (TagKind, &'a str)>,
+	same: impl Fn(&str, &str) -> bool,
+) -> bool {
+	let nested = open.iter().rev().take_while(|n| same(n, name)).count();
+	let mut stack = Vec::new();
+	let mut closes = 0;
+	for (kind, tag) in after {
+		match kind {
+			TagKind::Open => stack.push(tag),
+			TagKind::Empty => {},
+			TagKind::Close => {
+				if let Some(i) = stack.iter().rposition(|n| same(n, tag)) {
+					stack.truncate(i);
+					continue;
+				}
+				// It closes an element opened before `after`.
+				stack.clear();
+				if !same(tag, name) {
+					break;
+				}
+				closes += 1;
+				if closes > nested {
+					return false;
+				}
+			},
+		}
+	}
+	true
 }
 
 /// What a piece of raw HTML is, as the views color it ([`html_tokens`]).

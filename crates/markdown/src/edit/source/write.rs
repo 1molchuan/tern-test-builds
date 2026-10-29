@@ -19,6 +19,7 @@ use crate::{
 	edit::model::{
 		Attrs, Fence, Fragment, Mark, MarkAttrs, MarkSet, MarkType, Node, NodeType, Slice,
 	},
+	tag::{self, HtmlBlock},
 };
 
 /// Writes `doc` as a Markdown document: its blocks, the line endings an
@@ -432,11 +433,7 @@ impl<'a> Writer<'a> {
 					self.newline();
 					self.put("$$");
 				},
-				NodeType::HtmlBlock => {
-					if let Attrs::Html(html) = node.attrs() {
-						self.put_lines(html.trim_end_matches(['\n', '\r']));
-					}
-				},
+				NodeType::HtmlBlock => self.put_lines(&node.text_content()),
 				NodeType::HorizontalRule => {
 					let ch = match node.attrs() {
 						Attrs::Rule(c @ (b'*' | b'_')) => *c,
@@ -734,7 +731,7 @@ impl<'a> Writer<'a> {
 		let mut text = node.and_then(Node::text);
 		let mut node = node;
 		let expels = |m: &Mark| matches!(m.kind, MarkType::Strong | MarkType::Em | MarkType::Strike);
-		let code = marks.iter().any(|m| m.kind == MarkType::Code);
+		let code = marks.iter().any(|m| m.kind.spec().code);
 		if let Some(t) = text
 			&& !code
 			&& marks
@@ -767,10 +764,15 @@ impl<'a> Writer<'a> {
 				}
 			}
 		}
-		let inner_code = node.is_some() && marks.last().is_some_and(|m| m.kind == MarkType::Code);
-		let len = marks.len() - usize::from(inner_code);
+		// Code and raw HTML rank last: the text inside every other mark.
+		let inner = node
+			.is_some()
+			.then(|| marks.last().map(|m| m.kind))
+			.flatten()
+			.filter(|k| k.spec().code);
+		let len = marks.len() - usize::from(inner.is_some());
 		// Reorder mixable marks to match the open ones.
-		let mixable = |m: &Mark| m.kind != MarkType::Code;
+		let mixable = |m: &Mark| !m.kind.spec().code;
 		let mut i = 0;
 		'outer: while i < len {
 			if !mixable(&marks[i]) {
@@ -826,17 +828,18 @@ impl<'a> Writer<'a> {
 		};
 		while active.len() < len {
 			let mark = marks[active.len()].clone();
-			let innermost = active.len() + 1 == len && !inner_code;
+			let innermost = active.len() + 1 == len && inner.is_none();
 			let (open, close) = self.mark_strings(&mark, parent, index, innermost);
 			self.put(&open);
 			self.line_start = false;
 			self.in_link |= mark.kind == MarkType::Link;
 			active.push((mark, close));
 		}
-		match text {
-			Some(t) if inner_code => self.code_span(t),
-			Some(t) => self.text(t, !self.autolink),
-			None => self.inline_node(node, parent, index),
+		match (text, inner) {
+			(Some(t), Some(MarkType::Code)) => self.code_span(t),
+			(Some(t), Some(_)) => self.text(t, false),
+			(Some(t), None) => self.text(t, !self.autolink),
+			(None, _) => self.inline_node(node, parent, index),
 		}
 	}
 
@@ -964,10 +967,6 @@ impl<'a> Writer<'a> {
 				} else {
 					self.put_wrapped(&format!("\\({tex}\\)"));
 				}
-				self.line_start = false;
-			},
-			(NodeType::InlineHtml, Attrs::Html(html)) => {
-				self.put_wrapped(html);
 				self.line_start = false;
 			},
 			_ => {},
@@ -1140,7 +1139,28 @@ fn interrupts(next: &Node) -> bool {
 		(NodeType::HorizontalRule, Attrs::Rule(c)) => *c != b'-',
 		(NodeType::BulletList, _) => item_holds(next),
 		(NodeType::OrderedList, Attrs::OrderedList { start, .. }) => *start == 1 && item_holds(next),
+		(NodeType::HtmlBlock, _) => {
+			let text = next.text_content();
+			let first = text.lines().next().unwrap_or("").trim_start_matches(' ');
+			HtmlBlock::start(first)
+				.is_some_and(|kind| kind != HtmlBlock::Tag || !tag::reread_inline(tag::tag_name(first)))
+		},
 		_ => false,
+	}
+}
+
+/// Whether block `next` starts with what continues an HTML block of lone
+/// tags: markup, or indented code.
+fn continues_html(next: &Node) -> bool {
+	match (next.kind(), next.attrs()) {
+		(NodeType::HtmlBlock, _) => true,
+		(NodeType::CodeBlock, Attrs::Code { fence, .. }) => *fence == Fence::Indented,
+		_ => {
+			next.is_textblock()
+				&& next
+					.first_child()
+					.is_some_and(|c| c.marks().has(MarkType::Html))
+		},
 	}
 }
 
@@ -1161,6 +1181,18 @@ pub(super) fn follows(prev: &Node, next: &Node) -> bool {
 		(NodeType::Table, _) => interrupts(next),
 		(NodeType::BulletList | NodeType::OrderedList, _) => {
 			interrupts(next) && !matches!(next.kind(), NodeType::BulletList | NodeType::OrderedList)
+		},
+		// An HTML block closed on its last line (a comment, `<pre>`), or a
+		// lone tag's ended by what is not markup (`HtmlBlock::ends_before`).
+		(NodeType::HtmlBlock, _) => {
+			let text = prev.text_content();
+			let first = text.lines().next().unwrap_or("").trim_start_matches(' ');
+			let last = text.lines().last().unwrap_or("");
+			match HtmlBlock::start(first) {
+				Some(HtmlBlock::Tag) => last.trim_end().ends_with('>') && !continues_html(next),
+				Some(kind) => !kind.ends_at_blank() && kind.ends_at(last),
+				None => false,
+			}
 		},
 		_ => false,
 	}

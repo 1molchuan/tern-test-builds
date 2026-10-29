@@ -61,7 +61,8 @@
 //! before; while it does not (something the edit opened runs on), it joins
 //! the region and the next chunk is read too. On the writing side, when new
 //! fence lines would leave a bare fence unpaired in a document that had none,
-//! the whole document is written (unchanged blocks from their sources, so the
+//! or an edit in a document with one changes whether the repair drops it, the
+//! whole document is written (unchanged blocks from their sources, so the
 //! edits stay small).
 
 use std::{borrow::Cow, ops::Range};
@@ -75,7 +76,7 @@ use super::{
 };
 use crate::{
 	AtomKind, BlockKind, Definitions, Run, RunKind, SourceMap,
-	block::may_drop_orphan_fence,
+	block::{drops_orphan_fence, may_drop_orphan_fence},
 	chunk_iter, definitions,
 	edit::{
 		model::{Attrs, Fence, Fragment, Node, NodeType, Slice},
@@ -670,14 +671,17 @@ impl Source {
 			diff(before, after, mapping)
 		};
 		let mut patches = self.patches(before, after, src, runs);
-		// New fence lines next to untouched ones may leave a bare fence
-		// unpaired, which the orphan-fence repair reads by the whole text:
-		// then the whole document is written (sources keep the bytes).
-		if !self.orphans
-			&& patches
+		// The orphan-fence repair reads the whole text: new fence lines next
+		// to untouched ones may leave a bare fence unpaired, and in a document
+		// with one, an edit anywhere (a heading after it deleted) may decide
+		// it differently. Then the whole document is written (sources keep
+		// the bytes; a dropped fence is in no block).
+		let fences = || {
+			patches
 				.iter()
 				.any(|p| !fence_lines(&src[p.old.clone()]).eq(fence_lines(&p.text)))
-		{
+		};
+		if self.orphans || fences() {
 			let mut text = String::with_capacity(src.len());
 			let mut at = 0;
 			for p in &patches {
@@ -688,7 +692,13 @@ impl Source {
 			text.push_str(&src[at..]);
 			self.count(text.len());
 			let rest = front_matter(&text).map_or_default(|f| f.rest);
-			if may_drop_orphan_fence(&text[rest..]) {
+			let whole = if self.orphans {
+				let was = front_matter(src).map_or_default(|f| f.rest);
+				drops_orphan_fence(&src[was..]) != drops_orphan_fence(&text[rest..])
+			} else {
+				may_drop_orphan_fence(&text[rest..])
+			};
+			if whole {
 				let all = vec![(0..before.child_count(), 0..after.child_count())];
 				patches = self.patches(before, after, src, all);
 			}
@@ -1500,6 +1510,16 @@ impl Source {
 				extent: 0..text.len(),
 			}];
 		}
+		if node.kind() == NodeType::HtmlBlock {
+			// Its text is its source, whatever that reads as: typed into, it
+			// can read as several blocks until the text is read again.
+			return vec![Textblock {
+				start:  1,
+				size:   node.content().size(),
+				segs:   line_segs(text, 0, &node.text_content()),
+				extent: 0..text.len(),
+			}];
+		}
 		if is_empty(node) {
 			return vec![Textblock { start: 1, size: 0, segs: vec![point(0)], extent: 0..0 }];
 		}
@@ -1612,6 +1632,10 @@ fn segments(text: &str, map: &SourceMap, anchor: &Anchor, node: &Node) -> (Vec<S
 				};
 				return (line_segs(text, body, &code), span);
 			}
+			if node.kind() == NodeType::HtmlBlock {
+				let body = line_start(text, span.start);
+				return (line_segs(text, body, &node.text_content()), span);
+			}
 			let runs = &map.runs[leaf.runs.start as usize..leaf.runs.end as usize];
 			(run_segs(text, runs.iter()), span)
 		},
@@ -1625,7 +1649,10 @@ fn run_segs<'r>(text: &str, runs: impl Iterator<Item = &'r Run>) -> Vec<Seg> {
 		.map(|run| {
 			let (s, e) = (run.src.start as usize, run.src.end as usize);
 			let (w, unit) = match run.kind {
-				RunKind::Text(_) | RunKind::Atom(AtomKind::Swatch) => (e - s, Unit::Text),
+				// Raw HTML is text in the tree (html-marked), its source.
+				RunKind::Text(_) | RunKind::Atom(AtomKind::Swatch | AtomKind::Html) => {
+					(e - s, Unit::Text)
+				},
 				RunKind::Escape | RunKind::Entity | RunKind::Pad(_) => {
 					(run.width(text) as usize, Unit::Atom)
 				},

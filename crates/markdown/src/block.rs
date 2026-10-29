@@ -25,7 +25,7 @@ use crate::{
 	link::{self, Refs},
 	map::{AtomKind, BlockKind, BlockSpan, Marks, Pair, RunKind, SourceMap},
 	math,
-	tag::HtmlBlock,
+	tag::{self, HtmlBlock},
 };
 
 /// Columns per tab stop.
@@ -198,6 +198,12 @@ fn unpaired_bare(lines: &[SrcLine<'_>]) -> Option<usize> {
 	open
 		.filter(|(_, _, info)| info.is_empty())
 		.map(|(at, ..)| at)
+}
+
+/// Whether the orphan-fence repair drops a line of `src` ([`orphan_fence`]:
+/// what comes before and after the unpaired fence decides it).
+pub fn drops_orphan_fence(src: &str) -> bool {
+	orphan_fence(&split_lines(src)).is_some()
 }
 
 /// Whether the orphan-fence repair may drop a line of `src`: a bare fence
@@ -969,7 +975,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 			}
 			if !indented
 				&& let Some(kind) = HtmlBlock::start(rest)
-				&& (kind != HtmlBlock::Tag || !interrupting)
+				&& (kind != HtmlBlock::Tag || !interrupting || !tag::reread_inline(tag::tag_name(rest)))
 			{
 				container = self.add(container, Kind::Html { kind, lines: Vec::new() });
 				break;

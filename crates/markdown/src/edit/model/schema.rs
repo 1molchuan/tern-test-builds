@@ -37,7 +37,7 @@ pub enum NodeType {
 	FrontMatter,
 	/// Display math (`$$ … $$`), an atom.
 	MathBlock,
-	/// A raw HTML block, an atom shown as its source.
+	/// A raw HTML block: its text is its source, edited as code.
 	HtmlBlock,
 	/// A thematic break.
 	HorizontalRule,
@@ -63,8 +63,6 @@ pub enum NodeType {
 	Image,
 	/// Inline math (`$…$`), an atom.
 	InlineMath,
-	/// Inline raw HTML, an atom shown as its source.
-	InlineHtml,
 }
 
 /// The number of node types.
@@ -154,10 +152,12 @@ const NODES: [NodeSpec; NODE_TYPES] = [
 		..NodeSpec::block("math_block", "")
 	},
 	NodeSpec {
-		atom: true,
+		marks: Some(""),
+		code: true,
+		defining: true,
 		draggable: true,
 		generatable: false,
-		..NodeSpec::block("html_block", "")
+		..NodeSpec::block("html_block", "text*")
 	},
 	NodeSpec { draggable: true, ..NodeSpec::block("horizontal_rule", "") },
 	NodeSpec::block("bullet_list", "list_item+"),
@@ -171,12 +171,11 @@ const NODES: [NodeSpec; NODE_TYPES] = [
 	NodeSpec { selectable: false, ..NodeSpec::inline("hard_break") },
 	NodeSpec { atom: true, draggable: true, generatable: false, ..NodeSpec::inline("image") },
 	NodeSpec { atom: true, generatable: false, ..NodeSpec::inline("inline_math") },
-	NodeSpec { atom: true, generatable: false, ..NodeSpec::inline("inline_html") },
 ];
 
 impl NodeType {
 	/// Every node type, in declaration order.
-	pub const ALL: [Self; 22] = [
+	pub const ALL: [Self; 21] = [
 		Self::Doc,
 		Self::Paragraph,
 		Self::Heading,
@@ -198,7 +197,6 @@ impl NodeType {
 		Self::HardBreak,
 		Self::Image,
 		Self::InlineMath,
-		Self::InlineHtml,
 	];
 
 	/// Its spec.
@@ -318,6 +316,9 @@ pub enum MarkType {
 	Strike,
 	/// Inline code (`` ` ``).
 	Code,
+	/// Inline raw HTML (a tag, a comment): its text is its source, written
+	/// as is.
+	Html,
 }
 
 /// The number of mark types.
@@ -364,12 +365,21 @@ const MARKS: [MarkSpec; MARK_TYPES] = [
 	MarkSpec::new("strong"),
 	MarkSpec::new("em"),
 	MarkSpec::new("strike"),
-	MarkSpec { code: true, exitable: true, ..MarkSpec::new("code") },
+	MarkSpec { excludes: Some("code html"), code: true, exitable: true, ..MarkSpec::new("code") },
+	MarkSpec {
+		inclusive: false,
+		excludes: Some("code html"),
+		code: true,
+		exitable: true,
+		keep_on_split: false,
+		..MarkSpec::new("html")
+	},
 ];
 
 impl MarkType {
 	/// Every mark type, in rank order.
-	pub const ALL: [Self; 5] = [Self::Link, Self::Strong, Self::Em, Self::Strike, Self::Code];
+	pub const ALL: [Self; 6] =
+		[Self::Link, Self::Strong, Self::Em, Self::Strike, Self::Code, Self::Html];
 
 	/// Its spec.
 	pub const fn spec(self) -> &'static MarkSpec {

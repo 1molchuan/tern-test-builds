@@ -8,7 +8,7 @@
 //! | Bubble editor bar on text selections | `bubble.rs` | [`event`] (`SelectionChanged`), [`key`] (⌥Tab into the bar, Esc), [`scrolled`], [`after`] and [`tick`] (focus, selection, document, drags, resize, show delay) |
 //! | Block handle (`⋮⋮` drag with live shift, block menu, `+`), block selection look | `handle.rs` | [`event`] (`SelectionChanged`, `Changed`: `.mde-picked`, touch), [`key`] (Esc cancels a drag; typing hides the handle), [`hover`], [`leave`], [`scrolled`], [`tick`] (mount, autoscroll, settle); its own grip and `+` handlers |
 //! | Link card (⇧⌘K, hover 400 ms) | `link_card.rs` | [`event`] (`LinkCard`), [`hover`], [`key`], [`tick`] |
-//! | Atom source popovers (math, mermaid, HTML, images) | `source.rs` | [`press`], [`key`] |
+//! | Atom source popovers (math, mermaid, images) | `source.rs` | [`press`], [`key`] |
 //! | Code blocks' language chip | `language.rs` | [`hover`], [`press`] |
 //! | Copy/Cut flavors, context menu commands, drops (files, URLs, text) | `clipboard.rs` | [`drag_over`], [`drag_leave`], [`drop`]; Copy/Cut and the context menu from `super::input` |
 //!

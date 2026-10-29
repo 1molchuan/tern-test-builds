@@ -24,7 +24,7 @@ mod tests;
 use std::{ops::Range, sync::Arc};
 
 use crate::{
-	Align, CalloutKind,
+	Align, CalloutKind, TagKind,
 	edit::{
 		commands::{Cx, core},
 		model::{
@@ -33,6 +33,8 @@ use crate::{
 		state::{EditorState, RuleUndo, Selection, Transaction},
 		transform::{Mappable, StepError, can_join, find_wrapping},
 	},
+	html_tag, needs_closing, open_elements,
+	tag::{self, HtmlBlock},
 };
 
 /// What a rule's finder matched at the end of the text before the caret
@@ -131,7 +133,7 @@ pub fn rules() -> &'static [InputRule] {
 }
 
 /// The rules (grouped by extension; none of these overlap).
-static RULES: [InputRule; 20] = [
+static RULES: [InputRule; 22] = [
 	rule(find_heading, heading),
 	rule(find_callout, callout),
 	rule(find_callout_marker, callout_in_quote),
@@ -152,6 +154,8 @@ static RULES: [InputRule; 20] = [
 	rule(find_strike, strike),
 	rule(find_code, code),
 	rule(find_inline_math, inline_math),
+	rule(find_html, html),
+	rule(find_close_tag, close_tag),
 ];
 
 /// An undoable rule.
@@ -703,6 +707,206 @@ fn inline_math(cx: &mut Cx<'_>, range: Range<usize>, m: &RuleMatch) -> bool {
 	})
 }
 
+/// Raw HTML typed whole: HTML, drawn as the views draw it (its markup
+/// colored). Typed alone in a paragraph where an HTML block starts, it is
+/// that block (the parser reads the line back as one), else html-marked
+/// text.
+///
+/// The `>` of an opening tag also adds its closing tag after the caret, as
+/// Zed closes tags, unless one follows ([`needs_closing`] over the
+/// paragraph's inline HTML, or over the HTML blocks around it): inline, the
+/// caret between the two, typing plain text; as blocks, in an empty
+/// paragraph between them.
+fn html(cx: &mut Cx<'_>, range: Range<usize>, m: &RuleMatch) -> bool {
+	let raw = m.text.as_str();
+	let doc = cx.doc();
+	let rs = doc.resolve(range.start);
+	let d = rs.depth();
+	let tag = html_tag(raw);
+	if alone_in_paragraph(&rs, &range) && HtmlBlock::start(raw).is_some() {
+		return html_block(cx, &rs, range.clone(), raw, tag);
+	}
+	let block = rs.parent();
+	let at = rs.start(d);
+	let closing = tag.filter(|&(kind, name)| {
+		let open = open_elements(inline_tags(block, 0..range.start - at), same_tag);
+		kind == TagKind::Open
+			&& needs_closing(&open, name, inline_tags(block, range.end - at..usize::MAX), same_tag)
+	});
+	let marks = rs.marks();
+	attempt(cx, |tr| {
+		tr.add_mark(range.start, range.end, html_mark())?;
+		if let Some((_, name)) = closing {
+			let close = Node::text_node(format!("</{name}>"), html_mark().add_to_set(&marks));
+			tr.insert(range.end, Fragment::from_node(close))?;
+		}
+		tr.set_selection(Selection::cursor_at(range.end));
+		tr.set_stored_marks(Some(marks.clone()));
+		Ok(true)
+	})
+}
+
+/// `</`: the closing tag of the innermost element still open before the
+/// caret in its paragraph (inline HTML), or, typed alone in a paragraph,
+/// before the paragraph (HTML blocks). When that element's closing tag is
+/// the inline HTML right after the caret, the `</` is typed over it: it
+/// goes and the caret moves past the closing tag.
+fn close_tag(cx: &mut Cx<'_>, range: Range<usize>, _: &RuleMatch) -> bool {
+	let doc = cx.doc();
+	let rs = doc.resolve(range.start);
+	let d = rs.depth();
+	let block = rs.parent();
+	let at = rs.start(d);
+	let open = open_elements(inline_tags(block, 0..range.start - at), same_tag);
+	if let Some((name, outer)) = open.split_last() {
+		// The closing tag right after the caret: its length.
+		let over = inline_tag_spans(block)
+			.find(|(span, _)| span.start == range.end - at)
+			.filter(|&(_, (kind, tag))| kind == TagKind::Close && same_tag(tag, name))
+			.map(|(span, _)| span.len());
+		if let Some(len) = over {
+			return attempt(cx, |tr| {
+				tr.delete(range.start, range.end)?;
+				tr.set_selection(Selection::cursor_at(range.start + len));
+				Ok(true)
+			});
+		}
+		if !needs_closing(outer, name, inline_tags(block, range.end - at..usize::MAX), same_tag) {
+			return false;
+		}
+		let close = format!("</{name}>");
+		let marks = rs.marks();
+		let node = Node::text_node(close.as_str(), html_mark().add_to_set(&marks));
+		return attempt(cx, |tr| {
+			tr.replace_with(range.start, range.end, Fragment::from_node(node))?;
+			tr.set_selection(Selection::cursor_at(range.start + close.len()));
+			tr.set_stored_marks(Some(marks.clone()));
+			Ok(true)
+		});
+	}
+	if !alone_in_paragraph(&rs, &range) {
+		return false;
+	}
+	let parent = rs.node(d - 1);
+	let index = rs.index(d - 1);
+	let open = open_elements(block_tags(parent, 0..index), same_tag);
+	let Some((name, outer)) = open.split_last() else {
+		return false;
+	};
+	if !needs_closing(outer, name, block_tags(parent, index + 1..usize::MAX), same_tag) {
+		return false;
+	}
+	let raw = format!("</{name}>");
+	html_block(cx, &rs, range, &raw, html_tag(&raw))
+}
+
+/// Turns the paragraph at `rs` (holding only the match, `range`) into the
+/// HTML block `raw`, closed after the paragraph when `tag` opens an element
+/// that the blocks after it do not close; the caret stays in the (now
+/// empty) paragraph.
+fn html_block(
+	cx: &mut Cx<'_>,
+	rs: &ResolvedPos,
+	range: Range<usize>,
+	raw: &str,
+	tag: Option<(TagKind, &str)>,
+) -> bool {
+	let d = rs.depth();
+	let parent = rs.node(d - 1);
+	let index = rs.index(d - 1);
+	if !parent.can_replace_with(index, rs.index_after(d - 1), NodeType::HtmlBlock, None) {
+		return false;
+	}
+	let closing = tag.filter(|&(kind, name)| {
+		let open = open_elements(block_tags(parent, 0..index), same_tag);
+		kind == TagKind::Open
+			&& needs_closing(&open, name, block_tags(parent, index + 1..usize::MAX), same_tag)
+	});
+	let (before, after) = (rs.before(d), rs.after(d));
+	attempt(cx, |tr| {
+		tr.delete(range.start, range.end)?;
+		tr.insert(before, Fragment::from_node(html_block_node(raw)))?;
+		if let Some((_, name)) = closing {
+			let end = tr.mapping().map(after, 1);
+			tr.insert(end, Fragment::from_node(html_block_node(&format!("</{name}>"))))?;
+		}
+		let caret = tr.mapping().map(range.start, 1);
+		tr.set_selection(Selection::cursor_at(caret));
+		Ok(true)
+	})
+}
+
+/// Whether the match `range` is all of the paragraph at `rs`.
+fn alone_in_paragraph(rs: &ResolvedPos, range: &Range<usize>) -> bool {
+	let d = rs.depth();
+	d > 0
+		&& rs.parent().kind() == NodeType::Paragraph
+		&& range.start == rs.start(d)
+		&& range.end == rs.end(d)
+}
+
+/// The tags of the inline HTML (html-marked text) in the content of `block`
+/// starting within `offsets`.
+fn inline_tags(block: &Node, offsets: Range<usize>) -> Vec<(TagKind, &str)> {
+	inline_tag_spans(block)
+		.filter(|(span, _)| offsets.contains(&span.start))
+		.map(|(_, tag)| tag)
+		.collect()
+}
+
+/// Each tag of the inline HTML in the content of `block`: its offsets in
+/// the content and the tag. Adjacent tags share a text node.
+fn inline_tag_spans(block: &Node) -> impl Iterator<Item = (Range<usize>, (TagKind, &str))> {
+	block
+		.content()
+		.iter_offsets()
+		.filter(|(n, ..)| n.marks().has(MarkType::Html))
+		.filter_map(|(n, at, _)| Some((n.text()?, at)))
+		.flat_map(|(raw, at)| {
+			let mut i = 0;
+			std::iter::from_fn(move || {
+				while i < raw.len() {
+					let from = i + raw[i..].find('<')?;
+					let len = tag::tag_len(&raw[from..]).unwrap_or(1);
+					i = from + len;
+					if let Some(tag) = html_tag(&raw[from..from + len]) {
+						return Some((at + from..at + from + len, tag));
+					}
+				}
+				None
+			})
+		})
+}
+
+/// The tags of the HTML blocks among the children of `parent` within the
+/// child indices `indices` (blocks of one lone tag; others hold no element
+/// edge an editor can tell).
+fn block_tags(parent: &Node, indices: Range<usize>) -> Vec<(TagKind, &str)> {
+	parent
+		.content()
+		.iter()
+		.enumerate()
+		.filter(|&(i, n)| n.kind() == NodeType::HtmlBlock && indices.contains(&i))
+		.filter_map(|(_, n)| html_tag(n.first_child()?.text()?.trim_end()))
+		.collect()
+}
+
+/// Whether two tag names name the same HTML element (any case).
+const fn same_tag(a: &str, b: &str) -> bool {
+	a.eq_ignore_ascii_case(b)
+}
+
+/// The mark of inline HTML.
+const fn html_mark() -> Mark {
+	Mark::new(MarkType::Html)
+}
+
+/// An HTML block of `raw`.
+fn html_block_node(raw: &str) -> Node {
+	let text = Node::text_node(raw, MarkSet::none());
+	NodeType::HtmlBlock.create(None, Fragment::from_node(text), MarkSet::none())
+}
+
 // ---------------------------------------------------------------------------
 // Finders: hand-written regex equivalents. All are anchored at the end of
 // the text (`$`); `^` is the start of the text before the caret.
@@ -1002,6 +1206,32 @@ fn find_code(text: &str) -> Option<RuleMatch> {
 	let (open, content) = delimited(text, "`", |c| c != Some('`'), true)?;
 	let groups = vec![Some(content.to_owned())];
 	Some(RuleMatch { text: text[open..].to_owned(), start: open, groups })
+}
+
+/// A tag (`<name …>`, `</name>`) or a comment typed whole: it ends at the
+/// text's end and starts at one of the last `<`s.
+fn find_html(text: &str) -> Option<RuleMatch> {
+	if !text.ends_with('>') {
+		return None;
+	}
+	text.match_indices('<').rev().take(16).find_map(|(lt, _)| {
+		let raw = &text[lt..];
+		let whole = if raw.starts_with("<!--") {
+			tag::comment_len(raw) == Some(raw.len())
+		} else {
+			tag::tag_len(raw) == Some(raw.len()) && !tag::reread_inline(tag::tag_name(raw))
+		};
+		whole.then(|| RuleMatch { text: raw.to_owned(), start: lt, groups: Vec::new() })
+	})
+}
+
+/// `</` just typed.
+fn find_close_tag(text: &str) -> Option<RuleMatch> {
+	text.ends_with("</").then(|| RuleMatch {
+		text:   "</".to_owned(),
+		start:  text.len() - 2,
+		groups: Vec::new(),
+	})
 }
 
 /// `$x$` closing the text: an inline math span as this crate's parser reads

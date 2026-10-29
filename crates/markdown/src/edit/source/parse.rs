@@ -440,6 +440,7 @@ impl<'s> Builder<'s> {
 				| Block::Mermaid { .. }
 				| Block::Svg { .. }
 				| Block::Model { .. }
+				| Block::Html(_)
 		) {
 			self.anchor(Anchor::Leaf(leaf));
 		}
@@ -476,11 +477,15 @@ impl<'s> Builder<'s> {
 				Fragment::empty(),
 				MarkSet::none(),
 			),
-			Block::Html(html) => NodeType::HtmlBlock.create(
-				Some(Attrs::Html(Arc::from(&**html))),
-				Fragment::empty(),
-				MarkSet::none(),
-			),
+			Block::Html(html) => {
+				let html = html.trim_end_matches(['\n', '\r']);
+				let content = if html.is_empty() {
+					Fragment::empty()
+				} else {
+					Fragment::from_node(Node::text_node(html, MarkSet::none()))
+				};
+				NodeType::HtmlBlock.create(None, content, MarkSet::none())
+			},
 			Block::Rule => {
 				let ch = self.src[span.clone()]
 					.trim_start()
@@ -962,7 +967,8 @@ fn inlines(content: &[Inline<'_>], marks: &MarkSet, out: &mut Vec<Node>) {
 				out.push(leaf(NodeType::InlineMath, Attrs::Tex(Arc::from(&**tex))));
 			},
 			Inline::Html(html) => {
-				out.push(leaf(NodeType::InlineHtml, Attrs::Html(Arc::from(&**html))));
+				let marks = Mark::new(MarkType::Html).add_to_set(marks);
+				out.push(Node::text_node(&**html, marks));
 			},
 		}
 	}

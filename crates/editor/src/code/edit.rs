@@ -15,6 +15,10 @@
 //!   character), wrap a non-empty selection, and are typed over when the next
 //!   character is the closer. A `)` `]` `}` typed after nothing but blanks on
 //!   its line takes the indentation of its opener's line.
+//! - In languages with tags (HTML, Markdown, XML, JSX), the `>` finishing an
+//!   opening tag adds its closing tag after the caret, and `/` typed after `<`
+//!   completes the closing tag of the element still open ([`tags`]); not inside
+//!   a string or comment.
 //! - In overwrite mode ([`overwrite`]) each typed grapheme replaces the one
 //!   after the caret, never a line break; nothing auto-closes.
 //! - ⌫/⌦ delete a grapheme (⌫ inside an empty pair deletes both; in a line's
@@ -48,12 +52,14 @@
 use std::{ops::Range, sync::Arc};
 
 use smallvec::SmallVec;
+use stencil_kit::highlight::Tags;
 use stencil_textbuf::{Bias, ChangeSet, EditKind, Rope, Selection, Selections, Transaction};
 
 use super::{
 	BRACKET_SCAN,
 	cells::{Clusters, advance},
 	select,
+	tags::{self, Completion},
 };
 use crate::limits;
 
@@ -73,6 +79,8 @@ pub struct Ctx<'a> {
 	pub line_cmt: Option<&'a str>,
 	/// The grammar's block comment tokens.
 	pub block:    Option<(&'a str, &'a str)>,
+	/// The grammar's tags, which close as they're typed.
+	pub tags:     Option<Tags>,
 	/// Whether byte `at` sits inside a string or comment token.
 	pub quoted:   &'a dyn Fn(usize) -> bool,
 	/// The time (ms) the edit happens at.
@@ -130,6 +138,12 @@ impl Ctx<'_> {
 	/// The primary index.
 	const fn primary(&self) -> usize {
 		self.sels.primary_index()
+	}
+
+	/// Whether caret `at` sits inside a string or comment: the bytes on both
+	/// sides of it do.
+	fn in_literal(&self, at: usize) -> bool {
+		(self.quoted)(at) && at > 0 && (self.quoted)(at - 1)
 	}
 }
 
@@ -205,16 +219,40 @@ pub fn insert(cx: &Ctx<'_>, s: &str) -> Outcome {
 				let lone_closer = typed
 					.filter(|_| sel.is_empty())
 					.and_then(|c| closer_indent(cx, r.start, c));
-				let (start, typed_text) = match lone_closer {
+				let (start, mut typed_text) = match lone_closer {
 					Some((line, mut indent)) if line >= prev_end => {
 						indent.push_str(s);
 						(line, indent)
 					},
 					_ => (r.start, s.to_owned()),
 				};
+				let completion = typed
+					.zip(cx.tags)
+					.filter(|_| sel.is_empty() && !cx.in_literal(r.start))
+					.and_then(|(c, t)| tags::typed(cx.text, r.start, c, t, BRACKET_SCAN));
+				let (start, typed_text, caret) = match completion {
+					// `/` typed over the closing tag after the caret: the `<` goes.
+					Some(Completion::Over(len)) if r.start > prev_end => {
+						(r.start - 1, String::new(), len)
+					},
+					Some(Completion::Before(name)) => {
+						typed_text.push_str(&name);
+						let caret = typed_text.len();
+						(start, typed_text, caret)
+					},
+					Some(Completion::After(closing)) => {
+						let caret = typed_text.len();
+						typed_text.push_str(&closing);
+						(start, typed_text, caret)
+					},
+					Some(Completion::Over(_)) | None => {
+						let caret = typed_text.len();
+						(start, typed_text, caret)
+					},
+				};
 				let len = typed_text.len();
 				b.replace(start..r.end, typed_text);
-				carets.push(Selection::caret(at(start) + len));
+				carets.push(Selection::caret(at(start) + caret));
 				shift += len as isize - (r.end - start) as isize;
 			},
 		}
@@ -229,7 +267,7 @@ pub fn insert(cx: &Ctx<'_>, s: &str) -> Outcome {
 /// opener is found within [`BRACKET_SCAN`] bytes, or when the indentation
 /// already matches.
 fn closer_indent(cx: &Ctx<'_>, at: usize, c: char) -> Option<(usize, String)> {
-	if !matches!(c, ')' | ']' | '}') || ((cx.quoted)(at) && at > 0 && (cx.quoted)(at - 1)) {
+	if !matches!(c, ')' | ']' | '}') || cx.in_literal(at) {
 		return None;
 	}
 	let blanks = indentation(cx.text, at);
@@ -244,7 +282,7 @@ fn closer_indent(cx: &Ctx<'_>, at: usize, c: char) -> Option<(usize, String)> {
 
 /// Whether typing `open` at caret `at` should insert the pair.
 fn pairs_here(cx: &Ctx<'_>, at: usize, open: char) -> bool {
-	if (cx.quoted)(at) && at > 0 && (cx.quoted)(at - 1) {
+	if cx.in_literal(at) {
 		return false;
 	}
 	let next_ok = cx
@@ -1228,10 +1266,15 @@ mod tests {
 	}
 
 	fn run(marked: &str, op: impl Fn(&Ctx<'_>) -> Outcome) -> String {
-		run_with(marked, None, op)
+		run_with(marked, None, None, op)
 	}
 
-	fn run_with(marked: &str, line_cmt: Option<&str>, op: impl Fn(&Ctx<'_>) -> Outcome) -> String {
+	fn run_with(
+		marked: &str,
+		line_cmt: Option<&str>,
+		tags: Option<Tags>,
+		op: impl Fn(&Ctx<'_>) -> Outcome,
+	) -> String {
 		let (mut text, sels) = parse(marked);
 		let quoted = |_: usize| false;
 		let cx = Ctx {
@@ -1242,6 +1285,7 @@ mod tests {
 			eol: "\n",
 			line_cmt,
 			block: None,
+			tags,
 			quoted: &quoted,
 			now: 0.0,
 		};
@@ -1267,6 +1311,18 @@ mod tests {
 		assert_eq!(run("say |", |cx| insert(cx, "\"")), "say \"|\"");
 		// Multi-caret typing.
 		assert_eq!(run("a| b| c|", |cx| insert(cx, "x")), "ax| bx| cx|");
+	}
+
+	#[test]
+	fn typed_tags_close_around_every_caret() {
+		let html = |m: &str, s: &str| run_with(m, None, Some(Tags::Html), |cx| insert(cx, s));
+		// `>` closes after the caret; `/` after `<` completes before it.
+		assert_eq!(html("<div| <b|", ">"), "<div>|</div> <b>|</b>");
+		assert_eq!(html("<p>x<|", "/"), "<p>x</p>|");
+		assert_eq!(html("<p>x<|</p> <b>y<|</b>", "/"), "<p>x</p>| <b>y</b>|");
+		// Without tags, or replacing a selection, `>` is just typed.
+		assert_eq!(run("<div|", |cx| insert(cx, ">")), "<div>|");
+		assert_eq!(html("<div[ x]", ">"), "<div>|");
 	}
 
 	#[test]
@@ -1300,6 +1356,7 @@ mod tests {
 			eol:      "\n",
 			line_cmt: None,
 			block:    None,
+			tags:     None,
 			quoted:   &quoted,
 			now:      0.0,
 		};
@@ -1378,6 +1435,7 @@ mod tests {
 			eol:      "\n",
 			line_cmt: None,
 			block:    None,
+			tags:     None,
 			quoted:   &quoted,
 			now:      0.0,
 		};
@@ -1438,7 +1496,7 @@ mod tests {
 
 	#[test]
 	fn comments_toggle_at_the_block_indent() {
-		let with = |m: &str| run_with(m, Some("//"), toggle_comment);
+		let with = |m: &str| run_with(m, Some("//"), None, toggle_comment);
 		// The selection stays on the text; the tokens go before it.
 		assert_eq!(with("  [a\n    b]"), "  // [a\n  //   b]");
 		assert_eq!(with("  // a|\n"), "  a|\n");
