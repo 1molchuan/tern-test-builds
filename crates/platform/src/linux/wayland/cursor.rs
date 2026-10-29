@@ -1,18 +1,23 @@
 //! Pointer cursors: named shapes through `wp_cursor_shape_v1`, else the
 //! user's cursor theme (`$XCURSOR_THEME`, `$XCURSOR_SIZE`) drawn on a cursor
-//! surface at the window's scale.
+//! surface at the window's scale. The rotate cursor, which neither has, is
+//! drawn on that surface from its own image (the grab shape stands in
+//! without `wl_shm`).
 
-use std::cell::RefCell;
+use std::{
+	cell::RefCell,
+	collections::{HashMap, hash_map::Entry},
+};
 
 use wayland_client::{
 	Connection,
-	protocol::{wl_shm::WlShm, wl_surface::WlSurface},
+	protocol::{wl_buffer::WlBuffer, wl_pointer::WlPointer, wl_shm::WlShm, wl_surface::WlSurface},
 };
 use wayland_cursor::CursorTheme;
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
 
 use super::Conn;
-use crate::Cursor;
+use crate::{Cursor, rotate_cursor};
 
 /// Theme cursors' size in points when `$XCURSOR_SIZE` is unset.
 const DEFAULT_SIZE: u32 = 24;
@@ -27,6 +32,8 @@ pub struct Cursors {
 	themes:  RefCell<Vec<(u32, CursorTheme)>>,
 	/// The surface theme cursors are drawn on.
 	surface: RefCell<Option<WlSurface>>,
+	/// Rotate cursor buffers by angle and buffer scale, drawn once each.
+	rotate:  RefCell<HashMap<(u16, u32), WlBuffer>>,
 }
 
 impl Cursors {
@@ -37,6 +44,7 @@ impl Cursors {
 			shm,
 			themes: RefCell::new(Vec::new()),
 			surface: RefCell::new(None),
+			rotate: RefCell::new(HashMap::new()),
 		}
 	}
 
@@ -51,6 +59,11 @@ impl Cursors {
 		let serial = seat.enter_serial.get();
 		if cursor == Cursor::Hidden {
 			pointer.set_cursor(serial, None, 0, 0);
+			return;
+		}
+		if let Cursor::Rotate(degrees) = cursor
+			&& self.rotate(wl, pointer, serial, scale, degrees)
+		{
 			return;
 		}
 		if let Some(device) = seat.shape.borrow().as_ref() {
@@ -97,6 +110,35 @@ impl Cursors {
 		surface.commit();
 		pointer.set_cursor(serial, Some(&*surface), (x / scale) as i32, (y / scale) as i32);
 	}
+
+	/// Shows the rotate cursor turned `degrees` on the cursor surface at the
+	/// window's `scale` (rounded up); `false` when it cannot be drawn.
+	fn rotate(&self, wl: &Conn, pointer: &WlPointer, serial: u32, scale: f64, degrees: u16) -> bool {
+		let scale = (scale.ceil() as u32).max(1);
+		let mut buffers = self.rotate.borrow_mut();
+		let buffer = match buffers.entry((degrees, scale)) {
+			Entry::Occupied(entry) => entry.into_mut(),
+			Entry::Vacant(entry) => {
+				let Some(image) = rotate_cursor::image(degrees, f64::from(scale)) else {
+					return false;
+				};
+				let Some(buffer) = wl.shm_buffer(image.width, image.height, &image.pixels) else {
+					return false;
+				};
+				entry.insert(buffer)
+			},
+		};
+		let side = (rotate_cursor::SIZE * scale) as i32;
+		let mut surface = self.surface.borrow_mut();
+		let surface = surface.get_or_insert_with(|| wl.globals.compositor.create_surface(&wl.qh, 0));
+		surface.set_buffer_scale(scale as i32);
+		surface.attach(Some(&*buffer), 0, 0);
+		surface.damage_buffer(0, 0, side, side);
+		surface.commit();
+		let hotspot = rotate_cursor::HOTSPOT as i32;
+		pointer.set_cursor(serial, Some(&*surface), hotspot, hotspot);
+		true
+	}
 }
 
 /// The cursor-shape protocol's shape for `cursor`.
@@ -117,7 +159,7 @@ const fn shape(cursor: Cursor) -> Shape {
 		Cursor::Move => Shape::Move,
 		Cursor::NoDrop => Shape::NoDrop,
 		Cursor::NotAllowed => Shape::NotAllowed,
-		Cursor::Grab => Shape::Grab,
+		Cursor::Grab | Cursor::Rotate(_) => Shape::Grab,
 		Cursor::Grabbing => Shape::Grabbing,
 		Cursor::AllScroll => Shape::AllScroll,
 		Cursor::ColResize => Shape::ColResize,

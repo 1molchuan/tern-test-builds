@@ -4,8 +4,9 @@
 //! through [`Renderer`] on one painter node, feeds it the node's pointer,
 //! wheel, pinch, Pencil, key, focus and drop events, edits text in place
 //! with a real `<textarea>`, and (optionally) shows the house chrome: a
-//! tool bar, a style panel, a zoom pill and menus. A Pencil squeeze opens the
-//! Apple Pencil palette around the Pencil's tip (`palette`), chrome or not.
+//! tool bar, a style panel, a zoom pill, a minimap and menus. A Pencil squeeze
+//! opens the Apple Pencil palette around the Pencil's tip (`palette`), chrome
+//! or not.
 //!
 //! # Hosting a canvas
 //!
@@ -25,28 +26,35 @@
 //!      [`MenuCommand::from_id`]).
 //!    - [`CanvasEvent::Copied`]: write the clip to the pasteboard
 //!      ([`crate::editor::CLIP_TYPE`] flavor = `clip.data`, plus `clip.text` as
-//!      text).
-//!    - [`CanvasEvent::Paste`]: the object menu asked to paste: read the
-//!      pasteboard and call [`CanvasView::paste`] with its `at`.
-//!    - [`CanvasEvent::PickImage`]: let the user pick an image and call
-//!      [`CanvasView::paste_image`] with the bytes and the page point.
+//!      text, and on pasteboards without custom flavors (the web)
+//!      [`Clip::html`] as HTML).
+//!    - [`CanvasEvent::Paste`]: the object menu asked to paste: call
+//!      [`CanvasView::paste_board`] over the host's pasteboard with its `at`.
+//!    - [`CanvasEvent::PickImage`]: let the user pick images and call
+//!      [`CanvasView::paste_images`] with their bytes and the page point.
+//!    - [`CanvasEvent::CopyAs`]: put the selection (else every shape) on the
+//!      pasteboard as a picture ([`CanvasView::picture`] draws it).
 //!    - [`CanvasEvent::Export`]: export the document ([`CanvasView::editor`]
-//!      reads it).
+//!      reads it; [`CanvasView::picture`] draws the SVG and PNG).
 //!    - [`CanvasEvent::Focus`]: the canvas gained or lost the keyboard.
+//!    - [`CanvasEvent::Minimap`]: the user showed or hid the minimap: keep the
+//!      choice and pass it back with [`CanvasView::set_minimap`].
 //! 3. Mount it with [`CanvasView::mount`] and keep it where
 //!    [`CanvasHost::canvas`] finds it; [`CanvasView::remove`] unmounts it.
 //! 4. Keys. With [`Options::keys`] the canvas maps its own shortcuts
 //!    ([`Command::from_key`]) and copies and cuts on ⌘C/⌘X itself (raising
-//!    [`CanvasEvent::Copied`]); ⌘V is left to the host's paste path
-//!    (`stencil_window::Doc::paste`), which reads the pasteboard and calls
-//!    [`CanvasView::paste`] when [`CanvasView::holds_focus`]. A host with its
-//!    own keymap (Tern) passes `keys: false`, binds [`Command::ALL`] by
-//!    [`Command::keys`] and runs them with [`CanvasView::run`] while the canvas
-//!    holds focus, and routes its copy/cut/paste commands to
-//!    [`CanvasView::copy`], [`CanvasView::cut`] and [`CanvasView::paste`]. Keys
-//!    no binding took (Space, Escape, Delete, arrows, Enter, Tab) reach the
-//!    editor either way. Plain-letter bindings must skip text fields: the
-//!    in-place editor is a `<textarea>` inside [`CanvasView::root`].
+//!    [`CanvasEvent::Copied`]) and copies as PNG on ⇧⌘C (raising
+//!    [`CanvasEvent::CopyAs`]); ⌘V is left to the host's paste path
+//!    (`stencil_window::Doc::paste`), which calls [`CanvasView::paste_board`]
+//!    over its pasteboard ([`Pasteboard`]: [`read`] decides what lands) when
+//!    [`CanvasView::holds_focus`], in place for ⇧⌘V. A host with its own keymap
+//!    (Tern) passes `keys: false`, binds [`Command::ALL`] by [`Command::keys`]
+//!    and runs them with [`CanvasView::run`] while the canvas holds focus, and
+//!    routes its copy/cut/paste commands to [`CanvasView::copy`],
+//!    [`CanvasView::cut`] and [`CanvasView::paste_board`]. Keys no binding took
+//!    (Space, Escape, Delete, arrows, Enter, Tab) reach the editor either way.
+//!    Plain-letter bindings must skip text fields: the in-place editor is a
+//!    `<textarea>` inside [`CanvasView::root`].
 //! 5. Focus: [`CanvasView::focus`] gives the canvas the keys (a press on it
 //!    does too). Losing focus cancels whatever the pointers were doing.
 //! 6. Theme: the canvas follows the `color-scheme` of its node (kit's
@@ -65,7 +73,9 @@ mod chrome;
 mod input;
 mod measure;
 mod menu;
+mod minimap;
 mod palette;
+mod pasteboard;
 mod textedit;
 
 use std::{
@@ -75,20 +85,24 @@ use std::{
 
 use glam::DVec2;
 use stencil_kit::{Menu, MenuItem};
+use stencil_text::FontSystem;
 use stencil_ui::{
 	Cursor, DropOp, Event, EventKind, HasUi, Key, Modifiers, NodeId, PaintCx, Painter, Sheet, Ui,
-	css::{Property as P, Scheme},
-	sheet, ui,
+	css::Scheme, sheet, ui,
 };
 
 pub use self::{
 	input::{button, pencil, phase, pointer},
 	measure::Measurer,
 	menu::{MenuCommand, MenuEntry, menu_items},
+	pasteboard::{Pasteboard, Standard, read},
 };
 use crate::{
 	camera::Scrolling,
-	editor::{Button, Clip, Command, Editor, Measure, MenuFacts, Paste, Request, StyleEdit, Tool},
+	editor::{
+		Button, Clip, Command, Editor, Measure, MenuFacts, Paste, Picture, Request, StyleEdit, Tool,
+	},
+	export::{self, ExportError},
 	model::{Change, Form, Snapshot},
 	render::{Frame, Renderer},
 };
@@ -127,6 +141,25 @@ pub enum Export {
 	Canvas,
 }
 
+/// A picture format the object menu copies and exports the selection (else
+/// every shape) as ([`MenuCommand::CopyAs`], [`MenuCommand::ExportAs`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ImageFormat {
+	/// A standalone SVG document ([`export::svg`]).
+	Svg,
+	/// A PNG image ([`export::png`]).
+	Png,
+}
+
+impl From<ImageFormat> for Export {
+	fn from(format: ImageFormat) -> Self {
+		match format {
+			ImageFormat::Svg => Self::Svg,
+			ImageFormat::Png => Self::Png,
+		}
+	}
+}
+
 /// What a canvas tells its host ([`CanvasHost::canvas_event`]).
 #[derive(Clone, Debug, PartialEq)]
 pub enum CanvasEvent {
@@ -144,14 +177,17 @@ pub enum CanvasEvent {
 	},
 	/// Put this clip on the pasteboard (a copy or a cut).
 	Copied(Clip),
+	/// Put the selection (else every shape) on the pasteboard as a picture
+	/// in this format ([`CanvasView::picture`]): Copy as ▸ SVG / PNG, ⇧⌘C.
+	CopyAs(ImageFormat),
 	/// The user asked to paste (the object menu): read the pasteboard and
 	/// call [`CanvasView::paste`] with `at` (view px; `None`: the center).
 	Paste {
 		/// Where, view px.
 		at: Option<DVec2>,
 	},
-	/// Let the user pick an image; insert it with
-	/// [`CanvasView::paste_image`] at `at`.
+	/// Let the user pick images; insert them with
+	/// [`CanvasView::paste_images`] at `at`.
 	PickImage {
 		/// Where, page units.
 		at: DVec2,
@@ -160,6 +196,8 @@ pub enum CanvasEvent {
 	Export(Export),
 	/// The canvas gained (`true`) or lost the keyboard.
 	Focus(bool),
+	/// The user showed (`true`) or hid the minimap.
+	Minimap(bool),
 }
 
 /// The app side of every mounted [`CanvasView`] (implemented once, routing
@@ -219,10 +257,15 @@ struct State {
 	empty:    Option<bool>,
 	/// Where the last object menu opened, view px.
 	menu_at:  Option<DVec2>,
+	/// The last key down was ⇧⌘V (with [`Options::keys`]): the host's paste
+	/// it brings lands in place.
+	in_place: bool,
 	/// The chrome's own state.
 	chrome:   chrome::Local,
 	/// The Pencil palette's state.
 	palette:  palette::Local,
+	/// The minimap's state.
+	minimap:  minimap::Local,
 }
 
 impl State {
@@ -307,7 +350,8 @@ impl CanvasView {
 	/// role=application aria-label="Canvas">` (the painter) `<textarea
 	/// class="cv-text">` (in-place text) `<div class="cv-hint">` (empty
 	/// state), then with chrome `.cv-tools` (bottom center), `.cv-nav`
-	/// (bottom left), `.cv-style` (top right) `</div>`.
+	/// (bottom left), `.cv-mini` (the minimap, over the pill), `.cv-style`
+	/// (top right) `</div>`.
 	pub fn mount<A: CanvasHost>(
 		ui: &mut Ui<A>,
 		parent: NodeId,
@@ -321,8 +365,11 @@ impl CanvasView {
 					aria-label="Canvas" aria-roledescription="canvas"/>
 				<textarea ref=text class="cv-text" hidden aria-label="Text" autocomplete="off"/>
 				<div ref=hint class="cv-hint" aria-hidden="true">
-					<span>"Draw, or press "</span><span ref=hint_key class="kbd"/>
-					<span>" for a rectangle"</span>
+					<span class="cv-hint-keys">
+						<span>"Draw, or press "</span><span ref=hint_key class="kbd"/>
+						<span>" for a rectangle"</span>
+					</span>
+					<span class="cv-hint-touch">"Draw with your finger or Apple Pencil"</span>
 				</div>
 			</div>
 		);
@@ -350,11 +397,14 @@ impl CanvasView {
 				edit: None,
 				empty: None,
 				menu_at: None,
+				in_place: false,
 				chrome: chrome::Local::default(),
 				palette: palette::Local::default(),
+				minimap: minimap::Local::default(),
 			}),
 		});
 		ui.set_painter(r.surface, Some(painter(Rc::clone(&inner))));
+		minimap::wire::<A>(ui, &inner);
 		let s = r.surface;
 		for kind in [
 			EventKind::PointerDown,
@@ -407,6 +457,30 @@ impl CanvasView {
 	#[must_use]
 	pub fn editor(&self) -> Ref<'_, Editor> {
 		Ref::map(self.inner.state.borrow(), |s| &s.editor)
+	}
+
+	/// The selection (else every shape) as `format` in the light or `dark`
+	/// theme, its text laid out with `fonts` (the document's `ui.fonts`):
+	/// what Copy as and Export as hand over.
+	///
+	/// # Errors
+	/// [`ExportError::Empty`] when nothing paints, and the encoders'
+	/// errors ([`export::png`]).
+	pub fn picture(
+		&self,
+		format: ImageFormat,
+		dark: bool,
+		fonts: &mut FontSystem,
+	) -> Result<Vec<u8>, ExportError> {
+		let st = self.inner.state.borrow();
+		let selection = st.editor.selection();
+		let ids = (!selection.is_empty()).then_some(selection);
+		let doc = st.editor.doc();
+		let options = export::Options::default();
+		match format {
+			ImageFormat::Svg => export::svg(doc, ids, dark, &options, fonts).map(String::into_bytes),
+			ImageFormat::Png => export::png(doc, ids, dark, &options, fonts, export::SCALE),
+		}
 	}
 
 	/// Gives the canvas the keyboard.
@@ -481,26 +555,57 @@ impl CanvasView {
 		Self::edit(app, key, |e, _| e.cut()).flatten()
 	}
 
-	/// Pastes into canvas `key` at view point `at` (the center when
-	/// `None`); whether anything landed.
+	/// Pastes into canvas `key` at view point `at` (`None`: where
+	/// [`Editor::paste`] puts it); whether anything landed.
 	pub fn paste<A: CanvasHost>(app: &mut A, key: u64, paste: Paste, at: Option<DVec2>) -> bool {
 		Self::edit(app, key, |e, m| e.paste(paste, at, m)).unwrap_or(false)
 	}
 
-	/// Inserts the encoded image `bytes` at page point `at` (the view center
-	/// when `None`); `false` when they are no image the canvas reads.
-	pub fn paste_image<A: CanvasHost>(
+	/// Pastes what `board` holds ([`read`]) into canvas `key` at view point
+	/// `at` (`None`: where [`Editor::paste`] puts it), or exactly where it
+	/// was copied when `in_place` or the paste came from ⇧⌘V on a canvas
+	/// mapping its own keys; whether anything landed.
+	pub fn paste_board<A: CanvasHost>(
 		app: &mut A,
 		key: u64,
-		bytes: Vec<u8>,
+		board: &dyn Pasteboard,
 		at: Option<DVec2>,
+		in_place: bool,
 	) -> bool {
-		let Some(paste) = image_paste(bytes) else {
+		let Some(inner) = inner_of(app, key) else {
+			return false;
+		};
+		// ⇧⌘V on a canvas mapping its own keys pastes in place.
+		let in_place = in_place || std::mem::take(&mut inner.state.borrow_mut().in_place);
+		let Some(paste) = read(board) else {
 			return false;
 		};
 		Self::edit(app, key, |e, m| {
+			if in_place {
+				e.paste_in_place(paste, m)
+			} else {
+				e.paste(paste, at, m)
+			}
+		})
+		.unwrap_or(false)
+	}
+
+	/// Inserts the image files among `files` (their bytes), laid out
+	/// together around page point `at` (the view center when `None`) as one
+	/// undo step; `false` when none is an image the canvas reads.
+	pub fn paste_images<A: CanvasHost>(
+		app: &mut A,
+		key: u64,
+		files: Vec<Vec<u8>>,
+		at: Option<DVec2>,
+	) -> bool {
+		let pictures: Vec<Picture> = files.into_iter().filter_map(Picture::decode).collect();
+		if pictures.is_empty() {
+			return false;
+		}
+		Self::edit(app, key, |e, m| {
 			let at = at.map(|p| e.camera().to_view(p));
-			e.paste(paste, at, m)
+			e.paste(Paste::Pictures(pictures), at, m)
 		})
 		.unwrap_or(false)
 	}
@@ -521,6 +626,18 @@ impl CanvasView {
 			inner.state.borrow_mut().chrome.shown = None;
 			settle(app, &inner, true);
 		}
+	}
+
+	/// Shows or hides the minimap (with [`Options::chrome`]) without raising
+	/// [`CanvasEvent::Minimap`]: hosts restoring the user's choice.
+	pub fn set_minimap<A: 'static>(&self, ui: &mut Ui<A>, on: bool) {
+		minimap::show(ui, &self.inner, on);
+	}
+
+	/// Whether the minimap shows (the tiny layout hides it regardless).
+	#[must_use]
+	pub fn minimap(&self) -> bool {
+		self.inner.state.borrow().minimap.on
 	}
 
 	/// Fits the chrome's layout to the view's width (`.cv-narrow`,
@@ -558,6 +675,20 @@ impl CanvasView {
 				app.canvas_event(key, CanvasEvent::Paste { at });
 				true
 			},
+			MenuCommand::CopyAs(format) => {
+				let any = holds_shapes(app, key);
+				if any {
+					app.canvas_event(key, CanvasEvent::CopyAs(format));
+				}
+				any
+			},
+			MenuCommand::ExportAs(format) => {
+				let any = holds_shapes(app, key);
+				if any {
+					app.canvas_event(key, CanvasEvent::Export(format.into()));
+				}
+				any
+			},
 		}
 	}
 
@@ -573,6 +704,12 @@ impl CanvasView {
 			.items(items)
 			.open_at(app.ui(), x, y);
 	}
+}
+
+/// Whether canvas `key` holds a shape to copy or export.
+fn holds_shapes<A: CanvasHost>(app: &mut A, key: u64) -> bool {
+	app.canvas(key)
+		.is_some_and(|v| !v.editor().doc().children(None).is_empty())
 }
 
 /// `entry` as kit menu rows (a separator first when it has one).
@@ -604,13 +741,6 @@ fn popover_item<A: CanvasHost>(key: u64, entry: MenuEntry) -> Vec<MenuItem<A>> {
 	out
 }
 
-/// An image file's bytes as a paste, its size read from its header.
-fn image_paste(bytes: Vec<u8>) -> Option<Paste> {
-	let info = stencil_image::info(&bytes).ok()?;
-	let mime = info.format.mime().to_owned();
-	Some(Paste::Image { bytes, mime, width: info.width, height: info.height })
-}
-
 /// After the editor ran: drains its changes and requests into events,
 /// repaints, updates the cursor, the text editor, the empty state and
 /// (when `full`) the chrome, keeps the pump going while it is busy, and
@@ -618,7 +748,10 @@ fn image_paste(bytes: Vec<u8>) -> Option<Paste> {
 fn settle<A: CanvasHost>(app: &mut A, inner: &Rc<Inner>, full: bool) {
 	let mut events = Vec::new();
 	let requests = {
+		let fonts = &mut app.ui().fonts;
 		let mut st = inner.state.borrow_mut();
+		// Text boxes a resize rescaled or rewrapped take their text's size.
+		st.editor.refit(&mut Measurer(fonts));
 		let changes = st.editor.take_changes();
 		if !changes.is_empty() {
 			events.push(CanvasEvent::Changed(changes));
@@ -661,6 +794,7 @@ fn settle<A: CanvasHost>(app: &mut A, inner: &Rc<Inner>, full: bool) {
 /// (when `full`) the chrome up to date.
 fn refresh_view<A: 'static>(ui: &mut Ui<A>, inner: &Inner, full: bool) {
 	ui.mark_paint(inner.surface);
+	minimap::refresh(ui, inner);
 	let (cursor, empty) = {
 		let st = inner.state.borrow();
 		// The hint invites drawing: tools that only point at or pick what is
@@ -675,7 +809,8 @@ fn refresh_view<A: 'static>(ui: &mut Ui<A>, inner: &Inner, full: bool) {
 		let mut st = inner.state.borrow_mut();
 		if st.cursor != Some(cursor) {
 			st.cursor = Some(cursor);
-			ui.style(inner.surface).text(P::Cursor, cursor.name());
+			// Set, not styled: CSS has no keyword for a turned rotate cursor.
+			ui.set_cursor(inner.surface, Some(cursor));
 		}
 		if st.empty != Some(empty) {
 			st.empty = Some(empty);
@@ -728,6 +863,7 @@ fn surface_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 			ev.prevent();
 			ev.stop();
 			textedit::commit(ui, &inner);
+			chrome::pointer(ui, &inner, ev.pointer.kind);
 			ui.focus(inner.surface);
 			ui.set_pointer_capture(inner.surface);
 			let p = input::pointer(ev, origin, button);
@@ -820,14 +956,30 @@ fn key_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event, down: bool) {
 		return;
 	}
 	let mut copied = None;
+	let mut copy_as = None;
 	let used = {
 		let mut st = inner.state.borrow_mut();
+		if down {
+			st.in_place = inner.options.keys
+				&& mods.shift
+				&& accel(Modifiers { shift: false, ..mods })
+				&& matches!(k, Key::Char('v' | 'V'));
+		}
 		let e = &mut st.editor;
 		if down {
 			let mut used = false;
 			if inner.options.keys {
 				if let Some(command) = Command::from_key(&k, mods) {
 					used = e.run_measured(command, &mut Measurer(&mut ui.fonts));
+				}
+				if !used
+					&& mods.shift
+					&& accel(Modifiers { shift: false, ..mods })
+					&& matches!(k, Key::Char('c' | 'C'))
+				{
+					// ⇧⌘C: Copy as PNG (tldraw's), the selection else every shape.
+					used = !e.doc().children(None).is_empty();
+					copy_as = used.then_some(ImageFormat::Png);
 				}
 				if !used && accel(mods) {
 					copied = match k {
@@ -849,6 +1001,9 @@ fn key_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event, down: bool) {
 	}
 	if let Some(clip) = copied {
 		app.canvas_event(key, CanvasEvent::Copied(clip));
+	}
+	if let Some(format) = copy_as {
+		app.canvas_event(key, CanvasEvent::CopyAs(format));
 	}
 	settle(app, &inner, true);
 }
@@ -920,7 +1075,9 @@ fn focus_event<A: CanvasHost>(app: &mut A, key: u64) {
 	settle(app, &inner, true);
 }
 
-/// A system drag over the surface: images, image files and text drop in.
+/// A system drag over the surface: image files and blobs drop in laid out
+/// together around the drop point as one undo step, else its text or links
+/// ([`pasteboard::dropped`]).
 fn drag_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 	let Some(inner) = inner_of(app, key) else {
 		return;
@@ -928,7 +1085,7 @@ fn drag_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 	let ui = app.ui();
 	match ev.kind {
 		EventKind::DragEnter | EventKind::DragOver => {
-			if ev.kinds.files > 0 || ev.kinds.text {
+			if ev.kinds.files > 0 || ev.kinds.text || ev.kinds.urls {
 				ev.set_drop_operation(Some(DropOp::Copy));
 				ui.add_class(inner.root, "drop");
 			}
@@ -940,30 +1097,13 @@ fn drag_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 				return;
 			};
 			let origin = inner.sync_size(ui);
-			let mut at = DVec2::new(f64::from(ev.x - origin[0]), f64::from(ev.y - origin[1]));
-			let mut pastes: Vec<Paste> = data
-				.blobs
-				.iter()
-				.filter_map(|b| image_paste(b.bytes.to_vec()))
-				.collect();
-			for path in &data.files {
-				match std::fs::read(path) {
-					Ok(bytes) => pastes.extend(image_paste(bytes)),
-					Err(e) => tracing::debug!(path = %path.display(), %e, "dropped file unread"),
-				}
-			}
-			if pastes.is_empty()
-				&& let Some(text) = data.text
-			{
-				pastes.push(Paste::Text(text));
-			}
-			{
-				let mut st = inner.state.borrow_mut();
-				for paste in pastes {
-					st.editor
-						.paste(paste, Some(at), &mut Measurer(&mut ui.fonts));
-					at += DVec2::splat(24.0);
-				}
+			let at = DVec2::new(f64::from(ev.x - origin[0]), f64::from(ev.y - origin[1]));
+			if let Some(paste) = pasteboard::dropped(data) {
+				inner
+					.state
+					.borrow_mut()
+					.editor
+					.paste(paste, Some(at), &mut Measurer(&mut ui.fonts));
 			}
 			ui.focus(inner.surface);
 			settle(app, &inner, true);

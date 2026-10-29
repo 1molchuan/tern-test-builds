@@ -8,7 +8,7 @@ use super::{Asset, AssetId, Id, Meta, Shape};
 
 /// The snapshot format [`Snapshot::to_json`] writes. Readers refuse newer
 /// formats rather than drop what they do not know.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 
 /// One record write.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -255,7 +255,10 @@ mod tests {
 		let back = Snapshot::from_json(&snapshot.to_json()).unwrap();
 		assert_eq!(Records::from(back), records);
 
-		let newer = br#"{"format": 2, "shapes": []}"#;
-		assert!(matches!(Snapshot::from_json(newer), Err(CodecError::Format(2))));
+		let newer = format!(r#"{{"format": {}, "shapes": []}}"#, FORMAT + 1);
+		assert!(matches!(
+			Snapshot::from_json(newer.as_bytes()),
+			Err(CodecError::Format(f)) if f == FORMAT + 1
+		));
 	}
 }

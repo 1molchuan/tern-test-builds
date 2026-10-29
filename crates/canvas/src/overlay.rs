@@ -11,6 +11,7 @@ use glam::{DAffine2, DVec2};
 use crate::{
 	geom::{Path, Rect},
 	model::{Color, Id, Pen, Shape},
+	render::HANDLE,
 };
 
 /// What to draw over the document this frame.
@@ -61,6 +62,17 @@ pub struct Overlay {
 	pub pill:      Option<Pill>,
 	/// The laser pointer's fading trail and dot.
 	pub laser:     Laser,
+	/// Crop mode's box and handles (the selection box gives way to it).
+	pub crop:      Option<CropBox>,
+}
+
+/// An image's crop box in crop mode, with its corner and edge handles.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CropBox {
+	/// Corners, page, clockwise from the image's own top-left.
+	pub corners: [DVec2; 4],
+	/// The handles are finger-sized (the last press was a finger or pen).
+	pub coarse:  bool,
 }
 
 /// The laser pointer: never part of the document.
@@ -86,19 +98,108 @@ pub struct LaserPoint {
 
 /// The selection box: four page corners (clockwise from the box's own
 /// top-left, so rotated selections stay rotated) and which handles show.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Selection {
 	/// Corners, page.
-	pub corners: [DVec2; 4],
-	/// Show the eight resize handles.
-	pub resize:  bool,
+	pub corners:  [DVec2; 4],
+	/// Show the resize handles (those its size leaves room for:
+	/// [`Selection::handles`]).
+	pub resize:   bool,
+	/// A lone text box: no top or bottom handles, and its side handles
+	/// (drawn as bars) rewrap it.
+	pub wrap:     bool,
 	/// Show the rotate handle.
-	pub rotate:  bool,
+	pub rotate:   bool,
 	/// Arrow/line ends with their handles, page (two, or none).
-	pub ends:    Option<[DVec2; 2]>,
+	pub ends:     Option<[DVec2; 2]>,
 	/// A curve or elbow arrow's bend handle, page.
-	pub bend:    Option<DVec2>,
+	pub bend:     Option<DVec2>,
+	/// A line's points between its ends, page, each with a handle.
+	pub vertices: Vec<DVec2>,
+	/// A line's "add" handles, page, one per span in order (`None` where
+	/// the span is too short on screen to hold one): dragging one inserts
+	/// a point there.
+	pub adds:     Vec<Option<DVec2>>,
+	/// A lone sticky note: a `+` beside each edge's middle makes the note
+	/// next to it ([`crate::render::clone_handles`]); those middles hold no
+	/// resize or rotate handles.
+	pub clones:   bool,
 }
+
+/// A box under this many CSS px on an axis is tiny there: two corner
+/// handles at most, no edge targets.
+const TINY: f64 = 2.0 * HANDLE;
+/// Edge-middle handles need this many CSS px of edge, so they stand clear
+/// of the corners; the rotate handle goes when both sides are shorter.
+const SMALL: f64 = 4.0 * HANDLE;
+/// A note's clone handles need this many CSS px of every side (tldraw's
+/// hide below a quarter of the note's 200 units).
+const CLONES_MIN: f64 = 48.0;
+
+/// Which of a selection box's handles show and take presses at its size
+/// on screen, so small boxes stay clean and their insides draggable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Handles {
+	/// Resize handles, by [`crate::render::resize_handles`] index (corners
+	/// clockwise from the top-left, then the top, right, bottom and left
+	/// edges' middles).
+	pub resize:  [bool; 8],
+	/// The edges between the handles resize too, unseen: top, right,
+	/// bottom, left.
+	pub edges:   [bool; 4],
+	/// The rotate handle.
+	pub rotate:  bool,
+	/// The unseen rotate zones just outside the corners, which a mouse
+	/// (not a finger or a pen) rotates by: wherever the box rotates and is
+	/// not tiny on either axis.
+	pub corners: bool,
+	/// A note's clone handles, beside its edges' middles.
+	pub clones:  bool,
+}
+
+impl Selection {
+	/// The handles that show on this box at view corners `view`: a box tiny
+	/// on one axis keeps the top-left and bottom-right corners, tiny on
+	/// both only the bottom-right; edge middles need room beside the
+	/// corners; a text box has no top or bottom handles.
+	#[must_use]
+	pub fn handles(&self, view: &[DVec2; 4]) -> Handles {
+		let (w, h) = (view[0].distance(view[1]), view[0].distance(view[3]));
+		let rotate = self.rotate && (w >= SMALL || h >= SMALL);
+		let (tiny_x, tiny_y) = (w < TINY, h < TINY);
+		let full = !tiny_x && !tiny_y;
+		let corners = self.rotate && full;
+		let clones = self.clones && w >= CLONES_MIN && h >= CLONES_MIN;
+		// A note's top middle is its clone handle's; it turns by its corners.
+		let rotate = rotate && !self.clones;
+		if !self.resize {
+			return Handles { resize: [false; 8], edges: [false; 4], rotate, corners, clones };
+		}
+		let pair = !(tiny_x && tiny_y);
+		let rows = !self.wrap && !self.clones && full && w >= SMALL;
+		let sides = !self.clones && full && (h >= SMALL || self.wrap && wrap_bar(h).is_some());
+		Handles {
+			resize: [pair, full, true, full, rows, sides, rows, sides],
+			edges: [!self.wrap && full, full, !self.wrap && full, full],
+			rotate,
+			corners,
+			clones,
+		}
+	}
+}
+
+/// A text box's side bar length for a box `h` CSS px tall: what fits
+/// between its corner handles, up to [`WRAP_BAR`]; `None` when too short
+/// to read.
+#[must_use]
+pub fn wrap_bar(h: f64) -> Option<f64> {
+	let len = (h - 2.0 * HANDLE - 4.0).min(WRAP_BAR);
+	(len >= WRAP_BAR_MIN).then_some(len)
+}
+
+/// The longest and shortest side bar a text box shows (CSS px).
+const WRAP_BAR: f64 = 16.0;
+const WRAP_BAR_MIN: f64 = 6.0;
 
 /// A snap guide.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -229,6 +330,72 @@ pub struct Pill {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	#[test]
+	fn handles_make_way_on_small_boxes() {
+		let sel = |w: f64, h: f64, wrap: bool| {
+			let corners = Rect::new(0.0, 0.0, w, h).corners();
+			let s = Selection {
+				corners,
+				resize: true,
+				wrap,
+				rotate: true,
+				ends: None,
+				bend: None,
+				vertices: Vec::new(),
+				adds: Vec::new(),
+				clones: false,
+			};
+			s.handles(&corners)
+		};
+		let roomy = sel(200.0, 100.0, false);
+		assert_eq!((roomy.resize, roomy.edges, roomy.rotate), ([true; 8], [true; 4], true));
+		// Short: no side middles, which would crowd the corners.
+		let short = sel(200.0, 30.0, false);
+		assert_eq!(short.resize, [true, true, true, true, true, false, true, false]);
+		// A one-line text box: corners and its slim side bars; no top or
+		// bottom handles, and its top and bottom edges do not resize.
+		let line = sel(200.0, 30.0, true);
+		assert_eq!(line.resize, [true, true, true, true, false, true, false, true]);
+		assert_eq!(line.edges, [false, true, false, true]);
+		assert!(line.rotate);
+		// Too short for the bars: the sides still resize from the edges.
+		let thin = sel(200.0, 24.0, true);
+		assert_eq!(thin.resize, [true, true, true, true, false, false, false, false]);
+		assert_eq!(thin.edges, [false, true, false, true]);
+		// Tiny on one axis: two corners, no edges; on both: one corner, no
+		// rotate handle.
+		let sliver = sel(200.0, 10.0, false);
+		assert_eq!(sliver.resize, [true, false, true, false, false, false, false, false]);
+		assert_eq!(sliver.edges, [false; 4]);
+		assert!(sliver.rotate);
+		let dot = sel(10.0, 10.0, false);
+		assert_eq!(dot.resize, [false, false, true, false, false, false, false, false]);
+		assert!(!dot.rotate);
+		// Locked: no resize handles at all.
+		let corners = Rect::new(0.0, 0.0, 200.0, 100.0).corners();
+		let locked = Selection {
+			corners,
+			resize: false,
+			wrap: false,
+			rotate: false,
+			ends: None,
+			bend: None,
+			vertices: Vec::new(),
+			adds: Vec::new(),
+			clones: false,
+		};
+		assert_eq!(locked.handles(&corners).resize, [false; 8]);
+		// A note: corners resize, its edges' middles clone; tiny, nothing
+		// clones.
+		let note = |w: f64| {
+			let corners = Rect::new(0.0, 0.0, w, w).corners();
+			Selection { clones: true, resize: true, rotate: true, ..locked.clone() }.handles(&corners)
+		};
+		let roomy = note(200.0);
+		assert_eq!(roomy.resize, [true, true, true, true, false, false, false, false]);
+		assert!(roomy.clones && !roomy.rotate && roomy.corners);
+		assert!(!note(40.0).clones);
+	}
 
 	#[test]
 	fn lean_points_where_the_pen_tops_and_grows_with_the_tilt() {

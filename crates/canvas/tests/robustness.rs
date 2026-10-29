@@ -82,6 +82,8 @@ fn geo(w: f64, h: f64, text: &str) -> Kind {
 		stroke: stroke(),
 		fill: Some(Color::default()),
 		label: label(text),
+		fill_style: Default::default(),
+		grown: DVec2::ZERO,
 	})
 }
 
@@ -132,10 +134,12 @@ fn adversarial() -> Vec<u8> {
 		&shape(
 			4,
 			Kind::Line(Line {
-				start:  DVec2::ZERO,
-				end:    DVec2::ONE,
-				stroke: stroke(),
-				heads:  Heads { size: Some(1.0), ..Heads::default() },
+				start:     DVec2::ZERO,
+				end:       DVec2::ONE,
+				stroke:    stroke(),
+				heads:     Heads { size: Some(1.0), ..Heads::default() },
+				waypoints: Vec::new(),
+				spline:    false,
 			}),
 		),
 		|v| {
@@ -159,6 +163,7 @@ fn adversarial() -> Vec<u8> {
 				stroke: stroke(),
 				heads: Heads::default(),
 				label: "far".into(),
+				label_at: 0.5,
 			}),
 		),
 		|_| {},
@@ -167,10 +172,12 @@ fn adversarial() -> Vec<u8> {
 		&shape(
 			6,
 			Kind::Polygon(Polygon {
-				points: vec![DVec2::ZERO, DVec2::new(1e20, 0.0), DVec2::new(0.0, 1e20)],
-				stroke: stroke(),
-				fill:   Some(Color::default()),
-				label:  label("tri"),
+				points:     vec![DVec2::ZERO, DVec2::new(1e20, 0.0), DVec2::new(0.0, 1e20)],
+				stroke:     stroke(),
+				fill:       Some(Color::default()),
+				label:      label("tri"),
+				fill_style: Default::default(),
+				grown:      DVec2::ZERO,
 			}),
 		),
 		|_| {},
@@ -204,6 +211,9 @@ fn adversarial() -> Vec<u8> {
 			streamline: 0.5,
 			easing: Easing::Pen,
 			nib: None,
+			closed: false,
+			fill: None,
+			fill_style: Default::default(),
 		}),
 	);
 	parts.push(serde_json::to_string(&stroke_shape).unwrap().replacen(

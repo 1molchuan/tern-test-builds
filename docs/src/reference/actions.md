@@ -837,6 +837,8 @@ Run in the focused canvas block while its canvas holds the keys, outside its tex
 | canvas.flip_horizontally | Flip horizontally |
 | canvas.flip_vertically | Flip vertically |
 | canvas.edit_text | Edit text |
+| canvas.crop | Crop |
+| canvas.reset_crop | Reset crop |
 | canvas.insert_image | Insert image… |
 | canvas.zoom_in | Zoom in |
 | canvas.zoom_out | Zoom out |
@@ -850,6 +852,10 @@ Run in the focused canvas block while its canvas holds the keys, outside its tex
 | canvas.paper_grid | Grid paper |
 | canvas.paper_lines | Lined paper |
 | canvas.paper_none | Plain paper |
+| canvas.fill_none | No fill |
+| canvas.fill_semi | Semi fill |
+| canvas.fill_solid | Solid fill |
+| canvas.fill_pattern | Pattern fill |
 
 ## Plugin actions
 

@@ -442,10 +442,16 @@ fn explicit_capture(doc: &Document) -> Option<NodeId> {
 }
 
 /// The cursor over `node` at `pos`: the computed `cursor` of the generated
-/// box `pseudo` under the pointer, else of `node` (`auto`: I-beam over text
-/// fields, edit contexts and selectable text, else the arrow).
+/// box `pseudo` under the pointer, else the one set on `node`
+/// ([`Document::set_cursor`]), else its computed `cursor` (`auto`: I-beam
+/// over text fields, edit contexts and selectable text, else the arrow).
 fn cursor_for(doc: &Document, node: NodeId, pseudo: Option<NodeId>, pos: [f32; 2]) -> Cursor {
 	let n = doc.node(node);
+	if pseudo.is_none()
+		&& let Some(cursor) = n.input.cursor
+	{
+		return cursor;
+	}
 	let source = pseudo.map_or(n, |p| doc.node(p));
 	if let Some(cursor) = source
 		.style
@@ -505,6 +511,19 @@ impl Document {
 	pub const fn deny_click(&mut self) {
 		if let Some(press) = &mut self.input.press {
 			press.no_click = true;
+		}
+	}
+
+	/// Shows `cursor` over `node` in place of its computed `cursor` (`None`:
+	/// back to CSS), while the pointer is over the node itself or the node
+	/// holds it; descendants keep their own. For cursors CSS cannot name,
+	/// such as a turned [`Cursor::Rotate`].
+	pub fn set_cursor(&mut self, node: NodeId, cursor: Option<Cursor>) {
+		if !self.contains(node) {
+			return;
+		}
+		if std::mem::replace(&mut self.node_mut(node).input.cursor, cursor) != cursor {
+			self.input.moved(node);
 		}
 	}
 

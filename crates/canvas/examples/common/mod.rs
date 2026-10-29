@@ -11,13 +11,14 @@ use stencil_canvas::{
 	camera::Camera,
 	doc::Doc,
 	model::{
-		Arrow, Color, Easing, Form, Geo, Head, Heads, Ids, Ink, InkPoint, Kind, Label, Pen, Pressure,
-		Route, Shape, Snapshot, Stroke, Swatch, Terminal, Text, TextStyle, ZIndex,
+		Arrow, Asset, AssetId, Color, Easing, Form, Geo, Head, Heads, Ids, Ink, InkPoint, Kind,
+		Label, Pen, Pressure, Route, Shape, Snapshot, Stroke, Swatch, Terminal, Text, TextStyle,
+		ZIndex,
 	},
 	overlay::Overlay,
 	render::{Frame, Renderer},
 };
-use stencil_color::Rgba;
+use stencil_color::{Rgba, Rgba8};
 use stencil_ui::{Document, NodeId, Tag, gfx};
 
 /// What the painter draws.
@@ -242,6 +243,9 @@ pub fn ink(points: Vec<InkPoint>, color: Color, size: f32, pen: Pen) -> Kind {
 		streamline: 0.28,
 		easing: Easing::Pen,
 		nib: None,
+		closed: false,
+		fill: None,
+		fill_style: Default::default(),
 	})
 }
 
@@ -254,6 +258,8 @@ pub fn geo(form: Form, w: f64, h: f64, fill: Option<Color>, text: &str) -> Kind 
 		stroke: Stroke::default(),
 		fill,
 		label: Label { text: text.to_owned(), style: TextStyle::default() },
+		fill_style: Default::default(),
+		grown: DVec2::ZERO,
 	})
 }
 
@@ -268,6 +274,7 @@ pub fn arrow(to: DVec2, label: &str, route: Route) -> Kind {
 		stroke: Stroke::default(),
 		heads: Heads { end: Head::Filled, ..Heads::default() },
 		label: label.to_owned(),
+		label_at: 0.5,
 	})
 }
 
@@ -280,6 +287,34 @@ pub fn text(text: &str, w: f64, size: f32) -> Kind {
 		style: TextStyle { size, align: stencil_canvas::model::Align::Start, ..TextStyle::default() },
 		autosize: true,
 	})
+}
+
+/// A 160×120 picture asset: a soft gradient with a ring.
+pub fn picture() -> Asset {
+	let (w, h) = (160u32, 120u32);
+	let mut pixels = Vec::with_capacity((w * h) as usize);
+	for y in 0..h {
+		for x in 0..w {
+			let (fx, fy) = (x as f32 / w as f32, y as f32 / h as f32);
+			let d = ((fx - 0.5).powi(2) + (fy - 0.5).powi(2)).sqrt();
+			let ring = if (d - 0.3).abs() < 0.03 { 0xff } else { 0 };
+			pixels.push(Rgba8([
+				(255.0 * fx) as u8 | ring,
+				(180.0 * fy) as u8 | ring,
+				0xc8_u8 | ring,
+				255,
+			]));
+		}
+	}
+	let mut bytes = Vec::new();
+	stencil_image::encode_png(w, h, &pixels, &mut bytes).expect("png encodes");
+	Asset {
+		id:     AssetId::of(&bytes),
+		mime:   "image/png".to_owned(),
+		width:  w,
+		height: h,
+		bytes:  Arc::from(bytes),
+	}
 }
 
 /// Shapes placed at `(x, y)` in order, back to front.

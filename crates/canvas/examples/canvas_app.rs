@@ -17,15 +17,16 @@ use std::{collections::HashMap, fmt};
 use glam::DVec2;
 use serde_json::{Value, json};
 use stencil_canvas::{
-	editor::{CLIP_TYPE, Command, Editor, MenuFacts, Paste},
-	export, freeform,
+	editor::{CLIP_TYPE, Command, Editor, MenuFacts},
+	export,
 	model::{
-		Align, Color, Form, Ids, Kind, Look, Meta, Paper, Pen, Route, Snapshot, Swatch, Text,
+		Align, Color, Form, Image, Kind, Look, Meta, Paper, Pen, Route, Snapshot, Swatch, Text,
 		TextStyle, VAlign,
 	},
-	view::{self, CanvasEvent, CanvasHost, CanvasView, Export, Options},
+	view::{self, CanvasEvent, CanvasHost, CanvasView, Export, ImageFormat, Options},
 };
 use stencil_kit::Theme;
+use stencil_platform::Host;
 use stencil_ui::{
 	HasUi, InputEvent, Modifiers, Pencil, PencilAction, PencilGesture, Pointer, PointerButton,
 	PointerType, ScrollPhase, Ui,
@@ -48,8 +49,37 @@ const PEN_PRESSURE: f32 = 0.5;
 enum Pending {
 	/// Save an export.
 	Export(Export),
-	/// Insert the picked image at a page point.
+	/// Insert the picked images at a page point.
 	Image(DVec2),
+}
+
+/// A paste the object menu asked for.
+struct MenuPaste {
+	/// Where, view px (`None`: where the editor puts it).
+	at: Option<DVec2>,
+}
+
+/// A clipboard as the canvas reads it.
+struct Board<'a>(&'a dyn Clipboard);
+
+impl view::Pasteboard for Board<'_> {
+	fn types(&self) -> Vec<String> {
+		self.0.types()
+	}
+
+	fn flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
+		self.0.flavors(types)
+	}
+
+	fn standard(&self) -> view::Standard {
+		let data = self.0.data();
+		view::Standard {
+			text:   data.text,
+			html:   data.html,
+			files:  data.files,
+			bitmap: data.image.map(|i| (i.width, i.height, i.scale, i.pixels)),
+		}
+	}
 }
 
 /// The app: one canvas.
@@ -62,8 +92,9 @@ pub struct App {
 	system:  System,
 	/// Dialogs waiting for an answer.
 	pending: HashMap<DialogId, Pending>,
-	/// Ids for pasted Freeform shapes.
-	ids:     Ids,
+	/// The object menu asked to paste; the window reads the clipboard in
+	/// [`Doc::sync`].
+	paste:   Option<MenuPaste>,
 	/// Edits made (what a host would persist).
 	edits:   usize,
 	/// The last object menu's facts (for `state`).
@@ -106,14 +137,16 @@ impl CanvasHost for App {
 				custom: vec![(CLIP_TYPE.to_owned(), clip.data)],
 				..ClipboardData::default()
 			}),
-			CanvasEvent::Paste { at } => {
-				// The headless and window clipboards are read in `Doc::paste`;
-				// the object menu's paste goes through the same path.
-				tracing::debug!(?at, "object menu paste: use ⌘V");
+			CanvasEvent::CopyAs(format) => {
+				if let Err(e) = self.copy_as(format) {
+					tracing::warn!(%e, "copy as failed");
+				}
 			},
+			CanvasEvent::Paste { at } => self.paste = Some(MenuPaste { at }),
 			CanvasEvent::PickImage { at } => {
 				let id = self.system.open_dialog(OpenDialog {
 					title: Some("Insert image".to_owned()),
+					multiple: true,
 					filters: vec![FileFilter {
 						name:       "Images".to_owned(),
 						extensions: ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff"]
@@ -141,7 +174,7 @@ impl CanvasHost for App {
 				});
 				self.pending.insert(id, Pending::Export(kind));
 			},
-			CanvasEvent::Focus(_) => {},
+			CanvasEvent::Focus(_) | CanvasEvent::Minimap(_) => {},
 		}
 	}
 }
@@ -163,37 +196,13 @@ impl Doc for App {
 		if !self.view.as_ref().is_some_and(|v| v.holds_focus(&self.ui)) {
 			return false;
 		}
-		if let Some((_, bytes)) = clipboard.flavors(&[CLIP_TYPE]).into_iter().next() {
-			return CanvasView::paste(self, KEY, Paste::Clip(bytes), None);
+		CanvasView::paste_board(self, KEY, &Board(clipboard), None, false)
+	}
+
+	fn sync(&mut self, host: &mut Host) {
+		if let Some(MenuPaste { at }) = self.paste.take() {
+			CanvasView::paste_board(self, KEY, &Board(&*host), at, false);
 		}
-		let types = clipboard.types();
-		let wanted: Vec<&str> = types
-			.iter()
-			.map(String::as_str)
-			.filter(|t| freeform::wanted(t))
-			.collect();
-		if !wanted.is_empty()
-			&& let Some(import) = freeform::import(clipboard.flavors(&wanted), &mut self.ids)
-		{
-			return CanvasView::paste(self, KEY, Paste::Shapes(import), None);
-		}
-		let data = clipboard.data();
-		if let Some(image) = data.image {
-			let mut png = Vec::new();
-			if stencil_image::encode_png(image.width, image.height, &image.pixels, &mut png).is_ok() {
-				return CanvasView::paste_image(self, KEY, png, None);
-			}
-		}
-		for path in &data.files {
-			if let Ok(bytes) = std::fs::read(path)
-				&& CanvasView::paste_image(self, KEY, bytes, None)
-			{
-				return true;
-			}
-		}
-		data
-			.text
-			.is_some_and(|text| CanvasView::paste(self, KEY, Paste::Text(text), None))
 	}
 
 	fn system(&mut self) -> Option<&mut System> {
@@ -207,12 +216,11 @@ impl Doc for App {
 		match (self.pending.remove(id), result) {
 			(Some(Pending::Image(at)), DialogResult::Open { files, blobs }) => {
 				let bytes = blobs
-					.first()
+					.iter()
 					.map(|b| b.bytes.to_vec())
-					.or_else(|| files.first().and_then(|f| std::fs::read(f).ok()));
-				if let Some(bytes) = bytes {
-					CanvasView::paste_image(self, KEY, bytes, Some(at));
-				}
+					.chain(files.iter().filter_map(|f| std::fs::read(f).ok()))
+					.collect();
+				CanvasView::paste_images(self, KEY, bytes, Some(at));
 			},
 			(Some(Pending::Export(kind)), DialogResult::Save(Some(path))) => {
 				if let Err(e) = self.export(kind, path) {
@@ -250,20 +258,50 @@ impl App {
 		let dark = Theme::current(&self.ui) == Theme::Dark;
 		let Self { ui, view, .. } = self;
 		let view = view.as_ref().ok_or("no canvas")?;
-		let editor = view.editor();
-		let selection = editor.selection();
-		let ids = (!selection.is_empty()).then_some(selection);
-		let options = export::Options::default();
-		let fonts = &mut ui.fonts;
 		let bytes = match kind {
-			Export::Png => export::png(editor.doc(), ids, dark, &options, fonts, export::SCALE)
-				.map_err(|e| e.to_string())?,
-			Export::Svg => export::svg(editor.doc(), ids, dark, &options, fonts)
-				.map_err(|e| e.to_string())?
-				.into_bytes(),
-			Export::Canvas => export::file(editor.doc()),
-		};
+			Export::Png => view.picture(ImageFormat::Png, dark, &mut ui.fonts),
+			Export::Svg => view.picture(ImageFormat::Svg, dark, &mut ui.fonts),
+			Export::Canvas => Ok(export::file(view.editor().doc())),
+		}
+		.map_err(|e| e.to_string())?;
 		std::fs::write(path, bytes).map_err(|e| e.to_string())
+	}
+
+	/// Puts the selection (else the document) on the clipboard as `format`:
+	/// SVG as its markup (text) and an SVG image, PNG as a bitmap.
+	fn copy_as(&mut self, format: ImageFormat) -> Result<(), String> {
+		let dark = Theme::current(&self.ui) == Theme::Dark;
+		let Self { ui, view, system, .. } = self;
+		let view = view.as_ref().ok_or("no canvas")?;
+		let bytes = view
+			.picture(format, dark, &mut ui.fonts)
+			.map_err(|e| e.to_string())?;
+		let data = match format {
+			ImageFormat::Svg => ClipboardData {
+				text: Some(String::from_utf8_lossy(&bytes).into_owned()),
+				custom: vec![("public.svg-image".to_owned(), bytes)],
+				..ClipboardData::default()
+			},
+			ImageFormat::Png => {
+				let sniffed = stencil_image::Format::sniff(&bytes).ok_or("not an image")?;
+				let limits =
+					stencil_image::Limits { side: export::MAX_PNG_SIDE, pixels: 128 * 1024 * 1024 };
+				let bitmap =
+					stencil_image::decode(sniffed, &bytes, limits).map_err(|e| e.to_string())?;
+				ClipboardData {
+					image: Some(stencil_window::Image {
+						width:    bitmap.width,
+						height:   bitmap.height,
+						scale:    f64::from(export::SCALE),
+						pixels:   std::sync::Arc::from(bitmap.pixels.as_slice()),
+						template: false,
+					}),
+					..ClipboardData::default()
+				}
+			},
+		};
+		system.set_clipboard(data);
+		Ok(())
 	}
 
 	/// What tests and agents check.
@@ -277,6 +315,7 @@ impl App {
 			"editor": editor,
 			"edits": self.edits,
 			"focused": self.view.as_ref().is_some_and(|v| v.holds_focus(&self.ui)),
+			"minimap": self.view.as_ref().is_some_and(CanvasView::minimap),
 			"menu": self.menu.map(|m| json!({"selected": m.selected, "several": m.several})),
 		})
 	}
@@ -327,7 +366,7 @@ pub fn boot(_args: &[String], mode: Mode) -> Result<App, String> {
 		view: Some(view),
 		system: System::default(),
 		pending: HashMap::new(),
-		ids: Ids::new(seed ^ 0x9e37_79b9),
+		paste: None,
 		edits: 0,
 		menu: None,
 		pen: None,
@@ -407,6 +446,22 @@ fn demo(look: Look) -> Snapshot {
 	}
 }
 
+/// A 480×360 picture beside a labelled box.
+fn picture_board() -> Snapshot {
+	let asset = common::picture();
+	let image = Kind::Image(Image { asset: asset.id, w: 480.0, h: 360.0, crop: None });
+	let kinds = vec![
+		(DVec2::ZERO, 0.0, image),
+		(DVec2::new(560.0, 120.0), 0.0, common::geo(Form::Rect, 200.0, 120.0, None, "Caption")),
+	];
+	Snapshot {
+		meta: Meta { look: Look::Clean, paper: Paper::Dots },
+		shapes: common::place(kinds, 3),
+		assets: vec![asset],
+		..Snapshot::default()
+	}
+}
+
 /// The app's scenario commands.
 #[derive(Grammar)]
 pub enum World {
@@ -416,6 +471,9 @@ pub enum World {
 	/// Loads an empty board.
 	#[op("seed empty")]
 	SeedEmpty,
+	/// Loads a picture beside a box.
+	#[op("seed image")]
+	SeedImage,
 	/// Sets the look.
 	#[op("look {look}")]
 	Look(LookName),
@@ -537,6 +595,7 @@ impl WorldCommand for World {
 		match *self {
 			Self::SeedDemo => app.load(demo(Look::Clean)),
 			Self::SeedEmpty => app.load(Snapshot::default()),
+			Self::SeedImage => app.load(picture_board()),
 			Self::Look(look) => {
 				CanvasView::run(app, KEY, Command::Look(look.look()));
 			},

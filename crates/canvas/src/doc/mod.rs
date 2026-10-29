@@ -209,6 +209,13 @@ impl Doc {
 			.map_or(0, |n| n.stamp.max(self.derived.look_stamp))
 	}
 
+	/// A number that changes with every [`Doc::apply`] and differs between
+	/// documents, so caches of the whole page (the minimap's) key on it.
+	#[must_use]
+	pub const fn revision(&self) -> u64 {
+		self.derived.clock
+	}
+
 	/// The document as a snapshot.
 	#[must_use]
 	pub fn snapshot(&self) -> Snapshot {

@@ -45,6 +45,9 @@ const END_CAP_SEGMENTS: u32 = 29;
 const CORNER_CAP_SEGMENTS: u32 = 13;
 /// Length at the end of a stroke whose points are skipped as noise.
 pub(super) const END_NOISE_THRESHOLD: f64 = 3.0;
+/// At most this many points either side of a loop's seam ease its width
+/// from the end's to the start's.
+const SEAM_EASE: usize = 16;
 const MIN_STREAMLINE_T: f64 = 0.15;
 const STREAMLINE_T_RANGE: f64 = 0.85;
 const MIN_RADIUS: f64 = 0.01;
@@ -611,6 +614,74 @@ pub(super) fn outline_points(points: &[StrokePoint], opts: &Opts) -> Vec<DVec2> 
 		assemble(points, 0, last, &rails, opts, &left, &right, &mut out);
 	}
 	out
+}
+
+/// The rails of a stroke that closes on itself (at least three `points`):
+/// left and right, each a ring around the loop from the last point back to
+/// the first, with no caps.
+///
+/// The walk is [`Rails::walk`]'s, around the loop: every point offset along
+/// the normal between its segments, a turn of more than a right angle
+/// fanned round on both rails. Widths ease across the seam (the start's and
+/// the end's pressure meet halfway over up to [`SEAM_EASE`] points either
+/// side), so the band has no step where the stroke began.
+pub(super) fn loop_rails(points: &[StrokePoint], opts: &Opts) -> [Vec<DVec2>; 2] {
+	let n = points.len();
+	let mut pressure = Rails::start(points, opts).prev_pressure;
+	let mut radii: Vec<f64> = points
+		.iter()
+		.map(|p| {
+			if opts.thinning == 0.0 {
+				return opts.size / 2.0;
+			}
+			if opts.simulate {
+				pressure = opts.simulated(pressure, p.distance);
+			} else {
+				pressure = p.pressure;
+			}
+			opts.radius(pressure)
+		})
+		.collect();
+	let step = radii[0] - radii[n - 1];
+	let ease = (n / 4).clamp(1, SEAM_EASE);
+	for i in 0..ease {
+		let share = step * 0.5 * (1.0 - i as f64 / ease as f64);
+		radii[i] -= share;
+		radii[n - 1 - i] += share;
+	}
+	// Each point's unit vector back toward the point before it, around the
+	// loop.
+	let back = |i: usize| {
+		let prev = points[(i + n - 1) % n].point;
+		let v = (prev - points[i].point).normalize_or_zero();
+		if v == DVec2::ZERO {
+			points[i].vector
+		} else {
+			v
+		}
+	};
+	let (mut left, mut right) = (Vec::with_capacity(n + 2), Vec::with_capacity(n + 2));
+	for (i, p) in points.iter().enumerate() {
+		let radius = radii[i].max(MIN_RADIUS);
+		let (cur, next) = (back(i), back((i + 1) % n));
+		let dpr = cur.dot(next);
+		if dpr < 0.0 {
+			let normal = per(cur);
+			for k in 0..=CORNER_CAP_SEGMENTS {
+				let t = f64::from(k) / f64::from(CORNER_CAP_SEGMENTS);
+				left.push(p.point - opts.offset(turn(normal, FIXED_PI * t), radius));
+				right.push(p.point + opts.offset(turn(normal, -FIXED_PI * t), radius));
+			}
+			let offset = opts.offset(per(next), radius);
+			left.push(p.point - offset);
+			right.push(p.point + offset);
+			continue;
+		}
+		let offset = opts.offset(per(next.lerp(cur, dpr)), radius);
+		left.push(p.point - offset);
+		right.push(p.point + offset);
+	}
+	[left, right]
 }
 
 /// A scribble: the center of its samples' box and the distance from it to

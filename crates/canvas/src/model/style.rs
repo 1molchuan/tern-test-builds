@@ -171,6 +171,20 @@ pub enum Dash {
 	Dotted,
 }
 
+/// How a filled shape paints its inside with its fill color.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FillStyle {
+	/// The fill color itself (a dark tint of it in the dark theme).
+	#[default]
+	Solid,
+	/// The paper's own color, whatever the fill color: the shape covers
+	/// what is behind it without a tint.
+	Semi,
+	/// Hatching in the color over a faint tint of it.
+	Pattern,
+}
+
 /// An outline's color, width and dash.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -310,11 +324,13 @@ pub enum Route {
 #[serde(rename_all = "camelCase")]
 pub enum Look {
 	/// Clean geometry, Geist text.
-	#[default]
 	Clean,
 	/// Clean geometry, Ioskeley Mono text.
 	Mono,
-	/// Seeded hand-drawn outlines, hachure fills, Excalifont text.
+	/// Seeded hand-drawn outlines and pattern hachure, Excalifont text: the
+	/// look new canvases start in. Stored documents always name their look,
+	/// so ones made before keep theirs.
+	#[default]
 	Sketch,
 }
 

@@ -70,6 +70,13 @@
 		.kbd {
 			margin: 0 4px;
 		}
+		.cv-hint-keys {
+			display: flex;
+			align-items: center;
+		}
+		.cv-hint-touch {
+			display: none;
+		}
 		&[hidden] {
 			display: none;
 		}
@@ -208,9 +215,87 @@
 		}
 	}
 
-	/* The Style button opens the style popover in narrow views only. */
+	/* The Style button opens the style popover in narrow views only. It
+	   wears the color the swatches would set as a dot on its corner. */
 	.cv-styler {
 		display: none;
+		position: relative;
+	}
+
+	.cv-styler-dot {
+		position: absolute;
+		right: 6px;
+		bottom: 6px;
+		width: 8px;
+		height: 8px;
+		border-radius: 999px;
+		box-shadow:
+			0 0 0 1.5px var(--pop-bg),
+			inset 0 0 0 1px var(--l3);
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	/* The minimap (tldraw's): a glass panel over the view pill (under it
+	   in narrow views; gone in tiny ones) whose painter draws the shapes,
+	   the selection and the view's frame in these colors. Raw pointers: a
+	   finger drags it without scrolling anything. */
+	.cv-mini {
+		left: 16px;
+		bottom: 64px;
+		width: 216px;
+		height: 132px;
+		border-radius: 12px;
+		touch-action: none;
+		transform-origin: 0 100%;
+		animation: cvMiniIn 0.22s var(--out);
+		--cv-mini-shape: var(--l4);
+		--cv-mini-pick: var(--accent);
+		--cv-mini-view: var(--l2);
+		--cv-mini-edge: var(--t3);
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	/* "Back to content": a glass pill over the tool bar while the view
+	   shows none of the canvas's shapes (tldraw's BackToContent). */
+	.cv-back {
+		left: 50%;
+		bottom: 76px;
+		height: 32px;
+		gap: 6px;
+		padding: 0 12px 0 10px;
+		border-radius: 999px;
+		transform: translateX(-50%);
+		font: 500 13px/16px var(--sans);
+		color: var(--t2);
+		animation: cvRise 0.22s var(--out);
+		transition:
+			background-color 0.15s var(--ease),
+			color 0.15s var(--ease);
+		.ico {
+			width: 14px;
+			height: 14px;
+		}
+		&:hover {
+			color: var(--t1);
+			background: light-dark(var(--card), rgba(255, 255, 255, 0.1));
+			transition: none;
+		}
+		&:active {
+			transform: translateX(-50%) scale(0.97);
+		}
+		&:focus-visible {
+			box-shadow:
+				var(--cv-glass-shadow),
+				0 0 0 1px var(--accent),
+				0 0 0 4px rgb(from var(--accent) r g b / 18%);
+		}
+		&[hidden] {
+			display: none;
+		}
 	}
 
 	/* The style panel: compact density. */
@@ -354,6 +439,15 @@
 
 	.cv-head {
 		font: 400 13px/1 var(--sans);
+	}
+
+	/* The Shape row's form picker: the form's icon and name. */
+	.cv-pick {
+		justify-content: flex-start;
+		gap: 6px;
+		padding: 0 6px;
+		font: 400 12px/1 var(--sans);
+		box-shadow: inset 0 0 0 1px var(--l2);
 	}
 
 	.cv-line {
@@ -670,6 +764,11 @@
 			top: 16px;
 			bottom: auto;
 		}
+		.cv-mini {
+			top: 64px;
+			bottom: auto;
+			transform-origin: 0 0;
+		}
 		.cv-style {
 			top: auto;
 			right: auto;
@@ -683,7 +782,8 @@
 		}
 	}
 	&.cv-tiny {
-		.cv-drop-tiny {
+		.cv-drop-tiny,
+		.cv-mini {
 			display: none;
 		}
 		.cv-tools {
@@ -692,6 +792,89 @@
 		.cv-tools .cv-btn {
 			width: 32px;
 			height: 32px;
+		}
+	}
+
+	/* Fingers and the Pencil (the last press was one): touch-sized targets
+	   — 40px tools, 36px view buttons, 32px style options — and a hint
+	   without keys. A mouse or trackpad press brings the compact sizes
+	   back, as iPadOS does with a trackpad. */
+	&.cv-touch {
+		.cv-hint-keys {
+			display: none;
+		}
+		.cv-hint-touch {
+			display: inline;
+		}
+		.cv-tools {
+			height: 56px;
+			.cv-btn {
+				width: 40px;
+				height: 40px;
+				border-radius: 12px;
+				.ico {
+					width: 18px;
+					height: 18px;
+				}
+			}
+		}
+		.cv-nav {
+			height: 48px;
+			border-radius: 14px;
+			.cv-btn,
+			.cv-zoom {
+				width: 36px;
+				height: 36px;
+				border-radius: 10px;
+			}
+			.cv-zoom {
+				width: auto;
+				min-width: 52px;
+			}
+		}
+		.cv-back {
+			bottom: 84px;
+			height: 40px;
+			padding: 0 16px 0 14px;
+		}
+		.cv-mini {
+			bottom: 72px;
+			width: 264px;
+			height: 160px;
+		}
+		&.cv-narrow .cv-mini {
+			top: 72px;
+		}
+		.cv-style {
+			width: 264px;
+			gap: 10px;
+			padding: 12px;
+		}
+		.cv-colors {
+			grid-template-columns: repeat(8, 30px);
+			row-gap: 4px;
+		}
+		.cv-sw {
+			width: 30px;
+			height: 30px;
+			.cv-chip {
+				width: 20px;
+				height: 20px;
+			}
+		}
+		.cv-tab {
+			height: 30px;
+		}
+		.cv-opt {
+			height: 32px;
+			border-radius: 8px;
+		}
+		&.cv-narrow .cv-style {
+			bottom: 80px;
+		}
+		&.cv-tiny .cv-tools .cv-btn {
+			width: 34px;
+			height: 34px;
 		}
 	}
 }
@@ -706,6 +889,13 @@
 	from {
 		opacity: 0;
 		transform: translate(-50%, 4px);
+	}
+}
+
+@keyframes cvMiniIn {
+	from {
+		opacity: 0;
+		transform: scale(0.96);
 	}
 }
 

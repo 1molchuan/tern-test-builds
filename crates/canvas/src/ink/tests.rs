@@ -23,6 +23,9 @@ fn ink(points: &[(f64, f64, f32)], pressure: Pressure, easing: Easing) -> Ink {
 		streamline: 0.3,
 		easing,
 		nib: None,
+		closed: false,
+		fill: None,
+		fill_style: Default::default(),
 	}
 }
 
@@ -583,4 +586,54 @@ fn wet_matches_the_finished_outline_before_any_chunk() {
 	let b = outline(&finished).bounds().unwrap();
 	assert!((origin + a.min()).distance(corner + b.min()) < 1e-3);
 	assert!((origin + a.max()).distance(corner + b.max()) < 1e-3);
+}
+
+/// A stroke round the 200-unit square from the origin (right, down, left,
+/// then up the left side), ending `gap` below where it began; samples every
+/// 5 units at size 8.
+fn square(gap: f64) -> Ink {
+	let corners = [
+		DVec2::ZERO,
+		DVec2::new(200.0, 0.0),
+		DVec2::new(200.0, 200.0),
+		DVec2::new(0.0, 200.0),
+		DVec2::new(0.0, gap),
+	];
+	let mut points = vec![(0.0, 0.0, 0.5)];
+	for w in corners.windows(2) {
+		let n = (w[0].distance(w[1]) / 5.0).ceil() as usize;
+		points.extend((1..=n).map(|i| {
+			let p = w[0].lerp(w[1], i as f64 / n as f64);
+			(p.x, p.y, 0.5)
+		}));
+	}
+	ink(&points, Pressure::Simulated, Easing::Sine)
+}
+
+#[test]
+fn a_stroke_closes_when_it_ends_within_reach_of_its_start() {
+	// tldraw's reach at size 8 and 100%: 6 + 2·√6.4 + 100 / (1 + (1 / 0.18)³).
+	let reach = 6.0 + 2.0 * 6.4_f64.sqrt() + 100.0 / (1.0 + (1.0 / 0.18_f64).powi(3));
+	assert!(closes(&square(reach - 0.05), 1.0), "just inside");
+	assert!(!closes(&square(reach + 0.05), 1.0), "just outside");
+	assert!(closes(&square(reach + 0.05), 0.1), "zoomed far out it reaches further");
+	let marker = Ink { pen: Pen::Highlighter, ..square(1.0) };
+	assert!(!closes(&marker, 1.0), "the highlighter never closes");
+	let dot =
+		ink(&[(0.0, 0.0, 0.5), (15.0, 0.0, 0.5), (1.0, 0.0, 0.5)], Pressure::Simulated, Easing::Sine);
+	assert!(!closes(&dot, 1.0), "nor does a scribble");
+}
+
+#[test]
+fn a_closed_stroke_is_a_band_with_no_ends() {
+	let open = square(10.0);
+	assert_eq!(flatten(&outline(&open), DVec2::ZERO).len(), 1, "rails joined by caps");
+	let rails = flatten(&outline(&Ink { closed: true, ..open }), DVec2::ZERO);
+	assert_eq!(rails.len(), 2, "each rail its own ring: no caps");
+	// Across the middle: the left and right sides, the inside clear.
+	let row = spans(&rails, 100.0);
+	assert_eq!(row.len(), 2, "{row:?}");
+	assert!(!inside(&row, 100.0));
+	// Between its ends the band runs on.
+	assert!(inside(&spans(&rails, 7.0), 0.0));
 }

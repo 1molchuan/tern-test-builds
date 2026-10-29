@@ -40,6 +40,8 @@ fn geo(id: Id, index: &str, x: f64, y: f64, w: f64, h: f64) -> Shape {
 			stroke: Stroke::default(),
 			fill: None,
 			label: Label::default(),
+			fill_style: Default::default(),
+			grown: DVec2::ZERO,
 		}),
 	);
 	shape.x = x;
@@ -71,6 +73,7 @@ fn arrow(id: Id, index: &str, start: Option<Id>, end: Option<Id>) -> Shape {
 			stroke:    Stroke::default(),
 			heads:     Heads::default(),
 			label:     String::new(),
+			label_at:  0.5,
 		}),
 	)
 }
@@ -371,10 +374,10 @@ fn versions_follow_records_ancestors_and_look() {
 	assert!(edited[1] > after_fade[1]);
 	assert_eq!((edited[0], edited[2]), (after_fade[0], after_fade[2]), "edits stay local");
 
-	doc.apply(&Change::from(Op::Meta(Meta { look: Look::Sketch, ..Meta::default() })));
+	doc.apply(&Change::from(Op::Meta(Meta { look: Look::Mono, ..Meta::default() })));
 	let looked = v(&doc);
 	assert!(looked.iter().zip(edited).all(|(n, o)| *n > o), "the look reaches every shape");
-	doc.apply(&Change::from(Op::Meta(Meta { look: Look::Sketch, ..Meta::default() })));
+	doc.apply(&Change::from(Op::Meta(Meta { look: Look::Mono, ..Meta::default() })));
 	assert_eq!(v(&doc), looked, "an unchanged look changes nothing");
 	assert_eq!(doc.version(Id(99)), 0);
 }

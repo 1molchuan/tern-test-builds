@@ -10,7 +10,7 @@ use stencil_text::{FontSystem, GlyphMask};
 use super::lod::{self, Levels, Thin};
 use crate::{
 	geom::{self, Blend, Cap, Rect},
-	model::{AssetId, Color, Crop, Dash, Geo, Kind, Look, Polygon, Shape, TextStyle, VAlign},
+	model::{AssetId, Color, Crop, Dash, Form, Geo, Kind, Look, Polygon, Shape, TextStyle, VAlign},
 	text::{self, TextLayout},
 	theme::Theme,
 };
@@ -158,6 +158,9 @@ pub(super) struct Entry {
 	pub text:    Option<TextBlock>,
 	/// A picture.
 	pub picture: Option<Picture>,
+	/// A sticky note's box, local, and whether the theme is dark: its
+	/// shadows ([`geom::NOTE_LIFT`]) draw under its parts.
+	pub lift:    Option<(Rect, bool)>,
 	/// Everything painted, local.
 	pub bounds:  Rect,
 }
@@ -176,6 +179,7 @@ impl Entry {
 			Kind::Geo(g) => (g.fill, Some(g.stroke.color)),
 			Kind::Polygon(p) => (p.fill, Some(p.stroke.color)),
 			Kind::Curve(c) => (c.fill, Some(c.stroke.color)),
+			Kind::Ink(i) => (i.fill, Some(i.color)),
 			_ => (None, None),
 		};
 		// A part painted in the shape's fill color is its fill (dark tints in
@@ -188,21 +192,35 @@ impl Entry {
 			}
 		};
 		let mut bounds = geom::bounds(shape);
-		// An ink outline thins from the ink it is rebuilt from, so its path
-		// is not kept twice.
-		let keep = !matches!(shape.kind, Kind::Ink(_));
+		// An ink outline (its last part, over a loop's fill) thins from the
+		// ink it is rebuilt from, so its path is not kept twice.
+		let ink_outline = matches!(shape.kind, Kind::Ink(_)).then(|| outline.parts.len() - 1);
 		let parts = outline
 			.parts
 			.iter()
-			.filter_map(|part| {
-				let path = to_gfx(&part.path)?;
+			.enumerate()
+			.filter_map(|(i, part)| {
+				let hatched;
+				let geometry = if let geom::Paint::Hatch(_) = part.paint {
+					hatched = geom::hatch(&part.path);
+					&hatched
+				} else {
+					&part.path
+				};
+				let path = to_gfx(geometry)?;
 				let (draw, color) = match part.paint {
 					geom::Paint::Fill(color) => (Draw::Fill, resolve(color)),
+					geom::Paint::Note(color) => (Draw::Fill, theme.note(color)),
+					geom::Paint::Tint(color) => (Draw::Fill, theme.faint(resolve(color))),
+					geom::Paint::Hatch(color) => {
+						let style = stroke_style(geom::HATCH_WIDTH, Dash::Solid, Cap::Butt);
+						(Draw::Stroke(style), resolve(color))
+					},
 					geom::Paint::Stroke { color, width, dash, cap } => {
 						(Draw::Stroke(stroke_style(width, dash, cap)), resolve(color))
 					},
 				};
-				Some(Part { path, draw, color, thin: Thin::of(&part.path, keep) })
+				Some(Part { path, draw, color, thin: Thin::of(geometry, ink_outline != Some(i)) })
 			})
 			.collect();
 		let blend = match (outline.blend, theme.dark) {
@@ -232,6 +250,10 @@ impl Entry {
 			},
 			_ => None,
 		};
+		let lift = match &shape.kind {
+			Kind::Geo(g) if g.form == Form::Note => Some((geom::frame(shape), theme.dark)),
+			_ => None,
+		};
 		Self {
 			version: 0,
 			rev: 0,
@@ -242,6 +264,7 @@ impl Entry {
 			ink,
 			text,
 			picture,
+			lift,
 			bounds,
 		}
 	}
@@ -252,6 +275,7 @@ impl Entry {
 		self.parts.len() <= 1
 			&& self.text.is_none()
 			&& self.picture.is_none()
+			&& self.lift.is_none()
 			&& self.blend == gfx::BlendMode::Normal
 	}
 }
@@ -277,7 +301,11 @@ fn text_block(
 			let layout = text::fit(fonts, &label.text, &label.style, look, area.w, area.h);
 			let rect = placed(&layout, area, label.style.valign);
 			let clip = overflows(&layout, area).then_some(area);
-			Some(block(layout, rect, label.style.color, clip, None))
+			let color = match &shape.kind {
+				Kind::Geo(g) if g.form == Form::Note => crate::theme::note_ink(g.stroke.color),
+				_ => label.style.color,
+			};
+			Some(block(layout, rect, color, clip, None))
 		},
 		Kind::Text(t) if !t.text.is_empty() => {
 			let area = geom::text_box(shape).unwrap_or_else(|| Rect::new(0.0, 0.0, t.w, t.h));

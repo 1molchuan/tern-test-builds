@@ -27,10 +27,10 @@ use super::{
 };
 use crate::{
 	editor::{Core, Pointer, WIDTHS},
-	geom::Rect,
+	geom::{self, Rect},
 	ink::{self, Drawing, Sample},
 	model::{
-		Arrow, Change, Color, Form, Geo, Head, Heads, Id, Kind, Label, Line, Op, Pen, Route, Terminal,
+		Arrow, Change, Color, Geo, Head, Heads, Id, Kind, Label, Line, Op, Pen, Route, Terminal,
 	},
 	overlay::{Tip, TipKind},
 	recognize::{self, HoldState, MOVE_EPSILON_PX, MULTI_STROKE_MS},
@@ -52,6 +52,9 @@ pub struct Draw {
 	stroke:   Option<Stroke>,
 	/// The ink stroke committed last, which the next one may join.
 	previous: Option<Previous>,
+	/// The stroke this tool committed last and where it ended (page):
+	/// ⇧-pressing continues from there with a straight segment.
+	last_end: Option<(Id, DVec2)>,
 }
 
 /// The stroke being drawn.
@@ -106,7 +109,7 @@ struct Previous {
 impl Draw {
 	/// The tool.
 	pub const fn new(pen: crate::model::Pen) -> Self {
-		Self { pen, stroke: None, previous: None }
+		Self { pen, stroke: None, previous: None, last_end: None }
 	}
 
 	/// Feeds a real sample and the platform's predictions after it.
@@ -208,11 +211,19 @@ impl Draw {
 			return;
 		}
 		let points: Vec<DVec2> = stroke.drawing.points().collect();
-		let Some((corner, ink)) = stroke.drawing.finish() else {
+		let Some((corner, mut ink)) = stroke.drawing.finish() else {
 			return;
 		};
+		// A pen stroke ending where it began closes into a loop, filled in
+		// the current fill.
+		if ink::closes(&ink, core.camera.zoom) {
+			ink.closed = true;
+			ink.fill = core.style.fill;
+			ink.fill_style = core.style.fill_style;
+		}
 		let shape = core.new_shape(Kind::Ink(ink), corner);
 		let id = shape.id;
+		self.last_end = points.last().map(|&end| (id, end));
 		core.mark();
 		core.commit(Change::from(Op::Put(shape)));
 		core.mark();
@@ -287,7 +298,7 @@ const fn input(device: PointerType) -> ink::Input {
 }
 
 /// The figure the stroke (with the previous one, when it is recent enough
-/// to join) reads as, in the current style without a fill.
+/// to join) reads as, in the current style (a closed form with its fill).
 fn figure(
 	core: &mut Core,
 	drawing: &Drawing,
@@ -306,11 +317,20 @@ fn figure(
 	let (kind, center) = match found.kind {
 		recognize::Kind::Geo { form, w, h } => {
 			let label = Label { text: String::new(), style: core.style.text };
-			let geo = Geo { form, w, h, stroke: line, fill: None, label };
+			let fill = core.style.fill.filter(|_| !form.is_open());
+			let fill_style = core.style.fill_style;
+			let geo = Geo { form, w, h, stroke: line, fill, label, fill_style, grown: DVec2::ZERO };
 			(Kind::Geo(geo), DVec2::new(w, h) * 0.5)
 		},
 		recognize::Kind::Line { end } => (
-			Kind::Line(Line { start: DVec2::ZERO, end, stroke: line, heads: Heads::default() }),
+			Kind::Line(Line {
+				start: DVec2::ZERO,
+				end,
+				stroke: line,
+				heads: Heads::default(),
+				waypoints: Vec::new(),
+				spline: false,
+			}),
 			DVec2::ZERO,
 		),
 		recognize::Kind::Arrow { end, double } => {
@@ -346,7 +366,9 @@ fn figure(
 		},
 		recognize::Kind::Curve { points } => {
 			let points = points.to_vec();
-			let curve = crate::model::Curve { points, closed: false, stroke: line, fill: None };
+			let fill_style = core.style.fill_style;
+			let curve =
+				crate::model::Curve { points, closed: false, stroke: line, fill: None, fill_style };
 			(Kind::Curve(curve), DVec2::ZERO)
 		},
 	};
@@ -373,6 +395,7 @@ const fn connector(
 		stroke,
 		heads,
 		label: String::new(),
+		label_at: 0.5,
 	}
 }
 
@@ -387,6 +410,7 @@ fn scaled(kind: &Kind, s: f64) -> Kind {
 		Kind::Line(line) => {
 			line.start *= s;
 			line.end *= s;
+			line.waypoints.iter_mut().for_each(|p| *p *= s);
 		},
 		Kind::Arrow(arrow) => {
 			arrow.start.point *= s;
@@ -453,16 +477,8 @@ fn perfect(mut kind: Kind) -> Kind {
 		return kind;
 	};
 	// Width over height of the perfect form.
-	let aspect = match geo.form {
-		Form::Rect | Form::Ellipse | Form::Diamond => 1.0,
-		Form::Triangle | Form::Hexagon => 2.0 / 3.0_f64.sqrt(),
-		Form::Star => {
-			use std::f64::consts::PI;
-			2.0 * (0.1 * PI).cos() / (1.0 + (0.2 * PI).cos())
-		},
-		Form::Parallelogram | Form::Cylinder | Form::Pill | Form::Bracket | Form::Brace => {
-			return kind;
-		},
+	let Some(aspect) = geom::perfect_aspect(geo.form) else {
+		return kind;
 	};
 	let (w, h) = (geo.w.abs(), geo.h.abs());
 	if w > h * aspect {
@@ -516,6 +532,15 @@ impl Gesture for Draw {
 		let (size, color) = self.nib(core);
 		let mut drawing =
 			Drawing::new(self::input(p.device), self.pen, core.style.brush, size, color);
+		// ⇧-press continues the last stroke (while it exists) with a
+		// straight segment from its end, like tldraw's shift-click.
+		if p.mods.shift
+			&& let Some((id, end)) = self.last_end
+			&& core.doc.shape(id).is_some()
+		{
+			let start = Sample { pos: end, pressure: p.pressure, time_ms: p.time };
+			drawing.push(start, core.camera.zoom);
+		}
 		Self::feed(core, &mut drawing, p, input.page);
 		self.stroke =
 			Some(Stroke { drawing, ghost: None, snapped: None, scratched: Vec::new(), start: p.time });
@@ -974,6 +999,45 @@ mod tests {
 	}
 
 	#[test]
+	fn shift_click_continues_from_the_last_stroke_end() {
+		let mut core = core();
+		let mut tool = Draw::new(Pen::Ink);
+		feed(&mut tool, &mut core, 'd', &mouse(0.0, 0.0, 0.0));
+		feed(&mut tool, &mut core, 'm', &mouse(50.0, 0.0, 10.0));
+		feed(&mut tool, &mut core, 'u', &mouse(100.0, 0.0, 20.0));
+		let shift = Modifiers { shift: true, ..Modifiers::default() };
+		let click = Pointer { mods: shift, ..mouse(100.0, 100.0, 500.0) };
+		feed(&mut tool, &mut core, 'd', &click);
+		feed(&mut tool, &mut core, 'u', &Pointer { time: 520.0, ..click.clone() });
+		let all = shapes(&core);
+		assert_eq!(all.len(), 2, "a second stroke, not a dot");
+		let (_, end) = tool.last_end.expect("a last stroke");
+		let newest = all
+			.iter()
+			.find(|s| matches!(&s.kind, Kind::Ink(i) if i.points.len() == 2));
+		let Some(Kind::Ink(ink)) = newest.map(|s| &s.kind) else {
+			panic!("one straight segment: {all:?}")
+		};
+		assert!((end - DVec2::new(100.0, 100.0)).length() < 0.5, "ends at the click");
+		let (a, b) = (ink.points[0], ink.points[1]);
+		assert!((b.x - a.x).abs() < 0.5 && (b.y - a.y - 100.0).abs() < 0.5, "{a:?} → {b:?}");
+	}
+
+	#[test]
+	fn shift_click_without_a_stroke_leaves_a_dot() {
+		let mut core = core();
+		let mut tool = Draw::new(Pen::Ink);
+		let shift = Modifiers { shift: true, ..Modifiers::default() };
+		let click = Pointer { mods: shift, ..mouse(10.0, 10.0, 0.0) };
+		feed(&mut tool, &mut core, 'd', &click);
+		feed(&mut tool, &mut core, 'u', &Pointer { time: 20.0, ..click.clone() });
+		let Kind::Ink(ink) = only(&core).kind else {
+			panic!("ink")
+		};
+		assert_eq!(ink.points.len(), 1, "a dot");
+	}
+
+	#[test]
 	fn escape_cancels_the_stroke() {
 		let mut core = core();
 		let mut tool = Draw::new(Pen::Ink);
@@ -1222,6 +1286,8 @@ mod tests {
 				stroke: crate::model::Stroke::default(),
 				fill: None,
 				label: Label::default(),
+				fill_style: Default::default(),
+				grown: DVec2::ZERO,
 			})
 		};
 		let size = |kind: Kind| match kind {

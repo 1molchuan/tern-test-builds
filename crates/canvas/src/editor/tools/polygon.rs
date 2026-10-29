@@ -17,6 +17,8 @@ use crate::{
 pub(super) const CLOSE_PX: f64 = 12.0;
 /// Adjacent points closer than this (page units) are one.
 pub(super) const DUPLICATE: f64 = 1.0;
+/// Shift turns the next side in steps of this angle (15°).
+const ANGLE_STEP: f64 = std::f64::consts::PI / 12.0;
 
 /// Points placed by clicks, drawn as a draft until the figure closes.
 #[derive(Debug, Default)]
@@ -36,6 +38,27 @@ impl Clicks {
 			.points
 			.first()
 			.is_some_and(|&first| core.camera.to_view(first).distance(at) <= CLOSE_PX)
+	}
+
+	/// Where the next point goes for `input`: on the first point when the
+	/// pointer is over it and `closing` points are down (the draft shows the
+	/// figure closed), else the pointer, its side from the last point turned
+	/// to the nearest 15° while Shift is held.
+	pub fn aim(&self, core: &Core, input: Input<'_>, closing: usize) -> DVec2 {
+		if self.points.len() >= closing && self.on_first(core, input.pointer.pos) {
+			return self.points[0];
+		}
+		match self.points.last() {
+			Some(&last) if input.pointer.mods.shift => {
+				let d = input.page - last;
+				let angle = (d.to_angle() / ANGLE_STEP).round() * ANGLE_STEP;
+				// Exactly level or plumb at the right angles (cos 90° ≠ 0 in
+				// floats).
+				let dir = DVec2::from_angle(angle).map(|v| if v.abs() < 1e-12 { 0.0 } else { v });
+				last + dir * d.dot(dir).max(0.0)
+			},
+			_ => input.page,
+		}
 	}
 
 	/// The placed points without adjacent duplicates (and without a last one
@@ -121,6 +144,8 @@ impl PolygonTool {
 			stroke: stroke(core),
 			fill: core.style.fill,
 			label: Label { text: String::new(), style: core.style.text },
+			fill_style: core.style.fill_style,
+			grown: DVec2::ZERO,
 		})
 	}
 
@@ -146,14 +171,15 @@ impl Gesture for PolygonTool {
 			self.close(core);
 			return;
 		}
-		self.clicks.points.push(input.page);
+		let at = self.clicks.aim(core, input, usize::MAX);
+		self.clicks.points.push(at);
 		self.clicks.cursor = None;
 		self.show(core);
 	}
 
 	fn moved(&mut self, core: &mut Core, input: Input<'_>) {
 		if self.busy() {
-			self.clicks.cursor = Some(input.page);
+			self.clicks.cursor = Some(self.clicks.aim(core, input, 3));
 			self.show(core);
 		}
 	}
@@ -256,6 +282,29 @@ mod tests {
 		assert!(tool.created() && !tool.busy());
 		assert!(core.overlay.previews.is_empty());
 		assert_eq!(core.outbox.len(), 1);
+	}
+
+	#[test]
+	fn shift_turns_sides_in_15_degree_steps_and_the_first_point_pulls_the_pointer() {
+		let shift = Modifiers { shift: true, ..Modifiers::default() };
+		let mut core = core();
+		let mut tool = PolygonTool::default();
+		click(&mut tool, &mut core, 0.0, 0.0, 1);
+		let shifted = |x, y| Pointer { mods: shift, ..mouse(x, y, 0.0) };
+		feed(&mut tool, &mut core, 'd', &shifted(100.0, 10.0));
+		feed(&mut tool, &mut core, 'm', &shifted(110.0, 100.0));
+		assert_eq!(tool.clicks.cursor, Some(DVec2::new(100.0, 100.0)), "the preview turns too");
+		feed(&mut tool, &mut core, 'd', &shifted(110.0, 100.0));
+		feed(&mut tool, &mut core, 'm', &mouse(6.0, 5.0, 0.0));
+		assert_eq!(tool.clicks.cursor, Some(DVec2::ZERO), "over the first point the draft closes");
+		feed(&mut tool, &mut core, 'm', &mouse(30.0, 30.0, 0.0));
+		assert_eq!(tool.clicks.cursor, Some(DVec2::new(30.0, 30.0)));
+		assert!(press(&mut tool, &mut core, Key::Enter));
+		assert_eq!(points(&only(&core)), vec![
+			DVec2::ZERO,
+			DVec2::new(100.0, 0.0),
+			DVec2::new(100.0, 100.0)
+		]);
 	}
 
 	#[test]

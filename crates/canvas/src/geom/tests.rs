@@ -4,8 +4,8 @@ use glam::{DAffine2, DVec2};
 
 use super::*;
 use crate::model::{
-	Arrow, AssetId, Curve, Easing, Form, Geo, Head, Heads, Id, Image, Ink, InkPoint, Kind, Label,
-	Line, Pen, Polygon, Pressure, Route, Stroke, Terminal, Text, TextStyle, ZIndex,
+	Arrow, AssetId, Curve, Easing, FillStyle, Form, Geo, Head, Heads, Id, Image, Ink, InkPoint,
+	Kind, Label, Line, Pen, Polygon, Pressure, Route, Stroke, Terminal, Text, TextStyle, ZIndex,
 };
 
 fn shape(kind: Kind) -> Shape {
@@ -29,7 +29,16 @@ fn crossed(shape: &Shape, a: DVec2, b: DVec2, radius: f64) -> bool {
 }
 
 fn geo(form: Form, w: f64, h: f64) -> Geo {
-	Geo { form, w, h, stroke: Stroke::default(), fill: None, label: Label::default() }
+	Geo {
+		form,
+		w,
+		h,
+		stroke: Stroke::default(),
+		fill: None,
+		label: Label::default(),
+		fill_style: Default::default(),
+		grown: DVec2::ZERO,
+	}
 }
 
 fn arrow(route: Route, end: DVec2) -> Arrow {
@@ -42,6 +51,7 @@ fn arrow(route: Route, end: DVec2) -> Arrow {
 		stroke: Stroke::default(),
 		heads: Heads { end: Head::Filled, ..Heads::default() },
 		label: String::new(),
+		label_at: 0.5,
 	}
 }
 
@@ -61,6 +71,9 @@ fn ink(pen: Pen) -> Ink {
 		streamline: 0.4,
 		easing: Easing::Pen,
 		nib: None,
+		closed: false,
+		fill: None,
+		fill_style: Default::default(),
 	}
 }
 
@@ -92,17 +105,21 @@ fn frames_per_kind() {
 	assert_eq!(frame(&shape(Kind::Text(text()))), Rect::new(0.0, 0.0, 100.0, 40.0));
 	assert_eq!(frame(&shape(Kind::Image(image()))), Rect::new(0.0, 0.0, 80.0, 60.0));
 	let line = Line {
-		start:  DVec2::new(10.0, 50.0),
-		end:    DVec2::new(-10.0, 0.0),
-		stroke: Stroke::default(),
-		heads:  Heads::default(),
+		start:     DVec2::new(10.0, 50.0),
+		end:       DVec2::new(-10.0, 0.0),
+		stroke:    Stroke::default(),
+		heads:     Heads::default(),
+		waypoints: Vec::new(),
+		spline:    false,
 	};
 	assert_eq!(frame(&shape(Kind::Line(line))), Rect::new(-10.0, 0.0, 20.0, 50.0));
 	let poly = Polygon {
-		points: vec![DVec2::ZERO, DVec2::new(30.0, -10.0), DVec2::new(20.0, 40.0)],
-		stroke: Stroke::default(),
-		fill:   None,
-		label:  Label::default(),
+		points:     vec![DVec2::ZERO, DVec2::new(30.0, -10.0), DVec2::new(20.0, 40.0)],
+		stroke:     Stroke::default(),
+		fill:       None,
+		label:      Label::default(),
+		fill_style: Default::default(),
+		grown:      DVec2::ZERO,
 	};
 	assert_eq!(frame(&shape(Kind::Polygon(poly))), Rect::new(0.0, -10.0, 30.0, 50.0));
 	assert_eq!(frame(&shape(Kind::Group)), Rect::default());
@@ -115,10 +132,11 @@ fn frames_per_kind() {
 	assert_eq!(frame(&shape(Kind::Arrow(a))), Rect::new(0.0, -30.0, 100.0, 30.0));
 	// an open curve through three anchors
 	let c = Curve {
-		points: vec![DVec2::ZERO, DVec2::new(50.0, 100.0), DVec2::new(100.0, 0.0)],
-		closed: false,
-		stroke: Stroke::default(),
-		fill:   None,
+		points:     vec![DVec2::ZERO, DVec2::new(50.0, 100.0), DVec2::new(100.0, 0.0)],
+		closed:     false,
+		stroke:     Stroke::default(),
+		fill:       None,
+		fill_style: Default::default(),
 	};
 	assert!((frame(&shape(Kind::Curve(c))).h - 50.0).abs() < 0.2);
 }
@@ -266,11 +284,21 @@ fn outline_parts_clean_and_sketch() {
 		"clean ellipse is exact"
 	);
 
-	// sketch: hachure strokes (behind) + two passes per edge
+	// sketch: the same flat fill (tldraw, Excalidraw) under the hand passes
 	let s = outline(&filled, Look::Sketch);
 	assert_eq!(s.parts.len(), 2);
+	assert!(matches!(s.parts[0].paint, Paint::Fill(_)), "a solid fill fills the whole shape");
+	assert!(matches!(s.parts[1].paint, Paint::Stroke { dash: Dash::Dashed, .. }));
+	// a pattern lays hand hachure over its faint tint instead of crisp lines
+	let Kind::Geo(mut g) = filled.kind else {
+		unreachable!()
+	};
+	g.fill_style = FillStyle::Pattern;
+	let p = outline(&shape(Kind::Geo(g)), Look::Sketch);
+	assert_eq!(p.parts.len(), 3);
+	assert!(matches!(p.parts[0].paint, Paint::Tint(_)));
 	assert!(
-		matches!(s.parts[0].paint, Paint::Stroke { width, dash: Dash::Solid, .. } if (width - 1.2).abs() < 1e-6)
+		matches!(p.parts[1].paint, Paint::Stroke { width, dash: Dash::Solid, .. } if (width - 1.2).abs() < 1e-6)
 	);
 	let rect = outline(&hollow, Look::Sketch);
 	let moves = rect.parts[0]
@@ -337,10 +365,12 @@ fn hit_rules() {
 	assert_eq!(hit(&shape(Kind::Group), DVec2::ZERO, 10.0), None);
 
 	let line = shape(Kind::Line(Line {
-		start:  DVec2::ZERO,
-		end:    DVec2::new(100.0, 0.0),
-		stroke: Stroke::default(),
-		heads:  Heads::default(),
+		start:     DVec2::ZERO,
+		end:       DVec2::new(100.0, 0.0),
+		stroke:    Stroke::default(),
+		heads:     Heads::default(),
+		waypoints: Vec::new(),
+		spline:    false,
 	}));
 	assert_eq!(hit(&line, DVec2::new(50.0, 3.0), 2.0), Some(Hit::Edge));
 	assert_eq!(hit(&line, DVec2::new(50.0, 3.1), 2.0), None);
@@ -427,7 +457,14 @@ fn enclosed_by_length_inside_a_concave_lasso() {
 	];
 	let line = |start: DVec2, end: DVec2| {
 		let heads = Heads::default();
-		shape(Kind::Line(Line { start, end, stroke: Stroke::default(), heads }))
+		shape(Kind::Line(Line {
+			start,
+			end,
+			stroke: Stroke::default(),
+			heads,
+			waypoints: Vec::new(),
+			spline: false,
+		}))
 	};
 	// In the notch: inside the lasso's box, outside the lasso.
 	assert!(!enclosed(&line(DVec2::new(60.0, 50.0), DVec2::new(140.0, 50.0)), &lasso));
@@ -449,10 +486,12 @@ fn enclosed_by_length_inside_a_concave_lasso() {
 #[test]
 fn eraser_crossing() {
 	let line = shape(Kind::Line(Line {
-		start:  DVec2::ZERO,
-		end:    DVec2::new(100.0, 0.0),
-		stroke: Stroke::default(),
-		heads:  Heads::default(),
+		start:     DVec2::ZERO,
+		end:       DVec2::new(100.0, 0.0),
+		stroke:    Stroke::default(),
+		heads:     Heads::default(),
+		waypoints: Vec::new(),
+		spline:    false,
 	}));
 	assert!(crossed(&line, DVec2::new(50.0, -20.0), DVec2::new(50.0, 20.0), 0.0));
 	assert!(crossed(&line, DVec2::new(0.0, 5.0), DVec2::new(100.0, 5.0), 4.0));
@@ -487,14 +526,15 @@ fn binding_rules() {
 
 	// 200×100: zone = max(4, min(15, 16)) = 15 page units at zoom 1
 	let t = shape(Kind::Geo(geo(Form::Rect, 200.0, 100.0)));
-	assert_eq!(bind_at(&t, DVec2::new(115.0, 50.0), 1.0), (DVec2::splat(0.5), false));
-	let (anchor, precise) = bind_at(&t, DVec2::new(115.1, 50.0), 1.0);
-	assert!(precise && (anchor - DVec2::new(0.5755, 0.5)).length() < 1e-12);
+	let center = DVec2::splat(0.5);
+	assert_eq!(anchor_at(&t, DVec2::new(115.0, 50.0), 1.0), center);
+	let anchor = anchor_at(&t, DVec2::new(115.1, 50.0), 1.0);
+	assert!((anchor - DVec2::new(0.5755, 0.5)).length() < 1e-12);
 	// zoomed out the zone grows in page units
-	assert!(!bind_at(&t, DVec2::new(125.0, 50.0), 0.5).1);
+	assert_eq!(anchor_at(&t, DVec2::new(125.0, 50.0), 0.5), center);
 	// tiny shapes keep a 4-unit zone
 	let tiny = shape(Kind::Geo(geo(Form::Rect, 10.0, 10.0)));
-	assert!(!bind_at(&tiny, DVec2::new(9.0, 5.0), 1.0).1);
+	assert_eq!(anchor_at(&tiny, DVec2::new(9.0, 5.0), 1.0), center);
 }
 
 #[test]
@@ -517,15 +557,17 @@ fn bind_points_per_form() {
 	assert!(close(at(Form::Triangle, DVec2::new(100.0, 900.0)), DVec2::new(100.0, 100.0)));
 	assert!(close(at(Form::Triangle, DVec2::new(100.0, -900.0)), DVec2::new(100.0, 0.0)));
 	let poly = shape(Kind::Polygon(Polygon {
-		points: vec![
+		points:     vec![
 			DVec2::new(50.0, 0.0),
 			DVec2::new(100.0, 50.0),
 			DVec2::new(50.0, 100.0),
 			DVec2::new(0.0, 50.0),
 		],
-		stroke: Stroke::default(),
-		fill:   None,
-		label:  Label::default(),
+		stroke:     Stroke::default(),
+		fill:       None,
+		label:      Label::default(),
+		fill_style: Default::default(),
+		grown:      DVec2::ZERO,
 	}));
 	let corner = bind_point(&poly, &imprecise, DVec2::new(900.0, 900.0), 0.0);
 	assert!(close(corner, DVec2::splat(75.0)));
@@ -572,4 +614,396 @@ fn bind_point_on_a_rotated_target() {
 	let page = to_page.transform_point2(bind_point(&target, &bind, toward, 0.0));
 	// rotated a quarter turn the box's height (100) spans x: the rim is 50 right
 	assert!((page - (center + DVec2::new(50.0, 0.0))).length() < 1e-6, "{page} vs {center}");
+}
+
+/// `form` labelled `text`, `w`×`h`.
+fn labelled(form: Form, w: f64, h: f64, text: &str) -> Shape {
+	let label = Label { text: text.into(), style: TextStyle::default() };
+	shape(Kind::Geo(Geo { label, ..geo(form, w, h) }))
+}
+
+/// A label that needs `area / w` units of height at wrap width `w`
+/// (wrapped text gets taller as its box narrows).
+fn needs(area: f64) -> impl FnMut(f64) -> f64 {
+	move |w| area / w.max(1.0)
+}
+
+/// How far the label box is from holding what `need` asks at its width.
+fn shortfall(s: &Shape, need: &mut dyn FnMut(f64) -> f64) -> f64 {
+	let b = text_box(s).unwrap();
+	need(b.w) - b.h
+}
+
+#[test]
+fn a_label_grows_its_box_down_instead_of_shrinking() {
+	let mut s = labelled(Form::Rect, 160.0, 100.0, "a long label");
+	assert!(fit_label(&mut s, &mut |_| 300.0));
+	let Kind::Geo(g) = &s.kind else {
+		unreachable!()
+	};
+	assert_eq!((s.x, s.y, g.w), (0.0, 0.0, 160.0), "the top-left and width stay");
+	let b = text_box(&s).unwrap();
+	assert!(b.h >= 300.0 - 0.01 && b.h < 301.0, "just tall enough: {b:?}");
+	assert!(!fit_label(&mut s, &mut |_| 300.0), "a fitting label changes nothing");
+	let Kind::Geo(g) = &s.kind else {
+		unreachable!()
+	};
+	assert!(g.grown.y > 0.0 && g.grown.x == 0.0, "the growth is kept: {:?}", g.grown);
+}
+
+#[test]
+fn a_shorter_label_shrinks_its_shape_back_exactly_to_the_size_it_was_given() {
+	let polygon = || {
+		let points =
+			vec![DVec2::ZERO, DVec2::new(120.0, 0.0), DVec2::new(120.0, 90.0), DVec2::new(0.0, 90.0)];
+		let label = Label { text: "x".into(), style: TextStyle::default() };
+		shape(Kind::Polygon(Polygon {
+			points,
+			stroke: Stroke::default(),
+			fill: None,
+			label,
+			fill_style: Default::default(),
+			grown: DVec2::ZERO,
+		}))
+	};
+	let rotated =
+		Shape { rotation: 0.7, x: 30.0, y: -20.0, ..labelled(Form::Rect, 160.0, 100.0, "t") };
+	let cases = [
+		labelled(Form::Rect, 160.0, 100.0, "t"),
+		labelled(Form::Note, 200.0, 200.0, "t"),
+		labelled(Form::Ellipse, 160.0, 152.0, "t"),
+		labelled(Form::Star, -150.0, 140.0, "t"),
+		labelled(Form::Rect, -120.0, -90.0, "t"),
+		rotated,
+		polygon(),
+	];
+	for base in cases {
+		let mut s = base.clone();
+		assert!(fit_label(&mut s, &mut needs(60_000.0)), "{:?} grows", base.kind);
+		assert!(fit_label(&mut s, &mut needs(90_000.0)), "{:?} grows on", base.kind);
+		assert!(shortfall(&s, &mut needs(90_000.0)) <= 0.01);
+		// Shorter, then one line: back to where it was given, to the bit.
+		assert!(fit_label(&mut s, &mut needs(30_000.0)), "{:?} shrinks", base.kind);
+		assert!(fit_label(&mut s, &mut |_| 1.0), "{:?} shrinks back", base.kind);
+		let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+		let (f, g) = (frame(&s), frame(&base));
+		assert!(
+			near(s.x, base.x) && near(s.y, base.y) && near(f.w, g.w) && near(f.h, g.h),
+			"{:?} is its base again: {f:?}",
+			base.kind
+		);
+		match &s.kind {
+			Kind::Geo(g) => assert_eq!(g.grown, DVec2::ZERO),
+			Kind::Polygon(p) => assert_eq!(p.grown, DVec2::ZERO),
+			_ => unreachable!(),
+		}
+	}
+	// Emptied, a grown box goes back to its base too.
+	let mut s = labelled(Form::Rect, 160.0, 100.0, "t");
+	fit_label(&mut s, &mut |_| 300.0);
+	let Kind::Geo(g) = &mut s.kind else {
+		unreachable!()
+	};
+	g.label.text.clear();
+	assert!(fit_label(&mut s, &mut |_| 300.0));
+	let Kind::Geo(g) = &s.kind else {
+		unreachable!()
+	};
+	assert_eq!((g.w, g.h, g.grown), (160.0, 100.0, DVec2::ZERO));
+}
+
+#[test]
+fn every_closed_form_and_polygons_grow_until_their_label_fits() {
+	for form in Form::ALL.into_iter().filter(|f| !f.is_open()) {
+		for (w, h) in [(160.0, 100.0), (60.0, 300.0), (-120.0, -90.0)] {
+			let mut s = labelled(form, w, h, "label");
+			fit_label(&mut s, &mut needs(40_000.0));
+			let short = shortfall(&s, &mut needs(40_000.0));
+			assert!(short <= 0.01, "{form:?} {w}×{h} short by {short}");
+			let f = frame(&s);
+			assert!(f.h < 10_000.0, "{form:?} {w}×{h} grew too far: {f:?}");
+		}
+	}
+	// Wide enough for its label at every height: it only deepens.
+	let points = vec![
+		DVec2::ZERO,
+		DVec2::new(100.0, 0.0),
+		DVec2::new(100.0, 80.0),
+		DVec2::new(50.0, 100.0),
+		DVec2::new(0.0, 80.0),
+	];
+	let label = Label { text: "x".into(), style: TextStyle::default() };
+	let mut s = shape(Kind::Polygon(Polygon {
+		points,
+		stroke: Stroke::default(),
+		fill: None,
+		label,
+		fill_style: Default::default(),
+		grown: DVec2::ZERO,
+	}));
+	assert!(fit_label(&mut s, &mut |_| 200.0));
+	let Kind::Polygon(p) = &s.kind else {
+		unreachable!()
+	};
+	assert_eq!(p.points[0], DVec2::ZERO, "it stretches from its top");
+	assert_eq!(p.points[1], DVec2::new(100.0, 0.0));
+	assert!(text_box(&s).unwrap().h >= 200.0 - 0.01);
+}
+
+#[test]
+fn a_mirrored_or_turned_box_grows_toward_its_drawn_bottom() {
+	let mut s = Shape { x: 50.0, y: 50.0, ..labelled(Form::Rect, 100.0, -80.0, "up") };
+	let top = |s: &Shape| {
+		let Kind::Geo(g) = &s.kind else {
+			unreachable!()
+		};
+		s.y + g.h.min(0.0)
+	};
+	let before = top(&s);
+	assert!(fit_label(&mut s, &mut |_| 150.0));
+	let Kind::Geo(g) = &s.kind else {
+		unreachable!()
+	};
+	assert!(g.h < -80.0, "still mirrored: {}", g.h);
+	assert!((top(&s) - before).abs() < 1e-9, "the drawn top stays");
+
+	// A quarter turn clockwise: local down is page left, so the origin
+	// (local top-left) stays and nothing else moves it.
+	let mut s =
+		Shape { rotation: std::f64::consts::FRAC_PI_2, ..labelled(Form::Rect, 100.0, 50.0, "t") };
+	assert!(fit_label(&mut s, &mut |_| 150.0));
+	assert_eq!((s.x, s.y), (0.0, 0.0));
+}
+
+#[test]
+fn a_tiny_box_widens_to_hold_a_couple_of_letters() {
+	let mut s = labelled(Form::Rect, 10.0, 10.0, "a");
+	assert!(fit_label(&mut s, &mut |_| 21.6));
+	let b = text_box(&s).unwrap();
+	assert!(b.w >= 36.0 - 0.01 && b.h >= 21.6 - 0.01, "{b:?}");
+}
+
+#[test]
+fn unlabelled_shapes_and_open_forms_never_grow() {
+	for mut s in [
+		labelled(Form::Rect, 10.0, 10.0, "  "),
+		labelled(Form::Brace, 10.0, 10.0, "text"),
+		shape(Kind::Text(Text {
+			text:     "t".into(),
+			w:        10.0,
+			h:        10.0,
+			style:    TextStyle::default(),
+			autosize: false,
+		})),
+	] {
+		let before = s.clone();
+		assert!(!fit_label(&mut s, &mut |_| 500.0));
+		assert_eq!(s, before);
+	}
+}
+
+#[test]
+fn a_sketched_box_keeps_its_hand_when_resized() {
+	let first = |w: f64| {
+		let s = shape(Kind::Geo(geo(Form::Rect, w, 100.0)));
+		let stroke = outline(&s, Look::Sketch).parts.pop().expect("the outline");
+		match stroke.path.els[0] {
+			El::Move(p) => p,
+			ref other => panic!("starts with a move, got {other:?}"),
+		}
+	};
+	// The pass starts at the top-left corner, jittered the same way at any
+	// width (the jitter is capped below a tenth of these edges).
+	assert_eq!(first(100.0), first(140.0));
+}
+
+#[test]
+fn round_and_pointed_forms_keep_their_proportion_as_their_label_grows() {
+	for form in [Form::Star, Form::Ellipse, Form::Diamond, Form::Triangle, Form::Hexagon] {
+		let mut s = labelled(form, 160.0, 152.0, "a label longer than the box");
+		assert!(fit_label(&mut s, &mut needs(30_000.0)), "{form:?}");
+		let Kind::Geo(g) = &s.kind else {
+			unreachable!()
+		};
+		assert!((g.w / g.h - 160.0 / 152.0).abs() < 1e-9, "{form:?} keeps 160:152: {}×{}", g.w, g.h);
+		assert!(g.w > 160.0, "{form:?} grew");
+		assert!(
+			(s.x + g.w * 0.5 - 80.0).abs() < 1e-9 && s.y == 0.0,
+			"{form:?} the top's middle stays"
+		);
+		assert!(shortfall(&s, &mut needs(30_000.0)) <= 0.01, "{form:?}");
+	}
+}
+
+#[test]
+fn a_polygon_label_keeps_inside_its_slanted_sides() {
+	let poly = |points: Vec<DVec2>| {
+		shape(Kind::Polygon(Polygon {
+			points,
+			stroke: Stroke::default(),
+			fill: None,
+			label: Label::default(),
+			fill_style: Default::default(),
+			grown: DVec2::ZERO,
+		}))
+	};
+	let square = poly(vec![
+		DVec2::ZERO,
+		DVec2::new(100.0, 0.0),
+		DVec2::new(100.0, 100.0),
+		DVec2::new(0.0, 100.0),
+	]);
+	assert_eq!(text_box(&square), Some(Rect::new(8.0, 8.0, 84.0, 84.0)), "a square: its frame");
+	// Narrowing toward the bottom: 200 wide at the top, 100 at the bottom.
+	let funnel = poly(vec![
+		DVec2::ZERO,
+		DVec2::new(200.0, 0.0),
+		DVec2::new(150.0, 100.0),
+		DVec2::new(50.0, 100.0),
+	]);
+	let b = text_box(&funnel).unwrap();
+	assert!((b.x - (37.5 + 8.0)).abs() < 1e-9 && (b.w - (125.0 - 16.0)).abs() < 1e-9, "{b:?}");
+	assert_eq!((b.y, b.h), (8.0, 84.0));
+}
+
+fn line(points: &[DVec2], spline: bool) -> Line {
+	let n = points.len();
+	Line {
+		start: points[0],
+		end: points[n - 1],
+		waypoints: points[1..n - 1].to_vec(),
+		spline,
+		stroke: Stroke::default(),
+		heads: Heads::default(),
+	}
+}
+
+#[test]
+fn a_spline_runs_through_every_point() {
+	let points =
+		[DVec2::ZERO, DVec2::new(60.0, -40.0), DVec2::new(120.0, 30.0), DVec2::new(200.0, 0.0)];
+	let smooth = line(&points, true);
+	let curve = flatten::flatten(&line_path(&smooth), 0.05).remove(0);
+	for p in points {
+		assert!(curve.distance(p) < 1e-6, "{p} is off the spline");
+	}
+	// Between its points it bows off the straight run through them.
+	let straight = flatten::flatten(&line_path(&line(&points, false)), 0.05).remove(0);
+	assert!(
+		line_midpoints(&smooth)
+			.iter()
+			.any(|&m| straight.distance(m) > 1.0)
+	);
+	// Every add handle sits on the curve.
+	for m in line_midpoints(&smooth) {
+		assert!(curve.distance(m) < 0.1, "{m} is off the spline");
+	}
+	// Two points make a straight line either way.
+	let two = [DVec2::ZERO, DVec2::new(100.0, 40.0)];
+	assert_eq!(line_path(&line(&two, true)), line_path(&line(&two, false)));
+}
+
+#[test]
+fn a_line_through_points_hits_frames_and_heads_its_later_segments() {
+	let points = [DVec2::ZERO, DVec2::new(100.0, 0.0), DVec2::new(100.0, 100.0)];
+	let mut l = line(&points, false);
+	let s = shape(Kind::Line(l.clone()));
+	assert_eq!(hit(&s, DVec2::new(102.0, 60.0), 2.0), Some(Hit::Edge));
+	assert_eq!(hit(&s, DVec2::new(50.0, 50.0), 2.0), None, "the chord is no part of it");
+	assert_eq!(frame(&s), Rect::new(0.0, 0.0, 100.0, 100.0));
+	// The end head points down the last segment, not along the chord.
+	l.heads.end = Head::Filled;
+	let headed = shape(Kind::Line(l));
+	assert_eq!(hit(&headed, DVec2::new(102.5, 94.0), 0.5), Some(Hit::Edge));
+	assert_eq!(hit(&s, DVec2::new(102.5, 94.0), 0.5), None);
+}
+
+#[test]
+fn an_arrow_label_sits_at_its_share_of_every_route() {
+	for route in [Route::Straight, Route::Curve, Route::Elbow] {
+		let mut a = arrow(route, DVec2::new(300.0, 120.0));
+		a.label = "go".into();
+		a.label_at = 0.3;
+		let route_line = arrow::route_line(&a);
+		let want = route_line.at_length(route_line.length() * 0.3);
+		assert!((arrow_label_at(&a) - want).length() < 1e-9, "{route:?}");
+		assert!((label_along(&a, want, 1.0) - 0.3).abs() < 1e-6, "{route:?}");
+		assert_eq!(label_along(&a, want, 1e6), 0.5, "{route:?}: near enough, the middle");
+	}
+	// A bare end lets the label reach it; a headed one keeps it clear.
+	let mut a = arrow(Route::Straight, DVec2::new(200.0, 0.0));
+	a.label = "label".into();
+	a.label_at = 0.0;
+	assert_eq!(arrow_label_at(&a), DVec2::ZERO);
+	a.label_at = 1.0;
+	assert!(label_box(&a).expect("labelled").max().x < 200.0 - 8.0);
+	// Too short for the chip to clear its head, it keeps to the middle.
+	let mut short = arrow(Route::Straight, DVec2::new(30.0, 0.0));
+	short.label = "a long label".into();
+	short.label_at = 0.9;
+	assert_eq!(arrow_label_at(&short), DVec2::new(15.0, 0.0));
+}
+
+/// A pen stroke around the 100-unit square from the origin, ending 6 below
+/// where it began, closed when `closed`, with `fill`.
+fn ink_loop(closed: bool, fill: Option<Color>) -> Ink {
+	let corners = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0), (0.0, 6.0)];
+	let points = corners
+		.windows(2)
+		.flat_map(|w| {
+			let (a, b) = (DVec2::from(w[0]), DVec2::from(w[1]));
+			(0..10).map(move |i| a.lerp(b, f64::from(i) / 10.0))
+		})
+		.chain([DVec2::new(0.0, 6.0)])
+		.map(|p| InkPoint { x: p.x as f32, y: p.y as f32, pressure: 0.5 })
+		.collect();
+	Ink { points, closed, fill, ..ink(Pen::Ink) }
+}
+
+#[test]
+fn a_filled_loop_hits_inside_but_is_erased_by_its_stroke() {
+	let mid = DVec2::new(50.0, 50.0);
+	let filled = shape(Kind::Ink(ink_loop(true, Some(Color::default()))));
+	assert_eq!(hit(&filled, mid, 1.0), Some(Hit::Inside));
+	assert_eq!(hit(&filled, DVec2::new(0.0, 3.0), 1.0), Some(Hit::Edge), "the seam is stroke");
+	assert_eq!(hit(&shape(Kind::Ink(ink_loop(true, None))), mid, 1.0), None, "hollow");
+	let open = shape(Kind::Ink(ink_loop(false, Some(Color::default()))));
+	assert_eq!(hit(&open, mid, 1.0), None, "an open stroke has no inside");
+	assert!(!crossed(&filled, DVec2::new(40.0, 40.0), DVec2::new(60.0, 60.0), 2.0));
+	assert!(crossed(&filled, DVec2::new(90.0, 50.0), DVec2::new(110.0, 50.0), 2.0));
+	let loop_ink = ink_loop(true, Some(Color::default()));
+	assert_eq!(outline(&filled, Look::Clean).parts.len(), 2, "the fill under the stroke");
+	let marker = shape(Kind::Ink(Ink { pen: Pen::Highlighter, ..loop_ink }));
+	assert_eq!(outline(&marker, Look::Clean).parts.len(), 1, "the highlighter never fills");
+}
+
+#[test]
+fn hatching_lies_inside_on_lines_shared_by_every_shape() {
+	let square = |lo: f64, hi: f64, back: bool| {
+		let mut p = [DVec2::new(lo, lo), DVec2::new(hi, lo), DVec2::new(hi, hi), DVec2::new(lo, hi)];
+		if back {
+			p.reverse();
+		}
+		Path::polyline(&p, true)
+	};
+	// A ring: the hole winds back, so nonzero leaves it clear.
+	let mut ring = square(0.0, 100.0, false);
+	ring.els.extend(square(30.0, 70.0, true).els);
+	let lines = hatch(&ring);
+	let mut length = 0.0;
+	for pair in lines.els.chunks(2) {
+		let [El::Move(a), El::Line(b)] = *pair else {
+			panic!("move/line pairs: {pair:?}")
+		};
+		let k = (a.x + a.y) / (HATCH_GAP * std::f64::consts::SQRT_2);
+		assert!((k - k.round()).abs() < 1e-9, "on a shared line: {a}");
+		assert!(((a.x + a.y) - (b.x + b.y)).abs() < 1e-9, "along it: {a} {b}");
+		let m = a.midpoint(b);
+		let in_hole = (30.0..70.0).contains(&m.x) && (30.0..70.0).contains(&m.y);
+		assert!(!in_hole && m.min_element() >= 0.0 && m.max_element() <= 100.0, "{a} {b}");
+		length += a.distance(b);
+	}
+	// Lines a gap apart cover the area once.
+	let area = 100.0 * 100.0 - 40.0 * 40.0;
+	assert!((length * HATCH_GAP / area - 1.0).abs() < 0.05, "{length}");
 }

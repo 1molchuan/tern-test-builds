@@ -7,6 +7,7 @@
 # double-headed arrow and a pill (a stadium).
 size 1280 800
 seed empty
+look clean
 # The two boxes the brace groups, then nothing selected.
 run tool_rect
 down 430 170

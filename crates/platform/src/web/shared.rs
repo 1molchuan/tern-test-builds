@@ -3,6 +3,7 @@
 //! text-input, menu, accessibility and drag-and-drop state.
 
 use std::{
+	borrow::Cow,
 	cell::{Cell, RefCell},
 	rc::{Rc, Weak},
 };
@@ -668,7 +669,10 @@ impl Shared {
 		if self.cursor.replace(cursor) == cursor || self.typing_hidden.get() {
 			return;
 		}
-		let _ = self.canvas.style().set_property("cursor", cursor.keyword());
+		let _ = self
+			.canvas
+			.style()
+			.set_property("cursor", &css_cursor(cursor));
 	}
 
 	/// Hides the pointer over the canvas (`cursor: none`) until the mouse
@@ -689,7 +693,7 @@ impl Shared {
 			let _ = self
 				.canvas
 				.style()
-				.set_property("cursor", self.cursor.get().keyword());
+				.set_property("cursor", &css_cursor(self.cursor.get()));
 		}
 	}
 
@@ -850,6 +854,24 @@ impl Shared {
 		self.queued.take();
 		drop(self.client.take());
 	}
+}
+
+/// The CSS `cursor` value for `cursor`: its keyword, or for
+/// [`Cursor::Rotate`] its SVG as a data URL with the hotspot in the middle
+/// (the browser draws it at the display's scale), falling back to `grab`.
+fn css_cursor(cursor: Cursor) -> Cow<'static, str> {
+	let Cursor::Rotate(degrees) = cursor else {
+		return Cow::Borrowed(cursor.keyword());
+	};
+	// The URL's own escapes: `%` (in the filter's region) and `#`.
+	let svg = crate::rotate_cursor::svg(degrees)
+		.replace('%', "%25")
+		.replace('#', "%23");
+	let hotspot = crate::rotate_cursor::HOTSPOT;
+	Cow::Owned(format!(
+		"url(\"data:image/svg+xml,{svg}\") {hotspot} {hotspot}, {}",
+		cursor.keyword()
+	))
 }
 
 /// Focuses `element` without scrolling the page.

@@ -294,12 +294,14 @@ mod tests {
 	fn the_laser_never_touches_the_document() {
 		let mut core = core();
 		let geo = Geo {
-			form:   Form::Rect,
-			w:      100.0,
-			h:      100.0,
-			stroke: Stroke::default(),
-			fill:   None,
-			label:  Label::default(),
+			form:       Form::Rect,
+			w:          100.0,
+			h:          100.0,
+			stroke:     Stroke::default(),
+			fill:       None,
+			label:      Label::default(),
+			fill_style: Default::default(),
+			grown:      DVec2::ZERO,
 		};
 		let rect = core.new_shape(Kind::Geo(geo), DVec2::new(0.0, 0.0));
 		let id = rect.id;

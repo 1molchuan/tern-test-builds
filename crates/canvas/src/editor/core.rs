@@ -11,17 +11,26 @@ use crate::{
 	doc::{Doc, History},
 	geom::{self, Rect, Skeleton},
 	model::{
-		Align, Arrow, Bind, Change, Id, Ids, Kind, Op, Shape, Snapshot, Terminal, Text, TextStyle,
-		VAlign, ZIndex,
+		Align, Arrow, Bind, Change, Form, Head, Id, Ids, Kind, Op, Route, Shape, Snapshot, Terminal,
+		Text, TextStyle, VAlign, ZIndex,
 	},
 	overlay::{Overlay, Selection},
-	render::ARROW_LABEL_SIZE,
 };
 
 /// The view size a [`Core`] assumes until the host tells it (CSS px).
 const DEFAULT_VIEW: DVec2 = DVec2::new(1280.0, 800.0);
 /// How far a bound end may drift before upkeep rewrites it (page units).
 const DRIFT: f64 = 1e-7;
+/// The length of the stub a straight arrow between overlapping shapes
+/// keeps (page units).
+const STUB: f64 = 10.0;
+/// How long a straight arrow must be on screen to offer a bend handle at
+/// its middle (shorter ones keep room for their end handles), view px.
+const STRAIGHT_BEND_PX: f64 = 48.0;
+/// How long a line's span must be on screen to offer a handle at its
+/// middle that adds a point there (shorter ones keep room for the handles
+/// at its ends), view px.
+const ADD_SPAN_PX: f64 = 48.0;
 
 /// The editor's shared state. Gestures read it and change the document
 /// only through [`Core::commit`], so history, binding upkeep and the
@@ -49,6 +58,11 @@ pub struct Core {
 	pub overlay:        Overlay,
 	/// The in-place text edit.
 	pub editing:        Option<Editing>,
+	/// The image in crop mode ([`super::crop`]).
+	pub cropping:       Option<Id>,
+	/// The last press was a finger or a pen: chrome the pointer works
+	/// (crop handles) is finger-sized.
+	pub coarse:         bool,
 	/// Requests for the host.
 	pub requests:       Vec<Request>,
 	/// Local edits not yet taken by the host.
@@ -61,6 +75,13 @@ pub struct Core {
 	pub batching:       bool,
 	/// The laser pointer's trail, fading on whatever the tool.
 	pub laser:          Trail,
+	/// The last copies made (a duplicate, a paste, an ⌥-drag): the
+	/// top-level shapes they were made from and the copies, for the next
+	/// duplicate or paste to step on from.
+	pub copies:         Option<(Vec<Id>, Vec<Id>)>,
+	/// Text boxes a gesture just resized, to refit to their text with the
+	/// host's measurer ([`super::Editor::refit`]).
+	pub refit:          Vec<Id>,
 	/// Shapes' hit geometry, built on first use (hover, press, pen hover,
 	/// eraser, brushes).
 	skeletons:          RefCell<Skeletons>,
@@ -95,12 +116,16 @@ impl Core {
 			ids:            Ids::new(seed),
 			overlay:        Overlay::default(),
 			editing:        None,
+			cropping:       None,
+			coarse:         false,
 			requests:       Vec::new(),
 			outbox:         Vec::new(),
 			now:            0.0,
 			handles_hidden: false,
 			batching:       false,
 			laser:          Trail::default(),
+			copies:         None,
+			refit:          Vec::new(),
 			skeletons:      RefCell::default(),
 		}
 	}
@@ -128,11 +153,16 @@ impl Core {
 
 	/// The arrows `change` disturbed, re-resolved: bound to a shape it
 	/// wrote (or a descendant of a group it wrote), or written themselves.
+	/// Only arrows the change did not write carry their bends along.
 	fn upkeep(&self, change: &Change) -> Change {
 		let mut touched: Vec<Id> = Vec::new();
+		let mut written = FxHashSet::default();
 		for op in &change.ops {
 			match op {
-				Op::Put(shape) => touched.push(shape.id),
+				Op::Put(shape) => {
+					touched.push(shape.id);
+					written.insert(shape.id);
+				},
 				Op::Remove(id) => touched.push(*id),
 				Op::PutAsset(_) | Op::RemoveAsset(_) | Op::Meta(_) => {},
 			}
@@ -154,14 +184,14 @@ impl Core {
 		arrows.dedup();
 		let ops = arrows
 			.into_iter()
-			.filter_map(|id| self.resolve_arrow(self.doc.shape(id)?))
+			.filter_map(|id| self.resolve_arrow(self.doc.shape(id)?, !written.contains(&id)))
 			.map(Op::Put)
 			.collect();
 		Change { ops }
 	}
 
 	/// The page point a bound end aims from: its anchor on its target.
-	fn anchor_page(&self, bind: &Bind) -> Option<DVec2> {
+	pub(crate) fn anchor_page(&self, bind: &Bind) -> Option<DVec2> {
 		let target = self.doc.shape(bind.target)?;
 		let f = geom::frame(target);
 		let local = f.min() + bind.anchor * DVec2::new(f.w, f.h);
@@ -169,48 +199,118 @@ impl Core {
 	}
 
 	/// `shape` (an arrow) with its bound ends re-resolved and ends bound to
-	/// missing or unbindable shapes detached; `None` when nothing changed.
-	pub(crate) fn resolve_arrow(&self, shape: &Shape) -> Option<Shape> {
+	/// missing or unbindable shapes detached, its bend and waypoints carried
+	/// along when `carry` ([`geom::follow`]); `None` when nothing changed.
+	pub(crate) fn resolve_arrow(&self, shape: &Shape, carry: bool) -> Option<Shape> {
 		let Kind::Arrow(arrow) = &shape.kind else {
 			return None;
 		};
-		let to_page = self.doc.transform(shape.id);
+		let mut next = self.resolve(arrow, self.doc.transform(shape.id), Some(shape.id));
+		if carry {
+			geom::follow(&mut next, [arrow.start.point, arrow.end.point]);
+		}
+		(next != *arrow).then(|| Shape { kind: Kind::Arrow(next), ..shape.clone() })
+	}
+
+	/// `arrow`, placed on the page by `to_page`, with its bound ends where
+	/// their bindings put them; ends bound to `own` (the arrow itself) or to
+	/// missing or unbindable shapes detach in place.
+	///
+	/// A bound end comes in from its neighbor on the route (the next
+	/// waypoint, a curve's control, else the other end's anchor; square to
+	/// an elbow's first or last leg) and stops where that line meets its
+	/// target's outline, off it by the gap its head needs. Overlapping
+	/// targets that put a straight arrow's ends past each other leave a
+	/// short stub from the start toward the end's shape.
+	pub(crate) fn resolve(&self, arrow: &Arrow, to_page: DAffine2, own: Option<Id>) -> Arrow {
 		let to_local = to_page.inverse();
 		let aim = |term: &Terminal| {
 			term
 				.bind
 				.and_then(|b| self.anchor_page(&b))
-				.unwrap_or_else(|| to_page.transform_point2(term.point))
+				.map_or(term.point, |p| to_local.transform_point2(p))
 		};
-		let mut next: Arrow = arrow.clone();
-		for (end, other) in [(&mut next.start, &arrow.end), (&mut next.end, &arrow.start)] {
+		let aims = [aim(&arrow.start), aim(&arrow.end)];
+		let middle = match arrow.route {
+			Route::Curve => Some(
+				arrow
+					.bend
+					.unwrap_or_else(|| geom::default_bend(aims[0], aims[1], Route::Curve)),
+			),
+			Route::Elbow => Some(arrow.bend.unwrap_or((aims[0] + aims[1]) * 0.5)),
+			Route::Straight => None,
+		};
+		let neighbors = [
+			arrow
+				.waypoints
+				.first()
+				.copied()
+				.or(middle)
+				.unwrap_or(aims[1]),
+			arrow
+				.waypoints
+				.last()
+				.copied()
+				.or(middle)
+				.unwrap_or(aims[0]),
+		];
+		let axes = geom::elbow_axes(arrow);
+		let heads = [arrow.heads.start, arrow.heads.end];
+		let mut next = arrow.clone();
+		for (i, end) in [&mut next.start, &mut next.end].into_iter().enumerate() {
 			let Some(bind) = end.bind else {
 				continue;
 			};
-			match self.doc.shape(bind.target) {
-				Some(target) if bind.target != shape.id && geom::can_bind(target) => {
-					let target_page = self.doc.transform(bind.target);
-					let toward = target_page.inverse().transform_point2(aim(other));
-					let gap = geom::bind_gap(target, arrow.stroke.width);
-					let at = geom::bind_point(target, &bind, toward, gap);
-					let point = to_local.transform_point2(target_page.transform_point2(at));
-					if point.distance(end.point) > DRIFT {
-						end.point = point;
-					}
-				},
-				_ => end.bind = None,
+			let Some(target) = self
+				.doc
+				.shape(bind.target)
+				.filter(|t| own != Some(bind.target) && geom::can_bind(t))
+			else {
+				end.bind = None;
+				continue;
+			};
+			let toward = axes.map_or(neighbors[i], |axes| {
+				let along = |p: DVec2| aims[i] + axes[i] * axes[i].dot(p - aims[i]);
+				[along(neighbors[i]), along(aims[1 - i])]
+					.into_iter()
+					.find(|p| p.distance(aims[i]) > 1e-9)
+					.unwrap_or(neighbors[i])
+			});
+			let to_target = self.doc.transform(bind.target).inverse() * to_page;
+			let gap = if heads[i] == Head::None {
+				0.0
+			} else {
+				geom::bind_gap(target, arrow.stroke.width)
+			};
+			let at = geom::bind_point(target, &bind, to_target.transform_point2(toward), gap);
+			let point = to_target.inverse().transform_point2(at);
+			if point.distance(end.point) > DRIFT {
+				end.point = point;
 			}
 		}
-		(next != *arrow).then(|| Shape { kind: Kind::Arrow(next), ..shape.clone() })
+		if arrow.route == Route::Straight
+			&& arrow.waypoints.is_empty()
+			&& let (Some(a), Some(b)) = (next.start.bind, next.end.bind)
+			&& a.target != b.target
+			&& !a.precise
+			&& !b.precise
+			&& let Some(u) = (aims[1] - aims[0]).try_normalize()
+			&& (next.end.point - next.start.point).dot(u) <= 0.0
+		{
+			next.end.point = next.start.point + u * STUB;
+		}
+		next
 	}
 
 	/// Seals the current undo step: the next commit starts a new one.
 	///
 	/// Does nothing while a freshly created text box is being edited, so
 	/// its creation and its text land in one step (and an empty or
-	/// cancelled one bails cleanly), nor while a batch is open.
+	/// cancelled one bails cleanly), nor while a batch is open or an image
+	/// is in crop mode (its whole session undoes as one step).
 	pub fn mark(&mut self) {
-		if self.batching || self.editing.as_ref().is_some_and(|e| e.fresh) {
+		if self.batching || self.cropping.is_some() || self.editing.as_ref().is_some_and(|e| e.fresh)
+		{
 			return;
 		}
 		self.history.mark();
@@ -240,6 +340,7 @@ impl Core {
 	/// Takes back the newest undo step; whether there was one.
 	pub fn undo(&mut self) -> bool {
 		self.editing = None;
+		self.cropping = None;
 		let Some(change) = self.history.undo() else {
 			return false;
 		};
@@ -250,6 +351,7 @@ impl Core {
 	/// Repeats the newest undone step; whether there was one.
 	pub fn redo(&mut self) -> bool {
 		self.editing = None;
+		self.cropping = None;
 		let Some(change) = self.history.redo() else {
 			return false;
 		};
@@ -270,6 +372,9 @@ impl Core {
 			.is_some_and(|e| doc.shape(e.id).is_none())
 		{
 			self.editing = None;
+		}
+		if self.cropping.is_some_and(|id| doc.shape(id).is_none()) {
+			self.cropping = None;
 		}
 	}
 
@@ -449,6 +554,25 @@ impl Core {
 		self.leaf_at(p).map(|id| self.selectable(id))
 	}
 
+	/// The smallest unlocked shape whose closed outline holds page point
+	/// `p`, as selectable at the current group level: where nothing hits
+	/// ([`Self::shape_at`]), a click inside a hollow shape selects it.
+	#[must_use]
+	pub fn hollow_at(&self, p: DVec2) -> Option<Id> {
+		self
+			.candidates(p, 0.0)
+			.into_iter()
+			.filter(|&id| !self.locked(id))
+			.filter(|&id| {
+				self
+					.skeleton(id)
+					.is_some_and(|s| s.within(self.doc.transform(id).inverse().transform_point2(p)))
+			})
+			.filter_map(|id| Some((id, self.page_frame(id)?)))
+			.min_by(|(_, a), (_, b)| (a.w * a.h).total_cmp(&(b.w * b.h)))
+			.map(|(id, _)| self.selectable(id))
+	}
+
 	/// Shape `id`'s hit geometry, local; `None` when it is absent. Built once
 	/// per version of the shape and shared until it changes.
 	#[must_use]
@@ -592,49 +716,14 @@ impl Core {
 		self.prune();
 	}
 
-	/// Starts editing `id`'s text in place.
+	/// Starts editing `id`'s text in place. An existing shape's edit starts
+	/// a new undo step, so what is typed undoes as one; a `fresh` shape's
+	/// joins the step that created it.
 	pub fn begin_edit(&mut self, id: Id, fresh: bool) {
-		let Some(shape) = self.doc.shape(id) else {
-			return;
-		};
-		let m = self.doc.transform(id);
-		let look = self.doc.meta().look;
-		let (text, style, area, width, fit) = match &shape.kind {
-			Kind::Text(t) => {
-				let area = geom::frame(shape);
-				(t.text.clone(), t.style, area, (!t.autosize).then_some(area.w), false)
-			},
-			Kind::Geo(g) if !g.form.is_open() => {
-				let area = geom::text_box(shape).unwrap_or_default();
-				(g.label.text.clone(), g.label.style, area, Some(area.w), true)
-			},
-			Kind::Polygon(p) => {
-				let area = geom::text_box(shape).unwrap_or_default();
-				(p.label.text.clone(), p.label.style, area, Some(area.w), true)
-			},
-			Kind::Arrow(a) => {
-				let style = TextStyle {
-					color: a.stroke.color,
-					size: ARROW_LABEL_SIZE,
-					bold: true,
-					..TextStyle::default()
-				};
-				let at = geom::arrow_label_at(a);
-				let area = geom::label_box(a).unwrap_or_else(|| Rect::new(at.x, at.y, 0.0, 0.0));
-				(a.label.clone(), style, area, None, false)
-			},
-			_ => return,
-		};
-		self.editing = Some(Editing {
-			id,
-			text,
-			style,
-			look,
-			corners: area.corners().map(|c| m.transform_point2(c)),
-			width,
-			fit,
-			fresh,
-		});
+		if !fresh {
+			self.mark();
+		}
+		self.editing = super::edit::open(self, id, fresh);
 	}
 
 	/// Asks the host for something.
@@ -655,35 +744,99 @@ impl Core {
 			let corners = self.corners(first)?;
 			let m = self.doc.transform(first);
 			return Some(match &shape.kind {
-				Kind::Line(l) => Selection {
+				Kind::Line(l) if handles => {
+					let page = |p: DVec2| m.transform_point2(p);
+					let points = geom::line_points(l);
+					let adds = geom::line_midpoints(l)
+						.into_iter()
+						.zip(points.windows(2))
+						.map(|(mid, span)| {
+							(span[0].distance(span[1]) * self.camera.zoom >= ADD_SPAN_PX)
+								.then(|| page(mid))
+						})
+						.collect();
+					Selection {
+						corners,
+						resize: false,
+						wrap: false,
+						rotate: false,
+						ends: Some([l.start, l.end].map(page)),
+						bend: None,
+						vertices: l.waypoints.iter().map(|&p| page(p)).collect(),
+						adds,
+						clones: false,
+					}
+				},
+				Kind::Line(_) => Selection {
 					corners,
 					resize: false,
+					wrap: false,
 					rotate: false,
-					ends: handles.then(|| [l.start, l.end].map(|p| m.transform_point2(p))),
+					ends: None,
 					bend: None,
+					vertices: Vec::new(),
+					adds: Vec::new(),
+					clones: false,
 				},
 				Kind::Arrow(a) => Selection {
 					corners,
 					resize: false,
+					wrap: false,
 					rotate: false,
 					ends: handles.then(|| [a.start.point, a.end.point].map(|p| m.transform_point2(p))),
-					bend: (handles && a.route != crate::model::Route::Straight)
-						.then(|| m.transform_point2(geom::control(a))),
+					bend: handles
+						.then(|| geom::bend_handle(a))
+						.flatten()
+						.filter(|_| {
+							a.route != Route::Straight
+								|| a.start.point.distance(a.end.point) * self.camera.zoom
+									>= STRAIGHT_BEND_PX
+						})
+						.map(|p| m.transform_point2(p)),
+					vertices: Vec::new(),
+					adds: Vec::new(),
+					clones: false,
 				},
 				// A bracket's frame runs along its open side: pad the box so
 				// it does not read as a closed outline.
 				Kind::Geo(g) if g.form.is_open() => Selection {
-					corners: padded(corners, OPEN_FORM_PAD / self.camera.zoom.max(f64::MIN_POSITIVE)),
-					resize:  handles,
-					rotate:  handles,
-					ends:    None,
-					bend:    None,
+					corners:  padded(corners, OPEN_FORM_PAD / self.camera.zoom.max(f64::MIN_POSITIVE)),
+					resize:   handles,
+					wrap:     false,
+					rotate:   handles,
+					ends:     None,
+					bend:     None,
+					vertices: Vec::new(),
+					adds:     Vec::new(),
+					clones:   false,
 				},
-				_ => Selection { corners, resize: handles, rotate: handles, ends: None, bend: None },
+				_ => Selection {
+					corners,
+					resize: handles,
+					wrap: matches!(shape.kind, Kind::Text(_)),
+					rotate: handles,
+					ends: None,
+					bend: None,
+					vertices: Vec::new(),
+					adds: Vec::new(),
+					clones: handles
+						&& !self.locked(first)
+						&& matches!(&shape.kind, Kind::Geo(g) if g.form == Form::Note),
+				},
 			});
 		}
 		let corners = self.box_corners(ids)?;
-		Some(Selection { corners, resize: handles, rotate: handles, ends: None, bend: None })
+		Some(Selection {
+			corners,
+			resize: handles,
+			wrap: false,
+			rotate: handles,
+			ends: None,
+			bend: None,
+			vertices: Vec::new(),
+			adds: Vec::new(),
+			clones: false,
+		})
 	}
 
 	/// The selection box's page corners: oriented when every shape shares

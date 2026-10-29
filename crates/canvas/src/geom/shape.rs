@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
 	ink,
-	model::{Bind, Color, Curve, Form, Kind, Look, Pen, Shape, Stroke},
+	model::{Bind, Color, Curve, FillStyle, Form, Kind, Look, Pen, Shape, Stroke, Swatch},
 };
 
 /// Flattening tolerance of outlines used for hit tests and bindings.
@@ -140,7 +140,9 @@ pub(super) fn ellipse_path(a: DVec2, b: DVec2) -> Path {
 /// The vertices of a straight-sided form in its `w`×`h` box.
 fn form_vertices(form: Form, w: f64, h: f64) -> Vec<DVec2> {
 	match form {
-		Form::Rect => vec![DVec2::ZERO, DVec2::new(w, 0.0), DVec2::new(w, h), DVec2::new(0.0, h)],
+		Form::Rect | Form::Note => {
+			vec![DVec2::ZERO, DVec2::new(w, 0.0), DVec2::new(w, h), DVec2::new(0.0, h)]
+		},
 		Form::Diamond => vec![
 			DVec2::new(w * 0.5, 0.0),
 			DVec2::new(w, h * 0.5),
@@ -346,11 +348,11 @@ fn passes_path(passes: &[sketch::Stroke]) -> Path {
 	path
 }
 
-/// Hachure fill segments as one stroked part.
-fn hachure_part(rng: &mut Rng, vertices: &[DVec2], fill: Color, width: f32) -> Part {
+/// Hachure fill segments at `angle` as one stroked part.
+fn hachure_part(rng: &mut Rng, vertices: &[DVec2], fill: Color, width: f32, angle: f64) -> Part {
 	let gap = (f64::from(width) * 4.0).max(4.0);
 	let mut path = Path::default();
-	for (a, b) in sketch::hachure(rng, vertices, gap, sketch::HACHURE_ANGLE) {
+	for (a, b) in sketch::hachure(rng, vertices, gap, angle) {
 		path.move_to(a).line_to(b);
 	}
 	Part {
@@ -364,25 +366,59 @@ fn hachure_part(rng: &mut Rng, vertices: &[DVec2], fill: Color, width: f32) -> P
 	}
 }
 
+/// The parts that fill `clean` in `color` and `style`, under the outline.
+///
+/// The color ([`FillStyle::Solid`]) and the paper ([`FillStyle::Semi`])
+/// fill the whole shape in every look, as tldraw's and Excalidraw's solid
+/// fills do under their hand-drawn outlines. [`FillStyle::Pattern`] lays
+/// lines over a faint tint: crisp hatching, or hand-drawn hachure when
+/// sketched (`hand`: the RNG and the vertices the hachure clips to, the
+/// outline width).
+fn fill_parts(
+	parts: &mut Vec<Part>,
+	clean: &Path,
+	hand: Option<(&mut Rng, &[DVec2], f32)>,
+	color: Color,
+	style: FillStyle,
+) {
+	match style {
+		FillStyle::Semi => {
+			let paper = Color::Swatch(Swatch::PAPER);
+			parts.push(Part { path: clean.clone(), paint: Paint::Fill(paper) });
+		},
+		FillStyle::Solid => parts.push(Part { path: clean.clone(), paint: Paint::Fill(color) }),
+		FillStyle::Pattern => {
+			parts.push(Part { path: clean.clone(), paint: Paint::Tint(color) });
+			parts.push(match hand {
+				Some((rng, vertices, width)) => {
+					hachure_part(rng, vertices, color, width, sketch::HACHURE_ANGLE)
+				},
+				None => Part { path: clean.clone(), paint: Paint::Hatch(color) },
+			});
+		},
+	}
+}
+
 /// A closed, optionally filled outline: clean as fill + stroke, sketch as
-/// hachure + wobbly passes (outline drawn from the RNG first, as in TS).
+/// hand fill + wobbly passes (outline drawn from the RNG first, as in TS).
 fn closed_parts(
 	parts: &mut Vec<Part>,
 	clean: Path,
 	sketch_passes: Option<(Rng, Vec<sketch::Stroke>, Vec<DVec2>)>,
 	stroke: &Stroke,
-	fill: Option<Color>,
+	fill: Option<(Color, FillStyle)>,
 ) {
 	match sketch_passes {
 		None => {
-			if let Some(fill) = fill {
-				parts.push(Part { path: clean.clone(), paint: Paint::Fill(fill) });
+			if let Some((color, style)) = fill {
+				fill_parts(parts, &clean, None, color, style);
 			}
 			parts.push(Part { path: clean, paint: stroke_paint(stroke) });
 		},
 		Some((mut rng, passes, vertices)) => {
-			if let Some(fill) = fill {
-				parts.push(hachure_part(&mut rng, &vertices, fill, stroke.width));
+			if let Some((color, style)) = fill {
+				let hand = Some((&mut rng, vertices.as_slice(), stroke.width));
+				fill_parts(parts, &clean, hand, color, style);
 			}
 			parts.push(Part { path: passes_path(&passes), paint: stroke_paint(stroke) });
 		},
@@ -394,7 +430,7 @@ pub(super) fn frame(shape: &Shape) -> Rect {
 		Kind::Geo(g) => Rect::new(0.0, 0.0, g.w, g.h),
 		Kind::Text(t) => Rect::new(0.0, 0.0, t.w, t.h),
 		Kind::Image(i) => Rect::new(0.0, 0.0, i.w, i.h),
-		Kind::Line(l) => Rect::from_points([l.start, l.end]).unwrap_or_default(),
+		Kind::Line(l) => Rect::from_points(arrow::line_line(l).points).unwrap_or_default(),
 		Kind::Arrow(a) => Rect::from_points(route_line(a).points).unwrap_or_default(),
 		Kind::Polygon(p) => Rect::from_points(p.points.iter().copied()).unwrap_or_default(),
 		Kind::Curve(c) => Rect::from_points(
@@ -412,6 +448,7 @@ pub(super) fn bounds(shape: &Shape) -> Rect {
 	let stroked =
 		|rect: Rect, stroke: &Stroke| rect.inflate(f64::from(stroke.width) * 0.5 + sketch::MARGIN);
 	match &shape.kind {
+		Kind::Geo(g) if g.form == Form::Note => frame(shape).inflate(super::NOTE_LIFT_REACH),
 		Kind::Geo(g) => stroked(frame(shape), &g.stroke),
 		Kind::Polygon(p) => stroked(frame(shape), &p.stroke),
 		Kind::Curve(c) => stroked(frame(shape), &c.stroke),
@@ -444,11 +481,20 @@ pub(super) fn outline(shape: &Shape, look: Look) -> Outline {
 	let mut parts = Vec::new();
 	let (mut alpha, mut blend) = (1.0, Blend::Normal);
 	match &shape.kind {
+		// Paper without an outline, clean in every look (its shadows are the
+		// renderer's and exporter's: [`super::NOTE_LIFT`]).
+		Kind::Geo(g) if g.form == Form::Note => {
+			parts
+				.push(Part { path: form_path(g.form, g.w, g.h), paint: Paint::Note(g.stroke.color) });
+		},
 		Kind::Geo(g) => {
 			let clean = form_path(g.form, g.w, g.h);
 			let rim = form_rim(g.form, g.w, g.h);
 			let passes = sketchy.then(|| {
-				let mut rng = Rng::new(sketch::seed(shape.id, [g.form as u8 as f64, g.w, g.h]));
+				// Seeded by identity and form, not size: a box resized (or grown
+				// by its label as it is typed) keeps its hand, as in tldraw and
+				// Excalidraw, instead of wobbling anew every frame.
+				let mut rng = Rng::new(sketch::seed(shape.id, [g.form as u8 as f64]));
 				let vertices = form_vertices(g.form, g.w, g.h);
 				let mut passes = match g.form {
 					Form::Ellipse => sketch::ellipse(&mut rng, g.w, g.h, 1.0),
@@ -461,7 +507,10 @@ pub(super) fn outline(shape: &Shape, look: Look) -> Outline {
 				}
 				(rng, passes, vertices)
 			});
-			let fill = g.fill.filter(|_| !g.form.is_open());
+			let fill = g
+				.fill
+				.filter(|_| !g.form.is_open())
+				.map(|c| (c, g.fill_style));
 			let sketched = passes.is_some();
 			closed_parts(&mut parts, clean, passes, &g.stroke, fill);
 			if let Some(rim) = rim.filter(|_| !sketched) {
@@ -475,11 +524,15 @@ pub(super) fn outline(shape: &Shape, look: Look) -> Outline {
 				let passes = sketch::polygon(&mut rng, &p.points, 1.0);
 				(rng, passes, p.points.clone())
 			});
-			closed_parts(&mut parts, Path::polyline(&p.points, true), passes, &p.stroke, p.fill);
+			let fill = p.fill.map(|c| (c, p.fill_style));
+			closed_parts(&mut parts, Path::polyline(&p.points, true), passes, &p.stroke, fill);
 		},
 		Kind::Curve(c) => {
 			let path = curve_path(c);
-			let fill = c.fill.filter(|_| c.closed && c.points.len() >= 3);
+			let fill = c
+				.fill
+				.filter(|_| c.closed && c.points.len() >= 3)
+				.map(|color| (color, c.fill_style));
 			let passes = sketchy.then(|| {
 				let points = sample(&path);
 				let mut rng =
@@ -494,11 +547,11 @@ pub(super) fn outline(shape: &Shape, look: Look) -> Outline {
 			}
 		},
 		Kind::Line(l) => {
-			let points = [l.start, l.end];
-			parts.push(open_part(shape, &points, &Path::polyline(&points, false), &l.stroke, sketchy));
+			let points = arrow::line_points(l);
+			parts.push(open_part(shape, &points, &arrow::line_path(l), &l.stroke, sketchy));
 			let size = arrow::head_size(&l.heads, l.stroke.width);
 			parts.extend(
-				arrow::heads(&points, &l.heads, size)
+				arrow::heads(&arrow::line_line(l).points, &l.heads, size)
 					.iter()
 					.flatten()
 					.map(|h| h.part(l.stroke.color, l.stroke.width)),
@@ -517,6 +570,15 @@ pub(super) fn outline(shape: &Shape, look: Look) -> Outline {
 			);
 		},
 		Kind::Ink(i) => {
+			// A loop's fill lies under the stroke, inside its center line.
+			if let (Some(color), Some(ring)) = (i.fill, ink::ring(i)) {
+				let clean = Path::polyline(&ring, true);
+				let mut rng = sketchy.then(|| Rng::new(sketch::seed(shape.id, [f64::from(i.size)])));
+				let hand = rng
+					.as_mut()
+					.map(|rng| (rng, ring.as_slice(), (i.size * 0.5).max(0.5)));
+				fill_parts(&mut parts, &clean, hand, color, i.fill_style);
+			}
 			parts.push(Part { path: ink::outline(i), paint: Paint::Fill(i.color) });
 			if i.pen == Pen::Highlighter {
 				(alpha, blend) = (HIGHLIGHTER_ALPHA, Blend::Multiply);
@@ -554,6 +616,9 @@ struct Contour {
 	edge:   bool,
 	/// What a point inside a closed contour hits, if anything.
 	inside: Option<Hit>,
+	/// Whether the eraser erases it from inside too (an ink loop's fill
+	/// does not: ink is erased by its stroke).
+	rubs:   bool,
 }
 
 /// A shape's geometry as hit tests, brushes and the eraser measure it.
@@ -746,14 +811,18 @@ impl Skeleton {
 			c.line
 				.edges()
 				.any(|(p, q)| segment_segment_distance(a, b, p, q) <= reach)
-				|| (c.inside.is_some() && c.line.closed && polygon_contains(&c.line.points, a))
+				|| (c.rubs
+					&& c.inside.is_some()
+					&& c.line.closed
+					&& polygon_contains(&c.line.points, a))
 		})
 	}
 }
 
 /// A shape's hit contours and the half stroke width around them.
 fn contours(shape: &Shape) -> (Vec<Contour>, f64) {
-	let edge = |line: Polyline, inside: Option<Hit>| Contour { line, edge: true, inside };
+	let edge =
+		|line: Polyline, inside: Option<Hit>| Contour { line, edge: true, inside, rubs: true };
 	let solid = |yes: bool| yes.then_some(Hit::Inside);
 	let half = |s: &Stroke| f64::from(s.width) * 0.5;
 	let heads = |points: &[DVec2], heads, stroke: &Stroke| {
@@ -770,7 +839,11 @@ fn contours(shape: &Shape) -> (Vec<Contour>, f64) {
 	let rect = |w, h| Polyline { points: form_vertices(Form::Rect, w, h), closed: true };
 	match &shape.kind {
 		Kind::Geo(g) => {
-			let inside = solid(!g.form.is_open() && (g.fill.is_some() || !g.label.text.is_empty()));
+			// A note is paper all over, empty or not.
+			let inside = solid(
+				!g.form.is_open()
+					&& (g.fill.is_some() || !g.label.text.is_empty() || g.form == Form::Note),
+			);
 			let contours = form_contours(g.form, g.w, g.h)
 				.into_iter()
 				.map(|l| {
@@ -794,9 +867,9 @@ fn contours(shape: &Shape) -> (Vec<Contour>, f64) {
 			(contours, half(&c.stroke))
 		},
 		Kind::Line(l) => {
-			let points = [l.start, l.end];
-			let mut contours = vec![edge(Polyline { points: points.to_vec(), closed: false }, None)];
-			contours.extend(heads(&points, &l.heads, &l.stroke));
+			let line = arrow::line_line(l);
+			let mut contours = heads(&line.points, &l.heads, &l.stroke);
+			contours.push(edge(line, None));
 			(contours, half(&l.stroke))
 		},
 		Kind::Arrow(a) => {
@@ -805,17 +878,35 @@ fn contours(shape: &Shape) -> (Vec<Contour>, f64) {
 			contours.push(edge(line, None));
 			if let Some(label) = arrow::label_box(a) {
 				let line = Polyline { points: label.corners().to_vec(), closed: true };
-				contours.push(Contour { line, edge: false, inside: Some(Hit::Inside) });
+				contours.push(Contour { line, edge: false, inside: Some(Hit::Inside), rubs: true });
 			}
 			(contours, half(&a.stroke))
 		},
 		Kind::Ink(i) => {
-			let line = Polyline { points: ink::centerline(i), closed: false };
-			(vec![edge(line, None)], f64::from(i.size) * 0.5)
+			let pad = f64::from(i.size) * 0.5;
+			let Some(points) = ink::ring(i) else {
+				let line = Polyline { points: ink::centerline(i), closed: false };
+				return (vec![edge(line, None)], pad);
+			};
+			let line = Polyline { points, closed: true };
+			let inside = solid(i.fill.is_some());
+			(vec![Contour { line, edge: true, inside, rubs: false }], pad)
 		},
 		Kind::Text(t) => (vec![edge(rect(t.w, t.h), Some(Hit::Inside))], 0.0),
 		Kind::Image(i) => (vec![edge(rect(i.w, i.h), Some(Hit::Inside))], 0.0),
 		Kind::Group => (Vec::new(), 0.0),
+	}
+}
+
+pub(super) fn perfect_aspect(form: Form) -> Option<f64> {
+	use std::f64::consts::PI;
+	match form {
+		Form::Rect | Form::Ellipse | Form::Diamond | Form::Note => Some(1.0),
+		// Equilateral: as tall as √3/2 of its width.
+		Form::Triangle | Form::Hexagon => Some(2.0 / 3.0_f64.sqrt()),
+		// A regular star's box: its width over its height.
+		Form::Star => Some(2.0 * (0.1 * PI).cos() / (1.0 + (0.2 * PI).cos())),
+		Form::Parallelogram | Form::Cylinder | Form::Pill | Form::Bracket | Form::Brace => None,
 	}
 }
 
@@ -840,13 +931,10 @@ pub(super) fn text_box(shape: &Shape) -> Option<Rect> {
 					let s = parallelogram_lean(w, h) * 0.5;
 					(DVec2::new(s, 0.0), DVec2::new(w - s, h))
 				},
-				// Over the inner pentagon: the points are too thin for text.
-				Form::Star => {
-					return Rect::from_points([
-						DVec2::new(w * 0.25, h * 0.34),
-						DVec2::new(w * 0.75, h * 0.72),
-					]);
-				},
+				// Over the inner pentagon (0.38 of the width at its widest),
+				// from the arms' line (0.38 of the height) down: the points are
+				// too thin for text.
+				Form::Star => (DVec2::new(w * 0.3, h * 0.38), DVec2::new(w * 0.7, h * 0.72)),
 				Form::Cylinder => {
 					let e = cylinder_cap(w, h);
 					(DVec2::new(0.0, e * 2.0), DVec2::new(w, h - e))
@@ -860,15 +948,230 @@ pub(super) fn text_box(shape: &Shape) -> Option<Rect> {
 				_ => (DVec2::ZERO, DVec2::new(w, h)),
 			};
 			let f = Rect::from_points([a, b]).unwrap_or_default();
-			Some(f.inflate(-label_padding(&f)))
+			let pad = if g.form == Form::Note {
+				NOTE_PADDING.min(f.w.min(f.h) * 0.25)
+			} else {
+				label_padding(&f)
+			};
+			Some(f.inflate(-pad))
 		},
-		Kind::Polygon(_) => {
+		Kind::Polygon(p) => {
 			let f = frame(shape);
+			let f = polygon_label_span(&p.points, &f).unwrap_or(f);
 			Some(f.inflate(-label_padding(&f)))
 		},
 		Kind::Text(_) => Some(frame(shape)),
 		_ => None,
 	}
+}
+
+/// The polygon's frame `f` narrowed to what lies inside its sides at a
+/// quarter, half and three quarters of its height (a slanted side takes
+/// its part of the width); `None` when no width is inside at all three.
+fn polygon_label_span(points: &[DVec2], f: &Rect) -> Option<Rect> {
+	let span = |t: f64| {
+		let y = f.y + f.h * t;
+		let n = points.len();
+		let xs = (0..n).filter_map(|i| {
+			let (a, b) = (points[i], points[(i + 1) % n]);
+			((a.y <= y) != (b.y <= y)).then(|| a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x))
+		});
+		xs.fold(None, |s: Option<(f64, f64)>, x| {
+			Some(s.map_or((x, x), |(lo, hi)| (lo.min(x), hi.max(x))))
+		})
+	};
+	let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
+	for t in [0.25, 0.5, 0.75] {
+		let (l, h) = span(t)?;
+		lo = lo.max(l);
+		hi = hi.min(h);
+	}
+	(hi > lo).then(|| Rect::new(lo, f.y, hi - lo, f.h))
+}
+
+/// A label box is at least this many font sizes wide.
+const LABEL_MIN_EMS: f64 = 2.0;
+/// A sticky note's label padding (tldraw's), page units: at most a quarter
+/// of its shorter side.
+const NOTE_PADDING: f64 = 16.0;
+/// A label fits when the box is at most this short of its text (page
+/// units).
+const LABEL_SLACK: f64 = 0.01;
+
+/// The label text and font size of a shape that wraps a label in its box.
+fn label_of(shape: &Shape) -> Option<(&str, f32)> {
+	match &shape.kind {
+		Kind::Geo(g) if !g.form.is_open() => Some((&g.label.text, g.label.style.size)),
+		Kind::Polygon(p) => Some((&p.label.text, p.label.style.size)),
+		_ => None,
+	}
+}
+
+/// The width and height a labelled form keeps in proportion as its label
+/// grows it: the forms whose label box is a small part of their box (grown
+/// one way only they would stretch thin around it). `None`: it grows down.
+fn even_growth(shape: &Shape) -> Option<(f64, f64)> {
+	match &shape.kind {
+		Kind::Geo(g)
+			if matches!(
+				g.form,
+				Form::Ellipse | Form::Diamond | Form::Triangle | Form::Hexagon | Form::Star
+			) && g.w.abs() > f64::EPSILON
+				&& g.h.abs() > f64::EPSILON =>
+		{
+			Some((g.w.abs(), g.h.abs()))
+		},
+		_ => None,
+	}
+}
+
+/// Grows `shape` by `by` page units along its local `x` (or `y`) axis as
+/// drawn: toward the far edge, or about the middle when `centered` (a
+/// negative `by` shrinks it back the same way). A mirrored box moves its
+/// origin so its drawn edges follow suit; a polygon stretches from its
+/// top-left.
+fn grow_axis(shape: &mut Shape, x: bool, by: f64, centered: bool) {
+	if by == 0.0 {
+		return;
+	}
+	let axis = usize::from(!x);
+	let mut shift = DVec2::ZERO;
+	match &mut shape.kind {
+		Kind::Geo(g) => {
+			let size = if x { &mut g.w } else { &mut g.h };
+			let back = if centered { by * 0.5 } else { 0.0 };
+			if *size < 0.0 {
+				*size -= by;
+				shift[axis] = by - back;
+			} else {
+				*size += by;
+				shift[axis] = -back;
+			}
+		},
+		Kind::Polygon(p) => {
+			let Some(f) = Rect::from_points(p.points.iter().copied()) else {
+				return;
+			};
+			let (lo, span) = if x { (f.x, f.w) } else { (f.y, f.h) };
+			if span <= f64::EPSILON {
+				return;
+			}
+			let k = (span + by) / span;
+			for q in &mut p.points {
+				q[axis] = lo + (q[axis] - lo) * k;
+			}
+		},
+		_ => return,
+	}
+	let shift = DVec2::from_angle(shape.rotation).rotate(shift);
+	shape.x += shift.x;
+	shape.y += shift.y;
+}
+
+/// Grows `shape` by `by` along one axis; a form that keeps its proportion
+/// ([`even_growth`]) grows the other axis to match, widening about its
+/// middle and deepening downward.
+fn grow(shape: &mut Shape, x: bool, by: f64) {
+	match even_growth(shape) {
+		Some((w, h)) if x => {
+			grow_axis(shape, true, by, true);
+			grow_axis(shape, false, by * h / w, false);
+		},
+		Some((w, h)) => {
+			grow_axis(shape, false, by, false);
+			grow_axis(shape, true, by * w / h, true);
+		},
+		None => grow_axis(shape, x, by, false),
+	}
+}
+
+/// Grows the label box along one axis until `need(width)` fits it: secant
+/// steps (the label box grows linearly with the shape between the
+/// outline's breakpoints), at most a few dozen.
+fn grow_label_axis(shape: &mut Shape, x: bool, need: &mut dyn FnMut(f64) -> f64) {
+	let extent = |shape: &Shape| text_box(shape).map(|b| if x { b.w } else { b.h });
+	let mut slope = 1.0;
+	let mut width = f64::NAN;
+	let mut wanted = 0.0;
+	for _ in 0..32 {
+		let Some(area) = text_box(shape) else {
+			return;
+		};
+		if area.w != width {
+			width = area.w;
+			wanted = need(width);
+		}
+		let have = if x { area.w } else { area.h };
+		let deficit = wanted - have;
+		if deficit.is_nan() || deficit <= LABEL_SLACK {
+			return;
+		}
+		let step = deficit / f64::clamp(slope, 0.05, 1.0);
+		grow(shape, x, step);
+		let Some(after) = extent(shape) else {
+			return;
+		};
+		slope = (after - have) / step;
+	}
+}
+
+/// A labelled shape's extent along its local axes: its box's `|w|`, `|h|`,
+/// a polygon's frame.
+fn extent(shape: &Shape) -> DVec2 {
+	if let Kind::Geo(g) = &shape.kind {
+		DVec2::new(g.w.abs(), g.h.abs())
+	} else {
+		let f = frame(shape);
+		DVec2::new(f.w, f.h)
+	}
+}
+
+/// What a labelled shape's label added to its extent (`Geo::grown`,
+/// `Polygon::grown`), to change.
+const fn grown_mut(shape: &mut Shape) -> Option<&mut DVec2> {
+	match &mut shape.kind {
+		Kind::Geo(g) => Some(&mut g.grown),
+		Kind::Polygon(p) => Some(&mut p.grown),
+		_ => None,
+	}
+}
+
+pub(super) fn fit_label(shape: &mut Shape, height: &mut dyn FnMut(f64) -> f64) -> bool {
+	let Some((text, size)) = label_of(shape) else {
+		return false;
+	};
+	let empty = text.trim().is_empty();
+	let min_w = f64::from(size) * LABEL_MIN_EMS;
+	let before = shape.clone();
+	let had = extent(shape);
+	let grown = grown_mut(shape)
+		.map_or(DVec2::ZERO, |g| *g)
+		.clamp(DVec2::ZERO, had);
+	// Back to the size it was given, undoing each axis as `grow` grew it.
+	let centered = even_growth(shape).is_some();
+	grow_axis(shape, true, -grown.x, centered);
+	grow_axis(shape, false, -grown.y, false);
+	let base = had - grown;
+	if !empty {
+		grow_label_axis(shape, true, &mut |_| min_w);
+		grow_label_axis(shape, false, height);
+	}
+	let grown = extent(shape) - base;
+	// What stretching a polygon there and back leaves is rounding.
+	let crumb = 1e-9 * base.max_element().max(1.0);
+	let grown = DVec2::select(grown.cmple(DVec2::splat(crumb)), DVec2::ZERO, grown);
+	if let Some(g) = grown_mut(shape) {
+		*g = grown;
+	}
+	// Undone and redone to the same size: rounding only.
+	let same = |a: f64, b: f64| (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0);
+	let (now, was) = (extent(shape), extent(&before));
+	if same(now.x, was.x) && same(now.y, was.y) && same(shape.x, before.x) && same(shape.y, before.y)
+	{
+		*shape = before;
+		return false;
+	}
+	*shape != before
 }
 
 pub(super) const fn can_bind(shape: &Shape) -> bool {
@@ -894,11 +1197,11 @@ fn bind_outline(shape: &Shape) -> Vec<DVec2> {
 	}
 }
 
-pub(super) fn bind_at(target: &Shape, p: DVec2, zoom: f64) -> (DVec2, bool) {
+pub(super) fn anchor_at(target: &Shape, p: DVec2, zoom: f64) -> DVec2 {
 	let f = frame(target);
 	let zone = (0.15 * f.w.min(f.h)).clamp(4.0, 16.0) / zoom.max(f64::MIN_POSITIVE);
 	if p.distance(f.center()) <= zone {
-		return (DVec2::splat(0.5), false);
+		return DVec2::splat(0.5);
 	}
 	let axis = |v: f64, lo: f64, size: f64| {
 		if size > 0.0 {
@@ -907,7 +1210,7 @@ pub(super) fn bind_at(target: &Shape, p: DVec2, zoom: f64) -> (DVec2, bool) {
 			0.5
 		}
 	};
-	(DVec2::new(axis(p.x, f.x, f.w), axis(p.y, f.y, f.h)), true)
+	DVec2::new(axis(p.x, f.x, f.w), axis(p.y, f.y, f.h))
 }
 
 pub(super) fn bind_point(target: &Shape, bind: &Bind, toward: DVec2, gap: f64) -> DVec2 {
@@ -916,15 +1219,20 @@ pub(super) fn bind_point(target: &Shape, bind: &Bind, toward: DVec2, gap: f64) -
 	if bind.precise {
 		return from;
 	}
-	let dir = (toward - from).try_normalize().unwrap_or(DVec2::X);
-	let Some(exit) =
-		ray_exit(from, dir, &bind_outline(target)).or_else(|| ray_exit(from, dir, &f.corners()))
+	let length = toward.distance(from);
+	let Some(dir) = (toward - from).try_normalize() else {
+		return from;
+	};
+	// Where the way in from `toward` first meets the outline; from inside
+	// the shape there is none and the end stays on its anchor.
+	let Some(edge) =
+		ray_exit(toward, -dir, &bind_outline(target)).filter(|p| p.distance(toward) <= length + 1e-9)
 	else {
 		return from;
 	};
 	// Off the outline toward the other end, never past half the way there.
-	let room = (toward - exit).dot(dir).max(0.0) * 0.5;
-	exit + dir * gap.min(room)
+	let room = (toward - edge).dot(dir).max(0.0) * 0.5;
+	edge + dir * gap.min(room)
 }
 
 pub(super) fn bind_gap(target: &Shape, width: f32) -> f64 {

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::freehand::Opts;
-use crate::model::{Color, Easing, Ink, InkPoint, Pen, Pressure};
+use crate::model::{Color, Easing, FillStyle, Ink, InkPoint, Pen, Pressure};
 
 /// The highlighter is this many times wider than the chosen size.
 pub const HIGHLIGHTER_SCALE: f32 = 3.0;
@@ -112,6 +112,9 @@ impl Params {
 			streamline: self.streamline,
 			easing: self.easing,
 			nib: self.nib,
+			closed: false,
+			fill: None,
+			fill_style: FillStyle::Solid,
 		}
 	}
 

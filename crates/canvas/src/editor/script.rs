@@ -186,7 +186,31 @@ impl Batch<'_> {
 			Make::Geo { form, rect, label: text } => {
 				let (w, h) = (rect.w.max(MIN_EXTENT), rect.h.max(MIN_EXTENT));
 				let fill = s.fill.filter(|_| !form.is_open());
-				let geo = Geo { form, w, h, stroke, fill, label: label(text) };
+				let geo = if form == Form::Note {
+					// A note in the note tool's own color and label size.
+					let style = TextStyle { size: s.note_size, ..s.text };
+					Geo {
+						form,
+						w,
+						h,
+						stroke: Stroke { color: s.note, ..stroke },
+						fill: None,
+						label: Label { text, style },
+						fill_style: Default::default(),
+						grown: DVec2::ZERO,
+					}
+				} else {
+					Geo {
+						form,
+						w,
+						h,
+						stroke,
+						fill,
+						label: label(text),
+						fill_style: s.fill_style,
+						grown: DVec2::ZERO,
+					}
+				};
 				(Kind::Geo(geo), rect.min())
 			},
 			Make::Text { at, text, width } => {
@@ -214,16 +238,34 @@ impl Batch<'_> {
 					stroke,
 					heads: s.heads,
 					label: label.trim().to_owned(),
+					label_at: 0.5,
 				};
 				(Kind::Arrow(arrow), tail)
 			},
 			Make::Line { from, to } => {
-				let line = Line { start: DVec2::ZERO, end: to - from, stroke, heads: Heads::default() };
+				let line = Line {
+					start: DVec2::ZERO,
+					end: to - from,
+					stroke,
+					heads: Heads::default(),
+					waypoints: Vec::new(),
+					spline: false,
+				};
 				(Kind::Line(line), from)
 			},
 			Make::Polygon { points, label: text } => {
 				let (origin, points) = local(&points, 3, "a polygon takes three or more points")?;
-				(Kind::Polygon(Polygon { points, stroke, fill: s.fill, label: label(text) }), origin)
+				(
+					Kind::Polygon(Polygon {
+						points,
+						stroke,
+						fill: s.fill,
+						label: label(text),
+						fill_style: s.fill_style,
+						grown: DVec2::ZERO,
+					}),
+					origin,
+				)
 			},
 			Make::Curve { points, closed } => {
 				let (min, why) = if closed {
@@ -233,7 +275,7 @@ impl Batch<'_> {
 				};
 				let (origin, points) = local(&points, min, why)?;
 				let fill = s.fill.filter(|_| closed);
-				(Kind::Curve(Curve { points, closed, stroke, fill }), origin)
+				(Kind::Curve(Curve { points, closed, stroke, fill, fill_style: s.fill_style }), origin)
 			},
 			Make::Ink { points, pen } => {
 				let (origin, points) = local(&points, 1, "a stroke takes one or more points")?;

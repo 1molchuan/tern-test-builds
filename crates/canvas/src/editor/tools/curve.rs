@@ -23,13 +23,20 @@ impl CurveTool {
 			closed,
 			stroke: stroke(core),
 			fill: core.style.fill.filter(|_| closed),
+			fill_style: core.style.fill_style,
 		})
 	}
 
+	/// Shows the draft, closed while the pointer rests on the first anchor.
 	fn show(&mut self, core: &mut Core) {
-		self
-			.clicks
-			.show(core, |core, points| Self::kind(core, points, false));
+		let closing =
+			self.clicks.cursor.is_some() && self.clicks.cursor == self.clicks.points.first().copied();
+		self.clicks.show(core, |core, mut points| {
+			if closing {
+				points.pop();
+			}
+			Self::kind(core, points, closing)
+		});
 	}
 
 	/// Ends the curve (`closed` when it ended on its first anchor): two or
@@ -57,14 +64,15 @@ impl Gesture for CurveTool {
 			self.close(core, false);
 			return;
 		}
-		self.clicks.points.push(input.page);
+		let at = self.clicks.aim(core, input, usize::MAX);
+		self.clicks.points.push(at);
 		self.clicks.cursor = None;
 		self.show(core);
 	}
 
 	fn moved(&mut self, core: &mut Core, input: Input<'_>) {
 		if self.busy() {
-			self.clicks.cursor = Some(input.page);
+			self.clicks.cursor = Some(self.clicks.aim(core, input, 3));
 			self.show(core);
 		}
 	}
@@ -170,6 +178,25 @@ mod tests {
 		assert_eq!(core.selection, vec![shape.id]);
 		assert!(tool.created());
 		assert!(core.overlay.previews.is_empty());
+	}
+
+	#[test]
+	fn the_draft_shows_closed_while_the_pointer_rests_on_the_first_anchor() {
+		let closed = |core: &Core| match &core.overlay.previews[0].shape.kind {
+			Kind::Curve(c) => (c.closed, c.points.len()),
+			other => panic!("a curve draft, got {other:?}"),
+		};
+		let mut core = core();
+		let mut tool = CurveTool::default();
+		click(&mut tool, &mut core, 0.0, 0.0, 1);
+		click(&mut tool, &mut core, 100.0, 0.0, 1);
+		feed(&mut tool, &mut core, 'm', &mouse(4.0, 3.0, 0.0));
+		assert_eq!(closed(&core), (false, 3), "two anchors cannot close");
+		click(&mut tool, &mut core, 50.0, 90.0, 1);
+		feed(&mut tool, &mut core, 'm', &mouse(4.0, 3.0, 0.0));
+		assert_eq!(closed(&core), (true, 3));
+		feed(&mut tool, &mut core, 'm', &mouse(40.0, 40.0, 0.0));
+		assert_eq!(closed(&core), (false, 4));
 	}
 
 	#[test]

@@ -54,7 +54,8 @@ pub use self::{
 	emit::{GREEK_ALPHA, GREEK_MIN_PX, GREEK_PX, INK_LOD_PX},
 	entry::{ARROW_LABEL_PAD, ARROW_LABEL_RADIUS, ARROW_LABEL_SIZE},
 	overlay::{
-		BEND_RADIUS, END_RADIUS, HANDLE, ROTATE_OFFSET, ROTATE_RADIUS, resize_handles, rotate_handle,
+		ADD_RADIUS, BEND_RADIUS, CLONE_RADIUS, END_RADIUS, HANDLE, ROTATE_OFFSET, ROTATE_RADIUS,
+		clone_handles, crop_leg, resize_handles, rotate_handle,
 	},
 	paper::SPACING as PAPER_SPACING,
 	tiles::TILE,

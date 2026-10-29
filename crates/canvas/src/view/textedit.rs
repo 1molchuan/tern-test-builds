@@ -2,9 +2,12 @@
 //! [`Editor::editing`](crate::editor::Editor::editing), set in the face,
 //! size, weight, alignment and color the renderer draws the text in, with
 //! no padding or border, so it wraps exactly where the committed text will.
-//! IME, spelling and the text-field keys come with the textarea. Esc
-//! cancels (the edit is closed before anything can blur and commit it), ⌘⏎
-//! or a press outside commits.
+//! IME, spelling and the text-field keys come with the textarea. Every
+//! change goes into the document as it is typed, so the shape's box, bound
+//! arrows and other windows follow live; Esc, ⌘⏎, a press outside or
+//! losing focus end the edit keeping the text (as tldraw and Freeform do;
+//! the edit is closed before the blur its own focus change causes), and
+//! undo takes the edit back as one step.
 
 use std::fmt::Write as _;
 
@@ -14,7 +17,7 @@ use stencil_ui::{EventKind, Key, NodeId, Ui};
 
 use super::{CanvasHost, Inner, Measurer, inner_of, settle};
 use crate::{
-	editor::Editing,
+	editor::{Editing, Side},
 	model::{Align, Color, Look, VAlign},
 	text,
 	theme::Theme,
@@ -23,9 +26,11 @@ use crate::{
 /// Wires the textarea's handlers.
 pub(super) fn wire<A: CanvasHost>(ui: &mut Ui<A>, area: NodeId, key: u64) {
 	ui.on(area, EventKind::Input, move |app: &mut A, _| {
-		if let Some(inner) = inner_of(app, key) {
-			place(app.ui(), &inner);
-		}
+		let Some(inner) = inner_of(app, key) else {
+			return;
+		};
+		retype(app.ui(), &inner);
+		settle(app, &inner, false);
 	});
 	ui.on(area, EventKind::KeyDown, move |app: &mut A, ev| {
 		let Some(inner) = inner_of(app, key) else {
@@ -36,18 +41,41 @@ pub(super) fn wire<A: CanvasHost>(ui: &mut Ui<A>, area: NodeId, key: u64) {
 		} else {
 			ev.mods.ctrl
 		};
-		match ev.key {
-			Some(Key::Escape) => cancel(app.ui(), &inner),
-			Some(Key::Enter) if commit_key => commit(app.ui(), &inner),
-			_ => {
-				// Its keys are the field's, never the canvas's.
-				ev.stop();
-				return;
-			},
+		// A note's keys go on to its neighbours, as in tldraw.
+		let side = match ev.key {
+			Some(Key::Tab) if !commit_key && !ev.mods.alt => Some(if ev.mods.shift {
+				Side::Left
+			} else {
+				Side::Right
+			}),
+			Some(Key::Enter) if commit_key => Some(if ev.mods.shift {
+				Side::Top
+			} else {
+				Side::Bottom
+			}),
+			_ => None,
+		};
+		if let Some(side) = side
+			&& inner.state.borrow().editor.editing_note()
+		{
+			ev.stop();
+			ev.prevent();
+			beside(app.ui(), &inner, side);
+			settle(app, &inner, true);
+			return;
 		}
-		ev.prevent();
+		let ends = match ev.key {
+			Some(Key::Escape) => true,
+			Some(Key::Enter) => commit_key,
+			_ => false,
+		};
 		ev.stop();
-		settle(app, &inner, true);
+		// Other keys are the field's, never the canvas's.
+		if ends {
+			ev.prevent();
+			commit(app.ui(), &inner);
+			settle(app, &inner, true);
+		}
 	});
 	ui.on(area, EventKind::Blur, move |app: &mut A, _| {
 		let Some(inner) = inner_of(app, key) else {
@@ -73,16 +101,25 @@ pub(super) fn commit<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
 	close(ui, inner);
 }
 
-/// Ends an open edit without changing the text.
-pub(super) fn cancel<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
-	{
-		let mut st = inner.state.borrow_mut();
-		if st.edit.take().is_none() {
-			return;
-		}
-		st.editor.cancel_edit();
+/// Ends a note's edit with the textarea's text and edits the note on
+/// `side` of it ([`crate::editor::Editor::edit_beside`]); [`sync`] then
+/// moves the textarea there.
+fn beside<A: 'static>(ui: &mut Ui<A>, inner: &Inner, side: Side) {
+	let text = ui.input_value(inner.text).to_owned();
+	let mut st = inner.state.borrow_mut();
+	if st.edit.is_some() {
+		st.editor
+			.edit_beside(&text, side, &mut Measurer(&mut ui.fonts));
 	}
-	close(ui, inner);
+}
+
+/// Shows the textarea's text in the edited shape as typed.
+fn retype<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
+	let text = ui.input_value(inner.text).to_owned();
+	let mut st = inner.state.borrow_mut();
+	if st.edit.is_some() {
+		st.editor.edit_text(&text, &mut Measurer(&mut ui.fonts));
+	}
 }
 
 /// Hides the textarea, handing the keys back to the surface when it had

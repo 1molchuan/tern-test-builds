@@ -4,9 +4,10 @@
 //! A canvas has no file the user names: a block names it `canvas:<id>`
 //! ([`crate::canvas::CANVAS_PREFIX`]) and the hub of the host the block is
 //! on keeps it, beside that host's notes ([`crate::canvas`]). The session
-//! keeps only which canvas a block shows and where its view last looked
-//! ([`CanvasBlock`]), which the published structure restores. The editor,
-//! its selection and undo history are each window's (`crate::view::canvas`).
+//! keeps only which canvas a block shows, where its view last looked and
+//! whether its minimap shows ([`CanvasBlock`]), which the published
+//! structure restores. The editor, its selection and undo history are each
+//! window's (`crate::view::canvas`).
 
 use serde::{Deserialize, Serialize};
 
@@ -37,21 +38,26 @@ impl Default for Camera {
 	}
 }
 
-/// A canvas block: the canvas it shows and where its view looked.
+/// A canvas block: the canvas it shows, where its view looked and whether
+/// its minimap shows.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CanvasBlock {
 	/// The canvas (`canvas:<32 hex digits>`), on the block's host.
-	pub canvas: String,
+	pub canvas:  String,
 	/// Where the view last looked, restored when the block shows again
 	/// (`None`: the canvas's origin at 100%).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub camera: Option<Camera>,
+	pub camera:  Option<Camera>,
+	/// The minimap shows (the user toggled it on), as the camera does when
+	/// the block shows again.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub minimap: bool,
 }
 
 impl CanvasBlock {
-	/// A block showing `canvas` from its origin.
+	/// A block showing `canvas` from its origin, without a minimap.
 	pub const fn new(canvas: String) -> Self {
-		Self { canvas, camera: None }
+		Self { canvas, camera: None, minimap: false }
 	}
 }
 
@@ -125,6 +131,17 @@ impl Session {
 		};
 		if block.camera != Some(camera) {
 			block.camera = Some(camera);
+			self.touch();
+		}
+	}
+
+	/// Remembers whether canvas block `id`'s minimap shows.
+	pub fn set_canvas_minimap(&mut self, id: u64, on: bool) {
+		let Some(block) = self.pane_mut(id).and_then(Pane::canvas_mut) else {
+			return;
+		};
+		if block.minimap != on {
+			block.minimap = on;
 			self.touch();
 		}
 	}

@@ -507,7 +507,8 @@ pub enum Control {
 	/// `state`: the app's own state ([`App::state`](crate::App::state)).
 	State,
 	/// `stats`: clocks, frames, document size, pointer, the resolved
-	/// `cursor` (the CSS keyword the host is asked to show), what keeps
+	/// `cursor` (the CSS keyword the host is asked to show, or
+	/// `rotate(<degrees>deg)` for a turned rotate cursor), what keeps
 	/// frames coming, the drag out of the window in progress (`drag`,
 	/// [`drag_json`]) and the web views (`webviews`,
 	/// [`webviews_json`](crate::dump::webviews_json)).

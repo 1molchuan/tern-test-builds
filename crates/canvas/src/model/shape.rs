@@ -10,7 +10,7 @@ use stencil_encoding::base64::{Engine as _, STANDARD};
 
 use super::{
 	AssetId, Id, ZIndex,
-	style::{Color, Heads, Look, Paper, Route, Stroke, TextStyle, is_default},
+	style::{Color, FillStyle, Heads, Look, Paper, Route, Stroke, TextStyle, is_default},
 };
 
 /// One thing on the canvas.
@@ -150,11 +150,16 @@ pub enum Form {
 	/// A box whose shorter sides are half circles (a stadium: the
 	/// flowchart's start and end).
 	Pill,
+	/// A sticky note: a square-cornered slip of paper in its stroke color
+	/// (painted as a soft per-theme pastel, [`crate::theme::Theme::note`]),
+	/// lifted off the page by a soft shadow, without an outline or fill.
+	Note,
 }
 
 impl Form {
-	/// Every form, in tool menu order.
-	pub const ALL: [Self; 11] = [
+	/// Every form, in tool menu order; [`Form::Note`], a tool of its own,
+	/// comes last.
+	pub const ALL: [Self; 12] = [
 		Self::Rect,
 		Self::Ellipse,
 		Self::Diamond,
@@ -166,6 +171,7 @@ impl Form {
 		Self::Pill,
 		Self::Bracket,
 		Self::Brace,
+		Self::Note,
 	];
 
 	/// Whether the outline is an open stroke: no inside, fill, label or
@@ -193,34 +199,50 @@ pub struct Label {
 #[serde(rename_all = "camelCase")]
 pub struct Geo {
 	/// The outline.
-	pub form:   Form,
+	pub form:       Form,
 	/// Box width (may be negative while flipped).
-	pub w:      f64,
+	pub w:          f64,
 	/// Box height (may be negative while flipped).
-	pub h:      f64,
+	pub h:          f64,
 	/// Outline stroke.
-	pub stroke: Stroke,
+	pub stroke:     Stroke,
 	/// Fill color; `None` leaves the inside clear.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub fill:   Option<Color>,
+	pub fill:       Option<Color>,
+	/// How the fill paints the inside.
+	#[serde(default, skip_serializing_if = "is_default")]
+	pub fill_style: FillStyle,
 	/// Text inside.
 	#[serde(default, skip_serializing_if = "is_default")]
-	pub label:  Label,
+	pub label:      Label,
+	/// How much of the box (`|w|`, `|h|`) its label added beyond the size it
+	/// was given, page units: label edits recompute it, so the shape shrinks
+	/// back as its label gets shorter; a resize keeps the size it reaches
+	/// and clears it.
+	#[serde(default, skip_serializing_if = "is_default")]
+	pub grown:      DVec2,
 }
 
-/// A straight line from `start` to `end` (local points).
+/// A line from `start` to `end` through `waypoints` (local points):
+/// straight segments, or one smooth curve through them all.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Line {
 	/// First end.
-	pub start:  DVec2,
+	pub start:     DVec2,
 	/// Second end.
-	pub end:    DVec2,
+	pub end:       DVec2,
+	/// Points between the ends, in order.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub waypoints: Vec<DVec2>,
+	/// One smooth curve through every point instead of straight segments.
+	#[serde(default, skip_serializing_if = "is_default")]
+	pub spline:    bool,
 	/// Stroke.
-	pub stroke: Stroke,
+	pub stroke:    Stroke,
 	/// Heads at the ends.
 	#[serde(default, skip_serializing_if = "is_default")]
-	pub heads:  Heads,
+	pub heads:     Heads,
 }
 
 /// Where an arrow end is attached.
@@ -272,10 +294,22 @@ pub struct Arrow {
 	pub stroke:    Stroke,
 	/// Heads.
 	pub heads:     Heads,
-	/// The text on the arrow's middle; empty for none. Lines break only at
-	/// `\n`.
+	/// The text on the arrow; empty for none. Lines break only at `\n`.
 	#[serde(default, skip_serializing_if = "String::is_empty")]
 	pub label:     String,
+	/// Where the label sits along the route: 0 at the tail, 1 at the tip.
+	#[serde(default = "half", skip_serializing_if = "is_half")]
+	pub label_at:  f64,
+}
+
+/// The middle of a route, where an arrow's label sits by default.
+const fn half() -> f64 {
+	0.5
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's skip_serializing_if signature")]
+fn is_half(value: &f64) -> bool {
+	(*value - 0.5).abs() < f64::EPSILON
 }
 
 /// A closed polygon through local `points`.
@@ -283,15 +317,22 @@ pub struct Arrow {
 #[serde(rename_all = "camelCase")]
 pub struct Polygon {
 	/// Vertices, at least three.
-	pub points: Vec<DVec2>,
+	pub points:     Vec<DVec2>,
 	/// Outline stroke.
-	pub stroke: Stroke,
+	pub stroke:     Stroke,
 	/// Fill color; `None` leaves the inside clear.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub fill:   Option<Color>,
+	pub fill:       Option<Color>,
+	/// How the fill paints the inside.
+	#[serde(default, skip_serializing_if = "is_default")]
+	pub fill_style: FillStyle,
 	/// Text inside.
 	#[serde(default, skip_serializing_if = "is_default")]
-	pub label:  Label,
+	pub label:      Label,
+	/// How much of the polygon's extent its label added beyond the size it
+	/// was given, page units (as [`Geo::grown`]).
+	#[serde(default, skip_serializing_if = "is_default")]
+	pub grown:      DVec2,
 }
 
 /// A smooth curve through local anchor `points`: a quadratic through three,
@@ -300,15 +341,18 @@ pub struct Polygon {
 #[serde(rename_all = "camelCase")]
 pub struct Curve {
 	/// Anchors, at least two.
-	pub points: Vec<DVec2>,
+	pub points:     Vec<DVec2>,
 	/// Whether the curve returns to its first anchor.
 	#[serde(default, skip_serializing_if = "is_default")]
-	pub closed: bool,
+	pub closed:     bool,
 	/// Stroke.
-	pub stroke: Stroke,
+	pub stroke:     Stroke,
 	/// Fill of a closed curve.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub fill:   Option<Color>,
+	pub fill:       Option<Color>,
+	/// How the fill paints the inside.
+	#[serde(default, skip_serializing_if = "is_default")]
+	pub fill_style: FillStyle,
 }
 
 /// The instrument that drew an [`Ink`] stroke.
@@ -390,6 +434,16 @@ pub struct Ink {
 	/// for a round tip.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub nib:        Option<f32>,
+	/// The stroke ends where it began: its outline closes into a loop with
+	/// no ends.
+	#[serde(default, skip_serializing_if = "is_default")]
+	pub closed:     bool,
+	/// Fill color inside a `closed` stroke; open strokes ignore it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub fill:       Option<Color>,
+	/// How the fill paints the inside.
+	#[serde(default, skip_serializing_if = "is_default")]
+	pub fill_style: FillStyle,
 }
 
 /// A text box, `w`×`h` from the local origin.
@@ -555,6 +609,9 @@ mod tests {
 				streamline: 0.38,
 				easing:     Easing::Sine,
 				nib:        None,
+				closed:     false,
+				fill:       None,
+				fill_style: Default::default(),
 			}),
 		);
 		shape.x = 10.0;
@@ -583,6 +640,30 @@ mod tests {
 		assert!(json["props"]["nib"].is_number());
 		let back: Shape = serde_json::from_value(json).unwrap();
 		assert_eq!(back, shape);
+	}
+
+	#[test]
+	fn an_arrow_label_position_round_trips_and_is_left_out_in_the_middle() {
+		let mut arrow = Arrow {
+			start:     Terminal { point: DVec2::ZERO, bind: None },
+			end:       Terminal { point: DVec2::new(100.0, 0.0), bind: None },
+			route:     Route::Straight,
+			bend:      None,
+			waypoints: Vec::new(),
+			stroke:    Stroke::default(),
+			heads:     Heads::default(),
+			label:     "go".into(),
+			label_at:  0.5,
+		};
+		let json = |a: &Arrow| {
+			serde_json::to_value(Shape::new(Id(1), ZIndex::first(), Kind::Arrow(a.clone()))).unwrap()
+		};
+		assert!(json(&arrow)["props"].get("labelAt").is_none());
+		arrow.label_at = 0.25;
+		let moved = json(&arrow);
+		assert_eq!(moved["props"]["labelAt"], 0.25);
+		let back: Shape = serde_json::from_value(moved).unwrap();
+		assert_eq!(back.kind, Kind::Arrow(arrow));
 	}
 
 	#[test]

@@ -21,9 +21,13 @@
 //! - Stroke widths, ink sizes and head sizes: 0 to [`MAX_WIDTH`]; not finite:
 //!   `2` for a stroke, `4` for ink, the stroke's for a head.
 //! - Font sizes: [`MIN_FONT`] to [`MAX_FONT`]; not finite: `18`.
-//! - Point lists (ink, polygons, curves, arrow waypoints): at most
-//!   [`MAX_POINTS`], longer ones decimated evenly keeping the first and last
-//!   point; an ink point with a non-finite coordinate is dropped.
+//! - Arrow label positions: `0..=1`; not finite: `0.5`.
+//! - A label's growth of its box or polygon (`grown`): `0` up to the shape's
+//!   extent on each axis; not finite: `0`.
+//! - Point lists (ink, polygons, curves): at most [`MAX_POINTS`], line and
+//!   arrow waypoints at most [`MAX_WAYPOINTS`]; longer ones decimated evenly
+//!   keeping the first and last point; an ink point with a non-finite
+//!   coordinate is dropped.
 
 use std::sync::Arc;
 
@@ -41,6 +45,9 @@ pub const MIN_FONT: f32 = 1.0;
 pub const MAX_FONT: f32 = 1024.0;
 /// The most points one shape keeps.
 pub const MAX_POINTS: usize = 20_000;
+/// The most waypoints a line or arrow keeps: each has a handle, and a
+/// spline runs through every one.
+pub const MAX_WAYPOINTS: usize = 1_000;
 
 /// Sanitizes every shape in place; see the [module docs](self).
 pub fn shapes(shapes: &mut [Shape]) {
@@ -57,12 +64,14 @@ pub fn shape(shape: &mut Shape) {
 		Kind::Geo(g) => {
 			g.w = coord(g.w);
 			g.h = coord(g.h);
+			g.grown = grown(g.grown, DVec2::new(g.w.abs(), g.h.abs()));
 			stroke(&mut g.stroke);
 			text_style(&mut g.label.style);
 		},
 		Kind::Line(l) => {
 			l.start = point(l.start);
 			l.end = point(l.end);
+			points(&mut l.waypoints, MAX_WAYPOINTS);
 			stroke(&mut l.stroke);
 			heads(&mut l.heads);
 		},
@@ -74,17 +83,23 @@ pub fn shape(shape: &mut Shape) {
 				}
 			}
 			a.bend = a.bend.map(point);
-			points(&mut a.waypoints);
+			points(&mut a.waypoints, MAX_WAYPOINTS);
+			a.label_at = finite_or(a.label_at, 0.5).clamp(0.0, 1.0);
 			stroke(&mut a.stroke);
 			heads(&mut a.heads);
 		},
 		Kind::Polygon(p) => {
-			points(&mut p.points);
+			points(&mut p.points, MAX_POINTS);
+			let (lo, hi) = p
+				.points
+				.iter()
+				.fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(lo, hi), &q| (lo.min(q), hi.max(q)));
+			p.grown = grown(p.grown, (hi - lo).max(DVec2::ZERO));
 			stroke(&mut p.stroke);
 			text_style(&mut p.label.style);
 		},
 		Kind::Curve(c) => {
-			points(&mut c.points);
+			points(&mut c.points, MAX_POINTS);
 			stroke(&mut c.stroke);
 		},
 		Kind::Ink(ink) => {
@@ -93,6 +108,8 @@ pub fn shape(shape: &mut Shape) {
 			ink.smoothing = unit(ink.smoothing, 0.5);
 			ink.streamline = unit(ink.streamline, 0.5);
 			ink.nib = ink.nib.filter(|angle| angle.is_finite());
+			// The highlighter's strokes never close into a filled loop.
+			ink.closed &= ink.pen == crate::model::Pen::Ink;
 			ink_points(&mut ink.points);
 		},
 		Kind::Text(t) => {
@@ -118,6 +135,12 @@ pub fn shape(shape: &mut Shape) {
 #[must_use]
 pub fn coord(v: f64) -> f64 {
 	finite_or(v, 0.0).clamp(-MAX_COORD, MAX_COORD)
+}
+
+/// A label's growth of a shape `extent` big: `0..=extent` per axis, `0`
+/// when not finite.
+fn grown(g: DVec2, extent: DVec2) -> DVec2 {
+	DVec2::new(finite_or(g.x, 0.0).clamp(0.0, extent.x), finite_or(g.y, 0.0).clamp(0.0, extent.y))
 }
 
 fn point(p: DVec2) -> DVec2 {
@@ -151,9 +174,9 @@ fn text_style(s: &mut TextStyle) {
 	s.size = finite_or(s.size, TextStyle::default().size).clamp(MIN_FONT, MAX_FONT);
 }
 
-fn points(list: &mut Vec<DVec2>) {
-	if list.len() > MAX_POINTS {
-		*list = decimate(list);
+fn points(list: &mut Vec<DVec2>, max: usize) {
+	if list.len() > max {
+		*list = decimate(list, max);
 	}
 	for p in list.iter_mut() {
 		*p = point(*p);
@@ -177,18 +200,16 @@ fn ink_points(list: &mut Arc<[InkPoint]>) {
 		})
 		.collect();
 	*list = if kept.len() > MAX_POINTS {
-		Arc::from(decimate(&kept))
+		Arc::from(decimate(&kept, MAX_POINTS))
 	} else {
 		Arc::from(kept)
 	};
 }
 
-/// [`MAX_POINTS`] of `list`'s items, evenly spaced, first and last kept.
-fn decimate<T: Copy>(list: &[T]) -> Vec<T> {
+/// `max` of `list`'s items, evenly spaced, first and last kept.
+fn decimate<T: Copy>(list: &[T], max: usize) -> Vec<T> {
 	let last = list.len() - 1;
-	(0..MAX_POINTS)
-		.map(|i| list[i * last / (MAX_POINTS - 1)])
-		.collect()
+	(0..max).map(|i| list[i * last / (max - 1)]).collect()
 }
 
 #[cfg(test)]
@@ -211,6 +232,9 @@ mod tests {
 				streamline: 0.3,
 				easing:     crate::model::Easing::Pen,
 				nib:        Some(f32::NAN),
+				closed:     false,
+				fill:       None,
+				fill_style: Default::default(),
 			}),
 		)
 	}
@@ -221,15 +245,17 @@ mod tests {
 			Id(2),
 			ZIndex::first(),
 			Kind::Geo(Geo {
-				form:   Form::Rect,
-				w:      1e20,
-				h:      -5.0,
-				stroke: Stroke { width: f32::INFINITY, ..Stroke::default() },
-				fill:   None,
-				label:  Label {
+				form:       Form::Rect,
+				w:          1e20,
+				h:          -5.0,
+				stroke:     Stroke { width: f32::INFINITY, ..Stroke::default() },
+				fill:       None,
+				label:      Label {
 					text:  "x".into(),
 					style: TextStyle { size: 1e10, ..TextStyle::default() },
 				},
+				fill_style: Default::default(),
+				grown:      DVec2::ZERO,
 			}),
 		);
 		geo.x = f64::NAN;

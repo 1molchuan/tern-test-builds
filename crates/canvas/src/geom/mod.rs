@@ -16,13 +16,54 @@ pub mod sketch;
 #[cfg(test)]
 mod tests;
 
-pub use arrow::{arrow_label_at, control, default_bend, head_size, label_box, route};
+pub use arrow::{
+	arrow_label_at, bend_handle, bend_to, default_bend, elbow_axes, follow, head_size, label_along,
+	label_box, line_midpoints, line_path, line_points, route, vertical_elbow,
+};
 pub use shape::Skeleton;
 use shape::ellipse_path;
 
 /// The highlighter's group opacity ([`Outline::alpha`] of highlighter ink;
 /// the wet stroke composites with it too).
 pub const HIGHLIGHTER_ALPHA: f32 = 0.38;
+
+/// The distance between a pattern fill's hatching lines, local units
+/// (across them).
+pub const HATCH_GAP: f64 = 6.0;
+/// A pattern fill's hatching line width, local units.
+pub const HATCH_WIDTH: f32 = 1.25;
+
+/// One soft shadow under a sticky note, in page units.
+///
+/// Its offset down, its blur (a CSS blur radius; the Gaussian's sigma is
+/// half of it), how much smaller than the note it is, and its black's
+/// opacity over the light and the dark page (a shadow darkens a share of
+/// what it falls on, so the dark page needs more to show it).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lift {
+	/// Offset down.
+	pub dy:     f64,
+	/// Blur radius.
+	pub blur:   f64,
+	/// Spread (negative: smaller than the note).
+	pub spread: f64,
+	/// Opacity over the light and the dark page.
+	pub alpha:  [f32; 2],
+}
+
+/// A sticky note's shadows, back to front: a wide soft one that lifts it
+/// off the page and a tight contact one along its lower edge.
+pub const NOTE_LIFT: [Lift; 2] =
+	[Lift { dy: 7.0, blur: 18.0, spread: -5.0, alpha: [0.16, 0.42] }, Lift {
+		dy:     1.0,
+		blur:   2.5,
+		spread: 0.0,
+		alpha:  [0.12, 0.45],
+	}];
+
+/// How far a note's shadows reach past its box, page units (three sigmas
+/// of the widest, plus its offset).
+pub const NOTE_LIFT_REACH: f64 = 7.0 + 18.0 * 1.5 - 5.0;
 
 /// An axis-aligned rectangle in page or local units.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -226,6 +267,16 @@ pub enum Cap {
 pub enum Paint {
 	/// Fill the path (nonzero winding).
 	Fill(Color),
+	/// Fill the path as a sticky note's paper in the color
+	/// ([`crate::theme::Theme::note`]: a soft pastel of it per theme).
+	Note(Color),
+	/// Fill the path with a faint tint of the fill color over the paper
+	/// ([`crate::theme::Theme::faint`]): the ground of a pattern fill.
+	Tint(Color),
+	/// Hatch the path's inside (nonzero) in the fill color: [`HATCH_WIDTH`]
+	/// lines [`HATCH_GAP`] apart along `x + y = k·HATCH_GAP·√2`, local
+	/// ([`hatch`]); the SVG export paints them as a `<pattern>` tile.
+	Hatch(Color),
 	/// Stroke the path.
 	Stroke {
 		/// Color.
@@ -304,11 +355,50 @@ pub fn outline(shape: &Shape, look: Look) -> Outline {
 	shape::outline(shape, look)
 }
 
+/// The segments of a [`Paint::Hatch`] part over `path`, as one path to
+/// stroke [`HATCH_WIDTH`] wide with butt caps.
+///
+/// They are its inside (nonzero, open contours closed) crossed by the
+/// hatching lines. The lines are anchored at the local origin, so every
+/// shape's hatching (and the SVG export's pattern tile) lies on the same
+/// lines.
+#[must_use]
+pub fn hatch(path: &Path) -> Path {
+	flatten::hatch(path, HATCH_GAP, 0.1)
+}
+
 /// The local box a shape's label or text lays out in (inside its padding);
 /// `None` for kinds without text.
 #[must_use]
 pub fn text_box(shape: &Shape) -> Option<Rect> {
 	shape::text_box(shape)
+}
+
+/// The width over height of `form`'s perfect box: a square, circle or 1:1
+/// diamond, a regular triangle, hexagon or star; `None` for forms with no
+/// such proportion.
+#[must_use]
+pub fn perfect_aspect(form: Form) -> Option<f64> {
+	shape::perfect_aspect(form)
+}
+
+/// Sizes a labelled shape (a closed box form or a polygon) to its label:
+/// the size it was given (its extent less `grown`) plus what the label
+/// needs, the difference kept in `grown` (tldraw's `growY`).
+///
+/// Its label box becomes at least two font sizes wide and as tall as
+/// `height(w)`, the label's laid-out height wrapped at width `w`. Boxy forms
+/// and polygons grow down and right (their drawn top-left stays); ellipses,
+/// diamonds, triangles, hexagons and stars keep their proportion, growing
+/// from the middle of their top. As the label gets shorter the shape
+/// shrinks back the same way, never below the size it was given; an empty
+/// label leaves it at that size. Other kinds are left alone. Whether it
+/// changed.
+///
+/// Labels grow their shape instead of shrinking their text: hosts call this
+/// with their text measurer when a label or its style changes.
+pub fn fit_label(shape: &mut Shape, height: &mut dyn FnMut(f64) -> f64) -> bool {
+	shape::fit_label(shape, height)
 }
 
 /// A [`Form`]'s painted geometry in its `w`×`h` box, flattened: its outline
@@ -331,19 +421,18 @@ pub const fn can_bind(shape: &Shape) -> bool {
 	shape::can_bind(shape)
 }
 
-/// The attachment an arrow end dropped at local point `p` on `target`
-/// takes: near the center an imprecise one (aimed at the outline), else
-/// pinned where it landed. `zoom` keeps the center zone screen-sized.
+/// The normalized anchor of local point `p` on `target`, snapped to the
+/// center within a screen-sized zone around it (`zoom`).
 #[must_use]
-pub fn bind_at(target: &Shape, p: DVec2, zoom: f64) -> (DVec2, bool) {
-	shape::bind_at(target, p, zoom)
+pub fn anchor_at(target: &Shape, p: DVec2, zoom: f64) -> DVec2 {
+	shape::anchor_at(target, p, zoom)
 }
 
 /// Where a bound arrow end sits on `target`, local to the target.
 ///
-/// The anchor itself when precise, else `gap` past where the line from the
-/// anchor toward `toward` (target-local) leaves the target's outline (at
-/// most half the way to `toward`).
+/// The anchor itself when precise, else `gap` off the outline where the
+/// line from `toward` (target-local) to the anchor first meets it (at most
+/// half the way to `toward`); the anchor when `toward` is inside.
 #[must_use]
 pub fn bind_point(target: &Shape, bind: &Bind, toward: DVec2, gap: f64) -> DVec2 {
 	shape::bind_point(target, bind, toward, gap)

@@ -10,7 +10,8 @@
 //! starting with them, Tab/⇧Tab go through the control rows' controls (a
 //! slider, swatches). The pointer selects what it rests on; a submenu opens
 //! after the pointer rests on its item for [`SUBMENU_DELAY_MS`]; a control
-//! row under the pointer or focus takes the highlight away.
+//! row under the pointer or focus takes the highlight away. Choosing an item
+//! closes the menu unless it is [`MenuItem::keep_open`].
 //!
 //! A press, scroll or pinch outside the menu and its invoker closes it
 //! ([`Ui::light_dismiss`]), whatever handles that input, as does focus
@@ -69,6 +70,8 @@ pub struct MenuItem<A: 'static> {
 	disabled:     bool,
 	/// Destructive action (`--bad` tone).
 	danger:       bool,
+	/// Choosing it leaves the menu open ([`MenuItem::keep_open`]).
+	keep_open:    bool,
 }
 
 /// What a [`MenuItem`] mounts as.
@@ -98,15 +101,16 @@ impl<A: 'static> MenuItem<A> {
 	/// A labeled item.
 	pub fn new(label: impl Into<String>) -> Self {
 		Self {
-			lead:     None,
-			label:    label.into(),
-			sub:      None,
-			on_click: None,
-			kind:     Kind::Item,
-			title:    None,
-			check:    None,
-			disabled: false,
-			danger:   false,
+			lead:      None,
+			label:     label.into(),
+			sub:       None,
+			on_click:  None,
+			kind:      Kind::Item,
+			title:     None,
+			check:     None,
+			disabled:  false,
+			danger:    false,
+			keep_open: false,
 		}
 	}
 
@@ -207,6 +211,15 @@ impl<A: 'static> MenuItem<A> {
 		self
 	}
 
+	/// Leaves the menu open when the item is chosen (click, tap, ⏎ or
+	/// Space), as tldraw's `noClose` items do: for actions people repeat
+	/// while watching what they change around the menu, such as Zoom in.
+	#[must_use]
+	pub const fn keep_open(mut self) -> Self {
+		self.keep_open = true;
+		self
+	}
+
 	/// Whether the keys and the pointer can choose this row.
 	const fn navigable(&self) -> bool {
 		matches!(self.kind, Kind::Item | Kind::Submenu(_)) && !self.disabled
@@ -285,15 +298,17 @@ impl MenuHandle {
 /// One navigable item of a [`Level`].
 struct Entry<A: 'static> {
 	/// The `.mi` button.
-	node:     NodeId,
+	node:      NodeId,
 	/// Its label, for type-ahead.
-	label:    String,
+	label:     String,
 	/// Whether it can be chosen.
-	enabled:  bool,
+	enabled:   bool,
 	/// The click action.
-	on_click: Option<Callback<A>>,
+	on_click:  Option<Callback<A>>,
 	/// The submenu it opens.
-	sub:      Option<Rc<Level<A>>>,
+	sub:       Option<Rc<Level<A>>>,
+	/// Choosing it leaves the menu open.
+	keep_open: bool,
 }
 
 /// One menu level: the top `.pop` or a submenu's.
@@ -401,8 +416,9 @@ impl<A: HasUi> Menu<A> {
 	/// (`x`, `y`) px (whatever `zoom` the app's sheets give `.pop`) and
 	/// focuses it. Pressing an item keeps the document
 	/// selection; any click inside stops propagation, runs the clicked
-	/// item's action and closes the menu (except on a submenu's, title's or
-	/// disabled item). Input outside it and its [`Menu::invoker`] closes it
+	/// item's action and closes the menu (except on a submenu's, title's,
+	/// disabled or [`MenuItem::keep_open`] item). Input outside it and its
+	/// [`Menu::invoker`] closes it
 	/// ([`Ui::light_dismiss`]).
 	pub fn open(self, ui: &mut Ui<A>, x: f32, y: f32) -> MenuHandle {
 		let restore = ui.focused();
@@ -565,7 +581,8 @@ fn build<A: HasUi>(
 	let mut subs = Vec::new();
 	let mut rows = Vec::new();
 	for item in items {
-		let MenuItem { lead, label, sub, on_click, kind, title, check, disabled, danger } = item;
+		let MenuItem { lead, label, sub, on_click, kind, title, check, disabled, danger, keep_open } =
+			item;
 		let bare = matches!(kind, Kind::Row { labeled: false });
 		let row = match kind {
 			Kind::Separator => {
@@ -690,7 +707,11 @@ fn build<A: HasUi>(
 		{
 			ui.on(row, EventKind::Click, move |app: &mut A, _| f(app));
 		}
-		entries.push(Entry { node: row, label, enabled: !disabled, on_click, sub: child });
+		if keep_open && !disabled && child.is_none() {
+			// The click stops short of the `.pop`'s closing handler.
+			ui.on(row, EventKind::Click, |_: &mut A, ev| ev.stop());
+		}
+		entries.push(Entry { node: row, label, enabled: !disabled, on_click, sub: child, keep_open });
 	}
 	let level = Rc::new(Level {
 		root,
@@ -838,7 +859,8 @@ fn back_to_parent<A: 'static>(ui: &mut Ui<A>, level: &Rc<Level<A>>) -> bool {
 }
 
 /// Chooses entry `i` of `level`: opens its submenu (on its first item) or
-/// runs its action and closes the whole menu.
+/// runs its action and closes the whole menu (unless the entry keeps it
+/// open).
 fn choose<A: HasUi>(app: &mut A, level: &Rc<Level<A>>, i: usize) {
 	let entry = &level.entries[i];
 	if !entry.enabled {
@@ -848,10 +870,13 @@ fn choose<A: HasUi>(app: &mut A, level: &Rc<Level<A>>, i: usize) {
 		open_sub(app.ui(), level, i, true);
 		return;
 	}
+	let keep_open = entry.keep_open;
 	if let Some(f) = entry.on_click.clone() {
 		f(app);
 	}
-	close_all(app, &level.top);
+	if !keep_open {
+		close_all(app, &level.top);
+	}
 }
 
 /// The pointer entered entry `i`: highlights it and, once it has rested
@@ -1197,6 +1222,59 @@ mod tests {
 		assert_eq!(attr(rows[2], "aria-checked"), None);
 		assert!(app.ui.has_class(rows[1], "sel"));
 		assert_eq!(focused(&app), "Dark");
+	}
+
+	#[test]
+	fn keep_open_items_leave_the_menu_open_while_others_close_it() {
+		let menu = Menu::default()
+			.item(item("Zoom in").keep_open())
+			.item(item("Zoom to fit"));
+		let (mut app, opener, handle) = open(menu);
+		let click = |app: &mut App, label: &str| {
+			let ui = &mut app.ui;
+			let row = ui
+				.children(handle.root)
+				.iter()
+				.copied()
+				.find(|&n| ui.text_content(n) == label)
+				.expect("row");
+			let r = ui.rect(row);
+			for down in [true, false] {
+				let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+				let event = if down {
+					InputEvent::PointerDown {
+						x,
+						y,
+						button: PointerButton::Primary,
+						clicks: 1,
+						pointer: Pointer::MOUSE,
+						mods: Modifiers::default(),
+					}
+				} else {
+					InputEvent::PointerUp {
+						x,
+						y,
+						button: PointerButton::Primary,
+						pointer: Pointer::MOUSE,
+						mods: Modifiers::default(),
+					}
+				};
+				Ui::handle_input(app, |app| &mut app.ui, event);
+			}
+		};
+		app.ui.update(10_000.0);
+		click(&mut app, "Zoom in");
+		click(&mut app, "Zoom in");
+		assert!(handle.is_open(&app.ui), "a click keeps it open");
+		press(&mut app, Key::Home);
+		assert_eq!(focused(&app), "Zoom in");
+		press(&mut app, Key::Enter);
+		assert!(handle.is_open(&app.ui), "so does ⏎");
+		assert_eq!(*app.log.borrow(), ["Zoom in", "Zoom in", "Zoom in"]);
+		click(&mut app, "Zoom to fit");
+		assert!(!handle.is_open(&app.ui), "any other item closes it");
+		assert_eq!(*app.log.borrow(), ["Zoom in", "Zoom in", "Zoom in", "Zoom to fit", "closed"]);
+		assert_eq!(app.ui.focused(), Some(opener));
 	}
 
 	#[test]

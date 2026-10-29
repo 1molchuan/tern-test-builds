@@ -2077,7 +2077,8 @@ impl Shared {
 	/// hand-grab, context-menu, alias, copy or cell system cursors: zoom,
 	/// context-menu, alias and copy fall back to the arrow, grab, grabbing,
 	/// move and all-scroll to the move cursor, cell to the crosshair; one-way
-	/// edge resizes use the two-way ones.
+	/// edge resizes use the two-way ones. The rotate cursor is drawn at the
+	/// window's scale (the move cursor if it cannot be).
 	fn apply_cursor(&self) {
 		let cursor = if self.typing_hidden.get() {
 			Cursor::Hidden
@@ -2089,6 +2090,14 @@ impl Shared {
 				// SAFETY: a null cursor hides it over the client area.
 				unsafe { SetCursor(ptr::null_mut()) };
 				return;
+			},
+			Cursor::Rotate(degrees) => {
+				if let Some(rotate) = super::cursor::rotate(degrees, self.scale.get()) {
+					// SAFETY: a live cursor the cache keeps for the thread.
+					unsafe { SetCursor(rotate) };
+					return;
+				}
+				IDC_SIZEALL
 			},
 			Cursor::Arrow
 			| Cursor::ContextMenu

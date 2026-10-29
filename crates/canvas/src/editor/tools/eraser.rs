@@ -51,6 +51,9 @@ struct Cut {
 	runs:     Vec<Vec<InkPoint>>,
 	/// Ids of the runs after the first (the first keeps the stroke's).
 	ids:      Vec<Id>,
+	/// The stroke is a loop not cut yet: the first cut opens it there,
+	/// joining the runs either side of where it began.
+	looped:   bool,
 }
 
 impl Cut {
@@ -62,6 +65,11 @@ impl Cut {
 		}
 		if let Kind::Ink(ink) = &mut shape.kind {
 			ink.points = self.runs[i].iter().copied().collect();
+			// What a cut leaves of a loop is open: nothing to fill.
+			if ink.closed && !self.looped {
+				ink.closed = false;
+				ink.fill = None;
+			}
 		}
 		shape
 	}
@@ -153,6 +161,7 @@ impl Eraser {
 				shape: shape.clone(),
 				to_local,
 				ids: Vec::new(),
+				looped: stroke.closed,
 			});
 			self.cuts.len() - 1
 		};
@@ -171,6 +180,21 @@ impl Eraser {
 			}
 		}
 		cut.runs = runs;
+		if changed
+			&& std::mem::take(&mut cut.looped)
+			&& let Kind::Ink(stroke) = &cut.shape.kind
+		{
+			// Both ends left: the run that ended the loop carries on into
+			// the one that began it.
+			let n = cut.runs.len();
+			if n >= 2
+				&& cut.runs[0].first() == stroke.points.first()
+				&& cut.runs[n - 1].last() == stroke.points.last()
+			{
+				let head = cut.runs.remove(0);
+				cut.runs[n - 2].extend(head);
+			}
+		}
 		while cut.ids.len() + 1 < cut.runs.len() {
 			cut.ids.push(core.ids.mint());
 		}
@@ -329,12 +353,14 @@ mod tests {
 
 	fn rect(core: &mut Core, x: f64, y: f64, locked: bool) -> Id {
 		let geo = Geo {
-			form:   Form::Rect,
-			w:      40.0,
-			h:      40.0,
-			stroke: Stroke::default(),
-			fill:   None,
-			label:  Label::default(),
+			form:       Form::Rect,
+			w:          40.0,
+			h:          40.0,
+			stroke:     Stroke::default(),
+			fill:       None,
+			label:      Label::default(),
+			fill_style: Default::default(),
+			grown:      DVec2::ZERO,
 		};
 		let mut shape = core.new_shape(Kind::Geo(geo), DVec2::new(x, y));
 		shape.locked = locked;
@@ -363,6 +389,9 @@ mod tests {
 			streamline: 0.28,
 			easing: Easing::Pen,
 			nib: None,
+			closed: false,
+			fill: None,
+			fill_style: Default::default(),
 		};
 		let shape = core.new_shape(Kind::Ink(ink), DVec2::new(x0, y));
 		let id = shape.id;

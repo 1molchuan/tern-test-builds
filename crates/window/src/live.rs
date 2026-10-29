@@ -1267,7 +1267,7 @@ impl<D: crate::Doc> DocWindow<D> {
 			"images": doc.images.len(),
 			"viewport": [doc.viewport[0], doc.viewport[1], doc.scale],
 			"pointer": pointer,
-			"cursor": doc.input.cursor.name(),
+			"cursor": doc.input.cursor.to_string(),
 			"animating": control::animating_json(doc, next, doc_now),
 			"drag": control::drag_json(doc),
 			"webviews": dump::webviews_json(doc),

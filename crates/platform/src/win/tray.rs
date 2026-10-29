@@ -214,13 +214,31 @@ fn icon(image: &crate::Image, light: bool) -> Option<HICON> {
 /// A `side`-square icon of straight-alpha `pixels` (top-down rows): the
 /// alpha channel is its mask.
 pub fn icon_from_pixels(side: i32, pixels: &[Rgba8]) -> Option<HICON> {
+	from_pixels(side, pixels, None)
+}
+
+/// A `side`-square cursor (an `HCURSOR`) of straight-alpha `pixels`
+/// (top-down rows) with its hotspot `hotspot` px right of and below the
+/// top-left: the alpha channel is its mask.
+pub fn cursor_from_pixels(side: i32, pixels: &[Rgba8], hotspot: u32) -> Option<HICON> {
+	from_pixels(side, pixels, Some(hotspot))
+}
+
+/// [`icon_from_pixels`], or with a `hotspot` [`cursor_from_pixels`].
+fn from_pixels(side: i32, pixels: &[Rgba8], hotspot: Option<u32>) -> Option<HICON> {
 	let color = dib(side, side, pixels)?;
 	// A monochrome mask of zeros: the color bitmap's alpha decides.
 	let stride = (side as usize).div_ceil(16) * 2;
 	let zeros = vec![0u8; stride * side as usize];
 	// SAFETY: `zeros` holds `side` word-aligned 1-bpp rows.
 	let mask = unsafe { CreateBitmap(side, side, 1, 1, zeros.as_ptr().cast()) };
-	let info = ICONINFO { fIcon: 1, xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color };
+	let info = ICONINFO {
+		fIcon:    i32::from(hotspot.is_none()),
+		xHotspot: hotspot.unwrap_or(0),
+		yHotspot: hotspot.unwrap_or(0),
+		hbmMask:  mask,
+		hbmColor: color,
+	};
 	// SAFETY: `info` names live bitmaps, which the icon copies; both are
 	// deleted afterwards.
 	let icon = unsafe {

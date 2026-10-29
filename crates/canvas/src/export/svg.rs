@@ -13,7 +13,7 @@ use super::{ExportError, Options};
 use crate::{
 	doc::Doc,
 	geom::{self, Blend, Cap, El, Paint, Rect},
-	model::{Color, Dash, Geo, Id, Image, Kind, Look, Polygon, Shape, TextStyle, VAlign},
+	model::{Color, Dash, Form, Geo, Id, Image, Kind, Look, Polygon, Shape, TextStyle, VAlign},
 	render::{ARROW_LABEL_PAD, ARROW_LABEL_RADIUS, ARROW_LABEL_SIZE},
 	text::{self, TextLayout},
 	theme::Theme,
@@ -66,6 +66,8 @@ pub(super) fn write(
 		body: String::new(),
 		bounds: None,
 		clips: 0,
+		hatches: Vec::new(),
+		lifts: 0,
 		faces: faces.then(Faces::default),
 	};
 	let mut met = Vec::new();
@@ -197,16 +199,20 @@ struct Block<'t> {
 }
 
 struct Writer<'a> {
-	doc:    &'a Doc,
-	look:   Look,
-	theme:  Theme,
-	fonts:  &'a mut FontSystem,
-	body:   String,
+	doc:     &'a Doc,
+	look:    Look,
+	theme:   Theme,
+	fonts:   &'a mut FontSystem,
+	body:    String,
 	/// Page bounds of everything written so far.
-	bounds: Option<Rect>,
+	bounds:  Option<Rect>,
 	/// Clip paths written so far (their ids).
-	clips:  usize,
-	faces:  Option<Faces>,
+	clips:   usize,
+	/// The colors of the hatching patterns written so far (their ids).
+	hatches: Vec<Rgba>,
+	/// Note shadow filters written so far (their ids).
+	lifts:   usize,
+	faces:   Option<Faces>,
 }
 
 impl Writer<'_> {
@@ -290,10 +296,16 @@ impl Writer<'_> {
 			(Blend::Multiply, true) => self.body.push_str(" style=\"mix-blend-mode:screen\""),
 		}
 		self.body.push('>');
+		if let Kind::Geo(g) = &shape.kind
+			&& g.form == Form::Note
+		{
+			self.lift(&geom::frame(shape));
+		}
 		let (fill, stroke) = match &shape.kind {
 			Kind::Geo(g) => (g.fill, Some(g.stroke.color)),
 			Kind::Polygon(p) => (p.fill, Some(p.stroke.color)),
 			Kind::Curve(c) => (c.fill, Some(c.stroke.color)),
+			Kind::Ink(i) => (i.fill, Some(i.color)),
 			_ => (None, None),
 		};
 		// A part in the shape's fill color is its fill (dark tints in the
@@ -310,12 +322,26 @@ impl Writer<'_> {
 			if part.path.is_empty() {
 				continue;
 			}
+			let hatch = match part.paint {
+				Paint::Hatch(color) => Some(self.hatch(resolve(color))),
+				_ => None,
+			};
 			self.body.push_str("<path d=\"");
 			path_data(&mut self.body, &part.path);
 			self.body.push('"');
 			match part.paint {
 				Paint::Fill(color) => {
 					paint_attr(&mut self.body, "fill", resolve(color));
+				},
+				Paint::Note(color) => {
+					paint_attr(&mut self.body, "fill", theme.note(color));
+				},
+				Paint::Tint(color) => {
+					paint_attr(&mut self.body, "fill", theme.faint(resolve(color)));
+				},
+				Paint::Hatch(_) => {
+					let id = hatch.unwrap_or_default();
+					let _ = write!(self.body, " fill=\"url(#hatch{id})\"");
 				},
 				Paint::Stroke { color, width, dash, cap } => {
 					self.body.push_str(" fill=\"none\"");
@@ -334,6 +360,65 @@ impl Writer<'_> {
 		self.body.push_str("</g>");
 	}
 
+	/// The id of the pattern tile hatching in `color` ([`geom::hatch`]'s
+	/// lines, [`geom::HATCH_GAP`] apart along `x + y = k·gap·√2` in the
+	/// user space of the shape that fills with it), written at first use.
+	fn hatch(&mut self, color: Rgba) -> usize {
+		if let Some(id) = self.hatches.iter().position(|&c| c == color) {
+			return id;
+		}
+		let id = self.hatches.len();
+		self.hatches.push(color);
+		// One tile holds the diagonal and the two corner pieces of the lines
+		// before and after it.
+		let tile = geom::HATCH_GAP * std::f64::consts::SQRT_2;
+		let (s, lo, hi) = (num(tile), num(tile - 2.0), num(tile + 2.0));
+		let _ = write!(
+			self.body,
+			"<defs><pattern id=\"hatch{id}\" width=\"{s}\" height=\"{s}\" \
+			 patternUnits=\"userSpaceOnUse\"><path d=\"M0 {s}L{s} 0M-2 2L2 -2M{lo} {hi}L{hi} {lo}\" \
+			 fill=\"none\""
+		);
+		paint_attr(&mut self.body, "stroke", color);
+		stroke_attrs(&mut self.body, geom::HATCH_WIDTH, Dash::Solid, Cap::Butt);
+		self.body.push_str("/></pattern></defs>");
+		id
+	}
+
+	/// Writes a sticky note's shadows ([`geom::NOTE_LIFT`]) under its local
+	/// box `rect`: each a black box blurred by a filter covering all it
+	/// reaches, as the renderer draws them.
+	fn lift(&mut self, rect: &Rect) {
+		let dark = usize::from(self.theme.dark);
+		for lift in geom::NOTE_LIFT {
+			let id = self.lifts;
+			self.lifts += 1;
+			let r = rect.inflate(lift.spread);
+			let r = Rect { y: r.y + lift.dy, ..r };
+			let area = r.inflate(lift.blur * 1.5);
+			let _ = write!(
+				self.body,
+				"<filter id=\"lift{id}\" filterUnits=\"userSpaceOnUse\" x=\"{}\" y=\"{}\" \
+				 width=\"{}\" height=\"{}\"><feGaussianBlur stdDeviation=\"{}\"/></filter>",
+				num(area.x),
+				num(area.y),
+				num(area.w),
+				num(area.h),
+				num(lift.blur * 0.5),
+			);
+			let _ = write!(
+				self.body,
+				"<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"#000\" fill-opacity=\"{}\" \
+				 filter=\"url(#lift{id})\"/>",
+				num(r.x),
+				num(r.y),
+				num(r.w),
+				num(r.h),
+				num(f64::from(lift.alpha[dark])),
+			);
+		}
+	}
+
 	/// The text `shape` shows, laid out as the renderer lays it out.
 	fn block<'t>(&mut self, shape: &'t Shape) -> Option<Block<'t>> {
 		let look = self.look;
@@ -345,7 +430,13 @@ impl Writer<'_> {
 				let layout = text::fit(self.fonts, &label.text, &label.style, look, area.w, area.h);
 				let rect = placed(&layout, area, label.style.valign);
 				let clip = overflows(&layout, area).then_some(area);
-				Block { layout, text: &label.text, style: label.style, rect, clip, pill: None }
+				let style = match &shape.kind {
+					Kind::Geo(g) if g.form == Form::Note => {
+						TextStyle { color: crate::theme::note_ink(g.stroke.color), ..label.style }
+					},
+					_ => label.style,
+				};
+				Block { layout, text: &label.text, style, rect, clip, pill: None }
 			},
 			Kind::Text(t) if !t.text.is_empty() => {
 				let area = geom::text_box(shape).unwrap_or_else(|| Rect::new(0.0, 0.0, t.w, t.h));

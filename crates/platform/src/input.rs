@@ -11,10 +11,12 @@ use crate::{
 };
 
 /// Mouse cursor shapes the app can request through
-/// [`Host::set_cursor`](crate::Host::set_cursor): the CSS `cursor` keywords.
+/// [`Host::set_cursor`](crate::Host::set_cursor): the CSS `cursor` keywords,
+/// and a turned rotate cursor ([`Cursor::Rotate`]).
 ///
 /// A host without a matching system cursor shows the closest one (see each
-/// host's mapping; the web passes the keyword through).
+/// host's mapping; the web passes the keyword through and draws the rotate
+/// cursor as an SVG `url()`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Cursor {
 	/// Default arrow.
@@ -88,6 +90,12 @@ pub enum Cursor {
 	ZoomIn,
 	/// Magnifier with a minus.
 	ZoomOut,
+	/// A curved double arrow turned this many degrees clockwise from its
+	/// pose at a box's top-left corner (where its arc bulges up and left):
+	/// something rotates. Desktop hosts draw it at the display's scale and
+	/// cache each angle they draw, so callers keep to a few angles
+	/// (stencil-ui's whole 5° steps).
+	Rotate(u16),
 }
 
 impl Cursor {
@@ -130,6 +138,8 @@ impl Cursor {
 			Self::NwseResize => "nwse-resize",
 			Self::ZoomIn => "zoom-in",
 			Self::ZoomOut => "zoom-out",
+			// No keyword: the stand-in where no image can show.
+			Self::Rotate(_) => "grab",
 		}
 	}
 }

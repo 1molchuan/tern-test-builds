@@ -23,8 +23,10 @@
 //! arrangement, zoom) apply while the canvas holds the keys outside its
 //! text editor; Space, Esc, ⏎, ⌫ and the arrows reach the canvas itself.
 //! ⌘C/⌘X put the selection on the pasteboard as the canvas's own flavor,
-//! its text and a PNG; ⌘V (and Edit › Paste) takes Apple Freeform shapes,
-//! the canvas's own, an image or text. A secondary press opens the object
+//! its text and a PNG (on the web the flavor rides in the HTML); ⌘V (and
+//! Edit › Paste) takes the canvas's own shapes, Apple Freeform's, image
+//! files, an image or text, ⇧⌘V the canvas's own shapes exactly where they
+//! were copied. A secondary press opens the object
 //! menu (a native popup); the pane menu exports PNG, SVG or a portable
 //! canvas file. Closing a canvas keeps it while its Undo toast is up (⌘Z
 //! reopens it, as a closed note), then deletes it; an empty one goes at
@@ -40,11 +42,14 @@ use glam::DVec2;
 use serde_json::{Value, json};
 use stencil_canvas::{
 	camera::Camera,
-	editor::{CLIP_TYPE, Clip, Command, Editor, Paste},
-	export, freeform,
+	editor::{CLIP_TYPE, Clip, Command, Editor},
+	export,
 	geom::Rect,
 	model::{Change, Ids, Op, Snapshot},
-	view::{CanvasEvent, CanvasHost, CanvasView, Export, MenuCommand, MenuEntry, Options},
+	view::{
+		CanvasEvent, CanvasHost, CanvasView, Export, ImageFormat, MenuCommand, MenuEntry, Options,
+		Pasteboard, Standard,
+	},
 };
 use stencil_icons::Icon;
 use stencil_kit::{MenuItem, Theme, ToastLevel};
@@ -95,8 +100,10 @@ pub struct Canvases {
 	imports:           Vec<(u64, Snapshot)>,
 	/// Canvases closed within their Undo, oldest first.
 	closing:           Vec<Closed>,
-	/// A paste the object menu asked for: the block and where (view px).
-	paste_at:          Option<(u64, Option<DVec2>)>,
+	/// A paste waiting for the clipboard (the object menu's, a chord's):
+	/// the block, where (view px; `None`: where the editor puts it) and
+	/// whether in place.
+	paste_at:          Option<(u64, Option<DVec2>, bool)>,
 }
 
 impl Default for Canvases {
@@ -232,13 +239,19 @@ impl CanvasHost for Tern {
 				self.bar.popup(menu, x, y);
 			},
 			CanvasEvent::Copied(clip) => put_clip(self, key, clip, None),
+			CanvasEvent::CopyAs(ImageFormat::Png) => copy_png(self, key),
+			CanvasEvent::CopyAs(ImageFormat::Svg) => copy_svg(self, key),
 			CanvasEvent::Paste { at } => {
-				self.canvases.paste_at = Some((key, at));
+				self.canvases.paste_at = Some((key, at, false));
 				self.paste = Some(super::Paste::Pane);
 			},
 			CanvasEvent::PickImage { at } => pick_image(self, key, at),
 			CanvasEvent::Export(what) => export_dialog(self, key, what),
 			CanvasEvent::Focus(_) => {},
+			CanvasEvent::Minimap(on) => {
+				self.session.set_canvas_minimap(key, on);
+				self.session.publish();
+			},
 		}
 	}
 }
@@ -268,6 +281,7 @@ pub fn mount(
 		editor.set_camera(Camera { origin: DVec2::new(c.x, c.y), zoom: c.zoom });
 	}
 	let view = CanvasView::mount(ui, r.root, id, editor, Options { keys: false, chrome: true });
+	view.set_minimap(ui, block.minimap);
 	let state = ui!(ui, r.root => <div class="cb-state" hidden/>).root;
 	CanvasBlockView {
 		id,
@@ -685,10 +699,9 @@ pub fn run_chord(app: &mut Tern, chord: CanvasChord) {
 		CanvasChord::Cut => {
 			cut(app, id);
 		},
-		CanvasChord::Paste => {
-			app.canvases.paste_at = Some((id, None));
-			app.paste = Some(super::Paste::Pane);
-		},
+		CanvasChord::Paste => ask_paste(app, id, false),
+		CanvasChord::PasteInPlace => ask_paste(app, id, true),
+		CanvasChord::CopyAsPng => copy_png(app, id),
 	}
 }
 
@@ -759,11 +772,15 @@ fn bitmap(bytes: &[u8]) -> Option<stencil_window::Image> {
 
 /// Puts `clip` on the pasteboard: the canvas's own flavor, its text and a
 /// picture (`png`, else rendered from the clip's shapes while they exist).
+/// The web's Clipboard API carries no custom flavor, so there the clip
+/// also rides in the HTML flavor ([`Clip::html`]).
 fn put_clip(app: &mut Tern, id: u64, clip: Clip, png_bytes: Option<Vec<u8>>) {
 	let png_bytes = png_bytes.or_else(|| png(app, id, Some(&clip.ids)));
 	let image = png_bytes.as_deref().and_then(bitmap);
+	let html = cfg!(target_arch = "wasm32").then(|| clip.html());
 	app.system.set_clipboard(ClipboardData {
 		text: clip.text,
+		html,
 		image,
 		custom: vec![(CLIP_TYPE.to_owned(), clip.data)],
 		..ClipboardData::default()
@@ -783,13 +800,19 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 	true
 }
 
-/// Cuts block `id`'s selection (its picture rendered first); whether
-/// anything was selected.
+/// Cuts block `id`'s selection's unlocked shapes (their picture rendered
+/// first); whether there were any.
 fn cut(app: &mut Tern, id: u64) -> bool {
-	let ids = app
-		.stage
-		.canvas(id)
-		.map_or_default(|v| v.view.editor().selection().to_vec());
+	let ids = app.stage.canvas(id).map_or_default(|v| {
+		let editor = v.view.editor();
+		let doc = editor.doc();
+		editor
+			.selection()
+			.iter()
+			.copied()
+			.filter(|&s| doc.shape(s).is_some_and(|s| !s.locked))
+			.collect::<Vec<_>>()
+	});
 	if ids.is_empty() {
 		return false;
 	}
@@ -816,85 +839,62 @@ pub fn takes_paste(app: &Tern) -> bool {
 	app.canvases.paste_at.is_some() || keys_in(app).is_some()
 }
 
-/// Pastes `clipboard` into the canvas [`takes_paste`] names: Apple
-/// Freeform's shapes, the canvas's own, image files, an image, else text.
-/// Whether anything landed.
+/// Asks the window for the clipboard to paste into block `id`, in place
+/// (where the shapes were copied) or where the editor puts it.
+pub fn ask_paste(app: &mut Tern, id: u64, in_place: bool) {
+	app.canvases.paste_at = Some((id, None, in_place));
+	app.paste = Some(super::Paste::Pane);
+}
+
+/// A clipboard as a canvas reads it.
+struct Board<'a>(&'a dyn Clipboard);
+
+impl Pasteboard for Board<'_> {
+	fn types(&self) -> Vec<String> {
+		self.0.types()
+	}
+
+	fn flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
+		self.0.flavors(types)
+	}
+
+	fn standard(&self) -> Standard {
+		let data = self.0.data();
+		Standard {
+			text:   data.text,
+			html:   data.html,
+			files:  data.files,
+			bitmap: data.image.map(|i| (i.width, i.height, i.scale, i.pixels)),
+		}
+	}
+}
+
+/// Pastes `clipboard` into the canvas [`takes_paste`] names, in the order
+/// [`stencil_canvas::view::read`] gives every host: the canvas's own
+/// shapes (its copies carry a picture too, which must not win), Apple
+/// Freeform's, image files, an image, else text. Whether anything landed.
 pub fn paste(app: &mut Tern, clipboard: &dyn Clipboard) -> bool {
-	let Some((id, at)) = app
+	let Some((id, at, in_place)) = app
 		.canvases
 		.paste_at
 		.take()
-		.or_else(|| keys_in(app).map(|id| (id, None)))
+		.or_else(|| keys_in(app).map(|id| (id, None, false)))
 	else {
 		return false;
 	};
-	let types = clipboard.types();
-	let mut ids = Ids::new(seed(app, id) ^ app.ui.now.to_bits());
-	let wanted: Vec<&str> = types
-		.iter()
-		.map(String::as_str)
-		.filter(|t| freeform::wanted(t))
-		.collect();
-	let mut paste = if wanted.is_empty() {
-		None
-	} else {
-		freeform::import(clipboard.flavors(&wanted), &mut ids).map(Paste::Shapes)
-	};
-	if paste.is_none() && types.iter().any(|t| t == CLIP_TYPE) {
-		paste = clipboard
-			.flavors(&[CLIP_TYPE])
-			.into_iter()
-			.next()
-			.map(|(_, bytes)| Paste::Clip(bytes));
-	}
-	if paste.is_none() {
-		let data = clipboard.data();
-		#[cfg(not(target_arch = "wasm32"))]
-		{
-			let page = app
-				.stage
-				.canvas(id)
-				.map(|v| v.view.editor().camera())
-				.zip(at)
-				.map(|(camera, at)| camera.to_page(at));
-			let mut landed = false;
-			for path in &data.files {
-				if let Ok(bytes) = std::fs::read(path) {
-					landed |= CanvasView::paste_image(app, id, bytes, page);
-				}
-			}
-			if landed {
-				return true;
-			}
-		}
-		paste = data
-			.image
-			.as_ref()
-			.and_then(image_paste)
-			.or_else(|| data.text.filter(|t| !t.is_empty()).map(Paste::Text));
-	}
-	paste.is_some_and(|paste| CanvasView::paste(app, id, paste, at))
-}
-
-/// The pasteboard's bitmap as a PNG paste.
-fn image_paste(image: &stencil_window::Image) -> Option<Paste> {
-	let mut bytes = Vec::new();
-	stencil_image::encode_png(image.width, image.height, &image.pixels, &mut bytes)
-		.inspect_err(|error| tracing::debug!(%error, "pasted image not encoded"))
-		.ok()?;
-	Some(Paste::Image {
-		bytes,
-		mime: String::from("image/png"),
-		width: image.width,
-		height: image.height,
-	})
+	CanvasView::paste_board(app, id, &Board(clipboard), at, in_place)
 }
 
 /// The object menu's rows as a native context menu: actions named
-/// `canvas.<block>.<command>`.
+/// `canvas.<block>.<command>`. The web client saves no files, so it leaves
+/// Export As out.
 fn native_menu(key: u64, entries: &[MenuEntry]) -> Menu {
+	let exports = |e: &MenuEntry| matches!(e.command, Some(MenuCommand::ExportAs(_)));
 	let mut menu = Menu::new();
 	for entry in entries {
+		if cfg!(target_arch = "wasm32") && (exports(entry) || entry.submenu.iter().any(exports)) {
+			continue;
+		}
 		if entry.separator {
 			menu = menu.separator();
 		}
@@ -921,6 +921,8 @@ fn accelerator(command: MenuCommand) -> Option<Accelerator> {
 		MenuCommand::Cut => &["cmd+x"],
 		MenuCommand::Copy => &["cmd+c"],
 		MenuCommand::Paste => &["cmd+v"],
+		MenuCommand::CopyAs(ImageFormat::Png) => CanvasChord::COPY_AS_PNG,
+		MenuCommand::CopyAs(ImageFormat::Svg) | MenuCommand::ExportAs(_) => &[],
 		MenuCommand::Run(c) => c.keys(),
 	};
 	let pc = super::keymap::keyboard().is_pc();
@@ -977,6 +979,7 @@ fn pick_image(app: &mut Tern, id: u64, at: DVec2) {
 	let dialog = app.system.open_dialog(OpenDialog {
 		title: Some(String::from("Insert image")),
 		button: Some(String::from("Insert")),
+		multiple: true,
 		filters: vec![FileFilter {
 			name:       String::from("Images"),
 			extensions: ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff"]
@@ -1069,22 +1072,18 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 			}
 		},
 		(Ask::Image(block, at), DialogResult::Open { files, blobs }) => {
-			let mut at = at;
 			#[cfg(not(target_arch = "wasm32"))]
-			for path in files {
-				if let Ok(bytes) = std::fs::read(path)
-					&& CanvasView::paste_image(app, block, bytes, Some(at))
-				{
-					at += DVec2::splat(24.0);
-				}
-			}
+			let read: Vec<Vec<u8>> = files.iter().filter_map(|p| std::fs::read(p).ok()).collect();
 			#[cfg(target_arch = "wasm32")]
-			let _ = files;
-			for blob in blobs {
-				if CanvasView::paste_image(app, block, blob.bytes.to_vec(), Some(at)) {
-					at += DVec2::splat(24.0);
-				}
-			}
+			let read: Vec<Vec<u8>> = {
+				let _ = files;
+				Vec::new()
+			};
+			let bytes = read
+				.into_iter()
+				.chain(blobs.iter().map(|b| b.bytes.to_vec()))
+				.collect();
+			CanvasView::paste_images(app, block, bytes, Some(at));
 		},
 		#[cfg(not(target_arch = "wasm32"))]
 		(Ask::Export(block, what), DialogResult::Save(Some(path))) => {
@@ -1223,8 +1222,45 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 			.disabled(empty)
 			.on_click(move |app: &mut Tern| copy_png(app, id)),
 	);
+	items.push(
+		MenuItem::new("Copy as SVG")
+			.lead(Icon::Copy)
+			.disabled(empty)
+			.on_click(move |app: &mut Tern| copy_svg(app, id)),
+	);
 	items.push(MenuItem::separator());
 	items
+}
+
+/// Copy as SVG: block `id`'s selection (else the whole canvas) as SVG
+/// markup on the pasteboard, as text (what design tools and code editors
+/// paste) and as an SVG image.
+fn copy_svg(app: &mut Tern, id: u64) {
+	let dark = app.theme == Theme::Dark;
+	let svg = {
+		let Tern { stage, ui, .. } = app;
+		let Some(view) = stage.canvas(id) else {
+			return;
+		};
+		let editor = view.view.editor();
+		let selection = editor.selection().to_vec();
+		let ids = (!selection.is_empty()).then_some(selection.as_slice());
+		export::svg(editor.doc(), ids, dark, &export::Options::default(), &mut ui.fonts)
+	};
+	let Ok(svg) = svg else {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			"Nothing to copy",
+			"The canvas is empty.",
+		);
+		return;
+	};
+	app.system.set_clipboard(ClipboardData {
+		custom: vec![(String::from("public.svg-image"), svg.clone().into_bytes())],
+		text: Some(svg),
+		..ClipboardData::default()
+	});
 }
 
 /// Closes canvas block `id` as a note closes; false when `id` is no canvas

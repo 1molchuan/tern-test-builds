@@ -2,20 +2,20 @@
 //! draws from the overlay until it commits.
 
 use glam::DVec2;
-use stencil_ui::{Cursor, Modifiers};
+use stencil_ui::{Cursor, Modifiers, PointerType};
 
-use super::{Gesture, Input};
+use super::{Gesture, Input, select::Select};
 use crate::{
-	editor::Core,
-	geom::Rect,
+	editor::{Core, snap},
+	geom::{self, Rect},
 	model::{Change, Form, Geo, Id, Kind, Label, Op, Shape, Stroke},
 	overlay::{Pill, Preview},
 };
 
 /// A click (no drag past this many view px) places a default box.
 const CLICK_PX: f64 = 4.0;
-/// The box a click places, centered on it.
-const DEFAULT_SIZE: DVec2 = DVec2::new(160.0, 100.0);
+/// A finger's click slop, view px (a fingertip wobbles more than a mouse).
+const TOUCH_CLICK_PX: f64 = 6.0;
 /// The size readout sits this far (view px) below the box.
 const PILL_GAP_PX: f64 = 20.0;
 
@@ -91,30 +91,74 @@ impl Draft {
 	}
 }
 
+/// The box a click places for `form`, centered on it: a box for the boxy
+/// flowchart forms, the regular proportions for the symmetric ones, a tall
+/// narrow one for brackets and braces.
+fn default_size(form: Form) -> DVec2 {
+	let (w, h) = match form {
+		Form::Rect | Form::Parallelogram | Form::Pill => (160.0, 100.0),
+		Form::Cylinder => (120.0, 160.0),
+		Form::Bracket | Form::Brace => (40.0, 160.0),
+		_ => (160.0, (160.0 / aspect(form)).round()),
+	};
+	DVec2::new(w, h)
+}
+
+/// The width over height Shift holds `form` to: its perfect proportion, or
+/// a square box.
+fn aspect(form: Form) -> f64 {
+	geom::perfect_aspect(form).unwrap_or(1.0)
+}
+
 /// The outline stroke new shapes take.
 pub(super) const fn stroke(core: &Core) -> Stroke {
 	Stroke { color: core.style.color, width: core.style.width, dash: core.style.dash }
 }
 
-/// Drag (or click) out a box shape.
+/// A box being dragged out.
 #[derive(Debug)]
-pub struct GeoTool {
-	form:    Form,
-	/// The box being dragged and where the drag began (page).
-	drag:    Option<(Draft, DVec2)>,
-	created: bool,
+struct Drag {
+	/// The shape.
+	draft:   Draft,
+	/// Where the drag began (page).
+	start:   DVec2,
+	/// The width over height Shift holds it to.
+	aspect:  f64,
+	/// The frames its dragged edges snap to (page).
+	targets: Vec<Rect>,
 }
 
-impl GeoTool {
-	/// The tool.
-	pub const fn new(form: crate::model::Form) -> Self {
-		Self { form, drag: None, created: false }
-	}
-
-	/// Sizes the draft to the drag from `start` to `p`: shift makes it
-	/// square, ⌥ grows it from `start` as its center.
-	fn update(core: &mut Core, draft: &mut Draft, start: DVec2, p: DVec2, mods: Modifiers) {
-		let b = drag_box(start, p, mods);
+impl Drag {
+	/// Sizes the draft to the drag to `p`: shift gives it its perfect
+	/// proportion, ⌥ grows it from the start as its center, and the edges
+	/// following the pointer snap to nearby shapes' edges and centers (⌘ or
+	/// Ctrl drags freely).
+	fn update(&mut self, core: &mut Core, p: DVec2, mods: Modifiers) {
+		let (start, aspect) = (self.start, self.aspect);
+		let mut b = drag_box(start, p, mods, aspect);
+		core.overlay.guides.clear();
+		if !mods.meta && !mods.ctrl && !self.targets.is_empty() {
+			let d = p - start;
+			// Held to its proportion, only the side reaching further follows
+			// the pointer.
+			let leads = |x: bool| !mods.shift || (d.x.abs() >= d.y.abs() * aspect) == x;
+			let follow = |x: bool| -> snap::Follow {
+				let ahead = if x { d.x >= 0.0 } else { d.y >= 0.0 };
+				leads(x).then_some(match (mods.alt, ahead) {
+					(false, true) => (0.0, 1.0),
+					(false, false) => (1.0, 0.0),
+					(true, true) => (-1.0, 1.0),
+					(true, false) => (1.0, -1.0),
+				})
+			};
+			let threshold = snap::THRESHOLD / core.camera.zoom;
+			let s = snap::snap_edges(b, &self.targets, threshold, [follow(true), follow(false)]);
+			if s.delta != DVec2::ZERO {
+				b = drag_box(start, p + s.delta, mods, aspect);
+			}
+			core.overlay.guides = s.guides;
+		}
+		let draft = &mut self.draft;
 		draft.origin = b.min();
 		if let Kind::Geo(geo) = draft.kind_mut() {
 			geo.w = b.w.max(1.0);
@@ -127,20 +171,37 @@ impl GeoTool {
 			at:   below + DVec2::new(0.0, PILL_GAP_PX),
 		});
 	}
+}
+
+/// Drag (or click) out a box shape.
+#[derive(Debug)]
+pub struct GeoTool {
+	form:    Form,
+	drag:    Option<Drag>,
+	created: bool,
+}
+
+impl GeoTool {
+	/// The tool.
+	pub const fn new(form: crate::model::Form) -> Self {
+		Self { form, drag: None, created: false }
+	}
 
 	fn clear(core: &mut Core) {
 		core.overlay.previews.clear();
+		core.overlay.guides.clear();
 		core.overlay.pill = None;
 	}
 }
 
-/// The box a drag from `start` to `p` spans: shift squares it, ⌥ centers
-/// it on `start`.
-fn drag_box(start: DVec2, p: DVec2, mods: Modifiers) -> Rect {
+/// The box a drag from `start` to `p` spans: shift holds it to `aspect`
+/// (width over height) reaching the pointer's farther axis, ⌥ centers it on
+/// `start`.
+fn drag_box(start: DVec2, p: DVec2, mods: Modifiers, aspect: f64) -> Rect {
 	let mut d = p - start;
 	if mods.shift {
-		let side = d.x.abs().max(d.y.abs());
-		d = DVec2::new(side.copysign(d.x), side.copysign(d.y));
+		let w = d.x.abs().max(d.y.abs() * aspect);
+		d = DVec2::new(w.copysign(d.x), (w / aspect).copysign(d.y));
 	}
 	if mods.alt {
 		let half = d.abs();
@@ -153,40 +214,52 @@ fn drag_box(start: DVec2, p: DVec2, mods: Modifiers) -> Rect {
 impl Gesture for GeoTool {
 	fn down(&mut self, core: &mut Core, input: Input<'_>) {
 		let geo = Geo {
-			form:   self.form,
-			w:      1.0,
-			h:      1.0,
-			stroke: stroke(core),
-			fill:   core.style.fill.filter(|_| !self.form.is_open()),
-			label:  Label { text: String::new(), style: core.style.text },
+			form:       self.form,
+			w:          1.0,
+			h:          1.0,
+			stroke:     stroke(core),
+			fill:       core.style.fill.filter(|_| !self.form.is_open()),
+			label:      Label { text: String::new(), style: core.style.text },
+			fill_style: core.style.fill_style,
+			grown:      DVec2::ZERO,
 		};
-		let mut draft = Draft::new(core, Kind::Geo(geo), input.page);
-		Self::update(core, &mut draft, input.page, input.page, input.pointer.mods);
-		self.drag = Some((draft, input.page));
+		let draft = Draft::new(core, Kind::Geo(geo), input.page);
+		let at = Rect::new(input.page.x, input.page.y, 0.0, 0.0);
+		let targets = Select::targets(core, at, &[]);
+		let mut drag = Drag { draft, start: input.page, aspect: aspect(self.form), targets };
+		drag.update(core, input.page, input.pointer.mods);
+		self.drag = Some(drag);
 	}
 
 	fn moved(&mut self, core: &mut Core, input: Input<'_>) {
-		if let Some((draft, start)) = &mut self.drag {
-			Self::update(core, draft, *start, input.page, input.pointer.mods);
+		if let Some(drag) = &mut self.drag {
+			drag.update(core, input.page, input.pointer.mods);
 		}
 	}
 
 	fn up(&mut self, core: &mut Core, input: Input<'_>) {
-		let Some((mut draft, start)) = self.drag.take() else {
+		let Some(mut drag) = self.drag.take() else {
 			return;
 		};
+		let start = drag.start;
 		let travel = (input.page - start).abs() * core.camera.zoom;
-		if travel.x < CLICK_PX && travel.y < CLICK_PX {
-			draft.origin = start - DEFAULT_SIZE * 0.5;
-			if let Kind::Geo(geo) = draft.kind_mut() {
-				geo.w = DEFAULT_SIZE.x;
-				geo.h = DEFAULT_SIZE.y;
+		let slop = if input.pointer.device == PointerType::Touch {
+			TOUCH_CLICK_PX
+		} else {
+			CLICK_PX
+		};
+		if travel.x < slop && travel.y < slop {
+			let size = default_size(self.form);
+			drag.draft.origin = start - size * 0.5;
+			if let Kind::Geo(geo) = drag.draft.kind_mut() {
+				geo.w = size.x;
+				geo.h = size.y;
 			}
 		} else {
-			Self::update(core, &mut draft, start, input.page, input.pointer.mods);
+			drag.update(core, input.page, input.pointer.mods);
 		}
 		Self::clear(core);
-		draft.create(core, None, true);
+		drag.draft.create(core, None, true);
 		self.created = true;
 	}
 
@@ -197,11 +270,11 @@ impl Gesture for GeoTool {
 	}
 
 	fn finish(&mut self, core: &mut Core) {
-		let Some((draft, _)) = self.drag.take() else {
+		let Some(drag) = self.drag.take() else {
 			return;
 		};
 		Self::clear(core);
-		draft.create(core, None, true);
+		drag.draft.create(core, None, true);
 		self.created = true;
 	}
 
@@ -220,8 +293,6 @@ impl Gesture for GeoTool {
 
 #[cfg(test)]
 pub(super) mod tests {
-	use stencil_ui::PointerType;
-
 	use super::*;
 	use crate::{
 		editor::{Pointer, tools::route::pointer},
@@ -316,6 +387,75 @@ pub(super) mod tests {
 	}
 
 	#[test]
+	fn a_click_places_each_form_in_its_own_proportions() {
+		for (form, size) in [
+			(Form::Ellipse, (160.0, 160.0)),
+			(Form::Triangle, (160.0, 139.0)),
+			(Form::Brace, (40.0, 160.0)),
+		] {
+			let mut core = core();
+			let mut tool = GeoTool::new(form);
+			drag(&mut tool, &mut core, &[mouse(300.0, 300.0, 0.0), mouse(300.0, 300.0, 10.0)]);
+			let (b, _) = geo(&only(&core));
+			assert_eq!((b.w, b.h), size, "{form:?}");
+			assert_eq!(b.center(), DVec2::new(300.0, 300.0), "{form:?}");
+		}
+	}
+
+	#[test]
+	fn a_finger_wobble_is_still_a_tap_but_the_mouse_drags() {
+		let finger = |x, y, t| pointer(PointerType::Touch, 1, x, y, t);
+		let mut core = core();
+		let mut tool = GeoTool::new(Form::Rect);
+		drag(&mut tool, &mut core, &[finger(100.0, 100.0, 0.0), finger(105.0, 104.0, 10.0)]);
+		assert_eq!(geo(&only(&core)).0.w, 160.0, "5 px under a finger places the default box");
+
+		let mut core = self::core();
+		drag(&mut tool, &mut core, &[mouse(100.0, 100.0, 0.0), mouse(105.0, 104.0, 10.0)]);
+		assert_eq!(geo(&only(&core)).0, Rect::new(100.0, 100.0, 5.0, 4.0));
+	}
+
+	#[test]
+	fn dragged_edges_snap_to_nearby_shapes_unless_command_is_held() {
+		let neighbour = |core: &mut Core| {
+			let kind = Kind::Geo(Geo {
+				form:       Form::Rect,
+				w:          100.0,
+				h:          100.0,
+				stroke:     stroke(core),
+				fill:       None,
+				label:      Label::default(),
+				fill_style: Default::default(),
+				grown:      DVec2::ZERO,
+			});
+			let shape = Shape { x: 300.0, y: 0.0, ..core.new_shape(kind, DVec2::ZERO) };
+			core.commit(Change::from(Op::Put(shape)));
+			core.mark();
+		};
+		let created = |core: &Core| {
+			core
+				.doc
+				.snapshot()
+				.shapes
+				.into_iter()
+				.find_map(|s| (s.x < 300.0).then(|| geo(&s).0))
+				.expect("the new box")
+		};
+		let cmd = Modifiers { meta: true, ..Modifiers::default() };
+		for (mods, w) in [(Modifiers::default(), 200.0), (cmd, 195.0)] {
+			let mut core = core();
+			neighbour(&mut core);
+			let mut tool = GeoTool::new(Form::Rect);
+			feed(&mut tool, &mut core, 'd', &mouse(100.0, 160.0, 0.0));
+			feed(&mut tool, &mut core, 'm', &with(mods, mouse(295.0, 230.0, 10.0)));
+			assert_eq!(core.overlay.guides.is_empty(), mods.meta, "{mods:?}");
+			feed(&mut tool, &mut core, 'u', &with(mods, mouse(295.0, 230.0, 20.0)));
+			assert_eq!(created(&core), Rect::new(100.0, 160.0, w, 70.0), "{mods:?}");
+			assert!(core.overlay.guides.is_empty(), "guides go with the drag");
+		}
+	}
+
+	#[test]
 	fn shift_squares_and_alt_grows_from_the_center() {
 		let shift = Modifiers { shift: true, ..Modifiers::default() };
 		let alt = Modifiers { alt: true, ..Modifiers::default() };
@@ -333,6 +473,19 @@ pub(super) mod tests {
 			]);
 			assert_eq!(geo(&only(&core)).0, expected, "{mods:?}");
 		}
+	}
+
+	#[test]
+	fn shift_holds_regular_forms_to_their_perfect_proportion() {
+		let shift = Modifiers { shift: true, ..Modifiers::default() };
+		let mut core = core();
+		let mut tool = GeoTool::new(Form::Triangle);
+		drag(&mut tool, &mut core, &[mouse(100.0, 100.0, 0.0), with(shift, mouse(130.0, 0.0, 10.0))]);
+		let (b, _) = geo(&only(&core));
+		let h = 100.0;
+		let w = h * 2.0 / 3.0_f64.sqrt();
+		assert!((b.w - w).abs() < 1e-9 && (b.h - h).abs() < 1e-9, "equilateral: {b:?}");
+		assert_eq!((b.x, b.max().y), (100.0, 100.0), "grown from the press toward the pointer");
 	}
 
 	#[test]

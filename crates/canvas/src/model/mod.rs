@@ -43,6 +43,7 @@ pub use shape::{
 	Meta, Pen, Polygon, Pressure, Shape, Terminal, Text,
 };
 pub use style::{
-	Align, Color, Dash, Head, Heads, Look, Paper, Route, Stroke, Swatch, TextStyle, VAlign,
+	Align, Color, Dash, FillStyle, Head, Heads, Look, Paper, Route, Stroke, Swatch, TextStyle,
+	VAlign,
 };
 pub use zindex::ZIndex;

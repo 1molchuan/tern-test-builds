@@ -8,18 +8,24 @@
 //! the canvas holds the keys outside its text editor; there the text keeps
 //! them, and outside a canvas block they reach whatever has focus, so the
 //! single-letter tool keys never reach a terminal. Space (pan), Esc, ⏎,
-//! ⌫ and the arrows are no chords: the canvas takes them itself.
+//! ⌫, Tab (the next shape) and the arrows (⌘: the nearest shape that way)
+//! are no chords: the canvas takes them itself.
 //!
 //! | keys | action |
 //! |---|---|
-//! | V S D H X K A L P T R O | select, lasso, draw, highlight, erase, laser pointer, arrow, line, polygon, text, rectangle, ellipse |
+//! | V S H D ⇧D E/X K A L P T N R O | select, lasso, hand, draw, highlight, erase, laser pointer, arrow, line, polygon, text, note, rectangle, ellipse |
 //! | Q | keep the tool selected |
 //! | ⌘Z / ⇧⌘Z (PCs: Ctrl+Z / Ctrl+Y) | undo / redo |
-//! | ⌘C ⌘X ⌘V | copy, cut, paste |
+//! | ⌘C ⌘X ⌘V ⇧⌘V (PCs: Ctrl+Alt+Shift+V) | copy, cut, paste, paste in place |
+//! | ⇧⌘C (PCs: Ctrl+Alt+Shift+C) | copy the selection (else the canvas) as a PNG |
 //! | ⌘D ⌘A | duplicate, select all |
-//! | ⌘G / ⇧⌘G, ⇧⌘L | group / ungroup, lock |
+//! | ⌘G / ⇧⌘G, ⇧L (⇧⌘L) | group (a lone group: ungroup) / ungroup, lock |
 //! | ] [ / ⌘] ⌘[ | forward / backward, to the front / back |
-//! | ⇧1 ⇧2 ⇧0 ⌘= ⌘- | zoom to fit, to the selection, to 100%, in, out |
+//! | ⌥A ⌥H ⌥D, ⌥W ⌥V ⌥S | align left, centers, right, top, middles, bottom |
+//! | ⌥⇧H ⌥⇧V, ⇧H ⇧V | distribute, flip horizontally / vertically |
+//! | ⌥F ⌥⇧F | solid fill, pattern fill |
+//! | ⇧. ⇧, | rotate 15° clockwise / counterclockwise |
+//! | ⇧1 ⇧2 ⇧0 ⌘= ⌘- (= -) | zoom to fit, to the selection, to 100%, in, out |
 
 use stencil_canvas::{
 	editor::{Command, Tool},
@@ -37,11 +43,24 @@ pub enum Chord {
 	Cut,
 	/// Paste at the view's center.
 	Paste,
+	/// Paste where the copied shapes were.
+	PasteInPlace,
+	/// Copy the selection (else the whole canvas) as a PNG picture.
+	CopyAsPng,
 }
 
 /// The clipboard chords' defaults (the editor's commands bring their own).
-const CLIPBOARD: [(&str, Chord); 3] =
-	[("cmd+c", Chord::Copy), ("cmd+x", Chord::Cut), ("cmd+v", Chord::Paste)];
+/// PCs keep Ctrl+Shift+V and Ctrl+Shift+C the terminal's paste and copy, so
+/// paste in place and copy as PNG add Alt.
+const CLIPBOARD: [(&str, Chord); 7] = [
+	("cmd+c", Chord::Copy),
+	("cmd+x", Chord::Cut),
+	("cmd+v", Chord::Paste),
+	("apple:shift+cmd+v", Chord::PasteInPlace),
+	("pc:ctrl+alt+shift+v", Chord::PasteInPlace),
+	(Chord::COPY_AS_PNG[0], Chord::CopyAsPng),
+	(Chord::COPY_AS_PNG[1], Chord::CopyAsPng),
+];
 
 /// The default keys of every chord, in the keymap's syntax.
 pub fn defaults() -> impl Iterator<Item = (&'static str, Chord)> {
@@ -52,6 +71,9 @@ pub fn defaults() -> impl Iterator<Item = (&'static str, Chord)> {
 }
 
 impl Chord {
+	/// [`Chord::CopyAsPng`]'s default keys (the object menu shows them too).
+	pub const COPY_AS_PNG: &[&str] = &["apple:shift+cmd+c", "pc:ctrl+alt+shift+c"];
+
 	/// Every chord, in palette order.
 	pub fn all() -> Vec<Self> {
 		let mut all: Vec<Self> = Command::ALL.iter().map(|&c| Self::Run(c)).collect();
@@ -60,7 +82,7 @@ impl Chord {
 			.iter()
 			.position(|&c| c == Self::Run(Command::Redo))
 			.map_or(all.len(), |i| i + 1);
-		all.splice(at..at, [Self::Cut, Self::Copy, Self::Paste]);
+		all.splice(at..at, [Self::Cut, Self::Copy, Self::Paste, Self::PasteInPlace, Self::CopyAsPng]);
 		all
 	}
 
@@ -71,6 +93,8 @@ impl Chord {
 			Self::Copy => "copy",
 			Self::Cut => "cut",
 			Self::Paste => "paste",
+			Self::PasteInPlace => "paste_in_place",
+			Self::CopyAsPng => "copy_as_png",
 		}
 	}
 
@@ -80,6 +104,8 @@ impl Chord {
 			"copy" => Some(Self::Copy),
 			"cut" => Some(Self::Cut),
 			"paste" => Some(Self::Paste),
+			"paste_in_place" => Some(Self::PasteInPlace),
+			"copy_as_png" => Some(Self::CopyAsPng),
 			_ => Command::from_id(id).map(Self::Run),
 		}
 	}
@@ -90,6 +116,8 @@ impl Chord {
 			Self::Copy => "Copy",
 			Self::Cut => "Cut",
 			Self::Paste => "Paste",
+			Self::PasteInPlace => "Paste in place",
+			Self::CopyAsPng => "Copy as PNG",
 			Self::Run(Command::Tool(Tool::Select)) => "Select tool",
 			Self::Run(Command::Tool(Tool::Lasso)) => "Lasso tool",
 			Self::Run(Command::Tool(Tool::Hand)) => "Hand tool",

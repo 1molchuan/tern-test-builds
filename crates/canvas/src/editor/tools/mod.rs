@@ -20,9 +20,10 @@ mod eraser;
 mod geo;
 mod hand;
 pub mod laser;
+mod note;
 mod polygon;
 pub(crate) mod route;
-mod select;
+pub(super) mod select;
 mod text;
 
 use glam::DVec2;
@@ -124,6 +125,7 @@ pub fn gesture(tool: Tool) -> Box<dyn Gesture> {
 		Tool::Eraser => Box::new(eraser::Eraser::default()),
 		Tool::Arrow => Box::new(arrow::Connector::new(false)),
 		Tool::Line => Box::new(arrow::Connector::new(true)),
+		Tool::Geo(crate::model::Form::Note) => Box::new(note::NoteTool::default()),
 		Tool::Geo(form) => Box::new(geo::GeoTool::new(form)),
 		Tool::Polygon => Box::new(polygon::PolygonTool::default()),
 		Tool::Curve => Box::new(curve::CurveTool::default()),
@@ -237,6 +239,7 @@ impl Tools {
 	/// Switches the tool, finishing whatever is in progress.
 	pub fn set_tool(&mut self, core: &mut Core, tool: Tool) {
 		self.finish(core);
+		super::crop::end(core);
 		self.unhover(core);
 		self.transient = None;
 		if tool != self.tool {
@@ -393,6 +396,7 @@ impl Tools {
 	/// A press.
 	pub fn down(&mut self, core: &mut Core, p: &Pointer) {
 		core.now = p.time;
+		core.coarse = p.device != PointerType::Mouse;
 		if p.device == PointerType::Pen {
 			self.pen_at = Some(p.pos);
 			// It touches the paper: nothing hovers.

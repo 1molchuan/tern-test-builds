@@ -65,6 +65,29 @@ versions (`src/changelog.rs`).
 
 - **Extra keys on Android**: while you type in a terminal, two rows over the keyboard, as in Termux, add ESC, TAB, CTRL, ALT, arrows, HOME, END, PGUP, PGDN and / - | ~; tap CTRL or ALT, then any key (CTRL, then C interrupts). A hardware keyboard's Ctrl and Alt reach terminals too, with the PC shortcuts (Ctrl+Shift+T for a new tab)
 
+#### Canvas blocks
+
+- **Sticky notes**: the Note tool (N) places a note and starts typing; its + handles add the next note beside it, and Tab, ⇧Tab, ⌘↩ and ⇧⌘↩ go to the note right, left, below or above (Ctrl on PCs)
+- **Fill styles**: a Fill row in the style panel fills shapes and closed pen strokes Semi (paper), Solid or Pattern (hatched), or not at all; ⌥F and ⌥⇧F set Solid and Pattern
+- **Image cropping**: double-click an image, press ↩ or choose Crop, then drag its edges and move the picture under them; Reset Crop shows it whole again
+- **Minimap**: the map button on the zoom pill shows the whole canvas; click it to glide there or drag the view frame to pan
+- **Zoom menu**: click the zoom percentage for zoom in, out, 100%, to fit and to selection, and it stays open while you zoom (double-click it for 100%); Back to content appears when no shape is in view
+- **Keyboard navigation**: Tab and ⇧Tab step through shapes, ⌘ with an arrow selects the nearest shape that way, ⌘⇧↓ and ⌘⇧↑ go into and out of a group
+- **Arrange**: Stretch, Stack, Pack, Unlock All, rotate 15° at a time (⇧. ⇧,), and keys to align (⌥A/D/W/S/H/V), distribute (⌥⇧H/V), flip (⇧H/V) and lock (⇧L)
+- Lines through any number of points: with a line selected, ⇧-click with the Line tool to add one, drag the small handle between two points to insert one, double-click a point to remove it; Spline › Cubic curves through them all
+- Drag an arrow's label to slide it along the arrow
+- A pen stroke that ends where it began closes into a loop you can fill
+- Copy As and Export As (SVG or PNG) in the right-click menu, for the selection or the whole canvas; ⇧⌘C copies it as a PNG (PCs: Ctrl+Alt+Shift+C)
+- A curved-arrow cursor shows over the rotate handle and while rotating; with a mouse, drag just outside a selection's corner to rotate it
+- Sticky notes pasted from Freeform stay sticky notes
+- ⇧⌘V pastes shapes exactly where they were copied, and ⌘D repeats how far you moved the last copy, for rows and grids
+- Drag across with the Text tool for a box that wraps at that width; click a selected text box to edit it; double-click its side bar to fit it to its text
+- The style panel turns a selected box into another shape and sets where its label sits (top, middle or bottom)
+- ⇧ keeps arrows, lines and polygon and curve sides at 15° steps; ⇧-click with a pen or highlighter draws a straight line on from your last stroke
+- Drag the middle of a straight arrow to bend it; shapes snap to nearby shapes while you drag them out (hold ⌘ to place freely)
+- Double-click with the hand tool to zoom in at the pointer (⇧ to zoom out)
+- Copy as SVG in the canvas pane menu; Insert image takes several pictures at once; SVG files and SVG markup paste as pictures
+
 ### Changed
 
 - **New built-in monospace font**: Ioskeley Mono Term, an open-source font in the spirit of Berkeley Mono, draws code, editors, labels and the terminal where SF Mono isn't installed, with icons from Nerd Fonts 3.5.1; a Font or Code font setting naming Berkeley Mono needs it installed
@@ -84,6 +107,7 @@ versions (`src/changelog.rs`).
 - Double-clicking a picture in a chat opens it large in the image viewer instead of zooming it inside its small frame
 - omp's context line only opens its panel when you click the line itself, not the top of the composer; the panel (and omp's usage, session info, jobs and shortcut panels) closes when you click outside it; turn the line off with Settings › Appearance › Context line
 - Search results mark matching lines with a muted bar and line number instead of tinting the whole line, so they no longer look like a diff in any theme; a file's snippets and the … between them sit in one block
+- Hovering a subagent's row in omp shows its whole assignment as formatted Markdown in a wide card instead of a narrow tooltip of run-together text; move down the list to read the next one (with the next omp release)
 
 #### Plugins
 
@@ -95,10 +119,22 @@ versions (`src/changelog.rs`).
 - After you draw with Apple Pencil, a finger selects, moves and scrolls whatever tool is picked while the Pencil draws
 - Scrolling, flinging and pinching stay near what's on the canvas instead of wandering off into the empty page, and the view springs back when pushed past the edge
 - Mouse wheel scrolling and zooming glide as in the rest of Tern (Settings › Terminal › Scrolling); ⌥ with the wheel zooms too (Alt on PCs), and Shift scrolls sideways (Windows and Linux)
+- New canvases start in the Sketch look; canvases you already have keep theirs
+- In the Sketch look, Solid fills fill the whole shape instead of a few hatching lines; Pattern keeps the hand-drawn hatching
+- Shape labels grow their shape as you type and shrink it back as you delete, instead of shrinking the text; Escape keeps what you typed, and one undo takes the whole edit back
+- Arrows aim at a shape's center and attach where you point after resting on it; ⌥ pins exactly, ⌘ attaches to nothing; elbow arrows leave stacked boxes from the bottom
+- Clicking inside an empty shape selects it, clicking a selected group steps into it, and ⌘-click selects inside a group
+- ⇧, ⌥ and ⌘ apply the moment you press them mid-drag; ⌥ mid-move switches to dragging a copy
+- Text, images and turned shapes keep their proportions when resized; a click with a shape tool places it in its natural proportions
+- H is now the hand tool and E the eraser; the highlighter moved to ⇧D, and = and - zoom
+- Cut then paste puts shapes back where they were, repeated pastes step 16 px apart, and locked shapes stay out of cut and duplicate
+- Several pasted or dropped pictures land in a grid as one undo step, Retina screenshots at their real size; long pasted text wraps and starts in view
+- The right-click menu groups arranging and paint order into submenus and hides what doesn't apply
+- Distribute evens the gaps between shapes, ⌘G on a single group ungroups it, and locking a shape lets go of it
+- On iPad, touching the canvas makes the tool bar and style panel finger-sized; a mouse or trackpad makes them compact again
 
 ### Fixed
 
-- Hovering a subagent's row in omp shows its whole assignment as formatted Markdown in a wide card instead of a narrow tooltip of run-together text; move down the list to read the next one (with the next omp release)
 - Corrected internal task scheduling to prevent excessive CPU usage during Carly background tasks
 - `tern` commands run in a pane that was moved to another window act on that window
 - Fixed window state synchronization to ensure correct initialization behavior
@@ -108,6 +144,7 @@ versions (`src/changelog.rs`).
 - A file's “Not found” or “Can't read” card no longer spills its long path past its edges or over the file's name above it
 - When an agent or another program changes a board or a rendered Markdown file you're reading, what you were looking at stays put instead of sliding down as cards or paragraphs are added above it
 - Rendered Markdown spaces its blocks evenly: the gap above a heading or paragraph no longer shrinks every few blocks
+- Typing to narrow a Tab completion list finds every match in a folder of more than 2000 entries, such as /tmp, instead of No matches for those past the first 2000
 - `dust`'s output keeps its folder tree, each folder's contents under it largest first, instead of flattening into one list of names where every `target` and `debug` looks alike
 - zsh no longer prints “shift count must be <= $#” after `sudo -v`, a bare `env` or another prefix command with nothing after it
 - The pointer is an arrow over programs that use the mouse, such as tmux or vim with `set mouse=a`; hold Shift for the I-beam to select text
@@ -138,7 +175,6 @@ versions (`src/changelog.rs`).
 - When omp can't start, Carly shows omp's own error, and suggests `omp update` only when omp didn't understand her options
 - A link's right-click menu in Carly's answer shows all its items instead of hiding the first under her card
 
-- Typing to narrow a Tab completion list finds every match in a folder of more than 2000 entries, such as /tmp, instead of No matches for those past the first 2000
 #### iOS & Android
 
 - Pinching an image in the image viewer or a file block zooms it instead of leaving it at its fitted size
@@ -153,6 +189,14 @@ versions (`src/changelog.rs`).
 - The lasso no longer lags on canvases full of handwriting
 - A mouse wheel no longer scrolls a canvas far too far with each notch
 - A touchpad pinch no longer leaves a canvas blurry and redrawing (Windows and the web client)
+- Shapes you copy paste back as shapes you can edit instead of as a picture, in the web client too
+- Text boxes, their selection and connected arrows grow as you type instead of staying a tiny box until you finish
+- Resizing a text box from a corner changes its font size, and dragging a side rewraps it with the height following, instead of stretching the box
+- Small shapes and short text no longer disappear under their selection handles, and fingers grab handles more easily
+- Pasting an image file copied in Finder pastes the image instead of its icon
+- Moving a connected arrow a little keeps it attached, and arrows between overlapping shapes no longer point backwards
+- Ellipses in the sketch look are no longer lumpy, and sketched shapes keep their wobble when resized
+- A picture that fails to load shows a broken-image mark instead of a blank box
 
 #### Linux
 

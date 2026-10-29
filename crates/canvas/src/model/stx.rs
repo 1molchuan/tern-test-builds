@@ -25,9 +25,9 @@ use stencil_color::Rgba8;
 use stencil_encoding::base64::decode_forgiving;
 
 use super::{
-	Align, Arrow, Asset, AssetId, Bind, Color, Crop, Curve, Dash, Easing, FORMAT, Form, Geo, Head,
-	Heads, Id, Ids, Image, Ink, InkPoint, Kind, Label, Line, Meta, Pen, Polygon, Pressure, Route,
-	Shape, Snapshot, Stroke, Swatch, Terminal, Text, TextStyle, VAlign, ZIndex,
+	Align, Arrow, Asset, AssetId, Bind, Color, Crop, Curve, Dash, Easing, FORMAT, FillStyle, Form,
+	Geo, Head, Heads, Id, Ids, Image, Ink, InkPoint, Kind, Label, Line, Meta, Pen, Polygon,
+	Pressure, Route, Shape, Snapshot, Stroke, Swatch, Terminal, Text, TextStyle, VAlign, ZIndex,
 };
 
 /// The newest native snapshot version the Rust engine wrote.
@@ -387,31 +387,70 @@ impl<'a> Import<'a> {
 
 	fn convert(&mut self, old: &OldShape<'a>) -> Option<Converted> {
 		let p = old.props;
+		let (fill, fill_style) = fill(p);
 		let kind = match old.kind {
 			"rect" | "ellipse" | "diamond" | "triangle" => Kind::Geo(Geo {
-				form:   match old.kind {
+				form: match old.kind {
 					"ellipse" => Form::Ellipse,
 					"diamond" => Form::Diamond,
 					"triangle" => Form::Triangle,
 					_ => Form::Rect,
 				},
-				w:      num(p, "w").unwrap_or(160.0),
-				h:      num(p, "h").unwrap_or(100.0),
+				w: num(p, "w").unwrap_or(160.0),
+				h: num(p, "h").unwrap_or(100.0),
 				stroke: stroke(p, "color"),
-				fill:   fill(p, "fill"),
-				label:  label(p),
+				fill,
+				label: label(p),
+				fill_style,
+				grown: DVec2::ZERO,
 			}),
+			// tldraw's sticky note: a 200-unit square at its `scale`, grown
+			// down by `growY` for its text.
+			"note" => {
+				let scale = num(p, "scale").filter(|s| *s > 0.0).unwrap_or(1.0);
+				let grow = num(p, "growY").unwrap_or(0.0).max(0.0) * scale;
+				let w = num(p, "w").unwrap_or(200.0 * scale);
+				let h = num(p, "h").unwrap_or(200.0 * scale + grow);
+				let color = text(p, &["color"])
+					.and_then(tldraw_color)
+					.or_else(|| color(p, "color"))
+					.unwrap_or(Color::Swatch(Swatch::YELLOW));
+				Kind::Geo(Geo {
+					form: Form::Note,
+					w,
+					h,
+					stroke: Stroke { color, ..Stroke::default() },
+					fill: None,
+					label: Label {
+						text:  text(p, &["text"]).unwrap_or_default().to_owned(),
+						style: TextStyle {
+							color: Color::Swatch(Swatch::INK),
+							size: num32(p, "fontSize").unwrap_or(24.0),
+							align: align(text(p, &["align", "textAlign"]), Align::Center),
+							valign: valign(
+								text(p, &["verticalAlign", "textVerticalAlign"]),
+								VAlign::Middle,
+							),
+							..TextStyle::default()
+						},
+					},
+					fill_style: FillStyle::Solid,
+					grown: DVec2::new(0.0, grow.min(h.abs())),
+				})
+			},
 			"line" => {
 				let start = p.get("start").and_then(point);
 				let end = p.get("end").and_then(point);
 				let pair = |a: &str, b: &str| Some(DVec2::new(num(p, a)?, num(p, b)?));
 				Kind::Line(Line {
-					start:  start.or_else(|| pair("x1", "y1")).unwrap_or(DVec2::ZERO),
-					end:    end
+					start:     start.or_else(|| pair("x1", "y1")).unwrap_or(DVec2::ZERO),
+					end:       end
 						.or_else(|| pair("x2", "y2"))
 						.unwrap_or(DVec2::new(120.0, 0.0)),
-					stroke: stroke(p, "color"),
-					heads:  heads(p, Head::None),
+					stroke:    stroke(p, "color"),
+					heads:     heads(p, Head::None),
+					waypoints: Vec::new(),
+					spline:    false,
 				})
 			},
 			"arrow" => Kind::Arrow(Arrow {
@@ -436,6 +475,7 @@ impl<'a> Import<'a> {
 				stroke:    stroke(p, "stroke"),
 				heads:     heads(p, Head::Open),
 				label:     text(p, &["verb"]).unwrap_or_default().to_owned(),
+				label_at:  0.5,
 			}),
 			"ink" | "highlight" => {
 				let highlight =
@@ -481,6 +521,10 @@ impl<'a> Import<'a> {
 						_ => Easing::Pen,
 					},
 					nib: None,
+					// tldraw's `isClosed` draw strokes; its highlighter's never close.
+					closed: !highlight && flag(p, &["isClosed"]),
+					fill,
+					fill_style,
 				})
 			},
 			"polygon" => {
@@ -492,8 +536,10 @@ impl<'a> Import<'a> {
 				Kind::Polygon(Polygon {
 					points,
 					stroke: stroke(p, "color"),
-					fill: fill(p, "fill"),
+					fill,
 					label: label(p),
+					fill_style,
+					grown: DVec2::ZERO,
 				})
 			},
 			"curve" => {
@@ -506,7 +552,8 @@ impl<'a> Import<'a> {
 					points,
 					closed: flag(p, &["closed"]),
 					stroke: stroke(p, "color"),
-					fill: fill(p, "fill"),
+					fill,
+					fill_style,
 				})
 			},
 			"text" => Kind::Text(Text {
@@ -531,9 +578,22 @@ impl<'a> Import<'a> {
 					return None;
 				};
 				let asset = self.asset(src)?;
+				let natural = self
+					.assets
+					.get(&asset)
+					.map(|a| (f64::from(a.width), f64::from(a.height)));
 				let crop = p.get("crop").and_then(|c| {
-					let n = |k: &str| c.get(k).and_then(Value::as_f64).filter(|v| v.is_finite());
-					Some(Crop { x: n("x")?, y: n("y")?, w: n("w")?, h: n("h")? })
+					let n =
+						|v: &Value, k: &str| v.get(k).and_then(Value::as_f64).filter(|v| v.is_finite());
+					if let (Some(tl), Some(br), Some((w, h))) =
+						(c.get("topLeft"), c.get("bottomRight"), natural)
+					{
+						// tldraw's own: corners as fractions of the picture.
+						let (x0, y0) = (n(tl, "x")?, n(tl, "y")?);
+						let (x1, y1) = (n(br, "x")?, n(br, "y")?);
+						return Some(Crop { x: x0 * w, y: y0 * h, w: (x1 - x0) * w, h: (y1 - y0) * h });
+					}
+					Some(Crop { x: n(c, "x")?, y: n(c, "y")?, w: n(c, "w")?, h: n(c, "h")? })
 				});
 				Kind::Image(Image {
 					asset,
@@ -554,16 +614,16 @@ impl<'a> Import<'a> {
 					color(p, key).or_else(|| scene_swatch(&format!("@scene-{scene}-{slot}")))
 				};
 				return Some(Converted::Scene(Geo {
-					form:   Form::Rect,
-					w:      num(p, "w").unwrap_or(240.0),
-					h:      num(p, "h").unwrap_or(180.0),
-					stroke: Stroke {
+					form:       Form::Rect,
+					w:          num(p, "w").unwrap_or(240.0),
+					h:          num(p, "h").unwrap_or(180.0),
+					stroke:     Stroke {
 						color: slot("color", "border").unwrap_or_default(),
 						width: 1.0,
 						dash:  Dash::Solid,
 					},
-					fill:   Some(slot("fill", "body").unwrap_or(Color::Swatch(Swatch::PAPER))),
-					label:  Label {
+					fill:       Some(slot("fill", "body").unwrap_or(Color::Swatch(Swatch::PAPER))),
+					label:      Label {
 						text:  text(p, &["name"]).unwrap_or_default().to_owned(),
 						style: TextStyle {
 							color: slot("headerTextColor", "text").unwrap_or_default(),
@@ -574,6 +634,8 @@ impl<'a> Import<'a> {
 							..TextStyle::default()
 						},
 					},
+					fill_style: Default::default(),
+					grown:      DVec2::ZERO,
 				}));
 			},
 			other => {
@@ -742,11 +804,35 @@ fn stroke(props: &Map<String, Value>, color_key: &str) -> Stroke {
 	}
 }
 
-fn fill(props: &Map<String, Value>, key: &str) -> Option<Color> {
-	match token(props, key) {
-		Some(Token::Color(c)) => Some(c),
-		Some(Token::Clear) | None => None,
-	}
+/// A shape's `fill`: an old color token (painted solid), or one of
+/// tldraw's fill styles in the shape's `color`: `semi` the paper, `solid`
+/// and `fill` solid (`solid` is tldraw's light tint, so black's is the pale
+/// slot, not a black slab), `pattern` and `lined-fill` hatched; `none` and
+/// `transparent` leave it hollow.
+fn fill(props: &Map<String, Value>) -> (Option<Color>, FillStyle) {
+	let style = match text(props, &["fill"]) {
+		Some("semi") => FillStyle::Semi,
+		Some("solid" | "fill") => FillStyle::Solid,
+		Some("pattern" | "lined-fill") => FillStyle::Pattern,
+		_ => {
+			let color = match token(props, "fill") {
+				Some(Token::Color(c)) => Some(c),
+				Some(Token::Clear) | None => None,
+			};
+			return (color, FillStyle::Solid);
+		},
+	};
+	let color = color(props, "color").unwrap_or_default();
+	let ink = Color::Swatch(Swatch::INK);
+	let tint = text(props, &["fill"]) == Some("solid") && color == ink;
+	(
+		Some(if tint {
+			Color::Swatch(Swatch::PALE)
+		} else {
+			color
+		}),
+		style,
+	)
 }
 
 fn color(props: &Map<String, Value>, key: &str) -> Option<Color> {
@@ -773,18 +859,38 @@ fn label(props: &Map<String, Value>) -> Label {
 
 fn align(name: Option<&str>, default: Align) -> Align {
 	match name {
-		Some("left") => Align::Start,
-		Some("center") => Align::Center,
-		Some("right") => Align::End,
+		Some("left" | "start") => Align::Start,
+		Some("center" | "middle") => Align::Center,
+		Some("right" | "end") => Align::End,
 		_ => default,
 	}
 }
 
+/// One of tldraw's named colors as the palette slot nearest it.
+fn tldraw_color(name: &str) -> Option<Color> {
+	let slot = match name {
+		"black" => Swatch::INK,
+		"grey" => Swatch::MUTED,
+		"light-violet" | "violet" => Swatch::VIOLET,
+		"blue" => Swatch::BLUE,
+		"light-blue" => Swatch::SKY,
+		"yellow" => Swatch::YELLOW,
+		"orange" => Swatch::ORANGE,
+		"green" => Swatch::GREEN,
+		"light-green" => Swatch::EMERALD,
+		"light-red" => Swatch::PINK,
+		"red" => Swatch::RED,
+		"white" => Swatch::PAPER,
+		_ => return None,
+	};
+	Some(Color::Swatch(slot))
+}
+
 fn valign(name: Option<&str>, default: VAlign) -> VAlign {
 	match name {
-		Some("top") => VAlign::Top,
+		Some("top" | "start") => VAlign::Top,
 		Some("middle") => VAlign::Middle,
-		Some("bottom") => VAlign::Bottom,
+		Some("bottom" | "end") => VAlign::Bottom,
 		_ => default,
 	}
 }
@@ -1037,6 +1143,54 @@ mod tests {
 	}
 
 	#[test]
+	fn tldraw_fill_styles_and_closed_strokes_map() {
+		let shape = |id: &str, kind: &str, props: Value| {
+			let index = format!("a{}", &id[15..]);
+			json!({"id": id, "parent": "page", "index": index, "x": 0.0, "y": 0.0, "rotation": 0.0,
+				"opacity": 1.0, "locked": false, "type": kind, "props": props})
+		};
+		let rect = |id: &str, color: &str, fill: &str| {
+			shape(id, "rect", json!({"w": 10.0, "h": 10.0, "color": color, "fill": fill}))
+		};
+		let points = json!([{"x": 0.0, "y": 0.0}, {"x": 9.0, "y": 0.0}, {"x": 1.0, "y": 1.0}]);
+		let native = json!({"version": 1, "shapes": [
+			rect("0000000000000001", "@1", "semi"),
+			rect("0000000000000002", "@1", "solid"),
+			rect("0000000000000003", "@0", "solid"),
+			rect("0000000000000004", "@1", "fill"),
+			rect("0000000000000005", "@1", "lined-fill"),
+			rect("0000000000000006", "@1", "none"),
+			shape("0000000000000007", "ink", json!({"color": "@8", "fill": "pattern",
+				"isClosed": true, "points": points})),
+			shape("0000000000000008", "highlight", json!({"color": "@3", "isClosed": true,
+				"points": points})),
+		]});
+		let snapshot = import_json(&native);
+		let red = Some(Color::Swatch(Swatch::RED));
+		// In paint order: the import keeps it; the snapshot lists shapes by id.
+		let mut shapes: Vec<_> = snapshot.shapes.iter().collect();
+		shapes.sort_by(|a, b| a.index.cmp(&b.index));
+		let fills: Vec<_> = shapes
+			.into_iter()
+			.map(|s| match &s.kind {
+				Kind::Geo(g) => (g.fill, g.fill_style, false),
+				Kind::Ink(i) => (i.fill, i.fill_style, i.closed),
+				_ => unreachable!(),
+			})
+			.collect();
+		assert_eq!(fills, [
+			(red, FillStyle::Semi, false),
+			(red, FillStyle::Solid, false),
+			(Some(Color::Swatch(Swatch::PALE)), FillStyle::Solid, false),
+			(red, FillStyle::Solid, false),
+			(red, FillStyle::Pattern, false),
+			(None, FillStyle::Solid, false),
+			(Some(Color::Swatch(Swatch::BLUE)), FillStyle::Pattern, true),
+			(None, FillStyle::Solid, false),
+		]);
+	}
+
+	#[test]
 	fn record_table_remaps_ids_parents_and_bindings() {
 		let table = json!({
 			"schemaVersion": 3,
@@ -1165,6 +1319,21 @@ mod tests {
 	}
 
 	#[test]
+	fn tldraw_crops_in_fractions_become_pixels() {
+		let image = json!({"id": "01", "parent": "page", "index": "a1", "x": 0.0, "y": 0.0,
+			"rotation": 0.0, "opacity": 1.0, "locked": false, "type": "image",
+			"props": {"w": 30.0, "h": 20.0, "src": png_data_url(4, 2),
+				"crop": {"topLeft": {"x": 0.5, "y": 0.0}, "bottomRight": {"x": 1.0, "y": 0.5}}}});
+		let file =
+			json!({"stencil": 2, "snapshot": {"version": 1, "shapes": [image], "bindings": []}});
+		let snapshot = import_json(&file);
+		let Kind::Image(image) = &snapshot.shapes[0].kind else {
+			panic!("{:?}", snapshot.shapes)
+		};
+		assert_eq!(image.crop, Some(Crop { x: 2.0, y: 0.0, w: 2.0, h: 1.0 }));
+	}
+
+	#[test]
 	fn scene_tiles_become_titled_groups_with_their_children() {
 		let file = json!({
 			"stencil": 2,
@@ -1251,6 +1420,37 @@ mod tests {
 		));
 		let empty = import(br#"{"version": 1, "shapes": [], "bindings": []}"#, &mut ids).unwrap();
 		assert!(empty.shapes.is_empty() && empty.format == FORMAT);
+	}
+
+	#[test]
+	fn tldraw_notes_import_as_notes_grown_by_their_text() {
+		let shape = |id: &str, props: Value| {
+			json!({"id": id, "parent": "page", "index": "a1", "x": 0.0, "y": 0.0, "type": "note",
+				"props": props})
+		};
+		let native = json!({"version": 1, "shapes": [
+			shape("000000000000000a", json!({"color": "light-blue", "text": "hi", "growY": 40.0,
+				"scale": 2.0, "align": "start", "verticalAlign": "end"})),
+			shape("000000000000000b", json!({"color": "@a"})),
+		]});
+		let snapshot = import_json(&native);
+		let notes: Vec<&Geo> = snapshot
+			.shapes
+			.iter()
+			.filter_map(|s| match &s.kind {
+				Kind::Geo(g) if g.form == Form::Note => Some(g),
+				_ => None,
+			})
+			.collect();
+		assert_eq!(notes.len(), 2, "{:?}", snapshot.shapes);
+		let big = notes.iter().find(|g| g.w > 200.0).expect("the scaled note");
+		let plain = notes.iter().find(|g| g.w <= 200.0).expect("the plain note");
+		assert_eq!((big.w, big.h, big.grown), (400.0, 480.0, DVec2::new(0.0, 80.0)));
+		assert_eq!(big.stroke.color, Color::Swatch(Swatch::SKY));
+		assert_eq!((big.label.text.as_str(), big.label.style.align), ("hi", Align::Start));
+		assert_eq!(big.label.style.valign, VAlign::Bottom);
+		assert_eq!((plain.w, plain.h, plain.grown), (200.0, 200.0, DVec2::ZERO));
+		assert_eq!(plain.stroke.color, Color::Swatch(Swatch::PINK));
 	}
 
 	#[test]

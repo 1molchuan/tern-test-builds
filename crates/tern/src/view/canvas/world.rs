@@ -469,6 +469,87 @@ mod tests {
 	}
 
 	#[test]
+	fn a_canvas_copy_pastes_back_as_its_shapes_not_its_picture() {
+		use stencil_canvas::{editor::CLIP_TYPE, model::Kind};
+		use stencil_window::ClipboardData;
+
+		let mut app = app();
+		run(&mut app, "canvas new");
+		until(&mut app, "the canvas to open", |a| {
+			a.stage.canvas_views_ref().any(|v| v.phase == Phase::Ready)
+		});
+		run(&mut app, "canvas text 40 50 \"Hello there\"");
+		let id = blocks(&app)[0]["id"].as_u64().expect("block id");
+		let clip = super::super::editor(&app, id)
+			.expect("ready")
+			.copy()
+			.expect("text selected");
+		// What a copy puts on the pasteboard: text, its picture and the
+		// canvas's own flavor (the picture first, as macOS lists it).
+		let mut png = Vec::new();
+		stencil_image::encode_png(1, 1, &[stencil_color::Rgba8::new(0, 0, 0, 255)], &mut png)
+			.expect("png encodes");
+		let pasteboard = ClipboardData {
+			text: clip.text.clone(),
+			custom: vec![(String::from("public.png"), png), (CLIP_TYPE.to_owned(), clip.data)],
+			..ClipboardData::default()
+		};
+		assert!(super::super::paste(&mut app, &pasteboard), "something landed");
+		let editor = super::super::editor(&app, id).expect("ready");
+		let pasted = editor.selection().to_vec();
+		assert_eq!(pasted.len(), 1);
+		let kind = &editor.doc().shape(pasted[0]).expect("pasted shape").kind;
+		assert!(matches!(kind, Kind::Text(t) if t.text == "Hello there"), "{kind:?}");
+	}
+
+	#[test]
+	fn a_web_copy_pastes_back_as_shapes_and_paste_in_place_keeps_their_spot() {
+		use stencil_canvas::model::Kind;
+		use stencil_window::{ClipboardData, Image};
+
+		let mut app = app();
+		run(&mut app, "canvas new");
+		until(&mut app, "the canvas to open", |a| {
+			a.stage.canvas_views_ref().any(|v| v.phase == Phase::Ready)
+		});
+		run(&mut app, "canvas text 40 50 \"Hello there\"");
+		let id = blocks(&app)[0]["id"].as_u64().expect("block id");
+		let (clip, original) = {
+			let editor = super::super::editor(&app, id).expect("ready");
+			let original = editor.selection()[0];
+			(editor.copy().expect("text selected"), editor.doc().shape(original).expect("shape").x)
+		};
+		// What the browser hands back: no custom flavor, the clip in the HTML.
+		let pasteboard = ClipboardData {
+			text: clip.text.clone(),
+			html: Some(format!("<meta charset='utf-8'>{}", clip.html())),
+			image: Some(Image {
+				width:    1,
+				height:   1,
+				scale:    1.0,
+				pixels:   std::sync::Arc::from([stencil_color::Rgba8::new(0, 0, 0, 255)].as_slice()),
+				template: false,
+			}),
+			..ClipboardData::default()
+		};
+		let pasted = |app: &Tern| {
+			let editor = super::super::editor(app, id).expect("ready");
+			editor
+				.doc()
+				.shape(editor.selection()[0])
+				.expect("pasted")
+				.clone()
+		};
+		assert!(super::super::paste(&mut app, &pasteboard), "something landed");
+		let shape = pasted(&app);
+		assert!(matches!(&shape.kind, Kind::Text(t) if t.text == "Hello there"), "{shape:?}");
+		assert!((shape.x - original - 16.0).abs() < 1e-6, "a step aside from the original");
+		super::super::ask_paste(&mut app, id, true);
+		assert!(super::super::paste(&mut app, &pasteboard));
+		assert!((pasted(&app).x - original).abs() < 1e-6, "pasted in place");
+	}
+
+	#[test]
 	fn edits_reach_the_host_and_a_second_block_on_the_canvas_sees_them() {
 		let mut app = app();
 		run(&mut app, "canvas new");

@@ -2979,6 +2979,32 @@ fn a_restyled_cursor_shows_under_a_still_pointer() {
 }
 
 #[test]
+fn a_set_cursor_beats_css_under_a_still_pointer_until_cleared() {
+	let (mut app, grip) = grip_app(".g{height:20px;cursor:text}");
+	send_real(&mut app, move_at(5.0, 5.0));
+	app.ui
+		.set_cursor(grip, Some(Cursor::rotate(std::f64::consts::FRAC_PI_4)));
+	update_hover(&mut app, ui_of, &crate::paint::hits);
+	assert_eq!(app.ui.input.cursor, Cursor::Rotate(45));
+	app.ui.set_cursor(grip, None);
+	update_hover(&mut app, ui_of, &crate::paint::hits);
+	assert_eq!(app.ui.input.cursor, Cursor::Text, "back to CSS");
+}
+
+#[test]
+fn rotate_cursors_quantize_to_whole_steps_below_a_turn() {
+	let deg = |d: f64| Cursor::rotate(d.to_radians());
+	assert_eq!(deg(0.0), Cursor::Rotate(0));
+	assert_eq!(deg(47.4), Cursor::Rotate(45));
+	assert_eq!(deg(47.6), Cursor::Rotate(50));
+	assert_eq!(deg(-90.0), Cursor::Rotate(270), "counter-clockwise wraps");
+	assert_eq!(deg(358.0), Cursor::Rotate(0), "a full turn is none");
+	assert_eq!(deg(720.0 + 95.0), Cursor::Rotate(95));
+	assert_eq!(deg(f64::NAN), Cursor::Rotate(0));
+	assert_eq!(Cursor::Rotate(45).to_string(), "rotate(45deg)");
+}
+
+#[test]
 fn programmatic_scrolls_land_on_mandatory_snap_positions() {
 	let (mut app, s, items) = scroller_app(
 		".s{scroll-snap-type:y \

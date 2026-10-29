@@ -41,6 +41,26 @@ const DARK_FILLS: [u32; 16] = [
 	0x4a3f6c, 0x65364d, 0x3e4370, 0x424851, 0x3c4045, 0x353538, 0x1c1e21,
 ];
 
+/// Sticky notes' paper over the light page: each slot's hue as a soft
+/// pastel (Tailwind's 200 step of it), paper white. Ink reads on every one.
+const LIGHT_NOTES: [u32; 16] = [
+	0xe4e4e7, 0xfecaca, 0xfed7aa, 0xfef08a, 0xbbf7d0, 0xa7f3d0, 0xa5f3fc, 0xbae6fd, 0xbfdbfe,
+	0xddd6fe, 0xfbcfe8, 0xc7d2fe, 0xcbd5e1, 0xe2e8f0, 0xf1f5f9, 0xffffff,
+];
+
+/// Sticky notes' paper over the dark page: each hue deep and muted, a step
+/// lighter and more colorful than the dark fills so a note stands off the
+/// page, the ink (near-white there) reading on every one; paper a lift
+/// over the page.
+const DARK_NOTES: [u32; 16] = [
+	0x3f3f46, 0x7a3030, 0x763f16, 0x665712, 0x22603a, 0x0f5a45, 0x0d5866, 0x104f73, 0x27467f,
+	0x4c3b82, 0x762e57, 0x363f80, 0x3e4756, 0x4a5261, 0x52575f, 0x2a2d32,
+];
+
+/// How far a pattern fill's ground ([`Theme::faint`]) is from the page to
+/// the fill color.
+const FAINT: f32 = 0.2;
+
 /// Grid ink over the light page.
 const LIGHT_GRID: u32 = 0xcfd3dd;
 /// Grid ink over the dark page.
@@ -82,6 +102,8 @@ pub struct Theme {
 	palette:    [Rgba; 16],
 	/// Slot colors for fills.
 	fills:      [Rgba; 16],
+	/// Slot colors for sticky notes' paper.
+	notes:      [Rgba; 16],
 	/// Chrome.
 	pub chrome: Chrome,
 }
@@ -93,6 +115,7 @@ impl Theme {
 		let table = |hex: &[u32; 16]| hex.map(rgb);
 		let palette = table(if dark { &DARK } else { &LIGHT });
 		let fills = if dark { table(&DARK_FILLS) } else { palette };
+		let notes = table(if dark { &DARK_NOTES } else { &LIGHT_NOTES });
 		let page = palette[usize::from(Swatch::PAPER.index())];
 		let chrome = Chrome {
 			accent: palette[usize::from(Swatch::BLUE.index())],
@@ -112,7 +135,17 @@ impl Theme {
 			},
 			pill_text: Rgba::WHITE,
 		};
-		Self { dark, palette, fills, chrome }
+		Self { dark, palette, fills, notes, chrome }
+	}
+
+	/// A sticky note's paper in `color`: a slot's soft pastel in the light
+	/// theme, a deep muted tint in the dark one; a fixed color as it is.
+	#[must_use]
+	pub fn note(&self, color: Color) -> Rgba {
+		match color {
+			Color::Swatch(s) => self.notes[usize::from(s.index())],
+			Color::Rgba(c) => c.into(),
+		}
 	}
 
 	/// A color as strokes, ink and text paint it.
@@ -134,6 +167,14 @@ impl Theme {
 		}
 	}
 
+	/// The faint tint a pattern fill hatches over: `fill` (a resolved fill
+	/// color) [`FAINT`] of the way from the page to it, opaque.
+	#[must_use]
+	pub fn faint(&self, fill: Rgba) -> Rgba {
+		let (page, fill) = (self.chrome.page.0, fill.0);
+		Rgba([0, 1, 2, 3].map(|i| page[i] + (fill[i] - page[i]) * FAINT))
+	}
+
 	/// Slot `s` of `table`; paper is the page, whatever overrides it.
 	fn slot(&self, table: &[Rgba; 16], s: Swatch) -> Rgba {
 		if s == Swatch::PAPER {
@@ -142,6 +183,36 @@ impl Theme {
 			table[usize::from(s.index())]
 		}
 	}
+}
+
+/// The color a sticky note in `note` writes its label in, whatever the
+/// label's own color.
+///
+/// Ink on a slot's paper (dark on the light theme's pastels, light on the
+/// dark theme's tints), near-black or near-white on a fixed color by its
+/// lightness.
+#[must_use]
+pub fn note_ink(note: Color) -> Color {
+	match note {
+		Color::Swatch(_) => Color::Swatch(Swatch::INK),
+		// Where both inks contrast alike.
+		Color::Rgba(c) if luminance(c.into()) > 0.179 => {
+			Color::Rgba(stencil_color::Rgba8([0x0f, 0x17, 0x2a, 0xff]))
+		},
+		Color::Rgba(_) => Color::Rgba(stencil_color::Rgba8([0xf4, 0xf4, 0xf5, 0xff])),
+	}
+}
+
+/// Relative luminance (WCAG) of an opaque sRGB color.
+fn luminance(c: Rgba) -> f32 {
+	let lin = |v: f32| {
+		if v <= 0.040_45 {
+			v / 12.92
+		} else {
+			((v + 0.055) / 1.055).powf(2.4)
+		}
+	};
+	0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
 }
 
 /// The opaque color of a `0xRRGGBB` literal.
@@ -210,18 +281,6 @@ impl Overrides {
 mod tests {
 	use super::*;
 
-	/// Relative luminance (WCAG) of an opaque sRGB color.
-	fn luminance(c: Rgba) -> f32 {
-		let lin = |v: f32| {
-			if v <= 0.040_45 {
-				v / 12.92
-			} else {
-				((v + 0.055) / 1.055).powf(2.4)
-			}
-		};
-		0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
-	}
-
 	/// WCAG contrast ratio of two opaque colors.
 	fn contrast(a: Rgba, b: Rgba) -> f32 {
 		let (la, lb) = (luminance(a), luminance(b));
@@ -284,6 +343,23 @@ mod tests {
 				let d = ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt();
 				assert!(d >= 0.02, "{a:?} and {b:?} fills are too alike (ΔE {d:.3})");
 			}
+		}
+	}
+
+	#[test]
+	fn note_labels_read_on_every_note_in_both_themes() {
+		for theme in [Theme::new(false), Theme::new(true)] {
+			for s in Swatch::ALL {
+				let note = Color::Swatch(s);
+				let (ink, paper) = (theme.ink(note_ink(note)), theme.note(note));
+				assert!(contrast(ink, paper) >= 4.5, "{s:?} note, dark {}", theme.dark);
+			}
+		}
+		for hex in [0xffe58a, 0x1e3a8a, 0x808080, 0xf87171, 0x065f46] {
+			let note = Color::Rgba(Rgba::from_u32(hex).to_rgba8());
+			let theme = Theme::new(false);
+			let (ink, paper) = (theme.ink(note_ink(note)), theme.note(note));
+			assert!(contrast(ink, paper) >= 4.5, "fixed note {hex:06x}");
 		}
 	}
 

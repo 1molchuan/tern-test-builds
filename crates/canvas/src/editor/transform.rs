@@ -59,7 +59,7 @@ fn axis_scale(image: DVec2, along: DVec2) -> f64 {
 /// Leaf `shape`, whose local → page transform is `t`, under page transform
 /// `m`: its frame center follows `m` and its extents scale by `m` seen in
 /// its own axes (exact when `m` scales along them). `fonts` scales text by
-/// `sqrt(|sx·sy|)` (multi-selection scaling).
+/// `sqrt(|sx·sy|)` (else text rewraps at its new width).
 #[must_use]
 pub fn scale(core: &Core, shape: &Shape, t: DAffine2, m: &DAffine2, fonts: bool) -> Shape {
 	let l = t.inverse() * *m * t;
@@ -98,7 +98,9 @@ pub fn flip(core: &Core, shape: &Shape, horizontal: bool, center: DVec2) -> Shap
 
 /// `shape` with its local geometry scaled by `s` about its frame's center
 /// (box kinds keep their origin at the box's corner; a negative scale
-/// mirrors). Text stops autosizing; `fonts` scales its font.
+/// mirrors). Text scaled unevenly stops autosizing; `fonts` scales its
+/// font by `sqrt(|sx·sy|)`. A labelled box or polygon resized keeps the
+/// size it reaches as its own: its label's growth (`grown`) clears.
 #[must_use]
 pub fn scale_local(shape: &Shape, s: DVec2, fonts: bool) -> Shape {
 	let c = geom::frame(shape).center();
@@ -122,11 +124,22 @@ pub fn scale_local(shape: &Shape, s: DVec2, fonts: bool) -> Shape {
 		*h = nh;
 		DVec2::new(x0, y0)
 	};
+	let resized = (s.abs() - DVec2::ONE).abs().max_element() > 1e-12;
 	let shift = match &mut out.kind {
-		Kind::Geo(g) => boxed(&mut g.w, &mut g.h, true),
+		Kind::Geo(g) => {
+			if resized {
+				g.grown = DVec2::ZERO;
+			}
+			boxed(&mut g.w, &mut g.h, true)
+		},
 		Kind::Image(i) => boxed(&mut i.w, &mut i.h, false),
 		Kind::Text(t) => {
-			t.autosize = false;
+			// Scaled evenly it keeps its fit (an autosized box stays one);
+			// stretched, it holds the new width and wraps in it.
+			let (ax, ay) = (s.x.abs(), s.y.abs());
+			if (ax - ay).abs() > 1e-9 * ax.max(ay) {
+				t.autosize = false;
+			}
 			if fonts {
 				t.style.size = (f64::from(t.style.size) * (s.x * s.y).abs().sqrt()) as f32;
 			}
@@ -135,6 +148,7 @@ pub fn scale_local(shape: &Shape, s: DVec2, fonts: bool) -> Shape {
 		Kind::Line(l) => {
 			l.start = map(l.start);
 			l.end = map(l.end);
+			l.waypoints.iter_mut().for_each(|p| *p = map(*p));
 			DVec2::ZERO
 		},
 		Kind::Arrow(a) => {
@@ -146,6 +160,9 @@ pub fn scale_local(shape: &Shape, s: DVec2, fonts: bool) -> Shape {
 		},
 		Kind::Polygon(p) => {
 			p.points.iter_mut().for_each(|q| *q = map(*q));
+			if resized {
+				p.grown = DVec2::ZERO;
+			}
 			DVec2::ZERO
 		},
 		Kind::Curve(cv) => {

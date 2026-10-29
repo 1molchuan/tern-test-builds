@@ -1,4 +1,6 @@
 //! Drag to pan, with release inertia, stretching past the camera's room.
+//! A double click zooms in a step about the pointer (⇧ zooms out), as in
+//! tldraw's hand tool.
 
 use stencil_ui::Cursor;
 
@@ -13,6 +15,13 @@ pub struct Hand {
 
 impl Gesture for Hand {
 	fn down(&mut self, core: &mut Core, input: Input<'_>) {
+		let p = input.pointer;
+		if p.clicks == 2 {
+			let zoom = crate::camera::step(core.camera.zoom, !p.mods.shift);
+			let target = core.camera.zoomed_about(p.pos, zoom);
+			core.motion.fly(&core.camera, target, false, p.time);
+			return;
+		}
 		self.panning = true;
 		let room = core.room();
 		core
@@ -96,5 +105,30 @@ mod tests {
 		feed(&mut hand, &mut core, 'm', &mouse(200.0, 0.0, 16.0));
 		feed(&mut hand, &mut core, 'u', &mouse(200.0, 0.0, 500.0));
 		assert!(!core.motion.moving());
+	}
+
+	#[test]
+	fn a_double_click_zooms_in_about_the_pointer_and_shift_zooms_out() {
+		let mut core = core();
+		let mut hand = Hand::default();
+		let at = DVec2::new(120.0, 80.0);
+		let page = core.page(at);
+		let zoom = core.camera.zoom;
+		feed(&mut hand, &mut core, 'd', &mouse(at.x, at.y, 0.0));
+		feed(&mut hand, &mut core, 'u', &mouse(at.x, at.y, 10.0));
+		let double = crate::editor::Pointer { clicks: 2, ..mouse(at.x, at.y, 100.0) };
+		feed(&mut hand, &mut core, 'd', &double);
+		assert!(!hand.busy(), "no pan");
+		feed(&mut hand, &mut core, 'u', &mouse(at.x, at.y, 110.0));
+		let room = core.room();
+		core.motion.tick(&mut core.camera, 2000.0, &room);
+		assert!(core.camera.zoom > zoom, "zoomed in");
+		assert!((core.page(at) - page).length() < 1e-6, "page under pointer stays");
+		let zoomed = core.camera.zoom;
+		let shift = crate::editor::Modifiers { shift: true, ..Default::default() };
+		let out = crate::editor::Pointer { clicks: 2, mods: shift, ..mouse(at.x, at.y, 3000.0) };
+		feed(&mut hand, &mut core, 'd', &out);
+		core.motion.tick(&mut core.camera, 5000.0, &room);
+		assert!(core.camera.zoom < zoomed, "⇧ zooms out");
 	}
 }

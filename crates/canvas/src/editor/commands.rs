@@ -7,21 +7,29 @@
 //!
 //! | Keys | Command |
 //! |---|---|
-//! | `v` `s` `d` `h` `x` `k` `a` `l` `p` `t` `r` `o` | select, lasso, draw, highlight, eraser, laser, arrow, line, polygon, text, rectangle, ellipse |
+//! | `v` `s` `h` `d` `shift+d` `e`/`x` `k` `a` `l` `p` `t` `r` `o` | select, lasso, hand, draw, highlight, eraser, laser, arrow, line, polygon, text, rectangle, ellipse |
 //! | `q` | tool lock |
 //! | `cmd+z`; `apple:shift+cmd+z`, `pc:ctrl+y` | undo; redo |
 //! | `cmd+d`, `cmd+a` | duplicate, select all |
-//! | `cmd+g`, `shift+cmd+g` | group, ungroup |
-//! | `shift+cmd+l` | lock |
+//! | `cmd+g` (a lone group: ungroup), `shift+cmd+g` | group, ungroup |
+//! | `shift+l`, `shift+cmd+l` | lock |
 //! | `]`, `[` | one step forward, one step back |
 //! | `cmd+]`, `cmd+[` | to the front, to the back |
+//! | `alt+a` `alt+h` `alt+d` | align left, centers, right |
+//! | `alt+w` `alt+v` `alt+s` | align top, middles, bottom |
+//! | `alt+shift+h`, `alt+shift+v` | distribute horizontally, vertically |
+//! | `alt+f`, `alt+shift+f` | solid fill, pattern fill |
+//! | `shift+h`, `shift+v` | flip horizontally, vertically |
+//! | `shift+.`, `shift+,` | rotate 15° clockwise, counterclockwise |
 //! | `shift+1`, `shift+2`, `shift+0` | fit all, fit selection, 100% |
-//! | `cmd+=`, `cmd+-` | zoom in, zoom out |
+//! | `cmd+=` `=`, `cmd+-` `-` | zoom in, zoom out |
 //!
-//! The old engines' menus advertised ⌥⌘] for "to the front" while the
-//! engine read ⌘]; this table is the one truth (⌥ plays no part). Digits
-//! alone stay free. Delete, Backspace, the arrows, Escape, Enter and Space
-//! are [`super::Editor::key_down`]'s, not commands.
+//! Mostly tldraw's keys. Paint order keeps the house keys (tldraw's `]`
+//! goes to the front; here it steps, as in Keynote and Figma, with ⌘ for
+//! all the way) and `x` stays an eraser beside tldraw's `e`. Digits alone
+//! stay free. Delete, Backspace, the arrows (⌘: to the nearest shape that
+//! way), Tab, Escape, Enter and Space are [`super::Editor::key_down`]'s,
+//! not commands.
 
 use glam::DVec2;
 use stencil_ui::{Key, KeyPress, Modifiers, Shortcut};
@@ -35,7 +43,7 @@ use super::{
 use crate::{
 	camera::{self, Camera},
 	geom::Rect,
-	model::{Change, Form, Kind, Look, Meta, Op, Paper},
+	model::{Change, FillStyle, Form, Kind, Look, Meta, Op, Paper},
 };
 
 /// Padding around fitted content, view px.
@@ -68,6 +76,7 @@ impl Command {
 		Self::Tool(Tool::Polygon),
 		Self::Tool(Tool::Curve),
 		Self::Tool(Tool::Text),
+		Self::Tool(Tool::Geo(Form::Note)),
 		Self::ToggleToolLock,
 		Self::Undo,
 		Self::Redo,
@@ -78,6 +87,7 @@ impl Command {
 		Self::Group,
 		Self::Ungroup,
 		Self::ToggleLock,
+		Self::UnlockAll,
 		Self::CopyStyle,
 		Self::PasteStyle,
 		Self::BringToFront,
@@ -92,9 +102,18 @@ impl Command {
 		Self::AlignBottom,
 		Self::DistributeH,
 		Self::DistributeV,
+		Self::StretchH,
+		Self::StretchV,
+		Self::StackH,
+		Self::StackV,
+		Self::Pack,
+		Self::RotateCw,
+		Self::RotateCcw,
 		Self::FlipH,
 		Self::FlipV,
 		Self::EditText,
+		Self::Crop,
+		Self::ResetCrop,
 		Self::InsertImage,
 		Self::ZoomIn,
 		Self::ZoomOut,
@@ -108,6 +127,10 @@ impl Command {
 		Self::Paper(Paper::Grid),
 		Self::Paper(Paper::Lines),
 		Self::Paper(Paper::None),
+		Self::Fill(None),
+		Self::Fill(Some(FillStyle::Semi)),
+		Self::Fill(Some(FillStyle::Solid)),
+		Self::Fill(Some(FillStyle::Pattern)),
 	];
 
 	/// The command's `snake_case` name (`"tool_rect"`, `"bring_to_front"`).
@@ -134,6 +157,7 @@ impl Command {
 			Self::Tool(Tool::Geo(Form::Pill)) => "tool_pill",
 			Self::Tool(Tool::Geo(Form::Bracket)) => "tool_bracket",
 			Self::Tool(Tool::Geo(Form::Brace)) => "tool_brace",
+			Self::Tool(Tool::Geo(Form::Note)) => "tool_note",
 			Self::Tool(Tool::Polygon) => "tool_polygon",
 			Self::Tool(Tool::Curve) => "tool_curve",
 			Self::Tool(Tool::Text) => "tool_text",
@@ -147,6 +171,7 @@ impl Command {
 			Self::Group => "group",
 			Self::Ungroup => "ungroup",
 			Self::ToggleLock => "toggle_lock",
+			Self::UnlockAll => "unlock_all",
 			Self::CopyStyle => "copy_style",
 			Self::PasteStyle => "paste_style",
 			Self::BringToFront => "bring_to_front",
@@ -161,9 +186,18 @@ impl Command {
 			Self::AlignBottom => "align_bottom",
 			Self::DistributeH => "distribute_horizontally",
 			Self::DistributeV => "distribute_vertically",
+			Self::StackH => "stack_horizontally",
+			Self::StackV => "stack_vertically",
+			Self::Pack => "pack",
+			Self::StretchH => "stretch_horizontally",
+			Self::StretchV => "stretch_vertically",
+			Self::RotateCw => "rotate_clockwise",
+			Self::RotateCcw => "rotate_counterclockwise",
 			Self::FlipH => "flip_horizontally",
 			Self::FlipV => "flip_vertically",
 			Self::EditText => "edit_text",
+			Self::Crop => "crop",
+			Self::ResetCrop => "reset_crop",
 			Self::InsertImage => "insert_image",
 			Self::ZoomIn => "zoom_in",
 			Self::ZoomOut => "zoom_out",
@@ -177,6 +211,10 @@ impl Command {
 			Self::Paper(Paper::Grid) => "paper_grid",
 			Self::Paper(Paper::Lines) => "paper_lines",
 			Self::Paper(Paper::None) => "paper_none",
+			Self::Fill(None) => "fill_none",
+			Self::Fill(Some(FillStyle::Semi)) => "fill_semi",
+			Self::Fill(Some(FillStyle::Solid)) => "fill_solid",
+			Self::Fill(Some(FillStyle::Pattern)) => "fill_pattern",
 		}
 	}
 
@@ -210,6 +248,7 @@ impl Command {
 			Self::Tool(Tool::Geo(Form::Pill)) => "Pill",
 			Self::Tool(Tool::Geo(Form::Bracket)) => "Bracket",
 			Self::Tool(Tool::Geo(Form::Brace)) => "Brace",
+			Self::Tool(Tool::Geo(Form::Note)) => "Note",
 			Self::Tool(Tool::Polygon) => "Polygon",
 			Self::Tool(Tool::Curve) => "Curve",
 			Self::Tool(Tool::Text) => "Text",
@@ -223,6 +262,7 @@ impl Command {
 			Self::Group => "Group",
 			Self::Ungroup => "Ungroup",
 			Self::ToggleLock => "Lock",
+			Self::UnlockAll => "Unlock all",
 			Self::CopyStyle => "Copy style",
 			Self::PasteStyle => "Paste style",
 			Self::BringToFront => "Bring to front",
@@ -237,9 +277,18 @@ impl Command {
 			Self::AlignBottom => "Align bottom",
 			Self::DistributeH => "Distribute horizontally",
 			Self::DistributeV => "Distribute vertically",
+			Self::StackH => "Stack horizontally",
+			Self::StackV => "Stack vertically",
+			Self::Pack => "Pack",
+			Self::StretchH => "Stretch horizontally",
+			Self::StretchV => "Stretch vertically",
+			Self::RotateCw => "Rotate clockwise",
+			Self::RotateCcw => "Rotate counterclockwise",
 			Self::FlipH => "Flip horizontally",
 			Self::FlipV => "Flip vertically",
 			Self::EditText => "Edit text",
+			Self::Crop => "Crop",
+			Self::ResetCrop => "Reset crop",
 			Self::InsertImage => "Insert image…",
 			Self::ZoomIn => "Zoom in",
 			Self::ZoomOut => "Zoom out",
@@ -253,6 +302,10 @@ impl Command {
 			Self::Paper(Paper::Grid) => "Grid",
 			Self::Paper(Paper::Lines) => "Lines",
 			Self::Paper(Paper::None) => "None",
+			Self::Fill(None) => "No fill",
+			Self::Fill(Some(FillStyle::Semi)) => "Semi fill",
+			Self::Fill(Some(FillStyle::Solid)) => "Solid fill",
+			Self::Fill(Some(FillStyle::Pattern)) => "Pattern fill",
 		}
 	}
 
@@ -263,14 +316,16 @@ impl Command {
 		match self {
 			Self::Tool(Tool::Select) => &["v"],
 			Self::Tool(Tool::Lasso) => &["s"],
+			Self::Tool(Tool::Hand) => &["h"],
 			Self::Tool(Tool::Draw) => &["d"],
-			Self::Tool(Tool::Highlight) => &["h"],
-			Self::Tool(Tool::Eraser) => &["x"],
+			Self::Tool(Tool::Highlight) => &["shift+d"],
+			Self::Tool(Tool::Eraser) => &["e", "x"],
 			Self::Tool(Tool::Laser) => &["k"],
 			Self::Tool(Tool::Arrow) => &["a"],
 			Self::Tool(Tool::Line) => &["l"],
 			Self::Tool(Tool::Polygon) => &["p"],
 			Self::Tool(Tool::Text) => &["t"],
+			Self::Tool(Tool::Geo(Form::Note)) => &["n"],
 			Self::Tool(Tool::Geo(Form::Rect)) => &["r"],
 			Self::Tool(Tool::Geo(Form::Ellipse)) => &["o"],
 			Self::ToggleToolLock => &["q"],
@@ -280,16 +335,30 @@ impl Command {
 			Self::SelectAll => &["cmd+a"],
 			Self::Group => &["cmd+g"],
 			Self::Ungroup => &["shift+cmd+g"],
-			Self::ToggleLock => &["shift+cmd+l"],
+			Self::ToggleLock => &["shift+l", "shift+cmd+l"],
 			Self::BringForward => &["]"],
 			Self::SendBackward => &["["],
 			Self::BringToFront => &["cmd+]"],
 			Self::SendToBack => &["cmd+["],
+			Self::AlignLeft => &["alt+a"],
+			Self::AlignCenter => &["alt+h"],
+			Self::AlignRight => &["alt+d"],
+			Self::AlignTop => &["alt+w"],
+			Self::AlignMiddle => &["alt+v"],
+			Self::AlignBottom => &["alt+s"],
+			Self::DistributeH => &["alt+shift+h"],
+			Self::DistributeV => &["alt+shift+v"],
+			Self::Fill(Some(FillStyle::Solid)) => &["alt+f"],
+			Self::Fill(Some(FillStyle::Pattern)) => &["alt+shift+f"],
+			Self::RotateCw => &["shift+."],
+			Self::RotateCcw => &["shift+,"],
+			Self::FlipH => &["shift+h"],
+			Self::FlipV => &["shift+v"],
 			Self::ZoomToFit => &["shift+1"],
 			Self::ZoomToSelection => &["shift+2"],
 			Self::ZoomReset => &["shift+0"],
-			Self::ZoomIn => &["cmd+="],
-			Self::ZoomOut => &["cmd+-"],
+			Self::ZoomIn => &["cmd+=", "="],
+			Self::ZoomOut => &["cmd+-", "-"],
 			_ => &[],
 		}
 	}
@@ -373,6 +442,8 @@ const fn unshifted(c: char) -> Option<char> {
 		'_' => '-',
 		'{' => '[',
 		'}' => ']',
+		'<' => ',',
+		'>' => '.',
 		_ => return None,
 	})
 }
@@ -414,32 +485,54 @@ pub fn can(core: &Core, copied: bool, command: Command) -> bool {
 		Command::SelectAll => !core.doc.children(core.focus).is_empty(),
 		Command::Group => {
 			let ids = core.roots(&core.selection);
-			ids.len() >= 2 && ids.iter().all(|&id| core.parent(id) == core.parent(ids[0]))
+			lone_group(core).is_some()
+				|| (ids.len() >= 2 && ids.iter().all(|&id| core.parent(id) == core.parent(ids[0])))
 		},
 		Command::Ungroup => core
 			.selection
 			.iter()
 			.any(|&id| matches!(core.doc.shape(id).map(|s| &s.kind), Some(Kind::Group))),
 		Command::ToggleLock => selected,
+		Command::UnlockAll => arrange::any_locked(core),
 		Command::PasteStyle => selected && copied,
 		Command::BringToFront
 		| Command::BringForward
 		| Command::SendBackward
 		| Command::SendToBack
 		| Command::FlipH
-		| Command::FlipV => movable() > 0,
+		| Command::FlipV
+		| Command::RotateCw
+		| Command::RotateCcw => movable() > 0,
 		Command::AlignLeft
 		| Command::AlignCenter
 		| Command::AlignRight
 		| Command::AlignTop
 		| Command::AlignMiddle
-		| Command::AlignBottom => movable() >= 2,
+		| Command::AlignBottom
+		| Command::StackH
+		| Command::StackV
+		| Command::Pack
+		| Command::StretchH
+		| Command::StretchV => movable() >= 2,
 		Command::DistributeH | Command::DistributeV => movable() >= 3,
 		Command::EditText => editable(core).is_some(),
+		Command::Crop => super::crop::selected(core).is_some(),
+		Command::ResetCrop => super::crop::cropped(core).is_some(),
 		Command::ZoomToFit => !core.doc.children(None).is_empty(),
 		Command::Look(look) => core.doc.meta().look != look,
 		Command::Paper(paper) => core.doc.meta().paper != paper,
+		Command::Fill(_) => true,
 	}
+}
+
+/// The lone selected shape when it is an unlocked group ([`Command::Group`]
+/// ungroups it).
+fn lone_group(core: &Core) -> Option<crate::model::Id> {
+	let [id] = core.selection.as_slice() else {
+		return None;
+	};
+	let group = matches!(core.doc.shape(*id).map(|s| &s.kind), Some(Kind::Group));
+	(group && !core.locked(*id)).then_some(*id)
 }
 
 /// The selected shape whose text [`Command::EditText`] edits.
@@ -456,19 +549,23 @@ fn editable(core: &Core) -> Option<crate::model::Id> {
 pub fn menu(core: &Core, copied: bool) -> MenuFacts {
 	let n = core.selection.len();
 	MenuFacts {
-		selected: n > 0,
-		several:  n >= 2,
-		many:     n >= 3,
-		group:    core
+		selected:   n > 0,
+		several:    n >= 2,
+		many:       n >= 3,
+		group:      core
 			.selection
 			.iter()
 			.any(|&id| matches!(core.doc.shape(id).map(|s| &s.kind), Some(Kind::Group))),
-		locked:   n > 0
+		locked:     n > 0
 			&& core
 				.selection
 				.iter()
 				.all(|&id| core.doc.shape(id).is_some_and(|s| s.locked)),
-		style:    copied,
+		unlockable: arrange::any_locked(core),
+		style:      copied,
+		shapes:     !core.doc.children(None).is_empty(),
+		image:      super::crop::selected(core).is_some(),
+		cropped:    super::crop::cropped(core).is_some(),
 	}
 }
 
@@ -499,8 +596,10 @@ pub fn run(cx: &mut Cx<'_>, command: Command) -> bool {
 		},
 		Command::Undo | Command::Redo => {
 			tools.finish(core);
-			if core.editing.is_some() {
-				super::edit::cancel(core);
+			// An open edit ends first, so its typing is the step undone; one
+			// that vanished (an emptied new box) was the whole undo.
+			if super::edit::end(core) {
+				return true;
 			}
 			return if command == Command::Undo {
 				core.undo()
@@ -514,6 +613,17 @@ pub fn run(cx: &mut Cx<'_>, command: Command) -> bool {
 		return false;
 	}
 	tools.finish(core);
+	// Everything but the camera leaves crop mode first.
+	if !matches!(
+		command,
+		Command::ZoomIn
+			| Command::ZoomOut
+			| Command::ZoomToFit
+			| Command::ZoomToSelection
+			| Command::ZoomReset
+	) {
+		super::crop::end(core);
+	}
 	let center = core.view * 0.5;
 	match command {
 		Command::Delete => {
@@ -527,8 +637,11 @@ pub fn run(cx: &mut Cx<'_>, command: Command) -> bool {
 			core.mark();
 			!ids.is_empty()
 		},
-		Command::Duplicate => !clipboard::duplicate(core, clipboard::OFFSET).is_empty(),
+		Command::Duplicate => !clipboard::duplicate(core).is_empty(),
 		Command::SelectAll => {
+			if !matches!(tools.tool(), Tool::Select | Tool::Lasso) {
+				tools.set_tool(core, Tool::Select);
+			}
 			let ids: Vec<_> = core
 				.doc
 				.children(core.focus)
@@ -548,9 +661,11 @@ pub fn run(cx: &mut Cx<'_>, command: Command) -> bool {
 			}
 			true
 		},
+		Command::Group if lone_group(core).is_some() => arrange::ungroup(core),
 		Command::Group => arrange::group(core),
 		Command::Ungroup => arrange::ungroup(core),
 		Command::ToggleLock => arrange::toggle_lock(core),
+		Command::UnlockAll => arrange::unlock_all(core),
 		Command::CopyStyle => {
 			let first = core.leaves(&core.selection).first().copied();
 			**copied = first.and_then(|id| core.doc.shape(id)).map(style::edits);
@@ -574,8 +689,22 @@ pub fn run(cx: &mut Cx<'_>, command: Command) -> bool {
 		Command::AlignBottom => arrange::align(core, Edge::Bottom),
 		Command::DistributeH => arrange::distribute(core, true),
 		Command::DistributeV => arrange::distribute(core, false),
+		Command::StackH => arrange::stack(core, true),
+		Command::StackV => arrange::stack(core, false),
+		Command::Pack => arrange::pack(core),
+		Command::StretchH => arrange::stretch(core, true),
+		Command::StretchV => arrange::stretch(core, false),
+		Command::RotateCw => arrange::rotate(core, true),
+		Command::RotateCcw => arrange::rotate(core, false),
 		Command::FlipH => arrange::flip(core, true),
 		Command::FlipV => arrange::flip(core, false),
+		Command::Crop => {
+			if !matches!(tools.tool(), Tool::Select | Tool::Lasso) {
+				tools.set_tool(core, Tool::Select);
+			}
+			super::crop::selected(core).is_some_and(|id| super::crop::begin(core, id))
+		},
+		Command::ResetCrop => super::crop::reset(core),
 		Command::EditText => match editable(core) {
 			Some(id) => {
 				core.begin_edit(id, false);
@@ -629,6 +758,11 @@ pub fn run(cx: &mut Cx<'_>, command: Command) -> bool {
 		},
 		Command::Look(look) => set_meta(core, Meta { look, ..*core.doc.meta() }),
 		Command::Paper(paper) => set_meta(core, Meta { paper, ..*core.doc.meta() }),
+		// A fill style never refits text, so no measure is needed.
+		Command::Fill(fill) => {
+			style::set(core, tools.tool(), StyleEdit::FillStyle(fill), None);
+			true
+		},
 		Command::Tool(_) | Command::ToggleToolLock | Command::Undo | Command::Redo => true,
 	}
 }
@@ -653,5 +787,369 @@ pub fn smart_target(core: &Core, at: DVec2) -> Camera {
 	match bounds {
 		Some(b) if (core.camera.zoom - 1.0).abs() < 1e-3 => camera::fit(b, core.view, FIT_PAD, 1.0),
 		_ => core.camera.zoomed_about(at, 1.0),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::f64::consts::PI;
+
+	use glam::DVec2;
+	use stencil_ui::{Key, Modifiers};
+
+	use super::Command;
+	use crate::{
+		editor::{Editor, Tool},
+		geom::Rect,
+		model::{
+			Arrow, Bind, FORMAT, Form, Geo, Heads, Id, Kind, Label, Route, Shape, Snapshot, Stroke,
+			Terminal, ZIndex,
+		},
+	};
+
+	const NONE: Modifiers = Modifiers {
+		shift:     false,
+		ctrl:      false,
+		alt:       false,
+		meta:      false,
+		right_alt: false,
+	};
+	const SHIFT: Modifiers = Modifiers { shift: true, ..NONE };
+	const ALT: Modifiers = Modifiers { alt: true, ..NONE };
+	const CMD: Modifiers = Modifiers { meta: true, ..NONE };
+	const SHIFT_CMD: Modifiers = Modifiers { shift: true, meta: true, ..NONE };
+
+	/// Rectangle `id` (from 1) for each `(x, y, w, h)`, in paint order.
+	fn rects(rects: &[(f64, f64, f64, f64)]) -> Vec<Shape> {
+		let keys = ZIndex::n_between(None, None, rects.len());
+		rects
+			.iter()
+			.zip(keys)
+			.enumerate()
+			.map(|(i, (&(x, y, w, h), index))| {
+				let geo = Geo {
+					form: Form::Rect,
+					w,
+					h,
+					stroke: Stroke::default(),
+					fill: None,
+					label: Label::default(),
+					fill_style: Default::default(),
+					grown: DVec2::ZERO,
+				};
+				Shape { x, y, ..Shape::new(Id(i as u64 + 1), index, Kind::Geo(geo)) }
+			})
+			.collect()
+	}
+
+	fn editor(shapes: Vec<Shape>) -> Editor {
+		Editor::new(Snapshot { format: FORMAT, shapes, ..Snapshot::default() }, 7)
+	}
+
+	/// Group `id` around `members` (their records rebased into it at 0, 0).
+	fn grouped(mut shapes: Vec<Shape>, id: u64, members: &[u64]) -> Vec<Shape> {
+		let top = shapes.iter().map(|s| s.index.clone()).max();
+		let index = ZIndex::between(top.as_ref(), None);
+		for s in &mut shapes {
+			if members.contains(&s.id.0) {
+				s.parent = Some(Id(id));
+			}
+		}
+		shapes.push(Shape::new(Id(id), index, Kind::Group));
+		shapes
+	}
+
+	fn frame(ed: &Editor, id: u64) -> Rect {
+		ed.frame(Id(id)).expect("shape exists")
+	}
+
+	fn selected(ed: &Editor) -> Vec<u64> {
+		ed.selection().iter().map(|id| id.0).collect()
+	}
+
+	fn close(a: f64, b: f64) -> bool {
+		(a - b).abs() < 1e-6
+	}
+
+	fn select(ed: &mut Editor, ids: &[u64]) {
+		ed.select(&ids.iter().map(|&id| Id(id)).collect::<Vec<_>>());
+	}
+
+	#[test]
+	fn distributing_evens_the_gaps_and_leaves_a_spanning_shape_out() {
+		let mut ed = editor(rects(&[
+			(0.0, 0.0, 100.0, 50.0),
+			(110.0, 0.0, 20.0, 50.0),
+			(400.0, 0.0, 60.0, 50.0),
+			(-50.0, 100.0, 600.0, 20.0),
+		]));
+		select(&mut ed, &[1, 2, 3, 4]);
+		assert!(ed.run(Command::DistributeH));
+		// The banner spans the rest, so 1 and 3 bound it: 300 between them
+		// less 20 of shape is two gaps of 140.
+		assert!(close(frame(&ed, 2).x, 240.0), "{:?}", frame(&ed, 2));
+		assert!(close(frame(&ed, 4).x, -50.0), "the spanning shape stays");
+		assert!(close(frame(&ed, 1).x, 0.0) && close(frame(&ed, 3).x, 400.0));
+	}
+
+	#[test]
+	fn stacking_lines_shapes_up_a_gap_apart_in_their_order() {
+		let mut ed = editor(rects(&[
+			(300.0, 0.0, 50.0, 50.0),
+			(0.0, 40.0, 100.0, 30.0),
+			(120.0, 90.0, 20.0, 20.0),
+		]));
+		select(&mut ed, &[1, 2, 3]);
+		assert!(ed.run(Command::StackH));
+		let gap = super::arrange::GAP;
+		assert!(close(frame(&ed, 2).x, 0.0), "the first stays");
+		assert!(close(frame(&ed, 3).x, 100.0 + gap));
+		assert!(close(frame(&ed, 1).x, 120.0 + 2.0 * gap));
+		assert!(close(frame(&ed, 3).y, 90.0), "the other axis stays");
+		assert!(ed.run(Command::StackV));
+		// Now 1 (top 0, 50 tall), 2 (top 40, 30 tall), 3 (top 90).
+		assert!(close(frame(&ed, 1).y, 0.0));
+		assert!(close(frame(&ed, 2).y, 50.0 + gap) && close(frame(&ed, 3).y, 80.0 + 2.0 * gap));
+		select(&mut ed, &[1]);
+		assert!(!ed.can(Command::StackV), "one shape is no stack");
+	}
+
+	#[test]
+	fn a_bound_arrow_follows_its_shapes_instead_of_taking_a_place() {
+		let mut shapes = rects(&[(0.0, 0.0, 50.0, 50.0), (300.0, 0.0, 50.0, 50.0)]);
+		let end = |target: u64| Terminal {
+			point: DVec2::ZERO,
+			bind:  Some(Bind { target: Id(target), anchor: DVec2::splat(0.5), precise: false }),
+		};
+		let arrow = Arrow {
+			start:     end(1),
+			end:       end(2),
+			route:     Route::Straight,
+			bend:      None,
+			waypoints: Vec::new(),
+			stroke:    Stroke::default(),
+			heads:     Heads::default(),
+			label:     String::new(),
+			label_at:  0.5,
+		};
+		shapes.push(Shape::new(
+			Id(3),
+			ZIndex::between(Some(&shapes[1].index), None),
+			Kind::Arrow(arrow),
+		));
+		let mut ed = editor(shapes);
+		select(&mut ed, &[1, 2, 3]);
+		assert!(ed.run(Command::StackH));
+		assert!(close(frame(&ed, 2).x, 50.0 + super::arrange::GAP), "{:?}", frame(&ed, 2));
+		let Some(Kind::Arrow(a)) = ed.core.doc.shape(Id(3)).map(|s| &s.kind) else {
+			panic!("the arrow stays");
+		};
+		assert!(a.end.bind.is_some(), "still bound");
+	}
+
+	#[test]
+	fn packing_tiles_without_overlap_about_the_old_center() {
+		let mut ed = editor(rects(&[
+			(0.0, 0.0, 100.0, 100.0),
+			(500.0, 0.0, 100.0, 50.0),
+			(0.0, 500.0, 50.0, 50.0),
+			(500.0, 500.0, 100.0, 100.0),
+		]));
+		let center = DVec2::splat(300.0);
+		select(&mut ed, &[1, 2, 3, 4]);
+		assert!(ed.run(Command::Pack));
+		let boxes: Vec<Rect> = (1..=4).map(|id| frame(&ed, id)).collect();
+		for (i, a) in boxes.iter().enumerate() {
+			for b in &boxes[i + 1..] {
+				assert!(!a.inflate(-0.5).intersects(&b.inflate(-0.5)), "{a:?} overlaps {b:?}");
+			}
+		}
+		let all = boxes
+			.iter()
+			.copied()
+			.reduce(|a, b| a.union(&b))
+			.expect("boxes");
+		assert!(all.center().distance(center) < 1e-6, "{all:?}");
+		assert!(all.w < 600.0 && all.h < 600.0, "tighter than before: {all:?}");
+	}
+
+	#[test]
+	fn stretching_fills_the_union_span_but_leaves_turned_shapes() {
+		let mut shapes =
+			rects(&[(0.0, 0.0, 100.0, 50.0), (150.0, 100.0, 50.0, 50.0), (0.0, 300.0, 40.0, 40.0)]);
+		shapes[2].rotation = 0.3;
+		let turned = shapes[2].clone();
+		let mut ed = editor(shapes);
+		select(&mut ed, &[1, 2, 3]);
+		let span = ed.core.union_frame(&[Id(1), Id(2), Id(3)]).expect("boxes");
+		assert!(ed.run(Command::StretchH));
+		for id in [1, 2] {
+			let r = frame(&ed, id);
+			assert!(close(r.x, span.x) && close(r.w, span.w), "{id}: {r:?}");
+		}
+		assert!(close(frame(&ed, 1).h, 50.0), "the height stays");
+		assert_eq!(ed.core.doc.shape(Id(3)), Some(&turned), "a turned shape would shear");
+	}
+
+	#[test]
+	fn rotating_steps_fifteen_degrees_landing_on_the_steps() {
+		let step = PI / 12.0;
+		let mut shapes = rects(&[(0.0, 0.0, 100.0, 50.0)]);
+		shapes[0].rotation = 0.1;
+		let mut ed = editor(shapes);
+		select(&mut ed, &[1]);
+		let center = frame(&ed, 1).center();
+		let rotation = |ed: &Editor| ed.core.doc.shape(Id(1)).expect("shape").rotation;
+		assert!(ed.run(Command::RotateCw));
+		assert!(close(rotation(&ed), step), "onto the next step");
+		assert!(ed.run(Command::RotateCw));
+		assert!(close(rotation(&ed), 2.0 * step));
+		assert!(ed.run(Command::RotateCcw));
+		assert!(close(rotation(&ed), step));
+		assert!(frame(&ed, 1).center().distance(center) < 1e-6, "about its center");
+		assert_eq!(Command::from_key(&Key::Char('>'), SHIFT), Some(Command::RotateCw));
+		assert_eq!(Command::from_key(&Key::Char('<'), SHIFT), Some(Command::RotateCcw));
+	}
+
+	#[test]
+	fn the_group_command_ungroups_a_lone_group() {
+		let shapes = rects(&[(0.0, 0.0, 50.0, 50.0), (100.0, 0.0, 50.0, 50.0)]);
+		let mut ed = editor(grouped(shapes, 10, &[1, 2]));
+		select(&mut ed, &[10]);
+		assert!(ed.can(Command::Group));
+		assert!(ed.run(Command::Group));
+		assert!(ed.core.doc.shape(Id(10)).is_none());
+		assert_eq!(selected(&ed), [1, 2], "the members stay selected");
+		assert!(ed.run(Command::Group), "and group again");
+		assert_eq!(ed.selection().len(), 1);
+		assert_ne!(selected(&ed), [10], "a new group");
+	}
+
+	#[test]
+	fn unlock_all_frees_every_locked_shape() {
+		let mut shapes = rects(&[(0.0, 0.0, 50.0, 50.0), (100.0, 0.0, 50.0, 50.0)]);
+		shapes[0].locked = true;
+		shapes[1].locked = true;
+		let mut ed = editor(shapes);
+		assert!(ed.menu().unlockable && ed.can(Command::UnlockAll));
+		assert!(ed.run(Command::UnlockAll));
+		assert!(ed.core.doc.records().shapes().all(|s| !s.locked));
+		assert!(!ed.can(Command::UnlockAll), "nothing left locked");
+		assert!(ed.run(Command::Undo));
+		assert!(ed.core.doc.records().shapes().all(|s| s.locked), "one undo step");
+	}
+
+	#[test]
+	fn select_all_takes_up_the_select_tool() {
+		let mut ed = editor(rects(&[(0.0, 0.0, 50.0, 50.0)]));
+		ed.run(Command::Tool(Tool::Draw));
+		assert!(ed.run(Command::SelectAll));
+		assert_eq!(ed.tool(), Tool::Select);
+		assert_eq!(selected(&ed), [1]);
+		ed.run(Command::Tool(Tool::Lasso));
+		ed.run(Command::SelectAll);
+		assert_eq!(ed.tool(), Tool::Lasso, "the lasso selects too");
+	}
+
+	#[test]
+	fn tab_steps_through_shapes_in_reading_order_and_wraps() {
+		// Two rows (centers within 100 of each other read as one).
+		let mut shapes = rects(&[
+			(400.0, 10.0, 50.0, 50.0),
+			(0.0, 300.0, 50.0, 50.0),
+			(0.0, 0.0, 50.0, 50.0),
+			(200.0, 40.0, 50.0, 50.0),
+		]);
+		shapes[3].locked = true;
+		let mut ed = editor(shapes);
+		let mut order = Vec::new();
+		for _ in 0..5 {
+			assert!(ed.key_down(&Key::Tab, NONE));
+			order.extend(selected(&ed));
+		}
+		assert_eq!(order, [3, 4, 1, 2, 3], "locked shapes are reachable, to unlock");
+		assert!(ed.key_down(&Key::Tab, SHIFT));
+		assert_eq!(selected(&ed), [2]);
+		ed.run(Command::Tool(Tool::Draw));
+		assert!(!ed.key_down(&Key::Tab, NONE), "drawing tools let Tab move focus");
+		assert!(!editor(Vec::new()).key_down(&Key::Tab, NONE), "nothing to step to");
+	}
+
+	#[test]
+	fn tab_brings_a_shape_out_of_view_into_it() {
+		let mut ed = editor(rects(&[(0.0, 0.0, 50.0, 50.0), (5000.0, 5000.0, 50.0, 50.0)]));
+		ed.set_view(DVec2::new(800.0, 600.0));
+		select(&mut ed, &[1]);
+		ed.key_down(&Key::Tab, NONE);
+		assert_eq!(selected(&ed), [2]);
+		ed.tick(10_000.0);
+		let r = frame(&ed, 2);
+		let (lo, hi) = (ed.core.page(DVec2::ZERO), ed.core.page(ed.core.view));
+		assert!(Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y).contains_rect(&r));
+	}
+
+	#[test]
+	fn command_arrows_select_the_nearest_shape_that_way() {
+		let mut ed = editor(rects(&[
+			(0.0, 0.0, 50.0, 50.0),
+			(300.0, 10.0, 50.0, 50.0),
+			(150.0, 150.0, 50.0, 50.0),
+			(0.0, 400.0, 50.0, 50.0),
+		]));
+		select(&mut ed, &[1]);
+		let before = ed.core.doc.shape(Id(1)).cloned();
+		assert!(ed.key_down(&Key::Right, CMD));
+		assert_eq!(selected(&ed), [2], "in line beats nearer but diagonal");
+		assert_eq!(ed.core.doc.shape(Id(1)).cloned(), before, "no nudge");
+		assert!(ed.key_down(&Key::Left, CMD));
+		assert_eq!(selected(&ed), [1]);
+		assert!(ed.key_down(&Key::Down, CMD));
+		assert_eq!(selected(&ed), [4]);
+		assert!(!ed.key_down(&Key::Down, CMD), "nothing further down");
+		assert_eq!(selected(&ed), [4]);
+	}
+
+	#[test]
+	fn command_shift_arrows_go_into_a_group_and_back_out() {
+		let shapes = rects(&[(0.0, 0.0, 50.0, 50.0), (100.0, 0.0, 50.0, 50.0)]);
+		let mut ed = editor(grouped(shapes, 10, &[1, 2]));
+		select(&mut ed, &[10]);
+		assert!(ed.key_down(&Key::Down, SHIFT_CMD));
+		assert_eq!(selected(&ed), [1], "the first child");
+		assert!(ed.key_down(&Key::Tab, NONE));
+		assert_eq!(selected(&ed), [2], "Tab stays inside the group");
+		assert!(ed.key_down(&Key::Up, SHIFT_CMD));
+		assert_eq!(selected(&ed), [10]);
+		assert!(!ed.key_down(&Key::Up, SHIFT_CMD), "already at the top");
+	}
+
+	#[test]
+	fn default_keys_follow_tldraw() {
+		let key = |c: char, m: Modifiers| Command::from_key(&Key::Char(c), m);
+		assert_eq!(key('h', NONE), Some(Command::Tool(Tool::Hand)));
+		assert_eq!(key('d', SHIFT), Some(Command::Tool(Tool::Highlight)));
+		assert_eq!(key('e', NONE), Some(Command::Tool(Tool::Eraser)));
+		assert_eq!(key('x', NONE), Some(Command::Tool(Tool::Eraser)));
+		assert_eq!(key('l', SHIFT), Some(Command::ToggleLock));
+		assert_eq!(key('a', ALT), Some(Command::AlignLeft));
+		assert_eq!(key('h', ALT), Some(Command::AlignCenter));
+		assert_eq!(key('v', ALT), Some(Command::AlignMiddle));
+		assert_eq!(key('h', Modifiers { shift: true, ..ALT }), Some(Command::DistributeH));
+		assert_eq!(key('h', SHIFT), Some(Command::FlipH));
+		assert_eq!(key('v', SHIFT), Some(Command::FlipV));
+		assert_eq!(key('=', NONE), Some(Command::ZoomIn));
+		assert_eq!(key('-', NONE), Some(Command::ZoomOut));
+		assert_eq!(key('l', NONE), Some(Command::Tool(Tool::Line)), "Shift makes the difference");
+		assert_eq!(key('n', NONE), Some(Command::Tool(Tool::Geo(Form::Note))));
+		for &command in Command::ALL {
+			for row in command.keys() {
+				let spelled = row.trim_start_matches("apple:").trim_start_matches("pc:");
+				assert!(spelled.parse::<stencil_ui::Shortcut>().is_ok(), "{row}");
+			}
+		}
+		if cfg!(target_os = "macos") {
+			assert_eq!(Command::Tool(Tool::Highlight).hint().as_deref(), Some("⇧D"));
+			assert_eq!(Command::AlignLeft.hint().as_deref(), Some("⌥A"));
+		}
 	}
 }

@@ -9,8 +9,8 @@ use super::*;
 use crate::{
 	geom,
 	model::{
-		Arrow, Asset, AssetId, Color, Crop, Curve, Easing, Form, Geo, Heads, Ids, Image, Ink,
-		InkPoint, Kind, Label, Line, Look, Meta, Pen, Polygon, Pressure, Route, Shape, Snapshot,
+		Arrow, Asset, AssetId, Color, Crop, Curve, Easing, FillStyle, Form, Geo, Heads, Ids, Image,
+		Ink, InkPoint, Kind, Label, Line, Look, Meta, Pen, Polygon, Pressure, Route, Shape, Snapshot,
 		Stroke, Swatch, Terminal, Text, TextStyle, ZIndex, stx,
 	},
 	text,
@@ -80,6 +80,8 @@ fn rect(w: f64, h: f64, label: &str) -> Kind {
 		stroke: Stroke::default(),
 		fill: None,
 		label: Label { text: label.into(), style: TextStyle::default() },
+		fill_style: Default::default(),
+		grown: DVec2::ZERO,
 	})
 }
 
@@ -99,6 +101,9 @@ fn ink(pen: Pen) -> Kind {
 		streamline: 0.4,
 		easing: Easing::Pen,
 		nib: None,
+		closed: false,
+		fill: None,
+		fill_style: Default::default(),
 	})
 }
 
@@ -127,10 +132,12 @@ fn every_kind() -> (Builder, Id) {
 		300.0,
 		0.0,
 		Kind::Line(Line {
-			start:  DVec2::ZERO,
-			end:    DVec2::new(100.0, 40.0),
-			stroke: Stroke { dash: crate::model::Dash::Dashed, ..Stroke::default() },
-			heads:  Heads::default(),
+			start:     DVec2::ZERO,
+			end:       DVec2::new(100.0, 40.0),
+			stroke:    Stroke { dash: crate::model::Dash::Dashed, ..Stroke::default() },
+			heads:     Heads::default(),
+			waypoints: Vec::new(),
+			spline:    false,
 		}),
 	);
 	b.add(
@@ -145,26 +152,30 @@ fn every_kind() -> (Builder, Id) {
 			stroke:    Stroke::default(),
 			heads:     Heads::default(),
 			label:     "calls".into(),
+			label_at:  0.5,
 		}),
 	);
 	b.add(
 		300.0,
 		200.0,
 		Kind::Polygon(Polygon {
-			points: vec![DVec2::ZERO, DVec2::new(80.0, 0.0), DVec2::new(40.0, 60.0)],
-			stroke: Stroke::default(),
-			fill:   Some(Color::Swatch(Swatch::SKY)),
-			label:  Label::default(),
+			points:     vec![DVec2::ZERO, DVec2::new(80.0, 0.0), DVec2::new(40.0, 60.0)],
+			stroke:     Stroke::default(),
+			fill:       Some(Color::Swatch(Swatch::SKY)),
+			label:      Label::default(),
+			fill_style: Default::default(),
+			grown:      DVec2::ZERO,
 		}),
 	);
 	b.add(
 		500.0,
 		200.0,
 		Kind::Curve(Curve {
-			points: vec![DVec2::ZERO, DVec2::new(40.0, 40.0), DVec2::new(80.0, 0.0)],
-			closed: false,
-			stroke: Stroke::default(),
-			fill:   None,
+			points:     vec![DVec2::ZERO, DVec2::new(40.0, 40.0), DVec2::new(80.0, 0.0)],
+			closed:     false,
+			stroke:     Stroke::default(),
+			fill:       None,
+			fill_style: Default::default(),
 		}),
 	);
 	b.add(0.0, 400.0, ink(Pen::Ink));
@@ -246,8 +257,8 @@ fn svg_and_png_draw_every_form() {
 			let doc = b.doc(look);
 			let svg = svg(&doc, None, false, &Options::default(), &mut fonts()).unwrap();
 			usvg::Tree::from_str(&svg, &usvg::Options::default()).unwrap();
-			// Only paths painted without `fill="none"` fill something (the
-			// sketch look hatches with strokes).
+			// Only paths painted without `fill="none"` fill something: the
+			// fill, flat in either look.
 			let fills = svg
 				.split("<path ")
 				.skip(1)
@@ -258,7 +269,9 @@ fn svg_and_png_draw_every_form() {
 						.contains("fill=\"none\"")
 				})
 				.count();
-			let expected = usize::from(look == Look::Clean && !form.is_open());
+			// A note is its paper in either look, filled or not (its shadows
+			// are blurred rects).
+			let expected = if form == Form::Note { 2 } else { usize::from(!form.is_open()) };
 			assert_eq!(fills, expected, "{form:?} in {look:?}: {svg}");
 			let bytes = png(&doc, None, false, &Options::default(), &mut fonts(), 1.0).unwrap();
 			assert!(bytes.starts_with(b"\x89PNG"), "{form:?}");
@@ -268,7 +281,16 @@ fn svg_and_png_draw_every_form() {
 
 /// A labelless, unfilled `form` 160×100.
 fn geo_of(form: Form) -> Geo {
-	Geo { form, w: 160.0, h: 100.0, stroke: Stroke::default(), fill: None, label: Label::default() }
+	Geo {
+		form,
+		w: 160.0,
+		h: 100.0,
+		stroke: Stroke::default(),
+		fill: None,
+		label: Label::default(),
+		fill_style: Default::default(),
+		grown: DVec2::ZERO,
+	}
 }
 
 #[test]
@@ -558,4 +580,20 @@ fn opens_a_bare_snapshot() {
 	let doc = b.doc(Look::Mono);
 	let snapshot = doc.snapshot();
 	assert_eq!(open(&snapshot.to_json(), &mut Ids::new(1)).unwrap(), snapshot);
+}
+
+#[test]
+fn a_pattern_fill_exports_as_one_hatching_pattern_per_color() {
+	let mut b = Builder::new();
+	let red = Some(Color::Swatch(Swatch::RED));
+	for x in [0.0, 200.0] {
+		let geo = Geo { fill: red, fill_style: FillStyle::Pattern, ..geo_of(Form::Ellipse) };
+		b.add(x, 0.0, Kind::Geo(geo));
+	}
+	b.add(400.0, 0.0, Kind::Geo(Geo { fill: red, ..geo_of(Form::Rect) }));
+	let doc = b.doc(Look::Clean);
+	let svg = svg(&doc, None, false, &Options::default(), &mut fonts()).unwrap();
+	assert_eq!(svg.matches("<pattern ").count(), 1, "{svg}");
+	assert_eq!(svg.matches("fill=\"url(#hatch0)\"").count(), 2, "{svg}");
+	assert!(svg.contains("patternUnits=\"userSpaceOnUse\""), "anchored in the shape's space");
 }

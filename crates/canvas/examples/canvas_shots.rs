@@ -16,14 +16,11 @@ use stencil_canvas::{
 	doc::Doc,
 	geom::Rect,
 	ink,
-	model::{
-		Asset, AssetId, Color, Form, Image, Kind, Look, Meta, Paper, Pen, Route, Snapshot, Swatch,
-	},
+	model::{Color, Form, Image, Kind, Look, Meta, Paper, Pen, Route, Snapshot, Swatch},
 	overlay::{Guide, Overlay, Pill, Preview, Selection, Tip, TipKind, Wet},
 };
-use stencil_color::Rgba8;
 
-use crate::common::{Harness, Rng, arrow, geo, ink as ink_kind, place, scribble, text};
+use crate::common::{Harness, Rng, arrow, geo, ink as ink_kind, picture, place, scribble, text};
 
 fn main() {
 	let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target");
@@ -74,34 +71,6 @@ fn main() {
 		let path = out.join(format!("canvas-shot-dense-{zoom}.png"));
 		h.image().save_png(&path).expect("png writes");
 		println!("{}", path.display());
-	}
-}
-
-/// A picture asset: a soft gradient with a ring.
-fn picture() -> Asset {
-	let (w, h) = (160u32, 120u32);
-	let mut pixels = Vec::with_capacity((w * h) as usize);
-	for y in 0..h {
-		for x in 0..w {
-			let (fx, fy) = (x as f32 / w as f32, y as f32 / h as f32);
-			let d = ((fx - 0.5).powi(2) + (fy - 0.5).powi(2)).sqrt();
-			let ring = if (d - 0.3).abs() < 0.03 { 0xff } else { 0 };
-			pixels.push(Rgba8([
-				(255.0 * fx) as u8 | ring,
-				(180.0 * fy) as u8 | ring,
-				0xc8_u8 | ring,
-				255,
-			]));
-		}
-	}
-	let mut bytes = Vec::new();
-	stencil_image::encode_png(w, h, &pixels, &mut bytes).expect("png encodes");
-	Asset {
-		id:     AssetId::of(&bytes),
-		mime:   "image/png".to_owned(),
-		width:  w,
-		height: h,
-		bytes:  Arc::from(bytes),
 	}
 }
 
@@ -168,11 +137,15 @@ fn board(look: Look) -> (Doc, Overlay) {
 	preview.opacity = 1.0;
 	let overlay = Overlay {
 		selection: Some(Selection {
-			corners: frame.corners(),
-			resize:  true,
-			rotate:  true,
-			ends:    None,
-			bend:    None,
+			corners:  frame.corners(),
+			resize:   true,
+			wrap:     false,
+			rotate:   true,
+			ends:     None,
+			bend:     None,
+			vertices: Vec::new(),
+			adds:     Vec::new(),
+			clones:   false,
 		}),
 		selected: vec![first.id],
 		hover: Some(doc.paint_order()[1]),

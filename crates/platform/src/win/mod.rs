@@ -99,6 +99,7 @@ mod app_events;
 pub mod associations;
 mod clipboard;
 mod clock;
+mod cursor;
 mod dialog;
 mod drag;
 mod frame;

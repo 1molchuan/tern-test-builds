@@ -14,16 +14,28 @@
 //! for the "…" menu (`.cv-tiny`). The "…" button is marked while the active
 //! tool is one that went into it ([`in_more`]). The menu buttons toggle
 //! their menus.
+//!
+//! A press by a finger or the Pencil sizes the chrome for touch
+//! ([`pointer`], `.cv-touch`), whose wider bars take the narrow layouts
+//! sooner ([`NARROW_TOUCH`], [`TINY_TOUCH`]); a mouse press sizes it back.
+//! The zoom readout opens the zoom menu, and "Back to content" shows while
+//! the view holds none of the canvas's shapes ([`lost`]). The pill's map
+//! button and the zoom menu's last row toggle the minimap ([`minimap`]).
 
 use stencil_icons::{Icon, IconHandle};
 use stencil_kit::{Menu, MenuHandle, MenuItem};
-use stencil_ui::{Component, NodeId, Ui, ui};
+use stencil_ui::{Component, NodeId, PointerType, Ui, ui};
 
-use super::{CanvasEvent, CanvasHost, CanvasView, Export, Inner, inner_of, textedit::light_dark};
+use super::{
+	CanvasEvent, CanvasHost, CanvasView, Export, Inner, inner_of, minimap, textedit::light_dark,
+};
 use crate::{
 	editor::{Command, Editor, EraseMode, Has, Inspect, StyleEdit, Tool, WIDTHS},
+	geom::Rect,
 	ink::Brush,
-	model::{Align, Color, Dash, Form, Head, Look, Paper, Route, Swatch, TextStyle},
+	model::{
+		Align, Color, Dash, FillStyle, Form, Head, Id, Look, Paper, Route, Swatch, TextStyle, VAlign,
+	},
 };
 
 /// Opacity presets.
@@ -37,6 +49,13 @@ pub(super) const BRUSHES: [(Brush, Icon, &str); 3] = [
 	(Brush::Pen, Icon::BrushPen, "Pen"),
 	(Brush::Monoline, Icon::BrushMonoline, "Monoline"),
 	(Brush::Fountain, Icon::BrushFountain, "Fountain pen"),
+];
+/// The fill styles with their icons and names (`None`: no fill).
+const FILLS: [(Option<FillStyle>, Icon, &str); 4] = [
+	(None, Icon::FillNone, "No fill"),
+	(Some(FillStyle::Semi), Icon::FillSemi, "Semi fill"),
+	(Some(FillStyle::Solid), Icon::FillSolid, "Solid fill"),
+	(Some(FillStyle::Pattern), Icon::FillPattern, "Pattern fill"),
 ];
 /// Eraser diameters, view px.
 pub(super) const ERASERS: [f32; 4] = [12.0, 24.0, 40.0, 64.0];
@@ -86,19 +105,43 @@ const SHAPES: [&[(Tool, Icon, &str)]; 4] = [
 	],
 	&[(Tool::Polygon, Icon::Polygon, "Polygon"), (Tool::Curve, Icon::Curve, "Curve")],
 ];
+/// The closed box forms a selected box shape can become, in flyout order.
+const FORMS: [(Form, Icon, &str); 9] = [
+	(Form::Rect, Icon::Rect, "Rectangle"),
+	(Form::Ellipse, Icon::Ellipse, "Ellipse"),
+	(Form::Diamond, Icon::Diamond, "Diamond"),
+	(Form::Triangle, Icon::Triangle, "Triangle"),
+	(Form::Hexagon, Icon::Hexagon, "Hexagon"),
+	(Form::Parallelogram, Icon::Parallelogram, "Parallelogram"),
+	(Form::Star, Icon::Star, "Star"),
+	(Form::Cylinder, Icon::Cylinder, "Cylinder"),
+	(Form::Pill, Icon::Pill, "Pill"),
+];
+/// Vertical label placements with their icons and names.
+const VALIGNS: [(VAlign, Icon, &str); 3] = [
+	(VAlign::Top, Icon::ValignTop, "Label at the top"),
+	(VAlign::Middle, Icon::ValignMiddle, "Label in the middle"),
+	(VAlign::Bottom, Icon::ValignBottom, "Label at the bottom"),
+];
 /// Room between the shapes flyout and the tool bar, CSS px.
 const FLYOUT_GAP: f32 = 8.0;
 /// The tool bar's tools after the shapes button.
-const CONNECT: [(Tool, Icon, &str); 3] = [
+const CONNECT: [(Tool, Icon, &str); 4] = [
 	(Tool::Arrow, Icon::ArrowDiag, "Arrow"),
 	(Tool::Line, Icon::Line, "Line"),
 	(Tool::Text, Icon::Type, "Text"),
+	(Tool::Geo(Form::Note), Icon::StickyNote, "Note"),
 ];
 /// Views narrower than this (CSS px) take the narrow layout: the
 /// centered tool bar would run into the pill beside it.
-pub(super) const NARROW: f32 = 1080.0;
+const NARROW: f32 = 1080.0;
 /// Views narrower than this (CSS px) take the tiny layout.
-pub(super) const TINY: f32 = 480.0;
+const TINY: f32 = 480.0;
+/// [`NARROW`] for the touch-sized chrome (`.cv-touch`): its wider bars
+/// meet sooner (an 11-inch iPad in landscape is narrow, a 13-inch wide).
+const NARROW_TOUCH: f32 = 1340.0;
+/// [`TINY`] for the touch-sized chrome.
+const TINY_TOUCH: f32 = 540.0;
 
 /// How the chrome lays out for the view's width.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -113,11 +156,17 @@ pub(super) enum Layout {
 }
 
 impl Layout {
-	/// The layout for a view `width` CSS px wide.
-	pub(super) fn of(width: f32) -> Self {
-		if width < TINY {
+	/// The layout for a view `width` CSS px wide, its chrome touch-sized or
+	/// not.
+	pub(super) fn of(width: f32, touch: bool) -> Self {
+		let (tiny, narrow) = if touch {
+			(TINY_TOUCH, NARROW_TOUCH)
+		} else {
+			(TINY, NARROW)
+		};
+		if width < tiny {
 			Self::Tiny
-		} else if width < NARROW {
+		} else if width < narrow {
 			Self::Narrow
 		} else {
 			Self::Wide
@@ -158,6 +207,10 @@ pub(super) struct Local {
 	/// The last menu a chrome button opened, with that button: its next
 	/// click closes the menu instead of opening another.
 	menu:       Option<(NodeId, MenuHandle)>,
+	/// Scratch for the shapes in view ([`lost`]).
+	hits:       Vec<Id>,
+	/// The last press was a finger or the Pencil ([`pointer`]).
+	touch:      bool,
 }
 
 /// The facts the chrome shows.
@@ -193,28 +246,36 @@ pub(super) struct Shown {
 	erasing:  bool,
 	/// Something is selected.
 	selected: bool,
+	/// The canvas has shapes but none is in view ([`lost`]).
+	lost:     bool,
 }
 
 /// The chrome's nodes.
 pub(super) struct Chrome {
 	/// Tool buttons.
-	pub(super) tools:  Vec<(Tool, NodeId)>,
+	pub(super) tools:   Vec<(Tool, NodeId)>,
 	/// The shapes button and its icon.
-	shapes:            (NodeId, IconHandle),
+	shapes:             (NodeId, IconHandle),
 	/// The tool lock button and its icon.
-	lock:              (NodeId, IconHandle),
+	lock:               (NodeId, IconHandle),
 	/// Undo.
-	pub(super) undo:   NodeId,
+	pub(super) undo:    NodeId,
 	/// Redo.
-	redo:              NodeId,
-	/// The zoom readout (resets to 100%).
-	zoom:              NodeId,
+	redo:               NodeId,
+	/// The zoom readout (opens the zoom menu).
+	zoom:               NodeId,
+	/// "Back to content", shown while no shape is in view.
+	back:               NodeId,
 	/// The "…" button.
-	pub(super) more:   NodeId,
+	pub(super) more:    NodeId,
 	/// The Style button (narrow layouts).
-	pub(super) styler: NodeId,
+	pub(super) styler:  NodeId,
+	/// The Style button's dot in the current color.
+	dot:                NodeId,
 	/// The style panel.
-	pub(super) style:  StylePanel,
+	pub(super) style:   StylePanel,
+	/// The minimap and its toggle.
+	pub(super) minimap: minimap::Panel,
 }
 
 /// The style panel's nodes.
@@ -233,6 +294,8 @@ pub(super) struct StylePanel {
 	nofill:          NodeId,
 	/// The 16 swatches.
 	swatches:        Vec<NodeId>,
+	/// Fill row: none, semi, solid, pattern.
+	fills:           (NodeId, Vec<NodeId>),
 	/// Width row and buttons.
 	width:           (NodeId, Vec<NodeId>),
 	/// Dash row and buttons (solid, dashed, dotted).
@@ -243,10 +306,16 @@ pub(super) struct StylePanel {
 	size:            (NodeId, Vec<NodeId>),
 	/// Text format row: align start/center/end, bold, italic, underline.
 	format:          (NodeId, Vec<NodeId>),
+	/// Label row: top, middle, bottom.
+	valign:          (NodeId, Vec<NodeId>),
+	/// Shape row, its form picker button and the button's icon and name.
+	form:            (NodeId, NodeId, IconHandle, NodeId),
 	/// Heads row: start, end.
 	heads:           (NodeId, Vec<NodeId>),
 	/// Route row: straight, curve, elbow.
 	route:           (NodeId, Vec<NodeId>),
+	/// A line's spline row: straight segments, one smooth curve.
+	spline:          (NodeId, Vec<NodeId>),
 	/// The pen's brush row: pen, monoline, fountain pen.
 	brush:           (NodeId, Vec<NodeId>),
 	/// Ink size row and buttons.
@@ -348,11 +417,26 @@ fn row<A: CanvasHost>(ui: &mut Ui<A>, parent: NodeId, label: &str) -> (NodeId, N
 /// Mounts the chrome into `root`.
 pub(super) fn mount<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> Chrome {
 	let r = ui!(ui, root =>
-		<div class="cv-chrome">
+		<div class="cv-chrome"
+			on:pointerdown={move |app: &mut A, ev| {
+				let kind = ev.pointer.kind;
+				if let Some(inner) = inner_of(app, key) {
+					pointer(app.ui(), &inner, kind);
+				}
+			}}>
 			<div ref=tools class="cv-bar cv-tools" role="toolbar" aria-label="Tools"
 				data-tip-clear="bar"/>
 			<div ref=nav class="cv-bar cv-nav" role="toolbar" aria-label="View"
 				data-tip-clear="bar"/>
+			<div ref=mini class="cv-bar cv-mini" role="img" aria-label="Minimap" hidden/>
+			<button ref=back class="cv-bar cv-back" hidden
+				data-tip-side="above" data-tip-clear="bar"
+				title={title("Back to content", Command::ZoomToFit)}
+				on:pointerdown={|_app: &mut A, ev| ev.keep_focus()}
+				on:click={move |app: &mut A, _| { CanvasView::run(app, key, Command::ZoomToFit); }}>
+				<i:fit/>
+				<span>"Back to content"</span>
+			</button>
 			<div ref=style class="cv-style" role="region" aria-label="Style" hidden/>
 		</div>
 	);
@@ -399,6 +483,7 @@ pub(super) fn mount<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> Ch
 	ui.add_class(styler, "cv-styler");
 	ui.set_attr(styler, "aria-haspopup", "dialog");
 	ui.set_attr(styler, "aria-expanded", "false");
+	let dot = ui!(ui, styler => <span class="cv-styler-dot" aria-hidden="true" hidden/>).root;
 	let (lock, lock_icon) = icon_button_with(
 		ui,
 		r.tools,
@@ -420,9 +505,20 @@ pub(super) fn mount<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> Ch
 		icon_button(ui, r.nav, Icon::Minus, "Zoom out", &title("Zoom out", Command::ZoomOut), {
 			run(key, Command::ZoomOut)
 		});
-	let zoom = text_button(ui, r.nav, "100%", "Zoom to 100%", run(key, Command::ZoomReset));
-	ui.add_class(zoom, "cv-zoom");
-	ui.set_attr(zoom, "title", title("Zoom to 100%", Command::ZoomReset));
+	// The readout opens the zoom menu; a double click goes back to 100%, as
+	// tldraw's does.
+	let zoom = ui!(ui, r.nav =>
+		<button class="cv-opt cv-zoom" aria-label="Zoom" title="Zoom" aria-haspopup="menu"
+			on:pointerdown={|_app: &mut A, ev| ev.keep_focus()}
+			on:click={move |app: &mut A, _| zoom_menu(app, key)}
+			on:dblclick={move |app: &mut A, _| {
+				if let Some(inner) = inner_of(app, key) {
+					close_menus(app.ui(), &inner);
+				}
+				CanvasView::run(app, key, Command::ZoomReset);
+			}}>"100%"</button>
+	)
+	.root;
 	let zin = icon_button(ui, r.nav, Icon::Plus, "Zoom in", &title("Zoom in", Command::ZoomIn), {
 		run(key, Command::ZoomIn)
 	});
@@ -434,7 +530,12 @@ pub(super) fn mount<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> Ch
 		&title("Zoom to fit", Command::ZoomToFit),
 		{ run(key, Command::ZoomToFit) },
 	);
-	for node in [out, zin, fit] {
+	// The minimap's toggle (tldraw's sits at the end of its navigation panel).
+	let map = icon_button(ui, r.nav, Icon::Map, "Minimap", "Minimap", move |app: &mut A| {
+		minimap::toggle(app, key);
+	});
+	mark(ui, map, false);
+	for node in [out, zin, fit, map] {
 		ui.add_class(node, "cv-drop-tiny");
 	}
 	ui!(ui, r.nav => <span class="cv-sep" aria-hidden="true"/>);
@@ -451,9 +552,12 @@ pub(super) fn mount<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> Ch
 		undo,
 		redo,
 		zoom,
+		back: r.back,
 		more,
 		styler,
+		dot,
 		style,
+		minimap: minimap::Panel { root: r.mini, toggle: map },
 	}
 }
 
@@ -486,6 +590,21 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 			})
 		})
 		.collect();
+	let fills = {
+		let (row, opts) = row(ui, root, "Fill");
+		let buttons = FILLS
+			.into_iter()
+			.map(|(fill, icon, label)| {
+				let tip = title(label, Command::Fill(fill));
+				let b = icon_button(ui, opts, icon, label, &tip, move |app: &mut A| {
+					CanvasView::set_style(app, key, StyleEdit::FillStyle(fill));
+				});
+				ui.add_class(b, "cv-opt");
+				b
+			})
+			.collect();
+		(row, buttons)
+	};
 	let width = {
 		let (row, opts) = row(ui, root, "Width");
 		let buttons = WIDTHS
@@ -529,7 +648,8 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 		(row, buttons)
 	};
 	let size = {
-		let (row, opts) = row(ui, root, "Size");
+		// "Font", not "Size": ink sizes have that row when both show.
+		let (row, opts) = row(ui, root, "Font");
 		let buttons = SIZES
 			.iter()
 			.map(|&s| {
@@ -569,6 +689,32 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 		}
 		(row, buttons)
 	};
+	let valign = {
+		let (row, opts) = row(ui, root, "Label");
+		let buttons = VALIGNS
+			.into_iter()
+			.map(|(v, icon, label)| {
+				let b = icon_button(ui, opts, icon, label, label, move |app: &mut A| {
+					CanvasView::set_style(app, key, StyleEdit::VAlign(v));
+				});
+				ui.add_class(b, "cv-opt");
+				b
+			})
+			.collect();
+		(row, buttons)
+	};
+	let form = {
+		let (row, opts) = row(ui, root, "Shape");
+		let b = ui!(ui, opts =>
+			<button class="cv-opt cv-pick" aria-label="Shape" title="Shape" aria-haspopup="menu"
+				on:pointerdown={|_app: &mut A, ev| ev.keep_focus()}
+				on:click={move |app: &mut A, _| form_menu(app, key)}/>
+		)
+		.root;
+		let icon = Component::mount(Icon::Rect, ui, b);
+		let name = ui!(ui, b => <span class="cv-pick-name"/>).root;
+		(row, b, icon, name)
+	};
 	let heads = {
 		let (row, opts) = row(ui, root, "Heads");
 		let buttons = [false, true]
@@ -599,6 +745,20 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 			b
 		})
 		.collect();
+		(row, buttons)
+	};
+	let spline = {
+		let (row, opts) = row(ui, root, "Spline");
+		let buttons = [(false, Icon::SplineLine, "Line"), (true, Icon::SplineCubic, "Cubic")]
+			.into_iter()
+			.map(|(on, icon, label)| {
+				let b = icon_button(ui, opts, icon, label, label, move |app: &mut A| {
+					CanvasView::set_style(app, key, StyleEdit::Spline(on));
+				});
+				ui.add_class(b, "cv-opt");
+				b
+			})
+			.collect();
 		(row, buttons)
 	};
 	let brush = {
@@ -638,13 +798,17 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 		colors: c.root,
 		nofill: c.nofill,
 		swatches,
+		fills,
 		width,
 		dash,
 		opacity,
 		size,
 		format,
+		valign,
+		form,
 		heads,
 		route,
+		spline,
 		brush,
 		ink,
 		eraser,
@@ -726,7 +890,8 @@ fn toggle_style<A: CanvasHost>(app: &mut A, key: u64) {
 	};
 	let styling = {
 		let mut st = inner.state.borrow_mut();
-		let panel = shown(&st.editor, &st.chrome).panel;
+		let st = &mut *st;
+		let panel = shown(&st.editor, &mut st.chrome).panel;
 		st.chrome.styling = panel && !st.chrome.styling;
 		st.chrome.styling
 	};
@@ -754,6 +919,35 @@ fn close_menu<A: 'static>(ui: &mut Ui<A>, inner: &Inner, invoker: NodeId) -> boo
 	}
 }
 
+/// Sizes the chrome for the pointer that last pressed (on the canvas or the
+/// chrome): fingers and the Pencil get touch-sized targets and a hint
+/// without keys (`.cv-touch`), a mouse or trackpad the compact ones, as
+/// iPadOS adapts to a connected trackpad.
+pub(super) fn pointer<A: 'static>(ui: &mut Ui<A>, inner: &Inner, kind: PointerType) {
+	let touch = kind != PointerType::Mouse;
+	{
+		let mut st = inner.state.borrow_mut();
+		if st.chrome.touch == touch {
+			return;
+		}
+		st.chrome.touch = touch;
+		// Pick the layout again for the new sizes.
+		st.chrome.width = 0.0;
+	}
+	ui.toggle_class(inner.root, "cv-touch", touch);
+	fit(ui, inner);
+}
+
+/// Closes the last menu a chrome button opened, if it is open.
+fn close_menus<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
+	let last = inner.state.borrow_mut().chrome.menu.take();
+	if let Some((_, menu)) = last
+		&& menu.is_open(ui)
+	{
+		menu.close(ui);
+	}
+}
+
 /// Closes the style popover; whether it was open.
 pub(super) fn close_style<A: 'static>(ui: &mut Ui<A>, inner: &Inner) -> bool {
 	let was = std::mem::take(&mut inner.state.borrow_mut().chrome.styling);
@@ -773,7 +967,8 @@ pub(super) fn fit<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
 	if width <= 0.0 || (width - inner.state.borrow().chrome.width).abs() < 1.0 {
 		return;
 	}
-	let layout = Layout::of(width / ui.current_zoom(inner.root).max(1e-6));
+	let touch = inner.state.borrow().chrome.touch;
+	let layout = Layout::of(width / ui.current_zoom(inner.root).max(1e-6), touch);
 	{
 		let mut st = inner.state.borrow_mut();
 		st.chrome.width = width;
@@ -905,12 +1100,6 @@ fn more_menu<A: CanvasHost>(app: &mut A, key: u64) {
 	if layout.narrow() {
 		items.push(item("Insert image…", Command::InsertImage).lead(Icon::Image));
 	}
-	if layout == Layout::Tiny {
-		items.push(MenuItem::separator());
-		items.push(item("Zoom in", Command::ZoomIn).lead(Icon::Plus));
-		items.push(item("Zoom out", Command::ZoomOut).lead(Icon::Minus));
-		items.push(item("Zoom to fit", Command::ZoomToFit).lead(Icon::Fit));
-	}
 	items.push(MenuItem::section("Look"));
 	for (look, label) in [(Look::Clean, "Clean"), (Look::Mono, "Mono"), (Look::Sketch, "Sketch")] {
 		items.push(
@@ -940,11 +1129,6 @@ fn more_menu<A: CanvasHost>(app: &mut A, key: u64) {
 		lock = lock.sub(keys);
 	}
 	items.push(lock);
-	let mut fit = MenuItem::new("Zoom to selection").on_click(run(key, Command::ZoomToSelection));
-	if let Some(keys) = Command::ZoomToSelection.hint() {
-		fit = fit.sub(keys);
-	}
-	items.push(fit.disabled(!inner.state.borrow().editor.can(Command::ZoomToSelection)));
 	items.push(MenuItem::separator());
 	for (export, label) in [
 		(Export::Png, "Export as PNG…"),
@@ -970,6 +1154,95 @@ fn more_menu<A: CanvasHost>(app: &mut A, key: u64) {
 		.invoker(chrome.more)
 		.open_below(ui, pill);
 	inner.state.borrow_mut().chrome.menu = Some((chrome.more, handle));
+}
+
+/// The zoom menu's rows: tldraw's zoom menu, each with its keys. As
+/// tldraw's (`noClose`), choosing one leaves the menu open, so Zoom in can
+/// be pressed again while the readout counts along.
+/// `minimap` is whether the minimap shows (`None`: the layout hides it).
+fn zoom_items<A: CanvasHost>(
+	key: u64,
+	can_fit_selection: bool,
+	minimap: Option<bool>,
+) -> Vec<MenuItem<A>> {
+	let item = |label: &str, command: Command| -> MenuItem<A> {
+		let mut item = MenuItem::new(label).on_click(run(key, command)).keep_open();
+		if let Some(keys) = command.hint() {
+			item = item.sub(keys);
+		}
+		item
+	};
+	let mut items = vec![
+		item("Zoom in", Command::ZoomIn),
+		item("Zoom out", Command::ZoomOut),
+		MenuItem::separator(),
+		item("Zoom to 100%", Command::ZoomReset),
+		item("Zoom to fit", Command::ZoomToFit),
+		item("Zoom to selection", Command::ZoomToSelection).disabled(!can_fit_selection),
+	];
+	if let Some(on) = minimap {
+		let label = if on { "Hide minimap" } else { "Show minimap" };
+		items.push(MenuItem::separator());
+		items.push(MenuItem::new(label).on_click(move |app: &mut A| minimap::toggle(app, key)));
+	}
+	items
+}
+
+/// Opens the zoom menu from the zoom readout, over (or under) the pill.
+fn zoom_menu<A: CanvasHost>(app: &mut A, key: u64) {
+	let Some(inner) = inner_of(app, key) else {
+		return;
+	};
+	let Some(chrome) = &inner.chrome else {
+		return;
+	};
+	if close_menu(app.ui(), &inner, chrome.zoom) {
+		return;
+	}
+	let (can, minimap) = {
+		let st = inner.state.borrow();
+		let shows = st.chrome.layout != Layout::Tiny;
+		(st.editor.can(Command::ZoomToSelection), shows.then_some(st.minimap.on))
+	};
+	let ui = app.ui();
+	let pill = ui.parent(chrome.zoom).unwrap_or(chrome.zoom);
+	let handle = Menu::default()
+		.label("Zoom")
+		.class("cv-menu")
+		.items(zoom_items(key, can, minimap))
+		.invoker(chrome.zoom)
+		.open_below(ui, pill);
+	inner.state.borrow_mut().chrome.menu = Some((chrome.zoom, handle));
+}
+
+/// Opens the form picker under the style panel's Shape button.
+fn form_menu<A: CanvasHost>(app: &mut A, key: u64) {
+	let Some(inner) = inner_of(app, key) else {
+		return;
+	};
+	let Some(chrome) = &inner.chrome else {
+		return;
+	};
+	let anchor = chrome.style.form.1;
+	if close_menu(app.ui(), &inner, anchor) {
+		return;
+	}
+	let current = inner.state.borrow().editor.inspect().form;
+	let items = FORMS.iter().map(|&(form, icon, name)| {
+		MenuItem::new(name)
+			.lead(icon)
+			.radio(current == Some(form))
+			.on_click(move |app: &mut A| {
+				CanvasView::set_style(app, key, StyleEdit::Form(form));
+			})
+	});
+	let handle = Menu::default()
+		.label("Shape")
+		.class("cv-menu")
+		.items(items)
+		.invoker(anchor)
+		.open_below(app.ui(), anchor);
+	inner.state.borrow_mut().chrome.menu = Some((anchor, handle));
 }
 
 /// Opens the start (or end) head picker.
@@ -1036,8 +1309,30 @@ fn is_shape(tool: Tool) -> bool {
 	SHAPES.iter().copied().flatten().any(|&(t, ..)| t == tool)
 }
 
+/// Whether the canvas has shapes but none of them is in view: tldraw's
+/// "Back to content" moment. `hits` is scratch.
+fn lost(editor: &Editor, hits: &mut Vec<Id>) -> bool {
+	let doc = editor.doc();
+	let size = editor.view();
+	let Some(content) = doc.content() else {
+		return false;
+	};
+	if size.x <= 0.0 || size.y <= 0.0 {
+		return false;
+	}
+	let view = editor.camera().visible(size);
+	if !content.intersects(&view) {
+		return true;
+	}
+	// Only the part of the view the content reaches can hold a shape.
+	let (lo, hi) = (content.min().max(view.min()), content.max().min(view.max()));
+	hits.clear();
+	doc.query(Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y), hits);
+	hits.is_empty()
+}
+
 /// What the chrome should show for `editor`.
-fn shown(editor: &Editor, local: &Local) -> Shown {
+fn shown(editor: &Editor, local: &mut Local) -> Shown {
 	let tool = editor.tool();
 	let selected = !editor.selection().is_empty();
 	let inspect = editor.inspect();
@@ -1063,6 +1358,7 @@ fn shown(editor: &Editor, local: &Local) -> Shown {
 		},
 		erasing,
 		selected,
+		lost: lost(editor, &mut local.hits),
 	}
 }
 
@@ -1084,7 +1380,8 @@ pub(super) fn sync<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
 	};
 	let shown = {
 		let mut st = inner.state.borrow_mut();
-		let shown = shown(&st.editor, &st.chrome);
+		let st = &mut *st;
+		let shown = shown(&st.editor, &mut st.chrome);
 		if st.chrome.shown.as_ref() == Some(&shown) {
 			return;
 		}
@@ -1127,6 +1424,16 @@ pub(super) fn sync<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
 	ui.toggle_class(chrome.redo, "dis", !shown.redo);
 	ui.set_attr(chrome.redo, "aria-disabled", if shown.redo { "false" } else { "true" });
 	ui.set_text(chrome.zoom, &format!("{}%", shown.zoom));
+	ui.set_attr(chrome.back, "hidden", !shown.lost);
+	// The Style button wears the color the swatches would set.
+	let color = shown
+		.inspect
+		.color
+		.filter(|_| shown.panel && !shown.erasing);
+	ui.set_attr(chrome.dot, "hidden", color.is_none());
+	if let Some(color) = color {
+		ui.set_style(chrome.dot, format!("background:{}", light_dark(color)));
+	}
 	sync_style(ui, &chrome.style, &shown);
 }
 
@@ -1140,18 +1447,22 @@ fn sync_style<A: 'static>(ui: &mut Ui<A>, p: &StylePanel, shown: &Shown) {
 	let i = &shown.inspect;
 	// The eraser's panel is its own: size and mode, whatever is selected.
 	let has = if shown.erasing { Has::default() } else { i.has };
-	let Has { stroke, fill, text, ink, brush, heads, route } = has;
+	let Has { stroke, fill, text, ink, brush, heads, route, spline, label, form } = has;
 	let colored = stroke || fill || text || ink || heads;
 	let show = |ui: &mut Ui<A>, node: NodeId, on: bool| ui.set_attr(node, "hidden", !on);
 	show(ui, p.targets, fill);
 	show(ui, p.colors, colored);
+	show(ui, p.fills.0, fill);
 	show(ui, p.width.0, stroke);
 	show(ui, p.dash.0, stroke);
 	show(ui, p.opacity.0, !shown.erasing);
 	show(ui, p.size.0, text);
 	show(ui, p.format.0, text);
+	show(ui, p.valign.0, label);
+	show(ui, p.form.0, form);
 	show(ui, p.heads.0, heads);
 	show(ui, p.route.0, route);
+	show(ui, p.spline.0, spline);
 	show(ui, p.brush.0, brush);
 	show(ui, p.ink.0, ink);
 	show(ui, p.eraser.0, shown.erasing);
@@ -1172,6 +1483,9 @@ fn sync_style<A: 'static>(ui: &mut Ui<A>, p: &StylePanel, shown: &Shown) {
 		};
 		mark(ui, node, on);
 		ui.set_attr(node, "aria-checked", if on { "true" } else { "false" });
+	}
+	for (&(f, ..), &node) in FILLS.iter().zip(&p.fills.1) {
+		mark(ui, node, i.fill_style == Some(f));
 	}
 	for (&w, &node) in WIDTHS.iter().zip(&p.width.1) {
 		mark(ui, node, same(i.width, w));
@@ -1199,6 +1513,18 @@ fn sync_style<A: 'static>(ui: &mut Ui<A>, p: &StylePanel, shown: &Shown) {
 	for (on, &node) in flags.into_iter().zip(&p.format.1) {
 		mark(ui, node, on);
 	}
+	for (&(v, ..), &node) in VALIGNS.iter().zip(&p.valign.1) {
+		mark(ui, node, i.valign == Some(v));
+	}
+	if form {
+		let (icon, name) = FORMS
+			.iter()
+			.find(|&&(f, ..)| i.form == Some(f))
+			.map_or((Icon::Minus, "Mixed"), |&(_, icon, name)| (icon, name));
+		p.form.2.show(ui, icon);
+		ui.set_text(p.form.3, name);
+		ui.set_attr(p.form.1, "title", format!("Shape · {name}"));
+	}
 	for (end, &node) in [false, true].into_iter().zip(&p.heads.1) {
 		let head = i.heads.map(|h| if end { h.end } else { h.start });
 		ui.set_text(node, head.map_or("·", |h| glyph(h, end)));
@@ -1208,6 +1534,9 @@ fn sync_style<A: 'static>(ui: &mut Ui<A>, p: &StylePanel, shown: &Shown) {
 		.zip(&p.route.1)
 	{
 		mark(ui, node, i.route == Some(*r));
+	}
+	for (on, &node) in [false, true].into_iter().zip(&p.spline.1) {
+		mark(ui, node, i.spline == Some(on));
 	}
 	for (&(b, ..), &node) in BRUSHES.iter().zip(&p.brush.1) {
 		mark(ui, node, i.brush == Some(b));
@@ -1231,20 +1560,20 @@ mod tests {
 	#[test]
 	fn the_panel_follows_the_tool_and_the_selection() {
 		let editor = Editor::new(Snapshot::default(), 1);
-		let local = Local::default();
-		let idle = shown(&editor, &local);
+		let local = &mut Local::default();
+		let idle = shown(&editor, local);
 		assert!(!idle.panel, "nothing to style with the select tool and no selection");
 		assert_eq!(idle.zoom, 100);
 		let mut editor = editor;
 		editor.run(Command::Tool(Tool::Draw));
-		let draw = shown(&editor, &local);
+		let draw = shown(&editor, local);
 		assert!(draw.panel && draw.inspect.has.ink, "pens show their sizes");
 		assert!(draw.inspect.has.brush && draw.inspect.brush == Some(Brush::Pen), "and brushes");
 		editor.run(Command::Tool(Tool::Highlight));
-		let marker = shown(&editor, &local);
+		let marker = shown(&editor, local);
 		assert!(marker.inspect.has.ink && !marker.inspect.has.brush, "the highlighter has none");
 		editor.run(Command::Tool(Tool::Eraser));
-		let erase = shown(&editor, &local);
+		let erase = shown(&editor, local);
 		assert!(erase.panel && erase.erasing);
 		assert_eq!(erase.inspect.has, Has::default(), "only the eraser's own rows");
 	}
@@ -1252,10 +1581,10 @@ mod tests {
 	#[test]
 	fn swatches_target_the_stroke_unless_fills_apply() {
 		let mut editor = Editor::new(Snapshot::default(), 1);
-		let local = Local { target: Target::Fill, ..Local::default() };
-		editor.run(Command::Tool(Tool::Draw));
-		assert_eq!(shown(&editor, &local).target, Target::Stroke, "ink has no fill");
+		let local = &mut Local { target: Target::Fill, ..Local::default() };
+		editor.run(Command::Tool(Tool::Highlight));
+		assert_eq!(shown(&editor, local).target, Target::Stroke, "the highlighter has no fill");
 		editor.run(Command::Tool(Tool::Geo(Form::Rect)));
-		assert_eq!(shown(&editor, &local).target, Target::Fill);
+		assert_eq!(shown(&editor, local).target, Target::Fill);
 	}
 }

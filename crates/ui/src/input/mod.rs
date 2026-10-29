@@ -358,7 +358,8 @@ pub enum Key {
 macro_rules! cursors {
 	($($variant:ident => $name:literal,)*) => {
 		/// Mouse cursors the UI can request: every CSS `cursor` keyword but
-		/// `auto` (resolved to `default` or `text`).
+		/// `auto` (resolved to `default` or `text`), and the turned rotate
+		/// cursor CSS has no keyword for.
 		#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 		pub enum Cursor {
 			/// `default`.
@@ -368,17 +369,26 @@ macro_rules! cursors {
 				#[doc = concat!("`", $name, "`.")]
 				$variant,
 			)*
+			/// A rotate cursor (a curved double arrow) turned this many
+			/// degrees clockwise from its pose at a box's top-left corner,
+			/// where its arc bulges up and left: a multiple of
+			/// [`Cursor::ROTATE_STEP`] below 360 ([`Cursor::rotate`]). CSS
+			/// cannot name it, so elements show it through
+			/// [`Document::set_cursor`](crate::Document::set_cursor).
+			Rotate(u16),
 		}
 
 		impl Cursor {
-			/// Every cursor, `Default` first.
+			/// Every CSS keyword cursor, `Default` first.
 			pub const ALL: &[Self] = &[Self::Default, $(Self::$variant,)*];
 
-			/// The CSS `cursor` keyword.
+			/// The CSS `cursor` keyword; [`Cursor::Rotate`], which has none,
+			/// names `grab`, its stand-in where no rotate image can show.
 			pub const fn name(self) -> &'static str {
 				match self {
 					Self::Default => "default",
 					$(Self::$variant => $name,)*
+					Self::Rotate(_) => "grab",
 				}
 			}
 
@@ -430,6 +440,35 @@ cursors! {
 	NwseResize => "nwse-resize",
 	ZoomIn => "zoom-in",
 	ZoomOut => "zoom-out",
+}
+
+impl Cursor {
+	/// The angle step (degrees) [`Cursor::Rotate`] turns by: fine enough to
+	/// follow a rotation smoothly, coarse enough that hosts cache every
+	/// image they draw.
+	pub const ROTATE_STEP: u16 = 5;
+
+	/// The rotate cursor turned `radians` clockwise (screen axes, y down)
+	/// from its top-left-corner pose, to the nearest [`Self::ROTATE_STEP`].
+	#[must_use]
+	pub fn rotate(radians: f64) -> Self {
+		let step = f64::from(Self::ROTATE_STEP);
+		let degrees = ((radians.to_degrees() / step).round() * step).rem_euclid(360.0);
+		// In `0..=360` (NaN saturates to 0), so the cast is exact.
+		let degrees = degrees as u16 % 360;
+		Self::Rotate(degrees)
+	}
+}
+
+/// The CSS keyword, or `rotate(<degrees>deg)` for [`Cursor::Rotate`] (as
+/// headless `stats` reports it).
+impl std::fmt::Display for Cursor {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			Self::Rotate(degrees) => write!(f, "rotate({degrees}deg)"),
+			cursor => f.write_str(cursor.name()),
+		}
+	}
 }
 
 /// Kind of device behind a pointer event (DOM `PointerEvent.pointerType`).
@@ -934,48 +973,51 @@ impl Event {
 #[derive(Clone, Debug, Default)]
 pub struct NodeInput {
 	/// Current field value.
-	pub value:       String,
+	pub value:         String,
 	/// Caret byte offset into `value`.
-	pub caret:       usize,
+	pub caret:         usize,
 	/// Selection anchor byte offset (`== caret` when collapsed).
-	pub anchor:      usize,
+	pub anchor:        usize,
 	/// IME composition in progress, shown at `caret`.
-	pub preedit:     Option<Preedit>,
+	pub preedit:       Option<Preedit>,
 	/// Horizontal scroll of an `<input>`'s text in CSS px (keeps the caret
 	/// visible; a `<textarea>` scrolls as a scroll container instead).
-	pub scroll_x:    f32,
+	pub scroll_x:      f32,
 	/// Document time (ms) of the last caret move; blink phase starts there.
-	pub caret_epoch: f64,
+	pub caret_epoch:   f64,
 	/// Document time (ms) of the last scroll of this container (overlay
 	/// scrollbar fade).
-	pub last_scroll: f64,
+	pub last_scroll:   f64,
 	/// Rubber-band displacement of a scroll container's content past its
 	/// scroll range `[x, y]` in CSS px, in scroll-offset terms (negative past
 	/// the start, positive past the end): a touch pan stretching past an edge,
 	/// or momentum overshooting one, until it springs back. Paint only
 	/// ([`crate::Node::painted_scroll`]); the scroll offset stays in range.
-	pub overscroll:  [f32; 2],
+	pub overscroll:    [f32; 2],
 	/// Undo history (text fields that were edited).
-	history:         Option<Box<field::History>>,
+	history:           Option<Box<field::History>>,
 	/// Paragraph x a textarea's caret keeps across consecutive Up/Down moves.
-	goal_x:          Option<f32>,
+	goal_x:            Option<f32>,
 	/// Typing replaces the grapheme after the caret
 	/// ([`Document::set_input_overwrite`]).
-	overwrite:       bool,
+	overwrite:         bool,
 	/// The host's input method is off while this text input is focused
 	/// ([`Document::set_ime`]).
-	ime_off:         bool,
+	ime_off:           bool,
 	/// Counts value changes (spelling results carry the generation they were
 	/// computed for).
-	generation:      u64,
+	generation:        u64,
 	/// Spelling marks (text fields that were spell-checked).
-	spelling:        Option<Box<spelling::FieldSpelling>>,
+	spelling:          Option<Box<spelling::FieldSpelling>>,
 	/// Atoms: byte ranges of `value` edited as one unit, sorted and disjoint
 	/// ([`Document::insert_input_atom`]).
-	atoms:           Vec<Range<usize>>,
+	atoms:             Vec<Range<usize>>,
 	/// The edit context (elements given one with
 	/// [`Document::set_edit_context`]).
-	pub(crate) edit: Option<Box<edit::EditState>>,
+	pub(crate) edit:   Option<Box<edit::EditState>>,
+	/// The cursor shown over the element in place of its computed `cursor`
+	/// ([`Document::set_cursor`]).
+	pub(crate) cursor: Option<Cursor>,
 }
 
 /// IME marked text.

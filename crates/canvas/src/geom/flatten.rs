@@ -44,6 +44,28 @@ impl Polyline {
 		self.edges().map(|(a, b)| a.distance(b)).sum()
 	}
 
+	/// How far along the contour from its first vertex its point nearest
+	/// `p` lies (the first such point on a tie); `0` when empty.
+	#[must_use]
+	pub fn along(&self, p: DVec2) -> f64 {
+		let (mut best, mut at, mut walked) = (f64::INFINITY, 0.0, 0.0);
+		for (a, b) in self.edges() {
+			let d = b - a;
+			let len = d.length();
+			let t = if len > 0.0 {
+				((p - a).dot(d) / (len * len)).clamp(0.0, 1.0)
+			} else {
+				0.0
+			};
+			let dist = p.distance(a + d * t);
+			if dist < best {
+				(best, at) = (dist, walked + len * t);
+			}
+			walked += len;
+		}
+		at
+	}
+
 	/// The point `distance` along the contour from its first vertex (clamped
 	/// to its ends); the origin when empty.
 	#[must_use]
@@ -593,6 +615,74 @@ pub fn ray_exit(from: DVec2, dir: DVec2, poly: &[DVec2]) -> Option<DVec2> {
 		}
 	}
 	best.map(|t| from + dir * t)
+}
+
+/// At most this many rows of hatching cross one path: a larger one keeps
+/// every `n`-th line, so the rows still lie on the same lines.
+const MAX_HATCH_ROWS: f64 = 4096.0;
+
+/// Diagonal hatching over the inside of `path`, as `move`/`line` pairs.
+///
+/// The inside is nonzero with open contours closed, flattened at
+/// `tolerance`; the hatching is the parts inside of the lines
+/// `x + y = k·gap·√2` for every integer `k` (`/` on a y-down page, `gap`
+/// apart across them).
+#[must_use]
+pub fn hatch(path: &Path, gap: f64, tolerance: f64) -> Path {
+	use std::f64::consts::FRAC_1_SQRT_2;
+	let mut out = Path::default();
+	if gap.is_nan() || gap <= 0.0 {
+		return out;
+	}
+	// `v` runs across the lines, `u` along them.
+	let v_of = |p: DVec2| (p.x + p.y) * FRAC_1_SQRT_2;
+	let u_of = |p: DVec2| (p.x - p.y) * FRAC_1_SQRT_2;
+	let back = |u: f64, v: f64| DVec2::new(u + v, v - u) * FRAC_1_SQRT_2;
+	let contours: Vec<Polyline> = flatten(path, tolerance)
+		.into_iter()
+		.filter(|c| c.points.len() >= 3)
+		.collect();
+	let (lo, hi) = contours.iter().flat_map(|c| &c.points).fold(
+		(f64::INFINITY, f64::NEG_INFINITY),
+		|(lo, hi), &p| {
+			let v = v_of(p);
+			(lo.min(v), hi.max(v))
+		},
+	);
+	let (first, last) = ((lo / gap).ceil(), (hi / gap).floor());
+	if first.is_nan() || last.is_nan() || first > last {
+		return out;
+	}
+	let step = ((last - first + 1.0) / MAX_HATCH_ROWS).ceil().max(1.0);
+	let rows = ((last - first) / step).floor() as usize + 1;
+	let mut cuts: Vec<(f64, i32)> = Vec::new();
+	for row in 0..rows {
+		let v = (first + row as f64 * step) * gap;
+		cuts.clear();
+		for c in &contours {
+			let n = c.points.len();
+			for i in 0..n {
+				let (a, b) = (c.points[i], c.points[(i + 1) % n]);
+				let (va, vb) = (v_of(a), v_of(b));
+				if (va <= v) != (vb <= v) {
+					let u = u_of(a) + (u_of(b) - u_of(a)) * (v - va) / (vb - va);
+					cuts.push((u, if vb > va { 1 } else { -1 }));
+				}
+			}
+		}
+		cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
+		let (mut winding, mut from) = (0, 0.0);
+		for &(u, turn) in &cuts {
+			let was = winding;
+			winding += turn;
+			if was == 0 {
+				from = u;
+			} else if winding == 0 && u > from {
+				out.move_to(back(from, v)).line_to(back(u, v));
+			}
+		}
+	}
+	out
 }
 
 #[cfg(test)]

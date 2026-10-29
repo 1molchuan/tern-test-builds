@@ -10,7 +10,10 @@ use super::{
 	entry::{Draw, Entry, Part, Picture, TextBlock, affine, gfx_rect},
 	images::{Found, Images},
 };
-use crate::{doc::Doc, geom::Rect};
+use crate::{
+	doc::Doc,
+	geom::{self, Rect},
+};
 
 /// Ink thinner than this many device px draws its center line.
 pub const INK_LOD_PX: f64 = 1.5;
@@ -99,6 +102,12 @@ pub(super) fn emit(
 		.as_ref()
 		.is_some_and(|ink| ink.size * dpp < INK_LOD_PX);
 	if thin && let Some(ink) = &mut entry.ink {
+		// A loop's fill (every part but the outline, the last) still shows.
+		let m = affine(&scene_m);
+		let fills = entry.parts.len().saturating_sub(1);
+		for part in &mut entry.parts[..fills] {
+			part_draw(cx, part, m, dpp, Some(&ink.ink), paint_alpha);
+		}
 		let color = ink.color.fade(paint_alpha);
 		let width = (ink.size * 0.75).max(1.0 / dpp) as f32;
 		if let Some(line) = ink.line(dpp) {
@@ -114,21 +123,13 @@ pub(super) fn emit(
 				.stroke_path(line, &stroke, affine(&scene_m), &gfx::Paint::Solid(color));
 		}
 	} else {
+		if let Some((rect, dark)) = entry.lift {
+			lift_draw(cx, &rect, dark, t, paint_alpha);
+		}
 		let m = affine(&scene_m);
 		let ink = entry.ink.as_ref().map(|i| &i.ink);
-		for Part { path, draw, color, thin: lod } in &mut entry.parts {
-			let paint = gfx::Paint::Solid(color.fade(paint_alpha));
-			// Dense where it is drawn: a thinned copy.
-			let path = lod
-				.as_mut()
-				.and_then(|lod| lod.at(dpp, ink))
-				.unwrap_or(path);
-			match draw {
-				Draw::Fill => cx
-					.scene
-					.fill_path(path, tiny_skia::FillRule::Winding, m, &paint),
-				Draw::Stroke(s) => cx.scene.stroke_path(path, s, m, &paint),
-			}
+		for part in &mut entry.parts {
+			part_draw(cx, part, m, dpp, ink, paint_alpha);
 		}
 	}
 	if let Some(picture) = entry.picture {
@@ -141,6 +142,30 @@ pub(super) fn emit(
 		cx.scene.pop_layer();
 	}
 	pending
+}
+
+/// Draws `part` at `m` and `dpp` device px per local unit (a thinned copy
+/// where it is dense; `ink` is its entry's, an ink outline's source).
+fn part_draw(
+	cx: &mut PaintCx<'_>,
+	part: &mut Part,
+	m: glam::Affine2,
+	dpp: f64,
+	ink: Option<&crate::model::Ink>,
+	alpha: f32,
+) {
+	let Part { path, draw, color, thin: lod } = part;
+	let paint = gfx::Paint::Solid(color.fade(alpha));
+	let path = lod
+		.as_mut()
+		.and_then(|lod| lod.at(dpp, ink))
+		.unwrap_or(path);
+	match draw {
+		Draw::Fill => cx
+			.scene
+			.fill_path(path, tiny_skia::FillRule::Winding, m, &paint),
+		Draw::Stroke(s) => cx.scene.stroke_path(path, s, m, &paint),
+	}
 }
 
 /// Starts a layer whose local units are the shape's local units × the
@@ -163,6 +188,36 @@ fn push_local_layer(cx: &mut PaintCx<'_>, t: &Target, local: &Rect) {
 		raster_scale: Some(t.density),
 		..gfx::Layer::new(bounds)
 	});
+}
+
+/// Draws a sticky note's shadows ([`geom::NOTE_LIFT`]) under its local box
+/// `rect`, for the dark page or the light one, at opacity `alpha`.
+fn lift_draw(cx: &mut PaintCx<'_>, rect: &Rect, dark: bool, t: &Target, alpha: f32) {
+	let rotated = t.rotated();
+	let k = t.units;
+	if rotated {
+		push_local_layer(cx, t, &rect.inflate(geom::NOTE_LIFT_REACH));
+	}
+	// Local → the space drawn in (scene coordinates, or the local layer).
+	let space = if rotated {
+		DAffine2::from_scale(DVec2::splat(k))
+	} else {
+		t.scene()
+	};
+	let r = gfx_rect(&rect.transform(&space));
+	for lift in geom::NOTE_LIFT {
+		let shadow = gfx::Shadow {
+			offset: [0.0, (lift.dy * k) as f32],
+			blur:   (lift.blur * k) as f32,
+			spread: (lift.spread * k) as f32,
+			color:  Rgba::new(0.0, 0.0, 0.0, lift.alpha[usize::from(dark)] * alpha),
+			inset:  false,
+		};
+		cx.scene.shadow(r, gfx::Radii::ZERO, &shadow);
+	}
+	if rotated {
+		cx.scene.pop_layer();
+	}
 }
 
 /// Draws a picture; true while it waits for its decode.
@@ -219,12 +274,58 @@ fn picture_draw(
 			let tint = Rgba::new(0.5, 0.5, 0.55, 0.16 * alpha);
 			cx.scene
 				.fill(r, gfx::Radii::all((4.0 * k) as f32), &gfx::Paint::Solid(tint));
+			if found == Found::Missing {
+				broken_mark(cx, &rect, alpha);
+			}
 		},
 	}
 	if rotated {
 		cx.scene.pop_layer();
 	}
 	found == Found::Pending
+}
+
+/// Smaller placeholders (target units) go without the broken mark.
+const BROKEN_MIN: f64 = 12.0;
+
+/// A struck-through picture frame centered in `rect` (target units): the
+/// image's bytes are missing or do not decode, unlike a placeholder that is
+/// still decoding.
+fn broken_mark(cx: &mut PaintCx<'_>, rect: &Rect, alpha: f32) {
+	let side = rect.w.min(rect.h) * 0.3;
+	if side < BROKEN_MIN {
+		return;
+	}
+	let c = rect.center();
+	let (hw, hh) = (side * 0.5, side * 0.375);
+	let f = |x: f64, y: f64| ((c.x + x) as f32, (c.y + y) as f32);
+	let mut b = tiny_skia::PathBuilder::new();
+	let corners = [f(-hw, -hh), f(hw, -hh), f(hw, hh), f(-hw, hh)];
+	b.move_to(corners[0].0, corners[0].1);
+	for (x, y) in &corners[1..] {
+		b.line_to(*x, *y);
+	}
+	b.close();
+	let (x0, y0) = f(-hw * 1.2, hh * 1.4);
+	let (x1, y1) = f(hw * 1.2, -hh * 1.4);
+	b.move_to(x0, y0);
+	b.line_to(x1, y1);
+	let Some(path) = b.finish() else {
+		return;
+	};
+	let stroke = tiny_skia::Stroke {
+		width: (side * 0.06).max(1.0) as f32,
+		line_cap: tiny_skia::LineCap::Round,
+		line_join: tiny_skia::LineJoin::Round,
+		..tiny_skia::Stroke::default()
+	};
+	let ink = Rgba::new(0.5, 0.5, 0.55, 0.6 * alpha);
+	cx.scene.stroke_path(
+		&gfx::Path::new(path),
+		&stroke,
+		glam::Affine2::IDENTITY,
+		&gfx::Paint::Solid(ink),
+	);
 }
 
 /// Draws a text block: its pill, then glyphs (or greek bars when tiny),

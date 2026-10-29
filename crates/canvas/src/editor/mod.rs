@@ -26,7 +26,10 @@ mod arrange;
 mod clipboard;
 mod commands;
 mod core;
+mod crop;
 mod edit;
+mod navigate;
+mod note;
 mod script;
 mod snap;
 mod style;
@@ -39,7 +42,9 @@ use glam::DVec2;
 use stencil_ui::{Cursor, Key, Modifiers, PointerType};
 
 pub use self::{
+	clipboard::Picture,
 	core::Core,
+	note::{NOTE_SIZE, Side},
 	script::{Batch, End, Make, ScriptError},
 };
 use crate::{
@@ -49,8 +54,8 @@ use crate::{
 	geom::Rect,
 	ink::Brush,
 	model::{
-		Align, Change, Color, Dash, Form, Head, Heads, Id, Kind, Look, Op, Paper, Route, Snapshot,
-		TextStyle, VAlign,
+		Align, Change, Color, Dash, FillStyle, Form, Head, Heads, Id, Kind, Look, Op, Paper, Route,
+		Snapshot, Swatch, TextStyle, VAlign,
 	},
 	overlay::{self, Overlay},
 };
@@ -66,7 +71,8 @@ pub const CLIP_TYPE: &str = "so.stencil.canvas.clip";
 /// The tool the pointer draws with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Tool {
-	/// Select, move, resize, rotate; double-click edits text or enters groups.
+	/// Select, move, resize, rotate; double-click edits text, enters groups
+	/// or crops images.
 	#[default]
 	Select,
 	/// Select by drawing a freeform loop around shapes (drags on empty
@@ -180,8 +186,9 @@ pub trait Measure {
 	fn measure(&mut self, text: &str, style: &TextStyle, look: Look, width: Option<f64>) -> DVec2;
 }
 
-/// Text being edited in place: the host shows an editor over it and calls
-/// [`Editor::commit_edit`] or [`Editor::cancel_edit`].
+/// Text being edited in place: the host shows an editor over it, hands
+/// each change to [`Editor::edit_text`] and ends it with
+/// [`Editor::commit_edit`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Editing {
 	/// The shape (a text box, a labelled shape or an arrow).
@@ -193,7 +200,7 @@ pub struct Editing {
 	/// The document look (the face).
 	pub look:    Look,
 	/// The box the text lays out in, page corners clockwise from its own
-	/// top-left (rotated with the shape).
+	/// top-left (rotated with the shape), following the shape as it grows.
 	pub corners: [DVec2; 4],
 	/// The wrap width in page units; `None` grows with the text (autosize).
 	pub width:   Option<f64>,
@@ -225,13 +232,20 @@ pub enum Request {
 	},
 }
 
+/// The fill a hollow shape (or the current style) takes when a fill style
+/// is picked for it: the pale slot, a quiet ground in both themes.
+pub const DEFAULT_FILL: Color = Color::Swatch(Swatch::PALE);
+
 /// The style new shapes take and the inspector shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Style {
 	/// Stroke and ink color.
 	pub color:       Color,
-	/// Fill for box shapes, polygons and closed curves; `None` for hollow.
+	/// Fill for box shapes, polygons, closed curves and closed pen strokes;
+	/// `None` for hollow.
 	pub fill:        Option<Color>,
+	/// How the fill paints.
+	pub fill_style:  FillStyle,
 	/// Outline width.
 	pub width:       f32,
 	/// Outline dash.
@@ -249,10 +263,17 @@ pub struct Style {
 	/// Highlighter color (its own, so marking up stays yellow while the
 	/// pen draws in ink).
 	pub marker:      Color,
+	/// Sticky note color (the note tool's own, so notes stay yellow while
+	/// shapes take other colors).
+	pub note:        Color,
+	/// Sticky notes' label size (larger than other labels').
+	pub note_size:   f32,
 	/// Arrow and line heads.
 	pub heads:       Heads,
 	/// Arrow routing.
 	pub route:       Route,
+	/// New lines run as one smooth curve through their points.
+	pub spline:      bool,
 	/// Eraser diameter, view px.
 	pub eraser:      f32,
 	/// What the eraser removes.
@@ -278,6 +299,9 @@ pub enum StyleEdit {
 	Color(Color),
 	/// Fill.
 	Fill(Option<Color>),
+	/// How the fill paints; `None` takes the fill away, a style gives a
+	/// hollow shape [`DEFAULT_FILL`].
+	FillStyle(Option<FillStyle>),
 	/// Outline width.
 	Width(f32),
 	/// Outline dash.
@@ -306,10 +330,16 @@ pub enum StyleEdit {
 	EndHead(Head),
 	/// Arrow routing.
 	Route(Route),
+	/// A line's run: one smooth curve through its points, or straight
+	/// segments.
+	Spline(bool),
 	/// Eraser diameter.
 	Eraser(f32),
 	/// What the eraser removes.
 	EraseMode(EraseMode),
+	/// A closed box shape's outline (a rectangle becomes an ellipse); not
+	/// remembered: the shape tools pick the form of new shapes.
+	Form(Form),
 }
 
 /// What the inspector shows for the selection (or the tool when nothing is
@@ -318,32 +348,38 @@ pub enum StyleEdit {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Inspect {
 	/// Stroke, ink or text color.
-	pub color:   Option<Color>,
+	pub color:      Option<Color>,
 	/// Fill (`Some(None)`: hollow).
-	pub fill:    Option<Option<Color>>,
+	pub fill:       Option<Option<Color>>,
+	/// How the fill paints (`Some(None)`: hollow).
+	pub fill_style: Option<Option<FillStyle>>,
 	/// Outline width.
-	pub width:   Option<f32>,
+	pub width:      Option<f32>,
 	/// Dash.
-	pub dash:    Option<Dash>,
+	pub dash:       Option<Dash>,
 	/// Opacity.
-	pub opacity: Option<f32>,
+	pub opacity:    Option<f32>,
 	/// Text style fields.
-	pub size:    Option<f32>,
+	pub size:       Option<f32>,
 	/// Alignment.
-	pub align:   Option<Align>,
+	pub align:      Option<Align>,
 	/// Vertical alignment.
-	pub valign:  Option<VAlign>,
+	pub valign:     Option<VAlign>,
 	/// Ink diameter.
-	pub ink:     Option<f32>,
+	pub ink:        Option<f32>,
 	/// The pen strokes' brush.
-	pub brush:   Option<Brush>,
+	pub brush:      Option<Brush>,
 	/// Heads.
-	pub heads:   Option<Heads>,
+	pub heads:      Option<Heads>,
 	/// Routing.
-	pub route:   Option<Route>,
+	pub route:      Option<Route>,
+	/// A line's smooth curve through its points.
+	pub spline:     Option<bool>,
+	/// A closed box shape's outline.
+	pub form:       Option<Form>,
 	/// Which controls apply: any shape with an outline, a fill, text, ink,
 	/// heads, a route.
-	pub has:     Has,
+	pub has:        Has,
 }
 
 /// Which style controls apply to an [`Inspect`]ed selection.
@@ -364,6 +400,12 @@ pub struct Has {
 	pub heads:  bool,
 	/// Routing.
 	pub route:  bool,
+	/// A line's run ([`StyleEdit::Spline`]).
+	pub spline: bool,
+	/// A label placed in a box (vertical alignment).
+	pub label:  bool,
+	/// A closed box outline to swap ([`StyleEdit::Form`]).
+	pub form:   bool,
 }
 
 /// Everything the editor does on request: tools, edits, arrangement, view.
@@ -386,12 +428,15 @@ pub enum Command {
 	SelectAll,
 	/// Leave the entered group, else clear the selection.
 	Deselect,
-	/// Group the selection.
+	/// Group the selection; a lone selected group ungroups (⌘G toggles).
 	Group,
 	/// Ungroup the selected groups.
 	Ungroup,
-	/// Lock or unlock the selection.
+	/// Lock the selection (it deselects: locked shapes ignore the
+	/// pointer), or unlock it when every selected shape is locked.
 	ToggleLock,
+	/// Unlock every locked shape on the canvas.
+	UnlockAll,
 	/// Copy the first selected shape's style.
 	CopyStyle,
 	/// Apply the copied style to the selection.
@@ -420,12 +465,32 @@ pub enum Command {
 	DistributeH,
 	/// Even vertical spacing (three or more).
 	DistributeV,
+	/// Line two or more shapes up left to right with an even gap.
+	StackH,
+	/// Line two or more shapes up top to bottom with an even gap.
+	StackV,
+	/// Pack two or more shapes into a compact block about their center.
+	Pack,
+	/// Widen two or more shapes to the selection's full width.
+	StretchH,
+	/// Heighten two or more shapes to the selection's full height.
+	StretchV,
+	/// Turn the selection 15° clockwise (to the next multiple of 15°).
+	RotateCw,
+	/// Turn the selection 15° counterclockwise.
+	RotateCcw,
 	/// Mirror horizontally.
 	FlipH,
 	/// Mirror vertically.
 	FlipV,
 	/// Edit the selected shape's text.
 	EditText,
+	/// Crop the selected image: its crop box takes handles and its picture
+	/// moves under it ([`Editor::cropping`]).
+	Crop,
+	/// Show the selected cropped image's whole picture again, about the same
+	/// center at the same scale.
+	ResetCrop,
 	/// Ask the host for an image to insert at the view center.
 	InsertImage,
 	/// Zoom in a step about the view center.
@@ -442,6 +507,9 @@ pub enum Command {
 	Look(Look),
 	/// Set the paper.
 	Paper(Paper),
+	/// Set the fill style of the selection and of new shapes
+	/// ([`StyleEdit::FillStyle`]; `None` takes the fill away).
+	Fill(Option<FillStyle>),
 }
 
 /// What [`Editor::paste`] gets.
@@ -453,17 +521,8 @@ pub enum Paste {
 	Shapes(Import),
 	/// Plain text: a text box.
 	Text(String),
-	/// An encoded image.
-	Image {
-		/// The file's bytes.
-		bytes:  Vec<u8>,
-		/// Media type.
-		mime:   String,
-		/// Pixel width.
-		width:  u32,
-		/// Pixel height.
-		height: u32,
-	},
+	/// Pictures, laid out together ([`Picture::decode`] reads image files).
+	Pictures(Vec<Picture>),
 }
 
 /// What [`Editor::copy`] gives the host for the pasteboard.
@@ -484,17 +543,25 @@ pub struct Clip {
 #[expect(clippy::struct_excessive_bools, reason = "independent menu facts")]
 pub struct MenuFacts {
 	/// Something is selected.
-	pub selected: bool,
-	/// Two or more selected (align).
-	pub several:  bool,
+	pub selected:   bool,
+	/// Two or more selected (align, stack, stretch, pack).
+	pub several:    bool,
 	/// Three or more selected (distribute).
-	pub many:     bool,
+	pub many:       bool,
 	/// A selected group (ungroup).
-	pub group:    bool,
+	pub group:      bool,
 	/// Every selected shape is locked (unlock).
-	pub locked:   bool,
+	pub locked:     bool,
+	/// Some shape on the canvas is locked (unlock all).
+	pub unlockable: bool,
 	/// A style was copied.
-	pub style:    bool,
+	pub style:      bool,
+	/// The canvas holds a shape (copy as, export as).
+	pub shapes:     bool,
+	/// The lone selection is an image that can be cropped (crop).
+	pub image:      bool,
+	/// …and it is cropped (reset crop).
+	pub cropped:    bool,
 }
 
 /// The editor of one canvas.
@@ -662,7 +729,8 @@ impl Editor {
 	/// are resized to their text with `measure`.
 	pub fn set_style(&mut self, edit: StyleEdit, measure: &mut dyn Measure) {
 		self.settle();
-		style::set(&mut self.core, self.tools.tool(), edit, measure);
+		crop::end(&mut self.core);
+		style::set(&mut self.core, self.tools.tool(), edit, Some(measure));
 		self.sync();
 	}
 
@@ -677,7 +745,9 @@ impl Editor {
 	/// Brings the chrome up to date with the selection and the edit.
 	fn sync(&mut self) {
 		let core = &mut self.core;
+		edit::follow(core);
 		core.overlay.selection = core.selection_chrome();
+		crop::sync(core);
 		core.overlay.selected.clear();
 		// Several selected, or a lasso still drawn (it shows no box): each
 		// one outlined.
@@ -728,6 +798,29 @@ impl Editor {
 	/// abandon what it was doing.
 	pub fn pointer_cancel(&mut self, id: u32) {
 		self.tools.pointer_cancel(&mut self.core, id);
+		self.sync();
+	}
+
+	/// Refits the text boxes a gesture just resized to their text: a box
+	/// whose width changed takes its wrapped height, one that scaled its
+	/// font its new size (the editor is font-free). Hosts call it after
+	/// every input with the measurer their renderer lays text out with; it
+	/// joins the open undo step.
+	pub fn refit(&mut self, measure: &mut dyn Measure) {
+		if self.core.refit.is_empty() {
+			return;
+		}
+		let look = self.core.doc.meta().look;
+		let ops = std::mem::take(&mut self.core.refit)
+			.into_iter()
+			.filter_map(|id| {
+				let shape = self.core.doc.shape(id)?;
+				let mut next = shape.clone();
+				edit::fit(&mut next, look, measure);
+				(next != *shape).then_some(Op::Put(next))
+			})
+			.collect();
+		self.core.commit(Change { ops });
 		self.sync();
 	}
 
@@ -806,6 +899,20 @@ impl Editor {
 		self.sync();
 	}
 
+	/// Moves the view, keeping its zoom, so page point `center` sits in its
+	/// middle: a glide, or a jump when `instant` (the minimap's press and
+	/// drag). The camera stays where it lands, near the content or not.
+	pub fn center_on(&mut self, center: DVec2, instant: bool, time: f64) {
+		self.core.now = time;
+		let zoom = self.landing().zoom;
+		let target = Camera { origin: center - self.core.view * 0.5 / zoom, zoom };
+		if instant {
+			self.set_camera(target);
+		} else {
+			self.core.motion.fly(&self.core.camera, target, false, time);
+		}
+	}
+
 	/// A two-finger double tap: fit ↔ 100% about `at`.
 	pub fn smart_magnify(&mut self, at: DVec2, time: f64) {
 		self.core.now = time;
@@ -816,25 +923,42 @@ impl Editor {
 	/// A key press the host did not bind to a [`Command`] (Space, Escape,
 	/// Enter, Delete, Backspace, arrows, Tab, modifier changes); whether
 	/// the editor used it.
+	///
+	/// With the select tools, Tab and ⇧Tab step through the shapes in
+	/// reading order, ⌘ (PCs: Ctrl) with an arrow selects the nearest shape
+	/// that way, and ⌘⇧↓/↑ go into the selected group and back out; the
+	/// arrows alone nudge.
 	pub fn key_down(&mut self, key: &Key, mods: Modifiers) -> bool {
-		let nudge = match key {
+		let arrow = match key {
 			Key::Left => Some(DVec2::NEG_X),
 			Key::Right => Some(DVec2::X),
 			Key::Up => Some(DVec2::NEG_Y),
 			Key::Down => Some(DVec2::Y),
 			_ => None,
 		};
-		if nudge.is_none() {
+		let accel = mods.meta || mods.ctrl;
+		if arrow.is_none() || accel {
 			self.settle();
 		}
+		let selecting = matches!(self.tools.tool(), Tool::Select | Tool::Lasso);
 		let used = match key {
 			Key::Escape => self.escape(),
 			Key::Space => self.tools.key(&mut self.core, key, mods, true),
 			_ if self.tools.key(&mut self.core, key, mods, true) => true,
 			Key::Delete | Key::Backspace => commands::run(&mut self.cx(), Command::Delete),
 			Key::Enter => self.enter(),
-			_ => match nudge {
-				Some(dir) => self.nudge(dir, mods.shift),
+			Key::Tab if selecting && !accel && !mods.alt => {
+				navigate::step(&mut self.core, !mods.shift)
+			},
+			_ => match arrow {
+				Some(dir) if !accel => self.nudge(dir, mods.shift),
+				_ if !selecting => false,
+				Some(_) if mods.shift => match key {
+					Key::Up => navigate::out_of_group(&mut self.core),
+					Key::Down => navigate::into_group(&mut self.core),
+					_ => false,
+				},
+				Some(dir) => navigate::toward(&mut self.core, dir),
 				None => false,
 			},
 		};
@@ -855,10 +979,12 @@ impl Editor {
 		if self.tools.busy() {
 			self.tools.cancel(core);
 			core.mark();
+		} else if crop::end(core) {
+			// Crop mode ends before anything else goes.
 		} else if tools::laser::clear(core) {
 			// The trail went at once; the next Escape goes on.
 		} else if core.editing.is_some() {
-			edit::cancel(core);
+			edit::end(core);
 		} else if let Some(group) = core.focus {
 			core.focus = core.parent(group);
 			core.set_selection(vec![group]);
@@ -872,9 +998,13 @@ impl Editor {
 		true
 	}
 
-	/// Enter: enters a selected group, or edits the selected shape's text.
+	/// Enter: leaves crop mode, enters a selected group, crops a selected
+	/// image, or edits the selected shape's text.
 	fn enter(&mut self) -> bool {
 		let core = &mut self.core;
+		if crop::end(core) {
+			return true;
+		}
 		let [id] = core.selection.as_slice() else {
 			return false;
 		};
@@ -884,6 +1014,9 @@ impl Editor {
 			core.focus = Some(id);
 			core.set_selection(kids);
 			return true;
+		}
+		if matches!(core.doc.shape(id).map(|s| &s.kind), Some(Kind::Image(_))) {
+			return commands::run(&mut self.cx(), Command::Crop);
 		}
 		commands::run(&mut self.cx(), Command::EditText)
 	}
@@ -911,6 +1044,10 @@ impl Editor {
 			self.nudging = true;
 		}
 		let step = if big { 10.0 } else { 1.0 } / core.camera.zoom.min(1.0);
+		// In crop mode the picture moves under the crop box.
+		if crop::nudge(core, dir * step) {
+			return true;
+		}
 		let ops = ids
 			.iter()
 			.filter_map(|&id| core.doc.shape(id))
@@ -1045,17 +1182,56 @@ impl Editor {
 		self.core.editing.as_ref()
 	}
 
-	/// Ends the in-place edit with `text` (sizes autosized boxes through
-	/// `measure`; an empty fresh box is deleted).
+	/// The image in crop mode: its crop box shows handles, its whole
+	/// picture shows dimmed around it.
+	#[must_use]
+	pub const fn cropping(&self) -> Option<Id> {
+		self.core.cropping
+	}
+
+	/// Shows `text` in the shape being edited as it is typed (text boxes
+	/// refit through `measure`, labelled shapes grow to fit), in the edit's
+	/// one undo step: its selection box, bound arrows and other windows
+	/// follow live.
+	pub fn edit_text(&mut self, text: &str, measure: &mut dyn Measure) {
+		edit::retype(&mut self.core, text, measure);
+		self.sync();
+	}
+
+	/// Ends the in-place edit with `text` (an emptied text box is deleted,
+	/// a fresh one without a trace); the edit undoes as one step.
 	pub fn commit_edit(&mut self, text: &str, measure: &mut dyn Measure) {
 		edit::commit(&mut self.core, text, measure);
 		self.sync();
 	}
 
-	/// Ends the in-place edit without changing the text.
-	pub fn cancel_edit(&mut self) {
-		edit::cancel(&mut self.core);
+	/// Whether the in-place edit is a sticky note's label, whose keys go to
+	/// its neighbours ([`Editor::edit_beside`]).
+	#[must_use]
+	pub fn editing_note(&self) -> bool {
+		self
+			.core
+			.editing
+			.as_ref()
+			.and_then(|e| self.core.doc.shape(e.id))
+			.is_some_and(note::is_note)
+	}
+
+	/// Ends a note's label edit with `text` and edits the note on `side`
+	/// of it (tldraw's note keys: Tab right, ⇧Tab left, ⌘⏎ below, ⇧⌘⏎
+	/// above): the note already there, else a new one like it a gap away.
+	/// Whether the edit was a note's.
+	pub fn edit_beside(&mut self, text: &str, side: Side, measure: &mut dyn Measure) -> bool {
+		if !self.editing_note() {
+			return false;
+		}
+		let Some(id) = self.core.editing.as_ref().map(|e| e.id) else {
+			return false;
+		};
+		edit::commit(&mut self.core, text, measure);
+		note::step(&mut self.core, id, side);
 		self.sync();
+		true
 	}
 
 	/// What the editor needs the host for, oldest first.
@@ -1069,31 +1245,39 @@ impl Editor {
 		clipboard::copy(&self.core)
 	}
 
-	/// Copies, then deletes the selection.
+	/// Copies the selection's unlocked shapes and deletes them, as one undo
+	/// step; `None` when none is selected.
 	pub fn cut(&mut self) -> Option<Clip> {
-		let clip = self.copy()?;
-		self.run(Command::Delete);
-		Some(clip)
-	}
-
-	/// Pastes at view point `at` (the view center when `None`), selecting
-	/// what landed; whether anything did.
-	pub fn paste(&mut self, paste: Paste, at: Option<DVec2>, measure: &mut dyn Measure) -> bool {
 		self.settle();
 		self.tools.finish(&mut self.core);
-		let core = &mut self.core;
-		let point = core.page(at.unwrap_or(core.view * 0.5));
-		let at_page = at.map(|v| core.page(v));
-		let done = match paste {
-			Paste::Clip(bytes) => clipboard::paste_clip(core, &bytes, at_page),
-			Paste::Shapes(import) => {
-				clipboard::paste_shapes(core, import.shapes, &import.assets, point)
-			},
-			Paste::Text(text) => clipboard::paste_text(core, &text, point, measure),
-			Paste::Image { bytes, mime, width, height } => {
-				clipboard::paste_image(core, bytes, mime, (width, height), point)
-			},
-		};
+		crop::end(&mut self.core);
+		let clip = clipboard::cut(&mut self.core);
+		self.sync();
+		clip
+	}
+
+	/// Pastes centered at view point `at` (the object menu's, a drop's),
+	/// selecting what landed; whether anything did. Without a point a clip
+	/// whose copied place is in view lands there, a step aside from its
+	/// originals or the last paste of them, and the rest lands centered in
+	/// the view.
+	pub fn paste(&mut self, paste: Paste, at: Option<DVec2>, measure: &mut dyn Measure) -> bool {
+		let spot = at.map_or(clipboard::Spot::Auto, |v| clipboard::Spot::At(self.core.page(v)));
+		self.put(paste, spot, measure)
+	}
+
+	/// Pastes a clip exactly where it was copied, wherever the view is
+	/// (Paste in Place); anything else as [`Editor::paste`] without a point.
+	pub fn paste_in_place(&mut self, paste: Paste, measure: &mut dyn Measure) -> bool {
+		self.put(paste, clipboard::Spot::InPlace, measure)
+	}
+
+	/// Pastes at `spot` once any gesture finished.
+	fn put(&mut self, paste: Paste, spot: clipboard::Spot, measure: &mut dyn Measure) -> bool {
+		self.settle();
+		self.tools.finish(&mut self.core);
+		crop::end(&mut self.core);
+		let done = clipboard::paste(&mut self.core, paste, spot, measure);
 		self.sync();
 		done
 	}
@@ -1121,6 +1305,7 @@ impl Editor {
 			"canUndo": core.history.can_undo(),
 			"canRedo": core.history.can_redo(),
 			"editing": core.editing.as_ref().map(|e| e.id.to_string()),
+			"cropping": core.cropping.map(|id| id.to_string()),
 			"look": serde_json::to_value(meta.look).unwrap_or_default(),
 			"paper": serde_json::to_value(meta.paper).unwrap_or_default(),
 		})

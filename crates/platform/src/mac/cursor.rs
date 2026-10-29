@@ -3,9 +3,13 @@
 //! `resize*Cursor`s and the zoom and diagonal cursors fall back to the arrow.
 //! AppKit has no help, busy, cell, move or all-scroll cursor: help and busy
 //! show the arrow (the system shows its own busy cursor), cell the
-//! crosshair, move and all-scroll the open hand.
+//! crosshair, move and all-scroll the open hand. The rotate cursor is drawn
+//! for 1× and 2× screens, once per angle.
 
-use std::cell::OnceCell;
+use std::{
+	cell::{OnceCell, RefCell},
+	collections::HashMap,
+};
 
 use objc2::{AnyThread, ClassType, rc::Retained, runtime::Sel, sel};
 use objc2_app_kit::{
@@ -14,7 +18,8 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSPoint, NSSize};
 
-use crate::Cursor;
+use super::menu;
+use crate::{Cursor, rotate_cursor};
 
 /// The `NSCursor` for `cursor`.
 pub fn ns_cursor(cursor: Cursor) -> Retained<NSCursor> {
@@ -71,7 +76,40 @@ pub fn ns_cursor(cursor: Cursor) -> Retained<NSCursor> {
 				NSCursor::arrowCursor()
 			}
 		},
+		Cursor::Rotate(degrees) => rotate(degrees),
 	}
+}
+
+/// The rotate cursor turned `degrees`, made once per angle per thread (the
+/// open hand if it cannot be drawn).
+fn rotate(degrees: u16) -> Retained<NSCursor> {
+	thread_local! {
+		static ROTATE: RefCell<HashMap<u16, Retained<NSCursor>>> = RefCell::new(HashMap::new());
+	}
+	ROTATE.with(|cache| {
+		cache
+			.borrow_mut()
+			.entry(degrees)
+			.or_insert_with(|| draw_rotate(degrees).unwrap_or_else(NSCursor::openHandCursor))
+			.clone()
+	})
+}
+
+/// The rotate cursor turned `degrees`: one image with 2× and 1×
+/// representations (AppKit shows the one the screen under it needs),
+/// hotspot in the middle.
+fn draw_rotate(degrees: u16) -> Option<Retained<NSCursor>> {
+	let image = menu::image(&rotate_cursor::image(degrees, 2.0)?)?;
+	if let Some(one) = rotate_cursor::image(degrees, 1.0)
+		.as_ref()
+		.and_then(menu::image)
+	{
+		for rep in &*one.representations() {
+			image.addRepresentation(&rep);
+		}
+	}
+	let hotspot = f64::from(rotate_cursor::HOTSPOT);
+	Some(NSCursor::initWithImage_hotSpot(NSCursor::alloc(), &image, NSPoint::new(hotspot, hotspot)))
 }
 
 /// Whether `NSCursor` answers class method `sel` (macOS 15 cursors).

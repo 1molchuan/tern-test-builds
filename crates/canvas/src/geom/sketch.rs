@@ -340,27 +340,33 @@ pub fn path(rng: &mut Rng, path: &super::Path, roughness: f64) -> Vec<Stroke> {
 	out
 }
 
-/// The ellipse inscribed in the `w`×`h` box: one closed Catmull-Rom loop
-/// through jittered perimeter points.
+/// The ellipse inscribed in the `w`×`h` box as a hand draws it.
+///
+/// One smooth loop from a random start whose radius drifts slowly (one and two
+/// waves round the loop, never beading), running on past its start and ending a
+/// little off it, so the closing overlap shows.
 pub fn ellipse(rng: &mut Rng, w: f64, h: f64, roughness: f64) -> Vec<Stroke> {
-	let (cx, cy, rx, ry) = (w * 0.5, h * 0.5, w * 0.5, h * 0.5);
-	let steps = (((rx.abs() + ry.abs()) / 6.0).round() as usize).clamp(12, 64);
-	let amp = (BASE_ROUGHNESS * roughness * 1.2).min(rx.abs().max(ry.abs()) * 0.06 + 0.6);
-	let mut points = Vec::with_capacity(steps);
-	for i in 0..steps {
-		let angle = (i as f64 / steps as f64) * std::f64::consts::TAU + rng.range(-0.05, 0.05);
-		let x = cx + angle.cos() * rx + rng.range(-amp, amp);
-		let y = cy + angle.sin() * ry + rng.range(-amp, amp);
-		points.push(DVec2::new(x, y));
-	}
-	let n = points.len();
-	let mut stroke = Vec::with_capacity(n * 6);
-	stroke.push(points[0]);
-	for i in 0..n {
-		let (p0, p1) = (points[(i + n - 1) % n], points[i]);
-		let (p2, p3) = (points[(i + 1) % n], points[(i + 2) % n]);
-		flatten_cubic(&mut stroke, p1, p1 + (p2 - p0) / 6.0, p2 - (p3 - p1) / 6.0, p2);
-	}
+	use std::f64::consts::TAU;
+	let (c, r) = (DVec2::new(w * 0.5, h * 0.5), DVec2::new(w * 0.5, h * 0.5));
+	let size = r.x.abs().max(r.y.abs()).max(f64::EPSILON);
+	// The drift, relative to the radius: up to the base roughness, and at
+	// most a twentieth of a small ellipse so it stays round.
+	let wobble = (BASE_ROUGHNESS * roughness).min(size * 0.05) / size;
+	let (a1, p1) = (rng.range(-1.0, 1.0) * wobble, rng.range(0.0, TAU));
+	let (a2, p2) = (rng.range(-0.5, 0.5) * wobble, rng.range(0.0, TAU));
+	let start = rng.range(0.0, TAU);
+	let sweep = TAU + rng.range(0.12, 0.3) * roughness.min(1.0);
+	let drift = rng.range(-1.0, 1.0) * wobble;
+	let perimeter = TAU * (r.x.abs() + r.y.abs()) * 0.5;
+	let steps = ((perimeter / 4.0).ceil() as usize).clamp(24, 160);
+	let stroke = (0..=steps)
+		.map(|i| {
+			let t = i as f64 / steps as f64;
+			let angle = start + t * sweep;
+			let k = 1.0 + a1 * (angle + p1).sin() + a2 * (2.0 * angle + p2).sin() + drift * t;
+			c + DVec2::new(angle.cos() * r.x, angle.sin() * r.y) * k
+		})
+		.collect();
 	vec![stroke]
 }
 
@@ -418,6 +424,31 @@ mod tests {
 		let mut rng = Rng::new(1);
 		assert!((rng.next_f64() - 0.627_073_940_588_161_3).abs() < 1e-15);
 		assert!((rng.next_f64() - 0.002_735_721_180_215_478).abs() < 1e-15);
+	}
+
+	#[test]
+	fn a_sketched_ellipse_is_one_smooth_loop_that_overlaps_its_start() {
+		for seed in 1..40 {
+			let strokes = ellipse(&mut Rng::new(seed), 200.0, 100.0, 1.0);
+			assert_eq!(strokes.len(), 1);
+			let stroke = &strokes[0];
+			// Radius as a share of the true ellipse's in each point's direction.
+			let k: Vec<f64> = stroke
+				.iter()
+				.map(|p| ((p.x - 100.0) / 100.0).hypot((p.y - 50.0) / 50.0))
+				.collect();
+			assert!(k.iter().all(|k| (k - 1.0).abs() < 0.06), "seed {seed}: stays round");
+			let bead = k
+				.windows(2)
+				.map(|w| (w[1] - w[0]).abs())
+				.fold(0.0, f64::max);
+			assert!(bead < 0.01, "seed {seed}: drifts slowly, never beads ({bead})");
+			// The direction it ends in lies past where it began.
+			let turn = |p: DVec2| ((p.y - 50.0) / 50.0).atan2((p.x - 100.0) / 100.0);
+			let (first, last) = (turn(stroke[0]), turn(stroke[stroke.len() - 1]));
+			let past = (last - first).rem_euclid(std::f64::consts::TAU);
+			assert!((0.1..0.32).contains(&past), "seed {seed}: overlaps its start by {past}");
+		}
 	}
 
 	#[test]

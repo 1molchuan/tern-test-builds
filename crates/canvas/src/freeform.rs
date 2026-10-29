@@ -11,7 +11,7 @@
 //!   and marker strokes as [`Pen::Highlighter`]), from the native graph's ink
 //!   items otherwise;
 //! - connectors become [`Arrow`]s (or [`Line`]s without a routed path), sticky
-//!   notes filled rectangles with a label, text boxes [`Text`], shapes [`Geo`]
+//!   notes [`Form::Note`]s in their color, text boxes [`Text`], shapes [`Geo`]
 //!   or [`Polygon`], images with bytes [`Image`]s, groups [`Kind::Group`] with
 //!   their children parented;
 //! - when any item cannot be mapped (tables, files, media without bytes,
@@ -65,6 +65,21 @@ pub fn wanted(uti: &str) -> bool {
 			.get(..ASSET_PREFIX.len())
 			.is_some_and(|prefix| prefix.eq_ignore_ascii_case(ASSET_PREFIX))
 			&& uti.len() > ASSET_PREFIX.len()
+}
+
+/// Whether pasteboard type `uti` is one only Freeform writes (its ink,
+/// object graph or media), not one of the renders every app's image copy
+/// carries: a pasteboard with such a type is a Freeform copy.
+#[must_use]
+pub fn native(uti: &str) -> bool {
+	wanted(uti)
+		&& !matches!(
+			uti,
+			"public.png"
+				| "Apple PNG pasteboard type"
+				| "public.tiff"
+				| "NeXT TIFF v4.0 pasteboard type"
+		)
 }
 
 /// What a Freeform paste adds to a document.
@@ -338,6 +353,9 @@ impl Cx<'_> {
 			streamline: if marker { 0.38 } else { 0.28 },
 			easing: if marker { Easing::Sine } else { Easing::Pen },
 			nib: None,
+			closed: false,
+			fill: None,
+			fill_style: Default::default(),
 		};
 		let mut node = Node::leaf(self.ids.mint(), lo, 0.0, Kind::Ink(ink), &[]);
 		node.hi = hi;
@@ -391,6 +409,7 @@ impl Cx<'_> {
 						stroke,
 						heads,
 						label: String::new(),
+						label_at: 0.5,
 					};
 					leaf(Kind::Arrow(arrow), &points)
 				} else {
@@ -402,21 +421,34 @@ impl Cx<'_> {
 							.point
 							.map_or_else(|| DVec2::new(size.x, 0.0), |p| DVec2::new(p.x, p.y)),
 					];
-					leaf(Kind::Line(Line { start: ends[0], end: ends[1], stroke, heads }), &ends)
+					leaf(
+						Kind::Line(Line {
+							start: ends[0],
+							end: ends[1],
+							stroke,
+							heads,
+							waypoints: Vec::new(),
+							spline: false,
+						}),
+						&ends,
+					)
 				}
 			},
 			FreeformItemKind::StickyNote { text } => {
-				let fill = fill.unwrap_or(Color::Rgba(Rgba8([255, 229, 138, 255])));
+				// A note's color is its paper.
+				let paper = fill.unwrap_or(Color::Rgba(Rgba8([255, 229, 138, 255])));
 				let geo = Geo {
-					form:   Form::Rect,
-					w:      size.x,
-					h:      size.y,
-					stroke: Stroke { color: fill, width: 0.0, ..Stroke::default() },
-					fill:   Some(fill),
-					label:  Label {
+					form:       Form::Note,
+					w:          size.x,
+					h:          size.y,
+					stroke:     Stroke { color: paper, ..Stroke::default() },
+					fill:       None,
+					label:      Label {
 						text:  text.as_ref().map_or_else(String::new, |t| t.plain.clone()),
 						style: text_style(text.as_ref(), Align::Center, VAlign::Middle),
 					},
+					fill_style: Default::default(),
+					grown:      DVec2::ZERO,
 				};
 				leaf(Kind::Geo(geo), &corners)
 			},
@@ -446,7 +478,14 @@ impl Cx<'_> {
 				let stroke =
 					Stroke { color: line_color, width: stroke_width.max(2.0), ..Stroke::default() };
 				let ends = [DVec2::ZERO, size];
-				let line = Line { start: ends[0], end: ends[1], stroke, heads: Heads::default() };
+				let line = Line {
+					start: ends[0],
+					end: ends[1],
+					stroke,
+					heads: Heads::default(),
+					waypoints: Vec::new(),
+					spline: false,
+				};
 				leaf(Kind::Line(line), &ends)
 			},
 			FreeformItemKind::Shape { preset, path } => {
@@ -457,8 +496,14 @@ impl Cx<'_> {
 				};
 				let points = path_points(path.as_ref());
 				if points.len() >= 3 {
-					let polygon =
-						Polygon { points: points.clone(), stroke, fill, label: Label::default() };
+					let polygon = Polygon {
+						points: points.clone(),
+						stroke,
+						fill,
+						label: Label::default(),
+						fill_style: Default::default(),
+						grown: DVec2::ZERO,
+					};
 					leaf(Kind::Polygon(polygon), &points)
 				} else {
 					let preset = preset.as_deref().unwrap_or_default().to_ascii_lowercase();
@@ -482,7 +527,16 @@ impl Cx<'_> {
 					} else {
 						Form::Rect
 					};
-					let geo = Geo { form, w: size.x, h: size.y, stroke, fill, label: Label::default() };
+					let geo = Geo {
+						form,
+						w: size.x,
+						h: size.y,
+						stroke,
+						fill,
+						label: Label::default(),
+						fill_style: Default::default(),
+						grown: DVec2::ZERO,
+					};
 					leaf(Kind::Geo(geo), &corners)
 				}
 			},
@@ -808,7 +862,7 @@ mod tests {
 			.shapes
 			.iter()
 			.find_map(|s| match &s.kind {
-				Kind::Geo(geo) if geo.fill.is_some() => Some(geo),
+				Kind::Geo(geo) if geo.form == Form::Note => Some(geo),
 				_ => None,
 			})
 			.unwrap();
