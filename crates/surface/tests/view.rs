@@ -2585,7 +2585,8 @@ fn an_ime_composition_draws_at_the_focused_editors_caret() {
 /// A program that cannot read input yet (`typeahead`) gets the text typed
 /// into its focused field as typed once it clears the prop, in typing order
 /// with the keys around it; until its text shows it, the field draws it at
-/// the caret.
+/// the caret. Text that went ahead of a key draws at most until the prop
+/// clears: that key may have consumed it, as Enter sends the draft.
 #[test]
 fn typeahead_keeps_typing_until_the_program_reads_input() {
 	let mut pane = Pane::for_program(&[]);
@@ -2645,6 +2646,19 @@ fn typeahead_keeps_typing_until_the_program_reads_input() {
 	pane.frame(json!([["set", "ed", {"text": "hell worldo", "cursor": 10}]]));
 	pane.sync();
 	assert_eq!(drawn(&pane), "hell world|o");
+	// Enter goes behind the text kept: the program sends the draft, so its
+	// text never shows it, and once it reads input again nothing draws.
+	pane.frame(json!([["set", "ed", {"text": "", "cursor": 0, "typeahead": true}]]));
+	pane.sync();
+	assert!(keep(&mut pane, EditOp::Insert("hi")));
+	assert_eq!(pane.view.send_kept().as_deref(), Some("hi"));
+	pane.frame(json!([["set", "ed", {"maxLines": 5}]]));
+	pane.sync();
+	assert_eq!(drawn(&pane), "{hi}|", "drawn while the program holds input");
+	pane.frame(json!([["set", "ed", {"typeahead": null}]]));
+	pane.sync();
+	assert!(pane.view.take().is_empty());
+	assert!(!drawn(&pane).contains("hi"), "the draft went: {}", drawn(&pane));
 	// A field the program edits modally keeps nothing.
 	pane.frame(json!([["set", "ed", {"typeahead": true, "mode": "NORMAL"}]]));
 	pane.sync();

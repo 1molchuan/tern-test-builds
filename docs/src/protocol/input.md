@@ -91,6 +91,9 @@ the pty as typed, and draws it on until a frame changes the field's `text`.
 
 Any other key (Enter, an arrow, a shortcut, a paste) goes to the pty as
 usual, after what was kept: you read both in the order they were typed.
+That key may consume the text (Enter sends the draft) and leave `text` as it
+was, so text that went ahead of a key draws until a frame changes `text` or
+clears the prop.
 Native editing steps aside while Tern holds kept text. A field with a `mode`
 or `readonly` keeps nothing; what a field kept is lost when the node or the
 surface goes away. A Tern without typeahead ignores the prop: keys reach the

@@ -56,7 +56,8 @@
 //! draws it at the caret as `span.sf-ed-ahead`. It goes to the program as
 //! typed ([`crate::Output::Typed`]) when the prop clears, or ahead of the
 //! first key the field does not keep, and draws on until the program's text
-//! changes.
+//! changes, or until the prop clears when it went ahead of a key (which may
+//! consume it: Enter sends the draft).
 //!
 //! A context menu over a `typo` decoration offers the window spell
 //! checker's guesses for it ([`misspelling_at`]); a pick goes to the
@@ -352,7 +353,8 @@ struct Ed {
 /// `typeahead` prop, `docs/src/protocol/input.md`): drawn at the caret as
 /// if typed there, it goes to the program as typed when the prop clears, or
 /// first when a key the field does not keep goes to the program
-/// ([`send_kept`]).
+/// ([`send_kept`]). Sent, it draws until the program's text changes, or,
+/// sent ahead of a key while the prop is set, until the prop clears.
 #[derive(Default)]
 struct Ahead {
 	/// The prop is set on a field edited as typed (no `mode`, not
@@ -360,7 +362,8 @@ struct Ahead {
 	on:   bool,
 	/// Typed and kept from the program.
 	kept: String,
-	/// Sent to the program, drawn until its text moves on from `over`.
+	/// Sent to the program, drawn until its text moves on from `over` (or
+	/// the prop clears, when it went ahead of a key).
 	sent: String,
 	/// The program's text when `sent` went out.
 	over: String,
@@ -639,11 +642,15 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	ui.toggle_class(el, "nowrap", p.flag("nowrap"));
 	let mode = p.str("mode").filter(|s| !s.is_empty()).map(str::to_owned);
 	let ed = m.state::<Ed>();
+	let on = p.flag("typeahead") && mode.is_none() && !readonly;
 	// The program's text moved on: what was sent reached it (or never will).
-	if !ed.ahead.sent.is_empty() && ed.ahead.over != text {
+	// Or it reads input again after text went ahead of a key while it could
+	// not: that key may have consumed it (Enter sends the draft), leaving the
+	// text as it was.
+	if !ed.ahead.sent.is_empty() && (ed.ahead.over != text || (ed.ahead.on && !on)) {
 		ed.ahead.sent.clear();
 	}
-	ed.ahead.on = p.flag("typeahead") && mode.is_none() && !readonly;
+	ed.ahead.on = on;
 	let typed = if ed.ahead.on {
 		None
 	} else {
