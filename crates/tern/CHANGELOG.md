@@ -22,6 +22,7 @@ versions (`src/changelog.rs`).
 - Settings › Lenses has a switch for each built-in command lens (`ls`, `git log`, `docker ps`…): turn one off and its commands print plain text
 - The listing lens reads `eza --git` (Git status in a column of its own, and in `eza -lT` trees), `lsd -l`, `ls -m`, and listings with inodes, blocks, headers or custom time styles
 - Plugins and SDK programs can set `typeahead` on a text field while they cannot read input yet: Tern keeps and shows what is typed into it and sends it once they clear it
+- Surface programs can open with `closable`, so closing their pane skips the running-program prompt (all four SDKs)
 - Files dropped on the New tab button (+) open each in a tab of its own
 - Settings › Terminal › Scrolling › Scrollbar: Automatic, Always or Never; Always keeps the draggable scrollbar in view whenever there's scrollback
 - Tabs show a × to close them while the pointer is on them, and on the active tab, in the tab bar and the vertical tab list

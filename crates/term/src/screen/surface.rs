@@ -579,8 +579,9 @@ impl Screen {
 		let title = body.get("title").and_then(Value::as_str).map(str::to_owned);
 		let role = body.get("role").and_then(Value::as_str).map(str::to_owned);
 		let quiet = body.get("listen").and_then(Value::as_bool) == Some(false);
+		let closable = body.get("closable").and_then(Value::as_bool) == Some(true);
 		if body.get("adopt").and_then(Value::as_bool) == Some(true) {
-			self.surface_adopt(id, title, role, quiet);
+			self.surface_adopt(id, title, role, quiet, closable);
 			return;
 		}
 		let restored = message
@@ -632,15 +633,23 @@ impl Screen {
 		surface.title = title;
 		surface.role = role;
 		surface.quiet = quiet;
+		surface.closable = closable;
 		surface.seeded = self.surfaces_restoring && message.param("seeded").is_some();
 		self.surfaces.insert(surface);
 		self.surface_changed(key);
 	}
 
 	/// `o` with `adopt`: reopen the newest closed inline surface with this
-	/// id (`quiet` with `listen:false`), or tell the program it is gone
-	/// unless it doesn't listen.
-	fn surface_adopt(&mut self, id: &str, title: Option<String>, role: Option<String>, quiet: bool) {
+	/// id (`quiet` with `listen:false`, `closable` as the open says), or
+	/// tell the program it is gone unless it doesn't listen.
+	fn surface_adopt(
+		&mut self,
+		id: &str,
+		title: Option<String>,
+		role: Option<String>,
+		quiet: bool,
+		closable: bool,
+	) {
 		let open = self.surfaces.open_in(Buffer::Main, SurfaceMode::Inline);
 		if let Some(key) = open
 			&& self.surfaces.get(key).is_some_and(|s| s.id == id)
@@ -664,6 +673,7 @@ impl Screen {
 		let surface = self.surfaces.get_mut(key).expect("found above");
 		surface.closed = false;
 		surface.quiet = quiet;
+		surface.closable = closable;
 		if title.is_some() {
 			surface.title = title;
 		}
@@ -1311,6 +1321,9 @@ impl Screen {
 			open.insert("mode".into(), mode.into());
 			if surface.quiet {
 				open.insert("listen".into(), false.into());
+			}
+			if surface.closable {
+				open.insert("closable".into(), true.into());
 			}
 			if let Some(title) = &surface.title {
 				open.insert("title".into(), title.clone().into());

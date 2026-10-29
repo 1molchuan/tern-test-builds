@@ -125,6 +125,9 @@ pub struct Surface {
 	/// `o` said `listen:false`: the program doesn't read its input, so
 	/// nothing (events, acks, answers) is sent for it.
 	pub(crate) quiet:          bool,
+	/// `o` said `closable:true`: the program keeps nothing that closing
+	/// its pane would lose, so the host closes it without asking.
+	pub(crate) closable:       bool,
 	/// Replayed from another screen's scrollback
 	/// ([`crate::Screen::seed_surfaces`]): no program owns it, so a shell
 	/// prompt leaves it and no program adopts it.
@@ -167,6 +170,7 @@ impl Surface {
 			sheets: Vec::new(),
 			sheets_version: 0,
 			quiet: false,
+			closable: false,
 			seeded: false,
 			wire: WireCache::default(),
 		}
@@ -618,6 +622,14 @@ impl Surfaces {
 	#[must_use]
 	pub fn listening(&self) -> bool {
 		self.list.iter().any(Surface::listens)
+	}
+
+	/// Whether an open surface's program said closing its pane loses
+	/// nothing (`o`'s `closable:true`): the host skips its "a program is
+	/// running" prompt.
+	#[must_use]
+	pub fn closable(&self) -> bool {
+		self.list.iter().any(|surface| surface.is_open() && surface.closable)
 	}
 
 	/// A blob by its sha256 hex id.

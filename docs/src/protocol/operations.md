@@ -64,7 +64,7 @@ applies without laying out anything between it and the viewport.
 - A window attaching to a running pane gets a snapshot that replays, through
   the normal parser, a `hello` with your program's `app` and `features`, then
   each surface (closed ones first) as a synthetic `o` (with its mode,
-  `listen`, `title` and `role`), its stylesheets (`s`), and
+  `listen`, `closable`, `title` and `role`), its stylesheets (`s`), and
   one frame with your last `s` adding the whole document followed by
   `settle`s for settled nodes, the focus and `suspend` when suspended. Closed
   surfaces get their `x` (`keep:true`) after it. Every age Tern clocks

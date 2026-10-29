@@ -255,6 +255,10 @@ pub struct Open {
 	/// `true` reopens a closed inline surface with this id.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub adopt:  Option<bool>,
+	/// `true`: closing the pane loses nothing, so Tern closes it without
+	/// asking.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub closable: Option<bool>,
 }
 
 /// An `f` message: an atomic batch of ops on one surface.

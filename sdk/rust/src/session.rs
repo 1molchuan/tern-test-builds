@@ -213,6 +213,9 @@ pub struct SurfaceOptions {
 	pub adopt:  bool,
 	/// Keep it on screen when the session closes it (default `true`).
 	pub keep:   bool,
+	/// Closing the pane loses nothing, so Tern closes it without asking
+	/// (default `false`).
+	pub closable: bool,
 }
 
 impl Default for SurfaceOptions {
@@ -225,6 +228,7 @@ impl Default for SurfaceOptions {
 			listen: true,
 			adopt:  false,
 			keep:   true,
+			closable: false,
 		}
 	}
 }
@@ -283,6 +287,13 @@ impl SurfaceOptions {
 	/// Sets whether the session's close keeps the surface on screen.
 	pub const fn keep(mut self, keep: bool) -> Self {
 		self.keep = keep;
+		self
+	}
+
+	/// Sets whether closing the pane skips Tern's "a program is running"
+	/// prompt.
+	pub const fn closable(mut self, closable: bool) -> Self {
+		self.closable = closable;
 		self
 	}
 }
@@ -705,6 +716,7 @@ impl<M> Session<M> {
 			role:   options.role,
 			listen: (!options.listen).then_some(false),
 			adopt:  options.adopt.then_some(true),
+			closable: options.closable.then_some(true),
 		}))?;
 		let previous = options
 			.adopt

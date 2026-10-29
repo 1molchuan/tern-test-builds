@@ -158,8 +158,9 @@ type OpenMsg struct {
 	Mode   Mode   `json:"mode,omitempty"`
 	Title  string `json:"title,omitempty"`
 	Role   string `json:"role,omitempty"`
-	Adopt  bool   `json:"adopt,omitempty"`
-	Listen *bool  `json:"listen,omitempty"`
+	Adopt    bool   `json:"adopt,omitempty"`
+	Listen   *bool  `json:"listen,omitempty"`
+	Closable bool   `json:"closable,omitempty"`
 }
 
 // FrameMsg is the body of f: an atomic batch of ops for one surface.

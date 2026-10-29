@@ -29,6 +29,7 @@ live surface of each mode per screen buffer.
 | `role` | Names the surface for style sheets: it is `data-surface` on the surface's three region elements (`omp.session`, `omp.rewind`). Not `data-role`, which belongs to the region nodes. |
 | `adopt` | `true` reopens a closed inline surface (below). |
 | `listen` | `false` says the program never reads its input (below). Default `true`. |
+| `closable` | `true` says closing the pane loses nothing, so Tern closes it without asking (below). Default `false`. |
 
 - **Inline.** Anchored at the cursor row of the main screen; it flows with
   the scrollback. While live it owns the pane like the alternate screen
@@ -46,6 +47,18 @@ live surface of each mode per screen buffer.
   the next shell prompt, which closes it first if the program left it open. It
   stays until its anchor row leaves the scrollback. While open it is a live
   surface like an inline one, with frames, events, a `dock` and a `layer`.
+- **Safe to close.** With **Confirm before closing** on **Running programs**
+  (`confirm_close`, the default), Tern
+  asks before closing a pane whose program is still running. A program that
+  keeps nothing a close would lose (a viewer, a dashboard) opens its surface
+  with `closable:true`: while that surface is open, the pane closes without
+  the prompt. It applies to the one surface; once it closes, or with an
+  `adopt` that doesn't repeat it, the program guards closing again. A program
+  that has unsaved work some of the time reports its state instead with the
+  Program Status sequence `ESC ] 7501 ; state=idle ESC \` (or `BEL` instead
+  of `ESC \`): once a program reports, Tern asks only while the last report
+  says `state=working` or `state=blocked`, so write `state=working` while
+  something is unsaved and `state=idle` when it is safe again.
 - **Not listening.** `listen:false` (any mode) says the program never reads
   its input. Tern then sends nothing about the surface: no acks (send frames
   without waiting for credits), no events, no errors, and no answers at all

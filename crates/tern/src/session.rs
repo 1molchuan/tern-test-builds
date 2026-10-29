@@ -427,13 +427,15 @@ impl Pane {
 	/// editor that set its title). A program that reports its status, and
 	/// omp (which rests between turns, also before this window saw a
 	/// report), counts only while it says it is mid-work: an agent that
-	/// finished its turn is idle.
+	/// finished its turn is idle. A program whose open surface says
+	/// `closable:true` never counts.
 	pub fn runs_program(&self) -> bool {
 		use program::Program;
 		if !self.body.is_program()
 			|| self.plugin.is_some()
 			|| self.exited.is_some()
 			|| self.error.is_some()
+			|| self.term.as_ref().is_some_and(|t| t.screen().surfaces().closable())
 		{
 			return false;
 		}
@@ -4404,6 +4406,25 @@ mod tests {
 		assert!(build.runs_program(), "a command that never reports");
 		build.reports = true;
 		assert!(!build.runs_program(), "a reporting command with its progress cleared");
+	}
+
+	#[test]
+	fn a_closable_surface_lets_its_pane_close_without_asking() {
+		let opened = |body: &str| {
+			let config = stencil_term::Config { surfaces: true, ..stencil_term::Config::default() };
+			let mut screen = stencil_term::Screen::with_config(80, 24, config);
+			screen.feed(format!("\x1b_tsp;o;{body}\x1b\\").as_bytes());
+			Some(Terminal::remote(screen, Box::new(Played), &stencil_term::Inbox::new()))
+		};
+		let mut app = Pane::new(1, PathBuf::from("/tmp"), None);
+		app.running = Some(Running { line: "viewer".into(), started: Instant::now() });
+		app.term = opened(r#"{"id":"s1","mode":"screen"}"#);
+		assert!(app.runs_program(), "a surface program guards closing by default");
+		app.term = opened(r#"{"id":"s1","mode":"screen","closable":true}"#);
+		assert!(!app.runs_program(), "closable:true closes without asking");
+		let term = app.term.as_mut().expect("a terminal");
+		term.screen_mut().feed(b"\x1b_tsp;x;{\"id\":\"s1\"}\x1b\\");
+		assert!(app.runs_program(), "the program guards again once that surface closes");
 	}
 
 	#[test]
