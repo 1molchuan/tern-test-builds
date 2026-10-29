@@ -848,7 +848,6 @@ pub enum Completing {
 		/// The request.
 		id:   u64,
 	},
-}
 	/// Pane `pane`'s widget answered the popover's filter with the
 	/// candidates it matches.
 	Found {
@@ -857,6 +856,7 @@ pub enum Completing {
 		/// The candidates, for request `found.id`.
 		found: stencil_term::completion::Found,
 	},
+}
 
 /// Everything Tern shows.
 pub struct Session {
@@ -4170,6 +4170,11 @@ impl Session {
 							.completions
 							.push(Completing::Ended { pane: pane.id, id });
 					},
+					Event::CompletionFound(found) if seen => {
+						self
+							.completions
+							.push(Completing::Found { pane: pane.id, found });
+					},
 					Event::TransferRequest(request) => {
 						term.respond(|s| s.permit_transfer(&request.id, false));
 					},
@@ -4241,11 +4246,6 @@ impl Session {
 					level: ToastLevel::Error,
 					text:  format!("{what} exited with {status}"),
 					sub:   place,
-					Event::CompletionFound(found) if seen => {
-						self
-							.completions
-							.push(Completing::Found { pane: pane.id, found });
-					},
 					pane:  Some(id),
 				});
 			}

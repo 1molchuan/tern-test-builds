@@ -90,6 +90,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Updated unreachable host error message to single-line format
 - **New built-in monospace font**: Ioskeley Mono Term, an open-source font in the spirit of Berkeley Mono, draws code, editors, labels and the terminal where SF Mono isn't installed, with icons from Nerd Fonts 3.5.1; a Font or Code font setting naming Berkeley Mono needs it installed
 - Terminal rows are as tall as their font's own line height instead of 1.2 × the font size: taller in fonts such as JetBrains Mono, while SF Mono's barely change; Settings › Appearance › Line height still adjusts them
 - With Settings › General › Updates › Update automatically off, quitting Tern no longer installs a downloaded update; it waits for Restart to Update

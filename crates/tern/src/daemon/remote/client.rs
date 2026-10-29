@@ -332,9 +332,9 @@ impl fmt::Display for Unreachable {
 			.join(", ");
 		write!(
 			f,
-			" (UDP {noun} {ports} must reach the host and its replies come back; SSH and TCP \
-			 tunnels don't carry it. A host that only SSH reaches can be reached by its endpoint id \
-			 over iroh instead)"
+			" (UDP {noun} {ports} must reach the host and its replies come back; SSH and TCP tunnels \
+			 don't carry it. A host that only SSH reaches can be reached by its endpoint id over \
+			 iroh instead)"
 		)
 	}
 }
@@ -513,8 +513,7 @@ fn update_login<T>(
 		let tried = Mutex::new(Vec::new());
 		let login = link.login(&dialer, &tried, None, None);
 		let outcome = tokio::time::timeout(options.timeout, login).await;
-		let mut login =
-			settle(outcome, &tried.lock(), options.timeout).map_err(|e| e.to_string())?;
+		let mut login = settle(outcome, &tried.lock(), options.timeout).map_err(|e| e.to_string())?;
 		let result = then(&mut login).await;
 		login.conn.close(0, b"bye");
 		let _ = tokio::time::timeout(options.timeout, dialer.wait_idle()).await;
@@ -1111,7 +1110,7 @@ impl Link {
 			.or_else(|| pinned.clone());
 		// A host is its key: whatever else is pinned to it reaches it too.
 		let mut ways = vec![spec.clone()];
-		for authority in key.as_deref().map(|key| known.ways(key)).unwrap_or_default() {
+		for authority in key.as_deref().map_or_default(|key| known.ways(key)) {
 			let Ok(way) = authority.parse::<HostSpec>() else {
 				continue;
 			};
@@ -1153,7 +1152,10 @@ impl Link {
 				return;
 			},
 		};
-		let mut session = match self.establish(&dialer, &shared, self.options.timeout, None).await {
+		let mut session = match self
+			.establish(&dialer, &shared, self.options.timeout, None)
+			.await
+		{
 			Ok((session, welcome)) => {
 				let _ = first.send(Ok(welcome));
 				tracing::info!("remote client connected");
@@ -1206,7 +1208,10 @@ impl Link {
 		let mut lanes = Vec::with_capacity(self.ways.len());
 		for (at, spec) in self.ways.iter().enumerate() {
 			let seen = Arc::new(Mutex::new(None));
-			let leg = match spec.endpoint_id().map(|id| iroh::EndpointId::from_bytes(&id)) {
+			let leg = match spec
+				.endpoint_id()
+				.map(|id| iroh::EndpointId::from_bytes(&id))
+			{
 				Some(Ok(id)) => Leg::Iroh(id),
 				Some(Err(e)) if at == 0 => {
 					return Err(ConnectError::Protocol(format!("{}: {e}", spec.host)));
@@ -1592,12 +1597,11 @@ impl Link {
 		let offers = matches!(self.options.auth, Auth::Auto | Auth::Tailscale);
 		let (way, addr, tailscale) = match &lane.leg {
 			Leg::Direct(_) => {
-				let (addr, network) = match resolved {
-					Some(resolved) => resolved?,
-					None => {
-						let addr = resolve(&lane.spec).await?;
-						(addr, offers.then(|| attempt.interfaces.toward(addr)).flatten())
-					},
+				let (addr, network) = if let Some(resolved) = resolved {
+					resolved?
+				} else {
+					let addr = resolve(&lane.spec).await?;
+					(addr, offers.then(|| attempt.interfaces.toward(addr)).flatten())
 				};
 				(Way::Udp(addr), Some(addr), offers && network == Some(Network::Tailscale))
 			},
@@ -1625,7 +1629,11 @@ impl Link {
 		let (conn, early) = self
 			.dial(dialer, lane, addr, attempt.rtt, early)
 			.await
-			.map_err(|e| self.host_error(&lane.seen, e).via(std::slice::from_ref(&way)))?;
+			.map_err(|e| {
+				self
+					.host_error(&lane.seen, e)
+					.via(std::slice::from_ref(&way))
+			})?;
 		Ok(Reached { lane: index, conn, early, way, tailscale })
 	}
 
@@ -1875,15 +1883,16 @@ fn failed(mut failures: Vec<ConnectError>) -> ConnectError {
 
 /// The output of whichever of `futures` is ready first, taken out of them
 /// (pending while there are none).
-fn first<F: Future>(futures: &mut Vec<Pin<Box<F>>>) -> impl Future<Output = F::Output> {
+fn first<F: Future + Send>(futures: &mut Vec<Pin<Box<F>>>) -> impl Future<Output = F::Output> {
 	std::future::poll_fn(move |cx| {
-		let ready = futures
-			.iter_mut()
-			.enumerate()
-			.find_map(|(at, future)| match future.as_mut().poll(cx) {
-				Poll::Ready(output) => Some((at, output)),
-				Poll::Pending => None,
-			});
+		let ready =
+			futures
+				.iter_mut()
+				.enumerate()
+				.find_map(|(at, future)| match future.as_mut().poll(cx) {
+					Poll::Ready(output) => Some((at, output)),
+					Poll::Pending => None,
+				});
 		ready.map_or(Poll::Pending, |(at, output)| {
 			futures.remove(at);
 			Poll::Ready(output)
@@ -2369,8 +2378,8 @@ mod tests {
 		let both = failed(vec![silent(&udp(8376)), none.clone(), silent(&iroh)]);
 		assert_eq!(
 			both.to_string(),
-			"The host did not answer: no answer within 4 s over UDP to 100.96.0.7:8376 nor over \
-			 iroh to endpoint ab12 (no relay: direct paths only)"
+			"The host did not answer: no answer within 4 s over UDP to 100.96.0.7:8376 nor over iroh \
+			 to endpoint ab12 (no relay: direct paths only)"
 		);
 		let mismatch = ConnectError::HostKeyMismatch {
 			expected: String::from("SHA256:a"),
