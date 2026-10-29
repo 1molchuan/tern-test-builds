@@ -58,8 +58,11 @@ struct Pending {
 }
 
 /// Java callbacks can only enqueue work; they never enter the native UI.
+/// Opened links ride the same bridge on their own queue: they belong to no
+/// input connection.
 struct Bridge {
 	sender: flume::Sender<Pending>,
+	urls:   flume::Sender<String>,
 	wake:   AndroidAppWaker,
 }
 
@@ -88,6 +91,8 @@ pub(super) fn back_insets() -> [i32; 2] {
 /// The native side of the activity's text input connection.
 pub(super) struct Ime {
 	receiver:      flume::Receiver<Pending>,
+	/// Links the activity's VIEW intents carried, in delivery order.
+	urls:          flume::Receiver<String>,
 	generation:    Cell<i64>,
 	/// The focused input's element id while text input is on.
 	input:         Cell<Option<u64>>,
@@ -101,6 +106,7 @@ impl Ime {
 	/// APK.
 	pub fn new(activity: &AndroidApp) -> jni::errors::Result<Self> {
 		let (sender, receiver) = flume::unbounded();
+		let (url_sender, urls) = flume::unbounded();
 		// SAFETY: the activity owns the VM for the process's lifetime.
 		let vm = unsafe { JavaVM::from_raw(activity.vm_as_ptr().cast()) };
 		vm.attach_current_thread(|env| -> jni::errors::Result<()> {
@@ -108,9 +114,10 @@ impl Ime {
 			// borrow neither deletes it nor escapes the attachment.
 			let object = unsafe { JObject::from_raw(env, activity.activity_as_ptr().cast()) };
 			let class = env.get_object_class(&object)?;
-			// SAFETY: nativeEdit and nativeInsets are static and their Java
-			// signatures exactly match native_edit's and native_insets' JNI
-			// arguments and void returns.
+			// SAFETY: nativeEdit, nativeInsets and nativeOpenUrl are static
+			// and their Java signatures exactly match native_edit's,
+			// native_insets' and native_open_url's JNI arguments and void
+			// returns.
 			unsafe {
 				env.register_native_methods(class, &[
 					NativeMethod::from_raw_parts(
@@ -123,18 +130,40 @@ impl Ime {
 						jni_str!("(ZII)V"),
 						native_insets as *mut c_void,
 					),
+					NativeMethod::from_raw_parts(
+						jni_str!("nativeOpenUrl"),
+						jni_str!("(Ljava/lang/String;)V"),
+						native_open_url as *mut c_void,
+					),
 				])?;
 			}
 			Ok(())
 		})?;
 		assert!(
 			BRIDGE
-				.set(Bridge { sender, wake: activity.create_waker() })
+				.set(Bridge { sender, urls: url_sender, wake: activity.create_waker() })
 				.is_ok(),
 			"only one NativeActivity input connection may run"
 		);
+		// The launch intent's link waits in Java until nativeOpenUrl exists.
+		let app = activity.clone();
+		activity.run_on_java_main_thread(Box::new(move || {
+			// SAFETY: the activity's VM lives for the process.
+			let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
+			let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+				// SAFETY: the activity glue owns the global reference; only
+				// a borrow is used for this call.
+				let object = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+				env.call_method(&object, jni_str!("nativeOpenUrlReady"), jni_sig!("()V"), &[])?;
+				Ok(())
+			});
+			if let Err(error) = result {
+				tracing::error!(%error, "cannot take Android's opened links");
+			}
+		}));
 		Ok(Self {
 			receiver,
+			urls,
 			generation: Cell::new(0),
 			input: Cell::new(None),
 			shown: Cell::new(false),
@@ -188,6 +217,11 @@ impl Ime {
 			}
 		}));
 		canceled
+	}
+
+	/// The next link a VIEW intent opened.
+	pub fn next_url(&self) -> Option<String> {
+		self.urls.try_recv().ok()
 	}
 
 	/// Discards callbacks from connections invalidated by blur or suspend.
@@ -245,6 +279,26 @@ extern "system" fn native_edit<'local>(
 			_ => return Ok(()),
 		};
 		if bridge.sender.send(Pending { generation, edit }).is_ok() {
+			bridge.wake.wake();
+		}
+		Ok(())
+	})
+	.resolve::<ThrowRuntimeExAndDefault>();
+}
+
+/// Called only by StencilActivity.nativeOpenUrl on its UI thread, once per
+/// VIEW intent delivery (the launch intent's or `onNewIntent`'s).
+extern "system" fn native_open_url<'local>(
+	mut env: EnvUnowned<'local>,
+	_class: JClass<'local>,
+	url: JString<'local>,
+) {
+	env.with_env(|env| -> jni::errors::Result<()> {
+		let Some(bridge) = BRIDGE.get() else {
+			return Ok(());
+		};
+		let url = url.mutf8_chars(env)?.to_str().into_owned();
+		if bridge.urls.send(url).is_ok() {
 			bridge.wake.wake();
 		}
 		Ok(())

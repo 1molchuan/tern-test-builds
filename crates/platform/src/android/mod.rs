@@ -356,6 +356,7 @@ impl Looper {
 		self.input(&activity);
 		self.release_edge();
 		self.text_input();
+		self.open_urls();
 		self.deliver_posted();
 		if !self.drawable() {
 			self.frames.take();
@@ -611,6 +612,18 @@ impl Looper {
 					input::virtual_key(&state, key, |event| self.dispatch(event));
 				},
 			}
+		}
+	}
+
+	/// Delivers the links VIEW intents opened, once the app is attached (the
+	/// launch intent's arrives before the window does).
+	fn open_urls(&mut self) {
+		if !self.attached {
+			return;
+		}
+		while let Some(url) = self.state.ime.next_url() {
+			tracing::debug!("opened url delivered");
+			self.dispatch(Event::OpenUrl(url));
 		}
 	}
 

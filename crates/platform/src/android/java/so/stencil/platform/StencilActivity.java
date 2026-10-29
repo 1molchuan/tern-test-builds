@@ -2,8 +2,10 @@ package so.stencil.platform;
 
 import android.app.NativeActivity;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Insets;
 import android.graphics.Rect;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
@@ -61,12 +63,20 @@ public final class StencilActivity extends NativeActivity {
     private boolean presented;
     private EditorView editor;
     private View nativeContent;
+    // Native code registered nativeOpenUrl (UI thread only); until then, the
+    // launch link waits here.
+    private boolean nativeReady;
+    private String pendingUrl;
+    // The last intent whose link was forwarded: each delivery opens once.
+    private Intent forwarded;
 
     private static native void nativeEdit(
             long generation, int kind, String text, int start, int end);
 
     private static native void nativeInsets(
             boolean keyboardVisible, int backGestureLeft, int backGestureRight);
+
+    private static native void nativeOpenUrl(String url);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -114,6 +124,48 @@ public final class StencilActivity extends NativeActivity {
             nativeInsets(keyboard, left, right);
         });
         applyTextInput(true);
+        // A recreated activity or a launch from Recents carries the link it
+        // already opened.
+        if (savedInstanceState == null) {
+            forwardUrl(getIntent());
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        forwardUrl(intent);
+    }
+
+    /** Hands a VIEW intent's link to native code, once per delivery (UI thread). */
+    private void forwardUrl(Intent intent) {
+        if (intent == null || intent == forwarded
+                || !Intent.ACTION_VIEW.equals(intent.getAction())
+                || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
+            return;
+        }
+        Uri data = intent.getData();
+        if (data == null) {
+            return;
+        }
+        forwarded = intent;
+        String url = data.toString();
+        if (nativeReady) {
+            nativeOpenUrl(url);
+        } else {
+            pendingUrl = url;
+        }
+    }
+
+    /** Called by native code on the UI thread once nativeOpenUrl is registered. */
+    public void nativeOpenUrlReady() {
+        nativeReady = true;
+        if (pendingUrl != null) {
+            String url = pendingUrl;
+            pendingUrl = null;
+            nativeOpenUrl(url);
+        }
     }
 
     /** Called by native code on the UI thread once the first native frame presented. */
