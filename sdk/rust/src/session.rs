@@ -200,19 +200,19 @@ impl Capabilities {
 #[derive(Clone, Debug)]
 pub struct SurfaceOptions {
 	/// The id (default `s1`, `s2`, … per session).
-	pub id:     Option<String>,
+	pub id:       Option<String>,
 	/// The mode.
-	pub mode:   Mode,
+	pub mode:     Mode,
 	/// Names the pane until the program sets its own title.
-	pub title:  Option<String>,
+	pub title:    Option<String>,
 	/// `data-surface` for stylesheets.
-	pub role:   Option<String>,
+	pub role:     Option<String>,
 	/// Whether the program reads its events (default `true`).
-	pub listen: bool,
+	pub listen:   bool,
 	/// Reopen a closed inline surface with this id.
-	pub adopt:  bool,
+	pub adopt:    bool,
 	/// Keep it on screen when the session closes it (default `true`).
-	pub keep:   bool,
+	pub keep:     bool,
 	/// Closing the pane loses nothing, so Tern closes it without asking
 	/// (default `false`).
 	pub closable: bool,
@@ -221,13 +221,13 @@ pub struct SurfaceOptions {
 impl Default for SurfaceOptions {
 	fn default() -> Self {
 		Self {
-			id:     None,
-			mode:   Mode::default(),
-			title:  None,
-			role:   None,
-			listen: true,
-			adopt:  false,
-			keep:   true,
+			id:       None,
+			mode:     Mode::default(),
+			title:    None,
+			role:     None,
+			listen:   true,
+			adopt:    false,
+			keep:     true,
 			closable: false,
 		}
 	}
@@ -710,12 +710,12 @@ impl<M> Session<M> {
 			id
 		});
 		self.out.send(&Message::Open(Open {
-			id:     id.clone(),
-			mode:   Some(options.mode),
-			title:  options.title,
-			role:   options.role,
-			listen: (!options.listen).then_some(false),
-			adopt:  options.adopt.then_some(true),
+			id:       id.clone(),
+			mode:     Some(options.mode),
+			title:    options.title,
+			role:     options.role,
+			listen:   (!options.listen).then_some(false),
+			adopt:    options.adopt.then_some(true),
 			closable: options.closable.then_some(true),
 		}))?;
 		let previous = options

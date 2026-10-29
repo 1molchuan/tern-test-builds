@@ -74,64 +74,64 @@ const EVENTS: [&str; 16] = [
 #[derive(Default)]
 pub struct Window {
 	/// The plugins with a window entry that loaded, by id.
-	plugins:      Vec<WindowPlugin>,
+	plugins:       Vec<WindowPlugin>,
 	/// Every local plugin with its status here.
-	entries:      Vec<Entry>,
+	entries:       Vec<Entry>,
 	/// Directory entries that are not usable plugins.
-	problems:     Vec<Problem>,
+	problems:      Vec<Problem>,
 	/// The window entries that failed to load (id, error): a reload with
 	/// the same failures does not toast them again.
-	failed:       Vec<(String, String)>,
+	failed:        Vec<(String, String)>,
 	/// The keymap's plugin layer: chord, action name.
-	binds:        Vec<(String, String)>,
+	binds:         Vec<(String, String)>,
 	/// The plugins' palette rows.
-	commands:     Vec<Command>,
+	commands:      Vec<Command>,
 	/// The plugins' Files pane header buttons.
-	files:        Vec<FilesButton>,
+	files:         Vec<FilesButton>,
 	/// Which chrome formatters exist.
-	formatters:   Formatters,
+	formatters:    Formatters,
 	/// `tern.chrome.program_icon` choices, the first plugin's for a key
 	/// (plugin id order); the session wears them ([`settle`]).
 	program_icons: Vec<(String, stencil_icons::Icon)>,
 	/// The style sheets installed (`plugin:local:<id>:<name>`).
-	sheets:       Vec<String>,
+	sheets:        Vec<String>,
 	/// Bumped on every (re)load and registration change.
-	version:      u64,
+	version:       u64,
 	/// Loaded (the placeholder of [`with`] is not).
-	live:         bool,
+	live:          bool,
 	/// The window settled and `window_start` ran.
-	settled:      bool,
+	settled:       bool,
 	/// A plugin called `tern.chrome.refresh`: the caches are dropped and the
 	/// chrome redraws once a call that may render returns ([`with`]).
-	redraw:       bool,
+	redraw:        bool,
 	/// The plugins whose `window_start` handlers ran (a reload doesn't run
 	/// them again; a plugin new since does).
-	started:      Vec<String>,
+	started:       Vec<String>,
 	/// A reload was asked while the runtime was out: [`with`] or [`poll`]
 	/// runs it.
-	reload_asked: bool,
+	reload_asked:  bool,
 	/// User questions queued while a plugin handler has the runtime out.
-	carly_asks:   Vec<String>,
+	carly_asks:    Vec<String>,
 	/// Watches the plugins directory (none for ephemeral sessions).
-	watcher:      Option<Watcher>,
+	watcher:       Option<Watcher>,
 	/// The window's wake, once it exists: timers, processes and the
 	/// watcher call it from other threads.
-	wake:         stencil_thread::Later,
+	wake:          stencil_thread::Later,
 	/// `tern.chrome.tab_title` results by input.
-	tab_titles:   RefCell<HashMap<TabInput, Option<String>>>,
+	tab_titles:    RefCell<HashMap<TabInput, Option<String>>>,
 	/// `tern.chrome.window_title` results by input.
-	win_titles:   RefCell<HashMap<WinInput, Option<String>>>,
+	win_titles:    RefCell<HashMap<WinInput, Option<String>>>,
 	/// `tern.chrome.status` results by input.
-	statuses:     RefCell<HashMap<PaneInput, Vec<Segment>>>,
+	statuses:      RefCell<HashMap<PaneInput, Vec<Segment>>>,
 	/// Formatter failures waiting to be toasted ([`poll`]).
-	failures:     RefCell<Vec<Toast>>,
+	failures:      RefCell<Vec<Toast>>,
 	/// Each agent's state at the last look, while a plugin listens to
 	/// `agent_state` ([`agent_states`]).
-	agents:       Option<HashMap<u64, &'static str>>,
+	agents:        Option<HashMap<u64, &'static str>>,
 	/// When agents' states were last looked at.
-	agents_at:    Option<Instant>,
+	agents_at:     Option<Instant>,
 	/// A look put off to then (the last was too recent).
-	agents_due:   Option<Instant>,
+	agents_due:    Option<Instant>,
 }
 
 /// One loaded plugin's window half.
@@ -577,9 +577,7 @@ fn install(
 			let icon = icon
 				.map(|name| {
 					stencil_surface::icons::named(name.trim()).ok_or_else(|| {
-						mlua::Error::runtime(format!(
-							"tern.chrome.program_icon: unknown icon `{name}`"
-						))
+						mlua::Error::runtime(format!("tern.chrome.program_icon: unknown icon `{name}`"))
 					})
 				})
 				.transpose()?;
@@ -1015,7 +1013,8 @@ fn settle(app: &mut Tern) {
 	}
 	// The stand-in of a call in progress ([`with`]) has none to give.
 	if app.plugins.live && app.session.plugin_icons != app.plugins.program_icons {
-		app.session.set_plugin_icons(app.plugins.program_icons.clone());
+		app.session
+			.set_plugin_icons(app.plugins.program_icons.clone());
 	}
 }
 
@@ -1720,7 +1719,9 @@ mod tests {
 			WindowPlugin::start(&package, "window.luau", &paths, "test", stencil_thread::Wake::Noop)
 				.expect("the entry loads")
 		};
-		let alpha = start("alpha", r#"
+		let alpha = start(
+			"alpha",
+			r#"
 			local tern = require("tern")
 			local ok, err = pcall(tern.chrome.program_icon, "codex", "no-such-icon")
 			assert(not ok and string.find(tostring(err), "unknown icon", 1, true))
@@ -1729,12 +1730,16 @@ mod tests {
 			tern.chrome.program_icon("Codex", "provider:openai")
 			tern.chrome.program_icon("vim", "sparkle")
 			tern.chrome.program_icon("vim", nil)
-		"#);
-		let beta = start("beta", r#"
+		"#,
+		);
+		let beta = start(
+			"beta",
+			r#"
 			local tern = require("tern")
 			tern.chrome.program_icon("codex", "sparkle")
 			tern.chrome.program_icon("npm", "box")
-		"#);
+		"#,
+		);
 		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
 		app.plugins = Window { plugins: vec![alpha, beta], live: true, ..Window::default() };
 		app.plugins.rebuild();

@@ -181,7 +181,13 @@ pub fn selected(app: &Tern) -> Option<(u64, String)> {
 	let focused = app.session.focus_id();
 	focused
 		.into_iter()
-		.chain(app.session.panes.iter().map(|p| p.id).filter(|&id| Some(id) != focused))
+		.chain(
+			app.session
+				.panes
+				.iter()
+				.map(|p| p.id)
+				.filter(|&id| Some(id) != focused),
+		)
 		.find_map(|id| selection(app, id).map(|text| (id, text)))
 }
 

@@ -810,9 +810,9 @@ fn select_active(app: &mut Tern) {
 
 // ------------------------------------------------------------------ keys
 
-/// Keys while the overlay has focus: arrows (or h/j/k/l) select, Home/End the first or
-/// last card, ⏎ (Space) opens, Esc closes; Tab stays in the overlay; ⌃⌥
-/// chords and ⌘ chords go on to the app's shortcuts.
+/// Keys while the overlay has focus: arrows (or h/j/k/l) select, Home/End the
+/// first or last card, ⏎ (Space) opens, Esc closes; Tab stays in the overlay;
+/// ⌃⌥ chords and ⌘ chords go on to the app's shortcuts.
 fn keydown(app: &mut Tern, ev: &mut Event) {
 	let Some(key) = ev.key.clone() else {
 		return;

@@ -629,7 +629,10 @@ impl Surfaces {
 	/// running" prompt.
 	#[must_use]
 	pub fn closable(&self) -> bool {
-		self.list.iter().any(|surface| surface.is_open() && surface.closable)
+		self
+			.list
+			.iter()
+			.any(|surface| surface.is_open() && surface.closable)
 	}
 
 	/// A blob by its sha256 hex id.

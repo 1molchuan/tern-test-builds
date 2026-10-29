@@ -625,7 +625,10 @@ fn snapshot(app: &mut Tern, target: &Target<'_>, op: &Json) -> Result<(), Fail> 
 /// element's snapshot ref or `{cancelled: true}`. A newer pick on the page
 /// cancels a waiting one.
 fn pick(app: &mut Tern, target: &Target<'_>) {
-	let id = app.automation.web.call(target.node, dom_call(&json!({ "op": "pick" })));
+	let id = app
+		.automation
+		.web
+		.call(target.node, dom_call(&json!({ "op": "pick" })));
 	app.automation
 		.waiting
 		.insert(id, Waiting::Read { to: target.to.clone(), block: target.block });
@@ -1180,7 +1183,13 @@ fn state(app: &mut Tern, block: u64, node: NodeId) -> Json {
 	let parked = || {
 		app.session
 			.parked(block)
-			.then(|| app.automation.blocks.iter().find(|d| d.block == block)?.size)
+			.then(|| {
+				app.automation
+					.blocks
+					.iter()
+					.find(|d| d.block == block)?
+					.size
+			})
 			.flatten()
 	};
 	let (w, h) = app

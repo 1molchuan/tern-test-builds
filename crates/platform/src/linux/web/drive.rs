@@ -50,8 +50,7 @@ use crate::{
 	WebScript, WebViewEvent, WebWorld,
 	linux::shared::Shared,
 	webdrive::{
-		ARGS, FRAME, MESSAGE, allow_rules, eval_body, fnv, host_allowed, host_of, tagged,
-		unique_path,
+		ARGS, FRAME, MESSAGE, allow_rules, eval_body, fnv, host_allowed, host_of, tagged, unique_path,
 	},
 	webview::SCRIPT_WORLD,
 };

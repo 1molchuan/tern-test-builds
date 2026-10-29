@@ -136,8 +136,8 @@ impl Session {
 	/// Opens a block of plugin type `kind` with `args` on host `host`, in
 	/// `cwd` (`None`: where a new pane starts there), placed where `how`
 	/// says; it takes focus in that host's last session. A split or `over`
-	/// target on another host falls back beside that session's focus. `None` when no
-	/// Ready plugin there defines `kind`.
+	/// target on another host falls back beside that session's focus. `None`
+	/// when no Ready plugin there defines `kind`.
 	pub fn new_plugin_block(
 		&mut self,
 		host: HostId,

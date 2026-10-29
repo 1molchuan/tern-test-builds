@@ -464,7 +464,8 @@ pub enum Decision {
 	Path {
 		/// The rewritten path.
 		path: String,
-		/// Where it opens (`default|beside|below|split|tab|replace|over|preview`).
+		/// Where it opens
+		/// (`default|beside|below|split|tab|replace|over|preview`).
 		how:  Option<String>,
 	},
 	/// The plugin handled it: nothing else runs.

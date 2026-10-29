@@ -204,7 +204,10 @@ mod tests {
 		let home = s.space;
 		s.new_space(Some(String::from("api")));
 		let pane = s.focus_id().expect("a pane");
-		let label = s.pane(pane).map(crate::session::Pane::label).expect("its label");
+		let label = s
+			.pane(pane)
+			.map(crate::session::Pane::label)
+			.expect("its label");
 		// Back in the first session: the pane's is another one.
 		s.switch_space(home);
 		assert_ne!(s.focus_id(), Some(pane));

@@ -212,14 +212,14 @@ struct BlockParams {
 #[serde(deny_unknown_fields)]
 struct NewSessionParams {
 	/// Its name.
-	name:      String,
+	name:           String,
 	/// What its block runs.
-	command:   Option<String>,
+	command:        Option<String>,
 	/// Where.
-	cwd:       Option<String>,
+	cwd:            Option<String>,
 	/// The block stays after its program exits.
 	#[serde(default)]
-	keep_open: bool,
+	keep_open:      bool,
 	/// Its program exiting with status 0 ends its session.
 	#[serde(default)]
 	end_on_success: bool,
@@ -230,14 +230,14 @@ struct NewSessionParams {
 #[serde(deny_unknown_fields)]
 struct NewTabParams {
 	/// Its session (default: the one shown).
-	session:   Option<Name>,
+	session:        Option<Name>,
 	/// What its block runs.
-	command:   Option<String>,
+	command:        Option<String>,
 	/// Where.
-	cwd:       Option<String>,
+	cwd:            Option<String>,
 	/// The block stays after its program exits.
 	#[serde(default)]
-	keep_open: bool,
+	keep_open:      bool,
 	/// Its program exiting with status 0 ends its session.
 	#[serde(default)]
 	end_on_success: bool,
@@ -248,16 +248,16 @@ struct NewTabParams {
 #[serde(deny_unknown_fields)]
 struct SplitParams {
 	/// The block split.
-	block:     Name,
+	block:          Name,
 	/// `right` or `down`.
-	dir:       String,
+	dir:            String,
 	/// What the new block runs.
-	command:   Option<String>,
+	command:        Option<String>,
 	/// Where.
-	cwd:       Option<String>,
+	cwd:            Option<String>,
 	/// The block stays after its program exits.
 	#[serde(default)]
-	keep_open: bool,
+	keep_open:      bool,
 	/// Its program exiting with status 0 ends its session.
 	#[serde(default)]
 	end_on_success: bool,

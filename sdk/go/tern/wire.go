@@ -154,10 +154,10 @@ type BlobsQuery struct {
 
 // OpenMsg is the body of o, which opens a surface.
 type OpenMsg struct {
-	ID     string `json:"id"`
-	Mode   Mode   `json:"mode,omitempty"`
-	Title  string `json:"title,omitempty"`
-	Role   string `json:"role,omitempty"`
+	ID       string `json:"id"`
+	Mode     Mode   `json:"mode,omitempty"`
+	Title    string `json:"title,omitempty"`
+	Role     string `json:"role,omitempty"`
 	Adopt    bool   `json:"adopt,omitempty"`
 	Listen   *bool  `json:"listen,omitempty"`
 	Closable bool   `json:"closable,omitempty"`

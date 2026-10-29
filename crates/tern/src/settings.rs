@@ -22,8 +22,9 @@ use stencil_kit::caret::{CaretShape, CursorStyle, Pulse, Trail};
 use stencil_platform::user::Env;
 use stencil_surface::{Chat, view::TAB_WIDTH};
 use stencil_term::{ClipboardPolicy, PromptConfig, PromptStyle, prompt_bar::design::Parts};
-use stencil_termview::{CellAdjust, FONT_RANGE, Keyboard, OptionAsAlt, Pointer};
-use stencil_termview::Scrollbar as GridScrollbar;
+use stencil_termview::{
+	CellAdjust, FONT_RANGE, Keyboard, OptionAsAlt, Pointer, Scrollbar as GridScrollbar,
+};
 use stencil_window::{RenderOptions, grammar::Grammar};
 
 /// The settings file name inside [`config_dir`].
@@ -1213,7 +1214,8 @@ pub struct Settings {
 	/// command's name (`nvim`): an icon name as plugins give one
 	/// (`provider-openai`, `provider:openai`, `sparkle`). A command's name
 	/// wins over a key; a plugin's `tern.chrome.program_icon` wins over both,
-	/// and a session's own icon (omp's) over all ([`crate::program::chosen_icon`]).
+	/// and a session's own icon (omp's) over all
+	/// ([`crate::program::chosen_icon`]).
 	pub program_icons:           BTreeMap<String, String>,
 	/// Linux and Windows: the system draws the title bar and window
 	/// controls above the tab bar (the compositor's server-side decorations

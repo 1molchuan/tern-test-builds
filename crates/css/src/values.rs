@@ -113,12 +113,9 @@ impl Length {
 	#[must_use]
 	pub fn is_zero(&self) -> bool {
 		match self {
-			Self::Px(v)
-			| Self::Percent(v)
-			| Self::Em(v)
-			| Self::Ch(v)
-			| Self::Vw(v)
-			| Self::Vh(v) => is_zero(*v),
+			Self::Px(v) | Self::Percent(v) | Self::Em(v) | Self::Ch(v) | Self::Vw(v) | Self::Vh(v) => {
+				is_zero(*v)
+			},
 			Self::Calc(_) => false,
 		}
 	}

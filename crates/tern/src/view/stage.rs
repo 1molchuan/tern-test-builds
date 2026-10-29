@@ -2274,8 +2274,7 @@ pub fn floor(app: &Tern) -> Floor {
 /// The terminal cell (width, height px) of the focused grid's measure, else
 /// any grid's; none before a grid measured its cell.
 pub fn cell(app: &Tern) -> Option<(f32, f32)> {
-	app
-		.session
+	app.session
 		.focus_id()
 		.and_then(|id| app.stage.grid(id))
 		.and_then(Grid::cell)

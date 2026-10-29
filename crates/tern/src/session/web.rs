@@ -21,8 +21,8 @@ use crate::{daemon::client::Client, layout::Corner};
 /// Whether this build's windows run browser ops.
 ///
 /// macOS, Linux and Windows windows do (`crate::view::automation` drives
-/// pages); other builds answer every op `unsupported`. Every desktop window tells
-/// this machine's daemon it takes ops as it attaches
+/// pages); other builds answer every op `unsupported`. Every desktop window
+/// tells this machine's daemon it takes ops as it attaches
 /// ([`Client::offer_browsers`]), so scripts get that answer rather than
 /// `no_window`.
 pub const DRIVES_PAGES: bool = cfg!(any(target_os = "macos", target_os = "linux", windows));

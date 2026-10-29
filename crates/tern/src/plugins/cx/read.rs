@@ -136,8 +136,7 @@ pub(super) fn methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &mut M) {
 mod tests {
 	use std::path::PathBuf;
 
-	use super::*;
-	use super::super::Caller;
+	use super::{super::Caller, *};
 	use crate::{session::Session, settings::Settings};
 
 	/// A program that reads nothing.

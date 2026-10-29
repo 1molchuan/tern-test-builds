@@ -261,84 +261,84 @@ pub struct SavedTab {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SavedPane {
 	/// Id.
-	pub(crate) id:       u64,
+	pub(crate) id:             u64,
 	/// Working directory.
-	pub(crate) cwd:      PathBuf,
+	pub(crate) cwd:            PathBuf,
 	/// An agent block's command.
-	pub(crate) command:  Option<String>,
+	pub(crate) command:        Option<String>,
 	/// A browser block's address (`None`: a terminal; older structures
 	/// have no browser blocks).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) browser:  Option<String>,
+	pub(crate) browser:        Option<String>,
 	/// A browser block's website data store by name (`None`: the shared
 	/// one, or a private one with [`SavedPane::private`]; older structures
 	/// name none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) profile:  Option<String>,
+	pub(crate) profile:        Option<String>,
 	/// A browser block keeps its website data in memory only
 	/// ([`WebProfile::Private`]; a field of its own so older versions still
 	/// read the structure).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
-	pub(crate) private:  bool,
+	pub(crate) private:        bool,
 	/// A browser block's page zoom over the font size's (`None`: 1; older
 	/// structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) zoom:     Option<f32>,
+	pub(crate) zoom:           Option<f32>,
 	/// How many times a browser block was sent somewhere
 	/// ([`Page::sent`]): a window follows another's block only once this
 	/// grows (0 for older structures, whose windows are never followed).
 	#[serde(default, skip_serializing_if = "is_zero")]
-	pub(crate) sent:     u64,
+	pub(crate) sent:           u64,
 	/// A file block's file and view (`None`: not a file block; older
 	/// structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) file:     Option<super::file::SavedFile>,
+	pub(crate) file:           Option<super::file::SavedFile>,
 	/// A task-manager block's arrangement (`None`: not a task-manager block;
 	/// older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) procs:    Option<super::ProcsBlock>,
+	pub(crate) procs:          Option<super::ProcsBlock>,
 	/// A git block's repository (`None`: not a git block; older structures
 	/// have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) git:      Option<super::GitBlock>,
+	pub(crate) git:            Option<super::GitBlock>,
 	/// A SQLite block's database and arrangement (`None`: not a SQLite
 	/// block; older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) sqlite:   Option<super::SqliteBlock>,
+	pub(crate) sqlite:         Option<super::SqliteBlock>,
 	/// A notebook block's file and arrangement (`None`: not a notebook
 	/// block; older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) notebook: Option<super::NotebookBlock>,
+	pub(crate) notebook:       Option<super::NotebookBlock>,
 	/// A board block's file and view (`None`: not a board block; older
 	/// structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) board:    Option<super::BoardBlock>,
+	pub(crate) board:          Option<super::BoardBlock>,
 	/// A canvas block's canvas and camera (`None`: not a canvas block;
 	/// older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) canvas:   Option<super::CanvasBlock>,
+	pub(crate) canvas:         Option<super::CanvasBlock>,
 	/// A screen block's display and modes (`None`: not a screen block;
 	/// older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) screen:   Option<super::ScreenBlock>,
+	pub(crate) screen:         Option<super::ScreenBlock>,
 	/// A profile block's process, file and recording (`None`: not a
 	/// profile block; older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) profiler: Option<super::ProfileBlock>,
+	pub(crate) profiler:       Option<super::ProfileBlock>,
 	/// It is a Carly block (older structures have none).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
-	pub(crate) carly:    bool,
+	pub(crate) carly:          bool,
 	/// The daemon restored it after a crash: it runs a login shell, not
 	/// `command` (only the daemon sets it; windows publish it unset).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
-	pub(crate) restored: bool,
+	pub(crate) restored:       bool,
 	/// The note attached to it (`note:<id>`; older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) note:     Option<String>,
+	pub(crate) note:           Option<String>,
 	/// The plugin block it runs (`None`: not a plugin block; older
 	/// structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) plugin:   Option<super::PluginPane>,
+	pub(crate) plugin:         Option<super::PluginPane>,
 	/// Its program exiting with status 0 ends its session
 	/// ([`super::Pane::end_on_success`]; older structures have none).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -708,8 +708,8 @@ impl Session {
 		}
 		// Scripts on this machine send their browser ops to its desktop
 		// windows: those that drive pages (macOS, Linux, Windows) run them,
-		// the others answer `unsupported` (`crate::view::automation`) rather than leave
-		// the daemon with no window to answer at all (`no_window`).
+		// the others answer `unsupported` (`crate::view::automation`) rather than
+		// leave the daemon with no window to answer at all (`no_window`).
 		if host == LOCAL
 			&& cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))
 		{
@@ -1109,30 +1109,30 @@ impl Session {
 				.iter()
 				.filter(|p| on(p.id))
 				.map(|p| SavedPane {
-					id:       native(p.id),
-					cwd:      p.cwd.clone(),
-					command:  p.command.clone(),
-					browser:  p.page().map(|w| w.url.clone()),
-					profile:  p.page().and_then(|w| match &w.profile {
+					id:             native(p.id),
+					cwd:            p.cwd.clone(),
+					command:        p.command.clone(),
+					browser:        p.page().map(|w| w.url.clone()),
+					profile:        p.page().and_then(|w| match &w.profile {
 						WebProfile::Named(name) => Some(name.clone()),
 						WebProfile::Default | WebProfile::Private => None,
 					}),
-					private:  p.page().is_some_and(|w| w.profile == WebProfile::Private),
-					zoom:     p.page().map(|w| w.zoom).filter(|&zoom| zoom != 1.0),
-					sent:     p.page().map_or(0, |w| w.sent),
-					file:     p.file().map(super::file::FileBlock::saved),
-					procs:    p.procs().copied(),
-					git:      p.git().cloned(),
-					sqlite:   p.sqlite().cloned(),
-					notebook: p.notebook().cloned(),
-					board:    p.board().cloned(),
-					canvas:   p.canvas().cloned(),
-					screen:   p.screen().cloned(),
-					profiler: p.profile().cloned(),
-					carly:    p.is_carly(),
-					restored: false,
-					note:     p.note.clone(),
-					plugin:   p.plugin.clone(),
+					private:        p.page().is_some_and(|w| w.profile == WebProfile::Private),
+					zoom:           p.page().map(|w| w.zoom).filter(|&zoom| zoom != 1.0),
+					sent:           p.page().map_or(0, |w| w.sent),
+					file:           p.file().map(super::file::FileBlock::saved),
+					procs:          p.procs().copied(),
+					git:            p.git().cloned(),
+					sqlite:         p.sqlite().cloned(),
+					notebook:       p.notebook().cloned(),
+					board:          p.board().cloned(),
+					canvas:         p.canvas().cloned(),
+					screen:         p.screen().cloned(),
+					profiler:       p.profile().cloned(),
+					carly:          p.is_carly(),
+					restored:       false,
+					note:           p.note.clone(),
+					plugin:         p.plugin.clone(),
 					end_on_success: p.end_on_success,
 				})
 				.collect(),
@@ -1491,11 +1491,9 @@ impl Session {
 		}
 		for (id, name) in before {
 			if self.space_of(id).is_none() {
-				self.plugin_events.push(crate::plugins::Event::SessionEnded {
-					session: id,
-					name,
-					shown: id == was,
-				});
+				self
+					.plugin_events
+					.push(crate::plugins::Event::SessionEnded { session: id, name, shown: id == was });
 			}
 		}
 		self.touch();

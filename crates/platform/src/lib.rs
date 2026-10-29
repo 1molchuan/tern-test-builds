@@ -207,8 +207,8 @@
 //! document's web view slots (`stencil_ui::Document::embed_web`). Their
 //! pages can be driven ([`WebCall`]: scripts, images, trusted input,
 //! cookies, dialogs, downloads, …) on macOS, Linux and Windows; other hosts
-//! answer that they cannot. On macOS and Linux each page keeps its website data in
-//! the store it was made in ([`WebStore`]: the default one, a named
+//! answer that they cannot. On macOS and Linux each page keeps its website data
+//! in the store it was made in ([`WebStore`]: the default one, a named
 //! persistent one, or a private one of its own), which
 //! `Host::clear_web_data` erases; other hosts keep every page in their
 //! default store. `Host::inspect_webview` opens a page's Web Inspector
@@ -304,10 +304,10 @@ pub mod open_files;
 pub mod path;
 mod permission;
 mod plist;
-#[cfg(any(target_os = "macos", target_os = "linux", windows, target_arch = "wasm32"))]
-mod rotate_cursor;
 pub mod process;
 pub mod profile;
+#[cfg(any(target_os = "macos", target_os = "linux", windows, target_arch = "wasm32"))]
+mod rotate_cursor;
 pub mod secrets;
 mod share;
 #[cfg(unix)]

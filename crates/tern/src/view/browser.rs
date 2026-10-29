@@ -382,7 +382,11 @@ pub fn focus_field(app: &mut Tern) {
 /// Moves the focused browser block's page back or forward through its
 /// history (⌘[ ⌘], PCs Alt+← Alt+→: `browser.back`, `browser.forward`).
 pub fn history(app: &mut Tern, key: BrowserKey) {
-	let page = app.session.focus_id().and_then(|id| app.stage.web(id)).map(BrowserView::page);
+	let page = app
+		.session
+		.focus_id()
+		.and_then(|id| app.stage.web(id))
+		.map(BrowserView::page);
 	let Some(page) = page else {
 		return;
 	};

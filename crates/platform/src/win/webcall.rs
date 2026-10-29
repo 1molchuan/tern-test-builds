@@ -282,7 +282,12 @@ impl Driver {
 				return Some(Err(why.clone()));
 			}
 			if !state.ready {
-				tracing::debug!(id = inner.id.0, call, kind = op_kind(&op), "web call waits for the page");
+				tracing::debug!(
+					id = inner.id.0,
+					call,
+					kind = op_kind(&op),
+					"web call waits for the page"
+				);
 				state.queue.push_back((call, op));
 				return None;
 			}
@@ -298,7 +303,12 @@ impl Driver {
 			state.failed = Some(why.to_owned());
 			std::mem::take(&mut state.queue)
 		};
-		tracing::debug!(id = self.0.id.0, waiting = queued.len(), error = why, "web view driver failed");
+		tracing::debug!(
+			id = self.0.id.0,
+			waiting = queued.len(),
+			error = why,
+			"web view driver failed"
+		);
 		for (call, _) in queued {
 			self.0.answer(call, Err(why.to_owned()));
 		}
@@ -513,12 +523,13 @@ impl Inner {
 			}
 		}));
 		let this = Rc::downgrade(self);
-		let frame_navigation = NavigationStartingEventHandler::create(Box::new(move |_, args| {
-			match (this.upgrade(), args) {
-				(Some(this), Some(args)) => this.navigation_starting(&args),
-				_ => Ok(()),
-			}
-		}));
+		let frame_navigation =
+			NavigationStartingEventHandler::create(Box::new(move |_, args| {
+				match (this.upgrade(), args) {
+					(Some(this), Some(args)) => this.navigation_starting(&args),
+					_ => Ok(()),
+				}
+			}));
 		let this = Rc::downgrade(self);
 		let resource = WebResourceRequestedEventHandler::create(Box::new(move |web, args| {
 			match (this.upgrade(), web, args) {
@@ -615,7 +626,8 @@ impl Inner {
 							tracing::debug!("an invalid web certificate accepted");
 							// SAFETY: answering the event on its thread.
 							unsafe {
-								args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW)?;
+								args
+									.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW)?;
 							}
 						}
 						Ok(())
@@ -790,19 +802,19 @@ impl Inner {
 				_ => return Ok(()),
 			};
 			tracing::debug!(id, ?state, "web download ended");
-			this.page(WebPageEvent::Download {
-				id,
-				url: from.clone(),
-				path: Some(to.clone()),
-				state,
-			});
+			this.page(WebPageEvent::Download { id, url: from.clone(), path: Some(to.clone()), state });
 			Ok(())
 		}));
 		let mut token = 0_i64;
 		// SAFETY: subscribing on a live download on its thread.
 		unsafe { operation.add_StateChanged(&changed, &mut token)? };
 		tracing::debug!(id, "web download started");
-		self.page(WebPageEvent::Download { id, url, path: Some(path), state: DownloadState::Started });
+		self.page(WebPageEvent::Download {
+			id,
+			url,
+			path: Some(path),
+			state: DownloadState::Started,
+		});
 		Ok(())
 	}
 
@@ -867,7 +879,10 @@ impl Inner {
 					// copies the agent.
 					unsafe { settings.SetUserAgent(&HSTRING::from(agent.as_str())) }
 				});
-				Some(set.map(|()| WebAnswer::Done).map_err(|e| format!("agent: {}", e.message())))
+				Some(
+					set.map(|()| WebAnswer::Done)
+						.map_err(|e| format!("agent: {}", e.message())),
+				)
 			},
 			WebCall::Appearance(dark) => {
 				self.state.borrow_mut().dark = dark;
@@ -894,7 +909,10 @@ impl Inner {
 					// SAFETY: a live web view's settings on its thread.
 					unsafe { settings.SetAreDefaultScriptDialogsEnabled(!on) }
 				});
-				Some(set.map(|()| WebAnswer::Done).map_err(|e| format!("dialogs: {}", e.message())))
+				Some(
+					set.map(|()| WebAnswer::Done)
+						.map_err(|e| format!("dialogs: {}", e.message())),
+				)
 			},
 			WebCall::Dialog { accept, text } => {
 				let held = self.state.borrow_mut().dialog.take();
@@ -1008,7 +1026,9 @@ impl Inner {
 				cdp(web, "Page.createIsolatedWorld", &params, move |answer| {
 					match answer.map(|a| a["executionContextId"].as_i64()) {
 						Ok(Some(context)) => evaluate(&page, &expression, Some(context), done),
-						Ok(None) => done(Err(String::from("eval: the frame's isolated world did not open"))),
+						Ok(None) => {
+							done(Err(String::from("eval: the frame's isolated world did not open")))
+						},
 						Err(why) => done(Err(format!("eval: {why}"))),
 					}
 				});
@@ -1158,7 +1178,11 @@ impl Inner {
 	}
 
 	/// [`WebCall::Cookies`]: every cookie of the web view's profile.
-	fn cookies(self: &Rc<Self>, web: &ICoreWebView2, call: u64) -> Option<Result<WebAnswer, String>> {
+	fn cookies(
+		self: &Rc<Self>,
+		web: &ICoreWebView2,
+		call: u64,
+	) -> Option<Result<WebAnswer, String>> {
 		let manager = match cookie_manager(web) {
 			Ok(manager) => manager,
 			Err(why) => return Some(Err(why)),
@@ -1236,8 +1260,8 @@ impl Inner {
 			let waiting = Rc::clone(&waiting);
 			match script.world {
 				WebWorld::Page => {
-					let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(
-						Box::new(move |result, id| {
+					let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(
+						move |result, id| {
 							if let Some(this) = this.upgrade() {
 								let result = result
 									.map(|()| Registered::Page(id))
@@ -1245,8 +1269,8 @@ impl Inner {
 								settle(&this, &waiting, result);
 							}
 							Ok(())
-						}),
-					);
+						},
+					));
 					// SAFETY: a live web view on its own thread; the handler
 					// runs later on it.
 					let started = unsafe {
@@ -1351,8 +1375,8 @@ impl Inner {
 			return Some(Ok(WebAnswer::Done));
 		};
 		let this = Rc::downgrade(self);
-		let handler = ClearServerCertificateErrorActionsCompletedHandler::create(Box::new(
-			move |result| {
+		let handler =
+			ClearServerCertificateErrorActionsCompletedHandler::create(Box::new(move |result| {
 				if let Some(this) = this.upgrade() {
 					let result = result
 						.map(|()| WebAnswer::Done)
@@ -1360,8 +1384,7 @@ impl Inner {
 					this.answer(call, result);
 				}
 				Ok(())
-			},
-		));
+			}));
 		// SAFETY: a live web view on its own thread; the handler runs later
 		// on it.
 		match unsafe { web.ClearServerCertificateErrorActions(&handler) } {
@@ -1421,9 +1444,14 @@ fn on_binding(inner: &Inner, params: &Value) {
 			.as_i64()
 			.and_then(|id| state.contexts.get(&id));
 		match context {
-			Some(c) => {
-				(if c.page { WebWorld::Page } else { WebWorld::Isolated }, Some(c.frame.clone()))
-			},
+			Some(c) => (
+				if c.page {
+					WebWorld::Page
+				} else {
+					WebWorld::Isolated
+				},
+				Some(c.frame.clone()),
+			),
 			None => (WebWorld::Page, None),
 		}
 	};
@@ -1554,7 +1582,8 @@ fn cookie_list(list: &ICoreWebView2CookieList) -> windows::core::Result<Vec<WebC
 /// A `WebView2` cookie as a [`WebCookie`].
 fn cookie_of(cookie: &ICoreWebView2Cookie) -> windows::core::Result<WebCookie> {
 	let mut expires = 0.0;
-	let (mut http_only, mut secure, mut session) = (BOOL::default(), BOOL::default(), BOOL::default());
+	let (mut http_only, mut secure, mut session) =
+		(BOOL::default(), BOOL::default(), BOOL::default());
 	let mut same_site = COREWEBVIEW2_COOKIE_SAME_SITE_KIND::default();
 	// SAFETY: plain reads of a live cookie; WebView2 allocates the texts,
 	// `read_text` frees them.
@@ -1591,15 +1620,16 @@ fn cookie_of(cookie: &ICoreWebView2Cookie) -> windows::core::Result<WebCookie> {
 /// [`WebCall::SetCookie`] through `web`'s cookie manager.
 fn set_cookie(web: &ICoreWebView2, cookie: &WebCookie) -> Result<WebAnswer, String> {
 	let manager = cookie_manager(web)?;
-	let same_site = cookie
-		.same_site
-		.as_deref()
-		.and_then(|kind| match kind.to_ascii_lowercase().as_str() {
-			"lax" => Some(COREWEBVIEW2_COOKIE_SAME_SITE_KIND_LAX),
-			"strict" => Some(COREWEBVIEW2_COOKIE_SAME_SITE_KIND_STRICT),
-			"none" => Some(COREWEBVIEW2_COOKIE_SAME_SITE_KIND_NONE),
-			_ => None,
-		});
+	let same_site =
+		cookie
+			.same_site
+			.as_deref()
+			.and_then(|kind| match kind.to_ascii_lowercase().as_str() {
+				"lax" => Some(COREWEBVIEW2_COOKIE_SAME_SITE_KIND_LAX),
+				"strict" => Some(COREWEBVIEW2_COOKIE_SAME_SITE_KIND_STRICT),
+				"none" => Some(COREWEBVIEW2_COOKIE_SAME_SITE_KIND_NONE),
+				_ => None,
+			});
 	// SAFETY: a cookie made and stored through the web view's own manager,
 	// on its thread.
 	let stored = (|| unsafe {
@@ -1647,7 +1677,8 @@ fn wrap(script: &WebScript) -> String {
 	if script.at_end {
 		source = format!(
 			"(() => {{\nconst run = () => {{\n{source}\n}};\nif (document.readyState === 'loading') \
-			 document.addEventListener('DOMContentLoaded', run, {{ once: true }});\nelse run();\n}})();"
+			 document.addEventListener('DOMContentLoaded', run, {{ once: true }});\nelse \
+			 run();\n}})();"
 		);
 	}
 	if !script.all_frames {
@@ -1690,17 +1721,18 @@ fn cdp(
 ) {
 	let then = Rc::new(Cell::new(Some(then)));
 	let later = Rc::clone(&then);
-	let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, json| {
-		let answer = match result {
-			Ok(()) => serde_json::from_str::<Value>(&json)
-				.map_err(|e| format!("{method}: the answer does not read ({e})")),
-			Err(e) => Err(protocol_error(method, &e, &json)),
-		};
-		if let Some(then) = later.take() {
-			then(answer);
-		}
-		Ok(())
-	}));
+	let handler =
+		CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, json| {
+			let answer = match result {
+				Ok(()) => serde_json::from_str::<Value>(&json)
+					.map_err(|e| format!("{method}: the answer does not read ({e})")),
+				Err(e) => Err(protocol_error(method, &e, &json)),
+			};
+			if let Some(then) = later.take() {
+				then(answer);
+			}
+			Ok(())
+		}));
 	// SAFETY: a live web view on its own thread; the handler runs later on
 	// it.
 	let started = unsafe {
@@ -1747,7 +1779,8 @@ fn evaluate(
 	context: Option<i64>,
 	then: impl FnOnce(Result<Value, String>) + 'static,
 ) {
-	let mut params = json!({ "expression": expression, "awaitPromise": true, "returnByValue": true });
+	let mut params =
+		json!({ "expression": expression, "awaitPromise": true, "returnByValue": true });
 	if let Some(context) = context {
 		params["contextId"] = json!(context);
 	}
@@ -1846,7 +1879,10 @@ fn chord(edit: WebEdit) -> VecDeque<WebInput> {
 
 /// `DevTools`' modifier bits: Alt 1, Ctrl 2, Meta (⌘) 4, Shift 8.
 const fn modifiers(mods: Modifiers) -> u32 {
-	(mods.alt as u32) | ((mods.ctrl as u32) << 1) | ((mods.cmd as u32) << 2) | ((mods.shift as u32) << 3)
+	(mods.alt as u32)
+		| ((mods.ctrl as u32) << 1)
+		| ((mods.cmd as u32) << 2)
+		| ((mods.shift as u32) << 3)
 }
 
 /// `DevTools`' name and bit for `button`.
@@ -1928,13 +1964,13 @@ fn key_event(
 /// a key it does not have).
 fn key_code(key: &str) -> (Option<String>, u32) {
 	let named: (&str, u32) = match key {
-		"Enter" => ("Enter", 0x0D),
+		"Enter" => ("Enter", 0x0d),
 		"Tab" => ("Tab", 0x09),
 		"Backspace" => ("Backspace", 0x08),
-		"Escape" => ("Escape", 0x1B),
+		"Escape" => ("Escape", 0x1b),
 		" " => ("Space", 0x20),
-		"Delete" => ("Delete", 0x2E),
-		"Insert" => ("Insert", 0x2D),
+		"Delete" => ("Delete", 0x2e),
+		"Insert" => ("Insert", 0x2d),
 		"Home" => ("Home", 0x24),
 		"End" => ("End", 0x23),
 		"PageUp" => ("PageUp", 0x21),
@@ -1946,11 +1982,11 @@ fn key_code(key: &str) -> (Option<String>, u32) {
 		"Shift" => ("ShiftLeft", 0x10),
 		"Control" => ("ControlLeft", 0x11),
 		"Alt" => ("AltLeft", 0x12),
-		"Meta" => ("MetaLeft", 0x5B),
+		"Meta" => ("MetaLeft", 0x5b),
 		"CapsLock" => ("CapsLock", 0x14),
-		"ContextMenu" => ("ContextMenu", 0x5D),
+		"ContextMenu" => ("ContextMenu", 0x5d),
 		"Pause" => ("Pause", 0x13),
-		"PrintScreen" => ("PrintScreen", 0x2C),
+		"PrintScreen" => ("PrintScreen", 0x2c),
 		"NumLock" => ("NumLock", 0x90),
 		"ScrollLock" => ("ScrollLock", 0x91),
 		_ => ("", 0),
@@ -1963,7 +1999,7 @@ fn key_code(key: &str) -> (Option<String>, u32) {
 		.and_then(|n| n.parse::<u32>().ok())
 		.filter(|n| (1..=24).contains(n))
 	{
-		return (Some(key.to_owned()), 0x6F + n);
+		return (Some(key.to_owned()), 0x6f + n);
 	}
 	let mut chars = key.chars();
 	let (Some(c), None) = (chars.next(), chars.next()) else {
@@ -1987,17 +2023,17 @@ fn key_code(key: &str) -> (Option<String>, u32) {
 		'&' => ("Digit7", 0x37),
 		'*' => ("Digit8", 0x38),
 		'(' => ("Digit9", 0x39),
-		';' | ':' => ("Semicolon", 0xBA),
-		'=' | '+' => ("Equal", 0xBB),
-		',' | '<' => ("Comma", 0xBC),
-		'-' | '_' => ("Minus", 0xBD),
-		'.' | '>' => ("Period", 0xBE),
-		'/' | '?' => ("Slash", 0xBF),
-		'`' | '~' => ("Backquote", 0xC0),
-		'[' | '{' => ("BracketLeft", 0xDB),
-		'\\' | '|' => ("Backslash", 0xDC),
-		']' | '}' => ("BracketRight", 0xDD),
-		'\'' | '"' => ("Quote", 0xDE),
+		';' | ':' => ("Semicolon", 0xba),
+		'=' | '+' => ("Equal", 0xbb),
+		',' | '<' => ("Comma", 0xbc),
+		'-' | '_' => ("Minus", 0xbd),
+		'.' | '>' => ("Period", 0xbe),
+		'/' | '?' => ("Slash", 0xbf),
+		'`' | '~' => ("Backquote", 0xc0),
+		'[' | '{' => ("BracketLeft", 0xdb),
+		'\\' | '|' => ("Backslash", 0xdc),
+		']' | '}' => ("BracketRight", 0xdd),
+		'\'' | '"' => ("Quote", 0xde),
 		_ => return (None, 0),
 	};
 	(Some(code.to_owned()), vk)
@@ -2026,18 +2062,16 @@ mod tests {
 		let up = key_event(false, "a", None, Some("a"), none);
 		assert_eq!((up["type"].as_str(), up.get("text")), (Some("keyUp"), None));
 		assert_eq!(key_code("F5"), (Some(String::from("F5")), 0x74));
-		assert_eq!(key_code("?"), (Some(String::from("Slash")), 0xBF));
+		assert_eq!(key_code("?"), (Some(String::from("Slash")), 0xbf));
 		assert_eq!(key_code("é"), (None, 0));
 	}
 
 	#[test]
 	fn posted_messages_split_into_kind_frame_address_and_text() {
-		assert_eq!(posted("m1\nhttps://a.test/\nhello\nworld"), Some((
-			'm',
-			true,
-			"https://a.test/",
-			"hello\nworld"
-		)));
+		assert_eq!(
+			posted("m1\nhttps://a.test/\nhello\nworld"),
+			Some(('m', true, "https://a.test/", "hello\nworld"))
+		);
 		assert_eq!(posted("f0\nabout:blank\nside"), Some(('f', false, "about:blank", "side")));
 		assert_eq!(posted("x1\nu\nb"), None, "an unknown kind");
 		assert_eq!(posted("m1https://a.test/"), None, "no address line");
@@ -2047,14 +2081,16 @@ mod tests {
 	fn captures_clip_in_document_pixels_at_the_scale_over_the_device_ratio() {
 		let metrics = [800.0, 600.0, 2.0, 10.0, 300.0, 1200.0, 5000.0];
 		let viewport = clip(metrics, None, false, 2.0).expect("viewport");
-		assert_eq!(viewport, json!({ "x": 10.0, "y": 300.0, "width": 800.0, "height": 600.0, "scale": 1.0 }));
+		assert_eq!(
+			viewport,
+			json!({ "x": 10.0, "y": 300.0, "width": 800.0, "height": 600.0, "scale": 1.0 })
+		);
 		let area = Rect { x: 5.0, y: 5.0, width: 20.0, height: 10.0 };
 		let part = clip(metrics, Some(area), false, 1.0).expect("area");
-		assert_eq!((part["x"].as_f64(), part["y"].as_f64(), part["scale"].as_f64()), (
-			Some(15.0),
-			Some(305.0),
-			Some(0.5)
-		));
+		assert_eq!(
+			(part["x"].as_f64(), part["y"].as_f64(), part["scale"].as_f64()),
+			(Some(15.0), Some(305.0), Some(0.5))
+		);
 		let whole = clip(metrics, Some(area), true, 1.0).expect("document");
 		assert_eq!((whole["x"].as_f64(), whole["height"].as_f64()), (Some(0.0), Some(5000.0)));
 		assert!(clip(metrics, Some(Rect { width: 0.0, ..area }), false, 1.0).is_err());

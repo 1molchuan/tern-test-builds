@@ -185,21 +185,21 @@ impl Shown {
 #[derive(Default)]
 pub struct Vtabs {
 	/// `.tn-vt`, the list host.
-	list:      NodeId,
+	list:   NodeId,
 	/// `.tn-vt-find`, the filter row.
-	find:      NodeId,
+	find:   NodeId,
 	/// The filter field.
-	input:     NodeId,
+	input:  NodeId,
 	/// Row roots by tab id, for FLIP.
-	rows:      Vec<(u64, NodeId)>,
+	rows:   Vec<(u64, NodeId)>,
 	/// Group heads by space id, for FLIP.
-	heads:     Vec<(u64, NodeId)>,
+	heads:  Vec<(u64, NodeId)>,
 	/// Group roots by space id, in list order, for dragging a session.
-	groups:    Vec<(u64, NodeId)>,
+	groups: Vec<(u64, NodeId)>,
 	/// `.tn-vt-ghosts`, where rows that go fade out.
-	ghosts:    NodeId,
+	ghosts: NodeId,
 	/// What was last shown.
-	shown:     Option<Shown>,
+	shown:  Option<Shown>,
 }
 
 /// Mounts the list host into the sidebar.
@@ -344,7 +344,11 @@ fn groups(s: &Session, query: &str, picked: &[u64]) -> Vec<Group> {
 
 /// The folded sessions' ids ([`crate::session::Space::folded`]), in order.
 fn folded(s: &Session) -> Vec<u64> {
-	s.spaces.iter().filter(|sp| sp.folded).map(|sp| sp.id).collect()
+	s.spaces
+		.iter()
+		.filter(|sp| sp.folded)
+		.map(|sp| sp.id)
+		.collect()
 }
 
 /// Syncs the orientation classes and, while vertical, the list.

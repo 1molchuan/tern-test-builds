@@ -148,11 +148,11 @@ impl Card {
 	pub fn of(s: &Session, p: &Pane) -> Self {
 		let program = Program::of(p);
 		Self {
-			pane:  p.id,
+			pane: p.id,
 			program,
-			icon:  s.program_icon(p, program),
+			icon: s.program_icon(p, program),
 			glyph: p.mark().map(|m| m.icon),
-			mark:  Mark::of(p),
+			mark: Mark::of(p),
 		}
 	}
 

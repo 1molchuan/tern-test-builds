@@ -21,11 +21,11 @@ pub struct AgentSettings {
 	/// as an ACP chat in Tern instead of the agent's own interface. Shells
 	/// started while it is on wrap the CLIs (`TERN_ACP=1`); off, typing one
 	/// runs it untouched.
-	pub auto_acp:             bool,
+	pub auto_acp:               bool,
 	/// Built-in agent ids that keep their own interface when typed.
-	pub keep_tui:             Vec<String>,
+	pub keep_tui:               Vec<String>,
 	/// Your own ACP agents: an id, a name and the command that starts them.
-	pub custom:               Vec<CustomAgent>,
+	pub custom:                 Vec<CustomAgent>,
 	/// MCP servers Tern's chat hands agents' sessions: a name, a `command`
 	/// with `args` and `env` (stdio) or a `url` with `headers` and
 	/// `"transport": "http"` or `"sse"`; `agents` limits one to those agent
@@ -33,12 +33,12 @@ pub struct AgentSettings {
 	/// read the environment, e.g. `{"name": "linear", "transport": "http",
 	/// "url": "https://mcp.linear.app/mcp", "headers": {"Authorization":
 	/// "Bearer ${LINEAR_TOKEN}"}}`.
-	pub mcp:                  Vec<McpServer>,
+	pub mcp:                    Vec<McpServer>,
 	/// Claude's chat shows its (summarized) thinking.
-	pub show_claude_thinking: bool,
+	pub show_claude_thinking:   bool,
 	/// Agent ids that use their own file and terminal tools instead of
 	/// Tern's.
-	pub own_tools:            Vec<String>,
+	pub own_tools:              Vec<String>,
 	/// While Tern is not the active app, a program in a pane starting to
 	/// wait on you (an agent blocked or asking, OSC 7501 `blocked`, or a
 	/// program that doesn't report its status sending a notification)
@@ -47,20 +47,20 @@ pub struct AgentSettings {
 	pub notify_needs_attention: bool,
 	/// While Tern is not the active app, a program in a pane saying its
 	/// turn ended (OSC 7501 `done` or `error`) posts a system notification.
-	pub notify_turn_finished: bool,
+	pub notify_turn_finished:   bool,
 }
 
 impl Default for AgentSettings {
 	fn default() -> Self {
 		Self {
-			auto_acp:             false,
-			keep_tui:             Vec::new(),
-			custom:               Vec::new(),
-			mcp:                  Vec::new(),
-			show_claude_thinking: true,
-			own_tools:            Vec::new(),
+			auto_acp:               false,
+			keep_tui:               Vec::new(),
+			custom:                 Vec::new(),
+			mcp:                    Vec::new(),
+			show_claude_thinking:   true,
+			own_tools:              Vec::new(),
 			notify_needs_attention: true,
-			notify_turn_finished: false,
+			notify_turn_finished:   false,
 		}
 	}
 }

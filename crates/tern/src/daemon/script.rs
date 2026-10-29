@@ -159,13 +159,13 @@ fn unknown_window(key: &str, held: bool, panes: bool, clients: &[ClientInfo]) ->
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Launch {
 	/// A command line the login shell runs (`None`: the shell itself).
-	pub command:   Option<String>,
+	pub command:        Option<String>,
 	/// Where it starts (`~` is the daemon user's home; `None`: the block
 	/// it splits, the session's focused block, else home).
-	pub cwd:       Option<String>,
+	pub cwd:            Option<String>,
 	/// It stays after its program exits ([`Script::keep_open`]); otherwise
 	/// windows close it once its program succeeds, as their own blocks.
-	pub keep_open: bool,
+	pub keep_open:      bool,
 	/// Its program exiting with status 0 ends its whole session (windows
 	/// then show the session they showed before); a failure leaves it as
 	/// any other block.
@@ -199,71 +199,71 @@ pub struct Created {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Block {
 	/// Its id.
-	pub id:        u64,
+	pub id:             u64,
 	/// The title its program set.
-	pub title:     String,
+	pub title:          String,
 	/// Its working directory: the last its shell reported, else where it
 	/// started.
-	pub cwd:       String,
+	pub cwd:            String,
 	/// The program the daemon runs.
-	pub program:   String,
+	pub program:        String,
 	/// Its arguments.
-	pub args:      Vec<String>,
+	pub args:           Vec<String>,
 	/// The command line its login shell runs (`None`: the shell itself).
-	pub command:   Option<String>,
+	pub command:        Option<String>,
 	/// A browser block's address.
 	#[serde(skip_serializing_if = "Option::is_none")]
-	pub browser:   Option<String>,
+	pub browser:        Option<String>,
 	/// A file block's path.
 	#[serde(skip_serializing_if = "Option::is_none")]
-	pub file:      Option<String>,
+	pub file:           Option<String>,
 	/// A task-manager block.
 	#[serde(skip_serializing_if = "std::ops::Not::not")]
-	pub procs:     bool,
+	pub procs:          bool,
 	/// A git block's repository root.
 	#[serde(skip_serializing_if = "Option::is_none")]
-	pub git:       Option<String>,
+	pub git:            Option<String>,
 	/// A SQLite block's database file (`:memory:` for an in-memory one).
 	#[serde(skip_serializing_if = "Option::is_none")]
-	pub sqlite:    Option<String>,
+	pub sqlite:         Option<String>,
 	/// A notebook block's `.ipynb` file.
 	#[serde(skip_serializing_if = "Option::is_none")]
-	pub notebook:  Option<String>,
+	pub notebook:       Option<String>,
 	/// A board block's Markdown file.
 	#[serde(skip_serializing_if = "Option::is_none")]
-	pub board:     Option<String>,
+	pub board:          Option<String>,
 	/// A canvas block's canvas (`canvas:<id>`).
 	#[serde(skip_serializing_if = "Option::is_none")]
-	pub canvas:    Option<String>,
+	pub canvas:         Option<String>,
 	/// A screen block: the display it shows (empty: its host's main one).
 	#[serde(skip_serializing_if = "Option::is_none")]
-	pub screen:    Option<String>,
+	pub screen:         Option<String>,
 	/// A profile block: the process it samples.
 	#[serde(skip_serializing_if = "Option::is_none")]
-	pub profile:   Option<String>,
+	pub profile:        Option<String>,
 	/// A Carly block.
 	#[serde(skip_serializing_if = "std::ops::Not::not")]
-	pub carly:     bool,
+	pub carly:          bool,
 	/// Columns.
-	pub cols:      u16,
+	pub cols:           u16,
 	/// Rows.
-	pub rows:      u16,
+	pub rows:           u16,
 	/// Its program's exit status, once it exited.
-	pub exited:    Option<i32>,
+	pub exited:         Option<i32>,
 	/// It stays after its program exits.
-	pub keep_open: bool,
+	pub keep_open:      bool,
 	/// Its program exiting with status 0 ends its session
 	/// ([`Launch::end_on_success`]).
 	#[serde(skip_serializing_if = "std::ops::Not::not")]
 	pub end_on_success: bool,
 	/// Its tab's focused block.
-	pub focused:   bool,
+	pub focused:        bool,
 	/// The daemon has its terminal (false: a browser, file or process
 	/// block, or one whose program is gone).
-	pub live:      bool,
+	pub live:           bool,
 	/// Where it floats, when it is a picture in picture.
 	#[serde(skip_serializing_if = "Option::is_none")]
-	pub pip:       Option<Floating>,
+	pub pip:            Option<Floating>,
 }
 
 /// Where a picture in picture floats.

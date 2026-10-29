@@ -1384,10 +1384,8 @@ mod tests {
 		use crate::view::keymap::BrowserKey;
 
 		let dir = tempfile::tempdir().expect("tmp");
-		let settings = crate::settings::Settings {
-			shell: String::from("/bin/sh"),
-			..Default::default()
-		};
+		let settings =
+			crate::settings::Settings { shell: String::from("/bin/sh"), ..Default::default() };
 		let keyboard = settings.keyboard();
 		let mut app =
 			Tern::new(crate::session::Session::new(settings, dir.path().to_path_buf(), true));
@@ -1441,10 +1439,8 @@ mod tests {
 	#[test]
 	fn settings_and_palette_shortcuts_toggle() {
 		let dir = tempfile::tempdir().expect("tmp");
-		let settings = crate::settings::Settings {
-			shell: String::from("/bin/sh"),
-			..Default::default()
-		};
+		let settings =
+			crate::settings::Settings { shell: String::from("/bin/sh"), ..Default::default() };
 		let mut app =
 			Tern::new(crate::session::Session::new(settings, dir.path().to_path_buf(), true));
 		app.ui.set_viewport(1280.0, 800.0, 1.0);

@@ -76,8 +76,8 @@ impl Placement {
 		match how {
 			Where::Over(_) if self.side.is_none() => Ok(Where::Over(target)),
 			Where::Tab | Where::Below | Where::Pip | Where::Over(_) => Err(mlua::Error::runtime(
-				"target and dir open a split beside a pane: use them with how beside (or target \
-				 alone with over)",
+				"target and dir open a split beside a pane: use them with how beside (or target alone \
+				 with over)",
 			)),
 			Where::Default | Where::Preview | Where::Beside | Where::Replace(_) | Where::Split(..) => {
 				Ok(Where::Split(target, self.side.unwrap_or(Dir::Right)))
@@ -392,7 +392,8 @@ fn float_size(opts: Option<&Table>) -> mlua::Result<Option<(f32, f32)>> {
 		return Ok(None);
 	};
 	let axis = |i: i64| -> mlua::Result<f32> {
-		size.get::<Option<f32>>(i)?
+		size
+			.get::<Option<f32>>(i)?
 			.filter(|v| v.is_finite() && *v > 0.0)
 			.ok_or_else(|| {
 				mlua::Error::runtime(

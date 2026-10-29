@@ -486,8 +486,7 @@ impl Node {
 			1.0 - share
 		} else {
 			let (a, b) = area.cut(s.axis, s.ratio);
-			return s.a.set_share_in(a, pane, share, floor)
-				|| s.b.set_share_in(b, pane, share, floor);
+			return s.a.set_share_in(a, pane, share, floor) || s.b.set_share_in(b, pane, share, floor);
 		};
 		s.ratio = ratio;
 		s.fit(area, floor);

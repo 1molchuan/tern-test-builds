@@ -132,17 +132,17 @@ const PREDICTIONS: usize = 8;
 pub struct Page {
 	/// The address shown: what the page reports, else what was asked for
 	/// (empty: a blank page).
-	pub url:     String,
+	pub url:          String,
 	/// The page's title, empty until it reports one.
-	pub title:   String,
+	pub title:        String,
 	/// Load progress (`0..1`) while loading.
-	pub loading: Option<f32>,
+	pub loading:      Option<f32>,
 	/// History can go back.
-	pub back:    bool,
+	pub back:         bool,
 	/// History can go forward.
-	pub forward: bool,
+	pub forward:      bool,
 	/// Why the page could not load.
-	pub error:   Option<String>,
+	pub error:        Option<String>,
 	/// The page asked for a security key or passkey (WebAuthn) the engine
 	/// refused ([`WebEvent::SecurityKey`]) since its navigation started: the
 	/// view offers to open it in the default browser.
@@ -151,32 +151,32 @@ pub struct Page {
 	/// caches in ([`Document::set_web_profile`](stencil_ui::Document::set_web_profile)):
 	/// another one makes the web view again there, loading the address
 	/// afresh.
-	pub profile: WebProfile,
+	pub profile:      WebProfile,
 	/// The zoom the user gave the page (1: none), on top of any the app
 	/// applies; the app sets the product
 	/// ([`Document::set_web_page_zoom`](stencil_ui::Document::set_web_page_zoom)).
-	pub zoom:    f32,
+	pub zoom:         f32,
 	/// How many times the page was sent somewhere ([`Page::navigate`],
 	/// [`Page::move_to`]), not counting where it went on its own (redirects,
 	/// form posts, links clicked in it): hosts showing one page in several
 	/// web views follow each other's sends, never each other's addresses,
 	/// which each view's own cookies decide.
-	pub sent:    u64,
+	pub sent:         u64,
 }
 
 impl Default for Page {
 	fn default() -> Self {
 		Self {
-			url:     String::new(),
-			title:   String::new(),
-			loading: None,
-			back:    false,
-			forward: false,
-			error:   None,
-			profile: WebProfile::Default,
+			url:          String::new(),
+			title:        String::new(),
+			loading:      None,
+			back:         false,
+			forward:      false,
+			error:        None,
+			profile:      WebProfile::Default,
 			security_key: false,
-			zoom:    1.0,
-			sent:    0,
+			zoom:         1.0,
+			sent:         0,
 		}
 	}
 }
@@ -1214,13 +1214,13 @@ mod tests {
 	/// An app hosting one browser view.
 	struct App {
 		/// The document.
-		ui:    Ui<Self>,
+		ui:     Ui<Self>,
 		/// The view.
-		view:  Option<BrowserView>,
+		view:   Option<BrowserView>,
 		/// The texts the view asked predictions for.
-		asked: Vec<String>,
+		asked:  Vec<String>,
 		/// The profile chips pressed (view id, chip).
-		chips: Vec<(u64, NodeId)>,
+		chips:  Vec<(u64, NodeId)>,
 		/// The addresses handed to the default browser.
 		opened: Vec<String>,
 	}
