@@ -33,6 +33,11 @@
 //! adopts what it kept and publishes changes), so they outlive the window;
 //! headless sessions and a window without a daemon run them here.
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::{
+	Arc,
+	atomic::{AtomicBool, Ordering},
+};
 use std::{
 	collections::HashMap,
 	num::NonZeroU32,
@@ -71,6 +76,13 @@ const HEADLESS_ROOM: Room = Room { cpus: 8, memory_mib: 32 * 1024 };
 /// A command running at least this long is announced when it finishes
 /// while its pane is out of sight.
 const LONG_COMMAND: Duration = Duration::from_secs(5);
+/// How soon a window polls again while a pane's output waits
+/// ([`Session::backlogged`]), drawing or not: a window drawing polls each
+/// frame meanwhile, so this paces the panes it gets no frames for (a
+/// window out of sight), whose jobs wake it only as their output starts
+/// and ends.
+#[cfg(not(target_arch = "wasm32"))]
+const BACKLOG_POLL: Duration = Duration::from_millis(250);
 /// How far one keyboard resize step moves a divider (fraction of the
 /// split's area).
 pub const RESIZE_STEP: f32 = 0.05;
@@ -962,6 +974,10 @@ pub struct Session {
 	wake_ready:            bool,
 	/// Routes background results to their owning consumers.
 	pub(crate) woken:      Option<Woken>,
+	/// A wake to poll after [`BACKLOG_POLL`] is on its way
+	/// ([`Self::poll_backlog_later`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	backlog_poll:          Arc<AtomicBool>,
 	/// Where this window started: where tabs start when no pane has a
 	/// directory to inherit and no start folder is set ([`Self::local_home`]).
 	home:                  PathBuf,
@@ -1171,6 +1187,8 @@ impl Session {
 			wake: Wake::Noop,
 			wake_ready: false,
 			woken: None,
+			#[cfg(not(target_arch = "wasm32"))]
+			backlog_poll: Arc::default(),
 			home: dir,
 			fresh: None,
 			launch: Vec::new(),
@@ -3908,15 +3926,39 @@ impl Session {
 		}
 	}
 
-	/// Whether a pane's output waits past the last poll's parse budget, or
-	/// is being parsed in the background ([`Terminal::backlogged`]): the
-	/// window polls again each frame until it has caught up.
+	/// Whether a pane's output waits past the last poll's parse budget, is
+	/// being parsed in the background or was parsed there since the last
+	/// poll ([`Terminal::backlogged`]): the window polls again each frame
+	/// until it has caught up, and without frames every `BACKLOG_POLL`.
 	pub fn backlogged(&self) -> bool {
 		self
 			.panes
 			.iter()
 			.any(|p| p.term.as_ref().is_some_and(Terminal::backlogged))
 			|| self.mirrors_backlogged()
+	}
+
+	/// Wakes the window to poll again after [`BACKLOG_POLL`] while a pane's
+	/// output waits, so what its program raised (a status, a bell, a
+	/// notice) reaches the inbox and the pet then, not when something else
+	/// wakes the window. Nothing in a session without routes (headless,
+	/// whose terminals parse in its polls), nor while such a wake is on its
+	/// way.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn poll_backlog_later(&self) {
+		let Some(woken) = &self.woken else {
+			return;
+		};
+		if !self.backlogged() || self.backlog_poll.swap(true, Ordering::AcqRel) {
+			return;
+		}
+		let armed = Arc::clone(&self.backlog_poll);
+		let wake = woken.tagged(Source::Session);
+		stencil_thread::io(stencil_thread::Qos::User).spawn(async move {
+			tokio::time::sleep(BACKLOG_POLL).await;
+			armed.store(false, Ordering::Release);
+			wake.wake();
+		});
 	}
 
 	/// The files `media` nodes named since the last call, with their pane,
@@ -4313,6 +4355,8 @@ impl Session {
 			changed |= self.agents.poll();
 		}
 		self.release_screens();
+		#[cfg(not(target_arch = "wasm32"))]
+		self.poll_backlog_later();
 		if changed {
 			if !git_changed {
 				self.touch();

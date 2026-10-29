@@ -179,6 +179,7 @@ versions (`src/changelog.rs`).
 - Chats with an agent that gives its tool calls short ids (such as `b1`) no longer stop drawing after one of those calls
 - Subagent cards keep what agents on the current Agent Client Protocol stream between a subagent and its parent, and show a subagent whose work failed as failed instead of done
 - omp's Esc-Esc rewind page in a long session opens with the picked turn in view instead of scrolled somewhere above it
+- An agent finishing or waiting for you while Tern's window is minimized, hidden or covered reaches the needs-attention inbox and the desktop pet right away, instead of only once something else woke the window
 
 #### Carly
 

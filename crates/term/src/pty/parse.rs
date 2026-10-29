@@ -66,9 +66,6 @@ pub(super) struct Parsed {
 	/// Relayed blobs taken from the inbox but not stored yet, each with the
 	/// index in `backlog` before which it is stored (past `cursor`).
 	blobs:             VecDeque<(usize, RelayedBlob)>,
-	/// A background job parsed output the owner has not pumped yet.
-	#[cfg(not(target_arch = "wasm32"))]
-	fresh:             bool,
 }
 
 impl Parsed {
@@ -161,14 +158,7 @@ impl Lease {
 	/// The state of a terminal showing `screen`, parsed on its owner's
 	/// thread.
 	pub(super) fn new(screen: Screen) -> Self {
-		let parsed = Parsed {
-			screen,
-			backlog: Vec::new(),
-			cursor: 0,
-			blobs: VecDeque::new(),
-			#[cfg(not(target_arch = "wasm32"))]
-			fresh: false,
-		};
+		let parsed = Parsed { screen, backlog: Vec::new(), cursor: 0, blobs: VecDeque::new() };
 		Self {
 			state: Arc::new(Mutex::new(parsed)),
 			held: OnceCell::new(),
@@ -214,14 +204,17 @@ impl Lease {
 		self.state.lock_arc()
 	}
 
-	/// Whether output waits to be parsed: past the last pump's budget, or a
-	/// background job parses, waits for the owner's turn to end or has yet
-	/// to start on output pushed.
+	/// Whether the owner has output to take: past the last pump's budget, or
+	/// a background job parses, waits for the owner's turn to end, has yet
+	/// to start on output pushed, or parsed output the owner has not pumped
+	/// (its events wait in the screen).
 	pub(super) fn backlogged(&self) -> bool {
 		#[cfg(not(target_arch = "wasm32"))]
 		if let Some(job) = &self.job {
 			// The inbox too: a job going idle looks there after it says so.
-			return job.phase.load(Ordering::Acquire) != IDLE || job.inbox.pending();
+			return job.phase.load(Ordering::Acquire) != IDLE
+				|| job.fresh.load(Ordering::Acquire)
+				|| job.inbox.pending();
 		}
 		self.get().backlogged()
 	}
@@ -233,7 +226,13 @@ impl Lease {
 	pub(super) fn pump(&mut self, inbox: &Inbox, tee: Option<&mut Tee>) -> bool {
 		#[cfg(not(target_arch = "wasm32"))]
 		if self.job.is_some() {
-			return std::mem::take(&mut self.get_mut().fresh);
+			// Locked for the owner's turn first: whatever the job marked
+			// fresh is in the screen by now.
+			self.get_mut();
+			return self
+				.job
+				.as_ref()
+				.is_some_and(|job| job.fresh.swap(false, Ordering::AcqRel));
 		}
 		let state = self.get_mut();
 		state.take(inbox);
@@ -270,6 +269,7 @@ impl Lease {
 			gate: Mutex::new(()),
 			freed: Condvar::new(),
 			told: AtomicBool::new(false),
+			fresh: AtomicBool::new(false),
 			wake,
 		});
 		*inbox.job.lock() = Arc::downgrade(&job);
@@ -314,6 +314,8 @@ pub(super) struct Job {
 	freed: Condvar,
 	/// The owner was woken in this busy period.
 	told:  AtomicBool,
+	/// It parsed output the owner has not pumped yet ([`Lease::pump`]).
+	fresh: AtomicBool,
 	/// Wakes the owner.
 	wake:  Wake,
 }
@@ -369,7 +371,11 @@ impl Job {
 			let deadline = Instant::now() + JOB_SLICE;
 			let stop = || self.waits.load(Ordering::Relaxed) || Instant::now() >= deadline;
 			let parsed = state.parse(JOB_CHUNK, stop, None);
-			state.fresh |= parsed;
+			if parsed {
+				// Set under the lock, so the owner's pump finds the output in
+				// the screen.
+				self.fresh.store(true, Ordering::Release);
+			}
 			let more = state.backlogged();
 			drop(state);
 			// A waiting owner takes the state before this job can again: the
@@ -465,13 +471,14 @@ impl Job {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-	use std::{fmt::Write as _, time::Duration};
+	use std::{fmt::Write as _, sync::atomic::Ordering, time::Duration};
 
 	use stencil_thread::{Builder, Qos, Wake};
 	use web_time::Instant;
 
+	use super::IDLE;
 	use crate::{
-		Screen,
+		Event, Screen,
 		pty::{Inbox, Silent, Terminal},
 	};
 
@@ -543,5 +550,32 @@ mod tests {
 		}
 		term.pump();
 		assert_eq!(term.screen().scrollback_text(), whole.scrollback_text());
+	}
+
+	/// What the job parsed stays owed to the owner after the job goes idle,
+	/// until a pump takes it: a host that pumps only on wakes and while the
+	/// terminal is backlogged (a window out of sight draws no frames) still
+	/// takes the events that output raised, instead of leaving them in the
+	/// screen until something else wakes it.
+	#[test]
+	fn parsed_output_stays_backlogged_until_pumped() {
+		let inbox = Inbox::new();
+		let mut term = Terminal::remote(Screen::new(40, 10), Box::new(Silent), &inbox);
+		term.parse_in_background(Wake::Noop);
+		let job = term
+			.state
+			.job
+			.clone()
+			.expect("the terminal parses in the background");
+		inbox.push(b"\x07");
+		let deadline = Instant::now() + Duration::from_secs(30);
+		while job.phase.load(Ordering::Acquire) != IDLE {
+			assert!(Instant::now() < deadline, "the job never finished");
+			std::thread::sleep(Duration::from_millis(1));
+		}
+		assert!(term.backlogged(), "the bell waits in the screen");
+		assert!(term.pump());
+		assert!(matches!(term.events()[..], [Event::Bell]));
+		assert!(!term.backlogged());
 	}
 }

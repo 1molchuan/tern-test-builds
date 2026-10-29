@@ -818,7 +818,8 @@ impl Terminal {
 
 	/// Whether output a [`Terminal::pump`] left past its parse budget is
 	/// waiting, or a terminal parsing in the background has output to parse
-	/// still: the host should pump again on its next frame.
+	/// still or parsed output no pump took yet (the events it raised wait in
+	/// the screen): the host should pump again soon, whether or not it draws.
 	#[must_use]
 	pub fn backlogged(&self) -> bool {
 		self.state.backlogged()
