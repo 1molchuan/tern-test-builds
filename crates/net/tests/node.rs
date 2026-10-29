@@ -65,6 +65,57 @@ fn collect(
 	})
 }
 
+/// The quarter megabyte a fresh connection sends first.
+#[cfg(target_os = "linux")]
+const BURST: u64 = 262_159;
+
+/// A fresh loopback connection's first quarter megabyte loses no data
+/// packet, five times over: every GSO batch noq builds at the node
+/// runtime's MTU bound fits one UDP send (`tls::JUMBO_UDP_PAYLOAD`). With a
+/// bound above it, Linux refused the larger batches whole and noq swallowed
+/// the error, so about 30 packets of every burst were lost. Linux only:
+/// noq has no GSO on macOS.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_quarter_megabyte_on_fresh_loopback_connections_loses_no_packet() {
+	for round in 0..5 {
+		let mut nodes = testing::mesh(2, &[support::BENCH]).await;
+		let client = nodes.pop().expect("two nodes");
+		let server = nodes.pop().expect("two nodes");
+		support::serve(
+			server
+				.listen(support::BENCH, ProtocolOpts::default())
+				.expect("listen"),
+		);
+		let conn = timeout(WAIT, client.connect(server.id(), support::BENCH))
+			.await
+			.expect("the connect ends")
+			.expect("connect");
+		let stream = conn.open_stream().await.expect("a stream");
+		timeout(WAIT, support::sink(stream.send, stream.recv, BURST, None))
+			.await
+			.expect("the burst ends");
+		let stencil_net::Conn::Direct(direct) = conn.conn() else {
+			panic!("a direct connection on loopback");
+		};
+		let stats = direct
+			.path_stats(noq::PathId::ZERO)
+			.expect("the handshake's path");
+		let lost = stats.lost_packets.saturating_sub(stats.lost_plpmtud_probes);
+		measure(&format!("burst.round{round}.lost_packets"), lost as f64);
+		measure(&format!("burst.round{round}.mtu"), f64::from(stats.current_mtu));
+		measure(&format!("burst.round{round}.cwnd"), stats.cwnd as f64);
+		assert_eq!(
+			lost, 0,
+			"round {round}: {lost} data packets lost (MTU {}, cwnd {})",
+			stats.current_mtu, stats.cwnd
+		);
+		drop(conn);
+		client.shutdown().await;
+		server.shutdown().await;
+	}
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn three_nodes_serve_three_protocols_and_name_each_other() {
 	let alpns = [P, Q, R];

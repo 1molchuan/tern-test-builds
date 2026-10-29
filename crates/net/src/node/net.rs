@@ -64,7 +64,8 @@ fn server_config(key: &NodeKey, opts: &TlsOpts) -> io::Result<noq::ServerConfig>
 /// The node's direct endpoint, serving `server`: on `direct`, else on
 /// [`DEFAULT_MESH_PORT`] of every address (IPv6 dual-stack, IPv4 when
 /// that fails), its socket buffers raised to [`SOCKET_BUFFER`] and its
-/// datagrams allowed up to [`tls::JUMBO_UDP_PAYLOAD`].
+/// datagrams allowed up to [`tls::JUMBO_UDP_PAYLOAD`] (a bound that keeps
+/// noq's GSO batches within one UDP send).
 ///
 /// # Errors
 /// The address cannot be bound (in use, not this host's), or no tokio
