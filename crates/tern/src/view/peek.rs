@@ -810,7 +810,7 @@ fn select_active(app: &mut Tern) {
 
 // ------------------------------------------------------------------ keys
 
-/// Keys while the overlay has focus: arrows select, Home/End the first or
+/// Keys while the overlay has focus: arrows (or h/j/k/l) select, Home/End the first or
 /// last card, ⏎ (Space) opens, Esc closes; Tab stays in the overlay; ⌃⌥
 /// chords and ⌘ chords go on to the app's shortcuts.
 fn keydown(app: &mut Tern, ev: &mut Event) {
@@ -820,14 +820,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	if ev.mods.meta || ev.mods.ctrl {
 		return;
 	}
-	let arrow = match key {
-		Key::Left => Some(Arrow::Left),
-		Key::Right => Some(Arrow::Right),
-		Key::Up => Some(Arrow::Up),
-		Key::Down => Some(Arrow::Down),
-		_ => None,
-	};
-	let handled = if let Some(arrow) = arrow {
+	let handled = if let Some(arrow) = arrow_of(&key, ev.mods) {
 		move_selection(app, arrow);
 		true
 	} else {
@@ -864,6 +857,23 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	if handled {
 		ev.prevent();
 		ev.stop();
+	}
+}
+
+/// The direction `key` moves the selection: the arrows, or vi's h/j/k/l
+/// without ⌥ or ⇧ (the overlay has no text field for letters to type into).
+fn arrow_of(key: &Key, mods: stencil_ui::Modifiers) -> Option<Arrow> {
+	let letter = !mods.alt && !mods.shift;
+	match key {
+		Key::Left => Some(Arrow::Left),
+		Key::Right => Some(Arrow::Right),
+		Key::Up => Some(Arrow::Up),
+		Key::Down => Some(Arrow::Down),
+		Key::Char('h') if letter => Some(Arrow::Left),
+		Key::Char('j') if letter => Some(Arrow::Down),
+		Key::Char('k') if letter => Some(Arrow::Up),
+		Key::Char('l') if letter => Some(Arrow::Right),
+		_ => None,
 	}
 }
 
@@ -1802,6 +1812,21 @@ pub fn state(app: &Tern) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn h_j_k_l_move_like_the_arrows_but_not_with_option_or_shift() {
+		let none = stencil_ui::Modifiers::default();
+		assert_eq!(arrow_of(&Key::Char('h'), none), Some(Arrow::Left));
+		assert_eq!(arrow_of(&Key::Char('j'), none), Some(Arrow::Down));
+		assert_eq!(arrow_of(&Key::Char('k'), none), Some(Arrow::Up));
+		assert_eq!(arrow_of(&Key::Char('l'), none), Some(Arrow::Right));
+		assert_eq!(arrow_of(&Key::Left, none), Some(Arrow::Left));
+		let alt = stencil_ui::Modifiers { alt: true, ..none };
+		let shift = stencil_ui::Modifiers { shift: true, ..none };
+		assert_eq!(arrow_of(&Key::Char('l'), alt), None);
+		assert_eq!(arrow_of(&Key::Char('L'), shift), None);
+		assert_eq!(arrow_of(&Key::Char('x'), none), None);
+	}
 
 	#[test]
 	fn a_held_swipe_moves_one_level_per_half_swipe_and_clamps() {

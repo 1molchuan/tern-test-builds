@@ -61,7 +61,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `tidy_tab_title` | Tidy tab title | | | |
 | `focus_tabs` | Focus tab list | | | |
 | `peek` | Peek at tabs | ⌃⌥↓ | Ctrl+Alt+↓ | |
-| `mission_control` | Mission Control | ⌃⌥↑ | Ctrl+Alt+↑ | |
+| `mission_control` | Mission Control | ⌃⌥↑ | Ctrl+Alt+↑ | In Mission Control and the tab peek, the arrows or h/j/k/l move the selection, Home/End pick the first or last card, ⏎ or Space opens it, Esc closes |
 | `park_pane` | Park pane | ⌃⇧↓ | Ctrl+Shift+↓ | Takes the focused pane out of its tab into the session's parked panes; its program keeps running. With the parked panes open, closes them |
 | `parked_panes` | Parked panes | ⌃⇧↑ | Ctrl+Shift+↑ | Opens the session's parked panes with the first card selected; open, brings the selected one back beside the focused pane |
 | `inbox` | Show needs-attention inbox | ⇧⌘I | Ctrl+Shift+I | |

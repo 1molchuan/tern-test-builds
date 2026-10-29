@@ -24,6 +24,7 @@ versions (`src/changelog.rs`).
 - Plugins and SDK programs can set `typeahead` on a text field while they cannot read input yet: Tern keeps and shows what is typed into it and sends it once they clear it
 - Files dropped on the New tab button (+) open each in a tab of its own
 - Tabs show a × to close them while the pointer is on them, and on the active tab, in the tab bar and the vertical tab list
+- h/j/k/l move the selection in Mission Control and the tab peek, like the arrow keys
 - Select several tabs to close them together: Shift-click picks every tab from the active one to the one clicked, ⌘-click (Ctrl-click on PCs) adds or removes one, and Close tab (its shortcut, the tab menu, a tab's ×) closes them all
 - Rearrange sessions in the vertical tab list by dragging a session's name, or with Move session up and Move session down in the palette (or ⌥↑ ⌥↓, Alt+↑ Alt+↓ on PCs, on a focused session name); the new order sticks across restarts
 - Settings › Advanced › omp folder can be changed to the omp folder whose themes and theme choice Tern follows; on Android, Tern reads one in shared storage (such as Termux's omp) once you allow all files access there
