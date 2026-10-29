@@ -896,6 +896,11 @@ declare extern type BrowserCx with
 	--- Runs a tern browser op; await in Carly, :next(function(result, err, cx) ... end) in plugins.
 	--- Carly and plugins share the same browser operations; snapshot/state/blocks/events are reads.
 	--- Browser failures resolve with result.error; snapshot never enables Tern's driver/dialog policy.
+	--- {op = "pick", block = id} waits for the user to click an element (Escape cancels):
+	--- ok = {picked = {ref, selector, tag, role, name?, text?, value?, box}, url, title} or
+	--- {cancelled = true, url, title}; act takes picked.ref.
+	--- {op = "open", owner = id, url?, corner?, width?, height?, profile?, show?} answers {block, url};
+	--- show = false opens it parked (never on screen, no focus), live at width x height.
 	function call(self, op: { [string]: any }): Awaitable<BrowserResult>
 end
 

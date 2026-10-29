@@ -1448,6 +1448,15 @@ native page installs the platform's driver delegate.
 array), `dx` and `dy`. It uses trusted input where possible; stale refs fail with
 `not_found`. Carly can use every browser operation with ordinary window-plugin
 capabilities.
+
+`pick` takes `block` and puts its page in element-picker mode: the element
+under the pointer is outlined, a click picks it (the page doesn't see the
+click) and Escape cancels. It answers `{picked, url, title}`, `picked` being
+`{ref, selector, tag, role, name?, text?, value?, box = {x, y, width, height}}`
+(`box` in viewport CSS px, password values masked), or `{cancelled = true,
+url, title}`. `ref` is a snapshot ref, so `act` takes it. A newer `pick` on
+the page cancels a waiting one; navigating ends it with `failed`. Like
+`snapshot`, it never makes the block driven.
 Headless snapshots fail with `failed: a headless session shows no pages`; sync
 `session:read` still supplies URL/title.
 

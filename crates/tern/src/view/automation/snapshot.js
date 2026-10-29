@@ -141,6 +141,97 @@ function(op) {
 		"radio", "combobox", "listbox", "slider", "spinbutton", "switch", "menuitem",
 		"menuitemcheckbox", "menuitemradio", "tab", "treeitem", "option"].includes(role)
 		|| element.tabIndex >= 0 || element.isContentEditable;
+	if (op.op === "pick") {
+		// A newer pick cancels the one still waiting.
+		store.pick?.(null);
+		const selector = element => {
+			const parts = [];
+			for (let current = element; current instanceof Element;
+				current = current.parentElement) {
+				const tag = CSS.escape(current.localName);
+				if (current.id) {
+					const id = "#" + CSS.escape(current.id);
+					if (current.getRootNode().querySelectorAll?.(id).length === 1) {
+						parts.unshift(id);
+						break;
+					}
+				}
+				const parent = current.parentElement;
+				const same = parent ? Array.from(parent.children)
+					.filter(sibling => sibling.localName === current.localName) : [];
+				parts.unshift(same.length > 1
+					? tag + ":nth-of-type(" + (same.indexOf(current) + 1) + ")" : tag);
+				if (!parent) break;
+			}
+			return parts.join(" > ");
+		};
+		const describe = element => {
+			const role = element.getAttribute("role")?.split(/\s+/)[0] || implicit(element);
+			const rect = element.getBoundingClientRect();
+			const picked = {ref: ref(element), selector: selector(element),
+				tag: element.localName, role};
+			const label = name(element, role);
+			if (label) picked.name = label;
+			const text = clip(content(element));
+			if (text) picked.text = text;
+			if ("value" in element && !["button", "link", "option"].includes(role)) {
+				picked.value = element.type === "password" ? "••••" : String(element.value);
+			}
+			picked.box = {x: rect.x, y: rect.y, width: rect.width, height: rect.height};
+			return picked;
+		};
+		return new Promise(resolve => {
+			const box = document.createElement("div");
+			box.style.cssText = "position:fixed;z-index:2147483647;pointer-events:none;"
+				+ "box-sizing:border-box;border:2px solid #3b82f6;"
+				+ "background:rgba(59,130,246,.15);border-radius:2px;display:none;left:0;top:0";
+			(document.body ?? document.documentElement).appendChild(box);
+			let current = null;
+			const target = event => {
+				const element = event.composedPath().find(node => node instanceof Element);
+				return element && element !== box ? element : null;
+			};
+			const show = element => {
+				current = element;
+				if (!element) { box.style.display = "none"; return; }
+				const rect = element.getBoundingClientRect();
+				Object.assign(box.style, {display: "block", left: rect.left + "px",
+					top: rect.top + "px", width: rect.width + "px", height: rect.height + "px"});
+			};
+			const swallow = event => {
+				event.preventDefault();
+				event.stopImmediatePropagation();
+			};
+			const hover = event => show(target(event));
+			const press = event => swallow(event);
+			const click = event => {
+				swallow(event);
+				const element = target(event) ?? current;
+				if (element) finish(element);
+			};
+			const key = event => {
+				if (event.key !== "Escape") return;
+				swallow(event);
+				finish(null);
+			};
+			const listeners = [["pointermove", hover], ["mouseover", hover],
+				["pointerdown", press], ["mousedown", press], ["pointerup", press],
+				["mouseup", press], ["auxclick", press], ["dblclick", press],
+				["contextmenu", press], ["click", click], ["keydown", key]];
+			const finish = element => {
+				for (const [type, listener] of listeners) {
+					removeEventListener(type, listener, true);
+				}
+				box.remove();
+				if (store.pick === finish) store.pick = null;
+				resolve(element && element.isConnected
+					? {picked: describe(element), url: location.href, title: document.title}
+					: {cancelled: true, url: location.href, title: document.title});
+			};
+			for (const [type, listener] of listeners) addEventListener(type, listener, true);
+			store.pick = finish;
+		});
+	}
 	let root = document.body ?? document.documentElement;
 	if (op.root) {
 		try { root = /^e\d+$/.test(op.root) ? lookup(op.root) : document.querySelector(op.root); }

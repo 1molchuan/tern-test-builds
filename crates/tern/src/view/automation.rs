@@ -26,6 +26,8 @@
 //!
 //! `snapshot` reads the DOM in an isolated world, preserving document-local
 //! element refs for `act` (click/fill/press/select/check/uncheck/hover/scroll).
+//! `pick` waits in the same world for the user to click an element (Escape
+//! cancels) and answers its ref, selector, role, name, text and box.
 //! Like `state` and `blocks`, it never enables Tern's driving or dialog
 //! policy. Lua `events` only reads an existing ring; daemon `events` retains
 //! its original behavior of arming reports. Native eval still installs the
@@ -505,6 +507,10 @@ fn on_block(app: &mut Tern, to: &To, block: u64, name: &str, op: &Json) -> Optio
 		"state" => Some(Ok(state(app, block, node))),
 		"snapshot" => snapshot(app, &target, op).err().map(Err),
 		"act" => act(app, &target, op).err().map(Err),
+		"pick" => {
+			pick(app, &target);
+			None
+		},
 		"goto" => Some(goto(app, block, op)),
 		"nav" => Some(nav(app, node, op)),
 		"viewport" => Some(viewport(app, block, op)),
@@ -612,6 +618,17 @@ fn snapshot(app: &mut Tern, target: &Target<'_>, op: &Json) -> Result<(), Fail> 
 		.waiting
 		.insert(id, Waiting::Read { to: target.to.clone(), block: target.block });
 	Ok(())
+}
+
+/// Puts the page in element-picker mode (hover highlights, a click picks,
+/// Escape cancels) without making the block driven; answers the picked
+/// element's snapshot ref or `{cancelled: true}`. A newer pick on the page
+/// cancels a waiting one.
+fn pick(app: &mut Tern, target: &Target<'_>) {
+	let id = app.automation.web.call(target.node, dom_call(&json!({ "op": "pick" })));
+	app.automation
+		.waiting
+		.insert(id, Waiting::Read { to: target.to.clone(), block: target.block });
 }
 
 /// Resolves a stable ref before dispatching trusted native input.

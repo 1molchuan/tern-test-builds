@@ -173,6 +173,9 @@ act uses a snapshot ref: {op:\"act\",block,action,ref,text?,keys?,dx?,dy?}.
 Actions: click, fill (text), press (keys: a chord or array, e.g. \"Meta+a\"),
 select (text: option value), check, uncheck, hover, scroll (dy defaults 600).
 It returns {done:true,url,title}; a stale ref answers not_found.
+pick waits for the user to click an element of the page ({op:\"pick\",block};
+Escape cancels) and answers {picked:{ref,selector,tag,role,name?,text?,value?,
+box},url,title} or {cancelled:true,url,title}; act takes the picked ref.
 Both snapshot and act use native page calls: headless returns failed, other
 unsupported platforms return unsupported. Native calls install the platform
 browser driver even for a snapshot.",

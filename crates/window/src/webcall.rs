@@ -39,6 +39,7 @@
 //! |---|---|---|
 //! | `snapshot` | `block`, optional caps/root/format below | `{url,title,tree\|text,more,frames}` |
 //! | `act` | `block`, `action`, `ref`, action arguments below | `{done:true,url,title}` |
+//! | `pick` | `block` | `{picked,url,title}` or `{cancelled:true,url,title}` |
 //!
 //! Snapshot accepts `root` (ref/CSS), `depth`, `nodes` (400, max 3000),
 //! `mode` (`outline`/`text`) and `format` (`tree`/`text`); defaults are
@@ -47,6 +48,8 @@
 //! require `text` (select's option value), press requires `keys` (a chord
 //! or chord array), scroll accepts `dx`/`dy` (default 0/600 CSS px).
 //! Stale refs answer `not_found`.
+//! Pick waits for a user click (Escape cancels); `picked` is
+//! `{ref,selector,tag,role,name?,text?,value?,box}`, its ref good for `act`.
 //!
 //! `snapshot` does not enable Tern dialog handling or create a driven-block
 //! entry. Any native eval still installs the platform driver. Refs survive
