@@ -4700,6 +4700,48 @@ fn a_screen_reveal_scrolls_to_a_block_its_window_left_out() {
 }
 
 #[test]
+fn a_screen_reveal_near_the_end_reaches_a_block_its_neighbours_outgrew() {
+	// The rewind page opening on a long session's last turns: by the
+	// blocks' estimates the turn sits within the last screenful, but the
+	// blocks mounted there measure far taller, and anchoring the line above
+	// them pushed the turn out of the window for good.
+	let mut pane = Pane::new();
+	pane.app.ui.add_sheet(
+		"screen.css",
+		".sf-main{height:500px;overflow-y:auto}.sf-main>.sf{min-height:300px}",
+	);
+	pane
+		.screen
+		.feed(&apc("o", &json!({"id": "s2", "mode": "screen"})));
+	let blocks: Vec<Value> = (0..200)
+		.map(|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}")}}))
+		.collect();
+	pane.screen.feed(&apc(
+		"f",
+		&json!({"sf": "s2", "s": 1, "ops": [
+			["add", "main", "s2", null, {"id": "main", "k": "col", "c": blocks}],
+			["reveal", "t196", "start"],
+		]}),
+	));
+	let main = {
+		let ui = &pane.app.ui;
+		ui.nodes
+			.iter()
+			.map(|(id, _)| id)
+			.find(|&id| ui.is_attached(id) && ui.has_class(id, "sf-main"))
+			.expect("main is drawn")
+	};
+	pane.app.ui.set_lazy(true);
+	for _ in 0..4 {
+		pane.sync();
+	}
+	let el = pane.el("t196").expect("the revealed block is drawn");
+	let ui = &pane.app.ui;
+	let at = ui.offset_in(el, main)[1] - ui.node(main).scroll[1];
+	assert!(at.abs() < 1.0, "the block sits at the top: {at}");
+}
+
+#[test]
 fn a_picker_update_does_not_regrow_its_bars() {
 	let mut pane = Pane::new();
 	let item = |ctx: f64| json!([{"id": "a", "label": "Agent", "facts": {"ctx": ctx}}]);

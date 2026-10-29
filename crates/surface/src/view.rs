@@ -873,7 +873,7 @@ pub struct State {
 	/// Last `scroll` serial handled; `None` until the first sync, which
 	/// takes a request made before this view existed as handled.
 	scroll:             Option<u64>,
-	/// A screen surface's last `reveal` while its node waits to be mounted
+	/// A screen surface's last `reveal` while its node waits to be drawn
 	/// ([`repin`]): the node and where it lands.
 	pin:                Option<(String, ScrollBlock)>,
 	/// Focused node drawn.
@@ -1876,7 +1876,7 @@ impl View {
 		changed |= kinds::chrome::lift(&mut cx);
 		scroll(&mut cx);
 		cx.st.images.prune(cx.ui, env.surfaces);
-		repin(cx.ui, cx.st);
+		repin(&mut cx);
 		changed |= find::fit(&mut cx);
 		cx.st.settled = (cx.ui.generation() == at).then_some((at, surface.doc().version()));
 		changed
@@ -4382,27 +4382,12 @@ fn reveal<A: HasUi>(cx: &mut Cx<'_, A>) {
 		return;
 	}
 	if surface.mode() == SurfaceMode::Screen {
-		seek(cx, &r.id, block);
 		cx.st.pin = Some((r.id.clone(), block));
 		return;
 	}
 	cx.st
 		.out
 		.push(Output::Reveal { id: r.id.clone(), at: r.at });
-}
-
-/// Brings a screen surface's `reveal` node that `main` left unmounted
-/// into view: scrolls `main` to its block's place as the engine holds it
-/// ([`stencil_ui::Document::reveal_item`]), which the next layout mounts
-/// and [`repin`] then aligns exactly.
-fn seek<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, block: ScrollBlock) {
-	if cx.st.nodes.contains_key(id) {
-		return;
-	}
-	let Some(index) = State::block_index(cx.doc(), id) else {
-		return;
-	};
-	cx.ui.reveal_item(cx.st.regions[0], index, block);
 }
 
 /// Handles a new `scroll` request, after the fits so heights are current:
@@ -4465,14 +4450,32 @@ fn scroll<A: HasUi>(cx: &mut Cx<'_, A>) {
 /// Scrolls a screen surface's `main` to its pinned `reveal` node once it
 /// is drawn, after the fits, and lets it go: scroll anchoring holds it in
 /// view as blocks above it settle to their heights.
-fn repin<A: 'static>(ui: &mut Ui<A>, st: &mut State) {
-	let Some((id, block)) = st.pin.take() else {
+///
+/// Until then, while `main`'s window leaves the node's block out, scrolls
+/// to the block's place as the engine holds it
+/// ([`stencil_ui::Document::reveal_item`]) for the next layout to mount,
+/// again after every fit: the blocks a seek mounts trade their estimated
+/// heights for measured ones while anchoring holds the line above them,
+/// moving the block away from where it was sought (on a long session, past
+/// the window). A node gone from the document, or not drawn by its mounted
+/// block, lets go.
+fn repin<A: HasUi>(cx: &mut Cx<'_, A>) {
+	let Some((id, block)) = cx.st.pin.take() else {
 		return;
 	};
-	match st.nodes.get(&id).map(|m| m.el) {
-		Some(el) => ui.scroll_into_view(el, block),
-		None => st.pin = Some((id, block)),
+	if let Some(el) = cx.st.nodes.get(&id).map(|m| m.el) {
+		cx.ui.scroll_into_view(el, block);
+		return;
 	}
+	let main = cx.st.regions[0];
+	let Some(index) = State::block_index(cx.doc(), &id) else {
+		return;
+	};
+	if cx.ui.mounted_items(main).contains(&index) {
+		return;
+	}
+	cx.ui.reveal_item(main, index, block);
+	cx.st.pin = Some((id, block));
 }
 
 /// Takes `main`'s spacing ([`spacing`]) and width from the layout as it

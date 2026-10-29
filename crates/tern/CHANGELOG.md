@@ -174,6 +174,7 @@ versions (`src/changelog.rs`).
 - Todo phase titles and the todo above the composer no longer cut off the bottoms of letters like p and g
 - Chats with an agent that gives its tool calls short ids (such as `b1`) no longer stop drawing after one of those calls
 - Subagent cards keep what agents on the current Agent Client Protocol stream between a subagent and its parent, and show a subagent whose work failed as failed instead of done
+- omp's Esc-Esc rewind page in a long session opens with the picked turn in view instead of scrolled somewhere above it
 
 #### Carly
 
