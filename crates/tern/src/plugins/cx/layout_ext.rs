@@ -187,7 +187,7 @@ pub(super) fn methods<'a, M: UserDataMethods<LayoutCx<'a>>>(methods: &mut M) {
 			}
 			// Its glance size; focusing still grows it.
 			let px = size.map(|want| crate::view::pip::requested_size(&app, pane, want));
-			let unsized = match px {
+			let not_sized = match px {
 				Some(Ok(px)) => {
 					app.session.resize_pip(pane, px, false);
 					None
@@ -197,7 +197,7 @@ pub(super) fn methods<'a, M: UserDataMethods<LayoutCx<'a>>>(methods: &mut M) {
 			};
 			let focus = app.session.pip(pane).map(|p| p.owner);
 			finish(&mut app, shown, focus.filter(|_| reveal));
-			Ok((true, unsized))
+			Ok((true, not_sized))
 		},
 	);
 	methods.add_method(
@@ -769,13 +769,12 @@ mod tests {
 		assert_eq!((pip.owner, pip.corner), (left, Corner::TopLeft));
 		assert_eq!(pip.size.0, (0.4 * sw).round());
 
-		// Moving it again: the size alone changes, its corner stays.
-		app.render();
-		let (cw, _) = crate::view::stage::cell(&app).expect("a measured cell");
-		float(&mut app, "nil", "{60, 12}").expect("terminal cells");
+		// Moving it again: the size alone changes, its corner stays. (Sizes
+		// in terminal cells: `pip::tests`, since this window measures no grid.)
+		float(&mut app, "nil", "{0.3, 0.3}").expect("a new share");
 		let pip = app.session.pip(right).expect("still floats");
 		assert_eq!(pip.corner, Corner::TopLeft);
-		assert_eq!(pip.size.0, (60.0 * cw).round().max(crate::layout::MIN_SIZE.0));
+		assert_eq!(pip.size.0, (0.3 * sw).round());
 
 		for bad in ["{0, 1}", "{0.5}", "{-2, 10}"] {
 			float(&mut app, "nil", bad).expect_err(bad);
