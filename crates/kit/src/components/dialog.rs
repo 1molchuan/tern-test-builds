@@ -29,7 +29,7 @@
 
 use std::rc::Rc;
 
-use stencil_icons::Icon;
+use stencil_icons::{AnyIcon, Icon, IconSet};
 use stencil_ui::{Component, Event, EventKind, HasUi, Key, NodeId, Tag, Ui};
 
 use super::{Segmented, SegmentedHandle};
@@ -94,7 +94,7 @@ pub struct Dialog<A: 'static> {
 	/// Line under the title (`--t3`).
 	subtitle: Option<String>,
 	/// Icon tile before the title.
-	icon:     Option<Icon>,
+	icon:     Option<AnyIcon>,
 	/// Width.
 	size:     DialogSize,
 	/// Header tabs: `(value, label)` pairs, the current value, the callback.
@@ -140,8 +140,8 @@ impl<A: 'static> Dialog<A> {
 
 	/// Shows `icon` in a tinted tile before the title.
 	#[must_use]
-	pub const fn icon(mut self, icon: Icon) -> Self {
-		self.icon = Some(icon);
+	pub fn icon(mut self, icon: impl IconSet) -> Self {
+		self.icon = Some(icon.any());
 		self
 	}
 
@@ -511,7 +511,7 @@ impl<A: HasUi> Dialog<A> {
 		});
 		let run = primary;
 		ui.on(card, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
-			let Some(key) = ev.key.clone() else {
+			let Some(key) = ev.key else {
 				return;
 			};
 			let chord = ev.mods.meta || ev.mods.ctrl;

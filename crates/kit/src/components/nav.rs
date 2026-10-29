@@ -3,11 +3,11 @@
 
 use std::rc::Rc;
 
-use stencil_icons::Icon;
+use stencil_icons::{AnyIcon, Icon, IconSet};
 use stencil_ui::{Child, Component, Document, Handle, HasUi, IntoChild, NodeId, Ui, ui};
 
 /// A group action button in the head (`span.act`): icon, `aria-label`, `title`.
-type Action = (Icon, String, String);
+type Action = (AnyIcon, String, String);
 /// A shared action callback.
 type OnAction<A> = Rc<dyn Fn(&mut A)>;
 /// A shared collapse callback (`true`: now collapsed).
@@ -60,8 +60,8 @@ impl<A: 'static> NavGroup<A> {
 
 	/// Adds a head action button: icon, `aria-label`, `title`.
 	#[must_use]
-	pub fn action(mut self, action: (Icon, &str, &str)) -> Self {
-		self.action = Some((action.0, action.1.to_owned(), action.2.to_owned()));
+	pub fn action(mut self, action: (impl IconSet, &str, &str)) -> Self {
+		self.action = Some((action.0.any(), action.1.to_owned(), action.2.to_owned()));
 		self
 	}
 
@@ -184,7 +184,7 @@ pub struct NavRow<A: 'static> {
 	/// `data-id` (empty: none).
 	id:    String,
 	/// Leading icon.
-	icon:  Option<Icon>,
+	icon:  Option<AnyIcon>,
 	/// Label text.
 	label: String,
 	/// Trailing meta content.
@@ -207,8 +207,8 @@ impl<A: 'static> NavRow<A> {
 
 	/// Sets the leading icon.
 	#[must_use]
-	pub const fn icon(mut self, icon: Icon) -> Self {
-		self.icon = Some(icon);
+	pub fn icon(mut self, icon: impl IconSet) -> Self {
+		self.icon = Some(icon.any());
 		self
 	}
 

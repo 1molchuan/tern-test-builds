@@ -1,57 +1,36 @@
 [package]
 name = "stencil-kit"
-description = "Stencil design system: theme tokens, fonts, motion, reusable components built on `stencil-ui` (icons: `stencil-icons`, math: `stencil-math`) and syntect code highlighting."
+description = "Stencil widgets: motion and reusable components built on `stencil-ui`, styled through a theme pack's tokens (icons: `stencil-icons`)."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 authors.workspace = true
 
+[features]
+# Serde derives on the caret's settings (`caret::{CaretShape, Trail, Pulse}`).
+serde = ["dep:serde"]
+
 [dependencies]
-bevy_mikktspace.workspace = true
-flume.workspace = true
-bytemuck.workspace = true
-glam.workspace = true
 jiff.workspace = true
-parking_lot.workspace = true
-resvg.workspace = true
 rustc-hash.workspace = true
-serde.workspace = true
-# Browser views: Google's predicted searches (`browser::predictions`).
+serde = { workspace = true, optional = true }
+# Browser views: a search engine's predicted searches (`browser::predictions`).
 serde_json.workspace = true
-stencil-color.workspace = true
-stencil-diagram.workspace = true
+stencil-effects.workspace = true
 stencil-icons.workspace = true
 stencil-image.workspace = true
-stencil-markdown.workspace = true
-stencil-math.workspace = true
-stencil-mesh.workspace = true
-stencil-thread.workspace = true
 stencil-ui.workspace = true
-tiny-skia.workspace = true
+stencil-webview.workspace = true
 tracing.workspace = true
-usvg.workspace = true
-
-# Syntax highlighting (`highlight`): Oniguruma does not build for wasm32.
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-syntect.workspace = true
 
 [dev-dependencies]
 png.workspace = true
 serde_json.workspace = true
-
-# build.rs precompiles the grammar set (bat's + vendored syntaxes).
-[build-dependencies]
-syntect.workspace = true
-two-face.workspace = true
-# Unused: the runtime features of syntect's, merman's and cssparser's
-# build-time dependencies, so they build once ("One build", workspace
-# manifest).
-crc32fast.workspace = true
-phf.workspace = true
-phf_shared.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-simd-adler32.workspace = true
+# The gallery's content page (`examples/gallery.rs`).
+stencil-diagram-view.workspace = true
+stencil-highlight.workspace = true
+stencil-markdown-view.workspace = true
+stencil-theme-geist.workspace = true
 
 [lints]
 workspace = true

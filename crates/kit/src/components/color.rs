@@ -401,7 +401,7 @@ impl<A: HasUi> ColorPicker<A> {
 			if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
 				return;
 			}
-			let Some(key) = ev.key.clone() else {
+			let Some(key) = ev.key else {
 				return;
 			};
 			if key == Key::Escape {

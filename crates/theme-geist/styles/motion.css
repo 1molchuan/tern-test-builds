@@ -27,12 +27,6 @@
 	}
 }
 
-@media (prefers-reduced-transparency: reduce) {
-	.xp-shell {
-		background: rgb(from var(--xp-bg) r g b / 100%) !important;
-	}
-}
-
 @media (prefers-contrast: more) {
 	:root {
 		--t1: light-dark(#000, #fff) !important;

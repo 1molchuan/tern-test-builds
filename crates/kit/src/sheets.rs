@@ -1,43 +1,43 @@
-//! The design system's stylesheets (`styles/*.css`) and how apps add theirs:
-//! the cascade orders sheets as they are added, so a later sheet's rule beats
+//! The widgets' stylesheets (`styles/*.css`) and how apps add theirs: the
+//! cascade orders sheets as they are added, so a later sheet's rule beats
 //! an earlier one's of equal specificity.
+//!
+//! The sheets style kit's widgets through a theme's tokens (`var(--…)`,
+//! [`crate::ThemePack`]). Each is a constant so an app whose own sheets sit
+//! between them can list its whole cascade ([`crate::install_with`]).
 
 use stencil_ui::{Sheet, sheet};
 
-/// The design-system sheets in cascade order.
-///
-/// Fonts, theme tokens and base elements, and the rules behind kit's
-/// components (shell controls, nav and badges, markdown / diagram views,
-/// palette and toast, reduced motion, docked tree, tooltips, dock, syntax
-/// highlighting tokens, markdown beyond the prototype, preferences, browser
-/// views, data grid, form controls, scoped dialogs and forms, split views).
-/// The prototype's page-specific sheets (canvas, sheets, tiles, review, …)
-/// belong to `stencil-app`, which slots them between these
-/// ([`crate::install_with`]).
+/// Mermaid diagrams' SVG (`.mmd`).
+pub const MERMAID: Sheet = sheet!("mermaid.css", "../styles/mermaid.css");
+/// Toasts.
+pub const TOAST: Sheet = sheet!("toast.css", "../styles/toast.css");
+/// Trees and the docked tree pane.
+pub const TREE: Sheet = sheet!("tree.css", "../styles/tree.css");
+/// Tooltips.
+pub const TOOLTIP: Sheet = sheet!("tooltip.css", "../styles/tooltip.css");
+/// Syntax highlighting tokens.
+pub const HIGHLIGHT: Sheet = sheet!("highlight.css", "../styles/highlight.css");
+/// Markdown views.
+pub const MARKDOWN: Sheet = sheet!("markdown.css", "../styles/markdown.css");
+/// The preferences page.
+pub const PREFS: Sheet = sheet!("prefs.css", "../styles/prefs.css");
+/// Browser views.
+pub const BROWSER: Sheet = sheet!("browser.css", "../styles/browser.css");
+/// The data grid.
+pub const GRID: Sheet = sheet!("grid.css", "../styles/grid.css");
+/// Form controls.
+pub const CONTROLS: Sheet = sheet!("controls.css", "../styles/controls.css");
+/// Scoped dialogs and forms.
+pub const DIALOG: Sheet = sheet!("dialog.css", "../styles/dialog.css");
+/// Split views.
+pub const SPLIT: Sheet = sheet!("split.css", "../styles/split.css");
+
+/// The widget sheets in cascade order, after a theme's tokens and skins
+/// ([`crate::install`]).
 pub const SHEETS: &[Sheet] = &[
-	sheet!("fonts.css", "../styles/fonts.css"),
-	sheet!("theme.css", "../styles/theme.css"),
-	sheet!("shell.css", "../styles/shell.css"),
-	sheet!("sidebar.css", "../styles/sidebar.css"),
-	sheet!("expanded.css", "../styles/expanded.css"),
-	sheet!("mermaid.css", "../styles/mermaid.css"),
-	sheet!("diagram.css", "../styles/diagram.css"),
-	sheet!("palette.css", "../styles/palette.css"),
-	sheet!("motion.css", "../styles/motion.css"),
-	sheet!("toast.css", "../styles/toast.css"),
-	sheet!("statusbar.css", "../styles/statusbar.css"),
-	sheet!("tree.css", "../styles/tree.css"),
-	sheet!("navigator.css", "../styles/navigator.css"),
-	sheet!("tooltip.css", "../styles/tooltip.css"),
-	sheet!("dock.css", "../styles/dock.css"),
-	sheet!("highlight.css", "../styles/highlight.css"),
-	sheet!("markdown.css", "../styles/markdown.css"),
-	sheet!("prefs.css", "../styles/prefs.css"),
-	sheet!("browser.css", "../styles/browser.css"),
-	sheet!("grid.css", "../styles/grid.css"),
-	sheet!("controls.css", "../styles/controls.css"),
-	sheet!("dialog.css", "../styles/dialog.css"),
-	sheet!("split.css", "../styles/split.css"),
+	MERMAID, TOAST, TREE, TOOLTIP, HIGHLIGHT, MARKDOWN, PREFS, BROWSER, GRID, CONTROLS, DIALOG,
+	SPLIT,
 ];
 
 /// Adds `sheets` to `ui` in order, after every sheet so far.

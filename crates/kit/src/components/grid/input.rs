@@ -492,7 +492,7 @@ impl Grid {
 		if ev.target != self.root {
 			return;
 		}
-		let Some(key) = ev.key.clone() else {
+		let Some(key) = ev.key else {
 			return;
 		};
 		let mods = ev.mods;
@@ -566,7 +566,7 @@ impl Grid {
 	/// Keys in the inline editor: ⏎ commits, Tab commits and moves, Esc
 	/// cancels.
 	fn editor_key<A: 'static>(&mut self, ui: &mut Ui<A>, model: &mut dyn GridModel, ev: &mut Event) {
-		let Some(key) = ev.key.clone() else {
+		let Some(key) = ev.key else {
 			return;
 		};
 		let Some(at) = self.editor.pos else {

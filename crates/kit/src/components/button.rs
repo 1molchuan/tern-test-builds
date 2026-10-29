@@ -1,6 +1,6 @@
 //! Buttons: text buttons (`.btn`) and icon buttons (`.icon-btn`).
 
-use stencil_icons::Icon;
+use stencil_icons::{AnyIcon, IconSet};
 use stencil_ui::{Component, Handle, NodeId, Tag, Ui};
 
 /// A text button: `<button class="btn [sm] [quiet] [accent] [on]"
@@ -14,7 +14,7 @@ pub struct Button {
 	/// Label text.
 	label:  String,
 	/// Leading icon.
-	icon:   Option<Icon>,
+	icon:   Option<AnyIcon>,
 	/// Small variant.
 	sm:     bool,
 	/// Quiet variant.
@@ -37,8 +37,8 @@ impl Button {
 
 	/// Sets the leading icon.
 	#[must_use]
-	pub const fn icon(mut self, icon: Option<Icon>) -> Self {
-		self.icon = icon;
+	pub fn icon(mut self, icon: Option<impl IconSet>) -> Self {
+		self.icon = icon.map(IconSet::any);
 		self
 	}
 
@@ -151,7 +151,7 @@ pub fn title_name(title: &str) -> &str {
 #[derive(Clone, Debug, Default)]
 pub struct IconButton {
 	/// The icon.
-	icon:  Icon,
+	icon:  AnyIcon,
 	/// Accessible name (`aria-label`).
 	label: Option<String>,
 	/// Tooltip.
@@ -161,8 +161,8 @@ pub struct IconButton {
 impl IconButton {
 	/// Sets the icon.
 	#[must_use]
-	pub const fn icon(mut self, icon: Icon) -> Self {
-		self.icon = icon;
+	pub fn icon(mut self, icon: impl IconSet) -> Self {
+		self.icon = icon.any();
 		self
 	}
 

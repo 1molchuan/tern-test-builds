@@ -286,7 +286,7 @@ impl<A: HasUi> Component<A> for Split<A> {
 			let ui = app.ui();
 			let f = handle.fraction(ui);
 			let (.., own) = along(ui);
-			let next = match (ev.key.clone(), col) {
+			let next = match (ev.key, col) {
 				(Some(Key::Left), false) | (Some(Key::Up), true) => f - step,
 				(Some(Key::Right), false) | (Some(Key::Down), true) => f + step,
 				(Some(Key::Home), _) => 0.0,

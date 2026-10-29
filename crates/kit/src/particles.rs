@@ -6,10 +6,30 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use stencil_ui::{
-	Document, NodeId,
-	particles::{ParticleConfig, ParticleSystem},
-};
+use stencil_effects::particles::{ParticleConfig, ParticleSystem};
+use stencil_ui::{Document, NodeId};
+
+/// Starts an expanding dust composition. Keep the returned handle to cancel,
+/// retrigger, burst or seek it; the painter remains mounted after completion.
+pub fn poof(doc: &mut Document, node: NodeId, seed: u64) -> ParticleEmitter {
+	let emitter = ParticleEmitter::attach(doc, node, ParticleConfig::poof(seed));
+	emitter.trigger(doc);
+	emitter
+}
+
+/// Starts upward ballistic sparks, additively composited into the surface.
+pub fn sparks(doc: &mut Document, node: NodeId, seed: u64) -> ParticleEmitter {
+	let emitter = ParticleEmitter::attach(doc, node, ParticleConfig::sparks(seed));
+	emitter.trigger(doc);
+	emitter
+}
+
+/// Starts a finite seeded celebration of colored, fluttering confetti.
+pub fn confetti(doc: &mut Document, node: NodeId, seed: u64) -> ParticleEmitter {
+	let emitter = ParticleEmitter::attach(doc, node, ParticleConfig::confetti(seed));
+	emitter.trigger(doc);
+	emitter
+}
 
 /// Cloneable trigger/cancel handle. Removing the node drops its frame requests
 /// without a callback or timer needing cancellation.

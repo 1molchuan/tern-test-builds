@@ -19,9 +19,9 @@
 //! its web view again there.
 //!
 //! The page area is the element the window's web view fills
-//! ([`Document::embed_web`](stencil_ui::Document::embed_web)); under it, and
-//! on its own headless where there is no web view, a card shows the page's
-//! title and address. The window's driver (`stencil_window::DocWindow`)
+//! ([`Document::embed_web`](stencil_webview::WebDocument::embed_web)); under
+//! it, and on its own headless where there is no web view, a card shows the
+//! page's title and address. The window's driver (`stencil_window::DocWindow`)
 //! creates, places, hides, navigates and focuses the native view; what the
 //! page reports reaches the view as `WebView` events and becomes its
 //! [`Page`]: title, address, loading bar, history buttons, failure note.
@@ -40,16 +40,20 @@
 //! of the view (a thumbnail) waits for it, since the native page never
 //! shows in one.
 //!
-//! The address field loads what it holds on ↵ ([`target`]: an address, else
-//! a Google search; the same address reloads), Esc puts the page's address
-//! back, and either way the page takes keyboard focus again. ⌘L is the app's
-//! shortcut: it calls [`BrowserView::focus_address`]. While the user types,
-//! the searches Google predicts for the text list under the field
+//! Where typed text may go is the host's [`BrowserPolicy`]
+//! ([`BrowserHost::policy`]): a search engine and a suggestion service, or
+//! (the default) neither, so the field loads addresses only. The address
+//! field loads what it holds on ↵ ([`BrowserPolicy::target`]: an address,
+//! else a search where the policy has a search engine; the same address
+//! reloads), Esc puts the page's address back, and either way the page takes
+//! keyboard focus again. ⌘L is the app's shortcut: it calls
+//! [`BrowserView::focus_address`]. While the user types, the searches the
+//! policy's suggestion service predicts for the text list under the field
 //! (`.pop.kit-web-sugg`, cutting through the page): the host fetches them
-//! ([`BrowserHost::predict`], [`predict_url`], [`predictions`]) and hands
-//! them back ([`BrowserView::predicted`]); ↓↑ move through them, the field
-//! showing the highlighted one, a click or ↵ loads it and Esc closes the
-//! list. [`BrowserView::inspect`]
+//! ([`BrowserHost::predict`], [`BrowserPolicy::predict_url`],
+//! [`predictions`]) and hands them back ([`BrowserView::predicted`]); ↓↑
+//! move through them, the field showing the highlighted one, a click or ↵
+//! loads it and Esc closes the list. [`BrowserView::inspect`]
 //! opens the page's Web Inspector, in a window of its own where the platform
 //! has one, else where [`BrowserHost::inspector`] shows it. A mouse's back and
 //! forward side buttons anywhere over the view move through the page's
@@ -67,11 +71,11 @@
 //! [`BrowserView::show`] after applying the reports itself. Policy stays
 //! with the app: a web view draws above everything the document draws, so
 //! the app hides it while its overlays cover the page
-//! ([`Document::set_web_hidden`](stencil_ui::Document::set_web_hidden) on
-//! [`BrowserView::page`]) and says when the page should have keyboard focus
-//! ([`Document::web_focus`](stencil_ui::Document::web_focus)). The page
+//! ([`Document::set_web_hidden`](stencil_webview::WebDocument::set_web_hidden)
+//! on [`BrowserView::page`]) and says when the page should have keyboard focus
+//! ([`Document::web_focus`](stencil_webview::WebDocument::web_focus)). The page
 //! taking focus itself (a click into it, which the native view keeps from
-//! the document) bubbles from the page area as a `WebView` event
+//! the document) bubbles from the page area as a `Native` event
 //! ([`WebEvent::Focus`]), where an app with several views makes that one the
 //! active one.
 //!
@@ -111,21 +115,17 @@ use serde_json::Value as Json;
 use stencil_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, Key, NodeId, PaintCx, Painter, PointerButton, ScrollPhase,
-	SwipeDirection, SwipeKind, Ui, WebEvent, WebInspector, WebNav, WebProfile,
+	SwipeDirection, SwipeKind, Ui,
 	css::{Length, Property as P},
 	gfx, ui,
 };
+use stencil_webview::{WebDocument as _, WebEvent, WebInspector, WebNav, WebProfile};
 
 /// What a blank page is called until it shows one.
 const BLANK: &str = "New page";
 /// How long a thawed view keeps its still under the native view (ms): one
 /// 60 Hz refresh, so the still goes the frame after the page shows again.
 const RELEASE_MS: f64 = 1000.0 / 60.0;
-/// Where text that is not an address is looked up: Google.
-const SEARCH: &str = "https://www.google.com/search?q=";
-/// Where Google predicts the searches starting with a text, answering in
-/// the `OpenSearch` suggestions format ([`predictions`]).
-const PREDICT: &str = "https://www.google.com/complete/search?client=firefox&q=";
 /// The predicted searches the address field lists at most.
 const PREDICTIONS: usize = 8;
 
@@ -155,13 +155,13 @@ pub struct Page {
 	/// user can do about it, which the view shows.
 	pub media_hint:   Option<String>,
 	/// The website data store the page keeps its cookies, storage and
-	/// caches in ([`Document::set_web_profile`](stencil_ui::Document::set_web_profile)):
+	/// caches in ([`Document::set_web_profile`](stencil_webview::WebDocument::set_web_profile)):
 	/// another one makes the web view again there, loading the address
 	/// afresh.
 	pub profile:      WebProfile,
 	/// The zoom the user gave the page (1: none), on top of any the app
 	/// applies; the app sets the product
-	/// ([`Document::set_web_page_zoom`](stencil_ui::Document::set_web_page_zoom)).
+	/// ([`Document::set_web_page_zoom`](stencil_webview::WebDocument::set_web_page_zoom)).
 	pub zoom:         f32,
 	/// How many times the page was sent somewhere ([`Page::navigate`],
 	/// [`Page::move_to`]), not counting where it went on its own (redirects,
@@ -314,25 +314,54 @@ pub fn address(input: &str) -> Option<String> {
 	name.contains('.').then(|| format!("https://{text}"))
 }
 
-/// What the address field loads for `input`: its [`address`], else a web
-/// search for it; `None` when it is blank.
-pub fn target(input: &str) -> Option<String> {
-	let text = input.trim();
-	if text.is_empty() {
-		return None;
+/// Where a browser view's address field may send what is typed into it
+/// ([`BrowserHost::policy`]). The default sends it nowhere: text that is no
+/// address loads nothing and no searches are predicted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BrowserPolicy {
+	/// The search engine's URL, which text that is no address is appended
+	/// to (form-encoded) to search for it; `None`: such text loads nothing.
+	pub search_url:  Option<&'static str>,
+	/// The suggestion service's URL, which typed text is appended to
+	/// (form-encoded) for the searches it predicts, answered in the
+	/// `OpenSearch` suggestions format ([`predictions`]); `None`: nothing is
+	/// predicted.
+	pub suggest_url: Option<&'static str>,
+}
+
+impl BrowserPolicy {
+	/// What the address field loads for `input`: its [`address`], else a
+	/// search for it on [`Self::search_url`]; `None` when it is blank, or no
+	/// address without a search engine.
+	pub fn target(&self, input: &str) -> Option<String> {
+		let text = input.trim();
+		if text.is_empty() {
+			return None;
+		}
+		address(text).or_else(|| self.search_url.map(|base| with_query(base, text)))
 	}
-	Some(address(text).unwrap_or_else(|| with_query(SEARCH, text)))
+
+	/// Where [`Self::suggest_url`] predicts the searches starting with `text`
+	/// (the address field's text as typed); [`predictions`] reads its
+	/// answer. `None` without a suggestion service.
+	pub fn predict_url(&self, text: &str) -> Option<String> {
+		self.suggest_url.map(|base| with_query(base, text))
+	}
+
+	/// Whether the address field's `text` goes out for predicted searches:
+	/// only with a suggestion service, and not blank, nor an address naming
+	/// its scheme or on this machine (`localhost`, IP addresses), which are
+	/// never searches and may be private.
+	fn predictable(&self, text: &str) -> bool {
+		self.suggest_url.is_some()
+			&& !text.trim().is_empty()
+			&& address(text).is_none_or(|url| url.starts_with("https://") && !text.contains("://"))
+	}
 }
 
-/// Where the search engine predicts the searches starting with `text` (the
-/// address field's text as typed); [`predictions`] reads its answer.
-pub fn predict_url(text: &str) -> String {
-	with_query(PREDICT, text)
-}
-
-/// The predicted searches in an answer from [`predict_url`] (`OpenSearch`
-/// suggestions: `["text", ["query", …], …]`), at most eight; none when it
-/// reads otherwise.
+/// The predicted searches in an answer from [`BrowserPolicy::predict_url`]
+/// (`OpenSearch` suggestions: `["text", ["query", …], …]`), at most eight;
+/// none when it reads otherwise.
 pub fn predictions(answer: &[u8]) -> Vec<String> {
 	let Ok(Json::Array(answer)) = serde_json::from_slice(answer) else {
 		return Vec::new();
@@ -367,14 +396,6 @@ fn with_query(base: &str, text: &str) -> String {
 	url
 }
 
-/// Whether the address field's `text` goes out for predicted searches: not
-/// blank, nor an address naming its scheme or on this machine (`localhost`,
-/// IP addresses), which are never searches and may be private.
-fn predictable(text: &str) -> bool {
-	!text.trim().is_empty()
-		&& address(text).is_none_or(|url| url.starts_with("https://") && !text.contains("://"))
-}
-
 /// The app document hosting browser views: gives the views' handlers the
 /// view and the document by id, and receives what only the app decides.
 pub trait BrowserHost: HasUi + Sized + 'static {
@@ -382,7 +403,7 @@ pub trait BrowserHost: HasUi + Sized + 'static {
 	fn browser(&mut self, id: u64) -> Option<BrowserMut<'_, Self>>;
 
 	/// View `id`'s open button asks for `url` in the default browser: hosts
-	/// route it to the platform (e.g. `stencil_window::System::open_url`).
+	/// route it to the platform (e.g. `stencil_system::System::open_url`).
 	fn open_outside(&mut self, id: u64, url: &str);
 
 	/// View `id`'s page reported its title, address, load progress, a
@@ -411,9 +432,17 @@ pub trait BrowserHost: HasUi + Sized + 'static {
 		self.navigate(id, url);
 	}
 
+	/// Where the address fields send what is typed into them: the search
+	/// engine and suggestion service, if any. None by default (addresses
+	/// only).
+	fn policy(&self) -> BrowserPolicy {
+		BrowserPolicy::default()
+	}
+
 	/// The user typed `text` into view `id`'s address field, text that may
-	/// go out to the search engine: hosts that reach it fetch the searches
-	/// it predicts ([`predict_url`], [`predictions`]) and list them with
+	/// go out to the policy's suggestion service ([`Self::policy`]): hosts
+	/// that reach it fetch the searches it predicts
+	/// ([`BrowserPolicy::predict_url`], [`predictions`]) and list them with
 	/// [`BrowserView::predicted`]. Nothing by default.
 	fn predict(&mut self, _id: u64, _text: &str) {}
 
@@ -428,7 +457,7 @@ pub trait BrowserHost: HasUi + Sized + 'static {
 	/// default.
 	fn profile_menu(&mut self, _id: u64, _chip: NodeId) {}
 
-	/// A still of view `id`'s page arrived ([`stencil_ui::WebSlot::still`],
+	/// A still of view `id`'s page arrived ([`stencil_webview::WebSlot::still`],
 	/// asked for by [`BrowserView::prepare`] or [`BrowserView::freeze`]); a
 	/// frozen view's page area draws it from its next paint. Nothing by
 	/// default; a host capturing the view (a thumbnail of it) captures it
@@ -572,7 +601,7 @@ impl BrowserView {
 							on:blur={move |app: &mut A, _| unlist(app, id)}
 							on:keydown={move |app: &mut A, ev| field_key(app, id, ev)}/>
 						<div ref=list class="pop kit-web-sugg" role="listbox"
-							aria-label="Predicted searches" data-web-hole hidden/>
+							aria-label="Predicted searches" hidden/>
 					</div>
 					<button ref=chip class="kit-web-chip" aria-haspopup="menu" hidden
 						on:pointerdown={|_app: &mut A, ev| ev.stop()}
@@ -613,7 +642,7 @@ impl BrowserView {
 						on:click={move |app: &mut A, _| shut_media(app, id)}><i:x/></button>
 				</div>
 				<div ref=page_el class="kit-web-page"
-					on:webview={move |app: &mut A, ev| reported(app, id, ev)}>
+					on:native={move |app: &mut A, ev| reported(app, id, ev)}>
 					<div class="kit-web-card">
 						<span class="kit-web-ic"><i:globe/></span>
 						<div ref=title class="kit-web-t"/>
@@ -656,6 +685,7 @@ impl BrowserView {
 			fingers: false,
 			page,
 		};
+		ui.set_native_hole(view.list, true);
 		ui.set_painter(view.snap, Some(still_painter(view.page_el)));
 		// Captured: the toolbar's buttons keep their presses from bubbling.
 		ui.on_capture(view.root, EventKind::PointerDown, move |app: &mut A, ev| {
@@ -684,8 +714,8 @@ impl BrowserView {
 	}
 
 	/// The page area: the element the web view fills (for
-	/// [`Document::set_web_hidden`](stencil_ui::Document::set_web_hidden)
-	/// and [`Document::web_focus`](stencil_ui::Document::web_focus)).
+	/// [`Document::set_web_hidden`](stencil_webview::WebDocument::set_web_hidden)
+	/// and [`Document::web_focus`](stencil_webview::WebDocument::web_focus)).
 	pub const fn page(&self) -> NodeId {
 		self.page_el
 	}
@@ -910,7 +940,7 @@ impl BrowserView {
 	}
 }
 
-/// Draws the still of `page`'s web view ([`stencil_ui::WebSlot::still`])
+/// Draws the still of `page`'s web view ([`stencil_webview::WebSlot::still`])
 /// while the view is frozen or a still stands in for it: anchored at the
 /// top-left, scaled to cover the box (the page area clips it).
 fn still_painter(page: NodeId) -> Painter {
@@ -1081,11 +1111,12 @@ fn field_key<A: BrowserHost>(app: &mut A, id: u64, ev: &mut Event) {
 /// listed that still start with it stay until the host's arrive
 /// ([`BrowserHost::predict`]); text that does not go out lists none.
 fn typed<A: BrowserHost>(app: &mut A, id: u64) {
+	let policy = app.policy();
 	let Some(BrowserMut { ui, view }) = app.browser(id) else {
 		return;
 	};
 	let text = ui.input_value(view.field).to_owned();
-	let ask = predictable(&text);
+	let ask = policy.predictable(&text);
 	let start = text.trim_start().to_lowercase();
 	let kept = view
 		.predicted
@@ -1123,8 +1154,8 @@ fn choose<A: BrowserHost>(app: &mut A, id: u64, row: usize) {
 
 /// Leaves the address field for the page, which takes keyboard focus
 /// again: loading what the field holds (`load`; a search when it is no
-/// address, the same address reloads), else putting the page's address
-/// back.
+/// address and the policy has a search engine, the same address reloads),
+/// else putting the page's address back.
 fn leave<A: BrowserHost>(app: &mut A, id: u64, load: bool) {
 	unlist(app, id);
 	let Some((field, node, url)) = app
@@ -1134,7 +1165,8 @@ fn leave<A: BrowserHost>(app: &mut A, id: u64, load: bool) {
 		return;
 	};
 	let load = if load {
-		target(app.ui().input_value(field))
+		let policy = app.policy();
+		policy.target(app.ui().input_value(field))
 	} else {
 		app.ui().set_input_value(field, &url);
 		None
@@ -1149,9 +1181,9 @@ fn leave<A: BrowserHost>(app: &mut A, id: u64, load: bool) {
 	}
 }
 
-/// What view `id`'s page reported (`WebView` on its element).
+/// What view `id`'s page reported (`Native` on its element).
 fn reported<A: BrowserHost>(app: &mut A, id: u64, ev: &Event) {
-	let Some(event) = ev.web.as_ref() else {
+	let Some(event) = WebEvent::of(ev) else {
 		return;
 	};
 	match event {
@@ -1174,6 +1206,12 @@ fn reported<A: BrowserHost>(app: &mut A, id: u64, ev: &Event) {
 mod tests {
 	use super::*;
 
+	/// The policy the tests' host searches and predicts with.
+	const GOOGLE: BrowserPolicy = BrowserPolicy {
+		search_url:  Some("https://www.google.com/search?q="),
+		suggest_url: Some("https://www.google.com/complete/search?client=firefox&q="),
+	};
+
 	#[test]
 	fn addresses_gain_a_scheme_only_when_they_read_as_one() {
 		assert_eq!(address("example.com").as_deref(), Some("https://example.com"));
@@ -1194,18 +1232,18 @@ mod tests {
 	#[test]
 	fn text_that_is_no_address_is_searched() {
 		assert_eq!(
-			target("rust borrow checker?").as_deref(),
+			GOOGLE.target("rust borrow checker?").as_deref(),
 			Some("https://www.google.com/search?q=rust+borrow+checker%3F")
 		);
-		assert_eq!(target("example.org").as_deref(), Some("https://example.org"));
-		assert_eq!(target("  "), None);
+		assert_eq!(GOOGLE.target("example.org").as_deref(), Some("https://example.org"));
+		assert_eq!(GOOGLE.target("  "), None);
 	}
 
 	#[test]
 	fn predictions_read_opensearch_suggestions() {
 		assert_eq!(
-			predict_url("café pa&"),
-			"https://www.google.com/complete/search?client=firefox&q=caf%C3%A9+pa%26"
+			GOOGLE.predict_url("café pa&").as_deref(),
+			Some("https://www.google.com/complete/search?client=firefox&q=caf%C3%A9+pa%26")
 		);
 		let answer = br#"["rust bor",["rust borrow checker","","rust borrowing"],[],{"google:suggestsubtypes":[[512],[512]]}]"#;
 		assert_eq!(predictions(answer), ["rust borrow checker", "rust borrowing"]);
@@ -1224,14 +1262,14 @@ mod tests {
 
 	#[test]
 	fn only_text_that_may_be_a_search_goes_out_for_predictions() {
-		assert!(predictable("rust bor"));
-		assert!(predictable("github.co"), "a host name being typed may be a search");
-		assert!(!predictable("  "));
-		assert!(!predictable("https://example.com/a"));
-		assert!(!predictable("localhost:3000"));
-		assert!(!predictable("app.localhost:5173/x"));
-		assert!(!predictable("192.168.1.20"));
-		assert!(!predictable("about:blank"));
+		assert!(GOOGLE.predictable("rust bor"));
+		assert!(GOOGLE.predictable("github.co"), "a host name being typed may be a search");
+		assert!(!GOOGLE.predictable("  "));
+		assert!(!GOOGLE.predictable("https://example.com/a"));
+		assert!(!GOOGLE.predictable("localhost:3000"));
+		assert!(!GOOGLE.predictable("app.localhost:5173/x"));
+		assert!(!GOOGLE.predictable("192.168.1.20"));
+		assert!(!GOOGLE.predictable("about:blank"));
 	}
 
 	#[test]
@@ -1311,6 +1349,10 @@ mod tests {
 		}
 
 		fn inspector(&mut self, _id: u64, _inspector: &WebInspector) {}
+
+		fn policy(&self) -> BrowserPolicy {
+			GOOGLE
+		}
 
 		fn predict(&mut self, _id: u64, text: &str) {
 			self.asked.push(text.to_owned());
@@ -1462,7 +1504,7 @@ mod tests {
 		};
 		let shown = |app: &App| app.ui.attr(key, "hidden").is_none();
 		let report = |app: &mut App, event| {
-			Ui::web_event(app, |a| &mut a.ui, page, event);
+			stencil_webview::deliver(app, |a| &mut a.ui, page, event);
 			app.ui.update(0.0);
 		};
 		report(&mut app, WebEvent::Progress(1.0));
@@ -1492,7 +1534,7 @@ mod tests {
 		};
 		let shown = |app: &App| app.ui.attr(media, "hidden").is_none();
 		let report = |app: &mut App, event| {
-			Ui::web_event(app, |a| &mut a.ui, page, event);
+			stencil_webview::deliver(app, |a| &mut a.ui, page, event);
 			app.ui.update(0.0);
 		};
 		let blocked = || WebEvent::MediaBlocked(String::from("Install WPE WebKit"));

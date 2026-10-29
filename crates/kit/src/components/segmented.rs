@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use stencil_icons::Icon;
+use stencil_icons::{AnyIcon, IconSet};
 use stencil_ui::{
 	Component, EventKind, Handle, HasUi, NodeId, Tag, Ui,
 	css::{Length, Property as P, TransformFn},
@@ -37,7 +37,7 @@ struct Segment {
 	/// (the accessible name drops the keys, [`super::title_name`]).
 	label: String,
 	/// Shown instead of the text.
-	icon:  Option<Icon>,
+	icon:  Option<AnyIcon>,
 }
 
 impl<A: 'static> Default for Segmented<A> {
@@ -73,12 +73,14 @@ impl<A: 'static> Segmented<A> {
 	pub fn icon_option(
 		mut self,
 		value: impl Into<String>,
-		icon: Icon,
+		icon: impl IconSet,
 		title: impl Into<String>,
 	) -> Self {
-		self
-			.options
-			.push(Segment { value: value.into(), label: title.into(), icon: Some(icon) });
+		self.options.push(Segment {
+			value: value.into(),
+			label: title.into(),
+			icon:  Some(icon.any()),
+		});
 		self
 	}
 

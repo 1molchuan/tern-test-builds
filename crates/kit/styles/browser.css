@@ -142,7 +142,7 @@
 	text-overflow: ellipsis;
 }
 /* the address field and the searches predicted for what is typed there, listed under it over the page (which they cut
-   through: data-web-hole) */
+   through: a native-view hole, Document::set_native_hole) */
 .kit-web-addr {
 	position: relative;
 	flex: 1;

@@ -23,6 +23,8 @@
 	--grad-ink: #05070b;
 	--accent: light-dark(#3d6fff, #5a8cff);
 	--accent-ink: light-dark(#2448c4, #9dbcff);
+	/* the engine's default selection tint and other accents follow the token */
+	accent-color: var(--accent);
 	/* accent painted under white text or glyphs (pips, checks, filled
 	   badges): ≥ 4.5:1 against #fff in both themes, so it darkens in dark
 	   where `--accent` brightens for rings and tints */
@@ -31,12 +33,12 @@
 	--ok: light-dark(#2fae74, #3ecf8e);
 	--warn: light-dark(#d98a0b, #f5a524);
 	--bad: light-dark(#e5484d, #ff6166);
-	--ink-pen: light-dark(#e8552d, #ff7040);
+	/* attention pills (`.badge.rv-count`) */
+	--attention: light-dark(#e8552d, #ff7040);
 	/* Filled controls carrying white ink use a separate, contrast-safe tone. */
 	--ok-fill: light-dark(#167a4d, #137348);
 	--bad-fill: light-dark(#bf3038, #b52c35);
 	--live-fill: light-dark(#7540bd, #6d37b5);
-	--ink-pen-fill: light-dark(#b43f1e, #a9391b);
 	--r-chip: 6px;
 	--r-ctl: 8px;
 	--r-card: 12px;
@@ -46,8 +48,6 @@
 	--hand: 'Excalifont', 'Bradley Hand', 'Segoe Print', cursive;
 	--ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 	--out: cubic-bezier(0.16, 1, 0.3, 1);
-	--top: 56px;
-	--side: 244px;
 	/* materials */
 	--topbar-bg: light-dark(rgba(239, 239, 236, 0.72), rgba(0, 0, 0, 0.56));
 	--sheet-a: light-dark(rgba(255, 255, 255, 0.82), var(--card));
@@ -131,14 +131,6 @@ html.glass {
 	#ambient {
 		opacity: 0.6;
 	}
-}
-@media (max-width: 1360px) {
-	:root {
-		--side: 224px;
-	}
-}
-html.side-collapsed {
-	--side: 0px;
 }
 
 *,

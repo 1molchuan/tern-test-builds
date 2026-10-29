@@ -286,7 +286,7 @@ pub fn run(gpu: &gfx::Gpu, out: &Path) {
 				0..18
 			};
 			let mut app = App { ui: Ui::new(), grid: None, model: Demo { loaded } };
-			stencil_kit::install(&mut app.ui);
+			stencil_kit::install(&mut app.ui, &stencil_theme_geist::GEIST);
 			let errors = app.ui.add_sheet("gallery-grid.css", CSS);
 			assert!(errors.is_empty(), "{errors:?}");
 			#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]

@@ -1,15 +1,12 @@
-//! Pill badges (`.badge`, `.badge.rv-count`): "new" / "updated" artifact
-//! markers and the review count.
+//! Pill badges (`.badge`): "new" / "updated" artifact markers.
 
 use stencil_ui::{Component, Handle, IntoChild, NodeId, Ui, ui};
 
-/// `<span class="badge [rv-count]">text</span>` (index.html L3582, L3624).
+/// `<span class="badge">text</span>` (index.html L3582).
 #[derive(Clone, Debug, Default)]
 pub struct Badge {
 	/// The badge text.
-	text:   String,
-	/// Review-count styling (`.rv-count`).
-	review: bool,
+	text: String,
 }
 
 impl Badge {
@@ -22,13 +19,6 @@ impl Badge {
 	#[must_use]
 	pub fn text(mut self, text: &str) -> Self {
 		text.clone_into(&mut self.text);
-		self
-	}
-
-	/// Toggles the review-count variant (`.rv-count`).
-	#[must_use]
-	pub const fn review(mut self, review: bool) -> Self {
-		self.review = review;
 		self
 	}
 }
@@ -57,8 +47,7 @@ impl<A: 'static> Component<A> for Badge {
 	type Handle = BadgeHandle;
 
 	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> BadgeHandle {
-		let r =
-			ui!(ui, parent => <span class="badge" class:rv-count={self.review}>{self.text}</span>);
+		let r = ui!(ui, parent => <span class="badge">{self.text}</span>);
 		BadgeHandle { root: r.root }
 	}
 }

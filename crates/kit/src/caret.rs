@@ -56,6 +56,7 @@
 
 use std::{cell::RefCell, f32::consts::TAU, rc::Rc, sync::Arc};
 
+#[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 use stencil_ui::{
 	PaintCx, Painter,
@@ -65,8 +66,9 @@ use stencil_ui::{
 };
 
 /// A caret's shape.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum CaretShape {
 	/// The whole cell (the character under it inverted, in terminals).
 	Block,
@@ -126,8 +128,9 @@ impl CaretShape {
 }
 
 /// What the caret leaves behind when it jumps.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Trail {
 	/// Nothing.
 	#[default]
@@ -167,8 +170,9 @@ impl Trail {
 }
 
 /// What a change of the caret's shape sets off.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Pulse {
 	/// Nothing.
 	#[default]

@@ -3,7 +3,7 @@
 # dependencies = ["fonttools[woff]>=4.53"]
 # ///
 """Builds the fallback faces the web builds of the native apps register
-(`stencil_kit::register_fonts` on wasm32) into `assets/fonts/web/`.
+(`stencil_theme_geist::GEIST`'s fallbacks on wasm32) into `assets/fonts/web/`.
 
 A browser gives wasm none of its installed fonts, so whatever the page fonts
 (Geist, Ioskeley Mono, Excalifont) lack would draw as `.notdef` boxes: keycaps
@@ -43,7 +43,7 @@ SOURCES = ROOT / 'packages/ui/fonts'
 OUT = PAGE_FONTS / 'web'
 CACHE = ROOT / 'target/web-fonts'
 
-# The page families `stencil_kit` registers (one face each suffices: a
+# The page families `stencil_theme_geist` registers (one face each suffices: a
 # family's faces map the same characters).
 PAGE = ['GeistVariable.ttf', 'IoskeleyMonoTerm-Regular.ttf', 'Excalifont-Regular.ttf']
 

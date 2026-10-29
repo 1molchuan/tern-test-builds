@@ -1,96 +1,4 @@
-/* ============ expanded surface (in place) ============ */
-#xp-dim {
-	position: absolute;
-	inset: 0;
-	z-index: 55;
-	background: var(--dim);
-	-webkit-backdrop-filter: blur(3px) saturate(1.1);
-	backdrop-filter: blur(3px) saturate(1.1);
-	opacity: 0;
-	pointer-events: none;
-	transition: opacity 0.55s var(--out);
-	#v-canvas.xp-open & {
-		opacity: 1;
-		pointer-events: auto;
-	}
-}
-.xp-shell {
-	position: absolute;
-	overflow: hidden;
-	border-radius: 22px;
-	background: light-dark(rgba(255, 255, 255, 0.06), rgba(20, 22, 28, 0.18));
-	-webkit-backdrop-filter: blur(2px) saturate(1.7) brightness(1.04);
-	backdrop-filter: blur(2px) saturate(1.7) brightness(1.04);
-	box-shadow:
-		inset 0 1.5px 0 rgba(255, 255, 255, 0.95),
-		inset 0 0 0 1px rgba(255, 255, 255, 0.55),
-		inset 0 0 14px rgba(255, 255, 255, 0.22),
-		inset 4px 0 4px -2px rgba(255, 90, 130, 0.34),
-		inset -4px 0 4px -2px rgba(60, 140, 255, 0.42),
-		inset 0 -2px 3px -1px rgba(255, 255, 255, 0.6),
-		0 40px 100px -30px rgba(30, 42, 90, 0.4),
-		0 10px 30px -12px rgba(30, 42, 90, 0.2);
-	transition: background 0.7s var(--out);
-	&.refract {
-		-webkit-backdrop-filter: url(#xlens) saturate(1.7) brightness(1.05);
-		backdrop-filter: url(#xlens) saturate(1.7) brightness(1.05);
-	}
-	&.frost,
-	&.settled {
-		background: var(--xp-bg);
-		-webkit-backdrop-filter: blur(30px) saturate(1.6);
-		backdrop-filter: blur(30px) saturate(1.6);
-	}
-	[data-theme='dark'] & {
-		box-shadow:
-			inset 0 1px 0 rgba(255, 255, 255, 0.14),
-			inset 0 0 0 1px rgba(255, 255, 255, 0.07),
-			0 40px 110px -30px rgba(0, 0, 0, 0.9);
-	}
-}
-.xp-spec {
-	position: absolute;
-	left: -10%;
-	right: -10%;
-	top: 0;
-	height: 40%;
-	pointer-events: none;
-	opacity: 0;
-	background: linear-gradient(
-		180deg,
-		rgba(255, 255, 255, 0),
-		light-dark(rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.06)) 50%,
-		rgba(255, 255, 255, 0)
-	);
-	filter: blur(6px);
-}
-.xp-rim {
-	position: absolute;
-	inset: 0;
-	border-radius: inherit;
-	pointer-events: none;
-	padding: 1px;
-	background: linear-gradient(
-		175deg,
-		light-dark(rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.22)),
-		light-dark(rgba(255, 255, 255, 0.15), rgba(255, 255, 255, 0.05)) 18%,
-		rgba(255, 255, 255, 0) 60%,
-		light-dark(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.08))
-	);
-	-webkit-mask:
-		linear-gradient(#000 0 0) content-box,
-		linear-gradient(#000 0 0);
-	-webkit-mask-composite: xor;
-	mask-composite: exclude;
-}
-.xp {
-	position: absolute;
-	z-index: 62;
-	display: flex;
-	flex-direction: column;
-	border-radius: 22px;
-	overflow: hidden;
-}
+/* ============ documents: expanded surface heads, the scroller, doc pages and markdown ============ */
 .xp-head {
 	display: flex;
 	align-items: center;
@@ -174,85 +82,6 @@
 	user-select: text;
 	-webkit-user-select: text;
 }
-.xp-inner {
-	padding: 6px 44px 120px;
-	max-width: 760px;
-	margin: 0 auto;
-	.u:first-child {
-		font-size: 26px;
-	}
-}
-.xp-compose {
-	position: absolute;
-	left: 0;
-	right: 0;
-	bottom: 0;
-	padding: 18px 24px 18px;
-	display: flex;
-	justify-content: center;
-	background: linear-gradient(180deg, transparent, var(--xp-bg) 45%);
-	z-index: 2;
-}
-.cmp {
-	width: min(640px, 100%);
-	height: 50px;
-	display: flex;
-	align-items: center;
-	gap: 12px;
-	padding: 0 10px 0 18px;
-	border-radius: 25px;
-	background: light-dark(var(--card), var(--raise));
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 12px 30px -14px rgba(20, 30, 70, 0.3),
-		inset 0 1px 0 var(--glass-hi);
-	input {
-		all: unset;
-		flex: 1;
-		min-width: 0;
-		font-size: 15px;
-		color: var(--t1);
-		caret-color: var(--accent);
-		&::placeholder {
-			color: var(--t4);
-		}
-	}
-	&:focus-within {
-		box-shadow:
-			0 0 0 1px rgb(from var(--accent) r g b/50%),
-			0 0 0 4px rgb(from var(--accent) r g b/12%),
-			0 12px 30px -14px rgba(20, 30, 70, 0.3);
-	}
-}
-.backlink {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-	height: 28px;
-	padding: 0 11px 0 8px;
-	border-radius: 999px;
-	font-size: 12.5px;
-	color: var(--t2);
-	background: rgb(from var(--accent) r g b/7%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/18%);
-	transition:
-		background 0.15s,
-		color 0.15s;
-	white-space: nowrap;
-	&:hover {
-		background: rgb(from var(--accent) r g b/12%);
-		color: var(--t1);
-	}
-	.ico {
-		width: 14px;
-		height: 14px;
-		color: var(--accent);
-	}
-	.mono {
-		font-size: 11.5px;
-		color: var(--t3);
-	}
-}
 .doc {
 	max-width: 700px;
 	margin: 0 auto;
@@ -278,26 +107,20 @@
 	margin-bottom: 30px;
 	border-bottom: 1px solid var(--l1);
 }
-.doc-meta span,
-.dg-meta span {
+.doc-meta span {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
 }
-.doc-meta .who,
-.dg-meta .who {
+.doc-meta .who {
 	color: var(--t2);
 }
-.doc-meta .who .ico,
-.dg-meta .who .ico {
+.doc-meta .who .ico {
 	width: 13px;
 	height: 13px;
 	color: var(--accent);
 }
-.doc-meta .av,
-.dg-meta .av,
-.rv-rail .av,
-.rv-comment .av {
+.doc-meta .av {
 	width: 18px;
 	height: 18px;
 	border-radius: 50%;
@@ -307,8 +130,7 @@
 	color: #fff;
 	flex: none;
 }
-.doc-meta button,
-.dg-meta button {
+.doc-meta button {
 	color: var(--accent-ink);
 }
 .doc-meta button:hover {
@@ -594,5 +416,25 @@
 	svg {
 		max-width: 100%;
 		height: auto;
+	}
+}
+/* a zoom control: out, the percentage, in */
+.zoom {
+	display: flex;
+	align-items: center;
+	height: 28px;
+	border-radius: 8px;
+	box-shadow: inset 0 0 0 1px var(--l2);
+	background: light-dark(var(--card), var(--raise));
+	.icon-btn {
+		width: 28px;
+		height: 28px;
+	}
+	.pct {
+		font: 11.5px var(--mono);
+		color: var(--t2);
+		min-width: 44px;
+		text-align: center;
+		font-variant-numeric: tabular-nums;
 	}
 }

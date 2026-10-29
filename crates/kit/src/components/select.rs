@@ -8,7 +8,7 @@ use std::{
 	rc::Rc,
 };
 
-use stencil_icons::Icon;
+use stencil_icons::{AnyIcon, Icon, IconSet};
 use stencil_ui::{
 	Component, Event, EventKind, Handle, HasUi, Key, NodeId, Tag, Ui, css::Property as P,
 };
@@ -23,7 +23,7 @@ pub struct SelectOption<T> {
 	/// Its label (the button shows it while chosen).
 	pub label:    String,
 	/// Leading icon.
-	pub icon:     Option<Icon>,
+	pub icon:     Option<AnyIcon>,
 	/// Trailing detail in the menu (mono, dim): a keycap, a count.
 	pub detail:   Option<String>,
 	/// Shown but not choosable.
@@ -38,8 +38,8 @@ impl<T> SelectOption<T> {
 
 	/// Sets the leading icon.
 	#[must_use]
-	pub const fn icon(mut self, icon: Icon) -> Self {
-		self.icon = Some(icon);
+	pub fn icon(mut self, icon: impl IconSet) -> Self {
+		self.icon = Some(icon.any());
 		self
 	}
 

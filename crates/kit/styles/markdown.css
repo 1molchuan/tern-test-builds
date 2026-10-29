@@ -226,7 +226,7 @@
 			height: auto;
 		}
 	}
-	/* 3D model figures (stencil_kit::model): the mermaid figure's card; the stage fills the column
+	/* 3D model figures (stencil-model's fence embeds): the mermaid figure's card; the stage fills the column
 	   at a fixed height (model::fence::HEIGHT) from the first streamed byte to the end. Unlit
 	   materials take --m3d-base: a light clay on dark pages, a mid gray on light ones */
 	.m3d-facts {

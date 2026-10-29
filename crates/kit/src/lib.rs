@@ -1,8 +1,8 @@
-//! Stencil design system: theme tokens, fonts, icons, reusable components
-//! built on `stencil-ui`, and code syntax highlighting ([`highlight`]).
+//! Stencil widgets: reusable components built on `stencil-ui`, styled by a
+//! theme's tokens.
 //!
-//! [`install`] prepares a [`Ui`] with the design system: the `@font-face`
-//! fonts, the theme tokens and component stylesheets in cascade order, and
+//! [`install`] prepares a [`Ui`] with a theme ([`ThemePack`]): its fonts,
+//! its token and skin sheets and the widget sheets in cascade order, and
 //! the light theme on `:root`. Apps add their own sheets after it with
 //! [`add_sheets`]; the cascade orders sheets as they are added.
 //!
@@ -14,49 +14,52 @@ extern crate self as stencil_kit;
 
 pub mod caret;
 pub mod components;
-pub mod effects;
-pub mod figure;
 pub mod focus;
-mod fonts;
 pub mod fuzzy;
-pub mod highlight;
-pub mod js;
-pub mod lens;
-pub mod model;
 pub mod motion;
 pub mod particles;
 pub mod scroll;
 pub mod scrollbar;
-mod sheets;
+pub mod sheets;
 mod theme;
 
 pub use components::*;
-pub use fonts::register as register_fonts;
 pub use sheets::{SHEETS, add_sheets};
 use stencil_ui::{Sheet, Ui};
-pub use theme::Theme;
+pub use theme::{FallbackFace, FontFace, Theme, ThemePack};
 
-/// Registers fonts, adds the design-system stylesheets ([`SHEETS`]) and
-/// applies the light theme.
+/// Registers `theme`'s fonts, adds its tokens and skins, then the widget
+/// sheets ([`SHEETS`]), and applies the light theme.
 ///
 /// # Panics
-/// If a compiled-in font does not parse (see [`register_fonts`]).
-pub fn install<A: 'static>(ui: &mut Ui<A>) {
-	install_with(ui, SHEETS);
+/// If a compiled-in font does not parse (see [`ThemePack::register_fonts`]).
+pub fn install<A: 'static>(ui: &mut Ui<A>, theme: &ThemePack) {
+	let _span = tracing::debug_span!("install_kit").entered();
+	register_fonts(ui, theme);
+	add_sheets(ui, theme.tokens);
+	add_sheets(ui, theme.skins);
+	add_sheets(ui, SHEETS);
+	Theme::Light.apply(ui);
 }
 
-/// [`install`] with `sheets` in place of [`SHEETS`], for a page whose own
-/// sheets sit between kit's in the cascade; `sheets` holds kit's too.
+/// [`install`] with `sheets` as the whole cascade, for a page whose own
+/// sheets sit between the theme's and the widgets': `sheets` holds the
+/// theme's ([`ThemePack::tokens`], [`ThemePack::skins`]) and kit's too.
 ///
 /// # Panics
-/// If a compiled-in font does not parse (see [`register_fonts`]).
-pub fn install_with<A: 'static>(ui: &mut Ui<A>, sheets: &[Sheet]) {
+/// If a compiled-in font does not parse (see [`ThemePack::register_fonts`]).
+pub fn install_with<A: 'static>(ui: &mut Ui<A>, theme: &ThemePack, sheets: &[Sheet]) {
 	let _span = tracing::debug_span!("install_kit").entered();
-	if let Err(err) = fonts::register(&mut ui.fonts) {
-		panic!("stencil-kit: cannot load the page fonts (run `git lfs pull`): {err}");
-	}
+	register_fonts(ui, theme);
 	add_sheets(ui, sheets);
 	Theme::Light.apply(ui);
+}
+
+/// Registers `theme`'s fonts in `ui`, panicking when one does not parse.
+fn register_fonts<A: 'static>(ui: &mut Ui<A>, theme: &ThemePack) {
+	if let Err(err) = theme.register_fonts(&mut ui.fonts) {
+		panic!("stencil-kit: cannot load the theme's fonts (run `git lfs pull`): {err}");
+	}
 }
 
 /// Makes the page translucent over a window's vibrancy (`html.glass`).

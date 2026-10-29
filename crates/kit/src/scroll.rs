@@ -186,10 +186,11 @@ impl Flick {
 }
 
 /// Whether views of `doc` rubber-band past their ends: the document allows
-/// it ([`Document::rubber_band`]) and motion is not reduced.
+/// it ([`HostConfig::rubber_band`](stencil_ui::HostConfig::rubber_band)) and
+/// motion is not reduced.
 #[must_use]
 pub const fn bounces(doc: &Document) -> bool {
-	doc.rubber_band && !doc.reduced_motion
+	doc.host_config().rubber_band && !doc.reduced_motion
 }
 
 #[cfg(test)]

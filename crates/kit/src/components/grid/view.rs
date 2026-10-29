@@ -600,7 +600,7 @@ impl Grid {
 	/// header) are multiplied by it on screen, while measurements (rects,
 	/// scroll offsets, pointer positions) are window px.
 	pub(super) fn zoom<A: 'static>(&self, ui: &Ui<A>) -> f32 {
-		ui.node(self.scroller).style.computed.zoom()
+		ui.node(self.scroller).style().computed.zoom()
 	}
 
 	/// The scroller's `[left, top]` offset and client `[width, height]`

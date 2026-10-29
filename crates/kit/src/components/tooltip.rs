@@ -3,8 +3,9 @@
 //! small glass overlay under `<body>`, with the house `"Label  ⌘B"` shortcut
 //! suffix as keycaps.
 //!
-//! Every app gets them without code: `stencil-window`'s drivers keep one
-//! [`TooltipLayer`] per document and call [`TooltipLayer::sync`] after each
+//! Every app gets them without code: `stencil-chrome`'s `Chrome`, the
+//! `stencil-window` extension every app registers, keeps one
+//! [`TooltipLayer`] per document and calls [`TooltipLayer::sync`] after each
 //! update. Apps only write `title` (or `aria-label` on icon-only controls).
 //!
 //! A `title` with line breaks becomes rows: the first line is the heading,
@@ -19,7 +20,8 @@
 //! as a whole: its buttons' tooltips sit beyond the bar's rim, not on it.
 //!
 //! A native web view draws above everything the document draws, so the
-//! tooltip cuts through any page it lands on (`data-web-hole`).
+//! tooltip cuts through any page it lands on (a native-view hole,
+//! `Document::set_native_hole`).
 
 use stencil_ui::{Document, NodeId, Tag, css::Property as P, gfx, input::Tooltip};
 
@@ -174,10 +176,10 @@ fn place(tip: &Tooltip, side: Side, size: [f32; 2], viewport: [f32; 2]) -> ([f32
 /// The overlay drawing a document's tooltip; one per document, owned by the
 /// driver.
 ///
-/// DOM: `<div class="tooltip [above]" role="tooltip" aria-hidden="true"
-/// data-web-hole>
+/// DOM: `<div class="tooltip [above]" role="tooltip" aria-hidden="true">
 /// <span class="tt-lbl">New branch</span><span class="kbds"><span
-/// class="kbd">⌘</span><span class="kbd">B</span></span></div>`; a
+/// class="kbd">⌘</span><span class="kbd">B</span></span></div>`, a
+/// native-view hole (`Document::set_native_hole`); a
 /// multi-line title adds `rows` and wraps each line's parts in a
 /// `<div class="tt-row">`. It sits last under
 /// `<body>`, `position:fixed` at the placed corner (`left`/`top`, written
@@ -194,18 +196,25 @@ pub struct TooltipLayer {
 }
 
 impl TooltipLayer {
-	/// Brings the overlay in line with `doc.input.tooltip`: adds, refills and
-	/// places, or removes it. Returns whether the document changed (the
+	/// Brings the overlay in line with the document's tooltip: adds, refills
+	/// and places, or removes it. Returns whether the document changed (the
 	/// driver draws another frame).
 	pub fn sync(&mut self, doc: &mut Document) -> bool {
-		if doc.input.tooltip == self.shown
+		let tip = doc.input().tooltip();
+		if tip == self.shown.as_ref()
 			&& self
 				.node
 				.is_none_or(|n| doc.contains(n) && doc.is_attached(n))
 		{
 			return false;
 		}
-		let Some(tip) = doc.input.tooltip.clone() else {
+		let tip = tip.cloned();
+		self.show(doc, tip)
+	}
+
+	/// Draws `tip` (removes the overlay for `None`); returns true.
+	fn show(&mut self, doc: &mut Document, tip: Option<Tooltip>) -> bool {
+		let Some(tip) = tip else {
 			if let Some(node) = self.node.take()
 				&& doc.contains(node)
 			{
@@ -225,14 +234,14 @@ impl TooltipLayer {
 			doc.add_class(node, "tooltip");
 			doc.set_attr(node, "role", "tooltip");
 			doc.set_attr(node, "aria-hidden", "true");
-			doc.set_attr(node, "data-web-hole", true);
+			doc.set_native_hole(node, true);
 			let body = doc.body();
 			doc.append(body, node);
 			node
 		};
 		fill(doc, node, &tip.text);
 		doc.flush();
-		let layout = &doc.node(node).layout;
+		let layout = doc.node(node).layout();
 		let size = [layout.width, layout.height];
 		let side = Side::of(doc, tip.anchor);
 		let bar = doc
@@ -407,6 +416,7 @@ mod tests {
 
 	#[test]
 	fn a_tooltip_over_a_web_page_cuts_through_it() {
+		use stencil_webview::WebDocument as _;
 		let mut doc = Document::new();
 		doc.set_viewport(400.0, 300.0, 1.0);
 		#[expect(clippy::literal_string_with_formatting_args, reason = "test CSS contains braces")]
@@ -419,19 +429,18 @@ mod tests {
 		doc.append(body, page);
 		doc.embed_web(page, "https://example.com/");
 		let button = gfx::Rect { x: 360.0, y: 8.0, w: 28.0, h: 28.0 };
-		doc.input.tooltip = Some(Tooltip {
+		let tip = Tooltip {
 			text:    String::from("Open in default browser"),
 			anchor:  page,
 			rect:    button,
 			pointer: [374.0, 22.0],
-		});
+		};
 		let mut layer = TooltipLayer::default();
-		assert!(layer.sync(&mut doc));
-		let (mut layers, mut holes) = (Vec::new(), Vec::new());
+		assert!(layer.show(&mut doc, Some(tip)));
+		let (mut layers, mut holes): (_, Vec<stencil_ui::NativeHole>) = (Vec::new(), Vec::new());
 		doc.web_layers(&mut layers, &mut holes);
 		assert_eq!(layers[0].holes.len(), 1, "the page does not hide the tooltip");
-		doc.input.tooltip = None;
-		assert!(layer.sync(&mut doc));
+		assert!(layer.show(&mut doc, None));
 		doc.web_layers(&mut layers, &mut holes);
 		assert!(layers[0].holes.is_empty(), "gone, it cuts nothing");
 	}

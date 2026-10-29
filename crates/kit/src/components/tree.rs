@@ -45,7 +45,7 @@ use std::{
 };
 
 use rustc_hash::FxHasher;
-use stencil_icons::Icon;
+use stencil_icons::{AnyIcon, Icon, IconSet};
 use stencil_ui::{Component, EventKind, Handle, HasUi, Key, NodeId, ScrollBlock, Tag, Ui};
 
 /// Row height in CSS px (`.tree-row`), the stride of a virtualized pool.
@@ -68,7 +68,7 @@ pub struct TreeItem {
 	/// Row label (also the node's accessible name).
 	pub label:    String,
 	/// Leading icon; sections usually have none.
-	pub icon:     Option<Icon>,
+	pub icon:     Option<AnyIcon>,
 	/// Mono meta on the right (counts, SHAs, `↑1 ↓0`); empty for none.
 	pub meta:     String,
 	/// Attention pill on the right (`.badge.rv-count`); empty for none.
@@ -100,8 +100,8 @@ impl TreeItem {
 
 	/// Sets the leading icon.
 	#[must_use]
-	pub const fn icon(mut self, icon: Icon) -> Self {
-		self.icon = Some(icon);
+	pub fn icon(mut self, icon: impl IconSet) -> Self {
+		self.icon = Some(icon.any());
 		self
 	}
 
@@ -372,7 +372,7 @@ impl<A: HasUi> Component<A> for Tree<A> {
 			if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
 				return;
 			}
-			let Some(key) = ev.key.clone() else { return };
+			let Some(key) = ev.key else { return };
 			let ui = app.ui();
 			let Some(node) = node_of(ui, root, ev.target) else {
 				return;
@@ -533,7 +533,7 @@ impl<A: HasUi> Component<A> for TreePane<A> {
 			let query = ui.input_value(ev.target).to_owned();
 			tree.set_filter(ui, &query);
 		});
-		ui.on(input, EventKind::KeyDown, move |app: &mut A, ev| match ev.key.clone() {
+		ui.on(input, EventKind::KeyDown, move |app: &mut A, ev| match ev.key {
 			Some(Key::Escape) => {
 				handle.clear_filter(app.ui());
 				ev.prevent();

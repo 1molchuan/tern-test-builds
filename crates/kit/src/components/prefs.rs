@@ -77,7 +77,7 @@
 //! }
 //! ```
 
-use stencil_icons::Icon;
+use stencil_icons::{Icon, IconSet};
 use stencil_ui::{
 	Event, EventKind, HasUi, Key, KeyPress, Modifiers, NodeId, ScrollBehavior, Shortcut, Tag, Ui, ui,
 };
@@ -98,10 +98,13 @@ const RESULT_SECTION_PX: f32 = 280.0;
 
 /// A preferences page of an app: its nav row and document header.
 pub trait Page: Copy + Eq + 'static {
+	/// The app's icon set, which [`Page::icon`] draws from.
+	type Icon: IconSet;
+
 	/// The nav label (and the eyebrow's name).
 	fn title(self) -> &'static str;
 	/// The nav icon.
-	fn icon(self) -> Icon;
+	fn icon(self) -> Self::Icon;
 	/// The document's headline.
 	fn headline(self) -> &'static str;
 	/// The lead paragraph under it.
@@ -989,7 +992,7 @@ fn page_key<A: PrefsApp>(app: &mut A, ev: &mut Event) {
 	if m.meta || m.ctrl || m.alt {
 		return;
 	}
-	let Some(key) = ev.key.clone() else {
+	let Some(key) = ev.key else {
 		return;
 	};
 	let (doc, groups, search, searching) = {
@@ -1097,7 +1100,7 @@ fn nav<A: PrefsApp>(app: &mut A, page: Option<A::Page>) {
 							show(app, p);
 						}
 					}}>
-					{p.icon()}
+					{p.icon().any()}
 					if sheet {
 						<span class="pf-txt"><span class="lbl">{p.title()}</span><span class="pf-sub">{p.headline()}</span></span>
 						<span class="pf-chev" aria-hidden="true"><i:chev-r/></span>
@@ -1986,6 +1989,8 @@ mod tests {
 		}
 
 		impl Page for P {
+			type Icon = Icon;
+
 			fn title(self) -> &'static str {
 				match self {
 					Self::One => "One",

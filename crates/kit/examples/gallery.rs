@@ -10,9 +10,8 @@
 //!   code, swatches, images, breaks, raw HTML) in the doc view wrapper →
 //!   `target/kit-gallery-markdown-light.png` and
 //!   `target/kit-gallery-markdown-dark.png`.
-//! - Sidebar shapes ([`SHAPES`]): one app window per shape (topbar, sidebar,
-//!   panel), open and collapsed, and the navigator beside a repository dock →
-//!   `target/kit-gallery-shape-<name>-<theme>.png`.
+//! - Sidebar shapes ([`SHAPES`]): one window per shape (sidebar, panel), open
+//!   and collapsed → `target/kit-gallery-shape-<name>-<theme>.png`.
 //! - Form controls ([`controls`]): a menu with sections, checks, a disabled and
 //!   a danger item and an open submenu; selects, a combo, checkboxes, text /
 //!   number / search fields, split views and color wells →
@@ -29,13 +28,14 @@
 
 use std::path::{Path, PathBuf};
 
+use stencil_diagram_view::{DiagramFit, DiagramView};
 use stencil_icons::Icon;
 use stencil_kit::{
-	Axis, Badge, CheckState, Checkbox, ColorPicker, ColorWell, Combo, DiagramFit, DiagramView,
-	Dialog, DialogSize, Dock, DockItem, DockPip, MarkdownView, Menu, MenuItem, NavGroup, NavKind,
-	NavRow, NavToggle, Navigator, NumberField, NumberRange, SearchField, Select, SelectOption, Side,
-	Split, TREE_ROW, TextField, Theme, ToggleMark, Tree, TreeItem, TreePane, flatten, form,
+	Axis, CheckState, Checkbox, ColorPicker, ColorWell, Combo, Dialog, DialogSize, Menu, MenuItem,
+	NumberField, NumberRange, SearchField, Select, SelectOption, Side, Split, TREE_ROW, TextField,
+	Theme, Tree, TreeItem, TreePane, flatten, form,
 };
+use stencil_markdown_view::MarkdownView;
 use stencil_ui::{
 	Component, HasUi, InputEvent, Key, Modifiers, NodeId, Tag, Ui,
 	css::{Length, Property as P},
@@ -160,8 +160,7 @@ impl HasUi for App {
 type Shape = (&'static str, fn(&mut Ui<App>));
 
 /// Sidebar shapes, one window each: the docked tree (and its pooled, flat-row
-/// form), the floating card and the navigator, open and collapsed; then the
-/// navigator beside the dock.
+/// form), open and collapsed.
 const SHAPES: &[Shape] = &[
 	("tree", docked_tree),
 	("tree-collapsed", |ui| {
@@ -169,15 +168,6 @@ const SHAPES: &[Shape] = &[
 		collapse(ui);
 	}),
 	("tree-pooled", pooled_tree),
-	("card", floating_card),
-	("card-collapsed", |ui| {
-		floating_card(ui);
-		collapse(ui);
-	}),
-	("navigator", |ui| navigator(ui, false)),
-	("navigator-collapsed", |ui| navigator(ui, true)),
-	("dock", |ui| dock(ui, false)),
-	("dock-collapsed", |ui| dock(ui, true)),
 ];
 
 fn main() {
@@ -192,7 +182,7 @@ fn main() {
 		{
 			let mut renderer = gfx::Renderer::new(&gpu);
 			let mut app = App { ui: Ui::new() };
-			stencil_kit::install(&mut app.ui);
+			stencil_kit::install(&mut app.ui, &stencil_theme_geist::GEIST);
 			let errors = app.ui.add_sheet("gallery.css", CONTROLS_CSS);
 			assert!(errors.is_empty(), "{errors:?}");
 			#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
@@ -211,7 +201,7 @@ fn main() {
 		let mut renderer = gfx::Renderer::new(&gpu);
 		let mut app = App { ui: Ui::new() };
 		let ui = &mut app.ui;
-		stencil_kit::install(ui);
+		stencil_kit::install(ui, &stencil_theme_geist::GEIST);
 		let errors = ui.add_sheet("gallery.css", SHAPE_CSS);
 		assert!(errors.is_empty(), "{errors:?}");
 		#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
@@ -229,7 +219,7 @@ fn main() {
 fn content(gpu: &gfx::Gpu, renderer: &mut gfx::Renderer, out: &Path) {
 	let mut app = App { ui: Ui::new() };
 	let ui = &mut app.ui;
-	stencil_kit::install(ui);
+	stencil_kit::install(ui, &stencil_theme_geist::GEIST);
 	let errors = ui.add_sheet("gallery.css", TILE_PREVIEW_CSS);
 	assert!(errors.is_empty(), "{errors:?}");
 	#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
@@ -299,7 +289,7 @@ fn content(gpu: &gfx::Gpu, renderer: &mut gfx::Renderer, out: &Path) {
 fn features(gpu: &gfx::Gpu, renderer: &mut gfx::Renderer, out: &Path) {
 	let mut app = App { ui: Ui::new() };
 	let ui = &mut app.ui;
-	stencil_kit::install(ui);
+	stencil_kit::install(ui, &stencil_theme_geist::GEIST);
 	#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
 	ui.set_viewport(WIDTH as f32, HEIGHT as f32, SCALE);
 	let body = ui.body();
@@ -340,7 +330,7 @@ fn shoot(
 	path: &Path,
 ) {
 	theme.apply(&mut app.ui);
-	if stencil_kit::highlight::settle() {
+	if stencil_highlight::settle() {
 		app.ui.update(now);
 		stencil_ui::run_callbacks(app);
 	}
@@ -348,7 +338,7 @@ fn shoot(
 	ui.update(now);
 	ui.update(now + 2_000.0);
 	ui.scene(gpu, renderer);
-	while stencil_kit::settle_diagrams() {
+	while stencil_diagram_view::settle_diagrams() {
 		ui.scene(gpu, renderer);
 	}
 	let scene = ui.scene(gpu, renderer).clone();
@@ -367,20 +357,9 @@ fn shoot(
 	image.save_png(path).expect("write png");
 }
 
-/// The window chrome every shape shares: the topbar (sidebar toggle, app
-/// mark, repo switcher, crumb) and the `#panel`. Returns the panel.
+/// The `#panel` every shape shares. Returns it.
 fn window(ui: &mut Ui<App>) -> NodeId {
 	let body = ui.body();
-	ui!(ui, body =>
-		<div id="topbar">
-			<button class="icon-btn side-t" aria-label="Toggle sidebar"><i:sidebar/></button>
-			<span class="logo"><i:branch/></span>
-			<span class="slash">"/"</span>
-			<button class="tb-btn"><span class="ws-av">"KS"</span>"kv-scratch"</button>
-			<span class="slash">"/"</span>
-			<div id="crumbs"><span class="seg cur">"NOTES.md"</span></div>
-		</div>
-	);
 	ui!(ui, body => <main id="panel"></main>).root
 }
 
@@ -537,152 +516,6 @@ fn pooled_tree(ui: &mut Ui<App>) {
 		}),
 		unmount: Box::new(|app: &mut App, _, node| app.ui().remove(node)),
 	});
-	stage(ui, panel);
-}
-
-/// A floating-card nav group: key, label, rows (icon, label, mono meta).
-type CardGroup = (&'static str, &'static str, &'static [(Icon, &'static str, &'static str)]);
-
-/// The floating card's ref groups.
-const CARD_GROUPS: &[CardGroup] = &[
-	("branches", "Branches", &[
-		(Icon::Branch, "feature/graph-lanes", "↑2"),
-		(Icon::Branch, "feature/x", ""),
-		(Icon::Branch, "fix/lane-colors", ""),
-		(Icon::Check, "main", "↑0 ↓0"),
-	]),
-	("tags", "Tags", &[(Icon::Tag, "v0.1.0", "bd71cc7")]),
-];
-
-/// Floating card (`html.side-float`): the list sidebar lifted into its own
-/// card beside the panel, with gray selection, leading carets and the empty
-/// kinds folded into one row.
-fn floating_card(ui: &mut Ui<App>) {
-	let root = ui.root();
-	ui.add_class(root, "side-float");
-	let panel = window(ui);
-	let body = ui.body();
-	let side = ui!(ui, body =>
-		<aside id="sidebar">
-			<label class="side-filter"><i:search/><input placeholder="Filter"/></label>
-			<div class="nav-group"><div class="nav-items"><div ref=ws></div></div></div>
-		</aside>
-	);
-	let (sidebar, ws) = (side.root, side.ws);
-	Component::mount(
-		NavRow::default()
-			.icon(Icon::History)
-			.label("History")
-			.meta("1"),
-		ui,
-		ws,
-	);
-	let changes = NavRow::default()
-		.icon(Icon::Diff)
-		.label("Changes")
-		.meta(Badge::new("3").review(true));
-	Component::mount(changes, ui, ws).set_on(ui, true);
-	Component::mount(NavRow::default().icon(Icon::Terminal).label("Terminal"), ui, ws);
-	for &(key, label, rows) in CARD_GROUPS {
-		let group = Component::mount(NavGroup::default().key(key).label(label), ui, sidebar);
-		group.set_count(ui, rows.len());
-		for &(icon, label, meta) in rows {
-			Component::mount(NavRow::default().icon(icon).label(label).meta(meta), ui, group.items);
-		}
-	}
-	ui!(ui, sidebar =>
-		<button class="nav-fold" title="Remotes, stashes, worktrees, submodules">
-			<i:chev/><span class="lbl">"Remotes, stashes, worktrees…"</span><span class="n">"0"</span>
-		</button>
-	);
-	let foot = ui!(ui, sidebar => <div class="side-foot"></div>).root;
-	branch_foot(ui, foot);
-	stage(ui, panel);
-}
-
-/// Dock ([`Dock`] at the window's left edge, `html.has-dock`): the navigator
-/// window with four open repositories — the active one with changes, one
-/// behind its upstream, a clean one, a busy one — and the `+`.
-fn dock(ui: &mut Ui<App>, collapsed: bool) {
-	navigator(ui, collapsed);
-	let body = ui.body();
-	let dock = Component::mount(
-		Dock::<App>::new("Repositories")
-			.keys("⌘")
-			.add("Add a repository", ""),
-		ui,
-		body,
-	);
-	let items = [
-		DockItem::new("kv", "kv-scratch")
-			.detail("main · 3 changes")
-			.pip(DockPip::Attention("3".into())),
-		DockItem::new("st", "stencil")
-			.detail("example/density · 2 behind")
-			.pip(DockPip::Accent("↓2".into())),
-		DockItem::new("pi", "pi").detail("main"),
-		DockItem::new("ca", "can.ac")
-			.detail("main · Fetching…")
-			.pip(DockPip::Live),
-	];
-	dock.set_items(ui, &items, Some("kv"));
-}
-
-/// The navigator's ref kinds: key, label, icon, count.
-const NAV_KINDS: &[(&str, &str, Icon, usize)] = &[
-	("branches", "Branches", Icon::Branch, 4),
-	("remotes", "Remotes", Icon::Globe, 0),
-	("tags", "Tags", Icon::Tag, 1),
-	("stashes", "Stashes", Icon::Stash, 0),
-	("worktrees", "Worktrees", Icon::Layers, 0),
-	("submodules", "Submodules", Icon::Box, 0),
-];
-
-/// Navigator ([`Navigator`] in `#sidebar`, the panel following its width):
-/// Changes and Terminal as independent toggles (Changes pressed, with an
-/// attention count), six ref kinds as icon tabs (the empty ones dimmed), the
-/// branches listed with a folder and the checked-out branch, and the hairline
-/// branch foot. Collapsed, the same buttons form the icon rail.
-fn navigator(ui: &mut Ui<App>, collapsed: bool) {
-	let panel = window(ui);
-	let body = ui.body();
-	let side = ui!(ui, body => <aside id="sidebar"></aside>).root;
-	let mut nav = Navigator::<App>::default()
-		.toggle(NavToggle::new("changes", "Changes", Icon::Diff).keys("W"))
-		.toggle(NavToggle::new("terminal", "Terminal", Icon::Terminal))
-		.active("branches")
-		.collapsed(collapsed)
-		.follow(panel);
-	for (i, &(key, label, icon, _)) in NAV_KINDS.iter().enumerate() {
-		let kind = NavKind::new(key, label, icon).keys(&(i + 1).to_string());
-		nav = nav.kind(if key == "branches" {
-			kind.action(Icon::Plus, "New branch", "New branch  ⌘B")
-		} else {
-			kind
-		});
-	}
-	let nav = Component::mount(nav, ui, side);
-	nav.set_pressed(ui, "changes", true);
-	nav.set_toggle_mark(ui, "changes", ToggleMark::Count(3));
-	for &(key, _, _, n) in NAV_KINDS {
-		nav.set_count(ui, key, n);
-	}
-	let rows: [(Icon, &str, &str, u8); 5] = [
-		(Icon::Folder, "feature", "2", 0),
-		(Icon::Branch, "graph-lanes", "↑2", 1),
-		(Icon::Branch, "x", "", 1),
-		(Icon::Branch, "fix-lane-colors", "", 0),
-		(Icon::Check, "main", "", 0),
-	];
-	for (icon, label, meta, depth) in rows {
-		let row =
-			Component::mount(NavRow::default().icon(icon).label(label).meta(meta), ui, nav.list);
-		if depth > 0 {
-			ui.style(row.root).set(P::PaddingLeft, 24.0);
-		}
-	}
-	branch_foot(ui, nav.foot);
-	nav.set_foot_mark(ui, Icon::Branch, "main · 0 ahead, 0 behind", "", false);
 	stage(ui, panel);
 }
 

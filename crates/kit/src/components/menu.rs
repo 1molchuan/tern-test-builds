@@ -764,7 +764,7 @@ fn wire<A: HasUi>(ui: &mut Ui<A>, level: &Rc<Level<A>>, rows: &[NodeId]) {
 		if ui.closest(ev.target, ".pop") != Some(l.root) || ev.mods.meta || ev.mods.ctrl {
 			return;
 		}
-		let Some(key) = ev.key.clone() else {
+		let Some(key) = ev.key else {
 			return;
 		};
 		if key == Key::Tab {
