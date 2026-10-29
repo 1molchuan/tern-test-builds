@@ -1,6 +1,6 @@
 [package]
 name = "stencil-icons"
-description = "Stencil's icon set for every app: 16px stroke icons, a few fill marks and Material Icon Theme's file and folder glyphs (picked by name) as data, and as a stencil-ui component painted from the element's computed stroke or color."
+description = "Stencil's generic icon set (16px stroke icons, a few fill marks and Material Icon Theme's file and folder glyphs, picked by name), the `IconSet` trait apps generate their own sets against, and the icon stencil-ui component painted from the element's computed stroke or color."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -13,6 +13,9 @@ stencil-color.workspace = true
 stencil-ui.workspace = true
 tiny-skia.workspace = true
 usvg.workspace = true
+
+[build-dependencies]
+stencil-icons-build.workspace = true
 
 [lints]
 workspace = true
