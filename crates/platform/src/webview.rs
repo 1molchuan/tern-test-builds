@@ -301,9 +301,9 @@ pub fn media_page(file: &str) -> Option<String> {
 	))
 }
 
-/// The isolated script world the `WebKit` hosts (Apple's, Linux's) run
-/// their page scripts in.
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+/// The isolated script world the `WebKit` hosts (Apple's, Linux's) and the
+/// `WebView2` host run their page scripts in.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux", windows))]
 pub const SCRIPT_WORLD: &str = "stencil";
 
 /// An area a web view does not cover ([`WebViewLook::holes`]).

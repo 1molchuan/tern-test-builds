@@ -427,7 +427,7 @@ pub enum DownloadState {
 }
 
 /// The answer of hosts that cannot drive web pages.
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub fn unsupported() -> Result<WebAnswer, String> {
 	tracing::debug!("a web page call is not supported on this platform");
 	Err(String::from("driving web pages is not supported on this platform"))

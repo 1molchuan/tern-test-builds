@@ -703,8 +703,8 @@ impl Session {
 			}
 		}
 		// Scripts on this machine send their browser ops to its desktop
-		// windows: those that drive pages run them, the others (Windows)
-		// answer `unsupported` (`crate::view::automation`) rather than leave
+		// windows: those that drive pages (macOS, Linux, Windows) run them,
+		// the others answer `unsupported` (`crate::view::automation`) rather than leave
 		// the daemon with no window to answer at all (`no_window`).
 		if host == LOCAL
 			&& cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))

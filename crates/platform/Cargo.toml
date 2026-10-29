@@ -68,6 +68,7 @@ stencil-gfx.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 accesskit_windows.workspace = true
+serde_json.workspace = true
 stencil-image.workspace = true
 windows.workspace = true
 windows-collections.workspace = true

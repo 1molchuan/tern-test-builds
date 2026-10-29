@@ -146,7 +146,6 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - Agent blocks start when WSL is your shell instead of ending at once with “Shell exited with -1”
-- `tern browser` and agents' browser tools say browser automation isn't supported on Windows instead of “no Tern window is open”
 
 #### Web client
 

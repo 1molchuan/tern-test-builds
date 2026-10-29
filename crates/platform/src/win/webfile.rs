@@ -132,6 +132,15 @@ impl Scope {
 		HSTRING::from(format!("https://file-{}.stencil.example/*", id.0))
 	}
 
+	/// Whether `uri` is under web view `id`'s private origin (what
+	/// [`Self::filter`] routes): a driven page's own filters route other
+	/// requests through the same event.
+	pub fn owns(id: WebViewId, uri: &str) -> bool {
+		uri.strip_prefix("https://file-")
+			.and_then(|rest| rest.strip_prefix(id.0.to_string().as_str()))
+			.is_some_and(|rest| rest.starts_with(".stencil.example/"))
+	}
+
 	/// Where the web view navigates: the media page, else the file.
 	pub fn start(&self) -> HSTRING {
 		if self.page.is_some() {

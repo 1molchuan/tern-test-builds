@@ -46,7 +46,7 @@
 //! out of sight at its page size ([`keep_live`]), so scripts see the page
 //! laid out and running as the user would; `release` ends all of this.
 //!
-//! Only macOS and Linux drive pages: elsewhere every op answers
+//! Only macOS, Linux and Windows drive pages: elsewhere every op answers
 //! `unsupported`. A headless session shows no pages: `open` answers as soon
 //! as the page refused its first call, and runtime ops fail with the
 //! headless error.
@@ -472,7 +472,7 @@ fn execute(app: &mut Tern, to: &To, op: &Json) -> Option<Answer> {
 	if !DRIVES_PAGES {
 		return Some(Err(Fail::new(
 			"unsupported",
-			"browser automation needs Tern on macOS or Linux",
+			"browser automation needs Tern on macOS, Linux or Windows",
 		)));
 	}
 	if !op.is_object() {

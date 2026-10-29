@@ -33,9 +33,14 @@
 //! translucent: such a page hides (the app shows a still instead).
 //! `CapturePreview` takes stills as PNG, decoded on the user pool
 //! (`stencil_thread::pool`).
+//!
+//! A page becomes driven with its first [`WebCall`](crate::WebCall): a
+//! [`Driver`] ([`super::webcall`]) runs its calls once the controller
+//! exists. Key events it plays skip the window's key handling, so a chord
+//! it types (Ctrl+A, Ctrl+V) reaches the page rather than the app.
 
 use std::{
-	cell::RefCell,
+	cell::{Cell, RefCell},
 	rc::{Rc, Weak},
 	sync::Arc,
 };
@@ -86,11 +91,13 @@ use windows_sys::Win32::{
 };
 
 use super::{
+	webcall::Driver,
 	webfile::Scope,
 	window::{Shared, WM_WEBVIEW, web_callback},
 };
 use crate::{
-	Event, Rect, WebInspector, WebNav, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
+	Event, Rect, WebAnswer, WebCall, WebInspector, WebNav, WebViewEvent, WebViewId, WebViewLook,
+	WebViewSnapshot,
 };
 
 /// The container windows' class.
@@ -137,6 +144,12 @@ struct Entry {
 	web:        Option<ICoreWebView2>,
 	/// The local file it shows, if any (shared with its request handler).
 	file:       Rc<RefCell<Option<Scope>>>,
+	/// Key events its driver played and the page has not handled yet
+	/// (shared with its accelerator key handler, which leaves them to the
+	/// page).
+	playing:    Rc<Cell<u32>>,
+	/// What drives its page, from its first call on.
+	driver:     Option<Driver>,
 }
 
 /// A removed web view waiting to be closed ([`WebViews::reap`]).
@@ -191,6 +204,8 @@ impl WebViews {
 			controller: None,
 			web: None,
 			file: Rc::default(),
+			playing: Rc::default(),
+			driver: None,
 		});
 		tracing::debug!(id = id.0, count = self.views.borrow().len(), "web view created");
 		let env = std::mem::replace(&mut *self.env.borrow_mut(), Env::Creating);
@@ -419,6 +434,61 @@ impl WebViews {
 			return Some(WebInspector::Unavailable(format!("DevTools did not open ({e})")));
 		}
 		None
+	}
+
+	/// Runs `op` on web view `id`'s page, driving it from now on; `None`
+	/// when the answer follows as [`WebViewEvent::Answer`]. Calls made before
+	/// its controller exists wait for it.
+	pub fn call(
+		&self,
+		shared: &Rc<Shared>,
+		id: WebViewId,
+		call: u64,
+		op: WebCall,
+	) -> Option<Result<WebAnswer, String>> {
+		if let Env::Failed(why) = &*self.env.borrow() {
+			return Some(Err(why.clone()));
+		}
+		let (driver, web) = {
+			let mut views = self.views.borrow_mut();
+			let Some(entry) = views.iter_mut().find(|e| e.id == id) else {
+				tracing::debug!(id = id.0, call, "web call refused: no such web view");
+				return Some(Err(format!("no web view {}", id.0)));
+			};
+			match &entry.driver {
+				Some(driver) => (driver.clone(), None),
+				None => {
+					let driver = Driver::new(
+						id,
+						Rc::downgrade(shared),
+						Rc::clone(&entry.file),
+						Rc::clone(&entry.playing),
+					);
+					entry.driver = Some(driver.clone());
+					(driver, entry.web.clone())
+				},
+			}
+		};
+		// A page driven after its controller arrived starts at once; else
+		// `attach` starts it.
+		if let Some(web) = web {
+			driver.attach(&web);
+		}
+		driver.call(call, op)
+	}
+
+	/// Fails the calls waiting for web view `id`'s controller, which will
+	/// not come (`why`).
+	fn fail_calls(&self, id: WebViewId, why: &str) {
+		let driver = self
+			.views
+			.borrow()
+			.iter()
+			.find(|e| e.id == id)
+			.and_then(|e| e.driver.clone());
+		if let Some(driver) = driver {
+			driver.fail(why);
+		}
 	}
 
 	/// Gives web view `id` keyboard focus, or hands it back to the window.
@@ -774,8 +844,9 @@ fn decode(png: &[u8]) -> Option<WebViewSnapshot> {
 	Some(WebViewSnapshot { width: image.width, height: image.height, rgba })
 }
 
-/// Delivers `event` about web view `id` to the window's app, if it is open.
-fn report(shared: &Weak<Shared>, id: WebViewId, event: WebViewEvent) {
+/// Delivers `event` about web view `id` to the window's app, if it is open
+/// (queued while an app callback runs).
+pub(super) fn report(shared: &Weak<Shared>, id: WebViewId, event: WebViewEvent) {
 	if let Some(shared) = shared.upgrade() {
 		let _callback = web_callback();
 		shared.dispatch(Event::WebView { id, event });
@@ -846,6 +917,7 @@ fn environment_ready(shared: &Rc<Shared>, env: windows::core::Result<ICoreWebVie
 			*shared.webviews.env.borrow_mut() = Env::Failed(message.clone());
 			let weak = Rc::downgrade(shared);
 			for id in waiting {
+				shared.webviews.fail_calls(id, &message);
 				report(&weak, id, WebViewEvent::Failed(message.clone()));
 			}
 		},
@@ -869,6 +941,9 @@ fn create_controller(shared: &Rc<Shared>, env: &ICoreWebView2Environment, id: We
 						error = %error,
 						"cannot create the web view controller"
 					);
+					if let Some(shared) = weak.upgrade() {
+						shared.webviews.fail_calls(id, &error.message());
+					}
 					report(weak, id, WebViewEvent::Failed(error.message()));
 				},
 			}
@@ -895,6 +970,7 @@ fn create_controller(shared: &Rc<Shared>, env: &ICoreWebView2Environment, id: We
 			error = %error,
 			"cannot start creating the web view controller"
 		);
+		shared.webviews.fail_calls(id, &error.message());
 		report(&weak, id, WebViewEvent::Failed(error.message()));
 	}
 }
@@ -925,10 +1001,11 @@ fn attach(weak: &Weak<Shared>, id: WebViewId, controller: ICoreWebView2Controlle
 				error = %e,
 				"the controller has no web view"
 			);
+			shared.webviews.fail_calls(id, "the page did not open");
 			return;
 		},
 	};
-	let file = {
+	let (file, playing) = {
 		let views = shared.webviews.views.borrow();
 		let Some(entry) = views.iter().find(|e| e.id == id) else {
 			drop(views);
@@ -936,13 +1013,13 @@ fn attach(weak: &Weak<Shared>, id: WebViewId, controller: ICoreWebView2Controlle
 			orphan(controller);
 			return;
 		};
-		Rc::clone(&entry.file)
+		(Rc::clone(&entry.file), Rc::clone(&entry.playing))
 	};
-	if let Err(e) = subscribe(weak, id, &controller, &web, file) {
+	if let Err(e) = subscribe(weak, id, &controller, &web, file, playing) {
 		tracing::warn!(id = id.0, code = e.code().0, error = %e, "WebView2 refused its handlers");
 		report(weak, id, WebViewEvent::Failed(String::from("WebView2 refused its handlers")));
 	}
-	{
+	let (driver, pending, file) = {
 		let mut views = shared.webviews.views.borrow_mut();
 		let Some(entry) = views.iter_mut().find(|e| e.id == id) else {
 			drop(views);
@@ -955,9 +1032,15 @@ fn attach(weak: &Weak<Shared>, id: WebViewId, controller: ICoreWebView2Controlle
 		entry.web = Some(web.clone());
 		place(entry, shared.scale.get());
 		show(entry);
-		if let Some(url) = entry.pending.take() {
-			load(&web, id, &entry.file, &url);
-		}
+		(entry.driver.clone(), entry.pending.take(), Rc::clone(&entry.file))
+	};
+	// A page driven before its controller arrived gets its driver's scripts
+	// before its first load.
+	if let Some(driver) = driver {
+		driver.attach(&web);
+	}
+	if let Some(url) = pending {
+		load(&web, id, &file, &url);
 	}
 	shared.webviews.settle_focus(id);
 }
@@ -972,6 +1055,7 @@ fn subscribe(
 	controller: &ICoreWebView2Controller,
 	web: &ICoreWebView2,
 	file: Rc<RefCell<Option<Scope>>>,
+	playing: Rc<Cell<u32>>,
 ) -> windows::core::Result<()> {
 	let mut token = 0_i64;
 	let w = weak.clone();
@@ -1018,6 +1102,11 @@ fn subscribe(
 				.map(|()| take_pwstr(range));
 			(take_pwstr(uri), range)
 		};
+		// A driven page's `*` filter routes every request here too: only
+		// the private origin's are this handler's to answer.
+		if !Scope::owns(id, &uri) {
+			return Ok(());
+		}
 		let answer = match file.borrow().as_ref() {
 			Some(scope) => scope.answer(&uri, range.as_deref()),
 			None => super::webfile::Answer::Refused,
@@ -1127,6 +1216,11 @@ fn subscribe(
 		let (Some(args), Some(shared)) = (args, w.upgrade()) else {
 			return Ok(());
 		};
+		if playing.get() > 0 {
+			// The driver plays this key into the page (an editing chord):
+			// the app's shortcuts are not the page's.
+			return Ok(());
+		}
 		let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
 		let mut vk = 0_u32;
 		let mut lparam = 0_i32;

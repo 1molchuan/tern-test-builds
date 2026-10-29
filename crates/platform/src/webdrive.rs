@@ -1,6 +1,9 @@
-//! What the hosts driving `WebKit` pages share ([`WebCall`](crate::WebCall)):
-//! macOS (`WKWebView`) and Linux (WPE WebKit, WebKitGTK) run the same engine,
-//! so the scripts they inject and the policies they apply are written once.
+//! What the hosts driving pages share ([`WebCall`](crate::WebCall)): macOS
+//! (`WKWebView`) and Linux (WPE WebKit, WebKitGTK) run the same engine, so
+//! the scripts they inject and the policies they apply are written once;
+//! Windows (`WebView2`) shares the eval wrapper, the allowed-host matching,
+//! download names and the page's measure (content rule lists are
+//! `WebKit`'s alone).
 //!
 //! [`WebCall::Eval`](crate::WebCall::Eval) runs [`eval_body`], an async
 //! function body (`callAsyncJavaScript`,
@@ -86,6 +89,23 @@ pub fn unique_path(dir: &Path, name: &str) -> PathBuf {
 		.unwrap_or(path)
 }
 
+/// The host of address `uri` (lowercase, without user info, port or IPv6
+/// brackets), if it has one.
+#[cfg_attr(target_os = "macos", allow(dead_code, reason = "`NSURL` gives macOS its hosts"))]
+pub fn host_of(uri: &str) -> Option<String> {
+	let rest = uri.split_once("://")?.1;
+	let authority = rest.split(['/', '?', '#']).next()?;
+	let authority = authority
+		.rsplit_once('@')
+		.map_or(authority, |(_, host)| host);
+	let host = if let Some(v6) = authority.strip_prefix('[') {
+		v6.split(']').next()?
+	} else {
+		authority.split(':').next()?
+	};
+	(!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
 /// Whether navigations may go to `host` under the allowed `hosts`: exact
 /// names, and `*.name` for a name and its subdomains (case-insensitive).
 pub fn host_allowed(host: &str, hosts: &[String]) -> bool {
@@ -107,6 +127,7 @@ pub fn host_allowed(host: &str, hosts: &[String]) -> bool {
 /// The content rule list (`WebKit` content blocker JSON) blocking loads
 /// from hosts other than `hosts`: every load with a host is blocked, then
 /// allowed hosts' loads are exempted.
+#[cfg_attr(windows, allow(dead_code, reason = "WebView2 has no content rule lists"))]
 pub fn allow_rules(hosts: &[String]) -> String {
 	let mut rules =
 		vec![String::from(r#"{"trigger":{"url-filter":"^[^:]+://[^/]"},"action":{"type":"block"}}"#)];
@@ -136,6 +157,7 @@ pub fn allow_rules(hosts: &[String]) -> String {
 }
 
 /// FNV-1a of `text`: a short stable name for a rule list.
+#[cfg_attr(windows, allow(dead_code, reason = "WebView2 has no content rule lists"))]
 pub fn fnv(text: &str) -> u64 {
 	text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
 		(hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
@@ -155,6 +177,14 @@ mod tests {
 		assert!(host_allowed("test.dev", &hosts));
 		assert!(host_allowed("a.b.test.dev", &hosts));
 		assert!(!host_allowed("attest.dev", &hosts), "a domain is matched at a dot");
+	}
+
+	#[test]
+	fn hosts_come_without_user_port_or_brackets() {
+		assert_eq!(host_of("https://user:pw@Example.COM:8443/a?b#c").as_deref(), Some("example.com"));
+		assert_eq!(host_of("http://[::1]:80/").as_deref(), Some("::1"));
+		assert_eq!(host_of("about:blank"), None, "no authority");
+		assert_eq!(host_of("file:///C:/a.pdf"), None, "an empty host");
 	}
 
 	#[test]

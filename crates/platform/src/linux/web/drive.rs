@@ -50,7 +50,8 @@ use crate::{
 	WebScript, WebViewEvent, WebWorld,
 	linux::shared::Shared,
 	webdrive::{
-		ARGS, FRAME, MESSAGE, allow_rules, eval_body, fnv, host_allowed, tagged, unique_path,
+		ARGS, FRAME, MESSAGE, allow_rules, eval_body, fnv, host_allowed, host_of, tagged,
+		unique_path,
 	},
 	webview::SCRIPT_WORLD,
 };
@@ -234,22 +235,6 @@ pub fn json_string(text: &str) -> String {
 	}
 	out.push('"');
 	out
-}
-
-/// The host of address `uri` (lowercase, without user info, port or IPv6
-/// brackets), if it has one.
-fn host_of(uri: &str) -> Option<String> {
-	let rest = uri.split_once("://")?.1;
-	let authority = rest.split(['/', '?', '#']).next()?;
-	let authority = authority
-		.rsplit_once('@')
-		.map_or(authority, |(_, host)| host);
-	let host = if let Some(v6) = authority.strip_prefix('[') {
-		v6.split(']').next()?
-	} else {
-		authority.split(':').next()?
-	};
-	(!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
 /// A download being saved.

@@ -786,15 +786,22 @@ impl Host {
 	/// there.
 	pub const fn clear_web_data(&mut self, _store: crate::WebStore<'_>) {}
 
-	/// Answers at once that Windows does not drive pages yet
-	/// ([`WebCall`](crate::WebCall)).
+	/// Runs `op` on web view `id`'s page ([`WebCall`](crate::WebCall)),
+	/// driving it from now on (the `webcall` module); `None` when the answer
+	/// follows as [`WebViewEvent::Answer`](crate::WebViewEvent::Answer) with
+	/// `call`. Calls made before the page's controller exists wait for it.
+	/// Every call is answered; frames another process renders (cross-site
+	/// frames under site isolation) are out of reach of
+	/// [`WebCall::Eval`](crate::WebCall::Eval) and post no messages, and
+	/// [`WebCall::Credentials`](crate::WebCall::Credentials) answers HTTP
+	/// basic authentication only.
 	pub fn webview_call(
 		&mut self,
-		_id: WebViewId,
-		_call: u64,
-		_op: crate::WebCall,
+		id: WebViewId,
+		call: u64,
+		op: crate::WebCall,
 	) -> Option<Result<crate::WebAnswer, String>> {
-		Some(crate::webcall::unsupported())
+		self.shared.webviews.call(&self.shared, id, call, op)
 	}
 
 	/// Shows or hides web view `id`; hiding it gives focus back to the
