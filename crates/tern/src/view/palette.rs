@@ -717,7 +717,7 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 				group:  "Panes".into(),
 				// The row mounts the pane's tile over it.
 				icon:   Icon::Terminal,
-				label:  super::deck::Card::of(pane).beside(pane.label()),
+				label:  super::deck::Card::of(s, pane).beside(pane.label()),
 				sub:    match &tab.name {
 					Some(name) => format!("{name} · {place}"),
 					None => place,
@@ -1188,7 +1188,7 @@ fn row(app: &mut Tern, list: NodeId, item: &Item, marks: &[usize], on: bool) -> 
 	{
 		ui.clear_children(ic);
 		ui.add_class(ic, "deck");
-		super::deck::mount(ui, ic, &super::deck::Deck::pane(pane), None);
+		super::deck::mount(ui, ic, &super::deck::Deck::pane(&app.session, pane), None);
 	}
 	mark_hits(ui, r.label, &item.label, marks);
 	if pane.is_some_and(|p| p.alert.is_some()) {

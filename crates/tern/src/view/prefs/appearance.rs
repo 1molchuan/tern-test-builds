@@ -14,6 +14,8 @@
 //! profile it reads; once a theme is kept here, a button goes back to
 //! following omp.
 
+use std::collections::BTreeMap;
+
 use stencil_color::Rgba;
 use stencil_kit::{
 	caret::{CaretShape, Pulse, Trail},
@@ -269,6 +271,17 @@ pub fn build(app: &mut Tern) {
 		 own in their place.",
 		|s| s.system_traffic_lights,
 		|s, v| s.system_traffic_lights = v,
+	);
+	text(
+		app,
+		sec,
+		"Program icons",
+		"Icons in place of programs' own on tabs, pane rows and parked cards: program=icon pairs \
+		 (codex=provider-openai, nvim=sparkle) by the program (codex, vim, shell) or its command \
+		 (nvim, npm). A plugin's icon for the same program wins. program_icons in settings.json.",
+		"codex=provider-openai",
+		|s| icons_typed(&s.program_icons),
+		|s, v| s.program_icons = icons_read(&v),
 	);
 
 	// What a pane says about itself, the same in every layout: its
@@ -580,6 +593,30 @@ fn cell_width(app: &mut Tern, sec: NodeId) {
 			}
 		},
 	);
+}
+
+/// The `program_icons` setting as its field shows it: `key=icon` pairs
+/// joined by `, `.
+fn icons_typed(icons: &BTreeMap<String, String>) -> String {
+	let pairs: Vec<String> = icons
+		.iter()
+		.map(|(key, icon)| format!("{key}={icon}"))
+		.collect();
+	pairs.join(", ")
+}
+
+/// The `program_icons` setting typed as `key=icon` pairs, split by commas:
+/// keys lowercased, pairs without both sides left out (a later pair for a
+/// key wins).
+fn icons_read(typed: &str) -> BTreeMap<String, String> {
+	typed
+		.split(',')
+		.filter_map(|pair| {
+			let (key, icon) = pair.split_once('=')?;
+			let (key, icon) = (key.trim(), icon.trim());
+			(!key.is_empty() && !icon.is_empty()).then(|| (key.to_lowercase(), icon.to_owned()))
+		})
+		.collect()
 }
 
 /// `adjust` as its field shows it: empty for no change.

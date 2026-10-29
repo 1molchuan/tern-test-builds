@@ -59,7 +59,7 @@ use self::{
 use super::{Tern, deck, guard, peek, stage};
 use crate::{
 	layout::Place,
-	session::{Alert, Pane},
+	session::{Alert, Pane, Session},
 	settings::PARK_PILE_SIZE_RANGE,
 };
 
@@ -216,8 +216,8 @@ struct Look {
 }
 
 impl Look {
-	/// Pane `p`'s look.
-	fn of(p: &Pane) -> Self {
+	/// Pane `p`'s look in session `s`.
+	fn of(s: &Session, p: &Pane) -> Self {
 		let label = p.label();
 		let (code, title) = match p.mark() {
 			Some(mark) => (Some(mark.code.to_owned()), mark.title.to_owned()),
@@ -230,7 +230,7 @@ impl Look {
 			suit: Suit::of(p),
 			status: status(p),
 			// The suit carries the state: the icon wears no mark of its own.
-			icon: deck::Card { mark: None, ..deck::Card::of(p) },
+			icon: deck::Card { mark: None, ..deck::Card::of(s, p) },
 		}
 	}
 }
@@ -790,7 +790,8 @@ fn sync_cards(app: &mut Tern) {
 	let places = arc(g.stage.w, cw, quiet, calling);
 	let p = app.park.pos.clamp(0.0, 1.0);
 	for (i, (card, &(x, drop, turn))) in cards.iter_mut().zip(&places).enumerate() {
-		let Some(look) = app.session.pane(card.pane).map(Look::of) else {
+		let s = &app.session;
+		let Some(look) = s.pane(card.pane).map(|p| Look::of(s, p)) else {
 			continue;
 		};
 		let lift = if i >= quiet { CALL_LIFT } else { 0.0 };
@@ -1053,7 +1054,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		.cards()
 		.filter_map(|pane| {
 			let p = s.pane(pane)?;
-			let look = Look::of(p);
+			let look = Look::of(s, p);
 			Some(serde_json::json!({
 				"pane": pane,
 				"label": look.label,

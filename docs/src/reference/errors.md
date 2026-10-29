@@ -162,6 +162,8 @@ Raised by `tern` members; the member pages give each in context.
 | ``unknown how `<how>` `` | Window `cx:open`, `cx:new_block` | |
 | ``unknown direction `<dir>` (right, down, left or up)`` | `cx.layout` methods | |
 | `tern.chrome.refresh: not from a formatter` | `tern.chrome.refresh` | Called while a chrome formatter runs; call it from a timer, event or command |
+| ``tern.chrome.program_icon: unknown icon `<name>` `` | `tern.chrome.program_icon` | No Tern icon has that name; see [Icon names](../elements/data.md#icon-names) |
+| `tern.chrome.program_icon: empty program` | `tern.chrome.program_icon` | The program is blank |
 
 ## Blocks that cannot start
 

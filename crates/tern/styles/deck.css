@@ -38,6 +38,12 @@
 		font-size: calc(var(--dk) * 0.46);
 		line-height: 1;
 		color: #2b2e35;
+		/* an icon chosen for the program (a plugin's or the program_icons
+		   setting's) that is no app tile */
+		> svg {
+			width: 1em;
+			height: 1em;
+		}
 	}
 }
 

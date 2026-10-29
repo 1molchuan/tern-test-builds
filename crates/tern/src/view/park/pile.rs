@@ -299,7 +299,8 @@ pub fn sync(app: &mut Tern) {
 			Some(at) => (kept.swap_remove(at), false),
 			None => (mount_card(app, pane, calling), true),
 		};
-		let Some(look) = app.session.pane(pane).map(Look::of) else {
+		let s = &app.session;
+		let Some(look) = s.pane(pane).map(|p| Look::of(s, p)) else {
 			cards.push(card);
 			continue;
 		};

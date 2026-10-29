@@ -79,6 +79,7 @@ shot split-status
 | `padding <x> [<y>]` | Sets the room between the terminal's text and its block's edges, across and down (whole px, at most 40); one value sets both. |
 | `ui-font ["<families>"]` | Sets UI font families; no argument or an empty string restores the built-in face. |
 | `code-font ["<families>"]` | Sets code font families; no argument or an empty string restores the built-in face. |
+| `program-icon <program> [<icon>]` | Has the Program icons setting (`program_icons`) give a program key or command name (`codex`, `nvim`) that icon (`provider-openai`); no icon takes the entry out. |
 | `decorations system\|lights\|buttons` | Selects system window controls, Tern traffic lights or title-bar buttons. |
 | `glass <opacity>` | Sets the window glass's opacity (0–100 %) and keeps the page translucent in headless shots, whose PNGs then carry the alpha a desktop would show through. |
 

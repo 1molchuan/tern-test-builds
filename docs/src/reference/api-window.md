@@ -457,6 +457,37 @@ tern.chrome.status(function(pane)
 end)
 ```
 
+### `tern.chrome.program_icon`
+
+```lua
+tern.chrome.program_icon: (program: string, icon: string?) -> ()
+```
+
+Chooses the icon that tabs, the palette's pane rows, parked cards and the
+other places that show a pane's program icon wear for `program`, in place
+of Tern's own. It is a registration, not a formatter: it is read when the
+call that made it returns, like a command or a bind.
+
+| Argument | Meaning |
+| --- | --- |
+| `program` | A program key, as the icons' `data-program` attribute spells it (`codex`, `claude`, `vim` for Vim and Neovim, `node`, `shell`, `other`; [Chrome and Styling](../guides/chrome.md#program-icons) lists them), or a command's name (`nvim`, `npm`, `aider`: what `TabInfo.program` gives). Matched ignoring case. |
+| `icon` | A Tern icon name ([Icon names](../elements/data.md#icon-names)): `provider-openai`, `provider:openai` (a model provider's logo), `sparkle`, an app tile such as `tile-omp`. `nil` takes this plugin's choice for `program` back. |
+
+A pane's icon is, first to last: its session's own icon (the one omp's
+sessions set), then the first plugin's choice (plugins in id order) for the
+pane's command name, then for its program key, then the `program_icons`
+setting's for the command name, then for the key, then Tern's. An app tile
+(`tile-*`) replaces the tab's card as it is; any other icon is drawn on a
+blank card. Text-only tabs draw it flat in the tab's text color.
+
+Raises ``tern.chrome.program_icon: unknown icon `<name>` `` for a name no
+icon has and `tern.chrome.program_icon: empty program` for a blank program.
+
+```lua
+-- Codex tabs wear OpenAI's mark instead of Codex's tile.
+tern.chrome.program_icon("codex", "provider-openai")
+```
+
 ### `tern.chrome.refresh`
 
 ```lua

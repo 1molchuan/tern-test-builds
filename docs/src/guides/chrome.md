@@ -1,9 +1,10 @@
 # Chrome and Styling
 
 A plugin's window half can retitle tabs and the window, add segments to the
-status line, and add global CSS. Titles and segments come from chrome
-formatters: pure functions of a small input table that Tern calls while it
-draws, so they run under a tight budget and their results are cached.
+status line, choose the icons programs show, and add global CSS. Titles and
+segments come from chrome formatters: pure functions of a small input table
+that Tern calls while it draws, so they run under a tight budget and their
+results are cached.
 Styles come from the manifest's `styles` files and from `tern.css`.
 
 ```lua
@@ -137,6 +138,100 @@ Segments render at the end of the status line, after the pane size:
 tooltip. The status line shows only while the status bar is on (the
 `status_bar` command).
 
+## Files pane buttons
+
+`tern.files.button` adds a button to the Files pane's header, beside its own
+tools, and runs a handler with the folder the pane shows and its selection
+when it is clicked. Unlike a formatter it is not pure: the handler gets a
+`cx`, as a command's does. See
+[Window API](../reference/api-window.md#ternfilesbutton).
+
+```lua
+tern.files.button({
+	id = "copy-paths",
+	title = "Copy selected paths",
+	icon = "copy",
+	run = function(files, cx)
+		if #files.selection > 0 then
+			cx:copy(table.concat(files.selection, "\n"))
+		end
+	end,
+})
+```
+
+```html
+<header class="ft-head">
+	…
+	<div class="ft-tools">
+		…
+		<span class="ft-plugins on">
+			<button class="icon-btn ft-hb ft-rv ft-plugin" data-plugin="ID" data-id="BUTTON" title="TITLE">ICON</button>
+		</span>
+		<button class="icon-btn ft-hb ft-rv" title="More">…</button>
+		…
+	</div>
+</header>
+```
+
+## Program icons
+
+Each tab shows an icon per pane for the program it runs: an app tile on
+tabs with icons, a flat symbol in text-only tabs, the palette's pane rows
+and parked cards. `tern.chrome.program_icon(program, icon)` chooses another
+icon for a program, and the `program_icons` setting does the same for a user:
+
+```lua
+-- Codex tabs wear OpenAI's mark instead of Codex's tile.
+tern.chrome.program_icon("codex", "provider-openai")
+-- Neovim (not Vim) wears a sparkle; `nil` takes a choice back.
+tern.chrome.program_icon("nvim", "sparkle")
+```
+
+```json
+{ "program_icons": { "codex": "provider-openai", "nvim": "sparkle" } }
+```
+
+`program` (or the setting's key) is a program key or a command name,
+matched ignoring case. The program key is what Tern detected, from the
+command line, the program's title or the name a surface program says
+`hello` with, and what each icon carries as `data-program`. The command name
+is the running command's first word without its directory (`nvim`, `npm`;
+the shell's, such as `zsh`, at the prompt), what `tab.program` gives; blocks
+that run no terminal (files, git, browser) have none. The keys:
+
+| Key | Programs |
+| --- | --- |
+| `shell` | The shell at its prompt |
+| `vim`, `helix`, `emacs`, `editor` | Vim and Neovim; Helix; Emacs; nano, micro, kakoune and other editors |
+| `btop`, `htop`, `top`, `monitor` | btop; htop; top; glances, k9s and other monitors, and task-manager blocks |
+| `git`, `lazygit` | git, gh, tig and git blocks; lazygit, gitui |
+| `claude`, `codex`, `omp`, `hermes`, `gemini`, `copilot`, `cursor-agent`, `opencode`, `agent` | Coding agents; `agent` for the rest (aider, amp, goose) |
+| `cargo`, `node`, `bun`, `deno`, `python`, `ruby`, `java`, `go`, `lua`, `php`, `elixir`, `haskell`, `swift`, `zig`, `julia` | Languages, runtimes and their tools (`node` covers npm, pnpm, vite; `python` covers pip, uv and notebook blocks) |
+| `docker`, `kubernetes`, `terraform`, `nix`, `packages` | Containers, clusters, infrastructure, Nix, system package managers |
+| `tmux`, `make`, `build`, `ssh`, `pager`, `database` | Multiplexers; make and just; other builds; remote logins; pagers and man; database shells and SQLite blocks |
+| `file`, `screen`, `board`, `carly` | File, screen, board and Carly blocks |
+| `other` | Any other program |
+
+A pane's icon is, first to last: its session's own icon (omp's sessions set
+one), the first plugin's choice (plugins in id order) for its command name,
+then for its program key, the setting's for the command name, then for the
+key, and Tern's own. `icon` is any Tern icon name
+([Icon names](../elements/data.md#icon-names)), a provider's logo as
+`provider:<id>` too. An app tile (`tile-*`) stands in for the card as it is;
+any other icon is drawn on a blank card, and flat in text-only tabs. An
+unknown name raises in `program_icon`; in the setting it is passed over.
+Settings › Appearance › Program icons edits the setting as `program=icon`
+pairs separated by commas.
+
+Every icon of a pane (`.tn-dk-c` tiles, `.tn-face` faces) carries
+`data-program` with its program key, and `data-icon` with the chosen icon's
+name when a plugin or the setting chose one, so CSS can restyle one
+program's icons whatever draws them:
+
+```css
+.tn-dk-c[data-program='codex'] { opacity: 0.6; }
+```
+
 ## Global CSS
 
 Two sources install style sheets into every window on the machine:
@@ -181,6 +276,8 @@ errors` with the sheet's name.
 | What | Selector |
 | --- | --- |
 | A plugin's status segments | `#statusline .sl-plugin[data-plugin='<id>']`, with `[data-tone='…']` and `.on` |
+| A plugin's Files pane buttons | `.ft-head .ft-plugin[data-plugin='<id>']`, one with `[data-id='<button>']` |
+| A pane's program icon on tabs, pane rows and parked cards | `.tn-dk-c` (an app tile) and `.tn-face` (a flat symbol), with `[data-program='<key>']` ([Program icons](#program-icons)), `[data-icon='<name>']` when one was chosen, `[data-pane='<id>']` and `[data-st='waiting'\|'failed'\|'working'\|'done'\|'bell']` |
 | A plugin block's regions | `.sf-main[data-surface='plugin.<plugin>.<block>']`, likewise `.sf-dock` and `.sf-layer` |
 | Nodes of a block or lens view | `.sf-<kind>` (`.sf-table`, `.sf-badge`, `.sf-card`, …); `[data-role='…']` from a node's `role` prop |
 | A lens block | `.sf-block[data-role='lens.plugin.<plugin>.<lens>']`, with `[data-state='running']` or `[data-state='done']` and `.failed` after a failing exit |

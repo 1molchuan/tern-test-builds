@@ -158,6 +158,11 @@ pub enum World {
 	/// Sets the Code font (none or empty: the built-in face).
 	#[op("code-font [{families}]")]
 	CodeFont(Option<String>),
+	/// Has the Program icons setting (`program_icons`) give a program key or
+	/// command name (`codex`, `nvim`) that icon (`provider-openai`); none
+	/// takes the program's entry out.
+	#[op("program-icon {program} [{icon}]")]
+	ProgramIcon(String, Option<String>),
 	/// Draws the system's window controls, or Tern's traffic lights or title
 	/// bar buttons in their place.
 	///
@@ -573,6 +578,18 @@ impl scenario::World for World {
 			},
 			Self::CodeFont(families) => {
 				s.settings.code_font = families.clone().unwrap_or_default();
+				s.save_settings();
+			},
+			Self::ProgramIcon(program, icon) => {
+				let key = program.to_lowercase();
+				match icon {
+					Some(icon) => {
+						s.settings.program_icons.insert(key, icon.clone());
+					},
+					None => {
+						s.settings.program_icons.remove(&key);
+					},
+				}
 				s.save_settings();
 			},
 			Self::Layout(layout) => {

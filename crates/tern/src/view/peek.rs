@@ -1521,7 +1521,7 @@ fn sync_block(app: &mut Tern, block: &mut Block, rect: [f32; 4]) {
 	else {
 		return;
 	};
-	let deck = deck::Deck::pane(pane);
+	let deck = deck::Deck::pane(s, pane);
 	let key = BlockKey {
 		title: deck.beside(pane.label()),
 		tab: s.tab_title(tab),

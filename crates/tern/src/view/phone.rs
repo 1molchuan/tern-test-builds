@@ -802,7 +802,7 @@ fn panes_of(s: &crate::session::Session, tab: &crate::session::Tab) -> Vec<PaneI
 		.map(|p| PaneItem {
 			id:    p.id,
 			label: p.label(),
-			card:  Card::of(p),
+			card:  Card::of(s, p),
 			on:    p.id == tab.focus,
 		})
 		.collect()

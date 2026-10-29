@@ -18,7 +18,7 @@
 //! (`user@host:` gone, paths down to their last component, the program and
 //! its first argument).
 
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 use stencil_icons::Icon;
 use stencil_lens::command::{program_name, words};
@@ -504,6 +504,95 @@ impl Program {
 			Self::Carly => "Carly",
 		}
 	}
+
+	/// Its stable key: lowercase, the same whatever the catalog renames.
+	/// Its icons carry it as `data-program` (`view::deck`) and
+	/// [`chosen_icon`] matches it.
+	pub const fn key(self) -> &'static str {
+		match self {
+			Self::Shell => "shell",
+			Self::Vim => "vim",
+			Self::Helix => "helix",
+			Self::Emacs => "emacs",
+			Self::Editor => "editor",
+			Self::Btop => "btop",
+			Self::Htop => "htop",
+			Self::Top => "top",
+			Self::Monitor => "monitor",
+			Self::Git => "git",
+			Self::Lazygit => "lazygit",
+			Self::Claude => "claude",
+			Self::Codex => "codex",
+			Self::Omp => "omp",
+			Self::Hermes => "hermes",
+			Self::Gemini => "gemini",
+			Self::Copilot => "copilot",
+			Self::CursorAgent => "cursor-agent",
+			Self::Opencode => "opencode",
+			Self::Agent => "agent",
+			Self::Cargo => "cargo",
+			Self::Node => "node",
+			Self::Bun => "bun",
+			Self::Deno => "deno",
+			Self::Python => "python",
+			Self::Ruby => "ruby",
+			Self::Java => "java",
+			Self::Docker => "docker",
+			Self::Go => "go",
+			Self::Lua => "lua",
+			Self::Php => "php",
+			Self::Elixir => "elixir",
+			Self::Haskell => "haskell",
+			Self::Swift => "swift",
+			Self::Zig => "zig",
+			Self::Julia => "julia",
+			Self::Kubernetes => "kubernetes",
+			Self::Terraform => "terraform",
+			Self::Nix => "nix",
+			Self::Packages => "packages",
+			Self::Tmux => "tmux",
+			Self::Make => "make",
+			Self::Build => "build",
+			Self::Ssh => "ssh",
+			Self::Pager => "pager",
+			Self::Database => "database",
+			Self::Other => "other",
+			Self::File(_) => "file",
+			Self::Screen => "screen",
+			Self::Board => "board",
+			Self::Carly => "carly",
+		}
+	}
+}
+
+/// The icon chosen for `program`, run as `command` (the command's name,
+/// `TabInfo.program`; `None` outside a terminal), over its own
+/// ([`Program::icon`], [`Program::glyph`]): a plugin's
+/// (`tern.chrome.program_icon`, `plugins` in registration order), else the
+/// `program_icons` setting's (`setting`: key, icon name). Within each, the
+/// command's name wins over the program's key ([`Program::key`]); keys
+/// match ignoring ASCII case, and a setting naming no icon is passed over.
+pub fn chosen_icon(
+	plugins: &[(String, Icon)],
+	setting: &BTreeMap<String, String>,
+	program: Program,
+	command: Option<&str>,
+) -> Option<Icon> {
+	let keys = || command.into_iter().chain([program.key()]);
+	let plugin = keys().find_map(|key| {
+		plugins
+			.iter()
+			.find(|(k, _)| k.eq_ignore_ascii_case(key))
+			.map(|&(_, icon)| icon)
+	});
+	plugin.or_else(|| {
+		keys().find_map(|key| {
+			setting
+				.iter()
+				.find(|(k, _)| k.eq_ignore_ascii_case(key))
+				.and_then(|(_, name)| stencil_surface::icons::named(name.trim()))
+		})
+	})
 }
 
 /// `word` without directories.
@@ -612,6 +701,44 @@ mod tests {
 		assert_eq!(Program::of_line("iex -S mix"), Program::Elixir);
 		assert_eq!(Program::of_line("tofu plan"), Program::Terraform);
 		assert_eq!(Program::of_line("/bin/csh"), Program::Shell);
+	}
+
+	/// A plugin's icon beats the setting's, which beats the program's own;
+	/// within each, the command's name beats the program's key.
+	#[test]
+	fn chosen_icons_take_plugins_over_settings_over_the_catalog() {
+		let setting: BTreeMap<String, String> = [
+			("codex", "provider-openai"),
+			("Vim", "provider:anthropic"),
+			("npm", "box"),
+			("node", "sparkle"),
+			("cargo", "no-such-icon"),
+		]
+		.into_iter()
+		.map(|(k, v)| (k.to_owned(), v.to_owned()))
+		.collect();
+		let none: &[(String, Icon)] = &[];
+		let chosen = |plugins: &[(String, Icon)], program, command| {
+			chosen_icon(plugins, &setting, program, command)
+		};
+		assert_eq!(chosen(none, Program::Codex, Some("codex")), Some(Icon::ProviderOpenai));
+		assert_eq!(
+			chosen(none, Program::Vim, Some("nvim")),
+			Some(Icon::ProviderAnthropic),
+			"by the program's key, ignoring case"
+		);
+		assert_eq!(chosen(none, Program::Node, Some("npm")), Some(Icon::Box), "the command first");
+		assert_eq!(chosen(none, Program::Node, Some("node")), Some(Icon::Sparkle));
+		assert_eq!(chosen(none, Program::Cargo, Some("cargo")), None, "an unknown icon: its own");
+		assert_eq!(chosen(none, Program::Shell, None), None, "nothing chosen: its own");
+		let plugins = [(String::from("codex"), Icon::Sparkle), (String::from("node"), Icon::Branch)];
+		assert_eq!(chosen(&plugins, Program::Codex, Some("codex")), Some(Icon::Sparkle));
+		assert_eq!(
+			chosen(&plugins, Program::Node, Some("npm")),
+			Some(Icon::Branch),
+			"a plugin's key beats the setting's command name"
+		);
+		assert_eq!(chosen(&plugins, Program::Vim, Some("nvim")), Some(Icon::ProviderAnthropic));
 	}
 
 	#[test]

@@ -1207,6 +1207,14 @@ pub struct Settings {
 	/// and slides out while the pointer rests there (or the filter, ⌥'s tab
 	/// numbers or one of its menus needs it): `view::sidebar`.
 	pub tabs_autohide:           bool,
+	/// Icons worn in place of programs' own on tabs, the palette's pane rows
+	/// and parked cards (Settings › Appearance › Program icons), by the
+	/// program's key (`codex`, `vim`: its icons' `data-program`) or its
+	/// command's name (`nvim`): an icon name as plugins give one
+	/// (`provider-openai`, `provider:openai`, `sparkle`). A command's name
+	/// wins over a key; a plugin's `tern.chrome.program_icon` wins over both,
+	/// and a session's own icon (omp's) over all ([`crate::program::chosen_icon`]).
+	pub program_icons:           BTreeMap<String, String>,
 	/// Linux and Windows: the system draws the title bar and window
 	/// controls above the tab bar (the compositor's server-side decorations
 	/// where it offers them, Windows' caption); off, the default, the tab
@@ -1636,6 +1644,7 @@ impl Default for Settings {
 			omp_dir: String::new(),
 			tabs: TabOrientation::default(),
 			tabs_autohide: false,
+			program_icons: BTreeMap::new(),
 			system_title_bar: false,
 			system_traffic_lights: true,
 			pane_headers: PaneHeaders::default(),

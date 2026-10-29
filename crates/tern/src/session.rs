@@ -612,23 +612,37 @@ impl Pane {
 	/// The name of the program in front: the running command's, else the
 	/// block's command's, else the login shell's (`cargo`, `zsh`).
 	pub fn program_name(&self) -> String {
-		let base = |word: &str| {
-			word
-				.rsplit('/')
-				.next()
-				.unwrap_or(word)
-				.trim_start_matches('-')
-				.to_owned()
-		};
-		let line = self
+		self
+			.front_word()
+			.unwrap_or_else(|| word_base(profile::shell()))
+			.to_owned()
+	}
+
+	/// [`Self::program_name`] of a terminal block, borrowed (`cargo`,
+	/// `codex`, `zsh` at the prompt); `None` in a block that runs no program
+	/// (a file, git or browser block).
+	pub fn command_word(&self) -> Option<&str> {
+		if !matches!(self.body, Body::Program) {
+			return None;
+		}
+		Some(
+			self
+				.front_word()
+				.unwrap_or_else(|| word_base(profile::shell())),
+		)
+		.filter(|word| !word.is_empty())
+	}
+
+	/// The running command's name, else the block's command's.
+	fn front_word(&self) -> Option<&str> {
+		self
 			.running
 			.as_ref()
 			.map(|r| r.line.as_str())
 			.filter(|l| !l.is_empty())
-			.or(self.command.as_deref());
-		line
+			.or(self.command.as_deref())
 			.and_then(|l| l.split_whitespace().next())
-			.map_or_else(|| base(profile::shell()), base)
+			.map(word_base)
 	}
 
 	/// The arguments the block's shell `program` runs with: its
@@ -1034,6 +1048,10 @@ pub struct Session {
 	/// Bumped whenever a host's plugin catalog changes (the palette's block
 	/// rows and the plugins' style sheets follow).
 	pub plugin_version:    u64,
+	/// The icons this window's plugins chose for programs
+	/// (`tern.chrome.program_icon`: program key or command name, icon),
+	/// first registered first; [`Self::set_plugin_icons`] keeps it.
+	pub plugin_icons:      Vec<(String, stencil_icons::Icon)>,
 	/// Lens views that arrived before their block ([`plugin`]), retried
 	/// on every poll for a while.
 	pending_views:         Vec<plugin::PendingView>,
@@ -1196,6 +1214,7 @@ impl Session {
 			plugin_events: Vec::new(),
 			plugin_focus: None,
 			plugin_version: 0,
+			plugin_icons: Vec::new(),
 			pending_views: Vec::new(),
 			pending_canvas: Vec::new(),
 			#[cfg(not(target_arch = "wasm32"))]
@@ -1323,6 +1342,35 @@ impl Session {
 	/// A fresh id on the current space's host.
 	fn id(&mut self) -> u64 {
 		self.id_on(self.current_host())
+	}
+
+	/// Takes `icons` as the window plugins' program icons
+	/// ([`Self::plugin_icons`]); a change redraws the views that show
+	/// programs' icons.
+	pub fn set_plugin_icons(&mut self, icons: Vec<(String, stencil_icons::Icon)>) {
+		if self.plugin_icons != icons {
+			self.plugin_icons = icons;
+			self.touch();
+		}
+	}
+
+	/// The icon a plugin (`tern.chrome.program_icon`) or the
+	/// `program_icons` setting chose for pane `pane`'s program `program`
+	/// over its own ([`crate::program::chosen_icon`]).
+	pub fn program_icon(
+		&self,
+		pane: &Pane,
+		program: crate::program::Program,
+	) -> Option<stencil_icons::Icon> {
+		if self.plugin_icons.is_empty() && self.settings.program_icons.is_empty() {
+			return None;
+		}
+		crate::program::chosen_icon(
+			&self.plugin_icons,
+			&self.settings.program_icons,
+			program,
+			pane.command_word(),
+		)
 	}
 
 	/// Marks a change for the views and notes a newly shown tab (and the
@@ -4433,6 +4481,16 @@ pub fn home_dir() -> PathBuf {
 /// `path` with the home directory abbreviated to `~`.
 pub fn display_path(path: &Path) -> String {
 	tilde(path, &home_dir())
+}
+
+/// Command word `word` without directories or the `-` that marks a login
+/// shell ([`Pane::program_name`]).
+fn word_base(word: &str) -> &str {
+	word
+		.rsplit('/')
+		.next()
+		.unwrap_or(word)
+		.trim_start_matches('-')
 }
 
 /// `path` with `home` abbreviated to `~`.

@@ -88,6 +88,9 @@ pub struct Window {
 	commands:     Vec<Command>,
 	/// Which chrome formatters exist.
 	formatters:   Formatters,
+	/// `tern.chrome.program_icon` choices, the first plugin's for a key
+	/// (plugin id order); the session wears them ([`settle`]).
+	program_icons: Vec<(String, stencil_icons::Icon)>,
 	/// The style sheets installed (`plugin:local:<id>:<name>`).
 	sheets:       Vec<String>,
 	/// Bumped on every (re)load and registration change.
@@ -160,6 +163,11 @@ struct Handlers {
 	window_title:  Option<Function>,
 	/// `tern.chrome.status`.
 	status:        Option<Function>,
+	/// `tern.chrome.program_icon`: program key or command name
+	/// (lowercase), icon.
+	program_icons: Vec<(String, stencil_icons::Icon)>,
+	/// `tern.files.button` buttons.
+	files:         Vec<ButtonDef>,
 	/// `tern.on`: event name, handler.
 	events:        Vec<(String, Function)>,
 	/// Carly's documented exports.
@@ -335,6 +343,7 @@ impl Window {
 		self.binds.clear();
 		self.commands.clear();
 		self.formatters = Formatters::default();
+		self.program_icons.clear();
 		for p in &self.plugins {
 			let mut h = p.handlers.borrow_mut();
 			h.changed = false;
@@ -345,6 +354,11 @@ impl Window {
 			self.formatters.tab |= h.tab_title.is_some();
 			self.formatters.window |= h.window_title.is_some();
 			self.formatters.status |= h.status.is_some();
+			for (key, icon) in &h.program_icons {
+				if !self.program_icons.iter().any(|(k, _)| k == key) {
+					self.program_icons.push((key.clone(), *icon));
+				}
+			}
 		}
 		self.version += 1;
 		self.forget_formatted();
@@ -526,6 +540,32 @@ fn install(
 			})?,
 		)?;
 	}
+	let h = Rc::clone(handlers);
+	chrome.set(
+		"program_icon",
+		lua.create_function(move |_, (program, icon): (String, Option<String>)| {
+			let key = program.trim().to_lowercase();
+			if key.is_empty() {
+				return Err(mlua::Error::runtime("tern.chrome.program_icon: empty program"));
+			}
+			let icon = icon
+				.map(|name| {
+					stencil_surface::icons::named(name.trim()).ok_or_else(|| {
+						mlua::Error::runtime(format!(
+							"tern.chrome.program_icon: unknown icon `{name}`"
+						))
+					})
+				})
+				.transpose()?;
+			let mut h = h.borrow_mut();
+			h.program_icons.retain(|(k, _)| *k != key);
+			if let Some(icon) = icon {
+				h.program_icons.push((key, icon));
+			}
+			h.changed = true;
+			Ok(())
+		})?,
+	)?;
 	let h = Rc::clone(handlers);
 	chrome.set(
 		"refresh",
@@ -918,6 +958,10 @@ fn settle(app: &mut Tern) {
 	if changed {
 		app.plugins.rebuild();
 		crate::view::keys::apply(app);
+	}
+	// The stand-in of a call in progress ([`with`]) has none to give.
+	if app.plugins.live && app.session.plugin_icons != app.plugins.program_icons {
+		app.session.set_plugin_icons(app.plugins.program_icons.clone());
 	}
 }
 
@@ -1475,4 +1519,138 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 		.chain(carly::deadline(&app.plugins))
 		.min();
 	deadline
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::{session::Session, settings::Settings};
+
+	/// A Files pane button registered again under its id keeps its place
+	/// with the new title and run; an unknown icon reads as `puzzle`; a
+	/// click hands the handler the pane's folder, host, tab and selection
+	/// and a `cx`, and what it registers meanwhile shows once it returns.
+	#[test]
+	fn files_buttons_replace_by_id_and_run_with_the_panes_folder_and_selection() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let entry = r#"
+			local tern = require("tern")
+			local function noop() end
+			local ok, err = pcall(tern.files.button, { id = "bad id", title = "x", run = noop })
+			assert(not ok and string.find(tostring(err), "bad id", 1, true))
+			tern.files.button({ id = "probe", title = "First", run = noop })
+			tern.files.button({ id = "plain", title = "Plain", icon = "no-such-icon", run = noop })
+			tern.files.button({
+				id = "probe",
+				title = "Probe",
+				icon = "sparkle",
+				run = function(files, cx)
+					assert(cx ~= nil, "a cx follows the pane")
+					tern.files.button({
+						id = "probe",
+						title = string.format("%s|%s|%s|%s", files.root, files.host, files.tab,
+							table.concat(files.selection, ",")),
+						icon = "sparkle",
+						run = noop,
+					})
+				end,
+			})
+		"#;
+		std::fs::write(dir.path().join("window.luau"), entry).expect("entry");
+		let package = Package {
+			dir:      dir.path().to_path_buf(),
+			manifest: manifest::Manifest {
+				schema: 1,
+				id: String::from("probe"),
+				name: String::from("Probe"),
+				version: String::from("0.1.0"),
+				window: Some(String::from("window.luau")),
+				..manifest::Manifest::default()
+			},
+			css:      String::new(),
+		};
+		let paths = Paths { plugins: dir.path().to_path_buf(), data: dir.path().join("data") };
+		let plugin =
+			WindowPlugin::start(&package, "window.luau", &paths, "test", stencil_thread::Wake::Noop)
+				.expect("the entry loads");
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		app.plugins = Window { plugins: vec![plugin], live: true, ..Window::default() };
+		app.plugins.rebuild();
+		let button = |id: &str, title: &str, icon: &str| FilesButton {
+			plugin: String::from("probe"),
+			id:     id.to_owned(),
+			title:  title.to_owned(),
+			icon:   icon.to_owned(),
+		};
+		assert_eq!(app.plugins.files_buttons(), [
+			button("probe", "Probe", "sparkle"),
+			button("plain", "Plain", "puzzle"),
+		]);
+
+		let files = FilesInput {
+			root:      Some(String::from("/work")),
+			host:      String::from("box"),
+			selection: vec![String::from("/work/a.rs"), String::from("/work/docs")],
+			tab:       "files",
+		};
+		assert!(files_button(&mut app, "probe", "probe", &files));
+		assert_eq!(
+			app.plugins.files_buttons()[0].title,
+			"/work|box|files|/work/a.rs,/work/docs",
+			"the handler saw the pane, and its registration took effect when it returned"
+		);
+		assert!(!files_button(&mut app, "probe", "missing", &files), "no such button");
+		assert!(!files_button(&mut app, "nobody", "probe", &files), "no such plugin");
+	}
+
+	/// `tern.chrome.program_icon` choices reach the session once read, the
+	/// first plugin's (in id order) for a program winning; nil takes one
+	/// back, and an unknown icon or an empty program raises.
+	#[test]
+	fn program_icons_reach_the_session_first_plugin_first() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let start = |id: &str, entry: &str| {
+			let root = dir.path().join(id);
+			std::fs::create_dir_all(&root).expect("dir");
+			std::fs::write(root.join("window.luau"), entry).expect("entry");
+			let package = Package {
+				dir:      root.clone(),
+				manifest: manifest::Manifest {
+					schema: 1,
+					id: id.to_owned(),
+					name: id.to_owned(),
+					version: String::from("0.1.0"),
+					window: Some(String::from("window.luau")),
+					..manifest::Manifest::default()
+				},
+				css:      String::new(),
+			};
+			let paths = Paths { plugins: dir.path().to_path_buf(), data: root.join("data") };
+			WindowPlugin::start(&package, "window.luau", &paths, "test", stencil_thread::Wake::Noop)
+				.expect("the entry loads")
+		};
+		let alpha = start("alpha", r#"
+			local tern = require("tern")
+			local ok, err = pcall(tern.chrome.program_icon, "codex", "no-such-icon")
+			assert(not ok and string.find(tostring(err), "unknown icon", 1, true))
+			ok, err = pcall(tern.chrome.program_icon, " ", "sparkle")
+			assert(not ok and string.find(tostring(err), "empty program", 1, true))
+			tern.chrome.program_icon("Codex", "provider:openai")
+			tern.chrome.program_icon("vim", "sparkle")
+			tern.chrome.program_icon("vim", nil)
+		"#);
+		let beta = start("beta", r#"
+			local tern = require("tern")
+			tern.chrome.program_icon("codex", "sparkle")
+			tern.chrome.program_icon("npm", "box")
+		"#);
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		app.plugins = Window { plugins: vec![alpha, beta], live: true, ..Window::default() };
+		app.plugins.rebuild();
+		settle(&mut app);
+		assert_eq!(app.session.plugin_icons, [
+			(String::from("codex"), stencil_icons::Icon::ProviderOpenai),
+			(String::from("npm"), stencil_icons::Icon::Box),
+		]);
+	}
 }

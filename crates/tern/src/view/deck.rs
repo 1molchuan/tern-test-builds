@@ -15,7 +15,10 @@
 //! **Catalog.** [`Program::icon`] gives every program its app icon: an
 //! Apple-style squircle with its own colors, artwork and lighting
 //! (`crates/icons/svg/tile-*`, made by `tools/icons/tiles.ts`); the card
-//! adds the shadow it sits on and its state badges (`styles/deck.css`).
+//! adds the shadow it sits on and its state badges (`styles/deck.css`). A
+//! plugin (`tern.chrome.program_icon`) or the `program_icons` setting may
+//! choose another icon for a program ([`Card::icon`]); every icon carries
+//! its program's key as `data-program` for plugin CSS ([`marked`]).
 //!
 //! **Composition.** One pane: a single centered tile. Two or more: the
 //! focused leaf's tile ([`Tab::focused_leaf`]) in front and up to two more
@@ -128,7 +131,12 @@ pub struct Card {
 	pub pane:    u64,
 	/// Its program, whose app icon the card is.
 	pub program: Program,
-	/// Its session's icon ([`Pane::mark`]), worn in place of its program's.
+	/// The icon a plugin or the `program_icons` setting chose for its
+	/// program ([`Session::program_icon`]), worn in place of the program's
+	/// own.
+	pub icon:    Option<Icon>,
+	/// Its session's icon ([`Pane::mark`]), worn in place of its program's
+	/// (and of [`Self::icon`]).
 	pub glyph:   Option<Glyph>,
 	/// What its icon says about the pane ([`Mark::of`]); `None` where the
 	/// surface around it says that already.
@@ -136,19 +144,22 @@ pub struct Card {
 }
 
 impl Card {
-	/// Pane `p`'s card.
-	pub fn of(p: &Pane) -> Self {
+	/// Pane `p`'s card in session `s`.
+	pub fn of(s: &Session, p: &Pane) -> Self {
+		let program = Program::of(p);
 		Self {
-			pane:    p.id,
-			program: Program::of(p),
-			glyph:   p.mark().map(|m| m.icon),
-			mark:    Mark::of(p),
+			pane:  p.id,
+			program,
+			icon:  s.program_icon(p, program),
+			glyph: p.mark().map(|m| m.icon),
+			mark:  Mark::of(p),
 		}
 	}
 
 	/// Whether `other` draws the same icon, whatever either's mark.
 	fn same_icon(&self, other: &Self) -> bool {
-		(self.pane, self.program, self.glyph) == (other.pane, other.program, other.glyph)
+		(self.pane, self.program, self.icon, self.glyph)
+			== (other.pane, other.program, other.icon, other.glyph)
 	}
 
 	/// `text` set beside this card: without the session icon heading it,
@@ -185,7 +196,7 @@ impl Deck {
 		let cards = std::iter::once(lead)
 			.chain(rest)
 			.filter_map(|id| s.pane(id))
-			.map(Card::of)
+			.map(|p| Card::of(s, p))
 			.collect();
 		let axis = match &tab.root {
 			Node::Split(split) => Some(split.axis),
@@ -194,9 +205,10 @@ impl Deck {
 		Self { cards, axis, pips: tab.pips.len() }
 	}
 
-	/// Pane `p` alone: one centered tile (the palette's pane rows).
-	pub fn pane(p: &Pane) -> Self {
-		Self { cards: vec![Card::of(p)], axis: None, pips: 0 }
+	/// Pane `p` of session `s` alone: one centered tile (the palette's pane
+	/// rows).
+	pub fn pane(s: &Session, p: &Pane) -> Self {
+		Self { cards: vec![Card::of(s, p)], axis: None, pips: 0 }
 	}
 
 	/// Where pane `pane`'s card sits (0: in front), when it shows.
@@ -274,17 +286,32 @@ const fn from_class(depth: usize) -> &'static str {
 }
 
 /// Appends one `.tn-dk-c` tile for `card` at `depth` to deck `root`: its
-/// session's icon (`.tn-dk-g`) on a blank tile, else its program's app icon,
-/// and its mark ([`marked`]).
+/// session's icon (`.tn-dk-g`) on a blank tile, else the icon chosen for its
+/// program ([`Card::icon`]: an app tile as it is, any other icon on a blank
+/// tile), else its program's app icon, and its mark ([`marked`]).
 fn tile(ui: &mut Ui<Tern>, root: NodeId, card: &Card, depth: usize) -> NodeId {
-	let node = match &card.glyph {
-		Some(glyph) => {
+	let node = match (&card.glyph, card.icon) {
+		(Some(glyph), _) => {
 			ui!(ui, root =>
 				<span class="tn-dk-c">{Icon::TileBlank}<span class="tn-dk-g">{glyph.as_str()}</span></span>
 			)
 			.root
 		},
-		None => ui!(ui, root => <span class="tn-dk-c">{card.program.icon()}</span>).root,
+		(None, Some(icon)) if icon.name().starts_with("tile-") => {
+			ui!(ui, root => <span class="tn-dk-c">{icon}</span>).root
+		},
+		(None, Some(icon)) => {
+			let r = ui!(ui, root =>
+				<span class="tn-dk-c">{Icon::TileBlank}<span ref=g class="tn-dk-g">{icon}</span></span>
+			);
+			// A brand logo (`provider-*`) comes sized to its viewBox inline:
+			// deck.css sizes every chosen icon instead.
+			if let Some(&svg) = ui.children(r.g).first() {
+				ui.style(svg).clear(Property::Width).clear(Property::Height);
+			}
+			r.root
+		},
+		(None, None) => ui!(ui, root => <span class="tn-dk-c">{card.program.icon()}</span>).root,
 	};
 	fit(ui, node);
 	ui.add_class(node, depth_class(depth));
@@ -293,10 +320,16 @@ fn tile(ui: &mut Ui<Tern>, root: NodeId, card: &Card, depth: usize) -> NodeId {
 }
 
 /// Gives icon `node` (a tile or a face) `card`'s mark: its pane
-/// (`data-pane`, [`remark`] finds it by) and `data-st`, which inks it
-/// (deck.css).
+/// (`data-pane`, [`remark`] finds it by), its program's key
+/// (`data-program`, [`Program::key`]: a stable hook for plugin CSS), the
+/// name of the icon chosen for it (`data-icon`, only when one was) and
+/// `data-st`, which inks it (deck.css).
 fn marked(ui: &mut Ui<Tern>, node: NodeId, card: &Card) {
 	ui.set_attr(node, "data-pane", card.pane.to_string());
+	ui.set_attr(node, "data-program", card.program.key());
+	if let Some(icon) = card.icon {
+		ui.set_attr(node, "data-icon", icon.name());
+	}
 	set_mark(ui, node, card.mark);
 }
 
@@ -434,13 +467,14 @@ pub fn fit_faces(ui: &mut Ui<Tern>, parents: impl IntoIterator<Item = NodeId>) {
 ///
 /// Its session's icon as text (`span.tn-face.g`, the glyph in a span of its
 /// own: CSS draws a color emoji in one ink, as a monochrome font would),
-/// else its program's symbol ([`Program::glyph`]) filling a `span.tn-face`
-/// (CSS sizes it).
+/// else the icon chosen for its program ([`Card::icon`]) or its program's
+/// symbol ([`Program::glyph`]) filling a `span.tn-face` (CSS sizes it).
 pub fn face(ui: &mut Ui<Tern>, parent: NodeId, card: &Card) -> NodeId {
 	let node = if let Some(glyph) = &card.glyph {
 		ui!(ui, parent => <span class="tn-face g"><span>{glyph.as_str()}</span></span>).root
 	} else {
-		let node = ui!(ui, parent => <span class="tn-face">{card.program.glyph()}</span>).root;
+		let icon = card.icon.unwrap_or_else(|| card.program.glyph());
+		let node = ui!(ui, parent => <span class="tn-face">{icon}</span>).root;
 		fit(ui, node);
 		node
 	};
@@ -493,4 +527,54 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, deck: &Deck, before: Option<&Dec
 		ui.toggle_class(mark, "in", before.is_some_and(|b| b.pips == 0));
 	}
 	root
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+	use std::path::PathBuf;
+
+	use super::*;
+	use crate::settings::Settings;
+
+	/// The `data-icon` of every icon of the shell's pane on screen, after
+	/// checking that some carry `data-program`.
+	fn shell_icons(app: &mut Tern) -> Vec<Option<String>> {
+		app.render();
+		let icons = app.ui.query_all("[data-program='shell']").unwrap();
+		assert!(!icons.is_empty(), "the tab's icons name their program");
+		icons
+			.into_iter()
+			.map(|node| {
+				app.ui
+					.attr(node, "data-icon")
+					.and_then(|v| v.text().map(std::borrow::Cow::into_owned))
+			})
+			.collect()
+	}
+
+	/// A tab's icons carry their program's key for plugin CSS, and wear the
+	/// icon a plugin chose over the `program_icons` setting's, the setting's
+	/// over their program's own.
+	#[test]
+	fn tab_icons_name_their_program_and_wear_the_chosen_icon() {
+		let mut settings = Settings::default();
+		settings
+			.program_icons
+			.insert(String::from("shell"), String::from("provider-openai"));
+		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let openai = Some(String::from("provider-openai"));
+		assert!(shell_icons(&mut app).iter().all(|i| *i == openai), "the setting's icon");
+
+		app.session
+			.set_plugin_icons(vec![(String::from("shell"), Icon::Sparkle)]);
+		let sparkle = Some(String::from("sparkle"));
+		assert!(shell_icons(&mut app).iter().all(|i| *i == sparkle), "a plugin's beats it");
+
+		app.session.set_plugin_icons(Vec::new());
+		assert!(shell_icons(&mut app).iter().all(|i| *i == openai), "the setting's again");
+
+		app.session.settings.program_icons.clear();
+		assert!(shell_icons(&mut app).iter().all(Option::is_none), "its own icon");
+	}
 }

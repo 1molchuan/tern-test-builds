@@ -349,6 +349,7 @@ fn discrete(settings: &Settings) -> Settings {
 		font_family_bold_italic: String::new(),
 		code_font: String::new(),
 		ui_font: String::new(),
+		program_icons: std::collections::BTreeMap::new(),
 		adjust_cell_width: stencil_termview::CellAdjust::NONE,
 		adjust_cell_height: stencil_termview::CellAdjust::NONE,
 		prefs_width: 0,

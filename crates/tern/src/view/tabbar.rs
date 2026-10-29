@@ -298,7 +298,7 @@ pub fn tab_rows(app: &Tern, space: u64) -> Vec<TabRow> {
 					.filter(|&id| id != lead)
 					.chain([lead])
 					.filter_map(|id| s.pane(id))
-					.map(Card::of)
+					.map(|p| Card::of(s, p))
 					.collect()
 			};
 			TabRow {

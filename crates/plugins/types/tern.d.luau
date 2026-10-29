@@ -2089,6 +2089,11 @@ declare tern: {
 		window_title: (fn: (win: WindowInfo) -> string?) -> (),
 		--- Window only: status line segments for the focused pane; nil adds none.
 		status: (fn: (pane: StatusPaneInfo) -> { StatusSegment }?) -> (),
+		--- Window only: the icon tabs, pane rows and parked cards show for `program`: a program key (`codex`, `vim`,
+		--- `shell`; the icons' `data-program`) or a command name (`nvim`, `npm`; `TabInfo.program`). `icon` is a Tern
+		--- icon name (`provider-openai`, `provider:openai`, `sparkle`); nil takes this plugin's choice back. Wins over
+		--- the `program_icons` setting; the first plugin in id order wins a program. Raises on an unknown icon.
+		program_icon: (program: string, icon: string?) -> (),
 		--- Window only: drops this window's cached formatter results and redraws its tabs, status line and title on
 		--- the next frame, so answers that depend on more than their input (a clock, a file, a process result) show.
 		--- Call it from a timer, event or command, not from a formatter (that raises an error).
