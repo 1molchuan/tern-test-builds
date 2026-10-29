@@ -152,6 +152,11 @@
 		height 0.18s var(--ease),
 		top 0.18s var(--ease);
 }
+/* usage unknown (omp's `value: null`, as at launch): the line stays empty; the dashes other
+   meters draw for it would read as a broken ring on the bar's edge */
+.sf-meter.unknown[data-role='omp.composer.context'] .sf-mt-track {
+	background: none;
+}
 [data-role='omp.composer.context'] .sf-mt-rail {
 	background: color-mix(in srgb, var(--t1) 9%, transparent);
 }

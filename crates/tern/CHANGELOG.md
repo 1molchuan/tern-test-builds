@@ -79,6 +79,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - What you type into omp's composer while omp is still starting shows as you type, instead of all at once when it is ready (with the next omp release)
+- omp's composer no longer shows a jagged, dashed top edge while omp starts and its context usage isn't known yet
 - A long intent on the working line no longer shimmers in several separate places at once: one band of light sweeps the whole line, faster
 - Key/value lists and tables with Chinese, Japanese or Korean text no longer run a key into its value or cut off a cell that has room
 - `file://` addresses in chats, Carly and Markdown files are clickable links
