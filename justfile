@@ -66,6 +66,11 @@ linux-verify *args:
 check-pkg pkg:
     cargo check -p {{ pkg }} --all-targets --locked
 
+# Report framework/app boundary violations (crate dependency rules, app names in framework sources). Options: --strict, --json.
+[group('build & check')]
+boundary *args:
+    uv run tools/framework-boundary.py {{ args }}
+
 # Build and launch the app, forwarding any arguments.
 [group('build & check')]
 run *args:
@@ -413,7 +418,7 @@ tern-web:
 # (assets/fonts/web: Inter and DejaVu Sans symbol subsets, Twemoji).
 [group('web')]
 web-fonts:
-    uv run crates/kit/tools/web-fonts.py
+    uv run crates/theme-geist/tools/web-fonts.py
 
 # Typecheck Tern's web client for wasm32 (the tern library and its web entry).
 [group('web')]
