@@ -2,7 +2,8 @@
 //! plays on the document clock and ends by itself, and reduced motion turns
 //! it into a fade.
 
-use stencil_ui::{Effect, HasUi, Ui, gfx, run_callbacks};
+use smallvec::SmallVec;
+use stencil_ui::{Effect, FilterEffect, HasUi, Ui, gfx, run_callbacks};
 
 struct App {
 	ui:      Ui<Self>,
@@ -56,6 +57,22 @@ fn effects_capture_before_the_change_and_fade_under_reduced_motion() {
 		return;
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
-	assert_eq!(play(&mut app(false), Effect::Melt, &gpu, &mut renderer), Effect::Melt);
-	assert_eq!(play(&mut app(true), Effect::Melt, &gpu, &mut renderer), Effect::Fade);
+	assert_eq!(play(&mut app(false), Effect::Fade, &gpu, &mut renderer), Effect::Fade);
+	let kind = renderer.register_filter(&gpu, gfx::FilterDesc {
+		label:  "effect test copy",
+		wgsl:   COPY.into(),
+		margin: |_| 0.0,
+		passes: 1,
+		spatial: None,
+	});
+	let wipe = Effect::Filter(FilterEffect {
+		kind,
+		duration: 900.0,
+		params: |t, seed| SmallVec::from_slice(&[[t, seed as f32, 0.0, 0.0]]),
+	});
+	assert_eq!(play(&mut app(false), wipe, &gpu, &mut renderer), wipe);
+	assert_eq!(play(&mut app(true), wipe, &gpu, &mut renderer), Effect::Fade);
 }
+
+/// A filter that leaves its input as it is.
+const COPY: &str = "fn filter_main(q: vec2i, pos: vec4f) -> vec4f { return textureLoad(src, q, 0); }";

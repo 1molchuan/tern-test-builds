@@ -31,7 +31,8 @@
 //! ends it `Canceled`. Discrete swipes (three-finger `swipeWithEvent:`) are
 //! a lone `Ended` with progress 1, except the one AppKit may send after a
 //! claimed three-finger swipe, which is swallowed, and any while two fingers
-//! scroll. With [`Document::finger_swipes`] off neither kind is offered.
+//! scroll. With [`HostConfig::finger_swipes`](crate::HostConfig::finger_swipes)
+//! off neither kind is offered.
 //! Scroll-made swipes are [`SwipeKind::Scroll`], the others
 //! [`SwipeKind::Fingers`].
 //!
@@ -444,7 +445,8 @@ pub(super) fn offer<A: 'static>(
 /// A discrete swipe of the fingers in `direction` at `pos` over `hit`: a
 /// lone `Ended` with progress 1 (swallowed right after a claimed
 /// three-finger swipe, which it repeats; ignored while two fingers scroll
-/// or with [`Document::finger_swipes`] off).
+/// or with [`HostConfig::finger_swipes`](crate::HostConfig::finger_swipes)
+/// off).
 pub(super) fn discrete<A: 'static>(
 	app: &mut A,
 	ui_of: UiOf<A>,
@@ -457,7 +459,7 @@ pub(super) fn discrete<A: 'static>(
 		doc.input.fingers = Fingers::Idle;
 		return true;
 	}
-	if !doc.finger_swipes || doc.input.two_fingers || matches!(doc.input.fingers, Fingers::Scrolled)
+	if !doc.host.finger_swipes || doc.input.two_fingers || matches!(doc.input.fingers, Fingers::Scrolled)
 	{
 		return false;
 	}
@@ -510,7 +512,7 @@ pub(super) fn fingers<A: 'static>(
 			cancel_fingers(app, ui_of, state, pos)
 		},
 		(ScrollPhase::Changed, Fingers::Watching { travel }) => {
-			if !doc.finger_swipes {
+			if !doc.host.finger_swipes {
 				doc.input.fingers = Fingers::Idle;
 				return false;
 			}

@@ -16,7 +16,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::{
 	matching::Bloom,
 	presentational_hints,
-	sheet::{self, Matched, Origin},
+	sheet::{self, Matched, SheetOrigin},
 };
 use crate::{
 	Document, NodeId,
@@ -77,6 +77,11 @@ pub struct TracedRule {
 	pub specificity:  (u32, u32, u32),
 	/// From the built-in user-agent sheet (read-only).
 	pub user_agent:   bool,
+	/// Its cascade layer's dotted name (`theme.dark`; `None`: unlayered).
+	pub layer:        Option<String>,
+	/// Cascade rank (origin, then layer position), ordering it before
+	/// specificity.
+	pub(crate) rank:  u32,
 	/// Its sheet's name ([`crate::SheetInfo::name`]).
 	pub sheet:        String,
 	/// 1-based line of its start in the sheet's source: the selector's, or
@@ -153,7 +158,7 @@ impl Cascade {
 				.map(|d| (TracedBlock::Inline, d)),
 		);
 		let own = || self.rules.iter().filter(|r| r.pseudo.is_none());
-		for rule in own().filter(|r| !r.user_agent) {
+		for rule in own().filter(|r| sheet::above_hints(r.rank)) {
 			out.extend(
 				rule
 					.declarations
@@ -171,7 +176,7 @@ impl Cascade {
 				.filter(covering)
 				.map(|d| (TracedBlock::Hints, d)),
 		);
-		for rule in own().filter(|r| r.user_agent) {
+		for rule in own().filter(|r| !sheet::above_hints(r.rank)) {
 			out.extend(
 				rule
 					.declarations
@@ -181,9 +186,14 @@ impl Cascade {
 					.map(|d| (TracedBlock::Rule(rule), d)),
 			);
 		}
-		// `!important` ones run in a later pass (a stable sort keeps the
-		// order within each pass).
-		out.sort_by_key(|(_, d)| !d.declaration.important);
+		// `!important` ones run in a later pass, by rank in reverse with
+		// inline between the override's and the user's, so the highest
+		// come first by rank (a stable sort keeps the order within a rank).
+		out.sort_by_key(|(block, d)| match (d.declaration.important, block) {
+			(false, _) => (true, 0),
+			(true, TracedBlock::Rule(rule)) => (false, 2 * u64::from(rule.rank)),
+			(true, _) => (false, sheet::INLINE_IMPORTANT),
+		});
 		out
 	}
 }
@@ -204,7 +214,7 @@ fn longhands(d: &Declaration) -> &[Property] {
 	match &d.value {
 		DeclValue::Custom { .. } => &[],
 		// Every longhand but `all` itself ([`Trace::apply`] skips it).
-		DeclValue::Value(Value::Wide(_)) if d.property == Property::All => Property::LONGHANDS,
+		DeclValue::Value(Value::Wide(_)) if d.property == Property::All => Property::all_longhands(),
 		// Typed shorthands never reach the cascade (they expand at parse
 		// time); the cascade ignores them.
 		DeclValue::Value(_) if d.property.is_shorthand() || d.property == Property::Custom => &[],
@@ -277,37 +287,62 @@ impl Trace {
 		);
 		let mut trace = Self {
 			runs,
-			longhands: vec![None; Property::LONGHANDS.len()],
+			longhands: vec![None; Property::all_longhands().len()],
 			customs: FxHashMap::default(),
 		};
-		for important in [false, true] {
-			let mut hints_due = !important;
-			for r in RULES..trace.runs.len() {
-				let author = trace.runs[r]
-					.rule
-					.as_ref()
-					.is_some_and(|m| m.rule.origin == Origin::Author);
-				if author && hints_due {
-					hints_due = false;
-					trace.apply_run(HINTS, None);
-				}
-				trace.apply_run(r, Some(important));
-			}
-			if hints_due {
+		let mut hints_due = true;
+		for r in RULES..trace.runs.len() {
+			if hints_due && trace.matched(r).rule.origin == SheetOrigin::Author {
+				hints_due = false;
 				trace.apply_run(HINTS, None);
 			}
-			for i in 0..rest {
-				if trace.runs[INLINE].decls[i].important == important {
-					trace.apply((INLINE, i));
-				}
+			trace.apply_run(r, Some(false));
+		}
+		if hints_due {
+			trace.apply_run(HINTS, None);
+		}
+		trace.apply_inline(rest, false);
+		for i in rest..trace.runs[INLINE].decls.len() {
+			trace.apply((INLINE, i));
+		}
+		// `!important`: the ranks in reverse, inline between the override's
+		// and the user's.
+		let mut inline_due = true;
+		let mut end = trace.runs.len();
+		while end > RULES {
+			let rank = trace.matched(end - 1).rule.rank.get();
+			let mut start = end - 1;
+			while start > RULES && trace.matched(start - 1).rule.rank.get() == rank {
+				start -= 1;
 			}
-			if !important {
-				for i in rest..trace.runs[INLINE].decls.len() {
-					trace.apply((INLINE, i));
-				}
+			if inline_due && trace.matched(start).rule.origin.above_inline() {
+				inline_due = false;
+				trace.apply_inline(rest, true);
 			}
+			for r in start..end {
+				trace.apply_run(r, Some(true));
+			}
+			end = start;
+		}
+		if inline_due {
+			trace.apply_inline(rest, true);
 		}
 		trace
+	}
+
+	/// The matched rule of rule run `r`.
+	fn matched(&self, r: usize) -> &Matched {
+		self.runs[r].rule.as_ref().expect("a rule run")
+	}
+
+	/// Applies the inline text declarations (the first `rest` of the inline
+	/// run) of one importance.
+	fn apply_inline(&mut self, rest: usize, important: bool) {
+		for i in 0..rest {
+			if self.runs[INLINE].decls[i].important == important {
+				self.apply((INLINE, i));
+			}
+		}
 	}
 
 	/// Applies run `r`'s declarations (of one importance, when given).
@@ -329,7 +364,7 @@ impl Trace {
 		let all = d.property == Property::All;
 		for &p in longhands(d) {
 			if !(all && p == Property::All) {
-				self.longhands[p as usize] = Some(at);
+				self.longhands[p.index()] = Some(at);
 			}
 		}
 	}
@@ -345,7 +380,7 @@ impl Trace {
 		covered.is_empty()
 			|| covered
 				.iter()
-				.any(|&p| self.longhands[p as usize] == Some(at))
+				.any(|&p| self.longhands[p.index()] == Some(at))
 	}
 
 	/// Statuses of run `r`'s declarations in the element's own cascade.
@@ -380,7 +415,7 @@ impl Trace {
 					return DeclStatus::NotInherited;
 				}
 				if inherited
-					.any(|&p| self.longhands[p as usize] == Some(at) && !blocked.longhands[p as usize])
+					.any(|&p| self.longhands[p.index()] == Some(at) && !blocked.longhands[p.index()])
 				{
 					DeclStatus::Applied
 				} else {
@@ -416,18 +451,19 @@ impl Trace {
 			.iter()
 			.map(|s| s.pseudo_element == m.pseudo && !s.never_matches() && s.matches(doc, node))
 			.collect();
-		let sheet = doc
-			.styles
-			.sheets
-			.iter()
-			.find(|s| s.slot == rule.sheet)
-			.map_or_default(|s| s.name.to_string());
+		let record = doc.styles.sheets.iter().find(|s| s.slot == rule.sheet);
+		let sheet = record.map_or_default(|s| s.name.to_string());
+		let layer = record
+			.zip(rule.layer)
+			.map(|(record, layer)| sheet::layer_name(record, layer));
 		TracedRule {
 			pseudo: m.pseudo,
 			selectors: rule.source.clone(),
 			matched,
 			specificity: unpack(m.specificity),
-			user_agent: rule.origin == Origin::UserAgent,
+			user_agent: rule.origin == SheetOrigin::UserAgent,
+			layer,
+			rank: rule.rank.get(),
 			sheet,
 			line: rule.line,
 			column: rule.column,
@@ -465,7 +501,10 @@ struct Blocked {
 
 impl Blocked {
 	fn new() -> Self {
-		Self { longhands: vec![false; Property::LONGHANDS.len()], customs: FxHashSet::default() }
+		Self {
+			longhands: vec![false; Property::all_longhands().len()],
+			customs:   FxHashSet::default(),
+		}
 	}
 
 	/// Adds what `trace`'s element declares (`inherit`, and `unset` of an
@@ -475,7 +514,7 @@ impl Blocked {
 			let Some((r, d)) = *at else { continue };
 			let passes = match &trace.runs[r].decls[d].value {
 				DeclValue::Value(Value::Wide(CssWide::Inherit)) => true,
-				DeclValue::Value(Value::Wide(CssWide::Unset)) => Property::LONGHANDS[i].inherited(),
+				DeclValue::Value(Value::Wide(CssWide::Unset)) => Property::from_index(i).inherited(),
 				_ => false,
 			};
 			self.longhands[i] |= !passes;
@@ -539,6 +578,8 @@ impl Document {
 				PseudoElement::Placeholder => style.placeholder.is_some(),
 				PseudoElement::Selection => style.selection.is_some(),
 				PseudoElement::WebkitScrollbar => style.hide_scrollbar,
+				PseudoElement::SpellingError => style.spelling_error.is_some(),
+				PseudoElement::Highlight(name) => style.highlights.iter().any(|(h, _)| *h == name),
 			};
 			let mut kinds: Vec<PseudoElement> = Vec::new();
 			for kind in matched.iter().filter_map(|m| m.pseudo) {

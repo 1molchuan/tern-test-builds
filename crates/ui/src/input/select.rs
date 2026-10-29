@@ -866,7 +866,7 @@ pub(super) fn rects(doc: &Document) -> Vec<gfx::Rect> {
 	out
 }
 
-/// Copies the document selection into [`super::InputState::copied`]; false
+/// Puts the document selection on the clipboard ([`Document::copy`]); false
 /// when nothing is selected.
 pub(super) fn copy(doc: &mut Document) -> bool {
 	let text = text(doc);

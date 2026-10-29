@@ -14,7 +14,8 @@
 //! Atoms ([`Document::insert_input_atom`]) are runs of the value edited as
 //! one unit: the caret steps over them, a selection takes them in whole, a
 //! deletion that reaches into one removes all of it, and an edit that splits
-//! one turns it into plain text.
+//! one turns it into plain text. Each belongs to a custom highlight its
+//! field's `::highlight(name)` rules paint.
 //!
 //! The `dir` attribute (`rtl`, `ltr`, `auto`) sets the base direction. A
 //! bidirectional value (right-to-left base or right-to-left text) lays out
@@ -26,7 +27,16 @@ use std::{borrow::Cow, ops::Range};
 use stencil_textbuf::segment;
 
 use super::{Drag, EditCommand, EventKind, NodeInput, Preedit, Unit, dispatch::queue, spelling};
-use crate::{Document, NodeId, Tag, paint, text::Paragraph};
+use crate::{Document, NodeId, Tag, css::HighlightName, paint, text::Paragraph};
+
+/// An atom of a text field's value ([`Document::insert_input_atom`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InputAtom {
+	/// Its bytes of the value.
+	pub range:     Range<usize>,
+	/// The custom highlight it paints in (the field's `::highlight(name)`).
+	pub highlight: HighlightName,
+}
 
 /// Caret width in CSS px.
 pub(super) const CARET_WIDTH: f32 = 1.0;
@@ -43,7 +53,7 @@ struct Snapshot {
 	/// Anchor byte offset.
 	anchor: usize,
 	/// Atoms.
-	atoms:  Vec<Range<usize>>,
+	atoms:  Vec<InputAtom>,
 }
 
 /// Kind of the last edit; consecutive edits of one kind share an undo step.
@@ -132,9 +142,10 @@ fn touched(doc: &mut Document, node: NodeId, value_changed: bool) {
 
 /// `at` moved out of the atom of `atoms` it falls strictly inside, if any:
 /// to the atom's end when `forward`, else to its start.
-fn outside(atoms: &[Range<usize>], at: usize, forward: bool) -> usize {
+fn outside(atoms: &[InputAtom], at: usize, forward: bool) -> usize {
 	atoms
 		.iter()
+		.map(|a| &a.range)
 		.find(|a| a.start < at && at < a.end)
 		.map_or(at, |a| if forward { a.end } else { a.start })
 }
@@ -202,7 +213,7 @@ fn splice(
 	let input = &mut doc.node_mut(node).input;
 	if from < to {
 		// Sorted and disjoint: one pass reaches every atom the range touches.
-		for atom in &input.atoms {
+		for InputAtom { range: atom, .. } in &input.atoms {
 			if atom.start < to && atom.end > from {
 				from = from.min(atom.start);
 				to = to.max(atom.end);
@@ -214,7 +225,7 @@ fn splice(
 	}
 	record(input, group);
 	input.value.replace_range(from..to, text);
-	input.atoms.retain_mut(|atom| {
+	input.atoms.retain_mut(|InputAtom { range: atom, .. }| {
 		if atom.end <= from {
 			true
 		} else if atom.start >= to {
@@ -330,7 +341,7 @@ pub(super) fn select_all(doc: &mut Document, node: NodeId) {
 	select(doc, node, len, 0);
 }
 
-/// Copies the selection into [`super::InputState::copied`].
+/// Puts the selection on the clipboard ([`Document::copy`]).
 fn copy(doc: &mut Document, node: NodeId) -> bool {
 	let input = &doc.node(node).input;
 	let (start, end) = range(input);
@@ -948,10 +959,12 @@ impl Document {
 	/// Puts `atom` over the selection of text field `node` (ending any
 	/// composition) as one unit, such as a chat field's attachment token: the
 	/// caret steps over it, a deletion that reaches into it removes all of
-	/// it, and it paints in `--input-atom-color` (else the accent). A space
-	/// keeps it apart from the text on either side; the caret lands after
-	/// it. One undo step; [`Self::set_input_value`] drops the atoms.
-	pub fn insert_input_atom(&mut self, node: NodeId, atom: &str) {
+	/// it, and it belongs to custom highlight `highlight`, painting in the
+	/// `color` and `background-color` of the field's
+	/// `::highlight(<highlight>)` (the field's own text color without one).
+	/// A space keeps it apart from the text on either side; the caret lands
+	/// after it. One undo step; [`Self::set_input_value`] drops the atoms.
+	pub fn insert_input_atom(&mut self, node: NodeId, atom: &str, highlight: &str) {
 		let atom = clean(is_textarea(self, node), atom);
 		if atom.is_empty() {
 			return;
@@ -978,13 +991,14 @@ impl Document {
 		let input = &mut self.node_mut(node).input;
 		let end = input.caret - usize::from(trail);
 		let start = end - atom.len();
-		let at = input.atoms.partition_point(|a| a.end <= start);
-		input.atoms.insert(at, start..end);
+		let at = input.atoms.partition_point(|a| a.range.end <= start);
+		let highlight = HighlightName::new(highlight);
+		input.atoms.insert(at, InputAtom { range: start..end, highlight });
 	}
 
-	/// The atoms of text field `node` ([`Self::insert_input_atom`]) as byte
-	/// ranges of its value, in order.
-	pub fn input_atoms(&self, node: NodeId) -> &[Range<usize>] {
+	/// The atoms of text field `node` ([`Self::insert_input_atom`]), in
+	/// order of their place in its value.
+	pub fn input_atoms(&self, node: NodeId) -> &[InputAtom] {
 		&self.node(node).input.atoms
 	}
 

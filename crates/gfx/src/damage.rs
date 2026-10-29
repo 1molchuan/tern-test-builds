@@ -182,20 +182,6 @@ impl Feed for Paint {
 				h.write_u8(g.spread);
 				g.stops.as_ref().feed(h);
 			},
-			Self::ColorField(field) => {
-				h.write_u8(3);
-				field.time.feed(h);
-				field.tile.feed(h);
-				h.write_usize(field.anchors.len());
-				for a in field.anchors.iter() {
-					a.position.feed(h);
-					a.radius.feed(h);
-					a.color.feed(h);
-					a.amplitude.feed(h);
-					a.frequency.feed(h);
-					a.phase.feed(h);
-				}
-			},
 			Self::Mesh(mesh) => {
 				h.write_u8(4);
 				mesh.tile.feed(h);
@@ -211,13 +197,12 @@ impl Feed for Paint {
 					}
 				}
 			},
-			Self::Perimeter(p) => {
-				h.write_u8(5);
-				p.rect.feed(h);
-				p.radii.feed(h);
-				p.stops.feed(h);
-				p.phase.feed(h);
-				p.tile.feed(h);
+			Self::Custom { kind, data, tile, offset } => {
+				h.write_u8(7);
+				h.write_u16(kind.id());
+				data.feed(h);
+				tile.feed(h);
+				offset.feed(h);
 			},
 		}
 	}
@@ -248,40 +233,6 @@ impl Feed for Filter {
 				rows.feed(h);
 			},
 			Self::LuminanceToAlpha => h.write_u8(13),
-			Self::Monochrome { ink, knockout, stroke } => {
-				h.write_u8(17);
-				ink.feed(h);
-				[*knockout, *stroke].feed(h);
-			},
-			Self::AnalyticLens(lens) => {
-				h.write_u8(8);
-				lens.shape.feed(h);
-				lens.strength.feed(h);
-				lens.band.feed(h);
-				lens.pre_blur.feed(h);
-			},
-			Self::Ripple { center, time, amplitude, frequency, decay, speed } => {
-				h.write_u8(9);
-				center.feed(h);
-				[*time, *amplitude, *frequency, *decay, *speed].feed(h);
-			},
-			Self::VariableBlur { mask, sigma, area } => {
-				h.write_u8(10);
-				mask.0.feed(h);
-				sigma.feed(h);
-				area.feed(h);
-			},
-			Self::SnapshotWarp { progress, target, curvature } => {
-				h.write_u8(11);
-				progress.feed(h);
-				target.feed(h);
-				curvature.feed(h);
-			},
-			Self::Dissolve { progress, seed } => {
-				h.write_u8(12);
-				progress.feed(h);
-				h.write_u32(*seed);
-			},
 			Self::Blur(s) => {
 				h.write_u8(0);
 				s.feed(h);
@@ -304,22 +255,18 @@ impl Feed for Filter {
 				sigma.feed(h);
 				color.feed(h);
 			},
-			Self::Outline { radius, color } => {
-				h.write_u8(14);
-				radius.feed(h);
-				color.feed(h);
-			},
 			Self::Displacement { map, scale, pre_blur } => {
 				h.write_u8(5);
 				map.0.feed(h);
 				scale.feed(h);
 				pre_blur.feed(h);
 			},
-			Self::Melt { progress, column, seed } => {
-				h.write_u8(6);
-				progress.feed(h);
-				column.feed(h);
-				h.write_u32(*seed);
+			Self::Custom { kind, params, aux, shape } => {
+				h.write_u8(15);
+				h.write_u16(kind.id());
+				params.as_slice().feed(h);
+				aux.map(|image| image.0).feed(h);
+				shape.feed(h);
 			},
 		}
 	}
@@ -380,7 +327,8 @@ pub fn filters_hash(filters: &[Filter], images: &FxHashMap<u64, ImageEntry>) -> 
 	let mut h = FxHasher::default();
 	filters.feed(&mut h);
 	for f in filters {
-		if let Filter::Displacement { map, .. } | Filter::VariableBlur { mask: map, .. } = f {
+		if let Filter::Displacement { map, .. } | Filter::Custom { aux: Some(map), .. } = f
+		{
 			h.write_u64(image_hash(images, *map));
 		}
 	}
@@ -648,16 +596,13 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>, o: [f
 			opacity.feed(&mut h);
 			h.write_u8(*sampling as u8);
 		},
-		Cmd::Model { rect, radii, model, view, state } => {
-			h.write_u8(17);
+		#[cfg(feature = "custom-gpu")]
+		Cmd::Node { rect, radii, node } => {
+			h.write_u8(19);
 			rel(rect, o).feed(&mut h);
 			radii.feed(&mut h);
-			h.write_u64(model.id());
-			h.write_u64(state.version);
-			view.clip.to_cols_array().feed(&mut h);
-			view.view.to_cols_array().feed(&mut h);
-			view.base.feed(&mut h);
-			view.point_size.feed(&mut h);
+			h.write_usize(node.key());
+			h.write_u64(node.0.version());
 		},
 		Cmd::Mask { rect, mask, paint } => {
 			h.write_u8(9);
@@ -939,18 +884,5 @@ mod tests {
 		assert_eq!(a, b, "opacity only affects the composite");
 		assert_ne!(a_item, b_item, "but the parent's item sees it");
 		assert_ne!(a, c, "content changes the raster hash");
-	}
-
-	#[test]
-	fn outline_hash_sees_radius_and_color() {
-		let hash = |radius: f32, color: Rgba| {
-			filters_hash(&[Filter::Outline { radius, color }], &FxHashMap::default())
-		};
-		let base = hash(2.0, Rgba::WHITE);
-		assert_eq!(hash(2.0, Rgba::WHITE), base);
-		assert_ne!(hash(3.0, Rgba::WHITE), base, "radius");
-		assert_ne!(hash(2.0, Rgba::BLACK), base, "color");
-		let shadow = Filter::DropShadow { offset: [0.0; 2], sigma: 2.0, color: Rgba::WHITE };
-		assert_ne!(filters_hash(&[shadow], &FxHashMap::default()), base, "another filter");
 	}
 }

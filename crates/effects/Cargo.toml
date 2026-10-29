@@ -1,0 +1,18 @@
+[package]
+name = "stencil-effects"
+description = "Optional native effects for `stencil-ui`: vendor `-stencil-*` CSS properties, procedural paints, analytic filters, snapshot transitions and the GPU passes behind them, registered at boot by `install`."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+glam.workspace = true
+rustc-hash.workspace = true
+smallvec.workspace = true
+stencil-color.workspace = true
+stencil-ui.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

@@ -464,7 +464,7 @@ fn scroll_default(doc: &mut Document, target: NodeId, wheel: &Wheel) -> (bool, [
 		Some(node) => smallvec::smallvec![node],
 		None => doc.inclusive_ancestors(target).collect(),
 	};
-	if !doc.smooth_scroll || doc.reduced_motion {
+	if !doc.host.smooth_scroll || doc.reduced_motion {
 		// A changed preference resolves already accepted travel before the
 		// next immediate wheel step, just as it does on the next frame.
 		wheel_smooth::tick(doc);
@@ -483,7 +483,7 @@ fn scroll_default(doc: &mut Document, target: NodeId, wheel: &Wheel) -> (bool, [
 			snap::forget(doc, node);
 		}
 	}
-	let (first, rest) = if !wheel.precise && doc.smooth_scroll && !doc.reduced_motion {
+	let (first, rest) = if !wheel.precise && doc.host.smooth_scroll && !doc.reduced_motion {
 		wheel_smooth::push(doc, &path, wheel.delta)
 	} else {
 		apply(doc, &path, wheel.delta, &scroller)

@@ -13,8 +13,16 @@
 //! SVG noise idiom renders like Chrome's on the GPU (converting from linear
 //! light internally).
 //!
-//! [`Model`]s ([`Scene::model`]) render offscreen per draw, depth-tested and
-//! multisampled, lit in linear light internally, and composite like images.
+//! Apps extend the vocabulary without patching gfx: registered filter passes
+//! ([`Filter::Custom`], [`register_filter`], [`Renderer::register_filter`]),
+//! spatial ones among them sampling in the layer's plane ([`Spatial`]),
+//! registered paint kinds encoding their own records ([`Paint::Custom`],
+//! [`register_paint`], [`Renderer::register_paint`], [`PaintRecord`]) and,
+//! with the `custom-gpu` feature, external render nodes (`RenderNode`,
+//! `Scene::node`) rendered offscreen (3D views: `stencil-model`) and
+//! composited like images. `stencil-effects` registers its analytic lens,
+//! ripple, variable blur, snapshot warp, dissolve, color field and
+//! perimeter paint this way.
 //!
 //! # Adapter and backend
 //!
@@ -45,14 +53,14 @@ mod atlas;
 mod belt;
 mod bins;
 mod canvas;
+mod custom;
 mod damage;
 mod gpu_types;
 mod image;
 mod limits;
-pub mod melt;
 mod memory;
-mod model;
-mod model_render;
+#[cfg(feature = "custom-gpu")]
+mod node;
 mod options;
 mod path;
 mod plan;
@@ -66,23 +74,25 @@ mod timing;
 mod turbulence_render;
 
 pub use atlas::AtlasGeometry;
+pub use bins::BinDisc;
+pub use custom::{
+	FilterDesc, FilterKind, MAX_FILTER_PARAMS, MAX_SPATIAL_PARAMS, PaintDesc, PaintEncode, PaintFill,
+	PaintKind, PaintRecord, Spatial, register_filter, register_paint,
+};
 pub use image::{Image, ImageData, ImageFormat, ImageRegion};
 pub use memory::{CanvasMemory, FragmentMemory, Memory};
-pub use model::{
-	MAX_MODEL_LIGHTS, Model, ModelAlpha, ModelBackground, ModelChannel, ModelFog, ModelLight,
-	ModelLightKind, ModelLighting, ModelMap, ModelMaterial, ModelPart, ModelPbr, ModelSlot,
-	ModelState, ModelVertex, ModelView, ModelWrap, Topology,
-};
+#[cfg(feature = "custom-gpu")]
+pub use node::{NodeEncode, NodeUpload, RenderNode};
 pub use options::RenderOptions;
 pub use path::Path;
 pub use plan::filter_margin;
 pub use raster::{axis_aligned, raster_scale, transform_scale};
 pub use renderer::Renderer;
 pub use scene::{
-	AnalyticLens, BlendMode, ColorAnchor, ColorField, Dash, Filter, Fragment, FragmentId,
-	GlyphEffect, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, ImageId, ImageLease, Layer,
-	LineStyle, LinearGradient, Mask, Mesh, MeshVertex, Paint, Perimeter, RadialGradient, Radii,
-	Rect, Sampling, Scene, Shadow, Shape, ShapeSet, Stop, Tile,
+	BlendMode, Dash, Filter, Fragment, FragmentId, GlyphEffect, GlyphImage, GlyphInstance,
+	GlyphKey, GlyphSource, ImageId, ImageLease, Layer, LineStyle, LinearGradient, Mask, Mesh,
+	MeshVertex, Paint, RadialGradient, Radii, Rect, Sampling, Scene, Shadow, Shape, ShapeSet, Stop,
+	Tile,
 };
 pub use scope::ErrorScope;
 pub use surface::{Presented, Surface};

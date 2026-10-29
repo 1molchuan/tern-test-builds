@@ -54,6 +54,11 @@ impl Atom {
 		})
 	}
 
+	/// The atom of `s` if it is interned, without interning it.
+	pub fn lookup(s: &str) -> Option<Self> {
+		INTERNER.with_borrow(|interner| interner.ids.get(s).map(|&id| Self(id)))
+	}
+
 	/// The interned text.
 	pub fn text(self) -> Rc<str> {
 		INTERNER.with_borrow(|interner| Rc::clone(&interner.strings[self.0 as usize]))

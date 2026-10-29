@@ -27,13 +27,15 @@ mod timing;
 mod transition;
 mod waapi;
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use self::effect::{Effect, Kind};
+#[cfg(feature = "inspect")]
+pub use self::inspect::{AnimInfo, AnimKind};
 pub use self::{
-	inspect::{AnimControl, AnimInfo, AnimKind},
+	inspect::AnimControl,
 	timing::{Direction, Fill, Timing},
 };
 use crate::{
@@ -41,25 +43,44 @@ use crate::{
 	css::{self, Keyframes, Keyword, Property, Value},
 };
 
-/// The document's beat, ms of document time, that endless animations step on.
-///
-/// Endless CSS animations start on a multiple of it (their start moves back
-/// to the beat at most this far), so the steps of every animation whose step
-/// lengths, keyframe offsets and delays are multiples of it land on the same
-/// frames instead of each waking the document on its own. Painters that step
-/// on their own clock ([`crate::PaintCx::request_frame_at`]) step on it too.
-pub const BEAT_MS: f64 = 50.0;
+/// How a document paces its animation frames ([`Document::set_frame_policy`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FramePolicy {
+	/// The beat, of document time, that endless animations step on.
+	///
+	/// Endless CSS animations start on a multiple of it (their start moves
+	/// back to the beat at most this far), so the steps of every animation
+	/// whose step lengths, keyframe offsets and delays are multiples of it
+	/// land on the same frames instead of each waking the document on its
+	/// own. Painters that step on their own clock
+	/// ([`crate::PaintCx::request_frame_at`]) step on it too
+	/// ([`Self::beat_floor`]). `None` (or zero) starts each at its own time.
+	pub beat: Option<Duration>,
+}
+
+impl Default for FramePolicy {
+	/// A 50 ms beat.
+	fn default() -> Self {
+		Self { beat: Some(Duration::from_millis(50)) }
+	}
+}
+
+impl FramePolicy {
+	/// The latest beat at or before `ms` (document time); `ms` itself without
+	/// a beat.
+	pub fn beat_floor(self, ms: f64) -> f64 {
+		match self.beat.map(|beat| beat.as_secs_f64() * 1000.0) {
+			Some(beat) if beat > 0.0 => (ms / beat).floor() * beat,
+			_ => ms,
+		}
+	}
+}
 
 /// How soon, ms, a node's next change counts as due at a frame: changes on
 /// the same beat that floating point puts a hair apart land on one frame
 /// instead of two. Half of how far past a jump its frame samples
 /// (`effect::PAST_JUMP_MS`), so an early refresh still shows the new step.
 const DUE_SLACK_MS: f64 = effect::PAST_JUMP_MS / 2.0;
-
-/// The latest multiple of [`BEAT_MS`] at or before `ms` (document time).
-pub fn beat_floor(ms: f64) -> f64 {
-	(ms / BEAT_MS).floor() * BEAT_MS
-}
 
 /// Handle to an effect: an animation started with [`Document::animate`], or
 /// a CSS transition or animation ([`Document::animations`]).
@@ -116,7 +137,7 @@ impl NodeAnim {
 	/// Samples each running effect at its own local time, as a document
 	/// seek would, without finishing it or releasing its tracks. Paused and
 	/// finished effects retain their held values.
-	pub(crate) fn sample_seek(
+	pub fn sample_seek(
 		&self,
 		base: &ComputedStyle,
 		now: f64,
@@ -129,7 +150,7 @@ impl NodeAnim {
 
 	/// The highest-priority running input for a property, including its
 	/// delay. A filling effect alone is not a moving input.
-	pub(crate) fn running_source(&self, property: Property) -> Option<u64> {
+	pub fn running_source(&self, property: Property) -> Option<u64> {
 		self.effects.iter().rev().find_map(|effect| {
 			(effect.running()
 				&& effect
@@ -206,6 +227,11 @@ pub struct AnimState {
 	/// Finished CSS transitions kept for inspection, oldest first, while
 	/// [`Document::anim_retain_finished`] is on (`None` otherwise).
 	retired:      Option<std::collections::VecDeque<(NodeId, Effect)>>,
+	/// The document's frame policy ([`Document::set_frame_policy`]).
+	policy:       FramePolicy,
+	/// The `animation-delay` (ms) each node's descendants' CSS animations run
+	/// with instead of their own ([`Document::retime_subtree`]).
+	delays:       FxHashMap<NodeId, f64>,
 }
 
 impl AnimState {
@@ -248,6 +274,38 @@ impl AnimState {
 }
 
 impl Document {
+	/// The document's frame policy.
+	pub const fn frame_policy(&self) -> FramePolicy {
+		self.anim.policy
+	}
+
+	/// Sets how the document paces animation frames: effects started (or
+	/// resumed) from now on follow it.
+	pub const fn set_frame_policy(&mut self, policy: FramePolicy) {
+		self.anim.policy = policy;
+	}
+
+	/// Runs the CSS animations of every element below `node` (not
+	/// pseudo-elements) as if each entry of their `animation-delay` were
+	/// `offset_ms` (negative: that far in), as `animation-delay: <offset>
+	/// !important` on `node *` would, without restyling the descendants: only
+	/// those with CSS animations update, at the next restyle (a hidden
+	/// boundary's subtree on its reveal). The nearest such ancestor wins;
+	/// their computed `animation-delay` stays their own. `None` gives them
+	/// back their own delays. Ignored for a removed node.
+	pub fn retime_subtree(&mut self, node: NodeId, offset_ms: Option<f64>) {
+		if !self.contains(node) {
+			return;
+		}
+		let old = match offset_ms {
+			Some(ms) => self.anim.delays.insert(node, ms),
+			None => self.anim.delays.remove(&node),
+		};
+		if old != offset_ms {
+			crate::style::retime_below(self, node);
+		}
+	}
+
 	/// Puts every running effect — CSS transitions and animations, WAAPI
 	/// animations — at `ms` of its own local time (delay included), and a
 	/// playing screen effect ([`crate::effect::Effect`]) `ms` into its
@@ -267,7 +325,7 @@ impl Document {
 		// before seeking. Replay inputs before refresh can finish or remove
 		// their keyframe tracks.
 		self.flush();
-		crate::follow::seek(self, ms);
+		crate::extension::seek(self, ms);
 		let now = self.now;
 		self.anim.next = None;
 		let mut running = std::mem::take(&mut self.anim.running);
@@ -292,16 +350,17 @@ impl Document {
 		self.anim.running = running;
 		self.seek_effect(ms);
 		crate::painter_animation::seek(self, ms);
-		crate::glyph_effect::seek(self, ms);
 		self.flush();
 	}
 
 	/// Whether a running effect's value changes from one frame to the next:
 	/// the document then needs a frame on every refresh. Effects holding
 	/// still ask for a frame at their next change instead
-	/// ([`Document::update`] schedules it with [`Document::wake_at`]).
+	/// ([`Document::update`] schedules it with [`Document::wake_at`]). An
+	/// element extension in motion ([`crate::ElementExtension::active`]) counts
+	/// too.
 	pub fn animating(&self) -> bool {
-		self.anim.next_change().is_some_and(|at| at <= self.now) || self.follow.active()
+		self.anim.next_change().is_some_and(|at| at <= self.now) || crate::extension::active(self)
 	}
 }
 
@@ -521,7 +580,7 @@ fn update<'k>(
 	}
 	let shown = !new.is(Property::Display, Keyword::None);
 	let (hidden, delay) = if shown {
-		ancestors(nodes, node)
+		ancestors(nodes, &state.delays, node)
 	} else {
 		(true, None)
 	};
@@ -545,7 +604,7 @@ fn update<'k>(
 		if let Some(old) = old {
 			transition::update(anim, &mut state.next_id, now, old, new, &settings);
 		}
-		keyframes::update(anim, &mut state.next_id, now, new, delay, lookup);
+		keyframes::update(anim, &mut state.next_id, now, new, delay, state.policy, lookup);
 		anim.effects.sort_by_key(Effect::order);
 	} else if !retained {
 		// Unrendered elements lose their CSS transitions and animations; WAAPI
@@ -632,6 +691,9 @@ pub(crate) fn stop_hidden(doc: &mut Document, roots: &[NodeId]) -> bool {
 /// Drops the sparse effect entries when a node is freed.
 pub(crate) fn freed(state: &mut AnimState, node: NodeId, anim: &NodeAnim) {
 	state.below_hidden.remove(&node);
+	if !state.delays.is_empty() {
+		state.delays.remove(&node);
+	}
 	if anim.indexed {
 		state.effect_nodes.remove(&node);
 	}
@@ -641,8 +703,8 @@ pub(crate) fn freed(state: &mut AnimState, node: NodeId, anim: &NodeAnim) {
 }
 
 /// Parks the effects below opted-in hidden boundaries
-/// ([`Document::set_hidden_styles`]): the retained subtree keeps its CSS
-/// transitions and animations, and their timelines go on, but nothing
+/// ([`crate::retention::Styling::Deferred`]): the retained subtree keeps its
+/// CSS transitions and animations, and their timelines go on, but nothing
 /// samples them while hidden, so a hidden view costs no frames. The reveal
 /// resumes the parked ones where the timeline is and starts the ones never
 /// started ([`crate::style::deferred_animation`]); finished and paused ones
@@ -737,14 +799,18 @@ fn forget_below(
 
 /// Whether an ancestor's computed style is `display: none`, and, for an
 /// element (not a generated pseudo-element), the delay (ms) the nearest
-/// ancestor's `-stencil-descendant-animation-delay` gives its CSS
-/// animations (meaningful only when no ancestor hides it).
-fn ancestors(nodes: &Nodes, node: NodeId) -> (bool, Option<f64>) {
+/// ancestor in `delays` gives its CSS animations
+/// ([`Document::retime_subtree`]; meaningful only when no ancestor hides it).
+fn ancestors(
+	nodes: &Nodes,
+	delays: &FxHashMap<NodeId, f64>,
+	node: NodeId,
+) -> (bool, Option<f64>) {
 	let Some(n) = nodes.get(node) else {
 		return (false, None);
 	};
 	let mut delay = None;
-	let mut seek = n.pseudo.is_none();
+	let mut seek = n.pseudo.is_none() && !delays.is_empty();
 	let mut at = n.parent;
 	while let Some(id) = at {
 		let Some(n) = nodes.get(id) else {
@@ -754,8 +820,8 @@ fn ancestors(nodes: &Nodes, node: NodeId) -> (bool, Option<f64>) {
 		if style.is(Property::Display, Keyword::None) {
 			return (true, delay);
 		}
-		if seek && let Value::Time(secs) = style.get(Property::StencilDescendantAnimationDelay) {
-			delay = Some(timing::secs_to_ms(*secs));
+		if seek && let Some(&ms) = delays.get(&id) {
+			delay = Some(ms);
 			seek = false;
 		}
 		at = n.parent;
@@ -764,7 +830,7 @@ fn ancestors(nodes: &Nodes, node: NodeId) -> (bool, Option<f64>) {
 }
 
 /// Re-runs element `node`'s CSS animation update against its unchanged base
-/// style after an ancestor's `-stencil-descendant-animation-delay` changed
+/// style after an ancestor's [`Document::retime_subtree`] delay changed
 /// (or it moved under another one), as the style change an
 /// `animation-delay` rule on it would make; the caller applies the overlay.
 pub(crate) fn retime(doc: &mut Document, node: NodeId) {
@@ -774,7 +840,7 @@ pub(crate) fn retime(doc: &mut Document, node: NodeId) {
 }
 
 /// Whether element `node` has CSS animations, which a change of an
-/// ancestor's `-stencil-descendant-animation-delay` retimes ([`retime`]).
+/// ancestor's [`Document::retime_subtree`] delay retimes ([`retime`]).
 pub(crate) fn has_css_animations(anim: &NodeAnim) -> bool {
 	anim
 		.effects
@@ -783,15 +849,15 @@ pub(crate) fn has_css_animations(anim: &NodeAnim) -> bool {
 }
 
 /// Whether element `node`, moved with its base style unchanged, renders
-/// under a `-stencil-descendant-animation-delay` its CSS animations were not
+/// under a [`Document::retime_subtree`] delay its CSS animations were not
 /// timed with: it then needs [`retime`], as moving it into or out of the
 /// reach of an `animation-delay` rule would restyle it.
-pub(crate) fn retimes_after_move(nodes: &Nodes, node: NodeId) -> bool {
+pub(crate) fn retimes_after_move(nodes: &Nodes, state: &AnimState, node: NodeId) -> bool {
 	let n = &nodes[node];
 	if !has_css_animations(&n.anim) {
 		return false;
 	}
-	let (hidden, delay) = ancestors(nodes, node);
+	let (hidden, delay) = ancestors(nodes, &state.delays, node);
 	!hidden && !keyframes::timed_with(&n.anim, &n.style.base, delay)
 }
 

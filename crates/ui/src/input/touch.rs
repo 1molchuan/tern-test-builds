@@ -25,7 +25,7 @@
 //!   selection), the press selects the word there instead of opening the
 //!   context menu; the finger's moves extend the selection by words, and its
 //!   lift offers Copy: the host's edit menu beside the selection where it has
-//!   one ([`crate::Document::edit_menus`]), else the context menu at the lift.
+//!   one ([`crate::HostConfig::edit_menus`]), else the context menu at the lift.
 //! - A second finger turns the contact into a pinch: `PointerCancel` of the
 //!   first finger's press (or the end of its pan), then `Magnify` and `Rotate`
 //!   about the two fingers' centroid — `Began` at the element under it, which
@@ -44,7 +44,7 @@
 //!   focus, click or long press. A finger landing while another pointer (a pen)
 //!   holds a press is raw too, so drawing surfaces see every contact
 //!   ([`crate::input::InputState::raw_touches`]).
-//! - Where pens touch the screen ([`crate::Document::direct_pens`]), a pen
+//! - Where pens touch the screen ([`crate::HostConfig::direct_pens`]), a pen
 //!   pressed while no finger is down is such a contact as well: it taps, pans
 //!   and long-presses as the first finger does and starts no selection drag,
 //!   though it still hovers and moves the cursor; it never pinches (a finger
@@ -84,7 +84,7 @@ struct Contact {
 	target: NodeId,
 	/// Its events go straight to `target`, outside the press machinery.
 	raw:    bool,
-	/// A pen ([`Document::direct_pens`]): fingers landing beside it are raw.
+	/// A pen ([`crate::HostConfig::direct_pens`]): fingers landing beside it are raw.
 	pen:    bool,
 }
 
@@ -323,7 +323,7 @@ fn pan_target(doc: &Document, from: NodeId, delta: [f32; 2]) -> Option<NodeId> {
 }
 
 /// Whether pointer input `p` goes through the touch rules: a finger's, or a
-/// pen's where pens touch the screen ([`Document::direct_pens`]) — its tip
+/// pen's where pens touch the screen ([`crate::HostConfig::direct_pens`]) — its tip
 /// pressing (`down`) while no finger is down, else while it is a contact (a
 /// hovering pen, or one that landed among fingers, is a pointer of its own).
 pub(super) fn takes(doc: &Document, p: &PointerInput, down: bool) -> bool {
@@ -341,7 +341,7 @@ pub(super) fn takes(doc: &Document, p: &PointerInput, down: bool) -> bool {
 
 impl Document {
 	/// Whether `pointer` touches the screen it points at: a finger, or a pen
-	/// where pens do ([`Document::direct_pens`]). Its presses follow the
+	/// where pens do ([`crate::HostConfig::direct_pens`]). Its presses follow the
 	/// touch rules (a drag pans, a tap clicks, a hold opens the context
 	/// menu or selects text, no selection drag on touching down), so views
 	/// that pan, tap or select by themselves ask this rather than the
@@ -349,7 +349,7 @@ impl Document {
 	pub const fn direct(&self, pointer: Pointer) -> bool {
 		match pointer.kind {
 			PointerType::Touch => true,
-			PointerType::Pen => self.direct_pens,
+			PointerType::Pen => self.host.direct_pens,
 			PointerType::Mouse => false,
 		}
 	}
@@ -734,7 +734,7 @@ fn offer_copy<A: 'static>(app: &mut A, ui_of: UiOf<A>, target: NodeId, p: Pointe
 	let Some(bounds) = select::rects(doc).into_iter().reduce(|a, b| a.union(&b)) else {
 		return false;
 	};
-	if doc.edit_menus {
+	if doc.host.edit_menus {
 		doc.show_edit_menu(EditMenu {
 			rect: [bounds.x, bounds.y, bounds.w, bounds.h],
 			copy: true,

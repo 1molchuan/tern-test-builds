@@ -19,7 +19,7 @@ fn focused_button(doc: &Document) -> Option<NodeId> {
 /// A key event of `kind` at the focused element (or body).
 fn key_event(doc: &Document, kind: EventKind, key: &Key, mods: Modifiers) -> Event {
 	let mut event = Event::new(kind, doc.focused().unwrap_or_else(|| doc.body()));
-	event.key = Some(key.clone());
+	event.key = Some(*key);
 	event.mods = mods;
 	event
 }
@@ -38,8 +38,9 @@ fn composing(doc: &Document) -> bool {
 /// Key pressed. Consumed when a handler prevented it or a default action ran;
 /// with a text field or an edit context focused, handlers that do not
 /// prevent leave the key to the host's text input (so typing still reaches
-/// it). While a page has keyboard focus ([`Document::web_focus`]) they leave
-/// it to the page and the menu bar (⌘C copies the page's selection), and no
+/// it). While a native view has the keyboard
+/// ([`NativeSlot::keyboard`](crate::NativeSlot::keyboard)) they leave it to
+/// the view and the menu bar (⌘C copies a page's selection), and no
 /// default action runs. While the focused field's or edit context's IME
 /// composition is open, keys without ⌘ or ⌃ belong to the IME and are not
 /// dispatched: the IME may still pass the key back ([`command`]).
@@ -72,7 +73,7 @@ fn pressed<A: 'static>(app: &mut A, ui_of: UiOf<A>, press: KeyPress) -> bool {
 		return true;
 	}
 	let doc: &mut Document = ui_of(app);
-	if doc.page_focused() {
+	if doc.native_keyboard() {
 		return false;
 	}
 	// The handlers may have moved focus.

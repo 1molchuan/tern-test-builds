@@ -40,7 +40,7 @@ const EVENTS: [(&str, &str); 24] = [
 	("dragleave", "DragLeave"),
 	("drop", "Drop"),
 	("dragend", "DragEnd"),
-	("webview", "WebView"),
+	("native", "Native"),
 ];
 
 /// Expands a `ui!` invocation: `ui_expr, parent_expr => <root/>` mounts now,
@@ -436,7 +436,7 @@ impl Lowering {
 			},
 			NameKind::Icon(icon) => {
 				let variant = camel(icon, element.name.span)?;
-				let constructed = quote!(::stencil_icons::Icon::#variant);
+				let constructed = quote!(Icon::#variant);
 				self.component(element, constructed, index, parent, scope, out)
 			},
 		}
@@ -710,7 +710,7 @@ mod tests {
 	}
 
 	#[test]
-	fn lowers_icons_as_icon_crate_components() {
+	fn lowers_icons_as_in_scope_icon_components() {
 		assert_expands(
 			quote!(ui, parent => <div><i:chevron-right size=12/><i class="dot"/></div>),
 			quote! {{
@@ -721,7 +721,7 @@ mod tests {
 				let __n0 = __ui.create(::stencil_ui::Tag::Div);
 				__ui.append(__parent, __n0);
 				let _ = ::stencil_ui::Component::mount(
-					::stencil_icons::Icon::ChevronRight.size("12"),
+					Icon::ChevronRight.size("12"),
 					&mut *__ui,
 					__n0
 				);
@@ -736,7 +736,7 @@ mod tests {
 			assert!(
 				expanded
 					.to_string()
-					.contains(":: stencil_icons :: Icon :: LogIn")
+					.contains("Icon :: LogIn")
 			);
 		}
 	}

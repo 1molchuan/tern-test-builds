@@ -28,7 +28,7 @@
 //!   uppercase (or path) tags are `stencil_ui::Component`s built with `Default`
 //!   plus one setter per attribute (`is-open={x}` → `.is_open(x)`), whose
 //!   markup children mount into `Handle::slot`; `<i:name/>` is the
-//!   `stencil_icons::Icon::Name` component.
+//!   `Icon::Name` component of whichever `Icon` set the caller has in scope.
 //! - `class`, `class:name={bool}`, `style`, and `on:event={handler}` apply to
 //!   the node (a component's `Handle::root`); other element attributes become
 //!   `set_attr` calls.
@@ -52,40 +52,50 @@ mod ui;
 /// and emits a `main` next to it that the binary's `main.rs` imports
 /// (`use my_app::main;`).
 ///
-/// Keys: `name` (binary name), `world` (its `stencil_window::scenario::World`
-/// commands), `window` (`fn() -> WindowOptions`) are required; `help` (a
+/// Keys: `name` (binary name) and `window` (`fn() -> WindowOptions`) are
+/// required; `world` (its `stencil_window::scenario::World` commands,
+/// default `stencil_window::scenario::NoWorld`), `help` (a
 /// `stencil_window::Help`: what `<app> help` says about the app),
 /// `value_flags`, `default_shots`, `appearances`, `timeout` (seconds),
 /// `goldens` (directory under the crate), `argv`, `companions`, `state`,
 /// `gpu_choice` (functions; `gpu_choice` a `fn() -> GpuChoice` picking the
-/// window's device) and `ctl_channel` (where a bare `ctl` goes,
-/// `App::ctl_channel`) override the `App` defaults. `goldens` resolves beneath
+/// window's device), `trace` (a `fn(TraceConfig<'_>) -> TraceConfig<'_>`:
+/// the app's diagnostics identity, `App::trace`) and `control_sources` (a
+/// list of `stencil_window::control::Source`s: where else control lines come
+/// from and a bare `ctl` goes, `App::CONTROL_SOURCES`) override the `App`
+/// defaults.
+/// `extensions = [stencil_chrome::Chrome, stencil_devtools::Devtools::new()]`
+/// lists the `stencil_window::Extension`s of every document
+/// (`App::extensions`), each a `Default` type (a path) or an expression
+/// building one: every driver builds them fresh per document (none by
+/// default: no tooltips, no drawn context menus, no devtools).
+/// `goldens` resolves beneath
 /// `STENCIL_FIXTURE_ROOT` (the app crate directory), defaulting to the checkout
 /// only outside `cfg(stencil_shipping)`. Explicit scenario paths need no root.
-/// `id = "so.stencil.example"`
-/// (default `so.stencil.<name>`) and `display_name = "Example"` (default
-/// `name`) are the app's identity (`App::ID`, `App::DISPLAY_NAME`), set
-/// before anything else runs; `associations = crate::associations` (a
-/// `fn() -> Associations`) declares its URL schemes and file types
-/// (`App::ASSOCIATIONS`: `register`, `bundle`,
-/// `System::register_associations`). `icon = "assets/icon/tern"` (a path
+/// `id = "com.example.app"` (required) and `display_name = "Example"`
+/// (default `name`) are the app's identity (`App::ID`, `App::DISPLAY_NAME`),
+/// set before anything else runs. `bundle = crate::BUNDLE` (a
+/// `stencil_window::BundleConfig`) is its packaging metadata (`App::BUNDLE`):
+/// privacy usage descriptions and launch agents `bundle` writes, the URL
+/// schemes and file types `register`, `bundle` and
+/// `System::register_associations` declare, its `Info.plist` policy and
+/// Linux desktop entry. `web_views = crate::WEB_VIEWS` (a
+/// `stencil_window::WebViewPolicy`) is what its web views let pages do
+/// (`App::WEB_VIEWS`). `icon = "assets/icon/tern"` (a path
 /// prefix under the crate) embeds the app icon (`App::ICON`), each target
 /// only what it reads: `assets/icon/tern.icns` on macOS,
 /// `assets/icon/tern.ico` on Windows and
 /// `assets/icon/png/tern-{16,32,48,64,128,256,512,1024}.png` off Apple
-/// platforms. `agents = [DAEMON]` (`stencil_window::Agent` values) are
-/// helpers the system runs for the app from its bundle (`App::AGENTS`:
-/// `bundle` writes their macOS launch agents). The bare
-/// `single_instance` flag makes the
+/// platforms. The bare `single_instance` flag makes the
 /// window mode single-instance under the app id (`App::SINGLE_INSTANCE`): a
 /// launch while another instance runs hands its arguments to that one (its
 /// `SystemEvent::SecondInstance`, plus `OpenUrl` / `OpenFiles` for its open
 /// requests) and exits 0; `shot`, `serve` and `ctl` never claim the lock.
 ///
 /// ```ignore
-/// #[stencil_window::app(name = "example", id = "so.stencil.example", display_name = "Example",
+/// #[stencil_window::app(name = "example", id = "com.example.app", display_name = "Example",
 /// 	world = World, window = window::options, value_flags = ["--repo"], goldens = "goldens",
-/// 	state = Example::state, single_instance, associations = crate::associations)]
+/// 	state = Example::state, single_instance, bundle = crate::BUNDLE)]
 /// fn boot(args: &[String], mode: Mode) -> Result<Example, String> { … }
 /// ```
 #[proc_macro_attribute]

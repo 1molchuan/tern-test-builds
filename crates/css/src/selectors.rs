@@ -6,7 +6,10 @@
 //! the enclosing rule's selectors here, so everything downstream sees plain
 //! complex selectors.
 
+use std::sync::Arc;
+
 use cssparser::{Parser, Token};
+use parking_lot::Mutex;
 
 use crate::{
 	ParseError,
@@ -192,6 +195,40 @@ pub enum PseudoElement {
 	Marker,
 	/// `::-webkit-scrollbar`.
 	WebkitScrollbar,
+	/// `::spelling-error`: the words a text field's spell checker marks.
+	SpellingError,
+	/// `::highlight(name)`: the text of a custom highlight.
+	Highlight(HighlightName),
+}
+
+/// A custom highlight's name, interned: equal names are one id, so
+/// `::highlight()` rules and the ranges they style compare without text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct HighlightName(u32);
+
+/// Interned highlight names, by id (a document names few).
+static HIGHLIGHTS: Mutex<Vec<Arc<str>>> = Mutex::new(Vec::new());
+
+impl HighlightName {
+	/// The id of highlight `name` (case-sensitive, like every custom ident).
+	///
+	/// # Panics
+	/// When more than `u32::MAX` names were interned.
+	#[must_use]
+	pub fn new(name: &str) -> Self {
+		let mut names = HIGHLIGHTS.lock();
+		let at = names.iter().position(|n| **n == *name).unwrap_or_else(|| {
+			names.push(Arc::from(name));
+			names.len() - 1
+		});
+		Self(u32::try_from(at).expect("fewer than 2^32 highlight names"))
+	}
+
+	/// The name.
+	#[must_use]
+	pub fn name(self) -> Arc<str> {
+		Arc::clone(&HIGHLIGHTS.lock()[self.0 as usize])
+	}
 }
 
 /// A compound selector (no combinators). All empty means `*`.
@@ -539,6 +576,7 @@ fn pseudo_element_named(name: &str) -> Option<PseudoElement> {
 		"selection" => PseudoElement::Selection,
 		"marker" => PseudoElement::Marker,
 		"-webkit-scrollbar" => PseudoElement::WebkitScrollbar,
+		"spelling-error" => PseudoElement::SpellingError,
 		_ => return None,
 	})
 }
@@ -581,11 +619,25 @@ fn compound(
 				let next = input.next_including_whitespace()?.clone();
 				match next {
 					Token::Colon => {
-						let name = input.expect_ident()?.to_ascii_lowercase();
-						match pseudo_element_named(&name) {
-							Some(pe) => pseudo_element = Some(pe),
-							None => return invalid(format!("unsupported pseudo-element `::{name}`")),
-						}
+						let pe = match input.next()?.clone() {
+							Token::Ident(name) => {
+								let name = name.to_ascii_lowercase();
+								match pseudo_element_named(&name) {
+									Some(pe) => pe,
+									None => return invalid(format!("unsupported pseudo-element `::{name}`")),
+								}
+							},
+							Token::Function(name) if name.eq_ignore_ascii_case("highlight") => {
+								let name = input.parse_nested_block(|i| {
+									let name = i.expect_ident()?.to_string();
+									i.expect_exhausted()?;
+									Ok(name)
+								})?;
+								PseudoElement::Highlight(HighlightName::new(&name))
+							},
+							t => return unexpected(&t),
+						};
+						pseudo_element = Some(pe);
 						any = true;
 						break;
 					},

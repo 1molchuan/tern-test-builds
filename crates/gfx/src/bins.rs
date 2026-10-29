@@ -1,6 +1,7 @@
-//! Quadtree bins over a paint's local plane, so a fragment of a mesh or color
-//! field paint reads only the triangles or anchors that can reach it
-//! (`bin_list` in `shaders/common.wgsl`).
+//! Quadtree bins over a paint's local plane, so a fragment of a mesh paint,
+//! or of a registered paint binning discs ([`BinDisc`]), reads only the
+//! triangles or discs that can reach it (`bin_list` in
+//! `shaders/common.wgsl`).
 //!
 //! Layout at a bin row: `[origin.x, origin.y, cell size, columns]`,
 //! `[rows, 0, 0, 0]`, then one node per square top cell in row-major order. A
@@ -13,9 +14,21 @@
 use glam::DVec2;
 
 use crate::{
-	limits::{MAX_FIELD_ANCHORS, MAX_MESH_TRIANGLES, MAX_PAINT_BIN_DEPTH},
-	scene::{ColorField, Mesh, Tile},
+	limits::{MAX_MESH_TRIANGLES, MAX_PAINT_BIN_DEPTH},
+	scene::{Mesh, Tile},
 };
+
+/// A disc a registered paint's fragments weigh where they fall inside it
+/// ([`crate::PaintRecord::push_disc_bins`]).
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct BinDisc {
+	/// Center in the paint's local px (relative to its tile when tiled).
+	pub center: [f32; 2],
+	/// Radius in local px.
+	pub radius: f32,
+	/// Data row the shader reads the disc's item from.
+	pub row:    u32,
+}
 
 /// Top cells per axis at most.
 const MAX_GRID: usize = 64;
@@ -302,22 +315,23 @@ pub fn push_mesh(data: &mut Vec<[f32; 4]>, mesh: &Mesh, scale: f32) -> Option<(u
 	Some((items.len() as u32, bins))
 }
 
-/// Appends `field`'s anchors at its time (rows: center and radius,
-/// premultiplied color) and their bins for fragments at `scale` device px
-/// per local px. Returns the anchor count and the bins' row; `None`, with
-/// nothing appended, when no anchor has a finite center and positive finite
-/// radius. An anchor reaches the points of its support disc; a bin cell
-/// over the cap keeps the anchors nearest it relative to their radius.
-pub fn push_field(data: &mut Vec<[f32; 4]>, field: &ColorField, scale: f32) -> Option<(u32, u32)> {
-	let start = data.len();
-	let mut items = Vec::new();
-	let mut discs: Vec<(DVec2, f64)> = Vec::new();
+/// Appends bins of `discs` (those with a finite center and a positive finite
+/// radius) for fragments at `scale` device px per local px over one tile's
+/// plane when `tile` is set, and returns their row; `None`, with nothing
+/// appended, when no disc counts. A disc reaches the points inside it; a
+/// bin cell over `cap` keeps the discs nearest it relative to their radius.
+pub fn push_discs(
+	data: &mut Vec<[f32; 4]>,
+	discs: &[BinDisc],
+	tile: Option<Tile>,
+	cap: u32,
+	scale: f32,
+) -> Option<u32> {
+	let mut items = Vec::with_capacity(discs.len());
+	let mut reach: Vec<(DVec2, f64)> = Vec::with_capacity(discs.len());
 	let mut domain = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
-	for a in field.anchors.iter() {
-		// Animation is constant for the draw; the encoder resolves it once.
-		let x = a.position[0] + a.amplitude[0] * (field.time * a.frequency[0] + a.phase[0]).sin();
-		let y = a.position[1] + a.amplitude[1] * (field.time * a.frequency[1] + a.phase[1]).cos();
-		let r = a.radius;
+	for disc in discs {
+		let ([x, y], r) = (disc.center, disc.radius);
 		if !(x.is_finite() && y.is_finite() && r > 0.0 && r.is_finite()) {
 			continue;
 		}
@@ -328,16 +342,15 @@ pub fn push_field(data: &mut Vec<[f32; 4]>, field: &ColorField, scale: f32) -> O
 			domain[2].max(bounds[2]),
 			domain[3].max(bounds[3]),
 		];
-		discs.push((DVec2::new(f64::from(x), f64::from(y)), f64::from(r)));
-		items.push(Item { row: data.len() as u32, bounds });
-		data.push([x, y, r, 0.0]);
-		data.push(a.color.clamp().premultiply().0);
+		reach.push((DVec2::new(f64::from(x), f64::from(y)), f64::from(r)));
+		items.push(Item { row: disc.row, bounds });
 	}
-	let bins = push(
+	let discs = reach;
+	push(
 		data,
-		tile_domain(domain, field.tile),
+		tile_domain(domain, tile),
 		&items,
-		MAX_FIELD_ANCHORS,
+		cap,
 		0.5 / scale,
 		|i, rect| {
 			let (center, radius) = discs[i];
@@ -346,12 +359,7 @@ pub fn push_field(data: &mut Vec<[f32; 4]>, field: &ColorField, scale: f32) -> O
 			(near > 1.0 - MARGIN).then_some(near)
 		},
 		|_, _| false,
-	);
-	let Some(bins) = bins else {
-		data.truncate(start);
-		return None;
-	};
-	Some((items.len() as u32, bins))
+	)
 }
 
 #[cfg(test)]

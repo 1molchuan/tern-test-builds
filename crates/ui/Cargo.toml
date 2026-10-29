@@ -6,10 +6,17 @@ edition.workspace = true
 publish.workspace = true
 authors.workspace = true
 
+[features]
+# Introspection only devtools use: cascade traces (`Document::cascade`),
+# animation listing (`Document::animations`), the accessibility audit
+# (`a11y::audit`) and the restyle/layout work trace (`WorkTrace`).
+inspect = []
+
 [dependencies]
 accesskit.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
+parking_lot.workspace = true
 rustc-hash.workspace = true
 slotmap.workspace = true
 smallvec.workspace = true
@@ -18,6 +25,7 @@ stencil-css.workspace = true
 stencil-encoding.workspace = true
 stencil-gfx.workspace = true
 stencil-image.workspace = true
+stencil-input.workspace = true
 stencil-macros.workspace = true
 stencil-text.workspace = true
 stencil-textbuf.workspace = true
@@ -31,6 +39,7 @@ web-time.workspace = true
 accesskit_consumer.workspace = true
 resvg.workspace = true
 stencil-thread.workspace = true
+stencil-ui = { workspace = true, features = ["inspect"] }
 
 [lints]
 workspace = true

@@ -697,6 +697,29 @@ fn endless_animations_started_apart_step_on_the_shared_beat() {
 }
 
 #[test]
+fn a_frame_policy_sets_the_beat_endless_animations_start_on() {
+	let (mut doc, nodes) = doc_with(
+		"@keyframes tick{from{opacity:1}to{opacity:0}}.on{animation:tick 1s steps(10) infinite}",
+		&["a", "b"],
+	);
+	let [a, b] = nodes[..] else { unreachable!() };
+	assert_eq!(doc.frame_policy().beat_floor(130.0), 100.0, "50 ms by default");
+	let beat = Some(std::time::Duration::from_millis(200));
+	doc.set_frame_policy(crate::anim::FramePolicy { beat });
+	assert_eq!(doc.frame_policy().beat_floor(130.0), 0.0);
+	doc.update(0.0);
+	doc.update(130.0);
+	doc.add_class(a, "on");
+	doc.update(150.0);
+	assert_close(computed_opacity(&doc, a), 0.9);
+	doc.set_frame_policy(crate::anim::FramePolicy { beat: None });
+	assert_eq!(doc.frame_policy().beat_floor(130.0), 130.0, "no beat: its own time");
+	doc.add_class(b, "on");
+	doc.update(230.0);
+	assert_eq!(computed_opacity(&doc, b), Some(1.0), "started at 230");
+}
+
+#[test]
 fn an_occluded_document_asks_no_frames_for_animation_steps() {
 	let (mut doc, nodes) = doc_with(
 		"@keyframes tick{from{opacity:1}to{opacity:0}}.on{animation:tick 1s steps(10) infinite}",

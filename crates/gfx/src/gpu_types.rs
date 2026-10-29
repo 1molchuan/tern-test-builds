@@ -51,21 +51,13 @@ pub mod fmode {
 	pub const DISPLACE: u32 = 7;
 	/// Constant color (clearing scissored damage).
 	pub const FILL: u32 = 8;
-	/// Doom screen wipe strips ([`crate::melt`]).
-	pub const MELT: u32 = 9;
-	pub const ANALYTIC_LENS: u32 = 10;
-	pub const RIPPLE: u32 = 11;
-	pub const VARIABLE_BLUR: u32 = 12;
-	pub const SNAPSHOT_WARP: u32 = 13;
-	pub const DISSOLVE: u32 = 14;
 	/// Premultiplied sRGB luminance as alpha for SVG masks.
 	pub const LUMINANCE_TO_ALPHA: u32 = 15;
-	/// One direction of the outline's separable max filter on alpha.
-	pub const DILATE: u32 = 16;
-	/// One ink, light parts knocked out ([`crate::Filter::Monochrome`]).
-	pub const MONOCHROME: u32 = 17;
 	/// Texel copy into an inset surface; v0.xy is the target origin.
 	pub const COPY_OFFSET: u32 = 18;
+	/// A registered filter's pass ([`crate::Filter::Custom`]), drawn by its
+	/// own pipeline; `fs_filter` has no case for it.
+	pub const CUSTOM: u32 = 19;
 }
 
 /// Per-pass uniforms for the primitive and composite pipelines (256-byte
@@ -148,12 +140,12 @@ pub struct Comp {
 pub struct FParams {
 	/// One of [`fmode`].
 	pub mode:  u32,
-	/// Mode-specific integer (blur radius).
+	/// Mode-specific integer (blur radius, a registered pass's index).
 	pub n:     i32,
 	/// Mode-specific flags.
 	pub flags: u32,
-	/// Padding.
-	pub pad:   u32,
+	/// Data row of a registered pass's shape ([`NONE`] without one).
+	pub row:   u32,
 	/// Mode-specific vectors.
 	pub v:     [[f32; 4]; 15],
 }
@@ -161,7 +153,7 @@ pub struct FParams {
 impl FParams {
 	/// Zeroed parameters for `mode`.
 	pub const fn new(mode: u32) -> Self {
-		Self { mode, n: 0, flags: 0, pad: 0, v: [[0.0; 4]; 15] }
+		Self { mode, n: 0, flags: 0, row: 0, v: [[0.0; 4]; 15] }
 	}
 }
 

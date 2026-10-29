@@ -67,7 +67,7 @@ pub fn parse_stylesheet(src: &str, source: &str) -> (Stylesheet, Vec<ParseError>
 	let mut sheet = Stylesheet::default();
 	let mut input = Parser::new(src);
 	let failures: Vec<_> = {
-		let mut top = TopLevel { ctx: &mut ctx, sheet: &mut sheet, media: None };
+		let mut top = TopLevel { ctx: &mut ctx, sheet: &mut sheet, media: None, layer: None };
 		let rules = StyleSheetParser::new(&mut input, &mut top);
 		rules.filter_map(Result::err).collect()
 	};
@@ -158,12 +158,17 @@ struct TopLevel<'a> {
 	sheet: &'a mut Stylesheet,
 	/// Enclosing media query.
 	media: Option<MediaQuery>,
+	/// Enclosing cascade layer ([`Stylesheet::layers`] index).
+	layer: Option<usize>,
 }
 
 /// Parsed at-rule preludes.
 enum AtPrelude {
 	/// `@media <query>`.
 	Media(MediaQuery),
+	/// `@layer` with its (dotted) names: one or none before a block, a list
+	/// in a statement.
+	Layer(Vec<Vec<String>>),
 	/// `@font-face`.
 	FontFace,
 	/// `@keyframes <name>`.
@@ -186,8 +191,23 @@ impl<'i> QualifiedRuleParser<'i> for TopLevel<'_> {
 		input: &mut Parser<'i>,
 	) -> Result<(), CssError<String>> {
 		let at = Some(start.source_location());
-		style_body(self.ctx, self.sheet, &prelude, self.media, at, input);
+		style_body(self.ctx, self.sheet, &prelude, self.media, self.layer, at, input);
 		Ok(())
+	}
+}
+
+impl TopLevel<'_> {
+	/// Parses `input` as the rules of a nested block (`@media`, `@layer`)
+	/// under `media` and `layer`, reporting what is invalid.
+	fn nested(&mut self, media: Option<MediaQuery>, layer: Option<usize>, input: &mut Parser<'_>) {
+		let failures: Vec<_> = {
+			let mut nested = TopLevel { ctx: &mut *self.ctx, sheet: &mut *self.sheet, media, layer };
+			let rules = StyleSheetParser::new(input, &mut nested);
+			rules.filter_map(Result::err).collect()
+		};
+		for (error, snippet, loc) in failures {
+			self.ctx.error(loc, &error, snippet);
+		}
 	}
 }
 
@@ -203,6 +223,7 @@ impl<'i> AtRuleParser<'i> for TopLevel<'_> {
 	) -> Result<AtPrelude, CssError<String>> {
 		match name.to_ascii_lowercase().as_str() {
 			"media" => media_query(input).map(AtPrelude::Media),
+			"layer" => layer_names(input).map(AtPrelude::Layer),
 			"font-face" => Ok(AtPrelude::FontFace),
 			"keyframes" | "-webkit-keyframes" => {
 				let token = input.next()?.clone();
@@ -224,14 +245,15 @@ impl<'i> AtRuleParser<'i> for TopLevel<'_> {
 		match prelude {
 			AtPrelude::Media(query) => {
 				let media = Some(self.media.map_or(query, |outer| outer.and(query)));
-				let failures: Vec<_> = {
-					let mut nested = TopLevel { ctx: &mut *self.ctx, sheet: &mut *self.sheet, media };
-					let rules = StyleSheetParser::new(input, &mut nested);
-					rules.filter_map(Result::err).collect()
+				self.nested(media, self.layer, input);
+			},
+			AtPrelude::Layer(names) => {
+				let layer = match names.as_slice() {
+					[] => self.sheet.anonymous_layer(self.layer),
+					[name] => self.sheet.declare_layer(self.layer, name),
+					_ => return invalid("an @layer block names one layer"),
 				};
-				for (error, snippet, loc) in failures {
-					self.ctx.error(loc, &error, snippet);
-				}
+				self.nested(self.media, Some(layer), input);
 			},
 			AtPrelude::FontFace => {
 				let mut body = FontFaceBody::default();
@@ -271,6 +293,41 @@ impl<'i> AtRuleParser<'i> for TopLevel<'_> {
 		}
 		Ok(())
 	}
+
+	fn rule_without_block(&mut self, prelude: AtPrelude, _start: &ParserState) -> Result<(), ()> {
+		match prelude {
+			AtPrelude::Layer(names) if !names.is_empty() => {
+				for name in &names {
+					self.sheet.declare_layer(self.layer, name);
+				}
+				Ok(())
+			},
+			_ => Err(()),
+		}
+	}
+}
+
+/// Parses an `@layer` prelude: comma-separated dotted names (`base`,
+/// `theme.dark`), or none.
+fn layer_names(input: &mut Parser<'_>) -> PResult<Vec<Vec<String>>> {
+	if input.is_exhausted() {
+		return Ok(Vec::new());
+	}
+	input.parse_comma_separated(|input| {
+		let mut name = vec![input.expect_ident()?.to_string()];
+		loop {
+			let state = input.state();
+			if !matches!(input.next_including_whitespace(), Ok(&Token::Delim('.'))) {
+				input.reset(&state);
+				break;
+			}
+			match input.next_including_whitespace()?.clone() {
+				Token::Ident(part) => name.push(part.to_string()),
+				t => return unexpected(&t),
+			}
+		}
+		Ok(name)
+	})
 }
 
 /// A style rule's body: declarations, nested style rules and nested `@media`
@@ -288,6 +345,8 @@ struct StyleBody<'a> {
 	selectors: &'a [Selector],
 	/// Enclosing `@media` conditions, combined.
 	media:     Option<MediaQuery>,
+	/// Enclosing cascade layer ([`Stylesheet::layers`] index).
+	layer:     Option<usize>,
 	/// Declarations since the body began or since the last nested rule.
 	run:       Vec<Declaration>,
 	/// Where `run` sits in the cascade: the rule's start for its leading
@@ -302,10 +361,11 @@ fn style_body(
 	sheet: &mut Stylesheet,
 	selectors: &[Selector],
 	media: Option<MediaQuery>,
+	layer: Option<usize>,
 	at: Option<SourceLocation>,
 	input: &mut Parser<'_>,
 ) {
-	let mut body = StyleBody { ctx, sheet, selectors, media, run: Vec::new(), at };
+	let mut body = StyleBody { ctx, sheet, selectors, media, layer, run: Vec::new(), at };
 	let failures: Vec<_> = {
 		let iter: RuleBodyParser<'_, '_, StyleBody<'_>, (), String> =
 			RuleBodyParser::new(input, &mut body);
@@ -330,6 +390,7 @@ impl StyleBody<'_> {
 			selectors:    self.selectors.to_vec(),
 			declarations: std::mem::take(&mut self.run),
 			media:        self.media,
+			layer:        self.layer,
 			line:         Ctx::line(at),
 			column:       at.column,
 		});
@@ -371,7 +432,7 @@ impl<'i> QualifiedRuleParser<'i> for StyleBody<'_> {
 	) -> Result<(), CssError<String>> {
 		self.flush();
 		let at = Some(start.source_location());
-		style_body(self.ctx, self.sheet, &prelude, self.media, at, input);
+		style_body(self.ctx, self.sheet, &prelude, self.media, self.layer, at, input);
 		Ok(())
 	}
 }
@@ -400,7 +461,7 @@ impl<'i> AtRuleParser<'i> for StyleBody<'_> {
 	) -> Result<(), CssError<String>> {
 		self.flush();
 		let media = Some(self.media.map_or(query, |outer| outer.and(query)));
-		style_body(self.ctx, self.sheet, self.selectors, media, None, input);
+		style_body(self.ctx, self.sheet, self.selectors, media, self.layer, None, input);
 		Ok(())
 	}
 }

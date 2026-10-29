@@ -1593,3 +1593,39 @@ fn absolute_column_flex_lays_items_out_at_its_shrink_to_fit_width() {
 	assert_eq!(d.box_size(wrap), [197.0, 40.0], "two 90px boxes a line");
 	assert_eq!(d.box_size(hint), [197.0, 60.0]);
 }
+
+#[test]
+fn a_measured_leaf_takes_the_height_its_column_width_gives_it() {
+	// 400px of content in 20px lines, wrapped to the content box's width.
+	fn lines(
+		_: &Document,
+		_: NodeId,
+		_: [Option<f32>; 2],
+		avail: [crate::AvailableSpace; 2],
+	) -> [f32; 2] {
+		let width = match avail[0] {
+			crate::AvailableSpace::Definite(w) => w.clamp(1.0, 400.0),
+			_ => 400.0,
+		};
+		[width, 20.0 * (400.0 / width).ceil()]
+	}
+	let mut d = doc(
+		".col{display:flex;flex-direction:column;width:200px}.col.narrow{width:100px}.m{padding:10px}\
+		 .after{height:5px}",
+	);
+	let body = d.body();
+	let col = el(&mut d, body, Tag::Div, "col");
+	let m = el(&mut d, col, Tag::Div, "m");
+	let after = el(&mut d, col, Tag::Div, "after");
+	let measure = d.register_measure(lines);
+	d.set_measure(m, Some(measure));
+	d.flush();
+	assert_eq!(rect(&d, m), [0.0, 0.0, 200.0, 80.0], "180px wide: three lines and the padding");
+	assert_eq!(rect(&d, after)[1], 80.0);
+	d.add_class(col, "narrow");
+	d.flush();
+	assert_eq!(rect(&d, m), [0.0, 0.0, 100.0, 120.0], "80px wide: five lines");
+	d.set_measure(m, None);
+	d.flush();
+	assert_eq!(rect(&d, m)[3], 20.0, "the padding alone");
+}

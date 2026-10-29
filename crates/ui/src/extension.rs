@@ -1,0 +1,714 @@
+//! Element extensions: per-element feature modules that own CSS longhands
+//! and hook into restyling, frame ticks, animation seeks, paint, ink bounds
+//! and node removal, registered at boot ([`register_extension`]) instead of
+//! patched into the pipeline.
+//!
+//! The cascade calls an extension for a restyled element only when one of
+//! its longhands differs from the undeclared style's, compared only where a
+//! value group holding them is not the undeclared style's (one pointer
+//! compare per group), or the extension tracks the element (a bit on the
+//! node, [`Interest::Track`]): elements declaring none of its longhands cost
+//! those pointer compares and nothing more. Paint calls it for boxes whose
+//! cached paint look has its bit, derived once per computed style from
+//! [`ExtensionDesc::paints`] and [`ExtensionDesc::transforms`].
+//!
+//! An extension whose effects reach past the boxes that declare it (text
+//! effects inherited by descendants) says so with
+//! [`ElementExtension::reaches`]; the document asks the reach hooks only
+//! while some extension reaches, so documents without such state pay one
+//! bitset test per query.
+//!
+//! The table is process-wide and freezes when the first [`Document`] is
+//! created; every document then instantiates each extension once, and the
+//! instance holds the extension's state for that document.
+//!
+//! ```ignore
+//! struct Glow;
+//! impl ElementExtension for Glow {
+//!     fn paint(&self, cx: &mut PaintCx<'_>) { /* draw around cx.content */ }
+//! }
+//! static GLOW: LazyLock<Property> =
+//!     LazyLock::new(|| register_property(PropertyDesc { name: "-app-glow", .. }));
+//! register_extension(ExtensionDesc {
+//!     name: "glow",
+//!     properties: vec![*GLOW],
+//!     paints: Some(|style| style.get(*GLOW) != &Value::Number(0.0)),
+//!     transforms: None,
+//!     prepare: None,
+//!     create: |_| -> Box<dyn ElementExtension> { Box::new(Glow) },
+//! });
+//! ```
+
+use std::{any::Any, rc::Rc, sync::LazyLock};
+
+use glam::Mat4;
+use parking_lot::Mutex;
+
+use crate::{ComputedStyle, Document, InlinePaintCx, NodeId, PaintCx, css::Property, gfx, text};
+
+/// How many extensions a process can register: per-node and per-look sets
+/// of them are `u32` bitsets.
+pub const MAX_EXTENSIONS: usize = 32;
+
+/// A registered extension ([`register_extension`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ExtensionId(u8);
+
+impl ExtensionId {
+	/// Its bit in per-node and per-look extension sets.
+	pub const fn bit(self) -> u32 {
+		1 << self.0
+	}
+
+	/// Its index in registration order.
+	pub const fn index(self) -> usize {
+		self.0 as usize
+	}
+
+	/// Its name ([`ExtensionDesc::name`]).
+	pub fn name(self) -> &'static str {
+		TABLE[self.index()].name
+	}
+}
+
+/// Whether an extension keeps hearing about an element after a style change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Interest {
+	/// Called again once the element declares one of its longhands.
+	Ignore,
+	/// Called on every style change of the element, and when it is removed,
+	/// until it answers [`Interest::Ignore`].
+	Track,
+}
+
+/// A per-element feature module, one instance per document holding the
+/// extension's state for it.
+///
+/// Hooks taking `&mut Document` run with the extension moved out of the
+/// document: [`Document::extension`] finds nothing for it meanwhile. After
+/// each of them the document asks [`Self::reaches`] again.
+pub trait ElementExtension: Any {
+	/// `node`'s computed style changed to `style` while one of the
+	/// extension's longhands differs from the undeclared style's or the
+	/// extension tracks `node`.
+	fn style_changed(
+		&mut self,
+		_doc: &mut Document,
+		_node: NodeId,
+		_style: &ComputedStyle,
+	) -> Interest {
+		Interest::Ignore
+	}
+
+	/// Advances time-driven state when [`Document::update`] has moved the
+	/// clock, before styles and layout are brought up to date.
+	fn tick(&mut self, _doc: &mut Document) {}
+
+	/// After each layout pass.
+	fn laid_out(&mut self, _doc: &mut Document) {}
+
+	/// After every [`Document::flush`], styles and layout current.
+	fn flushed(&mut self, _doc: &mut Document) {}
+
+	/// [`Document::seek_animations`] to `ms` into every motion, after styles
+	/// are current and before CSS animations are sought.
+	fn seek(&mut self, _doc: &mut Document, _ms: f64) {}
+
+	/// Whether the document needs a frame on every refresh for it.
+	fn active(&self, _doc: &Document) -> bool {
+		false
+	}
+
+	/// Paints `cx.node`'s content, above its background and below its
+	/// painter and children, for styles [`ExtensionDesc::paints`] accepts.
+	fn paint(&self, _cx: &mut PaintCx<'_>) {}
+
+	/// Ink `paint` may draw for `node` with `style` and content box `content`
+	/// (border-box coordinates), past its ordinary content.
+	fn ink(
+		&self,
+		_doc: &Document,
+		_node: NodeId,
+		_style: &ComputedStyle,
+		_content: gfx::Rect,
+	) -> Option<gfx::Rect> {
+		None
+	}
+
+	/// The transform `node` takes before its authored CSS transform, about
+	/// its transform origin `origin` (border-box px), for styles
+	/// [`ExtensionDesc::transforms`] accepts; `None` is the identity.
+	fn transform(&self, _doc: &Document, _node: NodeId, _origin: [f32; 2]) -> Option<Mat4> {
+		None
+	}
+
+	/// A tracked element was removed from the document.
+	fn removed(&mut self, _doc: &mut Document, _node: NodeId) {}
+
+	/// Appends to the scene [`Document::scene`] built, after its subtree
+	/// captures ([`crate::snapshot`]) and before the screen transition
+	/// ([`crate::effect`]); `scene` is out of the document meanwhile.
+	fn end_scene(&mut self, _doc: &mut Document, _scene: &mut gfx::Scene) {}
+
+	/// Whether its effects currently reach past the boxes whose looks name
+	/// it, so the document must ask [`Self::affects_subtree`] and
+	/// [`Self::ink_reach`].
+	fn reaches(&self) -> bool {
+		false
+	}
+
+	/// While it reaches: whether paint must not cull `node` or the text in
+	/// it, as ink the extension displaces may lie inside, above or anchored
+	/// at it.
+	fn affects_subtree(&self, _doc: &Document, _node: NodeId) -> bool {
+		false
+	}
+
+	/// While it reaches: `node`'s ink `base` (its local coordinates) grown
+	/// by what the extension displaces there.
+	fn ink_reach(&self, _doc: &Document, _node: NodeId, base: gfx::Rect) -> gfx::Rect {
+		base
+	}
+
+	/// While it reaches: whether IFC root `node` must paint its inline
+	/// content although it has none of its own, for ink the extension
+	/// anchors there ([`Self::paint_inline`]).
+	fn anchors_inline(&self, _doc: &Document, _node: NodeId) -> bool {
+		false
+	}
+
+	/// While it reaches: fills `out` (cleared first) with an effect per
+	/// glyph of `run`, a shaped run of text span `span` in a paragraph of
+	/// IFC root `holder` at `inline` (holder border-box px) on the line whose
+	/// baseline is `baseline` below it; `false` paints the run as shaped.
+	/// `memo` is the span's, kept with its retained paint across builds.
+	fn run_effects(
+		&self,
+		_doc: &Document,
+		_holder: NodeId,
+		_span: NodeId,
+		_memo: &mut SpanMemo,
+		_run: &text::GlyphRun,
+		_inline: [f32; 2],
+		_baseline: f32,
+		_out: &mut Vec<gfx::GlyphEffect>,
+	) -> bool {
+		false
+	}
+
+	/// While it reaches: paints over IFC root `cx.root`'s inline content,
+	/// after its glyph runs, in its scene space.
+	fn paint_inline(&self, _cx: &mut InlinePaintCx<'_>) {}
+
+	/// While it reaches: `node` was linked under `parent`.
+	fn linked(&mut self, _doc: &mut Document, _node: NodeId, _parent: NodeId) {}
+
+	/// While it reaches: `node` left `parent`, its subtree kept for
+	/// re-insertion when `live` ([`Document::detach`], [`Document::lift`])
+	/// or about to be freed ([`Document::remove`]).
+	fn unlinked(&mut self, _doc: &mut Document, _node: NodeId, _parent: NodeId, _live: bool) {}
+
+	/// While it reaches: the text of `node` (a text node, or an element whose
+	/// children [`Document::commit_text`] replaces) changed.
+	fn text_changed(&mut self, _doc: &mut Document, _node: NodeId) {}
+
+	/// What [`Document::set_text`] asks before committing new text itself,
+	/// in documents whose styles declare one of the extension's longhands
+	/// (sheets, keyframes or inline styles).
+	fn replace_text(&self) -> Option<ReplaceText> {
+		None
+	}
+}
+
+/// Replaces text for [`Document::set_text`]
+/// ([`ElementExtension::replace_text`]): called with the extension's id, the
+/// node and its new text, with the extension in the document (it may flush
+/// and use [`Document::with_extension`]); returns whether it set the text
+/// (through [`Document::commit_text`]).
+pub type ReplaceText = fn(&mut Document, ExtensionId, NodeId, &str) -> bool;
+
+/// What text paint keeps per span across builds for
+/// [`ElementExtension::run_effects`], so the extension finds the span's state
+/// again without walking its ancestors: the extension keys it and checks the
+/// key before trusting `node`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SpanMemo {
+	/// The extension, the span and the extension's own generation `node`
+	/// was found at.
+	pub key:  Option<(ExtensionId, NodeId, u64)>,
+	/// What the extension found for the span.
+	pub node: Option<NodeId>,
+}
+
+/// Creates a document's instance of the extension registered as the id.
+pub type CreateExtension = fn(ExtensionId) -> Box<dyn ElementExtension>;
+
+/// What [`register_extension`] adds.
+pub struct ExtensionDesc {
+	/// Names it in traces and panics.
+	pub name:       &'static str,
+	/// Longhands whose declaration brings an element to
+	/// [`ElementExtension::style_changed`].
+	pub properties: Vec<Property>,
+	/// Whether a computed style paints through [`ElementExtension::paint`]
+	/// and [`ElementExtension::ink`]; asked once per style.
+	pub paints:     Option<fn(&ComputedStyle) -> bool>,
+	/// Whether a computed style takes [`ElementExtension::transform`] (and a
+	/// transform space, as a CSS transform would); asked once per style.
+	pub transforms: Option<fn(&ComputedStyle) -> bool>,
+	/// Runs at the start of every scene build, before anything paints,
+	/// with the instance left in place (reach it with
+	/// [`Document::extension`]; hold no borrow of it across document calls):
+	/// GPU work the build then paints, such as subtree rasters.
+	pub prepare:    Option<PrepareExtension>,
+	/// Creates a document's instance.
+	pub create:     CreateExtension,
+}
+
+/// An [`ExtensionDesc::prepare`] hook: the extension's id, the document and
+/// the build's GPU and renderer.
+pub type PrepareExtension = fn(ExtensionId, &mut Document, &gfx::Gpu, &mut gfx::Renderer);
+
+/// A frozen table row.
+struct Entry {
+	/// [`ExtensionDesc::name`].
+	name:       &'static str,
+	/// The value groups of [`ExtensionDesc::properties`]
+	/// ([`crate::style::group_mask`]).
+	groups:     u64,
+	/// [`ExtensionDesc::properties`].
+	properties: Vec<Property>,
+	/// [`ExtensionDesc::paints`].
+	paints:     Option<fn(&ComputedStyle) -> bool>,
+	/// [`ExtensionDesc::transforms`].
+	transforms: Option<fn(&ComputedStyle) -> bool>,
+	/// [`ExtensionDesc::prepare`].
+	prepare:    Option<PrepareExtension>,
+	/// [`ExtensionDesc::create`].
+	create:     CreateExtension,
+}
+
+/// Registrations before the table froze.
+struct State {
+	/// No more registrations.
+	frozen: bool,
+	/// Registered extensions, in id order.
+	added:  Vec<ExtensionDesc>,
+}
+
+/// Registration state: serializes [`register_extension`] against freezing.
+static STATE: Mutex<State> = Mutex::new(State { frozen: false, added: Vec::new() });
+
+/// The registered extensions; building it freezes them.
+static TABLE: LazyLock<Box<[Entry]>> = LazyLock::new(|| {
+	let added = {
+		let mut state = STATE.lock();
+		state.frozen = true;
+		std::mem::take(&mut state.added)
+	};
+	added
+		.into_iter()
+		.map(|desc| Entry {
+			name:       desc.name,
+			groups:     desc
+				.properties
+				.iter()
+				.fold(0, |set, &p| set | crate::style::group_mask(p)),
+			properties: desc.properties,
+			paints:     desc.paints,
+			transforms: desc.transforms,
+			prepare:    desc.prepare,
+			create:     desc.create,
+		})
+		.collect()
+});
+
+/// Registers an element extension, returning its id. Apps and effect crates
+/// call this at boot, after registering the longhands it owns.
+///
+/// # Panics
+/// After the first [`Document`] was created, on a name that is taken, and
+/// when [`MAX_EXTENSIONS`] are registered.
+pub fn register_extension(desc: ExtensionDesc) -> ExtensionId {
+	let mut state = STATE.lock();
+	let name = desc.name;
+	assert!(
+		!state.frozen,
+		"`register_extension` for `{name}` after the first Document: register extensions at boot"
+	);
+	assert!(
+		!state.added.iter().any(|d| d.name == name),
+		"extension `{name}` is already registered"
+	);
+	assert!(
+		state.added.len() < MAX_EXTENSIONS,
+		"cannot register `{name}`: all {MAX_EXTENSIONS} extension ids are taken"
+	);
+	state.added.push(desc);
+	ExtensionId((state.added.len() - 1) as u8)
+}
+
+/// The extensions owning each longhand, by [`Property::index`]; building it
+/// freezes the table.
+static OWNERS: LazyLock<Box<[u32]>> = LazyLock::new(|| {
+	let mut owners = Vec::new();
+	for (i, entry) in TABLE.iter().enumerate() {
+		for p in &entry.properties {
+			if owners.len() <= p.index() {
+				owners.resize(p.index() + 1, 0);
+			}
+			owners[p.index()] |= 1 << i;
+		}
+	}
+	owners.into()
+});
+
+/// The extensions owning longhand `p` ([`ExtensionDesc::properties`]), by
+/// [`ExtensionId::bit`].
+pub(crate) fn owning(p: Property) -> u32 {
+	OWNERS.get(p.index()).copied().unwrap_or(0)
+}
+
+/// The set bits of `set`, lowest first.
+fn bits(mut set: u32) -> impl Iterator<Item = usize> {
+	std::iter::from_fn(move || {
+		(set != 0).then(|| {
+			let i = set.trailing_zeros() as usize;
+			set &= set - 1;
+			i
+		})
+	})
+}
+
+/// Stands in for an extension while one of its hooks runs.
+struct Vacant;
+
+impl ElementExtension for Vacant {}
+
+/// A document's extension instances.
+pub(crate) struct Extensions {
+	/// Instances by id.
+	slots:      Box<[Box<dyn ElementExtension>]>,
+	/// The frozen table.
+	table:      &'static [Entry],
+	/// What an element declaring nothing computes: groups shared with it
+	/// hold no declared longhand.
+	undeclared: Rc<ComputedStyle>,
+	/// The extensions that [`ElementExtension::reaches`].
+	reach:      u32,
+}
+
+impl Extensions {
+	/// Instantiates every extension, freezing the table.
+	pub(crate) fn new() -> Self {
+		let table: &'static [Entry] = &TABLE;
+		let slots: Box<[Box<dyn ElementExtension>]> = table
+			.iter()
+			.enumerate()
+			.map(|(i, entry)| (entry.create)(ExtensionId(i as u8)))
+			.collect();
+		let reach = slots
+			.iter()
+			.enumerate()
+			.filter(|(_, extension)| extension.reaches())
+			.fold(0, |set, (i, _)| set | (1 << i));
+		Self { slots, table, undeclared: crate::style::undeclared_style(), reach }
+	}
+
+	/// The extensions painting `style` ([`ExtensionDesc::paints`]).
+	pub(crate) fn painting(style: &ComputedStyle) -> u32 {
+		TABLE
+			.iter()
+			.enumerate()
+			.filter(|(_, entry)| entry.paints.is_some_and(|paints| paints(style)))
+			.fold(0, |set, (i, _)| set | (1 << i))
+	}
+
+	/// The extensions transforming `style` ([`ExtensionDesc::transforms`]).
+	pub(crate) fn transforming(style: &ComputedStyle) -> u32 {
+		TABLE
+			.iter()
+			.enumerate()
+			.filter(|(_, entry)| entry.transforms.is_some_and(|transforms| transforms(style)))
+			.fold(0, |set, (i, _)| set | (1 << i))
+	}
+
+	/// The extensions that currently reach ([`ElementExtension::reaches`]).
+	pub(crate) const fn reach(&self) -> u32 {
+		self.reach
+	}
+}
+
+/// Runs `hook` on extension `i` with the document, the extension moved out
+/// of it meanwhile, then notes whether it reaches.
+fn with<R>(
+	doc: &mut Document,
+	i: usize,
+	hook: impl FnOnce(&mut dyn ElementExtension, &mut Document) -> R,
+) -> R {
+	let mut extension = std::mem::replace(&mut doc.extensions.slots[i], Box::new(Vacant));
+	let out = hook(&mut *extension, doc);
+	let extensions = &mut doc.extensions;
+	if extension.reaches() {
+		extensions.reach |= 1 << i;
+	} else {
+		extensions.reach &= !(1 << i);
+	}
+	extensions.slots[i] = extension;
+	out
+}
+
+/// Runs `hook` on every extension in id order.
+fn each(doc: &mut Document, mut hook: impl FnMut(&mut dyn ElementExtension, &mut Document)) {
+	for i in 0..doc.extensions.slots.len() {
+		with(doc, i, &mut hook);
+	}
+}
+
+/// Tells the extensions concerned that `node`'s computed style changed to
+/// `style` (restyle finalization): those tracking `node`, and those with a
+/// longhand whose value differs from the undeclared style's, looked at only
+/// in value groups `style` does not share with it (registered longhands
+/// share groups between registrants).
+pub(crate) fn style_changed(doc: &mut Document, node: NodeId, style: &ComputedStyle) {
+	let extensions = &doc.extensions;
+	let undeclared = &*extensions.undeclared;
+	let mut call = doc.nodes[node].tracked;
+	for (i, entry) in extensions.table.iter().enumerate() {
+		if entry.groups != 0
+			&& style.departs(undeclared, entry.groups)
+			&& entry.properties.iter().any(|&p| style.get(p) != undeclared.get(p))
+		{
+			call |= 1 << i;
+		}
+	}
+	for i in bits(call) {
+		let interest = with(doc, i, |extension, doc| extension.style_changed(doc, node, style));
+		let tracked = &mut doc.nodes[node].tracked;
+		match interest {
+			Interest::Track => *tracked |= 1 << i,
+			Interest::Ignore => *tracked &= !(1 << i),
+		}
+	}
+}
+
+/// Tells the extensions tracking `node` ([`crate::Node::tracked`]) that it
+/// was removed.
+pub(crate) fn removed(doc: &mut Document, node: NodeId, tracked: u32) {
+	for i in bits(tracked) {
+		with(doc, i, |extension, doc| extension.removed(doc, node));
+	}
+}
+
+/// [`ElementExtension::tick`] of every extension.
+pub(crate) fn tick(doc: &mut Document) {
+	each(doc, |extension, doc| extension.tick(doc));
+}
+
+/// [`ElementExtension::laid_out`] of every extension.
+pub(crate) fn laid_out(doc: &mut Document) {
+	each(doc, |extension, doc| extension.laid_out(doc));
+}
+
+/// [`ExtensionDesc::prepare`] of the extensions having one, in id order; a
+/// test of the table per build when none has.
+pub(crate) fn prepare(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) {
+	let table = doc.extensions.table;
+	for (i, entry) in table.iter().enumerate() {
+		if let Some(prepare) = entry.prepare {
+			prepare(ExtensionId(i as u8), doc, gpu, renderer);
+		}
+	}
+}
+
+/// [`ElementExtension::end_scene`] of every extension, the document's scene
+/// taken out meanwhile.
+pub(crate) fn end_scene(doc: &mut Document) {
+	let mut scene = std::mem::take(&mut doc.paint.scene);
+	each(doc, |extension, doc| extension.end_scene(doc, &mut scene));
+	doc.paint.scene = scene;
+}
+
+/// [`ElementExtension::flushed`] of every extension.
+pub(crate) fn flushed(doc: &mut Document) {
+	each(doc, |extension, doc| extension.flushed(doc));
+}
+
+/// [`ElementExtension::seek`] of every extension.
+pub(crate) fn seek(doc: &mut Document, ms: f64) {
+	each(doc, |extension, doc| extension.seek(doc, ms));
+}
+
+/// Whether some extension needs a frame on every refresh.
+pub(crate) fn active(doc: &Document) -> bool {
+	doc.extensions.slots.iter().any(|extension| extension.active(doc))
+}
+
+/// Paints the content of the extensions in `set` for `cx.node`.
+pub(crate) fn paint(cx: &mut PaintCx<'_>, set: u32) {
+	let doc = cx.doc;
+	for i in bits(set) {
+		doc.extensions.slots[i].paint(cx);
+	}
+}
+
+/// The union of the ink the extensions in `set` report for `node`.
+pub(crate) fn ink(
+	doc: &Document,
+	node: NodeId,
+	style: &ComputedStyle,
+	content: gfx::Rect,
+	set: u32,
+) -> Option<gfx::Rect> {
+	bits(set)
+		.filter_map(|i| doc.extensions.slots[i].ink(doc, node, style, content))
+		.reduce(|a, b| a.union(&b))
+}
+
+/// The transforms of the extensions in `set` for `node`, composed in id
+/// order (the lowest applies last); `None` when all are the identity.
+pub(crate) fn transform(doc: &Document, node: NodeId, origin: [f32; 2], set: u32) -> Option<Mat4> {
+	bits(set)
+		.filter_map(|i| doc.extensions.slots[i].transform(doc, node, origin))
+		.reduce(|outer, inner| outer * inner)
+}
+
+/// Whether a reaching extension affects `node`'s subtree
+/// ([`ElementExtension::affects_subtree`]): one bitset test while none
+/// reaches.
+pub(crate) fn affects_subtree(doc: &Document, node: NodeId) -> bool {
+	let reach = doc.extensions.reach;
+	reach != 0 && bits(reach).any(|i| doc.extensions.slots[i].affects_subtree(doc, node))
+}
+
+/// `base`, `node`'s ink, grown by the reaching extensions
+/// ([`ElementExtension::ink_reach`]).
+pub(crate) fn ink_reach(doc: &Document, node: NodeId, base: gfx::Rect) -> gfx::Rect {
+	let reach = doc.extensions.reach;
+	if reach == 0 {
+		return base;
+	}
+	bits(reach).fold(base, |ink, i| doc.extensions.slots[i].ink_reach(doc, node, ink))
+}
+
+/// Whether a reaching extension anchors ink at IFC root `node`
+/// ([`ElementExtension::anchors_inline`]).
+pub(crate) fn anchors_inline(doc: &Document, node: NodeId) -> bool {
+	let reach = doc.extensions.reach;
+	reach != 0 && bits(reach).any(|i| doc.extensions.slots[i].anchors_inline(doc, node))
+}
+
+/// The first reaching extension's effects for a glyph run
+/// ([`ElementExtension::run_effects`]); `false` paints it as shaped.
+pub(crate) fn run_effects(
+	doc: &Document,
+	holder: NodeId,
+	span: NodeId,
+	memo: &mut SpanMemo,
+	run: &text::GlyphRun,
+	inline: [f32; 2],
+	baseline: f32,
+	out: &mut Vec<gfx::GlyphEffect>,
+) -> bool {
+	let reach = doc.extensions.reach;
+	reach != 0
+		&& bits(reach).any(|i| {
+			doc.extensions.slots[i].run_effects(doc, holder, span, memo, run, inline, baseline, out)
+		})
+}
+
+/// [`ElementExtension::paint_inline`] of the reaching extensions.
+pub(crate) fn paint_inline(cx: &mut InlinePaintCx<'_>) {
+	let doc = cx.doc;
+	for i in bits(doc.extensions.reach) {
+		doc.extensions.slots[i].paint_inline(cx);
+	}
+}
+
+/// [`ElementExtension::linked`] of the reaching extensions.
+pub(crate) fn linked(doc: &mut Document, node: NodeId, parent: NodeId) {
+	for i in bits(doc.extensions.reach) {
+		with(doc, i, |extension, doc| extension.linked(doc, node, parent));
+	}
+}
+
+/// [`ElementExtension::unlinked`] of the reaching extensions.
+pub(crate) fn unlinked(doc: &mut Document, node: NodeId, parent: NodeId, live: bool) {
+	for i in bits(doc.extensions.reach) {
+		with(doc, i, |extension, doc| extension.unlinked(doc, node, parent, live));
+	}
+}
+
+/// [`ElementExtension::text_changed`] of the reaching extensions.
+pub(crate) fn text_changed(doc: &mut Document, node: NodeId) {
+	for i in bits(doc.extensions.reach) {
+		with(doc, i, |extension, doc| extension.text_changed(doc, node));
+	}
+}
+
+/// Lets the extensions whose longhands the document's styles declare
+/// replace `node`'s text ([`ElementExtension::replace_text`]), in id order:
+/// whether one did. One bitset test in documents declaring none.
+pub(crate) fn replace_text(doc: &mut Document, node: NodeId, text: &str) -> bool {
+	bits(doc.styles.declared_extensions()).any(|i| {
+		let Some(replace) = doc.extensions.slots[i].replace_text() else {
+			return false;
+		};
+		replace(doc, ExtensionId(i as u8), node, text)
+	})
+}
+
+impl Document {
+	/// The document's instance of extension `id` as `E`; `None` for another
+	/// type or while one of its own hooks runs.
+	pub fn extension<E: ElementExtension>(&self, id: ExtensionId) -> Option<&E> {
+		let extension: &dyn Any = &**self.extensions.slots.get(id.index())?;
+		extension.downcast_ref()
+	}
+
+	/// Runs `f` on the document's instance of extension `id` as `E` with the
+	/// document, the instance moved out of it meanwhile (as during its
+	/// hooks); `None` for another type or while one of its hooks runs.
+	pub fn with_extension<E: ElementExtension, R>(
+		&mut self,
+		id: ExtensionId,
+		f: impl FnOnce(&mut E, &mut Self) -> R,
+	) -> Option<R> {
+		let i = id.index();
+		let slot: &dyn Any = &**self.extensions.slots.get(i)?;
+		if !slot.is::<E>() {
+			return None;
+		}
+		Some(with(self, i, |extension, doc| {
+			let extension: &mut dyn Any = extension;
+			match extension.downcast_mut::<E>() {
+				Some(extension) => f(extension, doc),
+				None => unreachable!("checked before moving it out"),
+			}
+		}))
+	}
+
+	/// Notes that an extension's transform of `node`
+	/// ([`ElementExtension::transform`]) changed: its geometry, hit testing
+	/// and accessibility bounds refresh and its layer recomposites, without
+	/// layout or raster work.
+	pub fn extension_transform_changed(&mut self, node: NodeId) {
+		self.moved(node);
+		self.input.moved(node);
+		self.recomposite(node);
+	}
+
+	/// Whether extension `id` tracks `node` ([`Interest::Track`]).
+	pub fn extension_tracks(&self, id: ExtensionId, node: NodeId) -> bool {
+		self.contains(node) && self.node(node).tracked & id.bit() != 0
+	}
+
+	/// Makes extension `id` track `node` outside a style change (state it
+	/// holds for the node by other means): it hears the node's style
+	/// changes and removal until it answers [`Interest::Ignore`].
+	pub fn track_extension(&mut self, id: ExtensionId, node: NodeId) {
+		if self.contains(node) {
+			self.nodes[node].tracked |= id.bit();
+		}
+	}
+}

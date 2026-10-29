@@ -1,0 +1,76 @@
+//! Optional native effects for `stencil-ui`, registered through the
+//! framework's registries instead of patched into it: vendor `-stencil-*`
+//! longhands (registered properties), procedural paints (`color-field()`,
+//! `perimeter-gradient()`, `mesh-gradient()`), analytic geometry
+//! (`-stencil-shape: shape-union(…)`), analytic filters (`analytic-lens()`,
+//! `ripple()`, `variable-blur()`, `snapshot-warp()`, `dissolve()`,
+//! `color-matrix()`), CSS-described snapshot transitions and background
+//! extension, retained glyph motion (`-stencil-text-effect`), and the GPU
+//! passes behind them.
+//!
+//! Apps call [`install`] at boot, before the first stylesheet parses or
+//! [`stencil_ui::Document`] is created (next to `stencil_kit::install`).
+
+pub mod blur;
+pub mod compose;
+pub mod field;
+pub mod follow;
+pub mod glyph;
+pub mod gpu;
+mod grammar;
+pub mod lens;
+pub mod matrix;
+pub mod mesh;
+pub mod mirror;
+pub mod particles;
+pub mod perimeter;
+pub mod props;
+pub mod ripple;
+pub mod shape;
+pub mod snapshot;
+pub mod warp;
+
+use std::sync::Once;
+
+use stencil_ui::css::{Length, lerp_length};
+
+/// Registers every effect with the CSS engine, the renderer and the
+/// document: properties, functions, paint kinds, filter passes and element
+/// extensions. Call it before the first stylesheet parses; later calls do
+/// nothing.
+pub fn install() {
+	static ONCE: Once = Once::new();
+	ONCE.call_once(|| {
+		gpu::register();
+		props::register();
+		shape::register();
+		field::register();
+		perimeter::register();
+		mesh::register();
+		lens::register();
+		ripple::register();
+		blur::register();
+		warp::register();
+		matrix::register();
+		snapshot::register();
+		mirror::register();
+		particles::register();
+		follow::register();
+		glyph::register();
+	});
+}
+
+/// `a` → `b` at `t`, as css interpolates numbers.
+pub(crate) fn lerp(a: f32, b: f32, t: f32) -> f32 {
+	a + (b - a) * t
+}
+
+/// Lengths interpolated componentwise.
+pub(crate) fn lengths<const N: usize>(a: &[Length; N], b: &[Length; N], t: f32) -> [Length; N] {
+	std::array::from_fn(|i| lerp_length(&a[i], &b[i], t))
+}
+
+/// Numbers interpolated componentwise.
+pub(crate) fn numbers<const N: usize>(a: &[f32; N], b: &[f32; N], t: f32) -> [f32; N] {
+	std::array::from_fn(|i| lerp(a[i], b[i], t))
+}

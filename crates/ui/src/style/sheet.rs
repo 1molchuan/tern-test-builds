@@ -1,6 +1,7 @@
 //! Stylesheet registry and the rule index.
 
 use std::{
+	cell::Cell,
 	path::{Component, Path, PathBuf},
 	rc::Rc,
 };
@@ -106,16 +107,76 @@ macro_rules! sheet {
 /// element whose `data-scope` equals the sheet's scope (TSP program sheets).
 pub const SCOPE_ATTR: &str = "data-scope";
 
-/// Cascade origin of a rule.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Origin {
-	/// The built-in user-agent sheet.
+/// The cascade origin a stylesheet's rules belong to
+/// ([`Document::replace_sheet_in`]).
+///
+/// Normal declarations rank user agent < user < author (< inline style);
+/// `!important` ones reverse that: author < override < inline < user < user
+/// agent. Within an origin, cascade layers (`@layer`) rank in the order they
+/// were first declared, sublayers before their parent's own rules and
+/// unlayered rules last; `!important` declarations rank the layers in
+/// reverse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SheetOrigin {
+	/// The user agent's defaults: the built-in `ua.css`.
 	UserAgent,
-	/// Sheets registered with [`Document::add_sheet`].
+	/// A user's preferences: below every author rule, except that their
+	/// `!important` declarations beat the author's and inline ones.
+	User,
+	/// The app's sheets ([`Document::add_sheet`]).
 	Author,
-	/// Sheets registered with [`Document::replace_overlay_sheet`]: every
-	/// declaration `!important`, cascading after every author sheet.
-	Overlay,
+	/// A user's restyling of the app, such as a theme: every declaration
+	/// counts as `!important` and beats every author rule (author
+	/// `!important` and normal inline styles included); only inline
+	/// `!important` and user `!important` beat it.
+	Override,
+}
+
+/// Rank bits below the origin: the layer position.
+const LAYER_BITS: u32 = 24;
+/// The layer position of unlayered rules, above every layer's.
+const UNLAYERED: u32 = (1 << LAYER_BITS) - 1;
+
+impl SheetOrigin {
+	/// Its place in the normal-declaration order. An override declares
+	/// nothing normal; its `!important` declarations, walked in reverse,
+	/// come right after the author's.
+	const fn level(self) -> u32 {
+		match self {
+			Self::UserAgent => 0,
+			Self::User => 1,
+			Self::Override => 2,
+			Self::Author => 3,
+		}
+	}
+
+	/// Whether its `!important` declarations beat inline `!important` ones.
+	pub(super) const fn above_inline(self) -> bool {
+		matches!(self, Self::UserAgent | Self::User)
+	}
+
+	/// The cascade rank of its rules in layer position `layer` (`None`:
+	/// unlayered), ascending for normal declarations.
+	const fn rank(self, layer: Option<u32>) -> u32 {
+		let position = match layer {
+			Some(p) => p,
+			None => UNLAYERED,
+		};
+		(self.level() << LAYER_BITS) | position
+	}
+}
+
+/// Where inline `!important` declarations sit among rule ranks walked
+/// highest-`!important`-first ([`Cascade::setting`](super::Cascade::setting)):
+/// rules sort by `2 * rank`, inline between the user's and the override's.
+#[cfg(feature = "inspect")]
+pub(super) const INLINE_IMPORTANT: u64 = 2 * SheetOrigin::Override.rank(Some(0)) as u64 - 1;
+
+/// Whether rank `rank` is an author or override rule's: presentational hints
+/// rank below those and above the user agent's and user's.
+#[cfg(feature = "inspect")]
+pub(super) const fn above_hints(rank: u32) -> bool {
+	rank >> LAYER_BITS >= SheetOrigin::Override.level()
 }
 
 /// One style rule, compiled for matching.
@@ -131,7 +192,13 @@ pub(super) struct Rule {
 	/// Enclosing `@media` condition.
 	pub media:        Option<MediaQuery>,
 	/// Origin.
-	pub origin:       Origin,
+	pub origin:       SheetOrigin,
+	/// Its cascade layer: an index into its sheet's
+	/// [`SheetRecord::layers`] (`None`: unlayered).
+	pub layer:        Option<u32>,
+	/// Cascade rank: origin, then layer position ([`SheetOrigin::rank`]);
+	/// [`order_layers`] updates it when layers come or go.
+	pub rank:         Cell<u32>,
 	/// The sheet's cascade slot ([`SheetRecord::slot`]).
 	pub sheet:        u32,
 	/// Source line within the sheet.
@@ -144,7 +211,7 @@ pub(super) struct Rule {
 
 impl Rule {
 	/// The cascade sort key below specificity: the sheet's slot, then the
-	/// rule's place in it.
+	/// rule's place in it (layers rank above specificity, [`Self::rank`]).
 	const fn position(&self) -> (u32, u32, u32) {
 		(self.sheet, self.line, self.column)
 	}
@@ -163,8 +230,8 @@ pub(super) struct Matched {
 
 impl Matched {
 	/// Cascade order key (ascending priority for normal declarations).
-	fn key(&self) -> (Origin, u32, (u32, u32, u32)) {
-		(self.rule.origin, self.specificity, self.rule.position())
+	fn key(&self) -> (u32, u32, (u32, u32, u32)) {
+		(self.rule.rank.get(), self.specificity, self.rule.position())
 	}
 }
 
@@ -201,7 +268,9 @@ pub(super) struct SheetRecord {
 	/// Cascade slot: registration order, kept by [`Document::replace_sheet`].
 	pub slot:      u32,
 	/// Origin of its rules.
-	pub origin:    Origin,
+	pub origin:    SheetOrigin,
+	/// The cascade layers it declares, in order ([`css::Stylesheet::layers`]).
+	pub layers:    Vec<css::Layer>,
 	/// The text it was parsed from (before a scoped sheet's confinement).
 	pub source:    Rc<str>,
 	/// The rules it registered.
@@ -383,7 +452,7 @@ impl RuleIndex {
 pub(super) fn load_user_agent(styles: &mut Styles) {
 	let (sheet, errors) = css::parse_stylesheet(UA.css, UA.name);
 	debug_assert!(errors.is_empty(), "UA stylesheet errors: {errors:?}");
-	add_parsed(styles, UA.name, UA.css, sheet, Origin::UserAgent, None, UA.file());
+	add_parsed(styles, UA.name, UA.css, sheet, SheetOrigin::UserAgent, None, UA.file());
 }
 
 /// Registers a sheet parsed from `source` (its rules and keyframes) as the
@@ -394,7 +463,7 @@ fn add_parsed(
 	name: &str,
 	source: &str,
 	sheet: css::Stylesheet,
-	origin: Origin,
+	origin: SheetOrigin,
 	slot: Option<u32>,
 	file: Option<PathBuf>,
 ) {
@@ -402,11 +471,13 @@ fn add_parsed(
 		styles.sheet_count += 1;
 		styles.sheet_count - 1
 	});
+	let layered = !sheet.layers.is_empty();
 	let mut record = SheetRecord {
 		name: name.into(),
 		file,
 		slot,
 		origin,
+		layers: sheet.layers,
 		source: source.into(),
 		rules: Vec::new(),
 		keyframes: Vec::new(),
@@ -418,12 +489,12 @@ fn add_parsed(
 			.map(|s| CompiledSelector::new(s, &mut styles.deps))
 			.collect();
 		for declaration in &rule.declarations {
-			styles.uses_glyph_effects |= declaration.property == Property::StencilTextEffect;
+			styles.declared |= crate::extension::owning(declaration.property);
 			if declaration.property.is_shorthand() || declaration.property == Property::Custom {
 				continue;
 			}
 			if matches!(declaration.value, DeclValue::Value(Value::Wide(css::CssWide::Inherit))) {
-				styles.explicit_inherit[declaration.property as usize] = true;
+				styles.explicit_inherit[declaration.property.index()] = true;
 			}
 		}
 		styles.uses_position |= selectors.iter().any(CompiledSelector::uses_position);
@@ -434,17 +505,23 @@ fn add_parsed(
 			.iter()
 			.any(|d| matches!(d.property, Property::Content | Property::All));
 		let mut declarations = rule.declarations;
-		if origin == Origin::Overlay {
+		if origin == SheetOrigin::Override {
 			for d in &mut declarations {
 				d.important = true;
 			}
 		}
+		let layer = rule
+			.layer
+			.map(|l| u32::try_from(l).expect("fewer than 2^32 layers in a sheet"));
 		let compiled = Rc::new(Rule {
 			selectors,
 			source: rule.selectors,
 			declarations: declarations.into_boxed_slice(),
 			media: rule.media,
 			origin,
+			layer,
+			// Layered rules get theirs from `order_layers` below.
+			rank: Cell::new(origin.rank(None)),
 			sheet: slot,
 			line: rule.line,
 			column: rule.column,
@@ -460,12 +537,11 @@ fn add_parsed(
 		record.rules.push(compiled);
 	}
 	for keyframes in sheet.keyframes {
-		styles.uses_glyph_effects |= keyframes.frames.iter().any(|frame| {
-			frame
-				.declarations
-				.iter()
-				.any(|declaration| declaration.property == Property::StencilTextEffect)
-		});
+		for frame in &keyframes.frames {
+			for declaration in &frame.declarations {
+				styles.declared |= crate::extension::owning(declaration.property);
+			}
+		}
 		if !styles.keyframes.contains_key(&keyframes.name) {
 			record.keyframes.push(keyframes.name.clone());
 		}
@@ -473,6 +549,93 @@ fn add_parsed(
 	}
 	let at = styles.sheets.partition_point(|s| s.slot < slot);
 	styles.sheets.insert(at, record);
+	if layered {
+		order_layers(styles);
+	}
+}
+
+/// Ranks every rule by its origin and cascade layer: per origin, the layers
+/// of all sheets merge in cascade order (a name joins the layer an earlier
+/// sheet declared within the same parent), each layer ranks after its
+/// sublayers and in the order it was first declared, unlayered rules last.
+/// Runs when a sheet that declares layers comes or goes.
+pub(super) fn order_layers(styles: &Styles) {
+	/// A merged layer.
+	struct Node {
+		/// Its name (`None`: anonymous, joined by nothing).
+		name:     Option<String>,
+		/// Sublayers in declaration order.
+		children: Vec<usize>,
+		/// Rank position, set by `place`.
+		position: u32,
+	}
+	/// Gives `nodes[id]`'s sublayers, then `nodes[id]`, the next positions.
+	fn place(nodes: &mut [Node], id: usize, next: &mut u32) {
+		for i in 0..nodes[id].children.len() {
+			let child = nodes[id].children[i];
+			place(nodes, child, next);
+		}
+		assert!(*next < UNLAYERED, "fewer than 2^24 cascade layers");
+		nodes[id].position = *next;
+		*next += 1;
+	}
+	// Node 0 of each origin's tree is the root standing for unlayered rules.
+	let root = || Node { name: None, children: Vec::new(), position: UNLAYERED };
+	let mut trees: [Vec<Node>; 4] = std::array::from_fn(|_| vec![root()]);
+	let maps: Vec<Vec<usize>> = styles
+		.sheets
+		.iter()
+		.map(|sheet| {
+			let nodes = &mut trees[sheet.origin.level() as usize];
+			let mut map: Vec<usize> = Vec::with_capacity(sheet.layers.len());
+			for layer in &sheet.layers {
+				let parent = layer.parent.map_or(0, |p| map[p]);
+				let joined = layer.name.as_ref().and_then(|name| {
+					nodes[parent]
+						.children
+						.iter()
+						.copied()
+						.find(|&c| nodes[c].name.as_ref() == Some(name))
+				});
+				map.push(joined.unwrap_or_else(|| {
+					nodes.push(Node { name: layer.name.clone(), children: Vec::new(), position: 0 });
+					let id = nodes.len() - 1;
+					nodes[parent].children.push(id);
+					id
+				}));
+			}
+			map
+		})
+		.collect();
+	for nodes in &mut trees {
+		let mut next = 0;
+		for i in 0..nodes[0].children.len() {
+			let child = nodes[0].children[i];
+			place(nodes, child, &mut next);
+		}
+	}
+	for (sheet, map) in styles.sheets.iter().zip(&maps) {
+		let nodes = &trees[sheet.origin.level() as usize];
+		for rule in &sheet.rules {
+			let position = rule.layer.map(|l| nodes[map[l as usize]].position);
+			rule.rank.set(sheet.origin.rank(position));
+		}
+	}
+}
+
+/// The dotted name of layer `layer` of `sheet` (`theme.dark`; anonymous
+/// layers are `<anonymous>`), as devtools show it.
+#[cfg(feature = "inspect")]
+pub(super) fn layer_name(sheet: &SheetRecord, layer: u32) -> String {
+	let mut parts = Vec::new();
+	let mut at = Some(layer as usize);
+	while let Some(i) = at {
+		let l = &sheet.layers[i];
+		parts.push(l.name.as_deref().unwrap_or("<anonymous>"));
+		at = l.parent;
+	}
+	parts.reverse();
+	parts.join(".")
 }
 
 /// Confines `sheet` (named `name`) to the subtree below the `scope` root, as
@@ -572,15 +735,21 @@ fn escape(declaration: &Declaration) -> Option<&'static str> {
 }
 
 /// Whether `value` holds a `url()`: directly, as an image layer, or in a
-/// filter (`url(#id)`, a `variable-blur()` mask).
+/// filter (`url(#id)`), or among a registered function's arguments.
 fn has_url(value: &Value) -> bool {
-	let image = |image: &css::Image| matches!(image, css::Image::Url(_));
+	let image = |image: &css::Image| match image {
+		css::Image::Url(_) => true,
+		css::Image::Registered { args, .. } | css::Image::Paint { args, .. } => {
+			args.iter().any(has_url)
+		},
+		_ => false,
+	};
 	match value {
 		Value::Url(_) => true,
 		Value::Images(images) => images.iter().any(image),
 		Value::Filters(filters) => filters.iter().any(|f| match f {
 			css::FilterFn::Url(_) => true,
-			css::FilterFn::VariableBlur { mask, .. } => image(mask),
+			css::FilterFn::Registered { args, .. } => args.iter().any(has_url),
 			_ => false,
 		}),
 		_ => false,
@@ -589,9 +758,10 @@ fn has_url(value: &Value) -> bool {
 
 impl Document {
 	/// Registers a stylesheet after every sheet so far. Author rules cascade
-	/// by specificity, then by sheet in registration order, then by place in
-	/// their sheet, so a later sheet's rule beats an earlier one's of equal
-	/// specificity. `@font-face` rules are ignored (register fonts directly);
+	/// by cascade layer ([`SheetOrigin`]), then by specificity, then by sheet
+	/// in registration order, then by place in their sheet, so a later
+	/// sheet's rule beats an earlier one's of equal specificity and layer.
+	/// `@font-face` rules are ignored (register fonts directly);
 	/// `@keyframes` become available to animations. Returns the parse errors
 	/// (invalid rules and declarations are dropped, the rest applies).
 	pub fn add_sheet(&mut self, name: &str, src: &str) -> Vec<css::ParseError> {
@@ -608,7 +778,7 @@ impl Document {
 	/// sheet so far.
 	fn add(&mut self, name: &str, src: &str, file: Option<PathBuf>) -> Vec<css::ParseError> {
 		let (sheet, errors) = css::parse_stylesheet(src, name);
-		add_parsed(&mut self.styles, name, src, sheet, Origin::Author, None, file);
+		add_parsed(&mut self.styles, name, src, sheet, SheetOrigin::Author, None, file);
 		self.style_dirty();
 		errors
 	}
@@ -619,6 +789,21 @@ impl Document {
 	/// built-in keeps its order) and its file; a new `name` is added last, as
 	/// [`Document::add_sheet`] does. Returns the parse errors.
 	pub fn replace_sheet(&mut self, name: &str, src: &str) -> Vec<css::ParseError> {
+		self.replace_sheet_in(name, src, SheetOrigin::Author)
+	}
+
+	/// [`Document::replace_sheet`] in cascade origin `origin`
+	/// ([`SheetOrigin`]): a user's theme over the app's look goes in
+	/// [`SheetOrigin::Override`], where its rules beat the app's of any
+	/// specificity, `!important` ones and normal inline styles (custom
+	/// properties set with [`crate::Ui::style`] too) included. A sheet that
+	/// was in another origin moves to `origin`. Returns the parse errors.
+	pub fn replace_sheet_in(
+		&mut self,
+		name: &str,
+		src: &str,
+		origin: SheetOrigin,
+	) -> Vec<css::ParseError> {
 		let file = self
 			.styles
 			.sheets
@@ -626,20 +811,7 @@ impl Document {
 			.find(|s| &*s.name == name)
 			.and_then(|s| s.file.clone());
 		let (sheet, errors) = css::parse_stylesheet(src, name);
-		self.replace_parsed(name, src, sheet, Origin::Author, file);
-		errors
-	}
-
-	/// [`Document::replace_sheet`] for an overlay, such as a user's theme
-	/// over an app's own look: every declaration counts as `!important`
-	/// and the sheet cascades after every author sheet, so its rules beat
-	/// the app's rules of any specificity, `!important` ones included, and
-	/// normal inline styles (custom properties set with
-	/// [`crate::Ui::style`] too). Only inline `!important` beats it.
-	/// Returns the parse errors.
-	pub fn replace_overlay_sheet(&mut self, name: &str, src: &str) -> Vec<css::ParseError> {
-		let (sheet, errors) = css::parse_stylesheet(src, name);
-		self.replace_parsed(name, src, sheet, Origin::Overlay, None);
+		self.replace_parsed(name, src, sheet, origin, file);
 		errors
 	}
 
@@ -648,7 +820,7 @@ impl Document {
 	/// protocol's `css NAME PATH`.
 	pub fn load_sheet(&mut self, name: &str, src: &str, file: PathBuf) -> Vec<css::ParseError> {
 		let (sheet, errors) = css::parse_stylesheet(src, name);
-		self.replace_parsed(name, src, sheet, Origin::Author, Some(file));
+		self.replace_parsed(name, src, sheet, SheetOrigin::Author, Some(file));
 		errors
 	}
 
@@ -704,7 +876,7 @@ impl Document {
 	) -> Vec<css::ParseError> {
 		let (mut sheet, mut errors) = css::parse_stylesheet(src, name);
 		confine(&mut sheet, name, scope, &mut errors);
-		self.replace_parsed(name, src, sheet, Origin::Author, None);
+		self.replace_parsed(name, src, sheet, SheetOrigin::Author, None);
 		errors
 	}
 
@@ -715,7 +887,7 @@ impl Document {
 		name: &str,
 		source: &str,
 		sheet: css::Stylesheet,
-		origin: Origin,
+		origin: SheetOrigin,
 		file: Option<PathBuf>,
 	) {
 		let slot = self
@@ -750,7 +922,7 @@ impl Document {
 				rules:      s.rules.len(),
 				source:     &s.source,
 				file:       s.file.as_deref(),
-				user_agent: s.origin == Origin::UserAgent,
+				user_agent: s.origin == SheetOrigin::UserAgent,
 			})
 			.collect()
 	}

@@ -276,7 +276,8 @@ fn quarter_arc(r: vec2f) -> f32 {
 	return 0.78539816 * (3.0 * (r.x + r.y) - sqrt((3.0 * r.x + r.y) * (r.x + 3.0 * r.y)));
 }
 
-// Clockwise side lengths, shared by dashed borders and perimeter paints.
+// Clockwise side lengths, shared by dashed borders and registered perimeter
+// paints.
 fn perimeter_lengths(rect: vec4f, r0: vec4f, r1: vec4f, w: vec4f) -> vec4f {
 	let extent = rect.zw - vec2f(w.w + w.y, w.x + w.z) * 0.5;
 	var a = max(r0.xy - vec2f(w.w, w.x) * 0.5, vec2f(0.0));
@@ -479,35 +480,6 @@ fn bin_list(at: u32, p: vec2f, cap: u32) -> vec2u {
 	return vec2u(u32(node.x), min(u32(node.y), cap));
 }
 
-// Header: kind, anchor count, bins row, tiled. Anchors are center and radius
-// rows followed by a premultiplied color row; a fragment weighs only those
-// its bin lists.
-fn color_field(base: u32, p: vec2f) -> vec4f {
-	let header = data[base];
-	let tile = paint_tile_local(p, data[base + 1u], data[base + 2u], header.w > 0.5);
-	if tile.z <= 0.0 {
-		return vec4f(0.0);
-	}
-	let local = tile.xy;
-	let list = bin_list(u32(header.z), local, MAX_FIELD_ANCHORS);
-	var color = vec4f(0.0);
-	var weights = 0.0;
-	for (var i = 0u; i < list.y; i++) {
-		let at = u32(data[list.x + i / 4u][i % 4u]);
-		let anchor = data[at];
-		if anchor.z <= 0.0 {
-			continue;
-		}
-		// Animation is constant for the draw; the encoder resolves it once.
-		let center = anchor.xy;
-		let w = smoothstep(0.0, 1.0, clamp(1.0 - length(local - center) / anchor.z, 0.0, 1.0));
-		color += data[at + 1u] * w;
-		weights += w;
-	}
-	// Normalize overlapping colors; retain smooth finite-support coverage.
-	return color / max(weights, 1.0);
-}
-
 fn cross_2d(a: vec2f, b: vec2f) -> f32 {
 	return a.x * b.y - a.y * b.x;
 }
@@ -557,33 +529,6 @@ fn mesh_paint(base: u32, p: vec2f) -> vec4f {
 		coverage_sum += coverage;
 	}
 	return color / max(coverage_sum, 1.0);
-}
-
-fn perimeter_paint(base: u32, p: vec2f) -> vec4f {
-	let header = data[base];
-	let rect = data[base + 1u];
-	let r0 = data[base + 2u];
-	let r1 = data[base + 3u];
-	var local = p;
-	if header.w > 0.5 {
-		let tile = paint_tile_local(p, data[base + 4u], data[base + 5u], true);
-		if tile.z <= 0.0 {
-			return vec4f(0.0);
-		}
-		local = tile.xy;
-	}
-	let at = border_perimeter(local, rect, r0, r1, vec4f(0.0));
-	let lengths = perimeter_lengths(rect, r0, r1, vec4f(0.0));
-	let total = dot(lengths, vec4f(1.0));
-	var along = at.y;
-	for (var i = 0u; i < u32(at.x); i++) {
-		along += lengths[i];
-	}
-	var t = 0.0;
-	if total > 1e-6 {
-		t = fract(along / total + header.z);
-	}
-	return paint_stops(base + 6u, u32(header.y), t);
 }
 
 // SVG hard stops choose the last stop at an equal offset.
@@ -697,14 +642,8 @@ fn gradient(base: u32, p_in: vec2f, fp: vec2f) -> vec4f {
 	if h.x > 4.5 {
 		return paint_dither(svg_gradient(base, p_in), fp);
 	}
-	if h.x > 3.5 {
-		return paint_dither(perimeter_paint(base, p_in), fp);
-	}
 	if h.x > 2.5 {
 		return paint_dither(mesh_paint(base, p_in), fp);
-	}
-	if h.x > 1.5 {
-		return paint_dither(color_field(base, p_in), fp);
 	}
 	let geo = data[base + 1u];
 	var p = p_in;

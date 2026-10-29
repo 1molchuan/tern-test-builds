@@ -20,9 +20,10 @@ use std::fmt::Write;
 /// chain only loses the rounded corners and curves of its outermost clips.
 pub const MAX_CLIP_DEPTH: u32 = 64;
 
-/// Radius in device px of the outline's and monochrome stroke's separable
-/// window passes (`DILATE`, `MONOCHROME`): each pass takes `2 * MAX_DILATE + 1`
-/// taps per pixel. Larger radii are drawn at this one.
+/// Radius in device px of the separable window passes registered filters
+/// take (a stroke's least alpha along a row, then a column): each pass
+/// reading this cap takes `2 * MAX_DILATE + 1` taps per pixel. Larger radii
+/// are drawn at this one.
 pub const MAX_DILATE: u32 = 256;
 
 /// Gaussian blur radius in taps per side: the most weights `FParams` holds
@@ -64,19 +65,13 @@ pub const MAX_SHAPES: u32 = 64;
 /// than this many triangles meet within half a pixel lose any.
 pub const MAX_MESH_TRIANGLES: u32 = 64;
 
-/// Anchors one color field bin lists (`color_field`), binned like mesh
-/// triangles by each anchor's support disc. A half device px cell still
-/// over the cap keeps the anchors weighing most in it (nearest relative to
-/// their radius), so only pixels inside more than this many discs lose any.
-pub const MAX_FIELD_ANCHORS: u32 = 32;
-
 /// Quadtree levels below a paint bin's top grid cell (`bin_list`). Splitting
 /// stops here even above half a device px; the cell's list is then capped
 /// like a minimum-size one.
 pub const MAX_PAINT_BIN_DEPTH: u32 = 12;
 
 /// Every cap above by its WGSL name.
-const CAPS: [(&str, u32); 10] = [
+const CAPS: [(&str, u32); 9] = [
 	("MAX_CLIP_DEPTH", MAX_CLIP_DEPTH),
 	("MAX_DILATE", MAX_DILATE),
 	("MAX_TAPS", MAX_TAPS),
@@ -85,7 +80,6 @@ const CAPS: [(&str, u32); 10] = [
 	("MAX_TILE_SEGMENTS", MAX_TILE_SEGMENTS),
 	("MAX_SHAPES", MAX_SHAPES),
 	("MAX_MESH_TRIANGLES", MAX_MESH_TRIANGLES),
-	("MAX_FIELD_ANCHORS", MAX_FIELD_ANCHORS),
 	("MAX_PAINT_BIN_DEPTH", MAX_PAINT_BIN_DEPTH),
 ];
 

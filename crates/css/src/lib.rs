@@ -19,14 +19,17 @@
 //! Stylesheet parsing emits a trace-level `parse_sheet` span with its byte
 //! count. Invalid rules remain caller-reported errors, not log events.
 
+mod functions;
 mod interpolate;
 mod keywords;
 mod native;
 mod native_interpolate;
+mod native_value;
 mod parse;
 /// Shared analytic spring and following solvers.
 pub mod physics;
 mod properties;
+mod registry;
 mod selectors;
 mod serialize;
 mod timing;
@@ -35,23 +38,25 @@ mod urls;
 mod values;
 
 pub use crate::{
+	functions::{
+		FilterFnId, ImageFnId, MAX_REGISTERED_FUNCTIONS, PaintSourceId, ParseArgs,
+		register_filter_fn, register_image_fn, register_paint_name,
+	},
 	interpolate::{
-		IDENTITY, Matrix, function_matrix, interpolate, interpolate_matrices, lerp_color,
-		lerp_length, lerp_transforms, multiply, transform_matrix,
+		IDENTITY, Matrix, function_matrix, interpolate, interpolate_matrices, interpolate_property,
+		lerp_color, lerp_length, lerp_transforms, multiply, transform_matrix,
 	},
 	keywords::Keyword,
-	native::{
-		BackgroundExtension, ColorAnchor, ColorField, Follow, MeshGradient, MeshVertex, ParticleKind,
-		Particles, PerimeterGradient, RoundRect, ShapeUnion, SnapshotTransition, TextEffect,
-	},
+	native_value::{Absolutize, Native, NativeValue},
 	parse::{
 		contains_light_dark, contains_var, for_each_var, parse_expanded, parse_inline,
 		parse_stylesheet, parse_value, pick_light_dark, resolve_unresolved, substitute_vars,
 	},
 	properties::{IGNORED_PROPERTIES, Invalidation, Property, translate_webkit_mask_composite},
+	registry::{PropertyDesc, Syntax, freeze_properties, register_property},
 	selectors::{
-		AttrOp, AttrSelector, Combinator, Compound, Nth, PseudoClass, PseudoElement, Selector,
-		pack_specificity, parse_selectors,
+		AttrOp, AttrSelector, Combinator, Compound, HighlightName, Nth, PseudoClass, PseudoElement,
+		Selector, pack_specificity, parse_selectors,
 	},
 	serialize::CssColor,
 	timing::{StepPosition, TimingFunction},
@@ -60,10 +65,21 @@ pub use crate::{
 	values::{
 		BgRepeat, BgSize, CH_EM, Calc, ColorStop, ContentItem, CssWide, FilterFn, FitMode, FitTarget,
 		FontFamily, GenericFamily, GridLine, Image, InsetRect, Length, LengthContext,
-		LinearDirection, LinearGradient, Position, RadialGradient, RadialShape, RadialSize,
-		RepeatStyle, Shadow, TextFit, TrackSize, TransformFn, TransitionTarget, Value,
+		LinearDirection, LinearGradient, PResult, Position, RadialGradient, RadialShape, RadialSize,
+		RepeatStyle, Shadow, TextFit, TrackSize, TransformFn, TransitionTarget, Value, invalid,
 	},
 };
+/// The CSS tokenizer-parser a [`Syntax::Native`] grammar reads.
+pub use cssparser::Parser;
+
+/// Primitive parsers the grammars apps register ([`Syntax::Native`],
+/// [`register_filter_fn`], [`register_image_fn`]) build on.
+pub mod grammar {
+	pub use crate::{
+		native::{length, nonnegative_length},
+		values::{angle, color, color_or_current, color_stops, ident_lower, image, number, time, url},
+	};
+}
 
 /// The color scheme an element's `light-dark()` picks under: its computed
 /// `color-scheme`.
@@ -127,9 +143,48 @@ pub struct Stylesheet {
 	pub keyframes:  Vec<Keyframes>,
 	/// `@font-face` blocks in source order.
 	pub font_faces: Vec<FontFace>,
+	/// Cascade layers the sheet declares (`@layer`), in order of first
+	/// declaration: the order they cascade in, sublayers within their parent.
+	pub layers:     Vec<Layer>,
+}
+
+/// A cascade layer a sheet declares ([`Stylesheet::layers`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Layer {
+	/// The enclosing layer's index (`None`: a top-level layer).
+	pub parent: Option<usize>,
+	/// Its name within the parent; `None` for an anonymous `@layer { }`,
+	/// which no other block joins.
+	pub name:   Option<String>,
 }
 
 impl Stylesheet {
+	/// The index of layer `path` (`theme.dark` as `["theme", "dark"]`)
+	/// inside `parent`, declaring it and its missing ancestors.
+	///
+	/// # Panics
+	/// When `path` is empty.
+	pub fn declare_layer(&mut self, parent: Option<usize>, path: &[String]) -> usize {
+		let mut at = parent;
+		for part in path {
+			let found = self
+				.layers
+				.iter()
+				.position(|l| l.parent == at && l.name.as_deref() == Some(part.as_str()));
+			at = Some(found.unwrap_or_else(|| {
+				self.layers.push(Layer { parent: at, name: Some(part.clone()) });
+				self.layers.len() - 1
+			}));
+		}
+		at.expect("a layer path has a name")
+	}
+
+	/// Declares a new anonymous layer inside `parent`, returning its index.
+	pub fn anonymous_layer(&mut self, parent: Option<usize>) -> usize {
+		self.layers.push(Layer { parent, name: None });
+		self.layers.len() - 1
+	}
+
 	/// The last `@keyframes` with `name` (later blocks win, as in CSS).
 	#[must_use]
 	pub fn keyframes_named(&self, name: &str) -> Option<&Keyframes> {
@@ -151,6 +206,9 @@ pub struct StyleRule {
 	pub declarations: Vec<Declaration>,
 	/// Enclosing `@media` conditions, combined.
 	pub media:        Option<MediaQuery>,
+	/// Enclosing cascade layer ([`Stylesheet::layers`] index; `None`:
+	/// unlayered, which outranks every layer).
+	pub layer:        Option<usize>,
 	/// 1-based source line of the rule's start (for declarations after a
 	/// nested rule, the first one's): its order within the sheet.
 	pub line:         u32,

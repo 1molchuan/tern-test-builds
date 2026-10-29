@@ -3,9 +3,12 @@
 
 use stencil_color::{PremulRgba, Rgba};
 
-use crate::values::{
-	BgSize, Calc, FilterFn, InsetRect, Length, LengthContext, Position, Shadow, TrackSize,
-	TransformFn, Value, lerp,
+use crate::{
+	Property, Syntax,
+	values::{
+		BgSize, Calc, FilterFn, InsetRect, Length, LengthContext, Position, Shadow, TrackSize,
+		TransformFn, Value, lerp,
+	},
 };
 
 /// A 4×4 matrix in column-major order (the `matrix3d()` argument order).
@@ -66,8 +69,23 @@ pub fn interpolate(a: &Value, b: &Value, t: f32) -> Option<Value> {
 		(V::Dashes(x), V::Dashes(y)) if !x.is_empty() && !y.is_empty() => {
 			V::Dashes(lerp_dashes(x, y, t))
 		},
+		(V::Native(x), V::Native(y)) => match x.interpolate(y, t) {
+			Some(v) => V::Native(v),
+			None => return (x == y).then(|| a.clone()),
+		},
 		_ => return crate::native_interpolate::value(a, b, t),
 	})
+}
+
+/// [`interpolate`] for values of `property`: a registered
+/// [`Syntax::Native`] property's own interpolation when it has one, else by
+/// value kind. Transitions and animations call this per animated property.
+#[must_use]
+pub fn interpolate_property(property: Property, a: &Value, b: &Value, t: f32) -> Option<Value> {
+	if let Some(Syntax::Native { interpolate: Some(own), .. }) = property.syntax() {
+		return Some(own(a, b, t));
+	}
+	interpolate(a, b, t)
 }
 
 /// Rounds an interpolated integer.
@@ -202,14 +220,7 @@ const fn filter_identity(f: &FilterFn) -> Option<FilterFn> {
 		FilterFn::Saturate(_) => FilterFn::Saturate(1.0),
 		FilterFn::Sepia(_) => FilterFn::Sepia(0.0),
 		FilterFn::DropShadow(_) => FilterFn::DropShadow(Shadow::transparent(false)),
-		FilterFn::Url(_)
-		| FilterFn::AnalyticLens { .. }
-		| FilterFn::Ripple { .. }
-		| FilterFn::ColorMatrix(_)
-		| FilterFn::Monochrome { .. }
-		| FilterFn::VariableBlur { .. }
-		| FilterFn::SnapshotWarp { .. }
-		| FilterFn::Dissolve { .. } => return None,
+		FilterFn::Url(_) | FilterFn::Registered { .. } => return None,
 	})
 }
 
@@ -227,8 +238,21 @@ fn lerp_filter(a: &FilterFn, b: &FilterFn, t: f32) -> Option<FilterFn> {
 		(F::Saturate(x), F::Saturate(y)) => F::Saturate(lerp(*x, *y, t).max(0.0)),
 		(F::Sepia(x), F::Sepia(y)) => F::Sepia(lerp(*x, *y, t).clamp(0.0, 1.0)),
 		(F::DropShadow(x), F::DropShadow(y)) => F::DropShadow(lerp_shadow(x, y, t)?),
-		_ => return crate::native_interpolate::filter(a, b, t),
+		(F::Registered { id: x, args: p }, F::Registered { id: y, args: q }) if x == y => {
+			F::Registered { id: *x, args: lerp_args(p, q, t)? }
+		},
+		_ => return (a == b).then(|| a.clone()),
 	})
+}
+
+/// Interpolates a registered function's arguments pairwise by value kind;
+/// `None` (discrete) when their counts differ or a pair does not
+/// interpolate.
+pub(crate) fn lerp_args(a: &[Value], b: &[Value], t: f32) -> Option<std::rc::Rc<[Value]>> {
+	if a.len() != b.len() {
+		return None;
+	}
+	a.iter().zip(b).map(|(a, b)| interpolate(a, b, t)).collect()
 }
 
 /// Interpolates filter lists; missing entries are the identity of the other

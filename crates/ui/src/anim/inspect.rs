@@ -8,16 +8,18 @@
 
 use rustc_hash::FxHashMap;
 
+#[cfg(feature = "inspect")]
+use super::{AnimPlayState, Timing};
 use super::{
-	AnimId, AnimPlayState, Timing,
+	AnimId,
 	effect::{Effect, Kind},
 };
-use crate::{
-	Document, NodeId,
-	css::{Property, TimingFunction},
-};
+#[cfg(feature = "inspect")]
+use crate::css::{Property, TimingFunction};
+use crate::{Document, NodeId};
 
 /// What started an effect.
+#[cfg(feature = "inspect")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AnimKind {
 	/// A CSS transition.
@@ -35,6 +37,7 @@ pub enum AnimKind {
 }
 
 /// One effect as [`Document::animations`] lists it.
+#[cfg(feature = "inspect")]
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnimInfo {
 	/// Its id: every control method takes it, whatever the kind.
@@ -64,6 +67,7 @@ pub struct AnimInfo {
 	pub properties: Vec<Property>,
 }
 
+#[cfg(feature = "inspect")]
 impl AnimInfo {
 	/// Local time (ms) at which it ends: delay plus every iteration
 	/// (infinite for infinite iterations).
@@ -91,6 +95,7 @@ impl Document {
 	/// [`Document::animations`] and the controls while `on`; off drops
 	/// them. Kept transitions apply no value until a control brings them
 	/// back.
+	#[cfg(feature = "inspect")]
 	pub fn anim_retain_finished(&mut self, on: bool) {
 		match (on, &self.anim.retired) {
 			(true, None) => self.anim.retired = Some(std::collections::VecDeque::new()),
@@ -103,6 +108,7 @@ impl Document {
 	/// or filling, and finished transitions while
 	/// [`Document::anim_retain_finished`] is on — ordered by start time,
 	/// then id. Canceled CSS animations are left out.
+	#[cfg(feature = "inspect")]
 	pub fn animations(&self) -> Vec<AnimInfo> {
 		let now = self.now;
 		let mut out = Vec::new();
@@ -255,6 +261,7 @@ fn take_control(effect: &mut Effect, now: f64) -> &mut Effect {
 }
 
 /// `effect` on `node` as [`Document::animations`] lists it.
+#[cfg(feature = "inspect")]
 fn info(effect: &Effect, node: NodeId, now: f64) -> AnimInfo {
 	let (kind, easing) = match &effect.kind {
 		Kind::Transition { property, .. } => {

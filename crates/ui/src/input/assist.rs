@@ -281,7 +281,7 @@ pub(super) fn field_menu(doc: &mut Document, node: NodeId, rect: [f32; 4]) {
 /// whether a handler ran.
 fn key<A: 'static>(app: &mut A, ui_of: UiOf<A>, target: NodeId, key: Key) -> bool {
 	let mut down = Event::new(EventKind::KeyDown, target);
-	down.key = Some(key.clone());
+	down.key = Some(key);
 	let mut up = Event::new(EventKind::KeyUp, target);
 	up.key = Some(key);
 	let ran = dispatch(app, ui_of, &mut down);

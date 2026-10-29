@@ -23,6 +23,18 @@ const SHAPES: &str = concat!(
 	"\n",
 );
 const COMMON: &str = include_str!("../src/shaders/common.wgsl");
+/// The primitive shader with its built-in paints, as the renderer builds it.
+const PRIM: &str = concat!(
+	include_str!("../src/shaders/prim.wgsl"),
+	"\n",
+	include_str!("../src/shaders/prim_paint.wgsl"),
+);
+/// The built-in filter shader, as the renderer builds it.
+const FILTER: &str = concat!(
+	include_str!("../src/shaders/filter_common.wgsl"),
+	"\n",
+	include_str!("../src/shaders/filter.wgsl"),
+);
 
 /// The fragment stages `renderer.rs` specializes (its `pathless` pipelines)
 /// read both overrides they are given: Safari before WebKit 315653@main
@@ -34,7 +46,7 @@ fn specialized_fragment_stages_read_both_overrides() {
 	let modules = [
 		(
 			"prim",
-			format!("{caps}{SHAPES}{COMMON}\n{}", include_str!("../src/shaders/prim.wgsl")),
+			format!("{caps}{SHAPES}{COMMON}\n{PRIM}"),
 			&["fs_prim", "fs_text", "fs_rect", "fs_fill", "fs_shadow"][..],
 		),
 		(
@@ -73,14 +85,21 @@ fn specialized_fragment_stages_read_both_overrides() {
 fn every_entry_point_translates_to_glsl() {
 	let caps = limits::wgsl();
 	let modules = [
-		("prim", format!("{caps}{SHAPES}{COMMON}\n{}", include_str!("../src/shaders/prim.wgsl"))),
+		("prim", format!("{caps}{SHAPES}{COMMON}\n{PRIM}")),
 		(
 			"composite",
 			format!("{caps}{SHAPES}{COMMON}\n{}", include_str!("../src/shaders/composite.wgsl")),
 		),
-		("filter", format!("{caps}{SHAPES}{}", include_str!("../src/shaders/filter.wgsl"))),
-		("model", include_str!("../src/shaders/model.wgsl").to_owned()),
-		("background", include_str!("../src/shaders/background.wgsl").to_owned()),
+		("filter", format!("{caps}{SHAPES}{FILTER}")),
+		(
+			"custom filter",
+			format!(
+				"{}\n{}\n{}",
+				include_str!("../src/shaders/filter_common.wgsl"),
+				"fn filter_main(q: vec2i, pos: vec4f) -> vec4f { return textureLoad(src, q, 0); }",
+				include_str!("../src/shaders/filter_custom.wgsl"),
+			),
+		),
 		("turbulence", include_str!("../src/shaders/turbulence.wgsl").to_owned()),
 	];
 	let versions =

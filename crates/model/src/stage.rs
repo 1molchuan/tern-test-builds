@@ -1,0 +1,1707 @@
+//! [`ModelStage`]: an element drawing a 3D model the user moves around.
+//!
+//! Controls (EXAMINE: every model but a VRML scene asking otherwise): drag
+//! orbits and flings on release; ⇧-drag or a middle-button drag pans; pinch
+//! zooms, as does the wheel per [`Wheel`]; a double-click (or a two-finger
+//! double tap) flies home. With focus: arrows orbit, ⇧ + arrows pan,
+//! `+`/`−` zoom, `0` or Home flies home. The view glides to where input puts
+//! the camera, and a flight home takes longer the farther it goes
+//! ([`Orbit`]); under reduced motion both jump.
+//!
+//! A live VRML scene ([`ModelStage::show_world`]) runs on the stage: it
+//! advances every frame on VRML time (ISO/IEC 14772-1 4.11), its bound
+//! viewpoint is home and carries the view when it jumps or moves (6.53), and
+//! its `NavigationInfo` (6.29) chooses how the user moves ([`Navigate`]):
+//! - WALK and FLY look around first person: drag turns the view (the scene
+//!   follows the pointer), ⇧-drag or a middle-button drag travels (up goes
+//!   forward, sideways steps sideways), the wheel and pinch travel forward and
+//!   back. With focus: ↑/↓ or W/S travel, ←/→ turn, A/D or ⇧ + ←/→ step
+//!   sideways, ⇧ + ↑/↓ rise and sink (FLY) or look up and down (WALK), `+`/`−`
+//!   step. Travel goes at the scene's speed and collides with it (6.8); walking
+//!   keeps the avatar its height above the ground, climbs steps and falls.
+//! - NONE: no navigation at all; the scene's sensors and anchors still work.
+//! - `N` cycles through the modes the scene allows ([`ModelStage::modes`]).
+//!
+//! In every mode the pointer over a pointing-device sensor or an `Anchor`
+//! (4.6.7) turns to a hand, an anchor's description its title, and a press
+//! there drags the sensor rather than the camera; PageUp/PageDown bind the
+//! previous/next described viewpoint; Home, `0` and a double-click return to
+//! the bound viewpoint (a jump under reduced motion).
+//!
+//! The stage's state (camera, model, scene, base color) lives in a shared
+//! cell its painter and handlers capture, so a DOM rebuilt under it (a
+//! streamed markdown reply) mounts the same stage on its new element and the
+//! camera stays where the user left it.
+
+use std::{
+	cell::RefCell,
+	collections::BTreeMap,
+	rc::Rc,
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	},
+};
+
+use glam::{Mat4, Quat, Vec3};
+use stencil_color::Rgba;
+use stencil_gfx::Radii;
+use stencil_kit::motion::fling::VelocityTracker;
+use stencil_mesh::{
+	Bounds, Navigation, Orbit, Viewpoint,
+	orbit::{Depth, Matrices},
+	vrml::{self, Action, BoundView, Pointer, Viewer, World},
+};
+use stencil_ui::{
+	Event, EventKind, HasUi, Key, NodeId, PaintCx, PointerButton, ScrollPhase, Ui, VarColor,
+	css::Property,
+};
+
+use crate::{
+	Built, Textures, build,
+	model::{Model, ModelState, ModelVertex, ModelView},
+	render::ModelNode,
+	walk::{Gait, Held, Rover},
+};
+
+/// Base color when the page sets no `--m3d-base`: a light clay gray.
+const BASE: Rgba = Rgba::new(0.74, 0.75, 0.78, 1.0);
+
+/// Width of point-cloud splats, CSS px.
+const POINT_SIZE: f32 = 2.0;
+
+/// Zoom per CSS px of mouse wheel (a 100 px notch zooms ×1.22).
+const WHEEL_ZOOM: f32 = 0.002;
+
+/// Zoom per CSS px of a ⌘/Ctrl trackpad scroll.
+const PRECISE_ZOOM: f32 = 0.01;
+
+/// Pixels of drag one arrow key stands for.
+const ARROW_PX: f32 = 40.0;
+
+/// Share of the view one ⇧ + arrow pans.
+const ARROW_PAN: f32 = 0.1;
+
+/// Zoom of one `+` / `−`.
+const KEY_ZOOM: f32 = 1.25;
+
+/// Seconds of travel at the scene's speed per CSS px of a travel drag (a
+/// 100 px drag travels one second's worth).
+const DRAG_SECONDS: f32 = 0.01;
+
+/// Seconds of travel per CSS px of wheel.
+const WHEEL_SECONDS: f32 = 0.005;
+
+/// Seconds of travel per unit of a pinch's log scale.
+const PINCH_SECONDS: f32 = 2.0;
+
+/// Seconds of travel of one `+` / `−`.
+const KEY_SECONDS: f32 = 0.5;
+
+/// VRML time at document time 0 unless the app runs the wall clock
+/// ([`set_wall_clock`]): 2026-01-01T00:00:00Z, so headless runs and tests
+/// see the same time every run.
+const EPOCH: f64 = 1_767_225_600.0;
+
+/// Stages run VRML time on the wall clock ([`set_wall_clock`]).
+static WALL_CLOCK: AtomicBool = AtomicBool::new(false);
+
+/// Makes stages run VRML time (ISO/IEC 14772-1 4.11) on the wall clock.
+///
+/// A live window calls it once at startup. Otherwise a stage's VRML time is
+/// a fixed instant plus document time, the same in every headless run.
+pub fn set_wall_clock(on: bool) {
+	WALL_CLOCK.store(on, Ordering::Relaxed);
+}
+
+/// Anchor activations kept for the owner to collect ([`ModelStage::actions`]);
+/// older ones are dropped.
+const ACTIONS_KEPT: usize = 8;
+
+/// How a stage answers wheel events.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wheel {
+	/// Two-finger scroll orbits the model; a mouse wheel, or ⌘/Ctrl + scroll,
+	/// zooms (the file viewer, where the model is the whole view).
+	Capture,
+	/// The wheel scrolls the page; only ⌘/Ctrl + wheel zooms (inline figures).
+	Pass,
+}
+
+/// How the user moves through a scene: VRML `NavigationInfo` types
+/// (ISO/IEC 14772-1 6.29).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Navigate {
+	/// Orbit, pan and zoom around the model.
+	Examine,
+	/// First person on foot: level travel, gravity, terrain following.
+	Walk,
+	/// First person flying: travel along the view, no gravity.
+	Fly,
+	/// No navigation: only the scene's sensors and anchors move the view.
+	None,
+}
+
+impl Navigate {
+	/// Every mode, in the order controls list them.
+	pub const ALL: [Self; 4] = [Self::Examine, Self::Walk, Self::Fly, Self::None];
+
+	/// Its name in controls: `Examine`, `Walk`, `Fly`, `None`.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Examine => "Examine",
+			Self::Walk => "Walk",
+			Self::Fly => "Fly",
+			Self::None => "None",
+		}
+	}
+
+	/// The mode a `NavigationInfo.type` string names (case-sensitive).
+	fn parse(name: &str) -> Option<Self> {
+		match name {
+			"EXAMINE" => Some(Self::Examine),
+			"WALK" => Some(Self::Walk),
+			"FLY" => Some(Self::Fly),
+			"NONE" => Some(Self::None),
+			_ => None,
+		}
+	}
+
+	/// How the first-person camera travels in this mode.
+	const fn gait(self) -> Option<Gait> {
+		match self {
+			Self::Walk => Some(Gait::Walk),
+			Self::Fly => Some(Gait::Fly),
+			Self::Examine | Self::None => None,
+		}
+	}
+}
+
+/// The modes `types` (a `NavigationInfo.type` list) allows, in
+/// [`Navigate::ALL`] order, and the one to start in: the first recognised
+/// type, else EXAMINE. With `ANY` listed, or nothing recognised (the spec's
+/// default `ANY`), EXAMINE, WALK and FLY (and NONE when listed) are allowed.
+fn modes(types: &[String]) -> (Vec<Navigate>, Navigate) {
+	let named: Vec<Navigate> = types.iter().filter_map(|t| Navigate::parse(t)).collect();
+	let any = named.is_empty() || types.iter().any(|t| t == "ANY");
+	let first = named.first().copied().unwrap_or(Navigate::Examine);
+	let allowed = Navigate::ALL
+		.into_iter()
+		.filter(|m| named.contains(m) || (any && *m != Navigate::None))
+		.collect();
+	(allowed, first)
+}
+
+/// What a drag in progress moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Grip {
+	/// The orbit turns.
+	Orbit,
+	/// The orbit pans.
+	Pan,
+	/// The first-person view turns.
+	Look,
+	/// The first-person view travels.
+	Travel,
+	/// A pointing-device sensor of the scene (4.6.7).
+	Sensor,
+}
+
+/// A drag in progress.
+#[derive(Clone, Copy, Debug)]
+struct Drag {
+	/// The pointer at the last move, viewport CSS px.
+	last: [f32; 2],
+	/// What it moves.
+	grip: Grip,
+}
+
+/// What a wheel gesture over the stage does, decided by its first step and
+/// kept to its last, momentum included.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Claim {
+	/// It zooms; its momentum is swallowed (the zoom stops with the fingers).
+	Zoom,
+	/// It orbits, momentum and all.
+	Orbit,
+}
+
+/// First-person travel keys held, one bit each.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Keys(u8);
+
+impl Keys {
+	const BACK: u8 = 1 << 1;
+	const DOWN: u8 = 1 << 7;
+	const FORWARD: u8 = 1;
+	const LEFT: u8 = 1 << 4;
+	const RIGHT: u8 = 1 << 5;
+	const TURN_LEFT: u8 = 1 << 2;
+	const TURN_RIGHT: u8 = 1 << 3;
+	const UP: u8 = 1 << 6;
+
+	/// The bits `key` holds, ⇧ held per `shift` when pressed; every bit it
+	/// may hold when released (`shift` None).
+	fn of(key: &Key, shift: Option<bool>) -> u8 {
+		let either = |plain: u8, shifted: u8| match shift {
+			Some(false) => plain,
+			Some(true) => shifted,
+			None => plain | shifted,
+		};
+		match key {
+			Key::Up => either(Self::FORWARD, Self::UP),
+			Key::Down => either(Self::BACK, Self::DOWN),
+			Key::Left => either(Self::TURN_LEFT, Self::LEFT),
+			Key::Right => either(Self::TURN_RIGHT, Self::RIGHT),
+			Key::Char('w' | 'W') => Self::FORWARD,
+			Key::Char('s' | 'S') => Self::BACK,
+			Key::Char('a' | 'A') => Self::LEFT,
+			Key::Char('d' | 'D') => Self::RIGHT,
+			_ => 0,
+		}
+	}
+
+	/// The motion these keys hold.
+	fn held(self) -> Held {
+		let axis = |plus: u8, minus: u8| {
+			f32::from(u8::from(self.0 & plus != 0)) - f32::from(u8::from(self.0 & minus != 0))
+		};
+		Held {
+			ahead: axis(Self::FORWARD, Self::BACK),
+			side:  axis(Self::RIGHT, Self::LEFT),
+			rise:  axis(Self::UP, Self::DOWN),
+			turn:  axis(Self::TURN_LEFT, Self::TURN_RIGHT),
+		}
+	}
+}
+
+/// A live VRML scene on the stage.
+struct Scene {
+	/// The world.
+	world:      World,
+	/// The images its maps and panoramas show, for rebuilds.
+	textures:   Textures,
+	/// The world's mesh generation the model was built from.
+	generation: u64,
+	/// The pose version last drawn.
+	pose:       Option<u64>,
+	/// Vertex edits in force, by first vertex.
+	patched:    BTreeMap<u32, Vec<ModelVertex>>,
+	/// The bound viewpoint node and values last followed.
+	bound:      Option<vrml::NodeId>,
+	/// The bound viewpoint's values last followed.
+	viewpoint:  Option<Viewpoint>,
+	/// The bound navigation now.
+	navigation: Navigation,
+	/// The modes it allows.
+	modes:      Vec<Navigate>,
+	/// The pointer is over sensor geometry, and the anchor description
+	/// there.
+	hover:      (bool, Option<String>),
+}
+
+/// What the painter and handlers share.
+struct State {
+	/// The element drawing the stage.
+	node:     Option<NodeId>,
+	/// How the wheel acts.
+	wheel:    Wheel,
+	/// The examining camera.
+	orbit:    Orbit,
+	/// The first-person camera.
+	rover:    Rover,
+	/// How the user moves now.
+	mode:     Navigate,
+	/// The model shown.
+	built:    Option<Built>,
+	/// What the model is drawn under now.
+	look:     Arc<ModelState>,
+	/// Numbers the states a scene's poses give.
+	version:  u64,
+	/// The bounds and author's viewpoint the camera last framed.
+	framed:   Option<(Bounds, Option<Viewpoint>)>,
+	/// The live VRML scene.
+	scene:    Option<Scene>,
+	/// The drag in progress.
+	drag:     Option<Drag>,
+	/// The drag's pointer samples, for a fling.
+	velocity: VelocityTracker,
+	/// What the wheel gesture under way does, when the stage took it.
+	claim:    Option<Claim>,
+	/// First-person travel keys held.
+	keys:     Keys,
+	/// The viewport's aspect at the last paint.
+	aspect:   f32,
+	/// Model → clip space at the last paint (pointer rays).
+	clip:     Mat4,
+	/// VRML time at document time 0, seconds since the epoch; set at the
+	/// first time asked for.
+	epoch:    Option<f64>,
+	/// Anchor activations not collected yet.
+	actions:  Vec<Action>,
+	/// `--m3d-base` as last read.
+	base:     VarColor,
+	/// What paints draw the model with: gfx keeps its render while the
+	/// view and look hold.
+	render:   Arc<ModelNode>,
+}
+
+impl State {
+	/// The camera's eye and rotation (−Z ahead, +Y up) now.
+	fn view(&self) -> (Vec3, Quat) {
+		match self.mode.gait() {
+			Some(_) => self.rover.view(),
+			None => self.orbit.eye(self.aspect),
+		}
+	}
+
+	/// The clip planes the scene asks for (6.29): the near plane at half
+	/// the avatar's collision distance, the far one at the visibility limit.
+	fn depth(&self) -> Depth {
+		let Some(scene) = &self.scene else {
+			return Depth::default();
+		};
+		let nav = &scene.navigation;
+		Depth {
+			near: (nav.avatar[0] > 0.0).then_some(nav.avatar[0] * 0.5),
+			far:  (nav.visibility_limit > 0.0).then_some(nav.visibility_limit),
+		}
+	}
+
+	/// This frame's matrices for a viewport of `aspect`.
+	fn matrices(&self, aspect: f32) -> Matrices {
+		match self.mode.gait() {
+			Some(_) => {
+				let bounds = self.framed.as_ref().map(|(b, _)| *b);
+				let center = bounds.map_or(Vec3::ZERO, |b| Vec3::from(b.center()));
+				let radius = bounds.map_or(1.0, |b| b.radius());
+				self.rover.matrices(aspect, self.depth(), center, radius)
+			},
+			None => self.orbit.matrices(aspect),
+		}
+	}
+
+	/// VRML time at document time `now` ms.
+	fn time(&mut self, now: f64) -> f64 {
+		let epoch = *self.epoch.get_or_insert_with(|| {
+			if WALL_CLOCK.load(Ordering::Relaxed) {
+				jiff::Timestamp::now().as_duration().as_secs_f64() - now / 1000.0
+			} else {
+				EPOCH
+			}
+		});
+		epoch + now / 1000.0
+	}
+
+	/// Frames `bounds` from `viewpoint` (VRML: the bound one): new bounds or
+	/// a new viewpoint move the camera's home; it goes there unless the
+	/// user moved it.
+	fn frame(&mut self, bounds: Bounds, viewpoint: Option<Viewpoint>) {
+		if self
+			.framed
+			.as_ref()
+			.is_some_and(|(b, v)| *b == bounds && *v == viewpoint)
+		{
+			return;
+		}
+		self.orbit.frame(bounds, viewpoint.as_ref());
+		self.rover.set_reach(4.0 * bounds.radius());
+		if let Some(v) = &viewpoint {
+			if self.rover.touched() {
+				self.rover.rehome(v);
+			} else {
+				self.rover.jump(v);
+			}
+		}
+		self.framed = Some((bounds, viewpoint));
+	}
+
+	/// Switches to `mode`, the other camera taking over the view where it
+	/// is.
+	fn switch(&mut self, mode: Navigate) {
+		if mode == self.mode {
+			return;
+		}
+		// The camera changes between orbiting and first person.
+		// An untouched view stays home exactly.
+		if mode.gait().is_some() != self.mode.gait().is_some() {
+			let (eye, rotation) = self.view();
+			let touched = match self.mode.gait() {
+				Some(_) => self.rover.touched(),
+				None => self.orbit.touched(),
+			};
+			match (mode.gait(), touched) {
+				(Some(_), true) => self.rover.place(eye, rotation),
+				(Some(_), false) => self.rover.home(0.0, true),
+				(None, true) => self.orbit.place(eye, rotation, self.aspect),
+				(None, false) => self.orbit.home(0.0, true),
+			}
+		}
+		self.orbit.stop();
+		self.rover.stop();
+		self.keys = Keys::default();
+		self.mode = mode;
+	}
+
+	/// Flies home (jumps when `instant`), whichever camera is on.
+	fn home(&mut self, now: f64, instant: bool) {
+		match self.mode.gait() {
+			Some(_) => self.rover.home(now, instant),
+			None => self.orbit.home(now, instant),
+		}
+	}
+
+	/// Collects the scene's queued actions, keeping the last few.
+	fn collect(&mut self) {
+		let Some(scene) = &mut self.scene else {
+			return;
+		};
+		self.actions.extend(scene.world.actions());
+		let excess = self.actions.len().saturating_sub(ACTIONS_KEPT);
+		self.actions.drain(..excess);
+	}
+}
+
+/// An element drawing a 3D model with orbit controls, or a live VRML scene
+/// with its own navigation (see the module docs); base color from the
+/// element's `--m3d-base`. Cloning shares the stage.
+#[derive(Clone)]
+pub struct ModelStage {
+	/// The shared state.
+	state: Rc<RefCell<State>>,
+}
+
+impl ModelStage {
+	/// A stage showing nothing, mounted nowhere yet.
+	pub fn new(wheel: Wheel) -> Self {
+		Self {
+			state: Rc::new(RefCell::new(State {
+				node: None,
+				wheel,
+				orbit: Orbit::new(),
+				rover: Rover::new(),
+				mode: Navigate::Examine,
+				built: None,
+				look: Arc::default(),
+				version: 0,
+				framed: None,
+				scene: None,
+				drag: None,
+				velocity: VelocityTracker::default(),
+				claim: None,
+				keys: Keys::default(),
+				aspect: 1.0,
+				clip: Mat4::IDENTITY,
+				epoch: None,
+				actions: Vec::new(),
+				base: VarColor::default(),
+				render: ModelNode::new(),
+			})),
+		}
+	}
+
+	/// Makes `node` draw this stage and take its input: class `m3d-stage`,
+	/// focusable, with its painter and handlers. Mounting on a new element
+	/// (a rebuilt DOM) moves the stage there, camera and all.
+	pub fn mount<A: HasUi>(&self, ui: &mut Ui<A>, node: NodeId) {
+		let dragging = {
+			let mut st = self.state.borrow_mut();
+			st.node = Some(node);
+			st.drag.is_some()
+		};
+		ui.add_class(node, "m3d-stage");
+		ui.set_attr(node, "tabindex", "0");
+		if dragging {
+			// The element under a drag was rebuilt: the new one holds the
+			// pointer until the release.
+			ui.set_pointer_capture(node);
+			ui.add_class(node, "dragging");
+		}
+		let state = Rc::clone(&self.state);
+		ui.set_painter(node, Some(Rc::new(move |cx: &mut PaintCx<'_>| paint(&state, cx))));
+		let on = |ui: &mut Ui<A>, kind, f: fn(&mut Ui<A>, &RefCell<State>, &mut Event)| {
+			let state = Rc::clone(&self.state);
+			ui.on(node, kind, move |app: &mut A, ev: &mut Event| f(app.ui(), &state, ev));
+		};
+		on(ui, EventKind::PointerDown, down);
+		on(ui, EventKind::PointerMove, moved);
+		on(ui, EventKind::PointerUp, up);
+		on(ui, EventKind::PointerCancel, lost);
+		on(ui, EventKind::LostPointerCapture, lost);
+		on(ui, EventKind::PointerLeave, left);
+		on(ui, EventKind::DblClick, home);
+		on(ui, EventKind::SmartMagnify, home);
+		on(ui, EventKind::Wheel, wheel);
+		on(ui, EventKind::Magnify, magnify);
+		on(ui, EventKind::KeyDown, key);
+		on(ui, EventKind::KeyUp, key_up);
+		on(ui, EventKind::Blur, blur);
+	}
+
+	/// Shows `built` (`None`: nothing) under its own state, seen from
+	/// `viewpoint` when the file names one (a glTF camera, a VRML
+	/// `Viewpoint`), else framed by its bounds; a live scene shown before
+	/// stops. New bounds or a new viewpoint move the camera's home; the
+	/// camera goes there unless the user moved it, so a model growing while
+	/// it streams stays framed.
+	pub fn show<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		built: Option<Built>,
+		viewpoint: Option<Viewpoint>,
+	) {
+		let mut st = self.state.borrow_mut();
+		st.scene = None;
+		st.switch(Navigate::Examine);
+		st.orbit.set_depth(Depth::default());
+		if let Some(built) = &built {
+			st.frame(bounds(&built.model), viewpoint);
+		}
+		st.look = built.as_ref().map_or_default(|b| Arc::clone(&b.state));
+		st.built = built;
+		release(ui, &st);
+		repaint(ui, &st);
+	}
+
+	/// Runs the VRML scene `world` on the stage, drawn as `built` (what
+	/// [`build`] made of `world.mesh()` and `textures`, which the stage
+	/// keeps to build again when the scene's geometry changes shape). The
+	/// camera starts at the bound viewpoint (unless the user moved it on a
+	/// scene shown before) and navigates as its `NavigationInfo` says,
+	/// keeping the mode the user chose when the scene still allows it.
+	pub fn show_world<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		world: World,
+		textures: Textures,
+		built: Built,
+	) {
+		let mut st = self.state.borrow_mut();
+		let navigation = world.mesh().navigation.clone().unwrap_or_default();
+		let (allowed, first) = modes(&navigation.types);
+		let kept = st.scene.is_some() && allowed.contains(&st.mode);
+		let viewpoint = world.mesh().viewpoint.clone();
+		let bound = world.stacks().viewpoint.last().copied();
+		let generation = world.generation();
+		st.scene = Some(Scene {
+			world,
+			textures,
+			generation,
+			pose: None,
+			patched: BTreeMap::new(),
+			bound,
+			viewpoint: viewpoint.clone(),
+			navigation,
+			modes: allowed,
+			hover: (false, None),
+		});
+		let depth = st.depth();
+		st.orbit.set_depth(depth);
+		st.frame(bounds(&built.model), viewpoint);
+		if !kept {
+			st.switch(first);
+		}
+		st.look = Arc::clone(&built.state);
+		st.built = Some(built);
+		release(ui, &st);
+		repaint(ui, &st);
+	}
+
+	/// Runs `f` on the live scene's world (to attach an inlined scene,
+	/// say); None without one. A mesh `f` derived again is built at once;
+	/// the rest shows from the next frame.
+	pub fn world<A: 'static, R>(
+		&self,
+		ui: &mut Ui<A>,
+		f: impl FnOnce(&mut World) -> R,
+	) -> Option<R> {
+		let mut st = self.state.borrow_mut();
+		let scene = st.scene.as_mut()?;
+		let out = f(&mut scene.world);
+		if scene.world.generation() != scene.generation {
+			rebuild(&mut st);
+		}
+		repaint(ui, &st);
+		Some(out)
+	}
+
+	/// Replaces the images the live scene's maps and panoramas show and
+	/// builds its model again with them.
+	pub fn set_textures<A: 'static>(&self, ui: &mut Ui<A>, textures: Textures) {
+		let mut st = self.state.borrow_mut();
+		let Some(scene) = &mut st.scene else {
+			return;
+		};
+		scene.textures = textures;
+		rebuild(&mut st);
+		repaint(ui, &st);
+	}
+
+	/// The `Anchor` activations the owner must act on (opening another
+	/// file), oldest first, collected once; only the last few are kept.
+	pub fn actions(&self) -> Vec<Action> {
+		let mut st = self.state.borrow_mut();
+		st.collect();
+		std::mem::take(&mut st.actions)
+	}
+
+	/// The live scene's viewpoints a list shows: (index in
+	/// `world.mesh().viewpoints`, description), those without a
+	/// description left out (6.53).
+	pub fn viewpoints(&self) -> Vec<(usize, String)> {
+		let st = self.state.borrow();
+		st.scene
+			.as_ref()
+			.map_or_default(|scene| described(&scene.world))
+	}
+
+	/// The index (in `world.mesh().viewpoints`) of the viewpoint bound now;
+	/// None without one or a live scene.
+	pub fn bound_viewpoint(&self) -> Option<usize> {
+		self.state.borrow().scene.as_ref()?.world.bound_viewpoint()
+	}
+
+	/// Binds viewpoint `index` of `world.mesh().viewpoints` as the user's
+	/// choice (`set_bind TRUE`): its `jump` decides whether the view goes
+	/// there.
+	pub fn bind_viewpoint<A: 'static>(&self, ui: &mut Ui<A>, index: usize) {
+		let mut st = self.state.borrow_mut();
+		let time = st.time(ui.now);
+		if let Some(scene) = &mut st.scene {
+			scene.world.bind_viewpoint(time, index);
+		}
+		repaint(ui, &st);
+	}
+
+	/// The navigation modes the user may switch between (one: nothing to
+	/// choose).
+	pub fn modes(&self) -> Vec<Navigate> {
+		let st = self.state.borrow();
+		st.scene
+			.as_ref()
+			.map_or_else(|| vec![Navigate::Examine], |s| s.modes.clone())
+	}
+
+	/// The navigation mode now.
+	pub fn mode(&self) -> Navigate {
+		self.state.borrow().mode
+	}
+
+	/// Switches to navigation mode `mode` when the scene allows it, the
+	/// view staying where it is.
+	pub fn set_mode<A: 'static>(&self, ui: &mut Ui<A>, mode: Navigate) {
+		let mut st = self.state.borrow_mut();
+		if st.scene.as_ref().is_some_and(|s| s.modes.contains(&mode)) {
+			st.switch(mode);
+			release(ui, &st);
+			repaint(ui, &st);
+		}
+	}
+
+	/// How many of the scene's lights do not shine (past the GPU's cap).
+	pub fn lights_dropped(&self) -> usize {
+		self
+			.state
+			.borrow()
+			.built
+			.as_ref()
+			.map_or_default(|b| b.dropped)
+	}
+
+	/// Flies the camera home (jumps under reduced motion).
+	pub fn reset<A: 'static>(&self, ui: &mut Ui<A>) {
+		let mut st = self.state.borrow_mut();
+		let (now, instant) = (ui.now, ui.reduced_motion);
+		st.home(now, instant);
+		repaint(ui, &st);
+	}
+
+	/// Whether the user moved the camera since it was last home.
+	pub fn touched(&self) -> bool {
+		let st = self.state.borrow();
+		match st.mode.gait() {
+			Some(_) => st.rover.touched(),
+			None => st.orbit.touched(),
+		}
+	}
+
+	/// Whether a model is shown.
+	pub fn has_model(&self) -> bool {
+		self.state.borrow().built.is_some()
+	}
+
+	/// The model shown, if any.
+	pub fn model(&self) -> Option<Arc<Model>> {
+		self
+			.state
+			.borrow()
+			.built
+			.as_ref()
+			.map(|b| Arc::clone(&b.model))
+	}
+
+	/// The state the model is drawn under now.
+	pub fn look(&self) -> Arc<ModelState> {
+		Arc::clone(&self.state.borrow().look)
+	}
+}
+
+/// The bounds of `model` where its nodes put it at load; with nothing
+/// visible (no geometry, or all of it under hidden nodes) the cube from
+/// −1 to 1, so the camera and the author's viewpoint still take place.
+fn bounds(model: &Model) -> Bounds {
+	model
+		.bounds()
+		.map_or(Bounds { min: [-1.0; 3], max: [1.0; 3] }, |[min, max]| Bounds { min, max })
+}
+
+/// `world`'s described viewpoints: (index, description).
+fn described(world: &World) -> Vec<(usize, String)> {
+	world
+		.mesh()
+		.viewpoints
+		.iter()
+		.enumerate()
+		.filter(|(_, v)| !v.description.is_empty())
+		.map(|(at, v)| (at, v.description.clone()))
+		.collect()
+}
+
+/// Model space ← `viewpoint`'s frame (its position and orientation).
+fn frame_of(viewpoint: &Viewpoint) -> Mat4 {
+	let at = Viewer::at(viewpoint);
+	Mat4::from_rotation_translation(at.orientation, at.position)
+}
+
+/// Builds the live scene's model again from its world's mesh and images;
+/// the vertex edits start over and the next frame draws the pose afresh.
+fn rebuild(st: &mut State) {
+	let Some(scene) = &mut st.scene else {
+		return;
+	};
+	let built = build(scene.world.mesh(), &scene.textures);
+	scene.generation = scene.world.generation();
+	scene.patched.clear();
+	scene.pose = None;
+	let viewpoint = scene.viewpoint.clone();
+	st.frame(bounds(&built.model), viewpoint);
+	st.built = Some(built);
+}
+
+/// Advances the live scene to document time `now` ms: first-person travel,
+/// the world's tick seen from the camera, a rebuild when its geometry
+/// changed shape, the bound viewpoint and navigation, and the state the
+/// pose draws under; true while it keeps changing.
+fn live(st: &mut State, now: f64) -> bool {
+	let time = st.time(now);
+	let mut moving = false;
+	if let Some(gait) = st.mode.gait() {
+		let held = st.keys.held();
+		let State { rover, scene, .. } = st;
+		if let Some(scene) = scene {
+			let navigation = scene.navigation.clone();
+			moving |= rover.tick(&mut scene.world, now, time, held, &navigation, gait);
+		}
+	}
+	let (position, orientation) = st.view();
+	let m = st.matrices(st.aspect);
+	let viewer = Viewer { position, orientation, clip: m.clip, aspect: st.aspect };
+	let Some(scene) = &mut st.scene else {
+		return moving;
+	};
+	scene.world.tick(time, &viewer);
+	if scene.world.generation() != scene.generation {
+		rebuild(st);
+	}
+	follow(st, now);
+	navigate(st);
+	draw_pose(st);
+	st.collect();
+	moving || st.scene.as_ref().is_some_and(|s| s.world.animating())
+}
+
+/// Follows the bound viewpoint (6.53): a jump shows it, an un-jump restores
+/// the user's view relative to it (its home still the authored one), a
+/// binding without a jump keeps the view where it is, and a bound
+/// viewpoint that moves (or whose frame does) carries the view along. A
+/// pose change that touches none of these leaves the camera be.
+fn follow(st: &mut State, now: f64) {
+	let Some(scene) = &st.scene else {
+		return;
+	};
+	let bound = scene.world.stacks().viewpoint.last().copied();
+	let Some(BoundView { viewpoint, jump }) = scene.world.pose().viewpoint.clone() else {
+		return;
+	};
+	let rebound = bound != scene.bound;
+	let before = scene.viewpoint.clone();
+	if jump.is_none() && !rebound && before.as_ref() == Some(&viewpoint) {
+		return;
+	}
+	let Some(bounds) = st.framed.as_ref().map(|(b, _)| *b) else {
+		return;
+	};
+	let aspect = st.aspect;
+	if let Some(to) = jump {
+		if to == viewpoint {
+			st.orbit.frame(bounds, Some(&viewpoint));
+			st.orbit.home(now, true);
+			st.rover.jump(&viewpoint);
+		} else {
+			// Un-jump: the camera sits at the restored view.
+			let at = Viewer::at(&to);
+			st.orbit.frame(bounds, Some(&viewpoint));
+			st.orbit.place(at.position, at.orientation, aspect);
+			st.rover.rehome(&viewpoint);
+			st.rover.place(at.position, at.orientation);
+		}
+	} else if rebound {
+		let (eye, rotation) = st.view();
+		st.orbit.frame(bounds, Some(&viewpoint));
+		st.orbit.place(eye, rotation, aspect);
+		st.rover.rehome(&viewpoint);
+		st.rover.place(eye, rotation);
+	} else {
+		let delta = before.map_or(Mat4::IDENTITY, |b| frame_of(&viewpoint) * frame_of(&b).inverse());
+		st.orbit.carry(delta);
+		st.orbit.frame(bounds, Some(&viewpoint));
+		st.rover.follow(&viewpoint, delta);
+	}
+	st.framed = Some((bounds, Some(viewpoint.clone())));
+	if let Some(scene) = &mut st.scene {
+		scene.bound = bound;
+		scene.viewpoint = Some(viewpoint);
+	}
+}
+
+/// Takes up the bound navigation (6.29): its clip planes, and on a new type
+/// list, the modes it allows and its first.
+fn navigate(st: &mut State) {
+	let Some(scene) = &mut st.scene else {
+		return;
+	};
+	let Some(navigation) = scene.world.pose().navigation.clone() else {
+		return;
+	};
+	if navigation == scene.navigation {
+		return;
+	}
+	let retyped = navigation.types != scene.navigation.types;
+	scene.navigation = navigation;
+	let first = retyped.then(|| {
+		let (allowed, first) = modes(&scene.navigation.types);
+		scene.modes = allowed;
+		first
+	});
+	let depth = st.depth();
+	st.orbit.set_depth(depth);
+	if let Some(first) = first {
+		st.switch(first);
+	}
+}
+
+/// Converts the scene's pose to the state the model draws under when it
+/// changed (its version moved, vertices were patched, or the model was
+/// rebuilt).
+fn draw_pose(st: &mut State) {
+	let (Some(scene), Some(built)) = (&mut st.scene, &st.built) else {
+		return;
+	};
+	let pose = scene.world.pose();
+	for patch in &pose.patches {
+		if let Some((first, vertices)) = built.patch(patch) {
+			scene.patched.insert(first, vertices);
+		}
+	}
+	if scene.pose == Some(pose.version) && pose.patches.is_empty() {
+		return;
+	}
+	scene.pose = Some(pose.version);
+	st.version += 1;
+	let vertices = scene
+		.patched
+		.iter()
+		.map(|(&first, v)| (first, v.clone()))
+		.collect();
+	st.look = Arc::new(built.state(pose, vertices, st.version));
+}
+
+/// Marks the stage's element for repaint, when it is in the document.
+fn repaint<A: 'static>(ui: &mut Ui<A>, st: &State) {
+	if let Some(node) = st.node.filter(|&n| ui.contains(n)) {
+		ui.mark_paint(node);
+	}
+}
+
+/// Clears what the pointer over the scene set: the hand, the title.
+fn release<A: 'static>(ui: &mut Ui<A>, st: &State) {
+	let Some(node) = st.node.filter(|&n| ui.contains(n)) else {
+		return;
+	};
+	ui.style(node).clear(Property::Cursor);
+	ui.remove_attr(node, "title");
+}
+
+/// The stage painter: advances the scene and the camera's motion and draws
+/// the model over the content box.
+fn paint(state: &RefCell<State>, cx: &mut PaintCx<'_>) {
+	let mut st = state.borrow_mut();
+	st.base.sync(cx.style, "--m3d-base");
+	let rect = cx.content;
+	if st.built.is_none() || rect.w <= 0.0 || rect.h <= 0.0 {
+		return;
+	}
+	if cx.doc.reduced_motion {
+		// Input moves the view at once rather than easing it there.
+		st.orbit.settle();
+	}
+	let (moving, m) = step(&mut st, cx.now, rect.w / rect.h);
+	if moving {
+		cx.request_frame();
+	}
+	let Some(model) = st.built.as_ref().map(|b| Arc::clone(&b.model)) else {
+		return;
+	};
+	let view = ModelView {
+		clip:       m.clip,
+		view:       m.view,
+		base:       st.base.get(BASE),
+		point_size: POINT_SIZE,
+	};
+	st.render
+		.draw(cx.scene, rect, Radii::default(), &model, &view, &st.look);
+}
+
+/// One frame at document time `now` ms in a viewport of `aspect`: the
+/// camera's fling or flight, the live scene; whether anything still moves
+/// and the matrices to draw with (kept for pointer rays).
+fn step(st: &mut State, now: f64, aspect: f32) -> (bool, Matrices) {
+	st.aspect = aspect;
+	let mut moving = st.mode.gait().is_none() && st.orbit.tick(now);
+	if st.scene.is_some() {
+		moving |= live(st, now);
+	}
+	let m = st.matrices(aspect);
+	st.clip = m.clip;
+	(moving, m)
+}
+
+/// The model-space ray under the pointer at viewport `at`: from the near
+/// plane, unit direction.
+fn ray<A: 'static>(ui: &mut Ui<A>, st: &State, at: [f32; 2]) -> Option<(Vec3, Vec3)> {
+	let node = st.node.filter(|&n| ui.contains(n))?;
+	let r = ui.rect(node);
+	if r.w <= 0.0 || r.h <= 0.0 {
+		return None;
+	}
+	let x = (at[0] - r.x) / r.w * 2.0 - 1.0;
+	let y = 1.0 - (at[1] - r.y) / r.h * 2.0;
+	let unclip = st.clip.inverse();
+	let near = unclip.project_point3(Vec3::new(x, y, 0.0));
+	let far = unclip.project_point3(Vec3::new(x, y, 1.0));
+	let direction = (far - near).try_normalize()?;
+	near.is_finite().then_some((near, direction))
+}
+
+/// Hands the pointer at `ev` to the scene's sensors and anchors (4.6.7),
+/// `down` the button, `over` whether it is over the stage; None without a
+/// scene or a ray, else whether a sensor or anchor has it.
+fn point<A: 'static>(
+	ui: &mut Ui<A>,
+	st: &mut State,
+	ev: &Event,
+	down: bool,
+	over: bool,
+) -> Option<bool> {
+	st.scene.as_ref()?;
+	let (origin, direction) = ray(ui, st, [ev.x, ev.y])?;
+	let time = st.time(ev.time);
+	let pointer = Pointer { origin, direction, down, over_stage: over };
+	let took = st.scene.as_mut()?.world.pointer(time, &pointer);
+	st.collect();
+	Some(took)
+}
+
+/// The pointer moved over the stage without a drag: the scene's sensors
+/// see it, and over sensor geometry the cursor is a hand with an anchor's
+/// description as the title.
+fn hover<A: 'static>(ui: &mut Ui<A>, st: &mut State, ev: &Event) {
+	let Some(over) = point(ui, st, ev, false, true) else {
+		return;
+	};
+	let title = if over {
+		let ray = ray(ui, st, [ev.x, ev.y]);
+		let scene = st.scene.as_ref();
+		ray.and_then(|(o, d)| scene?.world.pick(o, d))
+			.and_then(|hit| hit.description)
+	} else {
+		None
+	};
+	let Some(scene) = &mut st.scene else {
+		return;
+	};
+	let hover = (over, title);
+	let changed = scene.hover != hover;
+	if changed {
+		scene.hover = hover;
+		if let Some(node) = st.node.filter(|&n| ui.contains(n)) {
+			let (over, title) = &scene.hover;
+			if *over {
+				ui.style(node).text(Property::Cursor, "pointer");
+			} else {
+				ui.style(node).clear(Property::Cursor);
+			}
+			match title {
+				Some(title) => ui.set_attr(node, "title", title.clone()),
+				None => ui.remove_attr(node, "title"),
+			}
+		}
+	}
+	if over || changed {
+		repaint(ui, st);
+	}
+}
+
+/// A press: on sensor geometry the sensor takes it; else the primary
+/// button orbits (pans with ⇧) or turns the first-person view (travels with
+/// ⇧), the middle one pans or travels; NONE takes no drag.
+fn down<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
+	let shifted = match ev.button {
+		PointerButton::Primary => ev.mods.shift,
+		PointerButton::Auxiliary => true,
+		_ => return,
+	};
+	let mut st = state.borrow_mut();
+	if st.built.is_none() {
+		return;
+	}
+	let sensor =
+		ev.button == PointerButton::Primary && point(ui, &mut st, ev, true, true) == Some(true);
+	let grip = match (sensor, st.mode, shifted) {
+		(true, ..) => Grip::Sensor,
+		(false, Navigate::None, _) => return,
+		(false, Navigate::Examine, false) => Grip::Orbit,
+		(false, Navigate::Examine, true) => Grip::Pan,
+		(false, Navigate::Walk | Navigate::Fly, false) => Grip::Look,
+		(false, Navigate::Walk | Navigate::Fly, true) => Grip::Travel,
+	};
+	ev.prevent();
+	st.orbit.stop();
+	st.rover.stop();
+	st.drag = Some(Drag { last: [ev.x, ev.y], grip });
+	st.velocity.reset();
+	st.velocity.add(ev.time, f64::from(ev.x), f64::from(ev.y));
+	ui.focus(ev.current);
+	ui.set_pointer_capture(ev.current);
+	ui.add_class(ev.current, "dragging");
+	repaint(ui, &st);
+}
+
+/// The pointer moved: a drag moves what it holds by the distance moved; no
+/// drag, the scene's sensors see it.
+fn moved<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
+	let mut st = state.borrow_mut();
+	let Some(drag) = st.drag else {
+		hover(ui, &mut st, ev);
+		return;
+	};
+	let delta = [ev.x - drag.last[0], ev.y - drag.last[1]];
+	st.drag = Some(Drag { last: [ev.x, ev.y], ..drag });
+	st.velocity.add(ev.time, f64::from(ev.x), f64::from(ev.y));
+	match drag.grip {
+		Grip::Sensor => {
+			point(ui, &mut st, ev, true, true);
+		},
+		Grip::Pan => {
+			let view = st.node.map_or([1.0; 2], |n| ui.box_size(n));
+			st.orbit.pan(delta, view);
+		},
+		Grip::Orbit => st.orbit.rotate(delta),
+		Grip::Look => {
+			let up = st.scene.as_ref().map_or(Vec3::Y, |s| -s.world.down());
+			st.rover.look(delta, up);
+		},
+		Grip::Travel => {
+			let [dx, dy] = delta;
+			travel(&mut st, ev.time, Vec3::new(dx, 0.0, -dy) * DRAG_SECONDS);
+		},
+	}
+	repaint(ui, &st);
+}
+
+/// First-person travel by `seconds` (right, up, ahead) of the scene's
+/// speed at document time `now` ms.
+fn travel(st: &mut State, now: f64, seconds: Vec3) {
+	let Some(gait) = st.mode.gait() else {
+		return;
+	};
+	let time = st.time(now);
+	let State { rover, scene, .. } = st;
+	if let Some(scene) = scene {
+		let navigation = scene.navigation.clone();
+		let motion = seconds * navigation.speed.max(0.0);
+		rover.travel(&mut scene.world, time, motion, &navigation, gait);
+	}
+}
+
+/// The pointer lifted: a sensor drag ends, an orbit flings on at the
+/// release speed.
+fn up<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
+	let mut st = state.borrow_mut();
+	let Some(drag) = st.drag.take() else {
+		// A press NONE left alone (or another button) lifts: the sensors
+		// see the release.
+		if point(ui, &mut st, ev, false, true) == Some(true) {
+			repaint(ui, &st);
+		}
+		return;
+	};
+	ui.remove_class(ev.current, "dragging");
+	// The sensors see every release, whatever the press dragged.
+	point(ui, &mut st, ev, false, true);
+	match drag.grip {
+		Grip::Orbit if !ui.reduced_motion => {
+			let (vx, vy) = st.velocity.velocity(ev.time);
+			#[expect(clippy::cast_possible_truncation, reason = "px/s, clamped by the tracker")]
+			st.orbit.fling([vx as f32, vy as f32], ev.time);
+		},
+		_ => {},
+	}
+	repaint(ui, &st);
+}
+
+/// The press ended without a release: the drag stops where it is (a
+/// sensor's drag ends as on a release).
+fn lost<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
+	let mut st = state.borrow_mut();
+	let Some(drag) = st.drag.take() else {
+		return;
+	};
+	if drag.grip == Grip::Sensor {
+		point(ui, &mut st, ev, false, true);
+	}
+	if let Some(node) = st.node.filter(|&n| ui.contains(n)) {
+		ui.remove_class(node, "dragging");
+	}
+	repaint(ui, &st);
+}
+
+/// The pointer left the stage: the sensors lose it, the hand and title go.
+fn left<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
+	let mut st = state.borrow_mut();
+	if st.drag.is_some() {
+		return;
+	}
+	if point(ui, &mut st, ev, false, false).is_some() {
+		if let Some(scene) = &mut st.scene {
+			scene.hover = (false, None);
+		}
+		release(ui, &st);
+		repaint(ui, &st);
+	}
+}
+
+/// A double-click or two-finger double tap: fly home.
+fn home<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
+	if ev.kind == EventKind::DblClick && ev.button != PointerButton::Primary {
+		return;
+	}
+	let mut st = state.borrow_mut();
+	if st.built.is_none() {
+		return;
+	}
+	ev.prevent();
+	st.home(ev.time, ui.reduced_motion);
+	repaint(ui, &st);
+}
+
+/// Wheel and two-finger scroll, per [`Wheel`]: EXAMINE zooms or orbits, the
+/// first-person modes travel, NONE lets the page have it. A gesture the
+/// stage takes is consumed whole: its later steps and the momentum coasting
+/// on after the fingers lift stay the stage's even once ⌘/Ctrl is let go,
+/// so a zoom never scrolls the page around the model.
+fn wheel<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
+	let mut st = state.borrow_mut();
+	if st.built.is_none() || st.mode == Navigate::None {
+		return;
+	}
+	// A trackpad scroll's first step or a mouse tick starts a new gesture.
+	let coasting = ev.momentum != ScrollPhase::None;
+	if ev.phase == ScrollPhase::Began || (ev.phase == ScrollPhase::None && !coasting) {
+		st.claim = None;
+	}
+	let chord = ev.mods.meta || ev.mods.ctrl;
+	let claim = match (st.claim, st.wheel, chord, ev.precise) {
+		(Some(claim), ..) => claim,
+		(None, _, true, _) | (None, Wheel::Capture, false, false) => Claim::Zoom,
+		(None, Wheel::Capture, false, true) => Claim::Orbit,
+		(None, Wheel::Pass, false, _) => return,
+	};
+	st.claim = Some(claim);
+	ev.prevent();
+	ev.stop();
+	let [dx, dy] = ev.delta;
+	match (claim, st.mode.gait()) {
+		(Claim::Zoom, _) if coasting => return,
+		(Claim::Zoom, Some(_)) => travel(&mut st, ev.time, Vec3::new(0.0, 0.0, -dy * WHEEL_SECONDS)),
+		(Claim::Zoom, None) => {
+			let rate = if ev.precise { PRECISE_ZOOM } else { WHEEL_ZOOM };
+			st.orbit.zoom((-dy * rate).exp());
+		},
+		// Natural scrolling: the view turns the way the fingers move.
+		(Claim::Orbit, Some(_)) => {
+			let up = st.scene.as_ref().map_or(Vec3::Y, |s| -s.world.down());
+			st.rover.look([-dx, -dy], up);
+		},
+		(Claim::Orbit, None) => {
+			st.orbit.stop();
+			st.orbit.rotate([-dx, -dy]);
+		},
+	}
+	repaint(ui, &st);
+}
+
+/// Pinch: zoom, or first person, travel.
+fn magnify<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
+	let mut st = state.borrow_mut();
+	if st.built.is_none() || st.mode == Navigate::None || !ev.scale.is_finite() || ev.scale <= 0.0 {
+		return;
+	}
+	ev.prevent();
+	ev.stop();
+	match st.mode.gait() {
+		Some(_) => travel(&mut st, ev.time, Vec3::new(0.0, 0.0, ev.scale.ln() * PINCH_SECONDS)),
+		None => st.orbit.zoom(ev.scale),
+	}
+	repaint(ui, &st);
+}
+
+/// The stage's keys (see the module docs); none with ⌘, Ctrl or ⌥, which
+/// stay the app's.
+fn key<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
+	let Some(press) = ev.key_press() else {
+		return;
+	};
+	let mods = press.mods;
+	if mods.meta || mods.ctrl || mods.alt {
+		return;
+	}
+	let mut st = state.borrow_mut();
+	if st.built.is_none() {
+		return;
+	}
+	let latin = press.latin_key();
+	let handled = match (&latin, st.mode) {
+		(Key::PageUp | Key::PageDown, _) if st.scene.is_some() => {
+			cycle(&mut st, ev.time, latin == Key::PageDown);
+			true
+		},
+		(Key::Char('n' | 'N'), _) if st.scene.as_ref().is_some_and(|s| s.modes.len() > 1) => {
+			let modes = st.scene.as_ref().map_or_default(|s| s.modes.clone());
+			let at = modes
+				.iter()
+				.position(|m| *m == st.mode)
+				.map_or_default(|at| at + 1);
+			st.switch(modes[at % modes.len()]);
+			release(ui, &st);
+			true
+		},
+		(Key::Char('0') | Key::Home, _) => {
+			st.home(ev.time, ui.reduced_motion);
+			true
+		},
+		(_, Navigate::None) => false,
+		(_, Navigate::Examine) => examine_key(ui, &mut st, &press.key, &latin, mods.shift),
+		(_, Navigate::Walk | Navigate::Fly) => {
+			rove_key(&mut st, ev.time, &press.key, &latin, mods.shift)
+		},
+	};
+	if handled {
+		ev.prevent();
+		ev.stop();
+		repaint(ui, &st);
+	}
+}
+
+/// EXAMINE's keys: arrows orbit (pan with ⇧), `+`/`−` zoom.
+fn examine_key<A: 'static>(
+	ui: &Ui<A>,
+	st: &mut State,
+	key: &Key,
+	latin: &Key,
+	shift: bool,
+) -> bool {
+	let arrow = match key {
+		Key::Left => Some([-1.0, 0.0]),
+		Key::Right => Some([1.0, 0.0]),
+		Key::Up => Some([0.0, -1.0]),
+		Key::Down => Some([0.0, 1.0]),
+		_ => None,
+	};
+	match (arrow, latin) {
+		(Some([x, y]), _) if shift => {
+			let view = st.node.map_or([1.0; 2], |n| ui.box_size(n));
+			st.orbit
+				.pan([x * view[0] * ARROW_PAN, y * view[1] * ARROW_PAN], view);
+		},
+		(Some([x, y]), _) => st.orbit.rotate([x * ARROW_PX, y * ARROW_PX]),
+		(None, Key::Char('=' | '+')) => st.orbit.zoom(KEY_ZOOM),
+		(None, Key::Char('-')) => st.orbit.zoom(1.0 / KEY_ZOOM),
+		_ => return false,
+	}
+	true
+}
+
+/// WALK's and FLY's keys: travel keys held (see [`Keys`]), `+`/`−` step.
+fn rove_key(st: &mut State, now: f64, key: &Key, latin: &Key, shift: bool) -> bool {
+	let bits = Keys::of(key, Some(shift)) | Keys::of(latin, Some(shift));
+	if bits != 0 {
+		st.keys.0 |= bits;
+		st.rover.stop();
+		return true;
+	}
+	let step = match latin {
+		Key::Char('=' | '+') => KEY_SECONDS,
+		Key::Char('-') => -KEY_SECONDS,
+		_ => return false,
+	};
+	travel(st, now, Vec3::new(0.0, 0.0, step));
+	true
+}
+
+/// A key lifted: travel it held stops.
+fn key_up<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
+	let Some(press) = ev.key_press() else {
+		return;
+	};
+	let mut st = state.borrow_mut();
+	let bits = Keys::of(&press.key, None) | Keys::of(&press.latin_key(), None);
+	if st.keys.0 & bits != 0 {
+		st.keys.0 &= !bits;
+		repaint(ui, &st);
+	}
+}
+
+/// Focus left the stage: every held travel key stops.
+fn blur<A: 'static>(_ui: &mut Ui<A>, state: &RefCell<State>, _ev: &mut Event) {
+	state.borrow_mut().keys = Keys::default();
+}
+
+/// Binds the next (or previous) described viewpoint after the bound one.
+fn cycle(st: &mut State, now: f64, next: bool) {
+	let time = st.time(now);
+	let Some(scene) = &mut st.scene else {
+		return;
+	};
+	let list = described(&scene.world);
+	if list.is_empty() {
+		return;
+	}
+	let bound = scene.world.bound_viewpoint();
+	let at = bound.and_then(|b| list.iter().position(|(i, _)| *i == b));
+	let pick = match (at, next) {
+		(Some(at), true) => (at + 1) % list.len(),
+		(Some(at), false) => (at + list.len() - 1) % list.len(),
+		(None, true) => 0,
+		(None, false) => list.len() - 1,
+	};
+	scene.world.bind_viewpoint(time, list[pick].0);
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_mesh::{Files, Input};
+	use stencil_ui::{InputEvent, Modifiers, Pointer as Device, Tag};
+
+	use super::*;
+
+	/// The stage's size, CSS px.
+	const SIZE: [f32; 2] = [400.0, 300.0];
+
+	/// Minimal app hosting a stage.
+	struct App {
+		/// The UI under test.
+		ui: Ui<Self>,
+	}
+
+	impl HasUi for App {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	/// A stage running the VRML scene `body`, one frame drawn at time 0.
+	fn open(body: &str) -> (App, ModelStage, NodeId) {
+		let mut app = App { ui: Ui::new() };
+		app.ui.set_viewport(800.0, 600.0, 1.0);
+		let root = app.ui.body();
+		let node = app.ui.create(Tag::Div);
+		app.ui.append(root, node);
+		app.ui
+			.style(node)
+			.set(Property::Width, SIZE[0])
+			.set(Property::Height, SIZE[1]);
+		let stage = ModelStage::new(Wheel::Capture);
+		stage.mount(&mut app.ui, node);
+		let source = format!("#VRML V2.0 utf8\n{body}\n");
+		let world =
+			World::parse(source.as_bytes(), Input::Complete, &Files::default()).expect("parses");
+		let built = build(world.mesh(), &Textures::default());
+		stage.show_world(&mut app.ui, world, Textures::default(), built);
+		frame(&stage, 0.0);
+		(app, stage, node)
+	}
+
+	/// Draws a frame at document time `now` ms (without a GPU).
+	fn frame(stage: &ModelStage, now: f64) {
+		step(&mut stage.state.borrow_mut(), now, SIZE[0] / SIZE[1]);
+	}
+
+	/// The camera's eye.
+	fn eye(stage: &ModelStage) -> Vec3 {
+		stage.state.borrow().view().0
+	}
+
+	/// Where model point `p` shows, viewport px.
+	fn px(app: &mut App, stage: &ModelStage, node: NodeId, p: Vec3) -> [f32; 2] {
+		let r = app.ui.rect(node);
+		let n = stage.state.borrow().clip.project_point3(p);
+		[r.x + f32::midpoint(n.x, 1.0) * r.w, r.y + f32::midpoint(1.0, -n.y) * r.h]
+	}
+
+	fn input(app: &mut App, event: InputEvent) {
+		Ui::handle_input(app, |app| &mut app.ui, event);
+	}
+
+	/// A primary-button drag from `from` to `to`, viewport px.
+	fn drag(app: &mut App, from: [f32; 2], to: [f32; 2], during: impl Fn(&mut App)) {
+		let (pointer, mods) = (Device::MOUSE, Modifiers::default());
+		let [x, y] = from;
+		let button = PointerButton::Primary;
+		input(app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		for k in 1..=4u8 {
+			let s = f32::from(k) / 4.0;
+			let (x, y) = (from[0] + (to[0] - from[0]) * s, from[1] + (to[1] - from[1]) * s);
+			input(app, InputEvent::PointerMove { x, y, pointer, mods });
+		}
+		during(app);
+		let [x, y] = to;
+		input(app, InputEvent::PointerUp { x, y, button, pointer, mods });
+	}
+
+	fn press(app: &mut App, key: Key) {
+		let event = InputEvent::KeyDown {
+			key,
+			mods: Modifiers::default(),
+			repeat: false,
+			physical: Default::default(),
+		};
+		input(app, event);
+	}
+
+	fn near(a: Vec3, b: Vec3) -> bool {
+		a.distance(b) < 1e-3
+	}
+
+	#[test]
+	fn navigation_types_choose_the_modes_and_the_first() {
+		let names = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+		use Navigate::{Examine, Fly, None, Walk};
+		assert_eq!(modes(&names(&["WALK", "ANY"])), (vec![Examine, Walk, Fly], Walk));
+		assert_eq!(modes(&names(&["EXAMINE", "NONE"])), (vec![Examine, None], Examine));
+		assert_eq!(modes(&names(&["FLY"])), (vec![Fly], Fly));
+		assert_eq!(modes(&names(&["HELICOPTER", "walk"])), (vec![Examine, Walk, Fly], Examine));
+		// No NavigationInfo: the spec's default, WALK with ANY.
+		let (_, stage, _) = open("Shape { geometry Box {} }");
+		assert_eq!((stage.mode(), stage.modes()), (Walk, vec![Examine, Walk, Fly]));
+	}
+
+	#[test]
+	fn the_state_is_new_only_when_the_scene_changes() {
+		let (_, stage, _) = open("NavigationInfo { type \"EXAMINE\" } Shape { geometry Box {} }");
+		let first = stage.look();
+		frame(&stage, 100.0);
+		frame(&stage, 200.0);
+		assert!(Arc::ptr_eq(&first, &stage.look()), "a still scene keeps its state");
+
+		let (_, stage, _) = open(
+			"NavigationInfo { type \"EXAMINE\" }\nDEF T Transform { children Shape { geometry Box {} \
+			 } }\nDEF C TimeSensor { loop TRUE }\nDEF P PositionInterpolator { key [0 1] keyValue [0 \
+			 0 0, 4 0 0] }\nROUTE C.fraction_changed TO P.set_fraction\nROUTE P.value_changed TO \
+			 T.set_translation",
+		);
+		let before = stage.look();
+		frame(&stage, 250.0);
+		let after = stage.look();
+		assert!(after.version > before.version);
+		assert_ne!(after.nodes, before.nodes, "the transform moved");
+		frame(&stage, 250.0);
+		assert!(Arc::ptr_eq(&after, &stage.look()), "the same time draws the same state");
+	}
+
+	#[test]
+	fn none_takes_no_drag_and_examine_does() {
+		let (mut app, stage, node) =
+			open("NavigationInfo { type \"NONE\" } Shape { geometry Box {} }");
+		assert_eq!((stage.mode(), stage.modes()), (Navigate::None, vec![Navigate::None]));
+		let start = eye(&stage);
+		let r = app.ui.rect(node);
+		let (from, to) = ([r.x + 20.0, r.y + 20.0], [r.x + 200.0, r.y + 120.0]);
+		drag(&mut app, from, to, |_| {});
+		frame(&stage, 16.0);
+		assert_eq!(eye(&stage), start);
+		assert!(!stage.touched());
+
+		let (mut app, stage, node) =
+			open("NavigationInfo { type \"EXAMINE\" } Shape { geometry Box {} }");
+		let start = eye(&stage);
+		let r = app.ui.rect(node);
+		drag(&mut app, [r.x + 20.0, r.y + 20.0], [r.x + 200.0, r.y + 120.0], |_| {});
+		frame(&stage, 16.0);
+		assert_ne!(eye(&stage), start);
+		assert!(stage.touched());
+	}
+
+	#[test]
+	fn binding_jumps_to_a_jump_viewpoint_and_keeps_the_view_for_another() {
+		let (mut app, stage, node) = open(
+			"NavigationInfo { type \"EXAMINE\" }\nViewpoint { position 0 0 10 description \"front\" \
+			 }\nViewpoint { position 5 0 10 description \"right\" }\nViewpoint { position -5 0 10 \
+			 jump FALSE description \"left\" }\nViewpoint { position 0 9 0 }\nShape { geometry Box \
+			 {} }",
+		);
+		assert!(near(eye(&stage), Vec3::new(0.0, 0.0, 10.0)));
+		let list: Vec<usize> = stage.viewpoints().iter().map(|(at, _)| *at).collect();
+		assert_eq!(list, [0, 1, 2], "undescribed viewpoints are not listed");
+		stage.bind_viewpoint(&mut app.ui, 1);
+		frame(&stage, 16.0);
+		assert_eq!(stage.bound_viewpoint(), Some(1));
+		assert!(near(eye(&stage), Vec3::new(5.0, 0.0, 10.0)), "{}", eye(&stage));
+		stage.bind_viewpoint(&mut app.ui, 2);
+		frame(&stage, 32.0);
+		assert_eq!(stage.bound_viewpoint(), Some(2));
+		assert!(near(eye(&stage), Vec3::new(5.0, 0.0, 10.0)), "jump FALSE keeps the view");
+		// Home is the bound viewpoint.
+		app.ui.reduced_motion = true;
+		stage.reset(&mut app.ui);
+		assert!(near(eye(&stage), Vec3::new(-5.0, 0.0, 10.0)), "{}", eye(&stage));
+		// PageUp binds the previous described one.
+		app.ui.focus(node);
+		press(&mut app, Key::PageUp);
+		frame(&stage, 48.0);
+		assert_eq!(stage.bound_viewpoint(), Some(1));
+		assert!(near(eye(&stage), Vec3::new(5.0, 0.0, 10.0)));
+	}
+
+	#[test]
+	fn the_authored_viewpoint_applies_with_nothing_visible() {
+		let (_, stage, _) = open(
+			"NavigationInfo { type \"EXAMINE\" }\nViewpoint { position 3 0 10 }\nDEF S Switch { \
+			 whichChoice -1 choice Shape { geometry Box {} } }\nDEF C TimeSensor { loop TRUE \
+			 cycleInterval 1 }\nDEF I IntegerSequencer { key [0 0.5] keyValue [-1 0] }\nROUTE \
+			 C.fraction_changed TO I.set_fraction\nROUTE I.value_changed TO S.set_whichChoice",
+		);
+		assert!(near(eye(&stage), Vec3::new(3.0, 0.0, 10.0)), "{}", eye(&stage));
+		assert!(stage.state.borrow().framed.is_some(), "follow can run");
+		frame(&stage, 600.0);
+		assert!(near(eye(&stage), Vec3::new(3.0, 0.0, 10.0)), "{}", eye(&stage));
+	}
+
+	#[test]
+	fn a_pose_change_elsewhere_leaves_the_camera_be() {
+		let (_, stage, _) = open(
+			"NavigationInfo { type \"EXAMINE\" }\nViewpoint { position 0 0 10 }\nShape { appearance \
+			 Appearance { material DEF M Material {} } geometry Box {} }\nDEF C TimeSensor { loop \
+			 TRUE }\nDEF P ColorInterpolator { key [0 1] keyValue [1 0 0, 0 0 1] }\nROUTE \
+			 C.fraction_changed TO P.set_fraction\nROUTE P.value_changed TO M.set_diffuseColor",
+		);
+		{
+			let orbit = &mut stage.state.borrow_mut().orbit;
+			orbit.zoom(2.0);
+			orbit.settle();
+		}
+		let zoomed = eye(&stage);
+		assert!(!near(zoomed, Vec3::new(0.0, 0.0, 10.0)));
+		for at in 1..5 {
+			frame(&stage, f64::from(at) * 100.0);
+			assert!(near(eye(&stage), zoomed), "{}", eye(&stage));
+		}
+	}
+
+	#[test]
+	fn a_moving_viewpoint_carries_the_view() {
+		let (_, stage, _) = open(
+			"NavigationInfo { type \"EXAMINE\" }\nDEF T Transform { children Viewpoint { position 0 \
+			 0 10 } }\nShape { geometry Box {} }\nDEF C TimeSensor { loop TRUE }\nDEF P \
+			 PositionInterpolator { key [0 1] keyValue [0 0 0, 4 0 0] }\nROUTE C.fraction_changed TO \
+			 P.set_fraction\nROUTE P.value_changed TO T.set_translation",
+		);
+		frame(&stage, 500.0);
+		assert!(near(eye(&stage), Vec3::new(2.0, 0.0, 10.0)), "{}", eye(&stage));
+		// Moved away by the user, the view still travels with it.
+		{
+			let orbit = &mut stage.state.borrow_mut().orbit;
+			orbit.zoom(2.0);
+			orbit.settle();
+		}
+		let zoomed = eye(&stage);
+		frame(&stage, 750.0);
+		assert!(near(eye(&stage), zoomed + Vec3::new(1.0, 0.0, 0.0)), "{}", eye(&stage));
+	}
+
+	#[test]
+	fn a_press_on_a_touch_sensor_drags_the_sensor_and_anchors_open() {
+		let (mut app, stage, node) = open(
+			"NavigationInfo { type \"EXAMINE\" }\nTransform { translation -2 0 0 children [ \
+			 TouchSensor {} Shape { geometry Box {} } ] }\nTransform { translation 2 0 0 children \
+			 Anchor { url \"next.wrl#far\" description \"Next room\" children Shape { geometry Box \
+			 {} } } }",
+		);
+		let sensor = px(&mut app, &stage, node, Vec3::new(-2.0, 0.0, 0.5));
+		let anchor = px(&mut app, &stage, node, Vec3::new(2.0, 0.0, 0.5));
+		// Hovering: a hand over the sensor, the anchor's description as title.
+		let (pointer, mods) = (Device::MOUSE, Modifiers::default());
+		let [x, y] = anchor;
+		input(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
+		let title = app
+			.ui
+			.attr(node, "title")
+			.and_then(|v| v.text())
+			.map(|t| t.into_owned());
+		assert_eq!(title.as_deref(), Some("Next room"));
+		let [x, y] = sensor;
+		input(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
+		assert!(
+			stage
+				.state
+				.borrow()
+				.scene
+				.as_ref()
+				.is_some_and(|s| s.hover == (true, None))
+		);
+		assert!(app.ui.attr(node, "title").is_none());
+		// A drag from the sensor moves the sensor, not the camera.
+		let start = eye(&stage);
+		drag(&mut app, sensor, [sensor[0] + 150.0, sensor[1] + 60.0], |app| {
+			let _ = app;
+			assert_eq!(stage.state.borrow().drag.map(|d| d.grip), Some(Grip::Sensor));
+		});
+		frame(&stage, 16.0);
+		assert_eq!(eye(&stage), start);
+		assert!(!stage.touched());
+		// A click on the anchor asks to open its file at its viewpoint.
+		drag(&mut app, anchor, anchor, |_| {});
+		let opened = stage.actions();
+		assert!(
+			matches!(opened.as_slice(), [Action::Open { url, viewpoint, .. }]
+				if url == "next.wrl" && viewpoint.as_deref() == Some("far")),
+			"{opened:?}"
+		);
+		assert!(stage.actions().is_empty(), "collected once");
+		// Off the sensor geometry, the drag orbits.
+		let r = app.ui.rect(node);
+		drag(&mut app, [r.x + 10.0, r.y + 10.0], [r.x + 150.0, r.y + 60.0], |_| {});
+		frame(&stage, 32.0);
+		assert_ne!(eye(&stage), start);
+	}
+}

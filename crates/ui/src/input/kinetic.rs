@@ -1,5 +1,6 @@
 //! Kinetic scrolling of trackpad scrolls whose platform supplies no
-//! momentum ([`Document::kinetic_wheel`]): Wayland ends a two-finger scroll
+//! momentum ([`HostConfig::kinetic_wheel`](crate::HostConfig::kinetic_wheel)):
+//! Wayland ends a two-finger scroll
 //! with `axis_stop` when the fingers lift and leaves the coast to the
 //! client, where AppKit goes on with momentum-phase events.
 //!
@@ -109,7 +110,7 @@ impl Fling {
 /// its travel while the fingers move and starts the coast when they lift
 /// fast enough. Platform momentum and wheels without phases are left alone.
 pub(super) fn track(doc: &mut Document, wheel: &Wheel) {
-	if !doc.kinetic_wheel || !wheel.precise || wheel.momentum != ScrollPhase::None {
+	if !doc.host.kinetic_wheel || !wheel.precise || wheel.momentum != ScrollPhase::None {
 		doc.input.kinetic.gesture = None;
 		return;
 	}

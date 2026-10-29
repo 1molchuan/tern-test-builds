@@ -63,6 +63,11 @@
 //! in place of their DOM content; `SetTextSelection` and
 //! `ReplaceSelectedText` on them reach the app as
 //! [`crate::BeforeInput::Select`] and [`crate::BeforeInput::Insert`].
+//! Elements that paint their text themselves (a terminal grid) expose it
+//! through [`AccessibleContent`] ([`Document::set_accessible_content`]): a
+//! read-only multi-line text box unless the author gives a role, with the
+//! window of text it reports exposed the same way, in place of their DOM
+//! content.
 //!
 //! Node ids are stable per element ([`node_id`]: the slotmap key); the
 //! window is [`WINDOW`].
@@ -85,6 +90,10 @@
 //! update, and one asked for with `full` (an assistive technology just
 //! activated), carries the complete tree and its
 //! [`TreeInfo`](accesskit::TreeInfo); incremental ones leave it out.
+//! [`AccessibleContent`] is polled by its generation at each
+//! [`Document::accessibility_pending`] and update (hosts call them only
+//! while an assistive technology is active): a changed generation rebuilds
+//! its element, and its text is read only then.
 //!
 //! Updates coalesce: [`Document::accessibility_pending`] tells a host whether
 //! the changes since the last update are urgent (the first tree, a focus
@@ -108,6 +117,7 @@
 //! from, `Increment` / `Decrement` send `ArrowUp` / `ArrowDown` to the
 //! element.
 
+#[cfg(feature = "inspect")]
 pub mod audit;
 mod build;
 mod names;
@@ -116,13 +126,37 @@ pub(crate) mod roles;
 mod tests;
 pub(crate) mod text;
 
+use std::rc::Rc;
+
 pub use accesskit;
 use accesskit::{ActionRequest, TextSelection, TreeUpdate};
 use rustc_hash::{FxHashMap, FxHashSet};
 use slotmap::{Key, KeyData};
 use smallvec::SmallVec;
 
-use crate::{Atom, ComputedStyle, Document, EventKind, NodeId, Nodes, Ui, css::Property};
+use crate::{
+	AccessibleText, Atom, ComputedStyle, Document, EventKind, NodeId, Nodes, Ui, css::Property,
+};
+
+/// Text an element paints itself (a terminal grid, a canvas), for assistive
+/// technologies: apps set it with [`Document::set_accessible_content`].
+pub trait AccessibleContent {
+	/// The window of text the element shows, its caret as the selection, as
+	/// an edit context reports its own ([`Document::set_edit_text`]).
+	fn text(&self, doc: &Document) -> AccessibleText;
+
+	/// Changes whenever [`Self::text`] would return other text: the tree
+	/// reads it again only then.
+	fn generation(&self) -> u64;
+}
+
+/// An element's [`AccessibleContent`] and the generation the tree last saw.
+struct Content {
+	/// What the element reports.
+	source: Rc<dyn AccessibleContent>,
+	/// [`AccessibleContent::generation`] as last polled.
+	seen:   u64,
+}
 
 /// The id of the tree's root `Window` node.
 pub const WINDOW: accesskit::NodeId = accesskit::NodeId(0);
@@ -302,6 +336,8 @@ pub struct A11yState {
 	outside:   FxHashSet<NodeId>,
 	/// The incremental walk's state.
 	cache:     build::Cache,
+	/// Elements whose text comes from their [`AccessibleContent`].
+	contents:  FxHashMap<NodeId, Content>,
 }
 
 /// Changes recorded for the next incremental update.
@@ -367,6 +403,40 @@ impl A11yState {
 	/// `node`'s subscriptions.
 	fn listeners(&self, node: NodeId) -> Listeners {
 		self.listeners.get(&node).copied().unwrap_or_default()
+	}
+
+	/// `node`'s [`AccessibleContent`], if it has one.
+	fn content(&self, node: NodeId) -> Option<&dyn AccessibleContent> {
+		if self.contents.is_empty() {
+			return None;
+		}
+		self.contents.get(&node).map(|c| &*c.source)
+	}
+
+	/// Records the elements whose [`AccessibleContent::generation`] changed
+	/// since the last poll (`nodes`: the document's node count).
+	fn poll_contents(&mut self, nodes: usize) {
+		if self.contents.is_empty() {
+			return;
+		}
+		let mut changed: SmallVec<[NodeId; 4]> = SmallVec::new();
+		for (&id, content) in &mut self.contents {
+			let generation = content.source.generation();
+			if generation != content.seen {
+				content.seen = generation;
+				changed.push(id);
+			}
+		}
+		for id in changed {
+			self.record(id, Change::Node, nodes);
+		}
+	}
+
+	/// Node `node` is freed: its [`AccessibleContent`] goes.
+	pub(crate) fn freed(&mut self, node: NodeId) {
+		if !self.contents.is_empty() {
+			self.contents.remove(&node);
+		}
 	}
 }
 
@@ -517,6 +587,8 @@ impl Document {
 	/// must be current: call after the frame's [`Document::update`].
 	pub fn accessibility_update(&mut self, title: Option<&str>, full: bool) -> Option<TreeUpdate> {
 		let _span = tracing::trace_span!("a11y_update", full).entered();
+		let nodes = self.nodes.len();
+		self.a11y.poll_contents(nodes);
 		let changes = std::mem::take(&mut self.a11y.changes);
 		let retitled = self.a11y.title.as_deref() != title;
 		let refocused = self.a11y.focus != self.focused();
@@ -561,6 +633,8 @@ impl Document {
 	/// changes recorded since its last call.
 	pub fn accessibility_pending(&mut self, title: Option<&str>) -> Pending {
 		let focus = self.focused();
+		let nodes = self.nodes.len();
+		self.a11y.poll_contents(nodes);
 		let state = &mut self.a11y;
 		let record = match &state.changes {
 			_ if !state.cache.built() => return Pending::Urgent,
@@ -606,6 +680,32 @@ impl Document {
 	/// alone.
 	pub fn accessibility_tree(&self, title: Option<&str>) -> TreeUpdate {
 		build::tree(self, title)
+	}
+
+	/// Exposes the text element `node` paints itself through `content` (see
+	/// [`AccessibleContent`]), in place of its DOM content, or (`None`)
+	/// its DOM content again. Costs nothing until an assistive technology
+	/// asks for the tree.
+	pub fn set_accessible_content(
+		&mut self,
+		node: NodeId,
+		content: Option<Rc<dyn AccessibleContent>>,
+	) {
+		if !self.contains(node) {
+			return;
+		}
+		match content {
+			Some(source) => {
+				let seen = source.generation();
+				self.a11y.contents.insert(node, Content { source, seen });
+			},
+			None => {
+				if self.a11y.contents.remove(&node).is_none() {
+					return;
+				}
+			},
+		}
+		self.changed(node);
 	}
 }
 

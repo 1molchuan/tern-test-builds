@@ -24,10 +24,10 @@ pub fn glyph_mask(style: &ComputedStyle, paint: &gfx::Paint) -> text::GlyphMask 
 			});
 			Rgba::new(r, g, b, 1.0)
 		},
-		gfx::Paint::ColorField(g) => average_colors(g.anchors.iter().map(|a| a.color)),
 		gfx::Paint::Mesh(g) => average_colors(g.vertices.iter().map(|v| v.color)),
-		gfx::Paint::Perimeter(g) => average_colors(g.stops.iter().map(|s| s.color)),
 		gfx::Paint::SvgGradient(g) => average_colors(g.stops().iter().map(|s| s.color)),
+		// A registered paint's colors are its shader's: dark text's mask.
+		gfx::Paint::Custom { .. } => Rgba::BLACK,
 	};
 	text::GlyphMask::new(style::font_smoothing(style), color.to_rgba8().rgb())
 }
@@ -199,29 +199,18 @@ fn color_filter(f: &css::FilterFn) -> Option<gfx::Filter> {
 				0.072 + 0.928 * c + 0.072 * s,
 			]);
 		},
-		F::ColorMatrix(matrix) => {
-			return (!super::native::identity_matrix(matrix))
-				.then_some(gfx::Filter::ColorMatrix(*matrix));
-		},
-		F::Blur(_)
-		| F::DropShadow(_)
-		| F::Monochrome { .. }
-		| F::Url(_)
-		| F::AnalyticLens { .. }
-		| F::Ripple { .. }
-		| F::VariableBlur { .. }
-		| F::SnapshotWarp { .. }
-		| F::Dissolve { .. } => return None,
+		F::Blur(_) | F::DropShadow(_) | F::Registered { .. } | F::Url(_) => return None,
 	}
 	Some(gfx::Filter::ColorMatrix(m))
 }
 
-/// Converts one nonspatial CSS filter. Native spatial filters require the node,
-/// renderer and dimensions and are handled by [`super::native::filters`].
+/// Converts one built-in CSS filter, `url(#id)` through `doc`'s filter
+/// sources. Registered functions need the node, its size and the renderer
+/// and convert in [`super::filters::filters`].
 pub fn filter(
+	doc: &crate::Document,
 	style: &ComputedStyle,
 	f: &css::FilterFn,
-	lens: &dyn Fn(&str) -> Option<gfx::Filter>,
 ) -> Option<gfx::Filter> {
 	let cx = style.length_context(0.0);
 	match f {
@@ -237,17 +226,7 @@ pub fn filter(
 				color:  s.color,
 			})
 		},
-		css::FilterFn::Monochrome { ink, knockout, stroke } => Some(gfx::Filter::Monochrome {
-			ink:      ink.unwrap_or_else(|| style.color(Property::Color)),
-			knockout: *knockout,
-			stroke:   stroke.resolve(&cx).max(0.0),
-		}),
-		css::FilterFn::Url(id) => lens(id.trim_start_matches('#')),
-		css::FilterFn::AnalyticLens { .. }
-		| css::FilterFn::Ripple { .. }
-		| css::FilterFn::VariableBlur { .. }
-		| css::FilterFn::SnapshotWarp { .. }
-		| css::FilterFn::Dissolve { .. } => unreachable!("native filters require node-local conversion"),
+		css::FilterFn::Url(id) => super::filter_source(doc, id.trim_start_matches('#')),
 		_ => color_filter(f),
 	}
 }
@@ -257,8 +236,9 @@ pub fn has_filters(style: &ComputedStyle, p: Property) -> bool {
 	let cx = style.length_context(0.0);
 	filter_list(style, p).iter().any(|f| match f {
 		css::FilterFn::Blur(r) => r.resolve(&cx) > 0.0,
-		css::FilterFn::DropShadow(_) | css::FilterFn::Url(_) | css::FilterFn::Monochrome { .. } => {
-			true
+		css::FilterFn::DropShadow(_) | css::FilterFn::Url(_) => true,
+		css::FilterFn::Registered { id, args } => {
+			super::functions::filter(*id).is_none_or(|paint| paint.active(style, args))
 		},
 		css::FilterFn::Brightness(v) | css::FilterFn::Contrast(v) | css::FilterFn::Saturate(v) => {
 			v.max(0.0) != 1.0
@@ -268,20 +248,6 @@ pub fn has_filters(style: &ComputedStyle, p: Property) -> bool {
 			v.clamp(0.0, 1.0) != 0.0
 		},
 		css::FilterFn::HueRotate(v) => v % 360.0 != 0.0,
-		css::FilterFn::ColorMatrix(m) => !super::native::identity_matrix(m),
-		css::FilterFn::AnalyticLens { strength, pre_blur, .. } => {
-			strength.iter().any(|s| !s.is_zero()) || !pre_blur.is_zero()
-		},
-		css::FilterFn::Ripple { amplitude, frequency, speed, .. } => {
-			!amplitude.is_zero()
-				&& *frequency > 0.0
-				&& *speed > 0.0
-				&& super::native::time(style) > 0.0
-		},
-		css::FilterFn::VariableBlur { sigma, .. } => !sigma.is_zero(),
-		css::FilterFn::SnapshotWarp { progress, .. } | css::FilterFn::Dissolve { progress, .. } => {
-			*progress > 0.0
-		},
 	})
 }
 
@@ -353,13 +319,15 @@ pub fn will_change(style: &ComputedStyle, names: &[&str]) -> bool {
 	}
 }
 
-/// The `--accent` token at `alpha`, the color of default selection
-/// highlights (kit's blue when the page defines none).
+/// `accent-color` at `alpha`, the color of default selection highlights
+/// (`auto`: kit's blue).
 pub fn accent(style: &ComputedStyle, alpha: f32) -> Rgba {
-	style
-		.var_color("--accent")
-		.unwrap_or_else(|| Rgba::from(Rgb8([61, 111, 255])))
-		.with_alpha(alpha)
+	let color = if style.is(Property::AccentColor, Keyword::Auto) {
+		Rgba::from(Rgb8([61, 111, 255]))
+	} else {
+		style.color(Property::AccentColor)
+	};
+	color.with_alpha(alpha)
 }
 
 /// Rectangle helper from a layout `(x, y, w, h)` tuple.
@@ -386,8 +354,7 @@ mod filter_tests {
 		let Value::Filters(list) = value else {
 			panic!("expected filters")
 		};
-		let style = ComputedStyle::initial();
-		for filter in list.iter().filter_map(|f| filter(&style, f, &|_| None)) {
+		for filter in list.iter().filter_map(color_filter) {
 			let gfx::Filter::ColorMatrix(rows) = filter else {
 				panic!("expected color matrix")
 			};

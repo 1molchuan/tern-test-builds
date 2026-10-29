@@ -1,0 +1,480 @@
+//! Native views embedded in the document: an element whose box shows a view
+//! the host draws over the document (a web page), owned by the driver
+//! extension of its kind.
+//!
+//! The document keeps one slot per such element ([`NativeSlot`]): the
+//! element and what the extension keeps for it ([`NativeView`], opaque to
+//! the document). The extension keeps its native views in step with the
+//! slots after every event and frame, placing each where its element shows
+//! ([`Document::native_layers`]); the slot goes with its element.
+//!
+//! A native view mirrors its element's CSS ([`NativeLayer`]): the per-corner
+//! `border-radius`, the ancestors' `overflow` clip, the opacity it composites
+//! with (animations included), `pointer-events` (`none`: clicks reach the
+//! document under it; `-stencil-wheel` keeps the wheel with the view and lets
+//! the rest through), the paint order (views stack like their elements
+//! paint), and the elements marked as holes painting above it
+//! ([`Document::set_native_hole`]), which the view does not cover (a
+//! terminal floating over a page).
+//!
+//! What a view reports reaches its element as [`EventKind::Native`] (with
+//! [`Event::native`]) through [`Ui::native_event`], bubbling like other
+//! events.
+
+use std::{any::Any, ops::Range, rc::Rc};
+
+use crate::{Document, Event, EventKind, NodeId, Ui, input::dispatch};
+
+/// What a native view slot holds for the extension owning its kind of view
+/// (a web view's address, title and requests).
+pub trait NativeView: Any {
+	/// The kind's name: the key dumps file the view under (`web`).
+	fn kind(&self) -> &'static str;
+
+	/// What dumps show of the view: names and values (a web view's `url` and
+	/// `title`).
+	fn fields(&self) -> Vec<(&'static str, String)> {
+		Vec::new()
+	}
+
+	/// The slot went with its element: releases what the document holds for
+	/// the view (its images).
+	fn removed(self: Box<Self>, _doc: &mut Document) {}
+}
+
+impl dyn NativeView {
+	/// The view as a `T`, when it is one.
+	pub fn downcast_ref<T: NativeView>(&self) -> Option<&T> {
+		(self as &dyn Any).downcast_ref()
+	}
+
+	/// The view as a `T`, mutably, when it is one.
+	pub fn downcast_mut<T: NativeView>(&mut self) -> Option<&mut T> {
+		(self as &mut dyn Any).downcast_mut()
+	}
+}
+
+/// One element's native view.
+pub struct NativeSlot {
+	/// The element whose box the view fills.
+	pub node:     NodeId,
+	/// What the extension owning the view keeps for it.
+	pub view:     Box<dyn NativeView>,
+	/// The view has keyboard focus and shows: key presses the document's
+	/// handlers leave unprevented go on to it (`input::keys::down`).
+	pub keyboard: bool,
+}
+
+/// How a native view slot's element shows this frame
+/// ([`Document::native_layers`]), in viewport CSS px: what an extension keeps
+/// its native view in step with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NativeLayer {
+	/// The element.
+	pub node:        NodeId,
+	/// The element's box through transforms (`[x, y, w, h]`), where the view
+	/// lays out; `None` while it does not show (the element is detached,
+	/// undisplayed, invisible, empty or clipped away).
+	pub rect:        Option<[f32; 4]>,
+	/// The element's own box size (`[w, h]`, before transforms); `[0, 0]`
+	/// while it does not show.
+	pub size:        [f32; 2],
+	/// The element's box-to-viewport matrix (column-major, mapping `(0, 0)
+	/// … size` onto the viewport) when it is more than a translation and a
+	/// uniform scale (rotated, tilted in perspective, scaled unevenly);
+	/// `None` when the view shows at `rect` (scaled by `zoom`).
+	pub transform:   Option<[f32; 16]>,
+	/// The uniform scale the element shows at (1 unscaled) when it has no
+	/// `transform`: the view keeps its layout at `size` and is drawn `zoom`
+	/// times as large at `rect`.
+	pub zoom:        f32,
+	/// `border-radius` per corner (top-left, top-right, bottom-right,
+	/// bottom-left), in the element's own box (before `transform`).
+	pub radius:      [f32; 4],
+	/// The part of `rect` the ancestors' `overflow` clips leave showing;
+	/// `None` when they leave all of it.
+	pub clip:        Option<[f32; 4]>,
+	/// The product of the element's and its ancestors' `opacity`
+	/// (animations included).
+	pub alpha:       f32,
+	/// `pointer-events` is neither `none` nor `-stencil-wheel`: the view
+	/// takes clicks and moves; else they reach the document under it.
+	pub interactive: bool,
+	/// The view takes the wheel: it is `interactive`, or the element's
+	/// `pointer-events` is `-stencil-wheel`.
+	pub wheel:       bool,
+	/// The view shows its scrollbars: the element's `scrollbar-width` is not
+	/// `none`.
+	pub scrollbars:  bool,
+	/// The holes painting above it that overlap what shows: indices into the
+	/// holes [`Document::native_layers`] filled.
+	pub holes:       Range<usize>,
+}
+
+/// An element marked as a hole ([`Document::set_native_hole`]) a native view
+/// does not cover ([`NativeLayer::holes`]), in viewport CSS px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeHole {
+	/// What shows of its box through transforms (`[x, y, w, h]`).
+	pub rect:   [f32; 4],
+	/// Its `border-radius` per corner (top-left, top-right, bottom-right,
+	/// bottom-left).
+	pub radius: [f32; 4],
+}
+
+/// A document's native view slots, holes and the per-document state of the
+/// extensions owning them.
+#[derive(Default)]
+pub(crate) struct NativeViews {
+	/// The slots, in the order they were embedded.
+	pub(crate) slots:   Vec<NativeSlot>,
+	/// The elements marked as holes ([`Document::set_native_hole`]).
+	pub(crate) holes:   Vec<NodeId>,
+	/// Bumped whenever `holes` changes.
+	pub(crate) holed:   u64,
+	/// What the extensions keep per document ([`Document::native_state`]).
+	state:              Vec<Box<dyn Any>>,
+}
+
+impl Document {
+	/// Every native view slot, in the order they were embedded.
+	pub fn native_slots(&self) -> &[NativeSlot] {
+		&self.native_views.slots
+	}
+
+	/// Element `node`'s native view slot.
+	pub fn native_slot(&self, node: NodeId) -> Option<&NativeSlot> {
+		self.native_views.slots.iter().find(|s| s.node == node)
+	}
+
+	/// Element `node`'s native view slot, mutably.
+	pub fn native_slot_mut(&mut self, node: NodeId) -> Option<&mut NativeSlot> {
+		self.native_views.slots.iter_mut().find(|s| s.node == node)
+	}
+
+	/// Element `node`'s native view slot, given one holding `view()` when it
+	/// has none.
+	pub fn native_slot_or_embed(
+		&mut self,
+		node: NodeId,
+		view: impl FnOnce() -> Box<dyn NativeView>,
+	) -> &mut NativeSlot {
+		let slots = &mut self.native_views.slots;
+		let at = if let Some(at) = slots.iter().position(|s| s.node == node) {
+			at
+		} else {
+			slots.push(NativeSlot { node, view: view(), keyboard: false });
+			slots.len() - 1
+		};
+		&mut slots[at]
+	}
+
+	/// Removes element `node`'s native view slot, handing back its view
+	/// (removing the element does too, see [`NativeView::removed`]).
+	pub fn unembed_native(&mut self, node: NodeId) -> Option<Box<dyn NativeView>> {
+		let slots = &mut self.native_views.slots;
+		let at = slots.iter().position(|s| s.node == node)?;
+		Some(slots.remove(at).view)
+	}
+
+	/// Marks element `node` as a hole in the native views it paints above
+	/// (`true`) or unmarks it: the views do not cover it ([`NativeHole`]).
+	pub fn set_native_hole(&mut self, node: NodeId, hole: bool) {
+		let holes = &mut self.native_views.holes;
+		let at = holes.iter().position(|&n| n == node);
+		match (at, hole) {
+			(None, true) => holes.push(node),
+			(Some(at), false) => {
+				holes.swap_remove(at);
+			},
+			_ => return,
+		}
+		self.native_views.holed += 1;
+		self.mark_paint(node);
+	}
+
+	/// Whether element `node` is a hole in the native views it paints above
+	/// ([`Document::set_native_hole`]).
+	pub fn is_native_hole(&self, node: NodeId) -> bool {
+		self.native_views.holes.contains(&node)
+	}
+
+	/// Fills `layers` with how every native view slot's element shows now
+	/// (the slots whose element does not paint first, in slot order; then
+	/// the rest in paint order, back to front: native views stack that way)
+	/// and `holes` with the [`NativeLayer::holes`] they index. Reads the
+	/// last paint's order while nothing changed since, else works it out;
+	/// the buffers keep their capacity.
+	pub fn native_layers(&mut self, layers: &mut Vec<NativeLayer>, holes: &mut Vec<NativeHole>) {
+		crate::paint::native_view::layers(self, layers, holes);
+	}
+
+	/// The state the extension owning a kind of native view keeps for this
+	/// document, made with `T::default` on first use.
+	pub fn native_state<T: Default + 'static>(&mut self) -> &mut T {
+		let state = &mut self.native_views.state;
+		let at = if let Some(at) = state.iter().position(|s| s.is::<T>()) {
+			at
+		} else {
+			state.push(Box::new(T::default()));
+			state.len() - 1
+		};
+		state[at]
+			.downcast_mut()
+			.expect("the state found is a T")
+	}
+
+	/// Whether a native view has the keyboard ([`NativeSlot::keyboard`]):
+	/// key presses the document's handlers leave unprevented go on to it.
+	pub(crate) fn native_keyboard(&self) -> bool {
+		self.native_views.slots.iter().any(|s| s.keyboard)
+	}
+
+	/// Drops the slots and holes of removed elements, the slots' views
+	/// releasing what they hold ([`NativeView::removed`]).
+	pub(crate) fn prune_native_views(&mut self) {
+		let nodes = &self.nodes;
+		let views = &mut self.native_views;
+		let holes = views.holes.len();
+		views.holes.retain(|&n| nodes.contains_key(n));
+		if views.holes.len() != holes {
+			views.holed += 1;
+		}
+		if views.slots.iter().all(|s| nodes.contains_key(s.node)) {
+			return;
+		}
+		tracing::debug!("removed elements' native view slots pruned");
+		let mut gone = Vec::new();
+		let mut at = 0;
+		while at < views.slots.len() {
+			if nodes.contains_key(views.slots[at].node) {
+				at += 1;
+			} else {
+				gone.push(views.slots.remove(at).view);
+			}
+		}
+		for view in gone {
+			view.removed(self);
+		}
+	}
+}
+
+impl<A: 'static> Ui<A> {
+	/// Delivers what element `node`'s native view reported: [`EventKind::Native`]
+	/// with `payload` ([`Event::native`]) runs at `node` and bubbles. Returns
+	/// whether a handler ran.
+	pub fn native_event(
+		app: &mut A,
+		ui_of: fn(&mut A) -> &mut Self,
+		node: NodeId,
+		payload: Rc<dyn Any>,
+	) -> bool {
+		let mut dispatched = Event::new(EventKind::Native, node);
+		dispatched.native = Some(payload);
+		dispatch::dispatch(app, ui_of, &mut dispatched)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::{HasUi, Tag};
+
+	/// A test view.
+	struct Pane;
+
+	impl NativeView for Pane {
+		fn kind(&self) -> &'static str {
+			"pane"
+		}
+	}
+
+	/// An app logging the native reports its root sees.
+	struct App {
+		/// The UI.
+		ui:  Ui<Self>,
+		/// Reports as the body sees them.
+		log: Vec<u32>,
+	}
+
+	impl HasUi for App {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	#[test]
+	fn slots_go_with_their_element() {
+		let mut doc = Document::new();
+		let page = doc.create(Tag::Div);
+		doc.append(doc.body(), page);
+		doc.native_slot_or_embed(page, || Box::new(Pane));
+		doc.native_slot_or_embed(page, || unreachable!("it has one"));
+		assert_eq!(doc.native_slots().len(), 1);
+		assert!(doc.native_slot(page).is_some_and(|s| s.view.downcast_ref::<Pane>().is_some()));
+		doc.remove(page);
+		assert!(doc.native_slots().is_empty());
+	}
+
+	/// A 400×300 document whose body holds `.stage` (overflow hidden) and a
+	/// page element `page` with a native view, placed by `page_css`.
+	fn scene(page_css: &str) -> (Document, NodeId, NodeId) {
+		let mut doc = Document::new();
+		doc.set_viewport(400.0, 300.0, 1.0);
+		let body = doc.body();
+		doc.set_style(body, "margin:0");
+		let stage = doc.create(Tag::Div);
+		doc.set_style(stage, "position:relative;width:400px;height:300px;overflow:hidden");
+		doc.append(body, stage);
+		let page = doc.create(Tag::Div);
+		doc.set_style(page, page_css);
+		doc.append(stage, page);
+		doc.native_slot_or_embed(page, || Box::new(Pane));
+		(doc, stage, page)
+	}
+
+	/// `doc`'s layers and holes.
+	fn derive(doc: &mut Document) -> (Vec<NativeLayer>, Vec<NativeHole>) {
+		let (mut layers, mut holes) = (Vec::new(), Vec::new());
+		doc.native_layers(&mut layers, &mut holes);
+		(layers, holes)
+	}
+
+	#[test]
+	fn a_view_mirrors_corners_clip_opacity_and_pointer_events() {
+		let (mut doc, stage, page) = scene(
+			"position:absolute;left:300px;top:200px;width:200px;height:150px;border-radius:0 0 12px \
+			 12px;opacity:.5;pointer-events:none",
+		);
+		doc.set_style(stage, "position:relative;width:400px;height:300px;overflow:hidden;opacity:.5");
+		let (layers, _) = derive(&mut doc);
+		let layer = &layers[0];
+		assert_eq!(layer.rect, Some([300.0, 200.0, 200.0, 150.0]));
+		assert_eq!(layer.radius, [0.0, 0.0, 12.0, 12.0], "per corner");
+		assert_eq!(layer.clip, Some([300.0, 200.0, 100.0, 100.0]), "the stage clips it");
+		assert!((layer.alpha - 0.25).abs() < 1e-6, "own and ancestors' opacity multiply");
+		assert!(!layer.interactive && !layer.wheel);
+		doc.set_style(
+			stage,
+			"position:relative;width:400px;height:300px;pointer-events:-stencil-wheel",
+		);
+		doc.set_style(page, "position:absolute;width:100px;height:100px");
+		let layer = derive(&mut doc).0.remove(0);
+		assert!(!layer.interactive && layer.wheel, "the wheel alone stays with the view");
+		doc.set_style(stage, "position:relative;width:400px;height:300px;pointer-events:none");
+		doc.set_style(page, "position:absolute;width:100px;height:100px;pointer-events:auto");
+		let layer = derive(&mut doc).0.remove(0);
+		assert!(layer.interactive, "pointer-events inherits and can be turned back on");
+		assert_eq!(layer.clip, None, "nothing clips it now");
+		assert!(layer.scrollbars);
+		doc.set_style(page, "position:absolute;width:100px;height:100px;scrollbar-width:none");
+		assert!(!derive(&mut doc).0[0].scrollbars, "scrollbar-width:none hides the view's bars");
+	}
+
+	#[test]
+	fn a_running_animation_fades_the_view() {
+		let (mut doc, _, page) = scene("width:100px;height:100px");
+		doc.update(0.0);
+		let fade = crate::anim::KeyframeSpec {
+			offset: None,
+			easing: None,
+			props:  vec![(crate::css::Property::Opacity, String::from(".2"))],
+		};
+		doc.animate(page, vec![fade.clone(), fade], crate::anim::Timing {
+			duration: 1000.0,
+			..crate::anim::Timing::default()
+		});
+		doc.update(100.0);
+		assert!((derive(&mut doc).0[0].alpha - 0.2).abs() < 1e-3);
+	}
+
+	#[test]
+	fn holes_cut_only_where_they_float_above_and_overlap() {
+		let (mut doc, stage, page) = scene("position:absolute;left:0;top:0;width:200px;height:200px");
+		let hole = |doc: &mut Document, css: &str| {
+			let node = doc.create(Tag::Div);
+			doc.set_style(node, css);
+			doc.set_native_hole(node, true);
+			doc.append(stage, node);
+			node
+		};
+		let over = hole(
+			&mut doc,
+			"position:absolute;left:150px;top:150px;width:100px;height:100px;border-radius:8px",
+		);
+		hole(&mut doc, "position:absolute;left:300px;top:0;width:50px;height:50px");
+		let under = hole(&mut doc, "position:absolute;left:10px;top:10px;width:40px;height:40px");
+		doc.set_style(
+			under,
+			"position:absolute;left:10px;top:10px;width:40px;height:40px;z-index:-1",
+		);
+		let (layers, holes) = derive(&mut doc);
+		let cut = &holes[layers[0].holes.clone()];
+		assert_eq!(cut.len(), 1, "the one beside it and the one under it do not cut");
+		assert_eq!(cut[0].rect, [150.0, 150.0, 100.0, 100.0]);
+		assert_eq!(cut[0].radius, [8.0; 4]);
+		// Over the same paint order, the mark alone decides.
+		doc.set_native_hole(over, false);
+		assert!(derive(&mut doc).0[0].holes.is_empty(), "unmarked, it cuts nothing");
+		doc.set_native_hole(over, true);
+		assert_eq!(derive(&mut doc).0[0].holes.len(), 1, "marked again, it cuts");
+		doc.set_style(page, "position:absolute;left:0;top:0;width:200px;height:200px;z-index:1");
+		let (layers, _) = derive(&mut doc);
+		assert!(layers[0].holes.is_empty(), "painting above them, nothing cuts it");
+		doc.remove(over);
+		assert!(!doc.is_native_hole(over), "a removed element is no hole");
+	}
+
+	#[test]
+	fn views_stack_in_paint_order() {
+		let (mut doc, stage, back) = scene("position:absolute;width:100px;height:100px;z-index:2");
+		let front = doc.create(Tag::Div);
+		doc.set_style(front, "position:absolute;width:100px;height:100px;z-index:1");
+		doc.append(stage, front);
+		doc.native_slot_or_embed(front, || Box::new(Pane));
+		let order = |doc: &mut Document| derive(doc).0.iter().map(|l| l.node).collect::<Vec<_>>();
+		assert_eq!(order(&mut doc), [front, back], "z-index, not embedding order");
+		doc.set_style(front, "position:absolute;width:100px;height:100px;z-index:3");
+		assert_eq!(order(&mut doc), [back, front]);
+		doc.set_style(back, "display:none");
+		let (layers, _) = derive(&mut doc);
+		assert_eq!(layers[0].node, back, "views whose element does not paint come first");
+		assert_eq!(layers[0].rect, None);
+	}
+
+	#[test]
+	fn a_uniform_scale_is_a_zoom_and_a_tilt_a_transform() {
+		let (mut doc, _, page) = scene(
+			"position:absolute;left:10px;top:20px;width:1280px;height:800px;transform-origin:0 \
+			 0;transform:scale(.25)",
+		);
+		let layer = derive(&mut doc).0.remove(0);
+		assert_eq!(layer.transform, None);
+		assert!((layer.zoom - 0.25).abs() < 1e-6);
+		assert_eq!(layer.size, [1280.0, 800.0], "the view keeps its layout size");
+		assert_eq!(layer.rect, Some([10.0, 20.0, 320.0, 200.0]));
+		doc.set_style(
+			page,
+			"position:absolute;width:400px;height:200px;transform:perspective(1400px) rotateY(-4deg)",
+		);
+		let layer = derive(&mut doc).0.remove(0);
+		assert!(layer.transform.is_some());
+		assert_eq!(layer.zoom, 1.0);
+		doc.set_style(page, "position:absolute;width:400px;height:200px;transform:scale(.5, .25)");
+		assert!(derive(&mut doc).0[0].transform.is_some(), "an uneven scale is no uniform zoom");
+	}
+
+	#[test]
+	fn reports_bubble_to_handlers() {
+		let mut app = App { ui: Ui::new(), log: Vec::new() };
+		let page = app.ui.create(Tag::Div);
+		let body = app.ui.body();
+		app.ui.append(body, page);
+		app.ui.on(body, EventKind::Native, |app: &mut App, ev| {
+			app.log.extend(ev.native::<u32>().copied());
+		});
+		assert!(Ui::native_event(&mut app, App::ui, page, Rc::new(7_u32)));
+		assert!(Ui::native_event(&mut app, App::ui, page, Rc::new("other")));
+		assert_eq!(app.log, [7], "handlers read the payloads they know");
+	}
+}

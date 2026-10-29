@@ -12,9 +12,10 @@
 //! ink bounds against the clips' bounding rect in the same space, grown by
 //! [`CULL_SLACK`].
 //!
-//! A fragment root ([`Document::set_fragment`]) paints its border-box
-//! content and descendants into its own [`gfx::Fragment`], in border-box
-//! local coordinates, recorded again only when something inside changed
+//! A fragment root ([`crate::retention::Recording::Fragment`]) paints its
+//! border-box content and descendants into its own [`gfx::Fragment`], in
+//! border-box local coordinates, recorded again only when something inside
+//! changed
 //! (a repaint in its subtree, its size, the device scale or an image it
 //! samples) and otherwise referenced as last recorded. Its own layer
 //! (opacity, transform, filters) and what it paints outside its border box
@@ -26,8 +27,8 @@
 //! there alike) and shows its newest recording, which the renderer is
 //! handed. Under a layer rastered at another scale than the device's, a
 //! nested root paints inline. A windowed root
-//! ([`Document::set_windowed_fragment`]) records only a window of its ink
-//! around what the clips around it show, so a tall one moved by layout (a
+//! ([`crate::retention::Recording::Windowed`]) records only a window of its
+//! ink around what the clips around it show, so a tall one moved by layout (a
 //! terminal block scrolling by) keeps its recording while the window still
 //! covers what shows, and is merely referenced at its new place.
 
@@ -372,7 +373,7 @@ impl<'a> Emitter<'a> {
 						&& root.is_none()
 						&& !self.selecting
 						&& !reaches(self.doc.node(node), geo.origin[1], &v)
-						&& !crate::glyph_effect::affects_subtree(self.doc, node)
+						&& !crate::extension::affects_subtree(self.doc, node)
 						&& flow_extent(self.doc, node).is_some_and(|[top, bottom]| {
 							geo.origin[1] + bottom < v.y || v.bottom() < geo.origin[1] + top
 						}) {
@@ -433,9 +434,10 @@ impl<'a> Emitter<'a> {
 	}
 
 	/// The index of the [`Item::Pop`] closing the [`Item::Push`] at `push`
-	/// when it opens a fragment root ([`Document::set_fragment`]) that paints
-	/// through a recording: its own space with its box at the local origin
-	/// and a border box of some size. `None` paints it inline.
+	/// when it opens a fragment root
+	/// ([`crate::retention::Recording::Fragment`]) that paints through a
+	/// recording: its own space with its box at the local origin and a border
+	/// box of some size. `None` paints it inline.
 	fn fragment_end(&self, plan: &Plan, push: usize) -> Option<usize> {
 		let Item::Push { node, space: Some(_), .. } = plan.items[push] else {
 			return None;
@@ -518,7 +520,7 @@ impl<'a> Emitter<'a> {
 	/// paints through its recording at a plain translation as far as the
 	/// paint order tells ([`super::Placement`]; its style tells the rest).
 	/// `None` when it paints inline, or composites in a layer of its own for
-	/// a clip of its own, typed effects or more than a translation.
+	/// a clip of its own or more than a translation.
 	fn placement(&self, plan: &Plan, push: usize) -> Option<super::Placement> {
 		self.fragment_end(plan, push)?;
 		let (Item::Push { node, geo, space: Some(space) }, Item::Box { geo: inner, .. }) =
@@ -526,8 +528,7 @@ impl<'a> Emitter<'a> {
 		else {
 			return None;
 		};
-		let plain = plan.geos[geo as usize].clip == plan.geos[inner as usize].clip
-			&& !self.doc.paint.has_effects(node);
+		let plain = plan.geos[geo as usize].clip == plan.geos[inner as usize].clip;
 		let at = plain
 			.then(|| geometry::as_translation(&plan.spaces[space as usize].transform))
 			.flatten()?;
@@ -644,9 +645,9 @@ impl<'a> Emitter<'a> {
 	/// into a new version. Clips around the root are left to where the
 	/// fragment is referenced; culling inside stops at its border box.
 	///
-	/// A windowed root ([`Document::set_windowed_fragment`]) whose shown part
-	/// `seen` (border-box local, the clips' bounds around it) is known
-	/// records only its window: what of its ink shows, grown by
+	/// A windowed root ([`crate::retention::Recording::Windowed`]) whose
+	/// shown part `seen` (border-box local, the clips' bounds around it) is
+	/// known records only its window: what of its ink shows, grown by
 	/// [`WINDOW_MARGIN`] when only the shown part moved past the last window
 	/// (the content as recorded), so moving it on re-places the recording.
 	/// Returns the recording with its window's origin in border-box space.
@@ -871,7 +872,7 @@ impl<'a> Emitter<'a> {
 		if look.hidden || !(if after { look.outline } else { look.decorated }) {
 			return;
 		}
-		let cull = self.cull && !doc.paint.has_effects(node) && cullable(doc, node, n);
+		let cull = self.cull && cullable(doc, node, n);
 		if let Some(v) = view.filter(|_| cull) {
 			let border = gfx::Rect::new(origin[0], origin[1], n.layout.width, n.layout.height);
 			if outside(&border.outset(look.spill as f32), &v) {
@@ -983,8 +984,8 @@ impl<'a> Emitter<'a> {
 			layer.transform = m;
 		}
 		layer.opacity = convert::opacity(style);
-		layer.shape = super::native::layer_shape(self, node, style, w, h);
-		super::native::filters(
+		layer.shape = super::filters::layer_shape(self.doc, node, style, w, h);
+		super::filters::filters(
 			self,
 			node,
 			style,
@@ -994,20 +995,11 @@ impl<'a> Emitter<'a> {
 			layer.bounds,
 			&mut layer.filters,
 		);
-		if let Some(effects) = doc.paint.effects.get(&node) {
-			layer.filters.extend(effects.filters.iter().cloned());
-			if effects.shape.is_some() {
-				layer.shape.clone_from(&effects.shape);
-			}
-			for image in &effects.images {
-				self.scene.retain_image(image);
-			}
-		}
 		// A `visibility: hidden` element paints no backdrop (its visible
 		// descendants still take its filters, opacity and mask).
 		if !convert::hidden(style) {
 			let backdrop_bounds = layer.shape.as_ref().map_or(border, gfx::ShapeSet::bounds);
-			super::native::filters(
+			super::filters::filters(
 				self,
 				node,
 				style,
@@ -1017,11 +1009,6 @@ impl<'a> Emitter<'a> {
 				backdrop_bounds,
 				&mut layer.backdrop,
 			);
-		}
-		if !convert::hidden(style)
-			&& let Some(effects) = doc.paint.effects.get(&node)
-		{
-			layer.backdrop.extend(effects.backdrop.iter().cloned());
 		}
 		if !layer.backdrop.is_empty() {
 			layer.backdrop_shape = Some((border, convert::radii(style, w, h)));
@@ -1161,26 +1148,22 @@ impl<'a> Emitter<'a> {
 		let source = self.canvas;
 		let propagated = source != doc.root();
 		let paints_canvas = node == doc.root() && propagated;
-		// Only a box glyph effects touch may anchor one: a probe spares
-		// scanning every effect for each box without text.
-		let affected = crate::glyph_effect::affects_subtree(doc, node);
+		// Only a box a reaching extension affects may anchor its ink: a probe
+		// spares asking for each box without text.
+		let affected = crate::extension::affects_subtree(doc, node);
 		let has_inline = n.layout.inline.is_some()
 			|| !n.layout.anonymous.is_empty()
-			|| (affected && crate::glyph_effect::has_effects(doc, node));
+			|| (affected && crate::extension::anchors_inline(doc, node));
 		let svg = n.tag() == Some(crate::Tag::Svg) && !n.children.is_empty();
-		let particles = look.particles;
-		let extension = look.extension && doc.paint.extensions.contains(node);
-		let content = n.painter.is_some() || has_inline || svg || particles || extension;
+		// Element extensions painting this style ([`crate::extension`]).
+		let extended = look.extensions;
+		let content = n.painter.is_some() || has_inline || svg || extended != 0;
 		if !(paints_canvas || look.decorated || look.outline || content || n.layout.symbol.is_some())
 		{
 			// Nothing of its own to paint.
 			return;
 		}
-		let cull = self.cull
-			&& !particles
-			&& !affected
-			&& !doc.paint.has_effects(node)
-			&& cullable(doc, node, n);
+		let cull = self.cull && extended == 0 && !affected && cullable(doc, node, n);
 		let clips = view;
 		let view = view.filter(|_| cull);
 		// Whether the box's decorations and outline may show.
@@ -1203,13 +1186,13 @@ impl<'a> Emitter<'a> {
 				widths:  [0.0; 4],
 				padding: [0.0; 4],
 			};
-			background::paint_background(self, &doc.node(source).style.computed, &canvas);
+			background::paint_background(self, source, &doc.node(source).style.computed, &canvas);
 		}
 		if own && look.decorated {
 			if part == Part::Whole {
 				paint_outer_shadows(self, style, &g);
 			}
-			paint_inner_decorations(self, style, &g, !(propagated && node == source));
+			paint_inner_decorations(self, node, style, &g, !(propagated && node == source));
 		}
 		if let Some(symbol) = n.layout.symbol {
 			self.marker_symbol(style, &g, symbol);
@@ -1237,15 +1220,8 @@ impl<'a> Emitter<'a> {
 				inner = Some(view.map_or(r, |v| v.intersect(&r)));
 			}
 		}
-		if extension {
-			doc.paint
-				.extensions
-				.paint(node, self.scene, origin, g.padding_box(), g.padding_radii());
-		}
-		if particles {
-			crate::particles::paint_css(doc, self.scene, node, style, g.content_box());
-		}
-		if let Some(painter) = n.painter.as_ref().map(Rc::clone) {
+		let painter = n.painter.as_ref().map(Rc::clone);
+		if extended != 0 || painter.is_some() {
 			let animate = Cell::new(false);
 			let wake = Cell::new(None);
 			let mut cx = PaintCx {
@@ -1267,7 +1243,12 @@ impl<'a> Emitter<'a> {
 				view: clips,
 				snap: self.snap,
 			};
-			painter(&mut cx);
+			if extended != 0 {
+				crate::extension::paint(&mut cx, extended);
+			}
+			if let Some(painter) = painter {
+				painter(&mut cx);
+			}
 			let wake = wake.get();
 			self.wakes.retain(|&(n, _)| n != node);
 			if animate.get() || wake.is_some_and(|at| at <= self.now) {
@@ -1433,14 +1414,10 @@ fn reaches(n: &Node, y: f32, view: &gfx::Rect) -> bool {
 
 /// Computes [`flow_extent`].
 fn measure_flow(doc: &Document, node: NodeId, n: &Node) -> Option<[f32; 2]> {
-	if node == doc.root()
-		|| n.painter.is_some()
-		|| doc.paint.has_effects(node)
-		|| matches!(n.style.computed.get(Property::StencilParticles), Value::Particles(Some(_)))
-	{
+	let look = Look::of_node(n);
+	if node == doc.root() || n.painter.is_some() || look.extensions != 0 {
 		return None;
 	}
-	let look = Look::of_node(n);
 	let l = &n.layout;
 	let mut out = if look.spill == u32::MAX {
 		[f32::NEG_INFINITY, f32::INFINITY]
@@ -1586,17 +1563,19 @@ fn on_grid(r: gfx::Rect, scale: f32) -> gfx::Rect {
 	gfx::Rect::new(x, y, right - x, bottom - y)
 }
 
-/// Paints box decorations of `style` over `g`: outer shadows, background (or
-/// the gradient rim), inset shadows and borders. `background` is false for
-/// the body when its background was propagated to the canvas.
+/// Paints box decorations of `node` (styled `style`) over `g`: outer
+/// shadows, background (or the gradient rim), inset shadows and borders.
+/// `background` is false for the body when its background was propagated to
+/// the canvas.
 pub fn paint_decorations(
 	e: &mut Emitter<'_>,
+	node: NodeId,
 	style: &ComputedStyle,
 	g: &BoxGeom,
 	background: bool,
 ) {
 	paint_outer_shadows(e, style, g);
-	paint_inner_decorations(e, style, g, background);
+	paint_inner_decorations(e, node, style, g, background);
 }
 
 /// Paints the outer box shadows of `style` around `g`.
@@ -1614,6 +1593,7 @@ fn paint_outer_shadows(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) 
 /// inset shadows and borders.
 fn paint_inner_decorations(
 	e: &mut Emitter<'_>,
+	node: NodeId,
 	style: &ComputedStyle,
 	g: &BoxGeom,
 	background: bool,
@@ -1623,7 +1603,7 @@ fn paint_inner_decorations(
 		if background::is_ring_mask(style) {
 			background::paint_ring(e, style, g);
 		} else {
-			background::paint_background(e, style, g);
+			background::paint_background(e, node, style, g);
 		}
 	}
 	if shadows.iter().any(|s| s.inset) {
@@ -1722,26 +1702,9 @@ fn paint_outline(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) {
 
 /// Paint extent of `node`'s subtree after its filters, in border-box space.
 pub fn ink(doc: &Document, node: NodeId) -> gfx::Rect {
-	let mut bounds = source_ink(doc, node);
 	let n = doc.node(node);
-	bounds =
-		super::native::filter_bounds(&n.style.computed, n.layout.width, n.layout.height, bounds);
-	let margin = doc
-		.paint
-		.effects
-		.get(&node)
-		.map_or_default(|e| gfx::filter_margin(&e.filters));
-	if margin > 0.0 {
-		bounds = bounds.outset(margin);
-	}
-	if let Some(effects) = doc.paint.effects.get(&node) {
-		for filter in &effects.filters {
-			if let gfx::Filter::SnapshotWarp { target, .. } = filter {
-				bounds = bounds.union(target);
-			}
-		}
-	}
-	bounds
+	let bounds = source_ink(doc, node);
+	super::filters::filter_bounds(&n.style.computed, n.layout.width, n.layout.height, bounds)
 }
 
 /// Source raster extent before this node's filters, in border-box space.
@@ -1749,11 +1712,11 @@ pub fn ink(doc: &Document, node: NodeId) -> gfx::Rect {
 /// during filter planning. Cached per content generation, which every change
 /// in the subtree bumps (scrolling included) and composite-only changes of
 /// the node keep; recomputed while changes wait for a build to bump it and
-/// where glyph effects reach (their ink moves with time).
+/// where a reaching element extension affects it (its ink moves with time).
 fn source_ink(doc: &Document, node: NodeId) -> gfx::Rect {
 	let n = doc.node(node);
 	let generation = n.paint.generation;
-	let current = doc.paint.flagged.is_empty() && !crate::glyph_effect::affects_subtree(doc, node);
+	let current = doc.paint.flagged.is_empty() && !crate::extension::affects_subtree(doc, node);
 	if current
 		&& let Some((cached, ink)) = n.paint.ink.get()
 		&& cached == generation
@@ -1775,17 +1738,15 @@ fn measure_ink(doc: &Document, node: NodeId, n: &Node) -> gfx::Rect {
 	if let Some((outset, ..)) = outline(style).filter(|(outset, ..)| *outset > 0.0) {
 		r = r.union(&gfx::Rect::new(0.0, 0.0, l.width, l.height).outset(outset));
 	}
-	if matches!(style.get(Property::StencilParticles), Value::Particles(Some(_))) {
+	let extended = Look::of_node(n).extensions;
+	if extended != 0 {
 		let content = BoxGeom::of(doc, node, [0.0; 2], [0.0; 2]).content_box();
-		if let Some(particles) = crate::particles::css_ink_bounds(doc, node, style, content) {
-			r = r.union(&particles);
+		if let Some(ink) = crate::extension::ink(doc, node, style, content, extended) {
+			r = r.union(&ink);
 		}
 	}
-	if let Some(shape) = super::native::source_bounds(style, l.width, l.height) {
+	if let Some(shape) = super::filters::source_bounds(style, l.width, l.height) {
 		r = r.union(&shape);
-	}
-	if let Some(shape) = doc.paint.effects.get(&node).and_then(|e| e.shape.as_ref()) {
-		r = r.union(&shape.bounds());
 	}
 	for inline in l.inline.iter().chain(&l.anonymous) {
 		let p = &inline.paragraph;
@@ -1799,11 +1760,11 @@ fn measure_ink(doc: &Document, node: NodeId, n: &Node) -> gfx::Rect {
 	}
 	let axes = convert::overflow_clip(style);
 	if axes[0] && axes[1] {
-		return crate::glyph_effect::capture_bounds(doc, node, r);
+		return crate::extension::ink_reach(doc, node, r);
 	}
 	if n.tag() == Some(crate::Tag::Svg) {
 		let r = super::svg::ink(doc, node).map_or(r, |content| r.union(&content));
-		return crate::glyph_effect::capture_bounds(doc, node, r);
+		return crate::extension::ink_reach(doc, node, r);
 	}
 	let mut stack: smallvec::SmallVec<[NodeId; 16]> =
 		doc.children(node).iter().rev().copied().collect();
@@ -1820,7 +1781,7 @@ fn measure_ink(doc: &Document, node: NodeId, n: &Node) -> gfx::Rect {
 		let child = geometry::map_rect(&m, &ink(doc, c));
 		r = r.union(&child);
 	}
-	crate::glyph_effect::capture_bounds(doc, node, r)
+	crate::extension::ink_reach(doc, node, r)
 }
 
 /// Snaps a CSS px coordinate to the device pixel grid.
@@ -1849,7 +1810,7 @@ mod tests {
 
 	use crate::{
 		Document, InlineStyle, InputEvent, Modifiers, NodeId, Pointer, PointerButton, PointerType,
-		ScrollPhase, Tag, Ui,
+		Retention, ScrollPhase, Tag, Ui,
 		css::{Length, Property as P, Value},
 		gfx,
 	};
@@ -2104,7 +2065,7 @@ mod tests {
 		let body = doc.body();
 		doc.append(body, sprite);
 		doc.append(body, other);
-		doc.set_fragment(sprite, true);
+		doc.set_retention(sprite, Retention::FRAGMENT);
 		let paints = Rc::new(Cell::new(0));
 		let count = Rc::clone(&paints);
 		doc.set_painter(
@@ -2529,7 +2490,7 @@ mod tests {
 		};
 		let view = el(&mut doc, body, "view");
 		let block = el(&mut doc, view, "block");
-		doc.set_windowed_fragment(block, true);
+		doc.set_retention(block, Retention::WINDOWED);
 		el(&mut doc, block, "spacer");
 		let strip = el(&mut doc, block, "strip");
 		el(&mut doc, strip, "ink");

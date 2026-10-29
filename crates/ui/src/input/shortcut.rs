@@ -4,18 +4,14 @@
 //! characters, then as the US key at its position on layouts typing another
 //! alphabet ([`Shortcut::pressed`]).
 
-use std::{fmt, str::FromStr};
+use std::{
+	fmt::{self, Write as _},
+	str::FromStr,
+};
 
 use smallvec::SmallVec;
 
-use super::{Key, Modifiers, Physical};
-
-/// The macOS key codes of F1–F20 (`kVK_F1`…), which every host reports its
-/// function keys as ([`Key::Other`]).
-const FUNCTION_KEYS: [u16; 20] = [
-	0x7a, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6d, 0x67, 0x6f, 0x69, 0x6b, 0x71, 0x6a,
-	0x40, 0x4f, 0x50, 0x5a,
-];
+use super::{Code, Key, Modifiers, Physical};
 
 /// Keycaps of the function keys, by number minus one.
 const FUNCTION_CAPS: [&str; 20] = [
@@ -24,63 +20,63 @@ const FUNCTION_CAPS: [&str; 20] = [
 ];
 
 /// Physical keys of the main block: name (W3C `code` in snake case),
-/// `kVK_ANSI_*` code and the US character, for the
-/// keycap.
-const PHYSICAL: [(&str, u16, char); 48] = [
-	("key_a", 0x00, 'a'),
-	("key_s", 0x01, 's'),
-	("key_d", 0x02, 'd'),
-	("key_f", 0x03, 'f'),
-	("key_h", 0x04, 'h'),
-	("key_g", 0x05, 'g'),
-	("key_z", 0x06, 'z'),
-	("key_x", 0x07, 'x'),
-	("key_c", 0x08, 'c'),
-	("key_v", 0x09, 'v'),
-	("intl_backslash", 0x0a, '§'),
-	("key_b", 0x0b, 'b'),
-	("key_q", 0x0c, 'q'),
-	("key_w", 0x0d, 'w'),
-	("key_e", 0x0e, 'e'),
-	("key_r", 0x0f, 'r'),
-	("key_y", 0x10, 'y'),
-	("key_t", 0x11, 't'),
-	("digit_1", 0x12, '1'),
-	("digit_2", 0x13, '2'),
-	("digit_3", 0x14, '3'),
-	("digit_4", 0x15, '4'),
-	("digit_6", 0x16, '6'),
-	("digit_5", 0x17, '5'),
-	("equal", 0x18, '='),
-	("digit_9", 0x19, '9'),
-	("digit_7", 0x1a, '7'),
-	("minus", 0x1b, '-'),
-	("digit_8", 0x1c, '8'),
-	("digit_0", 0x1d, '0'),
-	("bracket_right", 0x1e, ']'),
-	("key_o", 0x1f, 'o'),
-	("key_u", 0x20, 'u'),
-	("bracket_left", 0x21, '['),
-	("key_i", 0x22, 'i'),
-	("key_p", 0x23, 'p'),
-	("key_l", 0x25, 'l'),
-	("key_j", 0x26, 'j'),
-	("quote", 0x27, '\''),
-	("key_k", 0x28, 'k'),
-	("semicolon", 0x29, ';'),
-	("backslash", 0x2a, '\\'),
-	("comma", 0x2b, ','),
-	("slash", 0x2c, '/'),
-	("key_n", 0x2d, 'n'),
-	("key_m", 0x2e, 'm'),
-	("period", 0x2f, '.'),
-	("backquote", 0x32, '`'),
+/// code and the US character, for the keycap.
+const PHYSICAL: [(&str, Code, char); 48] = [
+	("key_a", Code::KeyA, 'a'),
+	("key_s", Code::KeyS, 's'),
+	("key_d", Code::KeyD, 'd'),
+	("key_f", Code::KeyF, 'f'),
+	("key_h", Code::KeyH, 'h'),
+	("key_g", Code::KeyG, 'g'),
+	("key_z", Code::KeyZ, 'z'),
+	("key_x", Code::KeyX, 'x'),
+	("key_c", Code::KeyC, 'c'),
+	("key_v", Code::KeyV, 'v'),
+	("intl_backslash", Code::IntlBackslash, '§'),
+	("key_b", Code::KeyB, 'b'),
+	("key_q", Code::KeyQ, 'q'),
+	("key_w", Code::KeyW, 'w'),
+	("key_e", Code::KeyE, 'e'),
+	("key_r", Code::KeyR, 'r'),
+	("key_y", Code::KeyY, 'y'),
+	("key_t", Code::KeyT, 't'),
+	("digit_1", Code::Digit1, '1'),
+	("digit_2", Code::Digit2, '2'),
+	("digit_3", Code::Digit3, '3'),
+	("digit_4", Code::Digit4, '4'),
+	("digit_6", Code::Digit6, '6'),
+	("digit_5", Code::Digit5, '5'),
+	("equal", Code::Equal, '='),
+	("digit_9", Code::Digit9, '9'),
+	("digit_7", Code::Digit7, '7'),
+	("minus", Code::Minus, '-'),
+	("digit_8", Code::Digit8, '8'),
+	("digit_0", Code::Digit0, '0'),
+	("bracket_right", Code::BracketRight, ']'),
+	("key_o", Code::KeyO, 'o'),
+	("key_u", Code::KeyU, 'u'),
+	("bracket_left", Code::BracketLeft, '['),
+	("key_i", Code::KeyI, 'i'),
+	("key_p", Code::KeyP, 'p'),
+	("key_l", Code::KeyL, 'l'),
+	("key_j", Code::KeyJ, 'j'),
+	("quote", Code::Quote, '\''),
+	("key_k", Code::KeyK, 'k'),
+	("semicolon", Code::Semicolon, ';'),
+	("backslash", Code::Backslash, '\\'),
+	("comma", Code::Comma, ','),
+	("slash", Code::Slash, '/'),
+	("key_n", Code::KeyN, 'n'),
+	("key_m", Code::KeyM, 'm'),
+	("period", Code::Period, '.'),
+	("backquote", Code::Backquote, '`'),
 ];
 
-/// Keys outside the main block by their `kVK_*` code: name, other accepted
-/// names, code, keycap. Every host reports a PC's Insert key as the Help
-/// key, which sat there on Apple's extended keyboards.
-const EDITING: [(&str, &[&str], u16, &str); 1] = [("insert", &["ins", "help"], 0x72, "Ins")];
+/// Keys outside the main block: name, other accepted names, code, keycap.
+/// Apple's Help key, which sat where a PC's Insert key does, reports
+/// Insert's code.
+const EDITING: [(&str, &[&str], Code, &str); 1] =
+	[("insert", &["ins", "help"], Code::Insert, "Ins")];
 
 /// Letters, sliced into keycaps.
 const LETTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -151,18 +147,18 @@ const NONE: Modifiers = Modifiers {
 };
 
 /// Modifier keys: the flag each sets, the name a tap of it goes by
-/// ([`Shortcut::tap`]), the `kVK_*` codes of its left and right keys, and
-/// its keycap. Hosts report a modifier key by the role it plays, as they do
-/// its flag: a PC's Ctrl key is `kVK_Command`, its flag `meta`.
-const MODIFIER_KEYS: [(Modifiers, &str, u16, u16, &str); 4] = [
-	(Modifiers { ctrl: true, ..NONE }, "ctrl", 0x3b, 0x3e, "⌃"),
-	(Modifiers { alt: true, ..NONE }, "alt", 0x3a, 0x3d, "⌥"),
-	(Modifiers { shift: true, ..NONE }, "shift", 0x38, 0x3c, "⇧"),
-	(Modifiers { meta: true, ..NONE }, "cmd", 0x37, 0x36, "⌘"),
+/// ([`Shortcut::tap`]), the codes of its left and right keys, and its
+/// keycap. Hosts report a modifier key by the role it plays, as they do its
+/// flag: a PC's Ctrl key is `MetaLeft`, its flag `meta`.
+const MODIFIER_KEYS: [(Modifiers, &str, Code, Code, &str); 4] = [
+	(Modifiers { ctrl: true, ..NONE }, "ctrl", Code::ControlLeft, Code::ControlRight, "⌃"),
+	(Modifiers { alt: true, ..NONE }, "alt", Code::AltLeft, Code::AltRight, "⌥"),
+	(Modifiers { shift: true, ..NONE }, "shift", Code::ShiftLeft, Code::ShiftRight, "⇧"),
+	(Modifiers { meta: true, ..NONE }, "cmd", Code::MetaLeft, Code::MetaRight, "⌘"),
 ];
 
 /// The [`MODIFIER_KEYS`] row of the key at `code`, on either side.
-fn modifier_key(code: u16) -> Option<(Modifiers, &'static str, u16, u16, &'static str)> {
+fn modifier_key(code: Code) -> Option<(Modifiers, &'static str, Code, Code, &'static str)> {
 	MODIFIER_KEYS
 		.iter()
 		.find(|&&(_, _, left, right, _)| code == left || code == right)
@@ -173,8 +169,8 @@ fn modifier_key(code: u16) -> Option<(Modifiers, &'static str, u16, u16, &'stati
 ///
 /// A character (the layout's
 /// character, case-folded: [`Key::Char`]), a named key, or a physical key
-/// ([`Key::Other`] with its `kVK_*` code: function keys and the main
-/// block's `digit_1`, `key_a`, `bracket_left`, …). A modifier named alone
+/// ([`Key::F`] for function keys, else [`Key::Other`] with its [`Code`]:
+/// the main block's `digit_1`, `key_a`, `bracket_left`, …). A modifier named alone
 /// (`cmd`, `shift`) is a tap of its key ([`Shortcut::tap`]): pressed and
 /// released with nothing else, which keymaps put in sequences of taps
 /// (`cmd>cmd`, ⌘ twice).
@@ -186,7 +182,8 @@ fn modifier_key(code: u16) -> Option<(Modifiers, &'static str, u16, u16, &'stati
 /// `backspace`, `delete`, `left`/`right`/`up`/`down`, `home`, `end`,
 /// `page_up`, `page_down`, `space`, `insert`), a physical key (`digit_1`,
 /// `key_a`, `minus`, `equal`, `bracket_left`, `quote`, `intl_backslash`, …: W3C
-/// `code` names in snake case) or `f1`–`f20`;
+/// `code` names in snake case; any other [`Code`] by its
+/// name so spelled: `caps_lock`, `numpad_enter`) or `f1`–`f20`;
 /// case-insensitive. Characters are what the
 /// layout types, never a US reading on a Latin layout: `ctrl+shift+2` is
 /// the key typing `2` with ⌃⇧ held, and `cmd+plus` needs a key typing `+`
@@ -198,13 +195,13 @@ fn modifier_key(code: u16) -> Option<(Modifiers, &'static str, u16, u16, &'stati
 ///
 /// # Example
 /// ```
-/// use stencil_ui::{Key, KeyPress, Modifiers, Physical, Shortcut};
+/// use stencil_ui::{Code, Key, KeyPress, Modifiers, Physical, Shortcut};
 /// let tab: Shortcut = "ctrl+shift+2".parse().unwrap();
 /// // Turkish Q: ⌃⇧2 reports `'`, from the key typing `2` alone.
 /// let press = KeyPress {
 /// 	key:      Key::Char('\''),
 /// 	mods:     Modifiers { ctrl: true, shift: true, ..Modifiers::default() },
-/// 	physical: Physical { code: Some(0x13), unshifted: Some('2') },
+/// 	physical: Physical { code: Code::Digit2, unshifted: Some('2') },
 /// };
 /// assert!(Shortcut::pressed(&press).any(|chord| chord == tab));
 /// assert_eq!(tab.caps(), ["⌃", "⇧", "2"]);
@@ -274,23 +271,21 @@ impl KeyPress {
 	/// non-Latin letter becomes its key's US character ([`KeyPress::us_char`];
 	/// upper case where Shift made the letter so), every other key stays.
 	pub fn latin_key(&self) -> Key {
-		match (&self.key, self.us_char()) {
+		match (self.key, self.us_char()) {
 			(Key::Char(c), Some(us)) if c.is_uppercase() => Key::Char(us.to_ascii_uppercase()),
 			(Key::Char(_), Some(us)) => Key::Char(us),
-			(key, _) => key.clone(),
+			(key, _) => key,
 		}
 	}
 }
 
 impl Physical {
-	/// What the key types alone on a US ANSI keyboard (`t` for
-	/// `kVK_ANSI_T`); `None` outside the main block or when the key is
-	/// unknown.
+	/// What the key types alone on a US ANSI keyboard (`t` for `KeyT`);
+	/// `None` outside the main block or when the key is unknown.
 	pub fn us(self) -> Option<char> {
-		let code = self.code?;
 		PHYSICAL
 			.iter()
-			.find(|&&(_, at, _)| at == code)
+			.find(|&&(_, at, _)| at == self.code)
 			.map(|&(.., us)| us)
 	}
 }
@@ -349,9 +344,9 @@ impl Shortcut {
 		let mods = Modifiers { right_alt: false, ..press.mods };
 		let Physical { code, unshifted } = press.physical;
 		let keys = [
-			code.map(Key::Other),
-			Some(fold(&press.key)),
-			unshifted.map(|c| fold(&Key::Char(c))),
+			(code != Code::Unidentified).then(|| Key::from(code)),
+			Some(fold(press.key)),
+			unshifted.map(|c| fold(Key::Char(c))),
 			press.us_char().map(Key::Char),
 		];
 		let mut chords = SmallVec::<[Self; 4]>::new();
@@ -378,12 +373,12 @@ impl Shortcut {
 			let held = Modifiers { right_alt: false, ..press.mods };
 			return if held == NONE { Self::tap(flag) } else { None };
 		}
-		let key = match (&press.key, press.us_char().or(press.physical.unshifted)) {
-			(Key::Char(_), Some(c)) => fold(&Key::Char(c)),
+		let key = match (press.key, press.us_char().or(press.physical.unshifted)) {
+			(Key::Char(_), Some(c)) => fold(Key::Char(c)),
 			(key, _) => fold(key),
 		};
 		if !matches!(key, Key::Char(_)) {
-			keycap(&key)?;
+			keycap(key)?;
 		}
 		Some(Self { key, mods: Modifiers { right_alt: false, ..press.mods } })
 	}
@@ -398,7 +393,7 @@ impl Shortcut {
 				.into_iter()
 				.filter_map(|(held, glyph)| held.then_some(glyph))
 				.collect();
-		caps.push(keycap(&self.key).unwrap_or("?"));
+		caps.push(keycap(self.key).unwrap_or("?"));
 		caps
 	}
 
@@ -425,23 +420,10 @@ impl Shortcut {
 	}
 }
 
-impl Key {
-	/// The modifier this key sets, for a modifier key on either side
-	/// ([`Key::Other`] at its `kVK_*` code, which hosts report by the
-	/// modifier's role: a PC's Ctrl key is ⌘'s); `None` for every other key,
-	/// Caps Lock and Fn among them.
-	pub fn modifier(&self) -> Option<Modifiers> {
-		let Self::Other(code) = *self else {
-			return None;
-		};
-		modifier_key(code).map(|(flag, ..)| flag)
-	}
-}
-
 /// `key` as bindings spell it: characters case-folded, a typed space the
 /// Space key.
-fn fold(key: &Key) -> Key {
-	match *key {
+fn fold(key: Key) -> Key {
+	match key {
 		Key::Char(' ') => Key::Space,
 		Key::Char(c) => {
 			let mut lower = c.to_lowercase();
@@ -450,37 +432,48 @@ fn fold(key: &Key) -> Key {
 				_ => Key::Char(c),
 			}
 		},
-		ref other => other.clone(),
+		other => other,
 	}
 }
 
+/// The W3C name of `code` in snake case, as bindings spell physical keys
+/// (`KeyA` is `key_a`, `Numpad1` is `numpad_1`).
+fn snake(code: Code) -> impl Iterator<Item = char> {
+	let mut prev = None;
+	code.name().chars().flat_map(move |c| {
+		let split = prev.is_some_and(|p: char| {
+			c.is_ascii_uppercase() || (c.is_ascii_digit() && !p.is_ascii_digit())
+		});
+		prev = Some(c);
+		split.then_some('_').into_iter().chain([c.to_ascii_lowercase()])
+	})
+}
+
 /// The keycap of `key`, when it has one.
-fn keycap(key: &Key) -> Option<&'static str> {
+fn keycap(key: Key) -> Option<&'static str> {
 	let slice = |set: &'static str, c: char| {
 		let upper = c.to_ascii_uppercase();
 		set.find(upper).map(|i| &set[i..i + upper.len_utf8()])
 	};
-	match *key {
+	match key {
 		Key::Char(c) if c.is_ascii_alphabetic() => slice(LETTERS, c),
 		Key::Char(c) if c.is_ascii_digit() => slice(DIGITS, c),
 		Key::Char(c) => SYMBOLS.iter().find(|&&(s, _)| s == c).map(|&(_, cap)| cap),
-		Key::Other(code) => match FUNCTION_KEYS.iter().position(|&f| f == code) {
-			Some(i) => Some(FUNCTION_CAPS[i]),
-			None => PHYSICAL
-				.iter()
-				.find(|&&(_, at, _)| at == code)
-				.and_then(|&(.., us)| keycap(&Key::Char(us)))
-				.or_else(|| {
-					EDITING
-						.iter()
-						.find(|&&(.., at, _)| at == code)
-						.map(|&(.., cap)| cap)
-				})
-				.or_else(|| modifier_key(code).map(|(.., cap)| cap)),
-		},
-		ref named => NAMED
+		Key::F(n) => FUNCTION_CAPS.get(usize::from(n).checked_sub(1)?).copied(),
+		Key::Other(code) => PHYSICAL
 			.iter()
-			.find(|(k, ..)| k == named)
+			.find(|&&(_, at, _)| at == code)
+			.and_then(|&(.., us)| keycap(Key::Char(us)))
+			.or_else(|| {
+				EDITING
+					.iter()
+					.find(|&&(.., at, _)| at == code)
+					.map(|&(.., cap)| cap)
+			})
+			.or_else(|| modifier_key(code).map(|(.., cap)| cap)),
+		named => NAMED
+			.iter()
+			.find(|&&(k, ..)| k == named)
 			.map(|&(.., cap)| cap),
 	}
 }
@@ -489,7 +482,7 @@ fn keycap(key: &Key) -> Option<&'static str> {
 fn parse_key(name: &str) -> Option<Key> {
 	let mut chars = name.chars();
 	if let (Some(c), None) = (chars.next(), chars.next()) {
-		return Some(fold(&Key::Char(c)));
+		return Some(fold(Key::Char(c)));
 	}
 	if name == "plus" {
 		return Some(Key::Char('+'));
@@ -498,7 +491,7 @@ fn parse_key(name: &str) -> Option<Key> {
 		.iter()
 		.find(|(_, canonical, aliases, _)| *canonical == name || aliases.contains(&name))
 	{
-		return Some(key.clone());
+		return Some(*key);
 	}
 	if let Some(&(_, code, _)) = PHYSICAL.iter().find(|&&(physical, ..)| physical == name) {
 		return Some(Key::Other(code));
@@ -509,9 +502,14 @@ fn parse_key(name: &str) -> Option<Key> {
 	{
 		return Some(Key::Other(code));
 	}
-	let n: usize = name.strip_prefix('f')?.parse().ok()?;
-	let code = FUNCTION_KEYS.get(n.checked_sub(1)?)?;
-	Some(Key::Other(*code))
+	if let Some(n) = name.strip_prefix('f').and_then(|n| n.parse().ok()) {
+		return Code::function_key(n).map(Key::F);
+	}
+	Code::ALL
+		.iter()
+		.copied()
+		.find(|&code| code != Code::Unidentified && snake(code).eq(name.chars()))
+		.map(Key::from)
 }
 
 /// The flag of `held` that modifier name `part` (lowercase) sets.
@@ -572,17 +570,16 @@ impl fmt::Display for Shortcut {
 		match self.key {
 			Key::Char('+') => f.write_str("plus"),
 			Key::Char(c) => write!(f, "{c}"),
+			Key::F(n) => write!(f, "f{n}"),
 			Key::Other(code) => {
-				if let Some(i) = FUNCTION_KEYS.iter().position(|&k| k == code) {
-					write!(f, "f{}", i + 1)
-				} else if let Some(&(name, ..)) = PHYSICAL.iter().find(|&&(_, at, _)| at == code) {
+				if let Some(&(name, ..)) = PHYSICAL.iter().find(|&&(_, at, _)| at == code) {
 					f.write_str(name)
 				} else if let Some(&(name, ..)) = EDITING.iter().find(|&&(.., at, _)| at == code) {
 					f.write_str(name)
 				} else if let Some((_, name, ..)) = modifier_key(code) {
 					f.write_str(name)
 				} else {
-					write!(f, "code{code}")
+					snake(code).try_for_each(|c| f.write_char(c))
 				}
 			},
 			ref named => {
@@ -610,8 +607,8 @@ mod tests {
 	}
 
 	/// The chords of a press of `key` at `code` typing `unshifted` alone.
-	fn chords(key: char, mods: Modifiers, code: u16, unshifted: char) -> Vec<String> {
-		let physical = Physical { code: Some(code), unshifted: Some(unshifted) };
+	fn chords(key: char, mods: Modifiers, code: Code, unshifted: char) -> Vec<String> {
+		let physical = Physical { code, unshifted: Some(unshifted) };
 		Shortcut::pressed(&KeyPress { key: Key::Char(key), mods, physical })
 			.map(|s| s.to_string())
 			.collect()
@@ -621,24 +618,27 @@ mod tests {
 	fn presses_try_the_physical_key_then_the_typed_then_the_unshifted_character() {
 		let cs = mods(true, false, true, false);
 		// US: ⌃⇧1 types `!` on the key typing `1`.
-		assert_eq!(chords('!', cs, 0x12, '1'), [
+		assert_eq!(chords('!', cs, Code::Digit1, '1'), [
 			"ctrl+shift+digit_1",
 			"ctrl+shift+!",
 			"ctrl+shift+1"
 		]);
 		// Turkish Q: ⌃⇧3 types `^` on the same key; never read as US ⇧6.
-		assert_eq!(chords('^', cs, 0x14, '3'), [
+		assert_eq!(chords('^', cs, Code::Digit3, '3'), [
 			"ctrl+shift+digit_3",
 			"ctrl+shift+^",
 			"ctrl+shift+3"
 		]);
 		// AZERTY: ⌘ on the key typing `&` alone.
-		assert_eq!(chords('&', mods(false, false, false, true), 0x12, '&'), ["cmd+digit_1", "cmd+&"]);
+		assert_eq!(chords('&', mods(false, false, false, true), Code::Digit1, '&'), [
+			"cmd+digit_1",
+			"cmd+&"
+		]);
 		// Letters fold; Shift stays held.
-		assert_eq!(chords('T', cs, 0x11, 't'), ["ctrl+shift+key_t", "ctrl+shift+t"]);
+		assert_eq!(chords('T', cs, Code::KeyT, 't'), ["ctrl+shift+key_t", "ctrl+shift+t"]);
 		// Either Option key; a typed space is the Space key.
 		let right = Modifiers { right_alt: true, ..mods(false, true, false, false) };
-		assert_eq!(chords('z', right, 0x06, 'z'), ["alt+key_z", "alt+z"]);
+		assert_eq!(chords('z', right, Code::KeyZ, 'z'), ["alt+key_z", "alt+z"]);
 		let space = KeyPress::new(Key::Char(' '), mods(true, false, false, false));
 		assert_eq!(Shortcut::pressed(&space).collect::<Vec<_>>(), [parse("ctrl+space")]);
 	}
@@ -648,24 +648,24 @@ mod tests {
 		let cmd = mods(false, false, false, true);
 		// Russian: ⌘ on the key typing `е` (US T), ⌘⇧ on the one typing `х`
 		// (US [).
-		assert_eq!(chords('е', cmd, 0x11, 'е'), ["cmd+key_t", "cmd+е", "cmd+t"]);
-		assert_eq!(chords('Х', mods(false, false, true, true), 0x21, 'х'), [
+		assert_eq!(chords('е', cmd, Code::KeyT, 'е'), ["cmd+key_t", "cmd+е", "cmd+t"]);
+		assert_eq!(chords('Х', mods(false, false, true, true), Code::BracketLeft, 'х'), [
 			"shift+cmd+bracket_left",
 			"shift+cmd+х",
 			"shift+cmd+["
 		]);
 		// Greek ⌃⇧ on the key typing `κ` (US K), as PCs report Ctrl.
-		assert_eq!(chords('Κ', mods(false, false, true, true), 0x28, 'κ'), [
+		assert_eq!(chords('Κ', mods(false, false, true, true), Code::KeyK, 'κ'), [
 			"shift+cmd+key_k",
 			"shift+cmd+κ",
 			"shift+cmd+k"
 		]);
 		// Latin layouts keep their own characters: AZERTY's `a` on US Q,
 		// Dvorak's `y` on US T, German `ü` on US [, Turkish `ı` on US I.
-		assert_eq!(chords('a', cmd, 0x0c, 'a'), ["cmd+key_q", "cmd+a"]);
-		assert_eq!(chords('y', cmd, 0x11, 'y'), ["cmd+key_t", "cmd+y"]);
-		assert_eq!(chords('ü', cmd, 0x21, 'ü'), ["cmd+bracket_left", "cmd+ü"]);
-		assert_eq!(chords('ı', cmd, 0x22, 'ı'), ["cmd+key_i", "cmd+ı"]);
+		assert_eq!(chords('a', cmd, Code::KeyQ, 'a'), ["cmd+key_q", "cmd+a"]);
+		assert_eq!(chords('y', cmd, Code::KeyT, 'y'), ["cmd+key_t", "cmd+y"]);
+		assert_eq!(chords('ü', cmd, Code::BracketLeft, 'ü'), ["cmd+bracket_left", "cmd+ü"]);
+		assert_eq!(chords('ı', cmd, Code::KeyI, 'ı'), ["cmd+key_i", "cmd+ı"]);
 		// Without a physical key there is no US reading.
 		let synthesized = KeyPress::new(Key::Char('е'), cmd);
 		assert_eq!(Shortcut::pressed(&synthesized).collect::<Vec<_>>(), [parse("cmd+е")]);
@@ -677,7 +677,7 @@ mod tests {
 		let press = KeyPress {
 			key:      Key::Char('е'),
 			mods:     cmd,
-			physical: Physical { code: Some(0x11), unshifted: Some('е') },
+			physical: Physical { code: Code::KeyT, unshifted: Some('е') },
 		};
 		let bound = [(parse("cmd+t"), "us"), (parse("cmd+е"), "russian")];
 		let first = Shortcut::pressed(&press).find_map(|chord| {
@@ -697,34 +697,52 @@ mod tests {
 		let press = |key, code, unshifted| KeyPress {
 			key,
 			mods: mods(false, false, false, true),
-			physical: Physical { code: Some(code), unshifted: Some(unshifted) },
+			physical: Physical { code, unshifted: Some(unshifted) },
 		};
-		assert_eq!(press(Key::Char('с'), 0x08, 'с').latin_key(), Key::Char('c'));
-		assert_eq!(press(Key::Char('С'), 0x08, 'с').latin_key(), Key::Char('C'));
-		assert_eq!(press(Key::Char('х'), 0x21, 'х').us_char(), Some('['));
-		assert_eq!(press(Key::Char('q'), 0x00, 'q').latin_key(), Key::Char('q'), "AZERTY Q on US A");
-		assert_eq!(press(Key::Char('ö'), 0x29, 'ö').us_char(), None);
-		assert_eq!(press(Key::Enter, 0x24, 'е').latin_key(), Key::Enter);
+		assert_eq!(press(Key::Char('с'), Code::KeyC, 'с').latin_key(), Key::Char('c'));
+		assert_eq!(press(Key::Char('С'), Code::KeyC, 'с').latin_key(), Key::Char('C'));
+		assert_eq!(press(Key::Char('х'), Code::BracketLeft, 'х').us_char(), Some('['));
+		assert_eq!(
+			press(Key::Char('q'), Code::KeyA, 'q').latin_key(),
+			Key::Char('q'),
+			"AZERTY Q on US A"
+		);
+		assert_eq!(press(Key::Char('ö'), Code::Semicolon, 'ö').us_char(), None);
+		assert_eq!(press(Key::Enter, Code::Enter, 'е').latin_key(), Key::Enter);
 	}
 
 	#[test]
 	fn recording_keeps_the_unshifted_character_and_taps_modifiers_released_alone() {
 		let record = |key, mods, code, unshifted| {
-			let physical = Physical { code: Some(code), unshifted };
+			let physical = Physical { code, unshifted };
 			Shortcut::recorded(&KeyPress { key, mods, physical }).map(|s| s.to_string())
 		};
 		let cs = mods(true, false, true, false);
 		// Turkish Q ⌃⇧2 types `'`: the binding names the digit, as the defaults
 		// do.
-		assert_eq!(record(Key::Char('\''), cs, 0x13, Some('2')).as_deref(), Some("ctrl+shift+2"));
-		assert_eq!(record(Key::Char('T'), cs, 0x11, Some('t')).as_deref(), Some("ctrl+shift+t"));
+		assert_eq!(
+			record(Key::Char('\''), cs, Code::Digit2, Some('2')).as_deref(),
+			Some("ctrl+shift+2")
+		);
+		assert_eq!(
+			record(Key::Char('T'), cs, Code::KeyT, Some('t')).as_deref(),
+			Some("ctrl+shift+t")
+		);
 		// Russian: the key typing `е` records as US T, which it matches on
 		// every layout.
-		assert_eq!(record(Key::Char('Е'), cs, 0x11, Some('е')).as_deref(), Some("ctrl+shift+t"));
-		assert_eq!(record(Key::Left, cs, 0x7b, None).as_deref(), Some("ctrl+shift+left"));
-		// ⌘ held alone (kVK_Command) names no key; released alone it taps.
-		assert_eq!(record(Key::Other(0x37), mods(false, false, false, true), 0x37, None), None);
-		assert_eq!(record(Key::Other(0x36), NONE, 0x36, None).as_deref(), Some("cmd"));
+		assert_eq!(
+			record(Key::Char('Е'), cs, Code::KeyT, Some('е')).as_deref(),
+			Some("ctrl+shift+t")
+		);
+		assert_eq!(
+			record(Key::Left, cs, Code::ArrowLeft, None).as_deref(),
+			Some("ctrl+shift+left")
+		);
+		// ⌘ held alone (MetaLeft) names no key; released alone it taps.
+		let meta = mods(false, false, false, true);
+		assert_eq!(record(Key::Other(Code::MetaLeft), meta, Code::MetaLeft, None), None);
+		let right = record(Key::Other(Code::MetaRight), NONE, Code::MetaRight, None);
+		assert_eq!(right.as_deref(), Some("cmd"));
 	}
 
 	#[test]
@@ -735,7 +753,8 @@ mod tests {
 		// Where only ⇧ types `+`, ⇧⌘ on it is not `cmd+plus`.
 		let bigger = parse("cmd+plus");
 		assert!(
-			!chords('+', mods(false, false, true, true), 0x15, '4').contains(&bigger.to_string())
+			!chords('+', mods(false, false, true, true), Code::Digit4, '4')
+				.contains(&bigger.to_string())
 		);
 	}
 
@@ -751,8 +770,9 @@ mod tests {
 	fn names_aliases_and_case_parse_to_one_shortcut_that_prints_back() {
 		assert_eq!(parse("Control+Option+Return"), parse("ctrl+alt+enter"));
 		assert_eq!(parse("Super+Arrow_Left"), parse("cmd+left"));
-		assert_eq!(parse("F5").key, Key::Other(0x60));
-		assert_eq!(parse("cmd+Digit_1").key, Key::Other(0x12));
+		assert_eq!(parse("F5").key, Key::F(5));
+		assert_eq!(parse("cmd+Digit_1").key, Key::Other(Code::Digit1));
+		assert_eq!(parse("caps_lock").key, Key::Other(Code::CapsLock));
 		for s in [
 			"ctrl+alt+shift+cmd+f12",
 			"cmd+/",
@@ -763,6 +783,8 @@ mod tests {
 			"cmd+plus",
 			"cmd+digit_1",
 			"ctrl+minus",
+			"alt+numpad_enter",
+			"shift+context_menu",
 		] {
 			assert_eq!(parse(s).to_string(), s);
 			assert_eq!(parse(&parse(s).to_string()), parse(s));
@@ -793,9 +815,9 @@ mod tests {
 		assert_eq!(parse("Command"), parse("cmd"));
 		assert_eq!(parse("cmd").caps(), ["⌘"]);
 		// Hosts report either ⌘ key (and a PC's Ctrl) as ⌘'s role.
-		let right = Shortcut { key: Key::Other(0x36), mods: NONE };
+		let right = Shortcut { key: Key::Other(Code::MetaRight), mods: NONE };
 		assert_eq!(right.tapped(), parse("cmd").tapped());
-		assert_eq!(Key::Other(0x39).modifier(), None, "Caps Lock taps nothing");
+		assert_eq!(Key::Other(Code::CapsLock).modifier(), None, "Caps Lock taps nothing");
 		// A modifier after others, or a chord, taps nothing; nor do several.
 		assert_eq!("shift+cmd".parse::<Shortcut>(), Err(ShortcutError::MissingKey));
 		assert_eq!(parse("cmd+t").tapped(), None);
@@ -815,13 +837,13 @@ mod tests {
 	#[test]
 	fn insert_is_the_help_keys_code_every_host_reports() {
 		assert_eq!(parse("shift+insert"), parse("Shift+Ins"));
-		assert_eq!(parse("ctrl+insert").key, Key::Other(0x72));
+		assert_eq!(parse("ctrl+insert").key, Key::Other(Code::Insert));
 		assert_eq!(parse("shift+insert").to_string(), "shift+insert");
 		assert_eq!(parse("shift+insert").caps(), ["⇧", "Ins"]);
 		let press = KeyPress {
-			key:      Key::Other(0x72),
+			key:      Key::Other(Code::Insert),
 			mods:     mods(false, false, true, false),
-			physical: Physical { code: Some(0x72), unshifted: None },
+			physical: Physical { code: Code::Insert, unshifted: None },
 		};
 		assert!(Shortcut::pressed(&press).any(|chord| chord == parse("shift+insert")));
 	}

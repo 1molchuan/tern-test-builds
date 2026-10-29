@@ -45,7 +45,7 @@ use super::{
 	text,
 };
 use crate::{
-	AttrValue, ComputedStyle, Document, Node as DomNode, NodeId, NodeKind, Tag,
+	AccessibleText, AttrValue, ComputedStyle, Document, Node as DomNode, NodeId, NodeKind, Tag,
 	css::{Keyword, Property},
 	gfx,
 	input::{self, edit::EditState},
@@ -182,10 +182,10 @@ pub(super) fn layer(style: &ComputedStyle) -> bool {
 		|| paint::has_transform(style)
 }
 
-/// Whether exposed element `n` (a `tag`) may be a space root: it clips its
-/// content (as scroll containers do) or is a [`layer`], and has no text runs
-/// of its own.
-fn spaced(n: &DomNode, tag: Tag) -> bool {
+/// Whether exposed element `n` (a `tag`, with [`super::AccessibleContent`]
+/// when `content`) may be a space root: it clips its content (as scroll
+/// containers do) or is a [`layer`], and has no text runs of its own.
+fn spaced(n: &DomNode, tag: Tag, content: bool) -> bool {
 	let style = &n.style.computed;
 	([Property::OverflowX, Property::OverflowY]
 		.into_iter()
@@ -193,6 +193,7 @@ fn spaced(n: &DomNode, tag: Tag) -> bool {
 		|| layer(style))
 		&& !tag.is_text_field()
 		&& n.input.edit.is_none()
+		&& !content
 }
 
 /// Whether element `n` sets a `perspective`: it places its transformed
@@ -1324,6 +1325,11 @@ impl Walk<'_> {
 			matches!(style.keyword(Property::Visibility), Some(Keyword::Hidden | Keyword::Collapse));
 		let focusable = input::focusable(doc, id);
 		let edit = n.input.edit.as_deref();
+		let content = if edit.is_none() && !tag.is_text_field() {
+			doc.a11y.content(id)
+		} else {
+			None
+		};
 		let role = if invisible || matches!(tag, Tag::Html | Tag::Body) {
 			None
 		} else if let Some(edit) = edit
@@ -1335,11 +1341,14 @@ impl Walk<'_> {
 			} else {
 				Role::TextInput
 			})
+		} else if content.is_some() && n.attr(names.role).is_none() {
+			// Painted text reads as a read-only text area, as a terminal's does.
+			Some(Role::MultilineTextInput)
 		} else {
 			self.role(id, n, tag, listeners, focusable, inner)
 		};
 		// Registered before its frame, bounds and content are placed.
-		let rootable = role.is_some() && spaced(n, tag);
+		let rootable = role.is_some() && spaced(n, tag, content.is_some());
 		if rootable && let Some(space) = self.root(id, n) {
 			self.cache.scratch.roots.insert(id, space);
 		}
@@ -1375,6 +1384,11 @@ impl Walk<'_> {
 			self.field(&mut node, id, n, role, disabled, &mut runs);
 		} else if let Some(edit) = edit {
 			walked = self.edit(&mut node, id, edit, disabled, inner, moved, force, &mut runs);
+		} else if let Some(content) = content {
+			node.set_read_only();
+			let mut window = content.text(doc);
+			window.clamp_selection();
+			self.window(&mut node, id, &window, &mut runs);
 		} else if !skipped && !roles::leaf(role) && !matches!(tag, Tag::Img | Tag::Svg | Tag::Hr) {
 			self.children(id, inner, moved, force);
 			walked = true;
@@ -1717,21 +1731,34 @@ impl Walk<'_> {
 			self.children(id, ctx, moved, force);
 			return true;
 		};
-		let mut runs = std::mem::take(&mut self.cache.scratch.runs);
-		text::edit_runs(window, &mut runs);
-		node.set_value(window.text.as_str());
-		let base = text::edit_base(window);
-		node.set_text_selection(text::selection(&window.text, id, &runs, base, window.selection));
 		if !disabled {
 			node.add_action(Action::SetTextSelection);
 			if !read_only {
 				node.add_action(Action::ReplaceSelectedText);
 			}
 		}
+		self.window(node, id, window, out);
+		false
+	}
+
+	/// Text window `window` of element `id` (an edit context's, or its
+	/// [`super::AccessibleContent`]'s) as `node`'s value and selection and
+	/// its text runs (into `out`).
+	fn window(
+		&mut self,
+		node: &mut Node,
+		id: NodeId,
+		window: &AccessibleText,
+		out: &mut Vec<(AkId, Node)>,
+	) {
+		let mut runs = std::mem::take(&mut self.cache.scratch.runs);
+		text::edit_runs(window, &mut runs);
+		node.set_value(window.text.as_str());
+		let base = text::edit_base(window);
+		node.set_text_selection(text::selection(&window.text, id, &runs, base, window.selection));
 		let m = self.matrix(id);
 		text::push_edit_runs(self.doc, id, window, &runs, &m, out, &mut self.cache.scratch.kids);
 		self.cache.scratch.runs = runs;
-		false
 	}
 
 	/// Element `id`'s frame (it has a box). A space root's leaves its scroll

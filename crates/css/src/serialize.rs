@@ -33,14 +33,12 @@ use cssparser::{serialize_identifier, serialize_string};
 use stencil_color::Rgba;
 
 use crate::{
-	AttrOp, AttrSelector, BackgroundExtension, BgRepeat, BgSize, ColorAnchor, ColorField, ColorStop,
-	Combinator, Compound, ContentItem, CssWide, DeclValue, Declaration, FilterFn, FitMode,
-	FitTarget, Follow, FontFamily, GenericFamily, GridLine, Image, InsetRect, Keyword, Length,
-	LinearDirection, LinearGradient, MediaQuery, MeshGradient, MeshVertex, Nth, ParticleKind,
-	Particles, PerimeterGradient, Position, Property, PseudoClass, PseudoElement, RadialGradient,
-	RadialShape, RadialSize, RepeatStyle, RoundRect, Selector, Shadow, ShapeUnion,
-	SnapshotTransition, StepPosition, TextEffect, TextFit, TimingFunction, TrackSize, TransformFn,
-	TransitionTarget, Value,
+	AttrOp, AttrSelector, BgRepeat, BgSize, ColorStop, Combinator, Compound,
+	ContentItem, CssWide, DeclValue, Declaration, FilterFn, FitMode, FitTarget, FontFamily,
+	GenericFamily, GridLine, Image, InsetRect, Keyword, Length, LinearDirection, LinearGradient,
+	MediaQuery, Nth, Position, Property, PseudoClass, PseudoElement, RadialGradient, RadialShape,
+	RadialSize, RepeatStyle, Selector, Shadow, StepPosition, Syntax, TextFit,
+	TimingFunction, TrackSize, TransformFn, TransitionTarget, Value,
 };
 
 // ---------------------------------------------------------------------------
@@ -399,61 +397,6 @@ impl Display for RadialGradient {
 	}
 }
 
-/// `anchor(color, x y, radius [, ax ay, fx fy, px py])`; the motion tail is
-/// omitted when it is all zero.
-impl Display for ColorAnchor {
-	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-		let [x, y] = &self.position;
-		write!(f, "anchor({}, {x} {y}, {}", CssColor(self.color), self.radius)?;
-		let still = self.amplitude == [Length::ZERO, Length::ZERO]
-			&& self.frequency == [0.0; 2]
-			&& self.phase == [0.0; 2];
-		if !still {
-			let [ax, ay] = &self.amplitude;
-			let [fx, fy] = self.frequency;
-			let [px, py] = self.phase;
-			write!(f, ", {ax} {ay}, {fx} {fy}, {px} {py}")?;
-		}
-		f.write_str(")")
-	}
-}
-
-/// `color-field(anchor(…), …)`.
-impl Display for ColorField {
-	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-		write!(f, "color-field({})", Sep(&self.anchors, ", "))
-	}
-}
-
-/// `vertex(color, x y)`.
-impl Display for MeshVertex {
-	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-		let [x, y] = &self.position;
-		write!(f, "vertex({}, {x} {y})", CssColor(self.color))
-	}
-}
-
-/// `mesh-gradient(vertices(…), triangles(triangle(i j k), …))`.
-impl Display for MeshGradient {
-	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-		write!(f, "mesh-gradient(vertices({}), triangles(", Sep(&self.vertices, ", "))?;
-		for (n, [i, j, k]) in self.triangles.iter().enumerate() {
-			if n > 0 {
-				f.write_str(", ")?;
-			}
-			write!(f, "triangle({i} {j} {k})")?;
-		}
-		f.write_str("))")
-	}
-}
-
-/// `perimeter-gradient(radius, phase, stops…)`.
-impl Display for PerimeterGradient {
-	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-		write!(f, "perimeter-gradient({}, {}, {})", self.radius, self.phase, Sep(&self.stops, ", "))
-	}
-}
-
 /// `none`, `url(…)` or an image function.
 impl Display for Image {
 	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -462,9 +405,15 @@ impl Display for Image {
 			Self::Url(u) => write!(f, "{}", Url(u)),
 			Self::Linear(g) => write!(f, "{g}"),
 			Self::Radial(g) => write!(f, "{g}"),
-			Self::ColorField(c) => write!(f, "{c}"),
-			Self::Mesh(m) => write!(f, "{m}"),
-			Self::Perimeter(p) => write!(f, "{p}"),
+			Self::Registered { id, args } => write!(f, "{}({})", id.name(), Sep(args, " ")),
+			Self::Paint { source, args } => {
+				f.write_str("paint(")?;
+				f.write_str(source.name())?;
+				for arg in args.iter() {
+					write!(f, ", {arg}")?;
+				}
+				f.write_str(")")
+			},
 		}
 	}
 }
@@ -538,54 +487,11 @@ fn write_list<T: Display>(items: &[T], sep: &'static str, f: &mut Formatter<'_>)
 }
 
 /// The filter function (`blur(4px)`, `drop-shadow(1px 2px red)`, `url(…)`,
-/// the native ones with their optional arguments omitted at defaults).
+/// a registered one as `name(args…)`).
 impl Display for FilterFn {
 	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
 		match self {
-			Self::AnalyticLens { band, strength: [r, g, b], pre_blur } => {
-				write!(f, "analytic-lens({band}, {r} {g} {b}")?;
-				if *pre_blur != Length::ZERO {
-					write!(f, ", {pre_blur}")?;
-				}
-				f.write_str(")")
-			},
-			Self::Ripple { center: [x, y], amplitude, frequency, decay, speed } => {
-				write!(f, "ripple({x} {y}, {amplitude}, {frequency}, {decay}, {speed})")
-			},
-			Self::ColorMatrix(rows) => {
-				f.write_str("color-matrix(")?;
-				for (i, row) in rows.iter().enumerate() {
-					if i > 0 {
-						f.write_str(" ")?;
-					}
-					write!(f, "{}", Sep(row, " "))?;
-				}
-				f.write_str(")")
-			},
-			Self::Monochrome { ink, knockout, stroke } => {
-				f.write_str("monochrome(")?;
-				match ink {
-					Some(c) => write!(f, "{}", CssColor(*c))?,
-					None => f.write_str("currentcolor")?,
-				}
-				if *knockout != 1.0 || *stroke != Length::ZERO {
-					write!(f, " {knockout}")?;
-				}
-				if *stroke != Length::ZERO {
-					write!(f, " {stroke}")?;
-				}
-				f.write_str(")")
-			},
-			Self::VariableBlur { sigma, mask } => write!(f, "variable-blur({sigma}, {mask})"),
-			Self::SnapshotWarp { progress, target, curvature } => {
-				write!(f, "snapshot-warp({progress}, {}", Sep(target, " "))?;
-				if *curvature != 0.35 {
-					write!(f, ", {curvature}")?;
-				}
-				f.write_str(")")
-			},
-			Self::Dissolve { progress, seed: 0 } => write!(f, "dissolve({progress})"),
-			Self::Dissolve { progress, seed } => write!(f, "dissolve({progress}, {seed})"),
+			Self::Registered { id, args } => write!(f, "{}({})", id.name(), Sep(args, " ")),
 			Self::Blur(l) => write!(f, "blur({l})"),
 			Self::Brightness(n) => write!(f, "brightness({n})"),
 			Self::Contrast(n) => write!(f, "contrast({n})"),
@@ -737,25 +643,6 @@ impl Display for TransitionTarget {
 // Native extensions
 // ---------------------------------------------------------------------------
 
-/// `round-rect(x y width height / radius [/ exponent])`; the default
-/// exponent 2 is omitted.
-impl Display for RoundRect {
-	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-		write!(f, "round-rect({} / {}", Sep(&self.rect, " "), self.radius)?;
-		if self.exponent != 2.0 {
-			write!(f, " / {}", self.exponent)?;
-		}
-		f.write_str(")")
-	}
-}
-
-/// `shape-union(smoothness, round-rect(…), …)`.
-impl Display for ShapeUnion {
-	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-		write!(f, "shape-union({}, {})", self.smoothness, Sep(&self.shapes, ", "))
-	}
-}
-
 /// `text-fit` in grammar order; the default `consistent` is omitted.
 impl Display for TextFit {
 	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -773,78 +660,6 @@ impl Display for TextFit {
 			write!(f, " {}%", limit * 100.0)?;
 		}
 		Ok(())
-	}
-}
-
-/// The effect keyword.
-impl Display for TextEffect {
-	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-		f.write_str(match self {
-			Self::None => "none",
-			Self::Reveal => "reveal",
-			Self::Morph => "morph",
-			Self::Numeric => "numeric",
-		})
-	}
-}
-
-/// The transition keyword.
-impl Display for SnapshotTransition {
-	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-		f.write_str(match self {
-			Self::None => "none",
-			Self::Fade => "fade",
-			Self::Blur => "blur",
-			Self::WipeLeft => "wipe-left",
-			Self::WipeRight => "wipe-right",
-			Self::WipeUp => "wipe-up",
-			Self::WipeDown => "wipe-down",
-			Self::Genie => "genie",
-			Self::Poof => "poof",
-		})
-	}
-}
-
-/// `none` or `mirror`.
-impl Display for BackgroundExtension {
-	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-		f.write_str(match self {
-			Self::None => "none",
-			Self::Mirror => "mirror",
-		})
-	}
-}
-
-/// The distribution keyword.
-impl Display for ParticleKind {
-	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-		f.write_str(match self {
-			Self::Poof => "poof",
-			Self::Sparks => "sparks",
-			Self::Confetti => "confetti",
-		})
-	}
-}
-
-/// `particles(kind, seed, count, lifetime, gravity)`.
-impl Display for Particles {
-	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-		write!(
-			f,
-			"particles({}, {}, {}, {}, {})",
-			self.kind,
-			self.seed,
-			self.count,
-			Secs(self.lifetime),
-			self.gravity
-		)
-	}
-}
-
-/// `follow(frequency damping response)`.
-impl Display for Follow {
-	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-		write!(f, "follow({} {} {})", self.frequency, self.damping, self.response)
 	}
 }
 
@@ -875,6 +690,9 @@ impl Display for Value {
 
 /// A bare number as `property` stores it (e.g. `10px` for `width`).
 fn write_number(n: f32, property: Option<Property>, f: &mut Formatter<'_>) -> fmt::Result {
+	if let Some(Syntax::Angle) = property.and_then(Property::syntax) {
+		return write!(f, "{}", Deg(n));
+	}
 	match property.and_then(|p| p.number_value(n)) {
 		Some(Value::Number(n)) => write!(f, "{n}"),
 		None => write!(f, "{n}"),
@@ -897,15 +715,8 @@ fn write_value(value: &Value, property: Option<Property>, f: &mut Formatter<'_>)
 		Value::Time(t) => write!(f, "{}", Secs(*t)),
 		Value::LengthPair([a, b]) => write!(f, "{a} {b}"),
 		Value::NumberPair([a, b]) => write!(f, "{a} {b}"),
-		Value::Rect(r) => write!(f, "{}", Sep(r, " ")),
-		Value::ShapeUnion(None) | Value::Particles(None) | Value::Follow(None) => f.write_str("none"),
-		Value::ShapeUnion(Some(s)) => write!(f, "{s}"),
-		Value::TextEffect(e) => write!(f, "{e}"),
 		Value::TextFit(fit) => write!(f, "{fit}"),
-		Value::SnapshotTransition(t) => write!(f, "{t}"),
-		Value::BackgroundExtension(e) => write!(f, "{e}"),
-		Value::Particles(Some(p)) => write!(f, "{p}"),
-		Value::Follow(Some(p)) => write!(f, "{p}"),
+		Value::Native(v) => write!(f, "{v}"),
 		Value::Wide(w) => write!(f, "{w}"),
 		Value::Keyword(k) => write!(f, "{k}"),
 		Value::Length(l) => write!(f, "{l}"),
@@ -999,6 +810,7 @@ fn write_value(value: &Value, property: Option<Property>, f: &mut Formatter<'_>)
 			Ok(())
 		},
 		Value::Str(s) => write!(f, "{}", Quoted(s)),
+		Value::Ident(name) => write!(f, "{}", Ident(name)),
 	}
 }
 
@@ -1129,14 +941,21 @@ impl Display for Nth {
 /// `::name`.
 impl Display for PseudoElement {
 	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-		f.write_str(match self {
+		let text = match self {
 			Self::Before => "::before",
 			Self::After => "::after",
 			Self::Placeholder => "::placeholder",
 			Self::Selection => "::selection",
 			Self::Marker => "::marker",
 			Self::WebkitScrollbar => "::-webkit-scrollbar",
-		})
+			Self::SpellingError => "::spelling-error",
+			Self::Highlight(name) => {
+				f.write_str("::highlight(")?;
+				cssparser::serialize_identifier(&name.name(), f)?;
+				")"
+			},
+		};
+		f.write_str(text)
 	}
 }
 
@@ -1312,7 +1131,7 @@ mod tests {
 
 	#[test]
 	fn initial_values_round_trip() {
-		for &p in Property::LONGHANDS {
+		for &p in Property::BUILTIN_LONGHANDS {
 			if let Some(css) = p.initial_css()
 				&& parse_value(p, css).is_ok()
 			{
@@ -1397,9 +1216,6 @@ mod tests {
 		assert!(parse_value(Property::TextFit, "shrink -5%").is_err());
 		all(Property::Zoom, &["normal", "150%", "0.5"]);
 		all(Property::TabSize, &["4", "20px"]);
-		all(Property::StencilProgress, &["0.25", "-1"]);
-		all(Property::StencilSquash, &["0.1"]);
-		all(Property::StencilTextStagger, &["0.04"]);
 		assert_eq!(Value::Number(10.0).css(Property::Width).to_string(), "10px");
 		assert_eq!(
 			Value::Integer(4)
@@ -1443,6 +1259,7 @@ mod tests {
 			"hsl(from red calc(h + 30) s l)",
 		]);
 		all(Property::CaretColor, &["auto", "#00ff00"]);
+		all(Property::AccentColor, &["auto", "#3d6fff"]);
 		assert_eq!(CssColor(Rgba::new(1.0, 0.0, 0.0, 1.0)).to_string(), "#ff0000");
 		assert_eq!(CssColor(Rgba::new(0.0, 0.0, 0.0, 0.5)).to_string(), "rgb(0 0 0 / 0.5)");
 		assert_eq!(CssColor(Rgba::TRANSPARENT).to_string(), "#00000000");
@@ -1496,11 +1313,6 @@ mod tests {
 			"radial-gradient(circle closest-corner at 10% 10%, red, blue)",
 			"repeating-radial-gradient(farthest-side at 30% 40%, red, blue 10px)",
 			"linear-gradient(red, blue), url(x.svg), none",
-			"color-field(anchor(red, 10px 20px, 30px), anchor(#00f, 50% 50%, 40px, 5px 6px, 1 2, 0.5 \
-			 0.25))",
-			"mesh-gradient(vertices(vertex(red, 0px 0px), vertex(blue, 100% 0px), vertex(green, 0px \
-			 100%)), triangles(triangle(0 1 2)))",
-			"perimeter-gradient(12px, 0.25, red, blue 50%, red)",
 		]);
 		all(Property::MaskImage, &["linear-gradient(black, transparent)"]);
 		all(Property::ListStyleImage, &["url(x.png)", "none", "linear-gradient(red, blue)"]);
@@ -1584,19 +1396,6 @@ mod tests {
 			"drop-shadow(1px 2px 3px red) drop-shadow(0 0 blue) drop-shadow(1px 1px)",
 			"url(#f) blur()",
 			"brightness() hue-rotate()",
-		]);
-		all(Property::BackdropFilter, &[
-			"analytic-lens(10px, 1px 2px -3px)",
-			"analytic-lens(10px, 1px 2px 3px, 2px)",
-			"ripple(50% 50%, 4px, 10, 2, 300)",
-			"color-matrix(1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0)",
-			"variable-blur(10px, linear-gradient(black, transparent))",
-			"variable-blur(4px, url(mask.png))",
-			"snapshot-warp(0.5, 10px 20px 30px 40px)",
-			"snapshot-warp(0.5, 10px 20px 30px 40px, -0.2)",
-			"dissolve(0.3)",
-			"dissolve(0.3, 42)",
-			"blur(2px) analytic-lens(1px, 0 0 0)",
 		]);
 	}
 
@@ -1688,40 +1487,6 @@ mod tests {
 			"caret(0.4s, 0.2s, 0.1s)",
 			"caret(400ms, 0s, 0s)",
 		]);
-		all(Property::StencilTime, &["1.5s", "-2s"]);
-		all(Property::StencilTextDuration, &["200ms"]);
-		all(Property::StencilSnapshotDuration, &["0s"]);
-		all(Property::StencilTextOffset, &["10px 20%"]);
-		all(Property::StencilFollowTarget, &["calc(100% - 4px) 0"]);
-		all(Property::StencilTextScale, &["1 1.5"]);
-		all(Property::StencilTextBlur, &["2px"]);
-		all(Property::StencilSnapshotTarget, &["1px 2px 30px 40px"]);
-		all(Property::StencilShape, &[
-			"none",
-			"shape-union(4px, round-rect(0px 0px 100px 50px / 8px), round-rect(10% 10% 20px 20px / \
-			 4px / 4))",
-			"shape-union(0px, round-rect(calc(100% - 10px) 0px 10px 10px / 2px))",
-		]);
-		all(Property::StencilTextEffect, &["none", "reveal", "morph", "numeric"]);
-		all(Property::StencilSnapshotTransition, &[
-			"none",
-			"fade",
-			"blur",
-			"wipe-left",
-			"wipe-right",
-			"wipe-up",
-			"wipe-down",
-			"genie",
-			"poof",
-		]);
-		all(Property::StencilBackgroundExtension, &["none", "mirror"]);
-		all(Property::StencilParticles, &[
-			"none",
-			"particles(confetti, 4294967295, 30)",
-			"particles(sparks, 1, 2, 0.5s, -10)",
-			"particles(poof, 0, 1, 2s, 0)",
-		]);
-		all(Property::StencilFollow, &["none", "follow(2 0.5 -1)", "follow(0.1 0 0)"]);
 		all(Property::StencilTextSnap, &["pixel"]);
 		all(Property::StencilFontThicken, &["none", "0", "120", "255"]);
 	}

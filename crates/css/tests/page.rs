@@ -296,7 +296,7 @@ fn specificity_follows_selectors_4() {
 
 #[test]
 fn every_initial_value_parses() {
-	for property in Property::LONGHANDS {
+	for property in Property::BUILTIN_LONGHANDS {
 		assert!(property.initial().is_some(), "initial value of {} does not parse", property.name());
 	}
 }

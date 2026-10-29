@@ -580,7 +580,7 @@ impl Style<'_> {
 		let inline = node.inline.get_or_insert_default();
 		let changed = f(inline);
 		if changed {
-			self.doc.styles.register_inline_glyph_effects(inline);
+			self.doc.styles.declare_inline(inline);
 		}
 		if inline.is_empty() {
 			node.inline = None;

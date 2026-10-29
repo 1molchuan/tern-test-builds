@@ -25,8 +25,8 @@
 //! each side and is skipped again past two, so a viewport moving a little
 //! lays nothing out.
 //! Transforms are ignored: boxes are placed by layout offsets and scroll
-//! alone (the one transform moving content, `-stencil-follow`, is a
-//! paint-only spring).
+//! alone (element extension transforms, such as `stencil-effects`'
+//! `-stencil-follow`, move content at paint only).
 
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;

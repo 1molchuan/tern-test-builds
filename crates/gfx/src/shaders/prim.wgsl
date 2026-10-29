@@ -46,16 +46,18 @@ fn vs_fill(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Fi
 	return o;
 }
 
+// `paint_main` follows this file: the built-in paints (prim_paint.wgsl), or
+// a registered paint kind's own for its pipeline.
 fn paint(pr: Prim, p: vec2f, fp: vec2f) -> vec4f {
 	if pr.paint == NONE {
 		return pr.color;
 	}
-	return gradient(pr.paint, p, fp);
+	return paint_main(pr, p, fp);
 }
 
 // A primitive's shading before its paint. FXC (Direct3D 12's compiler)
 // inlines every call, and a `paint` call site brings the whole gradient,
-// color-field, mesh and perimeter machinery with it; a call per primitive kind
+// mesh and SVG gradient machinery with it; a call per primitive kind
 // took it about twelve seconds per pipeline, against one with a single call.
 // Kinds report what the paint is applied to instead, and `fs_prim` evaluates
 // the paint once.

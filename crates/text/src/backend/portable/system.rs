@@ -314,7 +314,8 @@ pub fn system(
 /// script (the emoji families for emoji presentation), faces earlier scans
 /// picked, then a coverage scan of every installed face. Like Chrome's
 /// cascade it never walks the `@font-face` families, which draw only runs
-/// that name them, nor the built-in symbols, which answer private-use
+/// that name them, nor the private-use fallback
+/// ([`FontSystem::add_private_use_fallback`]), which answers private-use
 /// characters ahead of this cascade. Faces of the presentation (color for
 /// emoji) win; a face of the other one is the last resort. The installed
 /// pick is cached per codepoint and presentation.

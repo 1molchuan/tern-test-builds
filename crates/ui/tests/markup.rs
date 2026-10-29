@@ -112,7 +112,7 @@ fn footer_and_kbd_tags_with_ua_styles_and_text_transform() {
 		</footer>
 	);
 	ui.update(0.0);
-	let style = |n: NodeId| ui.node(n).style.computed.clone();
+	let style = |n: NodeId| ui.node(n).style().computed.clone();
 	assert_eq!(
 		style(r.foot).keyword(stencil_ui::css::Property::Display),
 		Some(stencil_ui::css::Keyword::Block)

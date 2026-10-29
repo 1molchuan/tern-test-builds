@@ -1,5 +1,5 @@
 //! CSS scroll anchoring (`overflow-anchor`) for engine scroll containers,
-//! and for lines a host holds in content it scrolls itself.
+//! and for explicit scroll anchors a host sets on content it scrolls itself.
 //!
 //! A vertical scroll container scrolled away from its top keeps an anchor
 //! on its line (its scrollport's top): the first in-flow box, in document
@@ -9,7 +9,8 @@
 //! changing above it (estimates replaced by measured sizes, items mounted,
 //! `content-visibility` revealing, a card collapsing) never moves what the
 //! user is reading. A host scrolling content by moving it (a terminal's
-//! surface blocks) holds a line the same way ([`Document::hold_line`]).
+//! surface blocks, a custom scroller) anchors a line the same way
+//! ([`Document::set_scroll_anchor`]).
 //!
 //! Inside a virtual container ([`crate::items`]), the logical item at the
 //! line is identified by key and held by its canonical slot until that
@@ -21,8 +22,8 @@
 //! holds the line instead. An ordinary anchor box that goes (rebuilt by
 //! its app) falls back on its nearest ancestors still there, then on the
 //! innermost surviving virtual slot.
-//! A held line whose list items all went lets go ([`Document::held_line`]):
-//! what it showed is gone.
+//! An explicit anchor whose list items all went lets go
+//! ([`Document::scroll_anchor`]): what it showed is gone.
 //!
 //! For a scroll container the anchor sets the offset after the layout (the
 //! layout leaves a held container's offset to it, clamping it only after):
@@ -48,7 +49,7 @@ use crate::{
 	layout,
 };
 
-/// The anchor of one scroll container or held line.
+/// The anchor of one scroll container or explicit scroll anchor.
 #[derive(Clone, Debug)]
 pub struct Anchor {
 	/// The anchor box, until it goes or is chosen afresh.
@@ -72,8 +73,8 @@ pub struct Anchor {
 	/// The line, in the root's border box, pre-scroll: a held one's own, a
 	/// scroll container's offset as of the last anchoring.
 	line:  f32,
-	/// A host holds the line ([`Document::hold_line`]); else the root is a
-	/// scroll container and the line its offset.
+	/// A host set the line ([`Document::set_scroll_anchor`]); else the root
+	/// is a scroll container and the line its offset.
 	held:  bool,
 }
 
@@ -641,13 +642,15 @@ pub fn adjust(doc: &mut Document) {
 }
 
 impl Document {
-	/// Holds what lies `y` px below `root`'s border-box top where it is
-	/// through layouts, as scroll anchoring holds what shows at a scroll
-	/// container's top: for a host that scrolls content by moving `root`
-	/// (not by scrolling it). Each layout moves the line with what lies on
-	/// it ([`Self::held_line`]); `None` lets go. Setting the line it holds
-	/// already keeps its anchor.
-	pub fn hold_line(&mut self, root: NodeId, y: Option<f32>) {
+	/// Sets an explicit scroll anchor on `root`, the explicit form of CSS
+	/// `overflow-anchor`: what lies `y` px below its border-box top stays
+	/// anchored through layouts, as scroll anchoring keeps what shows at a
+	/// scroll container's top. For any scroller that moves `root` instead
+	/// of scrolling it (a terminal's blocks, a custom viewport); each layout
+	/// moves the line with what lies on it ([`Self::scroll_anchor`]) and the
+	/// scroller follows it. `None` clears it; setting the line it already
+	/// anchors keeps its anchor.
+	pub fn set_scroll_anchor(&mut self, root: NodeId, y: Option<f32>) {
 		let Some(y) = y else {
 			if self.anchors.get(&root).is_some_and(|a| a.held) {
 				self.anchors.remove(&root);
@@ -665,11 +668,11 @@ impl Document {
 		}
 	}
 
-	/// The line `root` holds ([`Self::hold_line`]), as the last layout left
-	/// it: where what lay on it lies now. `None` once a layout found nothing
-	/// it held left (another document shown in its place): the hold is let
-	/// go.
-	pub fn held_line(&self, root: NodeId) -> Option<f32> {
+	/// The explicit scroll anchor of `root` ([`Self::set_scroll_anchor`]),
+	/// as the last layout left it: where what lay on its line lies now, for
+	/// the scroller to move to. `None` when unset, or once a layout found
+	/// nothing it anchored left (another document shown in its place).
+	pub fn scroll_anchor(&self, root: NodeId) -> Option<f32> {
 		self.anchors.get(&root).filter(|a| a.held).map(|a| a.line)
 	}
 }

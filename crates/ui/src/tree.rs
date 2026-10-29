@@ -3,7 +3,6 @@
 
 use std::{
 	borrow::Cow,
-	cell::RefCell,
 	ops::{Deref, DerefMut, Index, IndexMut},
 	rc::Rc,
 };
@@ -563,7 +562,7 @@ pub struct Node {
 	/// Interaction state for pseudo-classes.
 	pub state:             ElementState,
 	/// Pending pipeline work.
-	pub dirty:             Dirty,
+	pub(crate) dirty:      Dirty,
 	/// Scroll offset `[left, top]` in CSS px (scroll containers only).
 	pub scroll:            [f32; 2],
 	/// Custom content painter (icons, diagrams, strokes), drawn in the content
@@ -572,18 +571,23 @@ pub struct Node {
 	/// Natural size of replaced content (`svg`, `img`, painters), used when CSS
 	/// leaves the size `auto`.
 	pub intrinsic:         Option<[f32; 2]>,
+	/// The leaf measure sizing it ([`Document::set_measure`]).
+	pub(crate) measure:    Option<crate::layout::MeasureId>,
 	/// Cascade output.
-	pub style:             style::NodeStyle,
+	pub(crate) style:      style::NodeStyle,
 	/// Running transitions and animations.
-	pub anim:              anim::NodeAnim,
+	pub(crate) anim:       anim::NodeAnim,
 	/// Box geometry.
-	pub layout:            layout::NodeLayout,
+	pub(crate) layout:     layout::NodeLayout,
 	/// Paint caches and layer bookkeeping.
-	pub paint:             paint::NodePaint,
+	pub(crate) paint:      paint::NodePaint,
 	/// Text-field and pointer bookkeeping.
-	pub input:             input::NodeInput,
+	pub(crate) input:      input::NodeInput,
 	/// `content-visibility: auto` relevance ([`crate::visibility`]).
 	pub(crate) visibility: crate::visibility::Visibility,
+	/// The element extensions tracking it, by
+	/// [`crate::extension::ExtensionId::bit`] ([`crate::extension::Interest`]).
+	pub(crate) tracked:    u32,
 }
 
 impl Node {
@@ -601,12 +605,14 @@ impl Node {
 			scroll: [0.0; 2],
 			painter: None,
 			intrinsic: None,
+			measure: None,
 			style: style::NodeStyle::default(),
 			anim: anim::NodeAnim::default(),
 			layout: layout::NodeLayout::default(),
 			paint: paint::NodePaint::default(),
 			input: input::NodeInput::default(),
 			visibility: crate::visibility::Visibility::default(),
+			tracked: 0,
 		}
 	}
 
@@ -769,40 +775,8 @@ pub struct Document {
 	pub increased_contrast: bool,
 	/// State must remain distinguishable without semantic color alone.
 	pub differentiate_without_color: bool,
-	/// Whether scrolling rubber-bands past a scroll container's ends (touch
-	/// pans here; trackpad views like terminal grids and code views consult
-	/// it too). On by default.
-	pub rubber_band: bool,
-	/// Whether the engine coasts trackpad scrolls on after the fingers lift
-	/// (momentum-phase Wheel events): for hosts whose platform ends them
-	/// without momentum, where kinetic scrolling is the client's job
-	/// (Wayland's `axis_stop`, an iPad trackpad's pan). Off by default:
-	/// AppKit, Windows and browsers supply the momentum themselves.
-	pub kinetic_wheel: bool,
-	/// Whether pens touch the screen they point at (iOS, Android): a pen
-	/// pressed while no finger is down then pans, taps and long-presses as a
-	/// finger does and starts no text selection, though it still hovers
-	/// ([`crate::input`]'s touch rules). Off by default: a desktop tablet's
-	/// pen is a precise pointer, like a mouse.
-	pub direct_pens: bool,
-	/// Whether the host shows the system edit menu
-	/// ([`Document::show_edit_menu`], iOS): a long press that selects text
-	/// offers Copy there when the finger lifts; without one it opens the
-	/// context menu instead. Off by default.
-	pub edit_menus: bool,
-	/// Whether fingers moving together that never scroll (three on a trackpad,
-	/// two on a touch screen, and discrete three-finger swipes) are offered as
-	/// [`crate::EventKind::Swipe`]s; off, they do nothing. On by default.
-	pub finger_swipes: bool,
-	/// What wheel and trackpad scroll travel is multiplied by before it is
-	/// dispatched (a user's scroll speed): every Wheel event's handlers and
-	/// default scrolling see the scaled delta. 1 by default.
-	pub wheel_scale: f32,
-	/// Whether discrete mouse-wheel travel glides with [`crate::WheelScroll`].
-	/// On by default; precise trackpad/touch deltas stay direct. Reduced
-	/// motion overrides this preference. Disabling it resolves pending wheel
-	/// travel on the next [`Document::update`] instead of discarding distance.
-	pub smooth_scroll: bool,
+	/// The host's settings and capabilities ([`Document::set_host_config`]).
+	pub(crate) host: crate::HostConfig,
 	/// Document timeline time in ms (set by [`Document::set_time`] and
 	/// [`Document::update`]).
 	pub now: f64,
@@ -817,43 +791,38 @@ pub struct Document {
 	pub images: FxHashMap<ImageKey, ImageEntry>,
 	/// Optional seek hooks for time-driven custom painters.
 	pub(crate) painter_timelines: FxHashMap<NodeId, crate::PainterTimeline>,
-	/// Sparse deterministic emitters configured entirely by CSS.
-	pub(crate) css_particles: RefCell<crate::particles::CssParticles>,
-	/// Sparse second-order follow state for CSS-opted nodes.
-	pub(crate) follow: crate::follow::FollowStore,
+	/// Element extensions' instances and the built-ins' state
+	/// ([`crate::extension`]).
+	pub(crate) extensions: crate::extension::Extensions,
 	next_image: u64,
 	/// Stylesheets and cascade state.
-	pub styles: style::Styles,
+	pub(crate) styles: style::Styles,
 	/// Animation timeline state.
-	pub anim: anim::AnimState,
+	pub(crate) anim: anim::AnimState,
 	/// Layout state.
-	pub layout: layout::LayoutState,
+	pub(crate) layout: layout::LayoutState,
 	/// Display list and layer caches.
-	pub paint: paint::PaintState,
-	/// Fragment work of the paints since the last take (`std::mem::take`),
-	/// read by the window's perf sampler.
-	pub paint_counts: paint::PaintCounts,
+	pub(crate) paint: paint::PaintState,
+	/// Fragment work of the paints since the last take
+	/// ([`Document::take_paint_counts`]), read by the window's perf sampler.
+	pub(crate) paint_counts: paint::PaintCounts,
 	/// Pointer, focus and scroll state.
-	pub input: input::InputState,
+	pub(crate) input: input::InputState,
 	/// Accessibility tree bookkeeping.
-	pub a11y: a11y::A11yState,
+	pub(crate) a11y: a11y::A11yState,
 	/// Style and layout time spent in [`Document::flush`] since a driver last
 	/// took it (frame profiling).
-	pub flush_times: crate::FlushTimes,
+	pub(crate) flush_times: crate::FlushTimes,
 	/// The elements behind `flush_times`, recorded while set (a driver's
 	/// diagnostic; takes them with `flush_times`).
-	pub work_trace: Option<crate::WorkTrace>,
+	#[cfg(feature = "inspect")]
+	pub(crate) work_trace: Option<crate::WorkTrace>,
 	/// Screen transitions ([`crate::effect`]).
 	pub(crate) effect: crate::effect::EffectState,
-	/// Retained glyph-level transformations and text transitions.
-	pub(crate) glyph_effects: crate::glyph_effect::GlyphEffects,
 	/// Screenshots ([`crate::screenshot`]).
 	pub(crate) screenshot: crate::screenshot::ScreenshotState,
-	/// Web view slots ([`Document::embed_web`]).
-	pub(crate) web: Vec<crate::WebSlot>,
-	/// Stores whose website data is to be erased, for the driver
-	/// ([`Document::clear_web_data`]).
-	pub(crate) web_clears: Vec<crate::WebProfile>,
+	/// Native view slots and holes ([`crate::native_view`]).
+	pub(crate) native_views: crate::native_view::NativeViews,
 	/// `content-visibility` relevance ([`crate::visibility`]).
 	pub(crate) visibility: crate::visibility::VisibilityState,
 	/// Engine virtual containers by container element ([`crate::items`]).
@@ -903,21 +872,14 @@ impl Document {
 			reduced_transparency: false,
 			increased_contrast: false,
 			differentiate_without_color: false,
-			rubber_band: true,
-			kinetic_wheel: false,
-			direct_pens: false,
-			edit_menus: false,
-			finger_swipes: true,
-			wheel_scale: 1.0,
-			smooth_scroll: true,
+			host: crate::HostConfig::default(),
 			now: 0.0,
 			wake: None,
 			occluded: false,
 			fonts: text::FontSystem::new(),
 			images: FxHashMap::default(),
 			painter_timelines: FxHashMap::default(),
-			css_particles: RefCell::default(),
-			follow: crate::follow::FollowStore::default(),
+			extensions: crate::extension::Extensions::new(),
 			next_image: 0,
 			styles: style::Styles::default(),
 			anim: anim::AnimState::default(),
@@ -927,12 +889,11 @@ impl Document {
 			input: input::InputState::default(),
 			a11y: a11y::A11yState::default(),
 			flush_times: crate::FlushTimes::default(),
+			#[cfg(feature = "inspect")]
 			work_trace: None,
 			effect: crate::effect::EffectState::default(),
-			glyph_effects: crate::glyph_effect::GlyphEffects::default(),
 			screenshot: crate::screenshot::ScreenshotState::default(),
-			web: Vec::new(),
-			web_clears: Vec::new(),
+			native_views: crate::native_view::NativeViews::default(),
 			visibility: crate::visibility::VisibilityState::default(),
 			virtuals: FxHashMap::default(),
 			layout_batch: 0,
@@ -956,7 +917,7 @@ impl Document {
 	/// [`Document::generation`] as of the last change other than to a scroll
 	/// offset or overscroll: equal values mean nothing changed in between
 	/// but where scroll containers are scrolled to.
-	pub(crate) const fn structure_generation(&self) -> u64 {
+	pub const fn structure_generation(&self) -> u64 {
 		self.structure
 	}
 
@@ -1146,8 +1107,7 @@ impl Document {
 		if !self.nodes[child].is_text() {
 			self.unplaced.insert(child);
 		}
-		self.glyph_effects.relinked();
-		self.glyph_effects.attached(child, parent);
+		crate::extension::linked(self, child, parent);
 		self.element_moved(parent, child, true);
 		self.a11y.reparented(child);
 		self.mark_style(child);
@@ -1169,7 +1129,7 @@ impl Document {
 	pub fn detach(&mut self, id: NodeId) {
 		style::moving(self, id);
 		if let Some(parent) = self.unlink(id) {
-			self.glyph_effects.detached(id, parent);
+			crate::extension::unlinked(self, id, parent, true);
 			anim::disconnected(self, id);
 		}
 	}
@@ -1182,7 +1142,7 @@ impl Document {
 	pub fn lift(&mut self, id: NodeId) {
 		style::moving(self, id);
 		if let Some(parent) = self.unlink(id) {
-			self.glyph_effects.detached(id, parent);
+			crate::extension::unlinked(self, id, parent, true);
 			anim::lifted(self, id);
 		}
 	}
@@ -1191,7 +1151,6 @@ impl Document {
 	/// when it had none.
 	fn unlink(&mut self, id: NodeId) -> Option<NodeId> {
 		let parent = self.nodes[id].parent.take()?;
-		self.glyph_effects.relinked();
 		let siblings = &mut self.nodes[parent].children;
 		// Children leave from the end most often (`set_text`, list tails).
 		let index = if siblings.last() == Some(&id) {
@@ -1220,29 +1179,33 @@ impl Document {
 	pub fn remove(&mut self, id: NodeId) {
 		crate::memo::leaving(self, id);
 		self.retain_item_models(id);
-		self.unlink(id);
+		if let Some(parent) = self.unlink(id) {
+			crate::extension::unlinked(self, id, parent, false);
+		}
 		let mut stack = vec![id];
 		while let Some(node) = stack.pop() {
 			let Some(n) = self.nodes.get_mut(node) else {
 				continue;
 			};
 			stack.append(&mut n.children);
+			let tracked = n.tracked;
 			self.layout.freed(&n.layout);
 			anim::freed(&mut self.anim, node, &n.anim);
 			crate::visibility::freed(&mut self.visibility, node, &n.visibility);
 			style::freed(&mut self.styles, node);
-			self.glyph_effects.freed(node);
-			self.paint.remove_effects(node);
+			if tracked != 0 {
+				crate::extension::removed(self, node, tracked);
+			}
+			self.paint.forget(node);
 			self.painter_timelines.remove(&node);
-			self.css_particles.borrow_mut().remove(node);
-			self.follow.remove(node);
 			self.input.cancel_wheel(node);
 			self.unplaced.remove(&node);
 			self.item_measurements.remove(&node);
 			self.anchors.remove(&node);
+			self.a11y.freed(node);
 			self.nodes.remove(node);
 		}
-		self.prune_web();
+		self.prune_native_views();
 	}
 
 	/// Moves nested measurement models out before unlinking their owners.
@@ -1306,11 +1269,11 @@ impl Document {
 	/// text node, sets its text.
 	pub fn set_text(&mut self, id: NodeId, text: &str) {
 		// Writing the text it holds (a label set every sync) changes nothing,
-		// and skips the glyph effects' style resolution.
+		// and asks no extension to replace it.
 		if self.holds_text(id, text) {
 			return;
 		}
-		if !crate::glyph_effect::css_set_text(self, id, text) {
+		if !crate::extension::replace_text(self, id, text) {
 			self.commit_text(id, text);
 		}
 	}
@@ -1337,15 +1300,17 @@ impl Document {
 		}
 	}
 
-	/// Commits text without effect capture or style resolution, for generated
-	/// content during the cascade and glyph transitions after capture.
-	pub(crate) fn commit_text(&mut self, id: NodeId, text: &str) {
+	/// [`Self::set_text`] without asking extensions to replace the text
+	/// ([`crate::ElementExtension::replace_text`]) or resolving styles: for
+	/// generated content during the cascade and for the replacements
+	/// themselves, after they captured what the old text painted.
+	pub fn commit_text(&mut self, id: NodeId, text: &str) {
 		if let NodeKind::Text(current) = &mut self.nodes[id].kind {
 			if current != text {
 				// Text filling or emptying may flip the parent's `:empty`.
 				let flips = current.is_empty() != text.is_empty();
 				text.clone_into(current);
-				crate::glyph_effect::text_changed(self, id);
+				crate::extension::text_changed(self, id);
 				if flips
 					&& self.styles.tests_empty()
 					&& let Some(parent) = self.nodes[id].parent
@@ -1370,7 +1335,7 @@ impl Document {
 			self.commit_text(only, text);
 			return;
 		}
-		crate::glyph_effect::text_changed(self, id);
+		crate::extension::text_changed(self, id);
 		self.clear_children(id);
 		if !text.is_empty() {
 			self.append_text(id, text);
@@ -1462,7 +1427,7 @@ impl Document {
 	/// declaration with [`Document::style`].
 	pub fn set_style(&mut self, id: NodeId, style: impl Into<InlineStyle>) {
 		let new = style.into();
-		self.styles.register_inline_glyph_effects(&new);
+		self.styles.declare_inline(&new);
 		let new = (!new.is_empty()).then(|| Box::new(new));
 		if self.nodes[id].inline != new {
 			self.nodes[id].inline = new;
@@ -1583,7 +1548,7 @@ impl Document {
 	/// Marks `id` as having changed animated values (the restyle records what
 	/// changed for the accessibility tree).
 	pub fn mark_animated(&mut self, id: NodeId) {
-		if !style::glyph_animation_only(self, id) {
+		if !style::paint_only_animation(self, id) {
 			self.bump();
 		}
 		self.nodes[id].dirty.insert(Dirty::ANIMATED);
@@ -1670,7 +1635,7 @@ impl Document {
 	/// Marks `id` for a repaint that changes nothing the accessibility tree
 	/// shows (caret blink, overlay scrollbar fade): leaves
 	/// [`Document::generation`] alone.
-	pub(crate) fn mark_repaint(&mut self, id: NodeId) {
+	pub fn mark_repaint(&mut self, id: NodeId) {
 		self.flag_paint(id, Dirty::PAINT | Dirty::CONTENT);
 	}
 

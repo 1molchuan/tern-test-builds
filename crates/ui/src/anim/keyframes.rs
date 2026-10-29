@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use super::{
-	NodeAnim, beat_floor,
+	FramePolicy, NodeAnim,
 	effect::{Effect, Frame, Kind, Track, close_track, keyframe_property, push_frame, resolve},
 	next_id,
 	timing::{Direction, Fill, Timing, secs_to_ms},
@@ -55,16 +55,17 @@ pub fn no_animations(style: &ComputedStyle) -> bool {
 /// Synchronizes the element's CSS animations with `new`'s `animation-*`
 /// lists: animations are matched by name (and occurrence among equal names);
 /// matched ones keep running with updated timing and play state, new names
-/// start at `now` (endless ones on the beat before it, as resumed ones
-/// continue: [`super::BEAT_MS`]), and dropped names are canceled. `delay`
-/// (ms), an ancestor's `-stencil-descendant-animation-delay`, replaces every
-/// entry of `animation-delay`.
+/// start at `now` (endless ones on `policy`'s beat before it, as resumed
+/// ones continue: [`FramePolicy::beat`]), and dropped names are canceled.
+/// `delay` (ms), an ancestor's [`crate::Document::retime_subtree`] delay,
+/// replaces every entry of `animation-delay`.
 pub fn update<'k>(
 	anim: &mut NodeAnim,
 	counter: &mut u64,
 	now: f64,
 	new: &ComputedStyle,
 	delay: Option<f64>,
+	policy: FramePolicy,
 	keyframes: impl Fn(&str) -> Option<&'k Keyframes>,
 ) {
 	let names = list!(new, AnimationName, AnimationNames);
@@ -153,7 +154,7 @@ pub fn update<'k>(
 					effect.pause(now);
 				} else if effect.paused {
 					effect.resume(now);
-					effect.start = on_beat(effect.start, &effect.timing);
+					effect.start = on_beat(effect.start, &effect.timing, policy);
 				}
 			}
 			anim.effects.push(effect);
@@ -166,7 +167,7 @@ pub fn update<'k>(
 				easing,
 				vars: uses_vars.then(|| Rc::clone(&new.vars)),
 			};
-			let start = on_beat(now, &timing);
+			let start = on_beat(now, &timing, policy);
 			let mut effect = Effect::new(next_id(counter), kind, timing, tracks, start);
 			if paused {
 				effect.pause(now);
@@ -176,11 +177,11 @@ pub fn update<'k>(
 	}
 }
 
-/// `start` moved back onto the beat ([`beat_floor`]) when `timing` repeats
-/// forever; finite animations keep their exact start.
-fn on_beat(start: f64, timing: &Timing) -> f64 {
+/// `start` moved back onto `policy`'s beat ([`FramePolicy::beat_floor`])
+/// when `timing` repeats forever; finite animations keep their exact start.
+fn on_beat(start: f64, timing: &Timing, policy: FramePolicy) -> f64 {
 	if timing.iterations.is_infinite() {
-		beat_floor(start)
+		policy.beat_floor(start)
 	} else {
 		start
 	}

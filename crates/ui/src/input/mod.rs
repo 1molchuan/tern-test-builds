@@ -7,7 +7,7 @@
 //! actions run unless [`Event::prevent`] is called: wheel scrolls the nearest
 //! scroll container (chaining, `overscroll-behavior`, then settling onto a
 //! scroll-snap position). Discrete wheel travel glides
-//! ([`crate::WheelScroll`]) unless [`Document::smooth_scroll`] is off;
+//! ([`crate::WheelScroll`]) unless [`crate::HostConfig::smooth_scroll`] is off;
 //! precise gestures stay direct, and reduced motion or turning the
 //! preference off resolves pending travel.
 //! Clicks focus focusable elements, keys edit a
@@ -67,7 +67,7 @@
 //! [`Document::update`] asking for frames; the long-press timer is part of
 //! [`Ui::next_timer_due`] and fires from [`crate::run_callbacks`]. Where the
 //! platform ends trackpad scrolls without momentum
-//! ([`Document::kinetic_wheel`]), the engine coasts them on itself as
+//! ([`crate::HostConfig::kinetic_wheel`]), the engine coasts them on itself as
 //! momentum-phase Wheel events, sent from [`crate::run_callbacks`].
 //! Overlay scrollbars flash when the pointer enters their container, stay
 //! shown while it is over one, and drag by their thumb ([`scrollbar`]); a
@@ -110,13 +110,14 @@ mod tooltip;
 mod touch;
 mod wheel_smooth;
 
-use std::{collections::VecDeque, ops::Range, rc::Rc};
+use std::{collections::VecDeque, rc::Rc};
 
 pub(crate) use assist::perform as perform_action;
 pub use caret::CaretAnimation;
 pub(crate) use caret::{caret_due, caret_fading, caret_opacity};
-pub use drag::{Blob, DragData, DragImage, DragKinds, DragOps, DragOut, DropOp};
+pub use drag::{DragImage, DragOut};
 pub use edit::{AccessibleText, BeforeInput, EditContext, MAX_ACCESSIBLE_TEXT};
+pub use field::InputAtom;
 pub use host_text::FieldLine;
 pub use momentum::{FLING_DECAY, FLING_MIN, FLING_STOP, RUBBER_BAND, SPRING_RATE};
 pub use scroll::{ScrollBehavior, ScrollBlock};
@@ -124,11 +125,15 @@ pub(crate) use scroll::{align_axis, programmatic_scroller};
 pub(crate) use select::Bounds;
 pub use shortcut::{KeyPress, Shortcut, ShortcutError};
 use smallvec::SmallVec;
+pub use stencil_input::{
+	Blob, Code, Cursor, DragData, DragKinds, DragOps, DropOp, EditCommand, Key, Modifiers,
+	PencilAction, PencilGesture, Pointer, PointerButton, PointerType, ScrollPhase, SwipeDirection,
+};
 pub use swipe::{SWIPE_COMMIT, SWIPE_DECIDE, SWIPE_DISTANCE, SWIPE_FLICK, SWIPE_FLICK_PROGRESS};
 pub use tooltip::{TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS, Tooltip};
 pub use touch::{LONG_PRESS_MS, TOUCH_SLOP};
 
-use crate::{Document, ElementState, NodeId, Ui, css::Keyword, gfx, paint::Hits};
+use crate::{Document, ElementState, HostRequest, NodeId, Ui, gfx, paint::Hits};
 
 /// How input code reaches the UI inside the app between handler calls.
 type UiOf<A> = fn(&mut A) -> &mut Ui<A>;
@@ -213,7 +218,7 @@ pub enum EventKind {
 	/// too, whether or not anything scrolls under them (they never scroll).
 	/// Discrete swipes (three-finger `swipeWithEvent:`) arrive as a lone
 	/// `Ended` with progress 1. [`Event::swipe_kind`] says which fingers;
-	/// [`Document::finger_swipes`] off, only two-finger ones arrive.
+	/// [`crate::HostConfig::finger_swipes`] off, only two-finger ones arrive.
 	Swipe,
 	/// Force click (Force Touch trackpad pressure reached stage 2 while the
 	/// primary button is down; DOM `webkitmouseforcedown`). Preventing it
@@ -260,9 +265,9 @@ pub enum EventKind {
 	/// at its source element ([`Event::drop_operation`] is what the target
 	/// did).
 	DragEnd,
-	/// The element's web view ([`Document::embed_web`]) reported something
-	/// ([`Event::web`]; delivered by [`Ui::web_event`]).
-	WebView,
+	/// The element's native view ([`Document::native_slots`]) reported
+	/// something ([`Event::native`]; delivered by [`Ui::native_event`]).
+	Native,
 	/// An Apple Pencil gesture ([`Event::pencil`]: a double tap on its side
 	/// or a squeeze, with the action the user prefers; a squeeze's course
 	/// in [`Event::phase`]), fired at the focused element (the root without
@@ -270,252 +275,18 @@ pub enum EventKind {
 	Pencil,
 }
 
-/// Pointer buttons.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum PointerButton {
-	/// Left / primary.
-	#[default]
-	Primary,
-	/// Right / secondary.
-	Secondary,
-	/// Middle / auxiliary.
-	Auxiliary,
-	/// Back side button (DOM button 3).
-	Back,
-	/// Forward side button (DOM button 4).
-	Forward,
-}
-
-/// Modifier keys.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Modifiers {
-	/// Shift.
-	pub shift:     bool,
-	/// Control.
-	pub ctrl:      bool,
-	/// Option / Alt.
-	pub alt:       bool,
-	/// Command / Meta.
-	pub meta:      bool,
-	/// The right Option key is among the held ones (macOS only), for
-	/// terminals that treat one side as Alt and let the other type.
-	pub right_alt: bool,
-}
-
 /// The physical side of a key press, as the host reports it: which key it
 /// was and what it types alone. Shortcuts match through it
 /// ([`Shortcut::pressed`]); the default knows neither.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Physical {
-	/// The key's macOS virtual key code (`kVK_*`): the key at that position
-	/// of a US ANSI keyboard, whatever the layout. Every host reports its
-	/// keys as these; `None` when the key has none.
-	pub code:      Option<u16>,
+	/// The key at that position of a US keyboard, whatever the layout;
+	/// [`Code::Unidentified`] when the host cannot name it.
+	pub code:      Code,
 	/// What the key types with no modifier held on the active layout (`2`
 	/// for the key whose Shift types `@` or `'`); `None` when it types no
 	/// character or the host cannot tell.
 	pub unshifted: Option<char>,
-}
-
-/// Keys the UI distinguishes.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Key {
-	/// A printable character (lowercase for letters; `mods.shift` tells case).
-	Char(char),
-	/// Return.
-	Enter,
-	/// Escape.
-	Escape,
-	/// Tab.
-	Tab,
-	/// Backspace.
-	Backspace,
-	/// Forward delete.
-	Delete,
-	/// Arrow left.
-	Left,
-	/// Arrow right.
-	Right,
-	/// Arrow up.
-	Up,
-	/// Arrow down.
-	Down,
-	/// Home.
-	Home,
-	/// End.
-	End,
-	/// Page up.
-	PageUp,
-	/// Page down.
-	PageDown,
-	/// Space bar.
-	Space,
-	/// Anything else (platform key code).
-	Other(u16),
-}
-
-/// Declares [`Cursor`] from its CSS keywords.
-macro_rules! cursors {
-	($($variant:ident => $name:literal,)*) => {
-		/// Mouse cursors the UI can request: every CSS `cursor` keyword but
-		/// `auto` (resolved to `default` or `text`), and the turned rotate
-		/// cursor CSS has no keyword for.
-		#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-		pub enum Cursor {
-			/// `default`.
-			#[default]
-			Default,
-			$(
-				#[doc = concat!("`", $name, "`.")]
-				$variant,
-			)*
-			/// A rotate cursor (a curved double arrow) turned this many
-			/// degrees clockwise from its pose at a box's top-left corner,
-			/// where its arc bulges up and left: a multiple of
-			/// [`Cursor::ROTATE_STEP`] below 360 ([`Cursor::rotate`]). CSS
-			/// cannot name it, so elements show it through
-			/// [`Document::set_cursor`](crate::Document::set_cursor).
-			Rotate(u16),
-		}
-
-		impl Cursor {
-			/// Every CSS keyword cursor, `Default` first.
-			pub const ALL: &[Self] = &[Self::Default, $(Self::$variant,)*];
-
-			/// The CSS `cursor` keyword; [`Cursor::Rotate`], which has none,
-			/// names `grab`, its stand-in where no rotate image can show.
-			pub const fn name(self) -> &'static str {
-				match self {
-					Self::Default => "default",
-					$(Self::$variant => $name,)*
-					Self::Rotate(_) => "grab",
-				}
-			}
-
-			/// The cursor a computed `cursor` keyword names; `None` for `auto`
-			/// (and keywords that are not cursors).
-			pub const fn from_keyword(keyword: Keyword) -> Option<Self> {
-				match keyword {
-					Keyword::Default => Some(Self::Default),
-					$(Keyword::$variant => Some(Self::$variant),)*
-					_ => None,
-				}
-			}
-		}
-	};
-}
-
-cursors! {
-	None => "none",
-	ContextMenu => "context-menu",
-	Help => "help",
-	Pointer => "pointer",
-	Progress => "progress",
-	Wait => "wait",
-	Cell => "cell",
-	Crosshair => "crosshair",
-	Text => "text",
-	VerticalText => "vertical-text",
-	Alias => "alias",
-	Copy => "copy",
-	Move => "move",
-	NoDrop => "no-drop",
-	NotAllowed => "not-allowed",
-	Grab => "grab",
-	Grabbing => "grabbing",
-	AllScroll => "all-scroll",
-	ColResize => "col-resize",
-	RowResize => "row-resize",
-	NResize => "n-resize",
-	EResize => "e-resize",
-	SResize => "s-resize",
-	WResize => "w-resize",
-	NeResize => "ne-resize",
-	NwResize => "nw-resize",
-	SeResize => "se-resize",
-	SwResize => "sw-resize",
-	EwResize => "ew-resize",
-	NsResize => "ns-resize",
-	NeswResize => "nesw-resize",
-	NwseResize => "nwse-resize",
-	ZoomIn => "zoom-in",
-	ZoomOut => "zoom-out",
-}
-
-impl Cursor {
-	/// The angle step (degrees) [`Cursor::Rotate`] turns by: fine enough to
-	/// follow a rotation smoothly, coarse enough that hosts cache every
-	/// image they draw.
-	pub const ROTATE_STEP: u16 = 5;
-
-	/// The rotate cursor turned `radians` clockwise (screen axes, y down)
-	/// from its top-left-corner pose, to the nearest [`Self::ROTATE_STEP`].
-	#[must_use]
-	pub fn rotate(radians: f64) -> Self {
-		let step = f64::from(Self::ROTATE_STEP);
-		let degrees = ((radians.to_degrees() / step).round() * step).rem_euclid(360.0);
-		// In `0..=360` (NaN saturates to 0), so the cast is exact.
-		let degrees = degrees as u16 % 360;
-		Self::Rotate(degrees)
-	}
-}
-
-/// The CSS keyword, or `rotate(<degrees>deg)` for [`Cursor::Rotate`] (as
-/// headless `stats` reports it).
-impl std::fmt::Display for Cursor {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		match self {
-			Self::Rotate(degrees) => write!(f, "rotate({degrees}deg)"),
-			cursor => f.write_str(cursor.name()),
-		}
-	}
-}
-
-/// Kind of device behind a pointer event (DOM `PointerEvent.pointerType`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum PointerType {
-	/// Mouse or trackpad.
-	#[default]
-	Mouse,
-	/// Stylus.
-	Pen,
-	/// Finger on a touch screen: no hover, one-finger drags pan the nearest
-	/// scroll container, a tap clicks, a long press opens the context menu,
-	/// two fingers pinch ([`EventKind::Magnify`]) and rotate.
-	Touch,
-}
-
-/// The pointer behind a pointer event and its contact details (DOM
-/// `PointerEvent`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Pointer {
-	/// Device kind.
-	pub kind:     PointerType,
-	/// Id, stable while the contact lasts (DOM `pointerId`; the mouse is 1).
-	pub id:       u32,
-	/// Normalized pressure `0..=1` (DOM `pressure`: a mouse reports 0.5
-	/// while a button is down, else 0).
-	pub pressure: f32,
-	/// Pen tilt from vertical in degrees, `[x, y]` (DOM `tiltX` / `tiltY`).
-	pub tilt:     [f32; 2],
-	/// The primary pointer of its kind (DOM `isPrimary`).
-	pub primary:  bool,
-	/// A pen used by its eraser end (DOM: `button` 5 on its press and
-	/// release, `buttons & 32` while it touches). Its press and release are
-	/// still [`PointerButton::Primary`]; `false` for other kinds.
-	pub eraser:   bool,
-}
-
-impl Pointer {
-	/// The mouse: id 1, no pressure or tilt.
-	pub const MOUSE: Self = Self {
-		kind:     PointerType::Mouse,
-		id:       1,
-		pressure: 0.0,
-		tilt:     [0.0, 0.0],
-		primary:  true,
-		eraser:   false,
-	};
 }
 
 /// Where the pointer of a move will probably be next ([`Event::predicted`],
@@ -534,36 +305,6 @@ pub struct PointerSample {
 	pub time:     f64,
 }
 
-/// An Apple Pencil gesture ([`Pencil::gesture`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum PencilGesture {
-	/// A double tap on the Pencil's flat side.
-	DoubleTap,
-	/// A squeeze of Apple Pencil Pro; [`Event::phase`] says how far along.
-	Squeeze,
-}
-
-/// What the user chose Apple Pencil gestures to do in Settings
-/// (`UIPencilPreferredAction`): drawing surfaces follow it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum PencilAction {
-	/// Do nothing.
-	#[default]
-	Ignore,
-	/// Switch between the current tool and the eraser.
-	SwitchEraser,
-	/// Switch between the current tool and the previous one.
-	SwitchPrevious,
-	/// Show the color palette.
-	ShowColorPalette,
-	/// Show the current tool's ink attributes.
-	ShowInkAttributes,
-	/// Show the contextual tool palette.
-	ShowContextualPalette,
-	/// The system runs the user's shortcut: nothing for the app to do.
-	RunSystemShortcut,
-}
-
 /// An Apple Pencil gesture ([`EventKind::Pencil`], [`Event::pencil`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pencil {
@@ -576,26 +317,6 @@ pub struct Pencil {
 	pub hover:     Option<[f32; 2]>,
 }
 
-impl Default for Pointer {
-	fn default() -> Self {
-		Self::MOUSE
-	}
-}
-
-/// The way the fingers moved in a navigation swipe ([`EventKind::Swipe`]).
-/// In left-to-right history, `Right` goes back and `Left` forward.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SwipeDirection {
-	/// Fingers moved left.
-	Left,
-	/// Fingers moved right.
-	Right,
-	/// Fingers moved up.
-	Up,
-	/// Fingers moved down.
-	Down,
-}
-
 /// What made a [`EventKind::Swipe`] ([`Event::swipe_kind`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SwipeKind {
@@ -606,60 +327,6 @@ pub enum SwipeKind {
 	/// a touch screen, [`InputEvent::FingerSwipe`]), or a discrete
 	/// three-finger `swipeWithEvent:` ([`InputEvent::Swipe`]).
 	Fingers,
-}
-
-/// Gesture phase of a scroll, magnify or rotate (trackpads report phases;
-/// wheels and Ctrl+wheel pinches do not).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum ScrollPhase {
-	/// No phase information (mouse wheel).
-	#[default]
-	None,
-	/// Fingers touched down.
-	Began,
-	/// Ongoing.
-	Changed,
-	/// Fingers lifted.
-	Ended,
-	/// Gesture canceled.
-	Canceled,
-}
-
-/// Editing commands delivered by the platform's key bindings (macOS
-/// `doCommandBySelector:`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[expect(missing_docs, reason = "names are the standard text-editing commands")]
-pub enum EditCommand {
-	MoveLeft { extend: bool },
-	MoveRight { extend: bool },
-	MoveWordLeft { extend: bool },
-	MoveWordRight { extend: bool },
-	MoveLineStart { extend: bool },
-	MoveLineEnd { extend: bool },
-	MoveUp { extend: bool },
-	MoveDown { extend: bool },
-	MoveDocStart { extend: bool },
-	MoveDocEnd { extend: bool },
-	PageUp { extend: bool },
-	PageDown { extend: bool },
-	ScrollToStart,
-	ScrollToEnd,
-	DeleteBackward,
-	DeleteForward,
-	DeleteWordBackward,
-	DeleteWordForward,
-	DeleteToLineStart,
-	DeleteToLineEnd,
-	InsertNewline,
-	InsertTab,
-	Cancel,
-	SelectAll,
-	Copy,
-	Cut,
-	Paste,
-	Yank,
-	Undo,
-	Redo,
 }
 
 /// Raw input fed to [`Ui::handle_input`] (translated from platform events by
@@ -823,8 +490,9 @@ pub struct Event {
 	pub allowed:      DragOps,
 	/// What was dropped (`Drop`).
 	pub data:         Option<DragData>,
-	/// What the web view reported (`WebView`).
-	pub web:          Option<crate::WebEvent>,
+	/// What the native view reported (`Native`), as its extension's type
+	/// ([`Event::native`] reads it).
+	pub native:       Option<std::rc::Rc<dyn std::any::Any>>,
 	/// The text input (`BeforeInput`).
 	pub before_input: Option<BeforeInput>,
 	/// Where the pointer of a `PointerMove` will probably be next, oldest
@@ -886,11 +554,11 @@ impl Event {
 				right_alt: false,
 			},
 			key: None,
-			physical: Physical { code: None, unshifted: None },
+			physical: Physical { code: Code::Unidentified, unshifted: None },
 			kinds: DragKinds { files: 0, text: false, urls: false },
 			allowed: DragOps::NONE,
 			data: None,
-			web: None,
+			native: None,
 			before_input: None,
 			predicted: Vec::new(),
 			pencil: None,
@@ -905,10 +573,15 @@ impl Event {
 		}
 	}
 
+	/// What the element's native view reported (`Native`), when it is a `T`.
+	pub fn native<T: 'static>(&self) -> Option<&T> {
+		self.native.as_deref()?.downcast_ref()
+	}
+
 	/// The key press of a key event, for keymap matching
 	/// ([`Shortcut::pressed`]); `None` for other events.
 	pub fn key_press(&self) -> Option<KeyPress> {
-		let key = self.key.clone()?;
+		let key = self.key?;
 		Some(KeyPress { key, mods: self.mods, physical: self.physical })
 	}
 
@@ -1011,7 +684,7 @@ pub struct NodeInput {
 	spelling:          Option<Box<spelling::FieldSpelling>>,
 	/// Atoms: byte ranges of `value` edited as one unit, sorted and disjoint
 	/// ([`Document::insert_input_atom`]).
-	atoms:             Vec<Range<usize>>,
+	atoms:             Vec<field::InputAtom>,
 	/// The edit context (elements given one with
 	/// [`Document::set_edit_context`]).
 	pub(crate) edit:   Option<Box<edit::EditState>>,
@@ -1082,10 +755,10 @@ pub struct EditMenu {
 #[derive(Default)]
 pub struct InputState {
 	/// Cursor the host should show.
-	pub cursor:         Cursor,
+	pub(crate) cursor:         Cursor,
 	/// The tooltip to draw now: shown once the pointer rested
 	/// [`TOOLTIP_DELAY_MS`] on an element with a `title` (see [`Tooltip`]).
-	pub tooltip:        Option<Tooltip>,
+	pub(crate) tooltip:        Option<Tooltip>,
 	/// Rest timer, warm and dismissed state behind `tooltip`.
 	tip:                tooltip::TooltipTimer,
 	/// Press, key, scroll, blur and drag dismissals of hover UI so far
@@ -1093,38 +766,32 @@ pub struct InputState {
 	dismissals:         u64,
 	/// Caret rect `[x, y, w, h]` in viewport CSS px of the focused text field
 	/// (for IME).
-	pub caret:          Option<[f32; 4]>,
+	pub(crate) caret:          Option<[f32; 4]>,
 	/// The focused element.
-	pub focused:        Option<NodeId>,
+	pub(crate) focused:        Option<NodeId>,
 	/// Current document text selection.
-	pub selection:      Option<Selection>,
+	pub(crate) selection:      Option<Selection>,
 	/// The painted selection standing in for `selection`
 	/// ([`Document::claim_selection`]).
 	painted:            Option<Rc<dyn PaintedSelection>>,
-	/// Text for the host to put on the clipboard (set by copy/cut; the host
-	/// takes it).
-	pub copied:         Option<String>,
+	/// Text for the host to put on the clipboard (set by copy/cut;
+	/// [`HostRequest::Clipboard`]).
+	pub(crate) copied:         Option<String>,
 	/// The HTML flavor of `copied`, set with it by a rich copy (rendered
 	/// Markdown, a table); the host takes both, and drops this one alone.
-	pub copied_html:    Option<String>,
-	/// A view's selected text for the system primary selection (what a middle
-	/// click pastes in other apps); the host takes it: Linux owns `PRIMARY`
-	/// with it, other platforms drop it.
-	pub primary:        Option<String>,
-	/// A middle-click paste request: the host reads the primary selection and
-	/// delivers it to the focused edit context exactly like a paste, at its
-	/// caret (platforms without a primary selection ignore it).
-	pub paste_primary:  bool,
-	/// A view took typing: the host hides the system pointer until the mouse
-	/// moves (where the platform does so while typing), then takes this.
-	pub hide_pointer:   bool,
-	/// A finger or pen tapped (its press clicked): hosts with a software
-	/// keyboard bring it up for the focused field then, not when a touch
-	/// pans or long-presses; the host takes this.
-	pub tapped:         Option<PointerType>,
-	/// The edit menu to show ([`Document::show_edit_menu`]); the host takes
-	/// this.
-	pub edit_menu:      Option<EditMenu>,
+	pub(crate) copied_html:    Option<String>,
+	/// A view's selected text for the system primary selection
+	/// ([`HostRequest::PrimarySelection`]).
+	pub(crate) primary:        Option<String>,
+	/// A middle-click paste request ([`HostRequest::PastePrimary`]).
+	pub(crate) paste_primary:  bool,
+	/// A view took typing ([`HostRequest::HidePointer`]).
+	pub(crate) hide_pointer:   bool,
+	/// A finger or pen tapped (its press clicked; [`HostRequest::Tapped`]).
+	pub(crate) tapped:         Option<PointerType>,
+	/// The edit menu to show ([`Document::show_edit_menu`];
+	/// [`HostRequest::EditMenu`]).
+	pub(crate) edit_menu:      Option<EditMenu>,
 	/// The text field whose edit menu was asked for last, until a press, key
 	/// or the next command: Select All from it shows the menu again
 	/// ([`assist::field_menu`]).
@@ -1247,6 +914,55 @@ impl InputState {
 	/// Whether the text caret is hidden (see [`Document::set_caret_hidden`]).
 	pub const fn caret_hidden(&self) -> bool {
 		self.caret_hidden
+	}
+
+	/// Cursor the host should show.
+	pub const fn cursor(&self) -> Cursor {
+		self.cursor
+	}
+
+	/// The tooltip to draw now: shown once the pointer rested
+	/// [`TOOLTIP_DELAY_MS`] on an element with a `title` (see [`Tooltip`]).
+	pub const fn tooltip(&self) -> Option<&Tooltip> {
+		self.tooltip.as_ref()
+	}
+
+	/// Caret rect `[x, y, w, h]` in viewport CSS px of the focused text field
+	/// (for IME).
+	pub const fn caret(&self) -> Option<[f32; 4]> {
+		self.caret
+	}
+
+	/// Current document text selection.
+	pub const fn selection(&self) -> Option<Selection> {
+		self.selection
+	}
+
+	/// Appends the requests made of the host since the last drain to `out`
+	/// ([`Document::drain_host_requests`]).
+	pub(crate) fn drain_host_requests(&mut self, out: &mut Vec<HostRequest>) {
+		if std::mem::take(&mut self.paste_primary) {
+			out.push(HostRequest::PastePrimary);
+		}
+		if let Some(kind) = self.tapped.take() {
+			out.push(HostRequest::Tapped(kind));
+		}
+		if let Some(menu) = self.edit_menu.take() {
+			out.push(HostRequest::EditMenu(menu));
+		}
+		let html = self.copied_html.take();
+		if let Some(text) = self.copied.take() {
+			out.push(HostRequest::Clipboard { text, html });
+		}
+		if let Some(text) = self.primary.take() {
+			out.push(HostRequest::PrimarySelection(text));
+		}
+		if std::mem::take(&mut self.hide_pointer) {
+			out.push(HostRequest::HidePointer);
+		}
+		if let Some(out_drag) = self.start_drag() {
+			out.push(HostRequest::StartDrag(out_drag));
+		}
 	}
 
 	/// The button held down since a pointer press the document saw, until
@@ -1775,7 +1491,7 @@ fn handle<A: 'static>(
 	// removed nodes.
 	let doc: &mut Document = ui_of(app);
 	doc.flush();
-	if !doc.smooth_scroll || doc.reduced_motion {
+	if !doc.host.smooth_scroll || doc.reduced_motion {
 		// Resolve a preference change before an interaction can cancel the
 		// previously accepted travel.
 		wheel_smooth::tick(doc);
@@ -1911,7 +1627,7 @@ fn handle<A: 'static>(
 			{
 				ui_of(app).flush();
 			}
-			let scale = ui_of(app).wheel_scale;
+			let scale = ui_of(app).host.wheel_scale;
 			let delta = [dx * scale, dy * scale];
 			let wheel = scroll::Wheel { pos: [x, y], delta, precise, phase, momentum, mods };
 			// Latched events skip the hit test (see `scroll::wheel`).

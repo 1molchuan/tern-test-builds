@@ -35,33 +35,33 @@
 //! Its opacity changes then repaint its parent's content rather than
 //! recompositing a layer; adding content or an effect gives it a layer again.
 //!
-//! Fragment roots ([`Document::set_fragment`]) paint their subtree into a
+//! Fragment roots ([`Recording::Fragment`]) paint their subtree into a
 //! retained [`gfx::Fragment`] recorded again only when something inside
 //! changed, short of what nested roots record alone (see `emit`); the paint
 //! order makes each one a stacking context in
-//! its own border-box space (like typed effects), so its part of the order
+//! its own border-box space (like spatial CSS filters), so its part of the order
 //! is its layer's. Moving a root therefore replays one transform, not its
 //! subtree's geometry, and keeps its recording; boxes inside it that move
 //! without a repaint (sticky ones against a scrollport outside) make it
-//! stale. A windowed root ([`Document::set_windowed_fragment`]) records
+//! stale. A windowed root ([`Recording::Windowed`]) records
 //! only the part of its ink near what shows, for content far taller than
 //! its pane.
 
 mod background;
 mod convert;
 pub(crate) mod emit;
-mod extension;
+pub(crate) mod filters;
+pub(crate) mod functions;
 mod geometry;
 mod hit;
 mod look;
 mod masks;
-pub(crate) mod native;
+pub(crate) mod native_view;
 mod order;
 pub(crate) mod scrollbar;
 pub mod svg;
 mod svg_image;
 pub(crate) mod text;
-pub(crate) mod web;
 
 use std::{
 	cell::{Cell, Ref, RefCell},
@@ -73,15 +73,20 @@ use rustc_hash::FxHashMap;
 use stencil_color::Rgba;
 
 pub(crate) use self::{
-	geometry::{has_transform, map_rect, to_parent, to_parent_content, to_viewport},
+	geometry::{has_transform, map_rect, to_parent, to_parent_content},
 	hit::shows_moves,
 };
 pub use self::{
+	background::stops as gradient_stops,
+	geometry::to_viewport,
 	hit::{Hits, client_rect, hit_test, hits, to_local},
 	masks::MaskCache,
 	scrollbar::GRAB as SCROLLBAR_REACH,
 };
-use crate::{ComputedStyle, Dirty, Document, ImageKey, NodeId, css::Property, gfx, text as txt};
+use crate::{
+	Atom, ComputedStyle, Dirty, Document, ImageKey, NodeId, css::Property, gfx,
+	retention::Recording, text as txt,
+};
 
 /// Rounded corners of the window the document fills, which the document
 /// draws itself ([`Document::set_window_corners`]): a window whose system
@@ -98,7 +103,7 @@ pub struct WindowCorners {
 
 impl WindowCorners {
 	/// The rounded viewport of a `width` × `height` document.
-	pub(crate) fn shape(self, [width, height]: [f32; 2]) -> (gfx::Rect, gfx::Radii) {
+	pub fn shape(self, [width, height]: [f32; 2]) -> (gfx::Rect, gfx::Radii) {
 		let rect = gfx::Rect::new(0.0, 0.0, width, height);
 		(rect, gfx::Radii::all(self.radius).clamped(&rect))
 	}
@@ -128,6 +133,40 @@ impl Document {
 
 /// Custom content painter installed with [`Document::set_painter`].
 pub type Painter = Rc<dyn Fn(&mut PaintCx<'_>)>;
+
+/// What an extension paints over an IFC root's inline content with
+/// ([`crate::ElementExtension::paint_inline`]), in the scene's current
+/// space.
+pub struct InlinePaintCx<'a> {
+	/// Display list to append to.
+	pub scene:        &'a mut gfx::Scene,
+	/// Fonts, for glyph keys.
+	pub fonts:        &'a mut txt::FontSystem,
+	/// The document.
+	pub doc:          &'a Document,
+	/// The IFC root.
+	pub root:         NodeId,
+	/// Its border-box top-left in scene coordinates, its scroll applied:
+	/// where its paragraphs' holder coordinates start.
+	pub origin:       [f32; 2],
+	/// Texels per CSS px of the current layer's raster.
+	pub scale:        f32,
+	/// Raster translation of the current layer (texel fractions): local `x`
+	/// lands on texel `x·scale + offset`.
+	pub offset:       [f32; 2],
+	/// Document time in ms.
+	pub now:          f64,
+	/// The subtree a capture restricts inline paint to.
+	pub capture_root: Option<NodeId>,
+}
+
+impl InlinePaintCx<'_> {
+	/// Snaps scene `y` to the current raster's texel grid, as glyph
+	/// baselines are.
+	pub fn snap_y(&self, y: f32) -> f32 {
+		((y * self.scale + self.offset[1]).round() - self.offset[1]) / self.scale
+	}
+}
 
 /// What a [`Painter`] draws with.
 ///
@@ -245,6 +284,13 @@ impl PaintCx<'_> {
 		let fitted = object_fit(fit_keyword(self.style), layout.content_box(), natural);
 		geometry::snap_rect(fitted, self.snap)
 	}
+
+	/// This node's padding box in scene coordinates and its inner corner
+	/// radii, snapped like its background.
+	pub fn padding_box(&self) -> (gfx::Rect, gfx::Radii) {
+		let g = geometry::BoxGeom::of(self.doc, self.node, self.origin, self.snap);
+		(g.padding_box(), g.padding_radii())
+	}
 }
 
 /// How `style`'s `image-rendering` samples scaled images: the nearest texel
@@ -291,8 +337,9 @@ pub fn object_fit(fit: crate::css::Keyword, bounds: gfx::Rect, natural: [f32; 2]
 /// Per-node paint bookkeeping.
 #[derive(Clone, Debug, Default)]
 pub struct NodePaint {
-	/// Typed native CSS payloads retained across unchanged paint builds.
-	pub(crate) native: RefCell<native::NativeCache>,
+	/// The layer shape and filter textures retained across unchanged paint
+	/// builds.
+	pub(crate) native: RefCell<filters::FilterCache>,
 	/// Bumped whenever the node's painted output changes (keys cached ink
 	/// bounds).
 	pub generation:    u64,
@@ -331,7 +378,7 @@ pub struct NodePaint {
 
 impl NodePaint {
 	/// Drops the caches of a node `content-visibility` skips (its shaped
-	/// and baked text, native payloads): it paints nothing until revealed,
+	/// and baked text, shape and filter textures): it paints nothing until revealed,
 	/// rebuilt then.
 	pub(crate) fn shed(&mut self) {
 		self.native = RefCell::default();
@@ -381,10 +428,10 @@ pub struct PaintState {
 	pub scene: gfx::Scene,
 	/// The window's rounded corners ([`Document::set_window_corners`]).
 	corners: Option<WindowCorners>,
-	/// Fragment roots ([`Document::set_fragment`]) with their recordings,
+	/// Fragment roots ([`Recording::Fragment`]) with their recordings,
 	/// updated by the emitter while it reads the document.
 	fragments: RefCell<FxHashMap<NodeId, Fragmented>>,
-	/// Former fragment roots turned off ([`Document::set_fragment`]): their
+	/// Former fragment roots turned back to [`Recording::Inline`]: their
 	/// renderer canvas id and last recording version, resumed when they are
 	/// turned on again (the renderer then finds its canvas) and dropped with
 	/// the node.
@@ -404,20 +451,16 @@ pub struct PaintState {
 	/// The next request's ticket.
 	next_request: u64,
 	/// SVG filters referenced by `backdrop-filter: url(#id)` / `filter:
-	/// url(#id)`, keyed by id without `#`: displacement lenses the app
-	/// registers (the page's `#lens` / `#xlens`). Unregistered or not yet
-	/// uploaded lenses are skipped.
-	pub lens: FxHashMap<String, Lens>,
-	/// Explicit node-local effect layers, applied after their CSS filters.
-	effects: FxHashMap<NodeId, NodeEffects>,
-	/// CSS mirror extensions: retained source rasters, never viewport copies.
-	extensions: extension::Extensions,
+	/// url(#id)`, keyed by id without `#` ([`Document::set_filter_source`]):
+	/// displacement lenses the app registers (the page's `#lens` /
+	/// `#xlens`). Unregistered or not yet uploaded lenses are skipped.
+	filter_sources: FxHashMap<Atom, Lens>,
 	/// Whether the last build painted something time-based (caret, scrollbar
 	/// fade, animating painters) and wants another frame.
 	pub animating: bool,
 	order: Order,
-	/// Buffers of [`Document::web_layers`](crate::Document::web_layers).
-	web: web::Scratch,
+	/// Buffers of [`Document::native_layers`](crate::Document::native_layers).
+	native_views: native_view::Scratch,
 	caches: Caches,
 	/// Builds so far.
 	pub(crate) frame: u64,
@@ -438,7 +481,7 @@ pub struct PaintState {
 /// What a fragment recording request yields.
 type FragmentResult = Result<Arc<gfx::Fragment>, crate::snapshot::SnapshotError>;
 
-/// Fragment recording counts ([`Document::paint_counts`]).
+/// Fragment recording counts ([`Document::take_paint_counts`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PaintCounts {
 	/// Fragment roots whose subtree was re-recorded.
@@ -447,7 +490,7 @@ pub struct PaintCounts {
 	pub reused:   u32,
 }
 
-/// A fragment root's recording state ([`Document::set_fragment`]).
+/// A fragment root's recording state ([`Recording::Fragment`]).
 #[derive(Debug)]
 struct Fragmented {
 	/// The renderer canvas its recordings draw into.
@@ -466,8 +509,8 @@ struct Fragmented {
 	scale:    f32,
 	/// Something `last` shows changed since it was recorded: a repaint in
 	/// the subtree short of what barrier roots inside record themselves
-	/// (`stale_from`), or without one (an image it samples, a mirror
-	/// extension's source raster, a box placed anew).
+	/// (`stale_from`), or without one (an image it samples, a retained
+	/// raster an extension draws, a box placed anew).
 	stale:    bool,
 	/// Where it was last drawn through its recording at a plain translation,
 	/// unwindowed: then it is a barrier, recording a change inside it alone
@@ -481,7 +524,7 @@ struct Fragmented {
 	/// The build that last referenced or recorded it.
 	used:     u64,
 	/// Records only a window of it around what shows
-	/// ([`Document::set_windowed_fragment`]).
+	/// ([`Recording::Windowed`]).
 	windowed: bool,
 	/// The part of its border-box space `last` holds: all of its border box
 	/// unless windowed.
@@ -534,42 +577,16 @@ impl Placement {
 	}
 }
 
-/// Extra typed effects in border-box-local CSS pixels.
-#[derive(Default)]
-struct NodeEffects {
-	filters:  Vec<gfx::Filter>,
-	backdrop: Vec<gfx::Filter>,
-	shape:    Option<gfx::ShapeSet>,
-	/// Leases for image-backed filters, held until the node releases them.
-	images:   Vec<gfx::ImageLease>,
-}
-
-impl NodeEffects {
-	const fn empty(&self) -> bool {
-		self.filters.is_empty() && self.backdrop.is_empty() && self.shape.is_none()
-	}
-}
-
 impl PaintState {
-	/// Whether `node` needs a local-coordinate effect layer.
-	pub(crate) fn has_effects(&self, node: NodeId) -> bool {
-		self
-			.effects
-			.get(&node)
-			.is_some_and(|effects| !effects.empty())
-	}
-
-	/// Drops a removed node's typed effects, owned image leases and
-	/// fragment state; the next build drops its renderer canvas.
-	pub(crate) fn remove_effects(&mut self, node: NodeId) {
-		self.effects.remove(&node);
-		self.extensions.remove(node);
+	/// Drops a removed node's fragment state; the next build drops its
+	/// renderer canvas.
+	pub(crate) fn forget(&mut self, node: NodeId) {
 		let fragment = self.fragments.get_mut().remove(&node).map(|state| state.id);
 		let parked = self.parked.remove(&node).map(|(id, _)| id);
 		self.removed_fragments.extend(fragment.or(parked));
 	}
 
-	/// Whether `node` is a fragment root ([`Document::set_fragment`]).
+	/// Whether `node` is a fragment root ([`Recording::Fragment`]).
 	pub(crate) fn is_fragment(&self, node: NodeId) -> bool {
 		let fragments = self.fragments.borrow();
 		!fragments.is_empty() && fragments.contains_key(&node)
@@ -592,104 +609,23 @@ impl PaintState {
 }
 
 impl Document {
-	/// Sets additional foreground filters, after CSS `filter`, in node-local
-	/// CSS pixels. Empty removes them. Raw image IDs are borrowed: keep their
-	/// images alive, or use [`Self::retain_filter_images`] for leased images.
-	pub fn set_filters(&mut self, node: NodeId, filters: Vec<gfx::Filter>) {
-		if !self.contains(node) {
-			return;
+	/// Points CSS `url(#id)` filter references (`filter`,
+	/// `backdrop-filter`; `id` without `#`) at `lens`, or drops the source
+	/// (`None`): they then filter nothing. Repaints when it changes.
+	pub fn set_filter_source(&mut self, id: Atom, lens: Option<Lens>) {
+		let sources = &mut self.paint.filter_sources;
+		let changed = match lens {
+			Some(lens) => sources.insert(id, lens) != Some(lens),
+			None => sources.remove(&id).is_some(),
+		};
+		if changed {
+			self.paint.dirty = true;
 		}
-		self.paint.effects.entry(node).or_default().filters = filters;
-		self.effects_changed(node);
 	}
 
-	/// Sets additional backdrop filters, after CSS `backdrop-filter`, in
-	/// node-local CSS pixels. Empty removes them. Images have the same
-	/// lifetime contract as [`Self::set_filters`].
-	pub fn set_backdrop_filters(&mut self, node: NodeId, filters: Vec<gfx::Filter>) {
-		if !self.contains(node) {
-			return;
-		}
-		self.paint.effects.entry(node).or_default().backdrop = filters;
-		self.effects_changed(node);
-	}
-
-	/// Masks both content and backdrop with a smooth union of node-local
-	/// shapes. `None` removes the additional mask; CSS clips still apply.
-	pub fn set_shape_mask(&mut self, node: NodeId, shape: Option<gfx::ShapeSet>) {
-		if !self.contains(node) {
-			return;
-		}
-		self.paint.effects.entry(node).or_default().shape = shape;
-		self.effects_changed(node);
-	}
-
-	/// Retains GPU images borrowed by the node's already-installed typed
-	/// filters. Replaces the previous list; unreferenced leases are ignored
-	/// and changing filters drops leases no longer used. Emitted scenes retain
-	/// their own clones, so removing the node cannot invalidate a built frame.
-	pub fn retain_filter_images(&mut self, node: NodeId, images: Vec<gfx::ImageLease>) {
-		if !self.contains(node) {
-			return;
-		}
-		self.paint.effects.entry(node).or_default().images = images;
-		self.effects_changed(node);
-	}
-
-	fn effects_changed(&mut self, node: NodeId) {
-		if let Some(effects) = self.paint.effects.get_mut(&node) {
-			let NodeEffects { filters, backdrop, images, .. } = effects;
-			images.retain(|image| {
-				filters
-					.iter()
-					.chain(backdrop.iter())
-					.any(|filter| match filter {
-						gfx::Filter::Displacement { map, .. } => *map == image.id(),
-						gfx::Filter::VariableBlur { mask, .. } => *mask == image.id(),
-						_ => false,
-					})
-			});
-		}
-		if self
-			.paint
-			.effects
-			.get(&node)
-			.is_some_and(NodeEffects::empty)
-		{
-			self.paint.effects.remove(&node);
-		}
-		self.changed(node);
-		self.flag_paint(node, Dirty::PAINT | Dirty::CONTENT);
-	}
-
-	/// Makes `node`'s subtree paint into its own retained [`gfx::Fragment`]
-	/// (on), or inline again (off). The window scene then references the last
-	/// recording until something inside changes. The root paints as a
-	/// stacking context in its own border-box space; its own opacity,
-	/// transform and filters, and what it paints outside its border box
-	/// (outer shadows, outline), stay in the parent; its content is clipped
-	/// to its border box. Turned off and on again, it keeps its
-	/// [`gfx::FragmentId`] (the renderer's canvas may still be warm) and
-	/// records a newer version. A windowed root turned on this way records
-	/// all of its border box again. Inside another root's recording and
-	/// drawn there at a plain translation, a change inside it records it
-	/// alone: the recording around it is kept and shows its newest recording.
-	pub fn set_fragment(&mut self, node: NodeId, on: bool) {
-		self.fragment_root(node, on.then_some(false));
-	}
-
-	/// Like [`Self::set_fragment`], but the recording holds only a window of
-	/// the subtree's ink around what the clips around the root show (its
-	/// border-box overflow included), grown by a margin each time what shows
-	/// moves past it: for a root far taller (or wider) than what shows of
-	/// it, moved by layout, such as a terminal block in its pane. Moving it
-	/// while the window still covers what shows only references the recording
-	/// at its new place. Without clips around it in its layer, or with a layer
-	/// of its own (opacity, filters, a transform beyond a translation), it
-	/// records all of its border box. A window shows nothing past itself, so
-	/// [`crate::Ui::record_fragment_then`] on such a root yields what showed.
-	pub fn set_windowed_fragment(&mut self, node: NodeId, on: bool) {
-		self.fragment_root(node, on.then_some(true));
+	/// The source [`Self::set_filter_source`] set for `url(#id)`.
+	pub fn filter_source(&self, id: Atom) -> Option<Lens> {
+		self.paint.filter_sources.get(&id).copied()
 	}
 
 	/// Every fragment root with the renderer canvas id it records for and
@@ -704,15 +640,20 @@ impl Document {
 			.collect()
 	}
 
-	/// Makes `node` a fragment root, windowed or not (`Some`), or paints it
-	/// inline again (`None`).
-	fn fragment_root(&mut self, node: NodeId, mode: Option<bool>) {
+	/// Makes `node` a fragment root, windowed or not, or paints it inline
+	/// again ([`crate::Document::set_retention`]).
+	pub(crate) fn set_recording(&mut self, node: NodeId, recording: Recording) {
 		if !self.contains(node) {
 			return;
 		}
 		let fragments = self.paint.fragments.get_mut();
 		let parked = &mut self.paint.parked;
-		let changed = if let Some(windowed) = mode {
+		let windowed = match recording {
+			Recording::Inline => None,
+			Recording::Fragment => Some(false),
+			Recording::Windowed => Some(true),
+		};
+		let changed = if let Some(windowed) = windowed {
 			let fresh = !fragments.contains_key(&node);
 			let state = fragments.entry(node).or_insert_with(|| {
 				parked
@@ -752,7 +693,7 @@ impl Document {
 		self.paint.next_request += 1;
 		if self.contains(node) {
 			if !self.paint.is_fragment(node) {
-				self.set_fragment(node, true);
+				self.set_recording(node, Recording::Fragment);
 			}
 			self.paint.fragment_requests.push((ticket, node));
 			self.paint.dirty = true;
@@ -771,6 +712,13 @@ impl Document {
 		let results = &mut self.paint.fragment_results;
 		let at = results.iter().position(|&(t, _)| t == ticket)?;
 		Some(results.swap_remove(at).1)
+	}
+
+	/// Marks the recordings of the fragment roots containing `node` (itself
+	/// included) stale: something it paints changed without a repaint, such
+	/// as a retained raster an extension draws in it.
+	pub fn stale_recordings(&self, node: NodeId) {
+		stale_fragments(self, node);
 	}
 }
 
@@ -967,8 +915,9 @@ fn plan(doc: &Document) -> Ref<'_, order::Plan> {
 /// A displacement filter for `url(#id)` references (an SVG `feImage` +
 /// `feDisplacementMap` lens).
 ///
-/// The app registers it in [`PaintState::lens`] (glass bar, expanded
-/// surface) so page CSS like `backdrop-filter: url(#lens)` refracts.
+/// The app sets it as a filter source ([`Document::set_filter_source`]:
+/// glass bar, expanded surface) so page CSS like `backdrop-filter:
+/// url(#lens)` refracts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lens {
 	/// The displacement map, registered with [`Document::add_image`]
@@ -988,10 +937,14 @@ impl Lens {
 	}
 }
 
-/// Resolves a `url(#id)` filter reference (id without `#`) through
-/// [`PaintState::lens`].
-pub(crate) fn lens_filter(doc: &Document, id: &str) -> Option<gfx::Filter> {
-	doc.paint.lens.get(id)?.resolve(doc)
+/// Resolves a `url(#id)` filter reference (id without `#`) through the
+/// filter sources ([`Document::set_filter_source`]).
+pub(crate) fn filter_source(doc: &Document, id: &str) -> Option<gfx::Filter> {
+	let sources = &doc.paint.filter_sources;
+	if sources.is_empty() {
+		return None;
+	}
+	sources.get(&Atom::lookup(id)?)?.resolve(doc)
 }
 
 /// Whether `style` paints any background (color or image layer).
@@ -1071,13 +1024,7 @@ fn invalidate(doc: &mut Document, frame: u64) {
 			return false;
 		};
 		n.dirty.remove(Dirty::PAINT);
-		let extension = n.paint.look.extension;
 		look::refresh(n);
-		if extension != n.paint.look.extension {
-			doc.paint
-				.extensions
-				.style_changed(id, n.paint.look.extension);
-		}
 		true
 	});
 	doc.paint.barriers.clear();
@@ -1173,16 +1120,23 @@ pub(crate) fn capture_subtree(
 	capture_in(doc, node, None, gpu, renderer).map(|capture| (capture.image, capture.info))
 }
 
-struct SubtreeRaster {
-	image:        gfx::ImageLease,
-	info:         crate::snapshot::SnapshotInfo,
-	bounds:       gfx::Rect,
-	dependencies: Vec<(gfx::ImageId, Option<u64>)>,
+/// A subtree raster ([`capture_in`]).
+pub(crate) struct SubtreeRaster {
+	/// The retained image.
+	pub(crate) image:        gfx::ImageLease,
+	/// Its capture geometry.
+	pub(crate) info:         crate::snapshot::SnapshotInfo,
+	/// The image's rect in `space`'s border-box coordinates (viewport
+	/// coordinates without one).
+	pub(crate) bounds:       gfx::Rect,
+	/// Renderer images it samples and their versions, with a `space`.
+	pub(crate) dependencies: Vec<(gfx::ImageId, Option<u64>)>,
 }
 
-/// Optional destination-local capture space for CSS background extensions,
-/// rasterized at the space's scale on screen.
-fn capture_in(
+/// [`capture_subtree`] in an optional destination-local capture `space`
+/// ([`Document::capture_subtree_in`]), rasterized at the space's scale on
+/// screen.
+pub(crate) fn capture_in(
 	doc: &mut Document,
 	node: NodeId,
 	space: Option<NodeId>,
@@ -1228,7 +1182,7 @@ fn capture_in(
 			}
 		}
 		(
-			crate::glyph_effect::capture_bounds(doc, owner, local.unwrap_or_default()),
+			crate::extension::ink_reach(doc, owner, local.unwrap_or_default()),
 			geometry::to_viewport(doc, owner),
 		)
 	} else if doc.node(node).layout.has_box {
@@ -1270,24 +1224,13 @@ fn capture_in(
 		.filter(|_| space.is_none())
 	{
 		let n = doc.node(ancestor);
-		let typed = doc.paint.effects.get(&ancestor);
-		if convert::filter_list(&n.style.computed, Property::Filter).is_empty()
-			&& typed.is_none_or(|effects| effects.filters.is_empty())
-		{
+		if convert::filter_list(&n.style.computed, Property::Filter).is_empty() {
 			continue;
 		}
 		let transform = geometry::to_viewport(doc, ancestor);
 		let local = geometry::map_rect(&transform.inverse(), &bounds);
-		let mut filtered =
-			native::filter_bounds(&n.style.computed, n.layout.width, n.layout.height, local);
-		if let Some(typed) = typed {
-			filtered = filtered.outset(gfx::filter_margin(&typed.filters));
-			for filter in &typed.filters {
-				if let gfx::Filter::SnapshotWarp { target, .. } = filter {
-					filtered = filtered.union(target);
-				}
-			}
-		}
+		let filtered =
+			filters::filter_bounds(&n.style.computed, n.layout.width, n.layout.height, local);
 		bounds = geometry::map_rect(&transform, &filtered);
 	}
 	let align = |bounds: gfx::Rect, scale: f32| {
@@ -1409,7 +1352,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	doc.paint.frame += 1;
 	let frame = doc.paint.frame;
 	invalidate(doc, frame);
-	extension::prepare(doc, gpu, renderer);
+	crate::extension::prepare(doc, gpu, renderer);
 	// Closed panes and the like: their canvases go now, not when they age.
 	for id in doc.paint.removed_fragments.drain(..) {
 		renderer.remove_fragment(id);
@@ -1474,9 +1417,6 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	caches.texts.retain(|id, _| doc.nodes.contains_key(*id));
 	caches.svg_paths.retain(|id, _| doc.nodes.contains_key(*id));
 	caches.raster.retain(|id, _| doc.nodes.contains_key(*id));
-	doc.paint
-		.effects
-		.retain(|id, _| doc.nodes.contains_key(*id));
 	doc.fonts = fonts;
 	let ps = &mut doc.paint;
 	ps.scene = scene;
@@ -1492,7 +1432,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 mod tests {
 	use super::hit_test;
 	use crate::{
-		Document, NodeId, Tag,
+		Document, NodeId, Retention, Tag,
 		css::{Length, Property},
 		gfx,
 	};
@@ -1560,7 +1500,7 @@ mod tests {
 		let mut renderer = gfx::Renderer::new(&gpu);
 		let mut doc = Document::new();
 		let [pane, row, side] = fragment_page(&mut doc);
-		doc.set_fragment(pane, true);
+		doc.set_retention(pane, Retention::FRAGMENT);
 		let mut paint = |doc: &mut Document, t: f64| {
 			doc.update(t);
 			doc.scene(&gpu, &mut renderer);
@@ -1583,11 +1523,11 @@ mod tests {
 		let second = doc.fragment(pane).expect("recorded again");
 		assert_eq!((second.id, second.version), (first.id, first.version + 1));
 		assert_eq!(references(&doc), 1);
-		doc.set_fragment(pane, false);
+		doc.set_retention(pane, Retention::NONE);
 		assert_eq!(paint(&mut doc, 64.0), (0, 0));
 		assert!(doc.fragment(pane).is_none());
 		assert_eq!(references(&doc), 0, "the pane paints inline again");
-		doc.set_fragment(pane, true);
+		doc.set_retention(pane, Retention::FRAGMENT);
 		assert_eq!(paint(&mut doc, 80.0), (1, 0), "turned on again, it records afresh");
 		let third = doc.fragment(pane).expect("recorded once more");
 		assert_eq!(
@@ -1609,8 +1549,8 @@ mod tests {
 		let mut renderer = gfx::Renderer::new(&gpu);
 		let mut doc = Document::new();
 		let [pane, row, _] = fragment_page(&mut doc);
-		doc.set_fragment(pane, true);
-		doc.set_fragment(row, true);
+		doc.set_retention(pane, Retention::FRAGMENT);
+		doc.set_retention(row, Retention::FRAGMENT);
 		let paint = |doc: &mut Document, renderer: &mut gfx::Renderer, t: f64| {
 			doc.update(t);
 			doc.scene(&gpu, renderer);
@@ -1626,8 +1566,8 @@ mod tests {
 		let ours = render(&mut doc, &gpu, &mut renderer);
 		let mut fresh = Document::new();
 		let [fresh_pane, fresh_row, _] = fragment_page(&mut fresh);
-		fresh.set_fragment(fresh_pane, true);
-		fresh.set_fragment(fresh_row, true);
+		fresh.set_retention(fresh_pane, Retention::FRAGMENT);
+		fresh.set_retention(fresh_row, Retention::FRAGMENT);
 		fresh.set_text(fresh_row, "changed");
 		let mut fresh_renderer = gfx::Renderer::new(&gpu);
 		fresh.update(0.0);
@@ -1672,7 +1612,7 @@ mod tests {
 			doc.append_text(row, &format!("row {i}"));
 			doc.append(rows, row);
 		}
-		doc.set_windowed_fragment(rows, true);
+		doc.set_retention(rows, Retention::WINDOWED);
 		[host, rows]
 	}
 

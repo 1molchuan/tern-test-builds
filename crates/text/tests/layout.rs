@@ -174,14 +174,15 @@ fn missing_glyph_falls_back_through_the_platform_cascade() {
 }
 
 /// Nerd Fonts icons (powerline, Font Awesome, Material Design) in text whose
-/// families lack them draw from the built-in Symbols Nerd Font, never from
-/// whatever installed font the platform's cascade finds, in the code font
-/// too; a listed family that maps them (Ioskeley Mono's powerline glyphs)
-/// keeps them.
+/// families lack them draw from the registered private-use fallback (Symbols
+/// Nerd Font), never from whatever installed font the platform's cascade
+/// finds, in the code font too; a listed family that maps them (Ioskeley
+/// Mono's powerline glyphs) keeps them.
 #[test]
-fn private_use_icons_take_the_built_in_symbols_unless_a_family_maps_them() {
+fn private_use_icons_take_the_registered_fallback_unless_a_family_maps_them() {
 	let mut fonts = fonts();
 	let symbols = std::fs::read(Path::new(FONTS).join("SymbolsNerdFont-Regular.ttf")).unwrap();
+	fonts.add_private_use_fallback(symbols.clone());
 	let ioskeley = std::fs::read(Path::new(FONTS).join("IoskeleyMonoTerm-Regular.ttf")).unwrap();
 	for icon in ['\u{E0A0}', '\u{F121}', '\u{F084E}', '\u{F04C5}'] {
 		let (_, face) = fonts

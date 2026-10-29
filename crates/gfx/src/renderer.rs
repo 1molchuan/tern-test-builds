@@ -1,11 +1,11 @@
 //! Shared GPU resources (pipelines, glyph atlas, images, SVG rasters,
-//! models) and the public [`Renderer`] entry points. Per-target state and
+//! render nodes) and the public [`Renderer`] entry points. Per-target state and
 //! command encoding live in `canvas.rs`, scene traversal in `plan.rs`.
 //!
 //! Threading: the shared state sits in a [`SharedRef`] (an `Arc`; an `Rc` on
 //! wasm32, which plans on one thread) that the frame's planning
 //! threads read while fragment canvases plan (see `canvas.rs`); every write
-//! (images, SVG rasters, models, the glyph atlas, options) happens on the
+//! (images, SVG rasters, render nodes, the glyph atlas, options) happens on the
 //! caller's thread between those phases, when it holds the only handle. A
 //! frame records the fragment canvases rendered on the caller's thread,
 //! then the root canvas and the final blit (a side render: its scratch
@@ -40,6 +40,7 @@ use crate::{
 	Error, Gpu, Presented, RenderOptions, Surface,
 	atlas::{Atlas, AtlasGeometry},
 	canvas::{Access, Canvas, Env, FragViews, Fragments, Recycler, Rendered, View},
+	custom::{FilterDesc, FilterKind, PaintDesc, PaintKind},
 	gpu_types::{FParams, Globals, fmode},
 	image::{ImageData, ImageFormat, ImageRegion},
 	limits,
@@ -60,6 +61,31 @@ pub const SLOT: u64 = 256;
 const SCRATCH: usize = 4;
 /// Window frames a scratch canvas outlives its last side render.
 const SCRATCH_FRAMES: u64 = 600;
+/// The primitive shader's source up to its `paint_main`, which follows: the
+/// built-in paints' (`prim_paint.wgsl`) or a registered paint kind's.
+const PRIM_SOURCE: &str = concat!(
+	include_str!("shaders/shape_math.wgsl"),
+	"\n",
+	include_str!("shaders/shape_data.wgsl"),
+	"\n",
+	include_str!("shaders/common.wgsl"),
+	"\n",
+	include_str!("shaders/prim.wgsl"),
+	"\n",
+);
+/// A registered filter pass's source up to its `filter_main`.
+const FILTER_SOURCE: &str = include_str!("shaders/filter_common.wgsl");
+/// A spatial registered filter pass's source up to its `filter_main`: the
+/// shape SDF and the plane mapping helpers too.
+const SPATIAL_FILTER_SOURCE: &str = concat!(
+	include_str!("shaders/shape_math.wgsl"),
+	"\n",
+	include_str!("shaders/shape_data.wgsl"),
+	"\n",
+	include_str!("shaders/filter_common.wgsl"),
+	"\n",
+	include_str!("shaders/filter_spatial.wgsl"),
+);
 
 /// A texture referenced by planned draws and filter passes.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -107,6 +133,8 @@ pub enum Pipe {
 	/// Pixel-aligned composites wholly inside their clips: a plain texture
 	/// copy with opacity.
 	CompBlit,
+	/// The primitive uber-shader with a registered paint kind's paint.
+	Paint(PaintKind),
 }
 
 /// An instanced draw: `range` indexes `prims` or `comps` depending on `pipe`.
@@ -128,8 +156,16 @@ pub enum Op {
 		clear:   Option<[f64; 4]>,
 		draws:   Vec<Draw>,
 	},
-	/// Full-target filter pass.
-	Filter { target: Tex, extent: [u32; 2], params: u32, src: Tex, aux: Tex },
+	/// Full-target filter pass: the built-in filter shader, or a registered
+	/// filter's (`kind`).
+	Filter {
+		target: Tex,
+		extent: [u32; 2],
+		params: u32,
+		src:    Tex,
+		aux:    Tex,
+		kind:   Option<FilterKind>,
+	},
 	/// Texel copy of `src`'s top-left `extent` into `dst`.
 	Copy { src: Tex, dst: Tex, extent: [u32; 2] },
 	/// One render pass drawing several scissored slots into a cleared target,
@@ -338,6 +374,9 @@ pub struct Raster {
 	comp_mask:          wgpu::RenderPipeline,
 	comp_plus:          wgpu::RenderPipeline,
 	pub(crate) filter:  wgpu::RenderPipeline,
+	/// The primitive pipelines of the registered paint kinds, by
+	/// [`PaintKind::slot`].
+	paints:             Vec<wgpu::RenderPipeline>,
 }
 
 /// Pipelines, layouts and fixed resources.
@@ -354,6 +393,9 @@ pub struct Pipelines {
 	/// Multisampled pipelines for [`Op::Pass`]es while MSAA is on.
 	msaa:                  Option<Raster>,
 	blit:                  FxHashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
+	/// The pipelines of the registered filter passes, by
+	/// [`FilterKind::slot`].
+	filters:               Vec<wgpu::RenderPipeline>,
 	pub(crate) sampler:    wgpu::Sampler,
 }
 
@@ -365,7 +407,8 @@ pub(crate) type SharedRef = Arc<Shared>;
 pub(crate) type SharedRef = Rc<Shared>;
 
 /// State every canvas plans and encodes against: pipelines, the glyph atlas,
-/// images, SVG rasters, models, the frame counter and options-derived edges.
+/// images, SVG rasters, render nodes, the frame counter and options-derived
+/// edges.
 #[derive(Debug)]
 pub struct Shared {
 	pub(crate) pipes:           Pipelines,
@@ -378,17 +421,15 @@ pub struct Shared {
 	image_leases:               FxHashMap<u64, Weak<ImageRetirement>>,
 	next_image:                 u64,
 	pub(crate) svg_rasters:     FxHashMap<u64, SvgRasterCache>,
-	/// Uploaded models and their renders, by [`crate::Model::id`].
-	pub(crate) models:          FxHashMap<u64, crate::model_render::ModelGpu>,
-	/// Model textures shared by every model built from the same image, by
-	/// the image's address and whether its mips average colors.
-	pub(crate) model_textures:  FxHashMap<(usize, bool), crate::model_render::SharedTexture>,
-	/// Model pipelines, built when the first model is drawn.
-	pub(crate) model_pipes:     Option<crate::model_render::ModelPipes>,
-	/// Multisampled attachments of model renders, per size.
-	pub(crate) model_targets:   Vec<crate::model_render::ModelTarget>,
 	/// The SVG noise pipeline, built when the first noise draws.
 	pub(crate) turbulence_pipe: Option<crate::turbulence_render::TurbulencePipe>,
+	/// External render nodes' renders, by [`crate::node::NodeRef::key`].
+	#[cfg(feature = "custom-gpu")]
+	pub(crate) nodes:           FxHashMap<usize, crate::node::NodeGpu>,
+	/// What each kind of render node keeps per renderer
+	/// ([`crate::NodeUpload::state`]).
+	#[cfg(feature = "custom-gpu")]
+	pub(crate) node_states:     crate::node::NodeStates,
 	/// Counter of planned frames (window frames and side renders).
 	pub(crate) frame:           u64,
 	pub(crate) max_dim:         u32,
@@ -741,13 +782,7 @@ impl Pipelines {
 		let filter_module = shader(
 			device,
 			"stencil filter",
-			concat!(
-				include_str!("shaders/shape_math.wgsl"),
-				"\n",
-				include_str!("shaders/shape_data.wgsl"),
-				"\n",
-				include_str!("shaders/filter.wgsl")
-			),
+			concat!(include_str!("shaders/filter_common.wgsl"), "\n", include_str!("shaders/filter.wgsl")),
 		);
 		let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
 			label: Some("stencil linear"),
@@ -758,7 +793,7 @@ impl Pipelines {
 			..Default::default()
 		});
 		let base = Raster::new(device, &main_layout, &filter_layout, &filter_module, 1);
-		Self {
+		let mut pipes = Self {
 			main_g0,
 			tex_layout,
 			filter_g0,
@@ -768,8 +803,49 @@ impl Pipelines {
 			base,
 			msaa: None,
 			blit: FxHashMap::default(),
+			filters: Vec::new(),
 			sampler,
+		};
+		pipes.sync_custom(device);
+		pipes
+	}
+
+	/// Builds the pipelines of the filter passes and paint kinds registered
+	/// (by any renderer) since the last call.
+	pub(crate) fn sync_custom(&mut self, device: &wgpu::Device) {
+		for (label, wgsl, spatial) in crate::custom::filters_from(self.filters.len()) {
+			let _span = tracing::debug_span!("custom_filter", label).entered();
+			let head = if spatial { SPATIAL_FILTER_SOURCE } else { FILTER_SOURCE };
+			let module = shader(
+				device,
+				label,
+				&format!("{head}\n{wgsl}\n{}", include_str!("shaders/filter_custom.wgsl")),
+			);
+			self.filters.push(pipeline(device, &PipelineDesc {
+				label,
+				layout: &self.filter_layout,
+				module: &module,
+				vs: "vs_full",
+				fs: "fs_custom",
+				format: TARGET_FORMAT,
+				blend: None,
+				topology: wgpu::PrimitiveTopology::TriangleList,
+				samples: 1,
+				pathless: false,
+			}));
 		}
+		self.base.sync_paints(device, &self.main_layout);
+		if let Some(msaa) = &mut self.msaa {
+			msaa.sync_paints(device, &self.main_layout);
+		}
+	}
+
+	/// The pipeline of a filter pass: the built-in filter shader, or a
+	/// registered filter's (`kind`).
+	pub(crate) fn filter(&self, kind: Option<FilterKind>) -> &wgpu::RenderPipeline {
+		kind
+			.and_then(|k| self.filters.get(k.slot()))
+			.unwrap_or(&self.base.filter)
 	}
 
 	/// The pipelines of [`Op::Pass`]es: the multisampled ones while MSAA is
@@ -811,15 +887,7 @@ impl Raster {
 		let prim_module = sampled_shader(
 			device,
 			"stencil prim",
-			concat!(
-				include_str!("shaders/shape_math.wgsl"),
-				"\n",
-				include_str!("shaders/shape_data.wgsl"),
-				"\n",
-				include_str!("shaders/common.wgsl"),
-				"\n",
-				include_str!("shaders/prim.wgsl")
-			),
+			&format!("{PRIM_SOURCE}{}", include_str!("shaders/prim_paint.wgsl")),
 			samples,
 		);
 		let comp_module = sampled_shader(
@@ -995,7 +1063,7 @@ impl Raster {
 			comp_plus,
 			filter,
 		]);
-		Self {
+		let mut raster = Self {
 			samples,
 			prim,
 			prim_pathless,
@@ -1012,10 +1080,34 @@ impl Raster {
 			comp_mask,
 			comp_plus,
 			filter,
+			paints: Vec::new(),
+		};
+		raster.sync_paints(device, main_layout);
+		raster
+	}
+
+	/// Builds the primitive pipelines of the paint kinds registered since
+	/// the last call: the uber-shader with the kind's `paint_main`, without
+	/// the pathless specialization (any primitive may take the paint).
+	fn sync_paints(&mut self, device: &wgpu::Device, main_layout: &wgpu::PipelineLayout) {
+		for (label, wgsl) in crate::custom::paints_from(self.paints.len()) {
+			let module = sampled_shader(device, label, &format!("{PRIM_SOURCE}{wgsl}"), self.samples);
+			self.paints.push(pipeline(device, &PipelineDesc {
+				label,
+				layout: main_layout,
+				module: &module,
+				vs: "vs_prim",
+				fs: "fs_prim",
+				format: TARGET_FORMAT,
+				blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+				topology: wgpu::PrimitiveTopology::TriangleStrip,
+				samples: self.samples,
+				pathless: false,
+			}));
 		}
 	}
 
-	pub(crate) const fn pipeline(&self, p: Pipe) -> &wgpu::RenderPipeline {
+	pub(crate) fn pipeline(&self, p: Pipe) -> &wgpu::RenderPipeline {
 		match p {
 			Pipe::Prim => &self.prim,
 			Pipe::PrimPathless => &self.prim_pathless,
@@ -1031,6 +1123,7 @@ impl Raster {
 			Pipe::Comp(BlendMode::DestinationOut) => &self.comp_knockout,
 			Pipe::Comp(BlendMode::DestinationIn) => &self.comp_mask,
 			Pipe::Comp(BlendMode::Plus) => &self.comp_plus,
+			Pipe::Paint(kind) => self.paints.get(kind.slot()).unwrap_or(&self.prim),
 		}
 	}
 }
@@ -1128,6 +1221,8 @@ fn plan_into(
 ) -> (Rendered, FragViews) {
 	let Frame { scene, glyphs, px, scale, clear, stamp } = frame;
 	shared_mut(sh).begin_frame();
+	// Kinds another renderer registered since this one's last frame.
+	shared_mut(sh).pipes.sync_custom(&gpu.device);
 	let scale = sane_scale(scale);
 	let span = tracing::trace_span!("prepass").entered();
 	let bounds = crate::Rect::new(0.0, 0.0, px[0] as f32 / scale, px[1] as f32 / scale);
@@ -1160,11 +1255,12 @@ fn plan_into(
 
 impl Shared {
 	/// Starts a frame: frees retired images, superseded SVG rasters and idle
-	/// models, then advances the frame counter and the glyph atlas.
+	/// node renders, then advances the frame counter and the glyph atlas.
 	pub(crate) fn begin_frame(&mut self) {
 		self.drain_retired_images();
 		self.retire_svg_rasters();
-		self.retire_models();
+		#[cfg(feature = "custom-gpu")]
+		self.retire_nodes();
 		self.frame += 1;
 		self.atlas.begin_frame(self.frame);
 	}
@@ -1314,8 +1410,9 @@ impl Shared {
 		id
 	}
 
-	/// Inserts a `size` image that a GPU render draws into (a model's or SVG
-	/// noise: render target and sampled like an upload); returns its id.
+	/// Inserts a `size` image that a GPU render draws into (a render node's
+	/// or SVG noise: render target and sampled like an upload); returns its
+	/// id.
 	pub(crate) fn insert_render_image(&mut self, device: &wgpu::Device, [w, h]: [u32; 2]) -> u64 {
 		let texture = device.create_texture(&wgpu::TextureDescriptor {
 			label:           Some("stencil render image"),
@@ -1429,11 +1526,11 @@ impl Renderer {
 			image_leases: FxHashMap::default(),
 			next_image: 1,
 			svg_rasters: FxHashMap::default(),
-			models: FxHashMap::default(),
-			model_textures: FxHashMap::default(),
-			model_pipes: None,
-			model_targets: Vec::new(),
 			turbulence_pipe: None,
+			#[cfg(feature = "custom-gpu")]
+			nodes: FxHashMap::default(),
+			#[cfg(feature = "custom-gpu")]
+			node_states: FxHashMap::default(),
 			frame: 0,
 			max_dim: device.limits().max_texture_dimension_2d,
 			edge: 1.0,
@@ -1524,6 +1621,26 @@ impl Renderer {
 		}
 	}
 
+	/// Registers a filter pass for [`Filter::Custom`](crate::Filter::Custom)
+	/// and builds its pipeline here (other renderers build it at their next
+	/// frame). Kinds are process-wide: a label registered before returns its
+	/// kind. Apps call it at startup for their layer effects.
+	pub fn register_filter(&mut self, gpu: &Gpu, desc: FilterDesc) -> FilterKind {
+		let kind = crate::custom::register_filter(desc);
+		shared_mut(&mut self.sh).pipes.sync_custom(&gpu.device);
+		kind
+	}
+
+	/// Registers a paint kind for [`Paint::Custom`](crate::Paint::Custom) and
+	/// builds its primitive pipelines here (other renderers build them at
+	/// their next frame). Kinds are process-wide: a label registered before
+	/// returns its kind. Apps call it at startup for their analytic paints.
+	pub fn register_paint(&mut self, gpu: &Gpu, desc: PaintDesc) -> PaintKind {
+		let kind = crate::custom::register_paint(desc);
+		shared_mut(&mut self.sh).pipes.sync_custom(&gpu.device);
+		kind
+	}
+
 	/// MSAA samples per pixel of drawing passes (1 without MSAA).
 	pub fn samples(&self) -> u32 {
 		self.sh.pipes.passes().samples
@@ -1603,7 +1720,8 @@ impl Renderer {
 				sh.images.remove(&entry.image.0);
 			}
 		}
-		sh.drop_models();
+		#[cfg(feature = "custom-gpu")]
+		sh.drop_nodes();
 		let frame = sh.frame;
 		for canvas in self.canvases_mut() {
 			canvas.drop_rasters(frame);

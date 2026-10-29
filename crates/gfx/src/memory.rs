@@ -71,7 +71,8 @@ pub struct FragmentMemory {
 ///
 /// Its canvases by kind, the free targets they share, the glyph atlas and
 /// images. Texture sizes are texel bytes, so the driver's own padding is not
-/// in it, nor are the window's drawables and models' buffers and textures.
+/// in it, nor are the window's drawables and render nodes' buffers and
+/// textures.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Memory {
 	/// The window's canvas.

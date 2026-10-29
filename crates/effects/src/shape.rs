@@ -1,0 +1,211 @@
+//! `-stencil-shape: none | shape-union(<smoothness>, round-rect(x y width
+//! height / radius [/ exponent]), …)`: an analytic smooth union of rounded
+//! rectangles (superellipse exponent 2–8) that clips the element's content
+//! and backdrop and shapes its `analytic-lens()` refraction. Geometry is
+//! relative to the border box (length-percentages, `calc()` included).
+//! Registered as the document's layer shape
+//! ([`stencil_ui::register_layer_shape`]).
+
+use std::{
+	fmt::{self, Display, Formatter},
+	sync::LazyLock,
+};
+
+use stencil_ui::{
+	ComputedStyle, LayerShape,
+	css::{
+		self, Absolutize, Invalidation, Keyword, Length, Native, NativeValue, PResult, Parser,
+		Property, PropertyDesc, Syntax, Value, grammar as css_grammar, invalid, lerp_length,
+	},
+	gfx,
+};
+
+use crate::grammar;
+
+/// One analytic rounded rectangle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoundRect {
+	/// Local x, y, width and height.
+	pub rect:     [Length; 4],
+	/// Uniform corner radius.
+	pub radius:   Length,
+	/// Superellipse exponent, in [2, 8].
+	pub exponent: f32,
+}
+
+/// Smooth union shared by fill, content clipping and refraction.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShapeUnion {
+	/// Smooth-min blending distance.
+	pub smoothness: Length,
+	/// Shapes in author order; no small fixed limit.
+	pub shapes:     Vec<RoundRect>,
+}
+
+/// `round-rect(x y width height / radius [/ exponent])`; the default
+/// exponent 2 is omitted.
+impl Display for RoundRect {
+	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+		let [x, y, w, h] = &self.rect;
+		write!(f, "round-rect({x} {y} {w} {h} / {}", self.radius)?;
+		if self.exponent != 2.0 {
+			write!(f, " / {}", self.exponent)?;
+		}
+		f.write_str(")")
+	}
+}
+
+/// `shape-union(smoothness, round-rect(…), …)`.
+impl Display for ShapeUnion {
+	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+		write!(f, "shape-union({}", self.smoothness)?;
+		for shape in &self.shapes {
+			write!(f, ", {shape}")?;
+		}
+		f.write_str(")")
+	}
+}
+
+impl Native for ShapeUnion {
+	fn interpolate(&self, other: &Self, t: f32) -> Option<Self> {
+		(self.shapes.len() == other.shapes.len()).then(|| Self {
+			smoothness: lerp_length(&self.smoothness, &other.smoothness, t),
+			shapes:     self
+				.shapes
+				.iter()
+				.zip(&other.shapes)
+				.map(|(a, b)| RoundRect {
+					rect:     crate::lengths(&a.rect, &b.rect, t),
+					radius:   lerp_length(&a.radius, &b.radius, t),
+					exponent: crate::lerp(a.exponent, b.exponent, t),
+				})
+				.collect(),
+		})
+	}
+
+	fn absolutize(&mut self, cx: &mut dyn Absolutize) {
+		cx.length(&mut self.smoothness);
+		for shape in &mut self.shapes {
+			shape.rect.iter_mut().for_each(|l| cx.length(l));
+			cx.length(&mut shape.radius);
+		}
+	}
+}
+
+/// `-stencil-shape`.
+static PROPERTY: LazyLock<Property> = LazyLock::new(|| {
+	css::register_property(PropertyDesc {
+		name:         "-stencil-shape",
+		syntax:       Syntax::Native { parse, interpolate: None },
+		initial:      "none",
+		inherited:    false,
+		animatable:   true,
+		invalidation: Invalidation::Paint,
+	})
+});
+
+/// `-stencil-shape`: `none` ([`Keyword::None`]) or a [`ShapeUnion`].
+pub fn property() -> Property {
+	*PROPERTY
+}
+
+/// Registers `-stencil-shape` and the layer shape it describes.
+pub(crate) fn register() {
+	LazyLock::force(&PROPERTY);
+	stencil_ui::register_layer_shape(LayerShape {
+		has:    |style| union(style).is_some(),
+		shape:  |style, [w, h]| shape(style, w, h),
+		bounds: |style, [w, h]| bounds(style, w, h),
+		same:   |a, b| a.get(property()) == b.get(property()),
+	});
+}
+
+/// Parses `none` or `shape-union(…)`.
+fn parse(input: &mut Parser<'_>) -> PResult<Value> {
+	if grammar::none(input) {
+		return Ok(Value::Keyword(Keyword::None));
+	}
+	input.expect_function_matching("shape-union")?;
+	let union = input.parse_nested_block(|i| {
+		let smoothness = grammar::positive_length(i, false)?;
+		i.expect_comma()?;
+		let shapes = i.parse_comma_separated(|i| {
+			i.expect_function_matching("round-rect")?;
+			i.parse_nested_block(|i| {
+				let rect = grammar::rect(i)?;
+				i.expect_delim('/')?;
+				let radius = grammar::positive_length(i, false)?;
+				let exponent = if i.try_parse(|i| i.expect_delim('/')).is_ok() {
+					css_grammar::number(i)?
+				} else {
+					2.0
+				};
+				if !(2.0..=8.0).contains(&exponent) {
+					return invalid("round-rect exponent must be in [2, 8]");
+				}
+				Ok(RoundRect { rect, radius, exponent })
+			})
+		})?;
+		if shapes.is_empty() {
+			return invalid("shape-union needs a shape");
+		}
+		Ok(ShapeUnion { smoothness, shapes })
+	})?;
+	Ok(Value::Native(NativeValue::new(union)))
+}
+
+/// `style`'s shape union, if it has one.
+pub fn union(style: &ComputedStyle) -> Option<&ShapeUnion> {
+	style.get(property()).native()
+}
+
+/// `lengths` (x, y, width, height) resolved in a `w` × `h` box, the size
+/// nonnegative.
+pub(crate) fn rect(style: &ComputedStyle, lengths: &[Length; 4], w: f32, h: f32) -> gfx::Rect {
+	let x = style.length_context(w);
+	let y = style.length_context(h);
+	gfx::Rect::new(
+		lengths[0].resolve(&x),
+		lengths[1].resolve(&y),
+		lengths[2].resolve(&x).max(0.0),
+		lengths[3].resolve(&y).max(0.0),
+	)
+}
+
+/// `style`'s shape over a `w` × `h` border box.
+fn shape(style: &ComputedStyle, w: f32, h: f32) -> Option<gfx::ShapeSet> {
+	let union = union(style)?;
+	let cx = style.length_context(w.min(h));
+	let shapes: Vec<_> = union
+		.shapes
+		.iter()
+		.map(|s| {
+			let rect = rect(style, &s.rect, w, h);
+			gfx::Shape {
+				rect,
+				radii: gfx::Radii::all(s.radius.resolve(&cx)).clamped(&rect),
+				exponent: s.exponent,
+			}
+		})
+		.collect();
+	Some(gfx::ShapeSet::new(shapes, union.smoothness.resolve(&cx)))
+}
+
+/// Shape extent including smooth-union bulge, without allocating geometry.
+fn bounds(style: &ComputedStyle, w: f32, h: f32) -> Option<gfx::Rect> {
+	let union = union(style)?;
+	let mut bounds: Option<gfx::Rect> = None;
+	let mut count = 0usize;
+	for s in &union.shapes {
+		let r = rect(style, &s.rect, w, h);
+		if !r.is_empty() && [r.x, r.y, r.w, r.h].iter().all(|v| v.is_finite()) {
+			bounds = Some(bounds.map_or(r, |b| b.union(&r)));
+			count += 1;
+		}
+	}
+	let smoothness = union
+		.smoothness
+		.resolve(&style.length_context(w.min(h)))
+		.max(0.0);
+	bounds.map(|b| b.outset(count.saturating_sub(1) as f32 * smoothness * 0.25))
+}

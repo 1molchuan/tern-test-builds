@@ -11,7 +11,10 @@ use super::{
 	dispatch::{dispatch, element_of},
 	field, focus, scrollbar, select, set_chain,
 };
-use crate::{Document, NodeId, Tag, css::Property};
+use crate::{
+	Document, NodeId, Tag,
+	css::{Keyword, Property},
+};
 
 /// Details of one pointer event.
 #[derive(Clone, Copy, Debug)]
@@ -457,7 +460,7 @@ fn cursor_for(doc: &Document, node: NodeId, pseudo: Option<NodeId>, pos: [f32; 2
 		.style
 		.computed
 		.keyword(Property::Cursor)
-		.and_then(Cursor::from_keyword)
+		.and_then(cursor_of)
 	{
 		return cursor;
 	}
@@ -469,6 +472,49 @@ fn cursor_for(doc: &Document, node: NodeId, pseudo: Option<NodeId>, pos: [f32; 2
 	} else {
 		Cursor::Default
 	}
+}
+
+/// The cursor a computed `cursor` keyword names; `None` for `auto` (and
+/// keywords that are not cursors).
+const fn cursor_of(keyword: Keyword) -> Option<Cursor> {
+	Some(match keyword {
+		Keyword::Default => Cursor::Default,
+		Keyword::None => Cursor::None,
+		Keyword::ContextMenu => Cursor::ContextMenu,
+		Keyword::Help => Cursor::Help,
+		Keyword::Pointer => Cursor::Pointer,
+		Keyword::Progress => Cursor::Progress,
+		Keyword::Wait => Cursor::Wait,
+		Keyword::Cell => Cursor::Cell,
+		Keyword::Crosshair => Cursor::Crosshair,
+		Keyword::Text => Cursor::Text,
+		Keyword::VerticalText => Cursor::VerticalText,
+		Keyword::Alias => Cursor::Alias,
+		Keyword::Copy => Cursor::Copy,
+		Keyword::Move => Cursor::Move,
+		Keyword::NoDrop => Cursor::NoDrop,
+		Keyword::NotAllowed => Cursor::NotAllowed,
+		Keyword::Grab => Cursor::Grab,
+		Keyword::Grabbing => Cursor::Grabbing,
+		Keyword::AllScroll => Cursor::AllScroll,
+		Keyword::ColResize => Cursor::ColResize,
+		Keyword::RowResize => Cursor::RowResize,
+		Keyword::NResize => Cursor::NResize,
+		Keyword::EResize => Cursor::EResize,
+		Keyword::SResize => Cursor::SResize,
+		Keyword::WResize => Cursor::WResize,
+		Keyword::NeResize => Cursor::NeResize,
+		Keyword::NwResize => Cursor::NwResize,
+		Keyword::SeResize => Cursor::SeResize,
+		Keyword::SwResize => Cursor::SwResize,
+		Keyword::EwResize => Cursor::EwResize,
+		Keyword::NsResize => Cursor::NsResize,
+		Keyword::NeswResize => Cursor::NeswResize,
+		Keyword::NwseResize => Cursor::NwseResize,
+		Keyword::ZoomIn => Cursor::ZoomIn,
+		Keyword::ZoomOut => Cursor::ZoomOut,
+		_ => return None,
+	})
 }
 
 /// Recomputes [`super::InputState::cursor`] for the pointer at `pos` (the

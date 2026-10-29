@@ -14,42 +14,63 @@
 //! it (a translucent window would otherwise double its glass): a
 //! [`gfx::BlendMode::DestinationOut`] layer erases the new frame where the
 //! old one still is, and a [`gfx::BlendMode::Plus`] layer adds the old
-//! frame there. For the melt both carry the same [`gfx::Filter::Melt`], a
-//! pass over the layer's texture on the GPU (the renderer's filter
-//! pipeline, the only place a whole captured frame can be displaced per
-//! pixel); the fade gives both the fading opacity, which makes the pair an
-//! exact crossfade.
+//! frame there. For an [`Effect::Filter`] both carry the same registered
+//! filter ([`gfx::Filter::Custom`]), a pass over the layer's texture on the
+//! GPU (the renderer's filter pipeline, the only place a whole captured
+//! frame can be displaced per pixel); the fade gives both the fading
+//! opacity, which makes the pair an exact crossfade.
 //!
 //! Under `prefers-reduced-motion` every effect plays as [`Effect::Fade`].
 //!
 //! This remains a whole-viewport operation. For independently retained subtree
-//! pixels and local transitions, use [`crate::snapshot`] instead.
+//! pixels, use [`crate::snapshot`] instead (the `stencil-effects` crate plays
+//! CSS-described transitions of them).
+
+use smallvec::SmallVec;
 
 use crate::{Document, color::Rgba, gfx, paint};
 
 /// A screen transition.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Effect {
-	/// Doom's screen wipe: the old frame melts down in ragged strips
-	/// ([`gfx::melt`]), uncovering the new one from the top.
-	#[default]
-	Melt,
 	/// The old frame fades out over the new one.
+	#[default]
 	Fade,
+	/// The old frame goes through an app's registered filter.
+	Filter(FilterEffect),
 }
 
 impl Effect {
 	/// How long it plays, in ms of document time.
 	pub const fn duration(self) -> f64 {
 		match self {
-			Self::Melt => 1400.0,
 			Self::Fade => 260.0,
+			Self::Filter(filter) => filter.duration,
 		}
 	}
 }
 
-/// Width (CSS px) of the melt's strips.
-pub const MELT_STRIP: f32 = 5.0;
+/// A screen transition an app defines: a registered filter
+/// ([`gfx::register_filter`]) over the captured frame, which replaces the
+/// new frame wherever the filter leaves the old one's pixels.
+#[derive(Clone, Copy, Debug)]
+pub struct FilterEffect {
+	/// The registered filter pass.
+	pub kind:     gfx::FilterKind,
+	/// How long it plays, in ms of document time.
+	pub duration: f64,
+	/// The filter's params ([`gfx::Filter::Custom`]) at a progress from 0
+	/// to 1, for a seed that differs from one play to the next.
+	pub params:   fn(f32, u32) -> SmallVec<[[f32; 4]; 4]>,
+}
+
+impl PartialEq for FilterEffect {
+	fn eq(&self, other: &Self) -> bool {
+		self.kind == other.kind
+			&& self.duration == other.duration
+			&& std::ptr::fn_addr_eq(self.params, other.params)
+	}
+}
 
 /// A playing effect.
 #[derive(Clone, Debug)]
@@ -59,19 +80,19 @@ struct Playing {
 	image:  gfx::ImageLease,
 	/// Document time it was captured at.
 	start:  f64,
-	/// Strip pattern seed.
+	/// [`FilterEffect::params`]'s seed.
 	seed:   u32,
 }
 
 /// A document's effect bookkeeping.
 #[derive(Debug, Default)]
 pub struct EffectState {
-	/// Independent subtree captures and retained-image transitions.
+	/// Independent subtree captures.
 	pub(crate) snapshots: crate::snapshot::SnapshotState,
 	/// Requested; captured at the next paint.
 	pending:              Option<Effect>,
 	playing:              Option<Playing>,
-	/// Effects captured so far (seeds the strip pattern).
+	/// Effects captured so far (seeds [`FilterEffect::params`]).
 	plays:                u32,
 }
 
@@ -79,7 +100,7 @@ impl EffectState {
 	/// Whether an effect waits for its capture or is playing (the document
 	/// wants frames).
 	pub const fn active(&self) -> bool {
-		self.pending.is_some() || self.playing.is_some() || self.snapshots.active()
+		self.pending.is_some() || self.playing.is_some() || self.snapshots.pending()
 	}
 }
 
@@ -113,7 +134,6 @@ impl Document {
 	/// Moves the playing effect to `ms` into its play
 	/// ([`Self::seek_animations`]).
 	pub(crate) fn seek_effect(&mut self, ms: f64) {
-		self.effect.snapshots.seek(self.now, ms);
 		if let Some(playing) = &mut self.effect.playing {
 			playing.start = self.now - ms;
 		}
@@ -128,7 +148,6 @@ fn progress(playing: &Playing, now: f64) -> f32 {
 
 /// Retires completed effects on the document clock, independently of painting.
 pub(crate) fn tick(doc: &mut Document) {
-	let ticked = doc.effect.snapshots.tick(doc.now, doc.reduced_motion);
 	let finished = doc
 		.effect
 		.playing
@@ -137,7 +156,7 @@ pub(crate) fn tick(doc: &mut Document) {
 	if finished {
 		doc.effect.playing = None;
 	}
-	doc.paint.dirty |= ticked || finished;
+	doc.paint.dirty |= finished;
 }
 
 /// Appends the playing effect to the freshly built scene, or ends it when
@@ -145,6 +164,7 @@ pub(crate) fn tick(doc: &mut Document) {
 pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) {
 	tick(doc);
 	crate::snapshot::end_scene(doc, gpu, renderer);
+	crate::extension::end_scene(doc);
 	let _span = tracing::trace_span!("screen_effect").entered();
 	if let Some(playing) = &doc.effect.playing {
 		let t = progress(playing, doc.now);
@@ -189,9 +209,9 @@ pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::
 fn compose(scene: &mut gfx::Scene, playing: &Playing, t: f32, [w, h]: [f32; 2]) {
 	let bounds = gfx::Rect::new(0.0, 0.0, w, h);
 	let (filters, opacity) = match playing.effect {
-		Effect::Melt => {
-			let melt = gfx::Filter::Melt { progress: t, column: MELT_STRIP, seed: playing.seed };
-			(vec![melt], 1.0)
+		Effect::Filter(filter) => {
+			let params = (filter.params)(t, playing.seed);
+			(vec![gfx::Filter::Custom { kind: filter.kind, params, aux: None, shape: None }], 1.0)
 		},
 		Effect::Fade => (Vec::new(), 1.0 - t),
 	};

@@ -1,9 +1,9 @@
 //! Inline content: inline element decorations (backgrounds, inset shadows,
 //! borders per fragment), `::selection` highlights, glyph runs with
 //! `color` / `background-clip: text`, text decorations, and text-field
-//! atoms (in `--input-atom-color`), spelling marks, carets and IME
-//! underlines. Paragraphs, decoration fragments and glyph runs wholly outside
-//! the clip bounds are culled (see [`emit`]).
+//! atoms (in their `::highlight()`), spelling marks (in `::spelling-error`),
+//! carets and IME underlines. Paragraphs, decoration fragments and glyph runs
+//! wholly outside the clip bounds are culled (see [`emit`]).
 //!
 //! What paints a paragraph is retained across builds while its content,
 //! styles and layout stay ([`ParagraphPaint`]): each span's resolved paint
@@ -30,9 +30,11 @@ use super::{
 	look::Look,
 };
 use crate::{
-	ComputedStyle, Document, NodeId, Tag,
+	ComputedStyle, Document, InlinePaintCx, NodeId, SpanMemo, Tag,
 	css::{Keyword, Property, Value},
-	gfx, glyph_effect, input, layout, style, text,
+	extension, gfx,
+	glyphs::{CapturedGlyph, GlyphCluster, GlyphSnapshot},
+	input, layout, style, text,
 };
 
 /// Paragraph geometry and inline ancestors retained while the IFC's content
@@ -96,9 +98,10 @@ struct ParagraphPaint {
 	ready:      bool,
 	/// Per span, resolved on first paint.
 	spans:      Vec<SpanInfo>,
-	/// Per span, its glyph-effect owner as last resolved. Kept when the rest
-	/// resets: each slot checks the span it was resolved for.
-	owners:     Vec<glyph_effect::OwnerSlot>,
+	/// Per span, what the reaching extensions memoized for it
+	/// ([`crate::ElementExtension::run_effects`]). Kept when the rest resets:
+	/// each memo checks the span it was taken for.
+	memos:      Vec<SpanMemo>,
 	/// Resolved spans whose paint depends on where the paragraph lies
 	/// (`background-clip: text`): resolved again at every paint.
 	positional: Vec<u32>,
@@ -108,7 +111,8 @@ struct ParagraphPaint {
 	runs:       Vec<RunPaint>,
 	/// Glyph instances of the baked runs, each run's contiguous.
 	glyphs:     Vec<gfx::GlyphInstance>,
-	/// Reused only by opted-in glyph effects; the static path never fills it.
+	/// Reused only by extensions' run effects; the static path never fills
+	/// it.
 	effects:    Vec<gfx::GlyphEffect>,
 }
 
@@ -148,9 +152,7 @@ impl ParagraphPaint {
 		}
 		self.spans.clear();
 		self.spans.resize(inline.spans.len(), SpanInfo::default());
-		self
-			.owners
-			.resize(inline.spans.len(), glyph_effect::OwnerSlot::default());
+		self.memos.resize(inline.spans.len(), SpanMemo::default());
 		self.positional.clear();
 		self.line_runs.clear();
 		self.runs.clear();
@@ -296,8 +298,6 @@ fn prepared(doc: &Document, root: NodeId, painting: bool) -> Ref<'_, InlineCache
 const SPELLING_DOT: f32 = 2.0;
 /// Distance between the starts of consecutive spelling dots (CSS px).
 const SPELLING_PITCH: f32 = 3.0;
-/// Spelling mark color unless `--spelling-error-color` sets one.
-const SPELLING_COLOR: Rgba = Rgba::new(1.0, 0.231, 0.188, 1.0);
 
 /// Least distance glyphs may paint outside their run's advance and line box,
 /// CSS px ([`reach`]).
@@ -372,7 +372,19 @@ pub fn paint_inline(
 	{
 		paragraph(e, root, inline, info, baked, bx, by, g, view);
 	}
-	glyph_effect::paint_exits(e, root, [bx, by]);
+	if doc.extensions.reach() != 0 {
+		extension::paint_inline(&mut InlinePaintCx {
+			scene: &mut *e.scene,
+			fonts: &mut *e.fonts,
+			doc,
+			root,
+			origin: [bx, by],
+			scale: e.scale,
+			offset: e.offset,
+			now: e.now,
+			capture_root: e.capture_root,
+		});
+	}
 	if is_field
 		&& e.capture_root.is_none()
 		&& let Some(inline) = &n.layout.inline
@@ -386,7 +398,7 @@ pub fn paint_inline(
 /// border box is at `origin`, may paint inside `view`: some paragraph
 /// [`ParagraphInfo::shows`] in it, or the document has a selection.
 pub fn may_paint(e: &Emitter<'_>, root: NodeId, origin: [f32; 2], view: gfx::Rect) -> bool {
-	if e.selecting || glyph_effect::affects_subtree(e.doc, root) {
+	if e.selecting || extension::affects_subtree(e.doc, root) {
 		return true;
 	}
 	let doc = e.doc;
@@ -407,7 +419,7 @@ pub fn may_paint(e: &Emitter<'_>, root: NodeId, origin: [f32; 2], view: gfx::Rec
 /// [`ParagraphInfo::shows`] bounds. Empty (`top > bottom`) without lines,
 /// infinite when some bound is not finite.
 pub fn extent(doc: &Document, root: NodeId) -> [f32; 2] {
-	if glyph_effect::affects_subtree(doc, root) {
+	if extension::affects_subtree(doc, root) {
 		return [f32::NEG_INFINITY, f32::INFINITY];
 	}
 	let n = doc.node(root);
@@ -515,7 +527,7 @@ fn paragraph(
 	}
 	// Effects may move glyphs in from outside the ordinary paragraph bounds.
 	// Scene clips still apply; only this coarse pre-effect culling is disabled.
-	let view = view.filter(|_| !glyph_effect::affects_subtree(e.doc, root));
+	let view = view.filter(|_| !extension::affects_subtree(e.doc, root));
 	let dx = bx + inline.origin[0];
 	let dy = by + inline.origin[1];
 	if let Some(v) = view
@@ -526,19 +538,22 @@ fn paragraph(
 	}
 	baked.prepare(inline);
 	decorate_inline(e, info, bx, by, view);
+	let doc = e.doc;
+	let atoms = FieldAtoms::of(doc, root);
 	if e
 		.capture_root
 		.is_none_or(|capture| e.doc.inclusive_ancestors(root).any(|id| id == capture))
 	{
+		if let Some(atoms) = &atoms {
+			atoms.backgrounds(e, para, dx, dy);
+		}
 		selections(e, root, inline, dx, dy);
 	}
-	let doc = e.doc;
-	let atoms = FieldAtoms::of(doc, root);
 	let (scale, [ox, oy], snap) = (e.scale, e.offset, e.snap);
 	// What baked glyph keys and x, and glyph y, depend on.
 	let x_at = [dx.to_bits(), scale.to_bits(), ox.to_bits()];
 	let y_at = [dy.to_bits(), snap[1].to_bits(), scale.to_bits(), oy.to_bits()];
-	let ParagraphPaint { spans, owners, positional, line_runs, runs, glyphs, effects, .. } = baked;
+	let ParagraphPaint { spans, memos, positional, line_runs, runs, glyphs, effects, .. } = baked;
 	for li in info.lines(para, dy, view) {
 		let line = &para.lines[li];
 		let exact = dy + line.baseline;
@@ -608,11 +623,11 @@ fn paragraph(
 				}
 				bake.y = Some(y_at);
 			}
-			if glyph_effect::run_effects(
+			if extension::run_effects(
 				doc,
 				root,
 				inline.spans[si],
-				&mut owners[si],
+				&mut memos[si],
 				run,
 				inline.origin,
 				line.baseline,
@@ -624,12 +639,12 @@ fn paragraph(
 				// The run splits where atoms start and end, each part in its paint.
 				let mut at = 0;
 				while at < out.len() {
-					let inside = atoms.holds(run.glyphs[at].cluster);
+					let atom = atoms.at(run.glyphs[at].cluster);
 					let end = (at + 1..out.len())
-						.find(|&i| atoms.holds(run.glyphs[i].cluster) != inside)
+						.find(|&i| atoms.at(run.glyphs[i].cluster) != atom)
 						.unwrap_or(out.len());
-					e.scene
-						.glyphs(&out[at..end], if inside { &atoms.paint } else { paint });
+					let part = atom.and_then(|i| atoms.looks[i].0.as_ref());
+					e.scene.glyphs(&out[at..end], part.unwrap_or(paint));
 					at = end;
 				}
 				joined = false;
@@ -663,58 +678,87 @@ fn paragraph(
 }
 
 /// The atoms of a text field ([`Document::insert_input_atom`]) as its glyphs
-/// paint them.
+/// paint them: each in its custom highlight's `::highlight()` style.
 struct FieldAtoms<'a> {
-	/// Byte ranges of the value.
-	ranges: &'a [Range<usize>],
+	/// The atoms, in value order.
+	atoms: &'a [input::InputAtom],
 	/// Where the preedit is spliced into the shown text, and its length.
-	caret:  usize,
-	shift:  usize,
-	/// `--input-atom-color`, else the accent.
-	paint:  gfx::Paint,
+	caret: usize,
+	shift: usize,
+	/// Per atom: its glyph paint (`None`: the text's own) and background.
+	looks: SmallVec<[(Option<gfx::Paint>, Rgba); 2]>,
 }
 
 impl<'a> FieldAtoms<'a> {
-	/// Text field `root`'s atoms; `None` when it has none.
+	/// Text field `root`'s atoms; `None` when it has none or no highlight
+	/// style of theirs changes how they paint.
 	fn of(doc: &'a Document, root: NodeId) -> Option<Self> {
 		let n = doc.node(root);
-		if !n.tag().is_some_and(Tag::is_text_field) {
+		if !n.tag().is_some_and(Tag::is_text_field) || n.style.highlights.is_empty() {
 			return None;
 		}
-		let ranges = doc.input_atoms(root);
-		if ranges.is_empty() {
+		let atoms = doc.input_atoms(root);
+		let looks: SmallVec<[(Option<gfx::Paint>, Rgba); 2]> = atoms
+			.iter()
+			.map(|atom| {
+				let Some((_, style)) = n.style.highlights.iter().find(|(h, _)| *h == atom.highlight)
+				else {
+					return (None, Rgba::TRANSPARENT);
+				};
+				let color = match style.get(Property::Color) {
+					Value::Color(c) => Some(gfx::Paint::Solid(*c)),
+					_ => None,
+				};
+				(color, style.color(Property::BackgroundColor))
+			})
+			.collect();
+		if looks.iter().all(|(paint, back)| paint.is_none() && back.a() <= 0.0) {
 			return None;
 		}
-		let style = &*n.style.computed;
-		let color = style
-			.var_color("--input-atom-color")
-			.unwrap_or_else(|| convert::accent(style, 1.0));
 		Some(Self {
-			ranges,
+			atoms,
 			caret: n.input.caret,
 			shift: n.input.preedit.as_ref().map_or_default(|p| p.text.len()),
-			paint: gfx::Paint::Solid(color),
+			looks,
 		})
 	}
 
-	/// Whether the glyph cluster at shown byte offset `cluster` is an atom's
-	/// (the preedit never is).
-	fn holds(&self, cluster: u32) -> bool {
+	/// The atom whose glyph cluster sits at shown byte offset `cluster`, if
+	/// any (the preedit is no atom's).
+	fn at(&self, cluster: u32) -> Option<usize> {
 		let at = cluster as usize;
 		let at = if at >= self.caret + self.shift {
 			at - self.shift
 		} else if at >= self.caret && self.shift > 0 {
-			return false;
+			return None;
 		} else {
 			at
 		};
-		self.ranges.iter().any(|r| r.contains(&at))
+		self.atoms.iter().position(|a| a.range.contains(&at))
+	}
+
+	/// Paints the highlight backgrounds of the atoms, under the selection's,
+	/// with the paragraph at `(dx, dy)`.
+	fn backgrounds(&self, e: &mut Emitter<'_>, para: &text::Paragraph, dx: f32, dy: f32) {
+		let display = |at: usize| if at > self.caret { at + self.shift } else { at };
+		for (atom, &(_, back)) in self.atoms.iter().zip(&self.looks) {
+			if back.a() <= 0.0 {
+				continue;
+			}
+			let (from, to) = (display(atom.range.start), display(atom.range.end));
+			for r in para.selection_rects((0, from), (0, to)) {
+				e.scene.fill(
+					convert::rect4(r).translate(dx, dy),
+					gfx::Radii::ZERO,
+					&gfx::Paint::Solid(back),
+				);
+			}
+		}
 	}
 }
 
-/// Captures shaped source clusters and resolved paints before text replacement.
-/// Raw font/glyph IDs are retained, not scale-specific atlas bitmaps.
-pub fn capture_glyphs(doc: &mut Document, target: NodeId) -> glyph_effect::Snapshot {
+/// [`Document::capture_glyphs`].
+pub(crate) fn capture_glyphs(doc: &mut Document, target: NodeId) -> GlyphSnapshot {
 	let anchor = if doc.node(target).layout.has_box {
 		target
 	} else {
@@ -742,10 +786,10 @@ pub fn capture_glyphs(doc: &mut Document, target: NodeId) -> glyph_effect::Snaps
 		stack.extend(node.children.iter().rev().copied());
 	}
 	let mut snapshot =
-		glyph_effect::Snapshot { anchor, clusters: Vec::new(), lookup: FxHashMap::default(), len: 0 };
+		GlyphSnapshot { anchor, clusters: Vec::new(), lookup: FxHashMap::default(), len: 0 };
 	let mut fonts = std::mem::take(&mut doc.fonts);
 	for holder in holders {
-		let relative = glyph_effect::relative_origin(doc, holder, anchor);
+		let relative = doc.relative_origin(holder, anchor);
 		let geom = BoxGeom::of(doc, holder, relative, [0.0; 2]);
 		let n = doc.node(holder);
 		for inline in n.layout.inline.iter().chain(&n.layout.anonymous) {
@@ -800,7 +844,7 @@ pub fn capture_glyphs(doc: &mut Document, target: NodeId) -> glyph_effect::Snaps
 						} else {
 							let ci = snapshot.clusters.len();
 							snapshot.lookup.insert(key, ci);
-							snapshot.clusters.push(glyph_effect::Cluster {
+							snapshot.clusters.push(GlyphCluster {
 								node:   span,
 								source: start..end,
 								text:   source.get(start..end).unwrap_or("").to_owned(),
@@ -811,7 +855,7 @@ pub fn capture_glyphs(doc: &mut Document, target: NodeId) -> glyph_effect::Snaps
 						};
 						snapshot.clusters[ci]
 							.glyphs
-							.push(glyph_effect::CapturedGlyph {
+							.push(CapturedGlyph {
 								glyph:        *glyph,
 								font:         run.font,
 								size:         run.size,
@@ -1077,7 +1121,7 @@ fn decorate_inline(
 			}
 			let style = &*doc.node(decoration.node).style.computed;
 			let geo = inline_geom(style, border, decoration.widths, decoration.padding, e.snap);
-			emit::paint_decorations(e, style, &geo, true);
+			emit::paint_decorations(e, decoration.node, style, &geo, true);
 		}
 	}
 }
@@ -1149,7 +1193,8 @@ fn selections(e: &mut Emitter<'_>, root: NodeId, inline: &layout::InlineLayout, 
 
 /// Paints the misspelled words of text field `root`
 /// ([`input::spelling`]): a row of dots under each, just below the baseline
-/// (kept inside the line box), in `--spelling-error-color`.
+/// (kept inside the line box), in the `text-decoration-color` of its
+/// `::spelling-error`.
 fn spelling_marks(
 	e: &mut Emitter<'_>,
 	root: NodeId,
@@ -1164,9 +1209,11 @@ fn spelling_marks(
 	}
 	let n = doc.node(root);
 	let style = &*n.style.computed;
-	let color = style
-		.var_color("--spelling-error-color")
-		.unwrap_or(SPELLING_COLOR);
+	let color = n
+		.style
+		.spelling_error
+		.as_ref()
+		.map_or(input::spelling::MARK_COLOR, |s| s.color(Property::TextDecorationColor));
 	let paint = gfx::Paint::Solid(color);
 	let metrics = e.fonts.metrics(&style::text_style(style));
 	let para = &inline.paragraph;
@@ -1246,145 +1293,7 @@ fn field_overlays(
 
 #[cfg(test)]
 mod tests {
-	use std::path::Path;
-
 	use super::*;
-
-	#[test]
-	fn css_reveal_scene_preserves_pixels_and_baked_glyph_cache() {
-		let Ok(gpu) = gfx::Gpu::new() else {
-			return;
-		};
-		let mut renderer = gfx::Renderer::new(&gpu);
-		let mut doc = Document::new();
-		doc.fonts
-			.add_face(
-				"Geist",
-				&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/GeistVariable.ttf"),
-				(100.0, 900.0),
-				false,
-			)
-			.unwrap();
-		doc.set_viewport(240.0, 64.0, 1.0);
-		assert!(
-			doc.add_sheet(
-				"glyph-pixels.css",
-				"body{margin:0}div{font-family:Geist;font-size:24px;color:black}
-				.reveal{-stencil-text-effect:reveal;
-				-stencil-text-offset:0 8px;-stencil-text-scale:.75 1.25;-stencil-text-blur:2px;
-				animation:resolve 100ms linear both}
-				@keyframes resolve{from{-stencil-progress:0}to{-stencil-progress:1}}"
-			)
-			.is_empty()
-		);
-		let node = doc.create(Tag::Div);
-		doc.append(doc.body(), node);
-		doc.set_text(node, "office e\u{301} שלום");
-		let frame = |doc: &mut Document, renderer: &mut gfx::Renderer| {
-			doc.flush();
-			let scene = doc.scene(&gpu, renderer).clone();
-			renderer.render_to_image(&gpu, &scene, &mut doc.glyph_source(), 240, 64, 1.0, Rgba::WHITE)
-		};
-		let plain = frame(&mut doc, &mut renderer);
-		let white = stencil_color::Rgba8([255; 4]);
-		assert!(plain.pixels.iter().any(|pixel| *pixel != white));
-		doc.add_class(node, "reveal");
-		let hidden = frame(&mut doc, &mut renderer);
-		assert!(
-			hidden.pixels.iter().all(|pixel| *pixel == white),
-			"forced layout publishes zero-progress CSS reveal without advancing time"
-		);
-		let cache_identity = |doc: &Document| {
-			let cache = doc.node(node).paint.inline.borrow();
-			let paint = cache.paint.borrow();
-			(cache.structure, paint[0].runs.as_ptr(), paint[0].glyphs.as_ptr())
-		};
-		let retained = cache_identity(&doc);
-		let laid_out = doc.flush_times.laid_out;
-		doc.seek_animations(50.0);
-		let halfway = frame(&mut doc, &mut renderer);
-		assert_ne!(halfway.pixels, hidden.pixels, "intermediate glyph effects paint visible ink");
-		assert_ne!(halfway.pixels, plain.pixels, "intermediate geometry is not final text");
-		assert_eq!(cache_identity(&doc), retained, "progress reuses the baked glyph path");
-		assert_eq!(doc.flush_times.laid_out, laid_out);
-		doc.seek_animations(100.0);
-		let finished = frame(&mut doc, &mut renderer);
-		assert_eq!(finished.pixels, plain.pixels, "identity reveal restores exact static pixels");
-		assert_eq!(cache_identity(&doc), retained);
-		doc.remove_class(node, "reveal");
-		let cleared = frame(&mut doc, &mut renderer);
-		assert_eq!(cleared.pixels, plain.pixels, "class removal restores ordinary glyph paint");
-	}
-
-	#[test]
-	fn retained_text_paint_follows_its_current_glyph_effect_owner() {
-		let Ok(gpu) = gfx::Gpu::new() else {
-			return;
-		};
-		let mut renderer = gfx::Renderer::new(&gpu);
-		let mut doc = Document::new();
-		doc.fonts
-			.add_face(
-				"Geist",
-				&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/GeistVariable.ttf"),
-				(100.0, 900.0),
-				false,
-			)
-			.unwrap();
-		doc.set_viewport(240.0, 96.0, 1.0);
-		assert!(
-			doc.add_sheet(
-				"glyph-owners.css",
-				"body{margin:0}div{font-family:Geist;font-size:24px;color:black}"
-			)
-			.is_empty()
-		);
-		let (owner, other) = (doc.create(Tag::Div), doc.create(Tag::Div));
-		let (wrapper, label) = (doc.create(Tag::Div), doc.create(Tag::Div));
-		doc.append(doc.body(), owner);
-		doc.append(doc.body(), other);
-		doc.append(owner, wrapper);
-		doc.append(wrapper, label);
-		doc.set_text(label, "office");
-		// An unrelated owner, so the first paint resolves the label's (none).
-		doc.set_glyph_effects(other, &[gfx::GlyphEffect::default()]);
-		let mut shows = |doc: &mut Document| {
-			doc.flush();
-			let scene = doc.scene(&gpu, &mut renderer).clone();
-			let image = renderer.render_to_image(
-				&gpu,
-				&scene,
-				&mut doc.glyph_source(),
-				240,
-				96,
-				1.0,
-				Rgba::WHITE,
-			);
-			image
-				.pixels
-				.iter()
-				.any(|pixel| *pixel != stencil_color::Rgba8([255; 4]))
-		};
-		assert!(shows(&mut doc));
-		doc.set_glyph_effects(owner, &[gfx::GlyphEffect { opacity: 0.0, ..Default::default() }; 8]);
-		assert!(!shows(&mut doc), "a new owner hides text painted before it");
-		// Moving an ancestor keeps the label's own retained paint.
-		doc.append(other, wrapper);
-		assert!(shows(&mut doc), "text moved out from under its owner shows");
-		doc.append(owner, wrapper);
-		assert!(!shows(&mut doc), "text moved back under its owner hides again");
-		doc.set_glyph_effects(wrapper, &[gfx::GlyphEffect::default()]);
-		assert!(shows(&mut doc), "a nearer owner overrides the outer one");
-		// Reordering under the same parent changes no owner.
-		let sibling = doc.create(Tag::Div);
-		doc.insert_before(owner, sibling, Some(wrapper));
-		doc.append(owner, wrapper);
-		assert!(shows(&mut doc));
-		doc.clear_glyph_effects(wrapper);
-		assert!(!shows(&mut doc), "a removed nearer owner hands its text back to the outer one");
-		doc.clear_glyph_effects(owner);
-		assert!(shows(&mut doc), "a removed owner releases its text");
-	}
 
 	/// A hit test rebuilding a paragraph's bounds before the next paint
 	/// leaves its retained paint for that paint to judge: a span restyled in

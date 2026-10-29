@@ -8,6 +8,7 @@ authors.workspace = true
 
 [dependencies]
 cssparser.workspace = true
+parking_lot.workspace = true
 stencil-color.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

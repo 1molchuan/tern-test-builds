@@ -3,8 +3,8 @@
 //! Block (with margin collapsing), flex, grid and absolute
 //! positioning through Taffy's low-level API over the document arena, plus
 //! inline formatting contexts (text runs and atomic inline boxes via
-//! [`crate::text`]), tables, list markers, replaced content and `position:
-//! fixed`.
+//! [`crate::text`]), tables, list markers, replaced content, leaves sized by
+//! an app's [`Measure`] and `position: fixed`.
 //!
 //! Geometry conventions (read by paint and input):
 //! - every box that is not inside an inline formatting context has `x`/`y`
@@ -61,13 +61,35 @@ mod table;
 mod tests;
 mod tree;
 
-use std::rc::Rc;
+use std::{num::NonZeroU32, rc::Rc};
 
 use slotmap::SlotMap;
+pub use taffy::AvailableSpace;
 
 use self::inline::AnonBox;
 pub use self::inline::Fragments;
 use crate::{ComputedStyle, Document, NodeId, text};
+
+/// Content measure of a leaf box whose size the layout cannot know, such as
+/// a painter-backed element whose height follows its width (apps register it
+/// with [`Document::register_measure`]): given the node, the border-box
+/// dimensions the layout already knows (`None` where it asks) and the space
+/// available to its content box, returns its content-box `[width, height]`
+/// in CSS px. Called only on the leaf layout's cache misses.
+pub type Measure =
+	fn(&Document, NodeId, known: [Option<f32>; 2], avail: [AvailableSpace; 2]) -> [f32; 2];
+
+/// A [`Measure`] registered with a document, set on nodes with
+/// [`Document::set_measure`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MeasureId(NonZeroU32);
+
+impl MeasureId {
+	/// Its index in [`LayoutState::measures`].
+	const fn index(self) -> usize {
+		self.0.get() as usize - 1
+	}
+}
 
 slotmap::new_key_type! {
 	/// Handle to an anonymous inline-formatting box.
@@ -223,6 +245,8 @@ pub struct LayoutState {
 	dirty_nodes: Vec<NodeId>,
 	/// The [`text::FontSystem::cascade_generation`] the text was shaped at.
 	cascade:     u64,
+	/// Registered leaf measures ([`Document::register_measure`]).
+	measures:    Vec<Measure>,
 }
 
 impl LayoutState {
@@ -314,6 +338,29 @@ impl Document {
 	/// layout; a revision of zero means no layout has been published yet.
 	pub fn layout_revision(&self, node: NodeId) -> u64 {
 		self.nodes[node].layout.revision
+	}
+
+	/// Registers a leaf measure for [`Self::set_measure`]; apps register
+	/// each once per document.
+	pub fn register_measure(&mut self, measure: Measure) -> MeasureId {
+		self.layout.measures.push(measure);
+		let id = u32::try_from(self.layout.measures.len())
+			.ok()
+			.and_then(NonZeroU32::new)
+			.expect("fewer than 2^32 measures");
+		MeasureId(id)
+	}
+
+	/// Sizes `node` by a registered [`Measure`] whenever it lays out as a leaf
+	/// (no children in its layout, or replaced content), as replaced content
+	/// is sized by its natural size; `None` drops it. Taffy caches the result
+	/// like any leaf size: call [`Self::mark_layout`] on `node` when what the
+	/// measure reads changes.
+	pub fn set_measure(&mut self, node: NodeId, measure: Option<MeasureId>) {
+		if self.nodes[node].measure != measure {
+			self.nodes[node].measure = measure;
+			self.mark_layout(node);
+		}
 	}
 
 	/// Whether layout-dependent callbacks can read real content geometry,

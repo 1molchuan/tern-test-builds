@@ -114,19 +114,20 @@ impl<A: 'static> Ui<A> {
 		self.callbacks.captured.push(Box::new(then));
 	}
 
-	/// Takes a screenshot of the document as the next paint shows it, framed
-	/// by `framing` ([`crate::screenshot`]), and runs `then` with it (in the
-	/// following [`run_callbacks`]). Native only: on the web `then` never
-	/// runs.
+	/// Takes a screenshot of the document as the next paint shows it, laid
+	/// out by `compose` ([`crate::screenshot`];
+	/// [`crate::screenshot::Capture::plain`] for the viewport alone), and
+	/// runs `then` with it (in the following [`run_callbacks`]). Native only:
+	/// on the web `then` never runs.
 	pub fn screenshot(
 		&mut self,
-		framing: crate::Framing,
+		compose: impl FnOnce(crate::screenshot::Capture) -> crate::screenshot::Composed + 'static,
 		then: impl FnOnce(&mut A, gfx::Image) + 'static,
 	) {
 		if cfg!(target_arch = "wasm32") {
 			return;
 		}
-		self.doc.request_screenshot(framing);
+		self.doc.request_screenshot(Box::new(compose));
 		self.callbacks.shots.push(Box::new(then));
 	}
 

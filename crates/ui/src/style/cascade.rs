@@ -1,7 +1,7 @@
 //! The cascade proper: declared values from matched rules and inline style,
 //! custom properties, `var()` resolution, inheritance and computed values.
 
-use std::{borrow::Cow, cell::Cell, rc::Rc};
+use std::{borrow::Cow, cell::Cell, rc::Rc, sync::LazyLock};
 
 use smallvec::SmallVec;
 
@@ -10,7 +10,7 @@ use super::{
 	groups::Values,
 	has_longhand, initial_style,
 	resolve::{Expanded, resolve},
-	sheet::{Matched, Origin},
+	sheet::{Matched, SheetOrigin},
 };
 use crate::css::{
 	self, BgSize, Calc, CssWide, DeclValue, Declaration, FilterFn, Image, Keyword, Length,
@@ -18,10 +18,10 @@ use crate::css::{
 	Value,
 };
 
-/// Number of longhands.
-const LONGHANDS: usize = Property::LONGHANDS.len();
-/// Words of a per-longhand bitset.
-pub(super) const WORDS: usize = LONGHANDS.div_ceil(64);
+/// Number of built-in longhands.
+const LONGHANDS: usize = Property::BUILTIN_LONGHANDS.len();
+/// Words of a per-longhand bitset (built-in and registered longhands).
+pub(super) const WORDS: usize = Property::LONGHAND_CAPACITY / 64;
 
 /// Everything one cascade run reads.
 pub(super) struct CascadeInput<'a> {
@@ -76,8 +76,10 @@ enum Item<'a> {
 
 /// Declared values of one element.
 struct Declared<'a> {
-	/// Per-longhand slot.
+	/// Per built-in longhand slot.
 	slots:      [Slot<'a>; LONGHANDS],
+	/// The declared registered longhands' slots.
+	registered: SmallVec<[(Property, Slot<'a>); 2]>,
 	/// The longhands whose slot is not [`Slot::None`].
 	mask:       Longhands,
 	/// Custom property declarations in cascade order.
@@ -112,7 +114,7 @@ impl<'a> Declared<'a> {
 				}
 			},
 			DeclValue::Value(Value::Wide(wide)) if property == Property::All => {
-				for &p in Property::LONGHANDS {
+				for &p in Property::all_longhands() {
 					if p != Property::All {
 						self.put(p, Slot::Wide(*wide));
 					}
@@ -125,10 +127,28 @@ impl<'a> Declared<'a> {
 	}
 
 	/// Declares longhand `p` as `slot`.
-	const fn put(&mut self, p: Property, slot: Slot<'a>) {
-		let i = p as usize;
-		self.slots[i] = slot;
+	fn put(&mut self, p: Property, slot: Slot<'a>) {
+		let i = p.index();
+		if let Some(own) = self.slots.get_mut(i) {
+			*own = slot;
+		} else if let Some((_, own)) = self.registered.iter_mut().find(|(q, _)| *q == p) {
+			*own = slot;
+		} else {
+			self.registered.push((p, slot));
+		}
 		self.mask[i / 64] |= 1 << (i % 64);
+	}
+
+	/// The slot of the longhand with id `i`.
+	fn slot(&self, i: usize) -> Slot<'a> {
+		match self.slots.get(i) {
+			Some(&slot) => slot,
+			None => self
+				.registered
+				.iter()
+				.find(|(q, _)| q.index() == i)
+				.map_or(Slot::None, |&(_, slot)| slot),
+		}
 	}
 }
 
@@ -136,6 +156,7 @@ impl<'a> Declared<'a> {
 pub(super) fn cascade(input: &CascadeInput<'_>) -> ComputedStyle {
 	let mut declared = Declared {
 		slots:      [Slot::None; LONGHANDS],
+		registered: SmallVec::new(),
 		mask:       [0; WORDS],
 		customs:    SmallVec::new(),
 		unresolved: SmallVec::new(),
@@ -161,35 +182,64 @@ pub(super) fn custom_vars(input: &CascadeInput<'_>) -> Rc<Vars> {
 }
 
 /// Calls `f` with every declaration that applies, in ascending cascade
-/// priority: normal then `!important`, each with presentational hints
-/// before the first author rule and inline declarations last (the inline
-/// typed slots, normal priority, after the inline text declarations).
+/// priority. Normal declarations walk the rules in rank order
+/// ([`SheetOrigin`]) with presentational hints before the first author rule,
+/// then the inline ones (the typed slots after the text declarations).
+/// `!important` ones walk the ranks in reverse, inline `!important` between
+/// the override's and the user's.
 fn each_declaration<'a>(input: &CascadeInput<'a>, mut f: impl FnMut(Item<'a>)) {
-	for important in [false, true] {
-		let mut decl = |d: &'a Declaration| f(Item::Decl(d));
-		let mut hints = (!important).then_some(input.hints);
-		for m in input.matched.iter().filter(|m| m.pseudo == input.pseudo) {
-			if m.rule.origin == Origin::Author
-				&& let Some(hints) = hints.take()
-			{
-				hints.iter().for_each(&mut decl);
-			}
-			m.rule
-				.declarations
-				.iter()
-				.filter(|d| d.important == important)
-				.for_each(&mut decl);
+	let mut decl = |d: &'a Declaration| f(Item::Decl(d));
+	let mut hints = Some(input.hints);
+	for m in input.matched.iter().filter(|m| m.pseudo == input.pseudo) {
+		if m.rule.origin == SheetOrigin::Author
+			&& let Some(hints) = hints.take()
+		{
+			hints.iter().for_each(&mut decl);
 		}
-		hints.unwrap_or_default().iter().for_each(&mut decl);
-		let Some(inline) = input.inline else { continue };
+		m.rule
+			.declarations
+			.iter()
+			.filter(|d| !d.important)
+			.for_each(&mut decl);
+	}
+	hints.unwrap_or_default().iter().for_each(&mut decl);
+	if let Some(inline) = input.inline {
 		inline
 			.rest()
 			.iter()
-			.filter(|d| d.important == important)
+			.filter(|d| !d.important)
 			.for_each(&mut decl);
-		if !important {
-			inline.slotted().for_each(|p| f(Item::Slot(p)));
+		inline.slotted().for_each(|p| f(Item::Slot(p)));
+	}
+	let mut decl = |d: &'a Declaration| f(Item::Decl(d));
+	let mut inline = input.inline;
+	let ranks = input
+		.matched
+		.chunk_by(|a, b| a.rule.rank.get() == b.rule.rank.get());
+	for rank in ranks.rev() {
+		if rank[0].rule.origin.above_inline()
+			&& let Some(inline) = inline.take()
+		{
+			inline
+				.rest()
+				.iter()
+				.filter(|d| d.important)
+				.for_each(&mut decl);
 		}
+		for m in rank.iter().filter(|m| m.pseudo == input.pseudo) {
+			m.rule
+				.declarations
+				.iter()
+				.filter(|d| d.important)
+				.for_each(&mut decl);
+		}
+	}
+	if let Some(inline) = inline {
+		inline
+			.rest()
+			.iter()
+			.filter(|d| d.important)
+			.for_each(&mut decl);
 	}
 }
 
@@ -304,7 +354,7 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 		SmallVec::from_elem(None, declared.unresolved.len());
 	// `light-dark()` anywhere on the element picks by its own `color-scheme`,
 	// so that computes first (inherited unless declared; `initial` is light).
-	let scheme = match declared.slots[Property::ColorScheme as usize] {
+	let scheme = match declared.slots[Property::ColorScheme.index()] {
 		Slot::Value(v) => Scheme::of(v),
 		Slot::Wide(CssWide::Initial) => Scheme::Light,
 		// `color-scheme` has no inline slot.
@@ -332,17 +382,18 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 	let mut declared_zoom = None;
 	let mut declared_size = None;
 	let mut fresh: Longhands = [0; WORDS];
+	let inherits: &Longhands = &INHERITED;
 	// Longhands whose value is the parent's.
-	let mut inherited: Longhands = std::array::from_fn(|w| INHERITED[w] & !declared.mask[w]);
+	let mut inherited: Longhands = std::array::from_fn(|w| inherits[w] & !declared.mask[w]);
 	for (word, &bits) in declared.mask.iter().enumerate() {
 		let mut rest = bits;
 		while rest != 0 {
 			let i = word * 64 + rest.trailing_zeros() as usize;
 			let bit = rest.isolate_lowest_one();
 			rest &= rest - 1;
-			let p = Property::LONGHANDS[i];
+			let p = Property::from_index(i);
 			// The declared value, or the CSS-wide keyword it amounts to.
-			let cascaded = match declared.slots[i] {
+			let cascaded = match declared.slot(i) {
 				Slot::None => Err(CssWide::Unset),
 				Slot::Wide(w) => Err(w),
 				Slot::Value(v) => Ok(v.clone()),
@@ -378,7 +429,7 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 				},
 				Err(w)
 					if matches!(w, CssWide::Inherit)
-						|| (matches!(w, CssWide::Unset) && INHERITED[word] & bit != 0) =>
+						|| (matches!(w, CssWide::Unset) && inherits[word] & bit != 0) =>
 				{
 					inherited[word] |= bit;
 					values.copy(p, parent.get(p));
@@ -475,18 +526,17 @@ const STYLED_WIDTHS: [(Property, Property); 5] = [
 	(Property::OutlineStyle, Property::OutlineWidth),
 ];
 
-/// Inherited longhands.
-const INHERITED: Longhands = {
+/// Inherited longhands, built-in and registered.
+static INHERITED: LazyLock<Longhands> = LazyLock::new(|| {
 	let mut set = [0; WORDS];
-	let mut i = 0;
-	while i < LONGHANDS {
-		if Property::LONGHANDS[i].inherited() {
+	for &p in Property::all_longhands() {
+		if p.inherited() {
+			let i = p.index();
 			set[i / 64] |= 1 << (i % 64);
 		}
-		i += 1;
 	}
 	set
-};
+});
 
 thread_local! {
 	/// What an element declaring nothing computes for every reset longhand:
@@ -504,7 +554,7 @@ thread_local! {
 }
 
 /// The shared undeclared style ([`UNDECLARED`]).
-fn undeclared_style() -> Rc<ComputedStyle> {
+pub(crate) fn undeclared_style() -> Rc<ComputedStyle> {
 	UNDECLARED.with(Rc::clone)
 }
 
@@ -537,6 +587,20 @@ struct Units {
 	relative:      bool,
 	/// Some `vw` / `vh` was converted.
 	read_viewport: bool,
+}
+
+impl css::Absolutize for Units {
+	fn length(&mut self, l: &mut Length) {
+		length(l, self);
+	}
+
+	fn image(&mut self, i: &mut Image) {
+		image(i, self);
+	}
+
+	fn zoom(&self) -> f32 {
+		self.zoom
+	}
 }
 
 impl Units {
@@ -614,15 +678,7 @@ fn absolutize(value: &mut Value, cx: &mut Units) {
 	match value {
 		Value::Length(l) | Value::Remembered(Some(l)) => length(l, cx),
 		Value::LengthPair(list) => list.iter_mut().for_each(|l| length(l, cx)),
-		Value::Particles(Some(particles)) => particles.gravity *= cx.zoom,
-		Value::Rect(list) => list.iter_mut().for_each(|l| length(l, cx)),
-		Value::ShapeUnion(Some(union)) => {
-			length(&mut union.smoothness, cx);
-			for shape in &mut union.shapes {
-				shape.rect.iter_mut().for_each(|l| length(l, cx));
-				length(&mut shape.radius, cx);
-			}
-		},
+		Value::Native(native) => native.absolutize(cx),
 		Value::Radius(h, v) => {
 			length(h, cx);
 			length(v, cx);
@@ -649,31 +705,9 @@ fn absolutize(value: &mut Value, cx: &mut Units) {
 		Value::Filters(list) => {
 			for f in list {
 				match f {
-					FilterFn::Blur(l) | FilterFn::Monochrome { stroke: l, .. } => length(l, cx),
+					FilterFn::Blur(l) => length(l, cx),
+					FilterFn::Registered { args, .. } => self::args(args, cx),
 					FilterFn::DropShadow(s) => shadow(s, cx),
-					FilterFn::AnalyticLens { band, strength, pre_blur } => {
-						length(band, cx);
-						for l in strength.iter_mut() {
-							length(l, cx);
-						}
-						length(pre_blur, cx);
-					},
-					FilterFn::Ripple { center, amplitude, speed, .. } => {
-						for l in center.iter_mut() {
-							length(l, cx);
-						}
-						length(amplitude, cx);
-						*speed *= cx.zoom;
-					},
-					FilterFn::VariableBlur { sigma, mask } => {
-						length(sigma, cx);
-						image(mask, cx);
-					},
-					FilterFn::SnapshotWarp { target, .. } => {
-						for l in target.iter_mut() {
-							length(l, cx);
-						}
-					},
 					_ => {},
 				}
 			}
@@ -802,26 +836,18 @@ fn image(image: &mut Image, cx: &mut Units) {
 				.filter_map(|s| s.position.as_mut())
 				.for_each(|l| length(l, cx));
 		},
-		Image::ColorField(field) => {
-			for anchor in &mut field.anchors {
-				anchor.position.iter_mut().for_each(|l| length(l, cx));
-				length(&mut anchor.radius, cx);
-				anchor.amplitude.iter_mut().for_each(|l| length(l, cx));
-			}
-		},
-		Image::Mesh(mesh) => {
-			for vertex in &mut mesh.vertices {
-				vertex.position.iter_mut().for_each(|l| length(l, cx));
-			}
-		},
-		Image::Perimeter(perimeter) => {
-			length(&mut perimeter.radius, cx);
-			perimeter
-				.stops
-				.iter_mut()
-				.filter_map(|s| s.position.as_mut())
-				.for_each(|l| length(l, cx));
-		},
+		Image::Registered { args, .. } | Image::Paint { args, .. } => self::args(args, cx),
 		Image::None | Image::Url(_) => {},
+	}
+}
+
+/// Absolutizes a registered function's arguments, copying them only when
+/// one has a length.
+fn args(args: &mut Rc<[Value]>, cx: &mut Units) {
+	let plain = |a: &Value| matches!(a, Value::Number(_) | Value::Color(_) | Value::Keyword(_));
+	if !args.iter().all(plain) {
+		Rc::make_mut(args)
+			.iter_mut()
+			.for_each(|a| absolutize(a, cx));
 	}
 }

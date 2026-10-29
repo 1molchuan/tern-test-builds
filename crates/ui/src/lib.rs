@@ -51,10 +51,11 @@
 //! window while an assistive technology is active and route its actions back
 //! through [`Ui::accessibility_action`].
 //!
-//! Web views are a document concept too: [`Document::embed_web`] makes an
-//! element's box show a web page, drivers keep native web views in step with
-//! [`Document::web_slots`], and what a page reports arrives at its element
-//! as [`EventKind::WebView`] ([`Ui::web_event`]).
+//! Native views (a web page the host draws) are the extensions' that own
+//! them: the document keeps a slot per element showing one
+//! ([`Document::native_slots`]), where it shows in paint order
+//! ([`Document::native_layers`]), and what a view reports arrives at its
+//! element as [`EventKind::Native`] ([`Ui::native_event`]).
 
 extern crate self as stencil_ui;
 
@@ -65,57 +66,74 @@ mod atom;
 pub mod callbacks;
 mod component;
 pub mod effect;
+pub mod extension;
 mod extents;
-pub mod follow;
 mod frame;
-pub mod glyph_effect;
+pub mod glyphs;
+mod host;
 pub mod input;
 mod items;
 pub mod layout;
 mod memo;
+mod native_view;
 pub mod paint;
 mod painter_animation;
-pub mod particles;
+pub mod retention;
 pub mod screenshot;
+pub mod settle;
 pub mod snapshot;
 pub mod style;
 mod tree;
 mod visibility;
-mod webview;
 mod wheel_scroll;
 
 pub use atom::Atom;
 pub use callbacks::{HasUi, TimerId, run_callbacks};
 pub use component::{Child, Component, Fragment, Handle, IntoChild};
-pub use effect::Effect;
+pub use effect::{Effect, FilterEffect};
+pub use extension::{
+	CreateExtension, ElementExtension, ExtensionDesc, ExtensionId, Interest, PrepareExtension,
+	ReplaceText, SpanMemo, register_extension,
+};
 pub use extents::{Extents, Slice};
-pub use frame::{FlushTimes, WorkTrace, finish_layout};
+#[cfg(feature = "inspect")]
+pub use frame::WorkTrace;
+pub use frame::{FlushTimes, finish_layout};
+pub use host::{HostConfig, HostRequest};
 pub use input::{
-	AccessibleText, BeforeInput, CaretAnimation, Cursor, DragData, DragOps, DropOp, EditCommand,
-	EditContext, Event, EventKind, FieldLine, InputEvent, Key, KeyPress, Modifiers, Pencil,
-	PencilAction, PencilGesture, Physical, Pointer, PointerButton, PointerSample, PointerType,
-	ScrollBehavior, ScrollBlock, ScrollPhase, Shortcut, ShortcutError, SwipeDirection, SwipeKind,
-	TextPos,
+	AccessibleText, BeforeInput, Blob, CaretAnimation, Code, Cursor, DragData, DragKinds, DragOps,
+	DropOp, EditCommand, EditContext, Event, EventKind, FieldLine, InputAtom, InputEvent, Key,
+	KeyPress, Modifiers, Pencil, PencilAction, PencilGesture, Physical, Pointer, PointerButton,
+	PointerSample, PointerType, ScrollBehavior, ScrollBlock, ScrollPhase, Shortcut, ShortcutError,
+	SwipeDirection, SwipeKind, TextPos,
 	spelling::{Misspelling, SpellChecker, SpellRequest},
 };
 pub use items::{ItemExtent, Items, ItemsRevision, MAX_EXTENT, Mount, Unmount, settle_items};
-pub use paint::{PaintCounts, PaintCx, Painter, WindowCorners};
+pub use layout::{AvailableSpace, Measure, MeasureId};
+pub use native_view::{NativeHole, NativeLayer, NativeSlot, NativeView};
+pub use paint::{
+	InlinePaintCx, PaintCounts, PaintCx, Painter, WindowCorners,
+	functions::{
+		FilterActive, FilterCx, FilterFnDesc, FilterReach, FilterToGfx, ImageToGfx, LayerShape,
+		PaintSource, Texture, register_filter_fn, register_image_fn, register_layer_shape,
+		register_paint_source,
+	},
+};
+pub use stencil_css::{FilterFnId, ImageFnId, PaintSourceId};
 pub use painter_animation::PainterTimeline;
-pub use screenshot::Framing;
+pub use retention::Retention;
 pub use stencil_color as color;
 pub use stencil_css as css;
 pub use stencil_gfx as gfx;
 pub use stencil_macros::ui;
 pub use stencil_text as text;
+#[cfg(feature = "inspect")]
+pub use style::{Cascade, DeclStatus, InheritedTrace, TracedBlock, TracedDeclaration, TracedRule};
 pub use style::{
-	Cascade, ComputedStyle, DeclStatus, HiddenStyles, InheritedTrace, InlineStyle, Reload,
-	SCOPE_ATTR, Sheet, SheetInfo, Style, TracedBlock, TracedDeclaration, TracedRule, VarColor,
+	ComputedStyle, InlineStyle, Reload, SCOPE_ATTR, Sheet, SheetInfo, SheetOrigin, Style, VarColor,
 	VarValue,
 };
 pub use tree::{
 	AttrValue, Dirty, Document, ElementState, ImageKey, Node, NodeId, NodeKind, Nodes, Tag, Ui,
-};
-pub use webview::{
-	WebEvent, WebHole, WebInspector, WebLayer, WebNav, WebProfile, WebRequests, WebSlot,
 };
 pub use wheel_scroll::WheelScroll;

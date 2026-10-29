@@ -7,20 +7,22 @@
 //! the undeclared style's, and copies only the groups it writes. Cloning,
 //! comparing and dropping a style then touch the shared groups by pointer.
 //! A group holds only inherited or only reset longhands, so its source is
-//! one style.
+//! one style. Registered longhands (`css::register_property`) take two more
+//! groups, their reset ones and their inherited ones, so a style that
+//! declares none of them shares both by pointer.
 
-use std::rc::Rc;
+use std::{rc::Rc, sync::LazyLock};
 
 use crate::css::{Property, Value};
 
-/// Number of longhands.
-const LONGHANDS: usize = Property::LONGHANDS.len();
+/// Number of built-in longhands.
+const LONGHANDS: usize = Property::BUILTIN_LONGHANDS.len();
 
 /// The groups, longhands that are usually declared together apart from the
 /// rarely declared (and list-valued) ones.
-const GROUPS: [&[Property]; 32] = {
+const GROUPS: &[&[Property]] = {
 	use Property as P;
-	[
+	&[
 		// Reset.
 		&[
 			P::Display,
@@ -130,7 +132,6 @@ const GROUPS: [&[Property]; 32] = {
 			P::AnimationDirection,
 			P::AnimationFillMode,
 			P::AnimationPlayState,
-			P::StencilDescendantAnimationDelay,
 		],
 		&[
 			P::ScrollbarWidth,
@@ -152,20 +153,6 @@ const GROUPS: [&[Property]; 32] = {
 		],
 		&[P::OutlineWidth, P::OutlineStyle, P::OutlineColor, P::OutlineOffset],
 		&[P::Content, P::StopColor, P::StopOpacity, P::Rx, P::Ry, P::All],
-		// Keep animated clocks separate from retained shape and emitter payloads.
-		&[P::StencilProgress, P::StencilTime],
-		&[P::StencilShape],
-		&[
-			P::StencilTextEffect,
-			P::StencilTextStagger,
-			P::StencilTextOffset,
-			P::StencilTextScale,
-			P::StencilTextBlur,
-			P::StencilTextDuration,
-		],
-		&[P::StencilSnapshotTransition, P::StencilSnapshotDuration, P::StencilSnapshotTarget],
-		&[P::StencilBackgroundExtension, P::StencilParticles],
-		&[P::StencilFollow, P::StencilFollowTarget, P::StencilSquash],
 		// Inherited.
 		&[
 			P::Zoom,
@@ -180,7 +167,14 @@ const GROUPS: [&[Property]; 32] = {
 			P::StencilTextSnap,
 			P::StencilFontThicken,
 		],
-		&[P::Color, P::ColorScheme, P::CaretColor, P::ScrollbarColor, P::StencilCaretAnimation],
+		&[
+			P::Color,
+			P::ColorScheme,
+			P::CaretColor,
+			P::AccentColor,
+			P::ScrollbarColor,
+			P::StencilCaretAnimation,
+		],
 		&[P::Cursor, P::PointerEvents, P::Visibility, P::ImageRendering],
 		&[
 			P::TextAlign,
@@ -212,9 +206,9 @@ const GROUPS: [&[Property]; 32] = {
 /// Number of groups.
 const GROUP_COUNT: usize = GROUPS.len();
 
-/// Each longhand's group and index in it (by `Property as usize`), checked
-/// at compile time: every longhand is in exactly one group, and no group
-/// mixes inherited and reset longhands.
+/// Each built-in longhand's group and index in it (by [`Property::index`]),
+/// checked at compile time: every built-in longhand is in exactly one group,
+/// and no group mixes inherited and reset longhands.
 #[expect(clippy::cast_possible_truncation, reason = "32 groups of at most 13 longhands fit `u8`")]
 const PLACE: [(u8, u8); LONGHANDS] = {
 	let mut place = [(u8::MAX, u8::MAX); LONGHANDS];
@@ -225,9 +219,12 @@ const PLACE: [(u8, u8); LONGHANDS] = {
 		while i < group.len() {
 			let p = group[i];
 			assert!(!p.is_shorthand(), "groups hold longhands");
-			assert!(place[p as usize].0 == u8::MAX, "a longhand is in two groups");
-			assert!(p.inherited() == group[0].inherited(), "a group mixes inherited and reset");
-			place[p as usize] = (g as u8, i as u8);
+			assert!(place[p.index()].0 == u8::MAX, "a longhand is in two groups");
+			assert!(
+				p.builtin_inherited() == group[0].builtin_inherited(),
+				"a group mixes inherited and reset"
+			);
+			place[p.index()] = (g as u8, i as u8);
 			i += 1;
 		}
 		g += 1;
@@ -240,39 +237,116 @@ const PLACE: [(u8, u8); LONGHANDS] = {
 	place
 };
 
+/// Whether each group holds inherited longhands.
+const GROUP_INHERITED: [bool; GROUP_COUNT] = {
+	let mut inherited = [false; GROUP_COUNT];
+	let mut g = 0;
+	while g < GROUP_COUNT {
+		inherited[g] = GROUPS[g][0].builtin_inherited();
+		g += 1;
+	}
+	inherited
+};
+
+/// Registered longhands' storage: [`Values::registered`]`[0]` holds the
+/// reset ones, `[1]` the inherited ones, each in id order.
+struct Registered {
+	/// Per registered longhand (by id past the built-ins): its group (0 or
+	/// 1) and index in it.
+	place:   Box<[(u8, u16)]>,
+	/// Each group's longhands, in storage order.
+	members: [Box<[Property]>; 2],
+}
+
+/// [`Registered`] for the frozen property table.
+static REGISTERED: LazyLock<Registered> = LazyLock::new(|| {
+	let mut members: [Vec<Property>; 2] = [Vec::new(), Vec::new()];
+	let place = Property::all_longhands()[LONGHANDS..]
+		.iter()
+		.map(|&p| {
+			let group = &mut members[usize::from(p.inherited())];
+			let index = u16::try_from(group.len()).unwrap_or(u16::MAX);
+			group.push(p);
+			(u8::from(p.inherited()), index)
+		})
+		.collect();
+	Registered { place, members: members.map(Vec::into_boxed_slice) }
+});
+
+/// Where registered longhand `p` is stored: its group in
+/// [`Values::registered`] and index in it.
+fn registered_place(p: Property) -> (usize, usize) {
+	let (g, i) = REGISTERED.place[p.index() - LONGHANDS];
+	(usize::from(g), usize::from(i))
+}
+
+/// The bit of longhand `p`'s group in a set of groups: built-in groups take
+/// bits `0..GROUP_COUNT`, the registered reset and inherited groups the next
+/// two ([`Values::departs`]).
+pub(crate) fn group_mask(p: Property) -> u64 {
+	if let Some(&(g, _)) = PLACE.get(p.index()) {
+		return 1 << g;
+	}
+	1 << (GROUP_COUNT + registered_place(p).0)
+}
+
+const _: () = assert!(GROUP_COUNT + 2 <= 64, "group sets are `u64` bitsets");
+
 /// Computed values of every longhand, grouped ([`GROUPS`]).
 #[derive(Clone, Debug)]
-pub(super) struct Values([Rc<[Value]>; GROUP_COUNT]);
+pub(super) struct Values {
+	/// The built-in longhands' groups.
+	groups:     [Rc<[Value]>; GROUP_COUNT],
+	/// The registered longhands' groups: reset, then inherited.
+	registered: [Rc<[Value]>; 2],
+}
 
 impl Values {
 	/// Values with `value(p)` for every longhand `p`.
 	pub(super) fn from_fn(mut value: impl FnMut(Property) -> Value) -> Self {
-		Self(std::array::from_fn(|g| GROUPS[g].iter().map(|&p| value(p)).collect()))
+		let groups = std::array::from_fn(|g| GROUPS[g].iter().map(|&p| value(p)).collect());
+		let registered = std::array::from_fn(|g| {
+			REGISTERED.members[g]
+				.iter()
+				.map(|&p| value(p))
+				.collect()
+		});
+		Self { groups, registered }
 	}
 
 	/// Values sharing every inherited group with `inherited` and every reset
 	/// group with `reset`.
 	pub(super) fn sharing(inherited: &Self, reset: &Self) -> Self {
-		Self(std::array::from_fn(|g| {
-			let source = if GROUPS[g][0].inherited() {
-				inherited
-			} else {
-				reset
-			};
-			Rc::clone(&source.0[g])
-		}))
+		Self {
+			groups:     std::array::from_fn(|g| {
+				let source = if GROUP_INHERITED[g] {
+					inherited
+				} else {
+					reset
+				};
+				Rc::clone(&source.groups[g])
+			}),
+			registered: [Rc::clone(&reset.registered[0]), Rc::clone(&inherited.registered[1])],
+		}
 	}
 
 	/// The value of longhand `p`.
+	#[inline]
 	pub(super) fn get(&self, p: Property) -> &Value {
-		let (g, i) = PLACE[p as usize];
-		&self.0[usize::from(g)][usize::from(i)]
+		if let Some(&(g, i)) = PLACE.get(p.index()) {
+			return &self.groups[usize::from(g)][usize::from(i)];
+		}
+		let (g, i) = registered_place(p);
+		&self.registered[g][i]
 	}
 
 	/// The value of longhand `p`, its group unshared first.
 	pub(super) fn get_mut(&mut self, p: Property) -> &mut Value {
-		let (g, i) = PLACE[p as usize];
-		&mut Rc::make_mut(&mut self.0[usize::from(g)])[usize::from(i)]
+		if let Some(&(g, i)) = PLACE.get(p.index()) {
+			return &mut Rc::make_mut(&mut self.groups[usize::from(g)])[usize::from(i)];
+		}
+		let (g, i) = registered_place(p);
+		&mut Rc::make_mut(&mut self.registered[g])[i]
 	}
 
 	/// Sets longhand `p` to `value`, unsharing its group unless it holds
@@ -290,14 +364,42 @@ impl Values {
 		}
 	}
 
+	/// Whether some group in `groups` ([`group_mask`]) is not shared with
+	/// `base`: one pointer compare per group.
+	pub(super) fn departs(&self, base: &Self, groups: u64) -> bool {
+		let mut set = groups;
+		while set != 0 {
+			let g = set.trailing_zeros() as usize;
+			set &= set - 1;
+			let (a, b) = match g.checked_sub(GROUP_COUNT) {
+				None => (&self.groups[g], &base.groups[g]),
+				Some(r) => (&self.registered[r], &base.registered[r]),
+			};
+			if !Rc::ptr_eq(a, b) {
+				return true;
+			}
+		}
+		false
+	}
+
 	/// Calls `f` with every longhand whose value differs between `self`
 	/// and `other`, skipping the groups they share.
 	pub(super) fn for_each_difference(&self, other: &Self, mut f: impl FnMut(Property)) {
-		for (g, (a, b)) in self.0.iter().zip(&other.0).enumerate() {
+		for (g, (a, b)) in self.groups.iter().zip(&other.groups).enumerate() {
 			if Rc::ptr_eq(a, b) {
 				continue;
 			}
 			for (&p, (x, y)) in GROUPS[g].iter().zip(a.iter().zip(b.iter())) {
+				if x != y {
+					f(p);
+				}
+			}
+		}
+		for (g, (a, b)) in self.registered.iter().zip(&other.registered).enumerate() {
+			if Rc::ptr_eq(a, b) {
+				continue;
+			}
+			for (&p, (x, y)) in REGISTERED.members[g].iter().zip(a.iter().zip(b.iter())) {
 				if x != y {
 					f(p);
 				}
@@ -309,9 +411,10 @@ impl Values {
 impl PartialEq for Values {
 	fn eq(&self, other: &Self) -> bool {
 		self
-			.0
+			.groups
 			.iter()
-			.zip(&other.0)
+			.chain(&self.registered)
+			.zip(other.groups.iter().chain(&other.registered))
 			.all(|(a, b)| Rc::ptr_eq(a, b) || a == b)
 	}
 }

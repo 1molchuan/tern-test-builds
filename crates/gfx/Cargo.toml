@@ -13,6 +13,7 @@ glam.workspace = true
 parking_lot.workspace = true
 resvg.workspace = true
 rustc-hash.workspace = true
+smallvec.workspace = true
 stencil-color.workspace = true
 stencil-image.workspace = true
 thiserror.workspace = true
@@ -48,6 +49,15 @@ web-sys.workspace = true
 
 [dev-dependencies]
 naga.workspace = true
+
+[features]
+# External render nodes (`RenderNode`, `Scene::node`), whose trait exposes
+# wgpu types.
+custom-gpu = []
+
+[[test]]
+name = "node"
+required-features = ["custom-gpu"]
 
 [lints]
 workspace = true

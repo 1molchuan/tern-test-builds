@@ -361,7 +361,7 @@ fn opacity_transition_advances_with_time() {
 	let image = ours(&gpu, &mut doc, 40, 40, 200.0);
 	let o = doc
 		.node(dot)
-		.style
+		.style()
 		.computed
 		.number(Property::Opacity)
 		.unwrap();
@@ -388,7 +388,7 @@ fn dashoffset_keyframes_advance_with_time() {
 	doc.update(0.0);
 	let offset = |doc: &Document| match doc
 		.node(pulse)
-		.style
+		.style()
 		.computed
 		.get(Property::StrokeDashoffset)
 	{
@@ -433,12 +433,12 @@ fn attribute_writes_invalidate_minimally() {
 	let (mut doc, root) = document(svg);
 	let line = doc.children(root)[0];
 	doc.update(0.0);
-	assert!(!doc.layout.dirty);
-	let stroke = |doc: &Document| doc.node(line).style.computed.color(Property::Stroke);
+	assert!(!doc.layout().dirty);
+	let stroke = |doc: &Document| doc.node(line).style().computed.color(Property::Stroke);
 	assert_eq!(stroke(&doc).r(), 0.0, "the author rule beats the stroke attribute");
 
 	doc.set_attr(line, "stroke-opacity", "0.25");
-	let dirty = doc.node(line).dirty;
+	let dirty = doc.node(line).dirty();
 	assert!(dirty.contains(Dirty::CASCADE) && !dirty.contains(Dirty::STYLE), "{dirty:?}");
 	doc.update(16.0);
 	assert_eq!(
@@ -448,15 +448,15 @@ fn attribute_writes_invalidate_minimally() {
 			.number(Property::StrokeOpacity),
 		Some(0.25)
 	);
-	assert!(!doc.layout.dirty, "no relayout");
+	assert!(!doc.layout().dirty, "no relayout");
 
 	doc.set_attr(line, "x2", "50");
-	let dirty = doc.node(line).dirty;
+	let dirty = doc.node(line).dirty();
 	assert!(
 		dirty.contains(Dirty::PAINT)
 			&& !dirty.intersects(Dirty::STYLE | Dirty::CASCADE | Dirty::LAYOUT)
 	);
-	assert!(doc.paint.dirty && !doc.layout.dirty);
+	assert!(doc.paint().dirty && !doc.layout().dirty);
 
 	doc.remove_attr(line, "stroke-opacity");
 	doc.update(32.0);

@@ -669,10 +669,11 @@ fn stacks(doc: &Document, node: NodeId, look: &Look, effects: bool) -> bool {
 				.is_some_and(|p| Look::of_node(doc.node(p)).items_stack))
 }
 
-/// Typed and CSS spatial effects operate in a node's border-box coordinate
-/// space, as does a fragment root's recording ([`Document::set_fragment`]).
+/// CSS spatial effects operate in a node's border-box coordinate
+/// space, as does a fragment root's recording
+/// ([`crate::retention::Recording::Fragment`]).
 fn local_effects(doc: &Document, node: NodeId, look: &Look) -> bool {
-	look.local_space || doc.paint.has_effects(node) || doc.paint.is_fragment(node)
+	look.local_space || doc.paint.is_fragment(node)
 }
 
 /// Whether `node` (`n`, looking like `look`) folds its opacity into its
@@ -771,9 +772,10 @@ impl Plan {
 
 	/// Hands `f` every box whose placement in its space changed since the
 	/// last call while the order kept its arenas: what a fragment
-	/// ([`Document::set_fragment`]) recorded of such a box inside it is stale,
-	/// though nothing repainted (a sticky box held against a scrollport
-	/// outside, as the fragment moves). `false`, calling nothing, when an
+	/// ([`crate::retention::Recording::Fragment`]) recorded of such a box
+	/// inside it is stale, though nothing repainted (a sticky box held
+	/// against a scrollport outside, as the fragment moves). `false`, calling
+	/// nothing, when an
 	/// order was built afresh since: every box may have moved.
 	pub fn take_shifted(&mut self, f: impl FnMut(NodeId)) -> bool {
 		if std::mem::take(&mut self.rebuilt) {

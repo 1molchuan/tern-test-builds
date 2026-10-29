@@ -23,119 +23,16 @@
 //! [`InputEvent::DragEnter`]: super::InputEvent::DragEnter
 //! [`InputEvent::DragEnd`]: super::InputEvent::DragEnd
 
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 use smallvec::{SmallVec, smallvec};
 use stencil_color::Rgba8;
 
-use super::{Event, EventKind, InputEvent, InputState, Key, Modifiers, UiOf, dispatch::dispatch};
+use super::{
+	DragData, DragKinds, DragOps, DropOp, Event, EventKind, InputEvent, InputState, Key, Modifiers,
+	UiOf, dispatch::dispatch,
+};
 use crate::{Document, NodeId, Ui};
-
-/// What a drag carries.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DragData {
-	/// Files by path (macOS, Windows).
-	pub files: Vec<PathBuf>,
-	/// Files by contents: web drops, where pages see no paths.
-	pub blobs: Vec<Blob>,
-	/// Plain text.
-	pub text:  Option<String>,
-	/// URLs (links, `text/uri-list`).
-	pub urls:  Vec<String>,
-}
-
-impl DragData {
-	/// What the data holds, as a drag over the window reveals it.
-	pub const fn kinds(&self) -> DragKinds {
-		DragKinds {
-			files: self.files.len() + self.blobs.len(),
-			text:  self.text.is_some(),
-			urls:  !self.urls.is_empty(),
-		}
-	}
-}
-
-/// A dropped file's contents (the web).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Blob {
-	/// File name without directories.
-	pub name:  String,
-	/// Media type (`image/png`; empty when the browser does not know it).
-	pub mime:  String,
-	/// Contents (shared, so clones are cheap).
-	pub bytes: Arc<[u8]>,
-}
-
-/// What a drag over the window carries, known before the drop (browsers
-/// reveal the data only on drop).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DragKinds {
-	/// Number of files (paths or blobs).
-	pub files: usize,
-	/// Plain text is available.
-	pub text:  bool,
-	/// URLs are available.
-	pub urls:  bool,
-}
-
-/// What a completed drop does with the data (HTML `dropEffect`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum DropOp {
-	/// The target copies the data.
-	Copy,
-	/// The target moves it (the source removes its copy).
-	Move,
-	/// The target links to it (alias, shortcut).
-	Link,
-}
-
-/// The set of [`DropOp`]s a drag source allows (HTML `effectAllowed`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct DragOps(u8);
-
-impl DragOps {
-	/// Copy, move and link.
-	pub const ALL: Self = Self(7);
-	/// Copy only.
-	pub const COPY: Self = Self(1);
-	/// Link only.
-	pub const LINK: Self = Self(4);
-	/// Move only.
-	pub const MOVE: Self = Self(2);
-	/// No operation.
-	pub const NONE: Self = Self(0);
-
-	/// The set with `op` added.
-	#[must_use]
-	pub const fn with(self, op: DropOp) -> Self {
-		Self(self.0 | Self::of(op).0)
-	}
-
-	/// Whether `op` is allowed.
-	pub const fn contains(self, op: DropOp) -> bool {
-		self.0 & Self::of(op).0 != 0
-	}
-
-	/// Whether no operation is allowed.
-	pub const fn is_empty(self) -> bool {
-		self.0 == 0
-	}
-
-	/// The set holding just `op`.
-	const fn of(op: DropOp) -> Self {
-		match op {
-			DropOp::Copy => Self::COPY,
-			DropOp::Move => Self::MOVE,
-			DropOp::Link => Self::LINK,
-		}
-	}
-}
-
-impl From<DropOp> for DragOps {
-	fn from(op: DropOp) -> Self {
-		Self::of(op)
-	}
-}
 
 /// The picture that follows the pointer during a drag out of the window.
 #[derive(Clone, Debug, PartialEq)]
@@ -165,7 +62,7 @@ pub struct DragOut {
 	pub allowed: DragOps,
 	/// The element that gets `DragEnd`.
 	pub source:  NodeId,
-	/// The host took the request ([`InputState::start_drag_request`]), or
+	/// The host took the request ([`crate::HostRequest::StartDrag`]), or
 	/// the document carries it ([`Ui::drag_inside`]).
 	started:     bool,
 	/// The pointer whose moves carry the drag inside the window, until it
@@ -204,13 +101,13 @@ impl InputState {
 		self.drag_out.as_ref()
 	}
 
-	/// The drag out the host has yet to start, marked started: hosts call it
-	/// after every event and start the drag it returns (hosts that drag
-	/// nothing out of the window call [`Ui::drag_inside`] instead).
-	pub fn start_drag_request(&mut self) -> Option<&DragOut> {
+	/// The drag out the host has yet to start, marked started
+	/// ([`crate::HostRequest::StartDrag`]; hosts that drag nothing out of the
+	/// window call [`Ui::drag_inside`] before draining instead).
+	pub(super) fn start_drag(&mut self) -> Option<DragOut> {
 		let out = self.drag_out.as_mut().filter(|out| !out.started)?;
 		out.started = true;
-		Some(out)
+		Some(out.clone())
 	}
 }
 
@@ -256,7 +153,7 @@ impl<A: 'static> Ui<A> {
 	/// Carries the drag the document asked for ([`Document::start_drag`])
 	/// inside the window, for hosts that drag nothing out of it (iOS,
 	/// Android): they call it after every event in place of handing the
-	/// request on ([`InputState::start_drag_request`]). The pressing
+	/// request on ([`crate::HostRequest::StartDrag`]). The pressing
 	/// pointer's moves then drag over the document as a system drag's
 	/// would (`DragEnter`, `DragOver` at the element under it), its release
 	/// drops there when that element accepted the drag, Esc or a cancel

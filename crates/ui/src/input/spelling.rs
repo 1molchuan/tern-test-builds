@@ -27,13 +27,19 @@
 //! it; the mark appears once the caret leaves the word.
 //!
 //! Paint draws the marks as a row of dots under the word, below the
-//! baseline and without affecting layout, in the color of the inherited
-//! `--spelling-error-color` custom property (default red).
+//! baseline and without affecting layout, in the `text-decoration-color`
+//! of the field's `::spelling-error` (default red).
 
 use std::{ops::Range, sync::Arc};
 
+use stencil_color::Rgba;
+
 use super::field;
 use crate::{Atom, AttrValue, Document, NodeId, Tag};
+
+/// The spelling marks' color unless `::spelling-error` sets
+/// `text-decoration-color`.
+pub(crate) const MARK_COLOR: Rgba = Rgba::new(1.0, 0.231, 0.188, 1.0);
 
 /// Input types whose values are not prose (never spell-checked).
 const UNCHECKED_TYPES: [&str; 4] = ["password", "email", "url", "number"];

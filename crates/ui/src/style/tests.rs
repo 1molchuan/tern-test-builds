@@ -14,14 +14,19 @@ use std::{
 use stencil_color::Rgba;
 
 use super::{
-	ComputedStyle, HiddenStyles, SELECTION_PRUNE_MIN, font_smoothing, paragraph_style, restyle,
-	text_style,
+	ComputedStyle, SELECTION_PRUNE_MIN, font_smoothing, paragraph_style, restyle, text_style,
 };
 use crate::{
-	Dirty, Document, ElementState, NodeId, NodeKind, Tag,
+	Dirty, Document, ElementState, NodeId, NodeKind, Retention, SheetOrigin, Tag,
 	css::{Keyword, Length, Property, PseudoElement, Value},
+	retention::{Recording, Styling},
 	text,
 };
+
+/// Hidden descendants resolve during ordinary flushes.
+const EAGER: Retention = Retention::NONE;
+/// Hidden descendants keep their snapshots until shown.
+const DEFERRED: Retention = Retention { recording: Recording::Inline, styling: Styling::Deferred };
 
 /// A document with one author sheet (asserting it parses cleanly).
 fn doc_with(css: &str) -> Document {
@@ -105,7 +110,7 @@ fn specificity_order_inline_and_important() {
 }
 
 #[test]
-fn an_overlay_beats_author_important_and_inline_styles() {
+fn an_override_sheet_beats_author_important_and_inline_styles() {
 	let mut doc = doc_with(
 		"#x.a{color:rgb(1,0,0)!important; background-color:var(--bg)}
 		 .b{color:rgb(2,0,0)}",
@@ -117,18 +122,151 @@ fn an_overlay_beats_author_important_and_inline_styles() {
 	let root = doc.root();
 	doc.set_style(root, "--bg: rgb(0,0,1)");
 	doc.set_style(b, "color: rgb(3,0,0)");
-	let errors =
-		doc.replace_overlay_sheet("theme.css", "div{color:rgb(9,0,0)} :root{--bg:rgb(0,0,9)}");
+	let errors = doc.replace_sheet_in(
+		"theme.css",
+		"div{color:rgb(9,0,0)} :root{--bg:rgb(0,0,9)}",
+		SheetOrigin::Override,
+	);
 	assert!(errors.is_empty(), "{errors:?}");
 	let a_style = style(&mut doc, a);
 	assert_eq!(rgba(a_style.color(Property::Color))[0], 9, "beats a more specific !important");
 	assert_eq!(rgba(a_style.color(Property::BackgroundColor))[2], 9, "beats an inline variable");
 	assert_eq!(rgba(style(&mut doc, b).color(Property::Color))[0], 9, "beats inline style");
-	// Replaced, it stays an overlay; an inline !important still wins.
-	doc.replace_overlay_sheet("theme.css", "div{color:rgb(8,0,0)}");
+	// Replaced, it stays an override; an inline !important still wins.
+	doc.replace_sheet_in("theme.css", "div{color:rgb(8,0,0)}", SheetOrigin::Override);
 	doc.set_style(b, "color: rgb(4,0,0) !important");
 	assert_eq!(rgba(style(&mut doc, a).color(Property::Color))[0], 8);
 	assert_eq!(rgba(style(&mut doc, b).color(Property::Color))[0], 4, "inline !important wins");
+	// Back in the author origin, its rules cascade like any author sheet's.
+	doc.replace_sheet_in("theme.css", "div{color:rgb(7,0,0)}", SheetOrigin::Author);
+	assert_eq!(rgba(style(&mut doc, a).color(Property::Color))[0], 1);
+}
+
+#[test]
+fn user_sheets_rank_below_authors_but_their_important_beats_inline_important() {
+	let mut doc = doc_with(".a{color:rgb(1,0,0)} .b{color:rgb(2,0,0)!important}");
+	let body = doc.body();
+	let a = el(&mut doc, body, Tag::Div, "a");
+	let b = el(&mut doc, body, Tag::Div, "b");
+	doc.set_style(b, "color: rgb(3,0,0) !important");
+	let errors = doc.replace_sheet_in(
+		"user.css",
+		"#none, div{color:rgb(5,0,0)} .b{background-color:rgb(6,0,0)!important}",
+		SheetOrigin::User,
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	assert_eq!(rgba(style(&mut doc, a).color(Property::Color))[0], 1, "author beats user");
+	assert_eq!(rgba(style(&mut doc, b).color(Property::Color))[0], 3, "inline !important");
+	doc.replace_sheet_in("user.css", ".b{color:rgb(5,0,0)!important}", SheetOrigin::User);
+	assert_eq!(rgba(style(&mut doc, b).color(Property::Color))[0], 5, "user !important wins");
+}
+
+#[test]
+fn layers_rank_in_declaration_order_below_unlayered_rules() {
+	let mut doc = doc_with(
+		"@layer base, theme;
+		 @layer theme { #x { color: rgb(2,0,0) } .y { color: rgb(2,0,0) } }
+		 @layer base { #x.a { color: rgb(1,0,0) } .y { color: rgb(1,0,0) !important } }
+		 .a { color: rgb(3,0,0) }
+		 @layer theme.dark { .z { color: rgb(4,0,0) } }
+		 @layer theme { .z { color: rgb(5,0,0) } }",
+	);
+	let body = doc.body();
+	let x = el(&mut doc, body, Tag::Div, "a");
+	doc.set_attr(x, "id", "x");
+	let y = el(&mut doc, body, Tag::Div, "y");
+	let z = el(&mut doc, body, Tag::Div, "z");
+	let w = el(&mut doc, body, Tag::Div, "w");
+	assert_eq!(
+		rgba(style(&mut doc, x).color(Property::Color))[0],
+		3,
+		"unlayered beats every layer, whatever the specificity"
+	);
+	assert_eq!(
+		rgba(style(&mut doc, y).color(Property::Color))[0],
+		1,
+		"!important in the first layer beats the later layer"
+	);
+	assert_eq!(
+		rgba(style(&mut doc, z).color(Property::Color))[0],
+		5,
+		"a layer's own rules beat its sublayers'"
+	);
+	// A later sheet joins the layers by name and adds new ones after them.
+	doc.add_sheet(
+		"more.css",
+		"@layer late { .w { color: rgb(9,0,0) } } @layer base { .w { color: rgb(6,0,0) } }",
+	);
+	assert_eq!(rgba(style(&mut doc, w).color(Property::Color))[0], 9, "`late` comes after `base`");
+	// Without the sheet that declared `base` first, `late` comes first.
+	doc.remove_sheet("test.css");
+	assert_eq!(rgba(style(&mut doc, w).color(Property::Color))[0], 6, "`base` now beats `late`");
+	let cascade = doc.cascade(w);
+	let layers: Vec<Option<&str>> = cascade.rules.iter().map(|r| r.layer.as_deref()).collect();
+	assert!(layers.contains(&Some("late")) && layers.contains(&Some("base")), "{layers:?}");
+}
+
+#[test]
+fn text_fields_get_spelling_error_and_custom_highlight_styles() {
+	let mut doc = doc_with(
+		".f{color:rgb(1,0,0);--ink:rgb(0,0,7)}
+		 .f::highlight(tag){color:var(--ink)}
+		 .f::highlight(chip){background-color:rgb(0,5,0)}
+		 .red::spelling-error{text-decoration-color:rgb(0,0,3)}
+		 div::highlight(tag){color:red}",
+	);
+	let body = doc.body();
+	let field = el(&mut doc, body, Tag::Textarea, "f");
+	let plain = el(&mut doc, body, Tag::Textarea, "");
+	let div = el(&mut doc, body, Tag::Div, "");
+	restyle(&mut doc);
+	let styles = &doc.node(field).style;
+	assert!(styles.spelling_error.is_none(), "no rule, no style: the marks keep the default red");
+	let tag = crate::css::HighlightName::new("tag");
+	let chip = crate::css::HighlightName::new("chip");
+	let names: Vec<_> = styles.highlights.iter().map(|(h, _)| *h).collect();
+	assert_eq!(names, [tag, chip]);
+	let tag_style = &styles.highlights[0].1;
+	assert_eq!(rgba(tag_style.color(Property::Color))[2], 7, "vars come from the field");
+	let chip_style = &styles.highlights[1].1;
+	assert!(chip_style.is(Property::Color, Keyword::CurrentColor), "unset: the text's own color");
+	assert_eq!(rgba(chip_style.color(Property::BackgroundColor))[1], 5);
+	assert!(doc.node(plain).style.highlights.is_empty());
+	assert!(doc.node(div).style.highlights.is_empty(), "only text fields paint highlights");
+
+	doc.add_class(plain, "red");
+	restyle(&mut doc);
+	let spelling = doc.node(plain).style.spelling_error.clone().expect("a ::spelling-error style");
+	assert_eq!(rgba(spelling.color(Property::TextDecorationColor))[2], 3);
+	doc.add_sheet("other.css", "textarea::spelling-error{color:blue}");
+	restyle(&mut doc);
+	let spelling = doc.node(field).style.spelling_error.clone().expect("a ::spelling-error style");
+	assert_eq!(
+		spelling.color(Property::TextDecorationColor),
+		crate::input::spelling::MARK_COLOR,
+		"rules that leave the mark color alone keep the default red"
+	);
+}
+
+#[test]
+fn accent_color_inherits_and_defaults_to_auto() {
+	let mut doc = doc_with(
+		":root{--accent:light-dark(rgb(1,0,0),rgb(2,0,0));accent-color:var(--accent)}
+		 .dark{color-scheme:dark;accent-color:var(--accent)}
+		 .own{accent-color:rgb(0,0,9)}",
+	);
+	let body = doc.body();
+	let plain = el(&mut doc, body, Tag::Div, "");
+	let dark = el(&mut doc, body, Tag::Div, "dark");
+	let own = el(&mut doc, dark, Tag::Span, "own");
+	let inner = el(&mut doc, own, Tag::Span, "");
+	let accent = |doc: &mut Document, node| rgba(style(doc, node).color(Property::AccentColor));
+	assert_eq!(accent(&mut doc, plain)[0], 1, "inherited from the root");
+	assert_eq!(accent(&mut doc, dark)[0], 2, "light-dark() picked under the element's scheme");
+	assert_eq!(accent(&mut doc, inner)[2], 9, "inherits a declared color");
+	let mut bare = Document::new();
+	let body = bare.body();
+	assert!(style(&mut bare, body).is(Property::AccentColor, Keyword::Auto));
 }
 
 #[test]
@@ -592,44 +730,6 @@ fn before_generates_and_removes_node() {
 }
 
 #[test]
-fn generated_text_updates_with_css_glyph_effects() {
-	let mut doc = doc_with(
-		".content{-stencil-text-effect:morph;-stencil-text-duration:100ms}
-		 .content::before{content:attr(data-label)}
-		 .content::after{content:'suffix'}
-		 .changed{color:rgb(7,0,0)}",
-	);
-	let body = doc.body();
-	let host = el(&mut doc, body, Tag::Div, "content");
-	doc.set_attr(host, "data-label", "prefix");
-	doc.append_text(host, "cab!");
-	doc.flush();
-	let before = generated(&doc, host, PseudoElement::Before).unwrap();
-	let after = generated(&doc, host, PseudoElement::After).unwrap();
-	assert_eq!(first_text(&doc, before).as_deref(), Some("prefix"));
-
-	// A changed pseudo style dirties the document while the host is still
-	// being visited; the existing text already has shaped layout.
-	doc.add_class(host, "changed");
-	doc.flush();
-	assert_eq!(first_text(&doc, before).as_deref(), Some("prefix"));
-	assert_eq!(rgba(doc.node(before).style.computed.color(Property::Color))[0], 7);
-	for label in ["a longer prefix", "", "x"] {
-		doc.set_attr(host, "data-label", label);
-		doc.flush();
-		assert_eq!(first_text(&doc, before).as_deref(), (!label.is_empty()).then_some(label));
-		assert_eq!(first_text(&doc, after).as_deref(), Some("suffix"));
-		assert_eq!(doc.text_content(host), "cab!");
-	}
-
-	doc.set_text(host, "abc");
-	assert_eq!(doc.text_content(host), "abc");
-	assert!(doc.glyph_effects_active(host), "ordinary text updates still morph");
-	assert_eq!(first_text(&doc, before).as_deref(), Some("x"));
-	assert_eq!(first_text(&doc, after).as_deref(), Some("suffix"));
-}
-
-#[test]
 fn generated_children_updates_preserve_wide_sibling_walks() {
 	let mut doc = doc_with(
 		".on li::before{content:'x'} li:nth-child(even){margin-left:2px}
@@ -702,7 +802,7 @@ fn animation_overlay_removal_restores_explicit_inheritance() {
 
 #[test]
 fn ordered_list_markers_number_items() {
-	let mut doc = doc_with("li{-stencil-text-effect:numeric}li::marker{color:rgb(5,5,5)}");
+	let mut doc = doc_with("li::marker{color:rgb(5,5,5)}");
 	let body = doc.body();
 	let ol = el(&mut doc, body, Tag::Ol, "");
 	let items: Vec<NodeId> = (0..3).map(|_| el(&mut doc, ol, Tag::Li, "")).collect();
@@ -1668,7 +1768,7 @@ fn deferred_warm_hide_show_keeps_clean_descendants_warm() {
 		.map(|_| el(&mut doc, branch, Tag::Div, ""))
 		.collect();
 	let animated = el(&mut doc, branch, Tag::Div, "animated");
-	doc.set_hidden_styles(pane, HiddenStyles::Deferred);
+	doc.set_retention(pane, DEFERRED);
 	restyle(&mut doc);
 	doc.now = 2.0;
 	crate::anim::tick(&mut doc);
@@ -1727,7 +1827,7 @@ fn deferred_hide_under_a_hover_change_re_matches_only_its_subjects_on_show() {
 		let head = el(&mut doc, pane, Tag::Div, "head");
 		let btn = el(&mut doc, head, Tag::Div, "btn");
 		fillers(&mut doc, pane, 40);
-		doc.set_hidden_styles(pane, policy);
+		doc.set_retention(pane, policy);
 		for n in [stage, pane] {
 			doc.node_mut(n).state.set(ElementState::HOVER, true);
 			doc.mark_style(n);
@@ -1735,8 +1835,8 @@ fn deferred_hide_under_a_hover_change_re_matches_only_its_subjects_on_show() {
 		doc.flush();
 		(doc, [stage, pane, head, btn])
 	};
-	let (mut eager, e) = fixture(HiddenStyles::Eager);
-	let (mut deferred, d) = fixture(HiddenStyles::Deferred);
+	let (mut eager, e) = fixture(EAGER);
+	let (mut deferred, d) = fixture(DEFERRED);
 	assert_eq!(deferred.node(d[3]).style.computed.number(Property::Opacity), Some(0.5));
 	// A tab switch under the pointer: the pane hides as it loses `:hover`,
 	// then its ancestor loses it while it is hidden.
@@ -1774,7 +1874,7 @@ fn an_inherited_change_while_hidden_reaches_the_subtree_on_show_without_restylin
 	let leaf = el(&mut doc, pane, Tag::Div, "");
 	let deep = el(&mut doc, leaf, Tag::Span, "");
 	fillers(&mut doc, pane, 20);
-	doc.set_hidden_styles(pane, HiddenStyles::Deferred);
+	doc.set_retention(pane, DEFERRED);
 	restyle(&mut doc);
 	let events = |doc: &Document, n| doc.node(n).style.computed.keyword(Property::PointerEvents);
 	assert_eq!(events(&doc, deep), Some(Keyword::None));
@@ -1793,7 +1893,7 @@ fn an_inherited_change_while_hidden_reaches_the_subtree_on_show_without_restylin
 }
 
 #[test]
-fn a_descendant_animation_delay_times_like_an_important_rule_restyling_only_its_holder() {
+fn a_retimed_subtree_times_like_an_important_rule_restyling_nothing() {
 	const CSS: &str = ".pane{display:block}.pane.off{display:none}
 		.fade{animation:fade 1s linear both}.spin{animation:fade 300ms linear 50ms infinite}
 		@keyframes fade{from{opacity:0}to{opacity:1}}";
@@ -1804,19 +1904,20 @@ fn a_descendant_animation_delay_times_like_an_important_rule_restyling_only_its_
 		let fade = el(&mut doc, pane, Tag::Div, "fade");
 		let spin = el(&mut doc, fade, Tag::Div, "spin");
 		fillers(&mut doc, pane, 20);
-		doc.set_hidden_styles(pane, HiddenStyles::Deferred);
+		doc.set_retention(pane, DEFERRED);
 		restyle(&mut doc);
 		(doc, [pane, fade, spin])
 	};
 	let (mut rule, r) = fixture(".pane.still *{animation-delay:-60s !important}");
-	let (mut engine, e) = fixture(".pane.still{-stencil-descendant-animation-delay:-60s}");
+	let (mut engine, e) = fixture("");
 	let opacity = |doc: &Document, n: NodeId| doc.node(n).style.computed.number(Property::Opacity);
-	// Runs `step` on both documents, compares the animated values and
-	// returns what the engine's restyle restyled and its fade's opacity.
-	let mut run = |step: &dyn Fn(&mut Document, NodeId)| {
+	// Runs `step` on both documents (told whether it is the engine's),
+	// compares the animated values and returns what the engine's restyle
+	// restyled and its fade's opacity.
+	let mut run = |step: &dyn Fn(&mut Document, NodeId, bool)| {
 		engine.work_trace = Some(crate::WorkTrace::default());
-		for (doc, pane) in [(&mut rule, r[0]), (&mut engine, e[0])] {
-			step(doc, pane);
+		for (doc, pane, retimes) in [(&mut rule, r[0], false), (&mut engine, e[0], true)] {
+			step(doc, pane, retimes);
 			crate::anim::tick(doc);
 			restyle(doc);
 		}
@@ -1825,16 +1926,26 @@ fn a_descendant_animation_delay_times_like_an_important_rule_restyling_only_its_
 		}
 		(engine.work_trace.take().expect("trace").restyled, opacity(&engine, e[1]))
 	};
-	run(&|doc, _| doc.now = 100.0);
-	let (restyled, fade) = run(&|doc, pane| doc.add_class(pane, "still"));
-	assert_eq!(restyled, [e[0]], "only the holder restyles");
+	run(&|doc, _, _| doc.now = 100.0);
+	let (restyled, fade) = run(&|doc, pane, retimes| {
+		if retimes {
+			doc.retime_subtree(pane, Some(-60_000.0));
+		} else {
+			doc.add_class(pane, "still");
+		}
+	});
+	assert!(restyled.is_empty(), "nothing restyles: {restyled:?}");
 	assert_eq!(fade, Some(1.0), "arrived");
 	// Hidden as the still ends, shown again while the fade would still run.
-	run(&|doc, pane| {
-		doc.remove_class(pane, "still");
+	run(&|doc, pane, retimes| {
+		if retimes {
+			doc.retime_subtree(pane, None);
+		} else {
+			doc.remove_class(pane, "still");
+		}
 		doc.add_class(pane, "off");
 	});
-	let (restyled, fade) = run(&|doc, pane| {
+	let (restyled, fade) = run(&|doc, pane, _| {
 		doc.now = 400.0;
 		doc.remove_class(pane, "off");
 	});
@@ -1848,7 +1959,7 @@ fn deferred_display_demand_and_changed_display_publish_blockification() {
 	let body = doc.body();
 	let pane = el(&mut doc, body, Tag::Div, "pane");
 	let inline = el(&mut doc, pane, Tag::Span, "");
-	doc.set_hidden_styles(pane, HiddenStyles::Deferred);
+	doc.set_retention(pane, DEFERRED);
 	restyle(&mut doc);
 	assert!(
 		doc.node(inline)
@@ -1911,14 +2022,7 @@ fn deferred_hidden_subtrees_replay_all_invalidation_on_show() {
 		doc.append_text(b, "inherited");
 		let foreign = el(&mut doc, pane, Tag::Div, "foreign");
 		fillers(&mut doc, pane, 40);
-		doc.set_hidden_styles(
-			pane,
-			if defer {
-				HiddenStyles::Deferred
-			} else {
-				HiddenStyles::Eager
-			},
-		);
+		doc.set_retention(pane, if defer { DEFERRED } else { EAGER });
 		doc.flush();
 		(doc, [scope, pane, row, a, b, foreign])
 	};
@@ -1975,8 +2079,8 @@ fn deferred_reads_resolve_nested_roots_and_resume_deferral() {
 	let leaf = el(&mut doc, inner, Tag::Div, "leaf");
 	doc.set_style(outer, "--w:10px;zoom:2");
 	doc.set_style(inner, "zoom:3");
-	doc.set_hidden_styles(outer, HiddenStyles::Deferred);
-	doc.set_hidden_styles(inner, HiddenStyles::Deferred);
+	doc.set_retention(outer, DEFERRED);
+	doc.set_retention(inner, DEFERRED);
 	doc.flush();
 	assert!(!doc.node(leaf).style.cache.styled);
 	let generation = doc.generation();
@@ -2010,11 +2114,11 @@ fn hidden_styles_remain_eager_by_default_and_opt_out_catches_up() {
 	doc.set_style(pane, "--w:10px");
 	restyle(&mut doc);
 	assert_eq!(px(&doc.node(leaf).style.computed, Property::Width), 10.0);
-	doc.set_hidden_styles(pane, HiddenStyles::Deferred);
+	doc.set_retention(pane, DEFERRED);
 	doc.set_style(pane, "--w:20px");
 	restyle(&mut doc);
 	assert_eq!(px(&doc.node(leaf).style.computed, Property::Width), 10.0);
-	doc.set_hidden_styles(pane, HiddenStyles::Eager);
+	doc.set_retention(pane, EAGER);
 	restyle(&mut doc);
 	assert_eq!(px(&doc.node(leaf).style.computed, Property::Width), 20.0);
 	assert!(!doc.node(pane).style.cache.deferred);
@@ -2032,7 +2136,7 @@ fn deferred_replay_observes_sibling_ancestors_and_hidden_root_display_changes() 
 	let pane = el(&mut doc, body, Tag::Div, "pane");
 	let wrap = el(&mut doc, pane, Tag::Div, "");
 	let leaf = el(&mut doc, wrap, Tag::Div, "leaf");
-	doc.set_hidden_styles(pane, HiddenStyles::Deferred);
+	doc.set_retention(pane, DEFERRED);
 	restyle(&mut doc);
 	doc.add_class(pane, "off");
 	restyle(&mut doc);
@@ -2044,7 +2148,7 @@ fn deferred_replay_observes_sibling_ancestors_and_hidden_root_display_changes() 
 	assert_eq!(px(&doc.node(leaf).style.computed, Property::MarginLeft), 8.0);
 
 	let empty = el(&mut doc, body, Tag::Div, "empty");
-	doc.set_hidden_styles(empty, HiddenStyles::Deferred);
+	doc.set_retention(empty, DEFERRED);
 	restyle(&mut doc);
 	assert!(
 		doc.node(empty)
@@ -2087,14 +2191,7 @@ fn moving_out_of_a_deferred_boundary_replays_ancestors_and_inheritance() {
 		let dest = el(&mut doc, body, Tag::Div, "");
 		doc.set_style(source, "--gap:3px;font-size:10px");
 		doc.set_style(dest, "--gap:13px;font-size:30px");
-		doc.set_hidden_styles(
-			source,
-			if defer {
-				HiddenStyles::Deferred
-			} else {
-				HiddenStyles::Eager
-			},
-		);
+		doc.set_retention(source, if defer { DEFERRED } else { EAGER });
 		doc.flush();
 		(doc, [source, branch, leaf, dest])
 	};
@@ -2129,7 +2226,7 @@ fn deferred_hidden_css_fills_and_paused_effects_do_not_block_pruning() {
 	let pane = el(&mut doc, body, Tag::Div, "");
 	let leaf = el(&mut doc, pane, Tag::Div, "leaf");
 	let paused = el(&mut doc, pane, Tag::Div, "leaf paused");
-	doc.set_hidden_styles(pane, HiddenStyles::Deferred);
+	doc.set_retention(pane, DEFERRED);
 	restyle(&mut doc);
 	doc.now = 150.0;
 	crate::anim::tick(&mut doc);
@@ -2179,7 +2276,7 @@ fn deferred_hidden_effects_resume_where_the_timeline_is() {
 	let pane = el(&mut doc, body, Tag::Div, "pane");
 	let settled = el(&mut doc, pane, Tag::Div, "arrive");
 	let spin = el(&mut doc, pane, Tag::Div, "spin");
-	doc.set_hidden_styles(pane, HiddenStyles::Deferred);
+	doc.set_retention(pane, DEFERRED);
 	restyle(&mut doc);
 	doc.now = 1150.0;
 	let late = el(&mut doc, pane, Tag::Div, "arrive");
@@ -2216,12 +2313,12 @@ fn hiding_one_of_many_deferred_boundaries_rechecks_only_it() {
 	for _ in 0..50 {
 		let idle = el(&mut doc, body, Tag::Div, "pane off");
 		el(&mut doc, idle, Tag::Div, "spin");
-		doc.set_hidden_styles(idle, HiddenStyles::Deferred);
+		doc.set_retention(idle, DEFERRED);
 	}
 	let pane = el(&mut doc, body, Tag::Div, "pane");
 	let spin = el(&mut doc, pane, Tag::Div, "spin");
 	let other = el(&mut doc, body, Tag::Div, "");
-	doc.set_hidden_styles(pane, HiddenStyles::Deferred);
+	doc.set_retention(pane, DEFERRED);
 	restyle(&mut doc);
 	assert_eq!(doc.styles.hiding.len(), 50);
 	doc.now = 250.0;
@@ -2321,7 +2418,7 @@ fn deferred_waapi_keeps_time_and_new_keyframes_read_current_hidden_vars() {
 	let pane = el(&mut doc, body, Tag::Div, "");
 	let leaf = el(&mut doc, pane, Tag::Div, "");
 	doc.set_style(pane, "--end:1");
-	doc.set_hidden_styles(pane, HiddenStyles::Deferred);
+	doc.set_retention(pane, DEFERRED);
 	restyle(&mut doc);
 	let frames = |end: &str| {
 		vec![

@@ -505,12 +505,21 @@ pub enum Image {
 	Linear(LinearGradient),
 	/// Radial gradient.
 	Radial(RadialGradient),
-	/// Configurable animated radial color field.
-	ColorField(crate::ColorField),
-	/// Explicit vertex-colored triangle mesh.
-	Mesh(crate::MeshGradient),
-	/// Rounded rectangle perimeter gradient.
-	Perimeter(crate::PerimeterGradient),
+	/// A registered image function ([`crate::register_image_fn`]).
+	Registered {
+		/// The function.
+		id:   crate::ImageFnId,
+		/// What its grammar read.
+		args: Rc<[Value]>,
+	},
+	/// `paint(name[, <arg>]*)`: a registered paint source draws it
+	/// ([`crate::register_paint_name`]).
+	Paint {
+		/// The paint source.
+		source: crate::PaintSourceId,
+		/// Its arguments.
+		args:   Rc<[Value]>,
+	},
 }
 
 /// `background-size` / `mask-size` for one layer.
@@ -646,66 +655,12 @@ impl TransformFn {
 /// A filter function (`filter`, `backdrop-filter`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum FilterFn {
-	/// `analytic-lens(band, r-strength g-strength b-strength [, pre-blur])`.
-	AnalyticLens {
-		/// Positive refraction band width.
-		band:     Length,
-		/// Signed red, green and blue displacement distances.
-		strength: [Length; 3],
-		/// Gaussian sigma before refraction.
-		pre_blur: Length,
-	},
-	/// `ripple(x y, amplitude, frequency, decay, speed)`, driven by
-	/// `-stencil-time`.
-	Ripple {
-		/// Wave origin in the reference box.
-		center:    [Length; 2],
-		/// Signed displacement amplitude.
-		amplitude: Length,
-		/// Angular oscillation frequency.
-		frequency: f32,
-		/// Temporal exponential decay.
-		decay:     f32,
-		/// Wavefront speed in CSS pixels/second.
-		speed:     f32,
-	},
-	/// `color-matrix(<20 numbers>)`: four rows of a straight-RGBA affine matrix.
-	ColorMatrix([[f32; 5]; 4]),
-	/// `monochrome([<color>] [<knockout>] [<stroke>])`: the content in one
-	/// ink, its light parts losing `knockout` of it and its silhouette's
-	/// edge `stroke` wide keeping the full ink, as a monochrome font draws a
-	/// glyph (gfx `Filter::Monochrome`); a color emoji reads like line art.
-	Monochrome {
-		/// The ink; `None` is `currentColor`.
-		ink:      Option<Rgba>,
-		/// The share of the ink white loses, 0–1 (default 1: white drops
-		/// out).
-		knockout: f32,
-		/// The outline's width (default 0: none).
-		stroke:   Length,
-	},
-	/// `variable-blur(sigma, gradient-or-url)`.
-	VariableBlur {
-		/// Maximum Gaussian sigma.
-		sigma: Length,
-		/// Alpha mask sampled over normalized reference bounds.
-		mask:  Box<Image>,
-	},
-	/// `snapshot-warp(progress, x y width height [, curvature])`.
-	SnapshotWarp {
-		/// Zero is unchanged; one has disappeared into the target.
-		progress:  f32,
-		/// Target x, y, width and height.
-		target:    [Length; 4],
-		/// Signed bend factor; defaults to 0.35.
-		curvature: f32,
-	},
-	/// `dissolve(progress [, seed])`: deterministic coverage dissolution.
-	Dissolve {
-		/// Zero is unchanged; one is transparent.
-		progress: f32,
-		/// Stable coverage seed.
-		seed:     u32,
+	/// A registered filter function ([`crate::register_filter_fn`]).
+	Registered {
+		/// The function.
+		id:   crate::FilterFnId,
+		/// What its grammar read.
+		args: Rc<[Value]>,
 	},
 	/// `blur(<length>)` (σ = length).
 	Blur(Length),
@@ -900,22 +855,8 @@ pub enum Value {
 	LengthPair([Length; 2]),
 	/// Two numeric components.
 	NumberPair([f32; 2]),
-	/// Rectangle x, y, width and height.
-	Rect([Length; 4]),
-	/// Shared analytic fill/content/backdrop geometry.
-	ShapeUnion(Option<crate::ShapeUnion>),
-	/// Shaped-cluster animation mode.
-	TextEffect(crate::TextEffect),
 	/// `text-fit`.
 	TextFit(TextFit),
-	/// Captured-subtree transition mode.
-	SnapshotTransition(crate::SnapshotTransition),
-	/// Background scene extension mode.
-	BackgroundExtension(crate::BackgroundExtension),
-	/// Deterministic particle descriptor.
-	Particles(Option<crate::Particles>),
-	/// Stateful following solver configuration.
-	Follow(Option<crate::Follow>),
 	/// `inherit` / `initial` / `unset`.
 	Wide(CssWide),
 	/// An identifier keyword.
@@ -981,9 +922,25 @@ pub enum Value {
 	Colors(Vec<Rgba>),
 	/// A string (`list-style-type: "-"`).
 	Str(String),
+	/// One identifier of a registered property's
+	/// [`Syntax::Ident`](crate::Syntax::Ident) list.
+	Ident(&'static str),
 	/// `contain-intrinsic-width`/`-height: auto <length> | auto none`: the
 	/// size last laid out, else the length (`None` is `none`).
 	Remembered(Option<Length>),
+	/// A registrant's own typed value ([`crate::Native`]).
+	Native(crate::NativeValue),
+}
+
+impl Value {
+	/// The payload of a [`Value::Native`] of type `T`.
+	#[must_use]
+	pub fn native<T: crate::Native>(&self) -> Option<&T> {
+		match self {
+			Self::Native(value) => value.get(),
+			_ => None,
+		}
+	}
 }
 
 /// A bare number; [`Property::coerce`] gives it the unit the property reads.
@@ -1929,11 +1886,47 @@ pub fn image(input: &mut Parser<'_>) -> PResult<Image> {
 		"repeating-linear-gradient" => input.parse_nested_block(|i| linear_gradient(i, true)),
 		"radial-gradient" => input.parse_nested_block(|i| radial_gradient(i, false)),
 		"repeating-radial-gradient" => input.parse_nested_block(|i| radial_gradient(i, true)),
-		"color-field" | "mesh-gradient" | "perimeter-gradient" => {
-			input.parse_nested_block(|i| crate::native::image(&name, i))
+		"paint" => input.parse_nested_block(paint),
+		_ => match crate::functions::image_fn(&name) {
+			Some((id, parse)) => {
+				let args = input.parse_nested_block(|i| parse(i))?;
+				Ok(Image::Registered { id, args: args.into() })
+			},
+			None => invalid(format!("unsupported image function `{name}()`")),
 		},
-		_ => invalid(format!("unsupported image function `{name}()`")),
 	}
+}
+
+/// Parses `paint()`'s arguments: a registered paint source's name, then
+/// comma-separated numbers, lengths, colors, strings or URLs.
+fn paint(input: &mut Parser<'_>) -> PResult<Image> {
+	let name = ident_lower(input)?;
+	let Some(source) = crate::functions::paint_source(&name) else {
+		return invalid(format!("unknown paint source `{name}`"));
+	};
+	let mut args = Vec::new();
+	while input.try_parse(|i| i.expect_comma()).is_ok() {
+		args.push(paint_arg(input)?);
+	}
+	Ok(Image::Paint { source, args: args.into() })
+}
+
+/// One `paint()` argument.
+fn paint_arg(input: &mut Parser<'_>) -> PResult<Value> {
+	if let Ok(n) = input.try_parse(number) {
+		return Ok(Value::Number(n));
+	}
+	if let Ok(l) = input.try_parse(|i| length(i, false)) {
+		return Ok(Value::Length(l));
+	}
+	if let Ok(c) = input.try_parse(color_or_current) {
+		return Ok(c.map_or(Value::Keyword(Keyword::CurrentColor), Value::Color));
+	}
+	if let Ok(u) = input.try_parse(url) {
+		return Ok(Value::Url(u));
+	}
+	let text: &str = input.expect_string()?;
+	Ok(Value::Str(text.to_owned()))
 }
 
 /// Parses the color stop list (after the optional prelude).
@@ -2463,7 +2456,10 @@ fn filter_fn(name: &str, input: &mut Parser<'_>) -> PResult<FilterFn> {
 			angle(input)?
 		}),
 		"drop-shadow" => FilterFn::DropShadow(shadow(input, false)?),
-		_ => return crate::native::filter(name, input),
+		_ => match crate::functions::filter_fn(name) {
+			Some((id, parse)) => FilterFn::Registered { id, args: parse(input)?.into() },
+			None => return invalid(format!("unsupported filter function `{name}()`")),
+		},
 	})
 }
 

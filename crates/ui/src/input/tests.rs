@@ -718,15 +718,10 @@ fn start_drag_ends_at_the_source_element() {
 		});
 
 	send(&mut app, down(1), Some(label));
-	let request = app
-		.ui
-		.input
-		.start_drag_request()
-		.expect("a request")
-		.clone();
+	let request = app.ui.input.start_drag().expect("a request");
 	assert_eq!(request.data.text.as_deref(), Some("row"));
 	assert_eq!(request.source, label);
-	assert!(app.ui.input.start_drag_request().is_none(), "handed to the host once");
+	assert!(app.ui.input.start_drag().is_none(), "handed to the host once");
 	send(&mut app, up(), Some(label));
 	assert!(app.log.is_empty(), "a press that dragged out does not click");
 	assert!(app.ui.input.drag_out().is_some(), "in progress until the host reports its end");
@@ -781,7 +776,7 @@ fn a_carried_drag_follows_its_finger_and_drops_where_accepted() {
 	let (mut app, row, zone, plain, button) = carried_app();
 	send(&mut app, touch_down(1, 5.0, 5.0), Some(row));
 	assert!(!Ui::drag_inside(&mut app, ui_of), "nothing runs until the finger moves");
-	assert!(app.ui.input.start_drag_request().is_none(), "the document carries it, not the host");
+	assert!(app.ui.input.start_drag().is_none(), "the document carries it, not the host");
 	assert_eq!(app.ui.next_timer_due(), None, "a dragging finger opens no context menu");
 
 	send(&mut app, touch_move(1, 5.0, 40.0), Some(plain));
@@ -1150,11 +1145,11 @@ fn field_atoms_are_spaced_stepped_over_and_deleted_whole() {
 		app.ui
 			.input_atoms(input)
 			.iter()
-			.map(|a| (a.start, a.end))
+			.map(|a| (a.range.start, a.range.end))
 			.collect()
 	};
 	send(&mut app, InputEvent::Text("see".into()), None);
-	app.ui.insert_input_atom(input, "@#1");
+	app.ui.insert_input_atom(input, "@#1", "ref");
 	assert_eq!(app.ui.input_value(input), "see @#1 ", "a space keeps it apart on both sides");
 	assert_eq!(atoms(&app), [(4, 7)]);
 	send(&mut app, InputEvent::Text("ok".into()), None);
@@ -1179,9 +1174,12 @@ fn field_atoms_are_spaced_stepped_over_and_deleted_whole() {
 	send(&mut app, InputEvent::Text("we ".into()), None);
 	assert_eq!(atoms(&app), [(7, 10)]);
 	command(&mut app, EditCommand::MoveDocEnd { extend: false });
-	app.ui.insert_input_atom(input, "@#2");
+	app.ui.insert_input_atom(input, "@#2", "file");
 	assert_eq!(app.ui.input_value(input), "we see @#1 ok @#2 ");
 	assert_eq!(atoms(&app), [(7, 10), (14, 17)]);
+	let highlights: Vec<_> = app.ui.input_atoms(input).iter().map(|a| a.highlight).collect();
+	let named = crate::css::HighlightName::new;
+	assert_eq!(highlights, [named("ref"), named("file")], "each atom keeps its highlight");
 	app.ui.set_input_value(input, "plain");
 	assert!(app.ui.input_atoms(input).is_empty(), "a new value has none");
 }
@@ -1289,9 +1287,9 @@ fn a_key_the_ime_passes_back_after_committing_reaches_handlers() {
 	assert_eq!(app.log, ["input", "input"], "after its release the key is gone");
 }
 
-/// While a page has the keyboard, the app's handlers see its chords first:
-/// one they prevent stays the app's, any other goes on to the page, ⌘C too
-/// (it copies the page's selection, not one left in the document).
+/// While a native view has the keyboard, the app's handlers see its chords
+/// first: one they prevent stays the app's, any other goes on to the view, ⌘C
+/// too (it copies the page's selection, not one left in the document).
 #[test]
 fn keys_go_on_to_a_focused_page_unless_prevented() {
 	let (mut app, first, second) = paragraphs_app();
@@ -1313,16 +1311,22 @@ fn keys_go_on_to_a_focused_page_unless_prevented() {
 		repeat:   false,
 		physical: Default::default(),
 	};
-	app.ui.embed_web(second, "https://example.com/");
-	app.ui.web_focus(second, true);
+	/// A page.
+	struct Page;
+	impl crate::NativeView for Page {
+		fn kind(&self) -> &'static str {
+			"page"
+		}
+	}
+	app.ui.native_slot_or_embed(second, || Box::new(Page)).keyboard = true;
 	assert!(!send(&mut app, cmd('c'), None), "⌘C goes on to the page");
 	assert_eq!(app.ui.input.copied, None, "the document's selection stays uncopied");
 	assert!(!send(&mut app, cmd('a'), None), "an unprevented chord goes on to the page");
 	assert!(send(&mut app, cmd('t'), None), "a prevented chord stays the app's");
 	assert_eq!(app.log, ["c", "a", "t"], "the app's handlers see every chord");
 
-	app.ui.set_web_hidden(second, true);
-	assert!(send(&mut app, cmd('c'), None), "a hidden page has no keys: ⌘C is the document's");
+	app.ui.native_slot_mut(second).expect("the slot").keyboard = false;
+	assert!(send(&mut app, cmd('c'), None), "a page without keys: ⌘C is the document's");
 	assert_eq!(app.ui.input.copied.as_deref(), Some("first"));
 }
 
@@ -1348,7 +1352,7 @@ fn focus_visible_follows_blinks_keyboard_heuristic() {
 	send(&mut app, up(), Some(a));
 	assert!(!visible(&app, a), "click focus does not match");
 	send(&mut app, chord(Key::Char('c'), true, false), None);
-	send(&mut app, chord(Key::Other(59), false, true), None);
+	send(&mut app, chord(Key::Other(Code::ControlLeft), false, true), None);
 	assert!(!visible(&app, a), "Command / Control chords do not count");
 	let release = InputEvent::KeyUp {
 		key:      Key::Char('a'),
@@ -1369,7 +1373,7 @@ fn focus_visible_follows_blinks_keyboard_heuristic() {
 	assert!(!visible(&app, b), "clicking another element resets the key flag");
 	app.ui.focus(a);
 	assert!(!visible(&app, a), "script focus keeps the last (mouse) focus type");
-	send(&mut app, key(Key::Other(56), true), None);
+	send(&mut app, key(Key::Other(Code::ShiftLeft), true), None);
 	assert!(visible(&app, a), "a lone Shift press counts");
 
 	send(&mut app, InputEvent::WindowFocus(false), None);
@@ -1759,7 +1763,7 @@ fn overwrite_mode_types_over_graphemes_up_to_the_line_break() {
 #[test]
 fn textarea_scrolls_to_keep_the_caret_visible() {
 	let (mut app, area) = textarea_app("");
-	app.ui.smooth_scroll = false;
+	app.ui.host.smooth_scroll = false;
 	let height = app.ui.client_size(area)[1];
 	assert!(height > 0.0, "two lines tall by default");
 	for line in ["1", "2", "3", "4", "5"] {
@@ -1966,7 +1970,7 @@ fn run_frames(app: &mut App, mut t: f64) -> f64 {
 #[test]
 fn discrete_wheel_glides_are_on_by_default_and_preserve_exact_travel() {
 	let (mut app, s, items) = scroller_app("");
-	app.ui.smooth_scroll = false;
+	app.ui.host.smooth_scroll = false;
 	send(&mut app, wheel(120.0, ScrollPhase::None, ScrollPhase::None), Some(items[0]));
 	assert_eq!(scroll_top(&app, s), 120.0, "opting out of smoothing scrolls immediately");
 
@@ -2196,7 +2200,7 @@ fn reduced_motion_or_disabling_smoothing_resolves_pending_distance_immediately()
 		if reduced {
 			app.ui.set_reduced_motion(true);
 		} else {
-			app.ui.smooth_scroll = false;
+			app.ui.host.smooth_scroll = false;
 		}
 		app.ui.update(16.0);
 		assert_eq!(scroll_top(&app, s), 120.0, "all previously accepted travel is retained");
@@ -2211,7 +2215,7 @@ fn preference_disable_resolves_wheel_travel_before_a_new_precise_gesture() {
 	let (mut app, s, items) = scroller_app("");
 	send(&mut app, wheel(120.0, ScrollPhase::None, ScrollPhase::None), Some(items[0]));
 	app.ui.update(16.0);
-	app.ui.smooth_scroll = false;
+	app.ui.host.smooth_scroll = false;
 	send(&mut app, pad(0.0, 7.0, ScrollPhase::Began, ScrollPhase::None), Some(items[0]));
 	assert_eq!(scroll_top(&app, s), 127.0, "the changed preference resolves the old target first");
 	assert!(app.ui.input.wheels.is_empty());
@@ -2278,7 +2282,7 @@ fn proximity_snaps_only_near_a_snap_position() {
 	// `smooth_wheel_keeps_discrete_snap_selection_and_idle_settling`.
 	let scroller_app = |css| {
 		let (mut app, s, items) = scroller_app(css);
-		app.ui.smooth_scroll = false;
+		app.ui.host.smooth_scroll = false;
 		(app, s, items)
 	};
 	let css = ".s{scroll-snap-type:y proximity}.i{height:300px;scroll-snap-align:start}";
@@ -2408,7 +2412,7 @@ fn reduced_motion_sheet_makes_auto_scrolls_instant() {
 #[test]
 fn wheel_interrupts_a_smooth_scroll() {
 	let (mut app, s, items) = scroller_app("");
-	app.ui.smooth_scroll = false;
+	app.ui.host.smooth_scroll = false;
 	app.ui.scroll_to(s, 0.0, 800.0, ScrollBehavior::Smooth);
 	for t in [16.0, 32.0, 48.0, 64.0] {
 		app.ui.update(t);
@@ -2427,7 +2431,7 @@ fn wheel_interrupts_a_smooth_scroll() {
 #[test]
 fn a_vertical_wheel_scrolls_the_page_past_a_wide_box() {
 	let (mut app, s, items) = scroller_app(".x{overflow-x:auto}.wide{width:5000px;height:100px}");
-	app.ui.smooth_scroll = false;
+	app.ui.host.smooth_scroll = false;
 	let table = items[0];
 	app.ui.add_class(table, "x");
 	let wide = el(&mut app, table, Tag::Div);
@@ -2474,7 +2478,7 @@ fn the_wheel_reaches_passive_content_that_keeps_it() {
 	let rim = el(&mut app, passive, Tag::Div);
 	app.ui.add_class(rim, "rim");
 	log(&mut app, item, EventKind::Wheel, "item");
-	app.ui.smooth_scroll = false;
+	app.ui.host.smooth_scroll = false;
 	app.ui.update(0.0);
 	let tick = wheel(40.0, ScrollPhase::None, ScrollPhase::None);
 
@@ -2528,7 +2532,7 @@ fn mouse_wheel_ticks_stay_with_the_element_their_transaction_began_on() {
 fn a_wheel_handler_redirects_vertical_travel_sideways() {
 	use ScrollPhase::{Began, Changed};
 	let (mut app, s, items) = scroller_app(".x{overflow-x:auto}.wide{width:860px;height:100px}");
-	app.ui.smooth_scroll = false;
+	app.ui.host.smooth_scroll = false;
 	let strip = items[0];
 	app.ui.add_class(strip, "x");
 	let wide = el(&mut app, strip, Tag::Div);
@@ -3549,7 +3553,7 @@ fn three_fingers_are_judged_after_clear_travel_and_need_progress_to_flick() {
 fn finger_swipes_off_offers_only_two_finger_swipes() {
 	use ScrollPhase::{Began, Changed, Ended};
 	let (mut app, _, item) = swipe_app(true);
-	app.ui.finger_swipes = false;
+	app.ui.host.finger_swipes = false;
 	for (dy, phase) in [(0.0, Began), (100.0, Changed), (100.0, Changed), (0.0, Ended)] {
 		let fingers = InputEvent::FingerSwipe { x: 1.0, y: 1.0, dx: 0.0, dy, phase };
 		send(&mut app, fingers, Some(item));
@@ -3921,7 +3925,7 @@ fn momentum_carries_a_flung_pan_on_and_decays_to_rest() {
 #[test]
 fn wheel_scale_multiplies_the_travel_handlers_and_scrolling_see() {
 	let (mut app, s, items) = scroller_app("");
-	app.ui.wheel_scale = 2.5;
+	app.ui.host.wheel_scale = 2.5;
 	log_with(&mut app, s, EventKind::Wheel, "wheel", |e| format!("{:.1}", e.delta[1]));
 	app.ui.update(8.0);
 	send(&mut app, pad(0.0, 6.0, ScrollPhase::Began, ScrollPhase::None), Some(items[0]));
@@ -3935,7 +3939,7 @@ fn wheel_scale_multiplies_the_travel_handlers_and_scrolling_see() {
 fn lifted_pad(kinetic: bool) -> (App, NodeId, NodeId, f64) {
 	use ScrollPhase::{Began, Changed, Ended};
 	let (mut app, s, items) = scroller_app("");
-	app.ui.kinetic_wheel = kinetic;
+	app.ui.host.kinetic_wheel = kinetic;
 	log_with(&mut app, s, EventKind::Wheel, "wheel", |e| format!("{:.1}", e.delta[1]));
 	let mut t = 0.0;
 	for (dy, phase) in
@@ -4068,7 +4072,7 @@ fn overscroll_stretches_with_resistance_and_springs_back() {
 #[test]
 fn rubber_band_off_stops_pans_and_flings_at_the_ends() {
 	let (mut app, s, items) = scroller_app("");
-	app.ui.rubber_band = false;
+	app.ui.host.rubber_band = false;
 	send(&mut app, touch_down(1, 50.0, 20.0), Some(items[0]));
 	send(&mut app, touch_move(1, 50.0, 80.0), Some(items[0]));
 	assert_eq!((scroll_top(&app, s), app.ui.node(s).input.overscroll), (0.0, [0.0; 2]));
@@ -4139,7 +4143,7 @@ fn a_long_press_on_text_selects_its_word_and_offers_copy() {
 	app.ui.append_text(p, "hello brave new world");
 	log_presses(&mut app, p);
 	app.ui.update(0.0);
-	app.ui.edit_menus = true;
+	app.ui.host.edit_menus = true;
 	send(&mut app, touch_down(1, 2.0, 5.0), Some(p));
 	app.ui.update(LONG_PRESS_MS);
 	crate::run_callbacks(&mut app);
@@ -4156,7 +4160,7 @@ fn a_long_press_on_text_selects_its_word_and_offers_copy() {
 
 	// Without an edit menu the lift opens the context menu.
 	app.log.clear();
-	app.ui.edit_menus = false;
+	app.ui.host.edit_menus = false;
 	send(&mut app, touch_down(1, 2.0, 5.0), Some(p));
 	assert_eq!(selection_text(&app.ui), "", "a press clears the selection");
 	app.ui.update(LONG_PRESS_MS * 2.0);
@@ -4325,7 +4329,7 @@ const PEN: Pointer = Pointer { kind: PointerType::Pen, id: 7, pressure: 0.4, ..P
 fn a_finger_landing_during_a_pen_press_is_raw_and_leaves_the_press_alone() {
 	for direct in [false, true] {
 		let mut app = app();
-		app.ui.direct_pens = direct;
+		app.ui.host.direct_pens = direct;
 		let body = app.ui.body();
 		let canvas = el(&mut app, body, Tag::Div);
 		log_contacts(&mut app, canvas);
@@ -4353,7 +4357,7 @@ fn a_finger_landing_during_a_pen_press_is_raw_and_leaves_the_press_alone() {
 fn a_pen_pans_and_taps_like_a_finger_where_pens_touch_the_screen() {
 	for direct in [false, true] {
 		let (mut app, s, items) = scroller_app("");
-		app.ui.direct_pens = direct;
+		app.ui.host.direct_pens = direct;
 		log_presses(&mut app, items[0]);
 		send(&mut app, pen_down(50.0, 80.0), Some(items[0]));
 		send(&mut app, pen_move(50.0, 50.0), Some(items[0]));
@@ -4368,7 +4372,7 @@ fn a_pen_pans_and_taps_like_a_finger_where_pens_touch_the_screen() {
 	}
 
 	let (mut app, _, items) = scroller_app("");
-	app.ui.direct_pens = true;
+	app.ui.host.direct_pens = true;
 	log_presses(&mut app, items[1]);
 	send(&mut app, pen_move(50.0, 50.0), Some(items[1]));
 	assert!(state(&app, items[1], ElementState::HOVER), "a hovering pen hovers");

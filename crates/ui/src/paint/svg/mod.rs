@@ -319,12 +319,12 @@ fn local_transform(doc: &Document, node: NodeId, style: &ComputedStyle, vp: [f32
 	};
 	let authored = geometry::transform(style, vp[0], vp[1])
 		.map_or_else(|| attrs::transform(doc.node(node)), affine);
-	if matches!(style.get(Property::StencilFollow), Value::Follow(Some(_))) {
-		let origin = geometry::origin(style, Property::TransformOrigin, vp[0], vp[1]);
-		affine(doc.follow.transform(node, origin)) * authored
-	} else {
-		authored
+	let set = super::look::Look::of_node(doc.node(node)).transforms;
+	if set == 0 {
+		return authored;
 	}
+	let origin = geometry::origin(style, Property::TransformOrigin, vp[0], vp[1]);
+	crate::extension::transform(doc, node, origin, set).map_or(authored, |m| affine(m) * authored)
 }
 
 /// Uniform scale factor of `m` (stroke widths, blur radii).
@@ -404,7 +404,7 @@ fn paint_node(cx: &mut Cx<'_, '_>, node: NodeId, parent: Affine2) {
 		|| convert::has_filters(style, Property::BackdropFilter);
 	let clipped = matches!(style.get(Property::ClipPath), Value::ClipInset(_));
 	// Glyphs and clips cannot rotate: such elements draw in their own space.
-	let space = super::native::local_space(style)
+	let space = super::filters::local_space(style)
 		|| convert::has_filters(style, Property::BackdropFilter)
 		|| (!axis_aligned(&m) && (tag == Tag::Text || clipped));
 	let inner = if space { Affine2::IDENTITY } else { m };
@@ -425,7 +425,7 @@ fn paint_node(cx: &mut Cx<'_, '_>, node: NodeId, parent: Affine2) {
 			l.transform = mat4(&m);
 		}
 		l.opacity = opacity;
-		super::native::filters(
+		super::filters::filters(
 			cx.e,
 			node,
 			style,
@@ -435,10 +435,10 @@ fn paint_node(cx: &mut Cx<'_, '_>, node: NodeId, parent: Affine2) {
 			l.bounds,
 			&mut l.filters,
 		);
-		l.shape = super::native::layer_shape(cx.e, node, style, cx.vp[0], cx.vp[1]);
+		l.shape = super::filters::layer_shape(cx.e.doc, node, style, cx.vp[0], cx.vp[1]);
 		if !convert::hidden(style) {
 			let border = gfx::Rect::new(0.0, 0.0, cx.vp[0], cx.vp[1]);
-			super::native::filters(
+			super::filters::filters(
 				cx.e,
 				node,
 				style,
@@ -626,7 +626,7 @@ fn content_extent(
 	}
 	let local = map_bounds(&m.inverse(), source);
 	let filtered =
-		super::native::filter_bounds(&doc.node(node).style.computed, vp[0], vp[1], to_rect(local));
+		super::filters::filter_bounds(&doc.node(node).style.computed, vp[0], vp[1], to_rect(local));
 	Some(map_bounds(&m, [
 		Vec2::new(filtered.x, filtered.y),
 		Vec2::new(filtered.right(), filtered.bottom()),
@@ -701,7 +701,7 @@ fn source_extent(
 			union(bounds, stroke)
 		},
 	}?;
-	if ink && let Some(shape) = super::native::source_bounds(style, vp[0], vp[1]) {
+	if ink && let Some(shape) = super::filters::source_bounds(style, vp[0], vp[1]) {
 		let shape =
 			map_bounds(&m, [Vec2::new(shape.x, shape.y), Vec2::new(shape.right(), shape.bottom())]);
 		return Some([out[0].min(shape[0]), out[1].max(shape[1])]);

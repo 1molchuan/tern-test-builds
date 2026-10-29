@@ -284,40 +284,6 @@ impl Shape {
 	}
 }
 
-/// A moving radial anchor, in paint-local px. Angular frequencies use seconds.
-#[derive(Copy, Clone, Debug, PartialEq)]
-pub struct ColorAnchor {
-	/// Resting center relative to the primitive origin.
-	pub position:  [f32; 2],
-	/// Smooth falloff reach in local px.
-	pub radius:    f32,
-	/// Straight-alpha anchor color.
-	pub color:     Rgba,
-	/// Per-axis orbit amplitude in local px.
-	pub amplitude: [f32; 2],
-	/// Per-axis angular frequency in radians per second.
-	pub frequency: [f32; 2],
-	/// Per-axis phase in radians; x uses sine, y cosine.
-	pub phase:     [f32; 2],
-}
-
-/// Smooth normalized blend of moving radial anchors. Coverage is multiplied
-/// by the clamped total anchor weight, fading to transparency at their edges.
-///
-/// Each pixel weighs only the anchors whose support disc contains it, at most
-/// 32: where more overlap within half a device px, the ones nearest
-/// relative to their radius count.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ColorField {
-	/// Retained field anchors; those with a nonfinite center or a radius
-	/// that is not positive and finite are ignored.
-	pub anchors: Arc<[ColorAnchor]>,
-	/// Animation time in seconds.
-	pub time:    f32,
-	/// Optional repetition grid; geometry is relative to each tile.
-	pub tile:    Option<Tile>,
-}
-
 /// A vertex in a paint-local triangle mesh.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct MeshVertex {
@@ -345,21 +311,6 @@ pub struct Mesh {
 	pub tile:      Option<Tile>,
 }
 
-/// Clockwise gradient along a rounded rectangle; phase is measured in turns.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Perimeter {
-	/// Perimeter rectangle relative to the primitive origin.
-	pub rect:  Rect,
-	/// Rounded perimeter corner radii.
-	pub radii: Radii,
-	/// Clockwise color stops, offsets from 0 to 1.
-	pub stops: Vec<Stop>,
-	/// Phase offset in turns.
-	pub phase: f32,
-	/// Optional repetition grid; the perimeter is relative to each tile.
-	pub tile:  Option<Tile>,
-}
-
 /// How a primitive's covered pixels are colored.
 ///
 /// Gradient geometry is in logical px relative to the primitive's rect
@@ -375,17 +326,64 @@ pub enum Paint {
 	Radial(RadialGradient),
 	/// SVG gradient with its own coordinate transform, focal circle and spread.
 	SvgGradient(Arc<crate::svg::SvgGradient>),
-	/// Animated radial color field.
-	ColorField(ColorField),
 	/// Vertex-colored triangles.
 	Mesh(Mesh),
-	/// Gradient following a rounded perimeter.
-	Perimeter(Perimeter),
+	/// A registered paint kind ([`crate::register_paint`]): its encoder
+	/// ([`crate::PaintDesc::encode`]) writes its record from `data`, else
+	/// its shader reads `data` (four floats per row, the last row
+	/// zero-padded).
+	Custom {
+		/// The kind's shader.
+		kind:   crate::PaintKind,
+		/// What its encoder or shader reads.
+		data:   Arc<[f32]>,
+		/// Optional repetition grid; geometry is then relative to each
+		/// tile (kinds without an encoder draw untiled).
+		tile:   Option<Tile>,
+		/// Translation of the paint's geometry, logical px.
+		offset: [f32; 2],
+	},
 }
 
 impl From<Rgba> for Paint {
 	fn from(c: Rgba) -> Self {
 		Self::Solid(c)
+	}
+}
+
+impl Paint {
+	/// Moves the paint's geometry by `(dx, dy)`.
+	pub fn translate(&mut self, dx: f32, dy: f32) {
+		match self {
+			Self::Solid(_) => {},
+			Self::Linear(g) => {
+				g.start = [g.start[0] + dx, g.start[1] + dy];
+				g.end = [g.end[0] + dx, g.end[1] + dy];
+			},
+			Self::Radial(g) => g.center = [g.center[0] + dx, g.center[1] + dy],
+			Self::SvgGradient(g) => Arc::make_mut(g).translate(dx, dy),
+			Self::Mesh(g) => {
+				for v in Arc::make_mut(&mut g.vertices) {
+					v.position[0] += dx;
+					v.position[1] += dy;
+				}
+			},
+			Self::Custom { offset, .. } => {
+				offset[0] += dx;
+				offset[1] += dy;
+			},
+		}
+	}
+
+	/// Tiles the paint's geometry with `tile` (SVG gradients draw one tile).
+	pub fn set_tile(&mut self, tile: Tile) {
+		match self {
+			Self::Solid(_) | Self::SvgGradient(_) => {},
+			Self::Linear(g) => g.tile = Some(tile),
+			Self::Radial(g) => g.tile = Some(tile),
+			Self::Mesh(g) => g.tile = Some(tile),
+			Self::Custom { tile: t, .. } => *t = Some(tile),
+		}
 	}
 }
 
@@ -520,20 +518,6 @@ pub struct Dash {
 	pub offset:  f32,
 }
 
-/// Refraction through retained analytic geometry, without displacement-map
-/// rasterization.
-#[derive(Clone, Debug, PartialEq)]
-pub struct AnalyticLens {
-	/// Shared local geometry that defines the refracting edge.
-	pub shape:    ShapeSet,
-	/// Per-channel displacement strength in local px.
-	pub strength: [f32; 3],
-	/// Interior edge-band width in local px.
-	pub band:     f32,
-	/// Source Gaussian sigma in local px before refraction.
-	pub pre_blur: f32,
-}
-
 /// A filter step for [`Layer::filters`] / [`Layer::backdrop`] (CSS
 /// `filter` / `backdrop-filter`), applied in order.
 #[derive(Clone, Debug, PartialEq)]
@@ -543,70 +527,6 @@ pub enum Filter {
 	/// SVG luminance masking: premultiplied sRGB luminance becomes alpha.
 	/// Unlike a straight-alpha color matrix, preserves source opacity.
 	LuminanceToAlpha,
-	/// The layer drawn in one ink, as a glyph of a monochrome font: each
-	/// pixel's coverage is its alpha less `knockout` times its sRGB
-	/// luminance, so dark parts take the full ink, light parts lose that
-	/// share of it and antialiased edges keep their weight; a band `stroke`
-	/// wide inside the silhouette's edge keeps the full ink, so a light shape
-	/// still reads as its outline. A color emoji reads like line art; dark
-	/// text keeps its exact coverage.
-	Monochrome {
-		/// The ink.
-		ink:      Rgba,
-		/// The share of the ink white loses, 0 (the silhouette) to 1 (white
-		/// drops out).
-		knockout: f32,
-		/// The outline's width in logical px (0: none).
-		stroke:   f32,
-	},
-	/// Analytic SDF-normal refraction.
-	AnalyticLens(AnalyticLens),
-	/// A propagating, exponentially decaying radial distortion in local px.
-	Ripple {
-		/// Wave origin in the layer's local logical pixels.
-		center:    [f32; 2],
-		/// Elapsed time in seconds.
-		time:      f32,
-		/// Maximum displacement in logical pixels.
-		amplitude: f32,
-		/// Angular oscillation frequency in radians per second.
-		frequency: f32,
-		/// Exponential attenuation rate per second.
-		decay:     f32,
-		/// Wavefront travel speed in logical pixels per second.
-		speed:     f32,
-	},
-	/// Spatial Gaussian sigma multiplied by normalized mask coverage.
-	VariableBlur {
-		/// A8 coverage or RGBA alpha mask stretched over the local filter bounds.
-		mask:  ImageId,
-		/// Maximum Gaussian sigma in local logical pixels, scaled by mask
-		/// coverage.
-		sigma: f32,
-		/// Where the mask can be above zero (local px): outside it the blur
-		/// leaves its input as is. `None`: anywhere. A layer whose only
-		/// content is a fragment reference blurs just this area of the
-		/// fragment's canvas.
-		area:  Option<Rect>,
-	},
-	/// Curved inverse-mapped contraction from layer bounds toward a local
-	/// target.
-	SnapshotWarp {
-		/// Normalized transition progress.
-		progress:  f32,
-		/// Local destination rectangle.
-		target:    Rect,
-		/// Finite signed bend strength; 0 is straight, 0.35 the default genie.
-		curvature: f32,
-	},
-	/// Deterministic spatial alpha dissolve; progress 0 intact, 1 empty.
-	Dissolve {
-		/// Removed fraction: zero preserves the source and one makes it
-		/// transparent.
-		progress: f32,
-		/// Stable seed selecting the spatial removal pattern.
-		seed:     u32,
-	},
 	/// Gaussian blur with this sigma in logical px (CSS `blur(r)` has sigma
 	/// `r`).
 	Blur(f32),
@@ -625,17 +545,21 @@ pub enum Filter {
 		/// Shadow color.
 		color:  Rgba,
 	},
-	/// Sticker outline: the layer's alpha dilated by `radius` (a square
-	/// morphological max, two separable passes) and filled with `color`,
-	/// composited under the content (source over outline). The radius
-	/// rounds to whole device px, so pixel-art edges stay crisp at any
-	/// scale; under one device px the filter does nothing. Grows the filter
-	/// bounds by `radius`.
-	Outline {
-		/// Dilation radius in logical px.
-		radius: f32,
-		/// Outline color.
-		color:  Rgba,
+	/// A registered filter pass ([`crate::register_filter`]): its shader's
+	/// passes in turn over the filter's input.
+	Custom {
+		/// The registered pass.
+		kind:   crate::FilterKind,
+		/// What its shader reads (`fp.v[0..]`), at most
+		/// [`crate::MAX_FILTER_PARAMS`]; a spatial kind's first
+		/// [`crate::MAX_SPATIAL_PARAMS`] (see [`crate::Spatial`]).
+		params: smallvec::SmallVec<[[f32; 4]; 4]>,
+		/// The image its shader reads as `aux`; `None`: the filter's input.
+		/// A removed image skips the filter.
+		aux:    Option<ImageId>,
+		/// Local geometry its shader reads at data row `fp.row`
+		/// (`shape_sample` in a spatial kind's module).
+		shape:  Option<ShapeSet>,
 	},
 	/// Three `feDisplacementMap`s (one scale per R, G, B output channel) using
 	/// the map's R/G as x/y offsets, combined with screen blend.
@@ -646,18 +570,6 @@ pub enum Filter {
 		scale:    [f32; 3],
 		/// Blur sigma applied to the source before displacing.
 		pre_blur: f32,
-	},
-	/// The Doom screen wipe: the content falls down in vertical strips, each
-	/// starting after its own delay and accelerating ([`crate::melt`] has
-	/// the math), by whole device px. Pixels a strip left behind are
-	/// transparent; content falling past the bottom is dropped.
-	Melt {
-		/// Timeline position, 0 (untouched) to 1 (every strip gone).
-		progress: f32,
-		/// Strip width in logical px.
-		column:   f32,
-		/// Seed of the strips' start delays.
-		seed:     u32,
 	},
 }
 
@@ -905,13 +817,12 @@ pub enum Cmd {
 		mask:  ImageId,
 		paint: Paint,
 	},
-	/// A 3D model rendered offscreen over `rect`, clipped to `radii`.
-	Model {
+	/// An external render node's output over `rect`, clipped to `radii`.
+	#[cfg(feature = "custom-gpu")]
+	Node {
 		rect:  Rect,
 		radii: Radii,
-		model: Arc<crate::Model>,
-		view:  crate::ModelView,
-		state: Arc<crate::ModelState>,
+		node:  crate::node::NodeRef,
 	},
 	Stroke {
 		points:     Range<usize>,
@@ -1245,25 +1156,15 @@ impl Scene {
 			.push(Cmd::Image { rect, radii, image, opacity, sampling });
 	}
 
-	/// `model` seen through `view` as `state` has it now, rendered over
-	/// `rect` (clip space spans the rect) and clipped to `radii`. 3D figures
-	/// and model viewers call it; the renderer keeps the model's GPU data and
-	/// its last render while the model, view, state version and size hold.
-	pub fn model(
-		&mut self,
-		rect: Rect,
-		radii: Radii,
-		model: &Arc<crate::Model>,
-		view: &crate::ModelView,
-		state: &Arc<crate::ModelState>,
-	) {
-		self.cmds.push(Cmd::Model {
-			rect,
-			radii,
-			model: model.clone(),
-			view: *view,
-			state: state.clone(),
-		});
+	/// `node`'s render over `rect`, clipped to `radii`, composited like an
+	/// image. The renderer renders it at the rect's device size and keeps
+	/// the render while the node's version and that size hold. Apps with
+	/// their own GPU work (3D views, video) call it.
+	#[cfg(feature = "custom-gpu")]
+	pub fn node(&mut self, rect: Rect, radii: Radii, node: &Arc<dyn crate::RenderNode>) {
+		self
+			.cmds
+			.push(Cmd::Node { rect, radii, node: crate::node::NodeRef(Arc::clone(node)) });
 	}
 
 	/// Coverage from an A8 image stretched over `rect`, times `paint`.
@@ -1316,7 +1217,7 @@ impl Iterator for ImageDependencies<'_> {
 			for filter in self.filters.by_ref() {
 				match filter {
 					Filter::Displacement { map, .. } => return Some(*map),
-					Filter::VariableBlur { mask, .. } => return Some(*mask),
+					Filter::Custom { aux: Some(image), .. } => return Some(*image),
 					_ => {},
 				}
 			}

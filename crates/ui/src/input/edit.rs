@@ -21,8 +21,9 @@
 //!   its buffer and calls [`Event::prevent`] (handled). Commands arrive while
 //!   composing too.
 //! - Copy and Cut arrive as [`BeforeInput::Command`]: the handler answers
-//!   synchronously by putting the text in [`InputState::copied`] (the host
-//!   moves it to the clipboard after the event) and preventing. An unprevented
+//!   synchronously by putting the text on the clipboard with
+//!   [`Document::copy`] (the host takes it after the event) and preventing.
+//!   An unprevented
 //!   Copy copies the document selection, as it would without an edit context.
 //!   Paste is read from the host clipboard by the driver and arrives as
 //!   [`BeforeInput::Paste`].
@@ -121,6 +122,18 @@ pub struct AccessibleText {
 	/// order: where a screen reader highlights the line it reads. Empty when
 	/// the app has no geometry (lines then report the element's box).
 	pub line_rects: Vec<gfx::Rect>,
+}
+
+impl AccessibleText {
+	/// Clamps the selection to `text`'s character boundaries (reported
+	/// windows and [`crate::a11y::AccessibleContent`] text alike).
+	pub(crate) fn clamp_selection(&mut self) {
+		let (anchor, focus) = self.selection;
+		self.selection = (
+			segment::floor_char(&self.text, anchor.min(self.text.len())),
+			segment::floor_char(&self.text, focus.min(self.text.len())),
+		);
+	}
 }
 
 /// An element's edit context and what its app last reported.
@@ -277,11 +290,7 @@ impl Document {
 		else {
 			return;
 		};
-		let (anchor, focus) = text.selection;
-		text.selection = (
-			segment::floor_char(&text.text, anchor.min(text.text.len())),
-			segment::floor_char(&text.text, focus.min(text.text.len())),
-		);
+		text.clamp_selection();
 		if state.text.as_ref() == Some(&text) {
 			return;
 		}

@@ -20,7 +20,7 @@ use taffy::{
 };
 
 use super::{
-	AnonBox, AnonKey, InlineLayout, MarkerSymbol, SymbolShape, computed,
+	AnonBox, AnonKey, InlineLayout, MarkerSymbol, MeasureId, SymbolShape, computed,
 	convert::{self, BORDER, BoxFlags, MARGIN, PADDING, edges},
 	inline, table,
 };
@@ -433,6 +433,7 @@ impl Tree<'_> {
 			Ref::Anon(k) => return inline::measure(self, k, inputs),
 			Ref::Node(n) => n,
 		};
+		#[cfg(feature = "inspect")]
 		if let Some(trace) = &mut self.doc.work_trace {
 			trace.laid_out.push(n);
 		}
@@ -655,6 +656,11 @@ impl Tree<'_> {
 	/// level of the layout recursion.
 	#[inline(never)]
 	fn leaf(&mut self, n: NodeId, kind: Kind, inputs: LayoutInput) -> LayoutOutput {
+		if !matches!(kind, Kind::Input | Kind::Skipped)
+			&& let Some(measure) = self.doc.nodes[n].measure
+		{
+			return self.measured(n, measure, inputs);
+		}
 		if kind == Kind::Leaf
 			&& let Some(output) = self.replaced(n, inputs)
 		{
@@ -698,6 +704,28 @@ impl Tree<'_> {
 					width:  known.width.unwrap_or(natural[0]),
 					height: known.height.unwrap_or(natural[1]),
 				}
+			},
+		)
+	}
+
+	/// Leaf layout of a box sized by a registered [`super::Measure`]
+	/// ([`Document::set_measure`]).
+	fn measured(&self, n: NodeId, measure: MeasureId, inputs: LayoutInput) -> LayoutOutput {
+		let doc = &*self.doc;
+		let measure = doc.layout.measures[measure.index()];
+		let viewport = doc.viewport;
+		compute_leaf_layout(
+			inputs,
+			&doc.nodes[n].layout.data.style,
+			|ptr, basis| convert::resolve_calc(ptr, basis, viewport),
+			|known, available| {
+				let [width, height] = measure(
+					doc,
+					n,
+					[known.width, known.height],
+					[available.width, available.height],
+				);
+				Size { width, height }
 			},
 		)
 	}
@@ -1030,6 +1058,7 @@ impl Tree<'_> {
 			self.doc.clamp_scroll_offset(n);
 		}
 		self.doc.flush_times.emitted += 1;
+		#[cfg(feature = "inspect")]
 		if let Some(trace) = &mut self.doc.work_trace {
 			trace.emitted.push(n);
 		}

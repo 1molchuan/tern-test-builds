@@ -93,18 +93,18 @@ fn covers(target: &TransitionTarget, property: Property) -> bool {
 	}
 }
 
-/// Whether two values can transition.
-fn transitionable(a: &Value, b: &Value) -> bool {
-	css::interpolate(a, b, 0.5).is_some()
+/// Whether two values of `property` can transition.
+fn transitionable(property: Property, a: &Value, b: &Value) -> bool {
+	css::interpolate_property(property, a, b, 0.5).is_some()
 }
 
-/// Longhand bitset over `Property` discriminants.
-struct Seen([u64; 4]);
+/// Longhand bitset over [`Property::index`].
+struct Seen([u64; Property::LONGHAND_CAPACITY / 64]);
 
 impl Seen {
 	/// Marks `p`; returns whether it was already marked.
 	const fn insert(&mut self, p: Property) -> bool {
-		let i = p as usize;
+		let i = p.index();
 		let (word, bit) = (i / 64, 1_u64 << (i % 64));
 		let had = self.0[word] & bit != 0;
 		self.0[word] |= bit;
@@ -126,7 +126,7 @@ pub fn update(
 		.effects
 		.retain(|e| !matches!(e.kind, Kind::Transition { .. }) || e.local(now) < e.timing.end_time());
 
-	let mut seen = Seen([0; 4]);
+	let mut seen = Seen([0; Property::LONGHAND_CAPACITY / 64]);
 
 	// Running transitions: keep, retarget, reverse or cancel.
 	let mut i = 0;
@@ -150,7 +150,10 @@ pub fn update(
 		let current = effect
 			.current_value(now)
 			.unwrap_or_else(|| old.get(property).clone());
-		if current == *after || !transitionable(&current, after) || duration.max(0.0) + delay <= 0.0 {
+		if current == *after
+			|| !transitionable(property, &current, after)
+			|| duration.max(0.0) + delay <= 0.0
+		{
 			anim.effects.remove(i);
 			continue;
 		}
@@ -197,7 +200,7 @@ pub fn update(
 		let Some((duration, delay, easing)) = settings.matching(p) else {
 			return;
 		};
-		if duration.max(0.0) + delay <= 0.0 || !transitionable(before, after) {
+		if duration.max(0.0) + delay <= 0.0 || !transitionable(p, before, after) {
 			return;
 		}
 		anim.effects.push(Effect::transition(
@@ -214,7 +217,7 @@ pub fn update(
 	for target in settings.targets {
 		match target {
 			TransitionTarget::All => {
-				for &p in Property::LONGHANDS {
+				for &p in Property::all_longhands() {
 					consider(p, anim);
 				}
 			},

@@ -45,7 +45,7 @@ fn editor(context: EditContext) -> (App, NodeId, NodeId) {
 		});
 	app.ui
 		.on(node, EventKind::KeyDown, |app: &mut App, ev: &mut Event| {
-			app.keys.extend(ev.key.clone());
+			app.keys.extend(ev.key);
 		});
 	app.ui.update(0.0);
 	app.ui.focus(node);

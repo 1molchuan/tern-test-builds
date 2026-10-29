@@ -1,11 +1,17 @@
 //! The property table (names, initial values, inheritance, animatability,
 //! invalidation), longhand grammars and shorthand expansion.
 
+use std::{
+	fmt,
+	hash::{Hash, Hasher},
+};
+
 use cssparser::{Parser, Token};
 use stencil_color::Rgba;
 
 use crate::{
 	keywords::Keyword as K,
+	registry::Syntax,
 	values::{
 		self, BgRepeat, BgSize, ContentItem, CssWide, GridLine, Image, InsetRect, Length, PResult,
 		Position, RepeatStyle, TransitionTarget, Value, invalid, unexpected,
@@ -25,107 +31,280 @@ pub enum Invalidation {
 	Layout,
 }
 
-/// Declares [`Property`] and its metadata tables.
+/// A CSS property: a built-in longhand, a longhand registered at boot
+/// ([`crate::register_property`]), a built-in shorthand (only stored
+/// unexpanded while it contains `var()`), or `Custom` for `--*`.
+///
+/// The id indexes the metadata tables: built-in longhands take
+/// `0..BUILTIN_LONGHANDS.len()`, registered longhands follow them below
+/// [`Self::LONGHAND_CAPACITY`], shorthands and `Custom` sit above it. The
+/// built-ins are associated constants, usable as `match` patterns.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Property(u16);
+
+/// Hashes built-ins as the property enum hashed its `isize` discriminant
+/// (longhands, then shorthands, then `Custom`), so hash-ordered maps keyed by
+/// properties keep their order; registered longhands hash past them.
+impl Hash for Property {
+	fn hash<H: Hasher>(&self, state: &mut H) {
+		let id = self.0 as isize;
+		let discriminant = if self.0 >= SHORTHAND_BASE {
+			id - SHORTHAND_BASE as isize + BUILTIN_LONGHAND_COUNT as isize
+		} else if self.is_registered() {
+			id + u16::MAX as isize
+		} else {
+			id
+		};
+		discriminant.hash(state);
+	}
+}
+
+/// A property's metadata: one row of the tables [`Property`] indexes.
+pub struct Meta {
+	/// The CSS name.
+	pub name:         &'static str,
+	/// The Rust name of a built-in (`Debug`).
+	pub ident:        &'static str,
+	/// CSS text of the initial value (`None` for shorthands and `Custom`).
+	pub initial:      Option<&'static str>,
+	/// Whether the property inherits by default.
+	pub inherited:    bool,
+	/// Whether transitions and animations interpolate it.
+	pub animatable:   bool,
+	/// What a change to it invalidates.
+	pub invalidation: Invalidation,
+	/// The longhands a shorthand sets (empty for longhands).
+	pub longhands:    &'static [Property],
+}
+
+/// Declares the built-in [`Property`] constants and their metadata tables.
 macro_rules! properties {
 	(
 		longhands { $($lv:ident => $lname:literal, $initial:literal, $inherited:literal, $animatable:literal, $inv:ident;)* }
 		shorthands { $($sv:ident => $sname:literal, [$($long:ident),* $(,)?];)* }
 	) => {
-		/// A supported CSS property: longhands, shorthands (only stored unexpanded
-		/// while they contain `var()`), and `Custom` for `--*`.
-		#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-		pub enum Property {
-			$(
-				#[doc = concat!("`", $lname, "`")]
-				$lv,
-			)*
-			$(
-				#[doc = concat!("`", $sname, "` (shorthand)")]
-				$sv,
-			)*
-			/// A custom property (`--name`); the name lives in [`crate::DeclValue::Custom`].
+		/// Built-in longhand ids, in table order.
+		#[repr(u16)]
+		enum LonghandId {
+			$($lv,)*
+		}
+
+		/// Built-in shorthand ids (above [`SHORTHAND_BASE`]), then `Custom`'s.
+		#[repr(u16)]
+		enum ShorthandId {
+			$($sv,)*
 			Custom,
 		}
 
+		/// Number of built-in longhands.
+		pub const BUILTIN_LONGHAND_COUNT: usize = [$($lname),*].len();
+
+		/// Built-in longhands' metadata, by id.
+		static LONGHAND_META: [Meta; BUILTIN_LONGHAND_COUNT] = [$(
+			Meta {
+				name:         $lname,
+				ident:        stringify!($lv),
+				initial:      Some($initial),
+				inherited:    $inherited,
+				animatable:   $animatable,
+				invalidation: Invalidation::$inv,
+				longhands:    &[],
+			},
+		)*];
+
+		/// Shorthands' metadata, by id above [`SHORTHAND_BASE`], then `Custom`'s.
+		static SHORTHAND_META: [Meta; ShorthandId::Custom as usize + 1] = [
+			$(
+				Meta {
+					name:         $sname,
+					ident:        stringify!($sv),
+					initial:      None,
+					inherited:    false,
+					animatable:   false,
+					invalidation: Invalidation::Layout,
+					longhands:    &[$(Property::$long),*],
+				},
+			)*
+			Meta {
+				name:         "--*",
+				ident:        "Custom",
+				initial:      None,
+				inherited:    false,
+				animatable:   false,
+				invalidation: Invalidation::Layout,
+				longhands:    &[],
+			},
+		];
+
+		#[allow(
+			non_upper_case_globals,
+			reason = "built-ins keep their variant-style names as match patterns"
+		)]
 		impl Property {
-			/// Every longhand.
-			pub const LONGHANDS: &'static [Self] = &[$(Self::$lv,)*];
+			$(
+				#[doc = concat!("`", $lname, "`")]
+				pub const $lv: Self = Self(LonghandId::$lv as u16);
+			)*
+			$(
+				#[doc = concat!("`", $sname, "` (shorthand)")]
+				pub const $sv: Self = Self(SHORTHAND_BASE + ShorthandId::$sv as u16);
+			)*
+			/// A custom property (`--name`); the name lives in [`crate::DeclValue::Custom`].
+			pub const Custom: Self = Self(SHORTHAND_BASE + ShorthandId::Custom as u16);
+
+			/// Every built-in longhand, in id order.
+			pub const BUILTIN_LONGHANDS: &'static [Self] = &[$(Self::$lv,)*];
 			/// Every shorthand.
 			pub const SHORTHANDS: &'static [Self] = &[$(Self::$sv,)*];
 
-			/// The standard property name (unprefixed unless, like
-			/// `-webkit-font-smoothing`, only a prefixed form exists).
-			#[must_use]
-			pub const fn name(self) -> &'static str {
-				match self {
-					$(Self::$lv => $lname,)*
-					$(Self::$sv => $sname,)*
-					Self::Custom => "--*",
-				}
-			}
-
-			/// Exact standard-name lookup (lowercase input).
-			fn lookup(lower: &str) -> Option<Self> {
+			/// Exact standard-name lookup (lowercase input) among the built-ins.
+			pub(crate) fn lookup(lower: &str) -> Option<Self> {
 				Some(match lower {
 					$($lname => Self::$lv,)*
 					$($sname => Self::$sv,)*
 					_ => return None,
 				})
 			}
-
-			/// Whether this is a shorthand.
-			#[must_use]
-			pub const fn is_shorthand(self) -> bool {
-				matches!(self, $(Self::$sv)|*)
-			}
-
-			/// The longhands a shorthand sets (empty for longhands).
-			#[must_use]
-			pub const fn longhands(self) -> &'static [Self] {
-				match self {
-					$(Self::$sv => &[$(Self::$long),*],)*
-					_ => &[],
-				}
-			}
-
-			/// CSS text of the initial value (`None` for shorthands and custom properties).
-			#[must_use]
-			pub const fn initial_css(self) -> Option<&'static str> {
-				match self {
-					$(Self::$lv => Some($initial),)*
-					_ => None,
-				}
-			}
-
-			/// Whether the property inherits by default.
-			#[must_use]
-			pub const fn inherited(self) -> bool {
-				match self {
-					$(Self::$lv => $inherited,)*
-					_ => false,
-				}
-			}
-
-			/// Whether transitions and animations interpolate this property
-			/// (otherwise it flips discretely).
-			#[must_use]
-			pub const fn animatable(self) -> bool {
-				match self {
-					$(Self::$lv => $animatable,)*
-					_ => false,
-				}
-			}
-
-			/// What a change to this property invalidates.
-			#[must_use]
-			pub const fn invalidation(self) -> Invalidation {
-				match self {
-					$(Self::$lv => Invalidation::$inv,)*
-					_ => Invalidation::Layout,
-				}
-			}
 		}
 	};
+}
+
+/// The first shorthand id: longhand ids, built-in and registered, stay below.
+const SHORTHAND_BASE: u16 = Property::LONGHAND_CAPACITY as u16;
+
+impl Property {
+	/// Size of the longhand id space: the built-in longhands plus room for
+	/// registered ones, a whole number of 64-bit words so per-longhand bitsets
+	/// (`stencil_ui` style) are `[u64; LONGHAND_CAPACITY / 64]`.
+	pub const LONGHAND_CAPACITY: usize = (BUILTIN_LONGHAND_COUNT + 32).div_ceil(64) * 64;
+
+	/// The id: an index into per-longhand tables for longhands (below
+	/// [`Self::LONGHAND_CAPACITY`]).
+	#[must_use]
+	#[inline]
+	pub const fn index(self) -> usize {
+		self.0 as usize
+	}
+
+	/// The property with id `index`, which must come from [`Self::index`] of
+	/// a longhand (per-longhand bitsets map bits back with it).
+	#[must_use]
+	#[inline]
+	pub const fn from_index(index: usize) -> Self {
+		debug_assert!(index < Self::LONGHAND_CAPACITY, "not a longhand id");
+		Self(index as u16)
+	}
+
+	/// Whether this is a longhand registered with [`crate::register_property`].
+	#[must_use]
+	#[inline]
+	pub const fn is_registered(self) -> bool {
+		self.0 as usize >= BUILTIN_LONGHAND_COUNT && self.0 < SHORTHAND_BASE
+	}
+
+	/// This property's metadata row.
+	#[inline]
+	fn meta(self) -> &'static Meta {
+		let i = self.0 as usize;
+		if i < BUILTIN_LONGHAND_COUNT {
+			&LONGHAND_META[i]
+		} else if self.0 >= SHORTHAND_BASE {
+			&SHORTHAND_META[(self.0 - SHORTHAND_BASE) as usize]
+		} else {
+			&crate::registry::entry(self).meta
+		}
+	}
+
+	/// The standard property name (unprefixed unless, like
+	/// `-webkit-font-smoothing`, only a prefixed form exists), or the
+	/// registered name.
+	#[must_use]
+	pub fn name(self) -> &'static str {
+		self.meta().name
+	}
+
+	/// Whether this is a shorthand.
+	#[must_use]
+	#[inline]
+	pub const fn is_shorthand(self) -> bool {
+		self.0 >= SHORTHAND_BASE && self.0 != Self::Custom.0
+	}
+
+	/// The longhands a shorthand sets (empty for longhands).
+	#[must_use]
+	pub const fn longhands(self) -> &'static [Self] {
+		if self.0 >= SHORTHAND_BASE {
+			SHORTHAND_META[(self.0 - SHORTHAND_BASE) as usize].longhands
+		} else {
+			&[]
+		}
+	}
+
+	/// CSS text of the initial value (`None` for shorthands and custom properties).
+	#[must_use]
+	pub fn initial_css(self) -> Option<&'static str> {
+		self.meta().initial
+	}
+
+	/// Whether the property inherits by default.
+	#[must_use]
+	#[inline]
+	pub fn inherited(self) -> bool {
+		self.meta().inherited
+	}
+
+	/// [`Self::inherited`] of a built-in, for const tables over the built-ins
+	/// (`stencil_ui`'s style groups). Panics on registered longhands.
+	#[must_use]
+	pub const fn builtin_inherited(self) -> bool {
+		let i = self.0 as usize;
+		if i < BUILTIN_LONGHAND_COUNT {
+			LONGHAND_META[i].inherited
+		} else {
+			assert!(self.0 >= SHORTHAND_BASE, "a registered longhand has no const metadata");
+			false
+		}
+	}
+
+	/// Whether transitions and animations interpolate this property
+	/// (otherwise it flips discretely).
+	#[must_use]
+	#[inline]
+	pub fn animatable(self) -> bool {
+		self.meta().animatable
+	}
+
+	/// What a change to this property invalidates.
+	#[must_use]
+	#[inline]
+	pub fn invalidation(self) -> Invalidation {
+		self.meta().invalidation
+	}
+
+	/// The value grammar of a registered longhand (`None` for built-ins).
+	#[must_use]
+	pub fn syntax(self) -> Option<&'static Syntax> {
+		self.is_registered()
+			.then(|| &crate::registry::entry(self).syntax)
+	}
+
+	/// Every longhand, built-in then registered, in id order. Freezes the
+	/// property table ([`crate::register_property`] panics from then on).
+	#[must_use]
+	pub fn all_longhands() -> &'static [Self] {
+		crate::registry::all_longhands()
+	}
+}
+
+/// Built-ins print their Rust name, registered longhands their CSS name.
+impl fmt::Debug for Property {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		if self.is_registered() {
+			write!(f, "Registered({:?})", self.name())
+		} else {
+			f.write_str(self.meta().ident)
+		}
+	}
 }
 
 properties! {
@@ -211,23 +390,6 @@ properties! {
 		Filter => "filter", "none", false, true, Composite;
 		BackdropFilter => "backdrop-filter", "none", false, true, Composite;
 		StencilCaretAnimation => "-stencil-caret-animation", "auto", true, true, Paint;
-		StencilShape => "-stencil-shape", "none", false, true, Paint;
-		StencilProgress => "-stencil-progress", "1", false, true, Paint;
-		StencilTime => "-stencil-time", "0s", false, true, Paint;
-		StencilTextEffect => "-stencil-text-effect", "none", false, false, Paint;
-		StencilTextStagger => "-stencil-text-stagger", "0", false, true, Paint;
-		StencilTextOffset => "-stencil-text-offset", "0 0", false, true, Paint;
-		StencilTextScale => "-stencil-text-scale", "1 1", false, true, Paint;
-		StencilTextBlur => "-stencil-text-blur", "0", false, true, Paint;
-		StencilTextDuration => "-stencil-text-duration", "300ms", false, true, Paint;
-		StencilSnapshotTransition => "-stencil-snapshot-transition", "none", false, false, Paint;
-		StencilSnapshotDuration => "-stencil-snapshot-duration", "300ms", false, true, Paint;
-		StencilSnapshotTarget => "-stencil-snapshot-target", "0 0 0 0", false, true, Paint;
-		StencilBackgroundExtension => "-stencil-background-extension", "none", false, false, Paint;
-		StencilParticles => "-stencil-particles", "none", false, true, Paint;
-		StencilFollow => "-stencil-follow", "none", false, true, Composite;
-		StencilFollowTarget => "-stencil-follow-target", "0 0", false, true, Composite;
-		StencilSquash => "-stencil-squash", "0", false, true, Composite;
 		MaskImage => "mask-image", "none", false, false, Paint;
 		MaskPosition => "mask-position", "0% 0%", false, true, Paint;
 		MaskSize => "mask-size", "auto", false, true, Paint;
@@ -287,11 +449,9 @@ properties! {
 		AnimationDirection => "animation-direction", "normal", false, false, None;
 		AnimationFillMode => "animation-fill-mode", "none", false, false, None;
 		AnimationPlayState => "animation-play-state", "running", false, false, None;
-		// Overrides the descendants' `animation-delay` (`stencil_ui::anim`).
-		StencilDescendantAnimationDelay =>
-			"-stencil-descendant-animation-delay", "none", false, false, None;
 		WillChange => "will-change", "auto", false, false, Composite;
 		CaretColor => "caret-color", "auto", true, true, Paint;
+		AccentColor => "accent-color", "auto", true, true, Paint;
 		ScrollbarWidth => "scrollbar-width", "auto", false, false, Layout;
 		ScrollbarColor => "scrollbar-color", "auto", true, false, Paint;
 		OverscrollBehavior => "overscroll-behavior", "auto", false, false, None;
@@ -376,7 +536,7 @@ properties! {
 }
 
 /// Vendor-prefixed and legacy names that alias a standard property.
-const ALIASES: &[(&str, Property)] = &[
+pub const ALIASES: &[(&str, Property)] = &[
 	("-webkit-backdrop-filter", Property::BackdropFilter),
 	("-webkit-mask", Property::Mask),
 	("-webkit-mask-image", Property::MaskImage),
@@ -412,11 +572,15 @@ pub const IGNORED_PROPERTIES: &[&str] = &[
 
 impl Property {
 	/// Looks up a property by name (ASCII case-insensitive), including vendor
-	/// aliases.
+	/// aliases and registered longhands. Parsing starts here, so this freezes
+	/// the property table ([`crate::register_property`]).
 	#[must_use]
 	pub fn from_name(name: &str) -> Option<Self> {
+		let registered = &Self::all_longhands()[BUILTIN_LONGHAND_COUNT..];
 		let lower = name.to_ascii_lowercase();
-		Self::lookup(&lower).or_else(|| ALIASES.iter().find(|(n, _)| *n == lower).map(|(_, p)| *p))
+		Self::lookup(&lower)
+			.or_else(|| ALIASES.iter().find(|(n, _)| *n == lower).map(|(_, p)| *p))
+			.or_else(|| registered.iter().copied().find(|p| p.name() == lower))
 	}
 
 	/// The parsed initial value (`None` for shorthands and custom properties).
@@ -1043,7 +1207,7 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		| P::OutlineColor
 		| P::TextDecorationColor
 		| P::StopColor => color_value(input),
-		P::CaretColor => {
+		P::CaretColor | P::AccentColor => {
 			if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
 				return Ok(Value::Keyword(K::Auto));
 			}
@@ -1091,25 +1255,7 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::TransformOrigin | P::PerspectiveOrigin => origin(input),
 		P::Perspective => length_or(input, &[K::None], false),
 		P::Filter | P::BackdropFilter => values::filters(input).map(Value::Filters),
-		P::StencilCaretAnimation
-		| P::StencilShape
-		| P::StencilProgress
-		| P::StencilTime
-		| P::StencilTextEffect
-		| P::StencilTextStagger
-		| P::StencilTextOffset
-		| P::StencilTextScale
-		| P::StencilTextBlur
-		| P::StencilTextDuration
-		| P::StencilSnapshotTransition
-		| P::StencilSnapshotDuration
-		| P::StencilSnapshotTarget
-		| P::StencilBackgroundExtension
-		| P::StencilParticles
-		| P::StencilFollow
-		| P::StencilFollowTarget
-		| P::StencilSquash
-		| P::StencilDescendantAnimationDelay => crate::native::property(property, input),
+		P::StencilCaretAnimation => crate::native::property(property, input),
 		P::MixBlendMode => kw(input, BLEND),
 		P::ClipPath => clip_path(input),
 		P::Zoom => zoom(input),
@@ -1223,7 +1369,10 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::StrokeLinejoin => kw(input, &[K::Miter, K::Round, K::Bevel]),
 		P::StrokeDasharray => dasharray(input),
 		P::All => invalid("`all` only accepts CSS-wide keywords"),
-		shorthand => invalid(format!("`{}` is not a longhand", shorthand.name())),
+		other => match other.syntax() {
+			Some(syntax) => syntax.parse(input),
+			None => invalid(format!("`{}` is not a longhand", other.name())),
+		},
 	}
 }
 
@@ -1287,10 +1436,6 @@ impl Property {
 			Self::Opacity | Self::StrokeOpacity | Self::FillOpacity | Self::StopOpacity => {
 				Value::Number(n.clamp(0.0, 1.0))
 			},
-			Self::StencilProgress if n.is_finite() => Value::Number(n),
-			Self::StencilTextStagger if n.is_finite() && n >= 0.0 => Value::Number(n),
-			Self::StencilSquash if (0.0..=0.15).contains(&n) => Value::Number(n),
-			Self::StencilTextBlur if n.is_finite() && n >= 0.0 => Value::Length(Length::Px(n)),
 			Self::FlexGrow
 			| Self::FlexShrink
 			| Self::StrokeMiterlimit
@@ -1298,7 +1443,11 @@ impl Property {
 			| Self::LineHeight
 			| Self::FontWeight
 			| Self::TabSize => Value::Number(n),
-			_ => return None,
+			_ => match self.syntax()? {
+				Syntax::Number | Syntax::Angle => Value::Number(n),
+				Syntax::Length | Syntax::LengthPercentage => Value::Length(Length::Px(n)),
+				_ => return None,
+			},
 		})
 	}
 

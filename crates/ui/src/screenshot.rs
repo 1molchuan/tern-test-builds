@@ -1,52 +1,72 @@
-//! Screenshots: the document as it shows, rendered offscreen and framed on a
-//! background ([`Ui::screenshot`](crate::Ui::screenshot)).
+//! Screenshots: the document as it shows, rendered offscreen and laid out by
+//! the app ([`Ui::screenshot`](crate::Ui::screenshot)).
 //!
 //! Like a screen transition's capture ([`crate::effect`]), the request is
 //! honored at the next paint ([`Document::scene`]): the finished display
-//! list renders into a texture at the viewport's device size, a second
-//! scene lays that texture over an opaque backing (the canvas color: glass
-//! has no desktop to show offscreen) with rounded corners, shadows and a rim,
-//! on the framing's backdrop, and the renderer reads it back. The app's
-//! callback gets the pixels in the next
+//! list renders into a texture at the viewport's device size (the
+//! [`Capture`]), the request's [`Compose`] lays that texture into a scene of
+//! its own ([`Capture::plain`]: the viewport alone), and the renderer reads
+//! that scene back. The app's callback gets the pixels in the next
 //! [`run_callbacks`](crate::callbacks::run_callbacks), so drivers need
 //! nothing new. Native only: the readback blocks on the GPU, which the
 //! browser cannot do.
 
-use crate::{Document, gfx};
+use crate::{Document, color::Rgba, gfx};
 
-/// How a screenshot frames the document.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Framing {
-	/// Layers filling the whole image, painted in order (gradient geometry in
-	/// CSS px from the image's top-left, which is
-	/// `viewport + 2 * padding` wide); empty leaves the margin transparent.
-	pub backdrop: Vec<gfx::Paint>,
-	/// Space around the document (CSS px).
-	pub padding:  f32,
-	/// The document's corner radius (CSS px).
-	pub radius:   f32,
-	/// Cast by the document onto the backdrop, painted in order.
-	pub shadows:  Vec<gfx::Shadow>,
-	/// A rim just inside the document's edge, over it: width (CSS px) and
-	/// paint, like the hairline a window's frame draws.
-	pub rim:      Option<(f32, gfx::Paint)>,
+/// The viewport a screenshot captured, for its [`Compose`] to lay out.
+#[derive(Clone, Copy, Debug)]
+pub struct Capture {
+	/// The viewport as the paint showed it, a texture `viewport * scale`
+	/// device px large, removed once the screenshot is read back.
+	pub page:     gfx::ImageId,
+	/// The viewport, CSS px.
+	pub viewport: [f32; 2],
+	/// Device px per CSS px.
+	pub scale:    f32,
+	/// The canvas color under the page (translucent for glass, which has no
+	/// desktop to show offscreen).
+	pub canvas:   Rgba,
 }
 
+impl Capture {
+	/// The page alone, as large as the viewport.
+	pub fn plain(self) -> Composed {
+		let bounds = gfx::Rect::new(0.0, 0.0, self.viewport[0], self.viewport[1]);
+		let mut scene = gfx::Scene::new();
+		scene.image(bounds, gfx::Radii::ZERO, self.page, 1.0, gfx::Sampling::Linear);
+		Composed { scene, size: self.viewport, clear: Rgba::TRANSPARENT }
+	}
+}
+
+/// What a screenshot reads back: a scene over a [`Capture`]'s page.
+#[derive(Debug)]
+pub struct Composed {
+	/// The image's display list (CSS px from its top-left).
+	pub scene: gfx::Scene,
+	/// The image's size, CSS px (rendered at the capture's scale).
+	pub size:  [f32; 2],
+	/// Color under the scene.
+	pub clear: Rgba,
+}
+
+/// Lays a screenshot's [`Capture`] out into the image it reads back.
+pub type Compose = Box<dyn FnOnce(Capture) -> Composed>;
+
 /// A document's screenshot bookkeeping.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct ScreenshotState {
 	/// Requested; taken at the next paint.
-	pending: Option<Framing>,
+	pending: Option<Compose>,
 	/// Taken, waiting for the callbacks.
 	taken:   Option<gfx::Image>,
 }
 
 impl Document {
-	/// Asks the next paint for a screenshot framed by `framing` (a later
+	/// Asks the next paint for a screenshot laid out by `compose` (a later
 	/// request before that paint replaces it);
 	/// [`Ui::screenshot`](crate::Ui::screenshot) also hands it to the app.
-	pub fn request_screenshot(&mut self, framing: Framing) {
-		self.screenshot.pending = Some(framing);
+	pub fn request_screenshot(&mut self, compose: Compose) {
+		self.screenshot.pending = Some(compose);
 	}
 
 	/// Whether the next paint captures the frame: for a screen transition
@@ -67,7 +87,7 @@ impl Document {
 /// Honors a pending request with the freshly built scene.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) {
-	let Some(framing) = doc.screenshot.pending.take() else {
+	let Some(compose) = doc.screenshot.pending.take() else {
 		return;
 	};
 	let _span = tracing::debug_span!("screenshot").entered();
@@ -77,24 +97,8 @@ pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::
 	let mut glyphs = crate::frame::GlyphSource { fonts: &mut doc.fonts };
 	let page =
 		renderer.render_to_texture(gpu, &doc.paint.scene, &mut glyphs, px(w), px(h), scale, canvas);
-	let pad = framing.padding.max(0.0);
-	let (fw, fh) = (w + 2.0 * pad, h + 2.0 * pad);
-	let bounds = gfx::Rect::new(pad, pad, w, h);
-	let radii = gfx::Radii::all(framing.radius);
-	let mut scene = gfx::Scene::new();
-	let backdrop = gfx::Rect::new(0.0, 0.0, fw, fh);
-	for layer in &framing.backdrop {
-		scene.fill(backdrop, gfx::Radii::ZERO, layer);
-	}
-	for shadow in &framing.shadows {
-		scene.shadow(bounds, radii, shadow);
-	}
-	scene.fill(bounds, radii, &gfx::Paint::Solid(canvas.with_alpha(1.0)));
-	scene.image(bounds, radii, page, 1.0, gfx::Sampling::Linear);
-	if let Some((width, paint)) = &framing.rim {
-		scene.ring(bounds, radii, *width, paint);
-	}
-	let clear = crate::color::Rgba::TRANSPARENT;
+	let Composed { scene, size: [fw, fh], clear } =
+		compose(Capture { page, viewport: [w, h], scale, canvas });
 	let image = renderer.render_to_image(gpu, &scene, &mut glyphs, px(fw), px(fh), scale, clear);
 	renderer.remove_image(page);
 	doc.screenshot.taken = Some(image);

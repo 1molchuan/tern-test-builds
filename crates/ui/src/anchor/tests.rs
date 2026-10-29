@@ -189,12 +189,12 @@ fn a_held_line_stays_on_what_lay_on_it() {
 		})
 		.collect();
 	d.flush();
-	d.hold_line(root, Some(1010.0));
+	d.set_scroll_anchor(root, Some(1010.0));
 	grow_above(&mut d, root, &rows);
 	d.flush();
-	assert_eq!(d.held_line(root), Some(1210.0), "10px into row 25, as before");
-	d.hold_line(root, None);
-	assert_eq!(d.held_line(root), None);
+	assert_eq!(d.scroll_anchor(root), Some(1210.0), "10px into row 25, as before");
+	d.set_scroll_anchor(root, None);
+	assert_eq!(d.scroll_anchor(root), None);
 }
 
 #[test]
@@ -222,10 +222,10 @@ fn a_held_line_on_a_tail_preview_stays_when_the_preview_shows_its_head() {
 	d.add_class(lines, "lines");
 	d.append(clip, lines);
 	d.flush();
-	d.hold_line(root, Some(450.0));
+	d.set_scroll_anchor(root, Some(450.0));
 	d.add_class(lines, "head");
 	d.flush();
-	assert_eq!(d.held_line(root), Some(450.0), "the preview did not move");
+	assert_eq!(d.scroll_anchor(root), Some(450.0), "the preview did not move");
 }
 
 #[test]
@@ -249,9 +249,9 @@ fn a_line_held_after_a_box_moved_is_not_held_by_where_it_was() {
 	// held 10 px into row 25: on it, not on the row moved there, whose last
 	// layout put it far below.
 	d.insert_before(root, rows[49], Some(rows[25]));
-	d.hold_line(root, Some(1010.0));
+	d.set_scroll_anchor(root, Some(1010.0));
 	d.flush();
-	assert_eq!(d.held_line(root), Some(1050.0), "10 px into row 25, pushed down a row");
+	assert_eq!(d.scroll_anchor(root), Some(1050.0), "10 px into row 25, pushed down a row");
 }
 
 #[test]
@@ -282,14 +282,14 @@ fn a_held_line_on_a_list_outlives_its_item_but_not_the_list() {
 	let keys: Vec<u64> = (0..30).collect();
 	mount(&mut d, &keys);
 	// 30px above row 11's top: on row 10.
-	d.hold_line(root, Some(410.0));
+	d.set_scroll_anchor(root, Some(410.0));
 	d.flush();
 	let without: Vec<u64> = keys.iter().copied().filter(|&k| k != 10).collect();
 	mount(&mut d, &without);
-	assert_eq!(d.held_line(root), Some(370.0), "row 10 gone, 30px above row 11 still");
+	assert_eq!(d.scroll_anchor(root), Some(370.0), "row 10 gone, 30px above row 11 still");
 	let other: Vec<u64> = (100..130).collect();
 	mount(&mut d, &other);
-	assert_eq!(d.held_line(root), None, "another list shown in its place: let go");
+	assert_eq!(d.scroll_anchor(root), None, "another list shown in its place: let go");
 }
 
 #[test]
@@ -314,11 +314,11 @@ fn item_decorations_do_not_move_a_held_line_when_the_window_unmounts() {
 	}
 	d.set_mounted_items(list, 0, &rows);
 	d.flush();
-	d.hold_line(root, Some(740.0));
+	d.set_scroll_anchor(root, Some(740.0));
 	d.clear_children(list);
 	d.set_mounted_items(list, 0, &[]);
 	d.flush();
-	assert_eq!(d.held_line(root), Some(740.0), "the item's slot includes its preceding decoration");
+	assert_eq!(d.scroll_anchor(root), Some(740.0), "the item's slot includes its preceding decoration");
 }
 
 #[test]

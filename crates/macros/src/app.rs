@@ -13,7 +13,7 @@ use syn::{
 struct Args {
 	/// `name = "example"`.
 	name:          Option<LitStr>,
-	/// `world = World`.
+	/// `world = World` (default: `stencil_window::scenario::NoWorld`).
 	world:         Option<Path>,
 	/// `window = options` (a `fn() -> WindowOptions`).
 	window:        Option<Path>,
@@ -33,26 +33,29 @@ struct Args {
 	argv:          Option<Path>,
 	/// `companions = Card::companions` (a `fn(&mut App) -> Vec<Companion>`).
 	companions:    Option<Path>,
+	/// `extensions = [stencil_chrome::Chrome, Devtools::new()]` (`Default`
+	/// types or values implementing `stencil_window::Extension`, built for
+	/// every document).
+	extensions:    Option<Vec<Expr>>,
 	/// `state = Example::state` (a `fn(&mut App) -> serde_json::Value`).
 	state:         Option<Path>,
 	/// `gpu_choice = crate::gpu::choice` (a `fn() -> GpuChoice`).
 	gpu_choice:    Option<Path>,
-	/// `ctl_channel = crate::ctl::channel` (a `fn() -> Option<io::Result<Box<dyn
-	/// Channel>>>`).
-	ctl_channel:   Option<Path>,
-	/// `id = "so.stencil.example"`.
+	/// `trace = crate::trace` (a `fn(TraceConfig<'_>) -> TraceConfig<'_>`).
+	trace:         Option<Path>,
+	/// `control_sources = [crate::ctl::PANE]` (`control::Source` values).
+	sources:       Option<Vec<Expr>>,
+	/// `id = "com.example.app"` (required).
 	id:            Option<LitStr>,
 	/// `display_name = "Example"`.
 	display_name:  Option<LitStr>,
-	/// `associations = crate::associations` (a `fn() -> Associations`).
-	associations:  Option<Path>,
+	/// `bundle = crate::BUNDLE` (a `stencil_window::BundleConfig`).
+	bundle:        Option<Expr>,
+	/// `web_views = crate::WEB_VIEWS` (a `stencil_window::WebViewPolicy`).
+	web_views:     Option<Expr>,
 	/// `icon = "assets/icon/tern"` (relative to the crate's manifest
 	/// directory).
 	icon:          Option<LitStr>,
-	/// `usage = [("NSMicrophoneUsageDescription", "…")]`.
-	usage:         Option<Expr>,
-	/// `agents = [DAEMON]` (`stencil_window::Agent` values).
-	agents:        Option<Expr>,
 	/// The bare `single_instance` flag.
 	single:        bool,
 }
@@ -104,6 +107,14 @@ fn path(expr: Expr) -> syn::Result<Path> {
 	}
 }
 
+/// A list value (`key = [a::B, c()]`).
+fn list(expr: Expr) -> syn::Result<Vec<Expr>> {
+	match expr {
+		Expr::Array(array) => Ok(array.elems.into_iter().collect()),
+		other => Err(syn::Error::new(other.span(), "expected a list `[A, B]`")),
+	}
+}
+
 /// A string literal value.
 fn string(expr: Expr) -> syn::Result<LitStr> {
 	match expr {
@@ -150,14 +161,15 @@ impl Args {
 				"goldens" => args.goldens = Some(string(value)?),
 				"argv" => args.argv = Some(path(value)?),
 				"companions" => args.companions = Some(path(value)?),
+				"extensions" => args.extensions = Some(list(value)?),
 				"state" => args.state = Some(path(value)?),
 				"gpu_choice" => args.gpu_choice = Some(path(value)?),
-				"ctl_channel" => args.ctl_channel = Some(path(value)?),
+				"trace" => args.trace = Some(path(value)?),
+				"control_sources" => args.sources = Some(list(value)?),
 				"id" => args.id = Some(string(value)?),
 				"display_name" => args.display_name = Some(string(value)?),
-				"associations" => args.associations = Some(path(value)?),
-				"usage" => args.usage = Some(value),
-				"agents" => args.agents = Some(value),
+				"bundle" => args.bundle = Some(value),
+				"web_views" => args.web_views = Some(value),
 				"icon" => {
 					let icon = string(value)?;
 					if IconFiles::new(&icon.value()).is_none() {
@@ -172,9 +184,10 @@ impl Args {
 				_ => {
 					return Err(syn::Error::new(
 						nv.path.span(),
-						"unknown key; expected name, id, display_name, icon, world, window, help, \
-						 value_flags, default_shots, appearances, timeout, goldens, argv, companions, \
-						 state, gpu_choice, ctl_channel, associations, usage, agents or single_instance",
+						"unknown key; expected name, id, display_name, icon, bundle, web_views, \
+						 world, window, help, value_flags, default_shots, appearances, timeout, \
+						 goldens, argv, companions, extensions, state, gpu_choice, trace, \
+						 control_sources or single_instance",
 					));
 				},
 			}
@@ -213,9 +226,12 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 	let missing =
 		|what: &str| syn::Error::new(item.sig.ident.span(), format!("#[app] needs `{what} = …`"));
 	let name = args.name.ok_or_else(|| missing("name"))?;
-	let world = args.world.ok_or_else(|| missing("world"))?;
+	let id = args.id.ok_or_else(|| missing("id"))?;
 	let window = args.window.ok_or_else(|| missing("window"))?;
 	let rt = quote!(::stencil_window);
+	let world = args
+		.world
+		.map_or_else(|| quote!(#rt::scenario::NoWorld<Self>), |world| quote!(#world));
 	let help = args.help.map(|v| quote!(const HELP: #rt::Help = #v;));
 	let value_flags = args
 		.value_flags
@@ -234,21 +250,15 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 			const SINGLE_INSTANCE: bool = true;
 		)
 	});
-	let id = args.id.map(
-		|id| quote!(const ID: ::std::option::Option<&'static str> = ::std::option::Option::Some(#id);),
-	);
 	let display_name = args
 		.display_name
 		.map(|name| quote!(const DISPLAY_NAME: &'static str = #name;));
-	let associations = args
-		.associations
-		.map(|f| quote!(const ASSOCIATIONS: fn() -> #rt::Associations = #f;));
-	let usage = args
-		.usage
-		.map(|v| quote!(const USAGE: &'static [(&'static str, &'static str)] = &#v;));
-	let agents = args
-		.agents
-		.map(|v| quote!(const AGENTS: &'static [#rt::Agent] = &#v;));
+	let bundle = args
+		.bundle
+		.map(|v| quote!(const BUNDLE: #rt::BundleConfig = #v;));
+	let web_views = args
+		.web_views
+		.map(|v| quote!(const WEB_VIEWS: #rt::WebViewPolicy = #v;));
 	let icon = args.icon.and_then(|prefix| {
 		let files = IconFiles::new(&prefix.value())?;
 		let include = |file: &str| {
@@ -305,6 +315,22 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 			}
 		}
 	});
+	let extensions = args.extensions.map(|list| {
+		// A path names a `Default` type; any other expression is the value.
+		let values = list.iter().map(|ext| match ext {
+			Expr::Path(ty) => quote!(<#ty as ::std::default::Default>::default()),
+			value => quote!(#value),
+		});
+		quote! {
+			fn extensions<D: #rt::Doc>() -> #rt::Extensions<D> {
+				#rt::Extensions::default()
+					#(.with(#values))*
+			}
+		}
+	});
+	let control_sources = args.sources.map(|sources| {
+		quote!(const CONTROL_SOURCES: &'static [#rt::control::Source] = &[#(#sources),*];)
+	});
 	let state = args.state.map(|f| {
 		quote! {
 			fn state(&mut self) -> #rt::Json {
@@ -319,14 +345,10 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 			}
 		}
 	});
-	// The control channel exists off the web only, as the runtime's hook.
-	let ctl_channel = args.ctl_channel.map(|f| {
+	let trace = args.trace.map(|f| {
 		quote! {
-			#[cfg(not(target_arch = "wasm32"))]
-			fn ctl_channel() -> ::std::option::Option<
-				::std::io::Result<::std::boxed::Box<dyn #rt::control::Channel>>,
-			> {
-				#f()
+			fn trace(config: #rt::TraceConfig<'_>) -> #rt::TraceConfig<'_> {
+				#f(config)
 			}
 		}
 	});
@@ -337,18 +359,18 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 
 		impl #rt::App for #app {
 			const NAME: &'static str = #name;
-			#id
+			const ID: &'static str = #id;
 			#display_name
 			#icon
-			#usage
-			#agents
-			#associations
+			#bundle
+			#web_views
 			#help
 			#value_flags
 			#default_shots
 			#appearances
 			#timeout
 			#single
+			#control_sources
 
 			type World = #world;
 
@@ -366,9 +388,10 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 			#goldens
 			#argv
 			#companions
+			#extensions
 			#state
 			#gpu_choice
-			#ctl_channel
+			#trace
 		}
 
 		/// The app binary's entry point: the runtime's command line
@@ -396,25 +419,72 @@ mod tests {
 	#[test]
 	fn identity_options_and_the_single_instance_flag_parse() {
 		let args = Args::parse(quote! {
-			name = "example", id = "so.stencil.example", display_name = "Example",
-			single_instance, associations = crate::associations
+			name = "example", id = "com.example.app", display_name = "Example",
+			single_instance, bundle = crate::BUNDLE, web_views = crate::WEB_VIEWS
 		})
 		.expect("the options should parse");
 		assert_eq!(args.name.map(|s| s.value()).as_deref(), Some("example"));
-		assert_eq!(args.id.map(|s| s.value()).as_deref(), Some("so.stencil.example"));
+		assert_eq!(args.id.map(|s| s.value()).as_deref(), Some("com.example.app"));
 		assert_eq!(args.display_name.map(|s| s.value()).as_deref(), Some("Example"));
 		assert!(args.single);
-		let associations = args.associations.expect("associations should be a path");
-		assert_eq!(quote!(#associations).to_string(), quote!(crate::associations).to_string());
+		let bundle = args.bundle.expect("bundle should be an expression");
+		assert_eq!(quote!(#bundle).to_string(), quote!(crate::BUNDLE).to_string());
+		let web_views = args.web_views.expect("web_views should be an expression");
+		assert_eq!(quote!(#web_views).to_string(), quote!(crate::WEB_VIEWS).to_string());
 
 		let plain = Args::parse(quote!(name = "reel")).expect("the options should parse");
-		assert!(!plain.single && plain.id.is_none() && plain.associations.is_none());
+		assert!(!plain.single && plain.id.is_none() && plain.bundle.is_none());
+	}
+
+	#[test]
+	fn extensions_and_control_sources_are_lists_of_expressions() {
+		let args = Args::parse(quote! {
+			extensions = [stencil_chrome::Chrome, stencil_devtools::Devtools::new().shortcut(false)],
+			control_sources = [crate::ctl::PANE]
+		})
+		.expect("the options should parse");
+		let extensions = args.extensions.expect("extensions");
+		let expected =
+			quote!(stencil_chrome::Chrome, stencil_devtools::Devtools::new().shortcut(false));
+		assert_eq!(quote!(#(#extensions),*).to_string(), expected.to_string());
+		let sources = args.sources.expect("control sources");
+		assert_eq!(quote!(#(#sources),*).to_string(), quote!(crate::ctl::PANE).to_string());
+		assert_eq!(parse_error(quote!(extensions = Chrome)), "expected a list `[A, B]`");
+		assert_eq!(parse_error(quote!(control_sources = PANE)), "expected a list `[A, B]`");
+		assert!(parse_error(quote!(ctl_channel = channel)).starts_with("unknown key"));
+	}
+
+	#[test]
+	fn the_world_defaults_to_no_world_and_extensions_build_types_or_take_values() {
+		let item = quote!(
+			fn boot(_: &[String], _: Mode) -> Result<Example, String> {
+				Ok(Example)
+			}
+		);
+		let attr = quote! {
+			name = "example", id = "com.example.app", window = options,
+			extensions = [stencil_chrome::Chrome, stencil_devtools::Devtools::new().shortcut(false)],
+			control_sources = [crate::ctl::PANE]
+		};
+		let out = expand(attr, item).expect("the app should expand").to_string();
+		for part in [
+			quote!(type World = ::stencil_window::scenario::NoWorld<Self>;),
+			quote!(.with(<stencil_chrome::Chrome as ::std::default::Default>::default())),
+			quote!(.with(stencil_devtools::Devtools::new().shortcut(false))),
+			quote!(
+				const CONTROL_SOURCES: &'static [::stencil_window::control::Source] =
+					&[crate::ctl::PANE];
+			),
+		] {
+			let part = part.to_string();
+			assert!(out.contains(&part), "{part} in {out}");
+		}
 	}
 
 	#[test]
 	fn the_old_single_instance_id_and_other_flags_are_rejected() {
 		assert_eq!(
-			parse_error(quote!(single_instance = "so.stencil.example")),
+			parse_error(quote!(single_instance = "com.example.app")),
 			"`single_instance` is a flag (the lock uses `id`): write `single_instance`"
 		);
 		assert_eq!(
@@ -423,6 +493,9 @@ mod tests {
 		);
 		assert_eq!(parse_error(quote!(id = so::stencil)), "expected a string literal");
 		assert!(parse_error(quote!(bundle_id = "x")).starts_with("unknown key"));
+		for old in [quote!(usage = []), quote!(agents = []), quote!(associations = f)] {
+			assert!(parse_error(old).starts_with("unknown key"));
+		}
 	}
 
 	#[test]

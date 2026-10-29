@@ -10,8 +10,9 @@
 //! onto another one; removing the element hides it.
 //!
 //! The document only decides *what* shows *when*
-//! ([`super::InputState::tooltip`]); drivers draw it (`stencil-kit`'s
-//! `TooltipLayer`) and wake for [`super::InputState::tooltip_due`].
+//! ([`super::InputState::tooltip`]); drivers draw it (`stencil-chrome`'s
+//! `Chrome` with `stencil-kit`'s `TooltipLayer`) and wake for
+//! [`super::InputState::tooltip_due`].
 
 use std::borrow::Cow;
 

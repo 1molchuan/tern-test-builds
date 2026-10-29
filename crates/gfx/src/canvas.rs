@@ -14,8 +14,8 @@
 //! `GlyphSource`, both kept for a fragment recording planned again
 //! unchanged, [`Canvas::prepare_recording`]). After it, planning reads the
 //! shared state only
-//! ([`Access::Read`]), except in canvases drawing SVG rasters or models,
-//! which upload while planning and so plan on the caller's thread with
+//! ([`Access::Read`]), except in canvases drawing SVG rasters or render
+//! nodes, which upload while planning and so plan on the caller's thread with
 //! [`Access::Write`]. Fragment canvases plan by dependency level, every
 //! canvas after the canvases it draws ([`Schedule`]; one scheduled only
 //! because those plan is dropped when they show nothing new,
@@ -146,8 +146,8 @@ const MAX_LANES: usize = 4;
 pub enum Access<'a> {
 	/// Read-only: any thread.
 	Read(&'a Shared),
-	/// With write access, on the caller's thread: SVG rasters and model
-	/// renders upload while planning.
+	/// With write access, on the caller's thread: SVG rasters and render
+	/// nodes upload while planning.
 	Write(&'a mut Shared, &'a Gpu),
 }
 
@@ -587,10 +587,11 @@ pub struct Canvas {
 	copy_params: u32,
 	/// Filter params of the plan's damage clear (the clear color).
 	pub(crate) clear_params: u32,
-	/// Model renders planned this plan, encoded before `ops`.
-	pub(crate) model_passes: Vec<crate::model_render::ModelPass>,
 	/// SVG noise renders planned this plan, encoded before `ops`.
 	pub(crate) turbulence_passes: Vec<crate::turbulence_render::TurbulencePass>,
+	/// External render node renders planned this plan, encoded before `ops`.
+	#[cfg(feature = "custom-gpu")]
+	pub(crate) node_passes: Vec<crate::node::NodePass>,
 	/// Counters of the last plan (and, for the root, the frame's phases).
 	pub(crate) timings: crate::FrameTimings,
 	/// Glyph lookups of this plan that found no atlas room.
@@ -631,7 +632,7 @@ struct Prepared {
 	recording: Weak<Fragment>,
 	/// What the content hashes read besides the recording when computed.
 	key:       u64,
-	/// The recording draws SVG rasters or models.
+	/// The recording draws SVG rasters or render nodes.
 	uploads:   bool,
 	/// The atlas epoch under which every glyph command of the recording was
 	/// placed in full, and the pages they use; `None` when one was not (a
@@ -649,9 +650,9 @@ fn same_recording(weak: &Weak<Fragment>, arc: &Arc<Fragment>) -> bool {
 /// command hashes. A glyph command `prev` holds as placed in full under the
 /// current atlas epoch only marks its pages used. Records in `out` (not
 /// cleared) every glyph command placed in full: the epoch then and its
-/// pages. Returns whether the scene draws SVG rasters or models, and, when
-/// every glyph command was placed in full under one atlas epoch, that epoch
-/// and the pages they use.
+/// pages. Returns whether the scene draws SVG rasters or render nodes,
+/// and, when every glyph command was placed in full under one atlas
+/// epoch, that epoch and the pages they use.
 fn place_glyphs(
 	sh: &mut Shared,
 	gpu: &Gpu,
@@ -668,7 +669,12 @@ fn place_glyphs(
 	for (at, cmd) in scene.cmds.iter().enumerate() {
 		let range = match cmd {
 			Cmd::Glyphs { range, .. } | Cmd::GlyphsEffects { range, .. } => range,
-			Cmd::SvgRaster { .. } | Cmd::Model { .. } => {
+			Cmd::SvgRaster { .. } => {
+				uploads = true;
+				continue;
+			},
+			#[cfg(feature = "custom-gpu")]
+			Cmd::Node { .. } => {
 				uploads = true;
 				continue;
 			},
@@ -864,8 +870,9 @@ impl Canvas {
 			msaa_ops:          Vec::new(),
 			copy_params:       0,
 			clear_params:      0,
-			model_passes:      Vec::new(),
 			turbulence_passes: Vec::new(),
+			#[cfg(feature = "custom-gpu")]
+			node_passes: Vec::new(),
 			timings:           crate::FrameTimings::default(),
 			missing:           0,
 			glyph_cmds:        FxHashMap::default(),
@@ -878,8 +885,9 @@ impl Canvas {
 	/// an identity to reuse a prepass by (the window's or a side render's):
 	/// computes the scene's content hashes and places every glyph it draws
 	/// in the atlas ([`Self::place_glyphs`]), so planning only reads the
-	/// atlas. Returns whether the scene draws SVG rasters or models, which
-	/// upload while planning (the canvas then plans on the caller's thread).
+	/// atlas. Returns whether the scene draws SVG rasters or render nodes,
+	/// which upload while planning (the canvas then plans on the
+	/// caller's thread).
 	pub(crate) fn prepare(
 		&mut self,
 		sh: &mut Shared,
@@ -1343,13 +1351,16 @@ impl Canvas {
 		self.uploaded = sh.frame;
 	}
 
-	/// Whether [`Self::encode`] records nothing for this plan: no model or
+	/// Whether [`Self::encode`] records nothing for this plan: no node or
 	/// noise render and only passes that change no pixel
 	/// ([`Self::idle_pass`]). Such a plan reads none of its frame data, so
 	/// it needs no upload.
 	pub(crate) fn encodes_nothing(&self) -> bool {
-		self.model_passes.is_empty()
-			&& self.turbulence_passes.is_empty()
+		#[cfg(feature = "custom-gpu")]
+		if !self.node_passes.is_empty() {
+			return false;
+		}
+		self.turbulence_passes.is_empty()
 			&& self.ops.iter().all(|op| {
 				matches!(op, Op::Pass { target, clear, draws, .. }
 					if self.idle_pass(*target, clear.is_some(), draws))
@@ -1519,8 +1530,11 @@ impl Canvas {
 		stamp: &mut Option<wgpu::RenderPassTimestampWrites<'_>>,
 	) -> u32 {
 		let mut passes = self.encode_shift(env, encoder, stamp);
-		passes += self.encode_models(env.sh, encoder, stamp)
-			+ self.encode_turbulence(env.sh, encoder, stamp);
+		#[cfg(feature = "custom-gpu")]
+		{
+			passes += self.encode_nodes(env.sh, &self.device, encoder);
+		}
+		passes += self.encode_turbulence(env.sh, encoder, stamp);
 		let base = &env.sh.pipes.base;
 		let dummy = &env.sh.dummy;
 		for (i, op) in self.ops.iter().enumerate() {
@@ -1598,14 +1612,14 @@ impl Canvas {
 						self.draw_list(env, raster, &mut pass, &mut bound, draws, *globals, *r);
 					}
 				},
-				Op::Filter { target, extent, params, src, aux } => {
+				Op::Filter { target, extent, params, src, aux, kind } => {
 					if !self.is_render_target(*target) {
 						debug_assert!(false, "planned filter renders into unresolved target {target:?}");
 						continue;
 					}
 					let mut pass = self.begin_cleared(env, encoder, *target, *extent, stamp);
 					passes += 1;
-					pass.set_pipeline(&base.filter);
+					pass.set_pipeline(env.sh.pipes.filter(*kind));
 					pass.set_bind_group(0, &self.bufs[self.current].filter, &[*params]);
 					pass.set_bind_group(1, self.bind_of(env, *src), &[]);
 					pass.set_bind_group(2, self.bind_of(env, *aux), &[]);
@@ -1978,6 +1992,10 @@ pub struct FragCanvas {
 	/// The recording [`Self::image_deps`] last listed the images of, and
 	/// those images (each once, nested recordings' included).
 	images:            Option<(Weak<Fragment>, Vec<ImageId>)>,
+	/// The external render nodes that recording draws (nested recordings'
+	/// included): their versions count as its images' contents do.
+	#[cfg(feature = "custom-gpu")]
+	nodes:             Vec<Weak<dyn crate::RenderNode>>,
 	/// Every glyph of the last plan found atlas room (else the next frame
 	/// plans it again to draw them).
 	complete:          bool,
@@ -1996,8 +2014,8 @@ pub struct FragCanvas {
 	published:         Option<Arc<Published>>,
 	/// What this frame plans it for ([`Fragments::schedule`]).
 	next:              Option<View>,
-	/// Its recording draws SVG rasters or models: it plans on the caller's
-	/// thread ([`Canvas::prepare_recording`]).
+	/// Its recording draws SVG rasters or render nodes: it plans on
+	/// the caller's thread ([`Canvas::prepare_recording`]).
 	uploads:           bool,
 	/// Commands of the recording it plans this frame.
 	cmds:              usize,
@@ -2256,10 +2274,20 @@ impl FragCanvas {
 				.filter(|id| seen.insert(*id))
 				.collect();
 			self.images = Some((Arc::downgrade(recording), ids));
+			#[cfg(feature = "custom-gpu")]
+			{
+				self.nodes.clear();
+				crate::node::collect(&recording.scene, &mut self.nodes);
+			}
 		}
+		// The nodes' versions (0 without any) seed the images' hash.
+		#[cfg(feature = "custom-gpu")]
+		let seed = crate::node::versions(&self.nodes);
+		#[cfg(not(feature = "custom-gpu"))]
+		let seed = 0;
 		self.images.as_ref().map_or_default(|(_, ids)| {
 			ids.iter()
-				.fold(0, |h, &id| crate::damage::mix(h, crate::damage::image_hash(images, id)))
+				.fold(seed, |h, &id| crate::damage::mix(h, crate::damage::image_hash(images, id)))
 		})
 	}
 
@@ -2276,6 +2304,8 @@ impl FragCanvas {
 			window:     Window { at: [0; 2], cap: [0; 2] },
 			deps:       0,
 			images:     None,
+			#[cfg(feature = "custom-gpu")]
+			nodes:      Vec::new(),
 			complete:   true,
 			generation: born << 32,
 			used:       0,
@@ -3645,6 +3675,43 @@ mod tests {
 		assert_eq!(offload(&[HANDOFF_MS * 0.9; 2], 1), [false; 2]);
 	}
 
+	/// A separable 7-tap box blur confined to an area (`v4`, relative to the
+	/// layer's bounds; `params[2]` in local px for the planner): a stand-in
+	/// for an area-confined spatial filter reading its input in place.
+	const BAND_BLUR: &str = "
+fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
+	let at = spatial_src_at();
+	let local = spatial_local(pos.xy).xy - fp.v[3].xy;
+	let area = fp.v[4];
+	if any(local < area.xy) || any(local > area.xy + area.zw) {
+		return textureLoad(src, q + vec2i(at), 0);
+	}
+	let axis = select(vec2f(0.0, 1.0), vec2f(1.0, 0.0), fp.n == 0);
+	var sum = vec4f(0.0);
+	for (var i = -3; i <= 3; i++) {
+		sum += spatial_sample_at(pos.xy + axis * f32(i), at);
+	}
+	return sum / 7.0;
+}
+";
+
+	/// The kind of [`BAND_BLUR`].
+	fn band_blur() -> crate::FilterKind {
+		fn margin(_: &[[f32; 4]]) -> f32 {
+			3.0
+		}
+		fn area(p: &[[f32; 4]]) -> Option<Rect> {
+			p.get(2).map(|r| Rect::new(r[0], r[1], r[2], r[3]))
+		}
+		crate::register_filter(crate::FilterDesc {
+			label:   "canvas test band blur",
+			wgsl:    BAND_BLUR.into(),
+			margin,
+			passes:  2,
+			spatial: Some(crate::Spatial { area: Some(area), ..crate::Spatial::default() }),
+		})
+	}
+
 	/// A fragment layer blurring a band at its bottom (a scroll edge) filters
 	/// the band straight from the fragment's canvas: no pass copies the
 	/// band out first, and it draws like the same blur over inline content.
@@ -3653,14 +3720,12 @@ mod tests {
 		let gpu = Gpu::new().unwrap();
 		let rect = Rect::new(10.0, 12.0, 40.0, 30.0);
 		let mut renderer = Renderer::new(&gpu);
-		// Zero over the top half, full coverage near the bottom.
-		let mask = renderer.upload_image(&gpu, &crate::ImageData {
-			width:  1,
-			height: 3,
-			format: crate::ImageFormat::A8,
-			bytes:  vec![0, 0, 255],
-		});
-		let blur = |area: Rect| crate::Filter::VariableBlur { mask, sigma: 3.0, area: Some(area) };
+		let kind = band_blur();
+		let blur = |area: Rect, bounds: Rect| {
+			let r = [area.x, area.y, area.w, area.h];
+			let rel = [area.x - bounds.x, area.y - bounds.y, area.w, area.h];
+			crate::Filter::Custom { kind, params: vec![rel, [0.0; 4], r].into(), aux: None, shape: None }
+		};
 		let backdrop = |scene: &mut Scene| {
 			fill(scene, Rect::new(0.0, 0.0, 64.0, 64.0), Rgba::new(0.3, 0.3, 0.3, 1.0));
 		};
@@ -3670,7 +3735,7 @@ mod tests {
 		let mut layer = Layer::new(rect);
 		layer
 			.filters
-			.push(blur(Rect::new(rect.x, rect.y + 12.0, rect.w, 18.0)));
+			.push(blur(Rect::new(rect.x, rect.y + 12.0, rect.w, 18.0), rect));
 		referenced.push_layer(layer);
 		referenced.fragment(rect, &fragment(1, id));
 		referenced.pop_layer();
@@ -3695,7 +3760,7 @@ mod tests {
 		let local = Rect::new(0.0, 0.0, 40.0, 30.0);
 		let mut layer = Layer::new(local);
 		layer.transform = Mat4::from_translation(Vec3::new(rect.x, rect.y, 0.0));
-		layer.filters.push(blur(Rect::new(0.0, 12.0, 40.0, 18.0)));
+		layer.filters.push(blur(Rect::new(0.0, 12.0, 40.0, 18.0), local));
 		inline.push_layer(layer);
 		inline.push_clip(local, Radii::ZERO);
 		content(&mut inline);

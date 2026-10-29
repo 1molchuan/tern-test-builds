@@ -13,7 +13,7 @@ use std::rc::Rc;
 use super::{NodePaint, background, convert, geometry};
 use crate::{
 	ComputedStyle, Node,
-	css::{BackgroundExtension, Image, Keyword, Property, Value},
+	css::{Image, Keyword, Property, Value},
 	gfx,
 };
 
@@ -42,11 +42,15 @@ pub struct Look {
 	pub fadable:      bool,
 	/// CSS spatial effects require border-box coordinates.
 	pub local_space:  bool,
-	/// A CSS particle emitter paints content.
-	pub particles:    bool,
-	/// A mirrored background uses a retained source image.
-	pub extension:    bool,
-	/// Any of `translate`, `rotate`, `scale` or `transform` is set.
+	/// The element extensions painting content ([`crate::extension`]), by
+	/// [`crate::extension::ExtensionId::bit`].
+	pub extensions:   u32,
+	/// The element extensions transforming the box
+	/// ([`crate::extension::ElementExtension::transform`]), by
+	/// [`crate::extension::ExtensionId::bit`].
+	pub transforms:   u32,
+	/// Any of `translate`, `rotate`, `scale` or `transform` is set, or an
+	/// element extension transforms the box.
 	pub transform:    bool,
 	/// `position` other than `static`.
 	pub positioned:   bool,
@@ -89,12 +93,13 @@ impl Look {
 		let positioned = !matches!(position, Some(Keyword::Static) | None);
 		let fixed = position == Some(Keyword::Fixed);
 		let sticky = position == Some(Keyword::Sticky);
-		let transform = geometry::has_transform(style);
+		let transforms = crate::extension::Extensions::transforming(style);
+		let transform = transforms != 0 || geometry::has_authored_transform(style);
 		let clip_path = !style.is(Property::ClipPath, Keyword::None);
 		let perspective = style.px_opt(Property::Perspective, 0.0).is_some();
 		let translucent = convert::opacity(style) < 1.0;
 		let mask = has_mask(style);
-		let shape = super::native::has_shape(style);
+		let shape = super::filters::has_shape(style);
 		// `will-change` of what composites in a layer, and of `filter`.
 		let composites =
 			convert::will_change(style, &["transform", "translate", "rotate", "scale", "opacity"]);
@@ -125,16 +130,12 @@ impl Look {
 			|| (mask && !background::is_ring_mask(style))
 			|| blend
 			|| composites;
-		let local_space = super::native::local_space(style);
-		let particles = matches!(style.get(Property::StencilParticles), Value::Particles(Some(_)));
-		let extension = matches!(
-			style.get(Property::StencilBackgroundExtension),
-			Value::BackgroundExtension(BackgroundExtension::Mirror)
-		);
+		let local_space = super::filters::local_space(style);
+		let extensions = crate::extension::Extensions::painting(style);
 		let outline = super::emit::outline(style).is_some();
 		let fadable = translucent
 			&& !(shape || filters || backdrop || mask || blend || composites || clip_path)
-			&& !(local_space || particles || extension || outline)
+			&& !(local_space || extensions != 0 || outline)
 			&& convert::shadows(style).is_empty()
 			&& !super::has_background_image(style)
 			&& !background::clips_to_text(style)
@@ -151,8 +152,8 @@ impl Look {
 			layer,
 			fadable,
 			local_space,
-			particles,
-			extension,
+			extensions,
+			transforms,
 			transform,
 			positioned,
 			fixed,
@@ -163,10 +164,10 @@ impl Look {
 			clip_inset: matches!(style.get(Property::ClipPath), Value::ClipInset(_)),
 			perspective,
 			hidden: convert::hidden(style),
-			decorated: decorated(style),
+			decorated: extensions != 0 || decorated(style),
 			outline,
 			rounded: rounded(style),
-			spill: spill(style),
+			spill: if extensions != 0 { u32::MAX } else { spill(style) },
 		}
 	}
 
@@ -179,8 +180,7 @@ impl Look {
 			decorated: false,
 			outline: false,
 			rounded: false,
-			particles: false,
-			extension: false,
+			extensions: 0,
 			spill: 0,
 			..self
 		}
@@ -275,7 +275,6 @@ pub fn has_mask(style: &ComputedStyle) -> bool {
 fn decorated(style: &ComputedStyle) -> bool {
 	!convert::shadows(style).is_empty()
 		|| super::has_background(style)
-		|| matches!(style.get(Property::StencilParticles), Value::Particles(Some(_)))
 		|| background::is_ring_mask(style)
 		|| bordered(style)
 }
@@ -301,12 +300,7 @@ fn bordered(style: &ComputedStyle) -> bool {
 fn spill(style: &ComputedStyle) -> u32 {
 	// These declarations can place content arbitrarily far from the box.
 	// Exact geometry is resolved by the emitter once layout dimensions exist.
-	if super::native::has_shape(style)
-		|| matches!(style.get(Property::StencilParticles), Value::Particles(Some(_)))
-		|| convert::filter_list(style, Property::Filter)
-			.iter()
-			.any(|f| matches!(f, crate::css::FilterFn::SnapshotWarp { .. }))
-	{
+	if super::filters::has_shape(style) || super::filters::escapes(style) {
 		return u32::MAX;
 	}
 	let mut spill = super::emit::outline(style).map_or_default(|(outset, ..)| outset.max(0.0));

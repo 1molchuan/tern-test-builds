@@ -31,19 +31,25 @@ const TRANSFORM_PROPERTIES: [Property; 4] =
 	[Property::Translate, Property::Rotate, Property::Scale, Property::Transform];
 
 /// Whether any of `translate`, `rotate`, `scale` or `transform` is not
-/// `none`.
+/// `none`, or an element extension transforms the box
+/// ([`crate::extension::ExtensionDesc::transforms`]).
 pub fn has_transform(style: &ComputedStyle) -> bool {
-	matches!(style.get(Property::StencilFollow), Value::Follow(Some(_)))
-		|| TRANSFORM_PROPERTIES
-			.iter()
-			.any(|&p| matches!(style.get(p), Value::Transforms(t) if !t.is_empty()))
+	has_authored_transform(style) || crate::extension::Extensions::transforming(style) != 0
+}
+
+/// Whether any of `translate`, `rotate`, `scale` or `transform` is not
+/// `none`.
+pub fn has_authored_transform(style: &ComputedStyle) -> bool {
+	TRANSFORM_PROPERTIES
+		.iter()
+		.any(|&p| matches!(style.get(p), Value::Transforms(t) if !t.is_empty()))
 }
 
 /// The element's transform about its `transform-origin`, in its border-box
 /// space: `T(origin) · translate · rotate · scale · transform · T(-origin)`
 /// (CSS Transforms 2 §6); `None` when all four properties are `none`.
 pub fn transform(style: &ComputedStyle, w: f32, h: f32) -> Option<Mat4> {
-	if !has_transform(style) {
+	if !has_authored_transform(style) {
 		return None;
 	}
 	let cx = style.length_context(0.0);
@@ -62,18 +68,23 @@ pub fn transform(style: &ComputedStyle, w: f32, h: f32) -> Option<Mat4> {
 	Some(translate(ox, oy) * m * translate(-ox, -oy))
 }
 
-/// The node's authored transform composed with CSS follow translation and
-/// acceleration squash. A declared follower keeps a transform space even at
-/// rest, matching ordinary CSS transforms' stacking and containing-block rules.
+/// The node's authored transform composed after the transforms of the
+/// element extensions transforming it. A box an extension transforms keeps a
+/// transform space even at rest, matching ordinary CSS transforms' stacking
+/// and containing-block rules.
 pub fn node_transform(doc: &Document, node: NodeId) -> Option<Mat4> {
 	let n = doc.node(node);
 	let style = &n.style.computed;
 	let authored = transform(style, n.layout.width, n.layout.height);
-	if !matches!(style.get(Property::StencilFollow), Value::Follow(Some(_))) {
+	let set = super::look::Look::of_node(n).transforms;
+	if set == 0 {
 		return authored;
 	}
 	let origin = origin(style, Property::TransformOrigin, n.layout.width, n.layout.height);
-	Some(doc.follow.transform(node, origin) * authored.unwrap_or(Mat4::IDENTITY))
+	Some(
+		crate::extension::transform(doc, node, origin, set).unwrap_or(Mat4::IDENTITY)
+			* authored.unwrap_or(Mat4::IDENTITY),
+	)
 }
 
 /// The perspective a box applies to its transformed children, in its own

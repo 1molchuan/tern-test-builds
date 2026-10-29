@@ -17,9 +17,10 @@ use crate::{
 	atlas::Lookup,
 	bins,
 	canvas::{Access, Canvas, FragViews, Published, View},
+	custom::{FilterKind, MAX_FILTER_PARAMS, MAX_SPATIAL_PARAMS, PaintFill, PaintKind, PaintRecord},
 	damage::{Feed, composite_params, filters_hash, hash_of, mix},
 	gpu_types::{Comp, FParams, Globals, NONE, Prim, fmode, kind},
-	limits::{MAX_DILATE, MAX_TAPS, MAX_TILE_SEGMENTS},
+	limits::{MAX_TAPS, MAX_TILE_SEGMENTS},
 	raster::{axis_aligned, transform_scale},
 	renderer::{
 		BackdropAtlas, BackdropEntry, CacheEntry, Draw, Op, Pipe, SLOT, Shared, Slot, SvgRasterCache,
@@ -274,8 +275,9 @@ struct DispSpace {
 	/// Device px of the filtered texture's texel 0 in that surface.
 	tex_origin: [f32; 2],
 	/// Texel of the filter input's texture that holds the filtered
-	/// texture's texel 0: nonzero only when a variable blur reads a crop of
-	/// a larger texture (a fragment canvas) in place.
+	/// texture's texel 0: nonzero only when a spatial filter with an area
+	/// ([`crate::Spatial::area`]) reads a crop of a larger texture (a
+	/// fragment canvas) in place.
 	src_at:     [f32; 2],
 }
 
@@ -328,6 +330,20 @@ impl DispSpace {
 			src_at: [0.0; 2],
 		}
 	}
+}
+
+/// A registered filter's passes as planned ([`Canvas::custom_filter`]).
+struct CustomPass<'a> {
+	kind:   FilterKind,
+	params: &'a [[f32; 4]],
+	/// Data row of the filter's shape ([`NONE`] without one).
+	row:    u32,
+	/// `FParams::flags`: bit 0 clamps to the used extent, bit 1 marks an
+	/// A8 `aux`.
+	flags:  u32,
+	/// A spatial kind's plane mapping, and whether its first pass reads the
+	/// filter input (so a crop of it in place, from `src_at`).
+	space:  Option<(&'a DispSpace, bool)>,
 }
 
 /// Appends the passes of a surface drawing `segs` into `target`: one pass
@@ -742,8 +758,9 @@ struct LayerGeom {
 	destination_in: bool,
 	/// Filter margin, local px.
 	margin:         f32,
-	/// Union of the layer's snapshot warp targets (local px).
-	warp_target:    Option<Rect>,
+	/// Union of the layer's filters' output targets (local px,
+	/// [`crate::Spatial::target`]).
+	filter_target:  Option<Rect>,
 	/// Texels per local px.
 	scale:          f32,
 	/// Producer-chosen raster translation, wrapped into one texel.
@@ -799,15 +816,15 @@ fn layer_geom(
 	}
 	let margin = filter_margin(&layer.filters);
 	let mut content = full;
-	let warp_target = layer
+	let filter_target = layer
 		.filters
 		.iter()
 		.filter_map(|filter| match filter {
-			Filter::SnapshotWarp { target, .. } => Some(*target),
+			Filter::Custom { kind, params, .. } => kind.target(params),
 			_ => None,
 		})
 		.reduce(|a, b| a.union(&b));
-	if warp_target.is_none()
+	if filter_target.is_none()
 		&& let Some(v) = inverse_bounds(to_parent, visible)
 	{
 		content = content.intersect(&v.outset(margin));
@@ -815,10 +832,10 @@ fn layer_geom(
 	if content.is_empty() || (opacity <= 0.0 && !destination_in) {
 		return None;
 	}
-	let area = warp_target
+	let area = filter_target
 		.map_or(content, |target| content.union(&target))
 		.outset(margin);
-	let full_area = warp_target
+	let full_area = filter_target
 		.map_or(full, |target| full.union(&target))
 		.outset(margin);
 	let scale = layer_scale(layer, parent, device, &area, max);
@@ -831,7 +848,7 @@ fn layer_geom(
 		opacity,
 		destination_in,
 		margin,
-		warp_target,
+		filter_target,
 		scale,
 		offset,
 		need: texel_rect(&area, scale, phase, max),
@@ -965,7 +982,10 @@ fn slot_spacing(filters: &[Filter], scale: f32) -> (u32, u32) {
 		let sigma = match f {
 			Filter::Blur(s) => *s,
 			Filter::Displacement { pre_blur, .. } => *pre_blur,
-			Filter::AnalyticLens(lens) => lens.pre_blur,
+			Filter::Custom { kind, params, .. } => match kind.pre_blur(params) {
+				Some(sigma) => sigma,
+				None => continue,
+			},
 			_ => continue,
 		};
 		// The halvings `Canvas::blur` does (it stops at sigma 4).
@@ -1040,8 +1060,14 @@ fn project_bounds(m: &Mat4, r: &Rect) -> Option<Rect> {
 	out
 }
 
-/// Conservative spatial sampling margin in local px. Snapshot warps also
-/// require the union of the source and target rectangles (not a scalar margin).
+/// Tag of a registered paint kind's record (`Self::push_paint`): `[tag,
+/// kind, origin.xy]`, its data rows after it. No built-in paint record
+/// starts with a negative tag.
+const CUSTOM_PAINT: f32 = -1.0;
+
+/// Conservative spatial sampling margin in local px. Filters with an output
+/// target ([`crate::Spatial::target`]) also require the union of the source
+/// and target rectangles (not a scalar margin).
 pub fn filter_margin(filters: &[Filter]) -> f32 {
 	filters
 		.iter()
@@ -1053,22 +1079,12 @@ pub fn filter_margin(filters: &[Filter]) -> f32 {
 			Filter::Displacement { scale, pre_blur, .. } => {
 				3.0 * pre_blur.max(0.0) + scale.iter().fold(0.0_f32, |m, s| m.max(s.abs())) * 0.5
 			},
-			Filter::AnalyticLens(lens) => {
-				3.0 * lens.pre_blur.max(0.0) + lens.strength.iter().fold(0.0_f32, |m, s| m.max(s.abs()))
-			},
-			Filter::Ripple { amplitude, .. } => amplitude.abs(),
-			Filter::VariableBlur { sigma, .. } => 3.0 * sigma.max(0.0),
-			// Half a px more for the radius rounding to whole device px.
-			Filter::Outline { radius, .. } => radius.max(0.0) + 0.5,
+			Filter::Custom { kind, params, .. } => kind.margin(params).max(0.0),
 			Filter::ColorMatrix(_)
 			| Filter::LuminanceToAlpha
-			| Filter::Monochrome { .. }
-			| Filter::SnapshotWarp { .. }
-			| Filter::Dissolve { .. }
 			| Filter::Saturate(_)
 			| Filter::Brightness(_)
-			| Filter::Opacity(_)
-			| Filter::Melt { .. } => 0.0,
+			| Filter::Opacity(_) => 0.0,
 		})
 		.sum()
 }
@@ -1083,16 +1099,6 @@ fn saturate_rows(s: f32) -> [[f32; 5]; 4] {
 	]
 }
 
-/// [`Filter::Outline`]'s radius `radius` (logical px) in whole device px at
-/// `scale`, at most [`MAX_DILATE`].
-fn outline_px(radius: f32, scale: f32) -> i32 {
-	let px = (radius * scale).round();
-	if px.is_nan() {
-		return 0;
-	}
-	px.clamp(0.0, MAX_DILATE as f32) as i32
-}
-
 const fn diag(r: f32, g: f32, b: f32, a: f32) -> [[f32; 5]; 4] {
 	[[r, 0.0, 0.0, 0.0, 0.0], [0.0, g, 0.0, 0.0, 0.0], [0.0, 0.0, b, 0.0, 0.0], [
 		0.0, 0.0, 0.0, a, 0.0,
@@ -1105,7 +1111,7 @@ impl Canvas {
 	/// compositing the canvases of the fragments it references from `frags`
 	/// (`me`: the fragment this canvas draws, if any); returns the root
 	/// target. Reads the shared state only, except where `sh` grants write
-	/// access (SVG rasters and model renders, planned on the caller's
+	/// access (SVG rasters and render nodes, planned on the caller's
 	/// thread).
 	pub(crate) fn plan(
 		&mut self,
@@ -1120,8 +1126,9 @@ impl Canvas {
 		self.timings.created = 0;
 		self.timings.backdrops = 0;
 		self.missing = 0;
-		self.model_passes.clear();
 		self.turbulence_passes.clear();
+		#[cfg(feature = "custom-gpu")]
+		self.node_passes.clear();
 		self.path_tiles.begin();
 		// The last plan's instances and glyph runs stay readable for reuse.
 		std::mem::swap(&mut self.prims, &mut self.prev_prims);
@@ -1410,8 +1417,9 @@ impl Canvas {
 				Cmd::Image { rect, radii, image, opacity, sampling } => {
 					self.image(sh, scale, surf, moved(rect), *radii, image.0, *opacity, *sampling);
 				},
-				Cmd::Model { rect, radii, model, view, state } => {
-					self.plan_model(sh, surf, moved(rect), *radii, model, view, state);
+				#[cfg(feature = "custom-gpu")]
+				Cmd::Node { rect, radii, node } => {
+					self.plan_node(sh, surf, moved(rect), *radii, node);
 				},
 				Cmd::Mask { rect, mask, paint } => {
 					self.mask_prim(sh, scale, surf, moved(rect), mask.0, paint);
@@ -1509,6 +1517,9 @@ impl Canvas {
 	/// `paint`: [`Pipe::Prim`] for a retained path or under a path or
 	/// `ShapeSet` clip.
 	fn prim_pipe(&self, kind: u32, clip: u32, paint: u32) -> Pipe {
+		if let Some(kind) = self.custom_paint(paint) {
+			return Pipe::Paint(kind);
+		}
 		if kind != kind::PATH && self.pathless_clip(clip) {
 			match kind {
 				kind::RRECT if paint == NONE => Pipe::Rect,
@@ -1518,6 +1529,19 @@ impl Canvas {
 		} else {
 			Pipe::Prim
 		}
+	}
+
+	/// The registered kind of the paint record at data index `paint`
+	/// ([`Self::push_paint`]); `None` for a built-in paint or none.
+	fn custom_paint(&self, paint: u32) -> Option<PaintKind> {
+		if paint == NONE {
+			return None;
+		}
+		let header = self.data[paint as usize];
+		if header[0] != CUSTOM_PAINT {
+			return None;
+		}
+		PaintKind::from_id(header[1] as u16)
 	}
 
 	/// The narrowest pipeline that composites `comp` on `surf` with `pipe`'s
@@ -1879,20 +1903,6 @@ impl Canvas {
 				}
 				(base, PremulRgba::default())
 			},
-			Paint::ColorField(field) => {
-				let base = self.push_data(&[
-					[2.0, 0.0, 0.0, flag(field.tile.is_some())],
-					paint_tile(field.tile, origin),
-					paint_tile_meta(field.tile),
-				]);
-				let Some((count, bins)) = bins::push_field(&mut self.data, field, scale) else {
-					self.data.truncate(base as usize);
-					return (NONE, PremulRgba::default());
-				};
-				self.data[base as usize][1] = count as f32;
-				self.data[base as usize][2] = bins as f32;
-				(base, PremulRgba::default())
-			},
 			Paint::Mesh(mesh) => {
 				let base = self.push_data(&[
 					[3.0, 0.0, 0.0, flag(mesh.tile.is_some())],
@@ -1907,35 +1917,32 @@ impl Canvas {
 				self.data[base as usize][2] = bins as f32;
 				(base, PremulRgba::default())
 			},
-			Paint::Perimeter(perimeter) => {
-				match perimeter.stops.as_slice() {
-					[] => return (NONE, PremulRgba::default()),
-					[only] if tile_covers_plane(perimeter.tile) => {
-						return (NONE, only.color.clamp().premultiply());
-					},
-					_ => {},
-				}
-				let o = if perimeter.tile.is_some() {
-					[0.0; 2]
-				} else {
-					origin
+			Paint::Custom { kind, data, tile, offset } => {
+				let at = [origin[0] + offset[0], origin[1] + offset[1]];
+				let header = [CUSTOM_PAINT, f32::from(kind.id()), at[0], at[1]];
+				let base = self.push_data(&[header]);
+				let Some(encode) = kind.encode() else {
+					let (rows, rest) = data.as_chunks::<4>();
+					self.data.extend_from_slice(rows);
+					if !rest.is_empty() {
+						let mut last = [0.0; 4];
+						last[..rest.len()].copy_from_slice(rest);
+						self.data.push(last);
+					}
+					return (base, PremulRgba::default());
 				};
-				let rect = perimeter.rect.translate(o[0], o[1]);
-				let (r0, r1) = radii4(&perimeter.radii.clamped(&rect));
-				let base = self.push_data(&[
-					[4.0, perimeter.stops.len() as f32, perimeter.phase, flag(perimeter.tile.is_some())],
-					r4(&rect),
-					r0,
-					r1,
-					paint_tile(perimeter.tile, origin),
-					paint_tile_meta(perimeter.tile),
-				]);
-				let mut previous = 0.0_f32;
-				for stop in &perimeter.stops {
-					previous = stop.offset.max(previous);
-					self.push_data(&[[previous, 0.0, 0.0, 0.0], stop.color.clamp().premultiply().0]);
+				let mut record = PaintRecord::new(&mut self.data, data, origin, *tile, *offset, scale);
+				match encode(&mut record) {
+					PaintFill::Record => (base, PremulRgba::default()),
+					PaintFill::Solid(color) => {
+						self.data.truncate(base as usize);
+						(NONE, color.clamp().premultiply())
+					},
+					PaintFill::Nothing => {
+						self.data.truncate(base as usize);
+						(NONE, PremulRgba::default())
+					},
 				}
-				(base, PremulRgba::default())
 			},
 		}
 	}
@@ -2341,22 +2348,20 @@ impl Canvas {
 		}
 	}
 
-	/// Renders `model` at the surface's device scale (capped at the texture
+	/// Renders `node` at the surface's device scale (capped at the texture
 	/// size limit) when its rect can show, then composites the render like
 	/// an image clipped to `radii`.
-	fn plan_model(
+	#[cfg(feature = "custom-gpu")]
+	fn plan_node(
 		&mut self,
 		sh: &mut Access<'_>,
 		surf: &mut Surf,
 		rect: Rect,
 		radii: Radii,
-		model: &Arc<crate::Model>,
-		view: &crate::ModelView,
-		state: &crate::ModelState,
+		node: &crate::node::NodeRef,
 	) {
 		let scale = surf.scale;
-		if (model.is_empty() && state.background.is_none())
-			|| !(rect.w.is_finite() && rect.h.is_finite() && rect.w > 0.0 && rect.h > 0.0)
+		if !(rect.w.is_finite() && rect.h.is_finite() && rect.w > 0.0 && rect.h > 0.0)
 			|| !rect.outset(1.0 / scale).intersects(&surf.visible())
 		{
 			return;
@@ -2367,13 +2372,12 @@ impl Canvas {
 			((w * fit).round() as u32).clamp(1, sh.max_dim),
 			((h * fit).round() as u32).clamp(1, sh.max_dim),
 		];
-		// Canvases drawing models are planned with write access.
+		// Canvases drawing nodes are planned with write access.
 		let Some((shared, gpu)) = sh.write() else {
-			debug_assert!(false, "a model planned without write access to the shared state");
+			debug_assert!(false, "a render node planned without write access to the shared state");
 			return;
 		};
-		let Some(image) = self.render_model(shared, gpu, model, view, state, size, scale * fit)
-		else {
+		let Some(image) = self.render_node(shared, gpu, node, size, scale * fit) else {
 			return;
 		};
 		self.image(sh, scale, surf, rect, radii, image, 1.0, Sampling::Linear);
@@ -2572,7 +2576,7 @@ impl Canvas {
 			*cursor = self.hashes.end[at];
 			return;
 		};
-		let LayerGeom { opacity, destination_in, margin, warp_target, scale, offset, need, .. } =
+		let LayerGeom { opacity, destination_in, margin, filter_target, scale, offset, need, .. } =
 			geom;
 		let glyph_scale = layer
 			.raster_scale
@@ -2853,7 +2857,7 @@ impl Canvas {
 		};
 		for (b, h) in child_items {
 			let local = b.translate(dx, dy).outset(spread);
-			let local = warp_target
+			let local = filter_target
 				.map_or(local, |target| local.union(&target))
 				.intersect(&src);
 			if local.is_empty() {
@@ -3037,7 +3041,7 @@ impl Canvas {
 
 	/// Plans `layer` without a raster of its own when its only content is one
 	/// fragment reference drawn 1:1 and its only effects are opacity, a mask
-	/// and blurs confined to an area ([`Filter::VariableBlur`]'s `area`): the
+	/// and spatial filters confined to an area ([`crate::Spatial::area`]): the
 	/// fragment's canvas composites straight into `parent` under the layer's
 	/// mask down to the blurred band, and only the band gets a raster,
 	/// filtered from the canvas with the blurs' reach above it and kept
@@ -3071,7 +3075,7 @@ impl Canvas {
 			&& layer
 				.filters
 				.iter()
-				.all(|f| matches!(f, Filter::VariableBlur { area: Some(_), .. }));
+				.all(|f| matches!(f, Filter::Custom { kind, params, .. } if kind.area(params).is_some()));
 		if !plain || cx.me == Some(fragment.id) {
 			return false;
 		}
@@ -3105,7 +3109,7 @@ impl Canvas {
 			.filters
 			.iter()
 			.filter_map(|f| match f {
-				Filter::VariableBlur { area: Some(area), .. } => Some(to_canvas(area)),
+				Filter::Custom { kind, params, .. } => kind.area(params).map(|area| to_canvas(&area)),
 				_ => None,
 			})
 			.reduce(|a, b| a.union(&b))
@@ -3253,9 +3257,9 @@ impl Canvas {
 		let mut ops = Vec::new();
 		let map = layer.bounds.translate(-rect.x, -rect.y);
 		let mut space = DispSpace::identity(map, origin);
-		// The first blur pass reads the band's texels straight from the
-		// canvas (every filter here is a variable blur, see
-		// `plan_fragment_layer`), so no copy of them is made first.
+		// The first filter pass reads the band's texels straight from the
+		// canvas (every filter here has an area and reads crops in place,
+		// see `plan_fragment_layer`), so no copy of them is made first.
 		space.src_at = [(x0 - ax) as f32, (y0 - ay) as f32];
 		let canvas = Tex::Fragment(id);
 		let mut filtered = self.apply_filters(
@@ -3444,12 +3448,7 @@ impl Canvas {
 			let shares = !layer.backdrop.iter().any(|f| {
 				matches!(
 					f,
-					Filter::Displacement { .. }
-						| Filter::AnalyticLens(_)
-						| Filter::Ripple { .. }
-						| Filter::VariableBlur { .. }
-						| Filter::SnapshotWarp { .. }
-						| Filter::Dissolve { .. }
+					Filter::Displacement { .. } | Filter::Custom { .. }
 				)
 			}) && cell[0].max(cell[1]) <= sh.max_dim / 2;
 			let sig = shares.then(|| hash_of(&layer.backdrop[..]));
@@ -3751,53 +3750,12 @@ impl Canvas {
 			let noop = match *f {
 				Filter::Saturate(v) | Filter::Brightness(v) | Filter::Opacity(v) => v == 1.0,
 				Filter::Blur(s) => s * scale < 0.2,
-				Filter::Outline { radius, color } => {
-					outline_px(radius, scale) == 0 || color.0[3] <= 0.0
-				},
 				_ => false,
 			};
 			if noop {
 				continue;
 			}
-			let spatial = |mode| {
-				let mut p = FParams::new(mode);
-				p.v[0] = space.inv;
-				p.v[1] = [space.t[0], space.t[1], 0.0, 0.0];
-				p.v[2] = space.fwd;
-				p.v[3] = r4(&space.map);
-				p.v[5] = [space.tex_origin[0], space.tex_origin[1], scale, 0.0];
-				p.v[6] = [space.origin[0], space.origin[1], ext[0] as f32, ext[1] as f32];
-				for (row, column) in p.v[8..11]
-					.iter_mut()
-					.zip(space.unproject.to_cols_array_2d())
-				{
-					*row = [column[0], column[1], column[2], 0.0];
-				}
-				for (row, column) in p.v[11..14].iter_mut().zip(space.project.to_cols_array_2d()) {
-					*row = [column[0], column[1], column[2], 0.0];
-				}
-				p
-			};
-			// The shared geometry is borrowed; scalar-only variants below remain
-			// cheap copies without cloning a retained shape on every filter step.
-			if let Filter::AnalyticLens(lens) = f {
-				let src =
-					self.blur(sh, device, cur, ext, lens.pre_blur.max(0.0) * scale, clamp, ops, release);
-				let mut p = spatial(fmode::ANALYTIC_LENS);
-				p.n = self.push_shape(&lens.shape, [0.0; 2]) as i32;
-				p.v[4] = [lens.strength[0], lens.strength[1], lens.strength[2], lens.band.max(0.0)];
-				let next = self.filter_op(sh, device, ext, p, src, Tex::Dummy, ops);
-				if release && src != cur {
-					self.release(src);
-				}
-				if release && cur != input {
-					self.release(cur);
-				}
-				cur = next;
-				continue;
-			}
 			let next = match *f {
-				Filter::AnalyticLens(_) => unreachable!("analytic geometry handled above"),
 				Filter::ColorMatrix(rows) => self.color_matrix(sh, device, cur, ext, rows, ops),
 				Filter::LuminanceToAlpha => self.filter_op(
 					sh,
@@ -3808,74 +3766,6 @@ impl Canvas {
 					Tex::Dummy,
 					ops,
 				),
-				Filter::Monochrome { ink, knockout, stroke } => {
-					let mut p = FParams::new(fmode::MONOCHROME);
-					p.n = outline_px(stroke, scale);
-					p.v[0] = ink.clamp().premultiply().0;
-					p.v[1][0] = knockout.clamp(0.0, 1.0);
-					p.v[2] = [ext[0] as f32, ext[1] as f32, 0.0, 0.0];
-					if p.n == 0 {
-						self.filter_op(sh, device, ext, p, cur, Tex::Dummy, ops)
-					} else {
-						// The square window's least alpha, separably: each
-						// row's least first, then MONOCHROME's column of them.
-						let mut h = FParams::new(fmode::DILATE);
-						h.n = p.n;
-						h.v[0] = [1.0, 0.0, ext[0] as f32, ext[1] as f32];
-						h.flags = 8;
-						let rows = self.filter_op(sh, device, ext, h, cur, Tex::Dummy, ops);
-						let out = self.filter_op(sh, device, ext, p, cur, rows, ops);
-						if release {
-							self.release(rows);
-						}
-						out
-					}
-				},
-				Filter::Ripple { center, time, amplitude, frequency, decay, speed } => {
-					let mut p = spatial(fmode::RIPPLE);
-					p.v[4] = [center[0], center[1], time, amplitude];
-					p.v[7] = [frequency, decay.max(0.0), speed, 0.0];
-					self.filter_op(sh, device, ext, p, cur, Tex::Dummy, ops)
-				},
-				Filter::VariableBlur { mask, sigma, .. } => {
-					let Some(image) = sh.images.get(&mask.0) else {
-						continue;
-					};
-					let mut p = spatial(fmode::VARIABLE_BLUR);
-					p.flags = u32::from(clamp);
-					p.v[4] = [sigma.max(0.0), flag(image.a8), 1.0, 0.0];
-					// The horizontal pass reads the input in place, from
-					// `src_at` on; the vertical one reads its own result.
-					if cur == input {
-						p.v[7] = [space.src_at[0], space.src_at[1], 0.0, 0.0];
-					}
-					let horizontal = self.filter_op(sh, device, ext, p, cur, Tex::Image(mask.0), ops);
-					p.v[4][2] = 0.0;
-					p.v[4][3] = 1.0;
-					p.v[7] = [0.0; 4];
-					let next = self.filter_op(sh, device, ext, p, horizontal, Tex::Image(mask.0), ops);
-					if release {
-						self.release(horizontal);
-					}
-					next
-				},
-				Filter::SnapshotWarp { progress, target, curvature } => {
-					let mut p = spatial(fmode::SNAPSHOT_WARP);
-					p.v[4] = r4(&target);
-					p.v[7][0] = progress.clamp(0.0, 1.0);
-					p.v[7][1] = if curvature.is_finite() {
-						curvature
-					} else {
-						0.35
-					};
-					self.filter_op(sh, device, ext, p, cur, Tex::Dummy, ops)
-				},
-				Filter::Dissolve { progress, seed } => {
-					let mut p = spatial(fmode::DISSOLVE);
-					p.n = i32::from_ne_bytes(seed.to_ne_bytes());
-					p.v[4][0] = progress.clamp(0.0, 1.0);
-					self.filter_op(sh, device, ext, p, cur, Tex::Dummy, ops)
-				},
 				Filter::Blur(s) => self.blur(sh, device, cur, ext, s * scale, clamp, ops, release),
 				Filter::Saturate(s) => self.color_matrix(sh, device, cur, ext, saturate_rows(s), ops),
 				Filter::Brightness(b) => {
@@ -3886,9 +3776,6 @@ impl Canvas {
 				},
 				Filter::DropShadow { offset, sigma, color } => {
 					self.drop_shadow(sh, device, cur, ext, offset, sigma, color, scale, ops, release)
-				},
-				Filter::Outline { radius, color } => {
-					self.outline(sh, device, cur, ext, outline_px(radius, scale), color, ops, release)
 				},
 				Filter::Displacement { map, scale: s, pre_blur } => {
 					if !sh.images.contains_key(&map.0) {
@@ -3911,17 +3798,42 @@ impl Canvas {
 						params,
 						src,
 						aux: Tex::Image(map.0),
+						kind: None,
 					});
 					if release && src != cur {
 						self.release(src);
 					}
 					out
 				},
-				Filter::Melt { progress, column, seed } => {
-					let mut p = FParams::new(fmode::MELT);
-					p.n = i32::from_ne_bytes(seed.to_ne_bytes());
-					p.v[0] = [progress, (column * scale).max(1.0), ext[1] as f32, 0.0];
-					self.filter_op(sh, device, ext, p, cur, Tex::Dummy, ops)
+				Filter::Custom { kind, ref params, aux, ref shape } => {
+					let (aux, a8) = match aux {
+						Some(image) => match sh.images.get(&image.0) {
+							Some(entry) => (Tex::Image(image.0), entry.a8),
+							None => continue,
+						},
+						None => (cur, false),
+					};
+					// A spatial kind's pre-blur feeds its first pass.
+					let src = match kind.pre_blur(params) {
+						Some(sigma) => {
+							self.blur(sh, device, cur, ext, sigma.max(0.0) * scale, clamp, ops, release)
+						},
+						None => cur,
+					};
+					let row = shape.as_ref().map_or(NONE, |s| self.push_shape(s, [0.0; 2]));
+					let pass = CustomPass {
+						kind,
+						params,
+						row,
+						flags: u32::from(clamp && kind.spatial().is_some_and(|s| s.clamp))
+							| (u32::from(a8) << 1),
+						space: kind.spatial().map(|_| (space, src == input)),
+					};
+					let next = self.custom_filter(sh, device, &pass, scale, src, aux, ext, ops, release);
+					if release && src != cur {
+						self.release(src);
+					}
+					next
 				},
 			};
 			if release && next != cur && cur != input {
@@ -3975,8 +3887,77 @@ impl Canvas {
 	) -> Tex {
 		let target = Tex::Pool(self.acquire(sh, device, ext[0], ext[1]));
 		let params = self.push_fparams(p);
-		ops.push(Op::Filter { target, extent: ext, params, src, aux });
+		ops.push(Op::Filter { target, extent: ext, params, src, aux, kind: None });
 		target
+	}
+
+	/// The passes of `custom` over `src` (extent `ext`, `scale` device px
+	/// per logical px), each reading the one before and `aux`. With
+	/// `release`, intermediate results return to the pool once read (only
+	/// when `ops` runs in planning order).
+	fn custom_filter(
+		&mut self,
+		sh: &Shared,
+		device: &wgpu::Device,
+		custom: &CustomPass<'_>,
+		scale: f32,
+		src: Tex,
+		aux: Tex,
+		ext: [u32; 2],
+		ops: &mut Vec<Op>,
+		release: bool,
+	) -> Tex {
+		let kind = custom.kind;
+		let mut p = FParams::new(fmode::CUSTOM);
+		p.flags = custom.flags;
+		p.row = custom.row;
+		let mut src_at = [0.0; 2];
+		if let Some((space, in_place)) = custom.space {
+			p.v[0] = space.inv;
+			p.v[1] = [space.t[0], space.t[1], 0.0, 0.0];
+			p.v[2] = space.fwd;
+			p.v[3] = r4(&space.map);
+			p.v[5] = [space.tex_origin[0], space.tex_origin[1], scale, 0.0];
+			p.v[6] = [space.origin[0], space.origin[1], ext[0] as f32, ext[1] as f32];
+			for (row, column) in p.v[8..11]
+				.iter_mut()
+				.zip(space.unproject.to_cols_array_2d())
+			{
+				*row = [column[0], column[1], column[2], 0.0];
+			}
+			for (row, column) in p.v[11..14].iter_mut().zip(space.project.to_cols_array_2d()) {
+				*row = [column[0], column[1], column[2], 0.0];
+			}
+			for (at, param) in [4, 7].into_iter().zip(custom.params.iter().take(MAX_SPATIAL_PARAMS)) {
+				p.v[at] = *param;
+			}
+			if in_place {
+				src_at = space.src_at;
+			}
+		} else {
+			for (v, param) in p.v.iter_mut().zip(custom.params.iter().take(MAX_FILTER_PARAMS)) {
+				*v = *param;
+			}
+		}
+		p.v[MAX_FILTER_PARAMS] = [ext[0] as f32, ext[1] as f32, scale, f32::from(kind.passes())];
+		let mut cur = src;
+		for pass in 0..kind.passes() {
+			p.n = i32::from(pass);
+			// Only the first pass reads the input, in place from `src_at` on.
+			if custom.space.is_some() {
+				let at = if pass == 0 { src_at } else { [0.0; 2] };
+				p.v[1][2] = at[0];
+				p.v[1][3] = at[1];
+			}
+			let target = Tex::Pool(self.acquire(sh, device, ext[0], ext[1]));
+			let params = self.push_fparams(p);
+			ops.push(Op::Filter { target, extent: ext, params, src: cur, aux, kind: Some(kind) });
+			if release && cur != src {
+				self.release(cur);
+			}
+			cur = target;
+		}
+		cur
 	}
 
 	/// Applies color matrix `rows` (four rows of RGBA weights and a bias, on
@@ -4212,34 +4193,6 @@ impl Canvas {
 		}
 		out
 	}
-
-	/// Sticker outline: `src`'s alpha dilated by `radius` device px (a
-	/// horizontal then a vertical max pass), filled with `color`, under
-	/// `src`.
-	fn outline(
-		&mut self,
-		sh: &Shared,
-		device: &wgpu::Device,
-		src: Tex,
-		ext: [u32; 2],
-		radius: i32,
-		color: Rgba,
-		ops: &mut Vec<Op>,
-		release: bool,
-	) -> Tex {
-		let mut p = FParams::new(fmode::DILATE);
-		p.n = radius;
-		p.v[0] = [1.0, 0.0, ext[0] as f32, ext[1] as f32];
-		let rows = self.filter_op(sh, device, ext, p, src, Tex::Dummy, ops);
-		p.v[0][..2].copy_from_slice(&[0.0, 1.0]);
-		p.v[1] = color.clamp().premultiply().0;
-		p.flags = 4;
-		let out = self.filter_op(sh, device, ext, p, rows, src, ops);
-		if release {
-			self.release(rows);
-		}
-		out
-	}
 }
 
 #[cfg(test)]
@@ -4378,8 +4331,14 @@ mod tests {
 	#[test]
 	fn surfaces_keep_every_needed_clear() {
 		let target = Tex::Pool(0);
-		let filter =
-			|src| Op::Filter { target: Tex::Pool(3), extent: [4, 4], params: 0, src, aux: Tex::Dummy };
+		let filter = |src| Op::Filter {
+			target: Tex::Pool(3),
+			extent: [4, 4],
+			params: 0,
+			src,
+			aux: Tex::Dummy,
+			kind: None,
+		};
 		// Backdrop work reading the target first: the clear runs before it.
 		let mut ops = Vec::new();
 		let segs = vec![Seg::Ops(vec![filter(target)]), Seg::Draws(draws(Tex::Dummy))];

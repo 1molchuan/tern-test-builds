@@ -3,9 +3,11 @@
 //! gradient-rim mask idiom (painted as a ring), `background-clip: text` paint,
 //! and `mask-image` gradients as layer masks.
 
-use super::{emit::Emitter, geometry::BoxGeom};
+use std::cell::Cell;
+
+use super::{PaintCx, emit::Emitter, geometry::BoxGeom};
 use crate::{
-	ComputedStyle,
+	ComputedStyle, NodeId,
 	css::{
 		self, BgRepeat, BgSize, ColorStop, Image, Keyword, Length, Position, Property, RepeatStyle,
 		Value,
@@ -109,16 +111,17 @@ fn geometry<'a>(
 				&g.stops[..],
 			))
 		},
-		Image::None | Image::Url(_) | Image::ColorField(_) | Image::Mesh(_) | Image::Perimeter(_) => {
-			None
-		},
+		Image::None
+		| Image::Url(_)
+		| Image::Registered { .. }
+		| Image::Paint { .. } => None,
 	}
 }
 
 /// Resolves stop positions to offsets along a gradient of length `len`
 /// (CSS Images 3 §3.4.3: missing ends are 0 / 1, positions never decrease,
 /// missing runs spread evenly).
-pub(super) fn stops(list: &[ColorStop], len: f32, style: &ComputedStyle, out: &mut Vec<gfx::Stop>) {
+pub fn stops(list: &[ColorStop], len: f32, style: &ComputedStyle, out: &mut Vec<gfx::Stop>) {
 	out.clear();
 	let cx = style.length_context(len);
 	let count = list.len();
@@ -170,11 +173,11 @@ pub(super) fn stops(list: &[ColorStop], len: f32, style: &ComputedStyle, out: &m
 	);
 }
 
-/// A gradient image as a paint over a `w`×`h` box (geometry relative to its
-/// top-left).
+/// A gradient image (or a registered image function's paint) as a paint
+/// over a `w`×`h` box (geometry relative to its top-left).
 pub fn gradient_paint(image: &Image, w: f32, h: f32, style: &ComputedStyle) -> Option<gfx::Paint> {
-	if let Some(paint) = super::native::paint(image, w, h, style) {
-		return Some(paint);
+	if let Image::Registered { id, args } = image {
+		return super::functions::image(style, *id, args, [w, h]);
 	}
 	let (geo, list) = geometry(image, w, h, style)?;
 	let mut out = Vec::with_capacity(list.len());
@@ -211,45 +214,6 @@ fn gradient_mask(image: &Image, w: f32, h: f32, style: &ComputedStyle) -> Option
 			gfx::Mask::Radial { center, radius, stops: alpha(&out), repeating }
 		},
 	})
-}
-
-/// Moves a paint's geometry by `(dx, dy)`.
-pub fn offset(paint: &mut gfx::Paint, dx: f32, dy: f32) {
-	match paint {
-		gfx::Paint::Solid(_) => {},
-		gfx::Paint::Linear(g) => {
-			g.start = [g.start[0] + dx, g.start[1] + dy];
-			g.end = [g.end[0] + dx, g.end[1] + dy];
-		},
-		gfx::Paint::Radial(g) => g.center = [g.center[0] + dx, g.center[1] + dy],
-		gfx::Paint::ColorField(g) => {
-			for a in std::sync::Arc::make_mut(&mut g.anchors) {
-				a.position[0] += dx;
-				a.position[1] += dy;
-			}
-		},
-		gfx::Paint::Mesh(g) => {
-			for v in std::sync::Arc::make_mut(&mut g.vertices) {
-				v.position[0] += dx;
-				v.position[1] += dy;
-			}
-		},
-		gfx::Paint::Perimeter(g) => g.rect = g.rect.translate(dx, dy),
-		gfx::Paint::SvgGradient(g) => std::sync::Arc::make_mut(g).translate(dx, dy),
-	}
-}
-
-/// Sets a gradient paint's tiling.
-fn set_tile(paint: &mut gfx::Paint, tile: gfx::Tile) {
-	match paint {
-		gfx::Paint::Solid(_) => {},
-		gfx::Paint::Linear(g) => g.tile = Some(tile),
-		gfx::Paint::Radial(g) => g.tile = Some(tile),
-		gfx::Paint::ColorField(g) => g.tile = Some(tile),
-		gfx::Paint::Mesh(g) => g.tile = Some(tile),
-		gfx::Paint::Perimeter(g) => g.tile = Some(tile),
-		gfx::Paint::SvgGradient(_) => unreachable!("CSS backgrounds use CSS gradient paints"),
-	}
 }
 
 /// Layer `i` of a comma-separated keyword list property.
@@ -394,8 +358,9 @@ fn tile_layout(
 	Some(gfx::Tile { origin, size, repeat, spacing })
 }
 
-/// Paints `background-color` and every image layer not clipped to text.
-pub fn paint_background(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) {
+/// Paints `background-color` and every image layer not clipped to text of
+/// `node` (styled `style`).
+pub fn paint_background(e: &mut Emitter<'_>, node: NodeId, style: &ComputedStyle, g: &BoxGeom) {
 	paint_color(e, style, g, 1.0);
 	let list = images(style, Property::BackgroundImage);
 	for (i, image) in list.iter().enumerate().rev() {
@@ -403,7 +368,7 @@ pub fn paint_background(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom)
 		if clip == Keyword::Text || *image == Image::None {
 			continue;
 		}
-		paint_layer(e, style, g, i, image, clip);
+		paint_layer(e, node, style, g, i, image, clip);
 	}
 }
 
@@ -423,6 +388,7 @@ pub fn paint_color(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom, opac
 /// Paints one background image layer.
 fn paint_layer(
 	e: &mut Emitter<'_>,
+	node: NodeId,
 	style: &ComputedStyle,
 	g: &BoxGeom,
 	i: usize,
@@ -451,16 +417,33 @@ fn paint_layer(
 		return;
 	};
 	let at = tile.origin;
+	let tile_rect = gfx::Rect::new(at[0], at[1], tile.size[0], tile.size[1]);
+	if let Image::Paint { source, args } = image {
+		if let Some(paint) = super::functions::paint_source(*source) {
+			e.scene.push_clip(clip, clip_radii);
+			paint_source(e, node, style, g, tile_rect, paint, args);
+			e.scene.pop_clip();
+		}
+		return;
+	}
 	let Some(mut paint) = gradient_paint(image, tile.size[0], tile.size[1], style) else {
 		return;
 	};
-	let tile_rect = gfx::Rect::new(at[0], at[1], tile.size[0], tile.size[1]);
+	if matches!(paint, gfx::Paint::SvgGradient(_)) {
+		// An SVG gradient a registered image function makes lies relative
+		// to what it fills: one tile, clipped. Registered paint kinds tile
+		// and move like gradients below.
+		e.scene.push_clip(clip, clip_radii);
+		e.scene.fill(tile_rect, gfx::Radii::ZERO, &paint);
+		e.scene.pop_clip();
+		return;
+	}
 	let covers = tile_rect.x <= clip.x + 0.01
 		&& tile_rect.y <= clip.y + 0.01
 		&& tile_rect.right() >= clip.right() - 0.01
 		&& tile_rect.bottom() >= clip.bottom() - 0.01;
 	if covers {
-		offset(&mut paint, at[0] - clip.x, at[1] - clip.y);
+		paint.translate(at[0] - clip.x, at[1] - clip.y);
 		e.scene.fill(clip, clip_radii, &paint);
 		return;
 	}
@@ -478,7 +461,7 @@ fn paint_layer(
 		return;
 	}
 	tile.origin = [at[0] - rect.x, at[1] - rect.y];
-	set_tile(&mut paint, tile);
+	paint.set_tile(tile);
 	if rect == clip {
 		e.scene.fill(rect, clip_radii, &paint);
 	} else if clip_radii.is_zero() {
@@ -487,6 +470,50 @@ fn paint_layer(
 		e.scene.push_clip(clip, clip_radii);
 		e.scene.fill(rect, gfx::Radii::ZERO, &paint);
 		e.scene.pop_clip();
+	}
+}
+
+/// Runs paint source `paint` with `args` for `node`'s layer whose tile is
+/// `tile` (one tile; the caller clips), noting the frames it asks for as a
+/// painter's are.
+fn paint_source(
+	e: &mut Emitter<'_>,
+	node: NodeId,
+	style: &ComputedStyle,
+	g: &BoxGeom,
+	tile: gfx::Rect,
+	paint: super::functions::PaintSource,
+	args: &[Value],
+) {
+	let animate = Cell::new(false);
+	let wake = Cell::new(None);
+	let mut cx = PaintCx {
+		scene: &mut *e.scene,
+		node,
+		origin: [g.border.x, g.border.y],
+		content: tile,
+		style,
+		scale: e.scale,
+		now: e.now,
+		doc: e.doc,
+		fonts: &mut *e.fonts,
+		gpu: e.gpu,
+		renderer: &mut *e.renderer,
+		masks: &mut *e.masks,
+		frame: e.frame,
+		animate: &animate,
+		wake: &wake,
+		view: None,
+		snap: e.snap,
+	};
+	paint(&mut cx, args);
+	let wake = wake.get();
+	if animate.get() || wake.is_some_and(|at| at <= e.now) {
+		e.timed.push(node);
+		e.animating = true;
+	} else if let Some(at) = wake {
+		e.wakes.retain(|&(n, _)| n != node);
+		e.wakes.push((node, at));
 	}
 }
 
@@ -608,7 +635,7 @@ pub fn text_paint(style: &ComputedStyle, g: &BoxGeom) -> Option<gfx::Paint> {
 		let Some(mut paint) = gradient_paint(image, tile.size[0], tile.size[1], style) else {
 			continue;
 		};
-		set_tile(&mut paint, tile);
+		paint.set_tile(tile);
 		return Some(paint);
 	}
 	let bottom = list.len().max(1) - 1;

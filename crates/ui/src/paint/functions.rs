@@ -1,0 +1,315 @@
+//! What apps and effect crates register with what painting makes of it:
+//! filter functions ([`register_filter_fn`]), image functions
+//! ([`register_image_fn`]), the paint sources CSS `paint()` names
+//! ([`register_paint_source`]) and an analytic layer shape
+//! ([`register_layer_shape`]). Each function registers its grammar with css
+//! and its paint half here, indexed by the css id; lookups at paint read
+//! without locks.
+
+use std::sync::OnceLock;
+
+use crate::{
+	ComputedStyle, Document, NodeId, PaintCx,
+	css::{
+		self, FilterFnId, ImageFnId, MAX_REGISTERED_FUNCTIONS, PaintSourceId, ParseArgs, Property,
+		Value,
+	},
+	gfx, text as txt,
+};
+
+/// Pushes the filters a registered filter function draws for its arguments
+/// in `cx` onto the list (none leaves the content as is).
+pub type FilterToGfx = fn(&mut FilterCx<'_>, &[Value], &mut Vec<gfx::Filter>);
+
+/// Whether a registered filter function's arguments change anything for
+/// an element styled so (an inactive one takes no layer).
+pub type FilterActive = fn(&ComputedStyle, &[Value]) -> bool;
+
+/// The bounds (border-box px) a registered filter function's output reaches
+/// for an element styled so, of the size given, whose input reaches the
+/// bounds given.
+pub type FilterReach = fn(&ComputedStyle, &[Value], [f32; 2], gfx::Rect) -> gfx::Rect;
+
+/// What a registered image function paints over a tile of a size (CSS px),
+/// its geometry relative to the tile's top-left; `None` paints nothing.
+pub type ImageToGfx = fn(&ComputedStyle, &[Value], [f32; 2]) -> Option<gfx::Paint>;
+
+/// A paint source: draws a `paint()` image into [`PaintCx::content`] (the
+/// image's tile in the layer's positioning area, clipped to its painting
+/// area) from `paint()`'s arguments.
+pub type PaintSource = fn(&mut PaintCx<'_>, &[Value]);
+
+/// A filter function to register ([`register_filter_fn`]).
+#[derive(Clone, Copy, Debug)]
+pub struct FilterFnDesc {
+	/// The CSS name (lowercase): `filter` and `backdrop-filter` accept
+	/// `name(…)`.
+	pub name:    &'static str,
+	/// Reads its arguments ([`css::register_filter_fn`]).
+	pub parse:   ParseArgs,
+	/// What it draws.
+	pub to_gfx:  FilterToGfx,
+	/// Whether it changes anything; `None`: always.
+	pub active:  Option<FilterActive>,
+	/// Whether, when active, it works in the element's border-box space
+	/// (its geometry relative to the box): the element's layer then draws in
+	/// local coordinates, as a transformed one does.
+	pub spatial: bool,
+	/// How far its output reaches past its input; `None`: not past it.
+	pub reach:   Option<FilterReach>,
+	/// Whether its output can land anywhere relative to the box, so paint
+	/// culling keeps no bound on the element's ink.
+	pub escapes: bool,
+}
+
+/// The paint half of a registered filter function.
+#[derive(Clone, Copy)]
+pub(crate) struct FilterPaint {
+	/// [`FilterFnDesc::to_gfx`].
+	pub to_gfx:  FilterToGfx,
+	/// [`FilterFnDesc::active`].
+	pub active:  Option<FilterActive>,
+	/// [`FilterFnDesc::spatial`].
+	pub spatial: bool,
+	/// [`FilterFnDesc::reach`].
+	pub reach:   Option<FilterReach>,
+	/// [`FilterFnDesc::escapes`].
+	pub escapes: bool,
+}
+
+impl FilterPaint {
+	/// Whether it changes anything for `style` with `args`.
+	pub fn active(&self, style: &ComputedStyle, args: &[Value]) -> bool {
+		self.active.is_none_or(|active| active(style, args))
+	}
+}
+
+/// An element's analytic layer shape, from one registrant
+/// ([`register_layer_shape`]): the element's content, backdrop and refraction
+/// clip to it.
+#[derive(Clone, Copy, Debug)]
+pub struct LayerShape {
+	/// Whether a computed style has a shape; asked once per style.
+	pub has:    fn(&ComputedStyle) -> bool,
+	/// The shape over a border box of the size given, in border-box px
+	/// (asked only for styles [`Self::has`] accepts).
+	pub shape:  fn(&ComputedStyle, [f32; 2]) -> Option<gfx::ShapeSet>,
+	/// Its extent over a border box of the size given, without building
+	/// geometry.
+	pub bounds: fn(&ComputedStyle, [f32; 2]) -> Option<gfx::Rect>,
+	/// Whether two styles declare the same shape (relative lengths aside),
+	/// so a cached one built for the first still holds for the second.
+	pub same:   fn(&ComputedStyle, &ComputedStyle) -> bool,
+}
+
+/// Where a registered filter function draws: the filtered element, its
+/// layer, and the GPU resources a filter may keep for it.
+pub struct FilterCx<'a> {
+	/// The document.
+	pub doc:      &'a Document,
+	/// The filtered element.
+	pub node:     NodeId,
+	/// Its computed style.
+	pub style:    &'a ComputedStyle,
+	/// `filter` or `backdrop-filter`.
+	pub property: Property,
+	/// The function's index in that list.
+	pub index:    usize,
+	/// The element's border-box size (CSS px).
+	pub size:     [f32; 2],
+	/// The bounds of what the filter takes, in border-box px.
+	pub bounds:   gfx::Rect,
+	/// Texels per CSS px of the layer's raster.
+	pub scale:    f32,
+	pub(super) function: FilterFnId,
+	pub(super) scene:    &'a mut gfx::Scene,
+	pub(super) fonts:    &'a mut txt::FontSystem,
+	pub(super) gpu:      &'a gfx::Gpu,
+	pub(super) renderer: &'a mut gfx::Renderer,
+	pub(super) urls:     &'a mut super::svg_image::UrlCache,
+	pub(super) frame:    u64,
+}
+
+/// A texture a filter renders for its element ([`FilterCx::texture`]).
+pub struct Texture {
+	/// What it draws, in texture px over [`Self::scale`].
+	pub scene: gfx::Scene,
+	/// Its size in texels.
+	pub size:  [u32; 2],
+	/// Texels per px of `scene`.
+	pub scale: f32,
+}
+
+impl FilterCx<'_> {
+	/// Whether the document prefers reduced motion.
+	pub fn reduced_motion(&self) -> bool {
+		self.doc.reduced_motion
+	}
+
+	/// The element's analytic layer shape ([`register_layer_shape`]), else
+	/// its rounded border box as one; built once and kept while its style
+	/// and size hold.
+	pub fn shape(&self) -> gfx::ShapeSet {
+		super::filters::cached_shape(self.doc, self.node, self.style, self.size[0], self.size[1])
+	}
+
+	/// The paint an `<image>` (a gradient or registered image function)
+	/// makes over a box of `size`, its geometry relative to the box.
+	pub fn image_paint(&self, image: &css::Image, size: [f32; 2]) -> Option<gfx::Paint> {
+		super::background::gradient_paint(image, size[0], size[1], self.style)
+	}
+
+	/// Draws URL image `url` (`data:`, `file://`, a local path) into `rect`
+	/// of `scene`; false when it cannot load.
+	pub fn draw_url(
+		&mut self,
+		url: &str,
+		scene: &mut gfx::Scene,
+		rect: gfx::Rect,
+		sampling: gfx::Sampling,
+	) -> bool {
+		let Some(image) = self.urls.get(url, self.gpu, self.renderer, self.frame) else {
+			return false;
+		};
+		image.draw(scene, rect, sampling);
+		true
+	}
+
+	/// A texture kept for this filter of the element while `key` holds:
+	/// the one rendered for an equal key at an earlier paint, else the
+	/// one `build` describes, rendered now (the old one released). Scenes
+	/// drawing it retain it; the element's removal or a style that no longer
+	/// has this function here releases it.
+	pub fn texture<K: PartialEq + 'static>(
+		&mut self,
+		key: K,
+		build: impl FnOnce(&mut Self) -> Option<Texture>,
+	) -> Option<gfx::ImageId> {
+		let (property, index, function) = (self.property, self.index, self.function);
+		{
+			let n = self.doc.node(self.node);
+			let mut cache = n.paint.native.borrow_mut();
+			if let Some(id) = cache.texture(property, index, &key, self.scene) {
+				return Some(id);
+			}
+		}
+		let texture = build(self)?;
+		let id = self.renderer.render_to_texture(
+			self.gpu,
+			&texture.scene,
+			&mut crate::frame::GlyphSource { fonts: &mut *self.fonts },
+			texture.size[0],
+			texture.size[1],
+			texture.scale,
+			stencil_color::Rgba::TRANSPARENT,
+		);
+		let lease = self.renderer.retire_image_on_drop(id);
+		let id = lease.id();
+		self.scene.retain_image(&lease);
+		self
+			.doc
+			.node(self.node)
+			.paint
+			.native
+			.borrow_mut()
+			.keep(property, index, function, std::rc::Rc::new(key), lease);
+		Some(id)
+	}
+}
+
+/// Registered filter functions' paint halves, by css id.
+static FILTERS: [OnceLock<FilterPaint>; MAX_REGISTERED_FUNCTIONS] =
+	[const { OnceLock::new() }; MAX_REGISTERED_FUNCTIONS];
+/// Registered image functions' paint halves, by css id.
+static IMAGES: [OnceLock<ImageToGfx>; MAX_REGISTERED_FUNCTIONS] =
+	[const { OnceLock::new() }; MAX_REGISTERED_FUNCTIONS];
+/// Registered paint sources, by css id.
+static PAINTS: [OnceLock<PaintSource>; MAX_REGISTERED_FUNCTIONS] =
+	[const { OnceLock::new() }; MAX_REGISTERED_FUNCTIONS];
+/// The registered layer shape.
+static SHAPE: OnceLock<LayerShape> = OnceLock::new();
+
+/// Registers a CSS filter function (`filter`, `backdrop-filter`): `name(…)`
+/// parses with its grammar ([`css::register_filter_fn`]) and paints as
+/// the filters it draws, which also size the element's layer and damage
+/// ([`gfx::filter_margin`], [`FilterFnDesc::reach`]). Apps call this at
+/// boot, before any stylesheet uses it.
+///
+/// # Panics
+/// As [`css::register_filter_fn`].
+pub fn register_filter_fn(desc: FilterFnDesc) -> FilterFnId {
+	let FilterFnDesc { name, parse, to_gfx, active, spatial, reach, escapes } = desc;
+	let id = css::register_filter_fn(name, parse);
+	if FILTERS[id.index()]
+		.set(FilterPaint { to_gfx, active, spatial, reach, escapes })
+		.is_err()
+	{
+		unreachable!("css hands out each filter function id once");
+	}
+	id
+}
+
+/// Registers a CSS image function (`background-image` layers and the
+/// like): `name(…)` parses with `parse` ([`css::register_image_fn`]) and
+/// paints each tile as the paint `to_gfx` makes of it. Apps call this at
+/// boot, before any stylesheet uses it.
+///
+/// # Panics
+/// As [`css::register_image_fn`].
+pub fn register_image_fn(name: &'static str, parse: ParseArgs, to_gfx: ImageToGfx) -> ImageFnId {
+	let id = css::register_image_fn(name, parse);
+	if IMAGES[id.index()].set(to_gfx).is_err() {
+		unreachable!("css hands out each image function id once");
+	}
+	id
+}
+
+/// Registers a paint source: a `background-image` layer `paint(name[,
+/// <arg>]*)` runs `paint` for the boxes that use it, and only those
+/// ([`css::register_paint_name`]). Apps call this at boot, before any
+/// stylesheet uses it.
+///
+/// # Panics
+/// As [`css::register_paint_name`].
+pub fn register_paint_source(name: &'static str, paint: PaintSource) -> PaintSourceId {
+	let id = css::register_paint_name(name);
+	if PAINTS[id.index()].set(paint).is_err() {
+		unreachable!("css hands out each paint source id once");
+	}
+	id
+}
+
+/// Registers the analytic layer shape elements may clip to. Effect crates
+/// call this at boot, before the first [`Document`] paints.
+///
+/// # Panics
+/// When a shape is registered already.
+pub fn register_layer_shape(shape: LayerShape) {
+	assert!(SHAPE.set(shape).is_ok(), "a layer shape is registered already");
+}
+
+/// The paint half of registered filter function `id`.
+pub(crate) fn filter(id: FilterFnId) -> Option<&'static FilterPaint> {
+	FILTERS[id.index()].get()
+}
+
+/// The paint registered image function `id` makes of `args` over a tile of
+/// `size`.
+pub(crate) fn image(
+	style: &ComputedStyle,
+	id: ImageFnId,
+	args: &[Value],
+	size: [f32; 2],
+) -> Option<gfx::Paint> {
+	IMAGES[id.index()].get()?(style, args, size)
+}
+
+/// The painter of paint source `id`.
+pub(crate) fn paint_source(id: PaintSourceId) -> Option<PaintSource> {
+	PAINTS[id.index()].get().copied()
+}
+
+/// The registered layer shape.
+pub(crate) fn layer_shape() -> Option<&'static LayerShape> {
+	SHAPE.get()
+}

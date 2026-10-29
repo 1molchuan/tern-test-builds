@@ -34,8 +34,9 @@
 //! style `Rc` (refreshed whenever the parent's computed style changes);
 //! elements whose cascade inputs are identical (same matched rules and
 //! parent style, no inline style) may share one base style `Rc`.
-//! Generated text commits bypass DOM glyph-effect capture: the cascade already
-//! owns style resolution, and layout shapes the updated text afterward.
+//! Generated text commits bypass extensions' text replacement
+//! ([`crate::ElementExtension::replace_text`]): the cascade already owns style
+//! resolution, and layout shapes the updated text afterward.
 //!
 //! Inspection: [`Document::cascade`] replays one element's cascade as the
 //! engine runs it (matched rules in priority order with their sheet, line,
@@ -50,7 +51,10 @@ mod resolve;
 mod sheet;
 #[cfg(test)]
 mod tests;
+#[cfg(feature = "inspect")]
 mod trace;
+
+pub(crate) use self::{cascade::undeclared_style, groups::group_mask};
 
 use std::{
 	borrow::Cow,
@@ -71,10 +75,13 @@ use self::{
 	},
 	sheet::{Matched, Rule, RuleIndex, SheetRecord},
 };
+#[cfg(feature = "inspect")]
+pub use self::trace::{
+	Cascade, DeclStatus, InheritedTrace, TracedBlock, TracedDeclaration, TracedRule,
+};
 pub use self::{
 	inline::{InlineStyle, Style, VarValue},
-	sheet::{Reload, SCOPE_ATTR, Sheet, SheetInfo},
-	trace::{Cascade, DeclStatus, InheritedTrace, TracedBlock, TracedDeclaration, TracedRule},
+	sheet::{Reload, SCOPE_ATTR, Sheet, SheetInfo, SheetOrigin},
 };
 use crate::{
 	Atom, AttrValue, Dirty, Document, ElementState, Node, NodeId, NodeKind, Nodes, Tag, anim,
@@ -82,6 +89,7 @@ use crate::{
 		self, ContentItem, CssWide, DeclValue, FontFamily, GenericFamily, Invalidation, Keyword,
 		Length, LengthContext, Property, PseudoElement, Scheme, Value,
 	},
+	retention::Styling,
 	text,
 };
 
@@ -104,6 +112,15 @@ pub struct NodeStyle {
 	/// meaningful; `color` is the `currentcolor` keyword when the rules do not
 	/// set it (keep the text's own color).
 	pub selection:      Option<Rc<ComputedStyle>>,
+	/// `::spelling-error` style (text fields its rules match). Only its
+	/// `text-decoration-color` is meaningful, the spelling marks' color
+	/// (the default red when the rules do not set it).
+	pub spelling_error: Option<Rc<ComputedStyle>>,
+	/// `::highlight(name)` styles of a text field, by name (the names its
+	/// rules match), for its atoms of that highlight. Only `color` and
+	/// `background-color` are meaningful; `color` is the `currentcolor`
+	/// keyword when the rules do not set it (keep the text's own color).
+	pub highlights:     Box<[(css::HighlightName, Rc<ComputedStyle>)]>,
 	/// Whether `::-webkit-scrollbar { display: none }` applies.
 	pub hide_scrollbar: bool,
 	/// The most expensive kind of change of the last restyle that touched
@@ -125,6 +142,8 @@ impl Default for NodeStyle {
 			placeholder:    None,
 			marker:         None,
 			selection:      None,
+			spelling_error: None,
+			highlights:     Box::default(),
 			hide_scrollbar: false,
 			last_change:    Invalidation::None,
 			cache:          NodeCache::default(),
@@ -166,7 +185,7 @@ struct NodeCache {
 	/// Moved out of a deferred subtree: its old parent may have unpublished
 	/// inheritance and selector changes.
 	deferred_move:     bool,
-	/// An ancestor's `-stencil-descendant-animation-delay` changed: the
+	/// An ancestor's [`Document::retime_subtree`] delay changed: the
 	/// element's CSS animations are retimed ([`retime_below`]).
 	retime:            bool,
 	/// Matched rules (element and pseudo-elements), ascending priority.
@@ -337,9 +356,15 @@ impl ComputedStyle {
 		out
 	}
 
+	/// Whether a value group in `groups` ([`group_mask`]) is not shared with
+	/// `base`'s: some longhand in it may differ.
+	pub(crate) fn departs(&self, base: &Self, groups: u64) -> bool {
+		self.values.departs(&base.values, groups)
+	}
+
 	/// Iterates `(property, value)` over every longhand.
 	pub fn iter(&self) -> impl Iterator<Item = (Property, &Value)> {
-		Property::LONGHANDS.iter().map(|&p| (p, self.get(p)))
+		Property::all_longhands().iter().map(|&p| (p, self.get(p)))
 	}
 
 	/// The value as a keyword, if it is one.
@@ -528,9 +553,11 @@ pub struct Styles {
 	uses_siblings: bool,
 	/// Some selector uses `:empty`.
 	uses_empty: bool,
-	/// A registered rule, keyframe or inline style can opt into text motion.
-	/// Like selector dependency flags, conservatively retained after removal.
-	uses_glyph_effects: bool,
+	/// The element extensions owning a longhand some rule, keyframe or
+	/// inline style declares ([`crate::extension::owning`]), by
+	/// [`crate::ExtensionId::bit`]. Like selector dependency flags,
+	/// conservatively retained after removal.
+	pub(crate) declared: u32,
 	/// Cascade slots handed out so far (UA included).
 	sheet_count: u32,
 	/// The next restyle re-matches and recomputes everything.
@@ -570,11 +597,11 @@ impl Default for Styles {
 			keyframes: FxHashMap::default(),
 			sheets: Vec::new(),
 			deps: AncestorDeps::default(),
-			explicit_inherit: vec![false; Property::LONGHANDS.len()].into_boxed_slice(),
+			explicit_inherit: vec![false; Property::all_longhands().len()].into_boxed_slice(),
 			uses_position: false,
 			uses_siblings: false,
 			uses_empty: false,
-			uses_glyph_effects: false,
+			declared: 0,
 			sheet_count: 0,
 			full: true,
 			initial: initial_style(),
@@ -617,20 +644,18 @@ impl Styles {
 		self.uses_empty
 	}
 
-	/// Whether authored CSS can opt into native glyph motion. Used to resolve
-	/// pending styles before `set_text` only in opted-in documents.
-	pub(crate) const fn uses_glyph_effects(&self) -> bool {
-		self.uses_glyph_effects
+	/// The element extensions owning a longhand some rule, keyframe or
+	/// inline style declares, by [`crate::ExtensionId::bit`]: only they are
+	/// asked to replace text ([`crate::ElementExtension::replace_text`]).
+	pub(crate) const fn declared_extensions(&self) -> u32 {
+		self.declared
 	}
 
-	/// Records inline opt-in at authoring time, before the next restyle, so
-	/// ordinary text mutations need not scan ancestor declarations.
-	pub(crate) fn register_inline_glyph_effects(&mut self, inline: &InlineStyle) {
-		if !self.uses_glyph_effects {
-			self.uses_glyph_effects = inline
-				.rest()
-				.iter()
-				.any(|declaration| declaration.property == Property::StencilTextEffect);
+	/// Records the extensions an inline style declares longhands of at
+	/// authoring time, before the next restyle.
+	pub(crate) fn declare_inline(&mut self, inline: &InlineStyle) {
+		for declaration in inline.rest() {
+			self.declared |= crate::extension::owning(declaration.property);
 		}
 	}
 
@@ -698,6 +723,9 @@ impl Styles {
 			self.keyframes.remove(keyframes);
 		}
 		self.index.remove_rules(&rules);
+		if removed.iter().any(|s| !s.layers.is_empty()) {
+			sheet::order_layers(self);
+		}
 	}
 }
 
@@ -776,12 +804,12 @@ impl VarMask {
 	}
 }
 
-/// A set of longhands (bit `i` is `Property::LONGHANDS[i]`).
+/// A set of longhands (bit `i` is `Property::from_index(i)`).
 type Longhands = [u64; WORDS];
 
 /// Whether longhand `p` is in `set`.
 const fn has_longhand(set: &Longhands, p: Property) -> bool {
-	let i = p as usize;
+	let i = p.index();
 	set[i / 64] & (1 << (i % 64)) != 0
 }
 
@@ -790,7 +818,7 @@ fn for_each_longhand(set: &Longhands, mut f: impl FnMut(Property)) {
 	for (word, &bits) in set.iter().enumerate() {
 		let mut rest = bits;
 		while rest != 0 {
-			f(Property::LONGHANDS[word * 64 + rest.trailing_zeros() as usize]);
+			f(Property::from_index(word * 64 + rest.trailing_zeros() as usize));
 			rest &= rest - 1;
 		}
 	}
@@ -845,7 +873,7 @@ impl Change {
 fn reaches_children(doc: &Document, set: &Longhands) -> bool {
 	let mut reaches = false;
 	for_each_longhand(set, |p| {
-		reaches |= p.inherited() || doc.styles.explicit_inherit[p as usize] || p == Property::Display;
+		reaches |= p.inherited() || doc.styles.explicit_inherit[p.index()] || p == Property::Display;
 	});
 	reaches
 }
@@ -1076,34 +1104,11 @@ fn restyle_for(doc: &mut Document, resolve: Option<NodeId>) {
 	doc.styles.demand_resolution = previous_demand;
 }
 
-/// Computed-style resolution for retained `display: none` subtrees.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum HiddenStyles {
-	/// Resolve hidden descendants during ordinary flushes.
-	#[default]
-	Eager,
-	/// Keep snapshots until descendants are displayed or explicitly resolved.
-	Deferred,
-}
-
 impl Document {
-	/// Sets when hidden descendants resolve, for retained offscreen views.
-	///
-	/// This is an opt-in for retained offscreen views, not CSS containment:
-	/// the boundary itself always resolves normally, and revealing it
-	/// resolves its descendants against the current tree, sheets and
-	/// inherited values before layout. Unlike `display: none`, hiding keeps
-	/// the descendants' CSS transitions and animations: their timelines go
-	/// on unsampled, so a hidden view costs no frames, and revealing resumes
-	/// them where the timeline is (a finished entrance stays finished).
-	/// WAAPI effects keep advancing and are sampled again on resolution.
-	///
-	/// While hidden, `node().style` below this boundary is a last-resolved
-	/// snapshot, like `node().layout`. Call [`Self::resolve_styles`] before
-	/// reading live computed values. Geometry reads still see no boxes.
-	/// Disabling deferral schedules the omitted work for the next flush.
-	pub fn set_hidden_styles(&mut self, node: NodeId, policy: HiddenStyles) {
-		let on = policy == HiddenStyles::Deferred;
+	/// Sets when `node`'s hidden descendants resolve
+	/// ([`crate::Document::set_retention`]).
+	pub(crate) fn set_styling(&mut self, node: NodeId, styling: Styling) {
+		let on = styling == Styling::Deferred;
 		let cache = &mut self.nodes[node].style.cache;
 		if cache.defer_hidden != on {
 			cache.defer_hidden = on;
@@ -1119,7 +1124,7 @@ impl Document {
 	/// Resolves live computed styles in `node`'s subtree, including omitted
 	/// hidden ancestors, without forcing layout or advancing animation time.
 	/// Normally a flush already resolved these values; this is only needed
-	/// for explicit reads inside [`Self::set_hidden_styles`].
+	/// for explicit reads below a deferred boundary ([`Styling::Deferred`]).
 	pub fn resolve_styles(&mut self, node: NodeId) {
 		if self.styles.dirty {
 			restyle(self);
@@ -1142,6 +1147,16 @@ impl Document {
 		};
 		request_resolution(self, root);
 		restyle_for(self, Some(root));
+	}
+
+	/// [`Self::resolve_styles`] only when a pending change may reach `node`
+	/// or one of its ancestors ([`may_restyle`]): what a text update reads
+	/// from them is current afterwards, and a pending change elsewhere stays
+	/// batched.
+	pub fn resolve_pending_styles(&mut self, node: NodeId) {
+		if self.styles.dirty && may_restyle(self, node) {
+			self.resolve_styles(node);
+		}
 	}
 }
 
@@ -1202,7 +1217,7 @@ fn request_resolution(doc: &mut Document, node: NodeId) {
 }
 
 /// Whether `node` is a boundary that hides its subtree now: opted in
-/// ([`Document::set_hidden_styles`]) and `display: none`, or skipping its
+/// ([`Styling::Deferred`]) and `display: none`, or skipping its
 /// contents ([`crate::visibility`]).
 pub(crate) fn hides(nodes: &Nodes, node: NodeId) -> bool {
 	let n = &nodes[node];
@@ -1312,7 +1327,7 @@ pub(crate) fn hiding_changed(doc: &mut Document, out: &mut Vec<NodeId>) {
 }
 
 /// Whether the pending restyle may change the computed style of `node` or an
-/// ancestor (all a text update's glyph-effect owner and config read): one of
+/// ancestor (all a text replacement reads, [`Document::resolve_pending_styles`]): one of
 /// them is marked (classes, attributes, state, inline style, animated or
 /// viewport-read values), had its child list or a sibling-tested feature of a
 /// child change ([`child_marked`]; removals mark the parent), or defers hidden
@@ -1421,11 +1436,12 @@ pub(crate) fn deferred_animation(doc: &mut Document, node: NodeId) {
 }
 
 /// Marks the elements below `node` that have CSS animations to be retimed
-/// ([`anim::retime`]) after `node`'s `-stencil-descendant-animation-delay`
+/// ([`anim::retime`]) after `node`'s [`Document::retime_subtree`] delay
 /// changed: what an `animation-delay` rule on `node *` would restyle every
-/// descendant for, only these update, when the walk reaches them (this pass,
-/// or on the reveal of a hidden boundary on the way, as any dirty path).
-fn retime_below(doc: &mut Document, node: NodeId) {
+/// descendant for, only these update, when the walk reaches them (the next
+/// pass, or on the reveal of a hidden boundary on the way, as any dirty
+/// path).
+pub(crate) fn retime_below(doc: &mut Document, node: NodeId) {
 	let mut stack = doc.nodes[node].children.clone();
 	let mut marked = false;
 	while let Some(id) = stack.pop() {
@@ -1448,9 +1464,19 @@ fn retime_below(doc: &mut Document, node: NodeId) {
 			at = n.parent;
 		}
 	}
-	if marked {
-		doc.nodes[node].dirty.insert(Dirty::DESCENDANT);
+	if !marked {
+		return;
 	}
+	let mut at = Some(node);
+	while let Some(id) = at {
+		let n = &mut doc.nodes[id];
+		if n.dirty.contains(Dirty::DESCENDANT) {
+			break;
+		}
+		n.dirty.insert(Dirty::DESCENDANT);
+		at = n.parent;
+	}
+	doc.styles.dirty = true;
 }
 
 /// Omits hidden children without discarding sparse dirty paths or promoting
@@ -1593,9 +1619,6 @@ fn presentational_hints(n: &Node) -> SmallVec<[css::Declaration; 4]> {
 /// attributes re-run the cascade with the cached matches, geometry
 /// attributes (`d`, `cx`, `x1`, `offset`, …) only repaint.
 pub(crate) fn attr_changed(doc: &mut Document, node: NodeId, name: Atom) {
-	if name.is(crate::paint::web::HOLE) {
-		doc.paint.web_hole_changed(node);
-	}
 	let Some(tag) = doc.nodes[node].tag() else {
 		return;
 	};
@@ -1764,7 +1787,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		(false, false)
 	};
 	// Its CSS animations are retimed for an ancestor's changed
-	// `-stencil-descendant-animation-delay` ([`retime_below`]).
+	// [`Document::retime_subtree`] delay ([`retime_below`]).
 	let retime = std::mem::take(&mut doc.nodes[node].style.cache.retime);
 	let n = &doc.nodes[node];
 	// Below an element whose features an ancestor compound tests, what
@@ -1889,6 +1912,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 
 	if rematch || style_dirty || need_cascade {
 		doc.flush_times.restyled += 1;
+		#[cfg(feature = "inspect")]
 		if let Some(trace) = &mut doc.work_trace {
 			trace.restyled.push(node);
 		}
@@ -1911,6 +1935,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		}
 		if need_cascade {
 			doc.flush_times.restyled += 1;
+			#[cfg(feature = "inspect")]
 			if let Some(trace) = &mut doc.work_trace {
 				trace.restyled.push(node);
 			}
@@ -1999,11 +2024,12 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		anim::style_changed(doc, node, None, &base);
 	}
 	// Unless the CSS animations were just updated against the base style, an
-	// ancestor's changed `-stencil-descendant-animation-delay`, or a move under
+	// ancestor's changed [`Document::retime_subtree`] delay, or a move under
 	// another, retimes them.
 	let synced = base_changed || (need_cascade && pass.fresh) || (!need_cascade && resume_animation);
-	let retimed =
-		!synced && styled && (retime || (moved && anim::retimes_after_move(&doc.nodes, node)));
+	let retimed = !synced
+		&& styled
+		&& (retime || (moved && anim::retimes_after_move(&doc.nodes, &doc.anim, node)));
 	if retimed {
 		anim::retime(doc, node);
 	}
@@ -2072,7 +2098,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 			// `none` was never published below this boundary: only a display
 			// other than the one they resolved under reaches them (a demand
 			// read while hidden publishes blockification under `none`).
-			let i = Property::Display as usize;
+			let i = Property::Display.index();
 			if previous_display == display {
 				prune[i / 64] &= !(1 << (i % 64));
 			} else {
@@ -2383,7 +2409,7 @@ fn finalize(
 	let base = Rc::clone(&n.style.base);
 	let mut overlay: Longhands = [0; WORDS];
 	for (property, _) in n.anim.overlay() {
-		let i = *property as usize;
+		let i = property.index();
 		overlay[i / 64] |= 1 << (i % 64);
 	}
 	let candidates: Longhands = std::array::from_fn(|i| overlay[i] | n.style.cache.overlay[i]);
@@ -2440,14 +2466,14 @@ fn finalize(
 			doc.changed(node);
 		} else if matches!(invalidation, Invalidation::Layout | Invalidation::Composite) {
 			doc.moved(node);
-		} else if !vars.is_empty() || !prune.as_ref().is_some_and(glyph_paint_only) {
-			// Glyph-only attributes do not alter shaped text, resolved text
-			// paint, layout or accessibility. Preserve the inline bake cache.
+		} else if !vars.is_empty() || !prune.as_ref().is_some_and(registered_paint_only) {
+			// Registered paint-only longhands do not alter shaped text,
+			// resolved text paint, layout or accessibility. Preserve the
+			// inline bake cache.
 			doc.bump();
 		}
 	}
-	crate::glyph_effect::style_changed(&mut doc.glyph_effects, node, &computed);
-	doc.follow.style_changed(node, &computed, doc.now);
+	crate::extension::style_changed(doc, node, &computed);
 	let skippable = |s: &ComputedStyle| {
 		s.keyword(Property::ContentVisibility)
 			.filter(|&k| k != Keyword::Visible)
@@ -2457,36 +2483,26 @@ fn finalize(
 		crate::visibility::styled(doc, node, was, is);
 	}
 	restyled_boundary(doc, node, &old, &computed);
-	let delay = Property::StencilDescendantAnimationDelay;
-	if !first && old.get(delay) != computed.get(delay) {
-		retime_below(doc, node);
-	}
 	let style = &mut doc.nodes[node].style;
 	style.last_change = invalidation;
 	style.computed = computed;
 	Change { changed: true, vars, inherit, prune }
 }
 
-const fn glyph_property(property: Property) -> bool {
-	matches!(
-		property,
-		Property::StencilTextEffect
-			| Property::StencilProgress
-			| Property::StencilTextStagger
-			| Property::StencilTextOffset
-			| Property::StencilTextScale
-			| Property::StencilTextBlur
-			| Property::StencilTextDuration
-	)
+/// Whether `property` is a registered longhand that only repaints
+/// ([`Invalidation::Paint`]): extensions read it while painting, never for
+/// shaped text, resolved text paint, layout, hit tests or accessibility.
+fn registered_paint(property: Property) -> bool {
+	property.is_registered() && property.invalidation() == Invalidation::Paint
 }
 
 /// Whether every longhand in `changed` is one no hit test
 /// ([`crate::paint::hit_test`]) reads, directly or through the paint order
-/// and box geometry it walks: colors and animated glyph attributes.
+/// and box geometry it walks: colors and registered paint-only longhands.
 fn hit_neutral_only(changed: &Longhands) -> bool {
 	let mut only = true;
 	for_each_longhand(changed, |property| {
-		only &= glyph_property(property)
+		only &= registered_paint(property)
 			|| matches!(
 				property,
 				Property::Color
@@ -2503,25 +2519,27 @@ fn hit_neutral_only(changed: &Longhands) -> bool {
 	only
 }
 
-fn glyph_paint_only(changed: &Longhands) -> bool {
+/// Whether every longhand in `changed` is a registered paint-only one.
+fn registered_paint_only(changed: &Longhands) -> bool {
 	let mut only = true;
-	for_each_longhand(changed, |property| only &= glyph_property(property));
+	for_each_longhand(changed, |property| only &= registered_paint(property));
 	only
 }
 
-/// Animated glyph attributes change neither paragraph geometry nor resolved
-/// text paint. Include the last overlay so an animation finishing is safe too.
-pub(crate) fn glyph_animation_only(doc: &Document, node: NodeId) -> bool {
+/// Whether `node` animates only registered paint-only longhands: they change
+/// neither paragraph geometry nor resolved text paint. Includes the last
+/// overlay so an animation finishing is safe too.
+pub(crate) fn paint_only_animation(doc: &Document, node: NodeId) -> bool {
 	let n = doc.node(node);
 	let mut any = false;
 	let mut only = true;
 	for &(property, _) in n.anim.overlay() {
 		any = true;
-		only &= glyph_property(property);
+		only &= registered_paint(property);
 	}
 	for_each_longhand(&n.style.cache.overlay, |property| {
 		any = true;
-		only &= glyph_property(property);
+		only &= registered_paint(property);
 	});
 	any && only
 }
@@ -2549,7 +2567,7 @@ fn diff(
 	let mut changed: Longhands = [0; WORDS];
 	old.values.for_each_difference(&new.values, |p| {
 		if candidates.is_none_or(|set| has_longhand(set, p)) {
-			let i = p as usize;
+			let i = p.index();
 			invalidation = invalidation.max(p.invalidation());
 			inherit |= p.inherited() || explicit_inherit[i] || p == Property::Display;
 			changed[i / 64] |= 1 << (i % 64);
@@ -2658,7 +2676,7 @@ fn keeps_style(doc: &Document, node: NodeId, changed: &Longhands) -> bool {
 		_ if p == Property::Zoom => false,
 		Some(Value::Keyword(Keyword::CurrentColor)) if p == Property::Color => false,
 		_ => {
-			declared[p as usize / 64] |= 1 << (p as usize % 64);
+			declared[p.index() / 64] |= 1 << (p.index() % 64);
 			true
 		},
 	};
@@ -2723,7 +2741,7 @@ fn keeps_style(doc: &Document, node: NodeId, changed: &Longhands) -> bool {
 			let mut missing = c & !d;
 			while missing != 0 {
 				let bit = missing.trailing_zeros() as usize;
-				let p = Property::LONGHANDS[word * 64 + bit];
+				let p = Property::from_index(word * 64 + bit);
 				if p.inherited() || p == Property::Display {
 					return false;
 				}
@@ -2853,11 +2871,47 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 		&& host.is(Property::Display, Keyword::ListItem)
 		&& !host.is(Property::ListStyleType, Keyword::None))
 	.then(|| run(PseudoElement::Marker, &host, false));
-	let placeholder = (n.tag().is_some_and(Tag::is_text_field)
+	let field = n.tag().is_some_and(Tag::is_text_field);
+	let placeholder = (field
 		&& rules_for(matched, PseudoElement::Placeholder)
 			.next()
 			.is_some())
 	.then(|| run(PseudoElement::Placeholder, &host, false));
+	// Highlight pseudo-elements paint only in text fields: their spelling
+	// marks and atoms. Each keeps the host's text color, mark color or
+	// background unless its rules set one.
+	let declares = |kind: PseudoElement, properties: &[Property]| {
+		rules_for(matched, kind)
+			.flat_map(|m| m.rule.declarations.iter())
+			.any(|d| properties.contains(&d.property))
+	};
+	let spelling_error = (field
+		&& rules_for(matched, PseudoElement::SpellingError)
+			.next()
+			.is_some())
+	.then(|| {
+		let kind = PseudoElement::SpellingError;
+		let mut style = run(kind, &host, false);
+		if !declares(kind, &[Property::TextDecorationColor, Property::TextDecoration]) {
+			let red = Value::Color(crate::input::spelling::MARK_COLOR);
+			style.set(Property::TextDecorationColor, red);
+		}
+		style
+	});
+	let mut highlights: SmallVec<[(css::HighlightName, ComputedStyle); 1]> = SmallVec::new();
+	if field {
+		for m in matched {
+			if let Some(kind @ PseudoElement::Highlight(name)) = m.pseudo
+				&& !highlights.iter().any(|(h, _)| *h == name)
+			{
+				let mut style = run(kind, &host, false);
+				if !declares(kind, &[Property::Color]) {
+					style.set(Property::Color, Value::Keyword(Keyword::CurrentColor));
+				}
+				highlights.push((name, style));
+			}
+		}
+	}
 	let hide_scrollbar = rules_for(matched, PseudoElement::WebkitScrollbar)
 		.flat_map(|m| m.rule.declarations.iter())
 		.filter(|d| d.property == Property::Display)
@@ -2916,11 +2970,31 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 	style.marker = keep_equal(style.marker.as_ref(), marker);
 	style.placeholder = keep_equal(style.placeholder.as_ref(), placeholder);
 	style.selection = selection;
+	let spelling_error = keep_equal(style.spelling_error.as_ref(), spelling_error);
+	let mut highlights_changed = match (&style.spelling_error, &spelling_error) {
+		(Some(old), Some(new)) => !Rc::ptr_eq(old, new),
+		(old, new) => old.is_some() != new.is_some(),
+	};
+	style.spelling_error = spelling_error;
+	let same_highlights = style.highlights.len() == highlights.len()
+		&& style
+			.highlights
+			.iter()
+			.zip(&highlights)
+			.all(|((a, old), (b, new))| a == b && **old == *new);
+	if !same_highlights {
+		style.highlights = highlights
+			.into_iter()
+			.map(|(name, computed)| (name, Rc::new(computed)))
+			.collect();
+		highlights_changed = true;
+	}
 	let scrollbar_changed = style.hide_scrollbar != hide_scrollbar;
 	style.hide_scrollbar = hide_scrollbar;
-	if scrollbar_changed {
+	if scrollbar_changed || highlights_changed {
 		// A pseudo-only selector change can leave the host's computed style
-		// identical, but changes its paint-order scrollbar decision.
+		// identical, but changes its paint-order scrollbar decision or the
+		// colors its spelling marks and atoms paint in.
 		doc.mark_repaint(node);
 	}
 }
@@ -2929,10 +3003,11 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 /// (`vw` / `vh`): a resize re-cascades the element for it
 /// ([`viewport_changed`]).
 fn pseudo_reads_viewport(s: &NodeStyle) -> bool {
-	[&s.before, &s.after, &s.marker, &s.placeholder, &s.selection]
+	[&s.before, &s.after, &s.marker, &s.placeholder, &s.selection, &s.spelling_error]
 		.into_iter()
 		.flatten()
 		.any(|p| p.reads_viewport)
+		|| s.highlights.iter().any(|(_, p)| p.reads_viewport)
 }
 
 /// Creates, updates or removes the generated child nodes of `host` to match
@@ -3015,7 +3090,7 @@ fn set_generated_text(doc: &mut Document, id: NodeId, text: &str) {
 			let child = doc.create_text(text);
 			doc.nodes[child].parent = Some(id);
 			doc.nodes[id].children.push(child);
-			doc.glyph_effects.relinked();
+			crate::extension::linked(doc, child, id);
 			sync_text(doc, child);
 			clear_style_flags(doc, child);
 			doc.mark_layout(id);

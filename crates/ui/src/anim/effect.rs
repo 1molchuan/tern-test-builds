@@ -328,13 +328,14 @@ impl Effect {
 			}
 		});
 		let underlying = track.frames.iter().find_map(|f| f.value.as_ref())?;
-		Some(sample_track(&track.frames, p, underlying, self.timing.duration))
+		Some(sample_track(track, p, underlying, self.timing.duration))
 	}
 }
 
 /// Samples a track at iteration progress `p` (Web Animations 1 §"The effect
 /// value of a keyframe effect"); neutral keyframes take `underlying`.
-pub fn sample_track(frames: &[Frame], p: f64, underlying: &Value, duration_ms: f64) -> Value {
+pub fn sample_track(track: &Track, p: f64, underlying: &Value, duration_ms: f64) -> Value {
+	let frames = &track.frames[..];
 	let value = |f: &Frame| f.value.as_ref().unwrap_or(underlying).clone();
 	if frames.len() < 2 {
 		return frames.first().map_or_else(|| underlying.clone(), value);
@@ -361,7 +362,7 @@ pub fn sample_track(frames: &[Frame], p: f64, underlying: &Value, duration_ms: f
 	}
 	let va = fa.value.as_ref().unwrap_or(underlying);
 	let vb = fb.value.as_ref().unwrap_or(underlying);
-	css::interpolate(va, vb, eased)
+	css::interpolate_property(track.property, va, vb, eased)
 		.unwrap_or_else(|| if eased < 0.5 { va.clone() } else { vb.clone() })
 }
 
@@ -491,11 +492,11 @@ fn sample_with(
 			let value = if declared {
 				let mut underlying = underlying.clone();
 				style::zoom_lengths(&mut underlying, zoom.recip());
-				let mut value = sample_track(&track.frames, p, &underlying, effect.timing.duration);
+				let mut value = sample_track(track, p, &underlying, effect.timing.duration);
 				style::zoom_lengths(&mut value, zoom);
 				value
 			} else {
-				sample_track(&track.frames, p, underlying, effect.timing.duration)
+				sample_track(track, p, underlying, effect.timing.duration)
 			};
 			match slot {
 				Ok(i) => out[i].1 = value,
@@ -530,8 +531,7 @@ pub fn close_track(track: &mut Track, easing: TimingFunction) {
 }
 
 /// Whether keyframes may animate `property` (animation and transition
-/// settings, `-stencil-descendant-animation-delay` among them, `display`
-/// and `all` are ignored, as in CSS Animations 1).
+/// settings, `display` and `all` are ignored, as in CSS Animations 1).
 pub const fn keyframe_property(property: Property) -> bool {
 	use Property as P;
 	!matches!(
@@ -551,7 +551,6 @@ pub const fn keyframe_property(property: Property) -> bool {
 			| P::AnimationDirection
 			| P::AnimationFillMode
 			| P::AnimationPlayState
-			| P::StencilDescendantAnimationDelay
 	)
 }
 

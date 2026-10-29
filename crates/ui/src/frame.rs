@@ -29,7 +29,7 @@ pub fn finish_layout<A: HasUi>(app: &mut A, mut fit: impl FnMut(&mut A)) {
 
 /// Wall time [`Document::flush`] spent on style and layout and how many
 /// elements and boxes it touched, accumulated until a driver takes it with
-/// [`std::mem::take`].
+/// [`Document::take_flush_times`].
 ///
 /// The counts show whether a change stayed local: an
 /// edit in one subtree restyles and lays out that subtree and its ancestor
@@ -57,8 +57,9 @@ pub struct FlushTimes {
 }
 
 /// The elements behind [`FlushTimes`]' counts, recorded while
-/// [`Document::work_trace`] is set (a diagnostic: which elements a change
+/// [`Document::set_work_trace`] turned recording on (a diagnostic: which elements a change
 /// restyled and laid out). Anonymous text boxes are left out.
+#[cfg(feature = "inspect")]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorkTrace {
 	/// Elements restyled ([`FlushTimes::restyled`]).
@@ -163,7 +164,7 @@ impl Document {
 		self.set_time(now_ms);
 		crate::paint::wake_due(self);
 		anim::tick(self);
-		crate::glyph_effect::tick(self);
+		crate::extension::tick(self);
 		crate::effect::tick(self);
 		let scrolling = input::tick(self);
 		self.flush();
@@ -177,7 +178,6 @@ impl Document {
 			self.wake_at(at);
 		}
 		animating
-			|| self.glyph_effects.active()
 			|| input::caret_fading(self)
 			|| scrolling
 			|| self.paint.animating
@@ -251,7 +251,7 @@ impl Document {
 				let before = self.flush_times.laid_out;
 				layout::layout(self);
 				self.unplaced.clear();
-				crate::glyph_effect::layout_changed(&mut self.glyph_effects);
+				crate::extension::laid_out(self);
 				span.record("laid_out", self.flush_times.laid_out - before);
 				self.flush_times.layout_ms += ms_since(start);
 				if round > 0 {
@@ -273,8 +273,7 @@ impl Document {
 				self.wake_at(self.now);
 			}
 		}
-		crate::glyph_effect::css_tick(self);
-		crate::follow::tick(self);
+		crate::extension::flushed(self);
 	}
 
 	/// Whether style or layout work is pending: reading sizes or positions
@@ -289,6 +288,12 @@ impl Document {
 	/// invisible work.
 	pub const fn painted_frames(&self) -> u64 {
 		self.paint.frame
+	}
+
+	/// Asks for a new [`Self::scene`] though no node changed: what an
+	/// extension draws over it moved on ([`Self::needs_paint`] turns true).
+	pub const fn request_scene(&mut self) {
+		self.paint.dirty = true;
 	}
 
 	/// Whether the display list [`Self::scene`] built last no longer shows
