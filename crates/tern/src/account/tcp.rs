@@ -265,7 +265,12 @@ mod tests {
 			std::thread::sleep(Duration::from_millis(5));
 		}
 		let mut link = Link { stream, buffers: LazyBuffers::new(64, 64), read: None, write: None };
-		let timeout = NextTimeout { after: time::Duration::from_secs(5), reason: Timeout::Global };
+		let timeout = NextTimeout {
+			after:     time::Duration::from_secs(5),
+			reason:    Timeout::Global,
+			per_read:  None,
+			per_write: None,
+		};
 		assert!(link.await_input(timeout).expect("reads what arrived"));
 		assert_eq!(link.buffers().input(), b"hello");
 	}
