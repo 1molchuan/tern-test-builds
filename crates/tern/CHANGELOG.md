@@ -102,6 +102,7 @@ versions (`src/changelog.rs`).
 - Closing the session you're looking at takes you back to the session you came from, not the next one in the list
 - Code in file blocks has the terminal's row height, so Settings › Appearance › Line height applies to it too
 - Scrolling over a picture in picture scrolls what it shows without focusing it: files, notes and other blocks too, and programs like vim, less or htop in a terminal
+- In the image viewer the mouse wheel zooms in and out at the pointer instead of panning; drag to move around a zoomed picture
 
 #### omp & agent chats
 

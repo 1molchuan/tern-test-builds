@@ -27,10 +27,11 @@
 //! settling back), smart magnify and double-click show the picture large
 //! where the host has a larger view ([`EditorHost::view_image`]), else
 //! toggle fit ↔ 100% at the point on a spring, two-finger scroll pans
-//! (rubber band, settling after the fingers rest), dragging pans with a
-//! fling; a touch pinches and pans the same, and a tap shows the animation
-//! strip. Secondary click asks the host for the context menu with the pixel
-//! under the pointer.
+//! (rubber band, settling after the fingers rest), a mouse wheel pans too
+//! or, where the host asks ([`ImageView::set_wheel_zoom`]), zooms about the
+//! pointer, dragging pans with a fling; a touch pinches and pans the same,
+//! and a tap shows the animation strip. Secondary click asks the host for
+//! the context menu with the pixel under the pointer.
 
 use std::{fmt::Write as _, path::Path, sync::Arc};
 
@@ -263,6 +264,8 @@ pub struct ImageView {
 	strip_until: Option<f64>,
 	/// The view's size last tick.
 	view:        [f32; 2],
+	/// A mouse wheel zooms about the pointer instead of panning.
+	wheel_zoom:  bool,
 	/// In a picture-in-picture glance: fitted, no input.
 	glance:      bool,
 	/// Parked: hidden, only the cover resident.
@@ -392,6 +395,7 @@ impl ImageView {
 			hover: false,
 			strip_until: None,
 			view: [0.0, 0.0],
+			wheel_zoom: false,
 			glance: false,
 			parked: false,
 			link: None,
@@ -425,6 +429,13 @@ impl ImageView {
 	/// Gives the image keyboard focus.
 	pub fn focus<A: 'static>(&self, ui: &mut Ui<A>) {
 		ui.focus(self.stage);
+	}
+
+	/// Makes a mouse wheel zoom about the pointer instead of panning, for
+	/// hosts where the image is the whole view (Tern's lightbox); trackpad
+	/// scrolls still pan. Off at first.
+	pub const fn set_wheel_zoom(&mut self, on: bool) {
+		self.wheel_zoom = on;
 	}
 
 	/// Moves this view's zoom and pan with every other view on `link` (or
@@ -1407,18 +1418,30 @@ fn toggle_at<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 }
 
 /// Two-finger scroll or wheel: pans when the image is larger than the
-/// view (otherwise the gesture stays free for back/forward swipes).
+/// view (otherwise the gesture stays free for back/forward swipes). With
+/// [`ImageView::set_wheel_zoom`] a mouse wheel's vertical travel zooms
+/// about the pointer instead; sideways travel (a tilt wheel, ⇧) still pans.
 fn wheel<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
-	let (mut delta, time) = (ev.delta, ev.time);
+	let (mut delta, time, x, y) = (ev.delta, ev.time, ev.x, ev.y);
 	if ev.mods.shift && !ev.precise {
 		delta = [delta[1], delta[0]];
 	}
+	let notch = !ev.precise && delta[1] != 0.0;
 	let claimed = with(app, id, |ui, v| {
-		let cam = v.camera.as_mut()?;
-		if !cam.pannable() || v.glance {
+		if v.glance {
 			return None;
 		}
-		cam.wheel(delta, time);
+		if notch && v.wheel_zoom {
+			let instant = ui.reduced_motion;
+			let at = v.local(ui, x, y)?;
+			v.camera.as_mut()?.wheel_zoom(delta[1], at, instant);
+		} else {
+			let cam = v.camera.as_mut()?;
+			if !cam.pannable() {
+				return None;
+			}
+			cam.wheel(delta, time);
+		}
 		ui.mark_paint(v.stage);
 		Some(())
 	})

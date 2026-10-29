@@ -305,6 +305,50 @@ fn a_double_click_shows_the_picture_large_where_the_host_can_else_zooms_in_place
 }
 
 #[test]
+fn a_mouse_wheel_zooms_about_the_pointer_where_the_host_asks_and_trackpads_still_pan() {
+	let mut app = app(Kind::Image, false);
+	app.load(png(1600, 1200), "big.png");
+	let now = app.until(0.0, "the cover", |a| a.image().timings().visible.is_some());
+	let [x, y] = app.stage_at();
+	let local = [300.0, 220.0];
+	let wheel = |app: &mut App, dy: f32, precise: bool| {
+		app.send(InputEvent::Wheel {
+			x: x + local[0],
+			y: y + local[1],
+			dx: 0.0,
+			dy,
+			precise,
+			phase: ScrollPhase::None,
+			momentum: ScrollPhase::None,
+			mods: NONE,
+		});
+	};
+	let settled = |a: &mut App| !a.image().camera.as_ref().is_some_and(Camera::moving);
+	let cam = |a: &mut App| a.image().camera.clone().expect("camera");
+	let fit = app.image().facts().zoom;
+	// Not asked (a file view): a notch over the fitted image leaves it.
+	wheel(&mut app, -40.0, false);
+	let now = app.until(now, "the view to settle", settled);
+	assert_eq!(app.image().facts().zoom, fit);
+	// Asked: two notches toward the screen zoom in, keeping the image
+	// point under the pointer.
+	app.image().set_wheel_zoom(true);
+	let before = cam(&mut app).to_image(local);
+	wheel(&mut app, -40.0, false);
+	wheel(&mut app, -40.0, false);
+	app.until(now, "the zoom flight", settled);
+	let zoomed = app.image().facts().zoom;
+	assert!(zoomed > fit * 1.4, "{fit}% → {zoomed}%");
+	let after = cam(&mut app).to_image(local);
+	assert!((before[0] - after[0]).abs() < 0.5 && (before[1] - after[1]).abs() < 0.5);
+	// A trackpad's two-finger scroll pans at the same zoom.
+	let top = cam(&mut app).pose().origin[1];
+	wheel(&mut app, 30.0, true);
+	assert_eq!(app.image().facts().zoom, zoomed);
+	assert!(cam(&mut app).pose().origin[1] < top);
+}
+
+#[test]
 fn a_gif_plays_within_the_ring_and_steps_frames() {
 	let mut app = app(Kind::Image, false);
 	app.load(gif(16, 16, 30, 2), "spin.gif");

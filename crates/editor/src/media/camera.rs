@@ -49,6 +49,9 @@ const EPS: f32 = 1e-3;
 const FLIGHT_RESPONSE: f64 = 0.34;
 /// A fling slower than this ends (px/s).
 const FLING_STOP: f32 = 12.0;
+/// Natural-log zoom per CSS px of mouse-wheel travel: about 22% a 40 px
+/// notch, as the canvas zooms.
+const NOTCH_ZOOM: f32 = 0.005;
 
 /// Where the image is: its scale and its top-left corner in the viewport.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -358,6 +361,26 @@ impl Camera {
 				.filter(|&s| s < zoom * (1.0 - EPS))
 				.fold(None, |best: Option<f32>, s| Some(best.map_or(s, |b| b.max(s))))
 		}
+	}
+
+	/// A mouse wheel's vertical travel `dy` (CSS px, web convention:
+	/// positive turns toward the user and zooms out) zooms about `anchor`,
+	/// compounding from the zoom in flight so a quick spin adds up. Fit is a
+	/// detent: travel that would carry the zoom across it stops there.
+	pub fn wheel_zoom(&mut self, dy: f32, anchor: [f32; 2], instant: bool) {
+		let from = self.target_zoom();
+		let fit = self.fit_k() / self.unit;
+		let mut to = from * (-dy * NOTCH_ZOOM).exp();
+		let (was, next) = (from / fit - 1.0, to / fit - 1.0);
+		if was.abs() > EPS && was * next < 0.0 {
+			to = fit;
+		}
+		// At the end of the range a still camera stays still.
+		let k = (to * self.unit).clamp(self.min_k(), self.max_k());
+		if self.flight.is_none() && (k / self.pose.k - 1.0).abs() <= EPS {
+			return;
+		}
+		self.zoom_to(to, anchor, instant);
 	}
 
 	/// The toggle of smart magnify, double-click and `f`: from Fit (or any
@@ -732,6 +755,36 @@ mod tests {
 		c.zoom_to(1.0, c.center(), true);
 		c.zoom_to(1.5, c.center(), false);
 		assert_eq!(c.step(true), Some(2.0));
+	}
+
+	#[test]
+	fn wheel_zoom_keeps_the_pointer_and_stops_at_fit() {
+		// Fit is about 47%, room above and below it.
+		let mut c = cam([1600.0, 1200.0], 1.0, [800.0, 600.0]);
+		let fit = c.fit_k();
+		assert!(fit > MIN_ZOOM * 1.5);
+		let anchor = [210.0, 170.0];
+		let before = c.to_image(anchor);
+		// Two notches toward the screen: 22% each, about the pointer.
+		c.wheel_zoom(-40.0, anchor, true);
+		c.wheel_zoom(-40.0, anchor, true);
+		assert!(close(c.pose().k, fit * 0.4f32.exp()));
+		let after = c.to_image(anchor);
+		assert!(close(before[0], after[0]) && close(before[1], after[1]));
+		// Back past Fit stops on it; the next notch goes on below it.
+		c.wheel_zoom(200.0, anchor, true);
+		assert!(c.is_fit() && close(c.pose().k, fit));
+		c.wheel_zoom(40.0, anchor, true);
+		assert!(c.pose().k < fit);
+		// During a flight notches count from its landing.
+		c.fit(true);
+		c.wheel_zoom(-40.0, anchor, false);
+		c.wheel_zoom(-40.0, anchor, false);
+		assert!(close(c.target_zoom(), fit * 0.4f32.exp()));
+		// Past the top of the range the camera starts no flight.
+		c.zoom_to(MAX_ZOOM, anchor, true);
+		c.wheel_zoom(-40.0, anchor, false);
+		assert!(!c.moving());
 	}
 
 	#[test]

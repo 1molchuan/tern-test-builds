@@ -8,9 +8,10 @@
 //! (`super::surface_media`).
 //!
 //! The image is the editor's [`ImageView`], hosted under [`BLOCK`]: it
-//! opens fitted, pinches and scrolls to zoom about the pointer, drags to pan
-//! with a fling, double-clicks or smart-magnifies between fit and 100%,
-//! and takes the view's keys (⌘+ / ⌘− / ⌘0, `f`, `i`, ⌘C). The images
+//! opens fitted, pinches or takes the mouse wheel to zoom about the pointer,
+//! two-finger scrolls or drags to pan (a drag with a fling), double-clicks
+//! or smart-magnifies between fit and 100%, and takes the view's keys
+//! (⌘+ / ⌘− / ⌘0, `f`, `i`, ⌘C). The images
 //! beside the clicked one (a message's attachment row) come along: ←/→
 //! and the side buttons step through them, the bar counting `2 / 3`. The
 //! bar names the image and carries the view's zoom menu, Open (when the
@@ -193,6 +194,7 @@ fn show(app: &mut Tern, at: usize) {
 	ui.clear_children(lb.frame);
 	ui.clear_children(lb.tools);
 	let mut view = ImageView::mount(ui, lb.frame, lb.tools, BLOCK);
+	view.set_wheel_zoom(true);
 	let name = if shot.name.is_empty() {
 		"Image"
 	} else {
