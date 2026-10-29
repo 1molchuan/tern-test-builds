@@ -17,246 +17,224 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Chrome and V8 CPU profiles**: open a `.cpuprofile` file locally or on a remote host to explore its call stacks in the profiler's flame graph
-- Added diagnostic relay TLS checking through proxies for network field testing
-- Added absolute-URL forwarding support to the network field testing proxy
-- **`tern` completes with Tab** in Tern's shells (zsh, bash, fish, PowerShell, xonsh): its commands, flags and values, with block ids, sessions, plugins and hosts filled in
-- **Cloudflare Mesh**: reach remote hosts at their Mesh IP, pair a phone running the Cloudflare One Client with Connect from mobile over Mesh, and `tern remote doctor` says what Mesh needs to let Tern through (Gateway's UDP proxy, UDP 8376 allowed, the Windows Firewall rule)
-- **Parquet and CSV files as tables**: open a `.parquet`, `.csv` or `.tsv` file like a database (a CSV file's separator, header and column types found for you) to browse, filter, sort and query it with SQL in a SQLite block without importing it, quick on millions of rows; the Table / Text switch in a CSV file's toolbar shows its raw text in its place and back, as an SVG's Image / Source switch does. `CREATE VIRTUAL TABLE t USING parquet('file.parquet')` (or `csv('file.csv')`) and `parquet_schema('file.parquet')` work in any database's Execute SQL
-- **Grid tuning**: Settings › Appearance › Cell width narrows or widens terminal columns while letters keep their size, and Thicken text thickens letters at a strength you pick (macOS)
-- **Blocks that end their session**: `tern new session NAME --end-on-success -- COMMAND` (also `tern new tab` and `tern split`) closes the session once the command succeeds and keeps it open when it fails
-- Settings › Lenses has a switch for each built-in command lens (`ls`, `git log`, `docker ps`…): turn one off and its commands print plain text
-- `tern browser` and plugins can let you point at an element on a page (`pick`): elements light up under the pointer, and the one you click comes back with a ref `act` can use
-- `cargo tree` shows as a dependency tree you fold open, with how many crates it pulls in and how many come in more than one version; `npm why`, `pnpm why` and `bun why` show theirs as trees too, and `pnpm ls` in a workspace lists every project
-- The listing lens reads `eza --git` (Git status in a column of its own, and in `eza -lT` trees), `lsd -l`, `ls -m`, and listings with inodes, blocks, headers or custom time styles
-- `tern browser` opens a page out of sight with `"show": false`: it starts parked, so it never flashes on screen or takes the focus
-- Plugins and SDK programs can set `typeahead` on a text field while they cannot read input yet: Tern keeps and shows what is typed into it and sends it once they clear it
-- Surface programs can open with `closable`, so closing their pane skips the running-program prompt (all four SDKs)
-- Plugin and theme stylesheets can use cascade layers (`@layer`), `accent-color`, and `::spelling-error` to recolor the spelling dots in text fields
-- Files dropped on the New tab button (+) open each in a tab of its own
-- Settings › Terminal › Scrolling › Scrollbar: Automatic, Always or Never; Always keeps the draggable scrollbar in view whenever there's scrollback
-- Tabs show a × to close them while the pointer is on them, and on the active tab, in the tab bar and the vertical tab list
-- h/j/k/l move the selection in Mission Control and the tab peek, like the arrow keys
-- Select several tabs to close them together: Shift-click picks every tab from the active one to the one clicked, ⌘-click (Ctrl-click on PCs) adds or removes one, and Close tab (its shortcut, the tab menu, a tab's ×) closes them all
-- Rearrange sessions in the vertical tab list by dragging a session's name, or with Move session up and Move session down in the palette (or ⌥↑ ⌥↓, Alt+↑ Alt+↓ on PCs, on a focused session name); the new order sticks across restarts
-- Sessions folded in the vertical tab list stay folded after Tern restarts, Collapse all sessions and Expand all sessions are in the palette, and a folded session unfolds when one of its tabs becomes active
-- Settings › Advanced › omp folder can be changed to the omp folder whose themes and theme choice Tern follows; on Android, Tern reads one in shared storage (such as Termux's omp) once you allow all files access there
-- Tabs and the task manager show icons for many more programs, such as Emacs, tmux, Gemini CLI, Copilot, opencode, kubectl, Terraform, Nix, brew and apt, Lua, PHP, Elixir, Haskell, Swift and Zig
-- Tags close as you type them in Markdown (rendered or source), HTML, XML and JSX files, as in Zed: the `>` of `<details>` adds `</details>` after the caret, and `</` finishes the closing tag of the element still open or steps over the one already there (not in Markdown code). In rendered Markdown a typed tag turns into colored HTML right away
+- **Chrome and V8 CPU profiles**: open `.cpuprofile` files, local or remote, as flame graphs
+- **Tab completion for `tern`** in zsh, bash, fish, PowerShell and xonsh, down to block ids, sessions, plugins and hosts
+- **Cloudflare Mesh**: reach remote hosts at their Mesh IP and pair phones over Mesh; `tern remote doctor` checks what Mesh needs
+- **Parquet and CSV as tables**: open `.parquet`, `.csv` and `.tsv` files like a database to browse, filter, sort and query them with SQL
+- **Grid tuning**: Settings › Appearance › Cell width, and Thicken text on macOS
+- **Blocks that end their session**: `--end-on-success` on `tern new session`, `tern new tab` and `tern split`
+- `tern remote doctor` names the certificate error when a TLS-inspecting proxy blocks the relay
+- Settings › Lenses turns each built-in command lens on or off
+- Foldable dependency trees for `cargo tree`, `npm why`, `pnpm why` and `bun why`; `pnpm ls` lists every workspace project
+- The listing lens reads `eza --git`, `lsd -l`, `ls -m` and more `ls` formats
+- `tern browser` and plugins can open pages hidden (`"show": false`) and let you pick an element on a page (`pick`)
+- Settings › Terminal › Scrolling › Scrollbar: Automatic, Always or Never
+- Settings › Advanced › omp folder sets which omp folder's themes Tern follows, Termux's included on Android
+- Tags close as you type in Markdown, HTML, XML and JSX files, as in Zed
+
+#### Tabs
+
+- **Close several tabs at once**: Shift-click or ⌘-click (Ctrl-click on PCs) to select them
+- Drag sessions to reorder them in the vertical tab list, or use Move session up and down (⌥↑ ⌥↓, Alt+↑ Alt+↓ on PCs)
+- Folded sessions stay folded across restarts; Collapse all sessions and Expand all sessions are in the palette
+- Tabs show a × on hover and on the active tab
+- Files dropped on the New tab button (+) open in tabs of their own
+- h/j/k/l move through Mission Control and the tab peek
+- Icons for many more programs, such as Emacs, tmux, Gemini CLI, kubectl, Terraform, Nix and Zig
 
 #### omp & agent chats
 
-- **Agent notifications**: while Tern is in the background, an agent waiting for you posts a system notification that takes you to its pane; Settings › Agents › Notifications can also post one when a turn finishes
-- **Reply with Selection**: right-click selected text in an omp or ACP chat to quote it into the composer, ready for your reply
-- Settings › Programs › Keep composer open keeps omp's composer open when its pane loses focus instead of folding it to one row
+- **Agent notifications**: a system notification when an agent needs you while Tern is in the background, or when a turn ends (Settings › Agents › Notifications)
+- **Reply with Selection**: right-click selected chat text to quote it in the composer
+- Settings › Programs › Keep composer open stops omp's composer from folding when its pane loses focus
 
 #### Plugins
 
-- **Program icons**: choose the icon a program's tabs show in Settings › Appearance › Program icons or with `tern.chrome.program_icon` (say, the OpenAI mark for Codex), and style a program's tab icons by their `data-program` attribute
-- **Blocks over a pane**: `how = "over"` opens a block in a pane's place, and the pane comes back to the same spot when the block closes
-- `tern.files.button` adds buttons to the Files pane's header; a click runs the plugin with the folder shown and the selected files
-- `cx.canvas:open` and `cx:new_block` take `target`, `dir` and `ratio`, so a sidebar opens straight at its saved width
-- `cx.layout:float` takes a `size`, and the `float_moved` event says where a dragged float landed
-- `cx.session:selection()` reads the text selected in a block
-- `session_ended` event when a session closes
-- Plugin stylesheets accept the `ch` unit (half the font size)
+- **Program icons**: set a program's tab icon in Settings › Appearance › Program icons or with `tern.chrome.program_icon`
+- **Blocks over a pane**: `how = "over"` opens a block in a pane's place until it closes
+- `tern.files.button` adds buttons to the Files pane header
+- `typeahead` keeps what is typed into a field until the program can read it; `closable` skips the close prompt for surface programs (all four SDKs)
+- `cx.session:selection()`, the `session_ended` and `float_moved` events, `size` for `cx.layout:float`, and `target`, `dir` and `ratio` for `cx.canvas:open` and `cx:new_block`
+- Plugin and theme stylesheets support `@layer`, `accent-color`, `::spelling-error`, the `ch` unit and `data-program` on tab icons
 
 #### macOS
 
-- Browser blocks: when a page's security key or passkey sign-in is refused, a note under the toolbar offers to open the page in your default browser
+- Browser blocks offer to open a page in your default browser when its passkey or security key sign-in is refused
 
 #### Windows
 
-- **Browser automation on Windows**: `tern browser`, agents' browser tools and plugins' `cx.browser` drive browser blocks (open, read, click and type into pages, capture them, handle dialogs, downloads and cookies) as on macOS and Linux
+- **Browser automation**: `tern browser`, agents' browser tools and `cx.browser` drive browser blocks on Windows too
 
 #### iOS & Android
 
-- **Extra keys on Android**: while you type in a terminal, two rows over the keyboard, as in Termux, add ESC, TAB, CTRL, ALT, arrows, HOME, END, PGUP, PGDN and / - | ~; tap CTRL or ALT, then any key (CTRL, then C interrupts). A hardware keyboard's Ctrl and Alt reach terminals too, with the PC shortcuts (Ctrl+Shift+T for a new tab)
+- **Extra keys on Android**: Termux-style ESC, TAB, CTRL, ALT, arrow and paging keys above the keyboard; hardware Ctrl and Alt reach terminals too
 
 #### Canvas blocks
 
-- **Sticky notes**: the Note tool (N) places a note and starts typing; its + handles add the next note beside it, and Tab, ⇧Tab, ⌘↩ and ⇧⌘↩ go to the note right, left, below or above (Ctrl on PCs)
-- **Fill styles**: a Fill row in the style panel fills shapes and closed pen strokes Semi (paper), Solid or Pattern (hatched), or not at all; ⌥F and ⌥⇧F set Solid and Pattern
-- **Image cropping**: double-click an image, press ↩ or choose Crop, then drag its edges and move the picture under them; Reset Crop shows it whole again
-- **Minimap**: the map button on the zoom pill shows the whole canvas; click it to glide there or drag the view frame to pan
-- **Zoom menu**: click the zoom percentage for zoom in, out, 100%, to fit and to selection, and it stays open while you zoom (double-click it for 100%); Back to content appears when no shape is in view
-- **Keyboard navigation**: Tab and ⇧Tab step through shapes, ⌘ with an arrow selects the nearest shape that way, ⌘⇧↓ and ⌘⇧↑ go into and out of a group
-- **Arrange**: Stretch, Stack, Pack, Unlock All, rotate 15° at a time (⇧. ⇧,), and keys to align (⌥A/D/W/S/H/V), distribute (⌥⇧H/V), flip (⇧H/V) and lock (⇧L)
-- Lines through any number of points: with a line selected, ⇧-click with the Line tool to add one, drag the small handle between two points to insert one, double-click a point to remove it; Spline › Cubic curves through them all
-- Drag an arrow's label to slide it along the arrow
-- A pen stroke that ends where it began closes into a loop you can fill
-- Copy As and Export As (SVG or PNG) in the right-click menu, for the selection or the whole canvas; ⇧⌘C copies it as a PNG (PCs: Ctrl+Alt+Shift+C)
-- A curved-arrow cursor shows over the rotate handle and while rotating; with a mouse, drag just outside a selection's corner to rotate it
-- Sticky notes pasted from Freeform stay sticky notes
-- ⇧⌘V pastes shapes exactly where they were copied, and ⌘D repeats how far you moved the last copy, for rows and grids
-- Drag across with the Text tool for a box that wraps at that width; click a selected text box to edit it; double-click its side bar to fit it to its text
-- The style panel turns a selected box into another shape and sets where its label sits (top, middle or bottom)
-- ⇧ keeps arrows, lines and polygon and curve sides at 15° steps; ⇧-click with a pen or highlighter draws a straight line on from your last stroke
-- Drag the middle of a straight arrow to bend it; shapes snap to nearby shapes while you drag them out (hold ⌘ to place freely)
-- Double-click with the hand tool to zoom in at the pointer (⇧ to zoom out)
-- Copy as SVG in the canvas pane menu; Insert image takes several pictures at once; SVG files and SVG markup paste as pictures
+- **Sticky notes**: the Note tool (N); + handles and Tab, ⇧Tab, ⌘↩, ⇧⌘↩ add or jump to neighboring notes
+- **Fill styles**: None, Semi, Solid or Pattern for shapes and closed pen strokes (⌥F, ⌥⇧F)
+- **Image cropping**: double-click an image or press ↩; Reset Crop undoes it
+- **Minimap** and **zoom menu** on the zoom pill, and Back to content when nothing is in view
+- **Keyboard navigation**: Tab and ⇧Tab through shapes, ⌘-arrow to the nearest shape, ⌘⇧↓ and ⌘⇧↑ into and out of groups
+- **Arrange**: Stretch, Stack, Pack, Unlock All, 15° rotation (⇧. ⇧,) and shortcuts to align, distribute, flip and lock
+- Lines with any number of points; Spline › Cubic curves through them
+- Bend straight arrows by their middle, and slide arrow labels along them
+- Pen strokes that end where they began close into fillable loops
+- Copy As and Export As (SVG or PNG) in the right-click menu; ⇧⌘C copies as PNG (Ctrl+Alt+Shift+C on PCs)
+- ⇧⌘V pastes in place; ⌘D repeats the last duplicate's offset
+- Drag with the Text tool for a wrapping text box; double-click its side bar to fit it to its text
+- The style panel changes a box's shape and its label's position
+- ⇧ snaps to 15° and draws a straight line on from your last pen stroke; new shapes snap to their neighbors (⌘ to place freely)
+- Rotate by dragging just outside a selection's corner
+- Double-click with the hand tool to zoom in (⇧ to zoom out)
+- Insert image takes several pictures; SVG files and markup paste as pictures; Freeform sticky notes paste as sticky notes
 
 ### Changed
 
-- Palette groups 'Recent' and 'Open' are prioritized over other groups in search results
-- **Long output stays whole**: a command's output folds only past 100,000 lines instead of two screens, so a long log or listing reads straight through; set the length, or Never, in Settings › Terminal › Fold output longer than (it replaces the Fold long output switch: if you had turned that off, choose Never again)
-- Updated unreachable host error message to single-line format
-- **New built-in monospace font**: Ioskeley Mono Term, an open-source font in the spirit of Berkeley Mono, draws code, editors, labels and the terminal where SF Mono isn't installed, with icons from Nerd Fonts 3.5.1; a Font or Code font setting naming Berkeley Mono needs it installed
-- Terminal rows are as tall as their font's own line height instead of 1.2 × the font size: taller in fonts such as JetBrains Mono, while SF Mono's barely change; Settings › Appearance › Line height still adjusts them
-- With Settings › General › Updates › Update automatically off, quitting Tern no longer installs a downloaded update; it waits for Restart to Update
-- Files dropped onto a block land where a dragged block would: toward an edge they open in a split on that side, and the center inserts their paths, opens them in a file or browser block, or attaches them in an omp chat (as omp's composer does wherever it sits)
-- The Settings shortcut (⌘, / Ctrl+,) closes Settings when pressed again and focuses it when it's open but focus is elsewhere; the palette shortcuts close the palette when pressed again
-- A remote host Tern knows several ways to reach (its endpoint id, a tailnet or Mesh address) connects over whichever answers first, each time, so a phone paired over Tailscale or Mesh keeps reconnecting where iroh doesn't get through
-- In a browser block ⌘[ and ⌘] go back and forward in the page, as in Safari, so mouse buttons set to send them navigate instead of switching blocks (PCs: Alt+← and Alt+→)
-- The Files pane's, file blocks' and canvas blocks' menus look like every other Tern menu instead of the system's, with icons and the shortcuts your keybindings set
-- A database holding a single table opens on its rows (Browse) rather than its structure
-- Closing the session you're looking at takes you back to the session you came from, not the next one in the list
-- Code in file blocks has the terminal's row height, so Settings › Appearance › Line height applies to it too
-- Scrolling over a picture in picture scrolls what it shows without focusing it: files, notes and other blocks too, and programs like vim, less or htop in a terminal
-- In the image viewer the mouse wheel zooms in and out at the pointer instead of panning; drag to move around a zoomed picture
-- Tab in the completion list puts the selected candidate in the line and closes the list, as ↵ does, instead of leaving the list open over the line with Esc taking the candidate back out; ↑ and ↓ choose
-- Imported powerlevel10k prompts with gitstatus off (`POWERLEVEL9K_DISABLE_GITSTATUS=true`) show git as with it on: how many files are staged, changed and untracked instead of an icon per kind, in your own git formatter's look; your custom VCS hooks no longer run
-- HTML tags in rendered Markdown, chats included, are colored as in code (names, attributes, values, comments), and raw HTML blocks read as colored lines instead of a code box; tags with underscores such as `<rules_for_every_agent>` count too
-- HTML in rendered Markdown files, blocks and tags within a line alike, is edited like the text around it: a click puts the caret where you clicked, instead of opening a box under it
+- **Long output stays whole**: output folds only past 100,000 lines (Settings › Terminal › Fold output longer than); if you had turned Fold long output off, choose Never
+- **New built-in monospace font**: Ioskeley Mono Term, with Nerd Fonts 3.5.1 icons, where SF Mono isn't installed; a Font setting naming Berkeley Mono now needs it installed
+- Terminal rows use the font's own line height; Settings › Appearance › Line height still adjusts them, in file blocks too
+- With Update automatically off, quitting no longer installs a downloaded update
+- Files dropped on a block land like a dragged block: a split at the edges, opened or inserted at the center
+- ⌘, (Ctrl+,) and the palette shortcuts close Settings and the palette when pressed again
+- Remote hosts reachable several ways connect over whichever answers first
+- ⌘[ and ⌘] go back and forward in browser blocks (Alt+← and Alt+→ on PCs)
+- The Files pane, file block and canvas block menus match Tern's other menus
+- Palette search puts Recent, Open and better-matching commands first, and skips panes that match only scattered letters
+- A single-table database opens on its rows
+- Closing the current session returns to the one you came from
+- Scrolling over a picture in picture scrolls it without focusing it
+- The image viewer's wheel zooms at the pointer; drag to pan
+- Tab accepts the selected completion and closes the list, as ↵ does
+- Imported powerlevel10k prompts show git counts even with gitstatus off; custom VCS hooks no longer run
+- HTML in rendered Markdown, chats included, is syntax-colored and edits inline like the text around it
 
 #### omp & agent chats
 
-- Double-clicking a picture in a chat opens it large in the image viewer instead of zooming it inside its small frame
-- omp's context line only opens its panel when you click the line itself, not the top of the composer; the panel (and omp's usage, session info, jobs and shortcut panels) closes when you click outside it; turn the line off with Settings › Appearance › Context line
-- Search results mark matching lines with a muted bar and line number and fade the lines around them, instead of tinting the whole line, so they no longer look like a diff in any theme; a file's snippets and the … between them sit in one block
-- Hovering a subagent's row in omp shows its whole assignment as formatted Markdown in a wide card instead of a narrow tooltip of run-together text; move down the list to read the next one (with the next omp release)
+- Double-click a chat picture to open it in the image viewer
+- omp's context panel opens only from the context line and closes on an outside click; Settings › Appearance › Context line hides the line
+- Search results mark matches with a muted bar instead of diff-like tints
+- Hovering a subagent shows its whole assignment as Markdown (with the next omp release)
 
 #### Plugins
 
-- Plugins hear `pane_created` for browser, file, git, database and every other kind of block, not only terminals
-- Plugin stylesheets no longer accept `-stencil-descendant-animation-delay`; set `animation-delay` on the elements instead
+- `pane_created` fires for every kind of block, not only terminals
+- Stylesheets no longer accept `-stencil-descendant-animation-delay`; use `animation-delay`
 
 #### Canvas blocks
 
-- **Touch**: one finger scrolls a canvas with the select tool; touch and hold, then drag, to select with a box, and touch and hold a shape for its menu
-- After you draw with Apple Pencil, a finger selects, moves and scrolls whatever tool is picked while the Pencil draws
-- Scrolling, flinging and pinching stay near what's on the canvas instead of wandering off into the empty page, and the view springs back when pushed past the edge
-- Mouse wheel scrolling and zooming glide as in the rest of Tern (Settings › Terminal › Scrolling); ⌥ with the wheel zooms too (Alt on PCs), and Shift scrolls sideways (Windows and Linux)
-- New canvases start in the Sketch look; canvases you already have keep theirs
-- In the Sketch look, Solid fills fill the whole shape instead of a few hatching lines; Pattern keeps the hand-drawn hatching
-- Shape labels grow their shape as you type and shrink it back as you delete, instead of shrinking the text; Escape keeps what you typed, and one undo takes the whole edit back
-- Arrows aim at a shape's center and attach where you point after resting on it; ⌥ pins exactly, ⌘ attaches to nothing; elbow arrows leave stacked boxes from the bottom
-- Clicking inside an empty shape selects it, clicking a selected group steps into it, and ⌘-click selects inside a group
-- ⇧, ⌥ and ⌘ apply the moment you press them mid-drag; ⌥ mid-move switches to dragging a copy
-- Text, images and turned shapes keep their proportions when resized; a click with a shape tool places it in its natural proportions
-- H is now the hand tool and E the eraser; the highlighter moved to ⇧D, and = and - zoom
-- Cut then paste puts shapes back where they were, repeated pastes step 16 px apart, and locked shapes stay out of cut and duplicate
-- Several pasted or dropped pictures land in a grid as one undo step, Retina screenshots at their real size; long pasted text wraps and starts in view
-- The right-click menu groups arranging and paint order into submenus and hides what doesn't apply
-- Distribute evens the gaps between shapes, ⌘G on a single group ungroups it, and locking a shape lets go of it
-- On iPad, touching the canvas makes the tool bar and style panel finger-sized; a mouse or trackpad makes them compact again
+- **Touch**: one finger scrolls, touch and hold then drag box-selects, touch and hold a shape opens its menu; with Apple Pencil, fingers select and move
+- Scrolling, flinging and pinching stay near your content and spring back at the edges
+- The wheel scrolls and zooms smoothly; ⌥-wheel (Alt on PCs) zooms, Shift-wheel scrolls sideways (Windows and Linux)
+- New canvases start in the Sketch look, whose Solid fills are now solid
+- Shapes grow and shrink with their labels; one undo reverts a label edit
+- Arrows aim at shape centers; ⌥ pins exactly, ⌘ attaches to nothing
+- Click inside an empty shape to select it, a selected group to step in, ⌘-click to select inside a group
+- Modifier keys apply mid-drag; ⌥ mid-move drags a copy
+- Text, images and rotated shapes keep their proportions when resized
+- New keys: H hand, E eraser, ⇧D highlighter, = and - zoom
+- Cut then paste puts shapes back in place; repeated pastes step 16 px; cut and duplicate skip locked shapes
+- Pasted pictures land in a grid as one undo step, Retina screenshots at their real size
+- The right-click menu nests arrange and paint order, and hides what doesn't apply
+- Distribute evens gaps, ⌘G ungroups a single group, and locking deselects
+- On iPad, the toolbar and style panel grow for touch and shrink for a mouse or trackpad
 
 ### Fixed
 
-- Corrected internal task scheduling to prevent excessive CPU usage during Carly background tasks
-- `tern` commands run in a pane that was moved to another window act on that window
-- Fixed window state synchronization to ensure correct initialization behavior
-- Tern windows no longer reopen on another display after Restart to Update or quitting and relaunching: each comes back where it was
-- An update no longer sits at “Downloading · 100%” for up to an hour on a busy Mac: Settings › General › Updates shows it being prepared, and checks no longer fail with “Invalid argument (os error 22)”
-- With `tailscale = true` in `access.toml`, a Mac running another VPN beside Tailscale (such as the Cloudflare One Client) no longer treats connections over that VPN as Tailscale ones
-- A file's “Not found” or “Can't read” card no longer spills its long path past its edges or over the file's name above it
-- When an agent or another program changes a board or a rendered Markdown file you're reading, what you were looking at stays put instead of sliding down as cards or paragraphs are added above it
-- Rendered Markdown spaces its blocks evenly: the gap above a heading or paragraph no longer shrinks every few blocks
-- Rendered Markdown no longer turns the lists and text after a tag on its own line, such as an agent prompt's `<done>`, into a code box up to the next blank line, and a closing tag on its own line, such as `</done>`, stays on its own line
-- Typing to narrow a Tab completion list finds every match in a folder of more than 2000 entries, such as /tmp, instead of No matches for those past the first 2000
-- `dust`'s output keeps its folder tree, each folder's contents under it largest first, instead of flattening into one list of names where every `target` and `debug` looks alike
-- zsh no longer prints “shift count must be <= $#” after `sudo -v`, a bare `env` or another prefix command with nothing after it
-- The pointer is an arrow over programs that use the mouse, such as tmux or vim with `set mouse=a`; hold Shift for the I-beam to select text
-- PDFs that begin with a long metadata block open in the PDF viewer instead of as text
-- Text you're composing with an input method in notes and Markdown files shows on the caret's line instead of further down
-- The caret in notes and rendered Markdown files stays with its text while you resize the window or a split, instead of trailing behind and catching up
-- File blocks' Back and Forward buttons no longer list ⌃⌘← and ⌃⌘→ as their shortcuts; those keys move the split divider
-- Also attached here lists another machine once, with how many of its windows are attached, instead of one row per window
-- Switch host (⌃⌘H) connects again to a host whose first connection failed
-- Running out of GPU memory while opening windows, as when a relaunch restores many, no longer crashes Tern: that window stays closed and the others say so
-- Restoring a saved workspace leaves out a block that fails to restore instead of stopping Tern, and a notice names what was left out
-- Scrolling long output and tall blocks takes far less GPU time, so it stays smooth on integrated graphics at high resolutions
-- `tern remote setup` run over SSH while the keychain is locked says to run it in a Tern pane or on the machine itself, instead of that the device's key is unavailable
-- Programs built on the Tern SDKs no longer get an unknown id error when they focus a field that was removed while Tern was catching up
-- The palette no longer lists a pane whose title only has your search's letters scattered through it, and a command that matches better, such as Change theme… for “theme”, goes ahead of the panes
+- Windows reopen on their own display after Restart to Update or a relaunch
+- `tern` commands in a pane moved to another window act on that window
+- Boards and rendered Markdown keep your place when an agent edits above it
+- Rendered Markdown spaces blocks evenly, and no longer turns text after a lone tag such as `<done>` into a code box
+- Long paths no longer overflow a file's “Not found” or “Can't read” card
+- Narrowing a Tab completion list finds matches past the first 2000 entries
+- `dust` output keeps its folder tree
+- zsh no longer prints “shift count must be <= $#” after `sudo -v` or a bare `env`
+- The pointer is an arrow over mouse-driven programs such as tmux or vim; hold Shift to select text
+- PDFs with long metadata open in the PDF viewer, not as text
+- The caret and input method text in notes and Markdown files stay on the caret's line, also while resizing
+- File blocks' Back and Forward no longer claim ⌃⌘← and ⌃⌘→
+- Also attached here lists each machine once
+- Switch host (⌃⌘H) retries a host whose first connection failed
+- Running out of GPU memory while restoring many windows no longer crashes Tern
+- A block that fails to restore is skipped with a notice instead of stopping Tern
+- Scrolling long output and tall blocks uses far less GPU time
+- `tern remote setup` over SSH with a locked keychain says where to run it
+- SDK programs no longer get unknown id errors focusing a field that was just removed
 
 #### omp & agent chats
 
-- omp's composer text no longer shifts and rewraps when you switch between Vim insert and normal mode
-- What you type into omp's composer while omp is still starting shows as you type, instead of all at once when it is ready (with the next omp release)
-- omp's composer no longer shows a jagged, dashed top edge while omp starts and its context usage isn't known yet
-- A long intent on the working line no longer shimmers in several separate places at once: one band of light sweeps the whole line, faster
-- Key/value lists and tables with Chinese, Japanese or Korean text no longer run a key into its value or cut off a cell that has room
-- `file://` addresses in chats, Carly and Markdown files are clickable links
-- `@` file completion shows long file names in full when the row has room
-- The Space key on chat buttons, such as Mute in a voice call, reads “space” instead of a symbol sitting low in its keycap
-- Todo phase titles and the todo above the composer no longer cut off the bottoms of letters like p and g
-- Chats with an agent that gives its tool calls short ids (such as `b1`) no longer stop drawing after one of those calls
-- Subagent cards keep what agents on the current Agent Client Protocol stream between a subagent and its parent, and show a subagent whose work failed as failed instead of done
-- omp's Esc-Esc rewind page in a long session opens with the picked turn in view instead of scrolled somewhere above it
-- An agent finishing or waiting for you while Tern's window is minimized, hidden or covered reaches the needs-attention inbox and the desktop pet right away, instead of only once something else woke the window
+- omp's composer no longer rewraps when switching Vim modes, nor shows a jagged edge while omp starts
+- Text typed into omp's composer while omp starts shows at once (with the next omp release)
+- Long intents shimmer as one band
+- CJK key/value lists and tables no longer overlap or clip
+- `file://` addresses are links in chats, Carly and Markdown files
+- `@` file completion shows long names in full when there's room
+- The Space key on chat buttons reads “space”
+- Todo titles no longer clip descenders
+- Chats no longer stop drawing after a tool call with a short id such as `b1`
+- Subagent cards keep streamed ACP output and show failed subagents as failed
+- Esc-Esc rewind opens with the picked turn in view
+- Agents finishing or waiting while Tern is minimized or hidden reach the inbox and desktop pet right away
 
 #### Carly
 
-- Tern windows no longer each use a full CPU core while another window has a Carly scheduled task due
-- When omp can't start, Carly shows omp's own error, and suggests `omp update` only when omp didn't understand her options
-- A link's right-click menu in Carly's answer shows all its items instead of hiding the first under her card
+- Windows no longer each use a full CPU core while a Carly task is due
+- When omp can't start, Carly shows omp's own error
+- Link menus in Carly's answers show all their items
 
 #### iOS & Android
 
-- Pinching an image in the image viewer or a file block zooms it instead of leaving it at its fitted size
-- Links to Tern, such as Connect from mobile's `tern://pair` codes, open the app from the camera, a browser or another app instead of nothing (Android)
-- Gboard's autocorrect replaces the word you typed instead of adding the correction after it (vall becomes call, not vallcall) (Android)
-- Swiping on Gboard's space bar moves the cursor in terminals and text fields, as do the arrows in its text editing panel (Android)
-- A keyboard's Paste, Copy and Cut keys work in text fields (Android)
+- Pinching zooms images in the image viewer and file blocks
+- `tern://` links, such as pairing codes, open the app (Android)
+- Gboard autocorrect replaces the word instead of appending to it (Android)
+- Gboard space-bar swipes and its editing arrows move the cursor (Android)
+- Keyboard Paste, Copy and Cut keys work in text fields (Android)
 
 #### Canvas blocks
 
-- Zooming out of a canvas full of handwriting no longer freezes Tern for seconds, and zooming in and out stays smooth
-- The lasso no longer lags on canvases full of handwriting
-- A mouse wheel no longer scrolls a canvas far too far with each notch
-- A touchpad pinch no longer leaves a canvas blurry and redrawing (Windows and the web client)
-- Shapes you copy paste back as shapes you can edit instead of as a picture, in the web client too
-- Text boxes, their selection and connected arrows grow as you type instead of staying a tiny box until you finish
-- Resizing a text box from a corner changes its font size, and dragging a side rewraps it with the height following, instead of stretching the box
-- Small shapes and short text no longer disappear under their selection handles, and fingers grab handles more easily
-- Pasting an image file copied in Finder pastes the image instead of its icon
-- Moving a connected arrow a little keeps it attached, and arrows between overlapping shapes no longer point backwards
-- Ellipses in the sketch look are no longer lumpy, and sketched shapes keep their wobble when resized
-- A picture that fails to load shows a broken-image mark instead of a blank box
+- Canvases full of handwriting zoom and lasso smoothly instead of freezing
+- A mouse wheel notch no longer scrolls far too far
+- A touchpad pinch no longer leaves the canvas blurry (Windows and the web client)
+- Copied shapes paste as editable shapes, in the web client too
+- Text boxes and their arrows grow as you type; corner-resizing scales the font, side-dragging rewraps
+- Small shapes stay visible under their handles, and handles are easier to grab by finger
+- Image files copied in Finder paste as the image, not its icon
+- Connected arrows stay attached when nudged and no longer point backwards between overlapping shapes
+- Sketch-look ellipses are smooth, and sketched shapes keep their wobble when resized
+- Pictures that fail to load show a broken-image mark
 
 #### Linux
 
-- Text expanders such as espanso, and `xdotool type --window`, type into Tern on X11 instead of their keys being dropped
-- Browser blocks run on WPE WebKit 2.54 and later as Arch ships it (without wpebackend-fdo) instead of falling back to WebKitGTK without audio or video
-- Pasting with Ctrl+V in a browser block gives the page a real paste, so editors and image uploads that handle pasting themselves get the copied text, formatting or image, and Ctrl+Shift+V pastes plain text instead of nothing
-- Right-clicking a page in a browser block opens its context menu: Cut, Copy, Paste and Select All in text fields, Copy for selected text, Open or Copy Link, Back, Forward, Reload and Inspect Element
-- Scrolling and redrawing on Intel integrated graphics (such as Iris Plus 655) no longer drop to a few frames per second: Tern draws with OpenGL there (`WGPU_BACKEND=vulkan` brings Vulkan back)
-- Drop-down lists in browser blocks on WebKitGTK open and show their choices, to pick with a click or the keyboard
-- Browser blocks on WebKitGTK say when a page's audio or video can't play there, and which WPE WebKit packages make it play
-- X11: input methods such as fcitx5 come back when you switch back to Tern after one stopped answering, instead of staying off until Tern restarts
+- espanso and `xdotool type --window` type into Tern on X11
+- X11: input methods such as fcitx5 recover after stalling
+- Intel integrated graphics no longer drop to a few frames per second: Tern draws with OpenGL there (`WGPU_BACKEND=vulkan` for Vulkan)
+- Browser blocks run on Arch's WPE WebKit 2.54+ instead of falling back to WebKitGTK
+- Browser blocks: Ctrl+V pastes for real, Ctrl+Shift+V pastes plain text, and right-click opens a context menu
+- WebKitGTK browser blocks open drop-down lists, and say when media can't play and which packages fix it
 
 #### Plugins
 
-- Plugin blocks and canvases draw with Native program surfaces turned off instead of staying blank
-- Brand icons (`provider:…`) in plugin status line segments are as small as the other status icons instead of twice their size
-- The Slow Commands example's Copy button copies the selected command line
+- Plugin blocks and canvases draw with Native program surfaces off
+- `provider:` brand icons in status segments match the other icons' size
+- The Slow Commands example's Copy button copies the command
 
 #### macOS
 
-- Chinese, Japanese and Korean text no longer costs over 100 MB of memory per font, and Mermaid diagrams with CJK labels no longer add hundreds of MB
-- `tern browser` clicks, hovers and scrolls land on the element when Tern's font size isn't the default or the page is pinch-zoomed
-- Images that programs such as yazi send through shared memory show instead of failing with “Invalid argument”
+- Updates no longer hang at “Downloading · 100%” on a busy Mac, and checks no longer fail with “Invalid argument (os error 22)”
+- With `tailscale = true` in `access.toml`, another VPN beside Tailscale no longer counts as Tailscale
+- CJK text and Mermaid diagrams with CJK labels no longer use hundreds of MB of memory
+- `tern browser` clicks land on target at non-default font sizes or pinch zoom
+- Images sent through shared memory, as yazi does, show instead of failing with “Invalid argument”
 
 #### Windows
 
-- Agent blocks start when WSL is your shell instead of ending at once with “Shell exited with -1”
-- WSL panes follow the folder you're in, so the omp folder chip, New tab in current folder and tab titles no longer show `~` (bash or zsh as the WSL shell)
+- Agent blocks start when WSL is your shell
+- WSL panes follow your current folder
 
 #### Web client
 
-- Large sessions load over slow links, such as a phone's hotspot, instead of giving up after 10 seconds
-- On phones, scrolling a chat or dragging its scrollbar no longer opens the keyboard; tapping a field still does
+- Large sessions load over slow links instead of timing out after 10 seconds
+- On phones, scrolling a chat no longer opens the keyboard
 
 ## 0.9.7
 
