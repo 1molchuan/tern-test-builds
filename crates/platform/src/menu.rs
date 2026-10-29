@@ -45,7 +45,9 @@ use std::sync::Arc;
 
 use stencil_color::Rgba8;
 
-use crate::{Accelerator, Key, Modifiers, ShareMenu, conventions::Keymap};
+#[cfg(feature = "share")]
+use crate::ShareMenu;
+use crate::{Accelerator, Key, Modifiers, conventions::Keymap};
 
 /// A list of menu rows: a menu bar (its rows are [`Submenu`]s), a submenu,
 /// a context, Dock or tray menu.
@@ -72,6 +74,7 @@ pub enum MenuItem {
 	/// Shares data: a submenu of sharing services on macOS, one row opening
 	/// the system share UI elsewhere (Electron's `shareMenu` role). The
 	/// outcome arrives as [`Event::ShareFinished`](crate::Event::ShareFinished).
+	#[cfg(feature = "share")]
 	Share(ShareMenu),
 }
 
@@ -229,6 +232,7 @@ pub struct Image {
 /// right button does; the left one still delivers
 /// [`Event::TrayClick`](crate::Event::TrayClick)); without one, clicks
 /// arrive as [`Event::TrayClick`](crate::Event::TrayClick).
+#[cfg(feature = "tray")]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tray {
 	/// The icon (a template image fits the menu bar and taskbar themes);
@@ -518,6 +522,7 @@ pub enum Entry {
 	/// A section title.
 	Header(String),
 	/// A share row ([`MenuItem::Share`]) with its label resolved.
+	#[cfg(feature = "share")]
 	Share(ShareMenu),
 }
 
@@ -662,6 +667,7 @@ pub fn resolve(menu: &Menu, target: Target, app: &str) -> Vec<Entry> {
 				Entry::Separator
 			},
 			MenuItem::Header(text) => Entry::Header(label(text, target)),
+			#[cfg(feature = "share")]
 			MenuItem::Share(share) => {
 				if share.data.is_empty() || target == Target::Linux {
 					continue;
@@ -771,6 +777,7 @@ fn role_default(role: Role, target: Target, app: &str) -> Option<(String, Option
 #[cfg(test)]
 mod tests {
 	use super::*;
+	#[cfg(feature = "share")]
 	use crate::ShareData;
 
 	/// Labels of `entries`, submenus as `label[…]`, separators as `-`.
@@ -784,6 +791,7 @@ mod tests {
 				},
 				Entry::Separator => "-".into(),
 				Entry::Header(text) => format!("#{text}"),
+				#[cfg(feature = "share")]
 				Entry::Share(share) => format!("share:{}", share.label),
 			})
 			.collect()
@@ -835,6 +843,7 @@ mod tests {
 		assert_eq!(outline(&resolve(&menu, Target::Windows, "App")), ["A", "-", "B"]);
 	}
 
+	#[cfg(feature = "share")]
 	#[test]
 	fn share_rows_go_where_there_is_no_share_sheet() {
 		let data = ShareData { text: Some("hi".into()), ..ShareData::default() };
@@ -887,7 +896,7 @@ mod tests {
 			.submenu("Open", Menu::new().item(Action::new("on", "On").keys("CmdOrCtrl+Shift+D")))
 			.role(Role::SelectAll);
 		let entries = resolve(&menu, Target::Windows, "App");
-		let cmd = Modifiers { cmd: true, ..Modifiers::default() };
+		let cmd = Modifiers { meta: true, ..Modifiers::default() };
 		let find = |key, mods| find_accelerator(&entries, key, mods, Keymap::Pc).cloned();
 		assert_eq!(find(Key::Char('d'), cmd), None);
 		assert_eq!(find(Key::Char('h'), cmd), None);
@@ -911,7 +920,7 @@ mod tests {
 				assert_eq!(find_accelerator(&entries, key, mods, Keymap::Apple), None, "{mods:?} {c}");
 			}
 		}
-		let cmd = Modifiers { cmd: true, ..Modifiers::default() };
+		let cmd = Modifiers { meta: true, ..Modifiers::default() };
 		assert_eq!(
 			find_accelerator(&entries, Key::Char('a'), cmd, Keymap::Apple),
 			Some(&Command::Role(Role::SelectAll))

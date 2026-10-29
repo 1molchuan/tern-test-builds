@@ -17,12 +17,13 @@ use web_sys::{
 	KeyboardEvent, Node, Window,
 };
 
-use super::{
-	share,
-	shared::{Listener, Shared, focus},
-};
+#[cfg(feature = "share")]
+use super::share;
+use super::shared::{Listener, Shared, focus};
+#[cfg(feature = "share")]
+use crate::ShareData;
 use crate::{
-	Check, EditCommand, Event, Image, Menu, Point, Role, ShareData,
+	Check, EditCommand, Event, Image, Menu, Point, Role,
 	conventions::Keymap,
 	menu::{self, Command, Entry, Target},
 };
@@ -184,6 +185,7 @@ enum Outcome {
 	/// An item was chosen.
 	Choose(Command),
 	/// A share row was chosen.
+	#[cfg(feature = "share")]
 	Share(ShareData),
 	/// The menu is dismissed.
 	Dismiss,
@@ -439,6 +441,7 @@ impl Popup {
 		match self.entries_at(level).get(index) {
 			Some(Entry::Item(item)) => item.enabled,
 			Some(Entry::Branch(branch)) => branch.enabled,
+			#[cfg(feature = "share")]
 			Some(Entry::Share(_)) => true,
 			_ => false,
 		}
@@ -454,6 +457,7 @@ impl Popup {
 	fn choice(&self, level: usize, index: usize) -> Option<Outcome> {
 		match self.entries_at(level).get(index) {
 			Some(Entry::Item(item)) if item.enabled => Some(Outcome::Choose(item.command.clone())),
+			#[cfg(feature = "share")]
 			Some(Entry::Share(share)) => Some(Outcome::Share(share.data.clone())),
 			_ => None,
 		}
@@ -688,6 +692,7 @@ impl Popup {
 						let label = match &entries[index] {
 							Entry::Item(item) => &item.label,
 							Entry::Branch(branch) => &branch.label,
+							#[cfg(feature = "share")]
 							Entry::Share(share) => &share.label,
 							Entry::Separator | Entry::Header(_) => return false,
 						};
@@ -724,6 +729,7 @@ fn apply(shared: &Shared, event: &web_sys::Event, outcome: Outcome) {
 		Outcome::Handled => {},
 		Outcome::Choose(command) => shared.dismiss_popup(Some(command)),
 		// Shared before the menu closes, inside the click's user gesture.
+		#[cfg(feature = "share")]
 		Outcome::Share(data) => {
 			share::share_from_menu(shared, &data);
 			shared.dismiss_popup(None);
@@ -1035,6 +1041,7 @@ fn build_panel(
 				branch:      false,
 				tooltip:     item.tooltip.as_deref(),
 			},
+			#[cfg(feature = "share")]
 			Entry::Share(share) => RowContent {
 				label:       &share.label,
 				sublabel:    None,

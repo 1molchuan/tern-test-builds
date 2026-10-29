@@ -3,11 +3,9 @@
 //! shown until a window installs its own, and `NSImage`s from RGBA
 //! [`Image`]s.
 
-use std::{
-	cell::{OnceCell, RefCell},
-	ffi::CString,
-	mem::ManuallyDrop,
-};
+#[cfg(feature = "tray")]
+use std::cell::RefCell;
+use std::{cell::OnceCell, ffi::CString, mem::ManuallyDrop};
 
 use objc2::{
 	AnyThread, ClassType, MainThreadMarker, MainThreadOnly,
@@ -21,7 +19,9 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSObjectProtocol, NSProcessInfo, NSSize, NSString};
 
-use super::{share, view::StencilView};
+#[cfg(feature = "share")]
+use super::share;
+use super::view::StencilView;
 use crate::{
 	Image, Menu, Role,
 	conventions::Keymap,
@@ -105,6 +105,7 @@ impl Built {
 				Entry::Branch(branch) => self.branch_row(mtm, branch, view, mode),
 				Entry::Separator => NSMenuItem::separatorItem(mtm),
 				Entry::Header(text) => header_row(mtm, text),
+				#[cfg(feature = "share")]
 				Entry::Share(shared) => share::menu_row(mtm, shared, view, mode == Mode::Popup),
 			};
 			menu.addItem(&row);
@@ -143,11 +144,13 @@ thread_local! {
 	static STANDARD: ManuallyDrop<OnceCell<Built>> = const { ManuallyDrop::new(OnceCell::new()) };
 
 	/// The Dock menu.
+	#[cfg(feature = "tray")]
 	static DOCK: ManuallyDrop<RefCell<Option<DockMenu>>> =
 		const { ManuallyDrop::new(RefCell::new(None)) };
 }
 
 /// The Dock menu and who set it.
+#[cfg(feature = "tray")]
 struct DockMenu {
 	/// The menu.
 	menu:  Retained<NSMenu>,
@@ -166,6 +169,7 @@ pub fn install_standard(mtm: MainThreadMarker) {
 
 /// Sets (`Some`) the Dock menu on behalf of `view`, or clears it (`None`)
 /// if `view` set the current one.
+#[cfg(feature = "tray")]
 pub fn set_dock_menu(mtm: MainThreadMarker, view: &StencilView, menu: Option<&Menu>) {
 	let owner = std::ptr::from_ref(view).addr();
 	let menu = menu.map(|menu| Built::new(mtm, menu, Some(view), Mode::Direct).menu);
@@ -180,6 +184,7 @@ pub fn set_dock_menu(mtm: MainThreadMarker, view: &StencilView, menu: Option<&Me
 }
 
 /// The current Dock menu (`applicationDockMenu:`).
+#[cfg(feature = "tray")]
 pub fn dock_menu() -> Option<Retained<NSMenu>> {
 	DOCK.with(|dock| dock.borrow().as_ref().map(|current| current.menu.clone()))
 }
@@ -343,7 +348,7 @@ fn item_row(
 		let mods = accelerator.modifiers(Keymap::Apple);
 		let mut mask = NSEventModifierFlags::empty();
 		for (held, flag) in [
-			(mods.cmd, NSEventModifierFlags::Command),
+			(mods.meta, NSEventModifierFlags::Command),
 			(mods.ctrl, NSEventModifierFlags::Control),
 			(mods.alt, NSEventModifierFlags::Option),
 			(mods.shift, NSEventModifierFlags::Shift),

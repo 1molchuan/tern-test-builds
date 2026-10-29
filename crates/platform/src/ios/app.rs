@@ -319,6 +319,7 @@ define_class!(
 			// SAFETY: forwarding the same selector to UIViewController.
 			let _: () = unsafe { msg_send![super(self), viewDidLayoutSubviews] };
 			self.lay_out();
+			#[cfg(feature = "camera")]
 			super::camera::set_interface_orientation(self.interface_orientation());
 		}
 
@@ -413,6 +414,7 @@ impl StencilViewController {
 
 	/// The window scene's `UIInterfaceOrientation`; unknown (0) before the
 	/// window is on screen.
+	#[cfg(feature = "camera")]
 	fn interface_orientation(&self) -> isize {
 		// SAFETY: `view.window.windowScene` may be nil before the window is on
 		// screen; `interfaceOrientation` takes nothing and returns an

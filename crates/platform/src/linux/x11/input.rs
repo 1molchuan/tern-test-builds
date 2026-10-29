@@ -38,8 +38,10 @@ use x11rb::{
 };
 
 use super::{Conn, raw};
+#[cfg(feature = "global-input")]
+use crate::GlobalInput;
 use crate::{
-	GlobalInput, Point, ScrollPhase,
+	Point, ScrollPhase,
 	linux::{
 		keyboard::{Keyboard, Names, StateFrom},
 		shared::{Axes, Shared, Touch},
@@ -53,6 +55,7 @@ use crate::{
 const TOUCHPAD_POINTS: f64 = 15.0;
 /// Points a wheel notch scrolls in [`GlobalInput::Scroll`] (a wheel line,
 /// as the macOS and Windows monitors count it).
+#[cfg(feature = "global-input")]
 const GLOBAL_NOTCH: f64 = 40.0;
 /// `XInput` 2.4's gesture events (pinch 27–29, swipe 30–32) as bits of an
 /// event mask's first and second words: x11rb's [`XIEventMask`] stops at
@@ -339,6 +342,7 @@ const fn evdev_button(button: u32) -> Option<u32> {
 
 /// The scroll of a raw press of wheel button `button` (4 up, 5 down, 6
 /// left, 7 right), in points with the DOM sign; `None` for other buttons.
+#[cfg(feature = "global-input")]
 const fn global_scroll(button: u32) -> Option<GlobalInput> {
 	let (dx, dy) = match button {
 		4 => (0.0, -GLOBAL_NOTCH),
@@ -353,6 +357,7 @@ const fn global_scroll(button: u32) -> Option<GlobalInput> {
 /// Starts (`on`) or stops delivering the master devices' raw key and
 /// button presses on `root`: every key down and wheel notch on the display,
 /// whichever window has the focus or the pointer.
+#[cfg(feature = "global-input")]
 pub fn monitor(xcb: &XCBConnection, root: Window, on: bool) {
 	let mask = if on {
 		XIEventMask::RAW_KEY_PRESS | XIEventMask::RAW_BUTTON_PRESS
@@ -609,7 +614,9 @@ pub fn handle(x: &Conn, shared: &Rc<Shared>, event: Event) {
 			}
 		},
 		// The global input monitor: never the key's identity.
+		#[cfg(feature = "global-input")]
 		Event::XinputRawKeyPress(_) => shared.global_input(GlobalInput::KeyDown),
+		#[cfg(feature = "global-input")]
 		Event::XinputRawButtonPress(e) => {
 			if let Some(input) = global_scroll(e.detail) {
 				shared.global_input(input);
@@ -745,6 +752,7 @@ mod tests {
 		assert_eq!(wheel(-1.0, 0.0, 0).steps, (-120, 0));
 	}
 
+	#[cfg(feature = "global-input")]
 	#[test]
 	fn raw_wheel_buttons_scroll_a_line_with_the_dom_sign() {
 		assert_eq!(global_scroll(4), Some(GlobalInput::Scroll { dx: 0.0, dy: -40.0 }));

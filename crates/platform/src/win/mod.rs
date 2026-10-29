@@ -63,7 +63,7 @@
 //!
 //! Where AppKit supplies behavior the macOS host relies on, this host
 //! follows Windows and Chrome-on-Windows conventions instead: Ctrl is the
-//! shortcut key ([`Modifiers::cmd`](crate::Modifiers::cmd)), the text-field
+//! shortcut key ([`Modifiers::meta`](crate::Modifiers::meta)), the text-field
 //! key bindings and Edit-menu equivalents come from
 //! [`conventions`](crate::conventions), wheel notches scroll the system's
 //! lines at Chrome's 100/3 px per line, F11 toggles full screen, and the
@@ -103,24 +103,34 @@ mod cursor;
 mod dialog;
 mod drag;
 mod frame;
+#[cfg(feature = "global-input")]
 mod global_input;
 mod host;
 mod icon;
 mod ime;
 mod input;
 mod menu;
+#[cfg(feature = "notifications")]
 mod notify;
+#[cfg(feature = "secrets")]
 pub mod secrets;
+#[cfg(feature = "share")]
 mod share;
 mod shell;
 mod shortcuts;
+#[cfg(feature = "sound")]
 mod sound;
+#[cfg(feature = "spelling")]
 pub mod spelling;
 mod system;
 mod taskbar;
+#[cfg(feature = "tray")]
 mod tray;
+#[cfg(feature = "webview-drive")]
 mod webcall;
+#[cfg(feature = "webview")]
 mod webfile;
+#[cfg(feature = "webview")]
 mod webview;
 mod window;
 

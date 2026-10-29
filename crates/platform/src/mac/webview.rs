@@ -17,12 +17,13 @@
 //! lack: [`SECURITY_KEY_SCRIPT`] reports each refusal
 //! ([`WebViewEvent::SecurityKey`]), so the app can offer another browser.
 //!
-//! Focus: only a click into the view (`AppKit` routes it) or the app
+//! Focus: a click into the view (`AppKit` routes it) or the app
 //! ([`crate::Host::focus_webview`]) makes it first responder. A page focusing
 //! an element (a script, `autofocus`, a driver's played click) asks `WebKit`
-//! for first responder too, which would take the keyboard from whatever the
-//! app has focused; those requests are suppressed, and the element still
-//! gets the page's focus.
+//! for first responder too, which takes the keyboard from whatever the app
+//! has focused; unless the app's [`crate::WebViewPolicy::page_takes_focus`]
+//! allows it, those requests are suppressed, and the element still gets the
+//! page's focus.
 //!
 //! Keys: while a web view is first responder, plain keys go to the page;
 //! ⌘, ⌃ and function-key chords still pass through the `StencilView`'s
@@ -44,8 +45,9 @@
 //! store's data reloads this window's views keeping theirs there
 //! ([`WebViews::clear`]).
 //!
-//! Every view is inspectable from Safari's Develop menu and has developer
-//! extras on (the context menu's Inspect Element), and
+//! Under an [inspectable](crate::WebViewPolicy::inspectable) policy every
+//! view is inspectable from Safari's Develop menu and has developer extras on
+//! (the context menu's Inspect Element), and
 //! [`crate::Host::inspect_webview`] opens its Web Inspector in a window of
 //! its own ([`WebViews::inspect`]).
 
@@ -82,7 +84,9 @@ use objc2_web_kit::{
 	WKWebViewConfiguration, WKWindowFeatures,
 };
 
-use super::{view::StencilView, webcall::Driver, webinput, webstore};
+#[cfg(feature = "webview-drive")]
+use super::webcall::Driver;
+use super::{view::StencilView, webinput, webstore};
 use crate::{
 	Event, Rect, WebInspector, WebNav, WebStore, WebViewEvent, WebViewId, WebViewLook,
 	layers::{
@@ -143,6 +147,7 @@ pub struct Target {
 
 impl Target {
 	/// The web view's id, as a number for logs.
+	#[cfg(feature = "webview-drive")]
 	pub(super) const fn id(&self) -> u64 {
 		self.id.0
 	}
@@ -487,10 +492,11 @@ impl Watcher {
 	}
 }
 
-/// What every view appends to WebKit's user agent: Safari's own tokens,
-/// `Version/<installed Safari> Safari/605.1.15`. WebKit's bare agent ends at
-/// `(KHTML, like Gecko)`, which browser checks (Atlassian's among them) read
-/// as an unknown, unsupported browser. With no custom agent set
+/// What views append to WebKit's user agent under
+/// [`UserAgent::SafariCompatible`](crate::UserAgent::SafariCompatible):
+/// Safari's own tokens, `Version/<installed Safari> Safari/605.1.15`.
+/// WebKit's bare agent ends at `(KHTML, like Gecko)`, which some browser
+/// checks read as an unknown, unsupported browser. With no custom agent set
 /// (`WebCall::Agent(None)`) WebKit builds the agent from this. Read once.
 static SAFARI_NAME: LazyLock<String> =
 	LazyLock::new(|| format!("Version/{} Safari/605.1.15", safari_version()));
@@ -530,19 +536,23 @@ impl WebView {
 		store: WebStore<'_>,
 	) -> (Retained<Self>, Retained<Watcher>) {
 		let mtm = view.mtm();
+		let policy = crate::webview_policy();
 		// SAFETY: a fresh configuration on the main thread.
 		let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
-		// SAFETY: a plain property write on a configuration no view uses yet.
-		unsafe {
-			configuration.setApplicationNameForUserAgent(Some(&NSString::from_str(&SAFARI_NAME)));
-		};
+		if policy.user_agent == crate::UserAgent::SafariCompatible {
+			// SAFETY: a plain property write on a configuration no view uses
+			// yet.
+			unsafe {
+				configuration.setApplicationNameForUserAgent(Some(&NSString::from_str(&SAFARI_NAME)));
+			};
+		}
 		// SAFETY: setting the store of a configuration no view uses yet.
 		unsafe { configuration.setWebsiteDataStore(&webstore::for_view(store, mtm)) };
 		// The Web Inspector ([`WebViews::inspect`]) and the context menu's
 		// Inspect Element.
 		// SAFETY: a plain property read on the main thread.
 		let preferences = unsafe { configuration.preferences() };
-		if preferences.respondsToSelector(sel!(_setDeveloperExtrasEnabled:)) {
+		if policy.inspectable && preferences.respondsToSelector(sel!(_setDeveloperExtrasEnabled:)) {
 			// SAFETY: selector presence checked on the line above; it takes a
 			// BOOL, on preferences no view uses yet.
 			let () = unsafe { msg_send![&preferences, _setDeveloperExtrasEnabled: true] };
@@ -556,21 +566,26 @@ impl WebView {
 			msg_send![super(this), initWithFrame: frame(rect), configuration: &*configuration]
 		};
 		// Safari's Web Inspector (macOS 13.3+).
-		if web.respondsToSelector(sel!(setInspectable:)) {
+		if policy.inspectable && web.respondsToSelector(sel!(setInspectable:)) {
 			// SAFETY: selector presence checked on the line above.
 			unsafe { web.setInspectable(true) };
 		}
-		// The page never takes the keyboard itself (module docs, "Focus").
-		if web.respondsToSelector(sel!(_setShouldSuppressFirstResponderChanges:)) {
-			// SAFETY: selector presence checked on the line above; it takes a
-			// BOOL.
-			let () = unsafe { msg_send![&web, _setShouldSuppressFirstResponderChanges: true] };
-		} else {
-			/// The missing switch is reported once.
-			static MISSING: std::sync::Once = std::sync::Once::new();
-			MISSING.call_once(|| {
-				tracing::warn!("WebKit cannot suppress first responder changes: pages may take focus");
-			});
+		// The page takes the keyboard only as the policy allows (module docs,
+		// "Focus").
+		if !policy.page_takes_focus {
+			if web.respondsToSelector(sel!(_setShouldSuppressFirstResponderChanges:)) {
+				// SAFETY: selector presence checked on the line above; it takes
+				// a BOOL.
+				let () = unsafe { msg_send![&web, _setShouldSuppressFirstResponderChanges: true] };
+			} else {
+				/// The missing switch is reported once.
+				static MISSING: std::sync::Once = std::sync::Once::new();
+				MISSING.call_once(|| {
+					tracing::warn!(
+						"WebKit cannot suppress first responder changes: pages may take focus"
+					);
+				});
+			}
 		}
 		let watcher = Watcher::install(&web, Target { id, view: Weak::from(view) });
 		web.load(url);
@@ -714,7 +729,7 @@ define_class!(
 						| NSEventType::OtherMouseDragged
 				)
 			}) && event.as_deref().and_then(super::input::other_button).is_some_and(|button| {
-				matches!(button, crate::MouseButton::Back | crate::MouseButton::Forward)
+				matches!(button, crate::PointerButton::Back | crate::PointerButton::Forward)
 			});
 			let takes = !side
 				&& (iv.interactive.get()
@@ -805,6 +820,7 @@ struct Entry {
 	/// applied), not AppKit's scale.
 	tilted:  Cell<bool>,
 	/// Its driver, from the first call on.
+	#[cfg(feature = "webview-drive")]
 	driver:  std::cell::OnceCell<Retained<Driver>>,
 }
 
@@ -1000,6 +1016,7 @@ impl Entry {
 				);
 				content.addUserScript(&script);
 			}
+			#[cfg(feature = "webview-drive")]
 			if let Some(driver) = self.driver.get() {
 				for script in driver.scripts().iter() {
 					content.addUserScript(script);
@@ -1010,6 +1027,7 @@ impl Entry {
 
 	/// Runs `op` on the page, driving it from now on; `None` when the answer
 	/// follows as [`WebViewEvent::Answer`].
+	#[cfg(feature = "webview-drive")]
 	fn call(&self, call: u64, op: crate::WebCall) -> Option<Result<crate::WebAnswer, String>> {
 		let driver = self
 			.driver
@@ -1027,6 +1045,7 @@ impl Entry {
 	/// Hands focus back, stops observing and loading, and leaves the view.
 	fn close(&self) {
 		self.web.focus(false);
+		#[cfg(feature = "webview-drive")]
 		if let Some(driver) = self.driver.get() {
 			driver.close();
 		}
@@ -1097,6 +1116,7 @@ impl WebViews {
 			bars: Cell::new(true),
 			raster: Cell::new(None),
 			tilted: Cell::new(false),
+			#[cfg(feature = "webview-drive")]
 			driver: std::cell::OnceCell::new(),
 		};
 		entry.install_scripts();
@@ -1277,6 +1297,7 @@ impl WebViews {
 
 	/// Runs `op` on web view `id`'s page; `None` when the answer follows as
 	/// [`WebViewEvent::Answer`].
+	#[cfg(feature = "webview-drive")]
 	pub fn call(
 		&self,
 		id: WebViewId,

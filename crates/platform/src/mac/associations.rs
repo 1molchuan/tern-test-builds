@@ -24,54 +24,64 @@
 //! `~/Library/Application Support/<app id>/previous-url-handlers`;
 //! unregistering gives the schemes back to them and removes the launcher.
 
+#[cfg(feature = "associations")]
+use std::{ffi::c_void, fs, io, path::Path};
 use std::{
 	cell::{Cell, RefCell},
-	ffi::c_void,
-	fs, io,
-	path::{Path, PathBuf},
+	path::PathBuf,
 	time::{Duration, Instant},
 };
 
+#[cfg(feature = "associations")]
 use block2::RcBlock;
 use objc2::{
 	DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
 	rc::Retained,
 	runtime::{AnyObject, ProtocolObject},
 };
+#[cfg(feature = "associations")]
+use objc2_app_kit::NSWorkspace;
 use objc2_app_kit::{
-	NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSEventMask, NSWorkspace,
+	NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSEventMask,
 };
 use objc2_foundation::{
-	NSArray, NSBundle, NSDate, NSDefaultRunLoopMode, NSDictionary, NSError, NSHomeDirectory,
-	NSNotification, NSObject, NSObjectProtocol, NSRunLoop, NSString, NSURL, NSUserDefaults,
-	ns_string,
+	NSArray, NSBundle, NSDate, NSDefaultRunLoopMode, NSDictionary, NSNotification, NSObject,
+	NSObjectProtocol, NSURL, NSUserDefaults, ns_string,
 };
+#[cfg(feature = "associations")]
+use objc2_foundation::{NSError, NSHomeDirectory, NSRunLoop, NSString};
 
-use crate::{
-	AppIdentity, Associations, FileType, HostError, OPEN_FILE_FLAG, OPEN_URL_FLAG, plist::FOLDER_UTI,
-};
+use crate::{OPEN_FILE_FLAG, OPEN_URL_FLAG};
+#[cfg(feature = "associations")]
+use crate::{AppIdentity, Associations, FileType, HostError, plist::FOLDER_UTI};
 
 /// Version written into a launcher's `Info.plist`.
+#[cfg(feature = "associations")]
 const LAUNCHER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Launch Services' registration tool, used to forget a removed launcher.
+#[cfg(feature = "associations")]
 const LSREGISTER: &str = "/System/Library/Frameworks/CoreServices.framework/Frameworks/\
                           LaunchServices.framework/Support/lsregister";
 
 /// Name of the previous-handlers file in the app's support directory.
+#[cfg(feature = "associations")]
 const SNAPSHOT_FILE: &str = "previous-url-handlers";
 
 /// First line of the previous-handlers file.
+#[cfg(feature = "associations")]
 const SNAPSHOT_HEADER: &str = "stencil previous-url-handlers 1";
 
 /// How long a default-handler change may take (it may wait for the user to
 /// confirm it).
+#[cfg(feature = "associations")]
 const SET_DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How long a launched bundle waits for the open request it was started
 /// with.
 const LAUNCH_OPENS_TIMEOUT: Duration = Duration::from_secs(2);
 
+#[cfg(feature = "associations")]
 #[link(name = "CoreServices", kind = "framework")]
 unsafe extern "C" {
 	/// Registers the bundle at `url` (a `CFURLRef`) with Launch Services,
@@ -80,6 +90,7 @@ unsafe extern "C" {
 }
 
 /// See [`crate::register_associations`].
+#[cfg(feature = "associations")]
 pub fn register(app: &AppIdentity, associations: &Associations) -> Result<(), HostError> {
 	for scheme in &associations.schemes {
 		if !valid_scheme(&scheme.scheme) {
@@ -137,6 +148,7 @@ pub fn register(app: &AppIdentity, associations: &Associations) -> Result<(), Ho
 /// handler go back to it; the launcher bundle, if any, is unregistered and
 /// removed. An app registered from its own bundle keeps its declarations:
 /// Launch Services may still pick it for schemes nobody else handles.
+#[cfg(feature = "associations")]
 pub fn unregister(app: &AppIdentity, associations: &Associations) -> Result<(), HostError> {
 	let home = home();
 	let path = snapshot_path(&home, app);
@@ -198,6 +210,7 @@ pub fn unregister(app: &AppIdentity, associations: &Associations) -> Result<(), 
 /// See [`crate::is_default_for_scheme`]: the application Launch Services
 /// opens `scheme:` URLs with has the app's id (or, bundled, the running
 /// bundle's id).
+#[cfg(feature = "associations")]
 pub fn is_default_for_scheme(app: &AppIdentity, scheme: &str) -> bool {
 	handler_for_scheme(scheme)
 		.is_some_and(|handler| our_bundle_ids(app).contains(&handler.bundle_id))
@@ -311,6 +324,7 @@ impl LaunchCollector {
 }
 
 /// An application that handled a scheme before the app took it.
+#[cfg(feature = "associations")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Previous {
 	/// Its bundle id.
@@ -321,19 +335,23 @@ struct Previous {
 
 /// The recorded previous handler of each scheme the app took (`None`: it
 /// had none).
+#[cfg(feature = "associations")]
 type Snapshot = Vec<(String, Option<Previous>)>;
 
 /// The user's home directory.
+#[cfg(feature = "associations")]
 fn home() -> PathBuf {
 	PathBuf::from(NSHomeDirectory().to_string())
 }
 
 /// `~/Library/Application Support/<app id>`.
+#[cfg(feature = "associations")]
 fn support_dir(home: &Path, app: &AppIdentity) -> PathBuf {
 	home.join("Library/Application Support").join(&app.id)
 }
 
 /// The launcher bundle: `<support dir>/<Name>.app`.
+#[cfg(feature = "associations")]
 fn launcher_path(home: &Path, app: &AppIdentity) -> PathBuf {
 	let name: String = app
 		.name
@@ -356,12 +374,14 @@ fn launcher_path(home: &Path, app: &AppIdentity) -> PathBuf {
 }
 
 /// Where the previous handlers are recorded.
+#[cfg(feature = "associations")]
 fn snapshot_path(home: &Path, app: &AppIdentity) -> PathBuf {
 	support_dir(home, app).join(SNAPSHOT_FILE)
 }
 
 /// Whether `scheme` is a valid URL scheme: a lowercase ASCII letter, then
 /// lowercase letters, digits, `+`, `-` and `.`.
+#[cfg(feature = "associations")]
 fn valid_scheme(scheme: &str) -> bool {
 	let mut bytes = scheme.bytes();
 	bytes.next().is_some_and(|byte| byte.is_ascii_lowercase())
@@ -372,6 +392,7 @@ fn valid_scheme(scheme: &str) -> bool {
 
 /// The bundle ids that count as the app: its id and, running from a
 /// bundle, that bundle's id.
+#[cfg(feature = "associations")]
 fn our_bundle_ids(app: &AppIdentity) -> Vec<String> {
 	let mut ids = vec![app.id.clone()];
 	if let Some((_, id)) = running_bundle() {
@@ -392,6 +413,7 @@ fn running_bundle() -> Option<(PathBuf, String)> {
 }
 
 /// The running bundle, if its `Info.plist` declares all of `associations`.
+#[cfg(feature = "associations")]
 fn declaring_bundle(associations: &Associations) -> Option<PathBuf> {
 	let (path, _) = running_bundle()?;
 	let bundle = NSBundle::mainBundle();
@@ -406,6 +428,7 @@ fn declaring_bundle(associations: &Associations) -> Option<PathBuf> {
 
 /// Every string in the `fields` arrays of the dictionaries in the main
 /// bundle's `key` array.
+#[cfg(feature = "associations")]
 fn info_strings(bundle: &NSBundle, key: &NSString, fields: &[&NSString]) -> Vec<String> {
 	let mut out = Vec::new();
 	let Some(entries) = bundle
@@ -440,6 +463,7 @@ fn info_strings(bundle: &NSBundle, key: &NSString, fields: &[&NSString]) -> Vec<
 /// `types` (UTIs and extensions) covers `associations`: every scheme, every
 /// defined type's UTI, every other type's extensions, and for folders
 /// [`FOLDER_UTI`] (all compared without case).
+#[cfg(feature = "associations")]
 fn declares(schemes: &[String], types: &[String], associations: &Associations) -> bool {
 	let has =
 		|list: &[String], wanted: &str| list.iter().any(|item| item.eq_ignore_ascii_case(wanted));
@@ -457,6 +481,7 @@ fn declares(schemes: &[String], types: &[String], associations: &Associations) -
 
 /// Writes (or refreshes) the launcher bundle for the running binary and
 /// returns its path.
+#[cfg(feature = "associations")]
 fn write_launcher(
 	home: &Path,
 	app: &AppIdentity,
@@ -482,7 +507,7 @@ fn write_launcher(
 	// Point the executable at the binary (again, after it moved).
 	if fs::read_link(&layout.executable).ok().as_deref() != Some(binary.as_path()) {
 		remove_if_present(&layout.executable)?;
-		crate::fs::symlink(&binary, &layout.executable, crate::fs::LinkTo::File)?;
+		stencil_sys::fs::symlink(&binary, &layout.executable, stencil_sys::fs::LinkTo::File)?;
 	}
 	for icon in associations
 		.file_types
@@ -497,6 +522,7 @@ fn write_launcher(
 }
 
 /// The files of a launcher bundle.
+#[cfg(feature = "associations")]
 #[derive(Debug, PartialEq, Eq)]
 struct LauncherLayout {
 	/// `Contents/Info.plist`.
@@ -509,6 +535,7 @@ struct LauncherLayout {
 	resources:      PathBuf,
 }
 
+#[cfg(feature = "associations")]
 impl LauncherLayout {
 	/// The layout of `bundle` whose executable is named `executable`.
 	fn new(bundle: &Path, executable: &str) -> Self {
@@ -524,6 +551,7 @@ impl LauncherLayout {
 }
 
 /// Writes `bytes` to `path` unless it already holds them.
+#[cfg(feature = "associations")]
 fn write_if_changed(path: &Path, bytes: &[u8]) -> io::Result<()> {
 	if fs::read(path).is_ok_and(|current| current == bytes) {
 		return Ok(());
@@ -532,6 +560,7 @@ fn write_if_changed(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// Removes the file or link at `path`, if any.
+#[cfg(feature = "associations")]
 fn remove_if_present(path: &Path) -> io::Result<()> {
 	match fs::remove_file(path) {
 		Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -540,12 +569,14 @@ fn remove_if_present(path: &Path) -> io::Result<()> {
 }
 
 /// The recorded previous handlers (none when unreadable).
+#[cfg(feature = "associations")]
 fn read_snapshot(path: &Path) -> Snapshot {
 	fs::read_to_string(path).map_or_default(|text| parse_snapshot(&text))
 }
 
 /// Records the previous handlers (atomically: through a renamed temporary
 /// file).
+#[cfg(feature = "associations")]
 fn write_snapshot(path: &Path, snapshot: &Snapshot) -> io::Result<()> {
 	if let Some(dir) = path.parent() {
 		fs::create_dir_all(dir)?;
@@ -558,6 +589,7 @@ fn write_snapshot(path: &Path, snapshot: &Snapshot) -> io::Result<()> {
 /// The previous-handlers file: a header line, then one
 /// `scheme⇥bundle id⇥path` line per scheme (empty fields: no handler).
 /// Handlers whose id or path would break the format are left out.
+#[cfg(feature = "associations")]
 fn format_snapshot(snapshot: &Snapshot) -> String {
 	let mut out = format!("{SNAPSHOT_HEADER}\n");
 	for (scheme, previous) in snapshot {
@@ -578,6 +610,7 @@ fn format_snapshot(snapshot: &Snapshot) -> String {
 
 /// Parses [`format_snapshot`]'s output; anything else (another header,
 /// malformed lines) records nothing.
+#[cfg(feature = "associations")]
 fn parse_snapshot(text: &str) -> Snapshot {
 	let mut lines = text.lines();
 	if lines.next() != Some(SNAPSHOT_HEADER) {
@@ -597,6 +630,7 @@ fn parse_snapshot(text: &str) -> Snapshot {
 }
 
 /// The application Launch Services opens `scheme:` URLs with.
+#[cfg(feature = "associations")]
 fn handler_for_scheme(scheme: &str) -> Option<Previous> {
 	let url = NSURL::URLWithString(&NSString::from_str(&format!("{scheme}:")))?;
 	let app = NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&url)?;
@@ -608,6 +642,7 @@ fn handler_for_scheme(scheme: &str) -> Option<Previous> {
 
 /// Where a previous handler is now: its recorded path while that still is
 /// the same application, else wherever Launch Services finds its id.
+#[cfg(feature = "associations")]
 fn previous_application(previous: &Previous) -> Option<Retained<NSURL>> {
 	let recorded = NSURL::from_file_path(&previous.path).filter(|url| {
 		NSBundle::bundleWithURL(url)
@@ -623,6 +658,7 @@ fn previous_application(previous: &Previous) -> Option<Retained<NSURL>> {
 /// Makes the application at `app` the default handler of `scheme`, waiting
 /// (running the main run loop when called on the main thread) for Launch
 /// Services to confirm.
+#[cfg(feature = "associations")]
 fn set_default_handler(app: &NSURL, scheme: &str) -> Result<(), HostError> {
 	let (sender, receiver) = flume::unbounded();
 	let handler = RcBlock::new(move |error: *mut NSError| {
@@ -671,11 +707,12 @@ fn set_default_handler(app: &NSURL, scheme: &str) -> Result<(), HostError> {
 }
 
 /// A [`HostError::Failed`] for an I/O `error` while `doing` something.
+#[cfg(feature = "associations")]
 fn failed(doing: &str, error: &io::Error) -> HostError {
 	HostError::Failed(format!("{doing}: {error}"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "associations"))]
 mod tests {
 	use super::*;
 	use crate::{FileRole, UrlScheme};
@@ -685,8 +722,7 @@ mod tests {
 			id:     String::from("so.stencil.example"),
 			name:   String::from("Example"),
 			icon:   None,
-			usage:  &[],
-			agents: &[],
+			bundle: crate::BundleConfig::DEFAULT,
 		}
 	}
 
@@ -717,8 +753,7 @@ mod tests {
 			id:     String::from("so.stencil.x"),
 			name:   name.to_owned(),
 			icon:   None,
-			usage:  &[],
-			agents: &[],
+			bundle: crate::BundleConfig::DEFAULT,
 		};
 		let bundle = |name: &str| {
 			launcher_path(home, &named(name))
@@ -786,7 +821,6 @@ mod tests {
 				},
 			],
 			folders:    true,
-			terminal:   false,
 		};
 		let strings = |items: &[&str]| {
 			items

@@ -5,9 +5,8 @@
 use std::{fmt, str::FromStr};
 
 use crate::{
-	Key, Modifiers,
+	Code, Key, Modifiers,
 	conventions::{Keymap, function_key_characters, named_characters},
-	input::vk,
 };
 
 /// Modifier intent of an [`Accelerator`]; a host maps it to the physical
@@ -34,7 +33,8 @@ pub struct AccelMods {
 /// `Shift`, `Cmd`/`Command`/`Super`/`Meta`) and one key: a character
 /// (`A`, `1`, `,`, `Plus` for `+`), `Space`, `Tab`, `Enter`/`Return`,
 /// `Esc`/`Escape`, `Backspace`, `Delete`/`Del`, `Up`/`Down`/`Left`/`Right`,
-/// `Home`, `End`, `PageUp`, `PageDown` or `F1`–`F20`. Case-insensitive;
+/// `Home`, `End`, `PageUp`, `PageDown`, `F1`–`F20` or another physical key
+/// by its W3C `code` name (`Insert`, `CapsLock`). Case-insensitive;
 /// [`Display`](fmt::Display) prints the canonical form, which parses back.
 ///
 /// A modifier as the key after itself alone (`Shift+Shift`,
@@ -59,7 +59,7 @@ pub struct AccelMods {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Accelerator {
 	/// The key; ASCII letters are lowercase (Shift is in `mods`). A
-	/// modifier's own key (`kVK_*`) is that modifier tapped twice.
+	/// modifier's own key ([`Key::Other`]) is that modifier tapped twice.
 	pub key:  Key,
 	/// Held modifiers.
 	pub mods: AccelMods,
@@ -103,10 +103,10 @@ impl Accelerator {
 	pub const fn double_tap(modifier: AccelMods) -> Option<Self> {
 		let AccelMods { shortcut, ctrl, alt, shift, meta } = modifier;
 		let code = match [shortcut, ctrl, alt, shift, meta] {
-			[true, false, false, false, false] | [false, false, false, false, true] => vk::COMMAND,
-			[false, true, false, false, false] => vk::CONTROL,
-			[false, false, true, false, false] => vk::OPTION,
-			[false, false, false, true, false] => vk::SHIFT,
+			[true, false, false, false, false] | [false, false, false, false, true] => Code::MetaLeft,
+			[false, true, false, false, false] => Code::ControlLeft,
+			[false, false, true, false, false] => Code::AltLeft,
+			[false, false, false, true, false] => Code::ShiftLeft,
 			_ => return None,
 		};
 		Some(Self { key: Key::Other(code), mods: modifier })
@@ -121,7 +121,7 @@ impl Accelerator {
 	}
 
 	/// The modifiers a key event carries for this accelerator under `keymap`
-	/// ([`Modifiers::cmd`] is the shortcut key: ⌘, or Ctrl on PCs, where
+	/// ([`Modifiers::meta`] is the shortcut key: ⌘, or Ctrl on PCs, where
 	/// [`Modifiers::ctrl`] is the Windows key).
 	pub(crate) const fn modifiers(self, keymap: Keymap) -> Modifiers {
 		let m = self.mods;
@@ -130,14 +130,14 @@ impl Accelerator {
 				shift:     m.shift,
 				ctrl:      m.ctrl,
 				alt:       m.alt,
-				cmd:       m.shortcut || m.meta,
+				meta:      m.shortcut || m.meta,
 				right_alt: false,
 			},
 			Keymap::Pc => Modifiers {
 				shift:     m.shift,
 				ctrl:      m.meta,
 				alt:       m.alt,
-				cmd:       m.shortcut || m.ctrl,
+				meta:      m.shortcut || m.ctrl,
 				right_alt: false,
 			},
 		}
@@ -180,13 +180,14 @@ impl Accelerator {
 	pub(crate) fn characters(self) -> Option<char> {
 		if self.double_tapped().is_some() {
 			let m = self.modifiers(Keymap::Apple);
-			return [(m.cmd, '⌘'), (m.ctrl, '⌃'), (m.alt, '⌥'), (m.shift, '⇧')]
+			return [(m.meta, '⌘'), (m.ctrl, '⌃'), (m.alt, '⌥'), (m.shift, '⇧')]
 				.into_iter()
 				.find_map(|(held, glyph)| held.then_some(glyph));
 		}
 		match self.key {
 			Key::Char(ch) => Some(ch),
-			Key::Other(code) => function_key(code).and_then(function_key_characters),
+			Key::F(n) => function_key_characters(u32::from(n)),
+			Key::Other(_) => None,
 			named => named_characters(named),
 		}
 	}
@@ -197,8 +198,8 @@ impl Accelerator {
 	pub fn label(self, keymap: Keymap) -> String {
 		let m = self.modifiers(keymap);
 		let names = match keymap {
-			Keymap::Apple => [(m.ctrl, "⌃"), (m.alt, "⌥"), (m.shift, "⇧"), (m.cmd, "⌘")],
-			Keymap::Pc => [(m.cmd, "Ctrl"), (m.ctrl, "Win"), (m.alt, "Alt"), (m.shift, "Shift")],
+			Keymap::Apple => [(m.ctrl, "⌃"), (m.alt, "⌥"), (m.shift, "⇧"), (m.meta, "⌘")],
+			Keymap::Pc => [(m.meta, "Ctrl"), (m.ctrl, "Win"), (m.alt, "Alt"), (m.shift, "Shift")],
 		};
 		let mut held = names
 			.into_iter()
@@ -218,14 +219,6 @@ impl Accelerator {
 			},
 		}
 	}
-}
-
-/// The F-key number of `kVK_F<n>` code `code`.
-fn function_key(code: u16) -> Option<u32> {
-	vk::FUNCTION_KEYS
-		.iter()
-		.position(|&f| f == code)
-		.map(|index| index as u32 + 1)
 }
 
 /// A key as Apple menus draw it.
@@ -250,7 +243,8 @@ fn apple_key_label(key: Key) -> String {
 	glyph.to_owned()
 }
 
-/// A key's canonical name: uppercase letters, `Plus`, `F5`, `PageUp`, …
+/// A key's canonical name: uppercase letters, `Plus`, `F5`, `PageUp`, a
+/// physical key's W3C name (`Insert`), …
 fn key_name(key: Key) -> String {
 	let name = match key {
 		Key::Char('+') => "Plus",
@@ -269,12 +263,8 @@ fn key_name(key: Key) -> String {
 		Key::End => "End",
 		Key::PageUp => "PageUp",
 		Key::PageDown => "PageDown",
-		Key::Other(code) => {
-			return match function_key(code) {
-				Some(n) => format!("F{n}"),
-				None => format!("Code{code}"),
-			};
-		},
+		Key::F(n) => return format!("F{n}"),
+		Key::Other(code) => code.name(),
 	};
 	name.to_owned()
 }
@@ -303,19 +293,13 @@ fn parse_key(name: &str) -> Option<Key> {
 		"pageup" => Key::PageUp,
 		"pagedown" => Key::PageDown,
 		_ => {
-			if let Some(n) = lower
-				.strip_prefix('f')
-				.and_then(|n| n.parse::<usize>().ok())
-			{
-				return n
-					.checked_sub(1)
-					.and_then(|index| vk::FUNCTION_KEYS.get(index))
-					.map(|&code| Key::Other(code));
+			if let Some(n) = lower.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()) {
+				return Code::function_key(n).map(Key::F);
 			}
-			return lower
-				.strip_prefix("code")
-				.and_then(|code| code.parse().ok())
-				.map(Key::Other);
+			return Code::ALL
+				.iter()
+				.find(|code| code.name().eq_ignore_ascii_case(name))
+				.map(|&code| Key::Other(code));
 		},
 	})
 }
@@ -404,7 +388,7 @@ mod tests {
 			shift:     glyphs.contains('⇧'),
 			ctrl:      glyphs.contains('⌃'),
 			alt:       glyphs.contains('⌥'),
-			cmd:       glyphs.contains('⌘'),
+			meta:      glyphs.contains('⌘'),
 			right_alt: false,
 		}
 	}
@@ -510,7 +494,7 @@ mod tests {
 		// The modifier's own key down (its flag reported before or after
 		// the change) performs nothing.
 		for held in ["⌘", ""] {
-			assert!(!carly.matches(Key::Other(vk::COMMAND), mods(held), Keymap::Apple));
+			assert!(!carly.matches(Key::Other(Code::MetaLeft), mods(held), Keymap::Apple));
 		}
 		// After other modifiers, or alone, a modifier names no key.
 		assert_eq!("Shift+Cmd".parse::<Accelerator>(), Err(AcceleratorError::MissingKey));

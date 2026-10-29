@@ -28,7 +28,7 @@
 //! Input: the mouse and trackpad are [`Pointer::MOUSE`](crate::Pointer::MOUSE)
 //! (trackpad clicks and two-finger scrolls, with finger and momentum
 //! phases, are mouse events); tablet pens report
-//! [`PointerKind::Pen`](crate::PointerKind::Pen) with their pressure, tilt
+//! [`PointerType::Pen`](crate::PointerType::Pen) with their pressure, tilt
 //! and device id (mouse events carrying tablet points, `tabletPoint:`), and
 //! a pen leaving proximity is a `PointerLeave`. Trackpad gestures arrive
 //! as AppKit recognizes them: pinch (`Magnify`) and rotation (`Rotate`)
@@ -36,7 +36,7 @@
 //! swipes (`Swipe`, when "swipe between pages" uses three fingers; the
 //! two-finger kind is a phased horizontal `Scroll`) and Force Touch
 //! pressure stages (`Pressure`, during a press). Macs have no touch
-//! screens: `PointerKind::Touch` and `PointerCancel` never arrive.
+//! screens: `PointerType::Touch` and `PointerCancel` never arrive.
 
 mod a11y;
 pub mod agent;
@@ -47,27 +47,51 @@ mod cursor;
 mod dialog;
 mod dock;
 mod drag;
+#[cfg(feature = "global-input")]
 mod global_input;
 mod host;
 mod input;
 mod keyboard;
+#[cfg(feature = "webview-drive")]
 mod keys;
 mod menu;
+#[cfg(feature = "notifications")]
 mod notify;
 pub mod permission;
+#[cfg(feature = "secrets")]
 pub mod secrets;
 mod secure_input;
+#[cfg(feature = "share")]
 mod share;
 mod shell;
 mod shortcuts;
+#[cfg(feature = "sound")]
 mod sound;
+#[cfg(feature = "spelling")]
 pub mod spelling;
 mod system;
 mod view;
+#[cfg(feature = "webview-drive")]
 mod webcall;
+#[cfg(feature = "webview-drive")]
 mod webcapture;
+#[cfg(feature = "webview-drive")]
 mod webinput;
+/// Without the page driver no played key event ever comes back to the app.
+#[cfg(not(feature = "webview-drive"))]
+mod webinput {
+	use objc2_app_kit::NSEvent;
+
+	/// Whether `event` is a key event a driver played that came back to the
+	/// app: never, without the driver.
+	#[inline]
+	pub const fn stray(_event: &NSEvent) -> bool {
+		false
+	}
+}
+#[cfg(feature = "webview")]
 mod webstore;
+#[cfg(feature = "webview")]
 mod webview;
 mod window;
 

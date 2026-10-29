@@ -378,7 +378,7 @@ impl Ime {
 			// Gaining focus retries a server given up on (one that stopped
 			// answering, or was not there yet): Fcitx 5 keeps serving without
 			// registering again, so waiting for `XIM_SERVERS` alone would
-			// leave input methods off until Tern restarts.
+			// leave input methods off until the app restarts.
 			state.focused = Some(window);
 			state.absent = false;
 		} else if !focused && state.focused == Some(window) {

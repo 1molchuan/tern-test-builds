@@ -7,9 +7,8 @@ use wasm_bindgen::prelude::wasm_bindgen;
 use web_sys::{Element, KeyboardEvent, MouseEvent, PointerEvent};
 
 use crate::{
-	Key, Point, Pointer, PointerKind,
+	Code, Key, Point, Pointer, PointerType,
 	conventions::{self, Held, Keymap},
-	input::vk,
 	keycodes,
 };
 
@@ -71,11 +70,11 @@ pub fn gesture_position(event: &GestureEvent, canvas: &Element) -> Point {
 /// 5 on its press and release, `buttons & 32` while it touches).
 pub fn pointer(event: &PointerEvent) -> Pointer {
 	let kind = match event.pointer_type().as_str() {
-		"pen" => PointerKind::Pen,
-		"touch" => PointerKind::Touch,
+		"pen" => PointerType::Pen,
+		"touch" => PointerType::Touch,
 		_ => return Pointer::MOUSE,
 	};
-	let pen = kind == PointerKind::Pen;
+	let pen = kind == PointerType::Pen;
 	let tilt = if pen {
 		[event.tilt_x() as f32, event.tilt_y() as f32]
 	} else {
@@ -134,19 +133,18 @@ impl Held {
 	}
 }
 
-/// The `kVK_*` code of the physical key at DOM `code`, whatever the layout.
-/// On [`Keymap::Pc`] Ctrl and the Windows key swap roles like the modifiers
-/// do.
-fn virtual_key(code: &str, keymap: Keymap) -> Option<u16> {
-	let (at, _) = keycodes::from_dom(code)?;
-	Some(match keymap {
+/// The physical key at DOM `code`, whatever the layout. On [`Keymap::Pc`]
+/// Ctrl and the Windows key swap roles like the modifiers do.
+fn virtual_key(code: &str, keymap: Keymap) -> Code {
+	let at = keycodes::from_dom(code);
+	match keymap {
 		Keymap::Apple => at,
 		Keymap::Pc => keycodes::pc_roles(at),
-	})
+	}
 }
 
-/// The `kVK_*` code of a keyboard event's physical key.
-pub fn code(event: &KeyboardEvent, keymap: Keymap) -> Option<u16> {
+/// A keyboard event's physical key.
+pub fn code(event: &KeyboardEvent, keymap: Keymap) -> Code {
 	virtual_key(&event.code(), keymap)
 }
 
@@ -183,8 +181,8 @@ fn code_char(code: &str) -> Option<char> {
 
 /// Logical key of a keyboard event, like the macOS host's: named keys, then
 /// printable keys as `charactersIgnoringModifiers` reports them (Shift
-/// applies, Option and dead-key composition do not), then [`Key::Other`]
-/// with the `kVK_*` code.
+/// applies, Option and dead-key composition do not), then the key of the
+/// physical [`Code`].
 pub fn key(event: &KeyboardEvent, keymap: Keymap) -> Key {
 	let name = event.key();
 	match name.as_str() {
@@ -219,7 +217,7 @@ pub fn key(event: &KeyboardEvent, keymap: Keymap) -> Key {
 					ch
 				}
 			});
-			ch.map_or_else(|| Key::Other(virtual_key(&code, keymap).unwrap_or(vk::UNKNOWN)), Key::Char)
+			ch.map_or_else(|| Key::from(virtual_key(&code, keymap)), Key::Char)
 		},
 	}
 }

@@ -51,28 +51,39 @@ use std::{
 	ptr,
 };
 
+#[cfg(feature = "associations")]
 use windows_sys::Win32::{
-	Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, WIN32_ERROR},
+	Foundation::ERROR_NO_MORE_ITEMS,
 	System::Registry::{
-		HKEY, HKEY_CURRENT_USER, KEY_READ, REG_EXPAND_SZ, REG_NONE, REG_SZ, RRF_NOEXPAND, RRF_RT_ANY,
-		RegCloseKey, RegDeleteKeyValueW, RegDeleteKeyW, RegEnumValueW, RegGetValueW, RegOpenKeyExW,
-		RegQueryInfoKeyW, RegSetKeyValueW,
+		HKEY, KEY_READ, REG_NONE, RegCloseKey, RegDeleteKeyW, RegEnumValueW, RegOpenKeyExW,
+		RegQueryInfoKeyW,
 	},
 	UI::Shell::{
 		ASSOCF_IS_PROTOCOL, ASSOCF_NOFIXUPS, ASSOCSTR_COMMAND, AssocQueryStringW, SHCNE_ASSOCCHANGED,
 		SHCNF_FLUSH, SHCNF_IDLIST, SHChangeNotify,
 	},
 };
+use windows_sys::Win32::{
+	Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, WIN32_ERROR},
+	System::Registry::{
+		HKEY_CURRENT_USER, REG_EXPAND_SZ, REG_SZ, RRF_NOEXPAND, RRF_RT_ANY, RegDeleteKeyValueW,
+		RegGetValueW, RegSetKeyValueW,
+	},
+};
 
 use super::menu::wide;
+use crate::HostError;
+#[cfg(feature = "associations")]
 use crate::{
-	AppIdentity, Associations, HostError, OPEN_FILE_FLAG, OPEN_URL_FLAG, associations::folder_action,
+	AppIdentity, Associations, OPEN_FILE_FLAG, OPEN_URL_FLAG, associations::folder_action,
 };
 
 /// Where per-user classes live (under `HKEY_CURRENT_USER`).
+#[cfg(feature = "associations")]
 const CLASSES: &str = r"Software\Classes";
 
 /// Schemes browsers and Windows own; registering them is refused.
+#[cfg(feature = "associations")]
 const PROTECTED: &[&str] = &[
 	"about",
 	"blob",
@@ -90,12 +101,16 @@ const PROTECTED: &[&str] = &[
 ];
 
 /// Subkeys of the registration record.
+#[cfg(feature = "associations")]
 const PREVIOUS: &str = "Previous";
 /// Values that were absent before registration (empty `REG_NONE` markers).
+#[cfg(feature = "associations")]
 const ABSENT: &str = "Absent";
 /// Values registration wrote.
+#[cfg(feature = "associations")]
 const WRITTEN: &str = "Written";
 /// Keys registration created (empty `REG_NONE` markers named by path).
+#[cfg(feature = "associations")]
 const CREATED: &str = "Created";
 
 /// A registry value's type and bytes.
@@ -119,12 +134,14 @@ impl Raw {
 	}
 
 	/// An empty `REG_NONE` (`OpenWithProgids` entries, record markers).
+	#[cfg(feature = "associations")]
 	const fn none() -> Self {
 		Self { kind: REG_NONE, bytes: Vec::new() }
 	}
 
 	/// Whether `self` and `other` hold the same data (strings compared
 	/// without trailing NULs, which `RegGetValueW` may add).
+	#[cfg(feature = "associations")]
 	fn same(&self, other: &Self) -> bool {
 		let text = |raw: &Self| {
 			let mut bytes = raw.bytes.as_slice();
@@ -143,6 +160,7 @@ impl Raw {
 }
 
 /// A value registration sets.
+#[cfg(feature = "associations")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Entry {
 	/// Key path under `HKEY_CURRENT_USER`.
@@ -153,6 +171,7 @@ struct Entry {
 	value: Raw,
 }
 
+#[cfg(feature = "associations")]
 impl Entry {
 	/// The value's name in the registration record: `<path>\<name>`.
 	fn record_name(&self) -> String {
@@ -161,6 +180,7 @@ impl Entry {
 }
 
 /// Everything a registration touches: keys (parents first) and values.
+#[cfg(feature = "associations")]
 #[derive(Debug, Default)]
 struct Plan {
 	/// Keys, parents before children.
@@ -169,6 +189,7 @@ struct Plan {
 	entries: Vec<Entry>,
 }
 
+#[cfg(feature = "associations")]
 impl Plan {
 	/// Adds `path` and its missing ancestors below [`CLASSES`].
 	fn key(&mut self, path: &str) {
@@ -218,6 +239,7 @@ impl Plan {
 
 /// The registration record of an app: `Software\<app id>\Associations` and
 /// its subkeys (see the module docs).
+#[cfg(feature = "associations")]
 struct Record {
 	root:     String,
 	previous: String,
@@ -226,6 +248,7 @@ struct Record {
 	created:  String,
 }
 
+#[cfg(feature = "associations")]
 impl Record {
 	fn of(app: &AppIdentity) -> Self {
 		let root = format!(r"Software\{}\Associations", app.id);
@@ -274,11 +297,13 @@ impl Record {
 }
 
 /// See [`crate::associations::register`].
+#[cfg(feature = "associations")]
 pub fn register(app: &AppIdentity, associations: &Associations) -> Result<(), HostError> {
 	register_all(app, associations)
 }
 
 /// [`register`] without its logging.
+#[cfg(feature = "associations")]
 fn register_all(app: &AppIdentity, associations: &Associations) -> Result<(), HostError> {
 	let plan = plan(app, associations, &executable()?)?;
 	for scheme in &associations.schemes {
@@ -334,11 +359,13 @@ fn register_all(app: &AppIdentity, associations: &Associations) -> Result<(), Ho
 
 /// See [`crate::associations::unregister`]: undoes everything the record
 /// holds, whichever build registered it.
+#[cfg(feature = "associations")]
 pub fn unregister(app: &AppIdentity, associations: &Associations) -> Result<(), HostError> {
 	unregister_all(app, associations)
 }
 
 /// [`unregister`] without its logging.
+#[cfg(feature = "associations")]
 fn unregister_all(app: &AppIdentity, _associations: &Associations) -> Result<(), HostError> {
 	check_app_id(&app.id)?;
 	let record = Record::of(app);
@@ -360,12 +387,14 @@ fn unregister_all(app: &AppIdentity, _associations: &Associations) -> Result<(),
 
 /// See [`crate::associations::is_registered`]: the record holds values a
 /// registration wrote.
+#[cfg(feature = "associations")]
 pub fn is_registered(app: &AppIdentity) -> bool {
 	value_names(&Record::of(app).written).is_ok_and(|names| !names.is_empty())
 }
 
 /// See [`crate::associations::is_default_for_scheme`]: the command Windows
 /// runs for `scheme` (`AssocQueryStringW`) is this executable's.
+#[cfg(feature = "associations")]
 pub fn is_default_for_scheme(_app: &AppIdentity, scheme: &str) -> bool {
 	let exe = match executable() {
 		Ok(exe) => exe,
@@ -383,6 +412,7 @@ pub fn is_default_for_scheme(_app: &AppIdentity, scheme: &str) -> bool {
 /// What registering `associations` for `app`, run from `exe`, writes.
 /// Pure: fails for an invalid app id, scheme or extension and for
 /// [`PROTECTED`] schemes.
+#[cfg(feature = "associations")]
 fn plan(app: &AppIdentity, associations: &Associations, exe: &Path) -> Result<Plan, HostError> {
 	check_app_id(&app.id)?;
 	let exe_icon = icon(exe)?;
@@ -443,12 +473,14 @@ fn plan(app: &AppIdentity, associations: &Associations, exe: &Path) -> Result<Pl
 
 /// The `ProgID` of `app`'s files with `extension` (lowercase, no dot):
 /// `<app id>.<extension>`.
+#[cfg(feature = "associations")]
 fn prog_id(app: &AppIdentity, extension: &str) -> String {
 	format!("{}.{extension}", app.id)
 }
 
 /// `extension` without a leading dot, lowercased; fails when empty or when
 /// it holds a dot, separator, space or control character.
+#[cfg(feature = "associations")]
 fn extension_of(extension: &str) -> Result<String, HostError> {
 	let extension = extension.strip_prefix('.').unwrap_or(extension);
 	let valid = !extension.is_empty()
@@ -464,6 +496,7 @@ fn extension_of(extension: &str) -> Result<String, HostError> {
 
 /// Fails unless `id` is a non-empty run of ASCII letters, digits, `.` and
 /// `-` (it names `ProgID`s and registry keys).
+#[cfg(feature = "associations")]
 fn check_app_id(id: &str) -> Result<(), HostError> {
 	if !id.is_empty()
 		&& id
@@ -478,6 +511,7 @@ fn check_app_id(id: &str) -> Result<(), HostError> {
 
 /// Fails unless `scheme` is a lowercase URL scheme (a letter, then letters,
 /// digits, `+`, `-`, `.`) other than the [`PROTECTED`] ones.
+#[cfg(feature = "associations")]
 fn check_scheme(scheme: &str) -> Result<(), HostError> {
 	let mut bytes = scheme.bytes();
 	let valid = bytes.next().is_some_and(|b| b.is_ascii_lowercase())
@@ -496,6 +530,7 @@ fn check_scheme(scheme: &str) -> Result<(), HostError> {
 /// Fails when the user chose another handler for `scheme` in Settings
 /// (`UrlAssociations\<scheme>\UserChoice`, which outranks
 /// `Software\Classes`). A choice of the scheme's own class key is ours.
+#[cfg(feature = "associations")]
 fn refuse_user_choice(scheme: &str) -> Result<(), HostError> {
 	let path =
 		format!(r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\{scheme}\UserChoice");
@@ -550,6 +585,7 @@ pub(super) fn shell_path(path: &Path) -> Result<PathBuf, HostError> {
 
 /// The shell command opening `target` (a placeholder the shell fills in:
 /// `%1`, `%V`) with `exe` through `flag`: `"<exe>" <flag> "<target>"`.
+#[cfg(feature = "associations")]
 fn command(exe: &Path, flag: &str, target: &str) -> Result<String, HostError> {
 	let exe = exe
 		.to_str()
@@ -559,6 +595,7 @@ fn command(exe: &Path, flag: &str, target: &str) -> Result<String, HostError> {
 }
 
 /// A `DefaultIcon` value: the first icon of `path` (`"<path>",0`).
+#[cfg(feature = "associations")]
 fn icon(path: &Path) -> Result<String, HostError> {
 	let text = path
 		.to_str()
@@ -617,6 +654,7 @@ fn status(status: WIN32_ERROR, what: &str) -> Result<(), HostError> {
 }
 
 /// Whether `HKCU\<path>` exists.
+#[cfg(feature = "associations")]
 fn key_exists(path: &str) -> Result<bool, HostError> {
 	let wide_path = wide(path);
 	let mut key: HKEY = ptr::null_mut();
@@ -701,6 +739,7 @@ pub(super) fn write(path: &str, name: &str, value: &Raw) -> Result<(), HostError
 }
 
 /// The value names of `HKCU\<path>` (none when the key is absent).
+#[cfg(feature = "associations")]
 fn value_names(path: &str) -> Result<Vec<String>, HostError> {
 	let wide_path = wide(path);
 	let mut key: HKEY = ptr::null_mut();
@@ -775,6 +814,7 @@ pub(super) fn delete_value(path: &str, name: &str) -> Result<(), HostError> {
 
 /// Deletes `HKCU\<path>` when it has neither subkeys nor values (no-op
 /// when absent or in use).
+#[cfg(feature = "associations")]
 fn delete_key_if_empty(path: &str) -> Result<(), HostError> {
 	let wide_path = wide(path);
 	let mut key: HKEY = ptr::null_mut();
@@ -819,6 +859,7 @@ fn delete_key_if_empty(path: &str) -> Result<(), HostError> {
 }
 
 /// Tells the shell file and URL associations changed.
+#[cfg(feature = "associations")]
 fn notify_changed() {
 	// SAFETY: `SHCNE_ASSOCCHANGED` takes no items (both null).
 	unsafe {
@@ -832,6 +873,7 @@ fn notify_changed() {
 }
 
 /// The command Windows runs for `scheme` links, if any.
+#[cfg(feature = "associations")]
 fn effective_command(scheme: &str) -> Option<String> {
 	let scheme = wide(scheme);
 	let mut output = vec![0_u16; 32_768];
@@ -862,15 +904,16 @@ fn effective_command(scheme: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	#[cfg(feature = "associations")]
 	use crate::{FileRole, FileType, UrlScheme};
 
+	#[cfg(feature = "associations")]
 	fn app() -> AppIdentity {
 		AppIdentity {
 			id:     "so.stencil.example".to_owned(),
 			name:   "Example".to_owned(),
 			icon:   None,
-			usage:  &[],
-			agents: &[],
+			bundle: crate::BundleConfig::DEFAULT,
 		}
 	}
 
@@ -886,6 +929,7 @@ mod tests {
 		assert_eq!(quote(""), r#""""#);
 	}
 
+	#[cfg(feature = "associations")]
 	#[test]
 	fn open_commands_pass_the_link_or_file_after_its_flag() {
 		let exe = Path::new(r"C:\Program Files\Example\example.exe");
@@ -911,6 +955,7 @@ mod tests {
 		);
 	}
 
+	#[cfg(feature = "associations")]
 	#[test]
 	fn prog_ids_are_the_app_id_and_the_bare_lowercase_extension() {
 		let extension = extension_of(".MD").unwrap();
@@ -920,6 +965,7 @@ mod tests {
 		assert!(extension_of(r"a\b").is_err());
 	}
 
+	#[cfg(feature = "associations")]
 	#[test]
 	fn protected_and_malformed_schemes_are_refused() {
 		for scheme in ["http", "https", "file", "mailto", "javascript"] {
@@ -927,7 +973,6 @@ mod tests {
 				schemes:    vec![UrlScheme { scheme: scheme.to_owned(), name: "x".to_owned() }],
 				file_types: Vec::new(),
 				folders:    false,
-				terminal:   false,
 			};
 			assert!(plan(&app(), &associations, Path::new(r"C:\k.exe")).is_err(), "{scheme}");
 		}
@@ -937,6 +982,7 @@ mod tests {
 		assert!(check_scheme("web+example").is_ok());
 	}
 
+	#[cfg(feature = "associations")]
 	#[test]
 	fn plan_writes_the_scheme_and_file_type_keys() {
 		let associations = Associations {
@@ -953,7 +999,6 @@ mod tests {
 				icon:       None,
 			}],
 			folders:    true,
-			terminal:   false,
 		};
 		let plan = plan(&app(), &associations, Path::new(r"C:\K\example.exe")).unwrap();
 		let value = |path: &str, name: &str| {

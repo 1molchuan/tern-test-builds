@@ -1039,12 +1039,14 @@ impl Toplevel {
 	}
 
 	/// Web views move with the window's next commit.
+	#[cfg(feature = "webview")]
 	pub const fn webviews_in_step(&self) -> bool {
 		true
 	}
 
 	/// Web views show translucent where the compositor has
 	/// `wp_alpha_modifier_v1`.
+	#[cfg(feature = "webview")]
 	pub fn webview_alpha(&self) -> bool {
 		self.wl.globals.alpha_modifier.is_some()
 	}

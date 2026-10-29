@@ -24,7 +24,7 @@ use super::{
 	glib::{self, GError, Glib},
 	wpe::{ObjectNew, gpu_disabled},
 };
-use crate::{MouseButton, conventions::Held, linux::now};
+use crate::{PointerButton, conventions::Held, linux::now};
 
 api! {
 	/// WPE WebKit's version.
@@ -855,11 +855,11 @@ impl Surface {
 					let (x, y) = (x / scale, y / scale);
 					self.pointer.set(Some((x, y)));
 					let button = match button {
-						MouseButton::Left => 1,
-						MouseButton::Middle => 2,
-						MouseButton::Right => 3,
-						MouseButton::Back => 4,
-						MouseButton::Forward => 5,
+						PointerButton::Primary => 1,
+						PointerButton::Auxiliary => 2,
+						PointerButton::Secondary => 3,
+						PointerButton::Back => 4,
+						PointerButton::Forward => 5,
 					};
 					(api.wpe_event_pointer_button_new)(
 						if pressed {

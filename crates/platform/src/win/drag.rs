@@ -250,7 +250,7 @@ impl Drag {
 	}
 
 	/// Prepares the drag of `data` (with `image` at `scale` px per point) for
-	/// held window `buttons` (bit per [`MouseButton`](crate::MouseButton):
+	/// held window `buttons` (bit per [`PointerButton`](crate::PointerButton):
 	/// left 1, right 2, middle 4, back 8, forward 16), replacing one
 	/// requested earlier in the callback. Returns whether none was pending
 	/// (the caller defers the start).
@@ -294,7 +294,7 @@ pub struct Outgoing {
 	/// Effects the source allows.
 	allowed:     DROPEFFECT,
 	/// Window mouse buttons held when it started (bit per
-	/// [`MouseButton`](crate::MouseButton)).
+	/// [`PointerButton`](crate::PointerButton)).
 	pub buttons: u8,
 	/// The registered formats.
 	formats:     Formats,

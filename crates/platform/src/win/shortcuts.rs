@@ -15,7 +15,7 @@ use windows_sys::Win32::{
 };
 
 use super::window::Shared;
-use crate::{Accelerator, Event, HostError, Key, conventions::Keymap, input::vk};
+use crate::{Accelerator, Event, HostError, Key, conventions::Keymap};
 
 /// The largest hot-key id an application may use.
 const MAX_ID: i32 = 0xbfff;
@@ -134,7 +134,7 @@ fn hot_key(accelerator: Accelerator) -> Option<(HOT_KEY_MODIFIERS, VIRTUAL_KEY)>
 /// The hot-key modifiers `accelerator` holds under the PC keymap.
 fn modifiers(accelerator: Accelerator) -> HOT_KEY_MODIFIERS {
 	let held = accelerator.modifiers(Keymap::Pc);
-	[(held.cmd, MOD_CONTROL), (held.ctrl, MOD_WIN), (held.alt, MOD_ALT), (held.shift, MOD_SHIFT)]
+	[(held.meta, MOD_CONTROL), (held.ctrl, MOD_WIN), (held.alt, MOD_ALT), (held.shift, MOD_SHIFT)]
 		.into_iter()
 		.filter(|&(on, _)| on)
 		.fold(0, |mods, (_, bit)| mods | bit)
@@ -160,11 +160,8 @@ fn fixed_key(key: Key) -> Option<VIRTUAL_KEY> {
 		Key::End => VK_END,
 		Key::PageUp => VK_PRIOR,
 		Key::PageDown => VK_NEXT,
-		Key::Other(code) => {
-			let index = vk::FUNCTION_KEYS.iter().position(|&f| f == code)?;
-			VK_F1 + index as VIRTUAL_KEY
-		},
-		Key::Char(_) => return None,
+		Key::F(n @ 1..=20) => VK_F1 + VIRTUAL_KEY::from(n - 1),
+		Key::Char(_) | Key::F(_) | Key::Other(_) => return None,
 	})
 }
 
@@ -206,6 +203,6 @@ mod tests {
 		assert_eq!(hot("Super+Space"), Some((MOD_WIN, VK_SPACE)));
 		assert_eq!(hot("Meta+CmdOrCtrl+F13"), Some((MOD_CONTROL | MOD_WIN, VK_F13)));
 		assert_eq!(hot("Alt+PageUp"), Some((MOD_ALT, VK_PRIOR)));
-		assert_eq!(hot("CmdOrCtrl+Code999"), None);
+		assert_eq!(hot("CmdOrCtrl+Unidentified"), None);
 	}
 }

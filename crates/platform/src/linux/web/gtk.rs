@@ -60,7 +60,7 @@ use super::{
 	webkit::{self, Report, View},
 };
 use crate::{
-	MouseButton, WebStore, WebViewSnapshot, conventions::Held, linux::now, webview::SCRIPT_WORLD,
+	PointerButton, WebStore, WebViewSnapshot, conventions::Held, linux::now, webview::SCRIPT_WORLD,
 };
 
 api! {
@@ -703,7 +703,8 @@ impl Engine {
 			let raw = (self.glib.api.g_object_ref_sink)(raw);
 			let settings = (self.webkit.webkit_web_view_get_settings)(raw);
 			(gtk.webkit_settings_set_hardware_acceleration_policy)(settings, ACCELERATION_NEVER);
-			(self.webkit.webkit_settings_set_enable_developer_extras)(settings, 1);
+			let extras = i32::from(crate::webview_policy().inspectable);
+			(self.webkit.webkit_settings_set_enable_developer_extras)(settings, extras);
 			raw
 		};
 		// SAFETY: a new view of this engine, whose reference is handed over.
@@ -1186,11 +1187,11 @@ impl Page {
 			},
 			Input::Button { x, y, button, pressed, buttons, clicks, held } => {
 				let (number, bit) = match button {
-					MouseButton::Left => (1, 1),
-					MouseButton::Right => (3, 2),
-					MouseButton::Middle => (2, 4),
-					MouseButton::Back => (8, 8),
-					MouseButton::Forward => (9, 16),
+					PointerButton::Primary => (1, 1),
+					PointerButton::Secondary => (3, 2),
+					PointerButton::Auxiliary => (2, 4),
+					PointerButton::Back => (8, 8),
+					PointerButton::Forward => (9, 16),
 				};
 				let kind = if pressed { kind::PRESS } else { kind::RELEASE };
 				let time = if pressed {
@@ -1276,7 +1277,7 @@ impl Page {
 				let button = |pressed: bool| Input::Button {
 					x,
 					y,
-					button: MouseButton::Left,
+					button: PointerButton::Primary,
 					pressed,
 					buttons: u8::from(pressed),
 					clicks: 1,
@@ -1532,7 +1533,7 @@ unsafe extern "C" fn on_option_menu(
 ) -> c_int {
 	use std::fmt::Write as _;
 
-	use super::drive::json_string;
+	use super::webkit::json_string;
 
 	// SAFETY: the engine connected with the handler (it lives for the
 	// process), the live view and menu WebKit passes, its items (owned by

@@ -232,23 +232,6 @@ fn detach(notification: &web_sys::Notification) {
 	notification.set_onclose(None);
 }
 
-/// The message of a thrown JS error (`name: message`).
-pub fn message(error: &JsValue) -> String {
-	let field = |name: &str| {
-		Reflect::get(error, &JsValue::from_str(name))
-			.ok()
-			.and_then(|value| value.as_string())
-			.filter(|value| !value.is_empty())
-	};
-	match (field("name"), field("message")) {
-		(Some(name), Some(message)) => format!("{name}: {message}"),
-		(None, Some(text)) | (Some(text), None) => text,
-		(None, None) => error
-			.as_string()
-			.unwrap_or_else(|| "unknown error".to_owned()),
-	}
-}
-
 /// Closes the page's notifications and forgets waiting ones (unmount).
 pub fn unmount(shared: &Shared) {
 	let notifications = &shared.notifications;

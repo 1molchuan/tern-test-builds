@@ -26,25 +26,28 @@
 //! default application (else declaring `inode/directory` would make the app
 //! the one that opens them).
 //!
-//! [`Associations::terminal`] lists a terminal emulator where the desktop
-//! has the user pick one; only Linux has such places (KDE's and Cinnamon's
-//! default terminal, XFCE's preferred one, `xdg-terminal-exec`).
+//! On Linux the app's [`DesktopEntry`](crate::DesktopEntry) adds its
+//! categories to the launcher entry, and lists a terminal emulator where the
+//! desktop has the user pick one (KDE's and Cinnamon's default terminal,
+//! XFCE's preferred one, `xdg-terminal-exec`).
 
 use std::path::PathBuf;
 
-#[cfg(target_os = "android")]
+use crate::AppIdentity;
+#[cfg(feature = "associations")]
+use crate::HostError;
+#[cfg(all(feature = "associations", target_os = "android"))]
 use crate::android::associations as imp;
-#[cfg(target_os = "ios")]
+#[cfg(all(feature = "associations", target_os = "ios"))]
 use crate::ios::associations as imp;
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "associations", target_os = "linux"))]
 use crate::linux::associations as imp;
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "associations", target_os = "macos"))]
 use crate::mac::associations as imp;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(feature = "associations", target_arch = "wasm32"))]
 use crate::web::associations as imp;
-#[cfg(windows)]
+#[cfg(all(feature = "associations", windows))]
 use crate::win::associations as imp;
-use crate::{AppIdentity, HostError};
 
 /// Command-line flag that carries a URL to open (`--open-url URL`).
 pub const OPEN_URL_FLAG: &str = "--open-url";
@@ -62,10 +65,6 @@ pub struct Associations {
 	/// [`Event::OpenFiles`](crate::Event::OpenFiles) carrying their paths (see
 	/// the module docs for where it is offered).
 	pub folders:    bool,
-	/// Whether the app is a terminal emulator: started in a folder (a file
-	/// manager's "Open Terminal Here") it opens a terminal there, and started
-	/// as `<app> -e COMMAND [ARGS…]` it runs the command in one.
-	pub terminal:   bool,
 }
 
 /// The title of the action opening a folder with `app`: `Open in <name>`.
@@ -123,6 +122,7 @@ pub enum FileRole {
 /// # Errors
 /// The system refused, or the platform cannot register (the web: schemes
 /// without the `web+` prefix, all file types).
+#[cfg(feature = "associations")]
 pub fn register(app: &AppIdentity, associations: &Associations) -> Result<(), HostError> {
 	let _span = tracing::debug_span!("register_associations").entered();
 	let result = imp::register(app, associations);
@@ -142,6 +142,7 @@ pub fn register(app: &AppIdentity, associations: &Associations) -> Result<(), Ho
 ///
 /// # Errors
 /// The system refused.
+#[cfg(feature = "associations")]
 pub fn unregister(app: &AppIdentity, associations: &Associations) -> Result<(), HostError> {
 	let _span = tracing::debug_span!("unregister_associations").entered();
 	let result = imp::unregister(app, associations);
@@ -154,6 +155,7 @@ pub fn unregister(app: &AppIdentity, associations: &Associations) -> Result<(), 
 
 /// Whether this app is the default handler of `scheme` (Electron's
 /// `isDefaultProtocolClient`).
+#[cfg(feature = "associations")]
 pub fn is_default_for_scheme(app: &AppIdentity, scheme: &str) -> bool {
 	imp::is_default_for_scheme(app, scheme)
 }
@@ -163,14 +165,14 @@ pub fn is_default_for_scheme(app: &AppIdentity, scheme: &str) -> bool {
 /// They are in place and the same as it would write now (this executable,
 /// these types, the desktop's folder defaults): a launch need not register
 /// again.
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "associations", target_os = "linux"))]
 pub fn is_current(app: &AppIdentity, associations: &Associations) -> bool {
 	imp::is_current(app, associations)
 }
 
 /// Whether a [`register`] for `app` is in place: what [`unregister`] would
 /// take back (any build's, until it does).
-#[cfg(windows)]
+#[cfg(all(feature = "associations", windows))]
 pub fn is_registered(app: &AppIdentity) -> bool {
 	imp::is_registered(app)
 }
@@ -184,10 +186,10 @@ pub fn is_registered(app: &AppIdentity) -> bool {
 /// and `UTExportedTypeDeclarations` for the types with a
 /// [`uti`](FileType::uti), for [`folders`](Associations::folders)
 /// `public.folder` and an `NSServices` entry, `NSHighResolutionCapable`,
-/// `NSSupportsAutomaticGraphicsSwitching`, `LSMinimumSystemVersion` 13.0,
-/// and an `NSAppTransportSecurity` that lets web views load plain `http://`
-/// from anywhere, as a browser does. One-time-code `AutoFill` requires
-/// explicitly marked code-entry fields.
+/// `NSSupportsAutomaticGraphicsSwitching`, and what the app's
+/// [`MacBundle`](crate::MacBundle) declares: `LSMinimumSystemVersion`, App
+/// Transport Security and one-time-code `AutoFill` policy, its privacy usage
+/// descriptions and further keys.
 pub fn info_plist(
 	app: &AppIdentity,
 	associations: &Associations,

@@ -63,11 +63,11 @@ use super::{
 	},
 };
 use crate::{
-	App, EditCommand, EditMenu, Event, FrameTime, Key, Modifiers, PencilAction, PencilGesture,
-	Point, Pointer, PointerKind, PointerSample, Rect, ScrollPhase, Size, TextFieldFrame, TextInput,
+	App, Code, EditCommand, EditMenu, Event, FrameTime, Key, Modifiers, PencilAction,
+	PencilGesture, Point, Pointer, PointerSample, PointerType, Rect, ScrollPhase, Size,
+	TextFieldFrame, TextInput,
 	conventions::{self, Binding, Held, Keymap},
 	drawables::MetalLayer,
-	input::vk,
 	menu::{self, Entry},
 };
 
@@ -1358,6 +1358,7 @@ impl StencilView {
 	pub(crate) fn detach(&self) {
 		let iv = self.ivars();
 		iv.attached.set(false);
+		#[cfg(feature = "notifications")]
 		super::notify::window_closed(self);
 		if let Some(link) = iv.link.replace(None) {
 			link.invalidate();
@@ -1481,13 +1482,13 @@ impl StencilView {
 		}
 	}
 
-	/// A tap of `kind` (stencil-ui's `InputState::tapped`, reported after
+	/// A tap of `kind` (stencil-ui's `HostRequest::Tapped`, reported after
 	/// the text input it focused): brings the software keyboard up over a
 	/// focused field when such a tap does ([`keyboard_touch`]), and makes
 	/// the view first responder again if it lost that (iPadOS's
 	/// hide-keyboard key resigns it; a page or a presented controller can
 	/// keep it): the field takes typing and its keyboard shows.
-	pub(crate) fn tapped(&self, kind: PointerKind) {
+	pub(crate) fn tapped(&self, kind: PointerType) {
 		if !self.ivars().document.borrow().is_on() {
 			return;
 		}
@@ -1736,8 +1737,8 @@ impl StencilView {
 			.map_or_default(String::from);
 		let mods = held.modifiers(Keymap::Apple);
 		let (code, unshifted) = match key {
-			Key::Char(_) => (None, None),
-			key => vk::us_physical(key),
+			Key::Char(_) => (Code::Unidentified, None),
+			key => key.us_physical(),
 		};
 		let stroke = Stroke { key, code, unshifted };
 		self.press(stroke, chars.clone(), held, mods);
@@ -1752,7 +1753,7 @@ impl StencilView {
 			return true;
 		}
 		// Chords by their US keys on non-Latin layouts (⌘С copies).
-		let key = vk::latin_key(stroke.key, stroke.code);
+		let key = crate::input::latin_key(stroke.key, stroke.code);
 		let command =
 			menu::find_accelerator(&self.ivars().menu.borrow(), key, mods, Keymap::Apple).cloned();
 		if let Some(command) = command {
@@ -1820,7 +1821,8 @@ impl StencilView {
 		}
 		let held = keys::held(flags);
 		let unmodified = unmodified.to_string();
-		let key = keys::key(usage, &unmodified, held.shift);
+		let code = keys::physical(usage);
+		let key = keys::key(usage, code, &unmodified, held.shift);
 		// UIKit sends one press however long a key is held, and repeats only
 		// what its text system handles: Backspace alone goes there while
 		// text input is on, deleting through `deleteBackward` as the software
@@ -1831,7 +1833,7 @@ impl StencilView {
 		}
 		let stroke = Stroke {
 			key,
-			code: keys::virtual_key(usage),
+			code,
 			unshifted: keys::unshifted(&unmodified, flags),
 		};
 		let chars = keys::characters(usage, key, &typed.to_string());
@@ -1926,7 +1928,7 @@ impl StencilView {
 			for event in events {
 				self.deliver(event, touch.time, Vec::new());
 			}
-			if touch.kind == PointerKind::Pen && phase != Phase::Began {
+			if touch.kind == PointerType::Pen && phase != Phase::Began {
 				self.pencil_lifted();
 			}
 		}
@@ -1980,7 +1982,7 @@ impl StencilView {
 			pos:     to_point(pos),
 			pressed: false,
 			pointer: Pointer {
-				kind: PointerKind::Pen,
+				kind: PointerType::Pen,
 				id,
 				pressure: 0.0,
 				tilt,
@@ -2038,7 +2040,7 @@ impl StencilView {
 			(fingers.moved(&samples), fingers.pen())
 		};
 		let last_pen = events.iter().rposition(|(moved, _)| {
-			matches!(moved, Event::PointerMove { pointer, .. } if pointer.kind == PointerKind::Pen)
+			matches!(moved, Event::PointerMove { pointer, .. } if pointer.kind == PointerType::Pen)
 		});
 		let mut predicted: Vec<PointerSample> = match (last_pen, pen) {
 			(Some(_), Some(key)) => touches
@@ -2182,9 +2184,9 @@ impl StencilView {
 			key: touch_key(touch),
 			pos: Point { x: pos.x, y: pos.y },
 			kind: if pencil {
-				PointerKind::Pen
+				PointerType::Pen
 			} else {
-				PointerKind::Touch
+				PointerType::Touch
 			},
 			pressure: if max_force > 0.0 {
 				(force / max_force) as f32
@@ -2413,8 +2415,8 @@ impl StencilView {
 /// field: a finger's does, Apple Pencil's only while the system expects no
 /// handwriting (with Scribble on, a pencil tap on a field waits for
 /// writing, as in `UIKit`'s own fields).
-fn keyboard_touch(kind: PointerKind) -> bool {
-	kind != PointerKind::Pen || !pencil_input_expected()
+fn keyboard_touch(kind: PointerType) -> bool {
+	kind != PointerType::Pen || !pencil_input_expected()
 }
 
 /// `UIScribbleInteraction.isPencilInputExpected`: Scribble is on and the

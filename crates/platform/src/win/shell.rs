@@ -1,7 +1,7 @@
 //! Shell services (Electron's `shell`): opening URLs and files with their
 //! default apps (`ShellExecuteW`), revealing files in Explorer
 //! (`SHOpenFolderAndSelectItems`) and the default beep (the Recycle Bin is
-//! [`crate::trash`]).
+//! [`stencil_sys::trash`]).
 
 use std::{
 	io,

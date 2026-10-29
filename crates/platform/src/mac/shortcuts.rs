@@ -23,7 +23,11 @@ use super::{
 	},
 	view::StencilView,
 };
-use crate::{Accelerator, Event, HostError, Key, conventions::Keymap, input::vk};
+use crate::{
+	Accelerator, Code, Event, HostError, Key,
+	conventions::Keymap,
+	keycodes::{self, vk},
+};
 
 /// `OSStatus`.
 pub(super) type OsStatus = i32;
@@ -351,13 +355,13 @@ fn hot_key(
 		Key::PageUp => (vk::PAGE_UP, false),
 		Key::PageDown => (vk::PAGE_DOWN, false),
 		Key::Space => (vk::SPACE, false),
-		Key::Other(vk::UNKNOWN) => return None,
-		Key::Other(code) => (code, false),
+		Key::F(n) => (keycodes::to_mac(Code::function_key(n)?)?, false),
+		Key::Other(code) => (keycodes::to_mac(code)?, false),
 	};
 	let mods = accelerator.modifiers(Keymap::Apple);
 	let mut flags = 0;
 	for (held, flag) in [
-		(mods.cmd, CMD_KEY),
+		(mods.meta, CMD_KEY),
 		(mods.shift || shifted, SHIFT_KEY),
 		(mods.alt, OPTION_KEY),
 		(mods.ctrl, CONTROL_KEY),
@@ -543,7 +547,7 @@ mod tests {
 		assert_eq!(us("Alt+Delete"), Some((u32::from(vk::FORWARD_DELETE), OPTION_KEY)));
 		assert_eq!(us("Shift+F5"), Some((u32::from(vk::F5), SHIFT_KEY)));
 		assert_eq!(us("F20"), Some((u32::from(vk::F20), 0)));
-		assert_eq!(us("Ctrl+Code65535"), None);
+		assert_eq!(us("Ctrl+Unidentified"), None);
 	}
 
 	#[test]

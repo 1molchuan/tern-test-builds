@@ -42,7 +42,7 @@ use windows_sys::{
 		},
 		UI::{
 			HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
-			Shell::{SHARD_PATHW, SHAddToRecentDocs},
+			Shell::{SHARD_PATHW, SHAddToRecentDocs, SetCurrentProcessExplicitAppUserModelID},
 			WindowsAndMessaging::{
 				ChangeWindowMessageFilterEx, DestroyIcon, FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO,
 				FlashWindowEx, GetForegroundWindow, HICON, MSGFLT_ALLOW, RegisterWindowMessageW,
@@ -54,10 +54,10 @@ use windows_sys::{
 };
 
 use super::{
+	icon::icon_from_pixels,
 	menu::{colorref, wide},
-	tray::icon_from_pixels,
 };
-use crate::Progress;
+use crate::{Progress, app_identity};
 
 /// `SetProgressValue`'s total: progress fractions in ten-thousandths.
 const PROGRESS_TOTAL: u64 = 10_000;
@@ -230,6 +230,19 @@ fn release(icon: HICON) {
 	if !icon.is_null() {
 		// SAFETY: badge icons are created by `badge_icon` and owned here.
 		unsafe { DestroyIcon(icon) };
+	}
+}
+
+/// Sets the process's `AppUserModelID` to the app's reverse-DNS id
+/// ([`app_identity`]), which groups its taskbar button, names its Jump List
+/// and the sender of its toasts. Call before the first window is created.
+pub fn set_app_id() {
+	let id = wide(&app_identity().id);
+	// SAFETY: `id` is NUL-terminated and outlives the call. Failure leaves
+	// the system's default id; notifications then fail to post.
+	let status = unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
+	if status < 0 {
+		tracing::warn!(code = status, "cannot set the app user model id");
 	}
 }
 

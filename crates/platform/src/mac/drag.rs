@@ -25,7 +25,7 @@ use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString, NSURL};
 use stencil_color::Rgba8;
 
 use super::{input, menu};
-use crate::{DragData, DragKinds, DragOps, DropOp, Event, Image, MouseButton, Point, Pointer};
+use crate::{DragData, DragKinds, DragOps, DropOp, Event, Image, Point, Pointer, PointerButton};
 
 /// The pasteboard types the view accepts drops of: file URLs, URLs and
 /// plain text.
@@ -231,7 +231,7 @@ pub struct Source {
 	pub allowed: DragOps,
 	/// The pressed button whose release the drag loop swallows (`None` for
 	/// buttons the app never sees).
-	pub button:  Option<MouseButton>,
+	pub button:  Option<PointerButton>,
 	/// The pointer (mouse or pen) holding that button.
 	pub pointer: Pointer,
 }
@@ -260,8 +260,12 @@ impl Outgoing {
 		allowed: DragOps,
 	) -> Option<Self> {
 		let button = match event.r#type() {
-			NSEventType::LeftMouseDown | NSEventType::LeftMouseDragged => Some(MouseButton::Left),
-			NSEventType::RightMouseDown | NSEventType::RightMouseDragged => Some(MouseButton::Right),
+			NSEventType::LeftMouseDown | NSEventType::LeftMouseDragged => {
+				Some(PointerButton::Primary)
+			},
+			NSEventType::RightMouseDown | NSEventType::RightMouseDragged => {
+				Some(PointerButton::Secondary)
+			},
 			NSEventType::OtherMouseDown | NSEventType::OtherMouseDragged => {
 				input::other_button(&event)
 			},

@@ -3,20 +3,30 @@
 
 use std::{io::IsTerminal, path::PathBuf, sync::OnceLock};
 
-use stencil_platform::user::Env;
+use stencil_sys::user::Env;
 use tracing::level_filters::LevelFilter;
 use tracing_log::AsLog;
 use tracing_subscriber::{Layer, filter::Targets, fmt, layer::SubscriberExt};
 
-use crate::{Config, LOG_DEFAULT, STDERR_DEFAULT, custom, dependency_level, file, profile, ring};
+use crate::{
+	Config, STDERR_DEFAULT, custom, dependency_level, directives, file, log_default, ours, profile,
+	ring,
+};
 
-/// Where this process writes its log and profiles, and the name its files
-/// take ([`Config`]'s role); set once [`install`] ran.
+/// Where this process writes its log and profiles, the name its files take
+/// ([`Config`]'s role) and what the app counts as its own; set once
+/// [`install`] ran.
 pub struct Home {
-	/// The log directory (`None` without one: no home, no `STENCIL_LOG_DIR`).
+	/// The log directory (`None` without one: no home, no `<prefix>_LOG_DIR`).
 	pub dir:      Option<PathBuf>,
 	/// The role.
 	pub role:     String,
+	/// The target prefixes logged from `info` (`stencil` and the app's).
+	pub ours:     Vec<String>,
+	/// The directives a profile records without any of its own.
+	pub profile:  String,
+	/// The variable that moves the log directory (`STENCIL_LOG_DIR`).
+	pub dir_var:  String,
 	/// The most verbose level the log file and standard error let through
 	/// for dependencies; a recording profile may raise `log`'s past it.
 	dependencies: LevelFilter,
@@ -24,11 +34,15 @@ pub struct Home {
 
 #[cfg(test)]
 impl Home {
-	/// A home in `dir` for tests, role `test`.
+	/// A home in `dir` for tests, role `test`, the framework's identity.
 	pub fn scratch(dir: &std::path::Path) -> Self {
+		let ours = ours(&Config::new("Test", "test"));
 		Self {
-			dir:          Some(dir.to_owned()),
-			role:         "test".to_owned(),
+			dir: Some(dir.to_owned()),
+			role: "test".to_owned(),
+			profile: directives(&ours, "trace", None),
+			ours,
+			dir_var: "STENCIL_LOG_DIR".to_owned(),
 			dependencies: LevelFilter::OFF,
 		}
 	}
@@ -39,20 +53,26 @@ pub static HOME: OnceLock<Home> = OnceLock::new();
 
 /// Builds and installs the subscriber for `config`.
 pub fn install(config: Config<'_>) {
-	let custom = custom(std::env::var("STENCIL_LOG").ok().as_deref());
-	let (directives, bad) = match custom {
+	let ours = ours(&config);
+	let var = |name: &str| format!("{}_{name}", config.env);
+	let log_var = var("LOG");
+	let custom = custom(&log_var, std::env::var(&log_var).ok().as_deref());
+	let (directives_set, bad) = match custom {
 		Some(Ok(directives)) => (Some(directives), None),
 		Some(Err(why)) => (None, Some(why)),
 		None => (None, None),
 	};
-	let log_filter = directives
+	let log_filter = directives_set
 		.clone()
-		.unwrap_or_else(|| LOG_DEFAULT.parse().expect("the default directives parse"));
-	let stderr_filter = directives.unwrap_or_else(|| Targets::new().with_default(STDERR_DEFAULT));
+		.unwrap_or_else(|| log_default(&ours));
+	let stderr_filter =
+		directives_set.unwrap_or_else(|| Targets::new().with_default(STDERR_DEFAULT));
 	let ring_filter = log_filter.clone();
-	let dir = std::env::var_os("STENCIL_LOG_DIR")
+	let dir_var = var("LOG_DIR");
+	let dir = std::env::var_os(&dir_var)
 		.filter(|dir| !dir.is_empty())
 		.map(PathBuf::from)
+		.or_else(|| config.log_dir.map(std::path::Path::to_path_buf))
 		.or_else(|| Env::current().log_dir(config.app));
 	let opened = match (&dir, config.file) {
 		(Some(dir), true) => Some(file::LogFile::open(dir, config.role)),
@@ -64,12 +84,12 @@ pub fn install(config: Config<'_>) {
 		None => (None, None),
 	};
 	let stderr_level = if config.stderr {
-		dependency_level(&stderr_filter)
+		dependency_level(&stderr_filter, &ours)
 	} else {
 		LevelFilter::OFF
 	};
 	let dependencies = stderr_level.max(if log.is_some() {
-		dependency_level(&log_filter)
+		dependency_level(&log_filter, &ours)
 	} else {
 		LevelFilter::OFF
 	});
@@ -96,7 +116,15 @@ pub fn install(config: Config<'_>) {
 	if tracing::subscriber::set_global_default(subscriber).is_err() {
 		return;
 	}
-	let _ = HOME.set(Home { dir, role: config.role.to_owned(), dependencies });
+	let profile_default = directives(&ours, "trace", config.profile);
+	let _ = HOME.set(Home {
+		dir,
+		role: config.role.to_owned(),
+		ours,
+		profile: profile_default,
+		dir_var,
+		dependencies,
+	});
 	// Another `log` logger (none in this workspace) keeps its records.
 	let _ = tracing_log::LogTracer::builder()
 		.with_max_level(dependencies.as_log())
@@ -119,7 +147,8 @@ pub fn install(config: Config<'_>) {
 	if let Some(e) = unopened {
 		tracing::warn!(error = %e, "no log file");
 	}
-	let trace = std::env::var("STENCIL_TRACE")
+	let trace_var = var("TRACE");
+	let trace = std::env::var(&trace_var)
 		.ok()
 		.filter(|v| !v.trim().is_empty());
 	if let Some(trace) = trace {
@@ -131,8 +160,8 @@ pub fn install(config: Config<'_>) {
 				tracing::info!(path = %path.display(), "recording a profile");
 			},
 			Err(why) => {
-				eprintln!("{}: STENCIL_TRACE: {why}", config.role);
-				tracing::info!("STENCIL_TRACE: {why}");
+				eprintln!("{}: {trace_var}: {why}", config.role);
+				tracing::info!("{trace_var}: {why}");
 			},
 		}
 	}
@@ -151,8 +180,8 @@ pub fn set_profile_dependencies(level: Option<LevelFilter>) {
 ///
 /// The backtrace is the full one, every frame with its address, beside the
 /// [`image_base`]: a shipped build is stripped, so its frames have no names
-/// until resolved against that build's symbols
-/// (`tools/build/package-tern.sh`).
+/// until resolved against that build's symbols (an app's packaging keeps
+/// them).
 fn hook_panics() {
 	let previous = std::panic::take_hook();
 	std::panic::set_hook(Box::new(move |info| {

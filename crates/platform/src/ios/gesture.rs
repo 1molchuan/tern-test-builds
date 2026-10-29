@@ -18,7 +18,7 @@
 //! instead (not primary) until every finger lifted.
 
 use crate::{
-	Event, Modifiers, MouseButton, PencilAction, Point, Pointer, PointerKind, ScrollPhase,
+	Event, Modifiers, PencilAction, Point, Pointer, PointerButton, PointerType, ScrollPhase,
 };
 
 /// How far (points) two fingers move before they commit: their centroid
@@ -42,7 +42,7 @@ pub struct Touch {
 	/// Position in view points.
 	pub pos:      Point,
 	/// Finger or pencil.
-	pub kind:     PointerKind,
+	pub kind:     PointerType,
 	/// Normalized force (0 when the screen reports none).
 	pub pressure: f32,
 	/// Pencil tilt from vertical in degrees (`[x, y]`, see [`tilt`]).
@@ -147,7 +147,7 @@ impl Fingers {
 
 	/// A contact landed.
 	pub fn down(&mut self, touch: Touch) -> Vec<Event> {
-		if touch.kind == PointerKind::Pen {
+		if touch.kind == PointerType::Pen {
 			if self.pen.is_some() {
 				return Vec::new();
 			}
@@ -404,7 +404,7 @@ const fn pointer(id: u32, touch: &Touch, primary: bool) -> Pointer {
 fn press(id: u32, touch: &Touch, primary: bool) -> Event {
 	Event::PointerDown {
 		pos:     touch.pos,
-		button:  MouseButton::Left,
+		button:  PointerButton::Primary,
 		clicks:  touch.clicks.max(1),
 		pointer: pointer(id, touch, primary),
 		mods:    Modifiers::default(),
@@ -425,7 +425,7 @@ fn drag(id: u32, touch: &Touch, primary: bool) -> Event {
 fn release(id: u32, touch: &Touch, primary: bool) -> Event {
 	Event::PointerUp {
 		pos:     touch.pos,
-		button:  MouseButton::Left,
+		button:  PointerButton::Primary,
 		pointer: pointer(id, touch, primary),
 		mods:    Modifiers::default(),
 	}
@@ -496,7 +496,7 @@ mod tests {
 		Touch {
 			key,
 			pos: Point { x, y },
-			kind: PointerKind::Touch,
+			kind: PointerType::Touch,
 			pressure: 0.0,
 			tilt: [0.0, 0.0],
 			clicks: 1,
@@ -505,7 +505,7 @@ mod tests {
 	}
 
 	fn pen(key: usize, x: f64, y: f64) -> Touch {
-		Touch { kind: PointerKind::Pen, ..touch(key, x, y) }
+		Touch { kind: PointerType::Pen, ..touch(key, x, y) }
 	}
 
 	fn at(time: f64, touch: Touch) -> Touch {
@@ -649,11 +649,11 @@ mod tests {
 		let down = f.down(pen(9, 50.0, 50.0));
 		assert_eq!(phases(&down), ["down"]);
 		let stylus = pointers(&down)[0];
-		assert!(stylus.kind == PointerKind::Pen && stylus.primary && !stylus.eraser);
+		assert!(stylus.kind == PointerType::Pen && stylus.primary && !stylus.eraser);
 		assert_eq!(f.pen(), Some(9));
 		// A finger landing is a pointer of its own and leaves the pen be.
 		let finger = pointers(&f.down(touch(1, 100.0, 100.0)))[0];
-		assert!(finger.primary && finger.kind == PointerKind::Touch && finger.id != stylus.id);
+		assert!(finger.primary && finger.kind == PointerType::Touch && finger.id != stylus.id);
 		// A second finger cancels the finger's pointer only.
 		let second = f.down(touch(2, 200.0, 100.0));
 		assert!(matches!(second[..], [Event::PointerCancel { id }] if id == finger.id));
@@ -699,7 +699,7 @@ mod tests {
 		assert_eq!(phases(&down), ["down"]);
 		let second = pointers(&down)[0];
 		assert!(first.primary && !second.primary && second.id != first.id);
-		assert_eq!(second.kind, PointerKind::Touch);
+		assert_eq!(second.kind, PointerType::Touch);
 		// Spreading them is no pinch: each moves as itself.
 		let moves = moved(&mut f, &[touch(1, -20.0, 0.0), touch(2, 80.0, 0.0)]);
 		assert_eq!(phases(&moves), ["move", "move"]);

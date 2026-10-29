@@ -30,7 +30,7 @@
 //! # Example
 //! ```ignore
 //! const DAEMON: Agent = Agent::new("daemon", &["daemon"]);
-//! // #[app(agents = [DAEMON])] bundles it; at run time:
+//! // `BundleConfig { agents: &[DAEMON], .. }` bundles it; at run time:
 //! if stencil_platform::start_agent(&DAEMON).is_err() {
 //! 	spawn_daemon_myself();
 //! }
@@ -43,8 +43,8 @@ use std::path::Path;
 ///
 /// The app's executable with [`Agent::args`], as launch agent
 /// `<bundle id>.<name>` on macOS. Declared in
-/// [`AppIdentity::agents`](crate::AppIdentity::agents) (`#[app(agents =
-/// […])]`), started by [`start_agent`], or at each login while
+/// [`BundleConfig::agents`](crate::BundleConfig::agents) (`#[app(bundle =
+/// …)]`), started by [`start_agent`], or at each login while
 /// [`register_login_agent`] registered an [`Agent::login`] one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Agent {
@@ -70,7 +70,7 @@ impl Agent {
 	}
 
 	/// Its launchd label in the app whose bundle id is `app_id`
-	/// (`so.stencil.tern.daemon`).
+	/// (`com.example.app.daemon`).
 	pub fn label(&self, app_id: &str) -> String {
 		format!("{app_id}.{}", self.name)
 	}

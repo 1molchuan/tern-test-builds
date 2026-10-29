@@ -8,11 +8,10 @@
 
 use std::{mem, ptr};
 
-use stencil_color::{PremulRgba, Rgb8, Rgba8};
+use stencil_color::{PremulRgba, Rgb8};
 use windows_sys::{
 	Win32::{
 		Foundation::HWND,
-		Graphics::Gdi::{CreateBitmap, DeleteObject},
 		UI::{
 			Shell::{
 				NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
@@ -20,8 +19,8 @@ use windows_sys::{
 				Shell_NotifyIconW,
 			},
 			WindowsAndMessaging::{
-				CreateIconIndirect, DestroyIcon, GCLP_HICON, GCLP_HICONSM, GetClassLongPtrW,
-				GetSystemMetrics, HICON, ICONINFO, SM_CXSMICON,
+				DestroyIcon, GCLP_HICON, GCLP_HICONSM, GetClassLongPtrW, GetSystemMetrics, HICON,
+				SM_CXSMICON,
 			},
 		},
 	},
@@ -29,7 +28,8 @@ use windows_sys::{
 };
 
 use super::{
-	menu::{dib, resample},
+	icon::icon_from_pixels,
+	menu::resample,
 	window::{WM_TRAY, personalize},
 };
 use crate::{Menu, Tray};
@@ -209,45 +209,4 @@ fn icon(image: &crate::Image, light: bool) -> Option<HICON> {
 	let straight = |color: PremulRgba| color.unpremultiply().to_rgba8();
 	let pixels = resample(image, side, side, rect, tint, straight)?;
 	icon_from_pixels(side, &pixels)
-}
-
-/// A `side`-square icon of straight-alpha `pixels` (top-down rows): the
-/// alpha channel is its mask.
-pub fn icon_from_pixels(side: i32, pixels: &[Rgba8]) -> Option<HICON> {
-	from_pixels(side, pixels, None)
-}
-
-/// A `side`-square cursor (an `HCURSOR`) of straight-alpha `pixels`
-/// (top-down rows) with its hotspot `hotspot` px right of and below the
-/// top-left: the alpha channel is its mask.
-pub fn cursor_from_pixels(side: i32, pixels: &[Rgba8], hotspot: u32) -> Option<HICON> {
-	from_pixels(side, pixels, Some(hotspot))
-}
-
-/// [`icon_from_pixels`], or with a `hotspot` [`cursor_from_pixels`].
-fn from_pixels(side: i32, pixels: &[Rgba8], hotspot: Option<u32>) -> Option<HICON> {
-	let color = dib(side, side, pixels)?;
-	// A monochrome mask of zeros: the color bitmap's alpha decides.
-	let stride = (side as usize).div_ceil(16) * 2;
-	let zeros = vec![0u8; stride * side as usize];
-	// SAFETY: `zeros` holds `side` word-aligned 1-bpp rows.
-	let mask = unsafe { CreateBitmap(side, side, 1, 1, zeros.as_ptr().cast()) };
-	let info = ICONINFO {
-		fIcon:    i32::from(hotspot.is_none()),
-		xHotspot: hotspot.unwrap_or(0),
-		yHotspot: hotspot.unwrap_or(0),
-		hbmMask:  mask,
-		hbmColor: color,
-	};
-	// SAFETY: `info` names live bitmaps, which the icon copies; both are
-	// deleted afterwards.
-	let icon = unsafe {
-		let icon = CreateIconIndirect(&info);
-		DeleteObject(color);
-		if !mask.is_null() {
-			DeleteObject(mask);
-		}
-		icon
-	};
-	(!icon.is_null()).then_some(icon)
 }

@@ -364,7 +364,7 @@ impl WebView {
 			msg_send![super(this), initWithFrame: frame(rect), configuration: &*configuration]
 		};
 		// Safari's Web Inspector on a Mac (iOS 16.4+, [`WebViews::inspect`]).
-		if web.class().responds_to(sel!(setInspectable:)) {
+		if crate::webview_policy().inspectable && web.class().responds_to(sel!(setInspectable:)) {
 			// SAFETY: selector presence checked on the line above; it takes a
 			// BOOL.
 			let _: () = unsafe { msg_send![&*web, setInspectable: true] };

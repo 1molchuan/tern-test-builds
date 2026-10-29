@@ -5,8 +5,10 @@
 
 use std::{fs, io, path::PathBuf};
 
+use stencil_sys::user::Env;
+
 use super::associations::quoted;
-use crate::{Agent, AgentError, app_identity, user::Env};
+use crate::{Agent, AgentError, app_identity};
 
 /// `agent`'s autostart entry file.
 fn entry_path(agent: &Agent) -> Result<PathBuf, AgentError> {

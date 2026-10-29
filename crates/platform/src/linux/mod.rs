@@ -38,11 +38,19 @@ mod dialog;
 mod host;
 mod keyboard;
 mod payload;
+#[cfg(feature = "secrets")]
 pub mod secrets;
 mod shared;
+#[cfg(feature = "sound")]
 mod sound;
+#[cfg(feature = "spelling")]
 pub mod spelling;
 mod wayland;
+#[cfg(feature = "webview")]
+mod web;
+// Without web views: a stand-in that has none (and the loader the sounds use).
+#[cfg(not(feature = "webview"))]
+#[path = "web/off.rs"]
 mod web;
 mod window;
 mod x11;

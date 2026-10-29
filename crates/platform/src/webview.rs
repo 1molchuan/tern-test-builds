@@ -24,9 +24,83 @@
 //! [`Host::webview_snapshot`](crate::Host::webview_snapshot) takes a still
 //! of the page ([`WebViewEvent::Snapshot`]).
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{
+	OnceLock,
+	atomic::{AtomicU64, Ordering},
+};
 
-use crate::{Rect, WebAnswer, WebPageEvent};
+use crate::Rect;
+#[cfg(feature = "webview-drive")]
+use crate::{WebAnswer, WebPageEvent};
+
+/// What the app lets its web views' pages do and how they introduce
+/// themselves: set once at startup ([`set_webview_policy`]; `#[app(web_views
+/// = …)]`), read as each web view is made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WebViewPolicy {
+	/// The user agent pages see while no
+	/// [`WebCall::Agent`](crate::WebCall::Agent) replaces it.
+	pub user_agent:       UserAgent,
+	/// Whether a page may take the keyboard itself (a script's `focus()`,
+	/// `autofocus`, a driver's played click) rather than only through a
+	/// click into it or [`Host::focus_webview`](crate::Host::focus_webview).
+	/// macOS honors `false` through `WebKit`'s private
+	/// `_setShouldSuppressFirstResponderChanges:` (the element still gets the
+	/// page's focus); the other hosts leave focus to their engine.
+	pub page_takes_focus: bool,
+	/// Whether the Web Inspector can attach: Safari's Develop menu, the
+	/// context menu's Inspect Element and
+	/// [`Host::inspect_webview`](crate::Host::inspect_webview) on macOS and
+	/// iOS, developer extras on Linux.
+	pub inspectable:      bool,
+}
+
+impl WebViewPolicy {
+	/// The engine's own user agent, pages taking focus as the engine lets
+	/// them, inspectable in developer builds (not `cfg(stencil_shipping)`).
+	pub const DEFAULT: Self = Self {
+		user_agent:       UserAgent::Engine,
+		page_takes_focus: true,
+		inspectable:      !cfg!(stencil_shipping),
+	};
+}
+
+impl Default for WebViewPolicy {
+	fn default() -> Self {
+		Self::DEFAULT
+	}
+}
+
+/// The user agent of a web view's pages ([`WebViewPolicy::user_agent`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UserAgent {
+	/// The engine's own.
+	#[default]
+	Engine,
+	/// On macOS, `WebKit`'s agent with Safari's tokens appended
+	/// (`Version/<installed Safari> Safari/605.1.15`): `WebKit`'s bare agent
+	/// ends at `(KHTML, like Gecko)`, which some sites' browser checks read
+	/// as an unsupported browser. The engine's own elsewhere.
+	SafariCompatible,
+}
+
+/// The policy from [`set_webview_policy`].
+static POLICY: OnceLock<WebViewPolicy> = OnceLock::new();
+
+/// Sets the web view policy of the process; call before the first web view
+/// is made. Later calls are ignored (returns `false`).
+pub fn set_webview_policy(policy: WebViewPolicy) -> bool {
+	let set = POLICY.set(policy).is_ok();
+	if !set {
+		tracing::debug!("the web view policy was already set");
+	}
+	set
+}
+
+/// The policy from [`set_webview_policy`], else [`WebViewPolicy::DEFAULT`].
+pub fn webview_policy() -> WebViewPolicy {
+	POLICY.get().copied().unwrap_or(WebViewPolicy::DEFAULT)
+}
 
 /// Identifies one web view of a window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -122,6 +196,7 @@ pub enum WebViewEvent {
 	Snapshot(WebViewSnapshot),
 	/// The answer to [`Host::webview_call`](crate::Host::webview_call)
 	/// `call`.
+	#[cfg(feature = "webview-drive")]
 	Answer {
 		/// The caller's id for the call.
 		call:   u64,
@@ -129,6 +204,7 @@ pub enum WebViewEvent {
 		result: Result<WebAnswer, String>,
 	},
 	/// What a driven page reported on its own ([`WebPageEvent`]).
+	#[cfg(feature = "webview-drive")]
 	Page(WebPageEvent),
 	/// The page asked for its context menu (a right-click, the Menu key),
 	/// for the app to show: on Linux, whose engines show none there (the

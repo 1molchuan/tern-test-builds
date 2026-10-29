@@ -95,7 +95,7 @@ use windows::{
 
 use super::{webfile::Scope, webview::report, window::Shared};
 use crate::{
-	DialogKind, DownloadState, ImageEncoding, Modifiers, MouseButton, PointerAction, Rect,
+	DialogKind, DownloadState, ImageEncoding, Modifiers, PointerAction, PointerButton, Rect,
 	WebAnswer, WebCall, WebCookie, WebEdit, WebInput, WebPageEvent, WebScript, WebViewEvent,
 	WebViewId, WebWorld,
 	webdrive::{
@@ -1874,18 +1874,18 @@ fn chord(edit: WebEdit) -> VecDeque<WebInput> {
 const fn modifiers(mods: Modifiers) -> u32 {
 	(mods.alt as u32)
 		| ((mods.ctrl as u32) << 1)
-		| ((mods.cmd as u32) << 2)
+		| ((mods.meta as u32) << 2)
 		| ((mods.shift as u32) << 3)
 }
 
 /// `DevTools`' name and bit for `button`.
-const fn button(button: MouseButton) -> (&'static str, u32) {
+const fn button(button: PointerButton) -> (&'static str, u32) {
 	match button {
-		MouseButton::Left => ("left", 1),
-		MouseButton::Right => ("right", 2),
-		MouseButton::Middle => ("middle", 4),
-		MouseButton::Back => ("back", 8),
-		MouseButton::Forward => ("forward", 16),
+		PointerButton::Primary => ("left", 1),
+		PointerButton::Secondary => ("right", 2),
+		PointerButton::Auxiliary => ("middle", 4),
+		PointerButton::Back => ("back", 8),
+		PointerButton::Forward => ("forward", 16),
 	}
 }
 
@@ -1918,7 +1918,7 @@ fn key_event(
 			} else {
 				(key.chars().count() == 1).then(|| key.to_owned())
 			};
-			typed.filter(|_| !(mods.ctrl || mods.alt || mods.cmd))
+			typed.filter(|_| !(mods.ctrl || mods.alt || mods.meta))
 		})
 	} else {
 		None

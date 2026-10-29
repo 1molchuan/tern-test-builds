@@ -28,7 +28,7 @@ use super::{
 	glib, keys,
 };
 use crate::{
-	Modifiers, MouseButton, PointerAction, WebAnswer, WebInput, WebWorld, conventions::Held,
+	Modifiers, PointerAction, PointerButton, WebAnswer, WebInput, WebWorld, conventions::Held,
 };
 
 /// The longest one wait for the page lasts (ms).
@@ -56,17 +56,17 @@ struct Player {
 
 /// `mods` as the engines' held modifiers (⌘ is the Super key here).
 const fn held(mods: Modifiers) -> Held {
-	Held { shift: mods.shift, ctrl: mods.ctrl, alt: mods.alt, meta: mods.cmd }
+	Held { shift: mods.shift, ctrl: mods.ctrl, alt: mods.alt, meta: mods.meta }
 }
 
 /// The [`Buttons`] bit of `button`.
-const fn bit(button: MouseButton) -> Buttons {
+const fn bit(button: PointerButton) -> Buttons {
 	match button {
-		MouseButton::Left => 1,
-		MouseButton::Right => 2,
-		MouseButton::Middle => 4,
-		MouseButton::Back => 8,
-		MouseButton::Forward => 16,
+		PointerButton::Primary => 1,
+		PointerButton::Secondary => 2,
+		PointerButton::Auxiliary => 4,
+		PointerButton::Back => 8,
+		PointerButton::Forward => 16,
 	}
 }
 

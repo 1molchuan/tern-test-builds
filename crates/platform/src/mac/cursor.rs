@@ -24,8 +24,8 @@ use crate::{Cursor, rotate_cursor};
 /// The `NSCursor` for `cursor`.
 pub fn ns_cursor(cursor: Cursor) -> Retained<NSCursor> {
 	match cursor {
-		Cursor::Arrow | Cursor::Help | Cursor::Progress | Cursor::Wait => NSCursor::arrowCursor(),
-		Cursor::Hidden => hidden(),
+		Cursor::Default | Cursor::Help | Cursor::Progress | Cursor::Wait => NSCursor::arrowCursor(),
+		Cursor::None => hidden(),
 		Cursor::ContextMenu => NSCursor::contextualMenuCursor(),
 		Cursor::Pointer => NSCursor::pointingHandCursor(),
 		Cursor::Cell | Cursor::Crosshair => NSCursor::crosshairCursor(),

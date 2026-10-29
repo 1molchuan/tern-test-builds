@@ -1,7 +1,7 @@
 //! Pointer cursors from the user's cursor theme (`Xcursor.theme` and
 //! `Xcursor.size`, else `$XCURSOR_THEME` and `$XCURSOR_SIZE`), loaded once
 //! per shape: the CSS name themes file it under, else its legacy X name,
-//! else the arrow. [`Cursor::Hidden`] is a blank cursor. The rotate cursor
+//! else the arrow. [`Cursor::None`] is a blank cursor. The rotate cursor
 //! is drawn at the display's scale through RENDER, once per angle and size
 //! (the theme's grab cursor without it).
 
@@ -59,7 +59,7 @@ impl Cursors {
 		if let Some(&loaded) = self.loaded.borrow().get(&cursor) {
 			return loaded;
 		}
-		let loaded = if cursor == Cursor::Hidden {
+		let loaded = if cursor == Cursor::None {
 			blank(x.xcb, x.root).unwrap_or(x11rb::NONE)
 		} else {
 			self.load(x.xcb, cursor)
@@ -74,7 +74,7 @@ impl Cursors {
 		let Some(handle) = &self.handle else {
 			return x11rb::NONE;
 		};
-		[cursor.keyword(), legacy(cursor), "default", "left_ptr"]
+		[cursor.name(), legacy(cursor), "default", "left_ptr"]
 			.into_iter()
 			.find_map(|name| {
 				handle
@@ -155,7 +155,7 @@ fn rotate(xcb: &XCBConnection, root: u32, degrees: u16, scale: f64) -> Option<u3
 /// The `cursorfont.h` name older themes file `cursor` under.
 const fn legacy(cursor: Cursor) -> &'static str {
 	match cursor {
-		Cursor::Arrow | Cursor::Hidden | Cursor::ContextMenu | Cursor::Alias | Cursor::Copy => {
+		Cursor::Default | Cursor::None | Cursor::ContextMenu | Cursor::Alias | Cursor::Copy => {
 			"left_ptr"
 		},
 		Cursor::Help => "question_arrow",

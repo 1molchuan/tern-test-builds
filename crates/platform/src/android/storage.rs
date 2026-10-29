@@ -43,7 +43,7 @@ fn sdk(env: &mut Env<'_>) -> jni::errors::Result<i32> {
 		.i()
 }
 
-/// Whether Tern may read shared storage: all files access from Android 11,
+/// Whether the app may read shared storage: all files access from Android 11,
 /// the read permission before.
 pub fn all_files_access() -> bool {
 	let held = with_activity(|env, activity| {
@@ -75,7 +75,7 @@ pub fn all_files_access() -> bool {
 }
 
 /// Asks for shared storage access: opens the system's all files access
-/// page for Tern (else the page listing every app) from Android 11, asks
+/// page for the app (else the page listing every app) from Android 11, asks
 /// for the read permission before. The answer shows in
 /// [`all_files_access`] once the user comes back.
 pub fn request_all_files_access() {

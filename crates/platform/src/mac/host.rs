@@ -21,18 +21,32 @@ use objc2_core_graphics::CGPath;
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSURL};
 use objc2_quartz_core::{CACurrentMediaTime, CAMetalLayer, CAShapeLayer, CATransaction};
 
+#[cfg(feature = "tray")]
+use super::menu;
+#[cfg(feature = "notifications")]
+use super::notify;
+#[cfg(feature = "share")]
+use super::share;
+#[cfg(feature = "webview")]
+use super::webview::WebViews;
 use super::{
-	clipboard, dialog, dock, menu, notify, secure_input, share, shell, shortcuts, system,
+	clipboard, dialog, dock, secure_input, shell, shortcuts, system,
 	view::{Deferred, StencilView},
-	webview::WebViews,
 	window,
 };
+#[cfg(feature = "notifications")]
+use crate::Notification;
+#[cfg(feature = "share")]
+use crate::ShareData;
+#[cfg(feature = "tray")]
+use crate::Tray;
 use crate::{
 	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, Decorations, DialogId, Display,
-	DragData, DragOps, DropOp, HostError, Image, KeepAwake, Menu, MessageBox, Notification,
-	OpenDialog, Point, Progress, Rect, SaveDialog, ShareData, Size, TextFieldFrame, TextInput, Tray,
-	WebNav, WebViewId, WebViewLook, WindowOptions,
+	DragData, DragOps, DropOp, HostError, Image, KeepAwake, Menu, MessageBox, OpenDialog, Point,
+	Progress, Rect, SaveDialog, Size, TextFieldFrame, TextInput, WindowOptions,
 };
+#[cfg(feature = "webview")]
+use crate::{WebNav, WebViewId, WebViewLook};
 
 /// `CGSConnectionID`: a connection to the window server.
 type CgsConnection = i32;
@@ -72,6 +86,7 @@ pub struct Host {
 	/// one is set.
 	shadow:   Option<bool>,
 	/// The app's web views.
+	#[cfg(feature = "webview")]
 	webviews: WebViews,
 }
 
@@ -84,7 +99,16 @@ impl Host {
 		layer: Retained<CAMetalLayer>,
 		effect: Option<Retained<NSVisualEffectView>>,
 	) -> Self {
-		Self { window, view, layer, effect, clip: None, shadow: None, webviews: WebViews::new() }
+		Self {
+			window,
+			view,
+			layer,
+			effect,
+			clip: None,
+			shadow: None,
+			#[cfg(feature = "webview")]
+			webviews: WebViews::new(),
+		}
 	}
 
 	/// The `CAMetalLayer*` backing the view, for
@@ -537,10 +561,10 @@ impl Host {
 	/// `shell.trashItem`).
 	///
 	/// macOS: `NSFileManager trashItemAtURL:resultingItemURL:error:` (the
-	/// free [`trash`](crate::trash)); the error carries its localized
-	/// description.
+	/// free [`trash`](stencil_sys::trash::trash)); the error carries its
+	/// localized description.
 	pub fn trash_path(&mut self, path: &Path) -> Result<(), HostError> {
-		crate::trash::trash_path(path)
+		crate::host_trash::trash_path(path)
 	}
 
 	/// Shows the system share UI for `data` anchored to `anchor` (view
@@ -557,6 +581,7 @@ impl Host {
 	/// # Errors
 	/// [`HostError::Unsupported`] when `data` holds nothing to share (no text,
 	/// valid URL or file).
+	#[cfg(feature = "share")]
 	pub fn share(&mut self, data: &ShareData, anchor: Rect) -> Result<(), HostError> {
 		share::share(&self.view, data, anchor)
 	}
@@ -581,12 +606,14 @@ impl Host {
 	/// allows notifications in System Settings. Notifications also show
 	/// while the app is frontmost. A click that relaunches a quit app is not
 	/// delivered.
+	#[cfg(feature = "notifications")]
 	pub fn notify(&mut self, notification: &Notification) -> Result<(), HostError> {
 		notify::notify(&self.view, notification)
 	}
 
 	/// Removes the notification `id` from the notification center, shown or
 	/// pending. No-op when there is none.
+	#[cfg(feature = "notifications")]
 	pub fn remove_notification(&mut self, id: &str) {
 		notify::remove(id);
 	}
@@ -681,6 +708,7 @@ impl Host {
 	///
 	/// App-wide: the last window to set one wins; `None` (or closing the
 	/// window) removes it only if this window set the current one.
+	#[cfg(feature = "tray")]
 	pub fn set_dock_menu(&mut self, menu: Option<&Menu>) {
 		menu::set_dock_menu(self.view.mtm(), &self.view, menu);
 	}
@@ -690,6 +718,7 @@ impl Host {
 	/// web.
 	///
 	/// Repeated calls update the status item in place.
+	#[cfg(feature = "tray")]
 	pub fn set_tray(&mut self, tray: Option<&Tray>) {
 		self.view.set_tray(tray);
 	}
@@ -900,6 +929,7 @@ impl Host {
 	/// macOS: a listen-only `CGEventTap` on the login session, which needs
 	/// Input Monitoring ([`Permission::InputMonitoring`](crate::Permission));
 	/// without it nothing arrives and the tap is retried every 5 s while on.
+	#[cfg(feature = "global-input")]
 	pub fn set_input_monitor(&mut self, on: bool) {
 		super::global_input::set(&self.view, on);
 	}
@@ -911,11 +941,13 @@ impl Host {
 	/// # Errors
 	/// [`HostError::Failed`] when the bytes do not decode or playback does
 	/// not start.
+	#[cfg(feature = "sound")]
 	pub fn play_sound(&mut self, key: &'static str, sound: crate::Sound) -> Result<(), HostError> {
 		super::sound::play(&self.view, key, sound)
 	}
 
 	/// Stops what plays under `key` for this window.
+	#[cfg(feature = "sound")]
 	pub fn stop_sound(&mut self, key: &'static str) {
 		super::sound::stop(&self.view, key);
 	}
@@ -940,6 +972,7 @@ impl Host {
 	/// data store, a named one a persistent store of its own (macOS 14 and
 	/// later; before, one kept for the process's life), a private page a
 	/// non-persistent store of its own.
+	#[cfg(feature = "webview")]
 	pub fn create_webview(
 		&mut self,
 		url: &str,
@@ -952,6 +985,7 @@ impl Host {
 	/// Erases every cookie, storage and cache entry of `store` (a private
 	/// one: nothing, its data goes with its view); once erased, this
 	/// window's web views keeping their data there reload.
+	#[cfg(feature = "webview")]
 	pub fn clear_web_data(&mut self, store: crate::WebStore<'_>) {
 		self.webviews.clear(store, self.view.mtm());
 	}
@@ -959,6 +993,7 @@ impl Host {
 	/// Runs `op` on web view `id`'s page ([`WebCall`](crate::WebCall)); the
 	/// answer arrives as [`WebViewEvent::Answer`](crate::WebViewEvent::Answer)
 	/// with `call`, unless this returns it (the host answered at once).
+	#[cfg(feature = "webview-drive")]
 	pub fn webview_call(
 		&mut self,
 		id: WebViewId,
@@ -970,27 +1005,32 @@ impl Host {
 
 	/// Shows or hides web view `id`; hiding it gives focus back to the
 	/// app's view.
+	#[cfg(feature = "webview")]
 	pub fn set_webview_visible(&mut self, id: WebViewId, visible: bool) {
 		self.webviews.set_visible(id, visible);
 	}
 
 	/// Loads `url` in web view `id`.
+	#[cfg(feature = "webview")]
 	pub fn webview_navigate(&mut self, id: WebViewId, url: &str) {
 		self.webviews.navigate(id, url);
 	}
 
 	/// Moves web view `id` through its history, reloads or stops it.
+	#[cfg(feature = "webview")]
 	pub fn webview_go(&mut self, id: WebViewId, nav: WebNav) {
 		self.webviews.go(id, nav);
 	}
 
 	/// Gives web view `id` keyboard focus (`true`: it becomes first
 	/// responder), or hands it back to the app's view.
+	#[cfg(feature = "webview")]
 	pub fn focus_webview(&mut self, id: WebViewId, focus: bool) {
 		self.webviews.focus(id, focus);
 	}
 
 	/// Removes web view `id`.
+	#[cfg(feature = "webview")]
 	pub fn destroy_webview(&mut self, id: WebViewId) {
 		self.webviews.destroy(id);
 	}
@@ -1005,12 +1045,14 @@ impl Host {
 	/// not interactive, and all input in its holes; even corner radii round
 	/// the web view's layer, uneven ones and holes become the container's
 	/// `CAShapeLayer` mask.
+	#[cfg(feature = "webview")]
 	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&WebViewLook>) {
 		self.webviews.update(id, rect, look);
 	}
 
 	/// Stacks the web views in `order`, back to front (views it leaves out
 	/// go behind), without taking any out of the window.
+	#[cfg(feature = "webview")]
 	pub fn order_webviews(&mut self, order: &[WebViewId]) {
 		self.webviews.order(&self.view, order);
 	}
@@ -1019,6 +1061,7 @@ impl Host {
 	/// [`WebViewEvent::Snapshot`](crate::WebViewEvent::Snapshot)
 	/// (`takeSnapshotWithConfiguration:`, the pixels copied on a worker
 	/// thread).
+	#[cfg(feature = "webview")]
 	pub fn webview_snapshot(&mut self, id: WebViewId) {
 		self.webviews.snapshot(id);
 	}
@@ -1027,6 +1070,7 @@ impl Host {
 	/// also when there is no such view), or says where it is instead.
 	///
 	/// macOS: `WebKit`'s inspector window, as Safari's Develop menu opens it.
+	#[cfg(feature = "webview")]
 	pub fn inspect_webview(&mut self, id: WebViewId) -> Option<crate::WebInspector> {
 		self.webviews.inspect(id)
 	}
@@ -1049,6 +1093,7 @@ impl Host {
 	/// Whether web views move in the same displayed frame as what the app
 	/// presents between [`begin_geometry`](Self::begin_geometry) and
 	/// [`commit_geometry`](Self::commit_geometry): yes.
+	#[cfg(feature = "webview")]
 	pub const fn webviews_in_step(&self) -> bool {
 		true
 	}
@@ -1056,12 +1101,14 @@ impl Host {
 	/// Whether a web view can show transformed
 	/// ([`WebViewLook::transform`]): yes, through its container's layer
 	/// transform.
+	#[cfg(feature = "webview")]
 	pub const fn webview_transforms(&self) -> bool {
 		true
 	}
 
 	/// Whether a web view can show translucent ([`WebViewLook::alpha`]
 	/// below 1): yes, through its container's `alphaValue`.
+	#[cfg(feature = "webview")]
 	pub const fn webview_alpha(&self) -> bool {
 		true
 	}

@@ -57,7 +57,7 @@ impl Cursors {
 			return;
 		};
 		let serial = seat.enter_serial.get();
-		if cursor == Cursor::Hidden {
+		if cursor == Cursor::None {
 			pointer.set_cursor(serial, None, 0, 0);
 			return;
 		}
@@ -89,7 +89,7 @@ impl Cursors {
 		let Some((_, theme)) = themes.iter_mut().find(|(s, _)| *s == size) else {
 			return;
 		};
-		let name = cursor.keyword();
+		let name = cursor.name();
 		let found = if theme.get_cursor(name).is_some() {
 			name
 		} else if theme.get_cursor("default").is_some() {
@@ -144,7 +144,7 @@ impl Cursors {
 /// The cursor-shape protocol's shape for `cursor`.
 const fn shape(cursor: Cursor) -> Shape {
 	match cursor {
-		Cursor::Arrow | Cursor::Hidden => Shape::Default,
+		Cursor::Default | Cursor::None => Shape::Default,
 		Cursor::ContextMenu => Shape::ContextMenu,
 		Cursor::Help => Shape::Help,
 		Cursor::Pointer => Shape::Pointer,

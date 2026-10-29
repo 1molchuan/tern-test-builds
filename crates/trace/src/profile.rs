@@ -2,8 +2,10 @@
 //! format), for <https://ui.perfetto.dev> or `chrome://tracing`.
 //!
 //! [`start`] opens `<log dir>/<role>-<time>-<pid>.trace.json` and lets the
-//! recorder see what its directives allow ([`DEFAULT`]: every `stencil_*`
-//! span and event); [`stop`] closes it. `STENCIL_TRACE` starts one at
+//! recorder see what its directives allow (by default every span and event
+//! of our targets, `stencil_*` and the app's, with the app's extra
+//! directives, [`Config::with_profile`](crate::Config::with_profile));
+//! [`stop`] closes it. `STENCIL_TRACE` starts one at
 //! [`init`](crate::init), the control protocol's `trace start` and
 //! `trace stop` around an interaction.
 //!
@@ -45,10 +47,6 @@ use tracing_subscriber::{
 
 use crate::{dependency_level, max_level, native::HOME};
 
-/// What `STENCIL_TRACE=1` and a bare `trace start` record: every span and
-/// event of our crates, gitoxide's coarse spans, dependencies' warnings.
-pub const DEFAULT: &str = "warn,stencil=trace,gix=info";
-
 /// Bytes after which a profile stops by itself.
 const LIMIT: u64 = 1 << 30;
 /// Profiles kept in the log directory (the oldest go when one starts).
@@ -67,8 +65,10 @@ pub struct Recorded {
 	pub bytes:  u64,
 }
 
-/// Starts recording what `directives` allow ([`DEFAULT`] with `None`),
-/// returning the trace file's path.
+/// Starts recording what `directives` allow, returning the trace file's
+/// path. `None` (`STENCIL_TRACE=1`, a bare `trace start`) records every span
+/// and event of our targets, the app's extra profile directives and
+/// dependencies' warnings.
 ///
 /// # Errors
 /// [`init`](crate::init) has not run, there is no log directory, the
@@ -81,8 +81,8 @@ pub fn start(directives: Option<&str>) -> Result<PathBuf, String> {
 	let dir = home
 		.dir
 		.as_deref()
-		.ok_or("no log directory (set STENCIL_LOG_DIR)")?;
-	let directives = directives.unwrap_or(DEFAULT);
+		.ok_or_else(|| format!("no log directory (set {})", home.dir_var))?;
+	let directives = directives.unwrap_or(home.profile.as_str());
 	let filter = directives
 		.parse::<Targets>()
 		.map_err(|e| format!("{directives:?}: {e}"))?;
@@ -99,7 +99,7 @@ pub fn start(directives: Option<&str>) -> Result<PathBuf, String> {
 		.map_err(|e| format!("{}: {e}", path.display()))?;
 	*capture = Some(open);
 	drop(capture);
-	let dependencies = dependency_level(&filter);
+	let dependencies = dependency_level(&filter, &home.ours);
 	set_filter(Some(filter));
 	crate::native::set_profile_dependencies(Some(dependencies));
 	let spawned = Builder::new("stencil-profile", Qos::Background)

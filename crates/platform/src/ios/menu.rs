@@ -12,9 +12,10 @@ use objc2::{
 	runtime::{AnyClass, AnyObject},
 };
 
+#[cfg(feature = "share")]
+use super::share;
 use super::{
 	app::StencilViewController,
-	share,
 	text::ns,
 	uikit::{self, UIAlertController},
 	view::StencilView,
@@ -139,6 +140,7 @@ fn present(
 					},
 				);
 			},
+			#[cfg(feature = "share")]
 			Entry::Share(share) => {
 				let (target, parent) = (target.clone(), parent.clone());
 				let data = share.data.clone();
@@ -158,7 +160,7 @@ fn present(
 	}
 	let cancel = target.clone();
 	add(&sheet, "Cancel", uikit::ACTION_STYLE_CANCEL, true, move || finish(&cancel, None));
-	share::anchor(&sheet, view, Rect { x: at.x, y: at.y, width: 1.0, height: 1.0 });
+	anchor(&sheet, view, Rect { x: at.x, y: at.y, width: 1.0, height: 1.0 });
 	OPEN.with_borrow_mut(|open| *open = Some(sheet.clone()));
 	// SAFETY: presenting a fresh controller from the window's root.
 	let _: () = unsafe {
@@ -169,6 +171,22 @@ fn present(
 			completion: std::ptr::null::<AnyObject>()
 		]
 	};
+}
+
+/// Points `presented`'s popover (iPad) at `rect` in `view`; no-op where it
+/// presents as a sheet.
+pub fn anchor(presented: &AnyObject, view: &StencilView, rect: Rect) {
+	// SAFETY: `popoverPresentationController` is nil on phones; its source
+	// setters take a view and a `CGRect`.
+	unsafe {
+		let popover: Option<Retained<AnyObject>> =
+			msg_send![presented, popoverPresentationController];
+		if let Some(popover) = popover {
+			let _: () = msg_send![&*popover, setSourceView: view];
+			let source = uikit::rect(rect.x, rect.y, rect.width.max(1.0), rect.height.max(1.0));
+			let _: () = msg_send![&*popover, setSourceRect: source];
+		}
+	}
 }
 
 /// Adds an action titled `title` running `chosen` to `sheet`.

@@ -5,15 +5,25 @@ use std::rc::{Rc, Weak};
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::HtmlCanvasElement;
 
+#[cfg(feature = "share")]
+use super::share;
+#[cfg(feature = "webview")]
+use super::webview;
 use super::{
-	drag, share,
+	drag,
 	shared::{Shared, TOUCH_FIRST_QUERY},
-	webview,
 };
+#[cfg(any(feature = "share", feature = "webview"))]
+use crate::Rect;
+#[cfg(feature = "tray")]
+use crate::Tray;
 use crate::{
-	Backdrop, Cursor, DragData, DragOps, DropOp, HostError, Image, Menu, Point, Rect, ShareData,
-	Size, TextFieldFrame, TextInput, Tray, WebNav, WebViewId, WebViewLook,
+	Backdrop, Cursor, DragData, DragOps, DropOp, Image, Menu, Point, Size, TextFieldFrame, TextInput,
 };
+#[cfg(feature = "share")]
+use crate::{HostError, ShareData};
+#[cfg(feature = "webview")]
+use crate::{WebNav, WebViewId, WebViewLook};
 
 /// Handle passed to every [`App`](crate::App) callback: the canvas and host
 /// services.
@@ -129,8 +139,8 @@ impl Host {
 	/// input it focused): a finger's lift then focuses the hidden
 	/// `<textarea>`, which raises a phone browser's software keyboard; a pan,
 	/// a scrollbar drag or a long press reports none, so it raises none.
-	pub fn tapped(&mut self, kind: crate::PointerKind) {
-		if kind == crate::PointerKind::Touch {
+	pub fn tapped(&mut self, kind: crate::PointerType) {
+		if kind == crate::PointerType::Touch {
 			self.shared.touch_tapped.set(true);
 		}
 	}
@@ -222,6 +232,7 @@ impl Host {
 	}
 
 	/// No-op: the page has no Dock icon.
+	#[cfg(feature = "tray")]
 	pub const fn set_dock_menu(&mut self, _menu: Option<&Menu>) {}
 
 	/// No-op: the canvas always takes the pointer (macOS lets it pass
@@ -229,6 +240,7 @@ impl Host {
 	pub const fn set_click_through(&mut self, _on: bool) {}
 
 	/// No-op: the page has no tray.
+	#[cfg(feature = "tray")]
 	pub const fn set_tray(&mut self, _tray: Option<&Tray>) {}
 
 	/// Always true on the web: browsers don't reveal screen readers, so the
@@ -329,6 +341,7 @@ impl Host {
 	/// [`HostError::Unsupported`] without the API or with files (pages have
 	/// no file paths); [`HostError::Failed`] when the browser throws (e.g.
 	/// outside a user gesture). No event follows an error.
+	#[cfg(feature = "share")]
 	pub fn share(&mut self, data: &ShareData, _anchor: Rect) -> Result<(), HostError> {
 		share::share(&self.shared, data)
 	}
@@ -353,6 +366,7 @@ impl Host {
 	/// and the address asked for, and sites refusing to be framed show the
 	/// browser's refusal. Every frame keeps its data in the browser's store
 	/// for its site (`store` is not honored).
+	#[cfg(feature = "webview")]
 	pub fn create_webview(
 		&mut self,
 		url: &str,
@@ -364,11 +378,13 @@ impl Host {
 
 	/// No-op: a page cannot erase other sites' data in the browser's store
 	/// ([`Self::create_webview`]), and apps offer no erasing of it there.
+	#[cfg(feature = "webview")]
 	pub const fn clear_web_data(&mut self, _store: crate::WebStore<'_>) {}
 
 	/// Answers at once that a frame cannot be driven
 	/// ([`WebCall`](crate::WebCall)): cross-origin frames keep their pages
 	/// to themselves.
+	#[cfg(feature = "webview-drive")]
 	pub fn webview_call(
 		&mut self,
 		_id: WebViewId,
@@ -380,28 +396,33 @@ impl Host {
 
 	/// Shows or hides web view `id`; hiding it gives focus back to the
 	/// canvas.
+	#[cfg(feature = "webview")]
 	pub fn set_webview_visible(&mut self, id: WebViewId, visible: bool) {
 		webview::set_visible(&self.shared, id, visible);
 	}
 
 	/// Loads `url` in web view `id`.
+	#[cfg(feature = "webview")]
 	pub fn webview_navigate(&mut self, id: WebViewId, url: &str) {
 		webview::navigate(&self.shared, id, url);
 	}
 
 	/// Moves web view `id` through its history (same-origin frames only),
 	/// reloads or stops it.
+	#[cfg(feature = "webview")]
 	pub fn webview_go(&mut self, id: WebViewId, nav: WebNav) {
 		webview::go(&self.shared, id, nav);
 	}
 
 	/// Gives web view `id` keyboard focus (`true`), or hands it back to the
 	/// canvas.
+	#[cfg(feature = "webview")]
 	pub fn focus_webview(&mut self, id: WebViewId, focus: bool) {
 		webview::focus(&self.shared, id, focus);
 	}
 
 	/// Removes web view `id`.
+	#[cfg(feature = "webview")]
 	pub fn destroy_webview(&mut self, id: WebViewId) {
 		webview::destroy(&self.shared, id);
 	}
@@ -411,12 +432,14 @@ impl Host {
 	/// `matrix3d` transform, `opacity`, `pointer-events` (the wheel follows
 	/// clicks: a frame cannot take one without the other) and a mask for
 	/// the clip and holes (none on a transformed frame).
+	#[cfg(feature = "webview")]
 	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&WebViewLook>) {
 		webview::update(&self.shared, id, rect, look);
 	}
 
 	/// Stacks the web views in `order`, back to front (`z-index`); views it
 	/// leaves out go behind.
+	#[cfg(feature = "webview")]
 	pub fn order_webviews(&mut self, order: &[WebViewId]) {
 		webview::order(&self.shared, order);
 	}
@@ -424,6 +447,7 @@ impl Host {
 	/// Asks web view `id` for a still of its page: a cross-origin frame
 	/// cannot be captured, so none comes (the app keeps what it draws
 	/// meanwhile).
+	#[cfg(feature = "webview")]
 	pub const fn webview_snapshot(&mut self, _id: WebViewId) {}
 
 	/// Opens web view `id`'s Web Inspector in a window of its own (`None`),
@@ -431,6 +455,7 @@ impl Host {
 	///
 	/// Web: never in the app; the frame is part of the browser tab, which
 	/// its developer tools inspect.
+	#[cfg(feature = "webview")]
 	pub fn inspect_webview(&mut self, _id: WebViewId) -> Option<crate::WebInspector> {
 		Some(crate::WebInspector::Unavailable(String::from(
 			"Inspect it with this browser's developer tools: the page is a frame of this tab",
@@ -439,16 +464,19 @@ impl Host {
 
 	/// Whether web views move in the same displayed frame as the canvas:
 	/// yes, their CSS changes render with the page's frame.
+	#[cfg(feature = "webview")]
 	pub const fn webviews_in_step(&self) -> bool {
 		true
 	}
 
 	/// Whether a web view can show transformed: yes (`matrix3d`).
+	#[cfg(feature = "webview")]
 	pub const fn webview_transforms(&self) -> bool {
 		true
 	}
 
 	/// Whether a web view can show translucent: yes (`opacity`).
+	#[cfg(feature = "webview")]
 	pub const fn webview_alpha(&self) -> bool {
 		true
 	}

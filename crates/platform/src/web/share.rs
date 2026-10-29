@@ -2,16 +2,22 @@
 //! Browsers only allow it within a user gesture (transient activation), so
 //! it is called synchronously while the gesture's event is being handled.
 
+#[cfg(feature = "share")]
 use std::rc::Weak;
 
+#[cfg(feature = "share")]
 use js_sys::{Object, Reflect};
 use wasm_bindgen::{JsCast, JsValue};
 
+#[cfg(feature = "share")]
 use super::shared::Shared;
-use crate::{Event, HostError, ShareData};
+use crate::HostError;
+#[cfg(feature = "share")]
+use crate::{Event, ShareData};
 
 /// [`ShareFinished`](Event::ShareFinished) payload when the share went
 /// through (the page is not told which target was picked).
+#[cfg(feature = "share")]
 const SHARED: &str = "share";
 
 /// Calls `navigator.share` with `data`: the first URL as `url`, further ones
@@ -19,6 +25,7 @@ const SHARED: &str = "share";
 /// [`Event::ShareFinished`]: `Some("share")` when it resolves, `None` when the
 /// user cancels (or the browser refuses later). Fails without the API, with
 /// files (pages share `File` objects, not paths) and when the call throws.
+#[cfg(feature = "share")]
 pub fn share(shared: &Shared, data: &ShareData) -> Result<(), HostError> {
 	if !data.files.is_empty() {
 		return Err(HostError::Unsupported);
@@ -44,6 +51,7 @@ pub fn share(shared: &Shared, data: &ShareData) -> Result<(), HostError> {
 
 /// Shares `data` from a menu row inside its click; a share that cannot start
 /// still ends with [`Event::ShareFinished`] carrying `None`.
+#[cfg(feature = "share")]
 pub fn share_from_menu(shared: &Shared, data: &ShareData) {
 	if share(shared, data).is_err() {
 		finish(&shared.weak(), None);
@@ -51,6 +59,7 @@ pub fn share_from_menu(shared: &Shared, data: &ShareData) {
 }
 
 /// Delivers [`Event::ShareFinished`] if the canvas is still mounted.
+#[cfg(feature = "share")]
 fn finish(shared: &Weak<Shared>, outcome: Option<String>) {
 	if let Some(shared) = shared.upgrade() {
 		shared.dispatch(Event::ShareFinished(outcome));
@@ -58,6 +67,7 @@ fn finish(shared: &Weak<Shared>, outcome: Option<String>) {
 }
 
 /// The `ShareData` dictionary for `data`.
+#[cfg(feature = "share")]
 fn payload(data: &ShareData) -> Object {
 	let object = Object::new();
 	let (url, rest) = data

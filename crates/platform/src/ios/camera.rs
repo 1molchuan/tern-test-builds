@@ -40,7 +40,7 @@ use objc2_core_video::{
 use objc2_foundation::{NSDictionary, NSNumber, NSString};
 use parking_lot::Mutex;
 
-use crate::camera::{CameraError, Frame, MAX_SIDE, Planes, Sink, square};
+use crate::camera::{CameraConfig, CameraError, Frame, Planes, Sink};
 
 /// Clockwise degrees that turn the back camera's buffers upright in the
 /// window's interface orientation; portrait until the window lays out.
@@ -160,7 +160,7 @@ impl Drop for Camera {
 	}
 }
 
-pub fn open(sink: Sink) -> Result<Camera, CameraError> {
+pub fn open(config: CameraConfig, sink: Sink) -> Result<Camera, CameraError> {
 	if !access() {
 		return Err(CameraError::Denied);
 	}
@@ -168,9 +168,9 @@ pub fn open(sink: Sink) -> Result<Camera, CameraError> {
 	// SAFETY: a capture device; the error comes back as a result.
 	let input = unsafe { AVCaptureDeviceInput::deviceInputWithDevice_error(&device) }
 		.map_err(|error| CameraError::Failed(error.localizedDescription().to_string()))?;
-	let output = Output::new(sink);
-	let frames = DispatchQueue::new("so.stencil.camera.frames", None);
-	let control = DispatchQueue::new("so.stencil.camera", None);
+	let output = Output::new(sink, config);
+	let frames = DispatchQueue::new("stencil-platform.camera.frames", None);
+	let control = DispatchQueue::new("stencil-platform.camera", None);
 	// SAFETY: the session is configured as AVFoundation documents, between
 	// begin and commit; every setter takes a value of its property's type
 	// (the pixel format key is a `CFString`, toll-free bridged with
@@ -209,7 +209,9 @@ pub fn open(sink: Sink) -> Result<Camera, CameraError> {
 /// What the video output's delegate keeps.
 struct OutputIvars {
 	/// Where frames go, until the camera is dropped.
-	sink: Mutex<Option<Sink>>,
+	sink:   Mutex<Option<Sink>>,
+	/// The frames the sink asked for.
+	config: CameraConfig,
 }
 
 define_class!(
@@ -240,14 +242,14 @@ define_class!(
 );
 
 impl Output {
-	/// A delegate handing frames to `sink`.
-	fn new(sink: Sink) -> Retained<Self> {
-		let this = Self::alloc().set_ivars(OutputIvars { sink: Mutex::new(Some(sink)) });
+	/// A delegate handing frames `config` describes to `sink`.
+	fn new(sink: Sink, config: CameraConfig) -> Retained<Self> {
+		let this = Self::alloc().set_ivars(OutputIvars { sink: Mutex::new(Some(sink)), config });
 		// SAFETY: `NSObject`'s designated initializer.
 		unsafe { msg_send![super(this), init] }
 	}
 
-	/// Hands the frame in `buffer` to the sink, upright and square.
+	/// Hands the frame in `buffer` to the sink, upright, cropped and scaled.
 	fn deliver(&self, buffer: &CMSampleBuffer) {
 		let mut sink = self.ivars().sink.lock();
 		let Some(sink) = sink.as_mut() else {
@@ -269,7 +271,7 @@ impl Output {
 			return;
 		}
 		// SAFETY: locked above.
-		let frame = unsafe { frame(&pixels, ROTATION.load(Ordering::Relaxed)) };
+		let frame = unsafe { frame(&pixels, ROTATION.load(Ordering::Relaxed), &self.ivars().config) };
 		// SAFETY: locked above with the same flags.
 		unsafe { CVPixelBufferUnlockBaseAddress(&pixels, CVPixelBufferLockFlags::ReadOnly) };
 		if let Some(frame) = frame {
@@ -279,11 +281,11 @@ impl Output {
 }
 
 /// The bi-planar 4:2:0 `pixels` (luma, then interleaved Cb and Cr) as an
-/// upright square frame; `None` when a plane is missing.
+/// upright frame `config` describes; `None` when a plane is missing.
 ///
 /// # Safety
 /// `pixels` must be locked for reading.
-unsafe fn frame(pixels: &CVPixelBuffer, rotation: u32) -> Option<Frame> {
+unsafe fn frame(pixels: &CVPixelBuffer, rotation: u32, config: &CameraConfig) -> Option<Frame> {
 	let plane = |index: usize| {
 		let base = CVPixelBufferGetBaseAddressOfPlane(pixels, index);
 		let row = CVPixelBufferGetBytesPerRowOfPlane(pixels, index);
@@ -305,5 +307,5 @@ unsafe fn frame(pixels: &CVPixelBuffer, rotation: u32) -> Option<Frame> {
 		uv_row,
 		uv_pixel: 2,
 	};
-	Some(square(&planes, rotation, MAX_SIDE))
+	Some(crate::camera::frame(&planes, rotation, config))
 }

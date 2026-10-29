@@ -21,14 +21,15 @@ use objc2::{
 };
 use objc2_app_kit::{
 	NSAllRomanInputSourcesLocaleIdentifier, NSAppearanceCustomization, NSAppearanceNameAqua,
-	NSAppearanceNameDarkAqua, NSApplication, NSCellImagePosition, NSColor, NSDragOperation,
-	NSDraggingContext, NSDraggingInfo, NSDraggingSession, NSDraggingSource, NSEvent,
-	NSEventModifierFlags, NSMenu, NSMenuItem, NSResponder, NSScreen, NSStatusBar, NSStatusItem,
-	NSTextInputClient, NSTouch, NSTouchPhase, NSTouchTypeMask, NSTrackingArea,
-	NSTrackingAreaOptions, NSVariableStatusItemLength, NSView, NSViewFrameDidChangeNotification,
+	NSAppearanceNameDarkAqua, NSApplication, NSColor, NSDragOperation, NSDraggingContext,
+	NSDraggingInfo, NSDraggingSession, NSDraggingSource, NSEvent, NSEventModifierFlags, NSMenu,
+	NSMenuItem, NSResponder, NSScreen, NSTextInputClient, NSTouch, NSTouchPhase, NSTouchTypeMask,
+	NSTrackingArea, NSTrackingAreaOptions, NSView, NSViewFrameDidChangeNotification,
 	NSViewLayerContentsPlacement, NSViewLayerContentsRedrawPolicy, NSWorkspace,
 	NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
 };
+#[cfg(feature = "tray")]
+use objc2_app_kit::{NSCellImagePosition, NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
 use objc2_core_graphics::{CGColorSpace, kCGColorSpaceSRGB};
 use objc2_foundation::{
 	MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSDate, NSNotification,
@@ -51,9 +52,11 @@ use super::{
 };
 use crate::{
 	App, Chrome, Cursor, Decorations, DragData, DragOps, DropOp, EditCommand, Event, FrameTime,
-	Image, Key, Menu, MouseButton, Point, Pointer, Rect, Size, Tray, drawables::MetalLayer,
+	Image, Key, Menu, Point, Pointer, PointerButton, Rect, Size, drawables::MetalLayer,
 	input::utf16_to_byte,
 };
+#[cfg(feature = "tray")]
+use crate::Tray;
 
 /// `NSNotFound` (`NSIntegerMax`) as an `NSUInteger` range location.
 const NOT_FOUND: NSUInteger = isize::MAX as NSUInteger;
@@ -291,6 +294,7 @@ pub struct ViewIvars {
 	/// dropping it earlier discards the action along with its rows.
 	popup_late: RefCell<Option<Retained<NSMenu>>>,
 	/// The window's status item.
+	#[cfg(feature = "tray")]
 	tray: RefCell<Option<Retained<NSStatusItem>>>,
 	/// The AccessKit adapter exposing the app's accessibility tree.
 	accessibility: Accessibility,
@@ -342,7 +346,7 @@ impl ViewIvars {
 			current_event: RefCell::new(None),
 			passed_equivalent: RefCell::new(None),
 			tracking_installed: Cell::new(false),
-			cursor: Cell::new(Cursor::Arrow),
+			cursor: Cell::new(Cursor::Default),
 			caret: Cell::new(None),
 			ime: Cell::new(true),
 			marked: RefCell::new(String::new()),
@@ -363,6 +367,7 @@ impl ViewIvars {
 			popup_next: RefCell::new(None),
 			popup_choice: RefCell::new(None),
 			popup_late: RefCell::new(None),
+			#[cfg(feature = "tray")]
 			tray: RefCell::new(None),
 			accessibility: Accessibility::new(),
 			drop_target: DropTarget::new(),
@@ -529,22 +534,22 @@ define_class!(
 
 		#[unsafe(method(mouseDown:))]
 		fn mouse_down(&self, event: &NSEvent) {
-			self.pointer_button(event, MouseButton::Left, true);
+			self.pointer_button(event, PointerButton::Primary, true);
 		}
 
 		#[unsafe(method(mouseUp:))]
 		fn mouse_up(&self, event: &NSEvent) {
-			self.pointer_button(event, MouseButton::Left, false);
+			self.pointer_button(event, PointerButton::Primary, false);
 		}
 
 		#[unsafe(method(rightMouseDown:))]
 		fn right_mouse_down(&self, event: &NSEvent) {
-			self.pointer_button(event, MouseButton::Right, true);
+			self.pointer_button(event, PointerButton::Secondary, true);
 		}
 
 		#[unsafe(method(rightMouseUp:))]
 		fn right_mouse_up(&self, event: &NSEvent) {
-			self.pointer_button(event, MouseButton::Right, false);
+			self.pointer_button(event, PointerButton::Secondary, false);
 		}
 
 		#[unsafe(method(otherMouseDown:))]
@@ -718,9 +723,10 @@ define_class!(
 			}
 			let code = event.keyCode();
 			let flags = event.modifierFlags();
+			let at = crate::keycodes::from_mac(code);
 			let key = Event::Key {
-				key: Key::Other(code),
-				code: Some(code),
+				key: Key::from(at),
+				code: at,
 				unshifted: None,
 				chars: String::new(),
 				mods: modifiers(flags),
@@ -780,6 +786,7 @@ define_class!(
 			}
 		}
 
+		#[cfg(feature = "tray")]
 		#[unsafe(method(stencilTrayClick:))]
 		fn tray_click(&self, _sender: Option<&AnyObject>) {
 			self.dispatch(Event::TrayClick);
@@ -1134,13 +1141,19 @@ impl StencilView {
 		let iv = self.ivars();
 		iv.attached.set(false);
 		self.set_menu(None);
-		self.set_tray(None);
-		menu::set_dock_menu(self.mtm(), self, None);
+		#[cfg(feature = "tray")]
+		{
+			self.set_tray(None);
+			menu::set_dock_menu(self.mtm(), self, None);
+		}
+		#[cfg(feature = "notifications")]
 		super::notify::window_closed(self);
 		super::shortcuts::window_closed(self);
 		super::system::window_closed(self);
 		super::secure_input::window_closed(self);
+		#[cfg(feature = "global-input")]
 		super::global_input::window_closed(self);
+		#[cfg(feature = "sound")]
 		super::sound::window_closed(self);
 		self.close_popup_menu();
 		if let Some(clock) = iv.clock.replace(None) {
@@ -1639,6 +1652,7 @@ impl StencilView {
 
 	/// Creates, updates (`Some`) or removes (`None`) the window's status
 	/// item.
+	#[cfg(feature = "tray")]
 	pub(crate) fn set_tray(&self, tray: Option<&Tray>) {
 		let iv = self.ivars();
 		let Some(tray) = tray else {
@@ -2205,7 +2219,7 @@ impl StencilView {
 
 	/// Mouse press or release (a pen touching or lifting reports the left
 	/// button).
-	fn pointer_button(&self, event: &NSEvent, button: MouseButton, down: bool) {
+	fn pointer_button(&self, event: &NSEvent, button: PointerButton, down: bool) {
 		let pos = self.event_pos(event);
 		let pointer = input::pointer(event);
 		let mods = modifiers(event.modifierFlags());

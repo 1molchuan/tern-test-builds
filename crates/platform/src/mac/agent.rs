@@ -132,7 +132,7 @@ fn enable(agent: &Agent) -> Result<String, AgentError> {
 /// The process launchd runs for job `label` of this user's login session;
 /// `None` when it runs none, or `launchctl` does not say.
 fn running_pid(label: &str) -> Option<u32> {
-	let uid = crate::user::uid();
+	let uid = stencil_sys::user::uid();
 	let output = Command::new("/bin/launchctl")
 		.arg("print")
 		.arg(format!("gui/{uid}/{label}"))
@@ -159,7 +159,7 @@ fn job_pid(description: &str) -> Option<u32> {
 /// Has launchd start job `label` of this user's login session, unless it
 /// runs already.
 fn kickstart(label: &str) -> Result<(), AgentError> {
-	let uid = crate::user::uid();
+	let uid = stencil_sys::user::uid();
 	let output = Command::new("/bin/launchctl")
 		.arg("kickstart")
 		.arg(format!("gui/{uid}/{label}"))

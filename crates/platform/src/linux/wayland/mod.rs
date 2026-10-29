@@ -73,14 +73,12 @@ use wayland_client::{
 use wayland_protocols::{
 	ext::background_effect::v1::client::ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1,
 	wp::{
-		alpha_modifier::v1::client::wp_alpha_modifier_v1::WpAlphaModifierV1,
 		cursor_shape::v1::client::{
 			wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
 			wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
 		},
 		fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
 		idle_inhibit::zv1::client::zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1,
-		linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
 		pointer_gestures::zv1::client::{
 			zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1,
 			zwp_pointer_gesture_swipe_v1::ZwpPointerGestureSwipeV1,
@@ -107,6 +105,11 @@ use wayland_protocols::{
 	},
 };
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1;
+#[cfg(feature = "webview")]
+use wayland_protocols::wp::{
+	alpha_modifier::v1::client::wp_alpha_modifier_v1::WpAlphaModifierV1,
+	linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+};
 
 use self::{cursor::Cursors, data::Data, dispatch::State};
 use super::{
@@ -159,8 +162,10 @@ pub struct Globals {
 	/// Background blur (`ext_background_effect_manager_v1`, staging).
 	pub background_effect: Option<ExtBackgroundEffectManagerV1>,
 	/// GPU buffers (web pages' frames shown as the engine drew them).
+	#[cfg(feature = "webview")]
 	pub dmabuf:            Option<ZwpLinuxDmabufV1>,
 	/// Surface opacity (translucent web pages, staging).
+	#[cfg(feature = "webview")]
 	pub alpha_modifier:    Option<WpAlphaModifierV1>,
 	/// Overlay layer surfaces for desktop accessories (wlroots' layer
 	/// shell: KDE, wlroots compositors, Hyprland, COSMIC).
@@ -289,7 +294,9 @@ impl Conn {
 			bell:              list.bind(&qh, 1..=1, ()).ok(),
 			icons:             list.bind(&qh, 1..=1, ()).ok(),
 			background_effect: list.bind(&qh, 1..=1, ()).ok(),
+			#[cfg(feature = "webview")]
 			dmabuf:            list.bind(&qh, 3..=3, ()).ok(),
+			#[cfg(feature = "webview")]
 			alpha_modifier:    list.bind(&qh, 1..=1, ()).ok(),
 			layer_shell:       list.bind(&qh, 1..=4, ()).ok(),
 		};

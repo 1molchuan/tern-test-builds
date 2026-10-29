@@ -23,13 +23,15 @@
 //! ([`Host::set_raw_touches`](crate::Host::set_raw_touches)) (see
 //! `gesture`). Apple Pencil double taps and squeezes arrive as
 //! [`Event::Pencil`](crate::Event::Pencil) (`UIPencilInteraction`).
-//! Hardware keyboards arrive as keys with their `kVK_*` codes like the macOS
+//! Hardware keyboards arrive as keys with their physical codes like the macOS
 //! host's (see `keys`), the software keyboard and IMEs through `UITextInput`,
 //! and the app can put a row of keys above the software keyboard
 //! ([`Host::set_key_row`](crate::Host::set_key_row)).
 
 mod app;
+#[cfg(feature = "associations")]
 pub mod associations;
+#[cfg(feature = "camera")]
 pub(crate) mod camera;
 mod clipboard;
 mod dialog;
@@ -39,17 +41,22 @@ mod host;
 mod keyrow;
 mod keys;
 mod menu;
+#[cfg(feature = "notifications")]
 #[path = "../mac/notify.rs"]
 mod notify;
+#[cfg(feature = "secrets")]
 #[path = "../mac/secrets.rs"]
 pub mod secrets;
+#[cfg(feature = "share")]
 mod share;
 mod shell;
+#[cfg(feature = "spelling")]
 pub mod spelling;
 mod system;
 mod text;
 mod uikit;
 mod view;
+#[cfg(feature = "webview")]
 mod webview;
 
 pub use app::run;

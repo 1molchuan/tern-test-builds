@@ -18,7 +18,7 @@
 //! host's gesture recognizer (a second finger pinches or swipes unless the
 //! document asked for raw touches), a mouse is the mouse, its wheel
 //! scrolls. Hardware keys arrive with their evdev scan codes mapped to
-//! `kVK_*` codes as on Linux, under the PC keymap; Back is navigation, with
+//! physical codes as on Linux, under the PC keymap; Back is navigation, with
 //! Escape as the fallback when the app does not take it. The
 //! `StencilActivity` NativeActivity subclass adds a non-drawing editor view
 //! for IME commits, composition and editing actions. Its composing buffer
@@ -31,10 +31,12 @@
 //! clipboard carries text and HTML through `ClipboardManager`.
 //! There is no native menu sheet, dialog, notification, web view or
 //! accessibility adapter yet. The back camera streams through camera2
-//! ([`crate::camera`]).
+//! (`crate::camera`).
 
+#[cfg(feature = "associations")]
 pub mod associations;
 mod boot;
+#[cfg(feature = "camera")]
 pub(crate) mod camera;
 mod clipboard;
 mod frame;
@@ -44,7 +46,9 @@ mod gesture;
 mod host;
 mod ime;
 mod input;
+#[cfg(feature = "secrets")]
 pub mod secrets;
+#[cfg(feature = "spelling")]
 pub mod spelling;
 pub mod storage;
 
@@ -94,7 +98,7 @@ static ACTIVITY: OnceLock<AndroidApp> = OnceLock::new();
 /// ```ignore
 /// #[unsafe(no_mangle)]
 /// fn android_main(activity: AndroidApp) {
-/// 	stencil_platform::android::init(activity, c"tern");
+/// 	stencil_platform::android::init(activity, c"example");
 /// 	stencil_platform::run(options, app);
 /// }
 /// ```
@@ -474,10 +478,12 @@ impl Looper {
 			},
 			MainEvent::Pause => {
 				tracing::debug!("activity paused");
+				#[cfg(feature = "camera")]
 				camera::lifecycle(true);
 			},
 			MainEvent::Resume { .. } => {
 				tracing::debug!("activity resumed");
+				#[cfg(feature = "camera")]
 				camera::lifecycle(false);
 			},
 			MainEvent::Destroy => self.running = false,

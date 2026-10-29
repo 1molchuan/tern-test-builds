@@ -1,8 +1,9 @@
 //! Toast notifications through `WinRT` (`Windows.UI.Notifications`) for an
 //! unpackaged app.
 //!
-//! Toasts need an `AppUserModelID`. [`set_app_id`] gives the process the
-//! app's id ([`app_identity`]) at startup; the first notification
+//! Toasts need an `AppUserModelID`.
+//! [`set_app_id`](super::taskbar::set_app_id) gives the process the app's id
+//! ([`app_identity`]) at startup; the first notification
 //! registers it for the user (`HKCU\Software\Classes\AppUserModelId\<id>`
 //! with the app's display name and icon), which lets an app without a
 //! package or Start-menu shortcut post toasts. Windows asks for no
@@ -29,7 +30,7 @@ use windows_core::{HSTRING, IInspectable, Interface};
 use windows_sys::Win32::{
 	Foundation::{HWND, LPARAM},
 	System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW},
-	UI::{Shell::SetCurrentProcessExplicitAppUserModelID, WindowsAndMessaging::PostMessageW},
+	UI::WindowsAndMessaging::PostMessageW,
 };
 
 use super::{menu::wide, window::WM_TOAST};
@@ -45,19 +46,6 @@ const ACTION: &str = "a:";
 /// The process's `AppUserModelID`: the app's reverse-DNS id.
 fn app_id() -> &'static str {
 	&app_identity().id
-}
-
-/// Sets the process's `AppUserModelID` ([`app_id`]), which groups its
-/// taskbar button and names the sender of its toasts. Call before the
-/// window is created.
-pub fn set_app_id() {
-	let id = wide(app_id());
-	// SAFETY: `id` is NUL-terminated and outlives the call. Failure leaves
-	// the system's default id; notifications then fail to post.
-	let status = unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
-	if status < 0 {
-		tracing::warn!(code = status, "cannot set the app user model id");
-	}
 }
 
 /// Registers [`app_id`] for the current user with `name` as its display
@@ -77,7 +65,7 @@ fn register(name: &str) -> Result<(), HostError> {
 /// new build's icon replaces an old one.
 fn icon_file() -> Option<PathBuf> {
 	let png = app_identity().icon?.png_for(256);
-	let dir = crate::user::Env::current().state_dir(app_id())?;
+	let dir = stencil_sys::user::Env::current().state_dir(app_id())?;
 	let path = dir.join("icon.png");
 	fs::create_dir_all(&dir)
 		.inspect_err(|e| tracing::warn!(error = %e, "cannot create the toast icon folder"))

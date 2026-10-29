@@ -5,20 +5,26 @@
 //! missing; nothing here blocks the event loop on a tool that waits for the
 //! user.
 
+#[cfg(feature = "notifications")]
+use std::{collections::HashMap, sync::LazyLock};
 use std::{
-	collections::HashMap,
 	io::{BufRead, BufReader},
 	path::Path,
 	process::{Command, Stdio},
 	rc::Rc,
-	sync::{Arc, LazyLock},
+	sync::Arc,
 };
 
+#[cfg(feature = "notifications")]
 use parking_lot::Mutex;
 use stencil_thread::{Builder, Qos};
 
-use super::shared::{Appearance, Message, Shared, Waker};
-use crate::{Event, HostError, Notification, app_identity};
+#[cfg(feature = "notifications")]
+use super::shared::Waker;
+use super::shared::{Appearance, Message, Shared};
+#[cfg(feature = "notifications")]
+use crate::{Event, Notification};
+use crate::{HostError, app_identity};
 
 /// The portal's object and interface for settings.
 const PORTAL: [&str; 4] =
@@ -26,6 +32,7 @@ const PORTAL: [&str; 4] =
 
 /// Server ids of this process's notifications by app id, for replacing
 /// and removing them.
+#[cfg(feature = "notifications")]
 static NOTIFICATIONS: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Mutex::default);
 
 /// Starts `program` with `args` detached (reaped by a thread), without the
@@ -146,6 +153,7 @@ pub fn reveal_path(path: &Path) -> Result<(), HostError> {
 /// replacing this process's notification with the same id. A thread waits
 /// for it to close; a click (on it or an action) comes back as
 /// [`Event::NotificationClicked`].
+#[cfg(feature = "notifications")]
 pub fn notify(
 	waker: &Arc<Waker>,
 	window: u64,
@@ -221,6 +229,7 @@ pub fn notify(
 }
 
 /// Closes this process's notification `id`, if it is showing.
+#[cfg(feature = "notifications")]
 pub fn remove_notification(id: &str) {
 	let Some(server) = NOTIFICATIONS.lock().remove(id) else {
 		return;

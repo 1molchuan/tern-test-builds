@@ -12,10 +12,17 @@ use super::{
 };
 use crate::{
 	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, Decorations, DialogId, Display,
-	DragData, DragOps, DropOp, EditCommand, Event, HostError, Image, KeepAwake, Menu, MessageBox,
-	Notification, OpenDialog, Point, Progress, Rect, SaveDialog, ShareData, Size, TextFieldFrame,
-	TextInput, Tray, WebNav, WebViewId, WindowOptions, menu,
+	DragData, DragOps, DropOp, Event, HostError, Image, KeepAwake, Menu, MessageBox, OpenDialog,
+	Point, Progress, Rect, SaveDialog, Size, TextFieldFrame, TextInput, WindowOptions, menu,
 };
+#[cfg(feature = "notifications")]
+use crate::Notification;
+#[cfg(feature = "share")]
+use crate::ShareData;
+#[cfg(feature = "tray")]
+use crate::Tray;
+#[cfg(feature = "webview")]
+use crate::{EditCommand, WebNav, WebViewId};
 
 /// Handle passed to every [`App`](crate::App) callback: the window and host
 /// services.
@@ -398,12 +405,13 @@ impl Host {
 	}
 
 	/// Moves `path` to the trash (the freedesktop.org trash specification,
-	/// the free [`trash`](crate::trash)).
+	/// the free [`trash`](stencil_sys::trash::trash)).
 	pub fn trash_path(&mut self, path: &Path) -> Result<(), HostError> {
-		crate::trash::trash_path(path)
+		crate::host_trash::trash_path(path)
 	}
 
 	/// [`HostError::Unsupported`]: the Linux desktop has no share sheet.
+	#[cfg(feature = "share")]
 	pub const fn share(&mut self, _data: &ShareData, _anchor: Rect) -> Result<(), HostError> {
 		Err(HostError::Unsupported)
 	}
@@ -418,11 +426,13 @@ impl Host {
 	/// it), body and action buttons, replacing this process's notification
 	/// with the same id. Clicks arrive as
 	/// [`Event::NotificationClicked`](crate::Event::NotificationClicked).
+	#[cfg(feature = "notifications")]
 	pub fn notify(&mut self, notification: &Notification) -> Result<(), HostError> {
 		desktop::notify(&self.win.shared.waker, self.win.id, notification)
 	}
 
 	/// Closes this process's notification `id`; no-op without one.
+	#[cfg(feature = "notifications")]
 	pub fn remove_notification(&mut self, id: &str) {
 		desktop::remove_notification(id);
 	}
@@ -510,6 +520,7 @@ impl Host {
 	}
 
 	/// No-op: Linux has no Dock.
+	#[cfg(feature = "tray")]
 	pub const fn set_dock_menu(&mut self, _menu: Option<&Menu>) {}
 
 	/// Lets pointer (and touch) input pass through the window to whatever
@@ -551,6 +562,7 @@ impl Host {
 
 	/// No-op: the host runs no tray icon (neither a status notifier item,
 	/// the D-Bus service docks show, nor an `XEmbed` one).
+	#[cfg(feature = "tray")]
 	pub const fn set_tray(&mut self, _tray: Option<&Tray>) {}
 
 	/// Answers the [`Event::DragEnter`](crate::Event::DragEnter) /
@@ -680,6 +692,7 @@ impl Host {
 	/// root window (touchpads scroll through the wheel buttons the server
 	/// emulates). Wayland lets no client see input to others: nothing ever
 	/// arrives there.
+	#[cfg(feature = "global-input")]
 	pub fn set_input_monitor(&mut self, on: bool) {
 		self.win.shared.set_input_monitor(self.win.id, on);
 	}
@@ -695,11 +708,13 @@ impl Host {
 	/// [`HostError::Unsupported`] without `libpulse-simple`;
 	/// [`HostError::Failed`] when the bytes are not 16-bit PCM WAV or no
 	/// thread can play them.
+	#[cfg(feature = "sound")]
 	pub fn play_sound(&mut self, key: &'static str, sound: crate::Sound) -> Result<(), HostError> {
 		super::sound::play(self.win.id, key, sound)
 	}
 
 	/// Stops what plays under `key` for this window.
+	#[cfg(feature = "sound")]
 	pub fn stop_sound(&mut self, key: &'static str) {
 		super::sound::stop(self.win.id, key);
 	}
@@ -752,6 +767,7 @@ impl Host {
 	/// when that dies (a crash, its memory limit) the view reports
 	/// [`WebViewEvent::Failed`](crate::WebViewEvent::Failed) and shows
 	/// nothing more until reloaded or navigated.
+	#[cfg(feature = "webview")]
 	pub fn create_webview(
 		&mut self,
 		url: &str,
@@ -765,6 +781,7 @@ impl Host {
 	/// one: nothing, its data goes with its page); once erased, this
 	/// window's web views keeping their data there reload. Before any page
 	/// loaded the engine, the store's directories are removed.
+	#[cfg(feature = "webview")]
 	pub fn clear_web_data(&mut self, store: crate::WebStore<'_>) {
 		self.win.webviews.clear(store);
 	}
@@ -781,6 +798,7 @@ impl Host {
 	/// [`WebCall::Media`]: crate::WebCall::Media
 	/// [`WebCall::Appearance`]: crate::WebCall::Appearance
 	/// [`WebCall::Pdf`]: crate::WebCall::Pdf
+	#[cfg(feature = "webview-drive")]
 	pub fn webview_call(
 		&mut self,
 		id: WebViewId,
@@ -795,16 +813,19 @@ impl Host {
 	/// [`WebViewEvent::Focus`](crate::WebViewEvent::Focus) of `false`). A
 	/// hidden page stops rendering, unless it is driven
 	/// ([`webview_call`](Self::webview_call)): that one runs on unseen.
+	#[cfg(feature = "webview")]
 	pub fn set_webview_visible(&mut self, id: WebViewId, visible: bool) {
 		self.win.webviews.set_visible(&self.win, id, visible);
 	}
 
 	/// Loads `url` in web view `id`.
+	#[cfg(feature = "webview")]
 	pub fn webview_navigate(&mut self, id: WebViewId, url: &str) {
 		self.win.webviews.navigate(id, url);
 	}
 
 	/// Moves web view `id` through its history, reloads or stops it.
+	#[cfg(feature = "webview")]
 	pub fn webview_go(&mut self, id: WebViewId, nav: WebNav) {
 		self.win.webviews.go(id, nav);
 	}
@@ -814,6 +835,7 @@ impl Host {
 	/// system clipboard: a row of the context menu the page asked for
 	/// ([`WebViewEvent::ContextMenu`](crate::WebViewEvent::ContextMenu)),
 	/// which the app draws.
+	#[cfg(feature = "webview")]
 	pub fn webview_edit(&mut self, id: WebViewId, command: EditCommand) {
 		self.win.webviews.edit(&self.win, id, command);
 	}
@@ -824,11 +846,13 @@ impl Host {
 	/// its keys go to it, except chords with Ctrl, Alt or Super and function
 	/// keys, which reach it only when the app and its menu leave them
 	/// unused (the Edit menu's roles always reach it).
+	#[cfg(feature = "webview")]
 	pub fn focus_webview(&mut self, id: WebViewId, focus: bool) {
 		self.win.webviews.focus(&self.win, id, focus);
 	}
 
 	/// Removes web view `id`.
+	#[cfg(feature = "webview")]
 	pub fn destroy_webview(&mut self, id: WebViewId) {
 		self.win.webviews.destroy(id);
 	}
@@ -846,12 +870,14 @@ impl Host {
 	/// stays at `look.size`). `look.scrollbars` is not applied. Goes out
 	/// with the window's next commit on Wayland, at once on X11
 	/// ([`webviews_in_step`](Self::webviews_in_step)).
+	#[cfg(feature = "webview")]
 	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&crate::WebViewLook>) {
 		self.win.webviews.place(&self.win, id, rect, look);
 	}
 
 	/// Stacks web views in `order`, back to front, above the ones it leaves
 	/// out (with the window's next commit on Wayland, at once on X11).
+	#[cfg(feature = "webview")]
 	pub fn order_webviews(&mut self, order: &[WebViewId]) {
 		self.win.webviews.order(&self.win, order);
 	}
@@ -860,6 +886,7 @@ impl Host {
 	/// ([`WebViewEvent::Snapshot`](crate::WebViewEvent::Snapshot) after the
 	/// callback); nothing before its
 	/// first frame.
+	#[cfg(feature = "webview")]
 	pub fn webview_snapshot(&mut self, id: WebViewId) {
 		self.win.webviews.snapshot(id);
 	}
@@ -870,6 +897,7 @@ impl Host {
 	/// Linux: WebKitGTK's inspector window; WPE WebKit's inspector server
 	/// as a page when the app was started with
 	/// `WEBKIT_INSPECTOR_HTTP_SERVER`, else how to inspect the page.
+	#[cfg(feature = "webview")]
 	pub fn inspect_webview(&mut self, id: WebViewId) -> Option<crate::WebInspector> {
 		self.win.webviews.inspect(id)
 	}
@@ -879,12 +907,14 @@ impl Host {
 	/// window's next commit; not on X11, where a page's child window moves,
 	/// reshapes and restacks as soon as it is placed, ahead of the frame the
 	/// app presents with it.
+	#[cfg(feature = "webview")]
 	pub fn webviews_in_step(&self) -> bool {
 		self.win.webviews_in_step()
 	}
 
 	/// Whether a web view can show transformed: no (a subsurface or child
 	/// window is an axis-aligned rectangle).
+	#[cfg(feature = "webview")]
 	pub const fn webview_transforms(&self) -> bool {
 		false
 	}
@@ -892,6 +922,7 @@ impl Host {
 	/// Whether a web view can show translucent: where the compositor has
 	/// `wp_alpha_modifier_v1`; never on X11, whose pages are opaque child
 	/// windows (a page's own transparent parts show black there).
+	#[cfg(feature = "webview")]
 	pub fn webview_alpha(&self) -> bool {
 		self.win.webview_alpha()
 	}

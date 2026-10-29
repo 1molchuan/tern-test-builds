@@ -20,10 +20,18 @@ use jni::{
 use super::{State, now};
 use crate::{
 	Accelerator, Backdrop, ClipboardData, Contents, Cursor, DialogId, DialogResult, Display, DropOp,
-	Event, HostError, KeepAwake, Menu, MessageBox, Notification, OpenDialog, Point, Progress, Rect,
-	SaveDialog, ShareData, Size, TextFieldFrame, TextInput, Tray, WebNav, WebViewId,
+	Event, HostError, KeepAwake, Menu, MessageBox, OpenDialog, Point, Progress, Rect, SaveDialog,
+	Size, TextFieldFrame, TextInput,
 	menu::{self, Target},
 };
+#[cfg(feature = "notifications")]
+use crate::Notification;
+#[cfg(feature = "share")]
+use crate::ShareData;
+#[cfg(feature = "tray")]
+use crate::Tray;
+#[cfg(feature = "webview")]
+use crate::{WebNav, WebViewId};
 
 /// Handle passed to every [`App`](crate::App) callback: the activity's
 /// window and host services (frame scheduling, text input and the software
@@ -211,8 +219,8 @@ impl Host {
 	/// A finger or pen tapped (a press that clicked, reported after the text
 	/// input it focused): a finger's brings the software keyboard up over a
 	/// focused field; a pan or long press reports none, so it brings none.
-	pub fn tapped(&mut self, kind: crate::PointerKind) {
-		if kind == crate::PointerKind::Touch {
+	pub fn tapped(&mut self, kind: crate::PointerType) {
+		if kind == crate::PointerType::Touch {
 			self.state.touched.set(true);
 			self.state.sync_keyboard(true);
 		}
@@ -407,12 +415,14 @@ impl Host {
 	}
 
 	/// No-op: Android has no Dock.
+	#[cfg(feature = "tray")]
 	pub const fn set_dock_menu(&mut self, _menu: Option<&Menu>) {}
 
 	/// No-op: the window always takes touches.
 	pub const fn set_click_through(&mut self, _on: bool) {}
 
 	/// No-op: Android has no status items.
+	#[cfg(feature = "tray")]
 	pub const fn set_tray(&mut self, _tray: Option<&Tray>) {}
 
 	/// No-op: the window takes no system drops.
@@ -480,18 +490,20 @@ impl Host {
 		Err(HostError::Unsupported)
 	}
 
-	/// Fails: Android has no trash (the free [`trash`](crate::trash)).
+	/// Fails: Android has no trash (the free
+	/// [`trash`](stencil_sys::trash::trash)).
 	///
 	/// # Errors
 	/// Always.
 	pub fn trash_path(&mut self, path: &Path) -> Result<(), HostError> {
-		crate::trash::trash_path(path)
+		crate::host_trash::trash_path(path)
 	}
 
 	/// The share sheet is not reached yet.
 	///
 	/// # Errors
 	/// Always [`HostError::Unsupported`].
+	#[cfg(feature = "share")]
 	pub const fn share(&mut self, _data: &ShareData, _anchor: Rect) -> Result<(), HostError> {
 		Err(HostError::Unsupported)
 	}
@@ -509,11 +521,13 @@ impl Host {
 	///
 	/// # Errors
 	/// Always [`HostError::Unsupported`].
+	#[cfg(feature = "notifications")]
 	pub const fn notify(&mut self, _notification: &Notification) -> Result<(), HostError> {
 		Err(HostError::Unsupported)
 	}
 
 	/// No-op: see [`Self::notify`].
+	#[cfg(feature = "notifications")]
 	pub const fn remove_notification(&mut self, _id: &str) {}
 
 	/// No-op: the system ends the activity.
@@ -608,6 +622,7 @@ impl Host {
 
 	/// An id for a web view that never shows: web views are not embedded
 	/// yet.
+	#[cfg(feature = "webview")]
 	pub fn create_webview(
 		&mut self,
 		_url: &str,
@@ -618,10 +633,12 @@ impl Host {
 	}
 
 	/// No-op: no page keeps website data here ([`Self::create_webview`]).
+	#[cfg(feature = "webview")]
 	pub const fn clear_web_data(&mut self, _store: crate::WebStore<'_>) {}
 
 	/// Answers at once that Android cannot drive pages
 	/// ([`WebCall`](crate::WebCall)).
+	#[cfg(feature = "webview-drive")]
 	pub fn webview_call(
 		&mut self,
 		_id: WebViewId,
@@ -632,21 +649,27 @@ impl Host {
 	}
 
 	/// No-op: see [`Self::create_webview`].
+	#[cfg(feature = "webview")]
 	pub const fn set_webview_visible(&mut self, _id: WebViewId, _visible: bool) {}
 
 	/// No-op: see [`Self::create_webview`].
+	#[cfg(feature = "webview")]
 	pub const fn webview_navigate(&mut self, _id: WebViewId, _url: &str) {}
 
 	/// No-op: see [`Self::create_webview`].
+	#[cfg(feature = "webview")]
 	pub const fn webview_go(&mut self, _id: WebViewId, _nav: WebNav) {}
 
 	/// No-op: see [`Self::create_webview`].
+	#[cfg(feature = "webview")]
 	pub const fn focus_webview(&mut self, _id: WebViewId, _on: bool) {}
 
 	/// No-op: see [`Self::create_webview`].
+	#[cfg(feature = "webview")]
 	pub const fn destroy_webview(&mut self, _id: WebViewId) {}
 
 	/// No-op: see [`Self::create_webview`].
+	#[cfg(feature = "webview")]
 	pub const fn place_webview(
 		&mut self,
 		_id: WebViewId,
@@ -656,12 +679,15 @@ impl Host {
 	}
 
 	/// No-op: see [`Self::create_webview`].
+	#[cfg(feature = "webview")]
 	pub const fn order_webviews(&mut self, _order: &[WebViewId]) {}
 
 	/// No-op: see [`Self::create_webview`].
+	#[cfg(feature = "webview")]
 	pub const fn webview_snapshot(&mut self, _id: WebViewId) {}
 
 	/// Says the page has no Web Inspector: see [`Self::create_webview`].
+	#[cfg(feature = "webview")]
 	pub fn inspect_webview(&mut self, _id: WebViewId) -> Option<crate::WebInspector> {
 		Some(crate::WebInspector::Unavailable(String::from("Web pages do not show on Android yet")))
 	}
@@ -673,16 +699,19 @@ impl Host {
 	pub const fn commit_geometry(&mut self) {}
 
 	/// Always `false`: no web view shows.
+	#[cfg(feature = "webview")]
 	pub const fn webviews_in_step(&self) -> bool {
 		false
 	}
 
 	/// Always `false`: no web view shows.
+	#[cfg(feature = "webview")]
 	pub const fn webview_transforms(&self) -> bool {
 		false
 	}
 
 	/// Always `false`: no web view shows.
+	#[cfg(feature = "webview")]
 	pub const fn webview_alpha(&self) -> bool {
 		false
 	}

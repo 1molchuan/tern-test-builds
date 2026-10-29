@@ -238,7 +238,7 @@ impl Toplevel {
 			AtomEnum::CARDINAL,
 			&[std::process::id()],
 		);
-		if let Some(host) = crate::user::host_name() {
+		if let Some(host) = stencil_sys::user::host_name() {
 			let _ = xcb.change_property8(
 				PropMode::REPLACE,
 				window,
@@ -955,11 +955,13 @@ impl Toplevel {
 	}
 
 	/// Web views move as soon as they are placed, not with a presented frame.
+	#[cfg(feature = "webview")]
 	pub const fn webviews_in_step(&self) -> bool {
 		false
 	}
 
 	/// Child windows are opaque.
+	#[cfg(feature = "webview")]
 	pub const fn webview_alpha(&self) -> bool {
 		false
 	}

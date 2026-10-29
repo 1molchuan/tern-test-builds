@@ -90,15 +90,17 @@ use windows_sys::Win32::{
 	},
 };
 
+#[cfg(feature = "webview-drive")]
+use super::webcall::Driver;
 use super::{
-	webcall::Driver,
 	webfile::Scope,
 	window::{Shared, WM_WEBVIEW, web_callback},
 };
 use crate::{
-	Event, Rect, WebAnswer, WebCall, WebInspector, WebNav, WebViewEvent, WebViewId, WebViewLook,
-	WebViewSnapshot,
+	Event, Rect, WebInspector, WebNav, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
 };
+#[cfg(feature = "webview-drive")]
+use crate::{WebAnswer, WebCall};
 
 /// The container windows' class.
 const FRAME_CLASS: PCWSTR = windows::core::w!("StencilWebFrame");
@@ -149,6 +151,7 @@ struct Entry {
 	/// page).
 	playing:    Rc<Cell<u32>>,
 	/// What drives its page, from its first call on.
+	#[cfg(feature = "webview-drive")]
 	driver:     Option<Driver>,
 }
 
@@ -205,6 +208,7 @@ impl WebViews {
 			web: None,
 			file: Rc::default(),
 			playing: Rc::default(),
+			#[cfg(feature = "webview-drive")]
 			driver: None,
 		});
 		tracing::debug!(id = id.0, count = self.views.borrow().len(), "web view created");
@@ -439,6 +443,7 @@ impl WebViews {
 	/// Runs `op` on web view `id`'s page, driving it from now on; `None`
 	/// when the answer follows as [`WebViewEvent::Answer`]. Calls made before
 	/// its controller exists wait for it.
+	#[cfg(feature = "webview-drive")]
 	pub fn call(
 		&self,
 		shared: &Rc<Shared>,
@@ -478,6 +483,7 @@ impl WebViews {
 
 	/// Fails the calls waiting for web view `id`'s controller, which will
 	/// not come (`why`).
+	#[cfg(feature = "webview-drive")]
 	fn fail_calls(&self, id: WebViewId, why: &str) {
 		let driver = self
 			.views
@@ -857,7 +863,7 @@ pub(super) fn report(shared: &Weak<Shared>, id: WebViewId, event: WebViewEvent) 
 fn start_environment(shared: &Rc<Shared>) {
 	tracing::debug!("starting the web view environment");
 	let weak = Rc::downgrade(shared);
-	let data = crate::user::Env::current()
+	let data = stencil_sys::user::Env::current()
 		.state_dir(&crate::app_identity().id)
 		.map(|dir| HSTRING::from(dir.join("WebView2").as_os_str()));
 	let handler = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(
@@ -916,6 +922,7 @@ fn environment_ready(shared: &Rc<Shared>, env: windows::core::Result<ICoreWebVie
 			*shared.webviews.env.borrow_mut() = Env::Failed(message.clone());
 			let weak = Rc::downgrade(shared);
 			for id in waiting {
+				#[cfg(feature = "webview-drive")]
 				shared.webviews.fail_calls(id, &message);
 				report(&weak, id, WebViewEvent::Failed(message.clone()));
 			}
@@ -940,6 +947,7 @@ fn create_controller(shared: &Rc<Shared>, env: &ICoreWebView2Environment, id: We
 						error = %error,
 						"cannot create the web view controller"
 					);
+					#[cfg(feature = "webview-drive")]
 					if let Some(shared) = weak.upgrade() {
 						shared.webviews.fail_calls(id, &error.message());
 					}
@@ -969,6 +977,7 @@ fn create_controller(shared: &Rc<Shared>, env: &ICoreWebView2Environment, id: We
 			error = %error,
 			"cannot start creating the web view controller"
 		);
+		#[cfg(feature = "webview-drive")]
 		shared.webviews.fail_calls(id, &error.message());
 		report(&weak, id, WebViewEvent::Failed(error.message()));
 	}
@@ -1000,6 +1009,7 @@ fn attach(weak: &Weak<Shared>, id: WebViewId, controller: ICoreWebView2Controlle
 				error = %e,
 				"the controller has no web view"
 			);
+			#[cfg(feature = "webview-drive")]
 			shared.webviews.fail_calls(id, "the page did not open");
 			return;
 		},
@@ -1018,7 +1028,9 @@ fn attach(weak: &Weak<Shared>, id: WebViewId, controller: ICoreWebView2Controlle
 		tracing::warn!(id = id.0, code = e.code().0, error = %e, "WebView2 refused its handlers");
 		report(weak, id, WebViewEvent::Failed(String::from("WebView2 refused its handlers")));
 	}
-	let (driver, pending, file) = {
+	#[cfg(feature = "webview-drive")]
+	let driver;
+	let (pending, file) = {
 		let mut views = shared.webviews.views.borrow_mut();
 		let Some(entry) = views.iter_mut().find(|e| e.id == id) else {
 			drop(views);
@@ -1031,10 +1043,15 @@ fn attach(weak: &Weak<Shared>, id: WebViewId, controller: ICoreWebView2Controlle
 		entry.web = Some(web.clone());
 		place(entry, shared.scale.get());
 		show(entry);
-		(entry.driver.clone(), entry.pending.take(), Rc::clone(&entry.file))
+		#[cfg(feature = "webview-drive")]
+		{
+			driver = entry.driver.clone();
+		}
+		(entry.pending.take(), Rc::clone(&entry.file))
 	};
 	// A page driven before its controller arrived gets its driver's scripts
 	// before its first load.
+	#[cfg(feature = "webview-drive")]
 	if let Some(driver) = driver {
 		driver.attach(&web);
 	}

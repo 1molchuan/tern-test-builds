@@ -1,5 +1,5 @@
 //! Win32 → Stencil input translation: physical modifiers, logical keys and
-//! their `NSEvent.characters` equivalents, the `kVK_*` codes of other keys,
+//! their `NSEvent.characters` equivalents, the physical [`Code`](crate::Code)s,
 //! the clipboard key equivalents, Alt codes' keypad digits and characters,
 //! wheel deltas, and the pen and touch contacts of `WM_POINTER*` messages.
 //! Key bindings and the modifier conventions live in
@@ -43,9 +43,8 @@ use windows_sys::Win32::{
 
 use super::alt_code;
 use crate::{
-	EditCommand, Key, Pointer, PointerKind,
+	Code, EditCommand, Key, Pointer, PointerType,
 	conventions::{self, Held},
-	input::vk,
 	keycodes,
 };
 
@@ -126,8 +125,8 @@ impl KeyMessage {
 
 	/// Logical key, like the macOS host's: named keys, then printable keys as
 	/// `charactersIgnoringModifiers` reports them (Shift applies, Ctrl, Alt
-	/// and dead-key composition do not), then [`Key::Other`] with the
-	/// `kVK_*` code.
+	/// and dead-key composition do not), then the key of the physical
+	/// [`Code`].
 	pub fn key(self, held: Held) -> Key {
 		match self.vk {
 			VK_RETURN => Key::Enter,
@@ -152,7 +151,7 @@ impl KeyMessage {
 				self
 					.typed(&state)
 					.and_then(|text| single_printable(&text))
-					.map_or_else(|| Key::Other(self.code().unwrap_or(vk::UNKNOWN)), Key::Char)
+					.map_or_else(|| Key::from(self.code()), Key::Char)
 			},
 		}
 	}
@@ -197,45 +196,49 @@ impl KeyMessage {
 			.map_or_default(String::from)
 	}
 
-	/// The `kVK_*` code of the physical key, whatever the layout: by scan
+	/// The physical key, whatever the layout: by scan
 	/// code, else (synthesized input without one) by virtual key for
 	/// modifiers and function keys. Ctrl and the Windows key swap roles
 	/// like the modifiers do.
-	pub fn code(self) -> Option<u16> {
-		keycodes::from_scan(self.scan())
-			.map(keycodes::pc_roles)
-			.or_else(|| self.virtual_key())
+	pub fn code(self) -> Code {
+		match keycodes::from_scan(self.scan()) {
+			Code::Unidentified => self.virtual_key(),
+			code => keycodes::pc_roles(code),
+		}
 	}
 
-	/// The `kVK_*` code of a modifier or function key by virtual key.
-	fn virtual_key(self) -> Option<u16> {
+	/// The physical modifier or function key of the virtual key, Ctrl and
+	/// the Windows key in their PC roles.
+	fn virtual_key(self) -> Code {
 		let right = self.extended();
-		Some(match self.vk {
+		match self.vk {
 			VK_SHIFT => {
 				// SAFETY: plain scan-code translation.
 				let side = unsafe { MapVirtualKeyW(self.scan() & 0xff, MAPVK_VSC_TO_VK_EX) };
 				if side == u32::from(VK_RSHIFT) {
-					vk::RIGHT_SHIFT
+					Code::ShiftRight
 				} else {
-					vk::SHIFT
+					Code::ShiftLeft
 				}
 			},
-			VK_LSHIFT => vk::SHIFT,
-			VK_RSHIFT => vk::RIGHT_SHIFT,
-			VK_CONTROL if right => vk::RIGHT_COMMAND,
-			VK_CONTROL | VK_LCONTROL => vk::COMMAND,
-			VK_RCONTROL => vk::RIGHT_COMMAND,
-			VK_MENU if right => vk::RIGHT_OPTION,
-			VK_MENU | VK_LMENU => vk::OPTION,
-			VK_RMENU => vk::RIGHT_OPTION,
-			VK_LWIN => vk::CONTROL,
-			VK_RWIN => vk::RIGHT_CONTROL,
-			VK_CAPITAL => vk::CAPS_LOCK,
-			VK_APPS => vk::CONTEXT_MENU,
-			VK_INSERT | VK_HELP => vk::HELP,
-			VK_F1..=VK_F20 => vk::FUNCTION_KEYS[usize::from(self.vk - VK_F1)],
-			_ => return None,
-		})
+			VK_LSHIFT => Code::ShiftLeft,
+			VK_RSHIFT => Code::ShiftRight,
+			VK_CONTROL if right => Code::MetaRight,
+			VK_CONTROL | VK_LCONTROL => Code::MetaLeft,
+			VK_RCONTROL => Code::MetaRight,
+			VK_MENU if right => Code::AltRight,
+			VK_MENU | VK_LMENU => Code::AltLeft,
+			VK_RMENU => Code::AltRight,
+			VK_LWIN => Code::ControlLeft,
+			VK_RWIN => Code::ControlRight,
+			VK_CAPITAL => Code::CapsLock,
+			VK_APPS => Code::ContextMenu,
+			VK_INSERT | VK_HELP => Code::Insert,
+			VK_F1..=VK_F20 => {
+				Code::function_key((self.vk - VK_F1) as u8 + 1).unwrap_or(Code::Unidentified)
+			},
+			_ => Code::Unidentified,
+		}
 	}
 
 	/// The digit of a numeric-keypad key, Num Lock on (`VK_NUMPAD0`…) or off
@@ -310,8 +313,8 @@ pub const fn clipboard_command(key: Key, held: Held) -> Option<EditCommand> {
 			'v' => Some(EditCommand::Paste),
 			_ => None,
 		},
-		(Key::Other(vk::HELP), true, false) => Some(EditCommand::Copy),
-		(Key::Other(vk::HELP), false, true) => Some(EditCommand::Paste),
+		(Key::Other(Code::Insert), true, false) => Some(EditCommand::Copy),
+		(Key::Other(Code::Insert), false, true) => Some(EditCommand::Paste),
 		(Key::Delete, false, true) => Some(EditCommand::Cut),
 		_ => None,
 	}
@@ -390,7 +393,7 @@ pub fn contact(id: u32) -> Option<Contact> {
 				return None;
 			}
 			let raw = (touch.touchMask & TOUCH_MASK_PRESSURE != 0).then_some(touch.pressure);
-			(touch.pointerInfo, PointerKind::Touch, raw, [0.0, 0.0], false)
+			(touch.pointerInfo, PointerType::Touch, raw, [0.0, 0.0], false)
 		},
 		PT_PEN => {
 			let mut pen = POINTER_PEN_INFO::default();
@@ -400,7 +403,7 @@ pub fn contact(id: u32) -> Option<Contact> {
 			}
 			let raw = (pen.penMask & PEN_MASK_PRESSURE != 0).then_some(pen.pressure);
 			let tilt = pen_tilt(pen.penMask, pen.tiltX, pen.tiltY);
-			(pen.pointerInfo, PointerKind::Pen, raw, tilt, is_eraser(pen.penFlags))
+			(pen.pointerInfo, PointerType::Pen, raw, tilt, is_eraser(pen.penFlags))
 		},
 		_ => return None,
 	};
@@ -525,8 +528,8 @@ mod tests {
 		assert_eq!(clipboard_command(Key::Char('x'), Held::default()), None);
 		let shift = Held { shift: true, ..Held::default() };
 		assert_eq!(clipboard_command(Key::Char('V'), Held { shift: true, ..ctrl }), None);
-		assert_eq!(clipboard_command(Key::Other(vk::HELP), ctrl), Some(EditCommand::Copy));
-		assert_eq!(clipboard_command(Key::Other(vk::HELP), shift), Some(EditCommand::Paste));
+		assert_eq!(clipboard_command(Key::Other(Code::Insert), ctrl), Some(EditCommand::Copy));
+		assert_eq!(clipboard_command(Key::Other(Code::Insert), shift), Some(EditCommand::Paste));
 		assert_eq!(clipboard_command(Key::Delete, shift), Some(EditCommand::Cut));
 		assert_eq!(clipboard_command(Key::Char('c'), shift), None, "Shift+C types a C");
 	}

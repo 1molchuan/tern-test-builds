@@ -279,6 +279,12 @@ mod mac {
 	}
 
 	pub fn main() {
+		stencil_platform::set_app_identity(stencil_platform::AppIdentity {
+			id:     String::from("com.example.platform-windows"),
+			name:   String::from("Windows"),
+			icon:   None,
+			bundle: stencil_platform::BundleConfig::DEFAULT,
+		});
 		let mut args = std::env::args().skip(1).map(|arg| arg.parse::<f64>());
 		let position = match (args.next(), args.next()) {
 			(Some(Ok(x)), Some(Ok(y))) => Some(Point { x, y }),

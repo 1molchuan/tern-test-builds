@@ -8,7 +8,7 @@ use objc2::{
 };
 use objc2_foundation::{NSArray, NSString, NSURL};
 
-use super::{app::StencilViewController, text::ns, uikit, view::StencilView};
+use super::{app::StencilViewController, menu, text::ns, view::StencilView};
 use crate::{Event, HostError, Rect, ShareData};
 
 /// Shows the share sheet for `data` from `controller`, pointing at `anchor`
@@ -65,7 +65,7 @@ pub fn share(
 			applicationActivities: std::ptr::null::<AnyObject>()
 		];
 		let _: () = msg_send![&*sheet, setCompletionWithItemsHandler: &*done];
-		self::anchor(&sheet, view, anchor);
+		menu::anchor(&sheet, view, anchor);
 		let _: () = msg_send![
 			controller,
 			presentViewController: &*sheet,
@@ -74,20 +74,4 @@ pub fn share(
 		];
 	}
 	Ok(())
-}
-
-/// Points `presented`'s popover (iPad) at `rect` in `view`; no-op where it
-/// presents as a sheet.
-pub fn anchor(presented: &AnyObject, view: &StencilView, rect: Rect) {
-	// SAFETY: `popoverPresentationController` is nil on phones; its source
-	// setters take a view and a `CGRect`.
-	unsafe {
-		let popover: Option<Retained<AnyObject>> =
-			msg_send![presented, popoverPresentationController];
-		if let Some(popover) = popover {
-			let _: () = msg_send![&*popover, setSourceView: view];
-			let source = uikit::rect(rect.x, rect.y, rect.width.max(1.0), rect.height.max(1.0));
-			let _: () = msg_send![&*popover, setSourceRect: source];
-		}
-	}
 }

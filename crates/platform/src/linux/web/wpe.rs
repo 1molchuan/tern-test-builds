@@ -47,7 +47,7 @@ use super::{
 	webkit::{self, Report, View},
 	wpe_platform::{self, Platform},
 };
-use crate::{MouseButton, WebInspector, WebStore, conventions::Held, linux::now};
+use crate::{PointerButton, WebInspector, WebStore, conventions::Held, linux::now};
 
 api! {
 	/// libwpe (reached through WebKit, which links it).
@@ -617,7 +617,8 @@ impl Engine {
 		// SAFETY: a live view; its settings object lives with it.
 		unsafe {
 			let settings = (self.webkit.webkit_web_view_get_settings)(raw);
-			(self.webkit.webkit_settings_set_enable_developer_extras)(settings, 1);
+			let extras = i32::from(crate::webview_policy().inspectable);
+			(self.webkit.webkit_settings_set_enable_developer_extras)(settings, extras);
 		}
 		Ok(raw)
 	}
@@ -789,11 +790,11 @@ impl FdoSurface {
 			Input::Button { x, y, button, pressed, buttons, held, .. } => {
 				self.buttons.set(buttons);
 				let button = match button {
-					MouseButton::Left => 1,
-					MouseButton::Right => 2,
-					MouseButton::Middle => 3,
-					MouseButton::Back => 8,
-					MouseButton::Forward => 9,
+					PointerButton::Primary => 1,
+					PointerButton::Secondary => 2,
+					PointerButton::Auxiliary => 3,
+					PointerButton::Back => 8,
+					PointerButton::Forward => 9,
 				};
 				self.button.set((button, u32::from(pressed)));
 				let mut event = PointerEvent {

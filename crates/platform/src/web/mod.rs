@@ -48,14 +48,32 @@ mod events;
 mod host;
 mod input;
 mod menu;
+#[cfg(feature = "notifications")]
 mod notify;
+#[cfg(feature = "secrets")]
 pub mod secrets;
+#[cfg(any(feature = "share", feature = "associations"))]
 mod share;
 mod shared;
 mod shell;
+#[cfg(feature = "spelling")]
 pub mod spelling;
 mod system;
+#[cfg(feature = "webview")]
 mod webview;
+/// Web views off: the canvas keeps no frames.
+#[cfg(not(feature = "webview"))]
+mod webview {
+	/// The canvas's web views: none.
+	#[derive(Default)]
+	pub struct WebViews;
+
+	impl WebViews {
+		/// No-op: there are no frames to remove.
+		#[inline]
+		pub const fn unmount(&self) {}
+	}
+}
 
 use std::rc::Rc;
 

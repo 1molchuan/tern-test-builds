@@ -24,7 +24,7 @@ use super::{
 	wpe,
 };
 use crate::{
-	MouseButton, WebInspector, WebNav, WebStore, WebViewSnapshot, conventions::Held, webdrive::fnv,
+	PointerButton, WebInspector, WebNav, WebStore, WebViewSnapshot, conventions::Held, webdrive::fnv,
 };
 
 /// A page's frame, handed to the presenter while the engine's callback
@@ -122,7 +122,7 @@ pub enum Input {
 		/// Position.
 		y:       f64,
 		/// Which.
-		button:  MouseButton,
+		button:  PointerButton,
 		/// Down (`true`) or up.
 		pressed: bool,
 		/// Buttons held after this change.
@@ -430,7 +430,7 @@ pub fn store_dir(store: WebStore<'_>) -> Option<String> {
 /// ([`store_dir`]): `WebKit/<dir>` under the app's state and cache
 /// directories.
 pub fn store_dirs(dir: &str) -> (Option<PathBuf>, Option<PathBuf>) {
-	let env = crate::user::Env::current();
+	let env = stencil_sys::user::Env::current();
 	let app = &crate::app_identity().id;
 	let at = |base: Option<PathBuf>| base.map(|base| base.join("WebKit").join(dir));
 	(at(env.state_dir(app)), at(env.cache_dir(app)))

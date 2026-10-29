@@ -7,7 +7,9 @@
 //! The Win32 values are spelled out so this compiles off Windows; on
 //! Windows they are checked against `windows-sys` at compile time.
 
-use crate::{Chrome, Display, GlobalInput, Level, Rect, WindowOptions};
+#[cfg(feature = "global-input")]
+use crate::GlobalInput;
+use crate::{Chrome, Display, Level, Rect, WindowOptions};
 
 /// `WS_POPUP`: no caption or border.
 pub const WS_POPUP: u32 = 0x8000_0000;
@@ -30,12 +32,16 @@ pub const WS_EX_NOREDIRECTIONBITMAP: u32 = 0x0020_0000;
 /// `WS_EX_NOACTIVATE`: clicking the window does not activate it.
 pub const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
 /// `WM_KEYDOWN`.
+#[cfg(feature = "global-input")]
 const WM_KEYDOWN: u32 = 0x0100;
 /// `WM_SYSKEYDOWN` (a key down with Alt held, or F10).
+#[cfg(feature = "global-input")]
 const WM_SYSKEYDOWN: u32 = 0x0104;
 /// `WM_MOUSEWHEEL`.
+#[cfg(feature = "global-input")]
 const WM_MOUSEWHEEL: u32 = 0x020a;
 /// `WM_MOUSEHWHEEL`.
+#[cfg(feature = "global-input")]
 const WM_MOUSEHWHEEL: u32 = 0x020e;
 
 #[cfg(windows)]
@@ -49,6 +55,11 @@ const _: () = {
 	assert!(WS_EX_LAYERED == w::WS_EX_LAYERED);
 	assert!(WS_EX_NOREDIRECTIONBITMAP == w::WS_EX_NOREDIRECTIONBITMAP);
 	assert!(WS_EX_NOACTIVATE == w::WS_EX_NOACTIVATE);
+};
+
+#[cfg(all(windows, feature = "global-input"))]
+const _: () = {
+	use windows_sys::Win32::UI::WindowsAndMessaging as w;
 	assert!(WM_KEYDOWN == w::WM_KEYDOWN);
 	assert!(WM_SYSKEYDOWN == w::WM_SYSKEYDOWN);
 	assert!(WM_MOUSEWHEEL == w::WM_MOUSEWHEEL);
@@ -163,6 +174,7 @@ pub fn to_points(left: i32, top: i32, right: i32, bottom: i32, scale: f64) -> Re
 
 /// What a low-level hook saw that the global input monitor reports; the
 /// key's identity stays in the hook.
+#[cfg(feature = "global-input")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hooked {
 	/// A key went down (auto-repeats included).
@@ -177,6 +189,7 @@ pub enum Hooked {
 	},
 }
 
+#[cfg(feature = "global-input")]
 impl Hooked {
 	/// The keyboard hook's message `msg`: key downs only.
 	pub const fn key(msg: u32) -> Option<Self> {
@@ -236,6 +249,7 @@ impl Hooked {
 
 /// The `WAVEFORMATEX` block alignment and average bytes per second of
 /// 16-bit PCM with `channels` at `sample_rate`.
+#[cfg(feature = "sound")]
 pub const fn wave_format(channels: u16, sample_rate: u32) -> (u16, u32) {
 	let block = channels * 2;
 	(block, sample_rate * block as u32)
@@ -244,6 +258,7 @@ pub const fn wave_format(channels: u16, sample_rate: u32) -> (u16, u32) {
 /// How many buffers a sound keeps queued: a looped one two over the same
 /// samples, each queued again as the device returns it, so one always
 /// plays while the other comes back (gapless); a one-shot one.
+#[cfg(feature = "sound")]
 pub const fn buffers(looped: bool) -> usize {
 	if looped { 2 } else { 1 }
 }
@@ -328,6 +343,7 @@ mod tests {
 		assert_eq!(back, pet);
 	}
 
+	#[cfg(feature = "global-input")]
 	#[test]
 	fn hooks_report_key_downs_and_wheels_in_dom_sign() {
 		assert_eq!(Hooked::key(WM_KEYDOWN), Some(Hooked::KeyDown));
@@ -352,6 +368,7 @@ mod tests {
 		assert_eq!(Hooked::KeyDown.input(step), GlobalInput::KeyDown);
 	}
 
+	#[cfg(feature = "sound")]
 	#[test]
 	fn wave_formats_and_buffers() {
 		assert_eq!(wave_format(1, 22_050), (2, 44_100));

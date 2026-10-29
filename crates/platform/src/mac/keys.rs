@@ -3,7 +3,13 @@
 //! page. Printable characters map to the US ANSI layout's keys (the physical
 //! key the DOM `code` reports), whatever layout is active.
 
-use crate::{Key, conventions, input::vk, keycodes};
+use crate::{
+	Code, Key, conventions,
+	keycodes::{self, vk},
+};
+
+/// The key code of characters no US key types (`Stroke::code`).
+const UNKNOWN: u16 = u16::MAX;
 
 /// A modifier key: its `flagsChanged:` event sets or clears this flag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,7 +31,7 @@ pub enum Modifier {
 /// What a key's `NSEvent` carries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stroke {
-	/// The `kVK_*` virtual key code ([`vk::UNKNOWN`] for characters no
+	/// The `kVK_*` virtual key code ([`UNKNOWN`] for characters no
 	/// US key types).
 	pub code:     u16,
 	/// `NSEvent.characters`: what a press types.
@@ -80,13 +86,12 @@ impl Stroke {
 /// A named key macOS has no key for, or a `code` it does not know.
 pub fn stroke(key: &str, code: Option<&str>, text: Option<&str>) -> Result<Stroke, String> {
 	let mut stroke = named(key, code)
-		.or_else(|| single(key).map(|ch| Stroke::new(ansi_code(ch).unwrap_or(vk::UNKNOWN), Some(ch))))
+		.or_else(|| single(key).map(|ch| Stroke::new(ansi_code(ch).unwrap_or(UNKNOWN), Some(ch))))
 		.ok_or_else(|| format!("unknown key {key:?}"))?;
 	if let Some(code) = code {
-		let (at, keypad) =
-			keycodes::from_dom(code).ok_or_else(|| format!("unknown key code {code:?}"))?;
-		stroke.code = at;
-		stroke.keypad |= keypad;
+		let at = keycodes::from_dom(code);
+		stroke.code = keycodes::to_mac(at).ok_or_else(|| format!("unknown key code {code:?}"))?;
+		stroke.keypad |= at.is_keypad();
 	}
 	if let Some(text) = text {
 		text.clone_into(&mut stroke.chars);
@@ -106,7 +111,7 @@ fn ansi_code(ch: char) -> Option<u16> {
 	if ch == ' ' {
 		return Some(vk::SPACE);
 	}
-	vk::ansi_key(ch).map(|(code, _)| code)
+	Code::us_key(ch).and_then(|(code, _)| keycodes::to_mac(code))
 }
 
 /// The stroke of a named DOM key (`Enter`, `ArrowLeft`, `Shift`, `F5`);
@@ -140,9 +145,9 @@ fn named(key: &str, code: Option<&str>) -> Option<Stroke> {
 		"CapsLock" => Stroke::modifier(vk::CAPS_LOCK, Modifier::CapsLock),
 		"Fn" => Stroke::modifier(vk::FUNCTION, Modifier::Function),
 		function => {
-			let n = function.strip_prefix('F')?.parse::<u32>().ok()?;
-			let code = *vk::FUNCTION_KEYS.get(usize::try_from(n.checked_sub(1)?).ok()?)?;
-			Stroke::new(code, conventions::function_key_characters(n)).function()
+			let n = function.strip_prefix('F')?.parse::<u8>().ok()?;
+			let code = keycodes::to_mac(Code::function_key(n)?)?;
+			Stroke::new(code, conventions::function_key_characters(n.into())).function()
 		},
 	})
 }
@@ -159,7 +164,7 @@ mod tests {
 		assert_eq!(stroke("?", None, None).expect("?").code, 0x2c);
 		assert_eq!(stroke(" ", None, None).expect("space").code, vk::SPACE);
 		let accented = stroke("é", None, None).expect("é");
-		assert_eq!((accented.code, accented.chars.as_str()), (vk::UNKNOWN, "é"));
+		assert_eq!((accented.code, accented.chars.as_str()), (UNKNOWN, "é"));
 	}
 
 	#[test]

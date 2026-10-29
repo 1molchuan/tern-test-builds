@@ -31,8 +31,10 @@ use windows_sys::Win32::{
 	},
 };
 
+#[cfg(feature = "share")]
+use crate::ShareData;
 use crate::{
-	Check, Image, ShareData,
+	Check, Image,
 	conventions::Keymap,
 	menu::{Command, Entry, Item},
 };
@@ -49,6 +51,7 @@ pub enum Chosen {
 	/// Run an item's command.
 	Command(Command),
 	/// Open the share sheet for a share row's data.
+	#[cfg(feature = "share")]
 	Share(ShareData),
 }
 
@@ -150,6 +153,7 @@ impl NativeMenu {
 					info.fMask = MIIM_STRING | MIIM_STATE;
 					info.fState = MFS_DISABLED;
 				},
+				#[cfg(feature = "share")]
 				Entry::Share(share) => {
 					let Some(id) = self.push(Chosen::Share(share.data.clone())) else {
 						continue;

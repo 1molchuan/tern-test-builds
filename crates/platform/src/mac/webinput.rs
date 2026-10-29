@@ -51,7 +51,7 @@ use super::{
 	keys::{self, Modifier, Stroke},
 	webview::{Target, WebView},
 };
-use crate::{Modifiers, MouseButton, PointerAction, WebAnswer, WebEdit, WebInput, WebViewEvent};
+use crate::{Modifiers, PointerAction, PointerButton, WebAnswer, WebEdit, WebInput, WebViewEvent};
 
 /// The longest one wait for the page lasts.
 const PATIENCE: Duration = Duration::from_millis(500);
@@ -107,7 +107,7 @@ fn handled_keys(stamps: &[u64]) {
 
 /// The Edit menu command ⌘ chord `stroke` with `mods` stands for.
 fn menu_edit(stroke: &Stroke, mods: Modifiers) -> Option<WebEdit> {
-	if !mods.cmd || mods.ctrl || mods.alt {
+	if !mods.meta || mods.ctrl || mods.alt {
 		return None;
 	}
 	Some(match (stroke.bare.to_lowercase().as_str(), mods.shift) {
@@ -177,7 +177,7 @@ enum Step {
 		/// Where (the web view's coordinates).
 		at:     NSPoint,
 		/// The button.
-		button: MouseButton,
+		button: PointerButton,
 		/// The press's click count.
 		clicks: u32,
 		/// The modifiers held.
@@ -238,7 +238,7 @@ impl Step {
 
 /// A page's pointer between calls: the button a press left down, which
 /// makes moves drags.
-pub type Pressed = Rc<Cell<Option<MouseButton>>>;
+pub type Pressed = Rc<Cell<Option<PointerButton>>>;
 
 /// Plays `input` into `web`'s page, answered to `target` as call `call` once
 /// the page presented it; a key macOS has no key for answers at once.
@@ -563,11 +563,11 @@ impl Player {
 }
 
 /// The event type of `button` among the left, right and other kinds.
-const fn pick(button: MouseButton, [left, right, other]: [NSEventType; 3]) -> NSEventType {
+const fn pick(button: PointerButton, [left, right, other]: [NSEventType; 3]) -> NSEventType {
 	match button {
-		MouseButton::Left => left,
-		MouseButton::Right => right,
-		MouseButton::Middle | MouseButton::Back | MouseButton::Forward => other,
+		PointerButton::Primary => left,
+		PointerButton::Secondary => right,
+		PointerButton::Auxiliary | PointerButton::Back | PointerButton::Forward => other,
 	}
 }
 
@@ -578,7 +578,7 @@ fn flags(mods: Modifiers) -> NSEventModifierFlags {
 		(mods.shift, NSEventModifierFlags::Shift),
 		(mods.ctrl, NSEventModifierFlags::Control),
 		(mods.alt, NSEventModifierFlags::Option),
-		(mods.cmd, NSEventModifierFlags::Command),
+		(mods.meta, NSEventModifierFlags::Command),
 	] {
 		if held {
 			flags |= flag;

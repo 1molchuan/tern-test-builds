@@ -39,17 +39,48 @@
 //! Everything a page reports is queued and delivered by the window's next
 //! turn of the loop, never from inside the engine or an app callback.
 
+#[cfg(feature = "webview-drive")]
 mod capture;
 pub mod dl;
+#[cfg(feature = "webview-drive")]
 mod drive;
 mod egl;
+#[cfg_attr(
+	not(feature = "webview-drive"),
+	allow(dead_code, reason = "the engines' page-driving calls serve only `drive`")
+)]
 pub mod engine;
+#[cfg_attr(
+	not(feature = "webview-drive"),
+	allow(dead_code, reason = "the engines' page-driving calls serve only `drive`")
+)]
 pub mod glib;
+#[cfg_attr(
+	not(feature = "webview-drive"),
+	allow(dead_code, reason = "the engines' page-driving calls serve only `drive`")
+)]
 mod gtk;
+#[cfg_attr(
+	not(feature = "webview-drive"),
+	allow(dead_code, reason = "DOM key strokes serve only `play`")
+)]
 mod keys;
+#[cfg(feature = "webview-drive")]
 mod play;
+#[cfg_attr(
+	not(feature = "webview-drive"),
+	allow(dead_code, reason = "frame grabs serve only `capture`")
+)]
 pub mod present;
+#[cfg_attr(
+	not(feature = "webview-drive"),
+	allow(dead_code, reason = "the engines' page-driving calls serve only `drive`")
+)]
 mod webkit;
+#[cfg_attr(
+	not(feature = "webview-drive"),
+	allow(dead_code, reason = "the engines' page-driving calls serve only `drive`")
+)]
 mod wpe;
 mod wpe_platform;
 
@@ -68,9 +99,11 @@ use super::{
 	shared::{Shared, Touch},
 	window::Win,
 };
+#[cfg(feature = "webview-drive")]
+use crate::{WebAnswer, WebCall};
 use crate::{
-	ClipboardData, Cursor, EditCommand, Event, MouseButton, Point, Rect, WebAnswer, WebCall,
-	WebInspector, WebNav, WebStore, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
+	ClipboardData, Cursor, EditCommand, Event, Point, PointerButton, Rect, WebInspector, WebNav,
+	WebStore, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
 	conventions::{Held, MultiClick, Press},
 	linux::now,
 };
@@ -78,12 +111,12 @@ use crate::{
 /// GTK's default double-click time and distance.
 const MULTI_CLICK: MultiClick = MultiClick { interval: 0.4, slop: 5.0 };
 /// Evdev codes of the mouse buttons and their [`Buttons`] bits.
-const BUTTONS: [(u32, MouseButton, Buttons); 5] = [
-	(0x110, MouseButton::Left, 1),
-	(0x111, MouseButton::Right, 2),
-	(0x112, MouseButton::Middle, 4),
-	(0x113, MouseButton::Back, 8),
-	(0x114, MouseButton::Forward, 16),
+const BUTTONS: [(u32, PointerButton, Buttons); 5] = [
+	(0x110, PointerButton::Primary, 1),
+	(0x111, PointerButton::Secondary, 2),
+	(0x112, PointerButton::Auxiliary, 4),
+	(0x113, PointerButton::Back, 8),
+	(0x114, PointerButton::Forward, 16),
 ];
 
 /// Events the pages reported, waiting for the loop.
@@ -110,6 +143,7 @@ pub struct Web {
 	/// The page has keyboard focus.
 	focused:  Cell<bool>,
 	/// Its driver, from the first call on.
+	#[cfg(feature = "webview-drive")]
 	driver:   RefCell<Option<drive::Driver>>,
 	/// What the frame the presenter grabs goes to.
 	grabbing: RefCell<Option<Grabbed>>,
@@ -257,6 +291,7 @@ impl WebViews {
 			visible: Cell::new(true),
 			layout: Cell::new((0, 0, 0.0)),
 			focused: Cell::new(false),
+			#[cfg(feature = "webview-drive")]
 			driver: RefCell::new(None),
 			grabbing: RefCell::new(None),
 		});
@@ -335,7 +370,10 @@ impl WebViews {
 		win.commit_soon();
 		// A driven page runs on hidden (its scripts wait for its animation
 		// frames); only its surfaces go.
+		#[cfg(feature = "webview-drive")]
 		let running = visible || web.driver.borrow().is_some();
+		#[cfg(not(feature = "webview-drive"))]
+		let running = visible;
 		web.with_page(|page| page.set_visible(running));
 		if !visible && self.focused.get() == Some(id) {
 			self.blur();
@@ -403,6 +441,7 @@ impl WebViews {
 
 	/// Runs `op` on web view `id`'s page (driven from its first call on);
 	/// `None` when the answer follows as [`WebViewEvent::Answer`].
+	#[cfg(feature = "webview-drive")]
 	pub fn call(
 		&self,
 		win: &Win,
@@ -790,7 +829,7 @@ impl WebViews {
 		self.over.set(Some(over));
 		match self.interactive(over) {
 			Some(_) => {
-				win.apply_cursor(Cursor::Arrow);
+				win.apply_cursor(Cursor::Default);
 				self.pointer_motion(win, local);
 			},
 			None => win.pointer_enter(pos, false),
@@ -1135,6 +1174,7 @@ fn relayout(win: &Win, web: &Web) {
 
 /// Stops driving `web`'s page, destroys its surfaces, then the page.
 fn close(web: &Web) {
+	#[cfg(feature = "webview-drive")]
 	if let Some(driver) = web.driver.take() {
 		driver.close();
 	}
@@ -1178,7 +1218,7 @@ pub fn put_done(shared: &Shared, window: u32, seg: u32) {
 /// back and forward).
 fn side_button(code: u32) -> bool {
 	BUTTONS.iter().any(|&(c, button, _)| {
-		c == code && matches!(button, MouseButton::Back | MouseButton::Forward)
+		c == code && matches!(button, PointerButton::Back | PointerButton::Forward)
 	})
 }
 

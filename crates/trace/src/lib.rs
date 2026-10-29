@@ -2,18 +2,22 @@
 //! demand.
 //!
 //! Crates log and mark spans through the [`tracing`] facade; a binary calls
-//! [`init`] once, first thing in `main` (`stencil_window::cli::run` does for
-//! every app's window, `serve` and `shot`; Tern's daemon and remoting
-//! commands do for theirs; the WebAssembly modules in `mount`). Without it,
-//! in tests and libraries' examples, nothing listens and every callsite costs
-//! one relaxed load.
+//! [`init`] once, first thing in `main`, with a [`Config`] naming the app,
+//! the process's role, the app's own log targets, the prefix of the
+//! variables below and its profiles' defaults (`stencil_window::cli::run`
+//! does for every app's window, `serve` and `shot`; an app's helper
+//! processes, such as a daemon, do for theirs; the WebAssembly modules in
+//! `mount`). Without it, in tests and libraries' examples, nothing listens
+//! and every callsite costs one relaxed load.
 //!
 //! # Outputs
 //!
-//! - **Log file** `<dir>/<role>.log`: `stencil_*` targets from `info`,
-//!   dependencies from `warn`. `<dir>` is `~/Library/Logs/<App>` on Apple
-//!   systems, `%LOCALAPPDATA%\<App>\Logs` on Windows,
-//!   `$XDG_STATE_HOME/<app>/logs` elsewhere, or `STENCIL_LOG_DIR`. A line is
+//! - **Log file** `<dir>/<role>.log`: our targets (`stencil_*` and the
+//!   app's own, [`Config::with_targets`]) from `info`, dependencies from
+//!   `warn`. `<dir>` is `~/Library/Logs/<App>` on Apple systems,
+//!   `%LOCALAPPDATA%\<App>\Logs` on Windows, `$XDG_STATE_HOME/<app>/logs`
+//!   elsewhere, the app's own ([`Config::with_log_dir`]), or
+//!   `STENCIL_LOG_DIR`. A line is
 //!   formatted on the thread that logs it into memory; a background thread
 //!   writes it (at once for warnings and errors, within a second otherwise),
 //!   and [`flush`] does on demand: the panic hook and process exit call it. The
@@ -40,19 +44,24 @@
 //!
 //! CI shipping builds omit automatic tracing file/line/module metadata and
 //! location-derived event names. Default targets become crate names, so use
-//! `stencil_tern=trace`, not `stencil_tern::daemon=trace`, in their filters.
+//! `stencil_window=trace`, not `stencil_window::control=trace`, in their
+//! filters.
 //! Explicit semantic targets, span names, messages and fields remain intact;
 //! private debug-symbol sidecars still resolve crash addresses. Developer
 //! builds retain module-level targets and source locations.
 //!
 //! # Environment
 //!
+//! The variables below are named `STENCIL_*` by default; an app's
+//! [`Config::with_env_prefix`] renames them (`MYAPP_LOG`).
+//!
 //! - `STENCIL_LOG=DIRECTIVES` replaces the filter of the log file and standard
 //!   error: comma-separated `target=level` (a target prefix: `stencil` is every
 //!   workspace crate, `stencil_term::vt` one module) and a bare level for the
-//!   rest. `STENCIL_LOG=debug`, `STENCIL_LOG=warn,stencil_tern::daemon=trace`.
-//! - `STENCIL_TRACE=1` records a profile from launch with [`profile::DEFAULT`];
-//!   `STENCIL_TRACE=DIRECTIVES` chooses what.
+//!   rest. `STENCIL_LOG=debug`, `STENCIL_LOG=warn,stencil_window::control=trace`.
+//! - `STENCIL_TRACE=1` records a profile from launch with the default
+//!   directives ([`profile::start`]); `STENCIL_TRACE=DIRECTIVES` chooses
+//!   what.
 //! - `STENCIL_LOG_DIR=DIR` moves the log files and profiles.
 //!
 //! # Conventions
@@ -119,39 +128,86 @@ pub use native::image_base;
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::filter::Targets;
 
-/// The target prefix of every workspace crate (`stencil_ui::paint`).
-#[cfg(not(target_arch = "wasm32"))]
-const OURS: &str = "stencil";
+/// The framework's target prefix (`stencil_ui::paint`): every [`Config`]
+/// counts it among its own.
+const FRAMEWORK: &str = "stencil";
 
-/// The log's filter without `STENCIL_LOG`: our crates from `info`,
-/// dependencies from `warn`.
-const LOG_DEFAULT: &str = "warn,stencil=info";
+/// The prefix of the variables that steer diagnostics without
+/// [`Config::with_env_prefix`] (`STENCIL_LOG`).
+const ENV_PREFIX: &str = "STENCIL";
 
 /// Who logs: the app, which names the log directory, and this process's part
-/// in it, which names its files.
+/// in it, which names its files; the app's own log targets, the variables
+/// that steer it and its profiles' defaults.
 #[derive(Clone, Copy, Debug)]
 pub struct Config<'a> {
-	/// The app's display name (`Tern`).
-	app:    &'a str,
-	/// The process's part (`tern`, `tern-daemon`).
-	role:   &'a str,
+	/// The app's display name (`Example`).
+	app:     &'a str,
+	/// The process's part (`example`, `example-daemon`).
+	role:    &'a str,
+	/// The app's own target prefixes besides [`FRAMEWORK`].
+	targets: &'a [&'a str],
+	/// The prefix of the variables that steer diagnostics (`STENCIL`).
+	env:     &'a str,
+	/// The log directory instead of the system's one for the app.
+	#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "a browser has no files"))]
+	log_dir: Option<&'a std::path::Path>,
+	/// Directives a default profile records besides the own targets' spans.
+	#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "a browser records no profiles"))]
+	profile: Option<&'a str>,
 	/// Whether the process writes a log file.
 	#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "a browser has no files"))]
-	file:   bool,
+	file:    bool,
 	/// Whether the process logs to standard error.
 	#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "a browser logs to its console"))]
-	stderr: bool,
+	stderr:  bool,
 }
 
 impl<'a> Config<'a> {
-	/// `app` names the log directory (its display name, `Tern`), `role` the
-	/// process's log file and profiles (`tern`, `tern-daemon`).
+	/// `app` names the log directory (its display name, `Example`), `role`
+	/// the process's log file and profiles (`example`, `example-daemon`).
+	/// Own targets are the framework's (`stencil`), the variables
+	/// `STENCIL_*`.
 	pub const fn new(app: &'a str, role: &'a str) -> Self {
-		Self { app, role, file: true, stderr: true }
+		Self {
+			app,
+			role,
+			targets: &[],
+			env: ENV_PREFIX,
+			log_dir: None,
+			profile: None,
+			file: true,
+			stderr: true,
+		}
+	}
+
+	/// The app's own target prefixes besides the framework's `stencil`
+	/// (`myapp` for a crate `myapp`): the log keeps their events from `info`,
+	/// a default profile records their spans.
+	pub const fn with_targets(self, targets: &'a [&'a str]) -> Self {
+		Self { targets, ..self }
+	}
+
+	/// The prefix of the variables that steer diagnostics: `<prefix>_LOG`,
+	/// `<prefix>_TRACE`, `<prefix>_LOG_DIR` (`STENCIL` without it).
+	pub const fn with_env_prefix(self, prefix: &'a str) -> Self {
+		Self { env: prefix, ..self }
+	}
+
+	/// The log directory instead of the system's one for the app;
+	/// `<prefix>_LOG_DIR` still moves it.
+	pub const fn with_log_dir(self, dir: &'a std::path::Path) -> Self {
+		Self { log_dir: Some(dir), ..self }
+	}
+
+	/// Directives a profile records by default besides every span and event
+	/// of the own targets (`hyper=info`: a dependency's coarse spans).
+	pub const fn with_profile(self, directives: &'a str) -> Self {
+		Self { profile: Some(directives), ..self }
 	}
 
 	/// No standard error output: a process whose standard error is a screen
-	/// it draws (`tern acp`'s chat pane).
+	/// it draws (a chat in a terminal pane).
 	pub const fn without_stderr(self) -> Self {
 		Self { stderr: false, ..self }
 	}
@@ -176,7 +232,7 @@ pub fn init(config: Config<'_>) {
 
 /// The folder this process writes its log file and profiles to (`None`
 /// before [`init`], and without a home directory or `STENCIL_LOG_DIR`).
-/// Apps show it to people: Tern's Open logs and app state.
+/// Apps show it to people (an Open logs command).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn log_dir() -> Option<&'static std::path::Path> {
 	native::HOME.get().and_then(|home| home.dir.as_deref())
@@ -193,14 +249,48 @@ pub fn flush() {
 	file::flush();
 }
 
-/// The directives `STENCIL_LOG` sets (`None` when unset or blank), or why
-/// they do not parse.
-fn custom(directives: Option<&str>) -> Option<Result<Targets, String>> {
+/// The target prefixes `config` counts as its own: [`FRAMEWORK`] and the
+/// app's.
+fn ours(config: &Config<'_>) -> Vec<String> {
+	std::iter::once(FRAMEWORK)
+		.chain(config.targets.iter().copied())
+		.map(str::to_owned)
+		.collect()
+}
+
+/// `warn` for dependencies and `level` for every target in `ours`, then
+/// `extra` (the log's default with `info`, a profile's with `trace`).
+fn directives(ours: &[String], level: &str, extra: Option<&str>) -> String {
+	let mut directives = String::from("warn");
+	for target in ours {
+		directives.push(',');
+		directives.push_str(target);
+		directives.push('=');
+		directives.push_str(level);
+	}
+	if let Some(extra) = extra.filter(|extra| !extra.trim().is_empty()) {
+		directives.push(',');
+		directives.push_str(extra.trim());
+	}
+	directives
+}
+
+/// The log's filter without `<prefix>_LOG`: our targets from `info`,
+/// dependencies from `warn`.
+fn log_default(ours: &[String]) -> Targets {
+	directives(ours, "info", None)
+		.parse()
+		.expect("the default directives parse")
+}
+
+/// The directives `var` (`STENCIL_LOG`) sets (`None` when unset or blank),
+/// or why they do not parse.
+fn custom(var: &str, directives: Option<&str>) -> Option<Result<Targets, String>> {
 	let directives = directives?.trim();
 	(!directives.is_empty()).then(|| {
 		directives
 			.parse::<Targets>()
-			.map_err(|e| format!("STENCIL_LOG={directives:?}: {e}"))
+			.map_err(|e| format!("{var}={directives:?}: {e}"))
 	})
 }
 
@@ -209,12 +299,12 @@ fn custom(directives: Option<&str>) -> Option<Result<Targets, String>> {
 const STDERR_DEFAULT: LevelFilter = LevelFilter::WARN;
 
 /// The most verbose level `filter` lets through for any target outside
-/// [`OURS`]: what dependencies' `log` callsites must reach.
+/// `ours`: what dependencies' `log` callsites must reach.
 #[cfg(not(target_arch = "wasm32"))]
-fn dependency_level(filter: &Targets) -> LevelFilter {
+fn dependency_level(filter: &Targets, ours: &[String]) -> LevelFilter {
 	filter
 		.iter()
-		.filter(|(target, _)| !target.starts_with(OURS))
+		.filter(|(target, _)| !ours.iter().any(|our| target.starts_with(our.as_str())))
 		.map(|(_, level)| level)
 		.chain(filter.default_level())
 		.max()
@@ -240,17 +330,31 @@ mod tests {
 	#[cfg(not(target_arch = "wasm32"))]
 	fn dependency_level_ignores_our_targets() {
 		let parse = |s: &str| s.parse::<Targets>().expect("directives");
-		assert_eq!(dependency_level(&parse(LOG_DEFAULT)), LevelFilter::WARN);
-		assert_eq!(dependency_level(&parse("stencil_term=trace")), LevelFilter::OFF);
-		assert_eq!(dependency_level(&parse("error,wgpu_core=debug")), LevelFilter::DEBUG);
-		assert_eq!(dependency_level(&parse("trace")), LevelFilter::TRACE);
+		let ours = ours(&Config::new("App", "app").with_targets(&["myapp"]));
+		assert_eq!(dependency_level(&log_default(&ours), &ours), LevelFilter::WARN);
+		assert_eq!(dependency_level(&parse("stencil_term=trace"), &ours), LevelFilter::OFF);
+		assert_eq!(dependency_level(&parse("myapp::net=trace"), &ours), LevelFilter::OFF);
+		assert_eq!(dependency_level(&parse("error,wgpu_core=debug"), &ours), LevelFilter::DEBUG);
+		assert_eq!(dependency_level(&parse("trace"), &ours), LevelFilter::TRACE);
+	}
+
+	#[test]
+	fn defaults_name_every_own_target() {
+		let framework = ours(&Config::new("App", "app"));
+		assert_eq!(directives(&framework, "info", None), "warn,stencil=info");
+		assert_eq!(
+			directives(&framework, "trace", Some("hyper=info")),
+			"warn,stencil=trace,hyper=info"
+		);
+		let app = ours(&Config::new("App", "app").with_targets(&["myapp"]));
+		assert_eq!(directives(&app, "info", None), "warn,stencil=info,myapp=info");
 	}
 
 	#[test]
 	fn blank_or_bad_directives() {
-		assert!(custom(None).is_none());
-		assert!(custom(Some("  ")).is_none());
-		assert!(custom(Some("stencil=verbose")).is_some_and(|r| r.is_err()));
-		assert!(custom(Some("debug,wgpu=warn")).is_some_and(|r| r.is_ok()));
+		assert!(custom("STENCIL_LOG", None).is_none());
+		assert!(custom("STENCIL_LOG", Some("  ")).is_none());
+		assert!(custom("STENCIL_LOG", Some("stencil=verbose")).is_some_and(|r| r.is_err()));
+		assert!(custom("STENCIL_LOG", Some("debug,wgpu=warn")).is_some_and(|r| r.is_ok()));
 	}
 }

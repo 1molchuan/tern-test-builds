@@ -77,8 +77,7 @@ fn app() -> AppIdentity {
 		id:     "so.stencil.example".into(),
 		name:   "Example & Co".into(),
 		icon:   None,
-		usage:  &[],
-		agents: &[],
+		bundle: crate::BundleConfig::DEFAULT,
 	}
 }
 
@@ -94,9 +93,7 @@ fn base_info() -> Value {
 		"CFBundleInfoDictionaryVersion": "6.0",
 		"LSMinimumSystemVersion": "13.0",
 		"NSHighResolutionCapable": true,
-		"NSSupportsAutomaticGraphicsSwitching": true,
-		"NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac": true,
-		"NSAppTransportSecurity": {"NSAllowsArbitraryLoadsInWebContent": true}
+		"NSSupportsAutomaticGraphicsSwitching": true
 	})
 }
 
@@ -125,8 +122,13 @@ fn default_bundle_and_agent_contract() {
 
 #[test]
 fn configured_bundle_and_agent_contract() {
-	let app =
-		AppIdentity { usage: &[("NSMicrophoneUsageDescription", "Programs <run> here")], ..app() };
+	let app = AppIdentity {
+		bundle: crate::BundleConfig {
+			usage: &[("NSMicrophoneUsageDescription", "Programs <run> here")],
+			..crate::BundleConfig::DEFAULT
+		},
+		..app()
+	};
 	let associations = Associations {
 		schemes:    vec![UrlScheme { scheme: "example".into(), name: "Example link".into() }],
 		file_types: vec![
@@ -148,7 +150,6 @@ fn configured_bundle_and_agent_contract() {
 			},
 		],
 		folders:    true,
-		terminal:   false,
 	};
 	let mut expected = base_info();
 	expected["CFBundleIconFile"] = json!("Example");
@@ -177,6 +178,36 @@ fn configured_bundle_and_agent_contract() {
 		parse(&agent_plist(&app, &Agent::new("daemon", &["daemon", "--quiet"]), "example")),
 		expected_agent(json!(["example", "daemon", "--quiet"]))
 	);
+}
+
+#[test]
+fn the_apps_mac_policy_and_own_keys_are_declared() {
+	let app = AppIdentity {
+		bundle: crate::BundleConfig {
+			mac: crate::MacBundle {
+				min_version:                      "14.0",
+				web_content_arbitrary_loads:      true,
+				one_time_codes_need_content_type: true,
+				plist:                            &[
+					("LSUIElement", PlistValue::Bool(true)),
+					("ExampleLevel", PlistValue::Integer(3)),
+					("ExampleNames", PlistValue::Array(&[PlistValue::String("a & b")])),
+					("ExampleDict", PlistValue::Dict(&[("Key", PlistValue::String("v"))])),
+				],
+			},
+			..crate::BundleConfig::DEFAULT
+		},
+		..app()
+	};
+	let mut expected = base_info();
+	expected["LSMinimumSystemVersion"] = json!("14.0");
+	expected["NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac"] = json!(true);
+	expected["NSAppTransportSecurity"] = json!({"NSAllowsArbitraryLoadsInWebContent": true});
+	expected["LSUIElement"] = json!(true);
+	expected["ExampleLevel"] = json!(3);
+	expected["ExampleNames"] = json!(["a & b"]);
+	expected["ExampleDict"] = json!({"Key": "v"});
+	assert_eq!(parse(&info_plist(&app, &Associations::default(), "example", "1", None)), expected);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! Shell services: opening URLs with other apps, showing files in the Files
 //! app and the haptic that stands in for a beep (the trash is
-//! [`crate::trash`]).
+//! [`stencil_sys::trash`]).
 
 use std::path::Path;
 

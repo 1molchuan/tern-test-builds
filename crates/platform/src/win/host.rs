@@ -17,17 +17,28 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 	SetWindowLongPtrW, ShowWindow, WM_CLOSE,
 };
 
+#[cfg(feature = "global-input")]
+use super::global_input;
+#[cfg(feature = "sound")]
+use super::sound;
 use super::{
 	accessory, clipboard, clock,
 	dialog::{self, Kind, Request},
-	frame, global_input, shell, sound, system, taskbar,
+	frame, shell, system, taskbar,
 	window::{self, Deferred, Shared, WM_WAKE},
 };
+#[cfg(feature = "notifications")]
+use crate::Notification;
+#[cfg(feature = "share")]
+use crate::ShareData;
+#[cfg(feature = "tray")]
+use crate::Tray;
+#[cfg(feature = "webview")]
+use crate::{WebNav, WebViewId};
 use crate::{
 	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, Decorations, DialogId, Display,
-	DragData, DragOps, DropOp, HostError, Image, KeepAwake, Menu, MessageBox, Notification,
-	OpenDialog, Point, Progress, Rect, SaveDialog, ShareData, Size, TextFieldFrame, TextInput, Tray,
-	WebNav, WebViewId, WindowOptions,
+	DragData, DragOps, DropOp, HostError, Image, KeepAwake, Menu, MessageBox, OpenDialog, Point,
+	Progress, Rect, SaveDialog, Size, TextFieldFrame, TextInput, WindowOptions,
 };
 
 /// Handle passed to every [`App`](crate::App) callback: the window and host
@@ -326,6 +337,7 @@ impl Host {
 	}
 
 	/// The Dock menu: Windows has no Dock (a no-op).
+	#[cfg(feature = "tray")]
 	pub const fn set_dock_menu(&mut self, _menu: Option<&Menu>) {}
 
 	/// Lets mouse events pass through the window to whatever is below it
@@ -357,6 +369,7 @@ impl Host {
 	/// the tray's menu, or delivers the click without one. Windows shows the
 	/// application icon without [`Tray::icon`] and no
 	/// [`Tray::title`].
+	#[cfg(feature = "tray")]
 	pub fn set_tray(&mut self, tray: Option<&Tray>) {
 		self.shared.set_tray(tray);
 	}
@@ -508,11 +521,10 @@ impl Host {
 	/// Moves `path` to the Recycle Bin, without confirmation or progress UI
 	/// (`IFileOperation`). Items the Recycle Bin cannot hold would be deleted
 	/// permanently: the shell asks first, and declining fails (the free
-	/// [`trash`](crate::trash), owned by this window).
+	/// [`trash`](stencil_sys::trash::trash), owned by this window).
 	pub fn trash_path(&mut self, path: &Path) -> Result<(), HostError> {
-		crate::trash::host_result(crate::trash::win::trash_owned(Some(self.shared.hwnd()), &[
-			path.to_path_buf()
-		]))
+		let owner = Some(self.shared.hwnd());
+		crate::host_trash::host_result(stencil_sys::trash::trash_owned(owner, &[path.to_path_buf()]))
 	}
 
 	/// Shows the Windows share sheet for `data` once the current callback
@@ -534,6 +546,7 @@ impl Host {
 	/// [`HostError::Unsupported`] before Windows 10;
 	/// [`HostError::Failed`] for empty `data` or when `WinRT` refuses. No
 	/// event follows an error.
+	#[cfg(feature = "share")]
 	pub fn share(&mut self, data: &ShareData, _anchor: Rect) -> Result<(), HostError> {
 		self.shared.share(data)
 	}
@@ -553,6 +566,7 @@ impl Host {
 	/// after the app (the window's initial title). Windows asks no
 	/// permission: when the user turned the app's notifications off, posts
 	/// succeed and show nothing. `Err` when `WinRT` fails.
+	#[cfg(feature = "notifications")]
 	pub fn notify(&mut self, notification: &Notification) -> Result<(), HostError> {
 		let shared = &self.shared;
 		shared
@@ -562,6 +576,7 @@ impl Host {
 
 	/// Removes this window's toast `id` from the screen and the notification
 	/// center; no-op without one.
+	#[cfg(feature = "notifications")]
 	pub fn remove_notification(&mut self, id: &str) {
 		self.shared.toasts.remove(self.shared.hwnd(), id);
 	}
@@ -738,6 +753,7 @@ impl Host {
 	/// Windows: low-level keyboard and mouse hooks on a thread of their own
 	/// (no permission needed); they miss input to elevated windows and the
 	/// secure desktop.
+	#[cfg(feature = "global-input")]
 	pub fn set_input_monitor(&mut self, on: bool) {
 		global_input::set(self.shared.hwnd(), on);
 	}
@@ -749,11 +765,13 @@ impl Host {
 	/// # Errors
 	/// [`HostError::Failed`] when the bytes are not 16-bit PCM WAV or the
 	/// device cannot open or play them.
+	#[cfg(feature = "sound")]
 	pub fn play_sound(&mut self, key: &'static str, sound: crate::Sound) -> Result<(), HostError> {
 		sound::play(self.shared.hwnd(), key, sound)
 	}
 
 	/// Stops what plays under `key` for this window.
+	#[cfg(feature = "sound")]
 	pub fn stop_sound(&mut self, key: &'static str) {
 		sound::stop(self.shared.hwnd(), key);
 	}
@@ -772,6 +790,7 @@ impl Host {
 	/// `WebView2` runtime, [`WebViewEvent::Failed`](crate::WebViewEvent::Failed)
 	/// follows. Every page keeps its data in the app's one `WebView2` user
 	/// data folder (`store` is not honored).
+	#[cfg(feature = "webview")]
 	pub fn create_webview(
 		&mut self,
 		url: &str,
@@ -784,6 +803,7 @@ impl Host {
 	/// No-op: Windows keeps every page in the app's one `WebView2` user data
 	/// folder ([`Self::create_webview`]), and apps offer no erasing of it
 	/// there.
+	#[cfg(feature = "webview")]
 	pub const fn clear_web_data(&mut self, _store: crate::WebStore<'_>) {}
 
 	/// Runs `op` on web view `id`'s page ([`WebCall`](crate::WebCall)),
@@ -795,6 +815,7 @@ impl Host {
 	/// [`WebCall::Eval`](crate::WebCall::Eval) and post no messages, and
 	/// [`WebCall::Credentials`](crate::WebCall::Credentials) answers HTTP
 	/// basic authentication only.
+	#[cfg(feature = "webview-drive")]
 	pub fn webview_call(
 		&mut self,
 		id: WebViewId,
@@ -806,27 +827,32 @@ impl Host {
 
 	/// Shows or hides web view `id`; hiding it gives focus back to the
 	/// window.
+	#[cfg(feature = "webview")]
 	pub fn set_webview_visible(&mut self, id: WebViewId, visible: bool) {
 		self.shared.webviews.set_visible(&self.shared, id, visible);
 	}
 
 	/// Loads `url` in web view `id`.
+	#[cfg(feature = "webview")]
 	pub fn webview_navigate(&mut self, id: WebViewId, url: &str) {
 		self.shared.webviews.navigate(id, url);
 	}
 
 	/// Moves web view `id` through its history, reloads or stops it.
+	#[cfg(feature = "webview")]
 	pub fn webview_go(&mut self, id: WebViewId, nav: WebNav) {
 		self.shared.webviews.go(id, nav);
 	}
 
 	/// Gives web view `id` keyboard focus (`true`), or hands it back to the
 	/// app's surface.
+	#[cfg(feature = "webview")]
 	pub fn focus_webview(&mut self, id: WebViewId, focus: bool) {
 		self.shared.webviews.focus(&self.shared, id, focus);
 	}
 
 	/// Removes web view `id`.
+	#[cfg(feature = "webview")]
 	pub fn destroy_webview(&mut self, id: WebViewId) {
 		self.shared.webviews.destroy(&self.shared, id);
 	}
@@ -838,18 +864,21 @@ impl Host {
 	/// HWND can be neither transformed nor translucent: such a page hides
 	/// ([`webview_transforms`](Self::webview_transforms),
 	/// [`webview_alpha`](Self::webview_alpha)).
+	#[cfg(feature = "webview")]
 	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&crate::WebViewLook>) {
 		self.shared.webviews.update(&self.shared, id, rect, look);
 	}
 
 	/// Stacks the web views in `order`, back to front (`SetWindowPos`);
 	/// views it leaves out go behind.
+	#[cfg(feature = "webview")]
 	pub fn order_webviews(&mut self, order: &[WebViewId]) {
 		self.shared.webviews.order(order);
 	}
 
 	/// Takes a still of web view `id`'s page (`CapturePreview`), delivered
 	/// as [`WebViewEvent::Snapshot`](crate::WebViewEvent::Snapshot).
+	#[cfg(feature = "webview")]
 	pub fn webview_snapshot(&mut self, id: WebViewId) {
 		self.shared.webviews.snapshot(&self.shared, id);
 	}
@@ -858,6 +887,7 @@ impl Host {
 	/// also when there is no such view), or says where it is instead.
 	///
 	/// Windows: `WebView2`'s `DevTools` window (Microsoft Edge's).
+	#[cfg(feature = "webview")]
 	pub fn inspect_webview(&mut self, id: WebViewId) -> Option<crate::WebInspector> {
 		self.shared.webviews.inspect(id)
 	}
@@ -865,16 +895,19 @@ impl Host {
 	/// Whether web views move in the same displayed frame as the app's
 	/// surface: no, child windows move when placed (apps show stills during
 	/// motion).
+	#[cfg(feature = "webview")]
 	pub const fn webviews_in_step(&self) -> bool {
 		false
 	}
 
 	/// Whether a web view can show transformed: no (an HWND).
+	#[cfg(feature = "webview")]
 	pub const fn webview_transforms(&self) -> bool {
 		false
 	}
 
 	/// Whether a web view can show translucent: no (an HWND).
+	#[cfg(feature = "webview")]
 	pub const fn webview_alpha(&self) -> bool {
 		false
 	}

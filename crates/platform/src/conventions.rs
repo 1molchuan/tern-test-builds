@@ -7,7 +7,7 @@
 
 use crate::{EditCommand, Key, Modifiers};
 #[cfg(not(target_os = "ios"))]
-use crate::{MouseButton, Point};
+use crate::{Point, PointerButton};
 
 /// Which platform's keyboard conventions apply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,7 +15,7 @@ pub enum Keymap {
 	/// macOS / iOS: ⌘ is the shortcut modifier, ⌥ moves by words.
 	Apple,
 	/// Windows, Linux, `ChromeOS`: Ctrl is the shortcut modifier (reported as
-	/// [`Modifiers::cmd`], with the Windows/Super key as `ctrl`) and moves by
+	/// [`Modifiers::meta`], with the Windows/Super key as `ctrl`) and moves by
 	/// words.
 	Pc,
 }
@@ -51,7 +51,7 @@ pub struct Held {
 }
 
 impl Held {
-	/// Stencil modifiers under `keymap`: the shortcut key is always `cmd`.
+	/// Stencil modifiers under `keymap`: the shortcut key is always `meta`.
 	/// No side is known ([`Modifiers::right_alt`] stays off).
 	pub const fn modifiers(self, keymap: Keymap) -> Modifiers {
 		match keymap {
@@ -59,14 +59,14 @@ impl Held {
 				shift:     self.shift,
 				ctrl:      self.ctrl,
 				alt:       self.alt,
-				cmd:       self.meta,
+				meta:      self.meta,
 				right_alt: false,
 			},
 			Keymap::Pc => Modifiers {
 				shift:     self.shift,
 				ctrl:      self.meta,
 				alt:       self.alt,
-				cmd:       self.ctrl,
+				meta:      self.ctrl,
 				right_alt: false,
 			},
 		}
@@ -84,14 +84,14 @@ impl Held {
 /// PC clipboard shortcuts when the host has no native Edit-menu handling.
 #[cfg(any(target_os = "linux", target_os = "android", test))]
 pub const fn clipboard_command(key: Key, held: Held) -> Option<EditCommand> {
-	use crate::input::vk;
+	use crate::Code;
 	if held.alt || held.meta {
 		return None;
 	}
 	match (key, held.ctrl, held.shift) {
-		(Key::Char('c' | 'C') | Key::Other(vk::HELP), true, false) => Some(EditCommand::Copy),
+		(Key::Char('c' | 'C') | Key::Other(Code::Insert), true, false) => Some(EditCommand::Copy),
 		(Key::Char('x' | 'X'), true, false) | (Key::Delete, false, true) => Some(EditCommand::Cut),
-		(Key::Char('v' | 'V'), true, false) | (Key::Other(vk::HELP), false, true) => {
+		(Key::Char('v' | 'V'), true, false) | (Key::Other(Code::Insert), false, true) => {
 			Some(EditCommand::Paste)
 		},
 		_ => None,
@@ -273,7 +273,7 @@ pub const fn named_characters(key: Key) -> Option<char> {
 		Key::PageUp => '\u{f72c}',
 		Key::PageDown => '\u{f72d}',
 		Key::Space => ' ',
-		Key::Char(_) | Key::Other(_) => return None,
+		Key::Char(_) | Key::F(_) | Key::Other(_) => return None,
 	})
 }
 
@@ -330,7 +330,7 @@ pub struct Press {
 	/// Where it happened.
 	pub pos:    Point,
 	/// Button pressed.
-	pub button: MouseButton,
+	pub button: PointerButton,
 	/// Click count it was reported with.
 	pub clicks: u32,
 }
@@ -344,7 +344,7 @@ impl Press {
 		last: Option<Self>,
 		time: f64,
 		pos: Point,
-		button: MouseButton,
+		button: PointerButton,
 		limits: MultiClick,
 	) -> Self {
 		let clicks = last
@@ -367,13 +367,13 @@ mod tests {
 
 	#[test]
 	fn pc_clipboard_shortcuts_and_alternatives() {
-		use crate::input::vk;
+		use crate::Code;
 		let shift = Held { shift: true, ..PLAIN };
 		assert_eq!(clipboard_command(Key::Char('c'), CTRL), Some(EditCommand::Copy));
 		assert_eq!(clipboard_command(Key::Char('x'), CTRL), Some(EditCommand::Cut));
 		assert_eq!(clipboard_command(Key::Char('v'), CTRL), Some(EditCommand::Paste));
-		assert_eq!(clipboard_command(Key::Other(vk::HELP), CTRL), Some(EditCommand::Copy));
-		assert_eq!(clipboard_command(Key::Other(vk::HELP), shift), Some(EditCommand::Paste));
+		assert_eq!(clipboard_command(Key::Other(Code::Insert), CTRL), Some(EditCommand::Copy));
+		assert_eq!(clipboard_command(Key::Other(Code::Insert), shift), Some(EditCommand::Paste));
 		assert_eq!(clipboard_command(Key::Delete, shift), Some(EditCommand::Cut));
 		assert_eq!(clipboard_command(Key::Char('c'), shift), None, "Shift+C types a C");
 		assert_eq!(clipboard_command(Key::Char('v'), Held { alt: true, ..CTRL }), None);
@@ -383,11 +383,11 @@ mod tests {
 		let held = Held { ctrl: true, meta: true, ..PLAIN };
 		assert_eq!(held.modifiers(Keymap::Pc), Modifiers {
 			ctrl: true,
-			cmd: true,
+			meta: true,
 			..Modifiers::default()
 		});
 		let super_only = Held { meta: true, ..PLAIN }.modifiers(Keymap::Pc);
-		assert!(super_only.ctrl && !super_only.cmd);
+		assert!(super_only.ctrl && !super_only.meta);
 	}
 
 	#[test]
@@ -488,13 +488,16 @@ mod tests {
 	fn multi_clicks_need_same_button_close_in_time_and_space() {
 		let limits = MultiClick { interval: 0.5, slop: 4.0 };
 		let at = |x| Point { x, y: 0.0 };
-		let first = Press::next(None, 0.0, at(0.0), MouseButton::Left, limits);
-		let second = Press::next(Some(first), 0.4, at(3.0), MouseButton::Left, limits);
-		let third = Press::next(Some(second), 0.8, at(3.0), MouseButton::Left, limits);
+		let first = Press::next(None, 0.0, at(0.0), PointerButton::Primary, limits);
+		let second = Press::next(Some(first), 0.4, at(3.0), PointerButton::Primary, limits);
+		let third = Press::next(Some(second), 0.8, at(3.0), PointerButton::Primary, limits);
 		assert_eq!((first.clicks, second.clicks, third.clicks), (1, 2, 3));
-		assert_eq!(Press::next(Some(third), 1.4, at(3.0), MouseButton::Left, limits).clicks, 1);
-		assert_eq!(Press::next(Some(third), 0.9, at(8.0), MouseButton::Left, limits).clicks, 1);
-		assert_eq!(Press::next(Some(third), 0.9, at(3.0), MouseButton::Right, limits).clicks, 1);
+		assert_eq!(Press::next(Some(third), 1.4, at(3.0), PointerButton::Primary, limits).clicks, 1);
+		assert_eq!(Press::next(Some(third), 0.9, at(8.0), PointerButton::Primary, limits).clicks, 1);
+		assert_eq!(
+			Press::next(Some(third), 0.9, at(3.0), PointerButton::Secondary, limits).clicks,
+			1
+		);
 	}
 
 	#[test]
@@ -502,10 +505,11 @@ mod tests {
 		let clicks = MultiClick { interval: 0.5, slop: 2.0 };
 		let taps = clicks.for_taps();
 		let at = |x| Point { x, y: 0.0 };
-		let first = Press::next(None, 0.0, at(0.0), MouseButton::Left, taps);
-		assert_eq!(Press::next(Some(first), 0.3, at(TAP_SLOP), MouseButton::Left, taps).clicks, 2);
-		assert_eq!(Press::next(Some(first), 0.3, at(TAP_SLOP), MouseButton::Left, clicks).clicks, 1);
-		assert_eq!(Press::next(Some(first), 0.6, at(1.0), MouseButton::Left, taps).clicks, 1);
+		let primary = PointerButton::Primary;
+		let first = Press::next(None, 0.0, at(0.0), primary, taps);
+		assert_eq!(Press::next(Some(first), 0.3, at(TAP_SLOP), primary, taps).clicks, 2);
+		assert_eq!(Press::next(Some(first), 0.3, at(TAP_SLOP), primary, clicks).clicks, 1);
+		assert_eq!(Press::next(Some(first), 0.6, at(1.0), primary, taps).clicks, 1);
 		assert_eq!(MultiClick { slop: 40.0, ..clicks }.for_taps().slop, 40.0);
 	}
 }

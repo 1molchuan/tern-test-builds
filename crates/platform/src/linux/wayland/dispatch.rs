@@ -9,7 +9,7 @@ use wayland_client::{
 	Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop,
 	globals::GlobalListContents,
 	protocol::{
-		wl_buffer::{self, WlBuffer},
+		wl_buffer::WlBuffer,
 		wl_callback::{self, WlCallback},
 		wl_compositor::WlCompositor,
 		wl_keyboard::{self, WlKeyboard},
@@ -32,10 +32,6 @@ use wayland_protocols::{
 		ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1,
 	},
 	wp::{
-		alpha_modifier::v1::client::{
-			wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1,
-			wp_alpha_modifier_v1::WpAlphaModifierV1,
-		},
 		cursor_shape::v1::client::{
 			wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
 			wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
@@ -47,10 +43,6 @@ use wayland_protocols::{
 		idle_inhibit::zv1::client::{
 			zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1,
 			zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
-		},
-		linux_dmabuf::zv1::client::{
-			zwp_linux_buffer_params_v1::{self, ZwpLinuxBufferParamsV1},
-			zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
 		},
 		pointer_gestures::zv1::client::{
 			zwp_pointer_gesture_pinch_v1::{self, ZwpPointerGesturePinchV1},
@@ -88,16 +80,34 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 	zwlr_layer_shell_v1::ZwlrLayerShellV1,
 	zwlr_layer_surface_v1::{self, ZwlrLayerSurfaceV1},
 };
+#[cfg(feature = "webview")]
+use wayland_client::protocol::wl_buffer;
+#[cfg(feature = "webview")]
+use wayland_protocols::wp::{
+	alpha_modifier::v1::client::{
+		wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1,
+		wp_alpha_modifier_v1::WpAlphaModifierV1,
+	},
+	linux_dmabuf::zv1::client::{
+		zwp_linux_buffer_params_v1::{self, ZwpLinuxBufferParamsV1},
+		zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+	},
+};
 
 use super::{Conn, frame::StripOf};
 use crate::{
 	Point, ScrollPhase,
 	linux::{
 		keyboard::{Keyboard, Names, StateFrom},
-		shared::{Axes, Shared, Touch},
-		web::{self, BufferData, WebFrame, WebSurface, engine::TouchPhase},
+		shared::{Axes, Shared},
+		web::engine::TouchPhase,
 		window::Win,
 	},
+};
+#[cfg(feature = "webview")]
+use crate::linux::{
+	shared::Touch,
+	web::{self, BufferData, WebFrame, WebSurface},
 };
 
 /// What the event queue dispatches to.
@@ -152,11 +162,15 @@ delegate_noop!(State: ZwpPointerGesturesV1);
 delegate_noop!(State: XdgSystemBellV1);
 delegate_noop!(State: ignore XdgToplevelIconManagerV1);
 delegate_noop!(State: XdgToplevelIconV1);
+#[cfg(feature = "webview")]
 delegate_noop!(State: ignore ZwpLinuxDmabufV1);
+#[cfg(feature = "webview")]
 delegate_noop!(State: WpAlphaModifierV1);
+#[cfg(feature = "webview")]
 delegate_noop!(State: WpAlphaModifierSurfaceV1);
 delegate_noop!(State: ZwlrLayerShellV1);
 
+#[cfg(feature = "webview")]
 impl Dispatch<WlSurface, WebSurface> for State {
 	fn event(
 		_: &mut Self,
@@ -169,6 +183,7 @@ impl Dispatch<WlSurface, WebSurface> for State {
 	}
 }
 
+#[cfg(feature = "webview")]
 impl Dispatch<WlBuffer, BufferData> for State {
 	fn event(
 		state: &mut Self,
@@ -187,6 +202,7 @@ impl Dispatch<WlBuffer, BufferData> for State {
 	}
 }
 
+#[cfg(feature = "webview")]
 impl Dispatch<ZwpLinuxBufferParamsV1, BufferData> for State {
 	wayland_client::event_created_child!(State, ZwpLinuxBufferParamsV1, [
 		zwp_linux_buffer_params_v1::EVT_CREATED_OPCODE => (WlBuffer, BufferData::new()),
@@ -231,6 +247,7 @@ impl Dispatch<ZwpLinuxBufferParamsV1, BufferData> for State {
 	}
 }
 
+#[cfg(feature = "webview")]
 impl Dispatch<WlCallback, WebFrame> for State {
 	fn event(
 		state: &mut Self,
@@ -631,6 +648,7 @@ impl Dispatch<WlPointer, ()> for State {
 		let wl_seat = &state.wl.seat;
 		match event {
 			wl_pointer::Event::Enter { serial, surface, surface_x, surface_y } => {
+				#[cfg(feature = "webview")]
 				if let Some(at) = web::surface_of(&surface) {
 					let Some(win) = state.window(at.window) else {
 						return;
@@ -864,6 +882,7 @@ impl Dispatch<WlTouch, ()> for State {
 		let seat = &state.shared.seat;
 		match event {
 			wl_touch::Event::Down { serial, surface, id, x, y, .. } => {
+				#[cfg(feature = "webview")]
 				if let Some(at) = web::surface_of(&surface) {
 					let Some(win) = state.window(at.window) else {
 						return;

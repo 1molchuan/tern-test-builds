@@ -1,6 +1,6 @@
 //! Motion and key events as the crate's: fingers and styluses through the
 //! gesture recognizer, the mouse and its wheel as the mouse, keys under the
-//! PC keymap with their evdev scan codes as `kVK_*` codes.
+//! PC keymap with their evdev scan codes as physical codes.
 
 use android_activity::{
 	AndroidApp,
@@ -16,9 +16,8 @@ use super::{
 	ime,
 };
 use crate::{
-	Event, Key, Modifiers, MouseButton, Pointer, PointerKind, ScrollPhase,
+	Code, Event, Key, Modifiers, Pointer, PointerButton, PointerType, ScrollPhase,
 	conventions::{self, Binding, Held, Keymap, MultiClick, Press, TextInput},
-	input::vk,
 	keycodes, menu,
 };
 
@@ -183,12 +182,12 @@ fn key_of(contact: &Contact<'_>) -> usize {
 fn touch(state: &State, contact: &Contact<'_>, time: f64, down: bool) -> Touch {
 	let pos = state.point(contact.x(), contact.y());
 	let kind = match contact.tool_type() {
-		ToolType::Stylus | ToolType::Eraser => PointerKind::Pen,
-		_ => PointerKind::Touch,
+		ToolType::Stylus | ToolType::Eraser => PointerType::Pen,
+		_ => PointerType::Touch,
 	};
 	let clicks = if down {
 		let press =
-			Press::next(state.last_press.get(), time, pos, MouseButton::Left, MULTI_CLICK.for_taps());
+			Press::next(state.last_press.get(), time, pos, PointerButton::Primary, MULTI_CLICK.for_taps());
 		state.last_press.set(Some(press));
 		press.clicks
 	} else {
@@ -215,7 +214,7 @@ fn mouse(
 	let pos = state.point(actor.x(), actor.y());
 	let mods = modifiers(motion.meta_state());
 	let pointer = Pointer {
-		kind:     PointerKind::Mouse,
+		kind:     PointerType::Mouse,
 		id:       1,
 		pressure: 0.0,
 		tilt:     [0.0, 0.0],
@@ -225,13 +224,13 @@ fn mouse(
 	let pressed = buttons_held(motion.button_state());
 	let event = match motion.action() {
 		MotionAction::ButtonPress | MotionAction::Down => {
-			let button = button(motion.action_button()).unwrap_or(MouseButton::Left);
+			let button = button(motion.action_button()).unwrap_or(PointerButton::Primary);
 			let press = Press::next(state.last_press.get(), time, pos, button, MULTI_CLICK);
 			state.last_press.set(Some(press));
 			Event::PointerDown { pos, button, clicks: press.clicks, pointer, mods }
 		},
 		MotionAction::ButtonRelease | MotionAction::Up => {
-			let button = button(motion.action_button()).unwrap_or(MouseButton::Left);
+			let button = button(motion.action_button()).unwrap_or(PointerButton::Primary);
 			Event::PointerUp { pos, button, pointer, mods }
 		},
 		MotionAction::Move | MotionAction::HoverMove | MotionAction::HoverEnter => {
@@ -257,13 +256,13 @@ fn mouse(
 }
 
 /// The mouse button of an Android one.
-const fn button(button: Button) -> Option<MouseButton> {
+const fn button(button: Button) -> Option<PointerButton> {
 	Some(match button {
-		Button::Primary => MouseButton::Left,
-		Button::Secondary => MouseButton::Right,
-		Button::Tertiary => MouseButton::Middle,
-		Button::Back => MouseButton::Back,
-		Button::Forward => MouseButton::Forward,
+		Button::Primary => PointerButton::Primary,
+		Button::Secondary => PointerButton::Secondary,
+		Button::Tertiary => PointerButton::Auxiliary,
+		Button::Back => PointerButton::Back,
+		Button::Forward => PointerButton::Forward,
 		_ => return None,
 	})
 }
@@ -394,10 +393,11 @@ fn stroke(state: &State, stroke: Stroke, mut dispatch: impl FnMut(Event) -> bool
 	}) else {
 		return false;
 	};
-	let (code_vk, us_unshifted) = vk::us_physical(key);
-	let physical = keycodes::from_evdev(scan)
-		.map(keycodes::pc_roles)
-		.or(code_vk);
+	let (us_code, us_unshifted) = key.us_physical();
+	let physical = match keycodes::from_evdev(scan) {
+		Code::Unidentified => us_code,
+		code => keycodes::pc_roles(code),
+	};
 	let unshifted = if meta.shift_on() || meta.caps_lock_on() {
 		None
 	} else {
@@ -412,7 +412,7 @@ fn stroke(state: &State, stroke: Stroke, mut dispatch: impl FnMut(Event) -> bool
 	if !down || consumed {
 		return consumed || code != Keycode::Back;
 	}
-	let chord = vk::latin_key(key, physical);
+	let chord = crate::input::latin_key(key, physical);
 	let command = menu::find_accelerator(&state.menu.borrow(), chord, mods, Keymap::Pc).cloned();
 	if let Some(command) = command {
 		match command {

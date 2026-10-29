@@ -10,9 +10,14 @@
 //! `webkit_web_view_call_async_javascript_function`) taking the call's
 //! arguments as the JSON text [`ARGS`]; it comes back as text tagged by its
 //! first letter, which [`tagged`] reads.
+#![cfg_attr(
+	not(feature = "webview-drive"),
+	allow(dead_code, reason = "only the page drivers use most of it")
+)]
 
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "webview-drive")]
 use crate::WebAnswer;
 
 /// The handler scripts post messages to.
@@ -49,6 +54,7 @@ pub fn eval_body(function: &str) -> String {
 }
 
 /// The answer an [`eval_body`]'s tagged text stands for.
+#[cfg(feature = "webview-drive")]
 pub fn tagged(text: &str) -> Result<WebAnswer, String> {
 	let (tag, rest) = text.split_at(text.chars().next().map_or_default(char::len_utf8));
 	match tag {
@@ -187,6 +193,7 @@ mod tests {
 		assert_eq!(host_of("file:///C:/a.pdf"), None, "an empty host");
 	}
 
+	#[cfg(feature = "webview-drive")]
 	#[test]
 	fn eval_results_decode_by_tag() {
 		assert_eq!(tagged("u"), Ok(WebAnswer::Value(None)));

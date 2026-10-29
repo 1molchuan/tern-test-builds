@@ -4,21 +4,30 @@
 //! Browsers have no file-type registration and don't reveal the default
 //! handler.
 
+#[cfg(feature = "associations")]
 use js_sys::Reflect;
-use wasm_bindgen::{JsCast, JsValue};
+#[cfg(feature = "associations")]
+use wasm_bindgen::JsCast;
+use wasm_bindgen::JsValue;
 
-use super::{share::failed, shared::Shared};
-use crate::{AppIdentity, Associations, Event, HostError};
+#[cfg(feature = "associations")]
+use super::share::failed;
+use super::shared::Shared;
+use crate::Event;
+#[cfg(feature = "associations")]
+use crate::{AppIdentity, Associations, HostError};
 
 /// The query parameter carrying the opened link.
 const PARAMETER: &str = "open-url";
 /// Prefix browsers require of custom schemes.
+#[cfg(feature = "associations")]
 const WEB_PREFIX: &str = "web+";
 
 /// Registers this page (its URL without query or fragment) as the handler of
 /// each scheme. Schemes must start with `web+` ([`HostError::Failed`]
 /// otherwise); file types are [`HostError::Unsupported`]. The browser may ask
 /// the user first.
+#[cfg(feature = "associations")]
 pub fn register(_app: &AppIdentity, associations: &Associations) -> Result<(), HostError> {
 	if !associations.file_types.is_empty() {
 		return Err(HostError::Unsupported);
@@ -43,6 +52,7 @@ pub fn register(_app: &AppIdentity, associations: &Associations) -> Result<(), H
 
 /// Removes this page as the handler of each `web+` scheme where the browser
 /// can (`navigator.unregisterProtocolHandler`); a no-op elsewhere.
+#[cfg(feature = "associations")]
 pub fn unregister(_app: &AppIdentity, associations: &Associations) -> Result<(), HostError> {
 	let navigator = navigator()?;
 	if !has_method(&navigator, "unregisterProtocolHandler") {
@@ -60,6 +70,7 @@ pub fn unregister(_app: &AppIdentity, associations: &Associations) -> Result<(),
 }
 
 /// Always `false`: browsers don't tell pages which handler is the default.
+#[cfg(feature = "associations")]
 #[expect(
 	clippy::missing_const_for_fn,
 	reason = "same signature as the native hosts, which the front end calls without `const`"
@@ -96,6 +107,7 @@ pub fn deliver_launch_url(shared: &Shared) {
 }
 
 /// The page's navigator.
+#[cfg(feature = "associations")]
 fn navigator() -> Result<web_sys::Navigator, HostError> {
 	web_sys::window()
 		.map(|window| window.navigator())
@@ -103,6 +115,7 @@ fn navigator() -> Result<web_sys::Navigator, HostError> {
 }
 
 /// The page URL without query and fragment, with `?open-url=%s`.
+#[cfg(feature = "associations")]
 fn handler_url() -> Result<String, HostError> {
 	let href = web_sys::window()
 		.and_then(|window| window.location().href().ok())
@@ -114,12 +127,14 @@ fn handler_url() -> Result<String, HostError> {
 }
 
 /// Whether `target` has a callable `name`.
+#[cfg(feature = "associations")]
 fn has_method(target: &JsValue, name: &str) -> bool {
 	Reflect::get(target, &JsValue::from_str(name)).is_ok_and(|method| method.is_function())
 }
 
 /// Calls `navigator[name](scheme, url)`; [`HostError::Unsupported`] without
 /// the method, [`HostError::Failed`] when it throws.
+#[cfg(feature = "associations")]
 fn invoke(navigator: &JsValue, name: &str, scheme: &str, url: &str) -> Result<(), HostError> {
 	let method = Reflect::get(navigator, &JsValue::from_str(name))
 		.ok()

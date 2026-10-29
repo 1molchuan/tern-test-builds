@@ -156,6 +156,7 @@ impl crate::Host {
 /// A system notification (Notification Center, Windows toasts, the web
 /// Notification API). Posting one with the same [`id`](Self::id) replaces
 /// it.
+#[cfg(feature = "notifications")]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Notification {
 	/// App-chosen identity: reported when clicked, used to replace or

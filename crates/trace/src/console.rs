@@ -1,5 +1,5 @@
-//! The log in a browser: the console, with `localStorage.STENCIL_LOG` for
-//! directives.
+//! The log in a browser: the console, with `localStorage.STENCIL_LOG` (the
+//! [`Config`]'s variable prefix) for directives.
 
 use std::io::{self, Write};
 
@@ -11,15 +11,16 @@ use tracing_subscriber::{
 };
 use wasm_bindgen::JsValue;
 
-use crate::{Config, LOG_DEFAULT, custom};
+use crate::{Config, custom, log_default, ours};
 
 /// Installs the console subscriber.
 pub fn install(config: Config<'_>) {
-	let custom = custom(stored().as_deref());
+	let var = format!("{}_LOG", config.env);
+	let custom = custom(&var, stored(&var).as_deref());
 	let bad = custom.as_ref().and_then(|c| c.as_ref().err().cloned());
 	let filter = custom
 		.and_then(Result::ok)
-		.unwrap_or_else(|| LOG_DEFAULT.parse().expect("the default directives parse"));
+		.unwrap_or_else(|| log_default(&ours(&config)));
 	let layer = fmt::layer()
 		.with_writer(Console)
 		.with_ansi(false)
@@ -34,12 +35,12 @@ pub fn install(config: Config<'_>) {
 	}
 }
 
-/// `localStorage.STENCIL_LOG`.
-fn stored() -> Option<String> {
+/// `localStorage[var]` (`STENCIL_LOG`).
+fn stored(var: &str) -> Option<String> {
 	web_sys::window()?
 		.local_storage()
 		.ok()??
-		.get_item("STENCIL_LOG")
+		.get_item(var)
 		.ok()?
 }
 

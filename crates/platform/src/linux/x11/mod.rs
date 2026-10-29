@@ -528,6 +528,7 @@ impl Conn {
 
 	/// Starts (`on`) or stops delivering every key down and wheel notch on
 	/// the display as global input (raw `XInput` 2 events on the root).
+	#[cfg(feature = "global-input")]
 	pub fn monitor_input(&self, on: bool) {
 		input::monitor(self.xcb, self.root, on);
 	}

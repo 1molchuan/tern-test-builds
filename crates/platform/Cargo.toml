@@ -1,19 +1,54 @@
 [package]
 name = "stencil-platform"
-description = "Host for Stencil: macOS window (integrated traffic lights, CAMetalLayer view, display link), Win32 window, Wayland toplevels or X11 windows, or a web canvas; input, IME, cursors, clipboard; process profiling (sample, perf, DbgHelp); and the OS primitives the workspace shares (processes, signals, hangups, accounts, private files, paths)."
+description = "Host for Stencil: macOS window (integrated traffic lights, CAMetalLayer view, display link), Win32 window, Wayland toplevels or X11 windows, or a web canvas; input, IME, cursors, clipboard."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 authors.workspace = true
 
+[features]
+default = []
+# Native web views (`Host::create_webview`, `Event::WebView`).
+webview = ["dep:objc2-web-kit", "dep:webview2-com"]
+# Driving web views' pages (`Host::webview_call`, `WebCall`).
+webview-drive = ["webview", "dep:getrandom", "dep:serde_json"]
+# The camera (`camera`).
+camera = ["dep:objc2-av-foundation", "dep:objc2-core-media", "dep:objc2-core-video"]
+# The system's secret store and safe storage (`secrets`).
+secrets = [
+	"dep:aes-gcm",
+	"dep:futures-core",
+	"dep:getrandom",
+	"dep:objc2-security",
+	"dep:pollster",
+	"dep:zbus",
+]
+# The system's spell checker (`spelling`).
+spelling = []
+# The share sheet and share menus (`Host::share`, `MenuItem::Share`).
+share = ["dep:windows-collections"]
+# System notifications (`Host::notify`, `Event::NotificationClicked`).
+notifications = ["dep:objc2-user-notifications"]
+# Playing sounds (`Host::play_sound`).
+sound = ["dep:objc2-avf-audio"]
+# The global input monitor (`Host::set_input_monitor`, `Event::GlobalInput`).
+global-input = []
+# Registering file types and URL schemes with the system (`register_associations`).
+associations = []
+# Status items, notification-area icons and the Dock menu (`Host::set_tray`, `Event::TrayClick`).
+tray = []
+# The user's number and clock formats (`number_format`, `hour12`).
+locale = []
+
 [dependencies]
 flume.workspace = true
 accesskit.workspace = true
 bytemuck.workspace = true
-rustc-demangle.workspace = true
 serde.workspace = true
 stencil-color.workspace = true
 stencil-encoding.workspace = true
+stencil-input.workspace = true
+stencil-sys.workspace = true
 stencil-thread.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
@@ -28,40 +63,37 @@ parking_lot.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 accesskit_macos.workspace = true
-aes-gcm.workspace = true
+aes-gcm = { workspace = true, optional = true }
 block2.workspace = true
 dispatch2.workspace = true
-libc.workspace = true
 objc2.workspace = true
 objc2-app-kit = { workspace = true, features = ["objc2-uniform-type-identifiers"] }
-objc2-avf-audio.workspace = true
+objc2-avf-audio = { workspace = true, optional = true }
 objc2-core-foundation.workspace = true
 objc2-core-graphics.workspace = true
 objc2-foundation.workspace = true
 objc2-quartz-core.workspace = true
-objc2-security.workspace = true
+objc2-security = { workspace = true, optional = true }
 objc2-service-management.workspace = true
-objc2-system-configuration.workspace = true
 objc2-uniform-type-identifiers.workspace = true
-objc2-user-notifications.workspace = true
-objc2-web-kit.workspace = true
+objc2-user-notifications = { workspace = true, optional = true }
+objc2-web-kit = { workspace = true, optional = true }
 stencil-image.workspace = true
 
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2-core-graphics.workspace = true
-aes-gcm.workspace = true
+aes-gcm = { workspace = true, optional = true }
 block2.workspace = true
 dispatch2.workspace = true
-libc.workspace = true
 objc2.workspace = true
-objc2-av-foundation.workspace = true
+objc2-av-foundation = { workspace = true, optional = true }
 objc2-core-foundation.workspace = true
-objc2-core-media.workspace = true
-objc2-core-video.workspace = true
+objc2-core-media = { workspace = true, optional = true }
+objc2-core-video = { workspace = true, optional = true }
 objc2-foundation.workspace = true
 objc2-quartz-core.workspace = true
-objc2-security.workspace = true
-objc2-user-notifications.workspace = true
+objc2-security = { workspace = true, optional = true }
+objc2-user-notifications = { workspace = true, optional = true }
 stencil-image.workspace = true
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
@@ -69,28 +101,25 @@ stencil-gfx.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 accesskit_windows.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, optional = true }
 stencil-image.workspace = true
 windows.workspace = true
-windows-collections.workspace = true
+windows-collections = { workspace = true, optional = true }
 windows-core.workspace = true
 windows-sys = { workspace = true, features = [
 	"Win32_Media",
 	"Win32_Media_Audio",
-	"Win32_NetworkManagement_IpHelper",
-	"Win32_NetworkManagement_Ndis",
-	"Win32_Networking_WinSock",
 	"Win32_UI_Accessibility",
 ] }
-webview2-com.workspace = true
+webview2-com = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-aes-gcm.workspace = true
+aes-gcm = { workspace = true, optional = true }
 encoding_rs.workspace = true
-futures-core.workspace = true
-getrandom.workspace = true
+futures-core = { workspace = true, optional = true }
+getrandom = { workspace = true, optional = true }
 libc.workspace = true
-pollster.workspace = true
+pollster = { workspace = true, optional = true }
 stencil-image.workspace = true
 wayland-client.workspace = true
 wayland-cursor.workspace = true
@@ -98,7 +127,7 @@ wayland-protocols.workspace = true
 wayland-protocols-wlr.workspace = true
 x11rb.workspace = true
 xkbcommon-dl.workspace = true
-zbus.workspace = true
+zbus = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity.workspace = true
@@ -113,6 +142,10 @@ js-sys.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 web-sys.workspace = true
+
+[[example]]
+name = "window"
+required-features = ["tray"]
 
 [lints]
 workspace = true

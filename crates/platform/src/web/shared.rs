@@ -22,10 +22,11 @@ use super::{
 	events::Gesture,
 	host::Host,
 	menu::{PendingPopup, Popup},
-	notify::{self, Notifications},
 	system::{self, System},
 	webview::WebViews,
 };
+#[cfg(feature = "notifications")]
+use super::notify::{self, Notifications};
 use crate::{
 	App, Cursor, Event, FrameTime, Point, Rect, Size,
 	conventions::{Keymap, Press},
@@ -212,6 +213,7 @@ pub struct Shared {
 	/// Open file chooser and message boxes.
 	pub dialogs:             Dialogs,
 	/// Posted notifications.
+	#[cfg(feature = "notifications")]
 	pub notifications:       Notifications,
 	/// The app's web views (frames over the canvas).
 	pub webviews:            WebViews,
@@ -277,7 +279,7 @@ impl Shared {
 			size: Cell::new(Size::default()),
 			scale: Cell::new(1.0),
 			delivered: Cell::new(None),
-			cursor: Cell::new(Cursor::Arrow),
+			cursor: Cell::new(Cursor::Default),
 			typing_hidden: Cell::new(false),
 			mouse_at: Cell::new(None),
 			caret: Cell::new(None),
@@ -305,6 +307,7 @@ impl Shared {
 			drag: Drag::default(),
 			system: System::default(),
 			dialogs: Dialogs::default(),
+			#[cfg(feature = "notifications")]
 			notifications: Notifications::default(),
 			webviews: WebViews::default(),
 			event_time: Cell::new(None),
@@ -682,7 +685,7 @@ impl Shared {
 			let _ = self
 				.canvas
 				.style()
-				.set_property("cursor", Cursor::Hidden.keyword());
+				.set_property("cursor", Cursor::None.name());
 		}
 	}
 
@@ -847,6 +850,7 @@ impl Shared {
 		drag::unmount(self);
 		system::release(self);
 		dialog::unmount(self);
+		#[cfg(feature = "notifications")]
 		notify::unmount(self);
 		self.webviews.unmount();
 		let _ = self.canvas.remove_attribute("title");
@@ -861,7 +865,7 @@ impl Shared {
 /// (the browser draws it at the display's scale), falling back to `grab`.
 fn css_cursor(cursor: Cursor) -> Cow<'static, str> {
 	let Cursor::Rotate(degrees) = cursor else {
-		return Cow::Borrowed(cursor.keyword());
+		return Cow::Borrowed(cursor.name());
 	};
 	// The URL's own escapes: `%` (in the filter's region) and `#`.
 	let svg = crate::rotate_cursor::svg(degrees)
@@ -870,7 +874,7 @@ fn css_cursor(cursor: Cursor) -> Cow<'static, str> {
 	let hotspot = crate::rotate_cursor::HOTSPOT;
 	Cow::Owned(format!(
 		"url(\"data:image/svg+xml,{svg}\") {hotspot} {hotspot}, {}",
-		cursor.keyword()
+		cursor.name()
 	))
 }
 

@@ -11,9 +11,8 @@ use objc2_app_kit::{
 use objc2_foundation::{NSString, NSUInteger};
 
 use crate::{
-	EditCommand, Event, Key, Modifiers, MouseButton, Pointer, PointerKind, ScrollPhase,
-	SwipeDirection,
-	input::{LINE_PIXELS, vk},
+	Code, EditCommand, Event, Key, Modifiers, Pointer, PointerButton, PointerType, ScrollPhase,
+	SwipeDirection, input::LINE_PIXELS, keycodes, keycodes::vk,
 };
 
 /// `NX_DEVICERALTKEYMASK`: the device-dependent bit of the right Option key
@@ -51,18 +50,18 @@ pub const fn modifiers(flags: NSEventModifierFlags) -> Modifiers {
 		shift:     flags.contains(NSEventModifierFlags::Shift),
 		ctrl:      flags.contains(NSEventModifierFlags::Control),
 		alt:       flags.contains(NSEventModifierFlags::Option),
-		cmd:       flags.contains(NSEventModifierFlags::Command),
+		meta:      flags.contains(NSEventModifierFlags::Command),
 		right_alt: flags.contains(NSEventModifierFlags::Option) && flags.0 & DEVICE_RIGHT_ALT != 0,
 	}
 }
 
 /// The button of an `otherMouse…` event: AppKit numbers the middle button 2
 /// and the back and forward side buttons 3 and 4; `None` past those.
-pub fn other_button(event: &NSEvent) -> Option<MouseButton> {
+pub fn other_button(event: &NSEvent) -> Option<PointerButton> {
 	match event.buttonNumber() {
-		2 => Some(MouseButton::Middle),
-		3 => Some(MouseButton::Back),
-		4 => Some(MouseButton::Forward),
+		2 => Some(PointerButton::Auxiliary),
+		3 => Some(PointerButton::Back),
+		4 => Some(PointerButton::Forward),
 		_ => None,
 	}
 }
@@ -119,7 +118,7 @@ pub fn pointer(event: &NSEvent) -> Pointer {
 	};
 	let device = event.deviceID();
 	Pointer {
-		kind: PointerKind::Pen,
+		kind: PointerType::Pen,
 		id: pen_id(device),
 		pressure,
 		tilt,
@@ -165,7 +164,7 @@ pub const fn scroll_phase(phase: NSEventPhase) -> ScrollPhase {
 	} else if phase.contains(NSEventPhase::Cancelled) {
 		ScrollPhase::Canceled
 	} else if phase.contains(NSEventPhase::MayBegin) {
-		ScrollPhase::MayBegin
+		ScrollPhase::Began
 	} else {
 		ScrollPhase::None
 	}
@@ -179,27 +178,26 @@ pub fn scroll_delta(event: &NSEvent) -> (f64, f64, bool) {
 }
 
 /// Logical key for a key event: named keys by key code, printable keys by
-/// `charactersIgnoringModifiers`, everything else as [`Key::Other`].
-fn key_for(event: &NSEvent) -> Key {
-	let code = event.keyCode();
+/// `charactersIgnoringModifiers`, everything else by its [`Code`].
+fn key_for(event: &NSEvent, code: Code) -> Key {
 	match code {
-		vk::RETURN | vk::KEYPAD_ENTER => return Key::Enter,
-		vk::ESCAPE => return Key::Escape,
-		vk::TAB => return Key::Tab,
-		vk::DELETE => return Key::Backspace,
-		vk::FORWARD_DELETE => return Key::Delete,
-		vk::LEFT => return Key::Left,
-		vk::RIGHT => return Key::Right,
-		vk::UP => return Key::Up,
-		vk::DOWN => return Key::Down,
-		vk::HOME => return Key::Home,
-		vk::END => return Key::End,
-		vk::PAGE_UP => return Key::PageUp,
-		vk::PAGE_DOWN => return Key::PageDown,
-		vk::SPACE => return Key::Space,
+		Code::Enter | Code::NumpadEnter => return Key::Enter,
+		Code::Escape => return Key::Escape,
+		Code::Tab => return Key::Tab,
+		Code::Backspace => return Key::Backspace,
+		Code::Delete => return Key::Delete,
+		Code::ArrowLeft => return Key::Left,
+		Code::ArrowRight => return Key::Right,
+		Code::ArrowUp => return Key::Up,
+		Code::ArrowDown => return Key::Down,
+		Code::Home => return Key::Home,
+		Code::End => return Key::End,
+		Code::PageUp => return Key::PageUp,
+		Code::PageDown => return Key::PageDown,
+		Code::Space => return Key::Space,
 		_ => {},
 	}
-	printable(event.charactersIgnoringModifiers()).map_or(Key::Other(code), Key::Char)
+	printable(event.charactersIgnoringModifiers()).map_or(Key::from(code), Key::Char)
 }
 
 /// The first character of `chars` when it is a printable key's: control
@@ -227,9 +225,10 @@ pub const fn modifier_key_down(code: u16, flags: NSEventModifierFlags) -> bool {
 
 /// Builds the [`Event::Key`] for a key-down or key-up `NSEvent`.
 pub fn key_event(event: &NSEvent, down: bool) -> Event {
+	let code = keycodes::from_mac(event.keyCode());
 	Event::Key {
-		key: key_for(event),
-		code: Some(event.keyCode()),
+		key: key_for(event, code),
+		code,
 		// Not `charactersIgnoringModifiers`, which keeps Shift (and acts
 		// differently under Control): the key's own character.
 		unshifted: printable(event.charactersByApplyingModifiers(NSEventModifierFlags::empty())),
@@ -306,7 +305,7 @@ pub fn unbound_command(event: &NSEvent) -> Option<EditCommand> {
 
 /// [`unbound_command`] of key code `code` with `mods` held.
 const fn unbound(code: u16, mods: Modifiers) -> Option<EditCommand> {
-	if code == vk::FORWARD_DELETE && mods.cmd && !mods.alt && !mods.ctrl {
+	if code == vk::FORWARD_DELETE && mods.meta && !mods.alt && !mods.ctrl {
 		Some(EditCommand::DeleteToLineEnd)
 	} else {
 		None
@@ -351,7 +350,7 @@ mod tests {
 
 	#[test]
 	fn command_forward_delete_deletes_to_the_line_end() {
-		let cmd = Modifiers { cmd: true, ..Modifiers::default() };
+		let cmd = Modifiers { meta: true, ..Modifiers::default() };
 		assert_eq!(unbound(vk::FORWARD_DELETE, cmd), Some(EditCommand::DeleteToLineEnd));
 		let alt_cmd = Modifiers { alt: true, ..cmd };
 		assert_eq!(unbound(vk::FORWARD_DELETE, alt_cmd), None);

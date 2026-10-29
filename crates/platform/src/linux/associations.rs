@@ -5,14 +5,16 @@
 //! [`OPEN_FILE_FLAG`]; `xdg-mime` makes it the default for each scheme, and
 //! `update-desktop-database` refreshes the handler cache when present.
 //!
-//! A [terminal](crate::Associations::terminal)'s launcher entry runs the
+//! The launcher entry declares the app's
+//! [categories](crate::DesktopEntry::categories). A terminal emulator's
+//! (one with a [command flag](crate::DesktopEntry::command_flag)) runs the
 //! executable alone (KDE runs the chosen terminal's `Exec` as a shell
-//! command line, field codes and all) and declares it a `TerminalEmulator`
-//! taking `-e COMMAND` ([`TERMINAL_KEYS`]), which KDE's and Cinnamon's
-//! default-terminal settings and `xdg-terminal-exec` list; its file types
-//! and folders move to a hidden entry. An XFCE helper
-//! (`$XDG_DATA_HOME/xfce4/helpers`) lists it among XFCE's preferred
-//! terminals. File managers start the chosen terminal in the folder.
+//! command line, field codes and all) and declares the flag
+//! (`X-TerminalArgExec`), which KDE's and Cinnamon's default-terminal
+//! settings and `xdg-terminal-exec` read; its file types and folders move to
+//! a hidden entry. An XFCE helper (`$XDG_DATA_HOME/xfce4/helpers`) lists it
+//! among XFCE's preferred terminals. File managers start the chosen terminal
+//! in the folder.
 //!
 //! [Folders](crate::Associations::folders) add [`FOLDER_MIME`] to the file
 //! entry, which file managers list under "Open With", but only while the
@@ -25,39 +27,45 @@
 //! which the entries name as `Icon=` (and `StartupWMClass=`, the Wayland
 //! app id, so docks match windows to the entry).
 
+#[cfg(feature = "associations")]
 use std::{
 	fmt::Write as _,
 	path::{Path, PathBuf},
 	process::{Command, Stdio},
 };
 
-use crate::{AppIdentity, Associations, HostError, OPEN_FILE_FLAG, OPEN_URL_FLAG, user::Env};
+#[cfg(feature = "associations")]
+use stencil_sys::user::Env;
+
+#[cfg(feature = "associations")]
+use crate::{AppIdentity, Associations, HostError, OPEN_FILE_FLAG, OPEN_URL_FLAG};
 
 /// The media type of folders.
+#[cfg(feature = "associations")]
 const FOLDER_MIME: &str = "inode/directory";
-
-/// What a terminal's launcher entry adds: the categories desktops find
-/// terminals by, and the flag preceding a command (`xdg-terminal-exec`).
-const TERMINAL_KEYS: &str = "Categories=System;TerminalEmulator;\nX-TerminalArgExec=-e\n";
 
 /// Sizes of the `hicolor` theme's fixed-size app icon directories the
 /// app's PNGs fill.
+#[cfg(feature = "associations")]
 const THEME_SIZES: [u32; 7] = [16, 32, 48, 64, 128, 256, 512];
 
 /// `$XDG_DATA_HOME`.
+#[cfg(feature = "associations")]
 fn data_home() -> Result<PathBuf, HostError> {
-	crate::user::Env::current()
+	stencil_sys::user::Env::current()
 		.data_home()
 		.ok_or_else(|| HostError::Failed(String::from("no home directory")))
 }
 
 /// `$XDG_DATA_HOME/applications`.
+#[cfg(feature = "associations")]
 fn applications() -> Result<PathBuf, HostError> {
 	Ok(data_home()?.join("applications"))
 }
 
 /// Where the `size`-pixel icon of `app` goes in the `hicolor` theme at
 /// `theme`.
+#[cfg(feature = "associations")]
 fn icon_path(theme: &Path, app: &AppIdentity, size: u32) -> PathBuf {
 	theme
 		.join(format!("{size}x{size}"))
@@ -67,6 +75,7 @@ fn icon_path(theme: &Path, app: &AppIdentity, size: u32) -> PathBuf {
 
 /// Writes the app's PNGs into the user's `hicolor` theme and refreshes
 /// the icon caches (when their tools exist).
+#[cfg(feature = "associations")]
 fn install_icons(app: &AppIdentity) -> Result<(), HostError> {
 	let Some(icon) = app.icon else {
 		return Ok(());
@@ -87,6 +96,7 @@ fn install_icons(app: &AppIdentity) -> Result<(), HostError> {
 }
 
 /// Removes the app's PNGs from the user's `hicolor` theme.
+#[cfg(feature = "associations")]
 fn remove_icons(app: &AppIdentity) -> Result<(), HostError> {
 	let theme = data_home()?.join("icons/hicolor");
 	let mut removed = false;
@@ -108,6 +118,7 @@ fn remove_icons(app: &AppIdentity) -> Result<(), HostError> {
 /// Best effort: rebuilds the GTK icon cache of `theme` and tells the
 /// desktop the icons changed. A failing or missing tool leaves the old
 /// cache, which GTK ignores once the theme directory is newer.
+#[cfg(feature = "associations")]
 fn refresh_icons(theme: &Path) {
 	if let Err(err) = tool("gtk-update-icon-cache", &["-f", "-t", &theme.to_string_lossy()]) {
 		tracing::warn!(error = %err, "cannot refresh the GTK icon cache");
@@ -120,6 +131,7 @@ fn refresh_icons(theme: &Path) {
 /// The desktop entry names of `app`, as each runs one command line: for
 /// URLs, the launcher (which opens files too, unless the app is a
 /// terminal), and a terminal's hidden one for files.
+#[cfg(feature = "associations")]
 fn entries(app: &AppIdentity) -> [String; 3] {
 	[
 		format!("{}.url.desktop", app.id),
@@ -130,6 +142,7 @@ fn entries(app: &AppIdentity) -> [String; 3] {
 
 /// Where a terminal's XFCE helper goes under data directory `data`
 /// (`$XDG_DATA_HOME`): `xfce4/helpers/<app id>.desktop`.
+#[cfg(feature = "associations")]
 fn xfce_helper(data: &Path, app: &AppIdentity) -> PathBuf {
 	data
 		.join("xfce4/helpers")
@@ -154,6 +167,7 @@ pub(super) fn quoted(arg: &str) -> String {
 }
 
 /// `arg` single-quoted for a POSIX shell (`'it'\''s'`).
+#[cfg(feature = "associations")]
 fn shell_quoted(arg: &str) -> String {
 	format!("'{}'", arg.replace('\'', r"'\''"))
 }
@@ -161,6 +175,7 @@ fn shell_quoted(arg: &str) -> String {
 /// A desktop entry for `app` running `exec` for `mime_types` (each
 /// followed by `;`; none: no `MimeType`); `hidden` keeps it out of
 /// launchers.
+#[cfg(feature = "associations")]
 fn desktop_entry(app: &AppIdentity, exec: &str, mime_types: &str, hidden: bool) -> String {
 	let mut entry = format!("[Desktop Entry]\nType=Application\nName={}\nExec={exec}\n", app.name);
 	if !mime_types.is_empty() {
@@ -179,6 +194,7 @@ fn desktop_entry(app: &AppIdentity, exec: &str, mime_types: &str, hidden: bool) 
 
 /// Runs `program` with `args`, ignoring a missing tool; the tool's
 /// complaint when it fails.
+#[cfg(feature = "associations")]
 fn tool(program: &str, args: &[&str]) -> Result<(), HostError> {
 	let started = std::time::Instant::now();
 	match Command::new(program)
@@ -219,16 +235,35 @@ fn tool(program: &str, args: &[&str]) -> Result<(), HostError> {
 	}
 }
 
+/// Appends the launcher keys of `app`'s desktop entry to `entry`: its
+/// categories and, for a terminal emulator, its command flag.
+#[cfg(feature = "associations")]
+fn launcher_keys(entry: &mut String, app: &AppIdentity) {
+	let desktop = &app.bundle.desktop;
+	if !desktop.categories.is_empty() {
+		entry.push_str("Categories=");
+		for category in desktop.categories {
+			entry.push_str(category);
+			entry.push(';');
+		}
+		entry.push('\n');
+	}
+	if let Some(flag) = desktop.command_flag {
+		let _ = writeln!(entry, "X-TerminalArgExec={flag}");
+	}
+}
+
 /// The XFCE helper listing terminal `app` (run as `exe`, shell-quoted)
 /// among XFCE's preferred terminals: Thunar's "Open Terminal Here" runs
-/// it in the folder, and a command goes after `-e` as one argument.
-fn xfce_helper_entry(app: &AppIdentity, exe: &str) -> String {
+/// it in the folder, and a command goes after `flag` as one argument.
+#[cfg(feature = "associations")]
+fn xfce_helper_entry(app: &AppIdentity, exe: &str, flag: &str) -> String {
 	let name = &app.name;
 	let mut entry = [
 		String::from("[Desktop Entry]\nType=X-XFCE-Helper\n"),
 		format!("Name={name}\nX-XFCE-Category=TerminalEmulator\n"),
 		format!("X-XFCE-Commands={exe};\n"),
-		format!("X-XFCE-CommandsWithParameter={exe} -e \"%s\";\n"),
+		format!("X-XFCE-CommandsWithParameter={exe} {flag} \"%s\";\n"),
 	]
 	.concat();
 	if app.icon.is_some() {
@@ -240,6 +275,7 @@ fn xfce_helper_entry(app: &AppIdentity, exe: &str) -> String {
 
 /// The files [`register`] writes for `associations` run from this
 /// executable ([`files`]).
+#[cfg(feature = "associations")]
 fn written(
 	app: &AppIdentity,
 	associations: &Associations,
@@ -254,6 +290,7 @@ fn written(
 /// contents): the URL entry for schemes; the launcher opening file types and
 /// folders, or for a terminal the launcher, a hidden entry opening them and
 /// the XFCE helper.
+#[cfg(feature = "associations")]
 fn files(
 	app: &AppIdentity,
 	associations: &Associations,
@@ -283,16 +320,18 @@ fn files(
 		.collect();
 	let opens = !associations.file_types.is_empty() || folders;
 	let open_exec = format!("{exec} {OPEN_FILE_FLAG} %f");
-	if associations.terminal {
+	if let Some(flag) = app.bundle.desktop.command_flag {
 		let mut launcher = desktop_entry(app, &exec, "", false);
-		launcher.push_str(TERMINAL_KEYS);
+		launcher_keys(&mut launcher, app);
 		written.push((dir.join(app_entry), launcher));
 		if opens {
 			written.push((dir.join(open_entry), desktop_entry(app, &open_exec, &mimes, true)));
 		}
-		written.push((xfce_helper(data, app), xfce_helper_entry(app, &shell_quoted(exe))));
+		written.push((xfce_helper(data, app), xfce_helper_entry(app, &shell_quoted(exe), flag)));
 	} else if opens {
-		written.push((dir.join(app_entry), desktop_entry(app, &open_exec, &mimes, false)));
+		let mut launcher = desktop_entry(app, &open_exec, &mimes, false);
+		launcher_keys(&mut launcher, app);
+		written.push((dir.join(app_entry), launcher));
 	}
 	written
 }
@@ -302,6 +341,7 @@ fn files(
 /// desktop entry, in any `mimeapps.list` (or legacy `defaults.list`) of the
 /// configuration and data directories, desktop-specific ones
 /// (`<desktop>-mimeapps.list`) included.
+#[cfg(feature = "associations")]
 fn folders_have_default(env: Env) -> bool {
 	let dirs = |var: &str, default: &str| -> Vec<PathBuf> {
 		let list = env.var(var).unwrap_or_else(|| default.into());
@@ -346,6 +386,7 @@ fn folders_have_default(env: Env) -> bool {
 
 /// The desktop entry ids `text` (a `mimeapps.list`) names as `mime`'s
 /// default applications, in order.
+#[cfg(feature = "associations")]
 fn defaults<'a>(text: &'a str, mime: &str) -> Vec<&'a str> {
 	let mut section = "";
 	for line in text.lines().map(str::trim) {
@@ -367,6 +408,7 @@ fn defaults<'a>(text: &'a str, mime: &str) -> Vec<&'a str> {
 
 /// See [`crate::associations::is_current`]: every file [`register`] would
 /// write is there with the same contents.
+#[cfg(feature = "associations")]
 pub fn is_current(app: &AppIdentity, associations: &Associations) -> bool {
 	written(app, associations).is_ok_and(|written| {
 		written
@@ -377,6 +419,7 @@ pub fn is_current(app: &AppIdentity, associations: &Associations) -> bool {
 
 /// Installs the app's icon, writes its desktop entries (and a terminal's
 /// XFCE helper) and makes it the default handler of its schemes.
+#[cfg(feature = "associations")]
 pub fn register(app: &AppIdentity, associations: &Associations) -> Result<(), HostError> {
 	install_icons(app)?;
 	let failed = |err: std::io::Error| HostError::Failed(err.to_string());
@@ -396,6 +439,7 @@ pub fn register(app: &AppIdentity, associations: &Associations) -> Result<(), Ho
 
 /// Removes the app's desktop entries (the schemes' defaults fall back to
 /// the desktop's choice), its XFCE helper and its icon.
+#[cfg(feature = "associations")]
 pub fn unregister(app: &AppIdentity, _associations: &Associations) -> Result<(), HostError> {
 	remove_icons(app)?;
 	let dir = applications()?;
@@ -412,6 +456,7 @@ pub fn unregister(app: &AppIdentity, _associations: &Associations) -> Result<(),
 }
 
 /// Whether `xdg-mime` names the app's URL entry as `scheme`'s handler.
+#[cfg(feature = "associations")]
 pub fn is_default_for_scheme(app: &AppIdentity, scheme: &str) -> bool {
 	let [url_entry, ..] = entries(app);
 	Command::new("xdg-mime")
@@ -422,7 +467,7 @@ pub fn is_default_for_scheme(app: &AppIdentity, scheme: &str) -> bool {
 		.is_ok_and(|output| String::from_utf8_lossy(&output.stdout).trim() == url_entry)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "associations"))]
 mod tests {
 	use super::*;
 
@@ -439,8 +484,7 @@ mod tests {
 			id:     String::from("so.stencil.tern"),
 			name:   String::from("Tern"),
 			icon:   Some(&ICON),
-			usage:  &[],
-			agents: &[],
+			bundle: crate::BundleConfig::DEFAULT,
 		};
 		assert_eq!(
 			desktop_entry(&app, "\"/bin/tern\" --open-url %u", "x-scheme-handler/tern;", true),
@@ -460,14 +504,20 @@ mod tests {
 
 	#[test]
 	fn a_terminal_launches_bare_and_opens_files_from_a_hidden_entry() {
-		let app = AppIdentity {
+		let terminal = crate::BundleConfig {
+			desktop: crate::DesktopEntry {
+				categories:   &["System", "TerminalEmulator"],
+				command_flag: Some("-e"),
+			},
+			..crate::BundleConfig::DEFAULT
+		};
+		let mut app = AppIdentity {
 			id:     String::from("so.stencil.tern"),
 			name:   String::from("Tern"),
 			icon:   None,
-			usage:  &[],
-			agents: &[],
+			bundle: terminal,
 		};
-		let mut associations = Associations {
+		let associations = Associations {
 			file_types: vec![crate::FileType {
 				name:       String::from("Markdown"),
 				extensions: vec![String::from("md")],
@@ -477,12 +527,11 @@ mod tests {
 				icon:       None,
 			}],
 			folders: true,
-			terminal: true,
 			..Associations::default()
 		};
 		let data = Path::new("/home/me/.local/share");
-		let layout = |associations: &Associations, folders: bool| {
-			files(&app, associations, "/opt/tern/tern", folders, data)
+		let layout = |app: &AppIdentity, associations: &Associations, folders: bool| {
+			files(app, associations, "/opt/tern/tern", folders, data)
 		};
 		let text = |files: &[(PathBuf, String)], name: &str| {
 			files
@@ -490,7 +539,7 @@ mod tests {
 				.find(|(path, _)| path.ends_with(name))
 				.map_or_else(|| panic!("no {name}"), |(_, text)| text.clone())
 		};
-		let terminal = layout(&associations, true);
+		let terminal = layout(&app, &associations, true);
 		assert_eq!(terminal.len(), 3, "launcher, file entry, XFCE helper");
 		// KDE runs a terminal's Exec as a shell line: no field codes in it.
 		let launcher = text(&terminal, "applications/so.stencil.tern.desktop");
@@ -510,15 +559,18 @@ mod tests {
 			"{helper}"
 		);
 		// Without folders' default, folders stay out of the file entry.
-		let open = text(&layout(&associations, false), "so.stencil.tern.open.desktop");
+		let open = text(&layout(&app, &associations, false), "so.stencil.tern.open.desktop");
 		assert!(open.contains("\nMimeType=text/markdown;\n"), "{open}");
-		// Any other app's launcher opens its files itself.
-		associations.terminal = false;
-		let plain = layout(&associations, true);
+		// Any other app's launcher opens its files itself, declaring its own
+		// categories.
+		app.bundle.desktop = crate::DesktopEntry { categories: &["Office"], command_flag: None };
+		let plain = layout(&app, &associations, true);
 		assert_eq!(plain.len(), 1);
 		let launcher = text(&plain, "applications/so.stencil.tern.desktop");
 		assert!(launcher.contains("--open-file %f\nMimeType=text/markdown;inode/directory;\n"));
+		assert!(launcher.contains("\nCategories=Office;\n"), "{launcher}");
 		assert!(!launcher.contains("TerminalEmulator"), "{launcher}");
+		assert!(!launcher.contains("X-TerminalArgExec"), "{launcher}");
 	}
 
 	#[test]

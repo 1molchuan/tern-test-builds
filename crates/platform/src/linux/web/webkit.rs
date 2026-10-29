@@ -600,6 +600,30 @@ unsafe fn insert_text(api: &Api, view: *mut c_void, text: &CStr) {
 	}
 }
 
+/// `text` as a JSON (and JavaScript) string literal.
+pub fn json_string(text: &str) -> String {
+	let mut out = String::with_capacity(text.len() + 2);
+	out.push('"');
+	for c in text.chars() {
+		match c {
+			'"' => out.push_str("\\\""),
+			'\\' => out.push_str("\\\\"),
+			'\n' => out.push_str("\\n"),
+			'\r' => out.push_str("\\r"),
+			'\t' => out.push_str("\\t"),
+			'\u{2028}' => out.push_str("\\u2028"),
+			'\u{2029}' => out.push_str("\\u2029"),
+			c if u32::from(c) < 0x20 => {
+				use std::fmt::Write as _;
+				let _ = write!(out, "\\u{:04x}", u32::from(c));
+			},
+			c => out.push(c),
+		}
+	}
+	out.push('"');
+	out
+}
+
 /// `bytes` in base64 with padding (what a script's `atob` reads).
 fn base64(bytes: &[u8]) -> String {
 	/// The digits.
@@ -844,7 +868,7 @@ unsafe extern "C" fn on_history(
 
 #[cfg(test)]
 mod tests {
-	use super::base64;
+	use super::{base64, json_string};
 
 	#[test]
 	fn base64_pads_like_atob_reads() {
@@ -854,5 +878,10 @@ mod tests {
 		assert_eq!(base64(b"foo"), "Zm9v");
 		assert_eq!(base64(b"foobar"), "Zm9vYmFy");
 		assert_eq!(base64(&[0xff, 0xfe, 0x00]), "//4A");
+	}
+
+	#[test]
+	fn json_strings_escape_what_json_must() {
+		assert_eq!(json_string("a\"b\\c\n\u{1}\u{2028}"), r#""a\"b\\c\n\u0001\u2028""#);
 	}
 }

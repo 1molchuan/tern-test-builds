@@ -40,7 +40,7 @@ struct Inbox {
 static INBOX: Mutex<Inbox> = Mutex::new(Inbox { pending: Vec::new(), wake: None });
 
 /// Claims the single-instance lock named `id` (a reverse-DNS app id such as
-/// `so.stencil.example`).
+/// `com.example.app`).
 ///
 /// Returns `true` in the primary instance (call it
 /// before [`run`](crate::run)); in a later launch it forwards `args` (this

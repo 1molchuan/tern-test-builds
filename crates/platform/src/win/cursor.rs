@@ -5,7 +5,7 @@ use std::{cell::RefCell, collections::HashMap};
 
 use windows_sys::Win32::UI::WindowsAndMessaging::HICON;
 
-use super::tray::cursor_from_pixels;
+use super::icon::cursor_from_pixels;
 use crate::rotate_cursor;
 
 /// The rotate cursor turned `degrees` for a window `scale` px per point,

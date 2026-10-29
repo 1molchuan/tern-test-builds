@@ -216,18 +216,18 @@
 //! WebKitGTK's in a window of its own, WPE WebKit's as a page served by its
 //! inspector server; iOS and the web point the user elsewhere.
 //!
+//! The services beyond the core windowing host are cargo features, none on
+//! by default, each adding its `Host` methods, types and `Event` variants:
+//! `webview` (web views), `webview-drive` (driving their pages), `camera`,
+//! `secrets`, `spelling`, `share`, `notifications`, `sound`, `global-input`
+//! (the global input monitor), `associations` (registering file types and
+//! URL schemes), `tray` (tray icons and the Dock menu) and `locale` (number
+//! and clock formats).
+//!
 //! Everything happens on the main thread; the app receives a [`Host`] handle
-//! in every callback. The exceptions need no [`Host`] and run on any
-//! thread: [`trash`] (and [`untrash`]), the file system [`watch`]es, which
-//! deliver on threads of their own, the [`user`]'s ids, account, name, host
-//! and directories, the Windows [`console`] of a GUI-subsystem program, and the
-//! process's open-file limit on Unix ([`open_files`]). So do the system
-//! primitives the workspace's crates share rather than each spelling them:
-//! other [`process`]es (signals, exits, sessions), Unix [`signal`]s as
-//! events and the terminal going away ([`hangup`]), [`errno`], owner-only
-//! files, unfollowed opens and symlinks ([`fs`]), descriptor flags ([`fd`]),
-//! program lookup, raw path bytes and `file://` URLs ([`path`]), and
-//! interface addresses ([`net`]).
+//! in every callback. The OS primitives that need no [`Host`] (processes,
+//! signals, files, paths, the user's directories, the trash, file system
+//! watches, …) live in `stencil-sys`.
 // Unix-domain sockets for the single-instance handoff on Windows.
 #![cfg_attr(windows, feature(windows_unix_domain_sockets))]
 
@@ -246,8 +246,8 @@ mod agent;
 #[cfg(target_os = "android")]
 pub mod android;
 mod associations;
+#[cfg(feature = "camera")]
 pub mod camera;
-pub mod console;
 #[cfg_attr(
 	target_os = "macos",
 	allow(
@@ -257,17 +257,12 @@ pub mod console;
 )]
 mod conventions;
 mod dialog;
-mod drag;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod drawables;
-#[cfg(unix)]
-pub mod errno;
-#[cfg(unix)]
-pub mod fd;
-pub mod fs;
+#[cfg(feature = "global-input")]
 mod global_input;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod hangup;
+mod host_trash;
 mod identity;
 mod input;
 mod instance;
@@ -275,7 +270,7 @@ mod instance;
 mod ios;
 #[allow(dead_code, reason = "each host maps from a different column")]
 mod keycodes;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(all(feature = "webview", any(target_os = "macos", target_os = "ios")))]
 mod layers;
 // The iOS host's text-input document, tested everywhere.
 #[cfg(all(test, not(target_os = "ios")))]
@@ -293,50 +288,44 @@ mod ios_gesture;
 mod ios_keys;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(feature = "locale")]
 mod locale;
 #[cfg(target_os = "macos")]
 mod mac;
 pub mod menu;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod net;
-#[cfg(unix)]
-pub mod open_files;
-pub mod path;
 mod permission;
 mod plist;
-pub mod process;
-pub mod profile;
 #[cfg(any(target_os = "macos", target_os = "linux", windows, target_arch = "wasm32"))]
 mod rotate_cursor;
+#[cfg(feature = "secrets")]
 pub mod secrets;
+#[cfg(feature = "share")]
 mod share;
-#[cfg(unix)]
-pub mod signal;
 // The Linux host's CPU renderer setup; its discovery is tested everywhere.
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only its tests run off Linux"))]
 pub mod software_gl;
+#[cfg(feature = "sound")]
 mod sound;
+#[cfg(feature = "spelling")]
 pub mod spelling;
 mod system;
 mod text_input;
-mod trash;
-pub mod user;
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-pub mod watch;
 // The sound backends of Windows and Linux read WAV files themselves; tested
 // everywhere.
-#[cfg(any(windows, target_os = "linux", test))]
+#[cfg(any(all(feature = "sound", any(windows, target_os = "linux")), test))]
 #[cfg_attr(
-	not(any(windows, target_os = "linux")),
-	allow(dead_code, reason = "only its tests run off Windows and Linux")
+	not(all(feature = "sound", any(windows, target_os = "linux"))),
+	allow(dead_code, reason = "only its tests run without the Windows and Linux sound backends")
 )]
 mod wav;
 #[cfg(target_arch = "wasm32")]
 mod web;
+#[cfg(feature = "webview-drive")]
 mod webcall;
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[cfg(all(feature = "webview", any(target_os = "macos", target_os = "linux", windows)))]
 mod webdrive;
+#[cfg(feature = "webview")]
 mod webview;
 #[cfg(windows)]
 mod win;
@@ -364,27 +353,29 @@ pub use agent::{
 pub use agent::{login_command, register_login_command, unregister_login_command};
 #[cfg(target_os = "android")]
 pub use android::{Host, Proxy};
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "associations", target_os = "linux"))]
 pub use associations::is_current as associations_current;
-#[cfg(windows)]
+#[cfg(all(feature = "associations", windows))]
 pub use associations::is_registered as associations_registered;
 pub use associations::{
 	Associations, FileRole, FileType, Launch, OPEN_FILE_FLAG, OPEN_URL_FLAG, UrlScheme, info_plist,
-	is_default_for_scheme, register as register_associations, split_launch,
-	unregister as unregister_associations,
+	split_launch,
+};
+#[cfg(feature = "associations")]
+pub use associations::{
+	is_default_for_scheme, register as register_associations, unregister as unregister_associations,
 };
 pub use conventions::Keymap;
 pub use dialog::{
 	Contents, DialogId, DialogResponse, DialogResult, FileFilter, MessageBox, MessageKind,
 	OpenDialog, Pick, SaveDialog,
 };
-pub use drag::{Blob, DragData, DragKinds, DragOps, DropOp};
+#[cfg(feature = "global-input")]
 pub use global_input::GlobalInput;
-pub use identity::{AppIcon, AppIdentity, app_identity, set_app_identity};
-pub use input::{
-	Cursor, EditCommand, Event, Key, Modifiers, MouseButton, PencilAction, PencilGesture, Pointer,
-	PointerKind, PointerSample, ScrollPhase, SwipeDirection, keyboard_layout, vk::us_physical,
+pub use identity::{
+	AppIcon, AppIdentity, BundleConfig, DesktopEntry, MacBundle, app_identity, set_app_identity,
 };
+pub use input::{Event, PointerSample, keyboard_layout};
 #[cfg(not(target_arch = "wasm32"))]
 pub use instance::claim_instance;
 pub use instance::single_instance;
@@ -392,33 +383,41 @@ pub use instance::single_instance;
 pub use ios::{Host, Proxy, RowKey};
 #[cfg(target_os = "linux")]
 pub use linux::{GpuDisplay, GpuSurface, Host, Proxy, Window, gpu_display};
+#[cfg(feature = "locale")]
 pub use locale::{NumberFormat, hour12, number_format};
 #[cfg(target_os = "macos")]
 pub use mac::{Host, Proxy, Window};
-pub use menu::{Action, Check, Image, Menu, MenuItem, Role, RoleItem, Submenu, SubmenuKind, Tray};
+#[cfg(feature = "tray")]
+pub use menu::Tray;
+pub use menu::{Action, Check, Image, Menu, MenuItem, Role, RoleItem, Submenu, SubmenuKind};
 pub use permission::{Permission, permission, request_permission};
-pub use plist::agent_plist;
+pub use plist::{PlistValue, agent_plist};
+pub use stencil_input::{
+	Blob, Code, Cursor, DragData, DragKinds, DragOps, DropOp, EditCommand, Key, Modifiers,
+	PencilAction, PencilGesture, Pointer, PointerButton, PointerType, ScrollPhase, SwipeDirection,
+};
+#[cfg(feature = "share")]
 pub use share::{ShareData, ShareMenu};
+#[cfg(feature = "sound")]
 pub use sound::Sound;
+#[cfg(feature = "notifications")]
+pub use system::Notification;
 pub use system::{
 	ClipboardData, Display, HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake,
-	Notification, PowerEvent, Progress,
+	PowerEvent, Progress,
 };
 pub use text_input::{EditMenu, TextField, TextFieldFrame, TextInput, TextLine};
-pub use trash::Trashed;
-#[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android", windows))]
-pub use trash::rename_new;
-#[cfg(not(target_arch = "wasm32"))]
-pub use trash::{has_trash, trash, untrash};
 #[cfg(target_arch = "wasm32")]
 pub use web::{Host, Mount, Proxy};
+#[cfg(feature = "webview-drive")]
 pub use webcall::{
 	DialogKind, DownloadState, ImageEncoding, PointerAction, WebAnswer, WebCall, WebCookie, WebEdit,
 	WebInput, WebPageEvent, WebScript, WebWorld,
 };
+#[cfg(feature = "webview")]
 pub use webview::{
-	WebContextMenu, WebInspector, WebNav, WebStore, WebViewEvent, WebViewHole, WebViewId,
-	WebViewLook, WebViewSnapshot,
+	UserAgent, WebContextMenu, WebInspector, WebNav, WebStore, WebViewEvent, WebViewHole, WebViewId,
+	WebViewLook, WebViewPolicy, WebViewSnapshot, set_webview_policy, webview_policy,
 };
 #[cfg(windows)]
 pub use win::{Host, Proxy, Window};

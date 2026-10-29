@@ -22,9 +22,9 @@ use super::{
 	system,
 };
 use crate::{
-	EditCommand, Event, Key, Modifiers, MouseButton, Pointer, PointerKind, Role, ScrollPhase,
+	EditCommand, Event, Key, Modifiers, Pointer, PointerButton, PointerType, Role, ScrollPhase,
 	conventions::{self, Binding, Held, MultiClick, Press, TextInput},
-	input::{LINE_PIXELS, utf16_to_byte, vk},
+	input::{LINE_PIXELS, latin_key, utf16_to_byte},
 	menu::{self, Command},
 };
 
@@ -121,13 +121,13 @@ fn mouse_down(shared: &Shared, event: &web_sys::Event) {
 
 /// Mouse button of a DOM `button` value (the native hosts know no buttons
 /// past forward).
-const fn mouse_button(button: i16) -> Option<MouseButton> {
+const fn mouse_button(button: i16) -> Option<PointerButton> {
 	match button {
-		0 => Some(MouseButton::Left),
-		1 => Some(MouseButton::Middle),
-		2 => Some(MouseButton::Right),
-		3 => Some(MouseButton::Back),
-		4 => Some(MouseButton::Forward),
+		0 => Some(PointerButton::Primary),
+		1 => Some(PointerButton::Auxiliary),
+		2 => Some(PointerButton::Secondary),
+		3 => Some(PointerButton::Back),
+		4 => Some(PointerButton::Forward),
 		_ => None,
 	}
 }
@@ -154,7 +154,7 @@ fn pointer_down(shared: &Shared, event: &web_sys::Event) {
 	let event: &PointerEvent = event.unchecked_ref();
 	drag::abandon(shared);
 	let pointer = input::pointer(event);
-	if pointer.kind == PointerKind::Touch {
+	if pointer.kind == PointerType::Touch {
 		// A finger may be starting a pan or a scrollbar drag: only its tap
 		// focuses the text-input element, as it lifts (`touch_lifted`), so
 		// the software keyboard stays down while scrolling.
@@ -169,16 +169,16 @@ fn pointer_down(shared: &Shared, event: &web_sys::Event) {
 	shared.pointer_id.set(Some(event.pointer_id()));
 	let _ = shared.canvas.set_pointer_capture(event.pointer_id());
 	match pointer.kind {
-		PointerKind::Mouse => {
+		PointerType::Mouse => {
 			let primary = (event.button() == 0).then(|| event.pointer_id());
 			shared.drag.pressing(primary, || press(shared, event));
 		},
-		PointerKind::Pen => {
+		PointerType::Pen => {
 			shared
 				.drag
 				.pressing(Some(event.pointer_id()), || contact_down(shared, event, pointer));
 		},
-		PointerKind::Touch => contact_down(shared, event, pointer),
+		PointerType::Touch => contact_down(shared, event, pointer),
 	}
 	if !shared.drag.armed() {
 		event.prevent_default();
@@ -199,7 +199,7 @@ fn pointer_up(shared: &Shared, event: &web_sys::Event) {
 		return;
 	}
 	let pointer = input::pointer(event);
-	if pointer.kind == PointerKind::Mouse {
+	if pointer.kind == PointerType::Mouse {
 		// The side buttons are the app's, not the browser's history.
 		if matches!(event.button(), 3 | 4) {
 			event.prevent_default();
@@ -208,11 +208,11 @@ fn pointer_up(shared: &Shared, event: &web_sys::Event) {
 	} else if lifted {
 		shared.dispatch(Event::PointerUp {
 			pos: input::position(event),
-			button: MouseButton::Left,
+			button: PointerButton::Primary,
 			pointer,
 			mods: Held::of_mouse(event).modifiers(shared.keymap),
 		});
-		if pointer.kind == PointerKind::Touch {
+		if pointer.kind == PointerType::Touch {
 			shared.touch_lifted();
 		}
 	}
@@ -254,7 +254,7 @@ fn contact_down(shared: &Shared, event: &PointerEvent, pointer: Pointer) {
 			shared.last_tap.get(),
 			shared.now(),
 			pos,
-			MouseButton::Left,
+			PointerButton::Primary,
 			MULTI_CLICK.for_taps(),
 		);
 		shared.last_tap.set(Some(tap));
@@ -263,7 +263,7 @@ fn contact_down(shared: &Shared, event: &PointerEvent, pointer: Pointer) {
 		1
 	};
 	let mods = Held::of_mouse(event).modifiers(shared.keymap);
-	shared.dispatch(Event::PointerDown { pos, button: MouseButton::Left, clicks, pointer, mods });
+	shared.dispatch(Event::PointerDown { pos, button: PointerButton::Primary, clicks, pointer, mods });
 }
 
 /// Movement, or a mouse button chorded onto a held one (pointer events
@@ -276,9 +276,9 @@ fn pointer_move(shared: &Shared, event: &web_sys::Event) {
 		return;
 	}
 	let pointer = input::pointer(event);
-	if pointer.kind != PointerKind::Mouse {
+	if pointer.kind != PointerType::Mouse {
 		let down = shared.contacts.borrow().contains(&event.pointer_id());
-		let hovering = pointer.kind == PointerKind::Pen && event.buttons() == 0;
+		let hovering = pointer.kind == PointerType::Pen && event.buttons() == 0;
 		if down || hovering {
 			shared.dispatch(Event::PointerMove {
 				pos: input::position(event),
@@ -311,7 +311,7 @@ fn pointer_move(shared: &Shared, event: &web_sys::Event) {
 /// hover; their `pointerleave` follows the lift).
 fn pointer_leave(shared: &Shared, event: &web_sys::Event) {
 	let event: &PointerEvent = event.unchecked_ref();
-	if input::pointer(event).kind == PointerKind::Touch
+	if input::pointer(event).kind == PointerType::Touch
 		|| shared.contacts.borrow().contains(&event.pointer_id())
 	{
 		return;
@@ -473,7 +473,7 @@ fn key_down(shared: &Shared, event: &web_sys::Event) {
 		return;
 	}
 	// Chords by their US keys on non-Latin layouts (⌘Ф selects all).
-	let chord = vk::latin_key(key, code);
+	let chord = latin_key(key, code);
 	if menu_accelerator(shared, event, chord, mods) {
 		return;
 	}
@@ -527,7 +527,7 @@ fn browser_clipboard_key(command: &Command, key: Key, mods: Modifiers) -> bool {
 		_ => return false,
 	};
 	matches!(key, Key::Char(ch) if ch.eq_ignore_ascii_case(&letter))
-		&& mods == Modifiers { cmd: true, ..Modifiers::default() }
+		&& mods == Modifiers { meta: true, ..Modifiers::default() }
 }
 
 /// Key-up: [`Event::Key`] with `down: false`.

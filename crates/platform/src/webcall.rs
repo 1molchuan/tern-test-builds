@@ -22,7 +22,7 @@
 
 use std::path::PathBuf;
 
-use crate::{Modifiers, MouseButton, Rect};
+use crate::{Modifiers, PointerButton, Rect};
 
 /// The JavaScript world a script runs in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -117,10 +117,9 @@ pub enum WebCall {
 	/// Replaces the app's scripts run in every document the page loads from
 	/// now on (the host's own stay). Answers [`WebAnswer::Done`].
 	Scripts(Vec<WebScript>),
-	/// The user agent pages see (`None`: the default, which reads as the
-	/// current Safari: on macOS WebKit's own with the installed Safari's
-	/// `Version/… Safari/…` tokens, elsewhere the engine's). Answers
-	/// [`WebAnswer::Done`].
+	/// The user agent pages see (`None`: the default, the app's
+	/// [`WebViewPolicy::user_agent`](crate::WebViewPolicy::user_agent)).
+	/// Answers [`WebAnswer::Done`].
 	Agent(Option<String>),
 	/// The appearance pages see through `prefers-color-scheme` (`Some(true)`:
 	/// dark; `None`: the window's). Answers [`WebAnswer::Done`].
@@ -178,7 +177,7 @@ pub enum WebInput {
 		/// Vertical position.
 		y:      f64,
 		/// The button pressed, released or held.
-		button: MouseButton,
+		button: PointerButton,
 		/// The press's click count.
 		clicks: u32,
 		/// The modifiers held.

@@ -28,7 +28,7 @@ use ndk::{
 use ndk_sys as ffi;
 use stencil_thread::{Builder, Qos};
 
-use crate::camera::{CameraError, MAX_SIDE, Planes, Sink, square};
+use crate::camera::{CameraConfig, CameraError, Planes, Sink};
 
 #[link(name = "camera2ndk")]
 unsafe extern "C" {}
@@ -36,7 +36,7 @@ unsafe extern "C" {}
 /// The permission's name.
 const PERMISSION: &str = "android.permission.CAMERA";
 /// The picture asked of the camera: 16:9, which every camera streams as
-/// YUV; its short side is [`MAX_SIDE`].
+/// YUV.
 const SIZE: (i32, i32) = (1280, 720);
 /// How long the permission watch waits for the system's dialog to pause
 /// the activity before taking the answer as no.
@@ -303,7 +303,7 @@ unsafe fn entry(
 	(status == ffi::camera_status_t::ACAMERA_OK && entry.count > 0).then_some(entry)
 }
 
-pub fn open(mut sink: Sink) -> Result<Camera, CameraError> {
+pub fn open(config: CameraConfig, mut sink: Sink) -> Result<Camera, CameraError> {
 	if !access() {
 		return Err(CameraError::Denied);
 	}
@@ -344,7 +344,7 @@ pub fn open(mut sink: Sink) -> Result<Camera, CameraError> {
 			let Ok(AcquireResult::Image(image)) = got else {
 				return;
 			};
-			let frame = convert(&image, rotation);
+			let frame = convert(&image, rotation, &config);
 			drop(image);
 			if let Some(frame) = frame {
 				sink(frame);
@@ -426,8 +426,9 @@ pub fn open(mut sink: Sink) -> Result<Camera, CameraError> {
 	Ok(camera)
 }
 
-/// `image`'s planes as an upright square frame; `None` when it lacks them.
-fn convert(image: &Image, rotation: u32) -> Option<crate::camera::Frame> {
+/// `image`'s planes as an upright frame `config` describes; `None` when it
+/// lacks them.
+fn convert(image: &Image, rotation: u32, config: &CameraConfig) -> Option<crate::camera::Frame> {
 	let dim = |v: ndk::media_error::Result<i32>| v.ok().and_then(|v| u32::try_from(v).ok());
 	let stride = |v: ndk::media_error::Result<i32>| v.ok().and_then(|v| usize::try_from(v).ok());
 	let planes = Planes {
@@ -440,7 +441,7 @@ fn convert(image: &Image, rotation: u32) -> Option<crate::camera::Frame> {
 		uv_row:   stride(image.plane_row_stride(1))?,
 		uv_pixel: stride(image.plane_pixel_stride(1))?,
 	};
-	Some(square(&planes, rotation, MAX_SIDE))
+	Some(crate::camera::frame(&planes, rotation, config))
 }
 
 unsafe extern "C" fn disconnected(_context: *mut c_void, _device: *mut ffi::ACameraDevice) {

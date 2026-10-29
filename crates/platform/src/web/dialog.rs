@@ -22,7 +22,6 @@ use super::{
 	drag,
 	host::Host,
 	menu::{PromisingElement, element, ensure_style},
-	notify,
 	shared::{Handler, Listener, Shared, focus},
 };
 use crate::{
@@ -447,7 +446,7 @@ fn save(shared: &Shared, dialog: &SaveDialog, contents: Contents) -> DialogId {
 				.map(|()| true)
 				.map_err(|error| {
 					tracing::debug!(error = ?error, "cannot write the picked file");
-					notify::message(&error)
+					message(&error)
 				}),
 			Err(error) => match error_name(&error).as_deref() {
 				Some("AbortError") => Ok(false),
@@ -457,7 +456,7 @@ fn save(shared: &Shared, dialog: &SaveDialog, contents: Contents) -> DialogId {
 						download(&shared, name.as_deref(), &contents).map(|()| true)
 					})
 				},
-				_ => Err(notify::message(&error)),
+				_ => Err(message(&error)),
 			},
 		};
 		if let Some(shared) = weak.upgrade() {
@@ -551,6 +550,23 @@ async fn write_file(handle: &FileHandle, contents: &[u8]) -> Result<(), JsValue>
 	Ok(())
 }
 
+/// The message of a thrown JS error (`name: message`).
+fn message(error: &JsValue) -> String {
+	let field = |name: &str| {
+		Reflect::get(error, &JsValue::from_str(name))
+			.ok()
+			.and_then(|value| value.as_string())
+			.filter(|value| !value.is_empty())
+	};
+	match (field("name"), field("message")) {
+		(Some(name), Some(message)) => format!("{name}: {message}"),
+		(None, Some(text)) | (Some(text), None) => text,
+		(None, None) => error
+			.as_string()
+			.unwrap_or_else(|| "unknown error".to_owned()),
+	}
+}
+
 /// The `name` of a thrown `DOMException`.
 fn error_name(error: &JsValue) -> Option<String> {
 	Reflect::get(error, &JsValue::from_str("name"))
@@ -561,7 +577,7 @@ fn error_name(error: &JsValue) -> Option<String> {
 /// Starts a download of `contents` named `name` (`download` without one)
 /// through a Blob URL and an `<a download>` click.
 fn download(shared: &Shared, name: Option<&str>, contents: &[u8]) -> Result<(), String> {
-	let failed = |error: JsValue| notify::message(&error);
+	let failed = |error: JsValue| message(&error);
 	let options = BlobPropertyBag::new();
 	options.set_type("application/octet-stream");
 	// SAFETY: the view is only read by the `Blob` constructor, which copies

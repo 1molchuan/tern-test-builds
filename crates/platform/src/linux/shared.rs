@@ -13,15 +13,22 @@ use std::{
 
 use parking_lot::Mutex;
 
+#[cfg(not(feature = "webview"))]
+use super::web::WebViewId;
+#[cfg(feature = "webview")]
+use super::web::glib::Glib;
 use super::{
 	keyboard::Keyboard,
 	now, wayland,
-	web::glib::Glib,
 	window::{Native, Win},
 	x11,
 };
+#[cfg(feature = "global-input")]
+use crate::GlobalInput;
+#[cfg(feature = "webview")]
+use crate::WebViewId;
 use crate::{
-	App, ClipboardData, DragData, DragOps, DropOp, Event, GlobalInput, Image, Point, WindowOptions,
+	App, ClipboardData, DragData, DragOps, DropOp, Event, Image, Point, WindowOptions,
 	conventions::Held,
 };
 
@@ -90,7 +97,7 @@ pub struct Touch {
 	pub primary: bool,
 	/// The web view and strip it landed on (positions are the strip's on
 	/// Wayland, the window's on X11).
-	pub web:     Option<(crate::WebViewId, usize)>,
+	pub web:     Option<(WebViewId, usize)>,
 }
 
 /// The seat's input state, as both servers report it.
@@ -108,7 +115,7 @@ pub struct Seat {
 	pub text_focus:     Cell<Option<u64>>,
 	/// Pointer position over its window.
 	pub pointer_pos:    Cell<Point>,
-	/// Mouse buttons held (bit per [`crate::MouseButton`]).
+	/// Mouse buttons held (bit per [`crate::PointerButton`]).
 	pub buttons:        Cell<u8>,
 	/// A touchpad scroll gesture is in progress (its next step continues it).
 	pub scrolling:      Cell<bool>,
@@ -384,6 +391,7 @@ impl Server {
 	/// Starts (`on`) or stops listening for input anywhere on the display:
 	/// X11's raw `XInput` 2 events on the root window; Wayland gives
 	/// clients no such thing.
+	#[cfg(feature = "global-input")]
 	fn monitor_input(&self, on: bool) {
 		match self {
 			Self::Wayland(_) => {
@@ -411,6 +419,7 @@ pub struct Polled {
 	/// Messages arrived.
 	messages: bool,
 	/// The web engine's main context, when it was polled.
+	#[cfg(feature = "webview")]
 	glib:     Option<&'static Glib>,
 }
 
@@ -434,11 +443,13 @@ pub struct Shared {
 	pub quitting:   Cell<bool>,
 	/// The web engine's GLib main context, driven by the loop once a web
 	/// view loaded an engine.
+	#[cfg(feature = "webview")]
 	pub glib:       Cell<Option<&'static Glib>>,
 	/// The descriptors the loop polls: the server's connection, the waker,
 	/// then the web engine's (kept between turns).
 	fds:            RefCell<Vec<libc::pollfd>>,
 	/// Windows that turned the global input monitor on, in that order.
+	#[cfg(feature = "global-input")]
 	monitoring:     RefCell<Vec<u64>>,
 }
 
@@ -459,14 +470,17 @@ impl Shared {
 			drop: DropAnswer::default(),
 			next_window: Cell::new(1),
 			quitting: Cell::new(false),
+			#[cfg(feature = "webview")]
 			glib: Cell::new(None),
 			fds: RefCell::new(Vec::new()),
+			#[cfg(feature = "global-input")]
 			monitoring: RefCell::new(Vec::new()),
 		})
 	}
 
 	/// Turns the global input monitor on or off for window `id`; the server
 	/// listens while any window wants it.
+	#[cfg(feature = "global-input")]
 	pub fn set_input_monitor(&self, id: u64, on: bool) {
 		let mut monitoring = self.monitoring.borrow_mut();
 		let was = !monitoring.is_empty();
@@ -488,6 +502,7 @@ impl Shared {
 	/// still does at its turn: a window handling it may turn its monitor off
 	/// or close, which must neither make another window miss it nor reach
 	/// one that left.
+	#[cfg(feature = "global-input")]
 	pub fn global_input(&self, input: GlobalInput) {
 		let owners = self.monitoring.borrow().clone();
 		for id in owners {
@@ -627,8 +642,14 @@ impl Shared {
 			libc::pollfd { fd: conn.as_raw_fd(), events: libc::POLLIN, revents: 0 },
 			libc::pollfd { fd: self.waker.fd().as_raw_fd(), events: libc::POLLIN, revents: 0 },
 		]);
+		#[cfg_attr(
+			not(feature = "webview"),
+			expect(unused_mut, reason = "only the web engine shortens the wait")
+		)]
 		let mut timeout = self.timeout();
+		#[cfg(feature = "webview")]
 		let glib = self.glib.get();
+		#[cfg(feature = "webview")]
 		if let Some(glib) = glib {
 			let wait = glib.prepare(&mut fds);
 			if wait >= 0 && (timeout < 0 || wait < timeout) {
@@ -640,6 +661,7 @@ impl Shared {
 		Polled {
 			conn: ready > 0 && fds[0].revents != 0,
 			messages: ready > 0 && fds[1].revents != 0,
+			#[cfg(feature = "webview")]
 			glib,
 		}
 	}
@@ -650,6 +672,7 @@ impl Shared {
 		if polled.messages {
 			self.deliver();
 		}
+		#[cfg(feature = "webview")]
 		if let Some(glib) = polled.glib {
 			let fds = self.fds.take();
 			glib.dispatch(&fds[2..]);

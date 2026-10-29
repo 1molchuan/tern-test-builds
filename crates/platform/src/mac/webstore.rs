@@ -10,20 +10,26 @@
 use std::{cell::RefCell, collections::HashMap};
 
 use block2::RcBlock;
-use objc2::{
-	AnyThread, ClassType, MainThreadMarker, Message, rc::Retained, runtime::AnyObject, sel,
-};
+use objc2::{AnyThread, ClassType, MainThreadMarker, rc::Retained, sel};
+#[cfg(feature = "webview-drive")]
+use objc2::{Message, runtime::AnyObject};
+use objc2_foundation::{NSDate, NSString, NSUUID};
+#[cfg(feature = "webview-drive")]
 use objc2_foundation::{
-	NSArray, NSDate, NSDictionary, NSHTTPCookie, NSHTTPCookieDomain, NSHTTPCookieExpires,
-	NSHTTPCookieName, NSHTTPCookiePath, NSHTTPCookiePropertyKey, NSHTTPCookieSameSiteLax,
-	NSHTTPCookieSameSitePolicy, NSHTTPCookieSameSiteStrict, NSHTTPCookieSecure, NSHTTPCookieValue,
-	NSString, NSUUID,
+	NSArray, NSDictionary, NSHTTPCookie, NSHTTPCookieDomain, NSHTTPCookieExpires, NSHTTPCookieName,
+	NSHTTPCookiePath, NSHTTPCookiePropertyKey, NSHTTPCookieSameSiteLax, NSHTTPCookieSameSitePolicy,
+	NSHTTPCookieSameSiteStrict, NSHTTPCookieSecure, NSHTTPCookieValue,
 };
-use objc2_web_kit::{WKHTTPCookieStore, WKWebsiteDataStore};
+use objc2_web_kit::WKWebsiteDataStore;
+#[cfg(feature = "webview-drive")]
+use objc2_web_kit::WKHTTPCookieStore;
 use stencil_encoding::hex;
 
+#[cfg(feature = "webview-drive")]
 use super::webview::Target;
-use crate::{WebAnswer, WebCookie, WebStore, WebViewEvent};
+use crate::WebStore;
+#[cfg(feature = "webview-drive")]
+use crate::{WebAnswer, WebCookie, WebViewEvent};
 
 thread_local! {
 	/// The stores handed out, by profile name.
@@ -119,6 +125,7 @@ fn uuid_text(id: [u8; 16]) -> String {
 }
 
 /// Every cookie of `cookies`, answered to `target` as call `call`.
+#[cfg(feature = "webview-drive")]
 pub fn all(cookies: &WKHTTPCookieStore, target: Target, call: u64) {
 	let done = RcBlock::new(move |list: std::ptr::NonNull<NSArray<NSHTTPCookie>>| {
 		// SAFETY: WebKit hands a valid array for the call's duration.
@@ -133,6 +140,7 @@ pub fn all(cookies: &WKHTTPCookieStore, target: Target, call: u64) {
 
 /// Stores `cookie`, answered to `target` as call `call`; an invalid cookie
 /// answers at once.
+#[cfg(feature = "webview-drive")]
 pub fn set(
 	cookies: &WKHTTPCookieStore,
 	cookie: &WebCookie,
@@ -157,6 +165,7 @@ pub fn set(
 
 /// Deletes the cookie called `name` of `domain` and `path` (none is no
 /// error), answered to `target` as call `call`.
+#[cfg(feature = "webview-drive")]
 pub fn delete(
 	cookies: &WKHTTPCookieStore,
 	name: String,
@@ -191,6 +200,7 @@ pub fn delete(
 }
 
 /// `cookie` as a [`WebCookie`].
+#[cfg(feature = "webview-drive")]
 fn cookie(cookie: &NSHTTPCookie) -> WebCookie {
 	let same_site = cookie.sameSitePolicy().map(|policy| {
 		let policy = policy.to_string();
@@ -214,6 +224,7 @@ fn cookie(cookie: &NSHTTPCookie) -> WebCookie {
 }
 
 /// `cookie` as an `NSHTTPCookie`, when Foundation takes it.
+#[cfg(feature = "webview-drive")]
 fn native(cookie: &WebCookie) -> Option<Retained<NSHTTPCookie>> {
 	/// `true` as cookie properties spell it.
 	const YES: &str = "TRUE";

@@ -1,10 +1,4 @@
-//! Drag and drop with the system (Electron's HTML5 drops plus
-//! `webContents.startDrag`): files, text and URLs dragged onto a window
-//! arrive as [`Event::DragEnter`](crate::Event::DragEnter) …
-//! [`Event::Drop`](crate::Event::Drop), answered with
-//! [`Host::set_drop_operation`](crate::Host::set_drop_operation); the app
-//! drags its own data out with [`Host::start_drag`](crate::Host::start_drag)
-//! and learns the outcome from [`Event::DragEnded`](crate::Event::DragEnded).
+//! Drag and drop payloads and operations (HTML5 drag and drop).
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -19,6 +13,17 @@ pub struct DragData {
 	pub text:  Option<String>,
 	/// URLs (links, `text/uri-list`).
 	pub urls:  Vec<String>,
+}
+
+impl DragData {
+	/// What the data holds, as a drag over the window reveals it.
+	pub const fn kinds(&self) -> DragKinds {
+		DragKinds {
+			files: self.files.len() + self.blobs.len(),
+			text:  self.text.is_some(),
+			urls:  !self.urls.is_empty(),
+		}
+	}
 }
 
 /// A dropped file's contents (the web).
@@ -44,7 +49,7 @@ pub struct DragKinds {
 	pub urls:  bool,
 }
 
-/// What a completed drop does with the data.
+/// What a completed drop does with the data (HTML `dropEffect`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DropOp {
 	/// The target copies the data.
@@ -55,7 +60,7 @@ pub enum DropOp {
 	Link,
 }
 
-/// The set of [`DropOp`]s a drag source allows.
+/// The set of [`DropOp`]s a drag source allows (HTML `effectAllowed`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct DragOps(u8);
 
@@ -97,6 +102,7 @@ impl DragOps {
 	}
 }
 
+/// The set holding just the operation.
 impl From<DropOp> for DragOps {
 	fn from(op: DropOp) -> Self {
 		Self::of(op)

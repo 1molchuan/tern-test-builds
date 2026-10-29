@@ -29,7 +29,6 @@ use windows_sys::{
 				PAINTSTRUCT, ScreenToClient,
 			},
 		},
-		Media::MM_WOM_DONE,
 		System::{
 			LibraryLoader::GetModuleHandleW,
 			Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
@@ -51,25 +50,24 @@ use windows_sys::{
 				},
 				Pointer::POINTER_FLAG_CANCELED,
 			},
-			Shell::{NIN_SELECT, NINF_KEY},
 			WindowsAndMessaging::{
 				CREATESTRUCTW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
 				DispatchMessageW, DrawMenuBar, EndMenu, GWL_EXSTYLE, GWL_STYLE, GWLP_USERDATA,
 				GetClientRect, GetCursorPos, GetMenu, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
 				GetWindowPlacement, HMENU, HTCAPTION, HTCLIENT, HTMAXBUTTON, HWND_TOP, IDC_APPSTARTING,
 				IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_HELP, IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDC_SIZENESW,
-				IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, IsChild, IsIconic, IsWindowVisible,
+				IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, IsIconic, IsWindowVisible,
 				IsZoomed, KillTimer, LoadCursorW, MA_NOACTIVATE, MB_ICONINFORMATION, MB_OK, MINMAXINFO,
 				MSG, MessageBoxW, PEEK_MESSAGE_REMOVE_TYPE, PM_QS_INPUT, PM_QS_POSTMESSAGE, PM_REMOVE,
-				PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
-				SIZE_MINIMIZED, SM_CXDOUBLECLK, SM_CYDOUBLECLK, SM_MENUDROPALIGNMENT,
+				PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassExW, SIZE_MINIMIZED,
+				SM_CXDOUBLECLK, SM_CYDOUBLECLK,
 				SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
 				SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
 				SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursor,
 				SetForegroundWindow, SetMenu, SetTimer, SetWindowLongPtrW, SetWindowPlacement,
-				SetWindowPos, ShowWindow, SystemParametersInfoW, TPM_LEFTALIGN, TPM_RIGHTALIGN,
-				TPM_TOPALIGN, TranslateMessage, WA_INACTIVE, WINDOWPLACEMENT, WM_ACTIVATE, WM_APP,
-				WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY,
+				SetWindowPos, ShowWindow, SystemParametersInfoW, TPM_LEFTALIGN, TPM_TOPALIGN,
+				TranslateMessage, WINDOWPLACEMENT, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE,
+				WM_COMMAND, WM_DESTROY,
 				WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_ENTERMENULOOP,
 				WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITMENULOOP, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
 				WM_GETOBJECT, WM_HOTKEY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_KEYLAST,
@@ -77,7 +75,7 @@ use windows_sys::{
 				WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
 				WM_MOUSEACTIVATE, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE,
 				WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
-				WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NULL, WM_PAINT,
+				WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT,
 				WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERLEAVE, WM_POINTERUP,
 				WM_POINTERUPDATE, WM_POWERBROADCAST, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP,
 				WM_SETCURSOR, WM_SETFOCUS, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN,
@@ -88,7 +86,32 @@ use windows_sys::{
 	},
 	core::{BOOL, PCWSTR, w},
 };
+#[cfg(feature = "sound")]
+use windows_sys::Win32::Media::MM_WOM_DONE;
+#[cfg(feature = "share")]
+use windows_sys::Win32::UI::WindowsAndMessaging::{WA_INACTIVE, WM_ACTIVATE};
+#[cfg(feature = "webview")]
+use windows_sys::Win32::UI::WindowsAndMessaging::IsChild;
+#[cfg(feature = "tray")]
+use windows_sys::Win32::UI::{
+	Shell::{NIN_SELECT, NINF_KEY},
+	WindowsAndMessaging::{
+		RegisterWindowMessageW, SM_MENUDROPALIGNMENT, TPM_RIGHTALIGN, WM_CONTEXTMENU, WM_NULL,
+	},
+};
 
+#[cfg(feature = "global-input")]
+use super::global_input;
+#[cfg(feature = "notifications")]
+use super::notify::{self, Toasts};
+#[cfg(feature = "share")]
+use super::share::Sharing;
+#[cfg(feature = "sound")]
+use super::sound;
+#[cfg(feature = "tray")]
+use super::tray::TrayIcon;
+#[cfg(feature = "webview")]
+use super::webview::WebViews;
 use super::{
 	a11y::Accessibility,
 	accessory,
@@ -97,27 +120,23 @@ use super::{
 	clock::{self, Pacer},
 	dialog,
 	drag::{self, Drag},
-	frame, global_input,
+	frame,
 	host::Host,
 	icon::{self, WindowIcons},
 	ime,
 	input::{self, KeyMessage},
 	menu::{Chosen, MenuBar, NativeMenu, colorref, wide},
-	notify::{self, Toasts},
-	share::Sharing,
 	shortcuts::Shortcuts,
-	sound,
 	system::{self, SystemState},
-	taskbar::Taskbar,
-	tray::TrayIcon,
-	webview::WebViews,
+	taskbar::{self, Taskbar},
 };
+#[cfg(feature = "tray")]
+use crate::Tray;
 use crate::{
 	App, Backdrop, Chrome, Cursor, Decorations, DragData, DragOps, EditCommand, Event, FrameTime,
-	Image, Material, Menu, MouseButton, Point, Pointer, PointerKind, Rect, Role, ScrollPhase, Size,
-	Tray, WindowOptions,
+	Image, Material, Menu, Point, Pointer, PointerButton, PointerType, Rect, Role, ScrollPhase,
+	Size, WindowOptions,
 	conventions::{self, Binding, Keymap, MultiClick, Press, TextInput},
-	input::vk,
 	menu::{Command, Entry, Target, find_accelerator, resolve},
 };
 
@@ -127,21 +146,26 @@ const WM_TICK: u32 = WM_APP;
 /// Posted by [`Proxy::wake`](crate::Proxy::wake).
 pub const WM_WAKE: u32 = WM_APP + 1;
 /// The tray icon's callback message.
+#[cfg(feature = "tray")]
 pub const WM_TRAY: u32 = WM_APP + 2;
 /// Posted when the accessibility adapter activates or forwards an action
 /// request.
 pub const WM_ACCESSIBILITY: u32 = WM_APP + 3;
 /// Posted by a toast's activation handler with the click
 /// ([`notify::clicked`]).
+#[cfg(feature = "notifications")]
 pub const WM_TOAST: u32 = WM_APP + 4;
 /// Posted when another launch forwarded its command line
 /// ([`app_events`]).
 pub const WM_SECOND_INSTANCE: u32 = WM_APP + 5;
 /// Posted to show the share sheet and when a share ends ([`Sharing`]).
+#[cfg(feature = "share")]
 pub const WM_SHARE: u32 = WM_APP + 6;
 /// Posted when web view stills were decoded ([`WebViews::snapshot`]).
+#[cfg(feature = "webview")]
 pub const WM_WEBVIEW: u32 = WM_APP + 7;
 /// Posted by the global input monitor's hooks ([`global_input`]).
+#[cfg(feature = "global-input")]
 pub const WM_GLOBAL_INPUT: u32 = WM_APP + 8;
 /// Timer id of [`Host::request_frame_after`].
 const FRAME_TIMER: usize = 1;
@@ -187,8 +211,10 @@ pub enum Deferred {
 
 /// A `WebView2` callback that runs app code is on the stack
 /// ([`web_callback`]); ends when dropped.
+#[cfg(feature = "webview")]
 pub struct WebCallback(());
 
+#[cfg(feature = "webview")]
 impl Drop for WebCallback {
 	fn drop(&mut self) {
 		let depth = WEB_CALLBACKS.get() - 1;
@@ -211,14 +237,43 @@ impl Drop for WebCallback {
 /// run nested in one (a window it opens), so while one is on the stack
 /// every window's host actions (dialogs, menus, drags, closing windows)
 /// wait for [`WM_WEBVIEW`], posted when the outermost callback returns.
+#[cfg(feature = "webview")]
 pub fn web_callback() -> WebCallback {
 	WEB_CALLBACKS.update(|n| n + 1);
 	WebCallback(())
 }
 
 /// Whether a `WebView2` callback is on the stack ([`web_callback`]).
+#[cfg(feature = "webview")]
 fn in_web_callback() -> bool {
 	WEB_CALLBACKS.get() > 0
+}
+
+/// Never: without web views no `WebView2` callback runs.
+#[cfg(not(feature = "webview"))]
+#[inline]
+const fn in_web_callback() -> bool {
+	false
+}
+
+/// A window's web views without the `webview` feature: there are none.
+#[cfg(not(feature = "webview"))]
+pub struct WebViews;
+
+#[cfg(not(feature = "webview"))]
+impl WebViews {
+	/// No web views.
+	const fn new() -> Self {
+		Self
+	}
+
+	/// No web view to place again.
+	#[inline]
+	const fn rescale(&self, _scale: f64) {}
+
+	/// No web view to close.
+	#[inline]
+	const fn close_all(&self) {}
 }
 
 /// A context menu waiting to be shown.
@@ -235,6 +290,7 @@ enum OpenMenu {
 	/// A [`Host::popup_menu`] context menu.
 	Popup,
 	/// The tray icon's menu.
+	#[cfg(feature = "tray")]
 	Tray,
 }
 
@@ -310,7 +366,7 @@ pub struct Shared {
 	/// tell motion from the moves Windows repeats in place.
 	mouse_at:                Cell<Option<LPARAM>>,
 	/// Mouse buttons held since a press in the client area (bit per
-	/// [`MouseButton`]); the window has mouse capture while non-zero.
+	/// [`PointerButton`]); the window has mouse capture while non-zero.
 	buttons:                 Cell<u8>,
 	/// Previous press, for click counting.
 	last_press:              Cell<Option<Press>>,
@@ -348,6 +404,7 @@ pub struct Shared {
 	/// The app's name (the window title) for role labels and the About box.
 	title:                   String,
 	/// The message the taskbar broadcasts when it is (re)created.
+	#[cfg(feature = "tray")]
 	taskbar_created:         u32,
 	/// The installed menu (detached from the window in full screen).
 	bar:                     RefCell<Option<MenuBar>>,
@@ -360,6 +417,7 @@ pub struct Shared {
 	/// The popup menu being tracked.
 	open_menu:               Cell<Option<OpenMenu>>,
 	/// The tray icon.
+	#[cfg(feature = "tray")]
 	tray:                    RefCell<Option<TrayIcon>>,
 	/// The window's icons at its DPI.
 	icons:                   WindowIcons,
@@ -374,8 +432,10 @@ pub struct Shared {
 	/// The system state last reported to the app.
 	pub system:              SystemState,
 	/// The toast notifications this window posted.
+	#[cfg(feature = "notifications")]
 	pub toasts:              Toasts,
 	/// The share sheet and the share in flight.
+	#[cfg(feature = "share")]
 	pub sharing:             Sharing,
 	/// The app's web views (`WebView2`).
 	pub webviews:            WebViews,
@@ -396,6 +456,7 @@ thread_local! {
 	static WINDOWS: RefCell<Vec<Rc<Shared>>> = const { RefCell::new(Vec::new()) };
 	/// `WebView2` callbacks running app code on this thread's stack
 	/// ([`web_callback`]), whichever window's.
+	#[cfg(feature = "webview")]
 	static WEB_CALLBACKS: Cell<u32> = const { Cell::new(0) };
 }
 
@@ -417,7 +478,7 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 	unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
 	drag::init();
 	register_class();
-	notify::set_app_id();
+	taskbar::set_app_id();
 	open(&options, app);
 	// SAFETY: `MSG` is plain data; all-zero is valid.
 	let mut msg: MSG = unsafe { mem::zeroed() };
@@ -665,6 +726,7 @@ impl Shared {
 			// SAFETY: plain GDI object creation (deleted on drop).
 			unsafe { CreateSolidBrush(color) }
 		});
+		#[cfg(feature = "tray")]
 		// SAFETY: registers (or looks up) a named message; 0 on failure.
 		let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
 		Self {
@@ -688,7 +750,7 @@ impl Shared {
 			delivered: Cell::new(None),
 			size: Cell::new(options.size),
 			scale: Cell::new(1.0),
-			cursor: Cell::new(Cursor::Arrow),
+			cursor: Cell::new(Cursor::Default),
 			tracking: Cell::new(false),
 			typing_hidden: Cell::new(false),
 			mouse_at: Cell::new(None),
@@ -710,12 +772,14 @@ impl Shared {
 			reduce_transparency: Cell::new(false),
 			increase_contrast: Cell::new(false),
 			title: options.title.clone(),
+			#[cfg(feature = "tray")]
 			taskbar_created,
 			bar: RefCell::new(None),
 			retired_bar: RefCell::new(None),
 			bar_generation: Cell::new(0),
 			popup: RefCell::new(None),
 			open_menu: Cell::new(None),
+			#[cfg(feature = "tray")]
 			tray: RefCell::new(None),
 			icons: WindowIcons::new(),
 			a11y: Accessibility::new(),
@@ -723,7 +787,9 @@ impl Shared {
 			taskbar: Taskbar::new(),
 			shortcuts: Shortcuts::new(),
 			system: SystemState::new(),
+			#[cfg(feature = "notifications")]
 			toasts: Toasts::new(),
+			#[cfg(feature = "share")]
 			sharing: Sharing::new(),
 			webviews: WebViews::new(),
 			non_activating: options.non_activating,
@@ -737,12 +803,21 @@ impl Shared {
 	}
 
 	/// Whether `other` is one of the window's child windows (a web view's).
+	#[cfg(feature = "webview")]
 	fn owns(&self, other: HWND) -> bool {
 		// SAFETY: plain query; a null or stale handle answers false.
 		!other.is_null() && unsafe { IsChild(self.hwnd(), other) } != 0
 	}
 
+	/// Never: without web views the window has no child windows.
+	#[cfg(not(feature = "webview"))]
+	#[inline]
+	const fn owns(&self, _other: HWND) -> bool {
+		false
+	}
+
 	/// The app's name (the window's initial title).
+	#[cfg(feature = "notifications")]
 	pub fn app_name(&self) -> &str {
 		&self.title
 	}
@@ -994,6 +1069,7 @@ impl Shared {
 			WM_EXITMENULOOP => self.a11y.window_focus(self.has_focus()),
 			WM_GETOBJECT => return self.a11y.get_object(self.hwnd(), wparam, lparam),
 			WM_ACCESSIBILITY => self.accessibility(),
+			#[cfg(feature = "webview")]
 			WM_WEBVIEW => self.web_pump(),
 			WM_SETCURSOR if (lparam & 0xffff) as u32 == HTCLIENT => {
 				self.apply_cursor();
@@ -1019,11 +1095,11 @@ impl Shared {
 			},
 			WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if self.is_maximize_hit(wparam) => {
 				self.on_maximize.set(false);
-				self.pointer_button(MouseButton::Left, true, self.client_lparam(lparam));
+				self.pointer_button(PointerButton::Primary, true, self.client_lparam(lparam));
 			},
 			WM_NCLBUTTONUP if self.is_maximize_hit(wparam) => {
 				if self.buttons.get() & 1 != 0 {
-					self.pointer_button(MouseButton::Left, false, self.client_lparam(lparam));
+					self.pointer_button(PointerButton::Primary, false, self.client_lparam(lparam));
 				}
 			},
 			WM_MOUSEMOVE => self.pointer_moved(wparam, lparam),
@@ -1036,18 +1112,18 @@ impl Shared {
 					self.dispatch(Event::PointerLeave);
 				}
 			},
-			WM_LBUTTONDOWN => self.pointer_button(MouseButton::Left, true, lparam),
-			WM_LBUTTONUP => self.pointer_button(MouseButton::Left, false, lparam),
-			WM_RBUTTONDOWN => self.pointer_button(MouseButton::Right, true, lparam),
-			WM_RBUTTONUP => self.pointer_button(MouseButton::Right, false, lparam),
-			WM_MBUTTONDOWN => self.pointer_button(MouseButton::Middle, true, lparam),
-			WM_MBUTTONUP => self.pointer_button(MouseButton::Middle, false, lparam),
+			WM_LBUTTONDOWN => self.pointer_button(PointerButton::Primary, true, lparam),
+			WM_LBUTTONUP => self.pointer_button(PointerButton::Primary, false, lparam),
+			WM_RBUTTONDOWN => self.pointer_button(PointerButton::Secondary, true, lparam),
+			WM_RBUTTONUP => self.pointer_button(PointerButton::Secondary, false, lparam),
+			WM_MBUTTONDOWN => self.pointer_button(PointerButton::Auxiliary, true, lparam),
+			WM_MBUTTONUP => self.pointer_button(PointerButton::Auxiliary, false, lparam),
 			// The side buttons (high word of `wParam`: `XBUTTON1` back,
 			// `XBUTTON2` forward) want TRUE back.
 			WM_XBUTTONDOWN | WM_XBUTTONUP => {
 				let button = match (wparam >> 16) & 0xffff {
-					1 => MouseButton::Back,
-					2 => MouseButton::Forward,
+					1 => PointerButton::Back,
+					2 => PointerButton::Forward,
 					_ => return None,
 				};
 				self.pointer_button(button, msg == WM_XBUTTONDOWN, lparam);
@@ -1075,7 +1151,9 @@ impl Shared {
 			WM_COMMAND if lparam == 0 && (wparam >> 16) & 0xffff <= 1 => {
 				self.bar_command(wparam & 0xffff);
 			},
+			#[cfg(feature = "tray")]
 			WM_TRAY => self.tray_event(wparam, lparam),
+			#[cfg(feature = "notifications")]
 			WM_TOAST => {
 				// SAFETY: `WM_TOAST` carries the click a toast's activation
 				// handler posted, taken once here.
@@ -1083,6 +1161,7 @@ impl Shared {
 				self.dispatch(clicked);
 			},
 			WM_SECOND_INSTANCE => self.second_instance(),
+			#[cfg(feature = "share")]
 			WM_SHARE => {
 				if let Some(finished) = self.sharing.message(self.hwnd(), wparam, lparam) {
 					self.dispatch(finished);
@@ -1091,9 +1170,12 @@ impl Shared {
 			// Clicked, a non-activating window takes the click without
 			// activating.
 			WM_MOUSEACTIVATE if self.non_activating => return Some(MA_NOACTIVATE as LRESULT),
+			#[cfg(feature = "global-input")]
 			WM_GLOBAL_INPUT => global_input::deliver(self, wparam, lparam),
+			#[cfg(feature = "sound")]
 			MM_WOM_DONE => sound::returned(wparam, lparam),
 			// Default processing sets the keyboard focus.
+			#[cfg(feature = "share")]
 			WM_ACTIVATE => {
 				self
 					.sharing
@@ -1110,6 +1192,7 @@ impl Shared {
 			WM_DWMCOLORIZATIONCOLORCHANGED => self.accent_changed(),
 			WM_DISPLAYCHANGE => self.displays_changed(),
 			_ if self.taskbar.is_button_created(msg) => self.taskbar.button_created(self.hwnd()),
+			#[cfg(feature = "tray")]
 			_ if msg == self.taskbar_created && msg != 0 => {
 				if let Some(tray) = self.tray.borrow().as_ref() {
 					tray.add();
@@ -1287,7 +1370,9 @@ impl Shared {
 		tracing::info!("window closed");
 		self.attached.set(false);
 		self.drag.revoke(self.hwnd());
+		#[cfg(feature = "notifications")]
 		self.toasts.clear(self.hwnd());
+		#[cfg(feature = "tray")]
 		self.tray.replace(None);
 		self.popup.replace(None);
 		// SAFETY: detaches the menu so the window's destruction leaves it to
@@ -1300,7 +1385,9 @@ impl Shared {
 		self.icons.release(self.hwnd());
 		self.webviews.close_all();
 		system::detach(self.hwnd());
+		#[cfg(feature = "global-input")]
 		global_input::window_closed(self.hwnd());
+		#[cfg(feature = "sound")]
 		sound::window_closed(self.hwnd());
 		if let Some(pacer) = self.pacer.get() {
 			pacer.stop();
@@ -1464,6 +1551,7 @@ impl Shared {
 	/// `WM_WEBVIEW`: delivers the stills decoded meanwhile, performs the host
 	/// actions that waited for `WebView2` callbacks to return and closes the
 	/// web views removed meanwhile.
+	#[cfg(feature = "webview")]
 	fn web_pump(&self) {
 		self.webviews.deliver_stills(self);
 		if in_web_callback() {
@@ -1615,11 +1703,11 @@ impl Shared {
 		let pos = self.point((cursor.x, cursor.y));
 		let mods = input::held().modifiers(Keymap::Pc);
 		for (bit, button) in [
-			(1, MouseButton::Left),
-			(2, MouseButton::Right),
-			(4, MouseButton::Middle),
-			(8, MouseButton::Back),
-			(16, MouseButton::Forward),
+			(1, PointerButton::Primary),
+			(2, PointerButton::Secondary),
+			(4, PointerButton::Auxiliary),
+			(8, PointerButton::Back),
+			(16, PointerButton::Forward),
 		] {
 			if buttons & bit != 0 {
 				self.dispatch(Event::PointerUp { pos, button, pointer: Pointer::MOUSE, mods });
@@ -1722,7 +1810,7 @@ impl Shared {
 			return true;
 		}
 		// Chords by their US keys on non-Latin layouts (Ctrl+С copies).
-		let chord = vk::latin_key(logical, key.code());
+		let chord = crate::input::latin_key(logical, key.code());
 		let accelerated = self
 			.bar
 			.borrow()
@@ -1887,15 +1975,15 @@ impl Shared {
 	/// Mouse press or release, with mouse capture while any button is held
 	/// and click counts like AppKit's at the system's double-click time and
 	/// distance.
-	fn pointer_button(&self, button: MouseButton, down: bool, lparam: LPARAM) {
+	fn pointer_button(&self, button: PointerButton, down: bool, lparam: LPARAM) {
 		let pos = self.point(input::lparam_point(lparam));
 		let mods = input::held().modifiers(Keymap::Pc);
 		let bit = match button {
-			MouseButton::Left => 1,
-			MouseButton::Right => 2,
-			MouseButton::Middle => 4,
-			MouseButton::Back => 8,
-			MouseButton::Forward => 16,
+			PointerButton::Primary => 1,
+			PointerButton::Secondary => 2,
+			PointerButton::Auxiliary => 4,
+			PointerButton::Back => 8,
+			PointerButton::Forward => 16,
 		};
 		if down {
 			if self.buttons.get() == 0 {
@@ -1906,7 +1994,7 @@ impl Shared {
 			let press =
 				Press::next(self.last_press.get(), clock::now(), pos, button, self.multi_click());
 			self.last_press.set(Some(press));
-			self.pressing.set(button == MouseButton::Left);
+			self.pressing.set(button == PointerButton::Primary);
 			self.dispatch(Event::PointerDown {
 				pos,
 				button,
@@ -1947,14 +2035,14 @@ impl Shared {
 		let pos = self.point((client.x, client.y));
 		let mods = input::held().modifiers(Keymap::Pc);
 		let down = self.contacts.borrow().contains(&id);
-		let hovering = pointer.kind == PointerKind::Pen && !contact.in_contact();
+		let hovering = pointer.kind == PointerType::Pen && !contact.in_contact();
 		match msg {
 			WM_POINTERDOWN if !down => {
 				self.contacts.borrow_mut().push(id);
 				let clicks = if pointer.primary {
 					let limits = self.multi_click().for_taps();
 					let tap =
-						Press::next(self.last_tap.get(), clock::now(), pos, MouseButton::Left, limits);
+						Press::next(self.last_tap.get(), clock::now(), pos, PointerButton::Primary, limits);
 					self.last_tap.set(Some(tap));
 					tap.clicks
 				} else {
@@ -1962,7 +2050,7 @@ impl Shared {
 				};
 				self.dispatch(Event::PointerDown {
 					pos,
-					button: MouseButton::Left,
+					button: PointerButton::Primary,
 					clicks,
 					pointer,
 					mods,
@@ -1970,7 +2058,7 @@ impl Shared {
 			},
 			WM_POINTERUP if down => {
 				self.contacts.borrow_mut().retain(|&held| held != id);
-				self.dispatch(Event::PointerUp { pos, button: MouseButton::Left, pointer, mods });
+				self.dispatch(Event::PointerUp { pos, button: PointerButton::Primary, pointer, mods });
 			},
 			WM_POINTERUPDATE if down || hovering => {
 				self.dispatch(Event::PointerMove { pos, pressed: down, pointer, mods });
@@ -1997,7 +2085,7 @@ impl Shared {
 	/// hovered.
 	fn contact_left(&self, id: u32) -> Option<LRESULT> {
 		let contact = input::contact(id)?;
-		if contact.pointer.kind == PointerKind::Pen && !self.contacts.borrow().contains(&id) {
+		if contact.pointer.kind == PointerType::Pen && !self.contacts.borrow().contains(&id) {
 			self.dispatch(Event::PointerLeave);
 		}
 		Some(0)
@@ -2081,12 +2169,12 @@ impl Shared {
 	/// window's scale (the move cursor if it cannot be).
 	fn apply_cursor(&self) {
 		let cursor = if self.typing_hidden.get() {
-			Cursor::Hidden
+			Cursor::None
 		} else {
 			self.cursor.get()
 		};
 		let name = match cursor {
-			Cursor::Hidden => {
+			Cursor::None => {
 				// SAFETY: a null cursor hides it over the client area.
 				unsafe { SetCursor(ptr::null_mut()) };
 				return;
@@ -2099,7 +2187,7 @@ impl Shared {
 				}
 				IDC_SIZEALL
 			},
-			Cursor::Arrow
+			Cursor::Default
 			| Cursor::ContextMenu
 			| Cursor::Alias
 			| Cursor::Copy
@@ -2400,6 +2488,7 @@ impl Shared {
 	fn choose(&self, chosen: Chosen) {
 		match chosen {
 			Chosen::Command(command) => self.run_command(command),
+			#[cfg(feature = "share")]
 			Chosen::Share(data) => self.share_from_menu(&data),
 		}
 	}
@@ -2517,6 +2606,7 @@ impl Shared {
 
 	/// Shows (`Some`) or removes the tray icon. The icon is taken out while
 	/// the shell is called, which may deliver sent messages.
+	#[cfg(feature = "tray")]
 	pub fn set_tray(&self, tray: Option<&Tray>) {
 		let next = match (self.tray.take(), tray) {
 			(Some(mut icon), Some(tray)) => {
@@ -2533,6 +2623,7 @@ impl Shared {
 	/// `lParam`, the anchor point in screen px in `wParam`). Left clicks and
 	/// keyboard selection report [`Event::TrayClick`]; the context-menu
 	/// gesture opens the tray menu, or reports a click without one.
+	#[cfg(feature = "tray")]
 	fn tray_event(&self, wparam: WPARAM, lparam: LPARAM) {
 		let event = (lparam & 0xffff) as u32;
 		if event == NIN_SELECT || event == NIN_SELECT | NINF_KEY {
@@ -2559,6 +2650,7 @@ impl Shared {
 	/// notification-area menus need to close on outside clicks; runs the
 	/// chosen command (no [`Event::MenuClosed`]), then any context menu
 	/// requested meanwhile.
+	#[cfg(feature = "tray")]
 	fn tray_menu(&self, menu: &Menu, anchor: POINT) {
 		let hwnd = self.hwnd();
 		let entries = resolve(menu, Target::Windows, &self.title);
@@ -2604,8 +2696,8 @@ impl Shared {
 		if self.increase_contrast.replace(contrast) != contrast {
 			self.dispatch(Event::IncreaseContrast(contrast));
 		}
-		let tray = self.tray.take();
-		if let Some(mut tray) = tray {
+		#[cfg(feature = "tray")]
+		if let Some(mut tray) = self.tray.take() {
 			tray.theme_changed();
 			self.tray.replace(Some(tray));
 		}

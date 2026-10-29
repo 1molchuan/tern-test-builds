@@ -3,25 +3,28 @@
 //! windows before their own) and each window's title-bar, Alt+Tab and
 //! taskbar icons at its DPI (`WM_SETICON`, renewed on DPI changes). Each
 //! size comes from the closest encoded image at least that large among the
-//! `.ico`'s entries (16, 24, 32, 48, 64 and 256 px for Tern) and the PNG
+//! `.ico`'s entries (16, 24, 32, 48, 64 and 256 px, say) and the PNG
 //! renders, which `CreateIconFromResourceEx` decodes (PNG or DIB) and
 //! scales. Without an app icon the class shows the system's generic
 //! application icon.
 
 use std::{cell::Cell, ptr};
 
+use stencil_color::Rgba8;
 use windows_sys::Win32::{
 	Foundation::HWND,
+	Graphics::Gdi::{CreateBitmap, DeleteObject},
 	UI::{
 		HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
 		WindowsAndMessaging::{
-			CreateIconFromResourceEx, DestroyIcon, GetSystemMetrics, HICON, ICON_BIG, ICON_SMALL,
-			IDI_APPLICATION, LR_DEFAULTCOLOR, LoadIconW, SM_CXICON, SM_CXSMICON, SYSTEM_METRICS_INDEX,
-			SendMessageW, WM_SETICON,
+			CreateIconFromResourceEx, CreateIconIndirect, DestroyIcon, GetSystemMetrics, HICON,
+			ICON_BIG, ICON_SMALL, ICONINFO, IDI_APPLICATION, LR_DEFAULTCOLOR, LoadIconW, SM_CXICON,
+			SM_CXSMICON, SYSTEM_METRICS_INDEX, SendMessageW, WM_SETICON,
 		},
 	},
 };
 
+use super::menu::dib;
 use crate::{AppIcon, app_identity};
 
 /// The `dwVer` of icon resources `CreateIconFromResourceEx` reads.
@@ -155,4 +158,45 @@ fn ico_images(ico: &'static [u8]) -> impl Iterator<Item = (u32, &'static [u8])> 
 		let offset = u32::from_le_bytes(entry[12..16].try_into().ok()?) as usize;
 		Some((width, ico.get(offset..offset.checked_add(len)?)?))
 	})
+}
+
+/// A `side`-square icon of straight-alpha `pixels` (top-down rows): the
+/// alpha channel is its mask.
+pub fn icon_from_pixels(side: i32, pixels: &[Rgba8]) -> Option<HICON> {
+	from_pixels(side, pixels, None)
+}
+
+/// A `side`-square cursor (an `HCURSOR`) of straight-alpha `pixels`
+/// (top-down rows) with its hotspot `hotspot` px right of and below the
+/// top-left: the alpha channel is its mask.
+pub fn cursor_from_pixels(side: i32, pixels: &[Rgba8], hotspot: u32) -> Option<HICON> {
+	from_pixels(side, pixels, Some(hotspot))
+}
+
+/// [`icon_from_pixels`], or with a `hotspot` [`cursor_from_pixels`].
+fn from_pixels(side: i32, pixels: &[Rgba8], hotspot: Option<u32>) -> Option<HICON> {
+	let color = dib(side, side, pixels)?;
+	// A monochrome mask of zeros: the color bitmap's alpha decides.
+	let stride = (side as usize).div_ceil(16) * 2;
+	let zeros = vec![0u8; stride * side as usize];
+	// SAFETY: `zeros` holds `side` word-aligned 1-bpp rows.
+	let mask = unsafe { CreateBitmap(side, side, 1, 1, zeros.as_ptr().cast()) };
+	let info = ICONINFO {
+		fIcon:    i32::from(hotspot.is_none()),
+		xHotspot: hotspot.unwrap_or(0),
+		yHotspot: hotspot.unwrap_or(0),
+		hbmMask:  mask,
+		hbmColor: color,
+	};
+	// SAFETY: `info` names live bitmaps, which the icon copies; both are
+	// deleted afterwards.
+	let icon = unsafe {
+		let icon = CreateIconIndirect(&info);
+		DeleteObject(color);
+		if !mask.is_null() {
+			DeleteObject(mask);
+		}
+		icon
+	};
+	(!icon.is_null()).then_some(icon)
 }

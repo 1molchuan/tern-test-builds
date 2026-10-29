@@ -32,7 +32,7 @@ use xkbcommon_dl::{
 	xkb_state_component, xkbcommon_compose_option, xkbcommon_option,
 };
 
-use crate::{Key, conventions, conventions::Held, input::vk, keycodes};
+use crate::{Code, Key, conventions, conventions::Held, keycodes};
 
 /// Offset of xkb key codes over evdev codes.
 const EVDEV_OFFSET: u32 = 8;
@@ -252,15 +252,15 @@ impl Keyboard {
 
 	/// Logical key of evdev key `code`, like the macOS host's: named keys,
 	/// then the printable character with Shift applied and other modifiers
-	/// ignored (`charactersIgnoringModifiers`), then [`Key::Other`] with the
-	/// `kVK_*` code.
+	/// ignored (`charactersIgnoringModifiers`), then the key of the physical
+	/// [`Code`].
 	pub fn key(&self, code: u32, held: Held) -> Key {
 		if let Some(key) = named(self.sym(code)) {
 			return key;
 		}
 		self
 			.level_char(code, u32::from(held.shift))
-			.map_or_else(|| Key::Other(virtual_key(code).unwrap_or(vk::UNKNOWN)), Key::Char)
+			.map_or_else(|| Key::from(virtual_key(code)), Key::Char)
 	}
 
 	/// What evdev key `code` types with no modifier held in the current
@@ -827,11 +827,11 @@ const fn named(sym: xkb_keysym_t) -> Option<Key> {
 	})
 }
 
-/// The `kVK_*` code of the physical key at evdev key `code`
+/// The physical key at evdev key `code`
 /// (`linux/input-event-codes.h`), whatever the layout. Ctrl and the Super
 /// key swap roles like the modifiers do (Ctrl is the shortcut key).
-pub fn virtual_key(code: u32) -> Option<u16> {
-	keycodes::from_evdev(code).map(keycodes::pc_roles)
+pub fn virtual_key(code: u32) -> Code {
+	keycodes::pc_roles(keycodes::from_evdev(code))
 }
 
 #[cfg(test)]
@@ -840,24 +840,24 @@ mod tests {
 
 	#[test]
 	fn modifier_and_function_codes_map_like_the_pc_hosts() {
-		assert_eq!(virtual_key(29), Some(vk::COMMAND), "left Ctrl is the shortcut key");
-		assert_eq!(virtual_key(125), Some(vk::CONTROL), "Super plays macOS Control");
-		assert_eq!(virtual_key(59), Some(vk::F1));
-		assert_eq!(virtual_key(88), Some(vk::F12));
-		assert_eq!(virtual_key(183), Some(vk::F13));
-		assert_eq!(virtual_key(190), Some(vk::F20));
-		assert_eq!(virtual_key(1_000), None);
+		assert_eq!(virtual_key(29), Code::MetaLeft, "left Ctrl is the shortcut key");
+		assert_eq!(virtual_key(125), Code::ControlLeft, "Super plays macOS Control");
+		assert_eq!(virtual_key(59), Code::F1);
+		assert_eq!(virtual_key(88), Code::F12);
+		assert_eq!(virtual_key(183), Code::F13);
+		assert_eq!(virtual_key(190), Code::F20);
+		assert_eq!(virtual_key(1_000), Code::Unidentified);
 	}
 
 	#[test]
 	fn main_block_and_keypad_codes_are_physical_positions() {
-		assert_eq!(virtual_key(2), Some(0x12), "KEY_1 is kVK_ANSI_1");
-		assert_eq!(virtual_key(30), Some(0x00), "KEY_A is kVK_ANSI_A");
-		assert_eq!(virtual_key(16), Some(0x0c), "KEY_Q is kVK_ANSI_Q (AZERTY's A)");
-		assert_eq!(virtual_key(86), Some(vk::ISO_SECTION), "KEY_102ND");
-		assert_eq!(virtual_key(79), Some(0x53), "KEY_KP1 is kVK_ANSI_Keypad1");
-		assert_eq!(virtual_key(96), Some(vk::KEYPAD_ENTER));
-		assert_eq!(virtual_key(57), Some(vk::SPACE));
+		assert_eq!(virtual_key(2), Code::Digit1, "KEY_1");
+		assert_eq!(virtual_key(30), Code::KeyA, "KEY_A");
+		assert_eq!(virtual_key(16), Code::KeyQ, "KEY_Q (AZERTY's A)");
+		assert_eq!(virtual_key(86), Code::IntlBackslash, "KEY_102ND");
+		assert_eq!(virtual_key(79), Code::Numpad1, "KEY_KP1");
+		assert_eq!(virtual_key(96), Code::NumpadEnter);
+		assert_eq!(virtual_key(57), Code::Space);
 	}
 
 	#[test]

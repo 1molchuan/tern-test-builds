@@ -3,9 +3,8 @@
 //! host reports them.
 
 use crate::{
-	Event, Key, Modifiers,
+	Code, Event, Key, Modifiers,
 	conventions::{self, Held},
-	input::vk,
 	keycodes,
 };
 
@@ -73,8 +72,8 @@ mod flag {
 pub struct Stroke {
 	/// The logical key.
 	pub key:       Key,
-	/// The physical key's `kVK_*` code.
-	pub code:      Option<u16>,
+	/// The physical key.
+	pub code:      Code,
 	/// What the key types with no modifier held, when known.
 	pub unshifted: Option<char>,
 }
@@ -98,11 +97,11 @@ pub const fn held(flags: isize) -> Held {
 	}
 }
 
-/// The logical key of HID usage `usage` whose unmodified text is
-/// `unmodified` (`charactersIgnoringModifiers`): named keys, then the
-/// printable character (Shift applied, like AppKit's), then [`Key::Other`]
-/// with the `kVK_*` code.
-pub fn key(usage: isize, unmodified: &str, shift: bool) -> Key {
+/// The logical key of HID usage `usage` at physical key `code` whose
+/// unmodified text is `unmodified` (`charactersIgnoringModifiers`): named
+/// keys, then the printable character (Shift applied, like AppKit's), then
+/// the key of `code`.
+pub fn key(usage: isize, code: Code, unmodified: &str, shift: bool) -> Key {
 	match usage {
 		hid::RETURN | hid::KEYPAD_ENTER => Key::Enter,
 		hid::ESCAPE => Key::Escape,
@@ -119,7 +118,7 @@ pub fn key(usage: isize, unmodified: &str, shift: bool) -> Key {
 		hid::PAGE_DOWN => Key::PageDown,
 		hid::SPACE => Key::Space,
 		_ => printable(unmodified).map_or_else(
-			|| Key::Other(virtual_key(usage).unwrap_or(vk::UNKNOWN)),
+			|| Key::from(code),
 			|ch| {
 				if shift && ch.is_lowercase() {
 					Key::Char(ch.to_uppercase().next().unwrap_or(ch))
@@ -158,10 +157,9 @@ pub const fn is_right_alt(usage: isize) -> bool {
 	usage == hid::RIGHT_ALT
 }
 
-/// The `kVK_*` code of the physical key at HID usage `usage`, whatever the
-/// layout.
-pub fn virtual_key(usage: isize) -> Option<u16> {
-	keycodes::from_hid(u32::try_from(usage).ok()?)
+/// The physical key at HID usage `usage`, whatever the layout.
+pub fn physical(usage: isize) -> Code {
+	u32::try_from(usage).map_or(Code::Unidentified, keycodes::from_hid)
 }
 
 /// The F-key number (1–20) of HID usage `usage`.
@@ -190,27 +188,32 @@ const fn is_private_use(ch: char) -> bool {
 mod tests {
 	use super::*;
 
+	/// [`key`] of HID usage `usage` at its physical key.
+	fn key_at(usage: isize, unmodified: &str, shift: bool) -> Key {
+		key(usage, physical(usage), unmodified, shift)
+	}
+
 	#[test]
 	fn named_printable_and_other_keys() {
-		assert_eq!(key(hid::RETURN, "\r", false), Key::Enter);
-		assert_eq!(key(hid::KEYPAD_ENTER, "\u{3}", false), Key::Enter);
-		assert_eq!(key(0x04, "a", false), Key::Char('a'));
+		assert_eq!(key_at(hid::RETURN, "\r", false), Key::Enter);
+		assert_eq!(key_at(hid::KEYPAD_ENTER, "\u{3}", false), Key::Enter);
+		assert_eq!(key_at(0x04, "a", false), Key::Char('a'));
 		// Shift applies to letters like AppKit's `charactersIgnoringModifiers`.
-		assert_eq!(key(0x1d, "z", true), Key::Char('Z'));
-		assert_eq!(key(0xe3, "", false), Key::Other(vk::COMMAND), "left Command");
-		assert_eq!(key(hid::F1 + 4, "\u{f708}", false), Key::Other(vk::F5));
-		assert_eq!(key(hid::F13 + 7, "", false), Key::Other(vk::F20));
-		assert_eq!(key(0x99, "", false), Key::Other(vk::UNKNOWN));
+		assert_eq!(key_at(0x1d, "z", true), Key::Char('Z'));
+		assert_eq!(key_at(0xe3, "", false), Key::Other(Code::MetaLeft), "left Command");
+		assert_eq!(key_at(hid::F1 + 4, "\u{f708}", false), Key::F(5));
+		assert_eq!(key_at(hid::F13 + 7, "", false), Key::F(20));
+		assert_eq!(key_at(0x99, "", false), Key::Other(Code::Unidentified));
 	}
 
 	#[test]
 	fn physical_codes_follow_the_hid_position() {
-		assert_eq!(virtual_key(0x04), Some(0x00), "A");
-		assert_eq!(virtual_key(0x1e), Some(0x12), "main-row 1");
-		assert_eq!(virtual_key(0x59), Some(0x53), "keypad 1");
-		assert_eq!(virtual_key(0x64), Some(vk::ISO_SECTION));
-		assert_eq!(virtual_key(0xe0), Some(vk::CONTROL), "left Control");
-		assert_eq!(virtual_key(-1), None);
+		assert_eq!(physical(0x04), Code::KeyA);
+		assert_eq!(physical(0x1e), Code::Digit1, "main-row 1");
+		assert_eq!(physical(0x59), Code::Numpad1);
+		assert_eq!(physical(0x64), Code::IntlBackslash);
+		assert_eq!(physical(0xe0), Code::ControlLeft);
+		assert_eq!(physical(-1), Code::Unidentified);
 	}
 
 	#[test]
@@ -228,7 +231,7 @@ mod tests {
 		assert_eq!(characters(0x04, Key::Char('a'), "a"), "a");
 		assert_eq!(characters(hid::ESCAPE, Key::Escape, "\u{1b}"), "\u{1b}");
 		assert_eq!(characters(hid::UP, Key::Up, "\u{f700}"), "\u{f700}");
-		assert_eq!(characters(hid::F1, Key::Other(vk::F1), ""), "\u{f704}");
-		assert_eq!(characters(0xe1, Key::Other(vk::SHIFT), ""), "", "left Shift");
+		assert_eq!(characters(hid::F1, Key::F(1), ""), "\u{f704}");
+		assert_eq!(characters(0xe1, Key::Other(Code::ShiftLeft), ""), "", "left Shift");
 	}
 }

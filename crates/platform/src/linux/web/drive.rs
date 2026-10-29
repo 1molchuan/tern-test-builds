@@ -43,7 +43,7 @@ use super::{
 	engine::{Buttons, Engine},
 	glib::{self, GError, GList, Glib},
 	play,
-	webkit::{self, Report},
+	webkit::{self, Report, json_string},
 };
 use crate::{
 	ClipboardData, DialogKind, DownloadState, WebAnswer, WebCall, WebCookie, WebEdit, WebPageEvent,
@@ -211,30 +211,6 @@ static TOKEN: LazyLock<String> = LazyLock::new(|| {
 	hex::encode_into(&bytes, &mut token);
 	token
 });
-
-/// `text` as a JSON (and JavaScript) string literal.
-pub fn json_string(text: &str) -> String {
-	let mut out = String::with_capacity(text.len() + 2);
-	out.push('"');
-	for c in text.chars() {
-		match c {
-			'"' => out.push_str("\\\""),
-			'\\' => out.push_str("\\\\"),
-			'\n' => out.push_str("\\n"),
-			'\r' => out.push_str("\\r"),
-			'\t' => out.push_str("\\t"),
-			'\u{2028}' => out.push_str("\\u2028"),
-			'\u{2029}' => out.push_str("\\u2029"),
-			c if u32::from(c) < 0x20 => {
-				use std::fmt::Write as _;
-				let _ = write!(out, "\\u{:04x}", u32::from(c));
-			},
-			c => out.push(c),
-		}
-	}
-	out.push('"');
-	out
-}
 
 /// A download being saved.
 struct Download {
@@ -2048,10 +2024,5 @@ mod tests {
 		assert_eq!(host_of("http://[::1]:8080/").as_deref(), Some("::1"));
 		assert_eq!(host_of("file:///tmp/a.html"), None);
 		assert_eq!(host_of("about:blank"), None);
-	}
-
-	#[test]
-	fn json_strings_escape_what_json_must() {
-		assert_eq!(json_string("a\"b\\c\n\u{1}\u{2028}"), r#""a\"b\\c\n\u0001\u2028""#);
 	}
 }

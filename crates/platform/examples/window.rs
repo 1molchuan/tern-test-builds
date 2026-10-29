@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use stencil_color::{Rgba, Rgba8};
 use stencil_platform::{
-	Action, App, Decorations, Event, FrameTime, Host, Image, Menu, MouseButton, Role, Size, Submenu,
+	Action, App, Decorations, Event, FrameTime, Host, Image, Menu, PointerButton, Role, Size, Submenu,
 	SubmenuKind, Tray, WindowOptions,
 };
 
@@ -213,7 +213,7 @@ impl App for Smoke {
 				self.menu(host, &id);
 				return true;
 			},
-			Event::PointerDown { pos, button: MouseButton::Right, .. } => {
+			Event::PointerDown { pos, button: PointerButton::Secondary, .. } => {
 				host.popup_menu(&self.context_menu(), pos);
 				return true;
 			},
@@ -225,6 +225,12 @@ impl App for Smoke {
 }
 
 fn main() {
+	stencil_platform::set_app_identity(stencil_platform::AppIdentity {
+		id:     String::from("com.example.platform-window"),
+		name:   String::from("Window"),
+		icon:   None,
+		bundle: stencil_platform::BundleConfig::DEFAULT,
+	});
 	let options = WindowOptions {
 		title: String::from("Stencil"),
 		size: Size { width: 1440.0, height: 900.0 },

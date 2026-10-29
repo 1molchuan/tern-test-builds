@@ -22,9 +22,8 @@ use super::{
 };
 use crate::{
 	App, Backdrop, Cursor, Decorations, EditCommand, Event, FrameTime, KeepAwake, Key, Menu,
-	MouseButton, Point, Pointer, PointerKind, Rect, Role, ScrollPhase, Size, WindowOptions,
+	Point, Pointer, PointerButton, PointerType, Rect, Role, ScrollPhase, Size, WindowOptions,
 	conventions::{self, Binding, Held, Keymap, MultiClick, Press, TextInput},
-	input::vk,
 	menu::{Command, Entry, Target, find_accelerator, resolve},
 };
 
@@ -37,12 +36,12 @@ const NOTCH: f64 = 53.0;
 const RESIZE_BAND: f64 = 6.0;
 /// Evdev codes of the mouse buttons (`BTN_LEFT`, `BTN_RIGHT`, `BTN_MIDDLE`,
 /// `BTN_SIDE`, `BTN_EXTRA`) and their held bits (DOM `buttons`).
-pub const BUTTONS: [(u32, MouseButton, u8); 5] = [
-	(0x110, MouseButton::Left, 1),
-	(0x111, MouseButton::Right, 2),
-	(0x112, MouseButton::Middle, 4),
-	(0x113, MouseButton::Back, 8),
-	(0x114, MouseButton::Forward, 16),
+pub const BUTTONS: [(u32, PointerButton, u8); 5] = [
+	(0x110, PointerButton::Primary, 1),
+	(0x111, PointerButton::Secondary, 2),
+	(0x112, PointerButton::Auxiliary, 4),
+	(0x113, PointerButton::Back, 8),
+	(0x114, PointerButton::Forward, 16),
 ];
 /// Pointer ids of touch points start above the mouse's (1).
 const TOUCH_IDS: u32 = 2;
@@ -262,7 +261,7 @@ pub fn open(
 		caret: Cell::new(None),
 		ime: Cell::new(true),
 		composing: Cell::new(false),
-		cursor: Cell::new(Cursor::Arrow),
+		cursor: Cell::new(Cursor::Default),
 		typing_hidden: Cell::new(false),
 		edge: Cell::new(None),
 		on_frame: Cell::new(false),
@@ -415,7 +414,9 @@ impl Win {
 		}
 		drop(self.client.borrow_mut().take());
 		self.queued.borrow_mut().clear();
+		#[cfg(feature = "global-input")]
 		self.shared.set_input_monitor(self.id, false);
+		#[cfg(feature = "sound")]
 		super::sound::window_closed(self.id);
 		self.webviews.close_all();
 		native!(&self.native, part => part.destroy());
@@ -623,6 +624,7 @@ impl Win {
 	/// Changes that wait for the window's next commit (web view geometry)
 	/// were made: outside the app's frame, which commits after it, one is
 	/// asked for.
+	#[cfg(feature = "webview")]
 	pub fn commit_soon(&self) {
 		if !self.framing.get() {
 			self.request_frame();
@@ -766,11 +768,13 @@ impl Win {
 	}
 
 	/// Whether web view changes show with the app's next presented frame.
+	#[cfg(feature = "webview")]
 	pub const fn webviews_in_step(&self) -> bool {
 		native!(&self.native, part => part.webviews_in_step())
 	}
 
 	/// Whether web views can show translucent.
+	#[cfg(feature = "webview")]
 	pub fn webview_alpha(&self) -> bool {
 		native!(&self.native, part => part.webview_alpha())
 	}
@@ -900,7 +904,7 @@ impl Win {
 			return;
 		}
 		// Chords by their US keys on non-Latin layouts (Ctrl+С copies).
-		let chord = vk::latin_key(key, at);
+		let chord = crate::input::latin_key(key, at);
 		let accelerated = find_accelerator(&self.menu.borrow(), chord, mods, Keymap::Pc).cloned();
 		let page = self.webviews.keyed();
 		// A focused page edits its own text: the Edit menu's roles reach it
@@ -919,7 +923,7 @@ impl Win {
 			return;
 		}
 		if page {
-			if key == Key::Other(vk::F11) && held == Held::default() {
+			if key == Key::F(11) && held == Held::default() {
 				self.toggle_fullscreen();
 			} else {
 				self.chord_to_page(code, held);
@@ -948,7 +952,7 @@ impl Win {
 			self.dispatch(Event::Command(command));
 			return;
 		}
-		if key == Key::Other(vk::F11) && held == Held::default() {
+		if key == Key::F(11) && held == Held::default() {
 			self.toggle_fullscreen();
 			return;
 		}
@@ -1089,7 +1093,7 @@ impl Win {
 	/// a resize handle, else the app's.
 	fn shown_cursor(&self) -> Cursor {
 		if self.typing_hidden.get() {
-			return Cursor::Hidden;
+			return Cursor::None;
 		}
 		self
 			.edge
@@ -1106,7 +1110,7 @@ impl Win {
 	pub fn hide_pointer(&self) {
 		if !self.typing_hidden.replace(true) && self.shared.seat.pointer_focus.get() == Some(self.id)
 		{
-			self.apply_cursor(Cursor::Hidden);
+			self.apply_cursor(Cursor::None);
 		}
 	}
 
@@ -1167,7 +1171,7 @@ impl Win {
 		let mods = seat.held.get().modifiers(Keymap::Pc);
 		if pressed {
 			if let Some(edge) = self.edge.get()
-				&& button == MouseButton::Left
+				&& button == PointerButton::Primary
 			{
 				native!(&self.native, part => part.begin_resize(self, edge));
 				return;
@@ -1177,7 +1181,7 @@ impl Win {
 			}
 			// A press into the app hands the keyboard back, as on macOS; the
 			// side buttons (history, even over a page) leave it where it is.
-			if !matches!(button, MouseButton::Back | MouseButton::Forward) {
+			if !matches!(button, PointerButton::Back | PointerButton::Forward) {
 				self.webviews.blur();
 			}
 			seat.buttons.update(|held| held | bit);
@@ -1320,7 +1324,7 @@ impl Win {
 			.push(Touch { id, window: self.id, pos, primary, web: None });
 		let clicks = if primary {
 			let tap =
-				Press::next(self.last_tap.get(), now(), pos, MouseButton::Left, MULTI_CLICK.for_taps());
+				Press::next(self.last_tap.get(), now(), pos, PointerButton::Primary, MULTI_CLICK.for_taps());
 			self.last_tap.set(Some(tap));
 			tap.clicks
 		} else {
@@ -1329,7 +1333,7 @@ impl Win {
 		let mods = seat.held.get().modifiers(Keymap::Pc);
 		self.dispatch(Event::PointerDown {
 			pos,
-			button: MouseButton::Left,
+			button: PointerButton::Primary,
 			clicks,
 			pointer: touch_pointer(id, primary, 0.5),
 			mods,
@@ -1352,7 +1356,7 @@ impl Win {
 		let mods = self.shared.seat.held.get().modifiers(Keymap::Pc);
 		self.dispatch(Event::PointerUp {
 			pos: touch.pos,
-			button: MouseButton::Left,
+			button: PointerButton::Primary,
 			pointer: touch_pointer(touch.id, touch.primary, 0.0),
 			mods,
 		});
@@ -1405,7 +1409,7 @@ fn notches(steps: i32, value: f64) -> f64 {
 /// The [`Pointer`] of touch point `id`.
 const fn touch_pointer(id: i32, primary: bool, pressure: f32) -> Pointer {
 	Pointer {
-		kind: PointerKind::Touch,
+		kind: PointerType::Touch,
 		id: TOUCH_IDS + id.unsigned_abs(),
 		pressure,
 		tilt: [0.0, 0.0],

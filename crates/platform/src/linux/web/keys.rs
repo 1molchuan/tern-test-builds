@@ -5,7 +5,7 @@
 
 use xkbcommon_dl::keysyms as sym;
 
-use crate::{EditCommand, conventions::Held, input::vk, keycodes};
+use crate::{Code, EditCommand, conventions::Held, keycodes};
 
 /// Evdev codes of the C, X and V keys.
 const KEY_C: u32 = 46;
@@ -67,7 +67,7 @@ pub fn stroke(key: &str, code: Option<&str>, text: Option<&str>) -> Result<Strok
 		.ok_or_else(|| format!("unknown key {key:?}"))?;
 	if let Some(code) = code {
 		stroke.code =
-			keycodes::evdev_from_dom(code).ok_or_else(|| format!("unknown key code {code:?}"))?;
+			evdev_from_dom(code).ok_or_else(|| format!("unknown key code {code:?}"))?;
 		if let Some(keypad) = keypad(code) {
 			stroke.sym = keypad;
 		}
@@ -95,9 +95,9 @@ fn character(ch: char) -> Stroke {
 		0x0100_0000 | cp
 	};
 	let code = if ch == ' ' {
-		keycodes::evdev_from_dom("Space")
+		keycodes::to_evdev(Code::Space)
 	} else {
-		vk::ansi_key(ch).and_then(|(mac, _)| keycodes::evdev_from_mac(mac))
+		Code::us_key(ch).and_then(|(code, _)| keycodes::to_evdev(code))
 	};
 	Stroke { code: code.unwrap_or(0), sym: keysym, text: Some(ch.to_string()) }
 }
@@ -154,13 +154,21 @@ fn named(key: &str, code: Option<&str>) -> Option<Stroke> {
 			if !(1..=35).contains(&n) {
 				return None;
 			}
-			let dom = format!("F{n}");
-			let code = keycodes::evdev_from_dom(&dom).unwrap_or(0);
+			let code = u8::try_from(n)
+				.ok()
+				.and_then(Code::function_key)
+				.and_then(keycodes::to_evdev)
+				.unwrap_or(0);
 			return Some(Stroke { code, sym: sym::F1 + n - 1, text: None });
 		},
 	};
-	let code = keycodes::evdev_from_dom(dom).unwrap_or(0);
+	let code = evdev_from_dom(dom).unwrap_or(0);
 	Some(Stroke { code, sym: keysym, text: text.map(str::to_owned) })
+}
+
+/// The evdev code of the key DOM `code` names.
+fn evdev_from_dom(code: &str) -> Option<u32> {
+	keycodes::to_evdev(keycodes::from_dom(code))
 }
 
 #[cfg(test)]

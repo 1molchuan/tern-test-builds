@@ -15,7 +15,7 @@ jiff.workspace = true
 libc.workspace = true
 log.workspace = true
 parking_lot.workspace = true
-stencil-platform.workspace = true
+stencil-sys.workspace = true
 stencil-thread.workspace = true
 tracing-log.workspace = true
 

@@ -85,7 +85,7 @@ impl Serialize for Info<'_> {
 			("CFBundleShortVersionString", self.version),
 			("CFBundleVersion", self.version),
 			("CFBundleInfoDictionaryVersion", "6.0"),
-			("LSMinimumSystemVersion", "13.0"),
+			("LSMinimumSystemVersion", self.app.bundle.mac.min_version),
 		] {
 			map.serialize_entry(key, value)?;
 		}
@@ -94,18 +94,20 @@ impl Serialize for Info<'_> {
 		}
 		map.serialize_entry("NSHighResolutionCapable", &true)?;
 		map.serialize_entry("NSSupportsAutomaticGraphicsSwitching", &true)?;
-		// Only explicitly marked code-entry fields should receive security
-		// codes from Mail or Messages, never terminals or prose composers.
-		map.serialize_entry("NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac", &true)?;
-		// Web views are a browser: they load plain `http://` from anywhere (dev
-		// servers on the network, tailnet names, sites without TLS), which App
-		// Transport Security refuses by default; the app's own `URLSession`
-		// connections keep its restrictions.
-		map.serialize_entry("NSAppTransportSecurity", &TransportSecurity {
-			arbitrary_web_content: true,
-		})?;
-		for (key, reason) in self.app.usage {
+		let bundle = &self.app.bundle;
+		if bundle.mac.one_time_codes_need_content_type {
+			map.serialize_entry("NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac", &true)?;
+		}
+		if bundle.mac.web_content_arbitrary_loads {
+			map.serialize_entry("NSAppTransportSecurity", &TransportSecurity {
+				arbitrary_web_content: true,
+			})?;
+		}
+		for (key, reason) in bundle.usage {
 			map.serialize_entry(key, reason)?;
+		}
+		for (key, value) in bundle.mac.plist {
+			map.serialize_entry(key, value)?;
 		}
 		let associations = self.associations;
 		if !associations.schemes.is_empty() {
@@ -147,6 +149,41 @@ impl Serialize for Info<'_> {
 			map.serialize_entry("UTExportedTypeDeclarations", &Sequence(exported))?;
 		}
 		map.end()
+	}
+}
+
+/// A value of an app's own `Info.plist` key
+/// ([`MacBundle::plist`](crate::MacBundle::plist)), constant so apps declare
+/// it statically.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PlistValue {
+	/// `<true/>` or `<false/>`.
+	Bool(bool),
+	/// `<integer>`.
+	Integer(i64),
+	/// `<string>`.
+	String(&'static str),
+	/// `<array>`.
+	Array(&'static [Self]),
+	/// `<dict>`, keys in order.
+	Dict(&'static [(&'static str, Self)]),
+}
+
+impl Serialize for PlistValue {
+	fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		match *self {
+			Self::Bool(value) => serializer.serialize_bool(value),
+			Self::Integer(value) => serializer.serialize_i64(value),
+			Self::String(value) => serializer.serialize_str(value),
+			Self::Array(items) => serializer.collect_seq(items),
+			Self::Dict(entries) => {
+				let mut map = serializer.serialize_map(Some(entries.len()))?;
+				for (key, value) in entries {
+					map.serialize_entry(key, value)?;
+				}
+				map.end()
+			},
+		}
 	}
 }
 
