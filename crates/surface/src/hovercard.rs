@@ -1,7 +1,9 @@
 //! Hover cards: the common `hovercard` prop (`docs/src/elements/index.md`).
 //!
 //! A node's card tree ([`stencil_term::Node::card`]) is drawn as a small glass
-//! card in the `layer` region while the pointer rests on the node, its host.
+//! card in the `layer` region while the pointer rests on the node, its host:
+//! the node's element, or the part its kind keeps the card to
+//! ([`crate::kinds::card_host`]: an agent's row).
 //!
 //! [`View::tick`](crate::View::tick) follows the hovered element
 //! ([`InputState::hovered`]) and times it like a tooltip, a little quicker:
@@ -21,11 +23,17 @@
 //! ([`fit`]): below it, above when there is more room there, clamped inside
 //! the layer ([`overlay::place`]); `.above` says which.
 //!
+//! A card whose root is an `md` is `.prose`: a wider read-only preview the
+//! pointer passes through (CSS), so it stays open only over its host, and
+//! moving down a list of hosts (agent rows) switches cards instead of
+//! landing on the one covering them.
+//!
 //! [`InputState::hovered`]: stencil_ui::input::InputState::hovered
 //! [`InputState::tooltip_warm`]: stencil_ui::input::InputState::tooltip_warm
 //! [`InputState::dismissals`]: stencil_ui::input::InputState::dismissals
 
 use rustc_hash::FxHashMap;
+use stencil_term::Kind;
 use stencil_ui::{
 	HasUi, InlineStyle, NodeId, Tag, Ui, css::Property as P, gfx, paint::client_rect,
 };
@@ -262,6 +270,8 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	});
 	let drawn = cx.child(&root);
 	place(cx.ui, el, drawn.as_slice());
+	let prose = doc.get(&root).is_some_and(|node| node.kind() == Kind::Md);
+	cx.ui.toggle_class(el, "prose", prose);
 	if let Some(card) = cx.st.hover.card.as_mut() {
 		card.root = drawn.map(|_| root);
 	}
@@ -279,9 +289,16 @@ fn close<A: HasUi>(cx: &mut Cx<'_, A>) {
 	cx.ui.remove(card.el);
 	if cx.ui.contains(card.host_el) {
 		cx.ui.remove_class(card.host_el, "sf-hc-open");
+		// A part a kind keeps the card to (an agent's row) has no `title`.
+		let own = cx
+			.st
+			.nodes
+			.get(&card.host)
+			.is_some_and(|m| m.el == card.host_el);
 		let title = cx
 			.doc()
 			.get(&card.host)
+			.filter(|_| own)
 			.and_then(|node| Props(node.props()).str("title"));
 		match title {
 			Some(title) => cx.ui.set_attr(card.host_el, "title", title.to_owned()),

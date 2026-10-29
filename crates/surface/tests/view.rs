@@ -6999,6 +6999,64 @@ fn a_press_closes_a_hovercard_until_the_pointer_comes_back() {
 }
 
 #[test]
+fn an_agent_brief_card_opens_over_its_row_and_lets_the_pointer_through_to_the_next_row() {
+	let mut pane = Pane::new();
+	let agent = |id: &str, brief: &str, collapsed: bool| {
+		json!({"id": id, "k": "agent", "p": {"name": id, "task": brief.replace('\n', " "),
+			"status": "running", "collapsible": true, "collapsed": collapsed,
+			"hovercard": {"k": "md", "p": {"text": brief}}},
+			"c": [{"id": format!("{id}.brief"), "k": "md", "p": {"text": brief}}]})
+	};
+	let long =
+		|name: &str| format!("# Target\n{name}\n\n# Change\n1. one\n2. two\n3. three\n4. four");
+	pane.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			agent("A", &long("Alpha"), false),
+			agent("B", &long("Bravo"), true),
+			agent("C", &long("Charlie"), true),
+		]}],
+	]));
+	pane.sync();
+	let row = |pane: &Pane, id: &str| {
+		let el = pane.el(id).expect("agent drawn");
+		pane.app.ui.children(el)[0]
+	};
+	let rest_on = |pane: &mut Pane, el: NodeId| {
+		let r = client_rect(&pane.app.ui, el);
+		pane.move_to((r.x + 40.0, r.y + r.h / 2.0));
+		wait(pane, 0.0);
+	};
+	let shown = |pane: &Pane| {
+		let cards = with_class(pane, "sf-hovercard");
+		assert!(cards.len() <= 1);
+		cards.first().map(|&c| pane.app.ui.text_content(c))
+	};
+	// The task's tooltip gives way to the card.
+	let task = with_class(&pane, "sf-agent-task")[0];
+	assert_eq!(attr(&pane, task, "title"), None);
+
+	// A's body (its brief, expanded) opens no card.
+	point_at(&mut pane, "A.brief");
+	wait(&mut pane, 400.0);
+	assert_eq!(shown(&pane), None, "not over the children");
+
+	let b = row(&pane, "B");
+	rest_on(&mut pane, b);
+	wait(&mut pane, 400.0);
+	assert!(shown(&pane).is_some_and(|t| t.contains("Bravo")), "open over the row");
+	let card = with_class(&pane, "sf-hovercard")[0];
+	assert!(pane.app.ui.has_class(card, "prose"));
+
+	// C's row lies under B's card; the pointer reaches it through the card.
+	let c = row(&pane, "C");
+	let (cr, kr) = (client_rect(&pane.app.ui, c), client_rect(&pane.app.ui, card));
+	assert!(kr.y < cr.y + cr.h / 2.0 && cr.y + cr.h / 2.0 < kr.y + kr.h, "{kr:?} covers {cr:?}");
+	rest_on(&mut pane, c);
+	wait(&mut pane, 16.0);
+	assert!(shown(&pane).is_some_and(|t| t.contains("Charlie")), "switched to C's card");
+}
+
+#[test]
 fn a_hud_todo_popover_stays_in_the_pane_and_closes_from_outside() {
 	let mut pane = Pane::new();
 	pane.still = true;

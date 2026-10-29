@@ -97,6 +97,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Hovering a subagent's row in omp shows its whole assignment as formatted Markdown in a wide card instead of a narrow tooltip of run-together text; move down the list to read the next one (with the next omp release)
 - Corrected internal task scheduling to prevent excessive CPU usage during Carly background tasks
 - `tern` commands run in a pane that was moved to another window act on that window
 - Fixed window state synchronization to ensure correct initialization behavior

@@ -587,6 +587,12 @@
 	&.unplaced {
 		visibility: hidden;
 	}
+	/* an `md` root: a read-only preview, a reading measure wide; the pointer
+	   passes through to the hosts it covers (a list of agent rows) */
+	&.prose {
+		width: 640px;
+		pointer-events: none;
+	}
 }
 [data-theme='dark'] .sf-hovercard {
 	box-shadow:

@@ -368,7 +368,7 @@ ui.node("col", { gap = "xs" }, {
 | `name` | string | `""` | Display name; with the status, the row's accessible name. |
 | `agent` | string | none | Type shown as the first `.sf-badge` (no tone). |
 | `badges` | array of `{ text, tone? }` | `[]` | More `.sf-badge` chips. |
-| `task` | text | none | One-line task; ellipsized, full text as tooltip. |
+| `task` | text | none | One-line task; ellipsized, full text as tooltip unless the agent has a `hovercard`. |
 | `status` | see above | `"pending"` | Class `st-<status>`, glyph, timer mode. |
 | `model` | string | none | Model chip. |
 | `thinking` | string | none | Span token for the model chip's dot. |
@@ -382,6 +382,10 @@ ui.node("col", { gap = "xs" }, {
 
 **Children:** drawn in order in `.sf-agent-kids` (hidden when there are none, or
 while collapsed).
+
+**Hover card:** the common `hovercard` opens over the row only, not over the
+children. omp sends the subagent's whole assignment as an `md` card, the row's
+`task` being its one-line summary.
 
 **Events:** `toggle { id, collapsed, key? }` when the user flips a collapsible row.
 Plus the common `actions`.

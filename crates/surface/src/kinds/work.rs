@@ -32,7 +32,9 @@
 //! div.sf-agent-kids (children)]`. The row's timer runs in the view's table
 //! under the node id; the tool/retry timer under [`sub_timer`]. Each starts
 //! from its nested `age` advanced since that age last changed
-//! (`Node::nested_age_at`), so redraws for other props keep counting.
+//! (`Node::nested_age_at`), so redraws for other props keep counting. The
+//! node's hover card opens over the row only ([`card_host`]), not over its
+//! children; the task then shows no `title` tooltip of its own.
 
 use std::collections::HashSet;
 
@@ -774,7 +776,10 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 	if !task.is_empty() {
 		let t = el(ui, row, Tag::Span, "sf-agent-task");
 		text::append(ui, t, &task);
-		ui.set_attr(t, "title", text::plain(&task));
+		// The card stands in for the tooltip; this one would show over it.
+		if node.card().is_none() {
+			ui.set_attr(t, "title", text::plain(&task));
+		}
 	}
 	el(ui, row, Tag::Span, "sf-sp");
 	let stats_el = el(ui, row, Tag::Span, "sf-agent-stats");
@@ -943,6 +948,12 @@ fn apply_agent_collapsed<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, collapsed:
 	{
 		ui.set_attr(row, "aria-expanded", if collapsed { "false" } else { "true" });
 	}
+}
+
+/// The element an agent's hover card opens over: its row (line 1), so the
+/// pointer on its body (the assignment, calls, report) opens none.
+pub fn card_host(m: &Mounted) -> Option<NodeId> {
+	m.get::<Agent>()?.row
 }
 
 /// Whether a collapsible agent is drawn collapsed; `None` for anything else.

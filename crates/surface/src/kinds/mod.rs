@@ -21,7 +21,7 @@
 //! - Kind state lives in `m.state::<T>()`.
 
 use stencil_term::{Kind, Node};
-use stencil_ui::{HasUi, Tag, Ui};
+use stencil_ui::{HasUi, NodeId, Tag, Ui};
 
 use crate::view::{Cx, Mounted, Pass};
 
@@ -199,6 +199,16 @@ pub fn keep_highlight(m: &mut Mounted) {
 		Kind::Diff => diff::unmount(m),
 		_ => {},
 	}
+}
+
+/// The element `m`'s hover card opens over ([`crate::hovercard`]): its
+/// element, or the part a kind keeps it to (an agent's row).
+pub fn card_host(m: &Mounted) -> NodeId {
+	match m.kind {
+		Kind::Agent => work::card_host(m),
+		_ => None,
+	}
+	.unwrap_or(m.el)
 }
 
 /// Releases what dropping `m`'s element does not (images, the host's media
