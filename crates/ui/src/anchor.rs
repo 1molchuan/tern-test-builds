@@ -169,7 +169,12 @@ pub fn scrolled(doc: &mut Document, node: NodeId) {
 /// Keeps an explicitly revealed box, rather than the item at the viewport
 /// top, aligned while measurements settle. Subsequent scrolling chooses a
 /// fresh reading anchor in the usual way.
-pub fn target(doc: &mut Document, c: NodeId, node: NodeId, block: ScrollBlock) {
+///
+/// `aim` is the offset the reveal aligned to before clamping, for one that
+/// moved at once to it: inside a host layout batch the line holds there
+/// rather than at the offset clamped to the provisional range, and the
+/// commit clamps it to the range its measurements publish ([`adjust`]).
+pub fn target(doc: &mut Document, c: NodeId, node: NodeId, block: ScrollBlock, aim: Option<f32>) {
 	if !anchoring(doc, c)
 		|| !standing(doc, c, node)
 		|| doc.anchors.get(&c).is_some_and(|anchor| anchor.held)
@@ -210,7 +215,10 @@ pub fn target(doc: &mut Document, c: NodeId, node: NodeId, block: ScrollBlock) {
 		chain,
 		slots,
 		stale: false,
-		line: doc.nodes[c].scroll[1],
+		line: match aim {
+			Some(aim) if doc.layout_batch > 0 => aim.max(0.0),
+			_ => doc.nodes[c].scroll[1],
+		},
 		held: false,
 	});
 }
@@ -572,10 +580,14 @@ pub fn adjust(doc: &mut Document) {
 				a.line = line;
 			}
 		} else {
-			// Intermediate fits can temporarily shorten the document. Only
-			// the committed layout may clamp away the reading position.
+			// Intermediate fits can temporarily shorten the document, and
+			// so does a layout a window or measurement check still follows
+			// (a batch's commit first lays out on the sizes its fits left
+			// unpublished). Only the settled, committed layout may clamp
+			// away the reading position.
+			let settled = doc.layout_batch == 0 && !doc.needs_flush() && !doc.visibility.pending();
 			let [x, y] = doc.nodes[c].scroll;
-			let to = if doc.layout_batch == 0 {
+			let to = if settled {
 				line.clamp(0.0, doc.max_scroll(c)[1])
 			} else {
 				line.max(0.0)
@@ -584,7 +596,7 @@ pub fn adjust(doc: &mut Document) {
 				doc.set_scroll_offset(c, x, to);
 				crate::input::anchored(doc, c, [0.0, to - y]);
 			}
-			if doc.layout_batch == 0 {
+			if settled {
 				doc.clamp_scroll_offset(c);
 			}
 			// The offset write may have dropped it (at offset 0) or marked

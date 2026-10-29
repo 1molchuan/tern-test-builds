@@ -212,6 +212,11 @@ impl Document {
 	/// aligned offset. Each container moves per its computed
 	/// `scroll-behavior` (behavior `auto`): immediately with a queued Scroll
 	/// event, or animated like [`Document::scroll_to`] with `smooth`.
+	///
+	/// Inside a host layout batch ([`Document::begin_layout_batch`]) a
+	/// virtual container's range is provisional: an immediate, unsnapped
+	/// reveal clamped by it aligns again against the range the commit
+	/// publishes ([`crate::anchor::target`]).
 	pub fn scroll_into_view(&mut self, node: NodeId, block: ScrollBlock) {
 		if !self.contains(node) || !self.is_attached(node) {
 			return;
@@ -268,16 +273,15 @@ impl Document {
 				ScrollBlock::Nearest,
 			);
 			let top = align_axis(y, y + size[1], pad[0], client[1] - pad[2], current[1], block);
-			let mut next = [left.clamp(0.0, max[0]), top.clamp(0.0, max[1])];
-			if let Some(snapped) =
-				snap::target(self, scroller, current, next, [true; 2], Strategy::EndPosition)
-			{
-				next = snapped;
-			}
+			let clamped = [left.clamp(0.0, max[0]), top.clamp(0.0, max[1])];
+			let snapped =
+				snap::target(self, scroller, current, clamped, [true; 2], Strategy::EndPosition);
+			let next = snapped.unwrap_or(clamped);
 			chosen.push((scroller, next));
 			let smooth = ScrollBehavior::Auto.smooth(self, scroller);
 			scroll_programmatically(self, scroller, next, smooth);
-			crate::anchor::target(self, scroller, node, block);
+			let aim = (snapped.is_none() && !smooth).then_some(top);
+			crate::anchor::target(self, scroller, node, block, aim);
 		}
 	}
 

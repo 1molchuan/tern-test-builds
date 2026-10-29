@@ -1,6 +1,6 @@
 //! Scroll anchoring over laid-out documents.
 
-use crate::{Document, NodeId, ScrollBehavior, Tag};
+use crate::{Document, NodeId, ScrollBehavior, ScrollBlock, Tag};
 
 /// A 300px scroller of fifty 40px rows: `(doc, scroller, rows)`.
 fn list() -> (Document, NodeId, Vec<NodeId>) {
@@ -127,6 +127,40 @@ fn a_layout_batch_clamps_only_to_the_committed_scroll_range() {
 	}
 	d.end_layout_batch();
 	assert_eq!(d.node(s).scroll[1], 1500.0, "committed shrink still clamps to the new end");
+}
+
+#[test]
+fn a_reveal_in_a_layout_batch_clamps_to_the_range_its_commit_publishes() {
+	// A host mounts the last rows of a virtual list, estimated at 40px but
+	// 100px tall, and reveals one of them inside its layout batch, while the
+	// range is still the estimates': the reveal ends at the list's end, not
+	// short of it by what the rows outgrew.
+	let mut d = Document::new();
+	let errors =
+		d.add_sheet("t.css", "html,body{margin:0}.s{overflow:auto;height:300px}.r{height:100px}");
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = d.body();
+	let s = d.create(Tag::Div);
+	d.add_class(s, "s");
+	d.append(body, s);
+	d.sync_items(s, (0..50).map(|i| (i, 0)), |_, _| 40.0);
+	d.flush();
+	d.begin_layout_batch();
+	let rows: Vec<NodeId> = (0..3)
+		.map(|_| {
+			let r = d.create(Tag::Div);
+			d.add_class(r, "r");
+			d.append(s, r);
+			r
+		})
+		.collect();
+	d.set_mounted_items(s, 47, &rows);
+	d.scroll_into_view(rows[1], ScrollBlock::Start);
+	d.end_layout_batch();
+	let max = d.max_scroll(s)[1];
+	// 47 estimated rows and three measured ones, less the 300px scrollport.
+	assert_eq!(max, 47.0 * 40.0, "the commit publishes the rows' height");
+	assert_eq!(d.node(s).scroll[1], max, "the reveal reaches the end");
 }
 
 #[test]
