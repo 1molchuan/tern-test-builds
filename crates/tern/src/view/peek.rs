@@ -862,7 +862,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 
 /// The direction `key` moves the selection: the arrows, or vi's h/j/k/l
 /// without ⌥ or ⇧ (the overlay has no text field for letters to type into).
-fn arrow_of(key: &Key, mods: stencil_ui::Modifiers) -> Option<Arrow> {
+const fn arrow_of(key: &Key, mods: stencil_ui::Modifiers) -> Option<Arrow> {
 	let letter = !mods.alt && !mods.shift;
 	match key {
 		Key::Left => Some(Arrow::Left),

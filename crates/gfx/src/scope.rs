@@ -1,8 +1,10 @@
-//! GPU errors without panics. wgpu panics on an error nothing handles: a
-//! window that ran out of GPU memory as it opened took the whole app down.
-//! An [`ErrorScope`] catches the out-of-memory and validation errors of a
-//! stretch of work on the calling thread (a window's setup), so its caller
-//! can give up on that work alone; every other error reaches the device's
+//! GPU errors without panics.
+//!
+//! wgpu panics on an error nothing handles: a window that ran out of GPU
+//! memory as it opened took the whole app down. An [`ErrorScope`] catches
+//! the out-of-memory and validation errors of a stretch of work on the
+//! calling thread (a window's setup), so its caller can give up on that work
+//! alone; every other error reaches the device's
 //! uncaptured-error handler ([`Uncaptured`]), which logs it.
 
 use std::sync::{
@@ -14,7 +16,9 @@ use crate::{Error, Gpu};
 
 /// Catches the device's out-of-memory and validation errors on this thread
 /// from [`Gpu::error_scope`] until [`Self::end`], which returns the first
-/// one. Scopes nest: an error goes to the innermost, and dropping one
+/// one.
+///
+/// Scopes nest: an error goes to the innermost, and dropping one
 /// without ending it drops its errors. The browser reports scopes' errors
 /// asynchronously, so there it catches none.
 #[must_use = "an error scope reports its errors only when ended"]
@@ -102,7 +106,7 @@ fn caught(error: wgpu::Error) -> Error {
 /// [`Self::log`] for every error no [`ErrorScope`] caught, on the thread
 /// that raised it.
 #[derive(Debug, Default)]
-pub(crate) struct Uncaptured {
+pub struct Uncaptured {
 	/// Out-of-memory errors so far ([`ErrorScope::end`] reads them).
 	out_of_memory: AtomicU64,
 	/// The last error logged, and how many times in a row it came.

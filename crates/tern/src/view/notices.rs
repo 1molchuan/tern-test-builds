@@ -1,6 +1,8 @@
 //! System notifications for what calls for you while Tern is in the
-//! background: a program in a pane starting to wait on you (an agent
-//! blocked or asking; Settings › Agents › Notifications › Needs attention,
+//! background.
+//!
+//! A program in a pane starting to wait on you (an agent blocked or asking;
+//! Settings › Agents › Notifications › Needs attention,
 //! `agents.notify_needs_attention`, on by default) and, when asked for, one
 //! saying its turn ended (Turn finished, `agents.notify_turn_finished`).
 //!
@@ -41,7 +43,7 @@ pub struct Notices {
 }
 
 /// Starts after the entries the inbox holds as the window opens.
-pub fn mount(app: &mut Tern) {
+pub const fn mount(app: &mut Tern) {
 	app.notices.next = app.session.inbox.next();
 }
 
@@ -71,10 +73,12 @@ fn due(s: &Session, from: u64, active: bool) -> Vec<Notification> {
 		.collect()
 }
 
-/// Whether `alert` posts a system notification: never while Tern is the
-/// `active` app; otherwise a program waiting on you when Needs attention
-/// is on, one saying its turn finished or failed when Turn finished is on.
-/// A bell, a long command finishing and a program exiting never post.
+/// Whether `alert` posts a system notification.
+///
+/// Never while Tern is the `active` app; otherwise a program waiting on you
+/// when Needs attention is on, one saying its turn finished or failed when
+/// Turn finished is on. A bell, a long command finishing and a program
+/// exiting never post.
 pub const fn posts(alert: Alert, active: bool, agents: &AgentSettings) -> bool {
 	if active {
 		return false;

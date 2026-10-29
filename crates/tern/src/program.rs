@@ -565,13 +565,15 @@ impl Program {
 	}
 }
 
-/// The icon chosen for `program`, run as `command` (the command's name,
-/// `TabInfo.program`; `None` outside a terminal), over its own
-/// ([`Program::icon`], [`Program::glyph`]): a plugin's
-/// (`tern.chrome.program_icon`, `plugins` in registration order), else the
-/// `program_icons` setting's (`setting`: key, icon name). Within each, the
-/// command's name wins over the program's key ([`Program::key`]); keys
-/// match ignoring ASCII case, and a setting naming no icon is passed over.
+/// The icon chosen for `program`, run as `command`, over its own
+/// ([`Program::icon`], [`Program::glyph`]).
+///
+/// `command` is the command's name (`TabInfo.program`; `None` outside a
+/// terminal). A plugin's icon (`tern.chrome.program_icon`, `plugins` in
+/// registration order) comes first, else the `program_icons` setting's
+/// (`setting`: key, icon name). Within each, the command's name wins over
+/// the program's key ([`Program::key`]); keys match ignoring ASCII case, and
+/// a setting naming no icon is passed over.
 pub fn chosen_icon(
 	plugins: &[(String, Icon)],
 	setting: &BTreeMap<String, String>,

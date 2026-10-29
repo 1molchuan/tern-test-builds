@@ -46,9 +46,11 @@ pub fn stored(secrets: &Secrets) -> io::Result<Option<PrivateKey>> {
 		.transpose()
 }
 
-/// What a failed [`key`] tells the user: the store's error, and where to
-/// run instead when the store holds the key but is locked here (a Mac's
-/// login keychain stays locked to an SSH session, which cannot unlock it).
+/// What a failed [`key`] tells the user.
+///
+/// The store's error, and where to run instead when the store holds the key
+/// but is locked here (a Mac's login keychain stays locked to an SSH
+/// session, which cannot unlock it).
 pub fn unavailable(error: &io::Error) -> String {
 	let locked = error
 		.get_ref()

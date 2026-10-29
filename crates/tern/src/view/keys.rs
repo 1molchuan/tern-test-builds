@@ -1474,7 +1474,7 @@ mod tests {
 		run(&mut app, settings.clone());
 		app.render();
 		assert!(prefs::is_open(&app) && prefs::has_focus(&app), "unfocused: focuses");
-		run(&mut app, settings.clone());
+		run(&mut app, settings);
 		assert!(!prefs::is_open(&app));
 
 		run(&mut app, Action::Palette);

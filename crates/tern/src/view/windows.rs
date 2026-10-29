@@ -280,9 +280,11 @@ pub fn hotkey_pressed(app: &mut Tern, accelerator: Accelerator) -> bool {
 }
 
 /// Whether one of the process's windows has focus: whether Tern is the
-/// active app. Window `app`'s own focus comes from its document, which hears
-/// every focus change (one before the window registers, a headless one); the
-/// others' from the registry.
+/// active app.
+///
+/// Window `app`'s own focus comes from its document, which hears every focus
+/// change (one before the window registers, a headless one); the others'
+/// from the registry.
 pub fn any_focused(app: &Tern) -> bool {
 	app.ui.window_focused()
 		|| (app.windows.slot.is_some() && REGISTRY.with_borrow(|r| r.focused.is_some()))

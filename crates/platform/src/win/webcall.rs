@@ -377,7 +377,7 @@ impl Inner {
 	/// worlds the message handlers and sets up the `DevTools` session; ready
 	/// once the main frame is known.
 	fn start(self: &Rc<Self>, web: &ICoreWebView2) -> windows::core::Result<()> {
-		let events: [(&str, fn(&Self, &Value)); 7] = [
+		let events: [(&str, OnEvent); 7] = [
 			("Runtime.executionContextCreated", on_context_created),
 			("Runtime.executionContextDestroyed", on_context_destroyed),
 			("Runtime.executionContextsCleared", on_contexts_cleared),
@@ -486,7 +486,7 @@ impl Inner {
 			// allocates the text.
 			let text = read_text(|text| unsafe { args.ParameterObjectAsJson(text) })?;
 			match serde_json::from_str::<Value>(&text) {
-				Ok(params) => on(&*this, &params),
+				Ok(params) => on(&this, &params),
 				Err(e) => tracing::debug!(error = %e, "unreadable DevTools event"),
 			}
 			Ok(())
@@ -575,67 +575,63 @@ impl Inner {
 			web.add_ContentLoading(&committed, &mut token)?;
 			web.add_NavigationCompleted(&loaded, &mut token)?;
 		}
-		match web.cast::<ICoreWebView2_4>() {
-			Ok(web) => {
-				let this = Rc::downgrade(self);
-				let download = DownloadStartingEventHandler::create(Box::new(move |_, args| {
-					match (this.upgrade(), args) {
-						(Some(this), Some(args)) => this.download_starting(&args),
-						_ => Ok(()),
+		if let Ok(web) = web.cast::<ICoreWebView2_4>() {
+			let this = Rc::downgrade(self);
+			let download = DownloadStartingEventHandler::create(Box::new(move |_, args| {
+				match (this.upgrade(), args) {
+					(Some(this), Some(args)) => this.download_starting(&args),
+					_ => Ok(()),
+				}
+			}));
+			// SAFETY: as above.
+			unsafe { web.add_DownloadStarting(&download, &mut token)? };
+		} else {
+			tracing::debug!("this WebView2 runtime reports no downloads");
+		}
+		if let Ok(web) = web.cast::<ICoreWebView2_10>() {
+			let this = Rc::downgrade(self);
+			let challenge =
+				BasicAuthenticationRequestedEventHandler::create(Box::new(move |_, args| {
+					let (Some(this), Some(args)) = (this.upgrade(), args) else {
+						return Ok(());
+					};
+					let credentials = this.state.borrow().credentials.clone();
+					if let Some((user, password)) = credentials {
+						tracing::debug!("web authentication challenge answered");
+						// SAFETY: answering the event's challenge on its thread.
+						unsafe {
+							let response = args.Response()?;
+							response.SetUserName(&HSTRING::from(user.as_str()))?;
+							response.SetPassword(&HSTRING::from(password.as_str()))?;
+						}
 					}
+					Ok(())
 				}));
-				// SAFETY: as above.
-				unsafe { web.add_DownloadStarting(&download, &mut token)? };
-			},
-			Err(_) => tracing::debug!("this WebView2 runtime reports no downloads"),
+			// SAFETY: as above.
+			unsafe { web.add_BasicAuthenticationRequested(&challenge, &mut token)? };
+		} else {
+			tracing::debug!("this WebView2 runtime reports no authentication challenges");
 		}
-		match web.cast::<ICoreWebView2_10>() {
-			Ok(web) => {
-				let this = Rc::downgrade(self);
-				let challenge =
-					BasicAuthenticationRequestedEventHandler::create(Box::new(move |_, args| {
-						let (Some(this), Some(args)) = (this.upgrade(), args) else {
-							return Ok(());
-						};
-						let credentials = this.state.borrow().credentials.clone();
-						if let Some((user, password)) = credentials {
-							tracing::debug!("web authentication challenge answered");
-							// SAFETY: answering the event's challenge on its thread.
-							unsafe {
-								let response = args.Response()?;
-								response.SetUserName(&HSTRING::from(user.as_str()))?;
-								response.SetPassword(&HSTRING::from(password.as_str()))?;
-							}
+		if let Ok(web) = web.cast::<ICoreWebView2_14>() {
+			let this = Rc::downgrade(self);
+			let certificate =
+				ServerCertificateErrorDetectedEventHandler::create(Box::new(move |_, args| {
+					let (Some(this), Some(args)) = (this.upgrade(), args) else {
+						return Ok(());
+					};
+					if this.state.borrow().insecure {
+						tracing::debug!("an invalid web certificate accepted");
+						// SAFETY: answering the event on its thread.
+						unsafe {
+							args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW)?;
 						}
-						Ok(())
-					}));
-				// SAFETY: as above.
-				unsafe { web.add_BasicAuthenticationRequested(&challenge, &mut token)? };
-			},
-			Err(_) => tracing::debug!("this WebView2 runtime reports no authentication challenges"),
-		}
-		match web.cast::<ICoreWebView2_14>() {
-			Ok(web) => {
-				let this = Rc::downgrade(self);
-				let certificate =
-					ServerCertificateErrorDetectedEventHandler::create(Box::new(move |_, args| {
-						let (Some(this), Some(args)) = (this.upgrade(), args) else {
-							return Ok(());
-						};
-						if this.state.borrow().insecure {
-							tracing::debug!("an invalid web certificate accepted");
-							// SAFETY: answering the event on its thread.
-							unsafe {
-								args
-									.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW)?;
-							}
-						}
-						Ok(())
-					}));
-				// SAFETY: as above.
-				unsafe { web.add_ServerCertificateErrorDetected(&certificate, &mut token)? };
-			},
-			Err(_) => tracing::debug!("this WebView2 runtime reports no certificate errors"),
+					}
+					Ok(())
+				}));
+			// SAFETY: as above.
+			unsafe { web.add_ServerCertificateErrorDetected(&certificate, &mut token)? };
+		} else {
+			tracing::debug!("this WebView2 runtime reports no certificate errors");
 		}
 		Ok(())
 	}
@@ -952,7 +948,7 @@ impl Inner {
 				self.state.borrow_mut().downloads = dir;
 				done
 			},
-			WebCall::Allow(hosts) => self.allow(&web, hosts),
+			WebCall::Allow(hosts) => Some(self.allow(&web, hosts)),
 			WebCall::Credentials(credentials) => {
 				self.state.borrow_mut().credentials = credentials;
 				done
@@ -1027,7 +1023,7 @@ impl Inner {
 					match answer.map(|a| a["executionContextId"].as_i64()) {
 						Ok(Some(context)) => evaluate(&page, &expression, Some(context), done),
 						Ok(None) => {
-							done(Err(String::from("eval: the frame's isolated world did not open")))
+							done(Err(String::from("eval: the frame's isolated world did not open")));
 						},
 						Err(why) => done(Err(format!("eval: {why}"))),
 					}
@@ -1328,11 +1324,7 @@ impl Inner {
 
 	/// [`WebCall::Allow`]: keeps `hosts`, registering the `*` resource filter
 	/// while there are any (removing it without).
-	fn allow(
-		&self,
-		web: &ICoreWebView2,
-		hosts: Option<Vec<String>>,
-	) -> Option<Result<WebAnswer, String>> {
+	fn allow(&self, web: &ICoreWebView2, hosts: Option<Vec<String>>) -> Result<WebAnswer, String> {
 		let filter = hosts.is_some();
 		let filtering = {
 			let mut state = self.state.borrow_mut();
@@ -1352,11 +1344,11 @@ impl Inner {
 			};
 			if let Err(e) = result {
 				tracing::warn!(error = %e, filter, "WebView2 refused the allowed-hosts filter");
-				return Some(Err(format!("allow: {}", e.message())));
+				return Err(format!("allow: {}", e.message()));
 			}
 			self.state.borrow_mut().filtering = filter;
 		}
-		Some(Ok(WebAnswer::Done))
+		Ok(WebAnswer::Done)
 	}
 
 	/// [`WebCall::Insecure`]: accepts invalid certificates from now on, or
@@ -1393,6 +1385,10 @@ impl Inner {
 		}
 	}
 }
+
+/// Handles one `DevTools` event's parameters ([`Inner::start`] subscribes
+/// them).
+type OnEvent = fn(&Inner, &Value);
 
 /// `Runtime.executionContextCreated`: a world of a frame's document.
 fn on_context_created(inner: &Inner, params: &Value) {
@@ -1501,15 +1497,15 @@ fn on_response(inner: &Inner, params: &Value) {
 		let state = inner.state.borrow();
 		state.main_frame.is_some() && params["frameId"].as_str() == state.main_frame.as_deref()
 	};
-	let headers: Vec<(String, String)> = response["headers"]
-		.as_object()
-		.map(|headers| {
-			headers
-				.iter()
-				.map(|(name, value)| (name.clone(), value.as_str().unwrap_or_default().to_owned()))
-				.collect()
-		})
-		.unwrap_or_default();
+	let headers: Vec<(String, String)> =
+		response["headers"]
+			.as_object()
+			.map_or_else(Vec::new, |headers| {
+				headers
+					.iter()
+					.map(|(name, value)| (name.clone(), value.as_str().unwrap_or_default().to_owned()))
+					.collect()
+			});
 	let url = inner.shown(response["url"].as_str().unwrap_or_default().to_owned());
 	let status = response["status"]
 		.as_u64()

@@ -1,7 +1,8 @@
 //! A safe start: restoring one pane or block can't take the window, the
-//! launch or the daemon down with it (#113). [`isolate`] runs one pane's
-//! restore and turns a panic in it into `None`, logged; the caller skips
-//! that pane and the rest restore as usual.
+//! launch or the daemon down with it (#113).
+//!
+//! [`isolate`] runs one pane's restore and turns a panic in it into `None`,
+//! logged; the caller skips that pane and the rest restore as usual.
 //!
 //! This guards against Rust panics only. A GPU driver that hangs, or a
 //! kernel panic, happens below the process and isn't caught here. Neither
@@ -36,9 +37,7 @@ pub fn isolate<T>(
 	ISOLATING.set(ISOLATING.get() + 1);
 	let restored = catch_unwind(move || {
 		#[cfg(test)]
-		if TRIP.get() == Some((step, id)) {
-			panic!("test trip: step {step} of pane {id}");
-		}
+		assert!(TRIP.get() != Some((step, id)), "test trip: step {step} of pane {id}");
 		restore()
 	});
 	ISOLATING.set(ISOLATING.get().saturating_sub(1));

@@ -153,10 +153,12 @@ pub fn read(app: &Tern, id: u64, caps: &Caps) -> Option<Value> {
 	Some(value)
 }
 
-/// The text selected in pane `id`: its terminal's cell selection, else the
-/// window's document selection when it starts inside the pane (a surface's
-/// transcript, a chat, block UI), as copying takes it. `None` when nothing
-/// there is selected; a file block's selections are in its [`read`].
+/// The text selected in pane `id`, as copying takes it.
+///
+/// Its terminal's cell selection, else the window's document selection when
+/// it starts inside the pane (a surface's transcript, a chat, block UI).
+/// `None` when nothing there is selected; a file block's selections are in
+/// its [`read`].
 pub fn selection(app: &Tern, id: u64) -> Option<String> {
 	let pane = app.session.pane(id)?;
 	let cells = pane

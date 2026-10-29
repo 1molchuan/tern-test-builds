@@ -3221,9 +3221,11 @@ pub fn rect_of(app: &Tern, id: u64) -> Option<Rect> {
 }
 
 /// A plugin's glance size for `PiP` `pane` (`cx.layout:float`'s `size`) in
-/// outer CSS px: each axis up to 1 is that share of its owner's frame, above
-/// 1 about that many terminal cells (columns wide; rows tall under the head
-/// strip). The layout still clamps it ([`clamp_size`]). `Err` says why not:
+/// outer CSS px.
+///
+/// Each axis up to 1 is that share of its owner's frame, above 1 about that
+/// many terminal cells (columns wide; rows tall under the head strip). The
+/// layout still clamps it ([`clamp_size`]). `Err` says why not:
 /// it does not float, the window has not laid out yet (a share), or no
 /// terminal has measured its cell yet (cells).
 #[cfg(not(target_arch = "wasm32"))]

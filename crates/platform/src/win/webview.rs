@@ -455,18 +455,17 @@ impl WebViews {
 				tracing::debug!(id = id.0, call, "web call refused: no such web view");
 				return Some(Err(format!("no web view {}", id.0)));
 			};
-			match &entry.driver {
-				Some(driver) => (driver.clone(), None),
-				None => {
-					let driver = Driver::new(
-						id,
-						Rc::downgrade(shared),
-						Rc::clone(&entry.file),
-						Rc::clone(&entry.playing),
-					);
-					entry.driver = Some(driver.clone());
-					(driver, entry.web.clone())
-				},
+			if let Some(driver) = &entry.driver {
+				(driver.clone(), None)
+			} else {
+				let driver = Driver::new(
+					id,
+					Rc::downgrade(shared),
+					Rc::clone(&entry.file),
+					Rc::clone(&entry.playing),
+				);
+				entry.driver = Some(driver.clone());
+				(driver, entry.web.clone())
 			}
 		};
 		// A page driven after its controller arrived starts at once; else

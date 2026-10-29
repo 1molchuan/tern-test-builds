@@ -1238,13 +1238,12 @@ impl Session {
 				tag(id),
 				AssertUnwindSafe(|| restore_pane(host, saved, &mut old, &daemon, &config)),
 			);
-			match restored {
-				Some(pane) => self.panes.push(pane),
-				None => {
-					// Its program goes on in the daemon, out of this window.
-					daemon.forget(id);
-					skipped.push(label);
-				},
+			if let Some(pane) = restored {
+				self.panes.push(pane);
+			} else {
+				// Its program goes on in the daemon, out of this window.
+				daemon.forget(id);
+				skipped.push(label);
 			}
 		}
 		for gone in old.iter().filter(|p| p.body.is_program()) {
