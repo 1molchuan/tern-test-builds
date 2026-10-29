@@ -210,7 +210,7 @@ _ksi_pwd=''
 _ksi_wsl_url() {
 	if [[ $1 == /mnt/[a-zA-Z] || $1 == /mnt/[a-zA-Z]/* ]]; then
 		builtin local lower=abcdefghijklmnopqrstuvwxyz upper=ABCDEFGHIJKLMNOPQRSTUVWXYZ
-		builtin local drive=${1:5:1} rest=${1:6}
+		builtin local drive="${1:5:1}" rest="${1:6}"
 		if [[ $lower == *"$drive"* ]]; then
 			lower=${lower%%"$drive"*}
 			drive=${upper:${#lower}:1}
