@@ -1,11 +1,9 @@
-//! Computed style → `taffy::Style`.
+//! Computed style → [`stencil_layout::Style`].
 
-use taffy::{
-	AlignContent, AlignItems, BoxSizing, Dimension, Display, FlexDirection, FlexWrap, GridPlacement,
-	GridTemplateComponent, LengthPercentage, LengthPercentageAuto, Line, MaxTrackSizingFunction,
-	MinMax, MinTrackSizingFunction, Overflow, Point, Position, Rect, Size, Style,
-	TrackSizingFunction,
-	prelude::{TaffyGridLine as _, TaffyGridSpan as _},
+use stencil_layout::{
+	self as engine, AlignContent, AlignItems, BoxKind, BoxSizing, Dimension, Display, FlexDirection,
+	FlexWrap, GridPlacement, LengthAuto, Line, MaxTrack, MinTrack, Overflow, Point, Position, Rect,
+	Size, Style,
 };
 
 use crate::{
@@ -20,32 +18,59 @@ use crate::{
 /// Style-independent facts about the box being converted.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct BoxFlags {
-	/// Taffy display mode.
+	/// The formatting context it establishes.
 	pub display:  Display,
 	/// `position: absolute` / `fixed`.
 	pub absolute: bool,
-	/// Replaced element (`img`, `svg`): its auto width is intrinsic, and
-	/// `normal` alignment does not stretch it (grid items, absolute boxes).
-	pub replaced: bool,
-	/// Form control (`input`, `textarea`): its auto width is intrinsic like
-	/// replaced content's, but `normal` alignment stretches it.
-	pub control:  bool,
-	/// Table wrapper box (not stretched in block layout).
-	pub table:    bool,
+	/// Replaced content (`img`, `svg`), a form control (`input`,
+	/// `textarea`) or a table wrapper.
+	pub kind:     BoxKind,
 }
 
-/// Opaque Taffy calc handle for `calc`.
-const fn calc_ptr(calc: &Calc) -> *const () {
-	std::ptr::from_ref(calc).cast()
-}
-
-/// Resolves a calc handle produced by [`calc_ptr`] against `basis`.
-pub(super) fn resolve_calc(ptr: *const (), basis: f32, viewport: gfx::Size) -> f32 {
-	// SAFETY: every calc handle points at a `Calc` boxed inside a
-	// `ComputedStyle` that the node's `BoxData::computed` keeps alive for as
-	// long as the converted Taffy style holding the handle exists.
-	let calc = unsafe { &*ptr.cast::<Calc>() };
+/// Resolves `calc` against `basis` (CSS px).
+pub(super) fn resolve_calc(calc: &Calc, basis: f32, viewport: gfx::Size) -> f32 {
 	calc.resolve(&context(basis, viewport))
+}
+
+/// The `calc()` expressions of converted styles, behind the
+/// [`engine::Calc`] handles in them. Each node owns its handles
+/// ([`super::tree::BoxData::calcs`]): a restyle reuses them in order (so an
+/// unchanged style converts to an equal one) and a freed node releases them
+/// ([`super::LayoutState::freed`]).
+#[derive(Default)]
+pub(super) struct Calcs {
+	/// Expressions by handle; `None` in free slots.
+	slots: Vec<Option<Calc>>,
+	/// Free slots.
+	free:  Vec<u32>,
+}
+
+impl Calcs {
+	/// The expression behind live `handle`.
+	pub(super) fn get(&self, handle: engine::Calc) -> &Calc {
+		self.slots[handle.0 as usize]
+			.as_ref()
+			.expect("a live calc() handle")
+	}
+
+	/// Stores `calc` behind a free handle.
+	fn insert(&mut self, calc: Calc) -> engine::Calc {
+		if let Some(slot) = self.free.pop() {
+			self.slots[slot as usize] = Some(calc);
+			return engine::Calc(slot);
+		}
+		let slot = u32::try_from(self.slots.len()).expect("fewer than 2³² calc() expressions");
+		self.slots.push(Some(calc));
+		engine::Calc(slot)
+	}
+
+	/// Frees `handles`.
+	pub(super) fn release(&mut self, handles: &[engine::Calc]) {
+		for &handle in handles {
+			self.slots[handle.0 as usize] = None;
+			self.free.push(handle.0);
+		}
+	}
 }
 
 /// A length context for used values (`em` is already px in computed values).
@@ -58,49 +83,144 @@ const fn context(basis: f32, viewport: gfx::Size) -> LengthContext {
 	}
 }
 
-/// A `<length-percentage>`.
-fn lp(l: &Length, vp: gfx::Size) -> LengthPercentage {
-	match l {
-		Length::Px(v) => LengthPercentage::length(*v),
-		Length::Percent(p) => LengthPercentage::percent(p / 100.0),
-		Length::Calc(c) => LengthPercentage::calc(calc_ptr(c)),
-		other => LengthPercentage::length(other.resolve(&context(0.0, vp))),
-	}
+/// Converts one node's computed style, keeping the `calc()` expressions
+/// that depend on the containing block for layout to resolve
+/// ([`engine::LayoutTree::calc`]).
+struct Converter<'a> {
+	/// Resolves viewport units.
+	viewport: gfx::Size,
+	/// Where the expressions go.
+	table:    &'a mut Calcs,
+	/// The node's handles from its last conversion, reused in order.
+	old:      &'a [engine::Calc],
+	/// The handles of this conversion, in order.
+	handles:  Vec<engine::Calc>,
 }
 
-/// A `<length-percentage> | auto`.
-fn lpa(v: &Value, vp: gfx::Size) -> LengthPercentageAuto {
-	match v {
-		Value::Length(Length::Px(v)) => LengthPercentageAuto::length(*v),
-		Value::Length(Length::Percent(p)) => LengthPercentageAuto::percent(p / 100.0),
-		Value::Length(Length::Calc(c)) => LengthPercentageAuto::calc(calc_ptr(c)),
-		Value::Length(other) => LengthPercentageAuto::length(other.resolve(&context(0.0, vp))),
-		Value::Number(n) => LengthPercentageAuto::length(*n),
-		_ => LengthPercentageAuto::auto(),
+impl Converter<'_> {
+	/// A handle to `calc`: the node's next old one, else a new one.
+	fn calc(&mut self, calc: &Calc) -> engine::Calc {
+		let handle = match self.old.get(self.handles.len()) {
+			Some(&handle) => {
+				self.table.slots[handle.0 as usize] = Some(calc.clone());
+				handle
+			},
+			None => self.table.insert(calc.clone()),
+		};
+		self.handles.push(handle);
+		handle
 	}
-}
 
-/// A `<length-percentage>` with keywords as zero.
-fn lp_or_zero(v: &Value, vp: gfx::Size) -> LengthPercentage {
-	match v {
-		Value::Length(l) => lp(l, vp),
-		Value::Number(n) => LengthPercentage::length(*n),
-		_ => LengthPercentage::length(0.0),
+	/// A `<length-percentage>`.
+	fn lp(&mut self, l: &Length) -> engine::Length {
+		match l {
+			Length::Px(v) => engine::Length::Px(*v),
+			Length::Percent(p) => engine::Length::Percent(p / 100.0),
+			Length::Calc(c) => engine::Length::Calc(self.calc(c)),
+			other => engine::Length::Px(other.resolve(&context(0.0, self.viewport))),
+		}
 	}
-}
 
-/// A size (`width`, `height`, `flex-basis`).
-fn dimension(v: &Value, vp: gfx::Size) -> Dimension {
-	match v {
-		Value::Length(Length::Px(v)) => Dimension::length(*v),
-		Value::Length(Length::Percent(p)) => Dimension::percent(p / 100.0),
-		Value::Length(Length::Calc(c)) => Dimension::calc(calc_ptr(c)),
-		Value::Length(other) => Dimension::length(other.resolve(&context(0.0, vp))),
-		Value::Number(n) => Dimension::length(*n),
-		Value::Keyword(K::MinContent) => Dimension::min_content(),
-		Value::Keyword(K::MaxContent) => Dimension::max_content(),
-		Value::Keyword(K::Content) => Dimension::content(),
-		_ => Dimension::auto(),
+	/// A `<length-percentage> | auto`.
+	fn lpa(&mut self, v: &Value) -> LengthAuto {
+		match v {
+			Value::Length(l) => match self.lp(l) {
+				engine::Length::Px(v) => LengthAuto::Px(v),
+				engine::Length::Percent(p) => LengthAuto::Percent(p),
+				engine::Length::Calc(c) => LengthAuto::Calc(c),
+			},
+			Value::Number(n) => LengthAuto::Px(*n),
+			_ => LengthAuto::Auto,
+		}
+	}
+
+	/// A `<length-percentage>` with keywords as zero.
+	fn lp_or_zero(&mut self, v: &Value) -> engine::Length {
+		match v {
+			Value::Length(l) => self.lp(l),
+			Value::Number(n) => engine::Length::Px(*n),
+			_ => engine::Length::ZERO,
+		}
+	}
+
+	/// A size (`width`, `height`, `flex-basis`).
+	fn dimension(&mut self, v: &Value) -> Dimension {
+		match v {
+			Value::Length(l) => match self.lp(l) {
+				engine::Length::Px(v) => Dimension::Px(v),
+				engine::Length::Percent(p) => Dimension::Percent(p),
+				engine::Length::Calc(c) => Dimension::Calc(c),
+			},
+			Value::Number(n) => Dimension::Px(*n),
+			Value::Keyword(K::MinContent) => Dimension::MinContent,
+			Value::Keyword(K::MaxContent) => Dimension::MaxContent,
+			Value::Keyword(K::Content) => Dimension::Content,
+			_ => Dimension::Auto,
+		}
+	}
+
+	/// A grid track's minimum sizing function.
+	fn min_track(&mut self, t: &TrackSize) -> MinTrack {
+		match t {
+			TrackSize::Length(l) => match self.lp(l) {
+				engine::Length::Px(v) => MinTrack::Px(v),
+				engine::Length::Percent(p) => MinTrack::Percent(p),
+				engine::Length::Calc(c) => MinTrack::Calc(c),
+			},
+			TrackSize::Fr(_) | TrackSize::Auto => MinTrack::Auto,
+			TrackSize::MinContent => MinTrack::MinContent,
+			TrackSize::MaxContent => MinTrack::MaxContent,
+			TrackSize::MinMax(min, _) => self.min_track(min),
+		}
+	}
+
+	/// A grid track's maximum sizing function.
+	fn max_track(&mut self, t: &TrackSize) -> MaxTrack {
+		match t {
+			TrackSize::Length(l) => match self.lp(l) {
+				engine::Length::Px(v) => MaxTrack::Px(v),
+				engine::Length::Percent(p) => MaxTrack::Percent(p),
+				engine::Length::Calc(c) => MaxTrack::Calc(c),
+			},
+			TrackSize::Fr(f) => MaxTrack::Fr(*f),
+			TrackSize::Auto => MaxTrack::Auto,
+			TrackSize::MinContent => MaxTrack::MinContent,
+			TrackSize::MaxContent => MaxTrack::MaxContent,
+			TrackSize::MinMax(_, max) => self.max_track(max),
+		}
+	}
+
+	/// A `grid-template-*` track list.
+	fn tracks(&mut self, v: &Value) -> Vec<engine::TrackSize> {
+		match v {
+			Value::GridTracks(list) => list
+				.iter()
+				.map(|t| engine::TrackSize { min: self.min_track(t), max: self.max_track(t) })
+				.collect(),
+			_ => Vec::new(),
+		}
+	}
+
+	/// `[top, right, bottom, left]` longhands as a rect of
+	/// `<length-percentage>`s.
+	fn lp_rect(&mut self, props: [P; 4], cs: &ComputedStyle) -> Rect<engine::Length> {
+		Rect {
+			left:   self.lp_or_zero(cs.get(props[3])),
+			right:  self.lp_or_zero(cs.get(props[1])),
+			top:    self.lp_or_zero(cs.get(props[0])),
+			bottom: self.lp_or_zero(cs.get(props[2])),
+		}
+	}
+
+	/// `[top, right, bottom, left]` longhands as a rect of `<length-percentage>
+	/// | auto`s.
+	fn lpa_rect(&mut self, props: [P; 4], cs: &ComputedStyle) -> Rect<LengthAuto> {
+		Rect {
+			left:   self.lpa(cs.get(props[3])),
+			right:  self.lpa(cs.get(props[1])),
+			top:    self.lpa(cs.get(props[0])),
+			bottom: self.lpa(cs.get(props[2])),
+		}
 	}
 }
 
@@ -116,66 +236,37 @@ const fn overflow(k: Option<K>) -> Overflow {
 
 /// `align-items` / `align-self` / `justify-items` / `justify-self`; `None`
 /// for `normal`, `auto` and `legacy`.
-fn align_items(k: Option<K>) -> Option<AlignItems> {
-	Some(match k? {
-		K::Start | K::SelfStart | K::Left => AlignItems::START,
-		K::End | K::SelfEnd | K::Right => AlignItems::END,
-		K::FlexStart => AlignItems::FLEX_START,
-		K::FlexEnd => AlignItems::FLEX_END,
-		K::Center => AlignItems::CENTER,
-		K::Baseline => AlignItems::BASELINE,
-		K::Stretch => AlignItems::STRETCH,
+const fn align_items(k: Option<K>) -> Option<AlignItems> {
+	Some(match k {
+		Some(K::Start | K::SelfStart | K::Left) => AlignItems::Start,
+		Some(K::End | K::SelfEnd | K::Right) => AlignItems::End,
+		Some(K::FlexStart) => AlignItems::FlexStart,
+		Some(K::FlexEnd) => AlignItems::FlexEnd,
+		Some(K::Center) => AlignItems::Center,
+		Some(K::Baseline) => AlignItems::Baseline,
+		Some(K::Stretch) => AlignItems::Stretch,
 		_ => return None,
 	})
 }
 
 /// `align-content` / `justify-content`; `None` for `normal`.
-fn align_content(k: Option<K>) -> Option<AlignContent> {
-	Some(match k? {
-		K::Start | K::Left => AlignContent::START,
-		K::End | K::Right => AlignContent::END,
-		K::FlexStart => AlignContent::FLEX_START,
-		K::FlexEnd => AlignContent::FLEX_END,
-		K::Center => AlignContent::CENTER,
-		K::Stretch => AlignContent::STRETCH,
-		K::SpaceBetween => AlignContent::SPACE_BETWEEN,
-		K::SpaceAround => AlignContent::SPACE_AROUND,
-		K::SpaceEvenly => AlignContent::SPACE_EVENLY,
+const fn align_content(k: Option<K>) -> Option<AlignContent> {
+	Some(match k {
+		Some(K::Start | K::Left) => AlignContent::Start,
+		Some(K::End | K::Right) => AlignContent::End,
+		Some(K::FlexStart) => AlignContent::FlexStart,
+		Some(K::FlexEnd) => AlignContent::FlexEnd,
+		Some(K::Center) => AlignContent::Center,
+		Some(K::Stretch) => AlignContent::Stretch,
+		Some(K::SpaceBetween) => AlignContent::SpaceBetween,
+		Some(K::SpaceAround) => AlignContent::SpaceAround,
+		Some(K::SpaceEvenly) => AlignContent::SpaceEvenly,
 		_ => return None,
 	})
 }
 
-/// Minimum track sizing function.
-fn min_track(t: &TrackSize, vp: gfx::Size) -> MinTrackSizingFunction {
-	match t {
-		TrackSize::Length(Length::Px(v)) => MinTrackSizingFunction::length(*v),
-		TrackSize::Length(Length::Percent(p)) => MinTrackSizingFunction::percent(p / 100.0),
-		TrackSize::Length(Length::Calc(c)) => MinTrackSizingFunction::calc(calc_ptr(c)),
-		TrackSize::Length(other) => MinTrackSizingFunction::length(other.resolve(&context(0.0, vp))),
-		TrackSize::Fr(_) | TrackSize::Auto => MinTrackSizingFunction::auto(),
-		TrackSize::MinContent => MinTrackSizingFunction::min_content(),
-		TrackSize::MaxContent => MinTrackSizingFunction::max_content(),
-		TrackSize::MinMax(min, _) => min_track(min, vp),
-	}
-}
-
-/// Maximum track sizing function.
-fn max_track(t: &TrackSize, vp: gfx::Size) -> MaxTrackSizingFunction {
-	match t {
-		TrackSize::Length(Length::Px(v)) => MaxTrackSizingFunction::length(*v),
-		TrackSize::Length(Length::Percent(p)) => MaxTrackSizingFunction::percent(p / 100.0),
-		TrackSize::Length(Length::Calc(c)) => MaxTrackSizingFunction::calc(calc_ptr(c)),
-		TrackSize::Length(other) => MaxTrackSizingFunction::length(other.resolve(&context(0.0, vp))),
-		TrackSize::Fr(f) => MaxTrackSizingFunction::fr(*f),
-		TrackSize::Auto => MaxTrackSizingFunction::auto(),
-		TrackSize::MinContent => MaxTrackSizingFunction::min_content(),
-		TrackSize::MaxContent => MaxTrackSizingFunction::max_content(),
-		TrackSize::MinMax(_, max) => max_track(max, vp),
-	}
-}
-
 /// One axis of a `grid-column` / `grid-row`: the start and end `<grid-line>`.
-fn grid_placement(v: &Value) -> Line<GridPlacement> {
+const fn grid_placement(v: &Value) -> Line<GridPlacement> {
 	let (start, end) = match v {
 		Value::GridPlacement(start, end) => (grid_line(*start), grid_line(*end)),
 		_ => (GridPlacement::Auto, GridPlacement::Auto),
@@ -183,50 +274,43 @@ fn grid_placement(v: &Value) -> Line<GridPlacement> {
 	Line { start, end }
 }
 
-/// One `<grid-line>` as a taffy placement.
-fn grid_line(line: CssGridLine) -> GridPlacement {
+/// One `<grid-line>`.
+const fn grid_line(line: CssGridLine) -> GridPlacement {
 	match line {
 		CssGridLine::Auto => GridPlacement::Auto,
-		CssGridLine::Line(n) => GridPlacement::from_line_index(n),
-		CssGridLine::Span(n) => GridPlacement::from_span(n),
+		CssGridLine::Line(n) => GridPlacement::Line(n),
+		CssGridLine::Span(n) => GridPlacement::Span(n),
 	}
 }
 
-/// A `grid-template-*` track list.
-fn tracks(v: &Value, vp: gfx::Size) -> Vec<GridTemplateComponent<String>> {
-	match v {
-		Value::GridTracks(list) => list
-			.iter()
-			.map(|t| {
-				let f: TrackSizingFunction = MinMax { min: min_track(t, vp), max: max_track(t, vp) };
-				GridTemplateComponent::Single(f)
-			})
-			.collect(),
-		_ => Vec::new(),
-	}
-}
-
-/// Converts `cs` for a box with `flags`.
-pub(super) fn taffy_style(cs: &ComputedStyle, flags: BoxFlags, vp: gfx::Size) -> Style {
+/// Converts `cs` for a box with `flags`: its style and the handles of the
+/// `calc()` expressions it stored in `table`, reusing the box's `old`
+/// handles and releasing those left over.
+pub(super) fn style(
+	cs: &ComputedStyle,
+	flags: BoxFlags,
+	viewport: gfx::Size,
+	table: &mut Calcs,
+	old: &[engine::Calc],
+) -> (Style, Vec<engine::Calc>) {
+	let mut c = Converter { viewport, table, old, handles: Vec::new() };
 	// Sticky insets apply at paint time (`paint::geometry::sticky_offset`),
 	// not as relative offsets.
 	let positioned = !matches!(cs.keyword(P::Position), None | Some(K::Static | K::Sticky));
 	let inset = if positioned {
 		Rect {
-			left:   lpa(cs.get(P::Left), vp),
-			right:  lpa(cs.get(P::Right), vp),
-			top:    lpa(cs.get(P::Top), vp),
-			bottom: lpa(cs.get(P::Bottom), vp),
+			left:   c.lpa(cs.get(P::Left)),
+			right:  c.lpa(cs.get(P::Right)),
+			top:    c.lpa(cs.get(P::Top)),
+			bottom: c.lpa(cs.get(P::Bottom)),
 		}
 	} else {
-		Rect::auto()
+		Style::DEFAULT.inset
 	};
 	let container = matches!(flags.display, Display::Flex | Display::Grid);
-	Style {
+	let style = Style {
 		display: flags.display,
-		item_is_table: flags.table,
-		item_is_replaced: flags.replaced,
-		item_is_compressible_replaced: flags.control,
+		kind: flags.kind,
 		box_sizing: if cs.is(P::BoxSizing, K::BorderBox) {
 			BoxSizing::BorderBox
 		} else {
@@ -236,64 +320,38 @@ pub(super) fn taffy_style(cs: &ComputedStyle, flags: BoxFlags, vp: gfx::Size) ->
 			x: overflow(cs.keyword(P::OverflowX)),
 			y: overflow(cs.keyword(P::OverflowY)),
 		},
-		scrollbar_width: 0.0,
-		// In-flow boxes are `Relative` whatever their CSS `position`: Taffy
-		// then lays out every absolute child it is given. A box gets absolute
-		// Taffy children only when it is their containing block (positioned
-		// or transformed); the others are placed after the flow
-		// (`Tree::place_absolute`).
+		// Every in-flow box is `Relative` whatever its CSS `position`: the
+		// engine makes each box the containing block of the absolute
+		// children it is given, and a box gets those only when it is their
+		// containing block (positioned or transformed); the others are
+		// placed after the flow (`Tree::place_absolute`).
 		position: if flags.absolute {
 			Position::Absolute
 		} else {
 			Position::Relative
 		},
 		inset,
-		size: Size {
-			width:  dimension(cs.get(P::Width), vp),
-			height: dimension(cs.get(P::Height), vp),
-		},
-		min_size: Size {
-			width:  lpa(cs.get(P::MinWidth), vp),
-			height: lpa(cs.get(P::MinHeight), vp),
-		},
-		max_size: Size {
-			width:  lpa(cs.get(P::MaxWidth), vp),
-			height: lpa(cs.get(P::MaxHeight), vp),
-		},
-		margin: Rect {
-			left:   lpa(cs.get(P::MarginLeft), vp),
-			right:  lpa(cs.get(P::MarginRight), vp),
-			top:    lpa(cs.get(P::MarginTop), vp),
-			bottom: lpa(cs.get(P::MarginBottom), vp),
-		},
-		padding: Rect {
-			left:   lp_or_zero(cs.get(P::PaddingLeft), vp),
-			right:  lp_or_zero(cs.get(P::PaddingRight), vp),
-			top:    lp_or_zero(cs.get(P::PaddingTop), vp),
-			bottom: lp_or_zero(cs.get(P::PaddingBottom), vp),
-		},
-		border: Rect {
-			left:   lp_or_zero(cs.get(P::BorderLeftWidth), vp),
-			right:  lp_or_zero(cs.get(P::BorderRightWidth), vp),
-			top:    lp_or_zero(cs.get(P::BorderTopWidth), vp),
-			bottom: lp_or_zero(cs.get(P::BorderBottomWidth), vp),
-		},
-		align_items: align_items(cs.keyword(P::AlignItems)).unwrap_or(AlignItems::NORMAL),
+		size: Size { width: c.dimension(cs.get(P::Width)), height: c.dimension(cs.get(P::Height)) },
+		min_size: Size { width: c.lpa(cs.get(P::MinWidth)), height: c.lpa(cs.get(P::MinHeight)) },
+		max_size: Size { width: c.lpa(cs.get(P::MaxWidth)), height: c.lpa(cs.get(P::MaxHeight)) },
+		margin: c.lpa_rect(MARGIN, cs),
+		padding: c.lp_rect(PADDING, cs),
+		border: c.lp_rect(BORDER, cs),
+		align_items: align_items(cs.keyword(P::AlignItems)).unwrap_or(AlignItems::Normal),
 		align_self: align_items(cs.keyword(P::AlignSelf)),
-		justify_items: align_items(cs.keyword(P::JustifyItems)).unwrap_or(AlignItems::NORMAL),
+		justify_items: align_items(cs.keyword(P::JustifyItems)).unwrap_or(AlignItems::Normal),
 		justify_self: align_items(cs.keyword(P::JustifySelf)),
-		// A block container with an `align-content` other than `normal` is an
-		// independent formatting context in Taffy: only flex and grid
-		// containers read it.
+		// Only flex and grid containers distribute content: a block
+		// container's `align-content` stays `normal`.
 		align_content: if container {
-			align_content(cs.keyword(P::AlignContent)).unwrap_or(AlignContent::NORMAL)
+			align_content(cs.keyword(P::AlignContent)).unwrap_or(AlignContent::Normal)
 		} else {
-			AlignContent::NORMAL
+			AlignContent::Normal
 		},
-		justify_content: align_content(cs.keyword(P::JustifyContent)).unwrap_or(AlignContent::NORMAL),
+		justify_content: align_content(cs.keyword(P::JustifyContent)).unwrap_or(AlignContent::Normal),
 		gap: Size {
-			width:  lp_or_zero(cs.get(P::ColumnGap), vp),
-			height: lp_or_zero(cs.get(P::RowGap), vp),
+			width:  c.lp_or_zero(cs.get(P::ColumnGap)),
+			height: c.lp_or_zero(cs.get(P::RowGap)),
 		},
 		flex_direction: match cs.keyword(P::FlexDirection) {
 			Some(K::Column) => FlexDirection::Column,
@@ -306,20 +364,17 @@ pub(super) fn taffy_style(cs: &ComputedStyle, flags: BoxFlags, vp: gfx::Size) ->
 			Some(K::WrapReverse) => FlexWrap::WrapReverse,
 			_ => FlexWrap::NoWrap,
 		},
-		flex_basis: dimension(cs.get(P::FlexBasis), vp),
+		flex_basis: c.dimension(cs.get(P::FlexBasis)),
 		flex_grow: cs.number(P::FlexGrow).unwrap_or(0.0),
 		flex_shrink: cs.number(P::FlexShrink).unwrap_or(1.0),
-		grid_template_rows: tracks(cs.get(P::GridTemplateRows), vp),
-		grid_template_columns: tracks(cs.get(P::GridTemplateColumns), vp),
+		grid_template_rows: c.tracks(cs.get(P::GridTemplateRows)),
+		grid_template_columns: c.tracks(cs.get(P::GridTemplateColumns)),
 		grid_row: grid_placement(cs.get(P::GridRow)),
 		grid_column: grid_placement(cs.get(P::GridColumn)),
-		..Style::DEFAULT
-	}
-}
-
-/// Style of an anonymous box (block or flex/grid item) with initial values.
-pub(super) fn anonymous_style() -> Style {
-	Style { display: Display::Block, ..Style::DEFAULT }
+	};
+	let Converter { table, handles, .. } = c;
+	table.release(&old[handles.len().min(old.len())..]);
+	(style, handles)
 }
 
 /// Resolved `[top, right, bottom, left]` of four longhands against `basis`.

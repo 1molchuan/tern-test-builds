@@ -11,9 +11,9 @@ rustflags = [
 # objects name a .pdb the CRT does not ship, which a linker writing a .pdb
 # (profile.ci) would warn about once per object (LNK4099).
 # The main thread reserves the 8 MiB stack macOS and Linux give it, not
-# Windows' default 1 MiB: the UI runs there, and stencil-ui's layout (taffy)
-# recurses once per DOM level, ~2.4 KB a level, so 1 MiB fits ~430 levels
-# and 8 MiB ~3500.
+# Windows' default 1 MiB: the UI runs there, and stencil-ui's layout
+# (stencil-layout) recurses once per DOM level, ~1.9 KB a level, so 1 MiB
+# fits ~550 levels and 8 MiB ~4400.
 [target.'cfg(all(windows, target_env = "msvc"))']
 rustflags = [
 	"-C", "target-feature=+crt-static",

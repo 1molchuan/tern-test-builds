@@ -3,8 +3,8 @@
 //! between cells) and the separated model (2px `border-spacing`, Chrome's
 //! default).
 
-use taffy::{
-	AvailableSpace, Layout, LayoutInput, LayoutOutput, LayoutPartialTree, Point, Rect,
+use stencil_layout::{
+	AvailableSpace, Baselines, Bfc, Layout, LayoutInput, LayoutOutput, LayoutTree, Point, Rect,
 	RequestedAxis, RunMode, Size,
 };
 
@@ -179,7 +179,7 @@ pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -
 		for (i, &cell) in cells.iter().enumerate() {
 			let w = widths[i];
 			if perform {
-				let out = tree.compute_child_layout(
+				let out = tree.layout_child(
 					tid(cell),
 					request(
 						RunMode::PerformLayout,
@@ -190,6 +190,7 @@ pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -
 							height: AvailableSpace::Definite(height),
 						},
 					),
+					Bfc::Own,
 				);
 				if first_baseline.is_none() {
 					first_baseline = out.baselines.first.map(|b| b + y);
@@ -198,24 +199,22 @@ pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -
 				let cb = edges(&cell_cs, BORDER, row_w);
 				let cp = edges(&cell_cs, PADDING, row_w);
 				tree.doc.nodes[cell].layout.data.unrounded = Layout {
-					order:                    i as u32,
-					location:                 Point { x, y: 0.0 },
-					size:                     Size { width: w, height },
-					scrollable_overflow_rect: out.scrollable_overflow_rect,
-					scrollbar_size:           Size::ZERO,
-					border:                   Rect {
+					location:            Point { x, y: 0.0 },
+					size:                Size { width: w, height },
+					scrollable_overflow: out.scrollable_overflow,
+					border:              Rect {
 						top:    cb[0],
 						right:  cb[1],
 						bottom: cb[2],
 						left:   cb[3],
 					},
-					padding:                  Rect {
+					padding:             Rect {
 						top:    cp[0],
 						right:  cp[1],
 						bottom: cp[2],
 						left:   cp[3],
 					},
-					margin:                   Rect::ZERO,
+					margin:              Rect::ZERO,
 				};
 				tree.wrote(tid(cell));
 			}
@@ -245,7 +244,7 @@ pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -
 	}
 	let height = inputs.known_dimensions.height.unwrap_or(height);
 	LayoutOutput {
-		baselines: taffy::Baselines { first: first_baseline, last: None },
+		baselines: Baselines::from_first(first_baseline),
 		..LayoutOutput::from_sizes(Size { width: table_w, height }, Rect {
 			left:   0.0,
 			right:  table_w - b[1] - b[3],
@@ -258,10 +257,9 @@ pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -
 /// Sets a row or row group's unrounded box (no borders or padding of its own).
 fn set_box(tree: &mut Tree<'_>, node: NodeId, origin: [f32; 2], size: [f32; 2]) {
 	tree.doc.nodes[node].layout.data.unrounded = Layout {
-		order: 0,
 		location: Point { x: origin[0], y: origin[1] },
 		size: Size { width: size[0], height: size[1] },
-		..Layout::new()
+		..Layout::ZERO
 	};
 	tree.wrote(tid(node));
 }

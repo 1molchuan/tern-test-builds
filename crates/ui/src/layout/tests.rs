@@ -70,6 +70,33 @@ fn flex_row_gap_grow_and_ellipsis() {
 }
 
 #[test]
+fn calc_lengths_follow_restyles_removals_and_new_boxes() {
+	// `calc()` lengths live in a table behind handles each box owns: a
+	// restyle that adds, swaps or drops expressions, and a freed box whose
+	// slots a new box takes, must each resolve to their own expression.
+	let mut d = doc(concat!(
+		".a{width:calc(50% - 10px);height:0;padding-top:calc(10% + 2px)}",
+		".a.b{width:calc(25% + 4px);height:20px;padding:0 0 0 calc(1% + 1px)}",
+		".c{width:calc(10% + 3px);height:5px}",
+	));
+	let body = d.body();
+	let a = el(&mut d, body, Tag::Div, "a");
+	d.flush();
+	assert_eq!(rect(&d, a)[2..], [390.0, 82.0]);
+	d.toggle_class(a, "b", true);
+	d.flush();
+	assert_eq!(rect(&d, a)[2..], [204.0, 20.0]);
+	assert_eq!(d.node(a).layout.padding[3], 9.0);
+	d.toggle_class(a, "b", false);
+	d.flush();
+	assert_eq!(rect(&d, a)[2..], [390.0, 82.0]);
+	d.remove(a);
+	let c = el(&mut d, body, Tag::Div, "c");
+	d.flush();
+	assert_eq!(rect(&d, c)[2..], [83.0, 5.0]);
+}
+
+#[test]
 fn ch_is_half_the_elements_font_size() {
 	// `ch` uses the CSS 0.5em fallback against the element's own font size,
 	// so an inherited `ch` width follows a child's larger font.
@@ -1249,7 +1276,7 @@ fn full_plane(d: &mut Document) -> Vec<NodeId> {
 
 #[test]
 fn empty_flex_items_keep_their_measures_when_a_sibling_changes() {
-	// Empty items collapse through (margin metadata Taffy won't cache): a
+	// Empty items collapse through (margin metadata the cache won't keep): a
 	// flex container never reads it, so they stay cached.
 	let (_, nodes, laid_out) = relayout(FULL_PLANE_CSS, full_plane, |d, nodes| {
 		d.set_text(nodes[3], "a renamed row");
@@ -1628,4 +1655,23 @@ fn a_measured_leaf_takes_the_height_its_column_width_gives_it() {
 	d.set_measure(m, None);
 	d.flush();
 	assert_eq!(rect(&d, m)[3], 20.0, "the padding alone");
+}
+
+#[test]
+fn a_negative_margin_narrows_a_content_sized_flex_row() {
+	// An item's margins apply after its padding and border floor its size: a
+	// row sized to its content in a column (a stacked dock region) is 20px of
+	// padding - 6px + 20px wide, not 40px with the margin dropped.
+	let mut d = doc(
+		".col{display:flex;flex-direction:column;width:300px;align-items:flex-start}.row{display:\
+		 flex}.a{padding:10px;width:0;height:0;margin-right:-6px;box-sizing:content-box;flex:none}.\
+		 b{width:20px;height:20px;flex:none}",
+	);
+	let body = d.body();
+	let col = el(&mut d, body, Tag::Div, "col");
+	let row = el(&mut d, col, Tag::Div, "row");
+	el(&mut d, row, Tag::Div, "a");
+	el(&mut d, row, Tag::Div, "b");
+	d.flush();
+	assert_eq!(rect(&d, row)[2], 34.0);
 }

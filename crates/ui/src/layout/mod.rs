@@ -1,7 +1,7 @@
 //! Box layout: block, flex, grid, inline, table and positioned boxes.
 //!
 //! Block (with margin collapsing), flex, grid and absolute
-//! positioning through Taffy's low-level API over the document arena, plus
+//! positioning through `stencil-layout` over the document arena, plus
 //! inline formatting contexts (text runs and atomic inline boxes via
 //! [`crate::text`]), tables, list markers, replaced content, leaves sized by
 //! an app's [`Measure`] and `position: fixed`.
@@ -27,7 +27,7 @@
 //! Relayout happens only when [`LayoutState::dirty`] is set; nodes flagged
 //! [`crate::Dirty::LAYOUT`] (found through
 //! [`crate::Dirty::LAYOUT_DESCENDANT`]) rebuild their converted style and
-//! structure and clear the Taffy caches along their ancestor chain, so clean
+//! structure and clear the layout caches along their ancestor chain, so clean
 //! subtrees are answered from cache. Output is written only below boxes
 //! whose structure was rebuilt or inside which a layout was written this
 //! pass; a clean subtree keeps its [`NodeLayout`]s, so an edit costs its
@@ -64,18 +64,19 @@ mod tree;
 use std::{num::NonZeroU32, rc::Rc};
 
 use slotmap::SlotMap;
-pub use taffy::AvailableSpace;
+pub use stencil_layout::AvailableSpace;
 
 use self::inline::AnonBox;
 pub use self::inline::Fragments;
 use crate::{ComputedStyle, Document, NodeId, gfx::Size, text};
 
 /// Content measure of a leaf box whose size the layout cannot know, such as
-/// a painter-backed element whose height follows its width (apps register it
-/// with [`Document::register_measure`]): given the node, the border-box
-/// dimensions the layout already knows (`None` where it asks) and the space
-/// available to its content box, returns its content-box `[width, height]`
-/// in CSS px. Called only on the leaf layout's cache misses.
+/// a painter-backed element whose height follows its width.
+///
+/// Apps register it with [`Document::register_measure`]. Given the node, the
+/// border-box dimensions the layout already knows (`None` where it asks) and
+/// the space available to its content box, it returns the content-box
+/// `[width, height]` in CSS px. Called only on the leaf layout's cache misses.
 pub type Measure =
 	fn(&Document, NodeId, known: [Option<f32>; 2], avail: [AvailableSpace; 2]) -> [f32; 2];
 
@@ -247,6 +248,8 @@ pub struct LayoutState {
 	cascade:     u64,
 	/// Registered leaf measures ([`Document::register_measure`]).
 	measures:    Vec<Measure>,
+	/// The `calc()` expressions behind converted styles' handles.
+	calcs:       convert::Calcs,
 }
 
 impl LayoutState {
@@ -256,11 +259,13 @@ impl LayoutState {
 		self.pass
 	}
 
-	/// Frees the anonymous boxes of a node being freed, laid out as `layout`.
+	/// Frees the anonymous boxes and `calc()` handles of a node being freed,
+	/// laid out as `layout`.
 	pub(crate) fn freed(&mut self, layout: &NodeLayout) {
 		for &k in &layout.data.anons {
 			self.anon.remove(k);
 		}
+		self.calcs.release(&layout.data.calcs);
 	}
 }
 
@@ -324,7 +329,8 @@ pub fn inline_layout(doc: &Document, node: NodeId) -> Option<(NodeId, &InlineLay
 		.map(|ifc| (owner, ifc))
 }
 
-/// The computed style of `node`, keeping it alive for Taffy calc pointers.
+/// The computed style of `node`, held apart from the document while layout
+/// mutates it.
 fn computed(doc: &Document, node: NodeId) -> Rc<ComputedStyle> {
 	Rc::clone(&doc.nodes[node].style.computed)
 }
@@ -353,7 +359,7 @@ impl Document {
 
 	/// Sizes `node` by a registered [`Measure`] whenever it lays out as a leaf
 	/// (no children in its layout, or replaced content), as replaced content
-	/// is sized by its natural size; `None` drops it. Taffy caches the result
+	/// is sized by its natural size; `None` drops it. Layout caches the result
 	/// like any leaf size: call [`Self::mark_layout`] on `node` when what the
 	/// measure reads changes.
 	pub fn set_measure(&mut self, node: NodeId, measure: Option<MeasureId>) {

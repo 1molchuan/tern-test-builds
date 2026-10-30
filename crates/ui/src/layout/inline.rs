@@ -1,17 +1,17 @@
 //! Inline formatting contexts: anonymous boxes holding runs of inline-level
 //! content, item building (text runs, inline-element edge spacers, atomic
-//! boxes), measurement as Taffy leaves, atomic placement and fragment rects.
+//! boxes), measurement as layout leaves, atomic placement and fragment rects.
 
 use std::{ops::Range, rc::Rc};
 
-use taffy::{
-	AvailableSpace, Baselines, Cache, Layout, LayoutInput, LayoutOutput, LayoutPartialTree, Point,
+use stencil_layout::{
+	AvailableSpace, Baselines, Bfc, Cache, Layout, LayoutInput, LayoutOutput, LayoutTree, Point,
 	Rect, RunMode, Size, Style,
 };
 
 use super::{
 	AnonKey, InlineLayout, computed,
-	convert::{self, BORDER, MARGIN, PADDING, edges},
+	convert::{BORDER, MARGIN, PADDING, edges},
 	tree::{Kind, Ref, Tree, decode, request, tid},
 };
 use crate::{
@@ -65,9 +65,9 @@ pub(super) struct AnonBox {
 	pub children:  Vec<NodeId>,
 	/// Whether this is an anonymous flex/grid item (else an anonymous block).
 	pub flex_item: bool,
-	/// Taffy style (initial values, `display: block`).
+	/// Layout style (initial values, `display: block`).
 	pub style:     Style,
-	/// Taffy cache.
+	/// Layout cache.
 	pub cache:     Cache,
 	/// Unrounded layout (location relative to the holder's border box).
 	pub layout:    Layout,
@@ -99,7 +99,7 @@ pub(super) struct AnonBox {
 impl AnonBox {
 	/// A new anonymous box over `children` of `holder`.
 	pub(super) fn new(holder: NodeId, children: Vec<NodeId>, flex_item: bool) -> Self {
-		Self { holder, children, flex_item, style: convert::anonymous_style(), ..Self::default() }
+		Self { holder, children, flex_item, style: Style::DEFAULT, ..Self::default() }
 	}
 
 	/// Whether the items were built from `holder`, the holder's computed
@@ -116,7 +116,7 @@ impl AnonBox {
 		self.built = false;
 		self.shaped = None;
 		self.results.clear();
-		let _ = self.cache.clear();
+		self.cache.clear();
 	}
 
 	/// Rebuilds the inline items from the DOM.
@@ -306,10 +306,10 @@ impl Tree<'_> {
 			// Line-relative: the text layout places the box by its edges.
 			height + m[2]
 		} else {
-			// Size-only passes carry no baselines (taffy's flexbox returns early),
-			// so lay the box out at its final size; placement reuses this from
-			// the cache.
-			let full = self.compute_child_layout(
+			// Size-only passes carry no baselines (flex layout returns early), so
+			// lay the box out at its final size; placement reuses this from the
+			// cache.
+			let full = self.layout_child(
 				tid(node),
 				request(
 					RunMode::PerformLayout,
@@ -320,6 +320,7 @@ impl Tree<'_> {
 						height: AvailableSpace::Definite(height),
 					},
 				),
+				Bfc::Own,
 			);
 			self
 				.atomic_baseline(node, &cs, full.baselines.first, height, limit.unwrap_or(0.0))
@@ -491,7 +492,7 @@ pub(super) fn measure(tree: &mut Tree<'_>, k: AnonKey, inputs: LayoutInput) -> L
 				};
 				let [w, h] = atomic.size;
 				let m = atomic.margin;
-				let out = tree.compute_child_layout(
+				let out = tree.layout_child(
 					tid(node),
 					request(
 						RunMode::PerformLayout,
@@ -499,6 +500,7 @@ pub(super) fn measure(tree: &mut Tree<'_>, k: AnonKey, inputs: LayoutInput) -> L
 						Size { width: limit, height: None },
 						Size { width: AvailableSpace::Definite(w), height: AvailableSpace::Definite(h) },
 					),
+					Bfc::Own,
 				);
 				let cs = computed(tree.doc, node);
 				let b = edges(&cs, BORDER, limit.unwrap_or(0.0));
@@ -506,29 +508,17 @@ pub(super) fn measure(tree: &mut Tree<'_>, k: AnonKey, inputs: LayoutInput) -> L
 				let data = &mut tree.doc.nodes[node].layout.data;
 				data.placed = true;
 				data.unrounded = Layout {
-					order:                    0,
-					location:                 Point { x: placed.x + m[3], y: placed.y + m[0] },
-					size:                     Size { width: w, height: h },
-					scrollable_overflow_rect: out.scrollable_overflow_rect,
-					scrollbar_size:           Size::ZERO,
-					border:                   Rect {
-						top:    b[0],
-						right:  b[1],
-						bottom: b[2],
-						left:   b[3],
-					},
-					padding:                  Rect {
+					location:            Point { x: placed.x + m[3], y: placed.y + m[0] },
+					size:                Size { width: w, height: h },
+					scrollable_overflow: out.scrollable_overflow,
+					border:              Rect { top: b[0], right: b[1], bottom: b[2], left: b[3] },
+					padding:             Rect {
 						top:    pd[0],
 						right:  pd[1],
 						bottom: pd[2],
 						left:   pd[3],
 					},
-					margin:                   Rect {
-						top:    m[0],
-						right:  m[1],
-						bottom: m[2],
-						left:   m[3],
-					},
+					margin:              Rect { top: m[0], right: m[1], bottom: m[2], left: m[3] },
 				};
 				tree.wrote(tid(node));
 			}

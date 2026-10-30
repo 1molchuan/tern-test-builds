@@ -7055,6 +7055,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "stencil-layout"
+version = "0.1.0"
+
+[[package]]
 name = "stencil-lens"
 version = "0.1.0"
 dependencies = [
@@ -7851,12 +7855,12 @@ dependencies = [
  "stencil-gfx",
  "stencil-image",
  "stencil-input",
+ "stencil-layout",
  "stencil-macros",
  "stencil-text",
  "stencil-textbuf",
  "stencil-thread",
  "stencil-ui",
- "taffy",
  "tiny-skia",
  "tracing",
  "usvg",
@@ -8072,15 +8076,6 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-io-kit",
  "windows",
-]
-
-[[package]]
-name = "taffy"
-version = "0.15.1"
-dependencies = [
- "serde",
- "slotmap",
- "smallvec",
 ]
 
 [[package]]
