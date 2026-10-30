@@ -1434,7 +1434,7 @@ fn click<A: 'static>(
 				.collect();
 			let r = ui.rect(e.target);
 			st.out
-				.push(Output::Menu { node: id.to_owned(), x: r.x, y: r.y + r.h, items });
+				.push(Output::Menu { node: id.to_owned(), item: None, x: r.x, y: r.y + r.h, items });
 		},
 		_ => {},
 	}

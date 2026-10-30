@@ -254,6 +254,8 @@ pub enum Ask {
 		key:   SurfaceId,
 		/// The node.
 		node:  String,
+		/// The node's row it is for (a `table` row).
+		item:  Option<String>,
 		/// Viewport x.
 		x:     f32,
 		/// Viewport y.
@@ -715,10 +717,11 @@ impl Views {
 					out @ (Output::Media { .. } | Output::Unmedia { .. }) => {
 						asks.extend(media_ask(pane, m.key, out));
 					},
-					Output::Menu { node, x, y, items } => asks.push(Ask::Menu {
+					Output::Menu { node, item, x, y, items } => asks.push(Ask::Menu {
 						pane,
 						key: m.key,
 						node,
+						item,
 						x,
 						y,
 						items: items.into_iter().map(|i| (i.act, i.label)).collect(),
@@ -954,10 +957,11 @@ impl Views {
 		self.mounted.iter().find_map(|m| m.view.markdown_at(ui, at))
 	}
 
-	/// Answers node `node`'s menu of surface `key`: action `act` chosen.
-	fn menu_chosen(&mut self, key: SurfaceId, node: &str, act: &str) {
+	/// Answers node `node`'s menu of surface `key` (for its row `item`):
+	/// action `act` chosen.
+	fn menu_chosen(&mut self, key: SurfaceId, node: &str, item: Option<&str>, act: &str) {
 		if let Some(m) = self.mounted.iter_mut().find(|m| m.key == key) {
-			m.view.menu_chosen(node, act);
+			m.view.menu_chosen(node, item, act);
 		}
 	}
 }
@@ -1268,14 +1272,14 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 			},
 			Ask::Unmedia { pane, key, node } => surface_media::unmount(app, pane, key, node),
 			Ask::Gone { pane, key } => surface_media::forget(app, pane, key),
-			Ask::Menu { pane, key, node, x, y, items } => {
+			Ask::Menu { pane, key, node, item, x, y, items } => {
 				let items = items
 					.into_iter()
 					.map(|(act, label)| {
-						let node = node.clone();
+						let (node, item) = (node.clone(), item.clone());
 						stencil_kit::MenuItem::new(label).on_click(move |app: &mut Tern| {
 							if let Some((_, views)) = app.stage.surfaces_mut(pane) {
-								views.menu_chosen(key, &node, &act);
+								views.menu_chosen(key, &node, item.as_deref(), &act);
 							}
 							app.render();
 						})

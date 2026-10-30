@@ -33,6 +33,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Surface menu output now includes optional item identification for row-scoped interactions
 - Updated button component styling to apply consistently across both `.sf-row` and `.sf-button` elements
 
 #### Plugins
