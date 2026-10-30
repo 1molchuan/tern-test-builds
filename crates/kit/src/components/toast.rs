@@ -48,6 +48,8 @@ pub fn toast<A: HasUi>(ui: &mut Ui<A>, text: &str, sub: &str) {
 /// fades after 2.2 s (successes) or 5.2 s and is then removed. Replacing a
 /// toast still up swaps it in place (`.swap`: no second entrance), so a
 /// notice updated in quick succession reads as one toast changing its text.
+/// A host raises it over chrome at the window's bottom by setting
+/// `--toast-bottom` on it; a sheet placing toasts at the top ignores that.
 pub fn toast_level<A: HasUi>(ui: &mut Ui<A>, level: ToastLevel, text: &str, sub: &str) {
 	show(ui, level, text, sub, None);
 }
