@@ -80,24 +80,39 @@ use url::Url;
 use crate::support::{BENCH, ECHO, mbit, measure, ms, percentile};
 
 /// How to call it.
-const USAGE: &str = "usage:
+const USAGE: &str =
+	"usage:
   netfield id --key-dir DIR
-  netfield serve --key-dir DIR --listen ADDR [--relay URL [--relay-ca FILE]] [--idle SECS]
-      [--name MARK]
-  netfield connect --to WAY --id HEX [--relay URL [--relay-ca FILE]] [--samples N] [--bytes N]
-      [--expect-path direct|relayed] [--expect-network tailscale|mesh|none] [--name ROW]
-  netfield relay --listen ADDR --to ADDR [--pause-at SECS] [--pause-for SECS] [--duration SECS]
-      [--name MARK]
-  netfield outage --to udp:HOST:PORT --id HEX [--pause SECS] [--idle SECS] [--name ROW]
+  netfield serve --key-dir DIR --listen ADDR [--relay URL [--relay-ca \
+	 FILE]] [--idle SECS]
+      [--direct none] [--name MARK]
+  netfield connect --to WAY --id HEX [--relay \
+	 URL [--relay-ca FILE]] [--samples N] [--bytes N]
+      [--expect-path direct|relayed] [--expect-network \
+	 tailscale|mesh|none]
+      [--expect-upgrade-within SECS] [--expect-direct-ip IP] [--name ROW]
+  \
+	 netfield relay --listen ADDR --to ADDR [--pause-at SECS] [--pause-for SECS] [--duration SECS]
+      \
+	 [--name MARK]
+  netfield outage --to udp:HOST:PORT --id HEX [--pause SECS] [--idle SECS] [--name \
+	 ROW]
   netfield proxy --listen ADDR [--inspect] [--duration SECS] [--name MARK]
-  netfield probe-relay [--relay URL [--relay-ca FILE]] [--timeout SECS] [--name MARK]
-  netfield roam --to WAY[,WAY...] --id HEX [--relay URL [--relay-ca FILE]] --switch-after SECS
-      --switch-cmd CMD --duration SECS [--name ROW]
-  netfield soak --key-dir DIR --listen ADDR --peers FILE --duration SECS --metrics FILE
+  netfield probe-relay \
+	 [--relay URL [--relay-ca FILE]] [--timeout SECS] [--name MARK]
+  netfield roam --to WAY[,WAY...] \
+	 --id HEX [--relay URL [--relay-ca FILE]] --switch-after SECS
+      --switch-cmd CMD --duration SECS \
+	 [--name ROW]
+  netfield soak --key-dir DIR --listen ADDR --peers FILE --duration SECS --metrics \
+	 FILE
       [--alpns N] [--rate BYTES_PER_S] [--blob-every SECS] [--blob-bytes N] [--name HOST]
-A WAY is `udp:HOST:PORT` or `relay` (the retired `iroh:...` reads as `relay`). A client dialing
-`relay` without `--relay` uses Stencil's relay; `--relay-ca` pins a DER or PEM certificate in
-place of the OS trust store; an `http://` relay URL (a test relay) gets a plain link.
+A \
+	 WAY is `udp:HOST:PORT` or `relay` (the retired `iroh:...` reads as `relay`). A client dialing
+`relay` \
+	 without `--relay` uses Stencil's relay; `--relay-ca` pins a DER or PEM certificate in
+place of the \
+	 OS trust store; an `http://` relay URL (a test relay) gets a plain link.
 `--name` marks a process for the runbook (which kills by it) and names a row's output lines.";
 
 /// The paths `--expect-path` takes ([`stencil_net::PathKind`]'s text).
@@ -183,13 +198,16 @@ enum Command {
 /// `serve`'s flags.
 struct Serve {
 	/// Where the node key lives.
-	key_dir: PathBuf,
+	key_dir:   PathBuf,
 	/// The UDP address to bind.
-	listen:  SocketAddr,
+	listen:    SocketAddr,
 	/// The relay to serve through too (`None`: direct ways only).
-	relay:   Option<RelayFlags>,
+	relay:     Option<RelayFlags>,
 	/// The node's idle timeout, when not the default.
-	idle:    Option<Duration>,
+	idle:      Option<Duration>,
+	/// Whether it advertises no direct candidates (`--direct none`): its
+	/// relayed connections stay relayed, so a row measures the relay.
+	no_direct: bool,
 }
 
 /// `--relay URL [--relay-ca FILE]`: the relay a node uses.
@@ -216,6 +234,12 @@ struct Connect {
 	expect_path:    Option<String>,
 	/// The network the connection must run over.
 	expect_network: Option<String>,
+	/// How soon the measured connection must move to a direct path
+	/// (`--expect-upgrade-within SECS`), before its echoes and throughput.
+	expect_upgrade: Option<Duration>,
+	/// The address the measured connection's direct path must end on
+	/// (`--expect-direct-ip IP`: the LAN's, not a tailnet's).
+	expect_direct:  Option<IpAddr>,
 	/// The row its output lines name.
 	row:            String,
 }
@@ -538,10 +562,17 @@ fn parse(args: &[String]) -> Result<Command, Error> {
 		"id" => Command::Id { key_dir: flags.need("--key-dir", "id")? },
 		"serve" => {
 			let serve = Serve {
-				key_dir: flags.need("--key-dir", "serve")?,
-				listen:  flags.need("--listen", "serve")?,
-				relay:   flags.relay()?,
-				idle:    flags.secs("--idle")?,
+				key_dir:   flags.need("--key-dir", "serve")?,
+				listen:    flags.need("--listen", "serve")?,
+				relay:     flags.relay()?,
+				idle:      flags.secs("--idle")?,
+				no_direct: match flags.take::<String>("--direct")?.as_deref() {
+					None => false,
+					Some("none") => true,
+					Some(other) => {
+						return Err(Error::Usage(format!("--direct {other}: only `none`")));
+					},
+				},
 			};
 			flags.row("serve")?;
 			Command::Serve(serve)
@@ -555,6 +586,8 @@ fn parse(args: &[String]) -> Result<Command, Error> {
 				bytes:          flags.take("--bytes")?.unwrap_or(256 << 20),
 				expect_path:    flags.take("--expect-path")?,
 				expect_network: flags.take("--expect-network")?,
+				expect_upgrade: flags.secs("--expect-upgrade-within")?,
+				expect_direct:  flags.take("--expect-direct-ip")?,
 				row:            flags.row("connect")?,
 			};
 			if connect.samples == 0 {
@@ -799,6 +832,10 @@ fn describe(kind: &PeerEventKind) -> String {
 		PeerEventKind::Connected { way, path } => format!("connected {way} {path}"),
 		PeerEventKind::Stalled => "stalled".into(),
 		PeerEventKind::Resumed => "resumed".into(),
+		PeerEventKind::PathChanged { path, addr } => match addr {
+			Some(addr) => format!("path {path} {addr}"),
+			None => format!("path {path}"),
+		},
 		PeerEventKind::Lost { error } => format!("lost ({error})"),
 	}
 }
@@ -886,6 +923,9 @@ async fn serve_bench(args: Serve) -> Result<ExitCode, Error> {
 	if let Some(idle) = args.idle {
 		config.idle = idle;
 	}
+	if args.no_direct {
+		config.candidates = stencil_net::direct::Candidates::None;
+	}
 	let net = Net::bind(config).map_err(Error::Bind)?;
 	let listener = net
 		.listen(BENCH, ProtocolOpts::default())
@@ -948,6 +988,10 @@ async fn measure_connect(args: Connect) -> Result<ExitCode, Error> {
 
 	let net = client(&book, local, &infra, None)?;
 	let conn = net.connect(args.id, BENCH).await.map_err(Error::Connect)?;
+	let upgraded = match args.expect_upgrade {
+		Some(within) => Some(upgrade(&conn, within).await),
+		None => None,
+	};
 	println!("{} echoes on one connection", args.samples);
 	let mut echoes = Vec::with_capacity(args.samples);
 	for _ in 0..args.samples {
@@ -964,6 +1008,7 @@ async fn measure_connect(args: Connect) -> Result<ExitCode, Error> {
 	let sink = support::sink(stream.send, stream.recv, args.bytes, Some(THROUGHPUT_LIMIT));
 	let (sent, took) = tokio::spawn(sink).await.map_err(Error::Task)?;
 	let path = conn.path();
+	let ended_on = conn.remote_addr();
 	let peer = conn.peer().clone();
 	conn.close(0, b"done");
 	let no_peer = if args.to == Way::Relay {
@@ -992,6 +1037,23 @@ async fn measure_connect(args: Connect) -> Result<ExitCode, Error> {
 		let detail = format!("{network}, expected {expected}");
 		ok &= check(row, "network", network == expected.as_str(), &detail);
 	}
+	if let Some(upgraded) = upgraded {
+		let within = args.expect_upgrade.unwrap_or_default();
+		match upgraded {
+			Some(took) => {
+				measure(&format!("{row}.upgrade_ms"), ms(took));
+				ok &= check(row, "upgraded", true, &format!("direct after {took:?}"));
+			},
+			None => {
+				ok &= check(row, "upgraded", false, &format!("still {path} after {within:?}"));
+			},
+		}
+	}
+	if let Some(expected) = args.expect_direct {
+		let detail = format!("{:?}, expected {expected}", ended_on.map(|addr| addr.ip()));
+		let on_it = ended_on.is_some_and(|addr| addr.ip().to_canonical() == expected);
+		ok &= check(row, "direct_ip", on_it, &detail);
+	}
 	if let Some((took, answer)) = no_peer {
 		measure(&format!("{row}.no_peer_ms"), ms(took));
 		let detail = format!("{answer} after {took:?}");
@@ -1002,6 +1064,25 @@ async fn measure_connect(args: Connect) -> Result<ExitCode, Error> {
 	} else {
 		ExitCode::FAILURE
 	})
+}
+
+/// How long `conn` took to move to a direct path (`None`: not within
+/// `within`), printing each move.
+async fn upgrade(conn: &PeerConn, within: Duration) -> Option<Duration> {
+	let start = Instant::now();
+	let mut changes = conn.path_changes();
+	let moved = tokio::time::timeout(within, async {
+		while conn.path() != stencil_net::PathKind::Direct {
+			if changes.changed().await.is_err() {
+				return false;
+			}
+			let active = *changes.borrow();
+			println!("INFO path.now={} addr={:?}", active.kind, active.addr);
+		}
+		true
+	})
+	.await;
+	matches!(moved, Ok(true)).then(|| start.elapsed())
 }
 
 /// How long `net`'s relay takes to answer a dial to a node it has no link
@@ -1773,7 +1854,7 @@ async fn measure_roam(args: Roam) -> Result<ExitCode, Error> {
 								longest_stall = longest_stall.max(now.saturating_duration_since(began));
 							}
 						},
-						PeerEventKind::Connected { .. } => {},
+						PeerEventKind::Connected { .. } | PeerEventKind::PathChanged { .. } => {},
 					}
 				},
 				Ok(_) | Err(RecvError::Lagged(_)) => {},
@@ -1893,6 +1974,8 @@ impl Counts {
 			PeerEventKind::Stalled => 1,
 			PeerEventKind::Resumed => 2,
 			PeerEventKind::Lost { .. } => 3,
+			// The soak's links are direct from the start.
+			PeerEventKind::PathChanged { .. } => return,
 		};
 		if let PeerEventKind::Lost { error } = &event.kind {
 			self.lost.push(json!({

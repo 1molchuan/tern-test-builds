@@ -25,7 +25,7 @@ use flume::Sender;
 use noq::{RecvStream, SendStream};
 use parking_lot::Mutex;
 use stencil_net::{
-	Conn, Interfaces, Network, NodeId,
+	Conn, Interfaces, Network, NodeId, PathKind,
 	frame::{read_frame, read_stream_header, write_frame},
 	live::{self, Liveness, Watchdog},
 	pins::KnownHosts,
@@ -506,6 +506,27 @@ fn device_key() -> Option<PrivateKey> {
 /// # Errors
 /// See [`ConnectError`].
 pub(super) fn probe(spec: &HostSpec, options: &Options) -> Result<Identity, ConnectError> {
+	probe_with(spec, options, None).map(|(identity, _)| identity)
+}
+
+/// What [`probe_with`] saw of its connection's path after the login.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PathSeen {
+	/// The path carrying the connection when the login succeeded.
+	pub at_login:     PathKind,
+	/// How long after the login it was on a direct path (zero when it
+	/// logged in on one); `None` when it was not within the wait.
+	pub direct_after: Option<Duration>,
+}
+
+/// [`probe`], then, with `watch`, waits up to it for the connection to be
+/// on a direct path (a host reached through the relay advertises its
+/// addresses only after the login), and says what it saw.
+pub(super) fn probe_with(
+	spec: &HostSpec,
+	options: &Options,
+	watch: Option<Duration>,
+) -> Result<(Identity, Option<PathSeen>), ConnectError> {
 	let mut link = Link::new(spec, options, &KnownHosts::at(&options.known_hosts));
 	// The diagnosis is of the way `spec` names, not of the host's others.
 	link.ways.truncate(1);
@@ -519,10 +540,34 @@ pub(super) fn probe(spec: &HostSpec, options: &Options) -> Result<Identity, Conn
 		let login = link.login(&dialer, &tried, None, None);
 		let outcome = tokio::time::timeout(options.timeout, login).await;
 		let login = settle(outcome, &tried.lock(), options.timeout)?;
+		let seen = match watch {
+			Some(within) => Some(direct_within(&login.conn, within).await),
+			None => None,
+		};
 		login.conn.close(0, b"bye");
 		let _ = tokio::time::timeout(options.timeout, dialer.endpoints.wait_idle()).await;
-		Ok(login.identity)
+		Ok((login.identity, seen))
 	})
+}
+
+/// Waits up to `within` for `conn` to be on a direct path.
+async fn direct_within(conn: &Conn, within: Duration) -> PathSeen {
+	let at_login = conn.path();
+	if at_login == PathKind::Direct {
+		return PathSeen { at_login, direct_after: Some(Duration::ZERO) };
+	}
+	let start = tokio::time::Instant::now();
+	let mut changes = conn.path_changes();
+	let moved = tokio::time::timeout(within, async {
+		while conn.path() != PathKind::Direct {
+			if changes.changed().await.is_err() {
+				return false;
+			}
+		}
+		true
+	})
+	.await;
+	PathSeen { at_login, direct_after: matches!(moved, Ok(true)).then(|| start.elapsed()) }
 }
 
 /// Logs in to `spec`'s service asking to update it, and runs `then` on the
@@ -845,11 +890,15 @@ struct Dialer {
 /// A way to the host, and what dialing it keeps between attempts.
 struct Lane {
 	/// The host as this way names it.
-	spec: HostSpec,
+	spec:       HostSpec,
 	/// How it is dialed.
-	leg:  Leg,
+	leg:        Leg,
 	/// The key the host presented in this way's last handshake.
-	seen: Arc<Mutex<Option<String>>>,
+	seen:       Arc<Mutex<Option<String>>>,
+	/// The host's endpoint id when this lane is the direct address a
+	/// relayed connection to it moved to before ([`relay::remembered`]),
+	/// forgotten when it fails.
+	remembered: Option<NodeId>,
 }
 
 /// How a [`Lane`] is dialed.
@@ -991,7 +1040,8 @@ impl Dialer {
 	/// The process's relay client, made on first use (off the loop: making
 	/// it blocks until it is bound).
 	async fn relay(&self) -> Result<relay::Client, ConnectError> {
-		if let Some(client) = self.relay.lock().clone() {
+		let made = self.relay.lock().clone();
+		if let Some(client) = made {
 			return Ok(client);
 		}
 		let made = match tokio::task::spawn_blocking(relay::client).await {
@@ -1147,14 +1197,35 @@ impl Link {
 					.map_err(|e| ConnectError::Protocol(e.to_string()))
 			};
 			let leg = match spec.endpoint_id().map(NodeId) {
-				Some(id) if id.is_key() => Leg::Relay(id, config(vec![id.fingerprint()])?),
+				Some(id) if id.is_key() => {
+					// The direct address a relayed connection to this host
+					// moved to before: tried first, pinned to the same key.
+					if let Some(addr) = relay::remembered(id) {
+						let seen = Arc::new(Mutex::new(None));
+						let config = tls::client_config(
+							vec![id.fingerprint()],
+							Arc::clone(&seen),
+							&profile::tls(self.options.timeout),
+						)
+						.map_err(|e| ConnectError::Protocol(e.to_string()))?;
+						let host = addr.ip().to_canonical().to_string();
+						let direct = HostSpec { host, port: addr.port(), user: spec.user.clone() };
+						lanes.push(Lane {
+							spec: direct,
+							leg: Leg::Direct(config),
+							seen,
+							remembered: Some(id),
+						});
+					}
+					Leg::Relay(id, config(vec![id.fingerprint()])?)
+				},
 				Some(_) if at == 0 => {
 					return Err(ConnectError::Protocol(format!("{}: no Ed25519 public key", spec.host)));
 				},
 				Some(_) => continue,
 				None => Leg::Direct(config(trusted.clone())?),
 			};
-			lanes.push(Lane { spec: spec.clone(), leg, seen });
+			lanes.push(Lane { spec: spec.clone(), leg, seen, remembered: None });
 		}
 		let ways = lanes
 			.iter()
@@ -1658,7 +1729,7 @@ impl Link {
 				let conn = relay::connect(&client, *id, config.clone(), self.options.timeout)
 					.await
 					.map_err(|e| unreachable(&e))?;
-				Ok((Conn::from(conn), None))
+				Ok((conn, None))
 			},
 		}
 	}
@@ -1679,6 +1750,9 @@ impl Link {
 				let reached = self.reach(dialer, index, resolved, attempt, false).await;
 				if let Err(error) = &reached {
 					tracing::debug!(error = %error, "remote way failed");
+					if let Some(id) = dialer.lanes[index].remembered {
+						relay::forget(id);
+					}
 				}
 				reached
 			},

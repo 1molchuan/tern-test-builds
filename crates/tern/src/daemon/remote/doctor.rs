@@ -32,7 +32,7 @@ use std::{
 
 use parking_lot::Mutex;
 use stencil_net::{
-	Interfaces, Network, NodeId,
+	Interfaces, Network, NodeId, PathKind,
 	infra::Infra,
 	pins::KnownHosts,
 	proof::{self, agent, ssh::KeySource, ssh_config},
@@ -48,6 +48,15 @@ const UDP_TIMEOUT: Duration = Duration::from_secs(3);
 const RELAY_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the authentication probe gets.
 const AUTH_TIMEOUT: Duration = Duration::from_secs(8);
+/// How long a connection made through the relay gets, after the login, to
+/// move to a direct path: the client probes the host's addresses at once
+/// and again every 5 s.
+const DIRECT_WAIT: Duration = Duration::from_secs(7);
+/// What to tell someone whose relayed connection stayed relayed.
+const DIRECT_HINT: &str = "UDP between this machine and the host does not get through (Wi-Fi \
+                           client isolation, a guest network, a firewall), or Local Network \
+                           access is off for Tern (iOS/macOS: Settings › Privacy & Security › \
+                           Local Network); the relay carries the session meanwhile";
 
 /// How a check came out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -237,11 +246,16 @@ fn client_main(target: &str) -> ExitCode {
 	};
 	relay_checks(&runtime, id.as_deref(), by_id.is_some(), &mut report);
 	let trusted = report.add(host_key_check(&spec, &known, seen.as_deref())) == Status::Ok;
-	report.add(if trusted {
-		auth_check(&spec)
+	if trusted {
+		let (auth, direct) = auth_check(&spec, by_id.is_some());
+		report.add(auth);
+		if let Some(direct) = direct {
+			report.add(direct);
+		}
 	} else {
-		Check::skip("auth", "not tried: the host key must be pinned (or vouched for) first")
-	});
+		report
+			.add(Check::skip("auth", "not tried: the host key must be pinned (or vouched for) first"));
+	}
 	report.exit()
 }
 
@@ -627,14 +641,42 @@ fn host_key_check(spec: &HostSpec, known: &KnownHosts, seen: Option<&str>) -> Ch
 	}
 }
 
-/// Authenticates for real and says how it went.
-fn auth_check(spec: &HostSpec) -> Check {
+/// The direct check's line: what the authentication probe of a host
+/// reached through the relay saw of its connection's path after the login
+/// (`seen`), having waited up to `within`.
+fn direct_check(seen: &client::PathSeen, within: Duration) -> Check {
+	match (seen.at_login, seen.direct_after) {
+		(PathKind::Direct, _) => Check::ok("direct", "on a direct path from the start"),
+		(PathKind::Relayed, Some(after)) => Check::ok(
+			"direct",
+			format!("moved from the relay to a direct path {} ms after the login", after.as_millis()),
+		),
+		(PathKind::Relayed, None) => {
+			Check::warn("direct", format!("still on the relay {} s after the login", within.as_secs()))
+				.fix(DIRECT_HINT)
+		},
+	}
+}
+
+/// Authenticates for real and says how it went; for a host reached by
+/// endpoint id (`by_id`), also whether the connection moved from the relay
+/// to a direct path ([`direct_check`]).
+fn auth_check(spec: &HostSpec, by_id: bool) -> (Check, Option<Check>) {
 	let options = Options { timeout: AUTH_TIMEOUT, ..Options::default() };
-	let error = match client::probe(spec, &options) {
-		Ok(identity) => return Check::ok("auth", format!("accepted: {}", identity.acting())),
+	let watch = by_id.then_some(DIRECT_WAIT);
+	let error = match client::probe_with(spec, &options, watch) {
+		Ok((identity, seen)) => {
+			let auth = Check::ok("auth", format!("accepted: {}", identity.acting()));
+			return (auth, seen.map(|seen| direct_check(&seen, DIRECT_WAIT)));
+		},
 		Err(error) => error,
 	};
-	match &error {
+	(auth_failed(&error), None)
+}
+
+/// The auth check's line for a failed login.
+fn auth_failed(error: &ConnectError) -> Check {
+	match error {
 		// The denial says what to do (the host command to run, its log).
 		ConnectError::Denied(denial) => {
 			let (stage, fix) = match &denial.stage {
@@ -1559,6 +1601,29 @@ mod tests {
 	use stencil_net::{infra::ProxyMode, relay::RelayTarget};
 
 	use super::{super::DEFAULT_PORT, *};
+
+	/// A connection that logged in on a direct path, or moved to one
+	/// within the wait, passes; one still on the relay warns (the session
+	/// works) with what usually keeps UDP out, and says how long it waited.
+	#[test]
+	fn the_direct_check_passes_a_move_and_warns_of_a_connection_left_on_the_relay() {
+		let wait = Duration::from_secs(7);
+		let direct =
+			client::PathSeen { at_login: PathKind::Direct, direct_after: Some(Duration::ZERO) };
+		assert_eq!(direct_check(&direct, wait).status, Status::Ok);
+		let moved = client::PathSeen {
+			at_login:     PathKind::Relayed,
+			direct_after: Some(Duration::from_millis(1240)),
+		};
+		let check = direct_check(&moved, wait);
+		assert_eq!(check.status, Status::Ok);
+		assert!(check.detail.contains("1240 ms"), "{check}");
+		let stayed = client::PathSeen { at_login: PathKind::Relayed, direct_after: None };
+		let check = direct_check(&stayed, wait);
+		assert_eq!(check.status, Status::Warn, "the relay carries the session: a warning");
+		assert!(check.detail.contains("still on the relay 7 s"), "{check}");
+		assert_eq!(check.fix.as_deref(), Some(DIRECT_HINT));
+	}
 
 	#[test]
 	fn any_failed_check_fails_the_run_and_warnings_do_not() {

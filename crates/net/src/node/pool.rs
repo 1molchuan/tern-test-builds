@@ -448,6 +448,13 @@ impl Inner {
 			.cloned()
 			.into_iter()
 			.collect();
+		// A direct path an earlier connection moved to from the relay.
+		let upgraded = self.hub.upgraded(&node).map(Way::from);
+		if let Some(way) = &upgraded
+			&& !ways.contains(way)
+		{
+			ways.insert(0, way.clone());
+		}
 		for way in self.peer_book.ways(&node) {
 			if !ways.contains(&way) {
 				ways.push(way);
@@ -459,7 +466,15 @@ impl Inner {
 		if ways.is_empty() {
 			return Err(NetError::NoWays);
 		}
-		let (way, conn) = self.race_ways(&ways, Some(node), alpn, rtt).await?;
+		let raced = self.race_ways(&ways, Some(node), alpn, rtt).await;
+		if let Some(direct) = &upgraded
+			&& raced.as_ref().ok().map(|(way, _)| way) != Some(direct)
+		{
+			// It did not answer this time: the relay is the way until a
+			// connection moves to a direct path again.
+			self.hub.forget_upgraded(&node);
+		}
+		let (way, conn) = raced?;
 		self.peer_book.reached(&node, &way);
 		self.pool.lock().memo.insert(node, way);
 		Ok(conn)
@@ -564,9 +579,13 @@ impl Inner {
 		let opts = self.opts(vec![alpn]);
 		let config = tls::node_client_config(&self.key, expect, Arc::clone(&presented), &opts, rtt)
 			.map_err(|error| WayError::Tls(Arc::new(error)))?;
+		self.direct.permit(addr);
 		let connecting = self.endpoint.connect_with(config, addr, SERVER_NAME)?;
 		match connecting.await {
-			Ok(conn) => Ok(Ok(Shaken { conn: Conn::from(conn), network })),
+			Ok(conn) => {
+				let conn = self.direct.dialed(&Conn::from(conn));
+				Ok(Ok(Shaken { conn, network }))
+			},
 			Err(error) => {
 				if let Some(answer) = answer(&error, alpn) {
 					return Ok(Err(answer));

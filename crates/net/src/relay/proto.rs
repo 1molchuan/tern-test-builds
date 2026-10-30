@@ -383,7 +383,7 @@ fn decode(kind: u8, body: &[u8]) -> Result<Option<Frame<'_>>, ProtoError> {
 }
 
 /// The bytes `addr` takes on the wire: its family, address and port.
-const fn addr_len(addr: SocketAddr) -> usize {
+pub const fn addr_len(addr: SocketAddr) -> usize {
 	match addr {
 		SocketAddr::V4(_) => 1 + 4 + 2,
 		SocketAddr::V6(_) => 1 + 16 + 2,
@@ -391,7 +391,7 @@ const fn addr_len(addr: SocketAddr) -> usize {
 }
 
 /// Appends `addr`: family (4 or 6), address, little-endian port.
-fn put_addr(out: &mut BytesMut, addr: SocketAddr) {
+pub fn put_addr(out: &mut BytesMut, addr: SocketAddr) {
 	match addr.ip() {
 		IpAddr::V4(ip) => {
 			out.put_u8(4);
@@ -406,7 +406,7 @@ fn put_addr(out: &mut BytesMut, addr: SocketAddr) {
 }
 
 /// The address at the start of `bytes` ([`put_addr`]).
-fn get_addr(bytes: &[u8]) -> Option<SocketAddr> {
+pub fn get_addr(bytes: &[u8]) -> Option<SocketAddr> {
 	let (&family, rest) = bytes.split_first()?;
 	let (ip, rest) = match family {
 		4 => {
@@ -540,8 +540,10 @@ mod tests {
 	}
 
 	/// The wire vectors the relay (`apps/relay`, Go) checks too.
-	const VECTORS: &str =
-		include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/relay/testdata/node-frames.txt"));
+	const VECTORS: &str = include_str!(concat!(
+		env!("CARGO_MANIFEST_DIR"),
+		"/../../apps/relay/testdata/node-frames.txt"
+	));
 
 	/// `frame` as the vectors write it.
 	fn describe(frame: &Frame<'_>) -> String {
@@ -555,7 +557,9 @@ mod tests {
 		match *frame {
 			Frame::Auth { node, sig } => format!("auth node={} sig={}", hex(&node.0), hex(&sig)),
 			Frame::Connect { peer } => format!("connect peer={}", hex(&peer.0)),
-			Frame::Send { route, datagram } => format!("send route={route} datagram={}", hex(datagram)),
+			Frame::Send { route, datagram } => {
+				format!("send route={route} datagram={}", hex(datagram))
+			},
 			Frame::Ping(n) => format!("ping n={n}"),
 			Frame::Release { route } => format!("release route={route}"),
 			Frame::Challenge { nonce } => format!("challenge nonce={}", hex(&nonce)),
@@ -564,7 +568,9 @@ mod tests {
 				format!("route peer={} route={route} observed={observed}", hex(&peer.0))
 			},
 			Frame::NoPeer { peer } => format!("no-peer peer={}", hex(&peer.0)),
-			Frame::Recv { route, datagram } => format!("recv route={route} datagram={}", hex(datagram)),
+			Frame::Recv { route, datagram } => {
+				format!("recv route={route} datagram={}", hex(datagram))
+			},
 			Frame::Pong(n) => format!("pong n={n}"),
 			Frame::Gone { route } => format!("gone route={route}"),
 			Frame::Closing { reason, retry_after } => {
@@ -594,7 +600,11 @@ mod tests {
 				.split(' ')
 				.map(|field| field.split_once('=').expect("name=value"))
 				.collect();
-			let field = |name: &str| *fields.get(name).unwrap_or_else(|| panic!("{name} in {text}"));
+			let field = |name: &str| {
+				*fields
+					.get(name)
+					.unwrap_or_else(|| panic!("{name} in {text}"))
+			};
 			let bytes = |name: &str| match field(name) {
 				"-" => Vec::new(),
 				hex => stencil_encoding::hex::decode(hex.as_bytes()).expect("hex"),
@@ -603,7 +613,11 @@ mod tests {
 			let number = |name: &str| field(name).parse::<u64>().expect("a number");
 			let word = |name: &str| u32::try_from(number(name)).expect("a u32");
 			let addr = |name: &str| field(name).parse::<SocketAddr>().expect("an address");
-			let datagram = if fields.contains_key("datagram") { bytes("datagram") } else { Vec::new() };
+			let datagram = if fields.contains_key("datagram") {
+				bytes("datagram")
+			} else {
+				Vec::new()
+			};
 			let frame = match kind {
 				"auth" => Frame::Auth {
 					node: NodeId(array("node")),
@@ -643,7 +657,10 @@ mod tests {
 	#[test]
 	fn the_shared_wire_vectors_hold() {
 		let mut checked = 0;
-		for line in VECTORS.lines().filter(|line| !line.starts_with('#') && !line.is_empty()) {
+		for line in VECTORS
+			.lines()
+			.filter(|line| !line.starts_with('#') && !line.is_empty())
+		{
 			let fields: Vec<&str> = line.split(" | ").collect();
 			let [name, use_, hex, reads, _description] = fields[..] else {
 				panic!("five fields: {line}");
@@ -663,9 +680,8 @@ mod tests {
 						.split(' ')
 						.map(|field| field.split_once('=').expect("name=value"))
 						.collect();
-					let decode = |name: &str| {
-						stencil_encoding::hex::decode(fields[name].as_bytes()).expect("hex")
-					};
+					let decode =
+						|name: &str| stencil_encoding::hex::decode(fields[name].as_bytes()).expect("hex");
 					let seed: [u8; 32] = decode("seed").try_into().expect("32 bytes");
 					let node: [u8; 32] = decode("node").try_into().expect("32 bytes");
 					let nonce: [u8; 32] = decode("nonce").try_into().expect("32 bytes");

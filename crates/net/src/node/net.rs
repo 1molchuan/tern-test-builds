@@ -5,7 +5,7 @@
 
 use std::{
 	io,
-	net::{IpAddr, Ipv4Addr, SocketAddr},
+	net::SocketAddr,
 	sync::{Arc, Weak},
 	time::Duration,
 };
@@ -24,11 +24,10 @@ use super::{
 	link::Hub,
 	pool::{self, Pool},
 };
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-use crate::Network;
 use crate::{
 	Admission, Admit, Conn, ConnInfo, Interfaces, NodeId, NodeKey, PeerBook, PeerEvent, PeerInfo,
 	Way,
+	direct::{self, Candidates, Direct},
 	gate::{self, Arriving, Gate, GateOpts, PeerAddr, PreAuthError},
 	infra::Infra,
 	limit::Source,
@@ -67,7 +66,8 @@ fn server_config(key: &NodeKey, opts: &TlsOpts) -> io::Result<noq::ServerConfig>
 /// that fails), its socket buffers raised to [`SOCKET_BUFFER`] and its
 /// datagrams allowed up to [`tls::JUMBO_UDP_PAYLOAD`] (a bound that keeps
 /// noq's GSO batches within one UDP send); with its link to the relay
-/// `relaying` names ([`relay::bind`]).
+/// `relaying` names ([`relay::bind`]), advertising `candidates` for direct
+/// paths.
 ///
 /// # Errors
 /// The address cannot be bound (in use, not this host's), the relay's URL
@@ -76,7 +76,8 @@ fn bind_endpoint(
 	server: noq::ServerConfig,
 	direct: Option<SocketAddr>,
 	relaying: Option<Relaying>,
-) -> io::Result<(noq::Endpoint, Option<RelayLink>)> {
+	candidates: Candidates,
+) -> io::Result<relay::Bound> {
 	let socket = match direct {
 		Some(addr) => udp_socket(addr)?,
 		None => udp_socket(SocketAddr::from(([0u16; 8], DEFAULT_MESH_PORT)))
@@ -86,7 +87,7 @@ fn bind_endpoint(
 	config
 		.max_udp_payload_size(tls::JUMBO_UDP_PAYLOAD)
 		.map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-	relay::bind(socket, config, Some(server), relaying)
+	relay::bind(socket, config, Some(server), relaying, candidates)
 }
 
 /// A UDP socket bound to `addr` (an IPv6 one dual-stack), with
@@ -125,6 +126,11 @@ pub struct NetConfig {
 	/// [`DEFAULT_MESH_PORT`] (IPv6 dual-stack, else IPv4); tests bind
 	/// `127.0.0.1:0`.
 	pub direct:          Option<SocketAddr>,
+	/// The addresses the node advertises, inside each connection, as its
+	/// direct candidates, so a connection made through the relay moves to
+	/// a direct path ([`Candidates::Interfaces`] by default; tests fix
+	/// them).
+	pub candidates:      Candidates,
 	/// The protocols (ALPNs) TLS offers, fixed at bind
 	/// (beyond [`Net::declare`]): every protocol a role of the node may
 	/// ever serve. Declared is not served: a protocol no listener claims is
@@ -165,6 +171,7 @@ impl NetConfig {
 			key,
 			infra: Infra::stencil(),
 			direct: None,
+			candidates: Candidates::Interfaces,
 			alpns,
 			early_data: false,
 			listen_backlog: 128,
@@ -211,6 +218,8 @@ pub(super) struct Inner {
 	pub(super) endpoint:  noq::Endpoint,
 	/// The link to the relay, when the node has one.
 	pub(super) relay:     Option<RelayLink>,
+	/// The endpoint's direct paths.
+	pub(super) direct:    Direct,
 	/// The gate in front of the endpoint.
 	gate:                 Arc<Gate>,
 	/// The declared protocols and their claims.
@@ -270,7 +279,8 @@ impl Net {
 		let Infra { relay: target, proxy } = cfg.infra;
 		let relaying =
 			target.map(|target| Relaying { identity: RelayIdentity::of(&key), target, proxy });
-		let (endpoint, relay) = bind_endpoint(server, cfg.direct, relaying)?;
+		let relay::Bound { endpoint, link: relay, direct } =
+			bind_endpoint(server, cfg.direct, relaying, cfg.candidates)?;
 		let inner = Arc::new(Inner {
 			id: key.id(),
 			key,
@@ -280,6 +290,7 @@ impl Net {
 			admission: cfg.admission,
 			endpoint,
 			relay,
+			direct,
 			gate: Gate::new(cfg.gate),
 			claims: Arc::new(Mutex::new(Claims::new(cfg.alpns))),
 			pool: Mutex::default(),
@@ -353,7 +364,7 @@ impl Net {
 		let mut ways = Vec::new();
 		if let Ok(bound) = self.0.endpoint.local_addr() {
 			if bound.ip().is_unspecified() {
-				for ip in host_addresses() {
+				for ip in direct::host_addresses() {
 					let way = Way::from(SocketAddr::new(ip, bound.port()));
 					if (bound.is_ipv6() || ip.is_ipv4()) && !ways.contains(&way) {
 						ways.push(way);
@@ -456,6 +467,10 @@ impl Inner {
 			self.gate.fail_source(source);
 			return Err(Turned::Refused);
 		}
+		// Admitted: the connection may look for direct paths, and the
+		// node advertises its candidates to the peer.
+		let conn = self.direct.accepted(&conn);
+		conn.advertise_direct();
 		let claims = self.claims.lock();
 		let Some(alpn) = claims.declared(&negotiated) else {
 			conn.close(close::NOT_SERVING, b"not serving");
@@ -526,32 +541,4 @@ fn accepted(node: NodeId, conn: &Conn, from: &PeerAddr) -> PeerInfo {
 		(Way::from(remote), network)
 	};
 	PeerInfo { node, way, path: conn.path(), addr: conn.remote_addr(), network }
-}
-
-/// This host's addresses to advertise, private networks' first: up,
-/// neither loopback nor link-local, canonical.
-fn host_addresses() -> Vec<IpAddr> {
-	let mut ips = Vec::new();
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
-	{
-		let interfaces = Interfaces::current();
-		for network in Network::ALL {
-			ips.extend(interfaces.addresses(network));
-		}
-	}
-	let listed = stencil_sys::net::addresses().unwrap_or_default();
-	ips.extend(
-		listed
-			.into_iter()
-			.filter(|address| address.up)
-			.map(|address| address.ip.to_canonical()),
-	);
-	ips.retain(|ip| {
-		!ip.is_loopback()
-			&& match ip {
-				IpAddr::V4(v4) => !v4.is_link_local() && *v4 != Ipv4Addr::UNSPECIFIED,
-				IpAddr::V6(v6) => !v6.is_unicast_link_local() && !v6.is_unspecified(),
-			}
-	});
-	ips
 }

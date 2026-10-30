@@ -43,6 +43,9 @@ use crate::{Conn, NodeId, ProofDomain, id::ED25519_SPKI};
 /// gives the client something to hear every second, so silence means a
 /// stalled path: see [`live`](crate::live)).
 pub const KEEP_ALIVE: Duration = Duration::from_secs(1);
+/// The QUIC datagrams a connection buffers for its application
+/// ([`crate::direct`]'s candidates datagrams).
+const DATAGRAM_BUFFER: usize = 4096;
 /// The congestion window a connection starts with, in bytes.
 ///
 /// Big enough
@@ -193,8 +196,10 @@ fn provider() -> Arc<CryptoProvider> {
 }
 
 /// Transport settings: keep-alives, the idle timeout that declares a path
-/// dead, the [`INITIAL_WINDOW`], and stream limits (`uni`: how many streams
-/// the peer may open toward us at once).
+/// dead, the [`INITIAL_WINDOW`], stream limits (`uni`: how many streams
+/// the peer may open toward us at once), and the paths a connection may
+/// add beside its handshake's ([`crate::direct`]: multipath and n0's NAT
+/// traversal, negotiated, so a peer without them keeps one path).
 pub(crate) fn transport(
 	idle: Duration,
 	bidi: u32,
@@ -206,6 +211,16 @@ pub(crate) fn transport(
 	mtu.upper_bound(max_udp_payload);
 	config.mtu_discovery_config(Some(mtu));
 	config.keep_alive_interval(Some(KEEP_ALIVE));
+	config.max_concurrent_multipath_paths(crate::direct::MAX_PATHS);
+	config.max_remote_nat_traversal_addresses(
+		u8::try_from(crate::direct::MAX_CANDIDATES).unwrap_or(u8::MAX),
+	);
+	// No per-path keep-alive or idle timeout by default: a connection on
+	// one path lives and dies by the connection's own (as without
+	// multipath); `crate::direct` sets them on the paths it adds.
+	// Datagrams carry only a dialer's direct candidates (a few hundred
+	// bytes), which the acceptor reads now and then.
+	config.datagram_receive_buffer_size(Some(DATAGRAM_BUFFER));
 	config.congestion_controller_factory(congestion());
 	config.max_idle_timeout(IdleTimeout::try_from(idle).ok());
 	config.max_concurrent_bidi_streams(VarInt::from_u32(bidi));

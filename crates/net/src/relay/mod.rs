@@ -37,6 +37,7 @@ use url::Url;
 
 use crate::{
 	NodeId, NodeKey,
+	direct::{Candidates, Direct, Permits},
 	infra::{ProxyError, ProxyMode},
 };
 
@@ -112,12 +113,28 @@ pub struct Relaying {
 	pub proxy:    ProxyMode,
 }
 
-/// A noq endpoint on `socket`, and its link to the relay with `relaying`.
+/// An endpoint [`bind`] made: the noq endpoint, its link to the relay, and
+/// its direct paths.
+#[derive(Debug)]
+pub struct Bound {
+	/// The endpoint.
+	pub endpoint: noq::Endpoint,
+	/// Its link to the relay, when it has one.
+	pub link:     Option<RelayLink>,
+	/// What every connection it hands out goes through to look for direct
+	/// paths ([`Direct::dialed`], [`Direct::accepted`]).
+	pub direct:   Direct,
+}
+
+/// A noq endpoint on `socket`, its link to the relay with `relaying`, and
+/// its direct paths advertising `candidates`.
 ///
 /// The socket is bound, not yet registered with tokio; the endpoint takes
 /// `config` and serves `server` when given. Its socket sends relayed
 /// peers' datagrams through the link, whose [`RelayLink::reach`] routes
-/// dials.
+/// dials. An endpoint that serves sends other datagrams only where its
+/// [`Direct`] permits (an address it heard from, dials, or an authorised
+/// peer named).
 ///
 /// What the node runtime binds, and what an application with its own
 /// process model binds (Tern's host and client). Relayed peers'
@@ -134,20 +151,25 @@ pub fn bind(
 	config: noq::EndpointConfig,
 	server: Option<noq::ServerConfig>,
 	relaying: Option<Relaying>,
-) -> io::Result<(noq::Endpoint, Option<RelayLink>)> {
-	let v6 = socket.local_addr()?.is_ipv6();
+	candidates: Candidates,
+) -> io::Result<Bound> {
+	let local = socket.local_addr()?;
 	let link = relaying
-		.map(|Relaying { identity, target, proxy }| RelayLink::start(identity, target, proxy, v6))
+		.map(|Relaying { identity, target, proxy }| {
+			RelayLink::start(identity, target, proxy, local.is_ipv6())
+		})
 		.transpose()
 		.map_err(io::Error::other)?;
-	let mux = Mux::new(socket, link.clone())?;
+	let permits = server.is_some().then(|| Arc::new(Permits::new()));
+	let mux = Mux::new(socket, link.clone(), permits.clone())?;
 	let endpoint = noq::Endpoint::new_with_abstract_socket(
 		config,
 		server,
 		Box::new(mux),
 		Arc::new(noq::TokioRuntime),
 	)?;
-	Ok((endpoint, link))
+	let direct = Direct::new(candidates, local, link.clone(), permits);
+	Ok(Bound { endpoint, link, direct })
 }
 
 /// The first three groups of the IPv6 ULA prefix relayed peers' synthetic

@@ -121,6 +121,14 @@ pub enum PeerEventKind {
 	Stalled,
 	/// Packets arrive again after [`Stalled`](Self::Stalled).
 	Resumed,
+	/// The connection moved to another path: to a direct one that
+	/// validated, or back to the relay when the direct one fell silent.
+	PathChanged {
+		/// The path carrying it now.
+		path: PathKind,
+		/// The peer's address on it (`None` through the relay).
+		addr: Option<SocketAddr>,
+	},
 	/// The connection is closed.
 	Lost {
 		/// Why: the idle timeout, a close by either side (with its code), a
@@ -133,12 +141,15 @@ pub enum PeerEventKind {
 /// over which way and network, on which protocol, how far away.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConnInfo {
-	/// The peer and the way, path and network of the connection.
+	/// The peer and the way, path and network of the connection when it
+	/// came up.
 	pub peer: PeerInfo,
 	/// Its protocol.
 	pub alpn: &'static [u8],
 	/// The current round-trip estimate, once there is one.
 	pub rtt:  Option<Duration>,
+	/// The path carrying it now.
+	pub path: PathKind,
 }
 
 /// Where a maintained link to a peer stands, as its watchers see it.

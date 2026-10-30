@@ -51,7 +51,8 @@ use noq::{Endpoint, RecvStream, SendStream};
 use parking_lot::Mutex;
 use rustls::pki_types::{CertificateDer, pem::PemObject as _};
 use stencil_net::{
-	Conn, Interfaces, KeyFiles, Network, NodeKey,
+	Conn, Interfaces, KeyFiles, Network, NodeKey, PathKind,
+	direct::{Candidates, Direct},
 	frame::{read_frame, write_frame},
 	gate::{self, Arriving, Gate, GateOpts, PeerAddr, PreAuthError},
 	infra::Infra,
@@ -648,19 +649,24 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			proxy: args.relay.proxy.clone(),
 		});
 		// The link lives as long as the endpoint: until the service stops.
-		let (endpoint, link) =
-			match gate::bind_dual_stack(config, args.listen, DEFAULT_PORT, relaying) {
-				Ok(bound) => bound,
-				Err(error) => {
-					let unusable = error
-						.get_ref()
-						.and_then(|inner| inner.downcast_ref::<RelayError>());
-					return Err(match (unusable, &relay_url) {
-						(Some(why), Some(url)) => fail(&format!("relay {url}: {why}")),
-						_ => fail(&listen_failure(args.listen, &error)),
-					});
-				},
-			};
+		let relay::Bound { endpoint, link, direct } = match gate::bind_dual_stack(
+			config,
+			args.listen,
+			DEFAULT_PORT,
+			relaying,
+			Candidates::Interfaces,
+		) {
+			Ok(bound) => bound,
+			Err(error) => {
+				let unusable = error
+					.get_ref()
+					.and_then(|inner| inner.downcast_ref::<RelayError>());
+				return Err(match (unusable, &relay_url) {
+					(Some(why), Some(url)) => fail(&format!("relay {url}: {why}")),
+					_ => fail(&listen_failure(args.listen, &error)),
+				});
+			},
+		};
 		let bound = endpoint.local_addr().ok();
 		let local = bound.map_or_default(|a| a.to_string());
 		let port = bound.map_or(DEFAULT_PORT, |a| a.port());
@@ -698,7 +704,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			tokio::spawn(watch_relay(link.clone(), url));
 		}
 		let accepting = tokio::spawn(tracing::Instrument::instrument(
-			accept_loop(Arc::clone(&server), endpoint.clone()),
+			accept_loop(Arc::clone(&server), endpoint.clone(), Some(direct)),
 			tracing::debug_span!("remote_accept"),
 		));
 		tokio::select! {
@@ -909,18 +915,44 @@ async fn watch_relay(link: RelayLink, url: url::Url) {
 
 /// Hands each connection `endpoint` accepts, directly or through the
 /// relay, to [`handle`], refusing rate-limited sources ([`Gate::accept`]).
-async fn accept_loop(server: Arc<Server>, endpoint: Endpoint) {
+/// With `direct` (the endpoint's direct paths), a logged-in client's
+/// connection moves to a direct path once one answers.
+async fn accept_loop(server: Arc<Server>, endpoint: Endpoint, direct: Option<Direct>) {
 	server
 		.gate
-		.accept(&endpoint, |arriving| session(&server, arriving))
+		.accept(&endpoint, |arriving| session(&server, direct.as_ref(), arriving))
 		.await;
 }
 
 /// Serves `arriving` ([`handle`]) on a task of its own, in its
 /// `remote_session` span.
-fn session(server: &Arc<Server>, arriving: Arriving) {
+fn session(server: &Arc<Server>, direct: Option<&Direct>, arriving: Arriving) {
 	let span = tracing::debug_span!("remote_session", peer = %arriving.peer());
-	tokio::spawn(tracing::Instrument::instrument(handle(Arc::clone(server), arriving), span));
+	let handled = handle(Arc::clone(server), direct.cloned(), arriving);
+	tokio::spawn(tracing::Instrument::instrument(handled, span));
+}
+
+/// Logs each move of a logged-in client's connection between paths, as its
+/// [`Conn::path`] reports it: `now direct (ADDR, rtt N ms)` when a direct
+/// path takes it, `back on the relay` when that path falls silent.
+fn log_moves(peer: &PeerAddr, conn: &Conn) {
+	let (peer, mut changes) = (*peer, conn.path_changes());
+	tokio::spawn(async move {
+		while changes.changed().await.is_ok() {
+			let active = *changes.borrow_and_update();
+			let message = match (active.kind, active.addr) {
+				(PathKind::Direct, Some(addr)) => {
+					let rtt = active
+						.rtt
+						.map_or_default(|rtt| format!(", rtt {} ms", rtt.as_millis()));
+					format!("now direct ({addr}{rtt})")
+				},
+				(PathKind::Direct, None) => String::from("now direct"),
+				(PathKind::Relayed, _) => String::from("back on the relay"),
+			};
+			log(&peer, &message);
+		}
+	});
 }
 
 /// What [`gate::bind_dual_stack`] failing to bind `listen` (`None`:
@@ -955,13 +987,24 @@ fn log(peer: &PeerAddr, message: &str) {
 }
 
 /// Serves one connection from handshake to goodbye.
-async fn handle(server: Arc<Server>, arriving: Arriving) {
+async fn handle(server: Arc<Server>, direct: Option<Direct>, arriving: Arriving) {
 	let Ok(Admitted { conn, peer, mut send, recv, authed }) = preauth(&server, arriving).await
 	else {
 		return;
 	};
 	server.gate.succeeded(&peer);
 	log(&peer, &format!("{} logged in", authed.identity.acting()));
+	// Logged in: the connection may move to a direct path, and this host
+	// advertises its candidates to the client (never before).
+	let conn = match &direct {
+		Some(direct) => {
+			let conn = direct.accepted(&conn);
+			conn.advertise_direct();
+			log_moves(&peer, &conn);
+			conn
+		},
+		None => conn,
+	};
 	let _live = server.gate.track(&conn);
 	if authed.update {
 		let mut recv = recv;
@@ -2893,7 +2936,7 @@ mod tests {
 					let endpoint =
 						Endpoint::server(config, SocketAddr::from(([127, 0, 0, 1], 0))).expect("bind");
 					let _ = bound.send(endpoint.local_addr().expect("addr"));
-					accept_loop(served, endpoint).await;
+					accept_loop(served, endpoint, None).await;
 				});
 			})
 			.expect("spawn");
@@ -2988,7 +3031,7 @@ mod tests {
 					let endpoint =
 						Endpoint::server(config, SocketAddr::from(([127, 0, 0, 1], 0))).expect("bind");
 					let _ = bound.send(endpoint.local_addr().expect("addr"));
-					accept_loop(served, endpoint).await;
+					accept_loop(served, endpoint, None).await;
 				});
 			})
 			.expect("spawn");

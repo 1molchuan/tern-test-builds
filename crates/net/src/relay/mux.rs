@@ -29,6 +29,7 @@ use noq::{
 use tokio::io::Interest;
 
 use super::{RelayLink, is_relayed, link::Relayed};
+use crate::direct::Permits;
 
 /// How often a failing UDP send is logged at most.
 const LOG_EVERY: Duration = Duration::from_secs(60);
@@ -52,6 +53,9 @@ pub struct Mux {
 	/// Whether the relay is read first next time (they alternate, so
 	/// neither starves the other).
 	relay_first: bool,
+	/// Where an endpoint that serves may send direct datagrams; what it
+	/// hears is told to them.
+	permits:     Option<Arc<Permits>>,
 }
 
 impl Mux {
@@ -61,14 +65,18 @@ impl Mux {
 	/// # Errors
 	/// When noq cannot set the socket's options or Tokio cannot register
 	/// it.
-	pub fn new(socket: std::net::UdpSocket, relay: Option<RelayLink>) -> io::Result<Self> {
+	pub(crate) fn new(
+		socket: std::net::UdpSocket,
+		relay: Option<RelayLink>,
+		permits: Option<Arc<Permits>>,
+	) -> io::Result<Self> {
 		let state = Arc::new(UdpSocketState::new((&socket).into())?);
 		let io = Arc::new(tokio::net::UdpSocket::from_std(socket)?);
 		let relay = relay.map(|link| {
 			let stream = Box::pin(link.inbound().into_stream());
 			(link, stream)
 		});
-		Ok(Self { udp: Udp { io, state }, relay, relay_first: false })
+		Ok(Self { udp: Udp { io, state }, relay, relay_first: false, permits })
 	}
 
 	/// Fills `bufs` and `meta` from the UDP socket, or registers to be woken.
@@ -82,7 +90,19 @@ impl Mux {
 		loop {
 			ready!(io.poll_recv_ready(cx))?;
 			match io.try_io(Interest::READABLE, || state.recv((&**io).into(), bufs, meta)) {
-				Ok(count) => return Poll::Ready(Ok(count)),
+				Ok(count) => {
+					if let Some(permits) = &self.permits {
+						let now = Instant::now();
+						let mut last = None;
+						for got in &meta[..count] {
+							if last != Some(got.addr) {
+								permits.heard(got.addr, now);
+								last = Some(got.addr);
+							}
+						}
+					}
+					return Poll::Ready(Ok(count));
+				},
 				Err(error) if error.kind() == io::ErrorKind::WouldBlock => {},
 				Err(error) => return Poll::Ready(Err(error)),
 			}
@@ -136,6 +156,7 @@ impl AsyncUdpSocket for Mux {
 		Box::pin(MuxSender {
 			udp:        self.udp.clone(),
 			relay:      self.relay.as_ref().map(|(link, _)| link.clone()),
+			permits:    self.permits.clone(),
 			writable:   None,
 			last_error: None,
 		})
@@ -179,6 +200,8 @@ struct MuxSender {
 	udp:        Udp,
 	/// The relay link.
 	relay:      Option<RelayLink>,
+	/// Where it may send direct datagrams (an endpoint that serves).
+	permits:    Option<Arc<Permits>>,
 	/// Waits for the UDP socket to take more, after a full buffer.
 	writable:   Option<Pin<Box<dyn Future<Output = io::Result<()>> + Send + Sync>>>,
 	/// When a failed send was last logged.
@@ -202,6 +225,13 @@ impl UdpSender for MuxSender {
 			&& is_relayed(transmit.destination)
 		{
 			relay.send(transmit.destination, transmit.contents, transmit.segment_size);
+			return Poll::Ready(Ok(()));
+		}
+		if let Some(permits) = &this.permits
+			&& !permits.allows(transmit.destination, Instant::now())
+		{
+			// Dropped as a lost datagram: no permit (a probe an
+			// unauthorised peer asked for).
 			return Poll::Ready(Ok(()));
 		}
 		loop {

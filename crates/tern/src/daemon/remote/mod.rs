@@ -66,7 +66,12 @@
 //!   the relay for a route to the endpoint id and runs its QUIC connection, end
 //!   to end, through it. Both sides reach the relay through the proxy
 //!   `HTTPS_PROXY`/`ALL_PROXY` name (minus `NO_PROXY`). One relay client (a
-//!   throwaway identity) serves every link of a process.
+//!   throwaway identity) serves every link of a process. Once the client logged
+//!   in, the host advertises its addresses inside the connection and both ends
+//!   probe each other's; the connection moves to the first direct path that
+//!   answers (the same Wi-Fi, a public address, a tailnet), keeping the relay
+//!   as a standby it returns to if that path falls silent, and the client tries
+//!   that address first next time.
 //!
 //! A host is its key, so every authority `known_hosts` pins to that key is
 //! a way to it: setup pins the endpoint id beside the address it found, a
@@ -254,6 +259,13 @@
 //!   good as where it was copied from (it is the key).
 //! - The relay's availability: without it a host is reached only where a direct
 //!   path exists; its operator sees connection metadata.
+//! - Direct paths after a relayed login: the host's addresses (LAN, tailnet,
+//!   the public one the relay sees) go only to a client that logged in, inside
+//!   the encrypted connection; a client that has not logged in can make the
+//!   host answer probes to its own address only (the host's socket sends to an
+//!   address it heard from, dials, or a logged-in client named). A path that
+//!   opens later never changes who the client is: Tailscale identity is decided
+//!   by the address the connection came in on.
 //! - Denial of service by a flood of handshakes: bounded by the limiter and
 //!   QUIC's address validation, not prevented — and the global failure budget,
 //!   once a flood from many networks spends it, refuses everyone (legitimate

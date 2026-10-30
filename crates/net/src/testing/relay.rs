@@ -219,17 +219,15 @@ impl State {
 	) -> (u64, Option<flume::Sender<Out>>) {
 		self.last += 1;
 		let link = self.last;
-		let entry = Entry {
-			node,
-			observed,
-			out,
-			routes: HashMap::new(),
-			by_far: HashMap::new(),
-			last: 0,
-		};
+		let entry =
+			Entry { node, observed, out, routes: HashMap::new(), by_far: HashMap::new(), last: 0 };
 		self.links.insert(link, entry);
 		let old = self.nodes.insert(node, link);
-		(link, old.and_then(|old| self.links.get(&old)).map(|old| old.out.clone()))
+		(
+			link,
+			old.and_then(|old| self.links.get(&old))
+				.map(|old| old.out.clone()),
+		)
 	}
 
 	/// Queues `frame` for `link`'s node.
@@ -276,8 +274,12 @@ impl State {
 
 	/// Ends `link`'s route `route` (and its far half, telling that node).
 	fn release(&mut self, link: u64, route: u32) {
-		let Some(entry) = self.links.get_mut(&link) else { return };
-		let Some((far, far_route)) = entry.routes.remove(&route) else { return };
+		let Some(entry) = self.links.get_mut(&link) else {
+			return;
+		};
+		let Some((far, far_route)) = entry.routes.remove(&route) else {
+			return;
+		};
 		entry.by_far.remove(&far);
 		if let Some(far_entry) = self.links.get_mut(&far) {
 			far_entry.routes.remove(&far_route);
@@ -332,7 +334,9 @@ async fn link(hub: Arc<Hub>, tcp: TcpStream, from: SocketAddr) {
 	else {
 		return;
 	};
-	let Ok((_, mut ws)) = builder.accept(tcp).await else { return };
+	let Ok((_, mut ws)) = builder.accept(tcp).await else {
+		return;
+	};
 	let Some(node) = prove(&mut ws).await else {
 		close(&mut ws, Reason::Protocol, Duration::ZERO).await;
 		return;
@@ -373,7 +377,9 @@ async fn prove(ws: &mut WebSocketStream<TcpStream>) -> Option<NodeId> {
 	.await
 	.ok()??;
 	match proto::frames(&answer).next()?.ok()? {
-		Frame::Auth { node, sig } => proto::check_challenge_proof(&node, &nonce, &sig).then_some(node),
+		Frame::Auth { node, sig } => {
+			proto::check_challenge_proof(&node, &nonce, &sig).then_some(node)
+		},
 		_ => None,
 	}
 }
@@ -515,7 +521,9 @@ mod tests {
 
 	/// `frame`, sent on `link`.
 	async fn send(link: &mut WebSocketStream<TcpStream>, frame: Frame<'_>) {
-		ws::send(link, Message::binary(encode(frame))).await.expect("sent");
+		ws::send(link, Message::binary(encode(frame)))
+			.await
+			.expect("sent");
 	}
 
 	/// A node that answers the challenge is welcomed with its address and

@@ -214,9 +214,14 @@ fn serve_with(dir: &Path, port: u16, extra: &[&str]) -> Server {
 
 /// [`serve_with`], the service's environment having `env` too.
 fn serve_env(dir: &Path, port: u16, extra: &[&str], env: &[(&str, &str)]) -> Server {
+	serve_at(dir, &format!("127.0.0.1:{port}"), extra, env)
+}
+
+/// [`serve_env`] listening on `listen` (`ADDR:PORT`).
+fn serve_at(dir: &Path, listen: &str, extra: &[&str], env: &[(&str, &str)]) -> Server {
 	launch(
 		Command::new(checkout::tern())
-			.args(["remote", "serve", "--user", "--listen", &format!("127.0.0.1:{port}")])
+			.args(["remote", "serve", "--user", "--listen", listen])
 			.args(extra)
 			.envs(env.iter().copied())
 			.arg("--authorized-keys")
@@ -599,6 +604,54 @@ fn a_host_reached_by_endpoint_id_logs_in_through_the_relay_and_hears_a_restart()
 		wait_update(&client, "the link coming back", |u| *u == Update::Link(LinkState::Connected));
 	assert!(updates.contains(&Update::Resync { pane }), "{updates:?}");
 	assert_eq!(server.logged_in(1), 1, "one attempt was enough");
+	client.detach();
+}
+
+/// Whether this machine has an address other than loopback to reach
+/// itself by (a host on a network): what a direct path between two of its
+/// processes needs, as loopback is advertised by neither.
+fn has_network_address() -> bool {
+	let Ok(socket) = std::net::UdpSocket::bind("0.0.0.0:0") else {
+		return false;
+	};
+	// Connecting a UDP socket sends nothing: it asks the system which
+	// address it would send from.
+	socket.connect("192.0.2.1:9").is_ok()
+		&& socket
+			.local_addr()
+			.is_ok_and(|addr| !addr.ip().is_loopback() && !addr.ip().is_unspecified())
+}
+
+/// A client that knows the host only by its endpoint id logs in through
+/// the relay; the host then advertises its addresses, and the connection
+/// moves to a direct path, which the host logs as its `PathKind` reports
+/// it: `now direct (ADDR, rtt N ms)`.
+#[test]
+fn a_host_reached_by_endpoint_id_moves_to_a_direct_path() {
+	if !has_network_address() {
+		eprintln!("skipped: this machine has no address but loopback");
+		return;
+	}
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let relay = &*RELAY;
+	let server = serve_at(&dir, "0.0.0.0:0", &["--relay", &relay.url], &[]);
+	server.logged("its relay link up", |l| l.contains("relay link up"));
+	let spec: HostSpec = server.endpoint_id.parse().expect("an endpoint id");
+	let opts = options(&dir, &dir.join("id_me"));
+	let (client, welcome) = connect_with(&spec, &opts).expect("logs in through the relay");
+	assert_eq!(welcome.identity.acting().from, "relay", "made through the relay");
+	let line = server.logged("the move to a direct path", |l| l.contains(": now direct ("));
+	assert!(line.contains("rtt"), "{line}");
+	assert!(
+		!server
+			.log
+			.lock()
+			.iter()
+			.any(|l| l.contains("back on the relay")),
+		"the direct path held"
+	);
 	client.detach();
 }
 

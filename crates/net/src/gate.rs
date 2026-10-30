@@ -365,11 +365,13 @@ impl Drop for Tracked {
 	}
 }
 
-/// The server endpoint, and its link to the relay with `relaying`.
+/// The server endpoint, its link to the relay with `relaying`, and its
+/// direct paths advertising `candidates`.
 ///
 /// On `listen`, else on `default_port` of every address (IPv6 dual-stack,
 /// IPv4 when that fails); the relay link reaches the server for clients no
-/// direct way reaches ([`relay::bind`]).
+/// direct way reaches, and their connections then move to a direct path
+/// where one answers ([`relay::bind`]).
 ///
 /// # Errors
 /// The address cannot be bound (in use, not this host's), or the relay's
@@ -379,13 +381,14 @@ pub fn bind_dual_stack(
 	listen: Option<SocketAddr>,
 	default_port: u16,
 	relaying: Option<relay::Relaying>,
-) -> io::Result<(noq::Endpoint, Option<relay::RelayLink>)> {
+	candidates: crate::direct::Candidates,
+) -> io::Result<relay::Bound> {
 	let socket = match listen {
 		Some(addr) => server_socket(addr)?,
 		None => server_socket(SocketAddr::from(([0u16; 8], default_port)))
 			.or_else(|_| server_socket(SocketAddr::from(([0u8; 4], default_port))))?,
 	};
-	relay::bind(socket, noq::EndpointConfig::default(), Some(config), relaying)
+	relay::bind(socket, noq::EndpointConfig::default(), Some(config), relaying, candidates)
 }
 
 /// A UDP socket bound to `addr`, an IPv6 one dual-stack where the system

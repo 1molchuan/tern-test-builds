@@ -70,6 +70,10 @@ required-features = ["testing"]
 name = "relay"
 required-features = ["testing"]
 
+[[test]]
+name = "direct"
+required-features = ["testing"]
+
 [[bench]]
 name = "net"
 harness = false

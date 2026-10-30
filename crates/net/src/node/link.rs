@@ -13,6 +13,7 @@
 
 use std::{
 	collections::HashMap,
+	net::SocketAddr,
 	pin::pin,
 	sync::{
 		Arc, Weak,
@@ -32,6 +33,7 @@ use super::{NetError, PeerConn, net::Net, pool::Key};
 use crate::{
 	Conn, ConnInfo, ConnectionError, LinkState, NodeId, PathKind, PeerEvent, PeerEventKind,
 	PeerInfo,
+	conn::{ActivePath, PathState},
 	live::{self, Liveness, Watchdog},
 };
 
@@ -41,21 +43,43 @@ const WATCH_EVERY: Duration = Duration::from_millis(250);
 /// How many events the broadcast keeps for a receiver that falls behind.
 const EVENTS: usize = 1024;
 
+/// Tells noq that every path of the node's endpoint recovers in place after
+/// a stall.
+///
+/// Without a hint, a client-side multipath connection replaces each path
+/// with a new one to the same address (noq-proto 1.4,
+/// `Connection::handle_network_change`), and the new path's first
+/// ack-eliciting packet restarts the connection's idle timer (its
+/// `permit_idle_reset` starts set): a link that stalled would be lost a
+/// stall window later than its idle timeout says. In place, the path is
+/// pinged, as a connection without multipath does.
+#[derive(Debug)]
+struct InPlace;
+
+impl noq::NetworkChangeHint for InPlace {
+	fn is_path_recoverable(&self, _path_id: noq::PathId, _network_path: noq::FourTuple) -> bool {
+		true
+	}
+}
+
 /// A connection without keeping it open: what the runtime's registries
 /// hold, so that a connection everyone else dropped closes (noq closes a
 /// connection whose last handle is gone).
-#[derive(Clone, Debug)]
-pub(super) struct WeakConn(noq::WeakConnectionHandle);
+#[derive(Clone)]
+pub(super) struct WeakConn(noq::WeakConnectionHandle, Arc<PathState>);
 
 impl WeakConn {
 	/// A weak handle to `conn`.
 	pub(super) fn of(conn: &Conn) -> Self {
-		Self(conn.quic().weak_handle())
+		Self(conn.quic().weak_handle(), Arc::clone(conn.path_state()))
 	}
 
 	/// The connection, while someone holds it.
 	pub(super) fn upgrade(&self) -> Option<Conn> {
-		self.0.upgrade().map(Conn::from)
+		self
+			.0
+			.upgrade()
+			.map(|quic| Conn::with_paths(quic, Arc::clone(&self.1)))
 	}
 }
 
@@ -64,14 +88,17 @@ impl WeakConn {
 /// watchdogs. Shared by the node, its listeners and links.
 pub(super) struct Hub {
 	/// The broadcast's sender.
-	events: broadcast::Sender<PeerEvent>,
+	events:   broadcast::Sender<PeerEvent>,
 	/// The connections being watched, by key.
-	live:   Mutex<HashMap<u64, Watched>>,
+	live:     Mutex<HashMap<u64, Watched>>,
 	/// The next key in `live`.
-	next:   AtomicU64,
+	next:     AtomicU64,
 	/// Wakes the watchdog task when a connection arrives while it rests
 	/// (it has nothing to watch).
-	woken:  Arc<Notify>,
+	woken:    Arc<Notify>,
+	/// The direct address each node's connection last moved to from
+	/// another path: what the next dial to the node tries first.
+	upgraded: Mutex<HashMap<NodeId, SocketAddr>>,
 }
 
 /// A connection the watchdog watches.
@@ -88,17 +115,31 @@ struct Watched {
 	watchdog: Watchdog,
 	/// Whether it is stalled now, for the link that holds it.
 	stalled:  watch::Sender<bool>,
+	/// The path it was last told on.
+	path:     ActivePath,
 }
 
 impl Hub {
 	/// A hub watching nothing.
 	pub(super) fn new() -> Arc<Self> {
 		Arc::new(Self {
-			events: broadcast::channel(EVENTS).0,
-			live:   Mutex::default(),
-			next:   AtomicU64::new(0),
-			woken:  Arc::new(Notify::new()),
+			events:   broadcast::channel(EVENTS).0,
+			live:     Mutex::default(),
+			next:     AtomicU64::new(0),
+			woken:    Arc::new(Notify::new()),
+			upgraded: Mutex::default(),
 		})
+	}
+
+	/// The direct address `node`'s connection last moved to from another
+	/// path (the relay), if any: tried first by the next dial.
+	pub(super) fn upgraded(&self, node: &NodeId) -> Option<SocketAddr> {
+		self.upgraded.lock().get(node).copied()
+	}
+
+	/// Forgets `node`'s [`Hub::upgraded`] address (a dial found it dead).
+	pub(super) fn forget_upgraded(&self, node: &NodeId) {
+		self.upgraded.lock().remove(node);
 	}
 
 	/// Starts the watchdog task, which ends with the hub (or when the
@@ -133,6 +174,7 @@ impl Hub {
 			id: conn.stable_id(),
 			watchdog: Watchdog::new(conn.received(), Instant::now()),
 			stalled: watch::channel(false).0,
+			path: conn.active(),
 		});
 		self.woken.notify_one();
 		let connected = PeerEventKind::Connected { way: conn.peer.way.clone(), path: conn.path() };
@@ -177,7 +219,16 @@ impl Hub {
 				};
 				let quiet = live::stall_after(conn.rtt());
 				let heard = watched.watchdog.heard(conn.received(), now, quiet);
+				let active = conn.active();
 				drop(conn);
+				if (active.kind, active.addr) != (watched.path.kind, watched.path.addr) {
+					watched.path = active;
+					if let Some(addr) = active.addr {
+						self.upgraded.lock().insert(watched.peer.node, addr);
+					}
+					let moved = PeerEventKind::PathChanged { path: active.kind, addr: active.addr };
+					told.push((watched.peer.node, watched.alpn, moved));
+				}
 				let kind = match heard {
 					Some(Liveness::Stalled) => PeerEventKind::Stalled,
 					Some(Liveness::Resumed) => PeerEventKind::Resumed,
@@ -210,6 +261,7 @@ impl Hub {
 					peer: PeerInfo::clone(&watched.peer),
 					alpn: watched.alpn,
 					rtt:  conn.rtt(),
+					path: conn.path(),
 				})
 			})
 			.collect()
@@ -407,7 +459,7 @@ async fn hold(net: &Net, conn: &PeerConn, state: &watch::Sender<LinkState>) -> O
 							relay.check();
 						}
 					} else {
-						net.0.endpoint.handle_network_change(None);
+						net.0.endpoint.handle_network_change(Some(Arc::new(InPlace)));
 					}
 				} else {
 					set(state, LinkState::Connected);

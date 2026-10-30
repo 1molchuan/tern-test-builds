@@ -23,6 +23,8 @@
 //! - [`infra`]: where the relay is and the HTTP(S) proxy it is reached through.
 //! - [`relay`]: the node's link to the Stencil relay (a Go service,
 //!   `apps/relay`) and its diagnostics.
+//! - [`direct`]: moving a connection made through the relay to a direct path
+//!   once one answers, in place.
 //! - [`pins`]: `known_hosts`-style pinned keys for people's tools.
 //! - [`proof`]: SSH-key proofs of a person over the TLS exporter.
 //! - [`policy`]: `access.toml`, who may log in as whom.
@@ -43,6 +45,7 @@
 //! Native targets only: there are no UDP sockets in a browser.
 
 mod conn;
+pub mod direct;
 pub mod frame;
 #[cfg(feature = "server")]
 pub mod gate;
@@ -65,7 +68,7 @@ pub mod tailscale;
 pub mod testing;
 pub mod tls;
 
-pub use conn::{BiStream, Conn, PathKind};
+pub use conn::{ActivePath, BiStream, Conn, PathKind};
 pub use id::{KeyFiles, NodeId, NodeKey, ParseNodeIdError};
 pub use network::{Interfaces, Network};
 pub use node::{DEFAULT_MESH_PORT, ListenError, NetError, ProtocolOpts, WayError, close};

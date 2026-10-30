@@ -29,6 +29,7 @@ versions (`src/changelog.rs`).
 
 #### Remote
 
+- A host reached by its endpoint id moves off the relay to a direct path as soon as one answers (the same Wi-Fi, a public address, a tailnet), without dropping the session, and back to the relay if that path goes quiet; `tern remote doctor` says whether it did
 - A host reached by its endpoint id now goes through Stencil's own relay (`my.omp.sh`, over HTTPS, through your proxy) instead of iroh. Hosts and clients both need this version for it; older versions still connect directly over UDP. `tern remote serve` drops `--pkarr` and `--no-iroh` (use `--relay none`) and takes `--relay-ca FILE` for a private relay
 
 ## 0.9.8
