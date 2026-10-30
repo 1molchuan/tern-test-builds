@@ -33,6 +33,8 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Updated button component styling to apply consistently across both `.sf-row` and `.sf-button` elements
+
 #### Plugins
 
 - Everything clickable in plugin and program views shows the pointing hand: buttons, selectable rows, tabs, list items, foldable heads and checkboxes

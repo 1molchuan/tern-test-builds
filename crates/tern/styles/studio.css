@@ -484,7 +484,7 @@ html.lay-studio {
 	.tn-pl-scope[aria-selected='true'],
 	.pk-btn.primary,
 	.pk-btn.primary:hover,
-	.sf-row[data-role='omp.btn'][data-tone='accent'],
+	:is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent'],
 	.sf-list[data-role='omp.plan.options'] .sf-item:first-child,
 	.tn-ib-row[aria-selected='true'],
 	.pop .mi.sel,
@@ -647,7 +647,7 @@ html.lay-studio {
 	.pk-pv-slot .sf-badge,
 	.tn-hd-foot .btn,
 	.tn-ib-clear,
-	.sf-row[data-role='omp.btn'] {
+	:is(.sf-row, .sf-button)[data-role='omp.btn'] {
 		border-radius: 999px;
 	}
 	.pk-tabs.seg .pk-tabs-in {
@@ -671,7 +671,7 @@ html.lay-studio {
 		padding: 0 7px;
 	}
 	/* the hero action is the same tinted pill as every primary here, not the brand gradient */
-	.sf-row[data-role='omp.btn'][data-tone='accent'] {
+	:is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent'] {
 		&:hover {
 			filter: none;
 			background-color: var(--l3);

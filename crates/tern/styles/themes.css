@@ -67,7 +67,7 @@ html.tn-themed {
 	}
 }
 html.tn-themed:not(.lay-studio) {
-	.sf-row[data-role='omp.btn'][data-tone='accent'],
+	:is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent'],
 	.sf-list[data-role='omp.plan.options'] .sf-item:first-child {
 		color: var(--grad-ink);
 		border: 1px solid transparent;
