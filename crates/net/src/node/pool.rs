@@ -548,8 +548,10 @@ impl Inner {
 	}
 
 	/// The handshake with node `expect` through the node's relay: the
-	/// relay's route to it, then the handshake from the node's endpoint to
-	/// the peer's synthetic address, as on a direct way.
+	/// handshake from the node's endpoint to the peer's synthetic address,
+	/// as on a direct way, as soon as the relay is asked for a route to it
+	/// (on a v1 relay, once it routed it), raced against the relay's
+	/// refusal.
 	async fn by_relay(
 		&self,
 		expect: Option<NodeId>,
@@ -561,8 +563,12 @@ impl Inner {
 			.as_ref()
 			.ok_or(WayError::Relay(RelayError::NoRelay))?;
 		let peer = expect.ok_or(WayError::Relay(RelayError::NoId))?;
-		let addr = relay.reach(peer, REACH).await.map_err(WayError::Relay)?;
-		self.direct(addr, None, expect, alpn, rtt).await
+		let reaching = relay.reaching(peer, REACH).await.map_err(WayError::Relay)?;
+		let addr = reaching.addr();
+		tokio::select! {
+			shaken = self.direct(addr, None, expect, alpn, rtt) => shaken,
+			refused = reaching.refusal() => Err(WayError::Relay(refused)),
+		}
 	}
 
 	/// The handshake with `addr` from the node's endpoint, presenting the

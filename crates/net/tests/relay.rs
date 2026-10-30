@@ -1,25 +1,35 @@
 //! Nodes that no direct way reaches, through the Stencil relay on loopback
-//! (`testing::relay`, the real relay core behind TLS): a relayed connection
-//! names its peer like any other, a node the relay does not know is
-//! answered at once, relayed connections outlive their links' redials and
-//! the relay's restart, and a direct way that answers is preferred.
+//! (`testing::relay`, a stand-in for the relay service): a relayed
+//! connection names its peer like any other, a node the relay does not know
+//! is answered at once, relayed connections outlive their links' redials and
+//! the relay's restart, and a direct way that answers is preferred. How
+//! fast a link and a dial get there: a dial's QUIC `Initial` goes with its
+//! request for a route on a v2 relay (and waits for the route on v1), a
+//! link to a TLS relay comes up past connections whose handshake stalls,
+//! and a relay that refuses the node's proof says so to a dial.
 //!
 //! Run: `cargo test -p stencil-net --features testing --test relay --
 //! --nocapture`.
 
 mod support;
 
-use std::{sync::Arc, time::Duration};
+use std::{
+	net::{Ipv4Addr, UdpSocket},
+	sync::Arc,
+	time::Duration,
+};
 
 use stencil_net::{
 	Net, NetError, NodeKey, PathKind, PeerBook, ProtocolOpts, Way, WayError,
+	direct::Candidates,
 	infra::{Infra, ProxyMode},
-	relay::{RelayError, RelayTarget},
+	relay::{self, RelayError, RelayIdentity, RelayLink, RelayTarget, Relaying, Stages},
 	testing::{
 		AllowAll, StaticBook,
-		relay::LoopbackRelay,
+		relay::{Behaviour, LoopbackRelay, Slow, Stalls},
 		shim::{Fault, Shim},
 	},
+	tls::{self, ClientAuth, TlsOpts},
 };
 use tokio::time::{Instant, timeout};
 
@@ -40,6 +50,169 @@ async fn linked(relay: &LoopbackRelay, count: usize) {
 		assert!(Instant::now() < deadline, "{count} nodes link to the relay in time");
 		tokio::time::sleep(Duration::from_millis(10)).await;
 	}
+}
+
+/// A dialer endpoint (node `key`) linked to `relay` as a raw node, not a
+/// runtime: what Tern's client binds.
+fn raw_dialer(relay: &LoopbackRelay, key: &NodeKey) -> relay::Bound {
+	let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("a socket");
+	let relaying = Relaying {
+		identity: RelayIdentity::of(key),
+		target:   relay.target(),
+		proxy:    ProxyMode::Off,
+	};
+	relay::bind(socket, noq::EndpointConfig::default(), None, Some(relaying), Candidates::None)
+		.expect("an endpoint")
+}
+
+/// Waits until `link` is up.
+async fn up(link: &RelayLink) {
+	timeout(WAIT, async {
+		while !link.is_up() {
+			tokio::time::sleep(Duration::from_millis(2)).await;
+		}
+	})
+	.await
+	.expect("the link comes up");
+}
+
+/// The node TLS settings the raw dialer uses.
+fn opts() -> TlsOpts {
+	TlsOpts {
+		alpns:           vec![BENCH],
+		idle:            Duration::from_secs(30),
+		bidi:            100,
+		uni:             100,
+		early_data:      false,
+		client_auth:     ClientAuth::Optional,
+		max_udp_payload: tls::DEFAULT_UDP_PAYLOAD,
+	}
+}
+
+/// How late a slow relay's frames reach the dialer.
+const SLOW: Duration = Duration::from_millis(400);
+
+/// A raw dialer's handshake with a serving node through a relay (v1 alone
+/// when `v1_only`) whose frames reach the dialer [`SLOW`] late, once its
+/// link is up: how long the handshake took from the dial, and the dial's
+/// stages.
+async fn slow_dial(v1_only: bool) -> (Duration, Stages) {
+	let key = NodeKey::generate_ephemeral().expect("a key");
+	let slow = Some(Slow { node: key.id(), by: SLOW });
+	let relay = LoopbackRelay::with(Behaviour { v1_only, slow, ..Behaviour::default() })
+		.await
+		.expect("the relay starts");
+	let b = node(&relay, Arc::new(StaticBook::default()));
+	support::serve(b.listen(BENCH, ProtocolOpts::default()).expect("listen"));
+	let bound = raw_dialer(&relay, &key);
+	let link = bound.link.clone().expect("a relay link");
+	linked(&relay, 2).await;
+	up(&link).await;
+	let config =
+		tls::node_client_config(&key, Some(b.id()), Arc::default(), &opts(), None).expect("a config");
+	let start = Instant::now();
+	let reaching = link.reaching(b.id(), WAIT).await.expect("a way to b");
+	let connecting = bound
+		.endpoint
+		.connect_with(config, reaching.addr(), "stencil-node")
+		.expect("a dial");
+	let quic = tokio::select! {
+		quic = timeout(WAIT, connecting) => quic.expect("the handshake ends").expect("the handshake"),
+		refused = reaching.refusal() => panic!("the relay refused the dial: {refused}"),
+	};
+	let took = start.elapsed();
+	let stages = link.stages(b.id());
+	quic.close(0u32.into(), b"done");
+	b.shutdown().await;
+	(took, stages)
+}
+
+/// On a v2 relay a dial's QUIC `Initial` goes with its request for a route:
+/// with the relay's answers [`SLOW`] late, the handshake is done one slow
+/// leg after the dial, not two (the route's, then the handshake's).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dial_on_a_v2_relay_sends_its_initial_before_the_route() {
+	let (took, stages) = slow_dial(false).await;
+	measure("relay.slow_v2_handshake_ms", ms(took));
+	let (Some(sent), Some(routed)) = (stages.sent, stages.routed) else {
+		panic!("the dial sent and was routed: {stages:?}");
+	};
+	assert!(sent < routed, "the Initial left before the route arrived: {stages:?}");
+	assert!(took < SLOW + SLOW / 2, "one slow leg, not two: {took:?}");
+}
+
+/// On a v1 relay a dial waits for its route, as before v2: its `Initial`
+/// leaves once the route arrives, and the handshake takes two slow legs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dial_on_a_v1_relay_waits_for_the_route() {
+	let (took, stages) = slow_dial(true).await;
+	measure("relay.slow_v1_handshake_ms", ms(took));
+	let (Some(sent), Some(routed)) = (stages.sent, stages.routed) else {
+		panic!("the dial sent and was routed: {stages:?}");
+	};
+	assert!(sent >= routed, "the Initial waited for the route: {stages:?}");
+	assert!(took >= SLOW * 2, "the route's leg, then the handshake's: {took:?}");
+}
+
+/// A relay that refuses the node's proof ends the link with its reason,
+/// and a dial waiting on the link reports it rather than timing out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_proof_is_reported_to_the_dial() {
+	let relay = LoopbackRelay::with(Behaviour { refuse_proofs: true, ..Behaviour::default() })
+		.await
+		.expect("the relay starts");
+	let key = NodeKey::generate_ephemeral().expect("a key");
+	let bound = raw_dialer(&relay, &key);
+	let link = bound.link.clone().expect("a relay link");
+	let peer = NodeKey::generate_ephemeral().expect("a key").id();
+	let start = Instant::now();
+	let error = link.reach(peer, WAIT).await.expect_err("refused");
+	assert!(
+		matches!(error, RelayError::Closed { reason: "protocol", .. }),
+		"the relay's reason: {error:?}"
+	);
+	assert!(start.elapsed() < WAIT / 2, "reported, not timed out: {:?}", start.elapsed());
+	assert_eq!(relay.registrations(), 0);
+}
+
+/// A relay that refuses the node's proof is redialed with backoff, as a
+/// failed dial is, not in a loop: over two seconds the link dials a
+/// handful of times (at about 0, 0.25, 0.7 and 1.6 s), not dozens.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_proof_is_redialed_with_backoff() {
+	let relay = LoopbackRelay::with(Behaviour { refuse_proofs: true, ..Behaviour::default() })
+		.await
+		.expect("the relay starts");
+	let key = NodeKey::generate_ephemeral().expect("a key");
+	let bound = raw_dialer(&relay, &key);
+	tokio::time::sleep(Duration::from_secs(2)).await;
+	let dials = relay.accepted();
+	drop(bound);
+	assert!((2..=8).contains(&dials), "{dials} dials in 2 s");
+	assert_eq!(relay.registrations(), 0);
+}
+
+/// A link to a TLS relay races its connections: the first two the relay
+/// accepts stall their handshake, and the link comes up on the third
+/// without waiting for them; only it registers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tls_link_comes_up_past_stalled_handshakes() {
+	let stall = Duration::from_secs(5);
+	let tls = Some(Stalls { first: 2, by: stall });
+	let relay = LoopbackRelay::with(Behaviour { tls, ..Behaviour::default() })
+		.await
+		.expect("the relay starts");
+	let key = NodeKey::generate_ephemeral().expect("a key");
+	let start = Instant::now();
+	let bound = raw_dialer(&relay, &key);
+	let link = bound.link.clone().expect("a relay link");
+	up(&link).await;
+	let took = start.elapsed();
+	measure("relay.raced_link_ms", ms(took));
+	assert!(took < stall / 2, "up without the stalled connections: {took:?}");
+	linked(&relay, 1).await;
+	assert_eq!(relay.accepted(), 3, "the dial raced three connections");
+	assert_eq!(relay.registrations(), 1, "one of them carries the link");
 }
 
 /// A server node `b` serving the bench protocol, and a client node `a`

@@ -64,7 +64,7 @@ use stencil_net::{
 	NetError, Network, NodeId, NodeKey, PeerBook, PeerConn, PeerEvent, PeerEventKind, ProtocolOpts,
 	Way, WayError, frame,
 	infra::Infra,
-	relay::{RelayError, RelayTarget, diag},
+	relay::{RelayError, RelayTarget, Stages, diag},
 	testing::{AllowAll, AllowSet, StaticBook},
 	tls::KEEP_ALIVE,
 };
@@ -942,7 +942,8 @@ async fn serve_bench(args: Serve) -> Result<ExitCode, Error> {
 	Ok(ExitCode::SUCCESS)
 }
 
-/// Waits (at most [`RELAY_WAIT`]) until `net`'s relay link is up, then
+/// Waits (at most [`RELAY_WAIT`]) until `net`'s relay link is up and the
+/// relay welcomed it (the link counts as up before the welcome), then
 /// prints whether it is, with the address the relay saw or why not.
 /// Nothing for a node without a relay.
 async fn wait_relay(net: &Net) {
@@ -950,7 +951,7 @@ async fn wait_relay(net: &Net) {
 		return;
 	};
 	let deadline = Instant::now() + RELAY_WAIT;
-	while !link.is_up() && Instant::now() < deadline {
+	while !(link.is_up() && link.observed().is_some()) && Instant::now() < deadline {
 		tokio::time::sleep(Duration::from_millis(100)).await;
 	}
 	if link.is_up() {
@@ -977,11 +978,22 @@ async fn measure_connect(args: Connect) -> Result<ExitCode, Error> {
 
 	println!("{} cold connects to {} over {}", args.samples, args.id, args.to);
 	let mut cold = Vec::with_capacity(args.samples);
+	let mut stages: [Vec<Duration>; 3] = Default::default();
 	for _ in 0..args.samples {
+		let bound = Instant::now();
 		let net = client(&book, local, &infra, None)?;
 		let start = Instant::now();
 		let conn = net.connect(args.id, BENCH).await.map_err(Error::Connect)?;
-		cold.push(start.elapsed());
+		let end = Instant::now();
+		cold.push(end - start);
+		if args.to == Way::Relay
+			&& let Some(link) = net.relay()
+		{
+			let took = relay_stages(link.stages(args.id), bound, end);
+			for (samples, took) in stages.iter_mut().zip(took) {
+				samples.extend(took);
+			}
+		}
 		conn.close(0, b"done");
 		tokio::spawn(async move { net.shutdown().await });
 	}
@@ -1025,6 +1037,15 @@ async fn measure_connect(args: Connect) -> Result<ExitCode, Error> {
 	println!("INFO {row}.network={network}");
 	measure(&format!("{row}.cold_connect_p50_ms"), ms(percentile(&mut cold, 0.5)));
 	measure(&format!("{row}.cold_connect_p99_ms"), ms(percentile(&mut cold, 0.99)));
+	if args.to == Way::Relay {
+		for (name, samples) in ["link_ms", "reach_ms", "handshake_ms"]
+			.into_iter()
+			.zip(&mut stages)
+		{
+			let p50 = (!samples.is_empty()).then(|| percentile(samples, 0.5));
+			measure_ms(row, name, p50);
+		}
+	}
 	measure(&format!("{row}.echo_p50_ms"), ms(percentile(&mut echoes, 0.5)));
 	measure(&format!("{row}.rtt_ms"), ms(rtt));
 	measure(&format!("{row}.throughput_mbit"), mbit(sent, took));
@@ -1064,6 +1085,22 @@ async fn measure_connect(args: Connect) -> Result<ExitCode, Error> {
 	} else {
 		ExitCode::FAILURE
 	})
+}
+
+/// Where a relayed cold connect's time went, from the client's bind
+/// (`bound`) to the connection (`end`): the link (bind to the link up),
+/// the reach (the route's request to the relay's answer) and the
+/// handshake (the first datagram to the server, QUIC and READY, to the
+/// end). On a v2 relay the handshake starts with the request, so the reach
+/// overlaps it; on v1 it follows it. `None`: a stage the link did not see.
+fn relay_stages(stages: Stages, bound: Instant, end: Instant) -> [Option<Duration>; 3] {
+	let at = |stage: Option<std::time::Instant>| stage.map(Instant::from_std);
+	let link = at(stages.up).map(|up| up.saturating_duration_since(bound));
+	let reach = at(stages.asked)
+		.zip(at(stages.routed))
+		.map(|(asked, routed)| routed.saturating_duration_since(asked));
+	let handshake = at(stages.sent).map(|sent| end.saturating_duration_since(sent));
+	[link, reach, handshake]
 }
 
 /// How long `conn` took to move to a direct path (`None`: not within

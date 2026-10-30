@@ -1,16 +1,23 @@
-//! A relay on loopback for tests: a routing-only stand-in for the relay
-//! service (`apps/relay`, `GET /node`), on a plain WebSocket at
-//! `http://127.0.0.1:<port>`.
+//! A relay on loopback for tests.
 //!
-//! It registers nodes by challenge, routes their datagrams and answers
-//! `NoPeer`, as the service does for nodes that keep to the protocol. It has
-//! none of the service's limits, idle routes, queue bounds or TLS: those
-//! are the service's own tests' business (`apps/relay/node_test.go`).
+//! A routing-only stand-in for the relay service (`apps/relay`,
+//! `GET /node`), on a plain WebSocket at `http://127.0.0.1:<port>`, or
+//! behind TLS at `https://127.0.0.1:<port>` ([`Behaviour::tls`]).
+//!
+//! It negotiates `stencil-relay.v2` (or v1 alone, [`Behaviour::v1_only`]),
+//! registers nodes by challenge, handles what a node sends behind its
+//! answer once the answer checks out, routes datagrams (and v2's
+//! peer-addressed ones) and answers `NoPeer`, as the service does for
+//! nodes that keep to the protocol. It has none of the service's limits,
+//! idle routes or queue bounds: those are the service's own tests' business
+//! (`apps/relay/node_test.go`). What it can do that the service does not,
+//! for tests: refuse every proof, be slow toward one node, stall TLS
+//! handshakes ([`Behaviour`]).
 //!
 //! # Example
 //! ```ignore
 //! let relay = LoopbackRelay::start().await?;
-//! let target = RelayTarget::new(relay.url()); // http://127.0.0.1:<port>
+//! let target = relay.target(); // http://127.0.0.1:<port>
 //! relay.disconnect(&node); // the node loses its link
 //! relay.restart().await?; // every node is asked back
 //! ```
@@ -18,10 +25,11 @@
 use std::{
 	collections::HashMap,
 	fmt, io,
+	io::Cursor,
 	net::{Ipv4Addr, SocketAddr},
 	sync::{
 		Arc,
-		atomic::{AtomicU64, Ordering},
+		atomic::{AtomicU64, AtomicUsize, Ordering},
 	},
 	time::{Duration, Instant},
 };
@@ -29,17 +37,21 @@ use std::{
 use bytes::{Bytes, BytesMut};
 use http::{HeaderValue, header::SEC_WEBSOCKET_PROTOCOL};
 use parking_lot::Mutex;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio::{
+	io::{AsyncRead, AsyncReadExt as _, AsyncWrite},
 	net::{TcpListener, TcpStream},
 	sync::watch,
 	task::JoinHandle,
 };
+use tokio_rustls::TlsAcceptor;
 use tokio_websockets::{Limits, Message, ServerBuilder, WebSocketStream};
 
 use crate::{
 	NodeId,
 	relay::{
-		proto::{self, Frame, MAX_MESSAGE, PROTOCOL, Reason},
+		RelayTarget,
+		proto::{self, Frame, MAX_MESSAGE, PROTOCOL, PROTOCOL_V2, Reason},
 		ws,
 	},
 };
@@ -52,6 +64,49 @@ const HANDSHAKE: Duration = Duration::from_secs(10);
 const REPLACED_RETRY: Duration = Duration::from_secs(30);
 /// What one message to a node carries at most.
 const BATCH: usize = 64 << 10;
+/// The longest upgrade request head it reads.
+const HEAD_LIMIT: usize = 8 << 10;
+
+/// How a [`LoopbackRelay`] behaves besides routing
+/// ([`LoopbackRelay::with`]). The default: a v2 relay on a plain
+/// WebSocket.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Behaviour {
+	/// Speak `stencil-relay.v1` alone, as relays deployed before v2 do.
+	pub v1_only:       bool,
+	/// Refuse every node's answer to the challenge (`Closing`, reason
+	/// `protocol`), as the service refuses a wrong one.
+	pub refuse_proofs: bool,
+	/// A slow way from the relay to one node.
+	pub slow:          Option<Slow>,
+	/// Serve TLS with a fresh self-signed certificate
+	/// ([`LoopbackRelay::target`] trusts it), stalling some handshakes.
+	pub tls:           Option<Stalls>,
+}
+
+/// A slow way from the relay to a node ([`Behaviour::slow`]).
+///
+/// What the relay sends it once it registered (its routes, the datagrams
+/// behind them) arrives `by` late, in order. What it sends the relay is not
+/// slowed.
+#[derive(Clone, Copy, Debug)]
+pub struct Slow {
+	/// The node.
+	pub node: NodeId,
+	/// How late.
+	pub by:   Duration,
+}
+
+/// Stalled TLS handshakes ([`Behaviour::tls`]): the first `first`
+/// connections the relay accepts wait `by` before their handshake, as
+/// connections landing on a slow edge do.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Stalls {
+	/// How many of the first connections stall.
+	pub first: usize,
+	/// For how long.
+	pub by:    Duration,
+}
 
 /// A relay serving on `127.0.0.1` until dropped.
 pub struct LoopbackRelay {
@@ -59,8 +114,20 @@ pub struct LoopbackRelay {
 	addr:    SocketAddr,
 	/// The registry now serving (a restart starts a fresh one).
 	hub:     Arc<Hub>,
+	/// How every generation serves.
+	front:   Arc<Front>,
 	/// The accept loop, which hands the listener back when it stops.
 	serving: Option<JoinHandle<TcpListener>>,
+}
+
+/// How every generation of a relay serves.
+struct Front {
+	/// How it behaves.
+	behaviour: Behaviour,
+	/// Its TLS acceptor and certificate, when it serves TLS.
+	tls:       Option<(TlsAcceptor, CertificateDer<'static>)>,
+	/// The connections it accepted so far.
+	accepted:  AtomicUsize,
 }
 
 /// What the accept loop and every link of one generation share.
@@ -84,6 +151,9 @@ struct State {
 	last:  u64,
 }
 
+/// What a link's task sends its node, and when it was queued.
+type Queued = (Instant, Out);
+
 /// One live link.
 struct Entry {
 	/// The node it proved.
@@ -91,7 +161,7 @@ struct Entry {
 	/// Where it came from.
 	observed: SocketAddr,
 	/// What its task sends the node.
-	out:      flume::Sender<Out>,
+	out:      flume::Sender<Queued>,
 	/// Each route's far link and the route's id there.
 	routes:   HashMap<u32, (u64, u32)>,
 	/// The route to each far link.
@@ -109,16 +179,27 @@ enum Out {
 }
 
 impl LoopbackRelay {
-	/// A relay on a fresh loopback port.
+	/// A v2 relay on a plain WebSocket on a fresh loopback port.
 	///
 	/// # Errors
 	/// When the port cannot be bound.
 	pub async fn start() -> io::Result<Self> {
+		Self::with(Behaviour::default()).await
+	}
+
+	/// A relay that behaves as `behaviour` says, on a fresh loopback port.
+	///
+	/// # Errors
+	/// When the port cannot be bound, or no certificate can be made for
+	/// TLS.
+	pub async fn with(behaviour: Behaviour) -> io::Result<Self> {
+		let tls = behaviour.tls.map(|_| tls_front()).transpose()?;
+		let front = Arc::new(Front { behaviour, tls, accepted: AtomicUsize::new(0) });
 		let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
 		let addr = listener.local_addr()?;
 		let hub = Arc::new(Hub::new());
-		let serving = Some(serve(Arc::clone(&hub), listener));
-		Ok(Self { addr, hub, serving })
+		let serving = Some(serve(Arc::clone(&hub), Arc::clone(&front), listener));
+		Ok(Self { addr, hub, front, serving })
 	}
 
 	/// The relay's URL, as a node's `RelayTarget` names it.
@@ -126,7 +207,19 @@ impl LoopbackRelay {
 	/// # Panics
 	/// Never: a socket address is a valid URL authority.
 	pub fn url(&self) -> url::Url {
-		url::Url::parse(&format!("http://{}", self.addr)).expect("a loopback address is a URL host")
+		let scheme = if self.front.tls.is_some() {
+			"https"
+		} else {
+			"http"
+		};
+		url::Url::parse(&format!("{scheme}://{}", self.addr))
+			.expect("a loopback address is a URL host")
+	}
+
+	/// The relay as a node's link targets it: its URL, trusting its
+	/// certificate when it serves TLS.
+	pub fn target(&self) -> RelayTarget {
+		RelayTarget { url: self.url(), ca: self.front.tls.as_ref().map(|(_, cert)| cert.clone()) }
 	}
 
 	/// Where it listens.
@@ -144,6 +237,12 @@ impl LoopbackRelay {
 		self.hub.registrations.load(Ordering::Relaxed)
 	}
 
+	/// How many connections it accepted (TLS ones counted before their
+	/// handshake) since it started.
+	pub fn accepted(&self) -> usize {
+		self.front.accepted.load(Ordering::Relaxed)
+	}
+
 	/// Closes `node`'s link as a restart would (it is asked back at once);
 	/// whether it had one.
 	pub fn disconnect(&self, node: &NodeId) -> bool {
@@ -153,7 +252,7 @@ impl LoopbackRelay {
 		};
 		entry
 			.out
-			.send(Out::Close(Reason::Restarting, Duration::ZERO))
+			.send((Instant::now(), Out::Close(Reason::Restarting, Duration::ZERO)))
 			.is_ok()
 	}
 
@@ -174,7 +273,7 @@ impl LoopbackRelay {
 			tokio::time::sleep(Duration::from_millis(10)).await;
 		}
 		self.hub = Arc::new(Hub::new());
-		self.serving = Some(serve(Arc::clone(&self.hub), listener));
+		self.serving = Some(serve(Arc::clone(&self.hub), Arc::clone(&self.front), listener));
 		Ok(())
 	}
 }
@@ -183,6 +282,7 @@ impl fmt::Debug for LoopbackRelay {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_struct("LoopbackRelay")
 			.field("addr", &self.addr)
+			.field("behaviour", &self.front.behaviour)
 			.field("links", &self.links())
 			.finish_non_exhaustive()
 	}
@@ -215,8 +315,8 @@ impl State {
 		&mut self,
 		node: NodeId,
 		observed: SocketAddr,
-		out: flume::Sender<Out>,
-	) -> (u64, Option<flume::Sender<Out>>) {
+		out: flume::Sender<Queued>,
+	) -> (u64, Option<flume::Sender<Queued>>) {
 		self.last += 1;
 		let link = self.last;
 		let entry =
@@ -233,7 +333,7 @@ impl State {
 	/// Queues `frame` for `link`'s node.
 	fn push(&self, link: u64, frame: Frame<'_>) {
 		if let Some(entry) = self.links.get(&link) {
-			let _ = entry.out.send(Out::Frame(encode(frame)));
+			let _ = entry.out.send((Instant::now(), Out::Frame(encode(frame))));
 		}
 	}
 
@@ -272,6 +372,32 @@ impl State {
 		self.push(near, Frame::Route { peer, route: near_route, observed: far_observed });
 	}
 
+	/// Forwards `datagram`, which `link`'s node sent on `route`, to the
+	/// route's far end; dropped without such a route.
+	fn forward(&self, link: u64, route: u32, datagram: &[u8]) {
+		let far = self
+			.links
+			.get(&link)
+			.and_then(|entry| entry.routes.get(&route));
+		if let Some(&(far, route)) = far {
+			self.push(far, Frame::Recv { route, datagram });
+		}
+	}
+
+	/// Forwards `datagram`, which `link`'s node sent to `peer` (v2's
+	/// send-to), over its route to `peer`'s link; dropped without one.
+	fn send_to(&self, link: u64, peer: NodeId, datagram: &[u8]) {
+		let route = self.nodes.get(&peer).and_then(|far| {
+			self
+				.links
+				.get(&link)
+				.and_then(|entry| entry.by_far.get(far))
+		});
+		if let Some(&route) = route {
+			self.forward(link, route, datagram);
+		}
+	}
+
 	/// Ends `link`'s route `route` (and its far half, telling that node).
 	fn release(&mut self, link: u64, route: u32) {
 		let Some(entry) = self.links.get_mut(&link) else {
@@ -306,9 +432,26 @@ impl State {
 	}
 }
 
+/// A TLS acceptor for `127.0.0.1` with a fresh self-signed certificate,
+/// and the certificate.
+fn tls_front() -> io::Result<(TlsAcceptor, CertificateDer<'static>)> {
+	let minted = rcgen::generate_simple_self_signed(vec![Ipv4Addr::LOCALHOST.to_string()])
+		.map_err(io::Error::other)?;
+	let cert = minted.cert.der().clone();
+	let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(minted.signing_key.serialize_der()));
+	let provider = Arc::new(rustls::crypto::ring::default_provider());
+	let config = rustls::ServerConfig::builder_with_provider(provider)
+		.with_safe_default_protocol_versions()
+		.map_err(io::Error::other)?
+		.with_no_client_auth()
+		.with_single_cert(vec![cert.clone()], key)
+		.map_err(io::Error::other)?;
+	Ok((TlsAcceptor::from(Arc::new(config)), cert))
+}
+
 /// Runs the accept loop on `listener` until `hub` stops, then hands the
 /// listener back.
-fn serve(hub: Arc<Hub>, listener: TcpListener) -> JoinHandle<TcpListener> {
+fn serve(hub: Arc<Hub>, front: Arc<Front>, listener: TcpListener) -> JoinHandle<TcpListener> {
 	tokio::spawn(async move {
 		let mut stop = hub.stop.subscribe();
 		loop {
@@ -318,26 +461,55 @@ fn serve(hub: Arc<Hub>, listener: TcpListener) -> JoinHandle<TcpListener> {
 			};
 			if let Ok((tcp, from)) = accepted {
 				let _ = tcp.set_nodelay(true);
-				tokio::spawn(link(Arc::clone(&hub), tcp, from));
+				tokio::spawn(accept(Arc::clone(&hub), Arc::clone(&front), tcp, from));
 			}
 		}
 		listener
 	})
 }
 
-/// Serves one node's link from `from`: the upgrade, the challenge, then
-/// its frames until it ends.
-async fn link(hub: Arc<Hub>, tcp: TcpStream, from: SocketAddr) {
+/// Serves the connection `tcp` from `from`: TLS first when the relay
+/// serves it (stalled, for the first few), then the link.
+async fn accept(hub: Arc<Hub>, front: Arc<Front>, tcp: TcpStream, from: SocketAddr) {
+	let behaviour = front.behaviour;
+	let Some((acceptor, _)) = &front.tls else {
+		front.accepted.fetch_add(1, Ordering::Relaxed);
+		return link(hub, behaviour, tcp, from).await;
+	};
+	let nth = front.accepted.fetch_add(1, Ordering::Relaxed);
+	if let Some(stalls) = behaviour.tls
+		&& nth < stalls.first
+	{
+		tokio::time::sleep(stalls.by).await;
+	}
+	if let Ok(tls) = acceptor.accept(tcp).await {
+		link(hub, behaviour, tls, from).await;
+	}
+}
+
+/// Serves one node's link on `stream` from `from`: the upgrade, the
+/// challenge, then its frames until it ends.
+async fn link<S>(hub: Arc<Hub>, behaviour: Behaviour, mut stream: S, from: SocketAddr)
+where
+	S: AsyncRead + AsyncWrite + Unpin,
+{
+	let Some((head, protocol)) = upgrade_head(&mut stream, behaviour.v1_only).await else {
+		return;
+	};
+	// The head goes back in front of the stream for the upgrade to read.
+	let (read, write) = tokio::io::split(stream);
+	let stream = tokio::io::join(Cursor::new(head).chain(read), write);
 	let Ok(builder) = ServerBuilder::new()
 		.limits(Limits::default().max_payload_len(Some(MAX_MESSAGE)))
-		.add_header(SEC_WEBSOCKET_PROTOCOL, HeaderValue::from_static(PROTOCOL))
+		.add_header(SEC_WEBSOCKET_PROTOCOL, HeaderValue::from_static(protocol))
 	else {
 		return;
 	};
-	let Ok((_, mut ws)) = builder.accept(tcp).await else {
+	let Ok((_, mut ws)) = builder.accept(stream).await else {
 		return;
 	};
-	let Some(node) = prove(&mut ws).await else {
+	let proved = prove(&mut ws).await.filter(|_| !behaviour.refuse_proofs);
+	let Some(node) = proved else {
 		close(&mut ws, Reason::Protocol, Duration::ZERO).await;
 		return;
 	};
@@ -345,19 +517,79 @@ async fn link(hub: Arc<Hub>, tcp: TcpStream, from: SocketAddr) {
 	let (id, replaced) = hub.state.lock().register(node, from, out);
 	hub.registrations.fetch_add(1, Ordering::Relaxed);
 	if let Some(replaced) = replaced {
-		let _ = replaced.send(Out::Close(Reason::Replaced, REPLACED_RETRY));
+		let _ = replaced.send((Instant::now(), Out::Close(Reason::Replaced, REPLACED_RETRY)));
 	}
+	let queue = match behaviour.slow {
+		Some(slow) if slow.node == node => delayed(queue, slow.by),
+		_ => queue,
+	};
 	if ws::send(&mut ws, Message::binary(encode(Frame::Welcome { observed: from })))
 		.await
 		.is_ok()
 	{
-		carry(&hub, id, &mut ws, &queue).await;
+		carry(&hub, id, protocol == PROTOCOL_V2, &mut ws, &queue).await;
 	}
 	hub.state.lock().remove(id);
 }
 
-/// The node the link's peer proves by answering a fresh challenge.
-async fn prove(ws: &mut WebSocketStream<TcpStream>) -> Option<NodeId> {
+/// The upgrade request's head, read from `stream` through its blank line,
+/// and the subprotocol to answer it with: v2 when offered (unless
+/// `v1_only`), else v1 when offered; `None` for neither.
+async fn upgrade_head<S>(stream: &mut S, v1_only: bool) -> Option<(Vec<u8>, &'static str)>
+where
+	S: AsyncRead + Unpin,
+{
+	let mut head = Vec::with_capacity(512);
+	while !head.ends_with(b"\r\n\r\n") {
+		if head.len() >= HEAD_LIMIT {
+			return None;
+		}
+		head.push(stream.read_u8().await.ok()?);
+	}
+	let text = std::str::from_utf8(&head).ok()?;
+	let offered: Vec<&str> = text
+		.lines()
+		.filter_map(|line| line.split_once(':'))
+		.filter(|(name, _)| {
+			name
+				.trim()
+				.eq_ignore_ascii_case(SEC_WEBSOCKET_PROTOCOL.as_str())
+		})
+		.flat_map(|(_, value)| value.split(','))
+		.map(str::trim)
+		.collect();
+	let protocol = if !v1_only && offered.contains(&PROTOCOL_V2) {
+		PROTOCOL_V2
+	} else if offered.contains(&PROTOCOL) {
+		PROTOCOL
+	} else {
+		return None;
+	};
+	Some((head, protocol))
+}
+
+/// `queue`, each item handed on `by` after it was queued: a slow way to
+/// the node.
+fn delayed(queue: flume::Receiver<Queued>, by: Duration) -> flume::Receiver<Queued> {
+	let (late, delayed) = flume::unbounded();
+	tokio::spawn(async move {
+		while let Ok((at, out)) = queue.recv_async().await {
+			tokio::time::sleep_until(tokio::time::Instant::from_std(at + by)).await;
+			if late.send((at, out)).is_err() {
+				break;
+			}
+		}
+	});
+	delayed
+}
+
+/// The node the link's peer proves by answering a fresh challenge (the
+/// first frame of its first message; the rest of that message is
+/// ignored, as the service ignores it).
+async fn prove<S>(ws: &mut WebSocketStream<S>) -> Option<NodeId>
+where
+	S: AsyncRead + AsyncWrite + Unpin,
+{
 	let mut nonce = [0u8; 32];
 	getrandom::fill(&mut nonce).ok()?;
 	ws::send(ws, Message::binary(encode(Frame::Challenge { nonce })))
@@ -384,13 +616,17 @@ async fn prove(ws: &mut WebSocketStream<TcpStream>) -> Option<NodeId> {
 	}
 }
 
-/// Carries link `id` until it ends: the node's frames in, its queue out.
-async fn carry(
+/// Carries link `id` (speaking v2 when `v2`) until it ends: the node's
+/// frames in, its queue out.
+async fn carry<S>(
 	hub: &Hub,
 	id: u64,
-	ws: &mut WebSocketStream<TcpStream>,
-	queue: &flume::Receiver<Out>,
-) {
+	v2: bool,
+	ws: &mut WebSocketStream<S>,
+	queue: &flume::Receiver<Queued>,
+) where
+	S: AsyncRead + AsyncWrite + Unpin,
+{
 	let mut stop = hub.stop.subscribe();
 	if *stop.borrow_and_update() {
 		close(ws, Reason::Restarting, Duration::ZERO).await;
@@ -415,9 +651,13 @@ async fn carry(
 							false
 						},
 						Ok(Frame::Send { route, datagram }) => {
-							let far = state.links.get(&id).and_then(|entry| entry.routes.get(&route));
-							if let Some(&(far, route)) = far {
-								state.push(far, Frame::Recv { route, datagram });
+							state.forward(id, route, datagram);
+							false
+						},
+						// A frame v1 does not know, on a v1 link.
+						Ok(Frame::SendTo { peer, datagram }) => {
+							if v2 {
+								state.send_to(id, peer, datagram);
 							}
 							false
 						},
@@ -439,7 +679,7 @@ async fn carry(
 				}
 			},
 			out = queue.recv_async() => {
-				let Ok(out) = out else { return };
+				let Ok((_, out)) = out else { return };
 				let mut batch = BytesMut::new();
 				let mut next = Some(out);
 				while let Some(out) = next {
@@ -453,7 +693,11 @@ async fn carry(
 							return;
 						},
 					}
-					next = if batch.len() < BATCH { queue.try_recv().ok() } else { None };
+					next = if batch.len() < BATCH {
+						queue.try_recv().ok().map(|(_, out)| out)
+					} else {
+						None
+					};
 				}
 				if ws::send(ws, Message::binary(batch.freeze())).await.is_err() {
 					return;
@@ -476,7 +720,10 @@ fn encode(frame: Frame<'_>) -> Bytes {
 
 /// Tells the node why its link ends and how long to wait, then closes the
 /// WebSocket; gives up after a second.
-async fn close(ws: &mut WebSocketStream<TcpStream>, reason: Reason, retry_after: Duration) {
+async fn close<S>(ws: &mut WebSocketStream<S>, reason: Reason, retry_after: Duration)
+where
+	S: AsyncRead + AsyncWrite + Unpin,
+{
 	let _ = tokio::time::timeout(Duration::from_secs(1), async {
 		ws::send(ws, Message::binary(encode(Frame::Closing { reason, retry_after }))).await?;
 		ws::send(ws, Message::close(None, "")).await
@@ -489,7 +736,10 @@ mod tests {
 	use tokio_websockets::ClientBuilder;
 
 	use super::*;
-	use crate::relay::{RelayIdentity, proto::PATH};
+	use crate::relay::{
+		RelayIdentity,
+		proto::{OFFER, PATH},
+	};
 
 	/// The first frame of the next message on `link`, owned.
 	async fn next_frame(link: &mut WebSocketStream<TcpStream>) -> Vec<u8> {
@@ -501,21 +751,38 @@ mod tests {
 		message.into_payload().to_vec()
 	}
 
-	/// A plain WebSocket to `relay`, and the challenge it opened with.
-	async fn upgrade(relay: &LoopbackRelay) -> (WebSocketStream<TcpStream>, [u8; 32]) {
+	/// A plain WebSocket to `relay` offering `protocols`, the protocol the
+	/// relay chose, and the challenge it opened with.
+	async fn upgrade_offering(
+		relay: &LoopbackRelay,
+		protocols: &'static str,
+	) -> (WebSocketStream<TcpStream>, String, [u8; 32]) {
 		let tcp = TcpStream::connect(relay.addr()).await.expect("tcp");
-		let (mut link, _) = ClientBuilder::new()
+		let (mut link, response) = ClientBuilder::new()
 			.uri(&format!("ws://{}{PATH}", relay.addr()))
 			.expect("uri")
-			.add_header(SEC_WEBSOCKET_PROTOCOL, HeaderValue::from_static(PROTOCOL))
+			.add_header(SEC_WEBSOCKET_PROTOCOL, HeaderValue::from_static(protocols))
 			.expect("protocol")
 			.connect_on(tcp)
 			.await
 			.expect("upgraded");
+		let chosen = response
+			.headers()
+			.get(SEC_WEBSOCKET_PROTOCOL)
+			.and_then(|chosen| chosen.to_str().ok())
+			.unwrap_or_default()
+			.to_owned();
 		let challenge = next_frame(&mut link).await;
 		let Some(Ok(Frame::Challenge { nonce })) = proto::frames(&challenge).next() else {
 			panic!("a challenge first");
 		};
+		(link, chosen, nonce)
+	}
+
+	/// A plain WebSocket to `relay` as a v1 node, and the challenge it
+	/// opened with.
+	async fn upgrade(relay: &LoopbackRelay) -> (WebSocketStream<TcpStream>, [u8; 32]) {
+		let (link, _, nonce) = upgrade_offering(relay, PROTOCOL).await;
 		(link, nonce)
 	}
 
@@ -569,5 +836,18 @@ mod tests {
 		};
 		assert_eq!(reason, Reason::Protocol, "refused for breaking the protocol");
 		assert_eq!((relay.registrations(), relay.links()), (0, 0));
+	}
+
+	/// The relay picks v2 when a node offers it, v1 for a v1 node, and v1
+	/// alone when it plays a relay deployed before v2.
+	#[tokio::test]
+	async fn the_relay_picks_v2_when_offered() {
+		let relay = LoopbackRelay::start().await.expect("relay");
+		assert_eq!(upgrade_offering(&relay, OFFER).await.1, PROTOCOL_V2);
+		assert_eq!(upgrade_offering(&relay, PROTOCOL).await.1, PROTOCOL);
+		let old = LoopbackRelay::with(Behaviour { v1_only: true, ..Behaviour::default() })
+			.await
+			.expect("relay");
+		assert_eq!(upgrade_offering(&old, OFFER).await.1, PROTOCOL);
 	}
 }

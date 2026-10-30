@@ -1,7 +1,27 @@
 //! What a node and the relay say over their link.
 //!
 //! The link is a
-//! WebSocket (subprotocol [`PROTOCOL`] at [`PATH`]), over TLS in production.
+//! WebSocket at [`PATH`], over TLS in production. A node offers both
+//! subprotocols ([`OFFER`]); the relay's `101` names the one the link speaks,
+//! [`PROTOCOL_V2`] when it knows it, else [`PROTOCOL`] (a relay deployed
+//! before v2). v2 is v1 plus [`Frame::SendTo`].
+//!
+//! On either, the relay opens with [`Frame::Challenge`] and the node answers
+//! with [`Frame::Auth`]. The node need not wait for [`Frame::Welcome`]: the
+//! relay handles the messages the node sends behind its auth, in order, once
+//! the auth checks out (a failed auth is answered with [`Frame::Closing`]),
+//! so a dialing node sends its [`Frame::Connect`] right away. Frames in the
+//! auth's own message, after it, are ignored.
+//!
+//! A route's datagrams go as [`Frame::Send`] on the route's id, which
+//! [`Frame::Route`] tells the node. On a v2 link a node that has sent
+//! [`Frame::Connect`] for a peer may send datagrams to it before that
+//! answer arrives, as [`Frame::SendTo`]: the relay forwards them over the
+//! route the connect made, and drops them when there is none
+//! ([`Frame::NoPeer`] answered the connect). A dial's QUIC `Initial` then
+//! leaves with its connect, a relay round trip sooner than over v1, where
+//! the node holds a peer's first datagrams until the route's answer.
+//!
 //! Each binary message carries one or more frames back to back: a type byte,
 //! the body's length as a little-endian `u16`, the body. A reader skips frame
 //! types it does not know, so later versions can add frames; a body too short
@@ -25,12 +45,19 @@ use bytes::{BufMut, BytesMut};
 use super::RelayIdentity;
 use crate::NodeId;
 
-/// The WebSocket subprotocol both sides speak.
+/// The WebSocket subprotocol of v1, which every relay speaks.
 pub const PROTOCOL: &str = "stencil-relay.v1";
+/// The WebSocket subprotocol of v2: v1 and [`Frame::SendTo`].
+pub const PROTOCOL_V2: &str = "stencil-relay.v2";
+/// What a node offers in its upgrade, the protocol it prefers first.
+pub const OFFER: &str = "stencil-relay.v2, stencil-relay.v1";
 /// The path a node upgrades at.
 pub const PATH: &str = "/node";
 /// The largest datagram a link carries: noq's largest UDP payload.
 pub const MAX_DATAGRAM: usize = 65_527;
+/// The largest datagram a [`Frame::SendTo`] carries: its body holds the
+/// peer too, within a frame's `u16` length.
+pub const MAX_SEND_TO: usize = 65_535 - 32;
 /// The largest WebSocket message either side accepts.
 pub const MAX_MESSAGE: usize = 1 << 20;
 
@@ -51,6 +78,8 @@ mod kind {
 	pub const PING: u8 = 0x04;
 	/// Node → relay: [`super::Frame::Release`].
 	pub const RELEASE: u8 = 0x05;
+	/// Node → relay, v2 links only: [`super::Frame::SendTo`].
+	pub const SEND_TO: u8 = 0x06;
 	/// Relay → node: [`super::Frame::Challenge`].
 	pub const CHALLENGE: u8 = 0x81;
 	/// Relay → node: [`super::Frame::Welcome`].
@@ -145,6 +174,15 @@ pub enum Frame<'a> {
 		/// The route.
 		route: u32,
 	},
+	/// Node → relay, on a v2 link: a datagram for `peer`, over the route
+	/// the node's [`Frame::Connect`] for it made (sent before its
+	/// [`Frame::Route`] arrives; dropped by the relay without a route).
+	SendTo {
+		/// The peer asked for.
+		peer:     NodeId,
+		/// The QUIC datagram (at most [`MAX_SEND_TO`] bytes).
+		datagram: &'a [u8],
+	},
 	/// Relay → node: prove your id over this nonce ([`Frame::Auth`]).
 	Challenge {
 		/// Fresh for this link.
@@ -202,6 +240,7 @@ impl Frame<'_> {
 			Self::Send { .. } => kind::SEND,
 			Self::Ping(_) => kind::PING,
 			Self::Release { .. } => kind::RELEASE,
+			Self::SendTo { .. } => kind::SEND_TO,
 			Self::Challenge { .. } => kind::CHALLENGE,
 			Self::Welcome { .. } => kind::WELCOME,
 			Self::Route { .. } => kind::ROUTE,
@@ -220,6 +259,7 @@ impl Frame<'_> {
 				Self::Auth { .. } => 32 + 64,
 				Self::Connect { .. } | Self::NoPeer { .. } | Self::Challenge { .. } => 32,
 				Self::Send { datagram, .. } | Self::Recv { datagram, .. } => 4 + datagram.len(),
+				Self::SendTo { datagram, .. } => 32 + datagram.len(),
 				Self::Ping(_) | Self::Pong(_) => 8,
 				Self::Release { .. } | Self::Gone { .. } => 4,
 				Self::Welcome { observed } => addr_len(*observed),
@@ -231,8 +271,8 @@ impl Frame<'_> {
 	/// Appends the frame to `out`.
 	///
 	/// # Panics
-	/// When a datagram is longer than [`MAX_DATAGRAM`] (callers drop those
-	/// before they get here).
+	/// When a datagram is longer than [`MAX_DATAGRAM`] ([`MAX_SEND_TO`] for
+	/// [`Frame::SendTo`]; callers keep those from getting here).
 	pub fn encode(&self, out: &mut BytesMut) {
 		let body = self.encoded_len() - HEADER;
 		let body = u16::try_from(body).expect("a frame body within MAX_DATAGRAM fits a u16");
@@ -247,6 +287,10 @@ impl Frame<'_> {
 			Self::Connect { peer } | Self::NoPeer { peer } => out.put_slice(&peer.0),
 			Self::Send { route, datagram } | Self::Recv { route, datagram } => {
 				out.put_u32_le(route);
+				out.put_slice(datagram);
+			},
+			Self::SendTo { peer, datagram } => {
+				out.put_slice(&peer.0);
 				out.put_slice(datagram);
 			},
 			Self::Ping(n) | Self::Pong(n) => out.put_u64_le(n),
@@ -357,6 +401,7 @@ fn decode(kind: u8, body: &[u8]) -> Result<Option<Frame<'_>>, ProtoError> {
 				Frame::Recv { route, datagram }
 			}
 		},
+		kind::SEND_TO => Frame::SendTo { peer: node(body)?, datagram: &body[32..] },
 		kind::PING => Frame::Ping(long(body)?),
 		kind::PONG => Frame::Pong(long(body)?),
 		kind::RELEASE => Frame::Release { route: word(body)? },
@@ -458,6 +503,7 @@ mod tests {
 			Frame::Send { route: 3, datagram },
 			Frame::Ping(u64::MAX),
 			Frame::Release { route: 4 },
+			Frame::SendTo { peer: id, datagram: &datagram[..MAX_SEND_TO] },
 			Frame::Challenge { nonce: [1; 32] },
 			Frame::Welcome { observed: v4 },
 			Frame::Route { peer: id, route: u32::MAX, observed: v6 },
@@ -562,6 +608,9 @@ mod tests {
 			},
 			Frame::Ping(n) => format!("ping n={n}"),
 			Frame::Release { route } => format!("release route={route}"),
+			Frame::SendTo { peer, datagram } => {
+				format!("send-to peer={} datagram={}", hex(&peer.0), hex(datagram))
+			},
 			Frame::Challenge { nonce } => format!("challenge nonce={}", hex(&nonce)),
 			Frame::Welcome { observed } => format!("welcome observed={observed}"),
 			Frame::Route { peer, route, observed } => {
@@ -627,6 +676,7 @@ mod tests {
 				"send" => Frame::Send { route: word("route"), datagram: &datagram },
 				"ping" => Frame::Ping(number("n")),
 				"release" => Frame::Release { route: word("route") },
+				"send-to" => Frame::SendTo { peer: NodeId(array("peer")), datagram: &datagram },
 				"challenge" => Frame::Challenge { nonce: array("nonce") },
 				"welcome" => Frame::Welcome { observed: addr("observed") },
 				"route" => Frame::Route {

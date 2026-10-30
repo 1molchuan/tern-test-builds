@@ -4,7 +4,9 @@
 //!
 //! The link's task dials, carries the link until it breaks, and dials
 //! again ([`live::backoff`]; at once after a link that lived, after the
-//! wait the relay asked for when it closed the link). While it is up, the
+//! wait the relay asked for when it closed a link that lived; a link the
+//! relay closed before its welcome, as for a refused proof, did not live
+//! and backs off as a failed dial does). While it is up, the
 //! node's endpoint sends relayed datagrams through it ([`RelayLink::send`])
 //! and receives what peers sent ([`RelayLink::inbound`]). Each relayed peer
 //! has a synthetic address for the life of the process, so a route that
@@ -16,12 +18,25 @@
 //! still the nodes' QUIC, end-to-end TLS pinned to their ids, so whoever
 //! sees or runs a plain link can drop datagrams but not read them or pass
 //! for a node.
+//!
+//! A dial to a TLS relay races [`DIAL_RACE`] connections and carries on
+//! with the first to finish TLS. The link counts as up once the node's
+//! answer to the relay's challenge is sent: the relay handles what follows
+//! it once the answer checks out, so a dial's `Connect` does not wait a
+//! round trip for the relay's welcome (an answer the relay refuses ends the
+//! link with its reason, which a waiting [`RelayLink::reach`] reports). On
+//! a link that speaks v2 ([`proto::PROTOCOL_V2`]), datagrams to a peer
+//! asked for go before the relay routes it ([`Frame::SendTo`]); on v1 a
+//! few wait for the route.
 
 use std::{
 	collections::HashMap,
 	fmt, io,
 	net::SocketAddr,
-	sync::Arc,
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	},
 	time::{Duration, Instant},
 };
 
@@ -40,7 +55,9 @@ use url::{Host, Url};
 
 use super::{
 	RelayError, RelayIdentity, RelayTarget,
-	proto::{self, Frame, MAX_DATAGRAM, MAX_MESSAGE, PATH, PROTOCOL},
+	proto::{
+		self, Frame, MAX_DATAGRAM, MAX_MESSAGE, MAX_SEND_TO, OFFER, PATH, PROTOCOL, PROTOCOL_V2,
+	},
 	synthetic, ws,
 };
 use crate::{
@@ -49,8 +66,17 @@ use crate::{
 	live,
 };
 
-/// How long dialing the relay may take, from TCP to the relay's welcome.
+/// How long dialing the relay may take, from TCP to the node's answer to
+/// the relay's challenge.
 const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
+/// How many connections a dial to a TLS relay opens at once. The first to
+/// finish TLS carries the link; the next stand by in case its upgrade
+/// fails, and the rest are dropped before they send a byte of HTTP. Behind
+/// Cloudflare a connection's latency is the edge it lands on: from one
+/// client about 40 % of connections finish TLS in 34–48 ms and see ~60 ms
+/// round trips, the rest take 244–537 ms and see 250–700 ms. With three, a
+/// link is slow about one dial in five rather than three in five.
+const DIAL_RACE: usize = 3;
 /// How often an idle link pings the relay.
 const PING_EVERY: Duration = Duration::from_secs(15);
 /// How long a ping may go unanswered before the link counts as dead.
@@ -89,7 +115,7 @@ pub struct Relayed {
 ///
 /// The node runtime makes one at bind when its configuration names a relay
 /// (`Infra::relay`); its endpoint's socket sends through it and the
-/// dialer asks it for a route to a peer ([`RelayLink::reach`]).
+/// dialer asks it for a route to a peer ([`RelayLink::reaching`]).
 #[derive(Clone)]
 pub struct RelayLink {
 	/// What the handles, the socket and the task share.
@@ -137,8 +163,8 @@ struct Shared {
 	out:        Mutex<Out>,
 	/// Wakes the writer.
 	wake:       Notify,
-	/// Whether the link is up.
-	up:         watch::Sender<bool>,
+	/// Whether the link is up, which one it is, and why the last one ended.
+	up:         watch::Sender<LinkState>,
 	/// Each answer to a `Connect`: the peer, and whether it has a route.
 	routed:     broadcast::Sender<(NodeId, bool)>,
 	/// Relayed datagrams for the endpoint.
@@ -151,6 +177,23 @@ struct Shared {
 	last_error: Mutex<Option<RelayError>>,
 	/// The node's address as the relay saw it last.
 	observed:   Mutex<Option<SocketAddr>>,
+	/// When the current (or last) link came up.
+	up_at:      Mutex<Option<Instant>>,
+	/// Whether the relay welcomed the current (or last) link: it took the
+	/// node's proof, so the link lived.
+	welcomed:   AtomicBool,
+}
+
+/// The links as their watchers see them.
+#[derive(Default)]
+struct LinkState {
+	/// Whether a link is up.
+	up:    bool,
+	/// How many links came up so far: the current one's number.
+	links: u64,
+	/// Why the last link that ended did (kept while the next one is up,
+	/// for a watcher that saw neither change).
+	ended: Option<RelayError>,
 }
 
 /// The frames for the writer, and whether they may be added to.
@@ -161,6 +204,8 @@ struct Out {
 	/// Whether the link is up (frames for a link that is not are dropped:
 	/// their route ids would mean nothing to the next link).
 	live: bool,
+	/// Whether the link speaks v2 ([`Frame::SendTo`]).
+	v2:   bool,
 }
 
 /// The relayed peers: their synthetic addresses and routes.
@@ -186,8 +231,132 @@ struct Slot {
 	asked:   Option<Instant>,
 	/// When a datagram last went to it.
 	used:    Instant,
+	/// Whether a `Connect` for it went out on the current link and no
+	/// `NoPeer` answered it: on a v2 link, datagrams may go to it before
+	/// its route ([`Frame::SendTo`]).
+	open:    bool,
 	/// Datagrams sent before it had a route (a few; QUIC resends the rest).
 	waiting: Vec<Bytes>,
+	/// When it passed each stage on the current link (`up` aside).
+	stages:  Stages,
+}
+
+/// When a dial through the relay passed its stages on the current link
+/// ([`RelayLink::stages`]): what a field tool's timings read. `None`: not
+/// yet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stages {
+	/// The link came up: the node's answer to the relay's challenge went.
+	pub up:     Option<Instant>,
+	/// The peer was first asked for (`Connect`).
+	pub asked:  Option<Instant>,
+	/// The relay's route to the peer arrived.
+	pub routed: Option<Instant>,
+	/// The first datagram to the peer went to the relay (a dial's QUIC
+	/// `Initial`): before `routed` on a v2 link, at it on v1.
+	pub sent:   Option<Instant>,
+}
+
+/// A dial's way through the relay to a peer ([`RelayLink::reaching`]): the
+/// address to dial it at, and the relay's answer, which may be still to
+/// come.
+pub struct Reaching {
+	/// The peer's synthetic address.
+	addr:     SocketAddr,
+	/// The peer.
+	peer:     NodeId,
+	/// How long the relay may take to answer.
+	within:   Duration,
+	/// When that runs out.
+	deadline: tokio::time::Instant,
+	/// What waits for the answer; `None` once the relay routed the peer.
+	pending:  Option<Pending>,
+}
+
+/// What a [`Reaching`] waits on for the relay's answer.
+struct Pending {
+	/// The link.
+	shared: Arc<Shared>,
+	/// The answers to `Connect`s.
+	routed: broadcast::Receiver<(NodeId, bool)>,
+	/// The links.
+	up:     watch::Receiver<LinkState>,
+	/// The number of the link the peer was asked for on.
+	link:   u64,
+}
+
+impl fmt::Debug for Reaching {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_struct("Reaching")
+			.field("addr", &self.addr)
+			.field("peer", &self.peer)
+			.field("routed", &self.pending.is_none())
+			.finish_non_exhaustive()
+	}
+}
+
+impl Reaching {
+	/// The peer's synthetic address: dial it now.
+	pub const fn addr(&self) -> SocketAddr {
+		self.addr
+	}
+
+	/// Why the relay will not carry the dial: [`RelayError::NoPeer`] when the
+	/// peer has no link to it, the link's error when the link ends first,
+	/// [`RelayError::Timeout`] when the relay does not answer in time. Never
+	/// resolves once the relay routed the peer: race it against the
+	/// handshake.
+	pub async fn refusal(mut self) -> RelayError {
+		match self.answer().await {
+			Ok(()) => std::future::pending().await,
+			Err(error) => error,
+		}
+	}
+
+	/// Waits for the relay's answer: `Ok` once it routes the peer.
+	async fn answer(&mut self) -> Result<(), RelayError> {
+		let Some(Pending { shared, routed, up, link }) = &mut self.pending else {
+			return Ok(());
+		};
+		let peer = self.peer;
+		let answer = loop {
+			tokio::select! {
+				() = tokio::time::sleep_until(self.deadline) => break Err(RelayError::Timeout(self.within)),
+				answered = routed.recv() => match answered {
+					Ok((answered, has_route)) if answered == peer => {
+						break if has_route { Ok(()) } else { Err(RelayError::NoPeer(peer)) };
+					},
+					Ok(_) => {},
+					Err(broadcast::error::RecvError::Lagged(_)) => {
+						let has_route = shared
+							.table
+							.lock()
+							.peers
+							.get(&peer)
+							.is_some_and(|slot| slot.route.is_some());
+						if has_route {
+							break Ok(());
+						}
+					},
+					Err(broadcast::error::RecvError::Closed) => break Err(RelayError::Ended),
+				},
+				why = ended(up, *link) => break Err(why),
+			}
+		};
+		if answer.is_ok() {
+			self.pending = None;
+		}
+		answer
+	}
+}
+
+/// Why link number `link` ended, once it has: the reason of the last link
+/// that ended ([`RelayError::Ended`] without one).
+async fn ended(up: &mut watch::Receiver<LinkState>, link: u64) -> RelayError {
+	match up.wait_for(|state| !state.up || state.links != link).await {
+		Ok(state) => state.ended.clone().unwrap_or(RelayError::Ended),
+		Err(_) => RelayError::Ended,
+	}
 }
 
 impl Table {
@@ -198,16 +367,62 @@ impl Table {
 			*count += 1;
 			let addr = synthetic(v6, *count);
 			addrs.insert(addr, peer);
-			Slot { addr, route: None, asked: None, used: now, waiting: Vec::new() }
+			Slot {
+				addr,
+				route: None,
+				asked: None,
+				used: now,
+				open: false,
+				waiting: Vec::new(),
+				stages: Stages::default(),
+			}
 		})
 	}
 
-	/// Forgets every route (the link they were on ended).
+	/// Forgets every route and what was asked for (the link they were on
+	/// ended).
 	fn forget_routes(&mut self) {
 		self.routes.clear();
 		for slot in self.peers.values_mut() {
 			slot.route = None;
+			slot.asked = None;
+			slot.open = false;
 		}
+	}
+}
+
+impl Slot {
+	/// Asks the relay for a route to `peer` (this slot's) on the link `out`
+	/// queues for; whether the `Connect` was queued (not while the link is
+	/// down or its queue full).
+	fn ask(&mut self, peer: NodeId, out: &mut Out, now: Instant) -> bool {
+		self.asked = Some(now);
+		if !out.push(Frame::Connect { peer }) {
+			return false;
+		}
+		self.open = true;
+		self.stages.asked.get_or_insert(now);
+		true
+	}
+
+	/// Queues `datagram` for `peer` (this slot's): on its route; else,
+	/// asked for on a v2 link, addressed to the peer; else held (a few)
+	/// for the route. Whether a frame was queued.
+	fn carry(&mut self, peer: NodeId, datagram: &[u8], out: &mut Out, now: Instant) -> bool {
+		let queued = if let Some(route) = self.route {
+			datagram.len() <= MAX_DATAGRAM && out.push(Frame::Send { route, datagram })
+		} else if out.v2 && self.open && datagram.len() <= MAX_SEND_TO {
+			out.push(Frame::SendTo { peer, datagram })
+		} else {
+			if self.waiting.len() < WAITING && datagram.len() <= MAX_DATAGRAM {
+				self.waiting.push(Bytes::copy_from_slice(datagram));
+			}
+			false
+		};
+		if queued {
+			self.stages.sent.get_or_insert(now);
+		}
+		queued
 	}
 }
 
@@ -250,13 +465,15 @@ impl RelayLink {
 			table: Mutex::default(),
 			out: Mutex::default(),
 			wake: Notify::new(),
-			up: watch::channel(false).0,
+			up: watch::channel(LinkState::default()).0,
 			routed: broadcast::channel(64).0,
 			inbound_tx,
 			inbound_rx,
 			check: Notify::new(),
 			last_error: Mutex::new(None),
 			observed: Mutex::new(None),
+			up_at: Mutex::new(None),
+			welcomed: AtomicBool::new(false),
 		});
 		let task = tokio::spawn(run(Arc::clone(&shared)));
 		Ok(Self { shared, task: Arc::new(Task(task)) })
@@ -270,7 +487,7 @@ impl RelayLink {
 
 	/// Whether the link is up now.
 	pub fn is_up(&self) -> bool {
-		*self.shared.up.borrow()
+		self.shared.up.borrow().up
 	}
 
 	/// The node's address as the relay saw it on the last link.
@@ -285,20 +502,37 @@ impl RelayLink {
 
 	/// The synthetic address to dial `peer` at through the relay, once the
 	/// relay routes to it: waits (at most `within`) for the link to be up
-	/// and for the relay's answer.
+	/// and for the relay's answer. What a check of the peer's link wants; a
+	/// dial wants [`RelayLink::reaching`].
 	///
 	/// # Errors
-	/// [`RelayError::NoPeer`] when the peer has no link to the relay;
-	/// the link's last error, or [`RelayError::Timeout`], when the link is
-	/// not up within `within`.
+	/// [`RelayError::NoPeer`] when the peer has no link to the relay; the
+	/// link's error when it is not up within `within` or ends first (a
+	/// refused challenge answer: [`RelayError::Closed`]);
+	/// [`RelayError::Timeout`] when the relay does not answer in time.
 	pub async fn reach(&self, peer: NodeId, within: Duration) -> Result<SocketAddr, RelayError> {
+		let mut reaching = self.reaching(peer, within).await?;
+		reaching.answer().await?;
+		Ok(reaching.addr)
+	}
+
+	/// A dial's way to `peer` through the relay: waits (at most `within`)
+	/// for the link to be up and asks the relay for a route. On a v2 link it
+	/// returns at once, and the dial's datagrams go with the request; on v1
+	/// it waits for the route, as [`RelayLink::reach`] does. Race the
+	/// handshake to [`Reaching::addr`] against [`Reaching::refusal`].
+	///
+	/// # Errors
+	/// As [`RelayLink::reach`]'s; on a v2 link only the link's.
+	pub async fn reaching(&self, peer: NodeId, within: Duration) -> Result<Reaching, RelayError> {
 		let shared = &self.shared;
 		let deadline = tokio::time::Instant::now() + within;
 		let mut up = shared.up.subscribe();
-		let up_now = tokio::time::timeout_at(deadline, up.wait_for(|up| *up))
+		let link = tokio::time::timeout_at(deadline, up.wait_for(|state| state.up))
 			.await
-			.is_ok_and(|up| up.is_ok());
-		if !up_now {
+			.ok()
+			.and_then(|state| state.ok().map(|state| state.links));
+		let Some(link) = link else {
 			return Err(
 				shared
 					.last_error
@@ -306,43 +540,40 @@ impl RelayLink {
 					.clone()
 					.unwrap_or(RelayError::Timeout(within)),
 			);
-		}
-		let mut routed = shared.routed.subscribe();
+		};
+		let routed = shared.routed.subscribe();
 		let now = Instant::now();
-		let addr = {
+		let (addr, early) = {
 			let mut table = shared.table.lock();
 			let slot = table.slot(peer, shared.v6, now);
 			if slot.route.is_some() {
-				return Ok(slot.addr);
+				return Ok(Reaching { addr: slot.addr, peer, within, deadline, pending: None });
 			}
-			slot.asked = Some(now);
-			slot.addr
+			let mut out = shared.out.lock();
+			slot.ask(peer, &mut out, now);
+			(slot.addr, out.v2)
 		};
-		shared.push(Frame::Connect { peer });
-		loop {
-			match tokio::time::timeout_at(deadline, routed.recv()).await {
-				Err(_) => return Err(RelayError::Timeout(within)),
-				Ok(Ok((answered, routed))) if answered == peer => {
-					return if routed {
-						Ok(addr)
-					} else {
-						Err(RelayError::NoPeer(peer))
-					};
-				},
-				Ok(Ok(_)) => {},
-				Ok(Err(broadcast::error::RecvError::Lagged(_))) => {
-					let table = shared.table.lock();
-					if table
-						.peers
-						.get(&peer)
-						.is_some_and(|slot| slot.route.is_some())
-					{
-						return Ok(addr);
-					}
-				},
-				Ok(Err(broadcast::error::RecvError::Closed)) => return Err(RelayError::Ended),
-			}
+		shared.wake.notify_one();
+		let pending = Pending { shared: Arc::clone(shared), routed, up, link };
+		let mut reaching = Reaching { addr, peer, within, deadline, pending: Some(pending) };
+		if !early {
+			reaching.answer().await?;
 		}
+		Ok(reaching)
+	}
+
+	/// When the link and a dial to `peer` through it passed their stages
+	/// (all `None` but `up` for a peer never dialed).
+	pub fn stages(&self, peer: NodeId) -> Stages {
+		let shared = &self.shared;
+		let mut stages = shared
+			.table
+			.lock()
+			.peers
+			.get(&peer)
+			.map_or_default(|slot| slot.stages);
+		stages.up = *shared.up_at.lock();
+		stages
 	}
 
 	/// The relayed peer behind synthetic address `addr`.
@@ -360,8 +591,9 @@ impl RelayLink {
 	/// Sends `contents` (datagrams of `segment` bytes each, the last
 	/// shorter; `None`: one datagram) to the relayed peer at synthetic
 	/// address `to`. Dropped, as UDP would drop them, when the link is
-	/// down or its queue full; held (a few) while the peer has no route
-	/// yet, which is asked for.
+	/// down or its queue full. A peer without a route yet is asked for;
+	/// its datagrams go ahead of the route on a v2 link, and a few wait for
+	/// it on v1.
 	pub(crate) fn send(&self, to: SocketAddr, contents: &[u8], segment: Option<usize>) {
 		let shared = &self.shared;
 		let to = SocketAddr::new(to.ip().to_canonical(), to.port());
@@ -375,29 +607,21 @@ impl RelayLink {
 			return;
 		};
 		slot.used = now;
-		if let Some(route) = slot.route {
-			let mut out = shared.out.lock();
-			for datagram in contents.chunks(size).filter(|d| d.len() <= MAX_DATAGRAM) {
-				out.push(Frame::Send { route, datagram });
-			}
-			drop((out, table));
-			shared.wake.notify_one();
-			return;
+		let mut out = shared.out.lock();
+		let mut queued = false;
+		if slot.route.is_none()
+			&& slot
+				.asked
+				.is_none_or(|asked| now.duration_since(asked) >= ASK_AGAIN)
+		{
+			queued |= slot.ask(peer, &mut out, now);
 		}
 		for datagram in contents.chunks(size) {
-			if slot.waiting.len() < WAITING && datagram.len() <= MAX_DATAGRAM {
-				slot.waiting.push(Bytes::copy_from_slice(datagram));
-			}
+			queued |= slot.carry(peer, datagram, &mut out, now);
 		}
-		let ask = slot
-			.asked
-			.is_none_or(|asked| now.duration_since(asked) >= ASK_AGAIN);
-		if ask {
-			slot.asked = Some(now);
-		}
-		drop(table);
-		if ask {
-			shared.push(Frame::Connect { peer });
+		drop((out, table));
+		if queued {
+			shared.wake.notify_one();
 		}
 	}
 
@@ -415,77 +639,89 @@ impl Shared {
 		}
 	}
 
-	/// The link came up: frames may be queued, every old route is
-	/// forgotten, and recent peers are asked for again.
-	fn came_up(&self) {
+	/// The link came up, speaking v2 when `v2`: frames may be queued, every
+	/// old route is forgotten, and recent peers are asked for again (on v2,
+	/// what waited for them goes along).
+	fn came_up(&self, v2: bool) {
 		let now = Instant::now();
-		let again: Vec<NodeId> = {
+		*self.up_at.lock() = Some(now);
+		self.welcomed.store(false, Ordering::Relaxed);
+		{
 			let mut table = self.table.lock();
 			table.forget_routes();
-			table
-				.peers
-				.iter_mut()
-				.filter(|(_, slot)| !slot.waiting.is_empty() || now.duration_since(slot.used) < RECENT)
-				.map(|(peer, slot)| {
-					slot.asked = Some(now);
-					*peer
-				})
-				.collect()
-		};
-		{
 			let mut out = self.out.lock();
 			out.buf.clear();
 			out.live = true;
-			for peer in again {
-				out.push(Frame::Connect { peer });
+			out.v2 = v2;
+			for (&peer, slot) in &mut table.peers {
+				slot.stages = Stages::default();
+				if slot.waiting.is_empty() && now.duration_since(slot.used) >= RECENT {
+					continue;
+				}
+				if slot.ask(peer, &mut out, now) && v2 {
+					for datagram in std::mem::take(&mut slot.waiting) {
+						slot.carry(peer, &datagram, &mut out, now);
+					}
+				}
 			}
 		}
 		self.wake.notify_one();
-		self.up.send_replace(true);
+		self.up.send_modify(|state| {
+			state.up = true;
+			state.links += 1;
+		});
 	}
 
-	/// The link went down: nothing more is queued, and its routes are gone.
-	fn went_down(&self) {
+	/// The link went down for `why`: nothing more is queued, and its routes
+	/// are gone.
+	fn went_down(&self, why: RelayError) {
 		{
 			let mut out = self.out.lock();
 			out.live = false;
 			out.buf.clear();
 		}
 		self.table.lock().forget_routes();
-		self.up.send_replace(false);
+		self.up.send_modify(|state| {
+			state.up = false;
+			state.ended = Some(why);
+		});
 	}
 
 	/// The relay routes `peer` on `route`: sends what waited for it, and
 	/// tells whoever asked.
 	fn routed(&self, peer: NodeId, route: u32) {
 		let now = Instant::now();
-		let waiting = {
+		let queued = {
 			let mut table = self.table.lock();
 			let slot = table.slot(peer, self.v6, now);
 			let old = slot.route.replace(route);
+			slot.stages.routed.get_or_insert(now);
 			let addr = slot.addr;
-			let waiting = std::mem::take(&mut slot.waiting);
+			let mut queued = false;
+			if !slot.waiting.is_empty() {
+				let mut out = self.out.lock();
+				for datagram in std::mem::take(&mut slot.waiting) {
+					queued |= slot.carry(peer, &datagram, &mut out, now);
+				}
+			}
 			if let Some(old) = old {
 				table.routes.remove(&old);
 			}
 			table.routes.insert(route, (peer, addr));
-			waiting
+			queued
 		};
-		if !waiting.is_empty() {
-			let mut out = self.out.lock();
-			for datagram in &waiting {
-				out.push(Frame::Send { route, datagram });
-			}
-			drop(out);
+		if queued {
 			self.wake.notify_one();
 		}
 		let _ = self.routed.send((peer, true));
 	}
 
-	/// The relay has no link for `peer`: what waited for it is dropped.
+	/// The relay has no link for `peer`: what waited for it is dropped, and
+	/// nothing more goes to it until it is asked for again.
 	fn no_peer(&self, peer: NodeId) {
 		if let Some(slot) = self.table.lock().peers.get_mut(&peer) {
 			slot.waiting.clear();
+			slot.open = false;
 		}
 		let _ = self.routed.send((peer, false));
 	}
@@ -500,6 +736,7 @@ impl Shared {
 		{
 			slot.route = None;
 			slot.asked = None;
+			slot.open = false;
 		}
 	}
 
@@ -520,11 +757,15 @@ impl Shared {
 				Frame::NoPeer { peer } => self.no_peer(peer),
 				Frame::Gone { route } => self.gone(route),
 				Frame::Pong(n) => pong = Some(n),
+				Frame::Welcome { observed } => {
+					*self.observed.lock() = Some(observed);
+					self.welcomed.store(true, Ordering::Relaxed);
+				},
 				Frame::Closing { reason, retry_after } => {
 					return Err(RelayError::Closed { reason: reason.into(), retry_after });
 				},
-				// A challenge or welcome on a link already up, or frames only
-				// nodes send: nothing to do.
+				// A challenge on a link already up, or frames only nodes
+				// send: nothing to do.
 				_ => {},
 			}
 		}
@@ -541,26 +782,26 @@ async fn run(shared: Arc<Shared>) {
 			.await
 			.unwrap_or(Err(RelayError::Timeout(DIAL_TIMEOUT)));
 		let wait = match dialed {
-			Ok((link, observed)) => {
-				*shared.observed.lock() = Some(observed);
+			Ok((link, v2)) => {
 				*shared.last_error.lock() = None;
 				let began = Instant::now();
-				let ended = carry(&shared, link).await;
-				shared.went_down();
-				tracing::debug!(error = %ended, relay = %shared.target.url, "the relay link ended");
-				failures = if began.elapsed() < SHORT_LIVED {
-					failures + 1
-				} else {
+				let ended = carry(&shared, link, v2).await;
+				let welcomed = shared.welcomed.load(Ordering::Relaxed);
+				tracing::debug!(error = %ended, welcomed, relay = %shared.target.url, "the relay link ended");
+				failures = if welcomed && began.elapsed() >= SHORT_LIVED {
 					0
+				} else {
+					failures + 1
 				};
-				let wait = redial_after(&ended, failures);
-				*shared.last_error.lock() = Some(ended);
+				let wait = redial_after(&ended, failures, welcomed);
+				*shared.last_error.lock() = Some(ended.clone());
+				shared.went_down(ended);
 				wait
 			},
 			Err(error) => {
 				failures += 1;
 				tracing::debug!(error = %error, relay = %shared.target.url, "cannot reach the relay");
-				let wait = redial_after(&error, failures);
+				let wait = redial_after(&error, failures, false);
 				*shared.last_error.lock() = Some(error);
 				wait
 			},
@@ -570,12 +811,17 @@ async fn run(shared: Arc<Shared>) {
 }
 
 /// How long to wait before dialing again after `error`, the `failures`th
-/// in a row: what the relay asked for when it closed the link, else
-/// [`live::backoff`].
-fn redial_after(error: &RelayError, failures: u32) -> Duration {
+/// in a row, on a link that lived (the relay welcomed it) or not: what the
+/// relay asked for when it closed a link that lived, else
+/// [`live::backoff`], or longer when the relay asked for longer. A relay
+/// that refuses the node's proof (retry 0) is redialed with backoff, not
+/// in a loop.
+fn redial_after(error: &RelayError, failures: u32, lived: bool) -> Duration {
+	let backoff = live::backoff(failures + 1);
 	match error {
-		RelayError::Closed { retry_after, .. } => *retry_after,
-		_ => live::backoff(failures + 1),
+		RelayError::Closed { retry_after, .. } if lived => *retry_after,
+		RelayError::Closed { retry_after, .. } => (*retry_after).max(backoff),
+		_ => backoff,
 	}
 }
 
@@ -631,23 +877,84 @@ pub(super) async fn open(
 	Ok((MaybeTlsStream::Rustls(tls), authority))
 }
 
-/// The relay's link, up: the stream to the relay ([`open`]), the
-/// WebSocket upgrade, the answer to the relay's challenge, and its
-/// welcome; with the node's address as the relay saw it.
-async fn dial(shared: &Shared) -> Result<(WebSocketStream<Stream>, SocketAddr), RelayError> {
-	let (stream, authority) = open(&shared.target, shared.tls.as_ref(), &shared.proxy).await?;
+/// The relay's link, up: a stream to the relay ([`open`]; the first of
+/// [`DIAL_RACE`] to finish TLS to a TLS relay), then [`link_up`]; with
+/// whether the link speaks v2. When the upgrade or the challenge fails on
+/// that stream, the next one the race opened takes over, unless the relay
+/// itself refused ([`refused`]); the rest are dropped unused. Without a
+/// stream that gets there, the first failure.
+async fn dial(shared: &Shared) -> Result<(WebSocketStream<Stream>, bool), RelayError> {
+	let racers = if shared.tls.is_some() { DIAL_RACE } else { 1 };
+	let mut race = tokio::task::JoinSet::new();
+	for _ in 0..racers {
+		let target = shared.target.clone();
+		let tls = shared.tls.clone();
+		let proxy = shared.proxy.clone();
+		race.spawn(async move { open(&target, tls.as_ref(), &proxy).await });
+	}
+	let mut first = None;
+	while let Some(opened) = race.join_next().await {
+		let error = match opened.unwrap_or(Err(RelayError::Ended)) {
+			Ok((stream, authority)) => match link_up(shared, stream, &authority).await {
+				Ok(up) => return Ok(up),
+				Err(error) if refused(&error) => return Err(error),
+				Err(error) => error,
+			},
+			Err(error) => error,
+		};
+		first.get_or_insert(error);
+	}
+	Err(first.unwrap_or(RelayError::Ended))
+}
+
+/// Whether `error` is the relay's own answer, which another connection
+/// would get too: its `Closing`, or a 4xx to the upgrade.
+fn refused(error: &RelayError) -> bool {
+	match error {
+		RelayError::Closed { .. } => true,
+		RelayError::Upgrade(error) => matches!(
+			**error,
+			tokio_websockets::Error::Upgrade(tokio_websockets::upgrade::Error::DidNotSwitchProtocols(
+				400..=499
+			))
+		),
+		_ => false,
+	}
+}
+
+/// The WebSocket upgrade on `stream` to the relay at `authority`, offering
+/// v2 and v1 ([`OFFER`]), and the node's answer to the relay's challenge:
+/// the link, up, and whether the relay chose v2. The relay's welcome, and
+/// its refusal of the answer, come to [`carry`].
+async fn link_up(
+	shared: &Shared,
+	stream: Stream,
+	authority: &str,
+) -> Result<(WebSocketStream<Stream>, bool), RelayError> {
 	let bad = || RelayError::BadUrl(shared.target.url.clone());
 	let upgrade = |error| RelayError::Upgrade(Arc::new(error));
 	let scheme = if shared.tls.is_some() { "wss" } else { "ws" };
-	let (mut link, _) = ClientBuilder::new()
+	let (mut link, response) = ClientBuilder::new()
 		.uri(&format!("{scheme}://{authority}{PATH}"))
 		.map_err(|_| bad())?
 		.limits(Limits::default().max_payload_len(Some(MAX_MESSAGE)))
-		.add_header(SEC_WEBSOCKET_PROTOCOL, HeaderValue::from_static(PROTOCOL))
+		.add_header(SEC_WEBSOCKET_PROTOCOL, HeaderValue::from_static(OFFER))
 		.map_err(upgrade)?
 		.connect_on(stream)
 		.await
 		.map_err(upgrade)?;
+	let chosen = response
+		.headers()
+		.get(SEC_WEBSOCKET_PROTOCOL)
+		.map(HeaderValue::as_bytes);
+	let v2 = match chosen {
+		Some(chosen) if chosen == PROTOCOL_V2.as_bytes() => true,
+		Some(chosen) if chosen == PROTOCOL.as_bytes() => false,
+		_ => {
+			tracing::debug!(relay = %shared.target.url, "the relay chose no protocol it was offered; speaking v1");
+			false
+		},
+	};
 	loop {
 		let message = ws::next(&mut link)
 			.await
@@ -661,7 +968,6 @@ async fn dial(shared: &Shared) -> Result<(WebSocketStream<Stream>, SocketAddr), 
 		}
 		let payload = message.into_payload();
 		match proto::frames(&payload).next() {
-			Some(Ok(Frame::Welcome { observed })) => return Ok((link, observed)),
 			Some(Ok(Frame::Challenge { nonce })) => {
 				let sig = proto::challenge_proof(&shared.identity, &nonce);
 				let mut answer = BytesMut::new();
@@ -669,6 +975,7 @@ async fn dial(shared: &Shared) -> Result<(WebSocketStream<Stream>, SocketAddr), 
 				ws::send(&mut link, Message::binary(answer.freeze()))
 					.await
 					.map_err(|error| RelayError::Broken(Arc::new(error)))?;
+				return Ok((link, v2));
 			},
 			Some(Ok(Frame::Closing { reason, retry_after })) => {
 				return Err(RelayError::Closed { reason: reason.into(), retry_after });
@@ -679,12 +986,12 @@ async fn dial(shared: &Shared) -> Result<(WebSocketStream<Stream>, SocketAddr), 
 	}
 }
 
-/// Carries the link until it ends, and why it did.
-async fn carry<S>(shared: &Shared, mut link: WebSocketStream<S>) -> RelayError
+/// Carries the link (speaking v2 when `v2`) until it ends, and why it did.
+async fn carry<S>(shared: &Shared, mut link: WebSocketStream<S>, v2: bool) -> RelayError
 where
 	S: AsyncRead + AsyncWrite + Unpin,
 {
-	shared.came_up();
+	shared.came_up(v2);
 	let mut pinged: u64 = 0;
 	let mut next_ping = Instant::now() + PING_EVERY;
 	let mut pong_due: Option<(u64, Instant)> = None;
