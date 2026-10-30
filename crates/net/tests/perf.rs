@@ -213,10 +213,7 @@ mod relay {
 		let key = NodeKey::generate_ephemeral().expect("a key");
 		let book = Arc::new(StaticBook::default());
 		let mut config = support::config(key, vec![BENCH], book, Arc::new(AllowAll), LOOPBACK);
-		config.infra = Infra {
-			relay: Some(RelayTarget { url: relay.url(), ca: Some(relay.cert().clone()) }),
-			proxy: ProxyMode::Off,
-		};
+		config.infra = Infra { relay: Some(RelayTarget::new(relay.url())), proxy: ProxyMode::Off };
 		Net::bind(config).expect("a node binds")
 	}
 
@@ -232,7 +229,7 @@ mod relay {
 		);
 		let dialing = node(&relay);
 		timeout(WAIT, async {
-			while relay.relay().metrics().links < 2 {
+			while relay.links() < 2 {
 				tokio::time::sleep(Duration::from_millis(10)).await;
 			}
 		})

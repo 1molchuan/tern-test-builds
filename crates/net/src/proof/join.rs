@@ -728,7 +728,7 @@ mod tests {
 
 	/// The plan's relayed case: two nodes that only the relay on loopback
 	/// connects (no internet), the device's key proven end to end.
-	#[cfg(all(feature = "server", feature = "relay-server"))]
+	#[cfg(feature = "testing")]
 	#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 	async fn a_device_with_an_authorized_key_joins_through_the_relay() {
 		use crate::{
@@ -739,15 +739,13 @@ mod tests {
 		};
 
 		let relay = LoopbackRelay::start().await.expect("the relay starts");
-		let target_of =
-			|relay: &LoopbackRelay| RelayTarget { url: relay.url(), ca: Some(relay.cert().clone()) };
 		let mut nodes = Vec::new();
 		for _ in 0..2 {
 			let key = NodeKey::generate_ephemeral().expect("a key");
 			let book = Arc::new(StaticBook::default());
 			let mut config = NetConfig::new(key, vec![ALPN], book, Arc::new(AllowAll));
 			config.direct = Some(SocketAddr::from(([127, 0, 0, 1], 0)));
-			config.infra = Infra { relay: Some(target_of(&relay)), proxy: ProxyMode::Off };
+			config.infra = Infra { relay: Some(RelayTarget::new(relay.url())), proxy: ProxyMode::Off };
 			nodes.push(Net::bind(config).expect("a node binds"));
 		}
 		let (dialing, serving) = (&nodes[0], &nodes[1]);
@@ -755,7 +753,7 @@ mod tests {
 			.listen(ALPN, ProtocolOpts::default())
 			.expect("listen");
 		tokio::time::timeout(WAIT, async {
-			while relay.relay().metrics().links < 2 {
+			while relay.links() < 2 {
 				tokio::time::sleep(Duration::from_millis(10)).await;
 			}
 		})

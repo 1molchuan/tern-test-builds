@@ -2,7 +2,8 @@
 //!
 //! Each node
 //! keeps one link to its relay ([`RelayLink`]): a WebSocket over TLS on TCP
-//! 443, through an HTTP proxy when the network has one. The relay knows
+//! 443 (plain for an `http://` test relay), through an HTTP proxy when the
+//! network has one. The relay knows
 //! nodes only by the id they proved on their link; it forwards opaque QUIC
 //! datagrams between two nodes that asked for a route, and the nodes' own
 //! TLS (mutual, by node key) runs end to end over it. What the two say:
@@ -12,16 +13,13 @@
 //! relayed peer has a synthetic socket address ([`is_relayed`]) that the
 //! endpoint's socket hands to the link instead of the network.
 //!
-//! The relay's core (`server`, feature `relay-server`) is what the
-//! `stencil-relay` binary serves and what `testing::relay` runs on
-//! loopback.
+//! The relay itself is a Go service (`apps/relay`, route `/node`);
+//! `testing::relay` is a routing-only stand-in for tests.
 
 pub mod diag;
 mod link;
 mod mux;
 pub(crate) mod proto;
-#[cfg(feature = "relay-server")]
-pub mod server;
 pub(crate) mod ws;
 
 use std::{
@@ -164,7 +162,9 @@ const SYNTHETIC_PORT: u16 = 1;
 /// Where a node's relay is, and what certificate it must present.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RelayTarget {
-	/// The relay's URL: `https://host[:port]` (443 by default).
+	/// The relay's URL: `https://host[:port]` (443 by default); an
+	/// `http://` one (a test relay) gets a plain link. The link goes to
+	/// the URL's host at the path `/node`, whatever path the URL names.
 	pub url: Url,
 	/// A certificate to trust for it instead of the system's roots (a test
 	/// relay's self-signed one); `None`: the OS trust store, which also
@@ -189,8 +189,8 @@ pub enum RelayError {
 	/// A way through the relay was dialed without the node it is to.
 	#[error("a relay way needs the id of the node to reach")]
 	NoId,
-	/// The relay URL is not `https://host[:port]`.
-	#[error("the relay URL {0} is not https://host[:port]")]
+	/// The relay URL is not `https://host[:port]` (or `http://`).
+	#[error("the relay URL {0} is not https://host[:port] (or http:// for a test relay)")]
 	BadUrl(Url),
 	/// The proxy the environment names cannot carry the link.
 	#[error("the proxy setting cannot be used")]

@@ -1544,7 +1544,7 @@ mod host {
 			assert!(check.detail.contains("unknown issuer"), "{check}");
 			assert_eq!(check.fix.as_deref(), Some(diag::TRUST_HINT));
 			let unreachable = RelayError::Unreachable {
-				at:    String::from("relay.stencil.so:443"),
+				at:    String::from("my.omp.sh:443"),
 				error: Arc::new(io::Error::from(io::ErrorKind::ConnectionRefused)),
 			};
 			let check = relay_check(&infra, &Err(unreachable), true);

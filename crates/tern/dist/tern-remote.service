@@ -1,5 +1,5 @@
 # Tern's remote service: logs clients in as local users and serves their
-# session daemons over QUIC (UDP 8376, and Stencil's relay, relay.stencil.so, for
+# session daemons over QUIC (UDP 8376, and Stencil's relay, my.omp.sh, for
 # clients that reach it by endpoint id where UDP 8376 is not reachable).
 # Written by `tern remote install`; who may log in is the policy's
 # access.toml in its state directory. A stop or restart (SIGTERM) tells

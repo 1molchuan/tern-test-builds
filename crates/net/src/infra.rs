@@ -8,12 +8,12 @@ use url::Url;
 
 use crate::relay::RelayTarget;
 
-/// Stencil's relay ([`Infra::stencil`]).
+/// Stencil's relay ([`Infra::stencil`]): the node route (`/node`) of the
+/// omp relay service (`apps/relay`).
 ///
-/// Pending Can's deployment: the
-/// name is decided, the host is not up yet, so a node on the default
-/// configuration keeps redialing it quietly in the background.
-pub const RELAY: &str = "https://relay.stencil.so";
+/// Until that route is deployed, a node on the default configuration
+/// keeps redialing it quietly in the background.
+pub const RELAY: &str = "https://my.omp.sh";
 
 /// Where a node's relay is, and the proxy it is reached through.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -244,7 +244,7 @@ mod tests {
 
 	#[test]
 	fn the_relay_goes_through_the_proxy_the_environment_names_for_it() {
-		let relay = "https://relay.stencil.so/";
+		let relay = "https://my.omp.sh/";
 		assert_eq!(proxy(relay, &[]), Ok(None));
 		// An https target takes HTTPS_PROXY, not HTTP_PROXY; ALL_PROXY else.
 		assert_eq!(
@@ -262,10 +262,10 @@ mod tests {
 		);
 		// NO_PROXY: the host, a parent domain, `*`, an address or network.
 		let https = ("HTTPS_PROXY", "http://corp:3128");
-		for no in ["relay.stencil.so", ".stencil.so", "stencil.so", "*", "example.com, STENCIL.so"] {
+		for no in ["my.omp.sh", ".omp.sh", "omp.sh", "*", "example.com, OMP.sh"] {
 			assert_eq!(proxy(relay, &[https, ("NO_PROXY", no)]), Ok(None), "{no}");
 		}
-		for no in ["tencil.so", "other.stencil.so", "10.0.0.0/8"] {
+		for no in ["mp.sh", "other.omp.sh", "10.0.0.0/8"] {
 			assert!(proxy(relay, &[https, ("no_proxy", no)]).is_ok_and(|p| p.is_some()), "{no}");
 		}
 		let ip = "https://10.1.2.3/";
@@ -287,7 +287,7 @@ mod tests {
 	fn stencil_names_its_relay_and_none_names_none() {
 		let stencil = Infra::stencil();
 		let relay = stencil.relay.expect("a relay");
-		assert_eq!(relay.url.as_str(), "https://relay.stencil.so/");
+		assert_eq!(relay.url.as_str(), "https://my.omp.sh/");
 		assert_eq!(relay.ca, None);
 		assert_eq!(Infra::none().relay, None);
 	}

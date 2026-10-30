@@ -61,7 +61,7 @@
 //!   address, a private network ([`stencil_net::Network`]: a tailnet,
 //!   Cloudflare Mesh).
 //! - **Through the relay**: `<endpoint id>` — the host key's public half — from
-//!   anywhere, without Tailscale. The service keeps a link to Stencil's relay (`https://relay.stencil.so`,
+//!   anywhere, without Tailscale. The service keeps a link to Stencil's relay (`https://my.omp.sh`,
 //!   a WebSocket over TLS on TCP 443) and proves its key there; a client asks
 //!   the relay for a route to the endpoint id and runs its QUIC connection, end
 //!   to end, through it. Both sides reach the relay through the proxy

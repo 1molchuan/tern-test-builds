@@ -22,9 +22,11 @@ pub const fn hint(error: &RelayError) -> &'static str {
 	}
 }
 
-/// Whether `infra`'s relay answers within `timeout`: TCP (through its
-/// proxy's `CONNECT`, [`crate::infra::proxy_for`]) and the relay's TLS
-/// handshake, checked as the node's link checks it.
+/// Whether `infra`'s relay answers within `timeout`.
+///
+/// It checks TCP (through its proxy's `CONNECT`,
+/// [`crate::infra::proxy_for`]) and the relay's TLS handshake (none for a
+/// plain `http://` relay), as the node's link checks them.
 ///
 /// # Errors
 /// Why it did not: [`RelayError::NoRelay`] without one, the proxy's
@@ -34,7 +36,7 @@ pub const fn hint(error: &RelayError) -> &'static str {
 pub async fn probe_relay(infra: &Infra, timeout: Duration) -> Result<(), RelayError> {
 	let target = infra.relay.as_ref().ok_or(RelayError::NoRelay)?;
 	let tls = link::client_tls(target)?;
-	tokio::time::timeout(timeout, link::secure(target, &tls, &infra.proxy))
+	tokio::time::timeout(timeout, link::open(target, tls.as_ref(), &infra.proxy))
 		.await
 		.map_err(|_| RelayError::Timeout(timeout))?
 		.map(drop)

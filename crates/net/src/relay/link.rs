@@ -10,6 +10,12 @@
 //! has a synthetic address for the life of the process, so a route that
 //! comes and goes (the link redialed, the peer's link redialed) looks to
 //! QUIC like loss on one unchanging path.
+//!
+//! The link is TLS to an `https://` relay. An `http://` relay (a dev or
+//! test relay on loopback) gets a plain WebSocket: what it carries is
+//! still the nodes' QUIC, end-to-end TLS pinned to their ids, so whoever
+//! sees or runs a plain link can drop datagrams but not read them or pass
+//! for a node.
 
 use std::{
 	collections::HashMap,
@@ -20,7 +26,7 @@ use std::{
 };
 
 use bytes::{Bytes, BytesMut};
-use http::{HeaderName, HeaderValue, header::SEC_WEBSOCKET_PROTOCOL};
+use http::{HeaderValue, header::SEC_WEBSOCKET_PROTOCOL};
 use parking_lot::Mutex;
 use rustls::pki_types::ServerName;
 use tokio::{
@@ -29,14 +35,12 @@ use tokio::{
 	sync::{Notify, broadcast, watch},
 	task::JoinHandle,
 };
-use tokio_websockets::{ClientBuilder, Limits, Message, WebSocketStream};
-use url::Host;
+use tokio_websockets::{ClientBuilder, Limits, MaybeTlsStream, Message, WebSocketStream};
+use url::{Host, Url};
 
 use super::{
 	RelayError, RelayIdentity, RelayTarget,
-	proto::{
-		self, AUTH_HEADER, EXPORTED, EXPORTER_LABEL, Frame, MAX_DATAGRAM, MAX_MESSAGE, PATH, PROTOCOL,
-	},
+	proto::{self, Frame, MAX_DATAGRAM, MAX_MESSAGE, PATH, PROTOCOL},
 	synthetic, ws,
 };
 use crate::{
@@ -67,8 +71,6 @@ const WAITING: usize = 4;
 const ASK_AGAIN: Duration = Duration::from_millis(250);
 /// Peers used this recently are asked for again when the link comes back.
 const RECENT: Duration = Duration::from_secs(60);
-/// The relay's port when its URL names none.
-const HTTPS_PORT: u16 = 443;
 /// The longest head a proxy's answer to `CONNECT` may have.
 const PROXY_HEAD: usize = 8 << 10;
 
@@ -126,8 +128,9 @@ struct Shared {
 	proxy:      ProxyMode,
 	/// Whether peers get IPv6 synthetic addresses (the endpoint is IPv6).
 	v6:         bool,
-	/// The TLS client configuration for the relay.
-	tls:        Arc<rustls::ClientConfig>,
+	/// The TLS client configuration for the relay (`None`: an `http://`
+	/// relay, a plain link).
+	tls:        Option<Arc<rustls::ClientConfig>>,
 	/// The relayed peers.
 	table:      Mutex<Table>,
 	/// Frames for the writer.
@@ -227,17 +230,15 @@ impl RelayLink {
 	/// tokio runtime; what [`super::bind`] starts for its endpoint.
 	///
 	/// # Errors
-	/// When the URL is not `https://host[:port]`, or no TLS configuration
-	/// can be made for it (no OS trust store, an unusable certificate).
+	/// When the URL is not `https://host[:port]` (or `http://`), or no TLS
+	/// configuration can be made for it (no OS trust store, an unusable
+	/// certificate).
 	pub(super) fn start(
 		identity: RelayIdentity,
 		target: RelayTarget,
 		proxy: ProxyMode,
 		v6: bool,
 	) -> Result<Self, RelayError> {
-		if target.url.scheme() != "https" || target.url.host().is_none() {
-			return Err(RelayError::BadUrl(target.url));
-		}
 		let tls = client_tls(&target)?;
 		let (inbound_tx, inbound_rx) = flume::bounded(INBOUND);
 		let shared = Arc::new(Shared {
@@ -587,17 +588,21 @@ fn dialable(host: Host<&str>) -> String {
 	}
 }
 
-/// TLS to `target` with `tls`, through `proxy`'s `CONNECT` when it names
-/// one; with the relay's authority (`host:port`) for the upgrade.
-pub(super) async fn secure(
+/// The stream a link runs on: TLS, or plain to an `http://` relay.
+pub(super) type Stream = MaybeTlsStream<TcpStream>;
+
+/// TCP to `target`, through `proxy`'s `CONNECT` when it names one, then
+/// TLS with `tls` (none: a plain `http://` relay); with the relay's
+/// authority (`host:port`) for the upgrade.
+pub(super) async fn open(
 	target: &RelayTarget,
-	tls: &Arc<rustls::ClientConfig>,
+	tls: Option<&Arc<rustls::ClientConfig>>,
 	proxy: &ProxyMode,
-) -> Result<(tokio_rustls::client::TlsStream<TcpStream>, String), RelayError> {
+) -> Result<(Stream, String), RelayError> {
 	let url = &target.url;
 	let bad = || RelayError::BadUrl(url.clone());
 	let host = dialable(url.host().ok_or_else(bad)?);
-	let port = url.port().unwrap_or(HTTPS_PORT);
+	let port = url.port_or_known_default().ok_or_else(bad)?;
 	let authority = format!("{}:{port}", url.host_str().ok_or_else(bad)?);
 	let tcp = match proxy.for_target(url)? {
 		Some(proxy) => {
@@ -615,42 +620,34 @@ pub(super) async fn secure(
 		},
 		None => tcp(&host, port).await?,
 	};
+	let Some(tls) = tls else {
+		return Ok((MaybeTlsStream::Plain(tcp), authority));
+	};
 	let name = ServerName::try_from(host).map_err(|_| bad())?;
 	let tls = tokio_rustls::TlsConnector::from(Arc::clone(tls))
 		.connect(name, tcp)
 		.await
 		.map_err(tls_error)?;
-	Ok((tls, authority))
+	Ok((MaybeTlsStream::Rustls(tls), authority))
 }
 
-/// The relay's link, up: TLS to the relay ([`secure`]), the WebSocket
-/// upgrade with the exporter proof, and the relay's welcome (after a
-/// challenge, when the proof did not check out); with the node's address
-/// as the relay saw it.
-async fn dial(
-	shared: &Shared,
-) -> Result<(WebSocketStream<tokio_rustls::client::TlsStream<TcpStream>>, SocketAddr), RelayError> {
-	let (tls, authority) = secure(&shared.target, &shared.tls, &shared.proxy).await?;
+/// The relay's link, up: the stream to the relay ([`open`]), the
+/// WebSocket upgrade, the answer to the relay's challenge, and its
+/// welcome; with the node's address as the relay saw it.
+async fn dial(shared: &Shared) -> Result<(WebSocketStream<Stream>, SocketAddr), RelayError> {
+	let (stream, authority) = open(&shared.target, shared.tls.as_ref(), &shared.proxy).await?;
 	let bad = || RelayError::BadUrl(shared.target.url.clone());
 	let upgrade = |error| RelayError::Upgrade(Arc::new(error));
-	let mut builder = ClientBuilder::new()
-		.uri(&format!("wss://{authority}{PATH}"))
+	let scheme = if shared.tls.is_some() { "wss" } else { "ws" };
+	let (mut link, _) = ClientBuilder::new()
+		.uri(&format!("{scheme}://{authority}{PATH}"))
 		.map_err(|_| bad())?
 		.limits(Limits::default().max_payload_len(Some(MAX_MESSAGE)))
 		.add_header(SEC_WEBSOCKET_PROTOCOL, HeaderValue::from_static(PROTOCOL))
+		.map_err(upgrade)?
+		.connect_on(stream)
+		.await
 		.map_err(upgrade)?;
-	let material = tls
-		.get_ref()
-		.1
-		.export_keying_material([0u8; EXPORTED], EXPORTER_LABEL, None);
-	if let Ok(material) = material
-		&& let Ok(value) = HeaderValue::from_str(&proto::exporter_proof(&shared.identity, &material))
-	{
-		builder = builder
-			.add_header(HeaderName::from_static(AUTH_HEADER), value)
-			.map_err(upgrade)?;
-	}
-	let (mut link, _) = builder.connect_on(tls).await.map_err(upgrade)?;
 	loop {
 		let message = ws::next(&mut link)
 			.await
@@ -813,9 +810,34 @@ fn tls_error(error: io::Error) -> RelayError {
 	}
 }
 
+/// Whether `url` names a plain relay (`http://host[:port]`) rather than a
+/// TLS one (`https://host[:port]`).
+///
+/// # Errors
+/// [`RelayError::BadUrl`] for any other URL.
+fn plain(url: &Url) -> Result<bool, RelayError> {
+	match url.scheme() {
+		_ if url.host().is_none() => Err(RelayError::BadUrl(url.clone())),
+		"https" => Ok(false),
+		"http" => Ok(true),
+		_ => Err(RelayError::BadUrl(url.clone())),
+	}
+}
+
 /// The TLS client configuration for `target`: its pinned certificate, else
-/// the OS trust store; ALPN `http/1.1`.
-pub(super) fn client_tls(target: &RelayTarget) -> Result<Arc<rustls::ClientConfig>, RelayError> {
+/// the OS trust store; ALPN `http/1.1`. `None` for a plain `http://`
+/// relay.
+///
+/// # Errors
+/// [`RelayError::BadUrl`] for a URL that is neither, [`RelayError::Tls`]
+/// when no configuration can be made (no OS trust store, an unusable
+/// pinned certificate).
+pub(super) fn client_tls(
+	target: &RelayTarget,
+) -> Result<Option<Arc<rustls::ClientConfig>>, RelayError> {
+	if plain(&target.url)? {
+		return Ok(None);
+	}
 	let setup = |error: rustls::Error| RelayError::Tls(Arc::new(io::Error::other(error)));
 	let provider = Arc::new(rustls::crypto::ring::default_provider());
 	let builder = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
@@ -835,5 +857,5 @@ pub(super) fn client_tls(target: &RelayTarget) -> Result<Arc<rustls::ClientConfi
 			.with_no_client_auth()
 	};
 	config.alpn_protocols = vec![b"http/1.1".to_vec()];
-	Ok(Arc::new(config))
+	Ok(Some(Arc::new(config)))
 }

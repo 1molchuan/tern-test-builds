@@ -22,8 +22,6 @@
 //! - `proxy`: an HTTP CONNECT proxy, passing through, or inspecting TLS with
 //!   certificates of an issuer nobody trusts (Zscaler without its root
 //!   installed), in place of mitmproxy.
-//! - `relay-cert`: a self-signed certificate for the field's `stencil-relay`,
-//!   written out as PEM for the relay and as DER for clients to pin.
 //! - `probe-relay`: whether the relay answers (through the proxy the
 //!   environment names), and whether its certificate is trusted.
 //! - `roam`: a maintained link echoing every 50 ms while a command switches the
@@ -92,7 +90,6 @@ const USAGE: &str = "usage:
       [--name MARK]
   netfield outage --to udp:HOST:PORT --id HEX [--pause SECS] [--idle SECS] [--name ROW]
   netfield proxy --listen ADDR [--inspect] [--duration SECS] [--name MARK]
-  netfield relay-cert --dir DIR [--names NAME[,NAME...]]
   netfield probe-relay [--relay URL [--relay-ca FILE]] [--timeout SECS] [--name MARK]
   netfield roam --to WAY[,WAY...] --id HEX [--relay URL [--relay-ca FILE]] --switch-after SECS
       --switch-cmd CMD --duration SECS [--name ROW]
@@ -100,7 +97,7 @@ const USAGE: &str = "usage:
       [--alpns N] [--rate BYTES_PER_S] [--blob-every SECS] [--blob-bytes N] [--name HOST]
 A WAY is `udp:HOST:PORT` or `relay` (the retired `iroh:...` reads as `relay`). A client dialing
 `relay` without `--relay` uses Stencil's relay; `--relay-ca` pins a DER or PEM certificate in
-place of the OS trust store (`relay-cert` writes one to DIR/relay_cert.der).
+place of the OS trust store; an `http://` relay URL (a test relay) gets a plain link.
 `--name` marks a process for the runbook (which kills by it) and names a row's output lines.";
 
 /// The paths `--expect-path` takes ([`stencil_net::PathKind`]'s text).
@@ -117,15 +114,6 @@ const UP_WAIT: Duration = Duration::from_secs(30);
 /// How long a serving node waits for its relay link before it prints its
 /// ways.
 const RELAY_WAIT: Duration = Duration::from_secs(10);
-/// The file in `relay-cert`'s `--dir` its certificate goes to as DER, for
-/// clients to pin.
-const RELAY_CERT: &str = "relay_cert.der";
-/// The file in `relay-cert`'s `--dir` its certificate goes to as PEM, for
-/// `stencil-relay`'s `--cert`.
-const RELAY_CERT_PEM: &str = "relay_cert.pem";
-/// The file in `relay-cert`'s `--dir` its key goes to as PEM, for
-/// `stencil-relay`'s `--key`.
-const RELAY_KEY_PEM: &str = "relay_key.pem";
 /// How long the outage waits after its link came up, so keep-alives flow
 /// and the round trip is known.
 const SETTLE: Duration = Duration::from_millis(1500);
@@ -184,8 +172,6 @@ enum Command {
 	Outage(Outage),
 	/// Run an HTTP CONNECT proxy.
 	Proxy(ProxyArgs),
-	/// Mint the field relay's certificate.
-	RelayCert(RelayCert),
 	/// Probe the relay.
 	ProbeRelay(ProbeRelay),
 	/// Echo on a link while the network switches.
@@ -270,16 +256,6 @@ struct ProxyArgs {
 	inspect:  bool,
 	/// When to exit (`None`: when killed).
 	duration: Option<Duration>,
-}
-
-/// `relay-cert`'s flags.
-struct RelayCert {
-	/// Where the files go ([`RELAY_CERT`], [`RELAY_CERT_PEM`],
-	/// [`RELAY_KEY_PEM`]).
-	dir:   PathBuf,
-	/// The names (host names, IP addresses) clients dial the relay by,
-	/// beyond `127.0.0.1` and `localhost`.
-	names: Vec<String>,
 }
 
 /// `probe-relay`'s flags.
@@ -380,9 +356,6 @@ enum Error {
 		#[source]
 		error: rustls::pki_types::pem::Error,
 	},
-	/// The relay's certificate cannot be minted.
-	#[error("cannot mint the relay's certificate")]
-	Mint(#[source] rcgen::Error),
 	/// The proxy cannot bind.
 	#[error("cannot bind the proxy")]
 	ProxyBind(#[source] io::Error),
@@ -634,20 +607,6 @@ fn parse(args: &[String]) -> Result<Command, Error> {
 			flags.row("proxy")?;
 			Command::Proxy(proxy)
 		},
-		"relay-cert" => {
-			let cert = RelayCert {
-				dir:   flags.need("--dir", "relay-cert")?,
-				names: flags.take::<String>("--names")?.map_or_default(|names| {
-					names
-						.split(',')
-						.filter(|name| !name.is_empty())
-						.map(str::to_owned)
-						.collect()
-				}),
-			};
-			flags.row("relay")?;
-			Command::RelayCert(cert)
-		},
 		"probe-relay" => {
 			let probe = ProbeRelay {
 				relay:   flags.relay()?,
@@ -734,7 +693,6 @@ fn main() -> ExitCode {
 			Command::Relay(relay) => run_relay(relay).await,
 			Command::Outage(outage) => measure_outage(outage).await,
 			Command::Proxy(proxy) => run_proxy(proxy).await,
-			Command::RelayCert(cert) => relay_cert(&cert),
 			Command::ProbeRelay(probe) => probe_relay(probe).await,
 			Command::Roam(roam) => measure_roam(roam).await,
 			Command::Soak(soak) => run_soak(soak).await,
@@ -1659,50 +1617,6 @@ async fn send_tls(
 		client.write_all(&out).await.map_err(ProxyError::Io)?;
 	}
 	Ok(())
-}
-
-/// A self-signed certificate for the field's `stencil-relay`, for
-/// `127.0.0.1`, `localhost` and `--names`, written to `--dir` as DER for
-/// clients to pin ([`RELAY_CERT`]) and as PEM with its key for the relay
-/// ([`RELAY_CERT_PEM`], [`RELAY_KEY_PEM`]).
-fn relay_cert(args: &RelayCert) -> Result<ExitCode, Error> {
-	let mut names = vec![Ipv4Addr::LOCALHOST.to_string(), "localhost".to_owned()];
-	for name in &args.names {
-		if !names.contains(name) {
-			names.push(name.clone());
-		}
-	}
-	let minted = rcgen::generate_simple_self_signed(names.clone()).map_err(Error::Mint)?;
-	std::fs::create_dir_all(&args.dir)
-		.map_err(|error| Error::CertFile { path: args.dir.clone(), error })?;
-	let write = |file: &str, bytes: &[u8]| {
-		let path = args.dir.join(file);
-		std::fs::write(&path, bytes).map_err(|error| Error::CertFile { path, error })
-	};
-	let der: &[u8] = minted.cert.der();
-	write(RELAY_CERT, der)?;
-	write(RELAY_CERT_PEM, pem("CERTIFICATE", der).as_bytes())?;
-	write(RELAY_KEY_PEM, pem("PRIVATE KEY", minted.signing_key.serialized_der()).as_bytes())?;
-	for name in &names {
-		println!("INFO relay.name={name}");
-	}
-	println!("INFO relay.cert={}", args.dir.join(RELAY_CERT).display());
-	Ok(ExitCode::SUCCESS)
-}
-
-/// `der` as a PEM section labelled `label` (64 base64 characters a line).
-fn pem(label: &str, der: &[u8]) -> String {
-	use stencil_encoding::base64::{Engine as _, STANDARD};
-	let body = STANDARD.encode(der);
-	let mut out = format!("-----BEGIN {label}-----\n");
-	for line in body.as_bytes().chunks(64) {
-		out.push_str(std::str::from_utf8(line).unwrap_or_default());
-		out.push('\n');
-	}
-	out.push_str("-----END ");
-	out.push_str(label);
-	out.push_str("-----\n");
-	out
 }
 
 /// Whether the relay answers within the timeout (through the proxy the

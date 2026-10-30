@@ -556,11 +556,14 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 # pipes and exits: `process`) and Tern remoting's QUIC service and client
 # tasks (`signal`: the service closes its connections on SIGTERM).
 tokio = { version = "1.54.1", features = ["rt", "net", "io-util", "time", "sync", "macros", "signal", "process"] }
-# stencil-net's relay link and stencil-relay: TLS on the relay's TCP stream.
+# stencil-net's relay link: TLS on the relay's TCP stream.
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
-# stencil-net's relay link and stencil-relay: the WebSocket the relay protocol
-# rides on (SHA-1 for the upgrade from ring, the client's mask from getrandom).
-tokio-websockets = { version = "0.13.3", default-features = false, features = ["client", "getrandom", "ring", "server"] }
+# stencil-net's relay link: the WebSocket the relay protocol rides on (SHA-1
+# for the upgrade from ring, the client's mask from getrandom), over TLS or
+# plain (`MaybeTlsStream`, from `rustls-bring-your-own-connector`: no crates
+# beyond tokio-rustls); `server` for `testing::relay`, the loopback stand-in
+# for the relay service (no crates beyond `client`'s).
+tokio-websockets = { version = "0.13.3", default-features = false, features = ["client", "getrandom", "ring", "rustls-bring-your-own-connector", "server"] }
 # Tern remoting: the access policy file. Defaults (`display` on top of what
 # Tern reads with), one build: embed-resource (stencil-tern build script)
 # takes them.

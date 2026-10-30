@@ -506,53 +506,43 @@ fn spawn(pane: u64, cwd: &Path, program: &str, args: &[&str]) -> Spawn {
 	}
 }
 
-/// The Stencil relay on loopback every relay test here shares: the
+/// The Stencil relay's loopback stand-in every relay test here shares: the
 /// client's relay ([`use_relay`]) and the one client it makes are the
 /// process's, so the whole run dials through one relay.
 struct SharedRelay {
-	/// Its URL (`https://127.0.0.1:PORT/`).
+	/// Its URL (`http://127.0.0.1:PORT/`: a plain link).
 	url:  String,
 	/// Its port.
 	port: u16,
-	/// Its self-signed certificate (DER), which its hosts and the client
-	/// pin.
-	cert: Vec<u8>,
 }
 
 /// The [`SharedRelay`]: started on first use, on a thread and runtime of
 /// its own for the rest of the run, and the client told to dial through
 /// it.
 static RELAY: LazyLock<SharedRelay> = LazyLock::new(|| {
-	let (tx, rx) = std::sync::mpsc::channel();
+	let (tx, rx) = flume::bounded(1);
 	stencil_thread::Builder::new("loopback-relay", stencil_thread::Qos::User)
 		.spawn(move || {
 			let runtime = tokio::runtime::Runtime::new().expect("runtime");
 			runtime.block_on(async move {
 				let relay = LoopbackRelay::start().await.expect("the relay starts");
-				let _ = tx.send(SharedRelay {
-					url:  relay.url().to_string(),
-					port: relay.addr().port(),
-					cert: relay.cert().to_vec(),
-				});
+				let _ =
+					tx.send(SharedRelay { url: relay.url().to_string(), port: relay.addr().port() });
 				std::future::pending::<()>().await;
 			});
 		})
 		.expect("spawn");
 	let relay = rx.recv().expect("the relay starts");
-	use_relay(&relay.url, Some(relay.cert.as_slice())).expect("the client dials through the relay");
+	use_relay(&relay.url, None).expect("the client dials through the relay");
 	relay
 });
 
 /// Starts the user service for `dir`'s keys and daemon on `port` (0: any)
-/// linked to the [`SharedRelay`] (its certificate pinned from
-/// `dir/relay_cert.der`), the service's environment having `env` too;
-/// returns once its link is up.
+/// linked to the [`SharedRelay`], the service's environment having `env`
+/// too; returns once its link is up.
 fn serve_relayed(dir: &Path, port: u16, env: &[(&str, &str)]) -> Server {
 	let relay = &*RELAY;
-	let ca = dir.join("relay_cert.der");
-	std::fs::write(&ca, &relay.cert).expect("the relay's certificate");
-	let ca_path = ca.to_str().expect("a UTF-8 path");
-	let server = serve_env(dir, port, &["--relay", &relay.url, "--relay-ca", ca_path], env);
+	let server = serve_env(dir, port, &["--relay", &relay.url], env);
 	server.logged("its relay link up", |l| l.contains("relay link up"));
 	server
 }
@@ -717,8 +707,8 @@ fn a_host_behind_a_proxy_is_reached_by_endpoint_id_through_the_relay() {
 	let relay = &*RELAY;
 	let proxy = proxy();
 	// The service has the relay only through its proxy, as on a corporate
-	// network.
-	let server = serve_relayed(&dir, 0, &[("HTTPS_PROXY", &proxy.url), ("NO_PROXY", "")]);
+	// network (`HTTP_PROXY`: the loopback relay's URL is `http://`).
+	let server = serve_relayed(&dir, 0, &[("HTTP_PROXY", &proxy.url), ("NO_PROXY", "")]);
 	proxy.saw(&format!("CONNECT 127.0.0.1:{}", relay.port));
 
 	// A client on the same relay reaches the host by its endpoint id.

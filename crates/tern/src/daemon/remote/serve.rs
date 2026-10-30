@@ -2422,7 +2422,7 @@ mod tests {
 		// Stencil's relay, through the environment's proxy, unless told
 		// otherwise.
 		let stencil = parsed.relay.relay.expect("a relay");
-		assert_eq!(stencil.url.as_str(), "https://relay.stencil.so/");
+		assert_eq!(stencil.url.as_str(), "https://my.omp.sh/");
 		assert!(stencil.ca.is_none());
 		assert_eq!(parsed.relay.proxy, stencil_net::infra::ProxyMode::Environment);
 		let own = parse(&args(&["--relay", "https://relay.example:8443"])).expect("parses");

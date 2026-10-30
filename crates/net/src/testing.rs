@@ -2,8 +2,9 @@
 //!
 //! That runs without a membership store: [`StaticBook`] (fixed ways per node),
 //! [`AllowAll`] and [`AllowSet`] (admission by a fixed set of nodes); nodes
-//! on loopback that know each other ([`mesh`], feature `server`); and
-//! faults on the wire for tests ([`shim`]).
+//! on loopback that know each other ([`mesh`], feature `server`); a
+//! routing-only relay on loopback ([`relay`]); and faults on the wire for
+//! tests ([`shim`]).
 //!
 //! Behind the `testing` feature; a consumer enables it in its
 //! `dev-dependencies`.
@@ -17,7 +18,6 @@
 //! assert_eq!(allow.admit(&peer_b, b"omp-state/1"), Admit::Refuse);
 //! ```
 
-#[cfg(all(feature = "relay-server", feature = "server"))]
 pub mod relay;
 pub mod shim;
 

@@ -1,17 +1,19 @@
 //! What a node and the relay say over their link.
 //!
 //! The link is a
-//! WebSocket (subprotocol [`PROTOCOL`] at [`PATH`]) over TLS. Each binary
-//! message carries one or more frames back to back: a type byte, the body's
-//! length as a little-endian `u16`, the body. A reader skips frame types it
-//! does not know, so later versions can add frames; a body too short for its
-//! type, or a length that runs past the message, ends the link.
+//! WebSocket (subprotocol [`PROTOCOL`] at [`PATH`]), over TLS in production.
+//! Each binary message carries one or more frames back to back: a type byte,
+//! the body's length as a little-endian `u16`, the body. A reader skips frame
+//! types it does not know, so later versions can add frames; a body too short
+//! for its type, or a length that runs past the message, ends the link.
 //!
-//! A node proves its id one of two ways: an Ed25519 signature over keying
-//! material exported from the link's TLS session, in the upgrade request
-//! ([`AUTH_HEADER`], no extra round trip), or, when that is missing or does
-//! not check out (a TLS-terminating proxy between them exports other
-//! material), a signature over the relay's [`Frame::Challenge`].
+//! A node proves its id by signing the relay's [`Frame::Challenge`] with its
+//! Ed25519 key ([`challenge_proof`]): the relay sits behind a TLS terminator,
+//! so nothing of the TLS session can bind the proof.
+//!
+//! The relay is the Go service in `apps/relay` (`GET /node`). Both sides
+//! check themselves against the same vectors,
+//! `apps/relay/testdata/node-frames.txt`.
 
 use std::{
 	net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
@@ -19,7 +21,6 @@ use std::{
 };
 
 use bytes::{BufMut, BytesMut};
-use stencil_encoding::base64::{Engine as _, STANDARD_NO_PAD};
 
 use super::RelayIdentity;
 use crate::NodeId;
@@ -27,32 +28,16 @@ use crate::NodeId;
 /// The WebSocket subprotocol both sides speak.
 pub const PROTOCOL: &str = "stencil-relay.v1";
 /// The path a node upgrades at.
-pub const PATH: &str = "/relay";
-/// The upgrade request's header carrying the exporter proof
-/// ([`exporter_proof`]).
-pub const AUTH_HEADER: &str = "stencil-relay-auth";
-/// The TLS exporter label of the fast-path proof.
-pub const EXPORTER_LABEL: &[u8] = b"stencil-relay v1";
-/// How many bytes of keying material the fast path exports: 32 signed,
-/// 16 sent along so the relay can tell a different TLS session from a
-/// forged signature.
-pub const EXPORTED: usize = 48;
+pub const PATH: &str = "/node";
 /// The largest datagram a link carries: noq's largest UDP payload.
 pub const MAX_DATAGRAM: usize = 65_527;
 /// The largest WebSocket message either side accepts.
 pub const MAX_MESSAGE: usize = 1 << 20;
-/// What a writer packs into one message at most, before it sends it.
-#[cfg(feature = "relay-server")]
-pub const BATCH: usize = 64 * 1024;
 
-/// What the exporter proof signs, ahead of the keying material.
-const EXPORTER_DOMAIN: &[u8] = b"stencil-relay v1 exporter";
 /// What the challenge proof signs, ahead of the nonce.
 const CHALLENGE_DOMAIN: &[u8] = b"stencil-relay v1 challenge";
 /// A frame's type byte and body length.
 const HEADER: usize = 3;
-/// The exporter proof's bytes: node id, signature, keying material suffix.
-const PROOF: usize = 32 + 64 + 16;
 
 /// The frame types.
 mod kind {
@@ -438,15 +423,6 @@ fn get_addr(bytes: &[u8]) -> Option<SocketAddr> {
 	Some(SocketAddr::new(ip, port))
 }
 
-/// What the exporter proof signs: its domain and the first 32 bytes of
-/// the keying material.
-fn exporter_message(material: &[u8; EXPORTED]) -> [u8; EXPORTER_DOMAIN.len() + 32] {
-	let mut message = [0u8; EXPORTER_DOMAIN.len() + 32];
-	message[..EXPORTER_DOMAIN.len()].copy_from_slice(EXPORTER_DOMAIN);
-	message[EXPORTER_DOMAIN.len()..].copy_from_slice(&material[..32]);
-	message
-}
-
 /// What the challenge proof signs: its domain and the nonce.
 fn challenge_message(nonce: &[u8; 32]) -> [u8; CHALLENGE_DOMAIN.len() + 32] {
 	let mut message = [0u8; CHALLENGE_DOMAIN.len() + 32];
@@ -455,42 +431,14 @@ fn challenge_message(nonce: &[u8; 32]) -> [u8; CHALLENGE_DOMAIN.len() + 32] {
 	message
 }
 
-/// The [`AUTH_HEADER`] value proving `key`'s node over the link's exported
-/// keying `material` ([`EXPORTER_LABEL`], no context, [`EXPORTED`]
-/// bytes): base64 of the id, the signature and the material's last 16
-/// bytes.
-pub fn exporter_proof(key: &RelayIdentity, material: &[u8; EXPORTED]) -> String {
-	let mut proof = [0u8; PROOF];
-	proof[..32].copy_from_slice(&key.id().0);
-	proof[32..96].copy_from_slice(&key.sign(&exporter_message(material)));
-	proof[96..].copy_from_slice(&material[32..]);
-	STANDARD_NO_PAD.encode(proof)
-}
-
-/// The node an [`AUTH_HEADER`] value proves, given the relay's own
-/// exported `material`; `None` when it is malformed, was made over another
-/// TLS session (a proxy in between) or its signature fails.
-#[cfg(any(test, feature = "relay-server"))]
-pub fn check_exporter_proof(header: &[u8], material: &[u8; EXPORTED]) -> Option<NodeId> {
-	let proof = STANDARD_NO_PAD.decode(header).ok()?;
-	let proof: &[u8; PROOF] = proof.as_slice().try_into().ok()?;
-	if proof[96..] != material[32..] {
-		return None;
-	}
-	let node = NodeId(*proof.first_chunk::<32>()?);
-	let sig = proof[32..96].first_chunk::<64>()?;
-	node
-		.verifies(&exporter_message(material), sig)
-		.then_some(node)
-}
-
 /// `key`'s answer to the relay's challenge `nonce` ([`Frame::Auth`]).
 pub fn challenge_proof(key: &RelayIdentity, nonce: &[u8; 32]) -> [u8; 64] {
 	key.sign(&challenge_message(nonce))
 }
 
-/// Whether `sig` proves `node` over the challenge `nonce`.
-#[cfg(any(test, feature = "relay-server"))]
+/// Whether `sig` proves `node` over the challenge `nonce`: what the relay
+/// checks (and `testing::relay`'s stand-in for it).
+#[cfg(any(test, feature = "testing"))]
 pub fn check_challenge_proof(node: &NodeId, nonce: &[u8; 32], sig: &[u8; 64]) -> bool {
 	node.verifies(&challenge_message(nonce), sig)
 }
@@ -575,34 +523,165 @@ mod tests {
 		assert_eq!(read, [Err(ProtoError::Body { kind: kind::WELCOME })]);
 	}
 
-	/// The exporter proof checks out over the same material, not over
-	/// material from another TLS session, and not for another key; a
-	/// challenge proof is no exporter proof and the other way round.
+	/// A challenge proof checks out for its node over its nonce, not over
+	/// another nonce, not for another node, and not as a bare signature of
+	/// the nonce (the domain separates it from anything else the key
+	/// signs).
 	#[test]
-	fn proofs_bind_to_their_material_and_purpose() {
+	fn a_challenge_proof_binds_to_its_node_and_nonce() {
 		let key = RelayIdentity::ephemeral().expect("key");
-		let material = [3u8; EXPORTED];
-		let header = exporter_proof(&key, &material);
-		assert_eq!(check_exporter_proof(header.as_bytes(), &material), Some(key.id()));
-		let mut other = material;
-		other[0] ^= 1;
-		assert_eq!(check_exporter_proof(header.as_bytes(), &other), None, "signed material");
-		let mut suffix = material;
-		suffix[40] ^= 1;
-		assert_eq!(check_exporter_proof(header.as_bytes(), &suffix), None, "another session");
-		assert_eq!(check_exporter_proof(b"!!", &material), None, "malformed");
-
 		let nonce = [5u8; 32];
 		let sig = challenge_proof(&key, &nonce);
 		assert!(check_challenge_proof(&key.id(), &nonce, &sig));
 		assert!(!check_challenge_proof(&key.id(), &[6; 32], &sig), "another nonce");
 		let stranger = RelayIdentity::ephemeral().expect("key");
 		assert!(!check_challenge_proof(&stranger.id(), &nonce, &sig), "another node");
-		let mut as_exporter = [0u8; EXPORTED];
-		as_exporter[..32].copy_from_slice(&nonce);
-		assert!(
-			!key.id().verifies(&exporter_message(&as_exporter), &sig),
-			"a challenge answer does not pass as an exporter proof"
-		);
+		assert!(!key.id().verifies(&nonce, &sig), "the domain is part of what is signed");
+	}
+
+	/// The wire vectors the relay (`apps/relay`, Go) checks too.
+	const VECTORS: &str =
+		include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/relay/testdata/node-frames.txt"));
+
+	/// `frame` as the vectors write it.
+	fn describe(frame: &Frame<'_>) -> String {
+		let hex = |bytes: &[u8]| {
+			if bytes.is_empty() {
+				String::from("-")
+			} else {
+				stencil_encoding::hex::encode(bytes)
+			}
+		};
+		match *frame {
+			Frame::Auth { node, sig } => format!("auth node={} sig={}", hex(&node.0), hex(&sig)),
+			Frame::Connect { peer } => format!("connect peer={}", hex(&peer.0)),
+			Frame::Send { route, datagram } => format!("send route={route} datagram={}", hex(datagram)),
+			Frame::Ping(n) => format!("ping n={n}"),
+			Frame::Release { route } => format!("release route={route}"),
+			Frame::Challenge { nonce } => format!("challenge nonce={}", hex(&nonce)),
+			Frame::Welcome { observed } => format!("welcome observed={observed}"),
+			Frame::Route { peer, route, observed } => {
+				format!("route peer={} route={route} observed={observed}", hex(&peer.0))
+			},
+			Frame::NoPeer { peer } => format!("no-peer peer={}", hex(&peer.0)),
+			Frame::Recv { route, datagram } => format!("recv route={route} datagram={}", hex(datagram)),
+			Frame::Pong(n) => format!("pong n={n}"),
+			Frame::Gone { route } => format!("gone route={route}"),
+			Frame::Closing { reason, retry_after } => {
+				format!("closing reason={} retry_ms={}", reason.code(), retry_after.as_millis())
+			},
+		}
+	}
+
+	/// What `message` reads as, written as the vectors write it.
+	fn read_back(message: &[u8]) -> String {
+		let read: Vec<String> = frames(message)
+			.map(|frame| match frame {
+				Ok(frame) => describe(&frame),
+				Err(ProtoError::Truncated) => String::from("!truncated"),
+				Err(ProtoError::Body { kind }) => format!("!body={kind:02x}"),
+			})
+			.collect();
+		read.join("; ").replace("; !", " !")
+	}
+
+	/// The message the frames described by `text` encode to.
+	fn encode_described(text: &str) -> Vec<u8> {
+		let mut out = BytesMut::new();
+		for described in text.split("; ") {
+			let (kind, fields) = described.split_once(' ').expect("a kind and its fields");
+			let fields: std::collections::HashMap<&str, &str> = fields
+				.split(' ')
+				.map(|field| field.split_once('=').expect("name=value"))
+				.collect();
+			let field = |name: &str| *fields.get(name).unwrap_or_else(|| panic!("{name} in {text}"));
+			let bytes = |name: &str| match field(name) {
+				"-" => Vec::new(),
+				hex => stencil_encoding::hex::decode(hex.as_bytes()).expect("hex"),
+			};
+			let array = |name: &str| -> [u8; 32] { bytes(name).try_into().expect("32 bytes") };
+			let number = |name: &str| field(name).parse::<u64>().expect("a number");
+			let word = |name: &str| u32::try_from(number(name)).expect("a u32");
+			let addr = |name: &str| field(name).parse::<SocketAddr>().expect("an address");
+			let datagram = if fields.contains_key("datagram") { bytes("datagram") } else { Vec::new() };
+			let frame = match kind {
+				"auth" => Frame::Auth {
+					node: NodeId(array("node")),
+					sig:  bytes("sig").try_into().expect("64 bytes"),
+				},
+				"connect" => Frame::Connect { peer: NodeId(array("peer")) },
+				"send" => Frame::Send { route: word("route"), datagram: &datagram },
+				"ping" => Frame::Ping(number("n")),
+				"release" => Frame::Release { route: word("route") },
+				"challenge" => Frame::Challenge { nonce: array("nonce") },
+				"welcome" => Frame::Welcome { observed: addr("observed") },
+				"route" => Frame::Route {
+					peer:     NodeId(array("peer")),
+					route:    word("route"),
+					observed: addr("observed"),
+				},
+				"no-peer" => Frame::NoPeer { peer: NodeId(array("peer")) },
+				"recv" => Frame::Recv { route: word("route"), datagram: &datagram },
+				"pong" => Frame::Pong(number("n")),
+				"gone" => Frame::Gone { route: word("route") },
+				"closing" => Frame::Closing {
+					reason:      Reason::from_code(u8::try_from(number("reason")).expect("a u8")),
+					retry_after: Duration::from_millis(number("retry_ms")),
+				},
+				other => panic!("unknown frame kind {other}"),
+			};
+			frame.encode(&mut out);
+		}
+		out.to_vec()
+	}
+
+	/// Every vector holds here as it does in the relay: `both` vectors
+	/// encode to their bytes and read back as their frames, `read` vectors
+	/// read as written (skips, longer bodies, errors), and the `proof`
+	/// vector's seed gives its node and signature, which checks out over
+	/// its nonce and not with a bit flipped.
+	#[test]
+	fn the_shared_wire_vectors_hold() {
+		let mut checked = 0;
+		for line in VECTORS.lines().filter(|line| !line.starts_with('#') && !line.is_empty()) {
+			let fields: Vec<&str> = line.split(" | ").collect();
+			let [name, use_, hex, reads, _description] = fields[..] else {
+				panic!("five fields: {line}");
+			};
+			match use_ {
+				"both" | "read" => {
+					let message = stencil_encoding::hex::decode(hex.as_bytes()).expect("hex");
+					assert_eq!(read_back(&message), reads, "{name} reads back");
+					if use_ == "both" {
+						assert_eq!(encode_described(reads), message, "{name} encodes");
+					}
+				},
+				"proof" => {
+					let fields: std::collections::HashMap<&str, &str> = reads
+						.strip_prefix("proof ")
+						.expect("a proof")
+						.split(' ')
+						.map(|field| field.split_once('=').expect("name=value"))
+						.collect();
+					let decode = |name: &str| {
+						stencil_encoding::hex::decode(fields[name].as_bytes()).expect("hex")
+					};
+					let seed: [u8; 32] = decode("seed").try_into().expect("32 bytes");
+					let node: [u8; 32] = decode("node").try_into().expect("32 bytes");
+					let nonce: [u8; 32] = decode("nonce").try_into().expect("32 bytes");
+					let sig: [u8; 64] = decode("sig").try_into().expect("64 bytes");
+					let key = RelayIdentity::from_seed(&seed);
+					assert_eq!(key.id(), NodeId(node), "{name}: the seed's node");
+					assert_eq!(challenge_proof(&key, &nonce), sig, "{name}: the signature");
+					assert!(check_challenge_proof(&key.id(), &nonce, &sig));
+					let mut flipped = sig;
+					flipped[0] ^= 1;
+					assert!(!check_challenge_proof(&key.id(), &nonce, &flipped));
+				},
+				other => panic!("{name}: unknown use {other}"),
+			}
+			checked += 1;
+		}
+		assert!(checked >= 28, "the vectors were read: {checked}");
 	}
 }

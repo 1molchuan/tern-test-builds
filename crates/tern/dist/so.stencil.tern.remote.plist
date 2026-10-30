@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Tern's remote service: logs clients in and serves their session
-     daemons over QUIC (UDP 8376, and Stencil's relay, relay.stencil.so, for
+     daemons over QUIC (UDP 8376, and Stencil's relay, my.omp.sh, for
      clients that reach it by endpoint id where UDP 8376 is not reachable).
      Written by `tern remote install` (a launch daemon, as root) or `tern
      remote install --user` (a launch agent serving only that user). -->

@@ -29,17 +29,14 @@ use crate::support::{BENCH, LOOPBACK, WAIT, measure, ms};
 fn node(relay: &LoopbackRelay, book: Arc<dyn PeerBook>) -> Net {
 	let key = NodeKey::generate_ephemeral().expect("a node key");
 	let mut config = support::config(key, vec![BENCH], book, Arc::new(AllowAll), LOOPBACK);
-	config.infra = Infra {
-		relay: Some(RelayTarget { url: relay.url(), ca: Some(relay.cert().clone()) }),
-		proxy: ProxyMode::Off,
-	};
+	config.infra = Infra { relay: Some(RelayTarget::new(relay.url())), proxy: ProxyMode::Off };
 	Net::bind(config).expect("the node binds")
 }
 
 /// Waits until `count` nodes hold links to `relay`.
-async fn linked(relay: &LoopbackRelay, count: u64) {
+async fn linked(relay: &LoopbackRelay, count: usize) {
 	let deadline = Instant::now() + WAIT;
-	while relay.relay().metrics().links < count {
+	while relay.links() < count {
 		assert!(Instant::now() < deadline, "{count} nodes link to the relay in time");
 		tokio::time::sleep(Duration::from_millis(10)).await;
 	}
@@ -72,8 +69,7 @@ async fn pair() -> Pair {
 
 /// A node whose direct way is black-holed is reached through the relay:
 /// the connection is relayed on both ends, names each peer, carries an
-/// echo and a megabyte, and the relay registered both nodes over the TLS
-/// exporter without a challenge.
+/// echo and a megabyte, and the relay registered each node once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_node_no_direct_way_reaches_is_reached_through_the_relay() {
 	let Pair { relay, a, b, _shim } = pair().await;
@@ -102,7 +98,7 @@ async fn a_node_no_direct_way_reaches_is_reached_through_the_relay() {
 		.expect("b holds the connection from a");
 	assert_eq!(on_b.peer.path, PathKind::Relayed);
 	assert_eq!(on_b.peer.way, Way::Relay);
-	assert_eq!(relay.relay().metrics().registrations_exporter, 2);
+	assert_eq!(relay.registrations(), 2, "each node registered once, by challenge");
 	a.shutdown().await;
 	b.shutdown().await;
 }
@@ -149,7 +145,7 @@ async fn a_relayed_connection_outlives_link_redials_and_a_relay_restart() {
 	let id = conn.stable_id();
 	support::echo(&conn).await;
 
-	assert!(relay.relay().disconnect(&a.id()), "a had a link");
+	assert!(relay.disconnect(&a.id()), "a had a link");
 	let start = Instant::now();
 	timeout(WAIT, support::echo(&conn))
 		.await

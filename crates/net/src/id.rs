@@ -400,7 +400,7 @@ impl NodeId {
 	/// Whether `signature` is this node's Ed25519 signature of `message`
 	/// (strict: no small-order points, canonical encodings): how the relay
 	/// checks a registration.
-	#[cfg(any(test, feature = "relay-server"))]
+	#[cfg(any(test, feature = "testing"))]
 	pub(crate) fn verifies(&self, message: &[u8], signature: &[u8; 64]) -> bool {
 		ed25519_dalek::VerifyingKey::from_bytes(&self.0).is_ok_and(|key| {
 			key.verify_strict(message, &ed25519_dalek::Signature::from_bytes(signature))
