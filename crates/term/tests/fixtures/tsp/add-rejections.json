@@ -101,7 +101,7 @@
 						null,
 						{
 							"id": "x1",
-							"k": "button"
+							"k": "widget"
 						}
 					],
 					[
@@ -273,7 +273,7 @@
 			{
 				"s": 2,
 				"op": 5,
-				"msg": "unknown kind button"
+				"msg": "unknown kind widget"
 			},
 			{
 				"s": 2,
