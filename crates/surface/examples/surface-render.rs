@@ -43,7 +43,8 @@ stderr and make the exit status 1.
 
 HTML input:
   <meta name="width" content="420">     page width; also "mode" (flow by
-                                        default) and "role" of the surface
+                                        default), "role" and "font" (sans or
+                                        mono) of the surface
   <style>.ask { gap: 8px }</style>      a program sheet (`s`), confined to the
                                         surface; name="x" names it
   <style global>…</style>               a window-wide sheet, as a plugin's
@@ -634,6 +635,8 @@ mod html {
 		mode:    Option<String>,
 		/// `<meta name="role">`.
 		role:    Option<String>,
+		/// `<meta name="font">`.
+		font:    Option<String>,
 		/// Messages from `<script type="text/tsp">`.
 		scripts: Vec<String>,
 		/// Each region's root props and nodes.
@@ -702,6 +705,7 @@ mod html {
 				},
 				Some("mode") => self.mode = Some(content),
 				Some("role") => self.role = Some(content),
+				Some("font") => self.font = Some(content),
 				other => return Err(format!("unknown <meta name={other:?}>")),
 			}
 			Ok(())
@@ -847,6 +851,9 @@ mod html {
 			let mut messages =
 				vec![format!("q;{}", json!({"q": "hello", "v": [1], "app": "surface-render"}))];
 			let mut open = json!({"id": SURFACE, "mode": self.mode.as_deref().unwrap_or("flow")});
+			if let Some(font) = &self.font {
+				open["font"] = json!(font);
+			}
 			if let Some(role) = &self.role {
 				open["role"] = json!(role);
 			}

@@ -90,7 +90,8 @@ use serde_json::{Value, json};
 use stencil_kit::motion::{Frame, frames, timing};
 use stencil_markdown_view::OnImage;
 use stencil_term::{
-	Document, Kind, Node, ProgramFeatures, RevealAt, ScrollBy, Surface, SurfaceMode, Surfaces,
+	Document, Kind, Node, ProgramFeatures, RevealAt, ScrollBy, Surface, SurfaceFont, SurfaceMode,
+	Surfaces,
 };
 use stencil_termview::{Docking, Mark};
 use stencil_tern_icons::Icon;
@@ -125,6 +126,10 @@ use crate::{
 /// ([`Env::zoom`]), so every length the sheets set follows the interface's
 /// font size, while text at `--sf-fs` keeps the terminal's ([`Env::font`]).
 pub const DESIGN_FONT: f32 = 13.0;
+/// The text line height (CSS px, zoomed like every region length) of a sans
+/// region (`o` `font:"sans"`, class `sf-sans`): `--sf-lh` there, as the
+/// `400 13px/18px` base text of `surface.css` draws it.
+pub const SANS_LINE: f32 = 18.0;
 /// The [`Env::tab_width`] hosts start from (Tern's default).
 pub const TAB_WIDTH: u8 = 3;
 /// Least height assumed for a `main` block never measured, in lines.
@@ -409,11 +414,14 @@ pub enum Output {
 	Menu {
 		/// The node the menu is for.
 		node:  String,
+		/// The row of `node` it is for (a `table` row's id), handed back with
+		/// the choice.
+		item:  Option<String>,
 		/// Viewport x (CSS px).
 		x:     f32,
 		/// Viewport y (CSS px).
 		y:     f32,
-		/// The node's `menu` actions, then Copy.
+		/// The node's (or row's) `menu` actions, then Copy.
 		items: Vec<MenuItem>,
 	},
 	/// Scroll the pane so node `id` shows ([`View::rect`]).
@@ -703,6 +711,9 @@ impl Mounted {
 struct Act {
 	/// The node.
 	id:   String,
+	/// The row of the node it acts on (a `table` row's id): the event names
+	/// it as `item`.
+	item: Option<String>,
 	/// What it does.
 	what: Do,
 	/// The modifiers held.
@@ -906,8 +917,12 @@ pub struct State {
 	markdown:           bool,
 	/// [`Env::chat`] the DOM was drawn with.
 	chat:               Chat,
-	/// The line height (px) for estimates.
+	/// The terminal's line height (px): the grid the mono kinds draw on.
+	/// Region text lines are [`Self::line_css`].
 	pub line:           f32,
+	/// The regions are sans (`o` `font:"sans"`, class `sf-sans`): base text
+	/// in the UI face on [`SANS_LINE`] lines, machine kinds still mono.
+	pub sans:           bool,
 	/// The regions' zoom ([`Env::zoom`]). Measured lengths are window px; a
 	/// length written into a region's styles is divided by it ([`Self::css`]),
 	/// and the sheets' px constants mirrored in code are multiplied by it.
@@ -1079,6 +1094,28 @@ impl State {
 		px / self.zoom
 	}
 
+	/// The regions' text line height in their CSS px (`--sf-lh`):
+	/// [`SANS_LINE`] in sans regions, else the terminal's line. Rows,
+	/// strides and `{"lines":N}` extents of region text count in it; mono
+	/// kinds (code, diff, editor, json) keep [`Self::line`].
+	pub fn line_css(&self) -> f32 {
+		if self.sans {
+			SANS_LINE
+		} else {
+			self.css(self.line)
+		}
+	}
+
+	/// [`Self::line_css`] in window px: what estimates and measured
+	/// heights of region text count lines in.
+	pub fn text_line(&self) -> f32 {
+		if self.sans {
+			SANS_LINE * self.zoom
+		} else {
+			self.line
+		}
+	}
+
 	/// The terminal's font size and cell (px) the DOM was drawn with.
 	pub(crate) fn grid(&self) -> (f32, (f32, f32)) {
 		let (font, _, w, h) = self.look;
@@ -1141,6 +1178,7 @@ impl State {
 			&& self.native_output == env.native_output
 			&& self.sf == surface.id()
 			&& self.role.as_deref() == surface.role()
+			&& self.sans == (surface.font() == SurfaceFont::Sans)
 			&& self.app.as_deref() == env.surfaces.app()
 			&& self.sheets_version == surface.sheets_version()
 			&& self.blob_version == env.surfaces.blob_version()
@@ -1215,9 +1253,12 @@ impl State {
 	/// Queues the `change` of control `id`, which the user just flipped, for
 	/// the next sync ([`kinds::el::changed`]).
 	pub(crate) fn flipped(&mut self, id: &str) {
-		self
-			.acts
-			.push(Act { id: id.to_owned(), what: Do::Flip, mods: Modifiers::default() });
+		self.acts.push(Act {
+			id:   id.to_owned(),
+			item: None,
+			what: Do::Flip,
+			mods: Modifiers::default(),
+		});
 		self.dirty = true;
 	}
 
@@ -1537,6 +1578,7 @@ impl View {
 			markdown: false,
 			chat: Chat::default(),
 			line: 17.0,
+			sans: false,
 			zoom: 1.0,
 			prompts: Vec::new(),
 			drawn: None,
@@ -1632,7 +1674,17 @@ impl View {
 		}
 		// The program's stylesheets restyle the regions.
 		changed |= sync_sheets(ui, st, surface);
-		if st.look != look || st.tab_width != env.tab_width {
+		// `o`'s `font` picks the regions' face and text line (`--sf-lh`),
+		// which every node sizes by: a new one redraws them all.
+		let sans = surface.font() == SurfaceFont::Sans;
+		let refont = st.sans != sans;
+		if refont {
+			st.sans = sans;
+			for &el in &st.regions {
+				ui.toggle_class(el, "sf-sans", sans);
+			}
+		}
+		if refont || st.look != look || st.tab_width != env.tab_width {
 			// Diffs draw their indent guides by the tab width.
 			st.force = true;
 			st.look = look;
@@ -1641,11 +1693,14 @@ impl View {
 			st.zoom = env.zoom();
 			// The grid metrics in the regions' own (zoomed) px, so they come
 			// out exact; `--sf-zoom` unzooms the host's px (`--tv-aside`).
+			// `--sf-lh` is the regions' text line, `--sf-grid-lh` the
+			// terminal's, which mono kinds keep in sans regions.
 			let style = InlineStyle::new()
 				.with(Property::Zoom, st.zoom)
 				.with_var("--sf-zoom", st.zoom)
 				.with_var("--sf-fs", Length::Px(st.css(env.font)))
-				.with_var("--sf-lh", Length::Px(st.css(env.cell.1)))
+				.with_var("--sf-lh", Length::Px(st.line_css()))
+				.with_var("--sf-grid-lh", Length::Px(st.css(st.line)))
 				.with_var("--sf-cw", Length::Px(st.css(env.cell.0)))
 				.with_var("--sf-tab", f32::from(env.tab_width));
 			for &el in &st.regions {
@@ -2017,10 +2072,12 @@ impl View {
 	}
 
 	/// The host's answer to an [`Output::Menu`]: runs action `act` on
-	/// `node` (resolved on the next sync).
-	pub fn menu_chosen(&mut self, node: &str, act: &str) {
+	/// `node` (on its row `item`, as the menu named it), resolved on the
+	/// next sync.
+	pub fn menu_chosen(&mut self, node: &str, item: Option<&str>, act: &str) {
 		self.st.borrow_mut().acts.push(Act {
 			id:   node.to_owned(),
+			item: item.map(str::to_owned),
 			what: Do::Action(act.to_owned()),
 			mods: Modifiers::default(),
 		});
@@ -2045,7 +2102,7 @@ impl View {
 			return false;
 		};
 		st.acts
-			.push(Act { id, what: Do::Action(act), mods: Modifiers::default() });
+			.push(Act { id, item: None, what: Do::Action(act), mods: Modifiers::default() });
 		st.dirty = true;
 		true
 	}
@@ -2296,7 +2353,7 @@ impl View {
 		let in_step = main_node.is_some_and(|m| m.version() == blocks.version)
 			&& len == ids.len()
 			&& blocks.prompts.len() == ids.len();
-		let unknown = st.line.mul_add(ESTIMATE_LINES, st.spacing.0);
+		let unknown = st.text_line().mul_add(ESTIMATE_LINES, st.spacing.0);
 		// Where item `i` starts in the block, and the reply after it: the
 		// next block taking room.
 		let top_of = |ui: &Ui<A>, i: usize| base + ui.item_top(main, i);
@@ -2510,7 +2567,7 @@ fn prompt_label(doc: &Document, node: &Node) -> String {
 
 /// Resolves queued pointer actions against the document.
 fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
-	for Act { id, what, mods } in std::mem::take(&mut cx.st.acts) {
+	for Act { id, item, what, mods } in std::mem::take(&mut cx.st.acts) {
 		let Some(node) = cx.doc().get(&id) else {
 			continue;
 		};
@@ -2521,10 +2578,14 @@ fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 			},
 			Do::Action(act) => act,
 		};
+		if let Some(item) = item {
+			resolve_item_act(cx, &id, node, &item, &act, mods);
+			continue;
+		}
 		match act.as_str() {
 			"toggle" => {
 				if !cx.st.toggle(cx.ui, &id) {
-					send_action(cx, &id, node, &act, mods);
+					send_action(cx, &id, node, &act, None, mods);
 				}
 			},
 			"copy" => {
@@ -2546,7 +2607,7 @@ fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 						.st
 						.out
 						.push(Output::Open { target: target.to_owned(), mods }),
-					None => send_action(cx, &id, node, &act, mods),
+					None => send_action(cx, &id, node, &act, None, mods),
 				}
 			},
 			"zoom" => {
@@ -2577,7 +2638,7 @@ fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 						if let Some((_, z)) = zoomed(node) {
 							(vec![z], 0)
 						} else {
-							send_action(cx, &id, node, &act, mods);
+							send_action(cx, &id, node, &act, None, mods);
 							continue;
 						}
 					},
@@ -2595,8 +2656,31 @@ fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 				}
 				cx.st.event(ev);
 			},
-			_ => send_action(cx, &id, node, &act, mods),
+			_ => send_action(cx, &id, node, &act, None, mods),
 		}
+	}
+}
+
+/// Resolves action `act` on row `item` of `node` (a `table` row): `select`
+/// and `activate` name the row to the program, `copy` copies its cells, and
+/// the rest are `action` events carrying `item`.
+fn resolve_item_act<A: HasUi>(
+	cx: &mut Cx<'_, A>,
+	id: &str,
+	node: &Node,
+	item: &str,
+	act: &str,
+	mods: Modifiers,
+) {
+	match act {
+		"select" | "activate" => cx.st.event(json!({ "ev": act, "id": id, "item": item })),
+		"copy" => {
+			let text = kinds::data::row_text(node, item).unwrap_or_default();
+			cx.st
+				.out
+				.push(Output::Copy { text, node: Some(id.to_owned()) });
+		},
+		_ => send_action(cx, id, node, act, Some(item), mods),
 	}
 }
 
@@ -2604,12 +2688,22 @@ fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 /// custom action, or a built-in one with nothing to act on (`toggle` on a
 /// node that does not fold, `open` without an `href` or `path`, `zoom` off
 /// an image), which would otherwise do nothing at all.
-fn send_action<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, node: &Node, act: &str, mods: Modifiers) {
+fn send_action<A: HasUi>(
+	cx: &mut Cx<'_, A>,
+	id: &str,
+	node: &Node,
+	act: &str,
+	item: Option<&str>,
+	mods: Modifiers,
+) {
 	// `act=value` (a picker's scope menu) sends the value apart.
 	let mut ev = match act.split_once('=') {
 		Some((act, value)) => json!({ "ev": "action", "id": id, "act": act, "value": value }),
 		None => json!({ "ev": "action", "id": id, "act": act }),
 	};
+	if let Some(item) = item {
+		ev["item"] = json!(item);
+	}
 	let names: Vec<&str> =
 		[(mods.shift, "shift"), (mods.ctrl, "ctrl"), (mods.alt, "alt"), (mods.meta, "meta")]
 			.into_iter()
@@ -3237,7 +3331,7 @@ fn blocks<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, rebuild: bool, decor: &mut 
 	let doc = cx.doc();
 	let ids = node.children();
 	let force = cx.st.force;
-	let line = cx.st.line;
+	let line = cx.st.text_line();
 	let b = &mut cx.st.blocks;
 	let stamp = |id: &str| doc.get(id).map_or_default(Node::subtree);
 	// A new child list (or a redraw of everything) takes every mark again.
@@ -4127,10 +4221,14 @@ fn common<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	// paths (`[data-href^="http"]`).
 	set_attr_opt(ui, el, "data-href", p.str("href"));
 	// An open hover card stands in for the tooltip ([`crate::hovercard`]).
+	// A button without a `title` shows its label and keycaps.
+	let own = (node.kind() == Kind::Button)
+		.then(|| kinds::button::node_tooltip(node))
+		.flatten();
 	let title = if cx.st.hover.silences(el) {
 		Some("")
 	} else {
-		p.str("title")
+		own.as_deref().or_else(|| p.str("title"))
 	};
 	set_attr_opt(ui, el, "title", title);
 	set_attr_opt(ui, el, "aria-label", p.str("aria"));
@@ -4186,12 +4284,18 @@ fn common<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 /// Records `actions` and attaches the pointer handlers once.
 fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let id = node.id().to_owned();
-	let Some(a) = Props(node.props()).obj("actions") else {
+	let button = node.kind() == Kind::Button;
+	// A button without `actions` still clicks (an empty map allocates nothing).
+	let none = serde_json::Map::new();
+	let Some(a) = Props(node.props())
+		.obj("actions")
+		.or_else(|| button.then_some(Props(&none)))
+	else {
 		cx.st.actions.remove(&id);
 		cx.ui.remove_class(m.el, "sf-act");
 		return;
 	};
-	let actions = Actions {
+	let mut actions = Actions {
 		click:    a.str("click").map(str::to_owned),
 		dblclick: a.str("dblclick").map(str::to_owned),
 		menu:     a
@@ -4201,8 +4305,20 @@ fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			.map(str::to_owned)
 			.collect(),
 	};
-	cx.ui
-		.toggle_class(m.el, "sf-act", actions.click.is_some() || actions.dblclick.is_some());
+	if button {
+		// A button clicks with `click` when the program names no act;
+		// disabled or busy, it sends nothing.
+		actions.click = kinds::button::sends(node);
+		if actions.click.is_none() {
+			actions.dblclick = None;
+		}
+	}
+	// A button's own sheet gives it the hand (or the arrow while inert).
+	cx.ui.toggle_class(
+		m.el,
+		"sf-act",
+		!button && (actions.click.is_some() || actions.dblclick.is_some()),
+	);
 	cx.st.actions.insert(id.clone(), actions);
 	if m.handlers {
 		return;
@@ -4236,18 +4352,24 @@ fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		if actions.menu.is_empty() {
 			return;
 		}
-		let mut items: Vec<MenuItem> = actions
-			.menu
-			.iter()
-			.map(|act| MenuItem { act: act.clone(), label: label(act) })
-			.collect();
-		if !actions.menu.iter().any(|a| a == "copy") {
-			items.push(MenuItem { act: "copy".into(), label: "Copy".into() });
-		}
+		let items = menu_items(&actions.menu, "Copy");
 		ev.stop();
 		st.out
-			.push(Output::Menu { node: menu_id.clone(), x: ev.x, y: ev.y, items });
+			.push(Output::Menu { node: menu_id.clone(), item: None, x: ev.x, y: ev.y, items });
 	});
+}
+
+/// A context menu's entries for `menu` actions, then Copy (labeled `copy`)
+/// unless `menu` has its own.
+pub(crate) fn menu_items(menu: &[String], copy: &str) -> Vec<MenuItem> {
+	let mut items: Vec<MenuItem> = menu
+		.iter()
+		.map(|act| MenuItem { act: act.clone(), label: label(act) })
+		.collect();
+	if !menu.iter().any(|a| a == "copy") {
+		items.push(MenuItem { act: "copy".into(), label: copy.into() });
+	}
+	items
 }
 
 /// Whether the click being handled ended a text selection.
@@ -4266,8 +4388,24 @@ pub fn run_action<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, act: &st
 	if act == "toggle" && st.toggle(ui, id) {
 		return;
 	}
-	st.acts
-		.push(Act { id: id.to_owned(), what: Do::Action(act.to_owned()), mods: ev.mods });
+	queue_act(st, id, None, act, ev.mods);
+}
+
+/// Runs pointer action `act` on row `item` of node `id` (a `table` row,
+/// which is data, not a node) on the next sync: its event names the row as
+/// `item`.
+pub fn run_item_action(st: &mut State, id: &str, item: &str, act: &str, ev: &Event) {
+	queue_act(st, id, Some(item), act, ev.mods);
+}
+
+/// Queues action `act` on node `id` (row `item` of it) for the next sync.
+fn queue_act(st: &mut State, id: &str, item: Option<&str>, act: &str, mods: Modifiers) {
+	st.acts.push(Act {
+		id: id.to_owned(),
+		item: item.map(str::to_owned),
+		what: Do::Action(act.to_owned()),
+		mods,
+	});
 	st.dirty = true;
 }
 
@@ -4426,7 +4564,7 @@ fn scroll<A: HasUi>(cx: &mut Cx<'_, A>) {
 		}
 	};
 	let [left, top] = cx.ui.node(scroller).scroll;
-	let line = cx.st.css(cx.env.cell.1).max(1.0);
+	let line = cx.st.line_css().max(1.0);
 	let page = (cx.ui.client_size(scroller).h - line).max(line);
 	#[expect(clippy::cast_precision_loss, reason = "a handful of key presses")]
 	let steps = steps as f32;

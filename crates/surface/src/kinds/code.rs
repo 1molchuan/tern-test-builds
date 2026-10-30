@@ -1449,7 +1449,11 @@ fn bars(p: Props<'_>) -> Option<Bars> {
 
 /// `lines A–B` (`dash` between them), or `line A` for one line.
 fn line_span(from: usize, to: usize, dash: char) -> String {
-	if from == to { format!("line {from}") } else { format!("lines {from}{dash}{to}") }
+	if from == to {
+		format!("line {from}")
+	} else {
+		format!("lines {from}{dash}{to}")
+	}
 }
 
 /// The `folds` over `n` lines numbered from `start`, sorted by their first

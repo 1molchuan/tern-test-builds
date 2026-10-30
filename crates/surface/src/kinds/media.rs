@@ -512,7 +512,7 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		.and_then(|mx| mx.get("h"))
 		.and_then(Extent::parse)
 		.and_then(|e| match e {
-			Extent::Lines(n) => Some(px(n) * cx.st.line),
+			Extent::Lines(n) => Some(px(n) * cx.st.text_line()),
 			Extent::Ch(n) => Some(px(n) * cx.env.cell.0),
 			Extent::Fraction(_) => None,
 		});

@@ -467,6 +467,10 @@ impl<M> Code<M> {
 		numbers(bool) = "numbers";
 		/// The first line's number.
 		start(i64) = "start";
+		/// Each line's number, strictly ascending, in place of counting from
+		/// `start`: a `…` row goes where the numbers jump (search hits,
+		/// excerpts).
+		nums(Vec<u64>) = "nums";
 		/// Marked lines.
 		marks(Vec<CodeMark>) = "marks";
 		/// Soft-wrap long lines.
@@ -1693,11 +1697,12 @@ mod tests {
 				},
 				CodeFold { from: 5, to: 6, ..CodeFold::default() },
 			])
-			.overview(true);
+			.overview(true)
+			.nums(vec![1, 2, 7]);
 		assert_eq!(
 			wire(c),
 			json!({"k": "code", "p": {
-				"text": "a\nb\nc", "marks": [{"line": 1, "bar": [1.0, 0.5]}],
+				"text": "a\nb\nc", "nums": [1, 2, 7], "marks": [{"line": 1, "bar": [1.0, 0.5]}],
 				"bar": {"max": 2.0, "cutoff": 1.0, "tones": ["accent", "user"]},
 				"folds": [
 					{"from": 2, "to": 3, "note": "cut", "tone": "error", "hovercard": {"k": "text", "p": {"text": "why"}}},

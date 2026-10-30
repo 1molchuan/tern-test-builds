@@ -38,7 +38,8 @@ use crate::{
 	events::Event,
 	surface::{
 		Buffer, Document, Kind, MAX_BLOB, MAX_SHEETS, NamedMedia, ProgramFeatures, ProgramSheet,
-		RelayedBlob, Surface, SurfaceEnv, SurfaceId, SurfaceMode, SurfaceState, Surfaces, blob_cache,
+		RelayedBlob, Surface, SurfaceEnv, SurfaceFont, SurfaceId, SurfaceMode, SurfaceState,
+		Surfaces, blob_cache,
 		wire::{self, APC_LIMIT, Joined, Message},
 	},
 };
@@ -48,8 +49,18 @@ const VERSION: u64 = 1;
 /// Unacknowledged frames a sender may have in flight.
 const CREDITS: u64 = 2;
 /// Features the `hello` reply lists.
-const FEATURES: [&str; 9] =
-	["blobs", "settle", "adopt", "dock", "reduce-motion", "aside", "scroll", "styles", "flow"];
+const FEATURES: [&str; 10] = [
+	"blobs",
+	"settle",
+	"adopt",
+	"dock",
+	"reduce-motion",
+	"aside",
+	"scroll",
+	"styles",
+	"flow",
+	"font",
+];
 /// Chunk size of snapshot replay messages.
 const SNAPSHOT_CHUNK: usize = 60_000;
 
@@ -580,8 +591,9 @@ impl Screen {
 		let role = body.get("role").and_then(Value::as_str).map(str::to_owned);
 		let quiet = body.get("listen").and_then(Value::as_bool) == Some(false);
 		let closable = body.get("closable").and_then(Value::as_bool) == Some(true);
+		let font = SurfaceFont::parse(body.get("font").and_then(Value::as_str));
 		if body.get("adopt").and_then(Value::as_bool) == Some(true) {
-			self.surface_adopt(id, title, role, quiet, closable);
+			self.surface_adopt(id, title, role, quiet, closable, font);
 			return;
 		}
 		let restored = message
@@ -632,6 +644,7 @@ impl Screen {
 		surface.closed = mode == SurfaceMode::Block;
 		surface.title = title;
 		surface.role = role;
+		surface.font = font;
 		surface.quiet = quiet;
 		surface.closable = closable;
 		surface.seeded = self.surfaces_restoring && message.param("seeded").is_some();
@@ -640,8 +653,8 @@ impl Screen {
 	}
 
 	/// `o` with `adopt`: reopen the newest closed inline surface with this
-	/// id (`quiet` with `listen:false`, `closable` as the open says), or
-	/// tell the program it is gone unless it doesn't listen.
+	/// id (`quiet` with `listen:false`, `closable` and `font` as the open
+	/// says), or tell the program it is gone unless it doesn't listen.
 	fn surface_adopt(
 		&mut self,
 		id: &str,
@@ -649,6 +662,7 @@ impl Screen {
 		role: Option<String>,
 		quiet: bool,
 		closable: bool,
+		font: SurfaceFont,
 	) {
 		let open = self.surfaces.open_in(Buffer::Main, SurfaceMode::Inline);
 		if let Some(key) = open
@@ -674,6 +688,7 @@ impl Screen {
 		surface.closed = false;
 		surface.quiet = quiet;
 		surface.closable = closable;
+		surface.font = font;
 		if title.is_some() {
 			surface.title = title;
 		}
@@ -1330,6 +1345,9 @@ impl Screen {
 			}
 			if let Some(role) = &surface.role {
 				open.insert("role".into(), role.clone().into());
+			}
+			if surface.font != SurfaceFont::Mono {
+				open.insert("font".into(), surface.font.name().into());
 			}
 			let buf = if surface.buffer == Buffer::Alt {
 				"a"

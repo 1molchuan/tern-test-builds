@@ -132,6 +132,26 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 				text::truncate(&s.full, cols, fitting.truncate)
 			}
 		},
+		(wrap, Some(lines)) if cx.st.sans => {
+			// Sans text has no cell: what the full text takes as laid out
+			// says whether it fits, and its characters per line where to cut.
+			let line = cx.st.text_line();
+			let full = cx.ui.scroll_size(el).h;
+			#[expect(clippy::cast_precision_loss, reason = "a small line count")]
+			let room = lines as f32 * line;
+			if full <= room + 0.5 {
+				s.full.clone()
+			} else {
+				#[expect(
+					clippy::cast_possible_truncation,
+					clippy::cast_sign_loss,
+					clippy::cast_precision_loss,
+					reason = "a small positive character count"
+				)]
+				let cols = (text::width(&s.full) as f32 * line / full).floor().max(1.0) as usize;
+				text::clamp_lines(&s.full, cols, lines, wrap)
+			}
+		},
 		(wrap, Some(lines)) => {
 			#[expect(
 				clippy::cast_possible_truncation,

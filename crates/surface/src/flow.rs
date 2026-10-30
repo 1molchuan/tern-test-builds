@@ -55,7 +55,7 @@ pub fn skippable<A: HasUi>(cx: &Cx<'_, A>, node: &Node, style: InlineStyle) -> I
 	let cols = cx.cols(cx.ui.node(main).layout().width);
 	let px = cx
 		.st
-		.css(view::content_rows(doc, node, cols).max(1.0) * cx.st.line);
+		.css(view::content_rows(doc, node, cols).max(1.0) * cx.st.text_line());
 	style
 		.with(Property::ContentVisibility, Keyword::Auto)
 		.with_text(Property::ContainIntrinsicHeight, &format!("auto {px}px"))

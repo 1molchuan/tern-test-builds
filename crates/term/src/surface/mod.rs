@@ -71,6 +71,36 @@ pub enum SurfaceMode {
 	Block,
 }
 
+/// The base face of a surface's regions (`o`'s `font`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SurfaceFont {
+	/// The terminal's mono face on its cell grid: every surface unless asked.
+	#[default]
+	Mono,
+	/// The UI face for people's text; machine strings and kinds stay mono.
+	Sans,
+}
+
+impl SurfaceFont {
+	/// `o`'s `font` value: `"sans"`, else (absent, `"mono"`, unknown) mono.
+	#[must_use]
+	pub fn parse(value: Option<&str>) -> Self {
+		match value {
+			Some("sans") => Self::Sans,
+			_ => Self::Mono,
+		}
+	}
+
+	/// The wire name (`"mono"`, `"sans"`).
+	#[must_use]
+	pub const fn name(self) -> &'static str {
+		match self {
+			Self::Mono => "mono",
+			Self::Sans => "sans",
+		}
+	}
+}
+
 /// A surface's lifecycle state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SurfaceState {
@@ -112,6 +142,8 @@ pub struct Surface {
 	pub(crate) title:          Option<String>,
 	/// `o`'s `role`.
 	pub(crate) role:           Option<String>,
+	/// `o`'s `font`.
+	pub(crate) font:           SurfaceFont,
 	/// The document.
 	pub(crate) doc:            Document,
 	/// The last applied frame's `s`.
@@ -164,6 +196,7 @@ impl Surface {
 			buffer,
 			title: None,
 			role: None,
+			font: SurfaceFont::Mono,
 			doc: Document::new(id),
 			seq: 0,
 			acked: 0,
@@ -243,6 +276,12 @@ impl Surface {
 	#[must_use]
 	pub fn role(&self) -> Option<&str> {
 		self.role.as_deref()
+	}
+
+	/// The base face `o` gave its regions.
+	#[must_use]
+	pub const fn font(&self) -> SurfaceFont {
+		self.font
 	}
 
 	/// The document.

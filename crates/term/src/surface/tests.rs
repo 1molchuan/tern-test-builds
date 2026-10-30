@@ -663,10 +663,11 @@ fn hello_is_answered_only_when_enabled_and_for_version_one() {
 			"aside",
 			"scroll",
 			"styles",
-			"flow"
+			"flow",
+			"font"
 		])
 	);
-	assert_eq!(reply["kinds"].as_array().map(Vec::len), Some(46));
+	assert_eq!(reply["kinds"].as_array().map(Vec::len), Some(48));
 }
 
 #[test]
@@ -1788,6 +1789,39 @@ fn stylesheets_survive_close_snapshots_and_history_seeding() {
 	let seed = seeded.surfaces().get(key).expect("seeded");
 	assert_eq!(seed.mode(), crate::SurfaceMode::Flow);
 	assert_eq!(seed.sheets(), original.as_slice());
+}
+
+#[test]
+fn the_open_font_is_sans_only_when_asked_and_survives_snapshots() {
+	use crate::SurfaceFont;
+	let font_of = |font: Option<&str>| {
+		let mut s = screen(20, 8, 100, crate::SURFACE_BUDGET);
+		let mut open = json!({"id": "s1", "mode": "flow"});
+		if let Some(font) = font {
+			open["font"] = font.into();
+		}
+		s.feed(&msg("o", &open));
+		let key = key_of(&s);
+		(s, key)
+	};
+	for (font, want) in [
+		(None, SurfaceFont::Mono),
+		(Some("mono"), SurfaceFont::Mono),
+		(Some("serif"), SurfaceFont::Mono),
+		(Some("Sans"), SurfaceFont::Mono),
+		(Some("sans"), SurfaceFont::Sans),
+	] {
+		let (s, key) = font_of(font);
+		assert_eq!(s.surfaces().get(key).expect("open").font(), want, "{font:?}");
+	}
+	let (mut s, key) = font_of(Some("sans"));
+	s.feed(&msg("x", &json!({"id": "s1", "keep": true})));
+	let copy = Screen::restore(&s.save(), Config::default()).expect("restores");
+	assert_eq!(copy.surfaces().get(key).expect("s1").font(), SurfaceFont::Sans);
+	let (next, bytes) = s.history_surfaces();
+	let mut seeded = screen(20, 8, 100, crate::SURFACE_BUDGET);
+	seeded.seed_surfaces(next, &bytes);
+	assert_eq!(seeded.surfaces().get(key).expect("seeded").font(), SurfaceFont::Sans);
 }
 
 #[test]
