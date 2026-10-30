@@ -1,7 +1,8 @@
 //! The work fold ([`Env::fold_work`]).
 //!
 //! Consecutive `main` blocks that are the
-//! agent's work — tool calls and thinking-only assistant messages — under one
+//! agent's work — tool calls and thinking-only assistant messages, with the
+//! Spotlight notes that follow a tool (`omp.tool.spotlight`) — under one
 //! "Worked for 12.3s · Web search ×2 · Read · 2 thoughts" disclosure, so the
 //! answer reads as a conversation. The duration sums the blocks' `took` (a
 //! tool's, or a thought's on its thinking section), none when no block has
@@ -80,7 +81,13 @@ enum What {
 	Tool(String),
 	/// This many thoughts.
 	Thoughts(usize),
+	/// A note on the block before it (a Spotlight notice): it goes with its
+	/// run, adding nothing to the label or the count.
+	Note,
 }
+
+/// A block's role that notes the work block before it.
+const NOTE: &str = "omp.tool.spotlight";
 
 /// Heads, folds and places the runs of `main`'s blocks in `region`.
 ///
@@ -261,8 +268,13 @@ fn runs(doc: &Document, main: &Node) -> Vec<Run> {
 	let mut out = Vec::new();
 	let mut cur: Vec<(String, Work)> = Vec::new();
 	for (i, id) in kids.iter().enumerate() {
-		match doc.get(id).and_then(|n| work(doc, n)) {
+		let node = doc.get(id);
+		let note = || node.is_some_and(|n| Props(n.props()).str("role") == Some(NOTE));
+		match node.and_then(|n| work(doc, n)) {
 			Some(w) => cur.push(((**id).to_owned(), w)),
+			None if !cur.is_empty() && note() => {
+				cur.push(((**id).to_owned(), Work { what: What::Note, took: None }));
+			},
 			None => close(&mut out, &mut cur, true),
 		}
 		if i + 1 == kids.len() {
@@ -272,10 +284,16 @@ fn runs(doc: &Document, main: &Node) -> Vec<Run> {
 	out
 }
 
-/// Ends the run in `cur`, keeping it when it has two blocks or more.
+/// Ends the run in `cur`, keeping it when it has two work blocks or more
+/// (notes don't count).
 fn close(out: &mut Vec<Run>, cur: &mut Vec<(String, Work)>, done: bool) {
 	let run = std::mem::take(cur);
-	if run.len() < 2 {
+	if run
+		.iter()
+		.filter(|(_, w)| !matches!(w.what, What::Note))
+		.count()
+		< 2
+	{
 		return;
 	}
 	let label = label(run.iter().map(|(_, w)| w));
@@ -299,6 +317,7 @@ fn label<'a>(works: impl Iterator<Item = &'a Work>) -> String {
 				None => tools.push((title, 1)),
 			},
 			What::Thoughts(n) => thoughts += n,
+			What::Note => {},
 		}
 	}
 	let mut s = String::from("Worked");

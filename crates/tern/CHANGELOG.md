@@ -17,11 +17,11 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
-- A line under a tool's card says when omp's Spotlight shortened its result and by how many tokens; click it to compare the original and shortened output side by side, the original's lines shaded by how much each mattered, under what Spotlight was asked (the call's intent, the agent's words and the task)
+- A twinkling star under a tool's card says when omp's Spotlight shortened its result and by how many tokens (a shooting star past 10K, a dim struck-out one when it left the result alone; hover it for a sketch of what stayed); click it for the original output with what the model didn't see folded away, each line colored by why it stayed or went and barred by its score, an overview of the whole output to jump around in, and what Spotlight was asked
 
 #### Plugins
 
-- Lines of a `code` element can be shaded by a score from 0 to 1 (`heat` on its marks; all four SDKs)
+- **Richer `code` elements**: shade lines by a score (`heat` on marks), fold runs of lines into one row that opens in place and can carry its own hover card (`folds`), draw a stacked score bar in the gutter (`bar`), and show an overview strip of the whole text that scrolls it (`overview`); all four SDKs
 
 ### Changed
 

@@ -225,16 +225,64 @@ pub struct Tab {
 }
 
 /// A code line mark.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct CodeMark {
 	/// The line, in the gutter's numbering.
 	pub line:   u64,
 	/// The tone.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub tone:   Option<Tone>,
+	/// A score 0–1 washing the row on a heat ramp; with no `tone`, no bar.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub heat:   Option<f64>,
 	/// Character ranges `[from, to)` marked on the line.
 	#[serde(skip_serializing_if = "Vec::is_empty")]
 	pub ranges: Vec<[u64; 2]>,
+	/// A stacked gutter bar, one length per part in the units of
+	/// [`CodeBar::max`], drawn in the order and tones of [`CodeBar::tones`];
+	/// needs the block's `bar`.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub bar:    Vec<f64>,
+}
+
+/// The scale of a code block's mark bars ([`CodeMark::bar`]).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct CodeBar {
+	/// The value a full-width bar stands for.
+	pub max:    f64,
+	/// A dashed line through the bars at this value.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub cutoff: Option<f64>,
+	/// Each part's tone, in order; parts past the list are `accent`.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub tones:  Vec<Tone>,
+}
+
+/// A run of lines a code block draws as one row until it is opened.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct CodeFold {
+	/// The first folded line, in the gutter's numbering.
+	pub from:      u64,
+	/// The last folded line, in the gutter's numbering.
+	pub to:        u64,
+	/// The folded row's text, in the code's face (default `… [lines {from}-{to}]`,
+	/// `… [line {from}]` for one line).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub label:     Option<String>,
+	/// What the fold hides, after a sparkline of its lines' heat.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub note:      Option<Text>,
+	/// `error` tints the row; any tone colors the note.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub tone:      Option<Tone>,
+	/// Drawn open; a click on the folded row (or an open fold's head)
+	/// toggles it in place.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub open:      Option<bool>,
+	/// A card shown while the pointer rests on the folded row: an id-less
+	/// node tree, as [`Node::to_json`](super::Node::to_json) gives.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub hovercard: Option<Value>,
 }
 
 /// A diff hunk given directly.

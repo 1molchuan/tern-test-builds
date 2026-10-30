@@ -78,6 +78,42 @@ describe('TSX', () => {
          expect(ui.agent({ status }).props['status']).toBe(status);
    });
 
+   test('code bars, folds and their hover cards go on the wire as given', () => {
+      const n = ui.code({
+         text: 'a\nb\nc',
+         marks: [{ line: 1, heat: 0.5, bar: [1, 0.5] }],
+         bar: { max: 2, cutoff: 1, tones: ['accent', 'user'] },
+         folds: [
+            {
+               from: 2,
+               to: 3,
+               label: '… [2 lines]',
+               tone: 'error',
+               hovercard: ui.text({ text: 'cut' }),
+            },
+         ],
+         overview: true,
+      });
+      expect(json(n)).toEqual({
+         k: 'code',
+         p: {
+            text: 'a\nb\nc',
+            marks: [{ line: 1, heat: 0.5, bar: [1, 0.5] }],
+            bar: { max: 2, cutoff: 1, tones: ['accent', 'user'] },
+            folds: [
+               {
+                  from: 2,
+                  to: 3,
+                  label: '… [2 lines]',
+                  tone: 'error',
+                  hovercard: { k: 'text', p: { text: 'cut' } },
+               },
+            ],
+            overview: true,
+         },
+      });
+   });
+
    test('meter cells carry the required meter wrapper on the wire', () => {
       const cells = { usage: { meter: { value: 0.5, title: 'Half' } } };
       const table = ui.table({ cols: [{ id: 'usage' }], rows: [{ id: 'a', cells }] });

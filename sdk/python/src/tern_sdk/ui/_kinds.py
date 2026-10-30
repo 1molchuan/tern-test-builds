@@ -23,6 +23,8 @@ from ._types import (
     ChartMark,
     ChartPoint,
     ChecklistMode,
+    CodeBar,
+    CodeFold,
     CodeMark,
     Decor,
     DiffMode,
@@ -203,10 +205,18 @@ def code(
     start: int | None = None,
     marks: Sequence[CodeMark] | None = None,
     wrap: bool | None = None,
+    bar: CodeBar | None = None,
+    folds: Sequence[CodeFold] | None = None,
+    overview: bool | None = None,
     **common: Unpack[Common],
 ) -> Node:
-    """A highlighted code block."""
-    own = {"text": text, "lang": lang, "path": path, "numbers": numbers, "start": start, "marks": marks, "wrap": wrap}
+    """A highlighted code block. `bar` scales the marks' gutter bars; `folds`
+    are runs of lines drawn as one row until opened; `overview` shows a strip
+    of the lines' heat above them that scrolls the block on click or drag."""
+    own = {
+        "text": text, "lang": lang, "path": path, "numbers": numbers, "start": start, "marks": marks, "wrap": wrap,
+        "bar": bar, "folds": folds, "overview": overview,
+    }  # fmt: skip
     return make("code", own, (), common)
 
 

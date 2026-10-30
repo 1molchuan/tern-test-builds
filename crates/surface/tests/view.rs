@@ -50,6 +50,8 @@ struct Pane {
 	fold:     bool,
 	/// The host window has keyboard focus.
 	window:   bool,
+	/// Runs of work fold under one head (Tern's work fold).
+	work:     bool,
 	/// The host's caption for the composer.
 	caption:  String,
 	/// The directory the host names for the composer bar: its label and
@@ -114,6 +116,7 @@ impl Pane {
 			focused: true,
 			fold: true,
 			window: true,
+			work: false,
 			caption: String::new(),
 			place: (String::new(), String::new()),
 			markdown: false,
@@ -206,7 +209,7 @@ impl Pane {
 			sized_headings:    false,
 			split_diffs:       false,
 			tab_width:         TAB_WIDTH,
-			fold_work:         false,
+			fold_work:         self.work,
 			expand_thoughts:   self.thoughts,
 			chat:              self.chat,
 			focused:           self.focused,
@@ -6975,7 +6978,13 @@ fn job_card(name: &str, n: u32) -> Value {
 
 /// Points at the middle of node `id`, and the frame after the move ticks.
 fn point_at(pane: &mut Pane, id: &str) {
-	let r = pane.app.ui.rect_now(pane.el(id).expect("drawn"));
+	let el = pane.el(id).expect("drawn");
+	point_at_el(pane, el);
+}
+
+/// Points at the middle of element `el`, and the frame after the move ticks.
+fn point_at_el(pane: &mut Pane, el: NodeId) {
+	let r = pane.app.ui.rect_now(el);
 	pane.move_to((r.x + r.w / 2.0, r.y + r.h / 2.0));
 	wait(pane, 0.0);
 }
@@ -7118,6 +7127,77 @@ fn an_agent_brief_card_opens_over_its_row_and_lets_the_pointer_through_to_the_ne
 	assert!(shown(&pane).is_some_and(|t| t.contains("Charlie")), "switched to C's card");
 }
 
+/// The closed fold rows of drawn code node `id`, top to bottom.
+fn fold_rows(pane: &Pane, id: &str) -> Vec<NodeId> {
+	let ui = &pane.app.ui;
+	code_rows(pane, id)
+		.into_iter()
+		.filter(|&n| ui.has_class(n, "sf-fold") && !ui.has_class(n, "open"))
+		.collect()
+}
+
+#[test]
+fn a_code_fold_row_hosts_its_folds_card_over_the_nodes_own() {
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "src", "k": "code", "p": {"text": "a\nb\nc\nd\ne\nf\ng\nh",
+				"hovercard": {"k": "text", "p": {"text": "the whole file"}},
+				"folds": [
+					{"from": 2, "to": 4, "hovercard": {"k": "text", "p": {"text": "why cut"}}},
+					{"from": 6, "to": 7},
+				]}},
+			{"id": "far", "k": "text", "p": {"text": "elsewhere"}},
+		]}],
+	]));
+	pane.sync();
+	let folds = fold_rows(&pane, "src");
+	assert_eq!(folds.len(), 2, "two closed folds");
+	let cut = folds[0];
+	let first = code_rows(&pane, "src")[0];
+	assert!(!pane.app.ui.has_class(first, "sf-fold"), "line 1 shows");
+	let title = attr(&pane, cut, "title");
+	let card_text = |pane: &Pane| {
+		let cards = with_class(pane, "sf-hovercard");
+		assert!(cards.len() <= 1, "one card at a time");
+		cards.first().map(|&c| pane.app.ui.text_content(c))
+	};
+
+	// Resting on the fold row opens its fold's card, the row its host.
+	point_at_el(&mut pane, cut);
+	wait(&mut pane, 200.0);
+	assert_eq!(card_text(&pane), None, "not before the pointer rests");
+	wait(&mut pane, 200.0);
+	assert_eq!(card_text(&pane).as_deref(), Some("why cut"));
+	assert!(pane.el("src::folds.0::hovercard").is_some(), "the part card's root drawn");
+	assert!(pane.app.ui.has_class(cut, "sf-hc-open"));
+	assert_eq!(attr(&pane, cut, "title").as_deref(), Some(""));
+
+	// Off the row onto a plain line: the node's own card, at once; the row
+	// gets its title back.
+	point_at_el(&mut pane, first);
+	assert_eq!(card_text(&pane).as_deref(), Some("the whole file"));
+	assert!(!pane.app.ui.has_class(cut, "sf-hc-open"));
+	assert_eq!(attr(&pane, cut, "title"), title);
+	// Back on the row, the nearer host wins.
+	point_at_el(&mut pane, cut);
+	assert_eq!(card_text(&pane).as_deref(), Some("why cut"));
+	point_at(&mut pane, "far");
+	wait(&mut pane, 400.0);
+	assert_eq!(card_text(&pane), None, "closed after the pointer left");
+	assert!(pane.el("src::folds.0::hovercard").is_none(), "its nodes go with it");
+
+	// A fold without a card hosts none: the row is forgotten.
+	pane.frame(json!([["set", "src", {"hovercard": null,
+		"folds": [{"from": 2, "to": 4}, {"from": 6, "to": 7}]}]]));
+	pane.sync();
+	let cut = fold_rows(&pane, "src")[0];
+	point_at_el(&mut pane, cut);
+	wait(&mut pane, 400.0);
+	assert_eq!(card_text(&pane), None, "no card over the row");
+	assert!(!pane.app.ui.has_class(cut, "sf-hc-open"));
+}
+
 #[test]
 fn a_hud_todo_popover_stays_in_the_pane_and_closes_from_outside() {
 	let mut pane = Pane::new();
@@ -7180,4 +7260,444 @@ fn a_hud_todo_popover_stays_in_the_pane_and_closes_from_outside() {
 	assert!(pane.view.popover_open(&pane.app.ui));
 	assert!(pane.view.dismiss(&mut pane.app.ui));
 	assert!(!pane.view.dismiss(&mut pane.app.ui), "nothing left open");
+}
+
+/// The rows `code` node `id` draws, in line order.
+fn code_rows(pane: &Pane, id: &str) -> Vec<NodeId> {
+	let body = pane.child(pane.el(id).expect("code drawn"), "sf-code-body");
+	pane
+		.app
+		.ui
+		.children(pane.child(body, "sf-code-lines"))
+		.to_vec()
+}
+
+#[test]
+fn code_heat_marks_step_their_rows_and_draw_a_bar_only_with_a_tone() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "c", "k": "code", "p": {"text": "a\nb\nc\nd\ne", "numbers": true, "start": 10, "marks": [
+			{"line": 10, "heat": 0.0},
+			{"line": 11, "heat": 0.34},
+			{"line": 12, "heat": 7, "tone": "accent"},
+			{"line": 13, "tone": "error"},
+		]}},
+	]}]]));
+	pane.sync();
+	let rows = code_rows(&pane, "c");
+	assert_eq!(rows.len(), 5);
+	let ui = &pane.app.ui;
+	let seen: Vec<(Option<String>, Option<String>, bool)> = rows
+		.iter()
+		.map(|&r| (attr(&pane, r, "data-heat"), attr(&pane, r, "data-tone"), ui.has_class(r, "mk")))
+		.collect();
+	let s = |v: &str| Some(v.to_owned());
+	assert_eq!(seen, [
+		(s("0"), None, false),
+		(s("3"), None, false),
+		(s("10"), s("accent"), true),
+		(None, s("error"), true),
+		(None, None, false),
+	]);
+	assert!(ui.has_class(pane.el("c").expect("code drawn"), "matches"), "the accent mark");
+	// A mark that loses its heat loses the step; a toneless mark gains the bar
+	// once it has a tone.
+	pane.frame(json!([["set", "c", {"marks": [{"line": 11, "tone": "warning"}]}]]));
+	pane.sync();
+	let rows = code_rows(&pane, "c");
+	assert_eq!(attr(&pane, rows[0], "data-heat"), None);
+	assert_eq!(attr(&pane, rows[1], "data-heat"), None);
+	assert_eq!(attr(&pane, rows[1], "data-tone").as_deref(), Some("warning"));
+	assert!(pane.app.ui.has_class(rows[1], "mk"));
+	assert!(
+		!pane
+			.app
+			.ui
+			.has_class(pane.el("c").expect("code drawn"), "matches")
+	);
+}
+
+#[test]
+fn a_press_on_the_spotlight_sheets_backdrop_closes_it() {
+	for (role, closes) in [("omp.overlay.spotlight", true), ("omp.overlay.ask", false)] {
+		let mut pane = Pane::new();
+		let side = |name: &str| {
+			json!({"id": format!("{name}.col"), "k": "col", "c": [
+				{"id": format!("{name}.label"), "k": "text", "p": {"text": name}},
+				{"id": format!("{name}.code"), "k": "code", "p": {"text": rust_lines(80), "numbers": true}},
+			]})
+		};
+		pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
+			["add", "ov", "layer", null, {"id": "ov", "k": "overlay", "p": {
+				"anchor": "center", "size": "lg", "modal": true, "role": role, "head": "Spotlight",
+			}, "c": [{"id": "split", "k": "row", "p": {"role": "omp.spotlight.split"},
+				"c": [side("original"), side("reduced")]}]}]]));
+		pane.sync();
+		let (a, b) =
+			(pane.el("original.col").expect("drawn"), pane.el("reduced.col").expect("drawn"));
+		let (a, b) = (pane.app.ui.rect(a), pane.app.ui.rect(b));
+		if closes {
+			// Its two sides split the sheet evenly, side by side.
+			assert!(a.w > 100.0 && (a.w - b.w).abs() < 1.0 && a.x + a.w <= b.x, "{a:?} | {b:?}");
+		}
+		let dim = with_class(&pane, "sf-ov-dim")[0];
+		assert_eq!(pane.app.ui.has_class(dim, "dismiss"), closes, "{role}");
+		let r = pane.app.ui.rect(dim);
+		pane.view.take();
+		pane.press((r.x + 3.0, r.y + 3.0), 1);
+		pane.release((r.x + 3.0, r.y + 3.0));
+		let escaped = pane.view.take().iter().any(|o| matches!(o, Output::Escape));
+		assert_eq!(escaped, closes, "{role}: a press at {r:?}");
+	}
+}
+
+#[test]
+fn spotlight_notes_fold_with_the_work_run_they_follow() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	let tool = |id: &str, title: &str| json!({"id": id, "k": "tool", "p": {"role": "omp.tool.bash", "title": title, "status": "done"}});
+	let note = |id: &str| {
+		json!({"id": id, "k": "text", "p": {"role": "omp.tool.spotlight", "tone": "muted",
+			"text": "⭐ spotlight: passthrough"}})
+	};
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "q", "k": "md", "p": {"text": "Why?"}},
+		tool("t1", "Bash"), note("n1"),
+		tool("t2", "Read"), note("n2"), note("n3"),
+		{"id": "a", "k": "md", "p": {"text": "Because."}},
+		tool("t3", "Bash"), note("n4"),
+		{"id": "b", "k": "md", "p": {"text": "Done."}},
+	]}]]));
+	pane.sync();
+	let heads = with_class(&pane, "sf-work-head");
+	assert_eq!(heads.len(), 1, "one tool and its note make no run");
+	let label = pane.child_text(heads[0], "sf-work-label");
+	assert_eq!(label, "Worked · Bash · Read", "notes add nothing");
+	let ui = &pane.app.ui;
+	for id in ["t1", "n1", "t2", "n2", "n3"] {
+		let el = pane.el(id).expect("drawn");
+		let folded = ui.has_class(el, "sf-work") && ui.has_class(el, "sf-folded");
+		assert!(folded, "{id} folds with its run");
+	}
+	for id in ["q", "a", "t3", "n4"] {
+		assert!(!ui.has_class(pane.el(id).expect("drawn"), "sf-work"), "{id} is no run's");
+	}
+}
+
+/// A pane drawing `code` node `src`: `n` numbered lines with `props` over
+/// them.
+fn code_pane(n: usize, props: &Value) -> Pane {
+	let mut p = json!({"text": rust_lines(n), "numbers": true});
+	let extra = props.as_object().expect("props").clone();
+	p.as_object_mut().expect("props").extend(extra);
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "src", "k": "code", "p": p},
+	]}]]));
+	pane.sync();
+	pane
+}
+
+/// What code node `id`'s rows show: a line row its gutter number, a fold
+/// head `fold`.
+fn code_shown(pane: &Pane, id: &str) -> Vec<String> {
+	code_rows(pane, id)
+		.into_iter()
+		.map(|row| {
+			if pane.app.ui.has_class(row, "sf-fold") {
+				"fold".to_owned()
+			} else {
+				pane.child_text(row, "sf-gut")
+			}
+		})
+		.collect()
+}
+
+/// Gutter numbers `from..=to` as [`code_shown`] lists them.
+fn numbered(from: usize, to: usize) -> Vec<String> {
+	(from..=to).map(|n| n.to_string()).collect()
+}
+
+#[test]
+fn a_code_folds_label_follows_its_lines_open_and_a_one_line_fold_names_its_line() {
+	let mut pane = code_pane(
+		10,
+		&json!({"folds": [{"from": 2, "to": 4, "label": "… [3 lines: read artifact://7:2-4]"},
+			{"from": 7, "to": 7}]}),
+	);
+	let rows = code_rows(&pane, "src");
+	let (labelled, single) = (rows[1], rows[4]);
+	assert_eq!(pane.child_text(labelled, "sf-fold-label"), "… [3 lines: read artifact://7:2-4]");
+	assert_eq!(pane.child_text(single, "sf-fold-label"), "… [line 7]");
+	assert_eq!(attr(&pane, single, "title").as_deref(), Some("Show line 7"));
+
+	pane.click(labelled);
+	pane.sync();
+	assert_eq!(
+		pane.child_text(labelled, "sf-fold-label"),
+		"▾ lines 2–4 · … [3 lines: read artifact://7:2-4]",
+		"open, the head names its lines, then what the program labelled them"
+	);
+}
+
+#[test]
+fn a_code_fold_draws_one_row_for_its_lines_and_a_click_opens_and_closes_it() {
+	let mut pane = code_pane(40, &json!({"folds": [{"from": 5, "to": 20}]}));
+	let mut closed = numbered(1, 4);
+	closed.push("fold".to_owned());
+	closed.extend(numbered(21, 40));
+	assert_eq!(code_shown(&pane, "src"), closed, "one row in place of lines 5–20");
+	let head = code_rows(&pane, "src")[4];
+	let ui = &pane.app.ui;
+	assert!(!ui.has_class(head, "open"));
+	assert_eq!(pane.child_text(head, "sf-fold-label"), "… [lines 5-20]");
+	assert_eq!(pane.child_text(head, "sf-fold-act"), "expand ▸");
+	assert_eq!(attr(&pane, head, "role").as_deref(), Some("button"));
+	assert_eq!(attr(&pane, head, "aria-expanded").as_deref(), Some("false"));
+	assert_eq!(attr(&pane, head, "title").as_deref(), Some("Show lines 5–20"));
+	// One spark bar per folded line.
+	let spark = pane.child(head, "sf-fold-spark");
+	assert_eq!(ui.children(spark).len(), 16);
+	pane.events();
+
+	pane.click(head);
+	pane.sync();
+	let rows = code_rows(&pane, "src");
+	let mut open = numbered(1, 4);
+	open.push("fold".to_owned());
+	open.extend(numbered(5, 40));
+	assert_eq!(code_shown(&pane, "src"), open, "the lines draw under their head");
+	assert_eq!(rows[4], head, "the head keeps its element");
+	let ui = &pane.app.ui;
+	assert!(ui.has_class(head, "open"));
+	assert_eq!(attr(&pane, head, "aria-expanded").as_deref(), Some("true"));
+	assert_eq!(attr(&pane, head, "title").as_deref(), Some("Hide lines 5–20"));
+	assert_eq!(pane.child_text(head, "sf-fold-label"), "▾ lines 5–20");
+	assert_eq!(pane.child_text(head, "sf-fold-act"), "collapse ▾");
+	for (i, &row) in rows.iter().enumerate() {
+		assert_eq!(ui.has_class(row, "folded"), (5..21).contains(&i), "row {i}");
+	}
+	let events = pane.events();
+	assert!(!events.iter().any(|e| e["id"] == "src"), "a fold toggles locally: {events:?}");
+
+	pane.click(head);
+	pane.sync();
+	assert_eq!(code_shown(&pane, "src"), closed, "a second click folds it again");
+	assert!(!pane.app.ui.has_class(head, "open"));
+	assert_eq!(attr(&pane, head, "aria-expanded").as_deref(), Some("false"));
+}
+
+#[test]
+fn code_folds_drop_bad_ones_and_keep_their_open_state_across_updates() {
+	let mut pane = code_pane(
+		40,
+		&json!({"folds": [
+			{"from": 5, "to": 10, "label": "… 6 lines", "tone": "error", "note": "1 hot line cut"},
+			{"from": 8, "to": 12},
+			{"from": 30, "to": 50},
+			{"from": 15, "to": 14},
+			{"from": 20, "to": 22, "open": true},
+		]}),
+	);
+	let mut shown = numbered(1, 4);
+	shown.push("fold".to_owned());
+	shown.extend(numbered(11, 19));
+	shown.push("fold".to_owned());
+	shown.extend(numbered(20, 40));
+	assert_eq!(code_shown(&pane, "src"), shown, "overlapping and out-of-range folds are dropped");
+	let rows = code_rows(&pane, "src");
+	let (first, second) = (rows[4], rows[14]);
+	let ui = &pane.app.ui;
+	assert_eq!(pane.child_text(first, "sf-fold-label"), "… 6 lines");
+	assert_eq!(pane.child_text(first, "sf-fold-note"), "1 hot line cut");
+	assert_eq!(attr(&pane, first, "data-tone").as_deref(), Some("error"));
+	assert!(!ui.has_class(first, "open"));
+	assert!(ui.has_class(second, "open"), "`open` draws a new fold open");
+
+	pane.click(first);
+	pane.sync();
+	pane.frame(json!([["set", "src", {"text": rust_lines(41)}]]));
+	pane.sync();
+	let mut shown = numbered(1, 4);
+	shown.push("fold".to_owned());
+	shown.extend(numbered(5, 19));
+	shown.push("fold".to_owned());
+	shown.extend(numbered(20, 41));
+	assert_eq!(code_shown(&pane, "src"), shown, "both folds stay open over the new text");
+	let rows = code_rows(&pane, "src");
+	assert!(pane.app.ui.has_class(rows[4], "open"));
+	assert!(pane.app.ui.has_class(rows[20], "open"));
+}
+
+#[test]
+fn code_gutter_bars_stack_their_parts_on_the_blocks_scale() {
+	let pane = code_pane(
+		4,
+		&json!({
+			"bar": {"max": 3.5, "cutoff": 0.88, "tones": ["accent", "user", "success"]},
+			"marks": [
+				{"line": 2, "heat": 0.5, "bar": [1.75, 0.7, 0.35]},
+				{"line": 3, "heat": 1.0, "bar": [3.0, 2.0, 1.0]},
+			],
+		}),
+	);
+	let el = pane.el("src").expect("code drawn");
+	let ui = &pane.app.ui;
+	assert!(ui.has_class(el, "bars") && ui.has_class(el, "cut"));
+	// The cutoff, in the scale's units: 0.88 of 3.5 is a quarter of the
+	// column.
+	let body = pane.child(el, "sf-code-body");
+	let cut = ui
+		.node(body)
+		.style()
+		.computed
+		.var("--sf-cut")
+		.expect("a cutoff");
+	let cut: f64 = cut
+		.trim()
+		.strip_suffix('%')
+		.expect("a percentage")
+		.parse()
+		.expect("a number");
+	assert!((cut - 88.0 / 3.5).abs() < 1e-3, "{cut}%");
+	let rows = code_rows(&pane, "src");
+	let segments = |row: NodeId| -> Vec<(String, f64)> {
+		let kids = ui.children(row);
+		assert!(ui.has_class(kids[0], "sf-gut") && ui.has_class(kids[2], "sf-lt"));
+		assert!(ui.has_class(kids[1], "sf-bar"), "the bar sits between the number and the text");
+		// Past the segments, the generated `::after` draws the cutoff.
+		ui.children(kids[1])
+			.iter()
+			.filter(|&&seg| ui.node(seg).pseudo.is_none())
+			.map(|&seg| {
+				(attr(&pane, seg, "data-tone").expect("a tone"), var_num(&pane, seg, "--part"))
+			})
+			.collect()
+	};
+	assert!(segments(rows[0]).is_empty(), "an unmarked line draws an empty bar");
+	let parts = segments(rows[1]);
+	let tones: Vec<&str> = parts.iter().map(|(t, _)| t.as_str()).collect();
+	assert_eq!(tones, ["accent", "user", "success"]);
+	for ((_, got), want) in parts.iter().zip([0.5, 0.2, 0.1]) {
+		assert!((got - want).abs() < 1e-4, "{got} ≈ {want}");
+	}
+	// Parts past the column's end are cut there.
+	let parts = segments(rows[2]);
+	assert_eq!(parts.len(), 2);
+	let total: f64 = parts.iter().map(|(_, w)| w).sum();
+	assert!((total - 1.0).abs() < 1e-4, "{parts:?} fill the column");
+
+	let pane = code_pane(4, &json!({"marks": [{"line": 2, "bar": [1.0]}]}));
+	assert!(with_class(&pane, "sf-bar").is_empty(), "no scale, no bars");
+	assert!(
+		!pane
+			.app
+			.ui
+			.has_class(pane.el("src").expect("code drawn"), "bars")
+	);
+}
+
+#[test]
+fn a_find_match_inside_a_closed_code_fold_opens_it() {
+	let mut pane = code_pane(40, &json!({"folds": [{"from": 5, "to": 20}]}));
+	assert!(!code_shown(&pane, "src").contains(&"12".to_owned()));
+	let query = stencil_surface::find::Query::new("x12 =").expect("query");
+	pane.view.set_hit(
+		&mut pane.app.ui,
+		Some(stencil_surface::find::Hit { id: "src".into(), occurrence: Some((query, 0)) }),
+	);
+	pane.sync();
+	pane.sync();
+	// The match holds the rows around its line, which draws as an open
+	// fold's.
+	let shown = code_shown(&pane, "src");
+	let at = shown
+		.iter()
+		.position(|n| n == "12")
+		.expect("the match's line draws");
+	assert!(pane.app.ui.has_class(code_rows(&pane, "src")[at], "folded"));
+
+	// Its head draws open once the rows follow the viewport again.
+	pane.view.set_hit(&mut pane.app.ui, None);
+	pane.sync();
+	pane.sync();
+	let mut open = numbered(1, 4);
+	open.push("fold".to_owned());
+	open.extend(numbered(5, 40));
+	assert_eq!(code_shown(&pane, "src"), open, "the fold stays open");
+	let head = code_rows(&pane, "src")[4];
+	assert!(pane.app.ui.has_class(head, "open"), "the fold opens");
+	assert_eq!(attr(&pane, head, "aria-expanded").as_deref(), Some("true"));
+}
+
+#[test]
+fn a_code_overview_follows_the_scroll_and_a_press_on_it_scrolls_there() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "src", "k": "code", "p": {"text": rust_lines(200), "numbers": true, "overview": true,
+			"marks": [{"line": 150, "heat": 1.0, "tone": "error"}]}},
+	]}]]));
+	pane.clip(300.0);
+	pane.sync();
+	let el = pane.el("src").expect("code drawn");
+	let map = pane.child(el, "sf-code-map");
+	assert!(!pane.app.ui.has_class(map, "sf-hidden") && pane.shown(map), "the strip shows");
+	let view = with_class(&pane, "sf-map-view")[0];
+
+	pane.scroll_to(600.0);
+	pane.sync();
+	let near = var_num(&pane, view, "--a");
+	pane.scroll_to(1800.0);
+	pane.sync();
+	let far = var_num(&pane, view, "--a");
+	assert!(far > near, "the bracket moves down with the scroll: {near} → {far}");
+
+	// Back at the top, where the strip shows: a press near its end scrolls
+	// down there; dragging back scrolls up.
+	pane.scroll_to(0.0);
+	pane.sync();
+	let r = pane.app.ui.rect(map);
+	let before = pane.scroll_top();
+	let end = (r.x + r.w * 0.95, r.y + r.h / 2.0);
+	pane.press(end, 1);
+	pane.sync();
+	let pressed = pane.scroll_top();
+	assert!(pressed > before, "a press scrolls towards its line: {before} → {pressed}");
+	let start = (r.x + r.w * 0.05, r.y + r.h / 2.0);
+	pane.move_to(start);
+	pane.release(start);
+	pane.sync();
+	assert!(pane.scroll_top() < pressed, "a drag follows the pointer");
+
+	pane.frame(json!([["set", "src", {"overview": false}]]));
+	pane.sync();
+	assert!(pane.app.ui.has_class(map, "sf-hidden"), "without `overview` the strip hides");
+}
+
+#[test]
+fn a_code_fold_with_a_hovercard_opens_it_while_the_pointer_rests_on_its_head() {
+	let mut pane = code_pane(
+		30,
+		&json!({"folds": [
+			{"from": 5, "to": 20, "hovercard": {"k": "text", "p": {"text": "3 hot lines cut"}}},
+		]}),
+	);
+	let head = code_rows(&pane, "src")[4];
+	assert!(pane.app.ui.has_class(head, "sf-fold"));
+	let r = pane.app.ui.rect_now(head);
+	pane.move_to((r.x + r.w / 2.0, r.y + r.h / 2.0));
+	wait(&mut pane, 0.0);
+	assert!(with_class(&pane, "sf-hovercard").is_empty(), "not before the pointer rests");
+	wait(&mut pane, 200.0);
+	wait(&mut pane, 200.0);
+	let cards = with_class(&pane, "sf-hovercard");
+	assert_eq!(cards.len(), 1, "open after resting");
+	assert!(
+		pane
+			.app
+			.ui
+			.text_content(cards[0])
+			.contains("3 hot lines cut")
+	);
+	assert!(pane.app.ui.has_class(head, "sf-hc-open"));
 }

@@ -6,7 +6,10 @@ since these values travel as they are."""
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Literal, Required, TypeAlias, TypedDict
+from typing import TYPE_CHECKING, Literal, Required, TypeAlias, TypedDict
+
+if TYPE_CHECKING:
+    from ._node import Node
 
 Tone: TypeAlias = Literal["neutral", "accent", "info", "success", "warning", "error", "pending", "muted", "user"]
 """The semantic color of a node's chrome."""
@@ -233,8 +236,48 @@ class TreeNode(TypedDict, total=False):
     children: Sequence[TreeNode]
 
 
-CodeMark = TypedDict("CodeMark", {"line": Required[int], "tone": Tone, "ranges": Sequence[Sequence[int]]}, total=False)
-"""A marked line of a `code` block, with byte ranges drawn stronger."""
+CodeMark = TypedDict(
+    "CodeMark",
+    {"line": Required[int], "tone": Tone, "heat": float, "ranges": Sequence[Sequence[int]], "bar": Sequence[float]},
+    total=False,
+)
+"""A marked line of a `code` block, with byte ranges drawn stronger. `bar`
+is a stacked gutter bar, one length per part in the units of `CodeBar.max`,
+drawn in the order and tones of `CodeBar.tones`; it needs the block's `bar`."""
+
+
+class CodeBar(TypedDict, total=False):
+    """The scale of a `code` block's mark bars (`CodeMark.bar`)."""
+
+    max: Required[float]
+    """The value a full-width bar stands for."""
+    cutoff: float
+    """A dashed line through the bars at this value."""
+    tones: Sequence[Tone]
+    """Each part's tone, in order; parts past the list are `accent`."""
+
+
+CodeFold = TypedDict(
+    "CodeFold",
+    {
+        "from": Required[int],
+        "to": Required[int],
+        "label": str,
+        "note": "Text",
+        "tone": Tone,
+        "open": bool,
+        "hovercard": "Node | Mapping[str, object]",
+    },
+    total=False,
+)
+"""A run of lines a `code` block draws as one row until it is opened.
+`from`/`to` are the first and last folded line in the gutter's numbering;
+`label` the folded row's text in the code's face (default `… [lines {from}-{to}]`,
+`… [line {from}]` for one line); `note`
+what the fold hides, after a sparkline of its lines' heat; `tone` `error`
+tints the row (any tone colors the note); `open` draws it open (a click on
+the folded row or an open fold's head toggles it in place); `hovercard` a
+card shown while the pointer rests on the folded row."""
 
 
 class Hunk(TypedDict, total=False):

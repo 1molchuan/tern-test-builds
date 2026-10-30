@@ -87,6 +87,20 @@ func TestRichAndValueTypes(t *testing.T) {
 	}
 }
 
+func TestCodeBarsAndFolds(t *testing.T) {
+	code := ui.Code{
+		Text:     "a\nb\nc",
+		Marks:    []ui.CodeMark{{Line: 1, Bar: []float64{1, 0.5}}},
+		Bar:      &ui.CodeBar{Max: 2, Cutoff: new(1.0), Tones: []ui.Tone{ui.ToneAccent, ui.ToneUser}},
+		Folds:    []ui.CodeFold{{From: 2, To: 3, Note: ui.T("cut"), Tone: ui.ToneError, Hovercard: ui.Hovercard{Element: ui.Text{Text: "why"}}}, {From: 5, To: 6}},
+		Overview: true,
+	}
+	want := `{"bar":{"cutoff":1,"max":2,"tones":["accent","user"]},"folds":[{"from":2,"hovercard":{"k":"text","p":{"text":"why"}},"note":"cut","to":3,"tone":"error"},{"from":5,"to":6}],"marks":[{"bar":[1,0.5],"line":1}],"overview":true,"text":"a\nb\nc"}`
+	if got := props(t, code); got != want {
+		t.Errorf("code\n got %s\nwant %s", got, want)
+	}
+}
+
 func TestPrefsControlsCarryTheirKind(t *testing.T) {
 	p := ui.Prefs{Sections: []ui.PrefsSection{{Rows: []ui.PrefsRow{
 		{ID: "a", Control: ui.PrefSwitch{On: true}},

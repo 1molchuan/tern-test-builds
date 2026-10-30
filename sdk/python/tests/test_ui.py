@@ -53,6 +53,22 @@ def test_text_as_string_or_spans() -> None:
     assert ui.seg([ui.span("main")], icon="branch").props == {"spans": [{"t": "main"}], "icon": "branch"}
 
 
+def test_code_bars_folds_and_overview() -> None:
+    n = ui.code(
+        "a\nb\nc",
+        marks=[{"line": 1, "bar": (1, 0.5)}],
+        bar={"max": 2, "cutoff": 1, "tones": ["accent", "user"]},
+        folds=[{"from": 2, "to": 3, "note": "cut", "tone": "error", "hovercard": ui.text("why")}],
+        overview=True,
+    )
+    assert n.props == {
+        "text": "a\nb\nc", "marks": [{"line": 1, "bar": [1, 0.5]}],
+        "bar": {"max": 2, "cutoff": 1, "tones": ["accent", "user"]},
+        "folds": [{"from": 2, "to": 3, "note": "cut", "tone": "error", "hovercard": {"k": "text", "p": {"text": "why"}}}],
+        "overview": True,
+    }  # fmt: skip
+
+
 def test_common_props_and_untyped_extras() -> None:
     n = ui.badge("v1", tone="accent", key=3, min={"w": "9ch"}, basis="content", hidden=False, props={"future": [1, 2]})
     assert n.props == {

@@ -22,6 +22,12 @@
 //! [`Document::children`] like any other, their parent the host. Each `set`
 //! of the prop derives the card again; a card node equal to the one before
 //! keeps its stamps, so a renderer redraws only what changed.
+//!
+//! Parts of a node carry cards the same way: each `folds[i].hovercard` of a
+//! `code` node (the card of a fold row, part `folds.{i}`) is materialized as
+//! a **part card** ([`Node::part_card`]), ids `{host}::folds.{i}::hovercard`
+//! and below, at most `MAX_PART_CARDS` per node, derived again on every
+//! `set` of `folds` like the node's own card.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -40,6 +46,10 @@ const NODE_OVERHEAD: usize = 160;
 const CARD: &str = "hovercard";
 /// Most nodes one card materializes; the rest of its tree is left out.
 const MAX_CARD_NODES: usize = 4096;
+/// The `code` prop whose entries may carry part cards (see the module docs).
+const FOLDS: &str = "folds";
+/// Most part cards one node materializes; later parts' cards are left out.
+const MAX_PART_CARDS: usize = 256;
 
 /// Declares [`Kind`] with its wire names.
 macro_rules! kinds {
@@ -183,6 +193,8 @@ pub struct Node {
 	weight:   usize,
 	/// The root of the card its `hovercard` prop describes, if any.
 	card:     Option<Arc<str>>,
+	/// The roots of its parts' cards, by part (see the module docs).
+	parts:    Vec<(Box<str>, Arc<str>)>,
 	/// A node of a card, not of the program's tree.
 	shadow:   bool,
 }
@@ -239,6 +251,18 @@ impl Node {
 	#[must_use]
 	pub fn card(&self) -> Option<&str> {
 		self.card.as_deref()
+	}
+
+	/// The id of the root of the card of the node's part `part` (`folds.2`
+	/// for the third of a `code` node's folds, see the module docs), while
+	/// it has one.
+	#[must_use]
+	pub fn part_card(&self, part: &str) -> Option<&str> {
+		self
+			.parts
+			.iter()
+			.find(|(p, _)| **p == *part)
+			.map(|(_, root)| &**root)
 	}
 
 	/// Whether the node belongs to a card (see the module docs), not to the
@@ -438,6 +462,7 @@ impl Document {
 			nested:   Vec::new(),
 			weight:   0,
 			card:     None,
+			parts:    Vec::new(),
 			shadow:   false,
 		};
 		node.weight = weight_of(&node);
@@ -465,7 +490,8 @@ impl Document {
 		&self.nodes[&self.root]
 	}
 
-	/// A node by id: one of the program's, else a card's ([`Node::card`]).
+	/// A node by id: one of the program's, else a card's ([`Node::card`],
+	/// [`Node::part_card`]).
 	#[must_use]
 	pub fn get(&self, id: &str) -> Option<&Node> {
 		self.nodes.get(id).or_else(|| self.cards.get(id))
@@ -719,18 +745,31 @@ impl Document {
 		let mut carded = 0;
 		for host in self.nodes.values() {
 			assert!(host.card.is_none() || host.props.contains_key(CARD), "{} card", host.id);
-			let Some(root) = &host.card else { continue };
-			let root = &self.cards[root];
-			assert_eq!(root.parent.as_deref(), Some(host.id()), "parent of card {}", root.id);
-			self.walk(root, &mut |node| {
-				carded += 1;
-				assert!(node.shadow && node.card.is_none(), "{} is a plain card node", node.id);
-				for child in &node.children {
-					assert_eq!(self.cards[child].parent.as_deref(), Some(node.id()));
-				}
-				assert!(node.subtree >= node.version, "{} stamps", node.id);
-				assert!(host.subtree >= node.subtree, "{} stamped after its host", node.id);
-			});
+			let wired: Vec<String> = part_cards(host.kind, &host.props).map(|(p, _)| p).collect();
+			for (part, _) in &host.parts {
+				assert!(wired.iter().any(|w| **w == **part), "{} part {part} has a card", host.id);
+			}
+			let roots = host
+				.card
+				.iter()
+				.chain(host.parts.iter().map(|(_, root)| root));
+			for root in roots {
+				let root = &self.cards[root];
+				assert_eq!(root.parent.as_deref(), Some(host.id()), "parent of card {}", root.id);
+				self.walk(root, &mut |node| {
+					carded += 1;
+					assert!(
+						node.shadow && node.card.is_none() && node.parts.is_empty(),
+						"{} is a plain card node",
+						node.id
+					);
+					for child in &node.children {
+						assert_eq!(self.cards[child].parent.as_deref(), Some(node.id()));
+					}
+					assert!(node.subtree >= node.version, "{} stamps", node.id);
+					assert!(host.subtree >= node.subtree, "{} stamped after its host", node.id);
+				});
+			}
 		}
 		assert_eq!(carded, self.cards.len(), "every card node is reachable from its host");
 		assert_eq!(
@@ -824,7 +863,8 @@ impl Document {
 				self.reweigh(&id);
 				self.unsettle(&id);
 				self.touch(&id);
-				if props.contains_key(CARD) {
+				let kind = self.nodes[&id].kind;
+				if props.keys().any(|key| derives_cards(kind, key)) {
 					self.sync_card(&id, self.stamp, now);
 				}
 				Ok(())
@@ -1012,7 +1052,7 @@ impl Document {
 		let top = Arc::clone(&built[0].id);
 		let hosts: Vec<Arc<str>> = built
 			.iter()
-			.filter(|node| node.props.contains_key(CARD))
+			.filter(|node| node.props.keys().any(|key| derives_cards(node.kind, key)))
 			.map(|node| Arc::clone(&node.id))
 			.collect();
 		self
@@ -1147,6 +1187,7 @@ impl Document {
 			nested,
 			weight: 0,
 			card: None,
+			parts: Vec::new(),
 			shadow: false,
 		});
 		node.weight = weight_of(node);
@@ -1167,23 +1208,39 @@ impl Document {
 		Ok(())
 	}
 
-	/// Derives node `host`'s card from its `hovercard` prop as it is now
-	/// (see the module docs), replacing the one before. A card node equal
-	/// to the one before under its id (kind, props and children) is kept
-	/// with its stamps and clocks; the others get `stamp`, as does every
-	/// node above a change.
+	/// Derives node `host`'s card and its parts' cards from its props as
+	/// they are now (see the module docs), replacing the ones before. A
+	/// card node equal to the one before under its id (kind, props and
+	/// children) is kept with its stamps and clocks; the others get `stamp`,
+	/// as does every node above a change.
 	fn sync_card(&mut self, host: &Arc<str>, stamp: u64, now: u64) {
 		let mut old = HashMap::new();
-		if let Some(root) = self.nodes.get_mut(host).and_then(|n| n.card.take()) {
-			self.take_card(&root, &mut old);
+		let node = self.nodes.get_mut(host).expect("looked up");
+		let (card, parts) = (node.card.take(), std::mem::take(&mut node.parts));
+		for root in card.iter().chain(parts.iter().map(|(_, root)| root)) {
+			self.take_card(root, &mut old);
 		}
 		let depth = self.depth(host) + 1;
+		let node = &self.nodes[host];
 		let mut built = Vec::new();
-		if let Some(wire) = self.nodes[host].props.get(CARD) {
-			card_nodes(wire, host, card_id(host), depth, now, &mut built);
+		let card = node.props.get(CARD).and_then(|wire| {
+			let id = card_id(host, None);
+			let at = built.len();
+			card_nodes(wire, host, Arc::clone(&id), depth, now, &mut built);
+			(built.len() > at).then_some(id)
+		});
+		let mut parts = Vec::new();
+		for (part, wire) in part_cards(node.kind, &node.props) {
+			let id = card_id(host, Some(&part));
+			let at = built.len();
+			card_nodes(wire, host, Arc::clone(&id), depth, now, &mut built);
+			if built.len() > at {
+				parts.push((part.into_boxed_str(), id));
+			}
 		}
-		// Children follow their parent in `built`: backwards, every child is
-		// stamped before its parent looks at it.
+		// Children follow their parent in `built` (each tree after the one
+		// before): backwards, every child is stamped before its parent looks
+		// at it.
 		let mut stamped: HashMap<Arc<str>, u64> = HashMap::with_capacity(built.len());
 		for node in built.iter_mut().rev() {
 			let kept = old.get(&node.id).is_some_and(|o: &Node| {
@@ -1199,12 +1256,13 @@ impl Document {
 			}
 			stamped.insert(Arc::clone(&node.id), node.subtree);
 		}
-		let root = built.first().map(|node| Arc::clone(&node.id));
 		for node in built {
 			self.weight += node.weight;
 			self.cards.insert(Arc::clone(&node.id), node);
 		}
-		self.nodes.get_mut(host).expect("looked up").card = root;
+		let node = self.nodes.get_mut(host).expect("looked up");
+		node.card = card;
+		node.parts = parts;
 	}
 
 	/// Takes card node `id` and its subtree out of the index into `out`.
@@ -1306,7 +1364,11 @@ impl Document {
 		if self.focus.as_deref() == Some(id) {
 			self.focus = None;
 		}
-		if let Some(root) = &node.card {
+		for root in node
+			.card
+			.iter()
+			.chain(node.parts.iter().map(|(_, root)| root))
+		{
 			self.take_card(root, &mut HashMap::new());
 		}
 		for child in &node.children {
@@ -1468,10 +1530,36 @@ fn write_head(node: &Node, w: &mut Written) {
 	w.text.push(b'}');
 }
 
-/// The id of the root of node `host`'s card; its descendants' ids add
-/// `/<index>` for each step down (`pill::hovercard/0/2`).
-fn card_id(host: &str) -> Arc<str> {
-	Arc::from(format!("{host}::{CARD}"))
+/// The id of the root of node `host`'s card, or of its part `part`'s
+/// (`src::folds.0::hovercard`); its descendants' ids add `/<index>` for
+/// each step down (`pill::hovercard/0/2`).
+fn card_id(host: &str, part: Option<&str>) -> Arc<str> {
+	match part {
+		Some(part) => Arc::from(format!("{host}::{part}::{CARD}")),
+		None => Arc::from(format!("{host}::{CARD}")),
+	}
+}
+
+/// Whether a `set` of prop `key` on a node of kind `kind` may change its
+/// cards (see the module docs).
+fn derives_cards(kind: Kind, key: &str) -> bool {
+	key == CARD || (kind == Kind::Code && key == FOLDS)
+}
+
+/// The parts of a node of kind `kind` with props `props` that carry a card
+/// tree, with the tree: each of a `code` node's `folds` with a `hovercard`
+/// (`folds.{i}`), the first [`MAX_PART_CARDS`] of them.
+fn part_cards(kind: Kind, props: &Map<String, Value>) -> impl Iterator<Item = (String, &Value)> {
+	let folds = match (kind, props.get(FOLDS)) {
+		(Kind::Code, Some(Value::Array(folds))) => folds.as_slice(),
+		_ => &[],
+	};
+	folds
+		.iter()
+		.enumerate()
+		.filter_map(|(i, fold)| Some((i, fold.get(CARD).filter(|card| !card.is_null())?)))
+		.take(MAX_PART_CARDS)
+		.map(|(i, card)| (format!("{FOLDS}.{i}"), card))
 }
 
 /// Appends card tree `wire` (`{k, p?, c?}`; `id` and `key` are ignored)
@@ -1527,6 +1615,7 @@ fn card_nodes(
 		nested,
 		weight: 0,
 		card: None,
+		parts: Vec::new(),
 		shadow: true,
 	});
 	node.weight = weight_of(node);

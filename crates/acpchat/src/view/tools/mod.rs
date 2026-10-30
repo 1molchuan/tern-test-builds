@@ -846,7 +846,7 @@ fn numbered_code(lines: &[NumLine<'_>], lang: Option<&str>) -> Vec<Node<Msg>> {
 		r.text.push(line.text.to_owned());
 		if line.mark {
 			r.marks
-				.push(CodeMark { line: n, tone: Some("accent".into()), ranges: Vec::new() });
+				.push(CodeMark { line: n, tone: Some("accent".into()), ..CodeMark::default() });
 		}
 	}
 	flush(&mut run, &mut out);

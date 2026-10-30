@@ -350,6 +350,13 @@ impl<M> Code<M> {
 		marks(Vec<CodeMark>) = "marks";
 		/// Soft-wrap long lines.
 		wrap(bool) = "wrap";
+		/// The scale of the marks' gutter bars; without it marks draw no bar.
+		bar(CodeBar) = "bar";
+		/// Runs of lines drawn folded: sorted, not overlapping.
+		folds(Vec<CodeFold>) = "folds";
+		/// A strip above the lines of their heat and tones, with a bracket
+		/// over the lines in view; a click or drag on it scrolls there.
+		overview(bool) = "overview";
 	}
 }
 
@@ -1466,6 +1473,37 @@ mod tests {
 			json!({"k": "card", "p": {
 				"status": "running", "tone": "brand-new", "min": {"w": "10ch"},
 				"basis": "content", "key": 7, "future": [1]
+			}})
+		);
+	}
+
+	#[test]
+	fn code_bars_folds_and_overview_serialize() {
+		let c = code::<()>("a\nb\nc")
+			.marks(vec![CodeMark { line: 1, bar: vec![1.0, 0.5], ..CodeMark::default() }])
+			.bar(CodeBar { max: 2.0, cutoff: Some(1.0), tones: vec![Tone::Accent, Tone::User] })
+			.folds(vec![
+				CodeFold {
+					from: 2,
+					to: 3,
+					note: Some("cut".into()),
+					tone: Some(Tone::Error),
+					hovercard: Some(Node::<()>::from(text("why")).to_json()),
+					..CodeFold::default()
+				},
+				CodeFold { from: 5, to: 6, ..CodeFold::default() },
+			])
+			.overview(true);
+		assert_eq!(
+			wire(c),
+			json!({"k": "code", "p": {
+				"text": "a\nb\nc", "marks": [{"line": 1, "bar": [1.0, 0.5]}],
+				"bar": {"max": 2.0, "cutoff": 1.0, "tones": ["accent", "user"]},
+				"folds": [
+					{"from": 2, "to": 3, "note": "cut", "tone": "error", "hovercard": {"k": "text", "p": {"text": "why"}}},
+					{"from": 5, "to": 6}
+				],
+				"overview": true
 			}})
 		);
 	}

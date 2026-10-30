@@ -15,6 +15,7 @@
      nearest each;
    - --sf-ok / --sf-warn / --sf-bad / --sf-info / --sf-muted / --sf-neutral /
      --sf-user: the tone colors (kit's where kit has them);
+   - --sf-heat-lo / --sf-heat-hi: the ends of a code mark's `heat` ramp;
    - --sf-block-gap / --sf-inner-gap: the transcript's vertical rhythm, between
      blocks in main (messages, tool cards, notices) and between the parts
      inside one (a message's sections, a card's body rows). Spacing is the
@@ -32,6 +33,8 @@
 	--sf-muted: light-dark(#64666e, #939393);
 	--sf-neutral: light-dark(#181a2c, #fff);
 	--sf-user: var(--ink-pen);
+	--sf-heat-lo: light-dark(#e09a00, #f0b429);
+	--sf-heat-hi: light-dark(#e5341d, #ff5533);
 	--sf-c-muted: var(--omp-muted, var(--t3));
 	--sf-c-dim: var(--omp-dim, var(--t4));
 	--sf-c-accent: var(--omp-accent, var(--accent-ink));

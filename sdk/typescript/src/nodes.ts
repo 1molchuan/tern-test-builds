@@ -153,7 +153,9 @@ export function toJson(value: unknown): Json | undefined {
          if (Array.isArray(value)) return value.map(item => toJson(item) ?? null);
          const out: Record<string, Json> = {};
          for (const key in value) {
-            const json = toJson(Reflect.get(value, key));
+            const item: unknown = Reflect.get(value, key);
+            // A nested `hovercard` (a code fold's) is an id-less tree, as the common prop.
+            const json = toJson(key === 'hovercard' && item instanceof Node ? item.toJSON() : item);
             if (json !== undefined) out[key] = json;
          }
          return out;

@@ -3,18 +3,58 @@
 //!
 //! Props: `text`, `lang` (a language name) or `path` (its grammar by file
 //! name), `numbers` (a gutter counting from `start`, default 1), `marks`
-//! (`[{line, tone, ranges}]`: `line` in the gutter's numbering; the row gets
-//! a tone bar and its number in the tone, any tone but `accent` a row tint,
-//! and the optional byte `ranges` (`[[start, end]…]`, e.g. search matches) a
-//! stronger tint; `accent` marks, search matches, make the block `.matches`,
-//! which dims its unmarked lines), `wrap` (soft-wrap instead of scrolling
-//! sideways), `preview` (`{lines:N}`: clamp to the first N drawn lines).
+//! (`[{line, tone, heat, ranges}]`: `line` in the gutter's numbering; the row
+//! gets a tone bar and its number in the tone, any tone but `accent` a row
+//! tint, and the optional byte `ranges` (`[[start, end]…]`, e.g. search
+//! matches) a stronger tint; `heat` (0–1, a score) washes the row on a ramp
+//! in place of the tone's tint, and a mark with `heat` but no `tone` draws no
+//! bar; `accent` marks, search matches, make the block `.matches`, which dims
+//! its unmarked lines and the text of its heat-only ones; `bar`, parts in the
+//! units of the block's `bar`), `wrap` (soft-wrap instead of scrolling
+//! sideways), `preview` (`{lines:N}`: clamp to the first N drawn lines),
+//! `bar` (`{max, cutoff, tones}`: the scale of the marks' gutter bars),
+//! `folds` (`[{from, to, label, note, tone, open, hovercard}]`: runs of lines
+//! drawn as one row until opened) and `overview` (a strip of the lines over
+//! the code).
 //!
-//! DOM: `div.sf-code[.numbers][.wrap][.clamped][.matches] > div.sf-code-head
-//! (file icon + dim directory + file name; hidden without `path`) +
+//! DOM: `div.sf-code[.numbers][.wrap][.clamped][.matches][.bars][.cut] >
+//! div.sf-code-head (file icon + dim directory + file name; hidden without
+//! `path`) + div.sf-code-map (`overview.rs`; hidden without `overview`) +
 //! div.sf-code-body (scrolls sideways unless wrapping) > div.sf-code-lines >
-//! div.sf-ln[.mk][data-tone] > (span.sf-gut + span.sf-lt[> span.sf-elided])…,
-//! then button.sf-code-more[.open][.sf-hidden]`.
+//! (div.sf-ln[.mk][.folded][data-tone][data-heat=0..10] > (span.sf-gut +
+//! span.sf-bar > i[data-tone]… + span.sf-lt[> span.sf-elided]) |
+//! div.sf-ln.sf-fold[.open][data-tone](role=button) > (span.sf-gut +
+//! span.sf-fold-label + span.sf-fold-spark > i[data-tone]… +
+//! span.sf-fold-note + span.sf-fold-act))…, then
+//! button.sf-code-more[.open][.sf-hidden]`.
+//!
+//! Folds: `from`/`to` count in the gutter's numbering; one out of range, or
+//! overlapping one before it, is dropped. A closed fold draws one head row in
+//! place of its lines: its `label` (default `… [lines A-B]`, `… [line A]`
+//! for one) in the code's face, a
+//! sparkline of its lines' mark heat (error marks in their tone), its `note`
+//! and an "expand" action; `tone` tints it. A primary click (or Enter) on
+//! a head opens or closes its fold in place, without telling the program;
+//! the open state follows the fold's first line across updates, and `open`
+//! sets it for a fold not seen before. An open fold's head names its lines and
+//! after them its `label`, if it has one; the lines under it draw `.folded`
+//! (dimmed).
+//! A find match inside a closed fold opens it. A fold with a `hovercard`
+//! makes its head the host of the card the document derives for `folds.{i}`
+//! ([`crate::hovercard`]).
+//!
+//! Bars: with a `bar` scale every line row draws a stacked bar in the
+//! gutter, a segment per part of its mark's `bar` sized as a share of the
+//! column (`--part`; never past its end) in the scale's `tones` (`accent`
+//! past them), and the `cutoff` as a dashed line through the column of every
+//! row (`--sf-cut`, a percentage on the body). The column (`BAR_COLUMN`)
+//! widens the gutter.
+//!
+//! Overview: the strip (`overview.rs`) draws one bar per line (its mark's heat
+//! and tone, whether a fold holds it) and a bracket over the lines in view,
+//! which every fit moves (a fold head stands for its whole run). A primary
+//! press or a drag on it centers that line's row (its closed fold's head)
+//! in the nearest scroller that scrolls the code vertically.
 //!
 //! A preview clamps the body to N drawn lines (a wrapped line counts as
 //! many) under a bottom fade when the code is taller, decided in [`clamp`]
@@ -36,13 +76,16 @@
 //! highlighted only as far as it is drawn.
 //!
 //! Every code block is virtual: `div.sf-code-lines` is an engine virtual
-//! container keyed by line index and stamped with the line's drawn text,
-//! what its height depends on. A remounted block resumes its retained line
-//! measurements ([`stencil_ui::Extents::resume`]). The engine picks the
-//! lines its clip viewport wants and places them at their canonical offsets;
-//! [`fit`] mounts exactly those rows. Unwrapped rows are
-//! one line tall (`var(--sf-lh)`); wrapped lines are estimated from their
-//! characters until the engine measures them.
+//! container of its drawn rows (`Item`: the lines outside closed folds and
+//! a head per fold), lines keyed by line index and stamped with their drawn
+//! text, what their height depends on, heads by a high bit (`HEAD`) and
+//! their first line. A remounted block resumes its retained line measurements
+//! ([`stencil_ui::Extents::resume`]), and a line keeps its measurement as
+//! folds open and close around it. The engine picks the rows its clip
+//! viewport wants and places them at their canonical offsets; [`fit`] mounts
+//! exactly those rows. Unwrapped rows and fold heads are one line tall
+//! (`var(--sf-lh)`); wrapped lines are estimated from their characters until
+//! the engine measures them.
 //!
 //! The line painter and the highlight poller ([`paint_line`], [`Hl`],
 //! [`Lit`], [`poll`]) are shared with the `diff` kind; the highlight poller
@@ -50,6 +93,8 @@
 //! its view gone) leaves its finished spans in the app-wide [`Memo`] (as a
 //! `diff` does), and any view mounting the same text paints them at once
 //! instead of highlighting anew.
+
+mod overview;
 
 use std::{
 	cell::RefCell,
@@ -68,11 +113,15 @@ use stencil_highlight::{Grammar, Job, Spans};
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_thread::Wake;
-use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui, css::Length};
+use stencil_ui::{
+	Event, EventKind, HasUi, Key, NodeId, PointerButton, ScrollBehavior, Tag, Ui, css::Length,
+};
 
 use crate::{
+	hovercard::Hover,
 	kinds::{chips, layout},
 	props::Props,
+	text::{self, Span},
 	tokens::TONES,
 	view::{Cx, FitWhen, Mounted, Pass, State},
 };
@@ -447,25 +496,150 @@ struct Line {
 	rev:   u64,
 }
 
-/// What a row's gutter shows.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// What a line row's gutter shows.
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Gutter {
 	/// The line number (`numbers`).
-	num:  Option<usize>,
+	num:    Option<usize>,
 	/// The mark's tone.
-	tone: Option<String>,
+	tone:   Option<&'static str>,
+	/// The mark's heat level ([`HEAT_LEVELS`] steps).
+	heat:   Option<u8>,
 	/// The mark's emphasized byte ranges.
+	emph:   Vec<Range<usize>>,
+	/// The line is inside an open fold.
+	folded: bool,
+	/// The bar's segments ([`Bars::segments`]); `None` without the block's
+	/// `bar`.
+	bar:    Option<Vec<(f32, &'static str)>>,
+}
+
+/// Steps of a mark's `heat` ramp: `data-heat` runs from 0 (none) to this.
+const HEAT_LEVELS: f64 = 10.0;
+
+/// The gutter bar column's width in CSS px: `--sf-bw` (56px) and the gap
+/// after it (content.css), what the gutter grows by with a `bar` scale.
+const BAR_COLUMN: f32 = 60.0;
+
+/// Most bars a fold head's sparkline draws; a longer fold draws the hottest
+/// line of each of this many runs.
+const SPARK_BARS: usize = 64;
+
+/// The bit setting a fold head's item key apart from the line keys; the
+/// rest is its fold's first line.
+const HEAD: u64 = 1 << 63;
+
+/// A `marks` entry.
+#[derive(Clone, Debug, PartialEq)]
+struct Mark {
+	/// The tone; `None` for a heat-only mark.
+	tone: Option<&'static str>,
+	/// The heat level, 0 to [`HEAT_LEVELS`].
+	heat: Option<u8>,
+	/// Emphasized byte ranges, sorted.
 	emph: Vec<Range<usize>>,
+	/// The gutter bar's parts, in the units of [`Bars::max`].
+	bar:  Vec<f64>,
+}
+
+/// The `bar` prop: the scale of the marks' gutter bars.
+#[derive(Clone, Debug, PartialEq)]
+struct Bars {
+	/// What a full column stands for (positive).
+	max:    f64,
+	/// The dashed cutoff, a share of the column (0–1).
+	cutoff: Option<f64>,
+	/// Each part's tone, in order.
+	tones:  Vec<&'static str>,
+}
+
+impl Bars {
+	/// The segments a bar of `parts` draws: each part's share of the column
+	/// and its tone, clamped so they never pass the column's end; empty
+	/// parts draw none.
+	fn segments(&self, parts: &[f64]) -> Vec<(f32, &'static str)> {
+		let mut left = 1.0;
+		parts
+			.iter()
+			.enumerate()
+			.filter_map(|(i, &part)| {
+				let share = if part.is_finite() {
+					(part / self.max).clamp(0.0, left)
+				} else {
+					0.0
+				};
+				left -= share;
+				#[expect(clippy::cast_possible_truncation, reason = "a share in 0–1")]
+				let share = share as f32;
+				(share > 0.0).then(|| (share, self.tones.get(i).copied().unwrap_or("accent")))
+			})
+			.collect()
+	}
+}
+
+/// A `folds` entry.
+#[derive(Clone, Debug, PartialEq)]
+struct Fold {
+	/// Its lines (indices).
+	lines: Range<usize>,
+	/// Its place in the `folds` prop: its card is the part `folds.{at}`.
+	at:    usize,
+	/// The head's text, as the program gave it.
+	label: Option<String>,
+	/// What it hides.
+	note:  Vec<Span>,
+	/// Its tone.
+	tone:  Option<&'static str>,
+	/// It has a `hovercard`.
+	card:  bool,
+	/// Drawn open.
+	open:  bool,
+}
+
+/// What a fold head shows: redrawn when it changes.
+#[derive(Clone, Debug, PartialEq)]
+struct Head {
+	/// The fold.
+	fold:  Fold,
+	/// Its first and last line in the gutter's numbering.
+	nums:  (usize, usize),
+	/// The sparkline: heat level and error tone per bar.
+	spark: Vec<(u8, bool)>,
+}
+
+/// A drawn row of the line container.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Item {
+	/// Line `i`.
+	Line(usize),
+	/// The head of fold `f` ([`CodeState::folds`]).
+	Head(usize),
 }
 
 /// A mounted row.
 struct Row {
-	/// Its line.
-	index:  usize,
+	/// Its item's key ([`CodeState::key`]).
+	key:  u64,
 	/// `div.sf-ln`.
-	el:     NodeId,
+	el:   NodeId,
+	/// What it draws.
+	part: Part,
+}
+
+/// What a mounted row draws.
+enum Part {
+	/// A line.
+	Line(LineRow),
+	/// A fold head.
+	Head(HeadRow),
+}
+
+/// A mounted line row's parts.
+struct LineRow {
 	/// `span.sf-gut`.
 	gut:    NodeId,
+	/// `span.sf-bar`, while the block has a `bar` scale.
+	bar:    Option<NodeId>,
 	/// `span.sf-lt`.
 	txt:    NodeId,
 	/// The line revision painted.
@@ -474,9 +648,25 @@ struct Row {
 	gutter: Gutter,
 }
 
+/// A mounted fold head's parts.
+struct HeadRow {
+	/// `span.sf-fold-label`.
+	label: NodeId,
+	/// `span.sf-fold-spark`.
+	spark: NodeId,
+	/// `span.sf-fold-note`.
+	note:  NodeId,
+	/// `span.sf-fold-act`.
+	act:   NodeId,
+	/// What it shows.
+	look:  Option<Head>,
+}
+
 /// A drawn code block.
 #[derive(Default)]
 struct CodeState {
+	/// The node's id (its fold heads' cards are its parts).
+	id:       String,
 	/// Fixed elements (after the first render).
 	dom:      Option<Dom>,
 	/// The complete source, shared with the highlight workers.
@@ -497,13 +687,26 @@ struct CodeState {
 	numbers:  bool,
 	/// The first line's number.
 	start:    usize,
-	/// Marked lines (by index): tone and emphasized byte ranges.
-	marks:    FxHashMap<usize, (String, Vec<Range<usize>>)>,
-	/// The mounted lines.
+	/// Marked lines (by index).
+	marks:    FxHashMap<usize, Mark>,
+	/// The marks' bar scale.
+	bars:     Option<Bars>,
+	/// The folds, sorted and apart.
+	folds:    Vec<Fold>,
+	/// The drawn rows, in order.
+	items:    Vec<Item>,
+	/// The overview strip, once asked for.
+	overview: Option<overview::Overview>,
+	/// The overview strip shows.
+	mapped:   bool,
+	/// The bars it draws, one per line (while it shows).
+	strip:    Vec<overview::Bar>,
+	/// The mounted items.
 	window:   Range<usize>,
-	/// Mounted rows, in line order (`window`).
+	/// Mounted rows, in item order (`window`).
 	rows:     Vec<Row>,
-	/// An explicit find target kept materialized until the match is cleared.
+	/// An explicit find target's line, kept materialized until the match is
+	/// cleared.
 	hit_line: Option<usize>,
 	/// Wrapping and geometry (wrap width or 0, cell, line) used by the
 	/// estimates.
@@ -539,8 +742,16 @@ impl Lit for CodeState {
 		self.rev += 1;
 		l.spans = Some(spans);
 		l.rev = self.rev;
-		let at = line.wrapping_sub(self.window.start);
-		if let Some(row) = self.rows.get_mut(at).filter(|r| r.index == line) {
+		let Some(at) = self
+			.position(line)
+			.map(|p| p.wrapping_sub(self.window.start))
+		else {
+			return;
+		};
+		let l = &self.lines[line];
+		if let Some(Row { part: Part::Line(row), .. }) =
+			self.rows.get_mut(at).filter(|r| r.key == line as u64)
+		{
 			paint_line(
 				ui,
 				row.txt,
@@ -556,8 +767,169 @@ impl Lit for CodeState {
 impl CodeState {
 	/// The gutter of line `i`.
 	fn gutter(&self, i: usize) -> Gutter {
-		let (tone, emph) = self.marks.get(&i).cloned().unzip();
-		Gutter { num: self.numbers.then(|| self.start + i), tone, emph: emph.unwrap_or_default() }
+		let num = self.numbers.then(|| self.start + i);
+		let folded = self.fold_of(i).is_some();
+		let mark = self.marks.get(&i);
+		let bar = self
+			.bars
+			.as_ref()
+			.map(|b| mark.map_or_default(|m| b.segments(&m.bar)));
+		match mark {
+			Some(m) => Gutter { num, tone: m.tone, heat: m.heat, emph: m.emph.clone(), folded, bar },
+			None => Gutter { num, folded, bar, ..Gutter::default() },
+		}
+	}
+
+	/// The fold holding line `line`.
+	fn fold_of(&self, line: usize) -> Option<usize> {
+		let f = self.folds.partition_point(|f| f.lines.end <= line);
+		self
+			.folds
+			.get(f)
+			.filter(|f| f.lines.contains(&line))
+			.map(|_| f)
+	}
+
+	/// The engine key of `item`: a line's index, a head's [`HEAD`] and its
+	/// fold's first line.
+	fn key(&self, item: Item) -> u64 {
+		match item {
+			Item::Line(i) => i as u64,
+			Item::Head(f) => HEAD | self.folds[f].lines.start as u64,
+		}
+	}
+
+	/// The lines `item` stands for.
+	fn lines_of(&self, item: Item) -> Range<usize> {
+		match item {
+			Item::Line(i) => i..i + 1,
+			Item::Head(f) => self.folds[f].lines.clone(),
+		}
+	}
+
+	/// The first item past those before line `line`'s row: earlier lines,
+	/// and the heads of folds starting at or before it.
+	fn seek(&self, line: usize) -> usize {
+		self.items.partition_point(|&item| match item {
+			Item::Line(i) => i < line,
+			Item::Head(f) => self.folds[f].lines.start <= line,
+		})
+	}
+
+	/// The position of line `line`'s row; `None` inside a closed fold.
+	fn position(&self, line: usize) -> Option<usize> {
+		let p = self.seek(line);
+		(self.items.get(p) == Some(&Item::Line(line))).then_some(p)
+	}
+
+	/// The position of the row showing line `line`: its own, or its closed
+	/// fold's head.
+	fn row_of(&self, line: usize) -> usize {
+		self
+			.position(line)
+			.unwrap_or_else(|| self.seek(line).saturating_sub(1))
+			.min(self.items.len().saturating_sub(1))
+	}
+
+	/// Lays the rows out from the lines and folds; whether they changed.
+	fn build_items(&mut self) -> bool {
+		let n = self.lines.len();
+		let mut items = Vec::with_capacity(n + self.folds.len());
+		let mut at = 0;
+		for (f, fold) in self.folds.iter().enumerate() {
+			items.extend((at..fold.lines.start).map(Item::Line));
+			items.push(Item::Head(f));
+			if fold.open {
+				items.extend(fold.lines.clone().map(Item::Line));
+			}
+			at = fold.lines.end;
+		}
+		items.extend((at..n).map(Item::Line));
+		let changed = items != self.items;
+		self.items = items;
+		changed
+	}
+
+	/// Opens or closes fold `f` and brings the rows and the engine's items
+	/// up to it, mounting the rows of the items in the old window's place
+	/// until the next fit mounts the ones wanted.
+	fn toggle<A: 'static>(&mut self, ui: &mut Ui<A>, hover: &mut Hover, f: usize) {
+		let Some(dom) = self.dom else {
+			return;
+		};
+		self.folds[f].open = !self.folds[f].open;
+		self.build_items();
+		self.sync_items(ui, dom.lines, false);
+		let n = self.items.len();
+		let window = self.window.start.min(n)..self.window.end.min(n);
+		self.sync_rows(ui, hover, dom, window);
+	}
+
+	/// What fold `f`'s head shows.
+	fn head(&self, f: usize) -> Head {
+		let fold = &self.folds[f];
+		let len = fold.lines.len();
+		let bars = len.min(SPARK_BARS);
+		let spark = (0..bars)
+			.map(|b| {
+				let run = fold.lines.start + b * len / bars..fold.lines.start + (b + 1) * len / bars;
+				run.filter_map(|i| self.marks.get(&i))
+					.fold((0_u8, false), |(heat, error), m| {
+						(heat.max(m.heat.unwrap_or(0)), error || m.tone == Some("error"))
+					})
+			})
+			.collect();
+		let nums = (self.start + fold.lines.start, self.start + fold.lines.end - 1);
+		Head { fold: fold.clone(), nums, spark }
+	}
+
+	/// The lines the rows in `lines`' clip viewport show (a fold head its
+	/// whole run).
+	fn in_view<A: 'static>(&self, ui: &Ui<A>, lines: NodeId) -> Range<usize> {
+		let Some([top, bottom]) = ui.visible_part(lines).filter(|[t, b]| b > t) else {
+			return 0..0;
+		};
+		let first = ui.item_at(lines, top).and_then(|p| self.items.get(p));
+		let last = ui
+			.item_at(lines, (bottom - 0.5).max(top))
+			.and_then(|p| self.items.get(p));
+		match (first, last) {
+			(Some(&a), Some(&b)) => self.lines_of(a).start..self.lines_of(b).end,
+			_ => 0..0,
+		}
+	}
+
+	/// The overview's bars: one per line.
+	fn map_bars(&self) -> Vec<overview::Bar> {
+		let mut bars: Vec<overview::Bar> = (0..self.lines.len())
+			.map(|i| {
+				let mark = self.marks.get(&i);
+				#[expect(clippy::cast_possible_truncation, reason = "a share in 0–1")]
+				let heat = mark
+					.and_then(|m| m.heat)
+					.map_or(0.0, |h| (f64::from(h) / HEAT_LEVELS) as f32);
+				overview::Bar { heat, tone: mark.and_then(|m| m.tone), folded: false }
+			})
+			.collect();
+		for fold in &self.folds {
+			for bar in &mut bars[fold.lines.clone()] {
+				bar.folded = true;
+			}
+		}
+		bars
+	}
+
+	/// The gutter's width in px: the numbers' digits at `cell`, and the bar
+	/// column at `zoom` with a `bar` scale.
+	fn gutter_px(&self, cell: f32, zoom: f32) -> (f32, f32) {
+		#[expect(clippy::cast_precision_loss, reason = "a digit count")]
+		let numbers = digits(self.start + self.lines.len().saturating_sub(1)) as f32 * cell;
+		let bar = if self.bars.is_some() {
+			BAR_COLUMN * zoom
+		} else {
+			0.0
+		};
+		(numbers, numbers + bar)
 	}
 
 	/// Takes `text`: changed lines lose their spans; whether it changed.
@@ -601,10 +973,9 @@ impl CodeState {
 		true
 	}
 
-	/// Brings the engine's line items in `lines` up to the text and the
-	/// geometry: a line keeps its laid-out extent until its revision moves
-	/// or the wrap width changes; one never laid out is estimated from its
-	/// characters at the wrap `width` (one `line` when not wrapping).
+	/// Brings the engine's items in `lines` up to the rows and the
+	/// geometry (`changed`: the text or the rows moved): see
+	/// [`Self::sync_items`].
 	fn reflow<A: 'static>(
 		&mut self,
 		ui: &mut Ui<A>,
@@ -620,18 +991,32 @@ impl CodeState {
 			return;
 		}
 		self.geometry = geometry;
+		self.sync_items(ui, lines, rewrapped);
+	}
+
+	/// Hands the rows to the engine as `lines`' items at the last geometry:
+	/// a line keeps its laid-out extent until its revision moves or the
+	/// wrap width changes (`rewrapped`); one never laid out is estimated
+	/// from its characters at the wrap width (one line when not wrapping),
+	/// a fold head is one line.
+	fn sync_items<A: 'static>(&self, ui: &mut Ui<A>, lines: NodeId, rewrapped: bool) {
+		let (width, cell, line) = self.geometry;
 		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "columns")]
 		let cols = (width / cell.max(1.0)).floor().max(1.0) as usize;
 		let (text, ranges, wrap) = (&self.text, &self.ranges, self.wrap);
-		let stamp = |index: usize| {
-			let mut h = rustc_hash::FxHasher::default();
-			drawn(&text[ranges[index].clone()]).hash(&mut h);
-			h.finish()
+		let stamp = |item: Item| match item {
+			Item::Line(index) => {
+				let mut h = rustc_hash::FxHasher::default();
+				drawn(&text[ranges[index].clone()]).hash(&mut h);
+				h.finish()
+			},
+			Item::Head(_) => 0,
 		};
-		let estimate = |index: usize| {
-			if !wrap {
+		let estimate = |key: u64| {
+			if !wrap || key & HEAD != 0 {
 				return line;
 			}
+			let index = key as usize;
 			let rows = drawn(&text[ranges[index].clone()])
 				.chars()
 				.count()
@@ -643,13 +1028,14 @@ impl CodeState {
 		};
 		ui.sync_items(
 			lines,
-			(0..self.lines.len()).map(|index| (index as u64, stamp(index))),
-			|index, _| estimate(index),
+			self.items.iter().map(|&item| (self.key(item), stamp(item))),
+			|_, &key| estimate(key),
 		);
 		if rewrapped {
-			ui.constrain_items(lines, geometry.0, line);
-			for index in 0..self.lines.len() {
-				ui.set_item_estimate(lines, index as u64, estimate(index));
+			ui.constrain_items(lines, width, line);
+			for &item in &self.items {
+				let key = self.key(item);
+				ui.set_item_estimate(lines, key, estimate(key));
 			}
 		}
 	}
@@ -667,67 +1053,55 @@ impl CodeState {
 			.collect()
 	}
 
-	/// The lines to mount: a held find target's, else the engine's wanted
-	/// ones for `lines`.
+	/// The rows to mount: those around a held find target's, else the
+	/// engine's wanted ones for `lines`.
 	fn window_wanted<A: 'static>(&self, ui: &Ui<A>, lines: NodeId) -> Range<usize> {
-		let n = self.lines.len();
+		let n = self.items.len();
 		self.hit_line.map_or_else(
 			|| {
 				let wanted = ui.wanted_items(lines);
 				wanted.start.min(n)..wanted.end.min(n)
 			},
-			|line| line.saturating_sub(3)..(line + 48).min(n),
+			|line| {
+				let at = self.row_of(line);
+				at.saturating_sub(3)..(at + 48).min(n)
+			},
 		)
 	}
 
 	/// Mounts exactly the rows of `window` (reusing mounted ones) and
-	/// refreshes the stale ones.
-	fn sync_rows<A: 'static>(&mut self, ui: &mut Ui<A>, dom: Dom, window: Range<usize>) {
-		let mut kept = Vec::with_capacity(self.rows.len());
-		for row in std::mem::take(&mut self.rows) {
-			if window.contains(&row.index) {
-				kept.push(row);
-			} else {
-				ui.remove(row.el);
-			}
-		}
-		let mut old = kept.into_iter();
-		let mut next = old.next();
+	/// refreshes the stale ones; fold heads leaving drop their card.
+	fn sync_rows<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		hover: &mut Hover,
+		dom: Dom,
+		window: Range<usize>,
+	) {
+		let mut old: FxHashMap<u64, Row> = std::mem::take(&mut self.rows)
+			.into_iter()
+			.map(|row| (row.key, row))
+			.collect();
 		let mut rows = Vec::with_capacity(window.len());
-		for i in window.clone() {
-			let mut row = match next.take() {
-				Some(row) if row.index == i => {
-					next = old.next();
-					row
-				},
-				other => {
-					next = other;
-					new_row(ui, i)
-				},
-			};
-			let line = &self.lines[i];
-			let gutter = self.gutter(i);
-			if row.rev != line.rev || row.gutter.emph != gutter.emph {
-				paint_line(
-					ui,
-					row.txt,
-					&self.text[self.ranges[i].clone()],
-					line.spans.as_ref(),
-					&gutter.emph,
-				);
-				row.rev = line.rev;
-			}
-			if row.gutter != gutter {
-				let num = gutter.num.map_or_default(|n| n.to_string());
-				ui.set_text(row.gut, &num);
-				match &gutter.tone {
-					Some(tone) => ui.set_attr(row.el, "data-tone", tone.clone()),
-					None => ui.remove_attr(row.el, "data-tone"),
-				}
-				ui.toggle_class(row.el, "mk", gutter.tone.is_some());
-				row.gutter = gutter;
+		for at in window.clone() {
+			let item = self.items[at];
+			let key = self.key(item);
+			let mut row = old.remove(&key).unwrap_or_else(|| match item {
+				Item::Line(_) => new_line(ui, key),
+				Item::Head(_) => new_head(ui, key),
+			});
+			match (item, &mut row.part) {
+				(Item::Line(i), Part::Line(line)) => self.draw_line(ui, row.el, line, i),
+				(Item::Head(f), Part::Head(head)) => self.draw_head(ui, hover, row.el, head, f),
+				_ => unreachable!("a key names one kind of row"),
 			}
 			rows.push(row);
+		}
+		for row in old.into_values() {
+			if matches!(row.part, Part::Head(_)) {
+				hover.forget(row.el);
+			}
+			ui.remove(row.el);
 		}
 		let order: Vec<NodeId> = rows.iter().map(|r| r.el).collect();
 		place(ui, dom.lines, &order);
@@ -735,10 +1109,135 @@ impl CodeState {
 		self.rows = rows;
 		self.window = window;
 	}
+
+	/// Brings line row `el` (`row`) up to line `i`.
+	fn draw_line<A: 'static>(&self, ui: &mut Ui<A>, el: NodeId, row: &mut LineRow, i: usize) {
+		let line = &self.lines[i];
+		let gutter = self.gutter(i);
+		if row.rev != line.rev || row.gutter.emph != gutter.emph {
+			paint_line(
+				ui,
+				row.txt,
+				&self.text[self.ranges[i].clone()],
+				line.spans.as_ref(),
+				&gutter.emph,
+			);
+			row.rev = line.rev;
+		}
+		if row.gutter == gutter {
+			return;
+		}
+		let num = gutter.num.map_or_default(|n| n.to_string());
+		ui.set_text(row.gut, &num);
+		match gutter.tone {
+			Some(tone) => ui.set_attr(el, "data-tone", tone),
+			None => ui.remove_attr(el, "data-tone"),
+		}
+		ui.toggle_class(el, "mk", gutter.tone.is_some());
+		match gutter.heat {
+			Some(heat) => ui.set_attr(el, "data-heat", heat.to_string()),
+			None => ui.remove_attr(el, "data-heat"),
+		}
+		ui.toggle_class(el, "folded", gutter.folded);
+		if gutter.bar != row.gutter.bar {
+			match &gutter.bar {
+				Some(segments) => {
+					let bar = *row.bar.get_or_insert_with(|| {
+						let bar = ui.create(Tag::Span);
+						ui.add_class(bar, "sf-bar");
+						ui.set_attr(bar, "aria-hidden", "true");
+						ui.insert_before(el, bar, Some(row.txt));
+						bar
+					});
+					ui.clear_children(bar);
+					for &(share, tone) in segments {
+						let seg = ui.create(Tag::I);
+						ui.set_attr(seg, "data-tone", tone);
+						ui.style(seg).var("--part", share);
+						ui.append(bar, seg);
+					}
+				},
+				None => {
+					if let Some(bar) = row.bar.take() {
+						ui.remove(bar);
+					}
+				},
+			}
+		}
+		row.gutter = gutter;
+	}
+
+	/// Brings fold head `el` (`row`) up to fold `f`, its card host with it.
+	fn draw_head<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		hover: &mut Hover,
+		el: NodeId,
+		row: &mut HeadRow,
+		f: usize,
+	) {
+		let look = self.head(f);
+		if row.look.as_ref() == Some(&look) {
+			return;
+		}
+		let Head { fold, nums: (from, to), spark } = &look;
+		let open = fold.open;
+		ui.toggle_class(el, "open", open);
+		match fold.tone {
+			Some(tone) => ui.set_attr(el, "data-tone", tone),
+			None => ui.remove_attr(el, "data-tone"),
+		}
+		ui.set_attr(el, "aria-expanded", if open { "true" } else { "false" });
+		// An open card keeps the title it hid and gives it back on closing.
+		if !hover.silences(el) {
+			let verb = if open { "Hide" } else { "Show" };
+			ui.set_attr(el, "title", format!("{verb} {}", line_span(*from, *to, '–')));
+		}
+		ui.clear_children(row.label);
+		if open {
+			let says = ui.create(Tag::Span);
+			ui.add_class(says, "sf-fold-says");
+			let sep = if fold.label.is_some() { " · " } else { "" };
+			ui.append_text(says, &format!("▾ {}{sep}", line_span(*from, *to, '–')));
+			ui.append(row.label, says);
+			if let Some(label) = &fold.label {
+				let seen = ui.create(Tag::Span);
+				ui.add_class(seen, "sf-fold-seen");
+				ui.append_text(seen, label);
+				ui.append(row.label, seen);
+			}
+		} else {
+			let label = fold
+				.label
+				.clone()
+				.unwrap_or_else(|| format!("… [{}]", line_span(*from, *to, '-')));
+			ui.append_text(row.label, &label);
+		}
+		if row.look.as_ref().is_none_or(|l| l.spark != *spark) {
+			ui.clear_children(row.spark);
+			for &(heat, error) in spark {
+				let bar = ui.create(Tag::I);
+				ui.style(bar).var("--h", f64::from(heat) / HEAT_LEVELS);
+				if error {
+					ui.set_attr(bar, "data-tone", "error");
+				}
+				ui.append(row.spark, bar);
+			}
+		}
+		text::render(ui, row.note, &fold.note);
+		ui.toggle_class(row.note, "sf-hidden", fold.note.is_empty());
+		ui.set_text(row.act, if open { "collapse ▾" } else { "expand ▸" });
+		if fold.card {
+			hover.host_part(el, &self.id, &format!("folds.{}", fold.at));
+		} else {
+			hover.forget(el);
+		}
+		row.look = Some(look);
+	}
 }
 
-/// A fresh, unpainted row for line `index`.
-fn new_row<A: 'static>(ui: &mut Ui<A>, index: usize) -> Row {
+/// A fresh, unpainted line row keyed `key`.
+fn new_line<A: 'static>(ui: &mut Ui<A>, key: u64) -> Row {
 	let el = ui.create(Tag::Div);
 	ui.add_class(el, "sf-ln");
 	let gut = ui.create(Tag::Span);
@@ -748,7 +1247,32 @@ fn new_row<A: 'static>(ui: &mut Ui<A>, index: usize) -> Row {
 	ui.add_class(txt, "sf-lt");
 	ui.append(el, gut);
 	ui.append(el, txt);
-	Row { index, el, gut, txt, rev: 0, gutter: Gutter::default() }
+	let line = LineRow { gut, bar: None, txt, rev: 0, gutter: Gutter::default() };
+	Row { key, el, part: Part::Line(line) }
+}
+
+/// A fresh, undrawn fold head keyed `key`.
+fn new_head<A: 'static>(ui: &mut Ui<A>, key: u64) -> Row {
+	let el = ui.create(Tag::Div);
+	ui.add_class(el, "sf-ln");
+	ui.add_class(el, "sf-fold");
+	ui.set_attr(el, "role", "button");
+	ui.set_attr(el, "tabindex", "0");
+	let part = |ui: &mut Ui<A>, class: &str| {
+		let span = ui.create(Tag::Span);
+		ui.add_class(span, class);
+		ui.append(el, span);
+		span
+	};
+	let gut = part(ui, "sf-gut");
+	ui.set_attr(gut, "aria-hidden", "true");
+	let label = part(ui, "sf-fold-label");
+	let spark = part(ui, "sf-fold-spark");
+	ui.set_attr(spark, "aria-hidden", "true");
+	let note = part(ui, "sf-fold-note");
+	let act = part(ui, "sf-fold-act");
+	let head = HeadRow { label, spark, note, act, look: None };
+	Row { key, el, part: Part::Head(head) }
 }
 
 /// Mounts the fixed elements into `el`.
@@ -794,18 +1318,208 @@ fn hook_more<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, more: NodeId) {
 	});
 }
 
-/// Marks by line index: `[{line, tone, ranges}]` with `line` counted from
-/// `start`; ranges sorted.
-fn marks(p: Props<'_>, start: usize) -> FxHashMap<usize, (String, Vec<Range<usize>>)> {
+/// Hooks the fold heads in line container `lines` of code node `id`: a
+/// click, Enter or Space on one opens or closes its fold.
+fn hook_folds<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, lines: NodeId) {
+	let key = id.to_owned();
+	cx.on(lines, EventKind::Click, move |st: &mut State, ui, ev| {
+		if toggle_at(st, ui, &key, lines, ev.target) {
+			ev.stop();
+		}
+	});
+	let key = id.to_owned();
+	cx.on(lines, EventKind::KeyDown, move |st: &mut State, ui, ev| {
+		if matches!(ev.key, Some(Key::Enter | Key::Space))
+			&& toggle_at(st, ui, &key, lines, ev.target)
+		{
+			ev.prevent();
+			ev.stop();
+		}
+	});
+}
+
+/// Opens or closes the fold of the head `target` is in, if any, under
+/// line container `lines` of code node `key`; whether there was one.
+fn toggle_at<A: 'static>(
+	st: &mut State,
+	ui: &mut Ui<A>,
+	key: &str,
+	lines: NodeId,
+	target: NodeId,
+) -> bool {
+	let Some(head) = ui
+		.inclusive_ancestors(target)
+		.take_while(|&n| n != lines)
+		.find(|&n| ui.has_class(n, "sf-fold"))
+	else {
+		return false;
+	};
+	let Some(m) = st.nodes.get_mut(key) else {
+		return false;
+	};
+	let s = m.state::<CodeState>();
+	let Some(start) = s.rows.iter().find(|r| r.el == head).map(|r| r.key & !HEAD) else {
+		return false;
+	};
+	let Some(f) = s.folds.iter().position(|f| f.lines.start as u64 == start) else {
+		return false;
+	};
+	s.toggle(ui, &mut st.hover, f);
+	st.refit.push(key.to_owned());
+	st.dirty = true;
+	true
+}
+
+/// Hooks overview strip `map` of code node `id`: a primary press on it,
+/// and the pointer moving on with the button down, bring the line under
+/// the pointer into view.
+fn hook_map<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, map: NodeId) {
+	let key = id.to_owned();
+	cx.on(map, EventKind::PointerDown, move |st: &mut State, ui, ev| {
+		if ev.button == PointerButton::Primary {
+			scrub(st, ui, ev, &key);
+		}
+	});
+	let key = id.to_owned();
+	cx.on(map, EventKind::PointerMove, move |st: &mut State, ui, ev| {
+		if ui.input().pressed() == Some(PointerButton::Primary) {
+			scrub(st, ui, ev, &key);
+		}
+	});
+}
+
+/// Centers the row of the line under pointer event `ev` on code node
+/// `key`'s overview: its own, or its closed fold's head.
+fn scrub<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, key: &str) {
+	let Some(m) = st.nodes.get_mut(key) else {
+		return;
+	};
+	let s = m.state::<CodeState>();
+	let (Some(dom), Some(map)) = (s.dom, s.overview.as_ref()) else {
+		return;
+	};
+	let Some(line) = map.line_at(ui, ev.x).filter(|&l| l < s.lines.len()) else {
+		return;
+	};
+	ev.stop();
+	center_item(ui, dom.lines, s.row_of(line));
+	st.refit.push(key.to_owned());
+	st.dirty = true;
+}
+
+/// Scrolls the nearest ancestor of virtual container `lines` that scrolls
+/// vertically so its item `at` sits in the middle of it. (The code body
+/// itself only scrolls sideways, so `reveal_item`, which takes the
+/// nearest scroll container, would not move.)
+fn center_item<A: 'static>(ui: &mut Ui<A>, lines: NodeId, at: usize) {
+	ui.flush();
+	let Some(scroller) = ui
+		.inclusive_ancestors(lines)
+		.find(|&n| ui.user_scrollable(n)[1])
+	else {
+		return;
+	};
+	let mid = ui.rect_now(lines).y + ui.item_top(lines, at) + ui.item_extent(lines, at).px / 2.0;
+	let view = ui.rect_now(scroller).y + ui.client_size(scroller).h / 2.0;
+	let [left, top] = ui.node(scroller).scroll;
+	ui.scroll_to(scroller, left, top + mid - view, ScrollBehavior::Instant);
+}
+
+/// The tone named `name`, if Tern has it.
+fn tone(name: &str) -> Option<&'static str> {
+	TONES.iter().copied().find(|&t| t == name)
+}
+
+/// The `bar` scale; `None` without a positive `max`. A `cutoff` outside
+/// 0..=`max` draws no line; a tone Tern lacks reads as `accent`.
+fn bars(p: Props<'_>) -> Option<Bars> {
+	let b = p.obj("bar")?;
+	let max = b.num("max").filter(|m| m.is_finite() && *m > 0.0)?;
+	let cutoff = b
+		.num("cutoff")
+		.map(|c| c / max)
+		.filter(|c| (0.0..=1.0).contains(c));
+	let tones = b
+		.arr("tones")
+		.iter()
+		.map(|t| t.as_str().and_then(tone).unwrap_or("accent"))
+		.collect();
+	Some(Bars { max, cutoff, tones })
+}
+
+/// `lines A–B` (`dash` between them), or `line A` for one line.
+fn line_span(from: usize, to: usize, dash: char) -> String {
+	if from == to { format!("line {from}") } else { format!("lines {from}{dash}{to}") }
+}
+
+/// The `folds` over `n` lines numbered from `start`, sorted by their first
+/// line: one with a bad range, past the lines or overlapping one before it
+/// is dropped. A fold keeps the open state `old` drew it with at the same
+/// first line; a new one takes its `open`.
+fn folds(p: Props<'_>, start: usize, n: usize, old: &[Fold]) -> Vec<Fold> {
+	let mut folds: Vec<Fold> = p
+		.arr("folds")
+		.iter()
+		.enumerate()
+		.filter_map(|(at, v)| {
+			let f = Props(v.as_object()?);
+			let (from, to) = (f.count("from")?, f.count("to")?);
+			let lines = from.checked_sub(start)?..to.checked_sub(start)? + 1;
+			if lines.is_empty() || lines.end > n {
+				return None;
+			}
+			let label = f.str("label").map(str::to_owned);
+			let open = old
+				.iter()
+				.find(|o| o.lines.start == lines.start)
+				.map_or_else(|| f.flag("open"), |o| o.open);
+			Some(Fold {
+				lines,
+				at,
+				label,
+				note: f.text("note"),
+				tone: f.str("tone").and_then(tone),
+				card: f.obj("hovercard").is_some(),
+				open,
+			})
+		})
+		.collect();
+	folds.sort_by_key(|f| f.lines.start);
+	let mut end = 0;
+	folds.retain(|f| {
+		let apart = f.lines.start >= end;
+		if apart {
+			end = f.lines.end;
+		}
+		apart
+	});
+	folds
+}
+
+/// Marks by line index: `[{line, tone, heat, ranges, bar}]` with `line`
+/// counted from `start`; `heat` clamped to 0–1 and rounded to a level; no
+/// tone reads as `accent` unless the mark has a heat, an unknown one always
+/// does; a `bar` part that is no number reads as 0.
+fn marks(p: Props<'_>, start: usize) -> FxHashMap<usize, Mark> {
 	p.arr("marks")
 		.iter()
 		.filter_map(|v| {
 			let m = Props(v.as_object()?);
 			let index = m.count("line")?.checked_sub(start)?;
-			let tone = m
-				.str("tone")
-				.filter(|t| TONES.contains(t))
-				.unwrap_or("accent");
+			#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0..=10")]
+			let heat = m
+				.num("heat")
+				.map(|h| (h.clamp(0.0, 1.0) * HEAT_LEVELS).round() as u8);
+			let tone = match m.str("tone") {
+				Some(t) => Some(tone(t).unwrap_or("accent")),
+				None if heat.is_some() => None,
+				None => Some("accent"),
+			};
+			let bar = m
+				.arr("bar")
+				.iter()
+				.map(|v| v.as_f64().unwrap_or(0.0))
+				.collect();
 			let mut ranges: Vec<Range<usize>> = m
 				.arr("ranges")
 				.iter()
@@ -816,7 +1530,7 @@ fn marks(p: Props<'_>, start: usize) -> FxHashMap<usize, (String, Vec<Range<usiz
 				})
 				.collect();
 			ranges.sort_by_key(|r| r.start);
-			Some((index, (tone.to_owned(), ranges)))
+			Some((index, Mark { tone, heat, emph: ranges, bar }))
 		})
 		.collect()
 }
@@ -832,6 +1546,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let s = m.state::<CodeState>();
 	let fresh = s.dom.is_none();
 	let dom = *s.dom.get_or_insert_with(|| build(ui, el));
+	if fresh {
+		node.id().clone_into(&mut s.id);
+	}
 	cx.st.track_items(dom.lines);
 	let preview = p
 		.obj("preview")
@@ -852,8 +1569,25 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	s.numbers = p.flag("numbers");
 	s.start = p.count("start").unwrap_or(1);
 	s.marks = marks(p, s.start);
-	ui.toggle_class(el, "matches", s.marks.values().any(|(tone, _)| tone == "accent"));
+	ui.toggle_class(el, "matches", s.marks.values().any(|m| m.tone == Some("accent")));
+	let bars = bars(p);
+	ui.toggle_class(el, "bars", bars.is_some());
+	let cutoff = bars.as_ref().and_then(|b| b.cutoff);
+	ui.toggle_class(el, "cut", cutoff.is_some());
+	match cutoff {
+		Some(cut) => {
+			#[expect(clippy::cast_possible_truncation, reason = "a percentage")]
+			let percent = (cut * 100.0) as f32;
+			ui.style(dom.body).var("--sf-cut", Length::Percent(percent));
+		},
+		None => {
+			ui.style(dom.body).clear_var("--sf-cut");
+		},
+	}
+	s.bars = bars;
 	let changed = s.set_text(p.str("text").unwrap_or_default());
+	s.folds = folds(p, s.start, s.lines.len(), &s.folds);
+	let restructured = s.build_items();
 	let grammar = p
 		.str("lang")
 		.filter(|l| !l.is_empty())
@@ -889,21 +1623,40 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		}
 		s.grammar = grammar;
 	}
-	let n = s.lines.len();
 	let wrap = p.flag("wrap");
 	let rewrapped = s.wrap != wrap;
 	s.wrap = wrap;
 	ui.toggle_class(el, "numbers", s.numbers);
 	ui.toggle_class(el, "wrap", wrap);
-	#[expect(clippy::cast_precision_loss, reason = "a digit count")]
-	let gutter = digits(s.start + n.saturating_sub(1)) as f32 * cx.env.cell.0;
+	let (numbers, gutter) = s.gutter_px(cx.env.cell.0, cx.st.zoom);
 	ui.style(dom.body)
-		.var("--sf-gw", Length::Px(cx.st.css(gutter)));
+		.var("--sf-gw", Length::Px(cx.st.css(numbers)));
 	let width = ui.client_size(dom.lines).w;
 	let width = if width > 0.0 { width } else { ui.viewport.w };
-	s.reflow(ui, dom.lines, width - gutter, cx.env.cell.0, cx.st.line, changed || rewrapped);
+	s.reflow(
+		ui,
+		dom.lines,
+		width - gutter,
+		cx.env.cell.0,
+		cx.st.line,
+		changed || restructured || rewrapped,
+	);
 	let window = s.window_wanted(ui, dom.lines);
-	s.sync_rows(ui, dom, window);
+	s.sync_rows(ui, &mut cx.st.hover, dom, window);
+	let mapped = p.flag("overview");
+	let built = mapped && s.overview.is_none();
+	if built {
+		s.overview = Some(overview::Overview::build(ui, el, dom.body));
+	}
+	s.strip = if mapped { s.map_bars() } else { Vec::new() };
+	if let Some(map) = s.overview.as_mut() {
+		map.show(ui, mapped);
+		if mapped {
+			map.draw(ui, &s.strip);
+		}
+	}
+	s.mapped = mapped;
+	let map = s.overview.as_ref().map(overview::Overview::el);
 	m.fit = Some(FitWhen {
 		resize: true,
 		scroll: true,
@@ -913,6 +1666,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	});
 	if fresh {
 		hook_more(cx, node.id(), dom.more);
+		hook_folds(cx, node.id(), dom.lines);
+	}
+	if let Some(map) = map.filter(|_| built) {
+		hook_map(cx, node.id(), map);
 	}
 	if let Some(epoch) = started {
 		poll::<A, CodeState>(cx.ui, Rc::downgrade(cx.rc), node.id().to_owned(), epoch);
@@ -936,6 +1693,18 @@ pub fn unmount(m: &mut Mounted) {
 	let key = memo_key(g, &*s.text);
 	if let Some(spans) = s.lines.iter_mut().map(|l| l.spans.take()).collect() {
 		remember(key, spans);
+	}
+}
+
+/// Lets go of the card hosts among node `m`'s fold heads as it goes.
+pub(crate) fn unhost(hover: &mut Hover, m: &Mounted) {
+	let Some(s) = m.get::<CodeState>() else {
+		return;
+	};
+	for row in &s.rows {
+		if matches!(row.part, Part::Head(_)) {
+			hover.forget(row.el);
+		}
 	}
 }
 
@@ -999,8 +1768,9 @@ fn more_note<A: 'static>(ui: &mut Ui<A>, more: NodeId, note: Option<usize>) {
 	ui.set_attr(more, "aria-expanded", if hidden == 0 { "true" } else { "false" });
 }
 
-/// Mounts the lines the engine wants for the block's line container (a
-/// find target's lines while one is held) after layout.
+/// Mounts the rows the engine wants for the block's line container (a
+/// find target's rows while one is held) after layout, and moves the
+/// overview's bracket over the lines in view.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let s = m.state::<CodeState>();
 	let Some(dom) = s.dom else {
@@ -1008,27 +1778,42 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	};
 	let width = cx.ui.client_size(dom.lines).w;
 	if width > 0.0 {
-		#[expect(clippy::cast_precision_loss, reason = "a digit count")]
-		let gutter = digits(s.start + s.lines.len().saturating_sub(1)) as f32 * cx.env.cell.0;
+		let (_, gutter) = s.gutter_px(cx.env.cell.0, cx.st.zoom);
 		s.reflow(cx.ui, dom.lines, width - gutter, cx.env.cell.0, cx.st.line, false);
 	}
 	let window = s.window_wanted(cx.ui, dom.lines);
 	if window != s.window {
-		s.sync_rows(cx.ui, dom, window);
+		s.sync_rows(cx.ui, &mut cx.st.hover, dom, window);
+	}
+	let mapped = s.mapped;
+	if mapped {
+		let view = s.in_view(cx.ui, dom.lines);
+		if let Some(map) = s.overview.as_mut() {
+			// Laid out now: its width may bucket the lines anew.
+			map.draw(cx.ui, &s.strip);
+			map.view(cx.ui, view);
+		}
 	}
 	let held = s.hit_line.is_some();
-	// The engine picks the wanted lines after every layout, whatever moved
+	// The engine picks the wanted rows after every layout, whatever moved
 	// the block's clip viewport: follow them whenever they or their extents
-	// move, and the wrap width with the block's box.
-	m.fit =
-		Some(FitWhen { resize: true, box_size: true, items: Some(dom.lines), ..FitWhen::default() });
+	// move, and the wrap width with the block's box; the overview's bracket
+	// follows the clip viewport.
+	m.fit = Some(FitWhen {
+		resize: true,
+		scroll: mapped,
+		box_size: true,
+		items: Some(dom.lines),
+		..FitWhen::default()
+	});
 	if !held && cx.ui.items_pending(dom.lines) {
 		let now = cx.ui.now;
 		cx.ui.wake_at(now);
 	}
 }
 
-/// Materializes a source-backed find row without building the unseen prefix.
+/// Materializes a source-backed find row without building the unseen
+/// prefix, opening the closed fold it is in.
 pub(crate) fn reveal_hit<A: HasUi>(
 	cx: &mut Cx<'_, A>,
 	m: &mut Mounted,
@@ -1042,9 +1827,15 @@ pub(crate) fn reveal_hit<A: HasUi>(
 		.partition_point(|range| range.start <= byte)
 		.saturating_sub(1);
 	let dom = s.dom?;
+	if let Some(f) = s.fold_of(index).filter(|&f| !s.folds[f].open) {
+		s.toggle(cx.ui, &mut cx.st.hover, f);
+	}
 	s.hit_line = Some(index);
-	s.sync_rows(cx.ui, dom, index.saturating_sub(3)..(index + 48).min(s.lines.len()));
-	let row = s.rows.iter().find(|row| row.index == index)?;
+	let window = s.window_wanted(cx.ui, dom.lines);
+	s.sync_rows(cx.ui, &mut cx.st.hover, dom, window);
+	let Part::Line(row) = &s.rows.iter().find(|row| row.key == index as u64)?.part else {
+		return None;
+	};
 	let skipped = query.find_in(&s.text[..s.ranges[index].start]).count();
 	Some((row.txt, nth.saturating_sub(skipped)))
 }

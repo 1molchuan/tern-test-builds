@@ -2095,3 +2095,75 @@ fn a_hovercard_prop_becomes_a_card_kept_out_of_the_tree_and_diffed_on_replace() 
 	doc.check();
 	assert!(doc.get("pill::hovercard/2").is_none());
 }
+
+#[test]
+fn a_code_folds_hovercards_become_part_cards_diffed_on_replace() {
+	let mut s = screen(20, 8, 100, crate::SURFACE_BUDGET);
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	s.feed(&msg("f", &regions()));
+	let hi = |text: &str| json!({"k": "text", "p": {"text": text}});
+	let folds =
+		|first: Value| json!([{"from": 1, "to": 3, "hovercard": first}, {"from": 5, "to": 6}]);
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 1, "ops": [
+			["add", "src", "main", null, {"id": "src", "k": "code",
+				"p": {"text": "a\nb\nc\nd\ne\nf", "folds": folds(hi("hi"))}}],
+		]}),
+	));
+	assert!(s.take_replies().is_empty());
+	let doc = doc_of(&s);
+	doc.check();
+	let src = doc.get("src").expect("src");
+	assert_eq!(src.card(), None, "no card of its own");
+	assert_eq!(src.part_card("folds.0"), Some("src::folds.0::hovercard"));
+	assert_eq!(src.part_card("folds.1"), None, "a fold without a card");
+	assert!(src.children().is_empty(), "the card is no child");
+	let root = doc.get("src::folds.0::hovercard").expect("its root");
+	assert!(root.is_card());
+	assert_eq!(root.parent(), Some("src"));
+	assert_eq!(doc.node_text("src::folds.0::hovercard"), Some("hi"));
+	let version = root.version();
+
+	// An equal tree keeps its stamps, a changed one is stamped again.
+	let set = |s: &mut Screen, seq: u32, props: Value| {
+		s.feed(&msg("f", &json!({"sf": "s1", "s": seq, "ops": [["set", "src", props]]})));
+		assert!(s.take_replies().is_empty());
+	};
+	set(&mut s, 2, json!({"folds": folds(hi("hi"))}));
+	let doc = doc_of(&s);
+	doc.check();
+	assert_eq!(doc.get("src::folds.0::hovercard").expect("root").version(), version, "unchanged");
+	set(&mut s, 3, json!({"folds": folds(hi("there"))}));
+	let doc = doc_of(&s);
+	doc.check();
+	let root = doc.get("src::folds.0::hovercard").expect("root");
+	assert!(root.version() > version, "changed");
+	assert_eq!(root.text(), "there");
+	assert!(doc.get("src").expect("src").subtree() >= root.subtree());
+
+	// A card moving to another fold follows it; one dropped goes.
+	set(
+		&mut s,
+		4,
+		json!({"folds": [{"from": 1, "to": 3}, {"from": 5, "to": 6, "hovercard": hi("x")}]}),
+	);
+	let doc = doc_of(&s);
+	doc.check();
+	let src = doc.get("src").expect("src");
+	assert_eq!(src.part_card("folds.0"), None);
+	assert!(doc.get("src::folds.0::hovercard").is_none());
+	assert_eq!(src.part_card("folds.1"), Some("src::folds.1::hovercard"));
+	set(&mut s, 5, json!({"folds": null}));
+	let doc = doc_of(&s);
+	doc.check();
+	assert_eq!(doc.get("src").expect("src").part_card("folds.1"), None);
+	assert!(doc.get("src::folds.1::hovercard").is_none());
+
+	// Deleting the host drops its part cards.
+	set(&mut s, 6, json!({"folds": folds(hi("hi"))}));
+	s.feed(&msg("f", &json!({"sf": "s1", "s": 7, "ops": [["del", "src"]]})));
+	let doc = doc_of(&s);
+	doc.check();
+	assert!(doc.get("src::folds.0::hovercard").is_none());
+}

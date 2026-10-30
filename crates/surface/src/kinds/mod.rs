@@ -212,7 +212,7 @@ pub fn card_host(m: &Mounted) -> NodeId {
 }
 
 /// Releases what dropping `m`'s element does not (images, the host's media
-/// viewers).
+/// viewers, a code block's fold heads hosting hover cards).
 ///
 /// Node `id` is still in the document when a window let go of it. Toasts
 /// outlive their element in `State::toasts` ([`chrome::prune`]).
@@ -223,7 +223,11 @@ pub fn unmount<A: 'static>(
 	m: &mut Mounted,
 ) {
 	match m.kind {
-		Kind::Code | Kind::Diff => keep_highlight(m),
+		Kind::Code => {
+			code::unhost(&mut st.hover, m);
+			keep_highlight(m);
+		},
+		Kind::Diff => keep_highlight(m),
 		Kind::Md => md::unmount(ui, st, id, m),
 		Kind::Image => media::unmount(ui, st, m),
 		Kind::Media => viewer::unmount(&mut st.out, m),

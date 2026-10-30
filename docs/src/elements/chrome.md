@@ -289,7 +289,7 @@ under the dim and blur stays as rendered. The class goes when the sheet does.
 it reach nothing beneath and send no event, so close the overlay on Escape or
 from a button inside it. omp's read-only panel sheets (`role`
 `omp.overlay.report`, `.context`, `.usage`, `.sessionInfo`, `.jobs`,
-`.hotkeys`, `.btwHistory`) are the exception: a press on their backdrop types
+`.hotkeys`, `.btwHistory`, `.spotlight`) are the exception: a press on their backdrop types
 Escape for the program, which closes them, as a click outside Tern's own
 popovers does.
 

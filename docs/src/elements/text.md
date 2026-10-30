@@ -425,6 +425,29 @@ again); a new `preview` value resets that. Inside a collapsible card, section or
 while that disclosure is folded: open, the block shows whole and the button hides; folded, the button opens the
 disclosure (the `toggle` event, as a head click) rather than expanding only the block.
 
+**Bars.** With `bar = { max, cutoff?, tones? }`, a mark's `bar` (a list of numbers) draws a stacked bar
+(`.sf-bar`) in the gutter: one segment per part, its length that part's value in the units of `max` (the whole
+gutter bar width stands for `max`; a longer total is cut there, and a part of 0 or less draws no segment).
+Segments run in list order, each in the tone at the same index of `tones` (parts past the list are `accent`).
+`cutoff` draws a dashed line through every bar at that value, so a reader sees which lines cleared a threshold.
+Without the block's `bar`, marks' `bar` lists are ignored.
+
+**Folds.** Each of `folds` (`from`/`to`, the first and last line in the gutter's numbering) draws its lines as
+one row (`.sf-fold`): the `label` in the code's face (default `… [lines {from}-{to}]`, `… [line {from}]` for one
+line), a sparkline of the folded lines' mark `heat`, then the `note` (a string or spans). A click on the folded row
+opens the fold in place, the lines drawn with their marks (which apply only once open) under a head row
+(`.sf-fold.open`, naming the lines and then the `label` if one was given) whose click folds them
+again (Enter or Space on a focused fold row toggles too); an open fold's drawn lines carry `.folded` (a closed
+fold's lines are not drawn). A find match inside a closed fold opens it. Each fold's open state is Tern's, kept
+by its first line across updates of `text` or `folds`; `open = true` only opens a fold not drawn before (none
+earlier started at that line). Folds that overlap an earlier one or fall outside the text are dropped.
+`tone = "error"` tints the row; any tone colors the note. `hovercard` is a node tree shown as a card while the
+pointer rests on the folded row, as the common [`hovercard`](index.md) prop.
+
+**Overview.** `overview = true` draws a strip (`.sf-code-map`) above the lines: one bar per line, its height the
+line's mark `heat` and its color the mark's tone; a band under it over the lines outside folds; and a bracket over
+the lines in view, which follows scrolling. A click or drag on the strip scrolls the block to that line.
+
 **Build it:** `tern.ui.code(text, lang, start)` (see [UI Builders](../reference/ui.md#text-and-code)); with
 `start` it also sets `numbers = true`. Or `tern.ui.node("code", { text = src, path = "src/main.rs", wrap = true })`.
 
@@ -435,9 +458,12 @@ disclosure (the `toggle` event, as a head click) rather than expanding only the 
 | `path` | string | none | A file path: picks the grammar by file name when `lang` is absent, and shows a header with a file icon, the dim directory and the file name (tooltip: the path). Without `path` there is no header |
 | `numbers` | bool | `false` | Show the line number gutter |
 | `start` | integer | `1` | The first line's number |
-| `marks` | list of `{line, tone?, ranges?}` | none | Marked lines. `line` counts in the gutter's numbering (from `start`); lines before `start` are ignored. `tone` is one of the [tones](index.md) (default `accent`; unknown tones read as `accent`); the row gets a tone bar and its number in the tone, and any tone but `accent` also tints the row. `accent` marks (search matches) stay muted whatever the theme's accent, so a run of them never reads as a diff, and the block's unmarked lines fade to half opacity instead. `ranges` is `{{start, end}, …}` byte ranges in that line (end exclusive) drawn with a stronger tint, e.g. search matches |
+| `marks` | list of `{line, tone?, heat?, ranges?, bar?}` | none | Marked lines. `line` counts in the gutter's numbering (from `start`); lines before `start` are ignored. `tone` is one of the [tones](index.md) (default `accent`; unknown tones read as `accent`); the row gets a tone bar and its number in the tone, and any tone but `accent` also tints the row. `accent` marks (search matches) stay muted whatever the theme's accent, so a run of them never reads as a diff, and the block's unmarked lines fade to half opacity instead. `heat` is a score from 0 to 1 (clamped) that washes the row on a ramp from untinted to a strong amber-to-red, in ten steps, in place of the tone's tint; a mark with `heat` and no `tone` draws no bar, and in a block with `accent` marks only its text fades, not the wash. `ranges` is `{{start, end}, …}` byte ranges in that line (end exclusive) drawn with a stronger tint, e.g. search matches |
 | `wrap` | bool | `false` | Soft-wrap long lines instead of scrolling sideways |
 | `preview` | `{lines = N}` | none | Clamp to the first N drawn lines under a fade, with a "K more lines" button (see Preview). A fractional `lines` is truncated; anything below 1 or of another shape means no preview |
+| `bar` | `{max, cutoff?, tones?}` | none | The scale of the marks' gutter bars (see Bars). Without it marks draw no bar |
+| `folds` | list of `{from, to, label?, note?, tone?, open?, hovercard?}` | none | Runs of lines drawn as one row until opened (see Folds). Sorted and not overlapping |
+| `overview` | bool | `false` | Show the overview strip above the lines (see Overview) |
 
 Highlight token classes, from kit's highlighter:
 
@@ -499,9 +525,14 @@ everything at once.
 | More/less button | `.sf-code-more`, `.sf-code-more.open` (expanded), `.sf-code-more.sf-hidden` (inner) |
 | A line | `.sf-ln` (inner) |
 | A marked line | `.sf-ln.mk`, `.sf-ln[data-tone="error"]` |
+| A line's heat step (`0`–`10`; it may have no `.mk`) | `.sf-ln[data-heat="7"]` |
 | Gutter, line text | `.sf-gut`, `.sf-lt` (inner) |
 | A cut line's note | `.sf-elided` (inner) |
 | A mark's range | `.sf-ln.mk .sf-em` |
+| A mark's gutter bar | `.sf-bar` (inner) |
+| A fold's row, open (its head) | `.sf-fold`, `.sf-fold.open`, `.sf-fold[data-tone="error"]` (inner) |
+| A line of an open fold | `.sf-ln.folded` (inner) |
+| The overview strip | `.sf-code-map` (inner) |
 | Tokens | `.tk-*` |
 
 Variables: `--sf-gw` (gutter width, set inline from the digit count), `--sf-clamp` (the clamped lines' height, set
@@ -526,6 +557,28 @@ return { main = ui.col({ block }) }
 <img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-text-code.dark.png" srcset="../figures/elements-text-code.dark.png 2x" alt="A Lua code block headed by a file icon and src/server.lua, numbered 40 to 46; line 42 has a red bar and tint with the word sockt tinted stronger, line 45 a yellow bar and tint">
 <figcaption>The example with a seven-line <code>state.source</code>. The grammar comes from <code>path</code>, since <code>lang</code> is nil.</figcaption>
 </figure>
+
+Scored lines with folds, gutter bars and the overview strip:
+
+```lua
+local ui = tern.ui
+
+local block = ui.code(state.output, nil, 1)
+block.p.overview = true
+block.p.bar = { max = 3, cutoff = 1, tones = { "accent", "user", "success" } }
+block.p.marks = {
+	{ line = 1, tone = "accent", heat = 0.9, bar = { 1.2, 0.8, 0.3 } },
+	{ line = 2, heat = 0.2, bar = { 0.4 } },
+	{ line = 7, heat = 0.7, bar = { 0.9 } }, -- folded below, still hot
+}
+block.p.folds = {
+	{
+		from = 3, to = 9, label = "… [lines 3-9]", note = "7 lines below the cutoff", tone = "error",
+		hovercard = ui.text("Line 7 scored 0.9, under the cutoff of 1"),
+	},
+}
+return { main = ui.col({ block }) }
+```
 
 ## `diff`
 

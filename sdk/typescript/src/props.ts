@@ -471,8 +471,43 @@ export interface MdProps {
 export interface CodeMark {
    readonly line: number;
    readonly tone?: Tone;
+   /** A score 0–1 washing the row on a heat ramp; without `tone`, no bar. */
+   readonly heat?: number;
    /** Byte ranges `[start, end)` in the line. */
    readonly ranges?: readonly (readonly [number, number])[];
+   /**
+    * A stacked bar in the gutter, one length per part in the units of
+    * {@link CodeBar.max}, drawn in the order and tones of
+    * {@link CodeBar.tones}; needs {@link CodeProps.bar}.
+    */
+   readonly bar?: readonly number[];
+}
+
+/** The scale of a `code` node's mark bars ({@link CodeMark.bar}). */
+export interface CodeBar {
+   /** The value a full-width bar stands for. */
+   readonly max: number;
+   /** A dashed line through the bars at this value. */
+   readonly cutoff?: number;
+   /** Each part's tone, in order; parts past the list are `accent`. */
+   readonly tones?: readonly Tone[];
+}
+
+/** A run of lines a `code` node draws as one row until it is opened. */
+export interface CodeFold {
+   /** First and last folded line, in the gutter's numbering. */
+   readonly from: number;
+   readonly to: number;
+   /** The folded row's text, in the code's face (default `… [lines {from}-{to}]`, `… [line {from}]` for one line). */
+   readonly label?: string;
+   /** What the fold hides, after a sparkline of its lines' mark `heat`. */
+   readonly note?: Spans;
+   /** `error` tints the row; any tone colors the note. */
+   readonly tone?: Tone;
+   /** Drawn open; a click on the folded row (or an open fold's head) toggles it in place. */
+   readonly open?: boolean;
+   /** A card shown while the pointer rests on the folded row, as the common `hovercard`. */
+   readonly hovercard?: Node | NodeJson;
 }
 
 /** Props of `code`. */
@@ -484,6 +519,16 @@ export interface CodeProps {
    readonly start?: number;
    readonly marks?: readonly CodeMark[];
    readonly wrap?: boolean;
+   /** Scale of the marks' gutter bars ({@link CodeMark.bar}); without it marks draw no bar. */
+   readonly bar?: CodeBar;
+   /** Runs of lines drawn folded: sorted, not overlapping; marks inside apply once a fold is open. */
+   readonly folds?: readonly CodeFold[];
+   /**
+    * An overview strip above the lines: one bar per line (its height the
+    * mark's `heat`, its color the mark's tone), a band over the lines outside
+    * folds and a bracket over the lines in view. A click or drag scrolls there.
+    */
+   readonly overview?: boolean;
 }
 
 /** One hunk of a `diff`. */

@@ -573,8 +573,59 @@
 .sf-ln.mk:not([data-tone='accent']) {
 	background: light-dark(rgb(from var(--tc) r g b/8%), rgb(from var(--tc) r g b/11%));
 }
-/* with no tint of their own, search matches stand out by fading the lines around them */
-.sf-code.matches .sf-ln:not(.mk) {
+/* a mark's `heat` (code.rs: 0–1 in ten steps, `data-heat`): a wash from untinted to strong whose
+   hue warms from amber to red as it rises (--sf-heat-lo/-hi), in place of a tone's tint and over
+   any tone bar */
+.sf-code-lines > .sf-ln[data-heat]:not([data-heat='0']) {
+	--heat: color-mix(in oklch, var(--sf-heat-hi) var(--heat-m), var(--sf-heat-lo));
+	background: color-mix(in srgb, var(--heat) var(--heat-a), transparent);
+}
+.sf-ln[data-heat='1'] {
+	--heat-m: 0%;
+	--heat-a: 6%;
+}
+.sf-ln[data-heat='2'] {
+	--heat-m: 11%;
+	--heat-a: 9%;
+}
+.sf-ln[data-heat='3'] {
+	--heat-m: 22%;
+	--heat-a: 12%;
+}
+.sf-ln[data-heat='4'] {
+	--heat-m: 33%;
+	--heat-a: 15%;
+}
+.sf-ln[data-heat='5'] {
+	--heat-m: 44%;
+	--heat-a: 19%;
+}
+.sf-ln[data-heat='6'] {
+	--heat-m: 56%;
+	--heat-a: 23%;
+}
+.sf-ln[data-heat='7'] {
+	--heat-m: 67%;
+	--heat-a: 27%;
+}
+.sf-ln[data-heat='8'] {
+	--heat-m: 78%;
+	--heat-a: 31%;
+}
+.sf-ln[data-heat='9'] {
+	--heat-m: 89%;
+	--heat-a: 36%;
+}
+.sf-ln[data-heat='10'] {
+	--heat-m: 100%;
+	--heat-a: 42%;
+}
+/* with no tint of their own, search matches stand out by fading the lines around them; a
+   heat-only line (no tone) keeps its wash and fades only its text */
+.sf-code.matches .sf-ln:not(.mk):not([data-heat]):not(.sf-fold) {
+	opacity: 0.5;
+}
+.sf-code.matches .sf-ln[data-heat]:not(.mk) > :is(.sf-gut, .sf-lt) {
 	opacity: 0.5;
 }
 .sf-ln.mk .sf-gut {
@@ -590,6 +641,251 @@
 	color: var(--t4);
 	user-select: none;
 	-webkit-user-select: none;
+}
+/* the marks' gutter bars (code.rs `bar`): a fixed column after the numbers (--sf-bw and the 4px
+   after it are code.rs's BAR_COLUMN), a faint track with each part a segment in its tone sized as
+   a share of the column (--part), on the row's first line (a wrapped row keeps it at the top), the
+   cutoff (--sf-cut on the body) one dashed line down the column of every row */
+.sf-code.bars {
+	--sf-bw: 56px;
+}
+.sf-bar {
+	position: relative;
+	display: flex;
+	flex: none;
+	align-items: flex-start;
+	width: var(--sf-bw);
+	margin-right: 4px;
+	padding-top: calc(var(--sf-lh) / 2 - 2.5px);
+	user-select: none;
+	-webkit-user-select: none;
+}
+.sf-bar::before {
+	content: '';
+	position: absolute;
+	top: calc(var(--sf-lh) / 2 - 2.5px);
+	left: 0;
+	right: 0;
+	height: 5px;
+	border-radius: 2px;
+	background: light-dark(rgb(from var(--t3) r g b/12%), rgb(from var(--t3) r g b/16%));
+	pointer-events: none;
+}
+.sf-code.bars:not(.numbers) .sf-bar {
+	margin-left: 8px;
+}
+.sf-code.bars.numbers .sf-lt {
+	padding-left: 8px;
+}
+.sf-bar > i {
+	position: relative;
+	flex: none;
+	width: calc(var(--part) * 100%);
+	height: 5px;
+	background: rgb(from var(--tc) r g b/80%);
+}
+.sf-bar > i:first-child {
+	border-top-left-radius: 2px;
+	border-bottom-left-radius: 2px;
+}
+.sf-bar > i:last-child {
+	border-top-right-radius: 2px;
+	border-bottom-right-radius: 2px;
+}
+.sf-code.cut .sf-bar::after {
+	content: '';
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: var(--sf-cut);
+	border-left: 1px dashed rgb(from var(--t3) r g b/70%);
+	pointer-events: none;
+}
+/* an open fold's lines: what the model did not see, dimmed under their head */
+.sf-ln.folded > .sf-lt {
+	opacity: 0.55;
+}
+/* a fold (code.rs `folds`): a run of lines drawn as one row until opened — its label in mono, a
+   sparkline of its lines' heat (cut-though-hot ones in their tone), a note and an action. Muted
+   when untoned; a tone tints it faintly, `error` more and with an edge. Open, its head says what
+   the model saw in place of the lines under it. */
+.sf-code .sf-ln.sf-fold {
+	align-items: center;
+	border-radius: 4px;
+	background: light-dark(rgb(from var(--t3) r g b/7%), rgb(from var(--t3) r g b/10%));
+	color: var(--t3);
+	white-space: nowrap;
+	overflow: hidden;
+	cursor: pointer;
+	user-select: none;
+	-webkit-user-select: none;
+}
+.sf-code .sf-ln.sf-fold[data-tone] {
+	background: light-dark(rgb(from var(--tc) r g b/6%), rgb(from var(--tc) r g b/9%));
+}
+.sf-code .sf-ln.sf-fold[data-tone='error'] {
+	background: light-dark(rgb(from var(--tc) r g b/10%), rgb(from var(--tc) r g b/14%));
+	box-shadow: inset 2px 0 0 rgb(from var(--tc) r g b/70%);
+}
+.sf-code .sf-ln.sf-fold:hover {
+	background: light-dark(rgb(from var(--t3) r g b/12%), rgb(from var(--t3) r g b/16%));
+}
+.sf-code .sf-ln.sf-fold[data-tone]:hover {
+	background: light-dark(rgb(from var(--tc) r g b/13%), rgb(from var(--tc) r g b/18%));
+}
+.sf-code .sf-ln.sf-fold:focus-visible {
+	outline: 1px solid var(--accent);
+	outline-offset: -1px;
+}
+.sf-code .sf-ln.sf-fold.open {
+	background: none;
+	box-shadow: inset 0 -1px 0 var(--l1);
+}
+/* its gutter spans the numbers and the bar column */
+.sf-code.bars .sf-fold > .sf-gut {
+	display: block;
+	width: calc(var(--sf-bw) + 12px);
+	padding: 0;
+}
+.sf-code.bars.numbers .sf-fold > .sf-gut {
+	width: calc(var(--sf-gw) + 44px + var(--sf-bw));
+}
+.sf-fold-label {
+	flex: 0 1 auto;
+	min-width: 0;
+	margin-left: 12px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: var(--t3);
+}
+.sf-code.numbers .sf-fold-label {
+	margin-left: 2px;
+}
+.sf-code.bars.numbers .sf-fold-label {
+	margin-left: 8px;
+}
+.sf-fold-says {
+	font-family: var(--sans);
+}
+.sf-fold-seen {
+	color: var(--t2);
+}
+.sf-fold-spark {
+	display: flex;
+	flex: none;
+	align-items: flex-end;
+	gap: 1px;
+	height: 10px;
+	margin-left: 10px;
+}
+.sf-fold.open > .sf-fold-spark {
+	display: none;
+}
+.sf-fold-spark > i {
+	flex: none;
+	width: 2px;
+	height: calc(var(--h) * 100%);
+	min-height: 1px;
+	border-radius: 1px;
+	background: rgb(from var(--t3) r g b/55%);
+}
+.sf-fold-spark > i[data-tone] {
+	background: var(--tc);
+}
+.sf-fold-note {
+	flex: 0 1 auto;
+	min-width: 0;
+	margin-left: 10px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font-family: var(--sans);
+	color: var(--t3);
+}
+.sf-fold[data-tone] > .sf-fold-note {
+	color: var(--tc);
+}
+.sf-fold-act {
+	flex: none;
+	margin-left: auto;
+	padding: 0 12px 0 10px;
+	font-family: var(--sans);
+	color: var(--t3);
+}
+.sf-fold:hover > .sf-fold-act {
+	color: var(--t1);
+}
+
+/* ---------- code overview: the strip above a code element's lines (kinds/code/overview.rs) —
+   one bar per line or bucket of lines (height = heat, colour = the line's tone), a band under
+   the runs of lines outside folds, and a bracket over the lines in view; click/drag scrolls */
+.sf-code-map {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	box-sizing: border-box;
+	width: 100%;
+	height: 56px;
+	padding: 2px 0;
+	margin: 0 0 6px;
+	cursor: pointer;
+	user-select: none;
+	-webkit-user-select: none;
+}
+/* bars are at most 4px wide: few lines draw thin bars, each centered in its line's share of the
+   strip (where the band and the bracket place that line), not slabs */
+.sf-map-bars {
+	display: flex;
+	flex: none;
+	align-items: flex-end;
+	justify-content: space-around;
+	gap: 1px;
+	height: 42px;
+}
+.sf-map-bars > .b {
+	flex: 1 1 0;
+	min-width: 0;
+	max-width: 4px;
+	height: calc(var(--h) * 100%);
+	min-height: 2px;
+	border-radius: 1px 1px 0 0;
+	background: var(--tc);
+}
+.sf-map-bars > .b:not([data-tone]) {
+	background: var(--l3);
+}
+/* folded lines draw faint unless toned: a toned one (cut though hot) keeps its colour */
+.sf-map-bars > .b.f:not([data-tone]) {
+	background: var(--sf-muted);
+	opacity: 0.35;
+}
+.sf-map-band {
+	position: relative;
+	flex: none;
+	height: 6px;
+}
+.sf-map-band > .r {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: calc(var(--a) * 100%);
+	width: calc(var(--w) * 100%);
+	border-radius: 2px;
+	background: var(--accent);
+	opacity: 0.55;
+}
+.sf-map-view {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: calc(var(--a) * 100%);
+	width: calc(var(--w) * 100%);
+	min-width: 3px;
+	box-sizing: border-box;
+	border: 1px solid var(--t1);
+	border-radius: 3px;
+	opacity: 0.5;
+	pointer-events: none;
 }
 
 /* ---------- diff */

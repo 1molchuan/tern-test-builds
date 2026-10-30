@@ -56,16 +56,61 @@ type Code struct {
 	Marks []CodeMark `json:"marks,omitzero"`
 	// Wrap soft-wraps long lines.
 	Wrap bool `json:"wrap,omitzero"`
+	// Bar is the scale of the marks' gutter bars; without it marks draw no bar.
+	Bar *CodeBar `json:"bar,omitzero"`
+	// Folds are runs of lines drawn folded: sorted, not overlapping; marks
+	// inside apply once a fold is open.
+	Folds []CodeFold `json:"folds,omitzero"`
+	// Overview shows a strip above the lines: one bar per line (its height
+	// the mark's heat, its color the mark's tone), a band over the lines
+	// outside folds and a bracket over the lines in view. A click or drag on
+	// it scrolls there.
+	Overview bool `json:"overview,omitzero"`
+}
+
+// CodeBar is the scale of a code block's mark bars (CodeMark.Bar).
+type CodeBar struct {
+	// Max is the value a full-width bar stands for.
+	Max float64 `json:"max"`
+	// Cutoff draws a dashed line through the bars at this value.
+	Cutoff *float64 `json:"cutoff,omitzero"`
+	// Tones are each part's tone, in order; parts past the list are accent.
+	Tones []Tone `json:"tones,omitzero"`
+}
+
+// CodeFold is a run of lines a code block draws as one row until opened.
+type CodeFold struct {
+	// From and To are the first and last folded line, in the gutter's numbering.
+	From int `json:"from"`
+	To   int `json:"to"`
+	// Label is the folded row's text, in the code's face (default "… [lines {from}-{to}]",
+	// "… [line {from}]" for one line).
+	Label string `json:"label,omitzero"`
+	// Note says what the fold hides, after a sparkline of its lines' heat.
+	Note Rich `json:"note,omitzero"`
+	// Tone error tints the row; any tone colors the note.
+	Tone Tone `json:"tone,omitzero"`
+	// Open draws the fold open; a click on the folded row (or an open
+	// fold's head) toggles it in place.
+	Open bool `json:"open,omitzero"`
+	// Hovercard is a card shown while the pointer rests on the folded row.
+	Hovercard Hovercard `json:"hovercard,omitzero"`
 }
 
 // CodeMark marks a line of code, with stronger tinted byte ranges.
 type CodeMark struct {
 	// Line counts in the gutter's numbering.
 	Line int `json:"line"`
-	// Tone is the bar and tint (default accent).
+	// Tone is the bar and tint (default accent, none when Heat is set).
 	Tone Tone `json:"tone,omitzero"`
+	// Heat is a score 0–1 washing the row on a heat ramp.
+	Heat *float64 `json:"heat,omitzero"`
 	// Ranges are [start, end) byte ranges in the line.
 	Ranges [][2]int `json:"ranges,omitzero"`
+	// Bar is a stacked gutter bar, one length per part in the units of
+	// CodeBar.Max, drawn in the order and tones of CodeBar.Tones; needs
+	// Code.Bar.
+	Bar []float64 `json:"bar,omitzero"`
 }
 
 // Node builds the code.

@@ -21,8 +21,8 @@
 //! for omp panel sheets (`role` `omp.overlay.<name>`, [`sheet_icon`]).
 //!
 //! omp's read-only panels ([`LIGHT_DISMISS`]: `/context`, usage, session
-//! info, jobs, shortcuts) close on a press outside the card as Tern's
-//! popovers do: a primary press on their backdrop (`.sf-ov-dim.dismiss`)
+//! info, jobs, shortcuts, Spotlight) close on a press outside the card as
+//! Tern's popovers do: a primary press on their backdrop (`.sf-ov-dim.dismiss`)
 //! presses Escape for the program ([`Output::Escape`]), which closes them.
 
 use serde_json::Value;
@@ -43,7 +43,7 @@ use crate::{
 /// Roles of omp's read-only panel sheets, which a press outside their card
 /// closes (sheets that ask or edit something keep to Escape and their
 /// buttons, so a stray click loses nothing).
-const LIGHT_DISMISS: [&str; 7] = [
+const LIGHT_DISMISS: [&str; 8] = [
 	"omp.overlay.report",
 	"omp.overlay.context",
 	"omp.overlay.usage",
@@ -51,6 +51,7 @@ const LIGHT_DISMISS: [&str; 7] = [
 	"omp.overlay.jobs",
 	"omp.overlay.hotkeys",
 	"omp.overlay.btwHistory",
+	"omp.overlay.spotlight",
 ];
 
 /// Gap between an anchored card and its anchor, in px.

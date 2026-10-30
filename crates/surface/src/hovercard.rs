@@ -3,7 +3,11 @@
 //! A node's card tree ([`stencil_term::Node::card`]) is drawn as a small glass
 //! card in the `layer` region while the pointer rests on the node, its host:
 //! the node's element, or the part its kind keeps the card to
-//! ([`crate::kinds::card_host`]: an agent's row).
+//! ([`crate::kinds::card_host`]: an agent's row). A part of a node can host
+//! a card of its own ([`stencil_term::Node::part_card`]: a `code` fold row's,
+//! part `folds.{i}`), registered by the kind that draws it
+//! ([`Hover::host_part`]); a part host inside a node host wins while the
+//! pointer is over it, being the nearer one.
 //!
 //! [`View::tick`](crate::View::tick) follows the hovered element
 //! ([`InputState::hovered`]) and times it like a tooltip, a little quicker:
@@ -19,7 +23,10 @@
 //! root's element goes into `div.sf-deco.sf-hovercard(role=tooltip)` in the
 //! layer, drawn like any node (only what changed in its tree redraws), and
 //! the host carries `.sf-hc-open` and an empty `title`, so its tooltip does
-//! not show over the card. Every fit places the card beside the host
+//! not show over the card (a kind drawing a part host's `title` skips it
+//! while [`Hover::silences`] it); closing gives the node's `title` prop back
+//! to a node host and its `title` from before to a part host. Every fit
+//! places the card beside the host
 //! ([`fit`]): below it, above when there is more room there, clamped inside
 //! the layer ([`overlay::place`]); `.above` says which.
 //!
@@ -34,7 +41,7 @@
 
 use rustc_hash::FxHashMap;
 use stencil_term::Kind;
-use stencil_ui::{HasUi, InlineStyle, NodeId, Tag, Ui, css::Property as P, gfx};
+use stencil_ui::{AttrValue, HasUi, InlineStyle, NodeId, Tag, Ui, css::Property as P, gfx};
 
 use crate::{
 	kinds::overlay::{self, Side},
@@ -95,12 +102,24 @@ impl Phase {
 	}
 }
 
+/// What a host element shows the card of.
+#[derive(Clone, Debug, PartialEq)]
+struct Host {
+	/// The node.
+	id:   String,
+	/// The node's part (`folds.2`) whose card it is, or `None` for the
+	/// node's own.
+	part: Option<String>,
+}
+
 /// A drawn card.
 struct Card {
-	/// The host node.
-	host:    String,
+	/// What its host shows the card of.
+	host:    Host,
 	/// The host's element.
 	host_el: NodeId,
+	/// A part host's `title` before the card opened.
+	title:   Option<AttrValue>,
 	/// `div.sf-hovercard`.
 	el:      NodeId,
 	/// The card root drawn in it.
@@ -112,8 +131,8 @@ struct Card {
 /// The hover cards of a view (see the module docs).
 #[derive(Default)]
 pub struct Hover {
-	/// Drawn elements of nodes with a card, with their node ids.
-	hosts:      FxHashMap<NodeId, String>,
+	/// Drawn elements with a card: nodes' and their parts'.
+	hosts:      FxHashMap<NodeId, Host>,
 	/// What the pointer does.
 	phase:      Phase,
 	/// [`stencil_ui::input::InputState::dismissals`] as last seen (`None`
@@ -132,12 +151,34 @@ impl Hover {
 			self.hosts.remove(&el);
 			return;
 		}
-		if self.hosts.get(&el).is_none_or(|h| h != id) {
-			self.hosts.insert(el, id.to_owned());
+		if self
+			.hosts
+			.get(&el)
+			.is_none_or(|h| h.id != id || h.part.is_some())
+		{
+			self
+				.hosts
+				.insert(el, Host { id: id.to_owned(), part: None });
 		}
 	}
 
-	/// Forgets element `el`, dropped with its node.
+	/// Makes element `el`, a part of drawn node `id`'s element, the host of
+	/// the card of the node's part `part` (`folds.2`, see
+	/// [`stencil_term::Node::part_card`]), in place of what it hosted
+	/// before. Its kind [`Hover::forget`]s it with the part.
+	pub(crate) fn host_part(&mut self, el: NodeId, id: &str, part: &str) {
+		if self
+			.hosts
+			.get(&el)
+			.is_none_or(|h| h.id != id || h.part.as_deref() != Some(part))
+		{
+			self
+				.hosts
+				.insert(el, Host { id: id.to_owned(), part: Some(part.to_owned()) });
+		}
+	}
+
+	/// Forgets host element `el`, dropped with its node or part.
 	pub(crate) fn forget(&mut self, el: NodeId) {
 		self.hosts.remove(&el);
 	}
@@ -218,15 +259,19 @@ pub(crate) fn tick<A: 'static>(ui: &Ui<A>, st: &mut State, now: f64) -> Option<f
 pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let doc = cx.doc();
 	let want = cx.st.hover.phase.shown().and_then(|el| {
-		let id = cx.st.hover.hosts.get(&el)?;
-		let root = doc.get(id)?.card()?;
-		Some((el, id.clone(), root.to_owned()))
+		let host = cx.st.hover.hosts.get(&el)?;
+		let node = doc.get(&host.id)?;
+		let root = match &host.part {
+			Some(part) => node.part_card(part)?,
+			None => node.card()?,
+		};
+		Some((el, host.clone(), root.to_owned()))
 	});
 	let mut changed = false;
 	let stale = cx.st.hover.card.as_ref().is_some_and(|card| {
 		want
 			.as_ref()
-			.is_none_or(|(el, id, _)| *el != card.host_el || *id != card.host)
+			.is_none_or(|(el, host, _)| *el != card.host_el || *host != card.host)
 	});
 	if stale {
 		close(cx);
@@ -250,8 +295,14 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		ui.set_attr(el, "role", "tooltip");
 		ui.append(cx.st.regions[2], el);
 		ui.add_class(host_el, "sf-hc-open");
+		let title = if host.part.is_some() {
+			ui.attr(host_el, "title").cloned()
+		} else {
+			None
+		};
 		ui.set_attr(host_el, "title", String::new());
-		cx.st.hover.card = Some(Card { host, host_el, el, root: None, style: InlineStyle::new() });
+		cx.st.hover.card =
+			Some(Card { host, host_el, title, el, root: None, style: InlineStyle::new() });
 		changed = true;
 	}
 	let card = cx.st.hover.card.as_mut().expect("drawn above");
@@ -287,19 +338,23 @@ fn close<A: HasUi>(cx: &mut Cx<'_, A>) {
 	cx.ui.remove(card.el);
 	if cx.ui.contains(card.host_el) {
 		cx.ui.remove_class(card.host_el, "sf-hc-open");
-		// A part a kind keeps the card to (an agent's row) has no `title`.
-		let own = cx
-			.st
-			.nodes
-			.get(&card.host)
-			.is_some_and(|m| m.el == card.host_el);
-		let title = cx
-			.doc()
-			.get(&card.host)
-			.filter(|_| own)
-			.and_then(|node| Props(node.props()).str("title"));
+		let title = if card.host.part.is_some() {
+			card.title
+		} else {
+			// A part a kind keeps the card to (an agent's row) has no `title`.
+			let own = cx
+				.st
+				.nodes
+				.get(&card.host.id)
+				.is_some_and(|m| m.el == card.host_el);
+			cx.doc()
+				.get(&card.host.id)
+				.filter(|_| own)
+				.and_then(|node| Props(node.props()).str("title"))
+				.map(|title| AttrValue::from(title.to_owned()))
+		};
 		match title {
-			Some(title) => cx.ui.set_attr(card.host_el, "title", title.to_owned()),
+			Some(title) => cx.ui.set_attr(card.host_el, "title", title),
 			None => cx.ui.remove_attr(card.host_el, "title"),
 		}
 	}
