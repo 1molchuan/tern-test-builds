@@ -403,7 +403,7 @@ async fn udp(addr: SocketAddr, trusted: Vec<String>) -> Result<String, String> {
 	};
 	let endpoint = noq::Endpoint::client(local).map_err(|e| e.to_string())?;
 	let seen = Arc::new(Mutex::new(None));
-	let config = tls::client_config(trusted, Arc::clone(&seen), &profile::tls(UDP_TIMEOUT))
+	let config = tls::client_config(trusted, Arc::clone(&seen), &profile::tls(UDP_TIMEOUT, true))
 		.map_err(|e| e.to_string())?;
 	let connecting = endpoint
 		.connect_with(config, addr, "tern")

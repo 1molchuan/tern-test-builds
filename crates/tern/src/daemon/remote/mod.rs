@@ -70,8 +70,12 @@
 //!   in, the host advertises its addresses inside the connection and both ends
 //!   probe each other's; the connection moves to the first direct path that
 //!   answers (the same Wi-Fi, a public address, a tailnet), keeping the relay
-//!   as a standby it returns to if that path falls silent, and the client tries
-//!   that address first next time.
+//!   as a standby it returns to if that path falls silent, and the client
+//!   remembers that address beside `known_hosts` (`direct_addresses`), so the
+//!   next connection, from this process or a later one, tries it first and the
+//!   relay 250 ms behind it (at once when it fails); an address the relay
+//!   beats, or that fails, is forgotten. The app links to the relay as soon as
+//!   it starts connecting to such a host, launch's restored ones included.
 //!
 //! A host is its key, so every authority `known_hosts` pins to that key is
 //! a way to it: setup pins the endpoint id beside the address it found, a
@@ -82,15 +86,22 @@
 //! the one before (at once when one fails); the first QUIC handshake to
 //! finish carries the login, alone.
 //!
-//! Both ways the ALPN is `tern` and everything below is the same. The
-//! client opens one bidirectional **control stream**: the authentication
+//! Both ways everything below is the same. The client offers the ALPNs
+//! `tern/2` and `tern` and loads its keys while it dials; it opens one
+//! bidirectional **control stream**: the authentication
 //! handshake ([`proto`]), then the daemon's
 //! [`wire`](super::wire) frames both ways — requests up, and replies that
-//! concern no single pane (welcome, structure, listings) down. The client
-//! writes the daemon's hello right behind its proof rather than after the
-//! host accepts it (the host challenges once and reads nothing more before
-//! it accepts; a refusal leaves the hello unread), so the welcome comes a
-//! round trip sooner. The server opens one unidirectional **pane stream**
+//! concern no single pane (welcome, structure, listings) down. Where the
+//! host picked `tern/2` (the bound login, `profile`), the client's hello
+//! carries its first key's proof, signed over the connection's TLS
+//! exporter, and the daemon's hello, and the host answers at once: the
+//! welcome comes one round trip after the QUIC handshake. With `tern` (a
+//! host or client before the bound login) the host challenges a key with a
+//! nonce first, and the client writes the daemon's hello right behind its
+//! proof rather than after the host accepts it (the host challenges once
+//! and reads nothing more before it accepts; a refusal leaves the hello
+//! unread), so the welcome comes two round trips after the handshake. The
+//! server opens one unidirectional **pane stream**
 //! per pane (a `u64` pane id, then that pane's snapshot, output and exit
 //! frames in order), so a pane flooding output never delays another pane's
 //! keystroke echo; one **history stream** per pane (the pane id, then its
@@ -175,7 +186,8 @@
 //! Protected against:
 //! - **Network attackers** (on path, spoofing, replaying): everything is TLS
 //!   1.3; the host key is pinned; the SSH proof signs the connection's exporter
-//!   and a fresh server nonce, so a captured signature is worthless on any
+//!   (and, in the challenged login, a fresh server nonce), which only that
+//!   connection's two ends know, so a captured signature is worthless on any
 //!   other connection.
 //! - **Unauthenticated clients**: nothing but the handshake runs before
 //!   authentication completes — no daemon is contacted, no user looked up
@@ -300,6 +312,10 @@ pub use spec::{
 // The service's policy file: stencil-net's policy and Tern's `pam` switch.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod access;
+// The direct addresses hosts reached by endpoint id answered at, kept
+// beside `known_hosts`.
+#[cfg(not(target_arch = "wasm32"))]
+mod addresses;
 // The client side (QUIC, keys from ssh-agent or files, pinned host keys,
 // discovery) runs wherever there are sockets: Unix and Windows.
 #[cfg(not(target_arch = "wasm32"))]
@@ -357,7 +373,7 @@ use std::process::ExitCode;
 #[cfg(not(target_arch = "wasm32"))]
 pub use client::{
 	Auth, ConnectError, Denial, DenialStage, OfferedKey, Options, Unreachable, Way, connect,
-	connect_with, trust,
+	connect_with, trust, warm_relay,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use discover::{Peer, PeerSource, discover};

@@ -28,6 +28,12 @@
 //! trust prompt, pins its key for the host's direct address too, and a
 //! restart of the service (`SIGTERM`) tells the client so as it
 //! reconnects; a host behind an HTTP proxy links to the relay through it.
+//! The direct address a relayed connection moved to is dialed first by a
+//! later process, and one that went stale falls back to the relay at once.
+//!
+//! The bound login (the proof in the hello) welcomes a client a round trip
+//! sooner than the challenged one over a slow link, and a client or host
+//! from before it still logs in with a current one.
 //!
 //! The system service (root: a real login with PAM, `utmpx` and the user's
 //! uid) has its own test, ignored by default because it needs root:
@@ -281,6 +287,7 @@ fn options(dir: &Path, key: &Path) -> Options {
 		timeout:     Duration::from_secs(10),
 		window:      String::new(),
 		pair:        None,
+		bound:       true,
 	}
 }
 
@@ -444,9 +451,10 @@ fn last_tick(text: &str) -> u32 {
 }
 
 /// A UDP relay on localhost in front of a service's port, which can black
-/// out: drop every datagram both ways while `dark` is set. Replies go to
-/// wherever the client last sent from, so a client that moves to a fresh
-/// socket is followed (the service sees the relay's one address).
+/// out: drop every datagram both ways while `dark` is set; and which can
+/// hold each datagram for a while each way ([`udp_relay_delayed`]). Replies
+/// go to wherever the client last sent from, so a client that moves to a
+/// fresh socket is followed (the service sees the relay's one address).
 struct UdpRelay {
 	/// Where clients send.
 	addr: SocketAddr,
@@ -457,6 +465,28 @@ struct UdpRelay {
 /// Starts a [`UdpRelay`] to the service on `port`; its threads end with
 /// the test process.
 fn udp_relay(port: u16) -> UdpRelay {
+	udp_relay_delayed(port, Duration::ZERO)
+}
+
+/// Hands each datagram given to the sender it returns, with when to send
+/// it, to `send` then, in order, on a thread of its own: one way of a slow
+/// link.
+fn later(name: &str, send: impl Fn(&[u8]) + Send + 'static) -> flume::Sender<(Instant, Vec<u8>)> {
+	let (tx, rx) = flume::unbounded::<(Instant, Vec<u8>)>();
+	stencil_thread::Builder::new(name, stencil_thread::Qos::User)
+		.spawn(move || {
+			while let Ok((at, datagram)) = rx.recv() {
+				thread::sleep(at.saturating_duration_since(Instant::now()));
+				send(&datagram);
+			}
+		})
+		.expect("spawn");
+	tx
+}
+
+/// [`udp_relay`], each datagram held for `delay` each way: a round trip
+/// through it takes twice that longer.
+fn udp_relay_delayed(port: u16, delay: Duration) -> UdpRelay {
 	let front = UdpSocket::bind("127.0.0.1:0").expect("relay socket");
 	let back = UdpSocket::bind("127.0.0.1:0").expect("relay socket");
 	back
@@ -467,25 +497,34 @@ fn udp_relay(port: u16) -> UdpRelay {
 	let client = Arc::new(parking_lot::Mutex::new(None::<SocketAddr>));
 	let (up_front, up_back) = (front.try_clone().expect("clone"), back.try_clone().expect("clone"));
 	let (up_dark, up_client) = (Arc::clone(&dark), Arc::clone(&client));
+	let up = later("udp-relay-up-send", move |datagram| {
+		let _ = up_back.send(datagram);
+	});
 	stencil_thread::Builder::new("udp-relay-up", stencil_thread::Qos::User)
 		.spawn(move || {
 			let mut buf = vec![0u8; 65536];
 			while let Ok((n, from)) = up_front.recv_from(&mut buf) {
 				*up_client.lock() = Some(from);
 				if !up_dark.load(Ordering::SeqCst) {
-					let _ = up_back.send(&buf[..n]);
+					let _ = up.send((Instant::now() + delay, buf[..n].to_vec()));
 				}
 			}
 		})
 		.expect("spawn");
 	let down_dark = Arc::clone(&dark);
+	let down_front = front.try_clone().expect("clone");
+	let down = later("udp-relay-down-send", move |datagram| {
+		let to = *client.lock();
+		if let Some(to) = to {
+			let _ = down_front.send_to(datagram, to);
+		}
+	});
 	stencil_thread::Builder::new("udp-relay-down", stencil_thread::Qos::User)
 		.spawn(move || {
 			let mut buf = vec![0u8; 65536];
 			while let Ok(n) = back.recv(&mut buf) {
-				let to = *client.lock();
-				if let Some(to) = to.filter(|_| !down_dark.load(Ordering::SeqCst)) {
-					let _ = front.send_to(&buf[..n], to);
+				if !down_dark.load(Ordering::SeqCst) {
+					let _ = down.send((Instant::now() + delay, buf[..n].to_vec()));
 				}
 			}
 		})
@@ -655,6 +694,73 @@ fn a_host_reached_by_endpoint_id_moves_to_a_direct_path() {
 	client.detach();
 }
 
+/// Waits until `dir`'s remembered direct addresses (`direct_addresses`,
+/// beside `known_hosts`) satisfy `done`.
+fn wait_memo(dir: &Path, what: &str, done: impl Fn(&str) -> bool) {
+	let deadline = Instant::now() + WAIT;
+	while !done(&std::fs::read_to_string(dir.join("direct_addresses")).unwrap_or_default()) {
+		assert!(Instant::now() < deadline, "the client never remembered {what}");
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+/// The direct address a relayed connection moved to outlives the client
+/// that learned it: a later process (a fresh state directory with the same
+/// files) dials it first and logs in straight there, not through the relay.
+#[test]
+fn a_direct_address_one_process_learned_is_dialed_first_by_the_next() {
+	if !has_network_address() {
+		eprintln!("skipped: this machine has no address but loopback");
+		return;
+	}
+	let relay = &*RELAY;
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let server = serve_at(&dir, "0.0.0.0:0", &["--relay", &relay.url], &[]);
+	server.logged("its relay link up", |l| l.contains("relay link up"));
+	let spec: HostSpec = server.endpoint_id.parse().expect("an endpoint id");
+	let (client, welcome) =
+		connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("logs in through the relay");
+	assert_eq!(welcome.identity.acting().from, "relay", "made through the relay");
+	wait_memo(&dir, "the direct address", |memo| memo.contains(&server.endpoint_id));
+	client.detach();
+
+	let (_later_tmp, later) = scratch();
+	for file in ["known_hosts", "direct_addresses", "id_me"] {
+		std::fs::copy(dir.join(file), later.join(file)).expect("copy");
+	}
+	let (client, welcome) =
+		connect_with(&spec, &options(&later, &later.join("id_me"))).expect("logs in");
+	let hop = welcome.identity.acting();
+	assert_ne!(hop.from, "relay", "the remembered address answered first: {hop:?}");
+	client.detach();
+}
+
+/// A remembered direct address nothing answers at any more costs the login
+/// no timeout: the relay, right behind it, logs in, and the address is
+/// forgotten.
+#[test]
+fn a_stale_direct_address_falls_back_to_the_relay_at_once_and_is_forgotten() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let server = serve_relayed(&dir, 0, &[]);
+	let spec: HostSpec = server.endpoint_id.parse().expect("an endpoint id");
+	// TEST-NET-1: datagrams to it go nowhere.
+	let stale = "192.0.2.1:9";
+	std::fs::write(dir.join("direct_addresses"), format!("{} {stale}\n", server.endpoint_id))
+		.expect("the remembered address");
+	let start = Instant::now();
+	let (client, welcome) =
+		connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("logs in through the relay");
+	let took = start.elapsed();
+	assert_eq!(welcome.identity.acting().from, "relay");
+	assert!(took < Duration::from_secs(5), "the stale address held the login up for {took:?}");
+	wait_memo(&dir, "to forget the stale address", |memo| !memo.contains(stale));
+	client.detach();
+}
+
 /// An HTTP proxy on loopback: `CONNECT` tunnels and requests in absolute
 /// form, each connection's first request line kept.
 struct Proxy {
@@ -789,6 +895,70 @@ fn a_host_behind_a_proxy_is_reached_by_endpoint_id_through_the_relay() {
 			&& error.contains(&format!("through the relay {} to endpoint {nobody}", relay.url)),
 		"{error}"
 	);
+}
+
+/// Over a link with a 200 ms round trip, the bound login (the proof in the
+/// hello) is welcomed a round trip before the challenged one (the host's
+/// challenge first), each the quickest of three cold connections.
+#[test]
+fn the_bound_login_is_welcomed_a_round_trip_sooner() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let server = serve(&dir, 0);
+	let one_way = Duration::from_millis(100);
+	let relay = udp_relay_delayed(server.port, one_way);
+	let spec = HostSpec { host: String::from("127.0.0.1"), port: relay.addr.port(), user: None };
+	KnownHosts::at(dir.join("known_hosts"))
+		.trust(&spec.authority(), &server.fingerprint)
+		.expect("pin");
+	let bound = options(&dir, &dir.join("id_me"));
+	let challenged = Options { bound: false, ..bound.clone() };
+	// The host's daemon starts on the first login, not one measured.
+	let (client, _) = connect_with(&spec, &bound).expect("logs in");
+	client.detach();
+	let quickest = |opts: &Options| {
+		(0..3)
+			.map(|_| {
+				let start = Instant::now();
+				let (client, _) = connect_with(&spec, opts).expect("logs in");
+				let took = start.elapsed();
+				client.detach();
+				took
+			})
+			.min()
+			.expect("three")
+	};
+	let (bound, challenged) = (quickest(&bound), quickest(&challenged));
+	assert!(
+		challenged >= bound + one_way,
+		"bound {bound:?}, challenged {challenged:?}: a round trip is {:?}",
+		one_way * 2
+	);
+}
+
+/// The bound login is negotiated: a current client logs in to a host that
+/// offers only the challenged login (as builds before it), and a client
+/// that offers only that logs in to a current host.
+#[test]
+fn a_client_or_a_host_from_before_the_bound_login_still_logs_in() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let current = options(&dir, &dir.join("id_me"));
+	{
+		let older = serve_env(&dir, 0, &["--relay", "none"], &[("TERN_REMOTE_CHALLENGE_ONLY", "1")]);
+		let spec = pinned(&dir, &older, None);
+		let (client, _) = connect_with(&spec, &current).expect("logs in to an older host");
+		client.detach();
+		assert_eq!(older.logged_in(1), 1);
+	}
+	let server = serve(&dir, 0);
+	let spec = pinned(&dir, &server, None);
+	let older = Options { bound: false, ..current };
+	let (client, _) = connect_with(&spec, &older).expect("an older client logs in");
+	client.detach();
+	assert_eq!(server.logged_in(1), 1);
 }
 
 /// What a shell prints for `echo "[$0] $(shopt -q login_shell && echo

@@ -1,7 +1,39 @@
-//! Tern's constants for the stencil-net primitives: the ALPN its QUIC
+//! Tern's constants for the stencil-net primitives: the ALPNs its QUIC
 //! connections speak, their TLS and transport settings, and the proof
-//! domain its logins sign in. Changing any of them breaks every Tern host
+//! domains its logins sign in. Changing any of them breaks every Tern host
 //! and client released before.
+//!
+//! # The bound login
+//!
+//! A login proves an SSH key by signing a transcript. In the challenged
+//! login ([`ALPN`], [`DOMAIN`]) the host picks the key and sends a fresh
+//! nonce, which costs a round trip before the client can sign. In the
+//! bound login ([`ALPN_BOUND`], [`BOUND`]) the client signs at once, right
+//! after the QUIC handshake, with the first key it offers, over
+//! [`bound_transcript`]: [`BOUND`]'s tag, 32 bytes of the connection's TLS
+//! exporter under [`BOUND`]'s own label (RFC 8446 §7.5), the user it asks
+//! for (as its hello says, empty for the host's default) and the key. It
+//! sends that proof and the daemon's hello inside its hello, and the host
+//! answers with its decision: one relayed round trip less.
+//!
+//! The exporter takes the place of the nonce. TLS 1.3 derives it from the
+//! connection's own handshake (both ends' randoms, the key exchange, the
+//! host's certificate), so it differs on every connection and only the
+//! two ends of this one know it: a proof captured, or one a rogue host
+//! collects from a client that dialed it, signs a value no other
+//! connection has, and fails anywhere else. The client checks the host's
+//! key before it signs (the key is pinned), and the label and tag are the
+//! bound login's own, so a bound proof never verifies as a challenged one
+//! nor the other way round. The host applies the same rules either way:
+//! the policy, `authorized_keys`, the user; when the first key is not the
+//! one it would let in, it challenges the one it would, as in the
+//! challenged login.
+//!
+//! The client offers both ALPNs, [`ALPN_BOUND`] first; a host picks the
+//! first of its own it is offered, so a current host runs the bound login
+//! with a current client, and the challenged one with a build before it
+//! (which offers [`ALPN`] alone), and a current client runs the challenged
+//! login with a host before it (which knows [`ALPN`] alone).
 
 use std::time::Duration;
 
@@ -10,8 +42,13 @@ use stencil_net::{
 	tls::{ClientAuth, DEFAULT_UDP_PAYLOAD, TlsOpts},
 };
 
-/// The ALPN protocol both sides speak.
+/// The ALPN protocol both sides speak: every Tern knows it, and with it the
+/// challenged login.
 pub(super) const ALPN: &[u8] = b"tern";
+
+/// The ALPN protocol of the bound login: a host that picks it reads a
+/// proof in the client's hello ([`BOUND`]).
+pub(super) const ALPN_BOUND: &[u8] = b"tern/2";
 
 /// Tern's proofs: the exporter label, SSHSIG namespace and transcript tag
 /// every released Tern signs and checks.
@@ -21,13 +58,38 @@ pub(super) const DOMAIN: ProofDomain = ProofDomain {
 	transcript_tag:   b"tern-auth-v1\0",
 };
 
-/// Tern's QUIC settings with idle timeout `idle`: its [`ALPN`], 0-RTT both
-/// ways (the first flight carries only the client's hello; nothing acts on
-/// it before the exporter-bound proof), and one control stream per client
-/// toward the host plus one spare (the host opens the rest).
-pub(super) fn tls(idle: Duration) -> TlsOpts {
+/// The bound login's proofs ([`bound_transcript`]): an exporter label and a
+/// transcript tag of their own, so no proof made for one login verifies in
+/// the other; the SSHSIG namespace is the same.
+pub(super) const BOUND: ProofDomain = ProofDomain {
+	exporter_label:   b"EXPORTER-tern-auth-bound",
+	sshsig_namespace: "tern-auth@stencil.so",
+	transcript_tag:   b"tern-auth-bound-v1\0",
+};
+
+/// What a bound proof signs for acting as `user` (empty: the host's
+/// default) with `key` (OpenSSH) on the connection whose [`BOUND`]
+/// exporter is `exporter`: the transcript of
+/// [`stencil_net::proof::ssh::transcript`], the exporter standing in for
+/// the host's nonce as well (it is as fresh, and known to this connection's
+/// two ends alone).
+pub(super) fn bound_transcript(exporter: &[u8; 32], user: &str, key: &str) -> Vec<u8> {
+	stencil_net::proof::ssh::transcript(&BOUND, exporter, exporter, user, key)
+}
+
+/// Tern's QUIC settings with idle timeout `idle`: [`ALPN_BOUND`] then
+/// [`ALPN`] (only [`ALPN`] without `bound`, as builds before the bound
+/// login), 0-RTT both ways (the first flight carries only the client's
+/// hello; nothing acts on it before the exporter-bound proof), and one
+/// control stream per client toward the host plus one spare (the host
+/// opens the rest).
+pub(super) fn tls(idle: Duration, bound: bool) -> TlsOpts {
 	TlsOpts {
-		alpns: vec![ALPN],
+		alpns: if bound {
+			vec![ALPN_BOUND, ALPN]
+		} else {
+			vec![ALPN]
+		},
 		idle,
 		bidi: 2,
 		uni: 0,
@@ -50,7 +112,7 @@ mod tests {
 		assert_eq!(DOMAIN.exporter_label, b"EXPORTER-tern-auth");
 		assert_eq!(DOMAIN.sshsig_namespace, "tern-auth@stencil.so");
 		assert_eq!(DOMAIN.transcript_tag, b"tern-auth-v1\0");
-		let opts = tls(Duration::from_secs(30));
+		let opts = tls(Duration::from_secs(30), false);
 		assert_eq!(
 			(opts.alpns, opts.bidi, opts.uni, opts.early_data),
 			(vec![&b"tern"[..]], 2, 0, true)

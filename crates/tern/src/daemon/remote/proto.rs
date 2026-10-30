@@ -15,6 +15,14 @@
 //!    [`stencil_net::proof::ssh::transcript`] in [`super::profile::DOMAIN`];
 //! 4. server → `Accepted` with the identity chain, or `Denied`.
 //!
+//! On a connection whose ALPN is [`super::profile::ALPN_BOUND`] the client
+//! skips the challenge's round trip: its hello carries the proof (`proof`,
+//! by the first of `keys`, over the bound transcript,
+//! [`super::profile::BOUND`]) and the daemon's hello (`greeting`), and the
+//! host answers step 4 at once. A host that would let another of the keys
+//! in challenges that one as in step 2, holding the greeting for the
+//! session meanwhile.
+//!
 //! The enums here are the API; each converts to and from its message, and a
 //! peer of another [`VERSION`] is served the same way, skipping what it does
 //! not know (the compatibility notes in `proto/remote.proto`). Tern 0.3.0
@@ -29,6 +37,7 @@
 
 use std::io;
 
+use bytes::Bytes;
 use prost::Message as _;
 use stencil_net::frame::{read_frame, write_frame};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -47,11 +56,12 @@ use crate::{
 
 /// The handshake's version (1: JSON messages; 2: protobuf messages; 3:
 /// the service says what it is, and updates over the link; 4: the hello
-/// carries a pairing secret).
+/// carries a pairing secret; 5: the hello carries a proof bound to the
+/// connection and the daemon's hello).
 ///
 /// Bumped when a message, a field or a value is added, never a gate: the
 /// server serves a client of any version, skipping what it does not know.
-pub(super) const VERSION: u32 = 4;
+pub(super) const VERSION: u32 = 5;
 /// The largest frame accepted before authentication completes.
 pub(super) const MAX_AUTH_FRAME: usize = 64 << 10;
 /// What [`read_server`] says of an answer in JSON: the service there is
@@ -90,6 +100,14 @@ pub(super) enum ClientMsg {
 		/// from mobile" code: the host authorizes the first of `keys` before
 		/// challenging it (`super::pair`). `None` on every other connection.
 		pair:      Option<String>,
+		/// The proof sent ahead: an SSHSIG in PEM by the first of `keys`
+		/// over [`super::profile::bound_transcript`], sent only on a
+		/// connection whose ALPN is [`super::profile::ALPN_BOUND`]. `None`:
+		/// the host challenges.
+		proof:     Option<String>,
+		/// The daemon's hello frame, sent beside `proof` for the host to hand
+		/// to the session first, whichever way the login goes.
+		greeting:  Option<Bytes>,
 	},
 	/// The signature the challenge asked for.
 	Proof {
@@ -187,17 +205,27 @@ impl Msg for ServerMsg {
 impl From<&ClientMsg> for pb::ClientMsg {
 	fn from(msg: &ClientMsg) -> Self {
 		let kind = match msg {
-			ClientMsg::Hello { version, user, tailscale, keys, prior, update, pair } => {
-				client_msg::Kind::Hello(client_msg::Hello {
-					version:   *version,
-					user:      user.clone(),
-					tailscale: *tailscale,
-					keys:      keys.clone(),
-					prior:     prior.iter().map(pbd::Hop::from).collect(),
-					update:    *update,
-					pair:      pair.clone(),
-				})
-			},
+			ClientMsg::Hello {
+				version,
+				user,
+				tailscale,
+				keys,
+				prior,
+				update,
+				pair,
+				proof,
+				greeting,
+			} => client_msg::Kind::Hello(client_msg::Hello {
+				version:   *version,
+				user:      user.clone(),
+				tailscale: *tailscale,
+				keys:      keys.clone(),
+				prior:     prior.iter().map(pbd::Hop::from).collect(),
+				update:    *update,
+				pair:      pair.clone(),
+				proof:     proof.clone(),
+				greeting:  greeting.clone(),
+			}),
 			ClientMsg::Proof { signature } => {
 				client_msg::Kind::Proof(client_msg::Proof { signature: signature.clone() })
 			},
@@ -226,6 +254,8 @@ impl TryFrom<pb::ClientMsg> for ClientMsg {
 					.collect::<Result<_, _>>()?,
 				update:    m.update,
 				pair:      m.pair,
+				proof:     m.proof,
+				greeting:  m.greeting,
 			},
 			client_msg::Kind::Proof(m) => Self::Proof { signature: m.signature },
 			client_msg::Kind::Update(m) => Self::Update(m.build.ok_or(DecodeError::Malformed)?.into()),
@@ -448,6 +478,8 @@ mod tests {
 				prior:     vec![Hop::new("me", Method::Local, "", "laptop", "me")],
 				update:    true,
 				pair:      Some(String::from("c2VjcmV0")),
+				proof:     Some(String::from("-----BEGIN SSH SIGNATURE-----")),
+				greeting:  Some(Bytes::from_static(b"\x01\x02")),
 			},
 			ClientMsg::Proof { signature: String::from("-----BEGIN SSH SIGNATURE-----") },
 			ClientMsg::Update(build()),
@@ -526,13 +558,14 @@ mod tests {
 		write_frame(&mut buf, &old_hello.encode_to_vec())
 			.await
 			.expect("write");
-		let ClientMsg::Hello { update, pair, .. } =
+		let ClientMsg::Hello { update, pair, proof, greeting, .. } =
 			read_client(&mut buf.as_slice()).await.expect("read")
 		else {
 			panic!("not a hello");
 		};
 		assert!(!update, "an older client never asks for an update");
 		assert_eq!(pair, None, "an older client never pairs");
+		assert_eq!((proof, greeting), (None, None), "an older client sends no proof ahead");
 		// An older service's acceptance: no service.
 		let old_accepted = pb::ServerMsg {
 			kind: Some(server_msg::Kind::Accepted(server_msg::Accepted {

@@ -1347,6 +1347,9 @@ impl Session {
 			window: window.unwrap_or_else(|| self.window_key.clone()),
 			..remote::Options::default()
 		};
+		// A host through the relay: the link to it comes up while the
+		// connection gets ready (at launch, for every restored host).
+		remote::warm_relay(&spec, &options);
 		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		let secrets = stencil_secrets::secrets();
 		let spawned =

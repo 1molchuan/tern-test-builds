@@ -29,6 +29,8 @@ versions (`src/changelog.rs`).
 
 #### Remote
 
+- Connecting to a remote host is quicker: the login takes one round trip less with a host on this version (older hosts and clients still log in as before), your SSH keys load while the connection is made, and the app links to the relay as soon as it starts connecting to a host reached by its endpoint id
+- A host reached by its endpoint id is remembered at the direct address it last answered at, across app and phone restarts: on the same Wi-Fi, reconnecting goes straight there without waiting for the relay, which follows 250 ms behind in case the address went stale
 - A host reached by its endpoint id moves off the relay to a direct path as soon as one answers (the same Wi-Fi, a public address, a tailnet), without dropping the session, and back to the relay if that path goes quiet; `tern remote doctor` says whether it did
 - A host reached by its endpoint id now goes through Stencil's own relay (`my.omp.sh`, over HTTPS, through your proxy) instead of iroh. Hosts and clients both need this version for it; older versions still connect directly over UDP. `tern remote serve` drops `--pkarr` and `--no-iroh` (use `--relay none`) and takes `--relay-ca FILE` for a private relay
 

@@ -40,7 +40,7 @@ use stencil_sshkey::PrivateKey;
 use tokio::{sync::mpsc, time::Instant};
 
 use super::{
-	HostSpec, profile,
+	HostSpec, addresses, profile,
 	proto::{self, Build, ClientMsg, ServerMsg},
 	relay,
 	service::Service,
@@ -86,6 +86,10 @@ pub struct Options {
 	/// the hello until the host first accepts the client: the host then
 	/// authorizes the client's first key ([`super::pair`]).
 	pub pair:        Option<String>,
+	/// Offer the bound login ([`profile::ALPN_BOUND`]: the proof goes in
+	/// the hello, a round trip sooner) before the challenged one. On by
+	/// default; off, the client logs in as builds before it did.
+	pub bound:       bool,
 }
 
 impl Default for Options {
@@ -96,6 +100,7 @@ impl Default for Options {
 			timeout:     Duration::from_secs(10),
 			window:      String::new(),
 			pair:        None,
+			bound:       true,
 		}
 	}
 }
@@ -418,6 +423,29 @@ impl ConnectError {
 pub fn trust(spec: &HostSpec, fingerprint: &str) -> io::Result<()> {
 	let path = super::known_hosts_path().ok_or_else(|| io::Error::other("no config directory"))?;
 	KnownHosts::at(path).trust(&spec.authority(), fingerprint)
+}
+
+/// Starts linking this process to the relay when `spec`'s host has a way
+/// through it.
+///
+/// A way through the relay is an endpoint id, or a key the `known_hosts` of
+/// `options` pins to one. The link comes up on a thread of its own, so it
+/// is up, or on its way, by the time a connection needs it. Returns at
+/// once; does nothing once the process is linked or linking.
+pub fn warm_relay(spec: &HostSpec, options: &Options) {
+	let (spec, known_hosts) = (spec.clone(), options.known_hosts.clone());
+	relay::warm(move || {
+		if spec.endpoint_id().is_some() {
+			return true;
+		}
+		let known = KnownHosts::at(known_hosts);
+		known.pinned(&spec.authority()).is_some_and(|key| {
+			known
+				.ways(&key)
+				.iter()
+				.any(|authority| spec::endpoint_id(authority).is_some())
+		})
+	});
 }
 
 /// Connects to `spec` with [`Options::default`].
@@ -861,6 +889,9 @@ struct Link {
 	seen:    Arc<Mutex<Option<String>>>,
 	/// Where the smoothed RTT goes.
 	rtt:     Arc<AtomicU64>,
+	/// Where the direct addresses relayed connections moved to are kept
+	/// ([`addresses`], beside `known_hosts`).
+	memo:    PathBuf,
 	/// Its logins ask to update the service rather than for a session.
 	update:  bool,
 	/// The pairing secret its hellos carry until a login is accepted
@@ -877,8 +908,16 @@ struct Link {
 struct Dialer {
 	/// The lanes, the spec's first ([`Link::ways`]).
 	lanes:     Vec<Lane>,
-	/// The lanes' ways as a race takes them ([`race::race`]), in order.
+	/// The lanes' ways as a race takes them ([`race::race`]), in order:
+	/// every lane's but `early`'s.
 	ways:      Vec<stencil_net::Way>,
+	/// The lane each of `ways` is.
+	raced:     Vec<usize>,
+	/// The relay lane that runs beside the race rather than in it, when the
+	/// first lane is a remembered direct address ([`Lane::remembered`]): it
+	/// starts [`race::STAGGER`] after that one (at once when it fails),
+	/// whatever the other ways' names take to resolve.
+	early:     Option<usize>,
 	/// What direct lanes dial from: the IPv4 endpoint and the IPv6 one,
 	/// each made when a way first needs it.
 	endpoints: race::Dialer,
@@ -896,8 +935,8 @@ struct Lane {
 	/// The key the host presented in this way's last handshake.
 	seen:       Arc<Mutex<Option<String>>>,
 	/// The host's endpoint id when this lane is the direct address a
-	/// relayed connection to it moved to before ([`relay::remembered`]),
-	/// forgotten when it fails.
+	/// relayed connection to it moved to before ([`addresses::remembered`]),
+	/// forgotten when it fails or the relay beats it.
 	remembered: Option<NodeId>,
 }
 
@@ -923,6 +962,66 @@ struct Attempt<'a> {
 	credentials: tokio::sync::OnceCell<Vec<Credential>>,
 	/// This machine's private networks, listed when a way first asks.
 	interfaces:  LazyLock<Interfaces>,
+	/// When it started.
+	start:       Instant,
+	/// How the relay was when a relay lane dialed.
+	relay:       Mutex<RelayUp>,
+	/// The remembered direct lane failed: the relay starts at once.
+	lost:        tokio::sync::Notify,
+}
+
+/// How the relay link was for a connection attempt, as the log says it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum RelayUp {
+	/// No relay lane dialed.
+	#[default]
+	Unused,
+	/// Up when its lane dialed ([`relay::warm`], or an earlier connection).
+	Warm,
+	/// Up, and the route asked for, this long into the attempt.
+	After(Duration),
+}
+
+impl fmt::Display for RelayUp {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Unused => f.write_str("unused"),
+			Self::Warm => f.write_str("warm"),
+			Self::After(after) => write!(f, "{}", after.as_millis()),
+		}
+	}
+}
+
+/// Where a login's time went, from its attempt's start ([`Timing::log`]).
+#[derive(Clone, Debug)]
+struct Timing {
+	/// The relay link: unused, warm, or up after (ms).
+	relay:     RelayUp,
+	/// The way that answered first.
+	way:       Way,
+	/// When its handshake completed.
+	answered:  Duration,
+	/// When the host accepted the login.
+	logged_in: Duration,
+	/// When its welcome came (zero before then).
+	welcomed:  Duration,
+}
+
+impl Timing {
+	/// Logs `what` (a connection, a reconnection) with where its time went
+	/// and when the welcome came, in ms from the attempt's start: the relay
+	/// link up (or `warm`, or `unused`), the first way's answer (and which
+	/// way), the login, the welcome.
+	fn log(&self, what: &str) {
+		tracing::info!(
+			relay = %self.relay,
+			way = %self.way,
+			answered_ms = self.answered.as_millis(),
+			logged_in_ms = self.logged_in.as_millis(),
+			welcomed_ms = self.welcomed.as_millis(),
+			"{what}"
+		);
+	}
 }
 
 /// A way's handshake, done as far as the host's key.
@@ -940,6 +1039,11 @@ struct Reached {
 	tailscale: bool,
 }
 
+/// The largest daemon hello a login's hello carries
+/// ([`ClientMsg::Hello`]'s `greeting`): far within
+/// [`proto::MAX_AUTH_FRAME`] beside the keys and the chain. A larger one
+/// goes on the stream once the host accepted.
+const MAX_GREETING: usize = 16 << 10;
 /// How often [`Link::pump`] looks at what the connection heard.
 const TICK: Duration = Duration::from_millis(250);
 /// The silence after the app came back to the front ([`Ask::Check`]) past
@@ -1068,8 +1172,11 @@ struct Login {
 	/// the link).
 	service:  Option<Service>,
 	/// Whether nothing is left of the daemon's hello to write: it went out
-	/// right behind the proof, or [`Link::login`] was given none.
+	/// with the hello or right behind the proof, or [`Link::login`] was
+	/// given none.
 	greeted:  bool,
+	/// Where its time went.
+	timing:   Timing,
 }
 
 impl Link {
@@ -1112,6 +1219,7 @@ impl Link {
 			ways,
 			seen: Arc::new(Mutex::new(None)),
 			rtt: Arc::new(AtomicU64::new(0)),
+			memo: addresses::beside(&options.known_hosts),
 			update: false,
 			pair: Mutex::new(options.pair.clone()),
 			window: Mutex::new(options.window.clone()),
@@ -1140,9 +1248,9 @@ impl Link {
 			.establish(&dialer, &shared, self.options.timeout, None)
 			.await
 		{
-			Ok((session, welcome)) => {
+			Ok((session, welcome, timing)) => {
 				let _ = first.send(Ok(welcome));
-				tracing::info!("remote client connected");
+				timing.log("remote client connected");
 				session
 			},
 			Err(error) => {
@@ -1193,19 +1301,20 @@ impl Link {
 		for (at, spec) in self.ways.iter().enumerate() {
 			let seen = Arc::new(Mutex::new(None));
 			let config = |trusted: Vec<String>| {
-				tls::client_config(trusted, Arc::clone(&seen), &profile::tls(self.options.timeout))
+				let opts = profile::tls(self.options.timeout, self.options.bound);
+				tls::client_config(trusted, Arc::clone(&seen), &opts)
 					.map_err(|e| ConnectError::Protocol(e.to_string()))
 			};
 			let leg = match spec.endpoint_id().map(NodeId) {
 				Some(id) if id.is_key() => {
 					// The direct address a relayed connection to this host
 					// moved to before: tried first, pinned to the same key.
-					if let Some(addr) = relay::remembered(id) {
+					if let Some(addr) = addresses::remembered(&self.memo, id) {
 						let seen = Arc::new(Mutex::new(None));
 						let config = tls::client_config(
 							vec![id.fingerprint()],
 							Arc::clone(&seen),
-							&profile::tls(self.options.timeout),
+							&profile::tls(self.options.timeout, self.options.bound),
 						)
 						.map_err(|e| ConnectError::Protocol(e.to_string()))?;
 						let host = addr.ip().to_canonical().to_string();
@@ -1227,17 +1336,36 @@ impl Link {
 			};
 			lanes.push(Lane { spec: spec.clone(), leg, seen, remembered: None });
 		}
-		let ways = lanes
+		// The spec's remembered direct address goes first, its relay lane
+		// (pushed right behind it) beside the race: never behind the other
+		// ways' lookups.
+		let early = (lanes.first().is_some_and(|lane| lane.remembered.is_some())
+			&& lanes
+				.get(1)
+				.is_some_and(|lane| matches!(lane.leg, Leg::Relay(..))))
+		.then_some(1);
+		let raced: Vec<usize> = (0..lanes.len()).filter(|&at| Some(at) != early).collect();
+		let ways = raced
 			.iter()
-			.map(|lane| match &lane.leg {
-				Leg::Direct(_) => {
-					stencil_net::Way::Direct { host: lane.spec.host.clone(), port: lane.spec.port }
-				},
-				Leg::Relay(..) => stencil_net::Way::Relay,
+			.map(|&at| {
+				let lane = &lanes[at];
+				match &lane.leg {
+					Leg::Direct(_) => {
+						stencil_net::Way::Direct { host: lane.spec.host.clone(), port: lane.spec.port }
+					},
+					Leg::Relay(..) => stencil_net::Way::Relay,
+				}
 			})
 			.collect();
 		tracing::debug!(ways = lanes.len(), "remote dialer ready");
-		Ok(Dialer { lanes, ways, endpoints: race::Dialer::new(), relay: Mutex::new(None) })
+		Ok(Dialer {
+			lanes,
+			ways,
+			raced,
+			early,
+			endpoints: race::Dialer::new(),
+			relay: Mutex::new(None),
+		})
 	}
 
 	/// Applies replies and sends requests until the connection drops
@@ -1418,7 +1546,7 @@ impl Link {
 			dialer.endpoints.rebind();
 			let deadline = self.options.timeout.min(live::RECONNECT_DEADLINE);
 			match self.establish(dialer, shared, deadline, measured).await {
-				Ok((session, welcome)) => {
+				Ok((session, welcome, timing)) => {
 					let state = shared.upgrade()?;
 					if let Some(layout) = welcome.layout {
 						state.push(Update::Layout(layout));
@@ -1435,7 +1563,7 @@ impl Link {
 					state.reopen_omps();
 					state.reopen_notebooks();
 					state.reopen_sqlites();
-					tracing::info!("remote client reconnected");
+					timing.log("remote client reconnected");
 					state.push(Update::Link(LinkState::Connected));
 					state.wake();
 					return Some(session);
@@ -1462,7 +1590,8 @@ impl Link {
 	/// are not waited for: they stream in behind it and [`Self::pump`]
 	/// applies them, so a slow link is connected as soon as it is welcomed
 	/// rather than timing out while screens transfer. Direct handshakes
-	/// start from `rtt` when given ([`Attempt::rtt`]).
+	/// start from `rtt` when given ([`Attempt::rtt`]). Says where the
+	/// login's time went.
 	#[tracing::instrument(level = "debug", skip_all, name = "remote_establish")]
 	async fn establish(
 		&self,
@@ -1470,7 +1599,7 @@ impl Link {
 		shared: &Weak<Shared>,
 		deadline: Duration,
 		rtt: Option<Duration>,
-	) -> Result<(Session, Welcome), ConnectError> {
+	) -> Result<(Session, Welcome, Timing), ConnectError> {
 		let start = Instant::now();
 		let tried = Mutex::new(Vec::new());
 		let login = async {
@@ -1482,7 +1611,7 @@ impl Link {
 				fresh:    false,
 			}
 			.encode();
-			let Login { conn, mut send, recv, greeted, service, .. } = self
+			let Login { conn, mut send, recv, greeted, service, timing, .. } = self
 				.login(dialer, &tried, rtt, Some(hello.as_slice()))
 				.await?;
 			// Before the welcome reaches the session: what it shows of the
@@ -1498,10 +1627,10 @@ impl Link {
 			let replies = receive(&conn, recv);
 			let (frames, written) = write_control(send);
 			let histories = Histories::default();
-			Ok(Session { conn, frames, written, replies, histories })
+			Ok((Session { conn, frames, written, replies, histories }, timing))
 		};
 		let outcome = tokio::time::timeout(deadline, login).await;
-		let mut session = settle(outcome, &tried.lock(), deadline)?;
+		let (mut session, mut timing) = settle(outcome, &tried.lock(), deadline)?;
 		let conn = session.conn.clone();
 		let watch = Watch::new(conn.streamed(), start, deadline, Instant::now());
 		let welcomed = watched(watch, &conn, welcome(&mut session, shared)).await;
@@ -1510,7 +1639,8 @@ impl Link {
 				if let Some(key) = &welcome.window {
 					self.window.lock().clone_from(key);
 				}
-				Ok((session, welcome))
+				timing.welcomed = start.elapsed();
+				Ok((session, welcome, timing))
 			},
 			Err(error) => {
 				// What the host still sends would only slow the next attempt.
@@ -1522,9 +1652,12 @@ impl Link {
 
 	/// Dials the host — its one way, else racing its ways ([`Self::race`]),
 	/// noting in `tried` those dialed, then only the one that answered —
-	/// checks its key, says hello and authenticates, writing the daemon's
-	/// `hello` frame right behind the proof when there is one
-	/// ([`authenticate`]). Direct handshakes start from `rtt` when given.
+	/// checks its key, says hello and authenticates, the keys loading while
+	/// it dials. Where the host picked the bound login
+	/// ([`profile::ALPN_BOUND`]) the hello carries the first key's proof and
+	/// the daemon's `hello` frame, and the host answers at once; otherwise
+	/// the frame goes right behind the challenged proof ([`authenticate`]).
+	/// Direct handshakes start from `rtt` when given.
 	async fn login(
 		&self,
 		dialer: &Dialer,
@@ -1537,6 +1670,9 @@ impl Link {
 			rtt,
 			credentials: tokio::sync::OnceCell::new(),
 			interfaces: LazyLock::new(Interfaces::current),
+			start: Instant::now(),
+			relay: Mutex::new(RelayUp::Unused),
+			lost: tokio::sync::Notify::new(),
 		};
 		// One way says hello as 0-RTT data when it can; a race says it on
 		// the winner alone, so a pairing secret goes out once.
@@ -1544,21 +1680,44 @@ impl Link {
 			1 => self.reach(dialer, 0, None, &attempt, true).await?,
 			_ => self.race(dialer, &attempt).await?,
 		};
+		let answered = attempt.start.elapsed();
 		{
 			let mut tried = tried.lock();
 			tried.clear();
-			tried.push(way);
+			tried.push(way.clone());
 		}
 		let lane = &dialer.lanes[lane];
 		let credentials = self.keys(&attempt).await?;
+		let keys: Vec<String> = credentials.iter().map(Credential::openssh).collect();
+		// The bound login: the host chose it, the handshake is complete
+		// (no 0-RTT data waiting on it), and no Tailscale identity is tried
+		// before the keys (a host that takes it asks for no proof).
+		let bound =
+			early.is_none() && !tailscale && conn.alpn().as_deref() == Some(profile::ALPN_BOUND);
+		let (proof, greeting) = match credentials.first() {
+			Some(credential) if bound => {
+				let exporter =
+					tls::exporter(&conn, &profile::BOUND).map_err(ConnectError::unreachable)?;
+				let user = self.spec.user.as_deref().unwrap_or_default();
+				let message = profile::bound_transcript(&exporter, user, &keys[0]);
+				let signature = sign(credential, profile::BOUND, message).await?;
+				let greeting = hello
+					.take_if(|frame| frame.len() <= MAX_GREETING)
+					.map(Bytes::copy_from_slice);
+				(Some(signature), greeting)
+			},
+			_ => (None, None),
+		};
 		let message = ClientMsg::Hello {
 			version: proto::VERSION,
 			user: self.spec.user.clone(),
 			tailscale,
-			keys: credentials.iter().map(Credential::openssh).collect(),
+			keys,
 			prior: Identity::from_env().map_or_default(|i| i.hops),
 			update: self.update,
 			pair: self.pair.lock().clone(),
+			proof,
+			greeting,
 		};
 		let (mut send, mut recv) = greet(&conn, early, &message)
 			.await
@@ -1570,7 +1729,14 @@ impl Link {
 			authenticate(&conn, &mut send, &mut recv, &asked, &mut hello).await?;
 		// The host took the code: it is spent.
 		self.pair.lock().take();
-		Ok(Login { conn, send, recv, identity, service, greeted: hello.is_none() })
+		let timing = Timing {
+			relay: *attempt.relay.lock(),
+			way,
+			answered,
+			logged_in: attempt.start.elapsed(),
+			welcomed: Duration::ZERO,
+		};
+		Ok(Login { conn, send, recv, identity, service, greeted: hello.is_none(), timing })
 	}
 
 	/// The keys to offer in `attempt`, loaded when a way first needs them
@@ -1611,9 +1777,9 @@ impl Link {
 	/// Dials lane `index` as far as the host's key, noting its way in the
 	/// attempt's `tried`: resolves it to the first address the system gives
 	/// (unless `resolved` says where it is and over which network, or why
-	/// it is nowhere), checks there is something to log in with
-	/// that way, and shakes hands, 0-RTT allowed when `early`
-	/// ([`Self::dial`]). A key that is not the host's is
+	/// it is nowhere), and shakes hands, 0-RTT allowed when `early`
+	/// ([`Self::dial`]), while the keys load and it checks there is
+	/// something to log in with that way. A key that is not the host's is
 	/// [`ConnectError::UnknownHost`] or [`ConnectError::HostKeyMismatch`];
 	/// an unanswered dial names its way.
 	async fn reach(
@@ -1652,42 +1818,52 @@ impl Link {
 			},
 		};
 		attempt.tried.lock().push(way.clone());
-		let credentials = self.keys(attempt).await?;
-		if credentials.is_empty() && !tailscale {
-			return Err(ConnectError::NoCredentials(String::from(if addr.is_some() {
-				"no SSH keys in ssh-agent or ~/.ssh, and the host is not on the tailnet"
-			} else {
-				"no SSH keys in ssh-agent or ~/.ssh (a host reached by endpoint id takes SSH keys only)"
-			})));
-		}
 		*lane.seen.lock() = None;
-		let (conn, early) = self
-			.dial(dialer, lane, addr, attempt.rtt, early)
-			.await
-			.map_err(|e| {
-				self
-					.host_error(&lane.seen, e)
-					.via(std::slice::from_ref(&way))
-			})?;
+		// The keys are wanted once the handshake is done: they load while
+		// it runs.
+		let keys = async {
+			if self.keys(attempt).await?.is_empty() && !tailscale {
+				return Err(ConnectError::NoCredentials(String::from(if addr.is_some() {
+					"no SSH keys in ssh-agent or ~/.ssh, and the host is not on the tailnet"
+				} else {
+					"no SSH keys in ssh-agent or ~/.ssh (a host reached by endpoint id takes SSH keys \
+					 only)"
+				})));
+			}
+			Ok(())
+		};
+		let dialed = async {
+			self
+				.dial(dialer, lane, addr, attempt, early)
+				.await
+				.map_err(|e| {
+					self
+						.host_error(&lane.seen, e)
+						.via(std::slice::from_ref(&way))
+				})
+		};
+		let ((), (conn, early)) = tokio::try_join!(keys, dialed)?;
 		Ok(Reached { lane: index, conn, early, way, tailscale })
 	}
 
 	/// The QUIC handshake over `lane` (to `addr` directly, else through
-	/// the relay),
+	/// the relay, noting in `attempt` when the relay link was up),
 	/// with the settings the lane keeps, a direct one's first round trip
-	/// guessed at `rtt` when given. With `early`, a resumed session returns
-	/// at once with its 0-RTT acceptance to come, so the hello can go as
-	/// early data; otherwise it completes, the host's key checked (over
-	/// the relay the endpoint id is the key the lane's TLS pins).
+	/// guessed at the attempt's `rtt` when given. With `early`, a resumed
+	/// session returns at once with its 0-RTT acceptance to come, so the
+	/// hello can go as early data; otherwise it completes, the host's key
+	/// checked (over the relay the endpoint id is the key the lane's TLS
+	/// pins).
 	async fn dial(
 		&self,
 		dialer: &Dialer,
 		lane: &Lane,
 		addr: Option<SocketAddr>,
-		rtt: Option<Duration>,
+		attempt: &Attempt<'_>,
 		early: bool,
 	) -> Result<(Conn, Option<noq::ZeroRttAccepted>), ConnectError> {
 		let unreachable = |e: &dyn fmt::Display| ConnectError::unreachable(e);
+		let rtt = attempt.rtt;
 		match &lane.leg {
 			Leg::Direct(config) => {
 				let addr = addr.ok_or_else(|| unreachable(&"no address"))?;
@@ -1726,9 +1902,14 @@ impl Link {
 			},
 			Leg::Relay(id, config) => {
 				let client = dialer.relay().await?;
-				let conn = relay::connect(&client, *id, config.clone(), self.options.timeout)
-					.await
-					.map_err(|e| unreachable(&e))?;
+				let memo = self.memo.clone();
+				let (conn, up) =
+					relay::connect(&client, *id, config.clone(), self.options.timeout, memo)
+						.await
+						.map_err(|e| unreachable(&e))?;
+				*attempt.relay.lock() = up.map_or(RelayUp::Warm, |at| {
+					RelayUp::After(Instant::from_std(at).saturating_duration_since(attempt.start))
+				});
 				Ok((conn, None))
 			},
 		}
@@ -1737,8 +1918,12 @@ impl Link {
 	/// Races the ways (more than one, [`race::race`]): the spec's at once,
 	/// the others in [`race::order`] once their names resolved, each
 	/// [`race::STAGGER`] after the one before (at once when one fails), each
-	/// a handshake as far as the host's key, without early data. The first
-	/// there wins; the others are dropped, closing their connections. When
+	/// a handshake as far as the host's key, without early data. A
+	/// remembered direct address's relay lane ([`Dialer::early`]) runs
+	/// beside that race, [`race::STAGGER`] behind the address (at once when
+	/// it fails). The first there wins; the others are dropped, closing
+	/// their connections. A remembered address that failed or lost is
+	/// forgotten (the connection remembers the address it moves to). When
 	/// every way fails: a key that is not the host's, else the ways that
 	/// went unanswered ([`failed`]).
 	async fn race(&self, dialer: &Dialer, attempt: &Attempt<'_>) -> Result<Reached, ConnectError> {
@@ -1746,25 +1931,52 @@ impl Link {
 			&dialer.ways,
 			|addr| attempt.interfaces.toward(addr),
 			race::STAGGER,
-			move |index, resolved| async move {
+			move |at, resolved| async move {
+				let index = dialer.raced[at];
 				let reached = self.reach(dialer, index, resolved, attempt, false).await;
 				if let Err(error) = &reached {
 					tracing::debug!(error = %error, "remote way failed");
 					if let Some(id) = dialer.lanes[index].remembered {
-						relay::forget(id);
+						self.forget(id);
+						attempt.lost.notify_one();
 					}
 				}
 				reached
 			},
-		)
-		.await;
-		match raced {
-			Ok((_, reached)) => {
-				tracing::debug!(way = %reached.way, "remote way answered first");
-				Ok(reached)
+		);
+		let outcome = match dialer.early {
+			None => raced.await.map(|(_, reached)| reached).map_err(failed),
+			Some(index) => {
+				let relayed = async {
+					tokio::select! {
+						() = tokio::time::sleep(race::STAGGER) => {},
+						() = attempt.lost.notified() => {},
+					}
+					let reached = self.reach(dialer, index, None, attempt, false).await;
+					reached.inspect_err(|error| tracing::debug!(error = %error, "remote way failed"))
+				};
+				beside(raced, relayed).await
 			},
-			Err(failures) => Err(failed(failures)),
+		};
+		// A remembered address the relay beat, given a head start, is
+		// stale.
+		if dialer.early.is_some()
+			&& let Some(id) = dialer.lanes[0].remembered
+			&& outcome.as_ref().is_ok_and(|reached| reached.lane != 0)
+		{
+			self.forget(id);
 		}
+		if let Ok(reached) = &outcome {
+			tracing::debug!(way = %reached.way, "remote way answered first");
+		}
+		outcome
+	}
+
+	/// Forgets the direct address remembered for host `id` (off the loop:
+	/// it writes the file).
+	fn forget(&self, id: NodeId) {
+		let memo = self.memo.clone();
+		tokio::task::spawn_blocking(move || addresses::forget(&memo, id));
 	}
 
 	/// A failed handshake as the user should see it, `seen` holding the key
@@ -1884,6 +2096,35 @@ async fn watched<T>(
 	}
 }
 
+/// The first of `race` (a [`race::race`]) and `other` (one more way,
+/// dialed beside it) to succeed. When both fail: every failure as one
+/// ([`failed`]), in the order the ways started (the race's first, the
+/// other way, the race's others).
+async fn beside(
+	race: impl Future<Output = Result<(usize, Reached), Vec<ConnectError>>>,
+	other: impl Future<Output = Result<Reached, ConnectError>>,
+) -> Result<Reached, ConnectError> {
+	let (mut race, mut other) = (std::pin::pin!(race), std::pin::pin!(other));
+	let (mut raced, mut othered) = (None, None);
+	while raced.is_none() || othered.is_none() {
+		tokio::select! {
+			outcome = &mut race, if raced.is_none() => match outcome {
+				Ok((_, reached)) => return Ok(reached),
+				Err(failures) => raced = Some(failures),
+			},
+			outcome = &mut other, if othered.is_none() => match outcome {
+				Ok(reached) => return Ok(reached),
+				Err(error) => othered = Some(error),
+			},
+		}
+	}
+	let mut failures: Vec<ConnectError> = raced.unwrap_or_default();
+	if let Some(error) = othered {
+		failures.insert(failures.len().min(1), error);
+	}
+	Err(failed(failures))
+}
+
 /// Waits out `backoff` before a reconnect attempt; true when the window
 /// asked meanwhile (on `retry`: the user's retry, or the app back in front),
 /// which ends it.
@@ -1921,7 +2162,9 @@ struct Asked<'a> {
 /// challenges once, reads nothing more of the stream before it accepts,
 /// and on a refusal closes the connection with the frame unread (a host
 /// that accepts a Tailscale identity sends no challenge, and the frame
-/// stays for the caller to write).
+/// stays for the caller to write). After a hello carrying the bound proof
+/// the host answers at once, or challenges another key than the first (the
+/// frame, then, went with the hello).
 async fn authenticate(
 	conn: &Conn,
 	send: &mut SendStream,
@@ -1954,14 +2197,7 @@ async fn authenticate(
 					&user,
 					&credential.openssh(),
 				);
-				// Signing may wait on the agent (a confirmation, a hardware
-				// key): off the loop.
-				let credential = credential.clone();
-				let signature =
-					tokio::task::spawn_blocking(move || credential.sign(&profile::DOMAIN, &message))
-						.await
-						.map_err(|e| ConnectError::NoCredentials(e.to_string()))?
-						.map_err(|e| ConnectError::NoCredentials(e.to_string()))?;
+				let signature = sign(credential, profile::DOMAIN, message).await?;
 				proto::write_msg(send, &ClientMsg::Proof { signature })
 					.await
 					.map_err(broken)?;
@@ -1996,6 +2232,20 @@ async fn authenticate(
 			},
 		}
 	}
+}
+
+/// `credential`'s SSHSIG over `message` in `domain`, made off the loop:
+/// signing may wait on the agent (a confirmation, a hardware key).
+async fn sign(
+	credential: &Credential,
+	domain: stencil_net::ProofDomain,
+	message: Vec<u8>,
+) -> Result<String, ConnectError> {
+	let credential = credential.clone();
+	tokio::task::spawn_blocking(move || credential.sign(&domain, &message))
+		.await
+		.map_err(|e| ConnectError::NoCredentials(e.to_string()))?
+		.map_err(|e| ConnectError::NoCredentials(e.to_string()))
 }
 
 /// Starts the readers: the control stream's frames, and every pane and

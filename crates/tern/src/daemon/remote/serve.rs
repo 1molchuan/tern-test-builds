@@ -224,6 +224,9 @@ struct Args {
 /// The variable naming the service's state directory when `--state-dir`
 /// does not.
 pub(super) const STATE_DIR_ENV: &str = "TERN_REMOTE_DIR";
+/// Set (to anything), the service offers only [`profile::ALPN`], as builds
+/// before the bound login did: what tests stand such a host in with.
+const CHALLENGE_ONLY_ENV: &str = "TERN_REMOTE_CHALLENGE_ONLY";
 /// The system service's state directory by default (Unix: a Windows host
 /// has no system service).
 pub(super) const SYSTEM_STATE_DIR: &str = "/etc/tern";
@@ -638,7 +641,8 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			Ok(asked) => asked,
 			Err(error) => return Err(fail(&format!("signals: {error}"))),
 		};
-		let config = match tls::server_config(&host, &profile::tls(IDLE)) {
+		let bound = std::env::var_os(CHALLENGE_ONLY_ENV).is_none();
+		let config = match tls::server_config(&host, &profile::tls(IDLE, bound)) {
 			Ok(config) => config,
 			Err(error) => return Err(fail(&error.to_string())),
 		};
@@ -1057,7 +1061,8 @@ async fn handle(server: Arc<Server>, direct: Option<Direct>, arriving: Arriving)
 	let accepted =
 		ServerMsg::Accepted { identity: authed.identity.clone(), service: Some(server.service()) };
 	if proto::write_msg(&mut send, &accepted).await.is_ok() {
-		let outcome = proxy(&conn, send, recv, attached.daemon, authed.identity).await;
+		let outcome =
+			proxy(&conn, send, recv, attached.daemon, authed.identity, authed.greeting).await;
 		log(
 			&peer,
 			&format!(
@@ -1267,6 +1272,9 @@ struct Authed {
 	account:  Account,
 	/// Its hello asked to update the service, not for a session.
 	update:   bool,
+	/// The daemon's hello its hello carried ([`ClientMsg::Hello`]'s
+	/// `greeting`): the first frame the session gets.
+	greeting: Option<Bytes>,
 }
 
 /// Runs the handshake on the control stream, noting in `attempt` what it
@@ -1284,8 +1292,17 @@ async fn authenticate(
 	attempt: &mut Attempt,
 ) -> Result<Authed, Cause> {
 	let io = |e: io::Error| Cause::Handshake(e.to_string());
-	let ClientMsg::Hello { version, user, tailscale, keys, prior, update, pair } =
-		proto::read_client(recv).await.map_err(io)?
+	let ClientMsg::Hello {
+		version,
+		user,
+		tailscale,
+		keys,
+		prior,
+		update,
+		pair,
+		proof: ahead,
+		greeting,
+	} = proto::read_client(recv).await.map_err(io)?
 	else {
 		return Err(Cause::Handshake(String::from("did not start with hello")));
 	};
@@ -1368,7 +1385,12 @@ async fn authenticate(
 							&server.host,
 							&account.name,
 						);
-						return Ok(Authed { identity: Identity::chain(prior, hop), account, update });
+						return Ok(Authed {
+							identity: Identity::chain(prior, hop),
+							account,
+							update,
+							greeting,
+						});
 					},
 					Some((Err(refusal), target)) => {
 						attempt.tailscale =
@@ -1388,8 +1410,9 @@ async fn authenticate(
 	// at until then is noted with what it lacked.
 	attempt.ignored = keys.len().saturating_sub(MAX_KEYS);
 	let served = Arc::clone(server);
+	let asked = user.clone();
 	let (checks, chosen, keys) = tokio::task::spawn_blocking(move || {
-		let (checks, chosen) = choose_key(served.accounts(), &policy, user.as_deref(), &keys);
+		let (checks, chosen) = choose_key(served.accounts(), &policy, asked.as_deref(), &keys);
 		(checks, chosen, keys)
 	})
 	.await
@@ -1398,28 +1421,49 @@ async fn authenticate(
 	let Some(Chosen { index, key, account, authorized }) = chosen else {
 		return Err(Cause::NoKey);
 	};
-	let mut nonce = [0; 32];
-	getrandom::fill(&mut nonce).map_err(|e| Cause::Handshake(e.to_string()))?;
-	let challenge = ServerMsg::Challenge {
-		nonce,
-		key: u32::try_from(index).unwrap_or(u32::MAX),
-		user: account.name.clone(),
+	// The bound login (`profile::BOUND`): the hello's proof is the first
+	// key's, signed over this connection's exporter; any other key chosen
+	// is challenged as before.
+	let (domain, message, signature) = match ahead {
+		Some(signature) if index == 0 => {
+			let exporter = tls::exporter(conn, &profile::BOUND).map_err(io)?;
+			let message =
+				profile::bound_transcript(&exporter, user.as_deref().unwrap_or_default(), &keys[0]);
+			(&profile::BOUND, message, signature)
+		},
+		_ => {
+			let mut nonce = [0; 32];
+			getrandom::fill(&mut nonce).map_err(|e| Cause::Handshake(e.to_string()))?;
+			let challenge = ServerMsg::Challenge {
+				nonce,
+				key: u32::try_from(index).unwrap_or(u32::MAX),
+				user: account.name.clone(),
+			};
+			proto::write_msg(send, &challenge).await.map_err(io)?;
+			let ClientMsg::Proof { signature } = proto::read_client(recv).await.map_err(io)? else {
+				return Err(Cause::Handshake(String::from(
+					"answered the challenge with something else",
+				)));
+			};
+			let exporter = tls::exporter(conn, &profile::DOMAIN).map_err(io)?;
+			let message = proof::ssh::transcript(
+				&profile::DOMAIN,
+				&exporter,
+				&nonce,
+				&account.name,
+				&keys[index],
+			);
+			(&profile::DOMAIN, message, signature)
+		},
 	};
-	proto::write_msg(send, &challenge).await.map_err(io)?;
-	let ClientMsg::Proof { signature } = proto::read_client(recv).await.map_err(io)? else {
-		return Err(Cause::Handshake(String::from("answered the challenge with something else")));
-	};
-	let exporter = tls::exporter(conn, &profile::DOMAIN).map_err(io)?;
-	let message =
-		proof::ssh::transcript(&profile::DOMAIN, &exporter, &nonce, &account.name, &keys[index]);
-	let verified = proof::ssh::verify(&profile::DOMAIN, &key, &authorized, &signature, &message);
+	let verified = proof::ssh::verify(domain, &key, &authorized, &signature, &message);
 	verified.map_err(|why| Cause::Proof {
 		fingerprint: proof::ssh::fingerprint(&key),
 		why:         why.to_string(),
 	})?;
 	let principal = proof::ssh::principal(&key);
 	let hop = Hop::new(&principal, Method::SshKey, &from, &server.host, &account.name);
-	Ok(Authed { identity: Identity::chain(prior, hop), account, update })
+	Ok(Authed { identity: Identity::chain(prior, hop), account, update, greeting })
 }
 
 /// A hello carrying a "Connect from mobile" secret: consumes the offer and
@@ -2294,6 +2338,7 @@ async fn proxy(
 	recv: RecvStream,
 	daemon: AsyncClientStream,
 	identity: Identity,
+	greeting: Option<Bytes>,
 ) -> io::Result<()> {
 	#[cfg(unix)]
 	let (from_daemon, to_daemon) = daemon.into_split();
@@ -2301,23 +2346,28 @@ async fn proxy(
 	let (from_daemon, to_daemon) = tokio::io::split(daemon);
 	let lanes = Mutex::new(Lanes::default());
 	tokio::select! {
-		result = upstream(recv, to_daemon, identity, &lanes) => result,
+		result = upstream(recv, greeting, to_daemon, identity, &lanes) => result,
 		result = downstream(conn, send, from_daemon, &lanes) => result,
 	}
 }
 
-/// Client requests to the daemon; a screen sharing session's close also
-/// finishes its stream (once what is queued on it went out).
+/// Client requests to the daemon, `greeting` (the hello the client's
+/// login carried) first; a screen sharing session's close also finishes
+/// its stream (once what is queued on it went out).
 #[tracing::instrument(level = "trace", skip_all, name = "remote_upstream")]
 async fn upstream(
 	mut recv: RecvStream,
+	mut greeting: Option<Bytes>,
 	mut to_daemon: impl AsyncWrite + Unpin,
 	identity: Identity,
 	lanes: &Mutex<Lanes>,
 ) -> io::Result<()> {
 	let mut greeted = false;
 	loop {
-		let payload = Bytes::from(read_frame(&mut recv, wire::MAX_FRAME).await?);
+		let payload = match greeting.take() {
+			Some(frame) => frame,
+			None => Bytes::from(read_frame(&mut recv, wire::MAX_FRAME).await?),
+		};
 		// A newer protocol's request decodes to nothing here and passes
 		// as it is: the daemon decides what it is.
 		let request = Request::decode(payload.clone()).ok();
@@ -2780,7 +2830,7 @@ mod tests {
 			.expect("runtime");
 		let outcomes = runtime.block_on(async {
 			let endpoint = Endpoint::server(
-				tls::server_config(&host, &profile::tls(IDLE)).expect("config"),
+				tls::server_config(&host, &profile::tls(IDLE, true)).expect("config"),
 				SocketAddr::from(([127, 0, 0, 1], 0)),
 			)
 			.expect("bind");
@@ -2809,9 +2859,11 @@ mod tests {
 					prior:     Vec::new(),
 					update:    false,
 					pair:      None,
+					proof:     None,
+					greeting:  None,
 				};
 				let config =
-					tls::client_config(vec![pinned.clone()], Arc::default(), &profile::tls(IDLE))
+					tls::client_config(vec![pinned.clone()], Arc::default(), &profile::tls(IDLE, true))
 						.expect("client config");
 				let serve = async {
 					let incoming = endpoint.accept().await.expect("a connection");
@@ -2925,7 +2977,7 @@ mod tests {
 		});
 		let (bound, addr) = flume::bounded(1);
 		let served = Arc::clone(&server);
-		let config = tls::server_config(&host, &profile::tls(IDLE)).expect("config");
+		let config = tls::server_config(&host, &profile::tls(IDLE, true)).expect("config");
 		stencil_thread::Builder::new("test-serve", stencil_thread::Qos::User)
 			.spawn(move || {
 				let runtime = tokio::runtime::Builder::new_current_thread()
@@ -2954,6 +3006,7 @@ mod tests {
 			timeout: Duration::from_secs(10),
 			window: String::new(),
 			pair: None,
+			bound: true,
 		};
 
 		// The acceptance says what the service is.
@@ -2981,6 +3034,221 @@ mod tests {
 			std::thread::sleep(Duration::from_millis(20));
 		}
 		assert_eq!(server.restart.exe.lock().as_deref(), Some(install.exe()));
+	}
+
+	/// A user's own service in `dir` letting `listed` in, and its host key.
+	fn letting_in(dir: &Path, listed: &proof::ssh::Credential) -> (Arc<Server>, NodeKey) {
+		let host = NodeKey::load_or_create(dir, KeyFiles::TERN).expect("host key");
+		let authorized = dir.join("authorized_keys");
+		std::fs::write(&authorized, listed.openssh() + "\n").expect("authorized_keys");
+		let me = Account::current().expect("an account");
+		let policy =
+			Policy::parse(&format!("[[allow]]\nidentity = \"*\"\nusers = [\"{}\"]\n", me.name))
+				.expect("parses")
+				.0;
+		let server = Arc::new(Server {
+			mode:    Mode::User { account: me, policy, authorized, state: dir.to_path_buf() },
+			host:    String::from("test"),
+			gate:    Gate::new(GateOpts { max_pending: 4, ..GateOpts::default() }),
+			whois:   Arc::new(Semaphore::new(1)),
+			install: None,
+			restart: Restart::default(),
+		});
+		(server, host)
+	}
+
+	/// A client's connection to the service at `addr` whose key is
+	/// `pinned`, offering the bound login.
+	async fn dial(client: &Endpoint, pinned: &str, addr: SocketAddr) -> Conn {
+		let config =
+			tls::client_config(vec![pinned.to_owned()], Arc::default(), &profile::tls(IDLE, true))
+				.expect("client config");
+		let quic = client
+			.connect_with(config, addr, "tern")
+			.expect("connect")
+			.await
+			.expect("handshake");
+		Conn::from(quic)
+	}
+
+	/// The bound proof `key` makes on `conn` for `user`.
+	fn bound_proof(conn: &Conn, key: &proof::ssh::Credential, user: &str) -> String {
+		let exporter = tls::exporter(conn, &profile::BOUND).expect("exporter");
+		let message = profile::bound_transcript(&exporter, user, &key.openssh());
+		key.sign(&profile::BOUND, &message).expect("signs")
+	}
+
+	/// A hello asking for `user` offering `keys`, with the bound `proof`
+	/// and the daemon's hello `greeting`.
+	fn bound_hello(
+		user: &str,
+		keys: &[&proof::ssh::Credential],
+		proof: String,
+		greeting: Option<Bytes>,
+	) -> ClientMsg {
+		ClientMsg::Hello {
+			version: proto::VERSION,
+			user: Some(user.to_owned()),
+			tailscale: false,
+			keys: keys.iter().map(|key| key.openssh()).collect(),
+			prior: Vec::new(),
+			update: false,
+			pair: None,
+			proof: Some(proof),
+			greeting,
+		}
+	}
+
+	/// The bound login: a hello carrying the first key's proof over its
+	/// connection's exporter logs in with nothing more said, no challenge;
+	/// the same proof replayed on another connection is refused.
+	#[test]
+	fn a_bound_proof_logs_in_at_once_and_only_on_its_own_connection() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let listed =
+			proof::ssh::Credential::from_key(stencil_sshkey::PrivateKey::ed25519("").expect("key"));
+		let (server, host) = letting_in(dir.path(), &listed);
+		let pinned = host.fingerprint().to_owned();
+		let me = Account::current().expect("an account").name;
+		let runtime = tokio::runtime::Builder::new_current_thread()
+			.enable_all()
+			.build()
+			.expect("runtime");
+		runtime.block_on(async {
+			let endpoint = Endpoint::server(
+				tls::server_config(&host, &profile::tls(IDLE, true)).expect("config"),
+				SocketAddr::from(([127, 0, 0, 1], 0)),
+			)
+			.expect("bind");
+			let addr = endpoint.local_addr().expect("addr");
+			let client = Endpoint::client(SocketAddr::from(([127, 0, 0, 1], 0))).expect("client");
+			let serve = async {
+				let incoming = endpoint.accept().await.expect("a connection");
+				preauth(&server, Arriving::from(incoming)).await
+			};
+			let ask = async {
+				let conn = dial(&client, &pinned, addr).await;
+				assert_eq!(conn.alpn().as_deref(), Some(profile::ALPN_BOUND));
+				let proof = bound_proof(&conn, &listed, &me);
+				let (mut send, recv) = conn.open_bi().await.expect("stream");
+				let hello = bound_hello(&me, &[&listed], proof.clone(), None);
+				proto::write_msg(&mut send, &hello).await.expect("hello");
+				(conn, send, recv, proof)
+			};
+			let (served, (_first, _send, _recv, proof)) = tokio::join!(serve, ask);
+			assert!(served.is_ok(), "logged in on the hello alone");
+
+			let serve = async {
+				let incoming = endpoint.accept().await.expect("a connection");
+				preauth(&server, Arriving::from(incoming)).await
+			};
+			let replay = async {
+				let conn = dial(&client, &pinned, addr).await;
+				let (mut send, mut recv) = conn.open_bi().await.expect("stream");
+				let hello = bound_hello(&me, &[&listed], proof, None);
+				proto::write_msg(&mut send, &hello).await.expect("hello");
+				proto::read_server(&mut recv).await.expect("an answer")
+			};
+			let (served, heard) = tokio::join!(serve, replay);
+			let Err(Some(denial)) = served else {
+				panic!("the replayed proof was not refused with a decision");
+			};
+			assert!(matches!(denial.cause, Cause::Proof { .. }), "{:?}", denial.cause);
+			assert_eq!(heard, ServerMsg::Denied {
+				reason: String::from(proto::DENIED),
+				detail: String::new(),
+			});
+		});
+	}
+
+	/// A bound hello whose first key may not log in has the next one
+	/// challenged, as without the bound login, and the daemon's hello it
+	/// carried reaches the session first, the client's later requests
+	/// behind it.
+	#[test]
+	fn a_bound_hello_whose_first_key_is_not_let_in_has_the_next_challenged() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let fresh =
+			|| proof::ssh::Credential::from_key(stencil_sshkey::PrivateKey::ed25519("").expect("key"));
+		let (stranger, listed) = (fresh(), fresh());
+		let (server, host) = letting_in(dir.path(), &listed);
+		let pinned = host.fingerprint().to_owned();
+		let me = Account::current().expect("an account").name;
+		let greeting = Request::Hello {
+			version:  wire::VERSION,
+			identity: None,
+			kind:     wire::ClientKind::Window,
+			window:   String::from("1"),
+			fresh:    false,
+		}
+		.encode();
+		let runtime = tokio::runtime::Builder::new_current_thread()
+			.enable_all()
+			.build()
+			.expect("runtime");
+		let (challenged, heard) = runtime.block_on(async {
+			let endpoint = Endpoint::server(
+				tls::server_config(&host, &profile::tls(IDLE, true)).expect("config"),
+				SocketAddr::from(([127, 0, 0, 1], 0)),
+			)
+			.expect("bind");
+			let addr = endpoint.local_addr().expect("addr");
+			let client = Endpoint::client(SocketAddr::from(([127, 0, 0, 1], 0))).expect("client");
+			let serve = async {
+				let incoming = endpoint.accept().await.expect("a connection");
+				let Ok(admitted) = preauth(&server, Arriving::from(incoming)).await else {
+					panic!("the challenged key was not let in");
+				};
+				// What the session hears, until the client finishes.
+				let mut heard = Vec::new();
+				let lanes = Mutex::new(Lanes::default());
+				let Authed { identity, greeting, .. } = admitted.authed;
+				let _ = upstream(admitted.recv, greeting, &mut heard, identity, &lanes).await;
+				heard
+			};
+			let ask = async {
+				let conn = dial(&client, &pinned, addr).await;
+				let proof = bound_proof(&conn, &stranger, &me);
+				let (mut send, mut recv) = conn.open_bi().await.expect("stream");
+				let hello =
+					bound_hello(&me, &[&stranger, &listed], proof, Some(Bytes::from(greeting.clone())));
+				proto::write_msg(&mut send, &hello).await.expect("hello");
+				let ServerMsg::Challenge { nonce, key, user } =
+					proto::read_server(&mut recv).await.expect("an answer")
+				else {
+					panic!("not challenged");
+				};
+				let exporter = tls::exporter(&conn, &profile::DOMAIN).expect("exporter");
+				let message = proof::ssh::transcript(
+					&profile::DOMAIN,
+					&exporter,
+					&nonce,
+					&user,
+					&listed.openssh(),
+				);
+				let signature = listed.sign(&profile::DOMAIN, &message).expect("signs");
+				proto::write_msg(&mut send, &ClientMsg::Proof { signature })
+					.await
+					.expect("proof");
+				write_frame(&mut send, &Request::Whoami { pane: 1 }.encode())
+					.await
+					.expect("a request");
+				send.finish().expect("finish");
+				(conn, key)
+			};
+			let (heard, (_conn, key)) = tokio::join!(serve, ask);
+			(key, heard)
+		});
+		assert_eq!(challenged, 1, "the second key was challenged");
+		let mut heard = heard.as_slice();
+		let mut next = || {
+			let frame = runtime
+				.block_on(read_frame(&mut heard, wire::MAX_FRAME))
+				.expect("a frame");
+			Request::decode(Bytes::from(frame)).expect("a request")
+		};
+		assert!(matches!(next(), Request::Hello { identity: Some(_), .. }), "the hello came first");
+		assert_eq!(next(), Request::Whoami { pane: 1 });
 	}
 
 	/// A phone with a fresh key scans a "Connect from mobile" code: a wrong
@@ -3020,7 +3288,7 @@ mod tests {
 		});
 		let (bound, addr) = flume::bounded(1);
 		let served = Arc::clone(&server);
-		let config = tls::server_config(&host, &profile::tls(IDLE)).expect("config");
+		let config = tls::server_config(&host, &profile::tls(IDLE, true)).expect("config");
 		stencil_thread::Builder::new("test-serve", stencil_thread::Qos::User)
 			.spawn(move || {
 				let runtime = tokio::runtime::Builder::new_current_thread()
@@ -3049,6 +3317,7 @@ mod tests {
 			timeout: Duration::from_secs(10),
 			window: String::new(),
 			pair,
+			bound: true,
 		};
 		let listed = || {
 			std::fs::read_to_string(&authorized).is_ok_and(|text| {

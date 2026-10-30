@@ -54,8 +54,26 @@ message ClientMsg {
     // authorizes the first key in `keys` before challenging it. Unset on
     // every other connection, and from builds before pairing.
     optional string pair = 7;
+    // The login proof sent ahead, without waiting for a challenge: an
+    // SSHSIG in PEM by the first of `keys`, over the bound transcript
+    // (`remote::profile::BOUND`: the connection's TLS exporter under its
+    // own label, no host nonce, `user` as sent here, the key). Sent only
+    // on a connection whose ALPN is `remote::profile::ALPN_BOUND`, so only
+    // to hosts that read it. A host that lets the first key in checks it
+    // and answers `Accepted` (or `Denied`) at once; one that would let
+    // another key in challenges that key as before. Unset: the host
+    // challenges, as with builds before it.
+    optional string proof = 8;
+    // The daemon's hello frame (`daemon.proto`'s `Request`, encoded), sent
+    // inside this hello so it reaches the host in the same flight as the
+    // proof. The host holds it and hands it to the session ahead of
+    // anything the stream carries after `Accepted`, whichever way the login
+    // went (a challenge included). Sent only with `proof`; unset, the
+    // client writes the daemon's hello on the stream as before.
+    optional bytes greeting = 9;
   }
-  // The signature the challenge asked for.
+  // The signature the challenge asked for (over the challenged
+  // transcript, `remote::profile::DOMAIN`).
   message Proof {
     // An SSHSIG in PEM.
     string signature = 1;

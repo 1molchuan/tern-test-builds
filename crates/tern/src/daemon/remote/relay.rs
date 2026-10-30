@@ -8,11 +8,19 @@
 //!
 //! A connection made through the relay moves to a direct path once one
 //! answers (the host advertises its addresses after login; `stencil_net`'s
-//! `direct`), and the direct address it moved to is remembered for the
-//! process's life ([`remembered`]): the next dial to that host tries it
-//! first, the relay after the race's stagger.
+//! `direct`), and the direct address it moved to is remembered beside
+//! `known_hosts` ([`super::addresses`]): the next dial to that host, in
+//! this process or a later one, tries it first, the relay right behind.
+//!
+//! The client is made on first use, or ahead of it ([`warm`]) as soon as
+//! the app knows it will dial a host through the relay.
 
-use std::{collections::HashMap, net::SocketAddr, time::Duration};
+use std::{
+	net::SocketAddr,
+	path::PathBuf,
+	sync::atomic::{AtomicBool, Ordering},
+	time::Duration,
+};
 
 use parking_lot::Mutex;
 use stencil_net::{
@@ -21,6 +29,8 @@ use stencil_net::{
 	infra::{Infra, ProxyMode},
 	relay::{self, RelayError, RelayIdentity, RelayLink, RelayTarget, Relaying},
 };
+
+use super::addresses;
 
 /// A client process's relayed endpoint, its link and the runtime they
 /// live on.
@@ -69,20 +79,33 @@ static CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 /// What the test hook ([`use_relay`]) puts in place of Stencil's relay.
 static OVERRIDE: Mutex<Option<Infra>> = Mutex::new(None);
 
-/// The direct address each host's relayed connection last moved to, by
-/// endpoint id.
-static DIRECT: Mutex<Option<HashMap<NodeId, SocketAddr>>> = Mutex::new(None);
+/// A thread is making the client ahead of its first use ([`warm`]).
+static WARMING: AtomicBool = AtomicBool::new(false);
 
-/// The direct address the host `id`'s relayed connection last moved to in
-/// this process: what the next dial tries before the relay.
-pub(super) fn remembered(id: NodeId) -> Option<SocketAddr> {
-	DIRECT.lock().as_ref()?.get(&id).copied()
-}
-
-/// Forgets [`remembered`] for `id` (a dial to it failed).
-pub(super) fn forget(id: NodeId) {
-	if let Some(direct) = DIRECT.lock().as_mut() {
-		direct.remove(&id);
+/// Starts making the process's [`client`] on a thread of its own when
+/// `needed` (asked on that thread) says a dial will want it, so the link to
+/// the relay is up, or on its way, by the time the dial needs it. Returns
+/// at once; does nothing when the client is made, being made, or being
+/// warmed already.
+pub(super) fn warm(needed: impl FnOnce() -> bool + Send + 'static) {
+	// Locked: a dial is making it now.
+	if !CLIENT.try_lock().is_some_and(|slot| slot.is_none()) {
+		return;
+	}
+	if WARMING.swap(true, Ordering::AcqRel) {
+		return;
+	}
+	let spawned =
+		stencil_thread::Builder::new("tern-relay-warm", stencil_thread::Qos::User).spawn(move || {
+			if needed()
+				&& let Err(error) = client()
+			{
+				tracing::debug!(error = %error, "cannot warm the relay client");
+			}
+			WARMING.store(false, Ordering::Release);
+		});
+	if spawned.is_err() {
+		WARMING.store(false, Ordering::Release);
 	}
 }
 
@@ -167,10 +190,13 @@ fn bind(relaying: Relaying) -> Result<(noq::Endpoint, RelayLink, Direct), String
 }
 
 /// Connects `client` to the host whose endpoint id is `id` with `config`
-/// (which pins the host's key), on the client's runtime: the relay's route
-/// to the host, then the QUIC handshake through it, each within
-/// `timeout`. The connection moves to a direct path once one answers, and
-/// its moves are logged and remembered ([`remembered`]).
+/// (which pins the host's key), on the client's runtime: asks the relay for
+/// a route to the host and starts the QUIC handshake through it at once,
+/// the route's refusal (no such host linked, the link down, no route
+/// within `timeout`) ending it. The connection moves to a direct path once
+/// one answers, and its moves are logged and remembered in `memo`
+/// ([`addresses`]). With the connection: when the link was up and the
+/// route asked for, `None` when the link was up already.
 ///
 /// # Errors
 /// Which part of the way failed.
@@ -179,20 +205,29 @@ pub(super) async fn connect(
 	id: NodeId,
 	config: noq::ClientConfig,
 	timeout: Duration,
-) -> Result<Conn, DialError> {
+	memo: PathBuf,
+) -> Result<(Conn, Option<std::time::Instant>), DialError> {
 	let (endpoint, link, direct) =
 		(client.endpoint.clone(), client.link.clone(), client.direct.clone());
 	client
 		.runtime
 		.spawn(async move {
-			let addr = link.reach(id, timeout).await.map_err(DialError::Relay)?;
+			let warm = link.is_up();
+			// A relay that routes as it is asked lets the handshake's first
+			// flight leave before its answer; one that answers first is
+			// waited for.
+			let reaching = link.reaching(id, timeout).await.map_err(DialError::Relay)?;
+			let up = (!warm).then(std::time::Instant::now);
 			let connecting = endpoint
-				.connect_with(config, addr, "tern")
+				.connect_with(config, reaching.addr(), "tern")
 				.map_err(DialError::Connect)?;
-			let quic = connecting.await.map_err(DialError::Connection)?;
+			let quic = tokio::select! {
+				quic = connecting => quic.map_err(DialError::Connection)?,
+				refused = reaching.refusal() => return Err(DialError::Relay(refused)),
+			};
 			let conn = direct.dialed(&Conn::from(quic));
-			follow(id, &conn);
-			Ok(conn)
+			follow(id, &conn, memo);
+			Ok((conn, up))
 		})
 		.await
 		.unwrap_or(Err(DialError::Stopped))
@@ -200,18 +235,16 @@ pub(super) async fn connect(
 
 /// Logs each move of `conn` (to host `id`) between paths, as its
 /// [`Conn::path`] reports it, and remembers the direct address it moves
-/// to. Ends with the connection.
-fn follow(id: NodeId, conn: &Conn) {
+/// to in `memo`. Ends with the connection.
+fn follow(id: NodeId, conn: &Conn, memo: PathBuf) {
 	let mut changes = conn.path_changes();
 	tokio::spawn(async move {
 		while changes.changed().await.is_ok() {
 			let active = *changes.borrow_and_update();
 			match (active.kind, active.addr) {
 				(PathKind::Direct, Some(addr)) => {
-					DIRECT
-						.lock()
-						.get_or_insert_with(HashMap::new)
-						.insert(id, addr);
+					let memo = memo.clone();
+					tokio::task::spawn_blocking(move || addresses::remember(&memo, id, addr));
 					let rtt = active.rtt.map(|rtt| rtt.as_millis());
 					tracing::info!(host = %id, %addr, rtt_ms = ?rtt, "remote connection now direct");
 				},
