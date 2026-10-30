@@ -1,6 +1,7 @@
 //! Selector model: compound selectors joined by descendant/child/sibling
 //! combinators, an optional trailing pseudo-element, and Selectors 4
-//! specificity.
+//! specificity. `:not()`, `:is()` and `:where()` take complex selectors
+//! (`:where(table.x th)`); `:nth-child(… of S)` takes compounds.
 //!
 //! Selectors of nested rules ([`nested_selector_list`]) resolve `&` against
 //! the enclosing rule's selectors here, so everything downstream sees plain
@@ -126,12 +127,13 @@ pub enum PseudoClass {
 	Checked,
 	/// `:disabled`: the element carries a `disabled` attribute.
 	Disabled,
-	/// `:not(<compound>#)`.
-	Not(Vec<Compound>),
-	/// `:is(<compound>#)`: any of the listed compounds.
-	Is(Vec<Compound>),
-	/// `:where(<compound>#)`: `:is()` that adds no specificity.
-	Where(Vec<Compound>),
+	/// `:not(<complex-selector>#)`: none of the listed selectors.
+	Not(Vec<Selector>),
+	/// `:is(<complex-selector>#)`: any of the listed selectors, each matched
+	/// with the element as its subject.
+	Is(Vec<Selector>),
+	/// `:where(<complex-selector>#)`: `:is()` that adds no specificity.
+	Where(Vec<Selector>),
 }
 
 impl PseudoClass {
@@ -146,9 +148,11 @@ impl PseudoClass {
 			| Self::NthLastChild(..)
 			| Self::NthOfType(_)
 			| Self::NthLastOfType(_) => true,
-			Self::Not(list) | Self::Is(list) | Self::Where(list) => list
-				.iter()
-				.any(|c| c.pseudo.iter().any(Self::is_structural)),
+			Self::Not(list) | Self::Is(list) | Self::Where(list) => list.iter().any(|s| {
+				s.parts.iter().any(|(combinator, c)| {
+					*combinator == Combinator::NextSibling || c.pseudo.iter().any(Self::is_structural)
+				})
+			}),
 			_ => false,
 		}
 	}
@@ -254,17 +258,24 @@ impl Compound {
 		let mut b = count(self.classes.len()) + count(self.attrs.len());
 		let mut c = u32::from(self.tag.is_some());
 		for p in &self.pseudo {
-			let (args, own) = match p {
-				PseudoClass::Not(args) | PseudoClass::Is(args) => (Some(args), 0),
-				PseudoClass::Where(_) => (None, 0),
-				PseudoClass::NthChild(_, of) | PseudoClass::NthLastChild(_, of) => (of.as_ref(), 1),
-				_ => (None, 1),
+			let (na, nb, nc) = match p {
+				// The most specific argument's.
+				PseudoClass::Not(args) | PseudoClass::Is(args) => args
+					.iter()
+					.map(|s| unpack(s.specificity))
+					.max()
+					.unwrap_or((0, 0, 0)),
+				PseudoClass::Where(_) => (0, 0, 0),
+				PseudoClass::NthChild(_, of) | PseudoClass::NthLastChild(_, of) => add(
+					(0, 1, 0),
+					of.as_ref()
+						.and_then(|list| list.iter().map(Self::specificity).max())
+						.unwrap_or((0, 0, 0)),
+				),
+				_ => (0, 1, 0),
 			};
-			let (na, nb, nc) = args
-				.and_then(|list| list.iter().map(Self::specificity).max())
-				.unwrap_or((0, 0, 0));
 			a += na;
-			b += nb + own;
+			b += nb;
 			c += nc;
 		}
 		(a, b, c)
@@ -669,15 +680,15 @@ fn compound(
 						});
 					},
 					Token::Function(name) if name.eq_ignore_ascii_case("not") => {
-						let args = input.parse_nested_block(compound_list)?;
+						let args = input.parse_nested_block(complex_list)?;
 						out.pseudo.push(PseudoClass::Not(args));
 					},
 					Token::Function(name) if name.eq_ignore_ascii_case("is") => {
-						let args = input.parse_nested_block(compound_list)?;
+						let args = input.parse_nested_block(complex_list)?;
 						out.pseudo.push(PseudoClass::Is(args));
 					},
 					Token::Function(name) if name.eq_ignore_ascii_case("where") => {
-						let args = input.parse_nested_block(compound_list)?;
+						let args = input.parse_nested_block(complex_list)?;
 						out.pseudo.push(PseudoClass::Where(args));
 					},
 					Token::Function(name) => {
@@ -702,7 +713,28 @@ fn compound(
 	Ok((out, pseudo_element))
 }
 
-/// Parses a comma-separated compound list (`:not()` and `of S` arguments).
+/// Parses a comma-separated complex selector list (`:not()`, `:is()` and
+/// `:where()` arguments): no `&`, no leading combinator, no pseudo-element.
+fn complex_list(input: &mut Parser<'_>) -> PResult<Vec<Selector>> {
+	input.parse_comma_separated(|i| {
+		let draft = draft(i, false)?;
+		if draft.pseudo_element.is_some() {
+			return invalid("pseudo-elements are not allowed in a selector argument");
+		}
+		let specificity = pack_specificity(draft.own_specificity());
+		Ok(Selector {
+			parts: draft
+				.parts
+				.into_iter()
+				.map(|(combinator, compound, _)| (combinator, compound))
+				.collect(),
+			pseudo_element: None,
+			specificity,
+		})
+	})
+}
+
+/// Parses a comma-separated compound list (`of S` arguments).
 fn compound_list(input: &mut Parser<'_>) -> PResult<Vec<Compound>> {
 	input.parse_comma_separated(|i| {
 		i.skip_whitespace();

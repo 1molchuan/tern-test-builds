@@ -24,8 +24,20 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - **Richer `code` elements**: shade lines by a score (`heat` on marks), fold runs of lines into one row that opens in place and can carry its own hover card (`folds`), draw a stacked score bar in the gutter (`bar`), and show an overview strip of the whole text that scrolls it (`overview`); all four SDKs
+- **Buttons**: a `button` element in Tern's own look, with primary, quiet and danger variants, a small size for rows, keycaps for its shortcut, and busy, disabled and toggled states; all four SDKs
+- **Interactive tables**: table rows you select and double-click, a right-click menu per row, and cells with status dots, icons, badges, sparklines and small buttons; all four SDKs
+- **Stat tiles**: `stats` shows a view's headline numbers as a well of tiles
+- **Panel heads**: cards and sheets take an icon, a muted line and controls at the right of their head, sheets a footer bar for their buttons, and tabs come as a segmented control (`variant = "segmented"`)
+- **Sans views**: `font = "sans"` on a block, or `font: "sans"` when a program opens its view, draws it in the interface font, with ids, paths and numbers still mono
+- **Designing Views**: a new chapter of the plugin docs on building views that look like Tern's own without CSS
 
 ### Changed
+
+#### Plugins
+
+- Everything clickable in plugin and program views shows the pointing hand: buttons, selectable rows, tabs, list items, foldable heads and checkboxes
+- HTML buttons and tables in plugin and program views look like Tern's own until a stylesheet restyles them
+- Plugin and program stylesheets take whole selectors inside `:is()`, `:where()` and `:not()`, such as `:where(table.grid th)` or `:not(.off *)`
 
 #### Remote
 

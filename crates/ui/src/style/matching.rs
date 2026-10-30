@@ -104,9 +104,93 @@ enum CompiledPseudo {
 	/// `:empty`.
 	Empty,
 	/// `:not(...)`.
-	Not(Box<[CompiledCompound]>),
-	/// `:is(...)`: any of the listed compounds.
-	Is(Box<[CompiledCompound]>),
+	Not(Box<[Alternative]>),
+	/// `:is(...)`: any of the listed selectors.
+	Is(Box<[Alternative]>),
+}
+
+/// One selector of an `:is()` / `:not()` list, compounds left to right as in
+/// [`CompiledSelector`]: the last ([`Self::own`]) is tested on the element
+/// itself, the others (its context) on its ancestors and previous siblings.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Alternative(Box<[(Combinator, CompiledCompound)]>);
+
+impl Alternative {
+	/// Compiles one argument selector (never empty: the parser rejects an
+	/// empty argument).
+	fn new(selector: &Selector) -> Self {
+		Self(
+			selector
+				.parts
+				.iter()
+				.map(|(combinator, compound)| (*combinator, CompiledCompound::new(compound)))
+				.collect(),
+		)
+	}
+
+	/// The compound the element itself must match.
+	fn own(&self) -> &CompiledCompound {
+		&self.0[self.0.len() - 1].1
+	}
+
+	/// Whether no element can ever match it.
+	fn never(&self) -> bool {
+		self.0.iter().any(|(_, c)| c.never)
+	}
+
+	/// Every compound, its own included.
+	fn compounds(&self) -> impl Iterator<Item = &CompiledCompound> {
+		self.0.iter().map(|(_, c)| c)
+	}
+
+	/// Records what a change elsewhere in the tree can do through the
+	/// context compounds (`:is(.on .x)`, `:not(.a + *)`), as
+	/// [`CompiledSelector::new`] does for a selector's own compounds, the
+	/// host element (the one testing the `:is()`) standing for the last
+	/// compound. A context compound is an ancestor or a previous sibling of
+	/// the host, so of the outer selector's subject too: with `subject` (the
+	/// host is that subject) a feature it tests re-matches the elements
+	/// matching the rest of the alternative below it, else its whole subtree.
+	fn record_context(&self, subject: bool, deps: &mut AncestorDeps) {
+		let parts = &self.0;
+		let last = parts.len() - 1;
+		for (j, (_, compound)) in parts[..last].iter().enumerate() {
+			compound.record_tested(&Relaxed::default(), deps);
+			compound.record_contexts(false, deps);
+			if parts[j + 1].0 == Combinator::NextSibling {
+				compound.record_sibling(deps);
+			} else {
+				let below = if subject {
+					deps.intern(&parts[j + 1..])
+				} else {
+					None
+				};
+				compound.record_descendants(&Relaxed::default(), below.as_ref(), deps);
+			}
+		}
+		// Context compounds testing a place among siblings are the host's
+		// ancestors: a sibling change re-matches below them.
+		let mut ancestor = true;
+		for j in (0..last).rev() {
+			if parts[j + 1].0 == Combinator::NextSibling {
+				ancestor = false;
+			}
+			if ancestor && parts[j].1.uses_own(&|p| p.is_edge() || p.is_indexed()) {
+				deps
+					.sibling_prefixes
+					.push((Prefix::new(&parts[..=j]), true));
+			}
+		}
+		for j in 1..=last {
+			if parts[j].0 == Combinator::NextSibling {
+				if j == last && subject {
+					deps.adjacent_subject = true;
+				} else {
+					deps.adjacent_prefixes.push(Prefix::new(&parts[..=j]));
+				}
+			}
+		}
+	}
 }
 
 /// A feature an element matching a compound has, which the rule index files
@@ -179,7 +263,7 @@ struct Prefix {
 
 impl Prefix {
 	/// The relaxed `parts`.
-	fn new(parts: &[(Combinator, Compound)]) -> Self {
+	fn new(parts: &[(Combinator, CompiledCompound)]) -> Self {
 		let parts = relaxed_prefix(parts);
 		let filter = AncestorFilter::of(&parts);
 		Self { parts, filter }
@@ -490,15 +574,16 @@ impl AncestorDeps {
 }
 
 /// `parts` (a selector prefix) relaxed for
-/// [`AncestorDeps::sibling_prefixes`]: without pseudo-classes, and each
-/// compound tested on a previous sibling (`X + Y`) dropped, `Y` taking `X`'s
-/// link to what came before (siblings share their ancestors). So
-/// `.log > * + *` becomes `.log > *`.
-fn relaxed_prefix(parts: &[(Combinator, Compound)]) -> Box<[(Combinator, CompiledCompound)]> {
+/// [`AncestorDeps::sibling_prefixes`]: each compound [`CompiledCompound::relaxed`],
+/// and each compound tested on a previous sibling (`X + Y`) dropped, `Y`
+/// taking `X`'s link to what came before (siblings share their ancestors).
+/// So `.log > * + *` becomes `.log > *`.
+fn relaxed_prefix(
+	parts: &[(Combinator, CompiledCompound)],
+) -> Box<[(Combinator, CompiledCompound)]> {
 	let mut out: Vec<(Combinator, CompiledCompound)> = Vec::with_capacity(parts.len());
 	for (combinator, compound) in parts {
-		let compiled =
-			CompiledCompound { pseudo: SmallVec::new(), ..CompiledCompound::new(compound) };
+		let compiled = compound.clone().relaxed();
 		let link = if *combinator == Combinator::NextSibling {
 			out.pop().map_or(*combinator, |(link, _)| link)
 		} else {
@@ -543,6 +628,9 @@ impl CompiledSelector {
 				parts[i - 1].1.record_sibling(deps);
 			}
 			compound.record_of_filters(deps);
+			if !compound.never {
+				compound.record_contexts(i == last, deps);
+			}
 		}
 		// Compounds whose element's match depends on its siblings: the
 		// subject and the ancestor ones (a compound before a `+` only
@@ -555,18 +643,17 @@ impl CompiledSelector {
 			if i < last && !ancestor {
 				continue;
 			}
-			if parts[i].1.uses(&|p| p.is_edge() || p.is_indexed()) {
+			// Contexts inside its `:is()`s are `record_contexts`'.
+			if parts[i].1.uses_own(&|p| p.is_edge() || p.is_indexed()) {
 				deps
 					.sibling_prefixes
-					.push((Prefix::new(&selector.parts[..=i]), i < last));
+					.push((Prefix::new(&parts[..=i]), i < last));
 			}
 			if i > 0 && selector.parts[i].0 == Combinator::NextSibling {
 				if i == last {
 					deps.adjacent_subject = true;
 				} else {
-					deps
-						.adjacent_prefixes
-						.push(Prefix::new(&selector.parts[..=i]));
+					deps.adjacent_prefixes.push(Prefix::new(&parts[..=i]));
 				}
 			}
 		}
@@ -622,7 +709,9 @@ impl CompiledSelector {
 	/// change can affect it.
 	pub(super) fn uses_siblings(&self) -> bool {
 		self.parts.iter().any(|(combinator, c)| {
-			*combinator == Combinator::NextSibling || c.uses(&CompiledPseudo::is_indexed)
+			*combinator == Combinator::NextSibling
+				|| c.uses(&CompiledPseudo::is_indexed)
+				|| c.links_siblings()
 		})
 	}
 
@@ -663,6 +752,60 @@ impl CompiledCompound {
 		}
 	}
 
+	/// The compound without the pseudo-classes that test more than an
+	/// element's own tag, id, classes and attributes, keeping its `:is()` /
+	/// `:where()` lists with each alternative's own compound relaxed alike
+	/// (its context dropped): it matches a superset of the compound's
+	/// elements, and `:where(tr.x:last-child)` still only matches `tr.x` rows
+	/// rather than every element.
+	fn relaxed(self) -> Self {
+		let pseudo = self
+			.pseudo
+			.into_iter()
+			.filter_map(|p| match p {
+				CompiledPseudo::Is(list) => Some(CompiledPseudo::Is(
+					list
+						.iter()
+						.map(|alt| {
+							Alternative(Box::new([(Combinator::Descendant, alt.own().clone().relaxed())]))
+						})
+						.collect(),
+				)),
+				_ => None,
+			})
+			.collect();
+		Self { pseudo, ..self }
+	}
+
+	/// Whether one of this compound's `:is()` / `:not()` alternatives (nested
+	/// ones included) has a `+` step.
+	fn links_siblings(&self) -> bool {
+		self.pseudo.iter().any(|p| match p {
+			CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => list.iter().any(|alt| {
+				alt.0
+					.iter()
+					.skip(1)
+					.any(|(link, _)| *link == Combinator::NextSibling)
+					|| alt.compounds().any(Self::links_siblings)
+			}),
+			_ => false,
+		})
+	}
+
+	/// Records the context compounds of this compound's `:is()` / `:not()`
+	/// alternatives (nested ones included): [`Alternative::record_context`],
+	/// `subject` telling whether this compound is its selector's subject.
+	fn record_contexts(&self, subject: bool, deps: &mut AncestorDeps) {
+		for pseudo in &self.pseudo {
+			if let CompiledPseudo::Not(list) | CompiledPseudo::Is(list) = pseudo {
+				for alt in list.iter().filter(|alt| !alt.never()) {
+					alt.record_context(subject, deps);
+					alt.own().record_contexts(subject, deps);
+				}
+			}
+		}
+	}
+
 	/// Whether the compound only matches elements carrying a tag, id, class
 	/// or attribute it names: itself, or every alternative of one of its
 	/// `:is()` lists (`.on>:is(.head,.body)`). A compound that is not keyed
@@ -676,7 +819,7 @@ impl CompiledCompound {
 			|| !self.classes.is_empty()
 			|| !self.attrs.is_empty()
 			|| self.pseudo.iter().any(|p| match p {
-				CompiledPseudo::Is(list) => list.iter().all(Self::keyed),
+				CompiledPseudo::Is(list) => list.iter().all(|alt| alt.own().keyed()),
 				_ => false,
 			})
 	}
@@ -711,8 +854,8 @@ impl CompiledCompound {
 				let start = out.len();
 				let keyed = list
 					.iter()
-					.filter(|alt| !alt.never)
-					.all(|alt| alt.buckets(out));
+					.filter(|alt| !alt.never())
+					.all(|alt| alt.own().buckets(out));
 				if !keyed || out.len() == start {
 					out.truncate(start);
 					return false;
@@ -737,9 +880,13 @@ impl CompiledCompound {
 		}
 		for pseudo in &self.pseudo {
 			match pseudo {
-				CompiledPseudo::Not(list)
-				| CompiledPseudo::Is(list)
-				| CompiledPseudo::NthChild { of: Some(list), .. } => {
+				CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => {
+					list
+						.iter()
+						.flat_map(Alternative::compounds)
+						.for_each(|c| c.record_attrs(deps));
+				},
+				CompiledPseudo::NthChild { of: Some(list), .. } => {
 					list.iter().for_each(|c| c.record_attrs(deps));
 				},
 				_ => {},
@@ -772,15 +919,18 @@ impl CompiledCompound {
 					};
 					match alternatives {
 						Some(list) => {
-							for alt in list.iter().filter(|alt| !alt.never) {
-								deps.state_compounds[i].insert(relaxed.with(alt));
+							for alt in list.iter().filter(|alt| !alt.never()) {
+								deps.state_compounds[i].insert(relaxed.with(alt.own()));
 							}
 						},
 						None => deps.state_compounds[i].insert(relaxed.clone()),
 					}
 				},
+				// The context compounds are recorded by `record_contexts`.
 				CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => {
-					list.iter().for_each(|c| c.record_tested(&relaxed, deps));
+					list
+						.iter()
+						.for_each(|alt| alt.own().record_tested(&relaxed, deps));
 				},
 				CompiledPseudo::NthChild { of: Some(list), .. } => {
 					list
@@ -817,9 +967,13 @@ impl CompiledCompound {
 				CompiledPseudo::State(state) => {
 					deps.add_descendant(Feature::State(*state), relaxed.clone(), subject);
 				},
-				CompiledPseudo::Not(list)
-				| CompiledPseudo::Is(list)
-				| CompiledPseudo::NthChild { of: Some(list), .. } => {
+				// The context compounds are recorded by `record_contexts`.
+				CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => {
+					list
+						.iter()
+						.for_each(|alt| alt.own().record_descendants(&relaxed, subject, deps));
+				},
+				CompiledPseudo::NthChild { of: Some(list), .. } => {
 					list
 						.iter()
 						.for_each(|c| c.record_descendants(&relaxed, subject, deps));
@@ -843,9 +997,13 @@ impl CompiledCompound {
 		for pseudo in &self.pseudo {
 			match pseudo {
 				CompiledPseudo::State(state) => deps.sibling_states.set(*state, true),
-				CompiledPseudo::Not(list)
-				| CompiledPseudo::Is(list)
-				| CompiledPseudo::NthChild { of: Some(list), .. } => {
+				CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => {
+					list
+						.iter()
+						.flat_map(Alternative::compounds)
+						.for_each(|c| c.record_sibling(deps));
+				},
+				CompiledPseudo::NthChild { of: Some(list), .. } => {
 					list.iter().for_each(|c| c.record_sibling(deps));
 				},
 				_ => {},
@@ -862,7 +1020,10 @@ impl CompiledCompound {
 					list.iter().for_each(|c| c.record_sibling(deps));
 				},
 				CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => {
-					list.iter().for_each(|c| c.record_of_filters(deps));
+					list
+						.iter()
+						.flat_map(Alternative::compounds)
+						.for_each(|c| c.record_of_filters(deps));
 				},
 				_ => {},
 			}
@@ -881,10 +1042,26 @@ impl CompiledCompound {
 		out.extend(self.attrs.iter().map(|(name, _)| feature_hash(3, *name)));
 	}
 
-	/// Whether any pseudo-class (inside `:not()` too) satisfies `f`.
+	/// Whether a pseudo-class tested on the compound's own element (inside
+	/// `:not()` / `:is()` too, but not on their context compounds) satisfies
+	/// `f`.
+	fn uses_own(&self, f: &dyn Fn(&CompiledPseudo) -> bool) -> bool {
+		self.pseudo.iter().any(|p| match p {
+			CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => {
+				list.iter().any(|alt| alt.own().uses_own(f))
+			},
+			other => f(other),
+		})
+	}
+
+	/// Whether any pseudo-class (inside `:not()` / `:is()`, their context
+	/// compounds included) satisfies `f`.
 	fn uses(&self, f: &dyn Fn(&CompiledPseudo) -> bool) -> bool {
 		self.pseudo.iter().any(|p| match p {
-			CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => list.iter().any(|c| c.uses(f)),
+			CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => list
+				.iter()
+				.flat_map(Alternative::compounds)
+				.any(|c| c.uses(f)),
 			other => f(other),
 		})
 	}
@@ -931,11 +1108,11 @@ impl CompiledPseudo {
 			PseudoClass::NthLastOfType(nth) => Self::NthOfType { nth: *nth, last: true },
 			PseudoClass::Root => Self::Root,
 			PseudoClass::Empty => Self::Empty,
-			PseudoClass::Not(list) => Self::Not(list.iter().map(CompiledCompound::new).collect()),
+			PseudoClass::Not(list) => Self::Not(list.iter().map(Alternative::new).collect()),
 			// Specificity is the selector's, settled at parse; matching is
 			// `:is()`'s.
 			PseudoClass::Is(list) | PseudoClass::Where(list) => {
-				Self::Is(list.iter().map(CompiledCompound::new).collect())
+				Self::Is(list.iter().map(Alternative::new).collect())
 			},
 			PseudoClass::Checked | PseudoClass::Disabled => return None,
 		})
@@ -1013,6 +1190,11 @@ impl MatchCx<'_> {
 		i32::try_from(n + 1).unwrap_or(i32::MAX)
 	}
 
+	/// Whether element `id` is the subject of `alt`.
+	fn alternative_matches(&self, alt: &Alternative, id: NodeId) -> bool {
+		self.matches_at(&alt.0, alt.0.len() - 1, id, None)
+	}
+
 	/// Whether one compound matches element `id`.
 	fn compound_matches(&self, compound: &CompiledCompound, id: NodeId) -> bool {
 		let node = &self.doc.nodes[id];
@@ -1054,8 +1236,8 @@ impl MatchCx<'_> {
 			},
 			CompiledPseudo::Root => id == self.doc.root(),
 			CompiledPseudo::Empty => super::is_empty(self.doc, id),
-			CompiledPseudo::Not(list) => !list.iter().any(|c| self.compound_matches(c, id)),
-			CompiledPseudo::Is(list) => list.iter().any(|c| self.compound_matches(c, id)),
+			CompiledPseudo::Not(list) => !list.iter().any(|alt| self.alternative_matches(alt, id)),
+			CompiledPseudo::Is(list) => list.iter().any(|alt| self.alternative_matches(alt, id)),
 		})
 	}
 }

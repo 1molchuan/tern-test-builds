@@ -131,3 +131,21 @@ fn where_adds_no_specificity() {
 	// Nested compounds still parse; a pseudo-element inside is rejected.
 	assert!(parse_selectors(":where(.a::before)").is_err());
 }
+
+#[test]
+fn is_where_and_not_take_complex_selectors() {
+	let specificity = |src: &str| parse_selectors(src).unwrap()[0].specificity;
+	// The most specific argument, each counted whole (combinators included).
+	assert_eq!(specificity(":is(.a .b, #c) td"), pack_specificity((1, 0, 1)));
+	assert_eq!(specificity(":is(.a > .b + .c)"), pack_specificity((0, 3, 0)));
+	assert_eq!(specificity(":not(table.x th)"), pack_specificity((0, 1, 2)));
+	assert_eq!(specificity(":where(table.x th, .a .b .c)"), pack_specificity((0, 0, 0)));
+	// Round trip through the serializer.
+	for src in [":where(table.x th)", ":is(.a > .b, .c + .d)", ":not(.off *)"] {
+		assert_eq!(parse_selectors(src).unwrap()[0].to_string(), src);
+	}
+	// What an argument may not hold.
+	for bad in [":is(> .a)", ":where(.a ::before)", ":not(.a,)", ":is(& .a)"] {
+		assert!(parse_selectors(bad).is_err(), "{bad}");
+	}
+}

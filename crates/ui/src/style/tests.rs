@@ -1095,6 +1095,99 @@ fn a_sibling_change_re_matches_the_siblings_not_their_subtrees() {
 }
 
 #[test]
+fn complex_is_where_and_not_arguments_follow_their_context() {
+	let mut doc = doc_with(
+		":where(table.x th){margin-left:1px} :is(.on .b) .c{margin-top:2px} :not(.off \
+		 *).n{margin-right:3px} :is(.p:hover .k){opacity:.5}",
+	);
+	let body = doc.body();
+	// A descendant context: the class on the table decides the cell.
+	let table = el(&mut doc, body, Tag::Table, "x");
+	let row = el(&mut doc, table, Tag::Tr, "");
+	let th = el(&mut doc, row, Tag::Th, "");
+	let stray = el(&mut doc, body, Tag::Th, "");
+	assert_eq!(px(&style(&mut doc, th), Property::MarginLeft), 1.0);
+	assert_eq!(px(&style(&mut doc, stray), Property::MarginLeft), 0.0, "outside a table.x");
+	doc.remove_class(table, "x");
+	assert_eq!(px(&style(&mut doc, th), Property::MarginLeft), 0.0, "the ancestor lost `.x`");
+	// An `:is()` on an ancestor compound, its own context above it.
+	let top = el(&mut doc, body, Tag::Div, "");
+	let b = el(&mut doc, top, Tag::Div, "b");
+	let c = el(&mut doc, b, Tag::Div, "c");
+	assert_eq!(px(&style(&mut doc, c), Property::MarginTop), 0.0);
+	doc.add_class(top, "on");
+	assert_eq!(px(&style(&mut doc, c), Property::MarginTop), 2.0);
+	// `:not()` of a context.
+	let box_ = el(&mut doc, body, Tag::Div, "");
+	let n = el(&mut doc, box_, Tag::Div, "n");
+	assert_eq!(px(&style(&mut doc, n), Property::MarginRight), 3.0);
+	doc.add_class(box_, "off");
+	assert_eq!(px(&style(&mut doc, n), Property::MarginRight), 0.0);
+	// A state in the context.
+	let p = el(&mut doc, body, Tag::Div, "p");
+	let k = el(&mut doc, p, Tag::Span, "k");
+	assert_eq!(style(&mut doc, k).number(Property::Opacity), Some(1.0));
+	doc.node_mut(p).state.set(ElementState::HOVER, true);
+	doc.mark_style(p);
+	assert_eq!(style(&mut doc, k).number(Property::Opacity), Some(0.5));
+}
+
+#[test]
+fn a_sibling_step_inside_is_follows_the_previous_sibling() {
+	let mut doc = doc_with(":is(.a + .b){margin-bottom:4px}");
+	let body = doc.body();
+	let first = el(&mut doc, body, Tag::Div, "");
+	let second = el(&mut doc, body, Tag::Div, "b");
+	assert_eq!(px(&style(&mut doc, second), Property::MarginBottom), 0.0);
+	doc.add_class(first, "a");
+	assert_eq!(px(&style(&mut doc, second), Property::MarginBottom), 4.0);
+	doc.remove(first);
+	assert_eq!(px(&style(&mut doc, second), Property::MarginBottom), 0.0, "no previous sibling");
+	let front = el(&mut doc, body, Tag::Div, "a");
+	doc.detach(front);
+	doc.insert_before(body, front, Some(second));
+	assert_eq!(px(&style(&mut doc, second), Property::MarginBottom), 4.0, "an `.a` inserted before");
+}
+
+#[test]
+fn an_edge_selector_inside_where_concerns_only_the_elements_its_alternatives_match() {
+	// Both forms test only rows: a list of other elements growing restyles
+	// the new item, not every old item's subtree.
+	let mut doc = doc_with(
+		":where(tr.x:last-child)>:where(td.x){margin-left:1px} :where(table.x tr:last-child > \
+		 td){margin-right:1px}",
+	);
+	let body = doc.body();
+	let list = el(&mut doc, body, Tag::Div, "list");
+	for _ in 0..20 {
+		let item = el(&mut doc, list, Tag::Div, "item");
+		for _ in 0..3 {
+			el(&mut doc, item, Tag::Span, "");
+		}
+	}
+	restyle(&mut doc);
+	doc.flush_times = crate::FlushTimes::default();
+	let last = el(&mut doc, list, Tag::Div, "item");
+	el(&mut doc, last, Tag::Span, "");
+	restyle(&mut doc);
+	assert!(
+		doc.flush_times.restyled <= 3,
+		"the new item and its child (and the old last item), not every subtree: {}",
+		doc.flush_times.restyled
+	);
+	// The rule still follows its rows.
+	let table = el(&mut doc, body, Tag::Table, "x");
+	let row = el(&mut doc, table, Tag::Tr, "x");
+	let cell = el(&mut doc, row, Tag::Td, "x");
+	assert_eq!(px(&style(&mut doc, cell), Property::MarginLeft), 1.0);
+	assert_eq!(px(&style(&mut doc, cell), Property::MarginRight), 1.0);
+	let next = el(&mut doc, table, Tag::Tr, "x");
+	el(&mut doc, next, Tag::Td, "x");
+	assert_eq!(px(&style(&mut doc, cell), Property::MarginLeft), 0.0, "no longer the last row");
+	assert_eq!(px(&style(&mut doc, cell), Property::MarginRight), 0.0, "nor in the context form");
+}
+
+#[test]
 fn removing_a_child_re_matches_only_its_next_sibling_for_a_leading_plus_selector() {
 	// `.a + *` applies to any element after an `.a`: relaxed to its subject
 	// it is `*`, so only the previous sibling may decide who re-matches.
