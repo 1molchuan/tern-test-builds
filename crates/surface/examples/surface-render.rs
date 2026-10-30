@@ -33,6 +33,8 @@ Options:
   --out DIR     where PNGs go (default target/surface-render)
   --theme T     light, dark or both (default both)
   --width PX    page width in CSS px (default 560, else <meta name="width">)
+  --chat STYLE  reader, spine or console: the chat style an inline or screen
+                surface reads in (default reader)
   --dom         print the regions' DOM (Tern's elements, classes, attributes)
   --replies     print every message Tern answers (errors always go to stderr)
 
@@ -115,6 +117,8 @@ struct Options {
 	themes:  Vec<Theme>,
 	/// Page width override (CSS px).
 	width:   Option<u32>,
+	/// The chat style of inline and screen surfaces.
+	chat:    Chat,
 	/// Print the regions' DOM.
 	dom:     bool,
 	/// Print every answer, not only errors.
@@ -182,6 +186,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, St
 		out:     PathBuf::from("target/surface-render"),
 		themes:  vec![Theme::Light, Theme::Dark],
 		width:   None,
+		chat:    Chat::Reader,
 		dom:     false,
 		replies: false,
 		inputs:  Vec::new(),
@@ -202,6 +207,13 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, St
 			"--width" => {
 				let width = value("--width")?;
 				opts.width = Some(width.parse().map_err(|_| format!("bad width {width}"))?);
+			},
+			"--chat" => {
+				let style = value("--chat")?;
+				opts.chat = Chat::ALL
+					.into_iter()
+					.find(|chat| chat.label().eq_ignore_ascii_case(&style))
+					.ok_or_else(|| format!("unknown chat style {style}"))?;
 			},
 			"--dom" => opts.dom = true,
 			"--replies" => opts.replies = true,
@@ -257,7 +269,8 @@ fn render(input: &Path, opts: &Options, gfx: &mut Gfx) -> Result<bool, String> {
 	let mut errors = 0;
 	for (i, &theme) in opts.themes.iter().enumerate() {
 		let path = opts.out.join(format!("{stem}.{}.png", theme.name()));
-		let drawn = draw(&screen, &figure, theme, width, &path, opts.dom && i == 0, gfx)?;
+		let page = Page { theme, width, chat: opts.chat, dom: opts.dom && i == 0 };
+		let drawn = draw(&screen, &figure, page, &path, gfx)?;
 		println!("{name}: {} ({width}×{})", path.display(), drawn.height);
 		// Both pages report the same; the first one's is enough.
 		if i == 0 {
@@ -293,18 +306,31 @@ struct Drawn {
 	events:       Vec<Value>,
 }
 
-/// Draws the surface of `screen` on a fresh page in `theme` and shoots it
-/// to `path`; with `dom`, prints the regions' DOM. Every theme starts its
-/// own timeline at 0, so motion is caught at the same phase in each.
+/// How one page is drawn.
+#[derive(Clone, Copy)]
+struct Page {
+	/// Its theme.
+	theme: Theme,
+	/// Its width (CSS px).
+	width: u32,
+	/// The chat style of an inline or screen surface.
+	chat:  Chat,
+	/// Print the regions' DOM.
+	dom:   bool,
+}
+
+/// Draws the surface of `screen` on a fresh page as `page` says and shoots
+/// it to `path`; with `page.dom`, prints the regions' DOM. Every theme
+/// starts its own timeline at 0, so motion is caught at the same phase in
+/// each.
 fn draw(
 	screen: &Screen,
 	figure: &Figure,
-	theme: Theme,
-	width: u32,
+	page: Page,
 	path: &Path,
-	dom: bool,
 	gfx: &mut Gfx,
 ) -> Result<Drawn, String> {
+	let Page { theme, width, chat, dom } = page;
 	let now = 0.0;
 	// A fresh document mints its own glyph and layer keys.
 	gfx.renderer.reset_caches();
@@ -369,7 +395,7 @@ fn draw(
 		tab_width: TAB_WIDTH,
 		fold_work: false,
 		expand_thoughts: false,
-		chat: Chat::Reader,
+		chat,
 		focused: true,
 		fold_unfocused: true,
 		window_focused: true,

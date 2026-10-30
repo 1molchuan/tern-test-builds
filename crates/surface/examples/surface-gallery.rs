@@ -340,6 +340,86 @@ fn s(t: &str, style: &str) -> Value {
 	json!({"t": t, "s": style})
 }
 
+/// Buttons in every variant, size and state, a stats well and a panel card
+/// whose head carries an icon, meta and segmented tabs with a button at its
+/// end.
+fn controls() -> Value {
+	let b = |id: &str, p: Value| n(id, "button", &p, &[]);
+	let variants = ["default", "primary", "quiet", "danger"];
+	let row = |id: &str, size: &str| {
+		let mut kids: Vec<Value> = variants
+			.iter()
+			.map(|v| b(&format!("{id}-{v}"), json!({"text": v, "variant": v, "size": size})))
+			.collect();
+		kids.extend([
+			b(
+				&format!("{id}-ic"),
+				json!({"text": "Refresh", "icon": "refresh", "keys": ["r"], "size": size}),
+			),
+			b(
+				&format!("{id}-only"),
+				json!({"icon": "x", "title": "Close", "variant": "quiet", "size": size}),
+			),
+			b(&format!("{id}-on"), json!({"text": "Pinned", "icon": "pin", "on": true, "size": size})),
+			b(
+				&format!("{id}-off"),
+				json!({"text": "Deploy", "disabled": "Nothing to deploy", "size": size}),
+			),
+			b(
+				&format!("{id}-busy"),
+				json!({"text": "Saving", "icon": "check", "busy": true, "size": size}),
+			),
+		]);
+		n(id, "row", &json!({"gap": "sm", "wrap": true, "align": "center"}), &kids)
+	};
+	n("controls", "col", &json!({"gap": "md"}), &[
+		row("btn-md", "md"),
+		row("btn-sm", "sm"),
+		n(
+			"stats",
+			"stats",
+			&json!({"items": [
+				{"label": "Requests", "value": "12,480", "sub": "last hour"},
+				{"label": "Errors", "value": "37", "sub": [s("+12", "error"), s(" vs yesterday", "")], "tone": "error"},
+				{"label": "p95 latency", "value": "184 ms", "tone": "warning"},
+				{"label": "Uptime", "value": "99.98%", "sub": "30 days", "tone": "success"},
+			]}),
+			&[],
+		),
+		n(
+			"panel",
+			"card",
+			&json!({"head": [s("Deployments", "strong")], "icon": "server", "meta": "3 running · 1 waiting", "end": "panel-end", "collapsible": true}),
+			&[
+				n("panel-end", "row", &json!({"gap": "sm", "align": "center"}), &[
+					n(
+						"panel-tabs",
+						"tabs",
+						&json!({"variant": "segmented", "items": [{"id": "live", "label": "Live"}, {"id": "all", "label": "All"}], "active": "live"}),
+						&[],
+					),
+					b(
+						"panel-refresh",
+						json!({"text": "Refresh", "keys": ["r"], "actions": {"click": "refresh"}}),
+					),
+				]),
+				n(
+					"panel-kv",
+					"kv",
+					&json!({"items": [{"k": "region", "v": "eu-west-1"}, {"k": "build", "v": [s("a1b2c3d", "code")]}]}),
+					&[],
+				),
+			],
+		),
+		n(
+			"plain",
+			"card",
+			&json!({"head": "No icon: the body lines up with the head text", "meta": "meta"}),
+			&[n("plain-t", "text", &json!({"text": "Body text starts under the head text."}), &[])],
+		),
+	])
+}
+
 /// The program stylesheet of the `el` form ([`ask`]), confined to the surface.
 const ASK_CSS: &str = "
 .ask { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 10px;
@@ -598,6 +678,7 @@ fn transcript(blob: &str) -> Value {
 			n("pg2", "progress", &json!({"value": null, "label": "waiting", "tone": "info"}), &[]),
 		]),
 		charts(),
+		controls(),
 		n("pick", "card", &json!({"head": [s("Model", "strong")]}), &[
 			n(
 				"tabs",
