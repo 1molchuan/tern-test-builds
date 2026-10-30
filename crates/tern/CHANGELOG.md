@@ -15,6 +15,8 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- Parked panes: drag a card along the fan ⌃⇧↑ (Ctrl+Shift+↑ on PCs) opens to rearrange the cards, as you would tabs; cards that need you keep to their own group
+
 #### omp & agent chats
 
 - A twinkling star under a tool's card says when omp's Spotlight shortened its result and by how many tokens (a shooting star past 10K, a dim struck-out one when it left the result alone; hover it for a sketch of what stayed); click it for the original output with what the model didn't see folded away, each line colored by why it stayed or went and barred by its score, an overview of the whole output to jump around in, and what Spotlight was asked

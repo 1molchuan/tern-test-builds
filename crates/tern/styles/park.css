@@ -29,7 +29,10 @@
    card (.pk-hc, sized by --pk-card-w and --pk-card-h) is placed on the arc
    inline and flies there from the pile on an inline transform; only at
    rest (.at-rest) do changes of place ease. The selected card turns over;
-   it and the card under the pointer come up out of an idle card's dim.
+   it and the card under the pointer come up out of an idle card's dim. A
+   card dragged to another place in its stack (.held) follows the pointer
+   at once on an inline transform, lifted, while the cards it passes ease
+   into their new places.
 
    A card (.pk-c) has a face (.pk-fr: index, the pane's image, state) and a
    back (.pk-bk: the same index, so it stays put as the card turns, over a
@@ -598,6 +601,9 @@
 			left 0.3s var(--out),
 			top 0.3s var(--out),
 			transform 0.3s var(--out);
+		&.held {
+			transition: none;
+		}
 	}
 	.pk-c {
 		border-radius: 10px;
@@ -621,5 +627,11 @@
 	}
 	&:active .pk-c {
 		transform: translateY(-14px) scale(0.985);
+	}
+	&.held {
+		cursor: grabbing;
+	}
+	&.held .pk-c {
+		transform: translateY(-16px) scale(1.04);
 	}
 }

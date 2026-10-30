@@ -26,6 +26,14 @@
 //! ⌃⇧↓ goes back. Arrivals ease
 //! on `--out`, exits take half as long; reduced motion jumps.
 //!
+//! **Rearranging.** A card pressed in the hand at rest and moved past the
+//! pane drag's threshold lifts (`.held`) and follows the pointer, while the
+//! cards of its stack between its place and the pointer's slide into the
+//! places they make for it; the release drops it there and the deck takes
+//! the new order ([`Session::move_parked`]). A card moves along its own
+//! stack only, never dealt by the press that moved it; Esc puts it back
+//! ([`Hold`]).
+//!
 //! **Faces.** A card shows its pane as it last looked ([`face`]): captured
 //! as it is parked, then again as the hand opens and every [`REFRESH_MS`]
 //! while it is open when its screen changed, and whenever the pane's state
@@ -43,6 +51,8 @@ mod face;
 mod pile;
 mod turn;
 
+use std::ops::Range;
+
 use stencil_kit::motion::OUT;
 use stencil_ui::{
 	Event, Key, NodeId, PointerButton, TimerId, Ui,
@@ -56,7 +66,7 @@ use self::{
 	face::{Face, Taking, want_changed},
 	turn::Turn,
 };
-use super::{Tern, deck, guard, peek, stage};
+use super::{Tern, deck, guard, panedrag, peek, stage};
 use crate::{
 	layout::Place,
 	session::{Alert, Pane, Session},
@@ -100,6 +110,25 @@ struct Geometry {
 	stage:  gfx::Rect,
 	/// A card (px).
 	card:   [f32; 2],
+}
+
+/// A hand's card at rest: its box's top left (the hand's px) and its turn
+/// about its bottom center (degrees).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Rest {
+	left: f32,
+	top:  f32,
+	turn: f32,
+}
+
+impl Rest {
+	/// Shows card `node` here.
+	fn show(self, ui: &mut Ui<Tern>, node: NodeId) {
+		ui.style(node)
+			.set(P::Left, self.left)
+			.set(P::Top, self.top)
+			.set(P::Transform, vec![TransformFn::rotate(self.turn)]);
+	}
 }
 
 /// The size of the hand's cards on a `stage` px stage: [`CARD_H`] of its
@@ -377,19 +406,41 @@ fn paint(app: &mut Tern, parts: Parts, pane: u64) {
 /// A card in the hand.
 struct Card {
 	/// The pane.
-	pane:  u64,
+	pane:    u64,
 	/// `.pk-hc`.
-	node:  NodeId,
+	node:    NodeId,
 	/// Its parts.
-	parts: Parts,
+	parts:   Parts,
 	/// What it shows.
-	look:  Option<Look>,
+	look:    Option<Look>,
 	/// Its turn: the selected card turns over.
-	turn:  Turn,
-	/// Its place on the arc's turn (degrees).
-	rest:  f32,
+	turn:    Turn,
+	/// Its place on the arc.
+	rest:    Rest,
+	/// It stands in stack 2.
+	calling: bool,
 	/// Its way from the pile.
-	from:  Flight,
+	from:    Flight,
+}
+
+/// A press on a card of the hand, and once it lifted, the card held: it
+/// follows the pointer to another place in its stack.
+#[derive(Clone, Debug)]
+struct Hold {
+	/// The card's pane.
+	pane:   u64,
+	/// Where the press started (viewport px).
+	start:  [f32; 2],
+	/// Where the pointer is (viewport px).
+	at:     [f32; 2],
+	/// Past the threshold: the card follows the pointer.
+	lifted: bool,
+	/// Its place in the hand.
+	from:   usize,
+	/// The place it would drop into.
+	to:     usize,
+	/// The places of its stack in the hand.
+	stack:  Range<usize>,
 }
 
 /// The pile, the hand and the faces.
@@ -413,6 +464,8 @@ pub struct View {
 	selected: Option<u64>,
 	/// The hand's cards, in deck order.
 	cards:    Vec<Card>,
+	/// A card of the hand pressed or held.
+	hold:     Option<Hold>,
 	/// The hand's measurements.
 	geometry: Geometry,
 	/// Each parked pane's face.
@@ -587,6 +640,7 @@ pub fn close(app: &mut Tern) {
 	if !app.park.open {
 		return;
 	}
+	put_back(app);
 	app.park.open = false;
 	ease(app);
 	if app.park.pos == 0.0 {
@@ -637,6 +691,7 @@ fn ease(app: &mut Tern) {
 
 /// Back at rest: drops the hand's cards.
 fn closed(app: &mut Tern) {
+	put_back(app);
 	app.park.motion = Motion::Still;
 	app.park.pos = 0.0;
 	for card in std::mem::take(&mut app.park.cards) {
@@ -660,7 +715,7 @@ fn apply(app: &mut Tern) {
 	ui.style(park.away).set(P::Opacity, p);
 	for card in &park.cards {
 		ui.style(card.node)
-			.set(P::Transform, card.from.at(card.rest, p));
+			.set(P::Transform, card.from.at(card.rest.turn, p));
 	}
 }
 
@@ -793,12 +848,16 @@ fn sync_cards(app: &mut Tern) {
 		let Some(look) = s.pane(card.pane).map(|p| Look::of(s, p)) else {
 			continue;
 		};
-		let lift = if i >= quiet { CALL_LIFT } else { 0.0 };
-		let left = g.stage.x + x - cw / 2.0;
-		let top = g.stage.y + g.stage.h - BOTTOM - ch + drop - lift;
+		card.calling = i >= quiet;
+		let lift = if card.calling { CALL_LIFT } else { 0.0 };
+		let rest = Rest {
+			left: g.stage.x + x - cw / 2.0,
+			top: g.stage.y + g.stage.h - BOTTOM - ch + drop - lift,
+			turn,
+		};
 		// The card's bottom center at rest, which it turns and scales about.
-		let base = [g.origin[0] + left + cw / 2.0, g.origin[1] + top + ch];
-		card.rest = turn;
+		let base = [g.origin[0] + rest.left + cw / 2.0, g.origin[1] + rest.top + ch];
+		card.rest = rest;
 		card.from = pile::spot(app, card.pane).map_or(
 			Flight { by: [0.0, ch + BOTTOM], turn, scale: 1.0 },
 			|(at, angle, width)| Flight {
@@ -808,14 +867,12 @@ fn sync_cards(app: &mut Tern) {
 			},
 		);
 		let ui = &mut app.ui;
-		#[expect(clippy::cast_possible_wrap, clippy::cast_possible_truncation, reason = "a handful")]
-		let z = i as i32;
 		ui.style(card.node)
-			.set(P::Left, left)
-			.set(P::Top, top)
+			.set(P::Left, rest.left)
+			.set(P::Top, rest.top)
 			.set(P::Transform, card.from.at(turn, p))
-			.set(P::ZIndex, z);
-		ui.toggle_class(card.node, "calling", i >= quiet);
+			.set(P::ZIndex, stacking(i));
+		ui.toggle_class(card.node, "calling", card.calling);
 		if card.look.as_ref() != Some(&look) {
 			fill(ui, card.parts, &look, card.look.as_ref());
 			let label = format!("{} · {}", look.label, look.status);
@@ -829,7 +886,9 @@ fn sync_cards(app: &mut Tern) {
 	if app.park.selected.is_none_or(|p| !order.contains(&p)) {
 		app.park.selected = order.first().copied();
 	}
+	keep_hold(app);
 	mark_selected(app);
+	show_held(app);
 }
 
 /// Mounts pane `pane`'s card into the hand.
@@ -838,6 +897,12 @@ fn mount_card(app: &mut Tern, pane: u64) -> Card {
 	let ui = &mut app.ui;
 	let node = ui!(ui, row =>
 		<div class="pk-hc" role="option" aria-selected="false"
+			on:pointerdown={move |app: &mut Tern, ev| press(app, pane, ev)}
+			on:pointermove={follow}
+			on:pointerup={|app: &mut Tern, _| drop_held(app)}
+			on:pointercancel={|app: &mut Tern, _| {
+				put_back(app);
+			}}
 			on:click={move |app: &mut Tern, ev: &mut Event| {
 				if ev.button == PointerButton::Primary {
 					ev.stop();
@@ -848,7 +913,21 @@ fn mount_card(app: &mut Tern, pane: u64) -> Card {
 	.root;
 	let parts = mount_parts(ui, node);
 	let from = Flight { by: [0.0; 2], turn: 0.0, scale: 1.0 };
-	Card { pane, node, parts, look: None, turn: Turn::default(), rest: 0.0, from }
+	Card {
+		pane,
+		node,
+		parts,
+		look: None,
+		turn: Turn::default(),
+		rest: Rest::default(),
+		calling: false,
+		from,
+	}
+}
+
+/// The stacking order of a card `at` deep in the hand.
+fn stacking(at: usize) -> i32 {
+	i32::try_from(at).unwrap_or(i32::MAX)
 }
 
 /// Marks the selected card, which turns over to its back; the others turn
@@ -863,10 +942,177 @@ fn mark_selected(app: &mut Tern) {
 		park.turning |= card.turn.set(sel, now, jump);
 		ui.toggle_class(card.node, "sel", sel);
 		ui.set_attr(card.node, "aria-selected", if sel { "true" } else { "false" });
-		#[expect(clippy::cast_possible_wrap, clippy::cast_possible_truncation, reason = "a handful")]
-		let z = if sel { n as i32 } else { i as i32 };
-		ui.style(card.node).set(P::ZIndex, z);
+		ui.style(card.node)
+			.set(P::ZIndex, stacking(if sel { n } else { i }));
 	}
+}
+
+// ------------------------------------------------------------ rearranging
+
+/// A primary press on pane `pane`'s card in the open hand at rest arms a
+/// drag along its stack ([`follow`]); one that never moves stays a click,
+/// which deals the card.
+fn press(app: &mut Tern, pane: u64, ev: &Event) {
+	put_back(app);
+	if ev.button != PointerButton::Primary || !app.park.open || app.park.moving() {
+		return;
+	}
+	let cards = &app.park.cards;
+	let Some(from) = cards.iter().position(|c| c.pane == pane) else {
+		return;
+	};
+	let node = cards[from].node;
+	let stack = stack_of(cards, from);
+	app.ui.set_pointer_capture(node);
+	let start = [ev.x, ev.y];
+	app.park.hold = Some(Hold { pane, start, at: start, lifted: false, from, to: from, stack });
+}
+
+/// The places in the hand of card `i`'s stack among `cards`.
+fn stack_of(cards: &[Card], i: usize) -> Range<usize> {
+	let quiet = cards.iter().take_while(|c| !c.calling).count();
+	if i < quiet {
+		0..quiet
+	} else {
+		quiet..cards.len()
+	}
+}
+
+/// The pointer moves with a card of the hand pressed: past the pane drag's
+/// threshold the card lifts, then follows it.
+fn follow(app: &mut Tern, ev: &mut Event) {
+	let Some(hold) = app.park.hold.as_mut() else {
+		return;
+	};
+	hold.at = [ev.x, ev.y];
+	if !hold.lifted {
+		if (ev.x - hold.start[0]).hypot(ev.y - hold.start[1]) < panedrag::THRESHOLD {
+			return;
+		}
+		hold.lifted = true;
+		// A drag, so the release deals nothing.
+		app.ui.deny_click();
+		if let Some(card) = app.park.cards.get(hold.from) {
+			app.ui.add_class(card.node, "held");
+		}
+	}
+	ev.stop();
+	show_held(app);
+}
+
+/// Shows the held card where the pointer took it, over the hand, and the
+/// cards of its stack it passed in the places they make for it: each in
+/// its neighbor's toward the held card's place.
+fn show_held(app: &mut Tern) {
+	let Tern { ui, park, .. } = app;
+	let Some(hold) = park.hold.as_mut().filter(|h| h.lifted) else {
+		return;
+	};
+	let cards = &park.cards;
+	let Some(held) = cards.get(hold.from) else {
+		return;
+	};
+	let (dx, dy) = (hold.at[0] - hold.start[0], hold.at[1] - hold.start[1]);
+	ui.style(held.node)
+		.set(P::Transform, vec![TransformFn::translate(dx, dy), TransformFn::rotate(held.rest.turn)])
+		.set(P::ZIndex, stacking(cards.len() + 1));
+	// Cards are as wide as each other: past a neighbor's left edge is past
+	// its middle.
+	let left = held.rest.left + dx;
+	let after = cards[hold.from + 1..hold.stack.end]
+		.iter()
+		.take_while(|c| left > c.rest.left)
+		.count();
+	let before = cards[hold.stack.start..hold.from]
+		.iter()
+		.rev()
+		.take_while(|c| left < c.rest.left)
+		.count();
+	let to = hold.from + after - before;
+	if to == hold.to {
+		return;
+	}
+	hold.to = to;
+	let (from, n) = (hold.from, cards.len());
+	for j in hold.stack.clone().filter(|&j| j != from) {
+		let at = if from < j && j <= to {
+			j - 1
+		} else if to <= j && j < from {
+			j + 1
+		} else {
+			j
+		};
+		let card = &cards[j];
+		cards[at].rest.show(ui, card.node);
+		let sel = park.selected == Some(card.pane);
+		ui.style(card.node)
+			.set(P::ZIndex, stacking(if sel { n } else { at }));
+	}
+}
+
+/// The press ends: a held card drops into the place it shows in, the deck
+/// taking the new order, and eases there from where it was let go.
+fn drop_held(app: &mut Tern) {
+	let Some(hold) = app.park.hold.take() else {
+		return;
+	};
+	if !hold.lifted {
+		// A click: it deals the card.
+		return;
+	}
+	if let Some(card) = app.park.cards.get(hold.from) {
+		app.ui.remove_class(card.node, "held");
+	}
+	let moved = hold.to != hold.from
+		&& app
+			.session
+			.move_parked(hold.pane, hold.to - hold.stack.start);
+	if moved {
+		app.render();
+	} else {
+		settle(app, &hold);
+	}
+}
+
+/// Esc, a lost pointer or the hand going: a held card goes back to its
+/// place and the cards it passed to theirs. False when none was held (an
+/// unmoved press is forgotten too, and stays a click).
+fn put_back(app: &mut Tern) -> bool {
+	let Some(hold) = app.park.hold.take() else {
+		return false;
+	};
+	if hold.lifted {
+		settle(app, &hold);
+	}
+	hold.lifted
+}
+
+/// Shows `hold`'s stack at rest in deck order, the held card easing back
+/// from the pointer.
+fn settle(app: &mut Tern, hold: &Hold) {
+	let Tern { ui, park, .. } = app;
+	for card in park.cards.get(hold.stack.clone()).unwrap_or_default() {
+		ui.remove_class(card.node, "held");
+		card.rest.show(ui, card.node);
+	}
+	mark_selected(app);
+}
+
+/// After the hand's cards synced: a press follows its card to its place in
+/// the new order, the cards it passed shown back in theirs (the sync put
+/// them there), and ends when the card left the hand.
+fn keep_hold(app: &mut Tern) {
+	let Some(hold) = app.park.hold.as_mut() else {
+		return;
+	};
+	let cards = &app.park.cards;
+	let Some(from) = cards.iter().position(|c| c.pane == hold.pane) else {
+		app.park.hold = None;
+		return;
+	};
+	hold.from = from;
+	hold.to = from;
+	hold.stack = stack_of(cards, from);
 }
 
 /// Moves the selection `by` cards, stopping at the ends.
@@ -894,6 +1140,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		return;
 	}
 	match key {
+		Key::Escape if put_back(app) => {},
 		Key::Left => step(app, -1),
 		Key::Right => step(app, 1),
 		Key::Home => step(app, isize::MIN),
@@ -1315,6 +1562,70 @@ mod tests {
 		}
 		let face = app.ui.query_all(".pk-card .pk-c").expect("parses")[0];
 		assert!(app.ui.has_class(face, "over"), "turned over to its title");
+	}
+
+	/// A card of the hand dragged past its neighbor takes that place in the
+	/// deck and its press deals nothing; Esc puts a held card back, the hand
+	/// staying open.
+	#[test]
+	fn a_card_dragged_along_the_hand_takes_the_place_it_is_dropped_in() {
+		use stencil_ui::{InputEvent, Modifiers, Pointer};
+
+		use crate::view::commands::Command;
+
+		let (mut app, ..) = split_app();
+		for _ in 0..2 {
+			Command::SplitRight.run(&mut app);
+			app.render();
+		}
+		for _ in 0..3 {
+			Command::ParkPane.run(&mut app);
+		}
+		let tab = leaves(&app);
+		let deck = |app: &Tern| app.session.park().cards().collect::<Vec<_>>();
+		let [a, b, c] = deck(&app)[..] else {
+			panic!("three cards");
+		};
+		show(&mut app, true);
+		// The cards ease from the pile into their places.
+		app.ui.update(2000.0);
+		app.ui.update(3000.0);
+		let rect = |app: &mut Tern, pane: u64| {
+			let card = app.park.cards.iter().find(|c| c.pane == pane);
+			let node = card.expect("in the hand").node;
+			app.ui.rect(node)
+		};
+		let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
+		let input = |app: &mut Tern, ev| Ui::handle_input(app, |app: &mut Tern| &mut app.ui, ev);
+		// Drags `pane`'s card right, just past `past`'s left edge.
+		let drag = |app: &mut Tern, pane: u64, past: u64| {
+			let (r, to) = (rect(app, pane), rect(app, past));
+			let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+			input(app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+			input(app, InputEvent::PointerMove { x: x + to.x - r.x + 10.0, y, pointer, mods });
+			(x + to.x - r.x + 10.0, y)
+		};
+
+		let (x, y) = drag(&mut app, a, b);
+		input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+		app.render();
+		assert_eq!(deck(&app), [b, a, c]);
+		assert!(app.park.open, "the press dealt nothing");
+		assert_eq!(leaves(&app), tab);
+		app.ui.update(4000.0);
+		app.ui.update(5000.0);
+
+		let (x, y) = drag(&mut app, a, c);
+		Ui::handle_input(&mut app, |app: &mut Tern| &mut app.ui, InputEvent::KeyDown {
+			key: Key::Escape,
+			mods,
+			repeat: false,
+			physical: Default::default(),
+		});
+		input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+		app.render();
+		assert_eq!(deck(&app), [b, a, c], "Esc put it back");
+		assert!(app.park.open, "and kept the hand");
 	}
 
 	/// A card pressed and moved sideways slides the pile along the edge,
