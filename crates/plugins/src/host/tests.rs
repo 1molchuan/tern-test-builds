@@ -351,6 +351,50 @@ fn undefined_declarations_fail_the_plugin() {
 }
 
 #[test]
+fn a_block_opens_its_surface_in_its_font() {
+	let tmp = tempfile::tempdir().unwrap();
+	let plugins = tmp.path().join("plugins");
+	let blocks = "[[blocks]]\nid = \"dash\"\ntitle = \"Dash\"\n";
+	let define = |font: &str| {
+		format!(
+			r#"tern.block.define("dash", {{
+				font = "{font}",
+				init = function() return {{}} end,
+				view = function()
+					return {{ main = tern.ui.col({{ tern.ui.node("text", {{ text = "hi" }}) }}) }}
+				end,
+			}})"#
+		)
+	};
+	plugin(&plugins, "dash", blocks, &define("sans"));
+	plugin(&plugins, "serif", blocks, &define("serif"));
+	let rt = runtime(&plugins, &tmp.path().join("data"));
+	ready(&rt, "dash");
+	let failed = rt
+		.catalog()
+		.plugins
+		.iter()
+		.find(|e| e.id == "serif")
+		.map(|e| e.status.clone());
+	assert!(
+		matches!(&failed, Some(Status::Failed(e)) if e.contains("unknown font \"serif\"")),
+		"{failed:?}"
+	);
+
+	let launch = BlockLaunch { kind: "dash.dash".into(), ..BlockLaunch::default() };
+	let _link = rt.start_block(5, &launch, 80, 24).expect("starts");
+	let outs = collect(&rt, Duration::from_secs(5), |o| bytes(o, 5).contains("tsp;f;"));
+	let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+	screen.feed(bytes(&outs, 5).as_bytes());
+	let surface = screen
+		.surfaces()
+		.iter()
+		.find(|s| s.is_open())
+		.expect("the block's surface");
+	assert_eq!(surface.font(), stencil_term::SurfaceFont::Sans);
+}
+
+#[test]
 fn a_block_opts_into_native_editing_and_hears_its_edits() {
 	let tmp = tempfile::tempdir().unwrap();
 	let plugins = tmp.path().join("plugins");

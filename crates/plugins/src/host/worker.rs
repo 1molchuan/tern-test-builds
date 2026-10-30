@@ -189,6 +189,7 @@ fn install(lua: &Lua, tern: &Table, host: &Rc<HostState>) -> mlua::Result<()> {
 			}
 			require_functions("tern.block.define", &id, &def, &["init", "view"])?;
 			block_features(&id, &def)?;
+			block_font(&id, &def)?;
 			h.blocks.borrow_mut().insert(id, def);
 			Ok(())
 		})?,
@@ -290,6 +291,25 @@ fn block_features(id: &str, def: &Table) -> mlua::Result<Vec<&'static str>> {
 		}
 	}
 	Ok(out)
+}
+
+/// The face block `id`'s surface opens in with `def.font` (of
+/// [`block::FONTS`]); `None` without one, an error on another value.
+fn block_font(id: &str, def: &Table) -> mlua::Result<Option<&'static str>> {
+	let Some(name) = def.get::<Option<String>>("font")? else {
+		return Ok(None);
+	};
+	block::FONTS
+		.iter()
+		.find(|f| **f == name)
+		.copied()
+		.map(Some)
+		.ok_or_else(|| {
+			mlua::Error::runtime(format!(
+				"tern.block.define: {id}: unknown font {name:?} ({})",
+				block::FONTS.join(", ")
+			))
+		})
 }
 
 /// A `cx` whose `toast`/`open`/`copy` reach windows.
@@ -741,9 +761,11 @@ impl Worker {
 			.as_ref()
 			.and_then(|def| block_features(&id, def).ok())
 			.unwrap_or_default();
-		self
-			.out
-			.push(Out::PaneBytes { pane, bytes: block::start(&self.plugin, &id, &title, &features) });
+		let font = def
+			.as_ref()
+			.and_then(|def| block_font(&id, def).ok().flatten());
+		let bytes = block::start(&self.plugin, &id, &title, &features, font);
+		self.out.push(Out::PaneBytes { pane, bytes });
 		let Some(def) = def else {
 			self.end_block(pane, 1, Some(&format!("no block type {kind} on this host")));
 			return;

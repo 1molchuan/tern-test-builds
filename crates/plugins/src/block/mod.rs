@@ -24,6 +24,10 @@ pub(crate) const SURFACE: &str = "p";
 /// sends its editors `edit` events, and ⌃Z/⌘Z as `undo`.
 pub(crate) const FEATURES: [&str; 2] = ["edit", "undo"];
 
+/// Faces a block type's surface may open in (`def.font`, the `o` `font`):
+/// `sans` sets people's text in the UI face, machine strings stay mono.
+pub(crate) const FONTS: [&str; 2] = ["mono", "sans"];
+
 /// Largest message body before chunking (the protocol's default `apc`).
 const APC_LIMIT: usize = 65_536;
 
@@ -57,18 +61,27 @@ fn message(out: &mut Vec<u8>, verb: &str, params: &str, chunk_id: &str, body: &[
 }
 
 /// What a block sends when it starts: the hello query naming `plugin` and
-/// open of its screen surface.
-pub(crate) fn start(plugin: &str, block: &str, title: &str, features: &[&str]) -> Vec<u8> {
+/// open of its screen surface (in `font`, of [`FONTS`]; mono when `None`).
+pub(crate) fn start(
+	plugin: &str,
+	block: &str,
+	title: &str,
+	features: &[&str],
+	font: Option<&str>,
+) -> Vec<u8> {
 	let mut out = Vec::new();
 	let hello = json!({"q": "hello", "v": [1], "app": plugin, "features": features});
 	message(&mut out, "q", "", "", hello.to_string().as_bytes());
 	out.extend_from_slice(b"\x1b[>9u");
-	let open = json!({
+	let mut open = json!({
 		"id": SURFACE,
 		"mode": "screen",
 		"title": title,
 		"role": format!("plugin.{plugin}.{block}"),
 	});
+	if let Some(font) = font {
+		open["font"] = font.into();
+	}
 	message(&mut out, "o", "", "", open.to_string().as_bytes());
 	out
 }
@@ -137,7 +150,7 @@ mod tests {
 
 	#[test]
 	fn messages_and_chunks() {
-		let start = String::from_utf8(start("hello", "counter", "Counter", &[])).unwrap();
+		let start = String::from_utf8(start("hello", "counter", "Counter", &[], None)).unwrap();
 		assert!(start.starts_with("\x1b_tsp;q;{"), "{start}");
 		assert!(start.contains("\"q\":\"hello\"") && start.contains("\"app\":\"hello\""), "{start}");
 		assert!(start.contains("\x1b[>9u\x1b_tsp;o;"), "{start}");
@@ -195,7 +208,7 @@ mod tests {
 			.position(|w| w == marker.as_bytes())
 			.expect("the marker");
 		let text = format!("{}{marker}", ".".repeat(APC_LIMIT - at));
-		let mut out = start("hello", "counter", "Counter", &[]);
+		let mut out = start("hello", "counter", "Counter", &[], None);
 		frame(&mut out, 1, add(text.clone()));
 		let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
 		screen.feed(&out);

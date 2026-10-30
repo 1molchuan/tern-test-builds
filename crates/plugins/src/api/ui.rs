@@ -8,7 +8,7 @@ use std::path::Path;
 use mlua::{FromLuaMulti, Lua, MaybeSend, Table, Value};
 use serde_json::{Map, Value as Json};
 use stencil_lens::build::{
-	self, Align, Cell, Col, Diag, Item, Node, NodeExt, Severity, Span, TreeNode, Truncate,
+	self, Align, Cell, Col, Diag, Item, Node, NodeExt, Row, Severity, Span, Stat, TreeNode, Truncate,
 };
 
 use crate::api::json::{from_json, to_json};
@@ -34,8 +34,24 @@ pub(super) fn install(lua: &Lua, tern: &Table) -> mlua::Result<()> {
 	add(lua, &ui, "col", |c: Value| Ok(build::col(nodes("col", "children", &c)?)))?;
 	add(lua, &ui, "lines", |c: Value| Ok(build::lines(nodes("lines", "children", &c)?)))?;
 	add(lua, &ui, "row", |c: Value| Ok(build::row(nodes("row", "children", &c)?)))?;
-	add(lua, &ui, "card", |(head, c): (Value, Value)| {
-		Ok(build::card(spans("card", "head", &head)?, nodes("card", "children", &c)?))
+	add(lua, &ui, "card", |(head, c, props): (Value, Value, Value)| {
+		let mut out = build::card(spans("card", "head", &head)?, nodes("card", "children", &c)?);
+		let meta = if props.is_nil() {
+			Vec::new()
+		} else {
+			let p = Fields::new("card", "props", &props)?;
+			p.get("icon", opt_string)?;
+			p.get("end", opt_string)?;
+			p.get("meta", spans)?
+		};
+		for (k, v) in props_arg("card", "props", &props)? {
+			out = out.prop(&k, v);
+		}
+		if !meta.is_empty() {
+			// One span or a string reads as a span list, as `head` does.
+			out = out.prop("meta", Json::Array(meta));
+		}
+		Ok(out)
 	})?;
 	add(lua, &ui, "section", |(head, c): (Value, Value)| {
 		Ok(build::section(spans("section", "head", &head)?, nodes("section", "children", &c)?))
@@ -46,6 +62,31 @@ pub(super) fn install(lua: &Lua, tern: &Table) -> mlua::Result<()> {
 			string("badge", "t", &t)?,
 			&opt_string("badge", "tone", &tone)?.unwrap_or_default(),
 		))
+	})?;
+	add(lua, &ui, "button", |(text, props): (Value, Value)| {
+		let mut out = build::button(opt_string("button", "text", &text)?.unwrap_or_default());
+		if !props.is_nil() {
+			let p = Fields::new("button", "props", &props)?;
+			p.get("icon", opt_string)?;
+			p.get("keys", strings)?;
+			p.get("variant", |f, arg, v| {
+				one_of(f, arg, v, &["default", "primary", "quiet", "danger"])
+			})?;
+			p.get("size", |f, arg, v| one_of(f, arg, v, &["md", "sm"]))?;
+			p.get("on", flag)?;
+			p.get("busy", flag)?;
+			p.get("disabled", |f, arg, v| match v {
+				Value::Nil | Value::Boolean(_) | Value::String(_) => Ok(()),
+				_ => Err(bad(f, arg, "a boolean or a reason string", v)),
+			})?;
+		}
+		for (k, v) in props_arg("button", "props", &props)? {
+			out = out.prop(&k, v);
+		}
+		Ok(out)
+	})?;
+	add(lua, &ui, "stats", |items: Value| {
+		Ok(build::stats(seq("stats", "items", &items, |arg, v| stat("stats", arg, v))?))
 	})?;
 	add(lua, &ui, "kv", |items: Value| {
 		let items = seq("kv", "items", &items, |arg, item| pair("kv", arg, item, spans, spans))?;
@@ -62,12 +103,28 @@ pub(super) fn install(lua: &Lua, tern: &Table) -> mlua::Result<()> {
 		})?;
 		Ok(cell_json(meter_parts_cell(&parts)))
 	})?;
-	add(lua, &ui, "table", |(cols, rows): (Value, Value)| {
+	add(lua, &ui, "table", |(cols, rows, opts): (Value, Value, Value)| {
 		let cols = seq("table", "cols", &cols, |arg, c| col("table", arg, c))?;
-		let rows = seq("table", "rows", &rows, |arg, row| {
-			seq("table", arg, row, |arg, c| cell("table", arg, c))
+		let mut index = 0;
+		let rows = seq("table", "rows", &rows, |arg, r| {
+			index += 1;
+			row("table", arg, index - 1, r)
 		})?;
-		Ok(table(cols, rows))
+		let mut out = table(cols, rows);
+		if !opts.is_nil() {
+			let o = Fields::new("table", "opts", &opts)?;
+			if o.get("selectable", flag)? {
+				out = out.prop("selectable", true);
+			}
+			if let Some(selected) = o.get("selected", opt_string)? {
+				out = out.prop("selected", selected);
+			}
+			let empty = o.get("empty", spans)?;
+			if !empty.is_empty() {
+				out = out.prop("empty", empty);
+			}
+		}
+		Ok(out)
 	})?;
 	add(lua, &ui, "tree", |nodes: Value| {
 		Ok(build::tree(seq("tree", "nodes", &nodes, |arg, n| tree_node("tree", arg, n))?))
@@ -177,17 +234,21 @@ fn node(kind: String, props: Map<String, Json>, children: Vec<Node>) -> Node {
 /// replaces it.
 const COL: &str = "c";
 
-/// [`build::table`] over columns with runtime ids. `Col::id` is
+/// [`build::table_rows`] over columns with runtime ids. `Col::id` is
 /// `&'static str`, so each column is built alone under [`COL`] and its
-/// header and cells are put into the frame of a column-less table under
-/// its own id (a later column with the same id wins, as in `build::table`).
-fn table(cols: Vec<(String, Col)>, rows: Vec<Vec<Cell>>) -> Node {
-	let mut out = build::table(Vec::new(), vec![Vec::<Cell>::new(); rows.len()]);
-	let mut rows: Vec<_> = rows.into_iter().map(Vec::into_iter).collect();
+/// header and cells are put into the frame of a column-less table of the
+/// rows (their ids and fields) under its own id (a later column with the
+/// same id wins, as in `build::table`).
+fn table(cols: Vec<(String, Col)>, mut rows: Vec<Row>) -> Node {
+	let mut by_row: Vec<_> = rows
+		.iter_mut()
+		.map(|r| std::mem::take(&mut r.cells).into_iter())
+		.collect();
+	let mut out = build::table_rows(Vec::new(), rows);
 	let mut heads = Vec::with_capacity(cols.len());
-	let mut cells = vec![Map::new(); rows.len()];
+	let mut cells = vec![Map::new(); by_row.len()];
 	for (id, col) in cols {
-		let column: Vec<Vec<Cell>> = rows
+		let column: Vec<Vec<Cell>> = by_row
 			.iter_mut()
 			.map(|r| r.next().into_iter().collect())
 			.collect();
@@ -441,18 +502,143 @@ fn props_arg(f: &str, arg: &str, v: &Value) -> mlua::Result<Map<String, Json>> {
 	}
 }
 
+/// String `v` when it is one of `names`, `None` when nil.
+fn one_of(f: &str, arg: &str, v: &Value, names: &[&str]) -> mlua::Result<Option<String>> {
+	let Some(s) = opt_string(f, arg, v)? else {
+		return Ok(None);
+	};
+	if names.contains(&s.as_str()) {
+		Ok(Some(s))
+	} else {
+		Err(err(f, format!("{arg}: expected one of {}, got {s:?}", names.join(", "))))
+	}
+}
+
+/// A stat tile `{label, value, sub?, tone?, title?}`.
+fn stat(f: &str, arg: &str, v: &Value) -> mlua::Result<Stat> {
+	let s = Fields::new(f, arg, v)?;
+	Ok(Stat {
+		label: s.get("label", spans)?,
+		value: s.get("value", spans)?,
+		sub:   s.get("sub", spans)?,
+		tone:  s.get("tone", opt_string)?.unwrap_or_default(),
+		title: s.get("title", opt_string)?.unwrap_or_default(),
+	})
+}
+
 /// Labeled values `{{label, value}, …}`.
 fn series_arg(f: &str, v: &Value) -> mlua::Result<Vec<(String, f64)>> {
 	seq(f, "series", v, |arg, p| pair(f, arg, p, string, number))
 }
 
-/// A table cell: a span list, or a `meter_cell`/`meter_parts_cell` value
-/// (`{meter = {value, thresholds?, tone?}}` or `{meter = {parts, tone?}}`).
+/// A table row: a list of cells (its id is `r<index>`, from 0), or `{id,
+/// cells, disabled?, menu?, title?}`.
+fn row(f: &str, arg: &str, index: usize, v: &Value) -> mlua::Result<Row> {
+	let cells = |f: &str, arg: &str, v: &Value| seq(f, arg, v, |arg, c| cell(f, arg, c));
+	if let Value::Table(t) = v
+		&& !t.raw_get::<Value>("cells")?.is_nil()
+	{
+		let r = Fields::new(f, arg, v)?;
+		return Ok(Row {
+			id:       r.get("id", string)?,
+			cells:    r.get("cells", cells)?,
+			disabled: r.get("disabled", disabled)?,
+			menu:     r.get("menu", strings)?,
+			title:    r.get("title", opt_string)?,
+		});
+	}
+	Ok(Row::new(format!("r{index}"), cells(f, arg, v)?))
+}
+
+/// A `disabled` field: `Some("")` for true, `Some(reason)` for a reason
+/// string, `None` when nil or false.
+fn disabled(f: &str, arg: &str, v: &Value) -> mlua::Result<Option<String>> {
+	match v {
+		Value::Nil | Value::Boolean(false) => Ok(None),
+		Value::Boolean(true) => Ok(Some(String::new())),
+		Value::String(_) => string(f, arg, v).map(Some),
+		_ => Err(bad(f, arg, "a boolean or a reason string", v)),
+	}
+}
+
+/// `cell` with tooltip `title`, when given.
+fn titled(cell: Cell, title: Option<String>) -> Cell {
+	match title {
+		Some(title) => cell.title(title),
+		None => cell,
+	}
+}
+
+/// `cell` in tone `tone`, when given.
+fn toned(cell: Cell, tone: Option<String>) -> Cell {
+	match tone {
+		Some(tone) => cell.tone(&tone),
+		None => cell,
+	}
+}
+
+/// A table cell: a span list; a `meter_cell`/`meter_parts_cell` value
+/// (`{meter = {value, thresholds?, tone?}}` or `{meter = {parts, tone?}}`);
+/// a text cell `{text, icon?, dot?, tone?, title?}`; a badge `{badge =
+/// {text, tone?, title?}}`; a button `{button = {text, act, icon?, keys?,
+/// variant?, disabled?}}`; or a sparkline `{spark = {values, tone?, min?,
+/// max?, title?}}`.
 fn cell(f: &str, arg: &str, v: &Value) -> mlua::Result<Cell> {
-	let meter = match v {
-		Value::Table(t) => t.get::<Value>("meter")?,
-		_ => Value::Nil,
+	let Value::Table(t) = v else {
+		return Ok(spans(f, arg, v)?.into());
 	};
+	let badge = t.get::<Value>("badge")?;
+	if !badge.is_nil() {
+		let at = format!("{arg}.badge");
+		let b = Fields::new(f, &at, &badge)?;
+		let tone = b.get("tone", opt_string)?.unwrap_or_default();
+		let cell = build::badge_cell(b.get("text", string)?, &tone);
+		return Ok(titled(cell, b.get("title", opt_string)?));
+	}
+	let button = t.get::<Value>("button")?;
+	if !button.is_nil() {
+		let at = format!("{arg}.button");
+		let b = Fields::new(f, &at, &button)?;
+		let mut cell = build::button_cell(b.get("text", string)?, &b.get("act", string)?);
+		if let Some(icon) = b.get("icon", opt_string)? {
+			cell = cell.icon(&icon);
+		}
+		let keys = b.get("keys", strings)?;
+		if !keys.is_empty() {
+			cell = cell.keys(&keys.iter().map(String::as_str).collect::<Vec<_>>());
+		}
+		let variants = ["default", "primary", "quiet", "danger"];
+		if let Some(variant) = b.get("variant", |f, arg, v| one_of(f, arg, v, &variants))? {
+			cell = cell.variant(&variant);
+		}
+		if let Some(reason) = b.get("disabled", disabled)? {
+			cell = cell.disabled(&reason);
+		}
+		return Ok(cell);
+	}
+	let spark = t.get::<Value>("spark")?;
+	if !spark.is_nil() {
+		let at = format!("{arg}.spark");
+		let s = Fields::new(f, &at, &spark)?;
+		let values = s.get("values", |f, arg, v| seq(f, arg, v, |arg, n| number(f, arg, n)))?;
+		let range = |k| s.get(k, |f, arg, v| opt(f, arg, v, number));
+		let cell = build::spark_cell(&values).range(range("min")?, range("max")?);
+		let cell = toned(cell, s.get("tone", opt_string)?);
+		return Ok(titled(cell, s.get("title", opt_string)?));
+	}
+	if !t.get::<Value>("text")?.is_nil() {
+		let c = Fields::new(f, arg, v)?;
+		let mut cell = build::text_cell(c.get("text", spans)?);
+		if let Some(icon) = c.get("icon", opt_string)? {
+			cell = cell.icon(&icon);
+		}
+		if let Some(dot) = c.get("dot", opt_string)? {
+			cell = cell.dot(&dot);
+		}
+		let cell = toned(cell, c.get("tone", opt_string)?);
+		return Ok(titled(cell, c.get("title", opt_string)?));
+	}
+	let meter = t.get::<Value>("meter")?;
 	if meter.is_nil() {
 		return Ok(spans(f, arg, v)?.into());
 	}
@@ -475,14 +661,11 @@ fn cell(f: &str, arg: &str, v: &Value) -> mlua::Result<Cell> {
 		})?;
 		meter_parts_cell(&parts)
 	};
-	Ok(match m.get("tone", opt_string)? {
-		Some(tone) => cell.tone(&tone),
-		None => cell,
-	})
+	Ok(toned(cell, m.get("tone", opt_string)?))
 }
 
-/// A table column `{id, head, align?, priority?, grow?, truncate?}`, its id
-/// apart.
+/// A table column `{id, head, align?, priority?, grow?, truncate?, mono?}`,
+/// its id apart.
 fn col(f: &str, arg: &str, v: &Value) -> mlua::Result<(String, Col)> {
 	let c = Fields::new(f, arg, v)?;
 	let col = Col {
@@ -496,6 +679,7 @@ fn col(f: &str, arg: &str, v: &Value) -> mlua::Result<(String, Col)> {
 			.get("grow", |f, arg, v| opt(f, arg, v, number))?
 			.unwrap_or(0.0) as f32,
 		truncate: c.get("truncate", truncate)?,
+		mono:     c.get("mono", flag)?,
 	};
 	Ok((c.get("id", string)?, col))
 }
@@ -594,7 +778,7 @@ mod tests {
 	use mlua::{Lua, Value};
 	use serde_json::{Value as Json, json};
 	use stencil_lens::build::{
-		self, Align, Cell, Col, Diag, Item, NodeExt, Severity, TreeNode, Truncate, link, span,
+		self, Align, Cell, Col, Diag, Item, NodeExt, Row, Severity, TreeNode, Truncate, link, span,
 	};
 
 	use super::install;
@@ -733,6 +917,74 @@ mod tests {
 	}
 
 	#[test]
+	fn interactive_tables_with_row_ids_and_rich_cells() {
+		let lua = lua();
+		let src = "ui.table({
+			{id = 'name', head = 'Name', grow = 1},
+			{id = 'sha', head = 'Commit', mono = true},
+			{id = 'go', head = ''},
+		}, {
+			{id = 'a', cells = {
+				{text = 'api', dot = 'success', title = 'up'},
+				{badge = {text = 'ok', tone = 'success'}},
+				{button = {text = 'Deploy', act = 'deploy', variant = 'primary', keys = {'d'}}},
+			}, menu = {'restart'}, title = 'the API'},
+			{id = 'b', cells = {
+				{text = {ui.span('db', 'muted')}, icon = 'folder', tone = 'warning'},
+				{spark = {values = {1, 3, 2}, max = 4, tone = 'accent'}},
+				{button = {text = 'Wait', act = 'x', disabled = 'busy deploying'}},
+			}, disabled = true},
+			{'plain', 'x', 'y'},
+		}, {selectable = true, selected = 'a', empty = 'Nothing'})";
+		let cols = vec![
+			Col { grow: 1.0, ..Col::new("name", "Name") },
+			Col { mono: true, ..Col::new("sha", "Commit") },
+			Col::new("go", ""),
+		];
+		let rows = vec![
+			Row {
+				menu: vec!["restart".into()],
+				title: Some("the API".into()),
+				..Row::new("a", vec![
+					build::text_cell(vec![span("api", "")])
+						.dot("success")
+						.title("up"),
+					build::badge_cell("ok", "success"),
+					build::button_cell("Deploy", "deploy")
+						.keys(&["d"])
+						.variant("primary"),
+				])
+			},
+			Row {
+				disabled: Some(String::new()),
+				..Row::new("b", vec![
+					build::text_cell(vec![span("db", "muted")])
+						.icon("folder")
+						.tone("warning"),
+					build::spark_cell(&[1.0, 3.0, 2.0])
+						.range(None, Some(4.0))
+						.tone("accent"),
+					build::button_cell("Wait", "x").disabled("busy deploying"),
+				])
+			},
+			Row::new("r2", vec![
+				Cell::from(vec![span("plain", "")]),
+				vec![span("x", "")].into(),
+				vec![span("y", "")].into(),
+			]),
+		];
+		let want = build::table_rows(cols, rows)
+			.prop("selectable", true)
+			.prop("selected", "a")
+			.prop("empty", vec![span("Nothing", "")]);
+		same(&lua, src, want);
+		assert!(
+			fail(&lua, "ui.table({{id = 'a', head = 'A'}}, {{id = 'r', cells = {}, disabled = 1}})")
+				.contains("tern.ui.table: rows[1].disabled")
+		);
+	}
+
+	#[test]
 	fn trees_nest() {
 		let lua = lua();
 		let src = "ui.tree({
@@ -839,6 +1091,49 @@ mod tests {
 		same(&lua, "ui.spark({{'x', 3}})", build::spark(vec![("x".into(), 3.0)]));
 		same(&lua, "ui.ansi('\\27[31mred')", build::ansi("\x1b[31mred"));
 		same(&lua, "ui.overflow(7)", build::overflow(7));
+	}
+
+	#[test]
+	fn buttons_stats_and_card_props() {
+		let lua = lua();
+		same(&lua, "ui.button('Save')", json!({ "k": "button", "p": { "text": "Save" } }));
+		same(
+			&lua,
+			"ui.button('Run', {variant = 'primary', keys = {'r'}, actions = {click = 'run'}})",
+			json!({ "k": "button", "p": {
+				"text": "Run", "variant": "primary", "keys": ["r"], "actions": { "click": "run" },
+			} }),
+		);
+		same(
+			&lua,
+			"ui.button(nil, {icon = 'x', title = 'Close'})",
+			json!({
+				"k": "button", "p": { "text": "", "icon": "x", "title": "Close" },
+			}),
+		);
+		assert!(
+			fail(&lua, "ui.button('a', {variant = 'big'})")
+				.contains("tern.ui.button: props.variant: expected one of")
+		);
+		assert!(fail(&lua, "ui.button('a', {disabled = 1})").contains("props.disabled"));
+		same(
+			&lua,
+			"ui.stats({{label = 'Hits', value = 42, tone = 'success'}, {label = 'Miss', value = '3', \
+			 sub = 'today'}})",
+			json!({ "k": "stats", "p": { "items": [
+				{ "label": [span("Hits", "")], "value": [span("42", "")], "tone": "success" },
+				{ "label": [span("Miss", "")], "value": [span("3", "")], "sub": [span("today", "")] },
+			] } }),
+		);
+		assert!(fail(&lua, "ui.stats({{label = true}})").contains("tern.ui.stats: items[1].label"));
+		same(
+			&lua,
+			"ui.card('Jobs', {ui.button('Go')}, {icon = 'job', meta = '3 running', ['end'] = 'go'})",
+			build::card(vec![span("Jobs", "")], vec![build::button("Go")])
+				.prop("icon", "job")
+				.prop("end", "go")
+				.prop("meta", json!([span("3 running", "")])),
+		);
 	}
 
 	#[test]
