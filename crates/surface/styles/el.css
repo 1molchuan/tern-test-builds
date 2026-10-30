@@ -3,13 +3,20 @@
    - a label lays its control and text out on one line;
    - controls (`span.sf-el[aria-checked]`, which only the view sets): a checkbox like kit's
      `.cbx` (a 15px square, accent filled with a white check), a radio the matching circle with
-     a white dot; dimmed while disabled. Pointer-only: no focus ring, they never take focus. */
+     a white dot; dimmed while disabled. Pointer-only: no focus ring, they never take focus.
+     Labels and enabled controls show the pointing hand, as everything clickable does;
+   - a button is the `button` kind's default look (controls.css), `quiet`, `primary`, `danger`
+     and `sm` classes picking its variants. It has type specificity (`button:where(…)`, 0,0,1)
+     so that, coming after the theme's `button` reset (theme-geist theme.css), it beats it; any
+     program rule with a class still wins, and a program `button` rule by coming later;
+   - a table is the `table` kind's look: hairline rows, a small sans head, tabular numbers, rows
+     with actions tinting on hover. Zero specificity: any program rule wins. */
 
 label.sf-el {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	cursor: default;
+	cursor: pointer;
 }
 .sf-el[aria-checked] {
 	position: relative;
@@ -18,7 +25,7 @@ label.sf-el {
 	width: 15px;
 	height: 15px;
 	border-radius: 4px;
-	cursor: default;
+	cursor: pointer;
 	background: light-dark(var(--card), rgba(255, 255, 255, 0.04));
 	box-shadow:
 		inset 0 0 0 1px var(--l4),
@@ -79,4 +86,116 @@ label.sf-el {
 }
 .sf-el[aria-checked]:disabled {
 	opacity: 0.45;
+	cursor: default;
+}
+
+/* ---------- button: the `button` kind's look (controls.css .sf-button), by class */
+button:where(.sf-el) {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	height: 28px;
+	padding: 0 10px;
+	border: none;
+	border-radius: 8px;
+	font: 500 12.5px/1 var(--sans);
+	letter-spacing: -0.003em;
+	white-space: nowrap;
+	user-select: none;
+	-webkit-user-select: none;
+	color: var(--t2);
+	background: var(--chip-bg, var(--l1));
+	box-shadow: inset 0 0 0 1px var(--l2);
+	transition:
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease),
+		box-shadow 0.15s var(--ease),
+		transform 0.3s var(--ease);
+}
+/* in a column it keeps its width, as the `button` kind does */
+:where(.sf-col, .sf-card-body, .sf-section-body, .sf-ov-body) > button:where(.sf-el) {
+	align-self: flex-start;
+}
+button:where(.sf-el:hover) {
+	color: var(--t1);
+	background: var(--l2);
+}
+button:where(.sf-el:active) {
+	transform: scale(0.98);
+	transition-duration: 0s;
+}
+/* a region's own block spans the pane: it only tints (controls.css .sf-button) */
+:where(.sf-region) > button:where(.sf-el:active) {
+	transform: none;
+}
+button:where(.sf-el.sm) {
+	gap: 5px;
+	height: 22px;
+	padding: 0 8px;
+	border-radius: 6px;
+	font: 500 12px/1 var(--sans);
+}
+button:where(.sf-el.primary) {
+	color: var(--grad-ink);
+	background: var(--grad, var(--accent-fill));
+	box-shadow:
+		inset 0 1px 0 rgba(255, 255, 255, 0.18),
+		0 6px 16px -8px rgb(from var(--accent) r g b/80%);
+}
+button:where(.sf-el.primary:hover) {
+	box-shadow:
+		inset 0 0 0 1px var(--l3),
+		0 6px 16px -8px rgb(from var(--accent) r g b/80%);
+}
+button:where(.sf-el.quiet) {
+	background: transparent;
+	box-shadow: none;
+}
+button:where(.sf-el.quiet:hover) {
+	color: var(--t1);
+	background: var(--l1);
+}
+button:where(.sf-el.danger) {
+	color: var(--bad);
+	background: rgb(from var(--bad) r g b/8%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/22%);
+}
+button:where(.sf-el.danger:hover) {
+	background: rgb(from var(--bad) r g b/14%);
+}
+button:where(.sf-el[aria-disabled='true']) {
+	opacity: 0.45;
+	transform: none;
+	cursor: default;
+}
+
+/* ---------- table: the `table` kind's look (data.css .sf-tbl): hairline rows, a small sans head,
+   tabular numbers; a row with actions tints on hover. Zero specificity: any program rule wins. */
+:where(table.sf-el) {
+	border-collapse: collapse;
+	font-variant-numeric: tabular-nums;
+}
+:where(table.sf-el th) {
+	padding: 0 7px;
+	font: 500 11.5px/24px var(--sans);
+	letter-spacing: -0.003em;
+	text-align: left;
+	color: var(--t3);
+	box-shadow: inset 0 -1px 0 var(--l2);
+}
+:where(table.sf-el td) {
+	padding: 3px 7px;
+	box-shadow: inset 0 -1px 0 var(--l1);
+}
+:where(table.sf-el tr:last-child > td) {
+	box-shadow: none;
+}
+:where(table.sf-el tr.sf-act) {
+	cursor: pointer;
+	transition: background-color 0.15s var(--ease);
+}
+:where(table.sf-el tr.sf-act:hover) {
+	background-color: var(--l1);
+	transition: none;
 }

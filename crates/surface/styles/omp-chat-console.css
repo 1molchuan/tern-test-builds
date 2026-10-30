@@ -3198,10 +3198,16 @@
 		.sf-col[data-role^='omp.overlay.'],
 		.sf-col[data-role^='omp.editor.ask']
 	)
-	.sf-row[data-role='omp.btn']
-	> .sf-text
+	:is(.sf-row, .sf-button)[data-role='omp.btn']
+	> :is(.sf-text, .sf-btn-label)
 	+ .sf-kbd,
-.sf-chat-console .sf-prefs .pf-editor > .sf-col .sf-row[data-role='omp.btn'] > .sf-text + .sf-kbd {
+.sf-chat-console
+	.sf-prefs
+	.pf-editor
+	> .sf-col
+	:is(.sf-row, .sf-button)[data-role='omp.btn']
+	> :is(.sf-text, .sf-btn-label)
+	+ .sf-kbd {
 	display: inline-flex;
 }
 /* the extension's one-line prompt: the same legend (esc Cancel ⏎ Submit), its parts on the
@@ -3227,7 +3233,7 @@
 .sf-chat-console .sf-row[data-role='omp.actions'] {
 	gap: 4px var(--sf-cw);
 }
-.sf-chat-console .sf-row[data-role='omp.btn'] {
+.sf-chat-console :is(.sf-row, .sf-button)[data-role='omp.btn'] {
 	height: 24px;
 	gap: var(--sf-cw);
 	padding: 0 var(--sf-cw);
@@ -3237,10 +3243,10 @@
 	font-weight: 400;
 	color: var(--t3);
 }
-.sf-chat-console .sf-row[data-role='omp.btn'] .sf-kbd {
+.sf-chat-console :is(.sf-row, .sf-button)[data-role='omp.btn'] .sf-kbd {
 	order: -1;
 }
-.sf-chat-console .sf-row[data-role='omp.btn'] .sf-kbd .kbd {
+.sf-chat-console :is(.sf-row, .sf-button)[data-role='omp.btn'] .sf-kbd .kbd {
 	height: auto;
 	min-width: 0;
 	padding: 0;
@@ -3249,36 +3255,36 @@
 	color: var(--t2);
 	opacity: 1;
 }
-.sf-chat-console .sf-row[data-role='omp.btn']:hover {
+.sf-chat-console :is(.sf-row, .sf-button)[data-role='omp.btn']:hover {
 	background: var(--l1);
 	color: var(--t1);
 }
-.sf-chat-console .sf-row[data-role='omp.btn']:active {
+.sf-chat-console :is(.sf-row, .sf-button)[data-role='omp.btn']:active {
 	transform: none;
 }
-.sf-chat-console .sf-row[data-role='omp.btn'][data-tone='accent'] {
+.sf-chat-console :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent'] {
 	background: rgb(from var(--accent) r g b/16%);
 	box-shadow: none;
 	font-weight: 500;
 	color: var(--accent-ink);
 }
-.sf-chat-console .sf-row[data-role='omp.btn'][data-tone='accent']:hover {
+.sf-chat-console :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent']:hover {
 	filter: none;
 	background: rgb(from var(--accent) r g b/22%);
 }
-.sf-chat-console .sf-row[data-role='omp.btn'][data-tone='accent'] .sf-kbd .kbd,
-.sf-chat-console .sf-row[data-role='omp.btn'][data-tone='error'] .sf-kbd .kbd {
+.sf-chat-console :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent'] .sf-kbd .kbd,
+.sf-chat-console :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='error'] .sf-kbd .kbd {
 	color: inherit;
 }
-.sf-chat-console .sf-row[data-role='omp.btn'][data-tone='error'] {
+.sf-chat-console :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='error'] {
 	background: none;
 	box-shadow: none;
 	color: var(--omp-error, var(--bad));
 }
-.sf-chat-console .sf-row[data-role='omp.btn'][data-tone='error']:hover {
+.sf-chat-console :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='error']:hover {
 	background: rgb(from var(--sf-bad) r g b/10%);
 }
-.sf-chat-console .sf-row[data-role='omp.btn'][data-tone='muted']:hover {
+.sf-chat-console :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='muted']:hover {
 	background: none;
 	color: var(--t4);
 }
@@ -3658,7 +3664,7 @@
 		padding-right: 3px;
 		border-radius: 3px;
 		box-shadow: inset 0 0 0 1px var(--l3);
-		> .sf-row[data-role='omp.btn'] {
+		> :is(.sf-row, .sf-button)[data-role='omp.btn'] {
 			height: calc(var(--sf-lh) + 4px);
 			border-radius: 2px;
 		}
@@ -4438,15 +4444,15 @@
 .sf-chat-console [data-role='omp.app.empty-title'] {
 	font-weight: 600;
 }
-.sf-chat-console .sf-icon[data-role^='omp.app.ibtn'] {
+.sf-chat-console :is(.sf-icon, .sf-button)[data-role^='omp.app.ibtn'] {
 	width: 24px;
 	height: 24px;
 	border-radius: 3px;
 }
-.sf-chat-console .sf-icon[data-role='omp.app.ibtn.set'] {
+.sf-chat-console :is(.sf-icon, .sf-button)[data-role='omp.app.ibtn.set'] {
 	background: rgb(from var(--accent) r g b/16%);
 }
-.sf-chat-console .sf-row[data-role='omp.app.qbtn'] {
+.sf-chat-console :is(.sf-row, .sf-button)[data-role='omp.app.qbtn'] {
 	height: 22px;
 	padding: 0 var(--sf-cw);
 	border-radius: 3px;

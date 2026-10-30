@@ -26,6 +26,7 @@ use stencil_ui::{HasUi, NodeId, Tag, Ui};
 use crate::view::{Cx, Mounted, Pass};
 
 pub mod block;
+pub mod button;
 pub mod chart;
 pub mod chips;
 pub mod chrome;
@@ -47,6 +48,7 @@ pub mod overlay;
 pub mod picker;
 pub mod prefs;
 pub mod run;
+pub mod stats;
 pub mod term;
 pub mod text;
 pub mod tool;
@@ -68,15 +70,18 @@ pub enum Children {
 pub fn children(node: &Node) -> Children {
 	match node.kind() {
 		Kind::El => el::children(node),
-		Kind::Col | Kind::Row | Kind::Overlay => Children::Slot,
+		Kind::Col | Kind::Row => Children::Slot,
 		// A picker's children are its preview.
 		Kind::Picker => Children::Slot,
 		// A segment's children (a context `meter`) sit between its icon and text.
 		Kind::Seg => Children::Slot,
 		// An image's children are drawn over its picture.
 		Kind::Image => Children::Slot,
-		// Cards and sections put their `head` child in the header row.
+		// Cards and sections put their `head` child in the header row (a
+		// card its `end` child too).
 		Kind::Card | Kind::Section | Kind::List | Kind::Status => Children::Own,
+		// Overlays put their `end` child in the head and `foot` in the footer.
+		Kind::Overlay => Children::Own,
 		// Preview children go where their role says.
 		Kind::Prefs => Children::Own,
 		// A tool's body and an agent's expanded content.
@@ -99,6 +104,7 @@ pub fn tag(node: &Node) -> Tag {
 		| Kind::Elapsed
 		| Kind::Rate
 		| Kind::Effort => Tag::Span,
+		Kind::Button => Tag::Button,
 		_ => Tag::Div,
 	}
 }
@@ -118,6 +124,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		Kind::Media => viewer::render(cx, node, m, pass),
 		Kind::Kv | Kind::Table | Kind::Tree | Kind::Json => data::render(cx, node, m, pass),
 		Kind::Badge | Kind::Kbd | Kind::Icon => chips::render(cx, node, m, pass),
+		Kind::Button => button::render(cx, node, m, pass),
+		Kind::Stats => stats::render(cx, node, m, pass),
 		Kind::Spinner | Kind::Shimmer | Kind::Elapsed | Kind::Progress | Kind::Rate => {
 			motion::render(cx, node, m, pass);
 		},

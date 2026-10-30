@@ -243,6 +243,137 @@
 .sf-tbl-c.meter .sf-mt-track {
 	min-width: 0;
 }
+/* numbers line up: every end-aligned column is tabular */
+.sf-tbl-c.ta-end,
+.sf-tbl-h.ta-end {
+	font-variant-numeric: tabular-nums;
+}
+/* a `mono` column: machine strings in the mono face (a mono region's cells already are); the line
+   height stays the row's */
+.sf-sans .sf-tbl-c.mono {
+	font-family: var(--tv-font, var(--mono));
+	font-size: 12.5px;
+}
+/* rows: a selectable table's rows tint on hover and press (the press arrives at once, both leave
+   over .15s); the selected row is the accent tint with a 2px leading bar (list.css .sf-item.sel);
+   a disabled row dims */
+.sf-tbl-body > .sf-tbl-row {
+	transition: background-color 0.15s var(--ease);
+}
+/* a selectable table's rows are controls, as list items are: a double click activates the row
+   instead of selecting a word (Copy row is on its menu) */
+.sf-table.selectable .sf-tbl-body > .sf-tbl-row {
+	user-select: none;
+	-webkit-user-select: none;
+}
+.sf-table.selectable .sf-tbl-body > .sf-tbl-row:not(.dis) {
+	cursor: pointer;
+}
+.sf-table.selectable .sf-tbl-body > .sf-tbl-row:not(.dis):hover {
+	background-color: var(--l1);
+	transition: none;
+}
+.sf-table.selectable .sf-tbl-body > .sf-tbl-row:not(.dis):active {
+	background-color: var(--l2);
+	transition: none;
+}
+.sf-tbl-body > .sf-tbl-row.sel,
+.sf-table.selectable .sf-tbl-body > .sf-tbl-row.sel:hover {
+	background-color: var(
+		--sf-sel,
+		light-dark(rgb(from var(--accent) r g b/10%), rgb(from var(--accent) r g b/16%))
+	);
+	box-shadow: inset 2px 0 0 var(--accent);
+}
+.sf-tbl-row.dis {
+	color: var(--t4);
+	cursor: default;
+}
+/* cells that draw a control, a pill or a mark: centered on the row's line, the row's full height
+   (one line + 6px) so 18px badges and 22px buttons fit the fixed stride */
+.sf-tbl-c.c-text,
+.sf-tbl-c.c-badge,
+.sf-tbl-c.c-btn,
+.sf-tbl-c.c-spark {
+	display: flex;
+	align-items: center;
+	text-overflow: clip;
+}
+.sf-tbl-c.c-badge,
+.sf-tbl-c.c-btn {
+	height: calc(var(--sf-lh) + 6px);
+	padding-top: 0;
+	padding-bottom: 0;
+}
+.sf-tbl-c.c-text {
+	gap: 6px;
+}
+.sf-tbl-c.ta-center:is(.c-text, .c-badge, .c-btn) {
+	justify-content: center;
+}
+.sf-tbl-c.ta-end:is(.c-text, .c-badge, .c-btn) {
+	justify-content: flex-end;
+}
+.sf-tbl-t {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+/* a status dot in its tone */
+.sf-tbl-dot {
+	flex: none;
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--tc);
+}
+/* an icon in its tone, else quiet */
+.sf-tbl-ic {
+	flex: none;
+	display: grid;
+	place-items: center;
+	width: 12px;
+	height: 12px;
+	color: var(--t3);
+}
+.sf-tbl-ic[data-tone] {
+	color: var(--tc);
+}
+.sf-tbl-ic .ico {
+	width: 12px;
+	height: 12px;
+}
+.sf-tbl-row.dis .sf-tbl-ic,
+.sf-tbl-row.dis .sf-tbl-dot {
+	opacity: 0.5;
+}
+/* a sparkline the text's height, across its cell (the chart kind's spark; rows mount as they
+   scroll, so its bars don't play the entrance) */
+.sf-tbl-c.c-spark > .sf-chart {
+	flex: 1 1 auto;
+	min-width: 0;
+	gap: 0;
+	--chart-c: var(--omp-accent, var(--accent));
+}
+.sf-tbl-c.c-spark > .sf-chart[data-tone] {
+	--chart-c: var(--tc);
+}
+.sf-tbl-c.c-spark .sf-chart .bars {
+	height: var(--sf-lh);
+}
+.sf-tbl-c.c-spark .sf-chart .b {
+	animation: none;
+}
+/* `empty`: a calm line centered in the body */
+.sf-tbl-empty {
+	padding: 10px 7px;
+	text-align: center;
+	color: var(--t3);
+	white-space: pre;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
 .sf-tbl-h.off,
 .sf-tbl-c.off {
 	display: none;
@@ -400,7 +531,8 @@
 .sf-still .sf-tree-tw .ico,
 .sf-still .sf-ansi-more .ico,
 .sf-still .sf-code-more .ico,
-.sf-still .sf-tree-row {
+.sf-still .sf-tree-row,
+.sf-still .sf-tbl-body > .sf-tbl-row {
 	transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -409,7 +541,8 @@
 	.sf-tree-tw .ico,
 	.sf-ansi-more .ico,
 	.sf-code-more .ico,
-	.sf-tree-row {
+	.sf-tree-row,
+	.sf-tbl-body > .sf-tbl-row {
 		transition: none !important;
 	}
 }

@@ -3136,6 +3136,37 @@ fn the_caption_rides_the_composer_and_follows_its_rebuild() {
 }
 
 #[test]
+fn a_long_caption_ends_before_a_wide_usage() {
+	let mut pane = Pane::new();
+	pane.app.ui.set_viewport(400.0, 600.0, 1.0);
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": "n.bar", "k": "row", "p": {"role": "omp.composer.bar"}, "c": [
+				{"id": "n.usage", "k": "text", "p": {
+					"role": "omp.composer.usage", "text": "$147.38 (+64.43) ★ 134 · 71% of 1M", "wrap": "none",
+				}},
+			]},
+		]},
+	]}]]));
+	pane.caption = "CUDA: Optimize CUDA kernel for fused MoE decode".into();
+	pane.focused = false;
+	pane.sync();
+	let ui = &pane.app.ui;
+	let bar = pane.el("n.bar").expect("bar drawn");
+	let caption = ui
+		.children(bar)
+		.iter()
+		.copied()
+		.find(|&c| ui.has_class(c, "sf-caption"))
+		.expect("the caption sits in the bar");
+	let cap = ui.rect(caption);
+	let usage = ui.rect(pane.el("n.usage").expect("usage drawn"));
+	assert!(usage.w > ui.rect(bar).w * 0.4, "the usage ({usage:?}) is wider than the default room");
+	assert!(cap.w > 0.0, "the caption ({cap:?}) keeps room");
+	assert!(cap.x + cap.w <= usage.x + 0.5, "the caption ({cap:?}) ends before the usage ({usage:?})");
+}
+
+#[test]
 fn an_unfocused_composer_folds_unless_the_host_keeps_it_open() {
 	let mut pane = Pane::new();
 	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
@@ -4258,6 +4289,320 @@ fn meter_cells_draw_a_bar_sized_to_their_column_and_patch_back_to_text() {
 	assert_eq!(ui.text_content(cell), "n/a");
 }
 
+/// The drawn table row `id` of the main region, if mounted.
+fn table_row(pane: &Pane, id: &str) -> Option<NodeId> {
+	pane
+		.app
+		.ui
+		.query_all(&format!(".sf-tbl-row[data-key=\"{id}\"]"))
+		.expect("selector")
+		.into_iter()
+		.find(|&r| pane.app.ui.is_attached(r))
+}
+
+/// An interactive table: row `a` with a menu and a button cell, `b`
+/// disabled with a reason, `c` plain.
+fn interactive_table(selected: Option<&str>) -> Value {
+	json!({"id": "t", "k": "table", "p": {
+		"selectable": true,
+		"selected": selected,
+		"cols": [
+			{"id": "name", "head": "Name", "grow": 1},
+			{"id": "go", "head": ""},
+		],
+		"rows": [
+			{"id": "a", "cells": {
+				"name": {"text": "api", "dot": "success"},
+				"go": {"button": {"text": "Deploy", "act": "deploy", "variant": "primary"}},
+			}, "menu": ["restart"]},
+			{"id": "b", "cells": {
+				"name": "db",
+				"go": {"button": {"text": "Deploy", "act": "deploy"}},
+			}, "disabled": "migrating", "menu": ["restart"]},
+			{"id": "c", "cells": {"name": "web"}},
+		],
+	}})
+}
+
+#[test]
+fn a_new_selection_scrolls_a_table_in_sight_and_leaves_one_out_of_sight_alone() {
+	// A tab in another panel picking the row (the arena's lane tabs) must
+	// not pull the pane back up to the table.
+	let mut pane = Pane::new();
+	pane.app.ui.add_sheet("screen.css", ".sf-main{height:300px;overflow-y:auto}");
+	let table = |selected: &str| {
+		let rows: Vec<Value> = (0..40)
+			.map(|i| json!({"id": format!("r{i}"), "cells": {"n": format!("row {i}")}}))
+			.collect();
+		json!({"id": "t", "k": "table", "p": {
+			"selectable": true, "selected": selected,
+			"cols": [{"id": "n", "head": "Name"}], "rows": rows,
+		}})
+	};
+	let filler: Vec<Value> = (0..60)
+		.map(|i| json!({"id": format!("f{i}"), "k": "text", "p": {"text": format!("line {i}")}}))
+		.collect();
+	let mut nodes = vec![table("r0")];
+	nodes.extend(filler);
+	pane.main(&nodes);
+	pane.sync();
+	let main = all(&pane, ".sf-main")[0];
+	let scrolled = |pane: &Pane| pane.app.ui.node(main).scroll[1];
+	let bottom = pane.app.ui.max_scroll(main)[1];
+	assert!(bottom > 600.0, "the filler leaves the table far above: {bottom}");
+	pane.app.ui.set_scroll(main, 0.0, bottom);
+	pane.sync();
+	pane.frame(json!([["set", "t", {"selected": "r39"}]]));
+	pane.sync();
+	assert!((scrolled(&pane) - bottom).abs() < 1.0, "out of sight: the pane stays put");
+	pane.app.ui.set_scroll(main, 0.0, 0.0);
+	pane.sync();
+	pane.frame(json!([["set", "t", {"selected": "r20"}]]));
+	pane.sync();
+	assert!(scrolled(&pane) > 0.0, "in sight: the new row comes into view");
+}
+
+#[test]
+fn table_rows_select_activate_and_act_naming_the_row() {
+	let mut pane = Pane::new();
+	pane.main(&[interactive_table(None)]);
+	pane.sync();
+	let a = table_row(&pane, "a").expect("row a");
+	// A click on a row's text selects it; a double click activates it.
+	let cell = pane
+		.app
+		.ui
+		.query_all(".sf-tbl-row[data-key=\"c\"] .sf-tbl-c")
+		.expect("cells")[0];
+	pane.click(cell);
+	pane.sync();
+	let r = pane.app.ui.rect(cell);
+	let at = (r.x + 4.0, r.y + r.h / 2.0);
+	pane.press(at, 2);
+	pane.release(at);
+	pane.sync();
+	let events = pane.events();
+	assert!(
+		events
+			.iter()
+			.any(|e| e["ev"] == "select" && e["id"] == "t" && e["item"] == "c"),
+		"{events:?}"
+	);
+	assert!(
+		events
+			.iter()
+			.any(|e| e["ev"] == "activate" && e["id"] == "t" && e["item"] == "c"),
+		"{events:?}"
+	);
+	// A button cell sends its act for the row and does not select it.
+	let btn = pane
+		.app
+		.ui
+		.query_all(".sf-tbl-row[data-key=\"a\"] button.sf-button")
+		.expect("button")[0];
+	assert_eq!(
+		pane
+			.app
+			.ui
+			.attr(btn, "data-size")
+			.and_then(|v| v.text())
+			.as_deref(),
+		Some("sm")
+	);
+	pane.click(btn);
+	pane.sync();
+	let events = pane.events();
+	assert_eq!(events.len(), 1, "{events:?}");
+	assert_eq!(events[0]["ev"], "action");
+	assert_eq!(
+		(&events[0]["id"], &events[0]["act"], &events[0]["item"]),
+		(&json!("t"), &json!("deploy"), &json!("a"))
+	);
+	// A right-click lists the row's menu, then Copy row; a choice names the row.
+	let r = pane.app.ui.rect(a);
+	Ui::handle_input(&mut pane.app, App::ui, InputEvent::PointerDown {
+		x:       r.x + 4.0,
+		y:       r.y + r.h / 2.0,
+		button:  PointerButton::Secondary,
+		clicks:  1,
+		pointer: Pointer::default(),
+		mods:    Modifiers::default(),
+	});
+	let menu = pane.view.take().into_iter().find_map(|out| match out {
+		Output::Menu { node, item, items, .. } => Some((node, item, items)),
+		_ => None,
+	});
+	let (node, item, items) = menu.expect("a row menu");
+	assert_eq!((node.as_str(), item.as_deref()), ("t", Some("a")));
+	let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+	assert_eq!(labels, ["Restart", "Copy row"]);
+	pane.view.menu_chosen(&node, item.as_deref(), "restart");
+	pane.sync();
+	let events = pane.events();
+	assert!(
+		events
+			.iter()
+			.any(|e| e["ev"] == "action" && e["act"] == "restart" && e["item"] == "a"),
+		"{events:?}"
+	);
+	pane.view.menu_chosen(&node, item.as_deref(), "copy");
+	pane.sync();
+	let copied = pane.view.take().into_iter().find_map(|out| match out {
+		Output::Copy { text, .. } => Some(text),
+		_ => None,
+	});
+	assert_eq!(copied.as_deref(), Some("api\tDeploy"));
+}
+
+#[test]
+fn a_disabled_table_row_sends_nothing() {
+	let mut pane = Pane::new();
+	pane.main(&[interactive_table(None)]);
+	pane.sync();
+	let b = table_row(&pane, "b").expect("row b");
+	let ui = &pane.app.ui;
+	assert!(ui.has_class(b, "dis"));
+	assert_eq!(
+		ui.attr(b, "aria-disabled")
+			.and_then(|v| v.text())
+			.as_deref(),
+		Some("true")
+	);
+	assert_eq!(ui.attr(b, "title").and_then(|v| v.text()).as_deref(), Some("migrating"));
+	let cell = ui
+		.query_all(".sf-tbl-row[data-key=\"b\"] .sf-tbl-c")
+		.expect("cells")[0];
+	let btn = ui
+		.query_all(".sf-tbl-row[data-key=\"b\"] button.sf-button")
+		.expect("button")[0];
+	pane.click(cell);
+	pane.click(btn);
+	let r = pane.app.ui.rect(b);
+	Ui::handle_input(&mut pane.app, App::ui, InputEvent::PointerDown {
+		x:       r.x + 4.0,
+		y:       r.y + r.h / 2.0,
+		button:  PointerButton::Secondary,
+		clicks:  1,
+		pointer: Pointer::default(),
+		mods:    Modifiers::default(),
+	});
+	pane.sync();
+	let out = pane.view.take();
+	assert!(
+		!out
+			.iter()
+			.any(|o| matches!(o, Output::Menu { .. } | Output::Event(_))),
+		"{out:?}"
+	);
+}
+
+#[test]
+fn the_selected_table_row_draws_selected_and_empty_text_shows_without_rows() {
+	let mut pane = Pane::new();
+	pane.main(&[interactive_table(Some("c"))]);
+	pane.sync();
+	let attr = |pane: &Pane, row: &str, name: &str| {
+		let el = table_row(pane, row).expect("row");
+		pane
+			.app
+			.ui
+			.attr(el, name)
+			.and_then(|v| v.text())
+			.map(|v| v.into_owned())
+	};
+	let c = table_row(&pane, "c").expect("row c");
+	assert!(pane.app.ui.has_class(c, "sel"));
+	assert_eq!(attr(&pane, "c", "aria-selected").as_deref(), Some("true"));
+	assert_eq!(attr(&pane, "a", "aria-selected").as_deref(), Some("false"));
+	pane.frame(json!([["set", "t", interactive_table(Some("a"))["p"].clone()]]));
+	pane.sync();
+	assert!(
+		!pane
+			.app
+			.ui
+			.has_class(table_row(&pane, "c").expect("c"), "sel")
+	);
+	assert!(
+		pane
+			.app
+			.ui
+			.has_class(table_row(&pane, "a").expect("a"), "sel")
+	);
+	// Without rows, `empty` shows; with rows it hides.
+	let empty = pane.app.ui.query_all(".sf-tbl-empty").expect("empty")[0];
+	assert!(pane.app.ui.has_class(empty, "sf-hidden"));
+	pane.frame(json!([["set", "t", {
+		"cols": [{"id": "name", "head": "Name"}], "rows": [], "empty": "No services yet",
+	}]]));
+	pane.sync();
+	let ui = &pane.app.ui;
+	assert!(!ui.has_class(empty, "sf-hidden"));
+	assert_eq!(ui.text_content(empty), "No services yet");
+}
+
+#[test]
+fn table_cells_draw_their_shapes_and_unknown_ones_degrade_to_text() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "t", "k": "table", "p": {
+		"cols": [{"id": "a", "head": "A"}, {"id": "b", "head": "B", "mono": true}],
+		"rows": [
+			{"id": "r1", "cells": {
+				"a": {"badge": {"text": "ok", "tone": "success"}},
+				"b": {"spark": {"values": [1, 2, 4], "tone": "warning"}},
+			}},
+			{"id": "r2", "cells": {
+				"a": {"chip": {"text": "future"}},
+				"b": 42,
+			}},
+			{"id": "r3", "cells": {"a": {"text": "x", "icon": "folder"}, "b": {"nope": 1}}},
+		],
+	}})]);
+	pane.sync();
+	let ui = &pane.app.ui;
+	let cells = |row: &str| {
+		ui.query_all(&format!(".sf-tbl-row[data-key=\"{row}\"] .sf-tbl-c"))
+			.expect("cells")
+	};
+	let r1 = cells("r1");
+	assert!(ui.has_class(r1[0], "c-badge"));
+	assert_eq!(
+		ui.text_content(ui.query_all(".sf-tbl-c.c-badge .sf-badge").expect("badge")[0]),
+		"ok"
+	);
+	assert!(ui.has_class(r1[1], "c-spark") && ui.has_class(r1[1], "mono"));
+	assert_eq!(
+		ui.query_all(".sf-tbl-c.c-spark .sf-chart[data-tone=\"warning\"] .bars .b")
+			.expect("bars")
+			.len(),
+		3
+	);
+	let r2 = cells("r2");
+	assert_eq!(ui.text_content(r2[0]), "future", "an unknown shape reads as its text");
+	assert_eq!(ui.text_content(r2[1]), "42");
+	let r3 = cells("r3");
+	assert!(ui.has_class(r3[0], "c-text"));
+	assert_eq!(
+		ui.query_all(".sf-tbl-c.c-text .sf-tbl-ic svg")
+			.expect("icon")
+			.len(),
+		1
+	);
+	assert_eq!(ui.text_content(r3[0]), "x");
+	assert_eq!(ui.text_content(r3[1]), "", "an unknown shape without text is empty");
+	// A shape patches back to text.
+	pane.frame(json!([["set", "t", {
+		"cols": [{"id": "a", "head": "A"}],
+		"rows": [{"id": "r1", "cells": {"a": "plain"}}],
+	}]]));
+	pane.sync();
+	let ui = &pane.app.ui;
+	let cell = ui
+		.query_all(".sf-tbl-row[data-key=\"r1\"] .sf-tbl-c")
+		.expect("cell")[0];
+	assert!(!ui.has_class(cell, "c-badge"));
+	assert_eq!(ui.text_content(cell), "plain");
+}
+
 #[test]
 fn truncated_labels_sharing_a_row_fit_it_and_regrow() {
 	let mut pane = Pane::new();
@@ -5321,6 +5666,103 @@ fn a_click_inside_a_form_carries_its_values() {
 }
 
 #[test]
+fn a_button_sends_its_act_or_click_with_its_forms_values_and_inert_ones_send_nothing() {
+	let mut pane = Pane::new();
+	let button = |id: &str, p: Value| json!({"id": id, "k": "button", "p": p});
+	pane.main(&[
+		button("plain", json!({"text": "Plain"})),
+		button("named", json!({"text": "Save", "keys": ["r"], "actions": {"click": "save"}})),
+		button("off", json!({"text": "Off", "disabled": "Nothing to save"})),
+		button("busy", json!({"text": "Busy", "busy": true, "actions": {"click": "save"}})),
+		el("f", json!({"tag": "form"}), &[
+			input("n", "checkbox", json!({"name": "notify", "checked": true})),
+			button("send", json!({"text": "Send", "variant": "primary"})),
+		]),
+	]);
+	assert_eq!(pane.attr("named", "title").as_deref(), Some("Save  R"), "keycaps tooltip");
+	assert_eq!(pane.attr("off", "title").as_deref(), Some("Nothing to save"), "the reason");
+	assert_eq!(pane.attr("off", "aria-disabled").as_deref(), Some("true"));
+	assert_eq!(pane.attr("send", "data-variant").as_deref(), Some("primary"));
+	pane.click_id("plain");
+	assert_eq!(pane.events(), [json!({"ev": "action", "id": "plain", "act": "click", "sf": "s1"})]);
+	pane.click_id("named");
+	assert_eq!(pane.events(), [json!({"ev": "action", "id": "named", "act": "save", "sf": "s1"})]);
+	pane.click_id("off");
+	pane.click_id("busy");
+	assert_eq!(pane.events(), Vec::<Value>::new(), "disabled and busy buttons are inert");
+	pane.click_id("send");
+	assert_eq!(pane.events(), [json!({"ev": "action", "id": "send", "act": "click",
+		"values": {"notify": true}, "sf": "s1"})]);
+	// Enabled again, it clicks.
+	pane.frame(json!([["set", "off", {"disabled": false}]]));
+	pane.sync();
+	pane.click_id("off");
+	assert_eq!(pane.events(), [json!({"ev": "action", "id": "off", "act": "click", "sf": "s1"})]);
+}
+
+#[test]
+fn a_cards_end_child_sits_in_its_head_and_never_folds_it() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "c", "k": "card",
+	"p": {"head": "Jobs", "meta": "3 running", "end": "tools", "collapsible": true}, "c": [
+		{"id": "tools", "k": "row", "c": [
+			{"id": "go", "k": "button", "p": {"text": "Go"}},
+			{"id": "bd", "k": "badge", "p": {"text": "live"}},
+		]},
+		{"id": "body", "k": "text", "p": {"text": "output"}},
+	]})]);
+	let ui = &pane.app.ui;
+	let card = pane.el("c").expect("card");
+	let head = ui.children(card)[0];
+	let end = ui
+		.closest(pane.el("tools").expect("drawn"), ".sf-card-end")
+		.expect("in the end");
+	assert_eq!(ui.parent(end), Some(head), "the end child is in the head");
+	assert!(
+		ui.closest(pane.el("body").expect("drawn"), ".sf-card-body")
+			.is_some()
+	);
+	assert!(ui.has_class(card, "noic"), "no icon: the body lines up with the head text");
+	pane.click_id("bd");
+	assert_eq!(pane.events(), Vec::<Value>::new(), "a click in the end does not fold");
+	pane.click_id("go");
+	assert_eq!(pane.events(), [json!({"ev": "action", "id": "go", "act": "click", "sf": "s1"})]);
+	assert!(!pane.app.ui.has_class(card, "collapsed"));
+	pane.click(head);
+	assert!(pane.app.ui.has_class(card, "collapsed"), "the rest of the head still folds");
+}
+
+#[test]
+fn segmented_tabs_and_an_overlays_end_and_foot_children_draw_where_they_belong() {
+	let mut pane = Pane::new();
+	let tabs = |id: &str, variant: Option<&str>| {
+		json!({"id": id, "k": "tabs", "p": {"variant": variant, "active": "a",
+			"items": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}]}})
+	};
+	pane.main(&[tabs("seg", Some("segmented")), tabs("line", None)]);
+	assert!(pane.app.ui.has_class(pane.el("seg").expect("drawn"), "seg"));
+	assert!(
+		!pane
+			.app
+			.ui
+			.has_class(pane.el("line").expect("drawn"), "seg")
+	);
+	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [
+		{"id": "ov", "k": "overlay", "p": {"head": "Deploy", "end": "x", "foot": "acts"}, "c": [
+			{"id": "x", "k": "button", "p": {"icon": "x", "title": "Close", "variant": "quiet"}},
+			{"id": "msg", "k": "text", "p": {"text": "Ship it?"}},
+			{"id": "acts", "k": "button", "p": {"text": "Ship", "variant": "primary"}},
+		]},
+	]}]]));
+	pane.sync();
+	let ui = &pane.app.ui;
+	let within = |id: &str, class: &str| ui.closest(pane.el(id).expect("drawn"), class).is_some();
+	assert!(within("x", ".sf-ov-end") && within("x", ".sf-ov-head"));
+	assert!(within("msg", ".sf-ov-body"));
+	assert!(within("acts", ".sf-ov-foot"));
+}
+
+#[test]
 fn a_builtin_action_with_nothing_to_act_on_reaches_the_program() {
 	let mut pane = Pane::new();
 	let button = |id: &str, act: &str, extra: Value| {
@@ -5936,6 +6378,19 @@ fn toasts_rise_above_the_dock_and_update_in_place() {
 	assert_eq!(up.len(), 1, "one toast at a time");
 	assert!(pane.app.ui.has_class(up[0], "swap"), "an update does not animate in again");
 	assert!(pane.app.ui.text_content(up[0]).contains("2 servers"));
+}
+
+#[test]
+fn a_toast_a_host_anchors_at_the_top_keeps_its_height_over_the_dock() {
+	let mut pane = Pane::new();
+	// As Tern's phone places toasts: under its top bar.
+	pane.app.ui.add_sheet("phone.css", "body>.toast{top:60px;bottom:auto}");
+	toast_over_a_long_transcript(&mut pane);
+	let up = toasts(&pane);
+	assert_eq!(up.len(), 1, "a new toast shows");
+	let toast = pane.app.ui.rect(up[0]);
+	assert!((toast.y - 60.0).abs() < 0.5, "the toast ({toast:?}) stays at the top");
+	assert!(toast.h < 60.0, "the toast ({toast:?}) is one line, not stretched to the dock");
 }
 
 /// Toast `n` heading a long transcript (`t0`…`t299`) beside a composer
@@ -7700,4 +8155,38 @@ fn a_code_fold_with_a_hovercard_opens_it_while_the_pointer_rests_on_its_head() {
 			.contains("3 hot lines cut")
 	);
 	assert!(pane.app.ui.has_class(head, "sf-hc-open"));
+}
+
+#[test]
+fn a_sans_open_sets_every_region_sans_and_keeps_code_on_the_grid() {
+	for (font, sans) in [(None, false), (Some("serif"), false), (Some("sans"), true)] {
+		let mut pane = Pane::new();
+		let mut open = json!({"id": "s1", "mode": "inline"});
+		if let Some(font) = font {
+			open["font"] = font.into();
+		}
+		pane.screen.feed(&apc("o", &open));
+		let items: Vec<Value> = (0..3)
+			.map(|i| json!({"id": format!("i{i}"), "k": "item", "p": {"label": format!("row {i}")}}))
+			.collect();
+		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "l", "k": "list", "c": items},
+			{"id": "c", "k": "code", "p": {"text": "a\nb"}},
+		]}]]));
+		pane.sync();
+		let ui = &pane.app.ui;
+		let regions = ui.query_all(".sf-region").expect("selector");
+		assert_eq!(regions.len(), 3);
+		for el in regions {
+			assert_eq!(ui.has_class(el, "sf-sans"), sans, "{font:?}");
+		}
+		let row = ui.query_all(".sf-item").expect("selector")[0];
+		let line = ui.query_all(".sf-code .sf-ln").expect("selector")[0];
+		let ui = &mut pane.app.ui;
+		// One region text line + 6px: the sans line (18px) or the cell's.
+		let want = if sans { 24.0 } else { 23.0 };
+		assert!((ui.rect(row).h - want).abs() < 0.5, "{font:?}: row {:?}", ui.rect(row));
+		// Code stays mono on the terminal's line either way.
+		assert!((ui.rect(line).h - 17.0).abs() < 0.5, "{font:?}: line {:?}", ui.rect(line));
+	}
 }

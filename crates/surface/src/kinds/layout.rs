@@ -4,16 +4,19 @@
 //! DOM:
 //! - `col`/`row`: the element is the slot, with `gap-*`, `al-*`, `js-*` and
 //!   `wrap` classes.
-//! - `card`: `div.sf-card[data-tone] > div.sf-card-head(role=button when
-//!   collapsible) > [span.sf-card-ic (role icon), div.sf-head (head spans or
-//!   the `head` child), span.sf-chip.st-<status>, span.sf-chev] +
-//!   div.sf-card-body (the other children) + button.sf-more ("N more lines")`.
-//!   Collapsed with a `preview` the body is clamped to that many lines under a
-//!   fade (`.clamped`, decided in [`fit`]); collapsed without one it is hidden
-//!   (`.nopreview`). `variant:"bare"` (`.bare`) drops the ring, fill and
-//!   insets: a plain head row over its body, for grouped and compact
-//!   presentations (a read group, a file inside a multi-file edit) that keep a
-//!   card's status, collapse and preview.
+//! - `card`: `div.sf-card[data-tone][.noic] > div.sf-card-head(role=button when
+//!   collapsible)[.meta] > [span.sf-card-ic (the `icon` prop, else the role's),
+//!   div.sf-head (head spans or the `head` child), span.sf-card-meta (`meta`
+//!   spans, dim), div.sf-card-end (the `end` child: controls whose clicks never
+//!   fold the card), span.sf-chip.st-<status>, span.sf-chev] + div.sf-card-body
+//!   (the other children) + button.sf-more ("N more lines")`. Without an icon
+//!   (`.noic`) the body lines up with the head text. Collapsed with a `preview`
+//!   the body is clamped to that many lines under a fade (`.clamped`, decided
+//!   in [`fit`]); collapsed without one it is hidden (`.nopreview`).
+//!   `variant:"bare"` (`.bare`) drops the ring, fill and insets: a plain head
+//!   row over its body, for grouped and compact presentations (a read group, a
+//!   file inside a multi-file edit) that keep a card's status, collapse and
+//!   preview.
 //! - `section`: `div.sf-section > div.sf-section-head(chevron, head) +
 //!   div.sf-section-body`.
 //! - `rule`: a hairline with an optional centered label; `spacer`: vertical
@@ -78,6 +81,12 @@ struct Fold {
 	spans:       Vec<Span>,
 	/// The head child drawn.
 	head_child:  Option<String>,
+	/// The `meta` holder (cards).
+	meta:        Option<NodeId>,
+	/// Meta spans drawn.
+	meta_spans:  Vec<Span>,
+	/// The `end` child's holder (cards).
+	end:         Option<NodeId>,
 }
 
 /// A local collapse flip ([`toggle`]).
@@ -164,12 +173,14 @@ fn fold<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 		build(cx, node.id(), m, card);
 	}
 	let p = Props(node.props());
-	let head_child = match p.get("head") {
+	let child = |prop: &str| match p.get(prop) {
 		Some(serde_json::Value::String(id)) if node.children().iter().any(|c| **c == **id) => {
 			Some(id.clone())
 		},
 		_ => None,
 	};
+	let head_child = child("head");
+	let end_child = child("end").filter(|id| card && head_child.as_ref() != Some(id));
 	if pass.props {
 		let spans = if head_child.is_some() {
 			Vec::new()
@@ -204,12 +215,15 @@ fn fold<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 			}
 			s.spans = spans;
 		}
-		let has_head = head_child.is_some() || !s.spans.is_empty();
+		let mut has_head = head_child.is_some() || !s.spans.is_empty();
 		if card {
 			ui.toggle_class(el, "selected", p.flag("selected"));
 			ui.toggle_class(el, "inset", p.flag("inset"));
 			ui.toggle_class(el, "bare", p.str("variant") == Some("bare"));
-			let icon = p.str("role").and_then(icons::for_role);
+			let icon = p
+				.str("icon")
+				.and_then(icons::named)
+				.or_else(|| p.str("role").and_then(icons::for_role));
 			if icon != s.shown_icon
 				&& let Some(holder) = s.icon
 			{
@@ -217,6 +231,20 @@ fn fold<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 				ui.toggle_class(holder, "sf-hidden", icon.is_none());
 				s.shown_icon = icon;
 			}
+			ui.toggle_class(el, "noic", icon.is_none());
+			let meta = p.text("meta");
+			if meta != s.meta_spans
+				&& let (Some(holder), Some(head)) = (s.meta, s.head)
+			{
+				text::render(ui, holder, &meta);
+				ui.toggle_class(holder, "sf-hidden", meta.is_empty());
+				ui.toggle_class(head, "meta", !meta.is_empty());
+				s.meta_spans = meta;
+			}
+			if let Some(end) = s.end {
+				ui.toggle_class(end, "sf-hidden", end_child.is_none());
+			}
+			has_head |= !s.meta_spans.is_empty() || end_child.is_some();
 			let status = p
 				.str("status")
 				.filter(|st| STATUSES.contains(st))
@@ -250,11 +278,14 @@ fn fold<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 	let flipped = !pass.first && m.get::<Fold>().is_some_and(|s| s.collapsed != collapsed);
 	apply_collapsed(cx.ui, m, collapsed);
 	// Children: the head child into the head, the rest into the body.
-	let (title, body) = {
+	let (title, body, end) = {
 		let s = m.state::<Fold>();
-		(s.title, s.body)
+		(s.title, s.body, s.end)
 	};
 	let mut kids = Vec::new();
+	if let (Some(id), Some(end)) = (&end_child, end) {
+		kids.extend(cx.place_children(end, std::slice::from_ref(id)));
+	}
 	if let (Some(id), Some(title)) = (&head_child, title) {
 		kids.extend(cx.place_children(title, std::slice::from_ref(id)));
 	} else if let Some(old) = m.state::<Fold>().head_child.take()
@@ -270,7 +301,7 @@ fn fold<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 		.children()
 		.iter()
 		.map(|id| &**id)
-		.filter(|id| head_child.as_deref() != Some(*id))
+		.filter(|id| head_child.as_deref() != Some(*id) && end_child.as_deref() != Some(*id))
 		.collect();
 	if let Some(body) = body {
 		kids.extend(cx.place_children(body, &rest));
@@ -314,6 +345,16 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, card: bool) {
 	ui.append(head, title);
 	s.title = Some(title);
 	if card {
+		let meta = ui.create(Tag::Span);
+		ui.add_class(meta, "sf-card-meta");
+		ui.add_class(meta, "sf-hidden");
+		ui.append(head, meta);
+		s.meta = Some(meta);
+		let end = ui.create(Tag::Div);
+		ui.add_class(end, "sf-card-end");
+		ui.add_class(end, "sf-hidden");
+		ui.append(head, end);
+		s.end = Some(end);
 		let chip = ui.create(Tag::Span);
 		ui.add_class(chip, "sf-chip");
 		ui.add_class(chip, "sf-hidden");
@@ -339,14 +380,20 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, card: bool) {
 	m.state = Some(Box::new(s));
 	let key = id.to_owned();
 	cx.on(head, EventKind::Click, move |st: &mut State, ui, ev| {
-		let collapsible = st
+		let Some((collapsible, end)) = st
 			.nodes
 			.get(&key)
 			.and_then(|m| m.get::<Fold>())
-			.is_some_and(|s| s.collapsible);
+			.map(|s| (s.collapsible, s.end))
+		else {
+			return;
+		};
+		// The `end` child's controls never fold the card, even where they
+		// take no click themselves (a gap between buttons, a badge).
+		let in_end = end.is_some_and(|end| ui.inclusive_ancestors(ev.target).any(|n| n == end));
 		// Links and controls inside the head keep their own clicks, and a drag
 		// that selected the head's text leaves it as it is.
-		if collapsible && !ev.mods.meta && !view::click_selected(ui) {
+		if collapsible && !in_end && !ev.mods.meta && !view::click_selected(ui) {
 			st.toggle(ui, &key);
 		}
 	});
@@ -441,7 +488,7 @@ pub fn title(m: &Mounted) -> Option<NodeId> {
 /// is taller, with the "N more lines" affordance.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let el = m.el;
-	let line = cx.st.line;
+	let line = cx.st.text_line();
 	let s = m.state::<Fold>();
 	let (Some(body), Some(more)) = (s.body, s.more) else {
 		return;

@@ -111,6 +111,7 @@ pub const SHEETS: &[Sheet] = &[
 	sheet!("surface-data.css", "../styles/data.css"),
 	sheet!("surface-list.css", "../styles/list.css"),
 	sheet!("surface-input.css", "../styles/input.css"),
+	sheet!("surface-controls.css", "../styles/controls.css"),
 	sheet!("surface-lens.css", "../styles/lens.css"),
 	sheet!("surface-el.css", "../styles/el.css"),
 	sheet!("omp.css", "../styles/omp.css"),

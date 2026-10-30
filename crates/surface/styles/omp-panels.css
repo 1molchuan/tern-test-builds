@@ -84,35 +84,23 @@
 }
 /* a sheet's button says what it does; its key is in its tooltip (`Close  esc`), not repeated on
    it. Sheets: panel overlays, dock sheets (extension input and editor, btw), the docked ask and
-   the prefs editor card. A bare keycap button (no label) keeps its key. */
+   the prefs editor card. A bare keycap button (no label) keeps its key. Every `omp.btn` rule
+   matches both omp's `button` nodes and the rows older omp builds send. */
 :is(
 		.sf-overlay[data-role^='omp.overlay.'],
 		.sf-col[data-role^='omp.overlay.'],
 		.sf-col[data-role^='omp.editor.ask']
 	)
-	.sf-row[data-role='omp.btn']
-	> .sf-text
+	:is(.sf-row, .sf-button)[data-role='omp.btn']
+	> :is(.sf-text, .sf-btn-label)
 	+ .sf-kbd,
-.sf-prefs .pf-editor > .sf-col .sf-row[data-role='omp.btn'] > .sf-text + .sf-kbd {
+.sf-prefs
+	.pf-editor
+	> .sf-col
+	:is(.sf-row, .sf-button)[data-role='omp.btn']
+	> :is(.sf-text, .sf-btn-label)
+	+ .sf-kbd {
 	display: none;
-}
-.sf-ov-ic {
-	flex: none;
-	display: grid;
-	place-items: center;
-	width: 16px;
-	height: 16px;
-	color: var(--t3);
-	.ico,
-	svg {
-		width: 16px;
-		height: 16px;
-	}
-}
-.sf-ov-title {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
 }
 /* rows that belong on the head line (plan review tools, ask tabs + countdown) sit flush under it */
 .sf-row[data-role='omp.plan.tools'],
@@ -209,7 +197,7 @@
 	padding-top: 4px;
 	flex-wrap: wrap;
 }
-.sf-row[data-role='omp.btn'] {
+:is(.sf-row, .sf-button)[data-role='omp.btn'] {
 	flex: none;
 	gap: 6px;
 	height: 28px;
@@ -218,6 +206,7 @@
 	user-select: none;
 	-webkit-user-select: none;
 	font: 500 12.5px/1 var(--sans);
+	letter-spacing: inherit;
 	color: var(--t2);
 	background: var(--chip-bg, var(--l1));
 	box-shadow: inset 0 0 0 1px var(--l2);
@@ -235,6 +224,9 @@
 	&:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 2px;
+	}
+	.sf-kbd {
+		letter-spacing: inherit;
 	}
 	.sf-kbd .kbd {
 		height: 16px;
@@ -268,6 +260,11 @@
 	.sf-text {
 		white-space: pre;
 	}
+}
+/* a `button` node's label is never cut (its descenders and overhangs show), as a row's text
+   isn't; quiet text buttons (omp-apps.css) too */
+.sf-button:is([data-role='omp.btn'], [data-role='omp.app.qbtn']) > .sf-btn-label {
+	overflow: visible;
 }
 
 /* ---------- chart kind */
@@ -1440,11 +1437,11 @@
 	}
 }
 .sf-col[data-role^='omp.editor.ask'] {
-	.sf-row[data-role='omp.btn'][data-id$='/hide'] {
+	:is(.sf-row, .sf-button)[data-role='omp.btn'][data-id$='/hide'] {
 		color: var(--t3);
 		box-shadow: none;
 	}
-	.sf-row[data-role='omp.btn'][data-id$='/hide']:hover {
+	:is(.sf-row, .sf-button)[data-role='omp.btn'][data-id$='/hide']:hover {
 		color: var(--t1);
 	}
 	.sf-row[data-role='omp.actions'] > .sf-meter {
@@ -1721,7 +1718,7 @@
 		> [data-role='omp.login.url'] {
 			flex: 1 1 auto;
 		}
-		> .sf-row[data-role='omp.btn'] {
+		> :is(.sf-row, .sf-button)[data-role='omp.btn'] {
 			height: 28px;
 			padding: 0 10px;
 			border-radius: 7px;
@@ -2789,16 +2786,20 @@
 		flex-direction: column;
 		flex: 1 1 0;
 		min-height: 0;
+		/* inset by margins, not padding: the strip's fixed height holds its bars and band, and
+		   the bracket places itself in the same box they do */
 		> .sf-code-map {
 			flex: none;
-			margin: 0;
-			padding: 10px 12px 6px;
-			box-shadow: inset 0 -1px 0 var(--l1);
+			width: auto;
+			margin: 10px 12px 8px;
 		}
 		> .sf-code-body {
 			flex: 1 1 0;
 			min-height: 0;
 			overflow: auto;
+		}
+		> .sf-code-map:not(.sf-hidden) + .sf-code-body {
+			border-top: 1px solid var(--l1);
 		}
 	}
 	/* the notes the model saw: a muted label over the notes in small mono */
@@ -2841,10 +2842,20 @@
 [data-role='omp.spotlight.card'] [data-tone='info'] {
 	--tc: light-dark(#0f9a8a, #3fd0bd);
 }
-/* attention marks keep their full hue here (search-match accents are capped elsewhere) */
+/* attention marks keep their full hue here (search-match accents are capped elsewhere); the edge
+   says why, so the numbers stay muted but for a hot line the budget cut */
 .sf-overlay[data-role='omp.overlay.spotlight'] .sf-ln.mk[data-tone='accent'],
 [data-role='omp.spotlight.card'] .sf-ln.mk[data-tone='accent'] {
 	--mk: var(--tc);
+}
+.sf-overlay[data-role='omp.overlay.spotlight'] .sf-ln.mk:not([data-tone='error']) > .sf-gut,
+[data-role='omp.spotlight.card'] .sf-ln.mk:not([data-tone='error']) > .sf-gut {
+	color: var(--t4);
+}
+/* the overview's band (the lines the model saw) in the attention hue */
+.sf-overlay[data-role='omp.overlay.spotlight'] .sf-map-band > .r {
+	background: light-dark(#3d6fff, #6b95ff);
+	opacity: 0.45;
 }
 /* the sheet's code and the card's line read as plain code: the overview and the rank bar carry
    the heat, the gutter the tone (its edge and number), so rows lose the heat wash and their tone's
@@ -3986,11 +3997,11 @@
 		}
 	}
 	/* the buttons stay at the end when the hints give way (narrow) */
-	.sf-row[data-role='omp.overlay.hints'] + .sf-row[data-role='omp.btn'] {
+	.sf-row[data-role='omp.overlay.hints'] + :is(.sf-row, .sf-button)[data-role='omp.btn'] {
 		margin-left: auto;
 	}
 	/* the button the keys picked (Tab to the actions); an unavailable one fades */
-	.sf-row[data-role='omp.btn'] {
+	:is(.sf-row, .sf-button)[data-role='omp.btn'] {
 		&[data-mark='pick'] {
 			box-shadow:
 				inset 0 0 0 1px var(--l3),

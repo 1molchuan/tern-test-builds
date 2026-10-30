@@ -192,9 +192,12 @@ fn place(v: f64, domain: Option<(f64, f64)>) -> f64 {
 	}
 }
 
-/// The value of series item or mark `item`.
+/// The value of series item or mark `item`: its `value`, or the item itself
+/// when it is a plain number (a table's spark cell sends bare values).
 fn value_of(item: &Value) -> Option<f64> {
-	item.get("value").and_then(Value::as_f64)
+	item
+		.as_f64()
+		.or_else(|| item.get("value").and_then(Value::as_f64))
 }
 
 /// Sets `el`'s `data-tone` to `item`'s `tone` when it names a known tone,
@@ -216,15 +219,27 @@ fn tone<A: 'static>(ui: &mut Ui<A>, el: NodeId, item: &Value) {
 /// entrance by its index, a later one lets only the added bars enter, at
 /// once.
 fn bars<A: 'static>(ui: &mut Ui<A>, el: NodeId, kept: Option<NodeId>, p: Props<'_>) {
-	let series = p.arr("series");
-	let marks = p.arr("marks");
-	let domain = domain(p.num("min"), p.num("max"), series.iter().chain(marks).filter_map(value_of));
 	let box_ = kept.unwrap_or_else(|| {
 		let box_ = ui.create(Tag::Div);
 		ui.add_class(box_, "bars");
 		ui.append(el, box_);
 		box_
 	});
+	series(ui, box_, p.arr("series"), p.arr("marks"), (p.num("min"), p.num("max")));
+}
+
+/// Fills `div.bars` `box_` with a bar per `series` item (`{value, tone,
+/// title|label}` or a bare number) and a line per mark, over the domain
+/// `min`..`max` ([`domain`]): the chart kind's bars and sparks, and a
+/// table's spark cells. Bars are matched by position (see [`bars`]).
+pub(crate) fn series<A: 'static>(
+	ui: &mut Ui<A>,
+	box_: NodeId,
+	series: &[Value],
+	marks: &[Value],
+	(min, max): (Option<f64>, Option<f64>),
+) {
+	let domain = domain(min, max, series.iter().chain(marks).filter_map(value_of));
 	let mut drawn = Vec::new();
 	for child in ui.children(box_).to_vec() {
 		if ui.has_class(child, "b") {

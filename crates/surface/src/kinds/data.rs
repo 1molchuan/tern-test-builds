@@ -6,23 +6,50 @@
 //!   [span.sf-kv-sep, div.sf-kv-k, div.sf-kv-v]` (in the grid layout each item
 //!   is a grid row inheriting the element's tracks, the key track as wide as
 //!   the widest key).
-//! - `table`: `cols [{id, head, align, truncate, priority, grow}]` and `rows
-//!   [{id, cells:{col: text | {meter}}}]` as a CSS grid with hairline rows and
-//!   a small sans header. [`fit`] sizes the columns from their natural widths
-//!   in cells: when they do not fit the element, the lowest `priority` columns
-//!   hide first (ties: the rightmost first; a missing priority is 0) until they
-//!   do or one is left ([`visible_columns`]); spare width goes to `grow`
-//!   columns. Cells cut with an ellipsis per their column's `truncate` (`end`
-//!   in CSS, `start`/`middle` by [`text::truncate`]). A cell `{"meter": {value,
-//!   parts, thresholds, tone, title}}` is a thin bar across the cell instead of
-//!   text, read as the `meter` kind reads those props ([`meter::parts`],
-//!   [`meter::level`]): [`METER_CELLS`] wide naturally, as wide as the track in
-//!   a `grow` column. DOM: `div.sf-table > div.sf-tbl(role=table) >
-//!   [div.sf-tbl-row.head > div.sf-tbl-h*] + div.sf-tbl-body(role=rowgroup) >
-//!   div.sf-tbl-row(role=row) > div.sf-tbl-c(role=cell)*` (each row is a grid
-//!   inheriting `.sf-tbl`'s column tracks); a meter cell `div.sf-tbl-c.meter`
-//!   holds a `div.sf-meter[data-style=bar][data-level][data-tone]` (role=meter)
-//!   around `div.sf-mt-track>(div.sf-mt-fill | div.sf-mt-part…)`.
+//! - `table`: `cols [{id, head, align, truncate, priority, grow, mono}]` and
+//!   `rows [{id, cells:{col: cell}, disabled, menu, title}]` as a CSS grid with
+//!   hairline rows and a small sans header. [`fit`] sizes the columns from
+//!   their natural widths in cells: when they do not fit the element, the
+//!   lowest `priority` columns hide first (ties: the rightmost first; a missing
+//!   priority is 0) until they do or one is left ([`visible_columns`]); spare
+//!   width goes to `grow` columns. Cells cut with an ellipsis per their
+//!   column's `truncate` (`end` in CSS, `start`/`middle` by
+//!   [`text::truncate`]); `mono` columns' cells carry `.mono`. DOM:
+//!   `div.sf-table` holds `div.sf-tbl(role=table)`, which holds the head row
+//!   `div.sf-tbl-row.head` of `div.sf-tbl-h` and `div.sf-tbl-body` (role
+//!   rowgroup) of `div.sf-tbl-row(role=row)`, each a grid inheriting
+//!   `.sf-tbl`'s column tracks, of `div.sf-tbl-c(role=cell)`.
+//!
+//!   Cells ([`Shape`]; any other value degrades to text, [`fallback`]):
+//!   - spans: the cell's text;
+//!   - `{"meter": {value, parts, thresholds, tone, title}}`: a thin bar read as
+//!     the `meter` kind reads those props ([`meter::parts`], [`meter::level`]),
+//!     [`METER_CELLS`] wide naturally, as wide as the track in a `grow` column:
+//!     `div.sf-tbl-c.meter` around a `div.sf-meter`;
+//!   - `{text, icon, dot, tone, title}`: `div.sf-tbl-c.c-text` holding a
+//!     `span.sf-tbl-dot[data-tone]` or `span.sf-tbl-ic[data-tone]`, then
+//!     `span.sf-tbl-t`;
+//!   - `{badge: {text, tone, title}}`: `div.sf-tbl-c.c-badge` around a
+//!     `span.sf-badge`;
+//!   - `{button: {text, act, icon, keys, variant, disabled}}`:
+//!     `div.sf-tbl-c.c-btn` around an sm `button.sf-button[data-act]`
+//!     ([`button::draw`]);
+//!   - `{spark: {values, tone, min, max, title}}`: `div.sf-tbl-c.c-spark`
+//!     around a `div.sf-chart[data-kind=spark]` ([`chart::series`]),
+//!     [`SPARK_CELLS`] wide naturally.
+//!
+//!   Rows: `selected` draws its row `.sel` (`aria-selected`) and brings it
+//!   into view when it changes; `disabled` (true or a reason, the tooltip)
+//!   draws `.dis` (`aria-disabled`); `title` is the row's tooltip. `empty`
+//!   shows in `div.sf-tbl-empty` while there are no rows. Rows are data, not
+//!   nodes, so their events are the table's, naming the row as `item`
+//!   ([`row_handlers`]): on a `selectable` table (`.sf-table.selectable`) a
+//!   click sends `{"ev":"select","id":<table>,"item":<row>}` and a double
+//!   click `activate`; a button cell sends
+//!   `{"ev":"action","id":<table>,"act":<act>,"item":<row>}` without
+//!   selecting; a right-click lists the row's `menu` (each an `action` naming
+//!   the row) and Copy row (its cells, tab-separated, [`row_text`]). A
+//!   disabled row sends nothing.
 //! - `tree`: `nodes [{id, label, icon, open, children}]` as a disclosure tree
 //!   with 14px indents, guides and chevrons that turn. A chevron click opens or
 //!   closes the item locally (remembered by item id until the program sends a
@@ -55,19 +82,20 @@ use serde_json::{Value, json};
 use stencil_term::{Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	EventKind, HasUi, InlineStyle, NodeId, Tag, Ui,
+	EventKind, HasUi, InlineStyle, NodeId, PointerButton, ScrollBlock, Tag, Ui,
 	css::{Length, Property as P, TrackSize, Value as CssValue},
 };
 
 use crate::{
 	icons,
 	kinds::{
-		chips, json,
+		button, chart, chips, json,
 		meter::{self, Part},
 	},
 	props::Props,
 	text::{self, Span, Truncate},
-	view::{Cx, FitWhen, Mounted, Pass, State},
+	tokens,
+	view::{self, Cx, FitWhen, Mounted, Output, Pass, State},
 };
 
 /// Horizontal padding of a table cell, both sides together (CSS px, zoomed
@@ -112,6 +140,12 @@ struct Kv {
 	version:   Option<u64>,
 	/// Widest key from the raw source, independent of the mounted rows.
 	key_width: usize,
+	/// Sans regions: a stamp of the source's keys, whose change drops
+	/// `key_seen`.
+	keys:      u64,
+	/// Sans regions: the widest key drawn (window px) since the keys last
+	/// changed; 0 before one is laid out.
+	key_seen:  f32,
 	/// `grid-template-columns` the grid rows inherit.
 	columns:   String,
 }
@@ -157,9 +191,10 @@ fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let el = m.el;
 	let inline = p.str("layout") == Some("inline");
 	cx.ui.toggle_class(el, "inline", inline);
-	let line = cx.env.cell.1.max(1.0);
-	let cw = cx.env.cell.0.max(1.0);
 	let zoom = cx.st.zoom;
+	let line = cx.st.text_line();
+	let cw = cx.env.cell.0.max(1.0);
+	let sans = cx.st.sans;
 	let measured_width = cx.ui.box_size(el).w;
 	let width = if measured_width > 0.0 {
 		measured_width
@@ -178,6 +213,7 @@ fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		}
 	}
 	let source_changed = s.version != Some(node.version());
+	let mut rekeyed = false;
 	if source_changed {
 		s.key_width = items
 			.iter()
@@ -186,10 +222,42 @@ fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			.map(raw_width)
 			.max()
 			.unwrap_or(0);
+		if sans {
+			let mut h = FxHasher::default();
+			for k in items
+				.iter()
+				.filter_map(Value::as_object)
+				.filter_map(|o| o.get("k"))
+			{
+				k.to_string().hash(&mut h);
+			}
+			let keys = h.finish();
+			if keys != s.keys {
+				s.keys = keys;
+				s.key_seen = 0.0;
+				rekeyed = true;
+			}
+		}
+	}
+	// Sans keys (left-aligned, so drawn at their own width) are measured as
+	// laid out: the widest drawn so far, never narrowing while the keys
+	// hold (the rows still show the old keys when they change). Until one
+	// is, and in mono regions, the widest key in cells.
+	if sans && !rekeyed {
+		let widest = s
+			.items
+			.iter()
+			.map(|item| ui.box_size(item.k).w)
+			.fold(0.0, f32::max);
+		s.key_seen = s.key_seen.max(widest.ceil());
 	}
 	let key = s.key_width;
 	#[expect(clippy::cast_precision_loss, reason = "text widths below 2^24")]
-	let key_px = key as f32 * cw;
+	let key_px = if sans && s.key_seen > 0.0 {
+		s.key_seen
+	} else {
+		key as f32 * cw
+	};
 	let columns = format!("{}px minmax(0, 1fr)", key_px / zoom);
 	let restyle = columns != s.columns;
 	if restyle {
@@ -285,6 +353,8 @@ struct Col {
 	priority: f64,
 	/// Share of spare width.
 	grow:     f64,
+	/// Cells in the mono face (`mono`; a mono region's cells already are).
+	mono:     bool,
 }
 
 impl Col {
@@ -298,6 +368,7 @@ impl Col {
 			truncate: Truncate::parse(p.str("truncate")),
 			priority: p.num("priority").unwrap_or(0.0),
 			grow:     p.num("grow").filter(|g| *g > 0.0).unwrap_or(0.0),
+			mono:     p.flag("mono"),
 		})
 	}
 }
@@ -333,6 +404,16 @@ struct Table {
 	indices:  Vec<usize>,
 	/// Version whose raw widths and row indices were prepared.
 	version:  Option<u64>,
+	/// `.sf-tbl-empty`: the `empty` text, shown while there are no rows.
+	empty_el: Option<NodeId>,
+	/// The `empty` spans drawn.
+	empty:    Vec<Span>,
+	/// Rows take clicks (`selectable`).
+	pick:     bool,
+	/// The `selected` row id drawn.
+	selected: Option<String>,
+	/// `selected` changed: [`fit`] brings its row into view.
+	reveal:   bool,
 }
 
 /// One drawn table row.
@@ -343,16 +424,24 @@ struct Row {
 	el:    NodeId,
 	/// Cells by column.
 	cells: Vec<Cell>,
+	/// Its `menu` actions (a right-click lists them, then Copy row).
+	menu:  Vec<String>,
 }
 
 /// One drawn cell.
 struct Cell {
 	/// `.sf-tbl-c`.
 	el:    NodeId,
-	/// Its full spans.
+	/// Where its spans draw: the cell, or a text cell's `span.sf-tbl-t`.
+	text:  NodeId,
+	/// Its full spans (a plain cell's, a text cell's `text`).
 	spans: Vec<Span>,
 	/// The width (cells) its text is cut to, `None` when shown whole.
 	cut:   Option<usize>,
+	/// The richer shape it shows (`None`: spans, or the meter).
+	shape: Option<Shape>,
+	/// A spark cell's `div.sf-chart`.
+	spark: Option<NodeId>,
 	/// The meter it shows instead of text: what it shows, its `.sf-meter`
 	/// and its fills.
 	meter: Option<(CellMeter, NodeId, Vec<NodeId>)>,
@@ -361,6 +450,133 @@ struct Cell {
 /// Natural width of a meter cell, in cells: the bar's floor; a `grow`
 /// column stretches it.
 const METER_CELLS: usize = 8;
+
+/// Natural width of a spark cell, in cells (a `grow` column stretches it).
+const SPARK_CELLS: usize = 8;
+
+/// Cells a text cell's leading dot or icon takes, its gap included.
+const MARK_CELLS: usize = 3;
+
+/// Cells a badge cell's pill adds to its label.
+const BADGE_CELLS: usize = 2;
+
+/// Cells a button cell adds to its label: padding and ring; an icon and
+/// each keycap add [`MARK_CELLS`].
+const BUTTON_CELLS: usize = 3;
+
+/// The classes a cell carries for its shape (prefixed: kit styles `.badge`
+/// and `.btn` globally).
+const SHAPES: [&str; 5] = ["meter", "c-text", "c-badge", "c-btn", "c-spark"];
+
+/// A cell richer than spans, as the wire gives it (compared to redraw only
+/// what changed).
+#[derive(Clone, Debug, PartialEq)]
+enum Shape {
+	/// `{text, icon, dot, tone, title}`: the text after a status dot (`dot`,
+	/// a tone) or an icon (colored by `tone`).
+	Text {
+		/// The leading icon.
+		icon:  Option<Icon>,
+		/// The status dot's tone (wins over `icon`).
+		dot:   Option<String>,
+		/// The icon's tone.
+		tone:  Option<String>,
+		/// The cell's tooltip.
+		title: Option<String>,
+	},
+	/// `{badge: {text, tone, title}}`: the `badge` look.
+	Badge {
+		/// Its label.
+		text:  String,
+		/// Its tone.
+		tone:  Option<String>,
+		/// Its tooltip.
+		title: Option<String>,
+	},
+	/// `{button: {text, act, icon, keys, variant, disabled}}`: a small
+	/// `button` ([`button::draw`]) that acts for its row.
+	Button(serde_json::Map<String, Value>),
+	/// `{spark: {values, tone, min, max, title}}`: a sparkline drawn by the
+	/// `chart` kind ([`chart::series`]).
+	Spark {
+		/// The series.
+		values: Vec<Value>,
+		/// Its tone (default accent).
+		tone:   Option<String>,
+		/// `min` and `max` of its domain.
+		range:  (Option<f64>, Option<f64>),
+		/// Its tooltip.
+		title:  Option<String>,
+	},
+}
+
+impl Shape {
+	/// Reads cell `value` (not a meter, [`CellMeter::parse`]): its shape,
+	/// `None` for spans, and the spans it shows as text. A shape this view
+	/// does not know degrades to text ([`fallback`]).
+	fn parse(value: &Value) -> (Option<Self>, Vec<Span>) {
+		let Some(o) = value.as_object() else {
+			return (None, fallback(value));
+		};
+		let p = Props(o);
+		let tone = |p: Props<'_>| p.tone().map(str::to_owned);
+		let title = |p: Props<'_>| p.str("title").map(str::to_owned);
+		if let Some(b) = p.obj("badge") {
+			let text = b.str("text").unwrap_or_default().to_owned();
+			return (Some(Self::Badge { text, tone: tone(b), title: title(b) }), Vec::new());
+		}
+		if let Some(Value::Object(b)) = o.get("button") {
+			return (Some(Self::Button(b.clone())), Vec::new());
+		}
+		if let Some(s) = p.obj("spark") {
+			let shape = Self::Spark {
+				values: s.arr("values").to_vec(),
+				tone:   tone(s),
+				range:  (s.num("min"), s.num("max")),
+				title:  title(s),
+			};
+			return (Some(shape), Vec::new());
+		}
+		if o.contains_key("text") {
+			let shape = Self::Text {
+				icon:  p.str("icon").and_then(icons::named),
+				dot:   p
+					.str("dot")
+					.filter(|t| tokens::TONES.contains(t))
+					.map(str::to_owned),
+				tone:  tone(p),
+				title: title(p),
+			};
+			return (Some(shape), p.text("text"));
+		}
+		(None, fallback(value))
+	}
+
+	/// Cells the shape's text gives to what leads it.
+	const fn lead(&self) -> usize {
+		match self {
+			Self::Text { icon, dot, .. } if icon.is_some() || dot.is_some() => MARK_CELLS,
+			_ => 0,
+		}
+	}
+}
+
+/// The text a cell shows when it is not a shape: spans as given, a number or
+/// boolean as written, and any other object (a shape this view does not
+/// know) its own `text` or that of its one inner object; else nothing.
+fn fallback(value: &Value) -> Vec<Span> {
+	match value {
+		Value::Number(_) | Value::Bool(_) => vec![Span::plain(&value.to_string())],
+		Value::Object(o) => {
+			let inner = || match o.values().next() {
+				Some(inner) if o.len() == 1 => inner.get("text"),
+				_ => None,
+			};
+			o.get("text").or_else(inner).map_or_default(Span::parse)
+		},
+		_ => Span::parse(value),
+	}
+}
 
 /// A cell's `{"meter": {value, parts, thresholds, tone, title}}`: a thin
 /// bar across the cell.
@@ -423,7 +639,7 @@ fn draw_meter<A: 'static>(ui: &mut Ui<A>, cell: &mut Cell, next: CellMeter) {
 			(bar, fills)
 		},
 		_ => {
-			ui.clear_children(cell.el);
+			clear_cell(ui, cell);
 			let bar = ui.create(Tag::Div);
 			ui.add_class(bar, "sf-meter");
 			ui.set_attr(bar, "data-style", "bar");
@@ -468,31 +684,14 @@ fn draw_meter<A: 'static>(ui: &mut Ui<A>, cell: &mut Cell, next: CellMeter) {
 fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool) {
 	let p = Props(node.props());
 	let el = m.el;
-	let stride = cx.st.css(cx.env.cell.1) + 6.0;
+	let stride = cx.st.line_css() + 6.0;
 	let zoom = cx.st.zoom;
+	if first {
+		let body = build_table(cx.ui, el, m.state::<Table>());
+		row_handlers(cx, el, body, node.id());
+	}
 	let ui = &mut *cx.ui;
 	let s = m.state::<Table>();
-	if first {
-		let grid = ui.create(Tag::Div);
-		ui.add_class(grid, "sf-tbl");
-		ui.set_attr(grid, "role", "table");
-		ui.append(el, grid);
-		s.grid = Some(grid);
-		let body = ui.create(Tag::Div);
-		ui.add_class(body, "sf-tbl-body");
-		ui.set_attr(body, "role", "rowgroup");
-		ui.append(grid, body);
-		s.body = Some(body);
-		let probe = ui.create(Tag::Div);
-		ui.add_class(probe, "sf-tbl-probe");
-		ui.set_attr(probe, "aria-hidden", "true");
-		let zeros = ui.create(Tag::Span);
-		ui.append_text(zeros, &"0".repeat(PROBE));
-		ui.append(probe, zeros);
-		ui.append(el, probe);
-		s.probe = Some(probe);
-		s.zeros = Some(zeros);
-	}
 	let (Some(grid), Some(body)) = (s.grid, s.body) else {
 		return;
 	};
@@ -538,6 +737,16 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		s.cols = cols;
 		s.version = None;
 	}
+	let pick = p.flag("selectable");
+	if pick != s.pick {
+		ui.toggle_class(el, "selectable", pick);
+		s.pick = pick;
+	}
+	let selected = p.str("selected");
+	if s.selected.as_deref() != selected {
+		s.selected = selected.map(str::to_owned);
+		s.reveal = s.selected.is_some();
+	}
 	let mut old: FxHashMap<String, Row> = s.rows.drain(..).map(|r| (r.id.clone(), r)).collect();
 	let raw = p.arr("rows");
 	if s.version != Some(node.version()) {
@@ -560,6 +769,14 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		}
 		s.version = Some(node.version());
 	}
+	if let Some(empty_el) = s.empty_el {
+		let empty = p.text("empty");
+		if s.empty != empty {
+			text::render(ui, empty_el, &empty);
+			s.empty = empty;
+		}
+		ui.toggle_class(empty_el, "sf-hidden", !s.indices.is_empty() || s.empty.is_empty());
+	}
 	ui.set_uniform_items(body, s.indices.len(), stride * zoom);
 	let range = ui.wanted_items(body);
 	let mut order = Vec::with_capacity(range.len());
@@ -569,26 +786,9 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		};
 		let Some(id) = row.str("id") else { continue };
 		let cells = row.obj("cells");
-		let mut drawn = old.remove(id).unwrap_or_else(|| {
-			let el = ui.create(Tag::Div);
-			ui.add_class(el, "sf-tbl-row");
-			ui.set_attr(el, "role", "row");
-			let cells = s
-				.cols
-				.iter()
-				.enumerate()
-				.map(|(i, col)| {
-					let c = ui.create(Tag::Div);
-					ui.add_class(c, "sf-tbl-c");
-					ui.set_attr(c, "role", "cell");
-					align_class(ui, c, &col.align);
-					ui.toggle_class(c, "off", !s.shown.get(i).copied().unwrap_or(true));
-					ui.append(el, c);
-					Cell { el: c, spans: Vec::new(), cut: None, meter: None }
-				})
-				.collect();
-			Row { id: id.to_owned(), el, cells }
-		});
+		let mut drawn = old
+			.remove(id)
+			.unwrap_or_else(|| new_row(ui, id, &s.cols, &s.shown));
 		ui.set_attr(
 			drawn.el,
 			"aria-rowindex",
@@ -596,21 +796,32 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		);
 		ui.set_attr(drawn.el, "data-key", id.to_owned());
 		ui.toggle_class(drawn.el, "last", index + 1 == s.indices.len());
+		let disabled = button::disabled(row);
+		ui.toggle_class(drawn.el, "dis", disabled.is_some());
+		match disabled {
+			Some(_) => ui.set_attr(drawn.el, "aria-disabled", "true"),
+			None => ui.remove_attr(drawn.el, "aria-disabled"),
+		}
+		match disabled
+			.filter(|r| !r.is_empty())
+			.or_else(|| row.str("title"))
+		{
+			Some(tip) => ui.set_attr(drawn.el, "title", tip.to_owned()),
+			None => ui.remove_attr(drawn.el, "title"),
+		}
+		let sel = s.selected.as_deref() == Some(id);
+		ui.toggle_class(drawn.el, "sel", sel);
+		if s.pick || s.selected.is_some() {
+			ui.set_attr(drawn.el, "aria-selected", if sel { "true" } else { "false" });
+		} else {
+			ui.remove_attr(drawn.el, "aria-selected");
+		}
+		let menu = row.arr("menu").iter().filter_map(Value::as_str);
+		if !drawn.menu.iter().map(String::as_str).eq(menu.clone()) {
+			drawn.menu = menu.map(str::to_owned).collect();
+		}
 		for (col, cell) in s.cols.iter().zip(&mut drawn.cells) {
-			let value = cells.and_then(|c| c.0.get(&col.id));
-			if let Some(next) = value.and_then(CellMeter::parse) {
-				draw_meter(ui, cell, next);
-				continue;
-			}
-			let spans = value.map_or_default(Span::parse);
-			if cell.spans != spans || cell.meter.is_some() {
-				if cell.meter.take().is_some() {
-					ui.remove_class(cell.el, "meter");
-				}
-				text::render(ui, cell.el, &spans);
-				cell.spans = spans;
-				cell.cut = None;
-			}
+			draw_cell(ui, cell, cells.and_then(|c| c.0.get(&col.id)));
 		}
 		order.push(drawn.el);
 		s.rows.push(drawn);
@@ -627,6 +838,334 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	ui.set_mounted_items(body, range.start, &order);
 	cx.st.track_items(body);
 	m.fit = Some(FitWhen { box_size: true, items: Some(body), ..FitWhen::default() });
+}
+
+/// Builds a table's frame into its element `el`: the grid with its body and
+/// `empty` line, and the hidden probe ([`fit`]). Returns the body.
+fn build_table<A: 'static>(ui: &mut Ui<A>, el: NodeId, s: &mut Table) -> NodeId {
+	let grid = ui.create(Tag::Div);
+	ui.add_class(grid, "sf-tbl");
+	ui.set_attr(grid, "role", "table");
+	ui.append(el, grid);
+	s.grid = Some(grid);
+	let body = ui.create(Tag::Div);
+	ui.add_class(body, "sf-tbl-body");
+	ui.set_attr(body, "role", "rowgroup");
+	ui.append(grid, body);
+	s.body = Some(body);
+	let empty = ui.create(Tag::Div);
+	ui.add_class(empty, "sf-tbl-empty");
+	ui.add_class(empty, "sf-hidden");
+	ui.append(grid, empty);
+	s.empty_el = Some(empty);
+	let probe = ui.create(Tag::Div);
+	ui.add_class(probe, "sf-tbl-probe");
+	ui.set_attr(probe, "aria-hidden", "true");
+	let zeros = ui.create(Tag::Span);
+	ui.append_text(zeros, &"0".repeat(PROBE));
+	ui.append(probe, zeros);
+	ui.append(el, probe);
+	s.probe = Some(probe);
+	s.zeros = Some(zeros);
+	body
+}
+
+/// Mounts row `id`: an empty cell per column of `cols` (hidden where
+/// `shown` says so).
+fn new_row<A: 'static>(ui: &mut Ui<A>, id: &str, cols: &[Col], shown: &[bool]) -> Row {
+	let el = ui.create(Tag::Div);
+	ui.add_class(el, "sf-tbl-row");
+	ui.set_attr(el, "role", "row");
+	let cells = cols
+		.iter()
+		.enumerate()
+		.map(|(i, col)| {
+			let c = ui.create(Tag::Div);
+			ui.add_class(c, "sf-tbl-c");
+			ui.set_attr(c, "role", "cell");
+			align_class(ui, c, &col.align);
+			ui.toggle_class(c, "mono", col.mono);
+			ui.toggle_class(c, "off", !shown.get(i).copied().unwrap_or(true));
+			ui.append(el, c);
+			Cell {
+				el:    c,
+				text:  c,
+				spans: Vec::new(),
+				cut:   None,
+				shape: None,
+				spark: None,
+				meter: None,
+			}
+		})
+		.collect();
+	Row { id: id.to_owned(), el, cells, menu: Vec::new() }
+}
+
+/// Empties `cell` for another shape: its children, shape classes and
+/// tooltip go.
+fn clear_cell<A: 'static>(ui: &mut Ui<A>, cell: &mut Cell) {
+	ui.clear_children(cell.el);
+	for class in SHAPES {
+		ui.remove_class(cell.el, class);
+	}
+	ui.remove_attr(cell.el, "title");
+	cell.text = cell.el;
+	cell.spans.clear();
+	cell.cut = None;
+	cell.shape = None;
+	cell.spark = None;
+	cell.meter = None;
+}
+
+/// Appends a `span.<class>` to `parent`.
+fn part<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
+	let el = ui.create(Tag::Span);
+	ui.add_class(el, class);
+	ui.append(parent, el);
+	el
+}
+
+/// Sets or clears attribute `name` of `el`.
+fn set_or_clear<A: 'static>(ui: &mut Ui<A>, el: NodeId, name: &str, value: Option<&str>) {
+	match value {
+		Some(v) => ui.set_attr(el, name, v.to_owned()),
+		None => ui.remove_attr(el, name),
+	}
+}
+
+/// Shows cell `value` in `cell`: a meter bar, a shape or spans, patching
+/// only what changed (a spark's bars refill in place, so a live series only
+/// grows its new bars).
+fn draw_cell<A: 'static>(ui: &mut Ui<A>, cell: &mut Cell, value: Option<&Value>) {
+	if let Some(next) = value.and_then(CellMeter::parse) {
+		draw_meter(ui, cell, next);
+		return;
+	}
+	let (shape, spans) = value.map_or_else(|| (None, Vec::new()), Shape::parse);
+	if cell.meter.is_none() && cell.shape == shape {
+		if cell.spans != spans {
+			text::render(ui, cell.text, &spans);
+			cell.spans = spans;
+			cell.cut = None;
+		}
+		return;
+	}
+	if let (
+		Some(Shape::Spark { values, tone, range, title }),
+		Some(Shape::Spark { .. }),
+		Some(chart),
+	) = (&shape, &cell.shape, cell.spark)
+	{
+		draw_spark(ui, chart, values, tone.as_deref(), *range, title.as_deref());
+		cell.shape = shape;
+		return;
+	}
+	clear_cell(ui, cell);
+	match &shape {
+		None => text::render(ui, cell.el, &spans),
+		Some(Shape::Text { icon, dot, tone, title }) => {
+			ui.add_class(cell.el, "c-text");
+			if let Some(dot) = dot {
+				let d = part(ui, cell.el, "sf-tbl-dot");
+				ui.set_attr(d, "data-tone", dot.clone());
+				ui.set_attr(d, "aria-hidden", "true");
+			} else if let Some(icon) = *icon {
+				let ic = part(ui, cell.el, "sf-tbl-ic");
+				set_or_clear(ui, ic, "data-tone", tone.as_deref());
+				chips::append_icon(ui, ic, icon);
+			}
+			let t = part(ui, cell.el, "sf-tbl-t");
+			text::render(ui, t, &spans);
+			cell.text = t;
+			set_or_clear(ui, cell.el, "title", title.as_deref());
+		},
+		Some(Shape::Badge { text, tone, title }) => {
+			ui.add_class(cell.el, "c-badge");
+			let b = part(ui, cell.el, "sf-badge");
+			ui.set_text(b, text);
+			set_or_clear(ui, b, "data-tone", tone.as_deref());
+			set_or_clear(ui, b, "title", title.as_deref());
+		},
+		Some(Shape::Button(b)) => {
+			ui.add_class(cell.el, "c-btn");
+			let p = Props(b);
+			let look = button::Look { size: "sm", ..button::Look::from_props(p) };
+			let btn = ui.create(Tag::Button);
+			button::draw(ui, btn, &look);
+			ui.set_attr(btn, "data-act", p.str("act").unwrap_or("click").to_owned());
+			let tip = button::tooltip(&look, p.str("title"), button::disabled(p));
+			set_or_clear(ui, btn, "title", tip.as_deref());
+			ui.append(cell.el, btn);
+		},
+		Some(Shape::Spark { values, tone, range, title }) => {
+			ui.add_class(cell.el, "c-spark");
+			let chart = ui.create(Tag::Div);
+			ui.add_class(chart, "sf-chart");
+			ui.set_attr(chart, "data-kind", "spark");
+			ui.set_attr(chart, "data-size", "sm");
+			ui.append(cell.el, chart);
+			draw_spark(ui, chart, values, tone.as_deref(), *range, title.as_deref());
+			cell.spark = Some(chart);
+		},
+	}
+	cell.shape = shape;
+	cell.spans = spans;
+}
+
+/// Shows spark `values` in `chart` (a cell's `div.sf-chart[data-kind=spark]`)
+/// over `range`, refilling its `div.bars` in place.
+fn draw_spark<A: 'static>(
+	ui: &mut Ui<A>,
+	chart: NodeId,
+	values: &[Value],
+	tone: Option<&str>,
+	range: (Option<f64>, Option<f64>),
+	title: Option<&str>,
+) {
+	let bars = ui.children(chart).first().copied().unwrap_or_else(|| {
+		let bars = ui.create(Tag::Div);
+		ui.add_class(bars, "bars");
+		ui.append(chart, bars);
+		bars
+	});
+	chart::series(ui, bars, values, &[], range);
+	set_or_clear(ui, chart, "data-tone", tone);
+	set_or_clear(ui, chart, "title", title);
+	if let Some(title) = title {
+		ui.set_attr(chart, "role", "img");
+		ui.set_attr(chart, "aria-label", title.to_owned());
+		ui.remove_attr(chart, "aria-hidden");
+	} else {
+		ui.remove_attr(chart, "role");
+		ui.remove_attr(chart, "aria-label");
+		ui.set_attr(chart, "aria-hidden", "true");
+	}
+}
+
+/// The body row `target` is in, and its id.
+fn row_at<A: 'static>(ui: &Ui<A>, body: NodeId, target: NodeId) -> Option<(NodeId, String)> {
+	let row = ui
+		.inclusive_ancestors(target)
+		.take_while(|&n| n != body)
+		.find(|&n| ui.has_class(n, "sf-tbl-row"))?;
+	let id = ui.attr(row, "data-key")?.text()?.into_owned();
+	Some((row, id))
+}
+
+/// The button cell `target` is in, inside `row`.
+fn button_at<A: 'static>(ui: &Ui<A>, row: NodeId, target: NodeId) -> Option<NodeId> {
+	ui.inclusive_ancestors(target)
+		.take_while(|&n| n != row)
+		.find(|&n| ui.has_class(n, "sf-button"))
+}
+
+/// Row-scoped pointer handling on table `id`'s `body` (rows are data, not
+/// nodes, so their events are actions on the table naming the row as
+/// `item`): a click on a row of a `selectable` table (its element `table`)
+/// selects it, a double click activates it, a button cell sends its `act`
+/// without selecting, and a right-click lists the row's `menu` and Copy row.
+/// A disabled row takes none of them.
+fn row_handlers<A: HasUi>(cx: &mut Cx<'_, A>, table: NodeId, body: NodeId, id: &str) {
+	for (kind, act) in [(EventKind::Click, "select"), (EventKind::DblClick, "activate")] {
+		let id = id.to_owned();
+		cx.on(body, kind, move |st: &mut State, ui, ev| {
+			let Some((row, item)) = row_at(ui, body, ev.target) else {
+				return;
+			};
+			if ui.has_class(row, "dis") {
+				return;
+			}
+			if let Some(btn) = button_at(ui, row, ev.target) {
+				ev.stop();
+				let live = !ui.has_class(btn, "disabled") && !ui.has_class(btn, "busy");
+				let sends = ui
+					.attr(btn, "data-act")
+					.and_then(|v| v.text())
+					.map(|v| v.into_owned());
+				if act == "select"
+					&& live
+					&& let Some(sends) = sends
+				{
+					view::run_item_action(st, &id, &item, &sends, ev);
+				}
+				return;
+			}
+			if !ui.has_class(table, "selectable")
+				|| st.link_click(ui, ev).is_some()
+				|| view::click_selected(ui)
+			{
+				return;
+			}
+			ev.stop();
+			view::run_item_action(st, &id, &item, act, ev);
+		});
+	}
+	let id = id.to_owned();
+	cx.on(body, EventKind::PointerDown, move |st: &mut State, ui, ev| {
+		let Some((row, item)) = row_at(ui, body, ev.target) else {
+			return;
+		};
+		if ev.button == PointerButton::Primary {
+			// Pointer-only, as the `button` kind: a press leaves focus where it
+			// is.
+			if button_at(ui, row, ev.target).is_some() {
+				ev.keep_focus();
+			}
+			return;
+		}
+		if ev.button != PointerButton::Secondary || ui.has_class(row, "dis") {
+			return;
+		}
+		let Some(items) = st
+			.nodes
+			.get(&id)
+			.and_then(|m| m.get::<Table>())
+			.and_then(|t| t.rows.iter().find(|r| r.id == item))
+			.filter(|r| !r.menu.is_empty())
+			.map(|r| view::menu_items(&r.menu, "Copy row"))
+		else {
+			return;
+		};
+		ev.stop();
+		st.out
+			.push(Output::Menu { node: id.clone(), item: Some(item), x: ev.x, y: ev.y, items });
+	});
+}
+
+/// Row `item` of table `node` as text: its cells in column order,
+/// tab-separated ([`cell_text`]); `None` without such a row.
+pub fn row_text(node: &Node, item: &str) -> Option<String> {
+	let p = Props(node.props());
+	let row = p
+		.arr("rows")
+		.iter()
+		.filter_map(|r| r.as_object().map(Props))
+		.find(|r| r.str("id") == Some(item))?;
+	let cells = row.obj("cells");
+	let texts: Vec<String> = p
+		.arr("cols")
+		.iter()
+		.filter_map(|c| c.get("id")?.as_str())
+		.map(|col| cells.and_then(|c| c.get(col)).map_or_default(cell_text))
+		.collect();
+	Some(texts.join("\t"))
+}
+
+/// A cell as plain text: its spans, a text cell's text, a badge's or
+/// button's label, a meter's tooltip or percentage; a sparkline is empty.
+fn cell_text(value: &Value) -> String {
+	if let Some(m) = CellMeter::parse(value) {
+		return match m.value {
+			_ if !m.title.is_empty() => m.title,
+			Some(v) => format!("{}%", (v * 100.0).round()),
+			None => String::new(),
+		};
+	}
+	match Shape::parse(value) {
+		(Some(Shape::Badge { text, .. }), _) => text,
+		(Some(Shape::Button(b)), _) => Props(&b).str("text").unwrap_or_default().to_owned(),
+		(_, spans) => text::plain(&spans),
+	}
 }
 
 /// Width in cells from the wire ([`text::cells`]: a wide character takes
@@ -685,15 +1224,33 @@ fn raw_lines(value: &Value, columns: f32) -> usize {
 	lines
 }
 
+/// Natural width of cell `value` in cells, from the wire: a meter's or
+/// spark's floor, a text cell's text after its mark, a badge's or button's
+/// label with its chrome, else its text.
 fn cell_width(value: &Value) -> usize {
-	if value
-		.as_object()
-		.and_then(|o| o.get("meter"))
-		.is_some_and(Value::is_object)
-	{
+	let Some(o) = value.as_object() else {
+		return match value {
+			Value::String(_) | Value::Array(_) => raw_width(value),
+			_ => text::width(&fallback(value)),
+		};
+	};
+	let shape = |key: &str| o.get(key).filter(|v| v.is_object());
+	let label = |v: &Value| v.get("text").map_or(0, raw_width);
+	if shape("meter").is_some() {
 		METER_CELLS
+	} else if shape("spark").is_some() {
+		SPARK_CELLS
+	} else if let Some(b) = shape("badge") {
+		label(b) + BADGE_CELLS
+	} else if let Some(b) = shape("button") {
+		let icon = usize::from(b.get("icon").is_some());
+		let keys = b.get("keys").and_then(Value::as_array).map_or(0, Vec::len);
+		label(b) + BUTTON_CELLS + (icon + keys) * MARK_CELLS
+	} else if let Some(t) = o.get("text") {
+		let mark = o.get("icon").is_some() || o.get("dot").is_some();
+		raw_width(t) + usize::from(mark) * MARK_CELLS
 	} else {
-		raw_width(value)
+		text::width(&fallback(value))
 	}
 }
 
@@ -891,6 +1448,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		let room = ((w - pad).max(0.0) / cw + 0.01).floor() as usize;
 		for row in &mut s.rows {
 			let cell = &mut row.cells[i];
+			let room = room.saturating_sub(cell.shape.as_ref().map_or(0, Shape::lead));
 			let cut = (text::width(&cell.spans) > room).then_some(room);
 			if cut == cell.cut {
 				continue;
@@ -899,10 +1457,37 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 				Some(room) => text::truncate(&cell.spans, room, mode),
 				None => cell.spans.clone(),
 			};
-			text::render(ui, cell.el, &spans);
+			text::render(ui, cell.text, &spans);
 			cell.cut = cut;
 		}
 	}
+	// A newly selected row comes into view (the nearest scroller moves), but
+	// only while the table shows: a selection set from elsewhere (a control
+	// in another panel) leaves a table scrolled out of sight alone instead of
+	// pulling the pane back to it.
+	if std::mem::take(&mut s.reveal)
+		&& let (Some(body), Some(sel)) = (s.body, s.selected.as_deref())
+		&& in_sight(ui, el, cx.st.regions[0])
+	{
+		let raw = Props(node.props()).arr("rows");
+		let at = s
+			.indices
+			.iter()
+			.position(|&i| raw[i].get("id").and_then(Value::as_str) == Some(sel));
+		if let Some(at) = at {
+			ui.reveal_item(body, at, ScrollBlock::Nearest);
+		}
+	}
+}
+
+/// Whether some of `el` shows: its box meets both its region's (`main`, the
+/// scroller of a screen surface) and the window's.
+fn in_sight<A: 'static>(ui: &mut Ui<A>, el: NodeId, main: NodeId) -> bool {
+	let own = ui.rect(el);
+	let root = ui.root();
+	[ui.rect(main), ui.rect(root)].into_iter().all(|r| {
+		own.y < r.y + r.h && r.y < own.y + own.h && own.x < r.x + r.w && r.x < own.x + own.w
+	})
 }
 
 // ---------------------------------------------------------------- tree
@@ -994,7 +1579,14 @@ fn tree<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool)
 			st.dirty = true;
 		});
 	}
-	let stride = cx.st.css(cx.env.cell.1) + 6.0;
+	// A tree follows the region's line; a `json` value stays mono, on the
+	// terminal's.
+	let line = if is_json {
+		cx.st.css(cx.st.line)
+	} else {
+		cx.st.line_css()
+	};
+	let stride = line + 6.0;
 	let zoom = cx.st.zoom;
 	let ui = &mut *cx.ui;
 	let t = m.state::<Tree>();

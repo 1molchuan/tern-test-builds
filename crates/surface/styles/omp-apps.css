@@ -4,7 +4,8 @@
    with Tree metrics (24px rows, tinted status pills, mono counts), the kit
    mode segmented control, quiet text buttons, and the form docked in a sheet.
    Buttons and action bars are the panels' `omp.btn`/`omp.actions`
-   (omp-panels.css). Tokens: --t* / --l* for text and hairlines, --tc for tones. */
+   (omp-panels.css). The button roles match omp's `button` nodes and the rows and icons older omp
+   builds send. Tokens: --t* / --l* for text and hairlines, --tc for tones. */
 
 /* ---------- screen: a full-screen app fills the cover edge to edge */
 .tv-cover > .sf-main {
@@ -57,8 +58,9 @@
 		inset 0 1px 0 rgba(255, 255, 255, 0.08),
 		0 0 0 1px var(--l2);
 }
-/* icon buttons (kit .icon-btn): 26px, quiet until hovered; `.set` = a toggle that is on */
-.sf-icon[data-role^='omp.app.ibtn'] {
+/* icon buttons (kit .icon-btn): 26px, quiet until hovered; `.set` = a toggle that is on (a
+   tint, no ring) */
+:is(.sf-icon, .sf-button)[data-role^='omp.app.ibtn'] {
 	width: 26px;
 	height: 26px;
 	border-radius: 7px;
@@ -68,39 +70,41 @@
 		color 0.15s var(--ease),
 		transform 0.1s var(--ease);
 }
-.sf-icon[data-role^='omp.app.ibtn']:hover {
+:is(.sf-icon, .sf-button)[data-role^='omp.app.ibtn']:hover {
 	color: var(--t1);
 	background: var(--l1);
 }
-.sf-icon[data-role^='omp.app.ibtn']:active {
+:is(.sf-icon, .sf-button)[data-role^='omp.app.ibtn']:active {
 	transform: scale(0.94);
 }
-.sf-icon[data-role='omp.app.ibtn.set'] {
+:is(.sf-icon, .sf-button)[data-role='omp.app.ibtn.set'] {
 	color: var(--accent-ink);
 	background: rgb(from var(--accent) r g b/10%);
+	box-shadow: none;
 }
 /* quiet text buttons (kit .btn.quiet) */
-.sf-row[data-role='omp.app.qbtn'] {
+:is(.sf-row, .sf-button)[data-role='omp.app.qbtn'] {
 	flex: none;
 	height: 22px;
 	padding: 0 8px;
 	border-radius: 6px;
 	font: 500 12px/1 var(--sans);
+	letter-spacing: inherit;
 	color: var(--t2);
 	transition:
 		background-color 0.15s var(--ease),
 		color 0.15s var(--ease);
 }
-.sf-row[data-role='omp.app.qbtn']:hover {
+:is(.sf-row, .sf-button)[data-role='omp.app.qbtn']:hover {
 	color: var(--t1);
 	background: var(--l1);
 }
 /* the panels' button, unavailable */
-.sf-row[data-role='omp.btn'][data-tone='muted'] {
+:is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='muted'] {
 	opacity: 0.5;
 	cursor: default;
 }
-.sf-row[data-role='omp.btn'][data-tone='muted']:hover {
+:is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='muted']:hover {
 	background: var(--chip-bg, var(--l1));
 	color: var(--t2);
 }
@@ -280,12 +284,14 @@
 .sf-row[data-role^='omp.app.git.sechead'] > .sf-row:first-child:hover {
 	color: var(--t1);
 }
-.sf-row[data-role^='omp.app.git.sechead'] .sf-icon {
+.sf-row[data-role^='omp.app.git.sechead'] .sf-icon,
+.sf-row[data-role^='omp.app.git.sechead'] .sf-button[data-role^='omp.app.ibtn'] {
 	width: 12px;
 	height: 12px;
 	color: var(--t4);
 }
-.sf-row[data-role^='omp.app.git.sechead'] .sf-icon .ico {
+.sf-row[data-role^='omp.app.git.sechead'] .sf-icon .ico,
+.sf-row[data-role^='omp.app.git.sechead'] .sf-button[data-role^='omp.app.ibtn'] .ico {
 	width: 12px;
 	height: 12px;
 }
@@ -307,7 +313,7 @@
 	background: rgb(from var(--accent) r g b/10%);
 	box-shadow: inset 2px 0 0 var(--accent);
 }
-.sf-row[data-role^='omp.app.git.sechead'] .sf-icon[data-role^='omp.app.ibtn'] {
+.sf-row[data-role^='omp.app.git.sechead'] :is(.sf-icon, .sf-button)[data-role^='omp.app.ibtn'] {
 	width: 22px;
 	height: 22px;
 }
@@ -737,7 +743,7 @@
 	}
 }
 /* the quiet way out: text until hovered */
-.sf-row[data-role='omp.setup.head'] > .sf-row[data-role='omp.btn'] {
+.sf-row[data-role='omp.setup.head'] > :is(.sf-row, .sf-button)[data-role='omp.btn'] {
 	margin-left: auto;
 	color: var(--t3);
 	background: none;
@@ -750,7 +756,9 @@
 /* a narrow window keeps the mark, the stepper and the way out */
 @media (max-width: 640px) {
 	[data-role='omp.setup.brand.label'],
-	.sf-row[data-role='omp.setup.head'] > .sf-row[data-role='omp.btn'] > .sf-text {
+	.sf-row[data-role='omp.setup.head']
+		> :is(.sf-row, .sf-button)[data-role='omp.btn']
+		> :is(.sf-text, .sf-btn-label) {
 		display: none;
 	}
 	.sf-rule[data-role='omp.setup.step.line'] {
@@ -909,7 +917,7 @@
 	[data-role^='omp.setup.'] {
 		animation: none;
 	}
-	.sf-icon[data-role^='omp.app.ibtn'],
+	:is(.sf-icon, .sf-button)[data-role^='omp.app.ibtn'],
 	.sf-row[data-role='omp.app.git.acts'] {
 		transition: none;
 	}

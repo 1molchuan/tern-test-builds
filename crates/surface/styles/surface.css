@@ -2,7 +2,9 @@
    layout kinds, chips and motion. Kinds in other sheets reuse the variables
    defined here:
    - --sf-fs / --sf-lh / --sf-cw: the terminal's font size, line height and
-     cell width (set by the view on each region, in its zoomed px);
+     cell width (set by the view on each region, in its zoomed px); in a sans
+     region (.sf-sans) --sf-lh is the sans text line (18px), and
+     --sf-grid-lh keeps the terminal's for the kinds that stay mono;
    - --sf-zoom: the region's CSS zoom, to divide a host length (--tv-aside) by
      so it comes out in the host's px;
    - --tc: the node's tone color ([data-tone] on the node's element), used
@@ -69,6 +71,50 @@
 	line-height: var(--sf-lh, 17px);
 	letter-spacing: 0;
 }
+/* `o` font:"sans": the UI face for people's text (view.rs SANS_LINE is its line, --sf-lh). Machine
+   strings stay mono a step under it: the span tokens, md code; and the kinds that show machine
+   text keep the terminal's face, size and line (--sf-grid-lh) whole, so their own px estimates
+   (code, diff, editor, json rows, the mini terminals) hold. Zero specificity on the region, so a
+   program sheet restyling one of them wins. */
+.sf-region.sf-sans {
+	font: 400 13px/18px var(--sans);
+	letter-spacing: -0.003em;
+}
+:where(.sf-sans)
+	:is(.sf-code, .sf-diff, .sf-ansi, .sf-rows, .sf-editor, .sf-input, .sf-json, .sf-kbd, .sf-math) {
+	--sf-lh: var(--sf-grid-lh);
+	font-family: var(--tv-font, var(--mono)), 'Ioskeley Mono Term', monospace;
+	font-size: var(--sf-fs, 12px);
+	line-height: var(--sf-lh);
+	letter-spacing: 0;
+}
+.sf-sans :is(.sf-t-mono, .sf-t-code, .sf-t-num, .sf-t-path, .sf-t-key),
+.sf-sans .sf-md .md code {
+	font-family: var(--tv-font, var(--mono));
+	font-size: 12.5px;
+	letter-spacing: 0;
+}
+.sf-sans
+	:is(.sf-code, .sf-diff, .sf-ansi, .sf-rows, .sf-editor, .sf-input, .sf-json, .sf-math)
+	:is(.sf-t-mono, .sf-t-code, .sf-t-num, .sf-t-path, .sf-t-key) {
+	font-size: inherit;
+}
+/* md fences and figure sources are code: mono on the terminal's grid */
+.sf-sans .sf-md .md .code pre,
+.sf-sans .sf-md .md :is(.mfig-src, .mmd-fallback) {
+	--sf-lh: var(--sf-grid-lh);
+	font-family: var(--tv-font, var(--mono)), 'Ioskeley Mono Term', monospace;
+	font-size: var(--sf-fs, 12px);
+	line-height: var(--sf-lh);
+	letter-spacing: 0;
+}
+.sf-sans .sf-md .md pre code {
+	font-size: inherit;
+}
+/* kv keys draw at their own width: kinds/data.rs measures the widest for the key track */
+.sf-sans .sf-kv-k {
+	justify-self: start;
+}
 .sf-main {
 	display: flex;
 	flex-direction: column;
@@ -115,9 +161,31 @@
 .sf-void {
 	display: none !important;
 }
-/* a node with a click action is a button: the arrow, even over its selectable text (links
-   keep the hand: .sf-link) */
-.sf-act {
+/* the pointing hand: everything in a surface that takes a click shows it, even over its
+   selectable text (links too: .sf-link) — a node with a click action, buttons (the `button`
+   kind, `el` buttons, kinds' own: "N more lines", twisties, picker and tool buttons), tabs,
+   folding heads, list items and picker rows; a disabled or busy one keeps the arrow. `:where`
+   keeps every rule at one class, so a role's own cursor wins (lens output rows, picker
+   group heads) */
+:where(.sf-region, .sf) :where(button:not(.sf-el), [role='button'], [role='tab']),
+.sf-act,
+.sf-button,
+.sf-tab,
+:where(.sf-list) .sf-item,
+.pk-row {
+	cursor: pointer;
+}
+:where(.sf-region, .sf)
+	:where(button, [role='button'], [role='tab']):where(
+		[disabled],
+		[aria-disabled='true'],
+		[aria-busy='true'],
+		.disabled,
+		.busy
+	),
+.sf-button:is(.disabled, .busy),
+.sf-item.off,
+.pk-row:is(.off, .grp) {
 	cursor: default;
 }
 /* a `max.h` bound (view.rs `common`) clamps the node: what runs past it is cut, never
@@ -212,6 +280,16 @@
 }
 .sf-t-info {
 	color: var(--sf-c-info);
+}
+/* the `pending` tone's color (waiting on someone), for words beside a pending dot or badge */
+.sf-t-pending {
+	color: var(--live);
+}
+/* a page's title in its head row: Geist 15px at a step up in weight, tracked in as titles are */
+.sf-t-title {
+	font: 550 15px/1.3 var(--sans);
+	letter-spacing: -0.014em;
+	color: var(--t1);
 }
 .sf-t-code {
 	color: var(--sf-c-code);
@@ -524,6 +602,27 @@ mark.sf-mark {
 	flex: 1;
 	min-width: 0;
 }
+/* `meta`: dim after the head text (the head's gap apart); it takes the head's free room
+   instead of the text, so the text keeps its natural width */
+.sf-card-head.meta > .sf-head {
+	flex: 0 1 auto;
+}
+.sf-card-meta {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	color: var(--t3);
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+/* the `end` child: controls at the head's end (buttons, segmented tabs, badges) */
+.sf-card-end {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin: -2px 0;
+}
 .sf-card.collapsible > .sf-card-head {
 	border-radius: var(--r-card);
 }
@@ -579,6 +678,10 @@ mark.sf-mark {
 }
 .sf-card.inset > .sf-card-body > * {
 	border-radius: 0 0 var(--r-card) var(--r-card);
+}
+/* no icon: the body lines up with the head text; omp's cards keep their own insets */
+:where(.sf-card.noic:not([data-role^='omp.'])) > .sf-card-body {
+	padding-left: 12px;
 }
 .sf-card.nohead > .sf-card-body {
 	padding: 10px 12px;

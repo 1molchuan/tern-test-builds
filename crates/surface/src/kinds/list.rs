@@ -29,8 +29,9 @@
 //!   (icon, tinted by `tone`) + span.sf-item-label (`mark.sf-mark` hits) +
 //!   span.sf-item-detail (dim, truncating; the flexible filler) +
 //!   span.sf-item-value (right) + span.sf-item-hint.kbds (keycaps)`.
-//! - `tabs`: `div.sf-tabs(role=tablist) > div.sf-tab(role=tab, aria-selected,
-//!   data-tab, .on)`.
+//! - `tabs`: `div.sf-tabs(role=tablist)[.seg] > div.sf-tab(role=tab,
+//!   aria-selected, data-tab, .on)`; `.seg` is `variant:"segmented"` (a well of
+//!   pills sized to its tabs) over the default underline strip.
 
 use std::ops::Range;
 
@@ -646,7 +647,6 @@ fn max_css(p: Props<'_>) -> Option<String> {
 /// Builds or patches a `list` and places its items.
 fn render_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let doc = cx.surface.doc();
-	let env = cx.env;
 	let p = Props(node.props());
 	let el = m.el;
 	let ids = node.children();
@@ -659,7 +659,7 @@ fn render_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let ls = m.state::<ListState>();
 	let ui = &mut *cx.ui;
 
-	let line_css = cx.st.css(env.cell.1.max(1.0)) + ROW_PAD;
+	let line_css = cx.st.line_css().max(1.0) + ROW_PAD;
 	let line_h = line_css * cx.st.zoom;
 	if (line_css - ls.line_css).abs() > f32::EPSILON || (line_h - ls.line_h).abs() > f32::EPSILON {
 		// Rows measure again ([`ListState::measure`]) from the new line.
@@ -893,6 +893,7 @@ fn render_tabs<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let el = m.el;
 	let ts = m.state::<TabsState>();
 	let ui = &mut *cx.ui;
+	ui.toggle_class(el, "seg", p.str("variant") == Some("segmented"));
 	let same =
 		ts.tabs.len() == items.len() && ts.tabs.iter().zip(&items).all(|(t, (id, _))| t.id == *id);
 	if same {
