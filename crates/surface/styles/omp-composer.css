@@ -864,12 +864,14 @@
 .sf-brand {
 	display: none;
 }
+/* it ends where the usage begins (bar.rs `end_caption`), short of it */
 .sf-caption {
 	position: absolute;
 	left: 0;
 	top: 50%;
-	right: 40%;
+	right: var(--sf-caption-end, 40%);
 	margin-top: -8px;
+	padding-right: 8px;
 	display: flex;
 	align-items: center;
 	gap: 10px;

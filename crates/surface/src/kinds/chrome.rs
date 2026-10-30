@@ -19,9 +19,11 @@
 //! node leaves its notice up, still above the dock, and mounting it again
 //! shows it only when it changed meanwhile. While the surface's dock holds
 //! something (a composer), the notices up rise above it ([`lift`]) instead
-//! of covering it at the window's bottom. The node's own element stays
-//! empty and hidden. A node gone from the document at a sync ([`prune`])
-//! takes down its notice still up, and its id used again names a new toast.
+//! of covering it at the window's bottom, unless the host's sheets place
+//! toasts elsewhere (Tern's phone: under its top bar). The node's own
+//! element stays empty and hidden. A node gone from the document at a sync
+//! ([`prune`]) takes down its notice still up, and its id used again names
+//! a new toast.
 //!
 //! DOM: `div.sf-status[.transparent](role=group) > div.sf-st-row >
 //! [div.sf-st-l, div.sf-st-r][.shrinks]` holding
@@ -35,7 +37,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	HasUi, InlineStyle, NodeId, Tag, Ui,
 	anim::{Fill, KeyframeSpec, Timing},
-	css::Property,
+	css::{Length, Property},
 };
 
 use crate::{
@@ -295,10 +297,12 @@ fn toast<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
 /// Keeps the view's toast notices still up over the surface's dock, their
 /// nodes mounted or not; returns whether it moved one.
 ///
-/// Each sits [`TOAST_GAP`] above the dock region when that holds something
-/// on screen (the program's composer stays in sight under it), else at
-/// kit's place at the window's bottom. A notice gone (its stay ended, or a
-/// newer one replaced it) is let go of.
+/// Each gets `--toast-bottom` [`TOAST_GAP`] above the dock region when that
+/// holds something on screen (the program's composer stays in sight under
+/// it), else none: kit's place at the window's bottom. A variable, not
+/// `bottom`, so a sheet that anchors toasts at the top (Tern's phone) keeps
+/// them there rather than stretching them down to the dock. A notice gone
+/// (its stay ended, or a newer one replaced it) is let go of.
 pub fn lift<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let ui = &mut *cx.ui;
 	let st = &mut *cx.st;
@@ -325,8 +329,9 @@ pub fn lift<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		});
 		if t.lifted != bottom {
 			t.lifted = bottom;
-			let style =
-				bottom.map_or_else(InlineStyle::new, |b| InlineStyle::new().with(Property::Bottom, b));
+			let style = bottom.map_or_else(InlineStyle::new, |b| {
+				InlineStyle::new().with_var("--toast-bottom", Length::Px(b))
+			});
 			ui.set_style(el, style);
 			moved = true;
 		}

@@ -26,14 +26,18 @@
 //! width or its node's subtree changed, or when a sync changed the view's
 //! decos in it or how anything measures ([`Bar::due`]).
 //!
+//! The folded composer's caption (the view's `.sf-caption` deco, laid over
+//! the bar) then gets the room up to the usage ([`end_caption`]), so a long
+//! session name ellipsizes before it rather than running under it.
+//!
 //! DOM: an item gone carries `.sf-cut`; the merged glyph is a
 //! `span.sf-deco.sf-effort[data-role=omp.composer.model.effort]` leading the
-//! model chip.
+//! model chip; `--sf-caption-end` on the caption.
 
 use stencil_term::{Document, Kind, Node};
 use stencil_ui::{
-	EventKind, HasUi, NodeId, Tag, Ui,
-	css::{Keyword, Property},
+	EventKind, HasUi, InlineStyle, NodeId, Tag, Ui,
+	css::{Keyword, Length, Property},
 };
 
 use crate::{
@@ -53,6 +57,8 @@ const STEPS: [Option<&str>; 5] = [
 ];
 /// The step that merges the effort chip into the model chip.
 const MERGE: usize = 2;
+/// The usage's step.
+const USAGE: usize = 3;
 /// The facts' step, taken only when not one fact fits whole.
 const FACTS: usize = 4;
 
@@ -174,11 +180,39 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	{
 		cx.ui.remove(m.el);
 	}
+	end_caption(cx, el, steps[USAGE]);
 	// The facts were measured whole: fit them to the room they now have.
 	if let Some(extras) = extras {
 		cx.st.refit.push(extras.id().to_owned());
 	}
 	cx.ui.generation() != before
+}
+
+/// Ends the folded caption in bar `el` where `usage` begins: its
+/// `--sf-caption-end`, the CSS px from the bar's right padding edge to the
+/// usage's left edge. None while the usage is cut or absent (the sheet's
+/// default). Lays the bar out first: the fit measured it with nothing
+/// shrinking.
+fn end_caption<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, usage: Option<NodeId>) {
+	let ui = &mut *cx.ui;
+	let Some(caption) = ui
+		.children(el)
+		.iter()
+		.copied()
+		.find(|&c| ui.has_class(c, "sf-caption"))
+	else {
+		return;
+	};
+	let style = match usage.filter(|&u| !ui.has_class(u, "sf-cut")) {
+		Some(usage) => {
+			ui.flush();
+			let l = ui.node(el).layout();
+			let end = l.width - l.border[1] - ui.node(usage).layout().x;
+			InlineStyle::new().with_var("--sf-caption-end", Length::Px(cx.st.css(end.max(0.0))))
+		},
+		None => InlineStyle::new(),
+	};
+	ui.set_style(caption, style);
 }
 
 /// The child of `bar` with role `role`.

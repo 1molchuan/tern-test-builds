@@ -16,9 +16,13 @@
 //! sheet covering the layer.
 //!
 //! DOM: `div.sf-overlay.at-<anchor>.sz-<size>[.modal] > [div.sf-ov-dim,
-//! div.sf-ov-card(role=dialog, aria-modal)[.above][.nohead] > [div.sf-ov-head >
-//! [span.sf-ov-ic, span.sf-ov-title], div.sf-ov-body]]`. The icon shows
-//! for omp panel sheets (`role` `omp.overlay.<name>`, [`sheet_icon`]).
+//! div.sf-ov-card(role=dialog, aria-modal)[.above][.nohead][.foot] >
+//! [div.sf-ov-head > [span.sf-ov-ic, span.sf-ov-title, span.sf-ov-meta,
+//! div.sf-ov-end], div.sf-ov-body, div.sf-ov-foot]]`. The icon is the `icon`
+//! prop, else omp panel sheets' (`role` `omp.overlay.<name>`,
+//! [`sheet_icon`]); `meta` spans follow the title, dim. The children are
+//! the body's, except the `end` child (drawn at the head's end) and the
+//! `foot` child (drawn in the footer bar under the body).
 //!
 //! omp's read-only panels ([`LIGHT_DISMISS`]: `/context`, usage, session
 //! info, jobs, shortcuts, Spotlight) close on a press outside the card as
@@ -182,8 +186,14 @@ struct Ov {
 	/// The title row's role icon holder and title text.
 	icon:   Option<NodeId>,
 	title:  Option<NodeId>,
-	/// The role whose icon is drawn.
-	role:   String,
+	/// The icon drawn.
+	shown:  Option<Icon>,
+	/// The `meta` holder, the `end` child's and the `foot` child's.
+	meta:   Option<NodeId>,
+	end:    Option<NodeId>,
+	foot:   Option<NodeId>,
+	/// Meta spans drawn.
+	metas:  Vec<Span>,
 	/// The body (children slot, scrolls).
 	body:   Option<NodeId>,
 	/// Head spans drawn.
@@ -194,11 +204,43 @@ struct Ov {
 	style:  InlineStyle,
 }
 
-/// Builds or patches an overlay.
+/// The ids of `node`'s children drawn at the head's end and in the footer
+/// (the `end` and `foot` props naming a child).
+fn parts(node: &Node) -> (Option<&str>, Option<&str>) {
+	let p = Props(node.props());
+	let child = |prop: &str| {
+		p.str(prop)
+			.filter(|id| node.children().iter().any(|c| &**c == *id))
+	};
+	let end = child("end");
+	(end, child("foot").filter(|id| end != Some(*id)))
+}
+
+/// Builds or patches an overlay and places its children.
 pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	if !pass.props {
-		return;
+	if pass.props {
+		draw(cx, node, m, pass);
 	}
+	let Some(o) = m.get::<Ov>() else { return };
+	let (Some(body), Some(end), Some(foot)) = (o.body, o.end, o.foot) else {
+		return;
+	};
+	let (end_id, foot_id) = parts(node);
+	let mut kids = Vec::new();
+	kids.extend(cx.place_children(end, end_id.as_slice()));
+	kids.extend(cx.place_children(foot, foot_id.as_slice()));
+	let rest: Vec<&str> = node
+		.children()
+		.iter()
+		.map(|id| &**id)
+		.filter(|id| end_id != Some(*id) && foot_id != Some(*id))
+		.collect();
+	kids.extend(cx.place_children(body, &rest));
+	m.kids = kids;
+}
+
+/// Builds or patches the overlay's own parts.
+fn draw<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let ui = &mut *cx.ui;
 	let el = m.el;
 	let mut fresh = None;
@@ -221,12 +263,24 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui.set_attr(icon, "aria-hidden", "true");
 		let title = ui.create(Tag::Span);
 		ui.add_class(title, "sf-ov-title");
+		let meta = ui.create(Tag::Span);
+		ui.add_class(meta, "sf-ov-meta");
+		ui.add_class(meta, "sf-hidden");
+		let end = ui.create(Tag::Div);
+		ui.add_class(end, "sf-ov-end");
+		ui.add_class(end, "sf-hidden");
 		ui.append(head, icon);
 		ui.append(head, title);
+		ui.append(head, meta);
+		ui.append(head, end);
 		let body = ui.create(Tag::Div);
 		ui.add_class(body, "sf-ov-body");
+		let foot = ui.create(Tag::Div);
+		ui.add_class(foot, "sf-ov-foot");
+		ui.add_class(foot, "sf-hidden");
 		ui.append(card, head);
 		ui.append(card, body);
+		ui.append(card, foot);
 		ui.append(el, dim);
 		ui.append(el, card);
 		m.slot = Some(body);
@@ -237,6 +291,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			head: Some(head),
 			icon: Some(icon),
 			title: Some(title),
+			meta: Some(meta),
+			end: Some(end),
+			foot: Some(foot),
 			body: Some(body),
 			..Ov::default()
 		};
@@ -294,19 +351,39 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		if let Some(title) = o.title {
 			text::render(ui, title, &spans);
 		}
-		// `head: ""` or blank spans are no title: no empty strip.
-		let blank = text::plain(&spans).trim().is_empty();
-		ui.toggle_class(head, "sf-hidden", blank);
-		ui.toggle_class(card, "nohead", blank);
 		o.spans = spans;
 	}
-	if o.role != role
+	let metas = p.text("meta");
+	if o.metas != metas
+		&& let Some(holder) = o.meta
+	{
+		text::render(ui, holder, &metas);
+		ui.toggle_class(holder, "sf-hidden", metas.is_empty());
+		o.metas = metas;
+	}
+	let (end_id, foot_id) = parts(node);
+	if let Some(end) = o.end {
+		ui.toggle_class(end, "sf-hidden", end_id.is_none());
+	}
+	if let Some(foot) = o.foot {
+		ui.toggle_class(foot, "sf-hidden", foot_id.is_none());
+	}
+	ui.toggle_class(card, "foot", foot_id.is_some());
+	// `head: ""` or blank spans with no meta and no end child are no title:
+	// no empty strip.
+	let blank = text::plain(&o.spans).trim().is_empty() && o.metas.is_empty() && end_id.is_none();
+	ui.toggle_class(head, "sf-hidden", blank);
+	ui.toggle_class(card, "nohead", blank);
+	let icon = p
+		.str("icon")
+		.and_then(icons::named)
+		.or_else(|| sheet_icon(role));
+	if (pass.first || o.shown != icon)
 		&& let Some(holder) = o.icon
 	{
-		let icon = sheet_icon(role);
 		chips::set_icon(ui, holder, icon);
 		ui.toggle_class(holder, "sf-hidden", icon.is_none());
-		role.clone_into(&mut o.role);
+		o.shown = icon;
 	}
 	if o.anchor.as_ref() != Some(&anchor) {
 		// CSS places the fixed anchors; clear what fit set for the old one.

@@ -164,7 +164,8 @@
 .toast {
 	position: fixed;
 	left: 50%;
-	bottom: 28px;
+	/* a host lifts it over its own chrome (stencil-surface's dock) */
+	bottom: var(--toast-bottom, 28px);
 	z-index: 99;
 	transform: translateX(-50%);
 	display: flex;
