@@ -59,17 +59,47 @@ const BLOCK_TAGS: [&str; 30] = [
 /// assert_eq!(tern_sdk::plain(ui::text("hello"), 80), "hello\n");
 /// ```
 pub fn plain(view: impl Into<View>, cols: usize) -> String {
-	let view = view.into();
-	let mut lines = Vec::new();
-	for node in view.regions().into_iter().flatten() {
-		block(node, cols, &mut lines);
+	view.into().plain(cols)
+}
+
+impl<M> View<M> {
+	/// The view as plain text `cols` wide: what a program prints outside
+	/// Tern. Works for views of any message type (see [`plain`]).
+	pub fn plain(&self, cols: usize) -> String {
+		let mut lines = Vec::new();
+		for node in self.regions().into_iter().flatten() {
+			block(node, cols, &mut lines);
+		}
+		let mut out = String::new();
+		for line in lines {
+			out.push_str(line.trim_end());
+			out.push('\n');
+		}
+		out
 	}
-	let mut out = String::new();
-	for line in lines {
-		out.push_str(line.trim_end());
-		out.push('\n');
-	}
-	out
+}
+
+/// The eighths blocks a sparkline is drawn with, low to high.
+const SPARKS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+
+/// Values as a block sparkline, scaled to `min`..`max` (default: their own
+/// range).
+fn sparkline(values: &[f64], min: Option<f64>, max: Option<f64>) -> String {
+	let lo = min.unwrap_or_else(|| values.iter().copied().fold(f64::INFINITY, f64::min));
+	let hi = max.unwrap_or_else(|| values.iter().copied().fold(f64::NEG_INFINITY, f64::max));
+	let span = hi - lo;
+	let top = (SPARKS.len() - 1) as f64;
+	values
+		.iter()
+		.map(|v| {
+			let at = if span > 0.0 {
+				((v - lo) / span * top).round()
+			} else {
+				0.0
+			};
+			SPARKS[at.clamp(0.0, top) as usize]
+		})
+		.collect()
 }
 
 /// A prop as text (a string, or spans joined).
@@ -232,7 +262,7 @@ fn block<M>(node: &Node<M>, cols: usize, out: &mut Vec<String>) {
 			}
 		},
 		"card" | "section" | "overlay" => {
-			let mut head = text(node, "head").unwrap_or_default();
+			let mut head = panel_head(node);
 			if let Some(status) = string(node, "status") {
 				head = if head.is_empty() {
 					format!("({status})")
@@ -244,7 +274,11 @@ fn block<M>(node: &Node<M>, cols: usize, out: &mut Vec<String>) {
 			node
 				.children
 				.iter()
+				.filter(|c| slot_of(node, c).is_none())
 				.for_each(|c| block(c, cols, &mut inner));
+			if let Some(foot) = slot(node, "foot") {
+				block(foot, cols, &mut inner);
+			}
 			if head.is_empty() {
 				out.extend(inner);
 			} else {
@@ -401,7 +435,22 @@ fn inline<M>(node: &Node<M>) -> String {
 			.join(sep)
 	};
 	let parts: Vec<String> = match node.kind.as_str() {
-		"row" | "col" | "card" | "section" | "overlay" => {
+		"card" | "section" | "overlay" => {
+			let body = node
+				.children
+				.iter()
+				.filter(|c| slot_of(node, c).is_none())
+				.map(inline)
+				.filter(|s| !s.is_empty())
+				.collect::<Vec<_>>()
+				.join(" ");
+			return [panel_head(node), body]
+				.into_iter()
+				.filter(|s| !s.is_empty())
+				.collect::<Vec<_>>()
+				.join(" ");
+		},
+		"row" | "col" => {
 			let head = text(node, "head").unwrap_or_default();
 			return [head, joined(" ")]
 				.into_iter()
@@ -410,7 +459,21 @@ fn inline<M>(node: &Node<M>) -> String {
 				.join(" ");
 		},
 		"status" => return joined("  "),
-		"badge" => vec![text(node, "text").map_or_default(|t| format!("[{t}]"))],
+		"badge" | "button" => vec![text(node, "text").map_or_default(|t| format!("[{t}]"))],
+		"stats" => {
+			return list(node, "items")
+				.iter()
+				.map(|item| {
+					let label = item.get("label").map_or_default(value_text);
+					let value = item.get("value").map_or_default(value_text);
+					match item.get("sub").map(value_text) {
+						Some(sub) if !sub.is_empty() => format!("{label}: {value} ({sub})"),
+						_ => format!("{label}: {value}"),
+					}
+				})
+				.collect::<Vec<_>>()
+				.join("  ·  ");
+		},
 		"kbd" => vec![
 			list(node, "keys")
 				.iter()
@@ -530,20 +593,75 @@ fn table<M>(node: &Node<M>, out: &mut Vec<String>) {
 				.iter()
 				.map(|c| {
 					let id = c.get("id").and_then(Value::as_str).unwrap_or_default();
-					match cells.and_then(|cells| cells.get(id)) {
-						Some(Value::Object(cell)) => cell
-							.get("meter")
-							.and_then(|meter| meter.get("value"))
-							.and_then(Value::as_f64)
-							.map_or_default(bar),
-						Some(cell) => value_text(cell),
-						None => String::new(),
-					}
+					cells
+						.and_then(|cells| cells.get(id))
+						.map_or_default(cell_text)
 				})
 				.collect(),
 		);
 	}
 	columns(&rows, &right, out);
+	if list(node, "rows").is_empty()
+		&& let Some(empty) = text(node, "empty")
+	{
+		out.push(empty);
+	}
+}
+
+/// A table cell as text: meters as bars, sparklines as blocks, badges and
+/// buttons bracketed.
+fn cell_text(cell: &Value) -> String {
+	let Value::Object(cell) = cell else {
+		return value_text(cell);
+	};
+	if let Some(meter) = cell.get("meter") {
+		return meter
+			.get("value")
+			.and_then(Value::as_f64)
+			.map_or_default(bar);
+	}
+	if let Some(spark) = cell.get("spark") {
+		let values: Vec<f64> = spark
+			.get("values")
+			.and_then(Value::as_array)
+			.map_or_default(|v| v.iter().filter_map(Value::as_f64).collect());
+		let bound = |k| spark.get(k).and_then(Value::as_f64);
+		return sparkline(&values, bound("min"), bound("max"));
+	}
+	if let Some(chip) = cell.get("badge").or_else(|| cell.get("button")) {
+		return chip
+			.get("text")
+			.map_or_default(|t| format!("[{}]", value_text(t)));
+	}
+	cell.get("text").map_or_default(value_text)
+}
+
+/// The child filling slot `name` (`head`, `end`, `foot`) of a panel.
+fn slot<'a, M>(node: &'a Node<M>, name: &str) -> Option<&'a Node<M>> {
+	if !node.slots.contains(&name) {
+		return None;
+	}
+	node
+		.children
+		.iter()
+		.find(|c| c.props.get("key").and_then(Value::as_str) == Some(name))
+}
+
+/// The slot `child` fills in `node`, if any.
+fn slot_of<'a, M>(node: &'a Node<M>, child: &Node<M>) -> Option<&'a str> {
+	let key = child.props.get("key").and_then(Value::as_str)?;
+	node.slots.iter().copied().find(|s| *s == key)
+}
+
+/// A panel's head line: the head (text or slotted node), its `meta` and
+/// its `end` node.
+fn panel_head<M>(node: &Node<M>) -> String {
+	let head = slot(node, "head").map_or_else(|| text(node, "head").unwrap_or_default(), inline);
+	[head, text(node, "meta").unwrap_or_default(), slot(node, "end").map_or_default(inline)]
+		.into_iter()
+		.filter(|s| !s.is_empty())
+		.collect::<Vec<_>>()
+		.join("  ")
 }
 
 /// `tree` items as nested bullets.
@@ -806,6 +924,39 @@ mod tests {
 			plain(view, 80),
 			"Usage\n[#####-----] 50%\nbranch main · ahead 2\n  [ ] waiting\n  [>] working\n  [!] \
 			 stuck\n  [x] finished\n  [-] removed\n"
+		);
+	}
+
+	#[test]
+	fn panels_buttons_stats_and_rich_cells_read_as_text() {
+		let view: View = View::new().main(crate::nodes![
+			ui::card()
+				.head("Jobs")
+				.meta("3 running")
+				.end(ui::button("Refresh").keys(["r"]))
+				.child(ui::stats([
+					ui::StatItem::new("Queued", "4").sub("2 new"),
+					ui::StatItem::new("Failed", "1"),
+				])),
+			ui::table()
+				.col(Column::new("n", "Name"))
+				.col(Column::new("s", "State"))
+				.col(Column::new("a", "Act").align(TextAlign::End))
+				.col(Column::new("t", "Load"))
+				.row(
+					TableRow::new("a")
+						.cell("t", ui::SparkCell::new(vec![0.0, 1.0, 2.0]).range(0.0, 2.0))
+						.cell("n", ui::TextCell::new("api").dot(ui::Tone::Success))
+						.cell("s", ui::BadgeSpec::new("live"))
+						.cell("a", ui::ButtonCell::new("Approve", "approve")),
+				),
+			ui::table().col(Column::new("n", "Name")).empty("No jobs"),
+			ui::overlay().head("Delete?").foot(ui::button("Delete")),
+		]);
+		assert_eq!(
+			plain(view, 80),
+			"Jobs  3 running  [Refresh]\n  Queued: 4 (2 new)  ·  Failed: 1\nName  State         Act  \
+			 Load\napi   [live]  [Approve]  ▁▅█\nName\nNo jobs\nDelete?\n  [Delete]\n"
 		);
 	}
 

@@ -14,6 +14,7 @@
 # Guides
 
 - [Getting Started](guides/getting-started.md)
+- [Designing Views](guides/design.md)
 - [Command Lenses](guides/lenses.md)
 - [Blocks](guides/blocks.md)
 - [Building Views](guides/views.md)
@@ -36,7 +37,7 @@
   - [Data](elements/data.md)
   - [Lists, Tabs and Pickers](elements/lists.md)
   - [Progress and Motion](elements/motion.md)
-  - [Inputs](elements/input.md)
+  - [Inputs and Buttons](elements/input.md)
   - [Bars, Toasts and Overlays](elements/chrome.md)
   - [Tool, Agent and Task Kinds](elements/work.md)
   - [HTML Elements](elements/el.md)

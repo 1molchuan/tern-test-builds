@@ -47,6 +47,13 @@ pane title until your `title` handler gives one. The optional keys `icon`,
 | `resize(state, cols, rows, cx)` | no | When the pane's size in cells changes; without it the block re-renders on its own |
 | `save(state) -> any` | no | After every handler (except a `key` that returned `false`), and on `cx:save()` |
 
+Besides the handlers, the definition sets how the block draws (`features`, for
+native editing, is in [Host API](../reference/api-host.md#blockdef)):
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `font` | `"mono"` | `"sans"` draws the block in the UI face, as Tern's own apps are, with ids, paths and numbers kept mono through span tokens and `mono` table columns (see [Designing Views](design.md#typography) and [Surfaces](../protocol/surfaces.md#open-and-close)). Any other value than `"sans"` or `"mono"` fails the plugin when the block is defined: `tern.block.define: <id>: unknown font "<x>" (mono, sans)` |
+
 A block declared but not defined when `host.luau` finishes loading fails the
 plugin. Every call has the host's 2 s budget.
 

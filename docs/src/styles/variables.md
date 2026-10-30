@@ -195,7 +195,10 @@ Use the plain colors for text, icons, rings and tints (`rgb(from var(--ok) r g b
 | `--W`, `--H`, `--tw`, `--th`, `--CW`, `--CH` | Kit gallery and canvas sizes. | — | internal |
 
 A surface region sets its own font. Its `font-family` is `var(--tv-font, var(--mono))` and its size is
-`--sf-fs`, so in a plugin view, `--sans` is for text you deliberately set apart from the terminal face.
+`--sf-fs`, so in a mono view, `--sans` is for text you deliberately set apart from the terminal face. A region of a
+surface opened with `font: "sans"` (class `sf-sans`, see [Surfaces](../protocol/surfaces.md#open-and-close)) is
+`400 13px/18px var(--sans)` instead, with machine strings in `--mono`; there, set a font only on what you
+deliberately set apart from the UI face.
 
 Under `prefers-reduced-motion: reduce`, the kit sets every animation and transition duration to `0s`. Easing
 variables keep their values.
@@ -289,7 +292,8 @@ node.
 | Variable | What it is | Stability |
 | --- | --- | --- |
 | `--sf-fs` | The terminal font size, in the region's px. The region's `font-size` (fallback `12px`). | stable, read-only |
-| `--sf-lh` | The terminal line height (cell height). The region's `line-height` (fallback `17px`). | stable, read-only |
+| `--sf-lh` | The region's line: the terminal line height (cell height), or `18px` in a sans region (`.sf-sans`). The region's `line-height` (fallback `17px`). | stable, read-only |
+| `--sf-grid-lh` | The terminal line height, in every region; what the mono kinds (`code`, `diff`, `ansi`, …) use in a sans region. | stable, read-only |
 | `--sf-cw` | The terminal cell width (one `ch` of the grid font). | stable, read-only |
 | `--sf-zoom` | The region's CSS `zoom` (UI font size ÷ 13), a plain number. Divide a host px length by it. | stable, read-only |
 | `--sf-tab` | Columns per tab stop in `code`, `diff` and Markdown code: Tern's Tab width setting, a plain number for `tab-size`. | stable, read-only |

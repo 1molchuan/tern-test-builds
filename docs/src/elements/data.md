@@ -1,15 +1,17 @@
 # Data
 
-Data kinds show structured values: key/value pairs, tables, disclosure trees, and the small inline chips that sit
-inside them (badges, keycaps, icons, images), and files Tern shows in its media viewer. Reach for `kv` for a handful
-of labeled values, `table` for rows that share columns, `tree` for nested items the user opens and closes, `json` to
+Data kinds show structured values: key/value pairs, headline numbers, tables, disclosure trees, and the small inline
+chips that sit inside them (badges, keycaps, icons, images), and files Tern shows in its media viewer. Reach for `kv`
+for a handful of labeled values, `stats` for the few numbers a view is about, `table` for rows that share columns
+(pickable with `selectable`), `tree` for nested items the user opens and closes, `json` to
 show a raw JSON value as a foldable tree, `badge`, `kbd`, `icon` inside rows, cards and headers, and `media` to show a
 file on disk (or a git revision of it) by path.
 
 | Kind | Builder | Draws |
 | --- | --- | --- |
 | [`kv`](#kv) | `tern.ui.kv(items)` | An aligned key/value grid, or one inline `k v · k v` line |
-| [`table`](#table) | `tern.ui.table(cols, rows)` | A column grid that hides low-priority columns when narrow; text or meter cells |
+| [`stats`](#stats) | `tern.ui.stats(items)` | A well of stat tiles: label, large value, sub line |
+| [`table`](#table) | `tern.ui.table(cols, rows)` | A column grid that hides low-priority columns when narrow; selectable rows; text, badge, button, sparkline and meter cells |
 | [`tree`](#tree) | `tern.ui.tree(nodes)` | A disclosure tree with guides and turning chevrons |
 | [`json`](#json) | `tern.ui.node("json", { value = … })` | A JSON value as a foldable tree with one-line previews |
 | [`badge`](#badge) | `tern.ui.badge(text, tone)` | A tone-tinted pill |
@@ -25,13 +27,14 @@ below (`.sf-kv-k`, `.sf-tbl-c`, …) are Tern's structure: they are documented s
 inner and may change between versions. See [Styling views](../styles/index.md) for sheets and the cascade.
 
 Apart from `image`, which draws its children over the picture, none of these kinds draws children: children of a
-`kv`, `table`, `tree`, `json`, `badge`, `kbd`, `icon` or `media` are ignored.
+`kv`, `stats`, `table`, `tree`, `json`, `badge`, `kbd`, `icon` or `media` are ignored.
 
 ## `kv`
 
 A list of key/value pairs. The default `grid` layout is a two-column grid: keys in the muted `--t3` color, no wrap;
 values wrap anywhere (`white-space: pre-wrap`). The key column is as wide as the widest key in the source, in
-terminal cells (a wide character such as Chinese, Japanese or Korean counts two), so the values line up even when only
+terminal cells (a wide character such as Chinese, Japanese or Korean counts two; in a
+[sans region](../protocol/surfaces.md#open-and-close), the widest key as drawn), so the values line up even when only
 part of a long list is mounted. The `inline` layout puts every pair on one wrapping line, `key value · key value`,
 with nothing wrapping inside a pair.
 
@@ -104,13 +107,90 @@ return line
 <figcaption>The grid layout (top) and the inline layout (bottom).</figcaption>
 </figure>
 
+## `stats`
+
+A well of stat tiles: the few numbers a view is about, each with a small label above a large value and an optional
+sub line under it. Tiles sit side by side and share the width equally, with a hairline between them; when a tile
+would get narrower than 16 characters the well wraps onto more rows. Put it at the top of the card it summarizes (a
+page-level summary in the page's head card), with four tiles at most; for more values use [`kv`](#kv) or a
+[`table`](#table).
+
+**Build it:** `tern.ui.stats(items)` (see [UI Builders](../reference/ui.md#stats)), or
+`tern.ui.node("stats", { items = { { label = …, value = … } } })`.
+
+| Prop | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `items` | `{ Stat }` | `{}` | The tiles, in order. Position is identity: tiles have no ids |
+
+`Stat` fields:
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `label` | Spans | `""` | What the number is (`Error rate`) |
+| `value` | Spans | `""` | The number, with its unit (`0.42%`, `182 ms`) |
+| `sub` | Spans | none | A line under the value: the comparison or the window (`last 15 min`, `2 degraded`) |
+| `tone` | tone | none | Colors the value in the tone's color (`--tc`), for a value that needs attention |
+| `title` | string | none | The tile's tooltip |
+
+**Children:** none (ignored).
+
+**Events:** none of its own; `actions` work as on any node (on the whole well).
+
+Copying the view writes the tiles on one line, `label: value (sub)` each, joined by `  ·  `.
+
+**Styling:**
+
+```html
+<div class="sf sf-stats" data-id="main.overview" role="list">
+	<div class="sf-stat" data-tone="warning" role="listitem" title="…">
+		<div class="sf-stat-label">Error rate</div>
+		<div class="sf-stat-value">0.42%</div>
+		<div class="sf-stat-sub">last 15 min</div>   <!-- only with a sub -->
+	</div>
+	<div class="sf-stat" role="listitem">…</div>
+</div>
+```
+
+| Target | Selector |
+| --- | --- |
+| The node (the well) | `.sf-stats` |
+| One tile | `.sf-stat` (inner, may change) |
+| Label / value / sub | `.sf-stat-label`, `.sf-stat-value`, `.sf-stat-sub` (inner, may change) |
+| A toned tile | `.sf-stat[data-tone]` (inner; its value takes `--tc`) |
+
+The well is `padding: 14px 0` with 12px corners, a faint ink wash (2.2% black in light, 3% white in dark) and an
+`--l1` hairline ring. Tiles take `padding: 0 18px` with an `--l1` hairline on their left. Labels and sub lines are
+`12px/16px` sans in `--t3` (labels at weight 500); values are `550 22px/30px` sans in `--t1` with tabular figures and
+`-0.02em` tracking.
+
+```lua
+local ui = tern.ui
+
+return ui.stats({
+	{ label = "Services", value = "24", sub = "2 degraded" },
+	{ label = "Error rate", value = "0.42%", tone = "warning", sub = "last 15 min" },
+	{ label = "p95 latency", value = "182 ms" },
+	{ label = "Deploys today", value = "7", sub = "1 rolled back" },
+})
+```
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-stats.light.png" srcset="../figures/elements-data-stats.light.png 2x" alt="A rounded well of four tiles divided by hairlines: Services 24 with 2 degraded under it, Error rate 0.42% in amber with last 15 min, p95 latency 182 ms, and Deploys today 7 with 1 rolled back; below, the same well at 300px wrapped into two rows">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-stats.dark.png" srcset="../figures/elements-data-stats.dark.png 2x" alt="A rounded well of four tiles divided by hairlines: Services 24 with 2 degraded under it, Error rate 0.42% in amber with last 15 min, p95 latency 182 ms, and Deploys today 7 with 1 rolled back; below, the same well at 300px wrapped into two rows">
+<figcaption>The well at 560px and at 300px, where tiles narrower than 16 characters wrap.</figcaption>
+</figure>
+
 ## `table`
 
 A grid of rows under named columns, with a small sans header and hairlines between rows. Rows are keyed by `id`,
-so a row whose cells change patches in place and the others stay mounted.
+so a row whose cells change patches in place and the others stay mounted. With `selectable` the rows are pickable,
+as in a native app's table; cells can hold text with a status dot or icon, a badge, a small button, a sparkline or a
+meter. Cells draw in the region's font: sans in a [`font: "sans"`](../protocol/surfaces.md#open-and-close) region,
+except columns marked `mono`.
 
 **Column sizing.** Tern measures each column's natural width: its widest cell (in cells of the cell font, a wide
-character such as Chinese, Japanese or Korean counting two; a meter cell counts as 8) plus the 14px cell padding, or
+character such as Chinese, Japanese or Korean counting two; a meter or spark cell counts as 8, a button cell as its
+label plus its padding) plus the 14px cell padding, or
 its header as drawn, whichever is wider. When the columns do not fit the table's width, columns hide, lowest
 `priority` first (a missing priority is `0`; ties hide the rightmost first), until the rest fit or one column is
 left. For this test a `grow` column counts as at most 24 characters wide:
@@ -123,25 +203,53 @@ proportion. Sizing reruns when the table resizes.
 `truncate`: `end` keeps the start (`abcd…`, by CSS `text-overflow`), `start` keeps the end (`…wxyz`), `middle` keeps
 both ends (paths drop directories first).
 
-**Meter cells.** A cell `{ meter = { … } }` is a thin bar across the cell instead of text, read the way the `meter`
-kind reads the same props (see [Motion](motion.md#meter)). It is 8 cells wide naturally and as wide as the column in
-a `grow` column. Hovering it shows its `title`.
+**Cells.** A cell is spans (a string or a span list), or one of these tables:
 
-**Long tables.** A long table mounts only the rows near what shows (rows have a fixed stride: one line plus 6px); the
-rows not mounted keep their place in the scroll height. Copying the whole view still captures every row.
+| Cell | Draws |
+| --- | --- |
+| `{ text = …, dot = tone }` | The text after a 6px status dot in the tone's color |
+| `{ text = …, icon = name, tone = tone }` | The text after a 12px icon, in the tone's color (`--t3` without a tone) |
+| `{ badge = { text, tone? } }` | A [`badge`](#badge), 18px tall |
+| `{ button = { text, act, … } }` | A [`button`](input.md#button) of size `sm` |
+| `{ spark = { values, … } }` | A sparkline the height of the text, drawn as the [`chart`](motion.md#chart) kind draws `spark` |
+| `{ meter = { … } }` | A thin bar across the cell, read the way the [`meter`](motion.md#meter) kind reads the same props |
 
-**Rows are not selectable.** A table has no row selection, no row events and no per-row actions: `rows` entries
-are data, not nodes. For clickable rows use a [`list`](lists.md#list) of `item`s, or put `actions` on the table node
-itself.
+Sparklines and meters are 8 cells wide naturally and as wide as the column in a `grow` column. Hovering a cell with a
+`title` shows it. Everything fits the row's fixed height, so rows never grow.
 
-**Build it:** `tern.ui.table(cols, rows)` with `tern.ui.meter_cell` / `tern.ui.meter_parts_cell` for meter cells
-(see [UI Builders](../reference/ui.md#table)), or `tern.ui.node("table", { cols = …, rows = … })`. The builder gives
-rows the ids `r0`, `r1`, …; build the props yourself when you want stable row ids that survive reordering.
+**Selectable rows.** With `selectable = true` rows take the pointer: they tint `--l1` on hover and show the pointing
+hand; a click sends `select` and a double click `activate`, each with the table's id as `id` and the row's `id` as
+`item`. The selection is yours: send the row's id back as `selected`, which draws the row with an accent tint and a
+2px accent bar at its leading edge (as a selected [`list`](lists.md#item) row) and scrolls it into view when it
+changes. `selected` draws without `selectable` too, for a selection you move only by keys. A row with `disabled`
+dims to `--t4` and sends nothing: no `select`, no `activate`, no menu.
+
+**Row actions.** A button cell's click sends `action` with its `act` and the row as `item`, and doesn't select the
+row. A row's `menu` lists right-click actions, each sent the same way, followed by Copy row (the row's cells,
+tab-separated). These come from the table node, so one handler serves every row.
+
+**Durations.** There is no elapsed cell: write a duration as text (`4m 12s`) and send the view again as it grows; a
+diffed view only patches the cells that changed. The [`elapsed`](motion.md#elapsed) kind is for outside tables.
+
+**Long tables.** A long table mounts only the rows near what shows (rows have a fixed stride: one line plus 6px, the
+line being the region's: 18px in a sans region); the rows not mounted keep their place in the scroll height. Copying
+the whole view still captures every row.
+
+**Empty.** With no rows, `empty` is shown muted and centered under the header: say why there's nothing ("No
+services match this filter").
+
+**Build it:** `tern.ui.table(cols, rows, opts?)` with `tern.ui.meter_cell` / `tern.ui.meter_parts_cell` for meter
+cells (see [UI Builders](../reference/ui.md#table)), or `tern.ui.node("table", { cols = …, rows = … })`. A row given
+to the builder as a list of cells gets the id `r0`, `r1`, …; give it as `{ id = …, cells = … }` for a stable id that
+survives reordering, which a selectable table needs. `opts` takes `selectable`, `selected` and `empty`.
 
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `cols` | `{ Col }` | `{}` | The columns, left to right. An entry without an `id` is skipped |
 | `rows` | `{ Row }` | `{}` | The rows, top to bottom. A row without an `id`, or with an `id` already used, is skipped |
+| `selectable` | boolean | `false` | Rows take clicks: hover tint, pointer, `select` on click and `activate` on double click |
+| `selected` | string | none | The `id` of the row drawn selected (class `sel`, `aria-selected="true"`), kept in view when it changes |
+| `empty` | Spans | none | Shown, muted and centered, when there are no rows |
 
 `Col` fields:
 
@@ -153,13 +261,45 @@ rows the ids `r0`, `r1`, …; build the props yourself when you want stable row 
 | `truncate` | `"end"` \| `"start"` \| `"middle"` | `"end"` | Where a cell that doesn't fit is cut |
 | `priority` | number | `0` | Lower hides first when the table is too narrow |
 | `grow` | number | `0` | Share of the spare width; `0` or less never grows |
+| `mono` | boolean | `false` | For ids, hashes, versions, sizes, times: in a sans region the cells draw in the mono face at 12.5px (a mono region already is). Every `"end"` column uses tabular figures either way |
 
 `Row` fields:
 
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `id` | string | required | Row identity, unique in the table (shown as `data-key`) |
-| `cells` | `{ [colId]: Spans \| MeterCell }` | `{}` | One cell per column id; a missing cell is empty; keys that match no column are ignored |
+| `id` | string | required | Row identity, unique in the table (shown as `data-key`); the `item` of its events |
+| `cells` | `{ [colId]: Cell }` | `{}` | One cell per column id: `Spans`, `TextCell`, `BadgeCell`, `ButtonCell`, `SparkCell` or `MeterCell`. A missing cell is empty; keys that match no column are ignored |
+| `disabled` | boolean or string | `false` | Dims the row to `--t4`; it sends no events and has no menu. A string is the reason, shown as the row's tooltip instead of `title` |
+| `menu` | `{ string }` | none | Right-click actions for the row, each sent as `action` with the row as `item`; Copy row follows |
+| `title` | string | none | The row's tooltip |
+
+`TextCell` is `{ text = Spans, dot?, icon?, tone?, title? }`:
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `text` | Spans | `""` | The cell's text |
+| `dot` | tone | none | A 6px dot in the tone's color before the text |
+| `icon` | icon name | none | A 12px [icon](#icon-names) before the text (instead of a dot) |
+| `tone` | tone | none | The icon's color; `--t3` without one |
+| `title` | string | none | The cell's tooltip |
+
+`BadgeCell` is `{ badge = { text, tone?, title? } }`: a [`badge`](#badge) with that text, tone and tooltip, 18px tall.
+
+`ButtonCell` is `{ button = { text, act, icon?, keys?, variant?, disabled? } }`: a `size = "sm"`
+[`button`](input.md#button). `act` is the action its click sends (`"click"` without one); `icon`, `keys`, `variant`
+and `disabled` read as on the `button` kind.
+
+A cell table of another shape draws its `text` (or the `text` of the one table inside it); numbers and booleans draw
+as written.
+
+`SparkCell` is `{ spark = { values, tone?, min?, max?, title? } }`:
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `values` | `{ number }` | `{}` | The points, oldest first |
+| `tone` | tone | `accent` | The line's color |
+| `min`, `max` | number | the values' range | The value domain, so rows share a scale |
+| `title` | string | none | The cell's tooltip |
 
 `MeterCell` is `{ meter = { … } }`:
 
@@ -173,12 +313,26 @@ rows the ids `r0`, `r1`, …; build the props yourself when you want stable row 
 
 **Children:** none (ignored).
 
-**Events:** none of its own; `actions` work as on any node.
+**Events:** with `selectable`, a click on a row (not on a button cell) and a double click:
+
+```lua
+{ ev = "select", id = "main.services", item = "api-gateway" }
+{ ev = "activate", id = "main.services", item = "api-gateway" }
+```
+
+A button cell or a row `menu` entry:
+
+```lua
+{ ev = "action", id = "main.services", act = "promote", item = "api-gateway" }
+```
+
+`id` is the table node, `item` the row's `id`. A disabled row sends neither `select` nor `activate`; a disabled button
+cell sends nothing. Otherwise `actions` work as on any node.
 
 **Styling:**
 
 ```html
-<div class="sf sf-table" data-id="…">
+<div class="sf sf-table selectable" data-id="…">
 	<div class="sf-tbl" role="table" aria-rowcount="3">
 		<div class="sf-tbl-row head" role="row" aria-rowindex="1">
 			<div class="sf-tbl-h" role="columnheader">Pod</div>
@@ -186,9 +340,14 @@ rows the ids `r0`, `r1`, …; build the props yourself when you want stable row 
 			<div class="sf-tbl-h off" role="columnheader">Memory</div>   <!-- hidden by priority -->
 		</div>
 		<div class="sf-tbl-body" role="rowgroup">
-		<div class="sf-tbl-row" role="row" aria-rowindex="2" data-key="api">
-			<div class="sf-tbl-c" role="cell">api-7d9f</div>
-			<div class="sf-tbl-c ta-end" role="cell">120m</div>
+		<div class="sf-tbl-row sel" role="row" aria-rowindex="2" aria-selected="true" data-key="api">
+			<div class="sf-tbl-c c-text" role="cell">
+				<span class="sf-tbl-dot" data-tone="success"></span><span class="sf-tbl-t">api-7d9f</span>
+			</div>
+			<div class="sf-tbl-c ta-end mono" role="cell">120m</div>
+			<div class="sf-tbl-c c-btn" role="cell">
+				<button class="sf-button" data-variant="primary" data-size="sm" data-act="promote">…</button>
+			</div>
 			<div class="sf-tbl-c meter off" role="cell">
 				<div class="sf-meter" data-style="bar" data-size="sm" data-level="warn" data-tone="…"
 					role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="72" title="…">
@@ -216,13 +375,21 @@ rows the ids `r0`, `r1`, …; build the props yourself when you want stable row 
 | Hidden column | `.sf-tbl-h.off`, `.sf-tbl-c.off` (inner; `display: none`) |
 | Meter cell | `.sf-tbl-c.meter` (inner); its bar `.sf-meter`, `.sf-mt-track`, `.sf-mt-fill`, `.sf-mt-part` |
 | Meter level / tone | `.sf-meter[data-level='warn' \| 'bad']`, `.sf-meter[data-tone]`, `.sf-meter.unknown` |
+| Selectable table | `.sf-table.selectable` |
+| Selected / disabled row | `.sf-tbl-row.sel` (`[aria-selected='true']`), `.sf-tbl-row.dis` (`[aria-disabled='true']`) (inner) |
+| Mono column cells | `.sf-tbl-c.mono` (inner) |
+| Text cell | `.sf-tbl-c.c-text`: its dot `.sf-tbl-dot[data-tone]` or icon `.sf-tbl-ic[data-tone]`, then its text `.sf-tbl-t` (inner, may change) |
+| Badge, button, spark cell | `.sf-tbl-c.c-badge .sf-badge`, `.sf-tbl-c.c-btn .sf-button`, `.sf-tbl-c.c-spark .sf-chart` (inner, may change) |
+| Empty line | `.sf-tbl-empty` (inner, may change; `.sf-hidden` while there are rows) |
 | Width probe | `.sf-tbl-probe` (inner; never visible, don't style it) |
 
 Cells are `padding: 3px 7px` with a `var(--l1)` hairline (`box-shadow: inset 0 -1px 0`); header cells are 24px,
 `500 11.5px` sans in `--t3` over a `var(--l2)` hairline. The grid overhangs the node by 7px on each side so cell text
 lines up with the surrounding text. Column widths are inline `grid-template-columns` set by Tern; change cell
 padding with care, since sizing assumes 14px per cell. Row selectors such as `:nth-child` count only the rows
-mounted near the viewport: target `[data-key]` or `.last` instead.
+mounted near the viewport: target `[data-key]` or `.last` instead. A selected row is the accent at 10% (16% in dark)
+with an `inset 2px 0 0 var(--accent)` bar at its leading edge (on the row, so it stays when columns hide); a hovered
+selectable row is `--l1`.
 
 ```lua
 local ui = tern.ui
@@ -261,6 +428,71 @@ return ui.node("table", {
 <img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-table.light.png" srcset="../figures/elements-data-table.light.png 2x" alt="The pod table twice: at full width with Pod, CPU and Memory columns and meter bars in blue, amber and red; at 300px wide the CPU column is hidden">
 <img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-table.dark.png" srcset="../figures/elements-data-table.dark.png 2x" alt="The pod table twice: at full width with Pod, CPU and Memory columns and meter bars in blue, amber and red; at 300px wide the CPU column is hidden">
 <figcaption>The same table at 560px and at 300px: CPU (priority 1) hides first. The bars cross the <code>warn</code> and <code>bad</code> thresholds.</figcaption>
+</figure>
+
+A selectable table of services with every cell type, in a block opened with `font = "sans"`. The block keeps the
+selection in its state and moves it with ↑/↓ from its `key` handler as well. Every waiting row gets a Promote button;
+only the selected row's is `primary` (with its `p` key), so the view keeps one primary
+([Designing Views](../guides/design.md#tables)):
+
+```lua
+local ui = tern.ui
+
+local TONE = { live = "success", degraded = "warning", down = "error", waiting = "pending" }
+
+local function services(state)
+	local rows = {}
+	for i, s in state.services do
+		local promote = nil
+		if s.state == "waiting" then
+			promote = { text = "Promote", act = "promote" }
+			if s.name == state.selected then
+				promote.variant, promote.keys = "primary", { "p" }
+			end
+		end
+		rows[i] = {
+			id = s.name,
+			menu = { "logs", "restart" },
+			disabled = s.state == "down" and "Restarting" or nil,
+			cells = {
+				name = { text = s.name, dot = TONE[s.state] },
+				state = { badge = { text = s.state, tone = TONE[s.state] } },
+				version = s.version,
+				p95 = s.p95 .. " ms",
+				trend = { spark = { values = s.latency, min = 0 } },
+				act = promote and { button = promote } or "",
+			},
+		}
+	end
+	return ui.node("table", {
+		key = "services",
+		selectable = true,
+		selected = state.selected,
+		empty = "No services",
+		cols = {
+			{ id = "name", head = "Service", grow = 1, truncate = "middle", priority = 5 },
+			{ id = "state", head = "State", priority = 4 },
+			{ id = "version", head = "Version", mono = true, priority = 1 },
+			{ id = "p95", head = "p95", align = "end", mono = true, priority = 3 },
+			{ id = "trend", head = "Latency", priority = 0 },
+			{ id = "act", align = "end", priority = 6 },
+		},
+		rows = rows,
+	})
+end
+
+-- event(state, ev, cx)
+if ev.ev == "select" and ev.id == "main.services" then
+	state.selected = ev.item
+elseif ev.ev == "action" and ev.act == "promote" then
+	promote(state, ev.item)
+end
+```
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-table-rows.light.png" srcset="../figures/elements-data-table-rows.light.png 2x" alt="A sans table of five services: names after green, amber, two violet and a red dot, state badges, mono versions and right-aligned latencies, sparklines, and small Promote buttons on the two waiting rows; the selected one has an accent tint, a bar at its left edge and a gradient Promote button with a P keycap, the other a plain one, and the down row is dimmed">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-table-rows.dark.png" srcset="../figures/elements-data-table-rows.dark.png 2x" alt="A sans table of five services: names after green, amber, two violet and a red dot, state badges, mono versions and right-aligned latencies, sparklines, and small Promote buttons on the two waiting rows; the selected one has an accent tint, a bar at its left edge and a gradient Promote button with a P keycap, the other a plain one, and the down row is dimmed">
+<figcaption>Dot, badge, mono, spark and button cells, with <code>selected</code> on a waiting row (its button the view's one primary) and a <code>disabled</code> row.</figcaption>
 </figure>
 
 ## `tree`

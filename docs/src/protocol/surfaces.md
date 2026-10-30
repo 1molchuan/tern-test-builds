@@ -30,6 +30,7 @@ live surface of each mode per screen buffer.
 | `adopt` | `true` reopens a closed inline surface (below). |
 | `listen` | `false` says the program never reads its input (below). Default `true`. |
 | `closable` | `true` says closing the pane loses nothing, so Tern closes it without asking (below). Default `false`. |
+| `font` | `"sans"` draws the surface in the UI face, `"mono"` in the terminal's (below). Default `"mono"`; any other value is `"mono"`. |
 
 - **Inline.** Anchored at the cursor row of the main screen; it flows with
   the scrollback. While live it owns the pane like the alternate screen
@@ -88,6 +89,25 @@ live surface of each mode per screen buffer.
   <img class="tn-dark" loading="lazy" decoding="async" src="../figures/protocol-surfaces-ls.dark.png" srcset="../figures/protocol-surfaces-ls.dark.png 2x" alt="A three-row table of file names with their sizes right-aligned, kept in the pane as command output">
   <figcaption>The closed flow surface: the table spans the pane like the rows around it.</figcaption>
   </figure>
+
+- **Font.** A surface draws in the terminal's mono face by default, which
+  suits output among shell output. `font:"sans"` (feature `font`) draws it in
+  the UI face instead, as Tern's own apps are, and is what an app (a dashboard,
+  a form, a session) should open with ([Designing Views](../guides/design.md#typography)).
+  Its three region elements get class `sf-sans`: text is `13px/18px` Geist
+  (`--sans`), zoomed with the interface, and the region's line (`--sf-lh`,
+  `"lines"` extents, list rows, table rows) is 18px rather than the terminal's.
+  Machine strings stay mono: the span tokens `mono`, `code`, `num`, `path` and
+  `key` draw in the terminal face at 12.5px, as does a table column with
+  `mono`, and the kinds that show machine text (`code`, `diff`, `ansi`,
+  `rows`, `editor`, `input`, `json`, `kbd`, `math`, and fenced code in `md`)
+  keep the terminal face, size and line. Everything else (`text`, `md` prose,
+  card and section heads, `kv`, lists, tabs, badges, tables, trees) follows
+  the region. An adopting `o` takes the `font` it carries.
+
+  ```text
+  ESC _ tsp;o;{"id":"app","mode":"screen","title":"Deploys","font":"sans"} ESC \
+  ```
 
 - **Screen over inline.** A program that doesn't use the alternate screen
   shows a full-screen view by opening a screen surface while its inline

@@ -65,7 +65,21 @@ type Tabs struct {
 	Items []Tab `json:"items,omitzero"`
 	// Active is the id of the active tab.
 	Active string `json:"active,omitzero"`
+	// Variant is TabsUnderline (default) or TabsSegmented.
+	Variant TabsVariant `json:"variant,omitzero"`
 }
+
+// TabsVariant is a tab strip's look.
+type TabsVariant string
+
+// Tab strip looks.
+const (
+	// TabsUnderline is a full-width strip with an underlined active tab.
+	TabsUnderline TabsVariant = "underline"
+	// TabsSegmented is an inline segmented control, for view switches in
+	// a head's end.
+	TabsSegmented TabsVariant = "segmented"
+)
 
 // Tab is one tab.
 type Tab struct {

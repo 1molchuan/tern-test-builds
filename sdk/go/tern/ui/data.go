@@ -29,6 +29,30 @@ const (
 // Node builds the kv.
 func (k KV) Node() tern.Node { return Build(tern.KindKV, k, nil) }
 
+// Stats is a well of stat tiles, side by side (kind stats).
+type Stats struct {
+	Common
+	// Items are the tiles, in order.
+	Items []Stat `json:"items,omitzero"`
+}
+
+// Stat is one stat tile.
+type Stat struct {
+	// Label names the figure.
+	Label Rich `json:"label"`
+	// Value is the figure, large with tabular numbers.
+	Value Rich `json:"value"`
+	// Sub is a muted line under the value.
+	Sub Rich `json:"sub,omitzero"`
+	// Tone colors the value.
+	Tone Tone `json:"tone,omitzero"`
+	// Title is the tooltip.
+	Title string `json:"title,omitzero"`
+}
+
+// Node builds the stats.
+func (s Stats) Node() tern.Node { return Build(tern.KindStats, s, nil) }
+
 // Table is a table with priority-hidden columns and meter cells (kind table).
 type Table struct {
 	Common
@@ -36,6 +60,13 @@ type Table struct {
 	Cols []Column `json:"cols,omitzero"`
 	// Rows are the rows, top to bottom.
 	Rows []TableRow `json:"rows,omitzero"`
+	// Selectable makes rows take clicks: select on click, activate on
+	// double click, each with Item the row id (OnSelect, OnActivate).
+	Selectable bool `json:"selectable,omitzero"`
+	// Selected is the id of the row drawn selected, kept in view.
+	Selected string `json:"selected,omitzero"`
+	// Empty shows, muted, while there are no rows.
+	Empty Rich `json:"empty,omitzero"`
 }
 
 // Column is a table column.
@@ -52,19 +83,106 @@ type Column struct {
 	Priority float64 `json:"priority,omitzero"`
 	// Grow is the column's share of spare width.
 	Grow float64 `json:"grow,omitzero"`
+	// Mono draws the column's cells in the mono face (ids, hashes, paths).
+	Mono bool `json:"mono,omitzero"`
 }
 
 // TableRow is a table row.
 type TableRow struct {
 	// ID is the row's identity, unique in the table.
 	ID string `json:"id"`
-	// Cells hold a Rich or a MeterCell per column id.
+	// Cells hold a Cell per column id.
 	Cells map[string]Cell `json:"cells,omitzero"`
+	// Disabled dims the row; it takes no select or activate.
+	Disabled Disabled `json:"disabled,omitzero"`
+	// Menu lists right-click actions; each sends an action event with
+	// Item the row id.
+	Menu []string `json:"menu,omitzero"`
+	// Title is the row's tooltip.
+	Title string `json:"title,omitzero"`
 }
 
-// Cell is a table cell: Rich text or a MeterCell.
+// Cell is a table cell: Rich, MeterCell, TextCell, BadgeCell, ButtonCell
+// or SparkCell.
 type Cell interface {
 	cell()
+}
+
+// TextCell is text led by a status dot or an icon.
+type TextCell struct {
+	// Text is the cell's text.
+	Text Rich `json:"text"`
+	// Icon leads the text, colored by Tone.
+	Icon IconName `json:"icon,omitzero"`
+	// Dot is a status dot of this tone before the text.
+	Dot Tone `json:"dot,omitzero"`
+	// Tone colors the icon.
+	Tone Tone `json:"tone,omitzero"`
+	// Title is the tooltip.
+	Title string `json:"title,omitzero"`
+}
+
+func (TextCell) cell() {}
+
+// BadgeCell is a pill chip in a table cell.
+type BadgeCell struct {
+	Text  string `json:"text"`
+	Tone  Tone   `json:"tone,omitzero"`
+	Title string `json:"title,omitzero"`
+}
+
+func (BadgeCell) cell() {}
+
+// MarshalJSON wraps the badge in the cell's badge discriminator.
+func (b BadgeCell) MarshalJSON() ([]byte, error) {
+	type fields BadgeCell
+	return tern.Marshal(struct {
+		Badge fields `json:"badge"`
+	}{Badge: fields(b)})
+}
+
+// ButtonCell is a small button in a table cell. A click sends an action
+// event with act Act and Item the row id; it does not select the row.
+type ButtonCell struct {
+	Text     string        `json:"text"`
+	Act      string        `json:"act"`
+	Icon     IconName      `json:"icon,omitzero"`
+	Keys     []string      `json:"keys,omitzero"`
+	Variant  ButtonVariant `json:"variant,omitzero"`
+	Disabled Disabled      `json:"disabled,omitzero"`
+}
+
+func (ButtonCell) cell() {}
+
+// MarshalJSON wraps the button in the cell's button discriminator.
+func (b ButtonCell) MarshalJSON() ([]byte, error) {
+	type fields ButtonCell
+	return tern.Marshal(struct {
+		Button fields `json:"button"`
+	}{Button: fields(b)})
+}
+
+// SparkCell is a sparkline in a table cell.
+type SparkCell struct {
+	// Values are the points, oldest first.
+	Values []float64 `json:"values"`
+	// Tone colors the line (default accent).
+	Tone Tone `json:"tone,omitzero"`
+	// Min and Max fix the scale (default the values' range).
+	Min *float64 `json:"min,omitzero"`
+	Max *float64 `json:"max,omitzero"`
+	// Title is the tooltip.
+	Title string `json:"title,omitzero"`
+}
+
+func (SparkCell) cell() {}
+
+// MarshalJSON wraps the sparkline in the cell's spark discriminator.
+func (s SparkCell) MarshalJSON() ([]byte, error) {
+	type fields SparkCell
+	return tern.Marshal(struct {
+		Spark fields `json:"spark"`
+	}{Spark: fields(s)})
 }
 
 // MeterCell draws a bar in a table cell.

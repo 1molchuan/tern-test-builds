@@ -33,6 +33,7 @@ Raises:
 - ``tern.block.define: <id>: `init` must be a function`` (and the same for
   `view`);
 - `tern.block.define: <id>: unknown feature "<name>" (edit, undo)`.
+- `tern.block.define: <id>: unknown font "<x>" (mono, sans)`.
 
 Calling it again with the same `id` replaces the definition for blocks that
 start afterwards. A block declared in the manifest and still undefined when
@@ -49,6 +50,7 @@ type BlockDef<S> = {
 	key: ((state: S, key: Key, cx: BlockCx) -> boolean?)?,
 	event: ((state: S, ev: UiEvent, cx: BlockCx) -> ())?,
 	features: { "edit" | "undo" }?,
+	font: ("sans" | "mono")?,
 	resize: ((state: S, cols: number, rows: number, cx: BlockCx) -> ())?,
 	save: ((state: S) -> any)?,
 }
@@ -78,6 +80,11 @@ composer editing is on): a click places the caret, a drag or ⇧ with the arrows
 selects, and the changes come to `event` as `edit` events. `"undo"` sends ⌃Z
 (⌘Z on macOS) as an `undo` event instead of a key. Without `features`, every
 key reaches `key` and a click in the focused field does nothing.
+
+`font` is not a handler either: `"sans"` draws the block's regions in the UI
+face (`"mono"`, the default, in the terminal's), as a TSP surface's
+[`font`](../protocol/surfaces.md#open-and-close) does. Apps should use it; see
+[Designing Views](../guides/design.md#typography).
 
 `init` receives:
 
@@ -208,7 +215,7 @@ changes) does not:
 
 | `ev` | Sent when | Fields |
 | --- | --- | --- |
-| `action` | A pointer action with a custom name runs (`p.actions = { click = "inc" }`) | `id`, `act`, `mods` |
+| `action` | A pointer action with a custom name runs (`p.actions = { click = "inc" }`), a `button` is clicked, or a table's button cell or row menu entry is picked | `id`, `act`, `value`, `item` (the table row), `mods` |
 | `select` | A node's `select` action runs | `id`, `item` |
 | `activate` | A node's `activate` action runs (double-click, Enter) | `id`, `item` |
 | `toggle` | A collapsible node is opened or closed (Tern flips it locally) | `id`, `key`, `collapsed` |

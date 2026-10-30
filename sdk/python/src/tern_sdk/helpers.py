@@ -15,7 +15,7 @@ from .keys import Key
 from .reconcile import REGIONS, AnyView, Region, as_view
 from .session import Session, connect
 from .ui import Node
-from .wire import ActionEvent, Json
+from .wire import ActionEvent, Font, Json
 
 
 class Unsupported(RuntimeError):
@@ -37,11 +37,13 @@ def show(
     *,
     css: str | None = None,
     fallback: str | None = None,
+    font: Font | None = None,
     session: Session | None = None,
 ) -> None:
     """Shows a static view that stays in the scrollback like command output:
     a `flow` surface opened with `listen: false`, its sheet, one frame and a
-    close with `keep`. Without TSP it prints `plain(view)`, or `fallback`."""
+    close with `keep`. Without TSP it prints `plain(view)`, or `fallback`.
+    `font` is the surface's face (`"sans"` for app-like output)."""
     own = session is None
     if session is None:
         session = connect(paste=False, kitty=False)
@@ -51,7 +53,7 @@ def show(
         sys.stdout.flush()
         return
     try:
-        surface = session.open(mode="flow", listen=False)
+        surface = session.open(mode="flow", listen=False, font=font)
         if css is not None:
             surface.stylesheet("main", css)
         surface.render(as_view(view))
@@ -70,19 +72,20 @@ def ask(
     *,
     css: str | None = None,
     submit: str = "submit",
+    font: Font | None = None,
     session: Session | None = None,
 ) -> Answer | None:
     """Shows a form in a `flow` surface and returns the first `action` whose
     `act` is `submit`, or `None` when the user presses Escape, Ctrl+C or
     Ctrl+D. The form stays in the scrollback; handlers on its nodes run while
-    it waits. Raises `Unsupported` without TSP."""
+    it waits. `font` is the surface's face. Raises `Unsupported` without TSP."""
     own = session is None
     if session is None:
         session = connect()
     if session is None:
         raise Unsupported("no Tern Surface Protocol on this terminal")
     try:
-        with session.open(mode="flow") as surface:
+        with session.open(mode="flow", font=font) as surface:
             if css is not None:
                 surface.stylesheet("main", css)
             surface.render(as_view(view))
@@ -215,12 +218,26 @@ def _render(node: Mapping[str, Json], cols: int) -> list[str]:
             parts = [" ".join(line for line in _render(c, cols) if line) for c in kids]
             return [" ".join(part for part in parts if part)]
         case "card" | "section" | "overlay":
-            head = _text(p.get("head"))
+            slots = {name: _slot(p, kids, name) for name in ("head", "end", "foot")}
+            body_kids = [c for c in kids if all(c is not s for s in slots.values())]
+            head_node = slots["head"]
+            head = " ".join(_render(head_node, cols)) if head_node is not None else _text(p.get("head"))
+            note = _text(p.get("meta"))
+            end_node = slots["end"]
+            end = " ".join(line for line in _render(end_node, cols) if line) if end_node is not None else ""
+            head = "  ".join(x for x in (head, note, end) if x)
             status = p.get("status")
             if isinstance(status, str):
                 head = f"{head} ({status})" if head else f"({status})"
-            body = _indent(_block([], cols, kids))
-            return ([head] if head else []) + body
+            body = _indent(_block([], cols, body_kids))
+            foot_node = slots["foot"]
+            foot = _indent(_render(foot_node, cols)) if foot_node is not None else []
+            return ([head] if head else []) + body + foot
+        case "button":
+            return [f"[{_text(p.get('text')) or _text(p.get('title'))}]"]
+        case "stats":
+            items = [i for i in p.get("items") or [] if isinstance(i, Mapping)]
+            return ["  ·  ".join(_stat(i) for i in items)]
         case "rule":
             label = _text(p.get("label"))
             if not label:
@@ -339,6 +356,59 @@ def _render(node: Mapping[str, Json], cols: int) -> list[str]:
             return _block([], cols, kids)
 
 
+def _slot(p: Mapping[str, Json], kids: list[Mapping[str, Json]], name: str) -> Mapping[str, Json] | None:
+    """The child a `head`/`end`/`foot` prop names: by key (id-less nodes)
+    or by id (wire nodes)."""
+    ref = p.get(name)
+    if not isinstance(ref, str):
+        return None
+    for child in kids:
+        cid = child.get("id")
+        key = _props(child).get("key")
+        if cid == ref or (isinstance(key, str) and (ref == key or ref.endswith("." + key))):
+            return child
+    return None
+
+
+def _stat(item: Mapping[str, Json]) -> str:
+    sub = _text(item.get("sub"))
+    line = f"{_text(item.get('label'))}: {_text(item.get('value'))}"
+    return f"{line} ({sub})" if sub else line
+
+
+def _cell(cell: Json) -> str:
+    """Plain text of one table cell."""
+    if not isinstance(cell, Mapping):
+        return _text(cell)
+    if isinstance(cell.get("meter"), Mapping):
+        meter = cell["meter"]
+        value = meter.get("value")
+        parts = meter.get("parts")
+        if value is None and isinstance(parts, list):
+            value = sum(part.get("value", 0) for part in parts if isinstance(part, Mapping))
+        return _bar(value)
+    if isinstance(cell.get("badge"), Mapping):
+        return f"[{_text(cell['badge'].get('text'))}]"
+    if isinstance(cell.get("button"), Mapping):
+        return f"[{_text(cell['button'].get('text'))}]"
+    if isinstance(cell.get("spark"), Mapping):
+        values = [v for v in cell["spark"].get("values") or [] if isinstance(v, (int, float))]
+        return _spark(values)
+    text = _text(cell.get("text"))
+    return f"● {text}" if cell.get("dot") is not None else text
+
+
+_SPARK: Final = "▁▂▃▄▅▆▇█"
+
+
+def _spark(values: Sequence[float]) -> str:
+    if not values:
+        return ""
+    lo, hi = min(values), max(values)
+    span = hi - lo or 1
+    return "".join(_SPARK[int((v - lo) / span * (len(_SPARK) - 1) + 0.5)] for v in values)
+
+
 def _elapsed(ms: float) -> str:
     s = abs(ms) / 1000
     if s < 60:
@@ -354,22 +424,18 @@ def _plain_table(p: Mapping[str, Json], cols: int) -> list[str]:
     out: list[list[str]] = []
     if any(_text(c.get("head")) for c in columns):
         out.append([_text(c.get("head")) for c in columns])
+    if not rows and p.get("empty") is not None:
+        return [*_table(out), _text(p.get("empty"))]
+    selected = p.get("selected")
+    marks = selected is not None
+    if marks and out:
+        out[0] = ["", *out[0]]
     for r in rows:
         cells = r.get("cells") if isinstance(r.get("cells"), Mapping) else {}
-        line = []
-        for c in columns:
-            cell = cells.get(c["id"]) if isinstance(cells, Mapping) else None
-            if isinstance(cell, Mapping):
-                meter = cell.get("meter")
-                value = meter.get("value") if isinstance(meter, Mapping) else None
-                parts = meter.get("parts") if isinstance(meter, Mapping) else None
-                if value is None and isinstance(parts, list):
-                    value = sum(part.get("value", 0) for part in parts if isinstance(part, Mapping))
-                line.append(_bar(value))
-            else:
-                line.append(_text(cell))
-        out.append(line)
-    return _table(out, [c.get("align") == "end" for c in columns])
+        line = [_cell(cells.get(c["id"]) if isinstance(cells, Mapping) else None) for c in columns]
+        out.append([">" if r.get("id") == selected else "", *line] if marks else line)
+    ends = [c.get("align") == "end" for c in columns]
+    return _table(out, [False, *ends] if marks else ends)
 
 
 def _tree(nodes: list[Mapping[str, Json]], depth: int = 0) -> list[str]:

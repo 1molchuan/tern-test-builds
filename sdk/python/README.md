@@ -25,31 +25,58 @@ from tern_sdk import ui
 tern_sdk.show(ui.card(ui.md("All **42** tests pass."), head="cargo test", status="done"))
 
 # One question, its answer returned.
+sizes = (("s", "Small"), ("m", "Medium"), ("l", "Large"))
 form = ui.html.form(
-    ui.html.p("Which size?"),
-    ui.html.label(ui.html.input(type="radio", name="size", value="s"), "Small"),
-    ui.html.label(ui.html.input(type="radio", name="size", value="l"), "Large"),
-    ui.html.button("Create", actions={"click": "submit"}),
+    ui.card(
+        ui.row(
+            *(
+                ui.html.label(ui.html.input(type="radio", name="size", value=v), ui.html.span(label), key=v)
+                for v, label in sizes
+            ),
+            gap="lg",
+        ),
+        ui.button("Create", variant="primary", actions={"click": "submit"}),
+        head="Which size?",
+        max={"w": "48ch"},
+    ),
+    key="ask",
 )
 try:
-    answer = tern_sdk.ask(form)
-    print(answer.values["size"] if answer else "cancelled")
+    answer = tern_sdk.ask(form, font="sans")
+    print(answer.values.get("size") if answer else "cancelled")
 except tern_sdk.Unsupported:
-    size = input("Which size? ")
+    size = input("Which size? [s/m/l] ")
 ```
 
-A live surface:
+A live app (`font="sans"`: people's text in the UI face, machine strings stay mono):
 
 ```python
 session = tern_sdk.connect(app="build")
 if session is None:
     print("building...")            # no TSP: plain output
 else:
-    with session, session.open(mode="flow") as surface:
-        surface.render(ui.card(ui.spinner("Compiling"), head="Build", status="running", key="b"))
+    with session, session.open(mode="screen", font="sans") as surface:
+        stop = ui.button("Stop", icon="stop", keys=["esc"], key="stop", on_click=lambda ev: ...)
+        surface.render(ui.card(ui.spinner("Compiling"), head="Build", icon="bolt", end=stop, key="b"))
         for item in session.input(timeout=0.1):
             ...
 ```
+
+## Design rules
+
+Build views from kinds and props, not CSS; the full guide is
+[Designing views](https://docs.stencil.so/tern/guides/design.html).
+
+- Apps open with `font="sans"`; mono is for machine strings (`mono`, `code`,
+  `num`, `path` span tokens, `mono` table columns).
+- Buttons are `ui.button`, never `ui.html.button` with a stylesheet. One
+  `primary` per view; `quiet` for secondary, `danger` for destructive ones
+  behind a confirm strip (`card(tone="error")` with `quiet` + `danger` buttons).
+  Show shortcuts with `keys`.
+- Dashboards use `ui.stats` and `ui.table(selectable=True, selected=...)` with
+  rich cells, never `ui.html.table`. Inside rows use `sm` button cells.
+- Color carries meaning only: `tone` and span tokens, no custom colors.
+- Design all four states: loading (`spinner`), `empty`, error (`tone="error"`), success.
 
 `connect()` returns `None` when TSP isn't available (no exception for that
 case); a `Session` and a `Surface` are context managers that close on exit.
@@ -115,6 +142,29 @@ Table meter cells use `{"meter": {"value": 0.5}}` (or `parts` inside
 `meter`), typed as `MeterCell` containing `MeterCellProps`; plain tables
 render those meters too.
 
+### Design kinds and props
+
+- `ui.button(text, *, icon, keys, variant, size, on, disabled, busy)`: a
+  push button; a click sends `action` with `act` `actions.click` or
+  `"click"` (`on_click` handles it). `variant` is `default`, `primary`,
+  `quiet` or `danger`; `size` `md` (28px) or `sm` (22px); `disabled` as a
+  string is the reason tooltip.
+- `ui.stats([{"label", "value", "sub"?, "tone"?}])`: a well of stat tiles.
+- `ui.table(cols, rows, *, selectable, selected, empty)`: selectable rows
+  send `select` on click and `activate` on double-click with the row id as
+  `item`. Rows take `disabled`, `menu` (right-click actions, sent as
+  `action` with `item`) and `title`; columns take `mono`. Cells are text or
+  `TextCell` (`{"text", "dot"?, "icon"?, "tone"?}`), `BadgeCell`
+  (`{"badge": {...}}`), `ButtonCell` (`{"button": {"text", "act", ...}}`, a
+  click sends `action` with `act` and the row as `item`), `SparkCell`
+  (`{"spark": {"values": [...]}}`) or `MeterCell`. `ActionEvent.item` names the row.
+- `ui.tabs(items, active=..., variant="segmented")`: an inline segmented control.
+- `ui.card(..., icon, meta, end)`, `ui.overlay(..., icon, meta, end, foot)`:
+  panel heads with an icon, muted meta text and controls at the head's end;
+  an overlay's `foot` is a sticky footer bar. A node given for `head`, `end`
+  or `foot` (also `ui.section(head=...)`) becomes a child keyed by the
+  prop's name, and the prop is sent as that child's id.
+
 ### Session
 
 - `connect(app=None, *, version=None, features=(), timeout=1.0, paste=True, kitty=True)`
@@ -123,9 +173,10 @@ render those meters too.
 - `start(input, output, ...)` runs the handshake on given file descriptors
   or binary streams without the environment checks (tests drive it over
   `os.pipe()`).
-- `session.open(id=None, *, mode="inline", title=None, role=None, listen=True, adopt=None, keep=True, closable=False)`
+- `session.open(id=None, *, mode="inline", title=None, role=None, listen=True, adopt=None, keep=True, closable=False, font=None)`
   opens a surface (`s1`, `s2`, ...). `closable=True` tells Tern closing the
   pane loses nothing, so it closes without the "a program is running" prompt.
+  `font="sans"` draws the surface in the UI face (default: the terminal's mono).
 - `surface.render(view)` or `surface.render(main=..., dock=..., layer=...)`
   sends only the difference. A node given for a region is that region's
   root, whose own kind and props Tern doesn't draw (only its children); a
@@ -166,15 +217,17 @@ render those meters too.
 
 ### Helpers
 
-- `show(view, *, css=None, fallback=None, session=None)`: static output in a
+- `show(view, *, css=None, fallback=None, font=None, session=None)`: static output in a
   `flow` surface opened with `listen: false`. It is named `show`, not
   `print`, so it never shadows the builtin. Without TSP it prints
   `plain(view)` or `fallback`.
-- `ask(view, *, css=None, submit="submit", session=None) -> Answer | None`:
+- `ask(view, *, css=None, submit="submit", font=None, session=None) -> Answer | None`:
   returns the first `action` whose `act` is `submit` as
   `Answer(id, act, values)`, or `None` on Escape, Ctrl+C or Ctrl+D. Without
   TSP it raises `tern_sdk.Unsupported`.
-- `plain(view, cols=80) -> str`: readable plain text without escapes.
+- `plain(view, cols=80) -> str`: readable plain text without escapes. It
+  prints a `row`'s children on one line, so build fallback-friendly views
+  (a `col` of cards) or pass `fallback` to `show`.
 
 ## Environment
 
@@ -195,6 +248,7 @@ uv run examples/table.py      # the current directory as a table
 uv run examples/ask.py        # "Which size?"
 uv run examples/progress.py   # a running card, streamed log, progress bar
 uv run examples/chat.py       # transcript + editor; Enter sends, Escape quits
+uv run examples/dashboard.py  # stats, selectable table, detail, actions; j/k, Enter, r, q
 ```
 
 ## Development

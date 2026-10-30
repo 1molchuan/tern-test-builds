@@ -197,6 +197,7 @@ Sheets can read them; don't set them.
 | Class | Meaning |
 | --- | --- |
 | `.sf-region` | Any of the three regions. Sets the terminal font, size and line height and a neutral `--tc`. |
+| `.sf-sans` | The surface opened with `font: "sans"`: the UI face (`13px/18px` Geist), machine strings in mono ([Surfaces](../protocol/surfaces.md#open-and-close)). |
 | `.sf-main` / `.sf-dock` / `.sf-layer` | Which region. |
 | `.sf-chat-reader` / `.sf-chat-spine` / `.sf-chat-console` | Tern's Chat style setting. Inline and screen surfaces (omp sessions, plugin blocks); flow output and lens blocks take none. See [Chat skins](#chat-skins). |
 | `.sf-still` | Reduce Motion is on: loops stop, shimmers go plain, indeterminate bars hold still. |
@@ -223,7 +224,7 @@ design to the UI font size. See [CSS Variables](variables.md).
 | `.sf-hidden` | The node's `hidden` prop is true. `display: none !important`. |
 | `.sf-void` | A `col` or `row` with nothing visible to show (every child hidden or void, and it doesn't grow). Takes no room and no gap. |
 | `.sf-clip` | The node has a `max.h` bound: `overflow: hidden`, so content past it is cut. |
-| `.sf-act` | The node has a `click` or `dblclick` action: an arrow cursor, even over text. |
+| `.sf-act` | The node has a `click` or `dblclick` action: the pointing-hand cursor, even over text. Everything else clickable in a view shows it too (buttons, selectable table rows, tabs, list items, foldable heads, links, `el` labels and controls); disabled and busy controls show the arrow. Don't set `cursor` yourself. |
 | `.sf-back` | A block scrolled back into a virtualized `main`: its arrival animations start finished. |
 | `.sf-hit` | The node holding Find's current match, when the match can't be boxed in text. |
 | Kind state classes | Per kind: `.collapsed`, `.collapsible`, `.on`, `.st-<status>`, `.fresh`, `.done`, … Listed on each element page. |
@@ -418,6 +419,11 @@ non-zero exit or a run longer than a second.
 
 ## Best practices
 
+- **Reach for a prop before a sheet.** Buttons, selectable tables, panel
+  heads, segmented tabs, stat wells and the sans face are kinds and props
+  that already look like Tern; [Designing Views](../guides/design.md) maps
+  each job to one. Write CSS for what no prop covers, and never set
+  `cursor`.
 - **Give nodes roles under your plugin id** (`role = "todo.row"`) and style
   by `[data-role]`. Role names are yours and won't collide with Tern's or
   another plugin's.

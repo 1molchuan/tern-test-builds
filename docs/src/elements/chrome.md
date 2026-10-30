@@ -166,8 +166,9 @@ kit's toast layer: a glass notice with 12 px corners fixed at the bottom
 center of the window (28 px from the bottom), sized to its text and wrapping
 past 560 px (or the window width less 32 px), under `<body>` rather than in
 your surface. While your dock holds something on screen (a composer), the
-toast rises to 12 px above it instead, so it never covers your input. It
-shows when the node is first drawn and again whenever its `text`, `sub`,
+toast rises to 12 px above it instead, so it never covers your input. On a
+phone, toasts drop in under the top bar instead. It shows when the node is
+first drawn and again whenever its `text`, `sub`,
 `tone` or `ttl` changes; other prop changes don't re-show it, and neither
 does the node scrolling out of a long transcript and back. One toast shows at
 a time in the whole window, so a new one (yours or Tern's) replaces the one
@@ -245,8 +246,10 @@ of the window:
 A floating glass card in the `layer` region: a popup, a picker, a dialog or a
 full sheet. The node's element covers the whole layer but lets the pointer
 through; inside it sit an optional dim backdrop (with `modal`) and the card.
-The card has an optional title row (`head`) and a body that scrolls and holds
-the children. It arrives with a short pop (scale and fade, 220 ms) and the
+The card has an optional title row (`head`, with an `icon`, muted `meta` and
+`end` controls, as a [`card`](layout.md#card)'s head has), a body that
+scrolls and holds the children, and an optional footer bar (`foot`) for the
+sheet's buttons. It arrives with a short pop (scale and fade, 220 ms) and the
 backdrop fades in; both are still under reduced motion (`.sf-still`).
 
 Put overlays in your view's `layer`:
@@ -301,14 +304,29 @@ popovers does.
 | `size` | `"sm"`, `"md"`, `"lg"`, `"full"` | `sm` anchored, else `md` | Card width or full sheet |
 | `modal` | boolean | `false` | Dim backdrop (`--dim`) taking the pointer; `aria-modal="true"`; covers `main`/`dock` |
 | `head` | text (string or spans) | none | Title row; empty or blank text means no title row (`.nohead`) |
+| `icon` | icon name | none | A 16px `--t3` icon before the title; wins over the one an omp role implies |
+| `meta` | text (string or spans) | none | Muted text after the title |
+| `end` | a child's id | none | That child is drawn at the right end of the title row instead of in the body: a close or settings `button`, a segmented `tabs` |
+| `foot` | a child's id | none | That child is drawn in a footer bar under the body: the sheet's actions, a `row` of `button`s with the primary one last |
 | `aria` | string | `head` text | The card's accessible name (`aria-label` on the card; as a common prop it also labels the node) |
 
 A `role` of `omp.overlay.<name>` adds a head icon for omp's panel sheets;
-other roles show none.
+other roles show none unless you give `icon`. As on a card, `end` is a Luau
+keyword (write `["end"] = …`), and the SDKs take a node for `end` and `foot`,
+adding it as the child keyed `end` or `foot`.
 
-**Children:** drawn in order in the card's body (a column, 4 px gap, 6 px
-padding; 4 px for node and caret anchors). A `list` inside a card gets the
-popup row look.
+**Sheet metrics.** A centered, top, bottom or full overlay is a sheet: its
+title row is at least 52 px tall with `padding: 0 18px`, the title
+`550 14px/1.3` sans with `-0.012em` tracking, and its body a column with a
+16 px gap and `padding: 16px 18px`. Overlays anchored to a node or a caret
+are popups and keep compact metrics: the body a column with a 4 px gap and
+4 px padding. The footer bar (class `foot` on the card) sticks to the
+card's bottom edge under the scrolling body: `padding: 9px 12px`, an `--l1`
+hairline on top, frosting what scrolls under it, with the card's bottom
+corners. omp's own overlays keep their looks.
+
+**Children:** drawn in order in the card's body, except the `end` and `foot`
+children. A `list` inside a card gets the popup row look.
 
 **Events:** none of its own; children send theirs (`select`, `activate`,
 `action`, …), and `actions` work as on any node.
@@ -322,8 +340,11 @@ popup row look.
 		<div class="sf-ov-head">
 			<span class="sf-ov-ic sf-hidden" aria-hidden="true"></span>
 			<span class="sf-ov-title">Delete 3 notes?</span>
+			<span class="sf-ov-meta"><!-- meta spans --></span>
+			<div class="sf-ov-end"><!-- the end child --></div>
 		</div>
 		<div class="sf-ov-body">…children…</div>
+		<div class="sf-ov-foot"><!-- the foot child --></div>
 	</div>
 </div>
 ```
@@ -339,8 +360,10 @@ popup row look.
 | Card flipped above its anchor | `.sf-ov-card.above` |
 | Card hidden, anchor gone | `.sf-ov-card.lost` |
 | Card without title | `.sf-ov-card.nohead` |
-| Title row | `.sf-ov-head`, `.sf-ov-ic`, `.sf-ov-title` (inner, may change) |
+| Card with a footer | `.sf-ov-card.foot` |
+| Title row | `.sf-ov-head`, `.sf-ov-ic`, `.sf-ov-title`, `.sf-ov-meta`, `.sf-ov-end` (inner, may change) |
 | Body | `.sf-ov-body` (inner, may change) |
+| Footer bar | `.sf-ov-foot` (inner, may change) |
 | Regions under a sheet | `.sf-main.sf-covered`, `.sf-dock.sf-covered` |
 
 The card uses the glass recipe: 12 px corners, `--pop-bg` with
@@ -349,8 +372,8 @@ top highlight, a rim-light `::after` and a deeper shadow under
 `[data-theme='dark']`. The backdrop is `--dim`. See
 [Variables](../styles/variables.md).
 
-A confirm dialog driven by keys. Kit's base sheet resets `button` (see
-[El](el.md)), so the block's sheet gives the two buttons a look:
+A confirm dialog driven by keys, its buttons in the footer, each showing the
+key that does the same:
 
 ```lua
 local ui = tern.ui
@@ -361,15 +384,16 @@ local function view(state)
 		layer = ui.col({
 			ui.node("overlay", {
 				key = "confirm",
-				role = "notes.confirm",
+				icon = "trash",
 				head = { ui.span("Delete " .. #state.marked .. " notes?") },
 				size = "sm",
 				modal = true,
+				foot = "layer.confirm.foot",
 			}, {
 				ui.text({ ui.span("This can't be undone.", "muted") }),
-				ui.row({
-					ui.el("button", { text = "Cancel", actions = { click = "cancel" } }),
-					ui.el("button", { class = "danger", text = "Delete", actions = { click = "delete" } }),
+				ui.node("row", { key = "foot", gap = "sm", justify = "end" }, {
+					ui.button("Cancel", { variant = "quiet", keys = { "esc" }, actions = { click = "cancel" } }),
+					ui.button("Delete", { variant = "danger", keys = { "enter" }, actions = { click = "delete" } }),
 				}),
 			}),
 		})
@@ -386,21 +410,10 @@ local function key(state, k)
 end
 ```
 
-```css
-[data-role='notes.confirm'] button.sf-el {
-	padding: 3px 12px;
-	border-radius: 6px;
-	background: var(--l1);
-}
-[data-role='notes.confirm'] button.danger {
-	color: var(--bad);
-}
-```
-
 <figure class="tn-figure">
-<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-chrome-overlay-modal.light.png" srcset="../figures/elements-chrome-overlay-modal.light.png 2x" alt="A small glass dialog titled Delete 3 notes? centered over a dimmed view, with the line This can't be undone and Cancel and Delete buttons">
-<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-chrome-overlay-modal.dark.png" srcset="../figures/elements-chrome-overlay-modal.dark.png 2x" alt="A small glass dialog titled Delete 3 notes? centered over a dimmed view, with the line This can't be undone and Cancel and Delete buttons">
-<figcaption>A <code>modal</code>, <code>sm</code> overlay with a <code>head</code>: the backdrop dims the view under it.</figcaption>
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-chrome-overlay-modal.light.png" srcset="../figures/elements-chrome-overlay-modal.light.png 2x" alt="A small glass dialog with a trash icon titled Delete 3 notes? centered over a dimmed view, the line This can't be undone, and a footer bar with a quiet Cancel button with an esc keycap and a red-tinted Delete button with a return keycap">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-chrome-overlay-modal.dark.png" srcset="../figures/elements-chrome-overlay-modal.dark.png 2x" alt="A small glass dialog with a trash icon titled Delete 3 notes? centered over a dimmed view, the line This can't be undone, and a footer bar with a quiet Cancel button with an esc keycap and a red-tinted Delete button with a return keycap">
+<figcaption>A <code>modal</code>, <code>sm</code> overlay with a <code>head</code>, an <code>icon</code> and a <code>foot</code>: the backdrop dims the view under it.</figcaption>
 </figure>
 
 A completion popup at the caret of the editor keyed `draft` in the dock

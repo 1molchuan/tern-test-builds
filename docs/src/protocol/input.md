@@ -118,9 +118,10 @@ object with an action per gesture, `{"click": act, "dblclick": act, "menu":
 | `zoom` | Tern shows the `image` large in its viewer, stepping through the images beside it | none |
 | `select` | The program | `{"ev":"select","id","item","values?"}` |
 | `activate` | The program | `{"ev":"activate","id","item","values?"}` |
-| any other name | The program | `{"ev":"action","id","act","value?","mods?","values?"}` |
+| any other name | The program | `{"ev":"action","id","act","value?","item?","mods?","values?"}` |
 
-- `click` and `dblclick` give the node `.sf-act`. A click that opens a link
+- `click` and `dblclick` give the node `.sf-act` and the pointing-hand
+  cursor. A click that opens a link
   (⌘-click, or a plain click on an inline link when Settings › General ›
   Links opens them on a plain click) opens it instead of running `click`.
 - `menu` lists context-menu entries, labeled from the action name
@@ -133,7 +134,10 @@ object with an action per gesture, `{"click": act, "dblclick": act, "menu":
   preserves the fold; the same key under another parent has independent
   state. Without a key, local state uses the node's id.
 - For `select` and `activate` on an `item` of a `list`, `id` is the list and
-  `item` the item; on any other node both are the node's id.
+  `item` the item; on a `table` row, `id` is the table and `item` the row's
+  `id`; on any other node both are the node's id.
+- `item` on an `action` names the table row a button cell or a row `menu`
+  entry ran on; other actions have none.
 - A custom name with `=` splits into `act` and `value` (`"sort=name"`).
   `mods` lists the modifiers held, in the order `shift`, `ctrl`, `alt`,
   `meta` (⌘ is `meta`), and is absent when none is.
@@ -146,6 +150,9 @@ own. Some kinds send events of their own without an `actions` prop:
 | Kind | Events |
 | --- | --- |
 | `list` items | `select` on click, `activate` on double click, `id` the list ([Lists](../elements/lists.md#item)); an item's own `click` or `dblclick` action replaces the matching one |
+| `table` with `selectable` | `select` on a row click, `activate` on a double click, `id` the table, `item` the row ([Data](../elements/data.md#table)) |
+| `table` button cells, row `menu` | `action` with the cell's `act` or the menu entry, `item` the row |
+| `button` | `action` with `act` its `actions.click`, else `"click"` ([Inputs and Buttons](../elements/input.md#button)) |
 | `tabs` | `select` with `item` the tab's id ([Tabs](../elements/lists.md#tabs)) |
 | `tree` | `toggle` with `key` the item ([Data](../elements/data.md#tree)) |
 | `picker` | `select`, `activate` and `action` ([Picker events](../elements/lists.md#events)) |
@@ -169,7 +176,7 @@ the rejected message named a surface.
 | `theme` | `dark` | The appearance switched. |
 | `motion` | `reduce` | Reduce Motion was toggled. |
 | `visible` | `visible` | The pane was hidden (another tab) or shown again: pause expensive work. |
-| `toggle`, `select`, `activate`, `action` | above | A user action. |
+| `toggle`, `select`, `activate`, `action` | above (`item` for list items, tabs and table rows) | A user action. |
 | `change` | `id`, `value`, `checked`, `name?`, `values?`; from `prefs`: `id`, `item`, `value` | The user flipped an `el` checkbox or radio ([HTML Elements](../elements/el.md#the-change-event)), or changed a `prefs` row's value. |
 | `focus` | `id` | A click asked for the keys: in an `editor` or `input` (not `readonly`) that isn't the focus, or in a `prefs` node while the focus is in a field outside it. Move your focus there (and answer with a `focus` op), or ignore it: a modal overlay keeps the keys. |
 | `edit` | `id`, `from`, `to`, `text`, `cursor`, `len` | Native editing: replace UTF-16 `[from, to)` of field `id`'s text with `text` (one undo step), then put the caret at `cursor`. `from == to` with empty `text` only moves the caret. `len` is the length of the text Tern saw: ignore the event when your text has changed since (keys in flight). Only with the `edit` feature. |

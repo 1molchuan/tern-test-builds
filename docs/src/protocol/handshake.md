@@ -61,10 +61,10 @@ session option `@tern-tsp` while it does. Inside tmux (`TMUX` set):
 ```json
 {"r":"hello","v":1,"term":"tern","ver":"0.4.3",
  "kinds":["col","row","card","section","rule","spacer","text","md","code","diff","ansi","math",
-  "image","media","kv","table","tree","json","badge","kbd","icon","spinner","shimmer","elapsed","progress","rate",
-  "list","item","tabs","editor","input","status","seg","overlay","toast","rows","picker","prefs",
+  "image","media","kv","stats","table","tree","json","badge","kbd","icon","spinner","shimmer","elapsed","progress",
+  "rate","list","item","tabs","editor","input","button","status","seg","overlay","toast","rows","picker","prefs",
   "tool","checklist","agent","chart","meter","block","effort","el"],
- "features":["blobs","settle","adopt","dock","reduce-motion","aside","scroll","styles","flow"],
+ "features":["blobs","settle","adopt","dock","reduce-motion","aside","scroll","styles","flow","font"],
  "apc":65536,"credits":2,
  "cols":120,"cell":{"w":8,"h":17},"dark":true,"reduceMotion":false,"hour12":false}
 ```
@@ -95,6 +95,7 @@ Terminal features:
 | `scroll` | The `scroll` op ([Frame ops](documents.md#frame-ops)). |
 | `styles` | The `s` verb ([Stylesheets](theme.md#stylesheets)). |
 | `flow` | `mode:"flow"` surfaces ([Modes](surfaces.md#modes)) and `listen:false` ([Open and close](surfaces.md#open-and-close)). |
+| `font` | `o` takes `font:"sans"` to draw a surface in the UI face ([Open and close](surfaces.md#open-and-close)). A Tern without the feature draws every surface mono. |
 
 ## Other queries
 

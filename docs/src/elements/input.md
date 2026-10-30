@@ -1,17 +1,20 @@
-# Inputs
+# Inputs and Buttons
 
 Two kinds draw a text field whose text your program owns: `editor` for
 multi-line text (a composer, a message box, a code draft) and `input` for one
 line (a filter, a form field). Tern draws the text, the caret, the selection
 and decorations; it never edits the text itself. Keys reach your program, and
-your program answers with new `text` and `cursor` props.
+your program answers with new `text` and `cursor` props. A third kind,
+`button`, is the action beside them: Tern's own button look, with keycaps
+for the key that does the same.
 
 | Kind | Builder | Draws |
 | --- | --- | --- |
 | [`editor`](#editor) | `tern.ui.node("editor", …)` | A multi-line field: soft wrap, optional line cap, code highlighting |
 | [`input`](#input) | `tern.ui.node("input", …)` | A one-line field that scrolls sideways |
+| [`button`](#button) | `tern.ui.button(text, props?)` | A button: label, icon, keycaps, variant and size |
 
-Neither kind has a builder of its own; use [`tern.ui.node`](../reference/ui.md#node).
+The two fields have no builder of their own; use [`tern.ui.node`](../reference/ui.md#node).
 `tern.canvas` rejects both: a canvas node of kind `editor` or `input` (or
 `image`) fails with `canvas kind "editor" is not supported`. Use them in a
 block's view.
@@ -465,6 +468,134 @@ Restyle the field from your sheet:
 The first rule outranks Tern's `.sf-input.focused` (same specificity, later
 sheet), so it also drops the focus ring; the `.focused` rule puts a focus
 cue back.
+
+## `button`
+
+A button in Tern's look: a label, an optional leading icon and the keycaps of
+the key that does the same thing. A click sends an `action` event; nothing
+else happens until your program answers. Use it for every action in a view;
+the [design guide](../guides/design.md#buttons) says which variant and size
+goes where.
+
+The button sizes to its content and never stretches, not even as a child of
+a `col` (it keeps `align-self: flex-start` unless you give it `grow`). It is
+pointer-only like the `el` controls: it never takes focus, so keys stay
+yours, and `keys` shows the user which one to press.
+
+**Build it:** `tern.ui.button(text, props?)` (see
+[UI Builders](../reference/ui.md#button)), or
+`tern.ui.node("button", { text = …, variant = … })`. In the SDKs a
+button's string children become its `text`, as a badge's do.
+
+| Prop | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `text` | string | `""` | The label. Empty with an `icon` draws an icon-only button: give it a `title` or `aria` |
+| `icon` | icon name | none | A leading icon from [Tern's set](data.md#icon-names): 14px, 12px at `sm` |
+| `keys` | `{ string }` | none | Keycaps after the label, named as in [`kbd`](data.md#kbd). Display only: your program handles the key. Without a `title`, the tooltip is the label and the keys (`Refresh  R`) |
+| `variant` | `"default"` \| `"primary"` \| `"quiet"` \| `"danger"` | `"default"` | The look (below). Other values read as `default` |
+| `size` | `"sm"` \| `"md"` | `"md"` | `md` is 28px tall, for heads, bars and forms; `sm` is 22px, for rows and inline use |
+| `on` | boolean | `false` | A pressed toggle: class `on`, `aria-pressed="true"`, drawn in an accent tint |
+| `disabled` | boolean or string | `false` | Dimmed and inert: sends nothing, class `disabled`, `aria-disabled="true"`. A string is the reason, shown as the tooltip (it wins over `title`) |
+| `busy` | boolean | `false` | A spinner takes the icon's place (or leads the label), the button sends nothing and keeps its width; class `busy`, `aria-busy="true"` |
+
+The common props work too: `title`, `aria`, `tone` (sets `--tc` for your
+sheet), `actions` and the flex props.
+
+**Variants.**
+
+| `variant` | Look | Use |
+| --- | --- | --- |
+| `default` | `--t2` text on `--chip-bg` with an `--l2` hairline ring; hover lifts to `--t1` on `--l2` | Most actions |
+| `primary` | `--grad-ink` text on the brand gradient (`--grad`) with a soft accent glow; keycaps take the text color | The one action the view exists for |
+| `quiet` | No fill, no ring, `--t2` text; hover tints `--l1` | Secondary actions in bars and heads, Cancel |
+| `danger` | `--bad` text on an 8% `--bad` tint with a 22% `--bad` ring | The destructive action itself |
+
+A press scales the button to 98% at once and releases over .3 s; hover
+arrives instantly and leaves over .15 s. Disabled buttons draw at 45%
+opacity. The cursor is the pointing hand, the arrow while disabled or busy.
+
+**Children:** none (ignored).
+
+**Events:** a click sends
+
+```lua
+{ ev = "action", id = "<the button's id>", act = "click" }
+```
+
+`act` is the button's `actions.click` when it has one, so
+`actions = { click = "deploy" }` sends `act = "deploy"` (and `value` for a
+`name=value` action, `mods` with modifiers held, `values` inside an `el`
+form, as any action). A disabled or busy button sends nothing, not even its
+`dblclick`. `dblclick` and `menu` actions otherwise work as on any node.
+Copying a view writes a button as `[Label]`.
+
+**Styling:**
+
+```html
+<button class="sf sf-button" data-id="main.bar.deploy" data-variant="primary" data-size="md"
+	title="Deploy  ⌘ ⏎">
+	<span class="sf-btn-ic"><svg class="ico">…</svg></span>   <!-- busy: <span class="sf-orbit"><i></i></span> -->
+	<span class="sf-btn-label">Deploy</span>
+	<span class="sf-kbd kbds"><span class="kbd">⌘</span><span class="kbd">⏎</span></span>
+</button>
+```
+
+| Target | Selector |
+| --- | --- |
+| The node | `.sf-button` |
+| Variant / size | `.sf-button[data-variant='primary']`, `[data-size='sm']` |
+| Pressed toggle | `.sf-button.on`, `[aria-pressed='true']` |
+| Disabled / busy | `.sf-button.disabled` (`[aria-disabled='true']`), `.sf-button.busy` (`[aria-busy='true']`) |
+| Icon-only | `.sf-button.only-ic` |
+| Icon / label | `.sf-btn-ic`, `.sf-btn-label` (inner, may change) |
+| Busy spinner | `.sf-button .sf-orbit` (inner, may change) |
+| Keycaps | `.sf-button .kbd` (inner; 16px tall, 10px text) |
+
+`md` is `500 12.5px` sans with `padding: 0 10px`, a 6px gap and 8px
+corners; `sm` is `500 12px` sans, `padding: 0 8px`, a 5px gap and 6px
+corners. Both draw in sans in every region, mono or not. A button doesn't
+carry `.sf-act`; it shows the pointing hand by its own rule.
+
+```lua
+local ui = tern.ui
+
+return ui.col({
+	ui.row({
+		ui.button("Deploy", { variant = "primary", keys = { "cmd", "enter" }, actions = { click = "deploy" } }),
+		ui.button("Refresh", { icon = "repeat", keys = { "r" }, actions = { click = "refresh" } }),
+		ui.button("Follow", { variant = "quiet", on = true, actions = { click = "follow" } }),
+		ui.button("Delete", { variant = "danger", actions = { click = "delete" } }),
+	}),
+	ui.row({
+		ui.button("Approve", { size = "sm", actions = { click = "approve" } }),
+		ui.button("Retry", { size = "sm", icon = "repeat" }),
+		ui.button("Saving", { size = "sm", busy = true }),
+		ui.button("Publish", { size = "sm", disabled = "Sign in to publish" }),
+		ui.button("", { size = "sm", icon = "more", title = "More actions" }),
+	}),
+})
+```
+
+The same in TSX (TypeScript SDK), where handlers set the click action for
+you:
+
+```tsx
+<row>
+   <button variant="primary" keys={['cmd', 'enter']} onClick={deploy}>Deploy</button>
+   <button icon="repeat" keys={['r']} onClick={refresh}>Refresh</button>
+   <button variant="quiet" on={follow} onClick={toggleFollow}>Follow</button>
+   <button variant="danger" onClick={askDelete}>Delete</button>
+</row>
+```
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-input-button.light.png" srcset="../figures/elements-input-button.light.png 2x" alt="Two rows of buttons. Medium: a gradient Deploy button with ⌘ ⏎ keycaps, a ringed Refresh button with an icon and an R keycap, a quiet Follow toggle drawn in an accent tint, and a red-tinted Delete button. Small: an Approve, a Retry with an icon, a Saving button with a spinner, a faded Publish and an icon-only More button">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-input-button.dark.png" srcset="../figures/elements-input-button.dark.png 2x" alt="Two rows of buttons. Medium: a gradient Deploy button with ⌘ ⏎ keycaps, a ringed Refresh button with an icon and an R keycap, a quiet Follow toggle drawn in an accent tint, and a red-tinted Delete button. Small: an Approve, a Retry with an icon, a Saving button with a spinner, a faded Publish and an icon-only More button">
+<figcaption>The four variants at <code>md</code>, then <code>sm</code> with <code>busy</code>, <code>disabled</code> and an icon-only button.</figcaption>
+</figure>
+
+For a button inside a table row, use a [button cell](data.md#table), which
+sends the row with the action.
 
 See [Styling Views](../styles/index.md) for how sheets are scoped and
 [Supported CSS](../styles/css.md) for what a rule may use.

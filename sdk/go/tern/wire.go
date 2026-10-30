@@ -40,6 +40,7 @@ const (
 	KindRows      = "rows"
 	KindMath      = "math"
 	KindKV        = "kv"
+	KindStats     = "stats"
 	KindTable     = "table"
 	KindTree      = "tree"
 	KindJSON      = "json"
@@ -62,6 +63,7 @@ const (
 	KindEffort    = "effort"
 	KindEditor    = "editor"
 	KindInput     = "input"
+	KindButton    = "button"
 	KindStatus    = "status"
 	KindSeg       = "seg"
 	KindToast     = "toast"
@@ -77,11 +79,11 @@ const (
 // Kinds lists every node kind of the TSP vocabulary.
 var Kinds = []string{
 	KindCol, KindRow, KindCard, KindSection, KindRule, KindSpacer, KindText, KindMd, KindCode,
-	KindDiff, KindAnsi, KindRows, KindMath, KindKV, KindTable, KindTree, KindJSON, KindBadge, KindKbd,
-	KindIcon, KindImage, KindMedia, KindList, KindItem, KindTabs, KindPicker, KindSpinner, KindShimmer,
-	KindElapsed, KindRate, KindProgress, KindMeter, KindChart, KindEffort, KindEditor, KindInput,
-	KindStatus, KindSeg, KindToast, KindOverlay, KindTool, KindAgent, KindChecklist, KindBlock,
-	KindPrefs, KindEl,
+	KindDiff, KindAnsi, KindRows, KindMath, KindKV, KindStats, KindTable, KindTree, KindJSON,
+	KindBadge, KindKbd, KindIcon, KindImage, KindMedia, KindList, KindItem, KindTabs, KindPicker,
+	KindSpinner, KindShimmer, KindElapsed, KindRate, KindProgress, KindMeter, KindChart, KindEffort,
+	KindEditor, KindInput, KindButton, KindStatus, KindSeg, KindToast, KindOverlay, KindTool,
+	KindAgent, KindChecklist, KindBlock, KindPrefs, KindEl,
 }
 
 // TextKinds lists the kinds whose primary text lives in the text prop and
@@ -118,6 +120,8 @@ const (
 	TermFeatureScroll       = "scroll"
 	TermFeatureStyles       = "styles"
 	TermFeatureFlow         = "flow"
+	// TermFeatureFont says Tern honors the open message's font.
+	TermFeatureFont = "font"
 )
 
 // Message verbs, program to terminal and terminal to program.
@@ -161,7 +165,19 @@ type OpenMsg struct {
 	Adopt    bool   `json:"adopt,omitempty"`
 	Listen   *bool  `json:"listen,omitempty"`
 	Closable bool   `json:"closable,omitempty"`
+	Font     Font   `json:"font,omitempty"`
 }
+
+// Font is the base face of a surface's regions.
+type Font string
+
+// Surface fonts.
+const (
+	// FontMono is the terminal face (the default).
+	FontMono Font = "mono"
+	// FontSans is the UI face for apps; machine strings stay mono.
+	FontSans Font = "sans"
+)
 
 // FrameMsg is the body of f: an atomic batch of ops for one surface.
 type FrameMsg struct {

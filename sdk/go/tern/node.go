@@ -22,6 +22,10 @@ type Node struct {
 	Props map[string]any
 	// Children are the node's children, in order.
 	Children []Element
+	// Slots are nodes a prop points at by id (a card's head, end or foot):
+	// each is added after Children as the child keyed by its slot name, and
+	// the prop of that name is set to the child's id.
+	Slots map[string]Element
 	// Handlers run on the node's events.
 	Handlers
 }

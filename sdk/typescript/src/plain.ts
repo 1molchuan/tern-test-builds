@@ -121,16 +121,58 @@ function columns(rows: readonly (readonly string[])[], right: readonly boolean[]
    );
 }
 
-/** A meter cell or spans as text. */
+/** The eighths blocks a sparkline is drawn with, low to high. */
+const SPARKS = '▁▂▃▄▅▆▇█';
+
+/** Values as a block sparkline, scaled to `min`..`max` (default: their own range). */
+export function sparkline(values: readonly number[], min?: number, max?: number): string {
+   if (values.length === 0) return '';
+   const lo = min ?? Math.min(...values);
+   const hi = max ?? Math.max(...values);
+   const span = hi - lo;
+   let out = '';
+   for (const v of values) {
+      const at = span > 0 ? Math.round(((v - lo) / span) * (SPARKS.length - 1)) : 0;
+      out += SPARKS[Math.min(SPARKS.length - 1, Math.max(0, at))];
+   }
+   return out;
+}
+
+/** A table cell as text: meters as bars, sparks as blocks, badges and buttons bracketed. */
 function cellText(value: Json | undefined): string {
-   if (isJsonObject(value) && isJsonObject(value['meter'])) {
-      const meter = value['meter'];
+   if (!isJsonObject(value)) return spansText(value);
+   const meter = value['meter'];
+   if (isJsonObject(meter)) {
       const v = numProp(meter, 'value');
       let sum = 0;
       for (const part of list(meter, 'parts')) sum += numProp(part, 'value') ?? 0;
       return bar(v ?? (meter['parts'] === undefined ? undefined : sum), 8);
    }
-   return spansText(value);
+   const badge = value['badge'];
+   if (isJsonObject(badge)) return prop(badge, 'text');
+   const button = value['button'];
+   if (isJsonObject(button)) return `[${prop(button, 'text')}]`;
+   const spark = value['spark'];
+   if (isJsonObject(spark)) {
+      const raw = spark['values'];
+      const values = Array.isArray(raw) ? raw.filter(v => typeof v === 'number') : [];
+      return sparkline(values, numProp(spark, 'min'), numProp(spark, 'max'));
+   }
+   const text = prop(value, 'text');
+   return value['dot'] === undefined ? text : `● ${text}`;
+}
+
+/** A panel's slot props (`head`, `end`, `foot`) that name a child, split from its body. */
+function slots(tree: Tree): { slot: Record<string, Tree>; body: Tree[] } {
+   const slot: Record<string, Tree> = {};
+   const body: Tree[] = [];
+   for (const child of tree.children) {
+      let name: string | undefined;
+      for (const key of ['head', 'end', 'foot']) if (tree.props[key] === child.id) name = key;
+      if (name === undefined) body.push(child);
+      else slot[name] = child;
+   }
+   return { slot, body };
 }
 
 /** Renders trees into lines. */
@@ -166,8 +208,26 @@ class Plain {
       switch (tree.kind) {
          case 'col':
          case 'list':
-         case 'overlay':
             return this.headed(prop(p, 'head'), this.all(tree.children));
+         case 'overlay':
+         case 'card':
+         case 'section': {
+            const { slot, body } = slots(tree);
+            const status = prop(p, 'status');
+            const head = [
+               slot['head'] ? this.inline(slot['head']) : prop(p, 'head'),
+               prop(p, 'meta'),
+            ]
+               .filter(Boolean)
+               .join('  ');
+            const end = slot['end'] ? this.inline(slot['end']) : '';
+            const state = status === '' ? '' : `(${status})`;
+            const titled = [[head, state].filter(Boolean).join(' '), end]
+               .filter(Boolean)
+               .join('  ');
+            const foot = slot['foot'] ? this.lines(slot['foot']) : [];
+            return this.headed(titled, [...this.all(body), ...foot]);
+         }
          case 'row':
             return [
                tree.children
@@ -182,12 +242,6 @@ class Plain {
                   .filter(Boolean)
                   .join(' | '),
             ];
-         case 'card':
-         case 'section': {
-            const status = prop(p, 'status');
-            const head = prop(p, 'head') + (status === '' ? '' : ` (${status})`);
-            return this.headed(head, this.all(tree.children));
-         }
          case 'rule': {
             const label = prop(p, 'label');
             const width = Math.min(this.cols, 40);
@@ -246,7 +300,8 @@ class Plain {
                const cells = isJsonObject(row['cells']) ? row['cells'] : {};
                rows.push(cols.map(col => cellText(cells[spansText(col['id'])])));
             }
-            return columns(rows, right);
+            const empty = list(p, 'rows').length === 0 ? prop(p, 'empty') : '';
+            return [...columns(rows, right), ...(empty === '' ? [] : [empty])];
          }
          case 'json':
             return JSON.stringify(p['value'] ?? null, null, 2).split('\n');
@@ -263,6 +318,18 @@ class Plain {
          }
          case 'badge':
             return [`[${prop(p, 'text')}]`];
+         case 'button':
+            return [`[${prop(p, 'text') || prop(p, 'title') || prop(p, 'aria')}]`];
+         case 'stats':
+            return [
+               list(p, 'items')
+                  .map(item => {
+                     const sub = prop(item, 'sub');
+                     const line = `${prop(item, 'label')}: ${prop(item, 'value')}`;
+                     return sub === '' ? line : `${line} (${sub})`;
+                  })
+                  .join('  ·  '),
+            ];
          case 'kbd': {
             const keys = p['keys'];
             return [Array.isArray(keys) ? keys.filter(k => typeof k === 'string').join('+') : ''];

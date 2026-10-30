@@ -208,10 +208,46 @@ return ui.node("row", { gap = "md", align = "baseline" }, {
 
 ## `card`
 
-A rounded box with a hairline ring tinted by `tone`, a head row and a body. The head shows, left to right: an icon
-implied by `role` (when there is one), the head content, a status chip and a disclosure chevron. The body holds the
-other children in a column with `--sf-inner-gap` (8px) between them, indented to line up with the head text
-(`padding: 0 12px 10px 36px`).
+A rounded box with a hairline ring tinted by `tone`, a head row and a body: a panel. The head shows, left to right:
+an icon (`icon`, else one implied by `role`), the head content, muted `meta`, then at its right end the `end` child
+(your controls), a status chip and a disclosure chevron. The body holds the other children in a column with
+`--sf-inner-gap` (8px) between them, indented to line up with the head text: `padding: 0 12px 10px 36px` with an
+icon, `0 12px 10px` without one (class `noic`; omp's own cards keep their insets). See
+[Designing Views](../guides/design.md#panels) for what goes where.
+
+**Head controls.** `end` names one of the card's own children (by id, as `head` does); Tern draws it at the right of
+the head instead of in the body: a `row` of [`button`](input.md#button)s, a segmented [`tabs`](lists.md#tabs), a
+[`badge`](data.md#badge). A click on it never folds a collapsible card. `meta` is text drawn after the head content
+in `--t3` (12.5px sans in a sans region), 8px from it: counts, a version, "updated 2 min ago".
+
+`end` is a Luau keyword, so the prop is written `["end"] = …`. The SDKs take a node for `end` (and for `head`): they
+add it as the card's child keyed `end` (or `head`) and send its id.
+
+```lua
+local ui = tern.ui
+
+return ui.col({
+	ui.node("card", { key = "services", icon = "server", head = "Services", meta = "24 · 2 degraded",
+		["end"] = "main.services.end" }, {
+		ui.node("row", { key = "end", gap = "sm" }, {
+			ui.node("tabs", { key = "filter", variant = "segmented", active = "all", items = {
+				{ id = "all", label = "All" }, { id = "degraded", label = "Degraded" },
+			} }),
+			ui.button("Refresh", { icon = "repeat", keys = { "r" }, actions = { click = "refresh" } }),
+		}),
+		ui.text({ ui.span("api-gateway, billing, search and 21 more", "muted") }),
+	}),
+	ui.node("card", { key = "notes", head = "Notes", meta = "no icon: the body lines up with the head" }, {
+		ui.text("Body text starts under the head text."),
+	}),
+})
+```
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-layout-card-head.light.png" srcset="../figures/elements-layout-card-head.light.png 2x" alt="A Services card with a server icon, a muted count after its title, and segmented All and Degraded tabs plus a Refresh button with an R keycap at the right of its head; below, a Notes card with no icon whose body lines up with its head text">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-layout-card-head.dark.png" srcset="../figures/elements-layout-card-head.dark.png 2x" alt="A Services card with a server icon, a muted count after its title, and segmented All and Degraded tabs plus a Refresh button with an R keycap at the right of its head; below, a Notes card with no icon whose body lines up with its head text">
+<figcaption>A panel head with <code>icon</code>, <code>meta</code> and <code>end</code> controls, and a card without an icon.</figcaption>
+</figure>
 
 **Head.** `head` is either a span list (`TspText`: a string or spans) drawn into `div.sf-head`, or the id of one of
 the card's own children, which is then drawn in the head instead of the body. A string that is not a child id is
@@ -225,7 +261,8 @@ draws 10px of space under the head row.
 **No head.** When the card has no head content, no status and is not `collapsible`, the head row is hidden (class
 `nohead`) and the body takes even padding (`10px 12px`). A role icon alone does not make a head.
 
-**Role icon.** `role` picks an icon: `lens.<family>…` roles map by family (`lens.git.log` → branch, unknown families
+**Role icon.** `icon` names the head icon outright ([icon names](data.md#icon-names)), winning over the role's.
+Without it, `role` picks an icon: `lens.<family>…` roles map by family (`lens.git.log` → branch, unknown families
 → terminal), `omp.tool.<tool>…` by tool (unknown tools → plug), and any other role by its second dot-separated
 segment when Tern has an icon for that name (`omp.user` → user, `plugin.search.results` → search,
 `plugin.bash` → terminal). Known names include `bash`, `shell`, `edit`, `read`, `search`, `web`, `todo`, `task`,
@@ -318,6 +355,9 @@ or `tern.ui.node("card", { head = …, status = "running", collapsible = true },
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `head` | spans, string, or a child's id | none | Head content (above) |
+| `icon` | icon name | none | Head icon; wins over the one `role` implies |
+| `meta` | spans or string | none | Muted text after the head content |
+| `end` | a child's id | none | That child is drawn at the head's right end instead of in the body (above) |
 | `status` | `"pending"` \| `"running"` \| `"done"` \| `"error"` \| `"cancelled"` | none | Status chip; adds `.sf-chip.st-<status>` |
 | `role` | string | none | `data-role`, and the head icon it implies |
 | `tone` | tone name | none | `data-tone`: ring color and fill tint (below) |
@@ -349,8 +389,8 @@ return {
 <img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-layout-card-variants.dark.png" srcset="../figures/elements-layout-card-variants.dark.png 2x" alt="A selected card with a blue ring and halo, an inset card whose code block fills it edge to edge, a bare card with no frame, and a card with no head row">
 </figure>
 
-**Children:** the `head` child (if `head` names one) goes into `div.sf-head`; every other child goes into
-`div.sf-card-body`, in order.
+**Children:** the `head` child (if `head` names one) goes into `div.sf-head`, the `end` child (if `end` names one)
+into `div.sf-card-end`; every other child goes into `div.sf-card-body`, in order.
 
 **Events:** `toggle` when the user flips a collapsible card (head click, Enter/Space on the focused head, or the
 "more" button):
@@ -367,9 +407,11 @@ Otherwise `actions` work as on any node.
 ```html
 <div class="sf sf-card collapsible collapsed clamped" data-id="main.build" data-role="plugin.ci.job" data-tone="error"
 	style="--sf-clamp: 200px">
-	<div class="sf-card-head" role="button" tabindex="0" aria-expanded="false">
+	<div class="sf-card-head meta" role="button" tabindex="0" aria-expanded="false">   <!-- .meta with a meta -->
 		<span class="sf-card-ic sf-hidden" aria-hidden="true"></span>
 		<div class="sf-head"><!-- head spans or the head child --></div>
+		<span class="sf-card-meta"><!-- meta spans --></span>
+		<div class="sf-card-end"><!-- the end child --></div>
 		<span class="sf-chip st-error"><svg class="ico">…</svg>Failed</span>
 		<span class="sf-chev" aria-hidden="true"><svg class="ico">…</svg></span>
 	</div>
@@ -384,13 +426,14 @@ Otherwise `actions` work as on any node.
 | By role / tone | `.sf-card[data-role='…']`, `.sf-card[data-tone='error']` |
 | Head row | `.sf-card-head` (inner, may change) |
 | Head content | `.sf-card-head > .sf-head` (inner, may change) |
-| Role icon | `.sf-card-ic` (inner, may change) |
+| Head icon | `.sf-card-ic` (inner, may change) |
+| Meta / head controls | `.sf-card-meta`, `.sf-card-end` (inner, may change) |
 | Status chip | `.sf-chip`, `.sf-chip.st-pending` … `.st-cancelled`, running dot `.sf-chip .dot` (inner, may change) |
 | Chevron | `.sf-chev` (inner, may change); hidden unless `.collapsible`, rotated −90° when `.collapsed` |
 | Body | `.sf-card-body` (inner, may change) |
 | "N more lines" | `.sf-more` (inner, may change); shown only in `.sf-card.clamped` |
 | Folding | `.sf-card.collapsible`, `.sf-card.collapsed`, `.sf-card.nopreview`, `.sf-card.clamped` |
-| Flags | `.sf-card.selected`, `.sf-card.inset`, `.sf-card.bare`, `.sf-card.nohead` |
+| Flags | `.sf-card.selected`, `.sf-card.inset`, `.sf-card.bare`, `.sf-card.nohead`, `.sf-card.noic` (no head icon) |
 
 Tone and color:
 

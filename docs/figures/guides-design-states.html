@@ -1,0 +1,15 @@
+<meta name="width" content="620">
+<meta name="font" content="sans">
+<sf-card id="main.loading" icon="server" head="Services">
+<sf-shimmer>Fetching services…</sf-shimmer>
+</sf-card>
+<sf-card id="main.empty" icon="server" head="Services" meta="0 · filter: degraded">
+<sf-table empty="No services match this filter" :cols='[{"id": "name", "head": "Service", "grow": 1, "truncate": "middle", "priority": 5}, {"id": "state", "head": "State", "priority": 4}, {"id": "version", "head": "Version", "mono": true, "priority": 1}, {"id": "p95", "head": "p95", "align": "end", "mono": true, "priority": 3}, {"id": "trend", "head": "Latency", "priority": 0}, {"id": "act", "align": "end", "priority": 6}]' :rows='[]'></sf-table>
+</sf-card>
+<sf-card id="main.error" icon="server" head="Couldn't fetch services" tone="error" end="main.error.end">
+<sf-button id="main.error.end" icon="repeat" :keys='["r"]' :actions='{"click":"refresh"}'>Retry</sf-button>
+<sf-code>
+error: GET /api/services: 503 Service Unavailable
+  upstream connect error before headers
+</sf-code>
+</sf-card>

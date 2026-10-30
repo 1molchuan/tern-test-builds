@@ -10,6 +10,12 @@ A program describes its UI as a tree of nodes over the
 Tern lays it out, draws and animates it natively. Outside Tern the same
 program prints plain text.
 
+Before you build a UI, read
+[Designing Views](https://docs.stencil.so/tern/guides/design.html): which
+kind does which job (`button`, a selectable `table`, a `card` with controls
+in its head, a `stats` well), the sans face for apps, and the mistakes that
+make a view look like a web page. Every SDK's `dashboard` example follows it.
+
 | Language | Path | Package |
 | --- | --- | --- |
 | Rust | [`rust/`](rust) | crate `tern-sdk` |

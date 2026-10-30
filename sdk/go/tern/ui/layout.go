@@ -43,6 +43,15 @@ type Card struct {
 	Common
 	// Head is the head content.
 	Head Rich `json:"head,omitzero"`
+	// HeadNode is a node drawn as the head, in place of Head (child "head").
+	HeadNode tern.Element `json:"-"`
+	// Icon is the head icon, over the one the role implies.
+	Icon IconName `json:"icon,omitzero"`
+	// Meta is drawn muted after the head text.
+	Meta Rich `json:"meta,omitzero"`
+	// End is drawn at the head's end, never folding the card: buttons,
+	// segmented tabs, badges (child "end").
+	End tern.Element `json:"-"`
 	// Status shows a status chip.
 	Status RunState `json:"status,omitzero"`
 	// Collapsible lets the head flip the fold.
@@ -65,13 +74,34 @@ type Card struct {
 const CardBare = "bare"
 
 // Node builds the card.
-func (c Card) Node() tern.Node { return Build(tern.KindCard, c, c.Children) }
+func (c Card) Node() tern.Node {
+	return slotted(Build(tern.KindCard, c, c.Children), "head", c.HeadNode, "end", c.End)
+}
+
+// slotted is n with each non-nil element of pairs (name, element) as the
+// slot of that name.
+func slotted(n tern.Node, pairs ...any) tern.Node {
+	for i := 0; i+1 < len(pairs); i += 2 {
+		name, _ := pairs[i].(string)
+		el, _ := pairs[i+1].(tern.Element)
+		if el == nil {
+			continue
+		}
+		if n.Slots == nil {
+			n.Slots = map[string]tern.Element{}
+		}
+		n.Slots[name] = el
+	}
+	return n
+}
 
 // Section is a lighter disclosure group with no ring (kind section).
 type Section struct {
 	Common
 	// Head is the head content.
 	Head Rich `json:"head,omitzero"`
+	// HeadNode is a node drawn as the head, in place of Head (child "head").
+	HeadNode tern.Element `json:"-"`
 	// Collapsible lets the head flip the fold.
 	Collapsible bool `json:"collapsible,omitzero"`
 	// Collapsed is the starting fold state (needs Collapsible).
@@ -81,7 +111,9 @@ type Section struct {
 }
 
 // Node builds the section.
-func (s Section) Node() tern.Node { return Build(tern.KindSection, s, s.Children) }
+func (s Section) Node() tern.Node {
+	return slotted(Build(tern.KindSection, s, s.Children), "head", s.HeadNode)
+}
 
 // Rule is a divider hairline, optionally labeled (kind rule).
 type Rule struct {

@@ -31,6 +31,7 @@ export const KINDS = [
    'image',
    'media',
    'kv',
+   'stats',
    'table',
    'tree',
    'json',
@@ -47,6 +48,7 @@ export const KINDS = [
    'tabs',
    'editor',
    'input',
+   'button',
    'status',
    'seg',
    'overlay',
@@ -109,6 +111,7 @@ export const TERMINAL_FEATURES = [
    'scroll',
    'styles',
    'flow',
+   'font',
 ] as const;
 
 /** A terminal feature of the `hello` reply, or a newer one. */
@@ -172,6 +175,9 @@ export interface BlobsQuery {
 /** A query (`q`). */
 export type Query = HelloQuery | BlobsQuery;
 
+/** A surface's base face: the UI face for people, or the terminal's mono face. */
+export type SurfaceFont = 'sans' | 'mono';
+
 /** Opening a surface (`o`). */
 export interface OpenMessage {
    readonly id: string;
@@ -181,6 +187,8 @@ export interface OpenMessage {
    readonly listen?: boolean;
    readonly adopt?: boolean;
    readonly closable?: boolean;
+   /** The base face of the surface's regions; Tern's default is `"mono"`. */
+   readonly font?: SurfaceFont;
 }
 
 /** A frame (`f`): an atomic batch of ops for one surface. */
@@ -481,6 +489,8 @@ export interface ActionEvent {
    readonly sf: string;
    readonly id: string;
    readonly act: string;
+   /** The row an action ran on (a table row's menu entry or button cell). */
+   readonly item?: string;
    readonly value?: string;
    readonly mods?: readonly Mod[];
    readonly values?: FormValues;
@@ -704,7 +714,12 @@ export function decodeEvent(raw: JsonObject): TspEvent {
          if (sf === undefined || id === undefined || act === undefined) return unknown();
          return defined<ActionEvent>(
             { ev, sf, id, act, raw },
-            { value: str(raw, 'value'), mods: mods(raw), values: formValues(raw) }
+            {
+               item: str(raw, 'item'),
+               value: str(raw, 'value'),
+               mods: mods(raw),
+               values: formValues(raw),
+            }
          );
       }
       case 'change': {

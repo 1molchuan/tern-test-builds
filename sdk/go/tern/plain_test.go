@@ -127,6 +127,15 @@ func TestPlainSanitizesEveryOutputPath(t *testing.T) {
 			"title": dirty, "rows": []any{map[string]any{"label": dirty,
 				"control": map[string]any{"k": "text", "value": dirty}}}}}}},
 		{KindEl, map[string]any{"tag": "p", "text": dirty}},
+		{KindButton, map[string]any{"text": dirty}},
+		{KindStats, map[string]any{"items": []any{map[string]any{"label": dirty, "value": dirty, "sub": dirty}}}},
+		{KindCard, map[string]any{"head": dirty, "meta": dirty}},
+		{KindTable, map[string]any{"cols": []any{map[string]any{"id": "x"}}, "empty": dirty}},
+		{KindTable, map[string]any{"cols": []any{map[string]any{"id": "a"}, map[string]any{"id": "b"},
+			map[string]any{"id": "c"}}, "rows": []any{map[string]any{"cells": map[string]any{
+			"a": map[string]any{"text": dirty, "dot": "success"},
+			"b": map[string]any{"badge": map[string]any{"text": dirty}},
+			"c": map[string]any{"button": map[string]any{"text": dirty, "act": "x"}}}}}}},
 	} {
 		t.Run(c.kind, func(t *testing.T) {
 			got := Plain(Main(Node{Kind: c.kind, Props: c.props}), 80)
@@ -246,5 +255,21 @@ func TestPlainRuleSpansCols(t *testing.T) {
 	lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
 	if len(lines) != 2 || lines[0] != strings.Repeat("─", 12) || !strings.HasPrefix(lines[1], "── log ") {
 		t.Fatalf("%q", got)
+	}
+}
+
+func TestPlainSlotsAndSparks(t *testing.T) {
+	card := Node{Kind: KindOverlay, Props: map[string]any{"head": "Deploy", "meta": "2 left"},
+		Children: []Element{Node{Kind: KindText, Props: map[string]any{"text": "body"}}},
+		Slots: map[string]Element{
+			"end":  Node{Kind: KindBadge, Props: map[string]any{"text": "new"}},
+			"foot": Node{Kind: KindButton, Props: map[string]any{"text": "OK"}},
+		}}
+	table := Node{Kind: KindTable, Props: map[string]any{"cols": []any{map[string]any{"id": "s"}},
+		"rows": []any{map[string]any{"cells": map[string]any{"s": map[string]any{
+			"spark": map[string]any{"values": []any{0, 7, 3.5}}}}}}}}
+	got := Plain(Main(card, table), 80)
+	if want := "Deploy  2 left  [new]\n  body\n  [OK]\n▁█▅\n"; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

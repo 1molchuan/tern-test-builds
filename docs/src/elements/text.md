@@ -128,7 +128,7 @@ Each semantic token draws as class `.sf-t-<token>` on the span:
 | `error` | `--sf-c-error` |
 | `info` | `--sf-c-info` |
 | `code` | An inline code chip: `--sf-c-code` on `--chip-bg`, a hairline ring, rounded |
-| `mono` | Tabular figures (`font-variant-numeric: tabular-nums`) |
+| `mono` | Tabular figures (`font-variant-numeric: tabular-nums`); in a sans region, also the mono face |
 | `path` | A file path: `--sf-c-path`. A span with a `/` splits into `span.dir` (the directory, through the last `/`, in `--sf-c-muted`) and the file name. `truncate = "middle"` shortens it by directories |
 | `key` | A keycap: padded, on `--l1`, in `--sf-c-key`. A key id with no spaces (`ctrl+r`, `shift+enter`, `f5`) draws as its platform keycap (`⌃R`) with the id as the tooltip |
 | `link` | Link color (`--sf-c-link`) without making it a link; use `href` for a real link |
@@ -139,6 +139,10 @@ Each semantic token draws as class `.sf-t-<token>` on the span:
 | `typo` | A misspelled word: a dotted underline in `--spelling-error-color`, as Tern's text fields mark one |
 | `icon` | A Nerd Font glyph at icon metrics (1.2em wide, the Nerd-patched mono face, `aria-hidden`). When the next non-empty span does not start with whitespace, it also gets `.gap` (a small right margin) |
 | `hide` | Not drawn (`display: none`), still in the text |
+
+In a region of a surface opened with [`font: "sans"`](../protocol/surfaces.md#open-and-close), `mono`, `code`,
+`num`, `path` and `key` spans (and Markdown inline code) draw in the terminal's mono face at 12.5px: the way to keep
+ids, versions, sizes, times and paths mono among sans text.
 
 You can combine tokens: `"strong error"`, `"muted path"`. A token appears once even if two tokens map to it.
 A `key` span whose text has spaces or is not a `+`-joined id (`Esc to cancel`) draws its text as is.

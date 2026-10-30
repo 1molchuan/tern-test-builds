@@ -425,3 +425,70 @@ describe('plain', () => {
       expect(plain([ui.ansi('\x1b[31mred\x1b[0m\r\nnext')])).toBe('red\nnext');
    });
 });
+
+describe('panels, buttons and rich tables', () => {
+   test('slot nodes become children keyed by slot, sent as their ids', () => {
+      const view = (
+         <card head={<text>Jobs</text>} meta="3 running" end={<button>Refresh</button>}>
+            <text>body</text>
+         </card>
+      );
+      expect(added([view])).toEqual({
+         id: 'main',
+         k: 'col',
+         c: [
+            {
+               id: 'main.0',
+               k: 'card',
+               p: { meta: '3 running', head: 'main.0.head', end: 'main.0.end' },
+               c: [
+                  { id: 'main.0.0', k: 'text', p: { text: 'body' } },
+                  { id: 'main.0.head', k: 'text', p: { text: 'Jobs', key: 'head' } },
+                  { id: 'main.0.end', k: 'button', p: { text: 'Refresh', key: 'end' } },
+               ],
+            },
+         ],
+      });
+      expect(plain([view])).toBe('Jobs  3 running  [Refresh]\n  body');
+      const overlay = ui.overlay({ head: 'Delete?', foot: ui.button('Cancel') }, ui.text('Sure'));
+      expect(plain([overlay])).toBe('Delete?\n  Sure\n  [Cancel]');
+   });
+
+   test('a button with onClick asks for the click action', () => {
+      expect(json(<button onClick={() => {}}>Go</button>)).toEqual({
+         k: 'button',
+         p: { text: 'Go', actions: { click: 'click' } },
+      });
+   });
+
+   test('stats and rich table cells have plain fallbacks', () => {
+      expect(
+         plain([
+            ui.stats({
+               items: [
+                  { label: 'Builds', value: '42', sub: '+3' },
+                  { label: 'Failed', value: '2' },
+               ],
+            }),
+         ])
+      ).toBe('Builds: 42 (+3)  ·  Failed: 2');
+      const table = ui.table({
+         cols: [{ id: 's' }, { id: 'b' }, { id: 'x' }, { id: 'k' }],
+         rows: [
+            {
+               id: 'r',
+               cells: {
+                  s: { text: 'ok', dot: 'success' },
+                  b: { badge: { text: 'new' } },
+                  x: { button: { text: 'Approve', act: 'approve' } },
+                  k: { spark: { values: [0, 7] } },
+               },
+            },
+         ],
+      });
+      expect(plain([table])).toBe('● ok  new  [Approve]  ▁█');
+      expect(plain([ui.table({ cols: [{ id: 'a', head: 'A' }], empty: 'No jobs' })])).toBe(
+         'A\nNo jobs'
+      );
+   });
+});

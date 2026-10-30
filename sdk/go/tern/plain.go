@@ -50,7 +50,38 @@ func plainTree(n Node) *tree {
 			t.children = append(t.children, plainTree(c.Node()))
 		}
 	}
+	for name, c := range n.Slots {
+		if c != nil {
+			if t.slots == nil {
+				t.slots = map[string]*tree{}
+			}
+			t.slots[name] = plainTree(c.Node())
+		}
+	}
 	return t
+}
+
+// slotLine is a slot node (head or end) on one line, else the prop's spans.
+func (p plainer) slotLine(t *tree, name string) string {
+	if s, ok := t.slots[name]; ok {
+		return oneLine(p.node(s))
+	}
+	if name == "head" {
+		return spansText(t.props["head"])
+	}
+	return ""
+}
+
+// panel is a card, section or overlay: head and end over the indented
+// body, then the foot.
+func (p plainer) panel(t *tree, extra string) []string {
+	head := join("  ", join(" ", p.slotLine(t, "head"), extra), spansText(t.props["meta"]),
+		p.slotLine(t, "end"))
+	lines := p.headed(head, p.children(t))
+	if s, ok := t.slots["foot"]; ok {
+		lines = append(lines, indent(p.node(s))...)
+	}
+	return lines
 }
 
 // plainer renders trees to lines.
@@ -206,11 +237,16 @@ func (p plainer) node(t *tree) []string {
 		if state != "" {
 			state = "(" + state + ")"
 		}
-		return p.headed(join(" ", spansText(pr["head"]), state), p.children(t))
-	case KindSection:
-		return p.headed(spansText(pr["head"]), p.children(t))
-	case KindOverlay:
-		return p.headed(spansText(pr["head"]), p.children(t))
+		return p.panel(t, state)
+	case KindSection, KindOverlay:
+		return p.panel(t, "")
+	case KindButton:
+		if text := str(pr, "text"); text != "" {
+			return []string{"[" + text + "]"}
+		}
+		return nil
+	case KindStats:
+		return statsLine(pr)
 	case KindTool:
 		head := join(" ", spansText(pr["title"]), spansText(pr["target"]), metaText(pr["meta"]), spansText(pr["note"]), status(pr))
 		return p.headed(head, p.children(t))
@@ -252,7 +288,11 @@ func (p plainer) node(t *tree) []string {
 	case KindKV:
 		return kvLines(pr)
 	case KindTable:
-		return tableLines(pr)
+		lines := tableLines(pr)
+		if rows, _ := pr["rows"].([]any); len(rows) == 0 {
+			lines = append(lines, splitLines(spansText(pr["empty"]))...)
+		}
+		return lines
 	case KindTree:
 		list, _ := pr["nodes"].([]any)
 		return treeLines(list)
@@ -510,15 +550,87 @@ func tableLines(pr map[string]any) []string {
 	return columns(rows, right)
 }
 
-// cellText is a table cell's text: its spans, or a meter cell's bar.
+// cellText is a table cell's text: its spans, a meter cell's bar, a spark
+// cell's sparkline, a badge or button cell's bracketed label, or a text
+// cell's text.
 func cellText(v any) string {
 	if cell, ok := v.(map[string]any); ok {
 		if meter, ok := cell["meter"].(map[string]any); ok {
 			val, known := meterValue(meter)
 			return bar(val, known)
 		}
+		if spark, ok := cell["spark"].(map[string]any); ok {
+			return sparkline(spark)
+		}
+		for _, k := range []string{"badge", "button"} {
+			if m, ok := cell[k].(map[string]any); ok {
+				if text := str(m, "text"); text != "" {
+					return "[" + text + "]"
+				}
+				return ""
+			}
+		}
+		if _, ok := cell["text"]; ok {
+			return spansText(cell["text"])
+		}
+		return ""
 	}
 	return spansText(v)
+}
+
+// sparkBlocks are a sparkline's levels, lowest first.
+var sparkBlocks = []rune("▁▂▃▄▅▆▇█")
+
+// sparkline draws a spark cell's values as block levels between its min
+// and max (default the values' own).
+func sparkline(pr map[string]any) string {
+	list, _ := pr["values"].([]any)
+	vals := make([]float64, 0, len(list))
+	for _, v := range list {
+		if f, ok := num(v); ok && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			vals = append(vals, f)
+		}
+	}
+	if len(vals) == 0 {
+		return ""
+	}
+	lo, hi := vals[0], vals[0]
+	for _, v := range vals {
+		lo, hi = min(lo, v), max(hi, v)
+	}
+	if f, ok := num(pr["min"]); ok {
+		lo = f
+	}
+	if f, ok := num(pr["max"]); ok {
+		hi = f
+	}
+	var b strings.Builder
+	top := len(sparkBlocks) - 1
+	for _, v := range vals {
+		i := 0
+		if hi > lo {
+			i = int(math.Round((v - lo) / (hi - lo) * float64(top)))
+		}
+		b.WriteRune(sparkBlocks[min(max(i, 0), top)])
+	}
+	return b.String()
+}
+
+// statsLine is a stats well as "label: value (sub)" per item.
+func statsLine(pr map[string]any) []string {
+	items, _ := pr["items"].([]any)
+	var parts []string
+	for _, it := range items {
+		m, _ := it.(map[string]any)
+		part := join(": ", spansText(m["label"]), spansText(m["value"]))
+		if sub := spansText(m["sub"]); sub != "" {
+			part = join(" ", part, "("+sub+")")
+		}
+		if part != "" {
+			parts = append(parts, part)
+		}
+	}
+	return nonEmpty(strings.Join(parts, "  ·  "))
 }
 
 // meterValue uses the explicit value, or the sum of nonnegative parts.

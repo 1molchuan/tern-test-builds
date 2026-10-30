@@ -37,6 +37,12 @@ KvLayout: TypeAlias = Literal["grid", "inline"]
 """How a `kv` lays out."""
 TextAlign: TypeAlias = Literal["start", "center", "end"]
 """A table column's alignment."""
+ButtonVariant: TypeAlias = Literal["default", "primary", "quiet", "danger"]
+"""A button's chrome."""
+ButtonSize: TypeAlias = Literal["sm", "md"]
+"""A button's height: md 28px for bars and heads, sm 22px inline."""
+TabsVariant: TypeAlias = Literal["underline", "segmented"]
+"""A tab strip's look."""
 SpinnerStyle: TypeAlias = Literal["braille", "dots", "starburst", "orbit"]
 """A spinner's indicator."""
 ShimmerMode: TypeAlias = Literal["classic", "kitt"]
@@ -208,6 +214,68 @@ class MeterCell(TypedDict):
     meter: MeterCellProps
 
 
+class TextCell(TypedDict, total=False):
+    """A table cell of text led by a status dot (`dot`) or an icon colored by `tone`."""
+
+    text: Required[Text]
+    icon: IconName
+    dot: Tone
+    tone: Tone
+    title: str
+
+
+class BadgeCellProps(TypedDict, total=False):
+    """The badge inside a table cell."""
+
+    text: Required[str]
+    tone: Tone
+    title: str
+
+
+class BadgeCell(TypedDict):
+    """A table cell drawn as a badge."""
+
+    badge: BadgeCellProps
+
+
+class ButtonCellProps(TypedDict, total=False):
+    """The small button inside a table cell; a click sends action `act` with
+    the row id as `item` and does not select the row."""
+
+    text: Required[str]
+    act: Required[str]
+    icon: IconName
+    keys: Sequence[str]
+    variant: ButtonVariant
+    disabled: bool | str
+
+
+class ButtonCell(TypedDict):
+    """A table cell drawn as a small button."""
+
+    button: ButtonCellProps
+
+
+class SparkCellProps(TypedDict, total=False):
+    """The sparkline inside a table cell."""
+
+    values: Required[Sequence[float]]
+    tone: Tone
+    min: float
+    max: float
+    title: str
+
+
+class SparkCell(TypedDict):
+    """A table cell drawn as a sparkline."""
+
+    spark: SparkCellProps
+
+
+TableCell: TypeAlias = Text | MeterCell | TextCell | BadgeCell | ButtonCell | SparkCell
+"""One table cell: text, or a meter, text-with-dot, badge, button or sparkline cell."""
+
+
 class TableCol(TypedDict, total=False):
     """A table column."""
 
@@ -217,13 +285,28 @@ class TableCol(TypedDict, total=False):
     truncate: Truncate
     priority: float
     grow: float
+    mono: bool
 
 
-class TableRow(TypedDict):
-    """A table row: one cell per column id."""
+class TableRow(TypedDict, total=False):
+    """A table row: one cell per column id. `disabled` (true or a reason)
+    dims it and blocks select/activate; `menu` names right-click actions."""
 
-    id: str
-    cells: Mapping[str, Text | MeterCell]
+    id: Required[str]
+    cells: Required[Mapping[str, TableCell]]
+    disabled: bool | str
+    menu: Sequence[str]
+    title: str
+
+
+class StatItem(TypedDict, total=False):
+    """One tile of a `stats` well."""
+
+    label: Required[Text]
+    value: Required[Text]
+    sub: Text
+    tone: Tone
+    title: str
 
 
 class TreeNode(TypedDict, total=False):

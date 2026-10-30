@@ -4,8 +4,8 @@
 CSS. Reach for it when no other kind describes what you want: a form with
 checkboxes and radios, a bespoke widget, a grid of your own design. For
 anything a built-in kind already draws (lists, tables, key/value pairs,
-badges), prefer the kind: it brings Tern's look, keyboard and copy behavior
-for free.
+badges, buttons), prefer the kind: it brings Tern's look, keyboard and copy
+behavior for free (see [Designing Views](../guides/design.md#what-to-reach-for)).
 
 | Kind | Builder | Draws |
 | --- | --- | --- |
@@ -15,9 +15,9 @@ for free.
 
 An `el` is one element: `<tag class="sf sf-el …your classes" data-id="<id>">`.
 Tern adds nothing to it beyond the user-agent defaults of the tag (see
-[Tags](#tags)), the region's font, and the default look of labels and
-controls (see [Default look](#default-look)). Everything else comes from your
-stylesheets.
+[Tags](#tags)), the region's font, and the default look of labels, controls,
+buttons and tables (see [Default look](#default-look)). Everything else comes
+from your stylesheets.
 
 **Build it:** `tern.ui.el(tag, props, children)` (see
 [UI Builders](../reference/ui.md#el)). The builder copies every key of
@@ -50,7 +50,7 @@ Every [common prop](index.md) applies too. On an `el` they matter like this:
 | `aria` | `aria-label="…"`: the element's accessible name |
 | `hidden` | adds `.sf-hidden` (`display: none`) |
 | `key` | identity among siblings; a control's local flips are remembered by this key under its parent, not surface-wide |
-| `actions` | makes the element a click target, with `.sf-act` while it has a `click` or `dblclick` (see [Actions](#actions-on-any-el)) |
+| `actions` | makes the element a click target, with `.sf-act` and the pointing hand while it has a `click` or `dblclick` (see [Actions](#actions-on-any-el)) |
 | `grow`, `shrink`, `basis`, `min`, `max` | inline flex and size styles, as on any node |
 
 **Children:** any kinds, drawn in order after `text`. `input` and `hr` draw
@@ -70,8 +70,8 @@ at `--sf-fs`, line height `--sf-lh`), so `em` sizes are relative to that.
 The region is zoomed by the UI font size over 13, so 13px draws at the
 interface's size and every other length scales with it; `--sf-fs` reads the
 terminal's size in those units (13px while the two agree). Kit's base sheet,
-which Tern's windows load, resets `button` (see the note) and makes every box
-`box-sizing: border-box`.
+which Tern's windows load, makes every box `box-sizing: border-box`, and Tern
+gives `button` and the table tags a [default look](#default-look) on top.
 
 | Tag | Draws as | Display | UA margins, padding, font | Role |
 | --- | --- | --- | --- | --- |
@@ -105,14 +105,14 @@ which Tern's windows load, resets `button` (see the note) and makes every box
 | `del` | `del` | inline | line-through | content deletion |
 | `mark` | `mark` | inline | yellow background, black text | mark |
 | `hr` | `hr` | block | margin `0.5em auto`, 1px inset gray border, no children | splitter |
-| `table` | `table` | table | `border-collapse: separate`, `box-sizing: border-box` | table |
+| `table` | `table` | table | `border-collapse: collapse` and tabular figures (Tern), `box-sizing: border-box` | table |
 | `thead` | `thead` | table-header-group | `vertical-align: middle` | row group |
 | `tbody` | `tbody` | table-row-group | `vertical-align: middle` | row group |
 | `tr` | `tr` | table-row | none | row |
-| `th` | `th` | table-cell | padding `1px`, bold, centered | column header (`scope` can't be set, see note) |
-| `td` | `td` | table-cell | padding `1px` | cell |
+| `th` | `th` | table-cell | Tern: `500 11.5px/24px` sans in `--t3`, left-aligned, `padding: 0 7px` | column header (`scope` can't be set, see note) |
+| `td` | `td` | table-cell | Tern: `padding: 3px 7px` | cell |
 | `label` | `label` | inline-flex (Tern) | `gap: 6px`, items centered | generic; names the controls inside it |
-| `button` | `button` | inline-block | see note | button |
+| `button` | `button` | inline-flex (Tern) | the `button` kind's look, see note | button |
 | `form` | `div` | block | none | generic |
 | `input` | `span` | inline-block (Tern) | 15px control, see [Default look](#default-look) | checkbox or radio |
 
@@ -126,14 +126,16 @@ Notes:
   `unknown el tag input type <type>` (`unknown el tag input` when `type` is
   missing). For text entry use the [`input` kind](input.md).
 - **`button`** is a real `button` element (button role, named by its
-  content), but it does nothing until you give it `actions`. Kit's base
-  sheet, which Tern's windows load, resets the UA look: no background, no
-  border, no padding, `text-align: inherit`, and the font and color of its
-  parent. Style it yourself.
+  content), but it does nothing until you give it `actions`. It looks like
+  the [`button` kind](input.md#button) out of the box, with the classes
+  `primary`, `quiet`, `danger` and `sm` picking its variant and size (see
+  [Default look](#default-look)). Outside a form, use the `button` kind
+  itself: it adds an icon, keycaps, `busy` and `disabled` reasons.
 - **Table parts** (`table`, `thead`, `tbody`, `tr`, `th`, `td`) build a real
   table layout. `colspan` and `rowspan` are settable through `attrs`. `scope`
-  is not on the allowlist, so every `th` reads as a column header. For data
-  tables prefer the [`table` kind](data.md#table), which sizes, scrolls and
+  is not on the allowlist, so every `th` reads as a column header. They
+  draw with Tern's hairlines and header type by default. For data tables use
+  the [`table` kind](data.md#table), which sizes, selects, scrolls and
   copies.
 - **`hr`** takes no children and no `text`.
 - There is no `a`, `img`, `textarea` or `select`. Links: an `href` common
@@ -363,8 +365,12 @@ lists `copy`); see [Views](../guides/views.md) and the [common
 props](index.md). Tern keeps `toggle`, `copy`, `open` and `zoom` for itself
 (`toggle`, `open` and `zoom` with nothing to collapse, open or zoom arrive as
 `action` events) and sends `select` and `activate` as their own events; pick
-another name for an action of yours. A `button` is the natural choice: it reads as a button to
-assistive technology.
+another name for an action of yours. For an action on its own, the
+[`button` kind](input.md#button) is the natural choice; inside a form, either
+it or an `el` `button` submits the form's `values`. A clickable `tr`
+(`actions` on it) gets a hover tint and the
+pointing hand by default; for data, a `selectable` [`table`](data.md#table)
+does the same with a native selection.
 
 ```lua
 ui.el("li", { class = "file", text = path, actions = { click = "show", dblclick = "edit" } })
@@ -388,16 +394,29 @@ ui.el("li", { class = "file", text = path, actions = { click = "show", dblclick 
 
 ### Default look
 
-What Tern draws before your styles:
+What Tern draws before your styles. The `button` and table defaults have the
+specificity of a bare tag selector (`button:where(.sf-el…)`, the table ones
+none at all), and your sheets load after Tern's, so any rule of yours wins.
 
-- `label`: `inline-flex`, items centered, `gap: 6px`, default cursor.
+- `label`: `inline-flex`, items centered, `gap: 6px`; the pointing hand
+  unless its first control is disabled.
 - Checkbox: a 15×15px square, radius 4px, `--card`-colored (a faint white
   wash in dark) with a 1px `--l4` inset ring that turns `--t4` on hover.
   Checked: `--accent-fill` background with a white check, which scales in.
 - Radio: the same, round, with a white dot when checked.
 - Disabled: `opacity: 0.45` on the control only; its label text stays as
-  drawn.
+  drawn. Enabled controls show the pointing hand, disabled ones the arrow.
 - No focus ring: controls never take focus.
+- `button`: the [`button` kind](input.md#button)'s `md` look (28px, `500
+  12.5px` sans, `--t2` on `--chip-bg` with an `--l2` ring, 8px corners). Class
+  `primary` draws the gradient variant, `quiet` the bare one, `danger` the
+  red tint, `sm` the 22px size. With a `click` or `dblclick` action it shows
+  the pointing hand.
+- `table`: `border-collapse: collapse` with tabular figures. `th` is `500
+  11.5px/24px` sans in `--t3`, left-aligned, `padding: 0 7px`, over an `--l2`
+  hairline; `td` is `padding: 3px 7px` over an `--l1` hairline, none under
+  the last row. A `tr` with a `click` action tints `--l1` on hover and shows
+  the pointing hand.
 
 Other tags have only their user-agent defaults.
 
@@ -444,6 +463,7 @@ ui.el("label", {}, {
 | A checkbox / radio | `[role='checkbox']`, `[role='radio']` |
 | Checked | `:checked` (same as `[checked]`) or `[aria-checked='true']` |
 | Disabled | `:disabled` (same as `[disabled]`) |
+| Clickable | `.sf-act` (a `click` or `dblclick` action) |
 | Hidden | `.sf-hidden` |
 | Tone | `[data-tone='warning']` |
 | Your block only | prefix with `[data-surface='plugin.<plugin>.<block>']` |
@@ -496,6 +516,7 @@ local function check(state, name, label, disabled)
 end
 
 tern.block.define("ask", {
+	font = "sans",
 	init = function(_cx, _args, saved)
 		return saved or { env = "staging", migrate = true, notify = false }
 	end,
@@ -511,8 +532,8 @@ tern.block.define("ask", {
 				check(state, "migrate", "Run migrations"),
 				check(state, "notify", "Notify the channel", state.env ~= "production"),
 				ui.el("div", { class = "actions" }, {
-					ui.el("button", { class = "go", text = "Deploy", actions = { click = "deploy" } }),
-					ui.el("button", { class = "cancel", text = "Cancel", actions = { click = "cancel" } }),
+					ui.el("button", { class = "primary", text = "Deploy", actions = { click = "deploy" } }),
+					ui.el("button", { class = "quiet", text = "Cancel", actions = { click = "cancel" } }),
 				}),
 			}),
 		}) }
@@ -551,7 +572,6 @@ A disabled checkbox is left out of `values`, so
 	border-radius: 8px;
 	background: var(--card);
 	box-shadow: inset 0 0 0 1px var(--l2);
-	font-family: var(--sans);
 }
 
 [data-surface='plugin.deploy.ask'] .deploy h3 {
@@ -582,41 +602,29 @@ A disabled checkbox is left out of `values`, so
 	gap: 8px;
 	margin-top: 4px;
 }
-
-[data-surface='plugin.deploy.ask'] button.sf-el {
-	padding: 3px 12px;
-	border-radius: 6px;
-	box-shadow: inset 0 0 0 1px var(--l4);
-}
-
-[data-surface='plugin.deploy.ask'] button.sf-el:hover {
-	background: var(--l2);
-}
-
-[data-surface='plugin.deploy.ask'] button.go {
-	background: var(--accent-fill);
-	box-shadow: none;
-	color: #fff;
-}
 ```
 
 The `[data-surface='plugin.<plugin>.<block>']` prefix keeps the rules on this
 block's regions; without it they would reach every surface with the same
 classes. The group's name goes in the `aria` common prop: `aria-label` is
-Tern's, so `attrs` can't set it.
+Tern's, so `attrs` can't set it. The buttons need no rules: `primary` and
+`quiet` pick their [default look](#default-look), and `font = "sans"` on the
+block draws the form in the UI face.
 
 On first open (staging picked, migrations on, notify disabled):
 
 <figure class="tn-figure">
-<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-el-form.light.png" srcset="../figures/elements-el-form.light.png 2x" alt="A card titled Deploy with the hint Pick where the build goes, radios Staging (checked, accent text) and Production, a checked Run migrations checkbox in accent text, a faded disabled Notify the channel checkbox, and an accent Deploy button beside an outlined Cancel button">
-<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-el-form.dark.png" srcset="../figures/elements-el-form.dark.png 2x" alt="A card titled Deploy with the hint Pick where the build goes, radios Staging (checked, accent text) and Production, a checked Run migrations checkbox in accent text, a faded disabled Notify the channel checkbox, and an accent Deploy button beside an outlined Cancel button">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-el-form.light.png" srcset="../figures/elements-el-form.light.png 2x" alt="A card titled Deploy with the hint Pick where the build goes, radios Staging (checked, accent text) and Production, a checked Run migrations checkbox in accent text, a faded disabled Notify the channel checkbox, and a gradient Deploy button beside a quiet Cancel button">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-el-form.dark.png" srcset="../figures/elements-el-form.dark.png 2x" alt="A card titled Deploy with the hint Pick where the build goes, radios Staging (checked, accent text) and Production, a checked Run migrations checkbox in accent text, a faded disabled Notify the channel checkbox, and a gradient Deploy button beside a quiet Cancel button">
 </figure>
 
 ## Recipe: a segmented control
 
 Radios whose box is hidden, each label drawn as a segment. A click anywhere
 on a segment flips its radio, because a label click flips the first control
-inside it, hidden or not.
+inside it, hidden or not. Use it for a choice that belongs to a form's
+`values`; to switch or filter a view, [`tabs`](lists.md#tabs) with
+`variant = "segmented"` draws the same control with no CSS.
 
 ```lua
 local ui = tern.ui

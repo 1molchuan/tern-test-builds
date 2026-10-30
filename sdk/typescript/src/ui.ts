@@ -23,6 +23,7 @@ export type LeafKind =
    | 'image'
    | 'media'
    | 'kv'
+   | 'stats'
    | 'table'
    | 'tree'
    | 'json'
@@ -48,6 +49,7 @@ export type PlainTextKind =
    | 'editor'
    | 'input'
    | 'badge'
+   | 'button'
    | 'toast';
 
 /** The children a kind takes. */
@@ -114,6 +116,7 @@ export const ui: { readonly [K in BuildKind]: Builder<K> } = {
    image: builder('image'),
    media: builder('media'),
    kv: builder('kv'),
+   stats: builder('stats'),
    table: builder('table'),
    tree: builder('tree'),
    json: builder('json'),
@@ -134,6 +137,7 @@ export const ui: { readonly [K in BuildKind]: Builder<K> } = {
    effort: builder('effort'),
    editor: builder('editor'),
    input: builder('input'),
+   button: builder('button'),
    status: builder('status'),
    seg: builder('seg'),
    toast: builder('toast'),

@@ -8,7 +8,14 @@ from typing import Any, Literal, Unpack
 
 from ..wire import Json
 from ._node import (
-    Common, CommonNoBounds, CommonNoTitle, Handlers, Node, PickerCommon, make, text_props,
+    Common,
+    CommonNoBounds,
+    CommonNoTitle,
+    Handlers,
+    Node,
+    PickerCommon,
+    make,
+    text_props,
 )  # fmt: skip
 from ._types import (
     AgentRetry,
@@ -17,6 +24,8 @@ from ._types import (
     AgentTool,
     Align,
     Badge,
+    ButtonSize,
+    ButtonVariant,
     CaretAnchor,
     ChartCol,
     ChartKind,
@@ -67,10 +76,12 @@ from ._types import (
     Span,
     Spans,
     SpinnerStyle,
+    StatItem,
     Status,
     Tab,
     TableCol,
     TableRow,
+    TabsVariant,
     TailPreview,
     TargetKind,
     Text,
@@ -106,6 +117,22 @@ def node(
     return make(kind, props or {}, children, handlers)
 
 
+def _slotted(kind: str, own: dict[str, Any], children: Sequence[Node | None], common: Mapping[str, Any]) -> Node:
+    """A node whose `head`/`end`/`foot` props given as nodes become children
+    keyed by the prop's name; the prop is sent as that child's id."""
+    extra: list[Node] = []
+    slots: dict[str, str] = {}
+    for prop in ("head", "end", "foot"):
+        value = own.get(prop)
+        if isinstance(value, Node):
+            extra.append(Node(value.kind, {**value.props, "key": prop}, value.children, value.handlers, value.slots))
+            slots[prop] = prop
+            own[prop] = None
+    out = make(kind, own, [*children, *extra], common)
+    out.slots = slots
+    return out
+
+
 # Layout
 
 
@@ -135,7 +162,10 @@ def row(
 
 def card(
     *children: Node | None,
-    head: Text | None = None,
+    head: Text | Node | None = None,
+    icon: IconName | None = None,
+    meta: Text | None = None,
+    end: Node | str | None = None,
     status: Status | None = None,
     collapsible: bool | None = None,
     collapsed: bool | None = None,
@@ -145,23 +175,27 @@ def card(
     variant: Literal["bare"] | None = None,
     **common: Unpack[Common],
 ) -> Node:
-    """A framed box: a head row (icon, head, status chip, chevron) over a body."""
-    own = {
-        "head": head, "status": status, "collapsible": collapsible, "collapsed": collapsed,
-        "preview": preview, "selected": selected, "inset": inset, "variant": variant,
+    """A framed box: a head row (icon, head, `meta`, `end` controls, status
+    chip, chevron) over a body. `head` or `end` given as a node becomes a
+    child keyed `head`/`end`, drawn in the head row."""
+    own: dict[str, Any] = {
+        "head": head, "icon": icon, "meta": meta, "end": end, "status": status,
+        "collapsible": collapsible, "collapsed": collapsed, "preview": preview,
+        "selected": selected, "inset": inset, "variant": variant,
     }  # fmt: skip
-    return make("card", own, children, common)
+    return _slotted("card", own, children, common)
 
 
 def section(
     *children: Node | None,
-    head: Text | None = None,
+    head: Text | Node | None = None,
     collapsible: bool | None = None,
     collapsed: bool | None = None,
     **common: Unpack[Common],
 ) -> Node:
     """An unframed disclosure group: chevron and head over an indented body."""
-    return make("section", {"head": head, "collapsible": collapsible, "collapsed": collapsed}, children, common)
+    own: dict[str, Any] = {"head": head, "collapsible": collapsible, "collapsed": collapsed}
+    return _slotted("section", own, children, common)
 
 
 def rule(label: Text | None = None, **common: Unpack[Common]) -> Node:
@@ -266,9 +300,25 @@ def kv(
     return make("kv", {"items": pairs, "layout": layout}, (), common)
 
 
-def table(cols: Sequence[TableCol], rows: Sequence[TableRow], **common: Unpack[Common]) -> Node:
-    """A table with priority-hidden columns and text or meter cells."""
-    return make("table", {"cols": cols, "rows": rows}, (), common)
+def table(
+    cols: Sequence[TableCol],
+    rows: Sequence[TableRow],
+    *,
+    selectable: bool | None = None,
+    selected: str | None = None,
+    empty: Text | None = None,
+    **common: Unpack[Common],
+) -> Node:
+    """A table with priority-hidden columns and rich cells. `selectable` rows
+    send `select` on click and `activate` on double-click (the row id as
+    `item`); `selected` draws a row selected; `empty` shows when there are no rows."""
+    own = {"cols": cols, "rows": rows, "selectable": selectable, "selected": selected, "empty": empty}
+    return make("table", own, (), common)
+
+
+def stats(items: Sequence[StatItem], **common: Unpack[Common]) -> Node:
+    """A well of stat tiles: label over a large value over an optional sub line."""
+    return make("stats", {"items": items}, (), common)
 
 
 def tree(nodes: Sequence[TreeNode], **common: Unpack[Common]) -> Node:
@@ -335,9 +385,16 @@ def item(
     return make("item", own, (), common)
 
 
-def tabs(items: Sequence[Tab], *, active: str | None = None, **common: Unpack[Common]) -> Node:
-    """A tab strip; `active` is the active tab's id."""
-    return make("tabs", {"items": items, "active": active}, (), common)
+def tabs(
+    items: Sequence[Tab],
+    *,
+    active: str | None = None,
+    variant: TabsVariant | None = None,
+    **common: Unpack[Common],
+) -> Node:
+    """A tab strip; `active` is the active tab's id; `variant="segmented"`
+    draws an inline segmented control."""
+    return make("tabs", {"items": items, "active": active, "variant": variant}, (), common)
 
 
 def picker(
@@ -510,6 +567,29 @@ def editor(
     return make("editor", own, (), common)
 
 
+def button(
+    text: str = "",
+    *,
+    icon: IconName | None = None,
+    keys: Sequence[str] | None = None,
+    variant: ButtonVariant | None = None,
+    size: ButtonSize | None = None,
+    on: bool | None = None,
+    disabled: bool | str | None = None,
+    busy: bool | None = None,
+    **common: Unpack[Common],
+) -> Node:
+    """A push button. A click sends an `action` event (`actions.click`, else
+    `"click"`); `on_click` handles it. `keys` show the shortcut (display
+    only), `disabled` as a string is the reason tooltip. Icon-only buttons
+    need a `title`."""
+    own = {
+        "text": text, "icon": icon, "keys": keys, "variant": variant, "size": size, "on": on,
+        "disabled": disabled, "busy": busy,
+    }  # fmt: skip
+    return make("button", own, (), common)
+
+
 # Bars, toasts and overlays
 
 
@@ -542,10 +622,20 @@ def overlay(
     size: OverlaySize | None = None,
     modal: bool | None = None,
     head: Text | None = None,
+    icon: IconName | None = None,
+    meta: Text | None = None,
+    end: Node | str | None = None,
+    foot: Node | str | None = None,
     **common: Unpack[Common],
 ) -> Node:
-    """A floating panel or sheet, for the `layer` region."""
-    return make("overlay", {"anchor": anchor, "size": size, "modal": modal, "head": head}, children, common)
+    """A floating panel or sheet, for the `layer` region. `end` (head-end
+    controls) and `foot` (a sticky footer bar) given as nodes become children
+    keyed `end`/`foot`."""
+    own: dict[str, Any] = {
+        "anchor": anchor, "size": size, "modal": modal, "head": head, "icon": icon, "meta": meta,
+        "end": end, "foot": foot,
+    }  # fmt: skip
+    return _slotted("overlay", own, children, common)
 
 
 # Tool, agent and task kinds

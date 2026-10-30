@@ -60,9 +60,10 @@ has each one's exact output.
 | --- | --- |
 | Spans | `span(t, s?)`, `link(t, href, s?)`, `path(p, cwd?)` |
 | Text | `text(spans)` |
-| Layout | `col(children)` (gaps), `lines(children)` (no gaps), `row(children)`, `card(head, children)`, `section(head, children)`, `rule(label)` |
-| Values | `badge(t, tone)`, `kv({ {key, value}, … })`, `meter(value, label)`, `progress(value?, label)` |
-| Tables | `table(cols, rows)`, `meter_cell(value, {warn, bad}?)`, `meter_parts_cell({ {value, token}, … })` |
+| Layout | `col(children)` (gaps), `lines(children)` (no gaps), `row(children)`, `card(head, children, props?)`, `section(head, children)`, `rule(label)` |
+| Actions | `button(text, props?)` |
+| Values | `badge(t, tone)`, `kv({ {key, value}, … })`, `stats({ {label, value, sub?}, … })`, `meter(value, label)`, `progress(value?, label)` |
+| Tables | `table(cols, rows, opts?)`, `meter_cell(value, {warn, bad}?)`, `meter_parts_cell({ {value, token}, … })` |
 | Trees and lists | `tree({ {label, icon?, open?, children?}, … })`, `list({ {label, detail?, value?, icon?, tone?}, … })` |
 | Text and code | `code(text, lang?, start?)`, `diff(text, path?)`, `md(text)`, `ansi(text)` |
 | Charts | `bars({ {label, value}, … })`, `spark({ {label, value}, … })` |
@@ -71,11 +72,15 @@ has each one's exact output.
 
 A few that need more than their signature:
 
-- **`table(cols, rows)`.** Each column is `{id, head, align?, priority?,
-  grow?, truncate?}`. `rows[i][j]` is the cell of `cols[j]`: a span list or
-  a meter cell. When the pane is too narrow, columns with the lowest
+- **`table(cols, rows, opts?)`.** Each column is `{id, head, align?,
+  priority?, grow?, truncate?, mono?}`. `rows[i][j]` is the cell of
+  `cols[j]`: a span list, a meter cell, or a text, badge, button or spark
+  cell; a row given as `{id, cells, disabled?, menu?, title?}` keeps its
+  id. When the pane is too narrow, columns with the lowest
   `priority` hide first; `grow` shares out spare width; `truncate` says
-  where a long cell is cut (`"end"`, `"start"`, `"middle"`).
+  where a long cell is cut (`"end"`, `"start"`, `"middle"`). `opts`
+  (`selectable`, `selected`, `empty`) makes rows pickable (see
+  [Data](../elements/data.md#table)).
 - **`path(p, cwd?)`.** A path span linked to the file. Relative paths
   resolve against `cwd` (pass `run.cwd` in a lens, `cx.cwd` in a block);
   without one the span isn't linked.
@@ -143,10 +148,14 @@ yours and arrives as an event.
 | `zoom` | Tern shows an `image` node large | none |
 | `select` | Your code decides | `{ev = "select", id, item}` |
 | `activate` | Your code decides (double-click) | `{ev = "activate", id, item}` |
-| any other name | Your code decides | `{ev = "action", id, act, value?, mods?}` |
+| any other name | Your code decides | `{ev = "action", id, act, value?, item?, mods?}` |
 
 For `select` and `activate` on an item of a `list`, `id` is the list and
-`item` the item; elsewhere both are the node.
+`item` the item; on a row of a `selectable` table, `id` is the table and
+`item` the row's `id`; elsewhere both are the node. A table's button cells
+and row menus send `action` with `item` the row (see
+[Data](../elements/data.md#table)). A [`button`](../elements/input.md#button)
+sends `action` with its `actions.click`, or `act = "click"` without one.
 
 When `toggle`, `open` or `zoom` has nothing to act on (a node that doesn't
 collapse, no `href` or `path`, not an `image`), Tern sends it as
@@ -202,7 +211,7 @@ view = function(state, _cx)
 				ui.el("input", { type = "checkbox", name = "gift", checked = state.gift }),
 				ui.el("span", { text = "Gift wrap" }),
 			}),
-			ui.el("button", { class = "go", text = "Order", actions = { click = "order" } }),
+			ui.button("Order", { variant = "primary", actions = { click = "order" } }),
 		}),
 	}) }
 end,
@@ -220,7 +229,10 @@ Every `action`, `select`, `activate` and `change` event from a node inside an
 A radio group gives its checked `value` (nil when none is checked), a lone
 checkbox a boolean, and several checkboxes sharing a name an array of the
 checked ones' values. So the button's handler reads the whole form without
-tracking each `change`. Radios are grouped by `name` within their form. A
+tracking each `change`. The [`button`](../elements/input.md#button) kind is
+the action outside forms too: Tern's look, keycaps, `busy` and `disabled`
+reasons, with no CSS (see [Designing Views](design.md#buttons)). Radios are
+grouped by `name` within their form. A
 click on a `label` flips the first control inside it. Setting `checked` in
 your view overrides the user's choice; leaving it unchanged keeps it.
 

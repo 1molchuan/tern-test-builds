@@ -61,17 +61,24 @@ export class Node {
    readonly children: readonly Node[];
    /** Handlers routed to by the node's id. */
    readonly handlers: Handlers | undefined;
+   /**
+    * Slot props (`head`, `end`, `foot`) given a node: that node is the child
+    * keyed by the slot name, and the prop goes out as the child's id.
+    */
+   readonly slots: readonly string[];
 
    constructor(
       kind: string,
       props: JsonObject = {},
       children: readonly Node[] = [],
-      handlers?: Handlers
+      handlers?: Handlers,
+      slots: readonly string[] = []
    ) {
       this.kind = kind;
       this.props = props;
       this.children = children;
       this.handlers = handlers;
+      this.slots = slots;
    }
 
    /** The node as JSON without ids (`{k, p?, c?}`). */
@@ -256,6 +263,13 @@ function withActions(props: Record<string, Json>, handlers: Handlers): void {
 /** Kinds whose string and span children become `text` or `spans`. */
 const SPAN_TEXT: Readonly<Record<string, true>> = { text: true, shimmer: true, seg: true };
 
+/** The props of each kind that take a node, drawn by Tern in place of a body child. */
+const SLOTS: Readonly<Record<string, readonly string[]>> = {
+   card: ['head', 'end'],
+   section: ['head'],
+   overlay: ['end', 'foot'],
+};
+
 /** Kinds whose string children become the `text` prop. */
 const PLAIN_TEXT: Readonly<Record<string, true>> = {
    md: true,
@@ -265,6 +279,7 @@ const PLAIN_TEXT: Readonly<Record<string, true>> = {
    editor: true,
    input: true,
    badge: true,
+   button: true,
    toast: true,
 };
 
@@ -302,6 +317,7 @@ export function createNode(
 ): Node {
    const props: Record<string, Json> = {};
    const handlers: Mutable<Handlers> = {};
+   const slotted: Node[] = [];
    let fromProps: unknown;
    if (input) {
       for (const key in input) {
@@ -311,6 +327,15 @@ export function createNode(
             continue;
          }
          if (takeHandler(handlers, key, value)) continue;
+         if ((value instanceof Node || value instanceof Span) && SLOTS[kind]?.includes(key)) {
+            if (value instanceof Span) {
+               slotted.push(new Node('text', { spans: [toJson(value) ?? null], key }));
+            } else {
+               const { kind: k, props: p, children: c, handlers: h, slots: s } = value;
+               slotted.push(new Node(k, { ...p, key }, c, h, s));
+            }
+            continue;
+         }
          const json = toJson(key === 'hovercard' && value instanceof Node ? value.toJSON() : value);
          if (json !== undefined) props[key] = json;
       }
@@ -343,7 +368,8 @@ export function createNode(
    }
    const any = Object.keys(handlers).length > 0;
    if (any) withActions(props, handlers);
-   return new Node(kind, props, nodes, any ? handlers : undefined);
+   const slots = slotted.map(child => String(child.props['key']));
+   return new Node(kind, props, [...nodes, ...slotted], any ? handlers : undefined, slots);
 }
 
 /** A short description of a part for errors. */
@@ -367,7 +393,13 @@ export function withKey(target: Node, key: string | number | undefined): Node {
    if (key === undefined || target.props['key'] !== undefined) return target;
    if (target instanceof FragmentNode)
       return new FragmentNode(target.parts, { ...target.props, key });
-   return new Node(target.kind, { ...target.props, key }, target.children, target.handlers);
+   return new Node(
+      target.kind,
+      { ...target.props, key },
+      target.children,
+      target.handlers,
+      target.slots
+   );
 }
 
 /** Converts a JSON node without ids (`{k, p?, c?}`) into a node. */

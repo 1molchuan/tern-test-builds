@@ -775,9 +775,10 @@ Specificity follows Selectors 4.
 | `:empty` | No child elements or text |
 | `:not(S#)`, `:is(S#)`, `:where(S#)` | `:where` adds no specificity |
 
-The arguments of `:not()`, `:is()`, `:where()` and `of S` are compound selectors only: `:not(.a.b)` works,
-`:not(.a .b)` and `:is(.a > .b)` do not. Everything else (`:has()`, `:enabled`, `:link`, `:visited`, `:target`,
-`:placeholder-shown`, `:read-only`, …) is an unsupported pseudo-class.
+The arguments of `:not()`, `:is()` and `:where()` are complex selectors: `:where(table.grid th)`,
+`:is(.a > .b, .c + .d)` and `:not(.off *)` all work, the element being each argument's subject. `of S` takes
+compound selectors only (`:nth-child(2n of .on)`). Everything else (`:has()`, `:enabled`, `:link`, `:visited`,
+`:target`, `:placeholder-shown`, `:read-only`, …) is an unsupported pseudo-class.
 
 ### Pseudo-elements
 

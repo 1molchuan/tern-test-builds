@@ -129,7 +129,7 @@ tern.ui.text({ tern.ui.span("see "), tern.ui.path("src/main.rs", run.cwd) })
 | `col` | `(children: { Node }) -> Node` | `{k = "col", p = {gap = "sm"}, c}`: a vertical stack with small gaps |
 | `lines` | `(children: { Node }) -> Node` | `{k = "col", p = {gap = "none"}, c}`: lines of one text stream, no gaps |
 | `row` | `(children: { Node }) -> Node` | `{k = "row", p = {gap = "sm"}, c}`: a horizontal row |
-| `card` | `(head: Spans, children: { Node }) -> Node` | `{k = "card", p = {head}, c}` |
+| `card` | `(head: Spans, children: { Node }, props: CardProps?) -> Node` | `{k = "card", p = {head, …props}, c}`; `props` takes `icon`, `meta`, `end` and any common prop |
 | `section` | `(head: Spans, children: { Node }) -> Node` | `{k = "section", p = {head}, c}`: a lighter disclosure group |
 | `rule` | `(label: Spans) -> Node` | `{k = "rule", p = {label?}}`: a divider, labeled when `label` isn't empty (`rule()` is bare) |
 
@@ -140,6 +140,16 @@ A `gap` prop overrides the spacing of `col` and `row`: `none`, `xs`, `sm`,
 tern.ui.card({ tern.ui.span("Build", "strong"), tern.ui.span(" "), tern.ui.span("3 warnings", "warning") }, {
 	tern.ui.lines({ tern.ui.text("first line"), tern.ui.text("second line") }),
 })
+```
+
+A panel with an icon, meta and controls in its head (`end` names a child by
+id; see [`card`](../elements/layout.md#card)):
+
+```lua
+tern.ui.card("Services", {
+	tern.ui.button("Refresh", { key = "end", icon = "repeat", keys = { "r" }, actions = { click = "refresh" } }),
+	services_table,
+}, { key = "services", icon = "server", meta = "24 · 2 degraded", ["end"] = "main.services.end" })
 ```
 
 ## Values
@@ -153,6 +163,32 @@ tern.ui.badge: (t: string, tone: string) -> Node
 A pill chip. Output `{k = "badge", p = {text = t, tone}}`. The runtime
 accepts a missing `tone` (a plain badge).
 
+### `button`
+
+```lua
+tern.ui.button: (text: string?, props: ButtonProps?) -> Node
+
+type ButtonProps = {
+	icon: string?,
+	keys: { string }?,
+	variant: ("default" | "primary" | "quiet" | "danger")?,
+	size: ("sm" | "md")?,
+	on: boolean?,
+	disabled: (boolean | string)?,
+	busy: boolean?,
+	-- and any common prop: key, actions, title, aria, tone, …
+}
+```
+
+A button. Output `{k = "button", p = {text, …props}}`. A wrong prop raises
+with its path (`tern.ui.button: props.variant: expected one of default,
+primary, quiet, danger, got "big"`). See
+[`button`](../elements/input.md#button).
+
+```lua
+tern.ui.button("Deploy", { variant = "primary", keys = { "cmd", "enter" }, actions = { click = "deploy" } })
+```
+
 ### `kv`
 
 ```lua
@@ -164,6 +200,24 @@ Output `{k = "kv", p = {items = {{k = spans, v = spans}, …}}}`.
 
 ```lua
 tern.ui.kv({ { "context", tern.ui.span("prod", "error strong") }, { "namespace", "default" } })
+```
+
+### `stats`
+
+```lua
+tern.ui.stats: (items: { StatItem }) -> Node
+
+type StatItem = { label: Spans, value: Spans, sub: Spans?, tone: string?, title: string? }
+```
+
+A well of stat tiles. Output `{k = "stats", p = {items}}`. See
+[`stats`](../elements/data.md#stats).
+
+```lua
+tern.ui.stats({
+	{ label = "Error rate", value = "0.42%", tone = "warning", sub = "last 15 min" },
+	{ label = "p95 latency", value = "182 ms" },
+})
 ```
 
 ### `meter`
@@ -227,7 +281,7 @@ shows only part of long output.
 ### `table`
 
 ```lua
-tern.ui.table: (cols: { Col }, rows: { { Cell } }) -> Node
+tern.ui.table: (cols: { Col }, rows: { { Cell } | TableRow }, opts: TableOpts?) -> Node
 
 type Col = {
 	id: string,
@@ -236,13 +290,33 @@ type Col = {
 	priority: number?,
 	grow: number?,
 	truncate: ("end" | "start" | "middle")?,
+	mono: boolean?,
 }
 
-type Cell = Spans | MeterCell
+type TableRow = {
+	id: string,
+	cells: { Cell },
+	disabled: (boolean | string)?,
+	menu: { string }?,
+	title: string?,
+}
+
+type TableOpts = { selectable: boolean?, selected: string?, empty: Spans? }
+
+type Cell = Spans | TextCell | BadgeCell | ButtonCell | SparkCell | MeterCell
+type TextCell = { text: Spans, icon: string?, dot: string?, tone: string?, title: string? }
+type BadgeCell = { badge: { text: string, tone: string?, title: string? } }
+type ButtonCell = {
+	button: { text: string, act: string, icon: string?, keys: { string }?, variant: string?, disabled: (boolean | string)? },
+}
+type SparkCell = { spark: { values: { number }, tone: string?, min: number?, max: number?, title: string? } }
 ```
 
-`rows[i][j]` is the cell of `cols[j]`; extra cells are ignored, missing ones
-are empty.
+A row is a list of cells, or a `TableRow` with its own `id` (what a
+selectable table needs). Either way `cells[j]` is the cell of `cols[j]`;
+extra cells are ignored, missing ones are empty. Cell tables are passed
+through as written; see [`table`](../elements/data.md#table) for what each
+draws and the events selectable rows, button cells and row menus send.
 
 | Column field | Default | Meaning |
 | --- | --- | --- |
@@ -252,10 +326,13 @@ are empty.
 | `priority` | `0` | Columns with the lowest priority hide first when the table is narrow (an integer) |
 | `grow` | `0` | Share of the spare width this column takes |
 | `truncate` | `"end"` | Where a cell that doesn't fit is cut: `"end"` keeps the start (`abcd…`), `"start"` keeps the end (`…wxyz`), `"middle"` keeps both ends (paths drop directories first). Other values raise ``unknown truncate "<v>" (end\|start\|middle)`` |
+| `mono` | `false` | Cells in the mono face in a sans region (ids, versions, sizes, times) |
 
 Output: `{k = "table", p = {cols = {{id, head, align, truncate, priority,
-grow}, …}, rows = {{id = "r0", cells = {[colId] = cell}}, …}}}`. Rows get ids
-`r0`, `r1`, … in order.
+grow, mono}, …}, rows = {{id = "r0", cells = {[colId] = cell}}, …},
+selectable?, selected?, empty?}}`. Rows given as cell lists get ids `r0`,
+`r1`, … by position; a `TableRow` keeps its `id`, `disabled`, `menu` and
+`title`.
 
 ```lua
 tern.ui.table({
@@ -266,6 +343,25 @@ tern.ui.table({
 	{ "api-7d9f", "120m", tern.ui.meter_cell(0.42, { 0.7, 0.9 }) },
 	{ tern.ui.span("worker-1", "muted"), "15m", tern.ui.meter_cell(0.91, { 0.7, 0.9 }) },
 })
+```
+
+A selectable table with stable row ids and rich cells:
+
+```lua
+tern.ui.table({
+	{ id = "name", head = "Service", grow = 1 },
+	{ id = "state", head = "State" },
+	{ id = "p95", head = "p95", align = "end", mono = true },
+	{ id = "act", head = "", align = "end" },
+}, {
+	{ id = "api", cells = { { text = "api", dot = "success" }, { badge = { text = "live", tone = "success" } }, "182 ms", "" } },
+	{ id = "search", menu = { "logs" }, cells = {
+		{ text = "search", dot = "pending" },
+		{ badge = { text = "waiting", tone = "pending" } },
+		"96 ms",
+		{ button = { text = "Promote", act = "promote" } },
+	} },
+}, { selectable = true, selected = state.selected, empty = "No services" })
 ```
 
 ### `meter_cell`

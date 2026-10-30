@@ -10,7 +10,10 @@ use serde_json::Value;
 
 use super::{
 	icon::Icon,
-	types::{ChoiceStyle, ColumnFormat, ItemStatus, Text, TextAlign, Tone, Truncate},
+	types::{
+		ButtonVariant, ChoiceStyle, ColumnFormat, Disabled, ItemStatus, Text, TextAlign, Tone,
+		Truncate,
+	},
 };
 
 /// One `kv` pair.
@@ -42,6 +45,9 @@ pub struct Column {
 	/// Share of the spare width.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub grow:     Option<f64>,
+	/// Cells in the mono face (ids, hashes, numbers).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub mono:     Option<bool>,
 }
 
 impl Column {
@@ -71,6 +77,12 @@ impl Column {
 	/// Sets where cells are cut.
 	pub fn truncate(mut self, truncate: impl Into<Truncate>) -> Self {
 		self.truncate = Some(truncate.into());
+		self
+	}
+
+	/// Draws the cells in the mono face.
+	pub const fn mono(mut self, mono: bool) -> Self {
+		self.mono = Some(mono);
 		self
 	}
 }
@@ -122,24 +134,180 @@ pub struct MeterCell {
 	pub title:      Option<String>,
 }
 
-/// A table cell: text or a meter.
+/// A table cell: text with a status dot or icon before it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct TextCell {
+	/// The text.
+	pub text:  Text,
+	/// An icon before the text, colored by `tone`.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub icon:  Option<Icon>,
+	/// A status dot before the text, in this tone.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub dot:   Option<Tone>,
+	/// The icon's color.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub tone:  Option<Tone>,
+	/// The tooltip.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub title: Option<String>,
+}
+
+impl TextCell {
+	/// A cell of `text`.
+	pub fn new(text: impl Into<Text>) -> Self {
+		Self { text: text.into(), ..Self::default() }
+	}
+
+	/// Sets the icon.
+	pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
+		self.icon = Some(icon.into());
+		self
+	}
+
+	/// Sets the status dot's tone.
+	pub fn dot(mut self, tone: impl Into<Tone>) -> Self {
+		self.dot = Some(tone.into());
+		self
+	}
+
+	/// Sets the icon's tone.
+	pub fn tone(mut self, tone: impl Into<Tone>) -> Self {
+		self.tone = Some(tone.into());
+		self
+	}
+
+	/// Sets the tooltip.
+	pub fn title(mut self, title: impl Into<String>) -> Self {
+		self.title = Some(title.into());
+		self
+	}
+}
+
+/// A table cell drawn as a sm `button`. Its click sends an `action` event
+/// with `act` and the row as `item`, and doesn't select the row.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ButtonCell {
+	/// The label.
+	pub text:     String,
+	/// The action name sent.
+	pub act:      String,
+	/// A leading icon.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub icon:     Option<Icon>,
+	/// Keycaps after the label.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub keys:     Vec<String>,
+	/// The chrome.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub variant:  Option<ButtonVariant>,
+	/// Dimmed and silent; a reason is the tooltip.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub disabled: Option<Disabled>,
+}
+
+impl ButtonCell {
+	/// A button labeled `text` sending `act`.
+	pub fn new(text: impl Into<String>, act: impl Into<String>) -> Self {
+		Self { text: text.into(), act: act.into(), ..Self::default() }
+	}
+
+	/// Sets the icon.
+	pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
+		self.icon = Some(icon.into());
+		self
+	}
+
+	/// Sets the keycaps.
+	pub fn keys<K: Into<String>>(mut self, keys: impl IntoIterator<Item = K>) -> Self {
+		self.keys = keys.into_iter().map(Into::into).collect();
+		self
+	}
+
+	/// Sets the chrome.
+	pub fn variant(mut self, variant: impl Into<ButtonVariant>) -> Self {
+		self.variant = Some(variant.into());
+		self
+	}
+
+	/// Disables it (`true` or a reason).
+	pub fn disabled(mut self, disabled: impl Into<Disabled>) -> Self {
+		self.disabled = Some(disabled.into());
+		self
+	}
+}
+
+/// A table cell drawn as a sparkline.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct SparkCell {
+	/// The values, oldest first.
+	pub values: Vec<f64>,
+	/// The line's tone (default accent).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub tone:   Option<Tone>,
+	/// The bottom of the scale (default the smallest value).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub min:    Option<f64>,
+	/// The top of the scale (default the largest value).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub max:    Option<f64>,
+	/// The tooltip.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub title:  Option<String>,
+}
+
+impl SparkCell {
+	/// A sparkline of `values`.
+	pub fn new(values: impl Into<Vec<f64>>) -> Self {
+		Self { values: values.into(), ..Self::default() }
+	}
+
+	/// Sets the tone.
+	pub fn tone(mut self, tone: impl Into<Tone>) -> Self {
+		self.tone = Some(tone.into());
+		self
+	}
+
+	/// Sets the scale.
+	pub const fn range(mut self, min: f64, max: f64) -> Self {
+		self.min = Some(min);
+		self.max = Some(max);
+		self
+	}
+}
+
+/// A table cell: spans, a meter, decorated text, a badge, a button or a
+/// sparkline.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cell {
 	/// Text.
 	Text(Text),
 	/// A meter.
 	Meter(MeterCell),
+	/// Text with a dot or icon.
+	Rich(TextCell),
+	/// A badge.
+	Badge(BadgeSpec),
+	/// A sm button.
+	Button(ButtonCell),
+	/// A sparkline.
+	Spark(SparkCell),
 }
 
 impl Serialize for Cell {
 	fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+		fn one<S: Serializer>(s: S, key: &str, value: &impl Serialize) -> Result<S::Ok, S::Error> {
+			let mut map = s.serialize_map(Some(1))?;
+			map.serialize_entry(key, value)?;
+			map.end()
+		}
 		match self {
 			Self::Text(t) => t.serialize(s),
-			Self::Meter(m) => {
-				let mut map = s.serialize_map(Some(1))?;
-				map.serialize_entry("meter", m)?;
-				map.end()
-			},
+			Self::Rich(c) => c.serialize(s),
+			Self::Meter(m) => one(s, "meter", m),
+			Self::Badge(b) => one(s, "badge", b),
+			Self::Button(b) => one(s, "button", b),
+			Self::Spark(c) => one(s, "spark", c),
 		}
 	}
 }
@@ -156,19 +324,70 @@ impl From<MeterCell> for Cell {
 	}
 }
 
+impl From<TextCell> for Cell {
+	fn from(c: TextCell) -> Self {
+		Self::Rich(c)
+	}
+}
+
+impl From<BadgeSpec> for Cell {
+	fn from(b: BadgeSpec) -> Self {
+		Self::Badge(b)
+	}
+}
+
+impl From<ButtonCell> for Cell {
+	fn from(b: ButtonCell) -> Self {
+		Self::Button(b)
+	}
+}
+
+impl From<SparkCell> for Cell {
+	fn from(c: SparkCell) -> Self {
+		Self::Spark(c)
+	}
+}
+
 /// A `table` row.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct TableRow {
 	/// Row identity, unique in the table.
-	pub id:    String,
+	pub id:       String,
 	/// One cell per column id.
-	pub cells: BTreeMap<String, Cell>,
+	pub cells:    BTreeMap<String, Cell>,
+	/// Dimmed, can't be selected or activated; a reason is the tooltip.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub disabled: Option<Disabled>,
+	/// Right-click actions, each sent as an `action` with the row as `item`.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub menu:     Vec<String>,
+	/// The row's tooltip.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub title:    Option<String>,
 }
 
 impl TableRow {
 	/// An empty row.
 	pub fn new(id: impl Into<String>) -> Self {
-		Self { id: id.into(), cells: BTreeMap::new() }
+		Self { id: id.into(), ..Self::default() }
+	}
+
+	/// Disables the row (`true` or a reason).
+	pub fn disabled(mut self, disabled: impl Into<Disabled>) -> Self {
+		self.disabled = Some(disabled.into());
+		self
+	}
+
+	/// Adds a right-click action.
+	pub fn menu(mut self, act: impl Into<String>) -> Self {
+		self.menu.push(act.into());
+		self
+	}
+
+	/// Sets the tooltip.
+	pub fn title(mut self, title: impl Into<String>) -> Self {
+		self.title = Some(title.into());
+		self
 	}
 
 	/// Sets the cell of column `col`.
@@ -259,14 +478,14 @@ pub struct CodeBar {
 }
 
 /// A run of lines a code block draws as one row until it is opened.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct CodeFold {
 	/// The first folded line, in the gutter's numbering.
 	pub from:      u64,
 	/// The last folded line, in the gutter's numbering.
 	pub to:        u64,
-	/// The folded row's text, in the code's face (default `… [lines {from}-{to}]`,
-	/// `… [line {from}]` for one line).
+	/// The folded row's text, in the code's face (default `… [lines
+	/// {from}-{to}]`, `… [line {from}]` for one line).
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub label:     Option<String>,
 	/// What the fold hides, after a sparkline of its lines' heat.
@@ -435,6 +654,69 @@ pub struct BadgeSpec {
 	/// A tooltip.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub title: Option<String>,
+}
+
+impl BadgeSpec {
+	/// A badge reading `text`.
+	pub fn new(text: impl Into<String>) -> Self {
+		Self { text: text.into(), ..Self::default() }
+	}
+
+	/// Sets the tone.
+	pub fn tone(mut self, tone: impl Into<Tone>) -> Self {
+		self.tone = Some(tone.into());
+		self
+	}
+
+	/// Sets the tooltip.
+	pub fn title(mut self, title: impl Into<String>) -> Self {
+		self.title = Some(title.into());
+		self
+	}
+}
+
+/// One tile of a `stats` well.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct StatItem {
+	/// What is counted.
+	pub label: Text,
+	/// The figure.
+	pub value: Text,
+	/// A note under the figure.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub sub:   Option<Text>,
+	/// Colors the figure.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub tone:  Option<Tone>,
+	/// The tooltip.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub title: Option<String>,
+}
+
+impl StatItem {
+	/// A tile showing `value` under `label`.
+	pub fn new(label: impl Into<Text>, value: impl Into<Text>) -> Self {
+		Self { label: label.into(), value: value.into(), ..Self::default() }
+	}
+
+	/// Sets the note under the figure.
+	#[expect(clippy::should_implement_trait, reason = "named after the wire prop `sub`")]
+	pub fn sub(mut self, sub: impl Into<Text>) -> Self {
+		self.sub = Some(sub.into());
+		self
+	}
+
+	/// Sets the figure's tone.
+	pub fn tone(mut self, tone: impl Into<Tone>) -> Self {
+		self.tone = Some(tone.into());
+		self
+	}
+
+	/// Sets the tooltip.
+	pub fn title(mut self, title: impl Into<String>) -> Self {
+		self.title = Some(title.into());
+		self
+	}
 }
 
 /// A hover button on a tool.

@@ -237,6 +237,8 @@ string_enum!(
 		Error = "error",
 		/// Info color.
 		Info = "info",
+		/// The `pending` tone's color: waiting on someone.
+		Pending = "pending",
 		/// An inline code chip.
 		Code = "code",
 		/// Tabular figures.
@@ -261,6 +263,8 @@ string_enum!(
 		Icon = "icon",
 		/// Not drawn.
 		Hide = "hide",
+		/// A page's title in its head row (Geist 15px, weight 550).
+		Title = "title",
 	}
 );
 
@@ -391,6 +395,77 @@ string_enum!(
 		Bare = "bare",
 	}
 );
+
+string_enum!(
+	/// A `button`'s chrome.
+	ButtonVariant {
+		/// A quiet chip with a hairline ring (the default).
+		Default = "default",
+		/// The one filled action of a view.
+		Primary = "primary",
+		/// No fill or ring until hovered.
+		Quiet = "quiet",
+		/// A destructive action, tinted `--bad`.
+		Danger = "danger",
+	}
+);
+
+string_enum!(
+	/// A `button`'s height.
+	ButtonSize {
+		/// 22px: inline, in rows.
+		Sm = "sm",
+		/// 28px: bars, heads, forms (the default).
+		Md = "md",
+	}
+);
+
+string_enum!(
+	/// A `tabs` strip's look.
+	TabsVariant {
+		/// An underline under the active tab (the default).
+		Underline = "underline",
+		/// A segmented well, sized to its tabs.
+		Segmented = "segmented",
+	}
+);
+
+/// Whether something is disabled: `true`, or a reason shown as its
+/// tooltip.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Disabled {
+	/// Enabled or disabled, without a reason.
+	Flag(bool),
+	/// Disabled, with the reason as tooltip.
+	Reason(String),
+}
+
+impl Serialize for Disabled {
+	fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+		match self {
+			Self::Flag(b) => s.serialize_bool(*b),
+			Self::Reason(r) => s.serialize_str(r),
+		}
+	}
+}
+
+impl From<bool> for Disabled {
+	fn from(b: bool) -> Self {
+		Self::Flag(b)
+	}
+}
+
+impl From<&str> for Disabled {
+	fn from(r: &str) -> Self {
+		Self::Reason(r.to_owned())
+	}
+}
+
+impl From<String> for Disabled {
+	fn from(r: String) -> Self {
+		Self::Reason(r)
+	}
+}
 
 string_enum!(
 	/// A picker sheet's size.

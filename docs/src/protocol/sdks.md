@@ -4,6 +4,13 @@ Four libraries speak TSP for you, in Rust, Python, Go and TypeScript. They
 live in the [stencil-hq/tern-sdk](https://github.com/stencil-hq/tern-sdk)
 repository and agree byte for byte on the wire.
 
+Every SDK builds every kind with typed props: [`button`](../elements/input.md#button),
+[`stats`](../elements/data.md#stats), selectable [`table`](../elements/data.md#table)s with
+text, badge, button and sparkline cells, `card` heads with controls, segmented
+`tabs`, and the `font` option of `open`. Read [Designing Views](../guides/design.md)
+before you build an app with them: it says which to reach for, so your program
+looks like Tern's own without a stylesheet.
+
 | Language | Package | Builders |
 | --- | --- | --- |
 | Rust | crate `tern-sdk` ([`rust/`](https://github.com/stencil-hq/tern-sdk/tree/main/rust)) | `ui::card().head("…").child(…)`, handlers as your message type |
@@ -58,7 +65,15 @@ in a `flow` surface that stays as command output, and `ask` shows a form and
 returns the action that submits it with the form's `values`. `plain` renders
 any view as plain text for the fallback.
 
-Each SDK ships the same four examples: `table` (a directory listing with
+Each SDK ships the same five examples: `table` (a directory listing with
 `print`), `ask` (the form from the [session above](index.md#a-whole-session)),
-`progress` (a streamed build log in a running card) and `chat` (an inline
-surface with a docked editor the program drives from keys).
+`progress` (a streamed build log in a running card), `chat` (an inline
+surface with a docked editor the program drives from keys) and `dashboard`
+(a full-screen app in the sans face that puts the
+[design guide](../guides/design.md)'s recipes together: a panel head with
+controls, a stats well, a selectable table with a detail card, an action bar
+with keys, a confirm strip and live updates).
+
+Outside Tern, `plain` writes every kind as text: a `button` as `[Label]`,
+`stats` as `label: value (sub)` per tile, and table cells as their text (a
+button cell `[Label]`, a sparkline as `▁▂▅` blocks).

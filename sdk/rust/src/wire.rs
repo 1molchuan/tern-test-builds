@@ -57,6 +57,8 @@ pub mod kind {
 	pub const MATH: &str = "math";
 	/// An aligned key/value list.
 	pub const KV: &str = "kv";
+	/// A well of stat tiles.
+	pub const STATS: &str = "stats";
 	/// A table.
 	pub const TABLE: &str = "table";
 	/// A disclosure tree.
@@ -101,6 +103,8 @@ pub mod kind {
 	pub const EDITOR: &str = "editor";
 	/// A single-line text field.
 	pub const INPUT: &str = "input";
+	/// A push button.
+	pub const BUTTON: &str = "button";
 	/// A status bar strip.
 	pub const STATUS: &str = "status";
 	/// A status bar segment.
@@ -123,11 +127,11 @@ pub mod kind {
 	pub const EL: &str = "el";
 
 	/// Every kind of protocol version 1.
-	pub const ALL: [&str; 46] = [
-		COL, ROW, CARD, SECTION, RULE, SPACER, TEXT, MD, CODE, DIFF, ANSI, ROWS, MATH, KV, TABLE,
-		TREE, JSON, BADGE, KBD, ICON, IMAGE, MEDIA, LIST, ITEM, TABS, PICKER, SPINNER, SHIMMER,
-		ELAPSED, RATE, PROGRESS, METER, CHART, EFFORT, EDITOR, INPUT, STATUS, SEG, TOAST, OVERLAY,
-		TOOL, AGENT, CHECKLIST, BLOCK, PREFS, EL,
+	pub const ALL: [&str; 48] = [
+		COL, ROW, CARD, SECTION, RULE, SPACER, TEXT, MD, CODE, DIFF, ANSI, ROWS, MATH, KV, STATS,
+		TABLE, TREE, JSON, BADGE, KBD, ICON, IMAGE, MEDIA, LIST, ITEM, TABS, PICKER, SPINNER,
+		SHIMMER, ELAPSED, RATE, PROGRESS, METER, CHART, EFFORT, EDITOR, INPUT, BUTTON, STATUS, SEG,
+		TOAST, OVERLAY, TOOL, AGENT, CHECKLIST, BLOCK, PREFS, EL,
 	];
 
 	/// The kinds whose `text` prop is primary text, updated with `text` and
@@ -168,6 +172,8 @@ pub mod feature {
 	pub const STYLES: &str = "styles";
 	/// Terminal: `flow` surfaces and `listen:false`.
 	pub const FLOW: &str = "flow";
+	/// Terminal: `o` takes `font` (`sans` | `mono`).
+	pub const FONT: &str = "font";
 }
 
 // ---------------------------------------------------------------------------
@@ -259,6 +265,20 @@ pub struct Open {
 	/// asking.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub closable: Option<bool>,
+	/// The surface's base face (`mono` when absent).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub font:     Option<Font>,
+}
+
+/// A surface's base face: the `font` of an `o` message.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Font {
+	/// The terminal face (the default).
+	#[default]
+	Mono,
+	/// The UI face for apps; machine strings stay mono.
+	Sans,
 }
 
 /// An `f` message: an atomic batch of ops on one surface.
@@ -1008,6 +1028,8 @@ event_struct!(
 		act: String,
 		/// The part after `=` in the action's name.
 		value: Option<String>,
+		/// The row, for a table's row menu or button cell.
+		item: Option<String>,
 		/// Modifiers held, in the order `shift`, `ctrl`, `alt`, `meta`.
 		mods: Vec<String>,
 		/// Form values, inside an `el` form.

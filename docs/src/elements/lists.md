@@ -9,7 +9,7 @@ switches what you show, and `picker` when you want a full modal sheet
 | --- | --- | --- |
 | [`list`](#list) | `tern.ui.list(items)` or `tern.ui.node("list", …)` | A listbox of `item` rows with your selection, filter highlights and an empty line |
 | [`item`](#item) | inside `tern.ui.list`, or `tern.ui.node("item", …)` | One row: icon, label, detail, value, key hint |
-| [`tabs`](#tabs) | `tern.ui.node("tabs", …)` | A tab strip with an underlined active tab |
+| [`tabs`](#tabs) | `tern.ui.node("tabs", …)` | A tab strip with an underlined active tab, or a segmented control |
 | [`picker`](#picker) | `tern.ui.node("picker", …)` | A modal glass sheet: search head, scopes, tabs, virtual rows, preview, action bar |
 
 All four leave the selection to your code. A click or double-click sends an
@@ -253,6 +253,14 @@ The strip does not scroll: tabs past its width are clipped. The active tab
 is yours: a click sends `select`, and the strip changes only when you send
 a new `active`.
 
+With `variant = "segmented"` the strip is a segmented control instead: a
+small well holding the tabs as segments, the active one raised on a card
+face. It sizes to its tabs rather than stretching. Use the underlined strip
+over a whole pane whose content it switches, and the segmented one as a
+control in a card's head (its [`end`](layout.md#card)) or a bar, to filter
+or switch what one panel shows (see
+[Designing Views](../guides/design.md#a-panel-with-controls-in-its-head)).
+
 **Build it:** `tern.ui.node("tabs", { items = { … }, active = "…" })`. No
 dedicated builder.
 
@@ -260,6 +268,7 @@ dedicated builder.
 | --- | --- | --- | --- |
 | `items` | `{ {id: string, label: Spans} }` | `{}` | The tabs in order. Entries without an `id` are skipped |
 | `active` | `string` | none | `id` of the active tab (`.on`, `aria-selected="true"`) |
+| `variant` | `"underline"` \| `"segmented"` | `"underline"` | The look. `"segmented"` adds class `seg`; other values read as `"underline"` |
 
 **Children:** none (ignored).
 
@@ -280,10 +289,17 @@ item = <tab id>}`. `item` is the tab's `id` from `items`, not a node id.
 | The node | `.sf-tabs` |
 | A tab | `.sf-tab`, `.sf-tab[data-tab='files']` |
 | Active tab | `.sf-tab.on`, `.sf-tab[aria-selected='true']` |
+| Segmented strip | `.sf-tabs.seg` |
 
 The strip uses `--sans` at 12px; inactive tabs are `--t3`, hover adds `--l1`,
 the active underline is `--accent`, the hairline `--l2`. Transitions are off
 under reduced motion.
+
+The segmented strip is 28px tall with 2px padding and 9px corners, on
+`--l1` with an `--l1` hairline ring. Each tab is 24px tall, `padding: 0 10px`,
+7px corners, `500 12.5px` sans in `--t3`; the active one is `--t1` on
+`--card` (`--raise` in dark) with a soft shadow and an `--l1` ring. Every
+tab shows the pointing hand.
 
 ```lua
 local ui = tern.ui
@@ -306,6 +322,30 @@ ui.node("tabs", {
 <img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-lists-tabs.light.png" srcset="../figures/elements-lists-tabs.light.png 2x" alt="A tab strip with Files active, underlined in the accent, and Commits 12 and Checks dimmed over a hairline">
 <img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-lists-tabs.dark.png" srcset="../figures/elements-lists-tabs.dark.png 2x" alt="A tab strip with Files active, underlined in the accent, and Commits 12 and Checks dimmed over a hairline">
 <figcaption>The strip with <code>active = "files"</code>.</figcaption>
+</figure>
+
+A segmented filter in a card's head:
+
+```lua
+ui.node("card", { key = "jobs", head = "Jobs", ["end"] = "main.jobs.filter" }, {
+	ui.node("tabs", {
+		key = "filter",
+		variant = "segmented",
+		active = state.filter,
+		items = {
+			{ id = "all", label = "All" },
+			{ id = "failed", label = "Failed" },
+			{ id = "running", label = "Running" },
+		},
+	}),
+	jobs_table(state),
+})
+```
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-lists-tabs-segmented.light.png" srcset="../figures/elements-lists-tabs-segmented.light.png 2x" alt="A Jobs card whose head carries a segmented control at its right: All, Failed and Running in a gray well, Failed raised on a white segment">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-lists-tabs-segmented.dark.png" srcset="../figures/elements-lists-tabs-segmented.dark.png 2x" alt="A Jobs card whose head carries a segmented control at its right: All, Failed and Running in a gray well, Failed raised on a white segment">
+<figcaption><code>variant = "segmented"</code> with <code>active = "failed"</code>, in the card's <code>end</code>.</figcaption>
 </figure>
 
 ## `picker`

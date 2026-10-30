@@ -35,12 +35,16 @@ class Node:
     children: list[Node] = field(default_factory=list)
     handlers: dict[str, Handler] = field(default_factory=dict)
     """Handlers by route: `action:<act>`, or an event name (`toggle`, `change`, …)."""
+    slots: dict[str, str] = field(default_factory=dict)
+    """Props naming a child by key (`{"end": "end"}`): when ids are assigned,
+    each prop is sent as that child's id."""
 
     def to_json(self) -> dict[str, Json]:
         """The node as a wire node without ids: `{"k", "p"?, "c"?}`."""
         out: dict[str, Json] = {"k": self.kind}
-        if self.props:
-            out["p"] = self.props
+        props = {**self.props, **self.slots} if self.slots else self.props
+        if props:
+            out["p"] = props
         if self.children:
             out["c"] = [c.to_json() for c in self.children]
         return out

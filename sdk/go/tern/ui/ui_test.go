@@ -2,6 +2,7 @@ package ui_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stencil-hq/tern-sdk/go/tern"
@@ -250,5 +251,63 @@ func TestHandlersReachTheNode(t *testing.T) {
 	n.OnClick(&tern.Action{})
 	if !clicked {
 		t.Fatal("handler not called")
+	}
+}
+
+func TestNewKindsAndCells(t *testing.T) {
+	cases := []struct {
+		e    tern.Element
+		want string
+	}{
+		{ui.Button{Text: "Go", Keys: []string{"r"}, Variant: ui.ButtonPrimary, Size: ui.SizeSM,
+			Disabled: ui.Because("busy")}, `{"disabled":"busy","keys":["r"],"size":"sm","text":"Go","variant":"primary"}`},
+		{ui.Button{Disabled: ui.Off}, `{"disabled":true}`},
+		{ui.Stats{Items: []ui.Stat{{Label: ui.T("Up"), Value: ui.T("3")}}},
+			`{"items":[{"label":"Up","value":"3"}]}`},
+		{ui.Tabs{Variant: ui.TabsSegmented}, `{"variant":"segmented"}`},
+		{ui.Table{Selectable: true, Selected: "a", Empty: ui.T("none"),
+			Cols: []ui.Column{{ID: "x", Mono: true}},
+			Rows: []ui.TableRow{{ID: "a", Menu: []string{"kill"}, Disabled: ui.Off, Cells: map[string]ui.Cell{
+				"b": ui.BadgeCell{Text: "ok", Tone: ui.ToneSuccess},
+				"c": ui.ButtonCell{Text: "Go", Act: "go"},
+				"s": ui.SparkCell{Values: []float64{1, 2}, Min: new(0.0)},
+				"t": ui.TextCell{Text: ui.T("api"), Dot: ui.ToneError},
+			}}}},
+			`{"cols":[{"id":"x","mono":true}],"empty":"none","rows":[{"cells":{` +
+				`"b":{"badge":{"text":"ok","tone":"success"}},"c":{"button":{"act":"go","text":"Go"}},` +
+				`"s":{"spark":{"min":0,"values":[1,2]}},"t":{"dot":"error","text":"api"}},` +
+				`"disabled":true,"id":"a","menu":["kill"]}],"selectable":true,"selected":"a"}`},
+	}
+	for _, c := range cases {
+		if got := props(t, c.e); got != c.want {
+			t.Errorf("got %s\nwant %s", got, c.want)
+		}
+	}
+}
+
+func TestSlotsHoistAsKeyedChildren(t *testing.T) {
+	view := tern.Main(
+		ui.Card{Common: ui.Common{Key: "c"}, HeadNode: ui.Text{Text: "h", Common: ui.Common{Key: "x"}},
+			End: ui.Button{Text: "Go"}, Children: ui.Nodes(ui.Text{Text: "body"})},
+		ui.Overlay{Common: ui.Common{Key: "o"}, Head: ui.T("Sheet"), Foot: ui.Button{Text: "OK"}},
+	)
+	ops, err := tern.NewReconciler("sf").Diff(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := tern.Marshal(ops)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(b)
+	for _, want := range []string{
+		`"end":"main.c.end","head":"main.c.head"`,
+		`{"id":"main.c.0","k":"text"`, `{"id":"main.c.end","k":"button","p":{"key":"end","text":"Go"}}`,
+		`{"id":"main.c.head","k":"text","p":{"key":"head","text":"h"}}`,
+		`"foot":"main.o.foot","head":"Sheet"`, `{"id":"main.o.foot","k":"button"`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %s in %s", want, got)
+		}
 	}
 }

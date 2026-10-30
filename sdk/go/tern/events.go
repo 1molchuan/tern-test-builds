@@ -205,11 +205,13 @@ type Activate struct {
 	Values Values `json:"values,omitempty"`
 }
 
-// Action reports a program-named pointer action.
+// Action reports a program-named pointer action. Item is the table row an
+// action came from (a row menu entry or a button cell), else empty.
 type Action struct {
 	EventBase
 	ID     string   `json:"id"`
 	Act    string   `json:"act"`
+	Item   string   `json:"item,omitempty"`
 	Value  string   `json:"value,omitempty"`
 	Mods   []string `json:"mods,omitempty"`
 	Values Values   `json:"values,omitempty"`

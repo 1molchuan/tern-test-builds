@@ -134,8 +134,119 @@ from_node!(
 	Col, Row, Card, Section, Rule, Spacer, TextNode, Md, Code, Diff, Ansi, Rows, Math, Kv, Table,
 	Tree, Json, Badge, Kbd, IconNode, Image, Media, List, Item, Tabs, Picker, Spinner, Shimmer,
 	Elapsed, Rate, Progress, Meter, Chart, Effort, Editor, Input, StatusBar, Seg, Toast, Overlay,
-	Tool, Agent, Checklist, Prefs
+	Tool, Agent, Checklist, Prefs, Button, Stats
 );
+
+/// What a slot prop (`card` `head`/`end`, `section` `head`, `overlay`
+/// `end`/`foot`) holds: text, or a node drawn there.
+pub enum Slot<M = ()> {
+	/// Text or spans (only `head` takes text).
+	Text(Text),
+	/// A node: added as the child keyed by the slot's name, the prop sent as
+	/// its id (`<parent>.end`).
+	Node(Node<M>),
+}
+
+impl<M> From<&str> for Slot<M> {
+	fn from(t: &str) -> Self {
+		Self::Text(t.into())
+	}
+}
+
+impl<M> From<String> for Slot<M> {
+	fn from(t: String) -> Self {
+		Self::Text(t.into())
+	}
+}
+
+impl<M> From<&String> for Slot<M> {
+	fn from(t: &String) -> Self {
+		Self::Text(t.into())
+	}
+}
+
+impl<M, const N: usize> From<[Span; N]> for Slot<M> {
+	fn from(s: [Span; N]) -> Self {
+		Self::Text(s.into())
+	}
+}
+
+impl<M> From<Text> for Slot<M> {
+	fn from(t: Text) -> Self {
+		Self::Text(t)
+	}
+}
+
+impl<M> From<Span> for Slot<M> {
+	fn from(s: Span) -> Self {
+		Self::Text(s.into())
+	}
+}
+
+impl<M> From<Vec<Span>> for Slot<M> {
+	fn from(s: Vec<Span>) -> Self {
+		Self::Text(s.into())
+	}
+}
+
+impl<M> From<Node<M>> for Slot<M> {
+	fn from(n: Node<M>) -> Self {
+		Self::Node(n)
+	}
+}
+
+/// Builders of nodes fill slots too.
+macro_rules! slot_from {
+	($($name:ident),*) => {
+		$(impl<M> From<$name<M>> for Slot<M> {
+			fn from(n: $name<M>) -> Self {
+				Self::Node(n.0)
+			}
+		})*
+	};
+}
+
+slot_from!(
+	Col, Row, Card, Section, Rule, Spacer, TextNode, Md, Code, Diff, Ansi, Rows, Math, Kv, Table,
+	Tree, Json, Badge, Kbd, IconNode, Image, Media, List, Item, Tabs, Picker, Spinner, Shimmer,
+	Elapsed, Rate, Progress, Meter, Chart, Effort, Editor, Input, StatusBar, Seg, Toast, Overlay,
+	Tool, Agent, Checklist, Prefs, Button, Stats
+);
+
+/// Sets slot prop `slot` of `node` from text or a node.
+fn set_slot<M>(node: &mut Node<M>, slot: &'static str, value: Slot<M>) {
+	match value {
+		Slot::Text(text) => {
+			node.clear_slot(slot);
+			node.set(slot, &text);
+		},
+		Slot::Node(child) => node.set_slot(slot, child),
+	}
+}
+
+/// Card/section/overlay head props shared by the panel kinds.
+macro_rules! panel_head_methods {
+	() => {
+		/// The head icon (wins over the role's).
+		pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
+			self.0.set("icon", &icon.into());
+			self
+		}
+
+		/// Muted facts after the head text.
+		pub fn meta(mut self, meta: impl Into<Text>) -> Self {
+			self.0.set("meta", &meta.into());
+			self
+		}
+
+		/// A node drawn at the head's end (buttons, segmented tabs, badges);
+		/// clicks on it never fold the panel.
+		pub fn end(mut self, end: impl Into<Slot<M>>) -> Self {
+			set_slot(&mut self.0, "end", end.into());
+			self
+		}
+	};
+}
 
 // ---------------------------------------------------------------------------
 // Layout
@@ -193,9 +304,9 @@ container_kind!(
 );
 
 impl<M> Card<M> {
+	panel_head_methods!();
+
 	props! {
-		/// Head content: text, spans, or a child's id.
-		head(Text) = "head";
 		/// The status chip.
 		status(Status) = "status";
 		/// The head flips the fold.
@@ -211,6 +322,12 @@ impl<M> Card<M> {
 		/// The bare variant.
 		variant(CardVariant) = "variant";
 	}
+
+	/// Head content: text, spans, or a node (sent as the child `head`).
+	pub fn head(mut self, head: impl Into<Slot<M>>) -> Self {
+		set_slot(&mut self.0, "head", head.into());
+		self
+	}
 }
 
 /// A card.
@@ -225,12 +342,16 @@ container_kind!(
 
 impl<M> Section<M> {
 	props! {
-		/// Head content.
-		head(Text) = "head";
 		/// The head flips the fold.
 		collapsible(bool) = "collapsible";
 		/// The starting fold state.
 		collapsed(bool) = "collapsed";
+	}
+
+	/// Head content: text, spans, or a node (sent as the child `head`).
+	pub fn head(mut self, head: impl Into<Slot<M>>) -> Self {
+		set_slot(&mut self.0, "head", head.into());
+		self
 	}
 }
 
@@ -497,6 +618,13 @@ impl<M> Table<M> {
 		cols(Vec<Column>) = "cols";
 		/// All rows.
 		rows(Vec<TableRow>) = "rows";
+		/// Rows take clicks: `select` on click, `activate` on double click,
+		/// with the row id as `item`.
+		selectable(bool) = "selectable";
+		/// The row drawn selected, kept in view.
+		selected(String) = "selected";
+		/// Shown muted when there are no rows.
+		empty(Text) = "empty";
 	}
 
 	/// Adds a column.
@@ -750,6 +878,8 @@ impl<M> Tabs<M> {
 		items(Vec<Tab>) = "items";
 		/// The active tab's id.
 		active(String) = "active";
+		/// Underline (default) or a segmented well.
+		variant(TabsVariant) = "variant";
 	}
 
 	/// Adds a tab.
@@ -1232,11 +1362,81 @@ impl<M> Overlay<M> {
 		/// The title row.
 		head(Text) = "head";
 	}
+
+	panel_head_methods!();
+
+	/// A node drawn in a sticky footer bar under the body (the sheet's
+	/// actions).
+	pub fn foot(mut self, foot: impl Into<Slot<M>>) -> Self {
+		set_slot(&mut self.0, "foot", foot.into());
+		self
+	}
 }
 
 /// A floating panel.
 pub fn overlay<M>() -> Overlay<M> {
 	new("overlay")
+}
+
+common_kind!(
+	/// `button`: a push button. A click sends `action` with
+	/// `actions.click` (`"click"` by default); it never takes focus.
+	Button
+);
+
+impl<M> Button<M> {
+	props! {
+		/// The label.
+		text(String) = "text";
+		/// A leading icon.
+		icon(Icon) = "icon";
+		/// The chrome.
+		variant(ButtonVariant) = "variant";
+		/// The height.
+		size(ButtonSize) = "size";
+		/// Drawn pressed (a toggle that is on).
+		on(bool) = "on";
+		/// Dimmed and silent; a reason string is the tooltip.
+		disabled(Disabled) = "disabled";
+		/// A spinner leads and it sends nothing.
+		busy(bool) = "busy";
+	}
+
+	/// Keycaps drawn after the label (display only).
+	pub fn keys<K: Into<String>>(mut self, keys: impl IntoIterator<Item = K>) -> Self {
+		self
+			.0
+			.set("keys", &keys.into_iter().map(Into::into).collect::<Vec<String>>());
+		self
+	}
+}
+
+/// A push button labeled `text`.
+pub fn button<M>(text: impl Into<String>) -> Button<M> {
+	new::<M, Button<M>>("button").text(text)
+}
+
+common_kind!(
+	/// `stats`: a well of stat tiles.
+	Stats
+);
+
+impl<M> Stats<M> {
+	props! {
+		/// All tiles.
+		items(Vec<StatItem>) = "items";
+	}
+
+	/// Adds a tile.
+	pub fn item(mut self, item: StatItem) -> Self {
+		push(&mut self.0, "items", &item);
+		self
+	}
+}
+
+/// A well of stat tiles.
+pub fn stats<M>(items: impl IntoIterator<Item = StatItem>) -> Stats<M> {
+	new::<M, Stats<M>>("stats").items(items.into_iter().collect::<Vec<_>>())
 }
 
 // ---------------------------------------------------------------------------

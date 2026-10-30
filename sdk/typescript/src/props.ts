@@ -4,8 +4,11 @@
  * `(string & {})` escape hatch for values newer than the SDK.
  */
 
-import type { Node, NodeJson } from './nodes.js';
+import type { Node, NodeJson, Span } from './nodes.js';
 import type { Json } from './wire.js';
+
+/** A node (any TSX element) drawn in a panel's slot, sent as the child keyed by the slot. */
+export type SlotNode = Node | Span;
 
 /** The semantic color of a node's chrome. */
 export type Tone =
@@ -45,6 +48,7 @@ export type SpanToken =
    | 'warning'
    | 'error'
    | 'info'
+   | 'pending'
    | 'code'
    | 'mono'
    | 'path'
@@ -57,6 +61,7 @@ export type SpanToken =
    | 'typo'
    | 'icon'
    | 'hide'
+   | 'title'
    | (string & {});
 
 /** A span effect. */
@@ -419,7 +424,17 @@ export interface StackProps {
 
 /** Props of `card`. */
 export interface CardProps {
-   readonly head?: Spans;
+   /** The head text, or a node drawn as the head (sent as the child keyed `head`). */
+   readonly head?: Spans | SlotNode;
+   /** The head icon; wins over the one the role implies. */
+   readonly icon?: IconName;
+   /** Muted text after the head text. */
+   readonly meta?: Spans;
+   /**
+    * A node drawn at the head's end instead of the body (buttons, segmented
+    * tabs, badges); sent as the child keyed `end`, or a child's id.
+    */
+   readonly end?: SlotNode | string;
    readonly status?: Status;
    readonly collapsible?: boolean;
    readonly collapsed?: boolean;
@@ -431,7 +446,8 @@ export interface CardProps {
 
 /** Props of `section`. */
 export interface SectionProps {
-   readonly head?: Spans;
+   /** The head text, or a node drawn as the head (sent as the child keyed `head`). */
+   readonly head?: Spans | SlotNode;
    readonly collapsible?: boolean;
    readonly collapsed?: boolean;
 }
@@ -451,11 +467,17 @@ export type Truncate = 'end' | 'start' | 'middle' | (string & {});
 
 /** Props of `text`. */
 export interface TextProps {
+   /** Plain text, one unstyled span; used only when `spans` is absent. */
    readonly text?: string;
+   /** The styled runs; wins over `text`. */
    readonly spans?: readonly (string | SpanData)[];
+   /** `word` (default) breaks between words, `char` anywhere, `none` keeps each line whole. */
    readonly wrap?: 'word' | 'char' | 'none' | (string & {});
+   /** Where overflowing text is cut (default `end`); alone it keeps the text on one line. */
    readonly truncate?: Truncate;
+   /** Clamp to this many visual lines, the last ending in `…`; `0` is no clamp. */
    readonly lines?: number;
+   /** `prose` caps the line length at 80 cells for readable paragraphs. */
    readonly measure?: 'prose' | (string & {});
 }
 
@@ -625,11 +647,57 @@ export interface MeterCell {
    };
 }
 
+/** A table cell of text with a leading status dot or icon. */
+export interface TextCell {
+   readonly text: Spans;
+   readonly icon?: IconName;
+   /** A status dot in this tone's color. */
+   readonly dot?: Tone;
+   /** The icon's color. */
+   readonly tone?: Tone;
+   readonly title?: string;
+}
+
+/** A table cell drawn as a badge. */
+export interface BadgeCell {
+   readonly badge: { readonly text: string; readonly tone?: Tone; readonly title?: string };
+}
+
+/** A table cell drawn as a small button; a click sends `act` with the row as `item`. */
+export interface ButtonCell {
+   readonly button: {
+      readonly text: string;
+      readonly act: string;
+      readonly icon?: IconName;
+      readonly keys?: readonly string[];
+      readonly variant?: ButtonVariant;
+      readonly disabled?: boolean | string;
+   };
+}
+
+/** A table cell drawn as a sparkline. */
+export interface SparkCell {
+   readonly spark: {
+      readonly values: readonly number[];
+      /** Default `accent`. */
+      readonly tone?: Tone;
+      readonly min?: number;
+      readonly max?: number;
+      readonly title?: string;
+   };
+}
+
+/** A cell of a `table` row. */
+export type TableCell = Spans | MeterCell | TextCell | BadgeCell | ButtonCell | SparkCell;
+
 /** A column of a `table`. */
 export interface TableCol {
    readonly id: string;
    readonly head?: Spans;
+   /** `end` columns get tabular numbers. */
    readonly align?: 'start' | 'center' | 'end' | (string & {});
+   /** Cells in the mono face, for machine strings (ids, paths, numbers). */
+   readonly mono?: boolean;
    readonly truncate?: Truncate;
    readonly priority?: number;
    readonly grow?: number;
@@ -638,13 +706,25 @@ export interface TableCol {
 /** A row of a `table`: one cell per column id. */
 export interface TableRow {
    readonly id: string;
-   readonly cells: Readonly<Record<string, Spans | MeterCell>>;
+   readonly cells: Readonly<Record<string, TableCell>>;
+   /** Dimmed and never selected or activated; a string is the tooltip reason. */
+   readonly disabled?: boolean | string;
+   /** Right-click actions; each sends `action` with the row as `item`. */
+   readonly menu?: readonly string[];
+   /** The row's tooltip. */
+   readonly title?: string;
 }
 
 /** Props of `table`. */
 export interface TableProps {
    readonly cols?: readonly TableCol[];
    readonly rows?: readonly TableRow[];
+   /** Rows take clicks: click sends `select`, double-click `activate`, with the row as `item`. */
+   readonly selectable?: boolean;
+   /** The id of the row drawn selected. */
+   readonly selected?: string;
+   /** Shown when there are no rows. */
+   readonly empty?: Spans;
 }
 
 /** An item of a `tree`. */
@@ -667,6 +747,47 @@ export interface JsonProps {
    readonly value?: Json;
    /** How many levels of containers start expanded (default 0). */
    readonly open?: number;
+}
+
+/** A button's chrome. */
+export type ButtonVariant = 'default' | 'primary' | 'quiet' | 'danger' | (string & {});
+
+/** A button's size: `md` 28px for bars, heads and forms; `sm` 22px inline and in rows. */
+export type ButtonSize = 'sm' | 'md' | (string & {});
+
+/** Props of `button`: a click sends `action` with `actions.click`, else `"click"`. */
+export interface ButtonProps {
+   /** The label; string children become it. */
+   readonly text?: string;
+   /** A leading icon; with no `text`, an icon-only button (give it `title` or `aria`). */
+   readonly icon?: IconName;
+   /** Keycaps drawn after the label, display only. */
+   readonly keys?: readonly string[];
+   /** Default `default`; one `primary` per view. */
+   readonly variant?: ButtonVariant;
+   /** Default `md`. */
+   readonly size?: ButtonSize;
+   /** A pressed toggle. */
+   readonly on?: boolean;
+   /** Dimmed and sends nothing; a string is the tooltip reason. */
+   readonly disabled?: boolean | string;
+   /** A spinner in place of the icon; sends nothing. */
+   readonly busy?: boolean;
+}
+
+/** One tile of a `stats` well. */
+export interface StatItem {
+   readonly label: Spans;
+   readonly value: Spans;
+   readonly sub?: Spans;
+   /** Colors the value. */
+   readonly tone?: Tone;
+   readonly title?: string;
+}
+
+/** Props of `stats`: a well of stat tiles side by side. */
+export interface StatsProps {
+   readonly items?: readonly StatItem[];
 }
 
 /** Props of `badge`. */
@@ -714,6 +835,8 @@ export interface Tab {
 export interface TabsProps {
    readonly items?: readonly Tab[];
    readonly active?: string;
+   /** `underline` (default) or `segmented`, the inline well for view switches. */
+   readonly variant?: 'underline' | 'segmented' | (string & {});
 }
 
 /** A row of a `picker`'s catalog. */
@@ -999,6 +1122,14 @@ export interface OverlayProps {
    readonly size?: 'sm' | 'md' | 'lg' | 'full' | (string & {});
    readonly modal?: boolean;
    readonly head?: Spans;
+   /** The head icon. */
+   readonly icon?: IconName;
+   /** Muted text after the head text. */
+   readonly meta?: Spans;
+   /** A node drawn at the head's end; sent as the child keyed `end`, or a child's id. */
+   readonly end?: SlotNode | string;
+   /** A node drawn in a footer bar under the body; sent as the child keyed `foot`, or an id. */
+   readonly foot?: SlotNode | string;
 }
 
 /** A chip of a tool or agent head. */
@@ -1268,6 +1399,7 @@ export interface KindProps {
    image: ImageProps;
    media: MediaProps;
    kv: KvProps;
+   stats: StatsProps;
    table: TableProps;
    tree: TreeProps;
    json: JsonProps;
@@ -1288,6 +1420,7 @@ export interface KindProps {
    effort: EffortProps;
    editor: EditorProps;
    input: InputProps;
+   button: ButtonProps;
    status: StatusProps;
    seg: SegProps;
    toast: ToastProps;

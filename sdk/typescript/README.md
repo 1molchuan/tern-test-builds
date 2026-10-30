@@ -43,22 +43,62 @@ Table meter cells use `{ meter: { value: 0.5 } }` (or `parts`, thresholds,
 tone and title inside `meter`); picker action `disabled` accepts `true` or
 a reason string.
 
+Controls and panels:
+
+- `<button variant? size? icon? keys? on? disabled? busy?>Label</button>`:
+  the `button` kind. A click sends `action` with `act: 'click'` (or
+  `actions.click`); `onClick` runs on it. `variant` is `default`, `primary`
+  (one per view), `quiet` or `danger`; `size` is `md` (bars, heads, forms)
+  or `sm` (rows).
+- `<stats items={[{ label, value, sub?, tone? }]} />`: a well of stat tiles.
+- `<table selectable selected={id} empty="No jobs">`: rows take clicks
+  (`onSelect`/`onActivate` get the row as `event.item`); rows take
+  `disabled`, `menu` and `title`; columns take `mono`. Cells are spans, or
+  `{ meter }`, `{ text, dot?, icon?, tone? }`, `{ badge: { text, tone? } }`,
+  `{ button: { text, act, variant? } }` (sends `act` with the row as
+  `event.item`, handled by `onAction`) or `{ spark: { values } }`.
+- `<tabs variant="segmented">`: the inline segmented well.
+- `card` and `overlay` take `icon`, `meta` and `end`; `overlay` takes
+  `foot`. `card.head`, `card.end`, `section.head`, `overlay.end` and
+  `overlay.foot` accept a node: it becomes the child keyed `head`/`end`/
+  `foot` (id `<parent>.end`, …) and its handlers run as usual.
+
+## Design rules
+
+Views built from kinds and tones look like Tern's own; the full guide is
+[Designing views](https://docs.stencil.so/tern/guides/design.html).
+
+- Open apps with `font: 'sans'`; machine strings (versions, paths, numbers)
+  go in `mono` columns or `code`/`num`/`path` span tokens.
+- Use `button`, `table`, `stats`, `kv`, `tabs` and panel `card`s, not
+  `html.*` plus CSS; write no stylesheet for looks the kinds already have.
+- Color carries meaning only: `tone` and span tokens, never custom colors.
+- One `primary` action per view; row actions are `sm` button cells or the
+  row `menu`; destructive actions ask first in a `card tone="error"` strip
+  with `quiet` and `danger` buttons.
+- Lists of records are a `selectable` table with a detail card for the
+  `selected` row; show `keys` on buttons that have shortcuts.
+- Design all four states: loading, `empty`, error and success.
+
 ## Quick start
 
 ```tsx
-import { connect, css, html } from '@stencil-hq/tern';
+import { connect } from '@stencil-hq/tern';
 
 const session = await connect({ app: 'deploy' });
 if (session) {
-   const surface = session.open({ mode: 'flow' });
-   surface.stylesheet('main', css`.go { color: var(--sf-c-accent) }`);
+   const surface = session.open({ mode: 'screen', font: 'sans' });
    surface.render(
-      <card head="Deploy" status="running">
+      <card head="Deploy" icon="rocket" meta="api-gateway" status="running">
          <md>{'Uploading **api-gateway**'}</md>
          <progress value={0.4} label="40%" />
-         <html.button class="go" onClick={() => surface.render(<md>{'Cancelled'}</md>)}>
+         <button
+            variant="danger"
+            keys={['esc']}
+            onClick={() => surface.render(<md>{'Cancelled'}</md>)}
+         >
             Cancel
-         </html.button>
+         </button>
       </card>
    );
    for await (const input of session) {
@@ -149,17 +189,38 @@ after 30 ms without input. Incomplete key sequences are dropped, but a
 bracketed paste waits for its terminator across idle flushes. Printable
 Unicode is preserved; unmapped kitty functional codes are dropped.
 
+### Keys
+
+A `Key` is `{ name, text?, ctrl, alt, shift, meta }` (`meta` is Cmd on
+macOS, Super elsewhere). Match on `name`; read `text` only for what the key
+types:
+
+| Key | `name` | `text` |
+| --- | --- | --- |
+| Letters | lowercase: `'a'` (Shift+A is `'a'` with `shift: true`) | `'a'`, `'A'` |
+| Digits, punctuation, other characters | the character: `'1'`, `'+'`, `'é'` | the same |
+| Space | `'space'` | `' '` |
+| Named keys | `'enter'`, `'escape'`, `'tab'`, `'backspace'`, `'up'`, `'down'`, `'left'`, `'right'`, `'home'`, `'end'`, `'page_up'`, `'page_down'`, `'insert'`, `'delete'`, `'f1'`… | none |
+| Bracketed paste | `'paste'` | the pasted text |
+
+With Ctrl, Alt or Meta held a key has no `text` (`Ctrl+C` is
+`{ name: 'c', ctrl: true }`).
+
 ## Helpers
 
-- `print(view, { css?, fallback? })`: a static view kept in the scrollback
+- `print(view, { css?, font?, fallback? })`: a static view kept in the scrollback
   (a `flow` surface with `listen: false`, one frame, closed with `keep`).
   Outside Tern, or when stdout isn't a tty, it writes `plain(view)` or
   `fallback`.
-- `ask(view, { css?, submit? = 'submit' })`: shows a form and resolves to
+- `ask(view, { css?, font?, submit? = 'submit' })`: shows a form and resolves to
   `{ type: 'answer', id, act, values }` on the first `submit` action, `null`
   on Escape, Ctrl+C or Ctrl+D, or `{ type: 'unsupported' }` without TSP so
   the program can ask its own way.
-- `plain(view, cols?)`: readable text without escapes, for fallbacks.
+- `plain(view, cols?)`: readable text without escapes, for fallbacks. It
+  prints a `row`'s children on one line, so build fallback-friendly views
+  (a `col` of cards) or pass `fallback` to `print`.
+- `bar(fraction?, width = 20)`: `[####----] 50%`, the plain form of a
+  progress bar (`[--------]` when unknown).
 - `css`: a tagged template returning the stylesheet as written, for editor
   highlighting.
 
@@ -182,6 +243,7 @@ bun examples/table.tsx      # print: the directory as a table
 bun examples/ask.tsx        # ask: "Which size?"
 bun examples/progress.tsx   # a flow surface with a running card
 bun examples/chat.tsx       # an inline surface with an editor in the dock
+bun examples/dashboard.tsx  # a sans screen app: stats, selectable table, detail, actions
 ```
 
 ## Development

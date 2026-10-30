@@ -59,3 +59,56 @@ type Input struct {
 
 // Node builds the input.
 func (i Input) Node() tern.Node { return Build(tern.KindInput, i, nil) }
+
+// Button is a push button (kind button). A click sends an action event
+// with act Actions.Click, or "click" when no actions are set; OnClick
+// handles it. It never takes focus: Keys show which key does the same.
+type Button struct {
+	Common
+	// Text is the label. Empty with Icon is icon-only (set Title or Aria).
+	Text string `json:"text,omitzero"`
+	// Icon leads the label.
+	Icon IconName `json:"icon,omitzero"`
+	// Keys are keycaps drawn after the label, display only ("r", "cmd").
+	Keys []string `json:"keys,omitzero"`
+	// Variant is the chrome (default ButtonDefault).
+	Variant ButtonVariant `json:"variant,omitzero"`
+	// Size is SizeMD (28px, default) or SizeSM (22px, inline and rows).
+	Size Size `json:"size,omitzero"`
+	// On draws a pressed toggle.
+	On bool `json:"on,omitzero"`
+	// Disabled dims the button; it sends nothing.
+	Disabled Disabled `json:"disabled,omitzero"`
+	// Busy replaces the icon with a spinner; it sends nothing.
+	Busy bool `json:"busy,omitzero"`
+}
+
+// ButtonVariant is a button's chrome.
+type ButtonVariant string
+
+// Button variants. Keep one primary per view.
+const (
+	ButtonDefault ButtonVariant = "default"
+	ButtonPrimary ButtonVariant = "primary"
+	ButtonQuiet   ButtonVariant = "quiet"
+	ButtonDanger  ButtonVariant = "danger"
+)
+
+// Node builds the button.
+func (b Button) Node() tern.Node { return Build(tern.KindButton, b, nil) }
+
+// Disabled turns a control off: Off, or Because with the reason as the
+// tooltip. Its zero value is absent (enabled).
+type Disabled struct{ v any }
+
+// Off is disabled without a reason.
+var Off = Disabled{true}
+
+// Because is disabled with reason as the tooltip.
+func Because(reason string) Disabled { return Disabled{reason} }
+
+// IsZero reports whether d is absent.
+func (d Disabled) IsZero() bool { return d.v == nil }
+
+// MarshalJSON writes true or the reason.
+func (d Disabled) MarshalJSON() ([]byte, error) { return tern.Marshal(d.v) }

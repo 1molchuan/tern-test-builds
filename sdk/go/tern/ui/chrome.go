@@ -63,6 +63,15 @@ type Overlay struct {
 	Modal bool `json:"modal,omitzero"`
 	// Head is the title row.
 	Head Rich `json:"head,omitzero"`
+	// Icon is the head icon.
+	Icon IconName `json:"icon,omitzero"`
+	// Meta is drawn muted after the head text.
+	Meta Rich `json:"meta,omitzero"`
+	// End is drawn at the head's end (child "end").
+	End tern.Element `json:"-"`
+	// Foot is drawn in a footer bar under the body: the sheet's buttons
+	// (child "foot").
+	Foot tern.Element `json:"-"`
 	// Children are drawn in order.
 	Children []tern.Element `json:"-"`
 }
@@ -96,4 +105,6 @@ func (a Anchor) IsZero() bool { return a.v == nil }
 func (a Anchor) MarshalJSON() ([]byte, error) { return tern.Marshal(a.v) }
 
 // Node builds the overlay.
-func (o Overlay) Node() tern.Node { return Build(tern.KindOverlay, o, o.Children) }
+func (o Overlay) Node() tern.Node {
+	return slotted(Build(tern.KindOverlay, o, o.Children), "end", o.End, "foot", o.Foot)
+}

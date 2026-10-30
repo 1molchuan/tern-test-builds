@@ -7,6 +7,11 @@ your code only says what is on screen. This part of the book documents
 every kind: its props, how it behaves, the events it sends, and the
 elements and classes a style sheet can target.
 
+**Before you build a view, read [Designing Views](../guides/design.md):**
+which kind to reach for, the sans face for apps, buttons, selectable tables,
+panel heads, the four states, and what not to do. Views that follow it look
+like Tern's own without CSS.
+
 ```lua
 type Node = {
 	k: string,               -- the kind
@@ -54,7 +59,7 @@ these pages describe is in [Styling Views](../styles/index.md).
 | --- | --- | --- | --- | --- |
 | `col` | [Layout](layout.md#col) | `col`, `lines` | in order | A vertical stack |
 | `row` | [Layout](layout.md#row) | `row` | in order | A horizontal flex row |
-| `card` | [Layout](layout.md#card) | `card`, `diagnostic` | placed by the card | A rounded card with a header and a body, optionally folding |
+| `card` | [Layout](layout.md#card) | `card`, `diagnostic` | placed by the card | A panel: a head with icon, meta and controls over a body, optionally folding |
 | `section` | [Layout](layout.md#section) | `section` | placed by the section | A lighter disclosure group with no ring |
 | `rule` | [Layout](layout.md#rule) | `rule` | none | A divider hairline, optionally labeled |
 | `spacer` | [Layout](layout.md#spacer) | `node` | none | Vertical space |
@@ -66,7 +71,8 @@ these pages describe is in [Styling Views](../styles/index.md).
 | `rows` | [Text and Code](text.md#rows) | `node` | none | Pre-rendered ANSI rows (migration fallback) |
 | `math` | [Text and Code](text.md#math) | `node` | none | TeX math |
 | `kv` | [Data](data.md#kv) | `kv` | none | An aligned key/value list |
-| `table` | [Data](data.md#table) | `table` | none | A table with priority-hidden columns and meter cells |
+| `stats` | [Data](data.md#stats) | `stats` | none | A well of stat tiles: label, value, sub line |
+| `table` | [Data](data.md#table) | `table` | none | A table with priority-hidden columns, selectable rows and text, badge, button, sparkline and meter cells |
 | `tree` | [Data](data.md#tree) | `tree`, `parse.json_tree` | none | A disclosure tree |
 | `json` | [Data](data.md#json) | `node` | none | A JSON value as a foldable tree |
 | `badge` | [Data](data.md#badge) | `badge` | none | A pill chip |
@@ -76,7 +82,7 @@ these pages describe is in [Styling Views](../styles/index.md).
 | `media` | [Data](data.md#media) | `node` | none | A file by path (or git revision) in Tern's media viewer |
 | `list` | [Lists, Tabs and Pickers](lists.md#list) | `list` | its `item`s | A selectable list |
 | `item` | [Lists, Tabs and Pickers](lists.md#item) | `list` | none | One list row |
-| `tabs` | [Lists, Tabs and Pickers](lists.md#tabs) | `node` | none | A tab strip |
+| `tabs` | [Lists, Tabs and Pickers](lists.md#tabs) | `node` | none | A tab strip, underlined or segmented |
 | `picker` | [Lists, Tabs and Pickers](lists.md#picker) | `node` | the preview | A searchable picker sheet |
 | `spinner` | [Progress and Motion](motion.md#spinner) | `node` | none | An activity indicator |
 | `shimmer` | [Progress and Motion](motion.md#shimmer) | `node` | none | A shimmering label |
@@ -86,12 +92,13 @@ these pages describe is in [Styling Views](../styles/index.md).
 | `meter` | [Progress and Motion](motion.md#meter) | `meter`, `test_summary` | none | A value as a bar, ring or grid |
 | `chart` | [Progress and Motion](motion.md#chart) | `bars`, `spark` | none | Bars, a sparkline or a heatmap |
 | `effort` | [Progress and Motion](motion.md#effort) | `node` | none | A thinking-effort glyph |
-| `editor` | [Inputs](input.md#editor) | `node` | none | A multi-line text field with a caret |
-| `input` | [Inputs](input.md#input) | `node` | none | A single-line text field |
+| `editor` | [Inputs and Buttons](input.md#editor) | `node` | none | A multi-line text field with a caret |
+| `input` | [Inputs and Buttons](input.md#input) | `node` | none | A single-line text field |
+| `button` | [Inputs and Buttons](input.md#button) | `button` | none | A button: label, icon, keycaps, variant and size |
 | `status` | [Bars, Toasts and Overlays](chrome.md#status) | `node` | its `seg`s | A status bar strip |
 | `seg` | [Bars, Toasts and Overlays](chrome.md#seg) | `node` | in order, between its icon and text | A status bar segment |
 | `toast` | [Bars, Toasts and Overlays](chrome.md#toast) | `node` | none | A transient notice |
-| `overlay` | [Bars, Toasts and Overlays](chrome.md#overlay) | `node` | in order | A floating panel or sheet in `layer` |
+| `overlay` | [Bars, Toasts and Overlays](chrome.md#overlay) | `node` | placed by the overlay | A floating panel or sheet in `layer`, with a head and a footer bar |
 | `tool` | [Tool, Agent and Task Kinds](work.md#tool) | `node` | placed by the tool | One coding-agent tool call |
 | `agent` | [Tool, Agent and Task Kinds](work.md#agent) | `node` | placed by the agent | One subagent row |
 | `checklist` | [Tool, Agent and Task Kinds](work.md#checklist) | `node` | none | A todo list |
@@ -121,7 +128,7 @@ These work on every kind, in addition to the kind's own props.
 | `tone` | `neutral`, `accent`, `info`, `success`, `warning`, `error`, `pending`, `muted`, `user` | The semantic color of the node's chrome (a card's ring, a badge's pill, a spinner, a progress fill, a list row's icon). Exposed as `data-tone`, which sets the tone color `--tc` on the element; other values are ignored |
 | `hidden` | boolean | Keeps the node mounted but not laid out (class `sf-hidden`, `display: none`). Cheaper than removing and adding it again |
 | `mark` | `pick`, `drop` | Transient selection drawn over the node without restyling it, exposed as `data-mark`: `pick` draws an accent bar at the node's left, `drop` dims it. Other strings only set the attribute |
-| `actions` | `{click?, dblclick?, menu?}` | What a pointer does: `menu` lists the actions a right-click offers, followed by Copy when you don't list `copy`. See [Actions and events](../guides/views.md#actions-and-events). A node with a click or double-click action gets class `sf-act` |
+| `actions` | `{click?, dblclick?, menu?}` | What a pointer does: `menu` lists the actions a right-click offers, followed by Copy when you don't list `copy`. See [Actions and events](../guides/views.md#actions-and-events). A node with a click or double-click action gets class `sf-act` and the pointing-hand cursor |
 | `title` | string | A tooltip |
 | `hovercard` | node tree `{k, p?, c?}` | A richer tooltip: a floating glass card drawn from an id-less node tree (any kind, usually a `col`; `id`/`key` inside are ignored). It opens when the pointer rests on the node (about 350 ms, 200 ms when a tooltip or card was just showing), below the node (above when there is no room), kept inside the pane. It stays open while the pointer is over the node or the card and closes on leave (after a 150 ms grace), press, key or scroll. While open it replaces the `title` tooltip. A card that is one `md` is a read-only preview of text: 640 px wide, and the pointer passes through it, so it stays open only over the node and moving onto another node with a card under it switches cards. Set a new tree to update it (Tern diffs it, keeping unchanged parts); `null` removes it. The card's nodes are not addressable by ops. An older Tern ignores it and shows the `title`. The same card can sit on part of a node: a [`code`](text.md#code) element's `folds[].hovercard` opens over that folded row |
 | `aria` | string | The accessible name of a node that shows no text (`aria-label`). It replaces the name a kind gives itself (a `kbd`'s spoken keys) |
