@@ -152,6 +152,60 @@ pub fn badge(t: impl Into<String>, tone: &str) -> Node {
 	node("badge", props([("text", Value::String(t.into())), ("tone", tone.into())]), Vec::new())
 }
 
+/// A push button labeled `text`.
+///
+/// It sends `{"ev":"action","act":"click"}` unless `actions.click` names
+/// another act. Set `icon`, `keys`, `variant`
+/// (`default`|`primary`|`quiet`|`danger`), `size` (`md`|`sm`), `on`,
+/// `disabled` and `busy` with [`NodeExt::prop`].
+pub fn button(text: impl Into<String>) -> Node {
+	node("button", props([("text", Value::String(text.into()))]), Vec::new())
+}
+
+/// One tile of [`stats`].
+#[derive(Clone, Debug, Default)]
+pub struct Stat {
+	/// What is counted.
+	pub label: Vec<Span>,
+	/// The figure, drawn large.
+	pub value: Vec<Span>,
+	/// A line under it (none when empty).
+	pub sub:   Vec<Span>,
+	/// The value's tone (none when empty).
+	pub tone:  String,
+	/// Tooltip (none when empty).
+	pub title: String,
+}
+
+/// A well of stat tiles side by side.
+pub fn stats(items: Vec<Stat>) -> Node {
+	let items = items
+		.into_iter()
+		.map(|s| {
+			let nonempty = |v: Value| {
+				if v.as_str() == Some("") {
+					Value::Null
+				} else {
+					v
+				}
+			};
+			let sub = if s.sub.is_empty() {
+				Value::Null
+			} else {
+				Value::Array(s.sub)
+			};
+			Value::Object(props([
+				("label", Value::Array(s.label)),
+				("value", Value::Array(s.value)),
+				("sub", sub),
+				("tone", nonempty(s.tone.into())),
+				("title", nonempty(s.title.into())),
+			]))
+		})
+		.collect();
+	node("stats", props([("items", Value::Array(items))]), Vec::new())
+}
+
 /// An aligned key/value list.
 pub fn kv(items: Vec<(Vec<Span>, Vec<Span>)>) -> Node {
 	let items = items
@@ -222,6 +276,8 @@ pub struct Col {
 	pub grow:     f32,
 	/// Where cells that don't fit are cut.
 	pub truncate: Truncate,
+	/// Cells in the mono face (machine strings in a sans surface).
+	pub mono:     bool,
 }
 
 impl Col {
@@ -232,8 +288,10 @@ impl Col {
 	}
 }
 
-/// A table cell: spans (any `Vec<Span>` converts), or a thin bar
-/// ([`meter_cell`], [`meter_parts_cell`]).
+/// A table cell: spans (any `Vec<Span>` converts), a thin bar
+/// ([`meter_cell`], [`meter_parts_cell`]), text after a mark
+/// ([`text_cell`]), a pill ([`badge_cell`]), a small button
+/// ([`button_cell`]) or a sparkline ([`spark_cell`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cell(Value);
 
@@ -243,14 +301,136 @@ impl From<Vec<Span>> for Cell {
 	}
 }
 
+/// The keys of the cell objects whose fields sit one level down.
+const CELL_SHAPES: [&str; 4] = ["meter", "badge", "button", "spark"];
+
 impl Cell {
-	/// This meter cell's fill in tone `t` (no effect on span cells).
-	#[must_use]
-	pub fn tone(mut self, t: &str) -> Self {
-		if let Some(m) = self.0.get_mut("meter").and_then(Value::as_object_mut) {
-			m.insert("tone".into(), t.into());
+	/// The object this cell's fields go in: a meter's, badge's, button's or
+	/// spark's inner object, a text cell itself; `None` for span cells.
+	fn fields(&mut self) -> Option<&mut Map<String, Value>> {
+		let o = self.0.as_object_mut()?;
+		match CELL_SHAPES.iter().find(|k| o.contains_key(**k)) {
+			Some(k) => o.get_mut(*k)?.as_object_mut(),
+			None => Some(o),
+		}
+	}
+
+	/// Sets field `k` of a cell with fields ([`Cell::fields`]); span cells
+	/// stay as they are.
+	fn with(mut self, k: &str, v: impl Into<Value>) -> Self {
+		if let Some(f) = self.fields() {
+			f.insert(k.into(), v.into());
 		}
 		self
+	}
+
+	/// The tone of this cell's meter fill, badge, sparkline or text cell's
+	/// icon (no effect on span cells).
+	#[must_use]
+	pub fn tone(self, t: &str) -> Self {
+		self.with("tone", t)
+	}
+
+	/// This cell's tooltip (no effect on span cells).
+	#[must_use]
+	pub fn title(self, t: impl Into<String>) -> Self {
+		self.with("title", t.into())
+	}
+
+	/// A named icon before a text cell's text, or a button cell's label.
+	#[must_use]
+	pub fn icon(self, name: &str) -> Self {
+		self.with("icon", name)
+	}
+
+	/// A status dot in tone `t` before a text cell's text (wins over its
+	/// icon).
+	#[must_use]
+	pub fn dot(self, t: &str) -> Self {
+		self.with("dot", t)
+	}
+
+	/// A button cell's variant: `default`, `primary`, `quiet` or `danger`.
+	#[must_use]
+	pub fn variant(self, v: &str) -> Self {
+		self.with("variant", v)
+	}
+
+	/// Keycaps drawn after a button cell's label.
+	#[must_use]
+	pub fn keys(self, keys: &[&str]) -> Self {
+		self.with("keys", keys.to_vec())
+	}
+
+	/// The domain a spark cell's values are drawn over (default 0 to the
+	/// largest value).
+	#[must_use]
+	pub fn range(mut self, min: Option<f64>, max: Option<f64>) -> Self {
+		for (k, v) in [("min", min), ("max", max)] {
+			if let Some(v) = v {
+				self = self.with(k, v);
+			}
+		}
+		self
+	}
+
+	/// A dimmed, inert button cell; a non-empty `reason` is its tooltip.
+	#[must_use]
+	pub fn disabled(self, reason: &str) -> Self {
+		if reason.is_empty() {
+			self.with("disabled", true)
+		} else {
+			self.with("disabled", reason)
+		}
+	}
+}
+
+/// A text cell: `text` after an optional status dot or icon ([`Cell::dot`],
+/// [`Cell::icon`], [`Cell::tone`]).
+pub fn text_cell(text: Vec<Span>) -> Cell {
+	Cell(json!({ "text": text }))
+}
+
+/// A badge cell: the `badge` look, in tone `tone` (`""` for none).
+pub fn badge_cell(text: impl Into<String>, tone: &str) -> Cell {
+	let mut b = props([("text", Value::String(text.into()))]);
+	if !tone.is_empty() {
+		b.insert("tone".into(), tone.into());
+	}
+	Cell(json!({ "badge": b }))
+}
+
+/// A button cell labeled `text`: a click sends `act` for its row, without
+/// selecting it ([`Cell::variant`], [`Cell::icon`], [`Cell::keys`],
+/// [`Cell::disabled`]).
+pub fn button_cell(text: impl Into<String>, act: &str) -> Cell {
+	Cell(json!({ "button": { "text": text.into(), "act": act } }))
+}
+
+/// A sparkline cell of `values`, from 0 to the largest ([`Cell::tone`]).
+pub fn spark_cell(values: &[f64]) -> Cell {
+	Cell(json!({ "spark": { "values": values } }))
+}
+
+/// A table row with an id the program's events name ([`table_rows`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Row {
+	/// Row id (`item` of its `select`, `activate` and `action` events).
+	pub id:       String,
+	/// Its cells, one per column in order.
+	pub cells:    Vec<Cell>,
+	/// Dimmed and inert: `Some("")`, or `Some(reason)` shown as its tooltip.
+	pub disabled: Option<String>,
+	/// Right-click actions (each an `action` event naming the row).
+	pub menu:     Vec<String>,
+	/// Its tooltip.
+	pub title:    Option<String>,
+}
+
+impl Row {
+	/// Row `id` of `cells`.
+	pub fn new<C: Into<Cell>>(id: impl Into<String>, cells: Vec<C>) -> Self {
+		Self { id: id.into(), cells: cells.into_iter().map(Into::into).collect(), ..Self::default() }
 	}
 }
 
@@ -280,26 +460,57 @@ pub fn table<C: Into<Cell>>(cols: Vec<Col>, rows: Vec<Vec<C>>) -> Node {
 	let rows = rows
 		.into_iter()
 		.enumerate()
-		.map(|(i, cells)| {
+		.map(|(i, cells)| Row::new(format!("r{i}"), cells))
+		.collect();
+	table_rows(cols, rows)
+}
+
+/// A table of `rows` with their own ids and row fields; `rows[i].cells[j]`
+/// is the cell of `cols[j]`. Set `selectable`, `selected` and `empty` with
+/// [`NodeExt::prop`].
+pub fn table_rows(cols: Vec<Col>, rows: Vec<Row>) -> Node {
+	let rows = rows
+		.into_iter()
+		.map(|row| {
 			let cells: Map<String, Value> = cols
 				.iter()
-				.zip(cells)
-				.map(|(c, cell)| (c.id.to_owned(), cell.into().0))
+				.zip(row.cells)
+				.map(|(c, cell)| (c.id.to_owned(), cell.0))
 				.collect();
-			json!({ "id": format!("r{i}"), "cells": cells })
+			let mut out = props([("id", Value::String(row.id)), ("cells", Value::Object(cells))]);
+			match row.disabled {
+				Some(reason) if reason.is_empty() => {
+					out.insert("disabled".into(), true.into());
+				},
+				Some(reason) => {
+					out.insert("disabled".into(), reason.into());
+				},
+				None => {},
+			}
+			if !row.menu.is_empty() {
+				out.insert("menu".into(), row.menu.into());
+			}
+			if let Some(title) = row.title {
+				out.insert("title".into(), title.into());
+			}
+			Value::Object(out)
 		})
 		.collect();
 	let cols = cols
 		.iter()
 		.map(|c| {
-			json!({
+			let mut col = json!({
 				"id": c.id,
 				"head": c.head,
 				"align": c.align.as_str(),
 				"truncate": c.truncate.as_str(),
 				"priority": c.priority,
 				"grow": c.grow,
-			})
+			});
+			if c.mono {
+				col["mono"] = true.into();
+			}
+			col
 		})
 		.collect();
 	node("table", props([("cols", Value::Array(cols)), ("rows", Value::Array(rows))]), Vec::new())
