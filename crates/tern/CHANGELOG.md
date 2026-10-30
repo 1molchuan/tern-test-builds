@@ -53,6 +53,14 @@ versions (`src/changelog.rs`).
 
 - Scrollbars no longer draw under the cards they scroll past, such as in plugin and program views
 
+#### omp & agent chats
+
+- A folded composer's session name no longer runs under a long usage figure; it ends in … before it
+
+#### iOS & Android
+
+- Notices over an omp chat stay a small pill under the top bar instead of stretching down to the composer
+
 ## 0.9.8
 
 ### Added
