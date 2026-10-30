@@ -10,6 +10,11 @@
 //! that are not pure translations open a new coordinate space; translations
 //! fold into origins.
 //!
+//! A scroll container's overlay scrollbar paints over everything it
+//! scrolls, as in browsers: after its in-flow descendants, or, when it is
+//! no stacking context, right after the last of its positioned and stacked
+//! descendants that paint later (`z-index` ≥ 0).
+//!
 //! Items point into a geometry arena. [`Plan::build`] records every
 //! geometry computation and its inputs, so [`Plan::replay`] can redo only
 //! changed computations and their users without re-deciding the order:
@@ -124,15 +129,17 @@ pub enum Item {
 		geo:  u32,
 		/// How many items right after this one paint the box's in-flow
 		/// descendants and scrollbars, all in its coordinate space (its
-		/// positioned descendants and stacking contexts paint elsewhere):
-		/// skipping them with it skips the box's subtree there. `0` for a
-		/// stacking context's root.
+		/// positioned descendants and stacking contexts paint elsewhere, and
+		/// so does its scrollbar when it paints over them): skipping them with
+		/// it skips the box's subtree there. `0` for a stacking context's
+		/// root.
 		run:  u32,
 		/// A stacking context's root whose opacity folds into its background
 		/// color instead of a layer of its own ([`folds`]).
 		fold: bool,
 	},
-	/// Overlay scrollbar of a scroll container (above its content).
+	/// Overlay scrollbar of a scroll container, over everything it scrolls
+	/// (see the module docs).
 	Scrollbar {
 		/// The scroll container.
 		node: NodeId,
@@ -274,16 +281,28 @@ impl Sig {
 	}
 }
 
-/// A positioned box or stacking context a walk deferred to its context's
-/// lists, in walk (tree) order: what copying a box's part re-lists.
+/// A positioned box, stacking context or scrollbar a walk deferred to its
+/// context's lists, in walk (tree) order: what copying a box's part
+/// re-lists.
 #[derive(Clone, Copy, Debug)]
 struct Esc {
-	/// The box or context root.
-	node:    NodeId,
-	/// A context's `z-index` (`0` for a positioned box).
-	z:       i32,
-	/// Whether it is a stacking context.
-	context: bool,
+	/// The box, context root or scroll container.
+	node: NodeId,
+	/// Its `z-index` among the lists ([`Entry::z`]).
+	z:    i32,
+	/// What it paints.
+	kind: Deferred,
+}
+
+/// What a deferred [`Esc`] paints.
+#[derive(Clone, Copy, Debug)]
+enum Deferred {
+	/// A stacking context ([`Entry::Context`]).
+	Context,
+	/// A positioned `z-index: auto` box ([`Entry::Positioned`]).
+	Positioned,
+	/// A scroll container's overlay scrollbar ([`Entry::Scrollbar`]).
+	Scrollbar,
 }
 
 /// The arena entries a node's walk fills ([`NONE`] for those it never
@@ -404,6 +423,20 @@ enum Entry {
 	Context { node: NodeId, geo: u32, z: i32, reuse: bool },
 	/// Positioned `z-index: auto` box `node` with its in-flow descendants.
 	Positioned { node: NodeId, items: Vec<Item> },
+	/// The overlay scrollbar of scroll container `node` (geometry `geo`, no
+	/// stacking context), listed right after its last descendant entry of
+	/// `z-index` ≥ 0, at the highest `z` among them.
+	Scrollbar { node: NodeId, geo: u32, z: i32 },
+}
+
+impl Entry {
+	/// Where it sorts among its list (`0` for a positioned box).
+	const fn z(&self) -> i32 {
+		match *self {
+			Self::Context { z, .. } | Self::Scrollbar { z, .. } => z,
+			Self::Positioned { .. } => 0,
+		}
+	}
 }
 
 /// Where in-flow items of the current walk go.
@@ -1575,14 +1608,8 @@ impl Plan {
 		for &c in box_children(doc, node) {
 			self.collect(doc, c, geo, clip, &mut lists, Target::Flow, base);
 		}
-		lists.neg.sort_by_key(|e| match e {
-			Entry::Context { z, .. } => *z,
-			Entry::Positioned { .. } => 0,
-		});
-		lists.pos.sort_by_key(|e| match e {
-			Entry::Context { z, .. } => *z,
-			Entry::Positioned { .. } => 0,
-		});
+		lists.neg.sort_by_key(Entry::z);
+		lists.pos.sort_by_key(Entry::z);
 		self.emit(doc, &mut lists.neg);
 		rec.flow = index(self.items.len()) - items;
 		self.items.append(&mut lists.flow);
@@ -1629,7 +1656,31 @@ impl Plan {
 					self.items.append(&mut items);
 					self.vecs.push(items);
 				},
+				Entry::Scrollbar { node, geo, .. } => self.items.push(Item::Scrollbar { node, geo }),
 			}
+		}
+	}
+
+	/// Paints the overlay scrollbar of box `node` (geometry `geo`, no
+	/// stacking context), whose walk deferred the entries from `from` on:
+	/// right after the last of them that paints over its in-flow content
+	/// (`z-index` ≥ 0), or else at the end of its run in `target`.
+	fn bar(&mut self, lists: &mut Lists, target: Target, node: NodeId, geo: u32, from: u32) {
+		let over = self.escapes[from as usize..]
+			.iter()
+			.map(|e| e.z)
+			.filter(|&z| z >= 0)
+			.max();
+		match over {
+			// Stable sorting keeps it after the entries of the same `z` listed
+			// before it, its descendants among them.
+			Some(z) => {
+				self
+					.escapes
+					.push(Esc { node, z, kind: Deferred::Scrollbar });
+				lists.list(z, Entry::Scrollbar { node, geo, z });
+			},
+			None => Self::target(lists, target).push(Item::Scrollbar { node, geo }),
 		}
 	}
 
@@ -1639,7 +1690,9 @@ impl Plan {
 			Target::Flow => &mut lists.flow,
 			Target::Positioned(i) => match &mut lists.zero[i] {
 				Entry::Positioned { items, .. } => items,
-				Entry::Context { .. } => unreachable!("a positioned target names a positioned entry"),
+				Entry::Context { .. } | Entry::Scrollbar { .. } => {
+					unreachable!("a positioned target names a positioned entry")
+				},
 			},
 		}
 	}
@@ -1692,7 +1745,7 @@ impl Plan {
 			let geo = self.place(doc, node, &look, parent, clip, &mut rec.slots);
 			self.recs.insert(node, rec);
 			let z = look.z;
-			self.escapes.push(Esc { node, z, context: true });
+			self.escapes.push(Esc { node, z, kind: Deferred::Context });
 			lists.list(z, Entry::Context { node, geo, z, reuse });
 			return;
 		}
@@ -1737,7 +1790,9 @@ impl Plan {
 		rec.by_node = geo;
 		self.recs.insert(node, rec);
 		let target = if look.positioned {
-			self.escapes.push(Esc { node, z: 0, context: false });
+			self
+				.escapes
+				.push(Esc { node, z: 0, kind: Deferred::Positioned });
 			let mut items = self.vecs.pop().unwrap_or_default();
 			items.clear();
 			lists.zero.push(Entry::Positioned { node, items });
@@ -1749,13 +1804,14 @@ impl Plan {
 		Self::target(lists, target).push(Item::Box { node, geo, run: 0, fold: false });
 		let clip = self.child_clip(doc, node, &look, geo, &mut rec.slots);
 		let children = Base { at, step, esc, old };
+		let inner = index(self.escapes.len());
 		for &c in box_children(doc, node) {
 			self.collect(doc, c, geo, clip, lists, target, children);
 		}
-		let items = Self::target(lists, target);
 		if self.scrollbar(node, n, &look) {
-			items.push(Item::Scrollbar { node, geo });
+			self.bar(lists, target, node, geo, inner);
 		}
+		let items = Self::target(lists, target);
 		let len = index(items.len());
 		if let Item::Box { run, .. } = &mut items[at as usize] {
 			*run = len - at - 1;
@@ -1784,17 +1840,17 @@ impl Plan {
 			let esc = self.old_escapes[at as usize];
 			self.escapes.push(esc);
 			let rec = self.recs.get(esc.node).expect("deferred nodes were walked");
-			let (place, start, len) = (rec.slots.place, items + rec.items, rec.len);
-			if esc.context {
-				let entry = Entry::Context { node: esc.node, geo: place, z: esc.z, reuse: true };
-				lists.list(esc.z, entry);
-			} else {
-				let mut part = self.vecs.pop().unwrap_or_default();
-				part.clear();
-				part.extend_from_slice(&self.old_items[start as usize..(start + len) as usize]);
-				lists
-					.zero
-					.push(Entry::Positioned { node: esc.node, items: part });
+			let (node, geo, z) = (esc.node, rec.slots.place, esc.z);
+			match esc.kind {
+				Deferred::Context => lists.list(z, Entry::Context { node, geo, z, reuse: true }),
+				Deferred::Scrollbar => lists.list(z, Entry::Scrollbar { node, geo, z }),
+				Deferred::Positioned => {
+					let (start, len) = (items + rec.items, rec.len);
+					let mut part = self.vecs.pop().unwrap_or_default();
+					part.clear();
+					part.extend_from_slice(&self.old_items[start as usize..(start + len) as usize]);
+					lists.zero.push(Entry::Positioned { node, items: part });
+				},
 			}
 		}
 	}
@@ -2196,6 +2252,77 @@ mod tests {
 		doc.update(4.0);
 		assert!(!shown(&doc), "shrinking content removes the scrollbar");
 		assert_eq!(doc.node(port).scroll[1], 0.0, "scroll is clamped");
+		same_geometry_and_hits(&doc);
+	}
+
+	/// An overlay scrollbar paints over what scrolls under it. Positioned
+	/// and stacked descendants paint after a scroller's in-flow content, so a
+	/// scroller that is no stacking context paints its bar after the last of
+	/// them; a later positioned sibling still paints over it.
+	#[test]
+	fn overlay_scrollbars_paint_over_positioned_descendants() {
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0}
+			.port{height:100px;overflow:auto}
+			.port.rel{position:relative}
+			.line{height:80px}
+			.card{position:relative}
+			.lift{z-index:2}
+			.after{position:relative;height:10px}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let el = |doc: &mut Document, parent: NodeId, classes: &[&str]| {
+			let n = doc.create(Tag::Div);
+			for class in classes {
+				doc.add_class(n, class);
+			}
+			doc.append(parent, n);
+			n
+		};
+		let body = doc.body();
+		let port = el(&mut doc, body, &["port"]);
+		let cards = [0, 1].map(|_| el(&mut doc, port, &["line", "card"]));
+		let after = el(&mut doc, body, &["after"]);
+		// Where the box (or, with `bar`, the scrollbar) of `node` paints.
+		let at = |doc: &Document, node: NodeId, bar: bool| {
+			crate::paint::plan(doc)
+				.items
+				.iter()
+				.position(|item| match *item {
+					Item::Box { node: n, .. } => !bar && n == node,
+					Item::Scrollbar { node: n, .. } => bar && n == node,
+					_ => false,
+				})
+				.expect("it paints")
+		};
+		doc.update(0.0);
+		cached(&doc);
+		assert!(at(&doc, port, true) > at(&doc, cards[1], false), "over the positioned cards");
+		assert!(at(&doc, port, true) < at(&doc, after, false), "under a later sibling");
+
+		// A stacked card with a positive z-index paints after every `auto` one.
+		doc.toggle_class(cards[0], "lift", true);
+		doc.update(1.0);
+		cached(&doc);
+		assert!(at(&doc, port, true) > at(&doc, cards[0], false), "over the lifted card");
+		assert!(at(&doc, port, true) > at(&doc, after, false), "after what the card lifts past");
+
+		// A positioned scroller paints its bar past its descendants as well.
+		doc.toggle_class(port, "rel", true);
+		doc.update(2.0);
+		cached(&doc);
+		assert!(at(&doc, port, true) > at(&doc, cards[0], false), "positioned scroller");
+
+		// With in-flow content only, the bar ends the scroller's own run.
+		doc.toggle_class(cards[0], "lift", false);
+		for card in cards {
+			doc.toggle_class(card, "card", false);
+		}
+		doc.update(3.0);
+		cached(&doc);
+		assert_eq!(at(&doc, port, true), at(&doc, cards[1], false) + 1, "right after its content");
 		same_geometry_and_hits(&doc);
 	}
 
