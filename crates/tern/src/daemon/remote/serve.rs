@@ -684,8 +684,8 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		if let Some(url) = &relay_url {
 			eprintln!(
 				"tern remote serve: clients connect to UDP {port} here (the LAN, a public address, a \
-				 tailnet; SSH and TCP tunnels don't carry it) or, with no inbound UDP, to \
-				 [user@]{id} through the relay {url}"
+				 tailnet; SSH and TCP tunnels don't carry it) or, with no inbound UDP, to [user@]{id} \
+				 through the relay {url}"
 			);
 		} else {
 			eprintln!(
@@ -2439,10 +2439,7 @@ mod tests {
 		assert!(parse(&args(&["--relay", "not a url"])).is_err());
 		// The flags of the transport the relay replaced are unknown now.
 		for gone in ["--pkarr", "--no-iroh"] {
-			assert_eq!(
-				parse(&args(&[gone, "none"])).err(),
-				Some(format!("unknown argument {gone}"))
-			);
+			assert_eq!(parse(&args(&[gone, "none"])).err(), Some(format!("unknown argument {gone}")));
 		}
 		// `--relay-ca` pins a certificate, DER or PEM, for the relay.
 		use stencil_encoding::base64::{Engine as _, STANDARD};
@@ -2457,10 +2454,8 @@ mod tests {
 			.map(|line| std::str::from_utf8(line).expect("base64"))
 			.collect();
 		let pem_path = dir.path().join("relay.pem");
-		let pem = format!(
-			"-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
-			lines.join("\n")
-		);
+		let pem =
+			format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n", lines.join("\n"));
 		std::fs::write(&pem_path, pem).expect("write the PEM");
 		let junk_path = dir.path().join("junk.der");
 		std::fs::write(&junk_path, [0x30, 0x03, 0x02, 0x01, 0x00]).expect("write the junk");

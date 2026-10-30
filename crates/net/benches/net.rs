@@ -38,8 +38,7 @@ fn runtime() -> Runtime {
 fn cold_connect(c: &mut Criterion) {
 	let runtime = runtime();
 	let (server, way) = runtime.block_on(async {
-		let server =
-			support::node(vec![BENCH], Arc::new(StaticBook::default()), Arc::new(AllowAll));
+		let server = support::node(vec![BENCH], Arc::new(StaticBook::default()), Arc::new(AllowAll));
 		support::serve(
 			server
 				.listen(BENCH, ProtocolOpts::default())

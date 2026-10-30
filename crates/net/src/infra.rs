@@ -38,10 +38,7 @@ pub enum ProxyMode {
 impl Infra {
 	/// Stencil's relay ([`RELAY`]), through the environment's proxy.
 	pub fn stencil() -> Self {
-		Self {
-			relay: Url::parse(RELAY).ok().map(RelayTarget::new),
-			proxy: ProxyMode::Environment,
-		}
+		Self { relay: Url::parse(RELAY).ok().map(RelayTarget::new), proxy: ProxyMode::Environment }
 	}
 
 	/// No relay: direct ways only.
@@ -134,10 +131,7 @@ const PROXY_NAMES: [&str; 8] = [
 ];
 
 /// [`proxy_for`] with the environment variables `var` gives.
-fn proxy_in(
-	target: &Url,
-	var: impl Fn(&str) -> Option<String>,
-) -> Result<Option<Url>, ProxyError> {
+fn proxy_in(target: &Url, var: impl Fn(&str) -> Option<String>) -> Result<Option<Url>, ProxyError> {
 	// The first of the pair that is set counts, even blank (none then).
 	let first = |names: [&'static str; 2]| {
 		names
@@ -281,10 +275,10 @@ mod tests {
 		// The relay link cannot use a SOCKS proxy: said, credentials left out.
 		let socks =
 			proxy(relay, &[("ALL_PROXY", "socks5://me:secret@corp:1080")]).expect_err("socks");
-		assert_eq!(
-			socks,
-			ProxyError::Scheme { var: "ALL_PROXY", proxy: String::from("socks5://corp:1080") }
-		);
+		assert_eq!(socks, ProxyError::Scheme {
+			var:   "ALL_PROXY",
+			proxy: String::from("socks5://corp:1080"),
+		});
 	}
 
 	/// Stencil's infrastructure names its relay, trusted through the OS

@@ -1313,9 +1313,8 @@ fn user_next(account: &Account) {
 	println!(
 		"Windows Firewall may block inbound UDP {port}: clients then reach it through the relay by \
 		 its endpoint id. To let them in directly, allow the port from an administrator's \
-		 terminal:\n  \
-		 netsh advfirewall firewall add rule name=\"Tern remote\" dir=in action=allow protocol=UDP \
-		 localport={port}",
+		 terminal:\n  netsh advfirewall firewall add rule name=\"Tern remote\" dir=in action=allow \
+		 protocol=UDP localport={port}",
 		port = super::DEFAULT_PORT
 	);
 	println!("Later, `tern remote update` brings it to the newest build.");

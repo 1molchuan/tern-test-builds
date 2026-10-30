@@ -33,8 +33,8 @@ use std::{
 
 pub use link::RelayLink;
 use mux::Mux;
-use rustls::pki_types::CertificateDer;
 pub use proto::ProtoError;
+use rustls::pki_types::CertificateDer;
 use url::Url;
 
 use crate::{
@@ -76,7 +76,10 @@ impl RelayIdentity {
 
 	/// The identity of the Ed25519 `seed`.
 	fn from_seed(seed: &[u8; 32]) -> Self {
-		Self { signing: ed25519_dalek::SigningKey::from_bytes(seed), id: NodeId::from_seed(seed) }
+		Self {
+			signing: ed25519_dalek::SigningKey::from_bytes(seed),
+			id:      NodeId::from_seed(seed),
+		}
 	}
 
 	/// The node it proves.
@@ -216,7 +219,9 @@ pub enum RelayError {
 	},
 	/// The relay's certificate is not trusted: often a TLS-inspecting
 	/// proxy whose root is not installed in the OS trust store.
-	#[error("the relay's certificate is not trusted (a TLS-inspecting proxy without its root installed?)")]
+	#[error(
+		"the relay's certificate is not trusted (a TLS-inspecting proxy without its root installed?)"
+	)]
 	Untrusted(#[source] Arc<io::Error>),
 	/// The TLS handshake failed otherwise.
 	#[error("the TLS handshake with the relay failed")]
@@ -302,7 +307,8 @@ mod tests {
 		}
 		assert_ne!(synthetic(true, 1), synthetic(true, 2));
 		assert_ne!(synthetic(false, 1), synthetic(false, 2));
-		for real in ["192.168.1.69:8377", "[fd7a:115c:a1e0::5]:1", "[fd5e:7e1c:a1a8::1]:1", "[::1]:1"] {
+		for real in ["192.168.1.69:8377", "[fd7a:115c:a1e0::5]:1", "[fd5e:7e1c:a1a8::1]:1", "[::1]:1"]
+		{
 			let real: SocketAddr = real.parse().expect("address");
 			assert!(!is_relayed(real), "{real}");
 		}

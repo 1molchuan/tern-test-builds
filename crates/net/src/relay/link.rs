@@ -35,8 +35,7 @@ use url::Host;
 use super::{
 	RelayError, RelayIdentity, RelayTarget,
 	proto::{
-		self, AUTH_HEADER, EXPORTED, EXPORTER_LABEL, Frame, MAX_DATAGRAM, MAX_MESSAGE, PATH,
-		PROTOCOL,
+		self, AUTH_HEADER, EXPORTED, EXPORTER_LABEL, Frame, MAX_DATAGRAM, MAX_MESSAGE, PATH, PROTOCOL,
 	},
 	synthetic, ws,
 };
@@ -299,7 +298,13 @@ impl RelayLink {
 			.await
 			.is_ok_and(|up| up.is_ok());
 		if !up_now {
-			return Err(shared.last_error.lock().clone().unwrap_or(RelayError::Timeout(within)));
+			return Err(
+				shared
+					.last_error
+					.lock()
+					.clone()
+					.unwrap_or(RelayError::Timeout(within)),
+			);
 		}
 		let mut routed = shared.routed.subscribe();
 		let now = Instant::now();
@@ -317,12 +322,20 @@ impl RelayLink {
 			match tokio::time::timeout_at(deadline, routed.recv()).await {
 				Err(_) => return Err(RelayError::Timeout(within)),
 				Ok(Ok((answered, routed))) if answered == peer => {
-					return if routed { Ok(addr) } else { Err(RelayError::NoPeer(peer)) };
+					return if routed {
+						Ok(addr)
+					} else {
+						Err(RelayError::NoPeer(peer))
+					};
 				},
 				Ok(Ok(_)) => {},
 				Ok(Err(broadcast::error::RecvError::Lagged(_))) => {
 					let table = shared.table.lock();
-					if table.peers.get(&peer).is_some_and(|slot| slot.route.is_some()) {
+					if table
+						.peers
+						.get(&peer)
+						.is_some_and(|slot| slot.route.is_some())
+					{
 						return Ok(addr);
 					}
 				},
@@ -375,7 +388,9 @@ impl RelayLink {
 				slot.waiting.push(Bytes::copy_from_slice(datagram));
 			}
 		}
-		let ask = slot.asked.is_none_or(|asked| now.duration_since(asked) >= ASK_AGAIN);
+		let ask = slot
+			.asked
+			.is_none_or(|asked| now.duration_since(asked) >= ASK_AGAIN);
 		if ask {
 			slot.asked = Some(now);
 		}
@@ -409,9 +424,7 @@ impl Shared {
 			table
 				.peers
 				.iter_mut()
-				.filter(|(_, slot)| {
-					!slot.waiting.is_empty() || now.duration_since(slot.used) < RECENT
-				})
+				.filter(|(_, slot)| !slot.waiting.is_empty() || now.duration_since(slot.used) < RECENT)
 				.map(|(peer, slot)| {
 					slot.asked = Some(now);
 					*peer
@@ -534,7 +547,11 @@ async fn run(shared: Arc<Shared>) {
 				let ended = carry(&shared, link).await;
 				shared.went_down();
 				tracing::debug!(error = %ended, relay = %shared.target.url, "the relay link ended");
-				failures = if began.elapsed() < SHORT_LIVED { failures + 1 } else { 0 };
+				failures = if began.elapsed() < SHORT_LIVED {
+					failures + 1
+				} else {
+					0
+				};
 				let wait = redial_after(&ended, failures);
 				*shared.last_error.lock() = Some(ended);
 				wait
@@ -587,7 +604,11 @@ pub(super) async fn secure(
 			if proxy.scheme() != "http" {
 				return Err(RelayError::HttpsProxy { proxy: shown(&proxy) });
 			}
-			let at = dialable(proxy.host().ok_or_else(|| RelayError::BadUrl(proxy.clone()))?);
+			let at = dialable(
+				proxy
+					.host()
+					.ok_or_else(|| RelayError::BadUrl(proxy.clone()))?,
+			);
 			let mut tcp = tcp(&at, proxy.port_or_known_default().unwrap_or(80)).await?;
 			tunnel(&mut tcp, &authority).await?;
 			tcp
@@ -623,8 +644,7 @@ async fn dial(
 		.1
 		.export_keying_material([0u8; EXPORTED], EXPORTER_LABEL, None);
 	if let Ok(material) = material
-		&& let Ok(value) =
-			HeaderValue::from_str(&proto::exporter_proof(&shared.identity, &material))
+		&& let Ok(value) = HeaderValue::from_str(&proto::exporter_proof(&shared.identity, &material))
 	{
 		builder = builder
 			.add_header(HeaderName::from_static(AUTH_HEADER), value)
@@ -734,7 +754,10 @@ where
 async fn tcp(host: &str, port: u16) -> Result<TcpStream, RelayError> {
 	let tcp = TcpStream::connect((host, port))
 		.await
-		.map_err(|error| RelayError::Unreachable { at: format!("{host}:{port}"), error: Arc::new(error) })?;
+		.map_err(|error| RelayError::Unreachable {
+			at:    format!("{host}:{port}"),
+			error: Arc::new(error),
+		})?;
 	let _ = tcp.set_nodelay(true);
 	Ok(tcp)
 }
@@ -759,7 +782,9 @@ async fn tunnel(tcp: &mut TcpStream, authority: &str) -> Result<(), RelayError> 
 		.map_or_default(|line| String::from_utf8_lossy(line).trim().to_owned());
 	if status.is_empty() {
 		return Err(match sent {
-			Err(error) => RelayError::Unreachable { at: authority.to_owned(), error: Arc::new(error) },
+			Err(error) => {
+				RelayError::Unreachable { at: authority.to_owned(), error: Arc::new(error) }
+			},
 			Ok(()) => RelayError::Proxy { status: String::from("no answer") },
 		});
 	}
@@ -767,7 +792,11 @@ async fn tunnel(tcp: &mut TcpStream, authority: &str) -> Result<(), RelayError> 
 		.split_whitespace()
 		.nth(1)
 		.is_some_and(|code| code.starts_with('2'));
-	if accepted { Ok(()) } else { Err(RelayError::Proxy { status }) }
+	if accepted {
+		Ok(())
+	} else {
+		Err(RelayError::Proxy { status })
+	}
 }
 
 /// A TLS handshake's failure: [`RelayError::Untrusted`] when the relay's

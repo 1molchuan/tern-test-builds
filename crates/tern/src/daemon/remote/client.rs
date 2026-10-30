@@ -1,7 +1,7 @@
 //! A window's link to a remote session daemon: connect (directly, or
-//! through the relay to an endpoint id), authenticate, then pump the daemon protocol
-//! over QUIC on a thread of its own, reconnecting with backoff when the
-//! network goes (or the service restarts) and resyncing from fresh
+//! through the relay to an endpoint id), authenticate, then pump the daemon
+//! protocol over QUIC on a thread of its own, reconnecting with backoff when
+//! the network goes (or the service restarts) and resyncing from fresh
 //! snapshots.
 //!
 //! A host is its key: every authority `known_hosts` pins to the key of the
@@ -1149,10 +1149,7 @@ impl Link {
 			let leg = match spec.endpoint_id().map(NodeId) {
 				Some(id) if id.is_key() => Leg::Relay(id, config(vec![id.fingerprint()])?),
 				Some(_) if at == 0 => {
-					return Err(ConnectError::Protocol(format!(
-						"{}: no Ed25519 public key",
-						spec.host
-					)));
+					return Err(ConnectError::Protocol(format!("{}: no Ed25519 public key", spec.host)));
 				},
 				Some(_) => continue,
 				None => Leg::Direct(config(trusted.clone())?),

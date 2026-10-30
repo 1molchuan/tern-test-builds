@@ -60,8 +60,7 @@ async fn warm() -> Warm {
 /// `samples` cold connects to one served node, each from a fresh node (no
 /// pool, no session ticket): p50 and p99.
 async fn cold_connect(samples: usize) -> (Duration, Duration) {
-	let server =
-		support::node(vec![BENCH], Arc::new(StaticBook::default()), Arc::new(AllowAll));
+	let server = support::node(vec![BENCH], Arc::new(StaticBook::default()), Arc::new(AllowAll));
 	support::serve(
 		server
 			.listen(BENCH, ProtocolOpts::default())
@@ -226,7 +225,11 @@ mod relay {
 	pub async fn throughput(bytes: u64, limit: Duration) -> f64 {
 		let relay = LoopbackRelay::start().await.expect("the relay starts");
 		let serving = node(&relay);
-		support::serve(serving.listen(BENCH, ProtocolOpts::default()).expect("listen"));
+		support::serve(
+			serving
+				.listen(BENCH, ProtocolOpts::default())
+				.expect("listen"),
+		);
 		let dialing = node(&relay);
 		timeout(WAIT, async {
 			while relay.relay().metrics().links < 2 {

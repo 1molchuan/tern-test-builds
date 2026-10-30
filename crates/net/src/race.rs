@@ -22,9 +22,9 @@ use crate::{Network, NodeId, ParseNodeIdError, live};
 /// form in every format:
 /// - `udp:<host>:<port>`: [`Way::Direct`]; an IPv6 host in brackets
 ///   (`udp:[fd7a:115c:a1e0::5]:8377`);
-/// - `relay`: [`Way::Relay`]; the retired `iroh:<node id>[@<relay URL>]`
-///   (old tickets and books) reads as it too, the id checked and the URL
-///   ignored: the dialer's own relay is the one it links to.
+/// - `relay`: [`Way::Relay`]; the retired `iroh:<node id>[@<relay URL>]` (old
+///   tickets and books) reads as it too, the id checked and the URL ignored:
+///   the dialer's own relay is the one it links to.
 ///
 /// # Example
 /// ```

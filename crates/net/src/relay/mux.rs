@@ -114,7 +114,11 @@ impl Mux {
 			*meta = got;
 			filled += 1;
 		}
-		if filled == 0 { Poll::Pending } else { Poll::Ready(filled) }
+		if filled == 0 {
+			Poll::Pending
+		} else {
+			Poll::Ready(filled)
+		}
 	}
 }
 

@@ -11,8 +11,7 @@ pub const PROXY_HINT: &str = "behind an HTTP proxy? give the service HTTPS_PROXY
 /// What to tell someone whose relay presented a certificate the OS trust
 /// store does not vouch for.
 pub const TRUST_HINT: &str = "a TLS-inspecting proxy (Zscaler and the like)? install its root \
-                              certificate in the system trust store (the System keychain on \
-                              macOS)";
+                              certificate in the system trust store (the System keychain on macOS)";
 
 /// What to tell someone whose relay failed with `error`: [`TRUST_HINT`]
 /// for a certificate this host does not trust, else [`PROXY_HINT`].

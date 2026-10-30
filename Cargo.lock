@@ -7413,6 +7413,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "stencil-relay"
+version = "0.1.0"
+dependencies = [
+ "noq",
+ "parking_lot",
+ "rcgen",
+ "rustls",
+ "serde",
+ "stencil-encoding",
+ "stencil-net",
+ "stencil-trace",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "stencil-screen"
 version = "0.1.0"
 dependencies = [

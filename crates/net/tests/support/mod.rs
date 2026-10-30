@@ -58,8 +58,7 @@ pub fn node(
 	admission: Arc<dyn Admission>,
 ) -> Net {
 	let key = NodeKey::generate_ephemeral().expect("a node key");
-	Net::bind(config(key, alpns, book, admission, LOOPBACK))
-		.expect("the node binds")
+	Net::bind(config(key, alpns, book, admission, LOOPBACK)).expect("the node binds")
 }
 
 /// Answers every connection `listener` delivers with the bench protocol,

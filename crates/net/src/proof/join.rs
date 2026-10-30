@@ -739,10 +739,8 @@ mod tests {
 		};
 
 		let relay = LoopbackRelay::start().await.expect("the relay starts");
-		let target_of = |relay: &LoopbackRelay| RelayTarget {
-			url: relay.url(),
-			ca:  Some(relay.cert().clone()),
-		};
+		let target_of =
+			|relay: &LoopbackRelay| RelayTarget { url: relay.url(), ca: Some(relay.cert().clone()) };
 		let mut nodes = Vec::new();
 		for _ in 0..2 {
 			let key = NodeKey::generate_ephemeral().expect("a key");
@@ -753,7 +751,9 @@ mod tests {
 			nodes.push(Net::bind(config).expect("a node binds"));
 		}
 		let (dialing, serving) = (&nodes[0], &nodes[1]);
-		let mut listener = serving.listen(ALPN, ProtocolOpts::default()).expect("listen");
+		let mut listener = serving
+			.listen(ALPN, ProtocolOpts::default())
+			.expect("listen");
 		tokio::time::timeout(WAIT, async {
 			while relay.relay().metrics().links < 2 {
 				tokio::time::sleep(Duration::from_millis(10)).await;

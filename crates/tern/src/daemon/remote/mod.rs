@@ -2,9 +2,9 @@
 //! logins.
 //!
 //! `tern remote serve` ([`serve`]) listens on UDP port [`DEFAULT_PORT`] and
-//! through Stencil's relay ([`stencil_net::relay`]), authenticates each client, maps it
-//! to a local user through the access policy ([`access`]), finds or starts that
-//! user's session daemon
+//! through Stencil's relay ([`stencil_net::relay`]), authenticates each client,
+//! maps it to a local user through the access policy ([`access`]), finds or
+//! starts that user's session daemon
 //! ([`super`]) and proxies the client to it. A window connects with
 //! [`connect`] and gets the same [`Client`](super::client::Client) a local
 //! window has: panes, scrollback, structure, directory listings, several
@@ -60,14 +60,13 @@
 //! - **Directly**: `host[:port]` ([`HostSpec`]) over UDP — the LAN, a public
 //!   address, a private network ([`stencil_net::Network`]: a tailnet,
 //!   Cloudflare Mesh).
-//! - **Through the relay**: `<endpoint id>` — the host key's public half —
-//!   from anywhere, without Tailscale. The service keeps a link to Stencil's
-//!   relay (`https://relay.stencil.so`, a WebSocket over TLS on TCP 443) and
-//!   proves its key there; a client asks the relay for a route to the
-//!   endpoint id and runs its QUIC connection, end to end, through it. Both
-//!   sides reach the relay through the proxy `HTTPS_PROXY`/`ALL_PROXY` name
-//!   (minus `NO_PROXY`). One relay client (a throwaway identity) serves every
-//!   link of a process.
+//! - **Through the relay**: `<endpoint id>` — the host key's public half — from
+//!   anywhere, without Tailscale. The service keeps a link to Stencil's relay (`https://relay.stencil.so`,
+//!   a WebSocket over TLS on TCP 443) and proves its key there; a client asks
+//!   the relay for a route to the endpoint id and runs its QUIC connection, end
+//!   to end, through it. Both sides reach the relay through the proxy
+//!   `HTTPS_PROXY`/`ALL_PROXY` name (minus `NO_PROXY`). One relay client (a
+//!   throwaway identity) serves every link of a process.
 //!
 //! A host is its key, so every authority `known_hosts` pins to that key is
 //! a way to it: setup pins the endpoint id beside the address it found, a
@@ -143,9 +142,9 @@
 //!   `known_hosts` in Tern's config directory ([`stencil_net::pins`]): first
 //!   contact asks ([`ConnectError::UnknownHost`]), a changed key is a hard
 //!   error. By endpoint id the address *is* the key: the client's TLS accepts
-//!   only the key the id names, so nothing is asked; the id's fingerprint is pinned
-//!   (under the id), and a host later reached by name that presents a key some
-//!   pinned id names is trusted and pinned under its name too.
+//!   only the key the id names, so nothing is asked; the id's fingerprint is
+//!   pinned (under the id), and a host later reached by name that presents a
+//!   key some pinned id names is trusted and pinned under its name too.
 //! - **The client** proves who it is one of two ways
 //!   ([`proof::ssh`](stencil_net::proof::ssh)):
 //!   - an SSH key, from `ssh-agent` or a key file (honoring the host's
@@ -158,8 +157,8 @@
 //!     whose connection arrived directly on this host's Tailscale interface
 //!     ([`stencil_net::Interfaces`]) is identified by Tailscale's `LocalAPI`
 //!     `whois` ([`stencil_net::tailscale`]), e.g. `alice@github`. Never
-//!     through the relay, and never over Cloudflare Mesh, which
-//!     says nothing of who connects.
+//!     through the relay, and never over Cloudflare Mesh, which says nothing of
+//!     who connects.
 //!
 //!   The policy then decides which local user that identity may act as.
 //!   The resulting [identity chain](super::identity) goes to the daemon,
@@ -182,8 +181,8 @@
 //!   authentication and the denial's delivery included, so a peer that stalls
 //!   any of them (withholding flow-control credit, say) loses its slot.
 //!   Tailscale lookups are few at once and each killed after 3 s. Failed
-//!   attempts are rate-limited per IPv4 address and per IPv6 `/64` (through
-//!   the relay per client), and in total ([`limit`](stencil_net::limit)), and
+//!   attempts are rate-limited per IPv4 address and per IPv6 `/64` (through the
+//!   relay per client), and in total ([`limit`](stencil_net::limit)), and
 //!   answered after a delay with one undifferentiated "permission denied" (the
 //!   client can tell only what the protocol shows it: whether a key was
 //!   challenged). Which check failed — every offered key's fingerprint, whether
@@ -253,8 +252,8 @@
 //! - First contact: trust-on-first-use pins whatever answers the first time;
 //!   compare the fingerprint `tern remote serve` prints. An endpoint id is as
 //!   good as where it was copied from (it is the key).
-//! - The relay's availability: without it a host is reached only where a
-//!   direct path exists; its operator sees connection metadata.
+//! - The relay's availability: without it a host is reached only where a direct
+//!   path exists; its operator sees connection metadata.
 //! - Denial of service by a flood of handshakes: bounded by the limiter and
 //!   QUIC's address validation, not prevented — and the global failure budget,
 //!   once a flood from many networks spends it, refuses everyone (legitimate
@@ -418,8 +417,8 @@ pub fn main() -> ExitCode {
 			#[cfg(windows)]
 			eprintln!(
 				"usage: tern remote serve [--user] [--listen ADDR:PORT] [--state-dir DIR] [--access \
-				 FILE] [--authorized-keys FILE] [--relay URL|none] [--relay-ca FILE]\n       \
-				 tern remote host-key [--user | --state-dir DIR]\n       tern remote install [--user] \
+				 FILE] [--authorized-keys FILE] [--relay URL|none] [--relay-ca FILE]\n       tern \
+				 remote host-key [--user | --state-dir DIR]\n       tern remote install [--user] \
 				 [--state-dir DIR]\n       tern remote update [HOST]\n       tern remote trust HOST \
 				 FINGERPRINT\n       tern remote setup [user@]HOST[:SSH-PORT]\n       tern remote \
 				 doctor [user@]HOST | --host [--state-dir DIR] [--access FILE] [--authorized-keys \
@@ -428,8 +427,8 @@ pub fn main() -> ExitCode {
 			#[cfg(not(windows))]
 			eprintln!(
 				"usage: tern remote serve [--user] [--listen ADDR:PORT] [--state-dir DIR] [--access \
-				 FILE] [--authorized-keys FILE] [--relay URL|none] [--relay-ca FILE]\n       \
-				 tern remote host-key [--user | --state-dir DIR]\n       tern remote install [--user] \
+				 FILE] [--authorized-keys FILE] [--relay URL|none] [--relay-ca FILE]\n       tern \
+				 remote host-key [--user | --state-dir DIR]\n       tern remote install [--user] \
 				 [--prefix DIR] [--state-dir DIR] [--allow USER]...\n       tern remote update \
 				 [HOST]\n       tern remote trust HOST FINGERPRINT\n       tern remote setup \
 				 [user@]HOST[:SSH-PORT]\n       tern remote doctor [user@]HOST | --host [--mode \

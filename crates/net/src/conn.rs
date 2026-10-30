@@ -100,7 +100,10 @@ impl Conn {
 	/// Fills `output` with TLS keying material for `label` (RFC 5705);
 	/// false before the handshake completed.
 	pub fn export_keying_material(&self, output: &mut [u8], label: &[u8], context: &[u8]) -> bool {
-		self.0.export_keying_material(output, label, context).is_ok()
+		self
+			.0
+			.export_keying_material(output, label, context)
+			.is_ok()
 	}
 
 	/// Resolves once the connection is closed, with why.
@@ -111,7 +114,8 @@ impl Conn {
 	/// The ALPN protocol the handshake agreed on (`None` before it did, or
 	/// without one).
 	pub fn alpn(&self) -> Option<Vec<u8>> {
-		self.0
+		self
+			.0
 			.handshake_data()?
 			.downcast::<noq::crypto::rustls::HandshakeData>()
 			.ok()?

@@ -99,8 +99,12 @@ impl Claims {
 
 /// Sets how many streams the peer may open on `conn` at once.
 pub(super) fn limit(conn: &Conn, opts: ProtocolOpts) {
-	conn.quic().set_max_concurrent_bi_streams(VarInt::from_u32(opts.bidi));
-	conn.quic().set_max_concurrent_uni_streams(VarInt::from_u32(opts.uni));
+	conn
+		.quic()
+		.set_max_concurrent_bi_streams(VarInt::from_u32(opts.bidi));
+	conn
+		.quic()
+		.set_max_concurrent_uni_streams(VarInt::from_u32(opts.uni));
 }
 
 /// A node serving one protocol ([`Net::listen`]): the connections admitted

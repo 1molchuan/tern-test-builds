@@ -1874,8 +1874,8 @@ impl<'a> Ssh<'a> {
 			),
 			Start::Windows => format!(
 				"Started Tern's service on {host}; it starts again when you sign in to Windows there, \
-				 whose firewall may keep UDP {DEFAULT_PORT} closed (Tern then reaches it through \
-				 the relay)"
+				 whose firewall may keep UDP {DEFAULT_PORT} closed (Tern then reaches it through the \
+				 relay)"
 			),
 		}));
 		if let Some(json) = ran.get("hostkey") {

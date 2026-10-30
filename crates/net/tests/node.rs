@@ -154,9 +154,11 @@ async fn through_shim(latency: Duration) -> (Net, Net, Shim, PeerConn) {
 	let book = Arc::new(StaticBook::default());
 	let server =
 		support::node(vec![support::BENCH], Arc::new(StaticBook::default()), Arc::new(AllowAll));
-	let client = support::node(vec![support::BENCH],
+	let client = support::node(
+		vec![support::BENCH],
 		Arc::clone(&book) as Arc<dyn PeerBook>,
-		Arc::new(AllowAll),);
+		Arc::new(AllowAll),
+	);
 	let shim = Shim::start(server.local_addr().expect("the server's address"))
 		.await
 		.expect("the shim");
@@ -324,9 +326,11 @@ async fn a_node_outside_the_allow_set_is_refused_before_any_listener_and_then_bl
 	let insider_id = inside.id();
 	let admission =
 		Arc::new(Counting { allow: AllowSet::new([insider_id]), calls: AtomicUsize::new(0) });
-	let target = support::node(vec![P],
+	let target = support::node(
+		vec![P],
 		Arc::new(StaticBook::default()),
-		Arc::clone(&admission) as Arc<dyn Admission>,);
+		Arc::clone(&admission) as Arc<dyn Admission>,
+	);
 	let way = Way::from(target.local_addr().expect("the target's address"));
 	let outsider = Net::bind(support::config(
 		outside,

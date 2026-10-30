@@ -151,13 +151,17 @@ async fn a_relayed_connection_outlives_link_redials_and_a_relay_restart() {
 
 	assert!(relay.relay().disconnect(&a.id()), "a had a link");
 	let start = Instant::now();
-	timeout(WAIT, support::echo(&conn)).await.expect("an echo after a's link is redialed");
+	timeout(WAIT, support::echo(&conn))
+		.await
+		.expect("an echo after a's link is redialed");
 	measure("relay.redial_echo_ms", ms(start.elapsed()));
 
 	relay.restart().await.expect("the relay restarts");
 	linked(&relay, 2).await;
 	let start = Instant::now();
-	timeout(WAIT, support::echo(&conn)).await.expect("an echo after the relay restarted");
+	timeout(WAIT, support::echo(&conn))
+		.await
+		.expect("an echo after the relay restarted");
 	measure("relay.restart_echo_ms", ms(start.elapsed()));
 	assert_eq!(conn.stable_id(), id, "the same connection");
 	assert!(conn.close_reason().is_none(), "never lost");

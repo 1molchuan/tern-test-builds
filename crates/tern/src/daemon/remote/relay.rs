@@ -130,9 +130,8 @@ fn bind(relaying: Relaying) -> Result<(noq::Endpoint, RelayLink), String> {
 	let socket = std::net::UdpSocket::bind(SocketAddr::from(([0u16; 8], 0)))
 		.or_else(|_| std::net::UdpSocket::bind(SocketAddr::from(([0u8; 4], 0))))
 		.map_err(|e| e.to_string())?;
-	let (endpoint, link) =
-		relay::bind(socket, noq::EndpointConfig::default(), None, Some(relaying))
-			.map_err(|e| e.to_string())?;
+	let (endpoint, link) = relay::bind(socket, noq::EndpointConfig::default(), None, Some(relaying))
+		.map_err(|e| e.to_string())?;
 	let link = link.ok_or_else(|| String::from("no relay link"))?;
 	Ok((endpoint, link))
 }

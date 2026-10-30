@@ -1530,11 +1530,10 @@ fn a_notebook_block_in_a_remote_window_runs_cells_on_the_hosts_python() {
 	let port = server.port;
 	drop(server);
 	thread::sleep(Duration::from_secs(1));
-	let server =
-		serve_env(&dir, port, &["--relay", "none"], &[(
-			"HOME",
-			home.to_str().expect("a UTF-8 path"),
-		)]);
+	let server = serve_env(&dir, port, &["--relay", "none"], &[(
+		"HOME",
+		home.to_str().expect("a UTF-8 path"),
+	)]);
 	let slept = view_until(&mut app, "the cell finishing after the reconnect", |app| {
 		cell_text(app, block, 1).filter(|t| t.contains("slept"))
 	});
@@ -1993,15 +1992,7 @@ mod system {
 
 		let server = launch(
 			Command::new(tern)
-				.args([
-					"remote",
-					"serve",
-					"--listen",
-					"127.0.0.1:0",
-					"--relay",
-					"none",
-					"--state-dir",
-				])
+				.args(["remote", "serve", "--listen", "127.0.0.1:0", "--relay", "none", "--state-dir"])
 				.arg(&state),
 		);
 		let spec = pinned(&dir, &server, Some(user.as_str()));

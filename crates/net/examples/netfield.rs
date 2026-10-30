@@ -9,12 +9,12 @@
 //!   knows a server's id before it starts it.
 //! - `serve`: a node serving the bench protocol (`netbench/1`, the echo and
 //!   sink of `tests/support`) on a direct way, and through a relay with
-//!   `--relay`; prints its id, whether its relay link is up, and its ways;
-//!   runs until killed.
+//!   `--relay`; prints its id, whether its relay link is up, and its ways; runs
+//!   until killed.
 //! - `connect`: cold connects from fresh client nodes, echoes and one stream's
 //!   throughput against a server over any way (`udp:` or `relay`; the relay
-//!   link honours `HTTPS_PROXY`/`ALL_PROXY`), the path and network it took,
-//!   and `CHECK`s of what a row expects of them.
+//!   link honours `HTTPS_PROXY`/`ALL_PROXY`), the path and network it took, and
+//!   `CHECK`s of what a row expects of them.
 //! - `relay`: a pausable UDP relay between clients and a server, to cut a path
 //!   without root (both directions dropped for a while).
 //! - `outage`: the LAN outage measured on the client, with that relay in
@@ -22,9 +22,8 @@
 //! - `proxy`: an HTTP CONNECT proxy, passing through, or inspecting TLS with
 //!   certificates of an issuer nobody trusts (Zscaler without its root
 //!   installed), in place of mitmproxy.
-//! - `serve-relay`: the relay core (`relay::server`) on a TCP port behind a
-//!   self-signed certificate it writes out for clients to pin, until killed
-//!   or `--duration`; its metrics at the end.
+//! - `relay-cert`: a self-signed certificate for the field's `stencil-relay`,
+//!   written out as PEM for the relay and as DER for clients to pin.
 //! - `probe-relay`: whether the relay answers (through the proxy the
 //!   environment names), and whether its certificate is trusted.
 //! - `roam`: a maintained link echoing every 50 ms while a command switches the
@@ -60,17 +59,14 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, pem::PemObject as _};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject as _};
 use serde_json::{Map, Value, json};
 use stencil_net::{
 	BiStream, ConnectionError, KeyFiles, Link, LinkState, ListenError, Listener, Net, NetConfig,
 	NetError, Network, NodeId, NodeKey, PeerBook, PeerConn, PeerEvent, PeerEventKind, ProtocolOpts,
-	Way, frame,
+	Way, WayError, frame,
 	infra::Infra,
-	relay::{
-		RelayError, RelayTarget, diag,
-		server::{Relay as RelayCore, RelayConfig, RelayLimits, server_tls},
-	},
+	relay::{RelayError, RelayTarget, diag},
 	testing::{AllowAll, AllowSet, StaticBook},
 	tls::KEEP_ALIVE,
 };
@@ -96,8 +92,7 @@ const USAGE: &str = "usage:
       [--name MARK]
   netfield outage --to udp:HOST:PORT --id HEX [--pause SECS] [--idle SECS] [--name ROW]
   netfield proxy --listen ADDR [--inspect] [--duration SECS] [--name MARK]
-  netfield serve-relay --listen ADDR --cert-dir DIR [--cert-names NAME[,NAME...]]
-      [--duration SECS] [--name MARK]
+  netfield relay-cert --dir DIR [--names NAME[,NAME...]]
   netfield probe-relay [--relay URL [--relay-ca FILE]] [--timeout SECS] [--name MARK]
   netfield roam --to WAY[,WAY...] --id HEX [--relay URL [--relay-ca FILE]] --switch-after SECS
       --switch-cmd CMD --duration SECS [--name ROW]
@@ -105,7 +100,7 @@ const USAGE: &str = "usage:
       [--alpns N] [--rate BYTES_PER_S] [--blob-every SECS] [--blob-bytes N] [--name HOST]
 A WAY is `udp:HOST:PORT` or `relay` (the retired `iroh:...` reads as `relay`). A client dialing
 `relay` without `--relay` uses Stencil's relay; `--relay-ca` pins a DER or PEM certificate in
-place of the OS trust store (`serve-relay` writes one to DIR/relay_cert.der).
+place of the OS trust store (`relay-cert` writes one to DIR/relay_cert.der).
 `--name` marks a process for the runbook (which kills by it) and names a row's output lines.";
 
 /// The paths `--expect-path` takes ([`stencil_net::PathKind`]'s text).
@@ -122,13 +117,15 @@ const UP_WAIT: Duration = Duration::from_secs(30);
 /// How long a serving node waits for its relay link before it prints its
 /// ways.
 const RELAY_WAIT: Duration = Duration::from_secs(10);
-/// The file in `serve-relay`'s `--cert-dir` its certificate (DER) goes to.
+/// The file in `relay-cert`'s `--dir` its certificate goes to as DER, for
+/// clients to pin.
 const RELAY_CERT: &str = "relay_cert.der";
-/// Registrations one network may make a minute on `serve-relay`'s relay:
-/// each of `connect`'s cold samples is a fresh node, so a registration.
-const FIELD_REGISTRATIONS: u32 = 600;
-/// How long `serve-relay` waits for its links to close when it stops.
-const RELAY_GRACE: Duration = Duration::from_secs(3);
+/// The file in `relay-cert`'s `--dir` its certificate goes to as PEM, for
+/// `stencil-relay`'s `--cert`.
+const RELAY_CERT_PEM: &str = "relay_cert.pem";
+/// The file in `relay-cert`'s `--dir` its key goes to as PEM, for
+/// `stencil-relay`'s `--key`.
+const RELAY_KEY_PEM: &str = "relay_key.pem";
 /// How long the outage waits after its link came up, so keep-alives flow
 /// and the round trip is known.
 const SETTLE: Duration = Duration::from_millis(1500);
@@ -187,8 +184,8 @@ enum Command {
 	Outage(Outage),
 	/// Run an HTTP CONNECT proxy.
 	Proxy(ProxyArgs),
-	/// Serve the relay core.
-	ServeRelay(ServeRelay),
+	/// Mint the field relay's certificate.
+	RelayCert(RelayCert),
 	/// Probe the relay.
 	ProbeRelay(ProbeRelay),
 	/// Echo on a link while the network switches.
@@ -275,17 +272,14 @@ struct ProxyArgs {
 	duration: Option<Duration>,
 }
 
-/// `serve-relay`'s flags.
-struct ServeRelay {
-	/// The TCP address to listen on.
-	listen:   SocketAddr,
-	/// Where the certificate goes ([`RELAY_CERT`]).
-	cert_dir: PathBuf,
-	/// The names (host names, IP addresses) clients dial it by, beyond the
-	/// listen address and `localhost`.
-	names:    Vec<String>,
-	/// When to stop (`None`: at Ctrl-C).
-	duration: Option<Duration>,
+/// `relay-cert`'s flags.
+struct RelayCert {
+	/// Where the files go ([`RELAY_CERT`], [`RELAY_CERT_PEM`],
+	/// [`RELAY_KEY_PEM`]).
+	dir:   PathBuf,
+	/// The names (host names, IP addresses) clients dial the relay by,
+	/// beyond `127.0.0.1` and `localhost`.
+	names: Vec<String>,
 }
 
 /// `probe-relay`'s flags.
@@ -389,12 +383,6 @@ enum Error {
 	/// The relay's certificate cannot be minted.
 	#[error("cannot mint the relay's certificate")]
 	Mint(#[source] rcgen::Error),
-	/// rustls refused the relay's certificate or settings.
-	#[error("cannot make the relay's TLS configuration")]
-	RelayTls(#[source] rustls::Error),
-	/// The relay cannot bind its TCP port.
-	#[error("cannot bind the relay")]
-	RelayBind(#[source] io::Error),
 	/// The proxy cannot bind.
 	#[error("cannot bind the proxy")]
 	ProxyBind(#[source] io::Error),
@@ -646,23 +634,19 @@ fn parse(args: &[String]) -> Result<Command, Error> {
 			flags.row("proxy")?;
 			Command::Proxy(proxy)
 		},
-		"serve-relay" => {
-			let serve = ServeRelay {
-				listen:   flags.need("--listen", "serve-relay")?,
-				cert_dir: flags.need("--cert-dir", "serve-relay")?,
-				names:    flags
-					.take::<String>("--cert-names")?
-					.map_or_default(|names| {
-						names
-							.split(',')
-							.filter(|name| !name.is_empty())
-							.map(str::to_owned)
-							.collect()
-					}),
-				duration: flags.secs("--duration")?,
+		"relay-cert" => {
+			let cert = RelayCert {
+				dir:   flags.need("--dir", "relay-cert")?,
+				names: flags.take::<String>("--names")?.map_or_default(|names| {
+					names
+						.split(',')
+						.filter(|name| !name.is_empty())
+						.map(str::to_owned)
+						.collect()
+				}),
 			};
 			flags.row("relay")?;
-			Command::ServeRelay(serve)
+			Command::RelayCert(cert)
 		},
 		"probe-relay" => {
 			let probe = ProbeRelay {
@@ -750,7 +734,7 @@ fn main() -> ExitCode {
 			Command::Relay(relay) => run_relay(relay).await,
 			Command::Outage(outage) => measure_outage(outage).await,
 			Command::Proxy(proxy) => run_proxy(proxy).await,
-			Command::ServeRelay(serve) => serve_relay(serve).await,
+			Command::RelayCert(cert) => relay_cert(&cert),
 			Command::ProbeRelay(probe) => probe_relay(probe).await,
 			Command::Roam(roam) => measure_roam(roam).await,
 			Command::Soak(soak) => run_soak(soak).await,
@@ -876,8 +860,8 @@ fn local_for(ways: &[Way]) -> SocketAddr {
 
 /// The certificate in the file at `path`: DER, or the first of a PEM file.
 fn read_cert(path: &Path) -> Result<CertificateDer<'static>, Error> {
-	let bytes = std::fs::read(path)
-		.map_err(|error| Error::CertFile { path: path.to_owned(), error })?;
+	let bytes =
+		std::fs::read(path).map_err(|error| Error::CertFile { path: path.to_owned(), error })?;
 	if bytes.starts_with(b"-----BEGIN") {
 		return CertificateDer::from_pem_slice(&bytes)
 			.map_err(|error| Error::CertPem { path: path.to_owned(), error });
@@ -1024,6 +1008,11 @@ async fn measure_connect(args: Connect) -> Result<ExitCode, Error> {
 	let path = conn.path();
 	let peer = conn.peer().clone();
 	conn.close(0, b"done");
+	let no_peer = if args.to == Way::Relay {
+		Some(time_no_peer(&net).await?)
+	} else {
+		None
+	};
 	net.shutdown().await;
 
 	let network = network_name(peer.network);
@@ -1045,11 +1034,40 @@ async fn measure_connect(args: Connect) -> Result<ExitCode, Error> {
 		let detail = format!("{network}, expected {expected}");
 		ok &= check(row, "network", network == expected.as_str(), &detail);
 	}
+	if let Some((took, answer)) = no_peer {
+		measure(&format!("{row}.no_peer_ms"), ms(took));
+		let detail = format!("{answer} after {took:?}");
+		ok &= check(row, "no_peer", answer.starts_with("NoPeer"), &detail);
+	}
 	Ok(if ok {
 		ExitCode::SUCCESS
 	} else {
 		ExitCode::FAILURE
 	})
+}
+
+/// How long `net`'s relay takes to answer a dial to a node it has no link
+/// for (a fresh id), and the answer: `NoPeer` when the relay said so, else
+/// what happened instead.
+async fn time_no_peer(net: &Net) -> Result<(Duration, String), Error> {
+	let absent = NodeKey::generate_ephemeral().map_err(Error::Key)?.id();
+	let start = Instant::now();
+	let dialed = tokio::time::timeout(UP_WAIT, net.connect(absent, BENCH)).await;
+	let took = start.elapsed();
+	let answer = match dialed {
+		Err(_) => format!("no answer within {UP_WAIT:?}"),
+		Ok(Ok(_)) => String::from("connected to a node that cannot exist"),
+		Ok(Err(NetError::Unreachable { tried }))
+			if matches!(
+				tried.as_slice(),
+				[(Way::Relay, WayError::Relay(RelayError::NoPeer(peer)))] if *peer == absent
+			) =>
+		{
+			String::from("NoPeer")
+		},
+		Ok(Err(error)) => chain(&error),
+	};
+	Ok((took, answer))
 }
 
 /// A userspace UDP relay in front of a server that drops everything, both
@@ -1643,77 +1661,48 @@ async fn send_tls(
 	Ok(())
 }
 
-/// The relay core on `--listen` behind a self-signed certificate (for the
-/// listen address, `localhost` and `--cert-names`) written to
-/// `--cert-dir` as DER for clients to pin, until Ctrl-C or `--duration`;
-/// then it asks its nodes back and prints its metrics.
-async fn serve_relay(args: ServeRelay) -> Result<ExitCode, Error> {
-	let ServeRelay { listen, cert_dir, names: extra, duration } = args;
-	let mut names = Vec::new();
-	let ip = listen.ip();
-	if ip.is_unspecified() {
-		names.push(Ipv4Addr::LOCALHOST.to_string());
-		if ip.is_ipv6() {
-			names.push(Ipv6Addr::LOCALHOST.to_string());
-		}
-	} else {
-		names.push(ip.to_string());
-	}
-	names.push("localhost".to_owned());
-	for name in extra {
-		if !names.contains(&name) {
-			names.push(name);
+/// A self-signed certificate for the field's `stencil-relay`, for
+/// `127.0.0.1`, `localhost` and `--names`, written to `--dir` as DER for
+/// clients to pin ([`RELAY_CERT`]) and as PEM with its key for the relay
+/// ([`RELAY_CERT_PEM`], [`RELAY_KEY_PEM`]).
+fn relay_cert(args: &RelayCert) -> Result<ExitCode, Error> {
+	let mut names = vec![Ipv4Addr::LOCALHOST.to_string(), "localhost".to_owned()];
+	for name in &args.names {
+		if !names.contains(name) {
+			names.push(name.clone());
 		}
 	}
 	let minted = rcgen::generate_simple_self_signed(names.clone()).map_err(Error::Mint)?;
-	let cert = minted.cert.der().clone();
-	let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(minted.signing_key.serialize_der()));
-	std::fs::create_dir_all(&cert_dir)
-		.map_err(|error| Error::CertFile { path: cert_dir.clone(), error })?;
-	let path = cert_dir.join(RELAY_CERT);
-	std::fs::write(&path, &cert)
-		.map_err(|error| Error::CertFile { path: path.clone(), error })?;
-	let tls = server_tls(vec![cert], key).map_err(Error::RelayTls)?;
-	let listener = TcpListener::bind(listen).await.map_err(Error::RelayBind)?;
-	let bound = listener.local_addr().map_err(Error::RelayBind)?;
-	let limits = RelayLimits {
-		registrations_per_minute: FIELD_REGISTRATIONS,
-		..RelayLimits::default()
+	std::fs::create_dir_all(&args.dir)
+		.map_err(|error| Error::CertFile { path: args.dir.clone(), error })?;
+	let write = |file: &str, bytes: &[u8]| {
+		let path = args.dir.join(file);
+		std::fs::write(&path, bytes).map_err(|error| Error::CertFile { path, error })
 	};
-	let relay = RelayCore::new(RelayConfig { limits, ..RelayConfig::default() });
-	println!("INFO relay.listen={bound}");
+	let der: &[u8] = minted.cert.der();
+	write(RELAY_CERT, der)?;
+	write(RELAY_CERT_PEM, pem("CERTIFICATE", der).as_bytes())?;
+	write(RELAY_KEY_PEM, pem("PRIVATE KEY", minted.signing_key.serialized_der()).as_bytes())?;
 	for name in &names {
-		match name.parse::<Ipv6Addr>() {
-			Ok(v6) => println!("INFO relay.url=https://[{v6}]:{}", bound.port()),
-			Err(_) => println!("INFO relay.url=https://{name}:{}", bound.port()),
-		}
+		println!("INFO relay.name={name}");
 	}
-	println!("INFO relay.cert={}", path.display());
-	io::stdout().flush().map_err(Error::Stdout)?;
-	let stop = async {
-		match duration {
-			Some(duration) => {
-				let _ = tokio::time::timeout(duration, tokio::signal::ctrl_c()).await;
-			},
-			None => {
-				let _ = tokio::signal::ctrl_c().await;
-			},
-		}
-	};
-	tokio::select! {
-		() = relay.serve(&listener, tls) => {},
-		() = stop => {},
-	}
-	relay.shutdown(RELAY_GRACE).await;
-	for line in relay.metrics().prometheus().lines() {
-		if let Some((name, value)) = line
-			.strip_prefix("stencil_relay_")
-			.and_then(|line| line.split_once(' '))
-		{
-			println!("MEASURE relay.{name}={value}");
-		}
-	}
+	println!("INFO relay.cert={}", args.dir.join(RELAY_CERT).display());
 	Ok(ExitCode::SUCCESS)
+}
+
+/// `der` as a PEM section labelled `label` (64 base64 characters a line).
+fn pem(label: &str, der: &[u8]) -> String {
+	use stencil_encoding::base64::{Engine as _, STANDARD};
+	let body = STANDARD.encode(der);
+	let mut out = format!("-----BEGIN {label}-----\n");
+	for line in body.as_bytes().chunks(64) {
+		out.push_str(std::str::from_utf8(line).unwrap_or_default());
+		out.push('\n');
+	}
+	out.push_str("-----END ");
+	out.push_str(label);
+	out.push_str("-----\n");
+	out
 }
 
 /// Whether the relay answers within the timeout (through the proxy the

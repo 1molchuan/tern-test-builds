@@ -113,8 +113,8 @@ fn udp_socket(addr: SocketAddr) -> io::Result<std::net::UdpSocket> {
 /// declares, the seams it consults and its timeouts. [`NetConfig::new`]
 /// fills in the defaults.
 pub struct NetConfig {
-	/// The node's key: its id, what proves it to its relay, and the certificate its
-	/// direct connections present (both ways).
+	/// The node's key: its id, what proves it to its relay, and the certificate
+	/// its direct connections present (both ways).
 	pub key:             NodeKey,
 	/// The relay the node links to, through which peers no direct way
 	/// reaches are reached ([`Way::Relay`], raced last) and which reaches
@@ -405,10 +405,7 @@ impl Net {
 			}
 		}
 		inner.hub.close_all(close::RESTARTING, b"restarting");
-		inner
-			.gate
-			.stop(&inner.endpoint, gate::STOP_GRACE)
-			.await;
+		inner.gate.stop(&inner.endpoint, gate::STOP_GRACE).await;
 		let tasks = std::mem::take(&mut *inner.tasks.lock());
 		for task in tasks {
 			task.abort();

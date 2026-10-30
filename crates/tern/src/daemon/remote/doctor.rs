@@ -5,20 +5,19 @@
 //! - `tern remote doctor [user@]HOST` (the client): the host spec and its
 //!   address; the keys this machine would offer (the agent, each key's
 //!   algorithm and fingerprint, unsupported and skipped ones flagged); UDP to
-//!   the host's port; the relay (through the proxy the environment names)
-//!   and whether the host is linked to it; the host key against
-//!   `known_hosts`; then a real authentication
-//!   ([`client::probe`](super::client::probe)), which names the stage the host
-//!   refused at and the keys offered. A host whose key is not pinned yet gets
-//!   no hello (it would learn the offered keys): pin it first, as on first
-//!   contact.
+//!   the host's port; the relay (through the proxy the environment names) and
+//!   whether the host is linked to it; the host key against `known_hosts`; then
+//!   a real authentication ([`client::probe`](super::client::probe)), which
+//!   names the stage the host refused at and the keys offered. A host whose key
+//!   is not pinned yet gets no hello (it would learn the offered keys): pin it
+//!   first, as on first contact.
 //! - `tern remote doctor --host` (on the host; as root for the system service's
 //!   files): the policy the service reads, one key's way through it and
 //!   `authorized_keys` (`--key SHA256:… --user NAME`), the host key and
 //!   endpoint id, the service unit, who holds the UDP port (a stale process by
-//!   pid), the PAM profile, and the relay. A Windows host has the user
-//!   service alone: its sign-in entry and control pipe stand for the unit,
-//!   and the port check says whether the port is taken, not by whom.
+//!   pid), the PAM profile, and the relay. A Windows host has the user service
+//!   alone: its sign-in entry and control pipe stand for the unit, and the port
+//!   check says whether the port is taken, not by whom.
 //!
 //! The checks run one after another with short timeouts; the exit status is
 //! nonzero when any fails.
@@ -272,10 +271,7 @@ fn resolve(
 		},
 	};
 	if spec.endpoint_id().is_some() {
-		report.add(Check::ok(
-			"spec",
-			format!("{spec}{via}: endpoint id, reached through the relay"),
-		));
+		report.add(Check::ok("spec", format!("{spec}{via}: endpoint id, reached through the relay")));
 		return Some((spec, None, None));
 	}
 	let first = (spec.host.as_str(), spec.port)
@@ -585,13 +581,11 @@ fn linked_check(
 			needed,
 			"linked",
 			format!(
-				"the host is not linked to {url} (is `tern remote serve` running there with a \
-				 relay?)"
+				"the host is not linked to {url} (is `tern remote serve` running there with a relay?)"
 			),
 		)
 		.fix(
-			"run `tern remote doctor --host` there: its relay check says whether it reaches the \
-			 relay",
+			"run `tern remote doctor --host` there: its relay check says whether it reaches the relay",
 		),
 		Err(error) => {
 			Check::warn("linked", format!("{url}: {}", explain(error))).fix(diag::hint(error))
@@ -1081,8 +1075,8 @@ mod host {
 			(Err(error), _) if error.kind() == std::io::ErrorKind::NotFound => {
 				return Check::fail("host key", format!("no host key in {}", dir.display())).fix(
 					"start the service once to make one; if there was one, this directory did not \
-					 survive (keep it on a disk that does, --state-dir) and clients will see a \
-					 changed key",
+					 survive (keep it on a disk that does, --state-dir) and clients will see a changed \
+					 key",
 				);
 			},
 			(Err(error), _) => {
@@ -1621,11 +1615,20 @@ mod tests {
 		};
 		let check = relay_check(&proxied, &Ok(()), true);
 		assert_eq!(check.status, Status::Ok, "{check}");
-		assert!(check.detail.contains("through proxy http://proxy.example:3128/"), "{check}");
+		assert!(
+			check
+				.detail
+				.contains("through proxy http://proxy.example:3128/"),
+			"{check}"
+		);
 		assert!(!check.detail.contains("secret"), "{check}");
 		let direct = Infra { relay: Some(target), proxy: ProxyMode::Off };
 		let check = relay_check(&direct, &Ok(()), false);
-		assert!(check.detail.contains("https://relay.example/ reachable over HTTPS (directly)"));
+		assert!(
+			check
+				.detail
+				.contains("https://relay.example/ reachable over HTTPS (directly)")
+		);
 		let refused = Err(RelayError::Proxy { status: String::from("HTTP/1.1 403 Forbidden") });
 		let check = relay_check(&direct, &refused, true);
 		assert_eq!(check.status, Status::Fail, "{check}");
