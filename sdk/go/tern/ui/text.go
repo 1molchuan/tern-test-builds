@@ -52,6 +52,9 @@ type Code struct {
 	Numbers bool `json:"numbers,omitzero"`
 	// Start is the first line's number (default 1).
 	Start *int `json:"start,omitzero"`
+	// Nums is each line's number, strictly ascending, in place of counting
+	// from Start; a … row is drawn where the numbers jump.
+	Nums []int `json:"nums,omitzero"`
 	// Marks are marked lines.
 	Marks []CodeMark `json:"marks,omitzero"`
 	// Wrap soft-wraps long lines.

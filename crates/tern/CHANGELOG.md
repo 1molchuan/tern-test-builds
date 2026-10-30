@@ -23,7 +23,7 @@ versions (`src/changelog.rs`).
 
 #### Plugins
 
-- **Richer `code` elements**: shade lines by a score (`heat` on marks), fold runs of lines into one row that opens in place and can carry its own hover card (`folds`), draw a stacked score bar in the gutter (`bar`), and show an overview strip of the whole text that scrolls it (`overview`); all four SDKs
+- **Richer `code` elements**: shade lines by a score (`heat` on marks), fold runs of lines into one row that opens in place and can carry its own hover card (`folds`), draw a stacked score bar in the gutter (`bar`), show an overview strip of the whole text that scrolls it (`overview`), and number lines picked out of a file by their own line numbers with a … where they skip (`nums`); all four SDKs
 - **Buttons**: a `button` element in Tern's own look, with primary, quiet and danger variants, a small size for rows, keycaps for its shortcut, and busy, disabled and toggled states; all four SDKs
 - **Interactive tables**: table rows you select and double-click, a right-click menu per row, and cells with status dots, icons, badges, sparklines and small buttons; all four SDKs
 - **Stat tiles**: `stats` shows a view's headline numbers as a well of tiles
@@ -55,6 +55,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- Search and read results that skip lines show as one block that scrolls sideways as a whole, with the … between skipped lines lined up under the line numbers
 - A folded composer's session name no longer runs under a long usage figure; it ends in … before it
 
 #### iOS & Android

@@ -1126,10 +1126,11 @@ mod tests {
 		let nodes = render(&t);
 		let n = tool(&nodes, "toolu_40G");
 		let code = all(n, "code");
-		assert_eq!(code.len(), 2, "two runs split at the gap");
-		assert_eq!(code[0].props()["start"], 3);
-		assert_eq!(code[0].props()["marks"], json!([{"line": 3, "tone": "accent"}]));
-		assert_eq!(code[1].props()["start"], 9);
+		assert_eq!(code.len(), 1, "one block across the gap");
+		let p = code[0].props();
+		assert_eq!(p["nums"], json!([3, 4, 9]), "numbered by line, jumping at the gap");
+		assert!(p.get("start").is_none());
+		assert_eq!(p["marks"], json!([{"line": 3, "tone": "accent"}, {"line": 9, "tone": "accent"}]));
 		let rows = all(n, "row");
 		assert_eq!(rows[0].props()["role"], "omp.tool.file");
 		assert_eq!(all(rows[0], "badge")[0].props()["text"], "2");

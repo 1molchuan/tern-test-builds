@@ -552,6 +552,10 @@
 .sf-code.numbers .sf-gut {
 	display: block;
 }
+/* where the numbers jump (`nums`): a `…` in the gutter, in line with the numbers */
+.sf-ln.sf-gap > .sf-gut {
+	display: block;
+}
 .sf-lt {
 	flex: 1;
 	min-width: 0;

@@ -452,6 +452,12 @@ pointer rests on the folded row, as the common [`hovercard`](index.md) prop.
 line's mark `heat` and its color the mark's tone; a band under it over the lines outside folds; and a bracket over
 the lines in view, which follows scrolling. A click or drag on the strip scrolls the block to that line.
 
+**Excerpts.** `nums` numbers each line itself (one integer per line of `text`, strictly ascending) in place of
+counting from `start`, for lines picked out of a longer file such as search hits with their context. A line whose
+number does not follow the one before gets a `…` row (`.sf-gap`) above it, in the gutter in line with the numbers,
+so the excerpt stays one block that scrolls sideways as a whole. Marks and folds name lines by these numbers. A
+`nums` of another length than the text's lines, or not ascending, is ignored and the lines count from `start`.
+
 **Build it:** `tern.ui.code(text, lang, start)` (see [UI Builders](../reference/ui.md#text-and-code)); with
 `start` it also sets `numbers = true`. Or `tern.ui.node("code", { text = src, path = "src/main.rs", wrap = true })`.
 
@@ -462,7 +468,8 @@ the lines in view, which follows scrolling. A click or drag on the strip scrolls
 | `path` | string | none | A file path: picks the grammar by file name when `lang` is absent, and shows a header with a file icon, the dim directory and the file name (tooltip: the path). Without `path` there is no header |
 | `numbers` | bool | `false` | Show the line number gutter |
 | `start` | integer | `1` | The first line's number |
-| `marks` | list of `{line, tone?, heat?, ranges?, bar?}` | none | Marked lines. `line` counts in the gutter's numbering (from `start`); lines before `start` are ignored. `tone` is one of the [tones](index.md) (default `accent`; unknown tones read as `accent`); the row gets a tone bar and its number in the tone, and any tone but `accent` also tints the row. `accent` marks (search matches) stay muted whatever the theme's accent, so a run of them never reads as a diff, and the block's unmarked lines fade to half opacity instead. `heat` is a score from 0 to 1 (clamped) that washes the row on a ramp from untinted to a strong amber-to-red, in ten steps, in place of the tone's tint; a mark with `heat` and no `tone` draws no bar, and in a block with `accent` marks only its text fades, not the wash. `ranges` is `{{start, end}, …}` byte ranges in that line (end exclusive) drawn with a stronger tint, e.g. search matches |
+| `nums` | list of integers | none | Each line's number, strictly ascending, in place of `start`, with a `…` row where they jump (see Excerpts) |
+| `marks` | list of `{line, tone?, heat?, ranges?, bar?}` | none | Marked lines. `line` counts in the gutter's numbering (from `start`, or `nums`); lines before `start` or missing from `nums` are ignored. `tone` is one of the [tones](index.md) (default `accent`; unknown tones read as `accent`); the row gets a tone bar and its number in the tone, and any tone but `accent` also tints the row. `accent` marks (search matches) stay muted whatever the theme's accent, so a run of them never reads as a diff, and the block's unmarked lines fade to half opacity instead. `heat` is a score from 0 to 1 (clamped) that washes the row on a ramp from untinted to a strong amber-to-red, in ten steps, in place of the tone's tint; a mark with `heat` and no `tone` draws no bar, and in a block with `accent` marks only its text fades, not the wash. `ranges` is `{{start, end}, …}` byte ranges in that line (end exclusive) drawn with a stronger tint, e.g. search matches |
 | `wrap` | bool | `false` | Soft-wrap long lines instead of scrolling sideways |
 | `preview` | `{lines = N}` | none | Clamp to the first N drawn lines under a fade, with a "K more lines" button (see Preview). A fractional `lines` is truncated; anything below 1 or of another shape means no preview |
 | `bar` | `{max, cutoff?, tones?}` | none | The scale of the marks' gutter bars (see Bars). Without it marks draw no bar |
@@ -530,6 +537,7 @@ everything at once.
 | A line | `.sf-ln` (inner) |
 | A marked line | `.sf-ln.mk`, `.sf-ln[data-tone="error"]` |
 | A line's heat step (`0`–`10`; it may have no `.mk`) | `.sf-ln[data-heat="7"]` |
+| The `…` row where `nums` jumps | `.sf-ln.sf-gap` (inner) |
 | Gutter, line text | `.sf-gut`, `.sf-lt` (inner) |
 | A cut line's note | `.sf-elided` (inner) |
 | A mark's range | `.sf-ln.mk .sf-em` |

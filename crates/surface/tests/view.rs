@@ -7882,6 +7882,37 @@ fn numbered(from: usize, to: usize) -> Vec<String> {
 }
 
 #[test]
+fn code_nums_number_the_gutter_with_a_gap_row_where_they_jump() {
+	let mut pane = code_pane(5, &json!({"nums": [9, 10, 40, 41, 90], "marks": [{"line": 40}]}));
+	assert_eq!(code_shown(&pane, "src"), ["9", "10", "…", "40", "41", "…", "90"]);
+	let rows = code_rows(&pane, "src");
+	assert!(pane.app.ui.has_class(rows[3], "mk"), "a mark names its line by number");
+	let gut = |pane: &mut Pane, row| {
+		let gut = pane.child(row, "sf-gut");
+		let r = pane.app.ui.rect(gut);
+		(r.x, r.w)
+	};
+	assert_eq!(gut(&mut pane, rows[2]), gut(&mut pane, rows[3]), "the gap sits in the gutter");
+
+	// Numbers out of order count from `start` again, with no gaps.
+	pane.frame(json!([["set", "src", {"nums": [9, 8, 40, 41, 90], "start": 3}]]));
+	pane.sync();
+	assert_eq!(code_shown(&pane, "src"), numbered(3, 7));
+}
+
+#[test]
+fn a_code_fold_over_nums_keeps_the_gaps_around_its_head() {
+	let mut pane =
+		code_pane(5, &json!({"nums": [9, 10, 40, 41, 90], "folds": [{"from": 40, "to": 41}]}));
+	assert_eq!(code_shown(&pane, "src"), ["9", "10", "…", "fold", "…", "90"]);
+	let head = code_rows(&pane, "src")[3];
+	assert_eq!(pane.child_text(head, "sf-fold-label"), "… [lines 40-41]");
+	pane.click(head);
+	pane.sync();
+	assert_eq!(code_shown(&pane, "src"), ["9", "10", "…", "fold", "40", "41", "…", "90"]);
+}
+
+#[test]
 fn a_code_folds_label_follows_its_lines_open_and_a_one_line_fold_names_its_line() {
 	let mut pane = code_pane(
 		10,

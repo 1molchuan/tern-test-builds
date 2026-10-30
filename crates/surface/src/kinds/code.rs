@@ -2,7 +2,10 @@
 //! highlighter, line numbers and gutter marks.
 //!
 //! Props: `text`, `lang` (a language name) or `path` (its grammar by file
-//! name), `numbers` (a gutter counting from `start`, default 1), `marks`
+//! name), `numbers` (a gutter counting from `start`, default 1), `nums`
+//! (each line's own number, strictly ascending, in place of `start`: a `…`
+//! row goes before every line whose number does not follow the one before;
+//! a list of another length or order is ignored), `marks`
 //! (`[{line, tone, heat, ranges}]`: `line` in the gutter's numbering; the row
 //! gets a tone bar and its number in the tone, any tone but `accent` a row
 //! tint, and the optional byte `ranges` (`[[start, end]…]`, e.g. search
@@ -25,7 +28,8 @@
 //! span.sf-bar > i[data-tone]… + span.sf-lt[> span.sf-elided]) |
 //! div.sf-ln.sf-fold[.open][data-tone](role=button) > (span.sf-gut +
 //! span.sf-fold-label + span.sf-fold-spark > i[data-tone]… +
-//! span.sf-fold-note + span.sf-fold-act))…, then
+//! span.sf-fold-note + span.sf-fold-act) | div.sf-ln.sf-gap(aria-hidden) >
+//! span.sf-gut(`…`))…, then
 //! button.sf-code-more[.open][.sf-hidden]`.
 //!
 //! Folds: `from`/`to` count in the gutter's numbering; one out of range, or
@@ -76,14 +80,15 @@
 //! highlighted only as far as it is drawn.
 //!
 //! Every code block is virtual: `div.sf-code-lines` is an engine virtual
-//! container of its drawn rows (`Item`: the lines outside closed folds and
-//! a head per fold), lines keyed by line index and stamped with their drawn
-//! text, what their height depends on, heads by a high bit (`HEAD`) and
-//! their first line. A remounted block resumes its retained line measurements
+//! container of its drawn rows (`Item`: the lines outside closed folds, a
+//! head per fold and a gap row where `nums` jumps), lines keyed by line index
+//! and stamped with their drawn text, what their height depends on, heads by
+//! a high bit (`HEAD`) and their first line, gaps by another (`GAP`) and the
+//! line after them. A remounted block resumes its retained line measurements
 //! ([`stencil_ui::Extents::resume`]), and a line keeps its measurement as
 //! folds open and close around it. The engine picks the rows its clip
 //! viewport wants and places them at their canonical offsets; [`fit`] mounts
-//! exactly those rows. Unwrapped rows and fold heads are one line tall
+//! exactly those rows. Unwrapped rows, fold heads and gaps are one line tall
 //! (`var(--sf-lh)`); wrapped lines are estimated from their characters until
 //! the engine measures them.
 //!
@@ -529,6 +534,66 @@ const SPARK_BARS: usize = 64;
 /// rest is its fold's first line.
 const HEAD: u64 = 1 << 63;
 
+/// The bit setting a gap row's item key apart from the line and head keys;
+/// the rest is the line after the gap.
+const GAP: u64 = 1 << 62;
+
+/// The gutter's numbering.
+#[derive(Clone, Debug, PartialEq)]
+enum Numbering {
+	/// Line `i` is `start + i` (`start`).
+	From(usize),
+	/// Line `i` is `nums[i]`, strictly ascending (`nums`).
+	Each(Vec<usize>),
+}
+
+impl Default for Numbering {
+	fn default() -> Self {
+		Self::From(1)
+	}
+}
+
+impl Numbering {
+	/// `nums` when it numbers all `n` lines in strictly ascending order, else
+	/// counting from `start` (default 1).
+	fn of(p: Props<'_>, n: usize) -> Self {
+		let nums: Option<Vec<usize>> = p
+			.arr("nums")
+			.iter()
+			.map(|v| v.as_u64().and_then(|n| usize::try_from(n).ok()))
+			.collect();
+		match nums {
+			Some(nums) if nums.len() == n && nums.is_sorted_by(|a, b| a < b) => Self::Each(nums),
+			_ => Self::From(p.count("start").unwrap_or(1)),
+		}
+	}
+
+	/// Line `i`'s number.
+	fn num(&self, i: usize) -> usize {
+		match self {
+			Self::From(start) => start + i,
+			Self::Each(nums) => nums[i],
+		}
+	}
+
+	/// The line numbered `num`, if one may be.
+	fn index(&self, num: usize) -> Option<usize> {
+		match self {
+			Self::From(start) => num.checked_sub(*start),
+			Self::Each(nums) => nums.binary_search(&num).ok(),
+		}
+	}
+
+	/// Whether a `…` row goes before line `i`: its number does not follow
+	/// the one before.
+	fn gap_before(&self, i: usize) -> bool {
+		match self {
+			Self::From(_) => false,
+			Self::Each(nums) => i > 0 && nums[i] != nums[i - 1] + 1,
+		}
+	}
+}
+
 /// A `marks` entry.
 #[derive(Clone, Debug, PartialEq)]
 struct Mark {
@@ -614,6 +679,8 @@ enum Item {
 	Line(usize),
 	/// The head of fold `f` ([`CodeState::folds`]).
 	Head(usize),
+	/// The `…` row before line `i`, where the numbers jump.
+	Gap(usize),
 }
 
 /// A mounted row.
@@ -632,6 +699,8 @@ enum Part {
 	Line(LineRow),
 	/// A fold head.
 	Head(HeadRow),
+	/// A gap row: a `…` that never changes.
+	Gap,
 }
 
 /// A mounted line row's parts.
@@ -666,62 +735,62 @@ struct HeadRow {
 #[derive(Default)]
 struct CodeState {
 	/// The node's id (its fold heads' cards are its parts).
-	id:       String,
+	id:        String,
 	/// Fixed elements (after the first render).
-	dom:      Option<Dom>,
+	dom:       Option<Dom>,
 	/// The complete source, shared with the highlight workers.
-	text:     Arc<str>,
+	text:      Arc<str>,
 	/// Byte ranges of its lines, without newline terminators.
-	ranges:   Arc<[Range<usize>]>,
+	ranges:    Arc<[Range<usize>]>,
 	/// Its lines.
-	lines:    Vec<Line>,
+	lines:     Vec<Line>,
 	/// Revision counter.
-	rev:      u64,
+	rev:       u64,
 	/// The grammar of the running or last highlight.
-	grammar:  Option<Grammar>,
+	grammar:   Option<Grammar>,
 	/// The running highlight.
-	hl:       Option<Hl>,
+	hl:        Option<Hl>,
 	/// The path shown in the header.
-	path:     Option<String>,
+	path:      Option<String>,
 	/// Numbered gutter.
-	numbers:  bool,
-	/// The first line's number.
-	start:    usize,
+	numbers:   bool,
+	/// The lines' numbers.
+	numbering: Numbering,
 	/// Marked lines (by index).
-	marks:    FxHashMap<usize, Mark>,
+	marks:     FxHashMap<usize, Mark>,
 	/// The marks' bar scale.
-	bars:     Option<Bars>,
+	bars:      Option<Bars>,
 	/// The folds, sorted and apart.
-	folds:    Vec<Fold>,
+	folds:     Vec<Fold>,
 	/// The drawn rows, in order.
-	items:    Vec<Item>,
+	items:     Vec<Item>,
 	/// The overview strip, once asked for.
-	overview: Option<overview::Overview>,
+	overview:  Option<overview::Overview>,
 	/// The overview strip shows.
-	mapped:   bool,
+	mapped:    bool,
 	/// The bars it draws, one per line (while it shows).
-	strip:    Vec<overview::Bar>,
+	strip:     Vec<overview::Bar>,
 	/// The mounted items.
-	window:   Range<usize>,
+	window:    Range<usize>,
 	/// Mounted rows, in item order (`window`).
-	rows:     Vec<Row>,
+	rows:      Vec<Row>,
 	/// An explicit find target's line, kept materialized until the match is
 	/// cleared.
-	hit_line: Option<usize>,
+	hit_line:  Option<usize>,
 	/// Wrapping and geometry (wrap width or 0, cell, line) used by the
 	/// estimates.
-	wrap:     bool,
-	geometry: (f32, f32, f32),
+	wrap:      bool,
+	geometry:  (f32, f32, f32),
 	/// Drawn lines a clamped preview shows; `None`: every line.
-	preview:  Option<usize>,
+	preview:   Option<usize>,
 	/// The user expanded a clamped preview.
-	expanded: bool,
+	expanded:  bool,
 	/// The folded disclosure the preview's button opens (last fit).
-	fold:     Option<String>,
+	fold:      Option<String>,
 	/// The button drawn: hidden lines, 0 for "Show less", `None` hidden.
-	note:     Option<usize>,
+	note:      Option<usize>,
 	/// The clamp height (CSS px) last written on the body.
-	clamp_px: Option<f32>,
+	clamp_px:  Option<f32>,
 }
 
 impl Lit for CodeState {
@@ -767,7 +836,7 @@ impl Lit for CodeState {
 impl CodeState {
 	/// The gutter of line `i`.
 	fn gutter(&self, i: usize) -> Gutter {
-		let num = self.numbers.then(|| self.start + i);
+		let num = self.numbers.then(|| self.numbering.num(i));
 		let folded = self.fold_of(i).is_some();
 		let mark = self.marks.get(&i);
 		let bar = self
@@ -791,11 +860,12 @@ impl CodeState {
 	}
 
 	/// The engine key of `item`: a line's index, a head's [`HEAD`] and its
-	/// fold's first line.
+	/// fold's first line, a gap's [`GAP`] and the line after it.
 	fn key(&self, item: Item) -> u64 {
 		match item {
 			Item::Line(i) => i as u64,
 			Item::Head(f) => HEAD | self.folds[f].lines.start as u64,
+			Item::Gap(i) => GAP | i as u64,
 		}
 	}
 
@@ -804,15 +874,17 @@ impl CodeState {
 		match item {
 			Item::Line(i) => i..i + 1,
 			Item::Head(f) => self.folds[f].lines.clone(),
+			Item::Gap(i) => i..i,
 		}
 	}
 
 	/// The first item past those before line `line`'s row: earlier lines,
-	/// and the heads of folds starting at or before it.
+	/// the heads of folds starting at or before it and the gaps before them.
 	fn seek(&self, line: usize) -> usize {
 		self.items.partition_point(|&item| match item {
 			Item::Line(i) => i < line,
 			Item::Head(f) => self.folds[f].lines.start <= line,
+			Item::Gap(i) => i <= line,
 		})
 	}
 
@@ -831,23 +903,35 @@ impl CodeState {
 			.min(self.items.len().saturating_sub(1))
 	}
 
-	/// Lays the rows out from the lines and folds; whether they changed.
+	/// Lays the rows out from the lines, folds and gaps; whether they
+	/// changed.
 	fn build_items(&mut self) -> bool {
 		let n = self.lines.len();
 		let mut items = Vec::with_capacity(n + self.folds.len());
 		let mut at = 0;
 		for (f, fold) in self.folds.iter().enumerate() {
-			items.extend((at..fold.lines.start).map(Item::Line));
+			let first = fold.lines.start;
+			items.extend(self.line_items(at..first));
+			items.extend(self.numbering.gap_before(first).then_some(Item::Gap(first)));
 			items.push(Item::Head(f));
 			if fold.open {
-				items.extend(fold.lines.clone().map(Item::Line));
+				items.push(Item::Line(first));
+				items.extend(self.line_items(first + 1..fold.lines.end));
 			}
 			at = fold.lines.end;
 		}
-		items.extend((at..n).map(Item::Line));
+		items.extend(self.line_items(at..n));
 		let changed = items != self.items;
 		self.items = items;
 		changed
+	}
+
+	/// The rows of `lines`: each line, after its gap if it has one.
+	fn line_items(&self, lines: Range<usize>) -> impl Iterator<Item = Item> + '_ {
+		lines.flat_map(|i| {
+			let gap = self.numbering.gap_before(i).then_some(Item::Gap(i));
+			gap.into_iter().chain([Item::Line(i)])
+		})
 	}
 
 	/// Opens or closes fold `f` and brings the rows and the engine's items
@@ -879,7 +963,7 @@ impl CodeState {
 					})
 			})
 			.collect();
-		let nums = (self.start + fold.lines.start, self.start + fold.lines.end - 1);
+		let nums = (self.numbering.num(fold.lines.start), self.numbering.num(fold.lines.end - 1));
 		Head { fold: fold.clone(), nums, spark }
 	}
 
@@ -922,8 +1006,9 @@ impl CodeState {
 	/// The gutter's width in px: the numbers' digits at `cell`, and the bar
 	/// column at `zoom` with a `bar` scale.
 	fn gutter_px(&self, cell: f32, zoom: f32) -> (f32, f32) {
+		let last = self.numbering.num(self.lines.len().saturating_sub(1));
 		#[expect(clippy::cast_precision_loss, reason = "a digit count")]
-		let numbers = digits(self.start + self.lines.len().saturating_sub(1)) as f32 * cell;
+		let numbers = digits(last) as f32 * cell;
 		let bar = if self.bars.is_some() {
 			BAR_COLUMN * zoom
 		} else {
@@ -1010,10 +1095,10 @@ impl CodeState {
 				drawn(&text[ranges[index].clone()]).hash(&mut h);
 				h.finish()
 			},
-			Item::Head(_) => 0,
+			Item::Head(_) | Item::Gap(_) => 0,
 		};
 		let estimate = |key: u64| {
-			if !wrap || key & HEAD != 0 {
+			if !wrap || key & (HEAD | GAP) != 0 {
 				return line;
 			}
 			let index = key as usize;
@@ -1089,10 +1174,12 @@ impl CodeState {
 			let mut row = old.remove(&key).unwrap_or_else(|| match item {
 				Item::Line(_) => new_line(ui, key),
 				Item::Head(_) => new_head(ui, key),
+				Item::Gap(_) => new_gap(ui, key),
 			});
 			match (item, &mut row.part) {
 				(Item::Line(i), Part::Line(line)) => self.draw_line(ui, row.el, line, i),
 				(Item::Head(f), Part::Head(head)) => self.draw_head(ui, hover, row.el, head, f),
+				(Item::Gap(_), Part::Gap) => {},
 				_ => unreachable!("a key names one kind of row"),
 			}
 			rows.push(row);
@@ -1273,6 +1360,19 @@ fn new_head<A: 'static>(ui: &mut Ui<A>, key: u64) -> Row {
 	let act = part(ui, "sf-fold-act");
 	let head = HeadRow { label, spark, note, act, look: None };
 	Row { key, el, part: Part::Head(head) }
+}
+
+/// A gap row keyed `key`: a `…` in the gutter, in line with the numbers.
+fn new_gap<A: 'static>(ui: &mut Ui<A>, key: u64) -> Row {
+	let el = ui.create(Tag::Div);
+	ui.add_class(el, "sf-ln");
+	ui.add_class(el, "sf-gap");
+	ui.set_attr(el, "aria-hidden", "true");
+	let gut = ui.create(Tag::Span);
+	ui.add_class(gut, "sf-gut");
+	ui.append_text(gut, "…");
+	ui.append(el, gut);
+	Row { key, el, part: Part::Gap }
 }
 
 /// Mounts the fixed elements into `el`.
@@ -1456,11 +1556,11 @@ fn line_span(from: usize, to: usize, dash: char) -> String {
 	}
 }
 
-/// The `folds` over `n` lines numbered from `start`, sorted by their first
+/// The `folds` over `n` lines numbered by `numbering`, sorted by their first
 /// line: one with a bad range, past the lines or overlapping one before it
 /// is dropped. A fold keeps the open state `old` drew it with at the same
 /// first line; a new one takes its `open`.
-fn folds(p: Props<'_>, start: usize, n: usize, old: &[Fold]) -> Vec<Fold> {
+fn folds(p: Props<'_>, numbering: &Numbering, n: usize, old: &[Fold]) -> Vec<Fold> {
 	let mut folds: Vec<Fold> = p
 		.arr("folds")
 		.iter()
@@ -1468,7 +1568,7 @@ fn folds(p: Props<'_>, start: usize, n: usize, old: &[Fold]) -> Vec<Fold> {
 		.filter_map(|(at, v)| {
 			let f = Props(v.as_object()?);
 			let (from, to) = (f.count("from")?, f.count("to")?);
-			let lines = from.checked_sub(start)?..to.checked_sub(start)? + 1;
+			let lines = numbering.index(from)?..numbering.index(to)? + 1;
 			if lines.is_empty() || lines.end > n {
 				return None;
 			}
@@ -1500,16 +1600,16 @@ fn folds(p: Props<'_>, start: usize, n: usize, old: &[Fold]) -> Vec<Fold> {
 	folds
 }
 
-/// Marks by line index: `[{line, tone, heat, ranges, bar}]` with `line`
-/// counted from `start`; `heat` clamped to 0–1 and rounded to a level; no
+/// Marks by line index: `[{line, tone, heat, ranges, bar}]` with `line` in
+/// `numbering`; `heat` clamped to 0–1 and rounded to a level; no
 /// tone reads as `accent` unless the mark has a heat, an unknown one always
 /// does; a `bar` part that is no number reads as 0.
-fn marks(p: Props<'_>, start: usize) -> FxHashMap<usize, Mark> {
+fn marks(p: Props<'_>, numbering: &Numbering) -> FxHashMap<usize, Mark> {
 	p.arr("marks")
 		.iter()
 		.filter_map(|v| {
 			let m = Props(v.as_object()?);
-			let index = m.count("line")?.checked_sub(start)?;
+			let index = numbering.index(m.count("line")?)?;
 			#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0..=10")]
 			let heat = m
 				.num("heat")
@@ -1570,9 +1670,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui.toggle_class(dom.head, "sf-hidden", path.is_none());
 		s.path = path.map(str::to_owned);
 	}
+	let changed = s.set_text(p.str("text").unwrap_or_default());
 	s.numbers = p.flag("numbers");
-	s.start = p.count("start").unwrap_or(1);
-	s.marks = marks(p, s.start);
+	s.numbering = Numbering::of(p, s.lines.len());
+	s.marks = marks(p, &s.numbering);
 	ui.toggle_class(el, "matches", s.marks.values().any(|m| m.tone == Some("accent")));
 	let bars = bars(p);
 	ui.toggle_class(el, "bars", bars.is_some());
@@ -1589,8 +1690,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		},
 	}
 	s.bars = bars;
-	let changed = s.set_text(p.str("text").unwrap_or_default());
-	s.folds = folds(p, s.start, s.lines.len(), &s.folds);
+	s.folds = folds(p, &s.numbering, s.lines.len(), &s.folds);
 	let restructured = s.build_items();
 	let grammar = p
 		.str("lang")

@@ -795,62 +795,36 @@ struct NumLine<'a> {
 	mark: bool,
 }
 
-/// omp's `numberedCode`: one numbered `code` per run of consecutive lines
-/// (key `c<start>`, `start`, matches marked), a dim `…` row (key `g<start>`)
-/// where the numbers jump or an elision sits.
-fn numbered_code(lines: &[NumLine<'_>], lang: Option<&str>) -> Vec<Node<Msg>> {
-	struct Run {
-		start: u64,
-		text:  Vec<String>,
-		marks: Vec<CodeMark>,
-	}
-	let mut out: Vec<Node<Msg>> = Vec::new();
-	let mut run: Option<Run> = None;
-	let flush = |run: &mut Option<Run>, out: &mut Vec<Node<Msg>>| {
-		let Some(r) = run.take() else {
-			return;
-		};
-		if !out.is_empty() {
-			out.push(
-				ui::text(Span::new("…").style("dim"))
-					.key(format!("g{}", r.start))
-					.wrap("none")
-					.into(),
-			);
-		}
-		let mut code = ui::code(r.text.join("\n"))
-			.key(format!("c{}", r.start))
-			.start(i64::try_from(r.start).unwrap_or(i64::MAX))
-			.numbers(true);
-		if let Some(lang) = lang {
-			code = code.lang(lang);
-		}
-		if !r.marks.is_empty() {
-			code = code.marks(r.marks);
-		}
-		out.push(code.into());
+/// omp's `numberedCode`: the numbered lines as one `code` (key `c<first>`,
+/// matches marked), counting from `start` while the numbers follow each
+/// other, else numbered by `nums` (Tern draws a `…` row where they jump;
+/// elision markers add no line, so they leave a jump). `None` without
+/// numbered lines.
+fn numbered_code(lines: &[NumLine<'_>], lang: Option<&str>) -> Option<Node<Msg>> {
+	let numbered: Vec<(u64, &NumLine<'_>)> = lines.iter().filter_map(|l| Some((l.n?, l))).collect();
+	let &(first, _) = numbered.first()?;
+	let text: Vec<&str> = numbered.iter().map(|(_, l)| l.text).collect();
+	let mut code = ui::code(text.join("\n"))
+		.key(format!("c{first}"))
+		.numbers(true);
+	let nums: Vec<u64> = numbered.iter().map(|&(n, _)| n).collect();
+	code = if nums.array_windows().all(|&[a, b]| b == a + 1) {
+		code.start(i64::try_from(first).unwrap_or(i64::MAX))
+	} else {
+		code.nums(nums)
 	};
-	for line in lines {
-		let Some(n) = line.n else {
-			flush(&mut run, &mut out);
-			continue;
-		};
-		if run.as_ref().is_some_and(|r| {
-			r.start
-				.saturating_add(u64::try_from(r.text.len()).unwrap_or(u64::MAX))
-				!= n
-		}) {
-			flush(&mut run, &mut out);
-		}
-		let r = run.get_or_insert_with(|| Run { start: n, text: Vec::new(), marks: Vec::new() });
-		r.text.push(line.text.to_owned());
-		if line.mark {
-			r.marks
-				.push(CodeMark { line: n, tone: Some("accent".into()), ..CodeMark::default() });
-		}
+	if let Some(lang) = lang {
+		code = code.lang(lang);
 	}
-	flush(&mut run, &mut out);
-	out
+	let marks: Vec<CodeMark> = numbered
+		.iter()
+		.filter(|(_, l)| l.mark)
+		.map(|&(line, _)| CodeMark { line, tone: Some("accent".into()), ..CodeMark::default() })
+		.collect();
+	if !marks.is_empty() {
+		code = code.marks(marks);
+	}
+	Some(code.into())
 }
 
 /// omp's grouped search output for one file (`describeGroupedOutput`): a

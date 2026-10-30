@@ -312,7 +312,7 @@ fn read_body(tool: &Tool, file: &ReadFile, trim: Option<usize>) -> Vec<Node<Msg>
 				mark: false,
 			})
 			.collect();
-		numbered_code(&numbered, file.lang())
+		numbered_code(&numbered, file.lang()).into_iter().collect()
 	};
 	let hidden = lines.len() - shown;
 	if hidden > 0 {

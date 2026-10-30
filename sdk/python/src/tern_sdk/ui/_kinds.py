@@ -237,6 +237,7 @@ def code(
     path: str | None = None,
     numbers: bool | None = None,
     start: int | None = None,
+    nums: Sequence[int] | None = None,
     marks: Sequence[CodeMark] | None = None,
     wrap: bool | None = None,
     bar: CodeBar | None = None,
@@ -246,10 +247,12 @@ def code(
 ) -> Node:
     """A highlighted code block. `bar` scales the marks' gutter bars; `folds`
     are runs of lines drawn as one row until opened; `overview` shows a strip
-    of the lines' heat above them that scrolls the block on click or drag."""
+    of the lines' heat above them that scrolls the block on click or drag.
+    `nums` is each line's number, strictly ascending, in place of counting
+    from `start`; a `…` row is drawn where the numbers jump."""
     own = {
-        "text": text, "lang": lang, "path": path, "numbers": numbers, "start": start, "marks": marks, "wrap": wrap,
-        "bar": bar, "folds": folds, "overview": overview,
+        "text": text, "lang": lang, "path": path, "numbers": numbers, "start": start, "nums": nums, "marks": marks,
+        "wrap": wrap, "bar": bar, "folds": folds, "overview": overview,
     }  # fmt: skip
     return make("code", own, (), common)
 

@@ -81,6 +81,7 @@ describe('TSX', () => {
    test('code bars, folds and their hover cards go on the wire as given', () => {
       const n = ui.code({
          text: 'a\nb\nc',
+         nums: [1, 2, 5],
          marks: [{ line: 1, heat: 0.5, bar: [1, 0.5] }],
          bar: { max: 2, cutoff: 1, tones: ['accent', 'user'] },
          folds: [
@@ -98,6 +99,7 @@ describe('TSX', () => {
          k: 'code',
          p: {
             text: 'a\nb\nc',
+            nums: [1, 2, 5],
             marks: [{ line: 1, heat: 0.5, bar: [1, 0.5] }],
             bar: { max: 2, cutoff: 1, tones: ['accent', 'user'] },
             folds: [

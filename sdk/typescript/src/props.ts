@@ -539,6 +539,8 @@ export interface CodeProps {
    readonly path?: string;
    readonly numbers?: boolean;
    readonly start?: number;
+   /** Each line's number, strictly ascending, in place of counting from `start`; a `…` row where they jump. */
+   readonly nums?: readonly number[];
    readonly marks?: readonly CodeMark[];
    readonly wrap?: boolean;
    /** Scale of the marks' gutter bars ({@link CodeMark.bar}); without it marks draw no bar. */
