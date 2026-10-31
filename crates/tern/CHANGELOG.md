@@ -62,6 +62,10 @@ versions (`src/changelog.rs`).
 
 - Notices over an omp chat stay a small pill under the top bar instead of stretching down to the composer
 
+#### Plugins
+
+- Model provider logos in table cells, card headers and other plugin icon spots draw at icon size instead of spilling over the text beside them
+
 ## 0.9.8
 
 ### Added

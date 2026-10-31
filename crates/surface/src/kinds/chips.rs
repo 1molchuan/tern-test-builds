@@ -9,7 +9,7 @@
 
 use stencil_term::{Kind, Node};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, HasUi, NodeId, Tag, Ui};
+use stencil_ui::{Component, HasUi, NodeId, Tag, Ui, css::Property};
 
 use crate::{
 	icons,
@@ -74,8 +74,17 @@ pub fn set_icon<A: 'static>(ui: &mut Ui<A>, holder: NodeId, icon: Option<Icon>) 
 }
 
 /// Appends `icon` to `parent` as decoration (`aria-hidden`).
+///
+/// A logo (a model provider's, `provider:<id>`) mounts at its viewBox size;
+/// here it takes `.ico` (and `.logo`) without that size, so the slot's icon
+/// rule fits it like any icon instead of letting it spill over the text.
 pub fn append_icon<A: 'static>(ui: &mut Ui<A>, parent: NodeId, icon: Icon) -> NodeId {
 	let svg = Component::<A>::mount(icon, ui, parent).root;
+	if !ui.has_class(svg, "ico") {
+		ui.add_class(svg, "ico");
+		ui.add_class(svg, "logo");
+		ui.style(svg).clear(Property::Width).clear(Property::Height);
+	}
 	ui.set_attr(svg, "aria-hidden", "true");
 	svg
 }
