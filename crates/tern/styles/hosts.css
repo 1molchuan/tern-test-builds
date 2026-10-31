@@ -141,8 +141,10 @@
 			0 0 0 2px var(--panel),
 			0 0 0 3px rgb(from var(--accent) r g b/35%);
 	}
+	/* the picture paints the whole disc: no fill under it to show at its antialiased rim */
 	&.has-img {
 		color: transparent;
+		background: none;
 	}
 	/* the first other: it follows the account's picture and name */
 	.tn-peers .tn-peers-nm + & {

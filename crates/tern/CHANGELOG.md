@@ -62,6 +62,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Buttons, keycaps and badges that faded into their background in some themes are readable, such as the ⌘T on the empty window's New tab and primary buttons in plugin views
+- Your profile picture in the tab bar no longer shows a sliver of the theme's accent color along its edge
 - Scrollbars no longer draw under the cards they scroll past, such as in plugin and program views
 
 #### omp & agent chats
