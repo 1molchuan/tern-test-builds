@@ -57,14 +57,12 @@ def test_code_bars_folds_and_overview() -> None:
     n = ui.code(
         "a\nb\nc",
         nums=[1, 2, 5],
-        marks=[{"line": 1, "bar": (1, 0.5)}],
-        bar={"max": 2, "cutoff": 1, "tones": ["accent", "user"]},
+        marks=[{"line": 1, "wash": (0.9, 0.3)}],
         folds=[{"from": 2, "to": 3, "note": "cut", "tone": "error", "hovercard": ui.text("why")}],
         overview=True,
     )
     assert n.props == {
-        "text": "a\nb\nc", "nums": [1, 2, 5], "marks": [{"line": 1, "bar": [1, 0.5]}],
-        "bar": {"max": 2, "cutoff": 1, "tones": ["accent", "user"]},
+        "text": "a\nb\nc", "nums": [1, 2, 5], "marks": [{"line": 1, "wash": [0.9, 0.3]}],
         "folds": [{"from": 2, "to": 3, "note": "cut", "tone": "error", "hovercard": {"k": "text", "p": {"text": "why"}}}],
         "overview": True,
     }  # fmt: skip

@@ -577,59 +577,64 @@
 .sf-ln.mk:not([data-tone='accent']) {
 	background: light-dark(rgb(from var(--tc) r g b/8%), rgb(from var(--tc) r g b/11%));
 }
-/* a mark's `heat` (code.rs: 0–1 in ten steps, `data-heat`): a wash from untinted to strong whose
-   hue warms from amber to red as it rises (--sf-heat-lo/-hi), in place of a tone's tint and over
-   any tone bar */
-.sf-code-lines > .sf-ln[data-heat]:not([data-heat='0']) {
-	--heat: color-mix(in oklch, var(--sf-heat-hi) var(--heat-m), var(--sf-heat-lo));
-	background: color-mix(in srgb, var(--heat) var(--heat-a), transparent);
+/* the heat ramp (code.rs HEAT_LEVELS): level N (--sf-wash-N) a wash from untinted to strong whose
+   hue warms from amber to red as it rises (--sf-heat-lo/-hi) */
+.sf-code {
+	--sf-wash-0: transparent;
+	--sf-wash-1: color-mix(in srgb, var(--sf-heat-lo) 5%, transparent);
+	--sf-wash-2: color-mix(
+		in srgb,
+		color-mix(in oklch, var(--sf-heat-hi) 11%, var(--sf-heat-lo)) 7%,
+		transparent
+	);
+	--sf-wash-3: color-mix(
+		in srgb,
+		color-mix(in oklch, var(--sf-heat-hi) 22%, var(--sf-heat-lo)) 9%,
+		transparent
+	);
+	--sf-wash-4: color-mix(
+		in srgb,
+		color-mix(in oklch, var(--sf-heat-hi) 33%, var(--sf-heat-lo)) 11%,
+		transparent
+	);
+	--sf-wash-5: color-mix(
+		in srgb,
+		color-mix(in oklch, var(--sf-heat-hi) 44%, var(--sf-heat-lo)) 14%,
+		transparent
+	);
+	--sf-wash-6: color-mix(
+		in srgb,
+		color-mix(in oklch, var(--sf-heat-hi) 56%, var(--sf-heat-lo)) 17%,
+		transparent
+	);
+	--sf-wash-7: color-mix(
+		in srgb,
+		color-mix(in oklch, var(--sf-heat-hi) 67%, var(--sf-heat-lo)) 20%,
+		transparent
+	);
+	--sf-wash-8: color-mix(
+		in srgb,
+		color-mix(in oklch, var(--sf-heat-hi) 78%, var(--sf-heat-lo)) 23%,
+		transparent
+	);
+	--sf-wash-9: color-mix(
+		in srgb,
+		color-mix(in oklch, var(--sf-heat-hi) 89%, var(--sf-heat-lo)) 27%,
+		transparent
+	);
+	--sf-wash-10: color-mix(in srgb, var(--sf-heat-hi) 32%, transparent);
 }
-.sf-ln[data-heat='1'] {
-	--heat-m: 0%;
-	--heat-a: 6%;
-}
-.sf-ln[data-heat='2'] {
-	--heat-m: 11%;
-	--heat-a: 9%;
-}
-.sf-ln[data-heat='3'] {
-	--heat-m: 22%;
-	--heat-a: 12%;
-}
-.sf-ln[data-heat='4'] {
-	--heat-m: 33%;
-	--heat-a: 15%;
-}
-.sf-ln[data-heat='5'] {
-	--heat-m: 44%;
-	--heat-a: 19%;
-}
-.sf-ln[data-heat='6'] {
-	--heat-m: 56%;
-	--heat-a: 23%;
-}
-.sf-ln[data-heat='7'] {
-	--heat-m: 67%;
-	--heat-a: 27%;
-}
-.sf-ln[data-heat='8'] {
-	--heat-m: 78%;
-	--heat-a: 31%;
-}
-.sf-ln[data-heat='9'] {
-	--heat-m: 89%;
-	--heat-a: 36%;
-}
-.sf-ln[data-heat='10'] {
-	--heat-m: 100%;
-	--heat-a: 42%;
+/* a washed row (code.rs: a mark's `wash`, else its `heat`): --wash is one level of the ramp or a
+   gradient of levels across the row, in place of a tone's tint and under any tone bar */
+.sf-code-lines > .sf-ln.wash {
+	background: var(--wash);
 }
 /* with no tint of their own, search matches stand out by fading the lines around them; a
-   heat-only line (no tone) keeps its wash and fades only its text */
-.sf-code.matches .sf-ln:not(.mk):not([data-heat]):not(.sf-fold) {
+   toneless line with a heat or a wash keeps its wash and fades only its text */
+.sf-code.matches .sf-ln:not(.mk):not([data-heat]):not(.wash):not(.sf-fold) {
 	opacity: 0.5;
 }
-.sf-code.matches .sf-ln[data-heat]:not(.mk) > :is(.sf-gut, .sf-lt) {
+.sf-code.matches .sf-ln:is([data-heat], .wash):not(.mk) > :is(.sf-gut, .sf-lt) {
 	opacity: 0.5;
 }
 .sf-ln.mk .sf-gut {
@@ -645,66 +650,6 @@
 	color: var(--t4);
 	user-select: none;
 	-webkit-user-select: none;
-}
-/* the marks' gutter bars (code.rs `bar`): a fixed column after the numbers (--sf-bw and the 4px
-   after it are code.rs's BAR_COLUMN), each part a segment in its tone sized as a share of the
-   column (--part) over a faint track (none for a row that scored nothing), on the row's first
-   line (a wrapped row keeps it at the top), the cutoff (--sf-cut on the body) one dashed line down
-   the column of every row */
-.sf-code.bars {
-	--sf-bw: 56px;
-}
-.sf-bar {
-	position: relative;
-	display: flex;
-	flex: none;
-	align-items: flex-start;
-	width: var(--sf-bw);
-	margin-right: 4px;
-	padding-top: calc(var(--sf-lh) / 2 - 2.5px);
-	user-select: none;
-	-webkit-user-select: none;
-}
-.sf-bar:not(:empty)::before {
-	content: '';
-	position: absolute;
-	top: calc(var(--sf-lh) / 2 - 2.5px);
-	left: 0;
-	right: 0;
-	height: 5px;
-	border-radius: 2px;
-	background: light-dark(rgb(from var(--t3) r g b/12%), rgb(from var(--t3) r g b/16%));
-	pointer-events: none;
-}
-.sf-code.bars:not(.numbers) .sf-bar {
-	margin-left: 8px;
-}
-.sf-code.bars.numbers .sf-lt {
-	padding-left: 8px;
-}
-.sf-bar > i {
-	position: relative;
-	flex: none;
-	width: calc(var(--part) * 100%);
-	height: 5px;
-	background: rgb(from var(--tc) r g b/80%);
-}
-.sf-bar > i:first-child {
-	border-top-left-radius: 2px;
-	border-bottom-left-radius: 2px;
-}
-.sf-bar > i:last-child {
-	border-top-right-radius: 2px;
-	border-bottom-right-radius: 2px;
-}
-.sf-code.cut .sf-bar::after {
-	content: '';
-	position: absolute;
-	top: 0;
-	bottom: 0;
-	left: var(--sf-cut);
-	border-left: 1px dashed rgb(from var(--t3) r g b/70%);
-	pointer-events: none;
 }
 /* an open fold's lines: what the model did not see, dimmed under their head */
 .sf-ln.folded > .sf-lt {
@@ -746,15 +691,6 @@
 	background: none;
 	box-shadow: inset 0 -1px 0 var(--l1);
 }
-/* its gutter spans the numbers and the bar column */
-.sf-code.bars .sf-fold > .sf-gut {
-	display: block;
-	width: calc(var(--sf-bw) + 12px);
-	padding: 0;
-}
-.sf-code.bars.numbers .sf-fold > .sf-gut {
-	width: calc(var(--sf-gw) + 44px + var(--sf-bw));
-}
 .sf-fold-label {
 	flex: 0 1 auto;
 	min-width: 0;
@@ -765,9 +701,6 @@
 }
 .sf-code.numbers .sf-fold-label {
 	margin-left: 2px;
-}
-.sf-code.bars.numbers .sf-fold-label {
-	margin-left: 8px;
 }
 .sf-fold-says {
 	font-family: var(--sans);

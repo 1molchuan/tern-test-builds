@@ -440,23 +440,13 @@ class TreeNode(TypedDict, total=False):
 
 CodeMark = TypedDict(
     "CodeMark",
-    {"line": Required[int], "tone": Tone, "heat": float, "ranges": Sequence[Sequence[int]], "bar": Sequence[float]},
+    {"line": Required[int], "tone": Tone, "heat": float, "ranges": Sequence[Sequence[int]], "wash": Sequence[float]},
     total=False,
 )
-"""A marked line of a `code` block, with byte ranges drawn stronger. `bar`
-is a stacked gutter bar, one length per part in the units of `CodeBar.max`,
-drawn in the order and tones of `CodeBar.tones`; it needs the block's `bar`."""
-
-
-class CodeBar(TypedDict, total=False):
-    """The scale of a `code` block's mark bars (`CodeMark.bar`)."""
-
-    max: Required[float]
-    """The value a full-width bar stands for."""
-    cutoff: float
-    """A dashed line through the bars at this value."""
-    tones: Sequence[Tone]
-    """Each part's tone, in order; parts past the list are `accent`."""
+"""A marked line of a `code` block, with byte ranges drawn stronger. `wash`
+is scores 0–1 washing the row on the heat ramp: one flat, several a gradient
+across it, left to right; in place of `heat`'s wash, which still drives the
+overview and fold sparkline."""
 
 
 CodeFold = TypedDict(

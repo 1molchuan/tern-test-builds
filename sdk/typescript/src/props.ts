@@ -552,26 +552,12 @@ export interface MdProps {
 export interface CodeMark {
    readonly line: number;
    readonly tone?: Tone;
-   /** A score 0–1 washing the row on a heat ramp; without `tone`, no bar. */
+   /** A score 0–1 on the heat ramp: the overview's bar and the fold sparkline, and the row's wash without `wash`; without `tone`, no bar. */
    readonly heat?: number;
    /** Byte ranges `[start, end)` in the line. */
    readonly ranges?: readonly (readonly [number, number])[];
-   /**
-    * A stacked bar in the gutter, one length per part in the units of
-    * {@link CodeBar.max}, drawn in the order and tones of
-    * {@link CodeBar.tones}; needs {@link CodeProps.bar}.
-    */
-   readonly bar?: readonly number[];
-}
-
-/** The scale of a `code` node's mark bars ({@link CodeMark.bar}). */
-export interface CodeBar {
-   /** The value a full-width bar stands for. */
-   readonly max: number;
-   /** A dashed line through the bars at this value. */
-   readonly cutoff?: number;
-   /** Each part's tone, in order; parts past the list are `accent`. */
-   readonly tones?: readonly Tone[];
+   /** Scores 0–1 washing the row on the heat ramp: one flat, several a gradient across it, left to right; in place of `heat`'s wash; without `tone`, no bar. */
+   readonly wash?: readonly number[];
 }
 
 /** A run of lines a `code` node draws as one row until it is opened. */
@@ -602,8 +588,6 @@ export interface CodeProps {
    readonly nums?: readonly number[];
    readonly marks?: readonly CodeMark[];
    readonly wrap?: boolean;
-   /** Scale of the marks' gutter bars ({@link CodeMark.bar}); without it marks draw no bar. */
-   readonly bar?: CodeBar;
    /** Runs of lines drawn folded: sorted, not overlapping; marks inside apply once a fold is open. */
    readonly folds?: readonly CodeFold[];
    /**

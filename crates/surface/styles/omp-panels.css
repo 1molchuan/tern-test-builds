@@ -3102,8 +3102,8 @@
    to the intent, a muted name before each value, the toggle at the row's end), the summary legend
    (a tinted swatch and muted count per class of line) with the budget at its end, then the
    original output as one code element filling the rest (the overview strip across its top, folds
-   over what the model did not see, the rank bar in the gutter), the notes the model saw, and the
-   footer with the bar's legend beside Close. The body doesn't scroll; the code's own lines do
+   over what the model did not see, each row washed by its rank score), the notes the model saw,
+   and the footer with the wash's key beside Close. The body doesn't scroll; the code's own lines do
    (both ways, the gutter staying with its lines). */
 .sf-overlay[data-role='omp.overlay.spotlight'] {
 	&.sz-lg .sf-ov-card {
@@ -3157,8 +3157,8 @@
 			text-decoration: underline;
 		}
 	}
-	/* the legends (the summary's classes of line, the footer's bar parts): a swatch in its tone
-	   before a muted label */
+	/* the legends (the summary's classes of line, the footer's key to the rows' wash): a swatch
+	   in its tone, or the heat ramp, before a muted label */
 	.sf-row[data-role='omp.spotlight.summary'] {
 		gap: 6px 16px;
 		padding: 0 2px;
@@ -3185,6 +3185,14 @@
 		&[data-tone] {
 			color: var(--tc);
 		}
+	}
+	.sf-text[data-role='omp.spotlight.ramp'] {
+		flex: none;
+		width: 28px;
+		height: 8px;
+		border-radius: 2px;
+		background: linear-gradient(90deg, var(--sf-heat-lo), var(--sf-heat-hi));
+		opacity: 0.7;
 	}
 	.sf-text[data-role='omp.spotlight.budget'] {
 		font: 11px/16px var(--sans);
@@ -3270,19 +3278,11 @@
 	background: light-dark(#3d6fff, #6b95ff);
 	opacity: 0.45;
 }
-/* the sheet's code and the card's line read as plain code: the overview and the rank bar carry
-   the heat, the gutter the tone (its edge and number), so rows lose the heat wash and their tone's
-   tint, but for a hot line the budget cut (`error`, under an open fold or in the card), which keeps
-   its tone's tint */
-.sf-code[data-role='omp.spotlight.code'] .sf-code-lines > .sf-ln:is(.mk, [data-heat]):not(.sf-fold),
-[data-role='omp.spotlight.card'] .sf-code-lines > .sf-ln:is(.mk, [data-heat]):not(.sf-fold) {
+/* the sheet's code and the card's line: the wash carries the score and the gutter the tone (its
+   edge and number), so a row the wash leaves bare (a blank line) loses its tone's tint too */
+.sf-code[data-role='omp.spotlight.code'] .sf-code-lines > .sf-ln.mk:not(.wash):not(.sf-fold),
+[data-role='omp.spotlight.card'] .sf-code-lines > .sf-ln.mk:not(.wash):not(.sf-fold) {
 	background: none;
-}
-.sf-code[data-role='omp.spotlight.code']
-	.sf-code-lines
-	> .sf-ln.mk[data-tone='error']:not(.sf-fold),
-[data-role='omp.spotlight.card'] .sf-code-lines > .sf-ln.mk[data-tone='error']:not(.sf-fold) {
-	background: light-dark(rgb(from var(--tc) r g b/8%), rgb(from var(--tc) r g b/11%));
 }
 
 /* ---------- jobs: a master–detail split under the head, edge to edge like the palette's list |

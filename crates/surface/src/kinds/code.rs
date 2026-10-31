@@ -6,26 +6,26 @@
 //! (each line's own number, strictly ascending, in place of `start`: a `…`
 //! row goes before every line whose number does not follow the one before;
 //! a list of another length or order is ignored), `marks`
-//! (`[{line, tone, heat, ranges}]`: `line` in the gutter's numbering; the row
-//! gets a tone bar and its number in the tone, any tone but `accent` a row
-//! tint, and the optional byte `ranges` (`[[start, end]…]`, e.g. search
+//! (`[{line, tone, heat, wash, ranges}]`: `line` in the gutter's numbering;
+//! the row gets a tone bar and its number in the tone, any tone but `accent`
+//! a row tint, and the optional byte `ranges` (`[[start, end]…]`, e.g. search
 //! matches) a stronger tint; `heat` (0–1, a score) washes the row on a ramp
-//! in place of the tone's tint, and a mark with `heat` but no `tone` draws no
-//! bar; `accent` marks, search matches, make the block `.matches`, which dims
-//! its unmarked lines and the text of its heat-only ones; `bar`, parts in the
-//! units of the block's `bar`), `wrap` (soft-wrap instead of scrolling
-//! sideways), `preview` (`{lines:N}`: clamp to the first N drawn lines),
-//! `bar` (`{max, cutoff, tones}`: the scale of the marks' gutter bars),
+//! in place of the tone's tint, `wash` (scores 0–1) runs that ramp across
+//! the row in place of `heat`'s, and a mark with `heat` or `wash` but no
+//! `tone` draws no bar; `accent` marks, search matches, make the block
+//! `.matches`, which dims its unmarked lines and the text of its toneless
+//! washed ones), `wrap` (soft-wrap instead of scrolling sideways), `preview`
+//! (`{lines:N}`: clamp to the first N drawn lines),
 //! `folds` (`[{from, to, label, note, tone, open, hovercard}]`: runs of lines
 //! drawn as one row until opened) and `overview` (a strip of the lines over
 //! the code).
 //!
-//! DOM: `div.sf-code[.numbers][.wrap][.clamped][.matches][.bars][.cut] >
+//! DOM: `div.sf-code[.numbers][.wrap][.clamped][.matches] >
 //! div.sf-code-head (file icon + dim directory + file name; hidden without
 //! `path`) + div.sf-code-map (`overview.rs`; hidden without `overview`) +
 //! div.sf-code-body (scrolls sideways unless wrapping) > div.sf-code-lines >
-//! (div.sf-ln[.mk][.folded][data-tone][data-heat=0..10] > (span.sf-gut +
-//! span.sf-bar > i[data-tone]… + span.sf-lt[> span.sf-elided]) |
+//! (div.sf-ln[.mk][.wash][.folded][data-tone][data-heat=0..10] >
+//! (span.sf-gut + span.sf-lt[> span.sf-elided]) |
 //! div.sf-ln.sf-fold[.open][data-tone](role=button) > (span.sf-gut +
 //! span.sf-fold-label + span.sf-fold-spark > i[data-tone]… +
 //! span.sf-fold-note + span.sf-fold-act) | div.sf-ln.sf-gap(aria-hidden) >
@@ -47,12 +47,12 @@
 //! makes its head the host of the card the document derives for `folds.{i}`
 //! ([`crate::hovercard`]).
 //!
-//! Bars: with a `bar` scale every line row draws a stacked bar in the
-//! gutter, a segment per part of its mark's `bar` sized as a share of the
-//! column (`--part`; never past its end) in the scale's `tones` (`accent`
-//! past them), and the `cutoff` as a dashed line through the column of every
-//! row (`--sf-cut`, a percentage on the body). The column (`BAR_COLUMN`)
-//! widens the gutter.
+//! Wash: a washed row (`.wash`) paints `--wash`: the heat ramp's level
+//! (`--sf-wash-N`, [`HEAT_LEVELS`] steps) for its mark's `heat`, or for a
+//! mark's `wash` a gradient of levels across the row, an evenly spaced stop
+//! per score from left to right (one score washes it flat). A row whose
+//! levels are all 0 is not washed. `heat` alone sizes the line's overview
+//! bar and its fold's sparkline.
 //!
 //! Overview: the strip (`overview.rs`) draws one bar per line (its mark's heat
 //! and tone, whether a fold holds it) and a bracket over the lines in view,
@@ -514,17 +514,14 @@ struct Gutter {
 	emph:   Vec<Range<usize>>,
 	/// The line is inside an open fold.
 	folded: bool,
-	/// The bar's segments ([`Bars::segments`]); `None` without the block's
-	/// `bar`.
-	bar:    Option<Vec<(f32, &'static str)>>,
+	/// The heat levels washing the row, left to right ([`wash_css`]): the
+	/// mark's `wash`, else its `heat`.
+	wash:   Vec<u8>,
 }
 
-/// Steps of a mark's `heat` ramp: `data-heat` runs from 0 (none) to this.
+/// Steps of the heat ramp: `data-heat` and the `--sf-wash-N` levels run
+/// from 0 (none) to this.
 const HEAT_LEVELS: f64 = 10.0;
-
-/// The gutter bar column's width in CSS px: `--sf-bw` (56px) and the gap
-/// after it (content.css), what the gutter grows by with a `bar` scale.
-const BAR_COLUMN: f32 = 60.0;
 
 /// Most bars a fold head's sparkline draws; a longer fold draws the hottest
 /// line of each of this many runs.
@@ -603,43 +600,8 @@ struct Mark {
 	heat: Option<u8>,
 	/// Emphasized byte ranges, sorted.
 	emph: Vec<Range<usize>>,
-	/// The gutter bar's parts, in the units of [`Bars::max`].
-	bar:  Vec<f64>,
-}
-
-/// The `bar` prop: the scale of the marks' gutter bars.
-#[derive(Clone, Debug, PartialEq)]
-struct Bars {
-	/// What a full column stands for (positive).
-	max:    f64,
-	/// The dashed cutoff, a share of the column (0–1).
-	cutoff: Option<f64>,
-	/// Each part's tone, in order.
-	tones:  Vec<&'static str>,
-}
-
-impl Bars {
-	/// The segments a bar of `parts` draws: each part's share of the column
-	/// and its tone, clamped so they never pass the column's end; empty
-	/// parts draw none.
-	fn segments(&self, parts: &[f64]) -> Vec<(f32, &'static str)> {
-		let mut left = 1.0;
-		parts
-			.iter()
-			.enumerate()
-			.filter_map(|(i, &part)| {
-				let share = if part.is_finite() {
-					(part / self.max).clamp(0.0, left)
-				} else {
-					0.0
-				};
-				left -= share;
-				#[expect(clippy::cast_possible_truncation, reason = "a share in 0–1")]
-				let share = share as f32;
-				(share > 0.0).then(|| (share, self.tones.get(i).copied().unwrap_or("accent")))
-			})
-			.collect()
-	}
+	/// The `wash` scores as heat levels, left to right.
+	wash: Vec<u8>,
 }
 
 /// A `folds` entry.
@@ -707,8 +669,6 @@ enum Part {
 struct LineRow {
 	/// `span.sf-gut`.
 	gut:    NodeId,
-	/// `span.sf-bar`, while the block has a `bar` scale.
-	bar:    Option<NodeId>,
 	/// `span.sf-lt`.
 	txt:    NodeId,
 	/// The line revision painted.
@@ -758,8 +718,6 @@ struct CodeState {
 	numbering: Numbering,
 	/// Marked lines (by index).
 	marks:     FxHashMap<usize, Mark>,
-	/// The marks' bar scale.
-	bars:      Option<Bars>,
 	/// The folds, sorted and apart.
 	folds:     Vec<Fold>,
 	/// The drawn rows, in order.
@@ -838,15 +796,20 @@ impl CodeState {
 	fn gutter(&self, i: usize) -> Gutter {
 		let num = self.numbers.then(|| self.numbering.num(i));
 		let folded = self.fold_of(i).is_some();
-		let mark = self.marks.get(&i);
-		let bar = self
-			.bars
-			.as_ref()
-			.map(|b| mark.map_or_default(|m| b.segments(&m.bar)));
-		match mark {
-			Some(m) => Gutter { num, tone: m.tone, heat: m.heat, emph: m.emph.clone(), folded, bar },
-			None => Gutter { num, folded, bar, ..Gutter::default() },
-		}
+		let Some(m) = self.marks.get(&i) else {
+			return Gutter { num, folded, ..Gutter::default() };
+		};
+		let wash = if m.wash.is_empty() {
+			m.heat.into_iter().collect()
+		} else {
+			m.wash.clone()
+		};
+		let wash = if wash.iter().all(|&l| l == 0) {
+			Vec::new()
+		} else {
+			wash
+		};
+		Gutter { num, tone: m.tone, heat: m.heat, emph: m.emph.clone(), folded, wash }
 	}
 
 	/// The fold holding line `line`.
@@ -1003,18 +966,12 @@ impl CodeState {
 		bars
 	}
 
-	/// The gutter's width in px: the numbers' digits at `cell`, and the bar
-	/// column at `zoom` with a `bar` scale.
-	fn gutter_px(&self, cell: f32, zoom: f32) -> (f32, f32) {
+	/// The gutter's width in px: the numbers' digits at `cell`.
+	fn gutter_px(&self, cell: f32) -> f32 {
 		let last = self.numbering.num(self.lines.len().saturating_sub(1));
 		#[expect(clippy::cast_precision_loss, reason = "a digit count")]
 		let numbers = digits(last) as f32 * cell;
-		let bar = if self.bars.is_some() {
-			BAR_COLUMN * zoom
-		} else {
-			0.0
-		};
-		(numbers, numbers + bar)
+		numbers
 	}
 
 	/// Takes `text`: changed lines lose their spans; whether it changed.
@@ -1226,29 +1183,12 @@ impl CodeState {
 			None => ui.remove_attr(el, "data-heat"),
 		}
 		ui.toggle_class(el, "folded", gutter.folded);
-		if gutter.bar != row.gutter.bar {
-			match &gutter.bar {
-				Some(segments) => {
-					let bar = *row.bar.get_or_insert_with(|| {
-						let bar = ui.create(Tag::Span);
-						ui.add_class(bar, "sf-bar");
-						ui.set_attr(bar, "aria-hidden", "true");
-						ui.insert_before(el, bar, Some(row.txt));
-						bar
-					});
-					ui.clear_children(bar);
-					for &(share, tone) in segments {
-						let seg = ui.create(Tag::I);
-						ui.set_attr(seg, "data-tone", tone);
-						ui.style(seg).var("--part", share);
-						ui.append(bar, seg);
-					}
-				},
-				None => {
-					if let Some(bar) = row.bar.take() {
-						ui.remove(bar);
-					}
-				},
+		if gutter.wash != row.gutter.wash {
+			ui.toggle_class(el, "wash", !gutter.wash.is_empty());
+			if gutter.wash.is_empty() {
+				ui.style(el).clear_var("--wash");
+			} else {
+				ui.style(el).var("--wash", &wash_css(&gutter.wash));
 			}
 		}
 		row.gutter = gutter;
@@ -1334,7 +1274,7 @@ fn new_line<A: 'static>(ui: &mut Ui<A>, key: u64) -> Row {
 	ui.add_class(txt, "sf-lt");
 	ui.append(el, gut);
 	ui.append(el, txt);
-	let line = LineRow { gut, bar: None, txt, rev: 0, gutter: Gutter::default() };
+	let line = LineRow { gut, txt, rev: 0, gutter: Gutter::default() };
 	Row { key, el, part: Part::Line(line) }
 }
 
@@ -1530,21 +1470,40 @@ fn tone(name: &str) -> Option<&'static str> {
 	TONES.iter().copied().find(|&t| t == name)
 }
 
-/// The `bar` scale; `None` without a positive `max`. A `cutoff` outside
-/// 0..=`max` draws no line; a tone Tern lacks reads as `accent`.
-fn bars(p: Props<'_>) -> Option<Bars> {
-	let b = p.obj("bar")?;
-	let max = b.num("max").filter(|m| m.is_finite() && *m > 0.0)?;
-	let cutoff = b
-		.num("cutoff")
-		.map(|c| c / max)
-		.filter(|c| (0.0..=1.0).contains(c));
-	let tones = b
-		.arr("tones")
-		.iter()
-		.map(|t| t.as_str().and_then(tone).unwrap_or("accent"))
-		.collect();
-	Some(Bars { max, cutoff, tones })
+/// The heat level (0..=[`HEAT_LEVELS`]) of a score, clamped to 0–1; a
+/// non-finite score is 0.
+fn heat_level(score: f64) -> u8 {
+	let score = if score.is_finite() {
+		score.clamp(0.0, 1.0)
+	} else {
+		0.0
+	};
+	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0..=10")]
+	let level = (score * HEAT_LEVELS).round() as u8;
+	level
+}
+
+/// A washed row's `--wash`: the ramp's level for one, else a gradient
+/// across the row with an evenly spaced stop per level, left to right.
+fn wash_css(levels: &[u8]) -> String {
+	let gradient = levels.len() > 1;
+	let mut num = std::fmt::NumBuffer::new();
+	let mut css = String::new();
+	if gradient {
+		css.push_str("linear-gradient(90deg");
+	}
+	for &level in levels {
+		if gradient {
+			css.push_str(", ");
+		}
+		css.push_str("var(--sf-wash-");
+		css.push_str(level.format_into(&mut num));
+		css.push(')');
+	}
+	if gradient {
+		css.push(')');
+	}
+	css
 }
 
 /// `lines A–B` (`dash` between them), or `line A` for one line.
@@ -1600,30 +1559,28 @@ fn folds(p: Props<'_>, numbering: &Numbering, n: usize, old: &[Fold]) -> Vec<Fol
 	folds
 }
 
-/// Marks by line index: `[{line, tone, heat, ranges, bar}]` with `line` in
-/// `numbering`; `heat` clamped to 0–1 and rounded to a level; no
-/// tone reads as `accent` unless the mark has a heat, an unknown one always
-/// does; a `bar` part that is no number reads as 0.
+/// Marks by line index: `[{line, tone, heat, wash, ranges}]` with `line` in
+/// `numbering`; `heat` and each `wash` score clamped to 0–1 and rounded to
+/// a level ([`heat_level`]), a `wash` score that is no number reading as 0;
+/// no tone reads as `accent` unless the mark has a heat or a wash, an
+/// unknown one always does.
 fn marks(p: Props<'_>, numbering: &Numbering) -> FxHashMap<usize, Mark> {
 	p.arr("marks")
 		.iter()
 		.filter_map(|v| {
 			let m = Props(v.as_object()?);
 			let index = numbering.index(m.count("line")?)?;
-			#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0..=10")]
-			let heat = m
-				.num("heat")
-				.map(|h| (h.clamp(0.0, 1.0) * HEAT_LEVELS).round() as u8);
+			let heat = m.num("heat").map(heat_level);
+			let wash: Vec<u8> = m
+				.arr("wash")
+				.iter()
+				.map(|v| heat_level(v.as_f64().unwrap_or(0.0)))
+				.collect();
 			let tone = match m.str("tone") {
 				Some(t) => Some(tone(t).unwrap_or("accent")),
-				None if heat.is_some() => None,
+				None if heat.is_some() || !wash.is_empty() => None,
 				None => Some("accent"),
 			};
-			let bar = m
-				.arr("bar")
-				.iter()
-				.map(|v| v.as_f64().unwrap_or(0.0))
-				.collect();
 			let mut ranges: Vec<Range<usize>> = m
 				.arr("ranges")
 				.iter()
@@ -1634,7 +1591,7 @@ fn marks(p: Props<'_>, numbering: &Numbering) -> FxHashMap<usize, Mark> {
 				})
 				.collect();
 			ranges.sort_by_key(|r| r.start);
-			Some((index, Mark { tone, heat, emph: ranges, bar }))
+			Some((index, Mark { tone, heat, emph: ranges, wash }))
 		})
 		.collect()
 }
@@ -1675,21 +1632,6 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	s.numbering = Numbering::of(p, s.lines.len());
 	s.marks = marks(p, &s.numbering);
 	ui.toggle_class(el, "matches", s.marks.values().any(|m| m.tone == Some("accent")));
-	let bars = bars(p);
-	ui.toggle_class(el, "bars", bars.is_some());
-	let cutoff = bars.as_ref().and_then(|b| b.cutoff);
-	ui.toggle_class(el, "cut", cutoff.is_some());
-	match cutoff {
-		Some(cut) => {
-			#[expect(clippy::cast_possible_truncation, reason = "a percentage")]
-			let percent = (cut * 100.0) as f32;
-			ui.style(dom.body).var("--sf-cut", Length::Percent(percent));
-		},
-		None => {
-			ui.style(dom.body).clear_var("--sf-cut");
-		},
-	}
-	s.bars = bars;
 	s.folds = folds(p, &s.numbering, s.lines.len(), &s.folds);
 	let restructured = s.build_items();
 	let grammar = p
@@ -1732,9 +1674,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	s.wrap = wrap;
 	ui.toggle_class(el, "numbers", s.numbers);
 	ui.toggle_class(el, "wrap", wrap);
-	let (numbers, gutter) = s.gutter_px(cx.env.cell.0, cx.st.zoom);
+	let gutter = s.gutter_px(cx.env.cell.0);
 	ui.style(dom.body)
-		.var("--sf-gw", Length::Px(cx.st.css(numbers)));
+		.var("--sf-gw", Length::Px(cx.st.css(gutter)));
 	let width = ui.client_size(dom.lines).w;
 	let width = if width > 0.0 { width } else { ui.viewport.w };
 	s.reflow(
@@ -1882,7 +1824,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	};
 	let width = cx.ui.client_size(dom.lines).w;
 	if width > 0.0 {
-		let (_, gutter) = s.gutter_px(cx.env.cell.0, cx.st.zoom);
+		let gutter = s.gutter_px(cx.env.cell.0);
 		s.reflow(cx.ui, dom.lines, width - gutter, cx.env.cell.0, cx.st.line, false);
 	}
 	let window = s.window_wanted(cx.ui, dom.lines);

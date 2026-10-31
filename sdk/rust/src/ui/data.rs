@@ -461,30 +461,17 @@ pub struct CodeMark {
 	/// The tone.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub tone:   Option<Tone>,
-	/// A score 0–1 washing the row on a heat ramp; with no `tone`, no bar.
+	/// A score 0–1 on the heat ramp: the overview's bar, the fold sparkline,
+	/// and the row's wash without `wash`; with no `tone`, no bar.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub heat:   Option<f64>,
 	/// Character ranges `[from, to)` marked on the line.
 	#[serde(skip_serializing_if = "Vec::is_empty")]
 	pub ranges: Vec<[u64; 2]>,
-	/// A stacked gutter bar, one length per part in the units of
-	/// [`CodeBar::max`], drawn in the order and tones of [`CodeBar::tones`];
-	/// needs the block's `bar`.
+	/// Scores 0–1 washing the row on the heat ramp: one flat, several a
+	/// gradient across it, left to right; in place of `heat`'s wash.
 	#[serde(skip_serializing_if = "Vec::is_empty")]
-	pub bar:    Vec<f64>,
-}
-
-/// The scale of a code block's mark bars ([`CodeMark::bar`]).
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-pub struct CodeBar {
-	/// The value a full-width bar stands for.
-	pub max:    f64,
-	/// A dashed line through the bars at this value.
-	#[serde(skip_serializing_if = "Option::is_none")]
-	pub cutoff: Option<f64>,
-	/// Each part's tone, in order; parts past the list are `accent`.
-	#[serde(skip_serializing_if = "Vec::is_empty")]
-	pub tones:  Vec<Tone>,
+	pub wash:   Vec<f64>,
 }
 
 /// A run of lines a code block draws as one row until it is opened.

@@ -82,8 +82,7 @@ describe('TSX', () => {
       const n = ui.code({
          text: 'a\nb\nc',
          nums: [1, 2, 5],
-         marks: [{ line: 1, heat: 0.5, bar: [1, 0.5] }],
-         bar: { max: 2, cutoff: 1, tones: ['accent', 'user'] },
+         marks: [{ line: 1, heat: 0.5, wash: [0.9, 0.3] }],
          folds: [
             {
                from: 2,
@@ -100,8 +99,7 @@ describe('TSX', () => {
          p: {
             text: 'a\nb\nc',
             nums: [1, 2, 5],
-            marks: [{ line: 1, heat: 0.5, bar: [1, 0.5] }],
-            bar: { max: 2, cutoff: 1, tones: ['accent', 'user'] },
+            marks: [{ line: 1, heat: 0.5, wash: [0.9, 0.3] }],
             folds: [
                {
                   from: 2,

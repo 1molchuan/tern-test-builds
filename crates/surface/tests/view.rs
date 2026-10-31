@@ -7398,17 +7398,21 @@ fn code_heat_marks_step_their_rows_and_draw_a_bar_only_with_a_tone() {
 	let rows = code_rows(&pane, "c");
 	assert_eq!(rows.len(), 5);
 	let ui = &pane.app.ui;
-	let seen: Vec<(Option<String>, Option<String>, bool)> = rows
+	let seen: Vec<(Option<String>, Option<String>, bool, bool)> = rows
 		.iter()
-		.map(|&r| (attr(&pane, r, "data-heat"), attr(&pane, r, "data-tone"), ui.has_class(r, "mk")))
+		.map(|&r| {
+			let (heat, tone) = (attr(&pane, r, "data-heat"), attr(&pane, r, "data-tone"));
+			(heat, tone, ui.has_class(r, "mk"), ui.has_class(r, "wash"))
+		})
 		.collect();
 	let s = |v: &str| Some(v.to_owned());
+	// A heat of 0 steps its row but leaves it unwashed.
 	assert_eq!(seen, [
-		(s("0"), None, false),
-		(s("3"), None, false),
-		(s("10"), s("accent"), true),
-		(None, s("error"), true),
-		(None, None, false),
+		(s("0"), None, false, false),
+		(s("3"), None, false, true),
+		(s("10"), s("accent"), true, true),
+		(None, s("error"), true, false),
+		(None, None, false, false),
 	]);
 	assert!(ui.has_class(pane.el("c").expect("code drawn"), "matches"), "the accent mark");
 	// A mark that loses its heat loses the step; a toneless mark gains the bar
@@ -7671,72 +7675,65 @@ fn code_folds_drop_bad_ones_and_keep_their_open_state_across_updates() {
 	assert!(pane.app.ui.has_class(rows[20], "open"));
 }
 
-#[test]
-fn code_gutter_bars_stack_their_parts_on_the_blocks_scale() {
-	let pane = code_pane(
-		4,
-		&json!({
-			"bar": {"max": 3.5, "cutoff": 0.88, "tones": ["accent", "user", "success"]},
-			"marks": [
-				{"line": 2, "heat": 0.5, "bar": [1.75, 0.7, 0.35]},
-				{"line": 3, "heat": 1.0, "bar": [3.0, 2.0, 1.0]},
-			],
-		}),
-	);
-	let el = pane.el("src").expect("code drawn");
-	let ui = &pane.app.ui;
-	assert!(ui.has_class(el, "bars") && ui.has_class(el, "cut"));
-	// The cutoff, in the scale's units: 0.88 of 3.5 is a quarter of the
-	// column.
-	let body = pane.child(el, "sf-code-body");
-	let cut = ui
-		.node(body)
-		.style()
-		.computed
-		.var("--sf-cut")
-		.expect("a cutoff");
-	let cut: f64 = cut
-		.trim()
-		.strip_suffix('%')
-		.expect("a percentage")
-		.parse()
-		.expect("a number");
-	assert!((cut - 88.0 / 3.5).abs() < 1e-3, "{cut}%");
-	let rows = code_rows(&pane, "src");
-	let segments = |row: NodeId| -> Vec<(String, f64)> {
-		let kids = ui.children(row);
-		assert!(ui.has_class(kids[0], "sf-gut") && ui.has_class(kids[2], "sf-lt"));
-		assert!(ui.has_class(kids[1], "sf-bar"), "the bar sits between the number and the text");
-		// Past the segments, the generated `::after` draws the cutoff.
-		ui.children(kids[1])
-			.iter()
-			.filter(|&&seg| ui.node(seg).pseudo.is_none())
-			.map(|&seg| {
-				(attr(&pane, seg, "data-tone").expect("a tone"), var_num(&pane, seg, "--part"))
-			})
-			.collect()
-	};
-	assert!(segments(rows[0]).is_empty(), "an unmarked line draws an empty bar");
-	let parts = segments(rows[1]);
-	let tones: Vec<&str> = parts.iter().map(|(t, _)| t.as_str()).collect();
-	assert_eq!(tones, ["accent", "user", "success"]);
-	for ((_, got), want) in parts.iter().zip([0.5, 0.2, 0.1]) {
-		assert!((got - want).abs() < 1e-4, "{got} ≈ {want}");
+/// A code row's computed wash: the alphas of its background gradient's
+/// stops, left to right, else of its background color alone.
+fn wash_alphas(pane: &Pane, row: NodeId) -> Vec<f32> {
+	let style = &pane.app.ui.node(row).style().computed;
+	if let css::Value::Images(images) = style.get(Property::BackgroundImage)
+		&& let Some(css::Image::Linear(gradient)) = images.first()
+	{
+		return gradient.stops.iter().map(|s| s.color.0[3]).collect();
 	}
-	// Parts past the column's end are cut there.
-	let parts = segments(rows[2]);
-	assert_eq!(parts.len(), 2);
-	let total: f64 = parts.iter().map(|(_, w)| w).sum();
-	assert!((total - 1.0).abs() < 1e-4, "{parts:?} fill the column");
+	match style.get(Property::BackgroundColor) {
+		css::Value::Color(c) => vec![c.0[3]],
+		other => panic!("a background color, not {other:?}"),
+	}
+}
 
-	let pane = code_pane(4, &json!({"marks": [{"line": 2, "bar": [1.0]}]}));
-	assert!(with_class(&pane, "sf-bar").is_empty(), "no scale, no bars");
-	assert!(
-		!pane
-			.app
-			.ui
-			.has_class(pane.el("src").expect("code drawn"), "bars")
+#[test]
+fn code_washes_run_their_scores_across_the_row_on_the_heat_ramp() {
+	let mut pane = code_pane(
+		6,
+		&json!({"marks": [
+			{"line": 2, "heat": 0.1, "wash": [0.9, 0.3]},
+			{"line": 3, "wash": [0.6]},
+			{"line": 4, "heat": 0.8, "wash": [0, 0]},
+			{"line": 5, "wash": ["hot", 2]},
+			{"line": 6, "heat": 0.6},
+		]}),
 	);
+	let rows = code_rows(&pane, "src");
+	let washed = |pane: &Pane, row: NodeId| pane.app.ui.has_class(row, "wash");
+	assert!(!washed(&pane, rows[0]));
+	assert_eq!(wash_alphas(&pane, rows[0]), [0.0], "an unmarked line stays bare");
+	// Two scores: a gradient, hotter where the higher score sits; the
+	// mark's own heat still steps the row (the overview's bar) without
+	// washing it flat.
+	let [left, right] = wash_alphas(&pane, rows[1])[..] else {
+		panic!("two stops");
+	};
+	assert!(left > right && right > 0.0, "{left} > {right} > 0");
+	assert_eq!(attr(&pane, rows[1], "data-heat").as_deref(), Some("1"));
+	// One score washes flat; with no tone the mark draws no bar.
+	let [flat] = wash_alphas(&pane, rows[2])[..] else {
+		panic!("a flat wash");
+	};
+	assert!(flat > 0.0);
+	assert!(!pane.app.ui.has_class(rows[2], "mk"));
+	// Cold scores leave the row bare, over a hot `heat`.
+	assert!(!washed(&pane, rows[3]));
+	// A score that is no number reads as 0, one past 1 as 1.
+	let [cold, hot] = wash_alphas(&pane, rows[4])[..] else {
+		panic!("two stops");
+	};
+	assert!(cold == 0.0 && hot > left, "{cold}, {hot}");
+	// `heat` alone washes its row flat, on the same ramp as a `wash` score.
+	let heat = wash_alphas(&pane, rows[5]);
+	pane.frame(json!([["set", "src", {"marks": [{"line": 6, "wash": [0.6]}]}]]));
+	pane.sync();
+	let rows = code_rows(&pane, "src");
+	assert_eq!(wash_alphas(&pane, rows[5]), heat);
+	assert!(!washed(&pane, rows[1]), "a mark that goes takes its wash");
 }
 
 #[test]

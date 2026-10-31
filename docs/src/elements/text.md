@@ -529,12 +529,12 @@ again); a new `preview` value resets that. Inside a collapsible card, section or
 while that disclosure is folded: open, the block shows whole and the button hides; folded, the button opens the
 disclosure (the `toggle` event, as a head click) rather than expanding only the block.
 
-**Bars.** With `bar = { max, cutoff?, tones? }`, a mark's `bar` (a list of numbers) draws a stacked bar
-(`.sf-bar`) in the gutter: one segment per part, its length that part's value in the units of `max` (the whole
-gutter bar width stands for `max`; a longer total is cut there, and a part of 0 or less draws no segment).
-Segments run in list order, each in the tone at the same index of `tones` (parts past the list are `accent`).
-`cutoff` draws a dashed line through every bar at that value, so a reader sees which lines cleared a threshold.
-Without the block's `bar`, marks' `bar` lists are ignored.
+**Wash.** A mark's `wash` (a list of numbers) washes its row on the same ten-step amber-to-red ramp as `heat`,
+each value a score clamped to 0–1 (a value that is not a number reads as 0). One value washes the row flat;
+several run a gradient across the row, left to right, one evenly spaced stop per value, so a row can show two
+scorers side by side. It replaces `heat`'s flat wash and the tone's tint on that row; `heat` still sets the line's
+bar in the overview strip and the fold sparkline. An empty list draws nothing, and scores that are all 0 leave the
+row bare even under a `heat`. A mark with `wash` and no `tone` draws no tone bar.
 
 **Folds.** Each of `folds` (`from`/`to`, the first and last line in the gutter's numbering) draws its lines as
 one row (`.sf-fold`): the `label` in the code's face (default `… [lines {from}-{to}]`, `… [line {from}]` for one
@@ -569,10 +569,9 @@ so the excerpt stays one block that scrolls sideways as a whole. Marks and folds
 | `numbers` | bool | `false` | Show the line number gutter |
 | `start` | integer | `1` | The first line's number |
 | `nums` | list of integers | none | Each line's number, strictly ascending, in place of `start`, with a `…` row where they jump (see Excerpts) |
-| `marks` | list of `{line, tone?, heat?, ranges?, bar?}` | none | Marked lines. `line` counts in the gutter's numbering (from `start`, or `nums`); lines before `start` or missing from `nums` are ignored. `tone` is one of the [tones](index.md) (default `accent`; unknown tones read as `accent`); the row gets a tone bar and its number in the tone, and any tone but `accent` also tints the row. `accent` marks (search matches) stay muted whatever the theme's accent, so a run of them never reads as a diff, and the block's unmarked lines fade to half opacity instead. `heat` is a score from 0 to 1 (clamped) that washes the row on a ramp from untinted to a strong amber-to-red, in ten steps, in place of the tone's tint; a mark with `heat` and no `tone` draws no bar, and in a block with `accent` marks only its text fades, not the wash. `ranges` is `{{start, end}, …}` byte ranges in that line (end exclusive) drawn with a stronger tint, e.g. search matches |
+| `marks` | list of `{line, tone?, heat?, wash?, ranges?}` | none | Marked lines. `line` counts in the gutter's numbering (from `start`, or `nums`); lines before `start` or missing from `nums` are ignored. `tone` is one of the [tones](index.md) (default `accent`; unknown tones read as `accent`); the row gets a tone bar and its number in the tone, and any tone but `accent` also tints the row. `accent` marks (search matches) stay muted whatever the theme's accent, so a run of them never reads as a diff, and the block's unmarked lines fade to half opacity instead. `heat` is a score from 0 to 1 (clamped) that washes the row on a ramp from untinted to a strong amber-to-red, in ten steps, in place of the tone's tint (`wash`, see Wash, takes its place); a mark with `heat` or `wash` and no `tone` draws no bar, and in a block with `accent` marks only its text fades, not the wash. `ranges` is `{{start, end}, …}` byte ranges in that line (end exclusive) drawn with a stronger tint, e.g. search matches |
 | `wrap` | bool | `false` | Soft-wrap long lines instead of scrolling sideways |
 | `preview` | `{lines = N}` | none | Clamp to the first N drawn lines under a fade, with a "K more lines" button (see Preview). A fractional `lines` is truncated; anything below 1 or of another shape means no preview |
-| `bar` | `{max, cutoff?, tones?}` | none | The scale of the marks' gutter bars (see Bars). Without it marks draw no bar |
 | `folds` | list of `{from, to, label?, note?, tone?, open?, hovercard?}` | none | Runs of lines drawn as one row until opened (see Folds). Sorted and not overlapping |
 | `overview` | bool | `false` | Show the overview strip above the lines (see Overview) |
 
@@ -637,11 +636,11 @@ everything at once.
 | A line | `.sf-ln` (inner) |
 | A marked line | `.sf-ln.mk`, `.sf-ln[data-tone="error"]` |
 | A line's heat step (`0`–`10`; it may have no `.mk`) | `.sf-ln[data-heat="7"]` |
+| A washed line (by `wash`, or a `heat` above 0; its background is `--wash`) | `.sf-ln.wash` |
 | The `…` row where `nums` jumps | `.sf-ln.sf-gap` (inner) |
 | Gutter, line text | `.sf-gut`, `.sf-lt` (inner) |
 | A cut line's note | `.sf-elided` (inner) |
 | A mark's range | `.sf-ln.mk .sf-em` |
-| A mark's gutter bar | `.sf-bar` (inner) |
 | A fold's row, open (its head) | `.sf-fold`, `.sf-fold.open`, `.sf-fold[data-tone="error"]` (inner) |
 | A line of an open fold | `.sf-ln.folded` (inner) |
 | The overview strip | `.sf-code-map` (inner) |
@@ -670,18 +669,17 @@ return { main = ui.col({ block }) }
 <figcaption>The example with a seven-line <code>state.source</code>. The grammar comes from <code>path</code>, since <code>lang</code> is nil.</figcaption>
 </figure>
 
-Scored lines with folds, gutter bars and the overview strip:
+Scored lines with folds, washes and the overview strip:
 
 ```lua
 local ui = tern.ui
 
 local block = ui.code(state.output, nil, 1)
 block.p.overview = true
-block.p.bar = { max = 3, cutoff = 1, tones = { "accent", "user", "success" } }
 block.p.marks = {
-	{ line = 1, tone = "accent", heat = 0.9, bar = { 1.2, 0.8, 0.3 } },
-	{ line = 2, heat = 0.2, bar = { 0.4 } },
-	{ line = 7, heat = 0.7, bar = { 0.9 } }, -- folded below, still hot
+	{ line = 1, tone = "accent", heat = 0.9, wash = { 0.9, 0.3 } },
+	{ line = 2, heat = 0.2, wash = { 0.2, 0.6 } },
+	{ line = 7, heat = 0.7 }, -- folded below, still hot
 }
 block.p.folds = {
 	{

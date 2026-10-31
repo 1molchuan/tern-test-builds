@@ -51,7 +51,6 @@ from ._types import (
     ChecklistMode,
     Cite,
     CiteLook,
-    CodeBar,
     CodeFold,
     CodeMark,
     Crumb,
@@ -405,19 +404,17 @@ def code(
     nums: Sequence[int] | None = None,
     marks: Sequence[CodeMark] | None = None,
     wrap: bool | None = None,
-    bar: CodeBar | None = None,
     folds: Sequence[CodeFold] | None = None,
     overview: bool | None = None,
     **common: Unpack[Common],
 ) -> Node:
-    """A highlighted code block. `bar` scales the marks' gutter bars; `folds`
-    are runs of lines drawn as one row until opened; `overview` shows a strip
+    """A highlighted code block. `folds` are runs of lines drawn as one row until opened; `overview` shows a strip
     of the lines' heat above them that scrolls the block on click or drag.
     `nums` is each line's number, strictly ascending, in place of counting
     from `start`; a `…` row is drawn where the numbers jump."""
     own = {
         "text": text, "lang": lang, "path": path, "numbers": numbers, "start": start, "nums": nums, "marks": marks,
-        "wrap": wrap, "bar": bar, "folds": folds, "overview": overview,
+        "wrap": wrap, "folds": folds, "overview": overview,
     }  # fmt: skip
     return make("code", own, (), common)
 
