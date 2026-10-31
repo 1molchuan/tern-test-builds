@@ -1,8 +1,9 @@
 # Layout
 
 Layout kinds arrange other nodes. Use `col` and `row` to stack nodes and lay them side by side, `card` to frame a
-unit of work with a head, a status and an optional fold, `section` for a lighter fold with no frame, `rule` for a
-divider and `spacer` for fixed vertical space.
+unit of work with a head, a status and an optional fold, `section` for a lighter fold with no frame, `split` for
+panes the user resizes, `scroll` for a box that scrolls its children, `empty` for what a view shows while it has
+nothing, `rule` for a divider or a transcript marker and `spacer` for fixed vertical space.
 
 | Kind | Builder | Draws |
 | --- | --- | --- |
@@ -10,7 +11,10 @@ divider and `spacer` for fixed vertical space.
 | [`row`](#row) | `tern.ui.row(…)` | A horizontal flex row of its children |
 | [`card`](#card) | `tern.ui.card(head, …)` | A framed box: head row (role icon, head, status chip, chevron), body, preview clamp |
 | [`section`](#section) | `tern.ui.section(head, …)` | An unframed disclosure group: chevron and head over an indented body |
-| [`rule`](#rule) | `tern.ui.rule(label?)` | A hairline divider, optionally labeled |
+| [`split`](#split) | `tern.ui.node("split", { sizes = … }, …)` | Panes side by side or stacked that the user resizes by dragging the handles between them |
+| [`scroll`](#scroll) | `tern.ui.node("scroll", { max = … }, …)` | A box that scrolls its children inside its bound, optionally kept to its end (logs, chats) |
+| [`empty`](#empty) | `tern.ui.node("empty", { title = … }, …)` | An empty state: icon, title, one muted line and the actions that fill it |
+| [`rule`](#rule) | `tern.ui.rule(label?)`, `tern.ui.node("rule", { variant = … })` | A hairline divider, optionally labeled; a note row or a pinned transcript marker (checkpoints, joins, compactions) |
 | [`spacer`](#spacer) | `tern.ui.node("spacer", { size = … })` | A fixed block of vertical space |
 
 ## Common props on layout nodes
@@ -542,28 +546,445 @@ return { main = ui.col({ env("env", false), env("env2", true) }) }
 <img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-layout-section.dark.png" srcset="../figures/elements-layout-section.dark.png 2x" alt="An open section, chevron down, over PATH and HOME indented past a hairline; below it the same section collapsed to its head, chevron right">
 </figure>
 
-## `rule`
+## `split`
 
-A horizontal hairline (`--l2`) one line tall (`--sf-lh`), with `role="separator"`. With a `label` the label sits
-in the middle between two hairlines, in 11.5px sans `--t3`. Without one the rule is a single full-width line and
-gets class `bare`.
+Panes the user resizes: each child is a pane, and between two panes sits a handle the pointer drags. Reach for it
+when two or three views share the room and the user should decide how much each gets: a file list beside the file,
+a query over its results, a conversation beside its details. For a fixed arrangement use a `row` or `col` with
+`basis`; for one view at a time, [`tabs`](lists.md#tabs).
 
-**Build it:** `tern.ui.rule(label?)` (see [UI Builders](../reference/ui.md#layout)), or
-`tern.ui.node("rule", { label = "Older" })`.
+Three looks. `hairline` (the default) is one framed box with a 1px divider between the panes; hovering the divider
+tints it and shows a grip pill, and a held divider turns accent with a glass tip giving both panes' shares.
+`gutter` makes every pane its own card, 6px apart, with a dotted grip in the gap. `tiles` makes every pane a card
+8px apart and the gap itself is the handle: an accent line shows in it on hover and stays while held.
+
+`dir = "col"` stacks the panes and the handles move up and down. A stacked split needs a height: `h` (12 lines by
+default), or `grow` in a parent with a height of its own (a screen surface's `main`), which fills it.
+
+**Build it:** `tern.ui.node("split", { sizes = { 0.36, 0.64 } }, { pane, pane })` (no dedicated builder).
 
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `label` | spans or string | none | Centered label; span style tokens apply |
+| `variant` | `"hairline"` \| `"gutter"` \| `"tiles"` | `"hairline"` | The look (below). Unknown values read as `hairline` |
+| `dir` | `"row"` \| `"col"` | `"row"` | `row`: panes side by side, handles move left and right. `col`: panes stacked, handles move up and down |
+| `sizes` | number[] | equal panes | Each pane's share, in child order. Normalized to sum to 1 (`{ 2, 1 }` is `{ 0.667, 0.333 }`); a missing, zero or negative entry shares what the others leave of 1 (their average when they leave nothing). What the panes show until the user drags, and what a double click on a handle goes back to. A changed `sizes` wins over the user's drags |
+| `min` | (string \| number \| nil)[], string or number | none | Each pane's minimum along the split: `"<n>ch"` (character cells), `"<n>lines"` (text lines) or a number as a fraction of the split (`0.2`); `nil` (`null`) for none. One value applies to every pane. Panes hold it whatever `sizes` says, and a drag stops there. An object `{ w?, h? }` is still the [common size bound](#common-props-on-layout-nodes) of the split itself |
+| `h` | string or number | `row`: the panes' content; `col`: `"12lines"` | The split's height: `"<n>lines"`, `"<n>ch"` or a fraction of its parent's height. Panes taller than their share scroll |
+| `grow` | number | none | The common prop: a growing split also fills its own box's height (a screen surface's `main`), so a `col` split needs no `h` there |
+| `active` | number | none | The handle (0 is the one after the first pane) your program is moving with the keys: drawn held, with its shares tip |
+| `key` | string | none | The identity the user's drag is remembered by among the split's siblings (else the node id), so a rebuilt split keeps it |
 
-**Children:** none (ignored).
+| Variant | Look | Reach for it for |
+| --- | --- | --- |
+| `hairline` | One framed box, a 1px divider; on hover the divider tints accent with a grip pill; held: accent, with a glass `36% │ 64%` tip | Views that belong together: a list and its detail, an editor and its output |
+| `gutter` | Every pane its own card, 6px apart, a 2 × 3 dotted grip in the gap (darker on hover, accent while held) | Separate objects side by side where the grip should always show |
+| `tiles` | Every pane its own card, 8px apart; the gap is the handle, an accent line in it on hover, solid while held | Dashboards and tiled tools, matching Tern's tiles layout |
 
-**Events:** none of its own; `actions` work as on any node.
+```lua
+local ui = tern.ui
+
+return {
+	main = ui.node("split", { key = "browser", sizes = state.sizes or { 0.36, 0.64 }, min = { "18ch", "30ch" } }, {
+		ui.list(state.files),
+		ui.code(state.source, "lua"),
+	}),
+}
+```
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-layout-split.light.png" srcset="../figures/elements-layout-split.light.png 2x" alt="Three splits stacked: a hairline split with a file list left and src/server.lua right, its divider accent with a grip and a 36% | 64% tip; a gutter split of two cards with a dotted grip between them, deploy facts in each; a tiles split of two cards 8px apart with an accent line in the gap and a 64% | 36% tip">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-layout-split.dark.png" srcset="../figures/elements-layout-split.dark.png 2x" alt="Three splits stacked: a hairline split with a file list left and src/server.lua right, its divider accent with a grip and a 36% | 64% tip; a gutter split of two cards with a dotted grip between them, deploy facts in each; a tiles split of two cards 8px apart with an accent line in the gap and a 64% | 36% tip">
+<figcaption>The three looks: <code>hairline</code> (its handle held, as <code>active</code> draws it), <code>gutter</code> and <code>tiles</code> (held).</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-layout-split-col.light.png" srcset="../figures/elements-layout-split-col.light.png 2x" alt="Three stacked splits side by side, 11 lines tall: a hairline split with a horizontal accent grip and a 60% | 40% tip, a gutter split with a dotted grip lying across the gap, and a tiles split of two cards 8px apart at rest">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-layout-split-col.dark.png" srcset="../figures/elements-layout-split-col.dark.png 2x" alt="Three stacked splits side by side, 11 lines tall: a hairline split with a horizontal accent grip and a 60% | 40% tip, a gutter split with a dotted grip lying across the gap, and a tiles split of two cards 8px apart at rest">
+<figcaption><code>dir = "col"</code> in each look, <code>h = "11lines"</code>.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-layout-split-three.light.png" srcset="../figures/elements-layout-split-three.light.png 2x" alt="A gutter split of three cards (a mailbox list, a note, its sender) with the second handle held showing 46% | 30%, and a hairline split of three panes Left, Center and Right">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-layout-split-three.dark.png" srcset="../figures/elements-layout-split-three.dark.png 2x" alt="A gutter split of three cards (a mailbox list, a note, its sender) with the second handle held showing 46% | 30%, and a hairline split of three panes Left, Center and Right">
+<figcaption>Three panes: a handle moves only the two panes beside it.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-layout-split-min.light.png" srcset="../figures/elements-layout-split-min.light.png 2x" alt="A hairline split whose sizes ask for 6% on the left, its first pane held at 22 cells wide by its minimum; below, a tiles split whose panes are each at least 18 cells">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-layout-split-min.dark.png" srcset="../figures/elements-layout-split-min.dark.png 2x" alt="A hairline split whose sizes ask for 6% on the left, its first pane held at 22 cells wide by its minimum; below, a tiles split whose panes are each at least 18 cells">
+<figcaption><code>min</code> holds a pane at its size, whatever <code>sizes</code> asks or the pointer drags.</figcaption>
+</figure>
+
+**Children:** the panes, in order, one per child. Each child sits in a pane body with 10px × 12px of padding that
+scrolls when the child is taller than its pane. A split of one child is a single pane with no handle.
+
+**Events:** releasing a handle that moved sends
+
+```lua
+{ ev = "change", id = "main.browser", value = { 0.3, 0.7 } } -- every pane's share, summing to 1
+```
+
+`value` has one fraction per pane (four decimal places), measured as drawn, so minimums are already applied. A
+double click on any handle puts every pane back to `sizes` and sends `change` with them when that moved something.
+
+The panes follow the pointer at once, and the split keeps the user's fractions, by `key`, until your program sends a
+`sizes` that differs from the last one drawn; then `sizes` wins. To persist a layout, store `value` and pass it as
+`sizes` next time; keep a separate default if a double click should go back to it. A split on a closed surface or
+one opened with `listen = false` (see [Surfaces](../protocol/surfaces.md#open-and-close)) draws its handles but does
+not move and sends nothing.
+
+```lua
+-- event(state, ev, cx)
+if ev.ev == "change" and ev.id == "main.browser" then
+	state.sizes = ev.value
+end
+```
+
+**Keyboard:** none of its own (nodes never take focus). Your program owns the keys: set `active` to the handle being
+moved and send new `sizes` per key press (for example ←/→ by 2%, ⇧ by 10%); `active` draws that handle held with
+its tip. Clear `active` when done.
+
+**Accessibility:** each handle is `role="separator"` with `aria-orientation` (`vertical` between side-by-side
+panes), `aria-valuenow` (the share of the pane before it, in percent), `aria-valuemin="0"`, `aria-valuemax="100"`
+and `aria-label="Resize panes"`; its grip and tip are `aria-hidden`.
+
+**Motion:** the grip fades and scales in on hover (0.22s `--out`), the divider and dots tint (0.15s `--ease`), the
+tip fades (0.14s). Off under reduced motion, `.sf-still` and `.sf-paused`.
 
 **Styling:**
 
 ```html
+<div class="sf sf-split" data-id="main.browser" data-variant="hairline" data-dir="row">
+	<div class="sf-split-box">
+		<div class="sf-split-pane" style="flex-grow: 360; min-width: calc(18 * var(--sf-cw))">
+			<div class="sf-split-body"><!-- the first child --></div>
+		</div>
+		<div class="sf-split-handle held" role="separator" aria-orientation="vertical"
+			aria-valuenow="36" aria-valuemin="0" aria-valuemax="100" aria-label="Resize panes">
+			<span class="sf-split-grip" aria-hidden="true">
+				<span class="sf-split-dot"></span><!-- ×6, shown by gutter -->
+			</span>
+			<span class="sf-split-tip" aria-hidden="true">
+				<span class="a">36%</span><span class="sep"></span><span class="b">64%</span>
+			</span>
+		</div>
+		<div class="sf-split-pane" style="flex-grow: 640">
+			<div class="sf-split-body"><!-- the second child --></div>
+		</div>
+	</div>
+</div>
+```
+
+The `.sf-split` element itself gets class `held` while a handle is dragged. Rules that depend on the look or
+direction go through `> .sf-split-box >`, so a split nested in a pane keeps its own.
+
+| Target | Selector |
+| --- | --- |
+| The node | `.sf-split` |
+| Variant / direction | `.sf-split[data-variant='gutter']`, `[data-variant='tiles']`; `.sf-split[data-dir='col']` |
+| A drag under way | `.sf-split.held` |
+| The box (frame of `hairline`, height of `col`) | `.sf-split-box` (`.fill` when the split grows) (inner, may change) |
+| A pane / its scrolling body | `.sf-split-pane`, `.sf-split-body` (inner, may change) |
+| A handle; held, program-active | `.sf-split-handle`, `.sf-split-handle.held`, `.sf-split-handle.active` (inner, may change) |
+| Grip / gutter dots | `.sf-split-grip`, `.sf-split-dot` (inner, may change) |
+| Shares tip | `.sf-split-tip` (`.a`, `.sep`, `.b`) (inner, may change) |
+| Gap / divider width | `--sf-split-gap` on `.sf-split` (1px, 6px, 8px by look) |
+
+## `scroll`
+
+A box that scrolls its children instead of cutting them. Give it a bound, `max = { h = "12lines" }` or the height a
+parent gives it (`grow` in a sized `col`), and its children (any nodes, drawn in order like a `col`'s) scroll inside
+it under Tern's thin overlay scrollbar. A `max.h` on any other node clips what runs past it and fades the cut (see
+[Common props](#common-props-on-layout-nodes)); reach for `scroll` when the rest should stay reachable.
+
+Two behaviours make it a message scroller too. `stick = "end"` keeps it at its end while content grows, whether
+children arrive or the last one streams (a `text` [append](text.md#text-kinds-and-text-ops)), until the user scrolls
+up; then a floating **↓ N new** pill counts the children that arrived out of sight and jumps back, following the end
+again. `variant = "fade"` fades the edges where content continues and counts what is left below on a **N more ↓**
+chip.
+
+**Build it:** `tern.ui.node("scroll", { stick = "end", max = { h = "14lines" } }, children)` (no dedicated builder).
+
+| Prop | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `variant` | `"bar"` \| `"fade"` | `"bar"` | The look (below). Other values read as `bar` |
+| `stick` | `"end"` | none | Keep to the end while content grows, until the user scrolls up from it; then show the **↓ N new** pill |
+| `pinned` | boolean | `true` with `stick` | Whether a stuck view follows its end. The user's scrolling changes it locally; a value that changes from the one last drawn wins (`false` opens a log at its start, still offering the pill) |
+| `bar` | `"auto"` \| `"always"` | `"auto"` | When the thumb shows: while scrolling (and as the pointer comes in), or always while there is something to scroll |
+| `gap` | `"none"` \| `"xs"` \| `"sm"` \| `"md"` \| `"lg"` | `"none"` | Space between the children, as a [`col`](#col)'s |
+| `noun` | string or `{ string, string }` | none | What the counts name: `"line"` (plural with an `s`) or `{ "entry", "entries" }`: "4 more lines", "2 new entries". Without it: "4 more", "2 new" |
+
+The bound is the common `max.h` (or a height from the parent: `grow` in a sized `col`, `basis`); without one the box
+grows with its content and nothing scrolls. The other common props work too: `title`, `aria`, `role`, `hidden`, the
+flex props.
+
+| Variant | Look | Use |
+| --- | --- | --- |
+| `bar` | Content to the edges; a 6px overlay thumb 2px off the right edge shows while the view scrolls, then fades (as a macOS scroll view's), widening under the pointer. Its 12px band takes a press: drag the thumb, or press the track to bring the thumb under the pointer | Lists, panes, anything the user scrolls on purpose |
+| `fade` | The bar, plus the top and bottom edges fading where content continues, and a small glass **N more ↓** chip at the bottom right counting the children wholly below the fold ("More ↓" when the rest is inside the last child in view). A click scrolls down most of a view | Previews and summaries where "there is more" should read at a glance |
+
+`stick = "end"` works with either variant. While pinned, the view takes every new child and every growth of the last
+one (streamed `text` appends) without moving off its end. Scrolling up lets go; scrolling back to the end, a click on
+the pill, or the program's `scroll` op to `"end"` pins it again. While let go, the pill reads **↓ N new** with the
+number of children that arrived below and have not been in view yet (it goes down as the user scrolls over them), or
+shows a round arrow alone when nothing new came; the bottom edge fades under it. With `fade`, the pill stands in for
+the chip.
+
+```lua
+local ui = tern.ui
+
+return {
+	main = ui.col({
+		-- A build log that follows its output.
+		ui.node("scroll", { key = "log", stick = "end", max = { h = "14lines" } }, state.lines),
+		-- Release notes with fading edges and a "4 more changes" chip.
+		ui.node("scroll", { key = "notes", variant = "fade", noun = "change", max = { h = "8lines" } }, state.notes),
+		-- A chat: messages 6px apart, the pill reading "2 new messages".
+		ui.node("scroll", {
+			key = "chat", stick = "end", gap = "sm", noun = { "message", "messages" }, max = { h = "20lines" },
+		}, state.messages),
+	}),
+}
+```
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-layout-scroll.light.png" srcset="../figures/elements-layout-scroll.light.png 2x" alt="Three cards: a file list with a thin scrollbar thumb at its right edge; a list of changes whose bottom lines fade out under a small chip reading 5 more changes; a server log at its start with a blue pill at the bottom reading 3 new lines">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-layout-scroll.dark.png" srcset="../figures/elements-layout-scroll.dark.png 2x" alt="Three cards: a file list with a thin scrollbar thumb at its right edge; a list of changes whose bottom lines fade out under a small chip reading 5 more changes; a server log at its start with a blue pill at the bottom reading 3 new lines">
+<figcaption>The three looks: the overlay bar (shown here with <code>bar = "always"</code>; by default it shows while scrolling), <code>variant = "fade"</code> with its chip, and <code>stick = "end"</code> scrolled away from its end.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-layout-scroll-log.light.png" srcset="../figures/elements-layout-scroll-log.light.png 2x" alt="A build log showing its last lines, the earlier ones fading out at the top; beside it a two-line log with no scrollbar, fade or pill">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-layout-scroll-log.dark.png" srcset="../figures/elements-layout-scroll-log.dark.png 2x" alt="A build log showing its last lines, the earlier ones fading out at the top; beside it a two-line log with no scrollbar, fade or pill">
+<figcaption>A stuck log stays at its end as lines are added and the last one streams; content that fits shows no chrome at all.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-layout-scroll-chat.light.png" srcset="../figures/elements-layout-scroll-chat.light.png 2x" alt="A chat of gray and blue message bubbles with a floating pill at the bottom reading 2 new messages">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-layout-scroll-chat.dark.png" srcset="../figures/elements-layout-scroll-chat.dark.png 2x" alt="A chat of gray and blue message bubbles with a floating pill at the bottom reading 2 new messages">
+<figcaption>A message scroller the user scrolled up in: the pill counts the messages below that they have not seen and jumps to the latest.</figcaption>
+</figure>
+
+**Children:** any nodes, drawn in order (spaced by `gap`).
+
+**Events:** none. Scrolling, the pin and the counts are the viewer's, so a `scroll` in a closed surface or one opened
+with `listen = false` scrolls the same.
+
+**Keyboard:** nodes never take focus. The program scrolls the box with the [`scroll` op](../protocol/documents.md#frame-ops)
+on its id (or any node inside it): `"page-up"`, `"page-down"`, `"line-up"`, `"line-down"`, `"start"`, `"end"`. From a
+block, `cx:frame({ { "scroll", "main.log", "page-up" } })`. `"end"` pins a stuck view again (do that when the user
+sends a message). `pinned` sets the pin outright.
+
+**Accessibility:** a stuck view's scroller has `role="log"` (new children are announced politely). The chip and the
+pill are buttons named for what they do ("4 more lines below, scroll down", "2 new messages, jump to latest"), hidden
+from assistive technology while they are not shown; the bar is decorative.
+
+**Styling:**
+
+```html
+<div class="sf sf-scroll scroll fade stick can sf-clip" data-id="main.log">
+	<div class="sf-scroll-view gap-sm down up" role="log"><!-- children --></div>
+	<div class="sf-scroll-bar fa" aria-hidden="true"><div class="sf-scroll-thumb"></div></div>
+	<button class="sf-scroll-more">
+		<span class="n">4</span><span class="w">more</span><svg class="ico">…</svg>
+	</button>
+	<div class="sf-scroll-dock">
+		<button class="sf-scroll-jump on" aria-label="2 new messages, jump to latest">
+			<svg class="ico">…</svg><span class="n">2</span><span class="w">new messages</span>
+		</button>
+	</div>
+</div>
+```
+
+| Target | Selector |
+| --- | --- |
+| The node (the bounded frame) | `.sf-scroll` |
+| Variant / behaviour | `.sf-scroll.fade`, `.sf-scroll.stick`, `.sf-scroll.always` |
+| Has something to scroll | `.sf-scroll.can` |
+| The scroller (children's parent) | `.sf-scroll-view` (inner, may change) |
+| Content above / below the view | `.sf-scroll-view.up`, `.sf-scroll-view.down` (inner, may change) |
+| The thumb (track, while dragged) | `.sf-scroll-thumb` (`.sf-scroll-bar`, `.sf-scroll-bar.held`) (inner, may change) |
+| The "N more" chip, shown | `.sf-scroll-more`, `.sf-scroll-more.on` (inner, may change) |
+| The "↓ N new" pill, shown / arrow only | `.sf-scroll-jump.on`, `.sf-scroll-jump.bare` (inner, may change) |
+| A count / its words | `.sf-scroll-more .n`, `.sf-scroll-jump .w` (inner, may change) |
+
+## `empty`
+
+What a pane, card, list or drop target shows when it has nothing yet. It says what is missing in a title, why (or
+what to do) in one muted line, and holds the actions that fill it as its children, usually one
+[`button`](input.md#button). Reach for it in place of the view whose data is missing, not beside it; keep the view's
+key, so the empty state and the content take turns in one place.
+
+It is one of [the four states](../guides/design.md#the-four-states) every view has (loading, empty, error, success):
+`tone = "error"` makes it the error state of a whole pane, with a Retry button among its children.
+
+Three looks, picked by `variant`:
+
+- `center` (default): an icon in a soft circular well, the title, one line and the actions under it, centered in
+  the space it gets. For a card or a pane.
+- `inline`: one row: icon, title and muted text, the actions at its end. For a table-sized area or a small panel;
+  `frame = true` draws it in a hairline card. Give its buttons `variant = "quiet"` and `size = "sm"`.
+- `drop`: a dashed zone with the icon in a raised tile, title, line and actions; a button's `keys` draw its keycap
+  hint. `over = true` lights it up in the accent while the program sees a drag over it.
+
+Everything arrives with a short fade (none under reduced motion).
+
+**Build it:** `tern.ui.node("empty", { icon = …, title = …, text = … }, { button })` (no dedicated builder).
+
+| Prop | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `variant` | `"center"` \| `"inline"` \| `"drop"` | `"center"` | The look (below). Other values read as `center` |
+| `icon` | icon name | by look: `inbox`, `info`, `file-plus`; `warn` with an `error` or `warning` tone | The icon ([icon names](data.md#icon-names)); `""` for none |
+| `title` | spans or string | none | What is missing, in a few words |
+| `text` | spans or string | none | One muted line: why, or what to do |
+| `tone` | tone name | none | `error` or `warning` tints the icon (and the `drop` border): an error empty state |
+| `frame` | boolean | `false` | `inline` only: draw the row in a hairline card |
+| `over` | boolean | `false` | `drop` only: a drag is over the zone, it lights up in the accent |
+
+The common props (`grow`, `key`, `min`, `max`, …) apply; give `center` and `drop` `grow` to fill a pane.
+
+| Variant | Look | For |
+| --- | --- | --- |
+| `center` | Icon in a round well, title, line, actions under, centered | Cards, panes, the first run of a view |
+| `inline` | One row: icon, title, muted text, actions at the end | Table-sized areas, small panels, a filter with no hits |
+| `drop` | Dashed zone, icon tile, title, line, actions with keycaps | Places that take a dropped file |
+
+```lua
+local ui = tern.ui
+
+return {
+	main = ui.col({
+		ui.node("empty", { icon = "inbox", title = "No deployments yet", text = "Push to main or run tern deploy." }, {
+			ui.button("New deployment", { variant = "primary", icon = "rocket", actions = { click = "deploy" } }),
+		}),
+		ui.node("empty", { variant = "inline", frame = true, icon = "search", text = "Nothing matches “zzz”" }, {
+			ui.button("Clear", { variant = "quiet", size = "sm", keys = { "esc" }, actions = { click = "clear" } }),
+		}),
+	}),
+}
+```
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-layout-empty.light.png" srcset="../figures/elements-layout-empty.light.png 2x" alt="Left, a Deployments card holding a centered empty state: an inbox icon in a soft round well, No deployments yet, a muted line and a blue New deployment button. Right, three framed one-line empty states: No open issues with a quiet Refresh, Nothing matches zzz with Clear and an esc keycap, and a red Offline line with Retry">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-layout-empty.dark.png" srcset="../figures/elements-layout-empty.dark.png 2x" alt="Left, a Deployments card holding a centered empty state: an inbox icon in a soft round well, No deployments yet, a muted line and a blue New deployment button. Right, three framed one-line empty states: No open issues with a quiet Refresh, Nothing matches zzz with Clear and an esc keycap, and a red Offline line with Retry">
+<figcaption><code>center</code> in a card, and <code>inline</code> with <code>frame</code>, the last with <code>tone = "error"</code>.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-layout-empty-drop.light.png" srcset="../figures/elements-layout-empty-drop.light.png 2x" alt="Two dashed drop zones: No environment yet with Drop a .env file here, or and a Create button with an N keycap; beside it the over state, its dashed border and tint in the accent, saying Release to import">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-layout-empty-drop.dark.png" srcset="../figures/elements-layout-empty-drop.dark.png 2x" alt="Two dashed drop zones: No environment yet with Drop a .env file here, or and a Create button with an N keycap; beside it the over state, its dashed border and tint in the accent, saying Release to import">
+<figcaption><code>drop</code>, at rest and with <code>over = true</code>.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-layout-empty-pane.light.png" srcset="../figures/elements-layout-empty-pane.light.png 2x" alt="A whole pane taken by a centered error state: a warning icon in a red-tinted well, Could not load deployments, the API's reason in a muted line, and Try again and Open logs buttons">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-layout-empty-pane.dark.png" srcset="../figures/elements-layout-empty-pane.dark.png 2x" alt="A whole pane taken by a centered error state: a warning icon in a red-tinted well, Could not load deployments, the API's reason in a muted line, and Try again and Open logs buttons">
+<figcaption>A full pane in its error state: <code>tone = "error"</code>, with <code>grow</code>.</figcaption>
+</figure>
+
+**Children:** the actions, in order, into `div.sf-empty-acts`.
+
+**Events:** none of its own. Its children send theirs (a `button`'s `action` with `act`).
+
+**Keyboard:** the node never takes focus. Bind the actions' keys in the program and show them as the buttons' `keys`;
+set `over` from the program's own drag tracking.
+
+**Accessibility:** the node is `role="status"`; the icon is `aria-hidden`.
+
+**Styling:**
+
+```html
+<div class="sf sf-empty framed" data-id="main.issues" data-variant="inline" data-tone="error" role="status">
+	<div class="sf-empty-in">
+		<span class="sf-empty-ic" aria-hidden="true"><svg class="ico">…</svg></span>
+		<div class="sf-empty-copy">
+			<div class="sf-empty-title">Offline</div>
+			<div class="sf-empty-text">Could not reach the API</div>
+		</div>
+		<div class="sf-empty-acts"><!-- children --></div>
+	</div>
+</div>
+```
+
+| Target | Selector |
+| --- | --- |
+| The node | `.sf-empty` |
+| Variant / tone | `.sf-empty[data-variant='inline']`, `[data-variant='drop']`; `.sf-empty[data-tone='error']` |
+| Framed row / drag over | `.sf-empty.framed`, `.sf-empty.over` |
+| Inner box | `.sf-empty-in` (inner, may change) |
+| Icon | `.sf-empty-ic` (inner, may change) |
+| Title and line | `.sf-empty-copy`, `.sf-empty-title`, `.sf-empty-text` (inner, may change) |
+| Actions | `.sf-empty-acts` (inner, may change) |
+
+## `rule`
+
+A horizontal hairline (`--l2`) one line tall (`--sf-lh`), with `role="separator"`. With a `label` the label sits
+in the middle between two hairlines, in 11.5px sans `--t3`. Without a label, icon, time or `end` the rule is a single
+full-width line and gets class `bare`.
+
+A rule is also how a transcript marks a moment: a day break, a checkpoint, someone joining, a compaction. Three
+looks, picked by `variant`:
+
+- `line` (default): the hairline divider, with an optional `icon` before the label and an optional `time` after it
+  (`Checkpoint 3 · 14:02`), centered between the two hairlines.
+- `note`: a left-aligned row in muted text: icon, label, and `time` at the right edge in mono. With an `end` child
+  (a Restore button) it becomes a framed checkpoint row: a card-tinted rounded row with a hairline ring, the label in
+  `--t1`, the icon in the accent (or the tone's color), the control at the right.
+- `pin`: a pill on a transcript rail: a 1.5px vertical rail runs through the row at the left (consecutive pins and
+  rows join into one rail), and the pill sits on it with the icon, the label (medium weight) and the `time` in mono,
+  tinted by the accent or the `tone`. The `end` child sits beside the pill.
+
+Reach for `line` to separate groups (days, sections), `note` for events that sit in the flow of a transcript, and
+`pin` for points the user can jump back to. Put the action in `end` rather than beside the rule: the rule places it,
+and a click on it is the button's own event.
+
+**Build it:** `tern.ui.rule(label?)` (see [UI Builders](../reference/ui.md#layout)), or
+`tern.ui.node("rule", { label = "Older" })`. The variants and the other props need `tern.ui.node`:
+`tern.ui.node("rule", { variant = "note", label = …, icon = …, time = …, ["end"] = id }, { button })`. As on
+[`card`](#card), `end` is a Luau keyword, written `["end"] = …`, and names one of the rule's own children by id.
+
+| Prop | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `variant` | `"line"` \| `"note"` \| `"pin"` | `"line"` | The look (below). An unknown value draws `line`. Adds class `v-note` / `v-pin` |
+| `label` | spans or string | none | The label; span style tokens apply (`muted` for a detail like `12 files`) |
+| `icon` | icon name | none | An icon before the label ([icon names](data.md#icon-names): `history`, `user`, `warn`). An unknown name draws none |
+| `time` | string | none | A time or short stamp: after the label as ` · 14:02` (`line`), at the right edge in mono (`note`), inside the pill in mono (`pin`) |
+| `tone` | tone name | none | Colors the icon (`line`, `note`) or tints the whole pill (`pin`); the common `data-tone` |
+| `end` | a child's id | none | That child is drawn at the end: after the label (`line`), at the right of a framed row (`note`), beside the pill (`pin`) |
+
+| Variant | Look | With `end` |
+| --- | --- | --- |
+| `line` | Centered icon · label · time between two hairlines | The child follows the label |
+| `note` | Left-aligned muted row: icon, label (ellipsized), time at the right | Framed checkpoint row (class `framed`): card background, hairline ring, `--r-ctl` corners, label in `--t1`, accent icon |
+| `pin` | A tinted pill (icon, label, time) on a vertical transcript rail | The child sits beside the pill |
+
+**Children:** only the child `end` names, drawn into `span.sf-rule-end`; other children are not drawn.
+
+**Events:** none of its own; `actions` work as on any node. The `end` child sends its own (a `button`'s `action`),
+with its own id.
+
+**Keyboard:** the rule never takes focus. A program that offers a keyboard restore binds the key on the `end` button
+(`keys`).
+
+**Accessibility:** `role="separator"`, or `role="group"` when the rule has an `end` child (a separator's content is
+presentational, which would hide the control). Icons are `aria-hidden`.
+
+**Styling:**
+
+```html
+<!-- line -->
 <div class="sf sf-rule" data-id="main.3" role="separator">
-	<span class="sf-rule-label">Older</span>
+	<span class="sf-rule-label"><svg class="ico sf-rule-ic">…</svg>Checkpoint 3<span class="sf-rule-time"> · 14:02</span></span>
+</div>
+<!-- note with end -->
+<div class="sf sf-rule v-note framed" data-id="main.note" role="group">
+	<svg class="ico sf-rule-ic">…</svg><span class="sf-rule-label">Checkpoint 3</span><span class="sf-rule-time">14:02</span>
+	<span class="sf-rule-end"><!-- the end child --></span>
+</div>
+<!-- pin -->
+<div class="sf sf-rule v-pin" data-id="main.pin" role="group">
+	<span class="sf-rule-pill"><svg class="ico sf-rule-ic">…</svg><span class="sf-rule-label">Checkpoint 3</span><span class="sf-rule-time">14:02</span></span>
+	<span class="sf-rule-end"><!-- the end child --></span>
 </div>
 ```
 
@@ -572,7 +993,11 @@ gets class `bare`.
 | The node | `.sf-rule` |
 | Hairlines | `.sf-rule::before`, `.sf-rule::after` (the `::after` is hidden on `.sf-rule.bare`) |
 | Unlabeled | `.sf-rule.bare` |
+| Variants | `.sf-rule.v-note`, `.sf-rule.v-pin`; framed note `.sf-rule.v-note.framed` |
+| Rail (`pin`) | `.sf-rule.v-pin::before` |
 | Label | `.sf-rule-label` (inner, may change) |
+| Icon, time, pill, end holder | `.sf-rule-ic`, `.sf-rule-time`, `.sf-rule-pill`, `.sf-rule-end` (inner, may change) |
+| Pill color | `--pc` on `.sf-rule-pill` (the accent, or `--tc` with a tone) |
 
 ```lua
 local ui = tern.ui
@@ -585,6 +1010,40 @@ return {
 <figure class="tn-figure">
 <img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-layout-rule.light.png" srcset="../figures/elements-layout-rule.light.png 2x" alt="A labeled rule with Yesterday centered between two hairlines, and below it an unlabeled full-width hairline">
 <img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-layout-rule.dark.png" srcset="../figures/elements-layout-rule.dark.png 2x" alt="A labeled rule with Yesterday centered between two hairlines, and below it an unlabeled full-width hairline">
+</figure>
+
+Transcript markers, with a Restore button as the `end` child of a framed note and of a pin:
+
+```lua
+local ui = tern.ui
+
+return {
+	main = ui.col({
+		ui.node("rule", { label = "Checkpoint 3", icon = "history", time = "14:02" }),
+		ui.node("rule", { variant = "note", label = "Sarah joined the session", icon = "user", time = "14:01" }),
+		ui.node("rule", { variant = "note", label = "Context compacted · 182k → 41k", icon = "warn", tone = "warning" }),
+		ui.node("rule", {
+			key = "note", variant = "note", label = "Checkpoint 3", icon = "history", time = "14:02",
+			["end"] = "main.note.restore",
+		}, {
+			ui.button("Restore", { key = "restore", variant = "quiet", size = "sm", actions = { click = "restore:3" } }),
+		}),
+		ui.node("rule", {
+			key = "pin", variant = "pin", label = "Checkpoint 3", icon = "history", time = "14:02",
+			["end"] = "main.pin.restore",
+		}, {
+			ui.button("Restore", {
+				key = "restore", variant = "quiet", size = "sm", icon = "undo", actions = { click = "restore:3" },
+			}),
+		}),
+	}),
+}
+```
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-layout-rule-marker.light.png" srcset="../figures/elements-layout-rule-marker.light.png 2x" alt="Three line rules (Today; Checkpoint 3 with a history icon and 14:02; Sarah joined with a person icon), three note rows (a join with its time at the right, a warning-toned compaction, a plain note), two framed checkpoint rows with a Restore button, and three pills on a vertical rail, the first with a Restore button beside it">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-layout-rule-marker.dark.png" srcset="../figures/elements-layout-rule-marker.dark.png 2x" alt="Three line rules (Today; Checkpoint 3 with a history icon and 14:02; Sarah joined with a person icon), three note rows (a join with its time at the right, a warning-toned compaction, a plain note), two framed checkpoint rows with a Restore button, and three pills on a vertical rail, the first with a Restore button beside it">
+<figcaption>The three rule variants: <code>line</code>, <code>note</code> (framed with an <code>end</code> child) and <code>pin</code>.</figcaption>
 </figure>
 
 ## `spacer`
@@ -643,10 +1102,13 @@ return { main = ui.node("row", { gap = "lg", align = "start" }, cols) }
 
 ## Stable hooks
 
-`.sf-col`, `.sf-row`, `.sf-card`, `.sf-section`, `.sf-rule`, `.sf-spacer`, `[data-id]`, `[data-role]`,
-`[data-tone]`, `[data-mark]`, `[data-href]` and the region's `[data-surface]` are stable. State classes that follow
-props (`gap-*`, `al-*`, `js-*`, `wrap`, `sz-*`, `collapsible`, `collapsed`, `selected`, `inset`, `bare`) follow the
-props above. Classes on inner parts (`.sf-card-head`, `.sf-head`, `.sf-card-ic`, `.sf-chip`, `.sf-chev`,
-`.sf-card-body`, `.sf-more`, `.sf-section-head`, `.sf-section-body`, `.sf-rule-label`) are Tern's
-structure: inner, may change between versions. See [Styling views](../styles/index.md) and
+`.sf-col`, `.sf-row`, `.sf-card`, `.sf-section`, `.sf-split`, `.sf-scroll`, `.sf-empty`, `.sf-rule`, `.sf-spacer`,
+`[data-id]`, `[data-role]`, `[data-tone]`, `[data-variant]`, `[data-dir]`, `[data-mark]`, `[data-href]` and the
+region's `[data-surface]` are stable. State classes that follow props (`gap-*`, `al-*`, `js-*`, `wrap`, `sz-*`,
+`collapsible`, `collapsed`, `selected`, `inset`, `bare`, `fade`, `stick`, `always`, `framed`, `over`, `v-note`,
+`v-pin`) follow the props above; `held` (a split's drag) and `can` (a scroll with something to scroll) follow the
+user. Classes on inner parts (`.sf-card-head`, `.sf-head`, `.sf-card-ic`, `.sf-chip`, `.sf-chev`, `.sf-card-body`,
+`.sf-more`, `.sf-section-head`, `.sf-section-body`, `.sf-split-*`, `.sf-scroll-*`, `.sf-empty-*`, `.sf-rule-label`,
+`.sf-rule-ic`, `.sf-rule-time`, `.sf-rule-pill`, `.sf-rule-end`) are Tern's structure: inner, may change between
+versions. See [Styling views](../styles/index.md) and
 [Supported CSS](../styles/css.md).

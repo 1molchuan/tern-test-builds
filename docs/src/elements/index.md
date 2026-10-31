@@ -61,9 +61,12 @@ these pages describe is in [Styling Views](../styles/index.md).
 | `row` | [Layout](layout.md#row) | `row` | in order | A horizontal flex row |
 | `card` | [Layout](layout.md#card) | `card`, `diagnostic` | placed by the card | A panel: a head with icon, meta and controls over a body, optionally folding |
 | `section` | [Layout](layout.md#section) | `section` | placed by the section | A lighter disclosure group with no ring |
-| `rule` | [Layout](layout.md#rule) | `rule` | none | A divider hairline, optionally labeled |
+| `rule` | [Layout](layout.md#rule) | `rule` | the `end` child, placed by the rule | A divider hairline, a note row or a pinned transcript marker (checkpoints, joins, compactions) |
 | `spacer` | [Layout](layout.md#spacer) | `node` | none | Vertical space |
-| `text` | [Text and Code](text.md#text) | `text`, `overflow` | none | Styled spans, wrapped or truncated |
+| `split` | [Layout](layout.md#split) | `node` | the panes, in order | Panes side by side or stacked that the user resizes by dragging the handles between them |
+| `scroll` | [Layout](layout.md#scroll) | `node` | in order | A box that scrolls its children inside its bound, optionally kept to its end (logs, chats) |
+| `empty` | [Layout](layout.md#empty) | `node` | its actions, in order | An empty state: icon, title, one muted line and the actions that fill it |
+| `text` | [Text and Code](text.md#text) | `text`, `overflow` | none | Styled spans, wrapped or truncated, optionally citing their sources |
 | `md` | [Text and Code](text.md#md) | `md` | none | Markdown |
 | `code` | [Text and Code](text.md#code) | `code` | none | Highlighted code, optionally with line numbers |
 | `diff` | [Text and Code](text.md#diff) | `diff` | none | A unified or split diff |
@@ -72,38 +75,61 @@ these pages describe is in [Styling Views](../styles/index.md).
 | `math` | [Text and Code](text.md#math) | `node` | none | TeX math |
 | `kv` | [Data](data.md#kv) | `kv` | none | An aligned key/value list |
 | `stats` | [Data](data.md#stats) | `stats` | none | A well of stat tiles: label, value, sub line |
-| `table` | [Data](data.md#table) | `table` | none | A table with priority-hidden columns, selectable rows and text, badge, button, sparkline and meter cells |
+| `table` | [Data](data.md#table) | `table` | none | A table with priority-hidden columns, sortable headers, selectable or multi-picked rows with a selection bar, and text, badge, button, sparkline and meter cells |
 | `tree` | [Data](data.md#tree) | `tree`, `parse.json_tree` | none | A disclosure tree |
 | `json` | [Data](data.md#json) | `node` | none | A JSON value as a foldable tree |
 | `badge` | [Data](data.md#badge) | `badge` | none | A pill chip |
 | `kbd` | [Data](data.md#kbd) | `node` | none | Keycaps |
 | `icon` | [Data](data.md#icon) | `node` | none | A named icon |
+| `avatar` | [Data](data.md#avatar) | `node` | none | A person's, bot's or provider's mark: initials on a seeded gradient, a tinted squircle tile, an icon or a picture, with a status dot |
+| `avatars` | [Data](data.md#avatars) | `node` | none | An overlapping stack of avatars with a `+N` overflow chip and a muted label |
 | `image` | [Data](data.md#image) | `node` | over the picture | An image from a blob (animations play) |
 | `media` | [Data](data.md#media) | `node` | none | A file by path (or git revision) in Tern's media viewer |
-| `list` | [Lists, Tabs and Pickers](lists.md#list) | `list` | its `item`s | A selectable list |
-| `item` | [Lists, Tabs and Pickers](lists.md#item) | `list` | none | One list row |
-| `tabs` | [Lists, Tabs and Pickers](lists.md#tabs) | `node` | none | A tab strip, underlined or segmented |
-| `picker` | [Lists, Tabs and Pickers](lists.md#picker) | `node` | the preview | A searchable picker sheet |
+| `carousel` | [Data](data.md#carousel) | `node` | the slides, one shown at a time | Slides on a track that slides sideways: a peek and counter, arrows and dots, or a filmstrip |
+| `attachment` | [Data](data.md#attachment) | `node` | none | A file chip, thumbnail tile or composer pill with upload progress, error and actions |
+| `list` | [Lists, Menus and Navigation](lists.md#list) | `list` | its `item`s | A selectable list |
+| `item` | [Lists, Menus and Navigation](lists.md#item) | `list` | none | One list row |
+| `tabs` | [Lists, Menus and Navigation](lists.md#tabs) | `node` | none | A tab strip, underlined or segmented |
+| `picker` | [Lists, Menus and Navigation](lists.md#picker) | `node` | the preview | A searchable picker sheet |
+| `menu` | [Lists, Menus and Navigation](lists.md#menu) | `node` | none | A button that opens a dropdown of commands: icons, keys, checks, radio groups, submenus, rich two-line rows |
+| `menubar` | [Lists, Menus and Navigation](lists.md#menubar) | `node` | none | A row of menu titles, each opening a menu below it: a quiet strip or a floating glass pill |
+| `nav` | [Lists, Menus and Navigation](lists.md#nav) | `node` | none | Navigation pills or links; items with sub-items open a menu or a rich panel |
+| `breadcrumb` | [Lists, Menus and Navigation](lists.md#breadcrumb) | `node` | none | The trail from a root to the current place: chevron crumbs with icons, or a mono path; a long middle folds into a "…" menu |
+| `pager` | [Lists, Menus and Navigation](lists.md#pager) | `node` | none | Pagination: a range with arrows, numbered pages or a show-more row |
 | `spinner` | [Progress and Motion](motion.md#spinner) | `node` | none | An activity indicator |
 | `shimmer` | [Progress and Motion](motion.md#shimmer) | `node` | none | A shimmering label |
+| `skeleton` | [Progress and Motion](motion.md#skeleton) | `node` | none | Placeholder shapes (lines, an avatar, rows, tiles or a block) where content is still loading |
 | `elapsed` | [Progress and Motion](motion.md#elapsed) | `node` | none | A live timer |
 | `rate` | [Progress and Motion](motion.md#rate) | `node` | none | A number easing between updates |
 | `progress` | [Progress and Motion](motion.md#progress) | `progress` | none | A progress bar |
 | `meter` | [Progress and Motion](motion.md#meter) | `meter`, `test_summary` | none | A value as a bar, ring or grid |
-| `chart` | [Progress and Motion](motion.md#chart) | `bars`, `spark` | none | Bars, a sparkline or a heatmap |
+| `chart` | [Progress and Motion](motion.md#chart) | `bars`, `spark` | none | Bars, a sparkline, a heatmap, a line or area over time (one series or several) or a donut of shares |
 | `effort` | [Progress and Motion](motion.md#effort) | `node` | none | A thinking-effort glyph |
 | `editor` | [Inputs and Buttons](input.md#editor) | `node` | none | A multi-line text field with a caret |
-| `input` | [Inputs and Buttons](input.md#input) | `node` | none | A single-line text field |
+| `input` | [Inputs and Buttons](input.md#input) | `node` | none | A single-line text field, plain or framed, with icons, keycaps, a clear ×, attached wells, buttons and a stepper |
 | `button` | [Inputs and Buttons](input.md#button) | `button` | none | A button: label, icon, keycaps, variant and size |
+| `buttons` | [Inputs and Buttons](input.md#buttons) | `node` | `button` nodes | Buttons drawn as one control: joined, split or a toolbar well |
+| `select` | [Inputs and Buttons](input.md#select) | `node` | none | A value picked from a menu: a field, a quiet trigger, or a searchable combobox |
+| `switch` | [Inputs and Buttons](input.md#switch) | `node` | none | An on/off setting: a settings row, a compact list switch or an Off \| On segment |
+| `slider` | [Inputs and Buttons](input.md#slider) | `node` | none | A value, or a range, dragged along a track |
+| `otp` | [Inputs and Buttons](input.md#otp) | `node` | none | A one-time code, one cell per character: separate cells, one joined field or underlines |
+| `calendar` | [Inputs and Buttons](input.md#calendar) | `node` | none | A month grid, or presets beside a week strip, to pick a day or a range |
+| `date` | [Inputs and Buttons](input.md#date) | `node` | none | A date field that opens a month calendar under it |
+| `field` | [Inputs and Buttons](input.md#field) | `node` | its control(s), in order | A labelled form row: label, control, help or error |
 | `status` | [Bars, Toasts and Overlays](chrome.md#status) | `node` | its `seg`s | A status bar strip |
 | `seg` | [Bars, Toasts and Overlays](chrome.md#seg) | `node` | in order, between its icon and text | A status bar segment |
 | `toast` | [Bars, Toasts and Overlays](chrome.md#toast) | `node` | none | A transient notice |
-| `overlay` | [Bars, Toasts and Overlays](chrome.md#overlay) | `node` | placed by the overlay | A floating panel or sheet in `layer`, with a head and a footer bar |
-| `tool` | [Tool, Agent and Task Kinds](work.md#tool) | `node` | placed by the tool | One coding-agent tool call |
-| `agent` | [Tool, Agent and Task Kinds](work.md#agent) | `node` | placed by the agent | One subagent row |
-| `checklist` | [Tool, Agent and Task Kinds](work.md#checklist) | `node` | none | A todo list |
-| `block` | [Tool, Agent and Task Kinds](work.md#block) | Tern's own | placed by the block | A shell command's output and its lens view |
-| `prefs` | [Tool, Agent and Task Kinds](work.md#prefs) | `node` | placed by role | A settings page or sheet |
+| `overlay` | [Bars, Toasts and Overlays](chrome.md#overlay) | `node` | placed by the overlay | A floating panel, dialog, edge sheet or bottom drawer in `layer`, with a head and a footer bar |
+| `tool` | [Agent, Chat and Task Kinds](work.md#tool) | `node` | placed by the tool | One coding-agent tool call, or one waiting for approval |
+| `agent` | [Agent, Chat and Task Kinds](work.md#agent) | `node` | placed by the agent | One subagent row |
+| `trace` | [Agent, Chat and Task Kinds](work.md#trace) | `node` | keyed to a line: under it; the rest: the body | An agent's steps, a chain of thought, a reasoning block with sources |
+| `checklist` | [Agent, Chat and Task Kinds](work.md#checklist) | `node` | none | A todo list |
+| `message` | [Agent, Chat and Task Kinds](work.md#message) | `node` | its `avatar` child in the avatar slot, the rest as the body | One chat message: author, time, avatar, body, reactions, hover actions and a status line |
+| `suggestions` | [Agent, Chat and Task Kinds](work.md#suggestions) | `node` | none | Suggested prompts as chips, numbered rows or small cards; a click sends `activate` with the item |
+| `questions` | [Agent, Chat and Task Kinds](work.md#questions) | `node` | its questions' `input`s keyed `<id>.other` | A questionnaire: steps, inline chips or a folding list |
+| `stacktrace` | [Agent, Chat and Task Kinds](work.md#stacktrace) | `node` | none | An error and its stack frames: lit app frames, folded library frames, code at a frame |
+| `block` | [Agent, Chat and Task Kinds](work.md#block) | Tern's own | placed by the block | A shell command's output and its lens view |
+| `prefs` | [Agent, Chat and Task Kinds](work.md#prefs) | `node` | placed by role | A settings page or sheet |
 | `el` | [HTML Elements](el.md) | `el` | in order (none for `input` and `hr`) | A plain HTML element, or a checkbox or radio |
 
 "In order" means Tern draws the node's children one after another inside

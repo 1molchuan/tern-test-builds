@@ -1,24 +1,30 @@
 # Data
 
 Data kinds show structured values: key/value pairs, headline numbers, tables, disclosure trees, and the small inline
-chips that sit inside them (badges, keycaps, icons, images), and files Tern shows in its media viewer. Reach for `kv`
-for a handful of labeled values, `stats` for the few numbers a view is about, `table` for rows that share columns
-(pickable with `selectable`), `tree` for nested items the user opens and closes, `json` to
-show a raw JSON value as a foldable tree, `badge`, `kbd`, `icon` inside rows, cards and headers, and `media` to show a
-file on disk (or a git revision of it) by path.
+chips that sit inside them (badges, keycaps, icons, avatars, images), slides to flip through, and files: in Tern's
+media viewer or as attachments. Reach for `kv` for a handful of labeled values, `stats` for the few numbers a view is
+about, `table` for rows that share columns (pickable with `selectable`, sortable, several rows at once with `multi`),
+`tree` for nested items the user opens and closes, `json` to show a raw JSON value as a foldable tree, `badge`, `kbd`,
+`icon` inside rows, cards and headers, `avatar` and `avatars` for who did something, `carousel` for a handful of
+pictures the user flips through, `media` to show a file on disk (or a git revision of it) by path, and `attachment`
+for a file a message carries or a composer is about to send.
 
 | Kind | Builder | Draws |
 | --- | --- | --- |
 | [`kv`](#kv) | `tern.ui.kv(items)` | An aligned key/value grid, or one inline `k v · k v` line |
 | [`stats`](#stats) | `tern.ui.stats(items)` | A well of stat tiles: label, large value, sub line |
-| [`table`](#table) | `tern.ui.table(cols, rows)` | A column grid that hides low-priority columns when narrow; selectable rows; text, badge, button, sparkline and meter cells |
+| [`table`](#table) | `tern.ui.table(cols, rows)` | A column grid that hides low-priority columns when narrow; sortable headers; selectable or multi-picked rows with a selection bar; text, badge, button, sparkline and meter cells |
 | [`tree`](#tree) | `tern.ui.tree(nodes)` | A disclosure tree with guides and turning chevrons |
 | [`json`](#json) | `tern.ui.node("json", { value = … })` | A JSON value as a foldable tree with one-line previews |
 | [`badge`](#badge) | `tern.ui.badge(text, tone)` | A tone-tinted pill |
 | [`kbd`](#kbd) | `tern.ui.node("kbd", { keys = … })` | Keycaps with platform glyphs (`⌃` `⇧` `⏎`) |
 | [`icon`](#icon) | `tern.ui.node("icon", { name = … })` | One icon from Tern's set |
+| [`avatar`](#avatar) | `tern.ui.node("avatar", { text = … })` | A person's, bot's or provider's mark: initials on a seeded gradient, a tinted squircle tile, an icon or a picture, with a status dot |
+| [`avatars`](#avatars) | `tern.ui.node("avatars", { items = … })` | An overlapping stack of avatars with a `+N` overflow chip and a muted label |
 | [`image`](#image) | `tern.ui.node("image", { blob = … })` | A PNG, JPEG, GIF, WebP or SVG image (animations play), with children drawn over it; click to zoom |
+| [`carousel`](#carousel) | `tern.ui.node("carousel", props, slides)` | Slides on a track that slides sideways: a peek and counter, arrows and dots, or a filmstrip |
 | [`media`](#media) | `tern.ui.node("media", { path = … })` | A file by path (or a git revision of it) in Tern's media viewer: images and SVG, 3D models, PDF, video, audio |
+| [`attachment`](#attachment) | `tern.ui.node("attachment", { name = … })` | A file chip, thumbnail tile or composer pill with upload progress, error and actions |
 
 Every kind also takes the common props (`id`, `role`, `tone`, `actions`, `min`/`max`, …): see
 [Elements](index.md). Every node is `<tag class="sf sf-<kind>" data-id="<id>">`. The stable styling hooks are
@@ -26,8 +32,9 @@ Every kind also takes the common props (`id`, `role`, `tone`, `actions`, `min`/`
 below (`.sf-kv-k`, `.sf-tbl-c`, …) are Tern's structure: they are documented so you can style them, but they are
 inner and may change between versions. See [Styling views](../styles/index.md) for sheets and the cascade.
 
-Apart from `image`, which draws its children over the picture, none of these kinds draws children: children of a
-`kv`, `stats`, `table`, `tree`, `json`, `badge`, `kbd`, `icon` or `media` are ignored.
+Apart from `image`, which draws its children over the picture, and `carousel`, whose children are its slides, none of
+these kinds draws children: children of a `kv`, `stats`, `table`, `tree`, `json`, `badge`, `kbd`, `icon`, `avatar`,
+`avatars`, `media` or `attachment` are ignored.
 
 ## `kv`
 
@@ -184,9 +191,9 @@ return ui.stats({
 
 A grid of rows under named columns, with a small sans header and hairlines between rows. Rows are keyed by `id`,
 so a row whose cells change patches in place and the others stay mounted. With `selectable` the rows are pickable,
-as in a native app's table; cells can hold text with a status dot or icon, a badge, a small button, a sparkline or a
-meter. Cells draw in the region's font: sans in a [`font: "sans"`](../protocol/surfaces.md#open-and-close) region,
-except columns marked `mono`.
+as in a native app's table; headers can sort, and with `multi` the user picks several rows to act on at once; cells
+can hold text with a status dot or icon, a badge, a small button, a sparkline or a meter. Cells draw in the region's
+font: sans in a [`font: "sans"`](../protocol/surfaces.md#open-and-close) region, except columns marked `mono`.
 
 **Column sizing.** Tern measures each column's natural width: its widest cell (in cells of the cell font, a wide
 character such as Chinese, Japanese or Korean counting two; a meter or spark cell counts as 8, a button cell as its
@@ -224,6 +231,37 @@ hand; a click sends `select` and a double click `activate`, each with the table'
 changes. `selected` draws without `selectable` too, for a selection you move only by keys. A row with `disabled`
 dims to `--t4` and sends nothing: no `select`, no `activate`, no menu.
 
+**Sorting.** Tern draws, the program owns the order: Tern never reorders rows itself. Give a column `sortable = true`
+and the table `sort = { col, dir }`. The sorted column's header draws its arrow in the accent, pointing down for
+`"desc"` and up for `"asc"`; other sortable headers show a faint arrow on hover. A click on a sortable header sorts by
+it: the other way when it already does, else ascending. The arrow turns at once and the table sends `action` `sort`
+with `value = { col, dir }`. Sort the rows and send them, with `sort` set to what you sorted by. A `sort` you send wins
+over the user's click only when it changes from what you sent last, so a frame that changes something else leaves the
+arrow where the user put it.
+
+**Picking rows.** Reach for `multi` when the user does the same thing to several rows: restart services, delete
+branches, export runs. Keep `selectable` / `selected` for the one row a detail pane shows; the two combine (the
+selected row is the cursor, the picked rows the set). With `multi = true` a click on a row picks it or, if picked,
+unpicks it; a shift-click picks every enabled row between the row clicked last and this one. Each change sends
+`change` with `value`, the picked ids in the order they were picked. Disabled rows can't be picked by a click or by
+the header box. The picks are yours, as the selection is: `picked` sets them and, like `sort`, wins only when it
+changes from what you sent last (send it after a delete, say). A double click still sends `activate` (its second
+click leaves the pick alone), and on a table that is also `selectable` a click sends `select` after `change`.
+
+The look is the `variant`:
+
+- `"check"` (default): a leading column of checkboxes, the header's box tri-state (checked when every enabled row
+  is picked, a dash when some are, or when `picked` holds ids the rows don't), picked rows in an accent tint. A click
+  on the header box picks every enabled row, or none once all are.
+- `"bar"`: no checkboxes. Picked rows take the accent tint with a 2px accent bar at their leading edge, and the
+  sorted column's header sits in an accent pill over a faint tint down its column. For dense tables driven from the
+  keyboard.
+
+**Selection bar.** While rows are picked, a bar shows under the last row: "*N* selected", then `hint` (muted, after
+a dot: the keys your program takes), the `bar` buttons and Clear with an esc keycap at the end. A `bar` button
+sends `action` with its `act` and `value`, the picked ids; Clear unpicks every row and sends `change` with `{}`. The
+esc keycap is a hint: keys go to your program, which clears `picked` on Esc.
+
 **Row actions.** A button cell's click sends `action` with its `act` and the row as `item`, and doesn't select the
 row. A row's `menu` lists right-click actions, each sent the same way, followed by Copy row (the row's cells,
 tab-separated). These come from the table node, so one handler serves every row.
@@ -241,7 +279,8 @@ services match this filter").
 **Build it:** `tern.ui.table(cols, rows, opts?)` with `tern.ui.meter_cell` / `tern.ui.meter_parts_cell` for meter
 cells (see [UI Builders](../reference/ui.md#table)), or `tern.ui.node("table", { cols = …, rows = … })`. A row given
 to the builder as a list of cells gets the id `r0`, `r1`, …; give it as `{ id = …, cells = … }` for a stable id that
-survives reordering, which a selectable table needs. `opts` takes `selectable`, `selected` and `empty`.
+survives reordering, which a selectable table needs. `opts` takes `selectable`, `selected` and `empty`; sorting and
+picking several rows take the node form.
 
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -250,6 +289,12 @@ survives reordering, which a selectable table needs. `opts` takes `selectable`, 
 | `selectable` | boolean | `false` | Rows take clicks: hover tint, pointer, `select` on click and `activate` on double click |
 | `selected` | string | none | The `id` of the row drawn selected (class `sel`, `aria-selected="true"`), kept in view when it changes |
 | `empty` | Spans | none | Shown, muted and centered, when there are no rows |
+| `sort` | `{ col: string, dir: "asc" \| "desc" }` | none | The column the rows are sorted by, drawn with its arrow (`dir` other than `"desc"` reads as `"asc"`). Wins over the user's last header click when it changes |
+| `multi` | boolean | `false` | Rows are picked several at a time: a click toggles one, a shift-click picks a range, each change sends `change` |
+| `picked` | `{ string }` | `{}` | The ids of the picked rows (with `multi`). Ids the rows don't hold are kept and counted. Wins over the user's clicks when it changes |
+| `variant` | `"check"` \| `"bar"` | `"check"` | How picks and the sort look (below). Other values read as `"check"` |
+| `bar` | `{ BarAction }` | `{}` | Buttons in the selection bar, left to right |
+| `hint` | Spans | none | Muted text after the count in the selection bar, such as the keys the program takes |
 
 `Col` fields:
 
@@ -262,6 +307,7 @@ survives reordering, which a selectable table needs. `opts` takes `selectable`, 
 | `priority` | number | `0` | Lower hides first when the table is too narrow |
 | `grow` | number | `0` | Share of the spare width; `0` or less never grows |
 | `mono` | boolean | `false` | For ids, hashes, versions, sizes, times: in a sans region the cells draw in the mono face at 12.5px (a mono region already is). Every `"end"` column uses tabular figures either way |
+| `sortable` | boolean | `false` | Its header takes clicks and sends `action` `sort` |
 
 `Row` fields:
 
@@ -289,6 +335,10 @@ survives reordering, which a selectable table needs. `opts` takes `selectable`, 
 [`button`](input.md#button). `act` is the action its click sends (`"click"` without one); `icon`, `keys`, `variant`
 and `disabled` read as on the `button` kind.
 
+`BarAction` is `{ act, text?, icon?, keys?, variant?, disabled?, title? }`: a `size = "sm"`
+[`button`](input.md#button) in the selection bar. `act` is the action its click sends (`"click"` without one); the
+rest read as on the `button` kind. A disabled or busy button sends nothing.
+
 A cell table of another shape draws its `text` (or the `text` of the one table inside it); numbers and booleans draw
 as written.
 
@@ -311,6 +361,13 @@ as written.
 | `tone` | tone | none | Tints the fill: one of `neutral`, `accent`, `info`, `success`, `warning`, `error`, `pending`, `muted`, `user`; other values are ignored |
 | `title` | string | labeled parts | Tooltip; without it, the labeled parts and their shares (`used 42% · cache 8%`) |
 
+**Variants.**
+
+| `variant` | Picked rows | Sorted column | Use |
+| --- | --- | --- | --- |
+| `"check"` | A leading checkbox column under a tri-state header box; picked rows in an accent tint | Header in `--t1` with an accent arrow | Most tables: picking is visible and discoverable |
+| `"bar"` | Accent tint and a 2px accent bar at the leading edge; no checkboxes | Header in an accent pill, column faintly tinted | Dense tables the user drives from the keyboard |
+
 **Children:** none (ignored).
 
 **Events:** with `selectable`, a click on a row (not on a button cell) and a double click:
@@ -326,8 +383,28 @@ A button cell or a row `menu` entry:
 { ev = "action", id = "main.services", act = "promote", item = "api-gateway" }
 ```
 
+A click on a `sortable` header, with the order it asks for:
+
+```lua
+{ ev = "action", id = "main.services", act = "sort", value = { col = "age", dir = "asc" } }
+```
+
+With `multi`, a row click, a shift-click, the header box or Clear sends the picks (in the order they were picked; `{}`
+after Clear), and a `bar` button sends its `act` with the picks:
+
+```lua
+{ ev = "change", id = "main.services", value = { "billing", "web" } }
+{ ev = "action", id = "main.services", act = "restart", value = { "billing", "web" } }
+```
+
 `id` is the table node, `item` the row's `id`. A disabled row sends neither `select` nor `activate`; a disabled button
-cell sends nothing. Otherwise `actions` work as on any node.
+cell sends nothing. On a `multi` table that is also `selectable`, a row click sends `select` after `change`. On a
+surface that is closed or opened with [`listen:false`](../protocol/surfaces.md#open-and-close), headers, rows, the
+header box and the bar draw but neither flip nor send. Otherwise `actions` work as on any node.
+
+**Keyboard:** rows never take focus; keys go to your program, which drives the table through props: `picked` for
+Space (toggle the cursor row), ⌘A (all) and Esc (none), `selected` for the cursor row with ↑/↓, and `sort` for any
+sort keys. Name the keys in `hint` so the user finds them.
 
 **Styling:**
 
@@ -362,6 +439,37 @@ cell sends nothing. Otherwise `actions` work as on any node.
 </div>
 ```
 
+A `multi` table with a sorted column:
+
+```html
+<div class="sf sf-table multi" data-variant="check" data-id="…">
+	<div class="sf-tbl" role="table" aria-multiselectable="true" aria-rowcount="5">
+		<div class="sf-tbl-row head" role="row" aria-rowindex="1">
+			<div class="sf-tbl-h c-check" role="columnheader">
+				<span class="cbx mixed" role="checkbox" aria-checked="mixed" aria-label="Select all rows">…</span>
+			</div>
+			<div class="sf-tbl-h sortable sorted" role="columnheader" data-col="name" aria-sort="descending">
+				<span class="sf-tbl-hw"><span class="sf-tbl-hl">Service</span><span class="sf-tbl-sort">…</span></span>
+			</div>
+			<div class="sf-tbl-h" role="columnheader" data-col="status">Status</div>
+		</div>
+		<div class="sf-tbl-body" role="rowgroup">
+			<div class="sf-tbl-row picked" role="row" aria-selected="true" data-key="billing">
+				<div class="sf-tbl-c c-check" role="cell"><span class="cbx on" role="checkbox" aria-checked="true">…</span></div>
+				<div class="sf-tbl-c sorted" role="cell">billing</div>
+				…
+			</div>
+		</div>
+	</div>
+	<div class="sf-tbl-probe" aria-hidden="true">…</div>
+	<div class="sf-tbl-bar" role="toolbar" aria-label="Selection">
+		<span class="sf-tbl-count">2 selected</span><span class="sf-tbl-sep">·</span><span class="sf-tbl-hint">…</span>
+		<div class="sf-tbl-acts"><button class="sf-button" data-size="sm" data-act="restart">…</button></div>
+		<button class="sf-button sf-tbl-clear" data-variant="quiet" data-size="sm" data-act="clear">Clear <span class="sf-kbd kbds">…</span></button>
+	</div>
+</div>
+```
+
 | Target | Selector |
 | --- | --- |
 | The node | `.sf-table` |
@@ -377,6 +485,13 @@ cell sends nothing. Otherwise `actions` work as on any node.
 | Meter level / tone | `.sf-meter[data-level='warn' \| 'bad']`, `.sf-meter[data-tone]`, `.sf-meter.unknown` |
 | Selectable table | `.sf-table.selectable` |
 | Selected / disabled row | `.sf-tbl-row.sel` (`[aria-selected='true']`), `.sf-tbl-row.dis` (`[aria-disabled='true']`) (inner) |
+| A multi-pick table / its look | `.sf-table.multi`, `.sf-table[data-variant='check' \| 'bar']` |
+| Sortable / sorted header | `.sf-tbl-h.sortable`, `.sf-tbl-h.sorted` (`.asc` ascending; `[aria-sort]`) |
+| Header label and arrow | `.sf-tbl-hw` (label and arrow; the pill in `bar`), `.sf-tbl-hl`, `.sf-tbl-sort` (inner, may change) |
+| Sorted column's cells | `.sf-tbl-c.sorted` (inner) |
+| Picked row | `.sf-tbl-row.picked` (`[aria-selected='true']`) (inner) |
+| Checkbox column | `.sf-tbl-h.c-check`, `.sf-tbl-c.c-check`; the box is kit's `.cbx` (`.on`, `.mixed`) (inner) |
+| Selection bar | `.sf-tbl-bar` (`.sf-hidden` with no picks): `.sf-tbl-count`, `.sf-tbl-sep`, `.sf-tbl-hint`, `.sf-tbl-acts .sf-button`, `.sf-tbl-clear` (inner, may change) |
 | Mono column cells | `.sf-tbl-c.mono` (inner) |
 | Text cell | `.sf-tbl-c.c-text`: its dot `.sf-tbl-dot[data-tone]` or icon `.sf-tbl-ic[data-tone]`, then its text `.sf-tbl-t` (inner, may change) |
 | Badge, button, spark cell | `.sf-tbl-c.c-badge .sf-badge`, `.sf-tbl-c.c-btn .sf-button`, `.sf-tbl-c.c-spark .sf-chart` (inner, may change) |
@@ -389,7 +504,10 @@ lines up with the surrounding text. Column widths are inline `grid-template-colu
 padding with care, since sizing assumes 14px per cell. Row selectors such as `:nth-child` count only the rows
 mounted near the viewport: target `[data-key]` or `.last` instead. A selected row is the accent at 10% (16% in dark)
 with an `inset 2px 0 0 var(--accent)` bar at its leading edge (on the row, so it stays when columns hide); a hovered
-selectable row is `--l1`.
+selectable row is `--l1`. Picked rows are the accent at 8% (14% in dark); `--sf-sel` overrides both tints. `bar` adds
+`inset 2px 0 0 var(--accent)` on a picked row. The checkbox column is a fixed 30px track before the data columns, so
+priorities hide data columns only. The selection bar sits under a `var(--l2)` hairline in `500 12px` sans, and
+arrives with a short fade (none under reduced motion).
 
 ```lua
 local ui = tern.ui
@@ -493,6 +611,98 @@ end
 <img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-table-rows.light.png" srcset="../figures/elements-data-table-rows.light.png 2x" alt="A sans table of five services: names after green, amber, two violet and a red dot, state badges, mono versions and right-aligned latencies, sparklines, and small Promote buttons on the two waiting rows; the selected one has an accent tint, a bar at its left edge and a gradient Promote button with a P keycap, the other a plain one, and the down row is dimmed">
 <img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-table-rows.dark.png" srcset="../figures/elements-data-table-rows.dark.png 2x" alt="A sans table of five services: names after green, amber, two violet and a red dot, state badges, mono versions and right-aligned latencies, sparklines, and small Promote buttons on the two waiting rows; the selected one has an accent tint, a bar at its left edge and a gradient Promote button with a P keycap, the other a plain one, and the down row is dimmed">
 <figcaption>Dot, badge, mono, spark and button cells, with <code>selected</code> on a waiting row (its button the view's one primary) and a <code>disabled</code> row.</figcaption>
+</figure>
+
+A table of services the user sorts and restarts or deletes several at a time. The program keeps the sort and the
+picks in its state, sorts the rows itself, and sends `picked` back when it wants to change them:
+
+```lua
+local ui = tern.ui
+
+local function services(state)
+	local rows = {}
+	for i, s in state.services do
+		rows[i] = {
+			id = s.name,
+			disabled = s.locked and "locked by a deploy" or nil,
+			cells = {
+				name = s.name,
+				status = { text = s.status, dot = s.tone },
+				age = s.age,
+			},
+		}
+	end
+	return ui.node("table", {
+		key = "services",
+		multi = true,
+		picked = state.picked,
+		sort = state.sort, -- { col = "name", dir = "desc" }
+		bar = {
+			{ act = "restart", text = "Restart", icon = "refresh" },
+			{ act = "delete", text = "Delete", variant = "danger" },
+		},
+		cols = {
+			{ id = "name", head = "Service", grow = 1, mono = true, sortable = true, priority = 9 },
+			{ id = "status", head = "Status", sortable = true, priority = 5 },
+			{ id = "age", head = "Updated", align = "end", mono = true, sortable = true, priority = 7 },
+		},
+		rows = rows,
+	})
+end
+
+-- event(state, ev, cx)
+if ev.ev == "action" and ev.act == "sort" then
+	state.sort = ev.value -- then sort state.services by it
+elseif ev.ev == "change" and ev.id == "main.services" then
+	state.picked = ev.value
+elseif ev.ev == "action" and ev.act == "restart" then
+	restart(state, ev.value) -- keep or clear state.picked
+end
+```
+
+The same in TSX (TypeScript SDK):
+
+```tsx
+<table
+   key="services"
+   multi
+   picked={picked}
+   sort={sort}
+   onChange={(ev) => setPicked(ev.value)}
+   bar={[
+      { act: 'restart', text: 'Restart', icon: 'refresh' },
+      { act: 'delete', text: 'Delete', variant: 'danger' },
+   ]}
+   onAction={{
+      sort: (ev) => setSort(ev.value),
+      restart: (ev) => restart(ev.value),
+      delete: (ev) => remove(ev.value),
+   }}
+   cols={[
+      { id: 'name', head: 'Service', grow: 1, mono: true, sortable: true, priority: 9 },
+      { id: 'status', head: 'Status', sortable: true, priority: 5 },
+      { id: 'age', head: 'Updated', align: 'end', mono: true, sortable: true, priority: 7 },
+   ]}
+   rows={rows}
+/>
+```
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-table-sort.light.png" srcset="../figures/elements-data-table-sort.light.png 2x" alt="A sans table of four services sorted by Service, descending, with an accent arrow pointing down beside the header: a checkbox column whose header box shows a dash, billing and web checked and tinted in the accent, status dots and words, right-aligned mono ages; below the rows a bar reading 2 selected, a Restart button with an icon, a red Delete button and, at the right, Clear with an esc keycap">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-table-sort.dark.png" srcset="../figures/elements-data-table-sort.dark.png 2x" alt="A sans table of four services sorted by Service, descending, with an accent arrow pointing down beside the header: a checkbox column whose header box shows a dash, billing and web checked and tinted in the accent, status dots and words, right-aligned mono ages; below the rows a bar reading 2 selected, a Restart button with an icon, a red Delete button and, at the right, Clear with an esc keycap">
+<figcaption><code>variant = "check"</code>: two of four rows picked, so the header box is mixed; the selection bar carries the <code>bar</code> actions.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-table-sort-bar.light.png" srcset="../figures/elements-data-table-sort-bar.light.png 2x" alt="The same services without checkboxes, sorted by Updated, descending: the Updated header in a pale accent pill with a down arrow and its column faintly tinted; billing and web tinted with an accent bar at their left edge; status words in green, red and grey; below, 2 selected · Space picks, ⌘A all, ⏎ acts on the picked, and Clear with an esc keycap">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-table-sort-bar.dark.png" srcset="../figures/elements-data-table-sort-bar.dark.png 2x" alt="The same services without checkboxes, sorted by Updated, descending: the Updated header in a pale accent pill with a down arrow and its column faintly tinted; billing and web tinted with an accent bar at their left edge; status words in green, red and grey; below, 2 selected · Space picks, ⌘A all, ⏎ acts on the picked, and Clear with an esc keycap">
+<figcaption><code>variant = "bar"</code> with a <code>hint</code> naming the keys the program takes.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-table-sort-asc.light.png" srcset="../figures/elements-data-table-sort-asc.light.png 2x" alt="Two mono tables. A pod table sorted by CPU ascending, its arrow pointing up, with the api row selected; below it a branch table with an empty checkbox column, sorted by Branch ascending, its protected row dimmed, and no selection bar">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-table-sort-asc.dark.png" srcset="../figures/elements-data-table-sort-asc.dark.png 2x" alt="Two mono tables. A pod table sorted by CPU ascending, its arrow pointing up, with the api row selected; below it a branch table with an empty checkbox column, sorted by Branch ascending, its protected row dimmed, and no selection bar">
+<figcaption>Ascending sorts in a mono region; a <code>multi</code> table with nothing picked shows no bar.</figcaption>
 </figure>
 
 ## `tree`
@@ -869,6 +1079,163 @@ wins over an alias:
 `signIn` → `log-in`, `signOut` → `log-out`, `package` → `box`, `fast` → `bolt`, `voice` → `mic`, `rule` → `scale`,
 `skill` → `lightbulb`, `mcp` → `plug`, `path` → `folder`, `token_total` → `hash`, `time_spent` → `clock`.
 
+## `avatar`
+
+A small mark for a person, a bot, an organization, a repository or a model provider. The default `circle` draws the
+initials of `text` on a two-hue gradient picked from `seed` (the same seed always gets the same colors, and these
+are exactly the marks the [`picker`](lists.md#picker) draws, so a person looks alike everywhere in Tern). A `square`
+is a squircle tile tinted with the seed's hue and its initials in that hue's ink: reach for it for things rather
+than people (bots, orgs, repositories, CI). Either shows an `icon` instead of the initials (any Tern icon, or a
+`provider:<id>` logo in its own colors on a quiet well), and a `blob` picture over the face when one is given. A
+`status` tone adds a small dot at the bottom right, ringed in the surface color so it reads on the face. With no
+`text`, `icon` or `blob` it draws a quiet person glyph.
+
+Put it before the name it stands for, in a row, list line or message head; size it to the text beside it (`sm`
+next to body text, `md` in rows, `lg` in heads). Don't put a name inside the mark: `text` is only for the initials
+and the tooltip. For several people at once, use [`avatars`](#avatars).
+
+**Build it:** `tern.ui.node("avatar", { text = "Cara Alvarez", seed = "cara@acme.dev", status = "success" })`.
+
+| Prop | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `variant` | `"circle"` \| `"square"` | `"circle"` | The look (below) |
+| `text` | string | `""` | The name the mark stands for: its first two non-space characters are the initials (shown uppercase on a circle, as written on a square) |
+| `seed` | string | `text` | Picks the colors; pass a stable id (an email, a repo slug) so renames keep them |
+| `icon` | string | none | An [icon name](#icon-names) or `provider:<id>`, drawn instead of the initials. Unknown names fall back to the initials |
+| `blob` | string | none | A blob id of a picture (PNG, JPEG, GIF, WebP, SVG), cropped to the face; the initials show while it loads or when it is missing |
+| `size` | `"xs"` \| `"sm"` \| `"md"` \| `"lg"` | `"md"` | 16, 20, 28 or 36px square |
+| `status` | tone | none | A dot in the tone's color (`success` online, `warning` away, `error` busy, `pending` working, `accent`/`info`/`user` accent; others grey) at the bottom right |
+| `title` | string | `text` | The tooltip and accessible name |
+
+**Variants.**
+
+| `variant` | Look | Use |
+| --- | --- | --- |
+| `circle` | White initials on a 135° two-hue gradient; a logo or icon on a quiet `--chip-bg` well | People and providers |
+| `square` | A squircle (radius 30% of the side) tinted with the seed's hue at 18%, initials in mono in that hue's ink | Bots, orgs, repositories, services |
+
+**Children:** none (ignored).
+
+**Events:** none of its own; `actions` work as on any node.
+
+**Keyboard:** none; it takes no focus. The program changes `status`, `text`, `blob` as things change.
+
+**Styling:**
+
+```html
+<div class="sf sf-avatar circle s-md" data-id="main.me" role="img" aria-label="Sam Moss" title="Sam Moss">
+	<span class="av-face" aria-hidden="true">Sa</span>     <!-- inline gradient; --av-h on a square -->
+	<span class="av-dot" data-tone="success" aria-hidden="true"></span>   <!-- only with a status -->
+</div>
+```
+
+| Target | Selector |
+| --- | --- |
+| The node | `.sf-avatar` (`.circle` / `.square`, `.s-xs` … `.s-lg`, `.logo` for an icon on a circle, `.blank` with nothing to show) |
+| The face | `.sf-avatar .av-face` (inner, may change) |
+| The status dot | `.sf-avatar .av-dot[data-tone]` (inner) |
+| The ring color | `--av-ring` (default `--panel`): set it to the background the avatar sits on |
+
+Sizes come from `--av` (side), `--av-fs` (initials) and `--av-dot` on the node.
+
+```lua
+local ui = tern.ui
+
+ui.node("row", { gap = "sm", align = "center" }, {
+	ui.node("avatar", { text = "Sam Moss", seed = user.email, size = "sm", status = user.online and "success" or nil }),
+	ui.text(user.name),
+})
+ui.node("avatar", { variant = "square", text = "ci", seed = "acme/ci", title = "acme/ci" })
+ui.node("avatar", { icon = "provider:anthropic", title = "Anthropic", size = "lg" })
+```
+
+The same in TSX (TypeScript SDK):
+
+```tsx
+<row gap="sm" align="center">
+   <avatar text="Sam Moss" seed={user.email} size="sm" status={user.online ? 'success' : undefined} />
+   <text>{user.name}</text>
+</row>
+<avatar variant="square" text="ci" seed="acme/ci" title="acme/ci" />
+<avatar icon="provider:anthropic" title="Anthropic" size="lg" />
+```
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-avatar.light.png" srcset="../figures/elements-data-avatar.light.png 2x" alt="Two rows of avatars at sizes xs to lg: round initials on gradients with green and amber status dots, provider logos and a blank person glyph; then squircle tiles tinted blue, green and purple with initials such as ci and k8, a provider logo and a branch icon; then portrait pictures in circles and a square, and initials standing in for a picture that is missing">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-avatar.dark.png" srcset="../figures/elements-data-avatar.dark.png 2x" alt="Two rows of avatars at sizes xs to lg: round initials on gradients with green and amber status dots, provider logos and a blank person glyph; then squircle tiles tinted blue, green and purple with initials such as ci and k8, a provider logo and a branch icon; then portrait pictures in circles and a square, and initials standing in for a picture that is missing">
+<figcaption>Circles, squares and pictures, xs to lg, with initials, logos, icons and status dots.</figcaption>
+</figure>
+
+## `avatars`
+
+An overlapping stack of avatars: the people on a review, the agents in a run, the repos in an org. Each one overlaps
+the previous by 28% of its side, ringed in the surface color so the edges stay crisp. With `max`, the avatars after
+the first `max` fold into a `+N` chip whose tooltip lists their names, one per line (one hidden avatar shows itself
+rather than a `+1`). A muted `label` after the stack says what it is (`7 reviewers`). Hovering an avatar lifts it
+over its neighbours and shows its name. Keep `max` to 3–5.
+
+**Build it:** `tern.ui.node("avatars", { items = { { text = "Cara Alvarez" }, … }, max = 4, label = "7 reviewers" })`.
+
+| Prop | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `items` | `{ Avatar }` | `{}` | The avatars, front first: each takes the [`avatar`](#avatar) props except `size` (`variant`, `text`, `seed`, `icon`, `blob`, `status`, `title`); `status` dots are not drawn in a stack (the next avatar would cover them) |
+| `max` | integer | all | How many to show before the `+N` chip |
+| `size` | `"xs"` \| `"sm"` \| `"md"` \| `"lg"` | `"md"` | Every avatar's size |
+| `label` | string | none | Muted text after the stack, and the group's accessible name (else the names, joined) |
+
+**Children:** none (ignored).
+
+**Events:** none of its own; `actions` work as on any node.
+
+**Keyboard:** none; it takes no focus.
+
+**Styling:**
+
+```html
+<div class="sf sf-avatars s-md" data-id="main.reviewers" role="group" aria-label="7 reviewers">
+	<div class="av-stack">
+		<span class="av circle s-md" role="img" aria-label="Cara Alvarez" title="Cara Alvarez">
+			<span class="av-face" aria-hidden="true">Ca</span>
+		</span>
+		…
+		<span class="av more s-md" title="Ada Lim&#10;Ben Ortiz&#10;Eve Park" aria-label="3 more: …"><span class="av-face" aria-hidden="true">+3</span></span>
+	</div>
+	<span class="av-label" aria-hidden="true">7 reviewers</span>
+</div>
+```
+
+| Target | Selector |
+| --- | --- |
+| The node | `.sf-avatars` (`.s-xs` … `.s-lg`) |
+| One avatar | `.sf-avatars .av` (built like `.sf-avatar` on a 2px `--av-ring` pad, inner) |
+| The overflow chip | `.sf-avatars .av.more` (inner) |
+| The label | `.sf-avatars .av-label` (inner) |
+| The ring color | `--av-ring` (default `--panel`) |
+
+```lua
+local items = {}
+for i, r in pr.reviewers do
+	items[i] = { text = r.name, seed = r.email, status = r.approved and "success" or nil }
+end
+tern.ui.node("avatars", { items = items, max = 4, size = "md", label = #items .. " reviewers" })
+```
+
+The same in TSX (TypeScript SDK):
+
+```tsx
+<avatars
+   items={pr.reviewers.map((r) => ({ text: r.name, seed: r.email, status: r.approved ? 'success' : undefined }))}
+   max={4}
+   label={`${pr.reviewers.length} reviewers`}
+/>
+```
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-avatars.light.png" srcset="../figures/elements-data-avatars.light.png 2x" alt="Avatar stacks: four overlapping round avatars, a +3 chip and the label 7 reviewers; three provider logos; three square repo tiles with +2 and the label acme/infra · 5 repos; a small stack with +3 and 12 watching">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-avatars.dark.png" srcset="../figures/elements-data-avatars.dark.png 2x" alt="Avatar stacks: four overlapping round avatars, a +3 chip and the label 7 reviewers; three provider logos; three square repo tiles with +2 and the label acme/infra · 5 repos; a small stack with +3 and 12 watching">
+<figcaption>Stacks with an overflow chip and a label.</figcaption>
+</figure>
+
 ## `image`
 
 An image from a blob you send, or one Tern ships. A raster blob (PNG, JPEG, GIF, WebP, at most 4096 px a side) is
@@ -1014,6 +1381,188 @@ tern.block.define("graph", {
 <figcaption>A 480×240 PNG under <code>max.h = "10lines"</code> keeps its ratio as it shrinks; <code>state.coverage</code> names a blob that never arrived, so its node shows the placeholder.</figcaption>
 </figure>
 
+## `carousel`
+
+Slides shown one at a time on a track that slides sideways. Use it for a handful of things of one kind that the user
+flips through rather than reads side by side: the screenshots a run produced, a set of renders or charts, alternative
+designs to pick from. Its children are the slides: usually [`image`](#image) nodes, but any node works (a `card`, a
+`md` note, a `stats` row). Past a dozen slides, or when the user needs to compare them, use a [`table`](#table), a
+[`list`](lists.md#list) or a grid of cards instead.
+
+Three looks. `peek` (the default) shows the current slide with the next one peeking in at the right edge, a glass
+`2 / 5` counter over the slide and a caption row under it: the slide's `title` (else its `alt`) and two small
+previous/next buttons. It reads well in a chat or a log, where the peek says "there is more" without any chrome.
+`arrows` puts round glass arrow buttons over the slide's edges and page dots below it, the familiar gallery. `strip`
+puts a filmstrip of thumbnails under the slide: an `image` slide's own picture, scaled; any other slide a generic tile
+with an icon. The current thumbnail is ringed in the accent.
+
+Navigation is local and immediate, like the [`el`](el.md#el) controls: an arrow, a caption-row button, a dot, a
+thumbnail, a click on the peeking slide or a horizontal two-finger trackpad swipe moves the track at once (a .32 s
+glide; a cut under Tern's reduced motion or the system's) and the program hears `change` with the new index. The
+position the user chose stays until your program's `index` changes, which wins; a program that mirrors `change` into
+`index` stays the owner. Without `loop` the ends stop: the arrows at an end fade away and the caption-row buttons
+dim. With `loop` the last slide moves on to the first and the first back to the last.
+
+**Build it:** `tern.ui.node("carousel", { variant = "arrows", index = 0 }, { …slides })`.
+
+| Prop | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `index` | number | `0` | The slide shown, from 0. Past the last slide it shows the last. A change of `index` replaces the position the user moved to |
+| `loop` | boolean | `false` | Moving past either end wraps around. Off, the ends stop and their buttons are disabled |
+| `variant` | `"peek"` \| `"arrows"` \| `"strip"` | `"peek"` | The look (below). Other values read as `peek` |
+| `h` | number or string | `200` (px) | The slides' height: a number in px, or `"10lines"` / `"40ch"` in the surface's line height and cell width. Every slide is this tall; a picture covers it, any other slide sits inside it with a margin and is clipped |
+
+The common props work too: `title`, `aria`, `tone`, `key`, `actions` and the flex props. The carousel fills the
+width it is given.
+
+Each slide's own `title` (else, for an `image`, its `alt`) is its caption (`peek`) and names its dot and thumbnail
+for screen readers ("Slide 2: screenshot-2.png").
+
+**Variants.**
+
+| `variant` | Look | Use |
+| --- | --- | --- |
+| `peek` | The current slide at 84% of the width with the next one peeking in at half strength (it brightens on hover and comes in on a click; on the last slide the previous one peeks in from the left instead); a glass pill with `2 / 5` in mono over the slide's top right; under it a caption row: the title in `--t2`, then 22px previous/next buttons | The default: pictures in a chat, a log or a report, where the peek says there is more |
+| `arrows` | The slide at full width; 30px round glass arrow buttons over its left and right edges (the one at an end fades out without `loop`); a slide that is not a picture keeps its content clear of them; page dots centered under it, the current one a wider pill | A gallery the user steps through; few slides |
+| `strip` | The slide at full width; a row of 44px thumbnails under it (sharing the width, up to 104px each), the others dimmed, the current one ringed in `--accent`; a non-image slide's tile shows a document icon | Many pictures, where seeing what comes next matters: render passes, frames, pages |
+
+**Children:** the slides, in order. Any kind works; `image` slides fill their slide edge to edge
+(`object-fit: cover`) and give `strip` its thumbnails. Only the current slide takes the pointer (an image's
+zoom-on-click included); a click on another one brings it in.
+
+**Events:** a move by the user sends
+
+```lua
+{ ev = "change", id = "main.shots", value = 2 } -- the index now shown
+```
+
+Nothing is sent for a move to the slide already shown, for a move your program made through `index`, or past an end
+without `loop`. A carousel on a surface that is closed or opened with
+[`listen:false`](../protocol/surfaces.md#open-and-close) draws but does not move and sends nothing.
+
+**Keyboard:** the carousel never takes focus. To step it from the keyboard, handle the keys in your program (←/→,
+Home/End) and set `index`; show the keys with a [key legend](../guides/design.md#a-key-legend).
+
+**Gestures:** a horizontal two-finger swipe over the slide moves one slide the way the fingers went (fingers left:
+the next slide), when there is a slide that way. The track follows the fingers while they move (not under reduced
+motion) and springs back when the swipe is canceled.
+
+**Styling:**
+
+```html
+<div class="sf sf-carousel" data-id="main.shots" data-variant="peek" role="region" aria-roledescription="carousel">
+	<div class="sf-carousel-stage" style="--sf-carousel-h: 200px">
+		<div class="sf-carousel-view">
+			<div class="sf-carousel-track" style="--sf-carousel-i: 1" aria-live="polite">
+				<div class="sf-carousel-slide" role="group" aria-roledescription="slide" aria-label="1 of 5" aria-hidden="true">…</div>
+				<div class="sf-carousel-slide on" role="group" aria-roledescription="slide" aria-label="2 of 5" aria-hidden="false">…</div>
+				<div class="sf-carousel-slide peek" …>…</div>
+				…
+			</div>
+		</div>
+		<button class="sf-carousel-arrow prev" aria-label="Previous slide">…</button>
+		<button class="sf-carousel-arrow next" aria-label="Next slide">…</button>
+		<span class="sf-carousel-count" aria-hidden="true">2 / 5</span>
+	</div>
+	<div class="sf-carousel-foot">
+		<span class="sf-carousel-cap">screenshot-2.png</span>
+		<span class="sf-carousel-nav">
+			<button class="sf-carousel-step prev" aria-label="Previous slide">…</button>
+			<button class="sf-carousel-step next" aria-label="Next slide">…</button>
+		</span>
+	</div>
+	<div class="sf-carousel-dots" role="group" aria-label="Slides">
+		<button class="sf-carousel-dot" aria-label="Slide 1: screenshot-1.png"></button>
+		<button class="sf-carousel-dot on" aria-current="true" …></button>
+		…
+	</div>
+	<div class="sf-carousel-strip" role="group" aria-label="Slides">
+		<button class="sf-carousel-thumb sf-thumb-ready" aria-label="Slide 1: screenshot-1.png">
+			<span class="sf-carousel-ph" aria-hidden="true">…</span><img class="sf-thumb" aria-hidden="true">
+		</button>
+		…
+	</div>
+</div>
+```
+
+Every variant has every part; the variant's rules show its own (`data-variant`).
+
+| Target | Selector |
+| --- | --- |
+| The node | `.sf-carousel` |
+| Variant | `.sf-carousel[data-variant='arrows']` |
+| The slides' box (clips the track) | `.sf-carousel-view` |
+| A slide / the current / the peeking one | `.sf-carousel-slide`, `.sf-carousel-slide.on`, `.sf-carousel-slide.peek` |
+| Arrow buttons (`arrows`) | `.sf-carousel-arrow.prev`, `.sf-carousel-arrow.next` (`[disabled]` at an end) |
+| Counter (`peek`) | `.sf-carousel-count` |
+| Caption row, caption, step buttons (`peek`) | `.sf-carousel-foot`, `.sf-carousel-cap`, `.sf-carousel-step` |
+| Dots (`arrows`) | `.sf-carousel-dots`, `.sf-carousel-dot` (`.on`) |
+| Filmstrip and thumbnails (`strip`) | `.sf-carousel-strip`, `.sf-carousel-thumb` (`.on`; `.sf-thumb-ready` once the picture shows) |
+| Slide height, slide width, gap | `--sf-carousel-h`, `--sf-carousel-w` (`84%` in `peek`, else `100%`), `--sf-carousel-gap` |
+
+The caption draws in the region's face (sans in an app, mono in the default region); the counter is always mono with
+tabular digits.
+
+```lua
+local ui = tern.ui
+
+local shots = {}
+for i, shot in state.shots do
+	shots[i] = ui.node("image", { blob = shot.blob, alt = shot.name, title = shot.name })
+end
+
+return ui.col({
+	ui.node("carousel", { key = "shots", index = state.shot }, shots),
+	ui.node("carousel", { variant = "strip", h = "12lines", loop = true }, shots),
+})
+```
+
+with the program mirroring the event:
+
+```lua
+-- event(state, ev, cx)
+if ev.ev == "change" and ev.id == "main.shots" then
+	state.shot = ev.value
+end
+```
+
+The same in TSX (TypeScript SDK):
+
+```tsx
+<col>
+   <carousel key="shots" index={shot} onChange={(ev) => setShot(ev.value)}>
+      {shots.map((s) => <image blob={s.blob} alt={s.name} title={s.name} />)}
+   </carousel>
+   <carousel variant="strip" h="12lines" loop>
+      {shots.map((s) => <image blob={s.blob} alt={s.name} title={s.name} />)}
+   </carousel>
+</col>
+```
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-carousel.light.png" srcset="../figures/elements-data-carousel.light.png 2x" alt="A peek carousel: a sky-blue mountain picture fills the current slide with a glass pill reading 2 / 5 at its top right, the next slide, a dim release-notes card, peeks in at the right edge, and under the slide the caption screenshot-2.png with small previous and next buttons at the right">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-carousel.dark.png" srcset="../figures/elements-data-carousel.dark.png 2x" alt="A peek carousel: a sky-blue mountain picture fills the current slide with a glass pill reading 2 / 5 at its top right, the next slide, a dim release-notes card, peeks in at the right edge, and under the slide the caption screenshot-2.png with small previous and next buttons at the right">
+<figcaption>The default <code>peek</code> look: the next slide peeks in, a counter over the slide and the slide's <code>title</code> as its caption.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-carousel-arrows.light.png" srcset="../figures/elements-data-carousel-arrows.light.png 2x" alt="Two arrows carousels. The first shows a dawn mountain picture with only a next arrow over its right edge and five page dots below, the first one a wider pill. The second, with loop on, shows a release-notes card between a previous and a next arrow, the third dot current">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-carousel-arrows.dark.png" srcset="../figures/elements-data-carousel-arrows.dark.png 2x" alt="Two arrows carousels. The first shows a dawn mountain picture with only a next arrow over its right edge and five page dots below, the first one a wider pill. The second, with loop on, shows a release-notes card between a previous and a next arrow, the third dot current">
+<figcaption>The <code>arrows</code> look: at the first slide without <code>loop</code> there is no way back; with <code>loop</code> both arrows stay.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-carousel-strip.light.png" srcset="../figures/elements-data-carousel-strip.light.png 2x" alt="Two strip carousels. Each shows its slide with a row of five thumbnails under it: four scaled pictures and a document tile for the release-notes slide. In the first, the second picture is current and its thumbnail is ringed in blue; in the second, the release-notes card is current and its document tile is ringed">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-carousel-strip.dark.png" srcset="../figures/elements-data-carousel-strip.dark.png 2x" alt="Two strip carousels. Each shows its slide with a row of five thumbnails under it: four scaled pictures and a document tile for the release-notes slide. In the first, the second picture is current and its thumbnail is ringed in blue; in the second, the release-notes card is current and its document tile is ringed">
+<figcaption>The <code>strip</code> look: an <code>image</code> slide's thumbnail is its own picture, any other slide gets a generic tile.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-carousel-ends.light.png" srcset="../figures/elements-data-carousel-ends.light.png 2x" alt="Two carousels on their last slide, a night mountain picture. The peek one lines the last slide up with the right edge, the previous slide peeking in from the left, shows 5 / 5 and dims its next button; the arrows one, with loop on, keeps both arrows">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-carousel-ends.dark.png" srcset="../figures/elements-data-carousel-ends.dark.png 2x" alt="Two carousels on their last slide, a night mountain picture. The peek one lines the last slide up with the right edge, the previous slide peeking in from the left, shows 5 / 5 and dims its next button; the arrows one, with loop on, keeps both arrows">
+<figcaption>The last slide: without <code>loop</code> the way on is off; with it, the next arrow wraps to the first slide.</figcaption>
+</figure>
+
 ## `media`
 
 A file named by its path, which Tern reads and shows in the same media viewer it opens files with. Nothing is sent
@@ -1105,10 +1654,157 @@ ui.row({
 })
 ```
 
+## `attachment`
+
+A file: one a message carries, or one a composer is about to send. Give it a `name` and Tern does the rest: the
+extension (from `ext`, else the name, else `mime`) picks the file family and its tint (documents and PDFs in the
+accent, sheets green, code amber, images and media orange, the rest gray), `size` in bytes reads as people say it
+("2.4 MB"), and an image's `blob` becomes its thumbnail. Upload states are built in: while `uploading` or
+`processing` the name shimmers over a progress line (`progress` 0–1; without it the line sweeps), `error` rings the
+attachment in red with your `error` text and a retry button, and `removable` adds a × (titled "Cancel upload" while
+busy). For a file you want to show rather than name, use [`media`](#media) or an [`image`](#image).
+
+Three looks, by `variant`:
+
+- **`chip`** (default) for files in messages and lists: a 36px type tile (the extension on a tint of the family
+  color, or the image's thumbnail), the name over a mono meta line ("PDF · 2.4 MB", or your `meta`), and bare action
+  icons at the end.
+- **`tile`** for image-heavy trays and galleries: a 68px thumbnail (the image, else the family icon and extension)
+  with the name under it in mono, cut in the middle so the extension stays (`homep…back.pdf`). The corner × shows on
+  hover (always on an error); a failed tile offers retry on hover. A tile has no room for other `actions`.
+- **`pill`** for a composer's tray: a 28px capsule with the family icon, the mono name (cut in the middle) and ×.
+
+A click on an action button sends `action` with its `act`; `remove` also fades the attachment out at once, so the
+tray answers before your program does (it shows again if you change its `state` instead of removing it). A click
+anywhere else opens `href` (else `path`) like other openable nodes: Tern opens the URL or file. Without either, the
+body is not clickable.
+
+**Build it:** `tern.ui.node("attachment", { name = …, size = …, path = … })`.
+
+| Prop | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | string | `""` | The file name. Also the tooltip and the accessible name |
+| `variant` | `"chip"` \| `"tile"` \| `"pill"` | `"chip"` | The look (below). Other values read as `"chip"` |
+| `ext` | string | from `name`, else `mime` | The extension shown and used for the file family (a leading `.` is dropped) |
+| `mime` | string | `""` | The MIME type; picks the family when the extension says nothing (`image/*`, `audio/*`, `video/*`, `text/*`, `application/pdf`) |
+| `size` | number | none | Size in bytes, shown in decimal units in the default meta ("2.4 MB") |
+| `meta` | string | `"EXT · size"` | The chip's meta line at rest, replacing the default |
+| `blob` | string | none | An image blob id (a `b` verb's sha256): the thumbnail of an image file (chip tile and `tile`). Decoded as an [`image`](#image) blob; shows when it arrives |
+| `href` | string | none | Opened by a click on the attachment |
+| `path` | string | none | A file opened by a click when there is no `href` |
+| `state` | `"idle"` \| `"uploading"` \| `"processing"` \| `"error"` \| `"done"` | `"idle"` | Upload state; busy states shimmer the name and draw the progress line, `error` rings it red |
+| `progress` | number | none | 0–1 (clamped) while busy; the meta reads "Uploading · 62%". Without it the line sweeps |
+| `error` | string | `"Upload failed"` | The meta line and tooltip suffix in the `error` state |
+| `removable` | boolean | `false` | Adds a × that sends `remove` (titled "Cancel upload" while busy) |
+| `actions` | `{ { act: string, icon?: string, title?: string } }` | `{}` | Action icons before the ×, in order (`chip` and `pill`): on an attachment a list, not the common `{ click, menu }` table. `icon` is an [icon name](#icon-names) (default: `act`), `title` the tooltip and accessible name (default: `act` capitalized). An `error` adds `retry` unless listed |
+
+**Variants.**
+
+| `variant` | Look | Use |
+| --- | --- | --- |
+| `chip` | Type tile, name, meta line, action icons | Files in messages, lists and cards |
+| `tile` | 68px thumbnail, name under it, corner × | Image trays and galleries |
+| `pill` | 28px capsule: icon, mono name, × | A composer's attachment tray |
+
+**Children:** none (ignored).
+
+**Events:** a click on an action button: `remove` (the ×), `retry`, or one of your `actions`:
+
+```lua
+{ ev = "action", id = "main.report", act = "remove" }
+```
+
+On a surface that is closed or opened with [`listen:false`](../protocol/surfaces.md#open-and-close) attachments draw
+but send nothing and do not fade on remove.
+
+**Keyboard:** attachments never take focus. Drive keyboard selection in your program (Backspace in the composer
+removes the last pill, say: drop the node).
+
+**Styling:**
+
+```html
+<div class="sf sf-attachment busy" data-id="…" data-variant="chip" data-state="uploading" data-type="sheet"
+	role="group" aria-label="runs-2026-10.csv" aria-busy="true" title="runs-2026-10.csv">
+	<div class="att-tile" aria-hidden="true"><span class="att-ext">CSV</span></div>
+	<div class="att-body">
+		<span class="att-name sf-fx-shimmer">runs-2026-10.csv</span>
+		<span class="att-meta">Uploading · 62%</span>
+	</div>
+	<div class="att-acts">
+		<button class="att-act" data-act="remove" title="Cancel upload" aria-label="Cancel upload">…</button>
+	</div>
+	<div class="att-bar" role="progressbar" aria-valuenow="62"><i></i></div>
+</div>
+```
+
+A `tile` puts `.att-name` under `.att-tile`, its icon and extension in `.att-face`, and its × as `button.att-act.att-x`
+inside the tile; a `pill` is `.att-ic`, `.att-name` and `.att-acts`.
+
+| Target | Selector |
+| --- | --- |
+| The node | `.sf-attachment` |
+| Look, state, file family | `.sf-attachment[data-variant]`, `[data-state]`, `[data-type]` (`image`, `pdf`, `sheet`, `code`, `archive`, `audio`, `video`, `doc` or `file`) |
+| Openable / busy / removing | `.sf-attachment.openable` (has `href`/`path`), `.busy` (uploading or processing), `.removing` (a remove click awaiting your program) |
+| Type tile or thumbnail box | `.att-tile` (inner; `.sf-thumb-ready` while the image shows, `img.sf-thumb` the picture) |
+| A tile's face, extension, a pill's icon | `.att-face`, `.att-ext`, `.att-ic` (inner, may change) |
+| Name and meta | `.att-body`, `.att-name`, `.att-meta` (inner, may change) |
+| Action buttons | `.att-acts`, `.att-act[data-act]` (inner); a tile's corner × `.att-x`, its retry `.att-retry` |
+| Progress line | `.att-bar > i` (inner; `.indeterminate` without `progress`) |
+
+`data-type` sets `--tc`, the family color. `--att-bar` is the progress line's color, `--live` while processing.
+
+```lua
+local ui = tern.ui
+
+ui.node("attachment", { name = "homepage-feedback.pdf", size = 2400000, path = "/tmp/homepage-feedback.pdf",
+	actions = { { act = "download", icon = "download", title = "Download" } } })
+ui.node("attachment", { name = "runs-2026-10.csv", state = "uploading", progress = 0.62, removable = true })
+-- a composer tray
+ui.node("row", { gap = "sm", wrap = true }, {
+	ui.node("attachment", { variant = "pill", name = "report.pdf", removable = true, key = "report" }),
+	ui.node("attachment", { variant = "tile", name = "shot-1.png", blob = state.shot, removable = true }),
+})
+```
+
+The same in TSX (TypeScript SDK):
+
+```tsx
+<attachment name="homepage-feedback.pdf" size={2_400_000} path="/tmp/homepage-feedback.pdf"
+   actions={[{ act: 'download', icon: 'download', title: 'Download' }]} />
+<attachment name="runs-2026-10.csv" state="uploading" progress={0.62} removable
+   onAction={{ remove: () => cancel('runs') }} />
+<attachment variant="tile" name="spec.pdf" state="error" error="Too large" removable />
+```
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-attachment.light.png" srcset="../figures/elements-data-attachment.light.png 2x" alt="A chip for homepage-feedback.pdf, PDF · 2.4 MB, with a download icon, and a chip for runs-2026-10.csv uploading at 62% with a progress line; three tiles: a screenshot thumbnail, runs.csv and spec.pdf ringed red; two pills report.pdf and shot.png with × buttons">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-attachment.dark.png" srcset="../figures/elements-data-attachment.dark.png 2x" alt="A chip for homepage-feedback.pdf, PDF · 2.4 MB, with a download icon, and a chip for runs-2026-10.csv uploading at 62% with a progress line; three tiles: a screenshot thumbnail, runs.csv and spec.pdf ringed red; two pills report.pdf and shot.png with × buttons">
+<figcaption>The three looks: chips, tiles and composer pills.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-attachment-chip.light.png" srcset="../figures/elements-data-attachment-chip.light.png 2x" alt="Six chips: a PDF with a download icon, an image chip with its thumbnail, a CSV uploading at 62%, a JSON file processing, a parquet export ringed red reading Upload failed · network lost with retry and ×, and a file with a custom meta line">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-attachment-chip.dark.png" srcset="../figures/elements-data-attachment-chip.dark.png 2x" alt="Six chips: a PDF with a download icon, an image chip with its thumbnail, a CSV uploading at 62%, a JSON file processing, a parquet export ringed red reading Upload failed · network lost with retry and ×, and a file with a custom meta line">
+<figcaption>Chips at rest, uploading, processing and failed; an image shows its thumbnail in the type tile.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-attachment-tile.light.png" srcset="../figures/elements-data-attachment-tile.light.png 2x" alt="Seven tiles: an image thumbnail with its corner ×, runs.csv, a long Keynote name cut in the middle, upload.zip uploading at 40%, an image processing, spec.pdf ringed red, main.rs done">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-attachment-tile.dark.png" srcset="../figures/elements-data-attachment-tile.dark.png 2x" alt="Seven tiles: an image thumbnail with its corner ×, runs.csv, a long Keynote name cut in the middle, upload.zip uploading at 40%, an image processing, spec.pdf ringed red, main.rs done">
+<figcaption>Tiles: thumbnails for images, the family icon and extension for the rest; names cut in the middle.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-attachment-pill.light.png" srcset="../figures/elements-data-attachment-pill.light.png 2x" alt="Five pills in a tray: report.pdf, shot.png, a long path cut in the middle, video.mov uploading, big.zip in red">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-attachment-pill.dark.png" srcset="../figures/elements-data-attachment-pill.dark.png 2x" alt="Five pills in a tray: report.pdf, shot.png, a long path cut in the middle, video.mov uploading, big.zip in red">
+<figcaption>Pills for a composer tray.</figcaption>
+</figure>
+
 ## Related pages
 
 - [Elements](index.md): common props, actions and the kind index
 - [Motion](motion.md): the `meter` kind behind meter cells
-- [Lists](lists.md): selectable rows
+- [Lists](lists.md): selectable rows, and the `picker` whose marks `avatar` draws
+- [Inputs and Buttons](input.md): the `button` behind button cells and selection-bar actions
 - [UI Builders](../reference/ui.md): exact builder output
 - [Styling views](../styles/index.md), [Variables](../styles/variables.md), [Supported CSS](../styles/css.md)

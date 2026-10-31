@@ -540,7 +540,7 @@ local badge = ui.node("badge", { text = "beta", tone = "accent", role = "todo.fl
 ### Dim finished checklist items
 
 A `checklist` item row carries `.st-<status>` (`pending`, `active`, `done`,
-`dropped`, `blocked`); see [Work](../elements/work.md).
+`dropped`, `blocked`); see [Agent, Chat and Task Kinds](../elements/work.md#checklist).
 
 ```css
 .sf-checklist[data-role='todo.steps'] .sf-ck-item.st-done {

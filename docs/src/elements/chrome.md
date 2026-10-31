@@ -243,14 +243,17 @@ of the window:
 
 ## `overlay`
 
-A floating glass card in the `layer` region: a popup, a picker, a dialog or a
-full sheet. The node's element covers the whole layer but lets the pointer
-through; inside it sit an optional dim backdrop (with `modal`) and the card.
+A floating glass card in the `layer` region: a popup, a picker, a dialog, a
+full sheet, or a sheet or drawer docked to an edge of the layer
+([Sheets and drawers](#sheets-and-drawers)). The node's element covers the
+whole layer but lets the pointer through; inside it sit an optional dim
+backdrop (with `modal`) and the card.
 The card has an optional title row (`head`, with an `icon`, muted `meta` and
 `end` controls, as a [`card`](layout.md#card)'s head has), a body that
 scrolls and holds the children, and an optional footer bar (`foot`) for the
-sheet's buttons. It arrives with a short pop (scale and fade, 220 ms) and the
-backdrop fades in; both are still under reduced motion (`.sf-still`).
+sheet's buttons. It arrives with a short pop (scale and fade, 220 ms), or a
+docked one slides in from its edge, and the backdrop fades in; both are still
+under reduced motion (`.sf-still`).
 
 Put overlays in your view's `layer`:
 
@@ -267,6 +270,8 @@ return { main = …, layer = ui.col({ ui.node("overlay", { … }, { … }) }) }
 | `"bottom"` | `.at-bottom` | Horizontally centered, 16 px from the bottom |
 | `{ node = id, side = "below" \| "above" }` | `.at-node` | Beside node `id`'s element, left-aligned with it, 4 px away, on `side` (default below) |
 | `{ caret = id }` | `.at-caret` | Below the caret of editor/input `id`, 10 px left of it so row text lines up with the typed text |
+| any, with `side = "right"` or `"left"` | `.at-side.side-right`, `.side-left` | A full-height sheet docked to that edge, `size` wide ([Sheets and drawers](#sheets-and-drawers)) |
+| any, with `side = "bottom"` | `.at-side.side-bottom` | A drawer along the bottom edge, full width, `size` tall, with a grabber |
 
 Node and caret anchors are placed after every update (the anchor may move): the
 card goes on the preferred side when it fits there or that side has at least
@@ -279,7 +284,9 @@ the full node id (`main.draft`).
 **Size (`size`).** `sm` 320 px, `md` 480 px, `lg` 720 px wide (never wider
 than the layer), or `full`: a sheet filling the layer with 8 px inset and
 `--r-panel` corners. Default: `sm` for node and caret anchors, `md` otherwise.
-Unknown values fall back to the default.
+Unknown values fall back to the default. On a docked overlay `size` is the
+sheet's width or the drawer's height, and may be a fraction of the layer
+(see [Sheets and drawers](#sheets-and-drawers)).
 
 **Covering the view.** While a `modal` or `full` overlay (or a `picker`) is in
 the layer, Tern adds `.sf-covered` to the `main` and `dock` regions: every
@@ -301,7 +308,9 @@ popovers does.
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `anchor` | `"center"`, `"top"`, `"bottom"`, `{node, side?}`, `{caret}` | `"center"` | Placement, see above |
-| `size` | `"sm"`, `"md"`, `"lg"`, `"full"` | `sm` anchored, else `md` | Card width or full sheet |
+| `side` | `"right"`, `"left"`, `"bottom"` | none | Docks the card to that edge of the layer: a full-height sheet (`right`, `left`) or a drawer (`bottom`). Wins over `anchor`; anything else docks nowhere |
+| `variant` | `"edge"`, `"inset"` | `"edge"` | With `side`: flush with the edge, or floating 8 px off it with rounded corners. Ignored without `side`; unknown values read as `edge` |
+| `size` | `"sm"`, `"md"`, `"lg"`, `"full"`, or a number in (0, 1] | `sm` anchored, else `md` | Card width or full sheet. With `side`: the sheet's width or the drawer's height, `"full"` reading as `md`; a number is a fraction of the layer and is honored only with `side` |
 | `modal` | boolean | `false` | Dim backdrop (`--dim`) taking the pointer; `aria-modal="true"`; covers `main`/`dock` |
 | `head` | text (string or spans) | none | Title row; empty or blank text means no title row (`.nohead`) |
 | `icon` | icon name | none | A 16px `--t3` icon before the title; wins over the one an omp role implies |
@@ -315,8 +324,8 @@ other roles show none unless you give `icon`. As on a card, `end` is a Luau
 keyword (write `["end"] = …`), and the SDKs take a node for `end` and `foot`,
 adding it as the child keyed `end` or `foot`.
 
-**Sheet metrics.** A centered, top, bottom or full overlay is a sheet: its
-title row is at least 52 px tall with `padding: 0 18px`, the title
+**Sheet metrics.** A centered, top, bottom, full or docked overlay is a
+sheet: its title row is at least 52 px tall with `padding: 0 18px`, the title
 `550 14px/1.3` sans with `-0.012em` tracking, and its body a column with a
 16 px gap and `padding: 16px 18px`. Overlays anchored to a node or a caret
 are popups and keep compact metrics: the body a column with a 4 px gap and
@@ -353,7 +362,9 @@ children. A `list` inside a card gets the popup row look.
 | --- | --- |
 | The node (covers the layer) | `.sf-overlay` |
 | Anchor | `.sf-overlay.at-center`, `.at-top`, `.at-bottom`, `.at-node`, `.at-caret` |
-| Size | `.sf-overlay.sz-sm`, `.sz-md`, `.sz-lg`, `.sz-full` |
+| Size | `.sf-overlay.sz-sm`, `.sz-md`, `.sz-lg`, `.sz-full`; none for a fraction |
+| A docked overlay, its edge | `.sf-overlay.at-side`, `.side-right`, `.side-left`, `.side-bottom` |
+| Inset (docked) | `.sf-overlay.inset` |
 | Modal | `.sf-overlay.modal` |
 | Backdrop | `.sf-ov-dim` (inner, may change) |
 | Card | `.sf-ov-card` (inner, may change) |
@@ -364,12 +375,15 @@ children. A `list` inside a card gets the popup row look.
 | Title row | `.sf-ov-head`, `.sf-ov-ic`, `.sf-ov-title`, `.sf-ov-meta`, `.sf-ov-end` (inner, may change) |
 | Body | `.sf-ov-body` (inner, may change) |
 | Footer bar | `.sf-ov-foot` (inner, may change) |
+| The drawer's grabber | `.sf-overlay.side-bottom > .sf-ov-card::before` (inner, may change) |
 | Regions under a sheet | `.sf-main.sf-covered`, `.sf-dock.sf-covered` |
 
 The card uses the glass recipe: 12 px corners, `--pop-bg` with
 `backdrop-filter: blur(32px) saturate(190%)`, a `--l2` ring, a `--glass-hi`
 top highlight, a rim-light `::after` and a deeper shadow under
-`[data-theme='dark']`. The backdrop is `--dim`. See
+`[data-theme='dark']`. The backdrop is `--dim`. A docked card's width (sheet)
+or height (drawer) is `--ov-size`, set on `.sf-overlay.at-side` by the size
+class, or on the card for a fraction. See
 [Variables](../styles/variables.md).
 
 A confirm dialog driven by keys, its buttons in the footer, each showing the
@@ -441,3 +455,166 @@ layer = ui.col({
 See [Lists](lists.md) for `list` and `item`, [Text Input](input.md) for the
 editor, and [Styling Views](../styles/index.md) for scoping sheets to your
 block.
+
+### Sheets and drawers
+
+`side` docks an overlay to an edge of the layer instead of floating it. A
+`right` or `left` **sheet** is a full-height panel: the head with its title
+and `end` controls on top, the body scrolling under it, the `foot` bar at the
+bottom. Reach for one for an inspector, an outline or settings that belong
+beside the content they describe, so the view stays in sight. A `bottom`
+**drawer** is attached to the bottom edge, with rounded top corners and a
+grabber bar: logs, a terminal, a preview or a short confirmation that comes up
+from below. Everything else about the overlay holds: `head`, `icon`, `meta`,
+`end`, `foot`, `modal` and `aria` work as on a centered sheet, and the title
+row and body take the sheet metrics.
+
+The card slides in from its edge (320 ms, `--out`); with `modal` the backdrop
+fades in under it, dims the view and takes the pointer. Without `modal` the
+rest of the layer lets the pointer through, so the view beside a sheet stays
+usable. Both are still under reduced motion (`.sf-still`).
+
+`variant` picks the look:
+
+| `variant` | Class | Look |
+| --- | --- | --- |
+| `"edge"` (default) | none | Flush with the edge: square corners on a sheet, `--r-panel` top corners on a drawer, an `--l2` hairline on the open side and a soft shadow cast over the content |
+| `"inset"` | `.inset` | 8 px off every docked edge, `--r-panel` (16 px) corners all round, the overlay's ring, rim light and shadow. An inset drawer keeps its grabber |
+
+`side` wins over `anchor`; an unknown `side` docks nowhere and `anchor`
+places the card as before. Drop `side` and the card goes back to its anchor.
+
+**Size.** On a sheet `size` is its width, on a drawer its height: a name, or a
+fraction of the layer.
+
+| `size` | Sheet (`left`, `right`) width | Drawer (`bottom`) height |
+| --- | --- | --- |
+| `"sm"` | 320 px | 33 % of the layer |
+| `"md"` (default) | 400 px | 50 % of the layer |
+| `"lg"` | 560 px | 75 % of the layer |
+| a number in (0, 1] | that fraction of the layer's width | that fraction of the layer's height |
+
+A sheet is never wider than the layer. `"full"`, `0`, numbers above 1 and
+unknown values size as `"md"`.
+
+**Keys.** As for every overlay: it never takes the keyboard. Keep the open
+sheet or drawer in your state, close it on Escape or from its close button
+(an `end` child), and drive its content through props. Its children send
+their events as in any overlay.
+
+An inspector sheet for the selected service, and a logs drawer:
+
+```lua
+local ui = tern.ui
+
+local function view(state)
+	local layer
+	if state.inspecting then
+		local svc = state.inspecting
+		layer = ui.col({
+			ui.node("overlay", {
+				key = "inspect",
+				side = "right",
+				modal = true,
+				head = "Inspector",
+				["end"] = "layer.inspect.close",
+				foot = "layer.inspect.foot",
+			}, {
+				ui.button("", { key = "close", icon = "x", size = "sm", variant = "quiet", title = "Close", actions = { click = "close" } }),
+				ui.kv({ { "service", svc.name }, { "image", svc.image }, { "replicas", tostring(svc.replicas) } }),
+				ui.node("row", { key = "foot", gap = "sm", justify = "end" }, {
+					ui.button("Cancel", { variant = "quiet", keys = { "esc" }, actions = { click = "close" } }),
+					ui.button("Apply", { variant = "primary", keys = { "enter" }, actions = { click = "apply" } }),
+				}),
+			}),
+		})
+	elseif state.logs then
+		layer = ui.col({
+			ui.node("overlay", {
+				key = "logs",
+				side = "bottom",
+				size = 0.55,
+				icon = "terminal",
+				head = "Logs",
+				meta = state.logs.service,
+				["end"] = "layer.logs.close",
+			}, {
+				ui.button("", { key = "close", icon = "x", size = "sm", variant = "quiet", title = "Close", actions = { click = "close" } }),
+				ui.node("ansi", { text = state.logs.text }),
+			}),
+		})
+	end
+	return { main = ui.col({ … }), layer = layer }
+end
+```
+
+The same in TSX, where `end` and `foot` take a node:
+
+```tsx
+function Layer({ s }: { s: State }) {
+   if (s.inspecting)
+      return (
+         <overlay key="inspect" side="right" modal head="Inspector"
+            end={<button icon="x" size="sm" variant="quiet" title="Close" onClick={close} />}
+            foot={
+               <row gap="sm" justify="end">
+                  <button variant="quiet" keys={['esc']} onClick={close}>Cancel</button>
+                  <button variant="primary" keys={['enter']} onClick={apply}>Apply</button>
+               </row>
+            }>
+            <kv items={[{ k: 'service', v: s.inspecting.name }, { k: 'replicas', v: String(s.inspecting.replicas) }]} />
+         </overlay>
+      );
+   if (s.logs)
+      return (
+         <overlay key="logs" side="bottom" size={0.55} icon="terminal" head="Logs" meta={s.logs.service}
+            end={<button icon="x" size="sm" variant="quiet" title="Close" onClick={close} />}>
+            <ansi text={s.logs.text} />
+         </overlay>
+      );
+   return null;
+}
+```
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-chrome-overlay-sheet.light.png" srcset="../figures/elements-chrome-overlay-sheet.light.png 2x" alt="A list of six deployments dimmed under a full-height glass sheet docked to the right edge, titled Inspector with a close button, listing service, image, replicas and a green healthy status, and a footer bar with a quiet Cancel button and a blue Apply button">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-chrome-overlay-sheet.dark.png" srcset="../figures/elements-chrome-overlay-sheet.dark.png 2x" alt="A list of six deployments dimmed under a full-height glass sheet docked to the right edge, titled Inspector with a close button, listing service, image, replicas and a green healthy status, and a footer bar with a quiet Cancel button and a blue Apply button">
+<figcaption>A <code>modal</code> sheet with <code>side: "right"</code>: flush with the edge, its buttons in the <code>foot</code>.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-chrome-overlay-sheet-left.light.png" srcset="../figures/elements-chrome-overlay-sheet-left.light.png 2x" alt="A narrow glass sheet docked to the left edge, titled Services with a list icon and a close button, listing four services with mono counts, beside the deployment list, which stays undimmed">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-chrome-overlay-sheet-left.dark.png" srcset="../figures/elements-chrome-overlay-sheet-left.dark.png 2x" alt="A narrow glass sheet docked to the left edge, titled Services with a list icon and a close button, listing four services with mono counts, beside the deployment list, which stays undimmed">
+<figcaption><code>side: "left"</code>, <code>size: "sm"</code>, not modal: the view beside it keeps the pointer.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-chrome-overlay-sheet-drawer.light.png" srcset="../figures/elements-chrome-overlay-sheet-drawer.light.png 2x" alt="A drawer attached to the bottom edge over the lower half of the deployment list, with rounded top corners and a grabber bar, titled Logs with a terminal icon and a dim api-gateway, a close button, and five request log lines with colored status codes">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-chrome-overlay-sheet-drawer.dark.png" srcset="../figures/elements-chrome-overlay-sheet-drawer.dark.png 2x" alt="A drawer attached to the bottom edge over the lower half of the deployment list, with rounded top corners and a grabber bar, titled Logs with a terminal icon and a dim api-gateway, a close button, and five request log lines with colored status codes">
+<figcaption>A drawer: <code>side: "bottom"</code> with <code>size: 0.55</code>, 55 % of the layer's height.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-chrome-overlay-sheet-inset.light.png" srcset="../figures/elements-chrome-overlay-sheet-inset.light.png 2x" alt="A rounded glass inspector sheet floating 8 pixels from the right, top and bottom edges over the dimmed deployment list, with a close button, the service details and a blue Apply button in its footer">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-chrome-overlay-sheet-inset.dark.png" srcset="../figures/elements-chrome-overlay-sheet-inset.dark.png 2x" alt="A rounded glass inspector sheet floating 8 pixels from the right, top and bottom edges over the dimmed deployment list, with a close button, the service details and a blue Apply button in its footer">
+<figcaption><code>variant: "inset"</code> on a right sheet: it floats off the edges with the overlay's rim and shadow.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-chrome-overlay-sheet-drawer-inset.light.png" srcset="../figures/elements-chrome-overlay-sheet-drawer-inset.light.png 2x" alt="A rounded glass drawer floating 8 pixels above the bottom edge of the dimmed deployment list, with a grabber bar, a restart icon and the title Restart api-gateway?, one muted sentence, and Cancel and Restart buttons in its footer">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-chrome-overlay-sheet-drawer-inset.dark.png" srcset="../figures/elements-chrome-overlay-sheet-drawer-inset.dark.png 2x" alt="A rounded glass drawer floating 8 pixels above the bottom edge of the dimmed deployment list, with a grabber bar, a restart icon and the title Restart api-gateway?, one muted sentence, and Cancel and Restart buttons in its footer">
+<figcaption>An inset, <code>modal</code> drawer: a confirmation that rises from below.</figcaption>
+</figure>
+
+A docked overlay's markup is the overlay's own, with the edge on the node:
+
+```html
+<div class="sf sf-overlay sz-md at-side side-right modal" data-id="layer.inspect">
+	<div class="sf-ov-dim" aria-hidden="true"></div>
+	<div class="sf-ov-card foot" role="dialog" aria-modal="true" aria-label="Inspector">
+		<div class="sf-ov-head">…</div>
+		<div class="sf-ov-body">…children…</div>
+		<div class="sf-ov-foot"><!-- the foot child --></div>
+	</div>
+</div>
+```

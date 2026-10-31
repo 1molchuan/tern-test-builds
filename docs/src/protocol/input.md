@@ -118,7 +118,7 @@ object with an action per gesture, `{"click": act, "dblclick": act, "menu":
 | `zoom` | Tern shows the `image` large in its viewer, stepping through the images beside it | none |
 | `select` | The program | `{"ev":"select","id","item","values?"}` |
 | `activate` | The program | `{"ev":"activate","id","item","values?"}` |
-| any other name | The program | `{"ev":"action","id","act","value?","item?","mods?","values?"}` |
+| any other name | The program | `{"ev":"action","id","act","value?","item?","mods?","checked?","values?"}` |
 
 - `click` and `dblclick` give the node `.sf-act` and the pointing-hand
   cursor. A click that opens a link
@@ -126,7 +126,13 @@ object with an action per gesture, `{"click": act, "dblclick": act, "menu":
   Links opens them on a plain click) opens it instead of running `click`.
 - `menu` lists context-menu entries, labeled from the action name
   (`open-file` reads Open file), with Tern's Copy appended unless the list
-  names `copy`. A pick runs the action as a click does, without `mods`.
+  names `copy`. An entry can also be `"-"` (a separator), `{"header"}` (a
+  section title) or an item object with the fields of a
+  [`menu`](../elements/lists.md#menu) row: `id` (the action), `label`,
+  `icon`, `keys`, `detail`, `checked`, `radio`, `disabled`, `danger` and
+  `items` (a submenu). A pick runs the action as a click does, without
+  `mods`; a check or radio row's action also carries `checked`, its new
+  state.
 - `toggle`'s `key` is still the bare node `key` prop, when it has one; the
   event does not qualify it with the parent. Tern remembers the local fold
   by that key among the node's siblings, not surface-wide. A `del` followed
@@ -135,9 +141,12 @@ object with an action per gesture, `{"click": act, "dblclick": act, "menu":
   state. Without a key, local state uses the node's id.
 - For `select` and `activate` on an `item` of a `list`, `id` is the list and
   `item` the item; on a `table` row, `id` is the table and `item` the row's
-  `id`; on any other node both are the node's id.
+  `id`; from the other kinds below that pick something (a nav item, a
+  crumb, a preset, a frame, a suggestion, a question), `id` is the node and
+  `item` what was picked; on any other node both are the node's id.
 - `item` on an `action` names the table row a button cell or a row `menu`
-  entry ran on; other actions have none.
+  entry ran on, the `menubar` menu a row was chosen from, or the question a
+  `questions` step left; other actions have none.
 - A custom name with `=` splits into `act` and `value` (`"sort=name"`).
   `mods` lists the modifiers held, in the order `shift`, `ctrl`, `alt`,
   `meta` (⌘ is `meta`), and is absent when none is.
@@ -151,15 +160,38 @@ own. Some kinds send events of their own without an `actions` prop:
 | --- | --- |
 | `list` items | `select` on click, `activate` on double click, `id` the list ([Lists](../elements/lists.md#item)); an item's own `click` or `dblclick` action replaces the matching one |
 | `table` with `selectable` | `select` on a row click, `activate` on a double click, `id` the table, `item` the row ([Data](../elements/data.md#table)) |
+| `table` with `sortable` | `action` `sort` with `value` `{"col","dir"}` on a header click ([Data](../elements/data.md#table)) |
+| `table` with `multi` | `change` with `value` the picked row ids; its `bar` buttons `action` with `value` the picked ids ([Data](../elements/data.md#table)) |
 | `table` button cells, row `menu` | `action` with the cell's `act` or the menu entry, `item` the row |
 | `button` | `action` with `act` its `actions.click`, else `"click"` ([Inputs and Buttons](../elements/input.md#button)) |
+| `select` | `change` with `value` the option picked; `toggle` with `open` when the pointer opens or closes its menu ([Inputs and Buttons](../elements/input.md#select)) |
+| `switch` | `change` with `value` the new state, `true` or `false` ([Inputs and Buttons](../elements/input.md#switch)) |
+| `slider` | `change` on release with `value` a number, or `[lo, hi]` for a range ([Inputs and Buttons](../elements/input.md#slider)) |
+| `otp` | `action` `focus` with `value` the cell the caret went to ([Inputs and Buttons](../elements/input.md#otp)) |
+| `calendar` | `change` with `value` a `"YYYY-MM-DD"` day or a `[from, to]` range; `select` with `item` a preset's id; `action` `month` with `value` `"YYYY-MM"` ([Inputs and Buttons](../elements/input.md#calendar)) |
+| `date` | `toggle` with `collapsed` (`false` when it opened), then `change` and `action` `month` as `calendar` ([Inputs and Buttons](../elements/input.md#date)) |
 | `tabs` | `select` with `item` the tab's id ([Tabs](../elements/lists.md#tabs)) |
+| `menu` | `action` with `act` the row's id, and `checked` for a check or radio row; `toggle` with `open` ([Menus](../elements/lists.md#menu)) |
+| `menubar` | `action` with `act` the row's id, `item` the menu's id, `checked?`; `toggle` with `item` the menu's id and `open` ([Menus](../elements/lists.md#menubar)) |
+| `nav` | `select` with `item` the item or sub-item ([Navigation](../elements/lists.md#nav)) |
+| `breadcrumb` | `select` with `item` the crumb ([Navigation](../elements/lists.md#breadcrumb)) |
+| `pager` | `change` with `value` the page (1-based); `action` `more` ([Navigation](../elements/lists.md#pager)) |
 | `tree` | `toggle` with `key` the item ([Data](../elements/data.md#tree)) |
+| `split` | `change` on release with `value` every pane's share, summing to 1 ([Layout](../elements/layout.md#split)) |
+| `carousel` | `change` with `value` the index of the slide now shown ([Data](../elements/data.md#carousel)) |
+| `attachment` | `action` with `act` `remove`, `retry` or one of its `actions` ([Data](../elements/data.md#attachment)) |
 | `picker` | `select`, `activate` and `action` ([Picker events](../elements/lists.md#events)) |
 | `prefs` | `select`, `activate`, `action`, `focus`, and `change` with `item` and `value` ([prefs](../elements/work.md#prefs)) |
 | `checklist` (hud) | `activate` with `item` `"hud"` when its pill opens or closes ([checklist](../elements/work.md#checklist)) |
+| `tool` with `confirm` | `action` `allow`, `deny` or `always`, `value` the scope when there is one ([tool](../elements/work.md#tool)) |
+| `trace` | `toggle` with `open`, `item` the line's id (none for the head) ([trace](../elements/work.md#trace)) |
+| `message` | `change` with `value` a reaction chip's text and `on`; `action` from its action buttons ([message](../elements/work.md#message)) |
+| `suggestions` | `activate` with `item` the item's `id`, else its text ([suggestions](../elements/work.md#suggestions)) |
+| `questions` | `change` with `item` the question and `value` its answer; `action` `next`, `back` or `skip` with `item`, `submit` with `value` every answer; `select` with `item` in a `list` ([questions](../elements/work.md#questions)) |
+| `stacktrace` | `select` and `activate` with `item` the frame's index ([stacktrace](../elements/work.md#stacktrace)) |
 | `el` checkbox, radio | `change` ([HTML Elements](../elements/el.md#the-change-event)) |
 | `editor`, `input` | `focus`, `edit`, `undo` (above) |
+| `input` addons | `action` `clear`, `inc` or `dec`, or an attached button's act ([Inputs and Buttons](../elements/input.md#addons)) |
 
 ## Events
 
@@ -176,8 +208,8 @@ the rejected message named a surface.
 | `theme` | `dark` | The appearance switched. |
 | `motion` | `reduce` | Reduce Motion was toggled. |
 | `visible` | `visible` | The pane was hidden (another tab) or shown again: pause expensive work. |
-| `toggle`, `select`, `activate`, `action` | above (`item` for list items, tabs and table rows) | A user action. |
-| `change` | `id`, `value`, `checked`, `name?`, `values?`; from `prefs`: `id`, `item`, `value` | The user flipped an `el` checkbox or radio ([HTML Elements](../elements/el.md#the-change-event)), or changed a `prefs` row's value. |
+| `toggle`, `select`, `activate`, `action` | above (`item` for list items, tabs, table rows and what the kinds above pick; `checked` from a check or radio menu row; a `toggle` from `select`, `menu`, `menubar` or `trace` carries `open` instead of `collapsed`) | A user action. |
+| `change` | `id`, `value`, `checked`, `name?`, `values?`; from `prefs`: `id`, `item`, `value`; from the other kinds above: `id`, `value` (with `item` from `questions`, `on` from `message`) | The user flipped an `el` checkbox or radio ([HTML Elements](../elements/el.md#the-change-event)), changed a `prefs` row's value, or changed a control kind's value (a select, switch, slider, calendar or date, a pager's page, a split's sizes, a carousel's slide, a `multi` table's picks, a reaction, an answer). |
 | `focus` | `id` | A click asked for the keys: in an `editor` or `input` (not `readonly`) that isn't the focus, or in a `prefs` node while the focus is in a field outside it. Move your focus there (and answer with a `focus` op), or ignore it: a modal overlay keeps the keys. |
 | `edit` | `id`, `from`, `to`, `text`, `cursor`, `len` | Native editing: replace UTF-16 `[from, to)` of field `id`'s text with `text` (one undo step), then put the caret at `cursor`. `from == to` with empty `text` only moves the caret. `len` is the length of the text Tern saw: ignore the event when your text has changed since (keys in flight). Only with the `edit` feature. |
 | `undo` | `id` | Undo the last change to field `id` through your own history; nothing when there is none. Written in order with the keys around it. Only with the `undo` feature. |

@@ -51,7 +51,7 @@ Draws a run of styled spans. The text wraps by word by default; it can wrap anyw
 clamped to a number of lines, or be cut at the end, the start or the middle. Wrapping is CSS. Clamping and
 truncation are computed by Tern after layout, from the element's width: a cut ends in `…`, and the cut node
 gets the full text as its tooltip (`title`) unless you set `title` yourself. When the width changes, Tern shows
-the full spans again, measures, and cuts anew.
+the full spans again, measures, and cuts anew. Spans can cite their sources ([Citations](#citations)).
 
 **Build it:** `tern.ui.text(spans)` (see [UI Builders](../reference/ui.md#nodes-and-spans)), which emits
 `{k = "text", p = {spans = …}}`. With `tern.ui.span`, `tern.ui.link` and `tern.ui.path` you build the spans.
@@ -65,6 +65,8 @@ Or `tern.ui.node("text", { text = "One style", wrap = "none" })`.
 | `truncate` | `"end"` \| `"start"` \| `"middle"` | `"end"` | Where an overflowing text is cut: `end` keeps the start (`abcd…`), `start` keeps the end (`…wxyz`), `middle` keeps both ends (`ab…yz`). Unknown values read as `end`. A `truncate` without `wrap` or `lines` keeps the text on one line |
 | `lines` | integer | none | Clamp to this many visual lines, the last one ending in `…`. `0` is no clamp. `1` keeps one line |
 | `measure` | `"prose"` | none | `prose` caps the line length at 80 cells for readable paragraphs; otherwise the text fills its width |
+| `cite` | `"chip"` \| `"pill"` \| `"note"` | `"chip"` | How cited spans look (see [Citations](#citations)). Unknown values read as `chip` |
+| `sources` | boolean | `true` for `note`, else `false` | Draws the numbered sources list under the text. Not drawn when the text is fitted (`truncate`, `lines`, `wrap = "none"`) |
 
 When fitting runs:
 
@@ -107,6 +109,7 @@ A span is a table; a plain string in a span list is an unstyled span.
 | `s` | string | Space-separated style tokens (below). Absent or `""` is plain. Unknown tokens draw no class (but see program tokens) |
 | `href` | string | Makes the span a link (below) |
 | `fx` | `"shimmer"` \| `"pulse"` \| `"none"` | An effect. `shimmer` sweeps a highlight across the characters; `pulse` fades the span in and out. Anything else is none |
+| `cite` | source table, or a list of them | The sources this run cites (see [Citations](#citations)); the marker follows the run. A cited span with an empty `t` draws the marker alone |
 
 `tern.ui.span(t, s)` and `tern.ui.link(t, href, s)` build `t`, `s` and `href`; set `fx` on the returned table
 yourself. Spans are used by `text` and by every kind that takes span props (`card` and `section` heads, `kv`,
@@ -199,6 +202,84 @@ plain click opens it too, unless ⇧ is held or the click ended a text selection
 
 `tern.ui.path(p, cwd)` builds a `path` span linked to the absolute `file://` URL.
 
+### Citations
+
+A span can cite where its words come from. Give it a `cite` (one source or a list of them) and Tern draws a marker
+after the run: a small numbered chip by default, the source's domain in a pill, or a dotted underline with a
+superscript number and a numbered sources list under the text. Reach for it when an agent answer or a summary leans
+on web pages, issues or docs and the reader should be able to check them without leaving the pane.
+
+| Source field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `href` | string | required | Where the source is; opened on click. A source without one is ignored |
+| `title` | string | `""` | The source's title (hover card, sources list, accessible name) |
+| `n` | integer ≥ 1 | by appearance | The number shown. Sources without one take the next free number in order of first appearance |
+| `site` | string | the `href`'s host, `www.` dropped | The name the pill shows |
+| `snippet` | string | none | A quote shown in the hover card (two lines at most) |
+
+Sources are numbered per `text` node in the order their `href` first appears (the same `href` keeps its number); a
+source's own `n` wins. The node's `cite` prop picks the look:
+
+| `cite` | Look | Hover card on |
+| --- | --- | --- |
+| `chip` (default) | A small numbered accent chip after the run, one per source | Each chip (its source) |
+| `pill` | The first source's domain in a pill with a colored dot, `+N` for more | The pill (all sources) |
+| `note` | The run underlined in dots, superscript numbers after it; the sources list below | The cited run (all sources) |
+
+A plain click on a marker, a cited run (`note`) or a sources row opens the `href` through the same handling as a
+[link](#links), with no event to your program (⇧-click and a click ending a text selection open nothing). Resting
+the pointer on the hover card's host opens a card with the source's title, URL and snippet. Copying the text (its
+`copy` action or a selection) keeps `[1]`-style markers after each cited run. Spans without `cite` are untouched.
+
+Citations are pointer-only: the node takes no focus. A program that wants keyboard access lists the sources itself
+(or turns `sources` on) and opens them from its own keys.
+
+```lua
+tern.ui.node("text", {
+	cite = "chip",
+	spans = {
+		{
+			t = "The lockfile drifted from package.json",
+			cite = {
+				title = "pnpm install — frozen lockfile",
+				href = "https://pnpm.io/cli/install",
+				snippet = "CI fails when the lockfile needs an update.",
+			},
+		},
+		" after the bump, and ",
+		{ t = "CI refuses frozen installs", cite = {
+			{ title = "Frozen lockfile errors", href = "https://github.com/pnpm/pnpm/issues/7019" },
+			{ title = "pnpm install", href = "https://pnpm.io/cli/install" },
+		} },
+		".",
+	},
+})
+```
+
+The same in TSX, as footnotes with the sources list:
+
+```tsx
+<text
+   cite="note"
+   spans={[
+      { t: 'The lockfile drifted', cite: { title: 'pnpm install', href: 'https://pnpm.io/cli/install' } },
+      ' after the bump.',
+   ]}
+/>
+```
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-text-citations.light.png" srcset="../figures/elements-text-citations.light.png 2x" alt="One paragraph three times: with numbered accent chips after cited runs, with domain pills (one reading +1), and with dotted underlines and superscript numbers">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-text-citations.dark.png" srcset="../figures/elements-text-citations.dark.png 2x" alt="One paragraph three times: with numbered accent chips after cited runs, with domain pills (one reading +1), and with dotted underlines and superscript numbers">
+<figcaption>The three looks: <code>chip</code>, <code>pill</code> and <code>note</code> (here without its list).</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-text-citations-sources.light.png" srcset="../figures/elements-text-citations-sources.light.png 2x" alt="A paragraph with dotted, numbered citations and a numbered sources list below a hairline">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-text-citations-sources.dark.png" srcset="../figures/elements-text-citations-sources.dark.png 2x" alt="A paragraph with dotted, numbered citations and a numbered sources list below a hairline">
+<figcaption><code>cite = "note"</code> draws the numbered sources under the text.</figcaption>
+</figure>
+
 ### Effects
 
 `fx = "shimmer"` sweeps one band of light across the span, as the [`shimmer`](motion.md#shimmer) kind does
@@ -209,8 +290,8 @@ a still shimmer shows its text in its own color.
 
 **Children:** none (ignored).
 
-**Events:** none of its own; `actions` work as on any node. Link clicks are handled by Tern and do not reach
-your `event`.
+**Events:** none of its own; `actions` work as on any node. Link and citation clicks are handled by Tern and do
+not reach your `event`.
 
 **Styling:**
 
@@ -224,6 +305,18 @@ your `event`.
 	<span class="sf-t-icon gap" aria-hidden="true"></span>
 	<span class="sf-t-key" title="ctrl+r">⌃R</span>
 	<span class="sf-fx-shimmer">Working…</span>
+</div>
+<div class="sf sf-text cite-chip" data-id="…">
+	<span class="sf-cite" data-href="https://pnpm.io/cli/install">
+		<span class="run">The lockfile drifted</span>
+		<span class="mk">
+			<span class="cp">[1]</span>
+			<span class="n" role="link" data-href="https://pnpm.io/cli/install" aria-label="Source 1: pnpm install">1</span>
+			<span class="pill" role="link" data-href="…" aria-label="Source: pnpm.io"><span class="dot" data-c="…"></span><span class="site">pnpm.io</span></span>
+		</span>
+	</span>
+	after the bump.
+	<div class="sf-cite-list" role="list"><div class="src" data-href="…"><span class="n">1</span><span class="url">…</span><span class="ttl">…</span></div>…</div>
 </div>
 ```
 
@@ -240,6 +333,13 @@ An unstyled span with no `href` and no effect is a bare text node, not a `span`.
 | A path's directory, its position (`:12`, `#L3`) | `.sf-t-path .dir`, `.sf-t-path .ln` (inner, may change) |
 | An icon followed by text | `.sf-t-icon.gap` |
 | Effects | `.sf-fx-shimmer`, `.sf-fx-pulse` |
+| Citation look | `.sf-text.cite-chip`, `.cite-pill`, `.cite-note` |
+| A cited span: its words, its marker | `.sf-cite[data-href]`, `.sf-cite .run`, `.sf-cite .mk` (inner, may change) |
+| The copy-only `[1]` text (unseen) | `.sf-cite .cp` (inner, may change) |
+| A numbered chip or superscript | `.sf-cite .n[data-href]` (inner, may change) |
+| The domain pill | `.sf-cite .pill`, `.pill .dot[data-c]`, `.pill .site`, `.pill .more` (inner, may change) |
+| The citation hover card | `.sf-hovercard.sf-cite-card`, `.src`, `.head`, `.dot`, `.ttl`, `.url`, `.snip` (inner, may change) |
+| The sources list | `.sf-cite-list`, `.src[data-href]`, `.n`, `.url`, `.ttl` (inner, may change) |
 
 Variables: `--sf-c-<token>` for each colored token (`muted`, `dim`, `accent`, `success`, `warning`, `error`,
 `info`, `code`, `path`, `key`, `link`, `num`, `ins`, `del`), `--sf-mark-bg`, `--spelling-error-color`,

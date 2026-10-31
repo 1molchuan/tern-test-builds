@@ -2,19 +2,21 @@
 
 These kinds show work in progress and quantities. Tern runs every animation itself, so your plugin never sends
 frames: it sends a `spinner`, a `shimmer` or an `elapsed` once, and Tern keeps it moving until the node changes or
-goes away. Reach for `spinner` or `shimmer` to say "busy", `elapsed` for a running timer, `rate` for a throughput
-number, `progress` for a known (or unknown) fraction done, `meter` for a level such as usage or a split of a whole,
-`chart` for a series, and `effort` for omp's thinking-effort glyph.
+goes away. Reach for `spinner` or `shimmer` to say "busy", `skeleton` for the shape of a view whose data is on its
+way, `elapsed` for a running timer, `rate` for a throughput number, `progress` for a known (or unknown) fraction
+done, `meter` for a level such as usage or a split of a whole, `chart` for a series or a split, and `effort` for
+omp's thinking-effort glyph.
 
 | Kind | Builder | Draws |
 | --- | --- | --- |
 | [`spinner`](#spinner) | `tern.ui.node("spinner", …)` | An activity indicator with an optional label |
 | [`shimmer`](#shimmer) | `tern.ui.node("shimmer", …)` | Text with a light sweeping across it |
+| [`skeleton`](#skeleton) | `tern.ui.node("skeleton", …)` | Placeholder shapes (lines, an avatar, rows, tiles or a block) where content is still loading |
 | [`elapsed`](#elapsed) | `tern.ui.node("elapsed", …)` | A live timer or countdown (`12.3s`, `4:05`) |
 | [`rate`](#rate) | `tern.ui.node("rate", …)` | A number that eases to each new value (`42.3 tok/s`) |
 | [`progress`](#progress) | `tern.ui.progress(value, label)` | A progress bar, determinate or indeterminate |
 | [`meter`](#meter) | `tern.ui.meter(value, label)` | A value or stacked parts as a bar, ring or block grid |
-| [`chart`](#chart) | `tern.ui.bars(…)`, `tern.ui.spark(…)` | A heatmap, a bar chart or a sparkline |
+| [`chart`](#chart) | `tern.ui.bars(…)`, `tern.ui.spark(…)` | A heatmap, bars, a sparkline, a line or area over time (one series or several) or a donut of shares |
 | [`effort`](#effort) | `tern.ui.node("effort", …)` | A ring that fills by thinking-effort level |
 
 All of these kinds have no children: Tern ignores any you pass. All accept the common props (`id`, `role`, `tone`,
@@ -24,9 +26,9 @@ All of these kinds have no children: Tern ignores any you pass. All accept the c
 
 There are two kinds of clock.
 
-- **CSS keyframes.** Spinners, shimmer, the indeterminate progress bar, the effort fire, chart arrivals and meter
-  fills are CSS animations and transitions on the document clock. Each kind's keyframe names are listed in its
-  **Styling** section. You can restyle them or replace them with your own `@keyframes` (see
+- **CSS keyframes.** Spinners, shimmer, skeletons, the indeterminate progress bar, the effort fire, chart arrivals
+  and meter fills are CSS animations and transitions on the document clock. Each kind's keyframe names are listed
+  in its **Styling** section. You can restyle them or replace them with your own `@keyframes` (see
   [Supported CSS](../styles/css.md)).
 - **The view's tick.** `elapsed` and `rate` change their *text*, so the view keeps a clock for each one. It redraws
   a timer only when its text changes: every 100 ms below a minute in `short` format, otherwise every second. It
@@ -43,7 +45,7 @@ Tern puts state classes on each region (`.sf-main`, `.sf-dock`, `.sf-layer`):
 
 | Class | When | Effect on motion kinds |
 | --- | --- | --- |
-| `.sf-paused` | The surface isn't visible | Spinner, shimmer and effort keyframes hold where they are; the Spindle mark holds its rest frame |
+| `.sf-paused` | The surface isn't visible | Spinner, shimmer and effort keyframes hold where they are; a skeleton shows its plain blocks; the Spindle mark holds its rest frame |
 | `.sf-still` | Tern's Reduce Motion setting is on (it follows the system's by default; you can force it on or off) | As `.sf-paused`, and more: see the table below |
 | `@media (prefers-reduced-motion: reduce)` | The system setting is on | The same as `.sf-still` (Tern's base sheet also zeroes every animation and transition duration) |
 
@@ -56,11 +58,12 @@ What each kind shows under reduced motion:
 | --- | --- |
 | `spinner` | The indicator's first frame stays still; the label stays |
 | `shimmer` | Plain text in its own color, no sweep |
+| `skeleton` | `shimmer` and `pulse` show plain soft blocks, no band and no breathing; `wire` is still anyway |
 | `elapsed` | Keeps ticking (it is text, not motion) |
 | `rate` | Keeps updating, and still eases: the ease runs on the view's tick, not in CSS |
 | `progress` | Determinate: the fill moves at once under the system setting (it zeroes the transition); under `.sf-still` alone it still eases over 0.3 s. Indeterminate: a full-width fill at 35% opacity |
 | `meter` | No first-show grow; later bar and ring values jump instead of easing (`transition: none`). Block cells still fade over 0.3 s unless the system setting is on |
-| `chart` | Heatmap columns and bars appear at once (no `omp-cell`/`omp-bar` arrival) |
+| `chart` | Heatmap columns, bars, lines, areas, dots, legends and donut segments appear at once (no `omp-cell`/`omp-bar`/`sf-chart-*` arrival); hover dots and lines show without easing |
 | `effort` | No sweep or cross-fade; at `max` the fire shows but doesn't flicker |
 
 Under a sheet (for example a modal picker), Tern adds `.sf-covered`. Every animation under it holds its frame until
@@ -221,6 +224,152 @@ return ui.node("shimmer", {
 <img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-motion-shimmer.dark.png" srcset="../figures/elements-motion-shimmer.dark.png 2x" alt="The text Deploying to staging… in muted gray, with the info and accent colors of the sweep passing over its last word">
 <figcaption>One instant of the sweep: characters ahead of and behind the highlight sit at the low color.</figcaption>
 </figure>
+
+## `skeleton`
+
+The shape of content that has not arrived yet: soft placeholder blocks where the text, the avatar, the table rows
+or the stat tiles will be. Reach for it in place of a view whose data is on its way, sized like the view, so nothing
+jumps when the data lands: give it the view's `key` and swap the node for the real one in the same place. For work
+that has a name ("Fetching services…"), a [`shimmer`](#shimmer) or [`spinner`](#spinner) says more; for a list
+inside a `picker`, use its [`state = "loading"`](lists.md#picker).
+
+`shape` picks what it stands for:
+
+- `text` (default): `lines` ragged lines, each one text line tall, the last one short.
+- `avatar`: a 32px disc beside a name line and a shorter line under it.
+- `rows`: `rows` table-like rows: a dot, a bar and a short value at the right edge, hairlines between.
+- `card`: `tiles` stat tiles side by side (a label, a value, a sub line), as [`stats`](data.md#stats) draws them;
+  they wrap rather than squeeze.
+- `block`: one rounded rect (an image, a chart, an editor) filling the node: 72px tall unless the common `min` /
+  `max` size it (`min = { h = "8lines" }`).
+
+Every width is drawn from the node's id, so the same node keeps the same ragged edge on every frame, redraw and
+remount.
+
+Three looks, picked by `variant`:
+
+| Variant | Look | For |
+| --- | --- | --- |
+| `shimmer` (default) | Soft blocks, one band of light sweeping across the whole skeleton on the [`shimmer`](#shimmer) label's clock (2 s, left to right) and in its colors. Every shape shows its slice of the same band | Loading anything |
+| `pulse` | The same blocks breathing slowly (2 s) | A calmer loading state, many skeletons at once |
+| `wire` | Dashed hairline outlines with no fill and no motion: a wireframe of the layout to come | A view that waits on the user rather than the network (nothing picked yet), print-like sketches |
+
+Under reduced motion (Tern's setting, the system's), in a hidden copy and while paused, `shimmer` and `pulse` hold
+still as plain soft blocks.
+
+`tone` tints the shapes (an `accent` skeleton for the selected item's card). A program sheet that sets the
+shimmer's `--sh-lo` / `--sh-mid` / `--sh-hi` colors the skeleton too.
+
+**Build it:** `tern.ui.node("skeleton", { shape = "rows", rows = 6 })`.
+
+| Prop | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `variant` | `"shimmer"` \| `"pulse"` \| `"wire"` | `"shimmer"` | The look (see above). Anything else reads as `shimmer` |
+| `shape` | `"text"` \| `"avatar"` \| `"rows"` \| `"card"` \| `"block"` | `"text"` | What it stands for. Anything else reads as `text` |
+| `lines` | integer, 1–24 | `3` | `text` only: how many lines. Clamped; 0 draws one |
+| `rows` | integer, 1–50 | `4` | `rows` only: how many rows. Clamped |
+| `tiles` | integer, 1–8 | `3` | `card` only: how many stat tiles. Clamped |
+| `tone` | Tone | none | Tints the shapes (and the `wire` outlines) in the tone's color |
+| `aria` | string | `"Loading"` | Accessible name |
+
+The common `min` and `max` size a `block`; `max.w` keeps any shape narrower than its column.
+
+```lua
+local ui = tern.ui
+
+return ui.node("col", { gap = "lg" }, {
+	ui.node("skeleton", { shape = "avatar" }),
+	ui.node("skeleton", { lines = 3 }),
+	ui.node("skeleton", { shape = "card", tiles = 3 }),
+})
+```
+
+The same in TSX:
+
+```tsx
+<skeleton key="services" shape="rows" rows={6} variant="pulse" />
+```
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-motion-skeleton.light.png" srcset="../figures/elements-motion-skeleton.light.png 2x" alt="Three skeletons stacked: a gray disc beside a long and a short line, three ragged text lines with the last one short, and three stat tiles with a label, a value and a sub bar each; a soft band of light crosses all of them at the same place">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-motion-skeleton.dark.png" srcset="../figures/elements-motion-skeleton.dark.png 2x" alt="Three skeletons stacked: a gray disc beside a long and a short line, three ragged text lines with the last one short, and three stat tiles with a label, a value and a sub bar each; a soft band of light crosses all of them at the same place">
+<figcaption>The default <code>shimmer</code>: <code>shape: "avatar"</code>, <code>"text"</code> and <code>"card"</code>, one band across them all.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-motion-skeleton-pulse.light.png" srcset="../figures/elements-motion-skeleton-pulse.light.png 2x" alt="The same avatar, text and stat tile skeletons as plain soft gray blocks with no band">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-motion-skeleton-pulse.dark.png" srcset="../figures/elements-motion-skeleton-pulse.dark.png 2x" alt="The same avatar, text and stat tile skeletons as plain soft gray blocks with no band">
+<figcaption><code>variant: "pulse"</code>: the blocks fade in and out slowly.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-motion-skeleton-wire.light.png" srcset="../figures/elements-motion-skeleton-wire.light.png 2x" alt="The same avatar, text and stat tile skeletons drawn as dashed gray outlines with no fill: a dashed circle, dashed pill lines and dashed tiles holding dashed bars">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-motion-skeleton-wire.dark.png" srcset="../figures/elements-motion-skeleton-wire.dark.png 2x" alt="The same avatar, text and stat tile skeletons drawn as dashed gray outlines with no fill: a dashed circle, dashed pill lines and dashed tiles holding dashed bars">
+<figcaption><code>variant: "wire"</code>: a still wireframe of the layout to come.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-motion-skeleton-rows.light.png" srcset="../figures/elements-motion-skeleton-rows.light.png 2x" alt="Three columns labeled shimmer, pulse and wire, each four table-like rows: a small dot, a bar of varying length and a short bar at the right edge, hairlines between the filled ones">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-motion-skeleton-rows.dark.png" srcset="../figures/elements-motion-skeleton-rows.dark.png 2x" alt="Three columns labeled shimmer, pulse and wire, each four table-like rows: a small dot, a bar of varying length and a short bar at the right edge, hairlines between the filled ones">
+<figcaption><code>shape: "rows"</code> in each variant.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-motion-skeleton-block.light.png" srcset="../figures/elements-motion-skeleton-block.light.png 2x" alt="Three tall rounded blocks side by side in shimmer, pulse and wire; under them a blue-tinted block beside three blue-tinted text lines">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-motion-skeleton-block.dark.png" srcset="../figures/elements-motion-skeleton-block.dark.png 2x" alt="Three tall rounded blocks side by side in shimmer, pulse and wire; under them a blue-tinted block beside three blue-tinted text lines">
+<figcaption><code>shape: "block"</code> sized by <code>min: { h: "5lines" }</code> in each variant; below, <code>tone: "accent"</code> with <code>max: { w: 0.3 }</code>.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-motion-skeleton-still.light.png" srcset="../figures/elements-motion-skeleton-still.light.png 2x" alt="Avatar, two text lines and three rows as plain soft gray blocks, without a band of light">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-motion-skeleton-still.dark.png" srcset="../figures/elements-motion-skeleton-still.dark.png 2x" alt="Avatar, two text lines and three rows as plain soft gray blocks, without a band of light">
+<figcaption>Under reduced motion the <code>shimmer</code> holds still as plain blocks.</figcaption>
+</figure>
+
+**Children:** none (ignored).
+
+**Events:** none of its own; `actions` work as on any node.
+
+**Keyboard:** the node never takes focus and has nothing to drive; the program replaces it with the real view when
+the data arrives.
+
+**Accessibility:** the node is `role="status"` with `aria-busy="true"` and the name `Loading` (or its `aria`); the
+shapes are hidden from assistive technology.
+
+**Styling:**
+
+```html
+<div class="sf sf-skeleton" data-id="…" data-variant="shimmer" data-shape="avatar" role="status" aria-busy="true" aria-label="Loading">
+	<div class="sk-in" aria-hidden="true" style="--sk-run: …; --sk-band: …">
+		<i class="sk-b sk-av" style="--sk-x: …"></i>
+		<div class="sk-col">
+			<div class="sk-line"><i class="sk-b sk-name"></i></div>
+			<div class="sk-line"><i class="sk-b sk-meta"></i></div>
+		</div>
+	</div>
+</div>
+<!-- text: <div class="sk-line"><i class="sk-b sk-t"></i></div>…
+     rows: <div class="sk-row"><i class="sk-b sk-dot"></i><i class="sk-b sk-bar"></i><i class="sk-b sk-end"></i></div>…
+     card: <div class="sk-tile"><i class="sk-b sk-lbl"></i><i class="sk-b sk-val"></i><i class="sk-b sk-sub"></i></div>…
+     block: <i class="sk-b sk-blk"></i> -->
+```
+
+| Target | Selector |
+| --- | --- |
+| The node | `.sf-skeleton` |
+| Variant / shape / tone | `.sf-skeleton[data-variant='wire']`, `[data-shape='rows']`, `[data-tone]` |
+| Shapes box | `.sf-skeleton .sk-in` (inner, may change) |
+| Any shape | `.sf-skeleton .sk-b` (inner, may change) |
+| Text line | `.sk-line`, `.sk-t` (inner, may change) |
+| Avatar disc, its lines | `.sk-av`, `.sk-col`, `.sk-name`, `.sk-meta` (inner, may change) |
+| Row and its parts | `.sk-row`, `.sk-dot`, `.sk-bar`, `.sk-end` (inner, may change) |
+| Tile and its parts | `.sk-tile`, `.sk-lbl`, `.sk-val`, `.sk-sub` (inner, may change) |
+| Block | `.sk-blk` (inner, may change) |
+
+Variables: `--sk-fill` (the blocks), `--sk-mid` / `--sk-hi` (the band) and `--sk-wire` (the outlines), all derived
+from `--sh-lo` / `--sh-mid` / `--sh-hi`; `--sk-run` and `--sk-band` on `.sk-in` (the sweep's run and band width)
+and `--sk-x` (a shape's offset in it), set by Tern after layout. Keyframes: `sk-sweep` moves the band across each
+shape (2 s, linear, infinite) and `sk-pulse` breathes the `pulse` variant (2 s, ease-in-out, infinite).
 
 ## `elapsed`
 
@@ -520,24 +669,55 @@ return ui.col({
 
 ## `chart`
 
-Series data drawn by Tern: a **heatmap** (a calendar-style grid of cells), a **bar** chart or a **spark**line of thin
-bars. Tern rebuilds the whole chart when any prop changes, so keep charts small (a year heatmap is 371 cells). The
-node has `role="figure"`. With a `summary`, its plain text becomes the `aria-label` and a summary line appears
-under the chart.
+Series data drawn by Tern: a **heatmap** (a calendar-style grid of cells), a **bar** chart, a **spark**line of thin
+bars, a **line** or **area** over time (one series or several) or a **donut** of shares. The node has
+`role="figure"`. With a `summary`, its plain text becomes the `aria-label` and a summary line appears under the
+chart.
+
+| `kind` | Draws | Reach for it for |
+| --- | --- | --- |
+| `heatmap` (default) | A calendar-style grid of cells in four shades of `--chart-c` | Activity over weeks or a year (runs, deploys) |
+| `bars` | One bar per entry, sharing the row's width | A handful of values side by side (runs per day) |
+| `spark` | A one-line row of thin bars | A trend beside a number, in a row or a table cell |
+| `line` (one series) | A 1.75 px line over a soft area of its color fading to the baseline, faint gridlines, x labels under it; a dot at its last point and the last value beside the plot | One value over time: latency this week, a coverage trend, req/s since deploy |
+| `line` (several) | One line per series in one value domain, legend chips above, a dot at each line's end; no areas, no last value | Several series over the same time (p50/p95/p99) |
+| `area` | As `line`, with a fuller fill under every series | A value over time when the amount itself matters (disk used, tokens spent), not only its shape |
+| `donut` | A ring of segments with small gaps over a faint track, the total in its middle and a `caption` under it, and a legend list (dot, label, value) beside it | A few parts of a whole (4–6): requests by service, disk by kind |
+
+Tern rebuilds a heatmap when any prop changes, so keep heatmaps small (a year is 371 cells). The other kinds update
+in place, so a chart fed every second does not replay its arrival: bars keep their elements (only bars added since
+the last draw enter, and the rest ease to their new height), and lines, areas and donuts keep their drawn parts and
+move their points while the shape stays. Their arrival plays when the chart first appears or changes shape (another
+`kind`, another number of series or segments): lines draw on from the left (0.9 s, each series 90 ms after the one
+before), areas fade in under them and the end dots and last value pop in as the line arrives; a donut turns into
+place while its segments fade in.
+
+Pointing at a line or area shows a hairline down the plot and a dot on each series at that point; resting there
+shows the point's tooltip: its x label and every series' value with `unit` (`Tue · p50 12 ms · p95 45 ms`), or the
+point's own `title`. A donut segment and its legend row share a tooltip: label, value and share
+(`api · 552 · 46%`).
 
 **Build it:** `tern.ui.bars(series)` and `tern.ui.spark(series)` (see
-[UI Builders](../reference/ui.md#bars-spark)). For a heatmap, or for `summary`, `size` or `token`, use
-`tern.ui.node("chart", { … })`.
+[UI Builders](../reference/ui.md#bars-spark)). For a heatmap, a line, an area or a donut, or for `summary`, `size`
+or `token`, use `tern.ui.node("chart", { … })`.
 
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `kind` | `"heatmap"` \| `"bars"` \| `"spark"` | `"heatmap"` | Which chart. Any other value draws a heatmap |
-| `size` | `"sm"` \| `"md"` \| `"lg"` | `"md"` | Heatmap cells 8 / 11 / 13 px. Bars 2 / 4 / 8 lines tall. A spark is always one line tall. Any other value draws as `md` |
-| `token` | span token | `accent` | Fill color, set as `--chart-c` |
+| `kind` | `"heatmap"` \| `"bars"` \| `"spark"` \| `"line"` \| `"area"` \| `"donut"` | `"heatmap"` | Which chart. Any other value draws a heatmap |
+| `size` | `"sm"` \| `"md"` \| `"lg"` | `"md"` | Heatmap cells 8 / 11 / 13 px. Bars 2 / 4 / 8 lines tall. A spark is always one line tall. `line`/`area`: the plot is 60 / 112 / 176 px tall (at a 13 px font; it fills the width). `donut`: the ring is 76 / 112 / 152 px across. Any other value draws as `md` |
+| `token` | span token | `accent` | Fill color, set as `--chart-c`: the bars, the cells, the first series of a line or area, the first segment of a donut. Further series and segments without a `token` take `--chart-2` … `--chart-10` (purple, amber, green, teal, red, then four hues turned from the theme's colors), then start over |
 | `summary` | Spans | none | A line under the chart and its accessible name |
-| `series` | `{ { value, label?, title?, tone? } }` | none | `bars`/`spark`: one bar per entry, in order. Heights are relative to the value domain (`min`..`max`); a zero, negative or missing value draws a 1 px stub. Bars are at most 24 px wide (spark: 4 px) and share the row's width. Tooltip is `title`, else `label`. A `tone` fills that bar instead of `token` |
-| `min`, `max` | number | `0`, the largest series or mark value | `bars`/`spark`: a fixed value domain. Values are clamped into it. A degenerate domain (`max ≤ min`, or not finite) draws every bar empty. On `chart` nodes these are numbers, not the common `{ w, h }` size extents |
-| `marks` | `{ { value, tone?, title? } }` | none | `bars`/`spark`: horizontal dashed reference lines (a target, a limit) at `value`, in value units, across the chart. `tone` colors the line (default: muted foreground); `title` is its tooltip on hover. Marks outside the domain are clamped to its edge |
+| `series` (`bars`, `spark`) | `{ { value, label?, title?, tone? } }` | none | One bar per entry, in order. Heights are relative to the value domain (`min`..`max`); a zero, negative or missing value draws a 1 px stub. Bars are at most 24 px wide (spark: 4 px) and share the row's width. Tooltip is `title`, else `label`. A `tone` fills that bar instead of `token` |
+| `series` (`line`, `area`, one series) | `{ number \| { value?, label?, title? } }` | none | One point per entry, evenly spaced across the plot. An entry without a number (`null`, or a table with no `value`) is a gap: the line breaks there. `label` is the point's x label when `labels` is absent; `title` replaces its tooltip |
+| `series` (`line`, `area`, several) | `{ { label?, token?, values } }`, each `values` `{ number \| { value, title? } }` | none | Used as soon as one entry has a `values` array; entries without one are skipped. One line per entry; points share x positions by index (the longest series sets the count). `label` names its legend chip and its part of the tooltip; `token` its color |
+| `series` (`donut`) | `{ number \| { value, label?, token?, title? } }` | none | One segment per entry, clockwise from the top, sized by its share of the total. A zero, negative or missing `value` draws no segment but keeps its legend row. `title` replaces the segment's tooltip |
+| `labels` | `{ string }` | the entries' `label`s (one series) | `line`/`area`: the x labels by point index. `""` leaves a point unlabelled. More than 8 labels are thinned evenly. The first label aligns to the plot's left edge and the last to its right |
+| `unit` | string | none | `line`/`area`/`donut`: written after every value Tern prints (tooltips, the last value, the donut total and legend). A currency symbol (`$`, `€`, `£`, `¥`) leads the number (`$51.4`); `%`, `×` and `°` attach (`64%`); other units follow a space (`182 ms`) |
+| `last` | `boolean` \| Spans | `true` | `line`/`area` with one series: the label beside the last point. `true` prints its value with `unit`; text or spans replace it; `false` hides it. Several series never show one |
+| `min`, `max` | number | `0`, the largest series or mark value | `bars`/`spark`: a fixed value domain. Values are clamped into it. A degenerate domain (`max ≤ min`, or not finite) draws every bar empty. `line`/`area`: see below. On `chart` nodes these are numbers, not the common `{ w, h }` size extents |
+| `marks` | `{ { value, tone?, title? } }` | none | `bars`/`spark`/`line`/`area`: horizontal dashed reference lines (a target, a limit) at `value`, in value units, across the chart. `tone` colors the line (default: muted foreground); `title` is its tooltip on hover. Marks outside the domain are clamped to its edge |
+| `total` | Spans | the sum of the values, with `unit` | `donut`: what the ring's middle says |
+| `caption` | Spans | none | `donut`: a quiet line under the ring (`requests`), wrapping to about the ring's width |
 | `cells` | `{ { number? } }` (rows of columns) | none | `heatmap`: rows of intensity values 0–1. The widest row sets the column count |
 | `tips` | `{ { string? } }` | none | `heatmap`: a tooltip per cell, indexed like `cells` |
 | `rows` | `{ string }` | none | `heatmap`: a label per row (`"Mon"`, `""`, `"Wed"`, …) |
@@ -546,6 +726,18 @@ under the chart.
 A heatmap cell's value maps to a level (`data-l`): `≤ 0` → `0` (the empty swatch), `≤ 0.25` → `1`, `≤ 0.5` → `2`,
 `≤ 0.75` → `3`, above that → `4`. A non-number or a missing cell is `n`, drawn transparent. The four levels fill
 with `--chart-c` at 20%, 40%, 65% and 100%.
+
+On a `line` or `area`, `min` and `max` fix the value domain and values outside it clamp to its edge. Without them
+the domain runs from 0 (or from below the smallest value when one is negative) to just above the largest value or
+mark, rounded out to 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6 or 8 times a power of ten (182 → 200). A degenerate domain (all
+zero, `max ≤ min`) puts every point on the baseline.
+
+Values Tern prints are short: up to three significant digits, thousands as `k`, millions `M`, billions `B`
+(`1200` → `1.2k`, `12.34` → `12.3`, `3.14159` → `3.14`), with a true minus sign. Send `last`, `total` or a point's
+`title` to print a value your own way.
+
+A donut's segments take round ends when every one is long enough to keep its gap with them; one sliver among them
+squares them all, so a small share never reads larger than it is. One segment alone is a whole ring.
 
 Note that the builders send `series` entries as `{ value, label }` objects. A Luau table you pass to `tern.ui.node`
 must use those field names too: positional `{ label, value }` pairs only work through `tern.ui.bars`/`spark`.
@@ -581,9 +773,93 @@ return ui.col({
 <figcaption>A <code>sm</code> bar chart and a spark with a <code>token</code> and a <code>summary</code>.</figcaption>
 </figure>
 
+Lines, areas and donuts:
+
+```lua
+local ui = tern.ui
+
+return ui.col({
+	-- One series: points are numbers or { value, label?, title? }; a point without a value is a gap.
+	ui.node("chart", {
+		kind = "line",
+		unit = "ms",
+		labels = { "Mon", "", "", "", "Wed", "", "", "", "", "Fri", "", "", "", "Sun" },
+		series = state.latency, -- 14 numbers
+		summary = "p95 latency, last 7 days",
+	}),
+	-- Several series share the labels and the domain.
+	ui.node("chart", {
+		kind = "line",
+		unit = "ms",
+		labels = state.days,
+		series = {
+			{ label = "p50", values = state.p50 },
+			{ label = "p95", token = "pending", values = state.p95 },
+			{ label = "p99", token = "warning", values = state.p99 },
+		},
+	}),
+	ui.node("chart", {
+		kind = "donut",
+		caption = "requests",
+		series = {
+			{ label = "api", value = 552 },
+			{ label = "web", value = 288 },
+			{ label = "worker", value = 216 },
+			{ label = "cron", value = 144 },
+		},
+	}),
+})
+```
+
+The same in TSX:
+
+```tsx
+<col>
+   <chart kind="line" unit="ms" labels={days} series={latency} summary="p95 latency, last 7 days" />
+   <chart
+      kind="line"
+      unit="ms"
+      labels={days}
+      series={[
+         { label: 'p50', values: p50 },
+         { label: 'p95', token: 'pending', values: p95 },
+         { label: 'p99', token: 'warning', values: p99 },
+      ]}
+   />
+   <chart kind="donut" caption="requests" series={byService} />
+</col>
+```
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-motion-chart-line.light.png" srcset="../figures/elements-motion-chart-line.light.png 2x" alt="Three line charts. A blue line rising over a soft blue area between faint dashed gridlines, Mon Wed Fri Sun under it, its last point a dot labelled 182 ms at its right; a small green line labelled 66 req/s with hourly labels; a tall line with a gap in March, a dashed green goal line at 75% and its last value 79%">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-motion-chart-line.dark.png" srcset="../figures/elements-motion-chart-line.dark.png 2x" alt="Three line charts. A blue line rising over a soft blue area between faint dashed gridlines, Mon Wed Fri Sun under it, its last point a dot labelled 182 ms at its right; a small green line labelled 66 req/s with hourly labels; a tall line with a gap in March, a dashed green goal line at 75% and its last value 79%">
+<figcaption>A <code>line</code> at <code>md</code> with a <code>unit</code>, at <code>sm</code> in a <code>token</code>, and at <code>lg</code> with a gap (<code>null</code>), a fixed <code>max</code> and a mark.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-motion-chart-area.light.png" srcset="../figures/elements-motion-chart-area.light.png 2x" alt="An area chart of disk use filled in blue under its line, a dashed orange quota line at 20 GB and the last value 24.8 GB; below, a small area chart of read and write with legend chips, each series filled in its own color">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-motion-chart-area.dark.png" srcset="../figures/elements-motion-chart-area.dark.png 2x" alt="An area chart of disk use filled in blue under its line, a dashed orange quota line at 20 GB and the last value 24.8 GB; below, a small area chart of read and write with legend chips, each series filled in its own color">
+<figcaption>An <code>area</code> with a warning mark, and a <code>sm</code> area of two series.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-motion-chart-series.light.png" srcset="../figures/elements-motion-chart-series.light.png 2x" alt="Legend chips p50, p95 and p99 above three lines in blue, purple and amber over dashed gridlines with Mon Wed Fri Sun under them; below, a tall chart of passing, skipped and failing tests per release in green, gray and red, the failing line ending a release early">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-motion-chart-series.dark.png" srcset="../figures/elements-motion-chart-series.dark.png 2x" alt="Legend chips p50, p95 and p99 above three lines in blue, purple and amber over dashed gridlines with Mon Wed Fri Sun under them; below, a tall chart of passing, skipped and failing tests per release in green, gray and red, the failing line ending a release early">
+<figcaption>Several series: legend chips on top, one domain, a dot at each line's end. At <code>lg</code>, a series whose last value is <code>null</code> ends early.</figcaption>
+</figure>
+
+<figure class="tn-figure">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-motion-chart-donut.light.png" srcset="../figures/elements-motion-chart-donut.light.png 2x" alt="Three donuts. A ring split blue, purple, amber and green with small gaps, 1.2k requests in its middle and a legend of api 552, web 288, worker 216, cron 144; a small ring of disk use with 64 GB in the middle; a large ring of tokens with 882k in the middle">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-motion-chart-donut.dark.png" srcset="../figures/elements-motion-chart-donut.dark.png 2x" alt="Three donuts. A ring split blue, purple, amber and green with small gaps, 1.2k requests in its middle and a legend of api 552, web 288, worker 216, cron 144; a small ring of disk use with 64 GB in the middle; a large ring of tokens with 882k in the middle">
+<figcaption>A <code>donut</code> at <code>md</code> with a <code>caption</code>, at <code>sm</code> with its own <code>total</code> and tokens, and at <code>lg</code>.</figcaption>
+</figure>
+
 **Children:** none (ignored).
 
-**Events:** none of its own; `actions` work as on any node.
+**Events:** none of its own; `actions` work as on any node. Pointing at a chart only shows tooltips.
+
+**Keyboard:** charts never take the keys. The program owns the data: send new `series` (and `labels`) to move the
+chart; the same shape keeps its drawn parts and updates in place.
 
 **Styling:**
 
@@ -597,8 +873,42 @@ return ui.col({
 			…
 		</div>
 	</div>
-	<!-- bars / spark: <div class="bars"><span class="b" style="--v: 0.5; --x: 0" title="Mon"></span>…</div> -->
+	<!-- bars / spark: <div class="bars"><span class="b" style="--v: 0.5; --x: 0" title="Mon"></span>…<span class="mk" style="--v: 0.8" title="Target"></span>…</div> -->
 	<div class="sum">412 runs this year</div>
+</div>
+<div class="sf sf-chart" data-id="…" data-kind="line" data-size="md" role="figure" aria-label="…" style="--chart-c: …">
+	<div class="lg"><span class="lgi" style="--sc: …"><i class="dot"></i><span class="t">p50</span></span>…</div>
+	<div class="ln">
+		<div class="pc">
+			<div class="plot">
+				<div class="gl" aria-hidden="true"><i class="g" style="--g: 0"></i>…</div>
+				<svg class="sv" aria-hidden="true" viewBox="0 0 W H" preserveAspectRatio="none">
+					<defs class="df"><linearGradient class="ag" id="ga0"><stop class="s0"/><stop class="s1"/></linearGradient></defs>
+					<g class="se" style="--sc: …; --i: 0"><path class="fa"/><path class="st"/></g>
+				</svg>
+				<span class="end" style="--sc: …; --x: 1; --v: 0.91"></span>
+				<div class="ov">
+					<span class="col" title="Mon · 50 ms" style="--x0: 0; --x1: 0.04; --px: 0"><i class="vl"></i><i class="pd" style="--sc: …; --v: 0.25"></i></span>…
+					<span class="mk" style="--v: …"></span>…
+				</div>
+			</div>
+			<div class="xl" aria-hidden="true"><span class="x s" style="--x: 0">Mon</span>…</div>
+		</div>
+		<div class="sd"><span class="lv" style="--v: 0.91">182 ms</span></div>
+	</div>
+	<div class="sum">…</div>
+</div>
+<div class="sf sf-chart" data-kind="donut" …>
+	<div class="dn">
+		<div class="fig">
+			<div class="ring">
+				<svg class="dv rd" viewBox="0 0 100 100"><circle class="tr"/><circle class="sg" title="api · 552 · 46%" style="--sc: …"/>…</svg>
+				<div class="ctr"><span class="tot">1.2k</span></div>
+			</div>
+			<span class="cap">requests</span>
+		</div>
+		<div class="leg"><div class="lr" title="…" style="--sc: …"><i class="dot"></i><span class="t">api</span><span class="v">552</span></div>…</div>
+	</div>
 </div>
 ```
 
@@ -610,14 +920,32 @@ return ui.col({
 | Grid, row labels, column | `.sf-chart .grid`, `.rls`, `.rl`, `.wk` (inner, may change) |
 | Cell by level | `.sf-chart .c[data-l='0'…'4']`, `.c[data-l='n']` (inner, may change) |
 | Bars box, bar | `.sf-chart .bars`, `.sf-chart .b` (inner, may change) |
+| Reference line (mark) | `.sf-chart .mk` (inner, may change) |
+| Legend chips (several series) | `.sf-chart .lg`, `.lgi`, `.lgi .dot`, `.lgi .t` (inner, may change) |
+| Plot box, gridlines | `.sf-chart .plot`, `.gl`, `.g` (inner, may change) |
+| A series' line, area | `.sf-chart .se .st`, `.se .fa`; its gradient stops `.ag .s0`, `.s1` (inner, may change) |
+| End dot, last value | `.sf-chart .end`, `.sf-chart .lv` (inner, may change) |
+| Hover band, its hairline and dots | `.sf-chart .col`, `.col .vl`, `.col .pd` (inner, may change) |
+| X labels | `.sf-chart .xl .x` (`.x.s` first, `.x.e` last) (inner, may change) |
+| Donut ring, track, segment | `.sf-chart .dv`, `.dv .tr`, `.dv .sg` (`.dv.rd`: round ends) (inner, may change) |
+| Donut total, caption | `.sf-chart .tot`, `.sf-chart .cap` (inner, may change) |
+| Donut legend row, label, value | `.sf-chart .lr`, `.lr .t`, `.lr .v` (inner, may change) |
 | Summary | `.sf-chart .sum` (inner, may change) |
 
-Variables: `--chart-c` (fill), `--cell` and `--gap` (heatmap cell size and spacing), `--p` (a cell's fill percentage
-by level), `--at` (a month label's column), `--x` (column or bar index, used for the stagger), `--v` (a bar's height
-as a fraction). Keyframes: `omp-cell` fades each heatmap column in, staggered 8 ms per column. `omp-bar` grows
-each bar from the bottom over 0.6 s, staggered 20 ms per bar (capped at 24). Because Tern rebuilds the chart on
-every change, these arrivals replay whenever the props change. The chart rules live in
-`omp-panels.css` and apply to every surface.
+Variables: `--chart-c` (fill, the first series' color), `--chart-2` … `--chart-10` (the palette further series and
+segments take), `--sc` (a series' or segment's color, on its parts), `--cell` and `--gap` (heatmap cell size and
+spacing), `--p` (a cell's fill percentage by level), `--at` (a month label's column), `--x` (column or bar index,
+used for the stagger; on a line, 0–1 across the plot), `--v` (a bar's height or a point's place up the plot, as a
+fraction), `--i` (a series' or segment's index, used for the stagger), `--ph` (a plot's height) and `--ring` (a
+donut's diameter) on `.sf-chart`. Set `--ph` or `--ring` from a role sheet to size a chart between the three sizes.
+
+Keyframes: `omp-cell` fades each heatmap column in, staggered 8 ms per column. `omp-bar` grows each bar from the
+bottom over 0.6 s, staggered 20 ms per bar (capped at 24) on the first draw; bars added later enter at once, and
+kept bars ease to their new height (`transition: height 0.3s`). `sf-chart-draw` draws each line on (0.9 s, 90 ms
+per series); `sf-chart-fade` fades in the areas, the legend chips, the last value, the donut segments (60 ms apart)
+and its legend rows (50 ms apart); `sf-chart-pop` pops each end dot in after 0.6 s; `sf-chart-spin` turns a donut
+into place (0.7 s). Because Tern rebuilds a heatmap on every change, its arrival replays whenever its props change;
+the other kinds play theirs once per shape. The chart rules live in `omp-panels.css` and apply to every surface.
 
 ```lua
 local ui = tern.ui

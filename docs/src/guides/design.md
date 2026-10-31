@@ -50,22 +50,57 @@ SDK ships a `dashboard` example that puts every recipe below together.
 | --- | --- | --- |
 | A panel: a titled group with its own controls | [`card`](../elements/layout.md#card) with `icon`, `head`, `meta`, `end` | A `text` line over an `el` box |
 | A few headline numbers | [`stats`](../elements/data.md#stats) at the top of the card it summarizes | A row of `text` and badges |
+| An app's top-level sections, some holding a few sub-pages | [`nav`](../elements/lists.md#nav) (pills in a toolbar, links under a page head); `tabs` when every section is one flat view | A row of `button`s that swap the view |
+| An app's commands grouped the way a Mac app's menu bar groups them (File, Edit, View) | [`menubar`](../elements/lists.md#menubar): `strip` in a head row or the dock, `pill` floating over an app with its mark | One `menu` button per group in a row; a toolbar of `button`s past five or six |
+| Act on several rows at once (restart, delete, export) | `table` with `multi: true` and `bar` actions; `variant: "bar"` when checkboxes would crowd a dense, keyboard-driven table | An `el` checkbox in every row; a button on every row |
+| A long table or list, one page at a time | [`pager`](../elements/lists.md#pager) under it: `range` in a table's foot, `pages` when people jump around, `more` for a feed that grows | Prev/Next `button`s and a "Page 3" `text` |
+| Two or three views at once the user sizes (a list and its detail, a query and its results) | [`split`](../elements/layout.md#split): `hairline` in one framed box, `tiles` for separate cards | A `row` of `card`s with fixed `basis`; `tabs` when one view at a time is enough |
 | A handful of labeled facts | [`kv`](../elements/data.md#kv) | An `el` `dl` grid |
 | Rows that share columns; pick one | [`table`](../elements/data.md#table) with `selectable`, `selected` | `html.table` with a stylesheet |
 | A column of things to pick from (label, detail, value) | [`list`](../elements/lists.md#list) of `item`s | A table of one column |
+| A long list, log or chat in a fixed height | [`scroll`](../elements/layout.md#scroll) with `max.h`; `stick: "end"` for output that grows | `max.h` on a `col`, which cuts what runs past it |
 | An action | [`button`](../elements/input.md#button) | `html.button` with a stylesheet |
+| Two to five related actions or toggles (Undo/Redo, a view switch, an action and its menu, a pane's tool strip) | [`buttons`](../elements/input.md#buttons) around `button` nodes | Loose `button`s in a `row` |
+| More commands than a toolbar holds; a sort or view menu | [`menu`](../elements/lists.md#menu): `default` for actions, `dense` for sort/filter groups, `detail` rows for a few weighty choices; `actions.menu` for right-click | A row of `button`s; a `picker` (that is for finding, not commands) |
 | An on/off toggle in a bar | `button` with `on` | A checkbox outside a form |
+| A setting that is on or off | [`switch`](../elements/input.md#switch): `default` with `label` and `hint` in settings, `compact` in dense lists | An `el` checkbox; a `button` with `on` outside a bar |
 | A switch between views | [`tabs`](../elements/lists.md#tabs), `variant: "segmented"` in a head or bar | Radios drawn as segments |
+| One value out of a set (a model, a region, a branch) | [`select`](../elements/input.md#select): `field` in forms, `quiet` in heads and bars, `search` past a dozen options | A `list` that opens on a button; a row of buttons; `el` radios for more than three choices |
 | A status word | [`badge`](../elements/data.md#badge) with a `tone`, or a table text cell's `dot` | Colored text in a cell |
+| Who did it, who is on it, which model or repo | [`avatar`](../elements/data.md#avatar) beside the name; [`avatars`](../elements/data.md#avatars) for several people (reviewers, watchers), `max` 3–5 | Initials in a `badge`; a row of `image`s |
 | A key hint | `keys` on a `button`; a panel's other keys as a [`kbd`](../elements/data.md#kbd) or `key` spans in its head's `end`, or a legend in the status bar | `[r] refresh` as text |
 | A trend | a table [spark cell](../elements/data.md#table), or [`chart`](../elements/motion.md#chart) `kind: "spark"` | `▁▂▃▅` glyphs |
+| A value over time with its latest reading, or several series over the same time (p50/p95/p99) | `chart` `kind: "line"`; `values` series and `labels` for several | A `table` of numbers; a `spark` stretched tall; one chart per series stacked up |
 | A share of something | [`meter`](../elements/motion.md#meter), a table meter cell, [`progress`](../elements/motion.md#progress) | A text percentage alone |
+| How a whole splits into parts | `chart` `kind: "donut"` with a `caption` | A `meter` of many parts with a hand-made legend |
 | Work in progress | [`spinner`](../elements/motion.md#spinner) or [`shimmer`](../elements/motion.md#shimmer) naming the work, [`elapsed`](../elements/motion.md#elapsed) (outside tables) | "Loading…" |
+| A view whose data is on its way | [`skeleton`](../elements/motion.md#skeleton) in the view's place, the shape of what will arrive (`rows` for a table, `card` for stat tiles), with the view's `key` | A bare spinner in an empty pane, "Loading…" |
+| A view, list or zone with nothing in it yet | [`empty`](../elements/layout.md#empty) in the view's place: what is missing, why, and the one `button` that fixes it | An empty frame, a lone "No data" `text` |
 | A dialog or sheet | [`overlay`](../elements/chrome.md#overlay) with `foot` for its buttons | A card in `main` |
+| Details or settings for the selection beside the view | [`overlay`](../elements/chrome.md#sheets-and-drawers) with `side: "right"` (an inspector sheet), `foot` for Apply | A centered dialog over what it describes |
+| Logs, a terminal or a preview that rises from the bottom | `overlay` with `side: "bottom"` (a drawer) | A second view replacing the page |
 | A fleeting confirmation | [`toast`](../elements/chrome.md#toast) (`cx:toast` in a block) | A line that stays |
 | Facts along the bottom | [`status`](../elements/chrome.md#status) with `seg`s in `dock` | A `text` footer |
 | Prose, logs, code | [`md`](../elements/text.md#md), [`ansi`](../elements/text.md#ansi), [`code`](../elements/text.md#code) | `text` with hand-made wrapping |
+| An answer that names its sources | [`text`](../elements/text.md#text) spans with `cite`; `cite: "note"` with the sources list for long reads | Bare URLs; `[1]` typed into the text |
+| A conversation (an agent chat, a team thread, comments on a change) | [`message`](../elements/work.md#message) nodes in a `col`, `variant: "auto"` for agent chats, `"flat"` for people; `md` and `code` children as the body | A `card` per message; your own bubbles out of `el`s |
+| Files a message carries or a composer will send | [`attachment`](../elements/data.md#attachment): `chip` in messages, `tile` for images, `pill` in a composer tray | A `card` or `badge` per file; an `image` for a file that is not a picture |
+| A handful of pictures or panels the user flips through (screenshots, renders, alternatives) | [`carousel`](../elements/data.md#carousel) of `image` (or any) slides | A `col` of full-size images; `tabs` for pictures |
+| Offering the next things to ask an agent | [`suggestions`](../elements/work.md#suggestions) under the last answer: chips for a few short prompts, `rows` with number keys when the program binds 1–9, `cards` when each needs a reason | A row of `button`s, a bulleted `md` list of prompts |
+| Ask the user one or more multiple-choice questions and wait | [`questions`](../elements/work.md#questions) (`inline` for one quick question in the flow) | Numbered choices in `md` and a typed answer |
+| What an agent did, step by step, or its reasoning with sources | [`trace`](../elements/work.md#trace): `rail` for a live log, `summary` once it settled, `card` for reasoning | A `checklist` (a plan, not a log); a column of `text` rows with emoji |
+| Ask before a risky step runs (delete, push, spend) | [`tool`](../elements/work.md#tool) with `status: "ask"` and `confirm` | A `card` of Allow and Deny `button`s |
+| An exception or crash with its stack | [`stacktrace`](../elements/work.md#stacktrace): `frames` in a transcript, `split` when you have the source, `mono` for a compact copyable log | A `code` block of the raw trace; `ansi` with colored lines |
+| Mark a moment in a transcript or log (a checkpoint to restore, someone joined, context compacted) | [`rule`](../elements/layout.md#rule) with `variant: "note"` or `"pin"`, a Restore button as its `end` child | A `card` per event; a bold `text` line |
 | A text field | [`input`](../elements/input.md#input), [`editor`](../elements/input.md#editor) | — |
+| A search or filter box with its shortcut | [`input`](../elements/input.md#addons) with `icon: "search"`, `keys`, `clear` | A `row` of an icon, an `input` and a `button` |
+| A URL, a size, an amount with its unit | `input` with `prefix`/`suffix` or `stepper` + `unit` | Text beside the field; `+`/`-` buttons beside it |
+| A message box with its Send button | `input` (or `editor`) with `buttons`, one `primary` | A field and a separate button row |
+| A token or password | `input` with `secret` (and a `copy` button) | Drawing `•` yourself |
+| A verification or one-time code | [`otp`](../elements/input.md#otp): your program takes the keys and sets `text` | An `input` with a placeholder like `______`; six `input`s |
+| A number the user sets by feel (opacity, a size, a temperature, a time window) | [`slider`](../elements/input.md#slider), a `[lo, hi]` `value` for a range | An `input` the user types digits into; `+`/`−` buttons |
+| A day or a date range the user picks | [`date`](../elements/input.md#date) in a form; [`calendar`](../elements/input.md#calendar) when the month itself is the view | An `input` that parses `2026-10-30`; a `table` of days |
+| A form or settings: a control with its label, help and error | [`field`](../elements/input.md#field) around each control (`stacked` in a form, `row` for settings, `grid` in a dialog) | Your own label `text` over the control and a red `text` under it |
 | A form of choices | an `el` `form` of labelled radios and checkboxes ([HTML Elements](../elements/el.md#controls)), submitted by a `button` | — |
 
 ## Typography
@@ -616,8 +651,8 @@ Design each one; none is an afterthought.
 
 | State | Show | Not |
 | --- | --- | --- |
-| Loading | The panels as they will be, with a `shimmer` or `spinner` naming the work ("Fetching services…") where the data goes | A bare spinner in an empty pane, "Loading…" |
-| Empty | The table's `empty` line, or a muted sentence and the one `button` that fixes it | An empty frame, a missing panel |
+| Loading | The panels as they will be: a [`skeleton`](../elements/motion.md#skeleton) shaped like the panel where its data goes, or a `shimmer` or `spinner` naming the work ("Fetching services…") | A bare spinner in an empty pane, "Loading…" |
+| Empty | The table's `empty` line, or an [`empty`](../elements/layout.md#empty) in the panel's place: what is missing, why, and the one `button` that fixes it | An empty frame, a missing panel |
 | Error | A `card` with `tone: "error"`, what failed in its head, the tool's own message in `code`, and a Retry `button` | A red line that scrolls away, a toast for a lasting failure |
 | Success | The change itself: the row's badge turns, the count ticks. A `toast` only when the effect is out of sight | A dialog, a banner that stays |
 

@@ -110,7 +110,7 @@ styling hooks.
 | `role` | A name of yours, exposed to CSS as `data-role` |
 | `collapsible` | On `card` and `section`, `true` enables the header's disclosure control |
 | `collapsed` | With `collapsible = true`, `true` starts the `card` or `section` collapsed; alone it does not fold the content |
-| `actions` | What a pointer does: `{ click = "name", dblclick = "name" }` |
+| `actions` | What a pointer does: `{ click = "name", dblclick = "name", menu = { … } }` |
 
 Builders leave `p` out when a node has no props, and the declaration types
 `p` as optional, so under `--!strict` set props through a local:
@@ -148,7 +148,7 @@ yours and arrives as an event.
 | `zoom` | Tern shows an `image` node large | none |
 | `select` | Your code decides | `{ev = "select", id, item}` |
 | `activate` | Your code decides (double-click) | `{ev = "activate", id, item}` |
-| any other name | Your code decides | `{ev = "action", id, act, value?, item?, mods?}` |
+| any other name | Your code decides | `{ev = "action", id, act, value?, item?, mods?, checked?}` |
 
 For `select` and `activate` on an item of a `list`, `id` is the list and
 `item` the item; on a row of a `selectable` table, `id` is the table and
@@ -176,6 +176,34 @@ p.actions = { click = "sort=name" }
   and is absent when none was.
 - `id` is the node's id: in a block, the id the worker gave it; in a lens,
   an id Tern made up for that view.
+
+`menu` lists what a right-click offers, in order, followed by Tern's Copy
+unless the list names `copy` (after a separator when the menu has icons,
+keys or separators). A string is an action labeled from its name
+(`open-file` reads Open file), `"-"` a separator and `{ header = "…" }` a
+dim section title. An item object takes the fields of a
+[`menu`](../elements/lists.md#menu) row: `id` (the action), `label`,
+`icon`, `keys` (only shown; you bind them), `detail` (its tooltip here),
+`checked` for a check row, `radio` naming a group for a radio row,
+`disabled` (a string is the reason), `danger`, and `items` for a submenu.
+Choosing a row runs its `id` as a click does, without `mods`; the event of
+a check or radio row also carries `checked`, the row's new state.
+
+```lua
+p.actions = { menu = {
+	{ header = "deploy.log" },
+	{ id = "open", label = "Open", icon = "file", keys = "enter" },
+	{ id = "follow", label = "Follow output", checked = state.follow },
+	"-",
+	{ id = "sort=name", label = "By name", radio = "sort", checked = state.sort == "name" },
+	{ id = "sort=time", label = "By time", radio = "sort", checked = state.sort == "time" },
+	"-",
+	{ id = "export", label = "Export", icon = "export", items = { "export=json", "export=csv" } },
+	{ id = "trash", label = "Move to Trash", icon = "trash", danger = true, disabled = state.locked and "Locked" or false },
+} }
+-- choosing Follow output while it is checked sends:
+-- { ev = "action", id = "main.0.1", act = "follow", checked = false }
+```
 
 A block's `event(state, ev, cx)` receives `action`, `select`, `activate`,
 `change` and `toggle` events (and `focus` from editor nodes). A lens's `event` receives

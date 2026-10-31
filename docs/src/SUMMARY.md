@@ -35,11 +35,11 @@
   - [Layout](elements/layout.md)
   - [Text and Code](elements/text.md)
   - [Data](elements/data.md)
-  - [Lists, Tabs and Pickers](elements/lists.md)
+  - [Lists, Menus and Navigation](elements/lists.md)
   - [Progress and Motion](elements/motion.md)
   - [Inputs and Buttons](elements/input.md)
   - [Bars, Toasts and Overlays](elements/chrome.md)
-  - [Tool, Agent and Task Kinds](elements/work.md)
+  - [Agent, Chat and Task Kinds](elements/work.md)
   - [HTML Elements](elements/el.md)
 
 # Styles
