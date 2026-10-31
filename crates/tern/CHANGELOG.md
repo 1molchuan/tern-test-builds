@@ -71,6 +71,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Notices over an omp chat stay a small pill under the top bar instead of stretching down to the composer
+- omp chats show all fixed-width text in the terminal's font instead of mixing in a second one, such as for the context meter's numbers
 
 #### Plugins
 

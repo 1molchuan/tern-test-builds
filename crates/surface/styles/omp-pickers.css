@@ -229,7 +229,7 @@
 .pk-count {
 	flex: none;
 	margin-left: auto;
-	font: 11.5px var(--mono);
+	font: 11.5px var(--tv-font, var(--mono));
 	color: var(--t3);
 	font-variant-numeric: tabular-nums;
 }
@@ -394,7 +394,7 @@
 	text-overflow: ellipsis;
 }
 .pk-scope .meta {
-	font: 11.5px var(--mono);
+	font: 11.5px var(--tv-font, var(--mono));
 	color: var(--t4);
 	font-variant-numeric: tabular-nums;
 	gap: 6px;
@@ -540,7 +540,7 @@
 	background: var(--l1);
 }
 .pk-tab .n {
-	font: 11px var(--mono);
+	font: 11px var(--tv-font, var(--mono));
 	color: var(--t4);
 	font-variant-numeric: tabular-nums;
 }
@@ -703,7 +703,7 @@
 }
 .pk-gc {
 	flex: none;
-	font: 11px/1 var(--mono);
+	font: 11px/1 var(--tv-font, var(--mono));
 	color: var(--t4);
 	font-variant-numeric: tabular-nums;
 }
@@ -807,7 +807,7 @@
 	color: var(--t1);
 }
 .pk-label.mono {
-	font: 12.5px var(--mono);
+	font: 12.5px var(--tv-font, var(--mono));
 	letter-spacing: 0;
 }
 .pk-label .sf-t-dim {
@@ -957,7 +957,7 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	text-align: right;
-	font: 12px var(--mono);
+	font: 12px var(--tv-font, var(--mono));
 	color: var(--t2);
 	font-variant-numeric: tabular-nums;
 }
@@ -1130,7 +1130,7 @@
 	color: var(--t2);
 }
 .sf-picker.lay-timeline .pk-row[data-node='tool'] .pk-label {
-	font-family: var(--mono);
+	font-family: var(--tv-font, var(--mono));
 	font-size: 12px;
 }
 
@@ -1311,7 +1311,7 @@
 	height: 18px;
 }
 .pk-err .msg {
-	font: 12.5px/1.5 var(--mono);
+	font: 12.5px/1.5 var(--tv-font, var(--mono));
 	color: var(--t2);
 	white-space: pre-wrap;
 	user-select: text;
@@ -1378,7 +1378,7 @@
 	color: var(--t3);
 }
 .pk-pv-slot .sf-kv-v {
-	font-family: var(--mono);
+	font-family: var(--tv-font, var(--mono));
 	color: var(--t1);
 	text-align: right;
 }
@@ -1478,7 +1478,7 @@
 }
 .pk-strip-l .sf-t-code,
 .pk-strip-l .sf-t-mono {
-	font-family: var(--mono);
+	font-family: var(--tv-font, var(--mono));
 	color: var(--t1);
 }
 .pk-strip-chips {

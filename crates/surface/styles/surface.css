@@ -108,6 +108,10 @@
 	line-height: var(--sf-lh);
 	letter-spacing: 0;
 }
+/* the fence's head (language, copy, run) names the code below it in the same face */
+.sf-md .md .code-head {
+	font-family: var(--tv-font, var(--mono));
+}
 .sf-sans .sf-md .md pre code {
 	font-size: inherit;
 }
@@ -996,6 +1000,7 @@ mark.sf-mark {
 	place-items: center;
 	flex: none;
 	width: 16px;
+	font-family: var(--tv-font, var(--mono));
 	height: 16px;
 	color: currentColor;
 }

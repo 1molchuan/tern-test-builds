@@ -296,7 +296,7 @@
 	height: 12px;
 }
 [data-role='omp.app.git.count'] {
-	font: 500 11px/1 var(--mono);
+	font: 500 11px/1 var(--tv-font, var(--mono));
 	color: var(--t4);
 	font-variant-numeric: tabular-nums;
 }
@@ -365,7 +365,7 @@
 	padding-left: 122px;
 }
 .sf-item[data-role^='omp.app.git.file'] .sf-item-value {
-	font: 500 11px/1 var(--mono);
+	font: 500 11px/1 var(--tv-font, var(--mono));
 	color: var(--t4);
 }
 .sf-item[data-role^='omp.app.git.file'] .sf-item-hint .kbd {
@@ -373,7 +373,7 @@
 	height: 16px;
 	padding: 0 4px;
 	border-radius: 4px;
-	font: 600 10.5px/16px var(--mono);
+	font: 600 10.5px/16px var(--tv-font, var(--mono));
 	color: var(--tc);
 	background: rgb(from var(--tc) r g b/12%);
 	box-shadow: none;
@@ -670,7 +670,7 @@
 	}
 }
 [data-role='omp.setup.brand.name'] {
-	font: 600 15px/1 var(--mono);
+	font: 600 15px/1 var(--tv-font, var(--mono));
 	letter-spacing: -0.035em;
 	color: var(--t1);
 }

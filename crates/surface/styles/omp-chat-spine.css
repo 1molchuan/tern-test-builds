@@ -1229,7 +1229,7 @@
 	gap: 8px;
 }
 .sf-chat-spine [data-role='omp.welcome.wordmark'] {
-	font: 600 15px/28px var(--mono);
+	font: 600 15px/28px var(--tv-font, var(--mono));
 	letter-spacing: -0.02em;
 }
 .sf-chat-spine .sf-image[data-role='omp.welcome.logo'] {

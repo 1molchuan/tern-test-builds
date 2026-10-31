@@ -448,7 +448,7 @@
 		}
 	}
 	.sum {
-		font: 11.5px/1.3 var(--mono);
+		font: 11.5px/1.3 var(--tv-font, var(--mono));
 		color: var(--t3);
 		font-variant-numeric: tabular-nums;
 	}
@@ -889,7 +889,7 @@
 	}
 	[data-role='omp.job.widget.headline'] {
 		margin-left: auto;
-		font: 12px/1.35 var(--mono);
+		font: 12px/1.35 var(--tv-font, var(--mono));
 		font-variant-numeric: tabular-nums;
 	}
 }
@@ -911,7 +911,7 @@
 		flex: none;
 		min-width: calc(9 * var(--sf-cw, 7.2px));
 		white-space: nowrap;
-		font: 11px/1.35 var(--mono);
+		font: 11px/1.35 var(--tv-font, var(--mono));
 		font-variant-numeric: tabular-nums;
 		color: var(--t3);
 	}
@@ -927,13 +927,13 @@
 }
 .sf-row:is([data-role='omp.job.widget.bar'], [data-role='omp.job.widget.meter']) {
 	min-width: 0;
-	font: 11.5px/1.3 var(--mono);
+	font: 11.5px/1.3 var(--tv-font, var(--mono));
 	font-variant-numeric: tabular-nums;
 	color: var(--t3);
 }
 [data-role='omp.job.widget.stat'],
 [data-role='omp.job.widget.text'] {
-	font: 11.5px/1.35 var(--mono);
+	font: 11.5px/1.35 var(--tv-font, var(--mono));
 	font-variant-numeric: tabular-nums;
 	color: var(--t3);
 }
@@ -985,7 +985,7 @@
 	}
 	> :is([data-role='omp.job.tile.id'], .sf-elapsed) {
 		flex: none;
-		font: 11px/16px var(--mono);
+		font: 11px/16px var(--tv-font, var(--mono));
 		color: var(--t4);
 	}
 }
@@ -1018,7 +1018,7 @@
 		max-width: 0;
 		overflow: hidden;
 		opacity: 0;
-		font: 600 11px/16px var(--mono);
+		font: 600 11px/16px var(--tv-font, var(--mono));
 		font-variant-numeric: tabular-nums;
 		color: var(--mt);
 		white-space: nowrap;
@@ -1580,7 +1580,7 @@
 }
 [data-role='omp.usage.turn'] {
 	min-height: 20px;
-	font: 11.5px/20px var(--mono);
+	font: 11.5px/20px var(--tv-font, var(--mono));
 	color: var(--t4);
 	font-variant-numeric: tabular-nums;
 	white-space: pre;
@@ -1591,7 +1591,7 @@
 /* ---------- agent hub preview */
 [data-role='omp.hub.title'] {
 	gap: 8px;
-	font: 600 15px/1.3 var(--mono);
+	font: 600 15px/1.3 var(--tv-font, var(--mono));
 	color: var(--t1);
 }
 .sf-kv[data-role='omp.hub.kv'] {
@@ -1611,7 +1611,7 @@
 	white-space: nowrap;
 	> :first-child {
 		flex: none;
-		font-family: var(--mono);
+		font-family: var(--tv-font, var(--mono));
 		color: var(--t3);
 		font-variant-numeric: tabular-nums;
 	}
@@ -2307,7 +2307,7 @@
 		padding: 0 6px;
 		margin-right: 3px;
 		border-radius: 5px;
-		font: 500 11px/1 var(--mono);
+		font: 500 11px/1 var(--tv-font, var(--mono));
 		color: var(--t1);
 		background: var(--chip-bg, var(--l1));
 		box-shadow:
@@ -3220,7 +3220,7 @@
 		gap: 2px;
 		padding: 0 2px;
 		> .sf-text {
-			font: 11.5px/17px var(--mono);
+			font: 11.5px/17px var(--tv-font, var(--mono));
 			letter-spacing: 0;
 			color: var(--t3);
 		}
@@ -3526,7 +3526,7 @@
 		}
 		.sf-elapsed {
 			flex: none;
-			font: 12px var(--mono);
+			font: 12px var(--tv-font, var(--mono));
 			font-variant-numeric: tabular-nums;
 			color: var(--t2);
 		}

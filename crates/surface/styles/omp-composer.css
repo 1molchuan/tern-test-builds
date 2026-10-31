@@ -199,7 +199,7 @@
 [data-role='omp.composer.context'] :is(.sf-mt-lbl, .sf-mt-total) {
 	position: absolute;
 	top: -1px;
-	font: 500 10px/11px var(--mono);
+	font: 500 10px/11px var(--tv-font, var(--mono));
 	opacity: 0.45;
 	transition: opacity 0.18s var(--ease);
 }
@@ -285,7 +285,7 @@
 	margin-top: max(0px, calc((var(--sf-lh) - 20px) / 2));
 	padding: 0 8px;
 	border-radius: 999px;
-	font: 500 11.5px/1 var(--mono);
+	font: 500 11.5px/1 var(--tv-font, var(--mono));
 	color: var(--warn);
 	background: rgb(from var(--sf-warn) r g b/10%);
 	box-shadow: inset 0 0 0 1px rgb(from var(--sf-warn) r g b/22%);
@@ -335,7 +335,7 @@
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	font: 500 11.5px/1 var(--mono);
+	font: 500 11.5px/1 var(--tv-font, var(--mono));
 	color: var(--t2);
 	transition: color 0.15s var(--ease);
 }
@@ -356,7 +356,7 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	border-radius: 999px;
-	font: 550 11.5px/20px var(--mono);
+	font: 550 11.5px/20px var(--tv-font, var(--mono));
 	color: var(--warn);
 	background: rgb(from var(--sf-warn) r g b/10%);
 	box-shadow: inset 0 0 0 1px rgb(from var(--sf-warn) r g b/22%);
@@ -413,7 +413,7 @@
 .sf-col[data-role^='omp.editor'] .sf-ed-mode {
 	height: 20px;
 	margin-top: max(0px, calc((var(--sf-lh) - 20px) / 2));
-	font: 550 10.5px/1 var(--mono);
+	font: 550 10.5px/1 var(--tv-font, var(--mono));
 	letter-spacing: 0.02em;
 	/* one width for every mode: switching mode must not reflow the text */
 	min-width: 6.6ch;
@@ -1052,7 +1052,7 @@
 	color: var(--t4);
 }
 [data-role='omp.working'] .sf-elapsed {
-	font: 12px/26px var(--mono);
+	font: 12px/26px var(--tv-font, var(--mono));
 	font-variant-numeric: tabular-nums;
 	color: var(--t3);
 }
@@ -1101,7 +1101,7 @@
 	white-space: nowrap;
 	height: 16px;
 	padding: 0 6px;
-	font: 550 10.5px/1 var(--mono);
+	font: 550 10.5px/1 var(--tv-font, var(--mono));
 }
 [data-role='omp.queue.edit'] {
 	flex: none;
@@ -1139,7 +1139,7 @@
 	padding: 0 2px;
 	border-radius: 999px;
 	box-shadow: inset 0 0 0 1px var(--l2);
-	font: 500 11.5px/1 var(--mono);
+	font: 500 11.5px/1 var(--tv-font, var(--mono));
 	font-variant-numeric: tabular-nums;
 	color: var(--t2);
 	animation: omp-rise 0.28s var(--out) both;
@@ -1261,7 +1261,7 @@
 /* the name takes the room it needs (list.css: it shrinks only once the detail, basis 0, has
    given up its own): a fixed share cut long names while the row had room to spare */
 .sf-overlay[data-role='omp.autocomplete'] .sf-item-label {
-	font-family: var(--mono);
+	font-family: var(--tv-font, var(--mono));
 	color: var(--t1);
 }
 .sf-overlay[data-role='omp.autocomplete'] .sf-item-detail {
@@ -1270,7 +1270,7 @@
 	white-space: pre;
 }
 .sf-overlay[data-role='omp.autocomplete'] .sf-item-value {
-	font: 11.5px/1 var(--mono);
+	font: 11.5px/1 var(--tv-font, var(--mono));
 	color: var(--t4);
 }
 .sf-overlay[data-role='omp.autocomplete'] .sf-item.sel .sf-item-value {
@@ -1492,13 +1492,13 @@
 }
 .sf-mt-lbl {
 	flex: none;
-	font: 11.5px/1 var(--mono);
+	font: 11.5px/1 var(--tv-font, var(--mono));
 	font-variant-numeric: tabular-nums;
 	color: var(--t3);
 }
 .sf-mt-total {
 	flex: none;
-	font: 11.5px/1 var(--mono);
+	font: 11.5px/1 var(--tv-font, var(--mono));
 	font-variant-numeric: tabular-nums;
 	color: var(--t4);
 }
