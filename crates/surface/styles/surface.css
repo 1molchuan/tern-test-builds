@@ -993,6 +993,7 @@ mark.sf-mark {
 .sf-kbd .kbd {
 	height: 18px;
 	min-width: 18px;
+	font-family: var(--tv-font, var(--mono));
 	font-size: 10.5px;
 }
 .sf-icon {
@@ -1000,7 +1001,6 @@ mark.sf-mark {
 	place-items: center;
 	flex: none;
 	width: 16px;
-	font-family: var(--tv-font, var(--mono));
 	height: 16px;
 	color: currentColor;
 }
