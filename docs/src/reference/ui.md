@@ -210,7 +210,8 @@ tern.ui.stats: (items: { StatItem }) -> Node
 type StatItem = { label: Spans, value: Spans, sub: Spans?, tone: string?, title: string? }
 ```
 
-A well of stat tiles. Output `{k = "stats", p = {items}}`. See
+A flat strip of stat tiles, for directly under a page's head row (never in a
+card). Output `{k = "stats", p = {items}}`. See
 [`stats`](../elements/data.md#stats).
 
 ```lua

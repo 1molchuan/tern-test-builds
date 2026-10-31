@@ -168,11 +168,15 @@
 
 /* ---------- stats (kinds/stats.rs): a strip of tiles, label over a large tabular value and a sub
    line, drawn on whatever holds it (no box of its own, so never a card in a card): tiles at their
-   own width up to 280px from the start, a hairline between, wrapping rather than squeezing */
+   own width up to 280px from the start, a hairline between, wrapping rather than squeezing.
+   Every tile leads with its hairline and 16px; the strip starts 17px early and clips that off,
+   so each line's first tile (the first, and the first after a wrap) lines up with the text */
 .sf-stats {
 	display: flex;
 	flex-wrap: wrap;
 	row-gap: 12px;
+	margin-left: -17px;
+	clip-path: inset(0 0 0 17px);
 	font-family: var(--sans);
 	letter-spacing: -0.003em;
 }
@@ -185,10 +189,6 @@
 	gap: 2px;
 	padding: 0 28px 0 16px;
 	box-shadow: inset 1px 0 0 var(--l2);
-}
-.sf-stat:first-child {
-	padding-left: 0;
-	box-shadow: none;
 }
 .sf-stat-label,
 .sf-stat-sub {

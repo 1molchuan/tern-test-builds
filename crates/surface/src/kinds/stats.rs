@@ -1,10 +1,11 @@
-//! Stat tiles (`docs/src/elements/data.md`): `stats`, a well of tiles side
-//! by side, each a label over a large tabular value and an optional sub line.
+//! Stat tiles (`docs/src/elements/data.md`): `stats`, a flat strip of tiles
+//! side by side, each a label over a large tabular value and an optional sub
+//! line, with no box of its own.
 //!
 //! DOM: `div.sf-stats(role=list) > div.sf-stat[data-tone](role=listitem,
 //! title) > [div.sf-stat-label, div.sf-stat-value, div.sf-stat-sub]`; the
-//! sub line only when given. Tiles share the well's width and wrap to more
-//! rows when one would be narrower than 16ch (the sheet's flex basis).
+//! sub line only when given. Tiles take their own width (14ch to 280px, the
+//! sheet's) from the start, a hairline between, and wrap rather than squeeze.
 
 use serde_json::Value;
 use stencil_term::Node;

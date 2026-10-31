@@ -36,7 +36,7 @@ versions (`src/changelog.rs`).
 - **Buttons**: a `button` element in Tern's own look, with primary, quiet and danger variants, a small size for rows, keycaps for its shortcut, and busy, disabled and toggled states; all four SDKs
 - `open` in `tern browser` and `cx.browser:call` takes `how` (`beside`, `below` or `over`) to open the page in a split by the block, or in its place until the page closes, instead of a picture in picture
 - **Interactive tables**: table rows you select and double-click, a right-click menu per row, and cells with status dots, icons, badges, sparklines and small buttons; all four SDKs
-- **Stat tiles**: `stats` shows a view's headline numbers as a well of tiles
+- **Stat tiles**: `stats` shows a page's headline numbers as a flat strip of tiles under its head, a hairline between them
 - **Panel heads**: cards and sheets take an icon, a muted line and controls at the right of their head, sheets a footer bar for their buttons, and tabs come as a segmented control (`variant = "segmented"`)
 - **Sans views**: `font = "sans"` on a block, or `font: "sans"` when a program opens its view, draws it in the interface font, with ids, paths and numbers still mono
 - **Designing Views**: a new chapter of the plugin docs on building views that look like Tern's own without CSS

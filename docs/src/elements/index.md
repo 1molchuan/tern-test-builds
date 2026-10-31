@@ -74,7 +74,7 @@ these pages describe is in [Styling Views](../styles/index.md).
 | `rows` | [Text and Code](text.md#rows) | `node` | none | Pre-rendered ANSI rows (migration fallback) |
 | `math` | [Text and Code](text.md#math) | `node` | none | TeX math |
 | `kv` | [Data](data.md#kv) | `kv` | none | An aligned key/value list |
-| `stats` | [Data](data.md#stats) | `stats` | none | A well of stat tiles: label, value, sub line |
+| `stats` | [Data](data.md#stats) | `stats` | none | A flat strip of stat tiles: label, value, sub line |
 | `table` | [Data](data.md#table) | `table` | none | A table with priority-hidden columns, sortable headers, selectable or multi-picked rows with a selection bar, and text, badge, button, sparkline and meter cells |
 | `tree` | [Data](data.md#tree) | `tree`, `parse.json_tree` | none | A disclosure tree |
 | `json` | [Data](data.md#json) | `node` | none | A JSON value as a foldable tree |

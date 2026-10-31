@@ -12,7 +12,7 @@ for a file a message carries or a composer is about to send.
 | Kind | Builder | Draws |
 | --- | --- | --- |
 | [`kv`](#kv) | `tern.ui.kv(items)` | An aligned key/value grid, or one inline `k v · k v` line |
-| [`stats`](#stats) | `tern.ui.stats(items)` | A well of stat tiles: label, large value, sub line |
+| [`stats`](#stats) | `tern.ui.stats(items)` | A flat strip of stat tiles: label, large value, sub line |
 | [`table`](#table) | `tern.ui.table(cols, rows)` | A column grid that hides low-priority columns when narrow; sortable headers; selectable or multi-picked rows with a selection bar; text, badge, button, sparkline and meter cells |
 | [`tree`](#tree) | `tern.ui.tree(nodes)` | A disclosure tree with guides and turning chevrons |
 | [`json`](#json) | `tern.ui.node("json", { value = … })` | A JSON value as a foldable tree with one-line previews |
@@ -116,11 +116,12 @@ return line
 
 ## `stats`
 
-A well of stat tiles: the few numbers a view is about, each with a small label above a large value and an optional
-sub line under it. Tiles sit side by side and share the width equally, with a hairline between them; when a tile
-would get narrower than 16 characters the well wraps onto more rows. Put it at the top of the card it summarizes (a
-page-level summary in the page's head card), with four tiles at most; for more values use [`kv`](#kv) or a
-[`table`](#table).
+A flat strip of stat tiles: the few numbers a page is about, each with a small label above a large value and an
+optional sub line under it. The strip has no box of its own: it draws on whatever holds it, so it never looks like a
+card in a card. Tiles sit side by side from the start, each at its own width (14 characters to 280px), with a
+hairline between them; when they don't fit they wrap onto more rows rather than squeeze. Put it directly on the page,
+right under the head row, with four tiles at most, and never inside a card
+([Designing Views](../guides/design.md#page-structure)); for more values use [`kv`](#kv) or a [`table`](#table).
 
 **Build it:** `tern.ui.stats(items)` (see [UI Builders](../reference/ui.md#stats)), or
 `tern.ui.node("stats", { items = { { label = …, value = … } } })`.
@@ -141,7 +142,7 @@ page-level summary in the page's head card), with four tiles at most; for more v
 
 **Children:** none (ignored).
 
-**Events:** none of its own; `actions` work as on any node (on the whole well).
+**Events:** none of its own; `actions` work as on any node (on the whole strip).
 
 Copying the view writes the tiles on one line, `label: value (sub)` each, joined by `  ·  `.
 
@@ -160,15 +161,17 @@ Copying the view writes the tiles on one line, `label: value (sub)` each, joined
 
 | Target | Selector |
 | --- | --- |
-| The node (the well) | `.sf-stats` |
+| The node (the strip) | `.sf-stats` |
 | One tile | `.sf-stat` (inner, may change) |
 | Label / value / sub | `.sf-stat-label`, `.sf-stat-value`, `.sf-stat-sub` (inner, may change) |
 | A toned tile | `.sf-stat[data-tone]` (inner; its value takes `--tc`) |
 
-The well is `padding: 14px 0` with 12px corners, a faint ink wash (2.2% black in light, 3% white in dark) and an
-`--l1` hairline ring. Tiles take `padding: 0 18px` with an `--l1` hairline on their left. Labels and sub lines are
-`12px/16px` sans in `--t3` (labels at weight 500); values are `550 22px/30px` sans in `--t1` with tabular figures and
-`-0.02em` tracking.
+The strip is a wrapping flex row with no padding, background or ring, and `12px` between wrapped rows. Tiles are
+`min-width: 14ch`, `max-width: 280px`, `padding: 0 28px 0 16px` with an `--l2` hairline on their left. The strip
+starts 17px early (`margin-left: -17px`) and clips that off (`clip-path`), so the first tile of each row lines up
+with the text above it, without its hairline. Labels and sub lines are `12px/16px` sans in `--t3` (labels at
+weight 500), cut with an ellipsis; values are `550 22px/30px` sans in `--t1` with tabular figures and `-0.02em`
+tracking.
 
 ```lua
 local ui = tern.ui
@@ -182,9 +185,9 @@ return ui.stats({
 ```
 
 <figure class="tn-figure">
-<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-stats.light.png" srcset="../figures/elements-data-stats.light.png 2x" alt="A rounded well of four tiles divided by hairlines: Services 24 with 2 degraded under it, Error rate 0.42% in amber with last 15 min, p95 latency 182 ms, and Deploys today 7 with 1 rolled back; below, the same well at 300px wrapped into two rows">
-<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-stats.dark.png" srcset="../figures/elements-data-stats.dark.png 2x" alt="A rounded well of four tiles divided by hairlines: Services 24 with 2 degraded under it, Error rate 0.42% in amber with last 15 min, p95 latency 182 ms, and Deploys today 7 with 1 rolled back; below, the same well at 300px wrapped into two rows">
-<figcaption>The well at 560px and at 300px, where tiles narrower than 16 characters wrap.</figcaption>
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-stats.light.png" srcset="../figures/elements-data-stats.light.png 2x" alt="A flat strip of four tiles divided by hairlines on the page: Services 24 with 2 degraded under it, Error rate 0.42% in amber with last 15 min, p95 latency 182 ms, and Deploys today 7 with 1 rolled back; below, the same strip at 300px wrapped into two rows, each starting flush">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-stats.dark.png" srcset="../figures/elements-data-stats.dark.png 2x" alt="A flat strip of four tiles divided by hairlines on the page: Services 24 with 2 degraded under it, Error rate 0.42% in amber with last 15 min, p95 latency 182 ms, and Deploys today 7 with 1 rolled back; below, the same strip at 300px wrapped into two rows, each starting flush">
+<figcaption>The strip at 560px and at 300px, where the tiles that don't fit wrap to a second row.</figcaption>
 </figure>
 
 ## `table`
