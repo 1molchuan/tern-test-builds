@@ -696,6 +696,13 @@ impl Host {
 		true
 	}
 
+	/// Whether a web view takes stills of its page
+	/// ([`webview_snapshot`](Self::webview_snapshot) answers): yes.
+	#[cfg(feature = "webview")]
+	pub const fn webview_stills(&self) -> bool {
+		true
+	}
+
 	/// When the event being delivered happened (seconds on
 	/// [`now`](Self::now)'s clock): the `timestamp` of its touch, of its
 	/// coalesced touch sample (each pointer move of a coalesced batch has its

@@ -224,9 +224,11 @@ pub struct Views {
 impl Views {
 	/// Brings the host's web views in step with `doc`'s slots, geometry
 	/// aside ([`Self::stage`]): creates views once a slot has an address
-	/// (hidden until the next frame places them), loads re-pointed
-	/// addresses, passes on history, focus, snapshot and Web Inspector
-	/// requests ([`Self::take_inspectors`]), destroys the views of slots
+	/// (hidden until the next frame places them; the slot says whether its
+	/// view takes stills, [`WebSlot::stills`](crate::WebSlot::stills)),
+	/// loads re-pointed addresses, passes on history, focus, snapshot and
+	/// Web Inspector requests ([`Self::take_inspectors`]), destroys the
+	/// views of slots
 	/// that went and makes a view again, at its slot's address, when its
 	/// slot's store changed (calls awaited from the old one go unanswered:
 	/// [`Self::take_orphans`]), then asks the host to erase the stores the
@@ -357,6 +359,7 @@ impl Views {
 						freeze: false,
 						stand_in: None,
 					});
+					doc.set_web_stills(node, host.webview_stills());
 					placing = true;
 				},
 			}

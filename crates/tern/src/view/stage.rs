@@ -645,6 +645,11 @@ impl Stage {
 			.filter_map(|v| Some((v.id, v.body.web()?)))
 	}
 
+	/// Every browser block's view.
+	pub fn webs_mut(&mut self) -> impl Iterator<Item = &mut BrowserView> {
+		self.panes.iter_mut().filter_map(|v| v.body.web_mut())
+	}
+
 	/// File block `id`'s view.
 	pub fn file(&self, id: u64) -> Option<&FileView> {
 		self

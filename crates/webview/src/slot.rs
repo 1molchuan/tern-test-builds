@@ -233,6 +233,11 @@ pub struct WebSlot {
 	/// web views cannot be): it hides the view and delivers fresh stills
 	/// ([`WebEvent::Snapshot`]) while this lasts.
 	pub stand_in:  bool,
+	/// Its native view takes stills of the page: [`WebDocument::web_snapshot`]
+	/// answers, unless the capture fails (set by the window's driver as it
+	/// makes the view, on hosts that take them; never headless or on the
+	/// web).
+	pub stills:    bool,
 	/// The latest still of the page ([`WebEvent::Snapshot`]): its image and
 	/// device pixel size. The slot owns it: the next still, removing the
 	/// slot or [`WebDocument::release_web_still`] removes the image.
@@ -274,6 +279,7 @@ impl WebSlot {
 			hidden: false,
 			frozen: false,
 			stand_in: false,
+			stills: false,
 			still: None,
 			focused: false,
 			profile: WebProfile::Default,
@@ -410,6 +416,10 @@ pub trait WebDocument {
 	/// fresh ([`WebSlot::stand_in`]); its element repaints.
 	fn set_web_stand_in(&mut self, node: NodeId, stand_in: bool);
 
+	/// Marks element `node`'s page as one whose native view takes stills
+	/// ([`WebSlot::stills`]): the window's driver, as it makes the view.
+	fn set_web_stills(&mut self, node: NodeId, stills: bool);
+
 	/// Asks element `node`'s web view for a still of its page, delivered as
 	/// [`WebEvent::Snapshot`] (ignored without one; hosts that cannot take
 	/// one never answer).
@@ -545,6 +555,12 @@ impl WebDocument for Document {
 		{
 			slot.stand_in = stand_in;
 			self.mark_paint(node);
+		}
+	}
+
+	fn set_web_stills(&mut self, node: NodeId, stills: bool) {
+		if let Some(slot) = slot_mut(self, node) {
+			slot.stills = stills;
 		}
 	}
 

@@ -934,6 +934,14 @@ impl Host {
 		self.win.webview_alpha()
 	}
 
+	/// Whether a web view takes stills of its page
+	/// ([`webview_snapshot`](Self::webview_snapshot) answers): yes, once
+	/// the page drew its first frame.
+	#[cfg(feature = "webview")]
+	pub const fn webview_stills(&self) -> bool {
+		true
+	}
+
 	/// Host time ([`now`](Self::now)'s clock) of the scroll being
 	/// dispatched, from the server's timestamp; `None` for other input,
 	/// which carries the document clock.

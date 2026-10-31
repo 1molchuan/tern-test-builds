@@ -212,6 +212,18 @@
 	inset: 0;
 	pointer-events: none;
 }
+/* a covered page's still, blurred (BrowserView::cover): .veiled on the root blurs it in; it comes back into focus in 0.16s (UNCOVER_MS) before the page shows again */
+.kit-web-veil {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+	transition: backdrop-filter 0.16s var(--out);
+	.kit-web.veiled & {
+		-webkit-backdrop-filter: blur(12px);
+		backdrop-filter: blur(12px);
+		transition-duration: 0.24s;
+	}
+}
 .kit-web-card {
 	display: flex;
 	flex-direction: column;

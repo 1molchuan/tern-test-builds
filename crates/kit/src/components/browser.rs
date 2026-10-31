@@ -40,6 +40,14 @@
 //! of the view (a thumbnail) waits for it, since the native page never
 //! shows in one.
 //!
+//! The native view draws above the document, so the app's overlays (menus,
+//! dialogs) would show under it: [`BrowserView::cover`] keeps it out of
+//! sight while one covers the page, the page area drawing its still
+//! blurred (`.veiled`: `.kit-web-veil`'s backdrop blur over
+//! `.kit-web-snap`). The page keeps showing until a fresh still arrives,
+//! so the blur starts from the page as it last showed, and comes back
+//! into focus before the page shows again once uncovered.
+//!
 //! Where typed text may go is the host's [`BrowserPolicy`]
 //! ([`BrowserHost::policy`]): a search engine and a suggestion service, or
 //! (the default) neither, so the field loads addresses only. The address
@@ -70,7 +78,8 @@
 //! elsewhere (to persist it, or show it in several windows) and shows with
 //! [`BrowserView::show`] after applying the reports itself. Policy stays
 //! with the app: a web view draws above everything the document draws, so
-//! the app hides it while its overlays cover the page
+//! the app covers it while its overlays draw over the page
+//! ([`BrowserView::cover`]), hides it where it must not show at all
 //! ([`Document::set_web_hidden`](stencil_webview::WebDocument::set_web_hidden)
 //! on [`BrowserView::page`]) and says when the page should have keyboard focus
 //! ([`Document::web_focus`](stencil_webview::WebDocument::web_focus)). The page
@@ -126,6 +135,13 @@ const BLANK: &str = "New page";
 /// How long a thawed view keeps its still under the native view (ms): one
 /// 60 Hz refresh, so the still goes the frame after the page shows again.
 const RELEASE_MS: f64 = 1000.0 / 60.0;
+/// How long a covered page keeps showing while its still is on the way
+/// ([`BrowserView::cover`], ms): past it the card shows until one arrives.
+const COVER_WAIT_MS: f64 = 150.0;
+/// How long an uncovered page's still takes to come back into focus before
+/// the page shows again ([`BrowserView::cover`], ms): `.kit-web-veil`'s
+/// `backdrop-filter` transition (styles/browser.css).
+const UNCOVER_MS: f64 = 160.0;
 /// The predicted searches the address field lists at most.
 const PREDICTIONS: usize = 8;
 
@@ -458,8 +474,9 @@ pub trait BrowserHost: HasUi + Sized + 'static {
 	fn profile_menu(&mut self, _id: u64, _chip: NodeId) {}
 
 	/// A still of view `id`'s page arrived ([`stencil_webview::WebSlot::still`],
-	/// asked for by [`BrowserView::prepare`] or [`BrowserView::freeze`]); a
-	/// frozen view's page area draws it from its next paint. Nothing by
+	/// asked for by [`BrowserView::prepare`], [`BrowserView::freeze`] or
+	/// [`BrowserView::cover`]); a frozen or covered view's page area draws it
+	/// from its next paint. Nothing by
 	/// default; a host capturing the view (a thumbnail of it) captures it
 	/// now.
 	fn page_still(&mut self, _id: u64) {}
@@ -550,11 +567,29 @@ pub struct BrowserView {
 	id:        u64,
 	/// Frozen ([`BrowserView::freeze`]).
 	frozen:    bool,
+	/// Where covering the page is ([`BrowserView::cover`]).
+	veil:      Veil,
 	/// A claimed three-finger swipe moves over it ([`swipe`]): its end is
 	/// no discrete swipe.
 	fingers:   bool,
 	/// The page shown.
 	page:      Page,
+}
+
+/// Where covering a view's page is ([`BrowserView::cover`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Veil {
+	/// Not covered.
+	Off,
+	/// Covered since this document time: the page shows until its still
+	/// arrives, at most [`COVER_WAIT_MS`].
+	Waiting(f64),
+	/// Covered: the native view is out of sight and the page area draws
+	/// the still, blurred.
+	On,
+	/// Uncovered at this document time: the still comes back into focus
+	/// ([`UNCOVER_MS`]) before the page shows again.
+	Lifting(f64),
 }
 
 impl BrowserView {
@@ -570,8 +605,11 @@ impl BrowserView {
 	/// open in the default browser `</div><div class="kit-web-page">` (the
 	/// web view's element) holding the card
 	/// (`.kit-web-card`: icon, `.kit-web-t` title, `.kit-web-u` address,
-	/// `.kit-web-note`) `</div><div class="kit-web-prog"/></div>`; `.failed`
-	/// on the root after a failure, `.on` on the loading bar while loading.
+	/// `.kit-web-note`), then `.kit-web-snap` (where a still of the page
+	/// draws) and `.kit-web-veil` (blurring it) `</div><div
+	/// class="kit-web-prog"/></div>`; `.failed` on the root after a failure,
+	/// `.frozen` while frozen, `.veiled` while covered over a still, `.on` on
+	/// the loading bar while loading.
 	/// Between the toolbar and the page, `.kit-web-key` (`role="status"`,
 	/// `hidden` unless [`Page::security_key`]) says the page asked for a
 	/// security key the engine refused, with `button.kit-web-key-open`
@@ -650,6 +688,7 @@ impl BrowserView {
 						<div ref=note class="kit-web-note"/>
 					</div>
 					<div ref=snap class="kit-web-snap" aria-hidden="true"/>
+					<div class="kit-web-veil" aria-hidden="true"/>
 				</div>
 				<div ref=loading class="kit-web-prog"/>
 			</div>
@@ -682,6 +721,7 @@ impl BrowserView {
 			pick: None,
 			id,
 			frozen: false,
+			veil: Veil::Off,
 			fingers: false,
 			page,
 		};
@@ -776,29 +816,128 @@ impl BrowserView {
 		ui.mark_paint(self.snap);
 	}
 
-	/// Shows the native view again (in the next frame) and drops the still
-	/// the frame after, once the page covers it. Does nothing unless frozen.
+	/// Shows the native view again (in the next frame, unless
+	/// [`Self::cover`] keeps it out of sight) and drops the still the frame
+	/// after, once the page covers it. Does nothing unless frozen.
 	pub fn thaw<A: BrowserHost>(&mut self, ui: &mut Ui<A>) {
 		if !self.frozen {
 			return;
 		}
 		self.frozen = false;
-		ui.set_web_frozen(self.page_el, false);
 		ui.remove_class(self.root, "frozen");
-		let id = self.id;
-		ui.after(RELEASE_MS, move |app: &mut A| {
-			if let Some(BrowserMut { ui, view }) = app.browser(id)
-				&& !view.frozen
-			{
-				ui.release_web_still(view.page_el);
-				ui.mark_paint(view.snap);
-			}
-		});
+		self.settle(ui);
 	}
 
 	/// Whether the view is frozen ([`Self::freeze`]).
 	pub const fn frozen(&self) -> bool {
 		self.frozen
+	}
+
+	/// Covers the page while `covered`: the app's overlays draw over it,
+	/// where the native view would show above them. The native view stays
+	/// live out of sight and the page area draws the page's still, blurring
+	/// in (`.veiled`). A shown page whose view takes stills
+	/// ([`stencil_webview::WebSlot::stills`]) keeps showing until a fresh
+	/// one arrives (at most [`COVER_WAIT_MS`]), so the blur starts from the
+	/// page as it last showed; without a still the card shows, sharp.
+	/// Uncovered, the still comes back into focus before the page shows
+	/// again. Asking for what it is already does nothing, so the app may
+	/// call it on every turn.
+	pub fn cover<A: BrowserHost>(&mut self, ui: &mut Ui<A>, covered: bool) {
+		match (covered, self.veil) {
+			(true, Veil::Off) => {
+				let shown = ui.rect_now(self.page_el);
+				let wait = !self.frozen
+					&& shown.w > 0.0
+					&& shown.h > 0.0
+					&& ui.web_slot(self.page_el).is_some_and(|s| s.stills);
+				if !wait {
+					self.veil_on(ui);
+					return;
+				}
+				let at = ui.now;
+				self.veil = Veil::Waiting(at);
+				ui.web_snapshot(self.page_el);
+				let id = self.id;
+				ui.after(COVER_WAIT_MS, move |app: &mut A| {
+					if let Some(BrowserMut { ui, view }) = app.browser(id)
+						&& view.veil == Veil::Waiting(at)
+					{
+						view.veil_on(ui);
+					}
+				});
+			},
+			(true, Veil::Lifting(_)) => self.veil_on(ui),
+			(false, Veil::Waiting(_)) => self.veil = Veil::Off,
+			// Nothing blurred: the page shows again at once.
+			(false, Veil::On) if !ui.has_class(self.root, "veiled") => {
+				self.veil = Veil::Off;
+				self.settle(ui);
+			},
+			(false, Veil::On) => {
+				let at = ui.now;
+				self.veil = Veil::Lifting(at);
+				ui.remove_class(self.root, "veiled");
+				let id = self.id;
+				ui.after(UNCOVER_MS, move |app: &mut A| {
+					if let Some(BrowserMut { ui, view }) = app.browser(id)
+						&& view.veil == Veil::Lifting(at)
+					{
+						view.veil = Veil::Off;
+						view.settle(ui);
+					}
+				});
+			},
+			_ => {},
+		}
+	}
+
+	/// Whether the app covers the page ([`Self::cover`]): its overlays draw
+	/// over it.
+	pub const fn covered(&self) -> bool {
+		matches!(self.veil, Veil::Waiting(_) | Veil::On)
+	}
+
+	/// Puts the native view out of sight and the still, blurred, in its
+	/// place.
+	fn veil_on<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		self.veil = Veil::On;
+		ui.set_web_frozen(self.page_el, true);
+		self.blur(ui);
+		ui.mark_paint(self.snap);
+	}
+
+	/// Blurs the page area (`.veiled`) while covered over a still: a page
+	/// whose still has not arrived shows its card, sharp, and blurs in from
+	/// the still once it does.
+	fn blur<A: 'static>(&self, ui: &mut Ui<A>) {
+		let still = ui.web_slot(self.page_el).is_some_and(|s| s.still.is_some());
+		ui.toggle_class(self.root, "veiled", self.veil == Veil::On && still);
+	}
+
+	/// Whether the native view stays out of sight with the still in its
+	/// place: frozen, or covered.
+	const fn stilled(&self) -> bool {
+		self.frozen || matches!(self.veil, Veil::On | Veil::Lifting(_))
+	}
+
+	/// Shows the native view again (in the next frame) unless it is still
+	/// out of sight for a freeze or a cover, and drops the still the frame
+	/// after, once the page covers it.
+	fn settle<A: BrowserHost>(&self, ui: &mut Ui<A>) {
+		if self.stilled() {
+			return;
+		}
+		ui.set_web_frozen(self.page_el, false);
+		let id = self.id;
+		ui.after(RELEASE_MS, move |app: &mut A| {
+			if let Some(BrowserMut { ui, view }) = app.browser(id)
+				&& !view.stilled()
+			{
+				ui.release_web_still(view.page_el);
+				ui.mark_paint(view.snap);
+			}
+		});
 	}
 
 	/// Gives the address field keyboard focus with its text selected (the
@@ -941,8 +1080,9 @@ impl BrowserView {
 }
 
 /// Draws the still of `page`'s web view ([`stencil_webview::WebSlot::still`])
-/// while the view is frozen or a still stands in for it: anchored at the
-/// top-left, scaled to cover the box (the page area clips it).
+/// while the view is frozen or covered, or a still stands in for it:
+/// anchored at the top-left, scaled to cover the box (the page area clips
+/// it).
 fn still_painter(page: NodeId) -> Painter {
 	Rc::new(move |cx: &mut PaintCx<'_>| {
 		let Some(slot) = cx.doc.web_slot(page) else {
@@ -1192,9 +1332,16 @@ fn reported<A: BrowserHost>(app: &mut A, id: u64, ev: &Event) {
 		WebEvent::NewWindow(url) => app.new_window(id, url),
 		WebEvent::Inspector(inspector) => app.inspector(id, inspector),
 		// The slot keeps it; the still draws once the page area repaints.
+		// The one a covered page waits for puts the page out of sight; one
+		// arriving past the wait replaces the card and blurs in from sharp.
 		WebEvent::Snapshot { .. } => {
 			if let Some(BrowserMut { ui, view }) = app.browser(id) {
-				ui.mark_paint(view.snap);
+				if matches!(view.veil, Veil::Waiting(_)) {
+					view.veil_on(ui);
+				} else {
+					view.blur(ui);
+					ui.mark_paint(view.snap);
+				}
 			}
 			app.page_still(id);
 		},
@@ -1659,5 +1806,110 @@ mod tests {
 		page.navigate("https://example.com");
 		assert_eq!(page.url, "https://example.com");
 		assert!(page.back, "history stays");
+	}
+
+	/// Advances the document to `ms` and runs the timers due.
+	fn tick(app: &mut App, ms: f64) {
+		app.ui.update(ms);
+		stencil_ui::run_callbacks(app);
+	}
+
+	/// The app's view's page element, its native view taking stills when
+	/// `stills`.
+	fn page_el(app: &mut App, stills: bool) -> NodeId {
+		let page = app.view.as_ref().expect("the view").page_el;
+		app.ui.set_web_stills(page, stills);
+		page
+	}
+
+	/// Covers or uncovers the app's view.
+	fn cover(app: &mut App, covered: bool) {
+		let App { ui, view, .. } = app;
+		view.as_mut().expect("the view").cover(ui, covered);
+	}
+
+	/// The page's still arrives.
+	fn still(app: &mut App, page: NodeId) {
+		let key = app.ui.add_image(gfx::ImageData {
+			width:  4,
+			height: 4,
+			format: gfx::ImageFormat::Rgba8Premul,
+			bytes:  vec![255; 64],
+		});
+		stencil_webview::deliver(app, |a| &mut a.ui, page, WebEvent::Snapshot { key, size: [4, 4] });
+	}
+
+	/// Whether the native view is out of sight (the page area drawing what
+	/// it has instead) and whether the page area is blurred.
+	fn veiled(app: &App, page: NodeId) -> (bool, bool) {
+		let root = app.view.as_ref().expect("the view").root;
+		let frozen = app.ui.web_slot(page).is_some_and(|s| s.frozen);
+		(frozen, app.ui.has_class(root, "veiled"))
+	}
+
+	#[test]
+	fn a_covered_page_shows_until_its_still_arrives_and_comes_back_after_the_blur() {
+		let mut app = app("https://a.dev/");
+		let page = page_el(&mut app, true);
+		cover(&mut app, true);
+		assert_eq!(veiled(&app, page), (false, false), "the page shows while its still comes");
+		assert!(app.ui.take_web_requests(page).snapshot);
+		tick(&mut app, 50.0);
+		still(&mut app, page);
+		assert_eq!(veiled(&app, page), (true, true), "the still, blurred, takes its place");
+		tick(&mut app, 1000.0);
+		assert_eq!(veiled(&app, page), (true, true), "the wait's end changes nothing");
+
+		cover(&mut app, false);
+		assert_eq!(veiled(&app, page), (true, false), "the still comes back into focus first");
+		tick(&mut app, 1000.0 + UNCOVER_MS);
+		assert_eq!(veiled(&app, page), (false, false), "then the page shows");
+		tick(&mut app, 1000.0 + UNCOVER_MS + RELEASE_MS);
+		assert!(app.ui.web_slot(page).is_some_and(|s| s.still.is_none()), "the still goes");
+	}
+
+	#[test]
+	fn a_still_late_past_the_wait_blurs_over_the_card_it_replaces() {
+		let mut app = app("https://a.dev/");
+		let page = page_el(&mut app, true);
+		cover(&mut app, true);
+		tick(&mut app, COVER_WAIT_MS);
+		assert_eq!(veiled(&app, page), (true, false), "the card shows, sharp");
+		still(&mut app, page);
+		assert_eq!(veiled(&app, page), (true, true));
+	}
+
+	#[test]
+	fn without_stills_a_covered_page_hides_at_once_and_returns_at_once() {
+		let mut app = app("https://a.dev/");
+		let page = page_el(&mut app, false);
+		cover(&mut app, true);
+		assert_eq!(veiled(&app, page), (true, false));
+		assert!(!app.ui.take_web_requests(page).snapshot, "no still to wait for");
+		cover(&mut app, false);
+		assert_eq!(veiled(&app, page), (false, false), "nothing blurred to bring back");
+	}
+
+	#[test]
+	fn a_freeze_and_a_cover_keep_the_page_out_of_sight_until_both_end() {
+		let mut app = app("https://a.dev/");
+		let page = page_el(&mut app, true);
+		{
+			let App { ui, view, .. } = &mut app;
+			view.as_mut().expect("the view").freeze(ui);
+		}
+		still(&mut app, page);
+		cover(&mut app, true);
+		assert_eq!(veiled(&app, page), (true, true), "a frozen page's still blurs at once");
+		{
+			let App { ui, view, .. } = &mut app;
+			view.as_mut().expect("the view").thaw(ui);
+		}
+		tick(&mut app, 100.0);
+		assert_eq!(veiled(&app, page), (true, true), "still covered");
+		assert!(app.ui.web_slot(page).is_some_and(|s| s.still.is_some()), "its still stays");
+		cover(&mut app, false);
+		tick(&mut app, 100.0 + UNCOVER_MS);
+		assert_eq!(veiled(&app, page), (false, false));
 	}
 }

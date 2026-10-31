@@ -47,6 +47,7 @@ versions (`src/changelog.rs`).
 - **Smoother animations**: spinners, shimmers, rings and other moving indicators run at your display's full rate again, and pulses and fades do too while plugged in; on battery or in Low Power Mode (battery saver on Windows), pulses and fades update less often to save power
 - Surface menu output now includes optional item identification for row-scoped interactions
 - Updated button component styling to apply consistently across both `.sf-row` and `.sf-button` elements
+- Browser blocks no longer go blank under a right-click menu, the palette or a dialog, or while you drag a pane: the page stays in view, softly blurred, and sharpens again as it closes
 
 #### Plugins
 

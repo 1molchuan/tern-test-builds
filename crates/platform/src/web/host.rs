@@ -485,6 +485,13 @@ impl Host {
 		true
 	}
 
+	/// Whether a web view takes stills of its page: no (a frame's pixels
+	/// are not the page's to read).
+	#[cfg(feature = "webview")]
+	pub const fn webview_stills(&self) -> bool {
+		false
+	}
+
 	/// The `timeStamp` of the DOM event being handled (seconds on
 	/// [`now`](Self::now)'s clock), `None` outside one.
 	pub fn event_time(&self) -> Option<f64> {

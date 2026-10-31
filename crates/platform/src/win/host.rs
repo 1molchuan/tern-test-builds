@@ -920,6 +920,13 @@ impl Host {
 		false
 	}
 
+	/// Whether a web view takes stills of its page
+	/// ([`webview_snapshot`](Self::webview_snapshot) answers): yes.
+	#[cfg(feature = "webview")]
+	pub const fn webview_stills(&self) -> bool {
+		true
+	}
+
 	/// The time of the input message being handled (seconds on
 	/// [`now`](Self::now)'s clock): `GetMessageTime`, aged against the tick
 	/// count.

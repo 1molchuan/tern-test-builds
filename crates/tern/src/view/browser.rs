@@ -437,10 +437,9 @@ pub fn focused(app: &Tern) -> bool {
 
 /// Whether one of Tern's overlays covers the stage, where web views (which
 /// draw above the document) must not show.
-fn covered(app: &Tern) -> bool {
+const fn covered(app: &Tern) -> bool {
 	super::palette::is_open(app)
 		|| super::menus::is_open(app)
-		|| super::peek::is_open(app)
 		|| super::picker::is_open(app)
 		|| super::theme_picker::is_open(app)
 		|| super::inbox::is_open(app)
@@ -452,7 +451,13 @@ fn covered(app: &Tern) -> bool {
 		|| git_covers(app)
 		|| sheet_covers(app)
 		|| app.pane_drag.dragging().is_some()
-		|| app.ui.effect_playing().is_some()
+}
+
+/// Whether the stage shows where web views must not: the tab peek or
+/// Mission Control pushes it aside (their thumbnails draw its pages'
+/// stills, as they showed), or a screen transition plays over the window.
+fn away(app: &Tern) -> bool {
+	super::peek::is_open(app) || app.ui.effect_playing().is_some()
 }
 
 /// Whether a git form dialog or commit peek is open.
@@ -476,31 +481,37 @@ const fn sheet_covers(_: &Tern) -> bool {
 /// Applies Tern's policy to the web views on the stage before the window
 /// syncs them.
 ///
-/// Every one (browser pages, files in the platform's reader, notebooks'
-/// interactive outputs) hides while an overlay covers the stage, or another
-/// tab shows, except pages scripts drive, which stay live out of sight
+/// While an overlay covers the stage, browser pages show their last frame,
+/// blurred ([`BrowserView::cover`]), and the other web views (files in the
+/// platform's reader, notebooks' interactive outputs) hide. Every one hides
+/// while the stage is away or another tab shows, except pages scripts
+/// drive, which stay live out of sight
 /// ([`super::automation::keep_live`]). Keyboard focus goes to the focused
 /// browser block's page unless its address field holds it, else back to
 /// the document. Browser pages zoom by the font size's `--tn-zoom` times
 /// the block's own page zoom.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("browser_sync").entered();
-	let covered = covered(app);
+	let (covered, away) = (covered(app), away(app));
 	let focus = app.session.focus_id();
 	let zoom = super::zoom::factor(app);
 	let Tern { ui, stage, session, .. } = app;
 	let root = stage.root();
+	for view in stage.webs_mut() {
+		view.cover(ui, covered && !away);
+	}
 	for i in 0..ui.native_slots().len() {
 		let page = ui.native_slots()[i].node;
 		if ui.web_slot(page).is_none() {
 			continue;
 		}
 		if ui.ancestors(page).any(|a| a == root) {
-			ui.set_web_hidden(page, covered);
+			let browser = stage.webs().any(|(_, view)| view.page() == page);
+			ui.set_web_hidden(page, away || (covered && !browser));
 		}
 	}
 	for (id, view) in stage.webs() {
-		let want = !covered && focus == Some(id) && ui.focused() != Some(view.field());
+		let want = !covered && !away && focus == Some(id) && ui.focused() != Some(view.field());
 		ui.web_focus(view.page(), want);
 		let own = session
 			.pane(id)
@@ -514,6 +525,7 @@ pub fn sync(app: &mut Tern) {
 	for (id, view) in stage.files() {
 		if let Some(external) = view.external() {
 			let want = !covered
+				&& !away
 				&& focus == Some(id)
 				&& view.mode() == stencil_code::Mode::External
 				&& !view.editing_location(ui);
@@ -610,13 +622,15 @@ mod tests {
 		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
 		let id = app.session.new_browser("https://example.com/", Where::Tab);
 		app.render();
-		let hidden = |app: &mut Tern| {
+		// Hidden, or frozen with its still drawn in its place.
+		let out_of_sight = |app: &mut Tern| {
 			sync(app);
 			let page = app.stage.web(id).expect("the block's view").page();
-			app.ui.web_slot(page).expect("its web view").hidden
+			let slot = app.ui.web_slot(page).expect("its web view");
+			slot.hidden || slot.frozen
 		};
-		assert!(!hidden(&mut app), "the page shows");
+		assert!(!out_of_sight(&mut app), "the page shows");
 		super::super::pair::open(&mut app);
-		assert!(hidden(&mut app), "the page, drawn above the document, would cut the sheet");
+		assert!(out_of_sight(&mut app), "the page, drawn above the document, would cut the sheet");
 	}
 }

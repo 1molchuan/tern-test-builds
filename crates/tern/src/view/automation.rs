@@ -1108,14 +1108,14 @@ fn blocks(app: &Tern) -> Json {
 		.stage
 		.webs()
 		.filter(|&(block, _)| hosts::host_of(block) == LOCAL)
-		.filter_map(|(block, view)| {
+		.filter_map(|(block, _)| {
 			let page = app.session.pane(block)?.page()?;
 			Some(json!({
 				"block": block,
 				"url": shown_url(page),
 				"title": page.title,
 				"owner": app.session.pip(block).map(|p| p.owner),
-				"shown": shown(app, &visible, block, view.page()),
+				"shown": shown(app, &visible, block),
 				"driven": app.automation.drives(block),
 			}))
 		})
@@ -1123,12 +1123,14 @@ fn blocks(app: &Tern) -> Json {
 	json!({ "blocks": blocks })
 }
 
-/// Whether block `block`'s page (element `node`) is on screen: among the
-/// `visible` blocks of the tab shown or a picture in picture shown there (an
-/// agent's from another tab too), and no overlay hides it.
-fn shown(app: &Tern, visible: &[u64], block: u64, node: NodeId) -> bool {
+/// Whether block `block`'s page is on screen: among the `visible` blocks of
+/// the tab shown or a picture in picture shown there (an agent's from
+/// another tab too), and no overlay hides or covers it.
+fn shown(app: &Tern, visible: &[u64], block: u64) -> bool {
 	(visible.contains(&block) || app.pip.on_screen(block))
-		&& app.ui.web_slot(node).is_some_and(|s| !s.hidden)
+		&& app.stage.web(block).is_some_and(|view| {
+			!view.covered() && app.ui.web_slot(view.page()).is_some_and(|s| !s.hidden)
+		})
 }
 
 /// The address `page` shows (`about:blank` while blank).
@@ -1224,7 +1226,7 @@ fn state(app: &mut Tern, block: u64, node: NodeId) -> Json {
 		});
 	let (width, height) = (f64::from(w), f64::from(h));
 	let visible = app.session.tab().map_or_default(|t| t.visible());
-	let shown = shown(app, &visible, block, node);
+	let shown = shown(app, &visible, block);
 	let focused = app.ui.web_slot(node).is_some_and(|s| s.focused);
 	let Some(page) = app.session.pane(block).and_then(Pane::page) else {
 		return json!({});

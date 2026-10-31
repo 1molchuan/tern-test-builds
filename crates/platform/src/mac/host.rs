@@ -1119,6 +1119,13 @@ impl Host {
 		true
 	}
 
+	/// Whether a web view takes stills of its page
+	/// ([`webview_snapshot`](Self::webview_snapshot) answers): yes.
+	#[cfg(feature = "webview")]
+	pub const fn webview_stills(&self) -> bool {
+		true
+	}
+
 	/// The timestamp of the input event being delivered (seconds on
 	/// [`now`](Self::now)'s clock: `NSEvent.timestamp`), `None` outside one.
 	pub fn event_time(&self) -> Option<f64> {

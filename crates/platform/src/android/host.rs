@@ -717,6 +717,12 @@ impl Host {
 		false
 	}
 
+	/// Always `false`: no web view shows.
+	#[cfg(feature = "webview")]
+	pub const fn webview_stills(&self) -> bool {
+		false
+	}
+
 	/// When the event being delivered happened (seconds on
 	/// [`now`](Self::now)'s clock): its motion or key event's time; `None`
 	/// outside them.
