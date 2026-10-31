@@ -1881,7 +1881,10 @@ impl View {
 			st.force = true;
 			changed = true;
 		}
-		let output = is_output(surface);
+		// The chat style restyles omp's transcripts (`omp.*` roles); another
+		// program's view looks as its kinds draw, whatever the user's chat style.
+		let chat_skin =
+			!is_output(surface) && surface.role().is_some_and(|role| role.starts_with("omp."));
 		for &el in &st.regions {
 			ui.toggle_class(el, "sf-still", env.reduce_motion);
 			ui.toggle_class(el, "sf-paused", !env.visible);
@@ -1891,7 +1894,7 @@ impl View {
 			ui.toggle_class(el, "sf-h-annotated", !env.sized_headings);
 			ui.toggle_class(el, "sf-thoughts-open", env.expand_thoughts);
 			for chat in Chat::ALL {
-				ui.toggle_class(el, chat.class(), !output && chat == env.chat);
+				ui.toggle_class(el, chat.class(), chat_skin && chat == env.chat);
 			}
 		}
 		let mut cx = Cx { ui, st, rc: &rc, env, surface };
