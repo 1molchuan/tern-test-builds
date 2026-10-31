@@ -16,7 +16,10 @@ use stencil_kit::browser::Page;
 use stencil_webview::{WebEvent, WebProfile};
 
 use super::{Pane, Session, file::Where, hosts::HostId};
-use crate::{daemon::client::Client, layout::Corner};
+use crate::{
+	daemon::client::Client,
+	layout::{Corner, Dir},
+};
 
 /// Whether this build's windows run browser ops.
 ///
@@ -26,6 +29,16 @@ use crate::{daemon::client::Client, layout::Corner};
 /// ([`Client::offer_browsers`]), so scripts get that answer rather than
 /// `no_window`.
 pub const DRIVES_PAGES: bool = cfg!(any(target_os = "macos", target_os = "linux", windows));
+
+/// Where [`Session::open_browser_by`] puts a browser block by another block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dock {
+	/// A split on this side of the block, half and half.
+	Side(Dir),
+	/// The block's slot, the block parked (its program running) until the
+	/// browser closes and gives the slot back ([`Where::Over`]).
+	Over,
+}
 
 /// Where a browser op's answer goes: the daemon connection it came over
 /// ([`Session::answer_browser`]).
@@ -111,6 +124,26 @@ impl Session {
 		let beside = self.pip(beside).map_or(beside, |p| p.owner);
 		self.focus(beside);
 		self.open_browser(Page { profile, ..Page::new(url.to_owned()) }, Where::Beside)
+	}
+
+	/// Opens a browser block showing `page` docked by block `by` (its owner
+	/// when `by` floats) as `dock` says, in that block's directory; it takes
+	/// focus. Its id, or `None` when `by` is in no tab.
+	pub fn open_browser_by(&mut self, by: u64, page: Page, dock: Dock) -> Option<u64> {
+		let by = self.pip(by).map_or(by, |p| p.owner);
+		self.tab_of(by)?;
+		let cwd = self
+			.pane(by)
+			.map_or_else(|| self.start_dir(), |p| p.cwd.clone());
+		let focus = self.focus_id();
+		let id = self.id_on(super::hosts::host_of(by));
+		self.push_pane(Pane::browser(id, cwd, page));
+		let how = match dock {
+			Dock::Side(dir) => Where::Split(by, dir),
+			Dock::Over => Where::Over(by),
+		};
+		self.put(focus, id, how);
+		Some(id)
 	}
 
 	/// Opens a browser block showing `page` where `how` places a new block,
@@ -230,6 +263,37 @@ mod tests {
 		assert_eq!(pane.label(), "example.com");
 		s.restart(web);
 		assert!(s.pane(web).is_some_and(|p| p.term.is_none()));
+	}
+
+	#[test]
+	fn a_page_docked_by_a_block_splits_it_or_covers_it_until_it_closes() {
+		let mut s = Session::new(crate::settings::Settings::default(), std::env::temp_dir(), true);
+		let shell = s.focus_id().expect("the first tab has a pane");
+		let other = s.new_browser("", Where::Beside);
+		let page = || Page::new(String::from("https://example.com"));
+		let leaves = |s: &Session| s.tab().expect("a tab is active").root.leaves();
+
+		// By the block named, not the focused one, and focused.
+		let below = s
+			.open_browser_by(shell, page(), Dock::Side(Dir::Down))
+			.expect("the shell is in a tab");
+		assert_eq!(leaves(&s), [shell, below, other]);
+		assert_eq!(s.focus_id(), Some(below));
+
+		// Over: the page takes the shell's slot, the shell parked until the
+		// page closes and gives it back.
+		let over = s
+			.open_browser_by(shell, page(), Dock::Over)
+			.expect("the shell is in a tab");
+		assert_eq!(leaves(&s), [over, below, other]);
+		assert!(s.parked(shell));
+		assert_eq!(s.focus_id(), Some(over));
+		s.close_pane(over);
+		assert_eq!(leaves(&s), [shell, below, other]);
+		assert!(!s.parked(shell));
+		assert_eq!(s.focus_id(), Some(shell));
+
+		assert_eq!(s.open_browser_by(999_999, page(), Dock::Over), None, "no such block");
 	}
 
 	#[test]

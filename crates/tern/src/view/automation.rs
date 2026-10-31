@@ -12,7 +12,9 @@
 //! Tern-level ops work on the session and the view: `open` floats a browser
 //! block over `owner` (a `PiP`'s owner when `owner` floats) without taking
 //! focus, in its own website data store (`profile`, default `agent`) at a
-//! page layout size of its own, and answers once the page takes calls;
+//! page layout size of its own, or with `how` docks it by `owner` (a split
+//! `beside` or `below` it, or `over` it: its slot until the page closes),
+//! taking focus, and answers once the page takes calls;
 //! `blocks` lists every browser block of the window (the user's too: any
 //! of them takes the ops below), `close`, `release` (scripts stop driving
 //! the block, which stays), `state`, `goto` (the address the page shows
@@ -69,9 +71,9 @@ use stencil_webview::{
 use super::Tern;
 use crate::{
 	daemon::browser_error,
-	layout::Corner,
+	layout::{Corner, Dir},
 	session::{
-		BrowserCall, Caller, DRIVES_PAGES, Pane,
+		BrowserCall, Caller, DRIVES_PAGES, Dock, Pane,
 		hosts::{self, LOCAL},
 	},
 };
@@ -828,15 +830,18 @@ fn step(app: &mut Tern, to: To, block: u64, node: NodeId, mut calls: VecDeque<We
 /// takes calls (or after [`OPEN_MS`] without, closed again, as `failed`).
 /// With `show: false` it is parked before it ever mounts: it never shows
 /// or takes the focus, and its page stays live at `width` × `height`
-/// ([`keep_live`]) until the user deals it.
+/// ([`keep_live`]) until the user deals it. With `how` it docks by `owner`
+/// instead ([`Dock`]: `beside`, `below`, `over`) and takes the focus, its
+/// page laid out at the block's size.
 ///
 /// # Errors
-/// A request that does not read, or an owner in no tab of this window.
+/// A request that does not read (`how` with `corner` or `show: false`
+/// among them), or an owner in no tab of this window.
 fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 	let owner = op
 		.get("owner")
 		.and_then(Json::as_u64)
-		.ok_or_else(|| Fail::invalid("open: `owner` names the block to float over"))?;
+		.ok_or_else(|| Fail::invalid("open: `owner` names the block to float over or dock by"))?;
 	let url = match op.get("url") {
 		None | Some(Json::Null) => "about:blank",
 		Some(Json::String(url)) if url.is_empty() => "about:blank",
@@ -845,11 +850,13 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 	}
 	.to_owned();
 	let corner = match op.get("corner") {
-		None | Some(Json::Null) => Corner::BottomRight,
-		Some(corner) => corner
-			.as_str()
-			.and_then(Corner::parse)
-			.ok_or_else(|| Fail::invalid("open: `corner` is tl, tr, bl or br"))?,
+		None | Some(Json::Null) => None,
+		Some(corner) => Some(
+			corner
+				.as_str()
+				.and_then(Corner::parse)
+				.ok_or_else(|| Fail::invalid("open: `corner` is tl, tr, bl or br"))?,
+		),
 	};
 	let width = size_field(op, "width")?.unwrap_or(DEFAULT_SIZE.0);
 	let height = size_field(op, "height")?.unwrap_or(DEFAULT_SIZE.1);
@@ -864,6 +871,20 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 		Some(Json::Bool(show)) => *show,
 		Some(_) => return Err(Fail::invalid("open: `show` must be true or false")),
 	};
+	let dock = match op.get("how") {
+		None | Some(Json::Null) => None,
+		Some(how) => Some(match how.as_str() {
+			Some("beside") => Dock::Side(Dir::Right),
+			Some("below") => Dock::Side(Dir::Down),
+			Some("over") => Dock::Over,
+			_ => return Err(Fail::invalid("open: `how` is beside, below or over")),
+		}),
+	};
+	if dock.is_some() && (corner.is_some() || !show) {
+		return Err(Fail::invalid(
+			"open: `corner` and `show: false` place a picture in picture, not a block `how` docks",
+		));
+	}
 	let missing = || Fail::new("not_found", format!("no block {owner} in this window's tabs"));
 	if hosts::host_of(owner) != LOCAL {
 		return Err(missing());
@@ -871,10 +892,14 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 	let page = Page { profile, ..Page::new(url.clone()) };
 	#[expect(clippy::cast_possible_truncation, reason = "page sizes are small")]
 	let natural = (width as f32, height as f32);
-	let block = app
-		.session
-		.open_browser_pip(owner, page, corner, natural)
-		.ok_or_else(missing)?;
+	let block = match dock {
+		Some(dock) => app.session.open_browser_by(owner, page, dock),
+		None => {
+			app.session
+				.open_browser_pip(owner, page, corner.unwrap_or(Corner::BottomRight), natural)
+		},
+	}
+	.ok_or_else(missing)?;
 	if !show {
 		// Parked before the render that mounts it: nothing flashes.
 		app.session.park_pane(block);

@@ -4456,7 +4456,7 @@ pub use procs::ProcsBlock;
 pub use profiler::ProfileBlock;
 pub use screen::ScreenBlock;
 pub use sqlite::SqliteBlock;
-pub use web::{BrowserCall, Caller, DRIVES_PAGES};
+pub use web::{BrowserCall, Caller, DRIVES_PAGES, Dock};
 
 /// What the first space is called.
 pub const DEFAULT_SPACE: &str = "Default";

@@ -19,6 +19,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- `omp stats` shows its dashboard in place of the block it runs in (Close in its top bar, Esc or ⌃C stops it), and omp's `/stats` opens it in a browser block beside the chat instead of your default browser
 - A twinkling star under a tool's card says when omp's Spotlight shortened its result and by how many tokens (a shooting star past 10K, a dim struck-out one when it left the result alone; hover it for a sketch of what stayed); click it for the original output with what the model didn't see folded away, each line colored by why it stayed or went and barred by its score, an overview of the whole output to jump around in, and what Spotlight was asked
 
 #### Plugins
@@ -33,6 +34,7 @@ versions (`src/changelog.rs`).
 - Tool calls can wait for approval, with Allow, Always and Deny or a choice of how long the approval holds; all four SDKs
 - **Richer `code` elements**: shade lines by a score (`heat` on marks), fold runs of lines into one row that opens in place and can carry its own hover card (`folds`), draw a stacked score bar in the gutter (`bar`), show an overview strip of the whole text that scrolls it (`overview`), and number lines picked out of a file by their own line numbers with a … where they skip (`nums`); all four SDKs
 - **Buttons**: a `button` element in Tern's own look, with primary, quiet and danger variants, a small size for rows, keycaps for its shortcut, and busy, disabled and toggled states; all four SDKs
+- `open` in `tern browser` and `cx.browser:call` takes `how` (`beside`, `below` or `over`) to open the page in a split by the block, or in its place until the page closes, instead of a picture in picture
 - **Interactive tables**: table rows you select and double-click, a right-click menu per row, and cells with status dots, icons, badges, sparklines and small buttons; all four SDKs
 - **Stat tiles**: `stats` shows a view's headline numbers as a well of tiles
 - **Panel heads**: cards and sheets take an icon, a muted line and controls at the right of their head, sheets a footer bar for their buttons, and tabs come as a segmented control (`variant = "segmented"`)

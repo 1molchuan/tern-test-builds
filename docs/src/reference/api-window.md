@@ -1602,7 +1602,11 @@ reset, the block stays).
 `height` (the page size in CSS px, 1280 × 800 by default), `profile` (a
 website data store name, `"agent"` by default, `tern.json.null` for the
 default store)
-and `show` (`true`).
+and `show` (`true`), or `how = "beside" | "below" | "over"` to dock the block by
+`owner` instead of floating it: a split to its right or below it, or `over` in
+its place (the owner parked, its program running) until the page closes. A
+docked block takes the focus and lays its page out at its own size; `how` with
+`corner` or `show = false` answers `invalid`.
 It answers `{block, url}` once the page takes calls. With `show = false` the
 block opens parked, in the session's deck, instead of floating: it never
 appears on screen or takes the focus, its page runs at `width` × `height`

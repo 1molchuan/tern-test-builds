@@ -4,8 +4,9 @@
 //! with no window and when the window holding them leaves; a JSON script
 //! (omp's `browser` tool) gets the same answers by id; and a headless
 //! Tern window attached to the daemon runs them: `open` floats a browser
-//! block over the owner without taking focus, `state`, `events` and
-//! `close` answer, runtime ops answer the headless error.
+//! block over the owner without taking focus (with `how`, docks a focused
+//! one by it), `state`, `events` and `close` answer, runtime ops answer the
+//! headless error.
 #![cfg(unix)]
 
 mod checkout;
@@ -573,6 +574,71 @@ fn a_headless_window_opens_a_browser_over_the_owner_and_answers_its_ops() {
 	app.render();
 	let (gone, _) = run(&mut session, &d.socket, &json!({ "op": "blocks" }));
 	assert_eq!(gone["ok"]["blocks"], json!([]), "{gone}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_open_with_how_docks_a_focused_page_by_the_owner_or_in_its_place_until_it_closes() {
+	let d = daemon("docked");
+	let (mut session, shell) = window(&d.socket);
+	let leaves = |session: &mut stencil_harness::Session<stencil_tern::view::Tern>| {
+		let app = session.app();
+		let at = app.session.tab_of(shell).expect("the shell's tab");
+		app.session.tabs[at].root.leaves()
+	};
+
+	// Beside: a split to the owner's right, focused.
+	let beside =
+		json!({ "op": "open", "owner": shell, "url": "https://example.com", "how": "beside" });
+	let (answer, ok) = run(&mut session, &d.socket, &beside);
+	assert!(ok, "{answer}");
+	let page = answer["ok"]["block"].as_u64().expect("the new block");
+	assert_eq!(leaves(&mut session), [shell, page]);
+	let app = session.app();
+	assert_eq!(app.session.focus_id(), Some(page));
+	assert!(app.session.pip(page).is_none(), "docked, it does not float");
+	let (closed, ok) = run(&mut session, &d.socket, &json!({ "op": "close", "block": page }));
+	assert!(ok, "{closed}");
+
+	// Over: the owner's slot until the page closes, the owner parked.
+	let over = json!({ "op": "open", "owner": shell, "url": "https://example.com", "how": "over" });
+	let (answer, ok) = run(&mut session, &d.socket, &over);
+	assert!(ok, "{answer}");
+	let page = answer["ok"]["block"].as_u64().expect("the new block");
+	let app = session.app();
+	assert!(app.session.parked(shell));
+	assert_eq!(app.session.focus_id(), Some(page));
+
+	// Handed to the user and out of sight, it still answers: a script
+	// watching for it to close is not fooled by a tab switch.
+	let (released, ok) = run(&mut session, &d.socket, &json!({ "op": "release", "block": page }));
+	assert!(ok, "{released}");
+	let app = session.app();
+	app.session.new_tab();
+	app.render();
+	frames(&mut session, 100);
+	let (state, ok) = run(&mut session, &d.socket, &json!({ "op": "state", "block": page }));
+	assert!(ok, "{state}");
+	assert_eq!(state["ok"]["shown"], false, "{state}");
+
+	// Closed, it gives the owner its slot back.
+	let (closed, ok) = run(&mut session, &d.socket, &json!({ "op": "close", "block": page }));
+	assert!(ok, "{closed}");
+	assert!(!session.app().session.parked(shell));
+	assert_eq!(leaves(&mut session), [shell]);
+	let (gone, _) = run(&mut session, &d.socket, &json!({ "op": "state", "block": page }));
+	assert_eq!(gone["error"]["kind"], "not_found", "{gone}");
+
+	// `how` docks: no corner, no parked open, nothing but its three places.
+	for op in [
+		json!({ "op": "open", "owner": shell, "how": "over", "corner": "tl" }),
+		json!({ "op": "open", "owner": shell, "how": "beside", "show": false }),
+		json!({ "op": "open", "owner": shell, "how": "tab" }),
+	] {
+		let (answer, ok) = run(&mut session, &d.socket, &op);
+		assert!(!ok);
+		assert_eq!(answer["error"]["kind"], "invalid", "{op}: {answer}");
+	}
 }
 
 #[cfg(target_os = "macos")]

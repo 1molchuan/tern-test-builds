@@ -163,7 +163,9 @@ already showing the database the same way takes the request instead.",
 prints its answer: {\"ok\": …}, or {\"error\": {\"kind\", \"message\"}} and exit
 1; 124 when --timeout runs out. '{\"op\":\"open\",\"owner\":BLOCK,\"url\":URL}'
 opens a browser picture in picture over BLOCK and answers its block
-(\"show\":false opens it parked: never on screen, live at its page size);
+(\"show\":false opens it parked: never on screen, live at its page size;
+\"how\":\"beside\"|\"below\" docks it in a split by BLOCK and \"over\" in
+BLOCK's place until it closes, focused);
 {\"op\":\"blocks\"} lists every browser block of the window, the user's
 too ({block,url,title,owner,shown,driven}). state, goto, nav, events,
 close, eval, capture, input … take any of them; release hands one back

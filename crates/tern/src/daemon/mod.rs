@@ -252,7 +252,8 @@
 //! leaving fails the ops it held (`window_closed`). The daemon never times
 //! an op out: callers do. What the ops do is the window's
 //! (`crate::view::automation`): `open` floats a browser picture in picture
-//! over the block `owner` names (as `TERN_PANE` does) without taking focus,
+//! over the block `owner` names (as `TERN_PANE` does) without taking focus
+//! (or, with `how`, docks a focused browser block beside, below or over it),
 //! `blocks` lists every browser block of the window (the user's too), and
 //! the rest drive the page of the `block` they name, any browser block.
 //!
