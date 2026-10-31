@@ -1,6 +1,7 @@
 //! One QUIC connection ([`Conn`]), straight to a peer's UDP address or
-//! through the relay ([`PathKind`]); [`BiStream`] makes one bidirectional
-//! stream a byte stream.
+//! through the relay ([`PathKind`]), or (feature `iroh`) one an older
+//! client made over iroh ([`crate::legacy`]); [`BiStream`] makes one
+//! bidirectional stream a byte stream.
 
 use std::{
 	fmt, io,
@@ -26,13 +27,50 @@ use crate::{NodeId, relay, tls::ed25519_key};
 /// A connection made through [`crate::direct::Direct`] may hold several
 /// paths (the relayed one, direct ones found later) and moves between them
 /// as one is selected ([`Conn::path`], [`Conn::path_changes`]); one made
-/// from a bare noq connection ([`From`]) follows its handshake's path.
+/// from a bare noq connection ([`From`]) follows its handshake's path, and
+/// one over iroh the path iroh selects.
 #[derive(Clone)]
 pub struct Conn {
-	/// The noq connection.
-	quic:  noq::Connection,
+	/// The QUIC connection.
+	quic:  Quic,
 	/// Which path carries it.
 	paths: Arc<PathState>,
+}
+
+/// The QUIC connection under a [`Conn`]. Both are noq's: an iroh
+/// connection wraps one it does not hand out, with the same stream, error
+/// and statistics types.
+#[derive(Clone)]
+enum Quic {
+	/// From this process's own noq endpoint.
+	Noq(noq::Connection),
+	/// From an iroh endpoint ([`crate::legacy`]).
+	#[cfg(feature = "iroh")]
+	Iroh(iroh::endpoint::Connection),
+}
+
+/// `$body` with `$conn` bound to the connection under `$quic`, whichever it
+/// is: the two share the method names and types [`Conn`] calls.
+macro_rules! on_quic {
+	($quic:expr, $conn:ident => $body:expr) => {
+		match $quic {
+			Quic::Noq($conn) => $body,
+			#[cfg(feature = "iroh")]
+			Quic::Iroh($conn) => $body,
+		}
+	};
+}
+
+impl Quic {
+	/// The path carrying it as its own endpoint selects it: the handshake's
+	/// for noq, the one iroh selected for iroh.
+	fn active(&self) -> ActivePath {
+		match self {
+			Self::Noq(quic) => ActivePath::of(quic, PathId::ZERO),
+			#[cfg(feature = "iroh")]
+			Self::Iroh(conn) => ActivePath::of_iroh(conn),
+		}
+	}
 }
 
 /// The path carrying a connection now ([`Conn::path_changes`]).
@@ -65,6 +103,30 @@ impl ActivePath {
 			id,
 		}
 	}
+
+	/// The path iroh selected for `conn`: relayed through iroh's relay until
+	/// a hole-punched path takes over.
+	#[cfg(feature = "iroh")]
+	fn of_iroh(conn: &iroh::endpoint::Connection) -> Self {
+		let paths = conn.paths();
+		let Some(path) = paths.iter().find(|path| path.is_selected()) else {
+			return Self { kind: PathKind::Relayed, addr: None, rtt: None, id: PathId::ZERO };
+		};
+		let addr = match path.remote_addr() {
+			iroh::TransportAddr::Ip(addr) => Some(*addr),
+			_ => None,
+		};
+		Self {
+			kind: if path.is_relay() {
+				PathKind::Relayed
+			} else {
+				PathKind::Direct
+			},
+			addr,
+			rtt: Some(path.rtt()),
+			id: path.id(),
+		}
+	}
 }
 
 /// Which path carries a connection, shared by its handles and the task
@@ -91,9 +153,9 @@ impl PathState {
 		}
 	}
 
-	/// The state of a connection on its handshake's path.
-	fn fixed(quic: &noq::Connection) -> Self {
-		let active = ActivePath::of(quic, PathId::ZERO);
+	/// The state of a connection on the path its endpoint selects.
+	fn fixed(quic: &Quic) -> Self {
+		let active = quic.active();
 		Self {
 			live:      false,
 			active:    watch::channel(active).0,
@@ -104,24 +166,37 @@ impl PathState {
 
 impl From<noq::Connection> for Conn {
 	fn from(quic: noq::Connection) -> Self {
-		let paths = Arc::new(PathState::fixed(&quic));
-		Self { quic, paths }
+		Self::on(Quic::Noq(quic))
+	}
+}
+
+/// A connection an iroh endpoint accepted ([`crate::legacy`]).
+#[cfg(feature = "iroh")]
+impl From<iroh::endpoint::Connection> for Conn {
+	fn from(conn: iroh::endpoint::Connection) -> Self {
+		Self::on(Quic::Iroh(conn))
 	}
 }
 
 impl fmt::Debug for Conn {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_struct("Conn")
-			.field("id", &self.quic.stable_id())
+			.field("id", &self.stable_id())
 			.field("path", &self.active())
 			.finish()
 	}
 }
 
 impl Conn {
+	/// `quic` on the path its endpoint selects.
+	fn on(quic: Quic) -> Self {
+		let paths = Arc::new(PathState::fixed(&quic));
+		Self { quic, paths }
+	}
+
 	/// `quic` with the path state `paths` a task keeps.
 	pub(crate) const fn with_paths(quic: noq::Connection, paths: Arc<PathState>) -> Self {
-		Self { quic, paths }
+		Self { quic: Quic::Noq(quic), paths }
 	}
 
 	/// Its path state, which a weak handle keeps beside the connection's.
@@ -134,7 +209,7 @@ impl Conn {
 		if self.paths.live {
 			*self.paths.active.borrow()
 		} else {
-			ActivePath::of(&self.quic, PathId::ZERO)
+			self.quic.active()
 		}
 	}
 
@@ -153,94 +228,115 @@ impl Conn {
 		self.paths.advertise.send_replace(true);
 	}
 
-	/// The noq connection, for what this type does not wrap.
-	pub const fn quic(&self) -> &noq::Connection {
-		&self.quic
+	/// The noq connection, for what this type does not wrap; `None` for one
+	/// over iroh, which keeps its own to itself.
+	pub const fn quic(&self) -> Option<&noq::Connection> {
+		match &self.quic {
+			Quic::Noq(quic) => Some(quic),
+			#[cfg(feature = "iroh")]
+			Quic::Iroh(_) => None,
+		}
 	}
 
 	/// Opens a bidirectional stream.
 	pub async fn open_bi(&self) -> Result<(SendStream, RecvStream), ConnectionError> {
-		self.quic.open_bi().await
+		on_quic!(&self.quic, conn => conn.open_bi().await)
 	}
 
 	/// Opens a unidirectional stream.
 	pub async fn open_uni(&self) -> Result<SendStream, ConnectionError> {
-		self.quic.open_uni().await
+		on_quic!(&self.quic, conn => conn.open_uni().await)
 	}
 
 	/// The next bidirectional stream the peer opens.
 	pub async fn accept_bi(&self) -> Result<(SendStream, RecvStream), ConnectionError> {
-		self.quic.accept_bi().await
+		on_quic!(&self.quic, conn => conn.accept_bi().await)
 	}
 
 	/// The next unidirectional stream the peer opens.
 	pub async fn accept_uni(&self) -> Result<RecvStream, ConnectionError> {
-		self.quic.accept_uni().await
+		on_quic!(&self.quic, conn => conn.accept_uni().await)
+	}
+
+	/// Sets how many streams of each kind the peer may open at once.
+	pub fn set_stream_limits(&self, bidi: u32, uni: u32) {
+		on_quic!(&self.quic, conn => {
+			conn.set_max_concurrent_bi_streams(VarInt::from_u32(bidi));
+			conn.set_max_concurrent_uni_streams(VarInt::from_u32(uni));
+		});
 	}
 
 	/// Closes the connection with an application `code` and `reason`.
 	pub fn close(&self, code: u32, reason: &[u8]) {
-		self.quic.close(VarInt::from_u32(code), reason);
+		on_quic!(&self.quic, conn => conn.close(VarInt::from_u32(code), reason));
 	}
 
 	/// Why the connection closed, once it has.
 	pub fn close_reason(&self) -> Option<ConnectionError> {
-		self.quic.close_reason()
+		on_quic!(&self.quic, conn => conn.close_reason())
 	}
 
 	/// The round-trip time of the path carrying the connection.
 	pub fn rtt(&self) -> Option<Duration> {
-		self.quic.rtt(self.active().id)
+		let id = self.active().id;
+		on_quic!(&self.quic, conn => conn.rtt(id))
 	}
 
 	/// The counters of the path carrying the connection: its MTU,
 	/// datagrams and bytes each way, congestion window, losses; for
 	/// diagnosing a slow or lossy path.
 	pub fn path_stats(&self) -> Option<PathStats> {
-		self.quic.path_stats(self.active().id)
+		let id = self.active().id;
+		match &self.quic {
+			Quic::Noq(quic) => quic.path_stats(id),
+			#[cfg(feature = "iroh")]
+			Quic::Iroh(conn) => conn.paths().get(id).map(|path| path.stats()),
+		}
 	}
 
 	/// An id that stays the connection's for its life (addresses and
 	/// connection ids change): to tell connections apart.
 	pub fn stable_id(&self) -> usize {
-		self.quic.stable_id()
+		on_quic!(&self.quic, conn => conn.stable_id())
 	}
 
 	/// How many datagrams the connection has received: a count that stands
 	/// still while the peer is not heard.
 	pub fn received(&self) -> u64 {
-		self.quic.stats().udp_rx.datagrams
+		on_quic!(&self.quic, conn => conn.stats().udp_rx.datagrams)
 	}
 
 	/// How many stream frames the connection has received: a count that
 	/// moves only while the peer sends data, not keep-alives.
 	pub fn streamed(&self) -> u64 {
-		self.quic.stats().frame_rx.stream
+		on_quic!(&self.quic, conn => conn.stats().frame_rx.stream)
 	}
 
 	/// Fills `output` with TLS keying material for `label` (RFC 5705);
 	/// false before the handshake completed.
 	pub fn export_keying_material(&self, output: &mut [u8], label: &[u8], context: &[u8]) -> bool {
-		self
-			.quic
-			.export_keying_material(output, label, context)
-			.is_ok()
+		on_quic!(&self.quic, conn => conn.export_keying_material(output, label, context).is_ok())
 	}
 
 	/// Resolves once the connection is closed, with why.
 	pub async fn closed(&self) -> ConnectionError {
-		self.quic.closed().await
+		on_quic!(&self.quic, conn => conn.closed().await)
 	}
 
 	/// The ALPN protocol the handshake agreed on (`None` before it did, or
 	/// without one).
 	pub fn alpn(&self) -> Option<Vec<u8>> {
-		self
-			.quic
-			.handshake_data()?
-			.downcast::<noq::crypto::rustls::HandshakeData>()
-			.ok()?
-			.protocol
+		match &self.quic {
+			Quic::Noq(quic) => {
+				quic
+					.handshake_data()?
+					.downcast::<noq::crypto::rustls::HandshakeData>()
+					.ok()?
+					.protocol
+			},
+			#[cfg(feature = "iroh")]
+			Quic::Iroh(conn) => Some(conn.alpn().to_vec()),
+		}
 	}
 
 	/// The peer's UDP address on the path carrying the connection; `None`
@@ -258,10 +354,14 @@ impl Conn {
 
 	/// The peer node the handshake proved: the Ed25519 key of the
 	/// certificate the peer presented (`None` without one, or for another
-	/// kind of key).
+	/// kind of key), or an iroh peer's endpoint id.
 	pub fn peer_node(&self) -> Option<NodeId> {
-		let certs = self
-			.quic
+		let quic = match &self.quic {
+			Quic::Noq(quic) => quic,
+			#[cfg(feature = "iroh")]
+			Quic::Iroh(conn) => return Some(NodeId(*conn.remote_id().as_bytes())),
+		};
+		let certs = quic
 			.peer_identity()?
 			.downcast::<Vec<CertificateDer<'static>>>()
 			.ok()?;
@@ -321,7 +421,8 @@ pub enum PathKind {
 	/// UDP straight to an address the dialer named: LAN, public, Tailscale
 	/// or Cloudflare Mesh.
 	Direct,
-	/// Through the Stencil relay (the node's relay link).
+	/// Through the Stencil relay (the node's relay link), or for a
+	/// connection over iroh, iroh's relay.
 	Relayed,
 }
 

@@ -221,6 +221,6 @@ pub fn mbit(bytes: u64, took: Duration) -> f64 {
 
 /// UDP payload bytes `conn` has sent and received so far.
 pub fn udp_bytes(conn: &Conn) -> u64 {
-	let stats = conn.quic().stats();
+	let stats = conn.quic().expect("a noq connection").stats();
 	stats.udp_tx.bytes + stats.udp_rx.bytes
 }

@@ -4,7 +4,10 @@
 //! One endpoint on UDP [`DEFAULT_PORT`] takes connections: directly, and,
 //! unless `--relay none`, through the relay its link (with the host key as
 //! its identity, [`stencil_net::relay`]) reaches for clients no direct way
-//! reaches. Every connection takes one pipeline: rate limit →
+//! reaches. With a relay, an iroh endpoint with the same key takes the
+//! connections of clients released before the Stencil relay, which reach a
+//! host by endpoint id over iroh ([`stencil_net::legacy`]). Every
+//! connection takes one pipeline: rate limit →
 //! QUIC/TLS handshake → authentication on the control stream ([`authenticate`])
 //! → the user's session daemon ([`attach`]: in system mode through a real
 //! login) → [`proxy`] until either side leaves. Everything before
@@ -684,9 +687,27 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 				"relay": relay_url.as_ref().map(ToString::to_string),
 			})
 		);
-		let via = relay_url
-			.as_ref()
-			.map_or_else(|| String::from("no relay"), |url| format!("relay {url}"));
+		// Clients released before the Stencil relay reach a host by
+		// endpoint id over iroh instead: unless the host takes no relay,
+		// an iroh endpoint serves them too.
+		let iroh = if relay_url.is_some() {
+			match stencil_net::legacy::bind(&host, &profile::tls(IDLE, false), &args.relay.proxy).await
+			{
+				Ok(endpoint) => Some(endpoint),
+				Err(error) => {
+					tracing::warn!(error = %error, "no iroh endpoint for older clients");
+					eprintln!("tern remote serve: no iroh endpoint for older clients: {error}");
+					None
+				},
+			}
+		} else {
+			None
+		};
+		let via = match (&relay_url, &iroh) {
+			(Some(url), Some(_)) => format!("relay {url}; iroh for older clients"),
+			(Some(url), None) => format!("relay {url}"),
+			(None, _) => String::from("no relay"),
+		};
 		eprintln!(
 			"tern remote serve: listening on {local}, host key {}, endpoint id {id} ({via})",
 			host.fingerprint()
@@ -711,6 +732,12 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			accept_loop(Arc::clone(&server), endpoint.clone(), Some(direct)),
 			tracing::debug_span!("remote_accept"),
 		));
+		if let Some(iroh) = &iroh {
+			tokio::spawn(tracing::Instrument::instrument(
+				accept_iroh(Arc::clone(&server), iroh.clone()),
+				tracing::debug_span!("remote_iroh_accept"),
+			));
+		}
 		tokio::select! {
 			() = asked => {},
 			() = server.restart.now.notified() => {},
@@ -719,7 +746,12 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		tracing::info!("remote server stopping");
 		eprintln!("tern remote serve: stopping");
 		tracing::Instrument::instrument(
-			server.gate.stop(&endpoint, gate::STOP_GRACE),
+			async {
+				server.gate.stop(&endpoint, gate::STOP_GRACE).await;
+				if let Some(iroh) = &iroh {
+					let _ = tokio::time::timeout(gate::STOP_GRACE, iroh.close()).await;
+				}
+			},
 			tracing::debug_span!("remote_stop"),
 		)
 		.await;
@@ -925,6 +957,17 @@ async fn accept_loop(server: Arc<Server>, endpoint: Endpoint, direct: Option<Dir
 	server
 		.gate
 		.accept(&endpoint, |arriving| session(&server, direct.as_ref(), arriving))
+		.await;
+}
+
+/// Hands each connection the iroh `endpoint` accepts (from clients
+/// released before the Stencil relay) to [`handle`], refusing blocked
+/// sources ([`Gate::accept_iroh`]). iroh moves its connections between
+/// paths itself.
+async fn accept_iroh(server: Arc<Server>, endpoint: stencil_net::legacy::Endpoint) {
+	server
+		.gate
+		.accept_iroh(&endpoint, |arriving| session(&server, None, arriving))
 		.await;
 }
 
@@ -1326,7 +1369,7 @@ async fn authenticate(
 	// can be spoofed from anywhere, Cloudflare Mesh included; relayed peers
 	// never count).
 	let tailnet = match *peer {
-		PeerAddr { remote, local }
+		PeerAddr::Udp { remote, local }
 			if tailscale
 				&& !peer.relayed()
 				&& policy.tailscale()

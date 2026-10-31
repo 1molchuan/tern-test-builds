@@ -16,10 +16,12 @@
 #
 # The cases run over UDP on loopback with the server's relay off
 # (`--relay none`); an old Tern also gets `--pkarr none`, a flag only old
-# releases take. There are no relay cases: the iroh cases went with iroh.
-# Tern releases before the Stencil relay speak iroh's relay, so old ↔ new
-# over a relay is not supported (Can's decision, recorded in WAVE1's NET
-# deviations); the direct way is the interop guarantee.
+# releases take. There are no relay cases: Tern releases before the Stencil
+# relay speak iroh's relay, so a new client reaches an old host directly
+# only. An old client reaches a new host by endpoint id over iroh (the new
+# host's iroh endpoint, `stencil_net::legacy`), which needs iroh.stencil.so
+# and so is not run here: a new host's `--relay` on, an old
+# `tern remote doctor USER@ENDPOINT_ID` checks it.
 #
 # Each case prints `PASS`/`FAIL` with doctor's report; the exit status is
 # the number of failed cases.

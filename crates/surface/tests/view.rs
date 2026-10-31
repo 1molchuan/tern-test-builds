@@ -4033,7 +4033,10 @@ fn a_new_selection_scrolls_a_table_in_sight_and_leaves_one_out_of_sight_alone() 
 	// A tab in another panel picking the row (the arena's lane tabs) must
 	// not pull the pane back up to the table.
 	let mut pane = Pane::new();
-	pane.app.ui.add_sheet("screen.css", ".sf-main{height:300px;overflow-y:auto}");
+	pane
+		.app
+		.ui
+		.add_sheet("screen.css", ".sf-main{height:300px;overflow-y:auto}");
 	let table = |selected: &str| {
 		let rows: Vec<Value> = (0..40)
 			.map(|i| json!({"id": format!("r{i}"), "cells": {"n": format!("row {i}")}}))

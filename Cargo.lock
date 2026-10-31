@@ -7200,6 +7200,7 @@ dependencies = [
  "futures-sink",
  "getrandom 0.4.3",
  "http",
+ "iroh",
  "libc",
  "noq",
  "p256",

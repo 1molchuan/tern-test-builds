@@ -482,7 +482,10 @@ impl Direct {
 	/// itself when it was made on a direct way (nothing to move to, so
 	/// nothing is sent or armed: it keeps its handshake's path).
 	fn watch(&self, conn: &Conn, side: Side) -> Conn {
-		let quic = conn.quic().clone();
+		// Over iroh: iroh moves it between paths itself.
+		let Some(quic) = conn.quic().cloned() else {
+			return conn.clone();
+		};
 		let relayed = quic
 			.path(PathId::ZERO)
 			.and_then(|path| path.remote_address().ok())

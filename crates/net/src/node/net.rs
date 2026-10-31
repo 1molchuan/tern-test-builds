@@ -531,14 +531,15 @@ async fn arrive(inner: Arc<Inner>, arriving: Arriving) {
 /// address it came from (direct, with the private network this host's
 /// address it reached is on), or through the relay it came through.
 fn accepted(node: NodeId, conn: &Conn, from: &PeerAddr) -> PeerInfo {
-	let (way, network) = if from.relayed() {
-		(Way::Relay, None)
-	} else {
-		let PeerAddr { remote, local } = *from;
-		let network = local
-			.filter(|ip| !ip.is_loopback())
-			.and_then(|ip| Interfaces::current().carrying(ip));
-		(Way::from(remote), network)
+	let (way, network) = match *from {
+		PeerAddr::Udp { remote, local } if !from.relayed() => {
+			let network = local
+				.filter(|ip| !ip.is_loopback())
+				.and_then(|ip| Interfaces::current().carrying(ip));
+			(Way::from(remote), network)
+		},
+		// The runtime's own endpoint takes no connection over iroh.
+		_ => (Way::Relay, None),
 	};
 	PeerInfo { node, way, path: conn.path(), addr: conn.remote_addr(), network }
 }

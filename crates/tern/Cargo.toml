@@ -135,8 +135,9 @@ ureq.workspace = true
 
 # Desktop windows only.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
-# The serving side of the transport: host key files, policies, publishing.
-stencil-net = { workspace = true, features = ["server"] }
+# The serving side of the transport: host key files, policies, publishing;
+# iroh for clients released before the Stencil relay.
+stencil-net = { workspace = true, features = ["server", "iroh"] }
 toml.workspace = true
 # "Connect from mobile": the pairing link as a QR code.
 qrcodegen.workspace = true
