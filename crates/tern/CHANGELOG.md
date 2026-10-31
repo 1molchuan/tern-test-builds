@@ -15,74 +15,70 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- Parked panes: drag a card along the fan ⌃⇧↑ (Ctrl+Shift+↑ on PCs) opens to rearrange the cards, as you would tabs; cards that need you keep to their own group
+- Parked panes: drag cards in the ⌃⇧↑ fan (Ctrl+Shift+↑ on PCs) to reorder them
 
 #### omp & agent chats
 
-- `omp stats` shows its dashboard in place of the block it runs in (Close in its top bar, Esc or ⌃C stops it), and omp's `/stats` opens it in a browser block beside the chat instead of your default browser
-- A twinkling star under a tool's card says when omp's Spotlight shortened its result and by how many tokens (a shooting star past 10K, a dim struck-out one when it left the result alone; hover it for a sketch of what stayed); click it for the original output with what the model didn't see folded away, each line colored by why it stayed or went and barred by its score, an overview of the whole output to jump around in, and what Spotlight was asked
+- `omp stats` shows its dashboard in place of its block; omp's `/stats` opens it in a browser block beside the chat
 
 #### Plugins
 
-- **Form controls**: `select` (searchable too), `switch`, `slider` for a value or a range, `otp` for one-time codes, `calendar` and `date`, labelled `field` rows, and `input` fields with an icon, a keycap, a clear button, prefix and suffix wells, a stepper or buttons of their own; each element offers several looks through `variant`; all four SDKs
-- **Menus and navigation**: `menu` buttons with icons, shortcut keys, checks, radio groups and submenus (right-click `actions.menu` entries take the same rows), a `menubar`, `nav` links, a `breadcrumb` trail and a `pager`; all four SDKs
-- **Chat views**: `message` rows and bubbles with reactions, `attachment` chips and tiles with upload progress, `avatar` and stacked `avatars`, `trace` for an agent's steps and sources, `stacktrace`, `suggestions` to send with one click, and `questions` for a questionnaire answered in steps; all four SDKs
-- **Layout**: `split` panes you resize by dragging, `scroll` areas that stay pinned to new content, a `carousel`, `buttons` groups (joined, split or a toolbar), `empty` states and `skeleton` placeholders; all four SDKs
-- **Charts and tables**: `chart` draws lines, areas, several series and donuts; tables sort by a column's header and pick several rows, with a bar for what to do with them; all four SDKs
-- Overlays dock to an edge of the view as side sheets and bottom drawers, and rules draw notes and checkpoint pins; all four SDKs
-- Cited text: numbered chips, source pills or footnotes after the words a source backs, each opening a card with the source on hover; all four SDKs
-- Tool calls can wait for approval, with Allow, Always and Deny or a choice of how long the approval holds; all four SDKs
-- **Richer `code` elements**: shade lines by a score (`heat` on marks), fold runs of lines into one row that opens in place and can carry its own hover card (`folds`), wash lines in a score gradient, one stop per scorer (`wash` on marks), show an overview strip of the whole text that scrolls it (`overview`), and number lines picked out of a file by their own line numbers with a … where they skip (`nums`); all four SDKs
-- **Buttons**: a `button` element in Tern's own look, with primary, quiet and danger variants, a small size for rows, keycaps for its shortcut, and busy, disabled and toggled states; all four SDKs
-- `open` in `tern browser` and `cx.browser:call` takes `how` (`beside`, `below` or `over`) to open the page in a split by the block, or in its place until the page closes, instead of a picture in picture
-- **Interactive tables**: table rows you select and double-click, a right-click menu per row, and cells with status dots, icons, badges, sparklines and small buttons; all four SDKs
-- **Stat tiles**: `stats` shows a page's headline numbers as a flat strip of tiles under its head, a hairline between them
-- **Panel heads**: cards and sheets take an icon, a muted line and controls at the right of their head, sheets a footer bar for their buttons, and tabs come as a segmented control (`variant = "segmented"`)
-- **Sans views**: `font = "sans"` on a block, or `font: "sans"` when a program opens its view, draws it in the interface font, with ids, paths and numbers still mono
-- Span styles `title`, for a page's name in its head row, and `pending`, for words waiting on someone in the pending color
-- **Designing Views**: a new chapter of the plugin docs on building views that look like Tern's own without CSS: a page with a head row, stats, tabs between views and a table beside the selected item's card
+- **Form controls**: `select`, `switch`, `slider`, `otp`, `calendar`, `date`, `field` rows and richer `input` fields, each with `variant` looks
+- **Menus and navigation**: `menu` buttons with icons, shortcuts, checks and submenus, plus `menubar`, `nav`, `breadcrumb` and `pager`
+- **Chat views**: `message`, `attachment`, `avatar`, `avatars`, `trace`, `stacktrace`, `suggestions` and `questions`
+- **Layout**: resizable `split` panes, pinned `scroll` areas, `carousel`, `buttons` groups, `empty` states and `skeleton` placeholders
+- **Charts**: `chart` draws lines, areas, several series and donuts
+- **Interactive tables**: sortable columns, row selection, right-click menus per row, and cells with status dots, icons, badges, sparklines and buttons
+- **Buttons**: `button` in Tern's own look, with variants, a small size, keycaps and busy, disabled and toggled states
+- **Richer `code` elements**: score shading (`heat`, `wash`), foldable runs (`folds`), an overview strip (`overview`) and a file's own line numbers (`nums`)
+- **Panel heads**: icons, a muted line and controls in card and sheet heads, sheet footers, and segmented tabs
+- **Stat tiles**: `stats` shows headline numbers as a strip of tiles
+- **Sans views**: `font = "sans"` draws a block in the interface font
+- **Designing Views**: a plugin docs chapter on views that look like Tern's own without CSS
+- Overlays dock as side sheets and bottom drawers; rules draw notes and checkpoint pins
+- Citations: numbered chips, source pills or footnotes that show their source on hover
+- Tool calls can wait for approval: Allow, Always, Deny or for how long
+- `open` in `tern browser` and `cx.browser:call` takes `how` (`beside`, `below`, `over`) to open the page in a split or in place of the block
+- Span styles `title` and `pending`
 
 ### Changed
 
-- **Smoother animations**: spinners, shimmers, rings and other moving indicators run at your display's full rate again, and pulses and fades do too while plugged in; on battery or in Low Power Mode (battery saver on Windows), pulses and fades update less often to save power
-- Surface menu output now includes optional item identification for row-scoped interactions
-- Updated button component styling to apply consistently across both `.sf-row` and `.sf-button` elements
-- Browser blocks no longer go blank under a right-click menu, the palette or a dialog, or while you drag a pane: the page stays in view, softly blurred, and sharpens again as it closes
+- **Smoother animations**: indicators run at your display's full rate again; on battery or in Low Power Mode, pulses and fades update less often
+- Browser blocks stay in view, softly blurred, under menus, the palette, dialogs and pane drags instead of going blank
 
 #### Plugins
 
-- Endless animations in plugin and program views no longer need `steps()` to save power: write ordinary easing, and Tern paces fades and pulses itself on battery
-- Everything clickable in plugin and program views shows the pointing hand: buttons, selectable rows, tabs, list items, foldable heads and checkboxes
-- HTML buttons and tables in plugin and program views look like Tern's own until a stylesheet restyles them
-- Plugin and program stylesheets take whole selectors inside `:is()`, `:where()` and `:not()`, such as `:where(table.grid th)` or `:not(.off *)`
-- Content a plugin or program view cuts to a height limit fades out at the cut instead of stopping mid-line
+- Endless animations no longer need `steps()` to save power: Tern paces them on battery
+- Everything clickable shows the pointing hand
+- HTML buttons and tables look like Tern's own until a stylesheet restyles them
+- Stylesheets take whole selectors inside `:is()`, `:where()` and `:not()`
+- Content cut to a height limit fades out at the cut
 
 #### Remote
 
-- Connecting to a remote host is quicker: the login takes one round trip less with a host on this version (older hosts and clients still log in as before), your SSH keys load while the connection is made, and the app links to the relay as soon as it starts connecting to a host reached by its endpoint id
-- A host reached by its endpoint id is remembered at the direct address it last answered at, across app and phone restarts: on the same Wi-Fi, reconnecting goes straight there without waiting for the relay, which follows 250 ms behind in case the address went stale
-- A host reached by its endpoint id moves off the relay to a direct path as soon as one answers (the same Wi-Fi, a public address, a tailnet), without dropping the session, and back to the relay if that path goes quiet; `tern remote doctor` says whether it did, and now goes through Stencil's own relay (`my.omp.sh`) instead of iroh. Phones and computers still on an earlier version keep reaching a host on this version by its endpoint id over iroh; a host on an earlier version is reached directly over UDP until it updates. `tern remote serve` drops `--pkarr` and `--no-iroh` (`--relay none` turns off both) and takes `--relay-ca FILE` for a private relay
-- A host reached by its endpoint id now goes through Stencil's own relay (`my.omp.sh`, over HTTPS, through your proxy) instead of iroh. Phones and computers still on an earlier version keep reaching a host on this version by its endpoint id over iroh; a host on an earlier version is reached directly over UDP until it updates. `tern remote serve` drops `--pkarr` and `--no-iroh` (`--relay none` turns off both) and takes `--relay-ca FILE` for a private relay
+- Connecting is quicker, and reconnecting on the same Wi-Fi goes straight to the host's last direct address
+- Hosts reached by endpoint id move from the relay to a direct path once one answers, without dropping the session
+- Hosts reached by endpoint id go through Stencil's own relay (`my.omp.sh`) instead of iroh; earlier versions still connect. `tern remote serve` drops `--pkarr` and `--no-iroh` (`--relay none` turns off both) and adds `--relay-ca FILE`
 
 ### Fixed
 
-- Buttons, keycaps and badges that faded into their background in some themes are readable, such as the ⌘T on the empty window's New tab and primary buttons in plugin views
-- Your profile picture in the tab bar no longer shows a sliver of the theme's accent color along its edge
-- Scrollbars no longer draw under the cards they scroll past, such as in plugin and program views
+- Buttons, keycaps and badges that faded into their background in some themes are readable
+- Your profile picture in the tab bar no longer shows an accent-colored edge
+- Scrollbars no longer draw under the cards they scroll past
 
 #### omp & agent chats
 
-- omp chats show all fixed-width text in the terminal's font instead of mixing in a second one, such as for the context meter's numbers
-- Search and read results that skip lines show as one block that scrolls sideways as a whole, with the … between skipped lines lined up under the line numbers
-- A folded composer's session name no longer runs under a long usage figure; it ends in … before it
+- Fixed-width text no longer mixes in a second font
+- Search and read results that skip lines scroll sideways as one block
+- A folded composer's session name no longer runs under a long usage figure
 
 #### iOS & Android
 
-- Notices over an omp chat stay a small pill under the top bar instead of stretching down to the composer
+- Notices over an omp chat no longer stretch down to the composer
 
 #### Plugins
 
-- Model provider logos in table cells, card headers and other plugin icon spots draw at icon size instead of spilling over the text beside them
+- Provider logos in table cells, card heads and other icon spots no longer spill over the text beside them
 
 ## 0.9.8
 
@@ -1433,7 +1429,7 @@ versions (`src/changelog.rs`).
 - Tern on Windows no longer crashes when it restyles text its stylesheets draw, such as list numbers
 - Carly's bar is glass from the moment it appears, instead of turning clear while it slides in and frosting over once it lands
 - omp started by typing `omp` in a shell block now counts as an agent, the same as an agent block: it shows the Agent chip, Carly can find it and send it prompts, and plugins see it in `cx.agents:list()`. Agents Carly starts or prompts now glow while they work, including when she types the prompt into them herself
-- Tern's icon in Finder lists, Spotlight and other small places on macOS shows the Tern logo instead of colored static
+- Tern's icon in Finder lists and other small places on macOS shows the Tern logo instead of colored static
 
 ## 0.4.3
 
