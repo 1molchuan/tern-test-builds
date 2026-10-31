@@ -135,9 +135,11 @@ other event reaches the loop. Named gesture actions such as `sort=name`
 match the event's `act="sort"` and `value="name"`. `ask` returns its first
 submit action even when a node handler handles it; that handler runs first.
 
-Kind-specific props replace colliding common props: `tool`/`picker` titles
-accept spans, `prefs` owns its title, `list` owns `max`, and `picker` owns
-its action list. `AgentStatus` is separate from card/tool `Status`.
+Kind-specific props replace colliding common props: `tool`/`picker`/`trace`/`empty`
+titles accept spans, `prefs` owns its title, `list`/`avatars`/`breadcrumb`
+own `max` (a count), `slider` and `calendar`/`date` own `min` and `max`, `split`
+owns `min`, and `picker`, `message` and `attachment` own their action lists.
+`AgentStatus` is separate from card/tool `Status`; `ToolStatus` adds `ask`.
 Table meter cells use `{"meter": {"value": 0.5}}` (or `parts` inside
 `meter`), typed as `MeterCell` containing `MeterCellProps`; plain tables
 render those meters too.
@@ -164,6 +166,42 @@ render those meters too.
   an overlay's `foot` is a sticky footer bar. A node given for `head`, `end`
   or `foot` (also `ui.section(head=...)`) becomes a child keyed by the
   prop's name, and the prop is sent as that child's id.
+
+### Controls, navigation and conversation kinds
+
+Check the hello reply's `kinds` (`session.caps.kinds`) before using these
+with an older Tern.
+
+- Controls: `ui.select(options, *, value, variant, label, search, query, open, active, ...)`,
+  `ui.switch(label, *, on, variant, hint, labels)`, `ui.slider(value, *, min, max, step, unit, format, ticks)`
+  (a `(lo, hi)` value is a range), `ui.field(*controls, label, hint, error, warning, required, label_width, variant)`,
+  `ui.otp(text, *, length, group, cursor, mask, state, hint)`, `ui.buttons(*buttons, variant, size)`,
+  `ui.calendar(value, *, variant, range, month, marks, presets, ...)` and `ui.date(value, *, open, placeholder, ...)`.
+  `ui.input` takes addons (`variant="field"`, `icon`, `keys`, `prefix`, `suffix`, `unit`, `clear`,
+  `stepper`, `secret`, `reveal`, `buttons`); `ui.editor` takes `variant` and `buttons`.
+- Navigation: `ui.breadcrumb(items)`, `ui.pager(page, *, variant, pages, total, size)`, `ui.nav(items, *, active, open)`,
+  `ui.menu(items, *, text, icon, trigger, caret, open, active)` and `ui.menubar(menus, *, open, active)`.
+  Menu rows are `MenuEntry`s: `"-"` a separator, `{"header": ...}`, or `MenuItem`s with `icon`, `keys`,
+  `detail`, `checked`, `radio`, `disabled`, `danger` and submenu `items`; `actions={"menu": [...]}` takes
+  the same rows.
+- Layout and data: `ui.split(*panes, dir, sizes, min)`, `ui.scroll(*children, stick="end")`,
+  `ui.carousel(*slides, index)`, `ui.empty(*actions, title, text)`, `ui.skeleton(shape)`,
+  `ui.avatar(text)`, `ui.avatars(items, *, max)` and `ui.attachment(name, *, state, progress, removable)`.
+- Conversation and work: `ui.message(*body, author, time, side, avatar, reactions, actions)` (an
+  `avatar` node becomes a child keyed `avatar`), `ui.trace(lines, *contents)` (a child keyed by a line's
+  `id` is its content), `ui.stacktrace(frames, *, error, selected)`, `ui.suggestions(items)` and
+  `ui.questions(items, *other_inputs, step, answers)`.
+- Extended kinds: `ui.rule(label, *, variant, icon, time, end)`, `ui.text(..., cite, sources)` with
+  `ui.span(t, cite=...)`, `ui.chart` kinds `line`, `area` and `donut` (`ChartSeries`, `labels`, `unit`,
+  `last`, `total`, `caption`), `ui.table(..., sort, multi, picked, variant, bar, hint)` with `sortable`
+  columns, `ui.overlay(..., side, variant)` sheets and drawers, and `ui.tool(status="ask", confirm, ask, approved)`.
+
+Their events: `ToggleEvent.open` (with `item` for a menubar menu or trace
+line) for selects, menus and traces; `ActionEvent.value` is any JSON (a
+table's `{col, dir}` sort or picked ids, a questionnaire's answers) and
+`ActionEvent.checked` a menu row's new state; `ChangeEvent.value` is a bool,
+number, pair, list or string, with `on` for a message reaction and `item`
+for a question. A stacktrace's frame index arrives as `item="3"`.
 
 ### Session
 

@@ -17,10 +17,29 @@ type Text struct {
 	Lines int `json:"lines,omitzero"`
 	// Measure "prose" caps the line length at 80 cells.
 	Measure string `json:"measure,omitzero"`
+	// Cite is how cited spans look (default CiteChip).
+	Cite CiteStyle `json:"cite,omitzero"`
+	// Sources draws the numbered sources list under the text (default true
+	// for CiteNote); a fitted text never draws it.
+	Sources *bool `json:"sources,omitzero"`
 }
 
 // MeasureProse caps a text's line length for readable paragraphs.
 const MeasureProse = "prose"
+
+// CiteStyle is how a text's cited spans look.
+type CiteStyle string
+
+// Citation looks.
+const (
+	// CiteChip is a numbered accent chip after the run, one per source.
+	CiteChip CiteStyle = "chip"
+	// CitePill is the first source's site in a pill, +N for more.
+	CitePill CiteStyle = "pill"
+	// CiteNote underlines the run in dots with superscript numbers after
+	// it, and lists the sources under the text.
+	CiteNote CiteStyle = "note"
+)
 
 // Node builds the text.
 func (t Text) Node() tern.Node { return Build(tern.KindText, t, nil) }

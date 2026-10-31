@@ -37,7 +37,10 @@ Function components, fragments, arrays and `null`/`false`/`undefined`
 children work as expected.
 
 Kind-specific props replace common props of the same name (`picker.actions`,
-`list.max`, styled `tool.title` and `picker.title`). `agent.status` uses
+`message.actions` and `attachment.actions`, `list.max` and the `max` counts of
+`avatars` and `breadcrumb`, the numeric `min`/`max` of `slider`, the day
+`min`/`max` of `calendar` and `date`, `split.min`, styled `tool.title`,
+`picker.title`, `empty.title` and `trace.title`). `agent.status` uses
 `AgentStatus`: pending, running, done, failed, aborted, idle or parked.
 Table meter cells use `{ meter: { value: 0.5 } }` (or `parts`, thresholds,
 tone and title inside `meter`); picker action `disabled` accepts `true` or
@@ -57,11 +60,25 @@ Controls and panels:
   `{ meter }`, `{ text, dot?, icon?, tone? }`, `{ badge: { text, tone? } }`,
   `{ button: { text, act, variant? } }` (sends `act` with the row as
   `event.item`, handled by `onAction`) or `{ spark: { values } }`.
+  `sort={{ col, dir }}` with `sortable` columns sends `action` `sort`;
+  `multi` with `picked={ids}` sends `change` with the picked ids, and `bar`
+  buttons send their `act` with them as `event.value`.
 - `<tabs variant="segmented">`: the inline segmented well.
 - `card` and `overlay` take `icon`, `meta` and `end`; `overlay` takes
   `foot`. `card.head`, `card.end`, `section.head`, `overlay.end` and
   `overlay.foot` accept a node: it becomes the child keyed `head`/`end`/
-  `foot` (id `<parent>.end`, …) and its handlers run as usual.
+  `foot` (id `<parent>.end`, …) and its handlers run as usual; so do
+  `rule.end` and `message.avatar`. `overlay` with `side` docks as a sheet
+  (`left`, `right`) or a drawer (`bottom`).
+- `<select>`, `<switch>`, `<slider>`, `<otp>`, `<calendar>`, `<date>`,
+  `<pager>`, `<breadcrumb>`, `<nav>`, `<menu>` and `<menubar>` send `change`,
+  `select`, `toggle` or `action` as their kind says; `<field>` labels its
+  control children and `<buttons>` groups `button` children. `actions.menu`
+  takes the same rows as `<menu items>`: ids, `'-'`, `{ header }` or
+  `{ id, label?, icon?, keys?, checked?, radio?, disabled?, danger?, items? }`.
+- A span's `cite` (`span('text', '', { cite: { href, title } })` or
+  `<span cite={…}>`) marks the run with its sources; `<text cite="note">`
+  picks the look, and `plain()` writes `[1]` after each cited run.
 
 ## Design rules
 
@@ -172,6 +189,11 @@ Nodes carry handlers instead of naming actions by hand:
 | `onMenu={{ rerun: fn }}` | a context-menu pick (names join `actions.menu`) |
 | `onAction={{ name: fn }}` | `action` events with that `act` |
 | `onToggle`, `onSelect`, `onActivate`, `onChange`, `onFocus`, `onEdit`, `onUndo`, `onSend` | those events |
+
+`toggle` carries `collapsed` (a fold) or `open` (a menu, a select, a trace
+step, with the menu or step as `item`). `action` and `change` carry the
+kind's `value` as JSON: a string, a number, a pair, ids or an object of
+answers; a menu's check rows add `checked`, a message reaction `on`.
 
 Events route by `sf` and `id` to the node with that id in the view last
 rendered (a list's `select`/`activate` go to the list). Handlers run before

@@ -136,9 +136,9 @@ values, without tracking radio changes. Outside Tern it asks on the command line
    or `ui.Spans(ui.Span{T: "…", S: "muted"})`. `ui.Common` holds the props
    every node takes, `Props` for untyped extras, and the handlers.
    `Node.Slots` are nodes a prop points at by id: `ui.Card` `HeadNode` and
-   `End`, `ui.Section` `HeadNode`, `ui.Overlay` `End` and `Foot` become the
-   children keyed `head`, `end` and `foot`, and the prop is that child's id
-   (`main.<card>.end`).
+   `End`, `ui.Section` `HeadNode`, `ui.Overlay` `End` and `Foot`, `ui.Rule`
+   `End` and `ui.Message` `Avatar` become the children keyed `head`, `end`,
+   `foot` and `avatar`, and the prop is that child's id (`main.<card>.end`).
 4. **Reconcile.** `Reconciler.Diff(view)` returns the ops from the last
    view with ids derived from keys (`main.<key or index>…`), exactly as
    Tern's plugin worker; two siblings with one id return a
@@ -191,7 +191,9 @@ ui.Editor{Common: ui.Common{Key: "ed", OnSend: func(e *tern.Send) { … }}}
 - `OnClick` / `OnDblClick` set `actions.click` / `actions.dblclick` to
   `"click"` / `"dblclick"` unless the node names that action itself.
 - `OnMenu` adds its names (sorted) to `actions.menu` after the node's own.
-- `OnAction` runs on `action` events by `act` (or `act=value`).
+- `OnAction` runs on `action` events by `act` (or `act=value` when the
+  value is a string; a table's sort, an otp's cell or a questionnaire's
+  answers arrive in `Action.Value` as decoded JSON).
 - `OnToggle`, `OnSelect`, `OnActivate`, `OnChange`, `OnFocus`, `OnEdit`,
   `OnUndo`, `OnSend` run on those events.
 

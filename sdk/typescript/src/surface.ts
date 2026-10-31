@@ -227,7 +227,8 @@ export class Surface implements AsyncDisposable {
       switch (event.ev) {
          case 'action': {
             const actions = this.#latest.find(event.id)?.props['actions'];
-            const full = event.value === undefined ? event.act : `${event.act}=${event.value}`;
+            const full =
+               typeof event.value === 'string' ? `${event.act}=${event.value}` : event.act;
             const named = (gesture: string): boolean =>
                typeof actions === 'object' &&
                actions !== null &&

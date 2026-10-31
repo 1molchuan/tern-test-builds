@@ -192,7 +192,9 @@ impl<M> Routes<M> {
 		match event {
 			Event::Action(a) => self.at(id, event, |r| {
 				matches!(r, Route::Act(n) if *n == a.act || n.split_once('=')
-					.is_some_and(|(act, value)| act == a.act && a.value.as_deref() == Some(value)))
+				.is_some_and(|(act, value)| {
+					act == a.act && a.value.as_ref().and_then(Value::as_str) == Some(value)
+				}))
 			}),
 			Event::Select(s) | Event::Activate(s) => {
 				let name = event.name();
@@ -250,7 +252,9 @@ fn attach<M>(
 							.entry("menu")
 							.or_insert_with(|| Value::Array(Vec::new()));
 						if let Value::Array(menu) = menu
-							&& !menu.iter().any(|m| m.as_str() == Some(&act))
+							&& !menu
+								.iter()
+								.any(|m| m.as_str().or_else(|| m.get("id")?.as_str()) == Some(act.as_str()))
 						{
 							menu.push(Value::String(act.clone()));
 						}

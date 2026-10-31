@@ -494,3 +494,341 @@ describe('panels, buttons and rich tables', () => {
       );
    });
 });
+
+describe('controls, chat and work kinds', () => {
+   test('new kinds and extended props go on the wire as typed', () => {
+      expect(
+         json(
+            <select
+               label="Model"
+               value="opus"
+               options={[
+                  'haiku',
+                  { value: 'opus', label: 'Opus 4', detail: '200k', group: 'Claude' },
+               ]}
+               variant="quiet"
+               search
+               query="op"
+            />
+         )
+      ).toEqual({
+         k: 'select',
+         p: {
+            label: 'Model',
+            value: 'opus',
+            options: ['haiku', { value: 'opus', label: 'Opus 4', detail: '200k', group: 'Claude' }],
+            variant: 'quiet',
+            search: true,
+            query: 'op',
+         },
+      });
+      expect(json(<slider value={[2, 8]} min={0} max={10} ticks={[0, 5, 10]} />)).toEqual({
+         k: 'slider',
+         p: { value: [2, 8], min: 0, max: 10, ticks: [0, 5, 10] },
+      });
+      // @ts-expect-error: a switch is on or off
+      expect(json(<switch on="yes" />)).toEqual({ k: 'switch', p: { on: 'yes' } });
+      expect(
+         json(
+            <menu
+               text="Sort"
+               items={[
+                  { header: 'Sort by' },
+                  { id: 'name', radio: 'sort', checked: true, keys: ['cmd', 'N'] },
+                  '-',
+                  { id: 'export', items: [{ id: 'csv', disabled: 'Soon' }] },
+               ]}
+            />
+         )
+      ).toEqual({
+         k: 'menu',
+         p: {
+            text: 'Sort',
+            items: [
+               { header: 'Sort by' },
+               { id: 'name', radio: 'sort', checked: true, keys: ['cmd', 'N'] },
+               '-',
+               { id: 'export', items: [{ id: 'csv', disabled: 'Soon' }] },
+            ],
+         },
+      });
+      expect(
+         ui.table({
+            cols: [{ id: 'name', sortable: true }],
+            sort: { col: 'name', dir: 'desc' },
+            multi: true,
+            picked: ['a'],
+            variant: 'bar',
+            bar: [{ act: 'restart', text: 'Restart', variant: 'primary' }],
+            hint: 'r restarts',
+         }).props
+      ).toEqual({
+         cols: [{ id: 'name', sortable: true }],
+         sort: { col: 'name', dir: 'desc' },
+         multi: true,
+         picked: ['a'],
+         variant: 'bar',
+         bar: [{ act: 'restart', text: 'Restart', variant: 'primary' }],
+         hint: 'r restarts',
+      });
+      expect(
+         ui.tool({
+            status: 'ask',
+            confirm: 'scopes',
+            ask: { text: 'Push?', always: false, scopes: [{ id: 'once' }], scope: 'once' },
+            approved: 'session',
+         }).props
+      ).toEqual({
+         status: 'ask',
+         confirm: 'scopes',
+         ask: { text: 'Push?', always: false, scopes: [{ id: 'once' }], scope: 'once' },
+         approved: 'session',
+      });
+      expect(ui.overlay({ side: 'bottom', variant: 'inset', size: 0.4 }).props).toEqual({
+         side: 'bottom',
+         variant: 'inset',
+         size: 0.4,
+      });
+      expect(
+         ui.input({
+            text: 'abc',
+            icon: 'search',
+            keys: ['cmd', 'f'],
+            clear: true,
+            prefix: 'https://',
+            buttons: [{ act: 'copy', icon: 'copy', title: 'Copy' }],
+         }).props
+      ).toEqual({
+         text: 'abc',
+         icon: 'search',
+         keys: ['cmd', 'f'],
+         clear: true,
+         prefix: 'https://',
+         buttons: [{ act: 'copy', icon: 'copy', title: 'Copy' }],
+      });
+      expect(
+         ui.chart({
+            kind: 'area',
+            series: [
+               { label: 'p50', values: [1, null, { value: 3, title: 'peak' }] },
+               { label: 'p95', token: 'warning', values: [2, 4, 6] },
+            ],
+            labels: ['a', '', 'c'],
+            unit: 'ms',
+         }).props['series']
+      ).toEqual([
+         { label: 'p50', values: [1, null, { value: 3, title: 'peak' }] },
+         { label: 'p95', token: 'warning', values: [2, 4, 6] },
+      ]);
+   });
+
+   test('rule ends and message avatars are slots', () => {
+      expect(
+         added([
+            ui.message(
+               { author: 'Ana', avatar: ui.avatar({ text: 'Ana', status: 'success' }) },
+               'Hi'
+            ),
+            ui.rule({ variant: 'pin', label: 'Restored', end: ui.button('Undo') }),
+         ])
+      ).toEqual({
+         id: 'main',
+         k: 'col',
+         c: [
+            {
+               id: 'main.0',
+               k: 'message',
+               p: { author: 'Ana', avatar: 'main.0.avatar' },
+               c: [
+                  { id: 'main.0.0', k: 'text', p: { text: 'Hi' } },
+                  {
+                     id: 'main.0.avatar',
+                     k: 'avatar',
+                     p: { text: 'Ana', status: 'success', key: 'avatar' },
+                  },
+               ],
+            },
+            {
+               id: 'main.1',
+               k: 'rule',
+               p: { variant: 'pin', label: 'Restored', end: 'main.1.end' },
+               c: [{ id: 'main.1.end', k: 'button', p: { text: 'Undo', key: 'end' } }],
+            },
+         ],
+      });
+   });
+
+   test('rich actions.menu rows keep their shape and onMenu adds only missing ids', () => {
+      const n = ui.text(
+         {
+            actions: { menu: [{ id: 'open', icon: 'file', keys: 'enter' }, '-'] },
+            onMenu: { open: () => {}, trash: () => {} },
+         },
+         'deploy.log'
+      );
+      expect(n.props['actions']).toEqual({
+         menu: [{ id: 'open', icon: 'file', keys: 'enter' }, '-', 'trash'],
+      });
+   });
+
+   test('cited spans go on the wire and print numbered markers', () => {
+      const pnpm = { href: 'https://pnpm.io/cli/install', title: 'pnpm install' };
+      const n = (
+         <text cite="note">
+            <span cite={pnpm}>The lockfile drifted</span> after the bump.
+         </text>
+      );
+      expect(json(n)).toEqual({
+         k: 'text',
+         p: {
+            cite: 'note',
+            spans: [{ t: 'The lockfile drifted', cite: pnpm }, ' after the bump.'],
+         },
+      });
+      expect(plain(n)).toBe('The lockfile drifted[1] after the bump.');
+      const numbered = ui.text({
+         spans: [
+            span('A', '', { cite: [{ href: 'h1' }, { href: 'h2', n: 1 }] }),
+            ' and ',
+            span('B', '', { cite: { href: 'h1' } }),
+         ],
+      });
+      expect(plain(numbered)).toBe('A[2][1] and B[2]');
+   });
+
+   test('new kinds have plain fallbacks', () => {
+      const cases: [Renderable, string][] = [
+         [
+            ui.select({
+               label: 'Model',
+               value: 'opus',
+               options: ['haiku', { value: 'opus', label: 'Opus 4' }],
+            }),
+            'Model: Opus 4',
+         ],
+         [ui.select({ placeholder: 'Pick one' }), 'Pick one'],
+         [ui.switch({ on: true, label: 'Wrap' }), '[x] Wrap'],
+         [ui.slider({ label: 'Opacity', value: 72, unit: '%' }), 'Opacity: 72%'],
+         [ui.slider({ value: [2, 8], unit: 'px' }), '2–8 px'],
+         [
+            ui.field(
+               { label: 'Name', required: true, error: 'Required', hint: 'Your name' },
+               ui.input({ text: 'x' })
+            ),
+            'Name *\nx\nRequired',
+         ],
+         [ui.otp({ text: '12', length: 4 }), '12__'],
+         [ui.otp({ text: '12', length: 4, mask: true }), '••__'],
+         [ui.buttons(ui.button('Undo'), ui.button('Redo')), '[Undo] [Redo]'],
+         [ui.avatar({ text: 'Ana' }), 'Ana'],
+         [
+            ui.avatars({ items: [{ text: 'Ana' }, { text: 'Ben' }], label: 'reviewing' }),
+            'Ana, Ben reviewing',
+         ],
+         [ui.breadcrumb({ items: [{ id: 'home', label: 'Home' }, { id: 'docs' }] }), 'Home › docs'],
+         [ui.breadcrumb({ variant: 'path', items: [{ id: 'src' }, { id: 7 }] }), 'src / 7'],
+         [ui.pager({ page: 2, total: 312, size: 50 }), 'Page 2 of 7'],
+         [ui.pager({ page: 3 }), 'Page 3'],
+         [
+            ui.empty({ title: 'No jobs', text: 'Start one' }, ui.button('New')),
+            'No jobs\nStart one\n[New]',
+         ],
+         [ui.skeleton({ shape: 'rows' }), ''],
+         [
+            ui.calendar({ range: true, value: ['2026-10-19', '2026-10-30'] }),
+            '2026-10-19 – 2026-10-30',
+         ],
+         [ui.date({ range: true, placeholder: 'Pick dates' }), 'Pick dates'],
+         [ui.calendar({ range: true, value: ['2026-10-19', null] }), '2026-10-19'],
+         [ui.menu({ text: 'Sort', items: ['name'] }), '[Sort]'],
+         [
+            ui.menubar({
+               menus: [
+                  { id: 'file', label: 'File', items: [] },
+                  { id: 'edit', items: [] },
+               ],
+            }),
+            'File  edit',
+         ],
+         [
+            ui.nav({
+               active: 'b',
+               items: [
+                  { id: 'a', label: 'Home' },
+                  { id: 'more', items: [{ id: 'b' }] },
+               ],
+            }),
+            'Home | [more]',
+         ],
+         [ui.split(ui.text('left'), ui.text('right')), 'left\nright'],
+         [ui.scroll({ stick: 'end' }, ui.text('log')), 'log'],
+         [ui.carousel({ index: 1 }, ui.text('one'), ui.text('two')), 'two'],
+         [
+            ui.message(
+               {
+                  author: 'Ana',
+                  time: '14:02',
+                  avatar: ui.avatar({ text: 'Ana' }),
+                  reactions: [{ text: '👍', count: 2 }, { text: '🎉' }],
+                  status: 'Read 14:03',
+               },
+               'Ship it'
+            ),
+            'Ana 14:02\n  Ship it\n  👍 2  🎉\n  Read 14:03',
+         ],
+         [ui.attachment({ name: 'report.pdf', state: 'uploading' }), '[attachment: report.pdf]'],
+         [
+            ui.trace(
+               {
+                  title: 'Fixing',
+                  status: 'running',
+                  lines: [
+                     { id: 'diff', title: 'Ran', target: 'git diff', status: 'done' },
+                     { title: 'Searching', status: 'running' },
+                  ],
+               },
+               ui.text('Lockfile out of date'),
+               ui.text({ key: 'diff' }, '2 files changed')
+            ),
+            [
+               'Fixing (running)',
+               '- Ran git diff (done)',
+               '    2 files changed',
+               '- Searching (running)',
+               'Lockfile out of date',
+            ].join('\n'),
+         ],
+         [
+            ui.stacktrace({
+               error: { type: 'TypeError', message: 'x is undefined' },
+               frames: [{ fn: 'run', file: 'src/a.ts', line: 3, col: 7 }, { app: false }],
+            }),
+            'TypeError: x is undefined\n  at run (src/a.ts:3:7)\n  at <anonymous>',
+         ],
+         [ui.suggestions({ items: [{ text: 'Explain' }, { text: 'Fix' }] }), '- Explain\n- Fix'],
+         [
+            ui.questions({
+               items: [
+                  {
+                     id: 'size',
+                     prompt: 'Which size?',
+                     choices: ['S', { value: 'l', label: 'Large' }],
+                  },
+               ],
+            }),
+            'Which size?\n  - S\n  - Large',
+         ],
+         [ui.input({ text: 'hunter2', secret: true }), '•••••••'],
+         [
+            ui.rule({ label: 'Checkpoint', time: '14:02' }),
+            '---------- Checkpoint · 14:02 ----------',
+         ],
+         [ui.chart({ kind: 'line', series: [0, null, 7] }), '▁█'],
+         [
+            ui.chart({ kind: 'donut', unit: '%', series: [{ value: 60, label: 'Hit' }, 40] }),
+            'Hit 60%  40%',
+         ],
+      ];
+      for (const [view, text] of cases) expect(plain(view)).toBe(text);
+   });
+});

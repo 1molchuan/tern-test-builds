@@ -34,7 +34,10 @@ Kind: TypeAlias = Literal[
     "math", "image", "media", "kv", "stats", "table", "tree", "json", "badge", "kbd", "icon", "spinner",
     "shimmer", "elapsed", "progress", "rate", "list", "item", "tabs", "editor", "input", "button",
     "status", "seg", "overlay", "toast", "rows", "picker", "prefs", "tool", "checklist", "agent",
-    "chart", "meter", "block", "effort", "el",
+    "chart", "meter", "block", "effort", "select", "switch", "slider", "field", "otp", "buttons",
+    "avatar", "avatars", "breadcrumb", "pager", "empty", "skeleton", "calendar", "date", "menu",
+    "menubar", "nav", "split", "scroll", "carousel", "message", "attachment", "trace", "stacktrace",
+    "suggestions", "questions", "el",
 ]  # fmt: skip
 """A node kind."""
 KINDS: Final[tuple[Kind, ...]] = get_args(Kind)
@@ -401,6 +404,12 @@ def _num(raw: Mapping[str, Json], key: str) -> float | None:
     return v
 
 
+def _item(raw: Mapping[str, Json], key: str) -> str | None:
+    """A string item, or an integer one (a frame index) as its decimal string."""
+    n = _int(raw, key)
+    return str(n) if n is not None else _str(raw, key)
+
+
 def _bool(raw: Mapping[str, Json], key: str) -> bool | None:
     v = raw.get(key)
     return v if isinstance(v, bool) else None
@@ -549,16 +558,21 @@ class VisibleEvent(Event):
 
 @dataclass(frozen=True, kw_only=True)
 class ToggleEvent(Event):
-    """A collapsible node (or a tree item, `key`) was folded or unfolded."""
+    """A collapsible node (or a tree item, `key`) was folded or unfolded, or a
+    menu or fold opened or closed (`open`; `item` the menubar menu or trace
+    line)."""
 
     id: str | None
     collapsed: bool | None
     key: str | None
+    open: bool | None
+    item: str | None
 
 
 @dataclass(frozen=True, kw_only=True)
 class SelectEvent(Event):
-    """A `select` action: `id` the node or list, `item` the item."""
+    """A `select` action: `id` the node or list, `item` the item (a
+    `stacktrace` frame's index as a decimal string)."""
 
     id: str | None
     item: str | None
@@ -567,7 +581,8 @@ class SelectEvent(Event):
 
 @dataclass(frozen=True, kw_only=True)
 class ActivateEvent(Event):
-    """An `activate` action: `id` the node or list, `item` the item."""
+    """An `activate` action: `id` the node or list, `item` the item (a
+    `stacktrace` frame's index as a decimal string)."""
 
     id: str | None
     item: str | None
@@ -577,23 +592,31 @@ class ActivateEvent(Event):
 @dataclass(frozen=True, kw_only=True)
 class ActionEvent(Event):
     """A custom pointer action `act` (with `value` after `=`) on node `id`;
-    `item` is the table row it came from (a button cell or row menu)."""
+    `item` is the table row it came from (a button cell or row menu), or
+    the menubar menu or question. `value` is any JSON some kinds send (a
+    table's sort and picks, a questionnaire's answers, an otp's cell);
+    `checked` a check or radio menu row's new state."""
 
     id: str | None
     act: str | None
-    value: str | None
+    value: Json
     item: str | None
     mods: tuple[str, ...]
     values: dict[str, Json] | None
+    checked: bool | None
 
 
 @dataclass(frozen=True, kw_only=True)
 class ChangeEvent(Event):
-    """An `el` checkbox or radio flipped, or a `prefs` row's value changed (`item`)."""
+    """An `el` checkbox or radio flipped, a `prefs` row's value or a
+    question's answer changed (`item`), or a control's value changed (a
+    switch's bool, a slider's number or pair, a table's picks). `on` is a
+    message reaction's new state."""
 
     id: str | None
     value: Json
     checked: bool | None
+    on: bool | None
     name: str | None
     item: str | None
     values: dict[str, Json] | None
@@ -672,20 +695,28 @@ def decode_event(raw: dict[str, Json]) -> Event:
         case "visible":
             return VisibleEvent(**base, visible=_bool(raw, "visible"))
         case "toggle":
-            return ToggleEvent(**base, id=_str(raw, "id"), collapsed=_bool(raw, "collapsed"), key=_str(raw, "key"))
+            return ToggleEvent(
+                **base,
+                id=_str(raw, "id"),
+                collapsed=_bool(raw, "collapsed"),
+                key=_str(raw, "key"),
+                open=_bool(raw, "open"),
+                item=_str(raw, "item"),
+            )
         case "select":
-            return SelectEvent(**base, id=_str(raw, "id"), item=_str(raw, "item"), values=_obj(raw, "values"))
+            return SelectEvent(**base, id=_str(raw, "id"), item=_item(raw, "item"), values=_obj(raw, "values"))
         case "activate":
-            return ActivateEvent(**base, id=_str(raw, "id"), item=_str(raw, "item"), values=_obj(raw, "values"))
+            return ActivateEvent(**base, id=_str(raw, "id"), item=_item(raw, "item"), values=_obj(raw, "values"))
         case "action":
             return ActionEvent(
                 **base,
                 id=_str(raw, "id"),
                 act=_str(raw, "act"),
-                value=_str(raw, "value"),
+                value=raw.get("value"),
                 item=_str(raw, "item"),
                 mods=_strs(raw, "mods"),
                 values=_obj(raw, "values"),
+                checked=_bool(raw, "checked"),
             )
         case "change":
             return ChangeEvent(
@@ -693,6 +724,7 @@ def decode_event(raw: dict[str, Json]) -> Event:
                 id=_str(raw, "id"),
                 value=raw.get("value"),
                 checked=_bool(raw, "checked"),
+                on=_bool(raw, "on"),
                 name=_str(raw, "name"),
                 item=_str(raw, "item"),
                 values=_obj(raw, "values"),

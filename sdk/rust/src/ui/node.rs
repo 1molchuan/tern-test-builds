@@ -390,13 +390,14 @@ where
 	})
 }
 
-/// The handler of a `toggle` event.
+/// The handler of a `toggle` event: the new `collapsed` (not `open` in the
+/// events that say `open`).
 pub fn toggle_handler<M, F>(f: F) -> Handler<M>
 where
 	F: Fn(bool) -> M + Send + Sync + 'static,
 {
 	Arc::new(move |e| match e {
-		Event::Toggle(t) => Some(f(t.collapsed)),
+		Event::Toggle(t) => Some(f(t.open.map_or(t.collapsed, |open| !open))),
 		_ => None,
 	})
 }
@@ -641,7 +642,8 @@ macro_rules! event_methods {
 			self
 		}
 
-		/// Maps `toggle` events (the new `collapsed`) to a message.
+		/// Maps `toggle` events (the new `collapsed`; a menu, select or trace
+		/// line that opened is not collapsed) to a message.
 		pub fn on_toggle(mut self, f: impl Fn(bool) -> M + Send + Sync + 'static) -> Self {
 			$crate::ui::node::AsNode::as_node(&mut self)
 				.handlers

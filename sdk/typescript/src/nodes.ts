@@ -2,7 +2,7 @@
  * The node layer: the node model every builder (TSX, `ui`, `html`, `node`)
  * shares, styled spans, and the handlers a node carries.
  */
-import type { SpanData, SpanFx, SpanToken } from './props.js';
+import type { Cite, SpanData, SpanFx, SpanToken } from './props.js';
 import { isJsonObject } from './wire.js';
 import type {
    ActionEvent,
@@ -107,17 +107,26 @@ export class Span implements SpanData {
    readonly s?: SpanToken;
    readonly fx?: SpanFx;
    readonly href?: string;
+   readonly cite?: Cite | readonly Cite[];
 
-   constructor(t: string, s?: SpanToken, options: { fx?: SpanFx; href?: string } = {}) {
+   constructor(t: string, s?: SpanToken, options: SpanOptions = {}) {
       this.t = t;
       if (s !== undefined && s !== '') this.s = s;
       if (options.fx !== undefined) this.fx = options.fx;
       if (options.href !== undefined) this.href = options.href;
+      if (options.cite !== undefined) this.cite = options.cite;
    }
 }
 
-/** A styled span: text, style tokens (`"muted"`, `"strong accent"`), effect and link. */
-export function span(t: string, s?: SpanToken, options: { fx?: SpanFx; href?: string } = {}): Span {
+/** A span's effect, link and cited sources. */
+export interface SpanOptions {
+   readonly fx?: SpanFx;
+   readonly href?: string;
+   readonly cite?: Cite | readonly Cite[];
+}
+
+/** A styled span: text, style tokens (`"muted"`, `"strong accent"`), effect, link and citations. */
+export function span(t: string, s?: SpanToken, options: SpanOptions = {}): Span {
    return new Span(t, s, options);
 }
 
@@ -254,7 +263,12 @@ function withActions(props: Record<string, Json>, handlers: Handlers): void {
    if (handlers.onMenu) {
       const old = actions['menu'];
       const menu: Json[] = Array.isArray(old) ? [...old] : [];
-      for (const name in handlers.onMenu) if (!menu.includes(name)) menu.push(name);
+      for (const name in handlers.onMenu) {
+         const listed = menu.some(
+            entry => entry === name || (isJsonObject(entry) && entry['id'] === name)
+         );
+         if (!listed) menu.push(name);
+      }
       actions['menu'] = menu;
    }
    if (Object.keys(actions).length > 0) props['actions'] = actions;
@@ -268,6 +282,8 @@ const SLOTS: Readonly<Record<string, readonly string[]>> = {
    card: ['head', 'end'],
    section: ['head'],
    overlay: ['end', 'foot'],
+   rule: ['end'],
+   message: ['avatar'],
 };
 
 /** Kinds whose string children become the `text` prop. */
