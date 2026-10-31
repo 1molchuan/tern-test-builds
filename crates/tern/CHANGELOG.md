@@ -41,16 +41,16 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- **Smoother animations**: spinners, shimmers, rings and other moving indicators run at your display's full rate again, and pulses and fades do too while plugged in; on battery or in Low Power Mode (battery saver on Windows), pulses and fades update less often to save power
 - Surface menu output now includes optional item identification for row-scoped interactions
 - Updated button component styling to apply consistently across both `.sf-row` and `.sf-button` elements
 
-- **Smoother animations**: spinners, shimmers, rings and other moving indicators run at your display's full rate again, and pulses and fades do too while plugged in; on battery or in Low Power Mode (battery saver on Windows), pulses and fades update less often to save power
 #### Plugins
 
+- Endless animations in plugin and program views no longer need `steps()` to save power: write ordinary easing, and Tern paces fades and pulses itself on battery
 - Everything clickable in plugin and program views shows the pointing hand: buttons, selectable rows, tabs, list items, foldable heads and checkboxes
 - HTML buttons and tables in plugin and program views look like Tern's own until a stylesheet restyles them
 - Plugin and program stylesheets take whole selectors inside `:is()`, `:where()` and `:not()`, such as `:where(table.grid th)` or `:not(.off *)`
-- Endless animations in plugin and program views no longer need `steps()` to save power: write ordinary easing, and Tern paces fades and pulses itself on battery
 
 #### Remote
 
@@ -61,18 +61,18 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Buttons, keycaps and badges that faded into their background in some themes are readable, such as the ⌘T on the empty window's New tab and primary buttons in plugin views
 - Scrollbars no longer draw under the cards they scroll past, such as in plugin and program views
 
 #### omp & agent chats
 
-- Buttons, keycaps and badges that faded into their background in some themes are readable, such as the ⌘T on the empty window's New tab and primary buttons in plugin views
+- omp chats show all fixed-width text in the terminal's font instead of mixing in a second one, such as for the context meter's numbers
 - Search and read results that skip lines show as one block that scrolls sideways as a whole, with the … between skipped lines lined up under the line numbers
 - A folded composer's session name no longer runs under a long usage figure; it ends in … before it
 
 #### iOS & Android
 
 - Notices over an omp chat stay a small pill under the top bar instead of stretching down to the composer
-- omp chats show all fixed-width text in the terminal's font instead of mixing in a second one, such as for the context meter's numbers
 
 #### Plugins
 
