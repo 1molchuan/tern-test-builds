@@ -344,9 +344,9 @@ func Build(kind string, props any, children []tern.Element) tern.Node {
 type Span struct {
 	// T is the text.
 	T string `json:"t"`
-	// S is space-separated style tokens: muted, dim, strong, em, accent,
-	// success, warning, error, info, code, mono, path, key, link, num, ins,
-	// del, mark, typo, icon, hide, or an omp theme token.
+	// S is space-separated style tokens: muted, dim, strong, em, title,
+	// accent, success, warning, error, info, pending, code, mono, path, key,
+	// link, num, ins, del, mark, typo, icon, hide, or an omp theme token.
 	S string `json:"s,omitzero"`
 	// Fx is an effect.
 	Fx Fx `json:"fx,omitzero"`

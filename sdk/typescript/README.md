@@ -53,7 +53,8 @@ Controls and panels:
   `actions.click`); `onClick` runs on it. `variant` is `default`, `primary`
   (one per view), `quiet` or `danger`; `size` is `md` (bars, heads, forms)
   or `sm` (rows).
-- `<stats items={[{ label, value, sub?, tone? }]} />`: a well of stat tiles.
+- `<stats items={[{ label, value, sub?, tone? }]} />`: a flat strip of stat
+  tiles (at most four), placed directly on the page, never in a card.
 - `<table selectable selected={id} empty="No jobs">`: rows take clicks
   (`onSelect`/`onActivate` get the row as `event.item`); rows take
   `disabled`, `menu` and `title`; columns take `mono`. Cells are spans, or
@@ -63,7 +64,8 @@ Controls and panels:
   `sort={{ col, dir }}` with `sortable` columns sends `action` `sort`;
   `multi` with `picked={ids}` sends `change` with the picked ids, and `bar`
   buttons send their `act` with them as `event.value`.
-- `<tabs variant="segmented">`: the inline segmented well.
+- `<tabs>`: underline tabs (the default) switch a page's views;
+  `<tabs variant="segmented">` is the inline well for a switch inside a view.
 - `card` and `overlay` take `icon`, `meta` and `end`; `overlay` takes
   `foot`. `card.head`, `card.end`, `section.head`, `overlay.end` and
   `overlay.foot` accept a node: it becomes the child keyed `head`/`end`/
@@ -86,15 +88,28 @@ Views built from kinds and tones look like Tern's own; the full guide is
 [Designing views](https://docs.stencil.so/tern/guides/design.html).
 
 - Open apps with `font: 'sans'`; machine strings (versions, paths, numbers)
-  go in `mono` columns or `code`/`num`/`path` span tokens.
-- Use `button`, `table`, `stats`, `kv`, `tabs` and panel `card`s, not
-  `html.*` plus CSS; write no stylesheet for looks the kinds already have.
+  go in `mono` columns or `mono`/`code`/`path` span tokens.
+- Use `button`, `table`, `stats`, `kv`, `tabs` and `card`s, not `html.*`
+  plus CSS; write no stylesheet for looks the kinds already have.
+- A page, not a pile of cards: a head row (`row justify="between"`: a `text`
+  with the name in the `title` span token and muted meta, status badges and
+  global buttons on the right), an optional `stats` strip, underline `tabs`
+  when there are more than two views (Tab/⇧Tab switch; render only the
+  active one), then the view: a full-width table, beside a detail `card`
+  (`min={{ w: '44ch' }} max={{ w: '56ch' }}`) for master/detail. Cards hold
+  objects (a selected item, a confirm strip), never a frame around a table
+  or another card. The dock holds the confirm strip and a key legend.
 - Color carries meaning only: `tone` and span tokens, never custom colors.
-- One `primary` action per view; row actions are `sm` button cells or the
-  row `menu`; destructive actions ask first in a `card tone="error"` strip
-  with `quiet` and `danger` buttons.
-- Lists of records are a `selectable` table with a detail card for the
-  `selected` row; show `keys` on buttons that have shortcuts.
+- One `primary` action per view: with a detail card it sits in the card
+  head's `end` and table rows carry no buttons; without one, only the
+  selected row's `sm` button cell is primary. Destructive actions ask first
+  in a `card tone="error"` strip with `quiet` and `danger` buttons.
+- Tables have exactly one `grow` column, the main text one; numbers are
+  `align: 'end'` + `mono`; spark, meter and badge columns never grow.
+  Narrow tables hide the lowest `priority` columns first and a missing
+  `priority` is 0: give the `grow` column the highest, numbers next,
+  sparks, meters and secondary columns the lowest. Show `keys` on buttons
+  that have shortcuts.
 - Design all four states: loading, `empty`, error and success.
 
 ## Quick start
@@ -265,7 +280,7 @@ bun examples/table.tsx      # print: the directory as a table
 bun examples/ask.tsx        # ask: "Which size?"
 bun examples/progress.tsx   # a flow surface with a running card
 bun examples/chat.tsx       # an inline surface with an editor in the dock
-bun examples/dashboard.tsx  # a sans screen app: stats, selectable table, detail, actions
+bun examples/dashboard.tsx  # a sans screen app: head row, stats, tabbed views, table + detail
 ```
 
 ## Development

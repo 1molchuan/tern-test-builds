@@ -86,8 +86,10 @@ children on one line: build fallback-friendly views (cols of cards), or pass
 
 Run the examples from this directory: `go run ./examples/table`,
 `./examples/ask`, `./examples/progress`, `./examples/chat`,
-`./examples/dashboard` (a sans `screen` app: stats well, selectable table,
-detail card, action bar, confirm strip, live updates).
+`./examples/dashboard` (a sans `screen` app laid out as a page: head row,
+flat stats strip, underline tabs over three views, each a full-width table
+beside a detail card; confirm strip and key legend in the dock; live
+updates).
 
 ## Design rules
 
@@ -97,12 +99,22 @@ in short:
 - Open apps with `Font: tern.FontSans`; mono is for machine strings (span
   tokens `mono`, `code`, `num`, `path`, `key`; `Column.Mono`).
 - Use kinds, not `el` + CSS: `ui.Button` for actions, `ui.Table` with
-  `Selectable` for lists of records, `ui.Stats` for headline figures,
-  `ui.Tabs{Variant: ui.TabsSegmented}` for view switches, card `Icon`,
-  `Meta` and `End` for panel heads.
+  `Selectable` for lists of records, `ui.Stats` for headline figures (a
+  flat strip directly in main, never in a card), `ui.Tabs` (underline) to
+  navigate between views, `ui.TabsSegmented` for a toolbar filter, cards
+  only for objects (a selected item's detail, a confirm strip).
+- Pages: a head row (a `title` span, muted meta, badges right), the stats
+  strip, tabs, then one view: a full-width table (one `Grow` text column,
+  numbers `AlignEnd` + `Mono`) beside a detail card (`Min` 44ch, `Max`
+  56ch). See the dashboard example.
+- `Column.Priority` 0 (the default) hides first when a table is narrow:
+  give the `Grow` column the highest priority, numbers next, sparks,
+  meters and secondary columns the lowest.
 - Color carries meaning only: tones and span tokens, never your own colors.
-- One `ButtonPrimary` per view; in table rows use `ui.ButtonCell` (small),
-  `ButtonDanger` behind a confirm strip for destructive actions.
+- One `ButtonPrimary` per view: with a detail card it sits in the card's
+  `End` with its key and rows carry no buttons; without one, use a small
+  `ui.ButtonCell` on rows. `ButtonDanger` only opens a confirm strip for
+  destructive actions.
 - Design all four states: loading, empty (`Table.Empty`, `List.Empty`),
   error, success.
 

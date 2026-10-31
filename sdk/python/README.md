@@ -73,8 +73,15 @@ Build views from kinds and props, not CSS; the full guide is
   `primary` per view; `quiet` for secondary, `danger` for destructive ones
   behind a confirm strip (`card(tone="error")` with `quiet` + `danger` buttons).
   Show shortcuts with `keys`.
-- Dashboards use `ui.stats` and `ui.table(selectable=True, selected=...)` with
-  rich cells, never `ui.html.table`. Inside rows use `sm` button cells.
+- Dashboards are pages, not piles of cards: a head row (the name in the
+  `title` span token, muted meta, badges and global buttons at the end), a
+  flat `ui.stats` strip (at most four tiles, never in a card), underline
+  `ui.tabs` switching views (Tab/⇧Tab), and per view a full-width
+  `ui.table(selectable=True, selected=...)` with rich cells (never
+  `ui.html.table`; exactly one `grow` text column, numbers `align="end"` +
+  `mono`) beside a detail `card` (`min={"w": "44ch"}`, `max={"w": "56ch"}`)
+  holding the selected row's `kv` and its one `primary` action. The confirm
+  strip and a key legend go in the dock.
 - Color carries meaning only: `tone` and span tokens, no custom colors.
 - Design all four states: loading (`spinner`), `empty`, error (`tone="error"`), success.
 
@@ -151,7 +158,7 @@ render those meters too.
   `"click"` (`on_click` handles it). `variant` is `default`, `primary`,
   `quiet` or `danger`; `size` `md` (28px) or `sm` (22px); `disabled` as a
   string is the reason tooltip.
-- `ui.stats([{"label", "value", "sub"?, "tone"?}])`: a well of stat tiles.
+- `ui.stats([{"label", "value", "sub"?, "tone"?}])`: a flat strip of stat tiles.
 - `ui.table(cols, rows, *, selectable, selected, empty)`: selectable rows
   send `select` on click and `activate` on double-click with the row id as
   `item`. Rows take `disabled`, `menu` (right-click actions, sent as
@@ -160,7 +167,8 @@ render those meters too.
   (`{"badge": {...}}`), `ButtonCell` (`{"button": {"text", "act", ...}}`, a
   click sends `action` with `act` and the row as `item`), `SparkCell`
   (`{"spark": {"values": [...]}}`) or `MeterCell`. `ActionEvent.item` names the row.
-- `ui.tabs(items, active=..., variant="segmented")`: an inline segmented control.
+- `ui.tabs(items, active=...)`: an underlined tab strip for a page's views;
+  `variant="segmented"` draws an inline segmented control.
 - `ui.card(..., icon, meta, end)`, `ui.overlay(..., icon, meta, end, foot)`:
   panel heads with an icon, muted meta text and controls at the head's end;
   an overlay's `foot` is a sticky footer bar. A node given for `head`, `end`
@@ -286,7 +294,7 @@ uv run examples/table.py      # the current directory as a table
 uv run examples/ask.py        # "Which size?"
 uv run examples/progress.py   # a running card, streamed log, progress bar
 uv run examples/chat.py       # transcript + editor; Enter sends, Escape quits
-uv run examples/dashboard.py  # stats, selectable table, detail, actions; j/k, Enter, r, q
+uv run examples/dashboard.py  # head, stats, tabbed table + detail; j/k, Tab, Enter, a, r, q
 ```
 
 ## Development

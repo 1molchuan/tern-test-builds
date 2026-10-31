@@ -86,11 +86,23 @@ rules, recipes and a review checklist. In short:
   action of a view, `"quiet"` for secondary ones, `"danger"` for destructive
   ones (behind a confirm strip), `.size("sm")` inside rows, `.keys([...])` to
   show the shortcut. Never `html::button` with hand-written styles.
-- Dashboards use `ui::stats([...])` and a `ui::table()` with
-  `.selectable(true)`, `.selected(id)`, `.empty(...)` and typed cells
-  (`TextCell` with a status `dot` or `icon`, `BadgeSpec`, `ButtonCell`,
-  `SparkCell`, `MeterCell`); rows take `.menu(act)` and `.disabled(reason)`.
-  Row actions arrive as `action` events with the row in `Action::item`.
+- Dashboards are pages, not piles of cards: a head row
+  (`row().justify("between")` with the title in the `title` span token, muted
+  meta, badges and Refresh at the end), a flat `ui::stats([...])` strip (at
+  most four tiles, never in a card), underline `ui::tabs()` with one view per
+  tab (Tab/⇧Tab switch; render only the active view), and per view a
+  full-width `ui::table()` beside a detail `card` (`min`/`max` width
+  `44ch`–`56ch`) for the selected row. Tables take `.selectable(true)`,
+  `.selected(id)`, `.empty(...)` and typed cells (`TextCell` with a status
+  `dot` or `icon`, `BadgeSpec`, `ButtonCell`, `SparkCell`, `MeterCell`);
+  exactly one column `grow`s (the main text one), numbers are
+  `.align(TextAlign::End).mono(true)`. A narrow table hides the lowest
+  `priority` first and a missing one is 0: give the `grow` column the highest
+  so it never hides, numbers next, sparks, meters and secondary columns the
+  lowest. Rows take `.menu(act)` and
+  `.disabled(reason)`; row actions arrive as `action` events with the row in
+  `Action::item`. With a detail card, the selected row's action is the card's
+  `primary` button in its head's `end` and rows carry no buttons.
 - Panel heads: `card().icon(…).head(…).meta(…).end(node)` puts controls
   (buttons, `tabs().variant("segmented")`, badges) at the head's end;
   `overlay().foot(node)` adds a footer bar. A node given to `head`, `end` or
@@ -251,7 +263,7 @@ cargo run -p tern-sdk --example table     # print: the current directory
 cargo run -p tern-sdk --example ask       # ask: "Which size?"
 cargo run -p tern-sdk --example progress  # a flow surface with a running card
 cargo run -p tern-sdk --example chat      # an inline surface with a composer
-cargo run -p tern-sdk --example dashboard # a sans screen: stats, a selectable table, actions
+cargo run -p tern-sdk --example dashboard # a sans screen page: head row, stats, tabs, table + detail
 ```
 
 ## Tests

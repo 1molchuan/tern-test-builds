@@ -30,8 +30,8 @@ func directoryView(entries []os.DirEntry) tern.View {
 	table := ui.Table{
 		Common: ui.Common{Key: "ls"},
 		Cols: []ui.Column{
-			{ID: "name", Head: ui.T("Name"), Grow: 1, Truncate: ui.TruncateMiddle},
-			{ID: "size", Head: ui.T("Size"), Align: ui.AlignEnd, Mono: true},
+			{ID: "name", Head: ui.T("Name"), Grow: 1, Truncate: ui.TruncateMiddle, Priority: 2},
+			{ID: "size", Head: ui.T("Size"), Align: ui.AlignEnd, Mono: true, Priority: 1},
 		},
 		Empty: ui.T("Empty directory"),
 	}
