@@ -1338,6 +1338,29 @@ fn flex_column_sizes_items_at_their_max_width() {
 }
 
 #[test]
+fn a_shrink_to_fit_flex_column_lays_its_items_out_within_its_max_width() {
+	// A chat bubble: a flex column aligned to the end of its grid area, as
+	// wide as its content up to its max-width. Its items wrap at 200px (two
+	// rows), so it is 40px tall; measured in the 300px area it would be one row
+	// tall, its content spilling out below it.
+	let mut d = doc(
+		".g{display:grid;grid-template-columns:minmax(0,1fr);width:300px;align-items:start}.\
+		 bubble{display:flex;flex-direction:column;justify-self:end;max-width:200px}.row{display:\
+		 flex;flex-wrap:wrap}.box{width:120px;height:20px;flex:none}",
+	);
+	let body = d.body();
+	let grid = el(&mut d, body, Tag::Div, "g");
+	let bubble = el(&mut d, grid, Tag::Div, "bubble");
+	let row = el(&mut d, bubble, Tag::Div, "row");
+	el(&mut d, row, Tag::Div, "box");
+	el(&mut d, row, Tag::Div, "box");
+	d.flush();
+	assert_eq!(rect(&d, bubble), [100.0, 0.0, 200.0, 40.0]);
+	assert_eq!(rect(&d, row)[3], 40.0);
+	assert_eq!(rect(&d, grid)[3], 40.0);
+}
+
+#[test]
 fn a_wrapping_row_as_wide_as_its_items_keeps_them_on_one_line() {
 	// A row as wide as its items (fit-content in a centered column, as an
 	// error card's buttons are) keeps them on one line whatever fractions

@@ -744,25 +744,35 @@ fn determine_available_space(
 	constants: &AlgoConstants,
 ) -> Size<AvailableSpace> {
 	// Note: min/max/preferred size styles have already been applied to
-	// known_dimensions in `layout`.
+	// known_dimensions in `layout`. An unknown size still ends within them, so
+	// they bound definite available space: a shrink-to-fit container with a
+	// `max-width` must not measure its items wider than it can become.
+	let bound = |space: AvailableSpace, min: Option<f32>, max: Option<f32>| match space {
+		AvailableSpace::Definite(space) => {
+			AvailableSpace::Definite(space.maybe_min(max).maybe_max(min))
+		},
+		other => other,
+	};
 	let width = match known_dimensions.width {
 		Some(node_width) => AvailableSpace::Definite(
 			(node_width - constants.content_box_inset.horizontal_axis_sum()).max(0.0),
 		),
-		None => outer_available_space
-			.width
-			.maybe_sub(constants.content_box_inset.horizontal_axis_sum())
-			.maybe_max(0.0),
+		None => {
+			bound(outer_available_space.width, constants.min_size.width, constants.max_size.width)
+				.maybe_sub(constants.content_box_inset.horizontal_axis_sum())
+				.maybe_max(0.0)
+		},
 	};
 
 	let height = match known_dimensions.height {
 		Some(node_height) => AvailableSpace::Definite(
 			(node_height - constants.content_box_inset.vertical_axis_sum()).max(0.0),
 		),
-		None => outer_available_space
-			.height
-			.maybe_sub(constants.content_box_inset.vertical_axis_sum())
-			.maybe_max(0.0),
+		None => {
+			bound(outer_available_space.height, constants.min_size.height, constants.max_size.height)
+				.maybe_sub(constants.content_box_inset.vertical_axis_sum())
+				.maybe_max(0.0)
+		},
 	};
 
 	Size { width, height }
