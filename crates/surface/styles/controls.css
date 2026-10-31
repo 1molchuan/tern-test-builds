@@ -91,8 +91,12 @@
 .sf-button.only-ic > .sf-btn-ic {
 	margin: 0;
 }
+/* the label clips for the ellipsis; padding cancelled by margins lets its clip hold the
+   descenders the button's `line-height: 1` box would cut (a `g`, a `y`) without growing it */
 .sf-btn-label {
 	min-width: 0;
+	padding: 0.2em 0;
+	margin: -0.2em 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }

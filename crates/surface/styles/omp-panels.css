@@ -261,8 +261,8 @@
 		white-space: pre;
 	}
 }
-/* a `button` node's label is never cut (its descenders and overhangs show), as a row's text
-   isn't; quiet text buttons (omp-apps.css) too */
+/* a `button` node's label is never cut short with an ellipsis, as a row's text isn't; quiet text
+   buttons (omp-apps.css) too */
 .sf-button:is([data-role='omp.btn'], [data-role='omp.app.qbtn']) > .sf-btn-label {
 	overflow: visible;
 }
