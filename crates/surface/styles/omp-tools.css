@@ -246,7 +246,7 @@
 	border-radius: 50%;
 	box-shadow: inset 0 0 0 1.5px rgb(from var(--live) r g b/22%);
 	position: relative;
-	animation: sf-turn 0.9s steps(18) infinite;
+	animation: sf-turn 0.9s linear infinite;
 }
 .sf-tool-spin::after {
 	content: '';
@@ -785,7 +785,7 @@
 	height: 6px;
 	border-radius: 50%;
 	background: var(--live);
-	animation: sf-pulse 1.2s steps(6) infinite;
+	animation: sf-pulse 1.2s var(--ease) infinite;
 }
 .sf-tool [data-role='omp.run.time'] {
 	flex: none;
@@ -935,7 +935,7 @@
 	height: 4px;
 	border-radius: 50%;
 	background: var(--accent);
-	animation: sf-pulse 1.6s steps(8) infinite;
+	animation: sf-pulse 1.6s var(--ease) infinite;
 }
 .sf-ck-item.st-active .sf-ck-t {
 	color: var(--t1);
@@ -1131,7 +1131,7 @@
 	border-radius: 50%;
 	background: var(--live);
 	box-shadow: 0 0 0 3px rgb(from var(--live) r g b/18%);
-	animation: sf-pulse 1.6s steps(8) infinite;
+	animation: sf-pulse 1.6s var(--ease) infinite;
 }
 .sf-agent.st-done .sf-agent-g {
 	color: var(--omp-success, var(--ok));

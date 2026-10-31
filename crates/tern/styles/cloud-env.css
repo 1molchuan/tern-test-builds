@@ -56,7 +56,7 @@
 		&.building {
 			--tc: var(--live);
 			.ce-dot {
-				animation: ceBreathe 1.4s steps(7) infinite;
+				animation: ceBreathe 1.4s var(--ease) infinite;
 			}
 		}
 	}
@@ -203,7 +203,7 @@
 		}
 		/* the request runs: its icon turns */
 		.btn.busy .ico {
-			animation: ceSpin 0.9s steps(18) infinite;
+			animation: ceSpin 0.9s linear infinite;
 		}
 	}
 }

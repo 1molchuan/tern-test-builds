@@ -120,7 +120,7 @@
 			background: var(--well);
 		}
 		&.loading {
-			animation: mdImgWait 1.6s steps(8) 0.4s infinite;
+			animation: mdImgWait 1.6s ease-in-out 0.4s infinite;
 		}
 	}
 }

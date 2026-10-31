@@ -13,6 +13,13 @@
 //! over its keyframes, which keeps long pre-sampled spring keyframe lists
 //! cheap.
 //!
+//! The engine paces frames, so stylesheets author smooth easings: an effect
+//! whose values hold still (a delay, a flat keyframe stretch, a `steps()`
+//! plateau) wakes the document at its next change instead of every frame,
+//! and the [`FramePolicy`] samples endless repaint-only effects (opacity,
+//! colors, shadows, filters) on its beat while the machine saves power,
+//! while motion always runs at the display's rate.
+//!
 //! Every effect, whatever started it, has an [`AnimId`]:
 //! [`Document::animations`] lists them and the `anim_*` controls
 //! ([`Document::anim_pause`], [`Document::anim_control_all`]…) take any of
@@ -49,19 +56,31 @@ pub struct FramePolicy {
 	/// The beat, of document time, that endless animations step on.
 	///
 	/// Endless CSS animations start on a multiple of it (their start moves
-	/// back to the beat at most this far), so the steps of every animation
+	/// back to the beat at most this far), so the plateaus of every animation
 	/// whose step lengths, keyframe offsets and delays are multiples of it
-	/// land on the same frames instead of each waking the document on its
-	/// own. Painters that step on their own clock
-	/// ([`crate::PaintCx::request_frame_at`]) step on it too
-	/// ([`Self::beat_floor`]). `None` (or zero) starts each at its own time.
-	pub beat: Option<Duration>,
+	/// end on the same frames instead of each waking the document on its
+	/// own, and so do the samples [`Self::step_repaints`] takes. Painters that
+	/// step on their own clock ([`crate::PaintCx::request_frame_at`]) step on
+	/// it too ([`Self::beat_floor`]). `None` (or zero) starts each at its own
+	/// time and samples every animation at every frame.
+	pub beat:          Option<Duration>,
+	/// Endless animations (CSS and [`Document::animate`]) whose every
+	/// property only repaints in place (opacity, colors, shadows, filters:
+	/// `effect::repaint_only`) sample at the document time floored to
+	/// [`Self::beat`] instead of at every frame, waking the document only on
+	/// the beats where their value changes. Motion (transforms, positions,
+	/// sizes, background positions…) and finite animations keep the display's
+	/// rate. Flipping it re-paces running animations at their next sample
+	/// without restarting them. The window runtime turns it on while the
+	/// machine saves power (on battery, Low Power Mode); headless, the
+	/// `battery on` scenario command.
+	pub step_repaints: bool,
 }
 
 impl Default for FramePolicy {
-	/// A 50 ms beat.
+	/// A 50 ms beat, every animation at the display's rate.
 	fn default() -> Self {
-		Self { beat: Some(Duration::from_millis(50)) }
+		Self { beat: Some(Duration::from_millis(50)), step_repaints: false }
 	}
 }
 
@@ -69,10 +88,15 @@ impl FramePolicy {
 	/// The latest beat at or before `ms` (document time); `ms` itself without
 	/// a beat.
 	pub fn beat_floor(self, ms: f64) -> f64 {
-		match self.beat.map(|beat| beat.as_secs_f64() * 1000.0) {
-			Some(beat) if beat > 0.0 => (ms / beat).floor() * beat,
-			_ => ms,
-		}
+		self.beat_ms().map_or(ms, |beat| (ms / beat).floor() * beat)
+	}
+
+	/// The beat in ms, `None` without one (or a zero one).
+	fn beat_ms(self) -> Option<f64> {
+		self
+			.beat
+			.map(|beat| beat.as_secs_f64() * 1000.0)
+			.filter(|&beat| beat > 0.0)
 	}
 }
 
@@ -243,7 +267,8 @@ impl AnimState {
 	/// Timeline time (ms) at which the next running effect's value changes,
 	/// `None` while nothing runs: at or before the document's time while some
 	/// value changes continuously, later while every running effect holds
-	/// still (a start delay, a flat keyframe stretch, a `steps()` plateau).
+	/// still (a start delay, a flat keyframe stretch, a `steps()` plateau, a
+	/// repaint sampled on the beat: [`FramePolicy::step_repaints`]).
 	pub fn next_change(&self) -> Option<f64> {
 		self.next.filter(|_| !self.running.is_empty())
 	}
@@ -279,10 +304,23 @@ impl Document {
 		self.anim.policy
 	}
 
-	/// Sets how the document paces animation frames: effects started (or
-	/// resumed) from now on follow it.
-	pub const fn set_frame_policy(&mut self, policy: FramePolicy) {
+	/// Sets how the document paces animation frames. Endless CSS animations
+	/// started (or resumed) from now on start on its beat; every running
+	/// effect is sampled under it from the next [`Self::update`] on, where it
+	/// was in its run ([`FramePolicy::step_repaints`]). The window runtime
+	/// calls it every frame, so an unchanged policy costs nothing.
+	pub fn set_frame_policy(&mut self, policy: FramePolicy) {
+		if self.anim.policy == policy {
+			return;
+		}
 		self.anim.policy = policy;
+		// A node holding still until its next beat may change at the next
+		// frame under the new pacing.
+		for &node in &self.anim.running {
+			if let Some(n) = self.nodes.get_mut(node) {
+				n.anim.still = [0.0; 2];
+			}
+		}
 	}
 
 	/// Runs the CSS animations of every element below `node` (not
@@ -927,11 +965,12 @@ fn refresh(
 		state.effect_nodes.insert(node);
 	}
 
+	let policy = state.policy;
 	let next = anim
 		.effects
 		.iter()
 		.filter(|e| e.running())
-		.map(|e| e.next_change(now))
+		.map(|e| e.next_change(now, policy))
 		.reduce(f64::min);
 	let running = next.is_some();
 	if let Some(at) = next {
@@ -940,7 +979,7 @@ fn refresh(
 	anim.still = [now, next.unwrap_or(now)];
 	let mut scratch = std::mem::take(&mut state.scratch);
 	scratch.clear();
-	effect::sample(&anim.effects, base, now, &mut scratch);
+	effect::sample(&anim.effects, base, now, policy, &mut scratch);
 	let changed = scratch != anim.overlay;
 	if changed {
 		std::mem::swap(&mut scratch, &mut anim.overlay);

@@ -44,11 +44,13 @@ versions (`src/changelog.rs`).
 - Surface menu output now includes optional item identification for row-scoped interactions
 - Updated button component styling to apply consistently across both `.sf-row` and `.sf-button` elements
 
+- **Smoother animations**: spinners, shimmers, rings and other moving indicators run at your display's full rate again, and pulses and fades do too while plugged in; on battery or in Low Power Mode (battery saver on Windows), pulses and fades update less often to save power
 #### Plugins
 
 - Everything clickable in plugin and program views shows the pointing hand: buttons, selectable rows, tabs, list items, foldable heads and checkboxes
 - HTML buttons and tables in plugin and program views look like Tern's own until a stylesheet restyles them
 - Plugin and program stylesheets take whole selectors inside `:is()`, `:where()` and `:not()`, such as `:where(table.grid th)` or `:not(.off *)`
+- Endless animations in plugin and program views no longer need `steps()` to save power: write ordinary easing, and Tern paces fades and pulses itself on battery
 
 #### Remote
 

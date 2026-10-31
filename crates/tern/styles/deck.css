@@ -137,13 +137,12 @@
    breathing), on the beat of the title's shimmer (tabs.css tnTabShimmer:
    same period, starting together on the tab's focused leaf): the face is
    brightest as the sweep sets off into the title and faintest as it ends.
-   A tab's faces pulse as a wave running into the title: each is two steps
-   (200 ms) ahead of the face after it (--ahead, tabbar.rs), so the one
-   beside the title keeps the beat and every face changes on the same step.
-   Faces and pips step every 100 ms (10 Hz); the gloss sweeps in 50 ms steps
-   (20 Hz, 450 ms) and holds still between sweeps. */
+   A tab's faces pulse as a wave running into the title: each is 200 ms
+   ahead of the face after it (--ahead, tabbar.rs), so the one beside the
+   title keeps the beat. The gloss sweeps in 450 ms and holds still between
+   sweeps. */
 .tn-face[data-st='working'] {
-	animation: tnFaceLive 2.4s steps(12) infinite;
+	animation: tnFaceLive 2.4s ease-in-out infinite;
 	animation-delay: calc(var(--ahead, 0) * -200ms);
 }
 @keyframes tnFaceLive {
@@ -171,7 +170,7 @@
 	);
 	background-size: 200% 100%;
 	background-position: 130% 0;
-	animation: tnTileGloss 2.4s steps(9) infinite;
+	animation: tnTileGloss 2.4s linear infinite;
 }
 @keyframes tnTileGloss {
 	0% {
@@ -196,7 +195,7 @@
 	box-shadow: 0 0.5px 1.5px rgb(0 0 0 / 35%);
 }
 .tn-dk-c[data-st='working']::after {
-	animation: tnStLive 2.4s steps(12) infinite;
+	animation: tnStLive 2.4s ease-in-out infinite;
 }
 @keyframes tnStLive {
 	0% {

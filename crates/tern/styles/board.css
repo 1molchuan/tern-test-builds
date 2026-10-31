@@ -1095,7 +1095,7 @@
 	height: 44px;
 	border-radius: 9px;
 	background: var(--l1);
-	animation: bdShimmer 1.6s steps(8) infinite;
+	animation: bdShimmer 1.6s var(--ease) infinite;
 }
 @keyframes bdShimmer {
 	50% {

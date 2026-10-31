@@ -335,7 +335,7 @@
 }
 .sf-chat-console .sf-tool.st-running > .sf-tool-head > .sf-tool-ic {
 	color: var(--live);
-	animation: sf-pulse 1.2s steps(6) infinite;
+	animation: sf-pulse 1.2s var(--ease) infinite;
 }
 .sf-chat-console .sf-tool.st-error > .sf-tool-head > .sf-tool-ic {
 	color: var(--omp-error, var(--bad));

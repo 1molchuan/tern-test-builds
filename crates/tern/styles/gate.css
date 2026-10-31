@@ -145,7 +145,7 @@ html.gated .csd-ctl {
 		inset: -6px;
 		border-radius: 20px;
 		box-shadow: 0 0 0 1.5px rgb(from var(--accent) r g b/55%);
-		animation: tnGateRing 1.8s steps(18) infinite;
+		animation: tnGateRing 1.8s var(--ease) infinite;
 	}
 }
 @keyframes tnGateRing {

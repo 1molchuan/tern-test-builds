@@ -51,7 +51,7 @@
 	pointer-events: none;
 	background: linear-gradient(90deg, var(--l1) 0, var(--l2) 40%, var(--l1) 80%);
 	background-size: 300% 100%;
-	animation: edImgSk 1.6s steps(32) infinite;
+	animation: edImgSk 1.6s var(--ease) infinite;
 	&.on {
 		display: block;
 	}
@@ -306,7 +306,7 @@
 	.ico {
 		width: 28px;
 		height: 28px;
-		animation: edMdlBreathe 1.4s steps(14) infinite alternate;
+		animation: edMdlBreathe 1.4s var(--ease) infinite alternate;
 	}
 	&.on {
 		display: flex;
@@ -468,7 +468,7 @@
 	.ed-ext.loading & {
 		background: linear-gradient(90deg, var(--l1) 0, var(--l2) 40%, var(--l1) 80%);
 		background-size: 300% 100%;
-		animation: edImgSk 1.6s steps(32) infinite;
+		animation: edImgSk 1.6s var(--ease) infinite;
 	}
 }
 .ed[data-mode='hex'] .ed-ext,

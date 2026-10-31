@@ -301,7 +301,7 @@
 	transition: width 0.2s var(--out);
 	.sq-job.unknown & {
 		width: 30% !important;
-		animation: sqJobSweep 1.2s steps(24) infinite alternate;
+		animation: sqJobSweep 1.2s var(--ease) infinite alternate;
 	}
 }
 /* 233.33% of the 30% fill = 70% of the track */

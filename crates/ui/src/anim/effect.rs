@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use super::{
-	AnimPlayState,
+	AnimPlayState, DUE_SLACK_MS, FramePolicy,
 	timing::{Direction, Fill, Timing},
 };
 use crate::{
@@ -190,12 +190,59 @@ impl Effect {
 		!self.paused && !self.finished && !self.canceled
 	}
 
+	/// The beat (ms) `policy` samples the effect on: endless effects whose
+	/// every track only repaints ([`repaint_only`]) while it steps repaints
+	/// ([`FramePolicy::step_repaints`]). `None`: sampled at every frame.
+	fn beat(&self, policy: FramePolicy) -> Option<f64> {
+		if !policy.step_repaints
+			|| !self.timing.iterations.is_infinite()
+			|| !self.tracks.iter().all(|t| repaint_only(t.property))
+		{
+			return None;
+		}
+		policy.beat_ms()
+	}
+
+	/// Timeline time the effect shows at the frame at `now` under `policy`:
+	/// `now`, or for an effect sampled on the beat ([`Self::beat`]) the beat
+	/// the frame falls in (a frame [`DUE_SLACK_MS`] early counts as on the
+	/// next one), [`PAST_JUMP_MS`] past it so a `steps()` jump on the beat
+	/// shows, and never before the effect's start.
+	pub fn sample_time(&self, now: f64, policy: FramePolicy) -> f64 {
+		if self.beat(policy).is_some() {
+			(policy.beat_floor(now + DUE_SLACK_MS) + PAST_JUMP_MS).max(self.start)
+		} else {
+			now
+		}
+	}
+
+	/// Timeline time of the effect's next value change after `now` under
+	/// `policy` ([`Self::change_after`]). An effect sampled on the beat
+	/// ([`Self::sample_time`]) changes at the first beat after the one `now`
+	/// shows on which its sample can differ: the next beat while its value
+	/// moves, the beat a plateau ends on (rounded up) while it holds still.
+	pub fn next_change(&self, now: f64, policy: FramePolicy) -> f64 {
+		let Some(beat) = self.beat(policy).filter(|_| self.pending == 0) else {
+			return self.change_after(now);
+		};
+		let at = self.sample_time(now, policy);
+		let next = policy.beat_floor(now + DUE_SLACK_MS) + beat;
+		let change = self.change_after(at);
+		if change <= at {
+			return next;
+		}
+		// The first beat whose sample (`PAST_JUMP_MS` past it) reaches the
+		// change, with the same slack for floating point.
+		let first = ((change - PAST_JUMP_MS - DUE_SLACK_MS) / beat).ceil() * beat;
+		first.max(next)
+	}
+
 	/// Timeline time of the effect's next value change after `now`: until
 	/// then every track holds still (the start delay, keyframe segments whose
 	/// ends are equal, `steps()` plateaus, up to the iteration's end). At most
 	/// `now` while some value changes continuously. The end of the active
 	/// interval counts as a change: its finish is processed then.
-	pub fn next_change(&self, now: f64) -> f64 {
+	fn change_after(&self, now: f64) -> f64 {
 		// A pending start counts animation ticks.
 		if self.pending > 0 {
 			return now;
@@ -444,13 +491,16 @@ fn hold_until(frames: &[Frame], p: f64, forwards: bool, past: f64) -> f64 {
 /// element's zoom multiplies like the cascade's: they are sampled against the
 /// unzoomed underlying value and the result is zoomed. Transitions run
 /// between computed (already zoomed) values.
+///
+/// Each effect is sampled at its [`Effect::sample_time`] under `policy`.
 pub fn sample(
 	effects: &[Effect],
 	base: &ComputedStyle,
 	now: f64,
+	policy: FramePolicy,
 	out: &mut Vec<(Property, Value)>,
 ) {
-	sample_with(effects, base, out, |effect| effect.progress(now));
+	sample_with(effects, base, out, |effect| effect.progress(effect.sample_time(now, policy)));
 }
 
 /// Samples a document seek before its running effects finish: each gets the
@@ -551,6 +601,38 @@ pub const fn keyframe_property(property: Property) -> bool {
 			| P::AnimationDirection
 			| P::AnimationFillMode
 			| P::AnimationPlayState
+	)
+}
+
+/// Whether animating `property` only repaints the element in place: it moves
+/// and resizes nothing (opacity, colors, shadows, filters). The frame policy
+/// samples endless effects of only such properties on its beat while the
+/// machine saves power ([`FramePolicy::step_repaints`]); everything else
+/// counts as motion and keeps the display's rate.
+pub const fn repaint_only(property: Property) -> bool {
+	use Property as P;
+	matches!(
+		property,
+		P::Opacity
+			| P::FillOpacity
+			| P::StrokeOpacity
+			| P::Color
+			| P::BackgroundColor
+			| P::BorderTopColor
+			| P::BorderRightColor
+			| P::BorderBottomColor
+			| P::BorderLeftColor
+			| P::OutlineColor
+			| P::TextDecorationColor
+			| P::CaretColor
+			| P::AccentColor
+			| P::ScrollbarColor
+			| P::Fill
+			| P::Stroke
+			| P::StopColor
+			| P::BoxShadow
+			| P::Filter
+			| P::BackdropFilter
 	)
 }
 

@@ -74,6 +74,12 @@
 //!   ([`Doc::preferences`](stencil_window::Doc::preferences)).
 //! - `reduce-motion on|off`: the system Reduce Motion setting every document
 //!   follows (animations and transitions jump to their end).
+//! - `battery on|off`: the machine runs on battery (or in a power-saving mode):
+//!   every document's endless animations that only repaint (opacity, colors,
+//!   shadows, filters) step on the 50 ms beat
+//!   ([`FramePolicy::step_repaints`](stencil_ui::anim::FramePolicy::step_repaints));
+//!   motion stays smooth. Off by default; live, it overrides the system's power
+//!   state for the target window until it closes.
 //! - `reduce-transparency on|off`, `increase-contrast on|off`,
 //!   `differentiate-without-color on|off`: document accessibility preferences.
 //!   These affect only the session, never global OS settings.
@@ -377,6 +383,9 @@ pub enum Op {
 	Appearance(bool),
 	/// `reduce-motion on|off`: the system Reduce Motion setting.
 	ReduceMotion(bool),
+	/// `battery on|off`: the machine runs on battery (endless repaint-only
+	/// animations step on the beat).
+	Battery(bool),
 	/// `reduce-transparency on|off`: prefer opaque material fallbacks.
 	ReduceTransparency(bool),
 	/// `increase-contrast on|off`: prefer higher contrast.
@@ -521,6 +530,7 @@ impl Op {
 			Self::WindowFocus(_) => "window-focus",
 			Self::Appearance(_) => "appearance",
 			Self::ReduceMotion(_) => "reduce-motion",
+			Self::Battery(_) => "battery",
 			Self::ReduceTransparency(_) => "reduce-transparency",
 			Self::IncreaseContrast(_) => "increase-contrast",
 			Self::DifferentiateWithoutColor(_) => "differentiate-without-color",
@@ -676,6 +686,7 @@ impl Op {
 				v => return Err(format!("appearance: expected light|dark, got {v:?}")),
 			},
 			"reduce-motion" => Self::ReduceMotion(a.on_off()?),
+			"battery" => Self::Battery(a.on_off()?),
 			"reduce-transparency" => Self::ReduceTransparency(a.on_off()?),
 			"increase-contrast" => Self::IncreaseContrast(a.on_off()?),
 			"differentiate-without-color" => Self::DifferentiateWithoutColor(a.on_off()?),
@@ -753,6 +764,7 @@ impl fmt::Display for Op {
 			Self::Record(Record::Stop) => f.write_str(" stop"),
 			Self::WindowFocus(on)
 			| Self::ReduceMotion(on)
+			| Self::Battery(on)
 			| Self::ReduceTransparency(on)
 			| Self::IncreaseContrast(on)
 			| Self::DifferentiateWithoutColor(on) => {
@@ -1564,7 +1576,7 @@ mod tests {
 		let src = "size 1440 900 # boot\n\nrun \"audit \\\"auth\\\"\" 10 -2.5\nclick \
 		           .backlink.sm\nclick 3 4 right shift\nkey Meta+k\ndown 5 6\nmove 7 8\nup\nwheel 0 \
 		           -3 ctrl phase began lines\ndblclick .icon-btn.wide middle\nappearance \
-		           dark\nreduce-motion on\ntarget popup\nmenu view.wrap\nmenu \"open \
+		           dark\nreduce-motion on\nbattery on\ntarget popup\nmenu view.wrap\nmenu \"open \
 		           #2\"\nmenu-close\n";
 		let steps = read_all(src, "t.txt").unwrap();
 		let cmds: Vec<_> = steps.iter().map(|s| s.cmd.clone()).collect();
@@ -1605,6 +1617,7 @@ mod tests {
 			}),
 			Command::Op(Op::Appearance(true)),
 			Command::Op(Op::ReduceMotion(true)),
+			Command::Op(Op::Battery(true)),
 			Command::Op(Op::Target("popup".to_owned())),
 			Command::Op(Op::Menu("view.wrap".to_owned())),
 			Command::Op(Op::Menu("open #2".to_owned())),

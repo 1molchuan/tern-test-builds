@@ -203,6 +203,9 @@ pub struct Session<A: Harness> {
 	/// The extensions' overrides of [`Session::media`] for the main
 	/// document ([`Driver::emulate`]).
 	emulated:   Emulation,
+	/// `battery on`: every document's endless repaint-only animations step
+	/// on the beat ([`stencil_ui::anim::FramePolicy::step_repaints`]).
+	battery:    bool,
 	/// Scenario name (layout dump header).
 	scenario:   String,
 	/// Where shots go.
@@ -369,6 +372,7 @@ impl<A: Harness> Session<A> {
 			media: SystemMedia::default(),
 			applied: None,
 			emulated: Emulation::default(),
+			battery: false,
 			scenario: String::new(),
 			out_dir: PathBuf::new(),
 			suffix: "",
@@ -421,6 +425,18 @@ impl<A: Harness> Session<A> {
 				extensions: A::extensions(),
 			});
 			self.companions.push(doc);
+		}
+		self.apply_battery();
+	}
+
+	/// Has every document (the parked ones too) pace its frames as
+	/// [`Session::battery`] says.
+	fn apply_battery(&mut self) {
+		let docs = std::iter::once(Pane::doc(&mut self.app))
+			.chain(self.companions.iter_mut().map(|c| c.doc()))
+			.chain(self.parked.iter_mut().map(|(_, _, c)| c.doc()));
+		for doc in docs {
+			set_battery(doc, self.battery);
 		}
 	}
 
@@ -533,6 +549,8 @@ impl<A: Harness> Session<A> {
 		self.media = SystemMedia { dark, ..SystemMedia::default() };
 		self.emulated = Emulation::default();
 		self.applied = None;
+		self.battery = false;
+		self.apply_battery();
 		self.push_media();
 		let scale = viewport.scale;
 		self.set_viewport(0, viewport);
@@ -741,6 +759,12 @@ impl<A: Harness> Session<A> {
 			},
 			Op::Appearance(dark) => self.set_media(|m| m.dark = *dark),
 			Op::ReduceMotion(on) => self.set_media(|m| m.reduce_motion = *on),
+			Op::Battery(on) => {
+				self.battery = *on;
+				self.apply_battery();
+				self.wants = true;
+				self.frame();
+			},
 			Op::ReduceTransparency(on) => self.set_media(|m| m.reduce_transparency = *on),
 			Op::IncreaseContrast(on) => self.set_media(|m| m.increase_contrast = *on),
 			Op::DifferentiateWithoutColor(on) => {
@@ -910,6 +934,7 @@ impl<A: Harness> Session<A> {
 		doc.gpu_opened(&self.gpu.info);
 		doc.waker(Wake::Channel(self.wake.clone()));
 		doc.preferences(self.media.preferences(), None);
+		set_battery(doc.doc(), self.battery);
 		self.slots.push(Slot {
 			name,
 			title: options.title,
@@ -1937,6 +1962,15 @@ impl<A: Harness> Driver for SessionDriver<'_, A> {
 	}
 }
 
+/// Has `doc` take the machine as saving power (`on`) or not: its endless
+/// repaint-only animations step on its beat while it does.
+fn set_battery(doc: &mut Document, on: bool) {
+	let policy = doc.frame_policy();
+	if policy.step_repaints != on {
+		doc.set_frame_policy(stencil_ui::anim::FramePolicy { step_repaints: on, ..policy });
+	}
+}
+
 /// A headless context menu of `pane` closed: releases the button it would
 /// have swallowed, then tells the document.
 fn popup_closed(pane: &mut dyn Pane) {
@@ -2783,6 +2817,18 @@ mod tests {
 		let (normal, slow) = (opacity_after(1.0), opacity_after(0.25));
 		assert!((0.3..0.5).contains(&normal), "400 of 1000 ms at full speed: {normal}");
 		assert!((0.05..0.15).contains(&slow), "100 of 1000 ms at a quarter: {slow}");
+	}
+
+	#[test]
+	fn battery_steps_repaints() {
+		let out = tempfile::tempdir().expect("a temp dir");
+		let mut session = lab(out.path());
+		let stepped = |session: &mut Session<Lab>| session.app.doc().frame_policy().step_repaints;
+		assert!(!stepped(&mut session), "off by default");
+		session.control("battery on").0.expect("battery on");
+		assert!(stepped(&mut session));
+		session.control("battery off").0.expect("battery off");
+		assert!(!stepped(&mut session));
 	}
 
 	#[test]

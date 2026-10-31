@@ -196,7 +196,7 @@ such as `strong`, still apply.
 | Bouncing mode | `.sf-shimmer.kitt` |
 | The sweep | `.sf-shimmer .sf-fx-shimmer` (inner, may change) |
 
-The sweep is a `background-clip: text` gradient moved by the keyframe `sf-sh` (2 s, `steps(40)`, infinite), the
+The sweep is a `background-clip: text` gradient moved by the keyframe `sf-sh` (2 s, linear, infinite), the
 same sweep as OpenAI Codex's: a band about ten characters wide (`--sh-band`, default `5em`) whose color rises on
 a cosine from `--sh-lo` at its edges through `--sh-mid` to `--sh-hi` at its middle, starting a band's width
 before the text and ending as far past it. The colors default to `--t3`, `--t2` and `--t1` (see
@@ -511,7 +511,7 @@ hidden while it's empty.
 | Fill | `.sf-progress .fill` (inner, may change) |
 | Label | `.sf-progress .lbl` (inner, may change) |
 
-The keyframe is `sf-indet` (1.3 s, `steps(26)`, `translateX(-100%)` → `translateX(340%)`). The track is 4 px tall
+The keyframe is `sf-indet` (1.3 s, `translateX(-100%)` → `translateX(340%)`). The track is 4 px tall
 on `--l2`. The fill uses `--tc`, or `--accent` without a tone. Under reduced motion an indeterminate bar becomes a
 full-width fill at 35% opacity.
 
@@ -1032,8 +1032,8 @@ the rung (0 when unresolved) and `aria-valuetext` the level.
 | Fire gradient stops | `.sf-eff .lo`, `.sf-eff .hi` (inner, may change) |
 
 Variables: `--fire` (the gradient's low stop, mixed from `--bad`) and `--fire-hi` (the high
-stop, `#ffc24a`). The track is `--l3`. Keyframes: `sf-flame` (the crown, 1.4 s, `steps(4)`) and `sf-ember` (0.9 s,
-`steps(9)`, alternate), both starting 0.5 s after the level reaches `max`.
+stop, `#ffc24a`). The track is `--l3`. Keyframes: `sf-flame` (the crown, 1.4 s) and `sf-ember` (0.9 s,
+alternate), both starting 0.5 s after the level reaches `max`.
 
 ```lua
 local ui = tern.ui

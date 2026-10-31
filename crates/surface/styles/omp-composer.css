@@ -266,7 +266,7 @@
 		color-mix(in srgb, var(--t1) 85%, transparent) 70%,
 		transparent
 	);
-	animation: omp-comet 2.2s steps(44) infinite;
+	animation: omp-comet 2.2s var(--ease) infinite;
 }
 @keyframes omp-comet {
 	from {
@@ -462,7 +462,7 @@
 		light-dark(var(--warn), #ffb347),
 		light-dark(#d6259f, #ed4abf)
 	);
-	animation: omp-rainbow 2.6s steps(52) infinite;
+	animation: omp-rainbow 2.6s linear infinite;
 }
 @keyframes omp-rainbow {
 	from {

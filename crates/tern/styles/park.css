@@ -446,7 +446,7 @@
 	transition: background-color 0.45s var(--ease);
 	.pk-c.working & {
 		/* deck.css: an icon's working pip breathes the same way */
-		animation: tnStLive 2.2s steps(11) infinite;
+		animation: tnStLive 2.2s ease-in-out infinite;
 	}
 }
 .pk-face {

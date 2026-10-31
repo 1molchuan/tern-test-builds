@@ -118,7 +118,7 @@
 	border-radius: 50%;
 	background: var(--live);
 	box-shadow: 0 0 0 3px color-mix(in srgb, var(--live) 18%, transparent);
-	animation: sqxPulse 1.2s steps(6) infinite;
+	animation: sqxPulse 1.2s var(--ease) infinite;
 }
 @keyframes sqxPulse {
 	50% {
@@ -167,7 +167,7 @@
 	}
 	&.busy .ico {
 		color: var(--live);
-		animation: sqxPulse 1.2s steps(6) infinite;
+		animation: sqxPulse 1.2s var(--ease) infinite;
 	}
 }
 .sq-execute.running .sq-x-stop {

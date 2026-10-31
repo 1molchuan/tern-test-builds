@@ -125,7 +125,7 @@
 			radial-gradient(30% 130% at 62% 130%, rgba(139, 92, 246, 0.42), transparent 70%),
 			radial-gradient(26% 120% at 24% -30%, rgba(56, 132, 255, 0.28), transparent 70%);
 		opacity: 0.5;
-		animation: cyDrift 8s steps(160) infinite alternate;
+		animation: cyDrift 8s ease-in-out infinite alternate;
 		transition: opacity 0.4s var(--ease);
 	}
 
@@ -155,7 +155,7 @@
 			border-radius: 50%;
 			pointer-events: none;
 			transform: rotate(-30deg) scaleY(0.38);
-			animation: cyOrbit 7s steps(140) infinite;
+			animation: cyOrbit 7s linear infinite;
 
 			&.a {
 				border-color: rgba(255, 74, 140, 0.95);
@@ -165,7 +165,6 @@
 				transform: rotate(30deg) scaleY(0.38);
 				border-color: rgba(64, 150, 255, 0.95);
 				animation-duration: 9s;
-				animation-timing-function: steps(180);
 				animation-delay: -3s;
 				animation-direction: reverse;
 			}
@@ -174,7 +173,6 @@
 				transform: rotate(90deg) scaleY(0.38);
 				border-color: rgba(168, 98, 255, 0.9);
 				animation-duration: 12s;
-				animation-timing-function: steps(240);
 				animation-delay: -7s;
 			}
 		}
@@ -314,7 +312,7 @@
 			border-radius: 1px;
 			transform-origin: 1px 13px;
 			background: #4f8cff;
-			animation: cyTick 0.96s steps(10) infinite;
+			animation: cyTick 0.96s linear infinite;
 			animation-delay: calc(var(--i) * 80ms - 960ms);
 
 			&:nth-child(n + 4) {
@@ -559,21 +557,17 @@
 		.cy-glow {
 			opacity: 0.95;
 			animation-duration: 2.6s;
-			animation-timing-function: steps(52);
 		}
 
 		.cy-blob {
 			animation-duration: 1.4s;
-			animation-timing-function: steps(28);
 
 			&.b {
 				animation-duration: 1.8s;
-				animation-timing-function: steps(36);
 			}
 
 			&.c {
 				animation-duration: 2.3s;
-				animation-timing-function: steps(46);
 			}
 		}
 
@@ -588,7 +582,7 @@
 
 	/* The voice: the glyph and the glow breathe with the sound. */
 	&[data-phase='connecting'] .cy-orb {
-		animation: cyPulse 1.2s steps(6) infinite;
+		animation: cyPulse 1.2s var(--ease) infinite;
 	}
 
 	&[data-phase='listening'],
@@ -605,7 +599,6 @@
 
 	&[data-phase='speaking'] .cy-blob {
 		animation-duration: 3s;
-		animation-timing-function: steps(60);
 	}
 
 	/* Working on what she heard: the spinner too, beside the microphone,
@@ -613,7 +606,6 @@
 	&[data-phase='working'] {
 		.cy-blob {
 			animation-duration: 1.6s;
-			animation-timing-function: steps(32);
 		}
 
 		.cy-spin {
@@ -678,7 +670,7 @@
 		color: var(--live);
 
 		.ico {
-			animation: cyPulse 1.2s steps(6) infinite;
+			animation: cyPulse 1.2s var(--ease) infinite;
 		}
 	}
 

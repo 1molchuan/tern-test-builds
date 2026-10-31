@@ -297,6 +297,7 @@ pub mod menu;
 mod permission;
 mod plist;
 mod points;
+mod power;
 #[cfg(any(target_os = "macos", target_os = "linux", windows, target_arch = "wasm32"))]
 mod rotate_cursor;
 #[cfg(feature = "secrets")]
@@ -395,6 +396,7 @@ pub use menu::{Action, Check, Image, Menu, MenuItem, Role, RoleItem, Submenu, Su
 pub use permission::{Permission, permission, request_permission};
 pub use plist::{PlistValue, agent_plist};
 pub(crate) use points::{Point64, Rect64, Size64};
+pub use power::saving_power;
 #[cfg(feature = "share")]
 pub use share::{ShareData, ShareMenu};
 #[cfg(feature = "sound")]

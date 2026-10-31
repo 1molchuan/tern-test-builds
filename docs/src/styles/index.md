@@ -362,17 +362,17 @@ Tern runs all motion and honors Reduce Motion two ways:
 animations without resetting them. If you add your own animation, stop it
 under `.sf-still` and pause it under `.sf-paused`.
 
-An endless animation without `steps()` redraws the window on every display
-refresh for as long as it shows. Step it instead: `steps()` applies to each
-keyframe segment, and Tern sleeps between steps. Endless animations start on
-Tern's 50 ms beat, so when every step lasts a multiple of 50 ms (100 ms for a
-pulse, 50 ms for something that moves), yours steps on the same frames as
-Tern's own indicators instead of adding frames of its own:
+Write endless animations with ordinary easing; Tern paces them. Motion
+(transforms, positions, sizes, background positions) runs at the display's
+rate. An endless animation that only repaints in place (opacity, colors,
+shadows, filters) does too on external power, and while the machine runs on
+battery or in Low Power Mode Tern samples it on its 50 ms beat, together with
+its own indicators, and sleeps in between. Leave `steps()` for what is meant to
+jump, such as a blink:
 
 ```css
 .sf-main[data-surface='plugin.build.status'] [data-role='build.live'] {
-	/* 600 ms per segment, 6 steps: one every 100 ms */
-	animation: build-pulse 1.2s steps(6) infinite;
+	animation: build-pulse 1.2s ease-in-out infinite;
 }
 .sf-still [data-role='build.live'] {
 	animation: none;

@@ -179,6 +179,10 @@ pub struct DocWindow<D: Doc> {
 	/// The last pointer event was injected: its cursor shape is not pushed
 	/// to the OS (the real pointer may be anywhere).
 	synthetic_pointer:      bool,
+	/// Whether the machine saves power as the control channel's `battery
+	/// on|off` set it, over [`stencil_platform::saving_power`]'s answer,
+	/// until the window closes.
+	pub(crate) battery:     Option<bool>,
 	/// The latest host pointer move not yet dispatched, with its host event
 	/// time: moves arrive faster than frames and each one hit-tests, so only
 	/// the last one before a frame or any other event reaches the document.
@@ -676,6 +680,7 @@ impl<D: Doc> DocWindow<D> {
 			input_cpu: 0.0,
 			injecting: false,
 			synthetic_pointer: false,
+			battery: None,
 			pending_move: None,
 			scrolls: Resampler::default(),
 			#[cfg(not(target_arch = "wasm32"))]
@@ -1622,6 +1627,14 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// first one back in view paints afresh.
 		let visible = on_screen(host);
 		self.doc.ui().set_occluded(!visible);
+		// While the machine saves power, endless animations that only
+		// repaint step on the document's beat.
+		let saving = self.battery.unwrap_or_else(stencil_platform::saving_power);
+		let ui = self.doc.ui();
+		let policy = ui.frame_policy();
+		if policy.step_repaints != saving {
+			ui.set_frame_policy(stencil_ui::anim::FramePolicy { step_repaints: saving, ..policy });
+		}
 		// The server lost what the window showed (X11 expose, shown again):
 		// the last frame draws again even when nothing changed.
 		#[cfg(target_os = "linux")]

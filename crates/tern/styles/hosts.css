@@ -22,7 +22,7 @@
 	&.busy {
 		background: transparent;
 		box-shadow: inset 0 0 0 1.5px var(--accent);
-		animation: tnHdot 1.6s steps(8) infinite;
+		animation: tnHdot 1.6s var(--ease) infinite;
 	}
 	&.wait {
 		background: var(--warn);
@@ -720,7 +720,7 @@ html.lay-rail.tabs-h .tn-peers {
 		border-radius: 5px;
 		background: linear-gradient(90deg, var(--l1), var(--l2), var(--l1));
 		background-size: 200% 100%;
-		animation: tnHdSkel 1.6s steps(32) infinite;
+		animation: tnHdSkel 1.6s linear infinite;
 		&:first-child {
 			width: 90px;
 		}
@@ -865,7 +865,7 @@ html.lay-rail.tabs-h .tn-peers {
 				border: 1.5px solid var(--accent);
 				border-right-color: transparent;
 				border-bottom-color: transparent;
-				animation: tnHdSpin 0.8s steps(16) infinite;
+				animation: tnHdSpin 0.8s linear infinite;
 			}
 		}
 	}
@@ -926,7 +926,7 @@ html.lay-rail.tabs-h .tn-peers {
 		transparent
 	);
 	background-size: 200% 100%;
-	animation: tnHdSkel 1.2s steps(24) infinite;
+	animation: tnHdSkel 1.2s linear infinite;
 }
 
 /* ---------- vertical tabs: host heads */
@@ -989,7 +989,7 @@ html.lay-rail.tabs-h .tn-peers {
 	background-size: 250% 100%;
 	-webkit-background-clip: text;
 	background-clip: text;
-	animation: tnHostShimmer 2.4s steps(48) infinite;
+	animation: tnHostShimmer 2.4s linear infinite;
 }
 @keyframes tnHostShimmer {
 	from {

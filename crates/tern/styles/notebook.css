@@ -200,7 +200,7 @@
 	}
 	.nb-chip.starting & {
 		background: var(--warn);
-		animation: nbPulse 1.2s steps(6) infinite;
+		animation: nbPulse 1.2s var(--ease) infinite;
 	}
 	.nb-chip.idle & {
 		background: var(--ok);
@@ -208,7 +208,7 @@
 	.nb-chip.busy & {
 		background: var(--live);
 		box-shadow: 0 0 0 3px color-mix(in srgb, var(--live) 22%, transparent);
-		animation: nbPulse 1.2s steps(6) infinite;
+		animation: nbPulse 1.2s var(--ease) infinite;
 	}
 }
 .nb-chip.dead {
@@ -1092,7 +1092,7 @@ pre.nb-raw {
 	border-radius: 50%;
 	background: var(--live);
 	box-shadow: 0 0 0 3px color-mix(in srgb, var(--live) 20%, transparent);
-	animation: nbPulse 1.2s steps(6) infinite;
+	animation: nbPulse 1.2s var(--ease) infinite;
 	.nb-toc-row.live & {
 		display: block;
 	}
@@ -1415,7 +1415,7 @@ pre.nb-raw {
 		border-radius: 4px;
 		background: linear-gradient(90deg, var(--l1) 0, var(--l2) 40%, var(--l1) 80%);
 		background-size: 300% 100%;
-		animation: nbSk 1.6s steps(32) infinite;
+		animation: nbSk 1.6s var(--ease) infinite;
 		&:nth-child(2) {
 			width: 80%;
 		}

@@ -254,7 +254,7 @@
 			border-radius: 50%;
 			border: 1.5px solid currentColor;
 			border-right-color: transparent;
-			animation: mdlSpin 0.7s steps(14) infinite;
+			animation: mdlSpin 0.7s linear infinite;
 		}
 	}
 }

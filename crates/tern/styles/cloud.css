@@ -53,7 +53,7 @@
 	}
 	/* living color: an accent/live field inside the pill. It drifts and
 	   settles as the pill arrives (.arrive, update.rs `arrive`), then keeps
-	   drifting slowly at 10 frames a second while the job works. */
+	   drifting slowly while the job works. */
 	.tn-kick-fx {
 		position: absolute;
 		inset: 0;
@@ -67,7 +67,7 @@
 		);
 		-stencil-time: 1.6s;
 		html.tn-cloud & {
-			animation: tnKickWork 12s steps(120) infinite alternate;
+			animation: tnKickWork 12s linear infinite alternate;
 		}
 		html.inactive & {
 			opacity: 0.2;

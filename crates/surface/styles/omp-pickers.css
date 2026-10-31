@@ -488,7 +488,7 @@
 	box-shadow: inset 0 0 0 1.25px var(--t4);
 }
 .pk-dot[data-tone='pending'] {
-	animation: sf-pulse 1.6s steps(8) infinite;
+	animation: sf-pulse 1.6s var(--ease) infinite;
 }
 
 /* tabs: segmented (≤ 4) or a chip row that scrolls with a fade */
@@ -1257,7 +1257,7 @@
 	border-radius: 5px;
 	background: linear-gradient(90deg, var(--l1) 0%, var(--l2) 50%, var(--l1) 100%);
 	background-size: 200% 100%;
-	animation: pk-shimmer 1.6s steps(32) infinite;
+	animation: pk-shimmer 1.6s linear infinite;
 }
 .pk-sk .lead {
 	width: 16px;

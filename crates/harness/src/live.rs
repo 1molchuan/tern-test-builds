@@ -912,6 +912,10 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 			window.inject(host, Event::ReduceMotion(*on));
 			done(Ok(None))
 		},
+		Op::Battery(on) => {
+			window.set_battery(host, *on);
+			done(Ok(None))
+		},
 		Op::ReduceTransparency(on) => {
 			window.inject(host, Event::ReduceTransparency(*on));
 			done(Ok(None))

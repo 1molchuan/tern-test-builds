@@ -145,7 +145,7 @@
 	&.saving {
 		background: none;
 		box-shadow: inset 0 0 0 1.5px var(--t3);
-		animation: edSave 0.8s steps(16) infinite;
+		animation: edSave 0.8s linear infinite;
 	}
 }
 @keyframes edSave {
@@ -498,7 +498,7 @@ button.ed-chip.git:hover {
 		border-radius: 5px;
 		background: linear-gradient(90deg, var(--l1) 0, var(--l2) 40%, var(--l1) 80%);
 		background-size: 300% 100%;
-		animation: edSk 1.6s steps(32) infinite;
+		animation: edSk 1.6s var(--ease) infinite;
 	}
 }
 @keyframes edSk {

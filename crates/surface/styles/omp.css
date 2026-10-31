@@ -76,10 +76,10 @@
 	background: rgb(from var(--tc, var(--t3)) r g b/12%);
 }
 /* a lit star (its icon's `fx: pulse`; a passthrough's struck-out star stays put) twinkles instead:
-   still for most of 4 s, then a hop with a tilt and a recoil, a step per 50 ms beat. The pulse
+   still for most of 4 s, then a hop with a tilt and a recoil. The pulse
    effect phases it to the document clock, so every lit star on screen twinkles on the same frames. */
 [data-role='omp.tool.spotlight'] .sf-fx-pulse {
-	animation: omp-spotlight-twinkle 4s steps(4) infinite;
+	animation: omp-spotlight-twinkle 4s ease-in-out infinite;
 }
 @keyframes omp-spotlight-twinkle {
 	0%,

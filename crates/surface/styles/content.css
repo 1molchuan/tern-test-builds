@@ -308,7 +308,7 @@
 	height: 6px;
 	border-radius: 50%;
 	background: var(--live);
-	animation: sf-pulse 1.2s steps(6) infinite;
+	animation: sf-pulse 1.2s var(--ease) infinite;
 }
 .sf-md .md .code-out-time {
 	flex: none;
@@ -429,7 +429,7 @@
 	vertical-align: -0.2em;
 	border-radius: 1px;
 	background: var(--accent);
-	animation: sf-pulse 1.2s steps(6) infinite;
+	animation: sf-pulse 1.2s var(--ease) infinite;
 }
 @media (prefers-reduced-motion: reduce) {
 	.sf-md .md.streaming ::after {

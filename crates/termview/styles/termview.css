@@ -331,7 +331,7 @@
 		animation: none;
 	}
 	&.caret-fade .sf-editor.focused .sf-caret {
-		animation: tv-caret-fade 1s steps(4) infinite;
+		animation: tv-caret-fade 1s var(--ease) infinite;
 	}
 	.sf-still &.caret-fade .sf-editor.focused .sf-caret,
 	.sf-paused &.caret-fade .sf-editor.focused .sf-caret,
@@ -846,7 +846,7 @@
 		opacity: 0.1;
 	}
 	&.t-pending .tv-pb-t {
-		animation: tvPbWait 1.4s steps(7) infinite;
+		animation: tvPbWait 1.4s var(--ease) infinite;
 	}
 }
 @keyframes tvPbWait {

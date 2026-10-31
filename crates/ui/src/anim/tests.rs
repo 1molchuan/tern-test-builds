@@ -1,7 +1,8 @@
 use std::rc::Rc;
 
 use super::{
-	AnimControl, AnimKind, AnimPlayState, Direction, Fill, KeyframeSpec, Timing, restyled, tick,
+	AnimControl, AnimKind, AnimPlayState, Direction, Fill, FramePolicy, KeyframeSpec, Timing,
+	restyled, tick,
 };
 use crate::{
 	ComputedStyle, Document, NodeId, Tag,
@@ -705,14 +706,14 @@ fn a_frame_policy_sets_the_beat_endless_animations_start_on() {
 	let [a, b] = nodes[..] else { unreachable!() };
 	assert_eq!(doc.frame_policy().beat_floor(130.0), 100.0, "50 ms by default");
 	let beat = Some(std::time::Duration::from_millis(200));
-	doc.set_frame_policy(crate::anim::FramePolicy { beat });
+	doc.set_frame_policy(crate::anim::FramePolicy { beat, ..Default::default() });
 	assert_eq!(doc.frame_policy().beat_floor(130.0), 0.0);
 	doc.update(0.0);
 	doc.update(130.0);
 	doc.add_class(a, "on");
 	doc.update(150.0);
 	assert_close(computed_opacity(&doc, a), 0.9);
-	doc.set_frame_policy(crate::anim::FramePolicy { beat: None });
+	doc.set_frame_policy(crate::anim::FramePolicy { beat: None, ..Default::default() });
 	assert_eq!(doc.frame_policy().beat_floor(130.0), 130.0, "no beat: its own time");
 	doc.add_class(b, "on");
 	doc.update(230.0);
@@ -742,6 +743,82 @@ fn an_occluded_document_asks_no_frames_for_animation_steps() {
 		"back in view, the clock ran on: {:?}",
 		doc.wake
 	);
+}
+
+/// The default frame policy with [`FramePolicy::step_repaints`] set to `on`.
+fn saving_power(on: bool) -> FramePolicy {
+	FramePolicy { step_repaints: on, ..FramePolicy::default() }
+}
+
+#[test]
+fn saving_power_samples_endless_repaints_on_the_beat() {
+	let sheet = "@keyframes pulse{from{opacity:1}to{opacity:.2}}
+		 .p{animation:pulse 1.2s ease-in-out infinite}";
+	let (mut doc, nodes) = doc_with(sheet, &["p"]);
+	doc.set_frame_policy(saving_power(true));
+	doc.update(0.0);
+	assert!(!doc.update(110.0), "between beats it holds: no frame per refresh");
+	assert_eq!(doc.wake, Some(150.0), "woken on the next beat");
+	let held = computed_opacity(&doc, nodes[0]);
+	assert!(!doc.update(118.0));
+	assert_eq!(computed_opacity(&doc, nodes[0]), held, "8 ms later it shows the same beat");
+	doc.update(150.0);
+	assert_ne!(computed_opacity(&doc, nodes[0]), held, "the next beat moves it on");
+
+	let (mut doc, nodes) = doc_with(sheet, &["p"]);
+	doc.update(0.0);
+	doc.update(110.0);
+	let before = computed_opacity(&doc, nodes[0]);
+	assert!(doc.update(118.0), "on power it changes every frame");
+	assert_ne!(computed_opacity(&doc, nodes[0]), before);
+}
+
+#[test]
+fn saving_power_keeps_endless_motion_at_the_display_rate() {
+	let (mut doc, nodes) = doc_with(
+		"@keyframes spin{to{transform:rotate(1turn)}}.s{animation:spin 1s linear infinite}",
+		&["s"],
+	);
+	doc.set_frame_policy(saving_power(true));
+	let turn = |doc: &Document| doc.node(nodes[0]).style.computed.get(P::Transform).clone();
+	doc.update(0.0);
+	doc.update(110.0);
+	let before = turn(&doc);
+	assert!(doc.update(118.0), "motion asks for every frame");
+	assert_ne!(turn(&doc), before);
+}
+
+#[test]
+fn saving_power_leaves_finite_transitions_smooth() {
+	let (mut doc, nodes) =
+		doc_with(".t{opacity:0;transition:opacity 1s ease-in-out}.t.on{opacity:1}", &["t"]);
+	doc.set_frame_policy(saving_power(true));
+	doc.update(0.0);
+	doc.add_class(nodes[0], "on");
+	doc.update(10.0);
+	doc.update(110.0);
+	let before = computed_opacity(&doc, nodes[0]);
+	assert!(doc.update(118.0), "a transition ends: it keeps the display's rate");
+	assert_ne!(computed_opacity(&doc, nodes[0]), before);
+}
+
+#[test]
+fn flipping_step_repaints_keeps_an_animations_phase() {
+	let (mut doc, nodes) = doc_with(
+		"@keyframes fade{from{opacity:0}to{opacity:1}}.f{animation:fade 1s linear infinite}",
+		&["f"],
+	);
+	doc.set_frame_policy(saving_power(true));
+	doc.update(0.0);
+	doc.update(230.0);
+	assert_close(computed_opacity(&doc, nodes[0]), 0.2);
+	doc.set_frame_policy(saving_power(false));
+	assert!(doc.update(240.0), "back on power, it runs every frame at once");
+	assert_close(computed_opacity(&doc, nodes[0]), 0.24);
+	doc.set_frame_policy(saving_power(true));
+	assert!(!doc.update(260.0));
+	assert_close(computed_opacity(&doc, nodes[0]), 0.25);
+	assert_eq!(doc.wake, Some(300.0));
 }
 
 /// A document with `sheet` and one `div.<class>` per class, appended to the

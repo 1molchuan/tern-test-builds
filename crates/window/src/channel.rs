@@ -65,6 +65,11 @@ pub trait ChannelWindow {
 	fn inject(&mut self, host: &mut Host, event: Event) -> bool;
 	/// Closes the document's open context menu.
 	fn close_popup(&mut self, host: &mut Host);
+	/// Has its frames take the machine as saving power (`true`: endless
+	/// repaint-only animations step on the document's beat) or not, over
+	/// what the system reports, until it closes (`battery on|off`), from
+	/// its next frame (asked for here) on.
+	fn set_battery(&mut self, host: &mut Host, on: bool);
 	/// Its frame timing.
 	fn perf(&mut self) -> &mut Perf;
 	/// Its GPU device, its renderer and its document, to render offscreen.
@@ -201,6 +206,11 @@ impl<D: Doc> ChannelWindow for DocWindow<D> {
 
 	fn close_popup(&mut self, host: &mut Host) {
 		Self::close_popup(self, host);
+	}
+
+	fn set_battery(&mut self, host: &mut Host, on: bool) {
+		self.battery = Some(on);
+		host.request_frame();
 	}
 
 	fn perf(&mut self) -> &mut Perf {
