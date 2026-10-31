@@ -1,0 +1,370 @@
+//! The harness every surface test drives: a pane whose screen receives TSP
+//! bytes and whose [`View`] draws them into a `stencil-ui` document.
+#![allow(dead_code, reason = "each test file uses its own subset of the harness")]
+
+use serde_json::{Value, json};
+use stencil_surface::{
+	Chat, Env, Hosts, Place, View,
+	view::{DESIGN_FONT, TAB_WIDTH},
+};
+use stencil_term::{Config, Screen};
+use stencil_tern_icons::Icon;
+use stencil_ui::{
+	HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior, Tag, Ui,
+	css::{Keyword, Property},
+};
+
+pub struct App {
+	pub ui: Ui<Self>,
+}
+
+impl HasUi for App {
+	fn ui(&mut self) -> &mut Ui<Self> {
+		&mut self.ui
+	}
+}
+
+/// A pane: the app, its screen and view.
+pub struct Pane {
+	pub app:      App,
+	pub screen:   Screen,
+	pub view:     View,
+	pub seq:      u64,
+	/// The chat style synced with.
+	pub chat:     Chat,
+	/// The grid cell synced with (px).
+	pub cell:     (f32, f32),
+	/// Animation clock in milliseconds.
+	pub now:      f64,
+	/// The surface's reduced-motion preference.
+	pub still:    bool,
+	/// Thoughts stay open (Tern's "Expand thoughts").
+	pub thoughts: bool,
+	/// The host pane is its tab's focus.
+	pub focused:  bool,
+	/// The composer folds while the pane is unfocused (Tern's "Keep composer
+	/// open" off).
+	pub fold:     bool,
+	/// The host window has keyboard focus.
+	pub window:   bool,
+	/// Runs of work fold under one head (Tern's work fold).
+	pub work:     bool,
+	/// The host's caption for the composer.
+	pub caption:  String,
+	/// The directory the host names for the composer bar: its label and
+	/// whole path.
+	pub place:    (String, String),
+	/// The composer draws its Markdown.
+	pub markdown: bool,
+	/// A plain click opens links.
+	pub plain:    bool,
+	/// The host runs shell code.
+	pub run:      bool,
+	/// Command blocks show their native view.
+	pub native:   bool,
+	/// The host element `main` flows in: unclipped, or a scroller
+	/// ([`Pane::clip`]).
+	pub host:     NodeId,
+}
+
+impl Pane {
+	/// A pane whose program applies `edit` events.
+	pub fn new() -> Self {
+		Self::for_program(&["edit"])
+	}
+
+	/// A pane whose program's `hello` lists `features`.
+	pub fn for_program(features: &[&str]) -> Self {
+		stencil_effects::install();
+		let mut app = App { ui: Ui::new() };
+		let ui = &mut app.ui;
+		stencil_kit::install(ui, &stencil_theme_geist::GEIST);
+		stencil_markdown_view::install();
+		stencil_termview::add_symbols(&mut ui.fonts);
+		// As the hosts do: the grid's sheet lays out the mini terminals.
+		stencil_kit::add_sheets(ui, &[stencil_termview::SHEET]);
+		stencil_kit::add_sheets(ui, stencil_surface::SHEETS);
+		ui.set_viewport(800.0, 600.0, 1.0);
+		// Everything laid out, as a full-content capture: [`Pane::clip`]
+		// makes `main`'s host a scroller its windows follow.
+		ui.set_lazy(false);
+		let body = ui.body();
+		let host = |ui: &mut Ui<App>| {
+			let el = ui.create(Tag::Div);
+			ui.append(body, el);
+			el
+		};
+		let hosts = Hosts { main: host(ui), dock: host(ui), layer: host(ui) };
+		let main = hosts.main;
+		let view = View::mount(ui, hosts);
+		let mut screen = Screen::with_config(100, 30, Config { surfaces: true, ..Config::default() });
+		screen.feed(&apc("q", &json!({"q": "hello", "v": [1], "app": "omp", "features": features})));
+		// As omp opens its session: the chat style reads omp's surfaces only.
+		screen.feed(&apc("o", &json!({"id": "s1", "mode": "inline", "role": "omp.session"})));
+		Self {
+			app,
+			screen,
+			view,
+			seq: 0,
+			chat: Chat::Reader,
+			cell: (7.2, 17.0),
+			now: 0.0,
+			still: false,
+			thoughts: false,
+			focused: true,
+			fold: true,
+			window: true,
+			work: false,
+			caption: String::new(),
+			place: (String::new(), String::new()),
+			markdown: false,
+			plain: false,
+			run: false,
+			native: true,
+			host: main,
+		}
+	}
+
+	/// Makes `main`'s host a scroller `height` px tall that its windows
+	/// follow (engine virtualization on, as in a host pane).
+	pub fn clip(&mut self, height: f32) {
+		let ui = &mut self.app.ui;
+		ui.set_style(self.host, format!("height:{height}px;overflow-y:auto"));
+		ui.set_lazy(true);
+		ui.flush();
+	}
+
+	/// Hides `main`'s host (a pane in a tab out of sight) or shows it again.
+	pub fn hide(&mut self, hidden: bool) {
+		let ui = &mut self.app.ui;
+		if hidden {
+			ui.style(self.host).set(Property::Display, Keyword::None);
+		} else {
+			ui.style(self.host).clear(Property::Display);
+		}
+		ui.flush();
+	}
+
+	/// Scrolls `main`'s host ([`Pane::clip`]) to `top` at once.
+	pub fn scroll_to(&mut self, top: f32) {
+		let ui = &mut self.app.ui;
+		ui.flush();
+		ui.scroll_to(self.host, 0.0, top, ScrollBehavior::Instant);
+		ui.flush();
+	}
+
+	/// Scrolls `main`'s host to its end at once.
+	pub fn scroll_end(&mut self) {
+		self.app.ui.flush();
+		let end = self.app.ui.max_scroll(self.host)[1];
+		self.scroll_to(end);
+	}
+
+	/// `main`'s host scroll offset.
+	pub fn scroll_top(&self) -> f32 {
+		self.app.ui.node(self.host).scroll[1]
+	}
+
+	/// The `.sf-main` region: `main`'s virtual container.
+	pub fn region(&self) -> NodeId {
+		self.app.ui.children(self.host)[0]
+	}
+
+	/// Shows `main` from `top` to `bottom` through its host
+	/// ([`Pane::clip`], [`Pane::scroll_to`]) and syncs.
+	pub fn sync_range(&mut self, top: f32, bottom: f32) -> bool {
+		self.clip(bottom - top);
+		self.scroll_to(top);
+		self.sync()
+	}
+
+	/// Applies `ops` as one frame.
+	pub fn frame(&mut self, ops: Value) {
+		self.seq += 1;
+		self
+			.screen
+			.feed(&apc("f", &json!({"sf": "s1", "s": self.seq, "ops": ops})));
+	}
+
+	/// Syncs and fits the live surface (else the newest, closed); returns
+	/// whether the DOM changed.
+	pub fn sync(&mut self) -> bool {
+		let surfaces = self.screen.surfaces();
+		let surface = surfaces
+			.live()
+			.or_else(|| surfaces.iter().next_back())
+			.expect("a surface");
+		let env = Env {
+			surfaces:          self.screen.surfaces(),
+			dark:              false,
+			reduce_motion:     self.still,
+			// The sheets' own size: no zoom, so their px are window px.
+			font:              DESIGN_FONT,
+			ui_font:           DESIGN_FONT,
+			cell:              self.cell,
+			now:               self.now,
+			visible:           true,
+			sized_headings:    false,
+			split_diffs:       false,
+			tab_width:         TAB_WIDTH,
+			fold_work:         self.work,
+			expand_thoughts:   self.thoughts,
+			chat:              self.chat,
+			focused:           self.focused,
+			fold_unfocused:    self.fold,
+			window_focused:    self.window,
+			caption:           &self.caption,
+			place:             Place {
+				label: &self.place.0,
+				path:  &self.place.1,
+				icon:  Icon::Folder,
+			},
+			native_editing:    true,
+			markdown_composer: self.markdown,
+			plain_links:       self.plain,
+			run_code:          self.run,
+			native_output:     self.native,
+			images:            None,
+			images_version:    0,
+		};
+		self.app.ui.begin_layout_batch();
+		let synced = self.view.sync(&mut self.app.ui, surface, &env);
+		self.app.ui.update(self.now);
+		let view = &mut self.view;
+		let mut fitted = false;
+		stencil_ui::finish_layout(&mut self.app, |app| {
+			fitted |= view.fit(&mut app.ui, surface, &env);
+		});
+		synced || fitted
+	}
+
+	/// Elements with `data-id` = `id`.
+	pub fn el(&self, id: &str) -> Option<NodeId> {
+		self.app.ui.nodes.iter().find_map(|(nid, node)| {
+			let attached = self.app.ui.is_attached(nid);
+			(attached
+				&& node
+					.attr("data-id".into())
+					.and_then(|v| v.text())
+					.is_some_and(|v| v == id))
+			.then_some(nid)
+		})
+	}
+
+	/// The text of `el`'s child with class `class`.
+	pub fn child_text(&self, el: NodeId, class: &str) -> String {
+		let ui = &self.app.ui;
+		let kid = ui
+			.children(el)
+			.iter()
+			.copied()
+			.find(|&c| ui.has_class(c, class))
+			.expect("child drawn");
+		ui.text_content(kid)
+	}
+
+	/// `el`'s child with class `class`.
+	pub fn child(&self, el: NodeId, class: &str) -> NodeId {
+		let ui = &self.app.ui;
+		ui.children(el)
+			.iter()
+			.copied()
+			.find(|&c| ui.has_class(c, class))
+			.expect("child drawn")
+	}
+
+	/// The words a section's head shows (hidden head children left out).
+	pub fn shown_head(&self, section: NodeId) -> String {
+		let ui = &self.app.ui;
+		let title = self.child(self.child(section, "sf-section-head"), "sf-head");
+		ui.children(title)
+			.iter()
+			.filter(|&&c| {
+				!ui.node(c)
+					.style()
+					.computed
+					.is(Property::Display, Keyword::None)
+			})
+			.map(|&c| ui.text_content(c))
+			.collect()
+	}
+
+	/// The text editor `id` draws selected (its `.sf-ed-sel` runs).
+	pub fn selected(&self, id: &str) -> String {
+		let ui = &self.app.ui;
+		let mut sel = String::new();
+		let mut stack = vec![self.el(id).expect("editor drawn")];
+		while let Some(n) = stack.pop() {
+			if ui.has_class(n, "sf-ed-sel") {
+				sel.push_str(&ui.text_content(n));
+			} else {
+				stack.extend(ui.children(n).iter().rev());
+			}
+		}
+		sel
+	}
+
+	/// Presses the primary button at `(x, y)` as press number `clicks` of a
+	/// multi-click.
+	pub fn press(&mut self, (x, y): (f32, f32), clicks: u32) {
+		Ui::handle_input(&mut self.app, App::ui, InputEvent::PointerDown {
+			x,
+			y,
+			button: PointerButton::Primary,
+			clicks,
+			pointer: Pointer::default(),
+			mods: Modifiers::default(),
+		});
+	}
+
+	/// Moves the pointer to `(x, y)`.
+	pub fn move_to(&mut self, (x, y): (f32, f32)) {
+		Ui::handle_input(&mut self.app, App::ui, InputEvent::PointerMove {
+			x,
+			y,
+			pointer: Pointer::default(),
+			mods: Modifiers::default(),
+		});
+	}
+
+	/// Releases the primary button at `(x, y)`.
+	pub fn release(&mut self, (x, y): (f32, f32)) {
+		Ui::handle_input(&mut self.app, App::ui, InputEvent::PointerUp {
+			x,
+			y,
+			button: PointerButton::Primary,
+			pointer: Pointer::default(),
+			mods: Modifiers::default(),
+		});
+	}
+
+	pub fn click(&mut self, el: NodeId) {
+		self.click_with(el, Modifiers::default());
+	}
+
+	/// Clicks near `el`'s left edge holding `mods`.
+	pub fn click_with(&mut self, el: NodeId, mods: Modifiers) {
+		let r = self.app.ui.rect(el);
+		let (x, y) = (r.x + 4.0, r.y + r.h / 2.0);
+		let pointer = Pointer::default();
+		Ui::handle_input(&mut self.app, App::ui, InputEvent::PointerDown {
+			x,
+			y,
+			button: PointerButton::Primary,
+			clicks: 1,
+			pointer,
+			mods,
+		});
+		Ui::handle_input(&mut self.app, App::ui, InputEvent::PointerUp {
+			x,
+			y,
+			button: PointerButton::Primary,
+			pointer,
+			mods,
+		});
+	}
+}
+
+pub fn apc(verb: &str, body: &Value) -> Vec<u8> {
+	format!("\x1b_tsp;{verb};{body}\x1b\\").into_bytes()
+}

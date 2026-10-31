@@ -1332,3 +1332,191 @@
 		transition: none !important;
 	}
 }
+
+/* ---------- tool: approval (status "ask", looks by `confirm`), resolved chips */
+.sf-tool.card.st-ask {
+	background: rgb(from var(--warn) r g b/5%);
+	box-shadow:
+		inset 0 0 0 1px rgb(from var(--warn) r g b/45%),
+		0 8px 24px -16px rgb(from var(--warn) r g b/60%);
+}
+.sf-tool.card.st-ask:not(.ask-card) {
+	background: transparent;
+	box-shadow: inset 0 0 0 1px var(--l2);
+}
+.sf-tool.st-ask .sf-tool-ic {
+	color: var(--warn);
+}
+.sf-tool-askchip,
+.sf-tool-approved {
+	flex: none;
+	align-self: baseline;
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	height: 20px;
+	padding: 0 8px;
+	border-radius: var(--r-chip);
+	font: 500 11.5px/1 var(--sans);
+	white-space: nowrap;
+}
+.sf-tool-askchip {
+	color: var(--warn);
+	background: rgb(from var(--warn) r g b/14%);
+	& .dot {
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: currentColor;
+		animation: sf-tool-ask-pulse 1.6s var(--ease) infinite;
+	}
+}
+@keyframes sf-tool-ask-pulse {
+	50% {
+		opacity: 0.35;
+	}
+}
+.sf-tool-approved {
+	--tc: var(--ok);
+	color: var(--tc);
+	background: rgb(from var(--tc) r g b/12%);
+	&[data-tone='bad'] {
+		--tc: var(--bad);
+	}
+	& .ico {
+		width: 12px;
+		height: 12px;
+	}
+}
+.sf-tool-ask {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	min-width: 0;
+	animation: sf-tool-ask-in 0.24s var(--out);
+	& .sf-tool-ask-text {
+		font: 13px/1.4 var(--sans);
+		color: var(--t1);
+	}
+	& .sf-tool-ask-foot {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	& .sf-tool-ask-btn[data-variant='quiet'] {
+		color: var(--t2);
+	}
+	/* A: a footer under a hairline, Deny left, Always + Allow right */
+	&.card {
+		padding: 10px 10px 10px 12px;
+		border-top: 1px solid rgb(from var(--warn) r g b/25%);
+	}
+	&.card .sf-tool-ask-foot {
+		margin-left: -6px;
+	}
+	/* B: a compact warning strip under the head */
+	&.strip {
+		flex-direction: row;
+		align-items: center;
+		gap: 8px;
+		margin: 0 8px 8px;
+		padding: 5px 5px 5px 10px;
+		border-radius: var(--r-ctl);
+		background: rgb(from var(--warn) r g b/10%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b/30%);
+		& .sf-tool-ask-ic {
+			flex: none;
+			display: grid;
+			place-items: center;
+			color: var(--warn);
+			& .ico {
+				width: 14px;
+				height: 14px;
+			}
+		}
+		& .sf-tool-ask-text {
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+	}
+	/* C: the scopes as radios, then Deny / Allow */
+	&.scopes {
+		padding: 4px 12px 10px;
+		& .sf-tool-ask-text {
+			font-weight: 500;
+		}
+	}
+	& .sf-tool-scopes {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		margin: -4px -6px 0;
+	}
+	& .sf-tool-scope {
+		display: flex;
+		align-items: center;
+		gap: 9px;
+		height: 30px;
+		padding: 0 6px;
+		border: none;
+		border-radius: var(--r-ctl);
+		background: transparent;
+		font: 13px/1 var(--sans);
+		color: var(--t2);
+		text-align: left;
+		transition:
+			background-color 0.12s var(--ease),
+			color 0.12s var(--ease);
+		&:hover {
+			color: var(--t1);
+			background: var(--l1);
+		}
+		&.on {
+			color: var(--t1);
+		}
+		& .radio {
+			flex: none;
+			width: 16px;
+			height: 16px;
+			border-radius: 50%;
+			box-shadow: inset 0 0 0 1.5px var(--l4);
+			background: var(--raise, transparent);
+			transition:
+				box-shadow 0.16s var(--ease),
+				background-color 0.16s var(--ease);
+		}
+		&.on .radio {
+			background: var(--accent);
+			box-shadow:
+				inset 0 0 0 1.5px var(--accent),
+				inset 0 0 0 4px var(--raise, var(--card));
+		}
+	}
+}
+.sf-tool.inline > .sf-tool-ask.strip {
+	margin: 2px 0 4px;
+}
+.sf-tool.inline > .sf-tool-ask.card,
+.sf-tool.inline > .sf-tool-ask.scopes {
+	padding-left: 0;
+	padding-right: 0;
+	border-top: none;
+}
+@keyframes sf-tool-ask-in {
+	from {
+		opacity: 0;
+		transform: translateY(-3px);
+	}
+}
+:is(.sf-still, .sf-paused) .sf-tool-ask,
+:is(.sf-still, .sf-paused) .sf-tool-askchip .dot {
+	animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+	.sf-tool-ask,
+	.sf-tool-askchip .dot {
+		animation: none;
+	}
+}

@@ -951,7 +951,13 @@ fn marks_in(marks: &[Range<usize>], win: Range<usize>) -> Vec<Range<usize>> {
 
 /// A plain span (no token, effect or link).
 fn plain(t: &str) -> Span {
-	Span { t: t.to_owned(), s: String::new(), fx: String::new(), href: None }
+	Span {
+		t:    t.to_owned(),
+		s:    String::new(),
+		fx:   String::new(),
+		href: None,
+		cite: Vec::new(),
+	}
 }
 
 /// Draws `spans` into `parent`, the char `marks` wrapped in `mark.sf-mark`.
@@ -975,20 +981,36 @@ fn draw_marked<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span], marks
 fn draw_mark<A: 'static>(ui: &mut Ui<A>, parent: NodeId, mark: &Mark) {
 	let m = el(ui, parent, Tag::Span, "pk-mark");
 	ui.set_attr(m, "aria-hidden", "true");
-	if let Some(icon) = mark.icon {
+	fill_mark(ui, m, &mark.text, &mark.seed, mark.icon);
+}
+
+/// Fills mark element `m` (the picker's `.pk-mark`, an `avatar`): `icon`
+/// (class `logo`), else the initials of `text` on the avatar gradient of
+/// `seed`.
+pub(crate) fn fill_mark<A: 'static>(
+	ui: &mut Ui<A>,
+	m: NodeId,
+	text: &str,
+	seed: &str,
+	icon: Option<Icon>,
+) {
+	if let Some(icon) = icon {
 		ui.add_class(m, "logo");
 		chips::append_icon(ui, m, icon);
 		return;
 	}
 	ui.style(m)
-		.text(P::Background, &stencil_kit::avatar_background(&mark.seed));
-	let initials: String = mark
-		.text
+		.text(P::Background, &stencil_kit::avatar_background(seed));
+	ui.append_text(m, &mark_initials(text));
+}
+
+/// A mark's initials: the first two non-space chars of `text`.
+pub(crate) fn mark_initials(text: &str) -> String {
+	text
 		.chars()
 		.filter(|c| !c.is_whitespace())
 		.take(2)
-		.collect();
-	ui.append_text(m, &initials);
+		.collect()
 }
 
 /// A group header's content: the label, its count, and the column heads
@@ -1430,7 +1452,7 @@ fn click<A: 'static>(
 			let items: Vec<MenuItem> = ps
 				.scopes
 				.iter()
-				.map(|(s, label)| MenuItem { act: format!("scope={s}"), label: label.clone() })
+				.map(|(s, label)| MenuItem::new(format!("scope={s}"), label.clone()))
 				.collect();
 			let r = ui.rect(e.target);
 			st.out

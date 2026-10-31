@@ -15,14 +15,24 @@
 //! the layer ([`place`]). `size` is `sm`/`md`/`lg` widths or `full`, a
 //! sheet covering the layer.
 //!
-//! DOM: `div.sf-overlay.at-<anchor>.sz-<size>[.modal] > [div.sf-ov-dim,
-//! div.sf-ov-card(role=dialog, aria-modal)[.above][.nohead][.foot] >
-//! [div.sf-ov-head > [span.sf-ov-ic, span.sf-ov-title, span.sf-ov-meta,
-//! div.sf-ov-end], div.sf-ov-body, div.sf-ov-foot]]`. The icon is the `icon`
-//! prop, else omp panel sheets' (`role` `omp.overlay.<name>`,
-//! [`sheet_icon`]); `meta` spans follow the title, dim. The children are
-//! the body's, except the `end` child (drawn at the head's end) and the
-//! `foot` child (drawn in the footer bar under the body).
+//! `side` docks the card to an edge of the layer instead (it wins over
+//! `anchor`): `right` and `left` are full-height edge sheets, `bottom` a
+//! drawer with rounded top corners and a grabber. `variant: "inset"` floats
+//! either 8px off the edges, rounded, with the overlay's shadow (`edge`, the
+//! default, sits flush). There `size` is `sm`/`md`/`lg` (the sheet's width,
+//! the drawer's height) or a fraction of the layer in (0, 1], set on the
+//! card as `--ov-size`. The card slides in from its edge.
+//!
+//! DOM: `div.sf-overlay.at-<anchor>.sz-<size>[.modal]` (docked:
+//! `.at-side.side-<edge>[.inset]`, no `sz-` class for a fraction) `>
+//! [div.sf-ov-dim, div.sf-ov-card(role=dialog,
+//! aria-modal)[.above][.nohead][.foot] > [div.sf-ov-head > [span.sf-ov-ic,
+//! span.sf-ov-title, span.sf-ov-meta, div.sf-ov-end], div.sf-ov-body,
+//! div.sf-ov-foot]]`. The icon is the `icon` prop, else omp panel sheets'
+//! (`role` `omp.overlay.<name>`, [`sheet_icon`]); `meta` spans follow the
+//! title, dim. The children are the body's, except the `end` child (drawn at
+//! the head's end) and the `foot` child (drawn in the footer bar under the
+//! body).
 //!
 //! omp's read-only panels ([`LIGHT_DISMISS`]: `/context`, usage, session
 //! info, jobs, shortcuts, Spotlight) close on a press outside the card as
@@ -84,11 +94,49 @@ enum Anchor {
 	},
 	/// At the caret of editor `id`.
 	Caret(String),
+	/// Docked to an edge of the layer (`side`).
+	Edge(Edge),
+}
+
+/// The layer edge a docked sheet or drawer sits on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Edge {
+	/// A full-height sheet on the left.
+	Left,
+	/// A full-height sheet on the right.
+	Right,
+	/// A drawer along the bottom.
+	Bottom,
+}
+
+impl Edge {
+	/// Parses the wire `side`; anything else docks nowhere.
+	fn parse(side: Option<&str>) -> Option<Self> {
+		match side? {
+			"left" => Some(Self::Left),
+			"right" => Some(Self::Right),
+			"bottom" => Some(Self::Bottom),
+			_ => None,
+		}
+	}
+
+	/// The edge's class suffix.
+	const fn class(self) -> &'static str {
+		match self {
+			Self::Left => "left",
+			Self::Right => "right",
+			Self::Bottom => "bottom",
+		}
+	}
 }
 
 impl Anchor {
-	/// Parses the wire `anchor`; anything unknown centers.
-	fn parse(value: Option<&Value>) -> Self {
+	/// Parses the wire `side` (an edge wins) and `anchor`; anything unknown
+	/// centers.
+	fn parse(value: Option<&Value>, side: Option<&str>) -> Self {
+		if let Some(edge) = Edge::parse(side) {
+			return Self::Edge(edge);
+		}
 		match value {
 			Some(Value::String(s)) if s == "top" => Self::Top,
 			Some(Value::String(s)) if s == "bottom" => Self::Bottom,
@@ -121,6 +169,7 @@ impl Anchor {
 			Self::Bottom => "bottom",
 			Self::Node { .. } => "node",
 			Self::Caret(_) => "caret",
+			Self::Edge(_) => "side",
 		}
 	}
 }
@@ -200,7 +249,8 @@ struct Ov {
 	spans:  Vec<Span>,
 	/// The anchor.
 	anchor: Option<Anchor>,
-	/// Inline style set on the card by [`fit`].
+	/// Inline style set on the card: by [`fit`] for the anchored cards, a
+	/// docked card's `--ov-size` fraction by [`draw`].
 	style:  InlineStyle,
 }
 
@@ -309,17 +359,26 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 	}
 	let ui = &mut *cx.ui;
 	let p = Props(node.props());
-	let anchor = Anchor::parse(p.get("anchor"));
+	let anchor = Anchor::parse(p.get("anchor"), p.str("side"));
+	let edge = match anchor {
+		Anchor::Edge(edge) => Some(edge),
+		_ => None,
+	};
 	let modal = p.flag("modal");
 	let default_size = if matches!(anchor, Anchor::Caret(_) | Anchor::Node { .. }) {
 		"sm"
 	} else {
 		"md"
 	};
+	// A docked card also takes a fraction of the layer; it has no `full`.
+	let fraction = edge
+		.and_then(|_| p.num("size"))
+		.filter(|f| *f > 0.0 && *f <= 1.0);
 	let size = p
 		.str("size")
-		.filter(|s| matches!(*s, "sm" | "md" | "lg" | "full"))
+		.filter(|s| matches!(*s, "sm" | "md" | "lg") || (*s == "full" && edge.is_none()))
 		.unwrap_or(default_size);
+	let size = if fraction.is_some() { "" } else { size };
 	let spans = p.text("head");
 	let o = m.state::<Ov>();
 	let (Some(dim), Some(card), Some(head)) = (o.dim, o.card, o.head) else {
@@ -328,9 +387,13 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 	for s in ["sm", "md", "lg", "full"] {
 		ui.toggle_class(el, &format!("sz-{s}"), s == size);
 	}
-	for a in ["center", "top", "bottom", "node", "caret"] {
+	for a in ["center", "top", "bottom", "node", "caret", "side"] {
 		ui.toggle_class(el, &format!("at-{a}"), a == anchor.class());
 	}
+	for e in [Edge::Left, Edge::Right, Edge::Bottom] {
+		ui.toggle_class(el, &format!("side-{}", e.class()), edge == Some(e));
+	}
+	ui.toggle_class(el, "inset", edge.is_some() && p.str("variant") == Some("inset"));
 	ui.toggle_class(el, "modal", modal);
 	ui.toggle_class(dim, "sf-hidden", !modal);
 	let role = p.str("role").unwrap_or_default();
@@ -394,6 +457,18 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 		ui.remove_class(card, "above");
 		ui.remove_class(card, "lost");
 		o.anchor = Some(anchor);
+	}
+	// A docked card's fractional size; fit owns the style of the anchored ones.
+	if edge.is_some() {
+		let style = fraction.map_or_else(InlineStyle::new, |f| {
+			// Whole tenths of a percent: `0.4` is `40%`, not `40.00000000000001%`.
+			let share = format!("{}%", (f * 1000.0).round() / 10.0);
+			InlineStyle::new().with_var("--ov-size", &share)
+		});
+		if style != o.style {
+			ui.set_style(card, style.clone());
+			o.style = style;
+		}
 	}
 }
 

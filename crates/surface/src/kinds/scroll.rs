@@ -1,0 +1,614 @@
+//! Scroll areas (`docs/src/elements/layout.md`).
+//!
+//! `scroll` is a box that scrolls its children inside its `max.h` (or the
+//! height a parent gives it) instead of cutting them, with kit's thin overlay
+//! scrollbar ([`stencil_kit::scrollbar`] geometry).
+//!
+//! - `variant: "bar"` (default): the thumb shows while the view scrolls (and
+//!   when the pointer comes in), then fades; its 12px band takes a press and
+//!   drags like a native scrollbar. `bar: "always"` keeps it showing.
+//! - `variant: "fade"`: the edges where content continues fade out, and a "N
+//!   more ↓" chip counts the children wholly below the fold; a click on it
+//!   scrolls a page down.
+//! - `stick: "end"` (either variant): pinned to the end while content grows
+//!   (logs, chats, a streaming `text append` into the last child) until the
+//!   user scrolls up from it; then a floating "↓ N new" pill counts the
+//!   children not seen yet and jumps back, pinning again. Scrolling back to the
+//!   end pins again too.
+//!
+//! The scroller is an inner element: the common `max.h` clip
+//! (`.sf-clip { overflow: hidden }`) bounds the node's own element, which
+//! the view inside fills and scrolls, so the clip never cuts what scrolls,
+//! and `.scroll` keeps the clip's fade (`.sf-clipped`) off.
+//!
+//! DOM: `div.sf-scroll[.fade][.stick][.can][.always]` holding
+//! `div.sf-scroll-view` (the children's slot; `role=log` when stuck),
+//! `div.sf-scroll-bar(aria-hidden) > div.sf-scroll-thumb`,
+//! `button.sf-scroll-more` and `div.sf-scroll-dock > button.sf-scroll-jump`.
+//!
+//! Everything here is the viewer's: no events go to the program, so an
+//! inert surface scrolls the same. The program scrolls the view with the
+//! `scroll` op (`["scroll", id, "end"]` pins it again).
+
+use rustc_hash::FxHashSet;
+use serde_json::Value;
+use stencil_kit::scrollbar;
+use stencil_term::Node;
+use stencil_tern_icons::Icon;
+use stencil_ui::{
+	EventKind, HasUi, NodeId, PointerButton, ScrollBehavior, Tag, Ui, css::Property as P,
+};
+
+use crate::{
+	kinds::chips,
+	props::Props,
+	view::{Cx, FitWhen, Mounted, Pass, State},
+};
+
+/// How far short of its end (window px) a view still counts as at its end.
+const SLACK: f32 = 4.0;
+
+/// The share of the view one click on the "more" chip scrolls.
+const PAGE: f32 = 0.85;
+
+/// A drawn `scroll` node.
+struct Scroll {
+	/// The scroller: the children's slot.
+	view:    NodeId,
+	/// The thumb's track and grab band.
+	bar:     NodeId,
+	/// The thumb.
+	thumb:   NodeId,
+	/// The "N more" chip (`fade`).
+	more:    NodeId,
+	/// Its count and words.
+	more_n:  NodeId,
+	more_w:  NodeId,
+	/// The "↓ N new" pill (`stick: "end"`).
+	jump:    NodeId,
+	/// Its count and words.
+	jump_n:  NodeId,
+	jump_w:  NodeId,
+	/// `variant: "fade"`.
+	fade:    bool,
+	/// The words a count names (`noun`): one, many.
+	noun:    Option<(String, String)>,
+	/// The noun changed: the labels are written again.
+	relabel: bool,
+	/// Pinning: the end stuck to and who has seen what.
+	pin:     Pin,
+	/// The `pinned` prop last drawn.
+	pinned:  Option<bool>,
+	/// What was last written, so unchanged refreshes write nothing.
+	shown:   Shown,
+	/// Which of the two flash animations ran last (restarting it takes the
+	/// other name).
+	flash:   bool,
+	/// Where in the thumb the pointer holds it while dragging (window px
+	/// from the thumb's top).
+	grab:    Option<f32>,
+}
+
+/// The parts of the drawing last written.
+#[derive(Default, PartialEq)]
+struct Shown {
+	/// The view has something to scroll.
+	can:   bool,
+	/// The thumb's top and length in the track (window px).
+	thumb: Option<(f32, f32)>,
+	/// Children wholly below the fold (`fade` without `stick`), when the
+	/// view has more below.
+	more:  Option<usize>,
+	/// Children not seen yet, while unpinned (`stick`).
+	new:   Option<usize>,
+}
+
+/// How a `stick: "end"` view keeps to its end.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Follow {
+	/// Let go: the user scrolled up from it.
+	#[default]
+	Free,
+	/// Pinned: following the end.
+	Pinned,
+	/// Pinned again by the pill, gliding there.
+	Jumping,
+}
+
+/// The pin of a `stick: "end"` view, and the children its viewer has seen.
+#[derive(Default)]
+struct Pin {
+	/// `stick: "end"`.
+	stick:  bool,
+	/// Whether it follows the end.
+	follow: Follow,
+	/// The scroll offset last seen (window px).
+	top:    f32,
+	/// Where a jump's glide is heading (window px).
+	glide:  f32,
+	/// While unpinned: the ids of the children that have been in view.
+	seen:   FxHashSet<String>,
+	/// Just unpinned from following the end: every child drawn so far
+	/// counts as seen.
+	caught: bool,
+}
+
+impl Pin {
+	/// Takes the view's offset `top` of `max`: the end pins (when stuck),
+	/// a move up from the last offset unpins. Growth below, which leaves
+	/// the offset where it was, keeps the pin.
+	fn moved(&mut self, top: f32, max: f32) {
+		if top >= max - SLACK {
+			if self.stick {
+				self.follow = Follow::Pinned;
+			}
+		} else if top < self.top - 0.5 && self.follow != Follow::Free {
+			self.follow = Follow::Free;
+			self.caught = true;
+		}
+		self.top = top;
+	}
+
+	/// Whether children are being counted as seen or new: unpinned from
+	/// the end it sticks to.
+	const fn counting(&self) -> bool {
+		self.stick && matches!(self.follow, Follow::Free)
+	}
+}
+
+/// Builds or patches a `scroll` node.
+pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+	if pass.first {
+		build(cx, node.id(), m);
+	}
+	if !pass.props {
+		return;
+	}
+	let p = Props(node.props());
+	let el = m.el;
+	let ui = &mut *cx.ui;
+	let Some(s) = m.state.as_mut().and_then(|s| s.downcast_mut::<Scroll>()) else {
+		return;
+	};
+	s.fade = p.str("variant") == Some("fade");
+	let stick = p.str("stick") == Some("end");
+	if stick != s.pin.stick {
+		s.pin.stick = stick;
+		s.pin.follow = if stick { Follow::Pinned } else { Follow::Free };
+		s.pin.seen.clear();
+	}
+	// The program's pin wins when it changes from what was last drawn.
+	let pinned = p.bool("pinned");
+	if pinned != s.pinned {
+		s.pinned = pinned;
+		if stick && let Some(on) = pinned {
+			// Let go after following the end, the children so far were
+			// seen; opened unpinned, those below the fold were not.
+			s.pin.caught = !on && s.pin.follow != Follow::Free && !pass.first;
+			s.pin.follow = if on { Follow::Pinned } else { Follow::Free };
+			s.pin.seen.clear();
+		}
+	}
+	let noun = noun(p.get("noun"));
+	if noun != s.noun {
+		s.noun = noun;
+		s.relabel = true;
+	}
+	ui.toggle_class(el, "fade", s.fade);
+	ui.toggle_class(el, "stick", stick);
+	ui.toggle_class(el, "always", p.str("bar") == Some("always"));
+	if stick {
+		ui.set_attr(s.view, "role", "log");
+	} else {
+		ui.remove_attr(s.view, "role");
+	}
+	let gap = p
+		.str("gap")
+		.filter(|g| matches!(*g, "xs" | "sm" | "md" | "lg"))
+		.unwrap_or("none");
+	for g in ["none", "xs", "sm", "md", "lg"] {
+		ui.toggle_class(s.view, &format!("gap-{g}"), g == gap);
+	}
+}
+
+/// The singular and plural `noun` names: a string (plural with an `s`) or
+/// a `[one, many]` pair.
+fn noun(value: Option<&Value>) -> Option<(String, String)> {
+	match value? {
+		Value::String(one) if !one.is_empty() => Some((one.clone(), format!("{one}s"))),
+		Value::Array(pair) => {
+			let (one, many) = (pair.first()?.as_str()?, pair.get(1)?.as_str()?);
+			Some((one.to_owned(), many.to_owned()))
+		},
+		_ => None,
+	}
+}
+
+/// Mounts the view, the bar, the chip and the pill, and hooks the pointer.
+fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
+	let el = m.el;
+	let ui = &mut *cx.ui;
+	ui.add_class(el, "scroll");
+	let view = div(ui, el, "sf-scroll-view");
+	let bar = div(ui, el, "sf-scroll-bar");
+	ui.set_attr(bar, "aria-hidden", "true");
+	let thumb = div(ui, bar, "sf-scroll-thumb");
+	let more = ui.create(Tag::Button);
+	ui.add_class(more, "sf-scroll-more");
+	ui.set_attr(more, "title", "Scroll down");
+	ui.append(el, more);
+	let more_n = span(ui, more, "n");
+	let more_w = span(ui, more, "w");
+	chips::append_icon(ui, more, Icon::ArrowDown);
+	let dock = div(ui, el, "sf-scroll-dock");
+	let jump = ui.create(Tag::Button);
+	ui.add_class(jump, "sf-scroll-jump");
+	ui.set_attr(jump, "title", "Jump to latest");
+	ui.append(dock, jump);
+	chips::append_icon(ui, jump, Icon::ArrowDown);
+	let jump_n = span(ui, jump, "n");
+	let jump_w = span(ui, jump, "w");
+	for b in [more, jump] {
+		ui.set_attr(b, "aria-hidden", "true");
+		ui.set_attr(b, "tabindex", "-1");
+	}
+	m.slot = Some(view);
+	m.state = Some(Box::new(Scroll {
+		view,
+		bar,
+		thumb,
+		more,
+		more_n,
+		more_w,
+		jump,
+		jump_n,
+		jump_w,
+		fade: false,
+		noun: None,
+		relabel: false,
+		pin: Pin::default(),
+		pinned: None,
+		shown: Shown::default(),
+		flash: false,
+		grab: None,
+	}));
+	m.fit = Some(FitWhen { resize: true, box_size: true, ..FitWhen::default() });
+	hook(cx, id, el, view, bar, more, jump);
+}
+
+/// Hooks scrolling, the pointer coming in, the thumb's drag and the chip
+/// and pill clicks of node `id`.
+fn hook<A: HasUi>(
+	cx: &mut Cx<'_, A>,
+	id: &str,
+	el: NodeId,
+	view: NodeId,
+	bar: NodeId,
+	more: NodeId,
+	jump: NodeId,
+) {
+	let key = id.to_owned();
+	cx.on(view, EventKind::Scroll, move |st: &mut State, ui, ev| {
+		if ev.target != view {
+			return;
+		}
+		let zoom = st.zoom;
+		let Some(m) = st.nodes.get_mut(&key) else {
+			return;
+		};
+		let Some(s) = scroll_of(m) else {
+			return;
+		};
+		if ev.anchored {
+			// Content changed above and the offset followed it: what shows
+			// did not move, so it is not the user's scroll.
+			s.pin.top = ui.node(view).scroll[1];
+		} else {
+			flash(ui, s);
+		}
+		refresh(ui, m, zoom);
+	});
+	let key = id.to_owned();
+	cx.on(el, EventKind::PointerEnter, move |st: &mut State, ui, _ev| {
+		if let Some(s) = st.nodes.get_mut(&key).and_then(scroll_of) {
+			flash(ui, s);
+		}
+	});
+	let key = id.to_owned();
+	cx.on(bar, EventKind::PointerDown, move |st: &mut State, ui, ev| {
+		if ev.button != PointerButton::Primary {
+			return;
+		}
+		ev.stop();
+		ev.prevent();
+		ev.keep_focus();
+		let Some(s) = st.nodes.get_mut(&key).and_then(scroll_of) else {
+			return;
+		};
+		let Some((top, len)) = s.shown.thumb else {
+			return;
+		};
+		let y = ev.y - ui.rect(bar).y;
+		// On the thumb it holds where pressed; elsewhere the thumb centers
+		// under the pointer first.
+		let grab = if (top..top + len).contains(&y) {
+			y - top
+		} else {
+			len / 2.0
+		};
+		s.grab = Some(grab);
+		ui.add_class(bar, "held");
+		drag(ui, s, y);
+	});
+	let key = id.to_owned();
+	cx.on(bar, EventKind::PointerMove, move |st: &mut State, ui, ev| {
+		let Some(s) = st.nodes.get_mut(&key).and_then(scroll_of) else {
+			return;
+		};
+		if s.grab.is_none() {
+			return;
+		}
+		if ui.input().pressed() != Some(PointerButton::Primary) {
+			s.grab = None;
+			ui.remove_class(bar, "held");
+			return;
+		}
+		ev.stop();
+		let y = ev.y - ui.rect(bar).y;
+		drag(ui, s, y);
+	});
+	for kind in [EventKind::PointerUp, EventKind::PointerCancel] {
+		let key = id.to_owned();
+		cx.on(bar, kind, move |st: &mut State, ui, _ev| {
+			if let Some(s) = st.nodes.get_mut(&key).and_then(scroll_of) {
+				s.grab = None;
+			}
+			ui.remove_class(bar, "held");
+		});
+	}
+	for button in [more, jump] {
+		cx.on(button, EventKind::PointerDown, |_: &mut State, _ui, ev| {
+			if ev.button == PointerButton::Primary {
+				ev.keep_focus();
+			}
+		});
+	}
+	let key = id.to_owned();
+	cx.on(more, EventKind::Click, move |st: &mut State, ui, ev| {
+		ev.stop();
+		if !st.nodes.contains_key(&key) {
+			return;
+		}
+		let top = ui.node(view).scroll[1];
+		let page = ui.client_size(view).h * PAGE;
+		let how = behavior(ui, view);
+		ui.scroll_to(view, 0.0, top + page, how);
+	});
+	let key = id.to_owned();
+	cx.on(jump, EventKind::Click, move |st: &mut State, ui, ev| {
+		ev.stop();
+		let zoom = st.zoom;
+		let Some(m) = st.nodes.get_mut(&key) else {
+			return;
+		};
+		let smooth = behavior(ui, view) == ScrollBehavior::Smooth;
+		let Some(s) = scroll_of(m) else {
+			return;
+		};
+		s.pin.follow = if smooth {
+			Follow::Jumping
+		} else {
+			Follow::Pinned
+		};
+		s.pin.glide = -1.0;
+		s.pin.seen.clear();
+		// Pinned again: the pill goes at once and [`refresh`] takes the
+		// view to the end (gliding there, following what arrives meanwhile).
+		refresh(ui, m, zoom);
+	});
+}
+
+/// Smooth, unless motion is reduced (Tern's setting or the system's).
+fn behavior<A: 'static>(ui: &Ui<A>, el: NodeId) -> ScrollBehavior {
+	let still = ui.reduced_motion || ui.ancestors(el).any(|a| ui.has_class(a, "sf-still"));
+	if still {
+		ScrollBehavior::Instant
+	} else {
+		ScrollBehavior::Smooth
+	}
+}
+
+/// Scrolls so the thumb's grabbed point sits at `y` px down the track.
+fn drag<A: 'static>(ui: &mut Ui<A>, s: &Scroll, y: f32) {
+	let (Some(grab), Some((_, len))) = (s.grab, s.shown.thumb) else {
+		return;
+	};
+	let track = ui.box_size(s.bar).h;
+	let max = ui.max_scroll(s.view)[1];
+	let to = scrollbar::offset_at(track, len, y - grab, f64::from(max)) as f32;
+	ui.scroll_to(s.view, 0.0, to, ScrollBehavior::Instant);
+}
+
+/// Restarts the thumb's show-then-fade, when there is something to scroll.
+fn flash<A: 'static>(ui: &mut Ui<A>, s: &mut Scroll) {
+	if !s.shown.can {
+		return;
+	}
+	let (on, off) = if s.flash { ("fb", "fa") } else { ("fa", "fb") };
+	ui.remove_class(s.bar, off);
+	ui.add_class(s.bar, on);
+	s.flash = !s.flash;
+}
+
+/// The `scroll` state of `m`.
+fn scroll_of(m: &mut Mounted) -> Option<&mut Scroll> {
+	m.state.as_mut()?.downcast_mut::<Scroll>()
+}
+
+/// Pins the view of `m` to its end while stuck there, then draws the thumb,
+/// the fades, the chip and the pill for where it is. Layout is up to date.
+fn refresh<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, zoom: f32) {
+	let el = m.el;
+	let Some(s) = scroll_of(m) else {
+		return;
+	};
+	let view = s.view;
+	let mut top = ui.node(view).scroll[1];
+	let max = ui.max_scroll(view)[1];
+	s.pin.moved(top, max);
+	if s.pin.stick && s.pin.follow != Follow::Free && top < max - SLACK {
+		if s.pin.follow == Follow::Jumping {
+			// A jump back glides to the end, on to where it moved.
+			if (max - s.pin.glide).abs() > 0.5 {
+				s.pin.glide = max;
+				ui.scroll_to(view, 0.0, max, ScrollBehavior::Smooth);
+			}
+		} else {
+			ui.set_scroll(view, 0.0, max);
+			top = max;
+		}
+		s.pin.top = top;
+	}
+	let client = ui.client_size(view).h;
+	let total = ui.scroll_size(view).h;
+	let bottom = top + client;
+	let can = max > 0.5;
+	let down = top < max - SLACK;
+	ui.toggle_class(view, "up", top > 0.5);
+	ui.toggle_class(view, "down", down);
+	// The drawn children (by their `data-id`; a hidden one has no box, a
+	// leaving one no id) wholly below the fold, and those of them not seen
+	// yet while unpinned; the others count as seen.
+	let counting = s.pin.counting();
+	if !counting {
+		s.pin.seen.clear();
+	}
+	let (mut below, mut new) = (0, 0);
+	for &kid in ui.children(view) {
+		let Some(id) = ui.attr(kid, "data-id").and_then(|v| v.text()) else {
+			continue;
+		};
+		if !ui.node(kid).layout().has_box {
+			continue;
+		}
+		if s.pin.caught || ui.offset_in(kid, view)[1] < bottom - 0.5 {
+			if counting && !s.pin.seen.contains(&*id) {
+				s.pin.seen.insert(id.into_owned());
+			}
+		} else {
+			below += 1;
+			if counting && !s.pin.seen.contains(&*id) {
+				new += 1;
+			}
+		}
+	}
+	s.pin.caught = false;
+	let more = (s.fade && !s.pin.stick && down).then_some(below);
+	let new = counting.then_some(new);
+	let thumb = if can {
+		let track = ui.box_size(s.bar).h;
+		scrollbar::thumb(track, f64::from(client), f64::from(total), f64::from(top))
+	} else {
+		None
+	};
+	let shown = Shown { can, thumb, more, new };
+	if shown == s.shown && !s.relabel {
+		return;
+	}
+	if can && !s.shown.can {
+		// Overflowing for the first time: show the bar once, as a scroll
+		// view does when it appears.
+		s.shown.can = true;
+		flash(ui, s);
+	}
+	ui.toggle_class(el, "can", can);
+	if let Some((t, len)) = thumb
+		&& s.shown.thumb != thumb
+	{
+		let z = zoom.max(0.01);
+		ui.style(s.thumb).set(P::Top, t / z).set(P::Height, len / z);
+	}
+	if more != s.shown.more || s.relabel {
+		label_more(ui, s, more);
+	}
+	if new != s.shown.new || s.relabel {
+		label_new(ui, s, new);
+	}
+	s.relabel = false;
+	s.shown = shown;
+}
+
+/// Draws the "N more" chip for `more` children below the fold (`None`:
+/// hidden).
+fn label_more<A: 'static>(ui: &mut Ui<A>, s: &Scroll, more: Option<usize>) {
+	ui.toggle_class(s.more, "on", more.is_some());
+	let Some(n) = more else {
+		ui.set_attr(s.more, "aria-hidden", "true");
+		return;
+	};
+	ui.remove_attr(s.more, "aria-hidden");
+	// Content runs on inside the children in view: no count to give.
+	ui.toggle_class(s.more, "bare", n == 0);
+	let words = if n == 0 {
+		"More".to_owned()
+	} else {
+		match &s.noun {
+			Some((one, many)) => format!("more {}", if n == 1 { one } else { many }),
+			None => "more".to_owned(),
+		}
+	};
+	ui.set_text(s.more_n, &if n == 0 { String::new() } else { n.to_string() });
+	ui.set_text(s.more_w, &words);
+	let label = if n == 0 {
+		"More below, scroll down".to_owned()
+	} else {
+		format!("{n} {words} below, scroll down")
+	};
+	ui.set_attr(s.more, "aria-label", label);
+}
+
+/// Draws the "↓ N new" pill for `new` unseen children while unpinned
+/// (`None`: hidden; `0`: the arrow alone).
+fn label_new<A: 'static>(ui: &mut Ui<A>, s: &Scroll, new: Option<usize>) {
+	ui.toggle_class(s.jump, "on", new.is_some());
+	let Some(n) = new else {
+		ui.set_attr(s.jump, "aria-hidden", "true");
+		return;
+	};
+	ui.remove_attr(s.jump, "aria-hidden");
+	ui.toggle_class(s.jump, "bare", n == 0);
+	let words = match &s.noun {
+		Some((one, many)) => format!("new {}", if n == 1 { one } else { many }),
+		None => "new".to_owned(),
+	};
+	let label = if n == 0 {
+		"Jump to latest".to_owned()
+	} else {
+		format!("{n} {words}, jump to latest")
+	};
+	ui.set_text(s.jump_n, &if n == 0 { String::new() } else { n.to_string() });
+	ui.set_text(s.jump_w, if n == 0 { "" } else { &words });
+	ui.set_attr(s.jump, "aria-label", label);
+}
+
+/// Pins a stuck view to its end and redraws its bar, fades, chip and pill
+/// after the level's fits are laid out (children growing, a resize).
+pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
+	refresh(cx.ui, m, cx.st.zoom);
+}
+
+/// A `div.<class>` appended to `parent`.
+fn div<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
+	let el = ui.create(Tag::Div);
+	ui.add_class(el, class);
+	ui.append(parent, el);
+	el
+}
+
+/// A `span.<class>` appended to `parent`.
+fn span<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
+	let el = ui.create(Tag::Span);
+	ui.add_class(el, class);
+	ui.append(parent, el);
+	el
+}

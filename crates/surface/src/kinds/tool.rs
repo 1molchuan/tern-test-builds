@@ -99,10 +99,27 @@ struct Tool {
 	prop:        Option<bool>,
 	/// How far (px) the tail clamp lifts the body's content (0 unclamped).
 	lift:        f32,
+	/// The approval panel (`status:"ask"`).
+	ask:         Option<NodeId>,
+	/// What the panel was last built from (look and `ask` props).
+	ask_sig:     String,
+	/// The scope radios drawn (scope id, element).
+	scopes:      Vec<(String, NodeId)>,
+	/// The scope picked (locally, or the program's `ask.scope`).
+	scope:       Option<String>,
+	/// The `ask.scope` prop last seen.
+	scope_prop:  Option<String>,
 }
 
+/// The approval looks (`confirm`).
+const CONFIRMS: &[&str] = &["card", "strip", "scopes"];
+
+/// The default scopes of `confirm:"scopes"`.
+const SCOPES: &[(&str, &str)] =
+	&[("once", "Only this time"), ("session", "For this session"), ("always", "Always")];
+
 /// Statuses the head knows.
-const STATUSES: &[&str] = &["pending", "running", "done", "error", "cancelled"];
+const STATUSES: &[&str] = &["pending", "running", "done", "error", "cancelled", "ask"];
 
 /// Builds or patches a tool node (see the module docs).
 pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
@@ -185,6 +202,8 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 	let chev = el(ui, head, Tag::Span, "sf-chev");
 	ui.set_attr(chev, "aria-hidden", "true");
 	chips::set_icon(ui, chev, Some(Icon::Chev));
+	let ask = el(ui, m.el, Tag::Div, "sf-tool-ask");
+	ui.add_class(ask, "sf-hidden");
 	let copy = el(ui, head, Tag::Button, "sf-tool-copy");
 	ui.add_class(copy, "sf-hidden");
 	ui.set_attr(copy, "title", "Copy command");
@@ -205,6 +224,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 		copy: Some(copy),
 		body: Some(body),
 		more: Some(more),
+		ask: Some(ask),
 		..Tool::default()
 	}));
 	let key = id.to_owned();
@@ -421,6 +441,30 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		ui.add_class(chip, "sf-tool-exit");
 		ui.append_text(chip, &format!("exit {code}"));
 	}
+	let confirm = p
+		.str("confirm")
+		.filter(|c| CONFIRMS.contains(c))
+		.unwrap_or("card");
+	if status == "ask" && confirm == "card" {
+		let chip = el(ui, line, Tag::Span, "sf-tool-askchip");
+		el(ui, chip, Tag::I, "dot");
+		ui.append_text(chip, "Needs your approval");
+	}
+	if let Some(word) = p.str("approved").and_then(approved_word) {
+		let chip = el(ui, line, Tag::Span, "sf-tool-approved");
+		let denied = p.str("approved") == Some("denied");
+		ui.set_attr(chip, "data-tone", if denied { "bad" } else { "ok" });
+		chips::append_icon(
+			ui,
+			chip,
+			if denied {
+				Icon::SlashCircle
+			} else {
+				Icon::Check
+			},
+		);
+		ui.append_text(chip, word);
+	}
 	// Timer (in the view's timer table under the node's id, so dropping the
 	// node stops it).
 	cx.st.timers.remove(&id);
@@ -488,6 +532,9 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		Some(intent) if !intent.is_empty() => ui.set_attr(head, "title", intent.to_owned()),
 		_ => ui.remove_attr(head, "title"),
 	}
+	ask_panel(cx, node, m, status == "ask", confirm);
+	let ui = &mut *cx.ui;
+	let s = m.state::<Tool>();
 	if s.collapsible {
 		ui.set_attr(head, "role", "button");
 		ui.set_attr(head, "tabindex", "0");
@@ -498,6 +545,205 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	}
 }
 
+/// The resolved approval's chip text.
+fn approved_word(approved: &str) -> Option<&'static str> {
+	Some(match approved {
+		"once" => "Allowed once",
+		"session" => "Allowed this session",
+		"always" => "Always allowed",
+		"denied" => "Denied",
+		_ => return None,
+	})
+}
+
+/// A `button.sf-button` (the `button` kind's look) labelled `label`.
+fn ask_button<A: 'static>(
+	ui: &mut Ui<A>,
+	parent: NodeId,
+	label: &str,
+	variant: &str,
+	key: Option<&str>,
+) -> NodeId {
+	let b = el(ui, parent, Tag::Button, "sf-button");
+	ui.add_class(b, "sf-tool-ask-btn");
+	ui.set_attr(b, "data-variant", variant.to_owned());
+	let l = el(ui, b, Tag::Span, "sf-btn-label");
+	ui.append_text(l, label);
+	if let Some(key) = key {
+		let k = el(ui, b, Tag::Span, "sf-kbd");
+		let cap = el(ui, k, Tag::Span, "kbd");
+		ui.append_text(cap, &chips::keycap(key));
+	}
+	b
+}
+
+/// Draws the approval panel of `status:"ask"` in look `confirm`; rebuilt
+/// only when its props change. The scope picked stays local until the
+/// program's `ask.scope` changes.
+fn ask_panel<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, on: bool, confirm: &str) {
+	let p = Props(node.props());
+	let ask_v = p.get("ask").cloned().unwrap_or(Value::Null);
+	let empty = serde_json::Map::new();
+	let a = Props(ask_v.as_object().unwrap_or(&empty));
+	let el_ = m.el;
+	let id = node.id().to_owned();
+	let s = m.state::<Tool>();
+	let Some(panel) = s.ask else { return };
+	for c in CONFIRMS {
+		cx.ui
+			.toggle_class(el_, &format!("ask-{c}"), on && *c == confirm);
+	}
+	cx.ui.toggle_class(panel, "sf-hidden", !on);
+	if !on {
+		return;
+	}
+	let scopes: Vec<(String, String)> = if confirm == "scopes" {
+		let given: Vec<(String, String)> = a
+			.arr("scopes")
+			.iter()
+			.filter_map(|v| {
+				let o = Props(v.as_object()?);
+				let sid = o.str("id")?;
+				Some((sid.to_owned(), o.str("label").unwrap_or(sid).to_owned()))
+			})
+			.collect();
+		if given.is_empty() {
+			SCOPES
+				.iter()
+				.map(|(i, l)| ((*i).to_owned(), (*l).to_owned()))
+				.collect()
+		} else {
+			given
+		}
+	} else {
+		Vec::new()
+	};
+	let prop = a.str("scope").map(str::to_owned);
+	if prop != s.scope_prop {
+		s.scope_prop.clone_from(&prop);
+		s.scope = prop;
+	}
+	if confirm == "scopes"
+		&& !s
+			.scope
+			.as_ref()
+			.is_some_and(|sc| scopes.iter().any(|(i, _)| i == sc))
+	{
+		s.scope = scopes.first().map(|(i, _)| i.clone());
+	}
+	let sig = format!("{confirm}\u{1f}{ask_v}");
+	if sig != s.ask_sig {
+		s.ask_sig = sig;
+		s.scopes.clear();
+		let ui = &mut *cx.ui;
+		ui.clear_children(panel);
+		for c in CONFIRMS {
+			ui.toggle_class(panel, c, *c == confirm);
+		}
+		let label = |k: &str, d: &str| a.str(k).unwrap_or(d).to_owned();
+		let mut buttons: Vec<(NodeId, &'static str)> = Vec::new();
+		match confirm {
+			"strip" => {
+				let ic = el(ui, panel, Tag::Span, "sf-tool-ask-ic");
+				ui.set_attr(ic, "aria-hidden", "true");
+				chips::append_icon(ui, ic, Icon::Warn);
+				let t = el(ui, panel, Tag::Span, "sf-tool-ask-text");
+				ui.append_text(t, &label("text", "Allow this command?"));
+				el(ui, panel, Tag::Span, "sf-tool-sp");
+				let deny = ask_button(ui, panel, &label("deny", "Deny"), "quiet", None);
+				let allow = ask_button(ui, panel, &label("allow", "Allow"), "primary", None);
+				ui.set_attr(deny, "data-size", "sm");
+				ui.set_attr(allow, "data-size", "sm");
+				buttons.extend([(deny, "deny"), (allow, "allow")]);
+			},
+			"scopes" => {
+				let t = el(ui, panel, Tag::Div, "sf-tool-ask-text");
+				ui.append_text(t, &label("text", "Allow this?"));
+				let group = el(ui, panel, Tag::Div, "sf-tool-scopes");
+				ui.set_attr(group, "role", "radiogroup");
+				ui.set_attr(group, "aria-label", label("text", "Allow this?"));
+				let mut drawn = Vec::with_capacity(scopes.len());
+				for (sid, slabel) in &scopes {
+					let r = el(ui, group, Tag::Button, "sf-tool-scope");
+					ui.set_attr(r, "role", "radio");
+					let dot = el(ui, r, Tag::I, "radio");
+					ui.set_attr(dot, "aria-hidden", "true");
+					let l = el(ui, r, Tag::Span, "label");
+					ui.append_text(l, slabel);
+					drawn.push((sid.clone(), r));
+				}
+				let foot = el(ui, panel, Tag::Div, "sf-tool-ask-foot");
+				el(ui, foot, Tag::Span, "sf-tool-sp");
+				let deny = ask_button(ui, foot, &label("deny", "Deny"), "quiet", None);
+				let allow = ask_button(ui, foot, &label("allow", "Allow"), "primary", Some("enter"));
+				buttons.extend([(deny, "deny"), (allow, "allow")]);
+				for (sid, r) in &drawn {
+					let (key, sid) = (id.clone(), sid.clone());
+					cx.on(*r, EventKind::Click, move |st: &mut State, ui, ev| {
+						ev.stop();
+						if !st.listens {
+							return;
+						}
+						let Some(s) = st.nodes.get_mut(&key).map(Mounted::state::<Tool>) else {
+							return;
+						};
+						s.scope = Some(sid.clone());
+						for (i, r) in &s.scopes {
+							let on = *i == sid;
+							ui.toggle_class(*r, "on", on);
+							ui.set_attr(*r, "aria-checked", if on { "true" } else { "false" });
+						}
+					});
+				}
+				m.state::<Tool>().scopes = drawn;
+			},
+			_ => {
+				if let Some(text) = a.str("text").filter(|t| !t.is_empty()) {
+					let t = el(cx.ui, panel, Tag::Div, "sf-tool-ask-text");
+					cx.ui.append_text(t, text);
+				}
+				let ui = &mut *cx.ui;
+				let foot = el(ui, panel, Tag::Div, "sf-tool-ask-foot");
+				let deny = ask_button(ui, foot, &label("deny", "Deny"), "quiet", None);
+				el(ui, foot, Tag::Span, "sf-tool-sp");
+				buttons.push((deny, "deny"));
+				if a.get("always") != Some(&Value::Bool(false)) {
+					let always = ask_button(ui, foot, &label("always", "Always"), "default", None);
+					buttons.push((always, "always"));
+				}
+				let allow = ask_button(ui, foot, &label("allow", "Allow"), "primary", Some("enter"));
+				buttons.push((allow, "allow"));
+			},
+		}
+		for (b, act) in buttons {
+			let key = id.clone();
+			cx.on(b, EventKind::Click, move |st: &mut State, ui, ev| {
+				ev.stop();
+				if !st.listens {
+					return;
+				}
+				let scope = st
+					.nodes
+					.get(&key)
+					.and_then(|m| m.get::<Tool>())
+					.and_then(|s| s.scope.clone());
+				let act = match scope {
+					Some(scope) => format!("{act}={scope}"),
+					None => act.to_owned(),
+				};
+				view::run_action(st, ui, &key, &act, ev);
+			});
+		}
+	}
+	let s = m.state::<Tool>();
+	for (i, r) in &s.scopes {
+		let on = s.scope.as_deref() == Some(i);
+		cx.ui.toggle_class(*r, "on", on);
+		cx.ui
+			.set_attr(*r, "aria-checked", if on { "true" } else { "false" });
+	}
+}
+
 /// The status as read aloud.
 const fn status_word(status: &str) -> &'static str {
 	match status.as_bytes() {
@@ -505,6 +751,7 @@ const fn status_word(status: &str) -> &'static str {
 		b"error" => "failed",
 		b"cancelled" => "canceled",
 		b"pending" => "pending",
+		b"ask" => "waiting for approval",
 		_ => "done",
 	}
 }

@@ -1,0 +1,287 @@
+/* Scroll areas (kinds/scroll.rs): the node's element is the bounded frame (its `max.h`, or the
+   height a parent gives it) and its first child, the view, scrolls the children inside it, so
+   the common `.sf-clip` never cuts what scrolls (and `.scroll` keeps the clip's fade off). The
+   native scrollbar gives way to kit's thin overlay thumb, drawn over the content: it shows while
+   the view scrolls and when the pointer comes in (`.fa`/`.fb` restart the show-then-fade), widens
+   under the pointer and drags. `fade`: the edges where content continues fade out and a chip
+   counts what is below. `stick`: a floating pill jumps back to the end. */
+.sf-scroll {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 0;
+
+	& > .sf-scroll-view {
+		flex: 0 1 auto;
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		min-height: 0;
+		overflow-x: hidden;
+		overflow-y: auto;
+		scrollbar-width: none;
+		border-radius: inherit;
+	}
+	/* fade: both edges where content continues; stick: the bottom one while let go, so the
+	   pill floats over fading content */
+	&:is(.fade, .stick) > .sf-scroll-view {
+		--sc-fade: calc(2.2 * var(--sf-lh, 20px));
+		--sc-t: 0px;
+		--sc-b: 0px;
+		mask-image: linear-gradient(
+			180deg,
+			transparent 0,
+			#000 var(--sc-t),
+			#000 calc(100% - var(--sc-b)),
+			transparent 100%
+		);
+		-webkit-mask-image: linear-gradient(
+			180deg,
+			transparent 0,
+			#000 var(--sc-t),
+			#000 calc(100% - var(--sc-b)),
+			transparent 100%
+		);
+		&.down {
+			--sc-b: var(--sc-fade);
+		}
+	}
+	&.fade > .sf-scroll-view.up {
+		--sc-t: var(--sc-fade);
+	}
+
+	/* ---------- the overlay bar: a 12px grab band, a 6px thumb 2px off the edge */
+	& > .sf-scroll-bar {
+		position: absolute;
+		top: 2px;
+		right: 0;
+		bottom: 2px;
+		z-index: 2;
+		width: 12px;
+		pointer-events: none;
+	}
+	&.can > .sf-scroll-bar {
+		pointer-events: auto;
+	}
+	& > .sf-scroll-bar > .sf-scroll-thumb {
+		position: absolute;
+		top: 0;
+		right: 2px;
+		width: 6px;
+		height: 0;
+		border-radius: 999px;
+		background: rgb(from var(--t1) r g b / 32%);
+		opacity: 0;
+		transition:
+			opacity 300ms var(--ease),
+			width 120ms var(--ease),
+			background 120ms var(--ease);
+	}
+	&.always.can > .sf-scroll-bar > .sf-scroll-thumb {
+		opacity: 1;
+	}
+	&.can > .sf-scroll-bar.fa .sf-scroll-thumb {
+		animation: sf-scroll-fa 1.3s linear;
+	}
+	&.can > .sf-scroll-bar.fb .sf-scroll-thumb {
+		animation: sf-scroll-fb 1.3s linear;
+	}
+	&.can > .sf-scroll-bar:hover .sf-scroll-thumb,
+	&.can > .sf-scroll-bar.held .sf-scroll-thumb {
+		opacity: 1;
+		width: 8px;
+		background: rgb(from var(--t1) r g b / 46%);
+	}
+
+	/* ---------- fade: "N more ↓", a small glass chip at the bottom right */
+	& > .sf-scroll-more {
+		position: absolute;
+		right: 14px;
+		bottom: 8px;
+		z-index: 3;
+		display: inline-flex;
+		align-items: center;
+		gap: 0;
+		height: 22px;
+		padding: 0 7px 0 9px;
+		border: 0;
+		border-radius: 999px;
+		background: var(--pop-bg);
+		-webkit-backdrop-filter: blur(12px) saturate(160%);
+		backdrop-filter: blur(12px) saturate(160%);
+		box-shadow:
+			0 0 0 1px var(--l2),
+			0 4px 12px -4px rgb(0 0 0 / 22%);
+		font: 500 11.5px/1 var(--sans);
+		letter-spacing: -0.003em;
+		white-space: nowrap;
+		color: var(--t2);
+		user-select: none;
+		-webkit-user-select: none;
+		opacity: 0;
+		transform: translateY(4px) scale(0.96);
+		pointer-events: none;
+		transition:
+			opacity 160ms var(--ease),
+			transform 240ms var(--out),
+			color 120ms var(--ease),
+			box-shadow 120ms var(--ease);
+
+		& .n {
+			margin-right: 3.5px;
+			font: 500 11px/1 var(--tv-font, var(--mono));
+			font-variant-numeric: tabular-nums;
+			color: var(--t1);
+		}
+		& .ico {
+			width: 12px;
+			height: 12px;
+			margin-left: 3px;
+		}
+		&.bare .n {
+			display: none;
+		}
+		&.on {
+			opacity: 1;
+			transform: none;
+			pointer-events: auto;
+		}
+		&:hover {
+			color: var(--t1);
+			box-shadow:
+				0 0 0 1px var(--l3),
+				0 4px 12px -4px rgb(0 0 0 / 26%);
+		}
+		&:active {
+			transform: scale(0.96);
+		}
+	}
+
+	/* ---------- stick: "↓ N new", an accent pill centered at the bottom; the arrow alone
+	   (a round button) when nothing new came */
+	& > .sf-scroll-dock {
+		position: absolute;
+		right: 0;
+		bottom: 10px;
+		left: 0;
+		z-index: 3;
+		display: flex;
+		justify-content: center;
+		pointer-events: none;
+	}
+	& > .sf-scroll-dock > .sf-scroll-jump {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0;
+		height: 26px;
+		padding: 0 11px 0 9px;
+		border: 0;
+		border-radius: 999px;
+		background: var(--pop-bg);
+		-webkit-backdrop-filter: blur(12px) saturate(160%);
+		backdrop-filter: blur(12px) saturate(160%);
+		box-shadow:
+			0 0 0 1px rgb(from var(--accent) r g b / 40%),
+			0 6px 18px -6px rgb(from var(--accent) r g b / 38%),
+			0 1px 2px rgb(0 0 0 / 8%);
+		font: 500 12px/1 var(--sans);
+		letter-spacing: -0.003em;
+		white-space: nowrap;
+		color: var(--accent);
+		user-select: none;
+		-webkit-user-select: none;
+		opacity: 0;
+		transform: translateY(8px) scale(0.94);
+		pointer-events: none;
+		transition:
+			opacity 180ms var(--ease),
+			transform 280ms var(--out),
+			background 120ms var(--ease),
+			color 120ms var(--ease);
+
+		& .ico {
+			width: 13px;
+			height: 13px;
+			margin-right: 5px;
+		}
+		& .n {
+			margin-right: 3.5px;
+			font: 600 11.5px/1 var(--tv-font, var(--mono));
+			font-variant-numeric: tabular-nums;
+		}
+		&.bare {
+			width: 28px;
+			height: 28px;
+			padding: 0;
+			color: var(--t2);
+			box-shadow:
+				0 0 0 1px var(--l3),
+				0 6px 16px -6px rgb(0 0 0 / 28%);
+			& .n,
+			& .w {
+				display: none;
+			}
+			& .ico {
+				width: 14px;
+				height: 14px;
+				margin: 0;
+			}
+		}
+		&.on {
+			opacity: 1;
+			transform: none;
+			pointer-events: auto;
+		}
+		&:hover {
+			background: color-mix(in srgb, var(--pop-bg), var(--accent) 9%);
+		}
+		&.bare:hover {
+			color: var(--t1);
+			background: color-mix(in srgb, var(--pop-bg), var(--t1) 6%);
+		}
+		&:active {
+			transform: scale(0.95);
+		}
+	}
+}
+
+/* the thumb shows, holds a second, then fades (a native overlay scrollbar's timing); two names so
+   each scroll restarts it */
+@keyframes sf-scroll-fa {
+	0%,
+	77% {
+		opacity: 1;
+	}
+	100% {
+		opacity: 0;
+	}
+}
+@keyframes sf-scroll-fb {
+	0%,
+	77% {
+		opacity: 1;
+	}
+	100% {
+		opacity: 0;
+	}
+}
+
+/* reduced motion: Tern's setting (.sf-still) and the system's — the chip and pill fade in place */
+.sf-still .sf-scroll {
+	& > .sf-scroll-more,
+	& > .sf-scroll-dock > .sf-scroll-jump {
+		transform: none;
+		transition: opacity 120ms var(--ease);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.sf-scroll {
+		& > .sf-scroll-more,
+		& > .sf-scroll-dock > .sf-scroll-jump {
+			transform: none;
+			transition: opacity 120ms var(--ease);
+		}
+	}
+}

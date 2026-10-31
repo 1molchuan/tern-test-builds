@@ -50,6 +50,28 @@
 //!   selecting; a right-click lists the row's `menu` (each an `action` naming
 //!   the row) and Copy row (its cells, tab-separated, [`row_text`]). A
 //!   disabled row sends nothing.
+//!
+//!   Sorting: a `sortable` column's head is `div.sf-tbl-h.sortable` holding
+//!   `span.sf-tbl-hw > [span.sf-tbl-hl, span.sf-tbl-sort]` (label, arrow);
+//!   `sort {col, dir}` draws that column's head `.sorted` (`.asc` turns the
+//!   arrow up, `aria-sort`) and its cells `.sorted`. A click on a sortable
+//!   head sorts by it locally (the other way when it already does) and
+//!   sends `{"ev":"action","id":<table>,"act":"sort","value":{col, dir}}`;
+//!   Tern never reorders rows, the program does ([`head_handler`]).
+//!
+//!   Picking several rows (`multi`, `picked [ids]`): a click on a row toggles
+//!   its pick, a shift-click picks the enabled rows from the last clicked
+//!   one, and the table sends `{"ev":"change","id":<table>,"value":[ids]}`
+//!   (in the order they were picked). Picked rows are `.picked`
+//!   (`aria-selected`). `variant: "check"` (the default) adds a first
+//!   column `div.sf-tbl-c.c-check` of kit checkboxes (`span.cbx`) under a
+//!   tri-state header box that picks every enabled row or none;
+//!   `variant: "bar"` draws picks with the leading accent bar instead. While
+//!   there are picks, `div.sf-tbl-bar` shows below the rows: the count,
+//!   the `hint`, the `bar` buttons (each an `action` with the picked ids as
+//!   `value`) and Clear (a `change` to none) ([`bar_handlers`]). Local picks
+//!   and sorts hold until the program's `picked` / `sort` change from what
+//!   was last drawn; a surface that does not listen flips nothing.
 //! - `tree`: `nodes [{id, label, icon, open, children}]` as a disclosure tree
 //!   with 14px indents, guides and chevrons that turn. A chevron click opens or
 //!   closes the item locally (remembered by item id until the program sends a
@@ -355,6 +377,8 @@ struct Col {
 	grow:     f64,
 	/// Cells in the mono face (`mono`; a mono region's cells already are).
 	mono:     bool,
+	/// A click on its head sorts by it (`sortable`).
+	sortable: bool,
 }
 
 impl Col {
@@ -369,6 +393,7 @@ impl Col {
 			priority: p.num("priority").unwrap_or(0.0),
 			grow:     p.num("grow").filter(|g| *g > 0.0).unwrap_or(0.0),
 			mono:     p.flag("mono"),
+			sortable: p.flag("sortable"),
 		})
 	}
 }
@@ -377,44 +402,112 @@ impl Col {
 #[derive(Default)]
 struct Table {
 	/// `.sf-tbl`: the table.
-	grid:     Option<NodeId>,
+	grid:        Option<NodeId>,
 	/// `.sf-tbl-body`: the virtual container of the rows.
-	body:     Option<NodeId>,
+	body:        Option<NodeId>,
 	/// `.sf-tbl-probe`: a hidden row measured by [`fit`]: [`PROBE`] zeros
 	/// in the cells' face, then each column's head at its natural width.
-	probe:    Option<NodeId>,
+	probe:       Option<NodeId>,
 	/// The probe's zeros.
-	zeros:    Option<NodeId>,
+	zeros:       Option<NodeId>,
 	/// The probe's heads, by column (empty without heads).
-	measures: Vec<NodeId>,
+	measures:    Vec<NodeId>,
 	/// Columns drawn.
-	cols:     Vec<Col>,
+	cols:        Vec<Col>,
 	/// The header row and its cells (when any column has a head).
-	head:     Option<(NodeId, Vec<NodeId>)>,
+	head:        Option<(NodeId, Vec<NodeId>)>,
 	/// Rows drawn, in order.
-	rows:     Vec<Row>,
+	rows:        Vec<Row>,
 	/// Natural width of each column's cells, in cells (widest cell; heads
 	/// are measured by [`fit`]).
-	natural:  Vec<usize>,
+	natural:     Vec<usize>,
 	/// Which columns show.
-	shown:    Vec<bool>,
+	shown:       Vec<bool>,
 	/// `grid-template-columns` set (the rows inherit it).
-	template: Vec<TrackSize>,
+	template:    Vec<TrackSize>,
 	/// Valid source rows, indexed without copying their cell contents.
-	indices:  Vec<usize>,
+	indices:     Vec<usize>,
 	/// Version whose raw widths and row indices were prepared.
-	version:  Option<u64>,
+	version:     Option<u64>,
 	/// `.sf-tbl-empty`: the `empty` text, shown while there are no rows.
-	empty_el: Option<NodeId>,
+	empty_el:    Option<NodeId>,
 	/// The `empty` spans drawn.
-	empty:    Vec<Span>,
+	empty:       Vec<Span>,
 	/// Rows take clicks (`selectable`).
-	pick:     bool,
+	pick:        bool,
 	/// The `selected` row id drawn.
-	selected: Option<String>,
+	selected:    Option<String>,
 	/// `selected` changed: [`fit`] brings its row into view.
-	reveal:   bool,
+	reveal:      bool,
+	/// `multi`: rows pick several.
+	multi:       bool,
+	/// The checkbox column shows (`multi`, `variant` not `bar`).
+	check:       bool,
+	/// The `variant` drawn (`data-variant`).
+	variant:     &'static str,
+	/// The header's tri-state box (with the checkbox column).
+	head_box:    Option<NodeId>,
+	/// The rows picked as drawn, in the order they were picked: the
+	/// program's `picked` until a click changes them.
+	picked:      Vec<String>,
+	/// The `picked` prop last drawn: a change from it wins over local picks.
+	picked_prop: Vec<String>,
+	/// The row a click last picked or unpicked: a shift-click picks from it.
+	anchor:      Option<String>,
+	/// Valid rows in order and whether each is disabled (`multi` only: the
+	/// header box and shift-clicks read them).
+	ids:         Vec<(String, bool)>,
+	/// The sorted column and whether it sorts descending, as drawn.
+	sort:        Option<(String, bool)>,
+	/// The `sort` prop last drawn: a change from it wins over a local sort.
+	sort_prop:   Option<(String, bool)>,
+	/// The selection bar (built once the table is `multi`).
+	bar:         Option<Bar>,
 }
+
+/// A `multi` table's selection bar: `div.sf-tbl-bar(role=toolbar) >
+/// [span.sf-tbl-count, span.sf-tbl-sep, span.sf-tbl-hint, div.sf-tbl-acts >
+/// button.sf-button*, button.sf-button.sf-tbl-clear]`, shown while rows are
+/// picked.
+struct Bar {
+	/// `.sf-tbl-bar`.
+	el:    NodeId,
+	/// `.sf-tbl-count`: "N selected".
+	count: NodeId,
+	/// `.sf-tbl-sep` and `.sf-tbl-hint`: the `hint`, after a dot.
+	hint:  (NodeId, NodeId),
+	/// `.sf-tbl-acts`: the `bar` buttons.
+	acts:  NodeId,
+	/// The `bar` actions drawn.
+	drawn: Vec<Value>,
+	/// The `hint` spans drawn.
+	said:  Vec<Span>,
+}
+
+/// A checkbox's state: the header box is `Mixed` while some rows are picked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tri {
+	/// Unchecked.
+	Off,
+	/// Checked.
+	On,
+	/// Some of what it stands for is picked.
+	Mixed,
+}
+
+impl Tri {
+	/// The `aria-checked` value.
+	const fn aria(self) -> &'static str {
+		match self {
+			Self::Off => "false",
+			Self::On => "true",
+			Self::Mixed => "mixed",
+		}
+	}
+}
+
+/// Width (CSS px) of the checkbox column: a 15px box in the cells' padding.
+const CHECK_TRACK: f32 = 30.0;
 
 /// One drawn table row.
 struct Row {
@@ -426,6 +519,8 @@ struct Row {
 	cells: Vec<Cell>,
 	/// Its `menu` actions (a right-click lists them, then Copy row).
 	menu:  Vec<String>,
+	/// Its checkbox (`span.cbx`), with the checkbox column.
+	check: Option<NodeId>,
 }
 
 /// One drawn cell.
@@ -689,43 +784,74 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	if first {
 		let body = build_table(cx.ui, el, m.state::<Table>());
 		row_handlers(cx, el, body, node.id());
+		if let Some(grid) = m.state::<Table>().grid {
+			head_handler(cx, grid, node.id());
+		}
+	}
+	let multi = p.flag("multi");
+	if multi && m.state::<Table>().bar.is_none() {
+		let bar = build_bar(cx.ui, el);
+		bar_handlers(cx, bar.el, node.id());
+		m.state::<Table>().bar = Some(bar);
 	}
 	let ui = &mut *cx.ui;
 	let s = m.state::<Table>();
 	let (Some(grid), Some(body)) = (s.grid, s.body) else {
 		return;
 	};
+	let variant = if p.str("variant") == Some("bar") {
+		"bar"
+	} else {
+		"check"
+	};
+	if variant != s.variant {
+		ui.set_attr(el, "data-variant", variant);
+		s.variant = variant;
+	}
+	let check = multi && variant == "check";
 	let cols: Vec<Col> = p.arr("cols").iter().filter_map(Col::parse).collect();
-	if cols != s.cols {
+	if cols != s.cols || check != s.check {
 		// New columns: every row redraws.
 		ui.clear_children(body);
 		s.rows.clear();
 		if let Some((row, _)) = s.head.take() {
 			ui.remove(row);
 		}
+		s.head_box = None;
 		s.shown = vec![true; cols.len()];
 		s.template.clear();
 		for gone in s.measures.drain(..) {
 			ui.remove(gone);
 		}
-		if cols.iter().any(|c| !c.head.is_empty()) {
+		if check || cols.iter().any(|c| !c.head.is_empty()) {
 			let row = ui.create(Tag::Div);
 			ui.add_class(row, "sf-tbl-row");
 			ui.add_class(row, "head");
 			ui.set_attr(row, "role", "row");
+			if check {
+				let h = ui.create(Tag::Div);
+				ui.add_class(h, "sf-tbl-h");
+				ui.add_class(h, "c-check");
+				ui.set_attr(h, "role", "columnheader");
+				let b = checkbox(ui, h);
+				ui.set_attr(b, "aria-label", "Select all rows");
+				ui.append(row, h);
+				s.head_box = Some(b);
+			}
 			let mut heads = Vec::with_capacity(cols.len());
 			for col in &cols {
 				let h = ui.create(Tag::Div);
 				ui.add_class(h, "sf-tbl-h");
 				ui.set_attr(h, "role", "columnheader");
+				ui.set_attr(h, "data-col", col.id.clone());
 				align_class(ui, h, &col.align);
-				text::render(ui, h, &col.head);
+				draw_head(ui, h, col);
 				ui.append(row, h);
 				heads.push(h);
 				if let Some(probe) = s.probe {
 					let h = ui.create(Tag::Div);
 					ui.add_class(h, "sf-tbl-h");
-					text::render(ui, h, &col.head);
+					draw_head(ui, h, col);
 					ui.append(probe, h);
 					s.measures.push(h);
 				}
@@ -735,12 +861,38 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 			s.head = Some((row, heads));
 		}
 		s.cols = cols;
+		s.check = check;
 		s.version = None;
 	}
 	let pick = p.flag("selectable");
 	if pick != s.pick {
 		ui.toggle_class(el, "selectable", pick);
 		s.pick = pick;
+	}
+	if multi != s.multi {
+		ui.toggle_class(el, "multi", multi);
+		if multi {
+			ui.set_attr(grid, "aria-multiselectable", "true");
+		} else {
+			ui.remove_attr(grid, "aria-multiselectable");
+		}
+		s.multi = multi;
+		s.version = None;
+	}
+	let sort = p
+		.obj("sort")
+		.and_then(|o| Some((o.str("col")?, o.str("dir") == Some("desc"))));
+	if sort != s.sort_prop.as_ref().map(|(c, d)| (c.as_str(), *d)) {
+		s.sort_prop = sort.map(|(c, d)| (c.to_owned(), d));
+		s.sort.clone_from(&s.sort_prop);
+	}
+	let picked = p.arr("picked").iter().filter_map(Value::as_str);
+	if !picked.clone().eq(s.picked_prop.iter().map(String::as_str)) {
+		s.picked_prop = picked.map(str::to_owned).collect();
+		s.picked.clone_from(&s.picked_prop);
+	}
+	if let Some(bar) = &mut s.bar {
+		draw_bar(ui, bar, p);
 	}
 	let selected = p.str("selected");
 	if s.selected.as_deref() != selected {
@@ -752,6 +904,7 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	if s.version != Some(node.version()) {
 		let mut seen = FxHashSet::default();
 		s.indices.clear();
+		s.ids.clear();
 		s.natural = vec![0; s.cols.len()];
 		for (index, value) in raw.iter().enumerate() {
 			let Some(row) = value.as_object().map(Props) else {
@@ -762,6 +915,9 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 				continue;
 			}
 			s.indices.push(index);
+			if s.multi {
+				s.ids.push((id.to_owned(), button::disabled(row).is_some()));
+			}
 			let cells = row.obj("cells");
 			for (col, width) in s.cols.iter().zip(&mut s.natural) {
 				*width = (*width).max(cells.and_then(|c| c.0.get(&col.id)).map_or(0, cell_width));
@@ -788,7 +944,7 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		let cells = row.obj("cells");
 		let mut drawn = old
 			.remove(id)
-			.unwrap_or_else(|| new_row(ui, id, &s.cols, &s.shown));
+			.unwrap_or_else(|| new_row(ui, id, &s.cols, &s.shown, s.check));
 		ui.set_attr(
 			drawn.el,
 			"aria-rowindex",
@@ -811,10 +967,13 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		}
 		let sel = s.selected.as_deref() == Some(id);
 		ui.toggle_class(drawn.el, "sel", sel);
-		if s.pick || s.selected.is_some() {
-			ui.set_attr(drawn.el, "aria-selected", if sel { "true" } else { "false" });
-		} else {
-			ui.remove_attr(drawn.el, "aria-selected");
+		// A `multi` table's `aria-selected` follows its picks ([`paint_picks`]).
+		if !s.multi {
+			if s.pick || s.selected.is_some() {
+				ui.set_attr(drawn.el, "aria-selected", if sel { "true" } else { "false" });
+			} else {
+				ui.remove_attr(drawn.el, "aria-selected");
+			}
 		}
 		let menu = row.arr("menu").iter().filter_map(Value::as_str);
 		if !drawn.menu.iter().map(String::as_str).eq(menu.clone()) {
@@ -829,6 +988,8 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	for gone in old.into_values() {
 		ui.remove(gone.el);
 	}
+	paint_sort(ui, s);
+	paint_picks(ui, s);
 	ui.set_attr(
 		grid,
 		"aria-rowcount",
@@ -870,12 +1031,22 @@ fn build_table<A: 'static>(ui: &mut Ui<A>, el: NodeId, s: &mut Table) -> NodeId 
 	body
 }
 
-/// Mounts row `id`: an empty cell per column of `cols` (hidden where
-/// `shown` says so).
-fn new_row<A: 'static>(ui: &mut Ui<A>, id: &str, cols: &[Col], shown: &[bool]) -> Row {
+/// Mounts row `id`: its checkbox cell when `check`, then an empty cell per
+/// column of `cols` (hidden where `shown` says so).
+fn new_row<A: 'static>(ui: &mut Ui<A>, id: &str, cols: &[Col], shown: &[bool], check: bool) -> Row {
 	let el = ui.create(Tag::Div);
 	ui.add_class(el, "sf-tbl-row");
 	ui.set_attr(el, "role", "row");
+	let check = check.then(|| {
+		let c = ui.create(Tag::Div);
+		ui.add_class(c, "sf-tbl-c");
+		ui.add_class(c, "c-check");
+		ui.set_attr(c, "role", "cell");
+		ui.append(el, c);
+		let b = checkbox(ui, c);
+		ui.set_attr(b, "aria-label", format!("Select {id}"));
+		b
+	});
 	let cells = cols
 		.iter()
 		.enumerate()
@@ -898,7 +1069,341 @@ fn new_row<A: 'static>(ui: &mut Ui<A>, id: &str, cols: &[Col], shown: &[bool]) -
 			}
 		})
 		.collect();
-	Row { id: id.to_owned(), el, cells, menu: Vec::new() }
+	Row { id: id.to_owned(), el, cells, menu: Vec::new(), check }
+}
+
+/// Appends kit's checkbox look to `parent`, unchecked: `span.cbx(role=
+/// checkbox) > span.cbx-box > [check, i.cbx-dash]` (a span: nodes never
+/// take focus; the row or header click flips it).
+fn checkbox<A: 'static>(ui: &mut Ui<A>, parent: NodeId) -> NodeId {
+	let root = part(ui, parent, "cbx");
+	ui.set_attr(root, "role", "checkbox");
+	ui.set_attr(root, "aria-checked", "false");
+	let mark = part(ui, root, "cbx-box");
+	ui.set_attr(mark, "aria-hidden", "true");
+	chips::append_icon(ui, mark, Icon::Check);
+	let dash = ui.create(Tag::I);
+	ui.add_class(dash, "cbx-dash");
+	ui.append(mark, dash);
+	root
+}
+
+/// Draws checkbox `b` ([`checkbox`]) in `state`.
+fn set_box<A: 'static>(ui: &mut Ui<A>, b: NodeId, state: Tri) {
+	ui.set_attr(b, "aria-checked", state.aria());
+	ui.toggle_class(b, "on", state == Tri::On);
+	ui.toggle_class(b, "mixed", state == Tri::Mixed);
+}
+
+/// Fills header cell `h` for `col`: its head; a sortable column's in
+/// `span.sf-tbl-hw` with `span.sf-tbl-hl` (the label) and the arrow
+/// `span.sf-tbl-sort` (down; `.asc` on the head turns it up).
+fn draw_head<A: 'static>(ui: &mut Ui<A>, h: NodeId, col: &Col) {
+	if !col.sortable {
+		text::render(ui, h, &col.head);
+		return;
+	}
+	ui.add_class(h, "sortable");
+	let wrap = part(ui, h, "sf-tbl-hw");
+	let label = part(ui, wrap, "sf-tbl-hl");
+	text::render(ui, label, &col.head);
+	let arrow = part(ui, wrap, "sf-tbl-sort");
+	ui.set_attr(arrow, "aria-hidden", "true");
+	chips::append_icon(ui, arrow, Icon::ArrowDown);
+}
+
+/// The index of table `s`'s sorted column, if it has it.
+fn sorted_col(s: &Table) -> Option<usize> {
+	let (col, _) = s.sort.as_ref()?;
+	s.cols.iter().position(|c| c.id == *col)
+}
+
+/// Draws table `s`'s sort: the sorted column's head `.sorted` (`.asc`
+/// ascending) with `aria-sort` (`none` on the other sortable heads), and
+/// its mounted cells `.sorted`.
+fn paint_sort<A: 'static>(ui: &mut Ui<A>, s: &Table) {
+	let at = sorted_col(s);
+	let asc = s.sort.as_ref().is_some_and(|(_, desc)| !desc);
+	if let Some((_, heads)) = &s.head {
+		for (i, (&h, col)) in heads.iter().zip(&s.cols).enumerate() {
+			let on = at == Some(i);
+			ui.toggle_class(h, "sorted", on);
+			ui.toggle_class(h, "asc", on && asc);
+			let aria = match (on, asc) {
+				(true, true) => Some("ascending"),
+				(true, false) => Some("descending"),
+				_ => col.sortable.then_some("none"),
+			};
+			set_or_clear(ui, h, "aria-sort", aria);
+		}
+	}
+	for row in &s.rows {
+		for (i, cell) in row.cells.iter().enumerate() {
+			ui.toggle_class(cell.el, "sorted", at == Some(i));
+		}
+	}
+}
+
+/// The header box's state: on when every enabled row is picked, mixed
+/// while something else is (some rows, or picks the rows do not hold),
+/// else off.
+fn head_state(s: &Table) -> Tri {
+	if s.picked.is_empty() {
+		return Tri::Off;
+	}
+	let picked: FxHashSet<&str> = s.picked.iter().map(String::as_str).collect();
+	let mut enabled = s.ids.iter().filter(|(_, dis)| !dis).peekable();
+	if enabled.peek().is_some() && enabled.all(|(id, _)| picked.contains(id.as_str())) {
+		Tri::On
+	} else {
+		Tri::Mixed
+	}
+}
+
+/// Draws table `s`'s picks: each mounted row `.picked` with
+/// `aria-selected` and its box, the header's tri-state box, and the
+/// selection bar's count, shown while a `multi` table has picks.
+fn paint_picks<A: 'static>(ui: &mut Ui<A>, s: &Table) {
+	for row in &s.rows {
+		let on = s.multi && s.picked.contains(&row.id);
+		ui.toggle_class(row.el, "picked", on);
+		if s.multi {
+			ui.set_attr(row.el, "aria-selected", if on { "true" } else { "false" });
+		}
+		if let Some(b) = row.check {
+			set_box(ui, b, if on { Tri::On } else { Tri::Off });
+		}
+	}
+	if let Some(b) = s.head_box {
+		set_box(ui, b, head_state(s));
+	}
+	if let Some(bar) = &s.bar {
+		let shown = s.multi && !s.picked.is_empty();
+		ui.toggle_class(bar.el, "sf-hidden", !shown);
+		if shown {
+			ui.set_text(bar.count, &format!("{} selected", s.picked.len()));
+		}
+	}
+}
+
+/// Builds a `multi` table's selection bar ([`Bar`]) at the end of its
+/// element `el`, hidden: Clear is a quiet button with an esc keycap (the
+/// program owns the key).
+fn build_bar<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Bar {
+	let bar = ui.create(Tag::Div);
+	ui.add_class(bar, "sf-tbl-bar");
+	ui.add_class(bar, "sf-hidden");
+	ui.set_attr(bar, "role", "toolbar");
+	ui.set_attr(bar, "aria-label", "Selection");
+	let count = part(ui, bar, "sf-tbl-count");
+	ui.set_attr(count, "aria-live", "polite");
+	let sep = part(ui, bar, "sf-tbl-sep");
+	ui.set_attr(sep, "aria-hidden", "true");
+	ui.append_text(sep, "·");
+	let hint = part(ui, bar, "sf-tbl-hint");
+	ui.add_class(sep, "sf-hidden");
+	ui.add_class(hint, "sf-hidden");
+	let acts = ui.create(Tag::Div);
+	ui.add_class(acts, "sf-tbl-acts");
+	ui.append(bar, acts);
+	let clear = ui.create(Tag::Button);
+	let look = button::Look {
+		text: "Clear",
+		keys: vec!["esc"],
+		variant: "quiet",
+		size: "sm",
+		..button::Look::default()
+	};
+	button::draw(ui, clear, &look);
+	ui.add_class(clear, "sf-tbl-clear");
+	ui.set_attr(clear, "data-act", "clear");
+	ui.set_attr(clear, "aria-label", "Clear the selection");
+	ui.append(bar, clear);
+	ui.append(el, bar);
+	Bar { el: bar, count, hint: (sep, hint), acts, drawn: Vec::new(), said: Vec::new() }
+}
+
+/// Patches `bar` to the table's `hint` and `bar` actions (sm buttons, each
+/// `{act, text, icon, keys, variant, disabled, title}`).
+fn draw_bar<A: 'static>(ui: &mut Ui<A>, bar: &mut Bar, p: Props<'_>) {
+	let hint = p.text("hint");
+	if bar.said != hint {
+		text::render(ui, bar.hint.1, &hint);
+		ui.toggle_class(bar.hint.0, "sf-hidden", hint.is_empty());
+		ui.toggle_class(bar.hint.1, "sf-hidden", hint.is_empty());
+		bar.said = hint;
+	}
+	let acts = p.arr("bar");
+	if bar.drawn.as_slice() == acts {
+		return;
+	}
+	ui.clear_children(bar.acts);
+	for act in acts {
+		let Some(a) = act.as_object().map(Props) else {
+			continue;
+		};
+		let look = button::Look { size: "sm", ..button::Look::from_props(a) };
+		let btn = ui.create(Tag::Button);
+		button::draw(ui, btn, &look);
+		ui.set_attr(btn, "data-act", a.str("act").unwrap_or("click").to_owned());
+		let tip = button::tooltip(&look, a.str("title"), button::disabled(a));
+		set_or_clear(ui, btn, "title", tip.as_deref());
+		ui.append(bar.acts, btn);
+	}
+	bar.drawn = acts.to_vec();
+}
+
+/// Sends `change` with table `id`'s picks as they now are.
+fn send_picks(st: &mut State, id: &str, picked: &[String]) {
+	st.event(json!({ "ev": "change", "id": id, "value": picked }));
+}
+
+/// A click on enabled row `item` of `multi` table `id`: toggles its pick
+/// (with `range`, a shift-click, picks every enabled row from the last
+/// clicked one to it), draws at once and sends `change`. Nothing on a
+/// surface that does not listen.
+fn pick_row<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, item: &str, range: bool) {
+	if !st.listens {
+		return;
+	}
+	let Some(m) = st.nodes.get_mut(id) else {
+		return;
+	};
+	let s = m.state::<Table>();
+	let at = |row: &str| s.ids.iter().position(|(r, _)| r == row);
+	let span = s
+		.anchor
+		.as_deref()
+		.filter(|_| range)
+		.and_then(at)
+		.zip(at(item));
+	match span {
+		Some((a, b)) => {
+			for (row, dis) in &s.ids[a.min(b)..=a.max(b)] {
+				if !dis && !s.picked.contains(row) {
+					s.picked.push(row.clone());
+				}
+			}
+		},
+		None => match s.picked.iter().position(|p| p == item) {
+			Some(i) => {
+				s.picked.remove(i);
+			},
+			None => s.picked.push(item.to_owned()),
+		},
+	}
+	s.anchor = Some(item.to_owned());
+	paint_picks(ui, s);
+	let picked = s.picked.clone();
+	send_picks(st, id, &picked);
+}
+
+/// Header clicks on table `id`'s `grid`: the tri-state box picks every
+/// enabled row, or none once all are; a sortable head sorts by its column
+/// (the other way when it already does: ascending first) and sends
+/// `{"ev":"action","act":"sort","value":{col, dir}}`. Tern never reorders
+/// the rows; the program does. Nothing on a surface that does not listen.
+fn head_handler<A: HasUi>(cx: &mut Cx<'_, A>, grid: NodeId, id: &str) {
+	let id = id.to_owned();
+	cx.on(grid, EventKind::Click, move |st: &mut State, ui, ev| {
+		let Some(h) = ui
+			.inclusive_ancestors(ev.target)
+			.take_while(|&n| n != grid)
+			.find(|&n| ui.has_class(n, "sf-tbl-h"))
+		else {
+			return;
+		};
+		if !st.listens {
+			return;
+		}
+		let Some(m) = st.nodes.get_mut(&id) else {
+			return;
+		};
+		let s = m.state::<Table>();
+		if ui.has_class(h, "c-check") {
+			ev.stop();
+			if head_state(s) == Tri::On {
+				s.picked.clear();
+			} else {
+				for (row, dis) in &s.ids {
+					if !dis && !s.picked.contains(row) {
+						s.picked.push(row.clone());
+					}
+				}
+			}
+			paint_picks(ui, s);
+			let picked = s.picked.clone();
+			send_picks(st, &id, &picked);
+			return;
+		}
+		if !ui.has_class(h, "sortable") {
+			return;
+		}
+		let Some(col) = ui
+			.attr(h, "data-col")
+			.and_then(|v| v.text())
+			.map(|v| v.into_owned())
+		else {
+			return;
+		};
+		ev.stop();
+		let desc = s.sort.as_ref().is_some_and(|(c, d)| *c == col && !d);
+		s.sort = Some((col.clone(), desc));
+		paint_sort(ui, s);
+		let dir = if desc { "desc" } else { "asc" };
+		st.event(json!({
+			"ev": "action", "id": id, "act": "sort", "value": { "col": col, "dir": dir },
+		}));
+	});
+}
+
+/// Clicks on table `id`'s selection bar: an action button sends
+/// `{"ev":"action","act":<act>,"value":[picked ids]}`, Clear unpicks every
+/// row and sends `change` to none. Pointer-only: a press leaves focus where
+/// it is. Nothing on a surface that does not listen.
+fn bar_handlers<A: HasUi>(cx: &mut Cx<'_, A>, bar: NodeId, id: &str) {
+	cx.on(bar, EventKind::PointerDown, move |_: &mut State, ui, ev| {
+		if ev.button == PointerButton::Primary && bar_button(ui, bar, ev.target).is_some() {
+			ev.keep_focus();
+		}
+	});
+	let id = id.to_owned();
+	cx.on(bar, EventKind::Click, move |st: &mut State, ui, ev| {
+		let Some(btn) = bar_button(ui, bar, ev.target) else {
+			return;
+		};
+		ev.stop();
+		if !st.listens || ui.has_class(btn, "disabled") || ui.has_class(btn, "busy") {
+			return;
+		}
+		let Some(m) = st.nodes.get_mut(&id) else {
+			return;
+		};
+		let s = m.state::<Table>();
+		if ui.has_class(btn, "sf-tbl-clear") {
+			s.picked.clear();
+			s.anchor = None;
+			paint_picks(ui, s);
+			send_picks(st, &id, &[]);
+			return;
+		}
+		let Some(act) = ui
+			.attr(btn, "data-act")
+			.and_then(|v| v.text())
+			.map(|v| v.into_owned())
+		else {
+			return;
+		};
+		let picked = s.picked.clone();
+		st.event(json!({ "ev": "action", "id": id, "act": act, "value": picked }));
+	});
+}
+
+/// The button of selection bar `bar` that `target` is in.
+fn bar_button<A: 'static>(ui: &Ui<A>, bar: NodeId, target: NodeId) -> Option<NodeId> {
+	ui.inclusive_ancestors(target)
+		.take_while(|&n| n != bar)
+		.find(|&n| ui.has_class(n, "sf-button"))
 }
 
 /// Empties `cell` for another shape: its children, shape classes and
@@ -1090,10 +1595,17 @@ fn row_handlers<A: HasUi>(cx: &mut Cx<'_, A>, table: NodeId, body: NodeId, id: &
 				}
 				return;
 			}
-			if !ui.has_class(table, "selectable")
-				|| st.link_click(ui, ev).is_some()
-				|| view::click_selected(ui)
-			{
+			if st.link_click(ui, ev).is_some() || view::click_selected(ui) {
+				return;
+			}
+			// A `multi` table's click picks (the second of a double click
+			// leaves the pick to the first), then selects as well when
+			// `selectable`.
+			if act == "select" && ui.has_class(table, "multi") && ev.clicks < 2 {
+				ev.stop();
+				pick_row(st, ui, &id, &item, ev.mods.shift);
+			}
+			if !ui.has_class(table, "selectable") {
 				return;
 			}
 			ev.stop();
@@ -1376,6 +1888,9 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let ui = &mut *cx.ui;
 	let s = m.state::<Table>();
 	let Some(grid) = s.grid else { return };
+	// The checkbox column is fixed; the data columns share the rest.
+	let lead = if s.check { CHECK_TRACK * zoom } else { 0.0 };
+	let available = available - lead;
 	// The cells' text advance, not the grid's cell: a cell a hair under the
 	// face's advance sizes a track that ellipsizes eight sha digits or a
 	// five-digit PID.
@@ -1424,8 +1939,11 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let nat: Vec<f32> = idx.iter().map(|&i| natural[i]).collect();
 	let grow: Vec<f64> = idx.iter().map(|&i| s.cols[i].grow).collect();
 	let tracks = track_widths(&nat, &grow, available, floor);
-	let template: Vec<TrackSize> = tracks
+	let template: Vec<TrackSize> = s
+		.check
+		.then_some(lead)
 		.iter()
+		.chain(&tracks)
 		.map(|w| TrackSize::Length(Length::Px(w / zoom)))
 		.collect();
 	if template != s.template {
@@ -1485,9 +2003,9 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 fn in_sight<A: 'static>(ui: &mut Ui<A>, el: NodeId, main: NodeId) -> bool {
 	let own = ui.rect(el);
 	let root = ui.root();
-	[ui.rect(main), ui.rect(root)].into_iter().all(|r| {
-		own.y < r.y + r.h && r.y < own.y + own.h && own.x < r.x + r.w && r.x < own.x + own.w
-	})
+	[ui.rect(main), ui.rect(root)]
+		.into_iter()
+		.all(|r| own.y < r.y + r.h && r.y < own.y + own.h && own.x < r.x + r.w && r.x < own.x + own.w)
 }
 
 // ---------------------------------------------------------------- tree

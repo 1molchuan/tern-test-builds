@@ -59,9 +59,10 @@ use crate::{
 
 mod anim;
 mod decode_job;
-
+mod thumb;
 use anim::FrameSet;
 use decode_job::Job;
+pub(crate) use thumb::{thumb, thumb_release};
 
 /// The longest image side decoded, in px.
 pub const MAX_SIDE: u32 = 4096;
@@ -280,6 +281,8 @@ pub(crate) struct ImageCache {
 	idle_bytes: usize,
 	/// Skip the active-entry eviction walk once every decoder has finished.
 	decoding:   usize,
+	/// Mounted thumbnails by key ([`thumb`]).
+	thumbs:     FxHashMap<String, thumb::Host>,
 }
 
 impl ImageCache {
@@ -446,6 +449,7 @@ impl ImageCache {
 		self.idle.clear();
 		self.idle_bytes = 0;
 		self.decoding = 0;
+		self.thumbs.clear();
 	}
 }
 
@@ -631,6 +635,9 @@ pub(crate) fn arrived<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		image(cx, node, &mut m);
 		cx.st.nodes.insert(id.clone(), m);
 	}
+	if thumb::arrived(cx) {
+		return true;
+	}
 	!waiting.is_empty()
 }
 
@@ -711,6 +718,10 @@ fn land_images<A: 'static>(
 ) {
 	let mut landed = false;
 	for node in nodes {
+		if thumb::land(ui, st, id, epoch, &result, &node) {
+			landed = true;
+			continue;
+		}
 		let Some(m) = st.nodes.get_mut(&node) else {
 			st.images.release(ui, id, &node);
 			continue;
@@ -791,7 +802,6 @@ fn clear_picture<A: 'static>(ui: &mut Ui<A>, el: NodeId, over: Option<NodeId>) {
 /// animation starts at its first paint, shows the frame the document clock
 /// is on and asks for a repaint when the next one is due while in view;
 /// seeking the timeline (`motion-at`) moves its start.
-#[expect(clippy::cast_precision_loss, reason = "decoded sides are at most MAX_SIDE px")]
 fn frame<A: 'static>(
 	ui: &mut Ui<A>,
 	el: NodeId,
@@ -799,11 +809,24 @@ fn frame<A: 'static>(
 	frames: Rc<FrameSet>,
 	pixels: (u32, u32),
 ) {
+	let frame = painted(ui, frames, pixels, RADIUS);
+	ui.add_class(frame, "sf-img-frame");
+	ui.insert_before(el, frame, over);
+}
+
+/// A detached `img` painting upload `frames` (decoded size `pixels`) with
+/// corners of `radius` px (see [`frame`]).
+#[expect(clippy::cast_precision_loss, reason = "decoded sides are at most MAX_SIDE px")]
+fn painted<A: 'static>(
+	ui: &mut Ui<A>,
+	frames: Rc<FrameSet>,
+	pixels: (u32, u32),
+	radius: f32,
+) -> NodeId {
 	let natural = [pixels.0 as f32, pixels.1 as f32];
 	// An `img` is replaced content: its intrinsic size keeps the ratio as
 	// the width shrinks.
 	let frame = ui.create(Tag::Img);
-	ui.add_class(frame, "sf-img-frame");
 	// When the animation started on the document clock (NaN before its
 	// first paint).
 	let start = Rc::new(Cell::new(f64::NAN));
@@ -836,7 +859,7 @@ fn frame<A: 'static>(
 			if shown.is_empty() {
 				return;
 			}
-			let radii = gfx::Radii::all(RADIUS * cx.style.zoom());
+			let radii = gfx::Radii::all(radius * cx.style.zoom());
 			let sampling = cx.image_sampling();
 			if shown == rect {
 				cx.scene.image(rect, radii, image, 1.0, sampling);
@@ -847,7 +870,7 @@ fn frame<A: 'static>(
 			}
 		})),
 	);
-	ui.insert_before(el, frame, over);
+	frame
 }
 
 /// The MIME type of blobs mounted as inline SVG.

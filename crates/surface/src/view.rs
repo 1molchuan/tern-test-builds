@@ -503,13 +503,124 @@ pub struct Zoomed {
 	pub href: Option<String>,
 }
 
-/// One context-menu entry.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One context-menu entry (also the `menu` kind's rows): an `actions.menu`
+/// string or item object ([`parse_menu`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MenuItem {
-	/// The action id ([`View::menu_chosen`] takes it back).
-	pub act:   String,
-	/// Its label.
-	pub label: String,
+	/// The action id ([`View::menu_chosen`] takes it back); empty for a
+	/// separator or header.
+	pub act:      String,
+	/// Its label (a header's title).
+	pub label:    String,
+	/// What the row is.
+	pub row:      MenuRow,
+	/// Leading icon name ([`crate::icons::named`]).
+	pub icon:     Option<String>,
+	/// Shortcut key names, drawn at the right (`["cmd", "L"]`).
+	pub keys:     Vec<String>,
+	/// A second line under the label (a rich row).
+	pub detail:   Option<String>,
+	/// A check item's state (`Some` makes it one).
+	pub checked:  Option<bool>,
+	/// The radio group a check item belongs to (drawn as a dot; choosing it
+	/// unchecks the group's others).
+	pub radio:    Option<String>,
+	/// Disabled: `Some("")`, or `Some(reason)` (its tooltip).
+	pub disabled: Option<String>,
+	/// A destructive action.
+	pub danger:   bool,
+	/// Its submenu.
+	pub items:    Vec<Self>,
+}
+
+/// What a [`MenuItem`] is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MenuRow {
+	/// A choosable row.
+	#[default]
+	Item,
+	/// A line between groups (`"-"`).
+	Separator,
+	/// A dim section title (`{"header": "…"}`).
+	Header,
+}
+
+impl MenuItem {
+	/// A plain item: action `act` labeled `label`.
+	pub fn new(act: impl Into<String>, label: impl Into<String>) -> Self {
+		Self { act: act.into(), label: label.into(), ..Self::default() }
+	}
+
+	/// Whether a click can choose it (an enabled item without a submenu).
+	pub fn choosable(&self) -> bool {
+		self.row == MenuRow::Item && self.disabled.is_none() && self.items.is_empty()
+	}
+}
+
+/// Reads menu entries.
+///
+/// `"-"` is a separator, any other string an action id
+/// (labeled from it), `{"header": "…"}` a section title, and an item object
+/// `{id, label?, icon?, keys?, detail?, checked?, radio?, disabled?, danger?,
+/// items?}`; anything else is skipped.
+pub fn parse_menu(items: &[Value]) -> Vec<MenuItem> {
+	items.iter().filter_map(parse_menu_item).collect()
+}
+
+/// One entry of [`parse_menu`].
+fn parse_menu_item(v: &Value) -> Option<MenuItem> {
+	match v {
+		Value::String(s) if s == "-" => {
+			Some(MenuItem { row: MenuRow::Separator, ..MenuItem::default() })
+		},
+		Value::String(s) => Some(MenuItem::new(s.clone(), label(s))),
+		Value::Object(o) => {
+			if o.get("separator").and_then(Value::as_bool) == Some(true) {
+				return Some(MenuItem { row: MenuRow::Separator, ..MenuItem::default() });
+			}
+			let p = Props(o);
+			if let Some(h) = p.str("header") {
+				return Some(MenuItem {
+					row: MenuRow::Header,
+					label: h.to_owned(),
+					..MenuItem::default()
+				});
+			}
+			let act = p.str("id").or_else(|| p.str("act"))?.to_owned();
+			let radio = p.str("radio").map(str::to_owned);
+			let checked = match o.get("checked") {
+				Some(Value::Bool(b)) => Some(*b),
+				_ if radio.is_some() => Some(false),
+				_ => None,
+			};
+			Some(MenuItem {
+				label: p.str("label").map_or_else(|| label(&act), str::to_owned),
+				icon: p.str("icon").map(str::to_owned),
+				keys: match o.get("keys") {
+					Some(Value::String(k)) => vec![k.clone()],
+					_ => p
+						.arr("keys")
+						.iter()
+						.filter_map(Value::as_str)
+						.map(str::to_owned)
+						.collect(),
+				},
+				detail: p.str("detail").map(str::to_owned),
+				checked,
+				radio,
+				disabled: match o.get("disabled") {
+					Some(Value::Bool(true)) => Some(String::new()),
+					Some(Value::String(r)) => Some(r.clone()),
+					_ => None,
+				},
+				danger: p.flag("danger"),
+				items: parse_menu(p.arr("items")),
+				row: MenuRow::Item,
+				act,
+			})
+		},
+		_ => None,
+	}
 }
 
 /// A rendered markdown block under a point ([`View::markdown_at`]).
@@ -591,6 +702,18 @@ impl LocalKey<'_> {
 		LocalKey {
 			parent: self.parent.map(|parent| Cow::Owned(parent.into_owned())),
 			value:  Cow::Owned(self.value.into_owned()),
+		}
+	}
+
+	/// The identity of part `part` of this node (a `message`'s reaction chip),
+	/// for local state kept per part.
+	pub fn part(&self, part: &str) -> LocalKey<'static> {
+		LocalKey {
+			parent: self
+				.parent
+				.as_ref()
+				.map(|parent| Cow::Owned(parent.to_string())),
+			value:  Cow::Owned(format!("{}\u{1f}{part}", self.value)),
 		}
 	}
 }
@@ -737,7 +860,7 @@ struct Actions {
 	/// Double click.
 	dblclick: Option<String>,
 	/// Context-menu entries.
-	menu:     Vec<String>,
+	menu:     Vec<MenuItem>,
 }
 
 /// The folded composer's caption as drawn ([`sync_caption`]).
@@ -839,6 +962,10 @@ pub struct State {
 	/// Local checked state by sibling-scoped `key` (else id), until the
 	/// program changes the control ([`kinds::el`]).
 	pub checks:         LocalState,
+	/// Pane fractions the user dragged a `split` to, by sibling-scoped
+	/// `key` (else id), until the program changes its `sizes`
+	/// ([`kinds::split`]).
+	pub splits:         FxHashMap<String, Vec<f32>>,
 	/// [`Surface::listens`] at the last sync: controls flip only then.
 	pub(crate) listens: bool,
 	/// The regions' scope token ([`SCOPE_ATTR`]), which the program's
@@ -1543,6 +1670,7 @@ impl View {
 			raw: LocalState::default(),
 			checks: LocalState::default(),
 			listens: false,
+			splits: FxHashMap::default(),
 			scope,
 			sheets_version: 0,
 			sheets: Vec::new(),
@@ -2703,6 +2831,9 @@ fn send_action<A: HasUi>(
 	};
 	if let Some(item) = item {
 		ev["item"] = json!(item);
+	} else if let Some(checked) = menu_check(cx.st, id, act) {
+		// A check or radio entry of the node's context menu: its new state.
+		ev["checked"] = json!(checked);
 	}
 	let names: Vec<&str> =
 		[(mods.shift, "shift"), (mods.ctrl, "ctrl"), (mods.alt, "alt"), (mods.meta, "meta")]
@@ -2718,15 +2849,35 @@ fn send_action<A: HasUi>(
 	cx.st.event(ev);
 }
 
+/// The state choosing check or radio entry `act` of node `id`'s `actions.menu`
+/// gives it (a radio stays on); `None` for any other entry.
+fn menu_check(st: &State, id: &str, act: &str) -> Option<bool> {
+	fn find<'a>(items: &'a [MenuItem], act: &str) -> Option<&'a MenuItem> {
+		items.iter().find_map(|i| {
+			if i.act == act {
+				Some(i)
+			} else {
+				find(&i.items, act)
+			}
+		})
+	}
+	let item = find(&st.actions.get(id)?.menu, act)?;
+	let on = item.checked?;
+	Some(item.radio.is_some() || !on)
+}
+
 /// The text `copy` puts on the clipboard: markdown source for `md`, raw
 /// text for `code`/`ansi`/`text`, else the subtree's leaf text (an `el`'s
 /// own text first).
 fn copy_text(doc: &Document, node: &Node) -> String {
+	if node.kind() == Kind::Stacktrace {
+		return kinds::stacktrace::text(node);
+	}
 	if !node.text().is_empty() && node.kind() != Kind::El {
 		return node.text().to_owned();
 	}
 	let p = Props(node.props());
-	let own = text::plain(&p.spans_or_text());
+	let own = text::copy(&p.spans_or_text());
 	let mut out = own;
 	for child in doc.children(node) {
 		let t = copy_text(doc, child);
@@ -4298,12 +4449,7 @@ fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let mut actions = Actions {
 		click:    a.str("click").map(str::to_owned),
 		dblclick: a.str("dblclick").map(str::to_owned),
-		menu:     a
-			.arr("menu")
-			.iter()
-			.filter_map(Value::as_str)
-			.map(str::to_owned)
-			.collect(),
+		menu:     parse_menu(a.arr("menu")),
 	};
 	if button {
 		// A button clicks with `click` when the program names no act;
@@ -4352,7 +4498,7 @@ fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		if actions.menu.is_empty() {
 			return;
 		}
-		let items = menu_items(&actions.menu, "Copy");
+		let items = menu_entries(actions.menu.clone(), "Copy");
 		ev.stop();
 		st.out
 			.push(Output::Menu { node: menu_id.clone(), item: None, x: ev.x, y: ev.y, items });
@@ -4362,12 +4508,31 @@ fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 /// A context menu's entries for `menu` actions, then Copy (labeled `copy`)
 /// unless `menu` has its own.
 pub(crate) fn menu_items(menu: &[String], copy: &str) -> Vec<MenuItem> {
-	let mut items: Vec<MenuItem> = menu
-		.iter()
-		.map(|act| MenuItem { act: act.clone(), label: label(act) })
-		.collect();
-	if !menu.iter().any(|a| a == "copy") {
-		items.push(MenuItem { act: "copy".into(), label: copy.into() });
+	menu_entries(
+		menu
+			.iter()
+			.map(|act| MenuItem::new(act.clone(), label(act)))
+			.collect(),
+		copy,
+	)
+}
+
+/// Context-menu entries `items` (parsed [`parse_menu`]), then Copy (labeled
+/// `copy`, after a separator when the last entry is not one) unless an entry
+/// at any depth is `copy`.
+pub(crate) fn menu_entries(mut items: Vec<MenuItem>, copy: &str) -> Vec<MenuItem> {
+	fn has_copy(items: &[MenuItem]) -> bool {
+		items.iter().any(|i| i.act == "copy" || has_copy(&i.items))
+	}
+	if !has_copy(&items) {
+		// Rich menus (any icon, keys or separator) set Copy apart.
+		let rich = items
+			.iter()
+			.any(|i| i.row != MenuRow::Item || i.icon.is_some() || !i.keys.is_empty());
+		if rich && items.last().is_some_and(|i| i.row != MenuRow::Separator) {
+			items.push(MenuItem { row: MenuRow::Separator, ..MenuItem::default() });
+		}
+		items.push(MenuItem { icon: rich.then(|| "copy".to_owned()), ..MenuItem::new("copy", copy) });
 	}
 	items
 }
@@ -4433,6 +4598,16 @@ impl State {
 	/// click there folds or runs its action.
 	pub fn link_click<A: 'static>(&self, ui: &Ui<A>, ev: &Event) -> Option<String> {
 		if ev.mods.meta {
+			return stencil_termview::link_at(ui, ev.target);
+		}
+		// A citation (its chip, pill or cited run, a sources row) opens on a
+		// plain click everywhere.
+		if !ev.mods.shift
+			&& !click_selected(ui)
+			&& ui
+				.closest(ev.target, ".sf-cite,.sf-cite-list .src")
+				.is_some()
+		{
 			return stencil_termview::link_at(ui, ev.target);
 		}
 		if !self.plain_links || ev.mods.shift || click_selected(ui) {
@@ -4544,7 +4719,8 @@ fn scroll<A: HasUi>(cx: &mut Cx<'_, A>) {
 	// Key repeat between two syncs: every step since the last one handled.
 	let steps = (s.serial - handled).min(s.steps);
 	let (id, by) = (s.id.clone(), s.by);
-	let Some(mut at) = cx.st.nodes.get(&id).map(|m| m.el) else {
+	// From the node's slot: a `scroll` node scrolls the view inside it.
+	let Some(mut at) = cx.st.nodes.get(&id).map(|m| m.slot.unwrap_or(m.el)) else {
 		return;
 	};
 	let scroller = loop {

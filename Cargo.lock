@@ -7502,6 +7502,7 @@ name = "stencil-surface"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "jiff",
  "parking_lot",
  "regex",
  "rustc-hash 2.1.3",

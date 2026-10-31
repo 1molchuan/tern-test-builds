@@ -67,14 +67,37 @@
 //! `.markdown` on the field, never `.md`, kit's prose look): each run then
 //! sits in a `span.md-*` inside its selection span, its syntax hidden away
 //! from the caret.
+//!
+//! Addons ([`Addons`]): `variant: "field"` frames the field as kit's
+//! `.fld` (`[data-variant=field]`), which any addon implies unless the
+//! program names a `variant`; in a sans region it takes kit's UI face
+//! unless `mono` (`.mono`), and while idle it hides its caret and
+//! [`settle`] shows its text from the start. An `input` may lead with a
+//! `prefix` well (`span.sf-in-pre.sf-in-well`) and an `icon` (`span.sf-in-ic`),
+//! and end with a `unit` (`span.sf-in-unit`), a `clear` × (`button.sf-in-x`,
+//! shown while the text is not empty) and `keys` (`span.sf-kbd.sf-in-keys`,
+//! shown while idle and empty), all before the mode chip; then `span.sf-in-end`
+//! holds what is attached to the ring: a `suffix` well, a `secret` field's
+//! eye (`button.sf-in-seg.sf-in-eye`), the `buttons` (default variant as
+//! `button.sf-in-seg`, others as an inset sm `button.sf-button.sf-in-btn`)
+//! and a `stepper` (`span.sf-in-step > button×2`). An `editor` takes
+//! `buttons` alone, at its bottom right. Every acting part is `.sf-in-act`
+//! with its `data-act`: a click sends `action` with it (as a pointer action,
+//! so `copy` copies the text), never asks for the focus or moves the caret,
+//! and sends nothing while the surface does not listen, the part is
+//! disabled or busy, or (for `clear`, `inc`, `dec`) the field is
+//! `readonly`. A `secret` field draws a `•` per UTF-16 unit of its text (so
+//! every offset holds) until its eye reveals it: local state remembered by
+//! the node's key ([`State::checks`]), a changed `reveal` prop winning.
 
 mod markdown;
 
-use std::{ops::Range, rc::Rc};
+use std::{borrow::Cow, ops::Range, rc::Rc};
 
 use serde_json::{Value, json};
 use stencil_highlight::{Grammar, Spans, Token};
 use stencil_term::{Document, Kind, Node};
+use stencil_tern_icons::Icon;
 use stencil_textbuf::segment;
 use stencil_ui::{
 	EditCommand, Event, EventKind, HasUi, InlineStyle, NodeId, NodeKind, PointerButton, Tag,
@@ -88,10 +111,14 @@ use xutf::Text as _;
 use self::markdown::{Look, Preview};
 use super::editing::{self, Motion, Op, Plan, Sel, byte_to_utf16, len16};
 use crate::{
-	kinds::code::{Hl, Lit, poll},
+	icons,
+	kinds::{
+		button, chips,
+		code::{Hl, Lit, poll},
+	},
 	props::Props,
 	text::{self, Span},
-	view::{Cx, FitWhen, Mounted, Pass, State},
+	view::{self, Cx, FitWhen, LocalKey, Mounted, Pass, State},
 };
 
 /// A decoration in UTF-16 offsets (`decor` entries).
@@ -347,6 +374,22 @@ struct Ed {
 	preedit: Option<Preedit>,
 	/// Typing kept for a program that cannot read input yet.
 	ahead:   Ahead,
+	/// The addons drawn.
+	addons:  Option<Addons>,
+	/// Their elements, removed when the addons change.
+	parts:   Vec<NodeId>,
+	/// A secret field's eye button.
+	eye:     Option<NodeId>,
+	/// The program's text while the field is `secret` (what is drawn may
+	/// be its dots).
+	secret:  Option<String>,
+	/// A secret field shows its text.
+	showing: bool,
+	/// The `reveal` prop last drawn (`None` before the first draw or while
+	/// not secret).
+	reveal:  Option<bool>,
+	/// The node's local-state identity while secret (the eye's choice).
+	key:     Option<LocalKey<'static>>,
 }
 
 /// Typing a field keeps while its program cannot read input yet (the
@@ -429,6 +472,19 @@ impl Ed {
 		self
 			.sel
 			.map_or((self.cursor, self.anchor), |s| (s.head, Some(s.anchor)))
+	}
+
+	/// Whether the text draws as dots (a secret field its eye has not
+	/// revealed).
+	const fn masked(&self) -> bool {
+		self.secret.is_some() && !self.showing
+	}
+
+	/// The typing drawn at the caret ([`Ahead::shown`]), as dots while
+	/// [`Ed::masked`].
+	fn ahead_shown(&self) -> String {
+		let ahead = self.ahead.shown();
+		if self.masked() { mask(&ahead) } else { ahead }
 	}
 
 	/// The Markdown looks of `text` around the caret and selection drawn;
@@ -590,7 +646,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				m.state::<Ed>().word = None;
 			}
 		});
+		let clicked = id.clone();
 		cx.on(el, EventKind::PointerUp, move |st, ui, ev| pointer_up(st, ui, ev, &id));
+		cx.on(el, EventKind::Click, move |st, ui, ev| click(st, ui, ev, el, &clicked));
 	}
 	let ui = &mut *cx.ui;
 	if pass.first || m.get::<Ed>().is_none_or(|ed| ed.text.is_none()) {
@@ -601,6 +659,34 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let readonly = p.flag("readonly");
 	let placeholder = p.text("placeholder");
 	let placeholder_text = text::plain(&placeholder);
+	let addons = Addons::parse(p, multi);
+	let secret = addons.secret;
+	// A secret field's eye: the local choice, until the program's `reveal`
+	// changes from what was drawn.
+	let asked = p.flag("reveal");
+	let local = view::local_key(node);
+	let ed = m.state::<Ed>();
+	if secret && ed.reveal.is_some_and(|was| was != asked) {
+		cx.st.checks.remove(&local);
+	}
+	ed.reveal = secret.then_some(asked);
+	let showing = secret && cx.st.checks.get(&local).copied().unwrap_or(asked);
+	ed.key = secret.then(|| local.into_owned());
+	let redrawn = ed.addons.as_ref() != Some(&addons);
+	if redrawn {
+		draw_addons(ui, el, ed, &addons);
+		ed.addons = Some(addons);
+	}
+	if redrawn || ed.showing != showing {
+		show_eye(ui, el, ed.eye, showing);
+	}
+	ed.showing = showing;
+	ed.secret = secret.then(|| text.to_owned());
+	let shown: Cow<'_, str> = if ed.masked() {
+		Cow::Owned(mask(text))
+	} else {
+		Cow::Borrowed(text)
+	};
 	ui.toggle_class(el, "focused", focused);
 	ui.toggle_class(el, "readonly", readonly);
 	ui.set_attr(el, "role", "textbox");
@@ -616,6 +702,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if p.str("aria").is_none() {
 		let name = match (multi, placeholder_text.as_str()) {
 			(true, _) => "Message",
+			(false, "") if secret => "Password",
 			(false, "") => "Search",
 			(false, ph) => ph,
 		};
@@ -631,9 +718,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let decor: Vec<Decor> = p.arr("decor").iter().filter_map(Decor::parse).collect();
 	let gutter = lines(p, "gutter");
 	let virt = lines(p, "virt");
+	// A secret is never highlighted: its colors would tell its tokens.
 	let grammar = p
 		.str("lang")
-		.filter(|l| !l.is_empty())
+		.filter(|l| !l.is_empty() && !secret)
 		.map(|l| Grammar::Name(l.to_owned()));
 	ui.toggle_class(el, "code", grammar.is_some());
 	// A shell-mode draft is code (`lang`), never Markdown.
@@ -656,10 +744,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	} else {
 		ed.ahead.send(text)
 	};
-	let ahead = ed.ahead.shown();
+	let ahead = ed.ahead_shown();
 	ui.toggle_class(el, "empty", text.is_empty() && ahead.is_empty());
 	let started = ed.highlight(text, grammar.filter(|_| p.bool("highlight") != Some(false)));
-	let edited = ed.drawn.as_ref().is_some_and(|d| d.text != text);
+	let edited = ed.drawn.as_ref().is_some_and(|d| d.text != shown);
 	if !markdown {
 		ed.preview = None;
 	} else if edited || ed.preview.is_none() {
@@ -683,9 +771,13 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let (cursor, anchor) = ed.selection();
 	ui.toggle_class(el, "selecting", ed.sel.is_some());
 	let next = Drawn {
-		text: text.to_owned(),
-		pieces: pieces(text, cursor, anchor, &ed.decor),
-		ghost: p.str("ghost").unwrap_or_default().to_owned(),
+		pieces: pieces(&shown, cursor, anchor, &ed.decor),
+		text: shown.into_owned(),
+		ghost: if secret {
+			String::new()
+		} else {
+			p.str("ghost").unwrap_or_default().to_owned()
+		},
 		placeholder,
 		prompt: p.text("prompt"),
 		syntax: ed.syntax(),
@@ -803,11 +895,13 @@ pub fn keep<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, op: Op<'_>) -> bool {
 /// a key it does not keep; it draws until the program's text shows it.
 pub fn send_kept(m: &mut Mounted) -> Option<String> {
 	let ed = m.state::<Ed>();
-	let text = ed
-		.drawn
-		.as_ref()
-		.map_or_default(|d| d.text.as_str())
-		.to_owned();
+	// A secret field's own text, not its dots.
+	let text = ed.secret.clone().unwrap_or_else(|| {
+		ed.drawn
+			.as_ref()
+			.map_or_default(|d| d.text.as_str())
+			.to_owned()
+	});
 	ed.ahead.send(&text)
 }
 
@@ -815,7 +909,7 @@ pub fn send_kept(m: &mut Mounted) -> Option<String> {
 fn redraw_ahead<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) {
 	let el = m.el;
 	let ed = m.state::<Ed>();
-	let ahead = ed.ahead.shown();
+	let ahead = ed.ahead_shown();
 	let (Some(flow), Some(caret), Some(d)) = (ed.text, ed.caret, ed.drawn.as_mut()) else {
 		return;
 	};
@@ -996,6 +1090,16 @@ fn pointer_down<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: 
 	if ev.button != PointerButton::Primary {
 		return;
 	}
+	// An addon's button is pointer-only, as the `button` kind: the press
+	// leaves focus where it is, and selects nothing.
+	if st
+		.nodes
+		.get(id)
+		.is_some_and(|m| part_at(ui, m.el, ev.target).is_some())
+	{
+		ev.keep_focus();
+		return;
+	}
 	let native = st.native_edit && st.focus.as_deref() == Some(id);
 	let Some(m) = st.nodes.get_mut(id) else {
 		return;
@@ -1046,6 +1150,14 @@ fn pointer_move<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str
 /// and a plain click places the program's caret.
 fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) {
 	if ev.button != PointerButton::Primary {
+		return;
+	}
+	// A press of an addon's button is its click's ([`click`]).
+	if st
+		.nodes
+		.get(id)
+		.is_some_and(|m| part_at(ui, m.el, ev.target).is_some())
+	{
 		return;
 	}
 	if st
@@ -1261,6 +1373,377 @@ fn line_of<A: 'static>(ui: &Ui<A>, runs: &[Run], text: &str, b: usize) -> Option
 	Some(gfx::Rect::new(glyph.x, glyph.y, 0.0, glyph.h))
 }
 
+/// What a field draws around its text (see the module docs): `variant`,
+/// `icon`, `keys`, `clear`, `prefix`, `suffix`, `unit`, `stepper`, `secret`
+/// and `buttons` (an `editor` takes `variant` and `buttons` only).
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Addons {
+	/// Kit's framed field (`variant: "field"`, implied by any addon).
+	field:   bool,
+	/// The field keeps the terminal's mono face in a sans region (`mono`).
+	mono:    bool,
+	/// The leading icon.
+	icon:    Option<Icon>,
+	/// Key names drawn as keycaps at the end while the field is idle and
+	/// empty.
+	keys:    Vec<String>,
+	/// A × that sends `clear` while the text is not empty.
+	clear:   bool,
+	/// The leading well's text.
+	prefix:  String,
+	/// The trailing well's text.
+	suffix:  String,
+	/// The unit after the text.
+	unit:    String,
+	/// Attached ⌃⌄ that send `inc` and `dec`.
+	stepper: bool,
+	/// Dots for the text, with an eye to reveal it.
+	secret:  bool,
+	/// The attached buttons.
+	buttons: Vec<Btn>,
+}
+
+impl Addons {
+	/// Reads the addon props of an `input` (an `editor` when `multi`).
+	fn parse(p: Props<'_>, multi: bool) -> Self {
+		let buttons = p.arr("buttons").iter().filter_map(Btn::parse).collect();
+		let mut add = if multi {
+			Self { buttons, ..Self::default() }
+		} else {
+			let s = |key: &str| p.str(key).unwrap_or_default().to_owned();
+			let keys = match p.get("keys") {
+				Some(Value::String(k)) if !k.is_empty() => vec![k.clone()],
+				_ => p
+					.arr("keys")
+					.iter()
+					.filter_map(Value::as_str)
+					.map(str::to_owned)
+					.collect(),
+			};
+			Self {
+				icon: p.str("icon").and_then(icons::named),
+				keys,
+				clear: p.flag("clear"),
+				prefix: s("prefix"),
+				suffix: s("suffix"),
+				unit: s("unit"),
+				stepper: p.flag("stepper"),
+				secret: p.flag("secret"),
+				buttons,
+				..Self::default()
+			}
+		};
+		add.field = match p.str("variant") {
+			Some("field") => true,
+			Some("well") => false,
+			_ => add != Self::default(),
+		};
+		add.mono = p.flag("mono");
+		add
+	}
+}
+
+/// One of a field's `buttons`.
+#[derive(Clone, Debug, PartialEq)]
+struct Btn {
+	/// The act a click sends.
+	act:      String,
+	/// The label (empty: icon-only).
+	text:     String,
+	/// The icon.
+	icon:     Option<Icon>,
+	/// Key names drawn as keycaps after the label (inset buttons).
+	keys:     Vec<String>,
+	/// `default` (an attached segment), `primary`, `quiet` or `danger`
+	/// (inset buttons).
+	variant:  &'static str,
+	/// The tooltip.
+	title:    Option<String>,
+	/// Disabled: `Some("")`, or the reason the tooltip shows.
+	disabled: Option<String>,
+	/// Working: a ring in the icon's place, inert.
+	busy:     bool,
+}
+
+impl Btn {
+	/// Reads a `buttons` entry; entries without an `act` are skipped.
+	fn parse(v: &Value) -> Option<Self> {
+		let p = Props(v.as_object()?);
+		let act = p.str("act").filter(|a| !a.is_empty())?.to_owned();
+		let look = button::Look::from_props(p);
+		Some(Self {
+			act,
+			text: look.text.to_owned(),
+			icon: look.icon,
+			keys: look.keys.iter().map(|&k| k.to_owned()).collect(),
+			variant: look.variant,
+			title: p.str("title").map(str::to_owned),
+			disabled: button::disabled(p).map(str::to_owned),
+			busy: look.busy,
+		})
+	}
+
+	/// How it draws as an inset button.
+	fn look(&self) -> button::Look<'_> {
+		button::Look {
+			text:     &self.text,
+			icon:     self.icon,
+			keys:     self.keys.iter().map(String::as_str).collect(),
+			variant:  self.variant,
+			size:     "sm",
+			on:       false,
+			disabled: self.disabled.is_some(),
+			busy:     self.busy,
+		}
+	}
+}
+
+/// Draws `add` into field element `el` anew (see the module docs for where
+/// each part goes), removing the parts drawn before.
+fn draw_addons<A: 'static>(ui: &mut Ui<A>, el: NodeId, ed: &mut Ed, add: &Addons) {
+	for part in ed.parts.drain(..) {
+		ui.remove(part);
+	}
+	ed.eye = None;
+	if add.field {
+		ui.set_attr(el, "data-variant", "field");
+	} else {
+		ui.remove_attr(el, "data-variant");
+	}
+	if add.mono || ed.addons.as_ref().is_some_and(|was| was.mono) {
+		ui.toggle_class(el, "mono", add.mono);
+	}
+	if add.secret || ed.addons.as_ref().is_some_and(|was| was.secret) {
+		ui.toggle_class(el, "secret", add.secret);
+	}
+	let (Some(scroll), Some(mode)) = (ed.scroll, ed.mode) else {
+		return;
+	};
+	let mut put = |ui: &mut Ui<A>, part: NodeId, before: Option<NodeId>| {
+		ui.insert_before(el, part, before);
+		ed.parts.push(part);
+	};
+	// Before the text.
+	if !add.prefix.is_empty() {
+		let well = new(ui, Tag::Span, "sf-in-pre");
+		ui.add_class(well, "sf-in-well");
+		ui.append_text(well, &add.prefix);
+		put(ui, well, Some(scroll));
+	}
+	if let Some(icon) = add.icon {
+		let ic = new(ui, Tag::Span, "sf-in-ic");
+		ui.set_attr(ic, "aria-hidden", "true");
+		chips::append_icon(ui, ic, icon);
+		put(ui, ic, Some(scroll));
+	}
+	// After the text, inside the field.
+	if !add.unit.is_empty() {
+		let unit = new(ui, Tag::Span, "sf-in-unit");
+		ui.append_text(unit, &add.unit);
+		put(ui, unit, Some(mode));
+	}
+	if add.clear {
+		let x = act_button(ui, "sf-in-x", "clear", "Clear");
+		chips::append_icon(ui, x, Icon::X);
+		put(ui, x, Some(mode));
+	}
+	if !add.keys.is_empty() {
+		let caps = new(ui, Tag::Span, "sf-kbd");
+		ui.add_class(caps, "kbds");
+		ui.add_class(caps, "sf-in-keys");
+		ui.set_attr(caps, "aria-hidden", "true");
+		// One cap for the chord (⌘F), as a search field's hint.
+		let chord: String = add.keys.iter().map(|k| chips::keycap(k)).collect();
+		let cap = new(ui, Tag::Span, "kbd");
+		ui.append_text(cap, &chord);
+		ui.append(caps, cap);
+		put(ui, caps, Some(mode));
+	}
+	// Attached to the ring, at the end.
+	if add.suffix.is_empty() && !add.secret && add.buttons.is_empty() && !add.stepper {
+		return;
+	}
+	let end = new(ui, Tag::Span, "sf-in-end");
+	put(ui, end, None);
+	if !add.suffix.is_empty() {
+		let well = new(ui, Tag::Span, "sf-in-suf");
+		ui.add_class(well, "sf-in-well");
+		ui.append_text(well, &add.suffix);
+		ui.append(end, well);
+	}
+	if add.secret {
+		let eye = act_button(ui, "sf-in-seg", "", "Show");
+		ui.add_class(eye, "sf-in-eye");
+		ui.add_class(eye, "only-ic");
+		ui.append(end, eye);
+		ed.eye = Some(eye);
+	}
+	for b in &add.buttons {
+		let tip = b
+			.title
+			.clone()
+			.or_else(|| b.disabled.clone().filter(|r| !r.is_empty()));
+		let btn = if b.variant == "default" {
+			let seg = act_button(ui, "sf-in-seg", &b.act, "");
+			if let Some(icon) = b.icon {
+				chips::append_icon(ui, seg, icon);
+			}
+			if b.text.is_empty() {
+				ui.add_class(seg, "only-ic");
+				let name = tip.clone().unwrap_or_else(|| b.act.clone());
+				ui.set_attr(seg, "aria-label", name);
+			} else {
+				let label = new(ui, Tag::Span, "sf-in-label");
+				ui.append_text(label, &b.text);
+				ui.append(seg, label);
+			}
+			ui.toggle_class(seg, "disabled", b.disabled.is_some());
+			ui.toggle_class(seg, "busy", b.busy);
+			if b.disabled.is_some() {
+				ui.set_attr(seg, "aria-disabled", "true");
+			}
+			if let Some(tip) = &tip {
+				ui.set_attr(seg, "title", tip.clone());
+			}
+			seg
+		} else {
+			let look = b.look();
+			let btn = ui.create(Tag::Button);
+			button::draw(ui, btn, &look);
+			ui.add_class(btn, "sf-in-btn");
+			ui.add_class(btn, "sf-in-act");
+			ui.set_attr(btn, "data-act", b.act.clone());
+			if let Some(tip) = button::tooltip(&look, b.title.as_deref(), b.disabled.as_deref()) {
+				ui.set_attr(btn, "title", tip);
+			}
+			if look.text.is_empty() {
+				ui.set_attr(btn, "aria-label", tip.unwrap_or_else(|| b.act.clone()));
+			}
+			btn
+		};
+		ui.append(end, btn);
+	}
+	if add.stepper {
+		let step = new(ui, Tag::Span, "sf-in-step");
+		ui.set_attr(step, "role", "group");
+		for (act, label, icon) in
+			[("inc", "Increment", Icon::ChevUp), ("dec", "Decrement", Icon::Chev)]
+		{
+			let b = act_button(ui, "sf-in-stepb", act, label);
+			chips::append_icon(ui, b, icon);
+			ui.append(step, b);
+		}
+		ui.append(end, step);
+	}
+}
+
+/// A new `<tag class=class>`.
+fn new<A: 'static>(ui: &mut Ui<A>, tag: Tag, class: &str) -> NodeId {
+	let el = ui.create(tag);
+	ui.add_class(el, class);
+	el
+}
+
+/// A new acting part: `button.<class>.sf-in-act[data-act=act]`, named
+/// `label` (none when empty) for assistive technology and the tooltip.
+fn act_button<A: 'static>(ui: &mut Ui<A>, class: &str, act: &str, label: &str) -> NodeId {
+	let b = new(ui, Tag::Button, class);
+	ui.add_class(b, "sf-in-act");
+	if !act.is_empty() {
+		ui.set_attr(b, "data-act", act.to_owned());
+	}
+	if !label.is_empty() {
+		ui.set_attr(b, "aria-label", label.to_owned());
+		ui.set_attr(b, "title", label.to_owned());
+	}
+	b
+}
+
+/// The acting addon part (`.sf-in-act`) of field `el` that `target` is in.
+fn part_at<A: 'static>(ui: &Ui<A>, el: NodeId, target: NodeId) -> Option<NodeId> {
+	ui.inclusive_ancestors(target)
+		.take_while(|&n| n != el)
+		.find(|&n| ui.has_class(n, "sf-in-act"))
+}
+
+/// A click in field `id` (element `el`): on an addon's button it sends the
+/// button's act on the next sync ([`view::run_action`]), or flips a secret
+/// field's eye at once ([`flip_secret`]); inert while the surface does not
+/// listen or the button is disabled or busy, and `clear`, `inc` and `dec`
+/// while the field is `readonly`.
+fn click<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, el: NodeId, id: &str) {
+	let Some(part) = part_at(ui, el, ev.target) else {
+		return;
+	};
+	ev.stop();
+	if !st.listens || ui.has_class(part, "disabled") || ui.has_class(part, "busy") {
+		return;
+	}
+	if ui.has_class(part, "sf-in-eye") {
+		flip_secret(st, ui, id);
+		return;
+	}
+	let Some(act) = ui
+		.attr(part, "data-act")
+		.and_then(|v| v.text())
+		.map(Cow::into_owned)
+	else {
+		return;
+	};
+	if ui.has_class(el, "readonly") && matches!(act.as_str(), "clear" | "inc" | "dec") {
+		return;
+	}
+	view::run_action(st, ui, id, &act, ev);
+}
+
+/// Flips secret field `id` between its dots and its text at once, as its
+/// eye does, remembering the choice by the node's key.
+fn flip_secret<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
+	let Some(m) = st.nodes.get_mut(id) else {
+		return;
+	};
+	let el = m.el;
+	let ed = m.state::<Ed>();
+	let (Some(key), Some(real)) = (ed.key.clone(), ed.secret.as_deref()) else {
+		return;
+	};
+	let showing = !ed.showing;
+	let text = if showing { real.to_owned() } else { mask(real) };
+	ed.showing = showing;
+	show_eye(ui, el, ed.eye, showing);
+	let ahead = ed.ahead_shown();
+	let (cursor, anchor) = ed.selection();
+	if let (Some(flow), Some(caret), Some(d)) = (ed.text, ed.caret, ed.drawn.as_mut()) {
+		d.pieces = pieces(&text, cursor, anchor, &ed.decor);
+		d.text = text;
+		d.ahead = ahead;
+		draw(ui, flow, caret, d);
+	}
+	st.checks.insert(key, showing);
+	st.refit.push(id.to_owned());
+	st.dirty = true;
+}
+
+/// Draws field `el`'s eye (`eye`) as showing its text or not.
+fn show_eye<A: 'static>(ui: &mut Ui<A>, el: NodeId, eye: Option<NodeId>, showing: bool) {
+	ui.toggle_class(el, "revealed", showing);
+	let Some(eye) = eye else {
+		return;
+	};
+	chips::set_icon(ui, eye, Some(if showing { Icon::EyeOff } else { Icon::Eye }));
+	let label = if showing { "Hide" } else { "Show" };
+	ui.set_attr(eye, "aria-label", label);
+	ui.set_attr(eye, "title", label);
+	ui.set_attr(eye, "aria-pressed", if showing { "true" } else { "false" });
+	ui.toggle_class(eye, "on", showing);
+}
+
+/// `text` as a secret field draws it: a dot per UTF-16 unit, so every
+/// offset into it is one into the text.
+fn mask(text: &str) -> String {
+	"•".repeat(len16(text))
+}
+
 /// Builds the retained elements into `m.el`.
 fn build<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) {
 	let scroll = ui.create(Tag::Div);
@@ -1424,6 +1907,7 @@ fn draw_text<A: 'static>(
 				s:    s.to_owned(),
 				fx:   fx.to_owned(),
 				href: None,
+				cite: Vec::new(),
 			};
 			let into = match token {
 				Some(token) => {
@@ -1565,6 +2049,9 @@ pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		let top = c.y - s.y + at[1];
 		let y = reveal(top, top + c.h, at[1], view.h, content.h);
 		ui.set_scroll(scroll, at[0], y);
+	} else if ed.addons.as_ref().is_some_and(|a| a.field) && !ed.focused {
+		// An idle framed field reads from its start, as kit's do.
+		ui.set_scroll(scroll, 0.0, at[1]);
 	} else {
 		let c = ui.rect_now(caret);
 		let air = cx.env.cell.0;

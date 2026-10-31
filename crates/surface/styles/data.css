@@ -375,6 +375,7 @@
 	text-overflow: ellipsis;
 }
 .sf-tbl-h.off,
+.sf-tbl-h.sortable.off,
 .sf-tbl-c.off {
 	display: none;
 }
@@ -383,6 +384,242 @@
 }
 .ta-end {
 	text-align: right;
+}
+
+/* ---------- table sorting: a sortable head takes clicks; its arrow (kit grid's .gr-so) peeks on hover, shows in the
+   accent on the sorted column and turns up for ascending. `variant: bar` puts the sorted head in an accent pill and
+   tints its column softly */
+.sf-tbl-h.sortable {
+	display: flex;
+	align-items: center;
+	text-overflow: clip;
+	cursor: pointer;
+	transition: color 0.15s var(--ease);
+}
+.sf-tbl-h.sortable.ta-center {
+	justify-content: center;
+}
+.sf-tbl-h.sortable.ta-end {
+	justify-content: flex-end;
+}
+.sf-tbl-hw {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+	border-radius: var(--r-chip);
+	transition:
+		color 0.15s var(--ease),
+		background-color 0.15s var(--ease);
+}
+.sf-tbl-hl {
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+.sf-tbl-sort {
+	flex: none;
+	display: grid;
+	place-items: center;
+	width: 11px;
+	height: 11px;
+	color: var(--t3);
+	opacity: 0;
+	transition:
+		opacity 0.15s var(--ease),
+		color 0.15s var(--ease);
+}
+.sf-tbl-sort .ico {
+	width: 11px;
+	height: 11px;
+	stroke-width: 2;
+	transition: transform 0.2s var(--out);
+}
+.sf-tbl-h.sortable:hover {
+	color: var(--t1);
+}
+.sf-tbl-h.sortable:hover .sf-tbl-sort {
+	opacity: 0.6;
+}
+.sf-tbl-h.sorted {
+	color: var(--t1);
+}
+.sf-tbl-h.sorted .sf-tbl-sort,
+.sf-tbl-h.sorted:hover .sf-tbl-sort {
+	color: var(--accent);
+	opacity: 1;
+}
+.sf-tbl-h.asc .sf-tbl-sort .ico {
+	transform: rotate(180deg);
+}
+.sf-table[data-variant='bar'] .sf-tbl-hw {
+	height: 20px;
+	margin: 0 -6px;
+	padding: 0 6px;
+}
+.sf-table[data-variant='bar'] .sf-tbl-h.sortable:hover .sf-tbl-hw {
+	background-color: var(--l1);
+}
+.sf-table[data-variant='bar'] .sf-tbl-h.sorted .sf-tbl-hw,
+.sf-table[data-variant='bar'] .sf-tbl-h.sorted:hover .sf-tbl-hw {
+	color: var(--accent-ink, var(--accent));
+	background-color: light-dark(
+		rgb(from var(--accent) r g b/10%),
+		rgb(from var(--accent) r g b/18%)
+	);
+}
+.sf-table[data-variant='bar'] .sf-tbl-c.sorted {
+	background-color: light-dark(
+		rgb(from var(--accent) r g b/3.5%),
+		rgb(from var(--accent) r g b/5%)
+	);
+}
+
+/* ---------- table picking (`multi`): rows are controls that tint on hover and press, picked rows wear the accent
+   tint; `variant: check` leads with a column of kit checkboxes (.cbx) under a tri-state header box, `variant: bar`
+   marks picks with the 2px leading accent bar (list.css .sf-item.sel). The selection bar sits under the rows while
+   any are picked */
+.sf-table.multi .sf-tbl-body > .sf-tbl-row {
+	user-select: none;
+	-webkit-user-select: none;
+}
+.sf-table.multi .sf-tbl-body > .sf-tbl-row:not(.dis) {
+	cursor: pointer;
+}
+.sf-table.multi .sf-tbl-body > .sf-tbl-row:not(.dis):hover {
+	background-color: var(--l1);
+	transition: none;
+}
+.sf-table.multi .sf-tbl-body > .sf-tbl-row:not(.dis):active {
+	background-color: var(--l2);
+	transition: none;
+}
+.sf-tbl-body > .sf-tbl-row.picked,
+.sf-table.multi .sf-tbl-body > .sf-tbl-row.picked:not(.dis):hover {
+	background-color: var(
+		--sf-sel,
+		light-dark(rgb(from var(--accent) r g b/8%), rgb(from var(--accent) r g b/14%))
+	);
+}
+.sf-table.multi .sf-tbl-body > .sf-tbl-row.picked:not(.dis):active {
+	background-color: light-dark(
+		rgb(from var(--accent) r g b/13%),
+		rgb(from var(--accent) r g b/20%)
+	);
+}
+.sf-table[data-variant='bar'] .sf-tbl-body > .sf-tbl-row.picked {
+	box-shadow: inset 2px 0 0 var(--accent);
+}
+/* the checkbox column: the box on the row's line, 7px in from the table's edge */
+.sf-tbl-h.c-check,
+.sf-tbl-c.c-check {
+	display: flex;
+	align-items: center;
+	padding-right: 0;
+	text-overflow: clip;
+}
+.sf-tbl-h.c-check {
+	cursor: pointer;
+}
+.sf-tbl-c.c-check {
+	height: calc(var(--sf-lh) + 6px);
+	padding-top: 0;
+	padding-bottom: 0;
+}
+.sf-tbl-h.c-check .cbx,
+.sf-tbl-c.c-check .cbx {
+	min-height: 0;
+}
+.sf-tbl-h.c-check:hover .cbx-box,
+.sf-table.multi .sf-tbl-row:not(.dis):hover .sf-tbl-c.c-check .cbx-box {
+	box-shadow: inset 0 0 0 1px var(--t4);
+}
+.sf-tbl-h.c-check:hover .cbx:is(.on, .mixed) .cbx-box,
+.sf-table.multi .sf-tbl-row:not(.dis):hover .sf-tbl-c.c-check .cbx.on .cbx-box {
+	box-shadow:
+		inset 0 0 0 1px rgba(0, 0, 0, 0.08),
+		0 1px 2px rgb(from var(--accent) r g b/30%);
+}
+.sf-tbl-row.dis .sf-tbl-c.c-check .cbx {
+	opacity: 0.45;
+}
+/* the selection bar: the count, a quiet hint, the program's buttons, and Clear with its esc keycap at the end */
+.sf-tbl-bar {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	min-height: 36px;
+	margin: 0 -7px;
+	padding: 6px 7px 0;
+	box-shadow: inset 0 1px 0 var(--l2);
+	font: 500 12px/16px var(--sans);
+	letter-spacing: -0.003em;
+	color: var(--t2);
+	white-space: nowrap;
+	user-select: none;
+	-webkit-user-select: none;
+	animation: sf-tbl-bar-in 0.22s var(--out);
+}
+.sf-tbl-count {
+	flex: none;
+	color: var(--t1);
+	font-variant-numeric: tabular-nums;
+}
+.sf-tbl-sep {
+	flex: none;
+	color: var(--t4);
+}
+.sf-tbl-hint {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font-weight: 400;
+	color: var(--t3);
+}
+.sf-tbl-acts {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-left: 10px;
+}
+.sf-tbl-clear {
+	flex: none;
+	margin-left: auto;
+}
+@keyframes sf-tbl-bar-in {
+	from {
+		opacity: 0;
+		transform: translateY(-3px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+.sf-still .sf-tbl-bar,
+.sf-paused .sf-tbl-bar {
+	animation: none;
+}
+.sf-still .sf-tbl-hw,
+.sf-still .sf-tbl-sort,
+.sf-still .sf-tbl-sort .ico,
+.sf-still .sf-tbl-h.sortable {
+	transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+	.sf-tbl-bar {
+		animation: none;
+	}
+	.sf-tbl-hw,
+	.sf-tbl-sort,
+	.sf-tbl-sort .ico,
+	.sf-tbl-h.sortable {
+		transition: none !important;
+	}
 }
 
 /* ---------- tree: rows at the surface line height, 14px per level, guides, turning chevrons */

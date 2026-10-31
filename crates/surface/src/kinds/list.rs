@@ -168,6 +168,7 @@ pub fn split_marks(spans: &[Span], marks: &[Range<usize>]) -> Vec<(bool, Vec<Spa
 			s:    span.s.clone(),
 			fx:   span.fx.clone(),
 			href: span.href.clone(),
+			cite: Vec::new(),
 		};
 		match out.last_mut() {
 			Some((m, run)) if *m == marked => run.push(piece),

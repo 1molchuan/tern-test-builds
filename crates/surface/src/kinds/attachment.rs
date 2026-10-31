@@ -1,0 +1,594 @@
+//! Attachments (`docs/src/elements/data.md`): `attachment`, a file a message
+//! carries or a composer is about to send, in three looks picked by
+//! `variant`:
+//!
+//! - `chip` (default): a type tile (the extension on a tint of the file type's
+//!   color, or the image's thumbnail), the name, a meta line ("PDF · 2.4 MB")
+//!   and action icons;
+//! - `tile`: a 68px thumbnail (the image `blob`, else the type icon and
+//!   extension) with the name under it (mono, cut in the middle) and a corner ×
+//!   on hover;
+//! - `pill`: a compact inline pill (type icon, mono name, ×) for composer
+//!   trays.
+//!
+//! `state` `uploading`/`processing` shimmers the name and draws a progress
+//! line (`progress` 0–1; none: indeterminate); `error` rings it red, shows
+//! `error` and offers retry; `done` and `idle` are at rest.
+//!
+//! DOM: `div.sf.sf-attachment[data-variant][data-state][data-type]
+//! [.openable][.busy] > div.att-tile(> span.att-ext | svg.ico,
+//! img.sf-thumb) + div.att-body(> span.att-name + span.att-meta) +
+//! div.att-acts(> button.att-act[data-act]…) + div.att-bar(> i)`; a tile
+//! puts `.att-name` under `.att-tile` and its × as `button.att-act.att-x`
+//! inside the tile.
+//!
+//! A click on an action button sends `action {act}` (`remove`, `retry`, or
+//! the program's own `actions`); `remove` also fades the attachment out at
+//! once (until the program removes it or changes its `state`). A click
+//! anywhere else opens `href`/`path` like other openable nodes (the `open`
+//! action). Inert surfaces draw but send nothing.
+
+use serde_json::Value;
+use stencil_term::Node;
+use stencil_ui::{
+	EventKind, HasUi, InlineStyle, NodeId, PointerButton, Tag, Ui,
+	css::{Length, Property as P},
+};
+
+use crate::{
+	icons,
+	kinds::{chips, media},
+	props::Props,
+	view::{Cx, Mounted, Pass, State, run_action},
+};
+
+/// The look picked by `variant`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Variant {
+	#[default]
+	Chip,
+	Tile,
+	Pill,
+}
+
+/// The `state` prop.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Phase {
+	#[default]
+	Idle,
+	Uploading,
+	Processing,
+	Error,
+	Done,
+}
+
+impl Phase {
+	const fn name(self) -> &'static str {
+		match self {
+			Self::Idle => "idle",
+			Self::Uploading => "uploading",
+			Self::Processing => "processing",
+			Self::Error => "error",
+			Self::Done => "done",
+		}
+	}
+
+	const fn busy(self) -> bool {
+		matches!(self, Self::Uploading | Self::Processing)
+	}
+}
+
+/// One action button.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Action {
+	act:   String,
+	icon:  String,
+	title: String,
+}
+
+/// What an attachment shows, progress apart.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Look {
+	variant:  Variant,
+	phase:    Phase,
+	name:     String,
+	ext:      String,
+	kind:     &'static str,
+	meta:     String,
+	blob:     String,
+	error:    String,
+	openable: bool,
+	acts:     Vec<Action>,
+}
+
+/// The drawn attachment.
+#[derive(Default)]
+struct Drawn {
+	look:     Option<Look>,
+	progress: Option<f64>,
+	/// The progress fill and the meta line, patched as progress moves.
+	fill:     Option<NodeId>,
+	meta:     Option<NodeId>,
+}
+
+/// Builds or patches an `attachment` node.
+pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+	if pass.first {
+		listen(cx, node, m.el);
+	}
+	if !pass.props {
+		return;
+	}
+	let p = Props(node.props());
+	let look = Look::read(p);
+	let progress = p.num("progress").map(|v| v.clamp(0.0, 1.0));
+	let el = m.el;
+	let s = m.state::<Drawn>();
+	if s.look.as_ref() == Some(&look) {
+		if s.progress != progress {
+			s.progress = progress;
+			patch_progress(cx.ui, s, &look);
+		}
+		return;
+	}
+	if s.look.as_ref().is_some_and(|old| old.phase != look.phase) {
+		cx.ui.remove_class(el, "removing");
+	}
+	s.progress = progress;
+	let thumb = draw(cx.ui, el, &look, s);
+	s.look = Some(look);
+	let blob = s
+		.look
+		.as_ref()
+		.filter(|l| l.kind == "image")
+		.map(|l| l.blob.clone());
+	let key = thumb_key(node.id());
+	match thumb {
+		Some((host, radius)) => media::thumb(cx, &key, host, blob.as_deref(), radius),
+		None => media::thumb(cx, &key, el, None, 0.0),
+	}
+}
+
+/// Lets go of the thumbnail when the node unmounts.
+pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, m: &Mounted) {
+	let id = ui
+		.node(m.el)
+		.attr("data-id".into())
+		.and_then(|v| v.text())
+		.map(|id| id.into_owned());
+	if let Some(id) = id {
+		media::thumb_release(ui, st, &thumb_key(&id));
+	}
+}
+
+/// Thumbnail key of node `id`.
+fn thumb_key(id: &str) -> String {
+	format!("{id}#attachment")
+}
+
+/// Clicks: an action button sends its act, the rest opens.
+fn listen<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, el: NodeId) {
+	cx.on(el, EventKind::PointerDown, |_: &mut State, _ui, ev| {
+		if ev.button == PointerButton::Primary {
+			ev.keep_focus();
+		}
+	});
+	let id = node.id().to_owned();
+	cx.on(el, EventKind::Click, move |st: &mut State, ui, ev| {
+		let act = std::iter::once(ev.target)
+			.chain(ui.ancestors(ev.target))
+			.take_while(|&at| at != el)
+			.find_map(|at| {
+				ui.attr(at, "data-act")
+					.and_then(|v| v.text())
+					.map(|v| v.into_owned())
+			});
+		let act = match act {
+			Some(act) => act,
+			None if ui.has_class(el, "openable") => "open".to_owned(),
+			None => return,
+		};
+		ev.stop();
+		if !st.listens || ui.has_class(el, "removing") {
+			return;
+		}
+		if act == "remove" {
+			ui.add_class(el, "removing");
+		}
+		run_action(st, ui, &id, &act, ev);
+	});
+}
+
+impl Look {
+	fn read(p: Props<'_>) -> Self {
+		let variant = match p.str("variant") {
+			Some("tile") => Variant::Tile,
+			Some("pill") => Variant::Pill,
+			_ => Variant::Chip,
+		};
+		let phase = match p.str("state") {
+			Some("uploading") => Phase::Uploading,
+			Some("processing") => Phase::Processing,
+			Some("error") => Phase::Error,
+			Some("done") => Phase::Done,
+			_ => Phase::Idle,
+		};
+		let name = p.str("name").unwrap_or_default().to_owned();
+		let mime = p.str("mime").unwrap_or_default();
+		let ext = p
+			.str("ext")
+			.map(|e| e.trim_start_matches('.').to_owned())
+			.or_else(|| {
+				name
+					.rsplit_once('.')
+					.filter(|(stem, e)| !stem.is_empty() && !e.is_empty() && e.len() <= 5)
+					.map(|(_, e)| e.to_owned())
+			})
+			.or_else(|| {
+				mime
+					.rsplit('/')
+					.next()
+					.filter(|e| e.len() <= 5)
+					.map(str::to_owned)
+			})
+			.unwrap_or_default()
+			.to_ascii_lowercase();
+		let kind = file_kind(&ext, mime);
+		let meta = p.str("meta").map_or_else(
+			|| {
+				let mut parts = Vec::new();
+				if !ext.is_empty() {
+					parts.push(ext.to_ascii_uppercase());
+				}
+				if let Some(size) = p.num("size") {
+					parts.push(human_size(size));
+				}
+				parts.join(" · ")
+			},
+			str::to_owned,
+		);
+		let removable = p.flag("removable");
+		let mut acts: Vec<Action> = p
+			.arr("actions")
+			.iter()
+			.filter_map(|a| {
+				let act = a.get("act").and_then(Value::as_str)?.to_owned();
+				let field = |k: &str| a.get(k).and_then(Value::as_str).map(str::to_owned);
+				Some(Action {
+					icon: field("icon").unwrap_or_else(|| act.clone()),
+					title: field("title").unwrap_or_else(|| label(&act)),
+					act,
+				})
+			})
+			.collect();
+		if phase == Phase::Error && !acts.iter().any(|a| a.act == "retry") {
+			acts.push(Action {
+				act:   "retry".into(),
+				icon:  "refresh".into(),
+				title: "Retry".into(),
+			});
+		}
+		if removable && !acts.iter().any(|a| a.act == "remove") {
+			let title = if phase.busy() {
+				"Cancel upload"
+			} else {
+				"Remove"
+			};
+			acts.push(Action { act: "remove".into(), icon: "x".into(), title: title.into() });
+		}
+		Self {
+			variant,
+			phase,
+			name,
+			ext,
+			kind,
+			meta,
+			blob: p.str("blob").unwrap_or_default().to_owned(),
+			error: p.str("error").unwrap_or_default().to_owned(),
+			openable: p.str("href").or_else(|| p.str("path")).is_some(),
+			acts,
+		}
+	}
+
+	/// The meta line under the name.
+	fn status(&self, progress: Option<f64>) -> String {
+		let pct = |word: &str| match progress {
+			#[expect(clippy::cast_possible_truncation, reason = "a percentage")]
+			Some(v) => format!("{word} · {}%", (v * 100.0).round() as i64),
+			None => format!("{word}…"),
+		};
+		match self.phase {
+			Phase::Uploading => pct("Uploading"),
+			Phase::Processing => pct("Processing"),
+			Phase::Error if !self.error.is_empty() => self.error.clone(),
+			Phase::Error => "Upload failed".into(),
+			_ => self.meta.clone(),
+		}
+	}
+}
+
+/// `"download"` → `"Download"`.
+fn label(act: &str) -> String {
+	let mut c = act.chars();
+	c.next()
+		.map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+}
+
+/// The file family of extension `ext` (or `mime`), which tints its tile.
+fn file_kind(ext: &str, mime: &str) -> &'static str {
+	match ext {
+		"png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "heic" | "avif" | "bmp" | "tiff" => "image",
+		"pdf" => "pdf",
+		"csv" | "tsv" | "xls" | "xlsx" | "numbers" | "parquet" | "sqlite" | "db" => "sheet",
+		"rs" | "ts" | "tsx" | "js" | "jsx" | "py" | "go" | "c" | "h" | "cpp" | "swift" | "rb"
+		| "java" | "kt" | "json" | "toml" | "yaml" | "yml" | "sh" | "html" | "css" | "lua"
+		| "sql" | "xml" => "code",
+		"zip" | "tar" | "gz" | "tgz" | "7z" | "rar" | "xz" | "zst" | "dmg" => "archive",
+		"mp3" | "wav" | "flac" | "m4a" | "ogg" | "aac" => "audio",
+		"mp4" | "mov" | "webm" | "mkv" | "avi" => "video",
+		"txt" | "md" | "doc" | "docx" | "rtf" | "pages" | "odt" | "key" | "ppt" | "pptx" => "doc",
+		_ => match mime.split('/').next() {
+			Some("image") => "image",
+			Some("audio") => "audio",
+			Some("video") => "video",
+			Some("text") => "doc",
+			_ if mime == "application/pdf" => "pdf",
+			_ => "file",
+		},
+	}
+}
+
+/// The type icon of file family `kind`.
+fn kind_icon(kind: &str) -> &'static str {
+	match kind {
+		"image" => "file-image",
+		"pdf" => "file-pdf",
+		"code" => "file-code",
+		"sheet" => "table",
+		"archive" => "box",
+		"audio" => "mi-audio",
+		_ => "file",
+	}
+}
+
+/// `bytes` for people: `"2.4 MB"`, `"312 KB"`, `"18 B"` (decimal units).
+fn human_size(bytes: f64) -> String {
+	const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+	let mut v = bytes.max(0.0);
+	let mut unit = 0;
+	while v >= 1000.0 && unit < UNITS.len() - 1 {
+		v /= 1000.0;
+		unit += 1;
+	}
+	if unit == 0 || v >= 10.0 {
+		format!("{v:.0} {}", UNITS[unit])
+	} else {
+		format!("{v:.1} {}", UNITS[unit])
+	}
+}
+
+/// `name` cut in the middle to at most `max` chars, keeping the extension
+/// and the stem's end: `"homepage-feedback.pdf"` → `"homep…back.pdf"`.
+fn middle(name: &str, max: usize) -> String {
+	let chars: Vec<char> = name.chars().collect();
+	if chars.len() <= max {
+		return name.to_owned();
+	}
+	let tail_len = name
+		.rfind('.')
+		.map_or(0, |at| name[at..].chars().count())
+		.min(max / 2)
+		+ (max / 4).max(1);
+	let tail_len = tail_len.min(max.saturating_sub(2));
+	let head_len = max - 1 - tail_len;
+	let mut out: String = chars[..head_len].iter().collect();
+	out.push('…');
+	out.extend(&chars[chars.len() - tail_len..]);
+	out
+}
+
+/// Draws `look` into `el` (see the module docs); returns the thumbnail's
+/// host and corner radius when the look has one.
+fn draw<A: 'static>(
+	ui: &mut Ui<A>,
+	el: NodeId,
+	look: &Look,
+	s: &mut Drawn,
+) -> Option<(NodeId, f32)> {
+	let variant = match look.variant {
+		Variant::Chip => "chip",
+		Variant::Tile => "tile",
+		Variant::Pill => "pill",
+	};
+	ui.set_attr(el, "data-variant", variant);
+	ui.set_attr(el, "data-state", look.phase.name());
+	ui.set_attr(el, "data-type", look.kind);
+	ui.toggle_class(el, "openable", look.openable);
+	ui.toggle_class(el, "busy", look.phase.busy());
+	ui.set_attr(el, "role", "group");
+	ui.set_attr(el, "aria-label", look.name.clone());
+	if look.phase.busy() {
+		ui.set_attr(el, "aria-busy", "true");
+	} else {
+		ui.remove_attr(el, "aria-busy");
+	}
+	let mut title = look.name.clone();
+	if look.phase == Phase::Error && !look.error.is_empty() {
+		title = format!("{title} · {}", look.error);
+	}
+	ui.set_attr(el, "title", title);
+	ui.clear_children(el);
+	s.fill = None;
+	s.meta = None;
+	let ext = look.ext.to_ascii_uppercase();
+	let host = match look.variant {
+		Variant::Chip => {
+			let tile = div(ui, el, "att-tile");
+			ui.set_attr(tile, "aria-hidden", "true");
+			let badge = span(ui, tile, "att-ext");
+			if ext.is_empty() {
+				icon(ui, badge, kind_icon(look.kind));
+			} else {
+				ui.append_text(badge, &ext);
+			}
+			let body = div(ui, el, "att-body");
+			name(ui, body, look, &look.name);
+			let meta = span(ui, body, "att-meta");
+			ui.append_text(meta, &look.status(s.progress));
+			s.meta = Some(meta);
+			acts(ui, el, look, false);
+			Some((tile, 8.0))
+		},
+		Variant::Tile => {
+			let tile = div(ui, el, "att-tile");
+			let face = div(ui, tile, "att-face");
+			ui.set_attr(face, "aria-hidden", "true");
+			icon(ui, face, kind_icon(look.kind));
+			if !ext.is_empty() {
+				let badge = span(ui, face, "att-ext");
+				ui.append_text(badge, &ext);
+			}
+			if look.phase.busy() {
+				bar(ui, tile, s);
+			}
+			acts(ui, tile, look, true);
+			name(ui, el, look, &middle(&look.name, 10));
+			if look.phase.busy() {
+				// The tile's status is its bar: say it to assistive tech.
+				let meta = span(ui, el, "att-meta");
+				ui.add_class(meta, "att-sr");
+				ui.append_text(meta, &look.status(s.progress));
+				s.meta = Some(meta);
+			}
+			Some((tile, 10.0))
+		},
+		Variant::Pill => {
+			let ic = span(ui, el, "att-ic");
+			ui.set_attr(ic, "aria-hidden", "true");
+			icon(ui, ic, kind_icon(look.kind));
+			name(ui, el, look, &middle(&look.name, 24));
+			acts(ui, el, look, false);
+			None
+		},
+	};
+	if look.variant != Variant::Tile && look.phase.busy() {
+		bar(ui, el, s);
+	}
+	patch_progress(ui, s, look);
+	host
+}
+
+/// The name, shimmering while busy.
+fn name<A: 'static>(ui: &mut Ui<A>, parent: NodeId, look: &Look, text: &str) {
+	let n = span(ui, parent, "att-name");
+	ui.toggle_class(n, "sf-fx-shimmer", look.phase.busy());
+	ui.append_text(n, text);
+}
+
+/// The progress line (`div.att-bar > i`).
+fn bar<A: 'static>(ui: &mut Ui<A>, parent: NodeId, s: &mut Drawn) {
+	let b = div(ui, parent, "att-bar");
+	ui.set_attr(b, "role", "progressbar");
+	let fill = ui.create(Tag::I);
+	ui.append(b, fill);
+	s.fill = Some(fill);
+}
+
+/// Moves the progress line and the meta's percentage to `s.progress`.
+fn patch_progress<A: 'static>(ui: &mut Ui<A>, s: &Drawn, look: &Look) {
+	if let Some(fill) = s.fill {
+		let bar = ui.parent(fill);
+		if let Some(v) = s.progress {
+			#[expect(clippy::cast_possible_truncation, reason = "a CSS percentage")]
+			let pct = (v * 100.0) as f32;
+			ui.set_style(fill, InlineStyle::new().with(P::Width, Length::Percent(pct)));
+			if let Some(bar) = bar {
+				ui.remove_class(bar, "indeterminate");
+				#[expect(clippy::cast_possible_truncation, reason = "a percentage")]
+				ui.set_attr(bar, "aria-valuenow", ((v * 100.0).round() as i64).to_string());
+			}
+		} else {
+			ui.set_style(fill, InlineStyle::new());
+			if let Some(bar) = bar {
+				ui.add_class(bar, "indeterminate");
+				ui.remove_attr(bar, "aria-valuenow");
+			}
+		}
+	}
+	if let Some(meta) = s.meta {
+		ui.clear_children(meta);
+		ui.append_text(meta, &look.status(s.progress));
+	}
+}
+
+/// The action buttons; `corner` draws only a tile's corner ×, retry on
+/// the face and the rest nowhere (a tile has no room).
+fn acts<A: 'static>(ui: &mut Ui<A>, parent: NodeId, look: &Look, corner: bool) {
+	if look.acts.is_empty() {
+		return;
+	}
+	let row = if corner {
+		parent
+	} else {
+		div(ui, parent, "att-acts")
+	};
+	for a in &look.acts {
+		let class = match (corner, a.act.as_str()) {
+			(true, "remove") => "att-x",
+			(true, "retry") => "att-retry",
+			(true, _) => continue,
+			(false, _) => "att-act",
+		};
+		let b = ui.create(Tag::Button);
+		ui.add_class(b, "att-act");
+		ui.add_class(b, class);
+		ui.set_attr(b, "data-act", a.act.clone());
+		ui.set_attr(b, "title", a.title.clone());
+		ui.set_attr(b, "aria-label", a.title.clone());
+		icon(ui, b, &a.icon);
+		ui.append(row, b);
+	}
+}
+
+/// Appends icon `name` (a file icon when unknown).
+fn icon<A: 'static>(ui: &mut Ui<A>, parent: NodeId, name: &str) {
+	if let Some(ic) = icons::named(name).or_else(|| icons::named("file")) {
+		chips::append_icon(ui, parent, ic);
+	}
+}
+
+/// Appends a `div.<class>` to `parent`.
+fn div<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
+	let el = ui.create(Tag::Div);
+	ui.add_class(el, class);
+	ui.append(parent, el);
+	el
+}
+
+/// Appends a `span.<class>` to `parent`.
+fn span<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
+	let el = ui.create(Tag::Span);
+	ui.add_class(el, class);
+	ui.append(parent, el);
+	el
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn sizes_read_as_people_say_them() {
+		assert_eq!(human_size(18.0), "18 B");
+		assert_eq!(human_size(2_400_000.0), "2.4 MB");
+		assert_eq!(human_size(312_000.0), "312 KB");
+	}
+
+	#[test]
+	fn long_names_keep_their_extension() {
+		assert_eq!(middle("a.pdf", 12), "a.pdf");
+		let cut = middle("homepage-feedback.pdf", 12);
+		assert_eq!(cut.chars().count(), 12);
+		assert!(cut.rsplit('.').next() == Some("pdf") && cut.contains('…'), "{cut}");
+	}
+}

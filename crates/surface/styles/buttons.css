@@ -1,0 +1,243 @@
+/* Button groups (kinds/buttons.rs): `button` children restyled into one control. joined: one
+   ring, hairline dividers, outer corners only; split: an action and its menu part, a primary
+   pair sharing one gradient; toolbar: a soft well of bare 26px icon buttons. Each segment keeps
+   its own hover/press tint; nothing takes focus. */
+.sf-buttons {
+	flex: none;
+	display: inline-flex;
+	align-items: stretch;
+	align-self: flex-start;
+	border-radius: var(--r-ctl);
+
+	/* the group's size wins over the children's */
+	& > .sf-button {
+		height: 28px;
+	}
+	&[data-size='sm'] > .sf-button {
+		gap: 5px;
+		height: 22px;
+		padding: 0 8px;
+		font: 500 12px/1 var(--sans);
+		& .sf-btn-ic,
+		& .sf-btn-ic .ico {
+			width: 12px;
+			height: 12px;
+		}
+		&.only-ic {
+			width: 22px;
+			padding: 0;
+		}
+	}
+	&[data-size='md'] > .sf-button.only-ic {
+		width: 28px;
+		padding: 0;
+	}
+	/* a segment presses as a tint, not a scale: its neighbours stay put */
+	& > .sf-button:active {
+		transform: none;
+	}
+	/* a primary's face: the host's neutral face for a gradient no one ink reads across
+	   (`--sf-grad-face`, Tern's themes; none by default), laid 1px inside the group's outer
+	   edges over the segment's gradient, so the gradient stays a rim and the seams stay put */
+	& > .sf-button[data-variant='primary'] {
+		--sf-seg-face: var(--sf-grad-face, linear-gradient(transparent, transparent)) center /
+			calc(100% - 2px) calc(100% - 2px) no-repeat;
+	}
+	&:is([data-variant='joined'], [data-variant='split']) > .sf-button[data-variant='primary'] {
+		&:first-child:not(:last-child) {
+			--sf-seg-face: var(--sf-grad-face, linear-gradient(transparent, transparent)) right center
+				/ calc(100% - 1px) calc(100% - 2px) no-repeat;
+		}
+		&:last-child:not(:first-child) {
+			--sf-seg-face: var(--sf-grad-face, linear-gradient(transparent, transparent)) left center /
+				calc(100% - 1px) calc(100% - 2px) no-repeat;
+		}
+		&:not(:first-child):not(:last-child) {
+			--sf-seg-face: var(--sf-grad-face, linear-gradient(transparent, transparent)) center / 100%
+				calc(100% - 2px) no-repeat;
+		}
+	}
+
+	/* ---------- joined and split: one ring, hairline dividers, outer corners only */
+	&:is([data-variant='joined'], [data-variant='split']) {
+		background: var(--chip-bg, var(--l1));
+		box-shadow:
+			inset 0 0 0 1px var(--l2),
+			0 1px 2px -1px rgb(from var(--t1) r g b / 8%);
+
+		& > .sf-button {
+			border-radius: 0;
+			background: transparent;
+			box-shadow: none;
+		}
+		& > .sf-button:first-child {
+			border-radius: var(--r-ctl) 0 0 var(--r-ctl);
+		}
+		& > .sf-button:last-child {
+			border-radius: 0 var(--r-ctl) var(--r-ctl) 0;
+		}
+		& > .sf-button:only-child {
+			border-radius: var(--r-ctl);
+		}
+		/* the hairline before every segment but the first */
+		& > .sf-button + .sf-button {
+			box-shadow: inset 1px 0 0 var(--l2);
+		}
+		& > .sf-button:hover {
+			background: var(--l2);
+		}
+		& > .sf-button:active {
+			background: var(--l3);
+		}
+		& > .sf-button.on {
+			color: var(--accent-ink, var(--accent));
+			background: rgb(from var(--accent) r g b / 12%);
+		}
+		& > .sf-button.on:hover {
+			background: rgb(from var(--accent) r g b / 18%);
+		}
+		& > .sf-button[data-variant='danger'] {
+			color: var(--bad);
+			background: rgb(from var(--bad) r g b / 7%);
+		}
+		& > .sf-button[data-variant='danger']:hover {
+			background: rgb(from var(--bad) r g b / 13%);
+		}
+		& > .sf-button[data-variant='quiet'] {
+			color: var(--t3);
+		}
+		& > .sf-button[data-variant='primary'] {
+			color: var(--grad-ink);
+			background: var(--sf-seg-face), var(--grad, var(--accent-fill));
+		}
+		& > .sf-button[data-variant='primary'] + .sf-button,
+		& > .sf-button + .sf-button[data-variant='primary'] {
+			box-shadow: inset 1px 0 0 rgb(from var(--grad-ink, #fff) r g b / 28%);
+		}
+		& > .sf-button.disabled,
+		& > .sf-button.disabled:hover {
+			opacity: 0.45;
+			background: transparent;
+		}
+		/* a disabled part of a primary pair keeps the fill (the pill stays whole); its ink dims */
+		& > .sf-button.disabled[data-variant='primary'] {
+			opacity: 1;
+			color: rgb(from var(--grad-ink, #fff) r g b / 45%);
+			background: var(--sf-seg-face), var(--a2, var(--accent-fill));
+		}
+	}
+	&[data-variant='joined'] > .sf-button:is(:first-child, :last-child).only-ic {
+		width: 30px;
+	}
+	&[data-size='sm'][data-variant='joined'] > .sf-button:is(:first-child, :last-child).only-ic {
+		width: 24px;
+	}
+
+	/* ---------- split: the menu part is a narrow chevron cell; a primary pair is one pill */
+	&[data-variant='split'] {
+		& > .sf-button:last-child:not(:first-child) {
+			width: 28px;
+			padding: 0;
+			color: var(--t3);
+		}
+		& > .sf-button:last-child:not(:first-child):hover {
+			color: var(--t1);
+		}
+		&[data-size='sm'] > .sf-button:last-child:not(:first-child) {
+			width: 22px;
+		}
+		/* one continuous gradient: the action runs it across, the chevron holds its end */
+		& > .sf-button[data-variant='primary']:first-child {
+			background:
+				var(--sf-seg-face),
+				linear-gradient(100deg, var(--a1, var(--accent-fill)), var(--a2, var(--accent-fill)));
+		}
+		& > .sf-button[data-variant='primary']:last-child:not(:first-child) {
+			color: var(--grad-ink);
+			background: var(--sf-seg-face), var(--a2, var(--accent-fill));
+		}
+		& > .sf-button[data-variant='primary']:hover {
+			background-color: transparent;
+			color: var(--grad-ink);
+		}
+		& > .sf-button[data-variant='primary']:hover:first-child {
+			background:
+				var(--sf-seg-face),
+				linear-gradient(
+					100deg,
+					rgb(from var(--a1, var(--accent-fill)) r g b / 88%),
+					rgb(from var(--a2, var(--accent-fill)) r g b / 88%)
+				);
+		}
+		& > .sf-button[data-variant='primary']:hover:last-child:not(:first-child) {
+			background: var(--sf-seg-face), rgb(from var(--a2, var(--accent-fill)) r g b / 88%);
+		}
+	}
+
+	/* ---------- toolbar: a soft well of bare icon buttons, `on` tinted accent */
+	&[data-variant='toolbar'] {
+		gap: 4px;
+		padding: 3px;
+		border-radius: 10px;
+		background: rgb(from var(--t1) r g b / 5%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--t1) r g b / 4%);
+
+		& > .sf-button {
+			height: 26px;
+			padding: 0 8px;
+			border-radius: var(--r-chip);
+			color: var(--t3);
+			background: transparent;
+			box-shadow: none;
+		}
+		& > .sf-button.only-ic {
+			width: 26px;
+			padding: 0;
+		}
+		& > .sf-button:hover {
+			color: var(--t1);
+			background: var(--l2);
+		}
+		& > .sf-button:active {
+			background: var(--l3);
+		}
+		& > .sf-button.on {
+			color: var(--accent);
+			background: rgb(from var(--accent) r g b / 14%);
+		}
+		& > .sf-button[data-variant='danger'] {
+			color: var(--bad);
+		}
+		& > .sf-button[data-variant='danger']:hover {
+			background: rgb(from var(--bad) r g b / 12%);
+		}
+		& > .sf-button[data-variant='primary'] {
+			color: var(--grad-ink);
+			background: var(--sf-seg-face), var(--grad, var(--accent-fill));
+		}
+		& > .sf-button.disabled,
+		& > .sf-button.disabled:hover {
+			opacity: 0.4;
+			background: transparent;
+		}
+		&[data-size='sm'] {
+			gap: 2px;
+			padding: 2px;
+			border-radius: 8px;
+		}
+		&[data-size='sm'] > .sf-button {
+			height: 22px;
+		}
+		&[data-size='sm'] > .sf-button.only-ic {
+			width: 22px;
+		}
+	}
+}
+.sf-still .sf-buttons > .sf-button {
+	transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+	.sf-buttons > .sf-button {
+		transition: none;
+	}
+}

@@ -8,23 +8,122 @@
 //! ([`crate::text::append`]). Wrapping is CSS; truncation and clamping are
 //! computed in [`fit`] from the element's width in cells, since CSS can only
 //! cut at the end of one line.
+//!
+//! Citations: `cite` picks how cited spans look (`.cite-chip`, `.cite-pill`,
+//! `.cite-note` on the element, `styles/cite.css`) and which part hosts the
+//! sources' hover card: a chip each, the pill, or the cited run. `sources`
+//! (on by default for `note`) appends `div.sf-cite-list`, the numbered
+//! sources, under an unfitted text.
 
 use stencil_term::Node;
-use stencil_ui::HasUi;
+use stencil_ui::{HasUi, NodeId};
 
 use crate::{
+	hovercard::Hover,
 	props::Props,
 	text::{self, Span, Truncate, Wrap},
 	view::{Cx, FitWhen, Mounted, Pass},
 };
 
+/// How cited spans look (`cite`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Look {
+	/// A numbered accent chip after the run, a card on hover.
+	#[default]
+	Chip,
+	/// The source's domain in a pill, `+N` for more.
+	Pill,
+	/// The run underlined with a superscript number.
+	Note,
+}
+
+impl Look {
+	/// The look `p` asks for; unknown values read as `Chip`.
+	fn of(p: Props<'_>) -> Self {
+		match p.str("cite") {
+			Some("pill") => Self::Pill,
+			Some("note") => Self::Note,
+			_ => Self::Chip,
+		}
+	}
+
+	/// The element's class.
+	const fn class(self) -> &'static str {
+		match self {
+			Self::Chip => "cite-chip",
+			Self::Pill => "cite-pill",
+			Self::Note => "cite-note",
+		}
+	}
+}
+
 /// What a text node shows.
 #[derive(Default)]
-struct Shown {
+struct TextState {
 	/// The node's full spans.
 	full:  Vec<Span>,
 	/// The spans in the DOM (cut or full).
 	shown: Vec<Span>,
+	/// The elements hosting citation cards.
+	hosts: Vec<NodeId>,
+	/// The citation look drawn.
+	look:  Look,
+	/// Whether the sources list is drawn.
+	list:  bool,
+}
+
+/// Draws `spans` into node `id`'s element `el`, the sources list under them
+/// when `list`, and hosts the citation cards by `look`.
+fn draw<A: HasUi>(
+	cx: &mut Cx<'_, A>,
+	id: &str,
+	el: NodeId,
+	spans: &[Span],
+	look: Look,
+	list: bool,
+	hosts: &mut Vec<NodeId>,
+) {
+	for host in hosts.drain(..) {
+		cx.st.hover.forget(host);
+	}
+	cx.ui.clear_children(el);
+	let cited = text::append_cited(cx.ui, el, spans);
+	if list {
+		text::append_sources(cx.ui, el, spans);
+	}
+	for c in cited {
+		match look {
+			Look::Chip => {
+				for (chip, cite) in c.chips {
+					cx.st.hover.host_cite(chip, id, std::slice::from_ref(&cite));
+					hosts.push(chip);
+				}
+			},
+			Look::Pill => {
+				cx.st.hover.host_cite(c.pill, id, &c.cites);
+				hosts.push(c.pill);
+			},
+			Look::Note => {
+				cx.st.hover.host_cite(c.el, id, &c.cites);
+				hosts.push(c.el);
+			},
+		}
+	}
+}
+
+/// Lets go of the card hosts among node `m`'s cited spans as it goes.
+pub(crate) fn unhost(hover: &mut Hover, m: &Mounted) {
+	if let Some(s) = m.get::<TextState>() {
+		for &host in &s.hosts {
+			hover.forget(host);
+		}
+	}
+}
+
+/// Whether `p` asks for the sources list: `sources`, by default on for the
+/// `note` look; never under fitting (the list would be cut with the text).
+fn lists(p: Props<'_>, look: Look) -> bool {
+	Fitting::of(p).is_none() && p.bool("sources").unwrap_or(look == Look::Note)
 }
 
 /// The fitting a text node asks for.
@@ -73,11 +172,25 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	cx.ui.toggle_class(el, "char", wrap == Wrap::Char);
 	cx.ui
 		.toggle_class(el, "prose", p.str("measure") == Some("prose"));
-	let s = m.state::<Shown>();
-	if pass.first || s.full != spans || s.shown != spans {
-		text::render(cx.ui, el, &spans);
-		s.shown.clone_from(&spans);
+	let look = Look::of(p);
+	// Only a text citing something carries a look class.
+	let cited = spans.iter().any(|s| !s.cite.is_empty());
+	for l in [Look::Chip, Look::Pill, Look::Note] {
+		cx.ui.toggle_class(el, l.class(), cited && l == look);
 	}
+	let list = lists(p, look);
+	let s = m.state::<TextState>();
+	// A change of look moves the card hosts; of `sources`, the list.
+	if pass.first || s.full != spans || s.shown != spans || s.look != look || s.list != list {
+		let mut hosts = std::mem::take(&mut s.hosts);
+		draw(cx, node.id(), el, &spans, look, list, &mut hosts);
+		let s = m.state::<TextState>();
+		s.hosts = hosts;
+		s.shown.clone_from(&spans);
+		s.look = look;
+		s.list = list;
+	}
+	let s = m.state::<TextState>();
 	s.full = spans;
 	m.fit = Fitting::of(p).map(|_| FitWhen { resize: true, ..FitWhen::default() });
 }
@@ -95,10 +208,15 @@ pub fn unfit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		return;
 	}
 	let el = m.el;
-	let s = m.state::<Shown>();
+	let p = Props(node.props());
+	let look = Look::of(p);
+	let s = m.state::<TextState>();
 	if s.shown != s.full {
-		text::render(cx.ui, el, &s.full);
-		s.shown.clone_from(&s.full);
+		let (full, mut hosts) = (s.full.clone(), std::mem::take(&mut s.hosts));
+		draw(cx, node.id(), el, &full, look, false, &mut hosts);
+		let s = m.state::<TextState>();
+		s.hosts = hosts;
+		s.shown = full;
 	}
 }
 
@@ -111,7 +229,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	};
 	let cell = cx.env.cell.0;
 	let el = m.el;
-	let s = m.state::<Shown>();
+	let s = m.state::<TextState>();
 	let stencil_ui::gfx::Size { w: width, h: _ } = cx.ui.client_size(el);
 	let cut = match (fitting.wrap, fitting.lines) {
 		(Wrap::None, _) | (_, Some(1)) => {
@@ -164,7 +282,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		(_, None) => s.full.clone(),
 	};
 	if cut != s.shown {
-		text::render(cx.ui, el, &cut);
+		let mut hosts = std::mem::take(&mut s.hosts);
+		draw(cx, node.id(), el, &cut, Look::of(p), false, &mut hosts);
+		let s = m.state::<TextState>();
+		s.hosts = hosts;
 		// A cut text shows its whole value as the tooltip (unless the program
 		// gave one).
 		if p.str("title").is_none() {

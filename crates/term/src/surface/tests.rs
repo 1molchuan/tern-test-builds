@@ -667,7 +667,7 @@ fn hello_is_answered_only_when_enabled_and_for_version_one() {
 			"font"
 		])
 	);
-	assert_eq!(reply["kinds"].as_array().map(Vec::len), Some(48));
+	assert_eq!(reply["kinds"].as_array().map(Vec::len), Some(74));
 }
 
 #[test]

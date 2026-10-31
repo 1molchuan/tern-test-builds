@@ -657,6 +657,7 @@ fn file_span(chars: &[char], found: &Found) -> Span {
 		s:    String::from("path"),
 		fx:   String::new(),
 		href: Some(href),
+		cite: Vec::new(),
 	}
 }
 

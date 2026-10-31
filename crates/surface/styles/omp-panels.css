@@ -274,14 +274,32 @@
 	gap: 10px;
 	min-width: 0;
 	--chart-c: var(--accent);
+	/* the colors further series take (line, area, donut) when they name no token */
+	--chart-2: var(--live);
+	--chart-3: var(--warn);
+	--chart-4: var(--ok);
+	--chart-5: var(--sf-info);
+	--chart-6: var(--bad);
+	/* past six: hues turned from the theme's own colors, so each stays apart in both themes */
+	--chart-7: oklch(from var(--warn) l c calc(h - 35));
+	--chart-8: oklch(from var(--live) l c calc(h + 45));
+	--chart-9: oklch(from var(--ok) l c calc(h - 55));
+	--chart-10: oklch(from var(--accent) calc(l - 0.12) calc(c * 0.7) calc(h + 25));
 	--cell: 11px;
 	--gap: 3px;
+	/* a line or area plot's height, a donut's diameter */
+	--ph: 112px;
+	--ring: 112px;
 	&[data-size='sm'] {
 		--cell: 8px;
 		--gap: 2px;
+		--ph: 60px;
+		--ring: 76px;
 	}
 	&[data-size='lg'] {
 		--cell: 13px;
+		--ph: 176px;
+		--ring: 152px;
 	}
 	.hm {
 		display: flex;
@@ -433,6 +451,401 @@
 		font: 11.5px/1.3 var(--mono);
 		color: var(--t3);
 		font-variant-numeric: tabular-nums;
+	}
+	.off {
+		display: none;
+	}
+
+	/* line and area: legend chips (several series), the plot over faint gridlines, x labels under
+	   it, the last value beside it; each series' parts carry its color in --sc */
+	.lg {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.lgi {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: 22px;
+		padding: 0 10px 0 8px;
+		border-radius: 999px;
+		background: rgb(from var(--sc) r g b / 12%);
+		font: 11.5px/22px var(--tv-font, var(--mono));
+		color: var(--t1);
+		white-space: nowrap;
+		animation: sf-chart-fade 0.32s var(--out) backwards;
+	}
+	.dot {
+		flex: none;
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: var(--sc);
+	}
+	.ln {
+		display: flex;
+		align-items: stretch;
+		gap: 12px;
+		min-width: 0;
+	}
+	.pc {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		flex: 1 1 auto;
+		min-width: 96px;
+	}
+	.plot {
+		position: relative;
+		height: var(--ph);
+	}
+	.gl,
+	.ov {
+		position: absolute;
+		inset: 0;
+	}
+	.gl {
+		pointer-events: none;
+	}
+	.g {
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: calc(var(--g) * 100%);
+		border-top: 1px dashed var(--l2);
+		&:first-child {
+			border-top: 1px solid var(--l3);
+		}
+	}
+	.sv {
+		position: absolute;
+		left: 0;
+		top: 0;
+		width: 100%;
+		height: 100%;
+		overflow: visible;
+		pointer-events: none;
+	}
+	.st {
+		fill: none;
+		stroke: var(--sc);
+		stroke-width: 1.75;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+		/* drawn on from the left, series after series */
+		animation: sf-chart-draw 0.9s var(--out) backwards;
+		animation-delay: calc(var(--i) * 90ms);
+	}
+	&[data-size='sm'] .st {
+		stroke-width: 1.5;
+	}
+	&[data-size='lg'] .st {
+		stroke-width: 2;
+	}
+	.fa {
+		animation: sf-chart-fade 0.6s var(--out) backwards;
+		animation-delay: calc(0.25s + var(--i) * 90ms);
+	}
+	/* a line's soft area, an area's fuller fill: the series color fading to the baseline */
+	.s0 {
+		stop-color: var(--sc);
+		stop-opacity: 0.18;
+	}
+	.s1 {
+		stop-color: var(--sc);
+		stop-opacity: 0;
+	}
+	&[data-kind='area'] {
+		.s0 {
+			stop-opacity: 0.36;
+		}
+		.s1 {
+			stop-opacity: 0.05;
+		}
+	}
+	/* each series' last point */
+	.end {
+		position: absolute;
+		left: calc(var(--x) * 100%);
+		bottom: calc(var(--v) * 100%);
+		width: 7px;
+		height: 7px;
+		translate: -50% 50%;
+		border-radius: 50%;
+		background: var(--sc);
+		box-shadow: 0 0 0 3px rgb(from var(--sc) r g b / 22%);
+		pointer-events: none;
+		animation: sf-chart-pop 0.36s var(--out) backwards;
+		animation-delay: calc(0.6s + var(--i) * 90ms);
+		&.off {
+			display: none;
+		}
+	}
+	/* a hover band per point: a hairline down the plot and a dot on every series, the values in
+	   its tooltip */
+	.col {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		left: calc(var(--x0) * 100%);
+		width: calc((var(--x1) - var(--x0)) * 100%);
+		&:hover {
+			.vl,
+			.pd {
+				opacity: 1;
+			}
+			.pd {
+				scale: 1;
+			}
+		}
+	}
+	.vl {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		left: calc(var(--px) * 100%);
+		border-left: 1px solid var(--l3);
+		opacity: 0;
+		transition: opacity 0.12s var(--ease);
+	}
+	.pd {
+		position: absolute;
+		left: calc(var(--px) * 100%);
+		bottom: calc(var(--v) * 100%);
+		width: 8px;
+		height: 8px;
+		translate: -50% 50%;
+		border-radius: 50%;
+		background: var(--sc);
+		box-shadow: 0 0 0 3px rgb(from var(--sc) r g b / 24%);
+		opacity: 0;
+		scale: 0.5;
+		transition:
+			opacity 0.12s var(--ease),
+			scale 0.18s var(--out);
+	}
+	.xl {
+		position: relative;
+		height: 14px;
+	}
+	.x {
+		position: absolute;
+		top: 0;
+		left: calc(var(--x) * 100%);
+		translate: -50% 0;
+		font: 11px/14px var(--sans);
+		color: var(--t3);
+		white-space: nowrap;
+		font-variant-numeric: tabular-nums;
+		&.s {
+			translate: 0 0;
+		}
+		&.e {
+			translate: -100% 0;
+		}
+	}
+	/* the last value, level with its dot (the x labels' row below keeps it in the plot's height) */
+	.sd {
+		display: flex;
+		flex-direction: column;
+		justify-content: flex-end;
+	}
+	.lv {
+		--lv-at: clamp(0px, calc(var(--v) * var(--ph) - 9px), calc(var(--ph) - 18px));
+		margin-bottom: calc(20px + var(--lv-at));
+		font: 500 12px/18px var(--tv-font, var(--mono));
+		color: var(--t1);
+		white-space: nowrap;
+		font-variant-numeric: tabular-nums;
+		animation: sf-chart-fade 0.36s var(--out) backwards;
+		animation-delay: 0.6s;
+		&.nx {
+			margin-bottom: var(--lv-at);
+		}
+	}
+
+	/* donut: the ring with the total in its middle and the caption under it, a legend list with
+	   values beside it, level with the ring's top so a long legend doesn't strand the ring */
+	.dn {
+		display: flex;
+		align-items: flex-start;
+		gap: 20px;
+		min-width: 0;
+	}
+	.fig {
+		flex: none;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 6px;
+	}
+	.ring {
+		position: relative;
+		flex: none;
+		width: var(--ring);
+		height: var(--ring);
+	}
+	.dv {
+		display: block;
+		width: 100%;
+		height: 100%;
+		overflow: visible;
+		animation: sf-chart-spin 0.7s var(--out) backwards;
+	}
+	.tr {
+		fill: none;
+		stroke: var(--l1);
+	}
+	.sg {
+		fill: none;
+		stroke: var(--sc);
+		transition: stroke-width 0.16s var(--ease);
+		animation: sf-chart-fade 0.5s var(--out) backwards;
+		animation-delay: calc(var(--i) * 60ms);
+		&:hover {
+			stroke-width: 15;
+		}
+		&.off {
+			display: none;
+		}
+	}
+	&[data-size='sm'] .sg:hover {
+		stroke-width: 17;
+	}
+	&[data-size='lg'] .sg:hover {
+		stroke-width: 13;
+	}
+	.dv.rd .sg {
+		stroke-linecap: round;
+	}
+	/* the hole: the ring's inner edge sits about 17% in; the total keeps clear of it */
+	.ctr {
+		position: absolute;
+		inset: 0 19%;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		pointer-events: none;
+	}
+	.tot {
+		max-width: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		font: 600 18px/22px var(--tv-font, var(--mono));
+		letter-spacing: -0.02em;
+		color: var(--t1);
+		white-space: nowrap;
+		font-variant-numeric: tabular-nums;
+	}
+	.cap {
+		max-width: calc(var(--ring) + 24px);
+		font: 12px/16px var(--sans);
+		color: var(--t3);
+		text-align: center;
+		text-wrap: balance;
+		&.off {
+			display: none;
+		}
+	}
+	&[data-size='sm'] {
+		.tot {
+			font-size: 12px;
+			line-height: 16px;
+			letter-spacing: -0.02em;
+		}
+		.cap {
+			font-size: 11.5px;
+			line-height: 14px;
+		}
+		.lr {
+			height: 22px;
+			.t {
+				font-size: 12.5px;
+			}
+			.v {
+				font-size: 11.5px;
+			}
+		}
+	}
+	&[data-size='lg'] {
+		.tot {
+			font-size: 24px;
+			line-height: 28px;
+		}
+		.cap {
+			font-size: 12.5px;
+			line-height: 16px;
+		}
+	}
+	.leg {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		flex: 1 1 auto;
+		min-width: 120px;
+		max-width: 260px;
+	}
+	.lr {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		height: 26px;
+		margin: 0 -8px;
+		padding: 0 8px;
+		border-radius: var(--r-chip);
+		transition: background 0.12s var(--ease);
+		animation: sf-chart-fade 0.32s var(--out) backwards;
+		animation-delay: calc(120ms + var(--i) * 50ms);
+		&:hover {
+			background: var(--l1);
+		}
+		.dot {
+			width: 8px;
+			height: 8px;
+		}
+		.t {
+			flex: 1 1 auto;
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+			font-size: 13px;
+			color: var(--t1);
+		}
+		.v {
+			font: 12px/16px var(--tv-font, var(--mono));
+			color: var(--t2);
+			font-variant-numeric: tabular-nums;
+		}
+	}
+}
+@keyframes sf-chart-draw {
+	from {
+		stroke-dasharray: 1 1;
+		stroke-dashoffset: 1;
+	}
+	to {
+		stroke-dasharray: 1 1;
+		stroke-dashoffset: 0;
+	}
+}
+@keyframes sf-chart-fade {
+	from {
+		opacity: 0;
+	}
+}
+@keyframes sf-chart-pop {
+	from {
+		opacity: 0;
+		scale: 0;
+	}
+}
+@keyframes sf-chart-spin {
+	from {
+		opacity: 0;
+		transform: rotate(-80deg) scale(0.9);
 	}
 }
 /* the HUD jobs segment's mini chart: 2px columns 1px apart (16 of them: 47px), as wide as its
@@ -4078,15 +4491,23 @@ html.inactive {
 .sf-still .sf-col[data-role^='omp.overlay.'],
 .sf-still .sf-overlay[data-role^='omp.overlay.'] .sf-ov-card,
 .sf-still .sf-chart .wk,
-.sf-still .sf-chart .b {
+.sf-still .sf-chart .b,
+.sf-still .sf-chart :is(.lgi, .st, .fa, .end, .lv, .dv, .sg, .lr) {
 	animation: none;
+}
+.sf-still .sf-chart :is(.pd, .vl, .sg, .lr) {
+	transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
 	.sf-col[data-role^='omp.overlay.'],
 	.sf-overlay[data-role^='omp.overlay.'] .sf-ov-card,
 	.sf-chart .wk,
-	.sf-chart .b {
+	.sf-chart .b,
+	.sf-chart :is(.lgi, .st, .fa, .end, .lv, .dv, .sg, .lr) {
 		animation: none !important;
+	}
+	.sf-chart :is(.pd, .vl, .sg, .lr) {
+		transition: none !important;
 	}
 	.sf-overlay[data-role='omp.overlay.fireworks']::before {
 		display: none;

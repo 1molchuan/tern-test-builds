@@ -193,6 +193,296 @@
 	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/22%);
 }
 
+/* ---------- input addons (kinds/editor.rs Addons): `variant: "field"` is kit's framed field
+   (.fld: a 30px well in a hairline ring, the accent ring while focused); inside it a leading
+   icon, a unit, a clear ×, keycaps; attached to its ring prefix/suffix wells, an eye, buttons
+   (default: hairline segments; others: an inset sm button) and a ⌃⌄ stepper. `.sf-in-act` parts
+   are pointer-only buttons. */
+.sf-input[data-variant='field'],
+.sf-editor[data-variant='field'] {
+	border-radius: var(--r-ctl);
+	background: var(--well);
+	box-shadow: inset 0 0 0 1px var(--l2);
+	&.focused {
+		background: var(--well);
+		box-shadow:
+			inset 0 0 0 1px rgb(from var(--accent) r g b/55%),
+			0 0 0 3px rgb(from var(--accent) r g b/13%);
+	}
+}
+.sf-input[data-variant='field'] {
+	height: 30px;
+	gap: 6px;
+	padding: 0 8px 0 10px;
+}
+/* in a sans region a field is the app's own (kit's 13px UI face), unless `mono` keeps the
+   terminal's face for a machine value (a URL, an id) */
+:where(.sf-sans) :is(.sf-input, .sf-editor)[data-variant='field']:not(.mono) {
+	--sf-lh: 18px;
+	font: 400 13px/18px var(--sans);
+	letter-spacing: -0.003em;
+}
+/* a framed field shows its caret only while it has the keys, as kit's does */
+:is(.sf-input, .sf-editor)[data-variant='field']:not(.focused) .sf-caret {
+	visibility: hidden;
+}
+.sf-input,
+.sf-editor {
+	.sf-in-ic,
+	.sf-in-unit,
+	.sf-in-x,
+	.sf-in-keys,
+	.sf-in-well,
+	.sf-in-end {
+		user-select: none;
+		-webkit-user-select: none;
+	}
+	/* inside the field */
+	.sf-in-ic {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 14px;
+		height: 14px;
+		color: var(--t3);
+		transition: color 0.15s var(--ease);
+		.ico {
+			width: 14px;
+			height: 14px;
+		}
+	}
+	&.focused .sf-in-ic {
+		color: var(--t2);
+	}
+	.sf-in-unit {
+		flex: none;
+		font: 12px var(--tv-font, var(--mono));
+		font-variant-numeric: tabular-nums;
+		letter-spacing: 0;
+		white-space: nowrap;
+		color: var(--t3);
+	}
+	/* clear: a filled circle with the field's paper for its ×, as a search field's */
+	.sf-in-x {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 16px;
+		height: 16px;
+		padding: 0;
+		border: none;
+		border-radius: 50%;
+		color: var(--card);
+		background: rgb(from var(--t1) r g b/28%);
+		cursor: default;
+		transition:
+			background-color 0.15s var(--ease),
+			transform 0.3s var(--ease);
+		.ico {
+			width: 10px;
+			height: 10px;
+			stroke-width: 2.2;
+		}
+		&:hover {
+			background: rgb(from var(--t1) r g b/46%);
+		}
+		&:active {
+			transform: scale(0.88);
+			transition-duration: 0s;
+		}
+	}
+	&:is(.empty, .readonly) .sf-in-x {
+		display: none;
+	}
+	/* keycaps: how to reach the field, so they leave once it has the keys or text */
+	.sf-in-keys {
+		margin-right: -2px;
+	}
+	&:is(.focused, :not(.empty)) .sf-in-keys {
+		display: none;
+	}
+	/* attached: wells and segments run to the ring */
+	.sf-in-well {
+		flex: none;
+		align-self: stretch;
+		display: flex;
+		align-items: center;
+		padding: 0 10px;
+		font: 12px var(--tv-font, var(--mono));
+		letter-spacing: 0;
+		white-space: nowrap;
+		color: var(--t3);
+		background: var(--l1);
+	}
+	.sf-in-pre {
+		margin-left: -8px;
+		box-shadow: inset -1px 0 0 var(--l2);
+	}
+	.sf-in-suf {
+		box-shadow: inset 1px 0 0 var(--l2);
+	}
+	.sf-in-end {
+		flex: none;
+		align-self: stretch;
+		display: flex;
+		align-items: stretch;
+		margin-right: -8px;
+	}
+	.sf-in-seg {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 5px;
+		min-width: 30px;
+		padding: 0 10px;
+		border: none;
+		font: 500 12.5px/1 var(--sans);
+		letter-spacing: -0.003em;
+		white-space: nowrap;
+		color: var(--t2);
+		background: transparent;
+		box-shadow: inset 1px 0 0 var(--l2);
+		cursor: default;
+		transition:
+			background-color 0.15s var(--ease),
+			color 0.15s var(--ease);
+		.ico {
+			width: 15px;
+			height: 15px;
+		}
+		&.only-ic {
+			width: 32px;
+			padding: 0;
+		}
+		&:hover {
+			color: var(--t1);
+			background: var(--l1);
+		}
+		&:active {
+			background: var(--l2);
+			transition-duration: 0s;
+		}
+		&.on {
+			color: var(--t1);
+		}
+		&:is(.disabled, .busy) {
+			opacity: 0.45;
+		}
+		&:is(.disabled, .busy):hover {
+			color: var(--t2);
+			background: transparent;
+		}
+	}
+	.sf-in-end > .sf-in-btn {
+		align-self: center;
+		margin: 0 3px;
+	}
+	.sf-in-end > .sf-in-btn + .sf-in-btn {
+		margin-left: 0;
+	}
+	/* stepper: ⌃ over ⌄ in one segment, each half a target */
+	.sf-in-step {
+		flex: none;
+		display: flex;
+		flex-direction: column;
+		width: 28px;
+		box-shadow: inset 1px 0 0 var(--l2);
+		> .sf-in-stepb {
+			flex: 1;
+			display: grid;
+			place-items: center;
+			min-height: 0;
+			margin-left: 1px;
+			padding: 0;
+			border: none;
+			color: var(--t3);
+			background: transparent;
+			cursor: default;
+			transition:
+				background-color 0.15s var(--ease),
+				color 0.15s var(--ease);
+			&:hover {
+				color: var(--t1);
+				background: var(--l1);
+			}
+			&:active {
+				background: var(--l2);
+				transition-duration: 0s;
+			}
+		}
+		.ico {
+			width: 12px;
+			height: 12px;
+			stroke-width: 1.8;
+		}
+	}
+	&.readonly .sf-in-step {
+		opacity: 0.45;
+		pointer-events: none;
+	}
+}
+/* in the field the attached parts stop a hairline short, so the ring runs around them */
+.sf-input[data-variant='field'] {
+	.sf-in-pre {
+		margin: 1px 0 1px -9px;
+		border-radius: 7px 0 0 7px;
+	}
+	.sf-in-end {
+		margin: 1px -7px 1px 0;
+	}
+	.sf-in-end > :is(.sf-in-seg, .sf-in-suf):last-child {
+		border-radius: 0 7px 7px 0;
+	}
+	.sf-in-step:last-child {
+		> .sf-in-stepb:first-child {
+			border-radius: 0 7px 0 0;
+		}
+		> .sf-in-stepb:last-child {
+			border-radius: 0 0 7px 0;
+		}
+	}
+}
+.sf-editor[data-variant='field'] .sf-in-btn {
+	height: 24px;
+}
+/* a secret's dots stand apart, as a password field's */
+.sf-input.secret:not(.revealed, .empty) .sf-ed-text {
+	letter-spacing: 0.2em;
+}
+/* an editor's buttons sit at its bottom right, its segments as quiet rounded icons */
+.sf-editor > .sf-in-end {
+	align-self: flex-end;
+	align-items: center;
+	gap: 2px;
+	margin: 0 -4px -2px 0;
+	.sf-in-seg {
+		height: 24px;
+		min-width: 24px;
+		padding: 0 8px;
+		border-radius: var(--r-chip);
+		box-shadow: none;
+		&.only-ic {
+			width: 24px;
+			padding: 0;
+		}
+	}
+	> .sf-in-btn {
+		margin: 0;
+	}
+}
+.sf-still :is(.sf-input, .sf-editor) :is(.sf-in-ic, .sf-in-x, .sf-in-seg, .sf-in-stepb) {
+	transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+	:is(.sf-input, .sf-editor) :is(.sf-in-ic, .sf-in-x, .sf-in-seg, .sf-in-stepb) {
+		transition: none;
+	}
+	:is(.sf-input, .sf-editor) .sf-in-x:active {
+		transform: none;
+	}
+}
+
 /* ---------- the composer drawing its Markdown (.markdown, not kit's prose .md; kinds/editor/markdown.rs): every source byte stays
    in the text; syntax away from the caret hides, near it shows dim; a bullet and a quote's `>` keep their
    width and draw as a dot and a bar */
@@ -551,6 +841,176 @@
 .sf-overlay.at-caret .sf-ov-body,
 .sf-overlay.at-node .sf-ov-body {
 	padding: 4px;
+}
+/* ---------- docked overlays (`side`, kinds/overlay.rs): full-height sheets on the right or left,
+   a drawer along the bottom with a grabber; `inset` floats them 8px off the edges as rounded
+   glass. `--ov-size` is the sheet's width or the drawer's height: the size class's, or the
+   fraction of the layer the card sets on itself */
+.sf-overlay.at-side {
+	--ov-size: 400px;
+	flex-direction: row;
+	align-items: stretch;
+	padding: 0;
+	overflow: hidden;
+	&.sz-sm {
+		--ov-size: 320px;
+	}
+	&.sz-lg {
+		--ov-size: 560px;
+	}
+	&.side-left {
+		justify-content: flex-start;
+	}
+	&.side-right {
+		justify-content: flex-end;
+	}
+	&.side-bottom {
+		--ov-size: 50%;
+		flex-direction: column;
+		justify-content: flex-end;
+		&.sz-sm {
+			--ov-size: 33%;
+		}
+		&.sz-lg {
+			--ov-size: 75%;
+		}
+	}
+	&.inset {
+		padding: 8px;
+	}
+	> .sf-ov-card {
+		flex: none;
+		width: var(--ov-size);
+		max-width: 100%;
+		max-height: 100%;
+		border-radius: 0;
+	}
+	/* the drawer's height is its flex basis (a definite size its body scrolls in, as a full
+	   sheet's `flex: 1` is), not `height`, which left its rows overflowing a short drawer */
+	&.side-bottom > .sf-ov-card {
+		flex-grow: 0;
+		flex-shrink: 0;
+		flex-basis: var(--ov-size);
+		width: auto;
+		min-height: 0;
+		padding-top: 10px;
+		border-radius: var(--r-panel) var(--r-panel) 0 0;
+	}
+	/* the grabber: says the drawer came up from the edge */
+	&.side-bottom > .sf-ov-card::before {
+		content: '';
+		position: absolute;
+		top: 6px;
+		left: 50%;
+		width: 36px;
+		height: 5px;
+		margin-left: -18px;
+		border-radius: 999px;
+		background: var(--l4);
+		pointer-events: none;
+		z-index: 21;
+	}
+	&.side-bottom .sf-ov-head {
+		min-height: 44px;
+	}
+	&.inset > .sf-ov-card {
+		border-radius: var(--r-panel);
+	}
+	/* flush: a hairline on the open edge and a soft shadow cast over the content; the rim's light
+	   would only trace the layer's own edges */
+	&:not(.inset) {
+		&.side-right > .sf-ov-card {
+			box-shadow:
+				-1px 0 0 var(--l2),
+				inset 1px 0 0 var(--glass-hi),
+				-24px 0 56px -32px rgba(0, 0, 0, 0.2);
+		}
+		&.side-left > .sf-ov-card {
+			box-shadow:
+				1px 0 0 var(--l2),
+				inset -1px 0 0 var(--glass-hi),
+				24px 0 56px -32px rgba(0, 0, 0, 0.2);
+		}
+		&.side-bottom > .sf-ov-card {
+			box-shadow:
+				0 -1px 0 var(--l2),
+				inset 0 1px 0 var(--glass-hi),
+				0 -20px 56px -32px rgba(0, 0, 0, 0.2);
+		}
+		&:is(.side-left, .side-right) > .sf-ov-card::after {
+			content: none;
+		}
+		[data-theme='dark'] & {
+			&.side-right > .sf-ov-card {
+				box-shadow:
+					-1px 0 0 var(--l2),
+					inset 1px 0 0 var(--glass-hi),
+					-32px 0 72px -28px rgba(0, 0, 0, 0.72);
+			}
+			&.side-left > .sf-ov-card {
+				box-shadow:
+					1px 0 0 var(--l2),
+					inset -1px 0 0 var(--glass-hi),
+					32px 0 72px -28px rgba(0, 0, 0, 0.72);
+			}
+			&.side-bottom > .sf-ov-card {
+				box-shadow:
+					0 -1px 0 var(--l2),
+					inset 0 1px 0 var(--glass-hi),
+					0 -24px 72px -24px rgba(0, 0, 0, 0.72);
+			}
+		}
+	}
+}
+/* docked cards slide in from their edge (zero specificity past the card's own class, so
+   `.sf-still` and reduced motion still stop them) */
+:where(.sf-overlay.at-side.side-right) > .sf-ov-card {
+	animation: sf-sheet-r 0.32s var(--out);
+}
+:where(.sf-overlay.at-side.side-left) > .sf-ov-card {
+	animation: sf-sheet-l 0.32s var(--out);
+}
+:where(.sf-overlay.at-side.side-bottom) > .sf-ov-card {
+	animation: sf-sheet-b 0.32s var(--out);
+}
+:where(.sf-overlay.at-side.inset.side-right) > .sf-ov-card {
+	animation-name: sf-sheet-ri;
+}
+:where(.sf-overlay.at-side.inset.side-left) > .sf-ov-card {
+	animation-name: sf-sheet-li;
+}
+:where(.sf-overlay.at-side.inset.side-bottom) > .sf-ov-card {
+	animation-name: sf-sheet-bi;
+}
+@keyframes sf-sheet-r {
+	from {
+		transform: translateX(100%);
+	}
+}
+@keyframes sf-sheet-l {
+	from {
+		transform: translateX(-100%);
+	}
+}
+@keyframes sf-sheet-b {
+	from {
+		transform: translateY(100%);
+	}
+}
+@keyframes sf-sheet-ri {
+	from {
+		transform: translateX(100%) translateX(8px);
+	}
+}
+@keyframes sf-sheet-li {
+	from {
+		transform: translateX(-100%) translateX(-8px);
+	}
+}
+@keyframes sf-sheet-bi {
+	from {
+		transform: translateY(100%) translateY(8px);
+	}
 }
 /* ---------- hover cards (the `hovercard` prop, hovercard.rs): a small glass card beside its node
    while the pointer rests there; the view sets left/top (and a max-height when short of room) */

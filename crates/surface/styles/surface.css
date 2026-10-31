@@ -545,6 +545,132 @@ mark.sf-mark {
 	font-family: var(--sans);
 	letter-spacing: -0.003em;
 }
+/* rule additions: icon/time in the line, `note` rows, `pin` on a rail */
+.sf-rule {
+	.sf-rule-label {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+	}
+	.sf-rule-ic {
+		flex: none;
+		width: 13px;
+		height: 13px;
+		color: var(--t3);
+	}
+	&[data-tone] .sf-rule-ic {
+		color: var(--tc);
+	}
+	.sf-rule-time {
+		font-variant-numeric: tabular-nums;
+		color: var(--t4);
+	}
+	&.v-note .sf-rule-time,
+	.sf-rule-pill .sf-rule-time {
+		font-family: var(--tv-font, var(--mono));
+		font-size: 11px;
+	}
+	.sf-rule-end {
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		gap: 4px;
+	}
+	&.v-note,
+	&.v-pin {
+		gap: 8px;
+		height: auto;
+		min-height: var(--sf-lh);
+		font-size: 12.5px;
+	}
+	&.v-note::before,
+	&.v-note::after,
+	&.v-pin::after {
+		display: none;
+	}
+	&.v-note {
+		padding: 3px 2px;
+		color: var(--t3);
+		.sf-rule-label {
+			display: block;
+			flex: 1;
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		.sf-rule-ic {
+			width: 14px;
+			height: 14px;
+		}
+	}
+	&.v-note.framed {
+		min-height: 36px;
+		padding: 4px 6px 4px 12px;
+		border-radius: var(--r-ctl);
+		background: var(--card);
+		box-shadow:
+			inset 0 0 0 1px var(--l2),
+			0 1px 2px rgba(0, 0, 0, 0.03);
+		color: var(--t1);
+		.sf-rule-ic {
+			color: var(--accent);
+		}
+	}
+	&.v-note.framed[data-tone] .sf-rule-ic {
+		color: var(--tc);
+	}
+	&.v-pin {
+		position: relative;
+		padding: 4px 0;
+		&::before {
+			position: absolute;
+			top: 0;
+			bottom: 0;
+			left: 14px;
+			flex: none;
+			width: 1.5px;
+			height: auto;
+			border-radius: 1px;
+			background: var(--l2);
+		}
+	}
+	.sf-rule-pill {
+		--pc: var(--accent);
+		position: relative;
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		gap: 6px;
+		max-width: 70%;
+		height: 26px;
+		padding: 0 10px 0 9px;
+		border-radius: 13px;
+		background: light-dark(
+			color-mix(in srgb, var(--pc) 7%, var(--card)),
+			color-mix(in srgb, var(--pc) 14%, var(--card))
+		);
+		box-shadow: inset 0 0 0 1px rgb(from var(--pc) r g b/38%);
+		color: var(--pc);
+		.sf-rule-ic {
+			color: inherit;
+		}
+		.sf-rule-label {
+			display: block;
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+			font-weight: 500;
+		}
+		.sf-rule-time {
+			color: rgb(from var(--pc) r g b/72%);
+		}
+	}
+	&[data-tone] .sf-rule-pill {
+		--pc: var(--tc);
+	}
+}
 
 /* card: hairline ring tinted by tone, header row, body */
 .sf-card {

@@ -23,6 +23,14 @@ versions (`src/changelog.rs`).
 
 #### Plugins
 
+- **Form controls**: `select` (searchable too), `switch`, `slider` for a value or a range, `otp` for one-time codes, `calendar` and `date`, labelled `field` rows, and `input` fields with an icon, a keycap, a clear button, prefix and suffix wells, a stepper or buttons of their own; each element offers several looks through `variant`; all four SDKs
+- **Menus and navigation**: `menu` buttons with icons, shortcut keys, checks, radio groups and submenus (right-click `actions.menu` entries take the same rows), a `menubar`, `nav` links, a `breadcrumb` trail and a `pager`; all four SDKs
+- **Chat views**: `message` rows and bubbles with reactions, `attachment` chips and tiles with upload progress, `avatar` and stacked `avatars`, `trace` for an agent's steps and sources, `stacktrace`, `suggestions` to send with one click, and `questions` for a questionnaire answered in steps; all four SDKs
+- **Layout**: `split` panes you resize by dragging, `scroll` areas that stay pinned to new content, a `carousel`, `buttons` groups (joined, split or a toolbar), `empty` states and `skeleton` placeholders; all four SDKs
+- **Charts and tables**: `chart` draws lines, areas, several series and donuts; tables sort by a column's header and pick several rows, with a bar for what to do with them; all four SDKs
+- Overlays dock to an edge of the view as side sheets and bottom drawers, and rules draw notes and checkpoint pins; all four SDKs
+- Cited text: numbered chips, source pills or footnotes after the words a source backs, each opening a card with the source on hover; all four SDKs
+- Tool calls can wait for approval, with Allow, Always and Deny or a choice of how long the approval holds; all four SDKs
 - **Richer `code` elements**: shade lines by a score (`heat` on marks), fold runs of lines into one row that opens in place and can carry its own hover card (`folds`), draw a stacked score bar in the gutter (`bar`), show an overview strip of the whole text that scrolls it (`overview`), and number lines picked out of a file by their own line numbers with a … where they skip (`nums`); all four SDKs
 - **Buttons**: a `button` element in Tern's own look, with primary, quiet and danger variants, a small size for rows, keycaps for its shortcut, and busy, disabled and toggled states; all four SDKs
 - **Interactive tables**: table rows you select and double-click, a right-click menu per row, and cells with status dots, icons, badges, sparklines and small buttons; all four SDKs

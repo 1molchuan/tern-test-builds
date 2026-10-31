@@ -1,0 +1,219 @@
+/* switch: kit's switch (`.pf-sw`) in three looks; see kinds/switch.rs */
+.sf-switch {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	max-width: 100%;
+	cursor: default;
+	user-select: none;
+	color: var(--t1);
+
+	/* a labeled switch fills its row: label left, control right */
+	&.row {
+		display: flex;
+		min-height: 30px;
+	}
+
+	.sf-switch-text {
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+		min-width: 0;
+		flex: 1;
+	}
+	.sf-switch-label {
+		color: var(--t1);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.sf-switch-hint {
+		font-size: 0.88em;
+		color: var(--t3);
+		overflow-wrap: anywhere;
+	}
+
+	/* kit's track: knob white in both themes, the accent when on */
+	.sf-switch-track {
+		position: relative;
+		width: 36px;
+		height: 22px;
+		flex: none;
+		border-radius: 999px;
+		background: light-dark(var(--l3), rgb(255 255 255 / 13%));
+		box-shadow: inset 0 0 0 1px var(--l1);
+		transition:
+			background 0.25s var(--out),
+			box-shadow 0.15s var(--ease);
+	}
+	.sf-switch-knob {
+		position: absolute;
+		top: 2px;
+		left: 2px;
+		width: 18px;
+		height: 18px;
+		border-radius: 50%;
+		background: white;
+		box-shadow:
+			0 1px 3px rgb(0 0 0 / 25%),
+			0 0 0 0.5px rgb(0 0 0 / 6%);
+		transition:
+			left 0.32s var(--out),
+			width 0.16s var(--ease);
+	}
+	&:hover .sf-switch-track {
+		box-shadow: inset 0 0 0 1px var(--l2);
+	}
+	/* press: the knob stretches toward where it goes, as iOS does */
+	&:active .sf-switch-knob {
+		width: 22px;
+	}
+	&.on {
+		.sf-switch-track {
+			background: var(--accent);
+			box-shadow: inset 0 0 0 1px rgb(0 0 0 / 4%);
+		}
+		.sf-switch-knob {
+			left: 16px;
+		}
+		&:active .sf-switch-knob {
+			left: 12px;
+		}
+	}
+
+	/* B: compact, label right, for dense lists */
+	&[data-variant='compact'] {
+		gap: 8px;
+		&.row {
+			display: inline-flex;
+			min-height: 22px;
+		}
+		.sf-switch-text {
+			flex: 0 1 auto;
+		}
+		.sf-switch-track {
+			width: 26px;
+			height: 15px;
+		}
+		.sf-switch-knob {
+			top: 1.5px;
+			left: 1.5px;
+			width: 12px;
+			height: 12px;
+			box-shadow:
+				0 0.5px 2px rgb(0 0 0 / 25%),
+				0 0 0 0.5px rgb(0 0 0 / 6%);
+		}
+		&:active .sf-switch-knob {
+			width: 15px;
+		}
+		&.on {
+			.sf-switch-knob {
+				left: 12.5px;
+			}
+			&:active .sf-switch-knob {
+				left: 9.5px;
+			}
+		}
+	}
+
+	/* C: two-state segment, Off | On */
+	.sf-switch-seg {
+		position: relative;
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		flex: none;
+		height: 28px;
+		padding: 2px;
+		border-radius: var(--r-ctl);
+		background: var(--l1);
+		box-shadow: inset 0 0 0 1px var(--l1);
+	}
+	.sf-switch-opt {
+		position: relative;
+		display: grid;
+		place-items: center;
+		min-width: 44px;
+		padding: 0 12px;
+		border-radius: 6px;
+		font-weight: 500;
+		color: var(--t3);
+		white-space: nowrap;
+		transition: color 0.2s var(--ease);
+		&:hover {
+			color: var(--t2);
+		}
+	}
+	.sf-switch-thumb {
+		position: absolute;
+		top: 2px;
+		bottom: 2px;
+		left: 2px;
+		width: calc(50% - 2px);
+		border-radius: 6px;
+		background: light-dark(var(--card), rgb(255 255 255 / 14%));
+		box-shadow:
+			0 1px 2px rgb(0 0 0 / 8%),
+			0 0 0 1px var(--l2);
+		transition:
+			left 0.32s var(--out),
+			background 0.2s var(--ease),
+			box-shadow 0.2s var(--ease);
+	}
+	&:not(.on) .sf-switch-opt.off {
+		color: var(--t1);
+	}
+	&.on {
+		.sf-switch-thumb {
+			left: 50%;
+			background: rgb(from var(--accent) r g b / 16%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 22%);
+		}
+		.sf-switch-opt.on {
+			color: var(--accent);
+		}
+	}
+
+	&.disabled {
+		opacity: 0.45;
+		.sf-switch-knob {
+			transition: none;
+		}
+		&:active .sf-switch-knob {
+			width: 18px;
+		}
+		&[data-variant='compact']:active .sf-switch-knob {
+			width: 12px;
+		}
+		&.on:active .sf-switch-knob {
+			left: 16px;
+		}
+		&[data-variant='compact'].on:active .sf-switch-knob {
+			left: 12.5px;
+		}
+		.sf-switch-opt:hover {
+			color: var(--t3);
+		}
+	}
+}
+
+.sf-still .sf-switch,
+.sf-paused .sf-switch {
+	.sf-switch-track,
+	.sf-switch-knob,
+	.sf-switch-thumb,
+	.sf-switch-opt {
+		transition: none;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.sf-switch {
+		.sf-switch-track,
+		.sf-switch-knob,
+		.sf-switch-thumb,
+		.sf-switch-opt {
+			transition: none;
+		}
+	}
+}

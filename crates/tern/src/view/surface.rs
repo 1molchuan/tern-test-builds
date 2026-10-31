@@ -260,8 +260,8 @@ pub enum Ask {
 		x:     f32,
 		/// Viewport y.
 		y:     f32,
-		/// (action, label).
-		items: Vec<(String, String)>,
+		/// The entries.
+		items: Vec<stencil_surface::view::MenuItem>,
 	},
 	/// Put this on the clipboard.
 	Copy(String),
@@ -717,15 +717,9 @@ impl Views {
 					out @ (Output::Media { .. } | Output::Unmedia { .. }) => {
 						asks.extend(media_ask(pane, m.key, out));
 					},
-					Output::Menu { node, item, x, y, items } => asks.push(Ask::Menu {
-						pane,
-						key: m.key,
-						node,
-						item,
-						x,
-						y,
-						items: items.into_iter().map(|i| (i.act, i.label)).collect(),
-					}),
+					Output::Menu { node, item, x, y, items } => {
+						asks.push(Ask::Menu { pane, key: m.key, node, item, x, y, items });
+					},
 				}
 			}
 		}
@@ -1273,22 +1267,86 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 			Ask::Unmedia { pane, key, node } => surface_media::unmount(app, pane, key, node),
 			Ask::Gone { pane, key } => surface_media::forget(app, pane, key),
 			Ask::Menu { pane, key, node, item, x, y, items } => {
-				let items = items
-					.into_iter()
-					.map(|(act, label)| {
-						let (node, item) = (node.clone(), item.clone());
-						stencil_kit::MenuItem::new(label).on_click(move |app: &mut Tern| {
-							if let Some((_, views)) = app.stage.surfaces_mut(pane) {
-								views.menu_chosen(key, &node, item.as_deref(), &act);
-							}
-							app.render();
-						})
-					})
-					.collect();
+				let items = kit_menu(pane, key, &node, item.as_deref(), items);
 				menus::open_at(app, x, y, items);
 			},
 		}
 	}
+}
+
+/// Kit menu items for a surface node's context-menu `items`: icons, keycaps,
+/// checks, radios, disabled and danger rows, separators, titles and
+/// submenus; a detail line is the row's tooltip. Choosing one answers
+/// [`stencil_surface::View::menu_chosen`] for node `node` (row `item`).
+fn kit_menu(
+	pane: u64,
+	key: SurfaceId,
+	node: &str,
+	item: Option<&str>,
+	items: Vec<stencil_surface::view::MenuItem>,
+) -> Vec<stencil_kit::MenuItem<Tern>> {
+	use stencil_surface::view::MenuRow;
+	items
+		.into_iter()
+		.map(|entry| match entry.row {
+			MenuRow::Separator => stencil_kit::MenuItem::separator(),
+			MenuRow::Header => stencil_kit::MenuItem::section(entry.label),
+			MenuRow::Item if !entry.items.is_empty() => {
+				let sub = kit_menu(pane, key, node, item, entry.items);
+				let mut row =
+					stencil_kit::MenuItem::submenu(entry.label, sub).disabled(entry.disabled.is_some());
+				if let Some(icon) = entry
+					.icon
+					.as_deref()
+					.and_then(stencil_surface::icons::named)
+				{
+					row = row.lead(icon);
+				}
+				row
+			},
+			MenuRow::Item => {
+				let (node, item, act) = (node.to_owned(), item.map(str::to_owned), entry.act);
+				let mut row = stencil_kit::MenuItem::new(entry.label)
+					.disabled(entry.disabled.is_some())
+					.on_click(move |app: &mut Tern| {
+						if let Some((_, views)) = app.stage.surfaces_mut(pane) {
+							views.menu_chosen(key, &node, item.as_deref(), &act);
+						}
+						app.render();
+					});
+				if let Some(icon) = entry
+					.icon
+					.as_deref()
+					.and_then(stencil_surface::icons::named)
+				{
+					row = row.lead(icon);
+				}
+				if !entry.keys.is_empty() {
+					let caps: Vec<String> = entry
+						.keys
+						.iter()
+						.map(|k| stencil_surface::kinds::chips::keycap(k))
+						.collect();
+					row = row.sub(caps.concat());
+				}
+				if let Some(on) = entry.checked {
+					row = if entry.radio.is_some() {
+						row.radio(on)
+					} else {
+						row.checked(on)
+					};
+				}
+				if entry.danger {
+					row = row.danger();
+				}
+				match (entry.disabled.filter(|r| !r.is_empty()), entry.detail) {
+					(Some(reason), _) => row.title(reason),
+					(None, Some(detail)) => row.title(detail),
+					(None, None) => row,
+				}
+			},
+		})
+		.collect()
 }
 
 /// Mounts views of pane `pane`'s surfaces into its grid's mirror `mirror` (a

@@ -25,8 +25,14 @@ use stencil_ui::{HasUi, NodeId, Tag, Ui};
 
 use crate::view::{Cx, Mounted, Pass};
 
+pub mod attachment;
+pub mod avatar;
 pub mod block;
+pub mod breadcrumb;
 pub mod button;
+pub mod buttons;
+pub mod calendar;
+pub mod carousel;
 pub mod chart;
 pub mod chips;
 pub mod chrome;
@@ -37,21 +43,39 @@ pub mod editing;
 pub mod editor;
 pub mod effort;
 pub mod el;
+pub mod empty;
+pub mod field;
 pub mod json;
 pub mod layout;
 pub mod list;
 pub mod md;
 pub mod media;
+pub mod menu;
+pub mod menubar;
+pub mod message;
 pub mod meter;
 pub mod motion;
+pub mod nav;
+pub mod otp;
 pub mod overlay;
+pub mod pager;
 pub mod picker;
 pub mod prefs;
+pub mod questions;
 pub mod run;
+pub mod scroll;
+pub mod select;
+pub mod skeleton;
+pub mod slider;
+pub mod split;
+pub mod stacktrace;
 pub mod stats;
+pub mod suggestions;
+pub mod switch;
 pub mod term;
 pub mod text;
 pub mod tool;
+pub mod trace;
 pub mod viewer;
 pub mod work;
 
@@ -77,9 +101,18 @@ pub fn children(node: &Node) -> Children {
 		Kind::Seg => Children::Slot,
 		// An image's children are drawn over its picture.
 		Kind::Image => Children::Slot,
+		// An empty state's children are its actions.
+		Kind::Empty => Children::Slot,
+		// A field's children are its control(s).
+		Kind::Field => Children::Slot,
+		// A message puts its `avatar` child in the avatar slot, the rest in
+		// its body.
+		Kind::Message => Children::Own,
 		// Cards and sections put their `head` child in the header row (a
 		// card its `end` child too).
 		Kind::Card | Kind::Section | Kind::List | Kind::Status => Children::Own,
+		// A rule puts its `end` child (a Restore button) after its label.
+		Kind::Rule => Children::Own,
 		// Overlays put their `end` child in the head and `foot` in the footer.
 		Kind::Overlay => Children::Own,
 		// Preview children go where their role says.
@@ -88,6 +121,18 @@ pub fn children(node: &Node) -> Children {
 		Kind::Tool | Kind::Agent => Children::Own,
 		// A command block shows its native view or its raw output.
 		Kind::Block => Children::Own,
+		// A questionnaire places its questions' `other` inputs.
+		Kind::Questions => Children::Own,
+		// A scroll area's children scroll, in order, inside it.
+		Kind::Scroll => Children::Slot,
+		// A button group's children are its buttons.
+		Kind::Buttons => Children::Slot,
+		// A carousel's children are its slides, one shown at a time.
+		Kind::Carousel => Children::Own,
+		// A trace places children keyed to a line under it, the rest as its body.
+		Kind::Trace => Children::Own,
+		// A split's children are its panes, each in a frame with handles between.
+		Kind::Split => Children::Own,
 		_ => Children::None,
 	}
 }
@@ -142,6 +187,30 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		Kind::Checklist | Kind::Agent => work::render(cx, node, m, pass),
 		Kind::Block => block::render(cx, node, m, pass),
 		Kind::El => el::render(cx, node, m, pass),
+		Kind::Attachment => attachment::render(cx, node, m, pass),
+		Kind::Avatar | Kind::Avatars => avatar::render(cx, node, m, pass),
+		Kind::Breadcrumb => breadcrumb::render(cx, node, m, pass),
+		Kind::Buttons => buttons::render(cx, node, m, pass),
+		Kind::Calendar | Kind::Date => calendar::render(cx, node, m, pass),
+		Kind::Carousel => carousel::render(cx, node, m, pass),
+		Kind::Empty => empty::render(cx, node, m, pass),
+		Kind::Field => field::render(cx, node, m, pass),
+		Kind::Menu => menu::render(cx, node, m, pass),
+		Kind::Menubar => menubar::render(cx, node, m, pass),
+		Kind::Message => message::render(cx, node, m, pass),
+		Kind::Nav => nav::render(cx, node, m, pass),
+		Kind::Otp => otp::render(cx, node, m, pass),
+		Kind::Pager => pager::render(cx, node, m, pass),
+		Kind::Questions => questions::render(cx, node, m, pass),
+		Kind::Scroll => scroll::render(cx, node, m, pass),
+		Kind::Select => select::render(cx, node, m, pass),
+		Kind::Skeleton => skeleton::render(cx, node, m, pass),
+		Kind::Slider => slider::render(cx, node, m, pass),
+		Kind::Split => split::render(cx, node, m, pass),
+		Kind::Stacktrace => stacktrace::render(cx, node, m, pass),
+		Kind::Suggestions => suggestions::render(cx, node, m, pass),
+		Kind::Switch => switch::render(cx, node, m, pass),
+		Kind::Trace => trace::render(cx, node, m, pass),
 	}
 }
 
@@ -161,6 +230,7 @@ pub fn unfit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	match node.kind() {
 		Kind::Text => text::unfit(cx, node, m),
 		Kind::Status => chrome::unfit(cx, m),
+		Kind::Breadcrumb => breadcrumb::unfit(cx, m),
 		_ => {},
 	}
 }
@@ -182,6 +252,11 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		Kind::Prefs => prefs::fit(cx, node, m),
 		Kind::Tool => tool::fit(cx, node, m),
 		Kind::Checklist => work::fit(cx, node, m),
+		Kind::Chart => chart::fit(cx, m),
+		Kind::Breadcrumb => breadcrumb::fit(cx, m),
+		Kind::Nav => nav::fit(cx, node, m),
+		Kind::Skeleton => skeleton::fit(cx, node, m),
+		Kind::Select => select::fit(cx, node, m),
 		_ => {},
 	}
 }
@@ -195,6 +270,8 @@ pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		Kind::Code => code::fit(cx, node, m),
 		Kind::List => list::fit(cx, node, m),
 		Kind::Md => run::settle(cx, node.id()),
+		// A scroll area pins to its end and redraws its bar and counts.
+		Kind::Scroll => scroll::settle(cx, m),
 		_ => {},
 	}
 }
@@ -236,10 +313,15 @@ pub fn unmount<A: 'static>(
 			keep_highlight(m);
 		},
 		Kind::Diff => keep_highlight(m),
+		Kind::Text => text::unhost(&mut st.hover, m),
 		Kind::Md => md::unmount(ui, st, id, m),
 		Kind::Image => media::unmount(ui, st, m),
 		Kind::Media => viewer::unmount(&mut st.out, m),
 		Kind::Picker => picker::unmount(st, m),
+		Kind::Attachment => attachment::unmount(ui, st, m),
+		Kind::Carousel => carousel::unmount(ui, st, m),
+		Kind::Avatar | Kind::Avatars => avatar::unmount(ui, st, id, m),
+		Kind::Trace => trace::unmount(st, m),
 		_ => {},
 	}
 }

@@ -7,7 +7,9 @@
 //! a card of its own ([`stencil_term::Node::part_card`]: a `code` fold row's,
 //! part `folds.{i}`), registered by the kind that draws it
 //! ([`Hover::host_part`]); a part host inside a node host wins while the
-//! pointer is over it, being the nearer one.
+//! pointer is over it, being the nearer one. A cited span's run or marker
+//! hosts a card drawn from its sources rather than a node
+//! ([`Hover::host_cite`], [`crate::text::cite_card`]).
 //!
 //! [`View::tick`](crate::View::tick) follows the hovered element
 //! ([`InputState::hovered`]) and times it like a tooltip, a little quicker:
@@ -110,6 +112,9 @@ struct Host {
 	/// The node's part (`folds.2`) whose card it is, or `None` for the
 	/// node's own.
 	part: Option<String>,
+	/// The sources of a cited span ([`Hover::host_cite`]): the card shows
+	/// them instead of a node.
+	cite: Vec<crate::text::Cite>,
 }
 
 /// A drawn card.
@@ -158,7 +163,7 @@ impl Hover {
 		{
 			self
 				.hosts
-				.insert(el, Host { id: id.to_owned(), part: None });
+				.insert(el, Host { id: id.to_owned(), part: None, cite: Vec::new() });
 		}
 	}
 
@@ -172,10 +177,23 @@ impl Hover {
 			.get(&el)
 			.is_none_or(|h| h.id != id || h.part.as_deref() != Some(part))
 		{
-			self
-				.hosts
-				.insert(el, Host { id: id.to_owned(), part: Some(part.to_owned()) });
+			self.hosts.insert(el, Host {
+				id:   id.to_owned(),
+				part: Some(part.to_owned()),
+				cite: Vec::new(),
+			});
 		}
+	}
+
+	/// Makes element `el`, a cited span (or its marker) of drawn node `id`,
+	/// the host of a card showing `cites` ([`crate::text::cite_card`]). Its
+	/// kind [`Hover::forget`]s it as the span is redrawn.
+	pub(crate) fn host_cite(&mut self, el: NodeId, id: &str, cites: &[crate::text::Cite]) {
+		self.hosts.insert(el, Host {
+			id:   id.to_owned(),
+			part: Some("cite".to_owned()),
+			cite: cites.to_vec(),
+		});
 	}
 
 	/// Forgets host element `el`, dropped with its node or part.
@@ -262,10 +280,11 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		let host = cx.st.hover.hosts.get(&el)?;
 		let node = doc.get(&host.id)?;
 		let root = match &host.part {
-			Some(part) => node.part_card(part)?,
-			None => node.card()?,
+			_ if !host.cite.is_empty() => None,
+			Some(part) => Some(node.part_card(part)?.to_owned()),
+			None => Some(node.card()?.to_owned()),
 		};
-		Some((el, host.clone(), root.to_owned()))
+		Some((el, host.clone(), root))
 	});
 	let mut changed = false;
 	let stale = cx.st.hover.card.as_ref().is_some_and(|card| {
@@ -301,10 +320,17 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 			None
 		};
 		ui.set_attr(host_el, "title", String::new());
+		if !host.cite.is_empty() {
+			crate::text::cite_card(ui, el, &host.cite);
+		}
 		cx.st.hover.card =
 			Some(Card { host, host_el, title, el, root: None, style: InlineStyle::new() });
 		changed = true;
 	}
+	let Some(root) = root else {
+		// A cited span's card, drawn whole as it opened.
+		return changed;
+	};
 	let card = cx.st.hover.card.as_mut().expect("drawn above");
 	let el = card.el;
 	if let Some(old) = card.root.take_if(|r| *r != root) {

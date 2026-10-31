@@ -21,6 +21,15 @@
 //! editor's buffer, markdown prose) becomes such an `icon` span too
 //! ([`icon_runs`]): drawn inline, a Nerd glyph is wider than its advance and
 //! covers the space after it.
+//!
+//! A span with `cite` (one source or several) is `span.sf-cite[data-href]`:
+//! its text in `span.run`, then `span.mk` with every look's marker (numbered
+//! chips `span.n`, the domain `span.pill`, and `span.cp`, the `[1]` a copy
+//! keeps, selectable but unseen); the sheet of the `text` kind's `cite` look
+//! shows one ([`append_cited`]). Sources are numbered per text by first
+//! appearance of their `href`, an explicit `n` winning ([`sources`]).
+
+use std::fmt::Write as _;
 
 use serde_json::Value;
 use stencil_textbuf::segment;
@@ -42,6 +51,139 @@ pub struct Span {
 	pub fx:   String,
 	/// Link target.
 	pub href: Option<String>,
+	/// The sources the span cites (`cite`: one object or an array).
+	pub cite: Vec<Cite>,
+}
+
+/// A source a span cites (`TspCite`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Cite {
+	/// The number the program gives it; numbered by appearance without.
+	pub n:       Option<u32>,
+	/// The source's title.
+	pub title:   String,
+	/// Where it is.
+	pub href:    String,
+	/// Its site's name; the `href`'s host without.
+	pub site:    Option<String>,
+	/// A quote from it.
+	pub snippet: Option<String>,
+}
+
+impl Cite {
+	/// Parses one `cite` object; `None` without an `href`.
+	fn parse(value: &Value) -> Option<Self> {
+		let o = value.as_object()?;
+		let s = |k: &str| o.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
+		Some(Self {
+			n:       o
+				.get("n")
+				.and_then(Value::as_u64)
+				.and_then(|n| u32::try_from(n).ok())
+				.filter(|&n| n > 0),
+			title:   s("title").unwrap_or_default().to_owned(),
+			href:    s("href")?.to_owned(),
+			site:    s("site").map(str::to_owned),
+			snippet: s("snippet").map(str::to_owned),
+		})
+	}
+
+	/// Parses a span's `cite`: an object or an array of them.
+	fn parse_all(value: Option<&Value>) -> Vec<Self> {
+		match value {
+			Some(Value::Array(items)) => items.iter().filter_map(Self::parse).collect(),
+			Some(v) => Self::parse(v).into_iter().collect(),
+			None => Vec::new(),
+		}
+	}
+
+	/// The site's name: `site`, else the `href`'s host (`www.` dropped).
+	pub fn site(&self) -> &str {
+		self.site.as_deref().unwrap_or_else(|| host(&self.href))
+	}
+
+	/// The `href` without its scheme or a trailing `/`.
+	pub fn url(&self) -> &str {
+		let rest = self
+			.href
+			.split_once("://")
+			.map_or(self.href.as_str(), |(_, r)| r);
+		let rest = rest.strip_prefix("www.").unwrap_or(rest);
+		rest.strip_suffix('/').unwrap_or(rest)
+	}
+
+	/// The dot's hue, 0–3, from the site's name.
+	fn hue(&self) -> u32 {
+		self
+			.site()
+			.bytes()
+			.fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)))
+			% 4
+	}
+}
+
+/// The host of `href`, `www.` dropped (`https://www.a.dev/x` → `a.dev`).
+fn host(href: &str) -> &str {
+	let rest = href.split_once("://").map_or(href, |(_, r)| r);
+	let rest = rest.strip_prefix("www.").unwrap_or(rest);
+	rest.split(['/', '?', '#']).next().unwrap_or(rest)
+}
+
+/// The sources `spans` cite, numbered: an explicit `n`, else the next number
+/// no source claims, in order of first appearance; one entry per `href`.
+pub fn sources(spans: &[Span]) -> Vec<(u32, &Cite)> {
+	let all = || spans.iter().flat_map(|s| &s.cite);
+	let claimed: Vec<u32> = all().filter_map(|c| c.n).collect();
+	let mut out: Vec<(u32, &Cite)> = Vec::new();
+	let mut next = 1;
+	for cite in all() {
+		if out.iter().any(|(_, c)| c.href == cite.href) {
+			continue;
+		}
+		let n = cite.n.unwrap_or_else(|| {
+			while claimed.contains(&next) || out.iter().any(|&(m, _)| m == next) {
+				next += 1;
+			}
+			next
+		});
+		out.push((n, cite));
+	}
+	out
+}
+
+/// The number `cite` has among `sources`.
+fn number(sources: &[(u32, &Cite)], cite: &Cite) -> u32 {
+	sources
+		.iter()
+		.find(|(_, c)| c.href == cite.href)
+		.map_or(0, |&(n, _)| n)
+}
+
+/// What a copy of `spans` puts on the clipboard: their text, each cited run
+/// followed by its sources' markers (`[1][2]`).
+pub fn copy(spans: &[Span]) -> String {
+	let sources = sources(spans);
+	let mut out = String::new();
+	for span in spans {
+		out.push_str(&span.t);
+		for cite in &span.cite {
+			let _ = write!(out, "[{}]", number(&sources, cite));
+		}
+	}
+	out
+}
+
+/// A cited span as drawn ([`append_cited`]).
+#[derive(Clone, Debug)]
+pub struct CiteEl {
+	/// `span.sf-cite`, the run and its marker.
+	pub el:    NodeId,
+	/// Each source's chip `span.n` with the source.
+	pub chips: Vec<(NodeId, Cite)>,
+	/// `span.pill`, the first source's domain and `+N`.
+	pub pill:  NodeId,
+	/// The span's sources.
+	pub cites: Vec<Cite>,
 }
 
 /// How a text that does not fit is cut (`truncate`).
@@ -103,6 +245,7 @@ impl Span {
 							.unwrap_or_default()
 							.to_owned(),
 						href: o.get("href").and_then(Value::as_str).map(str::to_owned),
+						cite: Cite::parse_all(o.get("cite")),
 					}),
 					_ => None,
 				})
@@ -164,6 +307,7 @@ pub fn icon_runs(spans: &[Span]) -> Option<Vec<Span>> {
 			out.push(span.clone());
 			continue;
 		}
+		let first = out.len();
 		let mut rest = span.t.as_str();
 		while let Some(start) = rest.find(is_icon) {
 			let end = rest[start..]
@@ -183,17 +327,34 @@ pub fn icon_runs(spans: &[Span]) -> Option<Vec<Span>> {
 		if !rest.is_empty() {
 			out.push(Span { t: rest.to_owned(), ..span.clone() });
 		}
+		// Only the last piece carries the marker.
+		let last = out.len() - 1;
+		for piece in &mut out[first..last] {
+			piece.cite.clear();
+		}
 	}
 	Some(out)
 }
 
 /// Appends `spans` to `parent` (see the module docs for the DOM).
 pub fn append<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) {
+	append_cited(ui, parent, spans);
+}
+
+/// [`append`], returning the cited spans drawn, in order.
+pub fn append_cited<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) -> Vec<CiteEl> {
 	if let Some(split) = icon_runs(spans) {
-		return append(ui, parent, &split);
+		return append_cited(ui, parent, &split);
 	}
+	let numbered = sources(spans);
+	let mut cited = Vec::new();
 	for (i, span) in spans.iter().enumerate() {
-		if span.t.is_empty() {
+		if span.t.is_empty() && span.cite.is_empty() {
+			continue;
+		}
+		if !span.cite.is_empty() {
+			let bare = Span { cite: Vec::new(), ..span.clone() };
+			cited.push(cite_el(ui, parent, &bare, &span.cite, &numbered));
 			continue;
 		}
 		let classes = tokens::span_classes(&span.s);
@@ -253,6 +414,147 @@ pub fn append<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) {
 		}
 		ui.append(parent, el);
 	}
+	cited
+}
+
+/// Draws cited span `bare` (its `cite` taken off) and its marker for
+/// `cites` into `parent` (see the module docs).
+fn cite_el<A: 'static>(
+	ui: &mut Ui<A>,
+	parent: NodeId,
+	bare: &Span,
+	cites: &[Cite],
+	numbered: &[(u32, &Cite)],
+) -> CiteEl {
+	let el = ui.create(Tag::Span);
+	ui.add_class(el, "sf-cite");
+	ui.set_attr(el, "data-href", cites[0].href.clone());
+	let run = ui.create(Tag::Span);
+	ui.add_class(run, "run");
+	append(ui, run, std::slice::from_ref(bare));
+	ui.append(el, run);
+	let mk = ui.create(Tag::Span);
+	ui.add_class(mk, "mk");
+	let cp = ui.create(Tag::Span);
+	ui.add_class(cp, "cp");
+	let marks = cites.iter().fold(String::new(), |mut s, c| {
+		let _ = write!(s, "[{}]", number(numbered, c));
+		s
+	});
+	ui.append_text(cp, &marks);
+	ui.append(mk, cp);
+	let mut chips = Vec::with_capacity(cites.len());
+	for cite in cites {
+		let n = number(numbered, cite);
+		let chip = ui.create(Tag::Span);
+		ui.add_class(chip, "n");
+		ui.set_attr(chip, "role", "link");
+		ui.set_attr(chip, "data-href", cite.href.clone());
+		let name = if cite.title.is_empty() {
+			cite.site()
+		} else {
+			cite.title.as_str()
+		};
+		ui.set_attr(chip, "aria-label", format!("Source {n}: {name}"));
+		ui.append_text(chip, &n.to_string());
+		ui.append(mk, chip);
+		chips.push((chip, cite.clone()));
+	}
+	let pill = ui.create(Tag::Span);
+	ui.add_class(pill, "pill");
+	ui.set_attr(pill, "role", "link");
+	ui.set_attr(pill, "data-href", cites[0].href.clone());
+	ui.set_attr(pill, "aria-label", format!("Source: {}", cites[0].site()));
+	let dot = ui.create(Tag::Span);
+	ui.add_class(dot, "dot");
+	ui.set_attr(dot, "data-c", cites[0].hue().to_string());
+	ui.append(pill, dot);
+	let site = ui.create(Tag::Span);
+	ui.add_class(site, "site");
+	ui.append_text(site, cites[0].site());
+	ui.append(pill, site);
+	if cites.len() > 1 {
+		let more = ui.create(Tag::Span);
+		ui.add_class(more, "more");
+		ui.append_text(more, &format!("+{}", cites.len() - 1));
+		ui.append(pill, more);
+	}
+	ui.append(mk, pill);
+	ui.append(el, mk);
+	ui.append(parent, el);
+	CiteEl { el, chips, pill, cites: cites.to_vec() }
+}
+
+/// Fills hover card `card` with `cites`: per source a colored dot, its
+/// title, its URL and a quote.
+pub fn cite_card<A: 'static>(ui: &mut Ui<A>, card: NodeId, cites: &[Cite]) {
+	ui.add_class(card, "sf-cite-card");
+	for cite in cites {
+		let src = ui.create(Tag::Div);
+		ui.add_class(src, "src");
+		let head = ui.create(Tag::Div);
+		ui.add_class(head, "head");
+		let dot = ui.create(Tag::Span);
+		ui.add_class(dot, "dot");
+		ui.set_attr(dot, "data-c", cite.hue().to_string());
+		ui.append(head, dot);
+		let title = ui.create(Tag::Span);
+		ui.add_class(title, "ttl");
+		let name = if cite.title.is_empty() {
+			cite.site()
+		} else {
+			cite.title.as_str()
+		};
+		ui.append_text(title, name);
+		ui.append(head, title);
+		ui.append(src, head);
+		let url = ui.create(Tag::Div);
+		ui.add_class(url, "url");
+		ui.append_text(url, cite.url());
+		ui.append(src, url);
+		if let Some(snippet) = &cite.snippet {
+			let quote = ui.create(Tag::Div);
+			ui.add_class(quote, "snip");
+			ui.append_text(quote, snippet);
+			ui.append(src, quote);
+		}
+		ui.append(card, src);
+	}
+}
+
+/// Appends the numbered list of the sources `spans` cite to `parent`:
+/// `div.sf-cite-list` of `div.src[data-href]` rows (number, URL, title);
+/// nothing without one.
+pub fn append_sources<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) {
+	let mut numbered = sources(spans);
+	if numbered.is_empty() {
+		return;
+	}
+	numbered.sort_by_key(|&(n, _)| n);
+	let list = ui.create(Tag::Div);
+	ui.add_class(list, "sf-cite-list");
+	ui.set_attr(list, "role", "list");
+	ui.set_attr(list, "aria-label", "Sources");
+	for (n, cite) in numbered {
+		let row = ui.create(Tag::Div);
+		ui.add_class(row, "src");
+		ui.set_attr(row, "role", "listitem");
+		ui.set_attr(row, "data-href", cite.href.clone());
+		ui.set_attr(row, "title", cite.href.clone());
+		for (class, text) in
+			[("n", n.to_string()), ("url", cite.url().to_owned()), ("ttl", cite.title.clone())]
+		{
+			if text.is_empty() {
+				continue;
+			}
+			let part = ui.create(Tag::Span);
+			ui.add_class(part, class);
+			ui.append_text(part, &text);
+			ui.append(row, part);
+		}
+		ui.append(list, row);
+	}
+	ui.append(parent, list);
 }
 
 /// A path and the position written after it: `src/a.ts:13-36` →

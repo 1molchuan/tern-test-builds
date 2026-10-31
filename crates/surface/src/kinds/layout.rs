@@ -19,8 +19,13 @@
 //!   preview.
 //! - `section`: `div.sf-section > div.sf-section-head(chevron, head) +
 //!   div.sf-section-body`.
-//! - `rule`: a hairline with an optional centered label; `spacer`: vertical
-//!   space.
+//! - `rule`: `div.sf-rule[.bare][.v-note[.framed]|.v-pin]` (`role=separator`,
+//!   `group` with an `end` child): `line` puts `span.sf-rule-label >
+//!   [svg.sf-rule-ic, label, span.sf-rule-time]` between two hairlines; `note`
+//!   lays out `svg.sf-rule-ic, span.sf-rule-label, span.sf-rule-time` in a row;
+//!   `pin` puts them in `span.sf-rule-pill` on a rail (`::before`); all end
+//!   with `span.sf-rule-end` (the `end` child) when it has one. `spacer`:
+//!   vertical space.
 //!
 //! Collapse is view state the user owns locally (the `toggle` action): a click
 //! on the head (or "N more lines") flips it at once, remembered by the node's
@@ -107,26 +112,128 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			}
 		},
 		Kind::Card | Kind::Section => fold(cx, node, m, pass),
-		Kind::Rule => {
-			if pass.props {
-				cx.ui.clear_children(m.el);
-				cx.ui.set_attr(m.el, "role", "separator");
-				let label = p.text("label");
-				cx.ui.toggle_class(m.el, "bare", label.is_empty());
-				if !label.is_empty() {
-					let el = cx.ui.create(Tag::Span);
-					cx.ui.add_class(el, "sf-rule-label");
-					text::append(cx.ui, el, &label);
-					cx.ui.append(m.el, el);
-				}
-			}
-		},
+		Kind::Rule => rule(cx, node, m, pass),
 		Kind::Spacer if pass.props => {
 			swap_class(cx.ui, m.el, "sz-", p.str("size").unwrap_or("md"));
 			cx.ui.set_attr(m.el, "aria-hidden", "true");
 		},
 		_ => {},
 	}
+}
+
+/// A drawn rule: where its `end` child goes.
+#[derive(Default)]
+struct RuleEnd {
+	/// The `end` child's holder, when the rule has one.
+	holder: Option<NodeId>,
+}
+
+/// Builds or patches a `rule`: `line` (a hairline with an optional centered
+/// icon, label and time), `note` (a left-aligned note row, framed as a
+/// checkpoint when it has an `end` child) or `pin` (a pill on a transcript
+/// rail with the `end` child beside it).
+fn rule<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+	let p = Props(node.props());
+	let end_child = match p.get("end") {
+		Some(serde_json::Value::String(id)) if node.children().iter().any(|c| **c == **id) => {
+			Some(id.clone())
+		},
+		_ => None,
+	};
+	if pass.props {
+		let ui = &mut *cx.ui;
+		// The end holder (and the end child's element in it) survives the
+		// rebuild: clearing would free the child's element.
+		let kept = m.state::<RuleEnd>().holder;
+		if let Some(h) = kept {
+			ui.detach(h);
+		}
+		ui.clear_children(m.el);
+		// A separator's content is presentational: with a control in it, a group.
+		ui.set_attr(
+			m.el,
+			"role",
+			if end_child.is_some() {
+				"group"
+			} else {
+				"separator"
+			},
+		);
+		let variant = p
+			.str("variant")
+			.filter(|v| matches!(*v, "note" | "pin"))
+			.unwrap_or("line");
+		ui.toggle_class(m.el, "v-note", variant == "note");
+		ui.toggle_class(m.el, "v-pin", variant == "pin");
+		ui.toggle_class(m.el, "framed", variant == "note" && end_child.is_some());
+		let label = p.text("label");
+		let icon = p.str("icon").and_then(icons::named);
+		let time = p.str("time").filter(|t| !t.is_empty());
+		let bare = label.is_empty() && icon.is_none() && time.is_none() && end_child.is_none();
+		ui.toggle_class(m.el, "bare", bare);
+		// The pin's pill, else the rule itself, holds icon, label and time.
+		let host = if variant == "pin" {
+			let pill = ui.create(Tag::Span);
+			ui.add_class(pill, "sf-rule-pill");
+			ui.append(m.el, pill);
+			pill
+		} else {
+			m.el
+		};
+		if variant == "line" {
+			// One centered label: the icon, the text and " · time" in it.
+			if !label.is_empty() || icon.is_some() || time.is_some() {
+				let el = ui.create(Tag::Span);
+				ui.add_class(el, "sf-rule-label");
+				if let Some(icon) = icon {
+					let ic = chips::append_icon(ui, el, icon);
+					ui.add_class(ic, "sf-rule-ic");
+				}
+				text::append(ui, el, &label);
+				if let Some(time) = time {
+					let t = ui.create(Tag::Span);
+					ui.add_class(t, "sf-rule-time");
+					let shown = if label.is_empty() {
+						time.to_owned()
+					} else {
+						format!(" · {time}")
+					};
+					ui.append_text(t, &shown);
+					ui.append(el, t);
+				}
+				ui.append(m.el, el);
+			}
+		} else {
+			if let Some(icon) = icon {
+				let ic = chips::append_icon(ui, host, icon);
+				ui.add_class(ic, "sf-rule-ic");
+			}
+			let el = ui.create(Tag::Span);
+			ui.add_class(el, "sf-rule-label");
+			text::append(ui, el, &label);
+			ui.append(host, el);
+			if let Some(time) = time {
+				let t = ui.create(Tag::Span);
+				ui.add_class(t, "sf-rule-time");
+				ui.append_text(t, time);
+				ui.append(host, t);
+			}
+		}
+		let h = kept.unwrap_or_else(|| {
+			let h = ui.create(Tag::Span);
+			ui.add_class(h, "sf-rule-end");
+			h
+		});
+		ui.append(m.el, h);
+		ui.toggle_class(h, "sf-hidden", end_child.is_none());
+		m.state::<RuleEnd>().holder = Some(h);
+	}
+	let holder = m.state::<RuleEnd>().holder;
+	m.kids = match (&end_child, holder) {
+		(Some(id), Some(h)) => cx.place_children(h, std::slice::from_ref(id)),
+		(None, Some(h)) => cx.place_children::<&str>(h, &[]),
+		_ => Vec::new(),
+	};
 }
 
 /// Applies `col`/`row` props.
