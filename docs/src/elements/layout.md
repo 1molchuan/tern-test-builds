@@ -28,7 +28,7 @@ which size a node inside its parent `col` or `row`, and `hidden`. They go on the
 | `shrink` | number | Inline `flex-shrink` |
 | `basis` | number or `"content"` | A number is a fraction of the parent (`0.5` → `flex-basis: 50%`). `"content"` sets `flex-basis: auto` and `flex-shrink: 0`: the node keeps its content size. Other values are ignored |
 | `min` | `{ w?, h? }` | Inline `min-width` / `min-height` |
-| `max` | `{ w?, h? }` | Inline `max-width` / `max-height`. A `max.h` also adds class `sf-clip` (`overflow: hidden`) |
+| `max` | `{ w?, h? }` | Inline `max-width` / `max-height`. A `max.h` also adds class `sf-clip` (`overflow: hidden`), and `sf-clipped` while it cuts something, whose last two lines then fade out. To keep what runs past reachable, use [`scroll`](#scroll) |
 | `hidden` | boolean | Adds `sf-hidden` (`display: none !important`) |
 
 `min` and `max` take extents:

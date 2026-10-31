@@ -3978,6 +3978,57 @@ fn interactive_table(selected: Option<&str>) -> Value {
 }
 
 #[test]
+fn a_bound_marks_only_what_it_cuts() {
+	let mut pane = Pane::new();
+	let long = (0..30)
+		.map(|i| format!("line {i}"))
+		.collect::<Vec<_>>()
+		.join("\n");
+	pane.main(&[
+		json!({"id": "cut", "k": "text", "p": {"text": long, "max": {"h": "3lines"}}}),
+		json!({"id": "fits", "k": "text", "p": {"text": "one line", "max": {"h": "3lines"}}}),
+	]);
+	pane.sync();
+	let clipped = |pane: &Pane, id: &str| {
+		pane
+			.app
+			.ui
+			.has_class(pane.el(id).expect("drawn"), "sf-clipped")
+	};
+	assert!(clipped(&pane, "cut"), "thirty lines under a three-line bound");
+	assert!(!clipped(&pane, "fits"), "one line under it");
+	pane.frame(json!([["set", "cut", {"max": null}]]));
+	pane.sync();
+	assert!(!clipped(&pane, "cut"), "the bound went, and the mark with it");
+}
+
+#[test]
+fn the_chat_style_reads_omps_surfaces_and_leaves_other_programs_as_drawn() {
+	// A program's tabs, tables and blocks look as their kinds draw, whatever
+	// chat style the user reads omp in.
+	let mut pane = Pane::new();
+	pane.chat = Chat::Console;
+	pane.main(&[json!({"id": "x", "k": "text", "p": {"text": "omp"}})]);
+	pane.sync();
+	let main = |pane: &Pane| all(pane, ".sf-main")[0];
+	assert!(pane.app.ui.has_class(main(&pane), "sf-chat-console"), "omp's session takes it");
+	pane
+		.screen
+		.feed(&apc("o", &json!({"id": "s2", "mode": "screen", "role": "acme.dash"})));
+	pane.screen.feed(&apc(
+		"f",
+		&json!({"sf": "s2", "s": 1, "ops": [["add", "main", "s2", null, {"id": "main", "k": "col"}]]}),
+	));
+	pane.sync();
+	assert!(
+		["sf-chat-reader", "sf-chat-spine", "sf-chat-console"]
+			.iter()
+			.all(|c| !pane.app.ui.has_class(main(&pane), c)),
+		"another program's view draws without a chat style"
+	);
+}
+
+#[test]
 fn a_new_selection_scrolls_a_table_in_sight_and_leaves_one_out_of_sight_alone() {
 	// A tab in another panel picking the row (the arena's lane tabs) must
 	// not pull the pane back up to the table.

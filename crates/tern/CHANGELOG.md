@@ -53,6 +53,7 @@ versions (`src/changelog.rs`).
 - Everything clickable in plugin and program views shows the pointing hand: buttons, selectable rows, tabs, list items, foldable heads and checkboxes
 - HTML buttons and tables in plugin and program views look like Tern's own until a stylesheet restyles them
 - Plugin and program stylesheets take whole selectors inside `:is()`, `:where()` and `:not()`, such as `:where(table.grid th)` or `:not(.off *)`
+- Content a plugin or program view cuts to a height limit fades out at the cut instead of stopping mid-line
 
 #### Remote
 

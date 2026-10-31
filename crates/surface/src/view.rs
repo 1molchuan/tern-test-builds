@@ -991,6 +991,8 @@ pub struct State {
 	/// Nodes whose fit follows width, viewport, their rows' window or every
 	/// pass.
 	fitters:            FxHashMap<String, FitWhen>,
+	/// Nodes with a `max.h` bound, whose cut [`clip_fades`] shows.
+	clips:              FxHashSet<String>,
 	/// Region widths at the last fit.
 	widths:             [f32; 3],
 	/// `main`'s width its extents were last taken at ([`respace`]).
@@ -1681,6 +1683,7 @@ impl View {
 			actions: FxHashMap::default(),
 			fits: Vec::new(),
 			fitters: FxHashMap::default(),
+			clips: FxHashSet::default(),
 			widths: [0.0; 3],
 			flow: 0.0,
 			spacing: (0.0, 0.0),
@@ -2055,6 +2058,7 @@ impl View {
 		reveal(&mut cx);
 		changed |= fit_pass(&mut cx);
 		sweep_orphans(&mut cx);
+		clip_fades(&mut cx);
 		changed |= crate::hovercard::fit(&mut cx);
 		changed |= kinds::chrome::lift(&mut cx);
 		scroll(&mut cx);
@@ -4429,6 +4433,11 @@ fn common<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		.and_then(Extent::parse)
 		.is_some();
 	ui.toggle_class(el, "sf-clip", clips);
+	if clips {
+		cx.st.clips.insert(node.id().to_owned());
+	} else if cx.st.clips.remove(node.id()) {
+		cx.ui.remove_class(el, "sf-clipped");
+	}
 	let style = crate::flow::skippable(cx, node, style);
 	// Inline style is common-prop territory; kinds style children instead.
 	cx.ui.set_style(el, style);
@@ -4879,6 +4888,25 @@ fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		cx.ui.wake_at(now);
 	}
 	cx.ui.generation() != before
+}
+
+/// Marks each `max.h`-bounded node whose content runs past its bound
+/// `sf-clipped`, which fades its last lines out (`surface.css`): a cut then
+/// reads as more below, not as a broken view. Forgets nodes no longer drawn.
+fn clip_fades<A: HasUi>(cx: &mut Cx<'_, A>) {
+	if cx.st.clips.is_empty() {
+		return;
+	}
+	cx.ui.flush();
+	let (ui, st) = (&mut *cx.ui, &mut *cx.st);
+	st.clips.retain(|id| {
+		let Some(m) = st.nodes.get(id) else {
+			return false;
+		};
+		let cut = ui.max_scroll(m.el)[1] > 0.5;
+		ui.toggle_class(m.el, "sf-clipped", cut);
+		true
+	});
 }
 
 /// Fit rounds one [`fit_pass`] runs at most.

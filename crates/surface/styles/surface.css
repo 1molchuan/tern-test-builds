@@ -197,6 +197,13 @@
 .sf-clip {
 	overflow: hidden;
 }
+/* …and when it does cut something (view.rs `clip_fades`), its last lines fade out, so the cut
+   reads as more below rather than as a broken view. omp's surfaces bound panes it scrolls itself;
+   kinds that scroll their bound (`.scroll`) show the rest by scrolling */
+:where(.sf-region:not([data-surface^='omp.'])) .sf-clip.sf-clipped:not(.scroll) {
+	mask-image: linear-gradient(180deg, #000 calc(100% - 2.2 * var(--sf-lh)), transparent);
+	-webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 2.2 * var(--sf-lh)), transparent);
+}
 .sf-hit {
 	box-shadow:
 		0 0 0 1px rgba(245, 177, 61, 0.9),
