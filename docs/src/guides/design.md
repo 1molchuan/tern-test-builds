@@ -3,7 +3,7 @@
 Tern's own views (omp's sessions, the git block, settings, the pickers)
 share one look: a calm desktop app drawn with Geist precision. Sans text for
 people and mono for machine strings, quiet grays, hairlines instead of
-borders, color only where it means something, one primary action per view,
+borders, color only where it means something, one primary action on screen,
 and every state designed. The kinds in [Elements](../elements/index.md) draw
 that look for you. A view built from them, following the rules on this page,
 looks like part of Tern without one line of CSS of yours.
@@ -15,9 +15,9 @@ Luau equivalent; the Rust, Python and Go SDKs name the same props, and each
 SDK ships a `dashboard` example that puts every recipe below together.
 
 <figure class="tn-figure">
-<img class="tn-light" loading="lazy" decoding="async" src="../figures/guides-design-dashboard.light.png" srcset="../figures/guides-design-dashboard.light.png 2x" alt="A Deploys dashboard in sans text: a Services panel whose head has a server icon, a muted count, segmented All and Degraded tabs and a Refresh button with an R keycap, and whose body opens with a well of four stat tiles over a table of services with status dots, state badges, mono versions and latencies and sparklines; the two waiting rows have small Promote buttons, the selected one gradient with a P keycap; a detail card with key/value facts for it; an action bar of a quiet Logs, a Restart and a red-tinted Roll back button, each with its keycap">
-<img class="tn-dark" loading="lazy" decoding="async" src="../figures/guides-design-dashboard.dark.png" srcset="../figures/guides-design-dashboard.dark.png 2x" alt="A Deploys dashboard in sans text: a Services panel whose head has a server icon, a muted count, segmented All and Degraded tabs and a Refresh button with an R keycap, and whose body opens with a well of four stat tiles over a table of services with status dots, state badges, mono versions and latencies and sparklines; the two waiting rows have small Promote buttons, the selected one gradient with a P keycap; a detail card with key/value facts for it; an action bar of a quiet Logs, a Restart and a red-tinted Roll back button, each with its keycap">
-<figcaption>The recipes on this page together, with no stylesheet.</figcaption>
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/guides-design-dashboard.light.png" srcset="../figures/guides-design-dashboard.light.png 2x" alt="A Deploys page in sans text: a head row with the title Deploys, the muted meta prod · eu-west-1 · updated 2 min ago, Canary running and Connected badges and a Refresh button with an R keycap; a flat strip of four stats (Services 6, Error rate 0.42% in amber, p95 latency 182 ms, Awaiting promotion 2 in violet) divided by hairlines; underline tabs Services 6, Deploys 41, Alerts 2 and Config; under them a muted note and a segmented All / Needs attention filter over a full-width table of six services with status dots, colored state words, mono versions, latencies and error rates and sparklines, the canary search selected; beside the table a card for search with a gradient Promote button with a P keycap in its head, key/value facts and small Logs, Restart and red-tinted Roll back buttons; a key legend along the bottom">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/guides-design-dashboard.dark.png" srcset="../figures/guides-design-dashboard.dark.png 2x" alt="A Deploys page in sans text: a head row with the title Deploys, the muted meta prod · eu-west-1 · updated 2 min ago, Canary running and Connected badges and a Refresh button with an R keycap; a flat strip of four stats (Services 6, Error rate 0.42% in amber, p95 latency 182 ms, Awaiting promotion 2 in violet) divided by hairlines; underline tabs Services 6, Deploys 41, Alerts 2 and Config; under them a muted note and a segmented All / Needs attention filter over a full-width table of six services with status dots, colored state words, mono versions, latencies and error rates and sparklines, the canary search selected; beside the table a card for search with a gradient Promote button with a P keycap in its head, key/value facts and small Logs, Restart and red-tinted Roll back buttons; a key legend along the bottom">
+<figcaption>A page, not a pile of cards: head row, stats strip, tabs, and a table beside the selected service's card. No stylesheet.</figcaption>
 </figure>
 
 ## The rules
@@ -25,38 +25,90 @@ SDK ships a `dashboard` example that puts every recipe below together.
 1. **Open apps in sans.** `font: "sans"` on the surface (or the block)
    draws text in the UI face; machine strings stay mono through span
    tokens and column flags. ([Typography](#typography))
-2. **Reach for a kind before an `el`.** A `button`, a `table`, a `card`
-   with `end` controls, a `stats` well: each is drawn, sized, copied,
-   read aloud and themed by Tern. ([What to reach for](#what-to-reach-for))
-3. **Color carries meaning only.** Tones and span tokens, never hex,
+2. **Build a page, not a pile of cards.** A head row, a stats strip, tabs
+   between views, and in each view its table at full width beside the
+   selected item's card. Cards hold one object each; never a table, a
+   `stats` strip or another card. ([Page structure](#page-structure))
+3. **Reach for a kind before an `el`.** A `button`, a `table`, a `stats`
+   strip, a `tabs` strip, a `card`: each is drawn, sized, copied, read aloud
+   and themed by Tern. ([What to reach for](#what-to-reach-for))
+4. **Color carries meaning only.** Tones and span tokens, never hex,
    never your own color classes. ([Color](#color-only-for-meaning))
-4. **One primary action per view.** Everything else is a default or
-   `quiet` button; in a table only the selected row's action is primary.
-   ([Buttons](#buttons))
-5. **Two densities.** Heads, bars and forms take `md` controls; rows and
-   tables take `sm`. ([Density](#density))
-6. **Every view has four states:** loading, empty, error and success.
+5. **One primary action on screen.** It acts on the selection: in the
+   selected item's card, or on the selected row when there is no card.
+   Everything else is a default or `quiet` button. ([Buttons](#buttons))
+6. **Two densities.** The head row, bars and forms take `md` controls;
+   rows, tables and a detail card take `sm`. ([Density](#density))
+7. **Every view has four states:** loading, empty, error and success.
    ([The four states](#the-four-states))
-7. **Keys are yours, and visible.** Your program handles every key; `keys`
-   and `kbd` show them. ([Keyboard](#keyboard))
-8. **Tern owns the pointer.** Anything clickable already shows the hand;
+8. **Keys are yours, and visible.** Your program handles every key; `keys`
+   and a key legend show them. ([Keyboard](#keyboard))
+9. **Tern owns the pointer.** Anything clickable already shows the hand;
    never set `cursor`. ([Cursor](#cursor))
-9. **CSS last.** Rarely, scoped to your surface, colored with tokens.
-   ([When to write CSS](#when-to-write-css))
+10. **CSS last.** Rarely, scoped to your surface, colored with tokens.
+    ([When to write CSS](#when-to-write-css))
+
+## Page structure
+
+A screen app (a dashboard, a tool's own window, a session) is one page read
+from the top: what it is and how it's doing, where you can go, then the one
+thing you're looking at.
+
+```text
+head row     Deploys  prod · eu-west-1 · updated 2 min ago     [Canary running] [Connected] [Refresh R]
+stats strip  Services 6 │ Error rate 0.42% │ p95 latency 182 ms │ Awaiting promotion 2
+tabs         Services 6   Deploys 41   Alerts 2   Config
+view         description ··········· [All | Needs attention]   ┌ search 3.2.0-rc.1  [Promote P] ┐
+             table, full width, one grow column              │ facts and actions               │
+dock         key legend (and a confirm strip while one is open)
+```
+
+1. **The head row**, not a card: a `row` with `justify: "between"` and
+   `align: "center"`, directly in `main`. On the left a `text` with the
+   app's name in the `title` token and muted meta after it (the address it
+   watches, uptime, when it last updated); on the right the status badges
+   and the page's global controls (Refresh). No icon needed.
+2. **The stats strip**: the few numbers the page is about, at most four
+   tiles, right under the head row and directly in `main`. A `stats` node has
+   no box of its own; never put it in a card. A page with nothing to sum up
+   skips it.
+3. **Tabs** for more than two panels: one [`tabs`](../elements/lists.md#tabs)
+   strip (the default underline variant) under the head and stats, a tab per
+   view, labeled with the view's name and a muted count where it helps
+   (`Steps 1,240`, `Alerts 2`). One view shows at a time, at full width, and
+   your program renders only the active one. Tab and ⇧Tab (or `[` and `]`)
+   switch views; the key legend says so. Two panels can simply stack.
+4. **A view** is its data, directly on the page: a full-width `table` with
+   no card around it, optionally a toolbar `row` above it (a muted
+   description on the left, a segmented `tabs` or buttons on the right) and
+   the selected item's card beside it. Master and detail sit in a `row` with
+   `align: "stretch"` and `gap: "lg"`: the table in a `col` with `grow: 1`
+   and `basis: 0`, the card with `min: { w: '44ch' }` and
+   `max: { w: '56ch' }`. Side by side is for master and detail only, never
+   for two unrelated panels.
+5. **Cards are objects**: the selected item's detail, a confirm strip, an
+   error, one entity among siblings (a provider on a usage page). Never a
+   frame around a table, a `stats` strip or another card.
+6. **The dock** holds what stays at the bottom: a confirm strip while one
+   is open, and a key legend (a muted `text` with `key` spans) or a
+   [`status`](../elements/chrome.md#status) bar.
 
 ## What to reach for
 
 | You want | Use | Not |
 | --- | --- | --- |
-| A panel: a titled group with its own controls | [`card`](../elements/layout.md#card) with `icon`, `head`, `meta`, `end` | A `text` line over an `el` box |
-| A few headline numbers | [`stats`](../elements/data.md#stats) at the top of the card it summarizes | A row of `text` and badges |
+| The page's name and status | A head `row`: a `text` with the `title` token and muted meta; badges and global buttons at the right | A head card holding everything |
+| A few headline numbers | [`stats`](../elements/data.md#stats) directly under the head row | Stats in a card; a row of `text` and badges |
+| Several panels | [`tabs`](../elements/lists.md#tabs) under the head, one view at a time | Every panel at once; a grid of cards |
 | An app's top-level sections, some holding a few sub-pages | [`nav`](../elements/lists.md#nav) (pills in a toolbar, links under a page head); `tabs` when every section is one flat view | A row of `button`s that swap the view |
 | An app's commands grouped the way a Mac app's menu bar groups them (File, Edit, View) | [`menubar`](../elements/lists.md#menubar): `strip` in a head row or the dock, `pill` floating over an app with its mark | One `menu` button per group in a row; a toolbar of `button`s past five or six |
+| Rows that share columns; pick one | [`table`](../elements/data.md#table) with `selectable`, `selected`, full width on the page | A table in a card; `html.table` with a stylesheet |
 | Act on several rows at once (restart, delete, export) | `table` with `multi: true` and `bar` actions; `variant: "bar"` when checkboxes would crowd a dense, keyboard-driven table | An `el` checkbox in every row; a button on every row |
 | A long table or list, one page at a time | [`pager`](../elements/lists.md#pager) under it: `range` in a table's foot, `pages` when people jump around, `more` for a feed that grows | Prev/Next `button`s and a "Page 3" `text` |
+| The selected row's facts and actions | A detail [`card`](../elements/layout.md#card) beside the table: a `kv`, the primary action in its head's `end` | A button on every row |
 | Two or three views at once the user sizes (a list and its detail, a query and its results) | [`split`](../elements/layout.md#split): `hairline` in one framed box, `tiles` for separate cards | A `row` of `card`s with fixed `basis`; `tabs` when one view at a time is enough |
+| One object among siblings, a confirm, an error | [`card`](../elements/layout.md#card) with `icon`, `head`, `meta`, `end` | A card around a table, stats or cards |
 | A handful of labeled facts | [`kv`](../elements/data.md#kv) | An `el` `dl` grid |
-| Rows that share columns; pick one | [`table`](../elements/data.md#table) with `selectable`, `selected` | `html.table` with a stylesheet |
 | A column of things to pick from (label, detail, value) | [`list`](../elements/lists.md#list) of `item`s | A table of one column |
 | A long list, log or chat in a fixed height | [`scroll`](../elements/layout.md#scroll) with `max.h`; `stick: "end"` for output that grows | `max.h` on a `col`, which cuts what runs past it |
 | An action | [`button`](../elements/input.md#button) | `html.button` with a stylesheet |
@@ -64,11 +116,11 @@ SDK ships a `dashboard` example that puts every recipe below together.
 | More commands than a toolbar holds; a sort or view menu | [`menu`](../elements/lists.md#menu): `default` for actions, `dense` for sort/filter groups, `detail` rows for a few weighty choices; `actions.menu` for right-click | A row of `button`s; a `picker` (that is for finding, not commands) |
 | An on/off toggle in a bar | `button` with `on` | A checkbox outside a form |
 | A setting that is on or off | [`switch`](../elements/input.md#switch): `default` with `label` and `hint` in settings, `compact` in dense lists | An `el` checkbox; a `button` with `on` outside a bar |
-| A switch between views | [`tabs`](../elements/lists.md#tabs), `variant: "segmented"` in a head or bar | Radios drawn as segments |
+| A filter or a view's mode | `tabs` with `variant: "segmented"` in the view's toolbar row | Radios drawn as segments; a second underline strip |
 | One value out of a set (a model, a region, a branch) | [`select`](../elements/input.md#select): `field` in forms, `quiet` in heads and bars, `search` past a dozen options | A `list` that opens on a button; a row of buttons; `el` radios for more than three choices |
-| A status word | [`badge`](../elements/data.md#badge) with a `tone`, or a table text cell's `dot` | Colored text in a cell |
+| A status word | [`badge`](../elements/data.md#badge) with a `tone`, a table text cell's `dot`, or the word in its tone's span token | A color class of your own |
 | Who did it, who is on it, which model or repo | [`avatar`](../elements/data.md#avatar) beside the name; [`avatars`](../elements/data.md#avatars) for several people (reviewers, watchers), `max` 3–5 | Initials in a `badge`; a row of `image`s |
-| A key hint | `keys` on a `button`; a panel's other keys as a [`kbd`](../elements/data.md#kbd) or `key` spans in its head's `end`, or a legend in the status bar | `[r] refresh` as text |
+| A key hint | `keys` on a `button`; the page's other keys in a key legend in the `dock` | `[r] refresh` as text |
 | A trend | a table [spark cell](../elements/data.md#table), or [`chart`](../elements/motion.md#chart) `kind: "spark"` | `▁▂▃▅` glyphs |
 | A value over time with its latest reading, or several series over the same time (p50/p95/p99) | `chart` `kind: "line"`; `values` series and `labels` for several | A `table` of numbers; a `spark` stretched tall; one chart per series stacked up |
 | A share of something | [`meter`](../elements/motion.md#meter), a table meter cell, [`progress`](../elements/motion.md#progress) | A text percentage alone |
@@ -130,8 +182,14 @@ In a sans surface ([`font`](../protocol/surfaces.md#open-and-close)) text is
 - a table column with `mono: true` draws its cells in mono;
 - `code`, `diff`, `ansi`, `json`, `kbd`, `editor` and `input` stay mono.
 
+**The page's name** takes the `title` token: Geist 15px a weight step up,
+for the head row only. Headings inside the page are a card's `head` or a
+tab's label, not more titles.
+
 **Numbers line up.** An `align: "end"` table column and the `num` and `mono`
-tokens use tabular figures. Right-align every number in a column.
+tokens use tabular figures. Right-align every number in a column. In a `kv`
+value or running text a number takes `mono`, not `num`: `num` paints it in
+the code-number color, which reads as syntax highlighting.
 
 **Emphasis is a weight step**, not a color: `strong` for the one word that
 matters, `muted` for meta (counts, units, "updated 2 min ago"), `dim` for
@@ -160,9 +218,9 @@ Most of a view is neutral. Color says one thing per use:
 
 - A **node** gets a `tone` (a badge, a card, a text cell's `dot`, a meter);
   a **word** gets a span token (`{ t: '3 failed', s: 'error' }`). The span
-  tokens are `accent`, `info`, `success`, `warning`, `error`, `muted` and
-  `dim`; there is no `pending` token, so a waiting state colors its dot or
-  badge with the tone and leaves the text plain or `muted`.
+  tokens are `accent`, `info`, `pending`, `success`, `warning`, `error`,
+  `muted` and `dim`: a waiting step's name beside its `pending` dot can be
+  `pending` too.
 - Color the word or the dot, not the row. A table whose rows are tinted by
   status reads as noise; a 6px dot before the name reads at a glance.
 - A card takes a tone only when the whole panel means it: a failed run, a
@@ -178,30 +236,29 @@ Two tiers, as in macOS:
 
 | Tier | Where | Controls | Text |
 | --- | --- | --- | --- |
-| Chrome | Panel heads, action bars, forms, dialogs | `md` buttons (28px), segmented tabs (28px) | 13px |
-| Content | Tables, lists, trees, rows | `sm` buttons (22px), badges (18px), dots, sparklines | 12.5–13px, mono at 12.5px |
+| Chrome | The head row, toolbars, the dock, forms, dialogs, confirm strips | `md` buttons (28px), segmented tabs (28px) | 13px |
+| Content | Tables, lists, trees, rows, a detail card | `sm` buttons (22px), badges (18px), dots, sparklines | 12.5–13px, mono at 12.5px |
 
 - Space with `gap` (`xs` 2px, `sm` 6px, `md` 10px, `lg` 16px), never
-  margins. `main` already spaces its top-level nodes 16px apart; cards side by
-  side go in a `row` with `wrap`, each with `grow` and a `min.w` in `ch`.
+  margins. `main` already spaces its top-level nodes 16px apart: the head
+  row, the stats, the tabs and the view need nothing more.
 - Reading copy caps at about 66 characters: `max: { w: '66ch' }` on its `md`.
-- One panel per job. Six cards of three lines each read worse than two cards
-  with a table each. A summary belongs to what it summarizes: a `stats` well
-  sits at the top of its panel's card, a page-level one in the head card.
+- Fewer, bigger things. A view is a table and the selected item's card, not
+  six cards of three lines; more panels become [tabs](#page-structure).
 
 ## Buttons
 
 The [`button`](../elements/input.md#button) kind draws Tern's buttons:
 
-| `variant` | For | Per view |
+| `variant` | For | On screen |
 | --- | --- | --- |
 | `default` | Most actions: Refresh, Open, Retry | any |
-| `primary` | The one action the view exists for: Deploy, Approve, Commit; the confirm button of a consequential confirm strip | one |
+| `primary` | The one action the screen exists for, on the selected item: Promote, Approve, Commit; the confirm button of a consequential confirm strip | one |
 | `quiet` | Secondary actions in a bar or head, Cancel, toggles that sit in text | any |
-| `danger` | The destructive action: the confirm button of its confirm strip or dialog, or a trigger in an action bar that opens that strip (never acting directly) | one, in context |
+| `danger` | The destructive action: the confirm button of its confirm strip or dialog, or a trigger that opens that strip (never acting directly) | one, in context |
 
-- `size: "sm"` inside rows and tables, `md` (the default) in heads, bars and
-  forms.
+- `size: "sm"` inside rows, tables and a detail card (its head included);
+  `md` (the default) in the head row, bars, forms and confirm strips.
 - `keys` shows the shortcut your program handles (`keys: ['cmd', 'enter']`);
   the tooltip repeats it.
 - `busy` while the action runs: the button keeps its width, shows a spinner
@@ -240,20 +297,42 @@ pickable rows of a native app:
 
 - `selectable` makes rows clickable: a click sends `select` with the row's id
   as `item`, a double click `activate`. You keep the selection: send it back as
-  `selected`, which draws the accent tint and leading bar and keeps the row in
-  view. Move it from your key handler (↑/↓, j/k) the same way.
+  `selected`, which draws the accent tint and leading bar. Move it from your
+  key handler (↑/↓, j/k) the same way.
+- A changed `selected` scrolls its row into view while the table is on
+  screen. A table scrolled out of sight is left alone, so a selection set from
+  elsewhere doesn't pull the page back to it.
+- **One `grow` column**: the main text one (the name, the step id, the
+  description), which takes the spare width. Never `grow` on numbers,
+  sparklines, badges or buttons: the spare width lands between a name and its
+  values and leaves a gap. A grid is the exception: rows × like columns (lanes
+  × models) give every value column `grow: 1`, equal shares, and the row-label
+  column none.
+- **Numbers** take `align: "end"` and `mono: true`, with their unit
+  (`182 ms`); secondary values are `muted`. `mono: true` also for ids,
+  versions, sizes and times; `truncate: "middle"` for paths.
+- **`priority`** says what hides first when the table is narrow: a missing
+  one is `0`, the first to go. Give the `grow` column the highest, so it
+  never hides; the numbers next; sparklines, meters and secondary columns the
+  lowest.
 - Cells say what they hold: text with a status `dot` or an `icon`, a `badge`,
   a `button` (`sm`, its click sends `action` with the row as `item` and
   doesn't select), a `spark`, a `meter`.
-- Columns: `align: "end"` for numbers, `mono: true` for ids, versions, sizes
-  and times, `truncate: "middle"` for paths, `grow` on the one column that
-  takes spare width, `priority` for what hides first.
 - Rows: `menu` for the right-click actions, `title` for a tooltip,
   `disabled` (with a reason) for rows that can't be picked.
 - `empty` is the line shown with no rows.
-- A row's action is an `sm` button cell. Only the **selected** row's action
-  is `primary`, with its key (`keys: ['a']`); every other row's is `default`.
-  So the view has one primary, and it follows the selection.
+- **Actions.** With a detail card beside the table, the selected item's
+  action is the `primary` button in the card's head, with its key, and the
+  rows carry no buttons: a row waiting on that action says so in a text cell
+  with a `pending` dot. Without a detail card, a row's action is an `sm`
+  button cell, and only the **selected** row's is `primary`, with its key
+  (`keys: ['a']`); every other row's is `default`. Either way the screen has
+  one primary, and it follows the selection.
+- **Length.** In a screen app a table needs no `max.h`: the page scrolls. A
+  list inside a detail card shows a few rows (the last ten steps): slice the
+  data rather than bounding the height. A `max.h` cuts at a height, not at a
+  row or paragraph, so what it cuts fades out; keep it for previews that say
+  where the rest is (an Enter that opens the whole thing).
 - There is no elapsed cell. Write a duration as text (`4m 12s`) and render
   again as it grows: the view diff patches only the cells that changed. The
   [`elapsed`](../elements/motion.md#elapsed) kind is for outside tables.
@@ -261,61 +340,99 @@ pickable rows of a native app:
 Never `html.table` for data: it has none of the above, and its rows can't
 look like Tern's without a stylesheet that fights every theme.
 
-## Panels
+## Cards
 
-A [`card`](../elements/layout.md#card) is a panel. Its head is the panel's
-title bar:
+A [`card`](../elements/layout.md#card) is one object: the selected item's
+detail, a confirm strip, an error, one entity among siblings (a provider on a
+usage page). Its head is the object's title bar:
 
-- `icon`: what the panel is about (`server`, `branch`, `activity`).
-- `head`: its name, a noun ("Services").
-- `meta`: muted facts about it ("24 · 2 degraded", "updated 2 min ago").
-- `end`: its controls at the right: a segmented `tabs`, `button`s, status
-  `badge`s, and the keys the panel takes (a `kbd`, or a `text` with `key`
-  spans: `1–5 select`). A click there never folds the card.
-- `status` for a running/done/failed chip, `selected` for the panel that
-  has the keys, `collapsible` for panels the user may fold.
+- `icon`: what it is (`server`, `branch`, `activity`), where it helps.
+- `head`: its name (`search`, `step-41`, "Couldn't fetch services").
+- `meta`: muted facts about it (`3.2.0-rc.1`, "updated 2 min ago").
+- `end`: its controls at the right: the item's primary action (`sm`, with its
+  key), status `badge`s. A click there never folds the card.
+- `status` for a running/done/failed chip, `selected` for the card that has
+  the keys, `collapsible` for cards the user may fold.
 
-The body takes the rest, starting with the panel's `stats` well when it has
-one. Without an icon the body lines up with the head text.
+The body takes the rest. Without an icon the body lines up with the head
+text.
 
-**The head card.** A page's first card names the app. Identity facts (the
-URL it watches, uptime) go in its `meta`; status facts (mode, connection) go
-as badges in its `end`; a page-level `stats` well opens its body. Four tiles
-at most: further numbers go in `meta` or a tile's `sub`.
+A card never frames a table, a `stats` strip or another card. The page is
+already the frame: a card around a table costs it width and adds a ring for
+nothing, and a card in a card reads as clutter.
 
 ## Recipes
 
 ### An app shell
 
-A `screen` surface in sans, `main` for the panels and `dock` for the action
-bar. Every handler changes state and calls `render`; keys come through the
-loop.
+A `screen` surface in sans. `main` holds the page: the head row, the stats
+strip, the tabs and the active view, 16px apart; `dock` holds the confirm
+strip while one is open and the key legend. Every handler changes state and
+calls `render`; keys come through the loop. Only the active view is
+rendered: the tabs' `select` and Tab/⇧Tab change `view`, and the next render
+swaps it.
 
-Outside Tern, `plain()` prints the same view as text. It writes a `row`'s
-children on one line, so a view of `col`s of cards falls back well; when
-yours doesn't, pass your own text as `print`'s `fallback`.
+Outside Tern, `plain()` prints the same view as text.
 
 ```tsx
-import { connect, plain, type Key } from '@stencil-hq/tern';
+import { connect, plain, span, type Key } from '@stencil-hq/tern';
+
+type View = 'services' | 'deploys' | 'alerts' | 'config';
+const VIEWS: View[] = ['services', 'deploys', 'alerts', 'config'];
 
 const session = await connect({ app: 'deploys' });
 if (!session) {
-   console.log(plain(view(state).main));
+   console.log(plain(page(state).main));
    process.exit(0);
 }
 const surface = session.open({ mode: 'screen', title: 'Deploys', font: 'sans', closable: true });
-const render = (): void => surface.render(view(state));
+const render = (): void => surface.render(page(state));
 
-function view(s: State) {
+function page(s: State) {
    return {
       main: (
-         <col>
-            <Services s={s} />
-            <Detail s={s} />
+         <col gap="lg">
+            <Head s={s} />
+            <Overview s={s} />
+            <tabs
+               key="nav"
+               active={s.view}
+               items={[
+                  { id: 'services', label: ['Services ', span(String(s.services.length), 'muted')] },
+                  { id: 'deploys', label: ['Deploys ', span(String(s.deploys.length), 'muted')] },
+                  { id: 'alerts', label: ['Alerts ', span(String(s.alerts.length), 'muted')] },
+                  { id: 'config', label: 'Config' },
+               ]}
+               onSelect={ev => { s.view = ev.item as View; render(); }}
+            />
+            {s.view === 'services' && <Services s={s} />}
+            {s.view === 'deploys' && <Deploys s={s} />}
+            {s.view === 'alerts' && <Alerts s={s} />}
+            {s.view === 'config' && <Config s={s} />}
          </col>
       ),
-      dock: <col><ActionBar s={s} /></col>,
+      dock: (
+         <col>
+            {s.confirm && <Confirm s={s} />}
+            <Legend />
+         </col>
+      ),
    };
+}
+
+/** Applies one key; false quits. */
+function onKey(k: Key): boolean {
+   const s = state;
+   if (k.name === 'tab' || k.name === '[' || k.name === ']') {
+      const step = k.shift || k.name === '[' ? -1 : 1;
+      s.view = VIEWS[(VIEWS.indexOf(s.view) + step + VIEWS.length) % VIEWS.length];
+   } else if (k.name === 'escape' && s.confirm) s.confirm = null;
+   else if (k.name === 'escape' || k.name === 'q') return false;
+   else if (k.name === 'up' || k.name === 'k') move(s, -1);
+   else if (k.name === 'down' || k.name === 'j') move(s, 1);
+   else if (k.name === 'r') refresh();
+   else viewKey(s, k); // p, l, ⇧R, b: the selected service's actions
+   return true;
 }
 
 render();
@@ -328,245 +445,418 @@ await session.close();
 
 ```lua
 local ui = tern.ui
+local VIEWS = { "services", "deploys", "alerts", "config" }
+local VIEW = { services = services, deploys = deploys, alerts = alerts, config = config }
+
+local function nav(state)
+	return ui.node("tabs", { key = "nav", active = state.view, items = {
+		{ id = "services", label = { ui.span("Services "), ui.span(tostring(#state.services), "muted") } },
+		{ id = "deploys", label = { ui.span("Deploys "), ui.span(tostring(#state.deploys), "muted") } },
+		{ id = "alerts", label = { ui.span("Alerts "), ui.span(tostring(#state.alerts), "muted") } },
+		{ id = "config", label = "Config" },
+	} })
+end
 
 tern.block.define("deploys", {
 	font = "sans",
 	init = function(cx, args, saved)
-		return { services = {}, selected = nil, filter = "all", loading = true }
+		return { view = "services", services = {}, deploys = {}, alerts = {}, selected = nil, filter = "all", loading = true }
 	end,
 	view = function(state, cx)
+		local dock = { legend() }
+		if state.confirm then
+			table.insert(dock, 1, confirm_strip(state))
+		end
 		return {
-			main = ui.col({ services(state), detail(state) }),
-			dock = ui.col({ action_bar(state) }),
+			main = ui.node("col", { gap = "lg" }, { head(state), overview(state), nav(state), VIEW[state.view](state) }),
+			dock = ui.col(dock),
 		}
 	end,
-	key = on_key,
-	event = on_event,
-})
-```
-
-### A panel with controls in its head
-
-```tsx
-<card
-   key="services"
-   icon="server"
-   head="Services"
-   meta={`${s.services.length} · ${degraded(s).length} degraded`}
-   end={
-      <row gap="sm">
-         <tabs
-            variant="segmented"
-            active={s.filter}
-            items={[{ id: 'all', label: 'All' }, { id: 'degraded', label: 'Degraded' }]}
-            onSelect={ev => { s.filter = ev.item; render(); }}
-         />
-         <button icon="repeat" keys={['r']} onClick={refresh}>Refresh</button>
-      </row>
-   }
->
-   <Overview s={s} />
-   <ServiceTable s={s} />
-</card>
-```
-
-The SDKs add the `end` node as the card's child keyed `end` and send its id.
-In Luau, name the child yourself (`end` is a keyword, so quote it):
-
-```lua
-ui.card("Services", {
-	ui.node("row", { key = "end", gap = "sm" }, {
-		ui.node("tabs", { key = "filter", variant = "segmented", active = state.filter, items = {
-			{ id = "all", label = "All" },
-			{ id = "degraded", label = "Degraded" },
-		} }),
-		ui.button("Refresh", { key = "refresh", icon = "repeat", keys = { "r" }, actions = { click = "refresh" } }),
-	}),
-	overview(state),
-	service_table(state),
-}, {
-	key = "services",
-	icon = "server",
-	meta = #state.services .. " · " .. #degraded(state) .. " degraded",
-	["end"] = "main.services.end",
-})
-```
-
-**Segmented or underlined tabs.** A segmented strip is a control: it sits in
-a head or a bar and filters or switches what one panel shows. The underlined
-strip (the default `variant`) heads a whole pane whose content it replaces.
-
-### A stats well
-
-The few numbers a panel is about, at the top of that panel's card (the
-`Overview` above opens the Services card); a summary of the whole page opens
-the head card instead. Four tiles at most. A `tone` colors a value that needs
-attention; `sub` says compared with what.
-
-```tsx
-<stats
-   key="overview"
-   items={[
-      { label: 'Services', value: String(s.services.length), sub: `${degraded(s).length} degraded` },
-      { label: 'Error rate', value: '0.42%', tone: 'warning', sub: 'last 15 min' },
-      { label: 'p95 latency', value: '182 ms' },
-      { label: 'Deploys today', value: '7', sub: '1 rolled back' },
-   ]}
-/>
-```
-
-```lua
-ui.stats({
-	{ label = "Services", value = tostring(#state.services), sub = #degraded(state) .. " degraded" },
-	{ label = "Error rate", value = "0.42%", tone = "warning", sub = "last 15 min" },
-	{ label = "p95 latency", value = "182 ms" },
-	{ label = "Deploys today", value = "7", sub = "1 rolled back" },
-})
-```
-
-Four tiles is plenty; the well wraps to a second row when narrow.
-
-### Master and detail
-
-A selectable table, and a card that shows the selected row. The table's
-`select` sets the selection, `activate` opens it, and the button cell and the
-row menu send `action` with the row as `item`. Every waiting row has a small
-Promote button; only the selected row's is `primary` and shows its key.
-
-```tsx
-const TONE = { live: 'success', degraded: 'warning', down: 'error', waiting: 'pending' } as const;
-
-<table
-   key="table"
-   selectable
-   selected={s.selected}
-   empty="No services match this filter"
-   cols={[
-      { id: 'name', head: 'Service', grow: 1, truncate: 'middle', priority: 5 },
-      { id: 'state', head: 'State', priority: 4 },
-      { id: 'version', head: 'Version', mono: true, priority: 1 },
-      { id: 'p95', head: 'p95', align: 'end', mono: true, priority: 3 },
-      { id: 'trend', head: 'Latency', priority: 0 },
-      { id: 'act', align: 'end', priority: 6 },
-   ]}
-   rows={shown(s).map(svc => ({
-      id: svc.name,
-      menu: ['logs', 'restart'],
-      cells: {
-         name: { text: svc.name, dot: TONE[svc.state] },
-         state: { badge: { text: svc.state, tone: TONE[svc.state] } },
-         version: svc.version,
-         p95: `${svc.p95} ms`,
-         trend: { spark: { values: svc.latency } },
-         act:
-            svc.state !== 'waiting'
-               ? ''
-               : svc.name === s.selected
-                 ? { button: { text: 'Promote', act: 'promote', variant: 'primary', keys: ['p'] } }
-                 : { button: { text: 'Promote', act: 'promote' } },
-      },
-   }))}
-   onSelect={ev => { s.selected = ev.item; render(); }}
-   onActivate={ev => openLogs(ev.item)}
-   onAction={{ promote: ev => promote(ev.item), logs: ev => openLogs(ev.item), restart: ev => askRestart(ev.item) }}
-/>
-
-<card key="detail" head={sel.name} meta={sel.version}>
-   <kv
-      items={[
-         { k: 'Region', v: sel.region },
-         { k: 'Instances', v: [{ t: `${sel.ready}/${sel.instances}`, s: 'num' }] },
-         { k: 'Image', v: [{ t: sel.image, s: 'mono' }] },
-         { k: 'Last deploy', v: [{ t: sel.deployedBy }, { t: ` · ${sel.deployedAgo}`, s: 'muted' }] },
-      ]}
-   />
-</card>
-```
-
-```lua
-local TONE = { live = "success", degraded = "warning", down = "error", waiting = "pending" }
-
-local rows = {}
-for i, svc in shown(state) do
-	local promote = nil
-	if svc.state == "waiting" then
-		promote = { text = "Promote", act = "promote" }
-		if svc.name == state.selected then
-			promote.variant, promote.keys = "primary", { "p" }
+	key = function(state, key, cx)
+		if key.name == "tab" or key.name == "[" or key.name == "]" then
+			local step = (key.shift or key.name == "[") and -1 or 1
+			local at = table.find(VIEWS, state.view) or 1
+			state.view = VIEWS[(at - 1 + step) % #VIEWS + 1]
+			return true
 		end
-	end
-	rows[i] = {
-		id = svc.name,
-		menu = { "logs", "restart" },
-		cells = {
-			name = { text = svc.name, dot = TONE[svc.state] },
-			state = { badge = { text = svc.state, tone = TONE[svc.state] } },
-			version = svc.version,
-			p95 = svc.p95 .. " ms",
-			trend = { spark = { values = svc.latency } },
-			act = promote and { button = promote } or "",
-		},
-	}
-end
-ui.node("table", {
-	key = "table",
-	selectable = true,
-	selected = state.selected,
-	empty = "No services match this filter",
-	cols = {
-		{ id = "name", head = "Service", grow = 1, truncate = "middle", priority = 5 },
-		{ id = "state", head = "State", priority = 4 },
-		{ id = "version", head = "Version", mono = true, priority = 1 },
-		{ id = "p95", head = "p95", align = "end", mono = true, priority = 3 },
-		{ id = "trend", head = "Latency", priority = 0 },
-		{ id = "act", align = "end", priority = 6 },
-	},
-	rows = rows,
+		return on_key(state, key, cx)
+	end,
+	event = function(state, ev, cx)
+		if ev.ev == "select" and ev.id == "main.nav" then
+			state.view = ev.item
+		else
+			on_event(state, ev, cx)
+		end
+	end,
 })
+```
 
--- event(state, ev, cx): the table is main.services.table, the filter tabs main.services.end.filter
-if ev.ev == "select" and ev.id == "main.services.table" then
+Give each view's root its own key (`services`, `deploys`) so a switch
+replaces the view instead of patching one into the other.
+
+### The head row
+
+The app's name in the `title` token with its identity facts muted after it;
+status badges and the page's global controls at the right, `md`.
+
+```tsx
+function Head({ s }: { s: State }) {
+   return (
+      <row key="head" justify="between" align="center">
+         <text key="title">
+            <span s="title">Deploys</span>
+            <span s="muted">{`   ${s.env} · ${s.region} · updated ${ago(s.updated)}`}</span>
+         </text>
+         <row key="end" gap="sm" align="center">
+            {s.canary && <badge key="canary" tone="pending">Canary running</badge>}
+            <badge key="link" tone={s.connected ? 'success' : 'error'}>{s.connected ? 'Connected' : 'Offline'}</badge>
+            <button key="refresh" icon="repeat" keys={['r']} busy={s.refreshing} onClick={refresh}>Refresh</button>
+         </row>
+      </row>
+   );
+}
+```
+
+```lua
+local function head(state)
+	local status = {}
+	if state.canary then
+		status[#status + 1] = ui.badge("Canary running", "pending")
+	end
+	status[#status + 1] = state.connected and ui.badge("Connected", "success") or ui.badge("Offline", "error")
+	status[#status + 1] = ui.button("Refresh", { key = "refresh", icon = "repeat", keys = { "r" }, busy = state.refreshing,
+		actions = { click = "refresh" } })
+	return ui.node("row", { key = "head", justify = "between", align = "center" }, {
+		ui.text({ ui.span("Deploys", "title"),
+			ui.span("   " .. state.env .. " · " .. state.region .. " · updated " .. ago(state.updated), "muted") }),
+		ui.node("row", { key = "end", gap = "sm", align = "center" }, status),
+	})
+end
+```
+
+### A stats strip
+
+The few numbers the page is about, flat on the page under the head row: no
+card, no box; tiles take their own width with a hairline between and wrap
+when narrow. Four tiles at most: further numbers go in a tile's `sub` or the
+view. A `tone` colors a value that needs attention; `sub` says compared with
+what.
+
+```tsx
+function Overview({ s }: { s: State }) {
+   const canaries = s.services.filter(svc => svc.state === 'canary').map(svc => svc.name);
+   return (
+      <stats
+         key="stats"
+         items={[
+            { label: 'Services', value: String(s.services.length), sub: `${count(s, 'degraded')} degraded · ${count(s, 'down')} down` },
+            { label: 'Error rate', value: '0.42%', tone: 'warning', sub: 'last 15 min' },
+            { label: 'p95 latency', value: '182 ms', sub: 'target 250 ms' },
+            { label: 'Awaiting promotion', value: String(canaries.length), tone: 'pending', sub: canaries.join(', ') },
+         ]}
+      />
+   );
+}
+```
+
+```lua
+local function overview(state)
+	local canaries = names(state, "canary")
+	return ui.node("stats", { key = "stats", items = {
+		{ label = "Services", value = tostring(#state.services),
+			sub = count(state, "degraded") .. " degraded · " .. count(state, "down") .. " down" },
+		{ label = "Error rate", value = "0.42%", tone = "warning", sub = "last 15 min" },
+		{ label = "p95 latency", value = "182 ms", sub = "target 250 ms" },
+		{ label = "Awaiting promotion", value = tostring(#canaries), tone = "pending", sub = table.concat(canaries, ", ") },
+	} })
+end
+```
+
+### A view: table and detail
+
+The Services view: a toolbar row (a muted description, a segmented filter),
+a full-width selectable table with one `grow` column, and the selected
+service's card beside it. The table's `select` sets the selection, `activate`
+opens it, and the row menu sends `action` with the row as `item`. The card
+holds the screen's one primary, Promote, in its head with its `p` key; its
+other actions sit under its facts, `sm`. The rows carry no buttons: a canary's
+`pending` dot and state word say it waits.
+
+```tsx
+const TONE = { live: 'success', degraded: 'warning', down: 'error', canary: 'pending' } as const;
+const WORD = { live: 'muted', degraded: 'warning', down: 'error', canary: 'pending' } as const;
+
+function ServicesView({ s }: { s: State }) {
+   return (
+      <row key="services" gap="lg" align="stretch">
+         <col key="list" grow={1} basis={0}>
+            <row key="bar" justify="between" align="center">
+               <text key="about"><span s="muted">Canaries first, then by health</span></text>
+               <tabs
+                  key="filter"
+                  variant="segmented"
+                  active={s.filter}
+                  items={[{ id: 'all', label: 'All' }, { id: 'attention', label: 'Needs attention' }]}
+                  onSelect={ev => { s.filter = ev.item; render(); }}
+               />
+            </row>
+            <table
+               key="table"
+               selectable
+               selected={s.selected}
+               empty="No service needs attention"
+               cols={[
+                  { id: 'name', head: 'Service', grow: 1, truncate: 'middle', priority: 9 },
+                  { id: 'state', head: 'State', priority: 6 },
+                  { id: 'version', head: 'Version', mono: true, priority: 2 },
+                  { id: 'p95', head: 'p95', align: 'end', mono: true, priority: 8 },
+                  { id: 'errors', head: 'Errors', align: 'end', mono: true, priority: 7 },
+                  { id: 'trend', head: 'Latency', priority: 3 },
+                  { id: 'deployed', head: 'Deployed', align: 'end', priority: 1 },
+               ]}
+               rows={shown(s).map(svc => ({
+                  id: svc.name,
+                  menu: ['logs', 'restart'],
+                  cells: {
+                     name: { text: svc.name, dot: TONE[svc.state] },
+                     state: [{ t: svc.state, s: WORD[svc.state] }],
+                     version: svc.version,
+                     p95: `${svc.p95} ms`,
+                     errors: svc.errors < 0.01 ? pct(svc.errors) : [{ t: pct(svc.errors), s: svc.state === 'down' ? 'error' : 'warning' }],
+                     trend: { spark: { values: svc.latency } },
+                     deployed: [{ t: ago(svc.deployedAt), s: 'muted' }],
+                  },
+               }))}
+               onSelect={ev => { s.selected = ev.item; render(); }}
+               onActivate={ev => openLogs(ev.item)}
+               onAction={{ logs: ev => openLogs(ev.item), restart: ev => askRestart(ev.item) }}
+            />
+         </col>
+         <Detail svc={s.services.find(svc => svc.name === s.selected)} />
+      </row>
+   );
+}
+
+function Detail({ svc }: { svc?: Service }) {
+   if (!svc)
+      return (
+         <card key="detail" head="No service selected" min={{ w: '44ch' }} max={{ w: '56ch' }}>
+            <text key="hint"><span s="muted">Select a service</span></text>
+         </card>
+      );
+   return (
+      <card
+         key="detail"
+         head={svc.name}
+         meta={svc.version}
+         min={{ w: '44ch' }}
+         max={{ w: '56ch' }}
+         end={
+            svc.state === 'canary' && (
+               <button variant="primary" size="sm" keys={['p']} onClick={() => promote(svc.name)}>Promote</button>
+            )
+         }
+      >
+         <kv
+            key="facts"
+            items={[
+               { k: 'State', v: [{ t: svc.state, s: WORD[svc.state] }, { t: ` · ${svc.note}`, s: 'muted' }] },
+               { k: 'Instances', v: [{ t: `${svc.ready}/${svc.instances}`, s: 'mono' }] },
+               { k: 'p95', v: [{ t: `${svc.p95} ms`, s: 'mono' }, { t: `  ${svc.was.p95} ms on ${svc.was.version}`, s: 'muted' }] },
+               { k: 'Errors', v: [{ t: pct(svc.errors), s: 'mono' }, { t: `  ${pct(svc.was.errors)} on ${svc.was.version}`, s: 'muted' }] },
+               { k: 'Image', v: [{ t: svc.image, s: 'mono' }] },
+               { k: 'Deployed by', v: [{ t: svc.deployedBy }, { t: ` · ${ago(svc.deployedAt)}`, s: 'muted' }] },
+            ]}
+         />
+         <row key="actions" gap="sm">
+            <button size="sm" keys={['l']} onClick={() => openLogs(svc.name)}>Logs</button>
+            <button size="sm" keys={['shift', 'r']} onClick={() => askRestart(svc.name)}>Restart</button>
+            <button variant="danger" size="sm" icon="history" keys={['b']} onClick={() => askRollback(svc.name)}>
+               Roll back
+            </button>
+         </row>
+      </card>
+   );
+}
+```
+
+```lua
+local TONE = { live = "success", degraded = "warning", down = "error", canary = "pending" }
+local WORD = { live = "muted", degraded = "warning", down = "error", canary = "pending" }
+
+local function detail(state)
+	local svc = find(state, state.selected)
+	if not svc then
+		return ui.card("No service selected", { ui.text({ ui.span("Select a service", "muted") }) },
+			{ key = "detail", min = { w = "44ch" }, max = { w = "56ch" } })
+	end
+	local children, props = {}, { key = "detail", meta = svc.version, min = { w = "44ch" }, max = { w = "56ch" } }
+	if svc.state == "canary" then
+		children[#children + 1] = ui.button("Promote", { key = "end", variant = "primary", size = "sm", keys = { "p" },
+			actions = { click = "promote" } })
+		props["end"] = "main.services.detail.end"
+	end
+	children[#children + 1] = ui.kv({
+		{ "State", { ui.span(svc.state, WORD[svc.state]), ui.span(" · " .. svc.note, "muted") } },
+		{ "Instances", { ui.span(svc.ready .. "/" .. svc.instances, "mono") } },
+		{ "p95", { ui.span(svc.p95 .. " ms", "mono"), ui.span("  " .. svc.was.p95 .. " ms on " .. svc.was.version, "muted") } },
+		{ "Errors", { ui.span(pct(svc.errors), "mono"), ui.span("  " .. pct(svc.was.errors) .. " on " .. svc.was.version, "muted") } },
+		{ "Image", { ui.span(svc.image, "mono") } },
+		{ "Deployed by", { ui.span(svc.deployed_by), ui.span(" · " .. ago(svc.deployed_at), "muted") } },
+	})
+	children[#children + 1] = ui.node("row", { key = "actions", gap = "sm" }, {
+		ui.button("Logs", { key = "logs", size = "sm", keys = { "l" }, actions = { click = "logs" } }),
+		ui.button("Restart", { key = "restart", size = "sm", keys = { "shift", "r" }, actions = { click = "restart" } }),
+		ui.button("Roll back", { key = "rollback", variant = "danger", size = "sm", icon = "history", keys = { "b" },
+			actions = { click = "rollback" } }),
+	})
+	return ui.card(svc.name, children, props)
+end
+
+local function services(state)
+	local rows = {}
+	for i, svc in shown(state) do
+		local errors = pct(svc.errors)
+		if svc.errors >= 0.01 then
+			errors = { ui.span(errors, svc.state == "down" and "error" or "warning") }
+		end
+		rows[i] = {
+			id = svc.name,
+			menu = { "logs", "restart" },
+			cells = {
+				name = { text = svc.name, dot = TONE[svc.state] },
+				state = { ui.span(svc.state, WORD[svc.state]) },
+				version = svc.version,
+				p95 = svc.p95 .. " ms",
+				errors = errors,
+				trend = { spark = { values = svc.latency } },
+				deployed = { ui.span(ago(svc.deployed_at), "muted") },
+			},
+		}
+	end
+	return ui.node("row", { key = "services", gap = "lg", align = "stretch" }, {
+		ui.node("col", { key = "list", grow = 1, basis = 0 }, {
+			ui.node("row", { key = "bar", justify = "between", align = "center" }, {
+				ui.text({ ui.span("Canaries first, then by health", "muted") }),
+				ui.node("tabs", { key = "filter", variant = "segmented", active = state.filter, items = {
+					{ id = "all", label = "All" },
+					{ id = "attention", label = "Needs attention" },
+				} }),
+			}),
+			ui.node("table", {
+				key = "table",
+				selectable = true,
+				selected = state.selected,
+				empty = "No service needs attention",
+				cols = {
+					{ id = "name", head = "Service", grow = 1, truncate = "middle", priority = 9 },
+					{ id = "state", head = "State", priority = 6 },
+					{ id = "version", head = "Version", mono = true, priority = 2 },
+					{ id = "p95", head = "p95", align = "end", mono = true, priority = 8 },
+					{ id = "errors", head = "Errors", align = "end", mono = true, priority = 7 },
+					{ id = "trend", head = "Latency", priority = 3 },
+					{ id = "deployed", head = "Deployed", align = "end", priority = 1 },
+				},
+				rows = rows,
+			}),
+		}),
+		detail(state),
+	})
+end
+
+-- event(state, ev, cx): the table is main.services.list.table, the filter main.services.list.bar.filter
+if ev.ev == "select" and ev.id == "main.services.list.table" then
 	state.selected = ev.item
-elseif ev.ev == "select" and ev.id == "main.services.end.filter" then
+elseif ev.ev == "select" and ev.id == "main.services.list.bar.filter" then
 	state.filter = ev.item
 elseif ev.ev == "activate" or (ev.ev == "action" and ev.act == "logs") then
-	open_logs(cx, ev.item)
+	open_logs(cx, ev.item or state.selected)
 elseif ev.ev == "action" and ev.act == "promote" then
-	promote_service(state, ev.item)
+	promote_service(state, state.selected)
+elseif ev.ev == "action" and ev.act == "restart" then
+	ask_restart(state, ev.item or state.selected)
+elseif ev.ev == "action" and ev.act == "rollback" then
+	ask_rollback(state, state.selected)
 end
 ```
 
-The `p` key promotes the selected row, as its button shows. Keep the detail
-card when nothing is selected, with a muted line ("Select a service"), so the
-layout doesn't jump.
+The `p`, `l`, ⇧R and `b` keys act on the selected service, as its card
+shows. Keep the card when nothing is selected, with a muted line ("Select a
+service"), so the layout doesn't jump. A card that holds a list of its own
+(the service's recent deploys) shows its last few rows, sliced from the data,
+and a long text (a report, a log) whole: the card grows and the page scrolls.
 
-### An action bar
+### Without a detail card
 
-The selected row's actions in the `dock`, right-aligned, each showing its
-key. The table already holds this view's one primary (the selected row's
-Promote), so the bar has none; in a view without one, the bar's main action
-is `primary` and goes last. Roll back is destructive: its button is `danger`
-and only opens a confirm strip, it never acts on its own.
+A short list whose rows have one action each can skip the card: the action is
+an `sm` button cell. Only the selected row's is `primary`, with its key; the
+other rows that can take it get a `default` one, so the screen keeps one
+primary and it follows the selection.
 
 ```tsx
-<row key="bar" gap="sm" justify="end">
-   <button variant="quiet" keys={['l']} onClick={() => openLogs(s.selected)}>Logs</button>
-   <button keys={['shift', 'r']} disabled={!s.selected && 'Select a service'} onClick={() => askRestart(s.selected)}>
-      Restart
-   </button>
-   <button variant="danger" icon="history" keys={['b']} onClick={() => askRollback(s.selected)}>Roll back</button>
-</row>
+act:
+   svc.state !== 'canary'
+      ? ''
+      : svc.name === s.selected
+        ? { button: { text: 'Promote', act: 'promote', variant: 'primary', keys: ['p'] } }
+        : { button: { text: 'Promote', act: 'promote' } },
 ```
 
 ```lua
-ui.node("row", { key = "bar", gap = "sm", justify = "end" }, {
-	ui.button("Logs", { key = "logs", variant = "quiet", keys = { "l" }, actions = { click = "logs" } }),
-	ui.button("Restart", { key = "restart", keys = { "shift", "r" },
-		disabled = not state.selected and "Select a service" or nil, actions = { click = "restart" } }),
-	ui.button("Roll back", { key = "rollback", variant = "danger", icon = "history", keys = { "b" },
-		actions = { click = "rollback" } }),
-})
+local promote = nil
+if svc.state == "canary" then
+	promote = { text = "Promote", act = "promote" }
+	if svc.name == state.selected then
+		promote.variant, promote.keys = "primary", { "p" }
+	end
+end
+-- in the row's cells
+act = promote and { button = promote } or "",
 ```
+
+The `act` column takes `align: "end"` and no `grow`.
+
+### A key legend
+
+The page's keys in the `dock`: a muted `text` with `key` spans, in the order
+a person reaches for them. Keys that sit on a button show there too.
+
+```tsx
+const LEGEND: [string[], string][] = [
+   [['tab'], 'views'], [['up', 'down'], 'select'], [['p'], 'promote'], [['l'], 'logs'],
+   [['shift+r'], 'restart'], [['b'], 'roll back'], [['r'], 'refresh'], [['q'], 'quit'],
+];
+
+function Legend() {
+   return (
+      <text key="keys">
+         {LEGEND.flatMap(([keys, what]) => [...keys.map(k => span(k, 'key')), span(` ${what}  `, 'muted')])}
+      </text>
+   );
+}
+```
+
+```lua
+local LEGEND = {
+	{ { "tab" }, "views" }, { { "up", "down" }, "select" }, { { "p" }, "promote" }, { { "l" }, "logs" },
+	{ { "shift+r" }, "restart" }, { { "b" }, "roll back" }, { { "r" }, "refresh" }, { { "q" }, "quit" },
+}
+
+local function legend()
+	local spans = {}
+	for _, entry in LEGEND do
+		for _, k in entry[1] do
+			spans[#spans + 1] = ui.span(k, "key")
+		end
+		spans[#spans + 1] = ui.span(" " .. entry[2] .. "  ", "muted")
+	end
+	return ui.node("text", { key = "keys", spans = spans })
+end
+```
+
+A program with facts to show along the bottom (a branch, a clock) uses a
+[`status`](../elements/chrome.md#status) bar instead, its key hints in a
+segment.
 
 ### A confirm strip
 
@@ -579,8 +869,8 @@ instead of confirmed.
 An action that is consequential but not destructive (it spends a quota or
 can't be taken back, such as Approve on a scored run) asks the same way with
 `tone="accent"` and a `primary` confirm button. While that strip is open its
-button is the view's one primary: draw the row's button `default` until the
-strip closes.
+button is the screen's one primary: draw the detail card's (or the row's)
+button `default` until the strip closes.
 
 ```tsx
 <card
@@ -634,10 +924,9 @@ The consequential kind, in TSX:
 </card>
 ```
 
-Put the strip where the action happens (above the table, or in the `dock`
-above the action bar). A modal [`overlay`](../elements/chrome.md#overlay)
-with the buttons in its `foot` is for decisions that need more than a
-sentence.
+Put the strip in the `dock`, above the key legend, so it stays in sight while
+the page scrolls. A modal [`overlay`](../elements/chrome.md#overlay) with the
+buttons in its `foot` is for decisions that need more than a sentence.
 
 <figure class="tn-figure">
 <img class="tn-light" loading="lazy" decoding="async" src="../figures/guides-design-confirm.light.png" srcset="../figures/guides-design-confirm.light.png 2x" alt="A card with a red ring and a history icon asking Roll back api-gateway to 2.3.0?, with a quiet Cancel button with an esc keycap and a red-tinted Roll back button with a return keycap at the right of its head, over one muted sentence with the version in mono">
@@ -651,19 +940,14 @@ Design each one; none is an afterthought.
 
 | State | Show | Not |
 | --- | --- | --- |
-| Loading | The panels as they will be: a [`skeleton`](../elements/motion.md#skeleton) shaped like the panel where its data goes, or a `shimmer` or `spinner` naming the work ("Fetching services…") | A bare spinner in an empty pane, "Loading…" |
-| Empty | The table's `empty` line, or an [`empty`](../elements/layout.md#empty) in the panel's place: what is missing, why, and the one `button` that fixes it | An empty frame, a missing panel |
-| Error | A `card` with `tone: "error"`, what failed in its head, the tool's own message in `code`, and a Retry `button` | A red line that scrolls away, a toast for a lasting failure |
-| Success | The change itself: the row's badge turns, the count ticks. A `toast` only when the effect is out of sight | A dialog, a banner that stays |
+| Loading | The page as it will be: a [`skeleton`](../elements/motion.md#skeleton) shaped like the view where its data goes, or a `shimmer` or `spinner` naming the work ("Fetching services…") | A bare spinner in an empty pane, "Loading…" |
+| Empty | The table's `empty` line, or an [`empty`](../elements/layout.md#empty) in the view's place: what is missing, why, and the one `button` that fixes it | An empty frame, a missing view |
+| Error | A `card` with `tone: "error"` in place of the view: what failed in its head, the tool's own message in `code`, and a Retry `button` | A red line that scrolls away, a toast for a lasting failure |
+| Success | The change itself: the row's state turns, the count ticks. A `toast` only when the effect is out of sight | A dialog, a banner that stays |
 
 ```tsx
 function Services({ s }: { s: State }) {
-   if (s.loading && s.services.length === 0)
-      return (
-         <card key="services" icon="server" head="Services">
-            <shimmer>Fetching services…</shimmer>
-         </card>
-      );
+   if (s.loading && s.services.length === 0) return <shimmer key="services">Fetching services…</shimmer>;
    if (s.error)
       return (
          <card key="services" icon="server" head="Couldn't fetch services" tone="error"
@@ -671,16 +955,14 @@ function Services({ s }: { s: State }) {
             <code>{s.error}</code>
          </card>
       );
-   return <ServicesPanel s={s} />;
+   return <ServicesView s={s} />;
 }
 ```
 
 ```lua
-local function services(state)
+local function services_state(state)
 	if state.loading and #state.services == 0 then
-		return ui.card("Services", {
-			ui.node("shimmer", { text = "Fetching services…" }),
-		}, { key = "services", icon = "server" })
+		return ui.node("shimmer", { key = "services", text = "Fetching services…" })
 	end
 	if state.error then
 		return ui.card("Couldn't fetch services", {
@@ -688,17 +970,17 @@ local function services(state)
 			ui.code(state.error),
 		}, { key = "services", icon = "server", tone = "error", ["end"] = "main.services.end" })
 	end
-	return services_panel(state)
+	return services(state)
 end
 ```
 
-Keep the panel's key the same across the states, so the card stays put while
-its content changes.
+Keep the view's key the same across the states, so it stays put while its
+content changes. The head row, stats and tabs stay drawn throughout.
 
 <figure class="tn-figure">
-<img class="tn-light" loading="lazy" decoding="async" src="../figures/guides-design-states.light.png" srcset="../figures/guides-design-states.light.png 2x" alt="Three Services cards: one with a shimmering Fetching services… line, one whose table shows the muted line No services match this filter, and one with a red ring titled Couldn't fetch services holding the tool's error in mono and a Retry button in its head">
-<img class="tn-dark" loading="lazy" decoding="async" src="../figures/guides-design-states.dark.png" srcset="../figures/guides-design-states.dark.png 2x" alt="Three Services cards: one with a shimmering Fetching services… line, one whose table shows the muted line No services match this filter, and one with a red ring titled Couldn't fetch services holding the tool's error in mono and a Retry button in its head">
-<figcaption>Loading, empty and error, in the same panel.</figcaption>
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/guides-design-states.light.png" srcset="../figures/guides-design-states.light.png 2x" alt="Three states of the Services view under labeled rules: Loading, a shimmering Fetching services… line where the table goes; Empty, the toolbar with Needs attention active in its segmented filter over the table's head and the muted centered line No service needs attention; Error, a card with a red ring titled Couldn't fetch services holding the tool's error in mono and a Retry button with an R keycap in its head">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/guides-design-states.dark.png" srcset="../figures/guides-design-states.dark.png 2x" alt="Three states of the Services view under labeled rules: Loading, a shimmering Fetching services… line where the table goes; Empty, the toolbar with Needs attention active in its segmented filter over the table's head and the muted centered line No service needs attention; Error, a card with a red ring titled Couldn't fetch services holding the tool's error in mono and a Retry button with an R keycap in its head">
+<figcaption>Loading, empty and error, in the place of the Services view.</figcaption>
 </figure>
 
 ## Keyboard
@@ -708,12 +990,12 @@ Every action reachable by pointer is reachable by key, and the keys show.
 - Your program owns the keys: they reach a block's `key` handler or a TSP
   program's input, never a node. A `button` never takes focus, so clicking
   one leaves the keys with you.
-- Show each key where its action is: `keys` on the button; a panel's own
-  keys (`1–5` to pick a lane, `/` to filter) in its head's `end`, as a `kbd`
-  or a `text` with `key` spans; a key legend in a `status` segment for the
-  rest.
-- Use the usual ones: ↑/↓ and j/k move the selection, Enter opens it, `r`
-  refreshes, `/` filters, ⌘Enter submits.
+- Show each key where its action is: `keys` on the button, and the page's
+  keys in a key legend in the `dock` (a muted `text` with `key` spans, or a
+  `status` segment).
+- Use the usual ones: Tab and ⇧Tab (or `[` and `]`) switch views, ↑/↓ and
+  j/k move the selection, Enter opens it, `r` refreshes, `/` filters, ⌘Enter
+  submits.
 - Escape backs out one layer at a time: a confirm strip, then a filter or
   search, then an open detail. A selection is not a layer, so Escape doesn't
   clear it. With nothing left to back out of, Escape and `q` quit a
@@ -749,8 +1031,43 @@ See [Styling Views](../styles/index.md) for scoping and hooks.
 
 ## Anti-patterns
 
-These come from a real dashboard built from an earlier version of these docs.
-Each one is fixed by a prop, not by more CSS.
+These come from real dashboards built from earlier versions of these docs.
+Each one is fixed by structure and props, not by more CSS.
+
+**A card in a card.** A head card with a `stats` well inside it, or a panel
+card holding cards of its own: rings inside rings, and every level of
+padding eats width.
+
+```tsx
+<card key="head" head="Arena">
+   <stats key="stats" items={tiles} />
+   <card key="lanes" head="Lanes"><table key="t" … /></card>
+</card>
+```
+
+After: the head row and the stats strip sit directly in `main`, the table
+directly in its view; a card holds one object and nothing card-like.
+
+**A dashboard as a grid of cards.** A `row` with `wrap` of six cards, each
+with `grow` and a `min.w`, each a different height: their edges never line
+up and the eye zigzags. After: one `tabs` strip, a view per tab at full
+width, and only the master/detail pair side by side.
+
+**`grow` on a sparkline or number column.** `{ id: 'trend', grow: 1 }`
+spreads the table: the spare width lands between the names and their
+numbers, and the spark leaves a gap. After: `grow: 1` on the name column
+only; numbers `align: "end"` and `mono`.
+
+**A page head as a card holding everything.** The first card carries the
+name, a line of facts, badges, a stats well and a Refresh button, and the
+top of the page looks heavy and half empty at once. After: the head row (the
+`title` token, muted meta, badges and Refresh at the right) and the stats
+strip under it, both on the page.
+
+**Every panel at once.** Lanes, workers, steps, checks and models stacked or
+side by side, each squeezed to a few rows. After: tabs with counts
+(`Steps 1,240`), the active view only, Tab/⇧Tab to switch, and a key legend
+that says so.
 
 **A stylesheet of hand-made tables, buttons and colors.** Seventy lines of
 CSS to rebuild what the kinds draw, with literal `#fff` that breaks in themes
@@ -803,59 +1120,65 @@ an accent-filled `html.button` squeezed into the row:
 </card>
 ```
 
-After: a panel head that says what the panel is, counts what awaits in
-`meta` and shows its keys in `end`, and a table that sizes, selects, copies
-and hides columns by itself. Approve is an `sm` button cell, the row's
-height: `primary` with its `a` key on the selected row, `default` on the other
-rows that await approval, so the view keeps one primary. The awaiting state
-is `pending`.
+After: the page structure. A head row and a stats strip; tabs for Lanes,
+Steps and the rest; in the Lanes view a full-width table that sizes,
+selects, copies and hides columns by itself, with `grow` on the lane's name
+only, beside the selected lane's card. The card holds the screen's one
+primary, Approve, in its head with its `a` key; the rows carry no buttons,
+and the awaiting step shows in a text cell after a `pending` dot.
 
 ```tsx
-<card
-   key="lanes"
-   icon="activity"
-   head="Lanes"
-   meta={awaiting > 0 ? `${awaiting} awaiting approval` : ''}
-   end={
-      <text>
-         <span s="key">1</span>
-         <span s="muted">–</span>
-         <span s="key">5</span>
-         <span s="muted"> select · </span>
-         <span s="key">a</span>
-         <span s="muted"> approve</span>
-      </text>
-   }
->
-   <table
-      key="t"
-      selectable
-      selected={m.lane}
-      cols={[
-         { id: 'lane', head: 'Lane', grow: 1, priority: 5 },
-         { id: 'best', head: 'Our best', align: 'end', mono: true, priority: 4 },
-         { id: 'trend', head: 'Trend', priority: 1 },
-         { id: 'gap', head: 'Gap', align: 'end', mono: true, priority: 3 },
-         { id: 'act', align: 'end', priority: 6 },
-      ]}
-      rows={lanes.map(lane => ({
-         id: lane.id,
-         cells: {
-            lane: lane.awaiting ? { text: lane.name, dot: 'pending' } : lane.name,
-            best: x3(lane.best),
-            trend: { spark: { values: lane.series, tone: 'success' } },
-            gap: [{ t: pct(lane.gap), s: lane.gap < 0.1 ? 'warning' : 'error' }],
-            act: !lane.awaiting
-               ? ''
-               : lane.id === m.lane
-                 ? { button: { text: 'Approve', act: 'approve', variant: 'primary', keys: ['a'] } }
-                 : { button: { text: 'Approve', act: 'approve' } },
-         },
-      }))}
-      onSelect={ev => selectLane(ev.item)}
-      onAction={{ approve: ev => askApprove(ev.item) }}
-   />
-</card>
+<row key="lanes" gap="lg" align="stretch">
+   <col key="list" grow={1} basis={0}>
+      <table
+         key="table"
+         selectable
+         selected={m.lane}
+         cols={[
+            { id: 'lane', head: 'Lane', grow: 1, priority: 9 },
+            { id: 'best', head: 'Our best', align: 'end', mono: true, priority: 8 },
+            { id: 'trend', head: 'Trend', priority: 2 },
+            { id: 'gap', head: 'Gap', align: 'end', mono: true, priority: 7 },
+            { id: 'awaiting', head: 'Awaiting', priority: 6 },
+         ]}
+         rows={lanes.map(lane => ({
+            id: lane.id,
+            cells: {
+               lane: lane.name,
+               best: x3(lane.best),
+               trend: { spark: { values: lane.series, tone: 'success' } },
+               gap: [{ t: pct(lane.gap), s: lane.gap < 0.1 ? 'warning' : 'error' }],
+               awaiting: lane.awaiting ? { text: lane.awaiting, dot: 'pending' } : '',
+            },
+         }))}
+         onSelect={ev => selectLane(ev.item)}
+      />
+   </col>
+   <card
+      key="detail"
+      head={sel.name}
+      meta={`lane ${sel.n}`}
+      min={{ w: '44ch' }}
+      max={{ w: '56ch' }}
+      end={
+         sel.awaiting && (
+            <button variant="primary" size="sm" keys={['a']} onClick={() => askApprove(sel.awaiting)}>
+               {`Approve ${sel.awaiting}`}
+            </button>
+         )
+      }
+   >
+      <kv
+         key="facts"
+         items={[
+            { k: 'Our best', v: [{ t: x3(sel.best), s: 'mono' }, { t: `  CI ${ci(sel)}`, s: 'muted' }] },
+            { k: 'Leader', v: [{ t: x3(sel.leader), s: 'mono' }] },
+            { k: 'Gap', v: [{ t: `${pct(sel.gap)} to match`, s: 'error' }] },
+            { k: 'Awaiting', v: sel.awaiting ? [{ t: sel.awaiting, s: 'pending' }] : [{ t: 'nothing', s: 'muted' }] },
+         ]}
+      />
+   </card>
+</row>
 ```
 
 <figure class="tn-figure">
@@ -865,21 +1188,21 @@ is `pending`.
 </figure>
 
 <figure class="tn-figure">
-<img class="tn-light" loading="lazy" decoding="async" src="../figures/guides-design-after.light.png" srcset="../figures/guides-design-after.light.png 2x" alt="After: a Lanes panel with an activity icon, a muted awaiting count and key hints in its head, a sans table with mono numbers right-aligned and sparklines; the selected awaiting row has an accent bar and a small gradient Approve button with an A keycap, another awaiting row a plain small Approve button">
-<img class="tn-dark" loading="lazy" decoding="async" src="../figures/guides-design-after.dark.png" srcset="../figures/guides-design-after.dark.png 2x" alt="After: a Lanes panel with an activity icon, a muted awaiting count and key hints in its head, a sans table with mono numbers right-aligned and sparklines; the selected awaiting row has an accent bar and a small gradient Approve button with an A keycap, another awaiting row a plain small Approve button">
-<figcaption>After: the same data with kinds and props, in a sans surface.</figcaption>
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/guides-design-after.light.png" srcset="../figures/guides-design-after.light.png 2x" alt="After: a Kernel arena page in sans: the title and muted address and uptime with Live judge and Connected badges at the right, a flat strip of four stats (Awaiting approval 1 in violet, Checks left 0/100 in red, GPU queue, Cost), underline tabs Lanes, Steps 1,240, Checks and Models, and a full-width table of four lanes with mono numbers right-aligned, sparklines and colored gaps, the selected softmax row showing its awaiting step-41 after a violet dot; beside it a softmax card with a gradient Approve step-41 button with an A keycap in its head over key/value facts; a key legend along the bottom">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/guides-design-after.dark.png" srcset="../figures/guides-design-after.dark.png 2x" alt="After: a Kernel arena page in sans: the title and muted address and uptime with Live judge and Connected badges at the right, a flat strip of four stats (Awaiting approval 1 in violet, Checks left 0/100 in red, GPU queue, Cost), underline tabs Lanes, Steps 1,240, Checks and Models, and a full-width table of four lanes with mono numbers right-aligned, sparklines and colored gaps, the selected softmax row showing its awaiting step-41 after a violet dot; beside it a softmax card with a gradient Approve step-41 button with an A keycap in its head over key/value facts; a key legend along the bottom">
+<figcaption>After: the same data as a page: head row, stats strip, tabs, and the table beside the selected lane's card.</figcaption>
 </figure>
 
 **Facts as a run of text.** A header line of `muted` labels and values
 (`tokens 1.2M in / 340k out · cost ≈ $4.10`) packs numbers where the eye
-can't find them. After: a head card with the identity facts (the arena URL,
-uptime) in `meta`, the status facts (live or dry judge, connection) as badges
-in `end`, and a `stats` well of at most four tiles opening its body, units and
-the rest in `sub`.
+can't find them. After: the head row with the identity facts (the arena URL,
+uptime) muted after the title and the status facts (live or dry judge,
+connection) as badges at its right, then a `stats` strip of at most four
+tiles, units and the rest in `sub`.
 
 **Mono everywhere.** The surface opened without `font`, so labels, heads and
 prose read like terminal output. After: `font: "sans"`, and `mono: true` or
-the `num` token on what is a machine string.
+the `mono` token on what is a machine string.
 
 **Hand-made colors.** `.ok`, `.warn`, `.bad` and `.acc` classes over
 `--sf-c-*` variables. After: the `success`, `warning`, `error` and `accent`
@@ -893,36 +1216,48 @@ After: nothing; Tern shows the hand on everything clickable.
 Before you ship a view, check:
 
 - [ ] An app opens with `font: "sans"`; ids, versions, paths, sizes and times
-      are mono (`mono` column, `num`/`mono`/`path` tokens).
+      are mono (`mono` column, `mono`/`path` tokens); numbers in `kv` and
+      text take `mono`, not `num`.
+- [ ] The page reads from the top: a head row (the name in the `title`
+      token, muted meta, badges and global controls at the right), then at
+      most four `stats` tiles, then tabs when there are more than two panels.
+- [ ] No card holds a table, a `stats` strip or another card; cards are
+      objects (the selected item, a confirm strip, an error).
+- [ ] One view shows at a time, at full width; only master and detail sit
+      side by side, the card at 44–56ch.
 - [ ] No `html.table` holds data; no `html.button` outside a form; no
       stylesheet rebuilds a kind.
 - [ ] No hex colors, no color classes of your own, no `cursor`.
-- [ ] At most one `primary` button on screen: in a table, only the selected
-      row's action (with its key); every other row's is `default`.
+- [ ] At most one `primary` button on screen: in the detail card's head, or
+      without a card on the selected row (with its key), every other row's
+      `default`.
+- [ ] Each table has exactly one `grow` column, its main text (a grid: every
+      value column `grow: 1`, the row label none); numbers are
+      `align: "end"` and `mono` with their units; the `grow` column has the
+      highest `priority`, sparklines and secondary columns the lowest.
 - [ ] Destructive actions ask in an error-toned confirm strip with a `danger`
       button; consequential ones in an accent-toned strip with a `primary`
       one; Cancel is `quiet` with `esc`, the confirm has `enter`, both in the
       strip's `end`.
-- [ ] Buttons in rows and tables are `sm`; buttons in heads and bars are `md`.
-- [ ] Every panel has a `head`, an `icon` where it helps, its counts in
-      `meta`, and its controls, status badges and keys in `end`.
-- [ ] A `stats` well opens the card it summarizes (the head card for the
-      whole page), with four tiles at most.
+- [ ] Buttons in rows, tables and the detail card are `sm`; buttons in the
+      head row, bars and confirm strips are `md`.
+- [ ] Each card has a `head`, an `icon` where it helps, its facts in `meta`,
+      and its actions and status badges in `end`.
 - [ ] States take their tones: waiting `pending`, working `accent` (a second
       working state `info`), healthy `success`, degraded `warning`, failed
       `error`, idle `muted`.
 - [ ] Durations in tables are text, re-rendered as they change.
-- [ ] Numbers are right-aligned in their columns; long paths cut in the
-      middle with the full value in `title`.
+- [ ] Long paths cut in the middle with the full value in `title`.
 - [ ] Color appears only where it means a state, on a dot, a badge, a word.
 - [ ] Loading, empty, error and success each look designed.
-- [ ] Every action has a key, the key works, and `keys` or `kbd` shows it.
+- [ ] Every action has a key, the key works, and `keys` or the key legend
+      shows it; Tab and ⇧Tab switch views.
 - [ ] Escape backs out one layer at a time (strip, filter, open detail; not
       the selection), and quits with `q` when nothing is left.
 - [ ] Both light and dark themes read well; nothing is clipped at 80
       columns.
 - [ ] Outside Tern, the program prints a plain-text fallback that reads well
-      (`col`s of cards, or your own `fallback`).
+      (or pass your own `fallback`).
 
 ## Related pages
 

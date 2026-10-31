@@ -130,12 +130,14 @@ Each semantic token draws as class `.sf-t-<token>` on the span:
 | `warning` | `--sf-c-warning` |
 | `error` | `--sf-c-error` |
 | `info` | `--sf-c-info` |
+| `pending` | The `pending` tone's color (`--live`), for a word that waits on someone, beside a pending dot or badge |
+| `title` | A page's title in its head row: `550 15px/1.3` sans (Geist), tracked in by `-0.014em`, in `--t1` |
 | `code` | An inline code chip: `--sf-c-code` on `--chip-bg`, a hairline ring, rounded |
 | `mono` | Tabular figures (`font-variant-numeric: tabular-nums`); in a sans region, also the mono face |
 | `path` | A file path: `--sf-c-path`. A span with a `/` splits into `span.dir` (the directory, through the last `/`, in `--sf-c-muted`) and the file name. `truncate = "middle"` shortens it by directories |
 | `key` | A keycap: padded, on `--l1`, in `--sf-c-key`. A key id with no spaces (`ctrl+r`, `shift+enter`, `f5`) draws as its platform keycap (`⌃R`) with the id as the tooltip |
 | `link` | Link color (`--sf-c-link`) without making it a link; use `href` for a real link |
-| `num` | A number: tabular figures in `--sf-c-num` |
+| `num` | A number in code: tabular figures in `--sf-c-num`, the code-number color. For numbers in `kv` values and text use `mono` |
 | `ins` | Inserted text: `--sf-c-ins` |
 | `del` | Deleted text: `--sf-c-del`, struck through |
 | `mark` | A highlight (a search match, a selected row): a tinted background, `--sf-mark-bg` when set |
@@ -145,7 +147,7 @@ Each semantic token draws as class `.sf-t-<token>` on the span:
 
 In a region of a surface opened with [`font: "sans"`](../protocol/surfaces.md#open-and-close), `mono`, `code`,
 `num`, `path` and `key` spans (and Markdown inline code) draw in the terminal's mono face at 12.5px: the way to keep
-ids, versions, sizes, times and paths mono among sans text.
+ids, versions, sizes, times and paths mono among sans text. A `title` span draws in the sans face whatever the region.
 
 You can combine tokens: `"strong error"`, `"muted path"`. A token appears once even if two tokens map to it.
 A `key` span whose text has spaces or is not a `+`-joined id (`Esc to cancel`) draws its text as is.

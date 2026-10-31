@@ -230,8 +230,10 @@ Sparklines and meters are 8 cells wide naturally and as wide as the column in a 
 **Selectable rows.** With `selectable = true` rows take the pointer: they tint `--l1` on hover and show the pointing
 hand; a click sends `select` and a double click `activate`, each with the table's id as `id` and the row's `id` as
 `item`. The selection is yours: send the row's id back as `selected`, which draws the row with an accent tint and a
-2px accent bar at its leading edge (as a selected [`list`](lists.md#item) row) and scrolls it into view when it
-changes. `selected` draws without `selectable` too, for a selection you move only by keys. A row with `disabled`
+2px accent bar at its leading edge (as a selected [`list`](lists.md#item) row). When `selected` changes, the row
+scrolls into view (the nearest scroller moves) while the table is on screen; a table scrolled out of sight is left
+alone, so a selection set from elsewhere doesn't pull the page back to it. `selected` draws without `selectable`
+too, for a selection you move only by keys. A row with `disabled`
 dims to `--t4` and sends nothing: no `select`, no `activate`, no menu.
 
 **Sorting.** Tern draws, the program owns the order: Tern never reorders rows itself. Give a column `sortable = true`
@@ -290,7 +292,7 @@ picking several rows take the node form.
 | `cols` | `{ Col }` | `{}` | The columns, left to right. An entry without an `id` is skipped |
 | `rows` | `{ Row }` | `{}` | The rows, top to bottom. A row without an `id`, or with an `id` already used, is skipped |
 | `selectable` | boolean | `false` | Rows take clicks: hover tint, pointer, `select` on click and `activate` on double click |
-| `selected` | string | none | The `id` of the row drawn selected (class `sel`, `aria-selected="true"`), kept in view when it changes |
+| `selected` | string | none | The `id` of the row drawn selected (class `sel`, `aria-selected="true"`), brought into view when it changes while the table is on screen |
 | `empty` | Spans | none | Shown, muted and centered, when there are no rows |
 | `sort` | `{ col: string, dir: "asc" \| "desc" }` | none | The column the rows are sorted by, drawn with its arrow (`dir` other than `"desc"` reads as `"asc"`). Wins over the user's last header click when it changes |
 | `multi` | boolean | `false` | Rows are picked several at a time: a click toggles one, a shift-click picks a range, each change sends `change` |
@@ -307,8 +309,8 @@ picking several rows take the node form.
 | `head` | Spans | none | Header text. The header row exists only when some column has a non-empty `head` |
 | `align` | `"start"` \| `"center"` \| `"end"` | `"start"` | Text alignment of the header and the cells; `"end"` for numbers. Other values read as `"start"` |
 | `truncate` | `"end"` \| `"start"` \| `"middle"` | `"end"` | Where a cell that doesn't fit is cut |
-| `priority` | number | `0` | Lower hides first when the table is too narrow |
-| `grow` | number | `0` | Share of the spare width; `0` or less never grows |
+| `priority` | number | `0` | Lower hides first when the table is too narrow. Give the `grow` column the highest, numbers next, sparklines and secondary columns the lowest |
+| `grow` | number | `0` | Share of the spare width; `0` or less never grows. Give it to one column, the main text one: on a number, spark, badge or button column the spare width only leaves a gap. In a grid (rows × like columns) give every value column `1` and the row-label column none |
 | `mono` | boolean | `false` | For ids, hashes, versions, sizes, times: in a sans region the cells draw in the mono face at 12.5px (a mono region already is). Every `"end"` column uses tabular figures either way |
 | `sortable` | boolean | `false` | Its header takes clicks and sends `action` `sort` |
 
@@ -552,8 +554,9 @@ return ui.node("table", {
 </figure>
 
 A selectable table of services with every cell type, in a block opened with `font = "sans"`. The block keeps the
-selection in its state and moves it with ↑/↓ from its `key` handler as well. Every waiting row gets a Promote button;
-only the selected row's is `primary` (with its `p` key), so the view keeps one primary
+selection in its state and moves it with ↑/↓ from its `key` handler as well. With no detail card beside it, every
+waiting row gets a Promote button and only the selected row's is `primary` (with its `p` key), so the screen keeps one
+primary; with a detail card, the primary moves to the card's head and the rows carry none
 ([Designing Views](../guides/design.md#tables)):
 
 ```lua
@@ -591,12 +594,12 @@ local function services(state)
 		selected = state.selected,
 		empty = "No services",
 		cols = {
-			{ id = "name", head = "Service", grow = 1, truncate = "middle", priority = 5 },
-			{ id = "state", head = "State", priority = 4 },
-			{ id = "version", head = "Version", mono = true, priority = 1 },
-			{ id = "p95", head = "p95", align = "end", mono = true, priority = 3 },
-			{ id = "trend", head = "Latency", priority = 0 },
-			{ id = "act", align = "end", priority = 6 },
+			{ id = "name", head = "Service", grow = 1, truncate = "middle", priority = 9 },
+			{ id = "state", head = "State", priority = 6 },
+			{ id = "version", head = "Version", mono = true, priority = 2 },
+			{ id = "p95", head = "p95", align = "end", mono = true, priority = 7 },
+			{ id = "trend", head = "Latency", priority = 1 },
+			{ id = "act", align = "end", priority = 8 },
 		},
 		rows = rows,
 	})

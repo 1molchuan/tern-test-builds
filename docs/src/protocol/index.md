@@ -9,9 +9,10 @@ as "a card, pending, whose body is these ANSI bytes, folded to 10 lines", and
 Tern decides *how* it looks.
 
 **Before you build a UI, read [Designing Views](../guides/design.md).** It
-maps each job to the kind that does it (`button`, a `selectable` `table`, a
-`card` with controls in its head, a `stats` well), opens apps in the sans
-face, and lists the mistakes that make a view look like a web page. A view
+lays an app out as a page (a head row, a `stats` strip, `tabs` between
+views, a full-width `selectable` `table` beside the selected item's `card`),
+maps each job to the kind that does it, opens apps in the sans face, and
+lists the mistakes that make a view look like a web page. A view
 that follows it looks like Tern's own with no stylesheet.
 
 Plugins don't need this part of the book: Tern speaks TSP for a plugin's blocks

@@ -39,7 +39,8 @@ versions (`src/changelog.rs`).
 - **Stat tiles**: `stats` shows a page's headline numbers as a flat strip of tiles under its head, a hairline between them
 - **Panel heads**: cards and sheets take an icon, a muted line and controls at the right of their head, sheets a footer bar for their buttons, and tabs come as a segmented control (`variant = "segmented"`)
 - **Sans views**: `font = "sans"` on a block, or `font: "sans"` when a program opens its view, draws it in the interface font, with ids, paths and numbers still mono
-- **Designing Views**: a new chapter of the plugin docs on building views that look like Tern's own without CSS
+- Span styles `title`, for a page's name in its head row, and `pending`, for words waiting on someone in the pending color
+- **Designing Views**: a new chapter of the plugin docs on building views that look like Tern's own without CSS: a page with a head row, stats, tabs between views and a table beside the selected item's card
 
 ### Changed
 

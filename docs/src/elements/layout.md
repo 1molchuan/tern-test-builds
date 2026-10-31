@@ -216,8 +216,9 @@ A rounded box with a hairline ring tinted by `tone`, a head row and a body: a pa
 an icon (`icon`, else one implied by `role`), the head content, muted `meta`, then at its right end the `end` child
 (your controls), a status chip and a disclosure chevron. The body holds the other children in a column with
 `--sf-inner-gap` (8px) between them, indented to line up with the head text: `padding: 0 12px 10px 36px` with an
-icon, `0 12px 10px` without one (class `noic`; omp's own cards keep their insets). See
-[Designing Views](../guides/design.md#panels) for what goes where.
+icon, `0 12px 10px` without one (class `noic`; omp's own cards keep their insets). In an app a card is one object
+(the selected item's detail, a confirm strip, an error), never a frame around a table, a `stats` strip or another
+card; see [Designing Views](../guides/design.md#cards) for what goes where.
 
 **Head controls.** `end` names one of the card's own children (by id, as `head` does); Tern draws it at the right of
 the head instead of in the body: a `row` of [`button`](input.md#button)s, a segmented [`tabs`](lists.md#tabs), a

@@ -670,13 +670,20 @@ The strip does not scroll: tabs past its width are clipped. The active tab
 is yours: a click sends `select`, and the strip changes only when you send
 a new `active`.
 
+The underlined strip is a page's navigation: in an app with more than two
+panels, one strip under the head row and stats, a tab per view (its name,
+with a muted count where it helps), and only the active view rendered
+under it, full width. Switch views on `select` and on Tab/⇧Tab (or `[`/`]`)
+from your key handler, and say so in the key legend (see
+[Designing Views](../guides/design.md#page-structure)).
+
 With `variant = "segmented"` the strip is a segmented control instead: a
 small well holding the tabs as segments, the active one raised on a card
-face. It sizes to its tabs rather than stretching. Use the underlined strip
-over a whole pane whose content it switches, and the segmented one as a
-control in a card's head (its [`end`](layout.md#card)) or a bar, to filter
-or switch what one panel shows (see
-[Designing Views](../guides/design.md#a-panel-with-controls-in-its-head)).
+face. It sizes to its tabs rather than stretching. It filters or switches
+what one view shows, from the view's toolbar row (a muted description on the
+left, the control on the right) or a card's head (its
+[`end`](layout.md#card)); never a second navigation strip (see
+[Designing Views](../guides/design.md#a-view-table-and-detail)).
 
 **Build it:** `tern.ui.node("tabs", { items = { … }, active = "…" })`. No
 dedicated builder.
@@ -731,7 +738,7 @@ ui.node("tabs", {
 	},
 })
 
--- event(state, ev, cx)
+-- event(state, ev, cx): render only the active view
 -- if ev.ev == "select" and ev.id == "main.tabs" then state.tab = ev.item end
 ```
 
@@ -741,28 +748,31 @@ ui.node("tabs", {
 <figcaption>The strip with <code>active = "files"</code>.</figcaption>
 </figure>
 
-A segmented filter in a card's head:
+A segmented filter in a view's toolbar row, over the table it filters:
 
 ```lua
-ui.node("card", { key = "jobs", head = "Jobs", ["end"] = "main.jobs.filter" }, {
-	ui.node("tabs", {
-		key = "filter",
-		variant = "segmented",
-		active = state.filter,
-		items = {
-			{ id = "all", label = "All" },
-			{ id = "failed", label = "Failed" },
-			{ id = "running", label = "Running" },
-		},
+ui.node("col", { key = "jobs" }, {
+	ui.node("row", { key = "bar", justify = "between", align = "center" }, {
+		ui.text({ ui.span(#shown(state) .. " of " .. #state.jobs .. " jobs", "muted") }),
+		ui.node("tabs", {
+			key = "filter",
+			variant = "segmented",
+			active = state.filter,
+			items = {
+				{ id = "all", label = "All" },
+				{ id = "failed", label = "Failed" },
+				{ id = "running", label = "Running" },
+			},
+		}),
 	}),
 	jobs_table(state),
 })
 ```
 
 <figure class="tn-figure">
-<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-lists-tabs-segmented.light.png" srcset="../figures/elements-lists-tabs-segmented.light.png 2x" alt="A Jobs card whose head carries a segmented control at its right: All, Failed and Running in a gray well, Failed raised on a white segment">
-<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-lists-tabs-segmented.dark.png" srcset="../figures/elements-lists-tabs-segmented.dark.png 2x" alt="A Jobs card whose head carries a segmented control at its right: All, Failed and Running in a gray well, Failed raised on a white segment">
-<figcaption><code>variant = "segmented"</code> with <code>active = "failed"</code>, in the card's <code>end</code>.</figcaption>
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-lists-tabs-segmented.light.png" srcset="../figures/elements-lists-tabs-segmented.light.png 2x" alt="A toolbar row with the muted line 2 of 14 jobs at the left and a segmented control at the right (All, Failed and Running in a gray well, Failed raised on a white segment) over a table of two failed jobs with red dots and mono times">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-lists-tabs-segmented.dark.png" srcset="../figures/elements-lists-tabs-segmented.dark.png 2x" alt="A toolbar row with the muted line 2 of 14 jobs at the left and a segmented control at the right (All, Failed and Running in a gray well, Failed raised on a white segment) over a table of two failed jobs with red dots and mono times">
+<figcaption><code>variant = "segmented"</code> with <code>active = "failed"</code>, in a toolbar row over the table it filters.</figcaption>
 </figure>
 
 ## `nav`

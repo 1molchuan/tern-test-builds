@@ -288,8 +288,9 @@ A span's `s` is a space-separated list of tokens:
 
 | Tokens | Effect |
 | --- | --- |
-| `accent`, `success`, `warning`, `error`, `info`, `muted`, `dim` | Color |
+| `accent`, `success`, `warning`, `error`, `info`, `pending`, `muted`, `dim` | Color |
 | `strong`, `em` | Weight, italic |
+| `title` | A page's title in its head row |
 | `code`, `mono` | Code color, monospaced face |
 | `num`, `path`, `key`, `link` | Colors for numbers, paths, keys and links |
 | `ins`, `del` | Added and removed text, as in diffs |

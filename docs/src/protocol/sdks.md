@@ -70,9 +70,10 @@ Each SDK ships the same five examples: `table` (a directory listing with
 `progress` (a streamed build log in a running card), `chat` (an inline
 surface with a docked editor the program drives from keys) and `dashboard`
 (a full-screen app in the sans face that puts the
-[design guide](../guides/design.md)'s recipes together: a panel head with
-controls, a stats well, a selectable table with a detail card, an action bar
-with keys, a confirm strip and live updates).
+[design guide](../guides/design.md)'s recipes together: a head row, a flat
+stats strip, tabs over three views, each a full-width selectable table beside
+a detail card holding the primary action, a confirm strip and key legend in
+the dock, and live updates).
 
 Outside Tern, `plain` writes every kind as text: a `button` as `[Label]`,
 `stats` as `label: value (sub)` per tile, and table cells as their text (a
