@@ -58,12 +58,24 @@ html.tn-themed {
 	.me,
 	.tn-gate-mark.brand,
 	.sf-chat-spine.sf-main > [data-role^='omp.assistant'] > .sf-md::before,
-	.sf-chat-spine [data-role='omp.app.git.avatar'] {
+	.sf-chat-spine [data-role='omp.app.git.avatar'],
+	.sf-button[data-variant='primary'],
+	.sf-menu.open > .sf-menu-trigger[data-variant='primary'],
+	button.sf-el.primary {
 		color: var(--grad-ink);
 		border: 1px solid transparent;
 		background:
 			var(--tn-grad-face) padding-box,
 			var(--grad) border-box;
+	}
+}
+/* A primary inside a button group keeps its size and the group's seams: no
+   border; the group's own sheet (surface buttons.css) lays this face inside
+   each segment's gradient. */
+html.tn-themed {
+	--sf-grad-face: var(--tn-grad-face);
+	.sf-buttons > .sf-button[data-variant='primary'] {
+		border: 0;
 	}
 }
 html.tn-themed:not(.lay-studio) {

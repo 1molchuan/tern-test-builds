@@ -102,8 +102,10 @@
 		background: rgba(0, 0, 0, 0.5);
 		-webkit-backdrop-filter: blur(12px);
 		backdrop-filter: blur(12px);
+		/* white does not read on a dark theme's --warn: the hint keeps its
+		   hue with the lightness capped, as a -fill token is */
 		&.other {
-			background: rgb(from var(--warn) r g b/85%);
+			background: oklch(from var(--warn) min(l, 0.52) c h/85%);
 		}
 	}
 	.tn-sc-body {

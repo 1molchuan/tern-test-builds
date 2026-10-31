@@ -65,6 +65,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- Buttons, keycaps and badges that faded into their background in some themes are readable, such as the ⌘T on the empty window's New tab and primary buttons in plugin views
 - Search and read results that skip lines show as one block that scrolls sideways as a whole, with the … between skipped lines lined up under the line numbers
 - A folded composer's session name no longer runs under a long usage figure; it ends in … before it
 

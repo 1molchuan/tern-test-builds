@@ -119,10 +119,11 @@
 		inset 0 0 0 1px var(--l3),
 		0 6px 16px -8px rgb(from var(--accent) r g b/80%);
 }
-/* on the gradient a keycap is a faint chip of the button's ink, so its glyph doesn't float */
+/* on the gradient a keycap is a faint chip of the ink's opposite, so its glyph doesn't float
+   and reads at least as well as the label */
 .sf-button[data-variant='primary'] > .sf-kbd .kbd {
 	color: inherit;
-	background: rgb(from var(--grad-ink, #05070b) r g b/12%);
+	background: rgb(from var(--grad-ink, #05070b) calc(255 - r) calc(255 - g) calc(255 - b) / 22%);
 	box-shadow: none;
 	opacity: 1;
 }

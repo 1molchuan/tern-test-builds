@@ -551,7 +551,7 @@
 		}
 		&.sel {
 			color: #fff;
-			background: var(--accent);
+			background: var(--accent-fill);
 		}
 	}
 }

@@ -183,12 +183,20 @@
 	display: grid;
 	place-items: center;
 	border-radius: 50%;
-	color: #fff;
+	/* the neutral badge cuts its glyph in the panel color: --t3 reads on it
+	   in every theme, white does not (a light --t3 in dark themes) */
+	color: var(--tv-bg);
 	background: var(--t3);
 	box-shadow: 0 0.5px 2px rgb(0 0 0 / 35%);
 	.ico {
 		width: 9px;
 		height: 9px;
+	}
+	&.bell,
+	&.waiting,
+	&.done,
+	&.failed {
+		color: #fff;
 	}
 	&.bell,
 	&.waiting {

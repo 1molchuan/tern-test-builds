@@ -426,8 +426,8 @@
 			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
 		}
 		&:focus .b.cur {
-			color: light-dark(#fff, #000);
-			background: light-dark(var(--accent-fill), var(--accent));
+			color: #fff;
+			background: var(--accent-fill);
 			box-shadow: none;
 			&.lo {
 				color: var(--t1);

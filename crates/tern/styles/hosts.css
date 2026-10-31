@@ -152,7 +152,7 @@
 		background: var(--accent-fill);
 	}
 	&.c2 {
-		background: var(--warn);
+		background: var(--live-fill);
 	}
 	&.c3 {
 		background: #8e6cf0;
