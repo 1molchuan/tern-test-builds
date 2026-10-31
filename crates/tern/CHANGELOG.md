@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.9
+
 ### Added
 
 - Parked panes: drag cards in the ⌃⇧↑ fan (Ctrl+Shift+↑ on PCs) to reorder them
