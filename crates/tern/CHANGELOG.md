@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.10
+
 ### Added
 
 - Right-click a file's toolbar or breadcrumbs to copy a path, reveal it in Finder or Files, open the file in another app, or open a tab or split in a folder
