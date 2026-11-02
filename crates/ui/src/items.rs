@@ -838,6 +838,13 @@ impl Document {
 		self.items_changed(container);
 	}
 
+	/// [`Self::set_uniform_items`] with `stride` in `container`'s CSS px (a
+	/// sheet's row height), times its [`Self::current_zoom`] in window px.
+	pub fn set_uniform_items_css(&mut self, container: NodeId, len: usize, stride: f32) {
+		let zoom = self.current_zoom(container);
+		self.set_uniform_items(container, len, stride * zoom);
+	}
+
 	/// Sets how many consecutive children make one item of `container` (a
 	/// grid row's cells; 1 by default). Pull-mode containers only.
 	pub fn set_item_span(&mut self, container: NodeId, span: usize) {

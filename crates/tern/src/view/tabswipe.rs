@@ -138,6 +138,10 @@ pub fn mount(app: &mut Tern) {
 	);
 	let body = ui.body();
 	ui.on(body, EventKind::Swipe, swipe);
+	ui.on(stage, EventKind::TransitionEnd, settled);
+	ui.on(stage, EventKind::TransitionCancel, settled);
+	ui.on(stage, EventKind::AnimationEnd, arrived);
+	ui.on(stage, EventKind::AnimationCancel, arrived);
 	app.tabswipe.root = r.root;
 	app.tabswipe.chip = r.chip;
 	app.tabswipe.deck = r.deck;

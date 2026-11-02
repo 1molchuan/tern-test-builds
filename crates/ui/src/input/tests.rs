@@ -4561,3 +4561,99 @@ fn a_selection_drag_past_a_scroller_edge_autoscrolls_it() {
 	assert_eq!(app.ui.node(p).scroll[0], x, "inside the edge it stops");
 	send_real(&mut app, release_at(50.0, 5.0));
 }
+
+#[test]
+fn typed_views_match_their_kinds_and_wheel_writes_back() {
+	let node = NodeId::default();
+	let mut key = Event::new(EventKind::KeyDown, node);
+	key.key = Some(Key::Enter);
+	key.mods.shift = true;
+	let view = key.as_key().expect("a KeyDown is a key event");
+	assert_eq!((view.key, view.mods.shift), (Key::Enter, true));
+	assert!(key.as_pointer().is_none() && key.as_drag().is_none() && key.as_wheel_mut().is_none());
+
+	let mut click = Event::new(EventKind::Click, node);
+	(click.x, click.y, click.clicks) = (3.0, 4.0, 2);
+	let view = click.as_pointer().expect("a Click is a pointer event");
+	assert_eq!((view.x, view.y, view.clicks), (3.0, 4.0, 2));
+	assert!(click.as_key().is_none(), "no key view for a Click");
+
+	let mut wheel = Event::new(EventKind::Wheel, node);
+	wheel.delta = [0.0, 40.0];
+	let view = wheel.as_wheel_mut().expect("a Wheel has a wheel view");
+	*view.delta = [view.delta[1], 0.0];
+	assert_eq!(wheel.delta, [40.0, 0.0], "the view writes the event's deltas");
+	assert!(wheel.as_pointer().is_none());
+
+	let drop = Event::new(EventKind::Drop, node);
+	assert!(drop.as_drag().is_some_and(|d| d.data.is_none()));
+	assert!(Event::new(EventKind::Focus, node).as_drag().is_none());
+}
+
+/// CSS transition and animation ends reach listeners on the element and its
+/// ancestors with the property or animation name; with no listener nothing
+/// is recorded.
+#[test]
+fn motion_ends_dispatch_only_with_listeners() {
+	use crate::css::Property;
+	let mut app = app();
+	let errors = app.ui.add_sheet(
+		"motion.css",
+		".box{opacity:1;transition:opacity 100ms linear}
+		.box.off{opacity:0}
+		.box.spin{animation:spin 50ms linear}
+		@keyframes spin{from{opacity:0}to{opacity:1}}",
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let parent = el(&mut app, body, Tag::Div);
+	let node = el(&mut app, parent, Tag::Div);
+	app.ui.add_class(node, "box");
+	app.ui.update(0.0);
+	app.ui.add_class(node, "off");
+	app.ui.update(10.0);
+	app.ui.update(200.0);
+	assert!(!app.ui.anim.motion.pending(), "nothing listens");
+
+	let kinds = [
+		EventKind::TransitionEnd,
+		EventKind::TransitionCancel,
+		EventKind::AnimationEnd,
+		EventKind::AnimationCancel,
+	];
+	for kind in kinds {
+		app.ui
+			.on(parent, kind, move |app: &mut App, ev: &mut Event| {
+				assert_eq!(ev.target, node);
+				let name = ev.animation.as_deref().unwrap_or_default();
+				let opacity = ev.property == Some(Property::Opacity);
+				app.log
+					.push(format!("{} {opacity} {name}", ev.kind.dom_name()));
+			});
+	}
+	app.ui.remove_class(node, "off");
+	app.ui.update(210.0);
+	app.ui.update(260.0);
+	app.ui.add_class(node, "off");
+	app.ui.update(270.0);
+	Ui::dispatch_pending(&mut app);
+	assert_eq!(app.log, ["transitioncancel true "], "retargeting cancels the running one");
+	app.ui.update(400.0);
+	Ui::dispatch_pending(&mut app);
+	assert_eq!(app.log[1..], ["transitionend true "]);
+	app.ui.add_class(node, "spin");
+	app.ui.update(410.0);
+	app.ui.update(500.0);
+	Ui::dispatch_pending(&mut app);
+	assert_eq!(app.log[2..], ["animationend false spin"]);
+	app.ui.remove_class(node, "spin");
+	app.ui.update(510.0);
+	Ui::dispatch_pending(&mut app);
+	assert_eq!(app.log.len(), 3, "a finished animation that goes is no cancel");
+	app.ui.add_class(node, "spin");
+	app.ui.update(520.0);
+	app.ui.remove_class(node, "spin");
+	app.ui.update(530.0);
+	Ui::dispatch_pending(&mut app);
+	assert_eq!(app.log[3..], ["animationcancel false spin"]);
+}

@@ -127,3 +127,21 @@ pub(super) fn flush_pending<A: HasUi>(app: &mut A) -> bool {
 	}
 	ran
 }
+
+/// Queues `TransitionEnd`, `TransitionCancel`, `AnimationEnd` and
+/// `AnimationCancel` events for the ends the animation stage recorded, at
+/// their elements (a generated pseudo-element's at its element). Recorded
+/// only while some handler listens for their kind ([`crate::anim::Motion`]).
+fn queue_motion(doc: &mut Document) {
+	let mut ended = doc.anim.motion.take();
+	for end in ended.drain(..) {
+		let Some(target) = element_of(doc, end.node) else {
+			continue;
+		};
+		let mut event = Event::new(end.kind, target);
+		event.property = end.property;
+		event.animation = end.animation;
+		doc.input.pending.push_back(event);
+	}
+	doc.anim.motion.recycle(ended);
+}

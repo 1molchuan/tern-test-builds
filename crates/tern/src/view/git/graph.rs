@@ -750,8 +750,7 @@ fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
 	let Some(scroller) = graph(&app.stage, id).map(|g| g.scroller) else {
 		return;
 	};
-	let page =
-		((app.ui.rect(scroller).h / app.ui.current_zoom(scroller) / ROW_H) as isize - 1).max(1);
+	let page = ((app.ui.local_rect(scroller).h / ROW_H) as isize - 1).max(1);
 	let delta = match ev.key {
 		Some(Key::Home) => -isize::MAX,
 		Some(Key::End) => isize::MAX,
@@ -1099,7 +1098,7 @@ fn refresh(app: &mut Tern, id: u64) {
 	};
 	// Rows are `ROW_H` px at the graph's zoom.
 	let Some(snap) = super::repo(app, id).map(|r| Rc::clone(&r.snap)) else {
-		app.ui.set_uniform_items(rows, 0, stride);
+		app.ui.set_uniform_items_css(rows, 0, ROW_H);
 		return;
 	};
 	let Some(g) = graph(&app.stage, id) else {
@@ -1107,7 +1106,7 @@ fn refresh(app: &mut Tern, id: u64) {
 	};
 	let wips = g.model.as_ref().map_or_default(|m| m.wips.clone());
 	let total = wips.len() + snap.commits.len();
-	app.ui.set_uniform_items(rows, total, stride);
+	app.ui.set_uniform_items_css(rows, total, ROW_H);
 	let (epoch, labels) = (g.epoch, g.labels);
 	let stale: Vec<Slot> = g
 		.slots

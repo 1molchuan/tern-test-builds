@@ -90,8 +90,7 @@ pub fn sync(app: &mut Tern, id: u64) {
 		ui.take_items(n.hspace);
 		ui.clear_children(n.hspace);
 		if let Some(list) = &commits {
-			let stride = ROW_H * ui.current_zoom(n.hspace);
-			ui.set_uniform_items(n.hspace, list.len(), stride);
+			ui.set_uniform_items_css(n.hspace, list.len(), ROW_H);
 			ui.set_items(n.hspace, Items {
 				mount:   Box::new(move |app: &mut Tern, i| row(app, id, i)),
 				unmount: Box::new(|app: &mut Tern, _, el| app.ui.remove(el)),
@@ -131,8 +130,7 @@ pub fn refit(app: &mut Tern, id: u64) {
 	if diff.history.on
 		&& let Some(len) = len
 	{
-		let stride = ROW_H * app.ui.current_zoom(list);
-		app.ui.set_uniform_items(list, len, stride);
+		app.ui.set_uniform_items_css(list, len, ROW_H);
 	}
 }
 

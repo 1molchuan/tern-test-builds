@@ -26,11 +26,9 @@ use crate::view::{Tern, palette};
 
 /// How far the following surface travels at full progress (px).
 const FOLLOW_PX: f32 = 140.0;
-/// The slide out when a swipe commits and the spring back when it does
-/// not (ms; matches `.gb-swipe-go` / `.gb-swipe-back` in `git-graph.css`).
-const SETTLE_MS: f64 = 200.0;
-/// The arrival animation (ms; matches `.gb-arrive-*` in `git-graph.css`).
-const ARRIVE_MS: f64 = 380.0;
+/// The arrival classes and the `@keyframes` each runs (`git-graph.css`).
+const ARRIVALS: [(&str, &str); 2] =
+	[("gb-arrive-back", "gbArriveBack"), ("gb-arrive-fwd", "gbArriveFwd")];
 
 /// The swipe chevron and the swipe in progress.
 #[derive(Clone, Copy, Debug, Default)]
@@ -39,9 +37,6 @@ pub struct TravelView {
 	edge:  NodeId,
 	/// The claimed swipe.
 	swipe: Option<Swipe>,
-	/// Bumped per claimed swipe, so a late settle timer leaves a newer one
-	/// alone.
-	seq:   u32,
 }
 
 /// A claimed swipe.
@@ -52,6 +47,8 @@ struct Swipe {
 	/// The region following the fingers (none with reduced motion or when
 	/// nothing shows the current place).
 	follow: Option<NodeId>,
+	/// The region moved with the fingers, so a cancel springs it back.
+	moved:  bool,
 }
 
 /// Mounts git block `id`'s edge chevron and listens for swipes over the
@@ -68,6 +65,11 @@ pub fn mount(app: &mut Tern, id: u64) {
 		</div>
 	);
 	ui.on(root, EventKind::Swipe, move |app: &mut Tern, ev: &mut Event| swipe(app, id, ev));
+	let settled = move |app: &mut Tern, ev: &mut Event| settled(app, id, ev);
+	ui.on(root, EventKind::TransitionEnd, settled);
+	ui.on(root, EventKind::TransitionCancel, settled);
+	ui.on(root, EventKind::AnimationEnd, arrived);
+	ui.on(root, EventKind::AnimationCancel, arrived);
 	if let Some(view) = view_mut(app, id) {
 		view.travel.edge = r.root;
 	}
@@ -179,9 +181,6 @@ fn begin(app: &mut Tern, id: u64, way: Travel) {
 	if let Some(old) = take_swipe(app, id) {
 		settle(app, id, old);
 	}
-	if let Some(view) = view_mut(app, id) {
-		view.travel.seq = view.travel.seq.wrapping_add(1);
-	}
 	let follow = if app.ui.reduced_motion {
 		None
 	} else {
@@ -201,7 +200,7 @@ fn begin(app: &mut Tern, id: u64, way: Travel) {
 			ui.add_class(root, "gb-swiping");
 		}
 	}
-	set_swipe(app, id, Some(Swipe { way, follow }));
+	set_swipe(app, id, Some(Swipe { way, follow, moved: false }));
 }
 
 /// Moves git block `id`'s following region and chevron to `progress`
@@ -225,6 +224,7 @@ fn follow(app: &mut Tern, id: u64, progress: f32) {
 		let x = sign * FOLLOW_PX * p.mul_add(-0.35, 1.0) * p;
 		ui.style(node)
 			.set(P::Transform, TransformFn::translate_x(x));
+		set_swipe(app, id, Some(Swipe { moved: true, ..s }));
 	}
 }
 
@@ -249,15 +249,6 @@ fn commit(app: &mut Tern, id: u64) {
 	ui.style(node)
 		.set(P::Transform, TransformFn::translate_x(sign * w * 0.5))
 		.set(P::Opacity, 0.0);
-	let seq = t.seq;
-	app.ui.after(SETTLE_MS, move |app: &mut Tern| {
-		if state(app, id).seq == seq
-			&& let Some(s) = take_swipe(app, id)
-		{
-			settle(app, id, s);
-			go(app, id, s.way);
-		}
-	});
 }
 
 /// The fingers lifted short of the threshold: springs git block `id`'s
@@ -270,19 +261,41 @@ fn cancel(app: &mut Tern, id: u64) {
 	let Some(node) = s.follow else {
 		return;
 	};
+	if !s.moved {
+		settle(app, id, s);
+		return;
+	}
 	let ui = &mut app.ui;
 	ui.remove_class(node, "gb-swiping");
 	ui.add_class(node, "gb-swipe-back");
 	ui.style(node).clear(P::Transform);
-	let seq = state(app, id).seq;
-	app.ui.after(SETTLE_MS, move |app: &mut Tern| {
-		if state(app, id).seq == seq {
+}
+
+/// Git block `id`'s listener for its transitions' ends and cancels: the
+/// slide out's fade (`.gb-swipe-go`, which always runs: the region goes
+/// from shown to transparent) travels, the spring back's move
+/// (`.gb-swipe-back`) drops the spring (and the block's `.gb-swiping`
+/// unless a swipe is claimed again). A swipe begun meanwhile cleared both
+/// classes first.
+fn settled(app: &mut Tern, id: u64, ev: &mut Event) {
+	let node = ev.target;
+	match ev.property {
+		Some(P::Opacity) if app.ui.has_class(node, "gb-swipe-go") => {
+			if let Some(s) = take_swipe(app, id) {
+				settle(app, id, s);
+				go(app, id, s.way);
+			}
+		},
+		Some(P::Transform) if app.ui.has_class(node, "gb-swipe-back") => {
 			app.ui.remove_class(node, "gb-swipe-back");
-			if let Some(root) = block_root(app, id) {
+			if state(app, id).swipe.is_none()
+				&& let Some(root) = block_root(app, id)
+			{
 				app.ui.remove_class(root, "gb-swiping");
 			}
-		}
-	});
+		},
+		_ => {},
+	}
 }
 
 /// Fades git block `id`'s chevron out.
@@ -325,9 +338,19 @@ fn arrive(app: &mut Tern, id: u64, way: Travel) {
 		Travel::Forward => "gb-arrive-fwd",
 	};
 	let ui = &mut app.ui;
-	ui.remove_class(node, "gb-arrive-back");
-	ui.remove_class(node, "gb-arrive-fwd");
+	for (arrival, _) in ARRIVALS {
+		ui.remove_class(node, arrival);
+	}
 	ui.add_class(node, class);
-	app.ui
-		.after(ARRIVE_MS, move |app: &mut Tern| app.ui.remove_class(node, class));
+}
+
+/// A git block's listener for its animations' ends and cancels: an
+/// arrival that ran its course or was cut short (its region hid) drops its
+/// class, so it does not play again on the next reveal.
+fn arrived(app: &mut Tern, ev: &mut Event) {
+	for (class, keyframes) in ARRIVALS {
+		if ev.animation.as_deref() == Some(keyframes) {
+			app.ui.remove_class(ev.target, class);
+		}
+	}
 }

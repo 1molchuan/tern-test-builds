@@ -431,8 +431,7 @@ pub fn mount(app: &mut Tern, sheet: Sheet, parent: NodeId, kind: ListKind, entri
 			on:focus={move |app: &mut Tern, ev| list_focused(app, sheet, ev.current)}/>
 	)
 	.root;
-	let stride = ROW * app.ui.current_zoom(host);
-	app.ui.set_uniform_items(host, items.len(), stride);
+	app.ui.set_uniform_items_css(host, items.len(), ROW);
 	app.ui.set_items(host, Items {
 		mount:   Box::new(move |app: &mut Tern, at| mount_slot(app, sheet, host, at)),
 		unmount: Box::new(|app: &mut Tern, _, el| app.ui.remove(el)),
@@ -626,8 +625,7 @@ fn relayout(app: &mut Tern, sheet: Sheet) {
 	let closed = &lists.closed;
 	for list in &mut lists.all {
 		let items = flatten(&list.entries, tree, list.kind.prefix(), closed);
-		let stride = ROW * ui.current_zoom(list.host);
-		ui.set_uniform_items(list.host, items.len(), stride);
+		ui.set_uniform_items_css(list.host, items.len(), ROW);
 		ui.toggle_class(list.host, "tree", tree);
 		list.items = Rc::new(items);
 		list.marks = None;
@@ -693,10 +691,8 @@ pub fn refill(app: &mut Tern, sheet: Sheet) {
 		else {
 			return;
 		};
-		// Rows are `ROW` px at the sheet's zoom (`--tn-zoom`); the stride is
-		// window px.
-		let stride = ROW * app.ui.current_zoom(host);
-		app.ui.set_uniform_items(host, len, stride);
+		// Rows are `ROW` px at the sheet's zoom (`--tn-zoom`).
+		app.ui.set_uniform_items_css(host, len, ROW);
 		let Some(list) = sheet.lists(app).and_then(|l| l.all.get(i)) else {
 			return;
 		};

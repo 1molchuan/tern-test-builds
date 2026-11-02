@@ -24,8 +24,17 @@
 //! [`Document::animations`] lists them and the `anim_*` controls
 //! ([`Document::anim_pause`], [`Document::anim_control_all`]…) take any of
 //! them.
+//!
+//! CSS transitions and `@keyframes` animations that end or are canceled are
+//! recorded for `transitionend`, `transitioncancel`, `animationend` and
+//! `animationcancel` handlers ([`crate::EventKind::TransitionEnd`]…), only
+//! while some handler listens for that kind; the next delivery of queued
+//! events dispatches them. As in browsers, an effect that never runs (no
+//! change, a zero duration, motion a `prefers-reduced-motion` rule turns
+//! off) fires nothing.
 
 mod effect;
+mod events;
 mod inspect;
 mod keyframes;
 #[cfg(test)]
@@ -39,6 +48,7 @@ use std::{rc::Rc, time::Duration};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use self::effect::{Effect, Kind};
+pub(crate) use self::events::Motion;
 #[cfg(feature = "inspect")]
 pub use self::inspect::{AnimInfo, AnimKind};
 pub use self::{
@@ -209,53 +219,55 @@ impl NodeAnim {
 #[derive(Default)]
 pub struct AnimState {
 	/// Last issued effect id.
-	next_id:      u64,
+	next_id:           u64,
 	/// Live WAAPI animations → their node.
-	waapi:        FxHashMap<AnimId, NodeId>,
+	waapi:             FxHashMap<AnimId, NodeId>,
 	/// Nodes with effects that advance with time.
-	running:      Vec<NodeId>,
+	running:           Vec<NodeId>,
 	/// Nodes with attached effects (paused/filling included) or CSS effects
 	/// awaiting reveal. Hidden boundaries manage them through this sparse
 	/// index without traversing their clean descendants.
-	effect_nodes: FxHashSet<NodeId>,
+	effect_nodes:      FxHashSet<NodeId>,
 	/// Earliest [`Effect::next_change`] of the running effects, gathered
 	/// since the last [`tick`] (an effect started or restyled after it
 	/// included).
-	next:         Option<f64>,
+	next:              Option<f64>,
 	/// WAAPI animations finished since the last [`Document::take_finished`].
-	finished:     Vec<AnimId>,
+	finished:          Vec<AnimId>,
 	/// Reused overlay buffer.
-	scratch:      Vec<(Property, Value)>,
+	scratch:           Vec<(Property, Value)>,
 	/// `waapi` size that triggers the next stale-entry sweep.
-	sweep_at:     usize,
+	sweep_at:          usize,
 	/// Roots of disconnected subtrees: `false` while awaiting re-insertion,
 	/// `true` once their CSS animations restarted (their `fresh` flags clear
 	/// on the following tick).
-	moved:        Vec<(NodeId, bool)>,
+	moved:             Vec<(NodeId, bool)>,
 	/// Roots of subtrees [`Document::lift`] detached since the last tick.
-	lifted:       Vec<NodeId>,
+	lifted:            Vec<NodeId>,
 	/// Reused subtree walk stack.
-	stack:        Vec<NodeId>,
+	stack:             Vec<NodeId>,
 	/// Nodes with CSS animations configured while unrendered
 	/// ([`NodeAnim::pending_css`]), awaiting a reveal to start.
-	pending:      FxHashSet<NodeId>,
+	pending:           FxHashSet<NodeId>,
 	/// [`hide_deferred`]'s answers per walked node: it or an ancestor hides
 	/// ([`crate::style::hidden_boundary_memo`]). Kept across passes; a
 	/// boundary that starts or stops hiding ([`crate::style::hiding_changed`])
 	/// and a lifted subtree's root ([`lifted`]) drop the answers they may
 	/// turn ([`forget_below`]), a disconnected subtree drops its nodes'
 	/// answers ([`disconnected`]), a freed node drops its own.
-	below_hidden: FxHashMap<NodeId, bool>,
+	below_hidden:      FxHashMap<NodeId, bool>,
 	/// Reused ancestor path of that walk.
-	path:         Vec<NodeId>,
+	path:              Vec<NodeId>,
 	/// Finished CSS transitions kept for inspection, oldest first, while
 	/// [`Document::anim_retain_finished`] is on (`None` otherwise).
-	retired:      Option<std::collections::VecDeque<(NodeId, Effect)>>,
+	retired:           Option<std::collections::VecDeque<(NodeId, Effect)>>,
 	/// The document's frame policy ([`Document::set_frame_policy`]).
-	policy:       FramePolicy,
+	policy:            FramePolicy,
 	/// The `animation-delay` (ms) each node's descendants' CSS animations run
 	/// with instead of their own ([`Document::retime_subtree`]).
-	delays:       FxHashMap<NodeId, f64>,
+	delays:            FxHashMap<NodeId, f64>,
+	/// Ended and canceled CSS effects awaiting their events.
+	pub(crate) motion: Motion,
 }
 
 impl AnimState {
@@ -386,7 +398,6 @@ impl Document {
 		});
 		running.append(&mut self.anim.running);
 		self.anim.running = running;
-		self.seek_effect(ms);
 		crate::painter_animation::seek(self, ms);
 		self.flush();
 	}
@@ -509,7 +520,7 @@ pub(crate) fn disconnected(doc: &mut Document, root: NodeId) {
 		if n.anim.effects.iter().all(|e| matches!(e.kind, Kind::Waapi)) {
 			continue;
 		}
-		n.anim.effects.retain(|e| matches!(e.kind, Kind::Waapi));
+		doc.anim.motion.drop_css(id, &mut n.anim.effects);
 		if refresh(&mut doc.nodes, &mut doc.anim, now, id, None).changed {
 			doc.mark_animated(id);
 		}
@@ -640,14 +651,25 @@ fn update<'k>(
 	if rendered {
 		let old = old.filter(|o| !was_hidden && !o.is(Property::Display, Keyword::None));
 		if let Some(old) = old {
-			transition::update(anim, &mut state.next_id, now, old, new, &settings);
+			let ids = &mut state.next_id;
+			transition::update(anim, ids, &mut state.motion, node, now, old, new, &settings);
 		}
-		keyframes::update(anim, &mut state.next_id, now, new, delay, state.policy, lookup);
+		keyframes::update(
+			anim,
+			&mut state.next_id,
+			&mut state.motion,
+			node,
+			now,
+			new,
+			delay,
+			state.policy,
+			lookup,
+		);
 		anim.effects.sort_by_key(Effect::order);
 	} else if !retained {
 		// Unrendered elements lose their CSS transitions and animations; WAAPI
 		// animations survive, as in browsers.
-		anim.effects.retain(|e| matches!(e.kind, Kind::Waapi));
+		state.motion.drop_css(node, &mut anim.effects);
 	}
 	refresh(nodes, state, now, node, Some(new)).changed
 }
@@ -711,7 +733,7 @@ pub(crate) fn stop_hidden(doc: &mut Document, roots: &[NodeId]) -> bool {
 		}
 		let animations = !keyframes::no_animations(&n.style.base);
 		let anim = &mut doc.nodes[node].anim;
-		anim.effects.retain(|e| matches!(e.kind, Kind::Waapi));
+		doc.anim.motion.drop_css(node, &mut anim.effects);
 		if animations {
 			anim.hidden = true;
 			anim.pending_css = true;
@@ -939,10 +961,11 @@ fn refresh(
 		match effect.kind {
 			Kind::Transition { .. } => {
 				let done = anim.effects.remove(i);
+				state.motion.ended(node, &done);
 				state.retire(node, done);
 				continue;
 			},
-			Kind::Css { .. } => {},
+			Kind::Css { .. } => state.motion.ended(node, effect),
 			Kind::Waapi => {
 				let id = AnimId(effect.id);
 				state.finished.push(id);

@@ -451,7 +451,8 @@ impl Document {
 	/// The node's effective `zoom`, the product of every declared `zoom`
 	/// from the root down (`Element.currentCSSZoom`). Rects and box sizes are
 	/// window px; a px length written into the node's style is multiplied by
-	/// this, so writers divide window px by it.
+	/// this, so writers divide window px by it ([`Self::local_rect`],
+	/// [`Self::set_uniform_items_css`]).
 	pub fn current_zoom(&mut self, node: NodeId) -> f32 {
 		self.flush();
 		style::resolve_deferred(self, node);
@@ -459,21 +460,12 @@ impl Document {
 	}
 }
 
-/// Rasterizes glyphs for the renderer from a document's [`text::FontSystem`].
-pub struct GlyphSource<'a> {
-	pub(crate) fonts: &'a mut text::FontSystem,
-}
-
-impl gfx::GlyphSource for GlyphSource<'_> {
-	fn rasterize(&mut self, key: gfx::GlyphKey) -> Option<gfx::GlyphImage> {
-		let bitmap = self.fonts.rasterize(text::GlyphKey(key.0))?;
-		Some(gfx::GlyphImage {
-			width:  bitmap.width,
-			height: bitmap.height,
-			left:   bitmap.left,
-			top:    bitmap.top,
-			data:   bitmap.data,
-			color:  bitmap.color,
-		})
+	/// [`Self::rect`] in the node's own CSS px: each component over its
+	/// [`Self::current_zoom`], as a px length written into its style
+	/// measures.
+	pub fn local_rect(&mut self, node: NodeId) -> gfx::Rect {
+		let r = self.rect(node);
+		let z = self.current_zoom(node);
+		gfx::Rect { x: r.x / z, y: r.y / z, w: r.w / z, h: r.h / z }
 	}
 }

@@ -385,6 +385,10 @@ pub struct Event {
 	pub predicted:    Vec<PointerSample>,
 	/// The Apple Pencil gesture (`Pencil`).
 	pub pencil:       Option<Pencil>,
+	/// The transitioned longhand (`TransitionEnd`, `TransitionCancel`).
+	pub property:     Option<crate::css::Property>,
+	/// The `animation-name` (`AnimationEnd`, `AnimationCancel`).
+	pub animation:    Option<Rc<str>>,
 	/// When it happened, in document time ms: the host's timestamp of the
 	/// input behind it ([`Document::set_input_time`]), else the document
 	/// clock ([`Document::now`]) when it was dispatched (synthesized and

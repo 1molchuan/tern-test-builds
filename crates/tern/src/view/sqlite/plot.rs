@@ -990,9 +990,8 @@ fn draw(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 			// right of the point, else left; above it, else below.
 			ui.set_style(plot.readout, "left:4px;top:4px");
 			ui.toggle_class(plot.readout, "on", true);
-			let r = ui.rect(plot.readout);
-			let z = ui.current_zoom(plot.readout);
-			let (rw, rh) = (r.w / z, r.h / z);
+			let r = ui.local_rect(plot.readout);
+			let (rw, rh) = (r.w, r.h);
 			let left = (px + 12.0).min(size[0] - rw - 4.0).max(4.0);
 			let above = py - rh - 10.0;
 			let top = if above >= fy { above } else { py + 12.0 };
