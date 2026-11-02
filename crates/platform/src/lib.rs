@@ -262,6 +262,8 @@ pub mod camera;
 	)
 )]
 mod conventions;
+#[cfg(any(target_os = "macos", target_os = "linux", windows, target_arch = "wasm32"))]
+mod custom_cursor;
 mod dialog;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod drawables;
@@ -303,8 +305,6 @@ mod permission;
 mod plist;
 mod points;
 mod power;
-#[cfg(any(target_os = "macos", target_os = "linux", windows, target_arch = "wasm32"))]
-mod rotate_cursor;
 #[cfg(feature = "secrets")]
 pub mod secrets;
 #[cfg(feature = "share")]
@@ -373,7 +373,6 @@ pub use associations::{
 pub use associations::{
 	is_default_for_scheme, register as register_associations, unregister as unregister_associations,
 };
-pub use conventions::Keymap;
 pub use dialog::{
 	Contents, DialogId, DialogResponse, DialogResult, FileFilter, MessageBox, MessageKind,
 	OpenDialog, Pick, SaveDialog,
@@ -397,7 +396,7 @@ pub use locale::{NumberFormat, hour12, number_format};
 pub use mac::{Host, Proxy, Window};
 #[cfg(feature = "tray")]
 pub use menu::Tray;
-pub use menu::{Action, Check, Image, Menu, MenuItem, Role, RoleItem, Submenu, SubmenuKind};
+pub use menu::{Action, Check, Menu, MenuItem, Role, RoleItem, Submenu, SubmenuKind};
 pub use permission::{Permission, permission, request_permission};
 pub use plist::{PlistValue, agent_plist};
 pub(crate) use points::{Point64, Rect64, Size64};

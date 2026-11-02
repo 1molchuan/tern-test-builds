@@ -23,7 +23,7 @@ use super::{
 };
 use crate::{
 	EditCommand, Event, Key, Modifiers, Pointer, PointerButton, PointerType, Role, ScrollPhase,
-	conventions::{self, Binding, Held, MultiClick, Press, TextInput},
+	conventions::{self, Binding, MultiClick, Press, TextInput},
 	input::{LINE_PIXELS, latin_key, utf16_to_byte},
 	menu::{self, Command},
 };
@@ -210,7 +210,7 @@ fn pointer_up(shared: &Shared, event: &web_sys::Event) {
 			pos: input::position(event).into(),
 			button: PointerButton::Primary,
 			pointer,
-			mods: Held::of_mouse(event).modifiers(shared.keymap),
+			mods: input::held_of_mouse(event).modifiers(shared.keymap),
 		});
 		if pointer.kind == PointerType::Touch {
 			shared.touch_lifted();
@@ -262,7 +262,7 @@ fn contact_down(shared: &Shared, event: &PointerEvent, pointer: Pointer) {
 	} else {
 		1
 	};
-	let mods = Held::of_mouse(event).modifiers(shared.keymap);
+	let mods = input::held_of_mouse(event).modifiers(shared.keymap);
 	shared.dispatch(Event::PointerDown {
 		pos: pos.into(),
 		button: PointerButton::Primary,
@@ -290,7 +290,7 @@ fn pointer_move(shared: &Shared, event: &web_sys::Event) {
 				pos: input::position(event).into(),
 				pressed: down,
 				pointer,
-				mods: Held::of_mouse(event).modifiers(shared.keymap),
+				mods: input::held_of_mouse(event).modifiers(shared.keymap),
 			});
 		}
 		return;
@@ -309,7 +309,7 @@ fn pointer_move(shared: &Shared, event: &web_sys::Event) {
 		pos:     input::position(event).into(),
 		pressed: event.buttons() & 0b111 != 0,
 		pointer: Pointer::MOUSE,
-		mods:    Held::of_mouse(event).modifiers(shared.keymap),
+		mods:    input::held_of_mouse(event).modifiers(shared.keymap),
 	});
 }
 
@@ -334,7 +334,7 @@ fn press(shared: &Shared, event: &MouseEvent) {
 	let press = Press::next(shared.last_press.get(), shared.now(), pos, button, MULTI_CLICK);
 	shared.last_press.set(Some(press));
 	let clicks = press.clicks;
-	let mods = Held::of_mouse(event).modifiers(shared.keymap);
+	let mods = input::held_of_mouse(event).modifiers(shared.keymap);
 	let pos = pos.into();
 	shared.dispatch(Event::PointerDown { pos, button, clicks, pointer: Pointer::MOUSE, mods });
 }
@@ -344,7 +344,7 @@ fn release(shared: &Shared, event: &MouseEvent) {
 	let Some(button) = mouse_button(event.button()) else {
 		return;
 	};
-	let mods = Held::of_mouse(event).modifiers(shared.keymap);
+	let mods = input::held_of_mouse(event).modifiers(shared.keymap);
 	let pos = input::position(event).into();
 	shared.dispatch(Event::PointerUp { pos, button, pointer: Pointer::MOUSE, mods });
 }
@@ -362,7 +362,7 @@ fn wheel(shared: &Shared, event: &web_sys::Event) {
 		_ => shared.size().height,
 	};
 	let (dx, dy) = (event.delta_x() * factor, event.delta_y() * factor);
-	let held = Held::of_mouse(event);
+	let held = input::held_of_mouse(event);
 	let translated = if held.ctrl {
 		Event::Magnify { pos, delta: conventions::wheel_magnification(dy), phase: ScrollPhase::None }
 	} else {
@@ -463,7 +463,7 @@ fn key_down(shared: &Shared, event: &web_sys::Event) {
 		return;
 	}
 	let key = input::key(event, shared.keymap);
-	let held = Held::of_key(event);
+	let held = input::held_of_key(event);
 	let mods = held.modifiers(shared.keymap);
 	let code = input::code(event, shared.keymap);
 	let translated = Event::Key {
@@ -549,7 +549,7 @@ fn key_up(shared: &Shared, event: &web_sys::Event) {
 		code: input::code(event, shared.keymap),
 		unshifted: input::unshifted(event),
 		chars: input::characters(event, key),
-		mods: Held::of_key(event).modifiers(shared.keymap),
+		mods: input::held_of_key(event).modifiers(shared.keymap),
 		repeat: false,
 		down: false,
 	};

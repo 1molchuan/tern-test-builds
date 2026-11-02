@@ -2,11 +2,9 @@
 //! `NSEvent.characters` equivalents and physical modifiers, like the macOS
 //! host reports them.
 
-use crate::{
-	Code, Event, Key, Modifiers,
-	conventions::{self, Held},
-	keycodes,
-};
+use stencil_input::Held;
+
+use crate::{Code, Event, Key, Modifiers, conventions, keycodes};
 
 /// `UIKeyboardHIDUsage` values the host names.
 pub mod hid {

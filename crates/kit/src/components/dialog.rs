@@ -29,7 +29,7 @@
 
 use std::rc::Rc;
 
-use stencil_icons::{AnyIcon, Icon, IconSet};
+use stencil_icons::{AnyIcon, IconSet};
 use stencil_ui::{Component, Event, EventKind, HasUi, Key, NodeId, Tag, Ui};
 
 use super::{Segmented, SegmentedHandle};

@@ -16,7 +16,6 @@ use stencil_kit::{
 	scroll::{self, AUTO_MS, Pan, Pull, SETTLE_MS},
 	scrollbar,
 };
-use stencil_platform::Keymap;
 use stencil_textbuf::{Selection, Selections, Transaction};
 use stencil_ui::{
 	BeforeInput, EditCommand, Event, EventKind, Modifiers, NodeId, PointerButton, ScrollPhase, Ui,
@@ -704,7 +703,7 @@ const SLOP: f32 = 4.0;
 const fn copies(mods: Modifiers) -> bool {
 	match Keymap::HOST {
 		Keymap::Apple => mods.alt,
-		Keymap::Pc => mods.meta,
+		Keymap::Pc => mods.primary,
 	}
 }
 
@@ -1476,7 +1475,7 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 			// release clicks.
 			let sel = view.sels.primary();
 			let cell = view.map.hit(&doc.text, row, col.floor());
-			let opens = Keymap::HOST == Keymap::Apple && ev.mods.meta;
+			let opens = Keymap::HOST == Keymap::Apple && ev.mods.primary;
 			let hold = !touch
 				&& !in_gutter
 				&& ev.clicks <= 1
@@ -1624,7 +1623,7 @@ fn pointermove<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 	if ui.direct(ev.pointer)
 		&& let Some(finger) = view.pan.as_mut()
 	{
-		if let Some(travel) = finger.to(ev.x, ev.y, ev.time) {
+		if let Some(travel) = finger.to(ui, ev.x, ev.y, ev.time) {
 			pan(ui, view, &doc, travel, ScrollPhase::None);
 		}
 		return;

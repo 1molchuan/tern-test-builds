@@ -15,7 +15,7 @@ use windows_sys::Win32::{
 };
 
 use super::window::Shared;
-use crate::{Accelerator, Event, HostError, Key, conventions::Keymap};
+use crate::{Accelerator, Event, HostError, Key, Keymap};
 
 /// The largest hot-key id an application may use.
 const MAX_ID: i32 = 0xbfff;

@@ -3,14 +3,11 @@
 //! bindings and the modifier conventions live in
 //! [`conventions`](crate::conventions).
 
+use stencil_input::Held;
 use wasm_bindgen::prelude::wasm_bindgen;
 use web_sys::{Element, KeyboardEvent, MouseEvent, PointerEvent};
 
-use crate::{
-	Code, Key, Point64, Pointer, PointerType,
-	conventions::{self, Held, Keymap},
-	keycodes,
-};
+use crate::{Code, Key, Keymap, Point64, Pointer, PointerType, conventions, keycodes};
 
 #[wasm_bindgen]
 extern "C" {
@@ -96,40 +93,36 @@ const fn is_eraser(button: i16, buttons: u16) -> bool {
 	button == 5 || buttons & 32 != 0
 }
 
-impl Keymap {
-	/// The conventions of the platform the browser runs on.
-	pub fn detect(navigator: &web_sys::Navigator) -> Self {
-		let platform = navigator.platform().unwrap_or_default();
-		if ["Mac", "iPhone", "iPad", "iPod"]
-			.iter()
-			.any(|name| platform.contains(name))
-		{
-			Self::Apple
-		} else {
-			Self::Pc
-		}
+/// The keyboard conventions of the platform the browser runs on.
+pub fn detect_keymap(navigator: &web_sys::Navigator) -> Keymap {
+	let platform = navigator.platform().unwrap_or_default();
+	if ["Mac", "iPhone", "iPad", "iPod"]
+		.iter()
+		.any(|name| platform.contains(name))
+	{
+		Keymap::Apple
+	} else {
+		Keymap::Pc
 	}
 }
 
-impl Held {
-	/// Modifiers of a keyboard event.
-	pub fn of_key(event: &KeyboardEvent) -> Self {
-		Self {
-			shift: event.shift_key(),
-			ctrl:  event.ctrl_key(),
-			alt:   event.alt_key(),
-			meta:  event.meta_key(),
-		}
+/// Modifiers of a keyboard event.
+pub fn held_of_key(event: &KeyboardEvent) -> Held {
+	Held {
+		shift: event.shift_key(),
+		ctrl:  event.ctrl_key(),
+		alt:   event.alt_key(),
+		meta:  event.meta_key(),
 	}
+}
 
-	/// Modifiers of a mouse, pointer or wheel event.
-	pub fn of_mouse(event: &MouseEvent) -> Self {
-		Self {
-			shift: event.shift_key(),
-			ctrl:  event.ctrl_key(),
-			alt:   event.alt_key(),
-			meta:  event.meta_key(),
-		}
+/// Modifiers of a mouse, pointer or wheel event.
+pub fn held_of_mouse(event: &MouseEvent) -> Held {
+	Held {
+		shift: event.shift_key(),
+		ctrl:  event.ctrl_key(),
+		alt:   event.alt_key(),
+		meta:  event.meta_key(),
 	}
 }
 

@@ -47,7 +47,7 @@ use stencil_color::Rgba8;
 
 #[cfg(feature = "share")]
 use crate::ShareMenu;
-use crate::{Accelerator, Key, Modifiers, conventions::Keymap};
+use crate::{Accelerator, Image, Key, Keymap, Modifiers};
 
 /// A list of menu rows: a menu bar (its rows are [`Submenu`]s), a submenu,
 /// a context, Dock or tray menu.

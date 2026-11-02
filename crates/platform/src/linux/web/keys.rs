@@ -3,9 +3,10 @@
 //! the physical key (the DOM `code` when given, else the US layout's key
 //! for a character) and the text a press types.
 
+use stencil_input::Held;
 use xkbcommon_dl::keysyms as sym;
 
-use crate::{Code, EditCommand, conventions::Held, keycodes};
+use crate::{Code, EditCommand, keycodes};
 
 /// Evdev codes of the C, X and V keys.
 const KEY_C: u32 = 46;

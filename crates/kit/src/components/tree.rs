@@ -45,7 +45,7 @@ use std::{
 };
 
 use rustc_hash::FxHasher;
-use stencil_icons::{AnyIcon, Icon, IconSet};
+use stencil_icons::{AnyIcon, IconSet};
 use stencil_ui::{Component, EventKind, Handle, HasUi, Key, NodeId, ScrollBlock, Tag, Ui};
 
 /// Row height in CSS px (`.tree-row`), the stride of a virtualized pool.
@@ -512,7 +512,7 @@ impl<A: HasUi> Component<A> for TreePane<A> {
 		let head = ui.create(Tag::Label);
 		ui.add_class(head, "tree-filter");
 		ui.append(root, head);
-		super::decorative_icon(ui, Icon::Funnel, head);
+		super::decorative_glyph(ui, |g| g.filter, head);
 		let input = ui.create(Tag::Input);
 		ui.set_attr(input, "placeholder", self.placeholder.clone());
 		ui.set_attr(input, "aria-label", self.placeholder);
@@ -682,7 +682,7 @@ fn fill_row<A: 'static>(ui: &mut Ui<A>, row: NodeId, item: &TreeItem) {
 	ui.set_attr(row, "data-sig", sig);
 	ui.clear_children(row);
 	if item.disclosure() {
-		let chev = super::decorative_icon(ui, Icon::Chev, row);
+		let chev = super::decorative_glyph(ui, |g| g.chev, row);
 		ui.add_class(chev, "tw");
 	} else {
 		let spacer = ui.create(Tag::Span);

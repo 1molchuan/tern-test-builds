@@ -24,8 +24,7 @@ use super::{
 	view::StencilView,
 };
 use crate::{
-	Accelerator, Code, Event, HostError, Key,
-	conventions::Keymap,
+	Accelerator, Code, Event, HostError, Key, Keymap,
 	keycodes::{self, vk},
 };
 

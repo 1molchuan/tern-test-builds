@@ -5,8 +5,8 @@
 use std::{fmt, str::FromStr};
 
 use crate::{
-	Code, Key, Modifiers,
-	conventions::{Keymap, function_key_characters, named_characters},
+	Code, Key, Keymap, Modifiers,
+	conventions::{function_key_characters, named_characters},
 };
 
 /// Modifier intent of an [`Accelerator`]; a host maps it to the physical
@@ -198,8 +198,10 @@ impl Accelerator {
 	pub fn label(self, keymap: Keymap) -> String {
 		let m = self.modifiers(keymap);
 		let names = match keymap {
-			Keymap::Apple => [(m.ctrl, "⌃"), (m.alt, "⌥"), (m.shift, "⇧"), (m.meta, "⌘")],
-			Keymap::Pc => [(m.meta, "Ctrl"), (m.ctrl, "Win"), (m.alt, "Alt"), (m.shift, "Shift")],
+			Keymap::Apple => [(m.secondary, "⌃"), (m.alt, "⌥"), (m.shift, "⇧"), (m.primary, "⌘")],
+			Keymap::Pc => {
+				[(m.primary, "Ctrl"), (m.secondary, "Win"), (m.alt, "Alt"), (m.shift, "Shift")]
+			},
 		};
 		let mut held = names
 			.into_iter()
@@ -485,8 +487,8 @@ mod tests {
 		assert_eq!(carly.double_tapped(), Some(AccelMods { shortcut: true, ..AccelMods::default() }));
 		assert_eq!(carly.to_string(), "CmdOrCtrl+CmdOrCtrl");
 		assert_eq!(parse("shift+SHIFT").to_string(), "Shift+Shift");
-		assert_eq!(carly.label(Keymap::Apple), "⌘⌘");
-		assert_eq!(carly.label(Keymap::Pc), "Ctrl Ctrl");
+		assert_eq!(twice.label(Keymap::Apple), "⌘⌘");
+		assert_eq!(twice.label(Keymap::Pc), "Ctrl Ctrl");
 		assert_eq!(parse("Meta+Meta").label(Keymap::Pc), "Win Win");
 		// AppKit draws ⌘ then the glyph, which no key types.
 		assert_eq!(carly.characters(), Some('⌘'));
@@ -494,7 +496,7 @@ mod tests {
 		// The modifier's own key down (its flag reported before or after
 		// the change) performs nothing.
 		for held in ["⌘", ""] {
-			assert!(!carly.matches(Key::Other(Code::MetaLeft), mods(held), Keymap::Apple));
+			assert!(!twice.matches(Key::Other(Code::MetaLeft), mods(held), Keymap::Apple));
 		}
 		// After other modifiers, or alone, a modifier names no key.
 		assert_eq!("Shift+Cmd".parse::<Accelerator>(), Err(AcceleratorError::MissingKey));

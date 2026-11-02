@@ -15,9 +15,6 @@ stencil-diff.workspace = true
 stencil-icons.workspace = true
 stencil-highlight.workspace = true
 stencil-kit.workspace = true
-# `Keymap`: the host's keyboard conventions (shortcut labels, ⌃-click, drop
-# copy).
-stencil-platform.workspace = true
 stencil-textbuf.workspace = true
 stencil-thread.workspace = true
 stencil-ui.workspace = true

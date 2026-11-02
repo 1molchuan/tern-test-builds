@@ -3,7 +3,6 @@
 
 use std::rc::Rc;
 
-use stencil_icons::Icon;
 use stencil_ui::{Component, EventKind, Handle, HasUi, Key, NodeId, Props, Tag, Ui};
 
 /// A checkbox's state.
@@ -157,7 +156,7 @@ impl<A: HasUi> Component<A> for Checkbox<A> {
 		ui.add_class(mark, "cbx-box");
 		ui.set_attr(mark, "aria-hidden", "true");
 		ui.append(root, mark);
-		super::decorative_icon(ui, Icon::Check, mark);
+		super::decorative_glyph(ui, |g| g.check, mark);
 		let dash = ui.create(Tag::I);
 		ui.add_class(dash, "cbx-dash");
 		ui.append(mark, dash);

@@ -52,6 +52,7 @@ use objc2_foundation::{
 	NSRunLoopCommonModes, NSSet, NSString, NSTimer,
 };
 use objc2_quartz_core::{CACurrentMediaTime, CADisplayLink, CAFrameRateRange, CAMetalLayer};
+use stencil_input::Held;
 
 use super::{
 	clipboard,
@@ -71,10 +72,10 @@ use super::{
 	},
 };
 use crate::{
-	App, Code, EditCommand, EditMenu, Event, FrameTime, Key, Modifiers, PencilAction, PencilGesture,
-	Point64, Pointer, PointerSample, PointerType, Rect64, ScrollPhase, Size64, TextFieldFrame,
-	TextInput,
-	conventions::{self, Binding, Held, Keymap},
+	App, Code, EditCommand, EditMenu, Event, FrameTime, Key, Keymap, Modifiers, PencilAction,
+	PencilGesture, Point64, Pointer, PointerSample, PointerType, Rect64, ScrollPhase, Size64,
+	TextFieldFrame, TextInput,
+	conventions::{self, Binding},
 	drawables::MetalLayer,
 	menu::{self, Entry},
 };

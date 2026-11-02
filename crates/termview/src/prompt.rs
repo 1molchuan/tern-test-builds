@@ -18,8 +18,9 @@
 //! A [`PromptSample`] draws a prompt the same way outside a terminal (a
 //! prompt style picker's preview).
 
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::sync::Arc;
 
+use stencil_icons::{AnyIcon, Icon};
 use stencil_term::{
 	Attrs, Color, Pen, PromptBar, Run, Screen, Underline,
 	prompt_bar::{
@@ -27,15 +28,14 @@ use stencil_term::{
 		StyledText, Tone,
 	},
 };
-use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, InlineStyle, NodeId, Tag, Ui,
 	css::{Length, Property as P},
 };
 
 use crate::{
-	Metrics, PROBE,
-	paint::{Frame, Row, painter},
+	Metrics, TermHost,
+	paint::{Frame, Row},
 	shape::{self, Plates, Slab, Strip},
 };
 
@@ -554,10 +554,31 @@ const fn pen(style: &StyledRun) -> Pen {
 
 // ---------------------------------------------------------------- native
 
-/// The icon of a segment of kind `kind` (powerlevel10k's element name);
-/// `None` for kinds without one.
-fn icon(segment: &Segment) -> Option<Icon> {
-	Some(match segment.kind.as_str() {
+/// The glyphs of prompt segments stencil-icons has no mark for, the language
+/// runtimes' logos: an app supplies its own ([`TermHost::prompt_glyphs`]);
+/// by default each is the code glyph other `*_version` and `*env` segments
+/// show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PromptGlyphs {
+	/// Python environments (`virtualenv`, `anaconda`, `pyenv`).
+	pub python: AnyIcon,
+	/// Node.js versions (`node_version`, `nvm`, `nodenv`, `nodeenv`).
+	pub node:   AnyIcon,
+	/// Go versions (`go_version`, `goenv`).
+	pub go:     AnyIcon,
+}
+
+impl Default for PromptGlyphs {
+	fn default() -> Self {
+		let code = Icon::Code.any();
+		Self { python: code, node: code, go: code }
+	}
+}
+
+/// The icon of a segment of kind `kind` (powerlevel10k's element name), the
+/// language runtimes' from `glyphs`; `None` for kinds without one.
+fn icon(segment: &Segment, glyphs: PromptGlyphs) -> Option<AnyIcon> {
+	let icon = match segment.kind.as_str() {
 		"dir" => Icon::Folder,
 		"vcs" => Icon::Branch,
 		"status" if failed(segment) => Icon::XCircle,
@@ -566,9 +587,9 @@ fn icon(segment: &Segment) -> Option<Icon> {
 		"background_jobs" => Icon::Layers,
 		"context" => Icon::User,
 		"time" | "timewarrior" => Icon::Clock,
-		"virtualenv" | "anaconda" | "pyenv" => Icon::AppPython,
-		"node_version" | "nvm" | "nodenv" | "nodeenv" => Icon::AppNode,
-		"go_version" | "goenv" => Icon::AppGo,
+		"virtualenv" | "anaconda" | "pyenv" => return Some(glyphs.python),
+		"node_version" | "nvm" | "nodenv" | "nodeenv" => return Some(glyphs.node),
+		"go_version" | "goenv" => return Some(glyphs.go),
 		"direnv" => Icon::Sliders,
 		"load" => Icon::Gauge,
 		"ram" | "swap" => Icon::Cpu,
@@ -582,7 +603,8 @@ fn icon(segment: &Segment) -> Option<Icon> {
 		"toolbox" => Icon::Wrench,
 		kind if kind.ends_with("_version") || kind.ends_with("env") => Icon::Code,
 		_ => return None,
-	})
+	};
+	Some(icon.any())
 }
 
 /// Whether a `status` segment reports a failure.
@@ -745,6 +767,8 @@ pub fn plan(m: &Measure, avail: f32) -> Plan {
 pub struct Bars {
 	/// `.tv-pbars`.
 	host:   NodeId,
+	/// The app's glyphs for the chips.
+	glyphs: PromptGlyphs,
 	/// Bar elements, shown or kept for reuse.
 	slots:  Vec<Slot>,
 	/// Last viewport height applied to the clipping host.
@@ -776,9 +800,9 @@ struct Slot {
 }
 
 impl Bars {
-	/// Bars in `host` (`.tv-pbars`).
-	pub const fn new(host: NodeId) -> Self {
-		Self { host, slots: Vec::new(), height: None }
+	/// Bars in `host` (`.tv-pbars`), their chips drawn with `glyphs`.
+	pub const fn new(host: NodeId, glyphs: PromptGlyphs) -> Self {
+		Self { host, glyphs, slots: Vec::new(), height: None }
 	}
 
 	/// Clips scrolling bars to the viewport above the dock.
@@ -840,7 +864,7 @@ impl Bars {
 			let slot = &mut self.slots[i];
 			slot.used = true;
 			slot.bar = bar.clone();
-			slot.build(ui);
+			slot.build(ui, self.glyphs);
 			*found = Some(i);
 			fresh = true;
 		}
@@ -892,8 +916,8 @@ impl Slot {
 		}
 	}
 
-	/// Rebuilds the element for its bar.
-	fn build<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	/// Rebuilds the element for its bar, its chips drawn with `glyphs`.
+	fn build<A: 'static>(&mut self, ui: &mut Ui<A>, glyphs: PromptGlyphs) {
 		let el = self.el;
 		ui.clear_children(el);
 		ui.toggle_class(el, "past", !self.bar.live());
@@ -914,10 +938,10 @@ impl Slot {
 			ui.append(el, side);
 		}
 		for segment in left {
-			chip(ui, l, segment, &mut self.dir);
+			chip(ui, l, segment, glyphs, &mut self.dir);
 		}
 		for segment in right {
-			let c = chip(ui, r, segment, &mut self.dir);
+			let c = chip(ui, r, segment, glyphs, &mut self.dir);
 			self.right.push(c);
 		}
 	}
@@ -1012,12 +1036,8 @@ fn line_height(font: u16, line: f32) -> f32 {
 pub struct PromptSample {
 	/// The painted rows.
 	rows_el:     NodeId,
-	/// The cell-width probe.
-	probe:       NodeId,
 	/// The cursor after the input line.
 	cursor:      NodeId,
-	/// What the painter draws.
-	frame:       Rc<RefCell<Frame>>,
 	/// A native bar's chips.
 	bars:        Bars,
 	/// The bar drawn.
@@ -1035,9 +1055,10 @@ pub struct PromptSample {
 
 impl PromptSample {
 	/// Mounts a sample of `bar` into `parent` at font size `font` px and
-	/// rows `line` times as tall. It draws once [`PromptSample::fit`]
+	/// rows `line` times as tall, its chips in the host's glyphs
+	/// ([`TermHost::prompt_glyphs`]). It draws once [`PromptSample::fit`]
 	/// measures it.
-	pub fn mount<A: 'static>(
+	pub fn mount<A: TermHost>(
 		ui: &mut Ui<A>,
 		parent: NodeId,
 		bar: PromptBar,
@@ -1048,16 +1069,13 @@ impl PromptSample {
 		ui.add_class(root, "tv-mini");
 		ui.add_class(root, "tv-sample");
 		ui.set_attr(root, "aria-hidden", "true");
-		let probe = ui.create(Tag::Span);
-		ui.add_class(probe, "tv-probe");
-		ui.append_text(probe, &"0".repeat(PROBE));
 		let rows_el = ui.create(Tag::Div);
 		ui.add_class(rows_el, "tv-mini-rows");
 		let host = ui.create(Tag::Div);
 		ui.add_class(host, "tv-pbars");
 		let cursor = ui.create(Tag::Div);
 		ui.add_class(cursor, "tv-cursor");
-		for child in [probe, rows_el, host, cursor] {
+		for child in [rows_el, host, cursor] {
 			ui.append(root, child);
 		}
 		ui.append(parent, root);
@@ -1070,7 +1088,6 @@ impl PromptSample {
 			.set(P::Height, f32::from(SAMPLE_ROWS) * h);
 		Self {
 			rows_el,
-			probe,
 			cursor,
 			frame,
 			bars: Bars::new(host),
@@ -1104,13 +1121,14 @@ impl PromptSample {
 
 	/// [`PromptSample::natural_cols`] in px, once the cell is measured
 	/// (after the element is laid out).
-	pub fn natural_width<A: 'static>(&mut self, ui: &Ui<A>) -> Option<f32> {
+	pub fn natural_width<A: 'static>(&mut self, ui: &mut Ui<A>) -> Option<f32> {
 		let m = self.metrics(ui)?;
 		Some(f32::from(self.natural_cols()) * m.w)
 	}
 
-	/// The cell, measured once the element is laid out.
-	fn metrics<A: 'static>(&mut self, ui: &Ui<A>) -> Option<Metrics> {
+	/// The cell (the advance of `0`, CSS `ch`, in the rows' font), measured
+	/// once the element is laid out.
+	fn metrics<A: 'static>(&mut self, ui: &mut Ui<A>) -> Option<Metrics> {
 		if self.metrics.is_none() {
 			#[expect(clippy::cast_precision_loss, reason = "a small constant")]
 			let w = ui.box_size(self.probe).w / PROBE as f32;
@@ -1118,11 +1136,7 @@ impl PromptSample {
 				return None;
 			}
 			let h = line_height(self.font, self.line_height);
-			let m = Metrics { font: self.font, w, h, advance: w };
-			self.metrics = Some(m);
-			let mut frame = self.frame.borrow_mut();
-			frame.metrics = Some(m);
-			frame.invalidate();
+			self.metrics = Some(Metrics { font: self.font, w, h, advance: w });
 		}
 		self.metrics
 	}
@@ -1209,6 +1223,7 @@ fn chip<A: 'static>(
 	ui: &mut Ui<A>,
 	parent: NodeId,
 	segment: &Segment,
+	glyphs: PromptGlyphs,
 	dir: &mut Vec<(Span, NodeId)>,
 ) -> NodeId {
 	let el = ui.create(Tag::Span);
@@ -1221,7 +1236,7 @@ fn chip<A: 'static>(
 	};
 	ui.add_class(el, &format!("t-{}", tone.name()));
 	ui.append(parent, el);
-	if let Some(icon) = icon(segment) {
+	if let Some(icon) = icon(segment, glyphs) {
 		let svg = Component::<A>::mount(icon, ui, el).root;
 		ui.set_attr(svg, "aria-hidden", "true");
 	}

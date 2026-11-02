@@ -12,6 +12,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use stencil_input::Held;
 
 #[cfg(not(feature = "webview"))]
 use super::web::WebViewId;

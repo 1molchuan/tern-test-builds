@@ -5,81 +5,11 @@
 //! [`Key`] + [`Held`] and resolves them here, so both report what the macOS
 //! host reports for the same interaction.
 
-use crate::{EditCommand, Key, Modifiers};
+use stencil_input::{Held, Keymap};
+
+use crate::{EditCommand, Key};
 #[cfg(not(target_os = "ios"))]
 use crate::{Point64, PointerButton};
-
-/// Which platform's keyboard conventions apply.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Keymap {
-	/// macOS / iOS: ⌘ is the shortcut modifier, ⌥ moves by words.
-	Apple,
-	/// Windows, Linux, `ChromeOS`: Ctrl is the shortcut modifier (reported as
-	/// [`Modifiers::meta`], with the Windows/Super key as `ctrl`) and moves by
-	/// words.
-	Pc,
-}
-
-impl Keymap {
-	/// The conventions of the platform this build targets: Apple's on macOS
-	/// and iOS, the PC's elsewhere. The web host detects the browser's at run
-	/// time instead, which this cannot know, so a web build reads `Pc`.
-	pub const HOST: Self = if cfg!(any(target_os = "macos", target_os = "ios")) {
-		Self::Apple
-	} else {
-		Self::Pc
-	};
-
-	/// Whether ⌃-click is a secondary click that opens the context menu, as
-	/// on Apple systems.
-	pub const fn ctrl_click_is_secondary(self) -> bool {
-		matches!(self, Self::Apple)
-	}
-}
-
-/// Physical modifier keys held during an event.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Held {
-	/// Shift.
-	pub shift: bool,
-	/// Control.
-	pub ctrl:  bool,
-	/// Alt / Option.
-	pub alt:   bool,
-	/// Meta: ⌘ on Apple keyboards, the Windows/Super key elsewhere.
-	pub meta:  bool,
-}
-
-impl Held {
-	/// Stencil modifiers under `keymap`: the shortcut key is always `meta`.
-	/// No side is known ([`Modifiers::right_alt`] stays off).
-	pub const fn modifiers(self, keymap: Keymap) -> Modifiers {
-		match keymap {
-			Keymap::Apple => Modifiers {
-				shift:     self.shift,
-				ctrl:      self.ctrl,
-				alt:       self.alt,
-				meta:      self.meta,
-				right_alt: false,
-			},
-			Keymap::Pc => Modifiers {
-				shift:     self.shift,
-				ctrl:      self.meta,
-				alt:       self.alt,
-				meta:      self.ctrl,
-				right_alt: false,
-			},
-		}
-	}
-
-	/// The platform's shortcut modifier (⌘ or Ctrl).
-	const fn shortcut(self, keymap: Keymap) -> bool {
-		match keymap {
-			Keymap::Apple => self.meta,
-			Keymap::Pc => self.ctrl,
-		}
-	}
-}
 
 /// PC clipboard shortcuts when the host has no native Edit-menu handling.
 #[cfg(any(target_os = "linux", target_os = "android", test))]
@@ -361,6 +291,7 @@ impl Press {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::Modifiers;
 
 	const PLAIN: Held = Held { shift: false, ctrl: false, alt: false, meta: false };
 	const CTRL: Held = Held { ctrl: true, ..PLAIN };

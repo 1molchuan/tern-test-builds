@@ -426,7 +426,10 @@ impl fmt::Display for Code {
 	}
 }
 
-/// Keyboard modifier state attached to input events.
+/// Keyboard modifier state attached to input events, by role rather than by
+/// key: hosts map the physical keys through their [`Keymap`](crate::Keymap)
+/// ([`Held::modifiers`](crate::Held::modifiers)) so one shortcut model serves
+/// Apple and PC keyboards.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Modifiers {
 	/// Shift is held.

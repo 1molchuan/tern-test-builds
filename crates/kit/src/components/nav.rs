@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use stencil_icons::{AnyIcon, Icon, IconSet};
+use stencil_icons::{AnyIcon, IconSet};
 use stencil_ui::{Child, Component, Document, Handle, HasUi, IntoChild, NodeId, Ui, ui};
 
 /// A group action button in the head (`span.act`): icon, `aria-label`, `title`.
@@ -137,7 +137,7 @@ impl<A: HasUi> Component<A> for NavGroup<A> {
 				<div class="nav-items"><div ref=items></div></div>
 			</div>
 		);
-		let chev = super::decorative_icon(ui, Icon::Chev, r.head);
+		let chev = super::decorative_glyph(ui, |g| g.chev, r.head);
 		ui.add_class(chev, "chev");
 		ui.insert_before(r.head, chev, Some(r.count));
 		ui.set_attr(r.head, "aria-expanded", "true");

@@ -25,6 +25,7 @@ use std::{
 };
 
 use stencil_color::Rgba8;
+use stencil_input::Held;
 use x11rb::{
 	CURRENT_TIME, NONE,
 	connection::{Connection as _, RequestConnection as _},

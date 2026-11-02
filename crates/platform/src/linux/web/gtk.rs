@@ -53,15 +53,15 @@ use std::{
 	rc::Rc,
 };
 
+use stencil_input::Held;
+
 use super::{
 	dl::{Library, api},
 	engine::{Buttons, Display, Format, Frame, Input, Shm, Sink, TouchPhase, store_dir, store_dirs},
 	glib::{self, AsyncReady, GError, Glib},
 	webkit::{self, Report, View},
 };
-use crate::{
-	PointerButton, WebStore, WebViewSnapshot, conventions::Held, linux::now, webview::SCRIPT_WORLD,
-};
+use crate::{PointerButton, WebStore, WebViewSnapshot, linux::now, webview::SCRIPT_WORLD};
 
 api! {
 	/// GTK 3, GDK 3, cairo and the WebKitGTK-only functions (reached

@@ -23,8 +23,7 @@ use super::shared::{Listener, Shared, focus};
 #[cfg(feature = "share")]
 use crate::ShareData;
 use crate::{
-	Check, EditCommand, Event, Image, Menu, Point64, Role,
-	conventions::Keymap,
+	Check, EditCommand, Event, Image, Keymap, Menu, Point64, Role,
 	menu::{self, Command, Entry, Target},
 };
 

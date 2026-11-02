@@ -17,6 +17,8 @@ use std::{
 	sync::OnceLock,
 };
 
+use stencil_input::Held;
+
 use super::{
 	dl::{Library, api},
 	egl,
@@ -24,7 +26,7 @@ use super::{
 	glib::{self, GError, Glib},
 	wpe::{ObjectNew, gpu_disabled},
 };
-use crate::{PointerButton, conventions::Held, linux::now};
+use crate::{PointerButton, linux::now};
 
 api! {
 	/// WPE WebKit's version.

@@ -22,14 +22,14 @@ use std::{
 	rc::{Rc, Weak},
 };
 
+use stencil_input::Held;
+
 use super::{
 	drive::{Inner, SETTLE},
 	engine::{Buttons, Input},
 	glib, keys,
 };
-use crate::{
-	Modifiers, PointerAction, PointerButton, WebAnswer, WebInput, WebWorld, conventions::Held,
-};
+use crate::{Modifiers, PointerAction, PointerButton, WebAnswer, WebInput, WebWorld};
 
 /// The longest one wait for the page lasts (ms).
 const PATIENCE: u32 = 500;
@@ -56,7 +56,7 @@ struct Player {
 
 /// `mods` as the engines' held modifiers (⌘ is the Super key here).
 const fn held(mods: Modifiers) -> Held {
-	Held { shift: mods.shift, ctrl: mods.ctrl, alt: mods.alt, meta: mods.meta }
+	Held { shift: mods.shift, ctrl: mods.secondary, alt: mods.alt, meta: mods.primary }
 }
 
 /// The [`Buttons`] bit of `button`.

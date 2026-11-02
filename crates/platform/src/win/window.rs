@@ -18,6 +18,7 @@ use std::{
 	},
 };
 
+use stencil_input::Held;
 #[cfg(feature = "sound")]
 use windows_sys::Win32::Media::MM_WOM_DONE;
 #[cfg(feature = "webview")]
@@ -133,9 +134,9 @@ use super::{
 use crate::Tray;
 use crate::{
 	App, Backdrop, Chrome, Cursor, Decorations, DragData, DragOps, EditCommand, Event, FrameTime,
-	Image, Material, Menu, Point64, Pointer, PointerButton, PointerType, Rect64, Role, ScrollPhase,
-	Size64, WindowOptions,
-	conventions::{self, Binding, Keymap, MultiClick, Press, TextInput},
+	Image, Keymap, Material, Menu, Point64, Pointer, PointerButton, PointerType, Rect64, Role,
+	ScrollPhase, Size64, WindowOptions,
+	conventions::{self, Binding, MultiClick, Press, TextInput},
 	menu::{Command, Entry, Target, find_accelerator, resolve},
 };
 
@@ -1845,7 +1846,7 @@ impl Shared {
 		if let Some(command) = input::clipboard_command(chord, held) {
 			return self.dispatch(Event::Command(command));
 		}
-		if key.vk == VK_F11 && held == conventions::Held::default() {
+		if key.vk == VK_F11 && held == Held::default() {
 			self.toggle_fullscreen();
 			return true;
 		}
@@ -1892,7 +1893,7 @@ impl Shared {
 		}
 		let key = KeyMessage::new(msg.wParam, msg.lParam);
 		let mut code = self.alt_code.get();
-		let alt_alone = conventions::Held { alt: true, ..conventions::Held::default() };
+		let alt_alone = Held { alt: true, ..Held::default() };
 		let used = match (down, key.numpad_digit()) {
 			(true, Some(digit)) if input::held() == alt_alone => {
 				if !key.repeat() {

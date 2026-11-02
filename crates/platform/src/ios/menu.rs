@@ -21,8 +21,7 @@ use super::{
 	view::StencilView,
 };
 use crate::{
-	EditCommand, Event, Menu, Point64, Rect64, Role,
-	conventions::Keymap,
+	EditCommand, Event, Keymap, Menu, Point64, Rect64, Role,
 	menu::{self, Command, Entry, Target},
 };
 

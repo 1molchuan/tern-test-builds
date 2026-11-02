@@ -171,6 +171,7 @@ mod shape;
 
 use std::{cell::RefCell, rc::Rc};
 
+use stencil_icons::Icon;
 use stencil_kit::{
 	caret::{self, CaretShape, CursorStyle},
 	scroll::{self, AUTO_MS, Pull, SETTLE_MS},
@@ -181,7 +182,6 @@ use stencil_term::{
 	MouseEvent, SelectionMode, SurfaceId, Terminal,
 	prompt_bar::{BarLook, BarState},
 };
-use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, InlineStyle, KeyPress, Modifiers, NodeId, PointerButton,
 	Retention, ScrollPhase, Sheet, TimerId, Ui, WheelScroll,
@@ -197,7 +197,7 @@ use web_time::{Duration, Instant};
 pub use self::{
 	cell::{CellAdjust, row_height},
 	keys::{Keyboard, OptionAsAlt},
-	prompt::PromptSample,
+	prompt::{PromptGlyphs, PromptSample},
 };
 use self::{
 	compose::Composition,
@@ -3998,7 +3998,7 @@ fn open_link<A: TermHost>(app: &mut A, id: u64, link: &CellUrl, mods: Modifiers)
 /// on Apple systems.
 fn secondary(ev: &Event) -> bool {
 	ev.button == PointerButton::Secondary
-		|| (stencil_platform::Keymap::HOST.ctrl_click_is_secondary()
+		|| (Keymap::HOST.ctrl_click_is_secondary()
 			&& ev.button == PointerButton::Primary
 			&& ev.mods.ctrl)
 }

@@ -24,6 +24,7 @@ use std::{
 	ptr::{self, NonNull},
 };
 
+use stencil_input::Held;
 use xkbcommon_dl::{
 	XkbCommon, XkbCommonCompose, keysyms, x11::xkbcommon_x11_option, xkb_compose_compile_flags,
 	xkb_compose_feed_result, xkb_compose_state, xkb_compose_state_flags, xkb_compose_status,
@@ -32,7 +33,7 @@ use xkbcommon_dl::{
 	xkb_state_component, xkbcommon_compose_option, xkbcommon_option,
 };
 
-use crate::{Code, Key, conventions, conventions::Held, keycodes};
+use crate::{Code, Key, conventions, keycodes};
 
 /// Offset of xkb key codes over evdev codes.
 const EVDEV_OFFSET: u32 = 8;

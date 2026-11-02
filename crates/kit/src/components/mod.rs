@@ -58,7 +58,7 @@ mod toast;
 mod tooltip;
 mod tree;
 
-use stencil_icons::{IconHandle, IconSet};
+use stencil_icons::{AnyIcon, IconHandle, IconSet};
 use stencil_ui::{
 	NodeId, Ui,
 	css::{Keyword, Property as P},

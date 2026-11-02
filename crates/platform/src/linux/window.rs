@@ -11,6 +11,8 @@ use std::{
 	rc::Rc,
 };
 
+use stencil_input::Held;
+
 use super::{
 	event_time,
 	host::Host,
@@ -21,9 +23,9 @@ use super::{
 	x11,
 };
 use crate::{
-	App, Backdrop, Cursor, Decorations, EditCommand, Event, FrameTime, KeepAwake, Key, Menu,
+	App, Backdrop, Cursor, Decorations, EditCommand, Event, FrameTime, KeepAwake, Key, Keymap, Menu,
 	Point64, Pointer, PointerButton, PointerType, Rect64, Role, ScrollPhase, Size64, WindowOptions,
-	conventions::{self, Binding, Held, Keymap, MultiClick, Press, TextInput},
+	conventions::{self, Binding, MultiClick, Press, TextInput},
 	menu::{Command, Entry, Target, find_accelerator, resolve},
 };
 

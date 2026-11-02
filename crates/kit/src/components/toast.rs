@@ -1,7 +1,6 @@
 //! Transient toasts (`.toast`): a check for successes, and info and error
 //! toasts that stay longer with their own icon and tint.
 
-use stencil_icons::Icon;
 use stencil_ui::{
 	EventKind, HasUi, NodeId, Tag, Ui,
 	anim::{Fill, KeyframeSpec, Timing},
@@ -130,9 +129,9 @@ fn show<A: HasUi>(
 		ui.remove(n);
 	}
 	let (icon, class, stay_default) = match level {
-		ToastLevel::Success => (Icon::Check, None, TOAST_MS),
-		ToastLevel::Info => (Icon::Info, Some("info"), LONG_TOAST_MS),
-		ToastLevel::Error => (Icon::Warn, Some("err"), LONG_TOAST_MS),
+		ToastLevel::Success => (glyphs.check, None, TOAST_MS),
+		ToastLevel::Info => (glyphs.info, Some("info"), LONG_TOAST_MS),
+		ToastLevel::Error => (glyphs.warn, Some("err"), LONG_TOAST_MS),
 	};
 	let (role, live) = match level {
 		ToastLevel::Success | ToastLevel::Info => ("status", "polite"),

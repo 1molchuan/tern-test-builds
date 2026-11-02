@@ -23,8 +23,7 @@ use objc2_foundation::{NSObjectProtocol, NSProcessInfo, NSSize, NSString};
 use super::share;
 use super::view::StencilView;
 use crate::{
-	Image, Menu, Role,
-	conventions::Keymap,
+	Image, Keymap, Menu, Role,
 	menu::{self, Branch, BranchKind, Command, Entry, Item, Target},
 };
 

@@ -40,10 +40,7 @@ use web_sys::{
 };
 
 use super::{input, shared::Shared};
-use crate::{
-	Blob, DragData, DragKinds, DragOps, DropOp, Event, Image, Modifiers, Point, Point64,
-	conventions::Held,
-};
+use crate::{Blob, DragData, DragKinds, DragOps, DropOp, Event, Image, Modifiers, Point, Point64};
 
 /// `DataTransfer` type marking this page's own drags; its value is the
 /// drag's token.
@@ -327,7 +324,7 @@ fn sample(
 ) -> (Point64, Modifiers, DragOps) {
 	(
 		input::position(event),
-		Held::of_mouse(event).modifiers(shared.keymap),
+		input::held_of_mouse(event).modifiers(shared.keymap),
 		allowed_ops(&transfer.effect_allowed()),
 	)
 }

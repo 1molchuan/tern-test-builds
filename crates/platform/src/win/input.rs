@@ -7,6 +7,7 @@
 
 use std::{ffi::c_void, mem};
 
+use stencil_input::Held;
 use windows_sys::Win32::{
 	Foundation::{HWND, POINT},
 	Globalization::{CP_ACP, CP_OEMCP, CPINFO, GetCPInfo, MB_USEGLYPHCHARS, MultiByteToWideChar},
@@ -42,11 +43,7 @@ use windows_sys::Win32::{
 };
 
 use super::alt_code;
-use crate::{
-	Code, EditCommand, Key, Pointer, PointerType,
-	conventions::{self, Held},
-	keycodes,
-};
+use crate::{Code, EditCommand, Key, Pointer, PointerType, conventions, keycodes};
 
 /// Chrome's pixels per wheel line on Windows (`kScrollbarPixelsPerLine`).
 const PIXELS_PER_LINE: f64 = 100.0 / 3.0;

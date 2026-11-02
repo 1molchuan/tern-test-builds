@@ -34,8 +34,7 @@ use windows_sys::Win32::{
 #[cfg(feature = "share")]
 use crate::ShareData;
 use crate::{
-	Check, Image,
-	conventions::Keymap,
+	Check, Image, Keymap,
 	menu::{Command, Entry, Item},
 };
 

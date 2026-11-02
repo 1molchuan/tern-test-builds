@@ -28,9 +28,7 @@ use super::{
 	webview::WebViews,
 };
 use crate::{
-	App, Cursor, Event, FrameTime, Point64, Rect64, Size64,
-	conventions::{Keymap, Press},
-	menu::Entry,
+	App, Cursor, Event, FrameTime, Keymap, Point64, Rect64, Size64, conventions::Press, menu::Entry,
 };
 
 /// Media query for the dark color scheme.
@@ -234,7 +232,7 @@ impl Shared {
 			.create_element("textarea")
 			.expect("textarea is a valid element name")
 			.unchecked_into::<HtmlTextAreaElement>();
-		let keymap = Keymap::detect(&window.navigator());
+		let keymap = super::input::detect_keymap(&window.navigator());
 		let matches = |query: &str| {
 			window
 				.match_media(query)
@@ -867,12 +865,13 @@ fn css_cursor(cursor: Cursor) -> Cow<'static, str> {
 	let Cursor::Rotate(degrees) = cursor else {
 		return Cow::Borrowed(cursor.name());
 	};
+	let look = id.image();
 	// The URL's own escapes: `%` (in the filter's region) and `#`.
-	let svg = crate::rotate_cursor::svg(degrees)
+	let svg = crate::custom_cursor::svg(&look, angle)
 		.replace('%', "%25")
 		.replace('#', "%23");
-	let hotspot = crate::rotate_cursor::HOTSPOT;
-	Cow::Owned(format!("url(\"data:image/svg+xml,{svg}\") {hotspot} {hotspot}, {}", cursor.name()))
+	let (x, y) = look.hotspot;
+	Cow::Owned(format!("url(\"data:image/svg+xml,{svg}\") {x} {y}, {}", cursor.name()))
 }
 
 /// Focuses `element` without scrolling the page.

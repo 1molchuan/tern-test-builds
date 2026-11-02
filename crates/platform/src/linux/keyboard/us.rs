@@ -7,9 +7,8 @@
 
 use std::cell::Cell;
 
+use stencil_input::Held;
 use xkbcommon_dl::{keysyms as k, xkb_keysym_t};
-
-use crate::conventions::Held;
 
 const SHIFT: u32 = 1;
 const LOCK: u32 = 1 << 1;

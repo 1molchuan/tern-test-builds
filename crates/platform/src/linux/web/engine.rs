@@ -17,15 +17,15 @@ use std::{
 	sync::OnceLock,
 };
 
+use stencil_input::Held;
+
 use super::{
 	glib::Glib,
 	gtk,
 	webkit::{self, Report, View},
 	wpe,
 };
-use crate::{
-	PointerButton, WebInspector, WebNav, WebStore, WebViewSnapshot, conventions::Held, webdrive::fnv,
-};
+use crate::{PointerButton, WebInspector, WebNav, WebStore, WebViewSnapshot, webdrive::fnv};
 
 /// A page's frame, handed to the presenter while the engine's callback
 /// runs.

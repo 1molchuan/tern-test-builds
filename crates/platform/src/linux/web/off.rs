@@ -6,9 +6,10 @@
 pub mod dl;
 
 use engine::TouchPhase;
+use stencil_input::Held;
 
 use super::{shared::Shared, window::Win};
-use crate::{Point64, conventions::Held};
+use crate::Point64;
 
 /// Stands in for the crate's `WebViewId`: no web view exists without the
 /// `webview` feature.

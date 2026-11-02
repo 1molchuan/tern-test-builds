@@ -22,7 +22,6 @@ use std::{
 	rc::{Rc, Weak},
 };
 
-use stencil_icons::Icon;
 use stencil_ui::{
 	Child, EventKind, Handle, HasUi, IntoChild, Key, NodeId, Tag, Ui, css::Property as P,
 };

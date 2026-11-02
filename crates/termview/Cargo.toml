@@ -13,7 +13,6 @@ stencil-fonts-symbols.workspace = true
 stencil-icons.workspace = true
 stencil-kit.workspace = true
 stencil-term.workspace = true
-stencil-tern-icons.workspace = true
 stencil-ui.workspace = true
 tiny-skia.workspace = true
 tracing.workspace = true

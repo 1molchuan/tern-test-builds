@@ -23,6 +23,7 @@ use std::{
 };
 
 use stencil_color::PremulRgba;
+use stencil_input::Held;
 use windows::Win32::{
 	Foundation::{
 		COLORREF, DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, E_POINTER,
@@ -68,10 +69,7 @@ use super::{
 	menu::{dib, resample, rgb},
 	window::Shared,
 };
-use crate::{
-	DragData, DragKinds, DragOps, DropOp, Event, Image, Modifiers, Point64,
-	conventions::{Held, Keymap},
-};
+use crate::{DragData, DragKinds, DragOps, DropOp, Event, Image, Keymap, Modifiers, Point64};
 
 /// `grfKeyState` bit of the Alt key (`MK_ALT`, drag and drop only).
 const MK_ALT: u32 = 0x20;

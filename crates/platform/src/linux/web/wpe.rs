@@ -36,6 +36,8 @@ use std::{
 	rc::Rc,
 };
 
+use stencil_input::Held;
+
 use super::{
 	dl::{Library, api},
 	egl,
@@ -47,7 +49,7 @@ use super::{
 	webkit::{self, Report, View},
 	wpe_platform::{self, Platform},
 };
-use crate::{PointerButton, WebInspector, WebStore, conventions::Held, linux::now};
+use crate::{PointerButton, WebInspector, WebStore, linux::now};
 
 api! {
 	/// libwpe (reached through WebKit, which links it).

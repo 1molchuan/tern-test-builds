@@ -9,6 +9,7 @@ use android_activity::{
 		MotionEvent, Pointer as Contact, ToolType,
 	},
 };
+use stencil_input::Held;
 
 use super::{
 	State,
@@ -16,8 +17,8 @@ use super::{
 	ime,
 };
 use crate::{
-	Code, Event, Key, Modifiers, Pointer, PointerButton, PointerType, ScrollPhase,
-	conventions::{self, Binding, Held, Keymap, MultiClick, Press, TextInput},
+	Code, Event, Key, Keymap, Modifiers, Pointer, PointerButton, PointerType, ScrollPhase,
+	conventions::{self, Binding, MultiClick, Press, TextInput},
 	keycodes, menu,
 };
 

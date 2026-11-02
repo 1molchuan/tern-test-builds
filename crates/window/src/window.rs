@@ -1331,6 +1331,9 @@ impl<D: Doc> DocWindow<D> {
 				Err(event) => event,
 			},
 		};
+		if matches!(event, Event::Key { down: true, .. }) {
+			self.sync_keyboard_layout();
+		}
 		#[cfg(not(target_arch = "wasm32"))]
 		if matches!(event, Event::Key { .. }) && self.key_extensions(host, &event) {
 			return true;
@@ -1497,7 +1500,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			edit_menus: cfg!(any(target_os = "ios", target_os = "android")),
 			// UITextInteraction draws and drives the focused field's caret,
 			// selection, handles and loupe.
-			text_interaction: cfg!(target_os = "ios"),
+			text_interaction:  cfg!(target_os = "ios"),
+			keyboard_layout:   keyboard_layout(),
 			// Touch selections elsewhere get the document's handles, in the
 			// platform's look.
 			selection_handles: if cfg!(target_os = "ios") {
