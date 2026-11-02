@@ -35,8 +35,9 @@ use crate::{
 
 /// How long after the user's last input the display keeps its full rate
 /// (ms of app time): the program output answering it (a shell's echo)
-/// draws at the next refresh rather than on a capped one.
-#[cfg(target_os = "macos")]
+/// draws at the next refresh rather than on a capped one, and element
+/// extensions' motion runs every frame
+/// ([`stencil_ui::anim::FramePolicy::interacting`]).
 const INPUT_HOLD_MS: f64 = 1000.0;
 
 /// A platform window showing a [`Doc`].
@@ -190,7 +191,6 @@ pub struct DocWindow<D: Doc> {
 	/// until the window closes.
 	pub(crate) battery:     Option<bool>,
 	/// App time (ms) of the user's last input ([`interactive`]).
-	#[cfg(target_os = "macos")]
 	input_at:               f64,
 	/// The display link's cap as last set ([`Host::set_frame_rate`]).
 	#[cfg(target_os = "macos")]
@@ -581,7 +581,6 @@ const fn on_screen(_: &Host) -> bool {
 /// Whether `event` is the user's input (pointer, wheel, gestures, keys,
 /// text, a drag over the window), which keeps the display at its full rate
 /// for [`INPUT_HOLD_MS`].
-#[cfg(target_os = "macos")]
 const fn interactive(event: &Event) -> bool {
 	matches!(
 		event,
@@ -737,7 +736,6 @@ impl<D: Doc> DocWindow<D> {
 			injecting: false,
 			synthetic_pointer: false,
 			battery: None,
-			#[cfg(target_os = "macos")]
 			input_at: f64::NEG_INFINITY,
 			#[cfg(target_os = "macos")]
 			display_hz: None,
@@ -1727,10 +1725,11 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		#[cfg(target_arch = "wasm32")]
 		let frozen = false;
 		let pace = stencil_ui::anim::Pace::of(saving, frozen);
+		let interacting = self.now - self.input_at < INPUT_HOLD_MS;
 		let ui = self.doc.ui();
 		let policy = ui.frame_policy();
-		if policy.pace != pace {
-			ui.set_frame_policy(stencil_ui::anim::FramePolicy { pace, ..policy });
+		if policy.pace != pace || policy.interacting != interacting {
+			ui.set_frame_policy(stencil_ui::anim::FramePolicy { pace, interacting, ..policy });
 		}
 		// The server lost what the window showed (X11 expose, shown again):
 		// the last frame draws again even when nothing changed.
@@ -1928,9 +1927,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		}
 		self.perf.turn();
 		self.perf.event();
-		#[cfg(target_os = "macos")]
 		if interactive(&event) {
 			self.input_at = (host.now() - self.start) * 1000.0;
+			#[cfg(target_os = "macos")]
 			self.cap_display(host, None);
 		}
 		// Host hover moves wait for the next frame (the latest one wins).

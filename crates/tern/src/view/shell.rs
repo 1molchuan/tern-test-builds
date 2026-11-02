@@ -5,7 +5,7 @@
 //! panel, the drag band an auto-hidden column leaves in rail and studio, the
 //! tab bar and the status line, and the phone shell's top bar and drawer; the
 //! tab column, the tab strip and the status line each paint into a retained
-//! fragment.
+//! fragment, nested in the window's own (`<body>`).
 
 use stencil_ui::{Retention, ui};
 
@@ -17,6 +17,12 @@ use crate::settings::{Layout, PaneHeaders};
 pub fn mount(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let body = ui.body();
+	// The window paints into a retained fragment, as a browser's root layer
+	// does: the panes, the tab strip and the tab column are fragments drawn in
+	// it at a plain translation, which record alone when something in them
+	// changes while the window's recording is kept, so a frame no longer
+	// paints the whole window again.
+	ui.set_retention(body, Retention::FRAGMENT);
 	ui!(ui, body => <div id="ambient"/>);
 	let sidebar = ui!(ui, body => <aside id="sidebar" aria-label="Tabs"/>).root;
 	// The tab column paints into a retained fragment (see `tabbar::mount`).

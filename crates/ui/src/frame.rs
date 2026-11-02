@@ -363,6 +363,11 @@ impl Document {
 		{
 			self.wake_at(at);
 		}
+		if !self.occluded
+			&& let Some(at) = self.extensions_due()
+		{
+			self.wake_at(at);
+		}
 		animating
 			|| input::caret_fading(self)
 			|| scrolling

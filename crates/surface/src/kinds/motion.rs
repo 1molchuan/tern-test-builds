@@ -15,9 +15,9 @@
 //!   is the Stencil mark's Spindle loop instead
 //!   (`company/brand/thinking.html`): `span.sf-spindle`, painted from frames
 //!   rasterized once each and replayed every loop, also while it moves. It
-//!   repaints at 40 Hz on the document's beat, so it paints into a fragment of
-//!   its own (`Document::set_retention`, its ink within its box): a frame
-//!   records it alone, not the pane around it.
+//!   repaints at 30 Hz on a grid every spinner shares, so it paints into a
+//!   fragment of its own (`Document::set_retention`, its ink within its box): a
+//!   frame records it alone, not the pane around it.
 //! - `span.sf-shimmer[.kitt] > span.sf-fx-shimmer > span.sf-t-*`: the
 //!   token-styled spans inside one sweep ([`text::effect`]), so a single band
 //!   crosses the whole label whatever its length. Where its CSS sets
@@ -266,14 +266,22 @@ fn indicator<A: 'static>(ui: &mut Ui<A>, el: NodeId, style: &str) {
 	ui.append(el, window);
 }
 
+/// The start of a Spindle loop begun at `now`: the loop frame boundary at or
+/// before it, on the document-wide grid of [`SPINDLE_FRAME_MS`] (30 Hz), so
+/// every spinner on screen steps on the same frames as the others and as
+/// paced repaints, instead of each adding frames of its own.
+fn loop_start(now: f64) -> f64 {
+	(now / SPINDLE_FRAME_MS).floor() * SPINDLE_FRAME_MS
+}
+
 /// Appends the Spindle mark to `el`: a `span.sf-spindle` drawn by
-/// [`paint_spindle`], its loop starting on the beat before now (as an endless
-/// CSS animation starts when its element is first styled).
+/// [`paint_spindle`], its loop starting on the frame grid before now
+/// ([`loop_start`]).
 fn mark<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
 	let mark = ui.create(Tag::Span);
 	ui.add_class(mark, "sf-spindle");
 	ui.set_attr(mark, "aria-hidden", "true");
-	let start = ui.frame_policy().beat_floor(ui.now);
+	let start = loop_start(ui.now);
 	ui.set_painted(mark, Spindle { start: Cell::new(Some(start)), placed: Cell::new(None) });
 	ui.append(el, mark);
 	// Its repaint every loop frame records it alone.
@@ -282,7 +290,8 @@ fn mark<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
 
 /// A Spindle mark's paint state.
 struct Spindle {
-	/// When the running loop started, ms (on the beat); `None` while still.
+	/// When the running loop started, ms (on the frame grid, [`loop_start`]);
+	/// `None` while still.
 	start:  Cell<Option<f64>>,
 	/// Where the running mark last painted.
 	placed: Cell<Option<Placed>>,
@@ -374,7 +383,8 @@ fn frame_key(frame: u32, color: [f32; 4], k: f32, phase: [f32; 2]) -> u64 {
 /// Paints the Spindle mark into `cx.content` (its view box fit and centered)
 /// in `currentColor`: the loop's frame since its start, asking for a repaint
 /// when the next one is due, or its resting frame under `--sf-spindle: still`,
-/// after which the loop restarts on the beat before the next running paint.
+/// after which the loop restarts on the frame grid before the next running
+/// paint.
 ///
 /// Each of the loop's [`SPINDLE_FRAMES`] frames is rasterized once per
 /// color, size and quarter-pixel phase into the paint raster cache; a running
@@ -391,10 +401,7 @@ fn paint_spindle(spindle: &Spindle, cx: &mut PaintCx<'_>) {
 		.var("--sf-spindle")
 		.is_none_or(|v| v.trim() != "still");
 	let frame = if running {
-		let t0 = spindle
-			.start
-			.get()
-			.unwrap_or_else(|| cx.doc.frame_policy().beat_floor(cx.now));
+		let t0 = spindle.start.get().unwrap_or_else(|| loop_start(cx.now));
 		spindle.start.set(Some(t0));
 		let elapsed = cx.now - t0;
 		let shown = frames_in(elapsed);

@@ -74,7 +74,7 @@ pub struct FramePolicy {
 	/// step on their own clock ([`crate::PaintCx::request_frame_at`]) step on
 	/// it too ([`Self::beat_floor`]). `None` (or zero) starts each at its own
 	/// time.
-	pub beat: Option<Duration>,
+	pub beat:        Option<Duration>,
 	/// How often endless animations (CSS and [`Document::animate`]) sample:
 	/// each at the rate its [`Pace`] gives its [`AnimClass`], on that rate's
 	/// grid of document time, holding still (no frame) in between. Finite
@@ -83,7 +83,12 @@ pub struct FramePolicy {
 	/// motion grid. Changing it re-paces running animations at their next
 	/// sample without restarting them. Drivers set it every frame
 	/// ([`Pace::of`]); the default is [`Pace::Full`].
-	pub pace: Pace,
+	pub pace:        Pace,
+	/// The user gave input moments ago (drivers hold it for a second): the
+	/// motion of element extensions (glyph morphs, follow, screen
+	/// transitions), which often answers that input, runs every frame instead
+	/// of on the pace's grid ([`Document::animating`]).
+	pub interacting: bool,
 }
 
 /// Every rate divides 60 Hz, so the grids nest: a slower grid's ticks are
@@ -162,7 +167,11 @@ pub fn grid_after(ms: f64, hz: f64) -> f64 {
 impl Default for FramePolicy {
 	/// A 50 ms beat, every animation sampled every frame.
 	fn default() -> Self {
-		Self { beat: Some(Duration::from_millis(50)), pace: Pace::Full }
+		Self {
+			beat:        Some(Duration::from_millis(50)),
+			pace:        Pace::Full,
+			interacting: false,
+		}
 	}
 }
 
@@ -499,9 +508,26 @@ impl Document {
 	/// still ask for a frame at their next change instead
 	/// ([`Document::update`] schedules it with [`Document::wake_at`]). An
 	/// element extension in motion ([`crate::ElementExtension::active`]) counts
-	/// too.
+	/// too while the policy runs it every frame; otherwise it steps on the
+	/// repaint grid ([`Self::extensions_due`]).
 	pub fn animating(&self) -> bool {
-		self.anim.next_change().is_some_and(|at| at <= self.now) || crate::extension::active(self)
+		self.anim.next_change().is_some_and(|at| at <= self.now)
+			|| (self.extensions_due().is_none() && crate::extension::active(self))
+	}
+
+	/// When an element extension in motion next steps: the next tick of the
+	/// pace's repaint grid while the user gives no input
+	/// ([`FramePolicy::interacting`]). `None` while none moves, under
+	/// [`Pace::Full`] or while interacting (it then asks for every frame).
+	/// Away from input that motion is ambient (an agent's ticking timers
+	/// rolling their digits, text resolving in): stepping it at 30 Hz keeps
+	/// several panes of it from driving a fast display at its full rate.
+	pub(crate) fn extensions_due(&self) -> Option<f64> {
+		let policy = self.anim.policy;
+		if policy.interacting || !crate::extension::active(self) {
+			return None;
+		}
+		policy.next_tick(AnimClass::Repaint, self.now)
 	}
 }
 

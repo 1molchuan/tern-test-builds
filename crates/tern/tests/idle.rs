@@ -98,8 +98,8 @@ fn an_idle_window_stops_drawing_once_the_cursor_stops_blinking() {
 }
 
 /// A background tab whose title glint and face pulse run redraws only
-/// those: the tab strip and the panes around them are reused, and each frame
-/// records the two animated elements at most.
+/// those: the window's recording, which holds the tab strip and the panes,
+/// is reused, and each frame records the two animated elements at most.
 #[test]
 fn a_working_tab_redraws_only_its_motion() {
 	let mut session = hermetic::session("working");
@@ -125,7 +125,7 @@ fn a_working_tab_redraws_only_its_motion() {
 	}
 	let since = run(&mut session, "perf since").expect("perf since replies");
 	let stat = |key: &str, field: &str| since[key][field].as_f64();
-	assert!(stat("fragmentsReused", "p50") >= Some(2.0), "the strip and pane are reused: {since}");
+	assert!(stat("fragmentsReused", "p50") >= Some(1.0), "the window is reused: {since}");
 	assert!(
 		stat("fragmentsRecorded", "max") <= Some(2.0),
 		"only the glint and the pulse record: {since}"

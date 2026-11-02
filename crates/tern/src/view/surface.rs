@@ -799,9 +799,12 @@ impl Views {
 	}
 
 	/// Motion the views clock themselves (timers, eased rates): true when
-	/// the next change is due within a frame. A later one (an `elapsed`
-	/// ticking once a second) gets a wake-up timer instead, so an idle
-	/// surface never keeps the window drawing.
+	/// the next change is due within a frame and the document runs at the
+	/// display's rate. A paced document (every window) steps it on the
+	/// repaint grid instead: a rate easing to its new value is ambient, like
+	/// the shimmer beside it. A later change (an `elapsed` ticking once a
+	/// second) gets a wake-up timer, so an idle surface never keeps the
+	/// window drawing.
 	fn tick(&mut self, ui: &mut Ui<Tern>) -> bool {
 		let now = ui.now;
 		let mut next: Option<f64> = None;
@@ -817,7 +820,14 @@ impl Views {
 			return false;
 		};
 		if due - now <= FRAME_MS {
-			return true;
+			let paced = ui
+				.frame_policy()
+				.next_tick(stencil_ui::anim::AnimClass::Repaint, now);
+			let Some(at) = paced else {
+				return true;
+			};
+			ui.wake_at(at);
+			return false;
 		}
 		if self.wake.is_none_or(|w| w <= now || due < w) {
 			self.wake = Some(due);
