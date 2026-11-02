@@ -5,20 +5,21 @@
 //! before all of this (`TermHost::grid_keeps`): Tern's keymap sends macOS
 //! line editing (⌘⌫ as `^U`) that way, so it holds under the kitty protocol.
 //!
-//! Presses are read as the physical keys held ([`Keyboard::physical`]). The
-//! PC hosts (Windows, Linux) report Ctrl as [`Modifiers::primary`], the
-//! platform's shortcut key like ⌘, and the Windows/Super key as `secondary`; a
-//! terminal swaps them back, so Ctrl+C sends `^C` and Ctrl+D, Ctrl+W and
-//! Ctrl+L reach the program, Ctrl+Shift+C / Ctrl+Shift+V copy and paste, and
-//! Super chords stay with the app. On macOS a grid may read keys as on PCs
-//! ([`Keyboard::Swapped`]) for a keyboard whose Ctrl and ⌘ the system swaps.
+//! Presses are read as the physical keys held ([`Modifiers::physical`] under
+//! [`Keyboard::keymap`]). The PC hosts (Windows, Linux) report Ctrl as
+//! [`Modifiers::primary`], the platform's shortcut key like ⌘, and the
+//! Windows/Super key as `secondary`; a terminal swaps them back, so Ctrl+C
+//! sends `^C` and Ctrl+D, Ctrl+W and Ctrl+L reach the program, Ctrl+Shift+C
+//! / Ctrl+Shift+V copy and paste, and Super chords stay with the app. On
+//! macOS a grid may read keys as on PCs ([`Keyboard::Swapped`]) for a
+//! keyboard whose Ctrl and ⌘ the system swaps.
 //!
 //! On a layout typing another alphabet's letters (Cyrillic, Greek, …) a key
 //! also reads as its US key ([`KeyPress::us_char`]): ⌘C and Ctrl+Shift+C
 //! copy, and Ctrl+С sends `^C` (the encoder's base layout key).
 
 use stencil_term::{Key as TermKey, KeyAction, KeyEvent, Mods, Terminal};
-use stencil_ui::{Key, KeyPress, Modifiers};
+use stencil_ui::{Held, Key, KeyPress, Keymap, Modifiers};
 
 /// What a key press in a grid does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,14 +96,15 @@ impl Keyboard {
 		matches!(self, Self::Windows | Self::Linux | Self::Swapped)
 	}
 
-	/// `mods` as the physical keys: `secondary` the Control key, `primary` ⌘ or
-	/// the Windows/Super key. On PCs `secondary` and `primary` trade places,
-	/// which also turns physical modifiers back into reported ones.
-	pub const fn physical(self, mods: Modifiers) -> Modifiers {
+	/// The conventions its [`Modifiers`] follow: the PC's where it reports
+	/// Ctrl as `primary` ([`Keyboard::is_pc`]), else Apple's (the web
+	/// client's modifiers are taken as reported). [`Modifiers::physical`]
+	/// reads the physical keys by it, [`Held::modifiers`] reports them.
+	pub const fn keymap(self) -> Keymap {
 		if self.is_pc() {
-			Modifiers { secondary: mods.primary, primary: mods.secondary, ..mods }
+			Keymap::Pc
 		} else {
-			mods
+			Keymap::Apple
 		}
 	}
 }
@@ -178,10 +180,10 @@ pub fn press(
 	let key = &pressed.key;
 	let latin = pressed.latin_key();
 	let alt = option.is_alt(keyboard, pressed.mods);
-	let mods = keyboard.physical(pressed.mods);
+	let mods = pressed.mods.physical(keyboard.keymap());
 	let m = encoded(mods);
-	if mods.primary {
-		let plain = !mods.secondary && !mods.alt && !mods.shift;
+	if mods.meta {
+		let plain = !mods.ctrl && !mods.alt && !mods.shift;
 		if !keyboard.is_pc() {
 			match latin {
 				Key::Char('c') if plain => return Press::Copy,
@@ -201,15 +203,15 @@ pub fn press(
 	let send = |code| Press::Send(code, m);
 	// Windows reports AltGr as Ctrl+Alt with the key's own character (`q`
 	// for German AltGr+Q, which types `@`): its characters come as text.
-	let altgr = matches!(keyboard, Keyboard::Windows) && mods.secondary && mods.alt;
+	let altgr = matches!(keyboard, Keyboard::Windows) && mods.ctrl && mods.alt;
 	// Off Apple keyboards Ctrl+C is SIGINT, so copy and paste are
 	// Ctrl+Shift+C / V.
-	let shifted_clipboard = !matches!(keyboard, Keyboard::Apple) && mods.secondary && mods.shift;
+	let shifted_clipboard = !matches!(keyboard, Keyboard::Apple) && mods.ctrl && mods.shift;
 	match key {
 		Key::Char(_) if altgr => Press::Text,
 		Key::Char(_) if shifted_clipboard && matches!(latin, Key::Char('c' | 'C')) => Press::Copy,
 		Key::Char(_) if shifted_clipboard && matches!(latin, Key::Char('v' | 'V')) => Press::App,
-		Key::Char(c) if mods.secondary => send(TermKey::Char(*c)),
+		Key::Char(c) if mods.ctrl => send(TermKey::Char(*c)),
 		// Alt+character is the character typed without Option, ESC-prefixed:
 		// a letter keeps Shift for the encoder (`ESC B`), a symbol already
 		// carries it (⌥⇧2 is `ESC @`).
@@ -222,7 +224,7 @@ pub fn press(
 			Press::Send(TermKey::Char(c.to_ascii_lowercase()), Mods::ALT | shift)
 		},
 		Key::Char(_) => Press::Text,
-		Key::Space if mods.secondary || alt => send(TermKey::Char(' ')),
+		Key::Space if mods.ctrl || alt => send(TermKey::Char(' ')),
 		Key::Space => Press::Text,
 		Key::Enter => send(TermKey::Enter),
 		Key::Escape => send(TermKey::Escape),
@@ -230,10 +232,10 @@ pub fn press(
 		Key::Backspace => send(TermKey::Backspace),
 		Key::Delete => send(TermKey::Delete),
 		// Option+←/→ move by word, like Terminal.app.
-		Key::Left if mods.alt && !mods.secondary && !mods.shift => {
+		Key::Left if mods.alt && !mods.ctrl && !mods.shift => {
 			Press::Send(TermKey::Char('b'), Mods::ALT)
 		},
-		Key::Right if mods.alt && !mods.secondary && !mods.shift => {
+		Key::Right if mods.alt && !mods.ctrl && !mods.shift => {
 			Press::Send(TermKey::Char('f'), Mods::ALT)
 		},
 		Key::Left => send(TermKey::Left),
@@ -242,8 +244,8 @@ pub fn press(
 		Key::Down => send(TermKey::Down),
 		Key::Home => send(TermKey::Home),
 		Key::End => send(TermKey::End),
-		Key::PageUp if mods.shift && !mods.secondary && !mods.alt => Press::Page(1),
-		Key::PageDown if mods.shift && !mods.secondary && !mods.alt => Press::Page(-1),
+		Key::PageUp if mods.shift && !mods.ctrl && !mods.alt => Press::Page(1),
+		Key::PageDown if mods.shift && !mods.ctrl && !mods.alt => Press::Page(-1),
 		Key::PageUp => send(TermKey::PageUp),
 		Key::PageDown => send(TermKey::PageDown),
 		Key::F(n @ 1..=12) => send(TermKey::F(*n)),
@@ -264,14 +266,14 @@ pub fn page_scrollback(press: Press) -> Press {
 	}
 }
 
-/// Whether ⌘ chord `key` with physical `mods` belongs to macOS's menus
+/// Whether ⌘ chord `key` with physical keys `held` belongs to macOS's menus
 /// whatever the app binds: paste (⌘V), hide (⌘H, ⌥⌘H), minimize (⌘M),
 /// quit (⌘Q), close window (⌘W), cycle windows (⌘\`), full screen (⌃⌘F).
-const fn is_system_chord(key: &Key, mods: Modifiers) -> bool {
+const fn is_system_chord(key: &Key, held: Held) -> bool {
 	match key {
 		Key::Char(c) => match c.to_ascii_lowercase() {
 			'v' | 'h' | 'm' | 'q' | 'w' | '`' => true,
-			'f' => mods.secondary,
+			'f' => held.ctrl,
 			_ => false,
 		},
 		_ => false,
@@ -329,19 +331,19 @@ pub fn send_key(term: &mut Terminal, key: TermKey, mods: Mods, base: Option<char
 /// them: the Shift, Control and Alt keys held (⌘ and the Windows/Super key
 /// are never encoded).
 pub const fn term_mods(keyboard: Keyboard, mods: Modifiers) -> Mods {
-	encoded(keyboard.physical(mods))
+	encoded(mods.physical(keyboard.keymap()))
 }
 
-/// The terminal modifiers of physical modifiers `mods`.
-const fn encoded(mods: Modifiers) -> Mods {
+/// The terminal modifiers of physical keys `held`.
+const fn encoded(held: Held) -> Mods {
 	let mut out = Mods::EMPTY;
-	if mods.shift {
+	if held.shift {
 		out.insert(Mods::SHIFT);
 	}
-	if mods.secondary {
+	if held.ctrl {
 		out.insert(Mods::CTRL);
 	}
-	if mods.alt {
+	if held.alt {
 		out.insert(Mods::ALT);
 	}
 	out
@@ -624,8 +626,8 @@ mod tests {
 			assert_eq!(on(Key::Left, win), Press::App);
 			assert_eq!(on(Key::Backspace, win), Press::App);
 			// Mouse reports carry Ctrl, never the Windows/Super key.
-			assert_eq!(encoded(keyboard.physical(ctrl_shift)), Mods::CTRL | Mods::SHIFT);
-			assert_eq!(encoded(keyboard.physical(win)), Mods::EMPTY);
+			assert_eq!(encoded(ctrl_shift.physical(keyboard.keymap())), Mods::CTRL | Mods::SHIFT);
+			assert_eq!(encoded(win.physical(keyboard.keymap())), Mods::EMPTY);
 		}
 	}
 

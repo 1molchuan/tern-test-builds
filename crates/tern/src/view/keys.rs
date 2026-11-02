@@ -991,7 +991,7 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 
 #[cfg(test)]
 mod tests {
-	use stencil_ui::Physical;
+	use stencil_ui::{Held, Physical};
 
 	use super::*;
 
@@ -1005,8 +1005,8 @@ mod tests {
 
 	/// A press of `key`, with Ctrl as this host reports it when `ctrl`.
 	fn press(key: Key, ctrl: bool) -> KeyPress {
-		let mods = Modifiers { secondary: ctrl, ..NONE };
-		KeyPress::new(key, stencil_termview::Keyboard::HOST.physical(mods))
+		let held = Held { ctrl, ..Held::default() };
+		KeyPress::new(key, held.modifiers(stencil_termview::Keyboard::HOST.keymap()))
 	}
 
 	/// tmux's table behind ⌃B.
@@ -1222,7 +1222,8 @@ mod tests {
 		let (mut app, block, keyboard) = pc_markdown(dir.path(), &path);
 		let mode = |app: &Tern| file_mode(app, block);
 		// The host reports the PC's Ctrl key as `primary`.
-		let ctrl = |mods: Modifiers| keyboard.physical(Modifiers { secondary: true, ..mods });
+		let ctrl =
+			|shift: bool| Held { shift, ctrl: true, ..Held::default() }.modifiers(keyboard.keymap());
 		let shift = mods(true, false, false, false);
 
 		let capital = letter('v', shift);
@@ -1235,13 +1236,13 @@ mod tests {
 			file::text(&app, block)
 		);
 
-		let paste = letter('v', ctrl(shift));
+		let paste = letter('v', ctrl(true));
 		assert_eq!(resolve(&app, &paste), Some(Resolved::Run(Action::Edit(EditCommand::Paste))));
 		type_key(&mut app, &paste);
 		assert_eq!(mode(&app), Some(Mode::Rendered));
 		assert_eq!(app.paste, Some(crate::view::Paste::Text));
 
-		type_key(&mut app, &letter('e', ctrl(NONE)));
+		type_key(&mut app, &letter('e', ctrl(false)));
 		assert_eq!(mode(&app), Some(Mode::Source));
 	}
 
@@ -1255,7 +1256,8 @@ mod tests {
 		let path = dir.path().join("notes.md");
 		std::fs::write(&path, "# Notes\n\nSome text.\n").expect("write");
 		let (mut app, block, keyboard) = pc_markdown(dir.path(), &path);
-		let ctrl_s = letter('s', keyboard.physical(Modifiers { secondary: true, ..NONE }));
+		let ctrl = Held { ctrl: true, ..Held::default() }.modifiers(keyboard.keymap());
+		let ctrl_s = letter('s', ctrl);
 		let on_disk = |want: char| std::fs::read_to_string(&path).expect("read").contains(want);
 		let saved = |app: &mut Tern, want: char| {
 			let start = std::time::Instant::now();
@@ -1275,8 +1277,7 @@ mod tests {
 			type_key(&mut app, &ctrl_s);
 			saved(&mut app, capital);
 			if toggle {
-				let ctrl_e = keyboard.physical(Modifiers { secondary: true, ..NONE });
-				type_key(&mut app, &letter('e', ctrl_e));
+				type_key(&mut app, &letter('e', ctrl));
 				assert_eq!(file_mode(&app, block), Some(Mode::Source));
 			}
 		}
@@ -1364,7 +1365,8 @@ mod tests {
 		app.session.split(crate::layout::Axis::Row);
 		app.render();
 		let close = if keyboard.is_pc() {
-			letter('w', keyboard.physical(mods(true, true, false, false)))
+			let ctrl_shift = Held { shift: true, ctrl: true, ..Held::default() };
+			letter('w', ctrl_shift.modifiers(keyboard.keymap()))
 		} else {
 			letter('w', META)
 		};
@@ -1408,7 +1410,8 @@ mod tests {
 		assert_eq!(app.session.focus_id(), Some(web));
 		let (back, forward, previous) = if keyboard.is_pc() {
 			let alt = mods(false, false, true, false);
-			let ctrl_shift = keyboard.physical(mods(true, true, false, false));
+			let ctrl_shift =
+				Held { shift: true, ctrl: true, ..Held::default() }.modifiers(keyboard.keymap());
 			(
 				KeyPress::new(Key::Left, alt),
 				KeyPress::new(Key::Right, alt),

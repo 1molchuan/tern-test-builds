@@ -245,8 +245,8 @@ const fn typed_key(c: char) -> Key {
 
 /// `held` as this host's keyboard reports the keys (a PC's Ctrl is `primary`).
 fn modifiers(app: &Tern, held: Held) -> Modifiers {
-	let physical = Modifiers { secondary: held.ctrl, alt: held.alt, ..Modifiers::default() };
-	app.session.settings.keyboard().physical(physical)
+	let keys = stencil_ui::Held { ctrl: held.ctrl, alt: held.alt, ..Default::default() };
+	keys.modifiers(app.session.settings.keyboard().keymap())
 }
 
 /// Holds `held`, CTRL and ALT showing it.

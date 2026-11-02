@@ -592,8 +592,8 @@ mod tests {
 		for keyboard in [Keyboard::Windows, Keyboard::Linux] {
 			// The physical keys held, reported as the host reports them.
 			let on = |key: Key, ctrl: bool, shift: bool, alt: bool| {
-				let held = Modifiers { shift, secondary: ctrl, alt, ..Modifiers::default() };
-				command(keyboard, &key, keyboard.physical(held))
+				let held = stencil_ui::Held { shift, ctrl, alt, meta: false };
+				command(keyboard, &key, held.modifiers(keyboard.keymap()))
 			};
 			assert_eq!(on(Key::Char('a'), true, false, false), Some(E::SelectAll));
 			assert_eq!(on(Key::Char('z'), true, false, false), Some(E::Undo));

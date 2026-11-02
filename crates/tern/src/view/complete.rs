@@ -52,7 +52,7 @@ use stencil_kit::fuzzy::fuzzy;
 use stencil_term::completion::{self, Found, Item, ItemKind, Request};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, InlineStyle, Key, Modifiers, NodeId, ScrollBlock, Ui,
+	Component, Event, EventKind, Held, InlineStyle, Key, NodeId, ScrollBlock, Ui,
 	css::Property as P, ui,
 };
 
@@ -546,8 +546,8 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		return;
 	};
 	let empty = app.ui.input_value(app.complete.input).is_empty();
-	let mods = app.session.settings.keyboard().physical(ev.mods);
-	let Some(act) = act(key, mods, empty) else {
+	let held = ev.mods.physical(app.session.settings.keyboard().keymap());
+	let Some(act) = act(key, held, empty) else {
 		return;
 	};
 	ev.prevent();
@@ -612,16 +612,15 @@ fn keep_focus(app: &mut Tern, ev: &mut Event) {
 	}
 }
 
-/// What `key` with physical `mods` ([`stencil_termview::Keyboard::physical`]:
-/// `secondary` is the Ctrl key on every host) does in the filter; `empty`: the
+/// What `key` with physical keys `held` does in the filter; `empty`: the
 /// filter is empty.
-const fn act(key: &Key, mods: Modifiers, empty: bool) -> Option<Act> {
-	let ctrl = mods.secondary && !mods.primary && !mods.alt;
-	let plain = !(mods.secondary || mods.primary || mods.alt || mods.shift);
+const fn act(key: &Key, held: Held, empty: bool) -> Option<Act> {
+	let ctrl = held.ctrl && !held.meta && !held.alt;
+	let plain = !(held.ctrl || held.meta || held.alt || held.shift);
 	Some(match key {
 		Key::Up => Act::Move(-1),
 		Key::Down => Act::Move(1),
-		Key::Tab if mods.shift => Act::Move(-1),
+		Key::Tab if held.shift => Act::Move(-1),
 		Key::Tab => Act::Accept,
 		Key::Char('p') if ctrl => Act::Move(-1),
 		Key::Char('n') if ctrl => Act::Move(1),
@@ -797,7 +796,7 @@ fn icon(item: &Item) -> Icon {
 #[cfg(test)]
 mod tests {
 	use stencil_term::completion::{Group, Item, ItemKind, Request};
-	use stencil_ui::{Key, Modifiers};
+	use stencil_ui::{Held, Key};
 
 	use super::{Act, act, covers, heading, rank};
 
@@ -935,9 +934,9 @@ mod tests {
 
 	#[test]
 	fn keys_move_accept_dismiss_and_erase_only_on_an_empty_filter() {
-		let none = Modifiers::default();
-		let ctrl = Modifiers { secondary: true, ..Modifiers::default() };
-		let shift = Modifiers { shift: true, ..Modifiers::default() };
+		let none = Held::default();
+		let ctrl = Held { ctrl: true, ..Held::default() };
+		let shift = Held { shift: true, ..Held::default() };
 		// ⇥ picks the selected candidate, closing the list; ⇧⇥ moves up.
 		assert_eq!(act(&Key::Tab, none, false), Some(Act::Accept));
 		assert_eq!(act(&Key::Tab, none, true), Some(Act::Accept));

@@ -79,3 +79,53 @@ impl Held {
 		}
 	}
 }
+
+impl Modifiers {
+	/// The physical keys these modifiers stand for under `keymap`, the
+	/// inverse of [`Held::modifiers`]: Control is `secondary` and ⌘ `primary`
+	/// on Apple keyboards, Ctrl `primary` and the Windows/Super key
+	/// `secondary` on PCs. [`Modifiers::alt_right`] is not carried.
+	pub const fn physical(self, keymap: Keymap) -> Held {
+		match keymap {
+			Keymap::Apple => Held {
+				shift: self.shift,
+				ctrl:  self.secondary,
+				alt:   self.alt,
+				meta:  self.primary,
+			},
+			Keymap::Pc => Held {
+				shift: self.shift,
+				ctrl:  self.primary,
+				alt:   self.alt,
+				meta:  self.secondary,
+			},
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn physical_keys_round_trip_through_modifiers() {
+		for keymap in [Keymap::Apple, Keymap::Pc] {
+			for bits in 0..16_u8 {
+				let held = Held {
+					shift: bits & 1 != 0,
+					ctrl:  bits & 2 != 0,
+					alt:   bits & 4 != 0,
+					meta:  bits & 8 != 0,
+				};
+				let mods = held.modifiers(keymap);
+				assert_eq!(mods.physical(keymap), held, "{keymap:?} {held:?}");
+				assert_eq!(mods.physical(keymap).modifiers(keymap), mods, "{keymap:?} {mods:?}");
+			}
+		}
+		let ctrl = Held { ctrl: true, ..Held::default() };
+		assert!(ctrl.modifiers(Keymap::Apple).secondary);
+		assert!(ctrl.modifiers(Keymap::Pc).primary);
+		let right_alt = Modifiers { alt: true, alt_right: true, ..Modifiers::default() };
+		assert_eq!(right_alt.physical(Keymap::Pc), Held { alt: true, ..Held::default() });
+	}
+}

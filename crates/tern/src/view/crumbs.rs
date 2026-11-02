@@ -48,7 +48,7 @@ use stencil_icons::Entry as IconEntry;
 use stencil_kit::fuzzy::fuzzy;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, InlineStyle, Key, Modifiers, NodeId, ScrollBlock, Ui, css::Property as P, ui,
+	Event, EventKind, Held, InlineStyle, Key, NodeId, ScrollBlock, Ui, css::Property as P, ui,
 };
 
 use super::{Tern, palette::mark_hits};
@@ -922,8 +922,8 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		return;
 	};
 	let empty = app.ui.input_value(app.crumbs.input).is_empty();
-	let mods = app.session.settings.keyboard().physical(ev.mods);
-	let Some(act) = act(key, mods, empty) else {
+	let held = ev.mods.physical(app.session.settings.keyboard().keymap());
+	let Some(act) = act(key, held, empty) else {
 		return;
 	};
 	ev.prevent();
@@ -931,13 +931,12 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	run(app, act);
 }
 
-/// What `key` with physical `mods` ([`stencil_termview::Keyboard::physical`]:
-/// `secondary` is the Ctrl key on every host) does in the filter; `empty`: the
+/// What `key` with physical keys `held` does in the filter; `empty`: the
 /// filter is empty, so ← → move in the tree rather than the field.
-const fn act(key: &Key, mods: Modifiers, empty: bool) -> Option<Act> {
-	let ctrl = mods.secondary && !mods.primary && !mods.alt;
-	let plain = !(mods.secondary || mods.primary || mods.alt || mods.shift);
-	let alt = mods.alt && !(mods.secondary || mods.primary || mods.shift);
+const fn act(key: &Key, held: Held, empty: bool) -> Option<Act> {
+	let ctrl = held.ctrl && !held.meta && !held.alt;
+	let plain = !(held.ctrl || held.meta || held.alt || held.shift);
+	let alt = held.alt && !(held.ctrl || held.meta || held.shift);
 	Some(match key {
 		Key::Up if plain => Act::Move(-1),
 		Key::Down if plain => Act::Move(1),
@@ -1081,7 +1080,7 @@ fn keep_focus(app: &mut Tern, ev: &mut Event) {
 mod tests {
 	use std::path::{Path, PathBuf};
 
-	use stencil_ui::{Key, Modifiers};
+	use stencil_ui::{Held, Key};
 
 	use super::{Act, Step, act, steps};
 
@@ -1165,9 +1164,9 @@ mod tests {
 
 	#[test]
 	fn arrows_move_in_the_tree_only_while_the_filter_is_empty() {
-		let none = Modifiers::default();
-		let alt = Modifiers { alt: true, ..Modifiers::default() };
-		let ctrl = Modifiers { secondary: true, ..Modifiers::default() };
+		let none = Held::default();
+		let alt = Held { alt: true, ..Held::default() };
+		let ctrl = Held { ctrl: true, ..Held::default() };
 		assert_eq!(act(&Key::Right, none, true), Some(Act::Right));
 		assert_eq!(act(&Key::Right, none, false), None);
 		assert_eq!(act(&Key::Left, none, true), Some(Act::Left));

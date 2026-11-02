@@ -1454,12 +1454,17 @@ fn keybind_name(keyboard: Keyboard, keys: &[Shortcut]) -> String {
 /// `chord` as `keybinds` names it on `keyboard`, from what its host
 /// reports, or back. On PCs `ctrl` is the Ctrl key and `cmd`/`super`/`meta`
 /// the Windows or Super key, as menu accelerators name them; their hosts
-/// report the two the other way round, a tap of either too.
+/// report the two the other way round, a tap of either too. The names are
+/// the physical keys as Apple keyboards report them; between those and
+/// `keyboard`'s report the two keys trade places or neither does, so one
+/// mapping serves both ways.
 fn physical(keyboard: Keyboard, chord: &Shortcut) -> Shortcut {
+	let keymap = keyboard.keymap();
+	let named = |mods: Modifiers| mods.physical(stencil_ui::Keymap::Apple).modifiers(keymap);
 	chord
 		.tapped()
-		.and_then(|flag| Shortcut::tap(keyboard.physical(flag)))
-		.unwrap_or_else(|| Shortcut { key: chord.key.clone(), mods: keyboard.physical(chord.mods) })
+		.and_then(|flag| Shortcut::tap(named(flag)))
+		.unwrap_or_else(|| Shortcut { key: chord.key.clone(), mods: named(chord.mods) })
 }
 
 /// How `keys` read on the keyboard in effect, as keycaps: each chord's

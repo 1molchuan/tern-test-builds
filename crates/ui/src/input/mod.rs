@@ -131,8 +131,8 @@ pub(crate) use select::Bounds;
 pub use shortcut::{KeyPress, Shortcut, ShortcutError};
 use smallvec::SmallVec;
 pub use stencil_input::{
-	Blob, Code, Cursor, DragData, DragKinds, DragOps, DropOp, EditCommand, EventKind, Key, Keymap,
-	Modifiers, PencilAction, PencilGesture, Pointer, PointerButton, PointerType, ScrollPhase,
+	Blob, Code, Cursor, DragData, DragKinds, DragOps, DropOp, EditCommand, EventKind, Held, Key,
+	Keymap, Modifiers, PencilAction, PencilGesture, Pointer, PointerButton, PointerType, ScrollPhase,
 	SwipeDirection,
 };
 pub use tooltip::Tooltip;

@@ -122,8 +122,8 @@ pub use host::{
 pub use input::{
 	AccessibleText, BeforeInput, Blob, CaretAnimation, Code, Cursor, DragData, DragEvent, DragKinds,
 	DragOps, DropOp, EditCommand, EditContext, Event, EventKind, FieldBehavior, FieldHighlight,
-	FieldLine, FieldMetrics, HostText, InputEvent, Key, KeyEvent, KeyPress, Keymap, Modifiers,
-	Pencil, PencilAction, PencilGesture, Physical, Pointer, PointerButton, PointerEvent,
+	FieldLine, FieldMetrics, Held, HostText, InputEvent, Key, KeyEvent, KeyPress, Keymap,
+	Modifiers, Pencil, PencilAction, PencilGesture, Physical, Pointer, PointerButton, PointerEvent,
 	PointerSample, PointerType, ScrollBehavior, ScrollBlock, ScrollPhase, SelectionSerializer,
 	Shortcut, ShortcutError, SwipeDirection, SwipeKind, TextPos, WheelEvent,
 	spelling::{Misspelling, SpellChecker, SpellRequest},

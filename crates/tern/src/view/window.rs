@@ -1180,11 +1180,8 @@ mod tests {
 		super::super::stage::focus_grid(&mut app);
 		assert_eq!(super::super::composer::focused_grid(&app), Some(pane), "the grid has focus");
 		// The Control key as this host reports it (a PC's is `primary`).
-		let ctrl = app
-			.session
-			.settings
-			.keyboard()
-			.physical(Modifiers { secondary: true, ..Modifiers::default() });
+		let ctrl = stencil_ui::Held { ctrl: true, ..Default::default() }
+			.modifiers(app.session.settings.keyboard().keymap());
 		for c in ['a', 'e', 'k', 'u', 'w', 'b'] {
 			let (code, unshifted) = Key::Char(c).us_physical();
 			let down = InputEvent::KeyDown {
