@@ -7,7 +7,7 @@
 //! actions run unless [`Event::prevent`] is called: wheel scrolls the nearest
 //! scroll container (chaining, `overscroll-behavior`, then settling onto a
 //! scroll-snap position). Discrete wheel travel glides
-//! ([`crate::WheelScroll`]) unless [`crate::HostConfig::smooth_scroll`] is off;
+//! ([`crate::WheelScroll`]) unless [`crate::HostPrefs::smooth_scroll`] is off;
 //! precise gestures stay direct, and reduced motion or turning the
 //! preference off resolves pending travel.
 //! Clicks focus focusable elements, keys edit a
@@ -44,21 +44,21 @@
 //! double taps as [`EventKind::SmartMagnify`] — none has a default action.
 //! A horizontal trackpad scroll that no scroll container takes is offered as
 //! a navigation [`EventKind::Swipe`], which a handler claims by preventing
-//! its `Began` (Safari's back/forward swipe; see [`SWIPE_DISTANCE`] and
-//! [`SWIPE_COMMIT`]); three fingers moving together on the trackpad
+//! its `Began` (Safari's back/forward swipe; see [`crate::SwipeTuning`]);
+//! three fingers moving together on the trackpad
 //! ([`InputEvent::FingerSwipe`]) are offered the same way in any direction,
 //! and discrete three-finger swipes arrive as a lone `Ended`
 //! ([`Event::swipe_kind`] tells the two apart). Force
 //! Touch pressure reaching stage 2 during a press fires
 //! [`EventKind::ForceClick`]. Touch contacts get the defaults of a touch
-//! screen: no hover or tooltip, a tap clicks, a drag past [`TOUCH_SLOP`]
+//! screen: no hover or tooltip, a tap clicks, a drag past the touch slop
 //! pans the nearest scroll container (canceling the press) with
 //! rubber-band overscroll, momentum and spring back after the finger lifts
-//! ([`FLING_DECAY`], [`RUBBER_BAND`], [`SPRING_RATE`]), a press held
-//! [`LONG_PRESS_MS`] opens the context menu (a secondary press, no click)
+//! (the host's [`crate::InputTuning`]), a long press opens the context
+//! menu (a secondary press, no click)
 //! or, on selectable text, selects the word and offers Copy when it lifts,
 //! and two fingers pinch and rotate; where the host asks for them
-//! ([`crate::HostConfig::selection_handles`]), a selection made after a
+//! ([`crate::HostCaps::selection_handles`]), a selection made after a
 //! touch shows drag handles at its ends that move them, with the host's
 //! loupe ([`handles`]); CSS `touch-action` takes pans and
 //! pinches away (`none`: every finger reaches the document as its own
@@ -70,7 +70,7 @@
 //! [`Document::update`] asking for frames; the long-press timer is part of
 //! [`Ui::next_timer_due`] and fires from [`crate::run_callbacks`]. Where the
 //! platform ends trackpad scrolls without momentum
-//! ([`crate::HostConfig::kinetic_wheel`]), the engine coasts them on itself as
+//! ([`crate::HostCaps::kinetic_wheel`]), the engine coasts them on itself as
 //! momentum-phase Wheel events, sent from [`crate::run_callbacks`].
 //! Overlay scrollbars flash when the pointer enters their container, stay
 //! shown while it is over one, and drag by their thumb ([`scrollbar`]); a
@@ -125,7 +125,6 @@ pub use edit::{AccessibleText, BeforeInput, EditContext, MAX_ACCESSIBLE_TEXT};
 pub use field::InputAtom;
 pub(crate) use handles::paint as paint_handles;
 pub use host_text::{FieldLine, HostText};
-pub use momentum::{FLING_DECAY, FLING_MIN, FLING_STOP, RUBBER_BAND, SPRING_RATE};
 pub use scroll::{ScrollBehavior, ScrollBlock};
 pub(crate) use scroll::{align_axis, programmatic_scroller};
 pub(crate) use select::Bounds;
@@ -136,9 +135,7 @@ pub use stencil_input::{
 	Modifiers, PencilAction, PencilGesture, Pointer, PointerButton, PointerType, ScrollPhase,
 	SwipeDirection,
 };
-pub use swipe::{SWIPE_COMMIT, SWIPE_DECIDE, SWIPE_DISTANCE, SWIPE_FLICK, SWIPE_FLICK_PROGRESS};
-pub use tooltip::{TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS, Tooltip};
-pub use touch::{LONG_PRESS_MS, TOUCH_SLOP};
+pub use tooltip::Tooltip;
 
 use crate::{Document, ElementState, HasUi, HostRequest, NodeId, Ui, gfx, paint::Hits};
 
@@ -259,7 +256,7 @@ pub enum InputEvent {
 	/// (positive: the fingers moved right / down), `phase` its course
 	/// (`Began` with no travel, `Changed`s, then `Ended` when a finger lifts
 	/// or `Canceled`). The document turns it into a [`EventKind::Swipe`]
-	/// that follows the fingers (see [`SWIPE_DISTANCE`]).
+	/// that follows the fingers (see [`crate::SwipeTuning::distance`]).
 	FingerSwipe { x: f32, y: f32, dx: f32, dy: f32, phase: ScrollPhase },
 	/// Force Touch pressure while the primary button is down: `stage` 0
 	/// released, 1 click, 2 force click; `pressure` within the stage.
@@ -770,7 +767,8 @@ pub struct InputState {
 	/// Cursor the host should show.
 	pub(crate) cursor: Cursor,
 	/// The tooltip to draw now: shown once the pointer rested
-	/// [`TOOLTIP_DELAY_MS`] on an element with a `title` (see [`Tooltip`]).
+	/// [`crate::InputTuning::tooltip_delay_ms`] on an element with a `title`
+	/// (see [`Tooltip`]).
 	pub(crate) tooltip: Option<Tooltip>,
 	/// Rest timer, warm and dismissed state behind `tooltip`.
 	tip: tooltip::TooltipTimer,
@@ -888,9 +886,10 @@ pub struct InputState {
 	wheel_target: Option<NodeId>,
 	/// The mouse-wheel transaction under way (see `scroll::wheel_target`).
 	wheel_ticks: Option<scroll::Ticks>,
-	/// Document time (ms) of the last Wheel event: hover holds still while
-	/// the scroll goes on ([`HOVER_HOLD_MS`]).
-	wheel_at: Option<f64>,
+	/// Document time (ms) hover holds still until after the last Wheel
+	/// event, while the scroll goes on
+	/// ([`crate::InputTuning::hover_hold_ms`] after it).
+	hover_until: Option<f64>,
 	/// Running smooth scrolls.
 	smooth: SmallVec<[smooth::Animation; 2]>,
 	/// Critically damped discrete mouse-wheel glides.
@@ -941,7 +940,8 @@ impl InputState {
 	}
 
 	/// The tooltip to draw now: shown once the pointer rested
-	/// [`TOOLTIP_DELAY_MS`] on an element with a `title` (see [`Tooltip`]).
+	/// [`crate::InputTuning::tooltip_delay_ms`] on an element with a `title`
+	/// (see [`Tooltip`]).
 	pub const fn tooltip(&self) -> Option<&Tooltip> {
 		self.tooltip.as_ref()
 	}
@@ -1020,7 +1020,8 @@ impl InputState {
 	}
 
 	/// Whether hover UI shows at once at document time `now`: a tooltip
-	/// shows, or one hid less than [`TOOLTIP_WARM_MS`] ago.
+	/// shows, or one hid less than [`crate::InputTuning::tooltip_warm_ms`]
+	/// ago.
 	pub fn tooltip_warm(&self, now: f64) -> bool {
 		self.tooltip.is_some() || now < self.tip.warm_until()
 	}
@@ -1039,8 +1040,9 @@ impl InputState {
 	}
 
 	/// Document time (ms) a held touch opens the context menu at
-	/// ([`LONG_PRESS_MS`] after it touched down), while one is pending
-	/// (drivers wake for it; [`crate::run_callbacks`] fires it).
+	/// ([`crate::InputTuning::long_press_ms`] after it touched down), while
+	/// one is pending (drivers wake for it; [`crate::run_callbacks`] fires
+	/// it).
 	pub const fn long_press_due(&self) -> Option<f64> {
 		self.touch.long_press_due()
 	}
@@ -1428,8 +1430,9 @@ impl InputState {
 	}
 
 	/// While a scroll holds hover still at document time `now`
-	/// ([`HOVER_HOLD_MS`]), when it lets go. Accessibility geometry holds
-	/// with it ([`crate::Document::accessibility_pending`]).
+	/// ([`crate::InputTuning::hover_hold_ms`]), when it lets go.
+	/// Accessibility geometry holds with it
+	/// ([`crate::Document::accessibility_pending`]).
 	pub(crate) fn hover_held(&self, now: f64) -> Option<f64> {
 		self.hover_until.filter(|&until| now < until)
 	}
@@ -1440,9 +1443,9 @@ impl InputState {
 /// its target (and the hovered element leaving the document); a repaint
 /// alone (such as a caret blink) skips the hit test, and so does a blurred
 /// window until it is key again, and a wheel scroll until it pauses
-/// ([`HOVER_HOLD_MS`]).
-fn update_hover<A: 'static>(app: &mut A, ui_of: UiOf<A>, hit_test: HitTest<'_>) -> bool {
-	let doc: &mut Document = ui_of(app);
+/// ([`crate::InputTuning::hover_hold_ms`]).
+fn update_hover<A: HasUi>(app: &mut A, hit_test: HitTest<'_>) -> bool {
+	let doc: &mut Document = app.ui();
 	let Some(pos) = doc.input.pointer else {
 		// Entering again hit-tests afresh.
 		doc.input.hover_settled();
@@ -1503,7 +1506,7 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 	// removed nodes.
 	let doc: &mut Document = app.ui();
 	doc.flush();
-	if !doc.host.smooth_scroll || doc.reduced_motion {
+	if !doc.host.prefs.smooth_scroll || doc.reduced_motion {
 		// Resolve a preference change before an interaction can cancel the
 		// previously accepted travel.
 		wheel_smooth::tick(doc);
@@ -1652,7 +1655,7 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 			{
 				app.ui().flush();
 			}
-			let scale = ui_of(app).host.wheel_scale;
+			let scale = app.ui().host.prefs.wheel_scale;
 			let delta = [dx * scale, dy * scale];
 			let wheel = scroll::Wheel { pos: [x, y], delta, precise, phase, momentum, mods };
 			// Latched events skip the hit test (see `scroll::wheel`).

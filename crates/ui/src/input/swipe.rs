@@ -2,23 +2,25 @@
 //! scrolls like Safari's back/forward swipe.
 //!
 //! A phased (precise) scroll gesture is watched until the fingers traveled
-//! [`SWIPE_DECIDE`]. If that travel is mostly horizontal, no `Wheel` handler
-//! prevented the gesture and no scroll container took (or contained, via
-//! `overscroll-behavior`) its horizontal delta, the element under the
+//! [`SwipeTuning::decide`]. If that travel is mostly horizontal, no `Wheel`
+//! handler prevented the gesture and no scroll container took (or contained,
+//! via `overscroll-behavior`) its horizontal delta, the element under the
 //! pointer is offered a `Swipe` `Began` (progress 0). A handler that
 //! prevents it claims the gesture: from then on the gesture's scroll events
 //! neither dispatch `Wheel` nor scroll, but report `Changed` with the
-//! progress `travel / SWIPE_DISTANCE` (clamped to `0..=1`, travel counted
+//! progress `travel / distance` (clamped to `0..=1`, travel counted
 //! from the gesture's start in the swipe's direction), and the fingers
 //! lifting ends it `Ended` — navigate — when the progress reached
-//! [`SWIPE_COMMIT`] without a flick back, or the last step flicked on by at
-//! least [`SWIPE_FLICK`] past [`SWIPE_FLICK_PROGRESS`]; otherwise `Canceled`
+//! [`SwipeTuning::commit`] without a flick back, or the last step flicked on
+//! by at least [`SwipeTuning::flick`] past [`SwipeTuning::flick_progress`];
+//! otherwise `Canceled`
 //! (spring back). The momentum that follows a claimed gesture is swallowed.
 //! An unclaimed gesture stays a scroll to its end.
 //!
 //! Three fingers moving together on the trackpad ([`fingers`]) are judged
-//! after [`FINGERS_DECIDE`] of travel, in whichever of the four directions
-//! they clearly lean ([`FINGERS_LEAN`]; leaning neither way, they are no
+//! after [`SwipeTuning::fingers_decide`] of travel, in whichever of the four
+//! directions they clearly lean ([`SwipeTuning::fingers_lean`]; leaning
+//! neither way, they are no
 //! swipe) and whatever scrolls under them (three fingers never scroll): the
 //! element under the pointer is offered a `Began`, and a claimed swipe
 //! reports its travel along its direction as progress and commits or
@@ -31,8 +33,9 @@
 //! ends it `Canceled`. Discrete swipes (three-finger `swipeWithEvent:`) are
 //! a lone `Ended` with progress 1, except the one AppKit may send after a
 //! claimed three-finger swipe, which is swallowed, and any while two fingers
-//! scroll. With [`HostConfig::finger_swipes`](crate::HostConfig::finger_swipes)
-//! off neither kind is offered.
+//! scroll. With [`HostPrefs::finger_swipes`](crate::HostPrefs::finger_swipes)
+//! off neither kind is offered. The distances are the document's
+//! [`SwipeTuning`] (its host config's).
 //! Scroll-made swipes are [`SwipeKind::Scroll`], the others
 //! [`SwipeKind::Fingers`].
 //!
@@ -51,33 +54,7 @@ use super::{
 	Event, EventKind, ScrollPhase, SwipeDirection, SwipeKind, dispatch::dispatch, scroll::Wheel,
 	snap,
 };
-use crate::{Document, NodeId};
-
-/// Finger travel (CSS px of scroll delta) after which a trackpad scroll
-/// gesture is judged a swipe candidate or a scroll.
-pub const SWIPE_DECIDE: f32 = 8.0;
-
-/// Finger travel (CSS px of scroll delta) of a claimed swipe at progress 1.
-pub const SWIPE_DISTANCE: f32 = 256.0;
-
-/// Progress from which lifting the fingers commits a claimed swipe.
-pub const SWIPE_COMMIT: f32 = 0.5;
-
-/// A last step (CSS px) this fast in the swipe's direction commits it from
-/// [`SWIPE_FLICK_PROGRESS`]; this fast against it cancels it at any progress.
-pub const SWIPE_FLICK: f32 = 12.0;
-
-/// Progress a claimed swipe needs before a flick on ([`SWIPE_FLICK`])
-/// commits it: a brisk start alone does not.
-pub const SWIPE_FLICK_PROGRESS: f32 = 0.1;
-
-/// Travel (points) after which three fingers moving together are judged: a
-/// deliberate move, not touches landing or shifting.
-const FINGERS_DECIDE: f32 = 24.0;
-
-/// How many times farther along one axis than across it three fingers must
-/// have traveled to be judged a swipe that way.
-const FINGERS_LEAN: f32 = 2.0;
+use crate::{Document, HasUi, NodeId, SwipeTuning};
 
 /// What the current trackpad scroll gesture is to swipes.
 #[derive(Clone, Copy, Debug, Default)]
@@ -184,13 +161,13 @@ fn deliver<A: HasUi>(app: &mut A, claimant: NodeId, mut swipe: Event) -> bool {
 }
 
 /// How far `travel` (delta convention) went in `direction`, as progress.
-fn progress(direction: SwipeDirection, travel: f32) -> f32 {
+fn progress(s: SwipeTuning, direction: SwipeDirection, travel: f32) -> f32 {
 	let along = if direction == SwipeDirection::Right {
 		-travel
 	} else {
 		travel
 	};
-	(along / SWIPE_DISTANCE).clamp(0.0, 1.0)
+	(along / s.distance).clamp(0.0, 1.0)
 }
 
 /// Finger travel `delta` (finger convention: positive right / down) along
@@ -205,17 +182,17 @@ const fn along(direction: SwipeDirection, delta: [f32; 2]) -> f32 {
 }
 
 /// Whether lifting the fingers commits a claimed swipe at progress `now`
-/// whose last step along its direction was `last`: past [`SWIPE_COMMIT`]
-/// without a flick back, or flicked on past [`SWIPE_FLICK_PROGRESS`].
-fn commits(now: f32, last: f32) -> bool {
-	(last >= SWIPE_FLICK && now >= SWIPE_FLICK_PROGRESS)
-		|| (now >= SWIPE_COMMIT && last > -SWIPE_FLICK)
+/// whose last step along its direction was `last`: past
+/// [`SwipeTuning::commit`] without a flick back, or flicked on past
+/// [`SwipeTuning::flick_progress`].
+fn commits(s: SwipeTuning, now: f32, last: f32) -> bool {
+	(last >= s.flick && now >= s.flick_progress) || (now >= s.commit && last > -s.flick)
 }
 
 /// How lifting the fingers ends a claimed two-finger swipe in `direction`
 /// at progress `now` whose last horizontal step (delta convention) was
 /// `last`: `Ended` when it [`commits`], else `Canceled`.
-fn lift(direction: SwipeDirection, now: f32, last: f32) -> ScrollPhase {
+fn lift(s: SwipeTuning, direction: SwipeDirection, now: f32, last: f32) -> ScrollPhase {
 	// `last` in the swipe's direction.
 	let along = if direction == SwipeDirection::Right {
 		-last
@@ -245,7 +222,7 @@ fn cancel_scroll<A: HasUi>(app: &mut A, state: Track, pos: [f32; 2]) -> bool {
 	let Track::Claimed { target, claimant, direction, travel, .. } = state else {
 		return false;
 	};
-	let now = progress(direction, travel);
+	let now = progress(app.ui().host.tuning.swipe, direction, travel);
 	let end = event(SwipeKind::Scroll, target, pos, direction, ScrollPhase::Canceled, now);
 	deliver(app, claimant, end)
 }
@@ -290,8 +267,9 @@ pub(super) fn two_fingers<A: HasUi>(app: &mut A, wheel: &Wheel) -> bool {
 /// momentum without the fingers' end ends it as their lift would have, and
 /// a new gesture or a mouse wheel before its end cancels it. Returns true
 /// when the event belongs to the swipe and is not a scroll.
-pub(super) fn track<A: 'static>(app: &mut A, ui_of: UiOf<A>, wheel: &Wheel) -> bool {
-	let doc: &mut Document = ui_of(app);
+pub(super) fn track<A: HasUi>(app: &mut A, wheel: &Wheel) -> bool {
+	let doc: &mut Document = app.ui();
+	let s = doc.host.tuning.swipe;
 	let mouse = wheel.phase == ScrollPhase::None && wheel.momentum == ScrollPhase::None;
 	if mouse || !wheel.precise {
 		let state = std::mem::replace(&mut doc.input.swipe, Track::Idle);
@@ -366,7 +344,7 @@ fn cancel_fingers<A: HasUi>(app: &mut A, state: Fingers, pos: [f32; 2]) -> bool 
 	let Fingers::Claimed { target, claimant, direction, travel, .. } = state else {
 		return false;
 	};
-	let progress = (travel / SWIPE_DISTANCE).clamp(0.0, 1.0);
+	let progress = (travel / app.ui().host.tuning.swipe.distance).clamp(0.0, 1.0);
 	let end = event(SwipeKind::Fingers, target, pos, direction, ScrollPhase::Canceled, progress);
 	deliver(app, claimant, end)
 }
@@ -399,7 +377,7 @@ pub(super) const fn refuse(doc: &mut Document) {
 }
 
 /// After the default scroll of a gesture step that left `rest` of its delta
-/// untaken: once the gesture traveled [`SWIPE_DECIDE`], offers a mostly
+/// untaken: once the gesture traveled [`SwipeTuning::decide`], offers a mostly
 /// horizontal one whose horizontal delta nothing took as a `Swipe` `Began`
 /// at `target`, claimed when prevented. Returns whether a handler ran.
 pub(super) fn offer<A: HasUi>(app: &mut A, target: NodeId, wheel: &Wheel, rest: [f32; 2]) -> bool {
@@ -412,7 +390,7 @@ pub(super) fn offer<A: HasUi>(app: &mut A, target: NodeId, wheel: &Wheel, rest: 
 	}
 	let travel = [travel[0] + wheel.delta[0], travel[1] + wheel.delta[1]];
 	let taken = taken || rest[0] != wheel.delta[0];
-	if travel[0].hypot(travel[1]) < SWIPE_DECIDE {
+	if travel[0].hypot(travel[1]) < doc.host.tuning.swipe.decide {
 		doc.input.swipe = Track::Watching { travel, taken };
 		return false;
 	}
@@ -439,7 +417,7 @@ pub(super) fn offer<A: HasUi>(app: &mut A, target: NodeId, wheel: &Wheel, rest: 
 /// A discrete swipe of the fingers in `direction` at `pos` over `hit`: a
 /// lone `Ended` with progress 1 (swallowed right after a claimed
 /// three-finger swipe, which it repeats; ignored while two fingers scroll
-/// or with [`HostConfig::finger_swipes`](crate::HostConfig::finger_swipes)
+/// or with [`HostPrefs::finger_swipes`](crate::HostPrefs::finger_swipes)
 /// off).
 pub(super) fn discrete<A: HasUi>(
 	app: &mut A,
@@ -452,7 +430,7 @@ pub(super) fn discrete<A: HasUi>(
 		doc.input.fingers = Fingers::Idle;
 		return true;
 	}
-	if !doc.host.finger_swipes
+	if !doc.host.prefs.finger_swipes
 		|| doc.input.two_fingers
 		|| matches!(doc.input.fingers, Fingers::Scrolled)
 	{
@@ -464,11 +442,11 @@ pub(super) fn discrete<A: HasUi>(
 }
 
 /// The way three fingers that traveled `[x, y]` (finger convention) swipe:
-/// along the axis they traveled [`FINGERS_LEAN`] times as far as across it;
-/// `None` when they lean neither way clearly.
-const fn lean([x, y]: [f32; 2]) -> Option<SwipeDirection> {
-	let sideways = x.abs() >= FINGERS_LEAN * y.abs();
-	let upright = y.abs() >= FINGERS_LEAN * x.abs();
+/// along the axis they traveled [`SwipeTuning::fingers_lean`] times as far
+/// as across it; `None` when they lean neither way clearly.
+const fn lean(s: SwipeTuning, [x, y]: [f32; 2]) -> Option<SwipeDirection> {
+	let sideways = x.abs() >= s.fingers_lean * y.abs();
+	let upright = y.abs() >= s.fingers_lean * x.abs();
 	match (sideways, upright) {
 		(true, _) if x < 0.0 => Some(SwipeDirection::Left),
 		(true, _) => Some(SwipeDirection::Right),
@@ -491,6 +469,7 @@ pub(super) fn fingers<A: HasUi>(
 ) -> bool {
 	let doc: &mut Document = app.ui();
 	let state = doc.input.fingers;
+	let s = doc.host.tuning.swipe;
 	let swipe = |target, direction, phase, progress| {
 		event(SwipeKind::Fingers, target, pos, direction, phase, progress)
 	};
@@ -506,7 +485,7 @@ pub(super) fn fingers<A: HasUi>(
 			cancel_fingers(app, state, pos)
 		},
 		(ScrollPhase::Changed, Fingers::Watching { travel }) => {
-			if !doc.host.finger_swipes {
+			if !doc.host.prefs.finger_swipes {
 				doc.input.fingers = Fingers::Idle;
 				return false;
 			}
@@ -528,9 +507,9 @@ pub(super) fn fingers<A: HasUi>(
 			let travel = along(direction, travel);
 			let last = along(direction, delta);
 			let claimant = began.prevented_by.unwrap_or(target);
-			ui_of(app).input.fingers = Fingers::Claimed { target, claimant, direction, travel, last };
-			let progress = (travel / SWIPE_DISTANCE).clamp(0.0, 1.0);
-			deliver(app, ui_of, claimant, swipe(target, direction, ScrollPhase::Changed, progress));
+			app.ui().input.fingers = Fingers::Claimed { target, claimant, direction, travel, last };
+			let progress = (travel / s.distance).clamp(0.0, 1.0);
+			deliver(app, claimant, swipe(target, direction, ScrollPhase::Changed, progress));
 			true
 		},
 		(ScrollPhase::Changed, Fingers::Claimed { target, claimant, direction, travel, last }) => {
@@ -538,16 +517,16 @@ pub(super) fn fingers<A: HasUi>(
 			let travel = travel + step;
 			let last = if step == 0.0 { last } else { step };
 			doc.input.fingers = Fingers::Claimed { target, claimant, direction, travel, last };
-			let progress = (travel / SWIPE_DISTANCE).clamp(0.0, 1.0);
-			deliver(app, ui_of, claimant, swipe(target, direction, ScrollPhase::Changed, progress))
+			let progress = (travel / s.distance).clamp(0.0, 1.0);
+			deliver(app, claimant, swipe(target, direction, ScrollPhase::Changed, progress))
 		},
 		(
 			ScrollPhase::Ended | ScrollPhase::Canceled,
 			Fingers::Claimed { target, claimant, direction, travel, last },
 		) => {
 			doc.input.fingers = Fingers::Ended;
-			let progress = (travel / SWIPE_DISTANCE).clamp(0.0, 1.0);
-			let end = if phase == ScrollPhase::Ended && commits(progress, last) {
+			let progress = (travel / s.distance).clamp(0.0, 1.0);
+			let end = if phase == ScrollPhase::Ended && commits(s, progress, last) {
 				ScrollPhase::Ended
 			} else {
 				ScrollPhase::Canceled

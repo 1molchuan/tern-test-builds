@@ -41,7 +41,7 @@
 //!   - `swipe up|down [X Y] [to P] [hold]`, `swipe left|right [X Y] fingers [to
 //!     P] [hold]`: three fingers moving together on the trackpad (`FingerSwipe`
 //!     `Began`, `Changed` steps, `Ended`) over `(X, Y)` or the current pointer,
-//!     traveling `P` (default 1) of `stencil_ui`'s `SWIPE_DISTANCE`, so the
+//!     traveling `P` (default 1) of the document's swipe distance, so the
 //!     document's swipe reaches progress `P`; `hold` keeps the fingers down (no
 //!     `Ended`) for a shot of the held gesture.
 //!   - `force-click X Y | force-click SELECTOR`: move there, press, Force Touch

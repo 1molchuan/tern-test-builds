@@ -7,7 +7,8 @@
 //! session has another tab and no palette, picker or tab peek is up. While
 //! the fingers move, the stage follows them, rubber-banded, and a glass
 //! chip at the edge the tab comes in from names it (Deck icon and title),
-//! firming up once lifting would switch ([`SWIPE_COMMIT`]). `Ended` slides
+//! firming up once lifting would switch (the document's
+//! [`SwipeTuning::commit`](stencil_ui::SwipeTuning::commit)). `Ended` slides
 //! the stage out, switches through the keys' command and lets the tab
 //! arrive from the side the fingers pulled it in from; `Canceled` springs
 //! back. A swipe begun while the last one still slides out lands that one
@@ -20,7 +21,6 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, InlineStyle, NodeId, SwipeDirection, SwipeKind,
 	css::{Property as P, TransformFn},
-	input::SWIPE_COMMIT,
 	ui,
 };
 
@@ -262,14 +262,14 @@ fn follow(app: &mut Tern, progress: f32) {
 	let sign = s.way.sign();
 	// The chip slides in from its edge and is all there once lifting
 	// switches.
-	let shown = (p / SWIPE_COMMIT).min(1.0);
+	let shown = reach.ready as f32;
 	let TabSwipe { root, chip, .. } = app.tabswipe;
 	let stage = app.stage.root();
 	let ui = &mut app.ui;
 	ui.style(chip)
 		.set(P::Opacity, shown)
 		.set(P::Transform, TransformFn::translate_x(-sign * CHIP_PX * (1.0 - shown)));
-	ui.toggle_class(root, "ready", p >= SWIPE_COMMIT);
+	ui.toggle_class(root, "ready", reach.commits);
 	if s.follow {
 		// Rubber-banded: the stage lags the fingers more as it goes.
 		let x = sign * FOLLOW_PX * p.mul_add(-0.35, 1.0) * p;

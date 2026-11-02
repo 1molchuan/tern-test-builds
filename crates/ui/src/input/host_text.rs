@@ -93,20 +93,20 @@ impl Document {
 		if n.input.host_text.as_deref() != text.as_ref() {
 			n.input.host_text = text.map(Box::new);
 			// Its selection may show handles, which go where it is now.
-			if self.host.selection_handles != crate::SelectionHandles::None {
+			if self.host.caps.selection_handles != crate::SelectionHandles::None {
 				self.request_scene();
 			}
 		}
 	}
 
 	/// Whether the host's text interaction
-	/// ([`crate::HostConfig::text_interaction`]) edits input `node`: it is
+	/// ([`crate::HostCaps::text_interaction`]) edits input `node`: it is
 	/// focused and takes handwriting or keeps host text. The document then
 	/// paints neither its caret nor its selection, and a finger's press on
 	/// it (or inside its host text's frame) neither moves them nor
 	/// long-presses.
 	pub(crate) fn host_interacts(&self, node: NodeId) -> bool {
-		self.host.text_interaction
+		self.host.caps.text_interaction
 			&& self.input.focused == Some(node)
 			&& (self.host_text(node).is_some() || self.takes_handwriting(node))
 	}

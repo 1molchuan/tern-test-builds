@@ -187,7 +187,7 @@ use stencil_ui::{
 	Retention, ScrollPhase, Sheet, TimerId, Ui, WheelScroll,
 	css::{Length, Property as P, TransformFn},
 	gfx,
-	input::{FLING_DECAY, FLING_MIN, FLING_STOP, Preedit},
+	input::Preedit,
 	sheet,
 	style::text_style,
 	text, ui,
@@ -468,8 +468,9 @@ pub struct Options {
 	/// Bold text in ANSI colors 0–7 uses the bright colors 8–15.
 	pub bold_is_bright: bool,
 	/// Which Option keys send Alt+character instead of typing; `None` picks
-	/// by the keyboard layout at each Option press
-	/// ([`OptionAsAlt::for_layout`]).
+	/// by the host's keyboard layout
+	/// ([`HostCaps::keyboard_layout`](stencil_ui::HostCaps::keyboard_layout))
+	/// at each Option press ([`OptionAsAlt::for_layout`]).
 	pub option_as_alt:  Option<OptionAsAlt>,
 	/// Whose conventions key and pointer modifiers follow: this host's, or
 	/// [`Keyboard::Swapped`] on a Mac whose Ctrl and ⌘ the system swaps.
@@ -949,7 +950,9 @@ struct Touch {
 	start:  (f32, f32),
 	/// Its last y (viewport px).
 	y:      f32,
-	/// It moved past [`stencil_ui::input::TOUCH_SLOP`]: a pan, not a tap.
+	/// It moved past the document's touch slop
+	/// ([`InputTuning::touch_slop`](stencil_ui::InputTuning::touch_slop)): a
+	/// pan, not a tap.
 	panned: bool,
 	/// When it last moved (document ms).
 	last:   f64,
@@ -965,9 +968,11 @@ impl Touch {
 	}
 }
 
-/// A finger's flick coasting on after it lifted, slowing by
-/// [`FLING_DECAY`] per ms as a scroll view's momentum does, until slower
-/// than [`FLING_STOP`], at an end, or stopped by a press or the wheel.
+/// A finger's flick coasting on after it lifted, slowing by the document's
+/// [`InputTuning::fling_decay`](stencil_ui::InputTuning::fling_decay) per ms
+/// as a scroll view's momentum does, until slower than its
+/// [`InputTuning::fling_stop`](stencil_ui::InputTuning::fling_stop), at an
+/// end, or stopped by a press or the wheel.
 #[derive(Clone, Debug)]
 struct Coast {
 	/// Velocity (px per ms, wheel convention).
@@ -3720,7 +3725,13 @@ fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		let composing = ui.node(grid.input).input().preedit.is_some();
 		let option = grid.options.option_as_alt.unwrap_or_else(|| {
 			if ev.mods.alt {
-				OptionAsAlt::for_layout(stencil_platform::keyboard_layout().as_deref())
+				OptionAsAlt::for_layout(
+					ui.host_config()
+						.caps
+						.keyboard_layout
+						.map(Atom::text)
+						.as_deref(),
+				)
 			} else {
 				OptionAsAlt::Off
 			}
@@ -4168,7 +4179,7 @@ fn pointermove<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 			touch.last = ev.time;
 		}
 		let (x0, y0) = touch.start;
-		touch.panned |= (ev.x - x0).hypot(ev.y - y0) > stencil_ui::input::TOUCH_SLOP;
+		touch.panned |= (ev.x - x0).hypot(ev.y - y0) > ui.host_config().tuning.touch_slop;
 		if touch.panned {
 			scroll_by(ui, grid, term, id, ev, dy, true);
 		}
@@ -4263,7 +4274,7 @@ fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 		// A pan the finger flicked off coasts on.
 		if let Some(t) = touch.filter(|t| t.panned)
 			&& ev.time - t.last <= FLICK_REST_MS
-			&& t.speed.abs() >= FLING_MIN
+			&& t.speed.abs() >= ui.host_config().tuning.fling_min
 			&& !ui.reduced_motion
 		{
 			// Its steps are momentum: an end bounces it once.
@@ -4471,7 +4482,7 @@ fn spring_back<A: 'static>(ui: &mut Ui<A>, grid: &Grid) {
 
 /// One step of a flick's [`Coast`]: the travel its decaying speed covers
 /// since the last step, scrolled as the finger would; the next step while
-/// it is faster than [`FLING_STOP`] and short of an end.
+/// it is faster than the document's fling stop speed and short of an end.
 fn coast<A: TermHost>(app: &mut A, id: u64) {
 	let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
 		return;
@@ -4482,13 +4493,15 @@ fn coast<A: TermHost>(app: &mut A, id: u64) {
 	#[expect(clippy::cast_possible_truncation, reason = "a frame's milliseconds")]
 	let dt = (ui.now - c.last) as f32;
 	c.last = ui.now;
+	let tuning = &ui.host_config().tuning;
+	let (rate, stop) = (tuning.fling_decay, tuning.fling_stop);
 	// Exponential decay: the distance is the speed's integral over `dt`.
-	let decay = FLING_DECAY.powf(dt);
-	let travel = c.speed * (1.0 - decay) / -FLING_DECAY.ln();
+	let decay = rate.powf(dt);
+	let travel = c.speed * (1.0 - decay) / -rate.ln();
 	c.speed *= decay;
 	scroll_by(ui, grid, term, id, &c.lift, travel, true);
 	// At an end, the band takes the rest of the flick and springs back.
-	if c.speed.abs() >= FLING_STOP && grid.band.over == 0.0 {
+	if c.speed.abs() >= stop && grid.band.over == 0.0 {
 		grid.coast = Some(c);
 		ui.after(COAST_MS, move |app: &mut A| coast(app, id));
 	}

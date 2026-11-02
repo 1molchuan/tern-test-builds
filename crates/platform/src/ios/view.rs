@@ -1645,6 +1645,12 @@ impl StencilView {
 		}
 	}
 
+	/// Takes the app document's touch slop (points), which tells the text
+	/// document's taps from pans ([`super::host::Host::set_touch_slop`]).
+	pub(crate) fn set_touch_slop(&self, slop: f64) {
+		self.ivars().document.borrow_mut().set_touch_slop(slop);
+	}
+
 	/// A tap of `kind` (stencil-ui's `HostRequest::Tapped`, reported after
 	/// the text input it focused): brings the software keyboard up over a
 	/// focused field when such a tap does ([`keyboard_touch`]), and makes

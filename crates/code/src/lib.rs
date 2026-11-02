@@ -55,7 +55,7 @@
 //! once per text version and caret.
 //!
 //! **Wheel scrolling.** Discrete wheels glide through the shared
-//! [`WheelScroll`] spring when [`stencil_ui::HostConfig::smooth_scroll`] is on
+//! [`WheelScroll`] spring when [`stencil_ui::HostPrefs::smooth_scroll`] is on
 //! and motion is not reduced. Vertical notches still travel three rows;
 //! horizontal travel keeps its pixel distance. Precise trackpad deltas are
 //! direct. Caret reveals, restored anchors and scrollbar drags cancel glides.

@@ -3,10 +3,10 @@
 //!
 //! - The first finger presses like a mouse button (`PointerDown`, `:active`,
 //!   focus, a field's caret) but never hovers, shows a tooltip, moves the
-//!   cursor or starts a selection drag on touching down. Lifting it within
-//!   [`TOUCH_SLOP`] of where it touched down is a tap: `PointerUp` and `Click`.
-//!   Touching down on a scroll container in momentum stops it, and that touch
-//!   clicks nothing.
+//!   cursor or starts a selection drag on touching down. Lifting it within the
+//!   slop ([`crate::InputTuning::touch_slop`]) of where it touched down is a
+//!   tap: `PointerUp` and `Click`. Touching down on a scroll container in
+//!   momentum stops it, and that touch clicks nothing.
 //! - Past the slop the finger pans the nearest scroll container that can move
 //!   that way (else the nearest one that could on that axis, which
 //!   rubber-bands), after a `PointerCancel` of the press — unless the document
@@ -15,25 +15,25 @@
 //!   the moves go on as pointer moves and the lift clicks nothing. The pan runs
 //!   through the trackpad scroll machinery (snap settles) with rubber-band
 //!   overscroll, momentum and spring back ([`super::momentum`]).
-//! - Held within the slop for [`LONG_PRESS_MS`], a press the document did not
-//!   claim opens the context menu: a secondary `PointerDown` + `PointerUp` at
-//!   the press target (the assistive `ShowContextMenu` path); in a text field
-//!   no handler prevented it on, the host's edit menu
-//!   ([`crate::Document::show_edit_menu`]). `:active` stays until the finger
-//!   lifts, which clicks nothing.
+//! - Held within the slop for [`crate::InputTuning::long_press_ms`], a press
+//!   the document did not claim opens the context menu: a secondary
+//!   `PointerDown` + `PointerUp` at the press target (the assistive
+//!   `ShowContextMenu` path); in a text field no handler prevented it on, the
+//!   host's edit menu ([`crate::Document::show_edit_menu`]). `:active` stays
+//!   until the finger lifts, which clicks nothing.
 //! - Held so over selectable text (where a mouse press would start a
 //!   selection), the press selects the word there instead of opening the
 //!   context menu; the finger's moves extend the selection by words, and its
 //!   lift offers Copy: the host's edit menu beside the selection where it has
-//!   one ([`crate::HostConfig::edit_menus`]), else the context menu at the
-//!   lift. Where selections show handles
-//!   ([`crate::HostConfig::selection_handles`]) and the host has no text
-//!   interaction of its own ([`crate::HostConfig::text_interaction`]), a press
-//!   held in a text field (which it focuses) or inside the focused input's host
-//!   text ([`crate::HostText::frame`]) selects the word there the same way, its
-//!   lift offering the field's edit menu (Copy, Cut, Paste, Select All); a
-//!   double tap selects the word under it in either, or on selectable text, and
-//!   its lift offers the menu too.
+//!   one ([`crate::HostCaps::edit_menus`]), else the context menu at the lift.
+//!   Where selections show handles ([`crate::HostCaps::selection_handles`]) and
+//!   the host has no text interaction of its own
+//!   ([`crate::HostCaps::text_interaction`]), a press held in a text field
+//!   (which it focuses) or inside the focused input's host text
+//!   ([`crate::HostText::frame`]) selects the word there the same way, its lift
+//!   offering the field's edit menu (Copy, Cut, Paste, Select All); a double
+//!   tap selects the word under it in either, or on selectable text, and its
+//!   lift offers the menu too.
 //! - Where the host's text interaction edits the focused field or host text
 //!   ([`crate::Document::host_interacts`]), a press there (on the field, or
 //!   inside the host text's frame) neither moves its caret nor long-presses:
@@ -56,7 +56,7 @@
 //!   focus, click or long press. A finger landing while another pointer (a pen)
 //!   holds a press is raw too, so drawing surfaces see every contact
 //!   ([`crate::input::InputState::raw_touches`]).
-//! - Where pens touch the screen ([`crate::HostConfig::direct_pens`]), a pen
+//! - Where pens touch the screen ([`crate::HostCaps::direct_pens`]), a pen
 //!   pressed while no finger is down is such a contact as well: it taps, pans
 //!   and long-presses as the first finger does and starts no selection drag,
 //!   though it still hovers and moves the cursor; it never pinches (a finger
@@ -79,14 +79,6 @@ use crate::{
 	css::{Keyword, Property, Value},
 };
 
-/// How far (CSS px) a finger may move from where it touched down and still
-/// tap or long-press; beyond it, it pans.
-pub const TOUCH_SLOP: f32 = 10.0;
-
-/// How long (ms) a finger rests within the slop before the press opens the
-/// context menu.
-pub const LONG_PRESS_MS: f64 = 500.0;
-
 /// A finger on the screen.
 #[derive(Clone, Copy, Debug)]
 struct Contact {
@@ -98,7 +90,7 @@ struct Contact {
 	target: NodeId,
 	/// Its events go straight to `target`, outside the press machinery.
 	raw:    bool,
-	/// A pen ([`crate::HostConfig::direct_pens`]): fingers landing beside it are
+	/// A pen ([`crate::HostCaps::direct_pens`]): fingers landing beside it are
 	/// raw.
 	pen:    bool,
 }
@@ -337,7 +329,7 @@ fn pan_target(doc: &Document, from: NodeId, delta: [f32; 2]) -> Option<NodeId> {
 }
 
 /// Whether pointer input `p` goes through the touch rules: a finger's, or a
-/// pen's where pens touch the screen ([`crate::HostConfig::direct_pens`]) — its
+/// pen's where pens touch the screen ([`crate::HostCaps::direct_pens`]) — its
 /// tip pressing (`down`) while no finger is down, else while it is a contact (a
 /// hovering pen, or one that landed among fingers, is a pointer of its own).
 pub(super) fn takes(doc: &Document, p: &PointerInput, down: bool) -> bool {
@@ -355,7 +347,7 @@ pub(super) fn takes(doc: &Document, p: &PointerInput, down: bool) -> bool {
 
 impl Document {
 	/// Whether `pointer` touches the screen it points at: a finger, or a pen
-	/// where pens do ([`crate::HostConfig::direct_pens`]). Its presses follow
+	/// where pens do ([`crate::HostCaps::direct_pens`]). Its presses follow
 	/// the touch rules (a drag pans, a tap clicks, a hold opens the context
 	/// menu or selects text, no selection drag on touching down), so views
 	/// that pan, tap or select by themselves ask this rather than the
@@ -363,7 +355,7 @@ impl Document {
 	pub const fn direct(&self, pointer: Pointer) -> bool {
 		match pointer.kind {
 			PointerType::Touch => true,
-			PointerType::Pen => self.host.direct_pens,
+			PointerType::Pen => self.host.caps.direct_pens,
 			PointerType::Mouse => false,
 		}
 	}
@@ -422,14 +414,14 @@ pub(super) fn down<A: HasUi>(
 			doc.input.touch.mode = Mode::Press { id, start: p.pos };
 			// Long presses where the host's text interaction handles touches
 			// are the host's.
-			doc.input.touch.long_due =
-				(!host_owned(doc, target, p.pos)).then_some(doc.now + LONG_PRESS_MS);
-			let mut ran = pointer::down(app, ui_of, hit, p);
-			if caught && let Some(press) = &mut ui_of(app).input.press {
+			let due = doc.now + doc.host.tuning.long_press_ms;
+			doc.input.touch.long_due = (!host_owned(doc, target, p.pos)).then_some(due);
+			let mut ran = pointer::down(app, hit, p);
+			if caught && let Some(press) = &mut app.ui().input.press {
 				press.no_click = true;
 			}
-			if p.clicks == 2 && ui_of(app).host.selection_handles != SelectionHandles::None {
-				ran |= double_tap(app, ui_of, p);
+			if p.clicks == 2 && app.ui().host.caps.selection_handles != SelectionHandles::None {
+				ran |= double_tap(app, p);
 			}
 			ran
 		},
@@ -478,12 +470,13 @@ pub(super) fn moved<A: HasUi>(app: &mut A, hit: Option<NodeId>, p: PointerInput)
 		go_raw(doc, id);
 		return pointer::raw(app, EventKind::PointerMove, contact.target, p);
 	}
+	let slop = doc.host.tuning.touch_slop;
 	match &mut doc.input.touch.mode {
 		Mode::Press { id: pressing, start } if *pressing == id => {
 			let start = *start;
 			let moved = [start[0] - p.pos[0], start[1] - p.pos[1]];
-			if moved[0].hypot(moved[1]) <= TOUCH_SLOP {
-				return pointer::moved(app, ui_of, hit, p);
+			if moved[0].hypot(moved[1]) <= slop {
+				return pointer::moved(app, hit, p);
 			}
 			doc.input.touch.long_due = None;
 			let press = doc
@@ -593,7 +586,7 @@ fn lift(doc: &mut Document, id: u32) {
 /// Whether touch selections in fields and host text are the document's:
 /// it shows their handles and the host has no text interaction of its own.
 fn touch_selects(doc: &Document) -> bool {
-	!doc.host.text_interaction && doc.host.selection_handles != SelectionHandles::None
+	!doc.host.caps.text_interaction && doc.host.caps.selection_handles != SelectionHandles::None
 }
 
 /// The focused input whose host text's frame holds viewport point `pos`
@@ -827,7 +820,7 @@ fn offer_menu<A: HasUi>(app: &mut A, owner: Owner, target: NodeId, p: PointerInp
 	if !handles::live(doc, owner) {
 		return false;
 	}
-	if doc.host.edit_menus {
+	if doc.host.caps.edit_menus {
 		return handles::show_menu(doc, owner);
 	}
 	doc.contains(target) && assist::context_menu(app, target, p.pos, p.pointer)

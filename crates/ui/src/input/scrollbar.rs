@@ -1,12 +1,12 @@
 //! Overlay scrollbars under the pointer: they flash when the pointer enters
 //! their scroll container (as macOS scroll views do), stay shown while the
-//! pointer is over one's grab band ([`GRAB`]) or drags its thumb, and a
-//! press there scrolls instead of reaching the page: on the thumb it grabs
-//! it, elsewhere on the track it centers the thumb under the pointer first.
-//! Geometry comes from [`crate::paint::scrollbar`], so what input takes is
-//! what paint draws.
+//! pointer is over one's grab band ([`ScrollbarPolicy::grab`]) or drags its
+//! thumb, and a press there scrolls instead of reaching the page: on the thumb
+//! it grabs it, elsewhere on the track it centers the thumb under the pointer
+//! first. Geometry comes from [`crate::paint::scrollbar`], so what input takes
+//! is what paint draws.
 //!
-//! [`GRAB`]: crate::paint::scrollbar::GRAB
+//! [`ScrollbarPolicy::grab`]: crate::ScrollbarPolicy::grab
 
 use super::{Drag, scroll};
 use crate::{

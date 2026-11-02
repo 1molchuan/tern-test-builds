@@ -3,17 +3,22 @@
 //! momentum after the finger lifts, and the spring back of overscroll.
 //!
 //! - **Rubber band.** Finger travel `s` past an edge displaces the content by
-//!   `(1 − 1 / (s·RUBBER_BAND / d + 1))·d` for a scrollport of size `d`: it
-//!   follows the finger at first and never reaches `d`. Moving back first gives
-//!   up the stretch.
-//! - **Momentum.** A lift faster than [`FLING_MIN`] keeps scrolling at the lift
-//!   velocity, decaying by [`FLING_DECAY`] per ms, until slower than
-//!   [`FLING_STOP`]. It is reported to the scroll machinery as momentum phases,
-//!   so scroll-snap containers settle (preferring the position ahead) once it
-//!   ends. Momentum reaching an edge carries its velocity into the overscroll
-//!   spring.
+//!   `(1 − 1 / (s·k / d + 1))·d` for a scrollport of size `d` and resistance
+//!   `k` ([`crate::InputTuning::rubber_band_resistance`]): it follows the
+//!   finger at first and never reaches `d`. Moving back first gives up the
+//!   stretch.
+//! - **Momentum.** A lift faster than [`crate::InputTuning::fling_min`] keeps
+//!   scrolling at the lift velocity, decaying by
+//!   [`crate::InputTuning::fling_decay`] per ms, until slower than
+//!   [`crate::InputTuning::fling_stop`]. It is reported to the scroll machinery
+//!   as momentum phases, so scroll-snap containers settle (preferring the
+//!   position ahead) once it ends. Momentum reaching an edge carries its
+//!   velocity into the overscroll spring.
 //! - **Spring.** Overscroll returns to the edge along a critically damped
-//!   spring of rate [`SPRING_RATE`] (no oscillation past the edge).
+//!   spring of rate [`crate::InputTuning::spring_rate`] (no oscillation past
+//!   the edge).
+//!
+//! The rates are the document's [`crate::InputTuning`] (its host config's).
 //!
 //! Overscroll is paint-only ([`super::NodeInput::overscroll`]); scroll
 //! offsets never leave their range. Motions run from [`super::tick`]. A
@@ -24,23 +29,6 @@ use smallvec::SmallVec;
 
 use super::{ScrollPhase, scroll};
 use crate::{Document, NodeId};
-
-/// Momentum velocity factor per ms (`UIScrollView`'s normal deceleration
-/// rate): a fling travels about 500 ms × its lift velocity.
-pub const FLING_DECAY: f32 = 0.998;
-
-/// Lift velocity (CSS px per ms) below which a pan ends without momentum.
-pub const FLING_MIN: f32 = 0.05;
-
-/// Momentum velocity (CSS px per ms) at which it stops.
-pub const FLING_STOP: f32 = 0.02;
-
-/// Rubber-band resistance coefficient (`UIScrollView`'s 0.55).
-pub const RUBBER_BAND: f32 = 0.55;
-
-/// Angular rate (per ms) of the critically damped overscroll spring: back
-/// within half a pixel of the edge ≈ 400 ms after a 50 px stretch.
-pub const SPRING_RATE: f32 = 0.016;
 
 /// Overscroll (px) and spring velocity (px per ms) under which the spring
 /// is at rest.
@@ -99,30 +87,30 @@ pub(super) struct Motion {
 }
 
 /// Content displacement of finger travel `stretch` past an edge of a
-/// scrollport `dim` px long.
-fn resist(stretch: f32, dim: f32) -> f32 {
+/// scrollport `dim` px long, at resistance `k`.
+fn resist(k: f32, stretch: f32, dim: f32) -> f32 {
 	if stretch == 0.0 || dim <= 0.0 {
 		return 0.0;
 	}
-	let x = (1.0 - 1.0 / (stretch.abs() * RUBBER_BAND / dim + 1.0)) * dim;
+	let x = (1.0 - 1.0 / (stretch.abs() * k / dim + 1.0)) * dim;
 	x.copysign(stretch)
 }
 
 /// The finger travel [`resist`] turns into `over` (its inverse).
-fn stretch_of(over: f32, dim: f32) -> f32 {
+fn stretch_of(k: f32, over: f32, dim: f32) -> f32 {
 	if over == 0.0 || dim <= 0.0 {
 		return 0.0;
 	}
 	let frac = (over.abs() / dim).min(0.99);
-	(dim / RUBBER_BAND * (1.0 / (1.0 - frac) - 1.0)).copysign(over)
+	(dim / k * (1.0 / (1.0 - frac) - 1.0)).copysign(over)
 }
 
 /// Whether `node` rubber-bands on `axis`: the document allows it
-/// ([`HostConfig::rubber_band`](crate::HostConfig::rubber_band)), the user
+/// ([`HostPrefs::rubber_band`](crate::HostPrefs::rubber_band)), the user
 /// may scroll it there and it has
 /// something to scroll.
 fn bounces(doc: &Document, node: NodeId, axis: usize) -> bool {
-	doc.host.rubber_band
+	doc.host.prefs.rubber_band
 		&& scroll::scroller(doc, node).is_some_and(|s| s.user[axis] && s.max[axis] > 0.0)
 }
 
@@ -178,7 +166,8 @@ pub(super) fn grab(doc: &mut Document, node: NodeId) -> [f32; 2] {
 	doc.input.motions.extend(motions);
 	let over = doc.node(node).input.overscroll;
 	let dim = doc.client_size(node);
-	[stretch_of(over[0], dim.w), stretch_of(over[1], dim.h)]
+	let k = doc.host.tuning.rubber_band_resistance;
+	[stretch_of(k, over[0], dim.w), stretch_of(k, over[1], dim.h)]
 }
 
 /// A pan step: scrolls `node` by `delta` (scroll-delta convention; a
@@ -217,7 +206,8 @@ pub(super) fn drag(
 		}
 	}
 	let dim = doc.client_size(node);
-	set_overscroll(doc, node, [resist(stretch[0], dim.w), resist(stretch[1], dim.h)]);
+	let k = doc.host.tuning.rubber_band_resistance;
+	set_overscroll(doc, node, [resist(k, stretch[0], dim.w), resist(k, stretch[1], dim.h)]);
 }
 
 /// The pan of `node` ended (`canceled`: taken away): momentum at
@@ -234,7 +224,7 @@ pub(super) fn release(doc: &mut Document, node: NodeId, velocity: [f32; 2], canc
 	};
 	scroll::pan(doc, node, [0.0; 2], phase, ScrollPhase::None);
 	let over = doc.node(node).input.overscroll;
-	let fast = !canceled && velocity[0].hypot(velocity[1]) >= FLING_MIN;
+	let fast = !canceled && velocity[0].hypot(velocity[1]) >= doc.host.tuning.fling_min;
 	let fling = [0, 1].map(|axis| {
 		if fast && over[axis] == 0.0 {
 			velocity[axis]
@@ -275,10 +265,13 @@ fn step(doc: &mut Document, motion: &mut Motion) -> bool {
 	if dt == 0.0 {
 		return true;
 	}
+	let tuning = doc.host.tuning;
 	if motion.fling != [0.0; 2] {
-		let decay = FLING_DECAY.powf(dt);
+		let decay = tuning.fling_decay.powf(dt);
 		// Distance covered by the exponentially decaying velocity over `dt`.
-		let travel = motion.fling.map(|v| v * (decay - 1.0) / FLING_DECAY.ln());
+		let travel = motion
+			.fling
+			.map(|v| v * (decay - 1.0) / tuning.fling_decay.ln());
 		motion.fling = motion.fling.map(|v| v * decay);
 		let phase = if motion.began {
 			ScrollPhase::Changed
@@ -296,13 +289,13 @@ fn step(doc: &mut Document, motion: &mut Motion) -> bool {
 				motion.fling[axis] = 0.0;
 			}
 		}
-		if motion.fling[0].hypot(motion.fling[1]) < FLING_STOP {
+		if motion.fling[0].hypot(motion.fling[1]) < tuning.fling_stop {
 			motion.fling = [0.0; 2];
 			scroll::pan(doc, node, [0.0; 2], ScrollPhase::None, ScrollPhase::Ended);
 		}
 	}
 	let mut over = doc.node(node).input.overscroll;
-	let w = SPRING_RATE;
+	let w = tuning.spring_rate;
 	let e = (-w * dt).exp();
 	for axis in 0..2 {
 		let (x, v) = (over[axis], motion.spring[axis]);

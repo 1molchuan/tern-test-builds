@@ -360,7 +360,7 @@ impl CodeView {
 		doc: &crate::Document,
 		now: f64,
 	) {
-		let animate = ui.host_config().smooth_scroll && !ui.reduced_motion;
+		let animate = ui.host_config().prefs.smooth_scroll && !ui.reduced_motion;
 		let dx = self.wheel_x.step(now, animate);
 		let mut dy = self.wheel_y.step(now, animate);
 		if dy != 0.0 && !self.wheel_y.active() {

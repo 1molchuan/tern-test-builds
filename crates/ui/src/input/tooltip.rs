@@ -4,8 +4,11 @@
 //!
 //! Only a real pointer move arms the rest timer, so content moving under a
 //! still pointer shows nothing. Once one tooltip is visible the next element
-//! shows its own at once ("warm"), and stays warm for [`TOOLTIP_WARM_MS`]
-//! after the pointer leaves tooltipped elements. A press, key, scroll, window
+//! shows its own at once ("warm"), and stays warm for
+//! [`InputTuning::tooltip_warm_ms`](crate::InputTuning::tooltip_warm_ms) after
+//! the pointer leaves tooltipped elements; the first waits
+//! [`InputTuning::tooltip_delay_ms`](crate::InputTuning::tooltip_delay_ms). A
+//! press, key, scroll, window
 //! blur or drag hides it and silences that element until the pointer moves
 //! onto another one; removing the element hides it.
 //!
@@ -17,12 +20,6 @@
 use std::borrow::Cow;
 
 use crate::{Atom, AttrValue, Document, NodeId, Tag, gfx};
-
-/// Rest time (ms) before a tooltip shows.
-pub const TOOLTIP_DELAY_MS: f64 = 500.0;
-
-/// How long (ms) after a tooltip hides the next one still shows at once.
-pub const TOOLTIP_WARM_MS: f64 = 400.0;
 
 /// A tooltip the document wants shown.
 #[derive(Clone, Debug, PartialEq)]
@@ -140,10 +137,10 @@ fn hovered_source(doc: &Document) -> Option<NodeId> {
 }
 
 /// Hides the visible tooltip; the next one shows at once for
-/// [`TOOLTIP_WARM_MS`].
+/// [`InputTuning::tooltip_warm_ms`](crate::InputTuning::tooltip_warm_ms).
 fn hide_warm(doc: &mut Document) {
 	if doc.input.tooltip.take().is_some() {
-		doc.input.tip.warm_until = doc.now + TOOLTIP_WARM_MS;
+		doc.input.tip.warm_until = doc.now + doc.host.tuning.tooltip_warm_ms;
 	}
 }
 
@@ -156,6 +153,7 @@ pub(super) fn moved(doc: &mut Document) {
 	}
 	let owner = hovered_source(doc);
 	let now = doc.now;
+	let delay = doc.host.tuning.tooltip_delay_ms;
 	let shown = doc.input.tooltip.as_ref().map(|tip| tip.anchor);
 	let tip = &mut doc.input.tip;
 	if tip.dismissed.is_some() && tip.dismissed != owner {
@@ -171,7 +169,7 @@ pub(super) fn moved(doc: &mut Document) {
 		Some(owner) => {
 			let warm = shown.is_some() || now < tip.warm_until;
 			tip.pending = Some(owner);
-			tip.due = if warm { now } else { now + TOOLTIP_DELAY_MS };
+			tip.due = if warm { now } else { now + delay };
 		},
 	}
 }

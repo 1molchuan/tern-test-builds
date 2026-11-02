@@ -159,11 +159,13 @@ fn wheel_is_immediate_without_motion_and_cancels_for_precise_reveal_and_thumb_dr
 	frame(&mut app, 0.0);
 	frame(&mut app, 16.0);
 	let travel = 3.0 * app.view.as_ref().expect("mounted").row_h();
-	let host = HostConfig { smooth_scroll: false, ..*app.ui.host_config() };
+	let mut host = *app.ui.host_config();
+	host.prefs.smooth_scroll = false;
 	app.ui.set_host_config(host);
 	wheel(&mut app, 20.0, 40.0, false);
 	assert!((app.view.as_ref().expect("mounted").offset() - travel).abs() < 1e-4);
-	let host = HostConfig { smooth_scroll: true, ..*app.ui.host_config() };
+	let mut host = *app.ui.host_config();
+	host.prefs.smooth_scroll = true;
 	app.ui.set_host_config(host);
 	app.ui.set_reduced_motion(true);
 	wheel(&mut app, 20.0, 40.0, false);
@@ -598,7 +600,9 @@ mod pointer {
 		assert_eq!(primary(&short), (8, 8), "the tap placed the caret");
 		select(&mut short, 0, 0);
 		send(&mut short, down(at));
-		short.ui.update(48.0 + stencil_ui::input::LONG_PRESS_MS);
+		short
+			.ui
+			.update(48.0 + stencil_ui::InputTuning::default().long_press_ms);
 		stencil_ui::run_callbacks(&mut short);
 		send(&mut short, up(at));
 		frame(&mut short, 600.0);

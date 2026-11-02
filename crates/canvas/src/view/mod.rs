@@ -852,10 +852,14 @@ fn surface_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 	let at = DVec2::new(f64::from(ev.x - origin[0]), f64::from(ev.y - origin[1]));
 	// Scrolling as the user likes it elsewhere in the window.
 	let scrolling = Scrolling {
-		smooth:  ui.host_config().smooth_scroll && !ui.reduced_motion,
-		elastic: ui.host_config().rubber_band,
+		smooth:  ui.host_config().prefs.smooth_scroll && !ui.reduced_motion,
+		elastic: ui.host_config().prefs.rubber_band,
 	};
-	inner.state.borrow_mut().editor.set_scrolling(scrolling);
+	{
+		let mut st = inner.state.borrow_mut();
+		st.editor.set_scrolling(scrolling);
+		st.editor.set_tuning(ui.host_config().tuning);
+	}
 	let mut full = true;
 	match ev.kind {
 		EventKind::PointerDown => {

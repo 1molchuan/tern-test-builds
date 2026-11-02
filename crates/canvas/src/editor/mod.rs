@@ -883,6 +883,13 @@ impl Editor {
 		self.core.motion.set_scrolling(scrolling);
 	}
 
+	/// Takes the host document's input tuning: the touch slop a finger's
+	/// press drags past and the long press it holds after (the canvas view
+	/// passes its document's with every pointer event).
+	pub const fn set_tuning(&mut self, tuning: stencil_ui::InputTuning) {
+		self.core.tuning = tuning;
+	}
+
 	/// Puts the camera at `camera` at once (zoom clamped), stopping any
 	/// glide (a host restoring a saved view). It stays there, near the
 	/// content or not, until the user moves it.

@@ -40,8 +40,6 @@ pub struct InputAtom {
 
 /// Caret width in CSS px.
 pub(super) const CARET_WIDTH: f32 = 1.0;
-/// Undo steps kept per field.
-const UNDO_LIMIT: usize = 100;
 
 /// A field state saved for undo.
 #[derive(Clone, Debug, Default)]
@@ -180,8 +178,9 @@ pub(super) fn select(doc: &mut Document, node: NodeId, caret: usize, anchor: usi
 	touched(doc, node, false);
 }
 
-/// Saves the current state for undo unless it continues the last edit group.
-fn record(input: &mut NodeInput, group: Group) {
+/// Saves the current state for undo unless it continues the last edit group,
+/// keeping at most `limit` steps ([`crate::InputTuning::undo_limit`]).
+fn record(input: &mut FieldState, group: Group, limit: usize) {
 	let snapshot = Snapshot {
 		value:  input.value.clone(),
 		caret:  input.caret,
@@ -194,9 +193,9 @@ fn record(input: &mut NodeInput, group: Group) {
 		return;
 	}
 	history.group = group;
-	if history.undo.len() == UNDO_LIMIT {
-		history.undo.remove(0);
-	}
+	// Room for the new step (all the steps over a limit lowered since).
+	let excess = (history.undo.len() + 1).saturating_sub(limit);
+	history.undo.drain(..excess.min(history.undo.len()));
 	history.undo.push(snapshot);
 }
 
@@ -211,15 +210,12 @@ fn splice(
 	text: &str,
 	group: Group,
 ) -> bool {
-	let input = &mut doc.node_mut(node).input;
-	if from < to {
-		// Sorted and disjoint: one pass reaches every atom the range touches.
-		for InputAtom { range: atom, .. } in &input.atoms {
-			if atom.start < to && atom.end > from {
-				from = from.min(atom.start);
-				to = to.max(atom.end);
-			}
-		}
+	let limit = doc.host.tuning.undo_limit;
+	let input = doc.node_mut(node).input.field_mut();
+	if from < to
+		&& let Some(behavior) = input.behavior.as_deref()
+	{
+		Range { start: from, end: to } = behavior.widen(&input.value, from..to);
 	}
 	if from == to && text.is_empty() {
 		return false;

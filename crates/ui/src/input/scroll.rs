@@ -455,7 +455,7 @@ fn scroll_default(doc: &mut Document, target: NodeId, wheel: &Wheel) -> (bool, [
 		Some(node) => smallvec::smallvec![node],
 		None => doc.inclusive_ancestors(target).collect(),
 	};
-	if !doc.host.smooth_scroll || doc.reduced_motion {
+	if !doc.host.prefs.smooth_scroll || doc.reduced_motion {
 		// A changed preference resolves already accepted travel before the
 		// next immediate wheel step, just as it does on the next frame.
 		wheel_smooth::tick(doc);
@@ -474,7 +474,7 @@ fn scroll_default(doc: &mut Document, target: NodeId, wheel: &Wheel) -> (bool, [
 			snap::forget(doc, node);
 		}
 	}
-	let (first, rest) = if !wheel.precise && doc.host.smooth_scroll && !doc.reduced_motion {
+	let (first, rest) = if !wheel.precise && doc.host.prefs.smooth_scroll && !doc.reduced_motion {
 		wheel_smooth::push(doc, &path, wheel.delta)
 	} else {
 		apply(doc, &path, wheel.delta, &scroller)
@@ -591,12 +591,11 @@ pub(super) fn end_ticks(doc: &mut Document, moved_to: Option<[f32; 2]>) {
 /// transaction), so content sliding under a still pointer does not take the
 /// scroll over. A phased trackpad gesture keeps the element its `Began` hit
 /// through its momentum. Mouse-wheel ticks keep the element the first tick
-/// hit while each follows the last within [`WHEEL_TICKS_MS`] at the same
-/// pointer position and modifiers; a pointer move or press ([`end_ticks`])
-/// ends the transaction. Either latch lets go once its element leaves the
-/// document. `hit` runs only when no live latch decides.
-///
-/// [`WHEEL_TICKS_MS`]: super::WHEEL_TICKS_MS
+/// hit while each follows the last within
+/// [`InputTuning::wheel_ticks_ms`](crate::InputTuning::wheel_ticks_ms) at the
+/// same pointer position and modifiers; a pointer move or press
+/// ([`end_ticks`]) ends the transaction. Either latch lets go once its element
+/// leaves the document. `hit` runs only when no live latch decides.
 fn wheel_target(
 	doc: &mut Document,
 	wheel: &Wheel,
@@ -606,6 +605,7 @@ fn wheel_target(
 		(ScrollPhase::None, ScrollPhase::None) => {
 			doc.input.wheel_target = None;
 			let now = doc.now;
+			let latch = doc.host.tuning.wheel_ticks_ms;
 			let latched = doc
 				.input
 				.wheel_ticks
@@ -638,7 +638,8 @@ fn wheel_target(
 }
 
 /// Wheel at the point `hit` tests: updates hover with its pointer hit
-/// (unless the scroll goes on under a still pointer, see [`HOVER_HOLD_MS`]),
+/// (unless the scroll goes on under a still pointer, see
+/// [`InputTuning::hover_hold_ms`](crate::InputTuning::hover_hold_ms)),
 /// dispatches Wheel (bubbling) at the scroll's element ([`wheel_target`],
 /// from its wheel hit), then scrolls unless a handler prevented it: by the
 /// event's delta as the handlers left it. A redirected step keeps its
@@ -649,7 +650,7 @@ pub(super) fn wheel<A: HasUi>(app: &mut A, hit: impl Fn(&Document) -> Hits, whee
 	let still = doc.input.pointer == Some(wheel.pos);
 	let held = still && doc.input.hover_held(doc.now).is_some();
 	doc.input.pointer = Some(wheel.pos);
-	doc.input.wheel_at = Some(doc.now);
+	doc.input.hover_until = Some(doc.now + doc.host.tuning.hover_hold_ms);
 	let mut found = None;
 	let mut hit_once = |doc: &Document| *found.get_or_insert_with(|| hit(doc));
 	let mut ran = false;

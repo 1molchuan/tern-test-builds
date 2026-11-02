@@ -704,7 +704,8 @@ impl<A: Harness> Session<A> {
 			Op::FingerSwipe { direction, at, to, hold } => {
 				let at = at.unwrap_or(self.slots[self.target].pointer);
 				let pos = self.move_to_point(at);
-				self.play(synth::finger_swipe(pos, *direction, *to, *hold));
+				let distance = self.target().doc().host_config().tuning.swipe.distance;
+				self.play(synth::finger_swipe(pos, *direction, *to, distance, *hold));
 			},
 			Op::ForceClick(target) => {
 				let at = match target {

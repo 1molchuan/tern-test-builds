@@ -566,6 +566,12 @@ const fn on_screen(_: &Host) -> bool {
 	true
 }
 
+/// The platform's current keyboard layout id, interned for
+/// [`stencil_ui::HostCaps::keyboard_layout`].
+fn keyboard_layout() -> Option<stencil_ui::Atom> {
+	stencil_platform::keyboard_layout().map(|id| stencil_ui::Atom::new(&id))
+}
+
 /// A [`Wake`](Wake) over the page's proxy: workers, sockets and
 /// timers wake a document on the web the way they do in a native window.
 #[cfg(target_arch = "wasm32")]
@@ -803,6 +809,19 @@ impl<D: Doc> DocWindow<D> {
 		self.doc.ui().now = now;
 	}
 
+	/// Reads the platform's keyboard layout into the document's host config
+	/// ([`stencil_ui::HostCaps::keyboard_layout`]) as a key goes down: no
+	/// platform event reports a layout switch, so each press reads it.
+	fn sync_keyboard_layout(&mut self) {
+		let layout = keyboard_layout();
+		let ui: &mut stencil_ui::Document = self.doc.ui();
+		if ui.host_config().caps.keyboard_layout != layout {
+			let mut config = *ui.host_config();
+			config.caps.keyboard_layout = layout;
+			ui.set_host_config(config);
+		}
+	}
+
 	/// Publishes the traffic-light inset as `--tl-inset` on `:root` (0 in
 	/// full screen and while the app draws its own) for topbars that pad
 	/// their leading edge by it, and asks for the frame that shows a change.
@@ -895,14 +914,14 @@ impl<D: Doc> DocWindow<D> {
 			self.synced.drop_drag(self.doc.ui());
 		}
 		#[cfg(any(target_os = "ios", target_os = "android"))]
-		if Ui::drag_inside(&mut self.doc, D::ui) {
+		if Ui::drag_inside(&mut self.doc) {
 			host.request_frame();
 		}
 		// A browser drags out only from the mouse or pen press it is
 		// delivering; one asked for later (past a move threshold, as pane and
 		// file drags are) or from a finger is carried inside the page.
 		#[cfg(target_arch = "wasm32")]
-		if !host.drags_out() && Ui::drag_inside(&mut self.doc, D::ui) {
+		if !host.drags_out() && Ui::drag_inside(&mut self.doc) {
 			host.request_frame();
 		}
 		self.synced.push(host, self.doc.ui(), cursor);
@@ -1393,9 +1412,7 @@ impl<D: Doc> DocWindow<D> {
 				self.a11y_full = active;
 				true
 			},
-			Event::AccessibilityAction(request) => {
-				Ui::accessibility_action(&mut self.doc, D::ui, &request)
-			},
+			Event::AccessibilityAction(request) => Ui::accessibility_action(&mut self.doc, &request),
 			ref other if self.doc.host_event(host, other) => true,
 			Event::Command(EditCommand::Paste) => {
 				if self.doc.paste(&*host) {
@@ -1487,17 +1504,17 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			focused: self.doc.ui().window_focused(),
 		};
 		let ui: &mut stencil_ui::Document = self.doc.ui();
-		let config = stencil_ui::HostConfig {
+		let caps = stencil_ui::HostCaps {
 			// Wayland ends touchpad scrolls at `axis_stop` without momentum,
 			// and UIKit an iPad trackpad's when the fingers lift: the document
 			// coasts them on.
-			kinetic_wheel: cfg!(any(target_os = "linux", target_os = "ios")),
+			kinetic_wheel:     cfg!(any(target_os = "linux", target_os = "ios")),
 			// Apple Pencil and Android styluses draw right on the screen: they
 			// scroll and tap as fingers do.
-			direct_pens: cfg!(any(target_os = "ios", target_os = "android")),
+			direct_pens:       cfg!(any(target_os = "ios", target_os = "android")),
 			// UIKit and Android's floating toolbar show the edit menu a long
 			// press on text offers Copy in.
-			edit_menus: cfg!(any(target_os = "ios", target_os = "android")),
+			edit_menus:        cfg!(any(target_os = "ios", target_os = "android")),
 			// UITextInteraction draws and drives the focused field's caret,
 			// selection, handles and loupe.
 			text_interaction:  cfg!(target_os = "ios"),
@@ -1511,9 +1528,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			} else {
 				stencil_ui::SelectionHandles::None
 			},
-			..*ui.host_config()
 		};
-		ui.set_host_config(config);
+		ui.set_host_config(stencil_ui::HostConfig { caps, ..*ui.host_config() });
 		self.sync_inset(host);
 		if let Some(gpu) = self.doc.gpu() {
 			gpu.opened(&self.gpu.info);
@@ -1727,7 +1743,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				let span = tracing::trace_span!("render").entered();
 				let ready = self
 					.renderer
-					.draw(&self.gpu, surface, scene, &mut glyphs, scale, clear);
+					.draw(&self.gpu, surface, scene, glyphs, scale, clear);
 				drop(span);
 				staged = Some((web, full && ready));
 			}

@@ -35,18 +35,18 @@
 //!
 //! A finger works the select tool as on Apple's touch canvases: a drag
 //! from empty canvas moves the page (a marquee needs the finger held still
-//! there first, [`HOLD_MS`]); held still on a shape it opens the object
-//! menu (on empty canvas, once it lifts). Fingers drag past
-//! [`TOUCH_SLOP`], not the mouse's few px.
+//! there first for the host's long press,
+//! [`InputTuning::long_press_ms`](stencil_ui::InputTuning::long_press_ms));
+//! held still on a shape it opens the object menu (on empty canvas, once it
+//! lifts). Fingers drag past the host's touch slop
+//! ([`InputTuning::touch_slop`](stencil_ui::InputTuning::touch_slop)), not
+//! the mouse's few px. Both come from [`Core::tuning`].
 
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
 use glam::{DAffine2, DVec2};
 use rustc_hash::FxHashMap;
-use stencil_ui::{
-	Cursor, Key, Modifiers, PointerType,
-	input::{LONG_PRESS_MS, TOUCH_SLOP},
-};
+use stencil_ui::{Cursor, Key, Modifiers, PointerType};
 
 use super::{
 	Gesture, Input,
@@ -56,6 +56,7 @@ use crate::{
 	editor::{
 		Core, Request, clipboard, crop,
 		note::{self, Side},
+		rotate_cursor,
 		snap::{self, Snap},
 		transform::{self, MIN_EXTENT},
 	},
@@ -76,9 +77,6 @@ const ROTATE_ZONE: f64 = 16.0;
 /// How near the middle of its arrow a dragged label snaps there, view px
 /// (tldraw's `labelCenterSnapDistance`).
 const LABEL_SNAP: f64 = 10.0;
-/// How long a finger rests on a press before it holds (ms): on empty canvas
-/// a drag then draws a marquee, on a shape the object menu opens.
-const HOLD_MS: f64 = LONG_PRESS_MS;
 /// Rotation snap step with Shift.
 const ROTATE_STEP: f64 = PI / 12.0;
 /// Edge scrolling: the band along the view's edges, view px.
@@ -990,14 +988,17 @@ impl Select {
 		}
 	}
 
-	/// A finger resting on its press: past [`HOLD_MS`] on a shape it opens
-	/// the object menu (and the press ends), on empty canvas a drag from
-	/// here draws a marquee. Hosts tick held presses ([`Gesture::tick`]).
+	/// A finger resting on its press: past the long press
+	/// ([`InputTuning::long_press_ms`](stencil_ui::InputTuning::long_press_ms))
+	/// on a shape it opens the object menu (and the press ends), on empty
+	/// canvas a drag from here draws a marquee. Hosts tick held presses
+	/// ([`Gesture::tick`]).
 	fn hold(&mut self, core: &mut Core) {
 		let State::Pointing { press, .. } = self.state else {
 			return;
 		};
-		if !self.touch || self.held || self.lasso || core.now - self.since < HOLD_MS {
+		let hold = core.tuning.long_press_ms;
+		if !self.touch || self.held || self.lasso || core.now - self.since < hold {
 			return;
 		}
 		self.held = true;
@@ -1375,13 +1376,14 @@ impl Gesture for Select {
 				};
 			},
 			State::Pointing { at, page: start, press } => {
+				let slop = f64::from(core.tuning.touch_slop);
 				let threshold = match press {
 					// A label is clicked twice to edit: it slides only on a
 					// real drag.
-					Press::Handle(Handle::Label) if self.touch => f64::from(TOUCH_SLOP),
+					Press::Handle(Handle::Label) if self.touch => slop,
 					Press::Handle(Handle::Label) => DRAG,
 					Press::Handle(_) | Press::Crop(crop::Grip::Handle(_)) => 0.5,
-					_ if self.touch => f64::from(TOUCH_SLOP),
+					_ if self.touch => slop,
 					_ => DRAG,
 				};
 				if at.distance(p.pos) < threshold {
@@ -1583,7 +1585,7 @@ impl Gesture for Select {
 			State::Idle => self.hover,
 			State::Pointing { press: Press::Handle(h), .. } => Some(*h),
 			State::Resize(r) => Some(Handle::Resize(r.handle)),
-			State::Rotate(r) => return Cursor::rotate(r.pose + r.turned),
+			State::Rotate(r) => return rotate_cursor::turned(r.pose + r.turned),
 			State::Pan => return Cursor::Grabbing,
 			State::End(e) => Some(e.handle),
 			State::Label(_) => return Cursor::Grabbing,
@@ -1603,7 +1605,8 @@ impl Gesture for Select {
 				let Some(sel) = core.selection_chrome() else {
 					return Cursor::Default;
 				};
-				Cursor::rotate(rotate_pose(&sel.corners.map(|p| core.camera.to_view(p)), handle))
+				let corners = sel.corners.map(|p| core.camera.to_view(p));
+				rotate_cursor::turned(rotate_pose(&corners, handle))
 			},
 			Some(Handle::Label) => Cursor::Grab,
 			Some(

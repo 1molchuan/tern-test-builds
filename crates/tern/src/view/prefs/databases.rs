@@ -207,7 +207,6 @@ fn folder(app: &mut Tern, sec: NodeId) {
 				pick: Pick::Directories,
 				..OpenDialog::default()
 			});
-			app.prefs.dialog = Some((id, Picking::Folder));
 		}}><i:folder-open/>"Choose…"</button>
 	);
 }
@@ -721,7 +720,6 @@ fn extensions(app: &mut Tern) {
 				}],
 				..OpenDialog::default()
 			});
-			app.prefs.dialog = Some((id, Picking::Extensions));
 		}}><i:plus/>"Add…"</button>
 	);
 	let list = ui!(ui, sec => <div class="pf-list pf-db-list"/>).root;
@@ -761,11 +759,8 @@ fn extensions(app: &mut Tern) {
 	);
 }
 
-/// An open dialog answered; whether the page opened it.
-pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
-	let Some((_, picking)) = app.prefs.dialog.take_if(|(d, _)| *d == id) else {
-		return false;
-	};
+/// The open dialog picking `picking` answered `result`.
+fn picked(app: &mut Tern, picking: Picking, result: &DialogResult) {
 	let DialogResult::Open { files, .. } = result else {
 		return true;
 	};

@@ -29,7 +29,7 @@
 //! desktop's rules: a press focuses what it lands on, panes take focus back.
 
 use serde_json::{Value, json};
-use stencil_ui::{Event, EventKind, NodeId, PointerButton, PointerType, Ui, input::TOUCH_SLOP};
+use stencil_ui::{Event, EventKind, NodeId, PointerButton, PointerType, Ui};
 
 use super::Tern;
 
@@ -183,7 +183,8 @@ fn moved(app: &mut Tern, ev: &mut Event) {
 	let Some((_, [x, y])) = app.softkeys.was else {
 		return;
 	};
-	if ev.pointer.kind != PointerType::Mouse && (ev.x - x).hypot(ev.y - y) > TOUCH_SLOP {
+	let slop = app.ui.host_config().tuning.touch_slop;
+	if ev.pointer.kind != PointerType::Mouse && (ev.x - x).hypot(ev.y - y) > slop {
 		scrolled(app);
 	}
 }

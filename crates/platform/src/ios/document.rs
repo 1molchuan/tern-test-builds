@@ -33,11 +33,6 @@ use crate::{Point64, Rect64, TextField, TextInput, TextLine, input::utf16_to_byt
 /// keyboard as a word break, so the words typed after it stay whole.
 const APP_TEXT: &str = " ";
 
-/// How far (points) a contact travels before it pans instead of tapping or
-/// long-pressing: stencil-ui's `TOUCH_SLOP`, so the presses that may move
-/// the app's caret are the ones it takes for taps and long presses.
-const TOUCH_SLOP: f64 = 10.0;
-
 /// What the input system reads and edits.
 #[derive(Debug, Default)]
 pub struct Document {
@@ -52,6 +47,11 @@ pub struct Document {
 	typed:            String,
 	/// The contacts on the view since the first of them landed.
 	press:            Press,
+	/// How far (points) a contact travels before it pans instead of tapping
+	/// or long-pressing: the app document's touch slop
+	/// ([`Self::set_touch_slop`]), so the presses that may move the app's
+	/// caret are the ones it takes for taps and long presses.
+	touch_slop:       f64,
 }
 
 /// The contacts on the view since the first of them landed, as far as they
@@ -222,12 +222,18 @@ impl Document {
 		press.contacts += 1;
 	}
 
-	/// A contact moved to `at`: past [`TOUCH_SLOP`] from where it landed,
-	/// it pans.
+	/// Takes the app document's touch slop (points), which the window
+	/// runtime pushes before it turns text input on and whenever it changes.
+	pub const fn set_touch_slop(&mut self, slop: f64) {
+		self.touch_slop = slop;
+	}
+
+	/// A contact moved to `at`: past the touch slop
+	/// ([`Self::set_touch_slop`]) from where it landed, it pans.
 	pub fn dragged(&mut self, at: Point64) {
 		let press = &mut self.press;
 		let (dx, dy) = (at.x - press.start.x, at.y - press.start.y);
-		if press.contacts == 1 && dx.hypot(dy) > TOUCH_SLOP {
+		if press.contacts == 1 && dx.hypot(dy) > self.touch_slop {
 			press.moved = true;
 		}
 	}
@@ -783,6 +789,7 @@ mod tests {
 	#[test]
 	fn only_a_tap_or_long_press_may_move_the_caret() {
 		let mut doc = Document::default();
+		doc.set_touch_slop(10.0);
 		let at = |x: f64, y: f64| Point64 { x, y };
 		doc.pressed(at(100.0, 100.0));
 		doc.dragged(at(106.0, 107.0));

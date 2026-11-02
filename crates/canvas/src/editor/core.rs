@@ -63,6 +63,10 @@ pub struct Core {
 	/// The last press was a finger or a pen: chrome the pointer works
 	/// (crop handles) is finger-sized.
 	pub coarse:         bool,
+	/// The host document's input tuning (touch slop, long press), so finger
+	/// gestures here agree with the rest of the window
+	/// ([`super::Editor::set_tuning`]).
+	pub tuning:         stencil_ui::InputTuning,
 	/// Requests for the host.
 	pub requests:       Vec<Request>,
 	/// Local edits not yet taken by the host.
@@ -118,6 +122,7 @@ impl Core {
 			editing:        None,
 			cropping:       None,
 			coarse:         false,
+			tuning:         stencil_ui::InputTuning::default(),
 			requests:       Vec::new(),
 			outbox:         Vec::new(),
 			now:            0.0,

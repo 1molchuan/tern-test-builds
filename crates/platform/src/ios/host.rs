@@ -182,6 +182,14 @@ impl Host {
 		self.view.set_text_input(input);
 	}
 
+	/// Sets how far (points) a contact travels before the text input system's
+	/// document counts it a pan rather than a tap or long press that may move
+	/// the caret: the app document's touch slop, which `stencil-window`'s
+	/// host sync pushes before it turns text input on and whenever it changes.
+	pub fn set_touch_slop(&mut self, slop: f64) {
+		self.view.set_touch_slop(slop);
+	}
+
 	/// A finger or Apple Pencil tapped (a press that clicked, reported after
 	/// the text input it focused): brings the software keyboard up over a
 	/// focused field. A pan or long press reports none, so it brings none;

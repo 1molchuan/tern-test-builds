@@ -213,7 +213,7 @@ fn default_down(doc: &mut Document, down: &Event, p: &PointerInput) -> bool {
 		select::pointer_down(doc, target, p.pos, p.clicks, p.mods.shift)
 	} else if finger
 		&& p.clicks == 2
-		&& doc.host.selection_handles != SelectionHandles::None
+		&& doc.host.caps.selection_handles != SelectionHandles::None
 		&& touch::host_frame(doc, p.pos).is_none()
 		&& select::over_text(doc, target, p.pos)
 	{

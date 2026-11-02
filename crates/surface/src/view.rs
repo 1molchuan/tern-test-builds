@@ -2363,7 +2363,7 @@ impl View {
 	/// `edit` events); `None` otherwise.
 	///
 	/// While it is shown and the host's text interaction draws its caret and
-	/// selection ([`stencil_ui::HostConfig::text_interaction`]), the editor
+	/// selection ([`stencil_ui::HostCaps::text_interaction`]), the editor
 	/// is `.hosted` ([`kinds::editor::set_hosted`]); otherwise none is.
 	pub fn host_text<A: 'static>(&mut self, ui: &mut Ui<A>, shown: bool) -> Option<HostText> {
 		let mut st = self.st.borrow_mut();
@@ -2380,7 +2380,7 @@ impl View {
 		let hosted = st
 			.focus
 			.clone()
-			.filter(|_| text.is_some() && ui.host_config().text_interaction);
+			.filter(|_| text.is_some() && ui.host_config().caps.text_interaction);
 		if st.hosted != hosted {
 			if let Some(m) = st.hosted.as_ref().and_then(|id| st.nodes.get(id)) {
 				kinds::editor::set_hosted(ui, m, false);

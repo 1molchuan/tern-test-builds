@@ -710,7 +710,7 @@ impl ImageView {
 			}
 		}
 		cam.set_view(size);
-		cam.set_elastic(ui.host_config().rubber_band);
+		cam.set_elastic(ui.host_config().prefs.rubber_band);
 		let reduced = ui.reduced_motion;
 		more |= cam.tick(now, reduced);
 		if let Some(member) = &mut self.link {

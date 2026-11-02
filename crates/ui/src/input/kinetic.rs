@@ -1,13 +1,14 @@
 //! Kinetic scrolling of trackpad scrolls whose platform supplies no
-//! momentum ([`HostConfig::kinetic_wheel`](crate::HostConfig::kinetic_wheel)):
+//! momentum ([`HostCaps::kinetic_wheel`](crate::HostCaps::kinetic_wheel)):
 //! Wayland ends a two-finger scroll
 //! with `axis_stop` when the fingers lift and leaves the coast to the
 //! client, where AppKit goes on with momentum-phase events.
 //!
 //! The travel of a phased precise scroll is sampled while the fingers move;
-//! a lift faster than [`FLING_MIN`] coasts on at the lift velocity, decaying
-//! by [`FLING_DECAY`] per ms (as touch momentum does) until slower than
-//! [`FLING_STOP`]. Each frame's travel goes through the Wheel path as a
+//! a lift faster than [`InputTuning::fling_min`] coasts on at the lift
+//! velocity, decaying by [`InputTuning::fling_decay`] per ms (as touch momentum
+//! does) until slower than [`InputTuning::fling_stop`]. Each frame's travel
+//! goes through the Wheel path as a
 //! momentum `Began`, `Changed`… `Ended`, exactly like the platform's
 //! momentum: Wheel handlers (terminal grids, code views) see it, the gesture
 //! stays latched to its box, scroll-snap settles once it ends and a claimed
@@ -15,10 +16,10 @@
 //! (`Canceled`).
 
 use super::{
-	FLING_DECAY, FLING_MIN, FLING_STOP, HitTest, Modifiers, ScrollPhase, UiOf, momentum,
+	HitTest, Modifiers, ScrollPhase, momentum,
 	scroll::{self, Wheel},
 };
-use crate::Document;
+use crate::{Document, HasUi, InputTuning};
 
 /// Kinetic scrolling state of the document.
 #[derive(Clone, Debug, Default)]
@@ -50,7 +51,8 @@ impl Gesture {
 #[derive(Clone, Copy, Debug)]
 struct Fling {
 	/// Velocity per axis, CSS px per ms (scroll-delta convention); zero once
-	/// it is slower than [`FLING_STOP`] and only its `Ended` is left.
+	/// it is slower than [`InputTuning::fling_stop`] and only its `Ended` is
+	/// left.
 	velocity: [f32; 2],
 	/// Time of the last step (ms).
 	last:     f64,
@@ -65,9 +67,15 @@ struct Fling {
 
 impl Fling {
 	/// A coast at `velocity` from time `now`, or `None` when it is slower
-	/// than [`FLING_MIN`].
-	fn new(velocity: [f32; 2], now: f64, pos: [f32; 2], mods: Modifiers) -> Option<Self> {
-		(velocity[0].hypot(velocity[1]) >= FLING_MIN).then_some(Self {
+	/// than `tuning`'s [`InputTuning::fling_min`].
+	fn new(
+		tuning: &InputTuning,
+		velocity: [f32; 2],
+		now: f64,
+		pos: [f32; 2],
+		mods: Modifiers,
+	) -> Option<Self> {
+		(velocity[0].hypot(velocity[1]) >= tuning.fling_min).then_some(Self {
 			velocity,
 			last: now,
 			began: false,
@@ -76,10 +84,10 @@ impl Fling {
 		})
 	}
 
-	/// Advances to time `now`: the travel since the last step and its
-	/// momentum phase, or `None` when no time passed. After `Ended` the
-	/// coast is over.
-	fn step(&mut self, now: f64) -> Option<([f32; 2], ScrollPhase)> {
+	/// Advances to time `now`, decaying as `tuning` says: the travel since
+	/// the last step and its momentum phase, or `None` when no time passed.
+	/// After `Ended` the coast is over.
+	fn step(&mut self, tuning: &InputTuning, now: f64) -> Option<([f32; 2], ScrollPhase)> {
 		if self.velocity == [0.0; 2] {
 			return Some(([0.0; 2], ScrollPhase::Ended));
 		}
@@ -89,11 +97,13 @@ impl Fling {
 			return None;
 		}
 		self.last = now;
-		let decay = FLING_DECAY.powf(dt);
+		let decay = tuning.fling_decay.powf(dt);
 		// Distance covered by the exponentially decaying velocity over `dt`.
-		let travel = self.velocity.map(|v| v * (decay - 1.0) / FLING_DECAY.ln());
+		let travel = self
+			.velocity
+			.map(|v| v * (decay - 1.0) / tuning.fling_decay.ln());
 		self.velocity = self.velocity.map(|v| v * decay);
-		if self.velocity[0].hypot(self.velocity[1]) < FLING_STOP {
+		if self.velocity[0].hypot(self.velocity[1]) < tuning.fling_stop {
 			self.velocity = [0.0; 2];
 		}
 		let phase = if self.began {
@@ -110,11 +120,12 @@ impl Fling {
 /// its travel while the fingers move and starts the coast when they lift
 /// fast enough. Platform momentum and wheels without phases are left alone.
 pub(super) fn track(doc: &mut Document, wheel: &Wheel) {
-	if !doc.host.kinetic_wheel || !wheel.precise || wheel.momentum != ScrollPhase::None {
+	if !doc.host.caps.kinetic_wheel || !wheel.precise || wheel.momentum != ScrollPhase::None {
 		doc.input.kinetic.gesture = None;
 		return;
 	}
 	let now = doc.input.time.unwrap_or(doc.now);
+	let tuning = &doc.host.tuning;
 	let kinetic = &mut doc.input.kinetic;
 	match wheel.phase {
 		ScrollPhase::Began => {
@@ -131,7 +142,7 @@ pub(super) fn track(doc: &mut Document, wheel: &Wheel) {
 			if let Some(mut gesture) = kinetic.gesture.take() {
 				gesture.step(now, wheel.delta);
 				let velocity = gesture.samples.velocity();
-				kinetic.fling = Fling::new(velocity, now, wheel.pos, wheel.mods);
+				kinetic.fling = Fling::new(tuning, velocity, now, wheel.pos, wheel.mods);
 			}
 		},
 		ScrollPhase::None | ScrollPhase::Canceled => kinetic.gesture = None,
@@ -160,7 +171,7 @@ pub(super) fn run<A: HasUi>(app: &mut A, hit_test: HitTest<'_>) -> bool {
 	let Some(fling) = &mut doc.input.kinetic.fling else {
 		return false;
 	};
-	let Some((travel, momentum)) = fling.step(now) else {
+	let Some((travel, momentum)) = fling.step(&doc.host.tuning, now) else {
 		return false;
 	};
 	let fling = *fling;
@@ -199,7 +210,7 @@ mod tests {
 		let start = fling.last + 16.0;
 		let mut t = start;
 		loop {
-			let step = fling.step(t).expect("time passed");
+			let step = fling.step(&InputTuning::default(), t).expect("time passed");
 			steps.push(step);
 			if step.1 == ScrollPhase::Ended {
 				return (steps, t - start);
@@ -235,14 +246,17 @@ mod tests {
 
 	#[test]
 	fn a_slow_lift_does_not_coast() {
-		assert!(Fling::new([0.0, FLING_MIN * 0.9], 0.0, [0.0; 2], Modifiers::default()).is_none());
-		assert!(Fling::new([FLING_MIN, 0.0], 0.0, [0.0; 2], Modifiers::default()).is_some());
+		let t = InputTuning::default();
+		let min = t.fling_min;
+		assert!(Fling::new(&t, [0.0, min * 0.9], 0.0, [0.0; 2], Modifiers::default()).is_none());
+		assert!(Fling::new(&t, [min, 0.0], 0.0, [0.0; 2], Modifiers::default()).is_some());
 	}
 
 	#[test]
 	fn a_coast_decays_through_momentum_phases_to_the_closed_form_distance() {
 		let v = 2.0;
-		let fling = Fling::new([0.0, v], 100.0, [0.0; 2], Modifiers::default()).unwrap();
+		let t = InputTuning::default();
+		let fling = Fling::new(&t, [0.0, v], 100.0, [0.0; 2], Modifiers::default()).unwrap();
 		let (steps, ms) = coast(fling);
 		let phases: Vec<_> = steps.iter().map(|s| s.1).collect();
 		assert_eq!(phases[0], ScrollPhase::Began);
@@ -255,9 +269,9 @@ mod tests {
 		let dys: Vec<f32> = steps.iter().map(|s| s.0[1]).collect();
 		assert!((dys[0] - 31.5).abs() < 0.1, "moves at the lift velocity at once: {}", dys[0]);
 		assert!(dys.is_sorted_by(|a, b| a > b), "decays: {dys:?}");
-		// Coasting to FLING_STOP covers (v − FLING_STOP) / −ln FLING_DECAY.
+		// Coasting to the stop speed covers (v − stop) / −ln decay.
 		let total: f32 = dys.iter().sum();
-		let expected = (v - FLING_STOP) / -FLING_DECAY.ln();
+		let expected = (v - t.fling_stop) / -t.fling_decay.ln();
 		assert!((total - expected).abs() < expected * 0.02, "{total} vs {expected}");
 		assert!((2_000.0..2_600.0).contains(&ms), "lasts like a fling: {ms} ms");
 		assert!(steps.iter().all(|s| s.0[0] == 0.0), "stays on its axis");
@@ -265,9 +279,10 @@ mod tests {
 
 	#[test]
 	fn a_coast_waits_for_time_to_pass() {
-		let mut fling = Fling::new([0.0, 1.0], 50.0, [0.0; 2], Modifiers::default()).unwrap();
-		assert_eq!(fling.step(50.0), None);
-		assert_eq!(fling.step(40.0), None, "an earlier frame does not run it back");
-		assert_eq!(fling.step(66.0).map(|s| s.1), Some(ScrollPhase::Began));
+		let t = InputTuning::default();
+		let mut fling = Fling::new(&t, [0.0, 1.0], 50.0, [0.0; 2], Modifiers::default()).unwrap();
+		assert_eq!(fling.step(&t, 50.0), None);
+		assert_eq!(fling.step(&t, 40.0), None, "an earlier frame does not run it back");
+		assert_eq!(fling.step(&t, 66.0).map(|s| s.1), Some(ScrollPhase::Began));
 	}
 }

@@ -17,7 +17,7 @@
 //! offset (`0x1f00`, `1f00h`, `4096`).
 //!
 //! Discrete wheels glide through the shared [`WheelScroll`] spring when
-//! [`stencil_ui::HostConfig::smooth_scroll`] is on and motion is not reduced.
+//! [`stencil_ui::HostPrefs::smooth_scroll`] is on and motion is not reduced.
 //! Vertical notches still travel three rows; horizontal travel keeps its
 //! pixel distance. Precise deltas are direct; navigation, replacement and
 //! scrollbar drags cancel pending wheel travel.
@@ -927,7 +927,7 @@ impl HexView {
 
 	/// Applies one frame without canceling the wheel's own remaining travel.
 	fn step_wheel<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) {
-		let animate = ui.host_config().smooth_scroll && !ui.reduced_motion;
+		let animate = ui.host_config().prefs.smooth_scroll && !ui.reduced_motion;
 		let dx = self.wheel_x.step(now, animate);
 		let dy = self.wheel_y.step(now, animate);
 		if dx != 0.0 || dy != 0.0 {
@@ -1799,11 +1799,12 @@ mod tests {
 	fn wheel_is_immediate_without_motion_and_cancels_for_precise_goto_and_thumb_drag() {
 		let mut app = app();
 		let travel = 3.0 * app.view.as_ref().expect("mounted").row_h();
-		let host = stencil_ui::HostConfig { smooth_scroll: false, ..*app.ui.host_config() };
+		let mut host = *app.ui.host_config();
+		host.prefs.smooth_scroll = false;
 		app.ui.set_host_config(host);
 		wheel(&mut app, 20.0, 40.0, false);
 		assert!((app.view.as_ref().expect("mounted").offset - travel).abs() < 1e-9);
-		let host = stencil_ui::HostConfig { smooth_scroll: true, ..*app.ui.host_config() };
+		host.prefs.smooth_scroll = true;
 		app.ui.set_host_config(host);
 		app.ui.set_reduced_motion(true);
 		wheel(&mut app, 20.0, 40.0, false);

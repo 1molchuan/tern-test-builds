@@ -843,7 +843,9 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 		Op::FingerSwipe { direction, at, to, hold } => {
 			let from = at.unwrap_or(live(window).pointer);
 			let pos = move_to_point(window, host, from);
-			(Ok(None), play(window, host, synth::finger_swipe(pos, *direction, *to, *hold)))
+			let distance = window.pane().doc().host_config().tuning.swipe.distance;
+			let script = synth::finger_swipe(pos, *direction, *to, distance, *hold);
+			(Ok(None), play(window, host, script))
 		},
 		Op::ForceClick(target) => {
 			let at = match aim(window, target) {

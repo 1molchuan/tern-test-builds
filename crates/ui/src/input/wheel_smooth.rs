@@ -151,7 +151,7 @@ pub(super) fn tick(doc: &mut Document) -> bool {
 		doc.flush();
 	}
 	let now = doc.now;
-	let animate = doc.host.smooth_scroll && !doc.reduced_motion;
+	let animate = doc.host.prefs.smooth_scroll && !doc.reduced_motion;
 	let mut running = std::mem::take(&mut doc.input.wheels);
 	running.retain(|anim| {
 		if !doc.contains(anim.node) || !doc.is_attached(anim.node) {

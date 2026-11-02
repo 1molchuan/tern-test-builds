@@ -1,4 +1,4 @@
-//! Selection drag handles ([`crate::HostConfig::selection_handles`]): after
+//! Selection drag handles ([`crate::HostCaps::selection_handles`]): after
 //! a finger (or a pen touching as one) pressed, a selection shows a handle
 //! at each end in the platform's look — iOS's lollipop, Android's teardrop
 //! — which the document paints over everything ([`paint`], called last in
@@ -8,7 +8,7 @@
 //! The selection is the first of: the focused input's host text
 //! ([`super::HostText`]), the focused text field's value, the document
 //! text selection. Fields and host text show handles only on hosts
-//! without text interaction ([`crate::HostConfig::text_interaction`],
+//! without text interaction ([`crate::HostCaps::text_interaction`],
 //! whose host draws its own); a painted selection
 //! ([`super::PaintedSelection`]) shows none.
 //!
@@ -120,7 +120,7 @@ const fn rect4(r: gfx::Rect) -> [f32; 4] {
 /// The non-empty selection handles would stand at, whether or not they
 /// show (see the module docs for the order).
 pub(super) fn selected(doc: &Document) -> Option<Owner> {
-	if !doc.host.text_interaction
+	if !doc.host.caps.text_interaction
 		&& let Some(node) = doc.input.focused
 	{
 		if let Some(text) = doc.host_text(node) {
@@ -142,7 +142,7 @@ pub(super) fn selected(doc: &Document) -> Option<Owner> {
 /// after a touch, on hosts that draw handles.
 fn shown(doc: &Document) -> Option<Owner> {
 	let state = doc.input.handles;
-	if doc.host.selection_handles == SelectionHandles::None || !state.touch {
+	if doc.host.caps.selection_handles == SelectionHandles::None || !state.touch {
 		return None;
 	}
 	state.grab.map(|grab| grab.owner).or_else(|| selected(doc))
@@ -300,7 +300,7 @@ fn shape(look: SelectionHandles, end: End, start: bool) -> Option<Shape> {
 /// start) and the caret there.
 fn at(doc: &Document, pos: [f32; 2]) -> Option<(Owner, usize, End)> {
 	let owner = shown(doc)?;
-	let look = doc.host.selection_handles;
+	let look = doc.host.caps.selection_handles;
 	ends(doc, owner)
 		.into_iter()
 		.enumerate()
@@ -321,7 +321,7 @@ fn at(doc: &Document, pos: [f32; 2]) -> Option<(Owner, usize, End)> {
 pub(super) fn pressed(doc: &mut Document, touch: bool) {
 	if doc.input.handles.touch != touch {
 		doc.input.handles.touch = touch;
-		if doc.host.selection_handles != SelectionHandles::None {
+		if doc.host.caps.selection_handles != SelectionHandles::None {
 			doc.request_scene();
 		}
 	}
@@ -431,7 +431,7 @@ pub(super) fn up(doc: &mut Document, pointer: u32) -> Option<bool> {
 		.filter(|grab| grab.pointer == pointer)?;
 	doc.input.handles.grab = None;
 	doc.input.loupe = Some(None);
-	if doc.host.edit_menus && live(doc, grab.owner) {
+	if doc.host.caps.edit_menus && live(doc, grab.owner) {
 		show_menu(doc, grab.owner);
 	}
 	Some(true)
@@ -525,7 +525,7 @@ pub(crate) fn paint(doc: &Document, scene: &mut gfx::Scene) {
 	let Some(owner) = shown(doc) else {
 		return;
 	};
-	let look = doc.host.selection_handles;
+	let look = doc.host.caps.selection_handles;
 	let fill = gfx::Paint::Solid(color(doc, owner));
 	for (i, end) in ends(doc, owner).into_iter().enumerate() {
 		let Some(shape) = end.and_then(|end| shape(look, end, i == 0)) else {

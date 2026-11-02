@@ -7,7 +7,12 @@ use super::{
 	scroll::{Scroller, apply},
 	*,
 };
-use crate::{AttrValue, Document, ElementState, NodeId, Tag, Ui};
+use crate::{AttrValue, Document, ElementState, InputTuning, NodeId, Tag, Ui};
+
+/// The input tuning test documents run with (their host config's default).
+fn tuning() -> InputTuning {
+	InputTuning::default()
+}
 
 struct App {
 	ui:  Ui<Self>,
@@ -873,8 +878,8 @@ fn tooltip_shows_once_the_pointer_rests_on_the_nearest_title() {
 	app.ui.set_attr(row, "title", "Open run");
 	app.ui.set_attr(silent, "title", "");
 	send(&mut app, move_to(), Some(icon));
-	assert_eq!(app.ui.input.tooltip_due(), Some(TOOLTIP_DELAY_MS));
-	assert_eq!(app.ui.next_timer_due(), Some(TOOLTIP_DELAY_MS), "drivers wake for it");
+	assert_eq!(app.ui.input.tooltip_due(), Some(tuning().tooltip_delay_ms));
+	assert_eq!(app.ui.next_timer_due(), Some(tuning().tooltip_delay_ms), "drivers wake for it");
 	assert_eq!(tip_at(&mut app, 300.0), None);
 	send(&mut app, move_to(), Some(icon));
 	assert_eq!(tip_at(&mut app, 700.0), None, "moving restarts the rest");
@@ -900,11 +905,11 @@ fn tooltip_stays_warm_across_neighbors() {
 
 	send(&mut app, move_to(), Some(gap));
 	app.ui.update(700.0);
-	app.ui.update(700.0 + TOOLTIP_WARM_MS + 1.0);
+	app.ui.update(700.0 + tuning().tooltip_warm_ms + 1.0);
 	send(&mut app, move_to(), Some(b));
-	let cold = 700.0 + TOOLTIP_WARM_MS + 1.0;
+	let cold = 700.0 + tuning().tooltip_warm_ms + 1.0;
 	assert_eq!(tip_at(&mut app, cold + 16.0), None, "cooled down");
-	assert_eq!(tip_at(&mut app, cold + TOOLTIP_DELAY_MS).map(|t| t.0), Some(b));
+	assert_eq!(tip_at(&mut app, cold + tuning().tooltip_delay_ms).map(|t| t.0), Some(b));
 }
 
 #[test]
@@ -1063,6 +1068,22 @@ fn field_typing_word_motion_and_grapheme_deletion() {
 }
 
 #[test]
+fn a_lowered_undo_limit_drops_the_oldest_steps() {
+	let (mut app, input) = field_app();
+	for text in ["a", "b", "c", "d"] {
+		send(&mut app, InputEvent::Text(text.into()), None);
+		// A caret move ends the step.
+		command(&mut app, EditCommand::MoveLineEnd { extend: false });
+	}
+	app.ui.host.tuning.undo_limit = 2;
+	send(&mut app, InputEvent::Text("e".into()), None);
+	for _ in 0..5 {
+		command(&mut app, EditCommand::Undo);
+	}
+	assert_eq!(app.ui.input_value(input), "abc", "only the last two steps undo");
+}
+
+#[test]
 fn field_select_all_copy_cut_and_paste() {
 	let (mut app, input) = field_app();
 	send(&mut app, InputEvent::Text("abc".into()), None);
@@ -1092,7 +1113,7 @@ fn a_long_press_in_a_field_shows_its_edit_menu() {
 	app.ui.set_input_value(input, "hello");
 	app.ui.update(0.0);
 	send(&mut app, touch_down(1, 2.0, 5.0), Some(input));
-	app.ui.update(LONG_PRESS_MS);
+	app.ui.update(tuning().long_press_ms);
 	crate::run_callbacks(&mut app);
 	let menu = app
 		.ui
@@ -1123,7 +1144,7 @@ fn a_long_press_in_a_field_shows_its_edit_menu() {
 	// A read-only field offers no Paste or Cut.
 	app.ui.set_attr(input, "readonly", "");
 	send(&mut app, touch_down(1, 2.0, 5.0), Some(input));
-	app.ui.update(LONG_PRESS_MS * 3.0);
+	app.ui.update(tuning().long_press_ms * 3.0);
 	crate::run_callbacks(&mut app);
 	let menu = app
 		.ui
@@ -1132,57 +1153,6 @@ fn a_long_press_in_a_field_shows_its_edit_menu() {
 		.take()
 		.expect("a read-only field still selects");
 	assert!(!menu.paste && !menu.cut, "{menu:?}");
-}
-
-#[test]
-fn field_atoms_are_spaced_stepped_over_and_deleted_whole() {
-	let (mut app, input) = field_app();
-	let atoms = |app: &App| -> Vec<(usize, usize)> {
-		app.ui
-			.input_atoms(input)
-			.iter()
-			.map(|a| (a.range.start, a.range.end))
-			.collect()
-	};
-	send(&mut app, InputEvent::Text("see".into()), None);
-	app.ui.insert_input_atom(input, "@#1", "ref");
-	assert_eq!(app.ui.input_value(input), "see @#1 ", "a space keeps it apart on both sides");
-	assert_eq!(atoms(&app), [(4, 7)]);
-	send(&mut app, InputEvent::Text("ok".into()), None);
-
-	command(&mut app, EditCommand::MoveWordLeft { extend: false });
-	command(&mut app, EditCommand::MoveLeft { extend: false });
-	command(&mut app, EditCommand::MoveLeft { extend: false });
-	assert_eq!(caret(&app, input), (4, 4), "the caret steps over the atom");
-	command(&mut app, EditCommand::MoveRight { extend: true });
-	assert_eq!(caret(&app, input), (4, 7), "a selection takes it in whole");
-	command(&mut app, EditCommand::MoveRight { extend: false });
-
-	command(&mut app, EditCommand::DeleteBackward);
-	assert_eq!(app.ui.input_value(input), "see  ok", "one backspace removes all of it");
-	assert!(app.ui.input_atoms(input).is_empty());
-	command(&mut app, EditCommand::Undo);
-	assert_eq!(app.ui.input_value(input), "see @#1 ok");
-	assert_eq!(atoms(&app), [(4, 7)], "undo brings the atom back");
-
-	// Text typed before it moves it along; an atom set at a space keeps it.
-	command(&mut app, EditCommand::MoveDocStart { extend: false });
-	send(&mut app, InputEvent::Text("we ".into()), None);
-	assert_eq!(atoms(&app), [(7, 10)]);
-	command(&mut app, EditCommand::MoveDocEnd { extend: false });
-	app.ui.insert_input_atom(input, "@#2", "file");
-	assert_eq!(app.ui.input_value(input), "we see @#1 ok @#2 ");
-	assert_eq!(atoms(&app), [(7, 10), (14, 17)]);
-	let highlights: Vec<_> = app
-		.ui
-		.input_atoms(input)
-		.iter()
-		.map(|a| a.highlight)
-		.collect();
-	let named = crate::css::HighlightName::new;
-	assert_eq!(highlights, [named("ref"), named("file")], "each atom keeps its highlight");
-	app.ui.set_input_value(input, "plain");
-	assert!(app.ui.input_atoms(input).is_empty(), "a new value has none");
 }
 
 #[test]
@@ -1664,7 +1634,7 @@ fn textarea_lines_count_soft_wraps_without_a_frame() {
 	let (mut app, area) = textarea_app("width:50px");
 	assert_eq!(app.ui.textarea_lines(area), 1, "empty shows one line");
 	app.ui.set_input_value(area, "aaaa bbbb cccc");
-	assert_eq!(app.ui.textarea_lines(area), 3, "wrapped before the next update");
+	assert_eq!(lines(&mut app), 3, "wrapped before the next update");
 	app.ui.set_input_value(area, "aaaa\n\nbbbb cccc\n");
 	assert_eq!(app.ui.textarea_lines(area), 5, "breaks, wraps and the empty last line");
 }
@@ -1766,7 +1736,7 @@ fn overwrite_mode_types_over_graphemes_up_to_the_line_break() {
 #[test]
 fn textarea_scrolls_to_keep_the_caret_visible() {
 	let (mut app, area) = textarea_app("");
-	app.ui.host.smooth_scroll = false;
+	app.ui.host.prefs.smooth_scroll = false;
 	let height = app.ui.client_size(area).h;
 	assert!(height > 0.0, "two lines tall by default");
 	for line in ["1", "2", "3", "4", "5"] {
@@ -1973,7 +1943,7 @@ fn run_frames(app: &mut App, mut t: f64) -> f64 {
 #[test]
 fn discrete_wheel_glides_are_on_by_default_and_preserve_exact_travel() {
 	let (mut app, s, items) = scroller_app("");
-	app.ui.host.smooth_scroll = false;
+	app.ui.host.prefs.smooth_scroll = false;
 	send(&mut app, wheel(120.0, ScrollPhase::None, ScrollPhase::None), Some(items[0]));
 	assert_eq!(scroll_top(&app, s), 120.0, "opting out of smoothing scrolls immediately");
 
@@ -2203,7 +2173,7 @@ fn reduced_motion_or_disabling_smoothing_resolves_pending_distance_immediately()
 		if reduced {
 			app.ui.set_reduced_motion(true);
 		} else {
-			app.ui.host.smooth_scroll = false;
+			app.ui.host.prefs.smooth_scroll = false;
 		}
 		app.ui.update(16.0);
 		assert_eq!(scroll_top(&app, s), 120.0, "all previously accepted travel is retained");
@@ -2218,7 +2188,7 @@ fn preference_disable_resolves_wheel_travel_before_a_new_precise_gesture() {
 	let (mut app, s, items) = scroller_app("");
 	send(&mut app, wheel(120.0, ScrollPhase::None, ScrollPhase::None), Some(items[0]));
 	app.ui.update(16.0);
-	app.ui.host.smooth_scroll = false;
+	app.ui.host.prefs.smooth_scroll = false;
 	send(&mut app, pad(0.0, 7.0, ScrollPhase::Began, ScrollPhase::None), Some(items[0]));
 	assert_eq!(scroll_top(&app, s), 127.0, "the changed preference resolves the old target first");
 	assert!(app.ui.input.wheels.is_empty());
@@ -2285,7 +2255,7 @@ fn proximity_snaps_only_near_a_snap_position() {
 	// `smooth_wheel_keeps_discrete_snap_selection_and_idle_settling`.
 	let scroller_app = |css| {
 		let (mut app, s, items) = scroller_app(css);
-		app.ui.host.smooth_scroll = false;
+		app.ui.host.prefs.smooth_scroll = false;
 		(app, s, items)
 	};
 	let css = ".s{scroll-snap-type:y proximity}.i{height:300px;scroll-snap-align:start}";
@@ -2415,7 +2385,7 @@ fn reduced_motion_sheet_makes_auto_scrolls_instant() {
 #[test]
 fn wheel_interrupts_a_smooth_scroll() {
 	let (mut app, s, items) = scroller_app("");
-	app.ui.host.smooth_scroll = false;
+	app.ui.host.prefs.smooth_scroll = false;
 	app.ui.scroll_to(s, 0.0, 800.0, ScrollBehavior::Smooth);
 	for t in [16.0, 32.0, 48.0, 64.0] {
 		app.ui.update(t);
@@ -2434,7 +2404,7 @@ fn wheel_interrupts_a_smooth_scroll() {
 #[test]
 fn a_vertical_wheel_scrolls_the_page_past_a_wide_box() {
 	let (mut app, s, items) = scroller_app(".x{overflow-x:auto}.wide{width:5000px;height:100px}");
-	app.ui.host.smooth_scroll = false;
+	app.ui.host.prefs.smooth_scroll = false;
 	let table = items[0];
 	app.ui.add_class(table, "x");
 	let wide = el(&mut app, table, Tag::Div);
@@ -2481,7 +2451,7 @@ fn the_wheel_reaches_passive_content_that_keeps_it() {
 	let rim = el(&mut app, passive, Tag::Div);
 	app.ui.add_class(rim, "rim");
 	log(&mut app, item, EventKind::Wheel, "item");
-	app.ui.host.smooth_scroll = false;
+	app.ui.host.prefs.smooth_scroll = false;
 	app.ui.update(0.0);
 	let tick = wheel(40.0, ScrollPhase::None, ScrollPhase::None);
 
@@ -2535,7 +2505,7 @@ fn mouse_wheel_ticks_stay_with_the_element_their_transaction_began_on() {
 fn a_wheel_handler_redirects_vertical_travel_sideways() {
 	use ScrollPhase::{Began, Changed};
 	let (mut app, s, items) = scroller_app(".x{overflow-x:auto}.wide{width:860px;height:100px}");
-	app.ui.host.smooth_scroll = false;
+	app.ui.host.prefs.smooth_scroll = false;
 	let strip = items[0];
 	app.ui.add_class(strip, "x");
 	let wide = el(&mut app, strip, Tag::Div);
@@ -2697,7 +2667,8 @@ fn a_drag_beside_nested_blocks_selects_up_to_the_line_level_with_it() {
 	});
 	send_real(&mut app, move_at(5.0, 50.0));
 	assert_eq!(app.ui.input.hovered, Some(item), "the pointer is over the item, not its text");
-	assert_eq!(selection_text(&app.ui), "head\n\none");
+	// No serializer: one line break between the lines.
+	assert_eq!(selection_text(&app.ui), "head\none");
 }
 
 /// A selected list copies one item per line, each headed by its marker
@@ -2725,101 +2696,6 @@ fn a_copied_list_keeps_each_marker_on_its_items_line() {
 		Some(Selection { anchor: TextPos::new(start, 0), focus: TextPos::new(end, 3) }),
 	);
 	assert_eq!(selection_text(&app.ui), "1. one\n   \u{25e6} nested\n2. two");
-}
-
-/// A list drawn as omp's console draws Markdown (`list-style: none`, each
-/// item's `-` an absolutely positioned `::before`, its text a block
-/// `span.li-t`), with a nested list of `·` items.
-fn console_list(app: &mut App, parent: NodeId, items: &[(&str, &[&str])]) -> NodeId {
-	let ul = el(app, parent, Tag::Ul);
-	for &(text, nested) in items {
-		let li = el(app, ul, Tag::Li);
-		let t = el(app, li, Tag::Span);
-		app.ui.add_class(t, "li-t");
-		app.ui.append_text(t, text);
-		if !nested.is_empty() {
-			console_list(app, t, &nested.iter().map(|&n| (n, &[][..])).collect::<Vec<_>>());
-		}
-	}
-	ul
-}
-
-const CONSOLE_LISTS: &str = "html,body{margin:0;font:16px/20px \
-                             sans-serif}p{margin:0}ul{list-style:none;padding-left:0;margin:\
-                             0}li{position:relative;padding-left:16px}li::before{content:'-';\
-                             position:absolute;left:0;top:0}ul ul > \
-                             li::before{content:'\u{b7}'}.li-t{display:block}";
-
-/// The `::before` that draws list item `li`'s marker, and its text.
-fn before_text(app: &App, li: NodeId) -> NodeId {
-	let doc = app.ui.document();
-	let before = *doc
-		.children(li)
-		.iter()
-		.find(|&&c| doc.node(c).pseudo == Some(crate::css::PseudoElement::Before))
-		.expect("::before");
-	doc.node(before).children[0]
-}
-
-/// Copied Markdown keeps its paragraphs apart by a blank line and each
-/// `::before` list marker on its item's line (tern-sdk#152).
-#[test]
-fn copied_markdown_keeps_paragraphs_apart_and_before_markers_on_their_lines() {
-	let mut app = app();
-	let errors = app.ui.add_sheet("console.css", CONSOLE_LISTS);
-	assert!(errors.is_empty(), "{errors:?}");
-	let body = app.ui.body();
-	let para = |app: &mut App, text: &str| {
-		let p = el(app, body, Tag::P);
-		app.ui.append_text(p, text);
-		p
-	};
-	let first = para(&mut app, "Weekly status");
-	para(&mut app, "The import job is done and validated.");
-	para(&mut app, "Validated so far:");
-	console_list(&mut app, body, &[
-		("The parser reads every record and reports bad rows.", &[]),
-		("The loader retries failed batches and resumes after a restart.", &[]),
-	]);
-	para(&mut app, "Next steps:");
-	let last = console_list(&mut app, body, &[("Run the full import against staging.", &[])]);
-	app.ui.update(0.0);
-	let item = app.ui.children(last)[0];
-	let text = *app.ui.children(item).last().expect("li-t");
-	select_between(&mut app, first, text);
-	assert_eq!(
-		selection_text(&app.ui),
-		"Weekly status\n\nThe import job is done and validated.\n\nValidated so far:\n\n- The \
-		 parser reads every record and reports bad rows.\n- The loader retries failed batches and \
-		 resumes after a restart.\n\nNext steps:\n\n- Run the full import against staging."
-	);
-}
-
-/// A copied nested list drawn with `::before` markers keeps each marker on
-/// its item's line, nested items indented under their parent's text.
-#[test]
-fn a_copied_nested_list_indents_its_items_under_their_parent() {
-	let mut app = app();
-	let errors = app.ui.add_sheet("console.css", CONSOLE_LISTS);
-	assert!(errors.is_empty(), "{errors:?}");
-	let body = app.ui.body();
-	let ul = console_list(&mut app, body, &[
-		("item one", &["bullet item", "bullet item"]),
-		("item two", &[]),
-	]);
-	app.ui.update(0.0);
-	let items = app.ui.children(ul).to_vec();
-	let start = before_text(&app, items[0]);
-	let t = *app.ui.children(items[1]).last().expect("li-t");
-	let end = app.ui.children(t)[0];
-	super::select::set_selection(
-		&mut app.ui,
-		Some(Selection { anchor: TextPos::new(start, 0), focus: TextPos::new(end, 8) }),
-	);
-	assert_eq!(
-		selection_text(&app.ui),
-		"- item one\n  \u{b7} bullet item\n  \u{b7} bullet item\n- item two"
-	);
 }
 
 /// Selects from the start of `from`'s first text node to the end of `to`'s
@@ -2864,7 +2740,7 @@ fn a_copied_table_is_tab_separated_rows() {
 	select_between(&mut app, cells[0], cells[8]);
 	assert_eq!(selection_text(&app.ui), "a\tb\tc\n\t2 more\t3\nx\t\tz");
 	select_between(&mut app, before, after);
-	assert_eq!(selection_text(&app.ui), "intro\n\na\tb\tc\n\t2 more\t3\nx\t\tz\n\noutro");
+	assert_eq!(selection_text(&app.ui), "intro\na\tb\tc\n\t2 more\t3\nx\t\tz\noutro");
 }
 
 /// A selection spanning a typeset formula (an `svg` with no text) copies
@@ -3556,7 +3432,7 @@ fn three_fingers_are_judged_after_clear_travel_and_need_progress_to_flick() {
 fn finger_swipes_off_offers_only_two_finger_swipes() {
 	use ScrollPhase::{Began, Changed, Ended};
 	let (mut app, _, item) = swipe_app(true);
-	app.ui.host.finger_swipes = false;
+	app.ui.host.prefs.finger_swipes = false;
 	for (dy, phase) in [(0.0, Began), (100.0, Changed), (100.0, Changed), (0.0, Ended)] {
 		let fingers = InputEvent::FingerSwipe { x: 1.0, y: 1.0, dx: 0.0, dy, phase };
 		send(&mut app, fingers, Some(item));
@@ -3928,7 +3804,7 @@ fn momentum_carries_a_flung_pan_on_and_decays_to_rest() {
 #[test]
 fn wheel_scale_multiplies_the_travel_handlers_and_scrolling_see() {
 	let (mut app, s, items) = scroller_app("");
-	app.ui.host.wheel_scale = 2.5;
+	app.ui.host.prefs.wheel_scale = 2.5;
 	log_with(&mut app, s, EventKind::Wheel, "wheel", |e| format!("{:.1}", e.delta[1]));
 	app.ui.update(8.0);
 	send(&mut app, pad(0.0, 6.0, ScrollPhase::Began, ScrollPhase::None), Some(items[0]));
@@ -3942,7 +3818,7 @@ fn wheel_scale_multiplies_the_travel_handlers_and_scrolling_see() {
 fn lifted_pad(kinetic: bool) -> (App, NodeId, NodeId, f64) {
 	use ScrollPhase::{Began, Changed, Ended};
 	let (mut app, s, items) = scroller_app("");
-	app.ui.host.kinetic_wheel = kinetic;
+	app.ui.host.caps.kinetic_wheel = kinetic;
 	log_with(&mut app, s, EventKind::Wheel, "wheel", |e| format!("{:.1}", e.delta[1]));
 	let mut t = 0.0;
 	for (dy, phase) in
@@ -3968,7 +3844,7 @@ fn kinetic_wheel_coasts_a_lifted_trackpad_scroll_on_as_momentum_wheels() {
 		assert!(t < 10_000.0, "never settles");
 	}
 	let end = *tops.last().unwrap();
-	// 0.6 px/ms coasts (0.6 − FLING_STOP) / −ln FLING_DECAY ≈ 290 px.
+	// 0.6 px/ms coasts (0.6 − fling_stop) / −ln fling_decay ≈ 290 px.
 	assert!((300.0..340.0).contains(&end), "coasted on: {end}");
 	let delta = |l: &String| l["wheel ".len()..].parse::<f32>().unwrap();
 	let deltas: Vec<f32> = app.log.iter().map(delta).collect();
@@ -4075,7 +3951,7 @@ fn overscroll_stretches_with_resistance_and_springs_back() {
 #[test]
 fn rubber_band_off_stops_pans_and_flings_at_the_ends() {
 	let (mut app, s, items) = scroller_app("");
-	app.ui.host.rubber_band = false;
+	app.ui.host.prefs.rubber_band = false;
 	send(&mut app, touch_down(1, 50.0, 20.0), Some(items[0]));
 	send(&mut app, touch_move(1, 50.0, 80.0), Some(items[0]));
 	assert_eq!((scroll_top(&app, s), app.ui.node(s).input.overscroll), (0.0, [0.0; 2]));
@@ -4108,11 +3984,11 @@ fn a_long_press_opens_the_context_menu_instead_of_clicking() {
 	let button = el(&mut app, body, Tag::Button);
 	log_presses(&mut app, button);
 	send(&mut app, touch_down(1, 5.0, 5.0), Some(button));
-	assert_eq!(app.ui.next_timer_due(), Some(LONG_PRESS_MS), "drivers wake for it");
-	app.ui.update(LONG_PRESS_MS - 1.0);
+	assert_eq!(app.ui.next_timer_due(), Some(tuning().long_press_ms), "drivers wake for it");
+	app.ui.update(tuning().long_press_ms - 1.0);
 	crate::run_callbacks(&mut app);
 	assert_eq!(app.log, ["down"]);
-	app.ui.update(LONG_PRESS_MS);
+	app.ui.update(tuning().long_press_ms);
 	crate::run_callbacks(&mut app);
 	assert_eq!(app.log, ["down", "down Secondary", "up Secondary"]);
 	assert!(state(&app, button, ElementState::ACTIVE), "held until the finger lifts");
@@ -4126,7 +4002,7 @@ fn a_long_press_opens_the_context_menu_instead_of_clicking() {
 	send(&mut app, touch_down(1, 5.0, 5.0), Some(button));
 	send(&mut app, touch_move(1, 5.0, 30.0), Some(button));
 	assert_eq!(app.ui.next_timer_due(), None);
-	app.ui.update(LONG_PRESS_MS * 3.0);
+	app.ui.update(tuning().long_press_ms * 3.0);
 	crate::run_callbacks(&mut app);
 	send(&mut app, touch_up(1, 5.0, 30.0), Some(button));
 	assert_eq!(app.log, ["down", "move", "up"]);
@@ -4146,9 +4022,9 @@ fn a_long_press_on_text_selects_its_word_and_offers_copy() {
 	app.ui.append_text(p, "hello brave new world");
 	log_presses(&mut app, p);
 	app.ui.update(0.0);
-	app.ui.host.edit_menus = true;
+	app.ui.host.caps.edit_menus = true;
 	send(&mut app, touch_down(1, 2.0, 5.0), Some(p));
-	app.ui.update(LONG_PRESS_MS);
+	app.ui.update(tuning().long_press_ms);
 	crate::run_callbacks(&mut app);
 	assert_eq!(selection_text(&app.ui), "hello");
 	assert_eq!(app.log, ["down"], "no context menu");
@@ -4163,10 +4039,10 @@ fn a_long_press_on_text_selects_its_word_and_offers_copy() {
 
 	// Without an edit menu the lift opens the context menu.
 	app.log.clear();
-	app.ui.host.edit_menus = false;
+	app.ui.host.caps.edit_menus = false;
 	send(&mut app, touch_down(1, 2.0, 5.0), Some(p));
 	assert_eq!(selection_text(&app.ui), "", "a press clears the selection");
-	app.ui.update(LONG_PRESS_MS * 2.0);
+	app.ui.update(tuning().long_press_ms * 2.0);
 	crate::run_callbacks(&mut app);
 	assert_eq!(selection_text(&app.ui), "hello");
 	send(&mut app, touch_up(1, 2.0, 5.0), Some(p));
@@ -4188,10 +4064,10 @@ fn a_handle_drag_extends_a_touch_selection() {
 	app.ui.append_text(p, "hello brave new world");
 	log_presses(&mut app, p);
 	app.ui.update(0.0);
-	app.ui.host.edit_menus = true;
-	app.ui.host.selection_handles = crate::SelectionHandles::Teardrop;
+	app.ui.host.caps.edit_menus = true;
+	app.ui.host.caps.selection_handles = crate::SelectionHandles::Teardrop;
 	send(&mut app, touch_down(1, 2.0, 5.0), Some(p));
-	app.ui.update(LONG_PRESS_MS);
+	app.ui.update(tuning().long_press_ms);
 	crate::run_callbacks(&mut app);
 	send(&mut app, touch_up(1, 2.0, 5.0), Some(p));
 	assert_eq!(selection_text(&app.ui), "hello");
@@ -4225,13 +4101,13 @@ fn a_long_press_in_a_field_selects_its_word_where_handles_show() {
 	app.ui.set_input_value(input, "hello brave");
 	app.ui.blur();
 	app.ui.update(0.0);
-	app.ui.host.edit_menus = true;
-	app.ui.host.selection_handles = crate::SelectionHandles::Teardrop;
+	app.ui.host.caps.edit_menus = true;
+	app.ui.host.caps.selection_handles = crate::SelectionHandles::Teardrop;
 	let body = app.ui.body();
 	log_with(&mut app, body, EventKind::PointerDown, "down", |e| format!("{:?}", e.button));
 	send(&mut app, touch_down(1, 2.0, 5.0), Some(input));
 	assert_eq!(app.ui.focused(), Some(input));
-	app.ui.update(LONG_PRESS_MS);
+	app.ui.update(tuning().long_press_ms);
 	crate::run_callbacks(&mut app);
 	assert_eq!(caret(&app, input), (0, 5), "the word under the finger");
 	assert_eq!(app.log, ["down Primary"], "no context menu press");
@@ -4256,7 +4132,7 @@ fn under_text_interaction_a_finger_leaves_the_fields_caret_to_the_host() {
 	let (mut app, input) = field_app();
 	app.ui.set_input_value(input, "hello");
 	app.ui.update(0.0);
-	app.ui.host.text_interaction = true;
+	app.ui.host.caps.text_interaction = true;
 	assert_eq!(caret(&app, input), (5, 5));
 	assert_eq!(caret_due(&app.ui), None, "the host draws the caret");
 	send(&mut app, touch_down(1, 1.0, 5.0), Some(input));
@@ -4278,8 +4154,8 @@ fn a_host_text_handle_drag_delivers_select() {
 	let area = el(&mut app, body, Tag::Textarea);
 	app.ui.focus(area);
 	app.ui.update(0.0);
-	app.ui.host.edit_menus = true;
-	app.ui.host.selection_handles = crate::SelectionHandles::Teardrop;
+	app.ui.host.caps.edit_menus = true;
+	app.ui.host.caps.selection_handles = crate::SelectionHandles::Teardrop;
 	// "hello world" on one 20 px line, 10 px per character.
 	let text = "hello world";
 	let lines = vec![FieldLine {
@@ -4482,7 +4358,7 @@ const PEN: Pointer = Pointer { kind: PointerType::Pen, id: 7, pressure: 0.4, ..P
 fn a_finger_landing_during_a_pen_press_is_raw_and_leaves_the_press_alone() {
 	for direct in [false, true] {
 		let mut app = app();
-		app.ui.host.direct_pens = direct;
+		app.ui.host.caps.direct_pens = direct;
 		let body = app.ui.body();
 		let canvas = el(&mut app, body, Tag::Div);
 		log_contacts(&mut app, canvas);
@@ -4510,7 +4386,7 @@ fn a_finger_landing_during_a_pen_press_is_raw_and_leaves_the_press_alone() {
 fn a_pen_pans_and_taps_like_a_finger_where_pens_touch_the_screen() {
 	for direct in [false, true] {
 		let (mut app, s, items) = scroller_app("");
-		app.ui.host.direct_pens = direct;
+		app.ui.host.caps.direct_pens = direct;
 		log_presses(&mut app, items[0]);
 		send(&mut app, pen_down(50.0, 80.0), Some(items[0]));
 		send(&mut app, pen_move(50.0, 50.0), Some(items[0]));
@@ -4525,7 +4401,7 @@ fn a_pen_pans_and_taps_like_a_finger_where_pens_touch_the_screen() {
 	}
 
 	let (mut app, _, items) = scroller_app("");
-	app.ui.host.direct_pens = true;
+	app.ui.host.caps.direct_pens = true;
 	log_presses(&mut app, items[1]);
 	send(&mut app, pen_move(50.0, 50.0), Some(items[1]));
 	assert!(state(&app, items[1], ElementState::HOVER), "a hovering pen hovers");

@@ -719,10 +719,12 @@ impl Tern {
 		self.screens_stale = false;
 		let settings = &self.session.settings;
 		let host = stencil_ui::HostConfig {
-			rubber_band: settings.overscroll,
-			finger_swipes: settings.three_finger_swipes,
-			smooth_scroll: settings.smooth_scroll,
-			wheel_scale: settings.wheel_scale(),
+			prefs: stencil_ui::HostPrefs {
+				rubber_band:   settings.overscroll,
+				finger_swipes: settings.three_finger_swipes,
+				smooth_scroll: settings.smooth_scroll,
+				wheel_scale:   settings.wheel_scale(),
+			},
 			..*self.ui.host_config()
 		};
 		self.ui.set_host_config(host);

@@ -576,7 +576,9 @@ impl HostSync {
 	}
 
 	/// Pushes the document's cursor (when `cursor` is set; drivers skip it for
-	/// injected pointer events), whether the focused text input takes the
+	/// injected pointer events), on iOS its touch slop
+	/// ([`InputTuning::touch_slop`](stencil_ui::InputTuning::touch_slop)),
+	/// whether the focused text input takes the
 	/// input method ([`Document::set_ime`]), its caret (with the focused
 	/// field's text and glyphs for a host that reads fields), then carries
 	/// out its [`HostRequest`]s: a finger's or pen's tap (iOS, Android and
@@ -597,6 +599,15 @@ impl HostSync {
 		if cursor && self.cursor != Some(shape) {
 			self.cursor = Some(shape);
 			host.set_cursor(shape);
+		}
+		// Before text input comes on: its taps are the document's.
+		#[cfg(target_os = "ios")]
+		{
+			let slop = doc.host_config().tuning.touch_slop;
+			if self.touch_slop != Some(slop) {
+				self.touch_slop = Some(slop);
+				host.set_touch_slop(f64::from(slop));
+			}
 		}
 		// Before the caret: text input coming on takes the input's choice
 		// from its first key.

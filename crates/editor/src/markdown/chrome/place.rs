@@ -8,7 +8,7 @@
 //! itself with [`place`], so none overflows the pane or hides under its
 //! edge. Their bounds are [`pane`].
 
-use stencil_ui::{Document, NodeId, gfx::Rect, paint};
+use stencil_ui::{Document, NodeId, gfx::Rect};
 
 /// The pane chrome stays inside: scroller `scroller`'s viewport rect less
 /// the strips its overlay scrollbars take (the reach where the pointer
@@ -17,11 +17,12 @@ pub(in crate::markdown) fn pane(doc: &Document, scroller: NodeId) -> Rect {
 	let mut r = doc.rect_now(scroller);
 	let stencil_ui::gfx::Size { w: cw, h: ch } = doc.client_size(scroller);
 	let stencil_ui::gfx::Size { w: sw, h: sh } = doc.scroll_size(scroller);
+	let reach = doc.scrollbar_reach();
 	if sh > ch + 0.5 {
-		r.w = (r.w - paint::SCROLLBAR_REACH).max(0.0);
+		r.w = (r.w - reach).max(0.0);
 	}
 	if sw > cw + 0.5 {
-		r.h = (r.h - paint::SCROLLBAR_REACH).max(0.0);
+		r.h = (r.h - reach).max(0.0);
 	}
 	r
 }

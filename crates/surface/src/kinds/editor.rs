@@ -1225,7 +1225,7 @@ pub fn host_text<A: 'static>(ui: &Ui<A>, m: &mut Mounted) -> Option<HostText> {
 
 /// Marks editor `m` as drawn by the host's text interaction (`.hosted`:
 /// its own caret and selection hide,
-/// [`stencil_ui::HostConfig::text_interaction`]).
+/// [`stencil_ui::HostCaps::text_interaction`]).
 pub fn set_hosted<A: 'static>(ui: &mut Ui<A>, m: &Mounted, hosted: bool) {
 	ui.toggle_class(m.el, "hosted", hosted);
 }

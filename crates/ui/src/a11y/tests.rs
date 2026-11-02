@@ -569,7 +569,7 @@ fn changes_away_from_the_focus_may_wait() {
 
 	// Geometry alone waits for a wheel scroll to pause, waking the host then.
 	// Immediate wheel travel keeps the pause timing independent of glides.
-	app.ui.host.smooth_scroll = false;
+	app.ui.host.prefs.smooth_scroll = false;
 	let scroller = el(&mut app, body, Tag::Div, &[]);
 	app.ui.add_class(scroller, "scroll");
 	let tall = el(&mut app, scroller, Tag::P, &[]);

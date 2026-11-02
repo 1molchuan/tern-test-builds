@@ -179,11 +179,12 @@ pub fn position(from: Level, way: Way, progress: f32) -> f32 {
 /// Where a gesture from `from` going `way` settles when the fingers lift at
 /// `progress`: every level it traveled at least [`COMMIT_LEVEL`] of is taken.
 ///
-/// `committed` is the engine's verdict (past half the swipe or flicked on): a
-/// commit takes at least one level; a gesture it canceled past half the swipe
-/// was flicked back and returns to `from`.
-pub fn settle(from: Level, way: Way, progress: f32, committed: bool) -> Level {
-	if !committed && progress >= stencil_ui::input::SWIPE_COMMIT {
+/// `committed` is the engine's verdict (past `commit`, the document's
+/// [`SwipeTuning::commit`](stencil_ui::SwipeTuning::commit), or flicked on): a
+/// commit takes at least one level; a gesture it canceled past `commit` was
+/// flicked back and returns to `from`.
+pub fn settle(from: Level, way: Way, progress: f32, committed: bool, commit: f32) -> Level {
+	if !committed && progress >= commit {
 		return from;
 	}
 	let levels = progress / LEVEL_PROGRESS;
@@ -620,7 +621,10 @@ fn swipe(app: &mut Tern, ev: &mut Event) {
 		ScrollPhase::Ended | ScrollPhase::Canceled => {
 			let committed = ev.phase == ScrollPhase::Ended;
 			let to = match app.peek.gesture.take() {
-				Some((from, way)) => settle(from, way, ev.progress, committed),
+				Some((from, way)) => {
+					let commit = app.ui.host_config().tuning.swipe.commit;
+					settle(from, way, ev.progress, committed, commit)
+				},
 				// A discrete three-finger swipe: one level.
 				None if committed => {
 					if way == Way::Deeper && app.session.tab().is_none() && level == Level::Closed {
@@ -1836,21 +1840,22 @@ mod tests {
 
 	#[test]
 	fn releases_take_every_level_traveled_past_the_threshold() {
+		let commit = stencil_ui::SwipeTuning::default().commit;
 		// Under the threshold: back where it started.
-		assert_eq!(settle(Level::Closed, Way::Deeper, 0.15, false), Level::Closed);
+		assert_eq!(settle(Level::Closed, Way::Deeper, 0.15, false, commit), Level::Closed);
 		// Past a third of a level: that level.
-		assert_eq!(settle(Level::Closed, Way::Deeper, 0.2, false), Level::Peek);
+		assert_eq!(settle(Level::Closed, Way::Deeper, 0.2, false, commit), Level::Peek);
 		// A flick (the engine commits) takes at least one level.
-		assert_eq!(settle(Level::Closed, Way::Deeper, 0.05, true), Level::Peek);
+		assert_eq!(settle(Level::Closed, Way::Deeper, 0.05, true, commit), Level::Peek);
 		// Far enough for two.
-		assert_eq!(settle(Level::Closed, Way::Deeper, 0.7, true), Level::Mission);
-		assert_eq!(settle(Level::Closed, Way::Deeper, 0.6, true), Level::Peek);
+		assert_eq!(settle(Level::Closed, Way::Deeper, 0.7, true, commit), Level::Mission);
+		assert_eq!(settle(Level::Closed, Way::Deeper, 0.6, true, commit), Level::Peek);
 		// Canceled past half the swipe: flicked back.
-		assert_eq!(settle(Level::Closed, Way::Deeper, 0.8, false), Level::Closed);
+		assert_eq!(settle(Level::Closed, Way::Deeper, 0.8, false, commit), Level::Closed);
 		// Back up.
-		assert_eq!(settle(Level::Mission, Way::Back, 0.3, true), Level::Peek);
-		assert_eq!(settle(Level::Mission, Way::Back, 1.0, true), Level::Closed);
-		assert_eq!(settle(Level::Peek, Way::Back, 0.1, false), Level::Peek);
+		assert_eq!(settle(Level::Mission, Way::Back, 0.3, true, commit), Level::Peek);
+		assert_eq!(settle(Level::Mission, Way::Back, 1.0, true, commit), Level::Closed);
+		assert_eq!(settle(Level::Peek, Way::Back, 0.1, false, commit), Level::Peek);
 	}
 
 	#[test]

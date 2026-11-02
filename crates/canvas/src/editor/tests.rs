@@ -1437,7 +1437,7 @@ fn a_finger_on_empty_canvas_pans_and_held_still_first_draws_a_marquee() {
 	let camera = ed.camera();
 	let finger = |x, y, t| contact(PointerType::Touch, 1, x, y, t);
 	ed.pointer_down(&finger(150.0, 150.0, 1000.0));
-	ed.tick(1000.0 + stencil_ui::input::LONG_PRESS_MS + 10.0);
+	ed.tick(1000.0 + stencil_ui::InputTuning::default().long_press_ms + 10.0);
 	ed.pointer_move(&finger(400.0, 300.0, 1600.0));
 	ed.pointer_move(&finger(650.0, 450.0, 1616.0));
 	assert!(ed.overlay().marquee.is_some());
@@ -1453,9 +1453,9 @@ fn a_finger_held_still_opens_the_object_menu() {
 	let finger = |x, y, t| contact(PointerType::Touch, 1, x, y, t);
 	// On a shape: selected, and its menu opens while the finger rests.
 	ed.pointer_down(&finger(150.0, 140.0, 0.0));
-	ed.tick(stencil_ui::input::LONG_PRESS_MS - 10.0);
+	ed.tick(stencil_ui::InputTuning::default().long_press_ms - 10.0);
 	assert!(ed.take_requests().is_empty(), "not yet");
-	ed.tick(stencil_ui::input::LONG_PRESS_MS + 10.0);
+	ed.tick(stencil_ui::InputTuning::default().long_press_ms + 10.0);
 	assert_eq!(ed.take_requests(), [Request::Menu { at: DVec2::new(150.0, 140.0) }]);
 	assert_eq!(ed.selection(), [Id(1)]);
 	ed.pointer_move(&finger(260.0, 140.0, 600.0));
@@ -1464,7 +1464,7 @@ fn a_finger_held_still_opens_the_object_menu() {
 	assert_eq!((s.x, s.y), (100.0, 100.0), "the menu took the press: nothing moved");
 	// On empty canvas: the menu opens where the finger lifts.
 	ed.pointer_down(&finger(500.0, 500.0, 1000.0));
-	ed.tick(1000.0 + stencil_ui::input::LONG_PRESS_MS + 10.0);
+	ed.tick(1000.0 + stencil_ui::InputTuning::default().long_press_ms + 10.0);
 	assert!(ed.take_requests().is_empty());
 	ed.pointer_up(&finger(502.0, 500.0, 1700.0));
 	assert_eq!(ed.take_requests(), [Request::Menu { at: DVec2::new(502.0, 500.0) }]);

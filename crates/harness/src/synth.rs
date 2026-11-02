@@ -81,10 +81,17 @@ pub fn swipe(pos: Point, direction: SwipeDirection, width: f64) -> Script {
 /// Three fingers moving together on the trackpad over `pos`.
 ///
 /// The scenario's `swipe up|down`: `Began`, [`SWIPE_STEPS`] `Changed` steps
-/// travelling `to` of `stencil_ui`'s swipe distance in `direction`, then
-/// `Ended` unless `hold`.
-pub fn finger_swipe(pos: Point, direction: SwipeDirection, to: f32, hold: bool) -> Script {
-	let travel = f64::from(to * stencil_ui::input::SWIPE_DISTANCE) / f64::from(SWIPE_STEPS);
+/// travelling `to` of `distance` (the document's
+/// [`SwipeTuning::distance`](stencil_ui::SwipeTuning::distance)) in
+/// `direction`, then `Ended` unless `hold`.
+pub fn finger_swipe(
+	pos: Point,
+	direction: SwipeDirection,
+	to: f32,
+	distance: f32,
+	hold: bool,
+) -> Script {
+	let travel = f64::from(to * distance) / f64::from(SWIPE_STEPS);
 	let (dx, dy) = match direction {
 		SwipeDirection::Left => (-travel, 0.0),
 		SwipeDirection::Right => (travel, 0.0),

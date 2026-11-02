@@ -2,29 +2,19 @@
 //! input (hovering and dragging them).
 //!
 //! A scroll container shows a thumb along each axis it scrolls and
-//! overflows, [`THUMB`] wide and [`THUMB_INSET`] off its padding edge,
-//! clear of rounded corners and of the other axis's thumb. Thumbs show
-//! after a scroll ([`SCROLLBAR_HOLD`], then fade over [`SCROLLBAR_FADE`])
-//! and while the pointer is over one's [`GRAB`] band or drags it.
+//! overflows, [`ScrollbarPolicy::thumb`] wide and [`ScrollbarPolicy::inset`]
+//! off its padding edge, clear of rounded corners and of the other axis's
+//! thumb. Thumbs show after a scroll ([`ScrollbarPolicy::hold_ms`], then fade
+//! over [`ScrollbarPolicy::fade_ms`]) and while the pointer is over one's
+//! [`ScrollbarPolicy::grab`] band or drags it. The sizes and times are the
+//! document's [`ScrollbarPolicy`] (its host config's).
 
 use super::{convert, geometry::BoxGeom, look::Look};
 use crate::{
-	Document, NodeId,
+	Document, NodeId, ScrollbarPolicy,
 	css::{Keyword, Property},
 	gfx,
 };
-
-/// Width of the overlay scrollbar thumb, CSS px.
-pub(super) const THUMB: f32 = 6.0;
-/// Gap between the thumb and the container edge.
-const THUMB_INSET: f32 = 2.0;
-/// How far in from its edge a scrollbar takes the pointer (hover, press),
-/// CSS px: wider than the thumb so it is easy to hit.
-pub const GRAB: f32 = 12.0;
-/// Scrollbar stays fully visible this long after a scroll (ms).
-pub(super) const SCROLLBAR_HOLD: f64 = 1000.0;
-/// Then fades out over this long (ms).
-pub(super) const SCROLLBAR_FADE: f64 = 300.0;
 
 /// One axis's overlay scrollbar, in the coordinates of the box geometry it
 /// was laid out from.
@@ -34,8 +24,8 @@ pub struct Bar {
 	pub track: gfx::Rect,
 	/// The thumb.
 	pub thumb: gfx::Rect,
-	/// Where the pointer takes the bar: the track widened to [`GRAB`] from
-	/// the container's edge.
+	/// Where the pointer takes the bar: the track widened to
+	/// [`ScrollbarPolicy::grab`] from the container's edge.
 	pub grab:  gfx::Rect,
 	/// The scroll range the thumb's travel maps onto, CSS px.
 	pub max:   f32,
@@ -61,11 +51,11 @@ impl Bar {
 /// How far a scrollbar thumb running along an edge must stay from a rounded
 /// corner so its outer side (`THUMB_INSET` off that edge) clears the curve.
 /// `across` is the corner radius across the thumb, `along` the one along it.
-fn corner_clearance(across: f32, along: f32) -> f32 {
-	if across <= THUMB_INSET || along <= 0.0 {
+fn corner_clearance(inset: f32, across: f32, along: f32) -> f32 {
+	if across <= inset || along <= 0.0 {
 		return 0.0;
 	}
-	let k = (across - THUMB_INSET) / across;
+	let k = (across - inset) / across;
 	along * (1.0 - (1.0 - k * k).sqrt())
 }
 
@@ -85,37 +75,38 @@ pub(super) fn bars(doc: &Document, node: NodeId, g: &BoxGeom) -> [Option<Bar>; 2
 	let corners = g.padding_radii();
 	let v = sy && l.scroll_height > pb.h + 0.5;
 	let hz = sx && l.scroll_width > pb.w + 0.5;
-	let cross = THUMB + THUMB_INSET;
+	let ScrollbarPolicy { thumb: width, inset, grab, .. } = doc.host.scrollbars;
+	let cross = width + inset;
 	let mut out = [None; 2];
 	if v {
-		let start = THUMB_INSET + corner_clearance(corners.tr[0], corners.tr[1]);
-		let end = THUMB_INSET
-			+ corner_clearance(corners.br[0], corners.br[1]).max(if hz { cross } else { 0.0 });
+		let start = inset + corner_clearance(inset, corners.tr[0], corners.tr[1]);
+		let other = if hz { cross } else { 0.0 };
+		let end = inset + corner_clearance(inset, corners.br[0], corners.br[1]).max(other);
 		let len = (pb.h - start - end).max(0.0);
 		let thumb = (len * pb.h / l.scroll_height).max(24.0).min(len);
 		let max = l.scroll_height - pb.h;
 		let t = (n.scroll[1] / max).clamp(0.0, 1.0);
-		let track = gfx::Rect::new(pb.right() - cross, pb.y + start, THUMB, len);
+		let track = gfx::Rect::new(pb.right() - cross, pb.y + start, width, len);
 		out[1] = Some(Bar {
 			track,
-			thumb: gfx::Rect::new(track.x, track.y + t * (len - thumb), THUMB, thumb),
-			grab: gfx::Rect::new(pb.right() - GRAB, track.y, GRAB, len),
+			thumb: gfx::Rect::new(track.x, track.y + t * (len - thumb), width, thumb),
+			grab: gfx::Rect::new(pb.right() - grab, track.y, grab, len),
 			max,
 		});
 	}
 	if hz {
-		let start = THUMB_INSET + corner_clearance(corners.bl[1], corners.bl[0]);
-		let end = THUMB_INSET
-			+ corner_clearance(corners.br[1], corners.br[0]).max(if v { cross } else { 0.0 });
+		let start = inset + corner_clearance(inset, corners.bl[1], corners.bl[0]);
+		let other = if v { cross } else { 0.0 };
+		let end = inset + corner_clearance(inset, corners.br[1], corners.br[0]).max(other);
 		let len = (pb.w - start - end).max(0.0);
 		let thumb = (len * pb.w / l.scroll_width).max(24.0).min(len);
 		let max = l.scroll_width - pb.w;
 		let t = (n.scroll[0] / max).clamp(0.0, 1.0);
-		let track = gfx::Rect::new(pb.x + start, pb.bottom() - cross, len, THUMB);
+		let track = gfx::Rect::new(pb.x + start, pb.bottom() - cross, len, width);
 		out[0] = Some(Bar {
 			track,
-			thumb: gfx::Rect::new(track.x + t * (len - thumb), track.y, thumb, THUMB),
-			grab: gfx::Rect::new(track.x, pb.bottom() - GRAB, len, GRAB),
+			thumb: gfx::Rect::new(track.x + t * (len - thumb), track.y, thumb, width),
+			grab: gfx::Rect::new(track.x, pb.bottom() - grab, len, grab),
 			max,
 		});
 	}

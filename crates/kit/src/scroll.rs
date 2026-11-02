@@ -11,14 +11,12 @@
 //! rubber-band only when [`bounces`] says the document allows it.
 //!
 //! A view that scrolls itself (no CSS scroll container for the engine's
-//! touch pan) follows a finger with [`Pan`]: past
-//! [`TOUCH_SLOP`](stencil_ui::input::TOUCH_SLOP) its moves are scroll
-//! travel, and a quick lift leaves a [`Flick`] the view steps every frame.
+//! touch pan) follows a finger with [`Pan`]: past the document's touch slop
+//! ([`InputTuning::touch_slop`](stencil_ui::InputTuning::touch_slop)) its
+//! moves are scroll travel, and a quick lift leaves a [`Flick`] the view
+//! steps every frame, decaying as the document's momentum does.
 
-use stencil_ui::{
-	Document, ScrollPhase,
-	input::{FLING_DECAY, FLING_MIN, FLING_STOP, TOUCH_SLOP},
-};
+use stencil_ui::{Document, ScrollPhase};
 
 /// Interval of the selection auto-scroll while a drag is held past an edge
 /// (ms).
@@ -106,9 +104,9 @@ impl Band {
 	}
 }
 
-/// A finger on a view that scrolls itself: its travel past [`TOUCH_SLOP`]
-/// scrolls the view (a pan, never a selection), and a lift while it still
-/// moves flicks ([`Pan::lift`]).
+/// A finger on a view that scrolls itself: its travel past the document's
+/// touch slop scrolls the view (a pan, never a selection), and a lift while
+/// it still moves flicks ([`Pan::lift`]).
 #[derive(Clone, Copy, Debug)]
 pub struct Pan {
 	/// Where it touched down (viewport px).
@@ -132,9 +130,9 @@ impl Pan {
 	}
 
 	/// The finger moved to (`x`, `y`) at `time`: the scroll travel since its
-	/// last move (px per axis, positive toward the end) once it panned,
-	/// `None` while it may still tap.
-	pub fn to(&mut self, x: f32, y: f32, time: f64) -> Option<[f64; 2]> {
+	/// last move (px per axis, positive toward the end) once it panned past
+	/// `doc`'s touch slop, `None` while it may still tap.
+	pub fn to(&mut self, doc: &Document, x: f32, y: f32, time: f64) -> Option<[f64; 2]> {
 		let delta = [f64::from(self.at[0] - x), f64::from(self.at[1] - y)];
 		self.at = [x, y];
 		let dt = time - self.last;
@@ -142,32 +140,47 @@ impl Pan {
 			self.speed = [0, 1].map(|i| self.speed[i].mul_add(0.4, delta[i] / dt * 0.6));
 			self.last = time;
 		}
-		self.panned |= (x - self.start[0]).hypot(y - self.start[1]) > TOUCH_SLOP;
+		let slop = doc.host_config().tuning.touch_slop;
+		self.panned |= (x - self.start[0]).hypot(y - self.start[1]) > slop;
 		self.panned.then_some(delta)
 	}
 
 	/// The finger lifted at `time`: the flick it leaves on `doc`'s clock
-	/// when it panned and still moved faster than [`FLING_MIN`], unless
+	/// when it panned and still moved faster than `doc`'s
+	/// [`InputTuning::fling_min`](stencil_ui::InputTuning::fling_min), unless
 	/// motion is reduced.
 	#[must_use]
 	pub fn lift(&self, doc: &Document, time: f64) -> Option<Flick> {
-		let fast = self.speed[0].hypot(self.speed[1]) >= f64::from(FLING_MIN);
-		(self.panned && fast && time - self.last <= FLICK_REST_MS && !doc.reduced_motion)
-			.then_some(Flick { speed: self.speed, last: doc.now })
+		let tuning = &doc.host_config().tuning;
+		let fast = self.speed[0].hypot(self.speed[1]) >= f64::from(tuning.fling_min);
+		(self.panned && fast && time - self.last <= FLICK_REST_MS && !doc.reduced_motion).then_some(
+			Flick {
+				speed: self.speed,
+				last:  doc.now,
+				decay: f64::from(tuning.fling_decay),
+				stop:  f64::from(tuning.fling_stop),
+			},
+		)
 	}
 }
 
 /// A finger's flick coasting on after it lifted ([`Pan::lift`]).
 ///
-/// It slows by [`FLING_DECAY`] per ms as a scroll container's momentum does,
-/// until slower than [`FLING_STOP`]; the view also stops it at an end, a press
-/// or the wheel.
+/// It slows by the document's
+/// [`InputTuning::fling_decay`](stencil_ui::InputTuning::fling_decay) per ms
+/// as a scroll container's momentum does, until slower than its
+/// [`InputTuning::fling_stop`](stencil_ui::InputTuning::fling_stop) (both as
+/// at the lift); the view also stops it at an end, a press or the wheel.
 #[derive(Clone, Copy, Debug)]
 pub struct Flick {
 	/// Velocity (px per ms, scroll-delta convention).
 	speed: [f64; 2],
 	/// When it last stepped (document ms).
 	last:  f64,
+	/// Velocity factor per ms.
+	decay: f64,
+	/// Speed (px per ms) at which it stops.
+	stop:  f64,
 }
 
 impl Flick {
@@ -176,21 +189,21 @@ impl Flick {
 	pub fn step(&mut self, now: f64) -> ([f64; 2], bool) {
 		let dt = (now - self.last).max(0.0);
 		self.last = now;
-		let rate = f64::from(FLING_DECAY);
+		let rate = self.decay;
 		// Exponential decay: the distance is the velocity's integral over `dt`.
 		let decay = rate.powf(dt);
 		let travel = self.speed.map(|v| v * (1.0 - decay) / -rate.ln());
 		self.speed = self.speed.map(|v| v * decay);
-		(travel, self.speed[0].hypot(self.speed[1]) >= f64::from(FLING_STOP))
+		(travel, self.speed[0].hypot(self.speed[1]) >= self.stop)
 	}
 }
 
 /// Whether views of `doc` rubber-band past their ends: the document allows
-/// it ([`HostConfig::rubber_band`](stencil_ui::HostConfig::rubber_band)) and
+/// it ([`HostPrefs::rubber_band`](stencil_ui::HostPrefs::rubber_band)) and
 /// motion is not reduced.
 #[must_use]
 pub const fn bounces(doc: &Document) -> bool {
-	doc.host_config().rubber_band && !doc.reduced_motion
+	doc.host_config().prefs.rubber_band && !doc.reduced_motion
 }
 
 #[cfg(test)]

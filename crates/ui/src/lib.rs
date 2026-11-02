@@ -105,7 +105,10 @@ pub use extents::{Extents, Slice};
 #[cfg(feature = "inspect")]
 pub use frame::WorkTrace;
 pub use frame::{FlushTimes, Preferences, finish_layout};
-pub use host::{HostConfig, HostRequest, SelectionHandles};
+pub use host::{
+	HostCaps, HostConfig, HostPrefs, HostRequest, InputTuning, ScrollbarPolicy, SelectionHandles,
+	SwipeTuning,
+};
 pub use input::{
 	AccessibleText, BeforeInput, Blob, CaretAnimation, Code, Cursor, DragData, DragKinds, DragOps,
 	DropOp, EditCommand, EditContext, Event, EventKind, FieldLine, HostText, InputAtom, InputEvent,

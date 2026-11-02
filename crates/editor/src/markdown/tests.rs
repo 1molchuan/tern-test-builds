@@ -511,7 +511,9 @@ fn a_finger_pans_taps_the_caret_and_holds_to_select_a_word() {
 	assert_eq!(range(&mut short), (beta + 2, beta + 2), "the tap placed the caret");
 	goto(&mut short, 0);
 	short.send(down(x, y));
-	short.ui.update(16.0 + stencil_ui::input::LONG_PRESS_MS);
+	short
+		.ui
+		.update(16.0 + stencil_ui::InputTuning::default().long_press_ms);
 	stencil_ui::run_callbacks(&mut short);
 	short.send(up(x, y));
 	frame(&mut short, 600.0);
