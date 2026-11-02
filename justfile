@@ -372,6 +372,16 @@ tern-omp-bench *args:
     cargo build -p stencil-tern {{ tern_release }}
     bun tools/tern/omp-bench.ts run {{ args }}
 
+# Benchmark a remote session over a phone-like link: a real `tern remote serve --user` with its own
+# daemon, a dozen panes (omp surfaces, MB of scrollback, shells, a cat pane typed into), reached
+# through a shaped UDP proxy (`default`: 5/2 Mbit/s, 40 ms, 1 s buffer; `bad`: 1.5/0.5 Mbit/s,
+# 80 ms, 2 s; `all`): load and reconnect times, bytes, echo (crates/tern/examples/remote_bench.rs),
+# e.g. `just remote-bench all` or `just remote-bench --down 10 --delay 20`.
+[group('tern')]
+remote-bench *args:
+    cargo build -p stencil-tern --locked --bin tern --example remote_bench
+    target/debug/examples/remote_bench {{ args }}
+
 # Re-render Tern's app icon (crates/tern/assets/icon) from its art (tern.svg, tern-small.svg for
 # 16–32 px, tern-full.svg, web/favicon.svg): png/tern-N.png, tern.icns, tern.ico, web/ and ios/.
 [group('tern')]
