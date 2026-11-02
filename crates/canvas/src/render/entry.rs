@@ -407,10 +407,10 @@ pub(super) fn stroke_style(width: f32, dash: Dash, cap: Cap) -> gfx::StrokeStyle
 	};
 	gfx::StrokeStyle {
 		width,
-		line_cap,
-		line_join,
-		dash: pattern.and_then(|p| tiny_skia::StrokeDash::new(p, 0.0)),
-		..tiny_skia::Stroke::default()
+		cap,
+		join,
+		dash: pattern.map(|p| (p, 0.0)),
+		..gfx::StrokeStyle::default()
 	}
 }
 

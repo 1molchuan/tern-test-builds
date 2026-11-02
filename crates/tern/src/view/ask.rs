@@ -14,7 +14,7 @@
 //! [`Settings::clipboard_write`]: crate::settings::Settings::clipboard_write
 //! [`Settings::hyperlinks`]: crate::settings::Settings::hyperlinks
 
-use stencil_system::{DialogId, DialogResult, MessageBox, MessageKind};
+use stencil_system::{DialogResult, MessageBox, MessageKind};
 use stencil_term::ClipboardTarget;
 use stencil_webview::{WebDocument as _, WebProfile};
 
@@ -35,8 +35,8 @@ const PREVIEW: usize = 300;
 /// The questions waiting for an answer.
 #[derive(Default)]
 pub struct Asks {
-	/// Each open message box and what it asks.
-	open: Vec<(DialogId, Ask)>,
+	/// The panes with a copy question open.
+	copying: Vec<u64>,
 }
 
 /// What a message box asks.
@@ -142,12 +142,7 @@ enum Ask {
 /// has its later writes dropped, so what is confirmed is what was shown.
 pub fn sync(app: &mut Tern) {
 	for (pane, target, text) in std::mem::take(&mut app.session.copy_asks) {
-		let asking = app
-			.asks
-			.open
-			.iter()
-			.any(|(_, ask)| matches!(ask, Ask::Copy { pane: p, .. } if *p == pane));
-		if asking {
+		if app.asks.copying.contains(&pane) {
 			continue;
 		}
 		let name = app.session.pane(pane).map_or_default(Pane::label);
@@ -155,7 +150,7 @@ pub fn sync(app: &mut Tern) {
 			ClipboardTarget::Clipboard => "clipboard",
 			ClipboardTarget::PrimarySelection => "primary selection",
 		};
-		let id = app.system.message_box(MessageBox {
+		let question = MessageBox {
 			kind:     MessageKind::Warning,
 			title:    Some(String::from("Allow copy?")),
 			message:  format!("{name} wants to replace the {what}."),
@@ -164,8 +159,9 @@ pub fn sync(app: &mut Tern) {
 			default:  1,
 			cancel:   Some(1),
 			checkbox: None,
-		});
-		app.asks.open.push((id, Ask::Copy { pane, target, text }));
+		};
+		app.asks.copying.push(pane);
+		ask(app, question, Ask::Copy { pane, target, text });
 	}
 }
 
@@ -177,7 +173,7 @@ pub fn hyperlink(app: &mut Tern, url: &str, open: impl FnOnce(&mut Tern) + 'stat
 		Permission::Allow => open(app),
 		Permission::Deny => {},
 		Permission::Ask => {
-			let id = app.system.message_box(MessageBox {
+			let question = MessageBox {
 				kind:     MessageKind::Question,
 				title:    Some(String::from("Hyperlink activated")),
 				message:  String::from("Open this link?"),
@@ -186,10 +182,8 @@ pub fn hyperlink(app: &mut Tern, url: &str, open: impl FnOnce(&mut Tern) + 'stat
 				default:  0,
 				cancel:   Some(2),
 				checkbox: None,
-			});
-			app.asks
-				.open
-				.push((id, Ask::Link { url: url.to_owned(), open: Box::new(open) }));
+			};
+			ask(app, question, Ask::Link { url: url.to_owned(), open: Box::new(open) });
 		},
 	}
 }
@@ -228,7 +222,7 @@ pub fn paste(app: &mut Tern, pane: u64, text: &str, flavors: Vec<(String, Vec<u8
 			),
 		};
 	let cancel = choices.len();
-	let id = app.system.message_box(MessageBox {
+	let question = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Allow paste?")),
 		message:  message.to_owned(),
@@ -237,10 +231,8 @@ pub fn paste(app: &mut Tern, pane: u64, text: &str, flavors: Vec<(String, Vec<u8
 		default:  0,
 		cancel:   Some(cancel),
 		checkbox: None,
-	});
-	app.asks
-		.open
-		.push((id, Ask::Paste { pane, choices, flavors }));
+	};
+	ask(app, question, Ask::Paste { pane, choices, flavors });
 }
 
 /// Asks whether to quit `targets` (id, name) on host `host`, or with
@@ -273,7 +265,7 @@ pub fn quit(app: &mut Tern, host: HostId, targets: Vec<(u32, String)>, force: bo
 		vec![String::from("Quit"), String::from("Force Quit"), String::from("Cancel")]
 	};
 	let cancel = buttons.len() - 1;
-	let id = app.system.message_box(MessageBox {
+	let question = MessageBox {
 		kind: MessageKind::Warning,
 		title: Some(String::from(if force { "Force quit?" } else { "Quit?" })),
 		message,
@@ -282,8 +274,8 @@ pub fn quit(app: &mut Tern, host: HostId, targets: Vec<(u32, String)>, force: bo
 		default: 0,
 		cancel: Some(cancel),
 		checkbox: None,
-	});
-	app.asks.open.push((id, Ask::Quit { host, targets, force }));
+	};
+	ask(app, question, Ask::Quit { host, targets, force });
 }
 
 /// Asks whether to close `target`, whose `running` programs (labels) would
@@ -309,7 +301,7 @@ pub fn close(app: &mut Tern, target: guard::Target, running: &[String]) {
 	} else {
 		"They end at once, without saving anything."
 	};
-	let id = app.system.message_box(MessageBox {
+	let question = MessageBox {
 		kind: MessageKind::Warning,
 		title: Some(format!("Close {what}?")),
 		message,
@@ -318,8 +310,8 @@ pub fn close(app: &mut Tern, target: guard::Target, running: &[String]) {
 		default: 0,
 		cancel: Some(1),
 		checkbox: None,
-	});
-	app.asks.open.push((id, Ask::Close(target)));
+	};
+	ask(app, question, Ask::Close(target));
 }
 
 /// Asks whether to give tab `tab` resource limits `limits`, which restarts
@@ -339,7 +331,7 @@ pub fn limit(app: &mut Tern, tab: u64, limits: Limits, running: &[String]) {
 	} else {
 		String::new()
 	};
-	let id = app.system.message_box(MessageBox {
+	let question = MessageBox {
 		kind: MessageKind::Warning,
 		title: Some(String::from("Restart programs?")),
 		message,
@@ -350,8 +342,8 @@ pub fn limit(app: &mut Tern, tab: u64, limits: Limits, running: &[String]) {
 		default: 0,
 		cancel: Some(1),
 		checkbox: None,
-	});
-	app.asks.open.push((id, Ask::Limit { tab, limits }));
+	};
+	ask(app, question, Ask::Limit { tab, limits });
 }
 
 /// Asks whether to quit Tern while the window's `running` programs (labels)
@@ -368,7 +360,7 @@ pub fn quit_tern(app: &mut Tern, running: &[String]) {
 	} else {
 		"Programs on this machine end at once, without saving anything."
 	};
-	let id = app.system.message_box(MessageBox {
+	let question = MessageBox {
 		kind: MessageKind::Warning,
 		title: Some(String::from("Quit Tern?")),
 		message,
@@ -377,15 +369,15 @@ pub fn quit_tern(app: &mut Tern, running: &[String]) {
 		default: 0,
 		cancel: Some(1),
 		checkbox: None,
-	});
-	app.asks.open.push((id, Ask::QuitTern));
+	};
+	ask(app, question, Ask::QuitTern);
 }
 
 /// Asks whether to disconnect from cloud host `host`, which discards
 /// machine `machine` (called `name`): Discard or Cancel.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub fn discard(app: &mut Tern, host: HostId, machine: String, name: &str) {
-	let id = app.system.message_box(MessageBox {
+	let question = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Discard machine?")),
 		message:  format!(
@@ -397,14 +389,14 @@ pub fn discard(app: &mut Tern, host: HostId, machine: String, name: &str) {
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
-	});
-	app.asks.open.push((id, Ask::Discard { host, machine }));
+	};
+	ask(app, question, Ask::Discard { host, machine });
 }
 
 /// Asks whether to stop sending to cloud `name`: Stop or Keep Going.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub fn stop_cloud(app: &mut Tern, name: &str) {
-	let id = app.system.message_box(MessageBox {
+	let question = MessageBox {
 		kind:     MessageKind::Question,
 		title:    Some(String::from("Stop sending to cloud?")),
 		message:  format!("Stop sending to cloud {name}? Its cloud machine is discarded."),
@@ -413,15 +405,15 @@ pub fn stop_cloud(app: &mut Tern, name: &str) {
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
-	});
-	app.asks.open.push((id, Ask::StopCloud));
+	};
+	ask(app, question, Ask::StopCloud);
 }
 
 /// Asks whether to send tab `tab`, whose `programs` stop here and start
 /// fresh on the machine: Send or Cancel.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub fn send_programs(app: &mut Tern, tab: u64, programs: &[String]) {
-	let id = app.system.message_box(MessageBox {
+	let question = MessageBox {
 		kind:     MessageKind::Question,
 		title:    Some(String::from("Send to cloud?")),
 		message:  String::from("These stop here and start fresh on the machine:"),
@@ -430,14 +422,14 @@ pub fn send_programs(app: &mut Tern, tab: u64, programs: &[String]) {
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
-	});
-	app.asks.open.push((id, Ask::SendPrograms { tab }));
+	};
+	ask(app, question, Ask::SendPrograms { tab });
 }
 
 /// Asks once how to retain the machine after its tab comes home.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub fn bring_back(app: &mut Tern, tab: u64, name: &str) {
-	let id = app.system.message_box(MessageBox {
+	let question = MessageBox {
 		kind:     MessageKind::Question,
 		title:    Some(String::from("Bring back from cloud")),
 		message:  format!("Bring {name} back?"),
@@ -450,8 +442,8 @@ pub fn bring_back(app: &mut Tern, tab: u64, name: &str) {
 		default:  0,
 		cancel:   Some(2),
 		checkbox: None,
-	});
-	app.asks.open.push((id, Ask::BringBack { tab }));
+	};
+	ask(app, question, Ask::BringBack { tab });
 }
 
 /// Asks whether to send now while `count` omp sessions are mid-turn, or
@@ -463,7 +455,7 @@ pub fn cloud_busy(app: &mut Tern, count: usize) {
 	} else {
 		format!("{count} omp sessions are still working. Send now or wait until they finish?")
 	};
-	let id = app.system.message_box(MessageBox {
+	let question = MessageBox {
 		kind: MessageKind::Question,
 		title: Some(String::from("Send to cloud")),
 		message,
@@ -472,8 +464,8 @@ pub fn cloud_busy(app: &mut Tern, count: usize) {
 		default: 1,
 		cancel: Some(1),
 		checkbox: None,
-	});
-	app.asks.open.push((id, Ask::CloudBusy));
+	};
+	ask(app, question, Ask::CloudBusy);
 }
 
 /// Asks whether to send the model sign-ins to the machine that discovers
@@ -481,7 +473,7 @@ pub fn cloud_busy(app: &mut Tern, count: usize) {
 /// don't go by default: Send sign-ins or Cancel.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub fn discover_sign_ins(app: &mut Tern, root: std::path::PathBuf, fix: bool) {
-	let id = app.system.message_box(MessageBox {
+	let question = MessageBox {
 		kind:     MessageKind::Question,
 		title:    Some(String::from("Set up cloud environment")),
 		message:  String::from(
@@ -493,15 +485,15 @@ pub fn discover_sign_ins(app: &mut Tern, root: std::path::PathBuf, fix: bool) {
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
-	});
-	app.asks.open.push((id, Ask::DiscoverSignIns { root, fix }));
+	};
+	ask(app, question, Ask::DiscoverSignIns { root, fix });
 }
 
 /// Asks whether to discard discovery machine `sandbox` (called `name`)
 /// now that its draft is saved: Discard or Keep.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub fn discard_discovery(app: &mut Tern, sandbox: String, name: &str) {
-	let id = app.system.message_box(MessageBox {
+	let question = MessageBox {
 		kind:     MessageKind::Question,
 		title:    Some(String::from("Discard the discovery machine?")),
 		message:  format!(
@@ -513,15 +505,15 @@ pub fn discard_discovery(app: &mut Tern, sandbox: String, name: &str) {
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
-	});
-	app.asks.open.push((id, Ask::DiscardDiscovery { sandbox }));
+	};
+	ask(app, question, Ask::DiscardDiscovery { sandbox });
 }
 
 /// Asks whether to erase the cookies, storage and caches of the website
 /// data store `profile` names (`label`, as the profile chip calls it):
 /// Clear or Cancel.
 pub fn clear_web_data(app: &mut Tern, profile: WebProfile, label: &str) {
-	let id = app.system.message_box(MessageBox {
+	let question = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Clear website data?")),
 		message:  format!("Clear the cookies, storage and caches of “{label}”?"),
@@ -532,15 +524,15 @@ pub fn clear_web_data(app: &mut Tern, profile: WebProfile, label: &str) {
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
-	});
-	app.asks.open.push((id, Ask::ClearWebData(profile)));
+	};
+	ask(app, question, Ask::ClearWebData(profile));
 }
 
 /// Asks whether to delete the website data profile the user made named
 /// `name`, with its data ([`super::webdata::delete_profile`]): Delete or
 /// Cancel.
 pub fn delete_profile(app: &mut Tern, name: &str) {
-	let id = app.system.message_box(MessageBox {
+	let question = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Delete profile?")),
 		message:  format!("Delete the profile “{name}” and its cookies, storage and caches?"),
@@ -551,18 +543,21 @@ pub fn delete_profile(app: &mut Tern, name: &str) {
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
-	});
-	app.asks
-		.open
-		.push((id, Ask::DeleteProfile(name.to_owned())));
+	};
+	ask(app, question, Ask::DeleteProfile(name.to_owned()));
 }
 
-/// A message box answered; whether it was one of these.
-pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
-	let Some(at) = app.asks.open.iter().position(|(d, _)| *d == id) else {
-		return false;
-	};
-	let (_, ask) = app.asks.open.remove(at);
+/// Shows `question`, whose answer runs [`answer`] with `ask`.
+fn ask(app: &mut Tern, question: MessageBox, ask: Ask) {
+	app.system
+		.message_box_then(question, move |app: &mut Tern, result| answer(app, ask, &result));
+}
+
+/// The message box asking `ask` answered `result`.
+fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
+	if let Ask::Copy { pane, .. } = ask {
+		app.asks.copying.retain(|p| *p != pane);
+	}
 	// Nobody saw the question (Linux without a dialog tool): a paste held
 	// back for it would vanish without a word.
 	if matches!(result, DialogResult::Unshown) && matches!(ask, Ask::Paste { .. }) {
@@ -572,10 +567,10 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 			"Couldn't ask before pasting",
 			"Install zenity or kdialog, or turn off Settings › Terminal › Confirm risky pastes.",
 		);
-		return true;
+		return;
 	}
 	let DialogResult::Message { button, .. } = *result else {
-		return true;
+		return;
 	};
 	match ask {
 		Ask::Copy { target: ClipboardTarget::Clipboard, text, .. } if button == 0 => {
@@ -593,7 +588,7 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 			let signal = match (force, button) {
 				(false, 0) => stencil_sys::process::Signal::Terminate,
 				(false, 1) | (true, 0) => stencil_sys::process::Signal::Kill,
-				_ => return true,
+				_ => return,
 			};
 			super::procs::signal(app, host, targets, signal);
 		},
@@ -626,10 +621,9 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 				super::cloud::keep_discovery(app);
 			}
 		},
-		_ => return true,
+		_ => return,
 	}
 	app.render();
-	true
 }
 
 /// The start of copied `text` as a confirmation shows it, its control codes
@@ -675,24 +669,25 @@ mod tests {
 			let mut app = sleeping(ConfirmClose::RunningPrograms);
 			Command::Quit.run(&mut app);
 			assert!(!app.quit, "nothing quits before the answer");
-			let [(id, Ask::QuitTern)] = app.asks.open.as_slice() else {
+			let [id] = app.system.dialogs().collect::<Vec<_>>()[..] else {
 				panic!("one quit question is open");
 			};
-			let id = *id;
-			assert!(dialog(&mut app, id, &DialogResult::Message { button, checked: false }));
+			let result = DialogResult::Message { button, checked: false };
+			stencil_system::answer_dialog(&mut app, id, result);
 			assert_eq!(app.quit, quits, "button {button}");
-			assert!(app.asks.open.is_empty());
+			assert_eq!(app.system.dialogs().count(), 0);
 		}
 		let mut never = sleeping(ConfirmClose::Never);
 		Command::Quit.run(&mut never);
-		assert!(never.quit && never.asks.open.is_empty(), "Never quits at once");
+		assert!(never.quit && never.system.dialogs().count() == 0, "Never quits at once");
 		// An idle shell quits at once unless the policy is Always.
 		for (policy, asks) in [(ConfirmClose::RunningPrograms, false), (ConfirmClose::Always, true)] {
 			let mut idle = sleeping(policy);
 			let pane = idle.session.focus_id().expect("a pane");
 			idle.session.pane_mut(pane).expect("the pane").running = None;
 			Command::Quit.run(&mut idle);
-			assert_eq!((idle.quit, idle.asks.open.len()), (!asks, usize::from(asks)), "{policy:?}");
+			let open = idle.system.dialogs().count();
+			assert_eq!((idle.quit, open), (!asks, usize::from(asks)), "{policy:?}");
 		}
 	}
 }

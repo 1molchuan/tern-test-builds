@@ -84,7 +84,7 @@ impl Local {
 		match spawn
 			.cwd
 			.to_str()
-			.and_then(stencil_sys::path::legacy_windows)
+			.and_then(stencil_os::path::legacy_windows)
 		{
 			Some(dir) => command.cwd(dir),
 			None => command.cwd(spawn.cwd),

@@ -27,10 +27,9 @@ use stencil_kit::{
 	Button, ButtonHandle, Checkbox, CheckboxHandle, ColorWell, ColorWellHandle, FieldHandle,
 	Segmented, SegmentedHandle, TextField,
 };
-use stencil_platform::{Chrome, Size, WindowOptions};
 use stencil_system::{
-	DialogId, DialogResult, FileFilter, HasSystem, MessageBox, MessageKind, OpenDialog, SaveDialog,
-	System, SystemEvent,
+	DialogResult, FileFilter, HasSystem, MessageBox, MessageKind, OpenDialog, SaveDialog, System,
+	SystemEvent,
 };
 use stencil_ui::{
 	Component, Event, EventKind, Handle, HasUi, Key, NodeId, PointerButton, ScrollBlock, Sheet, Tag,
@@ -41,7 +40,7 @@ use stencil_window::{Chrome, Doc, Shared, Size, WindowOptions};
 use self::{
 	grid::GridLook,
 	model::{BRUSH_SIZES, ColorSlot, EditorModel, SWATCHES, normalize_hex, part_title},
-	thumbs::Thumbs,
+	thumbs::{Thumb, Thumbs},
 };
 use crate::{
 	pattern::{PatternPart, PresetStore, presets::export_filename},
@@ -201,8 +200,6 @@ pub struct PatternEditor {
 	model:      EditorModel,
 	/// Dialogs.
 	system:     System,
-	/// Dialogs waiting for answers.
-	pending:    Vec<(DialogId, Pending)>,
 	/// Preset thumbnails.
 	thumbs:     Thumbs,
 	/// Mounted controls.
@@ -211,8 +208,6 @@ pub struct PatternEditor {
 	rows:       Vec<PresetRow>,
 	/// The [`Data::presets_revision`] the preset list shows.
 	shown_list: Option<u64>,
-	/// What the grid shows.
-	shown_grid: Option<GridLook>,
 	/// The part the grid's label names.
 	shown_part: Option<PatternPart>,
 	/// The selection the list last scrolled to.
@@ -270,12 +265,10 @@ impl PatternEditor {
 			shared,
 			model,
 			system: System::default(),
-			pending: Vec::new(),
 			thumbs: Thumbs::new(),
 			refs,
 			rows: Vec::new(),
 			shown_list: None,
-			shown_grid: None,
 			shown_part: None,
 			shown_pick: None,
 			reveal: false,
@@ -417,7 +410,11 @@ impl PatternEditor {
 				.ui
 				.set_attr(grid, "aria-label", format!("{} paint grid", part_title(part)));
 		}
-		if self.shown_grid.as_ref() == Some(&look) {
+		if self
+			.ui
+			.painted::<GridLook>(grid)
+			.is_some_and(|shown| *shown == look)
+		{
 			return;
 		}
 		let [w, h] = look.size();
@@ -608,12 +605,16 @@ impl PatternEditor {
 
 	/// Opens the import file picker.
 	fn ask_import(&mut self) {
-		let id = self.system.open_dialog(OpenDialog {
+		let dialog = OpenDialog {
 			title: Some("Import preset".to_owned()),
 			filters: vec![json_filter()],
 			..OpenDialog::default()
-		});
-		self.pending.push((id, Pending::Import));
+		};
+		self
+			.system
+			.open_dialog_then(dialog, |editor: &mut Self, result| {
+				editor.answered(Pending::Import, &result);
+			});
 	}
 
 	/// Imports the presets in the file at `path` and applies the first.
@@ -673,21 +674,22 @@ impl PatternEditor {
 		let name = preset.name.clone();
 		drop(data);
 		let contents: Arc<[u8]> = Arc::from(json.into_bytes());
-		let id = self.system.save_file(
-			SaveDialog {
-				title: Some("Export preset".to_owned()),
-				name: Some(export_filename(&name)),
-				filters: vec![json_filter()],
-				..SaveDialog::default()
-			},
-			contents,
-		);
-		self.pending.push((id, Pending::Export(name)));
+		let dialog = SaveDialog {
+			title: Some("Export preset".to_owned()),
+			name: Some(export_filename(&name)),
+			filters: vec![json_filter()],
+			..SaveDialog::default()
+		};
+		self
+			.system
+			.save_file_then(dialog, contents, move |editor: &mut Self, result| {
+				editor.answered(Pending::Export(name), &result);
+			});
 	}
 
 	/// Asks an OK / Cancel question; OK runs `confirm`.
 	fn confirm(&mut self, message: String, confirm: Confirm) {
-		let id = self.system.message_box(MessageBox {
+		let question = MessageBox {
 			kind: MessageKind::None,
 			title: Some(TITLE.to_owned()),
 			message,
@@ -695,19 +697,27 @@ impl PatternEditor {
 			default: 0,
 			cancel: Some(1),
 			..MessageBox::default()
-		});
-		self.pending.push((id, Pending::Confirm(confirm)));
+		};
+		self
+			.system
+			.message_box_then(question, move |editor: &mut Self, result| {
+				editor.answered(Pending::Confirm(confirm), &result);
+			});
 	}
 
 	/// Shows an error alert.
 	fn alert(&mut self, message: &str) {
-		let id = self.system.message_box(MessageBox {
+		let alert = MessageBox {
 			kind: MessageKind::Warning,
 			title: Some(TITLE.to_owned()),
 			message: message.to_owned(),
 			..MessageBox::default()
-		});
-		self.pending.push((id, Pending::Alert));
+		};
+		self
+			.system
+			.message_box_then(alert, |editor: &mut Self, result| {
+				editor.answered(Pending::Alert, &result);
+			});
 	}
 
 	/// Acts on a dialog's answer.
@@ -1093,12 +1103,6 @@ impl HasSystem for PatternEditor {
 
 	fn system_event(&mut self, event: &SystemEvent) {
 		match event {
-			SystemEvent::Dialog { id, result } => {
-				if let Some(index) = self.pending.iter().position(|(pending, _)| pending == id) {
-					let (_, pending) = self.pending.remove(index);
-					self.answered(pending, result);
-				}
-			},
 			SystemEvent::Failed { call, error } => {
 				tracing::warn!(?call, %error, "a system call failed");
 				self.model.status = error.to_string();

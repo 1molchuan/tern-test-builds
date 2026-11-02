@@ -922,20 +922,15 @@ pub(super) fn glide<R>(
 	let Some(root) = app.stage.board(id).map(|v| v.root) else {
 		return change(app);
 	};
-	// Window px to the board's own (it carries the font size's zoom).
-	let z = app.ui.current_zoom(root);
-	let scale = |r: Rect| Rect { x: r.x / z, y: r.y / z, w: r.w / z, h: r.h / z };
-	for &(card, from) in before {
-		let Some(node) = app
-			.stage
-			.board(id)
-			.and_then(|v| v.cards.get(&card))
-			.map(|n| n.root)
-		else {
-			continue;
-		};
-		let to = app.ui.rect(node);
-		let timing = motion::timing(GLIDE_MS, motion::OUT, Fill::None);
-		motion::flip(&mut app.ui, node, scale(from), scale(to), 1.0, timing);
-	}
+	let cards = move |app: &Tern| -> Vec<(CardId, NodeId)> {
+		app.stage.board(id).map_or_default(|v| {
+			v.cards
+				.iter()
+				.filter(|&(c, _)| only.is_none_or(|o| o == *c))
+				.map(|(&c, n)| (c, n.root))
+				.collect()
+		})
+	};
+	let timing = motion::timing(GLIDE_MS, motion::OUT, Fill::None);
+	motion::flip_children(app, root, cards, change, timing)
 }

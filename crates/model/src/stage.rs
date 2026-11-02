@@ -367,10 +367,10 @@ impl State {
 	/// document time while the clock is pinned (headless).
 	fn time(&mut self, now: f64) -> f64 {
 		let epoch = *self.epoch.get_or_insert_with(|| {
-			if WALL_CLOCK.load(Ordering::Relaxed) {
-				jiff::Timestamp::now().as_duration().as_secs_f64() - now / 1000.0
-			} else {
+			if stencil_ui::clock::pinned().is_some() {
 				EPOCH
+			} else {
+				stencil_ui::clock::now().as_duration().as_secs_f64() - now / 1000.0
 			}
 		});
 		epoch + now / 1000.0
@@ -1428,6 +1428,7 @@ mod tests {
 	/// A stage running the VRML scene `body`, one frame drawn at time 0, on
 	/// the clock the headless harness pins (VRML time from [`EPOCH`]).
 	fn open(body: &str) -> (App, ModelStage, NodeId) {
+		stencil_ui::clock::pin(jiff::Timestamp::constant(1_790_510_400, 0), 7);
 		let mut app = App { ui: Ui::new() };
 		app.ui.set_viewport(800.0, 600.0, 1.0);
 		let root = app.ui.body();

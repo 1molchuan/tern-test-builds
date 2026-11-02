@@ -18,7 +18,6 @@ use std::path::{Path, PathBuf};
 
 use stencil_db::sqlite::{
 	conn::default_alias,
-	ident::ObjectId,
 	ops::{Op, Reply, Ticket},
 };
 #[cfg(not(target_arch = "wasm32"))]
@@ -27,12 +26,12 @@ use stencil_kit::{
 	Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, FieldHandle, MenuItem, TextField,
 	ToastLevel, form,
 };
-use stencil_system::{DialogId, DialogResult, FileFilter, MessageBox, MessageKind};
+use stencil_system::{DialogResult, FileFilter, MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, ui};
 use stencil_window::grammar::{Grammar, OnOff};
 
-use super::{AreaAsk, Reload, SqliteView, execute, project, structure};
+use super::{Reload, SqliteView, execute, project, structure};
 use crate::{
 	session::{Pane, file::FileRef, hosts, sqlite::Target},
 	settings::sqlite::DropSettings,
@@ -115,33 +114,15 @@ impl Tools {
 	}
 }
 
-/// What a native dialog the structure, tools or project opened asks.
-pub enum Asked {
-	/// Delete this object (button 0).
-	Delete(structure::Kind, ObjectId),
-	/// Write changes and detach this database (button 0).
-	Detach(String),
-	/// Saving pragmas commits the pending changes (button 0 goes on).
-	CommitPragmas,
-}
-
-/// Routes native dialog `dialog`'s answer back to [`answer`].
-pub fn track(app: &mut Tern, dialog: DialogId, id: u64, asked: Asked) {
-	super::track(app, dialog, id, AreaAsk::Tools(asked));
-}
-
-/// A native dialog the structure, tools or project opened was answered.
-pub fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
-	let button = match result {
-		DialogResult::Message { button, .. } => Some(*button),
-		_ => None,
-	};
-	match asked {
-		Asked::Delete(kind, oid) if button == Some(0) => structure::drop_object(app, id, kind, &oid),
-		Asked::Detach(alias) if button == Some(0) => detach_now(app, id, &alias),
-		Asked::CommitPragmas if button == Some(0) => super::pragmas::save_now(app, id),
-		_ => {},
-	}
+/// Opens the structure's, tools' or project's confirmation `message`;
+/// its button 0 runs `then` (deleting an object, detaching a database,
+/// committing pending changes before saving pragmas).
+pub fn confirm(app: &mut Tern, message: MessageBox, then: impl FnOnce(&mut Tern) + 'static) {
+	super::message_box_then(app, message, move |app, result| {
+		if matches!(result, DialogResult::Message { button: 0, .. }) {
+			then(app);
+		}
+	});
 }
 
 /// Sends `op` (answered with [`Reply::Landed`]) to block `view`'s engine.
@@ -666,7 +647,7 @@ pub fn detach(app: &mut Tern, id: u64, alias: &str) {
 		detach_now(app, id, alias);
 		return;
 	}
-	let dialog = app.system.message_box(MessageBox {
+	let message = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(format!("Detach {alias}?")),
 		message:  format!("Detach the database attached as “{alias}”?"),
@@ -677,8 +658,9 @@ pub fn detach(app: &mut Tern, id: u64, alias: &str) {
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
-	});
-	track(app, dialog, id, Asked::Detach(alias.to_owned()));
+	};
+	let alias = alias.to_owned();
+	confirm(app, message, move |app| detach_now(app, id, &alias));
 }
 
 /// Detaches `alias` (DB4S `DETACH "alias";`).

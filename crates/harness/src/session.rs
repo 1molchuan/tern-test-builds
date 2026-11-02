@@ -8,6 +8,9 @@
 //! document, like a real display. Background work (worker threads waking the
 //! app) is applied between frames; commands that wait for it
 //! ([`Settle::Until`]) let virtual time follow the wall clock meanwhile.
+//! Before the app boots, the session pins the process's wall clock and random
+//! seed ([`stencil_ui::clock::pin`]: [`PINNED_NOW`], [`PINNED_SEED`]), so
+//! every run sees the same dates and randomness.
 //! Input commands synthesize the events Playwright sends; gestures (`pinch`,
 //! `rotate`, `smart-magnify`, `swipe`, `force-click`, `touch`) send the
 //! platform events a host would, through the window driver's translation,
@@ -350,6 +353,8 @@ impl<A: Harness> Session<A> {
 		let cwd = std::env::current_dir().unwrap_or_default();
 		let opens = stencil_window::opens(launch.urls, launch.files, &cwd);
 		let args = launch.args;
+		// Before boot: apps read the clock and seed while booting.
+		stencil_ui::clock::pin(PINNED_NOW, PINNED_SEED);
 		let app = A::boot(&args, Mode::Headless)?;
 		let (wake, wakes) = flume::bounded(1);
 		let window = A::window();

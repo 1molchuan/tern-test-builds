@@ -1167,7 +1167,18 @@ impl<'a> Emitter<'a> {
 			// Nothing of its own to paint.
 			return;
 		}
-		let cull = self.cull && extended == 0 && !affected && cullable(doc, node, n);
+		let mut cull = self.cull && extended == 0 && !affected && cullable(doc, node, n);
+		let border = gfx::Rect::new(origin[0], origin[1], n.layout.width, n.layout.height);
+		// Painted content's ink, asked only while culling applies: `None`
+		// draws anywhere and keeps the box from being culled.
+		let ink = match painted {
+			Some(p) if cull => {
+				let ink = p.value.try_borrow().ok().and_then(|v| v.ink(border));
+				cull = ink.is_some();
+				ink
+			},
+			_ => None,
+		};
 		let clips = view;
 		let view = view.filter(|_| cull);
 		// Whether the box's decorations and outline may show.
@@ -1250,8 +1261,12 @@ impl<'a> Emitter<'a> {
 			if extended != 0 {
 				crate::extension::paint(&mut cx, extended);
 			}
-			if let Some(painter) = painter {
-				painter(&mut cx);
+			if draws {
+				if let Some(mut p) = painted.and_then(|p| p.value.try_borrow_mut().ok()) {
+					p.paint(&mut cx);
+				}
+				// The keys this paint did not ask for go.
+				self.retained.painted(node, self.frame);
 			}
 			let wake = wake.get();
 			self.wakes.retain(|&(n, _)| n != node);
@@ -1424,6 +1439,14 @@ fn measure_flow(doc: &Document, node: NodeId, n: &Node) -> Option<[f32; 2]> {
 		return None;
 	}
 	let l = &n.layout;
+	// Painted content reaches as far as its ink, anywhere without one.
+	let ink = match n.painted.as_deref() {
+		Some(p) => {
+			let border = gfx::Rect::new(0.0, 0.0, l.width, l.height);
+			Some(p.value.try_borrow().ok().and_then(|v| v.ink(border))?)
+		},
+		None => None,
+	};
 	let mut out = if look.spill == u32::MAX {
 		[f32::NEG_INFINITY, f32::INFINITY]
 	} else {

@@ -70,7 +70,7 @@ use stencil_ui::{Component, Event, FieldBehavior, Key, NodeId, Ui, css::Length, 
 use stencil_window::grammar::{Arg, Grammar, OnOff};
 
 use self::hex::HexEditor;
-use super::{AreaAsk, SqliteView};
+use super::SqliteView;
 use crate::{
 	session::{
 		Pane,
@@ -734,7 +734,7 @@ fn ask_unsaved(app: &mut Tern, id: u64, next: Next, then: Option<Then>, cancel: 
 	if cancel {
 		buttons.push(String::from("Cancel"));
 	}
-	let dialog = app.system.message_box(MessageBox {
+	let message = MessageBox {
 		kind: MessageKind::Question,
 		title: Some(String::from("Unsaved data in the cell editor")),
 		message: String::from("Unsaved data in the cell editor"),
@@ -746,8 +746,10 @@ fn ask_unsaved(app: &mut Tern, id: u64, next: Next, then: Option<Then>, cancel: 
 		default: 0,
 		cancel: cancel.then_some(2),
 		checkbox: None,
+	};
+	super::message_box_then(app, message, move |app, result| {
+		answer(app, id, Asked::Unsaved, result);
 	});
-	super::track(app, dialog, id, AreaAsk::Cell(Asked::Unsaved));
 }
 
 /// Apply in the "apply the edited data?" box: the buffer goes to the
@@ -1680,7 +1682,7 @@ fn apply_to(app: &mut Tern, id: u64, cell: CellRef) {
 					next: Next::Stay,
 					then: Vec::new(),
 				});
-				let dialog = app.system.message_box(MessageBox {
+				let message = MessageBox {
 					kind:     MessageKind::Warning,
 					title:    Some(String::from("Invalid data for this mode")),
 					message:  String::from("Invalid data for this mode"),
@@ -1692,8 +1694,10 @@ fn apply_to(app: &mut Tern, id: u64, cell: CellRef) {
 					default:  1,
 					cancel:   Some(1),
 					checkbox: None,
+				};
+				super::message_box_then(app, message, move |app, result| {
+					answer(app, id, Asked::Invalid(value), result);
 				});
-				super::track(app, dialog, id, AreaAsk::Cell(Asked::Invalid(value)));
 			} else {
 				let new = if settings.indent_compact {
 					let compact = if cv.mode == Mode::Json {
@@ -1963,7 +1967,7 @@ pub fn ask_import(app: &mut Tern, id: u64, reference: bool) {
 	} else {
 		import_filters(cv.mode)
 	};
-	let dialog = app.system.open_dialog(OpenDialog {
+	let dialog = OpenDialog {
 		title: Some(String::from(if reference {
 			"Choose a file to reference"
 		} else {
@@ -1972,8 +1976,10 @@ pub fn ask_import(app: &mut Tern, id: u64, reference: bool) {
 		button: Some(String::from(if reference { "Reference" } else { "Import" })),
 		filters,
 		..OpenDialog::default()
+	};
+	super::open_dialog_then(app, dialog, move |app, result| {
+		answer(app, id, Asked::Import { reference }, result);
 	});
-	super::track(app, dialog, id, AreaAsk::Cell(Asked::Import { reference }));
 }
 
 /// Reads `path` into the buffer (`reference`: its path as text).
@@ -2090,12 +2096,14 @@ pub fn ask_export(app: &mut Tern, id: u64, dump: bool) {
 		let Some(out) = export_bytes(app, id, dump) else {
 			return;
 		};
-		let dialog = app.system.save_file(dialog, std::sync::Arc::from(out));
-		super::track(app, dialog, id, AreaAsk::Cell(Asked::Saved));
+		super::save_file_then(app, dialog, std::sync::Arc::from(out), move |app, result| {
+			answer(app, id, Asked::Saved, result);
+		});
 		return;
 	}
-	let dialog = app.system.save_dialog(dialog);
-	super::track(app, dialog, id, AreaAsk::Cell(Asked::Export { dump }));
+	super::save_dialog_then(app, dialog, move |app, result| {
+		answer(app, id, Asked::Export { dump }, result);
+	});
 }
 
 /// What exporting block `id`'s buffer writes (`dump`: its hex dump).
@@ -2394,7 +2402,7 @@ pub fn paste(app: &mut Tern, id: u64, text: &str) -> bool {
 }
 
 /// A native dialog the sheet opened answered.
-pub fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
+fn answer(app: &mut Tern, id: u64, asked: Asked, result: DialogResult) {
 	match (asked, result) {
 		(Asked::Unsaved, DialogResult::Message { button: 0, .. }) => apply_resolving(app, id),
 		(Asked::Unsaved, DialogResult::Message { button: 1, .. }) => discard_resolving(app, id),
@@ -2419,17 +2427,16 @@ pub fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
 				take_contents(app, id, &blob.name, blob.bytes.to_vec());
 			}
 		},
-		(Asked::Export { dump }, DialogResult::Save(Some(path))) => export(app, id, path, dump),
+		(Asked::Export { dump }, DialogResult::Save(Some(path))) => export(app, id, &path, dump),
 		(Asked::Saved, DialogResult::Written(Ok(true))) => {
 			stencil_kit::toast(&mut app.ui, "Exported the cell", "");
 		},
 		(Asked::Saved, DialogResult::Written(Err(e))) => {
 			tracing::warn!(block = id, error = %e, "cell export failed");
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Couldn't export the cell", e);
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Couldn't export the cell", &e);
 		},
 		_ => {},
 	}
-	app.render();
 }
 
 /// Whether `chord` can run.

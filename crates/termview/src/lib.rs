@@ -1791,14 +1791,14 @@ impl Grid {
 		ui.set_style(self.input, InlineStyle::new().with(P::Left, x).with(P::Top, y));
 	}
 
-	/// The top of visible row `row` (px below the cells' origin).
-	fn row_top(&self, row: u16) -> f32 {
-		let frame = self.frame.borrow();
-		let h = frame.metrics.map_or_default(|m| m.h);
+	/// The top of visible row `row` (px below the cells' origin) as last
+	/// drawn into `doc`.
+	fn row_top(&self, doc: &Document, row: u16) -> f32 {
+		let cells = doc.painted::<Cells>(self.rows_el);
+		let frame = cells.as_ref().map(|cells| &cells.frame);
+		let h = frame.and_then(|f| f.metrics).map_or_default(|m| m.h);
 		frame
-			.tops
-			.get(usize::from(row))
-			.copied()
+			.and_then(|f| f.tops.get(usize::from(row)).copied())
 			.unwrap_or_else(|| f32::from(row) * h)
 	}
 

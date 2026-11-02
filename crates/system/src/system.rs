@@ -8,7 +8,11 @@
 //! [`Integration`](crate::Integration) extension; [`SystemEvent`]s are what
 //! comes back ([`HasSystem::system_event`](crate::HasSystem::system_event)).
 
-use std::path::{Path, PathBuf};
+use std::{
+	any::Any,
+	fmt,
+	path::{Path, PathBuf},
+};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{collections::VecDeque, fs, sync::Arc};
 
@@ -44,7 +48,6 @@ const PERMISSION_POLL: f64 = 2.0;
 /// `event` is not a system event.
 pub(crate) fn system_event(event: Event) -> Result<SystemEvent, Event> {
 	Ok(match event {
-		Event::Dialog { id, result } => SystemEvent::Dialog { id, result },
 		Event::NotificationClicked { id, action } => SystemEvent::NotificationClicked { id, action },
 		Event::OpenFiles(paths) => SystemEvent::OpenFiles(paths),
 		Event::OpenUrl(url) => SystemEvent::OpenUrl(url),
@@ -108,13 +111,6 @@ pub enum SystemEvent {
 		feedback: HapticFeedback,
 		/// Backend acknowledgement or explicit failure.
 		result:   Result<HapticOutcome, HostError>,
-	},
-	/// A dialog [`System`] opened closed with its answer.
-	Dialog {
-		/// The id its [`System`] call returned.
-		id:     DialogId,
-		/// The answer.
-		result: DialogResult,
 	},
 	/// A notification [`System::notify`] posted was clicked (it is gone
 	/// then).
@@ -184,14 +180,42 @@ pub enum SystemEvent {
 /// A dialog request.
 #[derive(Debug)]
 enum Dialog {
-	/// [`System::open_dialog`].
+	/// [`System::open_dialog_then`].
 	Open(OpenDialog),
-	/// [`System::save_dialog`].
+	/// [`System::save_dialog_then`].
 	Save(SaveDialog),
-	/// [`System::save_file`].
+	/// [`System::save_file_then`].
 	SaveFile(SaveDialog, Contents),
-	/// [`System::message_box`].
+	/// [`System::message_box_then`].
 	Message(MessageBox),
+}
+
+/// What runs with a dialog's answer: the app's document value, downcast to
+/// the type the `*_then` call named, and the result.
+pub(crate) struct Then(Box<dyn FnOnce(&mut dyn Any, DialogResult)>);
+
+impl Then {
+	/// Wraps `then` for documents of type `A`.
+	fn new<A: 'static>(then: impl FnOnce(&mut A, DialogResult) + 'static) -> Self {
+		Self(Box::new(move |doc: &mut dyn Any, result| match doc.downcast_mut::<A>() {
+			Some(app) => then(app, result),
+			None => tracing::error!(
+				document = std::any::type_name::<A>(),
+				"a dialog continuation was named for another document type; dropped"
+			),
+		}))
+	}
+
+	/// Runs it on `doc` with `result`.
+	pub(crate) fn run(self, doc: &mut dyn Any, result: DialogResult) {
+		(self.0)(doc, result);
+	}
+}
+
+impl fmt::Debug for Then {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str("Then")
+	}
 }
 
 /// A one-shot request waiting for the next push.
@@ -332,14 +356,15 @@ struct State {
 /// [`HasSystem::system`](crate::HasSystem::system)) and calls it from any
 /// handler, without a [`Host`]: drivers push requests to the host after every
 /// event, wake and frame (set-state calls such as [`System::set_badge`] only
-/// when the state changed), and the answers
-/// arrive at [`HasSystem::system_event`](crate::HasSystem::system_event):
-/// dialog results under the id the call returned, share outcomes, registration
-/// results, global input, and the failures of shell calls, notifications,
-/// shares, registrations, global shortcuts, sounds, permission settings and the
-/// login item as [`SystemEvent::Failed`]. Windows read the permissions and
-/// the login item when they attach, when they gain focus and, while a
-/// permission asked for is not granted, every 2 s.
+/// when the state changed). A dialog's answer runs the continuation its
+/// `*_then` call gave; the other answers arrive at
+/// [`HasSystem::system_event`](crate::HasSystem::system_event): share
+/// outcomes, registration results, global input, and the failures of shell
+/// calls, notifications, shares, registrations, global shortcuts, sounds,
+/// permission settings and the login item as [`SystemEvent::Failed`].
+/// Windows read the permissions and the login item when they attach, when
+/// they gain focus and, while a permission asked for is not granted, every
+/// 2 s.
 ///
 /// Headless sessions record every request (the `system` control command)
 /// and answer them through scenario commands (`dialog open /a`, `dialog
@@ -379,6 +404,8 @@ pub struct System {
 	pending:           Vec<(DialogId, Dialog)>,
 	/// Host dialog ids of the shown dialogs and their runtime ids.
 	host_dialogs:      Vec<(platform::DialogId, DialogId)>,
+	/// What runs with each `*_then` dialog's answer, by runtime id.
+	thens:             Vec<(DialogId, Then)>,
 	/// Posted notifications (not clicked or removed).
 	posted:            Vec<Notification>,
 	/// Recent documents added, oldest first (since the last clear).
@@ -422,13 +449,14 @@ impl System {
 		self.log.push_back(entry);
 	}
 
-	/// Queues dialog `dialog` under a fresh id.
-	fn dialog(&mut self, dialog: Dialog) -> DialogId {
+	/// Queues dialog `dialog` under a fresh id whose answer runs `then`.
+	fn dialog(&mut self, dialog: Dialog, then: Then) -> DialogId {
 		self.last_dialog += 1;
 		let id = DialogId(self.last_dialog);
 		#[cfg(not(target_arch = "wasm32"))]
 		self.record(json!({ "op": "dialog", "id": id.0, "kind": dialog.kind() }));
 		self.pending.push((id, dialog));
+		self.thens.push((id, then));
 		self.queue.push(Request::Dialog(id));
 		id
 	}
@@ -440,29 +468,75 @@ impl System {
 		self.queue.push(Request::Shell(call));
 	}
 
-	/// Shows an open-file (or folder) dialog; its answer arrives as
-	/// [`SystemEvent::Dialog`] with the returned id.
-	pub fn open_dialog(&mut self, dialog: OpenDialog) -> DialogId {
-		self.dialog(Dialog::Open(dialog))
+	/// The continuation of dialog `id` (taken), if it is still open.
+	pub(crate) fn take_then(&mut self, id: DialogId) -> Option<Then> {
+		let at = self.thens.iter().position(|(d, _)| *d == id)?;
+		Some(self.thens.swap_remove(at).1)
 	}
 
-	/// Shows a save-file dialog; its answer (the chosen path) arrives as
-	/// [`SystemEvent::Dialog`] with the returned id.
-	pub fn save_dialog(&mut self, dialog: SaveDialog) -> DialogId {
-		self.dialog(Dialog::Save(dialog))
+	/// A window's answer to the dialog it showed as `shown`: forgets the
+	/// dialog and returns its continuation, `None` when this [`System`] did
+	/// not open it.
+	pub(crate) fn received_dialog(&mut self, shown: platform::DialogId) -> Option<Then> {
+		let at = self.host_dialogs.iter().position(|(h, _)| *h == shown)?;
+		let (_, id) = self.host_dialogs.remove(at);
+		self.pending.retain(|(p, _)| *p != id);
+		self.take_then(id)
+	}
+
+	/// Forgets dialog `id` as answered outside a driver
+	/// ([`answer_dialog`](crate::answer_dialog)): its continuation, if any.
+	pub(crate) fn resolve(&mut self, id: DialogId) -> Option<Then> {
+		self.pending.retain(|(p, _)| *p != id);
+		self.host_dialogs.retain(|(_, p)| *p != id);
+		self.take_then(id)
+	}
+
+	/// The dialogs opened and not answered yet, oldest first.
+	pub fn dialogs(&self) -> impl Iterator<Item = DialogId> + '_ {
+		self.pending.iter().map(|(id, _)| *id)
+	}
+
+	/// Shows an open-file (or folder) dialog; its answer runs `then` on the
+	/// document (an `A`).
+	pub fn open_dialog_then<A: 'static>(
+		&mut self,
+		dialog: OpenDialog,
+		then: impl FnOnce(&mut A, DialogResult) + 'static,
+	) -> DialogId {
+		self.dialog(Dialog::Open(dialog), Then::new(then))
+	}
+
+	/// Shows a save-file dialog; its answer (the chosen path) runs `then` on
+	/// the document (an `A`).
+	pub fn save_dialog_then<A: 'static>(
+		&mut self,
+		dialog: SaveDialog,
+		then: impl FnOnce(&mut A, DialogResult) + 'static,
+	) -> DialogId {
+		self.dialog(Dialog::Save(dialog), Then::new(then))
 	}
 
 	/// Shows a save-file dialog and writes `contents` to the chosen file (the
-	/// web's download); whether it was written arrives as
-	/// [`SystemEvent::Dialog`] with the returned id.
-	pub fn save_file(&mut self, dialog: SaveDialog, contents: Contents) -> DialogId {
-		self.dialog(Dialog::SaveFile(dialog, contents))
+	/// web's download); whether it was written runs `then` on the document
+	/// (an `A`).
+	pub fn save_file_then<A: 'static>(
+		&mut self,
+		dialog: SaveDialog,
+		contents: Contents,
+		then: impl FnOnce(&mut A, DialogResult) + 'static,
+	) -> DialogId {
+		self.dialog(Dialog::SaveFile(dialog, contents), Then::new(then))
 	}
 
-	/// Shows a message box; the chosen button arrives as
-	/// [`SystemEvent::Dialog`] with the returned id.
-	pub fn message_box(&mut self, message: MessageBox) -> DialogId {
-		self.dialog(Dialog::Message(message))
+	/// Shows a message box; the chosen button runs `then` on the document (an
+	/// `A`).
+	pub fn message_box_then<A: 'static>(
+		&mut self,
+		message: MessageBox,
+		then: impl FnOnce(&mut A, DialogResult) + 'static,
+	) -> DialogId {
+		self.dialog(Dialog::Message(message), Then::new(then))
 	}
 
 	/// Opens `url` in its default app (the browser for web URLs).
@@ -1103,31 +1177,14 @@ impl System {
 		std::mem::take(&mut self.events)
 	}
 
-	/// A system event from the host: maps a dialog's host id to its runtime
-	/// id (the event back as `Err` for dialogs this [`System`] did not open),
-	/// refreshes the display snapshot, then [`System::observe`]s it.
-	pub(crate) fn received(
-		&mut self,
-		host: &Host,
-		event: SystemEvent,
-	) -> Result<SystemEvent, SystemEvent> {
-		let event = match event {
-			SystemEvent::Dialog { id: shown, result } => {
-				let Some(at) = self.host_dialogs.iter().position(|(h, _)| *h == shown) else {
-					return Err(SystemEvent::Dialog { id: shown, result });
-				};
-				let (_, id) = self.host_dialogs.remove(at);
-				self.pending.retain(|(p, _)| *p != id);
-				SystemEvent::Dialog { id, result }
-			},
-			SystemEvent::DisplaysChanged => {
-				self.displays = host.displays();
-				SystemEvent::DisplaysChanged
-			},
-			other => other,
-		};
+	/// A system event from the host: refreshes the display snapshot, then
+	/// [`System::observe`]s it.
+	pub(crate) fn received(&mut self, host: &Host, event: SystemEvent) -> SystemEvent {
+		if let SystemEvent::DisplaysChanged = event {
+			self.displays = host.displays();
+		}
 		self.observe(&event);
-		Ok(event)
+		event
 	}
 
 	/// Keeps the snapshots, posted notifications, share UI and registration
@@ -1635,12 +1692,15 @@ fn display_json(d: &Display) -> Value {
 mod tests {
 	use super::*;
 
+	/// A dialog continuation that does nothing.
+	fn ignore(_: &mut (), _: DialogResult) {}
+
 	#[test]
 	fn live_dialog_selects_newest_showing_or_requested_id_without_consuming_it() {
 		let mut system = System::default();
-		let first = system.save_dialog(SaveDialog::default());
-		let second = system.save_dialog(SaveDialog::default());
-		let queued = system.save_dialog(SaveDialog::default());
+		let first = system.save_dialog_then(SaveDialog::default(), ignore);
+		let second = system.save_dialog_then(SaveDialog::default(), ignore);
+		let queued = system.save_dialog_then(SaveDialog::default(), ignore);
 		let hosts = [DialogId(101), DialogId(102), DialogId(103)];
 		system.host_dialogs = vec![(hosts[0], first), (hosts[1], second), (hosts[2], queued)];
 		let showing = |id| id != hosts[2];
@@ -1676,7 +1736,7 @@ mod tests {
 				.unwrap_err(),
 			none
 		);
-		let id = system.open_dialog(OpenDialog::default());
+		let id = system.open_dialog_then(OpenDialog::default(), ignore);
 		assert_eq!(
 			system
 				.live_dialog(Some(id.0), &DialogAnswer::Cancel, |_| true)
@@ -1701,13 +1761,16 @@ mod tests {
 	#[test]
 	fn live_dialog_rejects_wrong_kind_index_checkbox_and_multiple_without_dismissing() {
 		let mut system = System::default();
-		let save = system.save_dialog(SaveDialog::default());
-		let open = system.open_dialog(OpenDialog::default());
-		let message = system.message_box(MessageBox {
-			buttons: vec!["Keep".into(), "Discard".into()],
-			cancel: Some(0),
-			..MessageBox::default()
-		});
+		let save = system.save_dialog_then(SaveDialog::default(), ignore);
+		let open = system.open_dialog_then(OpenDialog::default(), ignore);
+		let message = system.message_box_then(
+			MessageBox {
+				buttons: vec!["Keep".into(), "Discard".into()],
+				cancel: Some(0),
+				..MessageBox::default()
+			},
+			ignore,
+		);
 		system.host_dialogs =
 			vec![(DialogId(101), save), (DialogId(102), open), (DialogId(103), message)];
 		for (id, answer, error) in [
@@ -1733,7 +1796,7 @@ mod tests {
 				},)
 				.is_ok()
 		);
-		let single = system.message_box(MessageBox::default());
+		let single = system.message_box_then(MessageBox::default(), ignore);
 		system.host_dialogs.push((DialogId(104), single));
 		assert!(
 			system

@@ -16,7 +16,7 @@ use stencil_files::{
 	sort,
 };
 use stencil_kit::{TREE_ROW, ToastLevel};
-use stencil_system::{DialogId, DialogResult, MessageBox, MessageKind};
+use stencil_system::{DialogResult, MessageBox, MessageKind};
 use stencil_ui::{Event, EventKind, Key, NodeId, Tag, css::Property as P};
 use stencil_window::ClipboardData;
 
@@ -37,8 +37,6 @@ pub struct OpsState {
 	copied:            Option<(hosts::HostId, Vec<PathBuf>)>,
 	/// The preview block Space opened and the file it shows.
 	quick:             Option<(FileRef, u64)>,
-	/// Message boxes waiting for an answer.
-	asks:              Vec<(DialogId, Ask)>,
 	/// A remote trash in flight: its host and items (a "no trash" failure
 	/// offers a permanent delete).
 	trashing:          Option<(hosts::HostId, Vec<PathBuf>)>,
@@ -517,7 +515,7 @@ pub fn trash_selection(app: &mut Tern) {
 		trash(app, host, paths);
 		return;
 	}
-	let id = app.system.message_box(MessageBox {
+	let message = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Move to Trash")),
 		message:  String::from("Trash files with unsaved changes?"),
@@ -526,8 +524,11 @@ pub fn trash_selection(app: &mut Tern) {
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
-	});
-	app.tree.ops.asks.push((id, Ask::TrashDirty(paths)));
+	};
+	app.system
+		.message_box_then(message, move |app: &mut Tern, result| {
+			answer(app, Ask::TrashDirty(paths), &result);
+		});
 }
 
 /// Runs the trash (a remote failure for want of a trash offers a delete).
@@ -540,7 +541,7 @@ fn trash(app: &mut Tern, host: hosts::HostId, items: Vec<PathBuf>) {
 
 /// Asks before deleting `items` permanently.
 fn confirm_delete(app: &mut Tern, items: Vec<PathBuf>) {
-	let id = app.system.message_box(MessageBox {
+	let message = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Delete")),
 		message:  String::from("Delete permanently? This can't be undone."),
@@ -549,19 +550,18 @@ fn confirm_delete(app: &mut Tern, items: Vec<PathBuf>) {
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
-	});
-	app.tree.ops.asks.push((id, Ask::Delete(items)));
+	};
+	app.system
+		.message_box_then(message, move |app: &mut Tern, result| {
+			answer(app, Ask::Delete(items), &result);
+		});
 }
 
-/// A message box answered; whether it was one of ours.
-pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
-	let Some(at) = app.tree.ops.asks.iter().position(|(d, _)| *d == id) else {
-		return false;
-	};
-	let (_, ask) = app.tree.ops.asks.remove(at);
+/// Message box `ask` answered `result`.
+fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 	let yes = matches!(result, DialogResult::Message { button: 0, .. });
 	let Some(host) = app.session.files.root().map(|r| r.key.host) else {
-		return true;
+		return;
 	};
 	match ask {
 		Ask::TrashDirty(items) if yes => trash(app, host, items),
@@ -572,7 +572,6 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 		},
 		_ => {},
 	}
-	true
 }
 
 /// ⌘C / ⌘X: the selection onto the pasteboard (local files and the paths

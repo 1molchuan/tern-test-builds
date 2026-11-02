@@ -12,7 +12,7 @@
 #[path = "common/mod.rs"]
 mod common;
 
-use std::{collections::HashMap, fmt};
+use std::fmt;
 
 use glam::DVec2;
 use serde_json::{Value, json};
@@ -27,10 +27,7 @@ use stencil_canvas::{
 };
 use stencil_harness::{CommandError, Settle, scenario::World as WorldCommand};
 use stencil_kit::Theme;
-use stencil_platform::Host;
-use stencil_system::{
-	DialogId, DialogResult, FileFilter, HasSystem, OpenDialog, SaveDialog, System, SystemEvent,
-};
+use stencil_system::{DialogResult, FileFilter, HasSystem, OpenDialog, SaveDialog, System};
 use stencil_ui::{
 	HasUi, InputEvent, Modifiers, Pencil, PencilAction, PencilGesture, Pointer, PointerButton,
 	PointerType, Preferences, ScrollPhase, Ui,
@@ -47,14 +44,6 @@ const PEN_ID: u32 = 2;
 /// A scenario pen's pressure when the command gives none.
 const PEN_PRESSURE: f32 = 0.5;
 
-/// What a pending dialog is for.
-enum Pending {
-	/// Save an export.
-	Export(Export),
-	/// Insert the picked images at a page point.
-	Image(DVec2),
-}
-
 /// A paste the object menu asked for.
 struct MenuPaste {
 	/// Where, view px (`None`: where the editor puts it).
@@ -64,22 +53,20 @@ struct MenuPaste {
 /// The app: one canvas.
 pub struct App {
 	/// The document.
-	ui:      Ui<Self>,
+	ui:     Ui<Self>,
 	/// The canvas.
-	view:    Option<CanvasView>,
+	view:   Option<CanvasView>,
 	/// Dialogs, clipboard writes.
-	system:  System,
-	/// Dialogs waiting for an answer.
-	pending: HashMap<DialogId, Pending>,
+	system: System,
 	/// The object menu asked to paste; the window reads the clipboard in
 	/// [`Doc::sync`].
-	paste:   Option<MenuPaste>,
+	paste:  Option<MenuPaste>,
 	/// Edits made (what a host would persist).
-	edits:   usize,
+	edits:  usize,
 	/// The last object menu's facts (for `state`).
-	menu:    Option<MenuFacts>,
+	menu:   Option<MenuFacts>,
 	/// The scenario pen (`pen` commands), once it came near.
-	pen:     Option<ScenarioPen>,
+	pen:    Option<ScenarioPen>,
 }
 
 /// Where the scenario pen is and what it does.
@@ -123,7 +110,7 @@ impl CanvasHost for App {
 			},
 			CanvasEvent::Paste { at } => self.paste = Some(MenuPaste { at }),
 			CanvasEvent::PickImage { at } => {
-				let id = self.system.open_dialog(OpenDialog {
+				let dialog = OpenDialog {
 					title: Some("Insert image".to_owned()),
 					multiple: true,
 					filters: vec![FileFilter {
@@ -133,8 +120,21 @@ impl CanvasHost for App {
 							.to_vec(),
 					}],
 					..OpenDialog::default()
-				});
-				self.pending.insert(id, Pending::Image(at));
+				};
+				// The picked images go in at `at`.
+				self
+					.system
+					.open_dialog_then(dialog, move |app: &mut Self, result| {
+						let DialogResult::Open { files, blobs } = result else {
+							return;
+						};
+						let bytes = blobs
+							.iter()
+							.map(|b| b.bytes.to_vec())
+							.chain(files.iter().filter_map(|f| std::fs::read(f).ok()))
+							.collect();
+						CanvasView::paste_images(app, KEY, bytes, Some(at));
+					});
 			},
 			CanvasEvent::Export(kind) => {
 				let ext = match kind {
@@ -142,7 +142,7 @@ impl CanvasHost for App {
 					Export::Svg => "svg",
 					Export::Canvas => export::EXTENSION,
 				};
-				let id = self.system.save_dialog(SaveDialog {
+				let dialog = SaveDialog {
 					title: Some("Export".to_owned()),
 					name: Some(format!("Canvas.{ext}")),
 					filters: vec![FileFilter {
@@ -150,8 +150,16 @@ impl CanvasHost for App {
 						extensions: vec![ext.to_owned()],
 					}],
 					..SaveDialog::default()
-				});
-				self.pending.insert(id, Pending::Export(kind));
+				};
+				self
+					.system
+					.save_dialog_then(dialog, move |app: &mut Self, result| {
+						if let DialogResult::Save(Some(path)) = result
+							&& let Err(e) = app.export(kind, &path)
+						{
+							tracing::warn!(%e, "export failed");
+						}
+					});
 			},
 			CanvasEvent::Focus(_) | CanvasEvent::Minimap(_) => {},
 		}
@@ -183,12 +191,12 @@ impl Doc for App {
 		if !self.view.as_ref().is_some_and(|v| v.holds_focus(&self.ui)) {
 			return false;
 		}
-		CanvasView::paste_board(self, KEY, &Board(clipboard), None, false)
+		CanvasView::paste_board(self, KEY, clipboard, None, false)
 	}
 
 	fn sync(&mut self, host: &mut Host) {
 		if let Some(MenuPaste { at }) = self.paste.take() {
-			CanvasView::paste_board(self, KEY, &Board(&*host), at, false);
+			CanvasView::paste_board(self, KEY, &*host, at, false);
 		}
 	}
 }
@@ -196,28 +204,6 @@ impl Doc for App {
 impl HasSystem for App {
 	fn system(&mut self) -> &mut System {
 		&mut self.system
-	}
-
-	fn system_event(&mut self, event: &SystemEvent) {
-		let SystemEvent::Dialog { id, result } = event else {
-			return;
-		};
-		match (self.pending.remove(id), result) {
-			(Some(Pending::Image(at)), DialogResult::Open { files, blobs }) => {
-				let bytes = blobs
-					.iter()
-					.map(|b| b.bytes.to_vec())
-					.chain(files.iter().filter_map(|f| std::fs::read(f).ok()))
-					.collect();
-				CanvasView::paste_images(self, KEY, bytes, Some(at));
-			},
-			(Some(Pending::Export(kind)), DialogResult::Save(Some(path))) => {
-				if let Err(e) = self.export(kind, path) {
-					tracing::warn!(%e, "export failed");
-				}
-			},
-			_ => {},
-		}
 	}
 }
 
@@ -320,11 +306,11 @@ impl App {
 fn options() -> WindowOptions {
 	WindowOptions {
 		title: "Canvas".into(),
-		size: stencil_platform::Size::new(1440.0, 900.0),
-		min_size: stencil_platform::Size::new(640.0, 480.0),
+		size: Size::new(1440.0, 900.0),
+		min_size: Size::new(640.0, 480.0),
 		titlebar_height: 56.0,
 		traffic_lights_x: 18.0,
-		chrome: stencil_platform::Chrome::Integrated,
+		chrome: Chrome::Integrated,
 		..Default::default()
 	}
 }
@@ -353,13 +339,7 @@ pub fn boot(_args: &[String], mode: Mode) -> Result<App, String> {
 	ui.fonts.add_private_use_fallback(SYMBOLS);
 	ui.add_compiled(&view::SHEET);
 	ui.add_sheet("canvas_app.css", "body{margin:0;overflow:hidden;background:var(--page)}");
-	let seed = match mode {
-		Mode::Headless => 7,
-		Mode::Window => std::time::SystemTime::now()
-			.duration_since(std::time::UNIX_EPOCH)
-			.map_or(7, |d| d.as_nanos() as u64),
-	};
-	let editor = Editor::new(Snapshot::default(), seed);
+	let editor = Editor::new(Snapshot::default(), stencil_ui::clock::seed());
 	let body = ui.body();
 	let view = CanvasView::mount(&mut ui, body, KEY, editor, Options { keys: true, chrome: true });
 	view.focus(&mut ui);
@@ -367,7 +347,6 @@ pub fn boot(_args: &[String], mode: Mode) -> Result<App, String> {
 		ui,
 		view: Some(view),
 		system: System::default(),
-		pending: HashMap::new(),
 		paste: None,
 		edits: 0,
 		menu: None,

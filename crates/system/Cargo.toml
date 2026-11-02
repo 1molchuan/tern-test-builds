@@ -18,7 +18,7 @@ stencil-platform = { workspace = true, features = [
 	"sound",
 ] }
 stencil-thread.workspace = true
-stencil-window.workspace = true
+stencil-window = { workspace = true, features = ["share"] }
 tracing.workspace = true
 
 [dev-dependencies]

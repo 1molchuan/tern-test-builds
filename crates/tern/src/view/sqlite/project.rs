@@ -22,7 +22,7 @@ use stencil_db::sqlite::{
 };
 use stencil_editor::Load;
 use stencil_kit::{MenuItem, ToastLevel};
-use stencil_system::{FileFilter, MessageBox, MessageKind};
+use stencil_system::{DialogResult, FileFilter, MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
 
 use super::{Reload, SqliteView, execute, structure, tools};
@@ -427,18 +427,26 @@ pub fn modified(app: &Tern, id: u64) -> bool {
 /// The close sequence's project question.
 ///
 /// DB4S "Do you want to save the
-/// changes made to the project file?": Save / Don't Save / Cancel; the
-/// caller routes the answer. `None` when the block has no project file.
-pub fn ask_close(app: &mut Tern, id: u64) -> Option<stencil_system::DialogId> {
-	let file = app
+/// changes made to the project file?": Save / Don't Save / Cancel; its
+/// answer runs `then`. Whether it asked (not when the block has no project
+/// file).
+pub fn ask_close(
+	app: &mut Tern,
+	id: u64,
+	then: impl FnOnce(&mut Tern, DialogResult) + 'static,
+) -> bool {
+	let Some(file) = app
 		.session
 		.pane(id)
 		.and_then(Pane::sqlite)
-		.and_then(|b| b.project_file.clone())?;
+		.and_then(|b| b.project_file.clone())
+	else {
+		return false;
+	};
 	let name = file
 		.file_name()
 		.map_or_default(|n| n.to_string_lossy().into_owned());
-	Some(app.system.message_box(MessageBox {
+	let message = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Save the project?")),
 		message:  format!("Do you want to save the changes made to the project file “{name}”?"),
@@ -450,7 +458,9 @@ pub fn ask_close(app: &mut Tern, id: u64) -> Option<stencil_system::DialogId> {
 		default:  0,
 		cancel:   Some(2),
 		checkbox: None,
-	}))
+	};
+	super::message_box_then(app, message, then);
+	true
 }
 
 /// Close Project: closes the block — its project and its database.

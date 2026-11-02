@@ -60,7 +60,7 @@ use stencil_ui::{Component, Event, InlineStyle, NodeId, Tag, Ui, css::Property a
 use stencil_window::grammar::{Arg, Grammar, OnOff};
 
 use self::chart::{ColumnType, Data, Options, Scene, Series, YAxis, Zoom};
-use super::{AreaAsk, SqliteView};
+use super::SqliteView;
 use crate::{
 	session::sqlite::{Area, Sheet, SqliteBlock},
 	settings::sqlite::SqliteSettings,
@@ -261,14 +261,6 @@ pub struct PlotView {
 	line:      LineStyle,
 	/// The point shape new series get.
 	shape:     PointShape,
-}
-
-/// A native dialog the sheet opened.
-pub enum Asked {
-	/// Save the plot: where.
-	Save,
-	/// The plot offered as a download (a browser tab).
-	Saved,
 }
 
 /// Mounts block `id`'s Plot sheet into `parent`.
@@ -1657,7 +1649,8 @@ pub fn ask_save(app: &mut Tern, id: u64) {
 	if cfg!(target_arch = "wasm32") {
 		render(app, id, Format::Png, move |app, bytes| match bytes {
 			Ok(bytes) => {
-				let dialog = app.system.save_file(
+				super::save_file_then(
+					app,
 					SaveDialog {
 						title: Some(String::from("Save the plot")),
 						name: Some(name),
@@ -1668,8 +1661,14 @@ pub fn ask_save(app: &mut Tern, id: u64) {
 						..SaveDialog::default()
 					},
 					std::sync::Arc::from(bytes),
+					|app, result| match result {
+						DialogResult::Written(Ok(true)) => {
+							stencil_kit::toast(&mut app.ui, "Saved the plot", "");
+						},
+						DialogResult::Written(Err(e)) => saved(app, Path::new("plot.png"), Err(e)),
+						_ => {},
+					},
 				);
-				super::track(app, dialog, id, AreaAsk::Plot(Asked::Saved));
 			},
 			Err(e) => saved(app, Path::new(&name), Err(e)),
 		});
@@ -1679,7 +1678,7 @@ pub fn ask_save(app: &mut Tern, id: u64) {
 		name:       name.to_owned(),
 		extensions: ext.iter().map(|e| (*e).to_owned()).collect(),
 	};
-	let dialog = app.system.save_dialog(SaveDialog {
+	let dialog = SaveDialog {
 		title: Some(String::from("Choose a filename to save under")),
 		button: Some(String::from("Save")),
 		name: Some(name),
@@ -1692,22 +1691,12 @@ pub fn ask_save(app: &mut Tern, id: u64) {
 			filter("All Files (*)", &["*"]),
 		],
 		..SaveDialog::default()
+	};
+	super::save_dialog_then(app, dialog, move |app, result| {
+		if let DialogResult::Save(Some(path)) = result {
+			save(app, id, path);
+		}
 	});
-	super::track(app, dialog, id, AreaAsk::Plot(Asked::Save));
-}
-
-/// A native dialog the sheet opened answered.
-pub fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
-	match (asked, result) {
-		(Asked::Save, DialogResult::Save(Some(path))) => save(app, id, path.clone()),
-		(Asked::Saved, DialogResult::Written(Ok(true))) => {
-			stencil_kit::toast(&mut app.ui, "Saved the plot", "");
-		},
-		(Asked::Saved, DialogResult::Written(Err(e))) => {
-			saved(app, Path::new("plot.png"), Err(e.clone()));
-		},
-		(Asked::Save | Asked::Saved, _) => {},
-	}
 }
 
 /// A file format the plot saves as.

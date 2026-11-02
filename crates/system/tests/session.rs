@@ -15,13 +15,13 @@ use stencil_window::{App, ClipboardData, Doc, Extensions, Mode, Service};
 /// set Dock and window state, logging its system events.
 struct Desk {
 	/// The UI.
-	ui:     Ui<Self>,
+	ui:       Ui<Self>,
 	/// Its system integration.
-	system: System,
-	/// Dialog ids its calls returned.
-	opened: Vec<platform::DialogId>,
+	system:   System,
+	/// Dialog answers its continuations took, as they arrive.
+	answered: Vec<platform::DialogResult>,
 	/// System events as they arrive.
-	events: Vec<SystemEvent>,
+	events:   Vec<SystemEvent>,
 }
 
 impl HasUi for Desk {
@@ -73,18 +73,21 @@ impl App for Desk {
 		let (open, ask, status) = (div("open"), div("ask"), div("status"));
 		ui.on(open, EventKind::Click, |desk: &mut Self, _| {
 			let dialog = platform::OpenDialog { multiple: true, ..Default::default() };
-			let id = desk.system.open_dialog(dialog);
-			desk.opened.push(id);
+			desk
+				.system
+				.open_dialog_then(dialog, |desk: &mut Self, result| desk.answered.push(result));
 		});
 		ui.on(ask, EventKind::Click, |desk: &mut Self, _| {
-			let id = desk.system.message_box(platform::MessageBox {
+			let message = platform::MessageBox {
 				message: "Discard changes?".to_owned(),
 				buttons: vec!["Keep".to_owned(), "Discard".to_owned()],
 				cancel: Some(0),
 				checkbox: Some(("Don't ask again".to_owned(), false)),
 				..Default::default()
-			});
-			desk.opened.push(id);
+			};
+			desk
+				.system
+				.message_box_then(message, |desk: &mut Self, result| desk.answered.push(result));
 		});
 		ui.on(status, EventKind::Click, |desk: &mut Self, _| {
 			desk.system.set_badge(Some("3"));
@@ -94,7 +97,7 @@ impl App for Desk {
 				.system
 				.register_global_shortcut("CmdOrCtrl+Shift+D".parse().expect("accelerator"));
 		});
-		Ok(Self { ui, system: System::default(), opened: Vec::new(), events: Vec::new() })
+		Ok(Self { ui, system: System::default(), answered: Vec::new(), events: Vec::new() })
 	}
 }
 
@@ -168,20 +171,11 @@ fn system_commands_answer_dialogs_and_show_state() {
 
 	let desk = session.app();
 	let shortcut = "CmdOrCtrl+Shift+D".parse().expect("accelerator");
-	assert_eq!(desk.events, [
-		SystemEvent::Dialog {
-			id:     desk.opened[0],
-			result: platform::DialogResult::Open {
-				files: vec!["/a".into(), "/b".into()],
-				blobs: Vec::new(),
-			},
-		},
-		SystemEvent::Dialog {
-			id:     desk.opened[1],
-			result: platform::DialogResult::Message { button: 1, checked: true },
-		},
-		SystemEvent::GlobalShortcut(shortcut),
+	assert_eq!(desk.answered, [
+		platform::DialogResult::Open { files: vec!["/a".into(), "/b".into()], blobs: Vec::new() },
+		platform::DialogResult::Message { button: 1, checked: true },
 	]);
+	assert_eq!(desk.events, [SystemEvent::GlobalShortcut(shortcut)]);
 }
 
 #[test]

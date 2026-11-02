@@ -326,29 +326,6 @@ impl Document {
 		self.nodes[node].layout.revision
 	}
 
-	/// Registers a leaf measure for [`Self::set_measure`]; apps register
-	/// each once per document.
-	pub fn register_measure(&mut self, measure: Measure) -> MeasureId {
-		self.layout.measures.push(measure);
-		let id = u32::try_from(self.layout.measures.len())
-			.ok()
-			.and_then(NonZeroU32::new)
-			.expect("fewer than 2^32 measures");
-		MeasureId(id)
-	}
-
-	/// Sizes `node` by a registered [`Measure`] whenever it lays out as a leaf
-	/// (no children in its layout, or replaced content), as replaced content
-	/// is sized by its natural size; `None` drops it. Layout caches the result
-	/// like any leaf size: call [`Self::mark_layout`] on `node` when what the
-	/// measure reads changes.
-	pub fn set_measure(&mut self, node: NodeId, measure: Option<MeasureId>) {
-		if self.nodes[node].measure != measure {
-			self.nodes[node].measure = measure;
-			self.mark_layout(node);
-		}
-	}
-
 	/// Whether layout-dependent callbacks can read real content geometry,
 	/// rather than a skipped placeholder or an element outside the render tree.
 	pub fn layout_ready(&self, node: NodeId) -> bool {

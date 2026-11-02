@@ -973,7 +973,8 @@ fn ask_save(app: &mut Tern, payload: &Payload, mime: &str, dir: &Path) {
 	let pdf = mime == mime::PDF;
 	// A remote notebook's folder is no path here.
 	let directory = Some(dir.to_owned()).filter(|d| d.is_dir());
-	let dialog = app.system.save_file(
+	let noun = if pdf { "PDF" } else { "image" };
+	app.system.save_file_then(
 		SaveDialog {
 			title: Some(String::from(if pdf { "Save PDF as" } else { "Save image as" })),
 			button: Some(String::from("Save")),

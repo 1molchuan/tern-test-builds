@@ -52,7 +52,7 @@ pub use self::{
 		ModelState, ModelVertex, ModelView, ModelWrap, Topology,
 	},
 	render::ModelNode,
-	stage::{ModelStage, Navigate, Wheel, set_wall_clock},
+	stage::{ModelStage, Navigate, Wheel},
 };
 
 /// Model fences as a [`Plugin`] (`#[app(plugins = [..])]`, after

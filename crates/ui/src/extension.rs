@@ -711,7 +711,7 @@ pub(crate) fn text_changed(doc: &mut Document, node: NodeId) {
 /// whether one did. One bitset test in documents declaring none.
 pub(crate) fn replace_text(doc: &mut Document, node: NodeId, text: &str) -> bool {
 	bits(doc.styles.declared_extensions()).any(|i| {
-		let Some(replace) = doc.extensions.slots[i].replace_text() else {
+		let Some(replace) = doc.extensions.slots.get(i).and_then(|e| e.replace_text()) else {
 			return false;
 		};
 		replace(doc, ExtensionId(i as u8), node, text)

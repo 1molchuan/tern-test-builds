@@ -91,31 +91,22 @@ fn sync(cx: &mut Synced<'_>) -> bool {
 	}
 }
 
-/// Hands `event` to `doc` through its [`System`](crate::System) (in a window,
-/// dialog answers under their runtime ids; headless, the snapshots follow it):
-/// whether it went to the document.
-///
-/// # Errors
-/// A window's answer to a dialog the document did not open comes back as
-/// the host sent it.
-fn deliver(
-	host: Option<&mut Host>,
-	doc: &mut dyn HasSystem,
-	event: SystemEvent,
-) -> Result<bool, Event> {
+/// Hands `event` to `doc`'s [`HasSystem::system_event`] through its
+/// [`System`](crate::System) (in a window it refreshes the snapshots first;
+/// headless they follow it): whether `doc` has one.
+fn deliver(host: Option<&mut Host>, doc: &mut Lent<'_>, event: SystemEvent) -> bool {
+	let Some(system) = has_system(doc) else {
+		return false;
+	};
 	let event = match host {
-		Some(host) => match doc.system().received(host, event) {
-			Ok(event) => event,
-			Err(SystemEvent::Dialog { id, result }) => return Err(Event::Dialog { id, result }),
-			Err(_) => return Ok(false),
-		},
+		Some(host) => system.system().received(host, event),
 		None => {
-			doc.system().observe(&event);
+			system.system().observe(&event);
 			event
 		},
 	};
-	doc.system_event(&event);
-	Ok(true)
+	system.system_event(&event);
+	true
 }
 
 impl<D: Doc> Extension<D> for Integration {
@@ -135,16 +126,25 @@ impl<D: Doc> Extension<D> for Integration {
 		mut doc: Lent<'_>,
 		event: Event,
 	) -> Result<bool, Event> {
-		let Some(doc) = has_system(&mut doc) else {
+		let Some(system) = has_system(&mut doc) else {
 			return Err(event);
 		};
 		// The user may have just granted a permission in System Settings.
 		if let Event::WindowFocus(true) = event {
-			doc.system().refresh();
+			system.system().refresh();
 			return Err(event);
 		}
+		// A dialog's answer runs its continuation; one the document did not
+		// open goes back as the host sent it.
+		if let Event::Dialog { id, result } = event {
+			let Some(then) = system.system().received_dialog(id) else {
+				return Err(Event::Dialog { id, result });
+			};
+			then.run(doc.any(), result);
+			return Ok(true);
+		}
 		let event = system_event(event)?;
-		deliver(host, doc, event)
+		Ok(deliver(host, &mut doc, event))
 	}
 
 	#[cfg(not(target_arch = "wasm32"))]
@@ -198,9 +198,7 @@ fn target<'a>(cx: &'a mut Synced<'_>, missing: &str) -> Result<&'a mut dyn HasSy
 #[cfg(not(target_arch = "wasm32"))]
 fn deliver_target(driver: &mut dyn Driver, event: SystemEvent) {
 	let mut cx = driver.synced();
-	if let Some(doc) = has_system(&mut cx.doc) {
-		let _ = deliver(cx.host.as_deref_mut(), doc, event);
-	}
+	deliver(cx.host.as_deref_mut(), &mut cx.doc, event);
 	driver.changed();
 }
 
@@ -229,13 +227,16 @@ fn headless(driver: &mut dyn Driver, word: Word) -> Result<Option<Json>, String>
 			deliver_target(driver, event);
 		},
 		Word::Dialog { id, answer } => {
-			let (id, result) = {
+			let id = {
 				let mut cx = driver.synced();
-				target(&mut cx, "dialog: no pending dialog")?
-					.system()
-					.answer(id, &answer)?
+				let system = target(&mut cx, "dialog: no pending dialog")?.system();
+				let (id, result) = system.answer(id, &answer)?;
+				if let Some(then) = system.take_then(id) {
+					then.run(cx.doc.any(), result);
+				}
+				id
 			};
-			deliver_target(driver, SystemEvent::Dialog { id, result });
+			driver.changed();
 			return Ok(Some(json!({ "id": id.0 })));
 		},
 		Word::NotificationClick { id, action } => {
@@ -261,11 +262,9 @@ fn headless(driver: &mut dyn Driver, word: Word) -> Result<Option<Json>, String>
 		Word::GlobalInput(input) => {
 			let mut monitoring = false;
 			driver.synced_all(&mut |mut cx| {
-				if let Some(doc) = has_system(&mut cx.doc)
-					&& doc.system().input_monitor()
-				{
+				if has_system(&mut cx.doc).is_some_and(|doc| doc.system().input_monitor()) {
 					monitoring = true;
-					let _ = deliver(None, doc, SystemEvent::GlobalInput(input));
+					deliver(None, &mut cx.doc, SystemEvent::GlobalInput(input));
 				}
 			});
 			if !monitoring {
@@ -304,9 +303,7 @@ fn headless(driver: &mut dyn Driver, word: Word) -> Result<Option<Json>, String>
 		},
 		Word::Power(power) => {
 			driver.synced_all(&mut |mut cx| {
-				if let Some(doc) = has_system(&mut cx.doc) {
-					let _ = deliver(None, doc, SystemEvent::Power(power));
-				}
+				deliver(None, &mut cx.doc, SystemEvent::Power(power));
 			});
 			driver.changed();
 		},

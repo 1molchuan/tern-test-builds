@@ -46,24 +46,26 @@ pub type GpuOpening = std::thread::JoinHandle<Result<Gpu, String>>;
 pub fn open_gpu(choice: fn() -> GpuChoice) -> std::io::Result<GpuOpening> {
 	Builder::new("stencil-gpu-open", Qos::Interactive).spawn(move || {
 		let _span = tracing::debug_span!("gpu_open").entered();
-		let choice = choice();
-		// Linux: on the display server connection the window presents to
-		// (GL binds its EGL display to it); Vulkan alone would not need it.
-		#[cfg(target_os = "linux")]
-		let gpu = match stencil_platform::gpu_display() {
-			// SAFETY: the platform's connection lives for the process.
-			Ok(stencil_platform::GpuDisplay::Wayland(display)) => unsafe {
-				Gpu::new_on_wayland(display, choice)
-			},
-			// SAFETY: as above.
-			Ok(stencil_platform::GpuDisplay::Xcb { connection, screen }) => unsafe {
-				Gpu::new_on_xcb(connection, screen, choice)
-			},
-			Err(_) => Gpu::with_choice(choice),
-		};
-		#[cfg(not(target_os = "linux"))]
-		let gpu = Gpu::with_choice(choice);
-		let gpu = gpu.map_err(|err| err.to_string());
+		let options = crate::gpu_options(choice()).map_err(|err| err.to_string());
+		let gpu = options.and_then(|options| {
+			// Linux: on the display server connection the window presents to
+			// (GL binds its EGL display to it); Vulkan alone would not need it.
+			#[cfg(target_os = "linux")]
+			let gpu = match stencil_platform::gpu_display() {
+				// SAFETY: the platform's connection lives for the process.
+				Ok(stencil_platform::GpuDisplay::Wayland(display)) => unsafe {
+					Gpu::new_on_wayland(display, options)
+				},
+				// SAFETY: as above.
+				Ok(stencil_platform::GpuDisplay::Xcb { connection, screen }) => unsafe {
+					Gpu::new_on_xcb(connection, screen, options)
+				},
+				Err(_) => Gpu::with_options(options),
+			};
+			#[cfg(not(target_os = "linux"))]
+			let gpu = Gpu::with_options(options);
+			gpu.map_err(|err| err.to_string())
+		});
 		crate::perf::launch_mark("gpu");
 		gpu
 	})

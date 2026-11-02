@@ -48,18 +48,17 @@ pub(super) fn block_height<A: 'static>(block: &Block<'_>, streaming: bool) -> f3
 				+ 16.0
 		},
 		Block::Table { rows, .. } => TABLE_HEAD + rows.len() as f32 * TABLE_LINE + 26.0,
-		Block::Code { text, .. } => code_height(text),
+		Block::Code { lang, text, closed } => {
+			let fence = EmbedFence { index: None, lang, source: text, partial: streaming && !closed };
+			embed::<A>(lang)
+				.and_then(|e| (e.height)(&fence))
+				.map_or_else(|| code_height(text), |h| CODE_HEAD + h + 24.0)
+		},
 		Block::Mermaid { source, .. } => code_height(source),
 		Block::Svg { source, .. } => {
 			CODE_HEAD
 				+ stencil_diagram_view::figure::root_size(source).map_or_default(|[_, h]| h)
 				+ 24.0
-		},
-		Block::Model { lang, source, closed } => {
-			let fence = EmbedFence { index: None, lang, source, partial: streaming && !closed };
-			embed::<A>(lang)
-				.and_then(|e| (e.height)(&fence))
-				.map_or_else(|| code_height(source), |h| CODE_HEAD + h + 24.0)
 		},
 		Block::Quote(blocks) | Block::Callout { blocks, .. } => {
 			blocks

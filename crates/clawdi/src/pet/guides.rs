@@ -7,7 +7,8 @@
 //! both are granted. The permissions are Tern's: the pet runs in its
 //! process.
 
-use stencil_system::{DialogResult, Permission, SystemEvent};
+#[cfg(target_os = "macos")]
+use stencil_system::{DialogResult, Permission};
 
 use super::Pet;
 
@@ -51,19 +52,16 @@ impl Pet {
 			.find(|p| self.system.permission(*p) == Some(false));
 		if let Some(permission) = missing {
 			self.system.request_permission(permission);
-			self.guide = Some(self.system.message_box(accessibility_guide()));
-		}
-	}
-
-	/// The guide's answer opens the settings pane its button names.
-	pub(super) fn handle_system_event(&mut self, event: &SystemEvent) {
-		if let SystemEvent::Dialog { id, result: DialogResult::Message { button, .. } } = event
-			&& self.guide == Some(*id)
-		{
-			self.guide = None;
-			if let Some(permission) = guide_pane(*button) {
-				self.system.open_permission_settings(permission);
-			}
+			// The guide's answer opens the settings pane its button names.
+			self
+				.system
+				.message_box_then(accessibility_guide(), |pet: &mut Self, result| {
+					if let DialogResult::Message { button, .. } = result
+						&& let Some(permission) = guide_pane(button)
+					{
+						pet.system.open_permission_settings(permission);
+					}
+				});
 		}
 	}
 }

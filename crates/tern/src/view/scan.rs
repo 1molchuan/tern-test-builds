@@ -378,9 +378,11 @@ fn mounted(app: &mut Tern) -> Nodes {
 
 /// The preview's painter: the latest frame covering the content box (the
 /// sheet rounds its corners).
-fn painter(shown: Rc<RefCell<Option<ImageKey>>>) -> Painter {
-	Rc::new(move |cx: &mut PaintCx<'_>| {
-		let Some(image) = shown.borrow().and_then(|key| cx.image(key)) else {
+struct Feed(Option<ImageKey>);
+
+impl Painted for Feed {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let Some(image) = self.0.and_then(|key| cx.image(key)) else {
 			return;
 		};
 		let side = cx.content.w.max(cx.content.h);

@@ -16,23 +16,14 @@
 //! [`Session::resume_daemon`]: crate::session::Session::resume_daemon
 
 use stencil_kit::ToastLevel;
-use stencil_system::{DialogId, DialogResult, MessageBox, MessageKind};
+use stencil_system::{DialogResult, MessageBox, MessageKind};
 
 use super::Tern;
 use crate::firstrun::{self, Relocation};
 
-/// The open question: its dialog and the bundle it would move.
-#[derive(Debug)]
-pub struct Asked {
-	/// The dialog.
-	dialog: DialogId,
-	/// What Move moves.
-	from:   Relocation,
-}
-
 /// Asks whether to move `from` to Applications (boot, the daemon deferred).
 pub fn ask(app: &mut Tern, from: Relocation) {
-	let dialog = app.system.message_box(MessageBox {
+	let question = MessageBox {
 		kind:     MessageKind::Question,
 		title:    None,
 		message:  String::from("Move Tern to Applications?"),
@@ -41,15 +32,13 @@ pub fn ask(app: &mut Tern, from: Relocation) {
 		default:  0,
 		cancel:   Some(1),
 		checkbox: Some((String::from("Don't ask again"), false)),
-	});
-	app.relocate = Some(Asked { dialog, from });
+	};
+	app.system
+		.message_box_then(question, move |app: &mut Tern, result| answer(app, &from, &result));
 }
 
-/// A dialog [`ask`] opened answered; whether it was ours.
-pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
-	let Some(asked) = app.relocate.take_if(|asked| asked.dialog == id) else {
-		return false;
-	};
+/// The question [`ask`] asked about `from` answered `result`.
+fn answer(app: &mut Tern, from: &Relocation, result: &DialogResult) {
 	let (button, checked) = match result {
 		DialogResult::Message { button, checked } => (Some(*button), *checked),
 		_ => (None, false),
@@ -60,12 +49,12 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 	}
 	if button == Some(0) {
 		let _span = tracing::debug_span!("app_relocate").entered();
-		match asked.from.run().and_then(|dest| firstrun::open(&dest)) {
+		match from.run().and_then(|dest| firstrun::open(&dest)) {
 			Ok(()) => {
 				tracing::info!("application relocated");
 				app.quit = true;
 				app.render();
-				return true;
+				return;
 			},
 			Err(message) => {
 				tracing::warn!(error = %message, "cannot relocate application");
@@ -80,5 +69,4 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 	}
 	app.session.resume_daemon();
 	app.render();
-	true
 }

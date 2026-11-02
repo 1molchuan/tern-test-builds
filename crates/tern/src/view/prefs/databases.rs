@@ -19,7 +19,7 @@ use stencil_kit::{
 		self as kit, Get, Set, Steps, actions, row, section, segmented, stack, stepper, switch, text,
 	},
 };
-use stencil_system::{DialogId, DialogResult, FileFilter, OpenDialog, Pick};
+use stencil_system::{DialogResult, FileFilter, OpenDialog, Pick};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, InlineStyle, NodeId, css::Property as P, ui};
 
@@ -45,7 +45,7 @@ const FONT: Steps = Steps { min: 6, max: 40, step: 1, unit: "pt", zero: None };
 
 /// What a pending open dialog picks for the page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Picking {
+enum Picking {
 	/// The default location's folder.
 	Folder,
 	/// Extension libraries to add.
@@ -200,12 +200,15 @@ fn folder(app: &mut Tern, sec: NodeId) {
 			let directory = Some(app.session.settings.sqlite.location_dir.clone())
 				.filter(|d| !d.is_empty())
 				.map(Into::into);
-			let id = app.system.open_dialog(OpenDialog {
+			let dialog = OpenDialog {
 				title: Some(String::from("Default location")),
 				button: Some(String::from("Choose")),
 				directory,
 				pick: Pick::Directories,
 				..OpenDialog::default()
+			};
+			app.system.open_dialog_then(dialog, |app: &mut Tern, result| {
+				picked(app, Picking::Folder, &result);
 			});
 		}}><i:folder-open/>"Choose…"</button>
 	);
@@ -710,7 +713,7 @@ fn extensions(app: &mut Tern) {
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
 		<button class="btn sm" on:click={|app: &mut Tern, _| {
-			let id = app.system.open_dialog(OpenDialog {
+			let dialog = OpenDialog {
 				title: Some(String::from("Add extensions")),
 				button: Some(String::from("Add")),
 				multiple: true,
@@ -719,6 +722,9 @@ fn extensions(app: &mut Tern) {
 					extensions: ["dylib", "so", "dll"].map(String::from).to_vec(),
 				}],
 				..OpenDialog::default()
+			};
+			app.system.open_dialog_then(dialog, |app: &mut Tern, result| {
+				picked(app, Picking::Extensions, &result);
 			});
 		}}><i:plus/>"Add…"</button>
 	);
@@ -762,10 +768,10 @@ fn extensions(app: &mut Tern) {
 /// The open dialog picking `picking` answered `result`.
 fn picked(app: &mut Tern, picking: Picking, result: &DialogResult) {
 	let DialogResult::Open { files, .. } = result else {
-		return true;
+		return;
 	};
 	if files.is_empty() {
-		return true;
+		return;
 	}
 	let sqlite = &mut app.session.settings.sqlite;
 	match picking {
@@ -785,7 +791,6 @@ fn picked(app: &mut Tern, picking: Picking, result: &DialogResult) {
 	}
 	kit::refresh(app);
 	kit::save(app);
-	true
 }
 
 /// A font size stepper's value as points.

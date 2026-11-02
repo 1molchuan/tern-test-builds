@@ -10,7 +10,7 @@
 
 use std::path::PathBuf;
 
-use stencil_system::{DialogId, DialogResult, FileFilter, OpenDialog, SaveDialog};
+use stencil_system::{DialogResult, FileFilter, OpenDialog, SaveDialog};
 
 use super::Tern;
 use crate::session::{
@@ -63,10 +63,6 @@ pub enum PathKind {
 /// was dismissed.
 pub type PathReply = Box<dyn FnOnce(&mut Tern, Option<FileRef>)>;
 
-/// The native dialogs asked through [`ask`], waiting for answers.
-#[derive(Default)]
-pub struct Asks(Vec<(DialogId, HostId, PathReply)>);
-
 /// Asks for a path on `ask.host`: the system's dialog on this machine, the
 /// picker over the host's files elsewhere. `reply` takes the answer.
 pub fn ask(app: &mut Tern, ask: PathAsk, reply: PathReply) {
@@ -76,32 +72,49 @@ pub fn ask(app: &mut Tern, ask: PathAsk, reply: PathReply) {
 	}
 	let PathAsk { host, dir, title, kind, button, filters: named } = ask;
 	let or_named = |derived: Vec<FileFilter>| if named.is_empty() { derived } else { named };
-	let dialog = match kind {
-		PathKind::Open { exts } => app.system.open_dialog(OpenDialog {
-			title: Some(title),
-			directory: dir,
-			button,
-			filters: or_named(filters(&exts, true)),
-			..OpenDialog::default()
-		}),
-		PathKind::Save { name, exts } => app.system.save_dialog(SaveDialog {
-			title: Some(title),
-			directory: dir,
-			button,
-			name: Some(name),
-			filters: or_named(filters(&exts, false)),
-			..SaveDialog::default()
-		}),
-		PathKind::File => app.system.open_dialog(OpenDialog {
-			title: Some(title),
-			directory: dir,
-			button,
-			show_hidden: true,
-			filters: or_named(Vec::new()),
-			..OpenDialog::default()
-		}),
+	// The reply takes the chosen path on the asked host.
+	let then = move |app: &mut Tern, result: DialogResult| {
+		let path = match result {
+			DialogResult::Open { files, .. } => files.into_iter().next(),
+			DialogResult::Save(path) => path,
+			DialogResult::Written(_) | DialogResult::Message { .. } | DialogResult::Unshown => None,
+		};
+		reply(app, path.map(|path| FileRef { host, path }));
 	};
-	app.path_asks.0.push((dialog, host, reply));
+	match kind {
+		PathKind::Open { exts } => app.system.open_dialog_then(
+			OpenDialog {
+				title: Some(title),
+				directory: dir,
+				button,
+				filters: or_named(filters(&exts, true)),
+				..OpenDialog::default()
+			},
+			then,
+		),
+		PathKind::Save { name, exts } => app.system.save_dialog_then(
+			SaveDialog {
+				title: Some(title),
+				directory: dir,
+				button,
+				name: Some(name),
+				filters: or_named(filters(&exts, false)),
+				..SaveDialog::default()
+			},
+			then,
+		),
+		PathKind::File => app.system.open_dialog_then(
+			OpenDialog {
+				title: Some(title),
+				directory: dir,
+				button,
+				show_hidden: true,
+				filters: or_named(Vec::new()),
+				..OpenDialog::default()
+			},
+			then,
+		),
+	};
 }
 
 /// The dialog's file types for `exts` (none for any file), with `all` an
@@ -123,22 +136,6 @@ fn filters(exts: &[String], all: bool) -> Vec<FileFilter> {
 		});
 	}
 	out
-}
-
-/// A native dialog answered; whether it was one [`ask`] opened, whose
-/// reply then takes the chosen path.
-pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
-	let Some(at) = app.path_asks.0.iter().position(|(d, ..)| *d == id) else {
-		return false;
-	};
-	let (_, host, reply) = app.path_asks.0.remove(at);
-	let path = match result {
-		DialogResult::Open { files, .. } => files.first().cloned(),
-		DialogResult::Save(path) => path.clone(),
-		DialogResult::Written(_) | DialogResult::Message { .. } | DialogResult::Unshown => None,
-	};
-	reply(app, path.map(|path| FileRef { host, path }));
-	true
 }
 
 #[cfg(test)]

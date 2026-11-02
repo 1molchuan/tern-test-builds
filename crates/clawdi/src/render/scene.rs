@@ -130,9 +130,15 @@ impl PoseLibrary {
 	/// A library of `poses`; one must be the idle pose.
 	pub fn new(components: PoseComponents, poses: Vec<Pose>) -> Result<Self, PoseLibraryError> {
 		let component_paths = ComponentPaths {
-			ear_left:  parse_path(&components.ear_left_path_d)?.map(gfx::Path::new),
-			ear_right: parse_path(&components.ear_right_path_d)?.map(gfx::Path::new),
-			tail:      parse_path(&components.tail_path_d)?.map(gfx::Path::new),
+			ear_left:  parse_path(&components.ear_left_path_d)?
+				.as_ref()
+				.and_then(retain),
+			ear_right: parse_path(&components.ear_right_path_d)?
+				.as_ref()
+				.and_then(retain),
+			tail:      parse_path(&components.tail_path_d)?
+				.as_ref()
+				.and_then(retain),
 		};
 		let poses: HashMap<String, Pose> = poses
 			.into_iter()
@@ -255,7 +261,7 @@ impl Clip {
 		}
 		let fixed = fixed.finish();
 		let retained = if strips.is_empty() {
-			fixed.clone().map(gfx::Path::new)
+			fixed.as_ref().and_then(retain)
 		} else {
 			None
 		};
@@ -544,7 +550,8 @@ impl SceneNode {
 			"rect" => node.rect(false).and_then(RectGeometry::path),
 			_ => None,
 		}
-		.map(gfx::Path::new);
+		.as_ref()
+		.and_then(retain);
 		node
 	}
 

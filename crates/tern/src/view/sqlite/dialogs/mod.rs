@@ -43,7 +43,7 @@ use stencil_ui::{
 };
 use stencil_window::grammar::{self, Arg, Grammar};
 
-use super::{AreaAsk, SqliteView};
+use super::SqliteView;
 use crate::{
 	session::{Pane, sqlite::SqliteBlock},
 	settings::sqlite::SqliteSettings,
@@ -731,10 +731,10 @@ fn deliver(
 		let name = path
 			.file_name()
 			.map_or_else(|| String::from("export"), |n| n.to_string_lossy().into_owned());
-		let dialog = app
-			.system
-			.save_file(SaveDialog { name: Some(name), ..SaveDialog::default() }, Arc::from(bytes));
-		super::track(app, dialog, id, AreaAsk::Dialogs(Asked::Saved));
+		let dialog = SaveDialog { name: Some(name), ..SaveDialog::default() };
+		super::save_file_then(app, dialog, Arc::from(bytes), move |app, result| {
+			answer(app, id, Asked::Saved, &result);
+		});
 	}
 	Ok(rows)
 }
@@ -745,8 +745,7 @@ fn ask_open(app: &mut Tern, id: u64, mut dialog: OpenDialog, asked: Asked) {
 	if dialog.directory.is_none() {
 		dialog.directory = super::dialog_dir(app);
 	}
-	let d = app.system.open_dialog(dialog);
-	super::track(app, d, id, AreaAsk::Dialogs(asked));
+	super::open_dialog_then(app, dialog, move |app, result| answer(app, id, asked, &result));
 }
 
 /// Opens native save dialog `dialog` for block `id`.
@@ -754,14 +753,12 @@ fn ask_save(app: &mut Tern, id: u64, mut dialog: SaveDialog, asked: Asked) {
 	if dialog.directory.is_none() {
 		dialog.directory = super::dialog_dir(app);
 	}
-	let d = app.system.save_dialog(dialog);
-	super::track(app, d, id, AreaAsk::Dialogs(asked));
+	super::save_dialog_then(app, dialog, move |app, result| answer(app, id, asked, &result));
 }
 
 /// Opens native message box `message` for block `id`.
 fn ask_message(app: &mut Tern, id: u64, message: MessageBox, asked: Asked) {
-	let d = app.system.message_box(message);
-	super::track(app, d, id, AreaAsk::Dialogs(asked));
+	super::message_box_then(app, message, move |app, result| answer(app, id, asked, &result));
 }
 
 /// Remembers `path`'s folder for the next file dialog.
@@ -770,7 +767,7 @@ fn note_dir(app: &mut Tern, path: &std::path::Path) {
 }
 
 /// A native dialog answered for block `id`.
-pub fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
+fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
 	match asked {
 		Asked::Table(a) => edit_table::answer(app, id, a, result),
 		Asked::Record(a) => add_record::answer(app, id, a, result),

@@ -77,8 +77,9 @@ pub struct Files {
 	docs:        Vec<Doc>,
 	/// What each block shows: block id, the session's epoch for it, doc.
 	blocks:      Vec<Shown>,
-	/// Dialogs waiting for an answer.
-	dialogs:     Vec<(DialogId, Ask)>,
+	/// The blocks a dialog asks about, one entry per dialog waiting for an
+	/// answer (no auto-save meanwhile).
+	asking:      Vec<u64>,
 	/// Blocks told once that they are read-only.
 	told:        Vec<u64>,
 	/// The window's waker, for the documents' highlighters.
@@ -2482,12 +2483,11 @@ fn save_then(app: &mut Tern, block: u64, leave: Leave) {
 	}
 }
 
-/// A dialog this module opened answered; whether it was one of ours.
-pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
-	let Some(at) = app.files.dialogs.iter().position(|(d, _)| *d == id) else {
-		return false;
-	};
-	let (_, ask) = app.files.dialogs.remove(at);
+/// The dialog asking `ask` answered `result`.
+fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
+	if let Some(at) = app.files.asking.iter().position(|b| *b == ask.block()) {
+		app.files.asking.remove(at);
+	}
 	match (ask, result) {
 		(Ask::SaveAs(block), DialogResult::Save(Some(path))) => {
 			if let Some(doc) = app.files.doc_of_block(block).map(|d| d.id) {
@@ -4563,8 +4563,13 @@ impl EditorHost for Tern {
 					}),
 					filters:     Vec::new(),
 					show_hidden: false,
-				});
-				self.files.dialogs.push((dialog, Ask::SaveAs(id)));
+				};
+				self.files.asking.push(id);
+				self
+					.system
+					.save_dialog_then(dialog, move |app: &mut Tern, result| {
+						answer(app, Ask::SaveAs(id), &result);
+					});
 			} else if let Some(view) = self.stage.file(id) {
 				// No native dialog browses another host: the location
 				// field takes the new path.

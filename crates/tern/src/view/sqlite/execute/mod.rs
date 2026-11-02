@@ -1027,6 +1027,5 @@ fn answer(app: &mut Tern, id: u64, asked: Asked, result: DialogResult) {
 /// Asks the native `message` for block `id`'s area; its answer comes back
 /// through [`answer`] as `asked`.
 fn ask(app: &mut Tern, id: u64, message: stencil_system::MessageBox, asked: Asked) {
-	let dialog = app.system.message_box(message);
-	super::track(app, dialog, id, super::AreaAsk::Execute(asked));
+	super::message_box_then(app, message, move |app, result| answer(app, id, asked, result));
 }

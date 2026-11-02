@@ -457,7 +457,7 @@ pub struct Tern {
 	pub close_window:   bool,
 	/// The open question whether to replace a stale daemon ([`daemon::ask`]).
 	#[cfg(not(target_arch = "wasm32"))]
-	pub daemon_ask:     Option<stencil_system::DialogId>,
+	pub daemon_asking:  bool,
 	/// The outdated daemon was upgraded or its restart offered
 	/// ([`daemon::offer`]).
 	#[cfg(not(target_arch = "wasm32"))]
@@ -626,7 +626,7 @@ impl Tern {
 			path_asks: pathask::Asks::default(),
 			close_window: false,
 			#[cfg(not(target_arch = "wasm32"))]
-			daemon_ask: None,
+			daemon_asking: false,
 			#[cfg(not(target_arch = "wasm32"))]
 			daemon_offered: false,
 			#[cfg(not(target_arch = "wasm32"))]

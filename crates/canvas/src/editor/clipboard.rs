@@ -156,7 +156,9 @@ impl Picture {
 	pub fn decode(bytes: Vec<u8>, fonts: &SvgFonts) -> Option<Self> {
 		match Format::sniff(&bytes) {
 			Some(format) => Self::raster(bytes, format),
-			None => std::str::from_utf8(&bytes).ok().and_then(Self::svg),
+			None => std::str::from_utf8(&bytes)
+				.ok()
+				.and_then(|text| Self::svg(text, fonts)),
 		}
 	}
 

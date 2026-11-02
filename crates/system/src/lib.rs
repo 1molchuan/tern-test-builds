@@ -11,10 +11,11 @@
 //! `Doc::SERVICES`, and the app registers the [`Integration`] extension
 //! (`#[app(extensions = [..., stencil_system::Integration])]`). After every
 //! event, wake and frame the extension pushes the requests to the window's
-//! host (state only when it changed), and the answers (dialog results
-//! under the id the call returned, notification clicks, files and URLs to
-//! open, second launches, global shortcuts, power and accent changes,
-//! failed calls) arrive at [`HasSystem::system_event`] on every driver.
+//! host (state only when it changed). A dialog's answer runs the
+//! continuation its `*_then` call gave; the other answers (notification
+//! clicks, files and URLs to open, second launches, global shortcuts, power
+//! and accent changes, failed calls) arrive at [`HasSystem::system_event`]
+//! on every driver.
 //!
 //! Headless sessions record every request (the `system` command) and
 //! answer them deterministically through the extension's words ([`commands`]:
@@ -26,7 +27,11 @@
 //! ```ignore
 //! // In a click handler:
 //! let pick = OpenDialog { multiple: true, ..OpenDialog::default() };
-//! notes.import = Some(notes.system.open_dialog(pick));
+//! notes.system.open_dialog_then(pick, |notes: &mut Notes, result| {
+//! 	if let DialogResult::Open { files, .. } = result {
+//! 		notes.import_files(&files);
+//! 	}
+//! });
 //! notes.system.set_badge(Some("3"));
 //!
 //! impl Doc for Notes {
@@ -40,11 +45,6 @@
 //!
 //! 	fn system_event(&mut self, event: &SystemEvent) {
 //! 		match event {
-//! 			SystemEvent::Dialog { id, result: DialogResult::Open { files, .. } }
-//! 				if Some(*id) == self.import =>
-//! 			{
-//! 				self.import_files(files);
-//! 			},
 //! 			SystemEvent::Failed { error, .. } => self.toast(error.to_string()),
 //! 			_ => {},
 //! 		}
@@ -76,10 +76,10 @@ pub trait HasSystem {
 	/// The document's [`System`].
 	fn system(&mut self) -> &mut System;
 
-	/// A system event: a dialog's answer, a notification click, files or a
-	/// URL to open, a second launch, a global shortcut, a power or accent
-	/// color change, changed displays, or a failed [`System`] call (every
-	/// driver; headless through the extension's words).
+	/// A system event: a notification click, files or a URL to open, a
+	/// second launch, a global shortcut, a power or accent color change,
+	/// changed displays, or a failed [`System`] call (every driver; headless
+	/// through the extension's words).
 	fn system_event(&mut self, _event: &SystemEvent) {}
 }
 
@@ -105,4 +105,12 @@ fn cast<T: HasSystem + 'static>(doc: &mut dyn Any) -> Option<&mut dyn HasSystem>
 #[must_use]
 pub const fn service<T: HasSystem + 'static>() -> stencil_window::Service {
 	Cast::<T>::SERVICE
+}
+
+/// Answers `doc`'s open dialog `id` with `result` as a driver does, without
+/// one (tests): runs its continuation. Nothing happens for a dialog not open.
+pub fn answer_dialog<T: HasSystem + 'static>(doc: &mut T, id: DialogId, result: DialogResult) {
+	if let Some(then) = doc.system().resolve(id) {
+		then.run(doc, result);
+	}
 }

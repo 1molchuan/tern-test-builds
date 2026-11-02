@@ -40,7 +40,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use stencil_kit::ToastLevel;
-use stencil_system::{DialogId, DialogResult, MessageBox, MessageKind};
+use stencil_system::{DialogResult, MessageBox, MessageKind};
 
 use super::Tern;
 
@@ -48,7 +48,7 @@ use super::Tern;
 /// [`Session::stale_daemon`](crate::session::Session::stale_daemon) names;
 /// after Restart to Update, replaces it at once.
 pub fn ask(app: &mut Tern) {
-	if app.daemon_ask.is_some() {
+	if app.daemon_asking {
 		return;
 	}
 	if app.session.stale_daemon.is_none() {
@@ -66,7 +66,8 @@ pub fn ask(app: &mut Tern) {
 		 again, other panes come back as shells with their scrollback. Keeping it runs this \
 		 window's programs in the window, and they end when it closes.",
 	);
-	app.daemon_ask = Some(app.system.message_box(MessageBox {
+	app.daemon_asking = true;
+	let question = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Session daemon")),
 		message:  String::from("Replace the session daemon from an older Tern?"),
@@ -75,28 +76,16 @@ pub fn ask(app: &mut Tern) {
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
-	}));
-}
-
-/// A dialog [`ask`] or [`offer`] opened answered; whether it was ours.
-pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
-	if app.daemon_restart == Some(id) {
-		app.daemon_restart = None;
-		if matches!(result, DialogResult::Message { button: 0, .. }) {
-			restart(app);
-		}
-		return true;
-	}
-	if app.daemon_ask != Some(id) {
-		return false;
-	}
-	app.daemon_ask = None;
-	match result {
-		DialogResult::Message { button: 0, .. } => app.session.replace_daemon(),
-		_ => app.session.keep_stale_daemon(),
-	}
-	app.render();
-	true
+	};
+	app.system
+		.message_box_then(question, |app: &mut Tern, result| {
+			app.daemon_asking = false;
+			match result {
+				DialogResult::Message { button: 0, .. } => app.session.replace_daemon(),
+				_ => app.session.keep_stale_daemon(),
+			}
+			app.render();
+		});
 }
 
 /// Whether to offer restarting this machine's daemon: it is another build
@@ -228,7 +217,7 @@ fn ask_restart(app: &mut Tern, keeps_programs: bool) {
 		"It runs an older Tern, which starts new panes with that version's code. {ends} Restart \
 		 session daemon in the command palette does it later."
 	);
-	app.daemon_restart = Some(app.system.message_box(MessageBox {
+	let question = MessageBox {
 		kind:     MessageKind::Info,
 		title:    Some(String::from("Session daemon")),
 		message:  String::from("Restart the session daemon to finish updating?"),
@@ -237,7 +226,13 @@ fn ask_restart(app: &mut Tern, keeps_programs: bool) {
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
-	}));
+	};
+	app.system
+		.message_box_then(question, |app: &mut Tern, result| {
+			if matches!(result, DialogResult::Message { button: 0, .. }) {
+				restart(app);
+			}
+		});
 }
 
 /// Says New Window can't open beside the outdated daemon (it would not keep

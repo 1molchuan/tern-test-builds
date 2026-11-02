@@ -103,7 +103,7 @@ impl ExternalView {
 	) {
 		ui.set_attr(self.page, "aria-label", name.to_owned());
 		tracing::trace!(name, local = local.is_some(), "external view shown");
-		if let Some(url) = local.and_then(stencil_sys::path::file_url) {
+		if let Some(url) = local.and_then(stencil_os::path::file_url) {
 			let same = ui.web_slot(self.page).is_some_and(|s| s.url == url);
 			if !same {
 				self.loaded = false;

@@ -1378,12 +1378,16 @@ fn go_on(app: &mut Tern, then: Then) {
 	app.render();
 }
 
-/// A native dialog answered; whether it was one of ours.
-pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
-	let Some(at) = app.notebooks.asks.iter().position(|(d, _)| *d == id) else {
-		return false;
-	};
-	let (_, ask) = app.notebooks.asks.remove(at);
+/// Shows `message`; its answer goes on as `ask` says ([`answer`]).
+pub fn ask_message(app: &mut Tern, message: MessageBox, ask: Ask) {
+	app.system
+		.message_box_then(message, move |app: &mut Tern, result| {
+			answer(app, ask, &result);
+		});
+}
+
+/// The message box asking `ask` answered `result`.
+fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 	match (ask, result) {
 		(Ask::Restart(block, after), DialogResult::Message { button: 0, checked }) => {
 			if *checked {

@@ -263,15 +263,18 @@ pub fn press(app: &mut Tern, id: u64, ev: &mut Event) {
 
 /// Follows the pointer while block `id`'s rail scrubs.
 pub fn drag(app: &mut Tern, id: u64, ev: &Event) {
-	if surface(app, id).is_some_and(|d| d.body.mini.borrow().drag) {
+	let dragging = nodes(app, id)
+		.and_then(|n| app.ui.painted::<Mini>(n.mini).map(|m| m.drag))
+		.unwrap_or(false);
+	if dragging {
 		scrub(app, id, ev.y, ScrollBehavior::Instant);
 	}
 }
 
 /// Ends scrubbing block `id`'s rail.
 pub fn release(app: &Tern, id: u64, _: &Event) {
-	if let Some(diff) = surface(app, id) {
-		diff.body.mini.borrow_mut().drag = false;
+	if let Some(mut m) = nodes(app, id).and_then(|n| app.ui.painted_mut::<Mini>(n.mini)) {
+		m.drag = false;
 	}
 }
 

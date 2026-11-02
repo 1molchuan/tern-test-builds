@@ -927,6 +927,28 @@ impl Document {
 		}
 	}
 
+	/// The document's value of type `T`, made with `T::default` on first use:
+	/// where drivers and extensions (native views, hosts) keep their state for
+	/// this document, one value per type. Per-node state is
+	/// [`Document::set_state`]'s instead.
+	pub fn ext<T: Default + 'static>(&mut self) -> &mut T {
+		self
+			.exts
+			.entry(TypeId::of::<T>())
+			.or_insert_with(|| Box::new(T::default()))
+			.downcast_mut()
+			.expect("the value under T's type id is a T")
+	}
+
+	/// The document's value of type `T` ([`Document::ext`]), for readers
+	/// that must not create it; `None` until something made it.
+	pub fn ext_ref<T: 'static>(&self) -> Option<&T> {
+		self
+			.exts
+			.get(&TypeId::of::<T>())
+			.and_then(|v| v.downcast_ref())
+	}
+
 	/// A counter every change that can alter the accessibility tree bumps:
 	/// DOM, attribute, text, style, layout, focus, scroll, selection and
 	/// field edits (everything that marks a node dirty) and handler

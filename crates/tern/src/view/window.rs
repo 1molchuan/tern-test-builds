@@ -793,46 +793,6 @@ impl HasSystem for Tern {
 
 	fn system_event(&mut self, event: &SystemEvent) {
 		match event {
-			SystemEvent::Dialog { id, result } => {
-				if super::ask::dialog(self, *id, result) {
-					return;
-				}
-				if super::pathask::dialog(self, *id, result) {
-					return;
-				}
-				if super::sqlite::dialog(self, *id, result) {
-					return;
-				}
-				if super::notebook::dialog(self, *id, result) {
-					return;
-				}
-				if super::canvas::dialog(self, *id, result) {
-					return;
-				}
-				#[cfg(target_os = "macos")]
-				if super::relocate::dialog(self, *id, result) {
-					return;
-				}
-				#[cfg(not(target_arch = "wasm32"))]
-				if super::daemon::dialog(self, *id, result) {
-					return;
-				}
-				#[cfg(not(target_arch = "wasm32"))]
-				if super::hangs::dialog(self, *id, result) {
-					return;
-				}
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-				if super::omp::dialog(self, *id, result) {
-					return;
-				}
-				if super::prefs::dialog(self, *id, result) {
-					return;
-				}
-				if !super::files::dialog(self, *id, result) {
-					super::file::dialog(self, *id, result);
-				}
-				return;
-			},
 			SystemEvent::OpenFiles(paths) => {
 				super::file::open_files(self, paths);
 				return;

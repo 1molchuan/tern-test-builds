@@ -158,7 +158,11 @@
 //! ```ignore
 //! // In a click handler:
 //! let pick = OpenDialog { multiple: true, ..OpenDialog::default() };
-//! notes.import = Some(notes.system.open_dialog(pick));
+//! notes.system.open_dialog_then(pick, |notes: &mut Notes, result| {
+//! 	if let DialogResult::Open { files, .. } = result {
+//! 		notes.import_files(&files);
+//! 	}
+//! });
 //! notes.system.set_badge(Some("3"));
 //!
 //! impl Doc for Notes {
@@ -172,11 +176,6 @@
 //!
 //! 	fn system_event(&mut self, event: &SystemEvent) {
 //! 		match event {
-//! 			SystemEvent::Dialog { id, result: DialogResult::Open { files, .. } }
-//! 				if Some(*id) == self.import =>
-//! 			{
-//! 				self.import_files(files);
-//! 			},
 //! 			SystemEvent::Failed { error, .. } => self.toast(error.to_string()),
 //! 			_ => {},
 //! 		}

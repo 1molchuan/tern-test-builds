@@ -50,7 +50,7 @@ use stencil_canvas::{
 	},
 };
 use stencil_kit::{MenuItem, Theme, ToastLevel};
-use stencil_system::{DialogId, DialogResult, FileFilter, OpenDialog};
+use stencil_system::{DialogResult, FileFilter, OpenDialog};
 use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, Ui, ui};
 use stencil_window::{Clipboard, ClipboardData};
@@ -89,8 +89,6 @@ pub struct Canvases {
 	local:             bool,
 	/// Open documents: block, document.
 	open:              Vec<(u64, u64)>,
-	/// Native dialogs waiting for an answer.
-	asks:              Vec<(DialogId, Ask)>,
 	/// Snapshots waiting for their new block's canvas to open (Open canvas
 	/// file…).
 	imports:           Vec<(u64, Snapshot)>,
@@ -110,7 +108,6 @@ impl Default for Canvases {
 			linked:   Vec::new(),
 			local:    false,
 			open:     Vec::new(),
-			asks:     Vec::new(),
 			imports:  Vec::new(),
 			closing:  Vec::new(),
 			paste_at: None,
@@ -855,7 +852,7 @@ pub fn paste(app: &mut Tern, clipboard: &dyn Clipboard) -> bool {
 	else {
 		return false;
 	};
-	CanvasView::paste_board(app, id, &Board(clipboard), at, in_place)
+	CanvasView::paste_board(app, id, clipboard, at, in_place)
 }
 
 /// The object menu `entries` of block `key` as the house popover's rows.
@@ -918,7 +915,7 @@ fn menu_command(app: &mut Tern, key: u64, command: MenuCommand) {
 
 /// Asks for an image to insert into block `id` at page point `at`.
 fn pick_image(app: &mut Tern, id: u64, at: DVec2) {
-	let dialog = app.system.open_dialog(OpenDialog {
+	let dialog = OpenDialog {
 		title: Some(String::from("Insert image")),
 		button: Some(String::from("Insert")),
 		multiple: true,
@@ -929,8 +926,11 @@ fn pick_image(app: &mut Tern, id: u64, at: DVec2) {
 				.to_vec(),
 		}],
 		..OpenDialog::default()
-	});
-	app.canvases.asks.push((dialog, Ask::Image(id, at)));
+	};
+	app.system
+		.open_dialog_then(dialog, move |app: &mut Tern, result| {
+			answer(app, Ask::Image(id, at), &result);
+		});
 }
 
 /// New canvas block: an empty canvas beside the focused block, on the
@@ -944,7 +944,7 @@ pub fn open(app: &mut Tern) {
 
 /// Open canvas file…: asks which `.stx` file.
 pub fn open_dialog(app: &mut Tern) {
-	let dialog = app.system.open_dialog(OpenDialog {
+	let dialog = OpenDialog {
 		title: Some(String::from("Open canvas file")),
 		button: Some(String::from("Open")),
 		filters: vec![
@@ -958,8 +958,9 @@ pub fn open_dialog(app: &mut Tern) {
 			},
 		],
 		..OpenDialog::default()
-	});
-	app.canvases.asks.push((dialog, Ask::Open));
+	};
+	app.system
+		.open_dialog_then(dialog, |app: &mut Tern, result| answer(app, Ask::Open, &result));
 }
 
 /// Opens canvas file `bytes` (named `name`) in a new canvas block beside
@@ -984,12 +985,8 @@ pub fn import(app: &mut Tern, name: &str, bytes: &[u8]) {
 	}
 }
 
-/// A native dialog answered; whether it was one of the canvas blocks'.
-pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
-	let Some(at) = app.canvases.asks.iter().position(|(d, _)| *d == id) else {
-		return false;
-	};
-	let (_, ask) = app.canvases.asks.remove(at);
+/// The native dialog asked for `ask` answered `result`.
+fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 	match (ask, result) {
 		(Ask::Open, DialogResult::Open { files, blobs }) => {
 			#[cfg(not(target_arch = "wasm32"))]
@@ -1033,7 +1030,6 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 		},
 		_ => {},
 	}
-	true
 }
 
 /// Asks where to export block `id` as `what`.
@@ -1044,7 +1040,7 @@ fn export_dialog(app: &mut Tern, id: u64, what: Export) {
 		Export::Svg => ("Export as SVG", "Export", "svg", "SVG image"),
 		Export::Canvas => ("Save as canvas file", "Save", export::EXTENSION, "Canvas file"),
 	};
-	let dialog = app.system.save_dialog(stencil_system::SaveDialog {
+	let dialog = stencil_system::SaveDialog {
 		title:       Some(String::from(title)),
 		message:     None,
 		button:      Some(String::from(button)),
@@ -1055,8 +1051,11 @@ fn export_dialog(app: &mut Tern, id: u64, what: Export) {
 			extensions: vec![String::from(ext)],
 		}],
 		show_hidden: false,
-	});
-	app.canvases.asks.push((dialog, Ask::Export(id, what)));
+	};
+	app.system
+		.save_dialog_then(dialog, move |app: &mut Tern, result| {
+			answer(app, Ask::Export(id, what), &result);
+		});
 }
 
 /// The web client saves no files: nothing to ask.

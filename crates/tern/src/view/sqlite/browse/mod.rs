@@ -1961,36 +1961,26 @@ fn select_all(app: &mut Tern, id: u64) {
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
+	};
+	ask(app, message, move |app| {
+		load_all(app, id);
+		if let Some(tab) = app.stage.sqlite_mut(id).and_then(tab_mut) {
+			tab.focus = None;
+		}
+		with_current(app, id, &mut |ctx| ctx.grid.select_all(ctx.ui));
+		selection_changed(app, id);
 	});
 	super::track(app, dialog, id, super::AreaAsk::Browse(Asked::SelectAll));
 }
 
-/// What one of the area's native questions asked.
-pub enum Asked {
-	/// Load every row, then select all.
-	SelectAll,
-	/// Paste the clipboard although its shape differs from the selection.
-	Paste(clipboard::Plan),
-}
-
-/// The answer to `asked` for block `id`.
-pub fn answer(app: &mut Tern, id: u64, asked: Asked, result: &stencil_system::DialogResult) {
-	let yes = matches!(result, stencil_system::DialogResult::Message { button: 0, .. });
-	if !yes {
-		return;
-	}
-	match asked {
-		Asked::SelectAll => {
-			load_all(app, id);
-			if let Some(tab) = app.stage.sqlite_mut(id).and_then(tab_mut) {
-				tab.focus = None;
-			}
-			with_current(app, id, &mut |ctx| ctx.grid.select_all(ctx.ui));
-			selection_changed(app, id);
-		},
-		Asked::Paste(plan) => edit::write_plan(app, id, plan),
-	}
-	app.render();
+/// Asks the area's native question `message` (load every row, paste
+/// anyway); its button 0 runs `yes`.
+fn ask(app: &mut Tern, message: stencil_system::MessageBox, yes: impl FnOnce(&mut Tern) + 'static) {
+	super::message_box_then(app, message, move |app, result| {
+		if matches!(result, stencil_system::DialogResult::Message { button: 0, .. }) {
+			yes(app);
+		}
+	});
 }
 
 /// Loads every row of block `id`'s current tab (DB4S `completeCache`).

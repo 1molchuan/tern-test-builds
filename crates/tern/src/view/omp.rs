@@ -24,7 +24,7 @@ use stencil_kit::{
 	ToastLevel,
 	prefs::{actions, section as prefs_section},
 };
-use stencil_system::{DialogId, DialogResult, MessageBox, MessageKind};
+use stencil_system::{DialogResult, MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, ui};
 
@@ -44,8 +44,8 @@ pub struct View {
 	asked:   Option<Asked>,
 	/// The omp section of the open preferences page.
 	rows:    Option<Rows>,
-	/// The first-time offer's open dialog.
-	offer:   Option<DialogId>,
+	/// The first-time offer's dialog is open.
+	asking:  bool,
 }
 
 /// An action the user ran, answered once the manager settles.
@@ -126,10 +126,12 @@ fn apply(app: &mut Tern, report: Report) {
 /// or to keep the one the user has up to date. Either answer yes is the
 /// palette's Install omp.
 fn offer(app: &mut Tern, kind: &OfferKind) {
-	if app.omp.offer.is_some() {
+	if app.omp.asking {
 		return;
 	}
-	app.omp.offer = Some(app.system.message_box(offer_message(kind)));
+	app.omp.asking = true;
+	app.system
+		.message_box_then(offer_message(kind), |app: &mut Tern, result| offered(app, &result));
 }
 
 /// The first-time offer's question for `kind`: Install omp or Manage omp
@@ -180,14 +182,11 @@ pub fn offer_message(kind: &OfferKind) -> MessageBox {
 	}
 }
 
-/// A dialog [`offer`] opened answered; whether it was ours. Install omp
-/// installs it; a dialog that couldn't be shown leaves the offer for a later
-/// launch; anything else leaves it (the offer never comes back).
-pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
-	if app.omp.offer != Some(id) {
-		return false;
-	}
-	app.omp.offer = None;
+/// The dialog [`offer`] opened answered `result`. Install omp installs it; a
+/// dialog that couldn't be shown leaves the offer for a later launch;
+/// anything else leaves it (the offer never comes back).
+fn offered(app: &mut Tern, result: &DialogResult) {
+	app.omp.asking = false;
 	if matches!(result, DialogResult::Message { button: 0, .. }) {
 		install(app);
 	} else if matches!(result, DialogResult::Unshown) {
@@ -199,7 +198,6 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 		tracing::info!("omp offer declined");
 	}
 	app.render();
-	true
 }
 
 /// The source checkout the user's shells run omp from, when they do.

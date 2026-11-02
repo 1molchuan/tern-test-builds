@@ -222,8 +222,6 @@ pub struct TreeView {
 	pub titled:   Option<NodeId>,
 	/// The filter field shows.
 	filter_on:    bool,
-	/// An Open folder… dialog is up.
-	dialog:       Option<stencil_system::DialogId>,
 	/// The active file auto-reveal last revealed.
 	revealed:     Option<FileRef>,
 	/// A compact row's earlier segment the row acts on (row, folder,
@@ -1277,32 +1275,20 @@ pub fn collapse_all(app: &mut Tern) {
 
 /// Picks a local folder and pins it (Open folder…).
 pub fn open_folder(app: &mut Tern) {
-	let id = app.system.open_dialog(stencil_system::OpenDialog {
+	let dialog = stencil_system::OpenDialog {
 		title: Some(String::from("Open folder")),
 		button: Some(String::from("Open")),
 		pick: stencil_system::Pick::Directories,
 		..stencil_system::OpenDialog::default()
-	});
-	app.tree.dialog = Some(id);
-}
-
-/// A dialog answered: Open folder… pins the chosen folder. Returns whether
-/// the dialog was ours.
-pub fn dialog(
-	app: &mut Tern,
-	id: stencil_system::DialogId,
-	result: &stencil_system::DialogResult,
-) -> bool {
-	if app.tree.dialog != Some(id) {
-		return ops::dialog(app, id, result);
-	}
-	app.tree.dialog = None;
-	if let stencil_system::DialogResult::Open { files, .. } = result
-		&& let Some(path) = files.first()
-	{
-		open_dir(app, &FileRef { host: hosts::LOCAL, path: path.clone() });
-	}
-	true
+	};
+	app.system
+		.open_dialog_then(dialog, |app: &mut Tern, result| {
+			if let stencil_system::DialogResult::Open { files, .. } = result
+				&& let Some(path) = files.into_iter().next()
+			{
+				open_dir(app, &FileRef { host: hosts::LOCAL, path });
+			}
+		});
 }
 
 /// Shows directory `dir` in the tree: revealed and selected when it is

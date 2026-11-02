@@ -83,7 +83,9 @@ use stencil_db::sqlite::{
 	schema::Schema,
 };
 use stencil_kit::{Kbds, MenuItem, Segmented, SegmentedHandle, ToastLevel};
-use stencil_system::{DialogId, DialogResult, FileFilter, MessageBox, MessageKind};
+use stencil_system::{
+	Contents, DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog,
+};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, Key, NodeId, PointerButton, Ui, css::Length, ui};
 
@@ -121,8 +123,9 @@ pub struct Sqlite {
 	/// The folder dialogs used last while Tern runs (the Session location
 	/// policy).
 	session_dir: Option<String>,
-	/// Open dialogs and message boxes, with what they ask.
-	asks:        Vec<(DialogId, Ask)>,
+	/// Dialogs and message boxes open, not answered yet (their answers run
+	/// continuations: [`message_box_then`] and its siblings).
+	asking:      usize,
 	/// Project files waiting for their block to mount: block id → the
 	/// project's path and XML.
 	projects:    HashMap<u64, (PathBuf, String)>,
@@ -155,37 +158,6 @@ impl Sqlite {
 	}
 }
 
-/// What a native dialog asks.
-enum Ask {
-	/// Revert block `id`'s changes: button 0 reverts.
-	Revert(u64),
-	/// Closing blocks with unwritten changes (or in-memory data): button 0
-	/// writes (or, for in-memory ones, closes), 1 discards, the last
-	/// cancels; then `then` goes on.
-	Close {
-		/// The blocks asked about.
-		blocks: Vec<u64>,
-		/// Whether any has changes to write (else the box only confirms
-		/// losing in-memory data).
-		writes: bool,
-		/// What closes once they are settled.
-		then:   Then,
-	},
-	/// An area's own question (its module answers).
-	Area(u64, AreaAsk),
-	/// The close sequence's project question for block `id`: 0 saves, 1
-	/// doesn't, 2 cancels.
-	Project(u64),
-	/// DB4S's "Collation needed! Proceed?" for block `id`'s collation
-	/// `name`: 0 proceeds and stops asking, 1 proceeds, 2 refuses.
-	Collation {
-		/// The block.
-		id:   u64,
-		/// The collation.
-		name: String,
-	},
-}
-
 /// A step of a block's close sequence before its database's own question
 /// (DB4S `closeFiles`: SQL tabs, then the project, then the database).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,23 +179,6 @@ struct Cleared {
 	tabs:    bool,
 	/// The project.
 	project: bool,
-}
-
-/// An area's open dialog, answered through its module.
-pub enum AreaAsk {
-	/// The dialogs module's (import, export, attach, extensions, …).
-	Dialogs(dialogs::Asked),
-	/// The structure's, tools' and project's (delete, attach, extension,
-	/// project files, pragma commits).
-	Tools(tools::Asked),
-	/// Browse Data's (load every row, paste anyway).
-	Browse(browse::Asked),
-	/// The Execute SQL area's (SQL files, unsaved tabs, commits).
-	Execute(execute::Asked),
-	/// The Edit Cell sheet's (unsaved edits, invalid data, import, export).
-	Cell(cell::Asked),
-	/// The Plot sheet's (save the plot).
-	Plot(plot::Asked),
 }
 
 /// What a close question lets go on.
@@ -1210,7 +1165,7 @@ fn ask_collation(app: &mut Tern, id: u64) {
 	}
 	view.asking_collation = true;
 	tracing::debug!(id, "asking about an unknown collation");
-	let dialog = app.system.message_box(MessageBox {
+	let message = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Collation needed! Proceed?")),
 		message:  format!(
@@ -1225,8 +1180,14 @@ fn ask_collation(app: &mut Tern, id: u64) {
 		default:  2,
 		cancel:   Some(2),
 		checkbox: None,
+	};
+	message_box_then(app, message, move |app, result| {
+		let button = match result {
+			DialogResult::Message { button, .. } => button,
+			_ => 2,
+		};
+		answer_collation(app, id, name, button);
 	});
-	app.sqlite.asks.push((dialog, Ask::Collation { id, name }));
 }
 
 /// Registers DB4S's stand-in for collation `name` (every one asked for
@@ -1913,15 +1874,16 @@ fn sync_state(ui: &mut Ui<Tern>, view: &SqliteView, block: &SqliteBlock, phase: 
 fn resized(app: &mut Tern, root: NodeId, size: stencil_ui::gfx::Size) {
 	let zoom = super::zoom::factor(app);
 	let Tern { ui, stage, .. } = app;
-	for view in stage.sqlite_views() {
-		let width = ui.box_size(view.root).w / zoom;
-		if width <= 0.0 || (width - view.width).abs() < 1.0 {
-			continue;
-		}
-		view.width = width;
-		ui.toggle_class(view.bar, "narrow", width < NARROW);
-		ui.toggle_class(view.root, "narrow", width < NARROW);
+	let Some(view) = stage.sqlite_views().find(|v| v.root == root) else {
+		return;
+	};
+	let width = size.w / zoom;
+	if width <= 0.0 || (width - view.width).abs() < 1.0 {
+		return;
 	}
+	view.width = width;
+	ui.toggle_class(view.bar, "narrow", width < NARROW);
+	ui.toggle_class(view.root, "narrow", width < NARROW);
 }
 
 /// The focused pane, when it is a SQLite block.
@@ -2334,7 +2296,7 @@ pub fn ask_revert(app: &mut Tern, id: u64) {
 		.pane(id)
 		.and_then(Pane::sqlite)
 		.map_or_default(|b| b.name().to_owned());
-	let dialog = app.system.message_box(MessageBox {
+	let message = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Revert changes?")),
 		message:  format!("Revert the changes to “{name}”?"),
@@ -2343,8 +2305,12 @@ pub fn ask_revert(app: &mut Tern, id: u64) {
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
+	};
+	message_box_then(app, message, move |app, result| {
+		if matches!(result, DialogResult::Message { button: 0, .. }) {
+			revert(app, id);
+		}
 	});
-	app.sqlite.asks.push((dialog, Ask::Revert(id)));
 }
 
 /// Reverts block `id`'s changes without asking.
@@ -2463,9 +2429,13 @@ fn ask_steps(app: &mut Tern, id: u64, then: Then) -> bool {
 	}
 	if !done.project {
 		if project::modified(app, id)
-			&& let Some(dialog) = project::ask_close(app, id)
-		{
-			app.sqlite.asks.push((dialog, Ask::Project(id)));
+			&& project::ask_close(app, id, move |app, result| {
+				let button = match result {
+					DialogResult::Message { button, .. } => button,
+					_ => 2,
+				};
+				answer_project(app, id, button);
+			}) {
 			wait_on(app, id, then);
 			return true;
 		}
@@ -2576,7 +2546,7 @@ fn ask_close(app: &mut Tern, blocks: &[u64], then: Then) -> bool {
 		},
 	};
 	let cancel = buttons.len() - 1;
-	let dialog = app.system.message_box(MessageBox {
+	let message = MessageBox {
 		kind: MessageKind::Warning,
 		title: Some(String::from(if writes {
 			"Unwritten changes"
@@ -2589,10 +2559,12 @@ fn ask_close(app: &mut Tern, blocks: &[u64], then: Then) -> bool {
 		default: 0,
 		cancel: Some(cancel),
 		checkbox: None,
+	};
+	message_box_then(app, message, move |app, result| {
+		if let DialogResult::Message { button, .. } = result {
+			answer_close(app, &ids, writes, then, button);
+		}
 	});
-	app.sqlite
-		.asks
-		.push((dialog, Ask::Close { blocks: ids, writes, then }));
 	true
 }
 
@@ -2653,47 +2625,64 @@ fn continue_close(app: &mut Tern, then: Then) {
 	app.render();
 }
 
-/// Routes the answer to native dialog `dialog`, which an area of block
-/// `id` opened (a file to import, a path to export to), back to it.
-pub fn track(app: &mut Tern, dialog: DialogId, id: u64, ask: AreaAsk) {
-	app.sqlite.asks.push((dialog, Ask::Area(id, ask)));
+/// Opens native message box `message`; its answer runs `then`, after
+/// which the window renders.
+pub fn message_box_then(
+	app: &mut Tern,
+	message: MessageBox,
+	then: impl FnOnce(&mut Tern, DialogResult) + 'static,
+) {
+	app.sqlite.asking += 1;
+	app.system
+		.message_box_then(message, move |app: &mut Tern, result| answered(app, result, then));
 }
 
-/// A native dialog answered; whether it was one of these.
-pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
-	let Some(at) = app.sqlite.asks.iter().position(|(d, _)| *d == id) else {
-		return false;
-	};
-	let (_, ask) = app.sqlite.asks.remove(at);
-	match (ask, result) {
-		(Ask::Revert(block), DialogResult::Message { button: 0, .. }) => revert(app, block),
-		(Ask::Close { blocks, writes, then }, DialogResult::Message { button, .. }) => {
-			answer_close(app, &blocks, writes, then, *button);
-		},
-		(Ask::Project(block), DialogResult::Message { button, .. }) => {
-			answer_project(app, block, *button);
-		},
-		(Ask::Project(block), _) => answer_project(app, block, 2),
-		(Ask::Collation { id: block, name }, DialogResult::Message { button, .. }) => {
-			answer_collation(app, block, name, *button);
-		},
-		(Ask::Collation { id: block, name }, _) => answer_collation(app, block, name, 2),
-		(Ask::Area(block, AreaAsk::Dialogs(asked)), result) => {
-			dialogs::answer(app, block, asked, result);
-		},
-		(Ask::Area(block, AreaAsk::Tools(asked)), result) => tools::answer(app, block, asked, result),
-		(Ask::Area(block, AreaAsk::Browse(asked)), result) => {
-			browse::answer(app, block, asked, result);
-		},
-		(Ask::Area(block, AreaAsk::Execute(asked)), result) => {
-			execute::answer(app, block, asked, result);
-		},
-		(Ask::Area(block, AreaAsk::Cell(asked)), result) => cell::answer(app, block, asked, result),
-		(Ask::Area(block, AreaAsk::Plot(asked)), result) => plot::answer(app, block, asked, result),
-		_ => {},
-	}
+/// Opens native open dialog `dialog`; its answer runs `then`, after which
+/// the window renders.
+pub fn open_dialog_then(
+	app: &mut Tern,
+	dialog: OpenDialog,
+	then: impl FnOnce(&mut Tern, DialogResult) + 'static,
+) {
+	app.sqlite.asking += 1;
+	app.system
+		.open_dialog_then(dialog, move |app: &mut Tern, result| answered(app, result, then));
+}
+
+/// Opens native save dialog `dialog`; its answer runs `then`, after which
+/// the window renders.
+pub fn save_dialog_then(
+	app: &mut Tern,
+	dialog: SaveDialog,
+	then: impl FnOnce(&mut Tern, DialogResult) + 'static,
+) {
+	app.sqlite.asking += 1;
+	app.system
+		.save_dialog_then(dialog, move |app: &mut Tern, result| answered(app, result, then));
+}
+
+/// Opens native save dialog `dialog` writing `contents` to the chosen
+/// file; whether it was written runs `then`, after which the window
+/// renders.
+pub fn save_file_then(
+	app: &mut Tern,
+	dialog: SaveDialog,
+	contents: Contents,
+	then: impl FnOnce(&mut Tern, DialogResult) + 'static,
+) {
+	app.sqlite.asking += 1;
+	app.system
+		.save_file_then(dialog, contents, move |app: &mut Tern, result| {
+			answered(app, result, then);
+		});
+}
+
+/// One of the dialogs [`message_box_then`] and its siblings opened answered
+/// with `result`: `then` runs.
+fn answered(app: &mut Tern, result: DialogResult, then: impl FnOnce(&mut Tern, DialogResult)) {
+	app.sqlite.asking -= 1;
+	then(app, result);
 	app.render();
-	true
 }
 
 /// Remembers the folder of `path` for the next dialog (the location
@@ -3703,7 +3692,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		.iter()
 		.map(|r| serde_json::json!({ "path": r.path, "read_only": r.read_only }))
 		.collect();
-	serde_json::json!({ "blocks": blocks, "recent": recent, "asking": app.sqlite.asks.len() })
+	serde_json::json!({ "blocks": blocks, "recent": recent, "asking": app.sqlite.asking })
 }
 
 /// Whether every SQLite block of the window settled: nothing opening and
