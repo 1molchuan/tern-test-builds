@@ -10,7 +10,9 @@
 //! hidden until there is history; the location, `nav.ed-loc`: the folders
 //! as crumbs separated by chevrons, giving way in the middle, and the
 //! strong name that never does, with the dirty dot — a click on a crumb asks
-//! the host to browse beside it ([`EditorHost::crumb`]); the location field,
+//! the host to browse beside it ([`EditorHost::crumb`]), a secondary press on
+//! a folder crumb for that folder's menu, anywhere else on the bar for the
+//! block's ([`bar_press`]); the location field,
 //! an `input` while editing (⌘L, ⌃G); the chips; a spacer; the view's own
 //! tools slot; the facts; the mode control and its folded toggle; `⋯`),
 //! `.ed-bars` (the conflict or
@@ -44,7 +46,7 @@ use stencil_kit::{Kbds, Segmented, SegmentedHandle, caret::CursorStyle};
 use stencil_textbuf::Rope;
 use stencil_thread::Wake;
 use stencil_ui::{
-	Component, Event, Key, NodeId, Ui,
+	Component, Event, EventKind, Key, Keymap, NodeId, PointerButton, Ui,
 	css::{Length, Property as P},
 	ui,
 };
@@ -54,7 +56,7 @@ use crate::{
 	FileAction,
 	compare::CompareView,
 	hex::HexView,
-	host::{Crumb, EditorHost, MenuEntry, encoding_entries, line_ending_entries},
+	host::{Crumb, EditorHost, EditorMut, MenuEntry, encoding_entries, line_ending_entries},
 	media::{self, ExternalView, ImageView, Media, MediaView, ModelView, Shown},
 };
 
@@ -400,6 +402,7 @@ impl FileView {
 				<div ref=prog class="ed-prog"/>
 			</div>
 		);
+		ui.on_capture(r.bar, EventKind::PointerDown, move |app: &mut A, ev| bar_press(app, id, ev));
 		let mut view = Self {
 			id,
 			root: r.root,
@@ -2514,6 +2517,35 @@ fn more_menu<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 	app.menu(id, rect.x, rect.y + rect.h + 4.0, MenuContext::More { invoker: Some(ev.current) });
 }
 
+/// A secondary press on the toolbar (⌃-click on Apple systems) asks the
+/// host for a menu where it landed: a folder crumb's ([`MenuContext::Folder`])
+/// or, anywhere else, the block's ([`MenuContext::Block`]). It listens in
+/// the capture phase, ahead of the controls that keep their presses, and
+/// takes the press so nothing under it also acts on it; the location field
+/// keeps its own.
+fn bar_press<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+	let secondary = ev.button == PointerButton::Secondary
+		|| (Keymap::HOST.ctrl_click_is_secondary()
+			&& ev.button == PointerButton::Primary
+			&& ev.mods.secondary);
+	if !secondary {
+		return;
+	}
+	let Some(EditorMut { ui, view, .. }) = app.editor(id) else {
+		return;
+	};
+	if ui.closest(ev.target, "input").is_some() {
+		return;
+	}
+	let folder = ui
+		.closest(ev.target, ".ed-crumb")
+		.and_then(|crumb| view.crumbs.iter().position(|&c| c == crumb));
+	ev.stop();
+	ev.prevent();
+	ui.deny_click();
+	app.menu(id, ev.x, ev.y, folder.map_or(MenuContext::Block, MenuContext::Folder));
+}
+
 impl FileView {
 	/// The `⋯` menu's rows for the file's kind and mode: the mode
 	/// control's choices first (radio rows; the control may be folded),
@@ -2597,8 +2629,9 @@ pub fn line_col(text: &stencil_textbuf::Rope, at: usize) -> (u32, u32) {
 	(u32::try_from(line).unwrap_or(u32::MAX), u32::try_from(col).unwrap_or(u32::MAX))
 }
 
-/// "Reveal in Finder" where there is a Finder.
-const REVEAL: &str = if cfg!(target_os = "macos") {
+/// "Reveal in Finder" where there is a Finder: the `⋯` menu's row, and the
+/// hosts' block and folder menus.
+pub const REVEAL: &str = if cfg!(target_os = "macos") {
 	"Reveal in Finder"
 } else if cfg!(windows) {
 	"Show in Explorer"

@@ -15,7 +15,9 @@
 //! host's listings arrive through [`poll`]); a file opens in the block (⌥:
 //! beside it). Dotfiles show when the Files pane shows them (⇧⌘.), and
 //! always on the crumb's own path. The crumb wears `.open` while its card
-//! shows; a second click on it closes the card.
+//! shows; a second click on it closes the card. A right-click opens a menu
+//! instead: a folder crumb's for that folder, the name's for the file
+//! ([`super::file::menu`]).
 //!
 //! The filter at the top keeps focus; typing narrows the rows listed so far
 //! by fuzzy match on their names (hits tinted), a match keeping its folders

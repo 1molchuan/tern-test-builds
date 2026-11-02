@@ -195,9 +195,13 @@ pub enum MenuContext {
 		/// Image pixel (x, y).
 		pixel: Option<(u32, u32)>,
 	},
-	/// The block itself (its header or toolbar), not its content.
+	/// The block itself (its header, or its toolbar outside the folder
+	/// crumbs), not its content.
 	Block,
-	/// The toolbar's `⋯` button: stencil-editor's `FileView::more_entries`.
+	/// A folder crumb of the file view's location: the `i`th folder of
+	/// the host's location crumbs, outermost first.
+	Folder(usize),
+	/// The toolbar's `⋯` button's entries.
 	More {
 		/// The button, which toggles the menu; `None` when something else
 		/// asked for it.

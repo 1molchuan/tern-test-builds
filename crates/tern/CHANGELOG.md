@@ -15,6 +15,8 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- Right-click a file's toolbar to copy its path or relative path, reveal it in Finder or Files, or open it in another app; right-click a folder in its breadcrumbs to copy or reveal that folder, or open a tab or split there
+
 #### iOS & Android
 
 - **Native text selection**: in text fields and omp's composer, iPhone and iPad show Apple's caret, selection handles, loupe and edit menu; on Android, long-press a word, then drag its handles to select more while the magnifier follows, with Cut, Copy and Paste above it
