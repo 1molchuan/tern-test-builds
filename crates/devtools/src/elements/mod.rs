@@ -20,6 +20,7 @@ use stencil_ui::{
 	AttrValue, Document, ElementState, EventKind, InlineStyle, NodeId, NodeKind, ScrollBlock,
 	css::{self, Keyword, Property},
 };
+#[cfg(feature = "webview")]
 use stencil_webview::WebDocument as _;
 
 use crate::{
@@ -1215,6 +1216,7 @@ fn badges(doc: &Document, node: NodeId) -> Badges {
 	if n.layout().has_box && (scrolls(Property::OverflowX) || scrolls(Property::OverflowY)) {
 		b.insert(Badges::SCROLL);
 	}
+	#[cfg(feature = "webview")]
 	if doc.web_slot(node).is_some() {
 		b.insert(Badges::WEB);
 	}
@@ -1600,15 +1602,8 @@ fn properties(doc: &Document, node: NodeId) -> Vec<Section> {
 	if let Some([w, h]) = n.intrinsic {
 		lay.push(row("intrinsic", pair(w, h)));
 	}
-	lay.push(row(
-		"painter",
-		if n.painter.is_some() {
-			"custom"
-		} else {
-			"none"
-		}
-		.to_owned(),
-	));
+	lay.push(row("painter", if n.has_painted() { "custom" } else { "none" }.to_owned()));
+	#[cfg(feature = "webview")]
 	if let Some(slot) = doc.web_slot(node) {
 		lay.push(row("web view", slot.url.clone()));
 	}

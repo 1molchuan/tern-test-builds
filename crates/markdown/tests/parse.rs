@@ -648,49 +648,30 @@ fn svg_fences_are_figures_by_their_first_info_word() {
 }
 
 #[test]
-fn obj_and_ply_fences_are_models_by_their_first_info_word() {
-	let model = |src: &str| match &blocks(src)[..] {
-		[Block::Model { lang, source, closed }] => {
-			Some((lang.to_string(), source.to_string(), *closed))
-		},
-		[Block::Code { .. }] => None,
+fn fences_keep_their_first_info_word_as_written_and_whether_they_ended() {
+	let fence = |src: &str| match &blocks(src)[..] {
+		[Block::Code { lang, text, closed }] => (lang.to_string(), text.to_string(), *closed),
 		other => panic!("{other:?}"),
 	};
 	let obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3";
+	assert_eq!(fence(&format!("```obj\n{obj}\n```")), ("obj".to_owned(), obj.to_owned(), true));
 	assert_eq!(
-		model(&format!("```obj\n{obj}\n```")),
-		Some(("obj".to_owned(), obj.to_owned(), true))
-	);
-	assert_eq!(
-		model("~~~PLY binary\nply\nformat ascii 1.0\n~~~"),
-		Some(("PLY".to_owned(), "ply\nformat ascii 1.0".to_owned(), true)),
+		fence("~~~PLY binary\nply\nformat ascii 1.0\n~~~"),
+		("PLY".to_owned(), "ply\nformat ascii 1.0".to_owned(), true),
 		"the language as written"
 	);
 	assert_eq!(
-		model(&format!("```Obj\n{obj}")),
-		Some(("Obj".to_owned(), obj.to_owned(), false)),
+		fence(&format!("```glTF\n{obj}")),
+		("glTF".to_owned(), obj.to_owned(), false),
 		"still open"
 	);
-	let wrl = "#VRML V2.0 utf8\nShape { geometry Box {} }";
-	assert_eq!(
-		model(&format!("```wrl\n{wrl}\n```")),
-		Some(("wrl".to_owned(), wrl.to_owned(), true))
-	);
-	assert_eq!(model(&format!("~~~VRML\n{wrl}")), Some(("VRML".to_owned(), wrl.to_owned(), false)));
-	assert_eq!(model(&format!("```vrml97\n{wrl}\n```")), None);
-	assert_eq!(model(&format!("```wrlx\n{wrl}\n```")), None);
-	assert_eq!(model(&format!("```objc\n{obj}\n```")), None);
-	assert_eq!(model("```plyfile\nply\n```"), None);
-	assert_eq!(model(&format!("```text obj\n{obj}\n```")), None);
-}
-
-#[test]
-fn text_model_formats_are_model_fences() {
-	let model = |src: &str| match &blocks(src)[..] {
-		[Block::Model { lang, source, closed }] => {
-			Some((lang.to_string(), source.to_string(), *closed))
+	assert_eq!(fence("    a\n    b"), (String::new(), "a\nb".to_owned(), true), "indented");
+	// Its container's end closes a fence too.
+	match &blocks("> ```usda\n> a\n\n- ```stl\n  b")[..] {
+		[Block::Quote(q), Block::List { items, .. }] => {
+			assert!(matches!(&q[..], [Block::Code { lang: "usda", closed: true, .. }]));
+			assert!(matches!(&items[0].blocks[..], [Block::Code { lang: "stl", closed: false, .. }]));
 		},
-		[Block::Code { .. }] => None,
 		other => panic!("{other:?}"),
 	}
 }
@@ -791,7 +772,7 @@ fn plain_text_borrows_from_the_source() {
 	}
 	match &blocks("```ts\nlet a;\nlet b;\n```\n\n$$\nx\n\ny\n$$")[..] {
 		[
-			Block::Code { text: Cow::Borrowed(code), lang: "ts" },
+			Block::Code { text: Cow::Borrowed(code), lang: "ts", closed: true },
 			Block::Math { tex: Cow::Borrowed(tex) },
 		] => {
 			assert_eq!(*code, "let a;\nlet b;");

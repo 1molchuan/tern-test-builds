@@ -53,14 +53,11 @@ use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use stencil_code::work;
 use stencil_highlight::{Fill, Grammar, Job, Token};
 use stencil_icons::Icon;
-use stencil_markdown::{
-	edit::{
-		Attrs, Image, Node, NodeType,
-		view::{DocView, Highlight, NodeView, NodeViews},
-	},
-	is_model_fence,
+use stencil_markdown::edit::{
+	Attrs, Image, Node, NodeType,
+	view::{DocView, Highlight, NodeView, NodeViews},
 };
-use stencil_markdown_view::{Builder, Hooks, Picture};
+use stencil_markdown_view::{Builder, Hooks, Picture, is_embed};
 use stencil_thread::Wake;
 use stencil_ui::{HasUi, ImageKey, NodeId, Tag, Ui, gfx};
 
@@ -149,8 +146,9 @@ enum Figure {
 	Mermaid,
 	/// ```` ```svg ````.
 	Svg,
-	/// ```` ```obj ```` and the other model languages.
-	Model,
+	/// A language a registered renderer draws (`stencil-model`'s
+	/// ```` ```obj ```` and the other model languages).
+	Embed,
 }
 
 /// The figure code block `node` draws as, with its language.
@@ -163,8 +161,8 @@ fn figure_of(node: &Node) -> Option<(Figure, &str)> {
 		Figure::Mermaid
 	} else if lang.eq_ignore_ascii_case("svg") {
 		Figure::Svg
-	} else if is_model_fence(lang) {
-		Figure::Model
+	} else if is_embed(lang) {
+		Figure::Embed
 	} else {
 		return None;
 	};
@@ -605,7 +603,7 @@ impl<A: HasUi> KitNodeViews<'_, A> {
 		let el = self.build(ui, |b, holder| match figure {
 			Figure::Mermaid => b.mermaid(holder, 0, &text),
 			Figure::Svg => b.svg(holder, None, &text, true),
-			Figure::Model => b.embed(holder, None, lang, &text, true),
+			Figure::Embed => b.embed(holder, None, lang, &text, true),
 		});
 		let view = if ui.has_class(el, "mfig") {
 			NodeView { dom: el, content_dom: None }

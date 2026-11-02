@@ -257,7 +257,13 @@ pub use stencil_platform::{
 	HostError, Image, Level, MacBundle, Material, Menu, MenuItem, PlistValue, Point, Rect, Role,
 	RoleItem, Size, Submenu, SubmenuKind, UrlScheme, WindowOptions,
 };
-use stencil_thread::Wake;
+#[cfg(feature = "share")]
+pub use stencil_platform::{ShareData, ShareMenu};
+#[cfg(feature = "webview")]
+pub use stencil_platform::{UserAgent, WebViewPolicy};
+/// The handle that wakes a document's driver from other threads
+/// ([`Doc::waker`]).
+pub use stencil_thread::Wake;
 /// An app's diagnostics configuration, which [`App::trace`] adjusts
 /// (named here for `#[app(trace = …)]`).
 pub use stencil_trace::Config as TraceConfig;

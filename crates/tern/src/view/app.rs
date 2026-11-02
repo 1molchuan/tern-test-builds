@@ -30,7 +30,7 @@ use super::Tern;
 		stencil_chrome::Chrome,
 		#[cfg(not(target_arch = "wasm32"))]
 		stencil_webview::WebViews,
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 		stencil_devtools::Devtools::new().shortcut(false),
 		stencil_system::Integration,
 		stencil_spelling::Spelling,

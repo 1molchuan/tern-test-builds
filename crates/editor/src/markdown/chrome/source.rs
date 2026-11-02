@@ -18,12 +18,9 @@
 use std::sync::Arc;
 
 use stencil_code::Document;
-use stencil_markdown::{
-	edit::{
-		Attrs, Cx, Fragment, MarkSet, Node, NodeType, Selection, commands::core::set_node_selection,
-		source,
-	},
-	is_model_fence,
+use stencil_markdown::edit::{
+	Attrs, Cx, Fragment, MarkSet, Node, NodeType, Selection, commands::core::set_node_selection,
+	source,
 };
 use stencil_ui::{Event, EventKind, Key, KeyPress, NodeId, Ui, css::Property as P, gfx::Rect, ui};
 
@@ -100,7 +97,9 @@ fn source_of(ed: &MarkdownEditor, pos: usize, unit: bool) -> Option<(NodeType, K
 
 /// Whether fence language `lang` draws a figure (mermaid, SVG, a model).
 fn is_figure(lang: &str) -> bool {
-	lang.eq_ignore_ascii_case("mermaid") || lang.eq_ignore_ascii_case("svg") || is_model_fence(lang)
+	lang.eq_ignore_ascii_case("mermaid")
+		|| lang.eq_ignore_ascii_case("svg")
+		|| stencil_markdown_view::is_embed(lang)
 }
 
 /// Image `img` written as Markdown.

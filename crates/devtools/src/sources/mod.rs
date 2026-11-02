@@ -233,7 +233,7 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 		});
 		next.push(Sheet {
 			name: info.name.to_owned(),
-			group: Group::of(info.name, info.user_agent),
+			group: Group::of(info.name, info.user_agent, kit),
 			source,
 			original,
 		});

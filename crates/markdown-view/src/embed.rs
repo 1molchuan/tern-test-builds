@@ -1,10 +1,11 @@
 //! Fence embeds: renderers other crates register ([`register_embed`]) for
-//! the fences the markdown parser hands over as embeds ([`Block::Model`]:
-//! 3D models, which `stencil-model` draws), by language. A fence no renderer
-//! claims, or in a mapped render (an editor), shows as its code block. A
-//! fence costs one registry lookup and one call to its renderer.
+//! code fences ([`Block::Code`]) by language (`stencil-model`'s 3D models:
+//! `obj`, `stl`, `gltf`, …). A fence no renderer claims, or in a mapped
+//! render (an editor), shows as its code block. A fence with a language
+//! costs a registry lookup; one a renderer claims, a second lookup and a
+//! call to its renderer.
 //!
-//! [`Block::Model`]: stencil_markdown::Block::Model
+//! [`Block::Code`]: stencil_markdown::Block::Code
 
 use std::any::{Any, TypeId};
 
@@ -50,8 +51,11 @@ impl<A: 'static> Clone for Embed<A> {
 
 impl<A: 'static> Copy for Embed<A> {}
 
-/// Every registered [`Embed`], with its app type.
-static EMBEDS: Mutex<Vec<(TypeId, Box<dyn Any + Send + Sync>)>> = Mutex::new(Vec::new());
+/// A registered [`Embed`]: its app type, its languages and the `Embed<A>`.
+type Entry = (TypeId, &'static [&'static str], Box<dyn Any + Send + Sync>);
+
+/// Every registered [`Embed`].
+static EMBEDS: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 
 /// Registers `embed` for markdown views of app type `A` (on every thread):
 /// fences in its languages draw through it. Registering the same languages
@@ -60,25 +64,34 @@ static EMBEDS: Mutex<Vec<(TypeId, Box<dyn Any + Send + Sync>)>> = Mutex::new(Vec
 pub fn register_embed<A: 'static>(embed: Embed<A>) {
 	let id = TypeId::of::<A>();
 	let mut embeds = EMBEDS.lock();
-	embeds.retain(|(t, e)| {
-		*t != id
-			|| e
-				.downcast_ref::<Embed<A>>()
-				.is_none_or(|e| e.langs != embed.langs)
-	});
-	embeds.push((id, Box::new(embed)));
+	embeds.retain(|(t, langs, _)| *t != id || *langs != embed.langs);
+	embeds.push((id, embed.langs, Box::new(embed)));
 }
 
-/// The renderer of fence language `lang` for app type `A`.
+/// Whether a renderer of any app type draws fence language `lang`
+/// ([`register_embed`]): for views that draw fences for whichever app hosts
+/// them (an editor deciding which code blocks are figures).
+pub fn is_embed(lang: &str) -> bool {
+	!lang.is_empty()
+		&& EMBEDS
+			.lock()
+			.iter()
+			.any(|(_, langs, _)| langs.iter().any(|l| l.eq_ignore_ascii_case(lang)))
+}
+
+/// The renderer of fence language `lang` for app type `A` (none for an
+/// empty language: indented code and bare fences).
 pub(super) fn embed<A: 'static>(lang: &str) -> Option<Embed<A>> {
+	if lang.is_empty() {
+		return None;
+	}
 	let id = TypeId::of::<A>();
 	EMBEDS
 		.lock()
 		.iter()
 		.rev()
-		.filter(|(t, _)| *t == id)
-		.filter_map(|(_, e)| e.downcast_ref::<Embed<A>>())
-		.find(|e| e.langs.iter().any(|l| l.eq_ignore_ascii_case(lang)))
+		.filter(|(t, langs, _)| *t == id && langs.iter().any(|l| l.eq_ignore_ascii_case(lang)))
+		.find_map(|(_, _, e)| e.downcast_ref::<Embed<A>>())
 		.copied()
 }
 
@@ -88,8 +101,8 @@ pub(super) fn classes<A: 'static>() -> Vec<&'static str> {
 	EMBEDS
 		.lock()
 		.iter()
-		.filter(|(t, _)| *t == id)
-		.filter_map(|(_, e)| e.downcast_ref::<Embed<A>>())
+		.filter(|(t, ..)| *t == id)
+		.filter_map(|(_, _, e)| e.downcast_ref::<Embed<A>>())
 		.map(|e| e.class)
 		.collect()
 }

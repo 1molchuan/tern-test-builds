@@ -1485,12 +1485,11 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 						};
 						m.leaf(kind, span, |t| code_runs(self.src, lines, &text, t));
 					}
+					let closed = self.eof_fence != Some(id);
 					if lang.eq_ignore_ascii_case("svg") {
-						Block::Svg { source: text, closed: self.eof_fence != Some(id) }
-					} else if crate::is_model_fence(lang) {
-						Block::Model { lang, source: text, closed: self.eof_fence != Some(id) }
+						Block::Svg { source: text, closed }
 					} else {
-						Block::Code { lang, text }
+						Block::Code { lang, text, closed }
 					}
 				}
 			},
@@ -1506,7 +1505,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 					};
 					m.leaf(kind, node.start..body.end, |t| code_runs(self.src, lines, &text, t));
 				}
-				Block::Code { lang: "", text }
+				Block::Code { lang: "", text, closed: true }
 			},
 			Kind::Html { lines, .. } => {
 				if let Some(body) = self.body(lines) {

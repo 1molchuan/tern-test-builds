@@ -96,6 +96,7 @@ pub fn start<A: App>() -> Vec<String> {
 	crate::perf::launch_mark("main");
 	stencil_platform::set_launch_marker(crate::perf::launch_mark);
 	stencil_platform::set_app_identity(A::identity());
+	#[cfg(feature = "webview")]
 	stencil_platform::set_webview_policy(A::WEB_VIEWS);
 	launch::set_associations((A::BUNDLE.associations)());
 	A::argv(std::env::args().skip(1).collect())

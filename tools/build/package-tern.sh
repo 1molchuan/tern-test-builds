@@ -65,7 +65,7 @@
 #            Tern-VERSION-TARGET-symbols.tar.gz: arm64-v8a/libtern.so
 #            unstripped, which ndk-stack and llvm-symbolizer read
 # The fonts are compiled into the executable (stencil-kit), so the build needs
-# the LFS-tracked assets/fonts and the packages carry none.
+# stencil-theme-geist's and stencil-fonts-symbols's fonts/ and the packages carry none.
 #
 # Application symbol tables and debug info stay out of the packages;
 # runtime imports/exports and diagnostic strings may still name code.
@@ -290,7 +290,7 @@ android-*)
 	# Without Luau's native code generator: it calls compiler-rt's
 	# __clear_cache, which rustc's link leaves out, so the library would
 	# fail to load.
-	tools/android/build.sh --profile ci -- --no-default-features --locked >&2
+	tools/android/build.sh --profile ci -- --no-default-features --features devtools --locked >&2
 	artifact=$out/$name.apk
 	symbols=$out/$name-symbols.tar.gz
 	cp target/android/Tern.apk "$artifact"
@@ -408,9 +408,10 @@ linux-musl-*)
 esac
 # Release builds carry Luau's native code generator for plugins; dev builds
 # leave it out (`luau-jit`, crates/tern/Cargo.toml). Every `ci` profile build
-# leaves out Tern's default features: Send to cloud (`cloud`) ships in none.
+# leaves out Tern's default features but the devtools (`devtools`): Send to
+# cloud (`cloud`) ships in none.
 ${cross[@]+"${cross[@]}"} "${build[@]}" "${packages[@]}" --no-default-features \
-	--features stencil-tern/luau-jit \
+	--features stencil-tern/luau-jit,stencil-tern/devtools \
 	--profile ci --locked --target "$triple" >&2
 bin=$target_dir/$triple/ci/tern
 

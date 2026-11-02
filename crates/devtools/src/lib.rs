@@ -25,6 +25,11 @@
 //! | Rendering ([`rendering`], drawer) | paint and layout flashing, layer borders, a frame meter | emulated media features |
 //! | Device toolbar ([`device`]) | the inspected viewport | size and scale |
 //!
+//! With or without the devtools window, the extension also runs an
+//! [FPS meter](fps) in the document (`fps [on|off]`, or [`fps::toggle`] from
+//! an app's own commands). The meter is all this crate builds on the web
+//! (wasm32), where an app drives it from its own frame tick ([`fps::tick`]).
+//!
 //! # Architecture
 //!
 //! The inspected document's [`Devtools`] extension owns an [`Inspector`]
@@ -71,6 +76,8 @@ pub mod device;
 pub mod edits;
 pub mod elements;
 pub mod extension;
+pub mod fps;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod layers;
 pub mod link;
 pub mod memory;
@@ -93,3 +100,7 @@ pub use extension::{Devtools, NAME, toggle};
 pub use link::{DrawerTab, Link, Model, Request, SideTab, Tab, View};
 pub use target::FrameStats;
 pub use view::{Effect, Front};
+
+/// The attribute marking the devtools' own DOM in the inspected document:
+/// the [overlay](overlay)'s root (`overlay`), the [FPS meter](fps) (`fps`).
+pub const ATTR: &str = "data-devtools";

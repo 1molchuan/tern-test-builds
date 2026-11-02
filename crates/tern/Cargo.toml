@@ -189,7 +189,12 @@ data-encoding.workspace = true
 sha2.workspace = true
 
 [features]
-default = ["cloud"]
+default = ["cloud", "devtools"]
+# The developer tools (⌥⌘I, palette: Toggle developer tools) and the FPS meter
+# (palette: Debug: Show FPS). On in dev builds and in what CI ships
+# (tools/build/package-tern.sh and tools/ios/testflight.sh name it beside
+# `--no-default-features`); a shipping build leaves it out to drop them.
+devtools = ["dep:stencil-devtools", "stencil-clawdi/devtools"]
 # Send to cloud, Bring back from cloud and cloud environments in the palette,
 # tab menu and Settings › Hosts › Cloud (`cfg(cloud)`, build.rs). On in dev
 # builds, off in what CI ships: tools/build/package-tern.sh builds the `ci`

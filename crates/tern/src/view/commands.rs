@@ -13,7 +13,7 @@ use stencil_surface::Chat;
 use stencil_tern_icons::Icon;
 use stencil_ui::Shortcut;
 
-use super::{Tern, find, fps, hosts, keymap, menus, palette, picker, prefs, theme_picker, vtabs};
+use super::{Tern, find, hosts, keymap, menus, palette, picker, prefs, theme_picker, vtabs};
 use crate::{
 	layout::{Axis, Corner, Dir},
 	session::Scroll,
@@ -1512,10 +1512,14 @@ impl Command {
 			Self::SecureKeyboardEntry => cfg!(target_os = "macos"),
 			// A browser block to inspect.
 			Self::InspectPage => super::browser::focused(app),
-			// Only hosts that open the pet's or devtools' window.
-			Self::Clawdi | Self::Devtools => {
-				cfg!(any(target_os = "macos", target_os = "linux", windows))
+			// Only hosts that open the pet's window.
+			Self::Clawdi => cfg!(any(target_os = "macos", target_os = "linux", windows)),
+			// Only hosts that open the devtools' window, in builds with them.
+			Self::Devtools => {
+				cfg!(all(feature = "devtools", any(target_os = "macos", target_os = "linux", windows)))
 			},
+			// The devtools' meter.
+			Self::Fps => cfg!(feature = "devtools"),
 			_ => true,
 		}
 	}
@@ -1530,7 +1534,8 @@ impl Command {
 			Self::StatusBar => s.status_bar(),
 			Self::SecureKeyboardEntry => s.settings.secure_keyboard_entry,
 			Self::Clawdi => s.settings.clawdi,
-			Self::Fps => fps::is_open(app),
+			#[cfg(feature = "devtools")]
+			Self::Fps => stencil_devtools::fps::is_open(&app.ui),
 			Self::Layout(layout) => s.settings.layout == layout,
 			Self::Chat(chat) => s.settings.surface_chat == chat,
 			Self::SurfaceHeadings(headings) => s.settings.surface_headings == headings,
@@ -2115,11 +2120,12 @@ impl Command {
 			Self::SecureKeyboardEntry => s.toggle_secure_keyboard_entry(),
 			Self::Clawdi => s.set_clawdi(!s.settings.clawdi),
 			Self::Fps => {
-				fps::toggle(app);
+				#[cfg(feature = "devtools")]
+				stencil_devtools::fps::toggle(&mut app.ui);
 				return;
 			},
 			Self::Devtools => {
-				#[cfg(not(target_arch = "wasm32"))]
+				#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 				stencil_devtools::toggle(&app.ui);
 				return;
 			},

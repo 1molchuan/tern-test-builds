@@ -748,7 +748,11 @@ impl Doc for Tern {
 		}
 		self.render_stale_screens();
 		palette::tick(self);
-		fps::tick(self);
+		// The FPS meter counts this frame (the devtools extension ticks it
+		// too after the update; the frame counts once), and on the web it
+		// is the meter's only tick.
+		#[cfg(feature = "devtools")]
+		stencil_devtools::fps::tick(&mut self.ui);
 		tabbar::follow(self);
 		super::phone::follow(self);
 		// Focus moved by a click's default or a drawer, without a render:

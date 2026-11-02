@@ -38,14 +38,22 @@ use crate::{Effect, FrameStats, Front, Inspector, fps};
 pub const NAME: &str = "devtools";
 
 /// The command words the devtools own.
-const COMMANDS: CommandSet = CommandSet::new(NAME, &[Form::text(
-	"devtools",
-	"[open|close]",
-	"open the devtools on the main window or document (Chrome's: elements, styles, console, \
-	 sources, performance, …) as the window or document `devtools`, which `target devtools` then \
-	 drives, or close them; in a window ⌥⌘I (Ctrl+Shift+I off macOS) or F12 opens and closes them, \
-	 unless the app binds the toggle in its own keymap",
-)]);
+const COMMANDS: CommandSet = CommandSet::new(NAME, &[
+	Form::text(
+		"devtools",
+		"[open|close]",
+		"open the devtools on the main window or document (Chrome's: elements, styles, console, \
+		 sources, performance, …) as the window or document `devtools`, which `target devtools` \
+		 then drives, or close them; in a window ⌥⌘I (Ctrl+Shift+I off macOS) or F12 opens and \
+		 closes them, unless the app binds the toggle in its own keymap",
+	),
+	Form::text(
+		"fps",
+		"[on|off]",
+		"show the FPS meter (frames drawn per second, in the bottom-right corner) on the main \
+		 window or document, hide it, or toggle it without an argument",
+	),
+]);
 
 /// The devtools of one document (see the [module docs](self)), registered
 /// by every app (`#[app(extensions = [..., stencil_devtools::Devtools])]`).
@@ -162,6 +170,20 @@ impl<D: Doc> Extension<D> for Devtools {
 		_line: &str,
 		line: &[Token],
 	) -> Result<Option<Json>, String> {
+		if line.first().is_some_and(|head| head.text == "fps") {
+			let on = match line {
+				[_] => None,
+				[_, on] if on.text == "on" => Some(true),
+				[_, off] if off.text == "off" => Some(false),
+				[_, other] => return Err(format!("fps: expected on|off, got {:?}", other.text)),
+				_ => {
+					let n = line.len() - 1;
+					return Err(format!("fps: expected at most 1 argument, got {n}"));
+				},
+			};
+			fps::set(driver.document(), on);
+			return Ok(None);
+		}
 		match line {
 			[_] => self.open(driver).map(|()| None),
 			[_, open] if open.text == "open" => self.open(driver).map(|()| None),
@@ -191,6 +213,7 @@ impl<D: Doc> Extension<D> for Devtools {
 	}
 
 	fn serve(&mut self, driver: &mut dyn Driver) -> bool {
+		let metered = fps::tick(driver.document());
 		if take_toggle(driver.document()) {
 			self.toggle(driver);
 			return true;

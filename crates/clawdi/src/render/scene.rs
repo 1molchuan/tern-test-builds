@@ -478,7 +478,7 @@ impl RectGeometry {
 		gfx::Rect::new(self.x as f32, self.y as f32, self.width as f32, self.height as f32)
 	}
 
-	/// The rectangle as a closed path.
+	/// The rectangle as a closed path; `None` when inverted or not finite.
 	fn path(self) -> Option<Path> {
 		let r = self.to_rect();
 		Rect::from_xywh(r.x, r.y, r.w, r.h).map(PathBuilder::from_rect)

@@ -11,7 +11,8 @@ pub mod json;
 pub mod view;
 
 use serde_json::Value as Json;
-use stencil_ui::NodeId;
+use stencil_ui::{Document, NodeId};
+#[cfg(feature = "webview")]
 use stencil_webview::WebDocument as _;
 
 use crate::{agent::Cx, link::Tab};
@@ -121,24 +122,7 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 	let app = cx.target.state();
 	let menus = cx.target.menus();
 	let system = cx.target.run("system").unwrap_or(Json::Null);
-	let doc = cx.doc();
-	doc.flush();
-	let webviews: Vec<WebView> = doc
-		.web_slots()
-		.filter(|s| doc.contains(s.node))
-		.map(|s| {
-			let r = doc.rect_now(s.node);
-			WebView {
-				node:    s.node,
-				label:   crate::node::describe(doc, s.node),
-				url:     s.url.clone(),
-				title:   s.title.clone(),
-				rect:    [r.x, r.y, r.w, r.h],
-				hidden:  s.hidden,
-				focused: s.focused,
-			}
-		})
-		.collect();
+	let webviews = web_views(cx.doc());
 	let changed = model.state != app
 		|| model.menus != menus
 		|| model.system != system
@@ -153,6 +137,33 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 		model.auto = state.auto;
 		cx.bump(&mut model.version);
 	}
+}
+
+/// The web views of `doc`'s elements.
+#[cfg(feature = "webview")]
+fn web_views(doc: &mut Document) -> Vec<WebView> {
+	doc.flush();
+	doc.web_slots()
+		.filter(|s| doc.contains(s.node))
+		.map(|s| {
+			let r = doc.rect_now(s.node);
+			WebView {
+				node:    s.node,
+				label:   crate::node::describe(doc, s.node),
+				url:     s.url.clone(),
+				title:   s.title.clone(),
+				rect:    [r.x, r.y, r.w, r.h],
+				hidden:  s.hidden,
+				focused: s.focused,
+			}
+		})
+		.collect()
+}
+
+/// No web views: the devtools were built without the `webview` feature.
+#[cfg(not(feature = "webview"))]
+const fn web_views(_doc: &Document) -> Vec<WebView> {
+	Vec::new()
 }
 
 #[cfg(test)]

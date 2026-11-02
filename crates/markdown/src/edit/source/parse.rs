@@ -439,7 +439,6 @@ impl<'s> Builder<'s> {
 				| Block::Code { .. }
 				| Block::Mermaid { .. }
 				| Block::Svg { .. }
-				| Block::Model { .. }
 				| Block::Html(_)
 		) {
 			self.anchor(Anchor::Leaf(leaf));
@@ -470,8 +469,7 @@ impl<'s> Builder<'s> {
 			Block::Heading { level, content, .. } => self.heading(bs, *level, content, stack),
 			Block::Code { text, .. }
 			| Block::Mermaid { source: text, .. }
-			| Block::Svg { source: text, .. }
-			| Block::Model { source: text, .. } => self.code(&span, text),
+			| Block::Svg { source: text, .. } => self.code(&span, text),
 			Block::Math { tex } => NodeType::MathBlock.create(
 				Some(Attrs::Tex(Arc::from(&**tex))),
 				Fragment::empty(),

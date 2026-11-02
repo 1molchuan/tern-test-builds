@@ -9,14 +9,14 @@ authors.workspace = true
 [dependencies]
 flume.workspace = true
 getrandom.workspace = true
-glam.workspace = true
 jiff.workspace = true
 prost.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 stencil-chrome.workspace = true
 stencil-color.workspace = true
-stencil-devtools.workspace = true
+# The devtools extension (`devtools` feature).
+stencil-devtools = { workspace = true, optional = true }
 stencil-harness.workspace = true
 stencil-kit.workspace = true
 stencil-platform.workspace = true
@@ -47,6 +47,13 @@ libc.workspace = true
 log.workspace = true
 regex.workspace = true
 tempfile.workspace = true
+
+[features]
+default = ["devtools"]
+# The developer tools (⌥⌘I / F12, `devtools`) and the FPS meter (`fps`) of the
+# standalone app; a shipping build can leave them out with
+# `--no-default-features` (Tern's `devtools` feature forwards here).
+devtools = ["dep:stencil-devtools"]
 
 [dev-dependencies]
 indexmap.workspace = true

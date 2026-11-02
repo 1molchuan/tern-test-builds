@@ -149,9 +149,14 @@ pub enum Block<'a> {
 	Code {
 		/// First word of the fence's info string as written (views compare it
 		/// case-insensitively); empty when none and for indented code.
-		lang: &'a str,
+		lang:   &'a str,
 		/// Code text verbatim (no trailing newline).
-		text: Cow<'a, str>,
+		text:   Cow<'a, str>,
+		/// Whether the fence ended (at its closing fence or its container's
+		/// end); `false` when the source ends inside it, as a streamed
+		/// message does while the fence is still arriving. Indented code is
+		/// always closed.
+		closed: bool,
 	},
 	/// ```` ```mermaid ```` fence.
 	Mermaid {
@@ -171,21 +176,6 @@ pub enum Block<'a> {
 		/// Whether the fence ended (at its closing fence or its container's
 		/// end); `false` while a streamed message is still writing the
 		/// drawing.
-		closed: bool,
-	},
-	/// ```` ```obj ````, ```` ```ply ````, ```` ```wrl ````, ```` ```vrml ````,
-	/// ```` ```x3dv ````, ```` ```stl ```` (ASCII), ```` ```gltf ```` (JSON),
-	/// ```` ```usda ```` or ```` ```usd ```` (USD text) fence: a 3D model
-	/// drawn as a figure.
-	Model {
-		/// The fence's language as written (`obj`, `ply`, `wrl`, `vrml`,
-		/// `x3dv`, `stl`, `gltf`, `usda` or `usd`, any case).
-		lang:   &'a str,
-		/// Model source.
-		source: Cow<'a, str>,
-		/// Whether the fence ended (at its closing fence or its container's
-		/// end); `false` while a streamed message is still writing the
-		/// model.
 		closed: bool,
 	},
 	/// Display math: an own-line `$$ … $$` / `\[ … \]` block, a bare
@@ -447,14 +437,6 @@ pub fn mermaid_kind(source: &str) -> &str {
 		Some(word) => word,
 		None => "diagram",
 	}
-}
-
-/// Whether fence language `lang` (the info string's first word) makes a
-/// fence a 3D model figure ([`Block::Model`]); ASCII case-insensitive.
-pub fn is_model_fence(lang: &str) -> bool {
-	["obj", "ply", "wrl", "vrml", "x3dv", "stl", "gltf", "usda", "usd"]
-		.iter()
-		.any(|model| lang.eq_ignore_ascii_case(model))
 }
 
 /// Whether `s` is a workspace artifact path: `docs/` or `diagrams/`, then a

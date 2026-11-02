@@ -56,7 +56,7 @@ export TERN_BUILD_COMMIT=${TERN_BUILD_COMMIT:-${GITHUB_SHA:-}}
 # As package-tern.sh: no incremental state, and rustc writes the line tables
 # to tern.dSYM before build.sh strips the executable.
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_CI_SPLIT_DEBUGINFO=packed
-tools/ios/build.sh device --profile ci -- --no-default-features --locked >&2
+tools/ios/build.sh device --profile ci -- --no-default-features --features devtools --locked >&2
 
 app=target/ios/device/Tern.app
 dsym=target/aarch64-apple-ios/ci/tern.dSYM

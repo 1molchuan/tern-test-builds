@@ -117,7 +117,7 @@ fn block(out: &mut String, b: &Block) {
 			}
 			out.push_str("</tbody></table>");
 		},
-		Block::Code { lang, text } => {
+		Block::Code { lang, text, .. } => {
 			if lang.is_empty() {
 				out.push_str("<pre><code>");
 			} else {
@@ -136,13 +136,6 @@ fn block(out: &mut String, b: &Block) {
 		// Copied as its source, never as live markup.
 		Block::Svg { source, .. } => {
 			out.push_str("<pre><code class=\"language-svg\">");
-			esc(out, source);
-			out.push_str("</code></pre>");
-		},
-		Block::Model { lang, source, .. } => {
-			out.push_str("<pre><code class=\"language-");
-			esc(out, lang);
-			out.push_str("\">");
 			esc(out, source);
 			out.push_str("</code></pre>");
 		},

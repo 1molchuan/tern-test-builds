@@ -75,7 +75,6 @@ pub mod filesworld;
 pub mod fileworld;
 pub mod find;
 pub mod fixture;
-pub mod fps;
 pub mod framing;
 pub mod gate;
 pub mod git;
@@ -360,8 +359,6 @@ pub struct Tern {
 	pub theme_picker:   theme_picker::ThemePicker,
 	/// The glass HUD.
 	pub glass:          glass::Hud,
-	/// The FPS meter.
-	pub fps:            fps::Meter,
 	/// The colors the window is tinted with (compared, not the catalog
 	/// index: omp's themes reload while Tern runs).
 	pub tint:           Option<crate::themes::Variant>,
@@ -451,8 +448,6 @@ pub struct Tern {
 	pub links:          termlinks::TermLinks,
 	/// Confirmations of programs' requests and pastes, waiting for answers.
 	pub asks:           ask::Asks,
-	/// Host path asks waiting on their native dialogs ([`pathask`]).
-	pub path_asks:      pathask::Asks,
 	/// Closing the window was confirmed ([`guard`]): the next sync closes it.
 	pub close_window:   bool,
 	/// The open question whether to replace a stale daemon ([`daemon::ask`]).
@@ -462,17 +457,9 @@ pub struct Tern {
 	/// ([`daemon::offer`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub daemon_offered: bool,
-	/// The open question whether to restart the outdated daemon
-	/// ([`daemon::offer`]).
-	#[cfg(not(target_arch = "wasm32"))]
-	pub daemon_restart: Option<stencil_system::DialogId>,
 	/// The GPUs that stopped responding while windows drew ([`hangs`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub hangs:          hangs::Hangs,
-	/// The open question whether to move to Applications
-	/// ([`relocate::ask`]).
-	#[cfg(target_os = "macos")]
-	pub relocate:       Option<relocate::Asked>,
 	/// The release notes since the version launched before this one
 	/// ([`crate::changelog`]), waiting to open as a note once the window
 	/// has settled.
@@ -577,7 +564,6 @@ impl Tern {
 			tab_drag: tabdrag::TabDrag::default(),
 			theme_picker: theme_picker::ThemePicker::default(),
 			glass: glass::Hud::default(),
-			fps: fps::Meter::default(),
 			tint: None,
 			overlay: None,
 			inbox: inbox::Inbox::default(),
@@ -620,18 +606,13 @@ impl Tern {
 			opens: open::Opens::default(),
 			links: termlinks::TermLinks::default(),
 			asks: ask::Asks::default(),
-			path_asks: pathask::Asks::default(),
 			close_window: false,
 			#[cfg(not(target_arch = "wasm32"))]
 			daemon_asking: false,
 			#[cfg(not(target_arch = "wasm32"))]
 			daemon_offered: false,
 			#[cfg(not(target_arch = "wasm32"))]
-			daemon_restart: None,
-			#[cfg(not(target_arch = "wasm32"))]
 			hangs: hangs::Hangs::default(),
-			#[cfg(target_os = "macos")]
-			relocate: None,
 			whats_new: None,
 			gate: gate::Gate::default(),
 			picture: picture::Picture::default(),
@@ -677,7 +658,6 @@ impl Tern {
 		panedrag::mount(&mut app);
 		theme_picker::mount(&mut app);
 		glass::mount(&mut app);
-		fps::mount(&mut app);
 		inbox::mount(&mut app);
 		banners::mount(&mut app);
 		notices::mount(&mut app);

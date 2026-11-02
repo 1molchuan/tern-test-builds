@@ -103,7 +103,7 @@ use stencil_ui::{
 	gfx, sheet,
 };
 
-pub use self::embed::{Embed, EmbedFence, register_embed};
+pub use self::embed::{Embed, EmbedFence, is_embed, register_embed};
 
 /// Markdown views beyond the theme's `.md` prose skin: math, h5/h6, breaks,
 /// loose items, swatches, images, raw HTML, figures.
@@ -1225,7 +1225,10 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				quote
 			},
 			Block::Table { align, head, rows } => self.table(parent, align, head, rows),
-			Block::Code { lang, text } => {
+			Block::Code { lang, text, closed } if embed::embed::<A>(lang).is_some() => {
+				self.embed(parent, index, lang, text, *closed)
+			},
+			Block::Code { lang, text, .. } => {
 				let hooked = self
 					.hooks
 					.on_code
@@ -1236,7 +1239,6 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				el
 			},
 			Block::Svg { source, closed } => self.svg(parent, index, source, *closed),
-			Block::Model { lang, source, closed } => self.embed(parent, index, lang, source, *closed),
 			Block::Mermaid { source, closed: false, .. } if self.streaming => {
 				self.out.held = true;
 				let wrap = self.code(parent, "mermaid", source, false);
