@@ -18,7 +18,7 @@
 
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, InlineStyle, NodeId, ScrollPhase, SwipeDirection, SwipeKind,
+	Event, EventKind, InlineStyle, NodeId, SwipeDirection, SwipeKind,
 	css::{Property as P, TransformFn},
 	input::SWIPE_COMMIT,
 	ui,

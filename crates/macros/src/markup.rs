@@ -1,9 +1,9 @@
-//! Markup grammar for the `ui!` macro, lifted from omp's `dom!`/`view!`
+//! Markup grammar for the `ui!` macro, lifted from an earlier `dom!`/`view!`
 //! grammar.
 //!
 //! Parses a single-root element tree with attributes, `{expr}` interpolation,
 //! string children, and child-level `for`, `if`, and `match` control flow.
-//! Extensions over omp: component tags with paths (`<kit::NavRow/>`),
+//! Extensions over that grammar: component tags with paths (`<kit::NavRow/>`),
 //! namespaced attribute names (`on:click`, `class:on`), and `ref=name`
 //! (parsed as an ordinary bare attribute). Lowering lives in [`crate::ui`].
 

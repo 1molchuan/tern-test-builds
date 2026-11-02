@@ -22,6 +22,8 @@ mod pointer;
 pub use cursor::Cursor;
 pub use drag::{Blob, DragData, DragKinds, DragOps, DropOp};
 pub use edit::EditCommand;
+pub use event::EventKind;
+pub use image::Image;
 pub use key::{Code, Key, Modifiers};
 pub use pointer::{
 	PencilAction, PencilGesture, Pointer, PointerButton, PointerType, ScrollPhase, SwipeDirection,

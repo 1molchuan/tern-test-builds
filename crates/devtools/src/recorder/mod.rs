@@ -14,7 +14,7 @@ pub mod view;
 use std::path::PathBuf;
 
 use record::{Change, Recording};
-use stencil_ui::{EventKind, InputEvent, NodeId, gfx::Size, paint};
+use stencil_ui::{EventKind, InputEvent, NodeId, gfx::Size};
 use stencil_window::Driver;
 
 use crate::{agent::Cx, elements::selector, overlay::Overlay};

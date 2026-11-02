@@ -131,8 +131,9 @@ pub(crate) use select::Bounds;
 pub use shortcut::{KeyPress, Shortcut, ShortcutError};
 use smallvec::SmallVec;
 pub use stencil_input::{
-	Blob, Code, Cursor, DragData, DragKinds, DragOps, DropOp, EditCommand, Key, Modifiers,
-	PencilAction, PencilGesture, Pointer, PointerButton, PointerType, ScrollPhase, SwipeDirection,
+	Blob, Code, Cursor, DragData, DragKinds, DragOps, DropOp, EditCommand, EventKind, Key, Keymap,
+	Modifiers, PencilAction, PencilGesture, Pointer, PointerButton, PointerType, ScrollPhase,
+	SwipeDirection,
 };
 pub use swipe::{SWIPE_COMMIT, SWIPE_DECIDE, SWIPE_DISTANCE, SWIPE_FLICK, SWIPE_FLICK_PROGRESS};
 pub use tooltip::{TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS, Tooltip};
@@ -161,123 +162,6 @@ impl TextPos {
 	pub const fn new(node: NodeId, offset: usize) -> Self {
 		Self { node, offset }
 	}
-}
-
-/// Events handlers can subscribe to (`on:<name>` in markup).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum EventKind {
-	/// Primary button click (down + up on the same element).
-	Click,
-	/// Second click of a double click.
-	DblClick,
-	/// Button pressed.
-	PointerDown,
-	/// Button released.
-	PointerUp,
-	/// Pointer moved.
-	PointerMove,
-	/// Pointer entered the element (does not bubble).
-	PointerEnter,
-	/// Pointer left the element (does not bubble).
-	PointerLeave,
-	/// The pointer's press ended without a release (DOM `pointercancel`):
-	/// the host took a pen or touch contact away, the document started
-	/// panning a scroll container with a touch drag, or the pointer pressed
-	/// the same button again with no release in between. Fired at the
-	/// capture target; no `PointerUp` or `Click` follows.
-	PointerCancel,
-	/// The element holding the pointer (the press target, or the
-	/// [`Document::set_pointer_capture`] node) left the document while the
-	/// button was down: fired at the root, once, before the next move or the
-	/// release, which then go to the element under the pointer (DOM
-	/// `lostpointercapture` at the document). A release that finds its
-	/// capture target in place fires none.
-	LostPointerCapture,
-	/// Wheel / trackpad scroll.
-	Wheel,
-	/// Pinch zoom (trackpad pinch, two-finger touch pinch, Ctrl+wheel on
-	/// hosts that report pinches so): [`Event::scale`] is this step's zoom
-	/// factor about the anchor ([`Event::x`], [`Event::y`]),
-	/// [`Event::phase`] the gesture phase. A phased gesture stays with the
-	/// element its `Began` hit. No default action.
-	Magnify,
-	/// Two-finger rotation (trackpad or touch): [`Event::rotation`] is this
-	/// step's increment in degrees, positive clockwise, [`Event::phase`] the
-	/// gesture phase. No default action.
-	Rotate,
-	/// Trackpad two-finger double tap at [`Event::x`], [`Event::y`] (Safari's
-	/// smart zoom): toggle between an overview and a close-up there. No
-	/// default action.
-	SmartMagnify,
-	/// Navigation swipe ([`Event::swipe`] is the way the fingers moved,
-	/// [`Event::phase`] and [`Event::progress`] its course). A horizontal
-	/// trackpad scroll gesture that no scroll container could take (and no
-	/// `Wheel` handler prevented) offers a `Began`; a handler that prevents it
-	/// claims the gesture, which then reports `Changed` with the progress
-	/// `0..=1` toward navigating and ends `Ended` (navigate) or `Canceled`
-	/// (spring back) when the fingers lift; once a handler removed the
-	/// element the gesture was offered at, its rest goes to the element
-	/// whose handler claimed it. Unclaimed, the gesture stays a
-	/// scroll. Three fingers moving together on the trackpad
-	/// ([`InputEvent::FingerSwipe`]) are offered the same way, vertically
-	/// too, whether or not anything scrolls under them (they never scroll).
-	/// Discrete swipes (three-finger `swipeWithEvent:`) arrive as a lone
-	/// `Ended` with progress 1. [`Event::swipe_kind`] says which fingers;
-	/// [`crate::HostConfig::finger_swipes`] off, only two-finger ones arrive.
-	Swipe,
-	/// Force click (Force Touch trackpad pressure reached stage 2 while the
-	/// primary button is down; DOM `webkitmouseforcedown`). Preventing it
-	/// suppresses the `Click` of the release.
-	ForceClick,
-	/// A scroll container's offset changed (does not bubble).
-	Scroll,
-	/// Key pressed.
-	KeyDown,
-	/// Key released.
-	KeyUp,
-	/// A text field's value changed.
-	Input,
-	/// Text input for the focused element with an [`EditContext`]:
-	/// committed text, IME composition, an editing command, pasted text or
-	/// an assistive selection ([`Event::before_input`]). The handler applies
-	/// it and calls [`Event::prevent`]; bubbles.
-	BeforeInput,
-	/// Element gained focus (does not bubble).
-	Focus,
-	/// Element lost focus (does not bubble).
-	Blur,
-	/// Focus moved into the element or a descendant (DOM `focusin`): fired
-	/// at the newly focused element right after its `Focus`, and bubbles.
-	FocusIn,
-	/// Focus left the element or a descendant (DOM `focusout`): fired at
-	/// the element losing focus right after its `Blur`, and bubbles. Check
-	/// [`Document::focused`] to tell a move within a subtree from leaving it.
-	FocusOut,
-	/// A system drag entered the element (HTML `dragenter`: fired at the
-	/// element under the pointer when it changes, before the previous one's
-	/// `DragLeave`).
-	DragEnter,
-	/// A system drag is over the element (HTML `dragover`, after every enter
-	/// or move): answer with [`Event::set_drop_operation`].
-	DragOver,
-	/// A system drag left the element, left the window or dropped (HTML
-	/// `dragleave`).
-	DragLeave,
-	/// A system drag was dropped on the element, which accepted it; the data
-	/// is in [`Event::data`].
-	Drop,
-	/// A drag out of the window started with [`Document::start_drag`] ended,
-	/// at its source element ([`Event::drop_operation`] is what the target
-	/// did).
-	DragEnd,
-	/// The element's native view ([`Document::native_slots`]) reported
-	/// something ([`Event::native`]; delivered by [`Ui::native_event`]).
-	Native,
-	/// An Apple Pencil gesture ([`Event::pencil`]: a double tap on its side
-	/// or a squeeze, with the action the user prefers; a squeeze's course
-	/// in [`Event::phase`]), fired at the focused element (the root without
-	/// one) and bubbling. No default action.
-	Pencil,
 }
 
 /// The physical side of a key press, as the host reports it: which key it

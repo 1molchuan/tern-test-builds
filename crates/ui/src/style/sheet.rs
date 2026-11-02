@@ -62,10 +62,12 @@ impl Sheet {
 /// A [`Sheet`] named `$name` holding the CSS file at `$path`, which is
 /// relative to the invoking file as `include_str!`'s is.
 ///
-/// Shipping builds (`cfg(stencil_shipping)`) embed it without comments
-/// ([`css::uncomment`]). Developer builds embed it verbatim: devtools finds
-/// a sheet's file by its text to save edits there, and `css reload` swaps in
-/// only the files whose text differs from the build's.
+/// Shipping builds (`cfg(stencil_shipping)`, or stencil-ui's `strip-css`
+/// feature) embed it without comments ([`css::uncomment`]) and without its
+/// source file. Developer builds embed it verbatim: devtools finds a sheet's
+/// file by its text to save edits there, and `css reload` swaps in only the
+/// files whose text differs from the build's. stencil-ui decides which when
+/// it compiles, so the caller's expansion carries no cfg of its own.
 ///
 /// # Example
 ///
@@ -75,29 +77,41 @@ impl Sheet {
 #[macro_export]
 macro_rules! sheet {
 	($name:literal, $path:literal) => {
+		$crate::__sheet!($name, $path)
+	};
+}
+
+/// [`sheet!`] in a developer build: the file verbatim, and where it is.
+#[cfg(not(any(stencil_shipping, feature = "strip-css")))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __sheet {
+	($name:literal, $path:literal) => {
 		$crate::Sheet {
 			name:    $name,
-			css:     {
-				#[cfg(not(stencil_shipping))]
-				let css = include_str!($path);
-				#[cfg(stencil_shipping)]
-				let css = const {
-					const SRC: &str = include_str!($path);
-					const CSS: [u8; $crate::css::uncommented_len(SRC)] = $crate::css::uncomment(SRC);
-					match ::core::str::from_utf8(&CSS) {
-						Ok(css) => css,
-						Err(_) => panic!("uncommented CSS is not UTF-8"),
-					}
-				};
-				css
+			css:     ::core::include_str!($path),
+			include: ::core::option::Option::Some((::core::file!(), $path)),
+		}
+	};
+}
+
+/// [`sheet!`] in a shipping build: the file without comments, and no source.
+#[cfg(any(stencil_shipping, feature = "strip-css"))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __sheet {
+	($name:literal, $path:literal) => {
+		$crate::Sheet {
+			name:    $name,
+			css:     const {
+				const SRC: &str = ::core::include_str!($path);
+				const CSS: [u8; $crate::css::uncommented_len(SRC)] = $crate::css::uncomment(SRC);
+				match ::core::str::from_utf8(&CSS) {
+					Ok(css) => css,
+					Err(_) => panic!("uncommented CSS is not UTF-8"),
+				}
 			},
-			include: {
-				#[cfg(not(stencil_shipping))]
-				let include = Some((file!(), $path));
-				#[cfg(stencil_shipping)]
-				let include = None;
-				include
-			},
+			include: ::core::option::Option::None,
 		}
 	};
 }

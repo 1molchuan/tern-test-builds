@@ -92,6 +92,23 @@ enum Op {
 	Flatten,
 }
 
+/// The runtime crate's path from the enum's `#[grammar(crate = path)]`, if
+/// any (the default is `::stencil_window`).
+fn krate(attrs: &[Attribute]) -> syn::Result<Option<syn::Path>> {
+	let mut krate: Option<syn::Path> = None;
+	for attr in attrs.iter().filter(|attr| attr.path().is_ident("grammar")) {
+		attr.parse_nested_meta(|meta| {
+			if meta.path.is_ident("crate") {
+				krate = Some(meta.value()?.parse()?);
+				Ok(())
+			} else {
+				Err(meta.error("expected `crate = path`"))
+			}
+		})?;
+	}
+	Ok(krate)
+}
+
 /// Expands `#[derive(Grammar)]` on `input`.
 pub fn expand(input: TokenStream) -> syn::Result<TokenStream> {
 	let input: DeriveInput = syn::parse2(input)?;
@@ -106,7 +123,10 @@ pub fn expand(input: TokenStream) -> syn::Result<TokenStream> {
 		.iter()
 		.map(variant)
 		.collect::<syn::Result<Vec<_>>>()?;
-	let g = quote!(::stencil_window::grammar);
+	let g = match krate(&input.attrs)? {
+		Some(path) => quote!(#path::grammar),
+		None => quote!(::stencil_window::grammar),
+	};
 	let name = &input.ident;
 	let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
 

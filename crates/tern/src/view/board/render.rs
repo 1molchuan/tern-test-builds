@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use stencil_board::{Board, Card, CardId, Date, LaneId, Span};
 use stencil_kit::{Segmented, SegmentedHandle, motion};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, EventKind, NodeId, ScrollBlock, Tag, Ui, anim::Fill, gfx::Rect, ui};
+use stencil_ui::{Component, EventKind, NodeId, ScrollBlock, Tag, Ui, anim::Fill, ui};
 
 use super::{BoardView, Phase, Shown, drag, ops, ops::Edit};
 use crate::{
@@ -910,26 +910,17 @@ fn sync_sheet(ui: &mut Ui<Tern>, view: &mut BoardView, today: Date) {
 	view.sheet.shown = Some(key);
 }
 
-/// Every shown card's place now, for [`flip`] after a change.
-pub(super) fn places(app: &mut Tern, id: u64) -> Vec<(CardId, Rect)> {
-	let nodes: Vec<(CardId, NodeId)> = app
-		.stage
-		.board(id)
-		.map_or_default(|v| v.cards.iter().map(|(&c, n)| (c, n.root)).collect());
-	nodes
-		.into_iter()
-		.map(|(c, n)| (c, app.ui.rect(n)))
-		.collect()
-}
-
-/// Glides every card of block `id` that moved since `before` from where it
-/// was (none under reduced motion).
-pub(super) fn flip(app: &mut Tern, id: u64, before: &[(CardId, Rect)]) {
-	if app.ui.reduced_motion {
-		return;
-	}
+/// Runs `change`, then glides the cards of block `id` it moved (`only`:
+/// just that one) from where they were (none under reduced motion);
+/// returns what `change` returns.
+pub(super) fn glide<R>(
+	app: &mut Tern,
+	id: u64,
+	only: Option<CardId>,
+	change: impl FnOnce(&mut Tern) -> R,
+) -> R {
 	let Some(root) = app.stage.board(id).map(|v| v.root) else {
-		return;
+		return change(app);
 	};
 	// Window px to the board's own (it carries the font size's zoom).
 	let z = app.ui.current_zoom(root);

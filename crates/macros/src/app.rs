@@ -11,7 +11,18 @@
 //! the web the app boots through `web_boot` (an `async fn(Vec<String>) ->
 //! Result<App, String>`) when given, which leaves the boot function
 //! native-only; else through the boot function in `Mode::Window`. An
-//! `extensions` entry may carry `#[cfg(…)]` to keep it to some targets.
+//! `extensions` or `plugins` entry may carry `#[cfg(…)]` to keep it to some
+//! targets.
+//!
+//! `plugins = [stencil_effects::Effects, …]` names `stencil_ui::Plugin`
+//! types: the generated `App::register_plugins` registers them in that
+//! order, which the generated `App::boot` and `App::web_boot` call before
+//! the boot function, and `App::install_plugins` installs them on the Ui
+//! `App::new_ui` makes.
+//!
+//! The expansion names the runtime and the harness through `crate = path`
+//! (default `::stencil_window`) and `harness_crate = path` (default
+//! `::stencil_harness`), for apps that reach them under another name.
 
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
@@ -52,6 +63,9 @@ struct Args {
 	/// types or values implementing `stencil_window::Extension`, built for
 	/// every document).
 	extensions:    Option<Vec<Entry>>,
+	/// `plugins = [stencil_effects::Effects]` (types implementing
+	/// `stencil_ui::Plugin`, in registration order).
+	plugins:       Option<Vec<Entry>>,
 	/// `web_boot = crate::web::boot` (an `async fn(Vec<String>) ->
 	/// Result<App, String>`).
 	web_boot:      Option<Path>,
@@ -71,13 +85,18 @@ struct Args {
 	bundle:        Option<Expr>,
 	/// `web_views = crate::WEB_VIEWS` (a `stencil_window::WebViewPolicy`).
 	web_views:     Option<Expr>,
-	/// `icon = "assets/icon/tern"` (relative to the crate's manifest
+	/// `icon = "assets/icon/app"` (relative to the crate's manifest
 	/// directory).
 	icon:          Option<LitStr>,
 	/// The bare `single_instance` flag.
 	single:        bool,
 	/// The bare `harness` flag.
 	harness:       bool,
+	/// `crate = path`: the runtime crate (default `::stencil_window`).
+	krate:         Option<Path>,
+	/// `harness_crate = path`: the harness crate (default
+	/// `::stencil_harness`).
+	harness_crate: Option<Path>,
 }
 
 /// An `extensions` entry: its attributes (`#[cfg(…)]`, keeping it to some
@@ -209,6 +228,14 @@ impl Args {
 					let entries = list(value)?.iter().map(entry).collect::<syn::Result<_>>()?;
 					args.extensions = Some(entries);
 				},
+				"plugins" => {
+					let entries: Vec<Entry> =
+						list(value)?.iter().map(entry).collect::<syn::Result<_>>()?;
+					if let Some(bad) = entries.iter().find(|e| !matches!(e.value, Expr::Path(_))) {
+						return Err(syn::Error::new(bad.value.span(), "expected a plugin type"));
+					}
+					args.plugins = Some(entries);
+				},
 				"web_boot" => args.web_boot = Some(path(value)?),
 				"state" => args.state = Some(path(value)?),
 				"gpu_choice" => args.gpu_choice = Some(path(value)?),
@@ -218,13 +245,15 @@ impl Args {
 				"display_name" => args.display_name = Some(string(value)?),
 				"bundle" => args.bundle = Some(value),
 				"web_views" => args.web_views = Some(value),
+				"crate" => args.krate = Some(path(value)?),
+				"harness_crate" => args.harness_crate = Some(path(value)?),
 				"icon" => {
 					let icon = string(value)?;
 					if IconFiles::new(&icon.value()).is_none() {
 						return Err(syn::Error::new(
 							icon.span(),
 							"expected the icon files' path prefix relative to the crate \
-							 (`assets/icon/tern`)",
+							 (`assets/icon/app`)",
 						));
 					}
 					args.icon = Some(icon);
@@ -234,8 +263,8 @@ impl Args {
 						nv.path.span(),
 						"unknown key; expected name, id, display_name, icon, bundle, web_views, world, \
 						 window, help, value_flags, default_shots, appearances, timeout, goldens, argv, \
-						 companions, extensions, web_boot, state, gpu_choice, trace, control_sources, \
-						 single_instance or harness",
+						 companions, extensions, plugins, web_boot, state, gpu_choice, trace, \
+						 control_sources, crate, harness_crate, single_instance or harness",
 					));
 				},
 			}
@@ -291,8 +320,12 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 	let name = args.name.ok_or_else(|| missing("name"))?;
 	let id = args.id.ok_or_else(|| missing("id"))?;
 	let window = args.window.ok_or_else(|| missing("window"))?;
-	let rt = quote!(::stencil_window);
-	let hx = quote!(::stencil_harness);
+	let rt = args
+		.krate
+		.map_or_else(|| quote!(::stencil_window), |path| quote!(#path));
+	let hx = args
+		.harness_crate
+		.map_or_else(|| quote!(::stencil_harness), |path| quote!(#path));
 	// What only native targets compile (the harness, the command line,
 	// packaging and launch), and what only the web does.
 	let native = quote!(#[cfg(not(target_arch = "wasm32"))]);
@@ -404,6 +437,24 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 			}
 		}
 	});
+	let plugins = args.plugins.map(|list| {
+		// Each call is a statement of its own, so its `#[cfg(…)]` applies.
+		let register = list
+			.iter()
+			.map(|Entry { attrs, value }| quote!(#(#attrs)* <#value as #rt::Plugin>::register();));
+		let install = list.iter().map(
+			|Entry { attrs, value }| quote!(#(#attrs)* <#value as #rt::Plugin>::install::<Self>(ui);),
+		);
+		quote! {
+			fn register_plugins() {
+				#(#register)*
+			}
+
+			fn install_plugins(ui: &mut #rt::prelude::Ui<Self>) {
+				#(#install)*
+			}
+		}
+	});
 	let control_sources = args.sources.map(
 		|sources| quote!(const CONTROL_SOURCES: &'static [#hx::control::Source] = &[#(#sources),*];),
 	);
@@ -436,6 +487,8 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 		Some(f) => (native.clone(), quote!(#f(args))),
 		None => (TokenStream::new(), quote!(async move { #boot(&args, #rt::Mode::Window) })),
 	};
+	// Plugins register before the boot function runs, whoever boots.
+	let register = quote!(<Self as #rt::App>::register_plugins(););
 	let vis = &item.vis;
 	let main = format_ident!("main");
 	let mount = format_ident!("mount");
@@ -482,6 +535,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 				args: &[::std::string::String],
 				mode: #rt::Mode,
 			) -> ::std::result::Result<Self, ::std::string::String> {
+				#register
 				#boot(args, mode)
 			}
 
@@ -491,11 +545,13 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 			) -> impl ::std::future::Future<
 				Output = ::std::result::Result<Self, ::std::string::String>,
 			> {
+				#register
 				#web_boot
 			}
 
 			#argv
 			#extensions
+			#plugins
 			#state
 			#gpu_choice
 			#trace
@@ -518,17 +574,17 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 		/// # Errors
 		/// No WebGPU, or the app does not boot.
 		#web
-		#[::stencil_window::web::wasm_bindgen::prelude::wasm_bindgen(
-			wasm_bindgen = ::stencil_window::web::wasm_bindgen,
-			wasm_bindgen_futures = ::stencil_window::web::wasm_bindgen_futures
+		#[#rt::web::wasm_bindgen::prelude::wasm_bindgen(
+			wasm_bindgen = #rt::web::wasm_bindgen,
+			wasm_bindgen_futures = #rt::web::wasm_bindgen_futures
 		)]
 		#[allow(clippy::future_not_send, reason = "WebGPU handles are JS objects of the page's thread")]
 		#vis async fn #mount(
-			canvas: ::stencil_window::web::HtmlCanvasElement,
+			canvas: #rt::web::HtmlCanvasElement,
 			args: ::std::vec::Vec<::std::string::String>,
 		) -> ::std::result::Result<
-			::stencil_window::web::Mounted,
-			::stencil_window::web::wasm_bindgen::JsError,
+			#rt::web::Mounted,
+			#rt::web::wasm_bindgen::JsError,
 		> {
 			#rt::web::mount::<#app>(canvas, args).await
 		}
@@ -565,7 +621,7 @@ mod tests {
 		let web_views = args.web_views.expect("web_views should be an expression");
 		assert_eq!(quote!(#web_views).to_string(), quote!(crate::WEB_VIEWS).to_string());
 
-		let plain = Args::parse(quote!(name = "reel")).expect("the options should parse");
+		let plain = Args::parse(quote!(name = "example")).expect("the options should parse");
 		assert!(!plain.single && plain.id.is_none() && plain.bundle.is_none());
 	}
 
@@ -696,6 +752,63 @@ mod tests {
 	}
 
 	#[test]
+	fn crate_keys_name_the_runtime_and_the_harness() {
+		let item = quote!(
+			fn boot(_: &[String], _: Mode) -> Result<Example, String> {
+				Ok(Example)
+			}
+		);
+		let attr = quote! {
+			name = "example", id = "com.example.app", window = options, harness,
+			crate = my::rt, harness_crate = my::hx
+		};
+		let out = expand(attr, item)
+			.expect("the app should expand")
+			.to_string();
+		for part in [
+			quote!(impl my::rt::App for Example),
+			quote!(impl my::hx::Harness for Example),
+			quote!(my::hx::cli::run::<Example>()),
+			quote!(canvas: my::rt::web::HtmlCanvasElement),
+		] {
+			let part = part.to_string();
+			assert!(out.contains(&part), "{part} in {out}");
+		}
+		assert!(!out.contains(":: stencil_window") && !out.contains(":: stencil_harness"), "{out}");
+	}
+
+	#[test]
+	fn plugins_register_in_order_before_boot_and_install_on_the_ui() {
+		let item = quote!(
+			fn boot(_: &[String], _: Mode) -> Result<Example, String> {
+				Ok(Example)
+			}
+		);
+		let attr = quote! {
+			name = "example", id = "com.example.app", window = options,
+			plugins = [fx::Effects, #[cfg(not(target_arch = "wasm32"))] md::Markdown]
+		};
+		let out = expand(attr, item)
+			.expect("the app should expand")
+			.to_string();
+		let native = quote!(#[cfg(not(target_arch = "wasm32"))]);
+		for part in [
+			quote!(
+				fn register_plugins() {
+					<fx::Effects as ::stencil_window::Plugin>::register();
+					#native <md::Markdown as ::stencil_window::Plugin>::register();
+				}
+			),
+			quote!(<md::Markdown as ::stencil_window::Plugin>::install::<Self>(ui);),
+			quote!(<Self as ::stencil_window::App>::register_plugins(); boot(args, mode)),
+		] {
+			let part = part.to_string();
+			assert!(out.contains(&part), "{part} in {out}");
+		}
+		assert_eq!(parse_error(quote!(plugins = [fx::Effects::new()])), "expected a plugin type");
+	}
+
+	#[test]
 	fn the_old_single_instance_id_and_other_flags_are_rejected() {
 		assert_eq!(
 			parse_error(quote!(single_instance = "com.example.app")),
@@ -714,18 +827,18 @@ mod tests {
 
 	#[test]
 	fn an_icon_prefix_names_the_icns_the_ico_and_the_png_renders() {
-		let files = IconFiles::new("assets/icon/tern").expect("a prefix with a stem");
-		assert_eq!(files.icns, "assets/icon/tern.icns");
-		assert_eq!(files.ico, "assets/icon/tern.ico");
-		assert_eq!(files.png.first(), Some(&(16, String::from("assets/icon/png/tern-16.png"))));
-		assert_eq!(files.png.last(), Some(&(1024, String::from("assets/icon/png/tern-1024.png"))));
-		let bare = IconFiles::new("tern").expect("a bare stem");
-		assert_eq!(bare.png[0].1, "png/tern-16.png");
+		let files = IconFiles::new("assets/icon/app").expect("a prefix with a stem");
+		assert_eq!(files.icns, "assets/icon/app.icns");
+		assert_eq!(files.ico, "assets/icon/app.ico");
+		assert_eq!(files.png.first(), Some(&(16, String::from("assets/icon/png/app-16.png"))));
+		assert_eq!(files.png.last(), Some(&(1024, String::from("assets/icon/png/app-1024.png"))));
+		let bare = IconFiles::new("app").expect("a bare stem");
+		assert_eq!(bare.png[0].1, "png/app-16.png");
 
 		let rejected =
-			"expected the icon files' path prefix relative to the crate (`assets/icon/tern`)";
+			"expected the icon files' path prefix relative to the crate (`assets/icon/app`)";
 		assert_eq!(parse_error(quote!(icon = "assets/icon/")), rejected);
-		assert_eq!(parse_error(quote!(icon = "/abs/tern")), rejected);
+		assert_eq!(parse_error(quote!(icon = "/abs/app")), rejected);
 		assert_eq!(parse_error(quote!(icon = "")), rejected);
 	}
 }

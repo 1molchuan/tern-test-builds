@@ -19,7 +19,7 @@
 //! too.
 
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, NodeId, PointerButton, css::Property as P, paint, ui};
+use stencil_ui::{Event, EventKind, NodeId, PointerButton, css::Property as P, ui};
 
 use super::{Origin, menus::RefTarget};
 use crate::view::Tern;

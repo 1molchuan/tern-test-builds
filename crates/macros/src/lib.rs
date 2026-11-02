@@ -2,8 +2,8 @@
 //! binds refs), apps (`#[app]`), command grammars (`#[derive(Grammar)]`) and
 //! widget props (`#[derive(Props)]`).
 //!
-//! [`ui!`] lowers HTML-like markup into calls on `stencil_ui::Ui` (the
-//! contract is `plan/ui-contract.md`):
+//! `stencil_ui::ui!` (which forwards to [`ui_impl!`] with its `$crate`)
+//! lowers HTML-like markup into calls on `stencil_ui::Ui`:
 //!
 //! ```ignore
 //! let r = ui!(ui, stage =>
@@ -32,7 +32,8 @@
 //!   component of whichever `Icon` set the caller has in scope.
 //! - `class`, `class:name={bool}`, `style`, and `on:event={handler}` apply to
 //!   the node (a component's `Handle::root`); other element attributes become
-//!   `set_attr` calls.
+//!   `set_attr` calls. `event` is any `stencil_input::EventKind`'s `dom_name`
+//!   (`click`, `keydown`, `beforeinput`, `magnify`, …).
 //! - Children are elements, `"text"`, `{expr}` (any `IntoChild`), and `for` /
 //!   `if` / `match` control flow.
 //! - `ref=name` exposes a node (or component handle) as a field of the returned
@@ -94,7 +95,8 @@ mod ui;
 /// it to native targets.
 /// `goldens` resolves beneath
 /// `STENCIL_FIXTURE_ROOT` (the app crate directory), defaulting to the checkout
-/// only outside `cfg(stencil_shipping)`. Explicit scenario paths need no root.
+/// only with stencil-harness's default `dev-fixtures` feature and outside
+/// `cfg(stencil_shipping)`. Explicit scenario paths need no root.
 /// `id = "com.example.app"` (required) and `display_name = "Example"`
 /// (default `name`) are the app's identity (`App::ID`, `App::DISPLAY_NAME`),
 /// set before anything else runs. `bundle = crate::BUNDLE` (a
@@ -104,16 +106,19 @@ mod ui;
 /// `System::register_associations` declare, its `Info.plist` policy and
 /// Linux desktop entry. `web_views = crate::WEB_VIEWS` (a
 /// `stencil_window::WebViewPolicy`) is what its web views let pages do
-/// (`App::WEB_VIEWS`). `icon = "assets/icon/tern"` (a path
+/// (`App::WEB_VIEWS`). `icon = "assets/icon/app"` (a path
 /// prefix under the crate) embeds the app icon (`App::ICON`), each target
-/// only what it reads: `assets/icon/tern.icns` on macOS,
-/// `assets/icon/tern.ico` on Windows and
-/// `assets/icon/png/tern-{16,32,48,64,128,256,512,1024}.png` off Apple
+/// only what it reads: `assets/icon/app.icns` on macOS,
+/// `assets/icon/app.ico` on Windows and
+/// `assets/icon/png/app-{16,32,48,64,128,256,512,1024}.png` off Apple
 /// platforms. The bare `single_instance` flag makes the
 /// window mode single-instance under the app id (`App::SINGLE_INSTANCE`): a
 /// launch while another instance runs hands its arguments to that one (its
 /// `SystemEvent::SecondInstance`, plus `OpenUrl` / `OpenFiles` for its open
 /// requests) and exits 0; `shot`, `serve` and `ctl` never claim the lock.
+/// `crate = path` (default `::stencil_window`) and `harness_crate = path`
+/// (default `::stencil_harness`) name the runtime and the harness the
+/// expansion refers to, for crates that reach them under another name.
 ///
 /// ```ignore
 /// #[stencil_window::app(name = "example", id = "com.example.app", display_name = "Example",
@@ -140,7 +145,9 @@ pub fn app(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// `{argument...}` (the remaining tokens, last) and `[optional]` groups
 /// (whose arguments are `Option`s); `#[op(flatten)]` makes the commands of a
 /// variant's one field (another grammar) the enum's. The full rules are the
-/// `stencil_window::grammar` docs.
+/// `stencil_window::grammar` docs. `#[grammar(crate = path)]` on the enum
+/// names the runtime crate the expansion refers to (default
+/// `::stencil_window`).
 ///
 /// ```ignore
 /// #[derive(Grammar)]
@@ -159,7 +166,7 @@ pub fn app(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// 	Nav(Nav),
 /// }
 /// ```
-#[proc_macro_derive(Grammar, attributes(op))]
+#[proc_macro_derive(Grammar, attributes(op, grammar))]
 pub fn grammar(input: TokenStream) -> TokenStream {
 	match grammar::expand(input.into()) {
 		Ok(tokens) => tokens.into(),
@@ -203,13 +210,15 @@ pub fn props(input: TokenStream) -> TokenStream {
 	}
 }
 
-/// Builds retained UI from markup.
+/// Builds retained UI from markup: the expansion of `stencil_ui::ui!`, which
+/// passes its `$crate` first so every emitted item is named through it.
 ///
-/// `ui!(ui_expr, parent_expr => <root …/>)` mounts the tree under
-/// `parent_expr` now and evaluates to the refs value; `ui!(<root …/>)`
-/// evaluates to a deferred `stencil_ui::Fragment` holding the same mount.
+/// `ui_impl!(krate; ui_expr, parent_expr => <root …/>)` mounts the tree under
+/// `parent_expr` now and evaluates to the refs value;
+/// `ui_impl!(krate; <root …/>)` evaluates to a deferred `krate::Fragment`
+/// holding the same mount.
 #[proc_macro]
-pub fn ui(input: TokenStream) -> TokenStream {
+pub fn ui_impl(input: TokenStream) -> TokenStream {
 	match ui::expand(input.into()) {
 		Ok(tokens) => tokens.into(),
 		Err(error) => error.into_compile_error().into(),

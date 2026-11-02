@@ -143,3 +143,23 @@ pub use tree::{
 	AttrValue, Dirty, Document, ElementState, ImageKey, Node, NodeId, NodeKind, Nodes, Tag, Ui,
 };
 pub use wheel_scroll::WheelScroll;
+
+/// What `ui!`'s expansion reaches through `$crate`; not public API.
+#[doc(hidden)]
+pub mod __private {
+	pub use stencil_macros::ui_impl;
+}
+
+/// Builds retained UI from markup (the grammar is `stencil_macros`' crate
+/// docs).
+///
+/// `ui!(ui_expr, parent_expr => <root …/>)` mounts the tree under
+/// `parent_expr` now and evaluates to the refs value; `ui!(<root …/>)`
+/// evaluates to a deferred [`Fragment`] holding the same mount. The
+/// expansion names this crate through `$crate`, so it works under any name.
+#[macro_export]
+macro_rules! ui {
+	($($markup:tt)*) => {
+		$crate::__private::ui_impl!($crate; $($markup)*)
+	};
+}

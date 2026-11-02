@@ -78,18 +78,38 @@ impl SourceCrate {
 ///
 /// Honors `STENCIL_FIXTURE_ROOT` in every profile. Developer builds default
 /// to the calling crate's directory, found at run time ([`SourceCrate`]);
-/// `cfg(stencil_shipping)` drops that default and requires the override.
-/// Returns [`std::io::Result<std::path::PathBuf>`].
+/// `cfg(stencil_shipping)`, or stencil-harness without its default
+/// `dev-fixtures` feature, drops that default and requires the override.
+/// stencil-harness decides which when it compiles, so the caller's expansion
+/// carries no cfg of its own. Returns [`std::io::Result<std::path::PathBuf>`].
 #[macro_export]
 macro_rules! fixture_root {
-	() => {{
-		#[cfg(not(stencil_shipping))]
-		let developer =
-			Some($crate::SourceCrate { package: env!("CARGO_PKG_NAME"), source: file!() });
-		#[cfg(stencil_shipping)]
-		let developer = None;
-		$crate::fixture_root(developer)
-	}};
+	() => {
+		$crate::fixture_root($crate::__fixture_developer!())
+	};
+}
+
+/// [`fixture_root!`]'s developer default: the calling crate's directory.
+#[cfg(all(feature = "dev-fixtures", not(stencil_shipping)))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __fixture_developer {
+	() => {
+		::core::option::Option::Some($crate::SourceCrate {
+			package: ::core::env!("CARGO_PKG_NAME"),
+			source:  ::core::file!(),
+		})
+	};
+}
+
+/// [`fixture_root!`]'s developer default, left out: the override only.
+#[cfg(not(all(feature = "dev-fixtures", not(stencil_shipping))))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __fixture_developer {
+	() => {
+		::core::option::Option::None
+	};
 }
 
 /// How long a world command takes to settle before the next command runs.
