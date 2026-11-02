@@ -121,8 +121,8 @@ impl App {
 	}
 
 	fn input(&mut self, event: InputEvent) {
-		Ui::handle_input(self, |app| &mut app.ui, event);
-		Ui::dispatch_pending(self, |app| &mut app.ui);
+		Ui::handle_input(self, event);
+		Ui::dispatch_pending(self);
 		self.frame();
 	}
 
@@ -147,13 +147,13 @@ impl App {
 
 const NONE: Modifiers = Modifiers {
 	shift:     false,
-	ctrl:      false,
+	secondary: false,
 	alt:       false,
-	meta:      false,
-	right_alt: false,
+	primary:   false,
+	alt_right: false,
 };
 const SHIFT: Modifiers = Modifiers { shift: true, ..NONE };
-const META: Modifiers = Modifiers { meta: true, ..NONE };
+const META: Modifiers = Modifiers { primary: true, ..NONE };
 
 /// A 600×300 grid over `rows` × `cols` with `loaded` rows loaded.
 fn mount(rows: usize, cols: usize, loaded: Range<usize>) -> App {
@@ -280,7 +280,7 @@ fn row_numbers_select_rows_and_secondary_clicks_open_menus() {
 	));
 	// ⌘⇧-click reports and leaves the selection alone.
 	let at = app.center(Pos::new(3, 4));
-	app.click(at, Modifiers { shift: true, meta: true, ..NONE });
+	app.click(at, Modifiers { shift: true, primary: true, ..NONE });
 	assert!(matches!(app.log.last(), Some(GridEvent::ModClick { row: 3, col: 4, .. })));
 	assert_eq!(app.grid().current(), Some(Pos::new(2, 1)));
 }
@@ -412,7 +412,7 @@ fn frozen_columns_stay_under_the_pointer_while_the_rest_scrolls() {
 	let frozen = app.center(Pos::new(2, 0));
 	let scroller = app.grid().scroller();
 	app.ui.scroll_to(scroller, 900.0, 0.0, ScrollBehavior::Auto);
-	Ui::dispatch_pending(&mut app, |app| &mut app.ui);
+	Ui::dispatch_pending(&mut app);
 	app.ui.update(0.0);
 	assert!(app.grid().colwin().start > 3, "scrolled: {:?}", app.grid().colwin());
 	app.click(frozen, NONE);

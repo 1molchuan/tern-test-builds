@@ -53,6 +53,8 @@ stencil-image.workspace = true
 stencil-kit.workspace = true
 stencil-spelling.workspace = true
 stencil-theme-geist.workspace = true
+# `HungGpus`' unit tests.
+tempfile.workspace = true
 
 [lints]
 workspace = true

@@ -636,9 +636,9 @@ impl QueryModel {
 		};
 		let encoding = self.source.as_ref().and_then(|s| s.encoding);
 		match value {
-			Value::Null => Cell::new(display.null_text.clone(), CellKind::Null),
+			Value::Null => Cell::new(display.null_text.clone(), CellKind::Absent),
 			v if data::value_is_binary(v, encoding) => {
-				let mut cell = Cell::new(display.blob_text.clone(), CellKind::Blob);
+				let mut cell = Cell::new(display.blob_text.clone(), CellKind::Binary);
 				if display.image_preview {
 					let at = self.offset() + c;
 					cell.image = self

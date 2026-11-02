@@ -235,6 +235,10 @@ pub use convert::translate;
 #[cfg(not(target_arch = "wasm32"))]
 pub use driver::{Driver, Emulation, FrameTiming, GpuMemory, Opening, Timeline};
 pub use extension::{Extension, Extensions, Lent, PopupEnded, Route, Service, Synced};
+#[cfg(not(target_arch = "wasm32"))]
+pub use gpu_env::{GpuEnvError, gpu_options, gpu_preference};
+#[cfg(not(target_arch = "wasm32"))]
+pub use hung_gpus::HungGpus;
 pub use launch::{associations, opens, second_instance, set_associations};
 #[cfg(not(target_arch = "wasm32"))]
 pub use menus::no_menus_json;
@@ -400,6 +404,7 @@ pub trait Doc: HasUi + 'static {
 }
 
 /// A document's handling of its GPU ([`Doc::gpu`]): every method defaults.
+/// `HungGpus` records the GPUs that hang so later starts avoid them.
 pub trait GpuPolicy {
 	/// The GPU adapter the driver renders with (a settings page shows it,
 	/// [`GpuInfo::software`](stencil_ui::gfx::GpuInfo::software) warns of

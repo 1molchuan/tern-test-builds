@@ -5,7 +5,11 @@
 //! keyed by its block, its area and a slot within the area ([`key`]), and
 //! routed to the area that owns it.
 
-use stencil_kit::grid::{GridCtx, GridEvent, GridHost};
+use stencil_kit::{
+	Grid,
+	grid::{GridCtx, GridEvent, GridHost, GridPolicy},
+};
+use stencil_ui::{NodeId, Ui};
 
 use super::browse;
 use crate::view::Tern;
@@ -19,6 +23,16 @@ pub enum GridArea {
 	Execute,
 	/// A dialog's grid (the CSV import preview).
 	Dialog,
+}
+
+/// DB4S's grid conventions: a table's first look caps each column at 300 px.
+pub const POLICY: GridPolicy = GridPolicy { autofit_cap: Some(300.0) };
+
+/// A grid under `parent` keyed `key` (see [`key`]), on [`POLICY`].
+pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, key: u64) -> Grid {
+	let mut grid = Grid::mount(ui, parent, key);
+	grid.set_policy(POLICY);
+	grid
 }
 
 /// Bits of a key holding the slot.

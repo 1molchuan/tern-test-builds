@@ -23,7 +23,7 @@ impl Pos {
 }
 
 /// A rectangle of cells (half-open row and model-column ranges). Hidden
-/// columns inside `cols` count as selected, as in DB4S (copy drops them).
+/// columns inside `cols` count as selected (copy drops them).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CellRange {
 	/// Rows.
@@ -80,7 +80,7 @@ impl SelectMode {
 	pub const fn of(mods: Modifiers) -> Self {
 		if mods.shift {
 			Self::Extend
-		} else if mods.meta || mods.ctrl {
+		} else if mods.primary || mods.secondary {
 			Self::Toggle
 		} else {
 			Self::Replace
@@ -358,7 +358,7 @@ impl GridSelection {
 		)
 	}
 
-	/// Rows selected across all `cols` columns (DB4S deletes these records
+	/// Rows selected across all `cols` columns (an app deletes these records
 	/// on Delete), as sorted disjoint ranges.
 	pub fn full_rows(&self, cols: usize) -> Vec<Range<usize>> {
 		let mut out = Vec::new();
@@ -484,7 +484,7 @@ pub enum Nav {
 /// The move a key press asks for and whether it extends the selection
 /// (⇧, except for Tab where ⇧ reverses).
 pub const fn nav_for(key: &Key, mods: Modifiers) -> Option<(Nav, bool)> {
-	let jump = mods.meta || mods.ctrl;
+	let jump = mods.primary || mods.secondary;
 	let nav = match key {
 		Key::Up if jump => Nav::Top,
 		Key::Down if jump => Nav::Bottom,
@@ -498,7 +498,7 @@ pub const fn nav_for(key: &Key, mods: Modifiers) -> Option<(Nav, bool)> {
 		Key::End if jump => Nav::Last,
 		Key::Home => Nav::RowStart,
 		Key::End => Nav::RowEnd,
-		// ⌃/⌘ PageUp/PageDown belong to the app (DB4S switches tables).
+		// ⌃/⌘ PageUp/PageDown belong to the app (e.g. to switch tables).
 		Key::PageUp | Key::PageDown if jump => return None,
 		Key::PageUp => Nav::PageUp,
 		Key::PageDown => Nav::PageDown,
@@ -518,7 +518,7 @@ pub const fn nav_for(key: &Key, mods: Modifiers) -> Option<(Nav, bool)> {
 pub enum Step {
 	/// On this cell.
 	To(Pos),
-	/// Tab from the last cell: the app may add a row (DB4S inserts one).
+	/// Tab from the last cell: the app may add a row.
 	PastEnd,
 }
 
@@ -649,7 +649,7 @@ mod tests {
 	fn keys_map_to_moves() {
 		let none = Modifiers::default();
 		let shift = Modifiers { shift: true, ..none };
-		let meta = Modifiers { meta: true, ..none };
+		let meta = Modifiers { primary: true, ..none };
 		assert_eq!(nav_for(&Key::Down, none), Some((Nav::Down, false)));
 		assert_eq!(nav_for(&Key::Down, shift), Some((Nav::Down, true)));
 		assert_eq!(nav_for(&Key::Down, meta), Some((Nav::Bottom, false)));
@@ -657,7 +657,7 @@ mod tests {
 		assert_eq!(nav_for(&Key::End, meta), Some((Nav::Last, false)));
 		assert_eq!(nav_for(&Key::Tab, shift), Some((Nav::Prev, false)));
 		assert_eq!(nav_for(&Key::Tab, meta), None, "⌘Tab is the system's");
-		let ctrl = Modifiers { ctrl: true, ..none };
+		let ctrl = Modifiers { secondary: true, ..none };
 		assert_eq!(nav_for(&Key::PageDown, none), Some((Nav::PageDown, false)));
 		assert_eq!(nav_for(&Key::PageDown, ctrl), None, "⌃⇟ is the app's");
 		assert_eq!(nav_for(&Key::PageUp, meta), None, "⌘⇞ is the app's");

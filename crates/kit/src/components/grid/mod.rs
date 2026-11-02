@@ -59,8 +59,8 @@
 //! drag extends), the corner selects all; a header click is
 //! [`GridEvent::HeaderClick`] (the app sorts or selects columns); dragging
 //! a header edge resizes the column (every fully selected column with it,
-//! as DB4S), double-clicking it fits the content; a secondary click
-//! anywhere is [`GridEvent::Menu`]; drops on cells the model accepts are
+//! as table browsers do), double-clicking it fits the content; a secondary
+//! click anywhere is [`GridEvent::Menu`]; drops on cells the model accepts are
 //! [`GridEvent::Drop`].
 //!
 //! **A11y:** `role=grid` (focusable, `aria-rowcount`/`aria-colcount`),
@@ -89,6 +89,14 @@ pub use self::{
 	select::{CellRange, GridSelection, Nav, Pos, SelectMode, Step, nav_for, step},
 };
 
+/// The app's sizing conventions for a grid ([`Grid::set_policy`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GridPolicy {
+	/// Widest a column gets from [`Grid::fit_all`] (a table's first look),
+	/// in CSS px; `None` fits to the content uncapped.
+	pub autofit_cap: Option<f32>,
+}
+
 /// Default row pitch in CSS px (one line of 12.5px text).
 pub const ROW_HEIGHT: f32 = 26.0;
 
@@ -100,9 +108,6 @@ pub const EXTRA_HEIGHT: f32 = 32.0;
 
 /// Column width before the app sets one, in CSS px.
 pub const DEFAULT_WIDTH: f32 = 120.0;
-
-/// Cap for the first automatic fit of a column (DB4S: 300 px).
-pub const AUTOFIT_CAP: f32 = 300.0;
 
 /// Px of columns kept mounted beyond each viewport edge.
 const COLUMN_REACH: f32 = 160.0;
@@ -118,10 +123,10 @@ pub enum CellKind {
 	Plain,
 	/// A number: right-aligned, mono, tabular figures.
 	Number,
-	/// SQL NULL (or the app's absent value): italic, dim.
-	Null,
+	/// No value (the model's null or missing marker): italic, dim.
+	Absent,
 	/// Binary data: dim mono.
-	Blob,
+	Binary,
 	/// Not loaded yet: a skeleton bar, no text.
 	Loading,
 	/// A value shown through a display format: tinted.
@@ -232,9 +237,9 @@ pub struct Header<'a> {
 	pub text:      Cow<'a, str>,
 	/// Sort indicator.
 	pub sort:      Option<Sort>,
-	/// Underlined label (DB4S: primary key column).
+	/// Underlined label (e.g. a primary key column).
 	pub underline: bool,
-	/// Italic label (DB4S: foreign key column).
+	/// Italic label (e.g. a foreign key column).
 	pub italic:    bool,
 	/// Tooltip.
 	pub title:     Option<Cow<'a, str>>,
@@ -332,7 +337,7 @@ pub struct GridCtx<'a, A: 'static> {
 	pub model: &'a mut dyn GridModel,
 }
 
-/// The app side of every mounted [`Grid`] (Tern implements it once and
+/// The app side of every mounted [`Grid`] (an app implements it once and
 /// routes by key). Its rows mount and release through it as the engine
 /// settles the grid's row container ([`stencil_ui::settle_items`]).
 pub trait GridHost: HasUi + Sized + 'static {
@@ -360,7 +365,7 @@ pub enum MenuTarget {
 /// Methods the app calls itself report nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum GridEvent {
-	/// A header was clicked (not resized): sort (DB4S), or select the
+	/// A header was clicked (not resized): sort, or select the
 	/// column through [`Grid::select_columns`].
 	HeaderClick {
 		/// Model column.
@@ -417,7 +422,7 @@ pub enum GridEvent {
 		/// Model column.
 		col: usize,
 	},
-	/// Tab past the last cell (DB4S adds a row).
+	/// Tab past the last cell (the app may add a row).
 	TabPastEnd,
 	/// A cell was double-clicked while [`Grid::set_activate`] is on (the
 	/// app opens its own editor; ⏎ and typing still edit inline).
@@ -445,7 +450,7 @@ pub enum GridEvent {
 		/// What was dropped.
 		data: DragData,
 	},
-	/// A ⌘⇧ / ⌃⇧ click on a cell (DB4S: follow a foreign key, open a URL);
+	/// A ⌘⇧ / ⌃⇧ click on a cell (e.g. follow a foreign key, open a URL);
 	/// the selection is left alone.
 	ModClick {
 		/// Row.
@@ -584,6 +589,8 @@ pub struct Grid {
 	outbox:      Vec<GridEvent>,
 	/// Double-click reports [`GridEvent::Activated`] instead of editing.
 	activate:    bool,
+	/// The app's sizing conventions.
+	policy:      GridPolicy,
 }
 
 impl Grid {
@@ -612,7 +619,7 @@ impl Grid {
 		self.stride
 	}
 
-	/// Sets the row pitch (DB4S's "adjust rows to contents" is a taller
+	/// Sets the row pitch ("adjust rows to contents" is a taller
 	/// pitch with [`Grid::set_wrap`]). Applied by [`Grid::refresh`].
 	pub fn set_row_height(&mut self, px: f32) {
 		let px = px.max(12.0);
@@ -629,9 +636,19 @@ impl Grid {
 	}
 
 	/// Makes a double-click on a cell report [`GridEvent::Activated`]
-	/// rather than open the inline editor (DB4S opens its Edit Cell dock).
+	/// rather than open the inline editor (e.g. to open an Edit Cell panel).
 	pub const fn set_activate(&mut self, on: bool) {
 		self.activate = on;
+	}
+
+	/// The app's sizing conventions.
+	pub const fn policy(&self) -> GridPolicy {
+		self.policy
+	}
+
+	/// Sets the app's sizing conventions (used by the next fit).
+	pub const fn set_policy(&mut self, policy: GridPolicy) {
+		self.policy = policy;
 	}
 
 	/// Shows or hides the row numbers. Applied by [`Grid::refresh`].

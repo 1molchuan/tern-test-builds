@@ -636,7 +636,7 @@ impl GridModel for Model<'_> {
 					CellKind::Plain
 				},
 			),
-			_ => Cell::new("", CellKind::Null),
+			_ => Cell::new("", CellKind::Absent),
 		}
 	}
 
@@ -843,7 +843,7 @@ fn open(app: &mut Tern, id: u64, mut files: Vec<Entry>) {
 			e.row = Some(file_row(ui, id, controls.list, i, e));
 		}
 	}
-	let grid = Grid::mount(ui, controls.gridbox, grid_key(id, GridArea::Dialog, 0));
+	let grid = super::super::grid::mount(ui, controls.gridbox, grid_key(id, GridArea::Dialog, 0));
 	// The question sits over the footer, in view however far the body
 	// scrolled.
 	ui.insert_before(handle.card, controls.ask, Some(handle.foot));

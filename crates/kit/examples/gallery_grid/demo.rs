@@ -12,7 +12,7 @@ use std::{borrow::Cow, ops::Range, path::Path};
 
 use stencil_kit::{
 	Grid, GridEvent, GridHost, GridModel, Theme,
-	grid::{Cell, CellKind, CellStyle, GridCtx, Header, Pos, SelectMode, Sort},
+	grid::{Cell, CellKind, CellStyle, GridCtx, GridPolicy, Header, Pos, SelectMode, Sort},
 };
 use stencil_ui::{HasUi, Tag, Ui, color::Rgba, gfx};
 
@@ -135,9 +135,9 @@ impl GridModel for Demo {
 					cell
 				}
 			},
-			5 if h.is_multiple_of(3) => Cell::new("NULL", CellKind::Null),
+			5 if h.is_multiple_of(3) => Cell::new("NULL", CellKind::Absent),
 			5 => Cell::new("Prefers async reviews; ships on Fridays …", CellKind::Plain),
-			6 => Cell::new("BLOB", CellKind::Blob),
+			6 => Cell::new("BLOB", CellKind::Binary),
 			7 => Cell::new(format!("2024-{:02}-{:02}", 1 + h % 12, 1 + h % 28), CellKind::Formatted),
 			_ if h.is_multiple_of(2) => Cell::new(format!("{}", h % 100_000), CellKind::Number),
 			_ => Cell::new(format!("{:.3}", (h % 10_000) as f64 / 7.0), CellKind::Number),
@@ -219,6 +219,7 @@ fn build(app: &mut App, shot: Shot) {
 	let mut grid = Grid::mount(ui, card, 1);
 	grid.set_frozen(1);
 	grid.set_extra_row(true);
+	grid.set_policy(GridPolicy { autofit_cap: Some(300.0) });
 	app.grid = Some(grid);
 	let App { ui, grid, model } = app;
 	let grid = grid.as_mut().expect("mounted");

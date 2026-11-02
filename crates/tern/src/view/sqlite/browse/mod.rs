@@ -616,8 +616,8 @@ impl<'a> Look<'a> {
 			.is_some_and(|c| self.query.formats.contains_key(&c.name));
 		let tone = match cell.kind {
 			CellKind::Loading => return cell,
-			CellKind::Null => 1,
-			CellKind::Blob => 2,
+			CellKind::Absent => 1,
+			CellKind::Binary => 2,
 			_ if formatted => {
 				cell.kind = CellKind::Formatted;
 				3
@@ -681,7 +681,7 @@ impl GridModel for Cells<'_> {
 		if col == 0 {
 			return match self.model.lead(row, 0) {
 				Some(Value::Null) | None if self.model.row(row).is_some() => {
-					Cell::new("", CellKind::Null)
+					Cell::new("", CellKind::Absent)
 				},
 				Some(v) => Cell::new(v.text(), CellKind::Number),
 				None => Cell::LOADING,
@@ -984,7 +984,8 @@ pub fn sync(
 				let unset: Vec<usize> = (0..cells.columns())
 					.filter(|c| !browse_width_set(&block.project, &cells.query.table, *c))
 					.collect();
-				grid.fit(ui, &mut cells, &unset, Some(stencil_kit::grid::AUTOFIT_CAP));
+				let cap = grid.policy().autofit_cap;
+				grid.fit(ui, &mut cells, &unset, cap);
 			}
 			if let Some(rowid) = focus.clone()
 				&& let Some(row) =
@@ -1062,7 +1063,7 @@ fn reconcile(ui: &mut Ui<Tern>, browse: &mut BrowseView, wanted: &[BrowseTab], i
 		}
 		let uid = browse.next_uid;
 		browse.next_uid += 1;
-		let mut grid = Grid::mount::<Tern>(ui, browse.body, key(id, GridArea::Browse, uid));
+		let mut grid = super::grid::mount(ui, browse.body, key(id, GridArea::Browse, uid));
 		grid.set_activate(true);
 		ui.add_class(grid.root(), "sq-br-grid");
 		ui.set_attr(grid.root(), "aria-label", want.table.to_string());
@@ -1952,7 +1953,7 @@ fn select_all(app: &mut Tern, id: u64) {
 		selection_changed(app, id);
 		return;
 	}
-	let dialog = app.system.message_box(stencil_system::MessageBox {
+	let message = stencil_system::MessageBox {
 		kind:     stencil_system::MessageKind::Question,
 		title:    Some(String::from("Load every row first?")),
 		message:  String::from("Not all rows are loaded. Load them all before selecting everything?"),
@@ -1970,7 +1971,6 @@ fn select_all(app: &mut Tern, id: u64) {
 		with_current(app, id, &mut |ctx| ctx.grid.select_all(ctx.ui));
 		selection_changed(app, id);
 	});
-	super::track(app, dialog, id, super::AreaAsk::Browse(Asked::SelectAll));
 }
 
 /// Asks the area's native question `message` (load every row, paste

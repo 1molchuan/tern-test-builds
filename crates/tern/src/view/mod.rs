@@ -411,7 +411,7 @@ pub struct Tern {
 	/// Secure Keyboard Entry as the window last showed it.
 	pub secure:         secure::Secure,
 	/// The window controls drawn without server-side decorations.
-	pub csd:            csd::Csd,
+	pub csd:            stencil_chrome::controls::WindowControls,
 	/// Pinching the font size.
 	pub zoom:           zoom::Zoom,
 	/// Pictures in picture: drags, flights, decks, stash tabs.
@@ -599,7 +599,7 @@ impl Tern {
 			tree: files::TreeView::default(),
 			bar: stencil_window::Menus::default(),
 			secure: secure::Secure::default(),
-			csd: csd::Csd::default(),
+			csd: stencil_chrome::controls::WindowControls::default(),
 			zoom: zoom::Zoom::default(),
 			pip: pip::Pips::default(),
 			files: file::Files::default(),

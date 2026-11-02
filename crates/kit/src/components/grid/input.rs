@@ -160,7 +160,8 @@ impl Grid {
 	}
 
 	/// The columns a resize of `col` applies to: every fully selected
-	/// shown column when `col` is one of them (DB4S), else `col`.
+	/// shown column when `col` is one of them (as table browsers do), else
+	/// `col`.
 	fn resize_set(&self, col: usize) -> Vec<usize> {
 		let full = self.sel.full_columns(self.rows);
 		if self.rows > 0 && full.iter().any(|r| r.contains(&col)) {
@@ -191,7 +192,7 @@ impl Grid {
 			return;
 		}
 		// ⌃-click is the secondary click on a Mac.
-		let menu = !primary || ev.mods.ctrl && !ev.mods.shift && !ev.mods.meta;
+		let menu = !primary || ev.mods.secondary && !ev.mods.shift && !ev.mods.primary;
 		let local = self.local(ui, ev.x, ev.y);
 		self.pointer = [ev.x, ev.y];
 		let mode = SelectMode::of(ev.mods);
@@ -245,7 +246,7 @@ impl Grid {
 					.outbox
 					.push(GridEvent::Menu { target: MenuTarget::Cell(p), x, y });
 			},
-			Zone::Cell(p) if ev.mods.shift && (ev.mods.meta || ev.mods.ctrl) => {
+			Zone::Cell(p) if ev.mods.shift && (ev.mods.primary || ev.mods.secondary) => {
 				self
 					.outbox
 					.push(GridEvent::ModClick { row: p.row, col: p.col, mods: ev.mods });
@@ -398,7 +399,7 @@ impl Grid {
 	fn click<A: 'static>(&mut self, ui: &mut Ui<A>, ev: &Event) {
 		if std::mem::take(&mut self.resized)
 			|| ev.button != PointerButton::Primary
-			|| ev.mods.ctrl && !ev.mods.shift && !ev.mods.meta
+			|| ev.mods.secondary && !ev.mods.shift && !ev.mods.primary
 		{
 			return;
 		}
@@ -425,13 +426,13 @@ impl Grid {
 				let widths = self.fit(ui, model, &cols, None);
 				self.outbox.push(GridEvent::Resized(widths));
 			},
-			Zone::Cell(p) if !ev.mods.shift && !ev.mods.meta && self.activate => {
+			Zone::Cell(p) if !ev.mods.shift && !ev.mods.primary && self.activate => {
 				self.finish(ui);
 				self
 					.outbox
 					.push(GridEvent::Activated { row: p.row, col: p.col });
 			},
-			Zone::Cell(p) if !ev.mods.shift && !ev.mods.meta => self.start_edit(ui, model, p, None),
+			Zone::Cell(p) if !ev.mods.shift && !ev.mods.primary => self.start_edit(ui, model, p, None),
 			_ => {},
 		}
 	}
@@ -498,7 +499,7 @@ impl Grid {
 		let mods = ev.mods;
 		// ⌥Tab / ⌥⇧Tab leave the grid (Tab moves between its cells): the next
 		// or previous control in its dialog, else in the document.
-		if key == Key::Tab && mods.alt && !mods.meta && !mods.ctrl {
+		if key == Key::Tab && mods.alt && !mods.primary && !mods.secondary {
 			let scope = ui
 				.closest(self.root, "[role=dialog]")
 				.unwrap_or_else(|| ui.body());
@@ -521,7 +522,7 @@ impl Grid {
 			ev.stop();
 			return;
 		}
-		let plain = !mods.meta && !mods.ctrl && !mods.alt;
+		let plain = !mods.primary && !mods.secondary && !mods.alt;
 		// ⌘A / Ctrl+A on any layout: a non-Latin letter reads as its US key.
 		let select_all = ev
 			.key_press()
@@ -536,20 +537,22 @@ impl Grid {
 				self.mark(ui);
 				self.outbox.push(GridEvent::Selection);
 			},
-			Key::Char(_) if select_all && (mods.meta || mods.ctrl) && !mods.shift && !mods.alt => {
+			Key::Char(_)
+				if select_all && (mods.primary || mods.secondary) && !mods.shift && !mods.alt =>
+			{
 				self.select_all(ui);
 				self.outbox.push(GridEvent::Selection);
 			},
-			Key::Space if mods.ctrl && !mods.shift && !mods.meta => {
+			Key::Space if mods.secondary && !mods.shift && !mods.primary => {
 				self.select_columns(ui, here.col, SelectMode::Replace);
 				self.outbox.push(GridEvent::Selection);
 			},
-			Key::Space if mods.shift && !mods.ctrl && !mods.meta => {
+			Key::Space if mods.shift && !mods.secondary && !mods.primary => {
 				self.select_rows(ui, here.row, SelectMode::Replace);
 				self.outbox.push(GridEvent::Selection);
 			},
 			Key::Space if plain => self.start_edit(ui, model, here, Some(" ".to_owned())),
-			Key::Char(c) if !mods.meta && !mods.ctrl && !c.is_control() => {
+			Key::Char(c) if !mods.primary && !mods.secondary && !c.is_control() => {
 				let text: String = if mods.shift {
 					c.to_uppercase().collect()
 				} else {
@@ -574,7 +577,7 @@ impl Grid {
 		};
 		let m = ev.mods;
 		match key {
-			Key::Enter if !m.shift && !m.alt && !m.meta && !m.ctrl => self.finish(ui),
+			Key::Enter if !m.shift && !m.alt && !m.primary && !m.secondary => self.finish(ui),
 			Key::Escape => {
 				if let Some(p) = self.cancel(ui) {
 					self
@@ -582,7 +585,7 @@ impl Grid {
 						.push(GridEvent::EditClosed { row: p.row, col: p.col });
 				}
 			},
-			Key::Tab if !m.meta && !m.ctrl && !m.alt => {
+			Key::Tab if !m.primary && !m.secondary && !m.alt => {
 				self.finish(ui);
 				let nav = if m.shift {
 					super::Nav::Prev

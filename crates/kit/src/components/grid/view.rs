@@ -3,9 +3,8 @@
 //! editor's box, fitting columns to content, and the programmatic API that
 //! drives them.
 
-use std::{fmt::NumBuffer, rc::Rc};
+use std::fmt::NumBuffer;
 
-use stencil_icons::Icon;
 use stencil_ui::{
 	ImageKey, InlineStyle, Items, MAX_EXTENT, NodeId, PaintCx, ScrollBehavior, Tag, Ui,
 	css::{FontFamily, Property, Value},
@@ -13,11 +12,11 @@ use stencil_ui::{
 };
 
 use super::{
-	AUTOFIT_CAP, Align, COLUMN_REACH, CellKind, CellStyle, Columns, DEFAULT_WIDTH, EXTRA_HEIGHT,
-	EditMode, EditStart, FIT_ROWS, Grid, GridCtx, GridHost, GridModel, HEADER_HEIGHT, Pos,
+	Align, COLUMN_REACH, CellKind, CellStyle, Columns, DEFAULT_WIDTH, EXTRA_HEIGHT, EditMode,
+	EditStart, FIT_ROWS, Grid, GridCtx, GridHost, GridModel, GridPolicy, HEADER_HEIGHT, Pos,
 	ROW_HEIGHT, Rows, SelectMode, Sort, geom::float,
 };
-use crate::components::decorative_icon;
+use crate::components::decorative_glyph;
 
 /// A slot showing nothing.
 pub(super) const NONE: usize = usize::MAX;
@@ -162,8 +161,8 @@ const fn kind_class(kind: CellKind) -> &'static str {
 	match kind {
 		CellKind::Plain => "txt",
 		CellKind::Number => "num",
-		CellKind::Null => "null",
-		CellKind::Blob => "blob",
+		CellKind::Absent => "absent",
+		CellKind::Binary => "binary",
 		CellKind::Loading => "load",
 		CellKind::Formatted => "fmt",
 	}
@@ -213,11 +212,13 @@ fn apply_style<A: 'static>(
 	ui.toggle_class(node, "al-r", n.align == Some(Align::Right));
 }
 
-/// A painter drawing image `key` contained in the node's content box.
-#[expect(clippy::cast_precision_loss, reason = "image sizes stay far below 2^24")]
-fn thumb_painter(key: ImageKey) -> stencil_ui::Painter {
-	Rc::new(move |cx: &mut PaintCx<'_>| {
-		let Some(entry) = cx.doc.images.get(&key) else {
+/// Painted content drawing image `.0` contained in the node's content box.
+struct Thumb(ImageKey);
+
+impl stencil_ui::Painted for Thumb {
+	#[expect(clippy::cast_precision_loss, reason = "image sizes stay far below 2^24")]
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let Some(entry) = cx.doc.images.get(&self.0) else {
 			return;
 		};
 		let Some(image) = entry.uploaded else {
@@ -230,7 +231,7 @@ fn thumb_painter(key: ImageKey) -> stencil_ui::Painter {
 		let rect = gfx::Rect { x: b.x + (b.w - w) / 2.0, y: b.y + (b.h - h) / 2.0, w, h };
 		cx.scene
 			.image(rect, gfx::Radii::all(2.0 * cx.scale), image, 1.0, gfx::Sampling::Linear);
-	})
+	}
 }
 
 impl CellSlot {
@@ -301,7 +302,7 @@ impl CellSlot {
 						t
 					});
 					self.thumb = Some(thumb);
-					ui.set_painter(thumb, Some(thumb_painter(key)));
+					ui.set_painted(thumb, Thumb(key));
 				},
 				(None, Some(thumb)) => {
 					ui.remove(thumb);
@@ -348,7 +349,7 @@ impl HeadSlot {
 		let sort_el = el(ui, Tag::Span, "gr-so", node);
 		ui.set_attr(sort_el, "hidden", true);
 		ui.set_attr(sort_el, "aria-hidden", "true");
-		decorative_icon(ui, Icon::ArrowDown, sort_el);
+		decorative_glyph(ui, |g| g.sort, sort_el);
 		let ord = el(ui, Tag::B, "", sort_el);
 		let ordinal = ui.append_text(ord, "");
 		el(ui, Tag::Div, "gr-grip", node);
@@ -574,6 +575,7 @@ impl Grid {
 			focused: false,
 			outbox: Vec::new(),
 			activate: false,
+			policy: GridPolicy::default(),
 		};
 		super::input::wire(ui, &grid);
 		grid
@@ -1143,8 +1145,8 @@ impl Grid {
 
 	/// Sets the widths of `cols` (model columns) to fit their header and
 	/// the loaded cells near the view (up to [`FIT_ROWS`] each side;
-	/// skeletons don't count), capped at `cap` px ([`AUTOFIT_CAP`] for a
-	/// table's first look, as DB4S). Returns the new (column, width) pairs
+	/// skeletons don't count), capped at `cap` px ([`GridPolicy::autofit_cap`]
+	/// for a table's first look). Returns the new (column, width) pairs
 	/// for the app to persist; the layout follows at once.
 	pub fn fit<A: 'static>(
 		&mut self,
@@ -1172,7 +1174,7 @@ impl Grid {
 			if let Some(sort) = h.sort {
 				ui.add_class(node, "sorted");
 				let so = el(ui, Tag::Span, "gr-so", node);
-				decorative_icon(ui, Icon::ArrowDown, so);
+				decorative_glyph(ui, |g| g.sort, so);
 				if let Some(o) = sort.ordinal {
 					let b = el(ui, Tag::B, "", so);
 					ui.append_text(b, o.format_into(&mut NumBuffer::new()));
@@ -1220,15 +1222,15 @@ impl Grid {
 		out
 	}
 
-	/// Fits every column that has no persisted width: DB4S's first look
-	/// at a table ([`Grid::fit`] capped at [`AUTOFIT_CAP`]).
+	/// Fits every column that has no persisted width: the first look
+	/// at a table ([`Grid::fit`] capped at [`GridPolicy::autofit_cap`]).
 	pub fn fit_all<A: 'static>(
 		&mut self,
 		ui: &mut Ui<A>,
 		model: &mut dyn GridModel,
 	) -> Vec<(usize, f32)> {
 		let cols: Vec<usize> = (0..self.cols).filter(|&c| !self.is_hidden(c)).collect();
-		self.fit(ui, model, &cols, Some(AUTOFIT_CAP))
+		self.fit(ui, model, &cols, self.policy.autofit_cap)
 	}
 
 	/// The extra-row slots' positions (tests).

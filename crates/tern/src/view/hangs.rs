@@ -1,8 +1,9 @@
 //! GPUs that stopped responding while the window drew
 //! ([`stencil_window::GpuPolicy::hung`]).
 //!
-//! On the Automatic renderer a hang records the adapter in `gpu.json`
-//! ([`crate::gpu`]), so the next start draws without it, and asks once per
+//! On the Automatic renderer a hang records the adapter in the state
+//! directory ([`HungGpus`], [`crate::gpu`]), so the next start draws
+//! without it, and asks once per
 //! process whether to restart now in a native message box: AppKit draws it,
 //! so it shows while the GPU is stuck. Settings › Advanced › Rendering lists
 //! the GPUs recorded and forgets them ([`forget`]). Headless sessions keep
@@ -16,8 +17,9 @@ use std::{
 	sync::atomic::{AtomicBool, Ordering},
 };
 
-use stencil_system::{DialogId, DialogResult, MessageBox, MessageKind};
+use stencil_system::{DialogResult, MessageBox, MessageKind};
 use stencil_ui::gfx::GpuInfo;
+use stencil_window::HungGpus;
 
 use super::{Tern, commands::Command};
 use crate::settings::Renderer;
@@ -30,13 +32,9 @@ static LOST: AtomicBool = AtomicBool::new(false);
 /// What a window knows of the GPUs that hung.
 #[derive(Debug, Default)]
 pub struct Hangs {
-	/// The state directory `gpu.json` lives in; `None` keeps the record in
-	/// memory (headless sessions, no state directory).
-	dir:     Option<PathBuf>,
-	/// The GPUs recorded as hung, oldest first.
-	hung:    Vec<String>,
-	/// The open restart question.
-	ask:     Option<DialogId>,
+	/// The GPUs recorded as hung (in memory only for headless sessions or
+	/// without a state directory).
+	gpus:    HungGpus,
 	/// The Renderer setting the window's device opened for: another one
 	/// takes a restart.
 	started: Renderer,
@@ -53,10 +51,9 @@ pub fn attach(app: &mut Tern) {
 	attach_in(app, dir);
 }
 
-/// [`attach`] with `gpu.json` in `dir`.
+/// [`attach`] with the record in `dir`.
 fn attach_in(app: &mut Tern, dir: Option<PathBuf>) {
-	app.hangs.hung = dir.as_deref().map_or_default(crate::gpu::hung);
-	app.hangs.dir = dir;
+	app.hangs.gpus = HungGpus::open(dir);
 	app.hangs.started = app.session.settings.renderer;
 }
 
@@ -68,16 +65,13 @@ pub fn restart_pending(app: &Tern) -> bool {
 
 /// The GPUs recorded as hung, oldest first.
 pub fn hung(app: &Tern) -> &[String] {
-	&app.hangs.hung
+	app.hangs.gpus.names()
 }
 
 /// Forgets the GPUs recorded as hung: Automatic tries them again from the
 /// next start.
 pub fn forget(app: &mut Tern) {
-	if let Some(dir) = &app.hangs.dir {
-		crate::gpu::forget(dir);
-	}
-	app.hangs.hung.clear();
+	app.hangs.gpus.forget();
 	stencil_kit::prefs::refresh(app);
 	app.render();
 }
@@ -93,12 +87,7 @@ pub fn stopped(app: &mut Tern, info: &GpuInfo, hangs: u64) {
 	if renderer != Renderer::Auto || info.cpu {
 		return;
 	}
-	let new = !app.hangs.hung.contains(&info.name);
-	if new {
-		if let Some(dir) = &app.hangs.dir {
-			crate::gpu::record_hang(dir, &info.name);
-		}
-		app.hangs.hung.push(info.name.clone());
+	if app.hangs.gpus.record(info) {
 		stencil_kit::prefs::refresh(app);
 	}
 	if ASKED.swap(true, Ordering::Relaxed) {
@@ -115,7 +104,7 @@ pub fn stopped(app: &mut Tern, info: &GpuInfo, hangs: u64) {
 		 start, Tern draws without it: {INSTEAD}. Restart now to switch; your programs keep running.",
 		info.name
 	);
-	app.hangs.ask = Some(app.system.message_box(MessageBox {
+	ask_restart(app, MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Graphics card stopped responding")),
 		message:  String::from("The graphics card stopped responding"),
@@ -124,8 +113,7 @@ pub fn stopped(app: &mut Tern, info: &GpuInfo, hangs: u64) {
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
-	}));
-	app.render();
+	});
 }
 
 /// Reports a lost GPU device and offers a restart.
@@ -145,7 +133,7 @@ pub fn lost(app: &mut Tern, info: &GpuInfo, reason: Option<&str>) {
 		 again; your programs keep running.",
 		info.name
 	);
-	app.hangs.ask = Some(app.system.message_box(MessageBox {
+	ask_restart(app, MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Tern can't draw")),
 		message:  String::from("The graphics device stopped working"),
@@ -154,21 +142,19 @@ pub fn lost(app: &mut Tern, info: &GpuInfo, reason: Option<&str>) {
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
-	}));
-	app.render();
+	});
 }
 
-/// A dialog [`stopped`] opened answered; whether it was ours. Restart Now
-/// restarts Tern ([`Command::RestartTern`]).
-pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
-	if app.hangs.ask != Some(id) {
-		return false;
-	}
-	app.hangs.ask = None;
-	if matches!(result, DialogResult::Message { button: 0, .. }) {
-		Command::RestartTern.run(app);
-	}
-	true
+/// Asks `question` ([`stopped`], [`lost`]): Restart Now restarts Tern
+/// ([`Command::RestartTern`]).
+fn ask_restart(app: &mut Tern, question: MessageBox) {
+	app.system
+		.message_box_then(question, |app: &mut Tern, result| {
+			if matches!(result, DialogResult::Message { button: 0, .. }) {
+				Command::RestartTern.run(app);
+			}
+		});
+	app.render();
 }
 
 #[cfg(test)]
@@ -197,7 +183,8 @@ mod tests {
 		let amd = gpu("AMD Radeon Pro 5500M", false);
 		app.hung(&amd, 1);
 		app.hung(&amd, 3);
-		assert_eq!(crate::gpu::hung(tmp.path()), ["AMD Radeon Pro 5500M"]);
+		let saved = || HungGpus::open(Some(tmp.path().to_owned())).names().to_vec();
+		assert_eq!(saved(), ["AMD Radeon Pro 5500M"]);
 		assert_eq!(hung(&app), ["AMD Radeon Pro 5500M"]);
 		assert_eq!(
 			crate::gpu::choice_in(Renderer::Auto, Some(tmp.path())),
@@ -205,9 +192,9 @@ mod tests {
 		);
 		// The CPU renderer is never avoided.
 		app.hung(&gpu("llvmpipe (LLVM 19.1.7, 256 bits)", true), 4);
-		assert_eq!(crate::gpu::hung(tmp.path()), ["AMD Radeon Pro 5500M"]);
+		assert_eq!(saved(), ["AMD Radeon Pro 5500M"]);
 		forget(&mut app);
-		assert!(crate::gpu::hung(tmp.path()).is_empty());
+		assert!(saved().is_empty());
 		assert!(hung(&app).is_empty());
 	}
 
@@ -218,7 +205,11 @@ mod tests {
 		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
 		attach_in(&mut app, Some(tmp.path().to_owned()));
 		app.hung(&gpu("AMD Radeon Pro 5500M", false), 1);
-		assert!(crate::gpu::hung(tmp.path()).is_empty());
+		assert!(
+			HungGpus::open(Some(tmp.path().to_owned()))
+				.names()
+				.is_empty()
+		);
 		assert!(hung(&app).is_empty());
 	}
 }

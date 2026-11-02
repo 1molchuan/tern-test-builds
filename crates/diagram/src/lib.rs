@@ -335,7 +335,7 @@ impl Fonts {
 	pub fn from_data(files: impl IntoIterator<Item = impl Into<FaceData>>) -> Self {
 		let mut db = fontdb::Database::new();
 		for data in files {
-			db.load_font_source(fontdb::Source::Binary(Arc::new(data)));
+			db.load_font_source(fontdb::Source::Binary(data.into().shared()));
 		}
 		Self::from_db(db)
 	}

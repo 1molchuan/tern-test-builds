@@ -211,7 +211,7 @@ pub fn mount(ui: &mut Ui<Tern>, top: NodeId, bottom: NodeId, id: u64) -> Pane {
 		</div>
 	);
 	let grid =
-		Grid::mount::<Tern>(ui, r.grid_box, sqlite_grid::key(id, sqlite_grid::GridArea::Execute, 0));
+		sqlite_grid::mount(ui, r.grid_box, sqlite_grid::key(id, sqlite_grid::GridArea::Execute, 0));
 	Pane {
 		root: r.root,
 		msg_root: m.root,
@@ -250,8 +250,8 @@ impl GridModel for Fixed<'_> {
 			return Cell::new("", CellKind::Plain);
 		};
 		match value {
-			Value::Null => Cell::new(self.display.null_text.clone(), CellKind::Null),
-			Value::Blob(_) => Cell::new(self.display.blob_text.clone(), CellKind::Blob),
+			Value::Null => Cell::new(self.display.null_text.clone(), CellKind::Absent),
+			Value::Blob(_) => Cell::new(self.display.blob_text.clone(), CellKind::Binary),
 			Value::Integer(_) | Value::Real(_) => Cell::new(value.text(), CellKind::Number),
 			v => Cell::new(
 				crate::view::sqlite::browse::model::truncated(v.text(), self.display.symbol_limit),
