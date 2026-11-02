@@ -650,7 +650,7 @@ fn paint(app: &mut Tern, node: NodeId, who: &Who) {
 	ui.set_text(node, &hosts::initial(&who.name));
 	ui.style(node)
 		.text(P::Background, &stencil_kit::avatar_background(&who.name));
-	ui.set_painter(node, None);
+	ui.clear_painted(node);
 	ui.remove_class(node, "has-img");
 	if who.picture.is_some() {
 		app.picture.paint(ui, node);

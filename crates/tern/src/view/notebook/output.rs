@@ -44,16 +44,16 @@ use stencil_encoding::base64::decode_forgiving;
 use stencil_kit::{MenuItem, ToastLevel};
 use stencil_markdown_view::{MarkdownHandle, MarkdownView, Picture};
 use stencil_notebook::{MimeBundle, Output, Stream, ansi, outputs::Outputs};
-use stencil_system::{DialogId, DialogResult, FileFilter, SaveDialog};
+use stencil_system::{DialogResult, FileFilter, SaveDialog};
 use stencil_termview::TermHost as _;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component as _, EventKind, InlineStyle, NodeId, PaintCx, PointerButton, Tag, Ui, gfx,
+	Component as _, EventKind, InlineStyle, NodeId, PaintCx, Painted, PointerButton, Tag, Ui, gfx,
 };
 
 pub use self::images::Images;
 use self::{
-	images::{Hold, Key, Save, Src},
+	images::{Hold, Key, Src},
 	mime::{Choice, Kind},
 	stream::StreamView,
 	web::Content,
@@ -103,6 +103,24 @@ impl Scroll {
 	}
 }
 
+/// A ready picture drawn over an `img`'s content box.
+struct ShownPicture(Picture);
+
+impl Painted for ShownPicture {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		match &self.0 {
+			Picture::Ready { key, .. } => {
+				if let Some(image) = cx.image(*key) {
+					cx.scene
+						.image(cx.content, gfx::Radii::all(0.0), image, 1.0, gfx::Sampling::Linear);
+				}
+			},
+			Picture::Vector { svg } => svg.draw(cx.scene, cx.content, None),
+			_ => {},
+		}
+	}
+}
+
 /// An `img` element showing a cached picture.
 struct ImageSlot {
 	/// The `img`.
@@ -137,19 +155,12 @@ impl ImageSlot {
 		ui.toggle_class(self.el, "missing", picture == Picture::Missing);
 		ui.toggle_class(self.el, "sized", size.is_some());
 		ui.set_intrinsic(self.el, size);
-		let painter = match picture {
-			Picture::Ready { key, .. } => Some(Rc::new(move |cx: &mut PaintCx<'_>| {
-				if let Some(image) = cx.image(key) {
-					cx.scene
-						.image(cx.content, gfx::Radii::all(0.0), image, 1.0, gfx::Sampling::Linear);
-				}
-			}) as stencil_ui::Painter),
-			Picture::Vector { svg } => Some(Rc::new(move |cx: &mut PaintCx<'_>| {
-				svg.draw(cx.scene, cx.content, None);
-			}) as stencil_ui::Painter),
-			_ => None,
-		};
-		ui.set_painter(self.el, painter);
+		match picture {
+			Picture::Ready { .. } | Picture::Vector { .. } => {
+				ui.set_painted(self.el, ShownPicture(picture));
+			},
+			_ => ui.clear_painted(self.el),
+		}
 	}
 
 	/// Asks the cache again after an image landed.
@@ -463,7 +474,6 @@ impl OutputArea {
 		let copy = Rc::new(copy);
 		let menu = Rc::clone(&copy);
 		let dir = cx.dir.to_owned();
-		let cache = cx.images.clone();
 		ui.on(row, EventKind::PointerDown, move |app: &mut Tern, ev| {
 			let secondary = ev.button == PointerButton::Secondary
 				|| (cfg!(target_os = "macos") && ev.mods.secondary);
@@ -472,7 +482,7 @@ impl OutputArea {
 			}
 			ev.prevent();
 			ev.stop();
-			let items = menu_items(&menu, &dir, &cache);
+			let items = menu_items(&menu, &dir);
 			crate::view::menus::open_at(app, ev.x, ev.y, items);
 		});
 		let stream = match output {
@@ -634,7 +644,7 @@ fn rich(
 			(Body::Static, fixed(Some(pretty)))
 		},
 		Kind::Pdf => {
-			pdf_chip(ui, body, text, cx.images, cx.dir);
+			pdf_chip(ui, body, text, cx.dir);
 			let copy = Copyable {
 				text: CopyText::Fixed(plain.unwrap_or_default()),
 				html: None,
@@ -760,7 +770,7 @@ fn notice(ui: &mut Ui<Tern>, body: NodeId, text: &str) {
 }
 
 /// A PDF output's chip: icon, label, size and Save….
-fn pdf_chip(ui: &mut Ui<Tern>, body: NodeId, data: &str, images: &Images, dir: &Path) {
+fn pdf_chip(ui: &mut Ui<Tern>, body: NodeId, data: &str, dir: &Path) {
 	let chip = ui.create(Tag::Div);
 	ui.add_class(chip, "nbo-file");
 	let icon = Icon::FilePdf.mount(ui, chip).root;
@@ -781,10 +791,10 @@ fn pdf_chip(ui: &mut Ui<Tern>, body: NodeId, data: &str, images: &Images, dir: &
 	ui.append_text(save, "Save…");
 	ui.append(chip, save);
 	let payload = Payload::Base64(Rc::from(data));
-	let (images, dir) = (images.clone(), dir.to_owned());
+	let dir = dir.to_owned();
 	ui.on(save, EventKind::Click, move |app: &mut Tern, ev| {
 		ev.stop();
-		ask_save(app, &images, &payload, mime::PDF, &dir);
+		ask_save(app, &payload, mime::PDF, &dir);
 	});
 	ui.append(body, chip);
 }
@@ -843,7 +853,7 @@ fn visible(ui: &mut Ui<Tern>, root: NodeId, scrolled: bool) -> gfx::Rect {
 }
 
 /// The menu of an output.
-fn menu_items(copy: &Rc<Copyable>, dir: &Path, images: &Images) -> Vec<MenuItem<Tern>> {
+fn menu_items(copy: &Rc<Copyable>, dir: &Path) -> Vec<MenuItem<Tern>> {
 	let mut items = Vec::new();
 	let c = Rc::clone(copy);
 	items.push(
@@ -867,7 +877,7 @@ fn menu_items(copy: &Rc<Copyable>, dir: &Path, images: &Images) -> Vec<MenuItem<
 					.on_click(move |app: &mut Tern| copy_image(app, &p, &m)),
 			);
 		}
-		let (p, m, dir, images) = (payload.clone(), mime.clone(), dir.to_owned(), images.clone());
+		let (p, m, dir) = (payload.clone(), mime.clone(), dir.to_owned());
 		items.push(
 			MenuItem::new(if is_pdf {
 				"Save PDF as…"
@@ -875,7 +885,7 @@ fn menu_items(copy: &Rc<Copyable>, dir: &Path, images: &Images) -> Vec<MenuItem<
 				"Save image as…"
 			})
 			.lead(Icon::Download)
-			.on_click(move |app: &mut Tern| ask_save(app, &images, &p, &m, &dir)),
+			.on_click(move |app: &mut Tern| ask_save(app, &p, &m, &dir)),
 		);
 	}
 	if let Some(url) = copy.url.clone() {
@@ -954,7 +964,7 @@ fn extension(mime: &str) -> (&'static str, &'static str) {
 /// Save image as… / Save PDF as…: the system writes it where the user
 /// says (a download in a browser tab, the share sheet on iOS); [`dialog`]
 /// reports how it went.
-fn ask_save(app: &mut Tern, images: &Images, payload: &Payload, mime: &str, dir: &Path) {
+fn ask_save(app: &mut Tern, payload: &Payload, mime: &str, dir: &Path) {
 	let Some(bytes) = payload.bytes() else {
 		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Couldn't read the output", "");
 		return;
@@ -976,32 +986,27 @@ fn ask_save(app: &mut Tern, images: &Images, payload: &Payload, mime: &str, dir:
 			..SaveDialog::default()
 		},
 		Arc::from(bytes),
+		move |app: &mut Tern, result| saved(app, noun, &result),
 	);
-	images.track_save(dialog, Save { noun: if pdf { "PDF" } else { "image" } });
 }
 
-/// A native dialog answered; whether it was one an output opened (Save
-/// image as…, Save PDF as…), which then writes the file.
-pub fn dialog(app: &mut Tern, images: &Images, id: DialogId, result: &DialogResult) -> bool {
-	let Some(save) = images.take_save(id) else {
-		return false;
-	};
+/// The Save dialog for an output's `noun` (`image`, `PDF`) answered.
+fn saved(app: &mut Tern, noun: &str, result: &DialogResult) {
 	match result {
 		DialogResult::Written(Ok(true)) => {
-			stencil_kit::toast(&mut app.ui, &format!("Saved the {}", save.noun), "");
+			stencil_kit::toast(&mut app.ui, &format!("Saved the {noun}"), "");
 		},
 		DialogResult::Written(Err(e)) => {
 			tracing::error!(error = %e, "cannot save a notebook output");
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				&format!("Couldn't save the {}", save.noun),
+				&format!("Couldn't save the {noun}"),
 				e,
 			);
 		},
 		_ => {},
 	}
-	true
 }
 
 #[cfg(test)]

@@ -2,11 +2,9 @@
 //! 22 px squares 1 px apart inside a 2 px margin, and the hit test that
 //! maps a pointer to a cell.
 
-use std::rc::Rc;
-
 use stencil_color::Rgba;
 use stencil_ui::{
-	PaintCx, Painter,
+	PaintCx, Painted,
 	gfx::{Paint, Radii, Rect},
 };
 
@@ -39,13 +37,10 @@ impl GridLook {
 	pub fn size(&self) -> [f32; 2] {
 		[extent(self.columns), extent(self.rows)]
 	}
+}
 
-	/// A painter drawing these cells.
-	pub fn painter(self) -> Painter {
-		Rc::new(move |cx: &mut PaintCx<'_>| self.paint(cx))
-	}
-
-	fn paint(&self, cx: &mut PaintCx<'_>) {
+impl Painted for GridLook {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let origin = cx.content;
 		for (index, cell) in self.cells.iter().enumerate() {
 			let index = i32::try_from(index).unwrap_or(i32::MAX);

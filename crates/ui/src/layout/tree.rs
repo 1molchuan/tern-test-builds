@@ -6,7 +6,7 @@
 //! paragraphs, never both. Reused paragraphs must still name the current DOM
 //! spans; identical glyphs alone do not establish node identity.
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use slotmap::{Key, KeyData};
 use stencil_layout::{
@@ -17,7 +17,7 @@ use stencil_layout::{
 };
 
 use super::{
-	AnonBox, AnonKey, InlineLayout, MarkerSymbol, MeasureId, SymbolShape, computed,
+	AnonBox, AnonKey, InlineLayout, MarkerSymbol, SymbolShape, computed,
 	convert::{self, BORDER, BoxFlags, MARGIN, PADDING, edges},
 	inline, table,
 };
@@ -631,9 +631,9 @@ impl Tree<'_> {
 	#[inline(never)]
 	fn leaf(&mut self, n: NodeId, kind: Kind, inputs: LayoutInput) -> LayoutOutput {
 		if !matches!(kind, Kind::Input | Kind::Skipped)
-			&& let Some(measure) = self.doc.nodes[n].measure
+			&& let Some(output) = self.painted(n, inputs)
 		{
-			return self.measured(n, measure, inputs);
+			return output;
 		}
 		if kind == Kind::Leaf
 			&& let Some(output) = self.replaced(n, inputs)
@@ -687,21 +687,29 @@ impl Tree<'_> {
 		output
 	}
 
-	/// Leaf layout of a box sized by a registered [`super::Measure`]
-	/// ([`Document::set_measure`]).
-	fn measured(&self, n: NodeId, measure: MeasureId, inputs: LayoutInput) -> LayoutOutput {
+	/// Leaf layout of a box its [`crate::Painted`] content sizes; `None` when
+	/// it has none, or it leaves the size to CSS (its measure answered `None`
+	/// or was not needed).
+	fn painted(&self, n: NodeId, inputs: LayoutInput) -> Option<LayoutOutput> {
 		let doc = &*self.doc;
-		let measure = doc.layout.measures[measure.index()];
-		leaf::layout(
+		let slot = doc.nodes[n].painted.as_deref()?;
+		let painted = slot.value.try_borrow().ok()?;
+		let answered = Cell::new(None);
+		let output = leaf::layout(
 			inputs,
 			&doc.nodes[n].layout.data.style,
 			|c, basis| self.calc(c, basis),
 			|known, available| {
-				let [width, height] =
-					measure(doc, n, [known.width, known.height], [available.width, available.height]);
+				let size = painted
+					.measure(doc, n, [known.width, known.height], [available.width, available.height]);
+				answered.set(Some(size.is_some()));
+				let [width, height] = size.unwrap_or_default();
 				Size { width, height }
 			},
-		)
+		);
+		let answered = answered.get()?;
+		slot.measures.set(answered);
+		answered.then_some(output)
 	}
 
 	/// Sizes a replaced element with a natural aspect ratio (CSS 2.1 §10.3.2,

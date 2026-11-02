@@ -28,7 +28,7 @@ use glam::DVec2;
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx as gfx;
 use stencil_icons::Icon;
-use stencil_ui::{Component, Event, Key, NodeId, PaintCx, Painter, Ui, css::Property as P, ui};
+use stencil_ui::{Component, Event, Key, NodeId, PaintCx, Painted, Ui, css::Property as P, ui};
 
 use super::{
 	CanvasHost, CanvasView, Inner,
@@ -412,8 +412,20 @@ fn arc_to(pb: &mut gfx::PathBuilder, c: DVec2, r: f64, a0: f64, a1: f64, first: 
 /// past it) from slot angle `lo` to `hi` (degrees clockwise from up), filled
 /// with the node's `color` and edged with its `--cv-pal-rim`; CSS adds the
 /// shadow.
-fn band_painter(center: DVec2, lo: f64, hi: f64, width: f64) -> Painter {
-	Rc::new(move |cx: &mut PaintCx<'_>| {
+struct Band {
+	/// The arc's center, design px.
+	center: DVec2,
+	/// The first slot's angle, degrees clockwise from up.
+	lo:     f64,
+	/// The last slot's angle.
+	hi:     f64,
+	/// The palette box's width, design px.
+	width:  f64,
+}
+
+impl Painted for Band {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let Self { center, lo, hi, width } = *self;
 		let s = f64::from(cx.content.w) / (width + 2.0 * SHADOW);
 		let corner = DVec2::new(f64::from(cx.content.x), f64::from(cx.content.y));
 		let c = corner + (center + SHADOW) * s;
@@ -437,7 +449,12 @@ fn band_painter(center: DVec2, lo: f64, hi: f64, width: f64) -> Painter {
 			cx.scene
 				.stroke_path(&path, &stroke, id, &gfx::Paint::Solid(rim));
 		}
-	})
+	}
+
+	/// Never culled: the rim's stroke may reach past the box.
+	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+		None
+	}
 }
 
 /// The band's center line as an SVG path (design px): the arc of radius
@@ -450,11 +467,13 @@ fn band_line(center: DVec2, lo: f64, hi: f64) -> String {
 	format!("M{:.2} {:.2}A{RADIUS} {RADIUS} 0 {large} 1 {:.2} {:.2}", a.x, a.y, b.x, b.y)
 }
 
-/// The color ring's painter: a hue wheel around the node's edge in iPadOS's
-/// order (yellow at the top, hue decreasing clockwise: red right, blue at
-/// the bottom, green left), softened as there.
-fn ring_painter() -> Painter {
-	Rc::new(|cx: &mut PaintCx<'_>| {
+/// The color ring: a hue wheel around the node's edge in iPadOS's order
+/// (yellow at the top, hue decreasing clockwise: red right, blue at the
+/// bottom, green left), softened as there.
+struct Ring;
+
+impl Painted for Ring {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let r = cx.content;
 		let c = DVec2::new(f64::from(r.x + r.w / 2.0), f64::from(r.y + r.h / 2.0));
 		let width = f64::from(r.w) * 0.105;
@@ -529,7 +548,7 @@ pub(super) fn open<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, at: DVec2) {
 			<div ref=bar class="cv-pal-arc" role="toolbar" aria-label="Pencil tools"/>
 		</div>
 	);
-	ui.set_painter(r.band, Some(band_painter(center, from, to, design.x)));
+	ui.set_painted(r.band, Band { center, lo: from, hi: to, width: design.x });
 	let root = r.root;
 	ui.light_dismiss(root, None, move |app: &mut A| {
 		let Some(inner) = inner_of(app, key) else {
@@ -595,7 +614,7 @@ pub(super) fn open<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, at: DVec2) {
 				let ring = ui!(ui, b =>
 					<span class="cv-pal-ring" aria-hidden="true"><span ref=dot class="cv-pal-dot"/></span>
 				);
-				ui.set_painter(ring.root, Some(ring_painter()));
+				ui.set_painted(ring.root, Ring);
 				color = b;
 				dot = ring.dot;
 				items.push(b);

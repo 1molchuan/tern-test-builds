@@ -30,7 +30,7 @@ use stencil_platform::{
 	Check, Event, Image, Keymap, Point, PointerButton,
 	menu::{Command, Entry, Item},
 };
-use stencil_ui::{HasUi, ImageKey, NodeId, PaintCx, Tag, Ui, css::Property, gfx, paint::hit_test};
+use stencil_ui::{HasUi, ImageKey, NodeId, PaintCx, Painted, Tag, Ui, css::Property, gfx};
 use stencil_window::{PopupEnded, Route};
 
 /// Largest icon edge in CSS px: the kit's `.ico`.
@@ -171,8 +171,8 @@ fn items<A: HasUi>(
 			},
 			Entry::Separator => MenuItem::separator(),
 			Entry::Header(text) => MenuItem::section(text),
-			// Linux resolves none: it has no share sheet.
-			Entry::Share(_) => continue,
+			// Share rows: Linux resolves none, it has no share sheet.
+			_ => continue,
 		});
 	}
 	out
@@ -231,24 +231,33 @@ fn icon_node<A: 'static>(ui: &mut Ui<A>, image: &Image, icons: &mut Vec<ImageKey
 	ui.style(node)
 		.set(Property::Width, points[0] * fit)
 		.set(Property::Height, points[1] * fit);
-	let template = image.template;
-	ui.set_painter(
-		node,
-		Some(Rc::new(move |cx: &mut PaintCx<'_>| {
-			let Some(id) = cx.image(key) else {
-				return;
-			};
-			if template {
-				let paint = gfx::Paint::Solid(cx.style.color(Property::Color));
-				cx.scene.mask(cx.content, id, &paint);
-			} else {
-				let radii = gfx::Radii::all(0.0);
-				cx.scene
-					.image(cx.content, radii, id, 1.0, gfx::Sampling::Linear);
-			}
-		})),
-	);
+	ui.set_painted(node, MenuIcon { key, template: image.template });
 	node
+}
+
+/// A menu item's icon image filling its content box; a template one is a
+/// mask in the item's `color`.
+struct MenuIcon {
+	/// The uploaded image.
+	key:      ImageKey,
+	/// Mask (alpha only) rather than colored pixels.
+	template: bool,
+}
+
+impl Painted for MenuIcon {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let Some(id) = cx.image(self.key) else {
+			return;
+		};
+		if self.template {
+			let paint = gfx::Paint::Solid(cx.style.color(Property::Color));
+			cx.scene.mask(cx.content, id, &paint);
+		} else {
+			let radii = gfx::Radii::all(0.0);
+			cx.scene
+				.image(cx.content, radii, id, 1.0, gfx::Sampling::Linear);
+		}
+	}
 }
 
 #[cfg(test)]

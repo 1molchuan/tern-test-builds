@@ -41,7 +41,7 @@ use std::{
 
 use stencil_term::SurfaceId;
 use stencil_ui::{
-	AttrValue, InlineStyle, NodeId, NodeKind, PaintCx, Painter, Retention,
+	AttrValue, InlineStyle, NodeId, NodeKind, PaintCx, Painted, Retention,
 	css::{Length, Property as P},
 	gfx,
 	snapshot::SnapshotError,
@@ -298,18 +298,34 @@ struct Job {
 impl Thumbs {
 	/// Draws tab `tab`'s last successful image into a card's content box,
 	/// even while its replacement is pending.
-	pub fn painter(&self, tab: u64) -> Option<Painter> {
+	pub fn painter(&self, tab: u64) -> Option<Thumb> {
 		let image = self.frames.iter().find(|f| f.tab == tab)?.image.clone()?;
-		Some(Rc::new(move |cx: &mut PaintCx<'_>| image.draw(cx.scene, cx.content)))
+		Some(Thumb { image, place: None })
 	}
 
 	/// Draws pane `pane`'s place in tab `tab`'s last successful image into
 	/// a block's content box, scaled to its width; `None` while no image
 	/// shows that pane (a zoomed tab's others, a pane split off since).
-	pub fn pane_painter(&self, tab: u64, pane: u64) -> Option<Painter> {
+	pub fn pane_painter(&self, tab: u64, pane: u64) -> Option<Thumb> {
 		let image = self.frames.iter().find(|f| f.tab == tab)?.image.clone()?;
 		let place = image.place(pane)?;
-		Some(Rc::new(move |cx: &mut PaintCx<'_>| image.draw_place(cx.scene, place, cx.content)))
+		Some(Thumb { image, place: Some(place) })
+	}
+}
+
+/// A tab's image (or one pane's place in it) drawn into a node's content box.
+#[derive(Clone)]
+pub struct Thumb {
+	image: Image,
+	place: Option<Rect>,
+}
+
+impl Painted for Thumb {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		match self.place {
+			Some(place) => self.image.draw_place(cx.scene, place, cx.content),
+			None => self.image.draw(cx.scene, cx.content),
+		}
 	}
 }
 
@@ -345,12 +361,19 @@ pub fn keep(fragment: &gfx::Fragment) -> Arc<gfx::Fragment> {
 
 /// Draws a native body's recording at its recorded layout size inside the
 /// scene.
-fn native_painter(fragment: Arc<gfx::Fragment>) -> Painter {
-	Rc::new(move |cx: &mut PaintCx<'_>| {
-		let [w, h] = fragment.size;
+struct NativeThumb(Arc<gfx::Fragment>);
+
+impl Painted for NativeThumb {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let [w, h] = self.0.size;
 		cx.scene
-			.fragment(gfx::Rect::new(cx.origin[0], cx.origin[1], w, h), &fragment);
-	})
+			.fragment(gfx::Rect::new(cx.origin[0], cx.origin[1], w, h), &self.0);
+	}
+
+	/// The recording keeps its own size, which may exceed the box.
+	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+		None
+	}
 }
 
 /// Hashes native DOM content on structural renders, not every output batch.
@@ -1074,8 +1097,7 @@ fn native_recorded(
 	match recorded {
 		Ok(fragment) if app.ui.contains(node) => {
 			native.shot = Shot::Ready;
-			app.ui
-				.set_painter(node, Some(native_painter(keep(&fragment))));
+			app.ui.set_painted(node, NativeThumb(keep(&fragment)));
 		},
 		recorded => {
 			native.shot = Shot::Failed;

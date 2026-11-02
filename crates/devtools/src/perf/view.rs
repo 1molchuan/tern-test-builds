@@ -18,7 +18,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use stencil_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, Key, NodeId, PaintCx, Painter, Tag, Ui, VarColor,
+	Event, EventKind, Key, NodeId, PaintCx, Painted, Tag, Ui, VarColor,
 	color::Rgba,
 	gfx::{Dash, Paint, Radii, Rect},
 	ui,
@@ -316,7 +316,7 @@ impl Panel {
 		ui.on(root, EventKind::KeyDown, |dt: &mut Front, ev| key(dt, ev));
 
 		let chart_data = Rc::new(RefCell::new(Chart { scale: 33.4, ..Chart::default() }));
-		ui.set_painter(r.chart, Some(chart_painter(Rc::clone(&chart_data))));
+		ui.set_painted(r.chart, ChartPainted(Rc::clone(&chart_data)));
 		let legend = Phase::ALL
 			.iter()
 			.map(|phase| {
@@ -340,7 +340,7 @@ impl Panel {
 				ui.set_attr(spark, "role", "img");
 				ui.set_attr(spark, "aria-label", format!("{} over the last 30 s", metric.label()));
 				let data = Rc::new(RefCell::new(Spark::default()));
-				ui.set_painter(spark, Some(spark_painter(Rc::clone(&data))));
+				ui.set_painted(spark, SparkPainted(Rc::clone(&data)));
 				Card { value, spark, data }
 			})
 			.collect();
@@ -661,11 +661,17 @@ fn select_frame(dt: &mut Front, row: usize, scroll: bool) {
 	Rows::refill(dt, list, fill_row);
 }
 
-/// The chart's painter: stacked bars right-aligned (newest at the right),
-/// the 60 Hz budget as a dashed line.
-fn chart_painter(data: Rc<RefCell<Chart>>) -> Painter {
-	Rc::new(move |cx: &mut PaintCx<'_>| {
-		let mut chart = data.borrow_mut();
+/// The chart's painted content: stacked bars right-aligned (newest at the
+/// right), the 60 Hz budget as a dashed line (above the box when off scale).
+struct ChartPainted(Rc<RefCell<Chart>>);
+
+impl Painted for ChartPainted {
+	fn ink(&self, _border_box: Rect) -> Option<Rect> {
+		None
+	}
+
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let mut chart = self.0.borrow_mut();
 		let chart = &mut *chart;
 		for (color, var) in chart.colors.iter_mut().zip(PHASE_VARS) {
 			color.sync(cx.style, var);
@@ -703,13 +709,20 @@ fn chart_painter(data: Rc<RefCell<Chart>>) -> Painter {
 		let paint = Paint::Solid(chart.budget.get(fallback));
 		cx.scene
 			.stroke(&[[r.x, y], [r.right(), y]], 1.0, &paint, Some(dash), false);
-	})
+	}
 }
 
-/// A sparkline's painter: the samples as a line, newest at the right edge.
-fn spark_painter(data: Rc<RefCell<Spark>>) -> Painter {
-	Rc::new(move |cx: &mut PaintCx<'_>| {
-		let mut spark = data.borrow_mut();
+/// A sparkline's painted content: the samples as a line, newest at the
+/// right edge (its stroke reaching past the box).
+struct SparkPainted(Rc<RefCell<Spark>>);
+
+impl Painted for SparkPainted {
+	fn ink(&self, _border_box: Rect) -> Option<Rect> {
+		None
+	}
+
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let mut spark = self.0.borrow_mut();
 		spark.color.sync(cx.style, "--perf-line");
 		let r = cx.content;
 		if spark.values.len() < 2 || r.w <= 0.0 || r.h <= 0.0 || spark.top <= 0.0 {
@@ -739,7 +752,7 @@ fn spark_painter(data: Rc<RefCell<Spark>>) -> Painter {
 		}
 		cx.scene
 			.stroke(&points, 1.25, &Paint::Solid(color), None, false);
-	})
+	}
 }
 
 /// A `tag.class` element appended to `parent`.

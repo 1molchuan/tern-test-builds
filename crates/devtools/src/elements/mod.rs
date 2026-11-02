@@ -1218,7 +1218,7 @@ fn badges(doc: &Document, node: NodeId) -> Badges {
 	if doc.web_slot(node).is_some() {
 		b.insert(Badges::WEB);
 	}
-	if n.painter.is_some() {
+	if n.has_painted() {
 		b.insert(Badges::PAINTER);
 	}
 	if !n.anim().overlay().is_empty() {

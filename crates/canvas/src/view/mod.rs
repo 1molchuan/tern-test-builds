@@ -89,8 +89,8 @@ use glam::DVec2;
 use stencil_kit::{Menu, MenuItem};
 use stencil_text::FontSystem;
 use stencil_ui::{
-	Cursor, DropOp, Event, EventKind, HasUi, Key, Modifiers, NodeId, PaintCx, Painter, Sheet, Ui,
-	css::Scheme, sheet, ui,
+	Clipboard, Cursor, DropOp, Event, EventKind, HasUi, Key, Modifiers, NodeId, PaintCx, Painted,
+	Sheet, Ui, css::Scheme, gfx, sheet, ui,
 };
 
 pub use self::{
@@ -313,10 +313,13 @@ impl Inner {
 	}
 }
 
-/// The painter: ticks the editor and draws it.
-fn painter(inner: Rc<Inner>) -> Painter {
-	Rc::new(move |cx: &mut PaintCx<'_>| {
-		let mut guard = inner.state.borrow_mut();
+/// The surface's content: ticks the editor and draws it. The view's state
+/// stays shared with the view handle and the event handlers.
+struct Surface(Rc<Inner>);
+
+impl Painted for Surface {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let mut guard = self.0.state.borrow_mut();
 		let st = &mut *guard;
 		let size = DVec2::new(f64::from(cx.content.w), f64::from(cx.content.h));
 		if size != st.size && size.x > 0.0 && size.y > 0.0 {
@@ -337,7 +340,12 @@ fn painter(inner: Rc<Inner>) -> Painter {
 		} else if let Some(at) = st.editor.wake() {
 			cx.request_frame_at(at);
 		}
-	})
+	}
+
+	/// Never culled: painting ticks the editor.
+	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+		None
+	}
 }
 
 /// Canvas `key`'s shared parts.
@@ -405,7 +413,7 @@ impl CanvasView {
 				minimap: minimap::Local::default(),
 			}),
 		});
-		ui.set_painter(r.surface, Some(painter(Rc::clone(&inner))));
+		ui.set_painted(r.surface, Surface(Rc::clone(&inner)));
 		minimap::wire::<A>(ui, &inner);
 		let s = r.surface;
 		for kind in [
@@ -502,7 +510,7 @@ impl CanvasView {
 	/// Unmounts the view.
 	pub fn remove<A: 'static>(self, ui: &mut Ui<A>) {
 		palette::remove(ui, &self.inner);
-		ui.set_painter(self.inner.surface, None);
+		ui.clear_painted(self.inner.surface);
 		ui.remove(self.inner.root);
 	}
 

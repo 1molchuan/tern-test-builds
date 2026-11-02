@@ -182,7 +182,8 @@ pub(super) fn layer(style: &ComputedStyle) -> bool {
 		|| paint::has_transform(style)
 }
 
-/// Whether exposed element `n` (a `tag`, with [`super::AccessibleContent`]
+/// Whether exposed element `n` (a `tag`, with painted text
+/// ([`crate::Painted::accessible_text`])
 /// when `content`) may be a space root: it clips its content (as scroll
 /// containers do) or is a [`layer`], and has no text runs of its own.
 fn spaced(n: &DomNode, tag: Tag, content: bool) -> bool {
@@ -1386,7 +1387,7 @@ impl Walk<'_> {
 			walked = self.edit(&mut node, id, edit, disabled, inner, moved, force, &mut runs);
 		} else if let Some(content) = content {
 			node.set_read_only();
-			let mut window = content.text(doc);
+			let mut window = content.text(doc, id);
 			window.clamp_selection();
 			self.window(&mut node, id, &window, &mut runs);
 		} else if !skipped && !roles::leaf(role) && !matches!(tag, Tag::Img | Tag::Svg | Tag::Hr) {
@@ -1742,7 +1743,7 @@ impl Walk<'_> {
 	}
 
 	/// Text window `window` of element `id` (an edit context's, or its
-	/// [`super::AccessibleContent`]'s) as `node`'s value and selection and
+	/// [`crate::Painted`] content's) as `node`'s value and selection and
 	/// its text runs (into `out`).
 	fn window(
 		&mut self,

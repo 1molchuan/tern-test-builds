@@ -96,7 +96,7 @@ pub fn runs(doc: &Document, field: NodeId, out: &mut Vec<Run>) {
 }
 
 /// The text runs of the window `text` of an edit context or
-/// [`super::AccessibleContent`] into `out`: one per
+/// [`crate::Painted`] content into `out`: one per
 /// line (the `\n` ends its line's last run), `line` numbering the window's
 /// lines.
 pub fn edit_runs(text: &AccessibleText, out: &mut Vec<Run>) {
@@ -217,7 +217,7 @@ pub(super) fn char_selection(
 }
 
 /// Pushes the text run nodes of `node` (an edit context, or an element with
-/// [`super::AccessibleContent`]) showing window `text`
+/// [`crate::Painted`] text) showing window `text`
 /// (runs `runs` from [`edit_runs`], border box to viewport `m`) to `out` and
 /// their ids to `kids`. A run's bounds are its line's reported box (the
 /// element's box without one); characters carry lengths and word starts.

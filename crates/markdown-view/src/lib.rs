@@ -443,27 +443,39 @@ fn show<A: 'static>(ui: &mut Ui<A>, slot: &mut Slot, picture: Picture) {
 		frame
 	};
 	ui.set_intrinsic(frame, Some(size));
-	let painter = match picture {
-		Picture::Ready { key, .. } => Some(Rc::new(move |cx: &mut PaintCx<'_>| {
-			if let Some(image) = cx.image(key) {
-				cx.scene.image(
-					cx.content,
-					gfx::Radii::all(IMAGE_RADIUS * cx.style.zoom()),
-					image,
-					1.0,
-					cx.image_sampling(),
-				);
-			}
-		}) as stencil_ui::Painter),
-		Picture::Vector { svg } => Some(Rc::new(move |cx: &mut PaintCx<'_>| {
-			cx.scene
-				.push_clip(cx.content, gfx::Radii::all(IMAGE_RADIUS * cx.style.zoom()));
-			svg.draw(cx.scene, cx.content, None);
-			cx.scene.pop_clip();
-		}) as stencil_ui::Painter),
-		_ => None,
-	};
-	ui.set_painter(frame, painter);
+	match picture {
+		Picture::Ready { key, .. } => ui.set_painted(frame, FramePaint::Raster(key)),
+		Picture::Vector { svg } => ui.set_painted(frame, FramePaint::Vector(svg)),
+		Picture::Loading { .. } | Picture::Missing => ui.clear_painted(frame),
+	}
+}
+
+/// An image slot frame's content, drawn over its content box with rounded
+/// corners (inside the border box, so the default ink holds).
+enum FramePaint {
+	/// An upload the host owns.
+	Raster(ImageKey),
+	/// A parsed vector image.
+	Vector(Arc<gfx::Svg>),
+}
+
+impl Painted for FramePaint {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let radii = gfx::Radii::all(IMAGE_RADIUS * cx.style.zoom());
+		match self {
+			Self::Raster(key) => {
+				if let Some(image) = cx.image(*key) {
+					cx.scene
+						.image(cx.content, radii, image, 1.0, cx.image_sampling());
+				}
+			},
+			Self::Vector(svg) => {
+				cx.scene.push_clip(cx.content, radii);
+				svg.draw(cx.scene, cx.content, None);
+				cx.scene.pop_clip();
+			},
+		}
+	}
 }
 
 /// A rendered markdown document: `<div class="md">…</div>`.

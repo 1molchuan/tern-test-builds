@@ -53,8 +53,8 @@ use stencil_mesh::{
 	vrml::{self, Action, BoundView, Pointer, Viewer, World},
 };
 use stencil_ui::{
-	Event, EventKind, HasUi, Key, NodeId, PaintCx, PointerButton, ScrollPhase, Ui, VarColor,
-	css::Property,
+	Event, EventKind, HasUi, Key, NodeId, PaintCx, Painted, PointerButton, ScrollPhase, Ui,
+	VarColor, css::Property,
 };
 
 use crate::{
@@ -517,8 +517,7 @@ impl ModelStage {
 			ui.set_pointer_capture(node);
 			ui.add_class(node, "dragging");
 		}
-		let state = Rc::clone(&self.state);
-		ui.set_painter(node, Some(Rc::new(move |cx: &mut PaintCx<'_>| paint(&state, cx))));
+		ui.set_painted(node, StagePaint(Rc::clone(&self.state)));
 		let on = |ui: &mut Ui<A>, kind, f: fn(&mut Ui<A>, &RefCell<State>, &mut Event)| {
 			let state = Rc::clone(&self.state);
 			ui.on(node, kind, move |app: &mut A, ev: &mut Event| f(app.ui(), &state, ev));
@@ -942,14 +941,40 @@ fn release<A: 'static>(ui: &mut Ui<A>, st: &State) {
 	ui.remove_attr(node, "title");
 }
 
-/// The stage painter: advances the scene and the camera's motion and draws
-/// the model over the content box.
-fn paint(state: &RefCell<State>, cx: &mut PaintCx<'_>) {
-	let mut st = state.borrow_mut();
-	st.base.sync(cx.style, "--m3d-base");
-	let rect = cx.content;
-	if st.built.is_none() || rect.w <= 0.0 || rect.h <= 0.0 {
-		return;
+/// The stage element's content: the stage's state, shared with its input
+/// handlers and [`ModelStage`]. Drawn over the content box, so the default
+/// ink holds.
+struct StagePaint(Rc<RefCell<State>>);
+
+impl Painted for StagePaint {
+	/// Advances the scene and the camera's motion and draws the model over
+	/// the content box.
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let mut st = self.0.borrow_mut();
+		st.base.sync(cx.style, "--m3d-base");
+		let rect = cx.content;
+		if st.built.is_none() || rect.w <= 0.0 || rect.h <= 0.0 {
+			return;
+		}
+		if cx.doc.reduced_motion {
+			// Input moves the view at once rather than easing it there.
+			st.orbit.settle();
+		}
+		let (moving, m) = step(&mut st, cx.now, rect.w / rect.h);
+		if moving {
+			cx.request_frame();
+		}
+		let Some(model) = st.built.as_ref().map(|b| Arc::clone(&b.model)) else {
+			return;
+		};
+		let view = ModelView {
+			clip:       m.clip,
+			view:       m.view,
+			base:       st.base.get(BASE),
+			point_size: POINT_SIZE,
+		};
+		st.render
+			.draw(cx.scene, rect, Radii::default(), &model, &view, &st.look);
 	}
 	if cx.doc.reduced_motion {
 		// Input moves the view at once rather than easing it there.

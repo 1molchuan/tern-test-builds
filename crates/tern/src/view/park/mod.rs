@@ -400,7 +400,10 @@ fn fit_icons(ui: &mut Ui<Tern>, cards: impl IntoIterator<Item = Parts>) {
 fn paint(app: &mut Tern, parts: Parts, pane: u64) {
 	let painter = app.park.face(pane).and_then(Face::painter);
 	app.ui.toggle_class(parts.tile, "off", painter.is_some());
-	app.ui.set_painter(parts.face, painter);
+	match painter {
+		Some(painter) => app.ui.set_painted(parts.face, painter),
+		None => app.ui.clear_painted(parts.face),
+	}
 }
 
 /// A card in the hand.

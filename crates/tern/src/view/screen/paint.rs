@@ -4,7 +4,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use stencil_ui::{
-	ImageKey, Painter,
+	ImageKey, PaintCx, Painted,
 	gfx::{Radii, Rect, Sampling},
 };
 
@@ -59,10 +59,12 @@ pub fn placement(size: [f32; 2], frame: [u32; 2], actual: bool, scale: f32) -> R
 	Rect::new((size[0] - w) / 2.0, (size[1] - h) / 2.0, w, h)
 }
 
-/// The painter of a canvas showing `scene`.
-pub fn painter(scene: Rc<RefCell<Scene>>) -> Painter {
-	Rc::new(move |cx| {
-		let s = scene.borrow();
+/// A canvas showing the scene its view shares.
+pub struct Canvas(pub Rc<RefCell<Scene>>);
+
+impl Painted for Canvas {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let s = self.0.borrow();
 		let Some(image) = s.image.and_then(|key| cx.image(key)) else {
 			return;
 		};
@@ -97,7 +99,12 @@ pub fn painter(scene: Rc<RefCell<Scene>>) -> Painter {
 		let pointer = Rect::new(at[0] - hx, at[1] - hy, w, h);
 		cx.scene
 			.image(pointer, Radii::ZERO, cursor, 1.0, Sampling::Linear);
-	})
+	}
+
+	/// The pointer may hang past the canvas's edges.
+	fn ink(&self, _border_box: Rect) -> Option<Rect> {
+		None
+	}
 }
 
 #[cfg(test)]

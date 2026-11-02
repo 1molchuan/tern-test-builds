@@ -64,7 +64,8 @@
 //! `ReplaceSelectedText` on them reach the app as
 //! [`crate::BeforeInput::Select`] and [`crate::BeforeInput::Insert`].
 //! Elements that paint their text themselves (a terminal grid) expose it
-//! through [`AccessibleContent`] ([`Document::set_accessible_content`]): a
+//! through their [`crate::Painted`] content
+//! ([`crate::Painted::accessible_text`]): a
 //! read-only multi-line text box unless the author gives a role, with the
 //! window of text it reports exposed the same way, in place of their DOM
 //! content.
@@ -90,7 +91,8 @@
 //! update, and one asked for with `full` (an assistive technology just
 //! activated), carries the complete tree and its
 //! [`TreeInfo`](accesskit::TreeInfo); incremental ones leave it out.
-//! [`AccessibleContent`] is polled by its generation at each
+//! Painted text ([`crate::Painted::accessible_generation`]) is polled by its
+//! generation at each
 //! [`Document::accessibility_pending`] and update (hosts call them only
 //! while an assistive technology is active): a changed generation rebuilds
 //! its element, and its text is read only then.
@@ -139,24 +141,35 @@ use crate::{
 	css::Property,
 };
 
-/// Text an element paints itself (a terminal grid, a canvas), for assistive
-/// technologies: apps set it with [`Document::set_accessible_content`].
-pub trait AccessibleContent {
-	/// The window of text the element shows, its caret as the selection, as
-	/// an edit context reports its own ([`Document::set_edit_text`]).
-	fn text(&self, doc: &Document) -> AccessibleText;
-
-	/// Changes whenever [`Self::text`] would return other text: the tree
-	/// reads it again only then.
-	fn generation(&self) -> u64;
+/// An element's painted text ([`crate::Painted::accessible_text`]) and the
+/// generation the tree last saw.
+struct Content {
+	/// The element's [`crate::Painted`] content.
+	slot: Rc<crate::painted::Slot>,
+	/// Its generation as last polled; `None` while it reports no text.
+	seen: Option<u64>,
 }
 
-/// An element's [`AccessibleContent`] and the generation the tree last saw.
-struct Content {
-	/// What the element reports.
-	source: Rc<dyn AccessibleContent>,
-	/// [`AccessibleContent::generation`] as last polled.
-	seen:   u64,
+impl Content {
+	/// The generation its content reports now (the last one seen while it
+	/// is borrowed).
+	fn generation(&self) -> Option<u64> {
+		self
+			.slot
+			.value
+			.try_borrow()
+			.map_or(self.seen, |painted| painted.accessible_generation())
+	}
+
+	/// The window of text element `node` shows.
+	fn text(&self, doc: &Document, node: NodeId) -> AccessibleText {
+		self
+			.slot
+			.value
+			.try_borrow()
+			.map(|painted| painted.accessible_text(doc, node))
+			.unwrap_or_default()
+	}
 }
 
 /// The id of the tree's root `Window` node.
@@ -337,7 +350,7 @@ pub struct A11yState {
 	outside:   FxHashSet<NodeId>,
 	/// The incremental walk's state.
 	cache:     build::Cache,
-	/// Elements whose text comes from their [`AccessibleContent`].
+	/// Elements whose text they paint themselves.
 	contents:  FxHashMap<NodeId, Content>,
 }
 
@@ -406,23 +419,23 @@ impl A11yState {
 		self.listeners.get(&node).copied().unwrap_or_default()
 	}
 
-	/// `node`'s [`AccessibleContent`], if it has one.
-	fn content(&self, node: NodeId) -> Option<&dyn AccessibleContent> {
+	/// The text `node` paints itself, if it reports one.
+	fn content(&self, node: NodeId) -> Option<&Content> {
 		if self.contents.is_empty() {
 			return None;
 		}
-		self.contents.get(&node).map(|c| &*c.source)
+		self.contents.get(&node).filter(|c| c.seen.is_some())
 	}
 
-	/// Records the elements whose [`AccessibleContent::generation`] changed
-	/// since the last poll (`nodes`: the document's node count).
+	/// Records the elements whose painted text's generation changed since
+	/// the last poll (`nodes`: the document's node count).
 	fn poll_contents(&mut self, nodes: usize) {
 		if self.contents.is_empty() {
 			return;
 		}
 		let mut changed: SmallVec<[NodeId; 4]> = SmallVec::new();
 		for (&id, content) in &mut self.contents {
-			let generation = content.source.generation();
+			let generation = content.generation();
 			if generation != content.seen {
 				content.seen = generation;
 				changed.push(id);
@@ -433,7 +446,33 @@ impl A11yState {
 		}
 	}
 
-	/// Node `node` is freed: its [`AccessibleContent`] goes.
+	/// Node `node`'s [`crate::Painted`] content became `slot` (`None`:
+	/// removed): it exposes its text while it reports one
+	/// ([`crate::Painted::accessible_generation`]); one reporting none now is
+	/// checked again on [`Self::painted_updated`].
+	pub(crate) fn painted(&mut self, node: NodeId, slot: Option<&Rc<crate::painted::Slot>>) {
+		if !self.contents.is_empty() {
+			self.contents.remove(&node);
+		}
+		if let Some(slot) = slot {
+			self.painted_updated(node, slot);
+		}
+	}
+
+	/// Node `node`'s [`crate::Painted`] content `slot` changed: it starts
+	/// exposing its text once it reports one (polling follows it from then).
+	pub(crate) fn painted_updated(&mut self, node: NodeId, slot: &Rc<crate::painted::Slot>) {
+		if self.contents.contains_key(&node) {
+			return;
+		}
+		let content = Content { slot: Rc::clone(slot), seen: None };
+		let seen = content.generation();
+		if seen.is_some() {
+			self.contents.insert(node, Content { seen, ..content });
+		}
+	}
+
+	/// Node `node` is freed: its painted text goes.
 	pub(crate) fn freed(&mut self, node: NodeId) {
 		if !self.contents.is_empty() {
 			self.contents.remove(&node);
@@ -681,32 +720,6 @@ impl Document {
 	/// alone.
 	pub fn accessibility_tree(&self, title: Option<&str>) -> TreeUpdate {
 		build::tree(self, title)
-	}
-
-	/// Exposes the text element `node` paints itself through `content` (see
-	/// [`AccessibleContent`]), in place of its DOM content, or (`None`)
-	/// its DOM content again. Costs nothing until an assistive technology
-	/// asks for the tree.
-	pub fn set_accessible_content(
-		&mut self,
-		node: NodeId,
-		content: Option<Rc<dyn AccessibleContent>>,
-	) {
-		if !self.contains(node) {
-			return;
-		}
-		match content {
-			Some(source) => {
-				let seen = source.generation();
-				self.a11y.contents.insert(node, Content { source, seen });
-			},
-			None => {
-				if self.a11y.contents.remove(&node).is_none() {
-					return;
-				}
-			},
-		}
-		self.changed(node);
 	}
 }
 

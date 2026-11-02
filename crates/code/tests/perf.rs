@@ -14,7 +14,7 @@ use stencil_code::{CodeHost, CodeMut, CodeView, DocMut, Document, FileMeta, Kind
 use stencil_textbuf::{Builder, Transaction, encoding};
 use stencil_thread::Wake;
 use stencil_ui::{
-	HasUi, InputEvent, Painter, Ui,
+	HasUi, InputEvent, PaintCx, Painted, Ui,
 	css::{Keyword as K, Property as P},
 	gfx,
 };
@@ -29,6 +29,25 @@ thread_local! {
 
 /// Allocations counted.
 static COUNT: AtomicU64 = AtomicU64::new(0);
+
+/// The view's text painter, counting the allocations its paints make.
+struct CountedPaint {
+	/// The view's own painted content (sharing its rows).
+	inner: stencil_code::paint::TextPainted,
+	/// Allocations seen inside paints.
+	seen:  Rc<Cell<u64>>,
+}
+
+impl Painted for CountedPaint {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let ((), n) = counted(|| self.inner.paint(cx));
+		self.seen.update(|seen| seen + n);
+	}
+
+	fn ink(&self, border_box: gfx::Rect) -> Option<gfx::Rect> {
+		self.inner.ink(border_box)
+	}
+}
 
 /// Counts one allocation when counting is on.
 fn tally() {
@@ -184,14 +203,10 @@ fn a_million_lines_scroll_without_allocating_and_take_keystrokes() {
 	// Count the view's own allocations inside the paint pass through a
 	// mirror of its painter.
 	let text_node = app.view.as_ref().map(CodeView::text_node).expect("mounted");
-	let inner = app.view.as_ref().map(CodeView::painter).expect("mounted");
+	let inner = app.view.as_ref().map(CodeView::painted).expect("mounted");
 	let painted = Rc::new(Cell::new(0u64));
 	let seen = Rc::clone(&painted);
-	let wrapped: Painter = Rc::new(move |cx| {
-		let ((), n) = counted(|| inner(cx));
-		seen.update(|seen| seen + n);
-	});
-	app.ui.set_painter(text_node, Some(wrapped));
+	app.ui.set_painted(text_node, CountedPaint { inner, seen });
 	if let Some(view) = &mut app.view {
 		view.focus(&mut app.ui);
 	}

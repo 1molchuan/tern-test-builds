@@ -1,5 +1,5 @@
-//! CSS-only native effects through `stencil_effects::install`: real
-//! Document scenes, GPU pixels and retained images. No Painter or kit setup
+//! CSS-only native effects through `stencil_effects::Effects`: real
+//! Document scenes, GPU pixels and retained images. No `Painted` or kit setup
 //! participates in these cases.
 
 use stencil_color::{Rgba, Rgba8};

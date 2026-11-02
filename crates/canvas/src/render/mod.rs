@@ -482,6 +482,29 @@ impl Renderer {
 					}
 				}
 			}
+			cx.retained(tile_key(grid, x, y), version.finish(), bounds, |cx| {
+				cx.scene.fill(bounds, gfx::Radii::ZERO, &page);
+				paper::draw(cx.scene, bounds, rz, corner, paper, grid_color);
+				for &i in bucket {
+					let item = &items[i as usize];
+					let cache = if item.stand {
+						&mut *inplace
+					} else {
+						&mut *entries
+					};
+					let Some(entry) = cache.get_mut(&item.id) else {
+						continue;
+					};
+					let target = Target {
+						m:       DAffine2::from_scale(DVec2::splat(rz)) * item.page,
+						shift:   corner,
+						units:   rz,
+						density: cx.scale,
+						clip:    bounds,
+					};
+					pending |= emit::emit(cx, images, doc, scratch, entry, &target, item.alpha);
+				}
+			});
 			cx.scene.pop_layer();
 		}
 		pending

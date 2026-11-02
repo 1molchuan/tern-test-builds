@@ -789,7 +789,7 @@ fn chat(messages: usize) -> (Document, NodeId) {
 	for i in 0..messages {
 		let msg = el(&mut d, log, Tag::Div, "msg");
 		let who = el(&mut d, msg, Tag::Span, "who");
-		d.append_text(who, "omp");
+		d.append_text(who, "app");
 		d.append_text(msg, &format!(" says message {i}, long enough to wrap in this pane"));
 	}
 	let dock = el(&mut d, pane, Tag::Div, "dock");
@@ -1645,19 +1645,25 @@ fn absolute_column_flex_lays_items_out_at_its_shrink_to_fit_width() {
 }
 
 #[test]
-fn a_measured_leaf_takes_the_height_its_column_width_gives_it() {
-	// 400px of content in 20px lines, wrapped to the content box's width.
-	fn lines(
-		_: &Document,
-		_: NodeId,
-		_: [Option<f32>; 2],
-		avail: [crate::AvailableSpace; 2],
-	) -> [f32; 2] {
-		let width = match avail[0] {
-			crate::AvailableSpace::Definite(w) => w.clamp(1.0, 400.0),
-			_ => 400.0,
-		};
-		[width, 20.0 * (400.0 / width).ceil()]
+fn a_painted_leaf_takes_the_height_its_column_width_gives_it() {
+	/// `.0` px of content in 20px lines, wrapped to the content box's width.
+	struct Lines(f32);
+	impl crate::Painted for Lines {
+		fn paint(&mut self, _: &mut crate::PaintCx<'_>) {}
+
+		fn measure(
+			&self,
+			_: &Document,
+			_: NodeId,
+			_: [Option<f32>; 2],
+			avail: [crate::AvailableSpace; 2],
+		) -> Option<[f32; 2]> {
+			let width = match avail[0] {
+				crate::AvailableSpace::Definite(w) => w.clamp(1.0, self.0),
+				_ => self.0,
+			};
+			Some([width, 20.0 * (self.0 / width).ceil()])
+		}
 	}
 	let mut d = doc(
 		".col{display:flex;flex-direction:column;width:200px}.col.narrow{width:100px}.m{padding:\
@@ -1667,15 +1673,17 @@ fn a_measured_leaf_takes_the_height_its_column_width_gives_it() {
 	let col = el(&mut d, body, Tag::Div, "col");
 	let m = el(&mut d, col, Tag::Div, "m");
 	let after = el(&mut d, col, Tag::Div, "after");
-	let measure = d.register_measure(lines);
-	d.set_measure(m, Some(measure));
+	d.set_painted(m, Lines(400.0));
 	d.flush();
 	assert_eq!(rect(&d, m), [0.0, 0.0, 200.0, 80.0], "180px wide: three lines and the padding");
 	assert_eq!(rect(&d, after)[1], 80.0);
 	d.add_class(col, "narrow");
 	d.flush();
 	assert_eq!(rect(&d, m), [0.0, 0.0, 100.0, 120.0], "80px wide: five lines");
-	d.set_measure(m, None);
+	d.update_painted::<Lines, _>(m, |lines| lines.0 = 800.0);
+	d.flush();
+	assert_eq!(rect(&d, m), [0.0, 0.0, 100.0, 220.0], "an update measures again: ten lines");
+	d.clear_painted(m);
 	d.flush();
 	assert_eq!(rect(&d, m)[3], 20.0, "the padding alone");
 }

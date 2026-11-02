@@ -10,13 +10,13 @@
 //! preview's image in place, or closes the sheet and pairs. Codes that are not
 //! pairing links say so under the picture. Closing stops the camera.
 
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::sync::Arc;
 
 use parking_lot::Mutex;
 use stencil_platform::camera::{self, Camera, CameraConfig, CameraError, Crop, Frame};
 use stencil_thread::Wake;
 use stencil_ui::{
-	Event, ImageKey, Key, NodeId, PaintCx, Painter,
+	Event, ImageKey, Key, NodeId, PaintCx, Painted,
 	gfx::{self, Radii, Rect, Sampling},
 	ui,
 };
@@ -49,8 +49,6 @@ pub struct Sheet {
 	inbox:  Arc<Mutex<Inbox>>,
 	/// The preview's image and its side, once a frame came.
 	image:  Option<(ImageKey, u32)>,
-	/// The image the preview's painter draws.
-	shown:  Rc<RefCell<Option<ImageKey>>>,
 	/// The pending "not a Tern code" note's timer.
 	other:  Option<stencil_ui::TimerId>,
 	/// What had focus before it opened.
@@ -278,8 +276,7 @@ fn upload(app: &mut Tern, feed: NodeId, side: u32, rgba: Vec<u8>) {
 		bytes:  rgba,
 	});
 	app.scan.image = Some((key, side));
-	*app.scan.shown.borrow_mut() = Some(key);
-	app.ui.mark_paint(feed);
+	app.ui.update_painted(feed, |f: &mut Feed| f.0 = Some(key));
 }
 
 /// Closes the sheet and stops the camera.
@@ -298,6 +295,7 @@ fn close(app: &mut Tern) {
 	}
 	*app.scan.shown.borrow_mut() = None;
 	if let Some(nodes) = app.scan.nodes {
+		app.ui.update_painted(nodes.feed, |f: &mut Feed| f.0 = None);
 		app.ui.set_attr(nodes.root, "hidden", true);
 	}
 	app.ui.blur();
@@ -363,8 +361,8 @@ fn mounted(app: &mut Tern) -> Nodes {
 		</div>
 	);
 	stencil_kit::focus::contain(ui, r.dialog);
-	let shown = Rc::clone(&app.scan.shown);
-	app.ui.set_painter(r.feed, Some(painter(shown)));
+	let shown = app.scan.image.map(|(key, _)| key);
+	app.ui.set_painted(r.feed, Feed(shown));
 	let nodes = Nodes {
 		root:   r.root,
 		feed:   r.feed,
@@ -394,7 +392,12 @@ fn painter(shown: Rc<RefCell<Option<ImageKey>>>) -> Painter {
 		);
 		cx.scene
 			.image(rect, Radii::ZERO, image, 1.0, Sampling::Linear);
-	})
+	}
+
+	/// The square frame overflows the box on its longer side.
+	fn ink(&self, _border_box: Rect) -> Option<Rect> {
+		None
+	}
 }
 
 /// The sheet's keys: Esc (and Android's Back) closes.

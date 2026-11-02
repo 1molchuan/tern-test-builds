@@ -43,7 +43,7 @@ use super::{
 	geometry::{self, BoxGeom},
 	look::Look,
 	order::{Item, NO_CLIP, Plan},
-	scrollbar::{self, SCROLLBAR_FADE, SCROLLBAR_HOLD, THUMB},
+	scrollbar,
 	svg_image::UrlCache,
 	text,
 };
@@ -82,6 +82,8 @@ pub struct Emitter<'a> {
 	pub urls:           &'a mut UrlCache,
 	/// Vector mask cache for painters.
 	pub masks:          &'a mut super::MaskCache,
+	/// Painters' retained sub-scenes ([`super::PaintCx::retained`]).
+	pub retained:       &'a mut super::retained::Cache,
 	/// SVG `text` boxes in user space, measured while painting.
 	pub texts:          &'a mut FxHashMap<NodeId, gfx::Rect>,
 	/// User-space SVG outlines retained across scene rebuilds.
@@ -198,6 +200,7 @@ impl<'a> Emitter<'a> {
 			renderer,
 			urls,
 			masks,
+			retained,
 			texts,
 			svg_paths,
 			glyphs,
@@ -1157,7 +1160,8 @@ impl<'a> Emitter<'a> {
 		let svg = n.tag() == Some(crate::Tag::Svg) && !n.children.is_empty();
 		// Element extensions painting this style ([`crate::extension`]).
 		let extended = look.extensions;
-		let content = n.painter.is_some() || has_inline || svg || extended != 0;
+		let painted = n.painted.as_deref();
+		let content = painted.is_some() || has_inline || svg || extended != 0;
 		if !(paints_canvas || look.decorated || look.outline || content || n.layout.symbol.is_some())
 		{
 			// Nothing of its own to paint.
@@ -1167,12 +1171,12 @@ impl<'a> Emitter<'a> {
 		let clips = view;
 		let view = view.filter(|_| cull);
 		// Whether the box's decorations and outline may show.
-		let own = view.is_none_or(|v| {
-			let border = gfx::Rect::new(origin[0], origin[1], n.layout.width, n.layout.height);
-			!outside(&border.outset(look.spill as f32), &v)
-		});
+		let own = view.is_none_or(|v| !outside(&border.outset(look.spill as f32), &v));
+		// Whether its painted content may show.
+		let draws = painted.is_some() && view.zip(ink).is_none_or(|(v, ink)| !outside(&ink, &v));
 		if let Some(v) = view
 			&& !own
+			&& !draws
 			&& !(has_inline && text::may_paint(self, node, origin, v))
 		{
 			return;
@@ -1220,8 +1224,7 @@ impl<'a> Emitter<'a> {
 				inner = Some(view.map_or(r, |v| v.intersect(&r)));
 			}
 		}
-		let painter = n.painter.as_ref().map(Rc::clone);
-		if extended != 0 || painter.is_some() {
+		if extended != 0 || draws {
 			let animate = Cell::new(false);
 			let wake = Cell::new(None);
 			let mut cx = PaintCx {
@@ -1237,6 +1240,7 @@ impl<'a> Emitter<'a> {
 				gpu: self.gpu,
 				renderer: &mut *self.renderer,
 				masks: &mut *self.masks,
+				retained: &mut *self.retained,
 				frame: self.frame,
 				animate: &animate,
 				wake: &wake,
@@ -1334,6 +1338,7 @@ impl<'a> Emitter<'a> {
 	fn scrollbar(&mut self, node: NodeId, origin: [f32; 2]) {
 		let doc = self.doc;
 		let n = doc.node(node);
+		let policy = doc.host.scrollbars;
 		let alpha = if doc.input.bar() == Some(node) {
 			1.0
 		} else {
@@ -1342,10 +1347,11 @@ impl<'a> Emitter<'a> {
 				return;
 			}
 			let age = self.now - last;
-			let alpha = if age < SCROLLBAR_HOLD {
+			let (hold, fade) = (policy.hold_ms, policy.fade_ms);
+			let alpha = if age < hold {
 				1.0
-			} else if age < SCROLLBAR_HOLD + SCROLLBAR_FADE {
-				1.0 - ((age - SCROLLBAR_HOLD) / SCROLLBAR_FADE) as f32
+			} else if age < hold + fade {
+				1.0 - ((age - hold) / fade) as f32
 			} else {
 				return;
 			};
@@ -1359,7 +1365,7 @@ impl<'a> Emitter<'a> {
 		}
 		.fade(alpha);
 		let paint = gfx::Paint::Solid(color);
-		let radii = gfx::Radii::all(THUMB * 0.5);
+		let radii = gfx::Radii::all(policy.thumb * 0.5);
 		let g = BoxGeom::of(doc, node, origin, self.snap);
 		for bar in scrollbar::bars(doc, node, &g).into_iter().flatten() {
 			self.scene.fill(bar.thumb, radii, &paint);
@@ -1373,7 +1379,6 @@ impl<'a> Emitter<'a> {
 /// spelling marks) or a list marker.
 fn cullable(doc: &Document, node: NodeId, n: &Node) -> bool {
 	node != doc.root()
-		&& n.painter.is_none()
 		&& n.layout.symbol.is_none()
 		&& n.pseudo != Some(PseudoElement::Marker)
 		&& !n
@@ -1415,7 +1420,7 @@ fn reaches(n: &Node, y: f32, view: &gfx::Rect) -> bool {
 /// Computes [`flow_extent`].
 fn measure_flow(doc: &Document, node: NodeId, n: &Node) -> Option<[f32; 2]> {
 	let look = Look::of_node(n);
-	if node == doc.root() || n.painter.is_some() || look.extensions != 0 {
+	if node == doc.root() || look.extensions != 0 {
 		return None;
 	}
 	let l = &n.layout;
@@ -1427,6 +1432,9 @@ fn measure_flow(doc: &Document, node: NodeId, n: &Node) -> Option<[f32; 2]> {
 	};
 	if let Some(symbol) = l.symbol {
 		out = unite(out, [symbol.rect[1], symbol.rect[1] + symbol.rect[3]]);
+	}
+	if let Some(ink) = ink {
+		out = unite(out, [ink.y, ink.bottom()]);
 	}
 	// What paints under the box's own overflow clip: inline and `svg`
 	// content and in-flow descendants.
@@ -1745,7 +1753,7 @@ fn measure_ink(doc: &Document, node: NodeId, n: &Node) -> gfx::Rect {
 			r = r.union(&ink);
 		}
 	}
-	if let Some(shape) = super::filters::source_bounds(style, l.width, l.height) {
+	if let Some(shape) = super::filters::source_bounds(n, l.width, l.height) {
 		r = r.union(&shape);
 	}
 	for inline in l.inline.iter().chain(&l.anonymous) {
@@ -1898,7 +1906,7 @@ mod tests {
 		let scale = doc.scale;
 		let (scene, glyphs) = doc.last_frame();
 		let (w, h) = ((w * scale) as u32, (h * scale) as u32);
-		renderer.render_to_image(gpu, scene, &mut glyphs, w, h, scale, Rgba::WHITE)
+		renderer.render_to_image(gpu, scene, glyphs, w, h, scale, Rgba::WHITE)
 	}
 
 	/// Glyph runs in the scene `doc` built last.
@@ -1991,7 +1999,23 @@ mod tests {
 	/// it only then; scrolled out of view, the painter asks for nothing.
 	#[test]
 	fn timed_painters_repaint_when_due_and_rest_out_of_view() {
-		use std::{cell::Cell, rc::Rc};
+		/// Counts its paints and asks for the next 100 ms tick while in
+		/// view.
+		struct Ticker(u32);
+		impl crate::Painted for Ticker {
+			fn paint(&mut self, cx: &mut super::super::PaintCx<'_>) {
+				self.0 += 1;
+				if cx.in_view(cx.content) {
+					cx.request_frame_at((cx.now / 100.0).floor() * 100.0 + 100.0);
+				}
+			}
+
+			/// Draws anywhere: never culled, so its paint sees it leave the
+			/// view.
+			fn ink(&self, _: gfx::Rect) -> Option<gfx::Rect> {
+				None
+			}
+		}
 		let Ok(gpu) = gfx::Gpu::new() else {
 			eprintln!("no GPU; skipping");
 			return;
@@ -2014,31 +2038,22 @@ mod tests {
 		doc.add_class(tall, "tall");
 		doc.append(pane, sprite);
 		doc.append(pane, tall);
-		let paints = Rc::new(Cell::new(0));
-		let count = Rc::clone(&paints);
-		doc.set_painter(
-			sprite,
-			Some(Rc::new(move |cx: &mut super::super::PaintCx<'_>| {
-				count.update(|n| n + 1);
-				if cx.in_view(cx.content) {
-					cx.request_frame_at((cx.now / 100.0).floor() * 100.0 + 100.0);
-				}
-			})),
-		);
+		doc.set_painted(sprite, Ticker(0));
+		let paints = |doc: &Document| doc.painted::<Ticker>(sprite).map_or(0, |t| t.0);
 		doc.update(0.0);
 		doc.scene(&gpu, &mut renderer);
-		assert_eq!((paints.get(), doc.wake), (1, Some(100.0)));
+		assert_eq!((paints(&doc), doc.wake), (1, Some(100.0)));
 		doc.update(50.0);
 		assert!(!doc.paint.dirty, "nothing is due before 100 ms");
 		doc.update(100.0);
 		assert!(doc.paint.dirty, "the painter is due");
 		doc.scene(&gpu, &mut renderer);
-		assert_eq!((paints.get(), doc.wake), (2, Some(200.0)));
+		assert_eq!((paints(&doc), doc.wake), (2, Some(200.0)));
 
 		doc.set_scroll(pane, 0.0, 500.0);
 		doc.update(150.0);
 		doc.scene(&gpu, &mut renderer);
-		assert_eq!(paints.get(), 3);
+		assert_eq!(paints(&doc), 3);
 		doc.update(200.0);
 		assert_eq!(doc.wake, None, "out of view, no wake-up is left");
 		assert!(!doc.paint.dirty);
@@ -2048,7 +2063,14 @@ mod tests {
 	/// through frames that repaint around it and reuse its recording.
 	#[test]
 	fn timed_fragment_painters_keep_their_wake_through_other_repaints() {
-		use std::{cell::Cell, rc::Rc};
+		/// Counts its paints and asks for the next 100 ms tick.
+		struct Ticker(u32);
+		impl crate::Painted for Ticker {
+			fn paint(&mut self, cx: &mut super::super::PaintCx<'_>) {
+				self.0 += 1;
+				cx.request_frame_at((cx.now / 100.0).floor() * 100.0 + 100.0);
+			}
+		}
 		let Ok(gpu) = gfx::Gpu::new() else {
 			eprintln!("no GPU; skipping");
 			return;
@@ -2068,26 +2090,19 @@ mod tests {
 		doc.append(body, sprite);
 		doc.append(body, other);
 		doc.set_retention(sprite, Retention::FRAGMENT);
-		let paints = Rc::new(Cell::new(0));
-		let count = Rc::clone(&paints);
-		doc.set_painter(
-			sprite,
-			Some(Rc::new(move |cx: &mut super::super::PaintCx<'_>| {
-				count.update(|n| n + 1);
-				cx.request_frame_at((cx.now / 100.0).floor() * 100.0 + 100.0);
-			})),
-		);
+		doc.set_painted(sprite, Ticker(0));
+		let paints = |doc: &Document| doc.painted::<Ticker>(sprite).map_or(0, |t| t.0);
 		doc.update(0.0);
 		doc.scene(&gpu, &mut renderer);
-		assert_eq!((paints.get(), doc.wake), (1, Some(100.0)));
+		assert_eq!((paints(&doc), doc.wake), (1, Some(100.0)));
 		doc.add_class(other, "lit");
 		doc.update(50.0);
 		doc.scene(&gpu, &mut renderer);
-		assert_eq!((paints.get(), doc.wake), (1, Some(100.0)), "its recording was reused");
+		assert_eq!((paints(&doc), doc.wake), (1, Some(100.0)), "its recording was reused");
 		doc.update(100.0);
 		assert!(doc.paint.dirty, "the painter is still due");
 		doc.scene(&gpu, &mut renderer);
-		assert_eq!((paints.get(), doc.wake), (2, Some(200.0)));
+		assert_eq!((paints(&doc), doc.wake), (2, Some(200.0)));
 	}
 
 	/// Pixel snapping never bends a replaced image's ratio: as a wide image
@@ -2095,7 +2110,13 @@ mod tests {
 	/// keeps it its box's full width, the snapped height off by under a px.
 	#[test]
 	fn object_rect_keeps_the_ratio_at_fractional_positions() {
-		use std::{cell::RefCell, rc::Rc};
+		/// The image rects its paints placed.
+		struct Placed(Vec<gfx::Rect>, [f32; 2]);
+		impl crate::Painted for Placed {
+			fn paint(&mut self, cx: &mut super::super::PaintCx<'_>) {
+				self.0.push(cx.object_rect(self.1));
+			}
+		}
 		let Ok(gpu) = gfx::Gpu::new() else {
 			eprintln!("no GPU; skipping");
 			return;
@@ -2117,27 +2138,76 @@ mod tests {
 		doc.append(block, img);
 		let natural = [1568.0, 90.0];
 		doc.set_intrinsic(img, Some(natural));
-		let rects = Rc::new(RefCell::new(Vec::new()));
-		let seen = Rc::clone(&rects);
-		doc.set_painter(
-			img,
-			Some(Rc::new(move |cx: &mut super::super::PaintCx<'_>| {
-				seen.borrow_mut().push(cx.object_rect(natural));
-			})),
-		);
+		doc.set_painted(img, Placed(Vec::new(), natural));
 		for step in 0..16_u8 {
 			let top = 100.0 + f32::from(step) / 16.0;
 			doc.set_style(block, InlineStyle::new().with(P::Top, top));
 			doc.update(f64::from(step));
 			doc.scene(&gpu, &mut renderer);
 		}
-		let rects = rects.borrow();
+		let placed = doc.painted::<Placed>(img).expect("painted");
+		let rects = &placed.0;
 		assert_eq!(rects.len(), 16, "every move repaints");
 		let height = 800.0 * natural[1] / natural[0];
 		for r in rects.iter() {
 			assert_eq!((r.x, r.w), (0.0, 800.0), "{r:?}");
 			assert!((r.h - height).abs() < 1.0, "{r:?}");
 		}
+	}
+
+	/// A painter's retained sub-scene records once per version and draws
+	/// where it would inline: builds repainting the node reuse it, a new
+	/// version records it again.
+	#[test]
+	fn retained_sub_scenes_record_again_only_for_a_new_version() {
+		/// Fills its content box red through a recording of `version`.
+		struct Tile {
+			version: u64,
+			paints:  u32,
+			records: u32,
+		}
+		impl crate::Painted for Tile {
+			fn paint(&mut self, cx: &mut super::super::PaintCx<'_>) {
+				self.paints += 1;
+				let records = &mut self.records;
+				cx.retained(0, self.version, cx.content, |cx| {
+					*records += 1;
+					let red = gfx::Paint::Solid(Rgba::new(1.0, 0.0, 0.0, 1.0));
+					cx.scene.fill(cx.content, gfx::Radii::ZERO, &red);
+				});
+			}
+		}
+		let Ok(gpu) = gfx::Gpu::new() else {
+			eprintln!("no GPU; skipping");
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let errors =
+			doc.add_sheet("t.css", "body{margin:0}.tile{margin:10px 0 0 20px;width:40px;height:20px}");
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(100.0, 50.0, 1.0);
+		let tile = doc.create(Tag::Div);
+		doc.add_class(tile, "tile");
+		let body = doc.body();
+		doc.append(body, tile);
+		doc.set_painted(tile, Tile { version: 1, paints: 0, records: 0 });
+		let counts = |doc: &Document| doc.painted::<Tile>(tile).map(|t| (t.paints, t.records));
+		doc.update(0.0);
+		let scene = doc.scene(&gpu, &mut renderer).clone();
+		assert_eq!(counts(&doc), Some((1, 1)));
+		let image = renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 100, 50, 1.0, Rgba::WHITE);
+		assert_eq!(image.pixel(20, 10), Rgba8([255, 0, 0, 255]), "the recording's top left");
+		assert_eq!(image.pixel(59, 29), Rgba8([255, 0, 0, 255]), "its bottom right");
+		assert_eq!(image.pixel(60, 10), Rgba8([255, 255, 255, 255]), "nothing past it");
+		doc.mark_paint(tile);
+		doc.update(16.0);
+		doc.scene(&gpu, &mut renderer);
+		assert_eq!(counts(&doc), Some((2, 1)), "the same version reuses the recording");
+		doc.update_painted::<Tile, _>(tile, |t| t.version = 2);
+		doc.update(32.0);
+		doc.scene(&gpu, &mut renderer);
+		assert_eq!(counts(&doc), Some((3, 2)), "a new version records again");
 	}
 
 	/// Scrolling culled scrollers (trackpad and mouse wheel, `set_scroll`, a

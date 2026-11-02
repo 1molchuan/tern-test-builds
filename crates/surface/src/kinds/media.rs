@@ -46,7 +46,7 @@ use stencil_markdown_view::MarkdownHandle;
 use stencil_term::{Kind, Node, Surfaces};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	EventKind, HasUi, InlineStyle, NodeId, PaintCx, Tag, Ui,
+	EventKind, HasUi, InlineStyle, NodeId, PaintCx, Painted, Tag, Ui,
 	css::{Length, Property as P},
 	gfx::{self, ImageData, ImageFormat},
 };
@@ -814,6 +814,57 @@ fn frame<A: 'static>(
 	ui.insert_before(el, frame, over);
 }
 
+/// An upload's painted `img` (see [`frame`]): the frame the document clock
+/// is on.
+struct Picture {
+	/// The upload's frames.
+	frames:  Rc<FrameSet>,
+	/// The decoded size, px.
+	natural: [f32; 2],
+	/// Corner radius, CSS px.
+	radius:  f32,
+	/// When the animation started on the document clock (NaN before its
+	/// first paint), shared with the node's seek hook.
+	start:   Rc<Cell<f64>>,
+}
+
+impl Painted for Picture {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let Self { frames, natural, radius, start } = self;
+		let (index, next) = if frames.animated() {
+			if start.get().is_nan() {
+				start.set(cx.now);
+			}
+			let (index, next) = anim::frame_at(&frames.delays, frames.plays, cx.now - start.get());
+			(index, next.map(|at| start.get() + at))
+		} else {
+			(0, None)
+		};
+		if let Some(at) = next
+			&& cx.in_view(cx.content)
+		{
+			cx.request_frame_at(at);
+		}
+		let Some(image) = cx.image(frames.keys[index]) else {
+			return;
+		};
+		let rect = cx.object_rect(*natural);
+		let shown = rect.intersect(&cx.content);
+		if shown.is_empty() {
+			return;
+		}
+		let radii = gfx::Radii::all(*radius * cx.style.zoom());
+		let sampling = cx.image_sampling();
+		if shown == rect {
+			cx.scene.image(rect, radii, image, 1.0, sampling);
+		} else {
+			cx.scene.push_clip(shown, radii);
+			cx.scene.image(rect, gfx::Radii::ZERO, image, 1.0, sampling);
+			cx.scene.pop_clip();
+		}
+	}
+}
+
 /// A detached `img` painting upload `frames` (decoded size `pixels`) with
 /// corners of `radius` px (see [`frame`]).
 #[expect(clippy::cast_precision_loss, reason = "decoded sides are at most MAX_SIDE px")]
@@ -834,42 +885,7 @@ fn painted<A: 'static>(
 		let start = Rc::clone(&start);
 		ui.set_painter_timeline(frame, Some(Rc::new(move |now, elapsed| start.set(now - elapsed))));
 	}
-	ui.set_painter(
-		frame,
-		Some(Rc::new(move |cx: &mut PaintCx<'_>| {
-			let (index, next) = if frames.animated() {
-				if start.get().is_nan() {
-					start.set(cx.now);
-				}
-				let (index, next) = anim::frame_at(&frames.delays, frames.plays, cx.now - start.get());
-				(index, next.map(|at| start.get() + at))
-			} else {
-				(0, None)
-			};
-			if let Some(at) = next
-				&& cx.in_view(cx.content)
-			{
-				cx.request_frame_at(at);
-			}
-			let Some(image) = cx.image(frames.keys[index]) else {
-				return;
-			};
-			let rect = cx.object_rect(natural);
-			let shown = rect.intersect(&cx.content);
-			if shown.is_empty() {
-				return;
-			}
-			let radii = gfx::Radii::all(radius * cx.style.zoom());
-			let sampling = cx.image_sampling();
-			if shown == rect {
-				cx.scene.image(rect, radii, image, 1.0, sampling);
-			} else {
-				cx.scene.push_clip(shown, radii);
-				cx.scene.image(rect, gfx::Radii::ZERO, image, 1.0, sampling);
-				cx.scene.pop_clip();
-			}
-		})),
-	);
+	ui.set_painted(frame, Picture { frames, natural, radius, start });
 	frame
 }
 

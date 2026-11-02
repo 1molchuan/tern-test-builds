@@ -4,7 +4,7 @@
 //! positioning through `stencil-layout` over the document arena, plus
 //! inline formatting contexts (text runs and atomic inline boxes via
 //! [`crate::text`]), tables, list markers, replaced content, leaves sized by
-//! an app's [`Measure`] and `position: fixed`.
+//! their [`crate::Painted::measure`] and `position: fixed`.
 //!
 //! Geometry conventions (read by paint and input):
 //! - every box that is not inside an inline formatting context has `x`/`y`
@@ -61,7 +61,7 @@ mod table;
 mod tests;
 mod tree;
 
-use std::{num::NonZeroU32, rc::Rc};
+use std::rc::Rc;
 
 use slotmap::SlotMap;
 pub use stencil_layout::AvailableSpace;
@@ -69,28 +69,6 @@ pub use stencil_layout::AvailableSpace;
 use self::inline::AnonBox;
 pub use self::inline::Fragments;
 use crate::{ComputedStyle, Document, NodeId, gfx::Size, text};
-
-/// Content measure of a leaf box whose size the layout cannot know, such as
-/// a painter-backed element whose height follows its width.
-///
-/// Apps register it with [`Document::register_measure`]. Given the node, the
-/// border-box dimensions the layout already knows (`None` where it asks) and
-/// the space available to its content box, it returns the content-box
-/// `[width, height]` in CSS px. Called only on the leaf layout's cache misses.
-pub type Measure =
-	fn(&Document, NodeId, known: [Option<f32>; 2], avail: [AvailableSpace; 2]) -> [f32; 2];
-
-/// A [`Measure`] registered with a document, set on nodes with
-/// [`Document::set_measure`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct MeasureId(NonZeroU32);
-
-impl MeasureId {
-	/// Its index in [`LayoutState::measures`].
-	const fn index(self) -> usize {
-		self.0.get() as usize - 1
-	}
-}
 
 slotmap::new_key_type! {
 	/// Handle to an anonymous inline-formatting box.
@@ -246,8 +224,6 @@ pub struct LayoutState {
 	dirty_nodes: Vec<NodeId>,
 	/// The [`text::FontSystem::cascade_generation`] the text was shaped at.
 	cascade:     u64,
-	/// Registered leaf measures ([`Document::register_measure`]).
-	measures:    Vec<Measure>,
 	/// The `calc()` expressions behind converted styles' handles.
 	calcs:       convert::Calcs,
 }
@@ -271,8 +247,9 @@ impl LayoutState {
 
 /// Shapes all text again once fonts registered since changed which faces
 /// its characters take ([`text::FontSystem::cascade_generation`]), so the
-/// boxes drawn for characters no face had become glyphs. Custom painters
-/// repaint too: they may shape text of their own.
+/// boxes drawn for characters no face had become glyphs. Painted content
+/// repaints too (and measuring content lays out again): it may shape text
+/// of its own.
 pub(crate) fn sync_fonts(doc: &mut Document) {
 	let cascade = doc.fonts.cascade_generation();
 	if doc.layout.cascade == cascade {
@@ -293,14 +270,17 @@ pub(crate) fn sync_fonts(doc: &mut Document) {
 			doc.relayout(holder);
 		}
 	}
-	let painted: Vec<NodeId> = doc
+	let painted: Vec<(NodeId, bool)> = doc
 		.nodes
 		.iter()
-		.filter(|(_, n)| n.painter.is_some())
-		.map(|(id, _)| id)
+		.filter_map(|(id, n)| Some((id, n.painted.as_ref()?.measures.get())))
 		.collect();
-	for id in painted {
-		doc.mark_repaint(id);
+	for (id, measures) in painted {
+		if measures {
+			doc.relayout(id);
+		} else {
+			doc.mark_repaint(id);
+		}
 	}
 	doc.bump();
 }

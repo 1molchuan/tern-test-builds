@@ -454,18 +454,21 @@ mod tests {
 		doc.add_class(cancel_node, "source");
 		doc.append(doc.body(), cancel_node);
 		let cancelled_capture = doc.capture_subtree(cancel_node);
-		let during_capture = cancelled_capture.clone();
-		let invocations = Rc::new(Cell::new(0));
-		let seen = invocations.clone();
-		doc.set_painter(
-			cancel_node,
-			Some(Rc::new(move |_| {
-				seen.update(|n| n + 1);
-				if seen.get() == 2 {
-					during_capture.release();
+		/// Counts its paints and releases `capture` during the second.
+		struct Releasing {
+			paints:  u32,
+			capture: Snapshot,
+		}
+		impl crate::Painted for Releasing {
+			fn paint(&mut self, _: &mut crate::PaintCx<'_>) {
+				self.paints += 1;
+				if self.paints == 2 {
+					self.capture.release();
 				}
-			})),
-		);
+			}
+		}
+		let capture = cancelled_capture.clone();
+		doc.set_painted(cancel_node, Releasing { paints: 0, capture });
 		doc.update(40.0);
 		doc.scene(&gpu, &mut renderer);
 		assert_eq!(

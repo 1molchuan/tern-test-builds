@@ -10,8 +10,11 @@ use std::{f32::consts::PI, sync::Arc};
 
 use stencil_color::Rgba;
 use stencil_ui::{
-	PaintCx, Painter,
-	gfx::{self, Paint, Radii},
+	PaintCx, Painted,
+	gfx::{
+		self, FillRule, LineCap, LineJoin, Paint, PathBuilder, Radii, StrokeStyle,
+		glam::{Affine2, Mat4, Vec3},
+	},
 };
 
 use crate::{render::Frame, state::ReactionBadge};
@@ -78,13 +81,8 @@ pub struct BadgeDraw {
 	pub cat:   [f32; 4],
 }
 
-/// The paint state the painters share with the pet.
-pub type PaintCell = Rc<RefCell<PaintFrame>>;
-
-/// Draws the cat frame and the particles over it.
-pub fn cat_painter(cell: PaintCell) -> Painter {
-	Rc::new(move |cx: &mut PaintCx<'_>| {
-		let frame = cell.borrow();
+impl Painted for CatPaint {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let origin = [cx.content.x, cx.content.y];
 		if let Some(cat) = &self.cat {
 			draw_cat(cx.scene, cat, origin);
@@ -102,16 +100,26 @@ pub fn cat_painter(cell: PaintCell) -> Painter {
 		if fx.jump_phase > 0.0 {
 			draw_sparkles(cx.scene, &fx, origin);
 		}
-	})
+	}
+
+	/// Never culled: the tilted cat and its particles may reach past the
+	/// box.
+	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+		None
+	}
 }
 
-/// Draws the reaction badge (above the speech bubble).
-pub fn badge_painter(cell: PaintCell) -> Painter {
-	Rc::new(move |cx: &mut PaintCx<'_>| {
-		if let Some(badge) = cell.borrow().badge {
+impl Painted for BadgePaint {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		if let Some(badge) = self.0 {
 			draw_badge(cx.scene, badge, [cx.content.x, cx.content.y]);
 		}
-	})
+	}
+
+	/// Never culled: the badge pops in past the head, maybe past the box.
+	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+		None
+	}
 }
 
 /// The frame at its rect with its sticker outline, rotated about the feet

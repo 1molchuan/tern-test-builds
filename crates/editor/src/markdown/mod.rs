@@ -195,7 +195,7 @@ impl MarkdownEditor {
 		editor.set_editable(ui, false);
 		let over = ui!(ui, r.col => <div class="mde-over" aria-hidden="true"/>).root;
 		let overlay = Rc::new(RefCell::new(Overlay::default()));
-		ui.set_painter(over, Some(overlay::painter(Rc::clone(&overlay))));
+		ui.set_painted(over, overlay::OverlayPainted(Rc::clone(&overlay)));
 		input::wire(ui, r.root, editor.root(), id);
 		let find_host = ui!(ui, parent => <div class="ed-findhost"/>).root;
 		let find = FindBar::mount(ui, find_host, id, MarkdownFind);

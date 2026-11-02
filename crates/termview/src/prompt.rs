@@ -1079,8 +1079,7 @@ impl PromptSample {
 			ui.append(root, child);
 		}
 		ui.append(parent, root);
-		let frame = Rc::new(RefCell::new(Frame::default()));
-		ui.set_painter(rows_el, Some(painter(Rc::clone(&frame))));
+		ui.set_painted(rows_el, Frame::default());
 		let h = line_height(font, line);
 		ui.style(root)
 			.var("--tv-fs", Length::Px(f32::from(font)))
@@ -1130,8 +1129,10 @@ impl PromptSample {
 	/// once the element is laid out.
 	fn metrics<A: 'static>(&mut self, ui: &mut Ui<A>) -> Option<Metrics> {
 		if self.metrics.is_none() {
-			#[expect(clippy::cast_precision_loss, reason = "a small constant")]
-			let w = ui.box_size(self.probe).w / PROBE as f32;
+			if !ui.node(self.rows_el).layout().has_box {
+				return None;
+			}
+			let w = ui.font_metrics(self.rows_el).map_or(0.0, |f| f.ch);
 			if w <= 0.0 {
 				return None;
 			}
@@ -1172,24 +1173,25 @@ impl PromptSample {
 		let bar = RowBar { bar: Arc::clone(&self.bar), state: BarState::Live };
 		let width = f32::from(cols) * m.w;
 		let mut shown = Vec::new();
-		let mut frame = self.frame.borrow_mut();
-		frame.rows.resize_with(2, Row::default);
-		frame.tops = vec![m.h, 0.0];
-		frame.rows[0].set(with_prompt(&bar, screen.runs(0), cols));
-		match &bar.bar.look {
-			BarLook::Styled(styled) => {
-				frame.rows[1].set(styled_runs(styled, cols));
-			},
-			BarLook::Shaped(shaped) => {
-				let (runs, plates) = shaped_runs(shaped, cols, false);
-				frame.rows[1].set_shaped(runs, plates);
-			},
-			BarLook::Native { .. } => {
-				frame.rows[1].set(Vec::new());
-				shown.push((0.0, bar));
-			},
-		}
-		drop(frame);
+		ui.update_painted::<Frame, _>(self.rows_el, |frame| {
+			frame.metrics = Some(m);
+			frame.rows.resize_with(2, Row::default);
+			frame.tops = vec![m.h, 0.0];
+			frame.rows[0].set(with_prompt(&bar, screen.runs(0), cols));
+			match &bar.bar.look {
+				BarLook::Styled(styled) => {
+					frame.rows[1].set(styled_runs(styled, cols));
+				},
+				BarLook::Shaped(shaped) => {
+					let (runs, plates) = shaped_runs(shaped, cols, false);
+					frame.rows[1].set_shaped(runs, plates);
+				},
+				BarLook::Native { .. } => {
+					frame.rows[1].set(Vec::new());
+					shown.push((0.0, bar));
+				},
+			}
+		});
 		ui.set_style(
 			self.rows_el,
 			InlineStyle::new()

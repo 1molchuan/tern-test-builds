@@ -19,7 +19,7 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use stencil_ui::{
-	PaintCx, Painter, VarColor,
+	PaintCx, Painted, VarColor,
 	color::Rgba,
 	css::{Property, Value},
 	gfx,
@@ -489,9 +489,18 @@ fn tint(color: Rgba, shade: f32) -> Rgba {
 	Rgba::new(r + (toward - r) * t, g + (toward - g) * t, b + (toward - b) * t, a)
 }
 
-/// The painter of a canvas showing `flame`.
-pub fn painter(flame: Rc<RefCell<Flame>>) -> Painter {
-	Rc::new(move |cx: &mut PaintCx<'_>| paint(&mut flame.borrow_mut(), cx))
+/// A canvas showing the flame graph its profiler view shares.
+pub struct Canvas(pub Rc<RefCell<Flame>>);
+
+impl Painted for Canvas {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		paint(&mut self.0.borrow_mut(), cx);
+	}
+
+	/// Never culled: painting keeps the graph's size and animation current.
+	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+		None
+	}
 }
 
 /// Brings the shaping font up to date; true when it changed.

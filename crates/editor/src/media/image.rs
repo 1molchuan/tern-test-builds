@@ -359,7 +359,7 @@ impl ImageView {
 		// Until the size is known the image will open fitted.
 		ui.set_text(t.zoom_t, "Fit");
 		let scene = Shared::default();
-		ui.set_painter(r.stage, Some(paint::painter(&scene)));
+		ui.set_painted(r.stage, paint::StagePainted::new(&scene));
 		Self {
 			root: r.root,
 			stage: r.stage,

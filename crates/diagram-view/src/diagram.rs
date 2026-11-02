@@ -27,7 +27,7 @@ use stencil_diagram::{Diagram, Fonts, Parsed};
 use stencil_kit::Theme;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::{Builder, Qos};
-use stencil_ui::{Component, Handle, NodeId, PaintCx, Tag, Ui, gfx};
+use stencil_ui::{Component, Handle, NodeId, PaintCx, Painted, Tag, Ui, gfx};
 
 /// How the diagram sits in the `<svg>` box (the SVG's `preserveAspectRatio`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -135,8 +135,7 @@ impl DiagramHandle {
 		if self.fit == DiagramFit::Natural {
 			ui.set_intrinsic(svg, Some([diagram.width, diagram.height]));
 		}
-		let fit = self.fit;
-		ui.set_painter(svg, Some(Rc::new(move |cx: &mut PaintCx<'_>| paint(&source, fit, cx))));
+		ui.set_painted(svg, DiagramPaint { source, fit: self.fit });
 		ui.append(self.root, svg);
 		self.svg = svg;
 	}
@@ -538,25 +537,36 @@ fn drawing(cx: &PaintCx<'_>, diagram: &Arc<Diagram>, key: (u64, Theme)) -> Optio
 	drawing
 }
 
-/// The diagram painter: places retained SVG per `fit` in the content box.
-fn paint(source: &str, fit: DiagramFit, cx: &mut PaintCx<'_>) {
-	let rect = cx.content;
-	let theme = Theme::current(cx.doc);
-	let Some(diagram) = diagram(source, theme) else {
-		return;
-	};
-	let (w, h) = (diagram.width, diagram.height);
-	let Some((dest, slice)) = place(fit, rect, w, h) else {
-		return;
-	};
-	let Some(drawing) = drawing(cx, &diagram, (source_hash(source), theme)) else {
-		return;
-	};
-	if slice {
-		cx.scene.push_clip(rect, gfx::Radii::ZERO);
-	}
-	drawing.draw(cx.scene, dest, None);
-	if slice {
-		cx.scene.pop_clip();
+/// The `<svg>` content: the diagram of `source` placed per `fit` in the
+/// content box (inside the border box, so the default ink holds).
+struct DiagramPaint {
+	/// The mermaid source.
+	source: Arc<str>,
+	/// Placement inside the box.
+	fit:    DiagramFit,
+}
+
+impl Painted for DiagramPaint {
+	/// Places retained SVG per `fit` in the content box.
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let rect = cx.content;
+		let theme = Theme::current(cx.doc);
+		let Some(diagram) = diagram(&self.source, theme) else {
+			return;
+		};
+		let (w, h) = (diagram.width, diagram.height);
+		let Some((dest, slice)) = place(self.fit, rect, w, h) else {
+			return;
+		};
+		let Some(drawing) = drawing(cx, &diagram, (source_hash(&self.source), theme)) else {
+			return;
+		};
+		if slice {
+			cx.scene.push_clip(rect, gfx::Radii::ZERO);
+		}
+		drawing.draw(cx.scene, dest, None);
+		if slice {
+			cx.scene.pop_clip();
+		}
 	}
 }

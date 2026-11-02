@@ -59,7 +59,7 @@ use std::{cell::RefCell, f32::consts::TAU, rc::Rc, sync::Arc};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 use stencil_ui::{
-	PaintCx, Painter,
+	PaintCx, Painted,
 	color::Rgba,
 	css::Property as P,
 	gfx::{self, Rect},
@@ -762,13 +762,20 @@ const BLAZE: Rgba = Rgba::new(1.0, 0.725, 0.161, 1.0);
 /// [`Trail::Blaze`]'s color at its far end.
 const BLAZE_TIP: Rgba = Rgba::new(1.0, 0.0, 0.0, 1.0);
 
-/// A painter drawing `shapes` over its element, relative to its content
-/// box, in the element's `color` (the caret's).
-pub fn painter(shapes: Rc<RefCell<Vec<Shape>>>) -> Painter {
-	Rc::new(move |cx: &mut PaintCx<'_>| {
+/// Painted content drawing shared `shapes` over its element, relative to its
+/// content box, in the element's `color` (the caret's); never culled, as
+/// trails reach past the box.
+pub struct ShapesPainted(pub Rc<RefCell<Vec<Shape>>>);
+
+impl Painted for ShapesPainted {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let ink = cx.style.color(P::Color);
-		draw(cx.scene, &shapes.borrow(), ink, [cx.content.x, cx.content.y]);
-	})
+		draw(cx.scene, &self.0.borrow(), ink, [cx.content.x, cx.content.y]);
+	}
+
+	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+		None
+	}
 }
 
 /// Draws `shapes` (a [`Motion::effects`] frame) at `origin` in the caret's

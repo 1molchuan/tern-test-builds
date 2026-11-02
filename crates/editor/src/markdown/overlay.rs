@@ -32,7 +32,7 @@ use stencil_code::git::Kind;
 use stencil_kit::caret::{self, CaretShape, CursorStyle};
 use stencil_markdown::edit::Selection as TreeSelection;
 use stencil_ui::{
-	NodeKind, PaintCx, Painter, Tag, TextPos, Ui, VarColor,
+	NodeKind, PaintCx, Painted, Tag, TextPos, Ui, VarColor,
 	color::Rgba,
 	css::{Length, Property as P},
 	gfx,
@@ -116,10 +116,17 @@ fn outline(scene: &mut gfx::Scene, rect: gfx::Rect, w: f32, ink: &gfx::Paint) {
 	scene.fill(gfx::Rect::new(rect.x, rect.y + rect.h - w, rect.w, w), z, ink);
 }
 
-/// The overlay's painter.
-pub fn painter(overlay: Rc<RefCell<Overlay>>) -> Painter {
-	Rc::new(move |cx: &mut PaintCx<'_>| {
-		let mut o = overlay.borrow_mut();
+/// The overlay's painted content, sharing the editor's [`Overlay`].
+pub struct OverlayPainted(pub Rc<RefCell<Overlay>>);
+
+impl Painted for OverlayPainted {
+	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+		// Change marks and rings sit outside the box.
+		None
+	}
+
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let mut o = self.0.borrow_mut();
 		for (k, name) in VARS.iter().enumerate() {
 			if o.vars[k].sync(cx.style, name) {
 				let fallback = Rgba::new(0.23, 0.42, 1.0, if k == 0 { 1.0 } else { 0.2 });
@@ -211,7 +218,7 @@ pub fn painter(overlay: Rc<RefCell<Overlay>>) -> Painter {
 				cx.scene.fill(rect, radii, &gfx::Paint::Solid(ink));
 			}
 		}
-	})
+	}
 }
 
 /// Recomputes the caret, selection, gap cursor, node ring and composition

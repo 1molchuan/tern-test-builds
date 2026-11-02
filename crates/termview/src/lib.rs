@@ -20,7 +20,7 @@
 //! cursor and the textarea (where the system anchors its candidate window)
 //! at the IME's caret in it. Screen readers read the cells as a read-only
 //! text area, one line per row with the cursor as its caret (`a11y.rs`,
-//! [`stencil_ui::a11y::AccessibleContent`]), built only when one asks.
+//! [`stencil_ui::Painted::accessible_text`]), built only when one asks.
 //! Kitty graphics placements paint with the cells (`images.rs`: under the
 //! text for a negative z-index, over it otherwise; Unicode placeholder cells
 //! blank, their image showing through), animations stepped by
@@ -169,7 +169,7 @@ mod prompt;
 mod segments;
 mod shape;
 
-use std::{cell::RefCell, rc::Rc};
+use std::rc::Rc;
 
 use stencil_icons::Icon;
 use stencil_kit::{
@@ -183,8 +183,9 @@ use stencil_term::{
 	prompt_bar::{BarLook, BarState},
 };
 use stencil_ui::{
-	Component, Event, EventKind, HasUi, InlineStyle, KeyPress, Modifiers, NodeId, PointerButton,
-	Retention, ScrollPhase, Sheet, TimerId, Ui, WheelScroll,
+	AccessibleText, Atom, Component, Document, Event, EventKind, HasUi, InlineStyle, KeyPress,
+	Keymap, Modifiers, NodeId, PaintCx, Painted, PointerButton, Retention, ScrollPhase, Sheet,
+	TimerId, Ui, WheelScroll,
 	css::{Length, Property as P, TransformFn},
 	gfx,
 	input::Preedit,
@@ -203,7 +204,7 @@ use self::{
 	compose::Composition,
 	keys::{Press, page_scrollback, press, send_key, term_mods},
 	look::cell_text,
-	paint::{Face, Frame, Row, Source, painter},
+	paint::{Face, Frame, Row, Source},
 	segments::{Layout, Pos, Span},
 };
 
@@ -222,8 +223,6 @@ pub fn add_symbols(fonts: &mut text::FontSystem) {
 
 /// Cursor blink half-period (ms).
 const BLINK_MS: f64 = 530.0;
-/// Characters in the cell-width probe.
-const PROBE: usize = 64;
 /// Smallest and largest font sizes the grid accepts (px).
 pub const FONT_RANGE: (u16, u16) = (8, 32);
 /// Most arrow presses or wheel reports one wheel event sends to a program.
@@ -607,6 +606,66 @@ struct Caret {
 	field: Option<(u16, u16)>,
 }
 
+/// A grid's cells, its `.tv-rows` element's content: the rows it paints
+/// ([`paint::paint_retained`]) and what they show assistive technologies.
+#[derive(Default)]
+struct Cells {
+	/// The rows.
+	frame: Frame,
+	/// Their text window's caret and generation.
+	text:  a11y::Text,
+}
+
+impl Painted for Cells {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		paint::paint_retained(&mut self.frame, cx);
+	}
+
+	/// As [`Frame`]'s: kitty pictures may lie past the element's box.
+	fn ink(&self, _: gfx::Rect) -> Option<gfx::Rect> {
+		None
+	}
+
+	fn accessible_generation(&self) -> Option<u64> {
+		Some(self.text.generation())
+	}
+
+	fn accessible_text(&self, doc: &Document, node: NodeId) -> AccessibleText {
+		self.text.text(&self.frame, doc, node)
+	}
+}
+
+/// A mirror's content ([`Grid::mirror`]): the cells of the grid whose rows
+/// element it names, painted again in its own box.
+struct Mirror(NodeId);
+
+impl Painted for Mirror {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let doc = cx.doc;
+		if let Some(mut cells) = doc.painted_mut::<Cells>(self.0) {
+			cells.frame.paint(cx);
+		}
+	}
+}
+
+/// What `.tv-fx` or `.tv-fx.top` draws this frame: trails, pulses and
+/// glides ([`caret::Motion::effects`]) relative to its content box, in its
+/// `color`.
+#[derive(Default)]
+struct Effects(Vec<caret::Shape>);
+
+impl Painted for Effects {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let ink = cx.style.color(P::Color);
+		caret::draw(cx.scene, &self.0, ink, [cx.content.x, cx.content.y]);
+	}
+
+	/// Trails run wherever the caret went: never culled.
+	fn ink(&self, _: gfx::Rect) -> Option<gfx::Rect> {
+		None
+	}
+}
+
 /// One mounted terminal grid (see the crate docs).
 #[derive(Default)]
 pub struct Grid {
@@ -622,8 +681,8 @@ pub struct Grid {
 	cursor:        NodeId,
 	/// The powerline separator under a covering cursor, which its element
 	/// paints as the cells do rather than as its text
-	/// ([`powerline::cursor_painter`]).
-	cursor_sprite: Rc<std::cell::Cell<Option<powerline::Shape>>>,
+	/// ([`powerline::CursorSprite`]).
+	cursor_sprite: Option<powerline::Shape>,
 	/// The covering cursor's font size (px) while the character under it
 	/// draws wider than its cell, shrunk as the cells shrink it
 	/// ([`paint::cell_fit`]); `None` keeps the grid's.
@@ -631,16 +690,12 @@ pub struct Grid {
 	/// `.tv-fx`: the cursor's trails and pulses, under the cursor
 	/// ([`Effects`]).
 	fx:            NodeId,
-	/// What `.tv-fx` draws this frame.
-	fx_shapes:     Rc<RefCell<Vec<caret::Shape>>>,
 	/// Where the cursor shows mid-glide and the boxes its effects run
 	/// between.
 	travel:        caret::Motion,
 	/// `.tv-fx.top`: the composer caret's trails, pulses and glide, over the
 	/// dock ([`Effects`]).
 	fx_top:        NodeId,
-	/// What `.tv-fx.top` draws this frame.
-	top_shapes:    Rc<RefCell<Vec<caret::Shape>>>,
 	/// The composer's caret element while it has focus.
 	composer_at:   Option<NodeId>,
 	/// Where the composer's caret shows mid-glide and the boxes its effects
@@ -659,18 +714,12 @@ pub struct Grid {
 	seen:          Option<Caret>,
 	/// The hidden `<textarea>` holding keyboard focus.
 	input:         NodeId,
-	/// The cell-width probe.
-	probe:         NodeId,
 	/// "N lines below" in the back-to-live pill.
 	back:          NodeId,
 	/// `.tv-back`, the back-to-live pill (it floats above the dock).
 	pill:          NodeId,
 	/// `.tv-grid`: the cells' box, moved by the rubber band.
 	body:          NodeId,
-	/// What the cells' painter draws.
-	frame:         Rc<RefCell<Frame>>,
-	/// The cells' text for assistive technologies.
-	text:          Rc<a11y::Text>,
 	/// Requested font size (px).
 	font:          u16,
 	/// The measured cell.
@@ -794,6 +843,10 @@ pub struct Grid {
 	scroll:        f64,
 	/// Height of the viewport the content ends in (above the dock, px).
 	view_h:        f64,
+	/// The element's layout box (before transforms: a grid moved or scaled
+	/// by a transform, a host's peek or zoom animation, never reflows), as
+	/// its size observer last told it ([`resized`]).
+	size:          gfx::Size,
 	/// The element's height as last fitted (px): the dock rides its bottom
 	/// edge, so the content above it moves with every px, not whole rows.
 	box_h:         f32,
@@ -1182,7 +1235,6 @@ impl Grid {
 	/// Mounts grid `id` (the host's key for [`TermHost::grid`]) into
 	/// `parent`, which it fills.
 	pub fn mount<A: TermHost>(ui: &mut Ui<A>, parent: NodeId, id: u64) -> Self {
-		let probe = "0".repeat(PROBE);
 		let r = ui!(ui, parent =>
 			<div class="tv"
 				on:pointerdown={move |app: &mut A, ev| pointerdown(app, id, ev)}
@@ -1201,7 +1253,6 @@ impl Grid {
 						autocomplete="off"
 						on:keydown={move |app: &mut A, ev| keydown(app, id, ev)}
 						on:input={move |app: &mut A, ev| input(app, id, ev)}/>
-					<span ref=probe class="tv-probe">{probe}</span>
 				</div>
 				<button ref=pill class="tv-back" title="Back to the live screen"
 					on:pointerdown={|_app: &mut A, ev| ev.stop()}
@@ -1253,18 +1304,12 @@ impl Grid {
 		ui.set_painter(r.cursor, Some(powerline::cursor_painter(Rc::clone(&cursor_sprite))));
 		let mut grid = Self {
 			id,
-			frame,
-			text,
 			root: r.root,
 			rows_el: r.rows,
 			cursor: r.cursor,
-			cursor_sprite,
 			fx: r.fx,
-			fx_shapes,
 			fx_top: r.fx_top,
-			top_shapes,
 			input: r.input,
-			probe: r.probe,
 			back: r.back,
 			pill: r.pill,
 			body: r.body,
@@ -1297,10 +1342,10 @@ impl Grid {
 			.var("--tv-px", Length::Px(x))
 			.var("--tv-py", Length::Px(y));
 		if options.bold_is_bright != self.options.bold_is_bright {
-			let mut frame = self.frame.borrow_mut();
-			frame.bold_bright = options.bold_is_bright;
-			frame.invalidate();
-			drop(frame);
+			ui.update_painted::<Cells, _>(self.rows_el, |cells| {
+				cells.frame.bold_bright = options.bold_is_bright;
+				cells.frame.invalidate();
+			});
 			self.repaint(ui);
 		}
 		let sizing = |o: &Options| (o.line_height, o.cell_width, o.cell_height);
@@ -1352,7 +1397,7 @@ impl Grid {
 		ui.set_style(node, InlineStyle::new().with(P::Left, x).with(P::Top, y));
 		let covered = ui.has_class(self.root, "covered");
 		ui.toggle_class(node, "covered", covered);
-		ui.set_painter(node, Some(painter(Rc::clone(&self.frame))));
+		ui.set_painted(node, Mirror(self.rows_el));
 		self.mirrors.push(node);
 		node
 	}
@@ -1622,7 +1667,7 @@ impl Grid {
 	/// surface caret ([`Grid::set_caret`]) the cells leave it to the host,
 	/// which draws it in the editor (`stencil_surface::View::compose`).
 	pub fn composition<'a, A: 'static>(&self, ui: &'a Ui<A>) -> Option<&'a Preedit> {
-		ui.node(self.input).input().preedit.as_ref()
+		ui.node(self.input).input().preedit()
 	}
 
 	/// Puts the IME field at a focused surface editor's caret element, or
@@ -1732,7 +1777,7 @@ impl Grid {
 		else {
 			return;
 		};
-		let (x, y) = (f32::from(c) * m.w, self.row_top(r));
+		let (x, y) = (f32::from(c) * m.w, self.row_top(ui, r));
 		ui.set_style(self.input, InlineStyle::new().with(P::Left, x).with(P::Top, y));
 	}
 
@@ -1769,9 +1814,10 @@ impl Grid {
 			.var("--tv-lh", Length::Px(m.h));
 		self.metrics = Some(m);
 		self.scale = ui.scale;
-		let mut frame = self.frame.borrow_mut();
-		frame.metrics = self.metrics;
-		frame.invalidate();
+		ui.update_painted::<Cells, _>(self.rows_el, |cells| {
+			cells.frame.metrics = Some(m);
+			cells.frame.invalidate();
+		});
 	}
 
 	/// Marks the cells and every mirror for repaint.
@@ -1809,7 +1855,7 @@ impl Grid {
 	fn row_height<A: 'static>(&self, ui: &mut Ui<A>, font: u16) -> f32 {
 		let face = text::TextStyle {
 			size: f32::from(font),
-			..text_style(&ui.node(self.probe).style().computed)
+			..text_style(&ui.node(self.rows_el).style().computed)
 		};
 		let (Options { line_height, cell_height, .. }, scale) = (self.options, ui.scale);
 		cell::row_height(&mut ui.fonts, &face, line_height, cell_height, scale)
@@ -1842,16 +1888,18 @@ impl Grid {
 
 	/// Forgets everything drawn (a restarted program, another terminal).
 	pub fn reset<A: 'static>(&mut self, ui: &mut Ui<A>) {
-		self.frame.borrow_mut().rows.clear();
+		ui.update_painted::<Cells, _>(self.rows_el, |cells| {
+			cells.frame.rows.clear();
+			cells.frame.tops.clear();
+		});
 		self.repaint(ui);
 		self.caret = None;
 		self.seen = None;
 		self.travel = caret::Motion::default();
 		self.composer_fx = caret::Motion::default();
-		self.fx_shapes.borrow_mut().clear();
-		self.top_shapes.borrow_mut().clear();
-		ui.mark_paint(self.fx);
-		ui.mark_paint(self.fx_top);
+		for fx in [self.fx, self.fx_top] {
+			ui.update_painted::<Effects, _>(fx, |fx| fx.0.clear());
+		}
 		self.press = None;
 		self.pointer = None;
 		self.held = None;
@@ -1865,7 +1913,6 @@ impl Grid {
 		self.pos = Pos::default();
 		self.spot = None;
 		self.clamped = false;
-		self.frame.borrow_mut().tops.clear();
 		self.bars.hide(ui);
 		ui.add_class(self.cursor, "gone");
 		ui.remove_class(self.root, "scrolled");
@@ -1903,12 +1950,16 @@ impl Grid {
 		// The flush resolves the probe wherever the grid shows; where it does
 		// not (a hidden tab's deferred styles), it has no box and nothing fits.
 		ui.flush();
-		let probe = &ui.node(self.probe).style().computed;
-		let refaced = !self.face.as_ref().is_some_and(|face| face.is(probe));
+		let cells = &ui.node(self.rows_el).style().computed;
+		let refaced = !self.face.as_ref().is_some_and(|face| face.is(cells));
 		let resized = self.metrics.is_none_or(|m| m.font != font) || self.scale != ui.scale;
 		if refaced || resized {
-			#[expect(clippy::cast_precision_loss, reason = "a small constant")]
-			let advance = ui.box_size(self.probe).w / PROBE as f32;
+			// The cell is the advance of `0` (CSS `ch`) in the cells' font.
+			let advance = if ui.node(self.rows_el).layout().has_box {
+				ui.font_metrics(self.rows_el).map_or(0.0, |f| f.ch)
+			} else {
+				0.0
+			};
 			if advance <= 0.0 {
 				return Fit::default();
 			}
@@ -1916,21 +1967,21 @@ impl Grid {
 			let w = self.options.cell_width.apply(advance, scale);
 			// The rows published before layout were the last face's.
 			ui.style(self.root).var("--tv-lh", Length::Px(h));
-			self.face = Some(Face::of(&ui.node(self.probe).style().computed));
+			self.face = Some(Face::of(&ui.node(self.rows_el).style().computed));
 			self.scale = scale;
-			self.metrics = Some(Metrics { font, w, h, advance });
-			let mut frame = self.frame.borrow_mut();
-			frame.metrics = self.metrics;
-			frame.invalidate();
+			let m = Metrics { font, w, h, advance };
+			self.metrics = Some(m);
+			ui.update_painted::<Cells, _>(self.rows_el, |cells| {
+				cells.frame.metrics = Some(m);
+				cells.frame.invalidate();
+			});
 			self.caret = None;
 			self.seen = None;
 		}
 		let Some(m) = self.metrics else {
 			return Fit::default();
 		};
-		// The layout box, before transforms: a grid moved or scaled by a
-		// transform (a host's peek or zoom animation) never reflows.
-		let gfx::Size { w, h } = ui.box_size(self.root);
+		let gfx::Size { w, h } = self.size;
 		let Some((cols, rows)) = grid_size(w - self.aside, h, m, self.options.padding) else {
 			return Fit::default();
 		};
@@ -1983,7 +2034,7 @@ impl Grid {
 		};
 		let docked = self.docked;
 		self.lay_out(ui, term, m);
-		let preedit = ui.node(self.input).input().preedit.clone();
+		let preedit = ui.node(self.input).input().preedit().cloned();
 		let recomposed = preedit != self.preedit;
 		self.preedit = preedit;
 		let screen = term.screen();
@@ -1991,7 +2042,10 @@ impl Grid {
 		// A held synchronized update draws the frame it began on.
 		let drawn = screen.shown();
 		let offset = i64::try_from(screen.display_offset()).unwrap_or(0);
-		let mut frame = self.frame.borrow_mut();
+		let Some(mut cells) = ui.painted_mut::<Cells>(self.rows_el) else {
+			return;
+		};
+		let frame = &mut cells.frame;
 		// A fractional first row exposes part of one more row at the bottom.
 		let extra = self.pixels
 			&& offset > 0
@@ -2103,25 +2157,23 @@ impl Grid {
 			changed = true;
 			(c.row, c.end, c.caret)
 		});
-		if frame.tops != tops {
-			frame.tops = tops;
-			changed = true;
-		}
-		drop(frame);
+		changed |= frame.tops != tops;
+		drop(cells);
 		let cell = term.screen().cell_size();
 		let layers = term.screen_mut().layers();
-		let mut frame = self.frame.borrow_mut();
-		let pictures = self.uploads.pictures(ui, &layers, cell, m, &frame.tops);
+		let pictures = self.uploads.pictures(ui, &layers, cell, m, &tops);
+		let screen = term.screen();
+		let drawn = screen.shown();
+		let Some(mut cells) = ui.painted_mut::<Cells>(self.rows_el) else {
+			return;
+		};
+		let Cells { frame, text } = &mut *cells;
+		frame.tops = tops;
 		if frame.pictures != pictures {
 			frame.pictures = pictures;
 			changed = true;
 		}
-		let screen = term.screen();
-		let drawn = screen.shown();
-		if changed {
-			self.repaint(ui);
-		}
-		self.text.note(n, cursor, changed);
+		text.note(n, cursor, changed);
 		self.blinking = frame
 			.rows
 			.iter()
@@ -2151,7 +2203,10 @@ impl Grid {
 		let y = at
 			.and_then(|(r, _)| frame.tops.get(usize::from(r)).copied())
 			.unwrap_or(0.0);
-		drop(frame);
+		drop(cells);
+		if changed {
+			self.repaint(ui);
+		}
 		self.bars.clip(ui, px(self.view_h));
 		self
 			.bars
@@ -2212,8 +2267,8 @@ impl Grid {
 					.then_some(caret.ch.as_str())
 					.filter(|_| !caret.lock);
 				let sprite = covered.and_then(powerline::alone);
-				if self.cursor_sprite.replace(sprite) != sprite {
-					ui.mark_paint(self.cursor);
+				if std::mem::replace(&mut self.cursor_sprite, sprite) != sprite {
+					ui.update_painted::<powerline::CursorSprite, _>(self.cursor, |s| s.0 = sprite);
 				}
 				// Its text shrinks into the cell as the cells' glyphs do.
 				let (font, pixel) = (f32::from(m.font), 1.0 / ui.scale);
@@ -3187,7 +3242,7 @@ impl Grid {
 		let origin = ui.rect(self.rows_el);
 		Some(gfx::Rect::new(
 			origin.x + f32::from(col) * m.w,
-			origin.y + self.row_top(row),
+			origin.y + self.row_top(ui, row),
 			f32::from(cols) * m.w,
 			m.h,
 		))
@@ -3199,12 +3254,10 @@ impl Grid {
 		let Some(m) = self.metrics else {
 			return;
 		};
-		let spans: Vec<(usize, u16, u16)> = self
-			.frame
-			.borrow()
-			.rows
+		let spans: Vec<(usize, u16, u16)> = ui
+			.painted::<Cells>(self.rows_el)
 			.iter()
-			.enumerate()
+			.flat_map(|cells| cells.frame.rows.iter().enumerate())
 			.filter_map(|(r, row)| {
 				let runs = row.runs.as_deref()?;
 				let from = runs.iter().filter(|x| x.selected).map(|x| x.col).min()?;
@@ -3219,7 +3272,7 @@ impl Grid {
 		let rects: Vec<gfx::Rect> = spans
 			.iter()
 			.map(|&(r, from, to)| {
-				let top = u16::try_from(r).map_or_default(|r| self.row_top(r));
+				let top = u16::try_from(r).map_or_default(|r| self.row_top(ui, r));
 				gfx::Rect::new(f32::from(from) * m.w, top, f32::from(to - from) * m.w, m.h)
 			})
 			.collect();
@@ -3314,7 +3367,7 @@ impl Grid {
 	) -> bool {
 		let _span = tracing::trace_span!("grid_tick", id = self.id).entered();
 		self.window = window;
-		let recomposed = ui.node(self.input).input().preedit != self.preedit;
+		let recomposed = ui.node(self.input).input().preedit() != self.preedit.as_ref();
 		if let Some(term) = term {
 			// An overdue echo is judged on a frame, output or not.
 			let judged = self.predict.pending() && self.predict.cull(term.screen(), ui.now);
@@ -3330,9 +3383,7 @@ impl Grid {
 		} else {
 			self.motion.clear();
 			if recomposed {
-				self
-					.preedit
-					.clone_from(&ui.node(self.input).input().preedit);
+				self.preedit = ui.node(self.input).input().preedit().cloned();
 				self.place_input(ui);
 			}
 		}
@@ -3392,40 +3443,47 @@ impl Grid {
 		let live = !ui.reduced_motion && self.window && self.focused(ui);
 		let still = |style: CursorStyle| if live { style } else { style.still() };
 		let row = self.metrics.map_or_default(|m| m.h);
-		let mut shapes = self.fx_shapes.borrow_mut();
-		let drew = !shapes.is_empty();
-		self
-			.travel
-			.effects(ui.now, still(self.options.cursor), row, &mut shapes);
-		let draws = !shapes.is_empty();
+		let now = ui.now;
+		let (drew, draws) = ui
+			.painted_mut::<Effects>(self.fx)
+			.map_or((false, false), |mut fx| {
+				let drew = !fx.0.is_empty();
+				self
+					.travel
+					.effects(now, still(self.options.cursor), row, &mut fx.0);
+				(drew, !fx.0.is_empty())
+			});
 		if drew || draws {
 			ui.mark_paint(self.fx);
 		}
-		drop(shapes);
 		// The composer's caret: while it glides, a stand-in on its way over
 		// the dock and the caret itself hidden.
 		let style = still(self.options.composer);
-		let mut top = self.top_shapes.borrow_mut();
-		let drew_top = !top.is_empty();
 		let gliding = self.composer_fx.gliding();
 		let glide = self.composer_fx.target().filter(|_| gliding).map(|to| {
-			let at = self.composer_fx.place(to, ui.now, style.glide_ms);
+			let at = self.composer_fx.place(to, now, style.glide_ms);
 			(to, at)
 		});
 		let row = self.composer_fx.target().map_or(row, |t| t.h);
-		self.composer_fx.effects(ui.now, style, row, &mut top);
 		let mid = glide.filter(|(to, at)| at != to);
-		if let Some((_, at)) = mid {
-			let radius = style.shape.map_or(1.0, |s| {
-				let [rx, ry] = s.radii(at).tl;
-				rx.min(ry)
-			});
-			top.push(caret::Shape::Fill { rect: at, radius, alpha: 1.0 });
-		}
+		let (drew_top, draws_top) =
+			ui.painted_mut::<Effects>(self.fx_top)
+				.map_or((false, false), |mut top| {
+					let drew = !top.0.is_empty();
+					self.composer_fx.effects(now, style, row, &mut top.0);
+					if let Some((_, at)) = mid {
+						let radius = style.shape.map_or(1.0, |s| {
+							let [rx, ry] = s.radii(at).tl;
+							rx.min(ry)
+						});
+						top.0
+							.push(caret::Shape::Fill { rect: at, radius, alpha: 1.0 });
+					}
+					(drew, !top.0.is_empty())
+				});
 		if let Some(c) = self.composer_at.filter(|&c| ui.contains(c)) {
 			ui.toggle_class(c, "tv-gliding", mid.is_some());
 		}
-		let draws_top = !top.is_empty();
 		if drew_top || draws_top {
 			ui.mark_paint(self.fx_top);
 		}
@@ -3571,9 +3629,12 @@ impl Grid {
 		ui.toggle_class(self.cursor, "hollow", !focused);
 		ui.toggle_class(self.cursor, "off", off);
 		let blink_off = animate && focused && !phase.is_multiple_of(2) && self.blinking;
-		let mut frame = self.frame.borrow_mut();
-		if frame.blink_off != blink_off {
-			frame.blink_off = blink_off;
+		let blinked = ui
+			.painted_mut::<Cells>(self.rows_el)
+			.is_some_and(|mut cells| {
+				std::mem::replace(&mut cells.frame.blink_off, blink_off) != blink_off
+			});
+		if blinked {
 			ui.mark_paint(self.rows_el);
 		}
 		if animate && focused && (self.blinks || self.blinking) {
@@ -3723,7 +3784,7 @@ fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
 			return;
 		};
-		let composing = ui.node(grid.input).input().preedit.is_some();
+		let composing = ui.node(grid.input).input().preedit().is_some();
 		let option = grid.options.option_as_alt.unwrap_or_else(|| {
 			if ev.mods.alt {
 				OptionAsAlt::for_layout(
@@ -4857,11 +4918,14 @@ mod tests {
 		]);
 		assert!(gap > 0.0, "the live transient bar had a gap");
 		assert_eq!(grid.layout.gap(i64::from(row)), 0.0, "the collapsed one has none");
-		let frame = grid.frame.borrow();
-		let runs = frame.rows[usize::from(row)].runs.as_deref().expect("drawn");
+		let cells = ui.painted::<Cells>(grid.rows_el).expect("the cells");
+		let runs = cells.frame.rows[usize::from(row)]
+			.runs
+			.as_deref()
+			.expect("drawn");
 		let text: String = runs.iter().map(|r| r.text.as_str()).collect();
 		assert!(text.starts_with("❯ pwd"), "{text:?}");
-		drop(frame);
+		drop(cells);
 		// Enter on the empty prompt: the draw after the shell's newline shows
 		// the next prompt's bar on the new row already, and the bar above it
 		// past; the real prompt then only refreshes it (no frame without a
@@ -4916,8 +4980,9 @@ mod tests {
 				.is_empty(),
 			"no chips"
 		);
-		let frame = grid.frame.borrow();
-		let row = frame
+		let cells = ui.painted::<Cells>(grid.rows_el).expect("the cells");
+		let row = cells
+			.frame
 			.rows
 			.iter()
 			.find(|row| !row.plates().strips.is_empty())

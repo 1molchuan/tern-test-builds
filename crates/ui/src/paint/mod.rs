@@ -2,8 +2,8 @@
 //!
 //! Follows CSS painting order (stacking contexts from positioned z-index,
 //! opacity < 1, transforms, filters, backdrop filters, masks, blend modes and
-//! `will-change`), emits backgrounds, borders, shadows, text, custom
-//! [`Painter`] content and replaced content (inline SVG subtrees through
+//! `will-change`), emits backgrounds, borders, shadows, text, app-drawn
+//! [`crate::Painted`] content and replaced content (inline SVG subtrees through
 //! [`svg`]), and wraps effect groups in
 //! [`gfx::Layer`]s; the renderer reuses each layer's raster across frames
 //! while its content is unchanged. Repaints are driven by
@@ -59,8 +59,9 @@ mod look;
 mod masks;
 pub(crate) mod native_view;
 mod order;
+pub(crate) mod retained;
 pub(crate) mod scrollbar;
-pub mod svg;
+pub(crate) mod svg;
 mod svg_image;
 pub(crate) mod text;
 
@@ -133,9 +134,6 @@ impl Document {
 	}
 }
 
-/// Custom content painter installed with [`Document::set_painter`].
-pub type Painter = Rc<dyn Fn(&mut PaintCx<'_>)>;
-
 /// What an extension paints over an IFC root's inline content with
 /// ([`crate::ElementExtension::paint_inline`]), in the scene's current
 /// space.
@@ -170,7 +168,7 @@ impl InlinePaintCx<'_> {
 	}
 }
 
-/// What a [`Painter`] draws with.
+/// What [`crate::Painted`] content draws with.
 ///
 /// Coordinates are the scene's current space
 /// (the node's transform, clip and layer are already applied): draw relative
@@ -197,6 +195,8 @@ pub struct PaintCx<'a> {
 	gpu:         &'a gfx::Gpu,
 	renderer:    &'a mut gfx::Renderer,
 	masks:       &'a mut MaskCache,
+	/// Sub-scenes recorded by [`Self::retained`].
+	retained:    &'a mut retained::Cache,
 	frame:       u64,
 	animate:     &'a Cell<bool>,
 	/// The earliest document time this paint asked to repaint at.
@@ -292,6 +292,93 @@ impl PaintCx<'_> {
 	pub fn padding_box(&self) -> (gfx::Rect, gfx::Radii) {
 		let g = geometry::BoxGeom::of(self.doc, self.node, self.origin, self.snap);
 		(g.padding_box(), g.padding_radii())
+	}
+
+	/// Bumped whenever this node repaints for a change of its own (marked
+	/// for paint or layout, restyled, its painted content updated, an
+	/// ancestor's change alone leaving it as it is): a [`Self::retained`]
+	/// version for content that changes only with such marks.
+	pub fn generation(&self) -> u64 {
+		self.doc.node(self.node).paint.generation
+	}
+
+	/// Draws what `paint` records over `bounds` (scene coordinates; drawing
+	/// past them is clipped) through a retained [`gfx::Fragment`] kept per
+	/// node and `key`, recording it again only when `version`, the raster
+	/// scale, the size of `bounds` or where the node lies within a device
+	/// pixel changed (or an image it samples did). `paint` draws as a
+	/// painter does: relative to its context's `content`/`origin`, which
+	/// place the node in the recording; it sees no clips around the node
+	/// ([`Self::in_view`] holds everywhere), so recordings stay valid as
+	/// the node scrolls. Fold into `version` everything the content depends
+	/// on besides the node's box (e.g. [`Self::generation`]). A key the
+	/// node's paint does not ask for is dropped with its canvas, as are a
+	/// node's keys when it goes.
+	///
+	/// Cost: a reuse is two hash lookups and one fragment command; a
+	/// recording is `paint`'s own cost plus a renderer canvas the size of
+	/// `bounds` at the raster scale, drawn again only when recorded.
+	pub fn retained(
+		&mut self,
+		key: u64,
+		version: u64,
+		bounds: gfx::Rect,
+		paint: impl FnOnce(&mut PaintCx<'_>),
+	) {
+		let scale = self.scale;
+		// The canvas starts and ends on whole device pixels, so the node's
+		// texels land where they would inline.
+		let [x0, y0] = [bounds.x, bounds.y].map(|v| (v * scale).floor() / scale);
+		let [x1, y1] = [bounds.right(), bounds.bottom()].map(|v| (v * scale).ceil() / scale);
+		let size = [x1 - x0, y1 - y0];
+		if !(size[0] > 0.0 && size[1] > 0.0 && size[0].is_finite() && size[1].is_finite()) {
+			return;
+		}
+		let rect = gfx::Rect::new(x0, y0, size[0], size[1]);
+		let phase = [self.origin[0] - x0, self.origin[1] - y0];
+		let entry = self.retained.entry(self.node, key, self.frame);
+		if let Some(last) = entry.current(version, scale, phase, size) {
+			self.scene.fragment(rect, last);
+			return;
+		}
+		let (mut recording, spare) = entry.take_buffers();
+		recording.clear();
+		paint(&mut PaintCx {
+			scene: &mut recording,
+			node: self.node,
+			origin: phase,
+			content: self.content.translate(-x0, -y0),
+			style: self.style,
+			scale,
+			now: self.now,
+			doc: self.doc,
+			fonts: &mut *self.fonts,
+			gpu: self.gpu,
+			renderer: &mut *self.renderer,
+			masks: &mut *self.masks,
+			retained: &mut *self.retained,
+			frame: self.frame,
+			animate: self.animate,
+			wake: self.wake,
+			view: None,
+			snap: [self.snap[0] - x0, self.snap[1] - y0],
+		});
+		let fragment = self.retained.entry(self.node, key, self.frame).store(
+			recording,
+			spare,
+			(version, scale, phase, size),
+			self.renderer,
+		);
+		self.scene.fragment(rect, fragment);
+	}
+
+	/// The font this node's computed style resolves to (CSS `ch`, line
+	/// height and the primary font's metrics), as
+	/// [`Document::font_metrics`]: cached per node until its style or the
+	/// font cascade changes.
+	pub fn font_metrics(&mut self) -> crate::ResolvedFont {
+		let style = &self.doc.node(self.node).style.computed;
+		crate::font_metrics::resolve(self.fonts, &self.doc.paint.font_memos, self.node, style)
 	}
 }
 
@@ -419,6 +506,8 @@ pub struct Caches {
 	/// The emitter's clip bookkeeping: pushed clips, enclosing layers and
 	/// the chain scratch.
 	clips:     emit::Clips,
+	/// Painters' retained sub-scenes ([`PaintCx::retained`]).
+	retained:  retained::Cache,
 }
 
 /// Document-wide paint state.
@@ -475,6 +564,8 @@ pub struct PaintState {
 	flagged: Vec<NodeId>,
 	/// The live nodes the last build found flagged.
 	dirty_nodes: Vec<NodeId>,
+	/// Nodes' resolved fonts ([`Document::font_metrics`]).
+	pub(crate) font_memos: crate::font_metrics::Memos,
 	/// Paints what builds cull outside the clips too (tests compare both).
 	#[cfg(test)]
 	pub unculled: bool,
@@ -586,6 +677,17 @@ impl PaintState {
 		let fragment = self.fragments.get_mut().remove(&node).map(|state| state.id);
 		let parked = self.parked.remove(&node).map(|(id, _)| id);
 		self.removed_fragments.extend(fragment.or(parked));
+		self.caches.retained.forget(node);
+		let memos = self.font_memos.get_mut();
+		if !memos.is_empty() {
+			memos.remove(&node);
+		}
+	}
+
+	/// Drops `node`'s retained sub-scenes ([`PaintCx::retained`]): its
+	/// painted content was replaced; the next build drops their canvases.
+	pub(crate) fn forget_retained(&mut self, node: NodeId) {
+		self.caches.retained.forget(node);
 	}
 
 	/// Whether `node` is a fragment root ([`Recording::Fragment`]).
@@ -746,6 +848,12 @@ fn refresh_fragments(doc: &mut Document, renderer: &gfx::Renderer) {
 	if !doc.paint.parked.is_empty() {
 		doc.paint.parked.retain(|id, _| nodes.contains_key(*id));
 	}
+	// Painters' recordings sampling a changed image record again, and so
+	// do the fragment roots holding them.
+	for node in doc.paint.caches.retained.stale_images(renderer) {
+		stale_fragments(doc, node);
+	}
+	let nodes = &doc.nodes;
 	let fragments = doc.paint.fragments.get_mut();
 	if fragments.is_empty() {
 		return;
@@ -1328,7 +1436,7 @@ pub(crate) fn capture_in(
 	let image = renderer.render_to_texture(
 		gpu,
 		&scene,
-		&mut glyphs,
+		&mut fonts,
 		pixel_size[0],
 		pixel_size[1],
 		scale,
@@ -1361,12 +1469,14 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	let _span = tracing::trace_span!("display_list").entered();
 	doc.paint.frame += 1;
 	let frame = doc.paint.frame;
+	svg_image::poll(doc);
 	invalidate(doc, frame);
 	crate::extension::prepare(doc, gpu, renderer);
 	// Closed panes and the like: their canvases go now, not when they age.
 	for id in doc.paint.removed_fragments.drain(..) {
 		renderer.remove_fragment(id);
 	}
+	doc.paint.caches.retained.release(renderer);
 	refresh_fragments(doc, renderer);
 	doc.paint.dirty = false;
 	let built = doc.paint.order.built.get();
@@ -1436,7 +1546,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	*ps.order.plan.get_mut() = plan;
 	ps.order.built.set(key);
 	ps.caches = caches;
-	ps.animating = animating || !timed.is_empty();
+	ps.animating = animating || !timed.is_empty() || ps.caches.urls.waiting();
 	ps.dirty = ps.animating;
 	ps.timed = timed;
 }
@@ -1981,7 +2091,7 @@ mod tests {
 		let scale = doc.scale;
 		let (scene, glyphs) = doc.last_frame();
 		let (w, h) = ((w * scale) as u32, (h * scale) as u32);
-		renderer.render_to_image(gpu, scene, &mut glyphs, w, h, scale, stencil_color::Rgba::WHITE)
+		renderer.render_to_image(gpu, scene, glyphs, w, h, scale, stencil_color::Rgba::WHITE)
 	}
 
 	/// Glyph runs in the scene `doc` built last.

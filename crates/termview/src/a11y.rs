@@ -1,18 +1,11 @@
-//! The grid's cells for assistive technologies: the rows the painter draws
-//! as one text window, one line per row, with the terminal cursor as its
-//! caret ([`AccessibleContent`] on the rows element). Each draw only notes
-//! whether what it shows changed; the text is built when an assistive
-//! technology reads it.
-
-use std::{
-	cell::{Cell, RefCell},
-	rc::Rc,
-};
+//! The grid's cells for assistive technologies: the rows its element
+//! paints as one text window, one line per row, with the terminal cursor as
+//! its caret (the rows element's [`stencil_ui::Painted::accessible_text`]).
+//! Each draw only notes whether what it shows changed; the text is built
+//! when an assistive technology reads it.
 
 use stencil_term::Run;
-use stencil_ui::{
-	AccessibleText, Document, NodeId, a11y::AccessibleContent, gfx, input::MAX_ACCESSIBLE_TEXT,
-};
+use stencil_ui::{AccessibleText, Document, NodeId, gfx, input::MAX_ACCESSIBLE_TEXT};
 
 use crate::{
 	look::{cell_starts, char_cols},
@@ -23,42 +16,36 @@ use crate::{
 /// notes each draw, [`Text::note`]) and its document (which reads it).
 #[derive(Default)]
 pub struct Text {
-	/// What the cells' painter draws.
-	frame:      Rc<RefCell<Frame>>,
-	/// The rows element the painter draws into.
-	el:         NodeId,
 	/// How many of the frame's rows are the grid's (the rest are prompt
 	/// bars and an IME composition drawn over them).
-	rows:       Cell<usize>,
+	rows:       usize,
 	/// The terminal cursor's (row, column) in the shown rows.
-	caret:      Cell<Option<(u16, u16)>>,
+	caret:      Option<(u16, u16)>,
 	/// Bumped by every draw that changed what shows.
-	generation: Cell<u64>,
+	generation: u64,
 }
 
 impl Text {
-	/// The text of `frame`, painted into `el`.
-	pub fn new(frame: Rc<RefCell<Frame>>, el: NodeId) -> Self {
-		Self { frame, el, ..Self::default() }
-	}
-
 	/// A draw left `rows` grid rows and the cursor at `caret`; `changed`
 	/// when it changed the rows it shows.
-	pub fn note(&self, rows: usize, caret: Option<(u16, u16)>, changed: bool) {
-		if changed || self.rows.get() != rows || self.caret.get() != caret {
-			self.rows.set(rows);
-			self.caret.set(caret);
-			self.generation.set(self.generation.get().wrapping_add(1));
+	pub fn note(&mut self, rows: usize, caret: Option<(u16, u16)>, changed: bool) {
+		if changed || self.rows != rows || self.caret != caret {
+			self.rows = rows;
+			self.caret = caret;
+			self.generation = self.generation.wrapping_add(1);
 		}
 	}
-}
 
-impl AccessibleContent for Text {
-	fn text(&self, doc: &Document) -> AccessibleText {
-		let frame = self.frame.borrow();
-		let rows = &frame.rows[..self.rows.get().min(frame.rows.len())];
-		let caret = self.caret.get();
-		let layout = doc.node(self.el).layout();
+	/// Bumped whenever [`Self::text`] would read other text.
+	pub const fn generation(&self) -> u64 {
+		self.generation
+	}
+
+	/// The window of text `frame`'s grid rows show, painted into `el`.
+	pub fn text(&self, frame: &Frame, doc: &Document, el: NodeId) -> AccessibleText {
+		let rows = &frame.rows[..self.rows.min(frame.rows.len())];
+		let caret = self.caret;
+		let layout = doc.node(el).layout();
 		let left = layout.border[3] + layout.padding[3];
 		let top = layout.border[0] + layout.padding[0];
 		let width = (layout.width - left - layout.border[1] - layout.padding[1]).max(0.0);
@@ -91,10 +78,6 @@ impl AccessibleContent for Text {
 		}
 		let at = at.unwrap_or(0);
 		AccessibleText { text, start_line: 0, selection: (at, at), line_rects }
-	}
-
-	fn generation(&self) -> u64 {
-		self.generation.get()
 	}
 }
 

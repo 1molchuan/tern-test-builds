@@ -623,9 +623,9 @@ impl CodeView {
 		ui.set_edit_context(r.root, Some(EditContext { multiline: true, read_only: false }));
 		input::wire(ui, r.root, r.text, r.bar, id, slot);
 		let frame = Rc::new(RefCell::new(Frame::default()));
-		ui.set_painter(r.text, Some(paint::painter(Rc::clone(&frame))));
+		ui.set_painted(r.text, paint::TextPainted(Rc::clone(&frame)));
 		let bar = Rc::new(RefCell::new(BarFrame::default()));
-		ui.set_painter(r.bar, Some(bar::painter(Rc::clone(&bar))));
+		ui.set_painted(r.bar, bar::BarPainted(Rc::clone(&bar)));
 		let find = FindBar::mount(ui, r.find, id, find::CodeTarget(slot));
 		Self {
 			id,
@@ -1267,8 +1267,8 @@ impl CodeView {
 	/// Another painter over the view's rows (a live mirror or thumbnail:
 	/// it shares the rows and their placed glyphs, so it costs one more
 	/// paint of rows already laid out).
-	pub fn painter(&self) -> stencil_ui::Painter {
-		paint::painter(Rc::clone(&self.frame))
+	pub fn painted(&self) -> paint::TextPainted {
+		paint::TextPainted(Rc::clone(&self.frame))
 	}
 
 	/// The host's block id and slot.

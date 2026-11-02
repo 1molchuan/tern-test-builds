@@ -26,13 +26,13 @@
 //! height in the window.
 
 use std::{
-	cell::{OnceCell, RefCell},
-	rc::Rc,
+	cell::OnceCell,
+	hash::{BuildHasher, BuildHasherDefault, DefaultHasher},
 };
 
 use stencil_term::{Attrs, PLACEHOLDER_CHAR, Palette, Run, Underline};
 use stencil_ui::{
-	ComputedStyle, PaintCx, Painter,
+	ComputedStyle, PaintCx, Painted,
 	color::{Rgb8, Rgba},
 	css::{Property as P, Value},
 	gfx,
@@ -62,8 +62,9 @@ const RULE_MIX: f32 = 0.3;
 /// background unless `--tv-pb-past` says.
 const PAST_MIX: f32 = 0.55;
 
-/// What the painter draws, shared between the [`crate::Grid`] (which
-/// updates it) and its painter.
+/// The cell rows a grid, a mini terminal or a prompt sample shows, painted
+/// as the element's [`Painted`] content and updated by its owner through
+/// the document ([`stencil_ui::Document::painted_mut`]).
 #[derive(Default)]
 pub struct Frame {
 	/// The visible rows, top to bottom.
@@ -522,13 +523,48 @@ impl Frame {
 	}
 }
 
-/// A painter drawing `frame`.
-pub fn painter(frame: Rc<RefCell<Frame>>) -> Painter {
-	Rc::new(move |cx: &mut PaintCx<'_>| paint(&mut frame.borrow_mut(), cx))
+impl Painted for Frame {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let window_y = cx.content.y;
+		paint(self, cx, window_y);
+	}
+
+	/// Rows (unclipped without [`Frame::clip_h`]) and kitty pictures may lie
+	/// past the element's box: never culled.
+	fn ink(&self, _: gfx::Rect) -> Option<gfx::Rect> {
+		None
+	}
 }
 
-/// Paints `frame` into the content box of `cx`.
-fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
+/// Key of a grid's cells among its element's retained recordings.
+const CELLS_KEY: u64 = 0;
+
+/// Paints `frame`, clipped to its viewport ([`Frame::clip_h`]), through a
+/// recording ([`PaintCx::retained`]) kept while the element repaints for
+/// nothing of its own ([`PaintCx::generation`]: its owner marks it when the
+/// rows change, and restyles, resizes and font changes mark it): builds
+/// that repaint around the grid (a cursor blink, a glide) reuse it. A
+/// selection washed by its height in the window ([`Inks::sel_grad`])
+/// records again where the rows move in it. Unclipped frames paint inline.
+pub fn paint_retained(frame: &mut Frame, cx: &mut PaintCx<'_>) {
+	let window_y = cx.content.y;
+	let Some(h) = frame.clip_h else {
+		return paint(frame, cx, window_y);
+	};
+	frame.inks.sync(cx.style);
+	let washed = frame.inks.sel_grad.is_some();
+	let version = BuildHasherDefault::<DefaultHasher>::default().hash_one((
+		cx.generation(),
+		washed.then(|| (window_y.to_bits(), cx.doc.viewport.h.to_bits())),
+	));
+	let bounds = gfx::Rect::new(cx.content.x, cx.content.y, cx.content.w, h);
+	cx.retained(CELLS_KEY, version, bounds, |cx| paint(frame, cx, window_y));
+}
+
+/// Paints `frame` into the content box of `cx`, whose top lies at
+/// `window_y` in the scene (where the selection's wash is taken from; the
+/// content box's own top unless recorded on its own).
+fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 	let _span = tracing::trace_span!("grid_paint").entered();
 	let Some(m) = frame.metrics else {
 		return;
@@ -593,7 +629,8 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			continue;
 		};
 		#[expect(clippy::cast_precision_loss, reason = "row index of a visible grid")]
-		let top = oy + frame_tops.get(r).copied().unwrap_or(r as f32 * m.h);
+		let below = frame_tops.get(r).copied().unwrap_or(r as f32 * m.h);
+		let top = oy + below;
 		if *composed == Some(r) {
 			let bg = gfx::Paint::Solid(inks.tone(crate::look::Tone::Bg));
 			for run in runs {
@@ -649,7 +686,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			};
 			let fill = match (back, inks.sel_grad) {
 				(Back::Selected, Some((a, b))) => {
-					let t = f64::from((top + m.h * 0.5) / window_h);
+					let t = f64::from((window_y + below + m.h * 0.5) / window_h);
 					Rgba::from(selection_tint(a, b, t, grid_bg))
 				},
 				_ => inks.back(back),

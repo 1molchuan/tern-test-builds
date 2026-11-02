@@ -372,7 +372,7 @@ impl PatternEditor {
 			let image = self.ui.create(Tag::Span);
 			self.ui.add_class(image, "ed-thumb");
 			self.ui.set_attr(image, "aria-hidden", "true");
-			self.ui.set_painter(image, Some(thumbs::painter(thumb)));
+			self.ui.set_painted(image, Thumb(thumb));
 			self.ui.append(button, image);
 			let text = self.ui.create(Tag::Span);
 			self.ui.add_class(text, "ed-pre-t");
@@ -422,8 +422,7 @@ impl PatternEditor {
 		}
 		let [w, h] = look.size();
 		self.ui.style(grid).set(P::Width, w).set(P::Height, h);
-		self.ui.set_painter(grid, Some(look.clone().painter()));
-		self.shown_grid = Some(look);
+		self.ui.set_painted(grid, look);
 	}
 
 	/// The pet shows and saves the pattern now.

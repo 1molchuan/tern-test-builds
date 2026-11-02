@@ -19,14 +19,14 @@
 //! fixed one (a fixed host key, secret and expiry, the countdown counted in
 //! the harness's time), so its screenshot is stable.
 
-use std::{path::PathBuf, rc::Rc, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 use flume::Receiver;
 use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
 use stencil_harness::{CommandError, Settle};
 use stencil_kit::Kbd;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, Key, NodeId, PaintCx, TimerId, color::Rgba, gfx, ui};
+use stencil_ui::{Event, Key, NodeId, PaintCx, Painted, TimerId, color::Rgba, gfx, ui};
 use stencil_window::grammar::Grammar;
 
 use super::super::{Tern, palette};
@@ -496,15 +496,23 @@ pub fn poll(app: &mut Tern) {
 
 /// Shows `code`, its QR code painted, the countdown ticking.
 fn show(app: &mut Tern, code: Code) {
-	let qr = Arc::clone(&code.qr);
 	app.ui
-		.set_painter(app.pair.nodes.qr, Some(Rc::new(move |cx: &mut PaintCx<'_>| paint(cx, &qr))));
+		.set_painted(app.pair.nodes.qr, QrPaint(Arc::clone(&code.qr)));
 	app.ui.set_text(app.pair.nodes.host, &code.link.name);
 	app.ui.set_attr(app.pair.nodes.off_err, "hidden", true);
 	app.pair.code = Some(code);
 	app.pair.phase = Phase::Showing;
 	app.pair.ticks = 0;
 	schedule(app);
+}
+
+/// The pairing code drawn in its box.
+struct QrPaint(Arc<Qr>);
+
+impl Painted for QrPaint {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		paint(cx, &self.0);
+	}
 }
 
 /// Paints `qr`'s dark modules centered in the content box, each module a

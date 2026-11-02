@@ -3217,7 +3217,7 @@ impl Fragments {
 				.filter(|(_, f)| !f.on_screen)
 				.map(|(&id, f)| Hidden { id, shown: f.shown, bytes: f.canvas.resident_bytes() }),
 		);
-		let keep = retained(now, RETAIN_BYTES, RETAIN_AGE, &mut hidden[..]);
+		let keep = retained(now, retain.bytes, retain.age, &mut hidden[..]);
 		for h in &hidden[keep..] {
 			if let Some(mut f) = map.remove(&h.id) {
 				tracing::debug!(

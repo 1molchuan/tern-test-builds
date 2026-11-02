@@ -46,7 +46,7 @@ use stencil_color::{PremulRgba8, Rgba8};
 use stencil_diagram::Fonts;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::Qos;
-use stencil_ui::{ComputedStyle, NodeId, PaintCx, Ui, VarColor, gfx, text::Family};
+use stencil_ui::{ComputedStyle, NodeId, PaintCx, Painted, Ui, VarColor, gfx, text::Family};
 use usvg::fontdb;
 
 pub use self::source::{Palette, TOKENS, label, prepare, repair, root_size, size};
@@ -454,28 +454,34 @@ fn fresh() -> State {
 /// Makes `svg` draw the figure of `state`, `size` CSS px large.
 pub fn attach<A: 'static>(ui: &mut Ui<A>, svg: NodeId, state: Rc<RefCell<State>>, size: [f32; 2]) {
 	ui.set_intrinsic(svg, Some(size));
-	ui.set_painter(svg, Some(Rc::new(move |cx: &mut PaintCx<'_>| paint(&state, cx))));
+	ui.set_painted(svg, FigurePaint(state));
 }
 
-/// The figure painter: requests the drawing of the current source and
-/// palette ([`request`]) and draws the last one prepared over the content
-/// box.
-fn paint(state: &RefCell<State>, cx: &mut PaintCx<'_>) {
-	let mut st = state.borrow_mut();
-	let palette = st.palette(cx.style);
-	let due = FIGURES.with_borrow_mut(|f| {
-		f.receive(false);
-		request(&mut st, f, palette, cx.now)
-	});
-	if let Some(due) = due {
-		cx.request_frame_at(due);
-	}
-	if st.flying.is_some() {
-		cx.request_frame();
-	}
-	if let Some((_, drawing)) = &st.shown {
-		let rect = cx.content;
-		draw(cx, drawing, rect);
+/// A figure element's content: its [`State`], shared with the figure map
+/// that keeps it across rebuilds. Drawn over the content box, so the
+/// default ink holds.
+struct FigurePaint(Rc<RefCell<State>>);
+
+impl Painted for FigurePaint {
+	/// Requests the drawing of the current source and palette ([`request`])
+	/// and draws the last one prepared over the content box.
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let mut st = self.0.borrow_mut();
+		let palette = st.palette(cx.style);
+		let due = FIGURES.with_borrow_mut(|f| {
+			f.receive(false);
+			request(&mut st, f, palette, cx.now)
+		});
+		if let Some(due) = due {
+			cx.request_frame_at(due);
+		}
+		if st.flying.is_some() {
+			cx.request_frame();
+		}
+		if let Some((_, drawing)) = &st.shown {
+			let rect = cx.content;
+			draw(cx, drawing, rect);
+		}
 	}
 }
 

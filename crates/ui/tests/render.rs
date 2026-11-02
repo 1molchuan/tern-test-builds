@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use stencil_color::{Rgba, Rgba8};
-use stencil_ui::{Document, ImageKey, PaintCx, Tag, gfx};
+use stencil_ui::{Document, ImageKey, PaintCx, Painted, Tag, gfx};
 
 const CSS: &str = r#"
 :root{
@@ -473,6 +473,18 @@ fn patched(model: &mut [[u8; 4]], region: gfx::ImageRegion) {
 	}
 }
 
+/// Draws image `.0` over its content box, texel for pixel.
+struct ImagePaint(ImageKey);
+
+impl Painted for ImagePaint {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		if let Some(image) = cx.image(self.0) {
+			cx.scene
+				.image(cx.content, gfx::Radii::ZERO, image, 1.0, gfx::Sampling::Nearest);
+		}
+	}
+}
+
 /// A page showing a red [`IMG`]-sized image pixel for pixel, and the image.
 fn image_page() -> (Document, ImageKey) {
 	let mut doc = Document::new();
@@ -486,15 +498,7 @@ fn image_page() -> (Document, ImageKey) {
 	});
 	let node = doc.create(Tag::Div);
 	doc.append(doc.body(), node);
-	doc.set_painter(
-		node,
-		Some(Rc::new(move |cx: &mut PaintCx<'_>| {
-			if let Some(image) = cx.image(key) {
-				cx.scene
-					.image(cx.content, gfx::Radii::ZERO, image, 1.0, gfx::Sampling::Nearest);
-			}
-		})),
-	);
+	doc.set_painted(node, ImagePaint(key));
 	doc.set_viewport(IMG[0] as f32, IMG[1] as f32, 1.0);
 	(doc, key)
 }

@@ -7,12 +7,11 @@ use std::{
 	alloc::{GlobalAlloc, Layout, System},
 	cell::Cell,
 	path::Path,
-	rc::Rc,
 	sync::atomic::{AtomicU64, Ordering},
 };
 
 use stencil_color::Rgba;
-use stencil_ui::{Document, Painter, Tag, gfx};
+use stencil_ui::{Document, PaintCx, Painted, Tag, gfx};
 
 /// Counts allocations made on this thread while counting is on.
 struct Counting;
@@ -87,6 +86,28 @@ const STEP: f32 = 37.0;
 /// Frames in one pass down the scroller (the offsets repeat after it).
 const PASS: usize = 120;
 
+/// The gutter: a mark per row, like line numbers, counting its paints. Its
+/// box is the scroller's 400px line (a stretched flex item), so the marks
+/// run past it and its ink says how far.
+struct Gutter(u64);
+
+impl Painted for Gutter {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		self.0 += 1;
+		let c = cx.content;
+		let paint = gfx::Paint::Solid(Rgba::new(0.5, 0.5, 0.5, 1.0));
+		for i in 0..ROWS {
+			let rect = gfx::Rect::new(c.x + 8.0, c.y + i as f32 * ROW_H + 4.0, 24.0, 10.0);
+			cx.scene.fill(rect, gfx::Radii::ZERO, &paint);
+		}
+	}
+
+	fn ink(&self, border_box: gfx::Rect) -> Option<gfx::Rect> {
+		let h = ROWS as f32 * ROW_H;
+		Some(gfx::Rect::new(border_box.x, border_box.y, border_box.w, h.max(border_box.h)))
+	}
+}
+
 #[test]
 fn steady_scroll_frames_allocate_nothing() {
 	let mut doc = Document::new();
@@ -119,19 +140,7 @@ fn steady_scroll_frames_allocate_nothing() {
 		doc.append_text(row, &format!("fn item_{i}(x: u32, s: &str) -> Option<String> {{ None }}"));
 		doc.append(rows, row);
 	}
-	// The gutter paints a mark per row, like line numbers.
-	let painted = Rc::new(Cell::new(0u64));
-	let seen = Rc::clone(&painted);
-	let painter: Painter = Rc::new(move |cx| {
-		seen.update(|n| n + 1);
-		let c = cx.content;
-		let paint = gfx::Paint::Solid(Rgba::new(0.5, 0.5, 0.5, 1.0));
-		for i in 0..ROWS {
-			let rect = gfx::Rect::new(c.x + 8.0, c.y + i as f32 * ROW_H + 4.0, 24.0, 10.0);
-			cx.scene.fill(rect, gfx::Radii::ZERO, &paint);
-		}
-	});
-	doc.set_painter(gutter, Some(painter));
+	doc.set_painted(gutter, Gutter(0));
 
 	let gpu = gfx::Gpu::new().ok();
 	if gpu.is_none() {
@@ -153,14 +162,15 @@ fn steady_scroll_frames_allocate_nothing() {
 	for k in 1..2 * PASS {
 		frame(&mut doc, k);
 	}
-	painted.set(0);
+	doc.painted_mut::<Gutter>(gutter).expect("the gutter").0 = 0;
 	let n = counted(|| {
 		for k in 2 * PASS..4 * PASS {
 			frame(&mut doc, k);
 		}
 	});
 	if gpu.is_some() {
-		assert_eq!(painted.get(), 2 * PASS as u64, "the gutter painted every frame");
+		let painted = doc.painted::<Gutter>(gutter).map_or(0, |g| g.0);
+		assert_eq!(painted, 2 * PASS as u64, "the gutter painted every frame");
 	}
 	assert_eq!(n, 0, "{n} allocations in {} steady scroll frames", 2 * PASS);
 }

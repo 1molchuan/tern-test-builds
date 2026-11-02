@@ -13,9 +13,7 @@
 //! draws the same sprite in its ink ([`cursor_painter`]). The rasterizer is
 //! [`crate::shape`]'s, which shaped prompt bars share.
 
-use std::{cell::Cell, rc::Rc};
-
-use stencil_ui::{PaintCx, Painter, css::Property, gfx};
+use stencil_ui::{PaintCx, Painted, css::Property, gfx};
 
 use crate::shape::{self, LEFT, LOWER_LEFT, LOWER_RIGHT, Outline, RIGHT, UPPER_LEFT, UPPER_RIGHT};
 
@@ -71,19 +69,21 @@ pub fn alone(text: &str) -> Option<Shape> {
 	}
 }
 
-/// The painter of a covering cursor's element: the separator `sprite`
-/// holds (the one under the cursor, [`alone`]) over the element's content
-/// box, as the cells draw it but in the cursor's ink (the element's
-/// `color`), where the element's text would draw the font's glyph.
-pub fn cursor_painter(sprite: Rc<Cell<Option<Shape>>>) -> Painter {
-	Rc::new(move |cx: &mut PaintCx<'_>| {
-		let Some(shape) = sprite.get() else {
+/// A covering cursor's element content: the separator under the cursor
+/// ([`alone`]), if any, over the element's content box, as the cells draw
+/// it but in the cursor's ink (the element's `color`), where the element's
+/// text would draw the font's glyph.
+pub struct CursorSprite(pub Option<Shape>);
+
+impl Painted for CursorSprite {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let Some(shape) = self.0 else {
 			return;
 		};
 		let ink = gfx::Paint::Solid(cx.style.color(Property::Color));
 		let (rect, scale) = (cx.content, cx.scale);
 		draw(cx, shape, rect, scale, &ink);
-	})
+	}
 }
 
 #[cfg(test)]

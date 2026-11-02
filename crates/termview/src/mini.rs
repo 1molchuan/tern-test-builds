@@ -39,7 +39,7 @@ use stencil_ui::{
 
 use crate::{
 	Metrics,
-	paint::{Frame, Row, painter},
+	paint::{Frame, Row},
 };
 
 /// Grid rows of the embedded screen; everything above them is scrollback.
@@ -62,9 +62,10 @@ pub struct Mini {
 struct Inner {
 	/// The output, parsed.
 	screen:  Screen,
-	/// What the painter draws: the shown window's rows.
-	frame:   Rc<RefCell<Frame>>,
-	/// `.tv-mini-rows`: the painted window, offset to its first row.
+	/// The cell size, once set (the painted [`Frame`]'s too).
+	metrics: Option<Metrics>,
+	/// `.tv-mini-rows`: the painted window, offset to its first row; its
+	/// [`Frame`] holds the shown window's rows.
 	rows_el: NodeId,
 	/// The shown window: first line and line count.
 	window:  (usize, usize),
@@ -104,12 +105,11 @@ impl Mini {
 		ui.add_class(rows_el, "tv-mini-rows");
 		ui.append(root, rows_el);
 		ui.append(parent, root);
-		let frame = Rc::new(RefCell::new(Frame::default()));
-		ui.set_painter(rows_el, Some(painter(Rc::clone(&frame))));
+		ui.set_painted(rows_el, Frame::default());
 		let config = Config { scrollback_lines: HISTORY, ..Config::default() };
 		let inner = Rc::new(RefCell::new(Inner {
 			screen: Screen::with_config(80, SCREEN_ROWS, config),
-			frame,
+			metrics: None,
 			rows_el,
 			window: (0, 0),
 			stale: true,
@@ -146,13 +146,14 @@ impl Mini {
 	pub fn set_cell<A: 'static>(&mut self, ui: &mut Ui<A>, font: u16, w: f32, h: f32) {
 		let m = Metrics { font, w, h, advance: w };
 		let mut inner = self.inner.borrow_mut();
-		let mut frame = inner.frame.borrow_mut();
-		if frame.metrics == Some(m) {
+		if inner.metrics == Some(m) {
 			return;
 		}
-		frame.metrics = Some(m);
-		frame.invalidate();
-		drop(frame);
+		inner.metrics = Some(m);
+		ui.update_painted::<Frame, _>(inner.rows_el, |frame| {
+			frame.metrics = Some(m);
+			frame.invalidate();
+		});
 		inner.stale = true;
 		drop(inner);
 		ui.style(self.root)
@@ -253,8 +254,8 @@ impl Mini {
 
 impl Inner {
 	/// The cell size, once set.
-	fn metrics(&self) -> Option<Metrics> {
-		self.frame.borrow().metrics
+	const fn metrics(&self) -> Option<Metrics> {
+		self.metrics
 	}
 
 	/// [`Mini::lines`].
@@ -278,14 +279,17 @@ impl Inner {
 		self.stale = false;
 		let (first, count) = self.window;
 		let runs = self.extract(first, count);
-		let mut frame = self.frame.borrow_mut();
-		frame.rows.resize_with(runs.len(), Row::default);
-		let mut changed = false;
-		for (row, runs) in frame.rows.iter_mut().zip(runs) {
-			changed |= row.set(runs);
-		}
-		drop(frame);
-		if changed && doc.contains(self.rows_el) {
+		let changed = doc
+			.painted_mut::<Frame>(self.rows_el)
+			.is_some_and(|mut frame| {
+				frame.rows.resize_with(runs.len(), Row::default);
+				let mut changed = false;
+				for (row, runs) in frame.rows.iter_mut().zip(runs) {
+					changed |= row.set(runs);
+				}
+				changed
+			});
+		if changed {
 			doc.mark_paint(self.rows_el);
 		}
 	}
@@ -445,7 +449,9 @@ impl PaintedSelection for Claim {
 			return Vec::new();
 		}
 		let origin = doc.rect_now(inner.rows_el);
-		let frame = inner.frame.borrow();
+		let Some(frame) = doc.painted::<Frame>(inner.rows_el) else {
+			return Vec::new();
+		};
 		frame
 			.rows
 			.iter()

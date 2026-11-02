@@ -4,10 +4,8 @@
 //! Over the whole file it paints the code view's changes by line
 //! ([`file_marks`]) and scrubs the code view.
 
-use std::{cell::RefCell, rc::Rc};
-
 use stencil_color::{Rgb8, Rgba};
-use stencil_ui::{Event, PaintCx, PointerButton, ScrollBehavior, gfx};
+use stencil_ui::{Event, PaintCx, Painted, PointerButton, ScrollBehavior, gfx};
 
 use super::{
 	model::{self, Band, Vis},
@@ -22,21 +20,21 @@ use crate::view::{
 #[derive(Clone, Debug, Default)]
 pub struct Mini {
 	/// Change runs over the visual rows: `(first, count, band)`.
-	bands:    Vec<(usize, usize, Band)>,
+	bands: Vec<(usize, usize, Band)>,
 	/// Visual rows.
-	total:    usize,
+	total: usize,
 	/// Viewport: first visible row and rows visible (fractional).
-	pub view: (f32, f32),
+	view:  (f32, f32),
 	/// The current hunk's visual rows.
-	hunk:     Option<(usize, usize)>,
+	hunk:  Option<(usize, usize)>,
 	/// Visual rows of find hits, and of the current one.
-	hits:     Vec<usize>,
+	hits:  Vec<usize>,
 	/// The current hit's visual row.
-	cur:      Option<usize>,
+	cur:   Option<usize>,
 	/// Dark theme colors.
-	dark:     bool,
+	dark:  bool,
 	/// A press is scrubbing.
-	drag:     bool,
+	drag:  bool,
 }
 
 impl Mini {
@@ -51,9 +49,16 @@ pub fn install(app: &mut Tern, id: u64) {
 	let Some(diff) = surface(app, id) else {
 		return;
 	};
-	let (mini, node) = (Rc::clone(&diff.body.mini), diff.n.mini);
-	app.ui
-		.set_painter(node, Some(Rc::new(move |cx: &mut PaintCx<'_>| paint(cx, &mini))));
+	let node = diff.n.mini;
+	app.ui.set_painted(node, Mini::default());
+}
+
+/// Block `id`'s rail shows the viewport at `view`: first visible row and
+/// rows visible (fractional).
+pub fn view(app: &mut Tern, id: u64, view: (f32, f32)) {
+	if let Some(node) = nodes(app, id).map(|n| n.mini) {
+		app.ui.update_painted(node, |m: &mut Mini| m.view = view);
+	}
 }
 
 /// A color from 8-bit channels and alpha.
@@ -61,10 +66,15 @@ fn rgba(r: u8, g: u8, b: u8, a: f32) -> gfx::Paint {
 	gfx::Paint::Solid(Rgba::from(Rgb8::new(r, g, b)).with_alpha(a))
 }
 
+impl Painted for Mini {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		paint(cx, self);
+	}
+}
+
 /// Paints the rail.
-fn paint(cx: &mut PaintCx<'_>, mini: &RefCell<Mini>) {
+fn paint(cx: &mut PaintCx<'_>, m: &Mini) {
 	let _span = tracing::trace_span!("diff_minimap_paint").entered();
-	let m = mini.borrow();
 	if m.total == 0 {
 		return;
 	}
@@ -146,11 +156,12 @@ pub fn rebuild(app: &mut Tern, id: u64, dark: bool) {
 		.doc_ref()
 		.map_or_default(|doc| model::bands(layout.len(), |i| model::band(doc, layout.vis[i])));
 	let total = layout.len();
-	let mut m = b.mini.borrow_mut();
-	m.bands = bands;
-	m.total = total;
-	m.dark = dark;
-	drop(m);
+	let node = diff.n.mini;
+	if let Some(mut m) = app.ui.painted_mut::<Mini>(node) {
+		m.bands = bands;
+		m.total = total;
+		m.dark = dark;
+	}
 	marks(app, id);
 }
 
@@ -167,10 +178,12 @@ pub fn file_marks(
 ) {
 	use stencil_code::git::Kind;
 	let dark = app.theme == stencil_kit::Theme::Dark;
-	let Some((mini, node)) = surface(app, id).map(|d| (Rc::clone(&d.body.mini), d.n.mini)) else {
+	let Some(node) = nodes(app, id).map(|n| n.mini) else {
 		return;
 	};
-	let mut m = mini.borrow_mut();
+	let Some(mut m) = app.ui.painted_mut::<Mini>(node) else {
+		return;
+	};
 	m.total = lines.max(1);
 	m.dark = dark;
 	m.bands = hunks
@@ -206,7 +219,9 @@ pub fn marks(app: &mut Tern, id: u64) {
 	};
 	let b = &diff.body;
 	let layout = b.layout();
-	let mut m = b.mini.borrow_mut();
+	let Some(mut m) = app.ui.painted_mut::<Mini>(diff.n.mini) else {
+		return;
+	};
 	m.hunk = None;
 	m.hits.clear();
 	m.cur = None;
@@ -238,8 +253,10 @@ pub fn press(app: &mut Tern, id: u64, ev: &mut Event) {
 		return;
 	};
 	ev.prevent();
-	diff.body.mini.borrow_mut().drag = true;
 	let mini = diff.n.mini;
+	if let Some(mut m) = app.ui.painted_mut::<Mini>(mini) {
+		m.drag = true;
+	}
 	app.ui.set_pointer_capture(mini);
 	scrub(app, id, ev.y, ScrollBehavior::Smooth);
 }

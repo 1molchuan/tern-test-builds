@@ -128,7 +128,7 @@ pub struct AccessibleText {
 
 impl AccessibleText {
 	/// Clamps the selection to `text`'s character boundaries (reported
-	/// windows and [`crate::a11y::AccessibleContent`] text alike).
+	/// windows and [`crate::Painted`] text alike).
 	pub(crate) fn clamp_selection(&mut self) {
 		let (anchor, focus) = self.selection;
 		self.selection = (

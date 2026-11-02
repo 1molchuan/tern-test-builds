@@ -602,7 +602,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ProfileBlock) -> 
 		input::graph_pinch(app, id, ev);
 	});
 	let flame = Rc::new(RefCell::new(Flame::default()));
-	ui.set_painter(r.canvas, Some(flame::painter(Rc::clone(&flame))));
+	ui.set_painted(r.canvas, flame::Canvas(Rc::clone(&flame)));
 	let table = vrows::container(ui, r.list, 0, stencil_kit::TREE_ROW);
 	ui.set_items(table, Items {
 		mount:   Box::new(move |app: &mut Tern, row| {
@@ -1773,16 +1773,17 @@ const fn sampled_here(_profiles: &Profiles, _id: u64) -> Option<(u64, bool)> {
 pub fn fit(app: &mut Tern) {
 	let z = super::zoom::factor(app);
 	let Tern { ui, stage, .. } = app;
-	for view in stage.profiler_views() {
-		let width = ui.box_size(view.root).w / z;
-		if width <= 0.0 || (width - view.width).abs() < 1.0 {
-			continue;
-		}
-		view.width = width;
-		ui.toggle_class(view.root, "narrow", width < NARROW);
-		ui.toggle_class(view.root, "tiny", width < TINY);
-		ui.mark_paint(view.canvas);
+	let Some(view) = stage.profiler_views().find(|v| v.root == root) else {
+		return;
+	};
+	let width = size.w / z;
+	if width <= 0.0 || (width - view.width).abs() < 1.0 {
+		return;
 	}
+	view.width = width;
+	ui.toggle_class(view.root, "narrow", width < NARROW);
+	ui.toggle_class(view.root, "tiny", width < TINY);
+	ui.mark_paint(view.canvas);
 }
 
 /// Gives the focused profile block's search keyboard focus (⌘F); whether

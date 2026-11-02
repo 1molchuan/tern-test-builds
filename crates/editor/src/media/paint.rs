@@ -10,7 +10,7 @@ use std::{cell::RefCell, hash::Hasher, rc::Rc, sync::Arc};
 use rustc_hash::FxHasher;
 use stencil_color::{PremulRgba8, Rgba};
 use stencil_ui::{
-	ImageKey, PaintCx, Painter, VarColor,
+	ImageKey, PaintCx, Painted, VarColor,
 	gfx::{self, Radii, Rect, Sampling},
 };
 
@@ -59,18 +59,30 @@ pub struct Scene {
 /// The view's end of the painter.
 pub type Shared = Rc<RefCell<Scene>>;
 
-/// A painter drawing `scene`.
-pub fn painter(scene: &Shared) -> Painter {
-	let scene = Rc::clone(scene);
-	let tokens = RefCell::new(<[VarColor; 2]>::default());
-	Rc::new(move |cx: &mut PaintCx<'_>| {
-		let mut tokens = tokens.borrow_mut();
+/// The stage's painted content, drawing `scene` (clipped to its content box).
+pub struct StagePainted {
+	/// The view's scene.
+	scene:  Shared,
+	/// The hairline tokens.
+	tokens: [VarColor; 2],
+}
+
+impl StagePainted {
+	/// Painted content drawing `scene`.
+	pub fn new(scene: &Shared) -> Self {
+		Self { scene: Rc::clone(scene), tokens: Default::default() }
+	}
+}
+
+impl Painted for StagePainted {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let tokens = &mut self.tokens;
 		tokens[0].sync(cx.style, "--l1");
 		tokens[1].sync(cx.style, "--l2");
 		let lines =
 			Lines { l1: tokens[0].get(Rgba::TRANSPARENT), l2: tokens[1].get(Rgba::TRANSPARENT) };
-		paint(&scene.borrow(), lines, cx);
-	})
+		paint(&self.scene.borrow(), lines, cx);
+	}
 }
 
 /// The hairline tokens the checkerboard and pixel grid are drawn in.

@@ -44,7 +44,8 @@ use stencil_git::{
 use stencil_kit::{MenuItem, Theme};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, InlineStyle, Items, Key, NodeId, PaintCx, PointerButton, ScrollBehavior, Tag,
+	Event, EventKind, InlineStyle, Items, Key, NodeId, PaintCx, Painted, PointerButton,
+	ScrollBehavior, Tag,
 	css::{Length, Property as P, TransformFn},
 	gfx, ui,
 };
@@ -1096,8 +1097,7 @@ fn refresh(app: &mut Tern, id: u64) {
 	let Some(rows) = graph(&app.stage, id).map(|g| g.rows) else {
 		return;
 	};
-	// Rows are `ROW_H` px at the graph's zoom; the stride is window px.
-	let stride = ROW_H * app.ui.current_zoom(rows);
+	// Rows are `ROW_H` px at the graph's zoom.
 	let Some(snap) = super::repo(app, id).map(|r| Rc::clone(&r.snap)) else {
 		app.ui.set_uniform_items(rows, 0, stride);
 		return;
@@ -1233,7 +1233,7 @@ fn fill_wip(app: &mut Tern, id: u64, slot: Slot, wip: &Wip, links: Vec<Dashed>) 
 		dashed:   links,
 		refs:     false,
 	};
-	set_painter(app, id, slot.lanes, paint);
+	set_lanes(app, id, slot.lanes, paint);
 	let ui = &mut app.ui;
 	match &wip.linked {
 		None => {
@@ -1316,7 +1316,7 @@ fn fill_commit(
 		dashed:   links,
 		refs:     !chips.is_empty(),
 	};
-	set_painter(app, id, slot.lanes, paint);
+	set_lanes(app, id, slot.lanes, paint);
 	if avatar {
 		let av =
 			avatar::mount(app, slot.lanes, &commit.author, &commit.email, &format!("kg-av l{color}"));
@@ -1851,14 +1851,28 @@ fn lane_x(lane: u16) -> f32 {
 
 /// Installs a lane painter drawing `paint` on `cell` of git block `id`'s
 /// graph.
-fn set_painter(app: &mut Tern, id: u64, cell: NodeId, paint: RowPaint) {
+fn set_lanes(app: &mut Tern, id: u64, cell: NodeId, paint: RowPaint) {
 	let Some(dark) = graph(&app.stage, id).map(|g| Rc::clone(&g.dark)) else {
 		return;
 	};
-	app.ui.set_painter(
-		cell,
-		Some(Rc::new(move |cx: &mut PaintCx<'_>| paint_row(cx, &paint, dark.get()))),
-	);
+	app.ui.set_painted(cell, Lanes { paint, dark });
+}
+
+/// A row's lanes, in the graph's shared theme.
+struct Lanes {
+	paint: RowPaint,
+	dark:  Rc<Cell<bool>>,
+}
+
+impl Painted for Lanes {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		paint_row(cx, &self.paint, self.dark.get());
+	}
+
+	/// Bands overlap the neighboring rows by half a pixel.
+	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+		None
+	}
 }
 
 /// The y of height `y` in a row band starting at `top`, at zoom `z` (edges

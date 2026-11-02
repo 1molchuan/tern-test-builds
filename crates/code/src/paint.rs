@@ -30,7 +30,7 @@ use smallvec::SmallVec;
 use stencil_highlight::Token;
 use stencil_kit::caret::{self, CaretShape};
 use stencil_ui::{
-	ComputedStyle, PaintCx, Painter, VarColor,
+	ComputedStyle, PaintCx, Painted, VarColor,
 	color::Rgba,
 	css::{Property, Value},
 	gfx,
@@ -628,9 +628,18 @@ struct Cache {
 	buckets:  [Vec<gfx::GlyphInstance>; ink::COUNT],
 }
 
-/// A painter drawing `frame`.
-pub fn painter(frame: Rc<RefCell<Frame>>) -> Painter {
-	Rc::new(move |cx: &mut PaintCx<'_>| paint(&mut frame.borrow_mut(), cx))
+/// Painted content drawing a shared `frame` (the view's text node, or a
+/// mirror of it).
+pub struct TextPainted(pub Rc<RefCell<Frame>>);
+
+impl Painted for TextPainted {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		paint(&mut self.0.borrow_mut(), cx);
+	}
+
+	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+		None
+	}
 }
 
 /// Brings the base text style up to date (font family or size changed):

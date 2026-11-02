@@ -357,7 +357,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ScreenBlock) -> S
 	ui.add_class(mode.root, "mode-seg");
 	ui.set_attr(mode.root, "aria-label", "Size");
 	let scene = Rc::new(RefCell::new(Scene { actual: block.actual, ..Scene::default() }));
-	ui.set_painter(r.canvas, Some(paint::painter(Rc::clone(&scene))));
+	ui.set_painted(r.canvas, paint::Canvas(Rc::clone(&scene)));
 	ScreenView {
 		id,
 		root: r.root,

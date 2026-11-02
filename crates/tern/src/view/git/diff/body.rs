@@ -167,48 +167,46 @@ struct Slot {
 #[derive(Default)]
 pub struct Body {
 	/// What the rows were built from.
-	key:      Option<BodyKey>,
+	key:     Option<BodyKey>,
 	/// Visual rows.
-	layout:   Layout,
+	layout:  Layout,
 	/// The diff shown.
-	doc:      Option<Rc<DiffDoc>>,
+	doc:     Option<Rc<DiffDoc>>,
 	/// The new side of the streaming diff shown (provisional file view).
-	stream:   Option<Lines>,
+	stream:  Option<Lines>,
 	/// Background highlighting of what is shown.
-	hl:       Option<Hl>,
+	hl:      Option<Hl>,
 	/// Whole file: the column header's line and change count.
-	file_ct:  Option<NodeId>,
+	file_ct: Option<NodeId>,
 	/// Mounted rows.
-	slots:    Vec<Slot>,
+	slots:   Vec<Slot>,
 	/// Bumped by every rebuild: rows built before it rebuild.
-	epoch:    u64,
+	epoch:   u64,
 	/// Row height (px).
-	rh:       f32,
+	rh:      f32,
 	/// Glyph advance (px).
-	cw:       f32,
+	cw:      f32,
 	/// The text size over the default (`--tn-zoom`, which the rows' paddings,
 	/// markers and hunk buttons multiply in the sheet): the constants
 	/// mirroring them scale by it.
-	pad:      f32,
+	pad:     f32,
 	/// Sideways offset of the text (px).
-	kx:       f32,
+	kx:      f32,
 	/// Longest line (bytes).
-	wide:     usize,
+	wide:    usize,
 	/// A gutter drag: its anchor diff row and the row last reached.
-	drag:     Option<(usize, usize)>,
+	drag:    Option<(usize, usize)>,
 	/// Word wrap: characters per visual row (0: no wrap).
-	cols:     usize,
+	cols:    usize,
 	/// Word wrap: each visual row's segment of its line.
-	seg:      Vec<u32>,
-	/// The minimap's data.
-	pub mini: Rc<std::cell::RefCell<minimap::Mini>>,
+	seg:     Vec<u32>,
 	/// The unchanged lines revealed around the hunks, and for which file.
-	fold:     Fold,
+	fold:    Fold,
 	/// The diff's whole sides (old, new) once they agree with it: the text
 	/// of revealed context.
-	sides:    Option<[Lines; 2]>,
+	sides:   Option<[Lines; 2]>,
 	/// The diff's unchanged regions (none without `sides`).
-	regions:  Vec<Region>,
+	regions: Vec<Region>,
 }
 
 /// Expanded context: the lines revealed around one file's hunks.
@@ -358,11 +356,10 @@ pub fn reset(app: &mut Tern, id: u64) {
 	b.slots.clear();
 	ui.clear_items(n.space);
 	ui.clear_children(n.space);
-	*b = Body { mini: Rc::clone(&b.mini), ..Body::default() };
-	b.mini.borrow_mut().clear();
+	*b = Body::default();
 	ui.clear_children(n.state);
 	ui.clear_children(n.cols);
-	ui.mark_paint(n.mini);
+	ui.update_painted(n.mini, minimap::Mini::clear);
 }
 
 /// What block `id`'s open file's body shows.
@@ -1052,16 +1049,13 @@ pub fn scrolled(app: &mut Tern, id: u64) {
 	let Some(diff) = surface(app, id) else {
 		return;
 	};
-	let (scroll, mini, rh) = (diff.n.scroll, diff.n.mini, diff.body.rh);
+	let (scroll, rh) = (diff.n.scroll, diff.body.rh);
 	if rh <= 0.0 {
 		return;
 	}
 	let h = app.ui.rect(scroll).h;
 	let top = app.ui.node(scroll).scroll[1];
-	if let Some(diff) = surface(app, id) {
-		diff.body.mini.borrow_mut().view = (top / rh, h / rh);
-	}
-	app.ui.mark_paint(mini);
+	minimap::view(app, id, (top / rh, h / rh));
 }
 
 /// Re-wraps block `id`'s rows when the scroller's width changed.

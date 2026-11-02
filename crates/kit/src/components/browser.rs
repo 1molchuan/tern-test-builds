@@ -123,7 +123,7 @@ use std::fmt::Write as _;
 use serde_json::Value as Json;
 use stencil_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, HasUi, Key, NodeId, PaintCx, Painter, PointerButton, ScrollPhase,
+	Component, Event, EventKind, HasUi, Key, NodeId, PaintCx, Painted, PointerButton, ScrollPhase,
 	SwipeDirection, SwipeKind, Ui,
 	css::{Length, Property as P},
 	gfx, ui,
@@ -726,7 +726,7 @@ impl BrowserView {
 			page,
 		};
 		ui.set_native_hole(view.list, true);
-		ui.set_painter(view.snap, Some(still_painter(view.page_el)));
+		ui.set_painted(view.snap, Still(view.page_el));
 		// Captured: the toolbar's buttons keep their presses from bubbling.
 		ui.on_capture(view.root, EventKind::PointerDown, move |app: &mut A, ev| {
 			side_button(app, id, ev);
@@ -1083,9 +1083,16 @@ impl BrowserView {
 /// while the view is frozen or covered, or a still stands in for it:
 /// anchored at the top-left, scaled to cover the box (the page area clips
 /// it).
-fn still_painter(page: NodeId) -> Painter {
-	Rc::new(move |cx: &mut PaintCx<'_>| {
-		let Some(slot) = cx.doc.web_slot(page) else {
+struct Still(NodeId);
+
+impl Painted for Still {
+	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+		// Covering scales the still past the box.
+		None
+	}
+
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let Some(slot) = cx.doc.web_slot(self.0) else {
 			return;
 		};
 		let Some((key, [w, h])) = slot.still.filter(|_| slot.frozen || slot.stand_in) else {

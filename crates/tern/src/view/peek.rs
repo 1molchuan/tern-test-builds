@@ -1006,7 +1006,7 @@ pub fn paint_tab(app: &mut Tern, tab: u64) {
 	let painter = thumbs.painter(tab);
 	for card in peek.cards.iter().filter(|c| c.tab == tab) {
 		ui.toggle_class(card.placeholder, "off", painter.is_some());
-		ui.set_painter(card.thumb, painter.clone());
+		show_thumb(ui, card.thumb, painter.clone());
 	}
 	for block in peek.blocks.iter().filter(|b| b.tab == tab) {
 		paint_block(ui, thumbs, block);
@@ -1017,7 +1017,15 @@ pub fn paint_tab(app: &mut Tern, tab: u64) {
 fn paint_block(ui: &mut stencil_ui::Ui<Tern>, thumbs: &thumbs::Thumbs, block: &Block) {
 	let painter = thumbs.pane_painter(block.tab, block.pane);
 	ui.toggle_class(block.placeholder, "off", painter.is_some());
-	ui.set_painter(block.thumb, painter);
+	show_thumb(ui, block.thumb, painter);
+}
+
+/// Installs `thumb` on `node`, or clears it.
+fn show_thumb(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, thumb: Option<thumbs::Thumb>) {
+	match thumb {
+		Some(thumb) => ui.set_painted(node, thumb),
+		None => ui.clear_painted(node),
+	}
 }
 
 /// Scenario readiness: current-geometry images for visible cards only.
@@ -1609,7 +1617,7 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 	let painter = app.thumbs.painter(card.tab);
 	app.ui
 		.toggle_class(card.placeholder, "off", painter.is_some());
-	app.ui.set_painter(card.thumb, painter);
+	show_thumb(&mut app.ui, card.thumb, painter);
 	card.key = Some(key);
 }
 

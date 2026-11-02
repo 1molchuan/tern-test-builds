@@ -9,7 +9,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use stencil_kit::scrollbar;
-use stencil_ui::{PaintCx, Painter, VarColor, color::Rgba, gfx};
+use stencil_ui::{PaintCx, Painted, VarColor, color::Rgba, gfx};
 
 /// Most ticks drawn (one per track pixel at most).
 pub const TICKS: usize = 2_048;
@@ -80,10 +80,12 @@ impl BarFrame {
 	}
 }
 
-/// A painter drawing `frame` in the bar element's content box.
-pub fn painter(frame: Rc<RefCell<BarFrame>>) -> Painter {
-	Rc::new(move |cx: &mut PaintCx<'_>| {
-		let mut f = frame.borrow_mut();
+/// Painted content drawing a shared `frame` in the bar element's content box.
+pub struct BarPainted(pub Rc<RefCell<BarFrame>>);
+
+impl Painted for BarPainted {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let mut f = self.0.borrow_mut();
 		let track = cx.content;
 		f.colors[0].sync(cx.style, "--ed-thumb");
 		f.colors[1].sync(cx.style, "--ed-tick");
@@ -107,5 +109,5 @@ pub fn painter(frame: Rc<RefCell<BarFrame>>) -> Painter {
 			cx.scene
 				.fill(rect, gfx::Radii::all(track.w * 0.5), &gfx::Paint::Solid(thumb));
 		}
-	})
+	}
 }

@@ -2,6 +2,7 @@
 //! pairs a document with an app's event handlers.
 
 use std::{
+	any::{Any, TypeId},
 	borrow::Cow,
 	ops::{Deref, DerefMut, Index, IndexMut},
 	rc::Rc,
@@ -12,8 +13,7 @@ use slotmap::SlotMap;
 use smallvec::SmallVec;
 
 use crate::{
-	Atom, Event, EventKind, InlineStyle, Painter, a11y, anim, css, gfx, input, layout, paint, style,
-	text,
+	Atom, Event, EventKind, InlineStyle, a11y, anim, css, gfx, input, layout, paint, style, text,
 };
 
 slotmap::new_key_type! {
@@ -570,14 +570,13 @@ pub struct Node {
 	pub(crate) dirty:      Dirty,
 	/// Scroll offset `[left, top]` in CSS px (scroll containers only).
 	pub scroll:            [f32; 2],
-	/// Custom content painter (icons, diagrams, strokes), drawn in the content
-	/// box above the background and borders and below children.
-	pub painter:           Option<Painter>,
-	/// Natural size of replaced content (`svg`, `img`, painters), used when CSS
-	/// leaves the size `auto`.
+	/// Natural size of replaced content (`svg`, `img`, painted content), used
+	/// when CSS leaves the size `auto`.
 	pub intrinsic:         Option<[f32; 2]>,
-	/// The leaf measure sizing it ([`Document::set_measure`]).
-	pub(crate) measure:    Option<crate::layout::MeasureId>,
+	/// App-drawn content (icons, diagrams, a terminal grid), drawn in the
+	/// content box above the background and borders and below children
+	/// ([`Document::set_painted`]).
+	pub(crate) painted:    Option<Rc<crate::painted::Slot>>,
 	/// Cascade output.
 	pub(crate) style:      style::NodeStyle,
 	/// Running transitions and animations.
@@ -608,9 +607,8 @@ impl Node {
 			element_state: ElementState::default(),
 			dirty: Dirty::STYLE | Dirty::LAYOUT | Dirty::PAINT | Dirty::CONTENT,
 			scroll: [0.0; 2],
-			painter: None,
 			intrinsic: None,
-			measure: None,
+			painted: None,
 			style: style::NodeStyle::default(),
 			anim: anim::NodeAnim::default(),
 			layout: layout::NodeLayout::default(),
@@ -633,6 +631,12 @@ impl Node {
 			NodeKind::Element(tag) => Some(tag),
 			NodeKind::Text(_) => None,
 		}
+	}
+
+	/// Whether it has [`crate::Painted`] content (inspectors and tests;
+	/// [`Document::painted`] reaches it typed).
+	pub const fn has_painted(&self) -> bool {
+		self.painted.is_some()
 	}
 
 	/// Whether this is a text node.
@@ -824,8 +828,8 @@ pub struct Document {
 	/// diagnostic; takes them with `flush_times`).
 	#[cfg(feature = "inspect")]
 	pub(crate) work_trace: Option<crate::WorkTrace>,
-	/// Screen transitions ([`crate::effect`]).
-	pub(crate) effect: crate::effect::EffectState,
+	/// Retained subtree captures ([`crate::snapshot`]).
+	pub(crate) snapshots: crate::snapshot::SnapshotState,
 	/// Screenshots ([`crate::screenshot`]).
 	pub(crate) screenshot: crate::screenshot::ScreenshotState,
 	/// Native view slots and holes ([`crate::native_view`]).
@@ -1451,12 +1455,6 @@ impl Document {
 		}
 	}
 
-	/// Installs (or clears) a custom content painter.
-	pub fn set_painter(&mut self, id: NodeId, painter: Option<Painter>) {
-		self.nodes[id].painter = painter;
-		self.mark_paint(id);
-	}
-
 	/// Sets the natural size of replaced content.
 	pub fn set_intrinsic(&mut self, id: NodeId, size: Option<[f32; 2]>) {
 		if self.nodes[id].intrinsic != size {
@@ -1743,6 +1741,7 @@ impl<A: 'static> Ui<A> {
 		if self.doc.a11y.set_listeners(id, kinds) {
 			self.doc.changed(id);
 		}
+		self.doc.anim.motion.listen(kind);
 	}
 
 	/// Subscribes `handler` to `kind` events targeting `id` or a descendant,
@@ -1769,12 +1768,15 @@ impl<A: 'static> Ui<A> {
 			.or_default()
 			.push((kind, Rc::new(handler)));
 		*self.capturing.entry(kind).or_default() += 1;
+		self.doc.anim.motion.listen(kind);
 	}
 
 	/// Removes every handler of `kind` on `id`, capture-phase ones too.
 	pub fn off(&mut self, id: NodeId, kind: EventKind) {
 		if let Some(list) = self.handlers.get_mut(&id) {
+			let before = list.len();
 			list.retain(|(k, _)| *k != kind);
+			self.doc.anim.motion.unlisten(kind, before - list.len());
 			let kinds = a11y::Listeners::of(list.iter().map(|(k, _)| *k));
 			if self.doc.a11y.set_listeners(id, kinds) {
 				self.doc.changed(id);
@@ -1790,6 +1792,7 @@ impl<A: 'static> Ui<A> {
 
 	/// Takes `n` capture-phase handlers of `kind` off the count.
 	fn uncount(&mut self, kind: EventKind, n: usize) {
+		self.doc.anim.motion.unlisten(kind, n);
 		if let Some(count) = self.capturing.get_mut(&kind) {
 			*count -= n;
 			if *count == 0 {
@@ -1848,7 +1851,11 @@ impl<A: 'static> Ui<A> {
 	pub fn remove(&mut self, id: NodeId) {
 		let mut stack = vec![id];
 		while let Some(node) = stack.pop() {
-			self.handlers.remove(&node);
+			if let Some(list) = self.handlers.remove(&node) {
+				for (kind, _) in list {
+					self.doc.anim.motion.unlisten(kind, 1);
+				}
+			}
 			self.items.remove(&node);
 			if let Some(list) = self.captures.remove(&node) {
 				for (kind, _) in list {

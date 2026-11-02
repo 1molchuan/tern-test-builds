@@ -12,7 +12,7 @@ use stencil_markdown::{Definitions, Options, RunKind, parse_mapped};
 use stencil_markdown_view::{Builder, Hooks, Images, Picture, Sink, TaskToggle};
 use stencil_ui::{
 	Component, HasUi, ImageKey, InputEvent, Key, Modifiers, NodeId, Tag, Ui,
-	gfx::{self, ImageData, ImageFormat},
+	gfx::{self, ImageData, ImageFormat, usvg},
 };
 
 /// Minimal app hosting the view.
@@ -164,7 +164,7 @@ fn images_hold_their_size_while_loading_and_fill_in_place() {
 	assert!(images.is_empty(), "shown images stop waiting");
 	assert!(!ui.has_class(img, "loading"));
 	assert_eq!(ui.children(img), [frame], "the frame stays in place");
-	assert!(ui.node(frame).painter.is_some(), "the frame paints the upload");
+	assert!(ui.node(frame).has_painted(), "the frame paints the upload");
 }
 
 #[test]
@@ -200,7 +200,7 @@ fn vector_images_fill_in_place_and_compare_by_shared_identity() {
 	assert!(images.is_empty());
 	assert_eq!(app.ui.children(img), [frame]);
 	assert_eq!(app.ui.node(frame).intrinsic, Some([240.0, 120.0]));
-	assert!(app.ui.node(frame).painter.is_some());
+	assert!(app.ui.node(frame).has_painted());
 	assert!(!app.ui.has_class(img, "loading"));
 }
 

@@ -23,7 +23,8 @@
 //! - `paint`: 200 custom-painted rows (rects and a glyph run each) in a scroll
 //!   container; a frame toggles a class on the container that changes only the
 //!   rows' background color, then builds the scene, so every row restyles and
-//!   its painter runs again.
+//!   those in view paint again (rows are [`stencil_ui::Painted`] content,
+//!   culled outside the scroller).
 //! - `scene`: the `paint` document; a frame marks every row for repaint
 //!   ([`Document::mark_paint`]) and builds the scene (painters run, no
 //!   restyle).
@@ -39,16 +40,9 @@
 //! frame counts. Output is one JSON object per scenario per line:
 //! `{"name","iters","median_ms","p90_ms","min_ms"}`.
 
-use std::{
-	cell::{Cell, RefCell},
-	fmt::Write as _,
-	hint::black_box,
-	path::Path,
-	rc::Rc,
-	time::Instant,
-};
+use std::{cell::Cell, fmt::Write as _, hint::black_box, path::Path, rc::Rc, time::Instant};
 
-use stencil_ui::{Document, NodeId, Painter, Tag, color::Rgba, gfx};
+use stencil_ui::{Document, NodeId, PaintCx, Painted, Tag, color::Rgba, gfx};
 
 /// Timed frames per scenario unless `--iters` says otherwise.
 const ITERS: usize = 50;
@@ -334,12 +328,15 @@ impl PaintedRows {
 		);
 		let body = doc.body();
 		let scroller = element(&mut doc, body, Tag::Div, "scroller");
-		let scratch = Rc::new(RefCell::new(Vec::<gfx::GlyphInstance>::with_capacity(RUN_GLYPHS)));
 		let painted = Rc::new(Cell::new(0u64));
 		let mut rows = Vec::with_capacity(PAINT_ROWS);
 		for i in 0..PAINT_ROWS {
 			let row = element(&mut doc, scroller, Tag::Div, "prow");
-			doc.set_painter(row, Some(row_painter(i, Rc::clone(&scratch), Rc::clone(&painted))));
+			doc.set_painted(row, PaintedRow {
+				seed:    (i * RUN_GLYPHS) as u64,
+				glyphs:  Vec::with_capacity(RUN_GLYPHS),
+				painted: Rc::clone(&painted),
+			});
 			rows.push(row);
 		}
 		doc.update(now(0));
@@ -357,16 +354,20 @@ impl PaintedRows {
 	}
 }
 
-/// Row `i`'s painter: a background bar, four marks and a glyph run, built in
-/// the shared `scratch` buffer, counting its runs in `painted`.
-fn row_painter(
-	i: usize,
-	scratch: Rc<RefCell<Vec<gfx::GlyphInstance>>>,
+/// A row's content: a background bar, four marks and a glyph run, built in
+/// its `glyphs` buffer, counting its paints in the bench's `painted`.
+struct PaintedRow {
+	/// The first glyph key of its run.
+	seed:    u64,
+	/// The run, rebuilt each paint.
+	glyphs:  Vec<gfx::GlyphInstance>,
+	/// Paints of every row since the bench last reset it.
 	painted: Rc<Cell<u64>>,
-) -> Painter {
-	let seed = (i * RUN_GLYPHS) as u64;
-	Rc::new(move |cx| {
-		painted.set(painted.get() + 1);
+}
+
+impl Painted for PaintedRow {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		self.painted.set(self.painted.get() + 1);
 		let c = cx.content;
 		let bar = gfx::Paint::Solid(Rgba::new(0.85, 0.87, 0.92, 1.0));
 		let mark = gfx::Paint::Solid(Rgba::new(0.23, 0.42, 1.0, 1.0));
@@ -380,12 +381,11 @@ fn row_painter(
 			cx.scene
 				.fill(gfx::Rect::new(x, c.y + 7.0, 10.0, 10.0), gfx::Radii::ZERO, &mark);
 		}
-		let mut glyphs = scratch.borrow_mut();
-		glyphs.clear();
+		self.glyphs.clear();
 		let baseline = c.y + 17.0;
 		for g in 0..RUN_GLYPHS {
-			glyphs.push(gfx::GlyphInstance {
-				key: gfx::GlyphKey(seed + g as u64),
+			self.glyphs.push(gfx::GlyphInstance {
+				key: gfx::GlyphKey(self.seed + g as u64),
 				x:   c.x + 72.0 + g as f32 * 7.5,
 				y:   baseline,
 			});

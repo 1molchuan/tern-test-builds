@@ -14,7 +14,7 @@ use std::{cell::RefCell, rc::Rc};
 use rustc_hash::FxHashMap;
 use stencil_git::{avatars, repos::Repos};
 use stencil_ui::{
-	ImageKey, NodeId, PaintCx, Tag, Ui,
+	ImageKey, NodeId, PaintCx, Painted, Tag, Ui,
 	css::Property as P,
 	gfx::{self, ImageData, ImageFormat},
 };
@@ -87,23 +87,7 @@ pub fn mount(app: &mut Tern, parent: NodeId, name: &str, email: &str, class: &st
 		&stencil_kit::avatar_background(if key.is_empty() { name } else { &key }),
 	);
 	ui.append_text(root, &stencil_kit::initials(name));
-	let images = Rc::clone(&avatars.images);
-	let painted = key.clone();
-	ui.set_painter(
-		root,
-		Some(Rc::new(move |cx: &mut PaintCx<'_>| {
-			let Some(key) = images.borrow().get(&painted).copied() else {
-				return;
-			};
-			let Some(image) = cx.image(key) else {
-				return;
-			};
-			let size = cx.content.w.min(cx.content.h);
-			let rect = gfx::Rect { x: cx.content.x, y: cx.content.y, w: size, h: size };
-			cx.scene
-				.image(rect, gfx::Radii::all(size / 2.0), image, 1.0, gfx::Sampling::Linear);
-		})),
-	);
+	ui.set_painted(root, Disc { images: Rc::clone(&avatars.images), email: key.clone() });
 	if avatars.images.borrow().contains_key(&key) {
 		ui.add_class(root, "has-img");
 	}
@@ -115,6 +99,27 @@ pub fn mount(app: &mut Tern, parent: NodeId, name: &str, email: &str, class: &st
 	}
 	nodes.push(root);
 	root
+}
+
+/// One disc's picture, once uploaded.
+struct Disc {
+	images: Images,
+	email:  String,
+}
+
+impl Painted for Disc {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let Some(key) = self.images.borrow().get(&self.email).copied() else {
+			return;
+		};
+		let Some(image) = cx.image(key) else {
+			return;
+		};
+		let size = cx.content.w.min(cx.content.h);
+		let rect = gfx::Rect { x: cx.content.x, y: cx.content.y, w: size, h: size };
+		cx.scene
+			.image(rect, gfx::Radii::all(size / 2.0), image, 1.0, gfx::Sampling::Linear);
+	}
 }
 
 /// Points the pictures at the host of the repository the Files tabs follow

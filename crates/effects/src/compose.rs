@@ -12,7 +12,7 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use stencil_color::Rgba;
-use stencil_ui::{Document, NodeId, PaintCx, gfx};
+use stencil_ui::{Document, NodeId, PaintCx, Painted, gfx};
 
 use crate::gpu;
 
@@ -116,8 +116,7 @@ impl EffectController {
 			shapes: [None, None],
 			perimeter,
 		}));
-		let paint = state.clone();
-		doc.set_painter(node, Some(Rc::new(move |cx| paint.borrow_mut().paint(cx))));
+		doc.set_painted(node, EffectPainted(state.clone()));
 		let timeline = Rc::downgrade(&state);
 		doc.set_painter_timeline(
 			node,
@@ -181,6 +180,20 @@ impl EffectController {
 	/// Whether the current finite transition still needs document frames.
 	pub fn is_active(&self, doc: &Document) -> bool {
 		doc.contains(self.node) && self.state.borrow().active(doc.now, doc.reduced_motion)
+	}
+}
+
+/// The node's end of an effect: its controller's state, painted wherever the
+/// effect reaches (never culled).
+struct EffectPainted(Rc<RefCell<State>>);
+
+impl Painted for EffectPainted {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		self.0.borrow_mut().paint(cx);
+	}
+
+	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+		None
 	}
 }
 

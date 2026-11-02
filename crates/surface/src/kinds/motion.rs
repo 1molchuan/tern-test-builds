@@ -35,13 +35,12 @@
 use std::{
 	cell::Cell,
 	hash::{Hash, Hasher},
-	rc::Rc,
 };
 
 use rustc_hash::FxHasher;
 use stencil_term::{Document, Kind, Node};
 use stencil_ui::{
-	HasUi, NodeId, PaintCx, Painter, Retention, Tag, Ui,
+	HasUi, NodeId, PaintCx, Painted, Retention, Tag, Ui,
 	css::{Length, Property},
 	gfx,
 };
@@ -270,9 +269,7 @@ fn mark<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
 	ui.add_class(mark, "sf-spindle");
 	ui.set_attr(mark, "aria-hidden", "true");
 	let start = ui.frame_policy().beat_floor(ui.now);
-	let spindle = Spindle { start: Cell::new(Some(start)), placed: Cell::new(None) };
-	let painter: Painter = Rc::new(move |cx: &mut PaintCx<'_>| paint_spindle(&spindle, cx));
-	ui.set_painter(mark, Some(painter));
+	ui.set_painted(mark, Spindle { start: Cell::new(Some(start)), placed: Cell::new(None) });
 	ui.append(el, mark);
 	// Its repaint every loop frame records it alone.
 	ui.set_retention(mark, Retention::FRAGMENT);
@@ -284,6 +281,17 @@ struct Spindle {
 	start:  Cell<Option<f64>>,
 	/// Where the running mark last painted.
 	placed: Cell<Option<Placed>>,
+}
+
+impl Painted for Spindle {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		paint_spindle(self, cx);
+	}
+
+	/// Never culled: its antialiasing margin may reach past the box.
+	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+		None
+	}
 }
 
 /// Where a running mark last painted, and the sub-pixel phase its frames

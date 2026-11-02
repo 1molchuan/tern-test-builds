@@ -1,10 +1,12 @@
 //! Preset thumbnails: the idle cat wearing each preset, recorded once per
 //! look into a canvas the renderer keeps, drawn with its sticker outline.
 
-use std::{collections::HashMap, rc::Rc, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
-use glam::Mat4;
-use stencil_ui::{PaintCx, Painter, gfx::Rect};
+use stencil_ui::{
+	PaintCx, Painted,
+	gfx::{Rect, glam::Mat4},
+};
 
 use crate::{
 	pattern::PatternPreset,
@@ -16,10 +18,13 @@ const PAD: f32 = 4.0;
 /// The cat's longer side as recorded, logical px: the box less its padding.
 const SIDE: f32 = 52.0 - 2.0 * PAD;
 
-/// A painter drawing `frame` aspect-fit inside its node, inset by the box
-/// padding, with its outline.
-pub fn painter(frame: Arc<Frame>) -> Painter {
-	Rc::new(move |cx: &mut PaintCx<'_>| {
+/// A thumbnail node's content: its frame aspect-fit inside the node, inset
+/// by the box padding, with its outline.
+pub struct Thumb(pub Arc<Frame>);
+
+impl Painted for Thumb {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let frame = &self.0;
 		let area = cx.content;
 		let (w, h) = (area.w - 2.0 * PAD, area.h - 2.0 * PAD);
 		let [fw, fh] = frame.size();
@@ -31,7 +36,7 @@ pub fn painter(frame: Arc<Frame>) -> Painter {
 		let rect =
 			Rect { x: area.x + PAD + (w - iw) / 2.0, y: area.y + PAD + (h - ih) / 2.0, w: iw, h: ih };
 		frame.draw(cx.scene, rect, Mat4::IDENTITY);
-	})
+	}
 }
 
 /// Records and keeps thumbnails by look.

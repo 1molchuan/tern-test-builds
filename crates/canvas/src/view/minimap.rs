@@ -24,7 +24,7 @@ use std::rc::Rc;
 use glam::{Affine2, DVec2, Mat4, Vec2, Vec3};
 use rustc_hash::FxHashSet;
 use stencil_gfx as gfx;
-use stencil_ui::{Event, EventKind, NodeId, PaintCx, Painter, Ui, VarColor};
+use stencil_ui::{Event, EventKind, NodeId, PaintCx, Painted, Ui, VarColor};
 
 use super::{CanvasEvent, CanvasHost, Inner, chrome, inner_of, input, settle};
 use crate::{doc::Doc, editor::Button, geom::Rect, model::Id};
@@ -172,16 +172,14 @@ impl Boxes {
 				at.y as f32,
 				(b.w + 2.0 * grow.x) as f32,
 				(b.h + 2.0 * grow.y) as f32,
-			) else {
-				continue;
-			};
+			);
 			let selected = !chosen.is_empty()
 				&& std::iter::successors(Some(id), |&s| doc.parent(s)).any(|s| chosen.contains(&s));
 			let path = if selected { &mut picked } else { &mut rest };
 			path.push_rect(rect);
 		}
-		self.rest = rest.finish().map(gfx::Path::new);
-		self.picked = picked.finish().map(gfx::Path::new);
+		self.rest = rest.finish();
+		self.picked = picked.finish();
 		true
 	}
 }
@@ -222,10 +220,13 @@ pub(super) struct Panel {
 	pub(super) toggle: NodeId,
 }
 
-/// Draws the panel's content: the boxes, then the view's rectangle.
-fn painter(inner: Rc<Inner>) -> Painter {
-	Rc::new(move |cx: &mut PaintCx<'_>| {
-		let mut guard = inner.state.borrow_mut();
+/// The panel's content: the boxes, then the view's rectangle, from the
+/// view's shared state.
+struct Minimap(Rc<Inner>);
+
+impl Painted for Minimap {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let mut guard = self.0.state.borrow_mut();
 		let st = &mut *guard;
 		let content = cx.content;
 		if content.is_empty() {
@@ -275,7 +276,7 @@ fn painter(inner: Rc<Inner>) -> Painter {
 		cx.scene.fill(frame, radii, &gfx::Paint::Solid(fill));
 		cx.scene.ring(frame, radii, 1.0, &gfx::Paint::Solid(edge));
 		cx.scene.pop_clip();
-	})
+	}
 }
 
 /// Gives the panel its painter and input (after the view's state exists).
@@ -284,7 +285,7 @@ pub(super) fn wire<A: CanvasHost>(ui: &mut Ui<A>, inner: &Rc<Inner>) {
 		return;
 	};
 	let node = chrome.minimap.root;
-	ui.set_painter(node, Some(painter(Rc::clone(inner))));
+	ui.set_painted(node, Minimap(Rc::clone(inner)));
 	let key = inner.key;
 	for kind in [
 		EventKind::PointerDown,

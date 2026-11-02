@@ -995,33 +995,29 @@ fn set_size_and_one_based_position_map_to_accesskit() {
 }
 
 /// Text an element paints itself: its text and generation.
-struct Painted(std::cell::RefCell<(String, u64)>);
+struct Shown(String, u64);
 
-impl super::AccessibleContent for Painted {
-	fn text(&self, _: &crate::Document) -> AccessibleText {
-		AccessibleText {
-			text: self.0.borrow().0.clone(),
-			selection: (2, 2),
-			..AccessibleText::default()
-		}
+impl crate::Painted for Shown {
+	fn paint(&mut self, _: &mut crate::PaintCx<'_>) {}
+
+	fn accessible_generation(&self) -> Option<u64> {
+		Some(self.1)
 	}
 
-	fn generation(&self) -> u64 {
-		self.0.borrow().1
+	fn accessible_text(&self, _: &crate::Document, _: NodeId) -> AccessibleText {
+		AccessibleText { text: self.0.clone(), selection: (2, 2), ..AccessibleText::default() }
 	}
 }
 
 /// Painted text is a read-only text area with a run per line, read again
 /// only once its generation changes.
 #[test]
-fn accessible_content_exposes_painted_text_by_generation() {
+fn painted_content_exposes_its_text_by_generation() {
 	let mut app = app();
 	let body = app.ui.body();
 	let grid = el(&mut app, body, Tag::Div, &[("aria-label", "Terminal")]);
 	app.ui.set_style(grid, "height:40px");
-	let painted = std::rc::Rc::new(Painted(std::cell::RefCell::new(("$ ls\nsrc".to_owned(), 1))));
-	let content: std::rc::Rc<dyn super::AccessibleContent> = painted.clone();
-	app.ui.set_accessible_content(grid, Some(content));
+	app.ui.set_painted(grid, Shown("$ ls\nsrc".to_owned(), 1));
 	let mut platform = Platform::new(&mut app);
 	let tree = app.ui.accessibility_tree(Some("Test"));
 	let shown = node(&tree, grid);
@@ -1030,16 +1026,16 @@ fn accessible_content_exposes_painted_text_by_generation() {
 	assert_eq!(shown.value(), Some("$ ls\nsrc"));
 	assert_eq!(shown.children().len(), 2, "a run per line");
 
-	painted.0.borrow_mut().0 = "$ ls\nsrc\n$ ".to_owned();
+	app.ui.painted_mut::<Shown>(grid).expect("shown").0 = "$ ls\nsrc\n$ ".to_owned();
 	app.ui.update(0.0);
 	assert!(app.ui.accessibility_update(Some("Test"), false).is_none(), "same generation: not read");
-	painted.0.borrow_mut().1 = 2;
+	app.ui.painted_mut::<Shown>(grid).expect("shown").1 = 2;
 	assert!(platform.sync(&mut app, "new generation") > 0);
 	let tree = app.ui.accessibility_tree(Some("Test"));
 	assert_eq!(node(&tree, grid).value(), Some("$ ls\nsrc\n$ "));
 	assert_eq!(node(&tree, grid).children().len(), 3);
 
-	app.ui.set_accessible_content(grid, None);
+	app.ui.clear_painted(grid);
 	platform.sync(&mut app, "content dropped");
 	let tree = app.ui.accessibility_tree(Some("Test"));
 	assert_ne!(find(&tree, grid).map(Node::role), Some(Role::MultilineTextInput));

@@ -10,7 +10,7 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 use rustc_hash::FxHashMap;
 use stencil_color::{Rgb8, Rgba8};
 use stencil_ui::{
-	Handle, NodeId, PaintCx, Tag, Ui,
+	Handle, NodeId, PaintCx, Painted, Tag, Ui,
 	css::{Property, Value},
 	gfx,
 };
@@ -63,7 +63,20 @@ impl IconHandle {
 				.set(Property::Width, w)
 				.set(Property::Height, h);
 		}
-		ui.set_painter(root, Some(Rc::new(move |cx: &mut PaintCx<'_>| paint(icon, cx))));
+		ui.set_painted(root, IconPainted(icon));
+	}
+}
+
+/// An icon's painted content; never culled, as strokes reach past the box.
+struct IconPainted(AnyIcon);
+
+impl Painted for IconPainted {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		paint(self.0, cx);
+	}
+
+	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+		None
 	}
 }
 

@@ -197,9 +197,8 @@ impl Pet {
 		stencil_kit::install(&mut ui, &stencil_theme_geist::GEIST);
 		stencil_kit::add_sheets(&mut ui, &[SHEET]);
 		let chrome = Chrome::mount(&mut ui);
-		let paint: PaintCell = Rc::new(RefCell::new(PaintFrame::default()));
-		ui.set_painter(chrome.cat_canvas, Some(paint::cat_painter(Rc::clone(&paint))));
-		ui.set_painter(chrome.badge_canvas, Some(paint::badge_painter(Rc::clone(&paint))));
+		ui.set_painted(chrome.cat_canvas, CatPaint::default());
+		ui.set_painted(chrome.badge_canvas, BadgePaint::default());
 		Self::install_input(&mut ui);
 
 		// The coat names its preset when it matches one (Swift's launch).
@@ -453,15 +452,21 @@ impl Pet {
 				kind:  s.reaction_badge,
 				phase: s.reaction_badge_phase as f32,
 				cat:   rect4(cat),
-			}),
-		};
-		let (cat_changed, badge_changed) = {
-			let current = self.paint.borrow();
-			(current.cat != next.cat || current.effects != next.effects, current.badge != next.badge)
-		};
-		if cat_changed || badge_changed {
-			*self.paint.borrow_mut() = next;
-		}
+			}));
+		let cat_changed = self
+			.ui
+			.painted_mut::<CatPaint>(self.chrome.cat_canvas)
+			.is_some_and(|mut current| {
+				let changed = *current != next_cat;
+				if changed {
+					*current = next_cat;
+				}
+				changed
+			});
+		let badge_changed = self
+			.ui
+			.painted_mut::<BadgePaint>(self.chrome.badge_canvas)
+			.is_some_and(|mut current| std::mem::replace(&mut *current, next_badge) != next_badge);
 		if cat_changed {
 			self.ui.mark_paint(self.chrome.cat_canvas);
 		}

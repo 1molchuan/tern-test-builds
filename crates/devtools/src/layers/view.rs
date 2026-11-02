@@ -9,7 +9,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use stencil_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, Key, NodeId, PaintCx, Painter, ScrollBlock, Tag, Ui, VarColor,
+	Event, EventKind, Key, NodeId, PaintCx, Painted, ScrollBlock, Tag, Ui, VarColor,
 	color::Rgba,
 	gfx::{Paint, Radii, Rect, Size},
 	ui,
@@ -99,7 +99,7 @@ impl Panel {
 			</div>
 		);
 		let map_data = Rc::new(RefCell::new(Map::default()));
-		ui.set_painter(r.map, Some(map_painter(Rc::clone(&map_data))));
+		ui.set_painted(r.map, MapPainted(Rc::clone(&map_data)));
 		ui.on(r.tree, EventKind::PointerLeave, |dt: &mut Front, _| hover(dt, None));
 		ui.on(r.tree, EventKind::KeyDown, |dt: &mut Front, ev| key(dt, ev));
 		Self {
@@ -312,11 +312,13 @@ fn key(dt: &mut Front, ev: &mut Event) {
 	ev.stop();
 }
 
-/// The minimap's painter: the viewport scaled into the element, every
-/// layer's outline, the hovered and selected ones filled.
-fn map_painter(data: Rc<RefCell<Map>>) -> Painter {
-	Rc::new(move |cx: &mut PaintCx<'_>| {
-		let mut map = data.borrow_mut();
+/// The minimap's painted content: the viewport scaled into the element,
+/// every layer's outline, the hovered and selected ones filled.
+struct MapPainted(Rc<RefCell<Map>>);
+
+impl Painted for MapPainted {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let mut map = self.0.borrow_mut();
 		let map = &mut *map;
 		for (color, var) in map
 			.colors
@@ -358,7 +360,7 @@ fn map_painter(data: Rc<RefCell<Map>>) -> Painter {
 			}
 		}
 		cx.scene.pop_clip();
-	})
+	}
 }
 
 /// `v` rounded to two decimals, without trailing zeros.

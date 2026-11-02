@@ -4,7 +4,7 @@
 
 #![allow(dead_code, reason = "each example uses part of the harness")]
 
-use std::{cell::RefCell, f64::consts::TAU, path::Path, rc::Rc, sync::Arc};
+use std::{cell::RefMut, f64::consts::TAU, path::Path, sync::Arc};
 
 use glam::DVec2;
 use stencil_canvas::{
@@ -19,7 +19,7 @@ use stencil_canvas::{
 	render::{Frame, Renderer},
 };
 use stencil_color::{Rgba, Rgba8};
-use stencil_ui::{Document, NodeId, Tag, gfx};
+use stencil_ui::{Document, NodeId, PaintCx, Painted, Tag, gfx};
 
 /// What the painter draws.
 pub struct State {
@@ -35,6 +35,19 @@ pub struct State {
 	pub dark:     bool,
 	/// A gesture is zooming.
 	pub moving:   bool,
+}
+
+impl Painted for State {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let frame = Frame {
+			doc:     &self.doc,
+			camera:  self.camera,
+			overlay: &self.overlay,
+			dark:    self.dark,
+			moving:  self.moving,
+		};
+		self.renderer.paint(cx, &frame);
+	}
 }
 
 /// CPU time of one frame, ms.
@@ -61,7 +74,6 @@ pub struct Harness {
 	pub renderer: gfx::Renderer,
 	pub ui:       Document,
 	pub node:     NodeId,
-	pub state:    Rc<RefCell<State>>,
 	pub size:     [f32; 2],
 	pub scale:    f32,
 	pub now:      f64,
@@ -95,30 +107,24 @@ impl Harness {
 		ui.add_class(node, "canvas");
 		let body = ui.body();
 		ui.append(body, node);
-		let state = Rc::new(RefCell::new(State {
+		ui.set_painted(node, State {
 			renderer: Renderer::new(),
 			doc,
 			camera: Camera::default(),
 			overlay: Overlay::default(),
 			dark: false,
 			moving: false,
-		}));
-		let painted = Rc::clone(&state);
-		ui.set_painter(
-			node,
-			Some(Rc::new(move |cx| {
-				let s = &mut *painted.borrow_mut();
-				let frame = Frame {
-					doc:     &s.doc,
-					camera:  s.camera,
-					overlay: &s.overlay,
-					dark:    s.dark,
-					moving:  s.moving,
-				};
-				s.renderer.paint(cx, &frame);
-			})),
-		);
-		Some(Self { gpu, renderer, ui, node, state, size: [width, height], scale, now: 0.0 })
+		});
+		Some(Self { gpu, renderer, ui, node, size: [width, height], scale, now: 0.0 })
+	}
+
+	/// What the canvas node draws, to read or change between frames (each
+	/// frame repaints it).
+	pub fn state(&self) -> RefMut<'_, State> {
+		self
+			.ui
+			.painted_mut::<State>(self.node)
+			.expect("the canvas node paints a State")
 	}
 
 	/// Device px of the frame.
@@ -128,7 +134,7 @@ impl Harness {
 
 	/// The page color behind the canvas.
 	fn clear(&self) -> Rgba {
-		self.state.borrow().renderer.theme().chrome.page
+		self.state().renderer.theme().chrome.page
 	}
 
 	/// Paints and renders one frame offscreen, `dt` ms after the last.
@@ -139,11 +145,11 @@ impl Harness {
 		self.ui.update(self.now);
 		let [w, h] = self.px();
 		let clear = self.clear();
-		let (scene, mut glyphs) = self.ui.frame(&self.gpu, &mut self.renderer);
+		let (scene, glyphs) = self.ui.frame(&self.gpu, &mut self.renderer);
 		let build = start.elapsed().as_secs_f64() * 1e3;
 		self
 			.renderer
-			.render_offscreen(&self.gpu, scene, &mut glyphs, w, h, self.scale, clear);
+			.render_offscreen(&self.gpu, scene, glyphs, w, h, self.scale, clear);
 		let t = self.renderer.frame_timings();
 		self.gpu.wait_idle();
 		Timing { build, plan: t.plan_ms + t.fragments_ms, encode: t.encode_ms }
@@ -154,7 +160,7 @@ impl Harness {
 	pub fn image(&mut self) -> gfx::Image {
 		for _ in 0..64 {
 			self.frame(16.0);
-			if !self.state.borrow().renderer.stats().refreshing {
+			if !self.state().renderer.stats().refreshing {
 				break;
 			}
 		}
@@ -163,10 +169,10 @@ impl Harness {
 		self.ui.update(self.now);
 		let [w, h] = self.px();
 		let clear = self.clear();
-		let (scene, mut glyphs) = self.ui.frame(&self.gpu, &mut self.renderer);
+		let (scene, glyphs) = self.ui.frame(&self.gpu, &mut self.renderer);
 		self
 			.renderer
-			.render_to_image(&self.gpu, scene, &mut glyphs, w, h, self.scale, clear)
+			.render_to_image(&self.gpu, scene, glyphs, w, h, self.scale, clear)
 	}
 }
 

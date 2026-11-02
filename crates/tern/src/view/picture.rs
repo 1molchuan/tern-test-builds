@@ -20,7 +20,7 @@ use flume::Receiver;
 use stencil_image::{Format, Limits, PixelRect, PremulBitmap};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_ui::gfx::{ImageData, ImageFormat};
-use stencil_ui::{ImageKey, NodeId, PaintCx, Ui, gfx};
+use stencil_ui::{ImageKey, NodeId, PaintCx, Painted, Ui, gfx};
 
 use super::{Tern, gate};
 
@@ -84,28 +84,32 @@ impl Picture {
 			return;
 		}
 		ui.add_class(node, "has-img");
-		let levels = Rc::clone(&self.levels);
-		ui.set_painter(
-			node,
-			Some(Rc::new(move |cx: &mut PaintCx<'_>| {
-				let size = cx.content.w.min(cx.content.h);
-				let device = size * cx.scale;
-				let Some(&(_, key)) = levels
-					.iter()
-					.rev()
-					.find(|&&(side, _)| side as f32 >= device)
-					.or_else(|| levels.first())
-				else {
-					return;
-				};
-				let Some(image) = cx.image(key) else {
-					return;
-				};
-				let rect = gfx::Rect { x: cx.content.x, y: cx.content.y, w: size, h: size };
-				cx.scene
-					.image(rect, gfx::Radii::all(size / 2.0), image, 1.0, gfx::Sampling::Linear);
-			})),
-		);
+		ui.set_painted(node, Avatar(Rc::clone(&self.levels)));
+	}
+}
+
+/// The picture on one avatar: the smallest level covering its device pixels.
+struct Avatar(Rc<[(u32, ImageKey)]>);
+
+impl Painted for Avatar {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let size = cx.content.w.min(cx.content.h);
+		let device = size * cx.scale;
+		let Some(&(_, key)) = self
+			.0
+			.iter()
+			.rev()
+			.find(|&&(side, _)| side as f32 >= device)
+			.or_else(|| self.0.first())
+		else {
+			return;
+		};
+		let Some(image) = cx.image(key) else {
+			return;
+		};
+		let rect = gfx::Rect { x: cx.content.x, y: cx.content.y, w: size, h: size };
+		cx.scene
+			.image(rect, gfx::Radii::all(size / 2.0), image, 1.0, gfx::Sampling::Linear);
 	}
 }
 

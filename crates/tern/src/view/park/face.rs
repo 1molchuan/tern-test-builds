@@ -28,11 +28,11 @@
 //! a terminal's rows at its left edge, omp's chat on the measure it
 //! centers in a wide pane.
 
-use std::{rc::Rc, sync::Arc};
+use std::sync::Arc;
 
 use stencil_termview::Grid;
 use stencil_ui::{
-	InlineStyle, NodeId, PaintCx, Painter, css::Property as P, gfx, snapshot::SnapshotError,
+	InlineStyle, NodeId, PaintCx, Painted, css::Property as P, gfx, snapshot::SnapshotError,
 };
 
 use super::{Parts, Tern, paint, pile};
@@ -61,12 +61,22 @@ impl Face {
 	/// The face's painter: the pane scaled to cover the card's face from
 	/// where its content starts, down to its caret's row (else from its
 	/// top).
-	pub fn painter(&self) -> Option<Painter> {
+	pub fn painter(&self) -> Option<Cover> {
 		let fragment = self.fragment.clone()?;
-		let (left, caret) = (self.left, self.caret);
-		Some(Rc::new(move |cx: &mut PaintCx<'_>| {
-			cover(&fragment, left, caret, cx.scene, cx.content);
-		}))
+		Some(Cover { fragment, left: self.left, caret: self.caret })
+	}
+}
+
+/// A face's recording covering a card's face ([`Face::painter`]).
+pub(super) struct Cover {
+	fragment: Arc<gfx::Fragment>,
+	left:     f32,
+	caret:    Option<f32>,
+}
+
+impl Painted for Cover {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		cover(&self.fragment, self.left, self.caret, cx.scene, cx.content);
 	}
 }
 

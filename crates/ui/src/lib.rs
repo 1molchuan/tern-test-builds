@@ -61,6 +61,12 @@
 //! state ([`Document::set_state`], [`Document::state`],
 //! [`Document::state_mut`]): read by their handlers per event, freed with the
 //! node, never touched by style, layout or paint.
+//!
+//! Content an app draws itself (a terminal grid, a canvas, an icon) is a
+//! node's [`Painted`] value ([`Document::set_painted`]): one object that
+//! paints, may size the node as a leaf, bounds its ink for culling and
+//! reports its text to assistive technologies, reached typed through
+//! [`Document::update_painted`] and [`Document::painted`].
 
 extern crate self as stencil_ui;
 
@@ -69,10 +75,11 @@ mod anchor;
 pub mod anim;
 mod atom;
 pub mod callbacks;
+pub mod clock;
 mod component;
-pub mod effect;
 pub mod extension;
 mod extents;
+mod font_metrics;
 mod frame;
 pub mod glyphs;
 mod host;
@@ -82,10 +89,11 @@ pub mod layout;
 mod memo;
 mod native_view;
 pub mod paint;
+mod painted;
 mod painter_animation;
+mod plugin;
 pub mod retention;
 pub mod screenshot;
-pub mod settle;
 pub mod snapshot;
 mod state;
 pub mod style;
@@ -96,12 +104,12 @@ mod wheel_scroll;
 pub use atom::Atom;
 pub use callbacks::{HasUi, TimerId, run_callbacks};
 pub use component::{Child, Component, Fragment, Handle, IntoChild};
-pub use effect::{Effect, FilterEffect};
 pub use extension::{
 	CreateExtension, ElementExtension, ExtensionDesc, ExtensionId, Interest, PrepareExtension,
 	ReplaceText, SpanMemo, register_extension,
 };
 pub use extents::{Extents, Slice};
+pub use font_metrics::ResolvedFont;
 #[cfg(feature = "inspect")]
 pub use frame::WorkTrace;
 pub use frame::{FlushTimes, Preferences, finish_layout};
@@ -118,16 +126,18 @@ pub use input::{
 	spelling::{Misspelling, SpellChecker, SpellRequest},
 };
 pub use items::{ItemExtent, Items, ItemsRevision, MAX_EXTENT, Mount, Unmount, settle_items};
-pub use layout::{AvailableSpace, Measure, MeasureId};
+pub use layout::AvailableSpace;
 pub use native_view::{NativeHole, NativeLayer, NativeSlot, NativeView};
 pub use paint::{
-	InlinePaintCx, PaintCounts, PaintCx, Painter, WindowCorners,
+	ImageLimits, InlinePaintCx, PaintCounts, PaintCx, UrlLoader, UrlResource, WindowCorners,
+	decode_image_url,
 	functions::{
 		FilterActive, FilterCx, FilterFnDesc, FilterReach, FilterToGfx, ImageToGfx, LayerShape,
 		LayerShapeId, MAX_LAYER_SHAPES, PaintSource, Texture, register_filter_fn, register_image_fn,
 		register_layer_shape, register_paint_source,
 	},
 };
+pub use painted::Painted;
 pub use painter_animation::PainterTimeline;
 pub use plugin::Plugin;
 pub use retention::Retention;
