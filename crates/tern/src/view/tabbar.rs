@@ -56,9 +56,14 @@
 //! over the frame that shows the tab it glides to ([`hold_motion`]); a
 //! press on a tab lets it set off before then ([`select`]).
 
+use std::collections::HashMap;
+
 use stencil_kit::{
 	DotState, Kbd, Kbds, StatusDot,
-	motion::{Frame, OUT, Spring, flip_spring, frames, lerp, px, spring_frames, timing, translate},
+	motion::{
+		FlipMotion, FlipSpace, Frame, OUT, Spring, flip_keyed, frames, lerp, px, spring_frames,
+		timing, translate,
+	},
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -176,6 +181,8 @@ pub struct Status {
 struct Item {
 	/// `.tt`.
 	root: NodeId,
+	/// Its tab's id ([`TabRow::id`]).
+	id:   u64,
 	/// `.nm`, the title.
 	nm:   NodeId,
 	/// `.sub`, the second line.
@@ -1182,34 +1189,39 @@ fn update_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 /// active tab's box, as [`placed`] measures it, and color label.
 fn spot(app: &mut Tern, rows: &[TabRow]) -> Option<Spot> {
 	let on = rows.iter().find(|r| r.on)?;
-	let rect = placed(app, rows)
-		.into_iter()
-		.find_map(|(id, r)| (id == on.id).then_some(r))?;
-	Some(Spot { rect, color: on.color })
+	let root = app.tabbar.items.iter().find(|item| item.id == on.id)?.root;
+	Some(Spot { rect: placed(app, root), color: on.color })
 }
 
-/// Rebuilds the tab buttons.
+/// Rebuilds the tab buttons; the strip animates from tabs it showed
+/// ([`animate_tabs`]; the first showing just appears).
 fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
-	let host = app.tabbar.tabs;
 	end_motion(app);
-	// The strip animates from tabs it showed (the first showing just
-	// appears).
-	let before = before.filter(|b| !app.ui.reduced_motion && !b.is_empty() && !rows.is_empty());
-	let was = before.map_or_default(|b| placed(app, b));
-	let active_was = before.and_then(|b| b.iter().find(|r| r.on)).and_then(|r| {
-		let &(id, rect) = was.iter().find(|(id, _)| *id == r.id)?;
-		Some((id, Spot { rect, color: r.color }))
-	});
-	// Closed tabs' buttons stay, out of the flow at their last place, to
-	// fade out; the rest go (the strip holds nothing else: `end_motion`
-	// took the last motion's nodes).
+	if let Some(before) =
+		before.filter(|b| !app.ui.reduced_motion && !b.is_empty() && !rows.is_empty())
+	{
+		animate_tabs(app, rows, before);
+	} else {
+		remount(app, rows, None, &HashMap::new());
+	}
+}
+
+/// Swaps the tab buttons for `rows`' (`before`: the rows they showed, whose
+/// decks the new ones animate from). The buttons of closed tabs that `was`
+/// places ([`placed`], by tab id) stay, out of the flow at their last
+/// place, to fade out: returns those. The rest go (the strip holds nothing
+/// else: `end_motion` took the last motion's nodes).
+fn remount(
+	app: &mut Tern,
+	rows: &[TabRow],
+	before: Option<&[TabRow]>,
+	was: &HashMap<u64, Rect>,
+) -> Vec<NodeId> {
+	let host = app.tabbar.tabs;
 	let mut leaving = Vec::new();
-	for (i, &Item { root: node, .. }) in app.tabbar.items.iter().enumerate() {
-		let old = before
-			.and_then(|b| b.get(i))
-			.filter(|old| !rows.iter().any(|new| new.id == old.id));
-		match old.and_then(|old| was.iter().find(|(id, _)| *id == old.id)) {
-			Some(&(_, r)) => {
+	for &Item { root: node, id, .. } in &app.tabbar.items {
+		match was.get(&id).filter(|_| !rows.iter().any(|new| new.id == id)) {
+			Some(&r) => {
 				app.ui.remove_class(node, "on");
 				app.ui.add_class(node, "leaving");
 				app.ui.set_attr(node, "aria-hidden", "true");
@@ -1258,6 +1270,7 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 		});
 		let mut item = Item {
 			root: r.root,
+			id,
 			nm:   r.nm,
 			sub:  r.sub,
 			mk:   r.mk,
@@ -1270,9 +1283,7 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 		app.tabbar.items.push(item);
 	}
 	stencil_kit::focus::rove(&mut app.ui, host);
-	if before.is_some() {
-		animate_tabs(app, rows, &was, active_was, &leaving);
-	}
+	leaving
 }
 
 /// Fills tab button `item` (the `i`th) with `row`; `post`: it follows the
@@ -1361,18 +1372,11 @@ fn fill(
 	}
 }
 
-/// Post-layout pass: sizes the tabs' session icons by their ink
-/// ([`deck::fit_faces`]) once laid out and again at another zoom; faces of a
-/// strip laid out at no size (hidden) wait for it to show.
-pub fn fit(app: &mut Tern) {
-	deck::fit_faces(&mut app.ui, app.tabbar.items.iter().map(|item| item.fc));
-}
-
-/// Every shown tab's box in the strip's content coordinates (what an
+/// Tab button `root`'s box in the strip's content coordinates (what an
 /// absolutely placed child of `.tb-tabs` uses, in its px at the frame's
-/// zoom: what its styles and animations write), by tab id: its place, or
-/// where a drag that just dropped left it ([`tabdrag::shift`]).
-fn placed(app: &mut Tern, rows: &[TabRow]) -> Vec<(u64, Rect)> {
+/// zoom: what its styles and animations write): its place, or where a drag
+/// that just dropped left it ([`tabdrag::shift`]).
+fn placed(app: &mut Tern, root: NodeId) -> Rect {
 	let host = app.tabbar.tabs;
 	let zoom = app.ui.zoom_of(host);
 	let [x, y] = app.ui.offset_in(root, host);
@@ -1400,66 +1404,80 @@ fn pill(app: &Tern) -> Option<Pill> {
 	}
 }
 
-/// The strip's motion after a rebuild from `was` (where the tabs shown
-/// before were; `active_was`: the active one), with `leaving` the closed
-/// tabs' buttons, still mounted at their last places.
+/// Rebuilds the tab buttons from `before` (the rows shown until now) to
+/// `rows`, FLIP in the strip's content coordinates ([`placed`]).
 ///
 /// With some tab staying (tabs opened, closed or moved): the ones that
-/// stay slide to their new places, new ones' contents fade in drifting
-/// [`ARRIVE_DX`] px leftward, closed ones fade out, and the active fill
-/// flows to the active tab ([`glide`]). With none staying (another
-/// session's tabs): the old contents fade out, the strip rests empty a
-/// beat, and the new contents fade in; the fill is there at once.
-fn animate_tabs(
-	app: &mut Tern,
-	rows: &[TabRow],
-	was: &[(u64, Rect)],
-	active_was: Option<(u64, Spot)>,
-	leaving: &[NodeId],
-) {
+/// stay slide to their new places on [`TAB_SPRING`], new ones' contents
+/// fade in drifting [`ARRIVE_DX`] px leftward, closed ones fade out from
+/// their last places ([`remount`]), and the active fill flows to the active
+/// tab ([`glide`]). With none staying (another session's tabs): the old
+/// contents fade out, the strip rests empty a beat, and the new contents
+/// fade in; the fill is there at once.
+fn animate_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 	let host = app.tabbar.tabs;
-	let now = placed(app, rows);
-	let swap = !now
+	let swap = !rows
 		.iter()
-		.any(|(id, _)| was.iter().any(|(old, _)| old == id));
+		.any(|row| before.iter().any(|old| old.id == row.id));
+	let on = rows.iter().find(|row| row.on);
 	let mut motion = Motion::default();
 	let mut span = if swap {
 		SWAP_OUT_MS + SWAP_GAP_MS + SWAP_IN_MS
 	} else {
 		ARRIVE_MS.max(LEAVE_MS)
 	};
-	let ui = &mut app.ui;
-	for (&(id, to), &Item { root, .. }) in now.iter().zip(&app.tabbar.items) {
-		if let Some(&(_, from)) = was.iter().find(|(old, _)| *old == id) {
-			if let Some((anim, ms)) = flip_spring(ui, root, from, to, TAB_SPRING, Fill::Backwards) {
-				motion.anims.push(anim);
-				span = span.max(ms);
+	let mut active = None;
+	let (leaving, active_was) = flip_keyed(
+		app,
+		FlipSpace::Measured(&mut placed),
+		|app: &Tern| -> Vec<(u64, NodeId)> {
+			app.tabbar.items.iter().map(|item| (item.id, item.root)).collect()
+		},
+		|app, was| {
+			let active_was = before.iter().find(|r| r.on).and_then(|r| {
+				let &rect = was.get(&r.id)?;
+				Some((r.id, Spot { rect, color: r.color }))
+			});
+			(remount(app, rows, Some(before), was), active_was)
+		},
+		FlipMotion::Spring(TAB_SPRING, Fill::Backwards),
+		|app, tab| {
+			if let Some(row) = on.filter(|row| row.id == tab.key) {
+				active = Some((row.id, Spot { rect: tab.to, color: row.color }));
 			}
-			continue;
-		}
-		// A new tab's contents come in; its fill (when active) is the
-		// gliding pill's, or there at once.
-		let (keys, t) = if swap {
-			let mut t = timing(SWAP_IN_MS, TimingFunction::EASE, Fill::Backwards);
-			t.delay = SWAP_OUT_MS + SWAP_GAP_MS;
-			(fade(0.0, 1.0), t)
-		} else {
-			let keys = frames([
-				Frame::new()
-					.set(Property::Transform, translate(ARRIVE_DX, 0.0))
-					.set(Property::Opacity, "0"),
-				Frame::new().at(0.6).set(Property::Opacity, "1"),
-				Frame::new()
-					.set(Property::Transform, translate(0.0, 0.0))
-					.set(Property::Opacity, "1"),
-			]);
-			(keys, timing(ARRIVE_MS, OUT, Fill::Backwards))
-		};
-		for part in ui.children(root).to_vec() {
-			motion.anims.push(ui.animate(part, keys.clone(), t));
-		}
-	}
-	for &node in leaving {
+			if tab.from.is_some() {
+				if let Some((anim, ms)) = tab.travel {
+					motion.anims.push(anim);
+					span = span.max(ms);
+				}
+				return;
+			}
+			let (ui, root) = (&mut app.ui, tab.node);
+			// A new tab's contents come in; its fill (when active) is the
+			// gliding pill's, or there at once.
+			let (keys, t) = if swap {
+				let mut t = timing(SWAP_IN_MS, TimingFunction::EASE, Fill::Backwards);
+				t.delay = SWAP_OUT_MS + SWAP_GAP_MS;
+				(fade(0.0, 1.0), t)
+			} else {
+				let keys = frames([
+					Frame::new()
+						.set(Property::Transform, translate(ARRIVE_DX, 0.0))
+						.set(Property::Opacity, "0"),
+					Frame::new().at(0.6).set(Property::Opacity, "1"),
+					Frame::new()
+						.set(Property::Transform, translate(0.0, 0.0))
+						.set(Property::Opacity, "1"),
+				]);
+				(keys, timing(ARRIVE_MS, OUT, Fill::Backwards))
+			};
+			for part in ui.children(root).to_vec() {
+				motion.anims.push(ui.animate(part, keys.clone(), t));
+			}
+		},
+	);
+	let ui = &mut app.ui;
+	for node in leaving {
 		// After the tabs, so the first tab stays the strip's first child.
 		ui.append(host, node);
 		let ms = if swap { SWAP_OUT_MS } else { LEAVE_MS };
@@ -1470,11 +1488,6 @@ fn animate_tabs(
 	}
 	let pill = pill(app);
 	let ui = &mut app.ui;
-	let active = rows
-		.iter()
-		.zip(&now)
-		.find(|(row, _)| row.on)
-		.map(|(row, &(_, rect))| (row.id, Spot { rect, color: row.color }));
 	let switched = if let (Some((old, from)), Some((new, to))) = (active_was, active)
 		&& !swap
 		&& let Some(pill) = pill

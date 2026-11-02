@@ -247,7 +247,9 @@ pub fn flip<A: 'static>(
 	Some(ui.animate(node, keys, timing))
 }
 
-/// FLIP around a change to keyed nodes.
+/// FLIP around a change to keyed nodes in `container`, on `timing`'s
+/// curve: [`flip_keyed`] in [`FlipSpace::Container`], a box laid out at no
+/// height (hidden) before or after staying put.
 ///
 /// Measures every `(key, node)` that `nodes` lists, runs `change`, then has
 /// each node `nodes` lists afterwards whose key it listed before travel from
@@ -321,9 +323,62 @@ impl FlipMotion {
 			Self::Spring(spring, fill) => flip_spring(ui, node, from, to, spring, fill),
 		}
 	}
+}
+
+/// A node a FLIP ([`flip_keyed`]) lists after its change.
+#[derive(Clone, Copy, Debug)]
+pub struct Flipped<K> {
+	/// Its key.
+	pub key:    K,
+	/// The node.
+	pub node:   NodeId,
+	/// Where it was ([`FlipSpace`] px); `None`: new (its key listed only
+	/// after the change).
+	pub from:   Option<Rect>,
+	/// Where it is.
+	pub to:     Rect,
+	/// Its travel and how long that plays (ms); `None`: new, it didn't move,
+	/// or it stayed put hidden.
+	pub travel: Option<(AnimId, f64)>,
+}
+
+/// FLIP around a change to keyed nodes, measured in `space`.
+///
+/// Measures every `(key, node)` that `nodes` lists, runs `change` with those
+/// places by key, then has each node `nodes` lists afterwards whose key it
+/// listed before travel from its old place into its new one on `motion`,
+/// handing every node it lists afterwards, in order and with its travel
+/// started, to `each` (to bring new ones in, follow the travel). Keys follow
+/// a node rebuilt or moved under another parent. Under reduced motion (or
+/// once `change` removed a [`FlipSpace::Container`]) nothing is measured or
+/// handed over: `change` sees no places. Returns what `change` returns.
+pub fn flip_keyed<A, K, I, R>(
+	app: &mut A,
+	mut space: FlipSpace<'_, A>,
+	nodes: impl Fn(&A) -> I,
+	change: impl FnOnce(&mut A, &HashMap<K, Rect>) -> R,
+	motion: FlipMotion,
+	mut each: impl FnMut(&mut A, Flipped<K>),
+) -> R
+where
+	A: HasUi,
+	K: Eq + Hash,
+	I: IntoIterator<Item = (K, NodeId)>,
+{
+	if app.ui().reduced_motion {
+		return change(app, &HashMap::new());
+	}
+	let (container, stay_hidden) = match space {
+		FlipSpace::Container { node, stay_hidden } => (Some(node), stay_hidden),
+		FlipSpace::Measured(_) => (None, false),
+	};
+	let mut measure = |app: &mut A, node: NodeId| match &mut space {
+		FlipSpace::Container { .. } => app.ui().rect(node),
+		FlipSpace::Measured(m) => m(app, node),
+	};
 	let before: HashMap<K, Rect> = nodes(app)
 		.into_iter()
-		.map(|(key, node)| (key, app.ui().rect(node)))
+		.map(|(key, node)| (key, measure(app, node)))
 		.collect();
 	let out = change(app, &before);
 	let zoom = match container {
@@ -336,14 +391,16 @@ impl FlipMotion {
 		None => r,
 	};
 	for (key, node) in nodes(app) {
-		let Some(&from) = before.get(&key) else {
-			continue;
+		let was = before.get(&key).copied();
+		let at = measure(app, node);
+		let (from, to) = (was.map(local), local(at));
+		let travel = match (was, from) {
+			(Some(was), Some(from)) if !stay_hidden || (was.h > 0.0 && at.h > 0.0) => {
+				motion.play(app.ui(), node, from, to)
+			},
+			_ => None,
 		};
-		let ui = app.ui();
-		let to = ui.rect(node);
-		if from.h > 0.0 && to.h > 0.0 {
-			flip(ui, node, local(from), local(to), 1.0, timing);
-		}
+		each(app, Flipped { key, node, from, to, travel });
 	}
 	out
 }

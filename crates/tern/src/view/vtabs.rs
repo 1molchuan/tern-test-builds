@@ -50,10 +50,12 @@
 //! they were ([`FADE_OUT_MS`], on a layer over the list, `.tn-vt-ghosts`)
 //! and rows that come fade in ([`FADE_IN_MS`]) as the others slide past.
 
+use std::collections::HashMap;
+
 use stencil_kit::{
 	NavGroup, NavRow,
 	fuzzy::fuzzy,
-	motion::{Frame, OUT, flip, frames, timing},
+	motion::{FlipMotion, FlipSpace, Frame, OUT, flip, flip_keyed, frames, timing},
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -385,42 +387,56 @@ pub fn sync(app: &mut Tern) {
 	}
 	let before = app.vtabs.shown.take();
 	let selected = before.as_ref().and_then(Shown::active) != next.active();
-	let was = before.is_some().then(|| lift(app, &next)).flatten();
-	render(app, &next, before.as_ref());
-	if selected {
-		reveal_active(app, &next);
-	}
-	if let Some(was) = was {
-		settle(app, &was);
+	let change = |app: &mut Tern, was: &HashMap<Part, Rect>| {
+		lift(app, &next, was);
+		render(app, &next, before.as_ref());
+		if selected {
+			reveal_active(app, &next);
+		}
+	};
+	if before.is_some() {
+		// The rows and heads that stay slide in the list's px; new ones
+		// (a new tab, a new session's group) fade in.
+		let list = app.vtabs.list;
+		flip_keyed(
+			app,
+			FlipSpace::Container { node: list, stay_hidden: false },
+			|app: &Tern| -> Vec<(Part, NodeId)> {
+				let rows = app.vtabs.rows.iter().map(|&(tab, node)| (Part::Row(tab), node));
+				let heads = app.vtabs.heads.iter().map(|&(id, node)| (Part::Head(id), node));
+				rows.chain(heads).collect()
+			},
+			change,
+			FlipMotion::Eased(timing(SETTLE_MS, OUT, Fill::Backwards)),
+			|app, part| {
+				if part.from.is_none() {
+					let fade_in = timing(FADE_IN_MS, OUT, Fill::Backwards);
+					flip(&mut app.ui, part.node, part.to, part.to, 0.0, fade_in);
+				}
+			},
+		);
+	} else {
+		change(app, &HashMap::new());
 	}
 	app.vtabs.shown = Some(next);
 }
 
-/// Where the list's rows and heads were before a change, by tab and space
-/// id (viewport px).
-struct Was {
-	/// Rows.
-	rows:  Vec<(u64, Rect)>,
-	/// Group heads.
-	heads: Vec<(u64, Rect)>,
+/// What the list's FLIP follows: a tab's row or a session's group head.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Part {
+	/// The row of the tab with this id.
+	Row(u64),
+	/// The head of the session with this id.
+	Head(u64),
 }
 
-/// Measures the list before it changes to `next` and lifts the rows that
-/// go onto the ghost layer, where they fade out; `None` under reduced
-/// motion.
-fn lift(app: &mut Tern, next: &Shown) -> Option<Was> {
+/// Lifts the rows that go as the list changes to `next` onto the ghost
+/// layer, at their last places (`was`, viewport px), where they fade out;
+/// none under reduced motion.
+fn lift(app: &mut Tern, next: &Shown, was: &HashMap<Part, Rect>) {
 	if app.ui.reduced_motion {
-		return None;
+		return;
 	}
-	let rect = |app: &mut Tern, nodes: &[(u64, NodeId)]| -> Vec<(u64, Rect)> {
-		nodes
-			.iter()
-			.map(|&(id, node)| (id, app.ui.rect(node)))
-			.collect()
-	};
-	let rows = app.vtabs.rows.clone();
-	let heads = app.vtabs.heads.clone();
-	let was = Was { rows: rect(app, &rows), heads: rect(app, &heads) };
 	let layer = app.vtabs.ghosts;
 	let origin = app.ui.rect(layer);
 	// The ghosts are placed in the layer's px, at the frame's zoom.
@@ -432,7 +448,10 @@ fn lift(app: &mut Tern, next: &Shown) -> Option<Was> {
 			.flat_map(|g| &g.rows)
 			.any(|r| r.tab == tab)
 	};
-	for (&(tab, node), &(_, r)) in rows.iter().zip(&was.rows) {
+	for &(tab, node) in &app.vtabs.rows {
+		let Some(&r) = was.get(&Part::Row(tab)) else {
+			continue;
+		};
 		if stays(tab) || r.h <= 0.0 {
 			continue;
 		}
@@ -477,12 +496,6 @@ fn reveal_active(app: &mut Tern, shown: &Shown) {
 	for node in [head, active].into_iter().flatten() {
 		app.ui.scroll_into_view(node, ScrollBlock::Nearest);
 	}
-}
-
-/// Window-px rect `r` in the px of an element at zoom `zoom` (what its
-/// styles and animations write).
-fn scaled(r: Rect, zoom: f32) -> Rect {
-	Rect::new(r.x / zoom, r.y / zoom, r.w / zoom, r.h / zoom)
 }
 
 /// Rebuilds the groups and rows.
