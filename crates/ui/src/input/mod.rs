@@ -600,7 +600,7 @@ impl Event {
 }
 
 /// What a `KeyDown` or `KeyUp` carries ([`Event::as_key`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyEvent {
 	/// The logical key.
 	pub key:      Key,
@@ -667,8 +667,10 @@ pub struct DragEvent<'a> {
 	pub mods:    Modifiers,
 }
 
-/// Per-node input bookkeeping: what scroll containers, edit contexts and
-/// cursors need inline, and the text-field state of `<input>` and
+/// Per-node input bookkeeping.
+///
+/// Holds what scroll containers, edit contexts and cursors need inline, and
+/// the text-field state of `<input>` and
 /// `<textarea>` elements boxed behind [`NodeInput::value`] and friends, so
 /// other elements carry one pointer for it.
 #[derive(Debug, Default)]

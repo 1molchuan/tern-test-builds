@@ -364,7 +364,7 @@ pub(crate) fn shape_of(style: &ComputedStyle) -> Option<LayerShapeId> {
 }
 
 /// Registered layer shape `id`.
-pub(crate) fn layer_shape(id: LayerShapeId) -> &'static LayerShape {
+pub fn layer_shape(id: LayerShapeId) -> &'static LayerShape {
 	match SHAPES[id.index()].get() {
 		Some(shape) => shape,
 		None => unreachable!("layer shape ids come from registration"),

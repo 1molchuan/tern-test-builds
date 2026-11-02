@@ -555,9 +555,10 @@ const fn pen(style: &StyledRun) -> Pen {
 // ---------------------------------------------------------------- native
 
 /// The glyphs of prompt segments stencil-icons has no mark for, the language
-/// runtimes' logos: an app supplies its own ([`TermHost::prompt_glyphs`]);
-/// by default each is the code glyph other `*_version` and `*env` segments
-/// show.
+/// runtimes' logos.
+///
+/// An app supplies its own ([`TermHost::prompt_glyphs`]); by default each is
+/// the code glyph other `*_version` and `*env` segments show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PromptGlyphs {
 	/// Python environments (`virtualenv`, `anaconda`, `pyenv`).

@@ -1,6 +1,7 @@
-//! Reusable components mirroring the page's DOM and CSS classes, documented
-//! with each component (DOM, props, handles). They draw the installed theme
-//! pack's glyphs ([`crate::Glyphs`]) and are skinned through its tokens
+//! Reusable components mirroring the page's DOM and CSS classes.
+//!
+//! Each is documented with its DOM, props and handles. They draw the installed
+//! theme pack's glyphs ([`crate::Glyphs`]) and are skinned through its tokens
 //! ([`crate::TOKENS`]).
 //!
 //! Components carry their accessibility semantics as WAI-ARIA attributes

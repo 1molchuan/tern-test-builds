@@ -127,8 +127,10 @@ fn family(family: &FontFamily) -> Family {
 static PAGE_FONTS: OnceLock<FontRegistrations> = OnceLock::new();
 
 /// Takes the faces and aliases registered with `fonts` as the page fonts of
-/// every model's text ([`ModelFonts::shared`]), unless a document gave them
-/// already or `fonts` has no face registered. Model views call it with their
+/// every model's text ([`ModelFonts::shared`]).
+///
+/// Does nothing when a document gave them already or `fonts` has no face
+/// registered. Model views call it with their
 /// document's fonts as they show a model. Copies the registration list once.
 pub fn adopt_fonts(fonts: &FontSystem) {
 	if PAGE_FONTS.get().is_some() {
@@ -143,7 +145,7 @@ pub fn adopt_fonts(fonts: &FontSystem) {
 impl ModelFonts {
 	/// Fonts over a document's registrations
 	/// ([`FontSystem::registrations`]) that load on their first lookup.
-	pub fn new(fonts: FontRegistrations) -> Self {
+	pub const fn new(fonts: FontRegistrations) -> Self {
 		Self { inner: Mutex::new(Registry::Unloaded(fonts)) }
 	}
 

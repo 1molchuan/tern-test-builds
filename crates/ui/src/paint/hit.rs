@@ -107,7 +107,7 @@ impl Hits {
 }
 
 /// Topmost element at viewport `(x, y)` ([`Document::hit_test`]).
-pub(crate) fn hit_test(doc: &Document, x: f32, y: f32) -> Option<NodeId> {
+pub fn hit_test(doc: &Document, x: f32, y: f32) -> Option<NodeId> {
 	hits(doc, x, y).pointer
 }
 
@@ -307,7 +307,7 @@ pub fn client_rect(doc: &Document, node: NodeId) -> gfx::Rect {
 /// Viewport point → `node`'s border-box local px (inverting ancestor
 /// transforms, perspective and scroll offsets). `None` when the mapping is
 /// degenerate ([`Document::to_local`]).
-pub(crate) fn to_local(doc: &Document, node: NodeId, x: f32, y: f32) -> Option<[f32; 2]> {
+pub fn to_local(doc: &Document, node: NodeId, x: f32, y: f32) -> Option<[f32; 2]> {
 	if !doc.contains(node) {
 		return None;
 	}

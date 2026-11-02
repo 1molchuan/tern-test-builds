@@ -34,8 +34,10 @@ use stencil_ui::{
 type Done = (String, UrlResource);
 
 /// Loads `url()` images from local files and `data:` rasters on a worker
-/// pool ([`stencil_thread::Qos::User`]); `data:` SVG never reaches it (the
-/// document decodes those itself). One per document: a finished load is
+/// pool ([`stencil_thread::Qos::User`]).
+///
+/// `data:` SVG never reaches it (the document decodes those itself). One
+/// per document: a finished load is
 /// handed to the first document that asks for it again.
 pub struct FileLoader {
 	/// Loads in flight and finished.
@@ -306,7 +308,7 @@ mod tests {
 		assert!(settle_files(), "the settler waits for the load");
 		let mut reported = Vec::new();
 		loader.poll(&mut |url| reported.push(url.to_owned()));
-		assert_eq!(reported, [url.clone()]);
+		assert_eq!(reported, std::slice::from_ref(&url));
 		assert!(matches!(loader.load(&url, LIMITS), UrlResource::Bitmap(_)));
 		assert!(!settle_files(), "nothing left to wait for");
 		std::fs::remove_dir_all(dir).unwrap();

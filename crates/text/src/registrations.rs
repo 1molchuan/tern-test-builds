@@ -7,7 +7,7 @@ use crate::{FaceData, Family, FontSystem};
 
 /// One registration call that succeeded, as it was made.
 #[derive(Clone)]
-pub(crate) enum Registration {
+pub enum Registration {
 	/// [`FontSystem::add_face_data`].
 	Face {
 		/// The `@font-face` family, as given.
@@ -39,8 +39,9 @@ pub(crate) enum Registration {
 }
 
 /// The `@font-face` faces, cascade fallback faces and family aliases
-/// registered with a [`FontSystem`] ([`FontSystem::registrations`]), in
-/// registration order and sharing its font bytes: what renderers outside the
+/// registered with a [`FontSystem`] ([`FontSystem::registrations`]).
+///
+/// In registration order and sharing its font bytes: what renderers outside the
 /// document (diagram layout, model text) rebuild the document's fonts from.
 /// Cheap to clone and `Send`.
 #[derive(Clone, Default)]

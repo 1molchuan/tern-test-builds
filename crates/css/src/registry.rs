@@ -180,7 +180,7 @@ static STATE: Mutex<usize> = Mutex::new(0);
 static REGISTRATIONS: AtomicUsize = AtomicUsize::new(0);
 
 /// Counts a registration once its row is published ([`registrations`]).
-pub(crate) fn count_registration() {
+pub fn count_registration() {
 	REGISTRATIONS.fetch_add(1, Ordering::Release);
 }
 

@@ -79,7 +79,7 @@ pub trait Painted: Any {
 }
 
 /// A node's [`Painted`] with what layout learned of it.
-pub(crate) struct Slot<P: ?Sized = dyn Painted> {
+pub struct Slot<P: ?Sized = dyn Painted> {
 	/// Its last [`Painted::measure`] sized the node: changing it relays the
 	/// node out.
 	pub(crate) measures: Cell<bool>,

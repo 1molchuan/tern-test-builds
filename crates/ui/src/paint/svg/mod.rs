@@ -93,7 +93,7 @@ use crate::{
 const TOLERANCE_PX: f32 = 0.2;
 
 /// A shape's last user-space outline; placement changes keep its GPU caches.
-pub(crate) struct CachedPath {
+pub struct CachedPath {
 	segments: Vec<path::Seg>,
 	path:     gfx::Path,
 }

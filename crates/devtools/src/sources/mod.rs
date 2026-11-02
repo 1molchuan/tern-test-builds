@@ -59,7 +59,7 @@ impl Group {
 			Self::UserAgent
 		} else if name == "inspector.css" || name == crate::fps::SHEET {
 			Self::Front
-		} else if kit.iter().any(|&k| k == name) {
+		} else if kit.contains(&name) {
 			Self::Kit
 		} else {
 			Self::App

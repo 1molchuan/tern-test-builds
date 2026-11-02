@@ -43,8 +43,9 @@ const IMAGE_TYPES: &[&str] = &[
 	"image/tiff",
 ];
 
-/// What pasting `board` puts on a canvas (see the module docs); `None`
-/// when it holds nothing a canvas shows. Reads its standard flavors
+/// What pasting `board` puts on a canvas (see the module docs).
+///
+/// `None` when it holds nothing a canvas shows. Reads its standard flavors
 /// ([`Clipboard::data`]) at most once: decoding the bitmap can be slow.
 /// SVG text draws in `fonts` (the document's [`SvgFonts`]).
 pub fn read(board: &dyn Clipboard, fonts: &SvgFonts) -> Option<Paste> {
@@ -208,14 +209,14 @@ mod tests {
 	}
 
 	/// A decoded bitmap of `width` × `height` opaque black pixels at `scale`.
-	fn bitmap(width: u32, height: u32, scale: f64) -> Option<stencil_window::Image> {
-		Some(stencil_window::Image {
+	fn bitmap(width: u32, height: u32, scale: f64) -> stencil_window::Image {
+		stencil_window::Image {
 			width,
 			height,
 			scale,
 			pixels: Arc::from(vec![Rgba8::new(0, 0, 0, 255); (width * height) as usize]),
 			template: false,
-		})
+		}
 	}
 
 	fn png(width: u32, height: u32) -> Vec<u8> {
@@ -258,7 +259,7 @@ mod tests {
 		let board = ClipboardData {
 			text: Some("a < b & c".into()),
 			html: Some(html.clone()),
-			image: bitmap(1, 1, 1.0),
+			image: Some(bitmap(1, 1, 1.0)),
 			..ClipboardData::default()
 		};
 		assert!(matches!(read(&board), Some(Paste::Clip(b)) if b == clip.data));
@@ -290,12 +291,12 @@ mod tests {
 		let bytes = png(8, 4);
 		let board = ClipboardData {
 			custom: vec![("public.png".into(), bytes.clone())],
-			image: bitmap(1, 1, 1.0),
+			image: Some(bitmap(1, 1, 1.0)),
 			..ClipboardData::default()
 		};
 		assert_eq!(pictures(read(&board))[0].bytes, bytes, "a PNG-only copy is a picture");
 		// The web hands a decoded bitmap at its own density.
-		let board = ClipboardData { image: bitmap(4, 2, 2.0), ..ClipboardData::default() };
+		let board = ClipboardData { image: Some(bitmap(4, 2, 2.0)), ..ClipboardData::default() };
 		let got = pictures(read(&board));
 		assert_eq!(got[0].size, glam::DVec2::new(2.0, 1.0));
 	}

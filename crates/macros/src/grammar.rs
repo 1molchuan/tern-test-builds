@@ -123,9 +123,10 @@ pub fn expand(input: TokenStream) -> syn::Result<TokenStream> {
 		.iter()
 		.map(variant)
 		.collect::<syn::Result<Vec<_>>>()?;
-	let g = match krate(&input.attrs)? {
-		Some(path) => quote!(#path::grammar),
-		None => quote!(::stencil_window::grammar),
+	let g = if let Some(path) = krate(&input.attrs)? {
+		quote!(#path::grammar)
+	} else {
+		quote!(::stencil_window::grammar)
 	};
 	let name = &input.ident;
 	let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();

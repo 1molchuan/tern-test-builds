@@ -209,7 +209,9 @@ pub fn register_filter_fn(name: &'static str, parse: ParseArgs) -> FilterFnId {
 	FilterFnId(FILTERS.push(Entry { name, parse }))
 }
 
-/// Registers an image function: `<image>` values (`background-image`,
+/// Registers an image function.
+///
+/// `<image>` values (`background-image`,
 /// `mask-image`, …) accept `name(…)`, its arguments read by `parse`, as
 /// [`Image::Registered`](crate::Image). Apps and plugins call this at any
 /// time, before parsing the sheets that use it.
@@ -224,7 +226,9 @@ pub fn register_image_fn(name: &'static str, parse: ParseArgs) -> ImageFnId {
 	ImageFnId(IMAGES.push(Entry { name, parse }))
 }
 
-/// Registers a paint source's name: `paint(name[, <arg>]*)` parses to
+/// Registers a paint source's name.
+///
+/// `paint(name[, <arg>]*)` parses to
 /// [`Image::Paint`](crate::Image), its arguments numbers, lengths, colors,
 /// strings or URLs. Hosts that draw the image register it (`stencil_ui`'s
 /// `register_paint_source`).

@@ -13,7 +13,7 @@ use crate::{NodeId, gfx};
 /// Every node's retained sub-scenes by key, and the canvases of those
 /// dropped since the last build.
 #[derive(Default)]
-pub(crate) struct Cache {
+pub struct Cache {
 	/// Recordings by node, then by the painter's key.
 	nodes:   FxHashMap<NodeId, FxHashMap<u64, Entry>>,
 	/// Renderer canvases of dropped recordings, removed at the next build.
@@ -21,7 +21,7 @@ pub(crate) struct Cache {
 }
 
 /// One retained sub-scene.
-pub(crate) struct Entry {
+pub struct Entry {
 	/// The renderer canvas its recordings draw into.
 	id:       gfx::FragmentId,
 	/// Version of the last recording made for `id` (0 before any): the next

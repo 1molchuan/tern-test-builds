@@ -192,17 +192,23 @@ enum Dialog {
 
 /// What runs with a dialog's answer: the app's document value, downcast to
 /// the type the `*_then` call named, and the result.
-pub(crate) struct Then(Box<dyn FnOnce(&mut dyn Any, DialogResult)>);
+pub struct Then(Continuation);
+
+/// A boxed dialog continuation over a type-erased document.
+type Continuation = Box<dyn FnOnce(&mut dyn Any, DialogResult)>;
 
 impl Then {
 	/// Wraps `then` for documents of type `A`.
 	fn new<A: 'static>(then: impl FnOnce(&mut A, DialogResult) + 'static) -> Self {
-		Self(Box::new(move |doc: &mut dyn Any, result| match doc.downcast_mut::<A>() {
-			Some(app) => then(app, result),
-			None => tracing::error!(
-				document = std::any::type_name::<A>(),
-				"a dialog continuation was named for another document type; dropped"
-			),
+		Self(Box::new(move |doc: &mut dyn Any, result| {
+			if let Some(app) = doc.downcast_mut::<A>() {
+				then(app, result);
+			} else {
+				tracing::error!(
+					document = std::any::type_name::<A>(),
+					"a dialog continuation was named for another document type; dropped"
+				);
+			}
 		}))
 	}
 
@@ -1180,7 +1186,7 @@ impl System {
 	/// A system event from the host: refreshes the display snapshot, then
 	/// [`System::observe`]s it.
 	pub(crate) fn received(&mut self, host: &Host, event: SystemEvent) -> SystemEvent {
-		if let SystemEvent::DisplaysChanged = event {
+		if event == SystemEvent::DisplaysChanged {
 			self.displays = host.displays();
 		}
 		self.observe(&event);

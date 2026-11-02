@@ -278,7 +278,7 @@ fn cancel(app: &mut Tern, id: u64) {
 /// (`.gb-swipe-back`) drops the spring (and the block's `.gb-swiping`
 /// unless a swipe is claimed again). A swipe begun meanwhile cleared both
 /// classes first.
-fn settled(app: &mut Tern, id: u64, ev: &mut Event) {
+fn settled(app: &mut Tern, id: u64, ev: &Event) {
 	let node = ev.target;
 	match ev.property {
 		Some(P::Opacity) if app.ui.has_class(node, "gb-swipe-go") => {

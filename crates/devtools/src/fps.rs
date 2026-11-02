@@ -1,5 +1,7 @@
 //! The FPS meter: a readout in the window's bottom-right corner of the
-//! frames drawn per second. The `fps [on|off]` command of the
+//! frames drawn per second.
+//!
+//! The `fps [on|off]` command of the
 //! [`Devtools`](crate::Devtools) extension shows or hides it; an app with its
 //! own commands calls [`toggle`] (Tern's palette: Debug: Show FPS).
 //!
@@ -103,10 +105,12 @@ pub(crate) fn set(doc: &mut Document, on: Option<bool>) {
 	}
 }
 
-/// While the meter shows in `doc`: counts the frame drawn at the document's
+/// Ticks the meter in `doc`; returns whether it changed the document.
+///
+/// While the meter shows: counts the frame drawn at the document's
 /// time (once however often it is called), starts the count or, once a
 /// sample is due, turns it into the readout, and asks for a frame at the
-/// next sample. Whether it changed the document.
+/// next sample.
 pub fn tick(doc: &mut Document) -> bool {
 	let now = doc.now;
 	let Some(&Meter { shown: Some([root, value]), since, frames, last, .. }) =

@@ -14,7 +14,8 @@ pub enum GpuEnvError {
 	Preference(String),
 }
 
-/// The options a device opens with ([`stencil_ui::gfx::Gpu::with_options`]):
+/// The options a device opens with ([`stencil_ui::gfx::Gpu::with_options`]).
+///
 /// `choice` unless `STENCIL_GPU` overrides it ([`gpu_preference`]), and
 /// the frame data layout `STENCIL_GPU_SPLIT` and `STENCIL_GPU_DIRECT`
 /// force (`1`/`true` or `0`/`false`; anything else leaves it automatic).
@@ -32,7 +33,9 @@ pub fn gpu_options(choice: GpuChoice) -> Result<GpuOptions, GpuEnvError> {
 	})
 }
 
-/// `STENCIL_GPU`: `high-performance` is [`GpuChoice::Discrete`],
+/// The device preference `STENCIL_GPU` names.
+///
+/// `high-performance` is [`GpuChoice::Discrete`],
 /// `low-power` [`GpuChoice::Integrated`], `cpu` [`GpuChoice::Cpu`];
 /// `Ok(None)` when unset or blank. Apps that prepare the process before a
 /// device opens (Mesa's software rasterizer) ask it too.

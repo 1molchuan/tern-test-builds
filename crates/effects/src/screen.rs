@@ -77,9 +77,11 @@ impl PartialEq for FilterTransition {
 	}
 }
 
-/// Plays `effect` over what `doc` shows now: the next paint captures the
-/// frame, later ones composite the effect over whatever the document shows
-/// then. Change the document only after that capture ([`play_then`] runs
+/// Plays `effect` over what `doc` shows now.
+///
+/// The next paint captures the frame, later ones composite the effect over
+/// whatever the document shows then. Change the document only after that
+/// capture ([`play_then`] runs
 /// the change at the right time), or the capture shows the change already.
 /// A request while another effect plays captures that one mid-way and takes
 /// over. Does nothing in a document created before [`crate::Effects`]

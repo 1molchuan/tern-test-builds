@@ -52,7 +52,7 @@ struct Probe {
 }
 
 impl Probe {
-	fn new(property: Property) -> Self {
+	const fn new(property: Property) -> Self {
 		Self {
 			property,
 			changed: Vec::new(),

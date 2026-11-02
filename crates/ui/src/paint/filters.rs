@@ -29,10 +29,13 @@ use crate::{
 pub struct FilterCache {
 	/// The shape built last: for the style, size and registered shape it
 	/// was built for.
-	shape:    Option<(Rc<ComputedStyle>, [f32; 2], Option<LayerShapeId>, gfx::ShapeSet)>,
+	shape:    Option<BuiltShape>,
 	/// Textures registered filters keep ([`FilterCx::texture`]).
 	textures: Vec<Kept>,
 }
+
+/// A built shape with the style, size and registered shape it was built for.
+type BuiltShape = (Rc<ComputedStyle>, [f32; 2], Option<LayerShapeId>, gfx::ShapeSet);
 
 /// A texture a registered filter keeps for the node.
 #[derive(Clone)]
@@ -171,9 +174,7 @@ pub fn layer_shape(
 	w: f32,
 	h: f32,
 ) -> Option<gfx::ShapeSet> {
-	if Look::of_node(doc.node(node)).shape.is_none() {
-		return None;
-	}
+	Look::of_node(doc.node(node)).shape?;
 	Some(cached_shape(doc, node, style, w, h))
 }
 

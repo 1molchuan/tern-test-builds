@@ -134,6 +134,7 @@ pub(super) fn flush_pending<A: HasUi>(app: &mut A) -> bool {
 /// only while some handler listens for their kind ([`crate::anim::Motion`]).
 fn queue_motion(doc: &mut Document) {
 	let mut ended = doc.anim.motion.take();
+	#[expect(clippy::iter_with_drain, reason = "the emptied buffer is recycled below")]
 	for end in ended.drain(..) {
 		let Some(target) = element_of(doc, end.node) else {
 			continue;

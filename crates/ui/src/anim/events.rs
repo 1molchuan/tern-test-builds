@@ -12,7 +12,7 @@ use crate::{EventKind, NodeId, css::Property};
 /// A CSS transition or animation that ended or was canceled, awaiting
 /// dispatch.
 #[derive(Debug)]
-pub(crate) struct Ended {
+pub struct Ended {
 	/// `TransitionEnd`, `TransitionCancel`, `AnimationEnd` or
 	/// `AnimationCancel`.
 	pub kind:      EventKind,
@@ -27,7 +27,7 @@ pub(crate) struct Ended {
 /// The ended effects awaiting dispatch and how many handlers listen for
 /// them.
 #[derive(Debug, Default)]
-pub(crate) struct Motion {
+pub struct Motion {
 	/// Handlers of either phase per kind, in [`slot`] order.
 	listeners: [u32; 4],
 	/// Recorded ends, oldest first.
@@ -47,14 +47,14 @@ const fn slot(kind: EventKind) -> Option<usize> {
 
 impl Motion {
 	/// A handler of `kind` was added.
-	pub(crate) fn listen(&mut self, kind: EventKind) {
+	pub(crate) const fn listen(&mut self, kind: EventKind) {
 		if let Some(i) = slot(kind) {
 			self.listeners[i] += 1;
 		}
 	}
 
 	/// `n` handlers of `kind` were removed.
-	pub(crate) fn unlisten(&mut self, kind: EventKind, n: usize) {
+	pub(crate) const fn unlisten(&mut self, kind: EventKind, n: usize) {
 		if let Some(i) = slot(kind) {
 			self.listeners[i] = self.listeners[i].saturating_sub(n as u32);
 		}

@@ -4567,7 +4567,7 @@ impl EditorHost for Tern {
 				self.files.asking.push(id);
 				self
 					.system
-					.save_dialog_then(dialog, move |app: &mut Tern, result| {
+					.save_dialog_then(dialog, move |app: &mut Self, result| {
 						answer(app, Ask::SaveAs(id), &result);
 					});
 			} else if let Some(view) = self.stage.file(id) {

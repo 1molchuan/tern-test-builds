@@ -68,7 +68,11 @@ fn render(
 }
 
 /// No arguments.
-fn no_args(_: &mut Parser<'_>) -> PResult<Vec<Value>> {
+#[expect(
+	clippy::unnecessary_wraps,
+	reason = "passed as a registered parse function, whose signature returns a result"
+)]
+const fn no_args(_: &mut Parser<'_>) -> PResult<Vec<Value>> {
 	Ok(Vec::new())
 }
 

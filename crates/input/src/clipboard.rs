@@ -62,9 +62,11 @@ impl ClipboardData {
 	}
 }
 
-/// The clipboard a paste reads, on demand: the host's in a window
-/// (`stencil-platform`'s `Host`), the headless one ([`ClipboardData`]) in a
-/// headless session. `stencil-window`'s `Doc::paste` and the documents it
+/// The clipboard a paste reads, on demand.
+///
+/// The host's in a window (`stencil-platform`'s `Host`), the headless one
+/// ([`ClipboardData`]) in a headless session. `stencil-window`'s
+/// `Doc::paste` and the documents it
 /// hands the clipboard to read it.
 pub trait Clipboard {
 	/// The plain text alone, for a paste that takes nothing else.

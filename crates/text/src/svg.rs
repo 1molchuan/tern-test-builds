@@ -15,7 +15,9 @@ static INSTALLED: LazyLock<fontdb::Database> = LazyLock::new(|| {
 });
 
 /// The fonts an SVG document the app shows (an SVG file, pasted markup)
-/// draws `<text>` with: the installed fonts, then the faces registered with
+/// draws `<text>` with.
+///
+/// The installed fonts, then the faces registered with
 /// the [`FontSystem`] it came from ([`FontSystem::svg_fonts`]) in
 /// registration order. Cheap to clone and send to a worker, which builds the
 /// database there ([`Self::database`]).

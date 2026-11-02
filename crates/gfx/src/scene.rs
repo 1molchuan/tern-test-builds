@@ -672,7 +672,7 @@ pub struct Fragment {
 
 /// One recorded display-list entry.
 #[derive(Clone, Debug)]
-pub(crate) enum Cmd {
+pub enum Cmd {
 	PushLayer(Box<Layer>),
 	PopLayer,
 	PushClip(Rect, Radii),

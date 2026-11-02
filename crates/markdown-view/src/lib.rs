@@ -109,13 +109,17 @@ pub use self::embed::{Embed, EmbedFence, is_embed, register_embed};
 /// loose items, swatches, images, raw HTML, figures.
 pub const SHEET: Sheet = sheet!("markdown.css", "../styles/markdown.css");
 
-/// The sheets of what Markdown views draw, in cascade order: diagrams
+/// The sheets of what Markdown views draw, in cascade order.
+///
+/// Diagrams
 /// ([`stencil_diagram_view::SHEET`]), highlighted code
 /// ([`stencil_highlight::SHEET`]), then [`SHEET`]. Apps add them after
 /// `stencil_kit::install`, before their own.
 pub const SHEETS: &[Sheet] = &[stencil_diagram_view::SHEET, highlight::SHEET, SHEET];
 
-/// Markdown views as a [`Plugin`] (`#[app(plugins = [..])]`): registers the
+/// Markdown views as a [`Plugin`] (`#[app(plugins = [..])]`).
+///
+/// Registers the
 /// capture settlers of the content markdown draws, code highlighting
 /// ([`stencil_highlight::Highlight`]) then diagrams and figures
 /// ([`stencil_diagram_view::install`]), and copies the app document's
@@ -134,7 +138,9 @@ impl Plugin for Markdown {
 }
 
 /// Copies a document's selection as Markdown separates its blocks
-/// ([`SelectionSerializer`]): a blank line around each paragraph, heading,
+/// ([`SelectionSerializer`]).
+///
+/// A blank line around each paragraph, heading,
 /// quote, code block, table and list outside any list item (a nested list
 /// goes on with its item), and a list item's `::before` as its marker (a
 /// list styled `list-style: none` drawing its own, as omp's console does).

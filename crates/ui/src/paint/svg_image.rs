@@ -31,11 +31,13 @@ pub struct ImageLimits {
 	pub pixels: u64,
 }
 
-/// Loads the `url()` images (backgrounds, masks, filter textures) a document
-/// does not decode itself (everything but `data:` SVG), installed by the host
-/// with [`Document::set_url_loader`] (`stencil-ui-loaders`' `FileLoader` reads
-/// local files). Called on the paint path: a load that takes time answers
-/// [`UrlResource::Pending`] and finishes off the UI thread.
+/// Loads the `url()` images a document does not decode itself.
+///
+/// Those are backgrounds, masks and filter textures other than `data:` SVG.
+/// Installed by the host with [`Document::set_url_loader`]
+/// (`stencil-ui-loaders`' `FileLoader` reads local files). Called on the
+/// paint path: a load that takes time answers [`UrlResource::Pending`] and
+/// finishes off the UI thread.
 pub trait UrlLoader: 'static {
 	/// The resource at `url` (trimmed), decoded within `limits`. Called once
 	/// per cache miss (one dynamic call); hits never reach the loader. After

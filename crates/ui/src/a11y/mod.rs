@@ -167,8 +167,7 @@ impl Content {
 			.slot
 			.value
 			.try_borrow()
-			.map(|painted| painted.accessible_text(doc, node))
-			.unwrap_or_default()
+			.map_or_default(|painted| painted.accessible_text(doc, node))
 	}
 }
 

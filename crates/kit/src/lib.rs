@@ -49,10 +49,11 @@ pub fn install<A: 'static>(ui: &mut Ui<A>, packs: &[&ThemePack]) {
 	install_with(ui, packs, &cascade);
 }
 
-/// [`install`] with `sheets` as the whole cascade, for a page whose own
-/// sheets sit between the theme's and the widgets': `sheets` holds the
-/// packs' ([`ThemePack::tokens`], [`ThemePack::skins`]) and kit's
-/// ([`sheets::BASE`], [`SHEETS`]) too.
+/// [`install`] with `sheets` as the whole cascade.
+///
+/// For a page whose own sheets sit between the theme's and the widgets':
+/// `sheets` holds the packs' ([`ThemePack::tokens`], [`ThemePack::skins`]) and
+/// kit's ([`sheets::BASE`], [`SHEETS`]) too.
 ///
 /// # Panics
 /// If a compiled-in font does not parse (see [`ThemePack::register_fonts`]).

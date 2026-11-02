@@ -2172,7 +2172,7 @@ mod tests {
 		let rects = &placed.0;
 		assert_eq!(rects.len(), 16, "every move repaints");
 		let height = 800.0 * natural[1] / natural[0];
-		for r in rects.iter() {
+		for r in rects {
 			assert_eq!((r.x, r.w), (0.0, 800.0), "{r:?}");
 			assert!((r.h - height).abs() < 1.0, "{r:?}");
 		}

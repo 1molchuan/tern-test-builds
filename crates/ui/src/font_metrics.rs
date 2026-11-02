@@ -26,7 +26,7 @@ pub struct ResolvedFont {
 /// A node's [`ResolvedFont`] with what it was resolved from: the computed
 /// style (held, so its address cannot name another style while cached) and
 /// the fonts' [`text::FontSystem::cascade_generation`].
-pub(crate) struct Memo {
+pub struct Memo {
 	/// The style it was resolved for.
 	style:   Rc<ComputedStyle>,
 	/// The cascade generation it was resolved at.
@@ -36,12 +36,12 @@ pub(crate) struct Memo {
 }
 
 /// Per-node [`Memo`]s, dropped with their nodes.
-pub(crate) type Memos = RefCell<FxHashMap<NodeId, Memo>>;
+pub type Memos = RefCell<FxHashMap<NodeId, Memo>>;
 
 /// `node`'s font for computed `style`: the memo while it holds (no
 /// allocation), else resolved through [`text::FontSystem::metrics`] (cached
 /// per face and size) and a shaping of `0`.
-pub(crate) fn resolve(
+pub fn resolve(
 	fonts: &mut text::FontSystem,
 	memos: &Memos,
 	node: NodeId,

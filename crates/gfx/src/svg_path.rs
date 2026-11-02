@@ -1,4 +1,6 @@
-//! SVG path geometry: the `d` grammar (all commands, absolute and relative,
+//! SVG path geometry.
+//!
+//! The `d` grammar (all commands, absolute and relative,
 //! arcs converted to cubics), shape outlines, affine transforms, flattening
 //! into polylines and polygon queries for hit testing. Pure data, no
 //! rendering: ui's SVG painter builds retained [`crate::Path`]s from it and

@@ -8,11 +8,13 @@ use crate::{
 	layout, paint, style,
 };
 
-/// What a document takes from its host: the platform's capabilities (the
-/// driver sets them), the user's preferences (the app sets them) and the
-/// input and scrollbar policy both may tune ([`Document::set_host_config`]).
-/// Every part defaults to the engine's own behavior; input reads it by
-/// value, a field load where a constant was.
+/// What a document takes from its host.
+///
+/// That is the platform's capabilities (the driver sets them), the user's
+/// preferences (the app sets them) and the input and scrollbar policy both
+/// may tune ([`Document::set_host_config`]). Every part defaults to the
+/// engine's own behavior; input reads it by value, a field load where a
+/// constant was.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct HostConfig {
 	/// What the platform does itself or offers ([`HostCaps`]).
@@ -28,7 +30,7 @@ pub struct HostConfig {
 /// The platform's capabilities a document's input follows
 /// ([`HostConfig::caps`]): the window runtime sets them for the platform it
 /// runs on; apps leave them alone.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HostCaps {
 	/// Whether the engine coasts trackpad scrolls on after the fingers lift
 	/// (momentum-phase Wheel events): for hosts whose platform ends them
@@ -98,9 +100,10 @@ impl Default for HostPrefs {
 	}
 }
 
-/// How the document recognizes gestures and times its input feedback
-/// ([`HostConfig::tuning`]): the same on every host by default, tunable by
-/// apps. Input reads it from the document's host config where it decides;
+/// How the document recognizes gestures and times its input feedback.
+///
+/// See [`HostConfig::tuning`]: the same on every host by default, tunable
+/// by apps. Input reads it from the document's host config where it decides;
 /// apps' own gesture code (kit pans, terminal flicks, swipe followers)
 /// reads the same values so it agrees with the document.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -210,9 +213,11 @@ impl Default for SwipeTuning {
 	}
 }
 
-/// Overlay scrollbar geometry and timing ([`HostConfig::scrollbars`]): a
-/// scroll container shows a thumb along each axis it scrolls and overflows
-/// (as macOS scroll views do), read by paint and by scrollbar hit tests.
+/// Overlay scrollbar geometry and timing ([`HostConfig::scrollbars`]).
+///
+/// A scroll container shows a thumb along each axis it scrolls and
+/// overflows (as macOS scroll views do), read by paint and by scrollbar hit
+/// tests.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScrollbarPolicy {
 	/// Width of the thumb, CSS px. 6 by default.

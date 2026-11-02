@@ -457,7 +457,9 @@ pub fn render_options<D: Doc>(doc: &mut D) -> RenderOptions {
 }
 
 /// Every driver's frame of `doc` at document time `now_ms` (app time minus
-/// `freeze-anims` spans): document update (animations, due timers), due
+/// `freeze-anims` spans).
+///
+/// Document update (animations, due timers), due
 /// callbacks, forced style and layout, [`Doc::fit`] (and style and layout
 /// again when it wrote), hover. Returns whether another frame is needed.
 pub fn update<D: Doc>(doc: &mut D, now_ms: f64) -> bool {

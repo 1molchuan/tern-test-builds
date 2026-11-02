@@ -40,8 +40,10 @@ pub struct FieldHighlight {
 }
 
 /// How one text field edits beyond plain text
-/// ([`Document::set_field_behavior`]), such as a chat field's atomic
-/// attachment tokens or an editor's overwrite mode. Every method defaults
+/// ([`Document::set_field_behavior`]).
+///
+/// Examples are a chat field's atomic attachment tokens or an editor's
+/// overwrite mode. Every method defaults
 /// to plain text editing. Behaviors hold plain data (`Send + Sync`), like
 /// the rest of a field's state.
 pub trait FieldBehavior: Any + Send + Sync {

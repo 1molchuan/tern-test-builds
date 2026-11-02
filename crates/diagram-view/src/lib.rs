@@ -41,8 +41,10 @@ pub fn install() {
 static PAGE_FONTS: OnceLock<FontRegistrations> = OnceLock::new();
 
 /// Takes the faces registered with `fonts` as the page fonts every diagram
-/// and figure of the process lays out and draws text in, unless a document
-/// gave them already or `fonts` has none registered. Views call it as they
+/// and figure of the process lays out and draws text in.
+///
+/// Does nothing when a document gave them already or `fonts` has none
+/// registered. Views call it as they
 /// attach (with their document's fonts); hosts that draw without a view
 /// ([`diagram_raster`], [`figure::raster`]) call it first. Copies the
 /// registration list once.

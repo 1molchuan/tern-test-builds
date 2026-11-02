@@ -1102,13 +1102,10 @@ impl HasSystem for PatternEditor {
 	}
 
 	fn system_event(&mut self, event: &SystemEvent) {
-		match event {
-			SystemEvent::Failed { call, error } => {
-				tracing::warn!(?call, %error, "a system call failed");
-				self.model.status = error.to_string();
-				self.render();
-			},
-			_ => {},
+		if let SystemEvent::Failed { call, error } = event {
+			tracing::warn!(?call, %error, "a system call failed");
+			self.model.status = error.to_string();
+			self.render();
 		}
 	}
 }

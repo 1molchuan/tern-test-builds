@@ -1,4 +1,6 @@
-//! Text inputs in one style (`.fld`): [`TextField`] (plain or mono, invalid
+//! Text inputs in one style (`.fld`).
+//!
+//! [`TextField`] (plain or mono, invalid
 //! state, optional clear button), [`NumberField`] (integers with a stepper
 //! and ↑↓) and [`SearchField`] (a filter: search icon, clear button, Esc
 //! clears).
@@ -731,14 +733,15 @@ fn nudge<A: HasUi>(app: &mut A, handle: NumberHandle, times: i64, f: Option<&OnN
 	}
 }
 
-/// Atoms of a text field's value (its [`FieldBehavior`]): runs edited as
-/// one unit, such as a chat field's attachment tokens. The caret steps over
-/// an atom, a selection takes it in whole, a deletion that reaches into one
-/// removes all of it, and an edit splitting one turns it into plain text.
-/// Each paints in its custom highlight: the `color` and `background-color`
-/// of the field's `::highlight(<name>)` (the field's own text color without
-/// one). Undo and redo bring atoms back with their text; setting the value
-/// drops them.
+/// Atoms of a text field's value (its [`FieldBehavior`]).
+///
+/// Runs edited as one unit, such as a chat field's attachment tokens. The caret
+/// steps over an atom, a selection takes it in whole, a deletion that reaches
+/// into one removes all of it, and an edit splitting one turns it into plain
+/// text. Each paints in its custom highlight: the `color` and
+/// `background-color` of the field's `::highlight(<name>)` (the field's own
+/// text color without one). Undo and redo bring atoms back with their text;
+/// setting the value drops them.
 #[derive(Debug, Default)]
 pub struct Atoms {
 	/// The atoms, sorted and disjoint.
@@ -852,8 +855,7 @@ impl FieldBehavior for Atoms {
 	fn restore(&mut self, saved: Option<Box<dyn Any + Send + Sync>>) {
 		self.atoms = saved
 			.and_then(|saved| saved.downcast::<Vec<FieldHighlight>>().ok())
-			.map(|atoms| *atoms)
-			.unwrap_or_default();
+			.map_or_default(|atoms| *atoms);
 	}
 }
 

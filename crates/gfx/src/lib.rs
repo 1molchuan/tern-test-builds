@@ -254,10 +254,11 @@ impl Default for GpuChoice {
 	}
 }
 
-/// How a [`Gpu`] opens ([`Gpu::open_with_options`]): the device and the
-/// driver workarounds its renderers apply. Runtimes fill it from their own
-/// configuration (`stencil-window` from its environment variables); the
-/// default is the automatic behaviour.
+/// How a [`Gpu`] opens ([`Gpu::open_with_options`]).
+///
+/// The device and the driver workarounds its renderers apply. Runtimes fill it
+/// from their own configuration (`stencil-window` from its environment
+/// variables); the default is the automatic behaviour.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GpuOptions {
 	/// Which device draws.

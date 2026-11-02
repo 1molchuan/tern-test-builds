@@ -51,7 +51,7 @@ pub fn finish_layout<A: HasUi>(app: &mut A, mut fit: impl FnMut(&mut A)) {
 
 /// A size observer ([`Ui::observe_size`]): its node, its function and the
 /// border-box size it was last told.
-pub(crate) struct SizeObserver<A> {
+pub struct SizeObserver<A> {
 	node: NodeId,
 	f:    fn(&mut A, NodeId, gfx::Size),
 	told: Option<gfx::Size>,

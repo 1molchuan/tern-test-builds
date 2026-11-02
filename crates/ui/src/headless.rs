@@ -17,8 +17,9 @@
 
 use parking_lot::Mutex;
 
-/// Pulls finished background work into the calling thread's components;
-/// whether the document needs another update or paint to show it.
+/// Pulls finished background work into the calling thread's components.
+///
+/// Returns whether the document needs another update or paint to show it.
 /// Registered by content crates ([`register`]), run by headless capture
 /// ([`settle`]).
 pub type Settler = fn() -> bool;

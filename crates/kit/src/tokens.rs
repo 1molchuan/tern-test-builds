@@ -85,7 +85,9 @@ const fn token(name: &'static str, kind: TokenKind, doc: &'static str) -> Token 
 }
 
 /// The [`TOKENS`] no sheet of `pack` declares (in any rule), in [`TOKENS`]
-/// order: empty for a complete design system; most of them for an overlay
+/// order.
+///
+/// Empty for a complete design system; most of them for an overlay
 /// that extends one. Parses the pack's sheets: for tests and tools, not
 /// per frame.
 #[must_use]

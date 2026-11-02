@@ -474,7 +474,7 @@ pub struct RectGeometry {
 impl RectGeometry {
 	/// The rectangle in drawing units ([`gfx::PathBuilder::push_rect`] skips
 	/// it when inverted or not finite).
-	pub(crate) fn to_rect(self) -> gfx::Rect {
+	pub(crate) const fn to_rect(self) -> gfx::Rect {
 		gfx::Rect::new(self.x as f32, self.y as f32, self.width as f32, self.height as f32)
 	}
 

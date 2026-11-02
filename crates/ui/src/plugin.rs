@@ -5,10 +5,11 @@
 
 use crate::{HasUi, Ui};
 
-/// A crate that extends the toolkit for the whole process, implemented on a
-/// unit struct (`stencil_effects::Effects`). Apps list plugins in
-/// `#[app(plugins = [..])]`: the runtime registers them, in that order,
-/// before the app boots (so before any sheet parses), and the app's
+/// A crate that extends the toolkit for the whole process.
+///
+/// It is implemented on a unit struct (`stencil_effects::Effects`). Apps
+/// list plugins in `#[app(plugins = [..])]`: the runtime registers them, in
+/// that order, before the app boots (so before any sheet parses), and the app's
 /// `App::new_ui` registers then installs them on its document. Both run at
 /// startup only.
 pub trait Plugin {

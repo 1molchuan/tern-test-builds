@@ -47,7 +47,7 @@ pub fn sync(app: &mut Tern) {
 /// Whether the settings pick the system's controls: Preferences ›
 /// Appearance › System traffic lights on macOS, System title bar elsewhere.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-fn system(app: &Tern) -> bool {
+const fn system(app: &Tern) -> bool {
 	let s = &app.session.settings;
 	if cfg!(target_os = "macos") {
 		s.system_traffic_lights
