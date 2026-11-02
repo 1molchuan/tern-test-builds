@@ -21,6 +21,54 @@ use tokio::{
 
 use crate::{NodeId, relay, tls::ed25519_key};
 
+/// How a connection has fared ([`Conn::link_stats`]); its `Display` is one
+/// log field's worth: `rtt=38ms cwnd=81920 bw=9.6Mbit/s sent=1204224
+/// received=48211 lost=3pkt/4356B congestion=1`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LinkStats {
+	/// The active path's smoothed round trip (`None`: no path open).
+	pub rtt:               Option<Duration>,
+	/// The active path's congestion window, in bytes.
+	pub cwnd:              u64,
+	/// The active path's bandwidth as its congestion controller estimates
+	/// it, in bits per second (BBR's; Cubic makes none).
+	pub bandwidth:         Option<u64>,
+	/// How often the active path's controller backed off for loss or ECN.
+	pub congestion_events: u64,
+	/// UDP payload bytes sent, over every path the connection had.
+	pub sent_bytes:        u64,
+	/// UDP payload bytes received, over every path the connection had.
+	pub received_bytes:    u64,
+	/// QUIC packets declared lost, over every path.
+	pub lost_packets:      u64,
+	/// Bytes in the packets declared lost, over every path.
+	pub lost_bytes:        u64,
+}
+
+impl fmt::Display for LinkStats {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self.rtt {
+			Some(rtt) => write!(f, "rtt={}ms", rtt.as_millis())?,
+			None => f.write_str("rtt=-")?,
+		}
+		write!(f, " cwnd={}", self.cwnd)?;
+		if let Some(bits) = self.bandwidth {
+			// Tenths of a megabit, in integers: 9_612_345 → 9.6.
+			let tenths = bits / 100_000;
+			write!(f, " bw={}.{}Mbit/s", tenths / 10, tenths % 10)?;
+		}
+		write!(
+			f,
+			" sent={} received={} lost={}pkt/{}B congestion={}",
+			self.sent_bytes,
+			self.received_bytes,
+			self.lost_packets,
+			self.lost_bytes,
+			self.congestion_events
+		)
+	}
+}
+
 /// A QUIC connection: direct, or relayed when its peer's address is a
 /// relayed peer's synthetic one ([`relay::is_relayed`]).
 ///
@@ -294,6 +342,25 @@ impl Conn {
 		}
 	}
 
+	/// A summary of how the connection has fared, for a log line: its
+	/// totals over every path it had, and the active path's round trip,
+	/// congestion window, bandwidth estimate and congestion events
+	/// ([`LinkStats`]).
+	pub fn link_stats(&self) -> LinkStats {
+		let total = on_quic!(&self.quic, conn => conn.stats());
+		let path = self.path_stats();
+		LinkStats {
+			rtt:               path.map(|path| path.rtt),
+			cwnd:              path.map_or(0, |path| path.cwnd),
+			bandwidth:         path.and_then(|path| path.bandwidth_estimate),
+			congestion_events: path.map_or(0, |path| path.congestion_events),
+			sent_bytes:        total.udp_tx.bytes,
+			received_bytes:    total.udp_rx.bytes,
+			lost_packets:      total.lost_packets,
+			lost_bytes:        total.lost_bytes,
+		}
+	}
+
 	/// An id that stays the connection's for its life (addresses and
 	/// connection ids change): to tell connections apart.
 	pub fn stable_id(&self) -> usize {
@@ -438,5 +505,29 @@ mod tests {
 			.collect();
 		assert_eq!(names, ["direct", "relayed"]);
 		assert_eq!(PathKind::Relayed.to_string(), "relayed");
+	}
+
+	/// A link's stats read as one log field.
+	#[test]
+	fn link_stats_read_as_one_log_field() {
+		let stats = LinkStats {
+			rtt:               Some(Duration::from_micros(38_400)),
+			cwnd:              81_920,
+			bandwidth:         Some(9_612_345),
+			congestion_events: 1,
+			sent_bytes:        1_204_224,
+			received_bytes:    48_211,
+			lost_packets:      3,
+			lost_bytes:        4_356,
+		};
+		assert_eq!(
+			stats.to_string(),
+			"rtt=38ms cwnd=81920 bw=9.6Mbit/s sent=1204224 received=48211 lost=3pkt/4356B \
+			 congestion=1"
+		);
+		assert_eq!(
+			LinkStats::default().to_string(),
+			"rtt=- cwnd=0 sent=0 received=0 lost=0pkt/0B congestion=0"
+		);
 	}
 }

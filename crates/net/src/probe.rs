@@ -31,6 +31,7 @@ pub async fn probe(addr: SocketAddr, alpn: &'static [u8], timeout: Duration) -> 
 		early_data:      true,
 		client_auth:     tls::ClientAuth::Off,
 		max_udp_payload: tls::DEFAULT_UDP_PAYLOAD,
+		congestion:      tls::Congestion::Cubic,
 	};
 	let config = tls::probe_key_config(Arc::clone(&key), &opts).ok()?;
 	let local = if addr.is_ipv6() {

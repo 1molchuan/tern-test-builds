@@ -900,6 +900,7 @@ impl Screen {
 		let now = self.history.len();
 		self.offset = now.saturating_sub(top);
 		self.pushed = self.pushed - removed + inserted;
+		self.renumber(at);
 		let end = at + removed;
 		let shift = move |abs: &mut u64| {
 			if *abs >= end {

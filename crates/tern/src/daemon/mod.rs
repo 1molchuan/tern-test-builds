@@ -150,6 +150,39 @@
 //! histories and whenever it changes, so windows protect the keystrokes
 //! typed into it.
 //!
+//! A window at [`wire::PULL_LEVEL`] (42) pulls the screens instead, so the
+//! one the user looks at comes first and a reconnect costs only what it
+//! missed: its welcome counts no panes and is followed by
+//! [`Reply::Panes`](wire::Reply::Panes) (the panes of its key and the
+//! daemon run's random `epoch`), and nothing of a pane reaches it until it
+//! asks [`Request::Sync`](wire::Request::Sync) for that pane. Each pane
+//! counts its outputs (`Output`'s `seq`, one more per output, an output
+//! with no bytes going to these windows rather than none so the count they
+//! applied last is exact) and keeps the frames these windows get of it (up
+//! to 1 MiB, the oldest dropped first). A `Sync` naming this run's epoch
+//! and the last output its mirror applied gets those frames again from
+//! right after that output, when all of them are still kept and they cost
+//! less than the screen (or are small: 64 KiB); otherwise the screen as a
+//! `Snapshot`, with its `PasswordInput` and tmux view, without its
+//! scrollback. [`Reply::Synced`](wire::Reply::Synced) follows (a pane the
+//! window may not show is `gone`), and the pane's frames reach that window
+//! from the next on. A pane the window starts is in sync at once (its
+//! mirror starts blank); one another window starts arrives as its blank
+//! `Snapshot` and `Synced`. Scrollback comes a page at a time
+//! ([`Request::HistoryPage`](wire::Request::HistoryPage), answered to that
+//! window alone as a `History` with the absolute line of its oldest line
+//! and whether older ones remain), from the `Synced`'s `lines` down; lines
+//! are numbered as they enter the scrollback, so the pages tile it however
+//! much output arrives meanwhile, and old lines the scrollback limit drops
+//! only end the paging sooner. What renumbers them (a resize rewrapping
+//! them, output folded, the newest taken back into the grid) changes the
+//! scrollback's numbering, which a fresh `Synced` and every `History` name
+//! (`generation`) and each page request gives back: one asked in a
+//! numbering whose lines below its `before` moved since is answered by the
+//! screen afresh and a `Synced` with where paging starts now, whatever
+//! connection asks; and no replay spans a renumbering. Older windows get
+//! the screens pushed as above.
+//!
 //! A pane's screen that meets an `image` node naming a blob it lacks reads
 //! it from the blob cache of the pane's machine, and then relays it like
 //! one the program sent. A window's mirror that still lacks one (sent while

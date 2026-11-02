@@ -127,6 +127,8 @@ stencil-net.workspace = true
 stencil-sshkey.workspace = true
 tokio.workspace = true
 url.workspace = true
+# Remote links: what a host sends a client, compressed (`remote::proto`).
+zstd.workspace = true
 # The daemon's state file: its chunks' identity and its saves' checksums.
 xxhash-rust.workspace = true
 # Signing in to the Stencil account the closed beta requires (`account`),

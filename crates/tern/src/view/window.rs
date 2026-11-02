@@ -766,6 +766,9 @@ impl Doc for Tern {
 	fn fit(&mut self, _now_ms: f64) -> bool {
 		let _span = tracing::trace_span!("view_fit").entered();
 		stage::fit(self);
+		// The grids followed their scroll: one at the top of what its pane
+		// holds asks for older scrollback.
+		self.session.want_scrolled_history();
 		peek::fit(self);
 		super::park::fit(self);
 		tabbar::fit(self);

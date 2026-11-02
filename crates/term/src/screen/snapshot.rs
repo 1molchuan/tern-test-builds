@@ -134,6 +134,36 @@ impl Screen {
 		history.encode_to_vec()
 	}
 
+	/// A page of the scrollback, for a mirror that loads it a page at a
+	/// time from the newest: [`Screen::save_history`] of the lines with an
+	/// absolute number below `before` (lines are numbered as
+	/// [`Screen::lines_pushed`] counts them), the newest that fit in `max`
+	/// bytes (whole cold pages, as [`Screen::save_history_within`]; never
+	/// empty while such lines are kept), with the absolute number of its
+	/// oldest line and whether older lines remain. Pages asked from
+	/// [`Screen::lines_pushed`] down, each before the last one's oldest
+	/// line, tile the scrollback: lines scrolled in meanwhile are numbered
+	/// past them, and lines the scrollback limit drops meanwhile only end
+	/// the paging sooner. Costs what it writes, however long the scrollback.
+	#[must_use]
+	pub fn save_history_page(&self, before: u64, max: usize) -> (Vec<u8>, u64, bool) {
+		let _span = tracing::trace_span!("history_page", before, max).entered();
+		let cols = size_code(self.cols);
+		let header = 1 + encoded_len_varint(u64::from(cols));
+		let kept = self.history.len();
+		let oldest = self.pushed - kept as u64;
+		let end = before.min(self.pushed);
+		let index = usize::try_from(end.saturating_sub(oldest)).unwrap_or(kept);
+		let (mut history, start) = self.history.save_before(index, max.saturating_sub(header));
+		history.cols = cols;
+		let top = if end <= oldest {
+			end
+		} else {
+			oldest + start as u64
+		};
+		(history.encode_to_vec(), top, end > oldest && start > 0)
+	}
+
 	/// Puts the scrollback a [`Screen::save_history`] describes above this
 	/// screen's own, rewrapped when the width changed since. Absolute line
 	/// numbers shift, so the selection is dropped.
@@ -180,6 +210,7 @@ impl Screen {
 		self.bar_history_prepending(added, bars);
 		self.history.prepend(older);
 		self.pushed += added;
+		self.renumber(0);
 		// Absolute numbers of the lines already here moved up by `added`.
 		for (abs, _) in &mut self.surface_anchors {
 			*abs += added;
@@ -885,6 +916,64 @@ mod tests {
 		let kept = copy.history_len();
 		assert!(kept > 128 && kept < s.history_len());
 		assert!(s.scrollback_text().ends_with(&copy.scrollback_text()));
+	}
+
+	#[test]
+	fn history_pages_tile_the_scrollback_while_output_scrolls_and_the_limit_trims() {
+		let feed = |s: &mut Screen, lines: std::ops::Range<u64>| {
+			for i in lines {
+				s.feed(format!("line {i} {:x}\r\n", i * 2_654_435_761 % 1_000_003).as_bytes());
+			}
+		};
+		let mut s =
+			Screen::with_config(40, 4, Config { scrollback_lines: 1600, ..Config::default() });
+		feed(&mut s, 0..1500);
+		let newest = s.lines_pushed();
+		assert_eq!(s.save_history_page(newest + 10, 1 << 10), s.save_history_page(newest, 1 << 10));
+		let mut pages = Vec::new();
+		let mut before = newest;
+		let mut next = 1500;
+		loop {
+			let (bytes, top, more) = s.save_history_page(before, 4 << 10);
+			// Over the cap only for the recent lines, which go whole.
+			assert!(bytes.len() <= 4 << 10 || before - top <= 256, "{} bytes", bytes.len());
+			pages.push(bytes);
+			if !more {
+				break;
+			}
+			assert!(top < before, "a page moves up");
+			before = top;
+			// Output scrolls lines in meanwhile, the limit dropping old ones.
+			feed(&mut s, next..next + 300);
+			next += 300;
+		}
+		let oldest = s.lines_pushed() - s.history_len() as u64;
+		assert!(oldest > 0, "the limit trimmed");
+		let mut mirror = Screen::new(40, 4);
+		for page in &pages {
+			mirror.restore_history(page).expect("restores");
+		}
+		let numbers: Vec<u64> = mirror
+			.scrollback_text()
+			.lines()
+			// The mirror's own grid is blank.
+			.filter(|line| !line.is_empty())
+			.map(|line| {
+				line
+					.split(' ')
+					.nth(1)
+					.and_then(|n| n.parse().ok())
+					.expect("a line")
+			})
+			.collect();
+		// Every line once, in order, up to the newest when paging began.
+		let first = *numbers.first().expect("lines");
+		assert_eq!(numbers, (first..newest).collect::<Vec<_>>());
+		// Nothing older than the oldest kept line: an empty last page.
+		let (bytes, top, more) = s.save_history_page(oldest, 1 << 20);
+		let mut empty = Screen::new(40, 4);
+		empty.restore_history(&bytes).expect("restores");
+		assert_eq!((empty.history_len(), top, more), (0, oldest, false));
 	}
 
 	#[test]

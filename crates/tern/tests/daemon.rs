@@ -117,12 +117,38 @@ fn history(client: &Client, pane: u64) -> Bytes {
 	}
 }
 
-/// Connects, waiting for the daemon to listen.
+/// Pane `pane`'s terminal from the screen the daemon sends `client`,
+/// waiting for it (a window pulls each screen after its welcome).
+fn screen(client: &Client, pane: u64) -> Terminal {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		if let Some(term) = client.take_terminal(pane, Config::default()) {
+			return term;
+		}
+		assert!(Instant::now() < deadline, "no screen of pane {pane} arrived");
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+/// Waits until the daemon told `client` it runs no pane `pane` for it.
+fn runs_none(client: &Client, pane: u64) {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while client.screen_due(pane) {
+		assert!(Instant::now() < deadline, "pane {pane} still runs for the window");
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+/// Connects a window, waiting for the daemon to listen; it takes the
+/// screens of the panes it finds in the daemon's order, as a window does.
 fn connect(socket: &Path) -> (Client, Welcome) {
 	let deadline = Instant::now() + Duration::from_secs(10);
 	loop {
 		match Client::connect_to(socket) {
-			Ok(attached) => return attached,
+			Ok(attached) => {
+				attached.0.prioritize(&[], 0);
+				return attached;
+			},
 			Err(error) if Instant::now() >= deadline => {
 				panic!("no daemon on {}: {error}", socket.display())
 			},
@@ -146,12 +172,16 @@ fn connect_cli(socket: &Path) -> (Client, Welcome) {
 }
 
 /// Connects a window of key `window`, taking it as `attach` says, waiting
-/// for the daemon to listen.
+/// for the daemon to listen; it takes the screens of the panes it finds,
+/// as [`connect`]'s does.
 fn connect_window(socket: &Path, window: &str, attach: Attach) -> (Client, Welcome) {
 	let deadline = Instant::now() + Duration::from_secs(10);
 	loop {
 		match Client::connect_window(socket, window, attach) {
-			Ok(attached) => return attached,
+			Ok(attached) => {
+				attached.0.prioritize(&[], 0);
+				return attached;
+			},
 			Err(error) if Instant::now() >= deadline => {
 				panic!("no daemon on {}: {error}", socket.display())
 			},
@@ -311,9 +341,7 @@ fn a_program_keeps_running_while_detached_and_reattaching_restores_it() {
 	let (client, welcome) = connect(&d.socket);
 	assert_eq!(welcome.layout.as_deref(), Some("{\"layout\":1}"), "the structure is kept");
 	assert!(welcome.ids > pane, "a new id block");
-	let mut term = client
-		.take_terminal(pane, Config::default())
-		.expect("the pane's screen arrived");
+	let mut term = screen(&client, pane);
 	let screen = term.screen().scrollback_text();
 	assert!(last_tick(&screen) > before + 10, "the counter ran while detached: {before} → {screen}");
 	// The scrollback follows the first frame.
@@ -330,7 +358,7 @@ fn a_program_keeps_running_while_detached_and_reattaching_restores_it() {
 	client.kill(pane);
 	client.detach();
 	let (client, _) = connect(&d.socket);
-	assert!(client.take_terminal(pane, Config::default()).is_none(), "killed panes are gone");
+	runs_none(&client, pane);
 }
 
 #[test]
@@ -349,9 +377,7 @@ fn a_window_attaching_mid_work_sees_the_progress_reported_before_it_came() {
 	drop(term);
 
 	let (client, _) = connect(&d.socket);
-	let term = client
-		.take_terminal(id, Config::default())
-		.expect("the pane's screen arrived");
+	let term = screen(&client, id);
 	assert_eq!(term.screen().progress(), Some((ProgressState::Indeterminate, 0)));
 	client.detach();
 	drop(term);
@@ -359,9 +385,7 @@ fn a_window_attaching_mid_work_sees_the_progress_reported_before_it_came() {
 	// A restored daemon runs a fresh program there, which reported nothing.
 	d.crash_and_restart();
 	let (client, _) = connect(&d.socket);
-	let term = client
-		.take_terminal(id, Config::default())
-		.expect("the saved pane is back");
+	let term = screen(&client, id);
 	assert_eq!(term.screen().progress(), None);
 }
 
@@ -412,9 +436,7 @@ fn a_daemon_killed_hard_comes_back_with_the_structure_screen_and_scrollback() {
 	let (client, welcome) = connect(&d.socket);
 	assert_eq!(welcome.layout, Some(layout), "the saved structure is offered");
 	assert!(welcome.ids > pane, "a new id block past the saved panes");
-	let mut term = client
-		.take_terminal(pane, Config::default())
-		.expect("the saved pane is back");
+	let mut term = screen(&client, pane);
 	term
 		.screen_mut()
 		.restore_history(&history(&client, pane))
@@ -454,9 +476,7 @@ fn a_daemon_that_idled_out_after_its_programs_ended_comes_back_with_them() {
 	d.child = start(&d.socket, &[]);
 	let (client, welcome) = connect(&d.socket);
 	assert_eq!(welcome.layout, Some(layout), "the saved structure is offered");
-	let mut term = client
-		.take_terminal(id, Config::default())
-		.expect("the pane is back");
+	let mut term = screen(&client, id);
 	term
 		.screen_mut()
 		.restore_history(&history(&client, id))
@@ -532,9 +552,7 @@ fn a_window_rides_out_a_daemon_crash_and_reattaches_to_its_restored_panes() {
 	assert_eq!(saved["restored"], true, "a restored pane is flagged");
 	assert_eq!(saved["command"], "omp", "the window, not the daemon, drops the command");
 	assert_eq!(json["spaces"][0]["name"], "work", "the rest of the structure is kept");
-	let mut term = client
-		.take_terminal(id, Config::default())
-		.expect("the restored pane's screen");
+	let mut term = screen(&client, id);
 	assert_eq!(term.screen().title(), "build-log", "the title seeds the restored pane");
 	term
 		.screen_mut()
@@ -787,7 +805,7 @@ fn an_omp_forks_into_a_focused_block_beside_it_that_runs_its_command_on_a_fork()
 			_ => None,
 		})
 	});
-	assert!(window.take_terminal(fork, Config::default()).is_some(), "the window has its screen");
+	screen(&window, fork);
 	let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -870,9 +888,7 @@ fn windows_know_a_pane_reads_a_password_until_the_line_is_read() {
 	eventually("the prompt to count", || mine.password_input().then_some(()));
 	// A window attaching meanwhile learns it with the pane.
 	let (second, _) = connect(&d.socket);
-	let theirs = second
-		.take_terminal(id, Config::default())
-		.expect("the pane's screen");
+	let theirs = screen(&second, id);
 	eventually("the attaching window to hear", || theirs.password_input().then_some(()));
 	mine.write(b"secret\r");
 	wait_for(&mut mine, "the line read", |t| t.contains("DONE"));
@@ -999,7 +1015,7 @@ fn a_window_opening_afresh_gets_sessions_of_its_own_and_a_reconnecting_one_mirro
 	let (second, welcome) = connect_window(&d.socket, "", Attach::Fresh);
 	assert_eq!(welcome.window.as_deref(), Some("2"));
 	assert_eq!(welcome.layout, None);
-	assert!(second.take_terminal(id, Config::default()).is_none());
+	runs_none(&second, id);
 	// That process's New Window asks for the key its own first window took.
 	let (_third, welcome) = connect_window(&d.socket, "2", Attach::Fresh);
 	assert_eq!(welcome.window.as_deref(), Some("3"));
@@ -1011,7 +1027,7 @@ fn a_window_opening_afresh_gets_sessions_of_its_own_and_a_reconnecting_one_mirro
 			.layout
 			.is_some_and(|l| l.contains(&format!(r#""id":{id}"#)))
 	);
-	assert!(mirror.take_terminal(id, Config::default()).is_some(), "the first window's pane");
+	screen(&mirror, id);
 }
 
 #[test]
@@ -1081,7 +1097,7 @@ fn a_window_closed_for_good_ends_its_programs_and_only_windows_that_quit_reopen(
 	let layout = welcome.layout.expect("window 3's structure");
 	assert!(layout.contains(&format!(r#""id":{}"#, ids[2])), "{layout}");
 	assert!(!layout.contains("windows"), "nothing else to reopen: {layout}");
-	assert!(launch.take_terminal(ids[2], Config::default()).is_some(), "window 3's program runs on");
+	screen(&launch, ids[2]);
 	let (script, _) = Client::connect_as(&d.socket, ClientKind::Cli, "3").expect("window 3's key");
 	assert_eq!(script.inspect().expect("inspect").panes.len(), 1, "window 3's program runs on");
 	// A launch beside it finds nothing left to take: a fresh first window.
@@ -1134,7 +1150,7 @@ fn a_window_closed_for_good_stays_closed_after_a_crash() {
 	d.crash_and_restart();
 	let (client, welcome) = connect_window(&d.socket, "", Attach::Fresh);
 	assert_eq!(welcome.layout, None);
-	assert!(client.take_terminal(id, Config::default()).is_none(), "its pane stays closed");
+	runs_none(&client, id);
 	assert!(client.inspect().expect("inspect").panes.is_empty());
 }
 
@@ -1500,8 +1516,8 @@ fn a_kept_open_pane_outlives_its_program_until_it_is_killed() {
 	capture_until(&script, id, "its last words", |t| t.contains("kept-output"));
 	// A window attaching now keeps showing it.
 	let (window, _) = connect(&d.socket);
+	screen(&window, id);
 	assert!(window.keeps_open(id));
-	assert!(window.take_terminal(id, Config::default()).is_some());
 	script.set_keep_open(id, false);
 	eventually("the window hears it is no longer kept", || (!window.keeps_open(id)).then_some(()));
 	// Killing it is what ends it.
@@ -1573,9 +1589,7 @@ fn a_daemon_upgraded_in_place_keeps_every_line_a_streaming_program_wrote() {
 	drop(client);
 
 	let (client, _) = connect(&d.socket);
-	let mut term = client
-		.take_terminal(id, Config::default())
-		.expect("the pane runs on");
+	let mut term = screen(&client, id);
 	term
 		.screen_mut()
 		.restore_history(&history(&client, id))

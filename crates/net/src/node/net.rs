@@ -32,7 +32,7 @@ use crate::{
 	infra::Infra,
 	limit::Source,
 	relay::{self, RelayIdentity, RelayLink, Relaying},
-	tls::{self, ClientAuth, TlsOpts},
+	tls::{self, ClientAuth, Congestion, TlsOpts},
 };
 
 /// The send and receive buffers a node asks for on its UDP socket: a
@@ -54,7 +54,7 @@ const SOCKET_BUFFER: usize = 4 << 20;
 /// When rustls refuses the key or the settings.
 fn server_config(key: &NodeKey, opts: &TlsOpts) -> io::Result<noq::ServerConfig> {
 	let mut server = tls::server_config(key, opts)?;
-	let mut transport = tls::transport(opts.idle, opts.bidi, opts.uni, opts.max_udp_payload);
+	let mut transport = tls::transport(opts, opts.bidi, opts.uni);
 	transport.keep_alive_interval(None);
 	tls::for_nodes(&mut transport);
 	server.transport_config(Arc::new(transport));
@@ -273,6 +273,7 @@ impl Net {
 			early_data:      cfg.early_data,
 			client_auth:     ClientAuth::Optional,
 			max_udp_payload: tls::JUMBO_UDP_PAYLOAD,
+			congestion:      Congestion::Cubic,
 		};
 		let server = server_config(&cfg.key, &tls)?;
 		let key = cfg.key;

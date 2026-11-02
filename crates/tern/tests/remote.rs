@@ -380,8 +380,10 @@ fn wait_update(client: &Client, what: &str, want: impl Fn(&Update) -> bool) -> V
 }
 
 /// Waits for `client` to receive the screen of pane `pane`, which another
-/// window started, and takes it with `config`.
+/// window started, and takes it with `config` (the window takes the
+/// screens of the panes it finds in the host's order).
 fn take(client: &Client, pane: u64, config: &Config) -> Terminal {
+	client.prioritize(&[], 0);
 	let deadline = Instant::now() + WAIT;
 	loop {
 		if let Some(term) = client.take_terminal(pane, config.clone()) {
@@ -637,11 +639,17 @@ fn a_host_reached_by_endpoint_id_logs_in_through_the_relay_and_hears_a_restart()
 	let port = server.port;
 	drop(server);
 	let server = serve_relayed(&dir, port, &[]);
-	// Back with the pane's screen resent: it arrived whatever the order
-	// of its stream and the welcome.
-	let updates =
+	// Back with the pane resumed from the output its mirror had (the same
+	// daemon runs it): no screen sent again.
+	let mut updates =
 		wait_update(&client, "the link coming back", |u| *u == Update::Link(LinkState::Connected));
-	assert!(updates.contains(&Update::Resync { pane }), "{updates:?}");
+	let deadline = Instant::now() + WAIT;
+	while !client.in_sync(pane) {
+		assert!(Instant::now() < deadline, "the pane never came back in sync");
+		thread::sleep(Duration::from_millis(20));
+	}
+	updates.extend(client.updates());
+	assert!(!updates.contains(&Update::Resync { pane }), "{updates:?}");
 	assert_eq!(server.logged_in(1), 1, "one attempt was enough");
 	client.detach();
 }
@@ -1054,23 +1062,21 @@ fn a_remote_session_logs_in_runs_programs_and_survives_losing_the_connection() {
 	let server = serve(&dir, port);
 	let updates =
 		wait_update(&client, "the link coming back", |u| *u == Update::Link(LinkState::Connected));
-	assert!(
-		updates.contains(&Update::Resync { pane: ticker }),
-		"the pane's screen is re-sent: {updates:?}"
-	);
-	let mut ticking = client
-		.take_terminal(ticker, Config::default())
-		.expect("the resynced screen");
-	let after = last_tick(&ticking.screen().scrollback_text());
-	assert!(
-		after > before + 10,
-		"the counter ran while the connection was down: {before} → {after}"
-	);
+	// The window's terminals resume from the output they had (the same
+	// daemon runs them): what the counter wrote meanwhile arrives, and no
+	// screen is sent again.
+	let after = last_tick(&wait_for(&mut ticking, "the ticks written while down", |t| {
+		last_tick(t) > before + 10
+	}));
 	wait_for(&mut ticking, "live output again", |t| last_tick(t) > after + 3);
-	let mut sh = client
-		.take_terminal(shell, Config::default())
-		.expect("the shell's screen");
 	wait_for(&mut sh, "input typed while offline", |t| t.contains("queued 5"));
+	let updates = [updates, client.updates()].concat();
+	assert!(
+		!updates
+			.iter()
+			.any(|u| matches!(u, Update::Resync { pane } if [ticker, shell].contains(pane))),
+		"no screen re-sent: {updates:?}"
+	);
 	assert!(client.rtt().is_some(), "an RTT estimate");
 
 	client.kill(ticker);
@@ -1165,7 +1171,7 @@ fn a_stalled_link_the_user_retries_drops_its_connection_and_logs_in_afresh_at_on
 	relay.dark.store(false, Ordering::SeqCst);
 	wait_update(&client, "the link coming back", |u| *u == Update::Link(LinkState::Connected));
 	assert_eq!(server.logged_in(2), 2, "a second login");
-	let mut sh = take(&client, pane, &Config::default());
+	// The shell's terminal resumes on the new connection.
 	sh.write(b"echo \"back $((3+4))\"\r");
 	wait_for(&mut sh, "the shell on the new connection", |t| t.contains("back 7"));
 	client.kill(pane);

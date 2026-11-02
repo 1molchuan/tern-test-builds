@@ -591,6 +591,11 @@ unicode-linebreak = "0.1.5"
 xutf = "2.2.0"
 # Tern: the theme omp's `config.yml` chooses (already in the tree through syntect).
 yaml-rust = "0.4.5"
+# Tern remoting: Zstandard on what a host sends a client (handshake 6). The C
+# library (already built for Parquet; compiled by `cc` for every target ring
+# is): ruzstd's encoder makes whole frames only, no streaming flush per
+# message, and compresses less.
+zstd = { version = "0.14.3", default-features = false }
 # Blocking HTTP/1.1 client: Reel's local AI endpoint and stencil-git's
 # avatars. TLS through rustls on ring (no OpenSSL, so Linux builds link no
 # libssl/libcrypto) with the system trust store (agents select

@@ -86,6 +86,7 @@ fn opts() -> TlsOpts {
 		early_data:      false,
 		client_auth:     ClientAuth::Optional,
 		max_udp_payload: tls::DEFAULT_UDP_PAYLOAD,
+		congestion:      tls::Congestion::Cubic,
 	}
 }
 

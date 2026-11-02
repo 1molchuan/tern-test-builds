@@ -29,7 +29,7 @@ use std::{
 use stencil_sys::fd::OnExec;
 use stencil_term::{Lenses, Screen, Terminal};
 
-use super::{Daemon, Note, Pane};
+use super::{Daemon, Note, Pane, replay::Replay};
 use crate::{
 	daemon::{
 		state::{self, Handle},
@@ -224,6 +224,9 @@ impl Daemon {
 				password: None,
 				shadow: None,
 				limits: saved.limits,
+				// A new run counts afresh: its windows take every screen again.
+				seq: 0,
+				sent: Replay::default(),
 			});
 			// The engine starts over; the shell's state comes with its
 			// next prompt.

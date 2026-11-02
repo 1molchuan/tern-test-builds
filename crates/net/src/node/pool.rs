@@ -645,6 +645,7 @@ impl Inner {
 			early_data: self.tls.early_data,
 			client_auth: self.tls.client_auth,
 			max_udp_payload: self.tls.max_udp_payload,
+			congestion: self.tls.congestion,
 		}
 	}
 }

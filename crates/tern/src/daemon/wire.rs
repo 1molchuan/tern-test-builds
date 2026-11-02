@@ -94,13 +94,29 @@ use crate::{
 /// [`Reply::Relaunch`], [`Reply::Restart`], [`RESTART_LEVEL`]).
 /// 40: built-in lenses turned off ([`Request::Lenses`]).
 /// 41: the fold length of [`Request::Surfaces`] (`fold_lines`).
+/// 42: windows pull pane screens and resume them ([`Request::Sync`],
+/// [`Reply::Panes`], [`Reply::Synced`], [`Reply::Output`]'s `seq`), page
+/// scrollback ([`Request::HistoryPage`], [`Reply::History`]'s `top` and
+/// `more`) and say which panes they show ([`Request::Shown`])
+/// ([`PULL_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 41;
+pub const VERSION: u32 = 42;
+
+/// The first level whose windows pull each pane's screen.
+///
+/// A window of this level gets [`Reply::Panes`] after its welcome instead
+/// of every screen and scrollback: it asks for each pane's screen with
+/// [`Request::Sync`] (resuming a mirror it kept across a reconnect from the
+/// last [`Reply::Output`] `seq` it applied), in the order it shows them and
+/// a few at a time, and for scrollback a page at a time with
+/// [`Request::HistoryPage`]. A pane's output reaches it only once that pane
+/// is in sync ([`Reply::Synced`]).
+pub const PULL_LEVEL: u32 = 42;
 
 /// The first protocol level whose daemons hand their running programs to
 /// the build replacing them ([`Request::Upgrade`]); older ones are stopped
@@ -694,6 +710,46 @@ pub enum Request {
 		pane: u64,
 		/// The blob ids (sha256, lowercase hex).
 		ids:  Vec<String>,
+	},
+	/// Bring pane `pane`'s mirror in this window into sync ([`PULL_LEVEL`]):
+	/// replay the output it missed since `have` (the last [`Reply::Output`]
+	/// `seq` it applied, given only for a mirror from daemon run `epoch`)
+	/// when the daemon still holds all of it and that costs less than the
+	/// screen, else send a fresh [`Reply::Snapshot`]; [`Reply::Synced`]
+	/// follows either way, and from then on the pane's output reaches this
+	/// window.
+	Sync {
+		/// The pane.
+		pane:  u64,
+		/// The daemon run the mirror's `have` counts in ([`Reply::Panes`]).
+		epoch: u64,
+		/// The last output the mirror applied; `None`: it has no mirror.
+		have:  Option<u64>,
+	},
+	/// Send pane `pane`'s scrollback lines older than absolute line
+	/// `before`, the newest that fit in `max` bytes, as a [`Reply::History`]
+	/// ([`PULL_LEVEL`]).
+	HistoryPage {
+		/// The pane.
+		pane:       u64,
+		/// The absolute line the page ends before ([`Reply::Synced`]'s
+		/// `lines`, then each page's `top`).
+		before:     u64,
+		/// The page's most bytes.
+		max:        u32,
+		/// The scrollback numbering `before` counts in: the `generation` of
+		/// the [`Reply::Synced`] or [`Reply::History`] it came from. When the
+		/// daemon renumbered the lines below `before` since (a resize
+		/// rewrapped them, output folded), it answers with a fresh
+		/// [`Reply::Snapshot`] and [`Reply::Synced`] instead of a page.
+		generation: u64,
+	},
+	/// The panes this window shows now, the focused one first
+	/// ([`PULL_LEVEL`]): the network service sends their streams ahead of
+	/// the others. The daemon ignores it.
+	Shown {
+		/// The panes.
+		panes: Vec<u64>,
 	},
 }
 
@@ -1298,11 +1354,20 @@ pub enum Reply {
 	/// width `cols`.
 	History {
 		/// The pane.
-		pane:  u64,
+		pane:       u64,
 		/// Width it was laid out at.
-		cols:  u16,
+		cols:       u16,
 		/// The scrollback (`stencil_term::Screen::restore_history` reads it).
-		bytes: Bytes,
+		bytes:      Bytes,
+		/// The absolute line of its oldest line, where the next
+		/// [`Request::HistoryPage`] starts (0 from a daemon before
+		/// [`PULL_LEVEL`]).
+		top:        u64,
+		/// Older lines remain above `top`.
+		more:       bool,
+		/// The scrollback numbering `top` counts in, for the next
+		/// [`Request::HistoryPage`] (0 from a daemon before [`PULL_LEVEL`]).
+		generation: u64,
 	},
 	/// Program output of pane `pane`: raw as the program wrote it for a
 	/// window below level 23, without TSP `b` messages (their blobs come as
@@ -1314,6 +1379,10 @@ pub enum Reply {
 		pane:  u64,
 		/// The output.
 		bytes: Bytes,
+		/// The pane's output count after this output: one more than its
+		/// previous output's, which [`Request::Sync`] resumes from (0 from a
+		/// daemon before [`PULL_LEVEL`]).
+		seq:   u64,
 	},
 	/// A surface image pane `pane`'s screen took in, ahead of the
 	/// [`Reply::Output`] it was left out of (level 23), or one a
@@ -1612,6 +1681,36 @@ pub enum Reply {
 		/// Why the daemon keeps running its build; `None`: it becomes the
 		/// build installed once those windows left.
 		kept:    Option<String>,
+	},
+	/// The panes of the window's key it may sync ([`PULL_LEVEL`]), right
+	/// after the [`Reply::Welcome`] (whose `panes` is then 0).
+	Panes {
+		/// This daemon's run: a [`Request::Sync`]'s `have` counts only within
+		/// one.
+		epoch: u64,
+		/// The panes.
+		panes: Vec<u64>,
+	},
+	/// Pane `pane` is in sync ([`PULL_LEVEL`]): its [`Reply::Snapshot`], or
+	/// the output the window missed (`replayed`), came just before on its
+	/// stream. Also follows the snapshot of a pane another window started.
+	Synced {
+		/// The pane.
+		pane:       u64,
+		/// Its output count now ([`Reply::Output`]'s `seq`).
+		seq:        u64,
+		/// The absolute line just past the newest scrollback line the
+		/// snapshot leaves out, where [`Request::HistoryPage`] starts (0 when
+		/// `replayed`).
+		lines:      u64,
+		/// The output the window missed came again in place of a snapshot.
+		replayed:   bool,
+		/// The daemon has no such pane.
+		gone:       bool,
+		/// The scrollback numbering `lines` counts in, which the
+		/// [`Request::HistoryPage`]s paging from it give (0 when `replayed`:
+		/// the mirror pages on as it did).
+		generation: u64,
 	},
 }
 
@@ -2693,6 +2792,11 @@ impl From<&Request> for pb::Request {
 			Request::Blobs { pane, ids } => {
 				Kind::Blobs(request::Blobs { pane: *pane, ids: ids.clone() })
 			},
+			&Request::Sync { pane, epoch, have } => Kind::Sync(request::Sync { pane, epoch, have }),
+			&Request::HistoryPage { pane, before, max, generation } => {
+				Kind::HistoryPage(request::HistoryPage { pane, before, max, generation })
+			},
+			Request::Shown { panes } => Kind::Shown(request::Shown { panes: panes.clone() }),
 		};
 		Self { kind: Some(kind) }
 	}
@@ -2838,6 +2942,14 @@ impl TryFrom<pb::Request> for Request {
 			Kind::Restart(m) => Self::Restart { id: m.id },
 			Kind::Relaunches(_) => Self::Relaunches,
 			Kind::Blobs(m) => Self::Blobs { pane: m.pane, ids: m.ids },
+			Kind::Sync(m) => Self::Sync { pane: m.pane, epoch: m.epoch, have: m.have },
+			Kind::HistoryPage(m) => Self::HistoryPage {
+				pane:       m.pane,
+				before:     m.before,
+				max:        m.max,
+				generation: m.generation,
+			},
+			Kind::Shown(m) => Self::Shown { panes: m.panes },
 		})
 	}
 }
@@ -2921,13 +3033,18 @@ impl From<&Reply> for pb::Reply {
 					screen:    screen.clone(),
 				})
 			},
-			Reply::History { pane, cols, bytes } => Kind::History(reply::History {
-				pane:  *pane,
-				cols:  u32::from(*cols),
-				bytes: bytes.clone(),
-			}),
-			Reply::Output { pane, bytes } => {
-				Kind::Output(reply::Output { pane: *pane, bytes: bytes.clone() })
+			Reply::History { pane, cols, bytes, top, more, generation } => {
+				Kind::History(reply::History {
+					pane:       *pane,
+					cols:       u32::from(*cols),
+					bytes:      bytes.clone(),
+					top:        *top,
+					more:       *more,
+					generation: *generation,
+				})
+			},
+			Reply::Output { pane, bytes, seq } => {
+				Kind::Output(reply::Output { pane: *pane, bytes: bytes.clone(), seq: *seq })
 			},
 			Reply::Blob { pane, id, mime, bytes } => Kind::Blob(reply::Blob {
 				pane:  *pane,
@@ -3032,6 +3149,12 @@ impl From<&Reply> for pb::Reply {
 			Reply::Restart { id, windows, kept } => {
 				Kind::Restart(reply::Restart { id: *id, windows: *windows, kept: kept.clone() })
 			},
+			Reply::Panes { epoch, panes } => {
+				Kind::Panes(reply::Panes { epoch: *epoch, panes: panes.clone() })
+			},
+			&Reply::Synced { pane, seq, lines, replayed, gone, generation } => {
+				Kind::Synced(reply::Synced { pane, seq, lines, replayed, gone, generation })
+			},
 		};
 		Self { kind: Some(kind) }
 	}
@@ -3066,10 +3189,15 @@ impl TryFrom<pb::Reply> for Reply {
 				keep_open: m.keep_open,
 				screen:    m.screen,
 			},
-			Kind::History(m) => {
-				Self::History { pane: m.pane, cols: u16_of(m.cols)?, bytes: m.bytes }
+			Kind::History(m) => Self::History {
+				pane:       m.pane,
+				cols:       u16_of(m.cols)?,
+				bytes:      m.bytes,
+				top:        m.top,
+				more:       m.more,
+				generation: m.generation,
 			},
-			Kind::Output(m) => Self::Output { pane: m.pane, bytes: m.bytes },
+			Kind::Output(m) => Self::Output { pane: m.pane, bytes: m.bytes, seq: m.seq },
 			Kind::Blob(m) => Self::Blob { pane: m.pane, id: m.id, mime: m.mime, bytes: m.bytes },
 			Kind::Image(m) => Self::Image {
 				pane:    m.pane,
@@ -3142,6 +3270,15 @@ impl TryFrom<pb::Reply> for Reply {
 			Kind::Control(m) => Self::Control { id: m.id, reply: m.reply },
 			Kind::Relaunch(_) => Self::Relaunch,
 			Kind::Restart(m) => Self::Restart { id: m.id, windows: m.windows, kept: m.kept },
+			Kind::Panes(m) => Self::Panes { epoch: m.epoch, panes: m.panes },
+			Kind::Synced(m) => Self::Synced {
+				pane:       m.pane,
+				seq:        m.seq,
+				lines:      m.lines,
+				replayed:   m.replayed,
+				gone:       m.gone,
+				generation: m.generation,
+			},
 		})
 	}
 }
@@ -3199,7 +3336,8 @@ impl Reply {
 			| Self::Tmux { pane, .. }
 			| Self::PromptValues { pane, .. }
 			| Self::PromptConfig { pane, .. }
-			| Self::LensView { pane, .. } => Some(Route::Pane(*pane)),
+			| Self::LensView { pane, .. }
+			| Self::Synced { pane, .. } => Some(Route::Pane(*pane)),
 			Self::Screen { id, .. } => Some(Route::Screen(*id)),
 			_ => None,
 		}
@@ -3744,8 +3882,32 @@ mod tests {
 				keep_open: false,
 				screen:    Bytes::new(),
 			},
-			Reply::History { pane: 2, cols: 80, bytes: Bytes::from_static(b"old\r\n") },
-			Reply::Output { pane: 2, bytes: Bytes::from(vec![0, 255, 27]) },
+			Reply::History {
+				pane:       2,
+				cols:       80,
+				bytes:      Bytes::from_static(b"old\r\n"),
+				top:        1 << 40,
+				more:       true,
+				generation: 3,
+			},
+			Reply::Output { pane: 2, bytes: Bytes::from(vec![0, 255, 27]), seq: u64::MAX },
+			Reply::Panes { epoch: 1 << 50, panes: vec![2, 9] },
+			Reply::Synced {
+				pane:       2,
+				seq:        7,
+				lines:      1 << 33,
+				replayed:   false,
+				gone:       false,
+				generation: 1 << 45,
+			},
+			Reply::Synced {
+				pane:       9,
+				seq:        0,
+				lines:      0,
+				replayed:   true,
+				gone:       true,
+				generation: 0,
+			},
 			Reply::Blob {
 				pane:  2,
 				id:    String::from("ab").repeat(32),
@@ -3956,7 +4118,8 @@ mod tests {
 				| Reply::KeepOpen { pane, .. }
 				| Reply::PasswordInput { pane, .. }
 				| Reply::Tmux { pane, .. }
-				| Reply::LensView { pane, .. } => Some(Route::Pane(*pane)),
+				| Reply::LensView { pane, .. }
+				| Reply::Synced { pane, .. } => Some(Route::Pane(*pane)),
 				_ => None,
 			};
 			assert_eq!(message.route(), route, "routing {message:?}");
@@ -4302,7 +4465,7 @@ mod tests {
 	#[test]
 	fn a_built_frame_is_its_length_then_the_payload_and_reads_back_whole() {
 		// Larger than one socket read, as an image upload's output batch is.
-		let reply = Reply::Output { pane: 3, bytes: Bytes::from(vec![0x5a; 3 << 20]) };
+		let reply = Reply::Output { pane: 3, bytes: Bytes::from(vec![0x5a; 3 << 20]), seq: 1 };
 		let frame = reply.frame().expect("frame");
 		let payload = reply.encode();
 		assert_eq!(frame.len(), payload.len() + 4, "one exactly sized allocation");

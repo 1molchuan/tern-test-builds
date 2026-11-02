@@ -162,10 +162,12 @@ fn connect_as(socket: &Path, kind: ClientKind) -> (Client, Welcome) {
 }
 
 /// Connects a window, waiting for the daemon to listen; it shows native
-/// surfaces and command lenses.
+/// surfaces and command lenses, and takes the screens of the panes it
+/// finds in the daemon's order, as a window does.
 fn connect(socket: &Path) -> (Client, Welcome) {
 	let (client, welcome) = connect_as(socket, ClientKind::Window);
 	client.surfaces(SURFACES);
+	client.prioritize(&[], 0);
 	(client, welcome)
 }
 

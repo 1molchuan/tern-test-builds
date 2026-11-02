@@ -555,6 +555,7 @@ mod handover {
 			early_data:      false,
 			client_auth:     tls::ClientAuth::Off,
 			max_udp_payload: tls::DEFAULT_UDP_PAYLOAD,
+			congestion:      tls::Congestion::Cubic,
 		}
 	}
 

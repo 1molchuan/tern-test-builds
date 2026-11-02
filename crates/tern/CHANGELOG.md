@@ -19,6 +19,10 @@ versions (`src/changelog.rs`).
 
 - **Native text selection**: in text fields and omp's composer, iPhone and iPad show Apple's caret, selection handles, loupe and edit menu; on Android, long-press a word, then drag its handles to select more while the magnifier follows, with Cut, Copy and Paste above it
 
+### Changed
+
+- **Faster remote sessions**: the tab you look at loads first, older scrollback loads as you scroll up, typing stays responsive while the rest arrives, and a dropped connection or a phone back from the background picks up where it left off instead of loading every tab again
+
 ### Fixed
 
 #### iOS & Android

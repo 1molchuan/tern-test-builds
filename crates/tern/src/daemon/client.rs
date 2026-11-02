@@ -1,9 +1,12 @@
 //! A window's side of the daemon (see the [module docs](super)), and a
 //! script's.
 //!
-//! The connection, the handshake that yields every pane's screen, a reader
-//! feeding output into the panes' [`Inbox`]es, and the [`Link`] each remote
-//! [`Terminal`] writes through. The same client asks the daemon questions
+//! The connection, the handshake, pulling each pane's screen and scrollback
+//! in the order the window shows them ([`Client::prioritize`], `pull`) from
+//! a daemon that lets it ([`wire::PULL_LEVEL`]; older ones send every
+//! screen at the handshake), a reader feeding output into the panes'
+//! [`Inbox`]es, and the [`Link`] each remote [`Terminal`] writes through.
+//! The same client asks the daemon questions
 //! ([`Client::inspect`], [`Client::process`], [`Client::capture`],
 //! [`Client::wait`]), types into panes ([`Client::key`], [`Client::mouse`],
 //! [`Client::paste`]) and follows its events ([`Client::subscribe`]); a
@@ -60,6 +63,8 @@ use crate::{
 	limits::Room,
 	view::woken::{Source, Woken},
 };
+
+mod pull;
 
 /// How long the handshake may take before the window gives up on the
 /// daemon.
@@ -392,6 +397,15 @@ pub(super) trait Transport: Send + Sync {
 	/// connection, and [`Shared::reopen_gits`] asks again what still
 	/// matters.
 	fn send_git(&self, request: &Request, _epoch: u64) {
+		self.send(request);
+	}
+	/// Sends sync `request` ([`Request::Sync`], [`Request::HistoryPage`],
+	/// [`Request::Shown`]), made for connection `_generation`
+	/// ([`Shared::pull_current`]). A link that queues requests across an
+	/// outage drops the ones it has not written once the link dropped: the
+	/// next connection syncs every pane afresh, and one asked twice would
+	/// get its output twice.
+	fn send_pull(&self, request: &Request, _generation: u64) {
 		self.send(request);
 	}
 	/// Ends the connection; the daemon keeps every program running.
@@ -1641,6 +1655,9 @@ pub(super) struct Shared {
 	/// What the remote host's Tern service said it is at the link's last
 	/// login ([`Client::service`]); unset over a local socket.
 	service:       Mutex<Option<crate::daemon::remote::Service>>,
+	/// Which pane screens and scrollback pages to pull next
+	/// ([`wire::PULL_LEVEL`]).
+	pull:          Mutex<pull::Pull>,
 }
 
 impl std::fmt::Debug for Shared {
@@ -1697,6 +1714,7 @@ impl Shared {
 			stalled: AtomicBool::new(false),
 			surfaces: Mutex::new(stencil_term::SurfaceEnv::default()),
 			service: Mutex::new(None),
+			pull: Mutex::new(pull::Pull::default()),
 		}
 	}
 
@@ -1715,12 +1733,34 @@ impl Shared {
 		self.conn.store(conn, Ordering::Relaxed);
 		self.level.store(version, Ordering::Relaxed);
 		*self.room.lock() = room;
+		self.schedule(|pull, out| pull.welcomed(version, out));
 		self.mark(Source::All);
 	}
 
 	/// Sends a request.
 	fn send(&self, request: &Request) {
 		self.transport.send(request);
+	}
+
+	/// Runs `step` on the sync scheduler, then sends what it asked for (the
+	/// scheduler is not held meanwhile).
+	fn schedule(&self, step: impl FnOnce(&mut pull::Pull, &mut Vec<Request>)) {
+		let mut out = Vec::new();
+		let generation = {
+			let mut pull = self.pull.lock();
+			step(&mut pull, &mut out);
+			pull.generation()
+		};
+		for request in &out {
+			self.transport.send_pull(request, generation);
+		}
+	}
+
+	/// Whether a sync request made for connection `generation` may still go
+	/// out: the link has not dropped since.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn pull_current(&self, generation: u64) -> bool {
+		self.pull.lock().generation() == generation
 	}
 
 	/// Marks queued news without signaling the window.
@@ -1815,6 +1855,7 @@ impl Shared {
 			self.exits.lock().insert(pane, status);
 		}
 		mark(&self.kept, pane, keep_open);
+		self.pull.lock().snapshot(pane);
 		let waiting = self
 			.pending
 			.lock()
@@ -1852,7 +1893,9 @@ impl Shared {
 			| Reply::Relaunch
 			| Reply::LensView { .. }
 			| Reply::Effects { .. }
-			| Reply::OpenCall { .. } => Source::Session,
+			| Reply::OpenCall { .. }
+			| Reply::Panes { .. }
+			| Reply::Synced { .. } => Source::Session,
 			Reply::Dir { .. } => Source::Browse,
 			Reply::Fs { .. } => Source::FileTree,
 			Reply::Git { .. } => Source::Git,
@@ -1868,7 +1911,11 @@ impl Shared {
 			_ => Source::All,
 		};
 		match reply {
-			Reply::Output { pane, bytes } => {
+			Reply::Output { pane, bytes, seq } => {
+				// A daemon before the pull level counts nothing.
+				if seq != 0 {
+					self.pull.lock().output(pane, seq);
+				}
 				if let Some(inbox) = self.inboxes.lock().get(&pane) {
 					inbox.push(&bytes);
 					// Its terminal's job wakes the window once it parsed it.
@@ -1899,7 +1946,10 @@ impl Shared {
 			Reply::Snapshot { pane, cols, rows, exited, keep_open, screen } => {
 				self.snapshot(pane, (cols, rows), exited, keep_open, screen);
 			},
-			Reply::History { pane, bytes, .. } => self.push(Update::History { pane, bytes }),
+			Reply::History { pane, bytes, top, more, generation, .. } => {
+				self.push(Update::History { pane, bytes });
+				self.schedule(|pull, out| pull.paged(pane, (top, generation), more, out));
+			},
 			Reply::Exited { pane, status } => {
 				self.exits.lock().insert(pane, status);
 			},
@@ -1947,6 +1997,17 @@ impl Shared {
 				if let Some(answer) = answer {
 					let _ = answer.send(reply);
 				}
+			},
+			// Syncs of panes the window holds no mirror of wait for its
+			// first order ([`Client::prioritize`]): this comes before it
+			// adopted the layout the welcome carried.
+			Reply::Panes { epoch, panes } => {
+				self.schedule(|pull, out| pull.listed(epoch, panes, out));
+			},
+			Reply::Synced { pane, seq, lines, replayed, gone, generation } => {
+				self.schedule(|pull, out| {
+					pull.synced(pane, (seq, lines, generation), replayed, gone, out);
+				});
 			},
 			// A restart answers at once, then (as [`Reply::Error`]) when the
 			// daemon could not hand itself over: [`Client::restart`] forgets it.
@@ -2052,6 +2113,7 @@ impl Shared {
 	/// waited for a password: that comes again with the next welcome.
 	pub(super) fn end_pending(&self, error: &str) {
 		self.passwords.lock().clear();
+		self.pull.lock().lost();
 		for (_, listing) in self.listings.lock().drain() {
 			let mut listed = listing.lock();
 			listed.done = true;
@@ -2731,6 +2793,7 @@ impl Client {
 			screen.set_prompt_config(shown.unwrap_or_else(|| self.shared.prompt.lock().clone()));
 		}
 		let pane = spawn.pane;
+		self.shared.pull.lock().spawned(pane);
 		self.shared.send(&Request::Spawn(spawn));
 		Terminal::remote(
 			screen,
@@ -2759,6 +2822,56 @@ impl Client {
 		))
 	}
 
+	/// The panes in the order the window wants their screens, the first
+	/// `shown` on screen now (the focused one first): a daemon of the pull
+	/// level ([`wire::PULL_LEVEL`]) sends their screens in this order, and
+	/// the network service sends the shown ones' output ahead of the rest.
+	/// Such a daemon's screens of panes the window holds no mirror of wait
+	/// for the first call (an empty order takes them in its order); those
+	/// it holds (it started them, or had them in sync) sync again after a
+	/// reconnect regardless. Cheap when nothing changed.
+	pub fn prioritize(&self, order: &[u64], shown: usize) {
+		self
+			.shared
+			.schedule(|pull, out| pull.prioritize(order, shown, out));
+	}
+
+	/// The view scrolled to the top of pane `pane`'s scrollback: its next
+	/// older page comes as an [`Update::History`], if the daemon has one
+	/// (pull level).
+	pub fn want_history(&self, pane: u64) {
+		self.shared.schedule(|pull, out| pull.want(pane, out));
+	}
+
+	/// Whether pane `pane`'s mirror is current: its screen came on this
+	/// connection (from a daemon of the pull level, it was synced) and no
+	/// reconnect left it behind since.
+	pub fn in_sync(&self, pane: u64) -> bool {
+		self.shared.pull.lock().in_sync(pane)
+	}
+
+	/// Whether pane `pane`'s screen came and waits for
+	/// [`Client::take_terminal`].
+	pub fn screen_waits(&self, pane: u64) -> bool {
+		self.shared.pending.lock().contains_key(&pane)
+	}
+
+	/// Whether the daemon runs pane `pane` and its screen is still to come
+	/// or waits for [`Client::take_terminal`]: the window must not start
+	/// that pane, whose program runs there (a `Request::Spawn` of its id
+	/// would end it). A daemon of the pull level ([`wire::PULL_LEVEL`])
+	/// sends a screen only once the window asks, and until it listed the
+	/// panes it runs every pane counts.
+	pub fn screen_due(&self, pane: u64) -> bool {
+		self.screen_waits(pane) || self.shared.pull.lock().runs(pane)
+	}
+
+	/// Takes `reply` as if the daemon sent it (window tests).
+	#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))))]
+	pub(crate) fn hear(&self, reply: Reply) {
+		self.shared.apply(reply);
+	}
+
 	/// Closes this window for good, not as the app quits: unless another
 	/// window shows its key, the daemon ends that key's programs and forgets
 	/// its structure, so no launch reopens it.
@@ -2775,6 +2888,7 @@ impl Client {
 	/// Forgets pane `pane` without ending it (another window closed it).
 	pub fn forget(&self, pane: u64) {
 		self.shared.inboxes.lock().remove(&pane);
+		self.shared.pull.lock().forget(pane);
 		self.shared.pending.lock().remove(&pane);
 		self.shared.sizes.lock().remove(&pane);
 		self.shared.kept.lock().remove(&pane);
@@ -5107,7 +5221,7 @@ mod tests {
 		client.set_woken(woken.clone());
 		assert!(woken.take().has(Source::All));
 		let replies = [
-			(Reply::Output { pane: 1, bytes: Bytes::new() }, Source::Session),
+			(Reply::Output { pane: 1, bytes: Bytes::new(), seq: 1 }, Source::Session),
 			(Reply::Sqlite { id: 0, json: String::new() }, Source::Sqlite),
 			(Reply::Notebook { id: 0, json: String::new() }, Source::Notebooks),
 			(Reply::Omp { id: 0, json: String::new() }, Source::Carly),
@@ -5151,7 +5265,7 @@ mod tests {
 		}
 		client
 			.shared
-			.apply(Reply::Output { pane: 1, bytes: Bytes::new() });
+			.apply(Reply::Output { pane: 1, bytes: Bytes::new(), seq: 1 });
 		client
 			.shared
 			.apply(Reply::Sqlite { id: 0, json: String::new() });
@@ -6130,5 +6244,241 @@ mod tests {
 		shared.apply(Reply::Fs { id: tree.id, event: resolved });
 		shared.reopen_trees();
 		assert_eq!(sent_fs(), [open], "the answered resolution stays answered");
+	}
+
+	/// Takes what a recording client sent since the last call.
+	fn drain(sent: &Mutex<Vec<Request>>) -> Vec<Request> {
+		std::mem::take(&mut *sent.lock())
+	}
+
+	/// Nothing sent.
+	const fn none() -> Vec<Request> {
+		Vec::new()
+	}
+
+	const fn sync(pane: u64, epoch: u64, have: Option<u64>) -> Request {
+		Request::Sync { pane, epoch, have }
+	}
+
+	const fn synced(pane: u64, seq: u64, lines: u64) -> Reply {
+		Reply::Synced { pane, seq, lines, replayed: false, gone: false, generation: 0 }
+	}
+
+	const fn page(pane: u64, before: u64) -> Request {
+		Request::HistoryPage { pane, before, max: pull::PAGE, generation: 0 }
+	}
+
+	const fn history(pane: u64, top: u64, more: bool) -> Reply {
+		Reply::History { pane, cols: 80, bytes: Bytes::new(), top, more, generation: 0 }
+	}
+
+	/// The window's screens come in its order, two in flight: nothing
+	/// before it said its order, then each `Synced` lets the next one go.
+	#[test]
+	fn panes_sync_in_the_windows_order_two_at_a_time() {
+		let (client, sent) = recording(wire::PULL_LEVEL, None);
+		client
+			.shared
+			.apply(Reply::Panes { epoch: 7, panes: vec![1, 2, 3, 4] });
+		assert_eq!(drain(&sent), none(), "the screens wait for the window's order");
+		client.prioritize(&[3, 1], 1);
+		assert_eq!(drain(&sent), [
+			Request::Shown { panes: vec![3] },
+			sync(3, 7, None),
+			sync(1, 7, None),
+		]);
+		client.prioritize(&[3, 1], 1);
+		assert_eq!(drain(&sent), none(), "the same order again asks nothing");
+		assert!(!client.in_sync(3));
+		client.shared.apply(synced(3, 0, 0));
+		assert!(client.in_sync(3));
+		assert_eq!(drain(&sent), [sync(2, 7, None)], "the rest in the daemon's order");
+		// The user turns to pane 4: it is next, ahead of the daemon's order.
+		client.prioritize(&[4, 3, 1], 1);
+		assert_eq!(drain(&sent), [Request::Shown { panes: vec![4] }]);
+		client.shared.apply(synced(1, 0, 0));
+		assert_eq!(drain(&sent), [sync(4, 7, None)]);
+		client.shared.apply(Reply::Synced {
+			pane:       2,
+			seq:        0,
+			lines:      0,
+			replayed:   false,
+			gone:       true,
+			generation: 0,
+		});
+		client.shared.apply(synced(4, 0, 0));
+		assert_eq!(drain(&sent), none());
+		assert!(!client.in_sync(2), "a pane the daemon no longer has is dropped");
+	}
+
+	/// `Shown` goes when the panes on screen change, again after each
+	/// welcome, and never to a daemon that pushes its screens, which gets
+	/// no `Sync` either.
+	#[test]
+	fn shown_goes_on_change_and_only_to_daemons_that_pull() {
+		let (client, sent) = recording(wire::PULL_LEVEL, None);
+		client.prioritize(&[1, 2, 3], 2);
+		assert_eq!(drain(&sent), [Request::Shown { panes: vec![1, 2] }]);
+		client.prioritize(&[1, 2, 4, 3], 2);
+		assert_eq!(drain(&sent), none(), "only the order of panes out of sight changed");
+		client.prioritize(&[2, 1, 4, 3], 2);
+		assert_eq!(drain(&sent), [Request::Shown { panes: vec![2, 1] }], "focus moved");
+		client.shared.end_pending("the connection dropped");
+		client.shared.welcomed(2, wire::PULL_LEVEL, None);
+		assert_eq!(drain(&sent), [Request::Shown { panes: vec![2, 1] }]);
+
+		let (client, sent) = recording(wire::PULL_LEVEL - 1, None);
+		client.prioritize(&[1, 2], 1);
+		client
+			.shared
+			.apply(Reply::Panes { epoch: 7, panes: vec![1, 2] });
+		client.want_history(1);
+		assert_eq!(drain(&sent), none());
+		// Its screens make its panes current.
+		assert!(!client.in_sync(1));
+		client.shared.apply(Reply::Snapshot {
+			pane:      1,
+			cols:      20,
+			rows:      4,
+			exited:    None,
+			keep_open: false,
+			screen:    Bytes::new(),
+		});
+		assert!(client.in_sync(1));
+		// A reconnect to a daemon that pulls asks it.
+		client.shared.end_pending("the connection dropped");
+		assert!(!client.in_sync(1));
+		client.shared.welcomed(2, wire::PULL_LEVEL, None);
+		assert_eq!(drain(&sent), [Request::Shown { panes: vec![1] }]);
+	}
+
+	/// After a reconnect every pane is synced again, resuming from the last
+	/// output its mirror applied only within the same daemon run; a pane
+	/// the window started itself resumes from its start. The replay flows
+	/// into the mirror's inbox without a resync.
+	#[test]
+	fn a_reconnect_resumes_mirrors_within_the_same_daemon_run() {
+		let (client, sent) = recording(wire::PULL_LEVEL, None);
+		client.prioritize(&[], 0);
+		client
+			.shared
+			.apply(Reply::Panes { epoch: 7, panes: vec![1, 2] });
+		assert_eq!(drain(&sent), [sync(1, 7, None), sync(2, 7, None)]);
+		client.shared.apply(Reply::Snapshot {
+			pane:      1,
+			cols:      20,
+			rows:      4,
+			exited:    None,
+			keep_open: false,
+			screen:    Bytes::new(),
+		});
+		client.shared.apply(synced(1, 4, 0));
+		let output = |seq| Reply::Output { pane: 1, bytes: Bytes::from_static(b"x"), seq };
+		client.shared.apply(output(5));
+		client.shared.apply(output(6));
+		client.shared.pull.lock().spawned(3);
+		assert!(client.in_sync(3), "a pane the window started is current at once");
+		let _term = client
+			.take_terminal(1, Config::default())
+			.expect("pane 1's screen");
+		drain(&sent);
+		let _ = client.updates();
+
+		client.shared.end_pending("the connection dropped");
+		assert!(!client.in_sync(1) && !client.in_sync(3));
+		client.prioritize(&[2, 1], 1);
+		assert_eq!(drain(&sent), none(), "nothing goes before the next welcome");
+		client.shared.welcomed(2, wire::PULL_LEVEL, None);
+		client
+			.shared
+			.apply(Reply::Panes { epoch: 7, panes: vec![1, 2, 3] });
+		assert_eq!(drain(&sent), [
+			Request::Shown { panes: vec![2] },
+			sync(2, 7, None),
+			sync(1, 7, Some(6)),
+		]);
+		// The output pane 1 missed, then its `Synced`.
+		client.shared.apply(output(7));
+		client.shared.apply(Reply::Synced {
+			pane:       1,
+			seq:        7,
+			lines:      0,
+			replayed:   true,
+			gone:       false,
+			generation: 0,
+		});
+		assert!(client.in_sync(1));
+		assert_eq!(drain(&sent), [sync(3, 7, Some(0))]);
+		assert!(
+			!client
+				.updates()
+				.iter()
+				.any(|u| matches!(u, Update::Resync { .. })),
+			"the replay fed the mirror the window shows"
+		);
+
+		// Another daemon run: nothing to resume from.
+		client.shared.end_pending("the connection dropped");
+		client.shared.welcomed(3, wire::PULL_LEVEL, None);
+		drain(&sent);
+		client
+			.shared
+			.apply(Reply::Panes { epoch: 8, panes: vec![1, 2, 3] });
+		assert_eq!(drain(&sent), [sync(2, 8, None), sync(1, 8, None)]);
+		// Its fresh screen of a pane the window shows replaces the mirror.
+		client.shared.apply(Reply::Snapshot {
+			pane:      1,
+			cols:      20,
+			rows:      4,
+			exited:    None,
+			keep_open: false,
+			screen:    Bytes::new(),
+		});
+		assert!(
+			client
+				.updates()
+				.iter()
+				.any(|u| matches!(u, Update::Resync { pane: 1 }))
+		);
+	}
+
+	/// Scrollback comes a page at a time: a shown pane's first page right
+	/// after its screen, the others' once every screen came, older pages
+	/// only as the view scrolls up, until none remain.
+	#[test]
+	fn scrollback_pages_come_as_the_window_needs_them() {
+		let (client, sent) = recording(wire::PULL_LEVEL, None);
+		client.prioritize(&[1, 2, 3], 1);
+		client
+			.shared
+			.apply(Reply::Panes { epoch: 7, panes: vec![1, 2, 3] });
+		assert_eq!(drain(&sent), [
+			Request::Shown { panes: vec![1] },
+			sync(1, 7, None),
+			sync(2, 7, None),
+		]);
+		client.shared.apply(synced(2, 0, 500));
+		assert_eq!(drain(&sent), [sync(3, 7, None)], "pane 2 is out of sight: its page waits");
+		client.shared.apply(synced(1, 0, 1000));
+		assert_eq!(drain(&sent), [page(1, 1000)], "the shown pane's first page at once");
+		client.shared.apply(synced(3, 0, 0));
+		assert_eq!(drain(&sent), none(), "one page at a time");
+		client.shared.apply(history(1, 900, true));
+		assert!(
+			client
+				.updates()
+				.iter()
+				.any(|u| matches!(u, Update::History { pane: 1, .. }))
+		);
+		assert_eq!(drain(&sent), [page(2, 500)], "every screen came: the others' first pages");
+		client.shared.apply(history(2, 0, false));
+		assert_eq!(drain(&sent), none(), "pane 3 has no scrollback, pane 1's older pages wait");
+		client.want_history(1);
+		client.want_history(1);
+		assert_eq!(drain(&sent), [page(1, 900)], "from where the last page started");
+		client.shared.apply(history(1, 800, false));
+		client.want_history(1);
+		client.want_history(2);
+		assert_eq!(drain(&sent), none(), "nothing older remains");
 	}
 }

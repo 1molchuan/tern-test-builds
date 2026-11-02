@@ -402,6 +402,12 @@ struct Saved {
 	shift:         usize,
 }
 
+/// Renumberings of the scrollback a screen keeps apart
+/// ([`Screen::history_numbered_below`]): enough that a mirror paging back
+/// through a scrollback that folds long output now and then (each fold
+/// renumbering only the lines past it) keeps its place.
+const RENUMBERINGS: usize = 16;
+
 /// The terminal screen model; feed it program output with [`Screen::feed`].
 pub struct Screen {
 	/// Escape-sequence parser state (kept between feeds).
@@ -419,6 +425,13 @@ pub struct Screen {
 	history:             scrollback::Scrollback,
 	/// Lines ever pushed into `history` (the absolute number of grid row 0).
 	pushed:              u64,
+	/// Times the scrollback's absolute numbering changed under its lines
+	/// ([`Screen::history_generation`]).
+	renumbered:          u64,
+	/// The latest renumberings, oldest first: the generation each made and
+	/// the lowest absolute line it changed; past [`RENUMBERINGS`] the oldest
+	/// two merge ([`Screen::history_numbered_below`]).
+	renumberings:        VecDeque<(u64, u64)>,
 	/// Times the cursor's row took another line ([`Screen::line_generation`]).
 	relined:             u64,
 	/// The main grid was erased whole (ED 2, `clear`) and hasn't scrolled
@@ -636,6 +649,8 @@ impl Screen {
 			main_stash: None,
 			history: scrollback::Scrollback::new(),
 			pushed: 0,
+			renumbered: 0,
+			renumberings: VecDeque::new(),
 			relined: 0,
 			cleared: false,
 			history_cap: config.scrollback_lines.max(rows),
@@ -870,6 +885,45 @@ impl Screen {
 		self.relined
 	}
 
+	/// Changes each time the scrollback's lines may have taken other
+	/// absolute numbers ([`Screen::lines_pushed`] counts them): a resize
+	/// rewrapping them, the newest taken back into the grid, long output
+	/// folded or unfolded, older lines put above them. Lines scrolling in and
+	/// the scrollback limit dropping the oldest leave it, as they leave every
+	/// kept line its number.
+	#[must_use]
+	pub const fn history_generation(&self) -> u64 {
+		self.renumbered
+	}
+
+	/// Whether every line before absolute line `before` kept its number
+	/// since [`Screen::history_generation`] was `generation`, so pages of
+	/// scrollback ([`Screen::save_history_page`]) asked before it then and
+	/// now tile. May say no when they did (renumberings long past are only
+	/// kept merged), never yes when they did not.
+	#[must_use]
+	pub fn history_numbered_below(&self, generation: u64, before: u64) -> bool {
+		generation <= self.renumbered
+			&& self
+				.renumberings
+				.iter()
+				.filter(|&&(made, _)| made > generation)
+				.all(|&(_, from)| from >= before)
+	}
+
+	/// The scrollback's lines from absolute line `from` on may have taken
+	/// other numbers ([`Screen::history_generation`]).
+	pub(crate) fn renumber(&mut self, from: u64) {
+		self.renumbered += 1;
+		if self.renumberings.len() >= RENUMBERINGS
+			&& let Some((_, oldest)) = self.renumberings.pop_front()
+			&& let Some((_, next)) = self.renumberings.front_mut()
+		{
+			*next = (*next).min(oldest);
+		}
+		self.renumberings.push_back((self.renumbered, from));
+	}
+
 	/// Viewport-relative `row` (honoring the scroll offset) as attribute
 	/// runs, including rows just below the viewport while scrolled back
 	/// for pixel scrolling. Trailing default blanks outside the selection
@@ -1076,6 +1130,9 @@ impl Screen {
 		// many left it before: absolute numbers keep counting from there, so
 		// `pushed` never falls below the scrollback's length.
 		self.pushed = self.pushed - history_len as u64 + history.len() as u64;
+		if history_len > 0 && cols != old_cols {
+			self.renumber(0);
+		}
 		self.history = history;
 		self.surface_history_rebuilt(surfaces);
 		self.bar_history_rebuilt(bars);
@@ -1677,6 +1734,9 @@ impl Screen {
 		let line = self.history.pop_back();
 		if let Some(line) = &line {
 			self.pushed -= 1;
+			// The next line pushed takes its number: a mirror whose
+			// scrollback ended past it (or lacks it) numbers it otherwise.
+			self.renumber(self.pushed);
 			self.offset = self.offset.saturating_sub(1).min(self.history.len());
 			self.surface_line_popped(line);
 			self.bar_index_trim();
@@ -2343,6 +2403,42 @@ mod tests {
 		assert!(!s.alt_screen());
 		assert_eq!(rows(&s), ["main", "$ ", ""], "printed spaces are text, unlike erased cells");
 		assert_eq!(s.cursor(), Some((1, 2)));
+	}
+
+	#[test]
+	fn only_renumbering_the_scrollback_moves_its_generation() {
+		let mut s = Screen::with_config(20, 4, Config { scrollback_lines: 100, ..Config::default() });
+		let feed = |s: &mut Screen, lines: std::ops::Range<u32>| {
+			for i in lines {
+				s.feed(format!("line {i}\r\n").as_bytes());
+			}
+		};
+		feed(&mut s, 0..50);
+		let (generation, end) = (s.history_generation(), s.lines_pushed());
+		// Lines scrolling in, and the limit dropping the oldest, keep the
+		// numbers of the lines kept.
+		feed(&mut s, 50..300);
+		assert!(s.lines_pushed() > s.history_len() as u64 + 100, "the limit trimmed");
+		assert_eq!(s.history_generation(), generation);
+		assert!(s.history_numbered_below(generation, end));
+		// A rewrap renumbers them all.
+		s.resize(10, 4);
+		assert_ne!(s.history_generation(), generation);
+		assert!(!s.history_numbered_below(generation, 1));
+		assert!(s.history_numbered_below(s.history_generation(), s.lines_pushed()));
+		// A fold renumbers the lines past it only, and stays known once
+		// merged with older renumberings.
+		let generation = s.history_generation();
+		s.renumber(40);
+		assert!(s.history_numbered_below(generation, 40));
+		assert!(!s.history_numbered_below(generation, 41));
+		for _ in 0..RENUMBERINGS * 2 {
+			s.renumber(1000);
+		}
+		assert!(!s.history_numbered_below(generation, 41));
+		assert!(s.history_numbered_below(s.history_generation() - 1, 1000));
+		// A mirror can't come from a generation the screen has not reached.
+		assert!(!s.history_numbered_below(s.history_generation() + 1, 0));
 	}
 
 	#[test]

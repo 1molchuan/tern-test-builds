@@ -1335,7 +1335,11 @@ impl Session {
 		self.start_waiting();
 	}
 
-	/// Starts every program pane that has not started yet.
+	/// Starts every program pane that has not started yet. One whose daemon
+	/// runs it, its screen still to come, is no such pane: starting it would
+	/// end its program there. It waits for its screen
+	/// ([`Session::restore_screens`]), or starts here should the daemon
+	/// say it runs it no more ([`Session::start_gone`]).
 	fn start_waiting(&mut self) {
 		let waiting: Vec<u64> = self
 			.panes
@@ -1344,7 +1348,11 @@ impl Session {
 			.map(|p| p.id)
 			.collect();
 		for id in waiting {
-			self.start(id);
+			if self.screen_due(id) {
+				self.attached.deferred.insert(id);
+			} else {
+				self.start(id);
+			}
 		}
 	}
 
@@ -3922,13 +3930,16 @@ impl Session {
 	/// Whether a pane's output waits past the last poll's parse budget, is
 	/// being parsed in the background or was parsed there since the last
 	/// poll ([`Terminal::backlogged`]): the window polls again each frame
-	/// until it has caught up, and without frames every `BACKLOG_POLL`.
+	/// until it has caught up, and without frames every `BACKLOG_POLL`. So
+	/// do screens and scrollback the last poll left for the next
+	/// (`Session::restore_screens`).
 	pub fn backlogged(&self) -> bool {
 		self
 			.panes
 			.iter()
 			.any(|p| p.term.as_ref().is_some_and(Terminal::backlogged))
 			|| self.mirrors_backlogged()
+			|| self.attached.restoring
 	}
 
 	/// Wakes the window to poll again after [`BACKLOG_POLL`] while a pane's
@@ -5635,6 +5646,107 @@ mod tests {
 		s.limit_tab(tab, limits);
 		assert!(spawns(&sent).is_empty(), "nothing starts unconfined");
 		assert!(s.pane(first).is_some_and(|p| p.error.is_some()), "the pane says why");
+	}
+
+	/// A daemon of the pull level sends no screen with its welcome: a
+	/// window launching against it (a relaunch, Tern's restart) takes the
+	/// panes its structure names for the programs it runs, never for panes
+	/// to start (a `Spawn` of a running pane's id hung up every agent in
+	/// them once). Each takes its screen as it comes; one the daemon runs
+	/// no more starts, as at a launch against a daemon that pushes.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[test]
+	fn a_launch_never_starts_the_panes_its_daemon_runs() {
+		use bytes::Bytes;
+
+		use crate::daemon::{
+			client::{self, Client, Welcome},
+			identity::Identity,
+			wire::{PULL_LEVEL, Reply, Request},
+		};
+
+		// The structure the daemon kept: a tab with one shell.
+		let kept = session();
+		let pane = kept.focus_id().expect("a pane");
+		let native = hosts::native(pane);
+		let layout = serde_json::to_string(&kept.structure(hosts::LOCAL)).expect("a structure");
+		let launch = |level| -> (Session, Client, Arc<parking_lot::Mutex<Vec<Request>>>) {
+			let (client, sent) = client::recording(level, None);
+			let welcome = Welcome {
+				ids:      1 << 20,
+				layout:   Some(layout.clone()),
+				identity: Identity::local(),
+				conn:     1,
+				build:    None,
+				version:  level,
+				plugins:  None,
+				window:   Some(String::new()),
+			};
+			let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+			let mut s = Session::new(settings, std::env::temp_dir(), true);
+			s.attach(client.clone(), welcome);
+			s.set_wake(Wake::Noop);
+			(s, client, sent)
+		};
+		let started = |sent: &parking_lot::Mutex<Vec<Request>>| {
+			sent
+				.lock()
+				.iter()
+				.any(|r| matches!(r, Request::Spawn(spawn) if spawn.pane == native))
+		};
+		let synced = |gone| Reply::Synced {
+			pane: native,
+			seq: 0,
+			lines: 0,
+			replayed: false,
+			gone,
+			generation: 0,
+		};
+
+		// It runs there: its screen is asked for and shows.
+		let (mut s, client, sent) = launch(PULL_LEVEL);
+		assert!(!started(&sent), "the running pane is not started again");
+		assert!(s.pane(pane).is_some_and(|p| p.term.is_none() && p.alive()), "it waits");
+		client.hear(Reply::Panes { epoch: 1, panes: vec![native] });
+		s.poll();
+		let asked = sent
+			.lock()
+			.iter()
+			.any(|r| matches!(r, Request::Sync { pane: p, .. } if *p == native));
+		assert!(asked, "its screen is asked for");
+		let screen = stencil_term::Screen::with_config(80, 24, stencil_term::Config::default());
+		client.hear(Reply::Snapshot {
+			pane:      native,
+			cols:      80,
+			rows:      24,
+			exited:    None,
+			keep_open: false,
+			screen:    Bytes::from(screen.save()),
+		});
+		client.hear(synced(false));
+		s.poll();
+		assert!(s.pane(pane).is_some_and(|p| p.term.is_some()), "it shows its screen");
+		assert!(!started(&sent));
+
+		// The daemon lists the panes it runs without it: it starts here.
+		let (mut s, client, sent) = launch(PULL_LEVEL);
+		client.hear(Reply::Panes { epoch: 1, panes: Vec::new() });
+		s.poll();
+		assert!(started(&sent), "a pane the daemon doesn't run starts");
+
+		// Gone as its screen is asked for: it starts here.
+		let (mut s, client, sent) = launch(PULL_LEVEL);
+		client.hear(Reply::Panes { epoch: 1, panes: vec![native] });
+		s.poll();
+		assert!(!started(&sent));
+		client.hear(synced(true));
+		s.poll();
+		assert!(started(&sent), "a pane the daemon found gone starts");
+
+		// A daemon that pushes sent its screens with the welcome: none came
+		// for the pane, so it runs no such pane and the pane starts.
+		let (_, _, sent) = launch(PULL_LEVEL - 1);
+		assert!(started(&sent));
 	}
 
 	#[test]

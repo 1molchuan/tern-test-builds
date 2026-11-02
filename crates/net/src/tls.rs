@@ -152,6 +152,39 @@ pub struct TlsOpts {
 	/// The largest UDP payload path MTU discovery probes for
 	/// ([`DEFAULT_UDP_PAYLOAD`], or [`JUMBO_UDP_PAYLOAD`] for nodes).
 	pub max_udp_payload: u16,
+	/// The congestion controller the connections run.
+	pub congestion:      Congestion,
+}
+
+/// The congestion controller a connection runs, starting at
+/// [`INITIAL_WINDOW`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Congestion {
+	/// Cubic, QUIC's default: grows its window until packets are lost, so
+	/// it fills whatever queue sits before the bottleneck. The node
+	/// runtime's, for bulk transfers between nodes.
+	#[default]
+	Cubic,
+	/// `BBRv3`: paces at the bottleneck bandwidth it measures and keeps
+	/// about a round trip's worth in flight, so queues on the path (a
+	/// relay's, a cellular link's) stay short and an interactive packet
+	/// does not wait behind bulk. noq marks it experimental. The
+	/// embedding daemon's remote sessions'.
+	Bbr3,
+}
+
+impl Congestion {
+	/// The controller's factory, as noq's transport takes it.
+	pub fn factory(self) -> Arc<dyn noq::congestion::ControllerFactory + Send + Sync> {
+		match self {
+			Self::Cubic => congestion(),
+			Self::Bbr3 => {
+				let mut bbr = noq::congestion::Bbr3Config::default();
+				bbr.initial_window(INITIAL_WINDOW);
+				Arc::new(bbr)
+			},
+		}
+	}
 }
 
 /// Whether a server asks the client for a certificate.
@@ -196,19 +229,16 @@ fn provider() -> Arc<CryptoProvider> {
 }
 
 /// Transport settings: keep-alives, the idle timeout that declares a path
-/// dead, the [`INITIAL_WINDOW`], stream limits (`uni`: how many streams
-/// the peer may open toward us at once), and the paths a connection may
-/// add beside its handshake's ([`crate::direct`]: multipath and n0's NAT
-/// traversal, negotiated, so a peer without them keeps one path).
-pub(crate) fn transport(
-	idle: Duration,
-	bidi: u32,
-	uni: u32,
-	max_udp_payload: u16,
-) -> TransportConfig {
+/// dead, `opts`' congestion controller ([`TlsOpts::congestion`]) and MTU
+/// bound, stream limits (`uni`: how many streams the peer may open toward
+/// us at once; `opts`' for a server, [`client_settings`]' for a client),
+/// and the paths a connection may add beside its handshake's
+/// ([`crate::direct`]: multipath and n0's NAT traversal, negotiated, so a
+/// peer without them keeps one path).
+pub(crate) fn transport(opts: &TlsOpts, bidi: u32, uni: u32) -> TransportConfig {
 	let mut config = TransportConfig::default();
 	let mut mtu = MtuDiscoveryConfig::default();
-	mtu.upper_bound(max_udp_payload);
+	mtu.upper_bound(opts.max_udp_payload);
 	config.mtu_discovery_config(Some(mtu));
 	config.keep_alive_interval(Some(KEEP_ALIVE));
 	config.max_concurrent_multipath_paths(crate::direct::MAX_PATHS);
@@ -221,28 +251,24 @@ pub(crate) fn transport(
 	// Datagrams carry only a dialer's direct candidates (a few hundred
 	// bytes), which the acceptor reads now and then.
 	config.datagram_receive_buffer_size(Some(DATAGRAM_BUFFER));
-	config.congestion_controller_factory(congestion());
-	config.max_idle_timeout(IdleTimeout::try_from(idle).ok());
+	config.congestion_controller_factory(opts.congestion.factory());
+	config.max_idle_timeout(IdleTimeout::try_from(opts.idle).ok());
 	config.max_concurrent_bidi_streams(VarInt::from_u32(bidi));
 	config.max_concurrent_uni_streams(VarInt::from_u32(uni));
 	config
 }
 
-/// The client's transport settings ([`transport`]), its first round trip
-/// guessed at `rtt` (clamped to [`INITIAL_RTT`]) when the link measured
-/// one before, else at noq's default.
-pub fn client_transport(
-	idle: Duration,
-	rtt: Option<Duration>,
-	max_udp_payload: u16,
-) -> Arc<TransportConfig> {
-	Arc::new(client_settings(idle, rtt, max_udp_payload))
+/// The client's transport settings for `opts` ([`transport`]), its first
+/// round trip guessed at `rtt` (clamped to [`INITIAL_RTT`]) when the link
+/// measured one before, else at noq's default.
+pub fn client_transport(opts: &TlsOpts, rtt: Option<Duration>) -> Arc<TransportConfig> {
+	Arc::new(client_settings(opts, rtt))
 }
 
 /// [`client_transport`]'s settings, before they are shared: for the node
 /// dialer, which tunes them [`for_nodes`].
-fn client_settings(idle: Duration, rtt: Option<Duration>, max_udp_payload: u16) -> TransportConfig {
-	let mut config = transport(idle, 0, 1 << 16, max_udp_payload);
+fn client_settings(opts: &TlsOpts, rtt: Option<Duration>) -> TransportConfig {
+	let mut config = transport(opts, 0, 1 << 16);
 	if let Some(rtt) = rtt {
 		config.initial_rtt(rtt.clamp(*INITIAL_RTT.start(), *INITIAL_RTT.end()));
 	}
@@ -270,7 +296,8 @@ pub(crate) fn for_nodes(config: &mut TransportConfig) {
 	config.ack_frequency_config(Some(acks));
 }
 
-/// Cubic (QUIC's default) starting at [`INITIAL_WINDOW`].
+/// Cubic (QUIC's default) starting at [`INITIAL_WINDOW`]:
+/// [`Congestion::Cubic`], and what the iroh endpoint runs.
 pub fn congestion() -> Arc<noq::congestion::CubicConfig> {
 	let mut cubic = noq::congestion::CubicConfig::default();
 	cubic.initial_window(INITIAL_WINDOW);
@@ -310,12 +337,7 @@ pub fn server_config(host: &NodeKey, opts: &TlsOpts) -> io::Result<noq::ServerCo
 	tls.max_early_data_size = if opts.early_data { u32::MAX } else { 0 };
 	let quic = QuicServerConfig::try_from(tls).map_err(|e| io::Error::other(e.to_string()))?;
 	let mut config = noq::ServerConfig::with_crypto(Arc::new(quic));
-	config.transport_config(Arc::new(transport(
-		opts.idle,
-		opts.bidi,
-		opts.uni,
-		opts.max_udp_payload,
-	)));
+	config.transport_config(Arc::new(transport(opts, opts.bidi, opts.uni)));
 	Ok(config)
 }
 
@@ -425,7 +447,7 @@ pub fn node_client_config(
 		.with_custom_certificate_verifier(Arc::new(verifier))
 		.with_client_auth_cert(vec![key.cert().clone()], der)
 		.map_err(tls_error)?;
-	let mut transport = client_settings(opts.idle, rtt, opts.max_udp_payload);
+	let mut transport = client_settings(opts, rtt);
 	for_nodes(&mut transport);
 	finish_client(tls, opts, Arc::new(transport))
 }
@@ -491,7 +513,7 @@ fn quic_client(
 		.dangerous()
 		.with_custom_certificate_verifier(Arc::new(verifier))
 		.with_no_client_auth();
-	finish_client(tls, opts, client_transport(opts.idle, None, opts.max_udp_payload))
+	finish_client(tls, opts, client_transport(opts, None))
 }
 
 /// `tls` with `opts`'s ALPNs and 0-RTT, as QUIC client settings over
@@ -682,6 +704,7 @@ mod tests {
 			early_data:      true,
 			client_auth:     ClientAuth::Optional,
 			max_udp_payload: JUMBO_UDP_PAYLOAD,
+			congestion:      Congestion::Cubic,
 		}
 	}
 
@@ -787,7 +810,7 @@ mod tests {
 			.with_custom_certificate_verifier(Arc::new(verifier))
 			.with_client_cert_resolver(Arc::new(Spoof(Arc::new(spoof))));
 		let opts = node_opts();
-		let transport = client_transport(opts.idle, None, opts.max_udp_payload);
+		let transport = client_transport(&opts, None);
 		let config = finish_client(tls, &opts, transport).expect("client config");
 		let client = client();
 		let dialing = client
@@ -870,5 +893,58 @@ mod tests {
 		let (dialed, accepted) = tokio::join!(dialing, accept(&server));
 		dialed.expect("dialed");
 		assert_eq!(accepted.expect("accepted").peer_node(), None);
+	}
+
+	/// A connection runs the controller its options name, on both ends:
+	/// once data flowed, `BBRv3` estimates the path's bandwidth and Cubic
+	/// makes no estimate; either way the link's stats count what went over.
+	#[tokio::test]
+	async fn connections_run_the_congestion_controller_their_options_name() {
+		const SENT: usize = 256 << 10;
+		for congestion in [Congestion::Cubic, Congestion::Bbr3] {
+			let opts = TlsOpts { congestion, ..node_opts() };
+			let key = NodeKey::generate_ephemeral().expect("key");
+			let config = server_config(&key, &opts).expect("server config");
+			let server = noq::Endpoint::server(config, SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
+				.expect("bind");
+			let client = client();
+			let config = client_config(vec![key.fingerprint().to_owned()], Arc::default(), &opts)
+				.expect("client config");
+			let dialing = client
+				.connect_with(config, server.local_addr().expect("addr"), "node")
+				.expect("dial");
+			let (dialed, accepted) = tokio::join!(dialing, accept(&server));
+			let dialed = Conn::from(dialed.expect("dialed"));
+			let host = accepted.expect("accepted");
+
+			let mut up = dialed.open_uni().await.expect("open");
+			up.write_all(&vec![1; SENT]).await.expect("write");
+			up.finish().expect("finish");
+			let mut down = host.open_uni().await.expect("open");
+			down.write_all(&vec![2; SENT]).await.expect("write");
+			down.finish().expect("finish");
+			let (mut from_client, mut from_host) =
+				tokio::try_join!(host.accept_uni(), dialed.accept_uni()).expect("accept");
+			let (from_client, from_host) =
+				tokio::try_join!(from_client.read_to_end(SENT), from_host.read_to_end(SENT))
+					.expect("read");
+			assert_eq!((from_client.len(), from_host.len()), (SENT, SENT));
+			// Every byte acknowledged, so each sender's controller took the
+			// deliveries in.
+			tokio::try_join!(up.stopped(), down.stopped()).expect("acknowledged");
+
+			for (end, conn) in [("client", &dialed), ("host", &host)] {
+				let stats = conn.link_stats();
+				assert!(stats.rtt.is_some(), "{congestion:?} {end}: {stats}");
+				assert!(stats.cwnd > 0, "{congestion:?} {end}: {stats}");
+				assert!(stats.sent_bytes >= SENT as u64, "{congestion:?} {end}: {stats}");
+				assert!(stats.received_bytes >= SENT as u64, "{congestion:?} {end}: {stats}");
+				assert_eq!(
+					stats.bandwidth.is_some(),
+					congestion == Congestion::Bbr3,
+					"{congestion:?} {end}: {stats}"
+				);
+			}
+		}
 	}
 }

@@ -72,14 +72,14 @@ use stencil_sys::user::Account;
 use tokio::net::UnixStream;
 use tokio::{
 	io::{AsyncRead, AsyncWrite},
-	sync::{Notify, Semaphore, mpsc},
+	sync::{Notify, Semaphore, mpsc, watch},
 };
 
 #[cfg(windows)]
 use super::control;
 use super::{
 	DEFAULT_PORT, access, install, pair, profile,
-	proto::{self, ClientMsg, ServerMsg},
+	proto::{self, ClientMsg, Codec, Compressor, ServerMsg, Tally},
 	service::Service,
 	update,
 };
@@ -121,10 +121,17 @@ const UPDATE_WAIT: Duration = Duration::from_secs(30);
 /// the client to hang up before it starts again (closing first would drop
 /// the news).
 const UPDATE_GOODBYE: Duration = Duration::from_secs(3);
+/// The send priority (noq sends higher first, the same round robin) of
+/// control, screen sharing and the streams of the panes the client shows
+/// ([`Request::Shown`]): what the user waits on.
+const FRONT_PRIORITY: i32 = 2;
+/// The send priority of the other panes' streams: their screens and output
+/// go out while what is shown has nothing to send.
+const PANE_PRIORITY: i32 = 1;
 /// The send priority of a pane's scrollback stream ([`Route::History`]),
-/// below every other stream's (0): megabytes of scrollback go out only
-/// when the panes' output, the screens and control have nothing to send.
-const HISTORY_PRIORITY: i32 = -1;
+/// below every other stream's: scrollback goes out only when nothing else
+/// has anything to send.
+const HISTORY_PRIORITY: i32 = 0;
 
 /// Whom the service serves.
 enum Mode {
@@ -1101,11 +1108,15 @@ async fn handle(server: Arc<Server>, direct: Option<Direct>, arriving: Arriving)
 			return;
 		},
 	};
-	let accepted =
-		ServerMsg::Accepted { identity: authed.identity.clone(), service: Some(server.service()) };
+	let accepted = ServerMsg::Accepted {
+		identity: authed.identity.clone(),
+		compress: authed.codec,
+		service:  Some(server.service()),
+	};
 	if proto::write_msg(&mut send, &accepted).await.is_ok() {
 		let outcome =
-			proxy(&conn, send, recv, attached.daemon, authed.identity, authed.greeting).await;
+			proxy(&conn, send, recv, attached.daemon, authed.identity, authed.greeting, authed.codec)
+				.await;
 		log(
 			&peer,
 			&format!(
@@ -1148,7 +1159,8 @@ async fn update_service(
 	send: &mut SendStream,
 	recv: &mut RecvStream,
 ) -> io::Result<Option<PathBuf>> {
-	let accepted = ServerMsg::Accepted { identity, service: Some(server.service()) };
+	let accepted =
+		ServerMsg::Accepted { identity, compress: Codec::None, service: Some(server.service()) };
 	proto::write_msg(send, &accepted).await?;
 	let build = match tokio::time::timeout(UPDATE_WAIT, proto::read_client(recv)).await {
 		Ok(Ok(ClientMsg::Update(build))) => build,
@@ -1318,6 +1330,9 @@ struct Authed {
 	/// The daemon's hello its hello carried ([`ClientMsg::Hello`]'s
 	/// `greeting`): the first frame the session gets.
 	greeting: Option<Bytes>,
+	/// What the session's replies go in: the codec picked among those its
+	/// hello offered ([`Codec::None`] for an update).
+	codec:    Codec,
 }
 
 /// Runs the handshake on the control stream, noting in `attempt` what it
@@ -1344,10 +1359,16 @@ async fn authenticate(
 		update,
 		pair,
 		proof: ahead,
+		compress,
 		greeting,
 	} = proto::read_client(recv).await.map_err(io)?
 	else {
 		return Err(Cause::Handshake(String::from("did not start with hello")));
+	};
+	let codec = if update {
+		Codec::None
+	} else {
+		Codec::pick(&compress)
 	};
 	attempt.hello = true;
 	attempt.user.clone_from(&user);
@@ -1433,6 +1454,7 @@ async fn authenticate(
 							account,
 							update,
 							greeting,
+							codec,
 						});
 					},
 					Some((Err(refusal), target)) => {
@@ -1506,7 +1528,7 @@ async fn authenticate(
 	})?;
 	let principal = proof::ssh::principal(&key);
 	let hop = Hop::new(&principal, Method::SshKey, &from, &server.host, &account.name);
-	Ok(Authed { identity: Identity::chain(prior, hop), account, update, greeting })
+	Ok(Authed { identity: Identity::chain(prior, hop), account, update, greeting, codec })
 }
 
 /// A hello carrying a "Connect from mobile" secret: consumes the offer and
@@ -2339,11 +2361,20 @@ fn login_helper(user: &str, from: &str, identity: &str, pam: Pam) -> io::Result<
 	}
 }
 
+/// A reply stream's [`writer`]: the frames for it, and its send priority.
+struct Lane {
+	/// Frames to write, in order.
+	frames:   mpsc::UnboundedSender<Bytes>,
+	/// Its priority, which changes as its pane comes on screen or leaves it
+	/// ([`Lanes::show`]).
+	priority: watch::Sender<i32>,
+}
+
 /// The reply streams of one connection besides control.
 #[derive(Default)]
 struct Lanes {
 	/// Each stream's writer, by what it carries.
-	open:    HashMap<Route, mpsc::UnboundedSender<Bytes>>,
+	open:    HashMap<Route, Lane>,
 	/// Screen sharing sessions the client closed: what they still report is
 	/// dropped rather than opening their stream again (a client never reuses
 	/// a session id).
@@ -2353,6 +2384,10 @@ struct Lanes {
 	/// scrollback get a stream of its own; an older client's may follow a
 	/// screen sent twice, so it stays behind the second on the pane's stream.
 	history: bool,
+	/// The panes the client shows ([`Request::Shown`]): their streams go
+	/// ahead of the other panes'. None until it says (a client before
+	/// [`wire::PULL_LEVEL`] never does).
+	shown:   HashSet<u64>,
 }
 
 impl Lanes {
@@ -2369,12 +2404,37 @@ impl Lanes {
 			route => route,
 		}
 	}
+
+	/// The send priority of the stream for `route` (as [`Self::lane`]
+	/// maps it): screen sharing and the shown panes' streams with control,
+	/// the other panes' below them, scrollback last.
+	fn priority(&self, route: Route) -> i32 {
+		match route {
+			Route::Screen(_) => FRONT_PRIORITY,
+			Route::Pane(pane) if self.shown.contains(&pane) => FRONT_PRIORITY,
+			Route::Pane(_) => PANE_PRIORITY,
+			Route::History(_) => HISTORY_PRIORITY,
+		}
+	}
+
+	/// Notes that the client shows `panes` now: the open streams of the
+	/// panes that came on screen or left it change priority.
+	fn show(&mut self, panes: &[u64]) {
+		let was = std::mem::replace(&mut self.shown, panes.iter().copied().collect());
+		for (&route, lane) in &self.open {
+			if let Route::Pane(pane) = route
+				&& was.contains(&pane) != self.shown.contains(&pane)
+			{
+				lane.priority.send_replace(self.priority(route));
+			}
+		}
+	}
 }
 
 /// Relays between the client and its daemon until either leaves: requests
 /// up the control stream (the hello stamped with the verified identity),
-/// replies down — each pane's, each pane's scrollback and each screen
-/// sharing session's on its own stream, the rest on control.
+/// replies down in `codec` — each pane's, each pane's scrollback and each
+/// screen sharing session's on its own stream, the rest on control.
 async fn proxy(
 	conn: &Conn,
 	send: SendStream,
@@ -2382,16 +2442,25 @@ async fn proxy(
 	daemon: AsyncClientStream,
 	identity: Identity,
 	greeting: Option<Bytes>,
+	codec: Codec,
 ) -> io::Result<()> {
 	#[cfg(unix)]
 	let (from_daemon, to_daemon) = daemon.into_split();
 	#[cfg(windows)]
 	let (from_daemon, to_daemon) = tokio::io::split(daemon);
 	let lanes = Mutex::new(Lanes::default());
-	tokio::select! {
+	let tally = Arc::new(Tally::default());
+	let outcome = tokio::select! {
 		result = upstream(recv, greeting, to_daemon, identity, &lanes) => result,
-		result = downstream(conn, send, from_daemon, &lanes) => result,
-	}
+		result = downstream(conn, send, from_daemon, &lanes, codec, &tally) => result,
+	};
+	tracing::debug!(
+		stats = %conn.link_stats(),
+		sent = %tally,
+		?codec,
+		"remote session ended"
+	);
+	outcome
 }
 
 /// Client requests to the daemon, `greeting` (the hello the client's
@@ -2416,8 +2485,11 @@ async fn upstream(
 		let request = Request::decode(payload.clone()).ok();
 		let payload = stamp(payload, request.as_ref(), &identity, &mut greeted)?;
 		// Before the hello reaches the daemon, so before any reply to it.
-		if let Some(Request::Hello { version, .. }) = &request {
-			lanes.lock().greeted(*version);
+		match &request {
+			Some(Request::Hello { version, .. }) => lanes.lock().greeted(*version),
+			// The daemon ignores it; it passes all the same.
+			Some(Request::Shown { panes }) => lanes.lock().show(panes),
+			_ => {},
 		}
 		if let Some(id) = request.as_ref().and_then(Request::closes_screen) {
 			let mut lanes = lanes.lock();
@@ -2462,21 +2534,25 @@ fn stamp(
 	}
 }
 
-/// Daemon replies to the client's streams.
+/// Daemon replies to the client's streams, in `codec`, their bytes counted
+/// in `tally`.
 #[tracing::instrument(level = "trace", skip_all, name = "remote_downstream")]
 async fn downstream(
 	conn: &Conn,
 	send: SendStream,
 	mut from_daemon: impl AsyncRead + Unpin,
 	lanes: &Mutex<Lanes>,
+	codec: Codec,
+	tally: &Arc<Tally>,
 ) -> io::Result<()> {
-	let control = writer(async move { Ok(send) });
+	let control = writer(async move { Ok(send) }, codec, FRONT_PRIORITY, Arc::clone(tally));
 	loop {
 		let payload = Bytes::from(read_frame(&mut from_daemon, wire::MAX_FRAME).await?);
 		// A reply this build cannot read goes down control: the client
 		// decides what it is.
 		let Some(route) = Reply::decode(payload.clone()).ok().and_then(|r| r.route()) else {
 			control
+				.frames
 				.send(payload)
 				.map_err(|_| io::Error::other("the control stream closed"))?;
 			continue;
@@ -2488,34 +2564,38 @@ async fn downstream(
 		{
 			continue;
 		}
-		let stream = lanes.open.entry(route).or_insert_with(|| {
+		let priority = lanes.priority(route);
+		let lane = lanes.open.entry(route).or_insert_with(|| {
 			let (Route::Pane(id) | Route::History(id) | Route::Screen(id)) = route;
 			let conn = conn.clone();
-			writer(async move {
+			let open = async move {
 				let mut stream = conn.open_uni().await.map_err(io::Error::other)?;
-				if matches!(route, Route::History(_)) {
-					stream
-						.set_priority(HISTORY_PRIORITY)
-						.map_err(io::Error::other)?;
-				}
+				// The header is raw: the codec starts behind it.
 				stream
 					.write_all(&id.to_le_bytes())
 					.await
 					.map_err(io::Error::other)?;
 				Ok(stream)
-			})
+			};
+			writer(open, codec, priority, Arc::clone(tally))
 		});
 		// A stream the client stopped only loses that pane or screen.
-		let _ = stream.send(payload);
+		let _ = lane.frames.send(payload);
 	}
 }
 
-/// A task writing frames to the stream `open` yields, fed by the returned
-/// channel (so one slow stream never holds up the others).
+/// A task writing frames in `codec` to the stream `open` yields, at
+/// `priority` until the returned lane asks for another, fed by the lane's
+/// channel (so one slow stream never holds up the others); what it writes
+/// is counted in `tally`.
 fn writer(
 	open: impl Future<Output = io::Result<SendStream>> + Send + 'static,
-) -> mpsc::UnboundedSender<Bytes> {
-	let (tx, mut rx) = mpsc::unbounded_channel::<Bytes>();
+	codec: Codec,
+	priority: i32,
+	tally: Arc<Tally>,
+) -> Lane {
+	let (frames, mut rx) = mpsc::unbounded_channel::<Bytes>();
+	let (priority, mut asked) = watch::channel(priority);
 	tokio::spawn(tracing::Instrument::instrument(
 		async move {
 			let mut stream = match open.await {
@@ -2525,17 +2605,63 @@ fn writer(
 					return;
 				},
 			};
-			while let Some(frame) = rx.recv().await {
-				if let Err(error) = write_frame(&mut stream, &frame).await {
-					tracing::debug!(kind = ?error.kind(), "remote reply writer ended");
-					return;
-				}
+			let written = match Compressor::new(codec) {
+				Ok(mut compressor) => {
+					write_lane(&mut stream, &mut rx, &mut asked, &mut compressor, &tally).await
+				},
+				Err(error) => Err(error),
+			};
+			match written {
+				Ok(()) => {
+					let _ = stream.finish();
+				},
+				Err(error) => tracing::debug!(kind = ?error.kind(), "remote reply writer ended"),
 			}
-			let _ = stream.finish();
 		},
 		tracing::trace_span!("remote_writer"),
 	));
-	tx
+	Lane { frames, priority }
+}
+
+/// Writes the frames `rx` brings to `stream` until its lane closes, giving
+/// the stream the priority `asked` says whenever it changes (mid-frame
+/// too).
+async fn write_lane(
+	stream: &mut SendStream,
+	rx: &mut mpsc::UnboundedReceiver<Bytes>,
+	asked: &mut watch::Receiver<i32>,
+	compressor: &mut Compressor,
+	tally: &Tally,
+) -> io::Result<()> {
+	let _ = stream.set_priority(*asked.borrow_and_update());
+	loop {
+		tokio::select! {
+			biased;
+			Ok(()) = asked.changed() => {
+				let _ = stream.set_priority(*asked.borrow_and_update());
+			},
+			frame = rx.recv() => {
+				let Some(frame) = frame else {
+					return Ok(());
+				};
+				let payload = frame.len() + 4;
+				let mut wire = compressor.frame(frame)?;
+				tally.add(wire.bytes() as u64, payload as u64);
+				let mut chunks = wire.chunks();
+				while !chunks.is_empty() {
+					tokio::select! {
+						biased;
+						Ok(()) = asked.changed() => {
+							let _ = stream.set_priority(*asked.borrow_and_update());
+						},
+						written = stream.write_many_chunks(&mut chunks) => {
+							written.map_err(io::Error::other)?;
+						},
+					}
+				}
+			},
+		}
+	}
 }
 
 #[cfg(test)]
@@ -2795,6 +2921,37 @@ mod tests {
 		assert_eq!(lanes.lane(Route::Screen(3)), Route::Screen(3));
 	}
 
+	/// Control, screen sharing and the shown panes go first, the other
+	/// panes next, scrollback last; a pane's open stream moves as it comes
+	/// on screen and leaves it, the others' stay where they are.
+	#[test]
+	fn the_shown_panes_streams_go_ahead_of_the_others_and_scrollback_last() {
+		let mut lanes = Lanes::default();
+		lanes.greeted(wire::PULL_LEVEL);
+		let mut asked = Vec::new();
+		for route in [Route::Pane(1), Route::Pane(2), Route::History(1), Route::Screen(9)] {
+			let (priority, rx) = watch::channel(lanes.priority(route));
+			let (frames, _) = mpsc::unbounded_channel();
+			lanes.open.insert(route, Lane { frames, priority });
+			asked.push(rx);
+		}
+		let now =
+			|asked: &[watch::Receiver<i32>]| asked.iter().map(|rx| *rx.borrow()).collect::<Vec<_>>();
+		// Before the client says what it shows (one before the pull level
+		// never does), every pane is behind control.
+		assert_eq!(now(&asked), [PANE_PRIORITY, PANE_PRIORITY, HISTORY_PRIORITY, FRONT_PRIORITY]);
+		lanes.show(&[2]);
+		assert_eq!(now(&asked), [PANE_PRIORITY, FRONT_PRIORITY, HISTORY_PRIORITY, FRONT_PRIORITY]);
+		assert!(asked[1].has_changed().expect("open"), "an open stream moves at once");
+		assert!(!asked[0].has_changed().expect("open"), "an unmoved one is left alone");
+		lanes.show(&[1, 3]);
+		assert_eq!(now(&asked), [FRONT_PRIORITY, PANE_PRIORITY, HISTORY_PRIORITY, FRONT_PRIORITY]);
+		assert_eq!(lanes.priority(Route::Pane(3)), FRONT_PRIORITY, "a stream yet to open");
+		assert_eq!(lanes.priority(Route::History(3)), HISTORY_PRIORITY, "scrollback stays last");
+		lanes.show(&[]);
+		assert_eq!(now(&asked), [PANE_PRIORITY, PANE_PRIORITY, HISTORY_PRIORITY, FRONT_PRIORITY]);
+	}
+
 	#[test]
 	fn remote_clients_must_say_hello_before_anything_else() {
 		let identity = Identity {
@@ -2903,6 +3060,7 @@ mod tests {
 					update:    false,
 					pair:      None,
 					proof:     None,
+					compress:  Vec::new(),
 					greeting:  None,
 				};
 				let config =
@@ -3138,6 +3296,7 @@ mod tests {
 			update: false,
 			pair: None,
 			proof: Some(proof),
+			compress: proto::Codec::offers(),
 			greeting,
 		}
 	}

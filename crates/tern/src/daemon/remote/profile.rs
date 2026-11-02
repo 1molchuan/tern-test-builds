@@ -35,12 +35,17 @@
 //! (which offers [`ALPN`] alone), and a current client runs the challenged
 //! login with a host before it (which knows [`ALPN`] alone).
 
-use std::time::Duration;
+use std::{ffi::OsStr, time::Duration};
 
 use stencil_net::{
 	ProofDomain,
-	tls::{ClientAuth, DEFAULT_UDP_PAYLOAD, TlsOpts},
+	tls::{ClientAuth, Congestion, DEFAULT_UDP_PAYLOAD, TlsOpts},
 };
+
+/// Set to `cubic`, Tern's connections run Cubic rather than `BBRv3`
+/// ([`congestion`]): for comparing the two, and a way back should noq's
+/// `BBRv3` (marked experimental) misbehave on some path.
+const CONGESTION_ENV: &str = "TERN_REMOTE_CONGESTION";
 
 /// The ALPN protocol both sides speak: every Tern knows it, and with it the
 /// challenged login.
@@ -82,7 +87,8 @@ pub(super) fn bound_transcript(exporter: &[u8; 32], user: &str, key: &str) -> Ve
 /// login), 0-RTT both ways (the first flight carries only the client's
 /// hello; nothing acts on it before the exporter-bound proof), and one
 /// control stream per client toward the host plus one spare (the host
-/// opens the rest).
+/// opens the rest); the congestion controller [`CONGESTION_ENV`] picks
+/// ([`congestion`]).
 pub(super) fn tls(idle: Duration, bound: bool) -> TlsOpts {
 	TlsOpts {
 		alpns: if bound {
@@ -96,12 +102,35 @@ pub(super) fn tls(idle: Duration, bound: bool) -> TlsOpts {
 		early_data: true,
 		client_auth: ClientAuth::Off,
 		max_udp_payload: DEFAULT_UDP_PAYLOAD,
+		congestion: congestion(std::env::var_os(CONGESTION_ENV).as_deref()),
+	}
+}
+
+/// The congestion controller for [`CONGESTION_ENV`]'s value `choice`:
+/// `BBRv3`, which keeps the relay's and the mobile network's queues short so
+/// keystrokes and control replies do not wait behind bulk, unless it says
+/// `cubic` (any case).
+fn congestion(choice: Option<&OsStr>) -> Congestion {
+	match choice {
+		Some(choice) if choice.eq_ignore_ascii_case("cubic") => Congestion::Cubic,
+		_ => Congestion::Bbr3,
 	}
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// Remote connections run `BBRv3` unless the environment asks for Cubic;
+	/// anything else it says keeps `BBRv3`.
+	#[test]
+	fn connections_run_bbr3_unless_cubic_is_asked_for() {
+		assert_eq!(congestion(None), Congestion::Bbr3);
+		assert_eq!(congestion(Some(OsStr::new("cubic"))), Congestion::Cubic);
+		assert_eq!(congestion(Some(OsStr::new("CUBIC"))), Congestion::Cubic);
+		assert_eq!(congestion(Some(OsStr::new("bbr"))), Congestion::Bbr3);
+		assert_eq!(congestion(Some(OsStr::new(""))), Congestion::Bbr3);
+	}
 
 	/// What every released Tern put on the wire (base `14aba97f3`:
 	/// `tls::ALPN`, `tls::EXPORTER_LABEL`, `auth::NAMESPACE`, the

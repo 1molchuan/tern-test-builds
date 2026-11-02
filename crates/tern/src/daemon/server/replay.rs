@@ -1,0 +1,164 @@
+//! What windows that pull their screens ([`wire::PULL_LEVEL`]) got of a pane,
+//! kept so that one coming back resumes its mirror from the last output it
+//! applied ([`wire::Request::Sync`]) instead of taking the whole screen
+//! again.
+//!
+//! Every frame is tagged with the pane's output count when it went out. A
+//! [`wire::Reply::Output`] raises the count before it is logged, so it is
+//! tagged with its own `seq`, and what follows it up to the next output
+//! (the blobs and images that output carries come before it) is tagged the
+//! same: the frames after output `have` are exactly those tagged `have` or
+//! later, but outputs up to `have`.
+//!
+//! A mirror keeps where its scrollback paging stands (absolute line numbers,
+//! `stencil_term::Screen::save_history_page`), which a renumbering of the
+//! pane's scrollback (a rewrap, a fold) makes wrong: a replay leaves that
+//! place as it was, so none spans one ([`Replay::numbered`]).
+
+use std::collections::VecDeque;
+
+use bytes::Bytes;
+
+#[cfg(doc)]
+use crate::daemon::wire;
+
+/// The most bytes of frames a pane keeps. A replay this long already costs
+/// about what the largest screens do (an agent's chat, ~1 MiB before
+/// compression), and the costlier of the two is never sent, so more would
+/// only hold memory for replays that never happen; output past it in one
+/// absence means the window takes the screen.
+pub(super) const REPLAY_CAP: usize = 1 << 20;
+
+/// One frame sent.
+#[derive(Debug)]
+struct Entry {
+	/// The pane's output count when it went out.
+	seq:    u64,
+	/// It is the output that raised the count to `seq`.
+	output: bool,
+	/// The frame, as encoded.
+	frame:  Bytes,
+}
+
+/// A pane's frames, oldest first, at most [`REPLAY_CAP`] bytes.
+#[derive(Debug, Default)]
+pub(super) struct Replay {
+	/// The kept frames.
+	entries:    VecDeque<Entry>,
+	/// Bytes in `entries`.
+	size:       usize,
+	/// The oldest `have` a replay can resume from: frames sent after an
+	/// older output were dropped.
+	complete:   u64,
+	/// The pane's scrollback numbering last seen
+	/// (`stencil_term::Screen::history_generation`).
+	numbering:  u64,
+	/// The output count when that numbering was first seen, if it ever
+	/// changed: a mirror of an output before it, or of that very output
+	/// (the change may have come right after), pages by numbers gone.
+	renumbered: Option<u64>,
+}
+
+impl Replay {
+	/// Keeps `frame`, sent when the pane's output count was `seq` (an
+	/// `output`: the output with that `seq`), dropping the oldest frames
+	/// past [`REPLAY_CAP`].
+	pub(super) fn log(&mut self, seq: u64, output: bool, frame: Bytes) {
+		self.size += frame.len();
+		self.entries.push_back(Entry { seq, output, frame });
+		while self.size > REPLAY_CAP {
+			let Some(old) = self.entries.pop_front() else {
+				break;
+			};
+			self.size -= old.frame.len();
+			// Dropping output `n` leaves everything after it; dropping what
+			// followed output `n` leaves only what follows output `n + 1`.
+			let complete = if old.output { old.seq } else { old.seq + 1 };
+			self.complete = self.complete.max(complete);
+		}
+	}
+
+	/// The pane's scrollback numbering is `generation` now, with its output
+	/// count at `seq`.
+	pub(super) const fn numbered(&mut self, seq: u64, generation: u64) {
+		if generation != self.numbering {
+			self.numbering = generation;
+			self.renumbered = Some(seq);
+		}
+	}
+
+	/// The frames sent after output `have`, oldest first; `None` when some
+	/// were dropped, or the scrollback was renumbered since. The caller
+	/// checks `have` is no later than the pane's count.
+	pub(super) fn since(&self, have: u64) -> Option<Vec<Bytes>> {
+		let renumbered = self.renumbered.is_some_and(|seq| seq >= have);
+		(have >= self.complete && !renumbered).then(|| {
+			self
+				.entries
+				.iter()
+				.filter(|e| e.seq > have || (e.seq == have && !e.output))
+				.map(|e| e.frame.clone())
+				.collect()
+		})
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A frame of `len` bytes reading `tag`.
+	fn frame(tag: u8, len: usize) -> Bytes {
+		Bytes::from(vec![tag; len])
+	}
+
+	#[test]
+	fn a_replay_starts_right_after_the_output_it_resumes_from() {
+		let mut log = Replay::default();
+		// A blob for output 1, output 1, a state frame, output 2.
+		log.log(0, false, frame(b'b', 1));
+		log.log(1, true, frame(b'1', 1));
+		log.log(1, false, frame(b's', 1));
+		log.log(2, true, frame(b'2', 1));
+		let tags = |have| {
+			log.since(have)
+				.map(|f| f.iter().map(|f| f[0]).collect::<Vec<_>>())
+		};
+		assert_eq!(tags(0), Some(b"b1s2".to_vec()));
+		assert_eq!(tags(1), Some(b"s2".to_vec()));
+		assert_eq!(tags(2), Some(Vec::new()));
+	}
+
+	#[test]
+	fn no_replay_spans_a_renumbering_of_the_scrollback() {
+		let mut log = Replay::default();
+		for seq in 1..=3 {
+			log.log(seq, true, frame(b'o', 1));
+			log.numbered(seq, 0);
+		}
+		assert_eq!(log.since(1).map(|f| f.len()), Some(2), "numbering unchanged");
+		// Renumbered while the count stood at 3 (a resize after output 3).
+		log.numbered(3, 1);
+		log.log(4, true, frame(b'4', 1));
+		log.numbered(4, 1);
+		assert_eq!(log.since(2), None);
+		assert_eq!(log.since(3), None, "maybe right after output 3");
+		assert_eq!(log.since(4).map(|f| f.len()), Some(0));
+	}
+
+	#[test]
+	fn dropping_old_frames_ends_replays_from_before_them() {
+		let mut log = Replay::default();
+		let big = REPLAY_CAP / 2;
+		log.log(1, true, frame(b'1', big));
+		log.log(1, false, frame(b's', big));
+		log.log(2, true, frame(b'2', 1));
+		// Output 1 went: what followed it is still there.
+		assert_eq!(log.since(0), None);
+		assert_eq!(log.since(1).map(|f| f.len()), Some(2));
+		log.log(3, true, frame(b'3', big));
+		// What followed output 1 went too.
+		assert_eq!(log.since(1), None);
+		assert_eq!(log.since(2).map(|f| f.len()), Some(1));
+	}
+}

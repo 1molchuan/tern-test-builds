@@ -72,7 +72,7 @@ pub mod tailscale;
 pub mod testing;
 pub mod tls;
 
-pub use conn::{ActivePath, BiStream, Conn, PathKind};
+pub use conn::{ActivePath, BiStream, Conn, LinkStats, PathKind};
 pub use id::{KeyFiles, NodeId, NodeKey, ParseNodeIdError};
 pub use network::{Interfaces, Network};
 pub use node::{DEFAULT_MESH_PORT, ListenError, NetError, ProtocolOpts, WayError, close};

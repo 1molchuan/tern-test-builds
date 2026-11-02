@@ -38,9 +38,9 @@ toml = { workspace = true, optional = true }
 tracing.workspace = true
 url.workspace = true
 
-# `policy::Privilege::of(uid)`.
+# `policy::Privilege::of(uid)`; the relay link's `TCP_NOTSENT_LOWAT`.
 [target.'cfg(unix)'.dependencies]
-libc = { workspace = true, optional = true }
+libc.workspace = true
 
 # Tailscale's CLI started without a console window; directory handles for pin checks.
 [target.'cfg(windows)'.dependencies]
@@ -54,10 +54,6 @@ tempfile.workspace = true
 # The tests', benches' and netbench's multi-threaded runtimes
 # (`#[tokio::test(flavor = "multi_thread")]`, `Builder::new_multi_thread`).
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
-
-# The idle mesh's process CPU time (`getrusage`).
-[target.'cfg(unix)'.dev-dependencies]
-libc.workspace = true
 
 [[test]]
 name = "node"
@@ -97,7 +93,7 @@ required-features = ["testing"]
 # The serving side: host certificates and key files, `access.toml`
 # policies, the node runtime. Off for client-only builds (iOS,
 # Android). Dependencies only it uses are optional and listed here.
-server = ["dep:libc", "dep:postcard", "dep:rcgen", "dep:toml"]
+server = ["dep:postcard", "dep:rcgen", "dep:toml"]
 # Static implementations of the seams (`testing::{StaticBook, AllowAll,
 # AllowSet}`), a loopback mesh of nodes (`testing::mesh`, hence the
 # runtime of `server`) and a routing-only loopback relay (`testing::relay`)

@@ -122,7 +122,10 @@
 //! output or control replies. The server starts each connection with a 64 KiB
 //! congestion window ([`stencil_net::tls::INITIAL_WINDOW`]), so a welcome
 //! with several panes' screens goes out in the first round trip rather than
-//! at slow start's pace.
+//! at slow start's pace. Both ends run `BBRv3`
+//! ([`stencil_net::tls::Congestion`]), which keeps the queues on the path (a
+//! relay's, a cellular link's) short so keystrokes do not wait behind bulk;
+//! `TERN_REMOTE_CONGESTION=cubic` runs Cubic instead.
 //!
 //! Both sides send a keep-alive after a second without a packet, so a
 //! live connection is heard every second. A connection unheard for 3 s (or

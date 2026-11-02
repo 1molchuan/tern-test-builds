@@ -87,8 +87,29 @@ const CHECK_WAIT: Duration = Duration::from_secs(1);
 /// that drops every link at once is not redialed in a tight loop).
 const SHORT_LIVED: Duration = Duration::from_secs(5);
 /// Bytes of frames waiting for the link's writer before more datagrams are
-/// dropped (half the relay's message limit, so one write is one message).
+/// dropped (half the relay's message limit, so one write is one message):
+/// a backstop behind [`SOJOURN`], reached only by a link fast enough to
+/// queue that much within it.
 const OUT_CAP: usize = 512 << 10;
+/// How long a datagram may wait for the link's writer; one that waited
+/// longer is dropped when the writer takes the queue (or when the queue is
+/// full), as a router's active queue management would.
+///
+/// QUIC paces by what it hears back, and a queue it cannot see (the
+/// relay link's) only grows its round trip: a deep one has keystrokes and
+/// control replies sit behind seconds of bulk, and a datagram that waited
+/// that long is one QUIC has likely sent again already. 150 ms rides out
+/// the jitter of a mobile uplink and a burst at a fast link's pace, and is
+/// short enough that an interactive packet never waits behind more; QUIC
+/// resends what is dropped and its controller backs off.
+const SOJOURN: Duration = Duration::from_millis(150);
+/// The unsent bytes the kernel takes for the link's socket before a write
+/// waits (`TCP_NOTSENT_LOWAT`), so the backlog stays in the link's queue,
+/// where [`SOJOURN`] bounds it, rather than in a send buffer that grows to
+/// megabytes. A few milliseconds of a fast link, enough that the writer is
+/// woken before the socket runs dry.
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+const NOTSENT_LOWAT: libc::c_int = 32 << 10;
 /// Relayed datagrams waiting for the endpoint before more are dropped.
 const INBOUND: usize = 4096;
 /// Datagrams a peer without a route yet holds until it has one.
@@ -200,12 +221,26 @@ struct LinkState {
 #[derive(Default)]
 struct Out {
 	/// Encoded frames, sent as one message by the writer.
-	buf:  BytesMut,
+	buf:    BytesMut,
+	/// Each frame in `buf`, oldest first.
+	frames: Vec<Queued>,
 	/// Whether the link is up (frames for a link that is not are dropped:
 	/// their route ids would mean nothing to the next link).
-	live: bool,
+	live:   bool,
 	/// Whether the link speaks v2 ([`Frame::SendTo`]).
-	v2:   bool,
+	v2:     bool,
+}
+
+/// A frame waiting in [`Out::buf`].
+#[derive(Clone, Copy)]
+struct Queued {
+	/// Where it ends in the buffer.
+	end:      usize,
+	/// When it was queued.
+	at:       Instant,
+	/// Whether it carries a datagram (which may be dropped, as UDP's
+	/// may), rather than a control frame (which may not).
+	datagram: bool,
 }
 
 /// The relayed peers: their synthetic addresses and routes.
@@ -397,7 +432,7 @@ impl Slot {
 	/// down or its queue full).
 	fn ask(&mut self, peer: NodeId, out: &mut Out, now: Instant) -> bool {
 		self.asked = Some(now);
-		if !out.push(Frame::Connect { peer }) {
+		if !out.push(Frame::Connect { peer }, now) {
 			return false;
 		}
 		self.open = true;
@@ -410,9 +445,9 @@ impl Slot {
 	/// for the route. Whether a frame was queued.
 	fn carry(&mut self, peer: NodeId, datagram: &[u8], out: &mut Out, now: Instant) -> bool {
 		let queued = if let Some(route) = self.route {
-			datagram.len() <= MAX_DATAGRAM && out.push(Frame::Send { route, datagram })
+			datagram.len() <= MAX_DATAGRAM && out.push(Frame::Send { route, datagram }, now)
 		} else if out.v2 && self.open && datagram.len() <= MAX_SEND_TO {
-			out.push(Frame::SendTo { peer, datagram })
+			out.push(Frame::SendTo { peer, datagram }, now)
 		} else {
 			if self.waiting.len() < WAITING && datagram.len() <= MAX_DATAGRAM {
 				self.waiting.push(Bytes::copy_from_slice(datagram));
@@ -427,14 +462,68 @@ impl Slot {
 }
 
 impl Out {
-	/// Appends `frame` unless that would exceed [`OUT_CAP`] or the link is
-	/// down; whether it did.
-	fn push(&mut self, frame: Frame<'_>) -> bool {
-		if !self.live || self.buf.len() + frame.encoded_len() > OUT_CAP {
+	/// Appends `frame`, queued at `now`, unless the link is down or that
+	/// would exceed [`OUT_CAP`] once the datagrams past [`SOJOURN`] are
+	/// dropped; whether it did.
+	fn push(&mut self, frame: Frame<'_>, now: Instant) -> bool {
+		if !self.live {
 			return false;
 		}
+		let len = frame.encoded_len();
+		if self.buf.len() + len > OUT_CAP {
+			self.shed(now);
+			if self.buf.len() + len > OUT_CAP {
+				return false;
+			}
+		}
+		let datagram = matches!(frame, Frame::Send { .. } | Frame::SendTo { .. });
 		frame.encode(&mut self.buf);
+		self
+			.frames
+			.push(Queued { end: self.buf.len(), at: now, datagram });
 		true
+	}
+
+	/// The writer's next message at `now`: every frame queued, less the
+	/// datagrams that waited longer than [`SOJOURN`]; `None` when nothing
+	/// is left.
+	fn take(&mut self, now: Instant) -> Option<Bytes> {
+		let dropped = self.shed(now);
+		if dropped > 0 {
+			tracing::trace!(dropped, "relayed datagrams waited too long for the link");
+		}
+		self.frames.clear();
+		(!self.buf.is_empty()).then(|| self.buf.split().freeze())
+	}
+
+	/// Drops the datagrams queued longer than [`SOJOURN`] before `now`,
+	/// keeping every other frame in order; how many it dropped.
+	fn shed(&mut self, now: Instant) -> usize {
+		let buf = &mut self.buf;
+		let before = self.frames.len();
+		let mut start = 0;
+		let mut kept = 0;
+		self.frames.retain_mut(|frame| {
+			let (from, to) = (start, frame.end);
+			start = to;
+			if frame.datagram && now.saturating_duration_since(frame.at) > SOJOURN {
+				return false;
+			}
+			if from != kept {
+				buf.copy_within(from..to, kept);
+			}
+			kept += to - from;
+			frame.end = kept;
+			true
+		});
+		buf.truncate(kept);
+		before - self.frames.len()
+	}
+
+	/// Empties the queue (the link came up or went down).
+	fn clear(&mut self) {
+		self.buf.clear();
+		self.frames.clear();
 	}
 }
 
@@ -591,7 +680,8 @@ impl RelayLink {
 	/// Sends `contents` (datagrams of `segment` bytes each, the last
 	/// shorter; `None`: one datagram) to the relayed peer at synthetic
 	/// address `to`. Dropped, as UDP would drop them, when the link is
-	/// down or its queue full. A peer without a route yet is asked for;
+	/// down or its queue full, or by the writer once they waited longer than
+	/// [`SOJOURN`]. A peer without a route yet is asked for;
 	/// its datagrams go ahead of the route on a v2 link, and a few wait for
 	/// it on v1.
 	pub(crate) fn send(&self, to: SocketAddr, contents: &[u8], segment: Option<usize>) {
@@ -634,7 +724,7 @@ impl RelayLink {
 impl Shared {
 	/// Queues a control frame and wakes the writer.
 	fn push(&self, frame: Frame<'_>) {
-		if self.out.lock().push(frame) {
+		if self.out.lock().push(frame, Instant::now()) {
 			self.wake.notify_one();
 		}
 	}
@@ -650,7 +740,7 @@ impl Shared {
 			let mut table = self.table.lock();
 			table.forget_routes();
 			let mut out = self.out.lock();
-			out.buf.clear();
+			out.clear();
 			out.live = true;
 			out.v2 = v2;
 			for (&peer, slot) in &mut table.peers {
@@ -678,7 +768,7 @@ impl Shared {
 		{
 			let mut out = self.out.lock();
 			out.live = false;
-			out.buf.clear();
+			out.clear();
 		}
 		self.table.lock().forget_routes();
 		self.up.send_modify(|state| {
@@ -1017,10 +1107,7 @@ where
 				}
 			},
 			() = shared.wake.notified() => {
-				let batch = {
-					let mut out = shared.out.lock();
-					(!out.buf.is_empty()).then(|| out.buf.split().freeze())
-				};
+				let batch = shared.out.lock().take(Instant::now());
 				if let Some(batch) = batch
 					&& let Err(error) = ws::send(&mut link, Message::binary(batch)).await
 				{
@@ -1063,7 +1150,38 @@ async fn tcp(host: &str, port: u16) -> Result<TcpStream, RelayError> {
 			error: Arc::new(error),
 		})?;
 	let _ = tcp.set_nodelay(true);
+	#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+	notsent_lowat(&tcp);
 	Ok(tcp)
+}
+
+/// Sets [`NOTSENT_LOWAT`] on `tcp`; a socket that refuses it still works,
+/// with the kernel's deeper queue.
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+fn notsent_lowat(tcp: &TcpStream) {
+	use std::os::fd::AsRawFd as _;
+	/// `<netinet/tcp.h>`'s, which the `libc` crate leaves out on Apple
+	/// systems.
+	#[cfg(target_vendor = "apple")]
+	const TCP_NOTSENT_LOWAT: libc::c_int = 0x201;
+	#[cfg(not(target_vendor = "apple"))]
+	const TCP_NOTSENT_LOWAT: libc::c_int = libc::TCP_NOTSENT_LOWAT;
+	let lowat = NOTSENT_LOWAT;
+	let len = libc::socklen_t::try_from(size_of::<libc::c_int>()).unwrap_or(4);
+	// SAFETY: `tcp` is an open socket and `lowat` a c_int of `len` bytes
+	// that outlives the call.
+	let set = unsafe {
+		libc::setsockopt(
+			tcp.as_raw_fd(),
+			libc::IPPROTO_TCP,
+			TCP_NOTSENT_LOWAT,
+			(&raw const lowat).cast(),
+			len,
+		)
+	};
+	if set != 0 {
+		tracing::debug!(error = %io::Error::last_os_error(), "cannot set TCP_NOTSENT_LOWAT on the relay link");
+	}
 }
 
 /// Asks the HTTP proxy on `tcp` for a tunnel to `authority`, and reads its
@@ -1165,4 +1283,91 @@ pub(super) fn client_tls(
 	};
 	config.alpn_protocols = vec![b"http/1.1".to_vec()];
 	Ok(Some(Arc::new(config)))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// The queue of a link that is up and speaks v2.
+	fn live() -> Out {
+		Out { live: true, v2: true, ..Out::default() }
+	}
+
+	/// The frames of a message the writer took.
+	fn frames(message: &[u8]) -> Vec<Frame<'_>> {
+		proto::frames(message)
+			.collect::<Result<_, _>>()
+			.expect("frames")
+	}
+
+	/// The writer drops the datagrams that waited past the sojourn bound,
+	/// and sends every control frame however long it waited, and the
+	/// datagrams within the bound, in the order they were queued.
+	#[test]
+	fn the_writer_drops_datagrams_that_waited_too_long_and_keeps_the_rest_in_order() {
+		let t0 = Instant::now();
+		let peer = NodeId([7; 32]);
+		let mut out = live();
+		assert!(out.push(Frame::Send { route: 1, datagram: b"stale" }, t0));
+		assert!(out.push(Frame::Connect { peer }, t0));
+		assert!(out.push(Frame::SendTo { peer, datagram: b"stale too" }, t0));
+		assert!(out.push(Frame::Send { route: 2, datagram: b"on the bound" }, t0 + SOJOURN / 3));
+		assert!(out.push(Frame::Ping(9), t0 + SOJOURN / 2));
+		assert!(out.push(Frame::Send { route: 3, datagram: b"fresh" }, t0 + SOJOURN));
+		let now = t0 + SOJOURN / 3 + SOJOURN;
+		let message = out.take(now).expect("a message");
+		assert_eq!(frames(&message), [
+			Frame::Connect { peer },
+			Frame::Send { route: 2, datagram: b"on the bound" },
+			Frame::Ping(9),
+			Frame::Send { route: 3, datagram: b"fresh" },
+		]);
+		assert_eq!(out.take(now), None, "the message took the whole queue");
+
+		// Nothing stale: the queue goes out as it is.
+		assert!(out.push(Frame::Send { route: 4, datagram: b"next" }, now));
+		assert!(out.push(Frame::Ping(10), now));
+		let message = out.take(now).expect("a message");
+		assert_eq!(frames(&message), [Frame::Send { route: 4, datagram: b"next" }, Frame::Ping(10)]);
+	}
+
+	/// A full queue refuses more while what it holds is fresh, and makes
+	/// room by dropping what waited past the bound.
+	#[test]
+	fn a_full_queue_makes_room_by_dropping_what_waited_too_long() {
+		let t0 = Instant::now();
+		let datagram = vec![5u8; 60_000];
+		let mut out = live();
+		assert!(out.push(Frame::Ping(1), t0));
+		let mut queued = 0;
+		while out.push(Frame::Send { route: 1, datagram: &datagram }, t0) {
+			queued += 1;
+		}
+		assert!(queued > 1 && out.buf.len() <= OUT_CAP, "{queued} queued");
+		assert!(
+			!out.push(Frame::Send { route: 2, datagram: &datagram }, t0 + SOJOURN),
+			"the queue is full of datagrams within the bound"
+		);
+		let later = t0 + SOJOURN + Duration::from_millis(1);
+		assert!(out.push(Frame::Send { route: 2, datagram: &datagram }, later));
+		let message = out.take(later).expect("a message");
+		assert_eq!(frames(&message), [Frame::Ping(1), Frame::Send {
+			route:    2,
+			datagram: &datagram,
+		},]);
+	}
+
+	/// A link that is down queues nothing, and one that comes up starts
+	/// with an empty queue.
+	#[test]
+	fn a_link_that_is_down_queues_nothing() {
+		let now = Instant::now();
+		let mut out = Out::default();
+		assert!(!out.push(Frame::Ping(1), now));
+		out.live = true;
+		assert!(out.push(Frame::Send { route: 1, datagram: b"old link" }, now));
+		out.clear();
+		assert_eq!(out.take(now), None);
+	}
 }

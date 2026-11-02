@@ -710,6 +710,16 @@ enum Outgoing {
 		/// Its epoch.
 		epoch: u64,
 	},
+	/// An encoded sync request ([`Request::Sync`], [`Request::HistoryPage`],
+	/// [`Request::Shown`]) and the connection it was made for
+	/// ([`Shared::pull_current`]): once the link dropped since, it is
+	/// dropped instead of reaching the next connection, which syncs afresh.
+	Pull {
+		/// The request.
+		frame:      Vec<u8>,
+		/// Its connection.
+		generation: u64,
+	},
 	/// Disconnect for good.
 	Close,
 }
@@ -719,13 +729,17 @@ impl Outgoing {
 	/// [`Outgoing::Close`], and for a git request from before the link last
 	/// dropped (its engine or find ended with that connection; the reopen
 	/// asks again what still matters, and a mutation's failure was
-	/// reported).
+	/// reported) or a sync request from before then.
 	fn current(self, shared: &Weak<Shared>) -> Option<Vec<u8>> {
 		match self {
 			Self::Frame(frame) => Some(frame),
 			Self::Git { frame, epoch } => shared
 				.upgrade()
 				.is_some_and(|state| state.git_current(epoch))
+				.then_some(frame),
+			Self::Pull { frame, generation } => shared
+				.upgrade()
+				.is_some_and(|state| state.pull_current(generation))
 				.then_some(frame),
 			Self::Close => None,
 		}
@@ -765,6 +779,12 @@ impl Transport for Remote {
 			.send(Outgoing::Git { frame: request.encode(), epoch });
 	}
 
+	fn send_pull(&self, request: &Request, generation: u64) {
+		let _ = self
+			.tx
+			.send(Outgoing::Pull { frame: request.encode(), generation });
+	}
+
 	fn close(&self) {
 		let _ = self.tx.send(Outgoing::Close);
 	}
@@ -797,6 +817,21 @@ struct Session {
 	replies:   mpsc::UnboundedReceiver<Reply>,
 	/// This connection's scrollback, kept behind each pane's screen.
 	histories: Histories,
+	/// What the host's streams carried, compressed and not.
+	tally:     Arc<proto::Tally>,
+}
+
+impl Session {
+	/// Logs how the connection went as it ends (`why`): the path's
+	/// statistics and what the host's streams carried.
+	fn ended(&self, why: &str) {
+		tracing::info!(
+			why,
+			stats = %self.conn.link_stats(),
+			received = %self.tally,
+			"remote session ended"
+		);
+	}
 }
 
 /// Puts a connection's scrollback behind its pane's screen. A pane's
@@ -828,7 +863,9 @@ impl Histories {
 			self.held.push(reply);
 			return;
 		}
-		let Reply::Snapshot { pane, .. } = reply else {
+		// A pulled pane's screen ends with its `Synced`, which also stands
+		// for a mirror the window kept (a resumed one gets no snapshot).
+		let (Reply::Snapshot { pane, .. } | Reply::Synced { pane, gone: false, .. }) = reply else {
 			apply(reply);
 			return;
 		};
@@ -1171,6 +1208,8 @@ struct Login {
 	/// What the service said it is (`None`: a build before updates over
 	/// the link).
 	service:  Option<Service>,
+	/// What the host sends in from here on, as it accepted.
+	codec:    proto::Codec,
 	/// Whether nothing is left of the daemon's hello to write: it went out
 	/// with the hello or right behind the proof, or [`Link::login`] was
 	/// given none.
@@ -1265,10 +1304,12 @@ impl Link {
 			{
 				Pumped::Lost(why) => {
 					tracing::warn!("remote connection lost");
+					session.ended(&why);
 					why
 				},
 				Pumped::Done => {
 					tracing::info!("remote client disconnected");
+					session.ended("the client left");
 					session.conn.close(0, b"bye");
 					// The shared relay client sends the close on its own.
 					dialer.endpoints.wait_idle().await;
@@ -1611,7 +1652,7 @@ impl Link {
 				fresh:    false,
 			}
 			.encode();
-			let Login { conn, mut send, recv, greeted, service, timing, .. } = self
+			let Login { conn, mut send, recv, greeted, service, codec, timing, .. } = self
 				.login(dialer, &tried, rtt, Some(hello.as_slice()))
 				.await?;
 			// Before the welcome reaches the session: what it shows of the
@@ -1624,10 +1665,11 @@ impl Link {
 					.await
 					.map_err(ConnectError::unreachable)?;
 			}
-			let replies = receive(&conn, recv);
+			let tally = Arc::new(proto::Tally::default());
+			let replies = receive(&conn, recv, codec, &tally).map_err(ConnectError::unreachable)?;
 			let (frames, written) = write_control(send);
 			let histories = Histories::default();
-			Ok((Session { conn, frames, written, replies, histories }, timing))
+			Ok((Session { conn, frames, written, replies, histories, tally }, timing))
 		};
 		let outcome = tokio::time::timeout(deadline, login).await;
 		let (mut session, mut timing) = settle(outcome, &tried.lock(), deadline)?;
@@ -1717,6 +1759,12 @@ impl Link {
 			update: self.update,
 			pair: self.pair.lock().clone(),
 			proof,
+			// An update's news is read as handshake messages: raw.
+			compress: if self.update {
+				Vec::new()
+			} else {
+				proto::Codec::offers()
+			},
 			greeting,
 		};
 		let (mut send, mut recv) = greet(&conn, early, &message)
@@ -1725,7 +1773,7 @@ impl Link {
 		let presented = lane.seen.lock().clone();
 		*self.seen.lock() = presented;
 		let asked = Asked { user: self.spec.user.as_deref(), tailscale, credentials };
-		let (identity, service) =
+		let (identity, service, codec) =
 			authenticate(&conn, &mut send, &mut recv, &asked, &mut hello).await?;
 		// The host took the code: it is spent.
 		self.pair.lock().take();
@@ -1736,7 +1784,7 @@ impl Link {
 			logged_in: attempt.start.elapsed(),
 			welcomed: Duration::ZERO,
 		};
-		Ok(Login { conn, send, recv, identity, service, greeted: hello.is_none(), timing })
+		Ok(Login { conn, send, recv, identity, service, codec, greeted: hello.is_none(), timing })
 	}
 
 	/// The keys to offer in `attempt`, loaded when a way first needs them
@@ -1874,9 +1922,8 @@ impl Link {
 				let mut config = config.clone();
 				if rtt.is_some() {
 					config.transport_config(tls::client_transport(
-						self.options.timeout,
+						&profile::tls(self.options.timeout, self.options.bound),
 						rtt,
-						tls::DEFAULT_UDP_PAYLOAD,
 					));
 				}
 				let mut connecting = endpoint
@@ -2171,7 +2218,7 @@ async fn authenticate(
 	recv: &mut RecvStream,
 	asked: &Asked<'_>,
 	hello: &mut Option<&[u8]>,
-) -> Result<(Identity, Option<Service>), ConnectError> {
+) -> Result<(Identity, Option<Service>, proto::Codec), ConnectError> {
 	let broken = |e: io::Error| ConnectError::unreachable(e);
 	let credentials = asked.credentials;
 	// The key challenged and the user it was for.
@@ -2205,7 +2252,9 @@ async fn authenticate(
 					write_frame(send, frame).await.map_err(broken)?;
 				}
 			},
-			ServerMsg::Accepted { identity, service } => return Ok((identity, service)),
+			ServerMsg::Accepted { identity, compress, service } => {
+				return Ok((identity, service, compress));
+			},
 			ServerMsg::UpdateProgress { .. } | ServerMsg::Updated(_) => {
 				return Err(ConnectError::Protocol(String::from("update news before the acceptance")));
 			},
@@ -2250,10 +2299,21 @@ async fn sign(
 
 /// Starts the readers: the control stream's frames, and every pane and
 /// screen stream the server opens, into one channel (each stream's order
-/// kept).
-fn receive(conn: &Conn, mut control: RecvStream) -> mpsc::UnboundedReceiver<Reply> {
+/// kept). What the host sends is in `codec` (the control stream from here
+/// on, each stream it opens after its header), its bytes counted in
+/// `tally`.
+///
+/// # Errors
+/// When Zstandard cannot make its context.
+fn receive(
+	conn: &Conn,
+	control: RecvStream,
+	codec: proto::Codec,
+	tally: &Arc<proto::Tally>,
+) -> io::Result<mpsc::UnboundedReceiver<Reply>> {
 	let (tx, rx) = mpsc::unbounded_channel();
 	let tx_control = tx.clone();
+	let mut control = proto::Reader::new(control, codec, Arc::clone(tally))?;
 	tokio::spawn(tracing::Instrument::instrument(
 		async move {
 			while let Ok(payload) = read_frame(&mut control, wire::MAX_FRAME).await {
@@ -2276,15 +2336,24 @@ fn receive(conn: &Conn, mut control: RecvStream) -> mpsc::UnboundedReceiver<Repl
 		tracing::trace_span!("remote_control_reader"),
 	));
 	let conn = conn.clone();
+	let tally = Arc::clone(tally);
 	tokio::spawn(tracing::Instrument::instrument(
 		async move {
 			while let Ok(mut stream) = conn.accept_uni().await {
 				let tx = tx.clone();
+				let tally = Arc::clone(&tally);
 				tokio::spawn(tracing::Instrument::instrument(
 					async move {
 						if read_stream_header(&mut stream).await.is_err() {
 							return;
 						}
+						let mut stream = match proto::Reader::new(stream, codec, tally) {
+							Ok(stream) => stream,
+							Err(error) => {
+								tracing::warn!(error = %error, "cannot read a remote stream");
+								return;
+							},
+						};
 						while let Ok(payload) = read_frame(&mut stream, wire::MAX_FRAME).await {
 							let bytes = payload.len();
 							match Reply::decode(Bytes::from(payload)) {
@@ -2310,7 +2379,7 @@ fn receive(conn: &Conn, mut control: RecvStream) -> mpsc::UnboundedReceiver<Repl
 		},
 		tracing::debug_span!("remote_stream_accept"),
 	));
-	rx
+	Ok(rx)
 }
 
 /// Waits for the welcome, applying whatever arrives before it. Pane streams
@@ -2427,8 +2496,14 @@ mod tests {
 			keep_open: false,
 			screen: Bytes::new(),
 		};
-		let history =
-			|pane, text: &'static str| Reply::History { pane, cols: 80, bytes: Bytes::from(text) };
+		let history = |pane, text: &'static str| Reply::History {
+			pane,
+			cols: 80,
+			bytes: Bytes::from(text),
+			top: 0,
+			more: false,
+			generation: 0,
+		};
 		let mut histories = Histories::default();
 		let mut applied = Vec::new();
 		for reply in [
@@ -2452,6 +2527,28 @@ mod tests {
 			history(2, "b again"),
 			history(1, "a again"),
 		]);
+	}
+
+	/// A pulled pane resumed on a new connection gets no screen: its
+	/// `Synced` lets the scrollback pages it asks for through.
+	#[test]
+	fn a_resumed_panes_pages_pass_after_its_synced() {
+		let synced =
+			|pane, gone| Reply::Synced { pane, seq: 9, lines: 0, replayed: true, gone, generation: 0 };
+		let page = |pane| Reply::History {
+			pane,
+			cols: 80,
+			bytes: Bytes::from_static(b"page"),
+			top: 10,
+			more: true,
+			generation: 0,
+		};
+		let mut histories = Histories::default();
+		let mut applied = Vec::new();
+		for reply in [synced(1, false), page(1), synced(2, true), page(2)] {
+			histories.pass(reply, |r| applied.push(r));
+		}
+		assert_eq!(applied, [synced(1, false), page(1), synced(2, true)]);
 	}
 
 	/// A welcome trickling in over a slow link goes on long past the

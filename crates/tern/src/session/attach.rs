@@ -30,8 +30,12 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::{cmp::Ordering, sync::Arc, thread, time::Duration};
-use std::{collections::HashMap, panic::AssertUnwindSafe};
+use std::{
+	collections::{HashMap, HashSet, VecDeque},
+	panic::AssertUnwindSafe,
+};
 
+use bytes::Bytes;
 use flume::Receiver;
 #[cfg(not(target_arch = "wasm32"))]
 use parking_lot::Mutex;
@@ -40,6 +44,7 @@ use stencil_kit::{ToastLevel, browser::Page};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::Wake;
 use stencil_webview::WebProfile;
+use web_time::Instant;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::hosts::Restore;
@@ -79,6 +84,14 @@ const REDIAL_FIRST: Duration = Duration::from_millis(250);
 #[cfg(not(target_arch = "wasm32"))]
 const REDIAL_MOST: Duration = Duration::from_secs(2);
 
+/// Screens of panes out of sight a poll restores at most
+/// ([`Session::restore_screens`]): a large one takes milliseconds, and the
+/// window keeps drawing meanwhile. Those on screen come at once.
+const RESTORES: usize = 2;
+/// How long a poll goes on restoring screens of panes out of sight once it
+/// restored one.
+const RESTORE_BUDGET: std::time::Duration = std::time::Duration::from_millis(4);
+
 /// The window's side of its daemons beyond the structure: redialling this
 /// machine's, the window's size and place, who else is attached.
 #[derive(Default)]
@@ -104,6 +117,21 @@ pub(super) struct Attached {
 	/// for that no window shows, for the view to open (the first window,
 	/// as it attaches at launch).
 	reopen:                Vec<String>,
+	/// Scrollback pages that came, by pane (tagged id), oldest first: a poll
+	/// puts one on its pane's screen once that has a terminal
+	/// ([`Session::restore_history`]).
+	histories:             VecDeque<(u64, Bytes)>,
+	/// Panes (tagged ids) whose screen came again after a reconnect: their
+	/// terminal is replaced as [`Session::restore_screens`] gets to them.
+	resyncs:               HashSet<u64>,
+	/// Program panes (tagged ids) [`Session::start_waiting`] left to their
+	/// daemon, which runs them, until their screen comes: one the daemon
+	/// says it runs no more starts as `start_waiting` would have started it
+	/// ([`Session::start_gone`]).
+	pub(super) deferred:   HashSet<u64>,
+	/// Screens or scrollback wait for a later poll
+	/// ([`Session::backlogged`]).
+	pub(super) restoring:  bool,
 	/// The window closed for good ([`Session::close_window`]): it publishes
 	/// nothing more.
 	closed:                bool,
@@ -118,6 +146,30 @@ pub(super) struct Attached {
 	/// phone keeps no local structure naming it.
 	#[cfg(any(target_os = "ios", target_os = "android"))]
 	pub(super) last_shown: String,
+}
+
+/// The screens of panes out of sight one poll restored
+/// ([`Session::restore_screens`]).
+#[derive(Default)]
+struct Restored {
+	/// How many.
+	count: usize,
+	/// When the poll first looked to restore one.
+	since: Option<Instant>,
+}
+
+impl Restored {
+	/// Whether the poll may restore one more: the first always, then up to
+	/// [`RESTORES`] within [`RESTORE_BUDGET`].
+	fn room(&mut self) -> bool {
+		let since = *self.since.get_or_insert_with(Instant::now);
+		self.count == 0 || (self.count < RESTORES && since.elapsed() < RESTORE_BUDGET)
+	}
+
+	/// The poll restored one.
+	const fn one(&mut self) {
+		self.count += 1;
+	}
 }
 
 /// A worker redialling this machine's daemon, which went away, and the
@@ -1024,7 +1076,7 @@ impl Session {
 	}
 
 	/// Host `host`'s structure in its daemon's ids.
-	fn structure(&self, host: HostId) -> Structure {
+	pub(super) fn structure(&self, host: HostId) -> Structure {
 		let on = |id: u64| host_of(id) == host;
 		let mut recent: Vec<(u64, u64)> = self
 			.recent
@@ -1180,6 +1232,9 @@ impl Session {
 				host.published = json;
 			}
 		}
+		// A tab or focus change re-orders the screens to come at once.
+		let (order, shown) = self.sync_order();
+		self.prioritize(&order, shown);
 		#[cfg(any(target_os = "ios", target_os = "android"))]
 		self.remember_shown_host();
 	}
@@ -1465,14 +1520,217 @@ impl Session {
 			.filter(|h| h.client.is_some())
 			.map(|h| h.id)
 			.collect();
+		let (order, shown) = self.sync_order();
+		self.prioritize(&order, shown);
+		self.attached.restoring = false;
+		let mut restored = Restored::default();
 		for id in ids {
-			changed |= self.apply_host(id);
+			changed |= self.apply_host(id, &order[..shown], &mut restored);
+		}
+		changed | self.restore_history()
+	}
+
+	/// The panes (tagged ids) in the order the window wants their screens,
+	/// and how many lead it on screen: the focused pane, the rest of its
+	/// tab's, those of the current space's other tabs (the nearest first),
+	/// then the other spaces' tabs'.
+	fn sync_order(&self) -> (Vec<u64>, usize) {
+		fn add(order: &mut Vec<u64>, tab: &Tab) {
+			for pane in std::iter::once(tab.focus).chain(tab.visible()) {
+				if !order.contains(&pane) {
+					order.push(pane);
+				}
+			}
+		}
+		let mut order: Vec<u64> = Vec::with_capacity(self.panes.len());
+		if let Some(tab) = self.tab() {
+			add(&mut order, tab);
+		}
+		let shown = order.len();
+		let mut near = self.space_tabs(self.space);
+		near.sort_by_key(|&i| i.abs_diff(self.active));
+		for i in near {
+			add(&mut order, &self.tabs[i]);
+		}
+		for space in self.spaces.iter().filter(|s| s.id != self.space) {
+			for tab in self.tabs.iter().filter(|t| t.space == space.id) {
+				add(&mut order, tab);
+			}
+		}
+		(order, shown)
+	}
+
+	/// Tells each host's daemon the order of its panes `order` (tagged ids,
+	/// the first `shown` on screen) ([`Client::prioritize`]).
+	fn prioritize(&self, order: &[u64], shown: usize) {
+		for host in &self.hosts {
+			let Some(client) = &host.client else {
+				continue;
+			};
+			let of_host = |ids: &[u64]| -> Vec<u64> {
+				ids.iter()
+					.filter(|&&id| host_of(id) == host.id)
+					.map(|&id| native(id))
+					.collect()
+			};
+			let shown = of_host(&order[..shown]).len();
+			client.prioritize(&of_host(order), shown);
+		}
+	}
+
+	/// Asks for the next older scrollback page of each pane on screen whose
+	/// view was scrolled to the top of what it holds
+	/// ([`Client::want_history`]), as far as the scrollback keeps lines.
+	pub fn want_scrolled_history(&self) {
+		let Some(tab) = self.tab() else {
+			return;
+		};
+		for id in tab.visible() {
+			let Some(screen) = self
+				.pane(id)
+				.and_then(|p| p.term.as_ref())
+				.map(|t| t.screen())
+			else {
+				continue;
+			};
+			let held = screen.history_len();
+			let top = screen.display_offset() > 0 && screen.display_offset() == held;
+			if top
+				&& held < self.scrollback
+				&& let Some(client) = self.host(host_of(id)).and_then(|h| h.client.as_ref())
+			{
+				client.want_history(native(id));
+			}
+		}
+	}
+
+	/// Puts the oldest scrollback page whose pane has a terminal on its
+	/// screen (one a poll: a page can take milliseconds); true when one
+	/// was.
+	fn restore_history(&mut self) -> bool {
+		if self.attached.histories.is_empty() {
+			return false;
+		}
+		// Pages of panes since closed go; those of panes whose terminal is
+		// still to come keep for a later poll.
+		let mut pages = std::mem::take(&mut self.attached.histories);
+		pages.retain(|(id, _)| self.pane(*id).is_some() || self.mirror_host(*id).is_some());
+		let ready = pages.iter().position(|(id, _)| self.has_terminal(*id));
+		let page = ready.and_then(|at| pages.remove(at));
+		self.attached.restoring |= pages.iter().any(|(id, _)| self.has_terminal(*id));
+		self.attached.histories = pages;
+		let Some((id, bytes)) = page else {
+			return false;
+		};
+		if let Some(term) = self.term_or_mirror_mut(id)
+			&& let Err(error) = term.screen_mut().restore_history(&bytes)
+		{
+			tracing::warn!(id, error = %error, "cannot restore pane history");
+		}
+		true
+	}
+
+	/// Whether pane or tmux pane mirror `id` has a terminal.
+	fn has_terminal(&self, id: u64) -> bool {
+		match self.pane(id) {
+			Some(pane) => pane.term.is_some(),
+			None => self.mirror_term(id).is_some(),
+		}
+	}
+
+	/// Whether pane `id`'s daemon runs it and its screen is still to come
+	/// ([`Client::screen_due`]).
+	pub(super) fn screen_due(&self, id: u64) -> bool {
+		self
+			.host(host_of(id))
+			.and_then(|h| h.client.as_ref())
+			.is_some_and(|client| client.screen_due(native(id)))
+	}
+
+	/// Starts the panes of host `host` that [`Session::start_waiting`] left
+	/// to `daemon` once it says it runs them no more (it listed the panes
+	/// it runs without them, or found one gone as the window asked for its
+	/// screen), as `start_waiting` would have; forgets those that took their
+	/// screen, ended or closed meanwhile. True when one started.
+	fn start_gone(&mut self, host: HostId, daemon: &Client) -> bool {
+		if self.attached.deferred.is_empty() {
+			return false;
+		}
+		let ids: Vec<u64> = self
+			.attached
+			.deferred
+			.iter()
+			.copied()
+			.filter(|&id| host_of(id) == host)
+			.collect();
+		let mut started = false;
+		for id in ids {
+			let waits = self
+				.pane(id)
+				.is_some_and(|p| p.term.is_none() && p.body.is_program() && p.alive());
+			if !waits {
+				self.attached.deferred.remove(&id);
+			} else if !daemon.screen_due(native(id)) {
+				tracing::info!(id, "daemon runs no such pane; starting it");
+				self.attached.deferred.remove(&id);
+				self.start(id);
+				started = true;
+			}
+		}
+		started
+	}
+
+	/// Gives host `host`'s panes that wait for a terminal the screens that
+	/// came for them (those marked lost with their host's last connection
+	/// included, and those a reconnect re-sent, [`Update::Resync`]): those
+	/// on screen (`shown`, tagged ids) all, the others a few a poll
+	/// ([`RESTORES`], [`RESTORE_BUDGET`]); true when one was.
+	fn restore_screens(
+		&mut self,
+		host: HostId,
+		daemon: &Client,
+		config: &stencil_term::Config,
+		shown: &[u64],
+		restored: &mut Restored,
+	) -> bool {
+		let mut waiting: Vec<usize> = self
+			.panes
+			.iter()
+			.enumerate()
+			.filter(|(_, p)| {
+				host_of(p.id) == host
+					&& (self.attached.resyncs.contains(&p.id)
+						|| (p.term.is_none() && p.body.is_program() && p.exited.is_none()))
+					&& daemon.screen_waits(native(p.id))
+			})
+			.map(|(i, _)| i)
+			.collect();
+		waiting.sort_by_key(|&i| !shown.contains(&self.panes[i].id));
+		let mut changed = false;
+		for i in waiting {
+			let pane = &mut self.panes[i];
+			let on_screen = shown.contains(&pane.id);
+			if !on_screen && !restored.room() {
+				self.attached.restoring = true;
+				break;
+			}
+			if let Some(term) = daemon.take_terminal(native(pane.id), config.clone()) {
+				pane.term = Some(term);
+				pane.error = None;
+				seed(pane);
+				self.attached.resyncs.remove(&pane.id);
+				changed = true;
+				if !on_screen {
+					restored.one();
+				}
+			}
 		}
 		changed
 	}
 
-	/// Applies what host `host`'s daemon sent since the last call.
-	fn apply_host(&mut self, host: HostId) -> bool {
+	/// Applies what host `host`'s daemon sent since the last call; `shown`:
+	/// the panes on screen (tagged ids).
+	fn apply_host(&mut self, host: HostId, shown: &[u64], restored: &mut Restored) -> bool {
 		let _span = tracing::trace_span!("daemon_updates", host).entered();
 		let Some(daemon) = self.host(host).and_then(|h| h.client.clone()) else {
 			return false;
@@ -1480,20 +1738,7 @@ impl Session {
 		let tag = |id: u64| tagged(host, id);
 		let updates = daemon.updates();
 		let mut changed = !updates.is_empty();
-		// Panes whose screen arrived after they were adopted, those marked
-		// lost with their host's last connection included: a reconnect's
-		// welcome comes before the screens it sends.
 		let config = profile::config(self.colors, self.scrollback, self.host_lenses(host));
-		for pane in self.panes.iter_mut().filter(|p| {
-			host_of(p.id) == host && p.term.is_none() && p.body.is_program() && p.exited.is_none()
-		}) {
-			if let Some(term) = daemon.take_terminal(native(pane.id), config.clone()) {
-				pane.term = Some(term);
-				pane.error = None;
-				seed(pane);
-				changed = true;
-			}
-		}
 		// tmux pane mirrors whose screen arrived after the view named them.
 		for mirror in self
 			.panes
@@ -1532,11 +1777,7 @@ impl Session {
 			);
 			match update {
 				Update::History { pane, bytes } => {
-					if let Some(term) = self.term_or_mirror_mut(tag(pane))
-						&& let Err(error) = term.screen_mut().restore_history(&bytes)
-					{
-						tracing::warn!(host, id = pane, error = %error, "cannot restore pane history");
-					}
+					self.attached.histories.push_back((tag(pane), bytes));
 				},
 				Update::Layout(json) => {
 					if let Ok(structure) =
@@ -1584,7 +1825,9 @@ impl Session {
 					});
 				},
 				Update::Resync { pane } => {
-					// The link came back: the daemon re-sent the screen.
+					// The link came back: the daemon re-sent the screen, and
+					// the scrollback that waits went with the old one.
+					self.attached.histories.retain(|(id, _)| *id != tag(pane));
 					if self.mirror_host(tag(pane)).is_some() {
 						let term = daemon.take_terminal(pane, config.clone());
 						let mirror = self
@@ -1595,12 +1838,8 @@ impl Session {
 						if let Some(mirror) = mirror {
 							mirror.term = term;
 						}
-					} else if let Some(term) = daemon.take_terminal(pane, config.clone())
-						&& let Some(p) = self.pane_mut(tag(pane))
-					{
-						p.term = Some(term);
-						p.error = None;
-						seed(p);
+					} else if self.pane(tag(pane)).is_some() {
+						self.attached.resyncs.insert(tag(pane));
 					}
 				},
 				Update::Link(link) => {
@@ -1647,6 +1886,11 @@ impl Session {
 					self.hear_tmux(&daemon, tag(pane), view, &config);
 				},
 			}
+		}
+		// After the updates: a lost host has no screens to give.
+		if self.host(host).is_some_and(|h| h.client.is_some()) {
+			changed |= self.restore_screens(host, &daemon, &config, shown, restored);
+			changed |= self.start_gone(host, &daemon);
 		}
 		changed | self.hear_host(host)
 	}
@@ -1707,6 +1951,12 @@ impl Session {
 	/// shows in their panes until a daemon sends their screens again
 	/// ([`Session::adopt`] takes them for panes without one).
 	fn drop_terminals(&mut self, host: HostId, error: &str) {
+		// Their scrollback and fresh screens went with them.
+		self
+			.attached
+			.histories
+			.retain(|(id, _)| host_of(*id) != host);
+		self.attached.resyncs.retain(|id| host_of(*id) != host);
 		for pane in self.panes.iter_mut().filter(|p| host_of(p.id) == host) {
 			if pane
 				.term

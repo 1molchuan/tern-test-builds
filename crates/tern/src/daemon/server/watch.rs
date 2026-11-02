@@ -23,10 +23,9 @@ use std::{
 	time::Instant,
 };
 
-use bytes::Bytes;
 use stencil_term::{Inbox, Link, Terminal};
 
-use super::{Daemon, FollowedTmux, ID_BLOCK, Note, Pane, Reply, wire};
+use super::{Daemon, FollowedTmux, ID_BLOCK, Note, Pane, Reply, replay::Replay, wire};
 use crate::{
 	daemon::{
 		tmux::{
@@ -506,6 +505,13 @@ impl Daemon {
 			.collect()
 	}
 
+	/// What pane `pane`'s tmux client shows, if it runs one that showed
+	/// anything yet, for a window bringing its mirror into sync.
+	pub(super) fn tmux_view_of(&self, pane: u64) -> Option<Reply> {
+		let view = self.watch.hosts.get(&pane)?.view.clone()?;
+		Some(Reply::Tmux { pane, view: Some(view) })
+	}
+
 	/// Tmux pane `%pane` of helper `id`'s session wrote `bytes`: to its
 	/// mirror, else looked through for a TSP message, which starts one.
 	fn tmux_output(&mut self, id: u64, pane: u32, bytes: Vec<u8>) {
@@ -587,7 +593,7 @@ impl Daemon {
 		helper.shadows.insert(tmux, pane);
 		let window = helper.window.clone();
 		tracing::debug!(id = pane, helper = id, tmux, cols, rows, "tmux pane mirrored");
-		let p = self.panes.entry(pane).insert_entry(Pane {
+		self.panes.insert(pane, Pane {
 			term,
 			open: true,
 			exited: None,
@@ -611,17 +617,10 @@ impl Daemon {
 			password: None,
 			shadow: Some(Shadow { helper: id, tmux, probe: Some(Probe::default()), gone, writer }),
 			limits: None,
+			seq: 0,
+			sent: Replay::default(),
 		});
-		let screen = p.get().term.screen();
-		let blank = Reply::Snapshot {
-			pane,
-			cols: screen.cols(),
-			rows: screen.rows(),
-			exited: None,
-			keep_open: false,
-			screen: Bytes::from(screen.save()),
-		};
-		self.tell_pane_at(pane, &blank, takes_tmux);
+		self.announce(pane, None, takes_tmux);
 		self.tmux_feed(pane, start);
 		self.tmux_views(id);
 	}

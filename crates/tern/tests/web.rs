@@ -532,7 +532,7 @@ fn a_wire_client_over_the_websocket_is_a_window() {
 	let deadline = Instant::now() + Duration::from_secs(20);
 	while !String::from_utf8_lossy(&output).contains("wire-42") {
 		assert!(Instant::now() < deadline, "no output: {}", String::from_utf8_lossy(&output));
-		if let Reply::Output { pane, bytes } = browser.next_reply()
+		if let Reply::Output { pane, bytes, .. } = browser.next_reply()
 			&& pane == ids
 		{
 			output.extend(bytes);

@@ -71,6 +71,10 @@ message ClientMsg {
     // went (a challenge included). Sent only with `proof`; unset, the
     // client writes the daemon's hello on the stream as before.
     optional bytes greeting = 9;
+    // The codecs the client reads what the host sends after `Accepted` in
+    // (`"zstd"`), for the host to pick one (`Accepted.compress`). Empty, as
+    // from builds before it: the host sends it raw.
+    repeated string compress = 10;
   }
   // The signature the challenge asked for (over the challenged
   // transcript, `remote::profile::DOMAIN`).
@@ -144,6 +148,12 @@ message ServerMsg {
     tern.daemon.Identity identity = 1;
     // What the service is; unset from a build before updates over the link.
     Service service = 2;
+    // The codec of everything the host sends after this message, one of the
+    // hello's `compress` (empty: none, as from builds before it): the
+    // control stream from the next frame on, and each stream the host
+    // opens after its `u64` header. `"zstd"`: one Zstandard stream per
+    // QUIC stream, flushed at the end of every frame.
+    string compress = 3;
   }
   // Not authenticated; the connection closes.
   message Denied {

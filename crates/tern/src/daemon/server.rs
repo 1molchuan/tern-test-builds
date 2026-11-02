@@ -22,8 +22,9 @@
 //! Each window key ([`Request::Hello`]'s `window`) has a structure of its
 //! own, and each pane belongs to one key: the key of the client that
 //! started it, else of the structure that names it. A pane's screens,
-//! output and exits reach only its key's windows, a structure only its
-//! key's other windows, and among a key's windows sizes follow the one
+//! output and exits reach only its key's windows (one that pulls its
+//! screens only once it synced the pane, [`Daemon::sync`]), a structure
+//! only its key's other windows, and among a key's windows sizes follow the one
 //! focused last. A window opening afresh (`fresh`) whose key another window
 //! of the daemon's own user shows gets a key of its own ([`Daemon::claim`]);
 //! one whose key only another machine's window shows mirrors that window.
@@ -37,7 +38,8 @@
 //! that takes opens ([`Relay`]), so its routes see it.
 
 use std::{
-	collections::{BTreeMap, HashMap},
+	cell::OnceCell,
+	collections::{BTreeMap, HashMap, HashSet},
 	io,
 	num::NonZeroU32,
 	path::{Path, PathBuf},
@@ -77,7 +79,7 @@ use super::{
 	transport::{self, Claim, Listener},
 	wire::{
 		self, ClientInfo, ClientKind, DecodeError, Depth, Event, Events, Inspect, PaneInfo,
-		PaneState, PluginLaunch, ProcessInfo, Reply, Request, Spawn, State, Until,
+		PaneState, PluginLaunch, ProcessInfo, Reply, Request, Route, Spawn, State, Until,
 	},
 };
 use crate::{
@@ -121,12 +123,14 @@ mod plugins;
 mod prompt;
 mod put;
 mod recordings;
+mod replay;
 mod restart;
 mod sqlite;
 mod watch;
 
 use plugins::Hook;
 use put::PutJob;
+use replay::Replay;
 
 /// How long the daemon lingers with no window and nothing running.
 const IDLE_EXIT: Duration = Duration::from_secs(10);
@@ -151,6 +155,12 @@ const ID_BLOCK: u64 = 1 << 32;
 /// The snapshot size past which an older network window gets the screen
 /// bare first ([`wire::LATE_SNAPSHOTS`]); a grid alone stays well below.
 const BARE_OVER: usize = 64 << 10;
+/// The replay size a window resuming a pane's mirror ([`Daemon::sync`])
+/// takes without weighing it against the screen: no larger than many
+/// screens, and a replay keeps the scrollback the window has, which a
+/// snapshot makes it page in again, so only a longer one is worth saving
+/// the screen to compare.
+const CHEAP_REPLAY: usize = 64 << 10;
 /// Largest request decoded inline without monopolizing the shared IO driver.
 const INLINE_DECODE: usize = 64 << 10;
 /// Most Files tree sessions one client may keep open.
@@ -521,6 +531,11 @@ struct Pane {
 	/// Its tab's resource ceilings, whose sandbox its program runs in
 	/// ([`Spawn::limits`]).
 	limits:    Option<TabLimits>,
+	/// Its outputs teed so far ([`Reply::Output`]'s `seq`).
+	seq:       u64,
+	/// What windows that pull their screens got of it, for one resuming
+	/// ([`Daemon::sync`]).
+	sent:      Replay,
 }
 
 /// What the daemon knows of a tmux client in front of a pane's shell,
@@ -724,9 +739,24 @@ struct Client {
 	/// height), applied or not: the panes take them when its sizes come to
 	/// apply ([`Daemon::take_sizes`]).
 	sizes:      HashMap<u64, (u16, u16, u16, u16)>,
+	/// The panes whose mirror it brought into sync ([`Request::Sync`]), if
+	/// it pulls its screens ([`Client::pulls`]): only theirs reach it.
+	synced:     HashSet<u64>,
 }
 
 impl Client {
+	/// A window that pulls each pane's screen ([`wire::PULL_LEVEL`]): its
+	/// welcome brings none, and a pane's replies reach it only once it
+	/// synced that pane.
+	fn pulls(&self) -> bool {
+		self.version >= wire::PULL_LEVEL && self.kind != ClientKind::Cli
+	}
+
+	/// Whether pane `pane`'s replies reach it (when it shows the pane).
+	fn hears(&self, pane: u64) -> bool {
+		!self.pulls() || self.synced.contains(&pane)
+	}
+
 	/// What [`Request::Inspect`] and client events tell about it.
 	fn info(&self, conn: u64) -> ClientInfo {
 		ClientInfo {
@@ -900,6 +930,9 @@ struct Daemon {
 	recordings:     recordings::Recordings,
 	/// The tmux sessions panes' tmux clients show, and their mirrors.
 	watch:          watch::Watch,
+	/// This run's random name ([`Reply::Panes`]): output counts go on only
+	/// within one, so a mirror resumes only from one it kept of this run.
+	epoch:          u64,
 }
 
 /// Why the loop ended.
@@ -1320,6 +1353,7 @@ impl Daemon {
 			sqlites: sqlite::Feeds::default(),
 			recordings: recordings::Recordings::default(),
 			watch: watch::Watch::default(),
+			epoch: epoch(),
 		}
 	}
 
@@ -1537,14 +1571,32 @@ impl Daemon {
 		window: &str,
 		level: impl Fn(u32) -> bool,
 	) {
-		let mut frame: Option<Option<Bytes>> = None;
+		self.broadcast_frame(reply, &OnceCell::new(), skip, window, level);
+	}
+
+	/// [`Daemon::broadcast_at`] of `reply` as `frame`, framed when it is
+	/// still empty. A pane's reply reaches a window that pulls its screens
+	/// only once that pane is in sync there ([`Client::hears`]).
+	fn broadcast_frame(
+		&self,
+		reply: &Reply,
+		frame: &OnceCell<Option<Bytes>>,
+		skip: Option<u64>,
+		window: &str,
+		level: impl Fn(u32) -> bool,
+	) {
+		let pane = match reply.route() {
+			Some(Route::Pane(pane)) => Some(pane),
+			_ => None,
+		};
 		for (&id, client) in &self.clients {
 			if client.ready
 				&& client.kind != ClientKind::Cli
 				&& client.window == window
 				&& Some(id) != skip
 				&& level(client.version)
-				&& let Some(frame) = frame.get_or_insert_with(|| framed(reply))
+				&& pane.is_none_or(|pane| client.hears(pane))
+				&& let Some(frame) = frame.get_or_init(|| framed(reply))
 			{
 				let _ = client.tx.send(frame.clone());
 			}
@@ -1646,6 +1698,8 @@ impl Daemon {
 		self.dirty = true;
 		let before = (p.term.screen().cols(), p.term.screen().cell_size());
 		let resized = p.resize(cols, rows, width, height);
+		// A rewrap renumbers the scrollback: no replay spans it.
+		p.sent.numbered(p.seq, p.term.screen().history_generation());
 		let screen = p.term.screen();
 		let (cols, rows, cell) = (screen.cols(), screen.rows(), screen.cell_size());
 		let live = screen.surfaces().live().map(|s| s.id().to_owned());
@@ -1667,15 +1721,29 @@ impl Daemon {
 	}
 
 	/// Pane `pane`'s pane-scoped `reply` to its window key's windows.
-	fn tell_pane(&self, pane: u64, reply: &Reply) {
+	fn tell_pane(&mut self, pane: u64, reply: &Reply) {
 		self.tell_pane_at(pane, reply, |_| true);
 	}
 
 	/// [`Daemon::tell_pane`] to only the windows whose protocol level
-	/// `level` admits ([`Daemon::broadcast_at`]).
-	fn tell_pane_at(&self, pane: u64, reply: &Reply, level: impl Fn(u32) -> bool) {
+	/// `level` admits ([`Daemon::broadcast_at`]). A reply on the pane's
+	/// stream that windows pulling their screens get in this form is kept
+	/// for one resuming ([`Pane::sent`]), whether one listens now or not.
+	fn tell_pane_at(&mut self, pane: u64, reply: &Reply, level: impl Fn(u32) -> bool) {
+		let Some(p) = self.panes.get_mut(&pane) else {
+			return;
+		};
+		let frame = OnceCell::new();
+		if level(wire::PULL_LEVEL) && reply.route() == Some(Route::Pane(pane)) {
+			let bytes = framed(reply);
+			if let Some(bytes) = &bytes {
+				let output = matches!(reply, Reply::Output { .. });
+				p.sent.log(p.seq, output, bytes.clone());
+			}
+			let _ = frame.set(bytes);
+		}
 		if let Some(p) = self.panes.get(&pane) {
-			self.broadcast_at(reply, None, &p.window, level);
+			self.broadcast_frame(reply, &frame, None, &p.window, level);
 		}
 	}
 
@@ -2224,6 +2292,9 @@ impl Daemon {
 		let shadow = pane.shadow.is_some();
 		let floor = if shadow { wire::TMUX_LEVEL } else { 0 };
 		let mut tee = output_tee(&self.clients, &pane.window, floor);
+		// The form windows pulling their screens get, attached or not: one
+		// resuming takes what it missed from it ([`Pane::sent`]).
+		tee.imageless.get_or_insert_default();
 		pane.term.screen_mut().set_surface_clock(clock);
 		pane.term.pump_tee(&mut tee);
 		let blobs = pane.term.screen_mut().take_relayed_blobs();
@@ -2265,13 +2336,26 @@ impl Daemon {
 			let image = Reply::Image { pane: id, serial, command, width, height, opaque, pixels };
 			self.tell_pane_at(id, &image, imaged);
 		}
+		let Some(pane) = self.panes.get_mut(&id) else {
+			return;
+		};
+		pane.seq += 1;
+		let seq = pane.seq;
+		// Output that folds or unscrolls renumbers the scrollback.
+		let numbering = pane.term.screen().history_generation();
+		pane.sent.numbered(seq, numbering);
 		let output = |bytes: Option<Vec<u8>>| {
 			let bytes = Bytes::from(bytes.filter(|bytes| !bytes.is_empty())?);
-			Some(Reply::Output { pane: id, bytes })
+			Some(Reply::Output { pane: id, bytes, seq })
 		};
-		if let Some(imageless) = output(tee.imageless) {
-			self.tell_pane_at(id, &imageless, imaged);
-		}
+		// Each output reaches a window that pulls, if only as its count, so
+		// the last one it applied says exactly where it is.
+		let imageless = tee.imageless.unwrap_or_default();
+		let empty = imageless.is_empty();
+		let imageless = Reply::Output { pane: id, bytes: Bytes::from(imageless), seq };
+		self.tell_pane_at(id, &imageless, |level| {
+			imaged(level) && (level >= wire::PULL_LEVEL || !empty)
+		});
 		if let Some(blobless) = output(tee.blobless) {
 			self.tell_pane_at(id, &blobless, |level| blobbed(level) && !imaged(level));
 		}
@@ -2526,6 +2610,7 @@ impl Daemon {
 					json: false,
 					closed: false,
 					sizes: HashMap::new(),
+					synced: HashSet::new(),
 				});
 			},
 			Note::Gone(id) => {
@@ -2818,6 +2903,12 @@ impl Daemon {
 				}
 			},
 			Request::Blobs { pane, ids } => self.send_blobs(from, pane, &ids),
+			// For the network service's stream priorities alone.
+			Request::Shown { .. } => {},
+			Request::Sync { pane, epoch, have } => self.sync(from, pane, epoch, have),
+			Request::HistoryPage { pane, before, max, generation } => {
+				self.history_page(from, pane, before, max, generation);
+			},
 			Request::Opens => {
 				if let Some(client) = self.clients.get_mut(&from)
 					&& client.kind != ClientKind::Cli
@@ -3865,7 +3956,8 @@ impl Daemon {
 	/// Welcomes client `id`: its id block and the structure of its window
 	/// key `window` (a launch's first window may take a kept one,
 	/// [`Daemon::kept_for_first`]; `fresh`: it asked afresh), then for a
-	/// window every screen and every scrollback of that key's panes.
+	/// window every screen and every scrollback of that key's panes, or for
+	/// one that pulls them ([`Client::pulls`]) the panes it may sync.
 	fn hello(
 		&mut self,
 		id: u64,
@@ -3932,11 +4024,13 @@ impl Daemon {
 		let ids = self.next_block;
 		self.next_block += ID_BLOCK;
 		client.next_id = ids;
-		// A script gets no screens: it asks for what it needs.
+		// A script gets no screens: it asks for what it needs. A window that
+		// pulls them asks for each in turn ([`Daemon::sync`]).
 		let screens = client.kind != ClientKind::Cli;
+		let pulls = client.pulls();
 		// Ages go out as they are now, not as of a quiet program's last
 		// output, so its timers go on where they are.
-		if screens {
+		if screens && !pulls {
 			for p in self
 				.panes
 				.values_mut()
@@ -3951,7 +4045,11 @@ impl Daemon {
 			.filter(|(_, p)| screens && p.window == client.window && (tmux || p.shadow.is_none()))
 			.map(|(&pane, p)| (pane, p))
 			.collect();
-		let count = u32::try_from(shown.len()).unwrap_or(u32::MAX);
+		let count = if pulls {
+			0
+		} else {
+			u32::try_from(shown.len()).unwrap_or(u32::MAX)
+		};
 		let mut frames = vec![Reply::Welcome {
 			ids,
 			layout,
@@ -3964,7 +4062,10 @@ impl Daemon {
 			window: Some(client.window.clone()),
 			room: crate::limits::this_room(),
 		}];
-		if screens {
+		if pulls {
+			let panes = shown.iter().map(|&(pane, _)| pane).collect();
+			frames.push(Reply::Panes { epoch: self.epoch, panes });
+		} else if screens {
 			// An older network window waits for every screen before it
 			// connects: a large one goes bare first, whole after the rest.
 			let bare_first = kind == ClientKind::Remote && version < wire::LATE_SNAPSHOTS;
@@ -3994,6 +4095,9 @@ impl Daemon {
 					pane,
 					cols: screen.cols(),
 					bytes: Bytes::from(screen.save_history()),
+					top: 0,
+					more: false,
+					generation: 0,
 				});
 			}
 			// After every history: the handshake reads only the snapshots.
@@ -4017,7 +4121,26 @@ impl Daemon {
 
 	/// Starts client `from`'s new pane in its window key; that key's other
 	/// windows get its blank screen so its output has somewhere to go.
+	///
+	/// A pane of that id still running (its program, block or tmux mirror)
+	/// stays as it is, and the client hears [`Reply::Failed`]: new panes
+	/// take ids from their window's own block, so only a window that took a
+	/// running pane for an unstarted one asks this, and replacing the pane
+	/// would hang its program up. One whose program exited starts again
+	/// under its id, as does one [`Request::Kill`] removed.
 	fn spawn(&mut self, from: u64, spawn: &Spawn) {
+		if self
+			.panes
+			.get(&spawn.pane)
+			.is_some_and(|p| p.exited.is_none())
+		{
+			tracing::warn!(client = from, id = spawn.pane, "spawn of a running pane refused");
+			if let Some(client) = self.clients.get(&from) {
+				let error = String::from("it is running already");
+				queue(&client.tx, &Reply::Failed { pane: spawn.pane, error });
+			}
+			return;
+		}
 		let identity = self
 			.clients
 			.get(&from)
@@ -4040,9 +4163,27 @@ impl Daemon {
 	/// has somewhere to go, and subscribers that it started.
 	fn started(&mut self, pane: u64, by: u64, skip: Option<u64>) {
 		self.dirty = true;
+		if !self.panes.contains_key(&pane) {
+			return;
+		}
+		self.announce(pane, skip, |_| true);
+		self.emit(&Event::PaneSpawned { pane, by });
+	}
+
+	/// Tells pane `pane`'s windows whose protocol level `level` admits
+	/// about it, just started: its blank screen, and to windows that pull
+	/// their screens, that it is in sync ([`Reply::Synced`]), so its output
+	/// reaches them from the first on. `skip` has it already: one that pulls
+	/// is in sync with the blank mirror it made.
+	fn announce(&mut self, pane: u64, skip: Option<u64>, level: impl Fn(u32) -> bool) {
 		let Some(p) = self.panes.get(&pane) else {
 			return;
 		};
+		for client in self.clients.values_mut() {
+			if client.ready && client.pulls() && client.window == p.window && level(client.version) {
+				client.synced.insert(pane);
+			}
+		}
 		let screen = p.term.screen();
 		let blank = Reply::Snapshot {
 			pane,
@@ -4052,8 +4193,135 @@ impl Daemon {
 			keep_open: p.keep_open,
 			screen: Bytes::from(screen.save()),
 		};
-		self.broadcast(&blank, skip, &p.window);
-		self.emit(&Event::PaneSpawned { pane, by });
+		let synced = Reply::Synced {
+			pane,
+			seq: p.seq,
+			lines: scrollback_end(screen),
+			replayed: false,
+			gone: false,
+			generation: screen.history_generation(),
+		};
+		self.broadcast_at(&blank, skip, &p.window, &level);
+		self.broadcast_at(&synced, skip, &p.window, |version| {
+			version >= wire::PULL_LEVEL && level(version)
+		});
+	}
+
+	/// Brings pane `pane`'s mirror in client `from` into sync
+	/// ([`Request::Sync`]): replays the frames it missed since output `have`
+	/// of run `epoch` when that is this run, the pane's log holds them all
+	/// and they cost less than its screen, else sends the screen as a
+	/// window's welcome did (but its scrollback, which goes by the page);
+	/// then [`Reply::Synced`]. From then on the pane's replies reach it, the
+	/// first right after these. A pane it may not show is gone.
+	///
+	/// A replay leaves the mirror's scrollback paging where it was, so none
+	/// spans a renumbering of the pane's scrollback ([`Replay::since`]); a
+	/// snapshot starts the paging over in the pane's numbering now (the
+	/// `Synced`'s `generation`).
+	fn sync(&mut self, from: u64, pane: u64, epoch: u64, have: Option<u64>) {
+		let clock = self.clock();
+		let current = self.epoch;
+		let Some(client) = self.clients.get(&from) else {
+			return;
+		};
+		let tmux = watch::takes_tmux(client.version);
+		let shows = self
+			.panes
+			.get(&pane)
+			.is_some_and(|p| p.window == client.window && (tmux || p.shadow.is_none()));
+		if !shows {
+			let gone =
+				Reply::Synced { pane, seq: 0, lines: 0, replayed: false, gone: true, generation: 0 };
+			self.send(from, &gone);
+			return;
+		}
+		let view = self.tmux_view_of(pane).filter(|_| tmux);
+		let Some(p) = self.panes.get_mut(&pane) else {
+			return;
+		};
+		// Replays are the protobuf frames windows got.
+		let have = have.filter(|&have| !client.json && epoch == current && have <= p.seq);
+		p.term.screen_mut().set_surface_clock(clock);
+		let numbering = p.term.screen().history_generation();
+		p.sent.numbered(p.seq, numbering);
+		let mut saved = None;
+		let replay = have.and_then(|have| p.sent.since(have)).filter(|frames| {
+			let size: usize = frames.iter().map(Bytes::len).sum();
+			size <= CHEAP_REPLAY || {
+				let screen = p.term.screen().save();
+				let cheaper = size < screen.len();
+				saved = Some(screen);
+				cheaper
+			}
+		});
+		let replayed = replay.is_some();
+		let mut frames = replay.unwrap_or_default();
+		let screen = p.term.screen();
+		let (lines, generation) = if replayed {
+			(0, 0)
+		} else {
+			let screen_bytes = saved.unwrap_or_else(|| screen.save());
+			let mut fresh = vec![
+				Reply::Snapshot {
+					pane,
+					cols: screen.cols(),
+					rows: screen.rows(),
+					exited: p.exited,
+					keep_open: p.keep_open,
+					screen: Bytes::from(screen_bytes),
+				},
+				Reply::PasswordInput { pane, on: p.password_input() },
+			];
+			fresh.extend(view);
+			frames.extend(fresh.iter().filter_map(|reply| client.frame(reply)));
+			(scrollback_end(screen), numbering)
+		};
+		let synced = Reply::Synced { pane, seq: p.seq, lines, replayed, gone: false, generation };
+		frames.extend(client.frame(&synced));
+		tracing::debug!(id = from, pane, replayed, frames = frames.len(), "pane synced");
+		let Some(client) = self.clients.get_mut(&from) else {
+			return;
+		};
+		client.synced.insert(pane);
+		for frame in frames {
+			let _ = client.tx.send(frame);
+		}
+	}
+
+	/// Answers client `from`'s [`Request::HistoryPage`]: pane `pane`'s
+	/// scrollback lines before absolute line `before`, the newest that fit
+	/// in `max` bytes; none (empty bytes) for a pane it may not show. When
+	/// the pane's scrollback was renumbered under those lines since
+	/// numbering `generation`, which `before` counts in (a resize rewrapped
+	/// them, output folded), `before` names other lines now: the mirror is
+	/// brought into sync afresh instead (a snapshot, then [`Reply::Synced`]
+	/// with where paging starts now).
+	fn history_page(&mut self, from: u64, pane: u64, before: u64, max: u32, generation: u64) {
+		let Some(client) = self.clients.get(&from) else {
+			return;
+		};
+		let stale = self.panes.get(&pane).is_some_and(|p| {
+			p.window == client.window && !p.term.screen().history_numbered_below(generation, before)
+		});
+		if stale {
+			tracing::debug!(id = from, pane, before, "scrollback renumbered; pane synced afresh");
+			self.sync(from, pane, self.epoch, None);
+			return;
+		}
+		let page = self
+			.panes
+			.get(&pane)
+			.filter(|p| p.window == client.window)
+			.map(|p| p.term.screen())
+			.map(|screen| {
+				let max = usize::try_from(max).unwrap_or(usize::MAX);
+				let (bytes, top, more) = screen.save_history_page(before, max);
+				(screen.cols(), Bytes::from(bytes), top, more, screen.history_generation())
+			});
+		let (cols, bytes, top, more, generation) =
+			page.unwrap_or((0, Bytes::new(), before, false, generation));
+		self.send(from, &Reply::History { pane, cols, bytes, top, more, generation });
 	}
 
 	/// Adopts structure `json` client `by` made for window key `window`:
@@ -4210,6 +4478,8 @@ impl Daemon {
 			password: None,
 			shadow: None,
 			limits: spawn.limits,
+			seq: 0,
+			sent: Replay::default(),
 		});
 		self.prompt_open(spawn.pane);
 		self.sync_panes();
@@ -4274,6 +4544,9 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Restart { .. } => "restart",
 		Request::Relaunches => "relaunches",
 		Request::Blobs { .. } => "blobs",
+		Request::Sync { .. } => "sync",
+		Request::HistoryPage { .. } => "history_page",
+		Request::Shown { .. } => "shown",
 		Request::TmuxWindow { .. } => "tmux_window",
 		Request::TmuxPane { .. } => "tmux_pane",
 	}
@@ -4645,6 +4918,30 @@ fn framed(reply: &Reply) -> Option<Bytes> {
 		.frame()
 		.map_err(|error| tracing::warn!(%error, "cannot frame a daemon reply"))
 		.ok()
+}
+
+/// Where paging a screen's scrollback starts ([`Reply::Synced`]'s
+/// `lines`): just past its newest line, or 0 with none.
+fn scrollback_end(screen: &stencil_term::Screen) -> u64 {
+	if screen.history_len() == 0 {
+		0
+	} else {
+		screen.lines_pushed()
+	}
+}
+
+/// A random name for a daemon's run ([`Reply::Panes`]'s `epoch`), else
+/// one from the clock and the process.
+fn epoch() -> u64 {
+	let mut bytes = [0; 8];
+	if let Err(error) = getrandom::fill(&mut bytes) {
+		tracing::warn!(%error, "no random daemon epoch; taking the clock's");
+		let now = SystemTime::now()
+			.duration_since(SystemTime::UNIX_EPOCH)
+			.unwrap_or_default();
+		return (now.as_secs() << 30) ^ u64::from(now.subsec_nanos()) ^ u64::from(std::process::id());
+	}
+	u64::from_le_bytes(bytes)
 }
 
 /// Queues `reply` on a client's writer; false once that writer is gone.
@@ -5433,7 +5730,7 @@ done
 			daemon.note(Note::Request(id, hello(version, None, ClientKind::Window)));
 			let welcome = heard(&other);
 			assert!(
-				matches!(&welcome[..], [Reply::Welcome { conn, version, .. }] if *conn == id && *version == wire::VERSION),
+				matches!(&welcome[..], [Reply::Welcome { conn, version, .. }, ..] if *conn == id && *version == wire::VERSION),
 				"{welcome:?}"
 			);
 			assert!(daemon.clients[&id].ready);
@@ -5443,7 +5740,7 @@ done
 		daemon.note(Note::Request(2, hello(wire::VERSION, None, ClientKind::Remote)));
 		let welcome = heard(&local);
 		assert!(
-			matches!(&welcome[..], [Reply::Welcome { conn: 2, identity, .. }] if *identity == daemon.local),
+			matches!(&welcome[..], [Reply::Welcome { conn: 2, identity, .. }, ..] if *identity == daemon.local),
 			"{welcome:?}"
 		);
 		assert_eq!(daemon.clients[&2].kind, ClientKind::Window);
@@ -5456,7 +5753,7 @@ done
 		daemon.note(Note::Request(3, hello(wire::VERSION, Some(chain.clone()), ClientKind::Cli)));
 		let welcome = heard(&remote);
 		assert!(
-			matches!(&welcome[..], [Reply::Welcome { identity, .. }] if *identity == chain),
+			matches!(&welcome[..], [Reply::Welcome { identity, .. }, ..] if *identity == chain),
 			"{welcome:?}"
 		);
 		assert_eq!(daemon.clients[&3].kind, ClientKind::Remote);
@@ -5474,7 +5771,7 @@ done
 			fresh: false,
 		};
 		let ids = |replies: &[Reply]| match replies {
-			[Reply::Welcome { ids, .. }] => *ids,
+			[Reply::Welcome { ids, .. }, ..] => *ids,
 			other => panic!("no welcome: {other:?}"),
 		};
 		// Scripts that only look (`tern ls`, polled) take no ids for good.
@@ -5516,7 +5813,7 @@ done
 			fresh,
 		};
 		let welcome = |replies: &[Reply]| match replies {
-			[Reply::Welcome { window, layout, .. }] => (window.clone(), layout.clone()),
+			[Reply::Welcome { window, layout, .. }, ..] => (window.clone(), layout.clone()),
 			other => panic!("no welcome: {other:?}"),
 		};
 		// Another machine's first window, through the network service, came
@@ -5553,7 +5850,7 @@ done
 			fresh:    false,
 		};
 		let layout_of = |replies: &[Reply]| match replies {
-			[Reply::Welcome { layout, .. }] => layout.clone(),
+			[Reply::Welcome { layout, .. }, ..] => layout.clone(),
 			other => panic!("no welcome: {other:?}"),
 		};
 		let first = join(&mut daemon, 1);
@@ -5611,7 +5908,7 @@ done
 			fresh: false,
 		};
 		let welcome = |replies: &[Reply]| match replies {
-			[Reply::Welcome { window, layout, .. }] => (window.clone(), layout.clone()),
+			[Reply::Welcome { window, layout, .. }, ..] => (window.clone(), layout.clone()),
 			other => panic!("no welcome: {other:?}"),
 		};
 		// Window 2 left its agents running and never came back.
@@ -5657,7 +5954,7 @@ done
 			fresh,
 		};
 		let welcome = |replies: &[Reply]| match replies {
-			[Reply::Welcome { window, layout, .. }] => (window.clone(), layout.clone()),
+			[Reply::Welcome { window, layout, .. }, ..] => (window.clone(), layout.clone()),
 			other => panic!("no welcome: {other:?}"),
 		};
 		let first = join(&mut daemon, 1);
@@ -6220,6 +6517,66 @@ done
 		panic!("timed out; heard {seen:?}");
 	}
 
+	/// A spawn of a running pane's id (a window that took the running pane
+	/// for one never started) fails and leaves its program running, still
+	/// reading its input; once killed, the id starts a fresh program.
+	#[cfg(unix)]
+	#[test]
+	fn a_spawn_never_replaces_a_running_pane() {
+		let run = tempfile::tempdir().expect("run dir");
+		let (wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(&run.path().join("daemon.sock"), Store::new(None), notes);
+		let window = join(&mut daemon, 1);
+		daemon.note(Note::Request(1, Request::Hello {
+			version:  wire::VERSION,
+			identity: None,
+			kind:     ClientKind::Window,
+			window:   String::new(),
+			fresh:    false,
+		}));
+		heard(&window);
+		let pane = 5;
+		let spawn = Spawn {
+			pane,
+			cwd: run.path().to_string_lossy().into_owned(),
+			program: String::from("/bin/cat"),
+			args: Vec::new(),
+			cols: 80,
+			rows: 24,
+			theme: None,
+			keep_open: false,
+			prompt: None,
+			plugin: None,
+			limits: None,
+		};
+		let pid = |daemon: &Daemon| daemon.panes.get(&pane).and_then(|p| p.term.child_pid());
+		daemon.note(Note::Request(1, Request::Spawn(spawn.clone())));
+		let first = pid(&daemon).expect("it runs");
+		heard(&window);
+
+		daemon.note(Note::Request(1, Request::Spawn(spawn.clone())));
+		let replies = heard(&window);
+		assert!(
+			replies
+				.iter()
+				.any(|r| matches!(r, Reply::Failed { pane: p, .. } if *p == pane)),
+			"{replies:?}"
+		);
+		assert_eq!(pid(&daemon), Some(first), "the pane is the one that ran");
+		daemon.note(Note::Request(1, Request::Input { pane, bytes: Bytes::from("still\n") }));
+		run_until(&mut daemon, &wakeup, &[&window], |_, seen| {
+			seen[0].iter().any(|r| {
+				matches!(r, Reply::Output { pane: p, bytes, .. } if *p == pane
+					&& bytes.array_windows().any(|w| w == b"still"))
+			})
+		});
+
+		daemon.note(Note::Request(1, Request::Kill { pane }));
+		daemon.note(Note::Request(1, Request::Spawn(spawn)));
+		let second = pid(&daemon).expect("a fresh program runs");
+		assert_ne!(second, first);
+	}
+
 	/// The values window replies carry for `pane`, oldest first.
 	#[cfg(unix)]
 	fn values_of(replies: &[Reply], pane: u64) -> Vec<Arc<stencil_term::Values>> {
@@ -6300,7 +6657,7 @@ done
 			replies
 				.iter()
 				.filter_map(|r| match r {
-					Reply::Output { pane: p, bytes } if *p == pane => Some(bytes.to_vec()),
+					Reply::Output { pane: p, bytes, .. } if *p == pane => Some(bytes.to_vec()),
 					_ => None,
 				})
 				.flatten()
@@ -6490,7 +6847,7 @@ done
 		daemon.note(Note::Request(1, Request::Spawn(spawn)));
 		run_until(&mut daemon, &wakeup, &[&first], |_, seen| {
 			seen[0].iter().any(|r| {
-				matches!(r, Reply::Output { pane: p, bytes } if *p == pane
+				matches!(r, Reply::Output { pane: p, bytes, .. } if *p == pane
 					&& bytes.array_windows().any(|w| w == b" done"))
 			})
 		});
@@ -6499,6 +6856,7 @@ done
 		// not as it stood at the program's last output.
 		let second = join(&mut daemon, 2);
 		daemon.note(Note::Request(2, hello()));
+		daemon.note(Note::Request(2, Request::Sync { pane, epoch: 0, have: None }));
 		let bytes = heard(&second)
 			.into_iter()
 			.find_map(|r| match r {
@@ -6619,9 +6977,10 @@ done
 		assert!(bare.len() < BARE_OVER && !surfaced(bare), "bare: {} B", bare.len());
 		assert!(surfaced(whole), "the whole screen carries the surface");
 
-		// A current one takes screens as they come: only the whole one.
+		// A later one still pushed screens takes them as they come: only the
+		// whole one.
 		let current = join(&mut daemon, 3);
-		daemon.note(Note::Request(3, hello(wire::VERSION)));
+		daemon.note(Note::Request(3, hello(wire::PULL_LEVEL - 1)));
 		let frames = mine(heard(&current));
 		let [Reply::Snapshot { screen, .. }, Reply::History { .. }] = &frames[..] else {
 			panic!("one screen, then scrollback: {:?}", sizes(&frames));
@@ -6922,6 +7281,518 @@ done
 			thread::sleep(Duration::from_millis(20));
 		};
 		assert_eq!(widths, [120, 60, 130, 60, 130]);
+		daemon.note(Note::Request(1, Request::Kill { pane }));
+	}
+
+	/// A link to no program, for panes whose output a test writes.
+	struct Quiet;
+
+	impl stencil_term::Link for Quiet {
+		fn write(&mut self, _: &[u8]) {}
+
+		fn resize(&mut self, _: u16, _: u16, _: u16, _: u16) {}
+
+		fn paste(&mut self, _: &str, _: Vec<(String, Vec<u8>)>) {}
+
+		fn exit_status(&mut self) -> Option<i32> {
+			None
+		}
+
+		fn clear(&mut self) {}
+	}
+
+	/// Pane `pane` of window key `window`, 20×4, whose program's output the
+	/// test writes ([`written`]).
+	fn fed_pane(daemon: &mut Daemon, pane: u64, window: &str) {
+		let inbox = Inbox::new();
+		let term = Terminal::remote(stencil_term::Screen::new(20, 4), Box::new(Quiet), &inbox);
+		daemon.panes.insert(pane, Pane {
+			term,
+			open: true,
+			exited: None,
+			identity: daemon.local.clone(),
+			cwd: PathBuf::new(),
+			program: String::from("test"),
+			pixels: (0, 0),
+			args: Vec::new(),
+			keep_open: false,
+			prompt: None,
+			wrote_at: Instant::now(),
+			window: window.to_owned(),
+			handle: None,
+			restores: false,
+			typed: None,
+			plugin: None,
+			inbox: Some(inbox),
+			running: None,
+			moved_to: None,
+			tmux: FollowedTmux::default(),
+			password: None,
+			shadow: None,
+			limits: None,
+			seq: 0,
+			sent: Replay::default(),
+		});
+	}
+
+	/// Pane `pane`'s program writes `bytes`, which the daemon tees.
+	fn written(daemon: &mut Daemon, pane: u64, bytes: &[u8]) {
+		if let Some(inbox) = &daemon.panes[&pane].inbox {
+			inbox.push(bytes);
+		}
+		daemon.output(pane);
+	}
+
+	/// Window `id` of the first key saying hello at protocol level
+	/// `version`; its welcome waits on the receiver.
+	fn hello_at(daemon: &mut Daemon, id: u64, version: u32) -> Receiver<Bytes> {
+		let rx = join(daemon, id);
+		daemon.note(Note::Request(id, Request::Hello {
+			version,
+			identity: None,
+			kind: ClientKind::Window,
+			window: String::new(),
+			fresh: false,
+		}));
+		rx
+	}
+
+	/// Client `id` asks to sync pane `pane` from output `have` of run
+	/// `epoch`; what it hears.
+	fn synced(
+		daemon: &mut Daemon,
+		rx: &Receiver<Bytes>,
+		id: u64,
+		pane: u64,
+		epoch: u64,
+		have: Option<u64>,
+	) -> Vec<Reply> {
+		daemon.note(Note::Request(id, Request::Sync { pane, epoch, have }));
+		heard(rx)
+	}
+
+	/// The replies on pane `pane`'s stream among `replies`.
+	fn of_pane(replies: Vec<Reply>, pane: u64) -> Vec<Reply> {
+		replies
+			.into_iter()
+			.filter(|r| r.route() == Some(Route::Pane(pane)))
+			.collect()
+	}
+
+	/// The output counts and bytes among `replies`.
+	fn outputs(replies: &[Reply]) -> Vec<(u64, Bytes)> {
+		replies
+			.iter()
+			.filter_map(|r| match r {
+				Reply::Output { seq, bytes, .. } => Some((*seq, bytes.clone())),
+				_ => None,
+			})
+			.collect()
+	}
+
+	#[test]
+	fn a_pulling_window_is_welcomed_with_the_panes_and_an_older_one_with_their_screens() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		fed_pane(&mut daemon, 7, "");
+		fed_pane(&mut daemon, 8, "");
+		fed_pane(&mut daemon, 9, "other");
+		let new = hello_at(&mut daemon, 1, wire::VERSION);
+		let replies = heard(&new);
+		let [Reply::Welcome { panes: 0, .. }, Reply::Panes { epoch, panes }] = &replies[..] else {
+			panic!("welcome, then the panes: {replies:?}");
+		};
+		assert_eq!((*epoch, &panes[..]), (daemon.epoch, &[7, 8][..]));
+		let old = hello_at(&mut daemon, 2, wire::PULL_LEVEL - 1);
+		let kinds: Vec<String> = heard(&old)
+			.iter()
+			.map(|r| match r {
+				Reply::Welcome { panes, .. } => format!("welcome {panes}"),
+				Reply::Snapshot { pane, .. } => format!("snapshot {pane}"),
+				Reply::History { pane, .. } => format!("history {pane}"),
+				Reply::PasswordInput { pane, .. } => format!("password {pane}"),
+				other => format!("{other:?}"),
+			})
+			.collect();
+		assert_eq!(kinds, [
+			"welcome 2",
+			"snapshot 7",
+			"snapshot 8",
+			"history 7",
+			"history 8",
+			"password 7",
+			"password 8"
+		]);
+		// The older window hears the output, counted; the one that has not
+		// synced the pane does not.
+		written(&mut daemon, 7, b"hi");
+		assert!(heard(&new).is_empty());
+		assert_eq!(outputs(&heard(&old)), [(1, Bytes::from_static(b"hi"))]);
+	}
+
+	#[test]
+	fn a_pulling_window_hears_a_pane_once_synced_and_every_output_counted() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		fed_pane(&mut daemon, 7, "");
+		let new = welcomed(&mut daemon, 1);
+		let old = hello_at(&mut daemon, 2, wire::PULL_LEVEL - 1);
+		heard(&old);
+		written(&mut daemon, 7, b"one\r\n");
+		assert!(heard(&new).is_empty());
+		let epoch = daemon.epoch;
+		let replies = synced(&mut daemon, &new, 1, 7, epoch, None);
+		let [
+			Reply::Snapshot { pane: 7, screen, .. },
+			Reply::PasswordInput { pane: 7, on: false },
+			Reply::Synced { pane: 7, seq: 1, lines: 0, replayed: false, gone: false, .. },
+		] = &replies[..]
+		else {
+			panic!("the screen, then in sync after output 1: {replies:?}");
+		};
+		let screen =
+			stencil_term::Screen::restore(screen, stencil_term::Config::default()).expect("restores");
+		assert!(screen.scrollback_text().starts_with("one\n"), "{:?}", screen.scrollback_text());
+		// An output still inside an APC string tees no bytes yet: a window
+		// that pulls hears its count all the same, an older one nothing.
+		written(&mut daemon, 7, b"\x1b_X");
+		written(&mut daemon, 7, b"\x1b\\two");
+		let seen = outputs(&heard(&new));
+		assert_eq!(seen.iter().map(|(seq, _)| *seq).collect::<Vec<_>>(), [2, 3]);
+		assert!(seen[0].1.is_empty() && seen[1].1.ends_with(b"two"), "{seen:?}");
+		let older = outputs(&heard(&old));
+		assert_eq!(older.iter().map(|(seq, _)| *seq).collect::<Vec<_>>(), [1, 3]);
+	}
+
+	#[test]
+	fn a_window_resuming_a_pane_gets_again_only_the_output_it_missed() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let epoch = daemon.epoch;
+		fed_pane(&mut daemon, 7, "");
+		let first = welcomed(&mut daemon, 1);
+		synced(&mut daemon, &first, 1, 7, epoch, None);
+		written(&mut daemon, 7, b"one\r\n");
+		written(&mut daemon, 7, b"two\r\n");
+		let have = outputs(&heard(&first)).last().map(|(seq, _)| *seq);
+		assert_eq!(have, Some(2));
+		daemon.note(Note::Gone(1));
+		written(&mut daemon, 7, b"three\r\n");
+		written(&mut daemon, 7, b"four\r\n");
+		let again = welcomed(&mut daemon, 2);
+		let replies = synced(&mut daemon, &again, 2, 7, epoch, have);
+		let [
+			Reply::Output { seq: 3, bytes: three, .. },
+			Reply::Output { seq: 4, bytes: four, .. },
+			Reply::Synced { pane: 7, seq: 4, lines: 0, replayed: true, gone: false, generation: 0 },
+		] = &replies[..]
+		else {
+			panic!("outputs 3 and 4 again, then in sync: {replies:?}");
+		};
+		assert_eq!((&three[..], &four[..]), (&b"three\r\n"[..], &b"four\r\n"[..]));
+		// Nothing missed: in sync at once.
+		let replies = synced(&mut daemon, &again, 2, 7, epoch, Some(4));
+		assert!(
+			matches!(&replies[..], [Reply::Synced { seq: 4, replayed: true, .. }]),
+			"{replies:?}"
+		);
+		// From then on its output comes live.
+		written(&mut daemon, 7, b"five");
+		assert_eq!(outputs(&heard(&again)), [(5, Bytes::from_static(b"five"))]);
+	}
+
+	#[test]
+	fn a_resume_takes_the_screen_from_another_run_past_the_count_dropped_or_dearer() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let epoch = daemon.epoch;
+		fed_pane(&mut daemon, 7, "");
+		let window = welcomed(&mut daemon, 1);
+		written(&mut daemon, 7, b"one\r\n");
+		let fresh = |replies: &[Reply]| {
+			matches!(replies, [
+				Reply::Snapshot { pane: 7, .. },
+				Reply::PasswordInput { pane: 7, .. },
+				Reply::Synced { pane: 7, replayed: false, gone: false, .. },
+			])
+		};
+		// Another run's count, or one past the pane's.
+		for (epoch, have) in [(epoch ^ 1, Some(1)), (epoch, Some(2))] {
+			let replies = synced(&mut daemon, &window, 1, 7, epoch, have);
+			assert!(fresh(&replies), "{replies:?}");
+		}
+		// Output the window missed costing more than the screen, which a 20×4
+		// grid keeps small.
+		let long = |n: usize| format!("{n:04} {}\r\n", "x".repeat(2000));
+		for n in 0..64 {
+			written(&mut daemon, 7, long(n).as_bytes());
+		}
+		heard(&window);
+		let kept = daemon.panes[&7].sent.since(1).expect("all kept");
+		assert!(kept.iter().map(Bytes::len).sum::<usize>() > CHEAP_REPLAY);
+		let replies = synced(&mut daemon, &window, 1, 7, epoch, Some(1));
+		assert!(fresh(&replies), "{:?}", replies.len());
+		// More output than a pane keeps.
+		for n in 0..600 {
+			written(&mut daemon, 7, long(n).as_bytes());
+		}
+		heard(&window);
+		assert!(daemon.panes[&7].sent.since(65).is_none(), "the oldest went");
+		let replies = synced(&mut daemon, &window, 1, 7, epoch, Some(65));
+		assert!(fresh(&replies), "{:?}", replies.len());
+	}
+
+	#[test]
+	fn syncing_a_pane_the_window_may_not_show_finds_it_gone() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let epoch = daemon.epoch;
+		fed_pane(&mut daemon, 7, "other");
+		let window = welcomed(&mut daemon, 1);
+		for pane in [7, 8] {
+			assert_eq!(synced(&mut daemon, &window, 1, pane, epoch, None), [Reply::Synced {
+				pane,
+				seq: 0,
+				lines: 0,
+				replayed: false,
+				gone: true,
+				generation: 0,
+			}]);
+		}
+		written(&mut daemon, 7, b"hi");
+		assert!(heard(&window).is_empty());
+	}
+
+	#[test]
+	fn history_pages_tile_the_scrollback_from_where_the_sync_left_it() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let epoch = daemon.epoch;
+		fed_pane(&mut daemon, 7, "");
+		let lines = |range: std::ops::Range<u64>| -> String {
+			range.fold(String::new(), |mut text, n| {
+				let _ = std::fmt::Write::write_fmt(&mut text, format_args!("line {n}\r\n"));
+				text
+			})
+		};
+		written(&mut daemon, 7, lines(0..1000).as_bytes());
+		let (window, other) = (welcomed(&mut daemon, 1), welcomed(&mut daemon, 2));
+		synced(&mut daemon, &other, 2, 7, epoch, None);
+		let (end, mut generation) = match synced(&mut daemon, &window, 1, 7, epoch, None).last() {
+			Some(&Reply::Synced { lines, generation, .. }) => (lines, generation),
+			other => panic!("not in sync: {other:?}"),
+		};
+		assert_eq!(end, daemon.panes[&7].term.screen().lines_pushed());
+		let mut mirror = stencil_term::Screen::new(20, 4);
+		let (mut before, mut next, mut pages) = (end, 1000, 0);
+		loop {
+			let max = 1 << 10;
+			daemon.note(Note::Request(1, Request::HistoryPage { pane: 7, before, max, generation }));
+			let replies = heard(&window);
+			let [Reply::History { pane: 7, cols: 20, bytes, top, more, generation: numbering }] =
+				&replies[..]
+			else {
+				panic!("one page: {replies:?}");
+			};
+			generation = *numbering;
+			mirror.restore_history(bytes).expect("restores");
+			pages += 1;
+			if !more {
+				break;
+			}
+			assert!(*top < before, "a page moves up");
+			before = *top;
+			// Output scrolls more lines in meanwhile.
+			written(&mut daemon, 7, lines(next..next + 50).as_bytes());
+			next += 50;
+			heard(&window);
+		}
+		assert!(pages > 1, "one page held it all");
+		assert!(
+			heard(&other)
+				.iter()
+				.all(|r| !matches!(r, Reply::History { .. })),
+			"pages go to the window that asked"
+		);
+		let numbers: Vec<u64> = mirror
+			.scrollback_text()
+			.lines()
+			.filter_map(|line| line.strip_prefix("line "))
+			.map(|n| n.parse().expect("a line number"))
+			.collect();
+		assert_eq!(numbers, (0..end).collect::<Vec<_>>());
+		// No such pane: an empty last page.
+		let missing =
+			Request::HistoryPage { pane: 8, before: 5, max: 1 << 10, generation: 2 };
+		daemon.note(Note::Request(1, missing));
+		assert_eq!(heard(&window), [Reply::History {
+			pane:       8,
+			cols:       0,
+			bytes:      Bytes::new(),
+			top:        5,
+			more:       false,
+			generation: 2,
+		}]);
+	}
+
+	/// The `lines` and `generation` of a fresh sync ending `replies`.
+	fn synced_afresh(replies: &[Reply]) -> (u64, u64) {
+		match replies.last() {
+			Some(&Reply::Synced { lines, generation, replayed: false, gone: false, .. }) => {
+				(lines, generation)
+			},
+			_ => panic!("not in sync afresh: {replies:?}"),
+		}
+	}
+
+	/// Client `id` asks for pane `pane`'s scrollback page before `before`
+	/// in numbering `generation`; what it hears.
+	fn paged(
+		daemon: &mut Daemon,
+		rx: &Receiver<Bytes>,
+		id: u64,
+		pane: u64,
+		(before, generation): (u64, u64),
+	) -> Vec<Reply> {
+		let page = Request::HistoryPage { pane, before, max: 1 << 10, generation };
+		daemon.note(Note::Request(id, page));
+		heard(rx)
+	}
+
+	/// Whether `replies` bring pane `pane` into sync afresh at width `cols`
+	/// in place of a page.
+	fn afresh(replies: &[Reply], pane: u64, cols: u16) -> bool {
+		matches!(replies, [
+			Reply::Snapshot { pane: p, cols: c, .. },
+			Reply::PasswordInput { .. },
+			Reply::Synced { pane: s, replayed: false, gone: false, .. },
+		] if *p == pane && *s == pane && *c == cols)
+	}
+
+	#[test]
+	fn a_rewrapped_scrollback_brings_a_paging_mirror_into_sync_afresh() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let epoch = daemon.epoch;
+		fed_pane(&mut daemon, 7, "");
+		let text = (0..1000).fold(String::new(), |mut text, n| {
+			let _ = std::fmt::Write::write_fmt(&mut text, format_args!("line {n} of the past\r\n"));
+			text
+		});
+		written(&mut daemon, 7, text.as_bytes());
+		let window = welcomed(&mut daemon, 1);
+		let anchor = synced_afresh(&synced(&mut daemon, &window, 1, 7, epoch, None));
+		let next = match &paged(&mut daemon, &window, 1, 7, anchor)[..] {
+			[Reply::History { top, more: true, generation, .. }] => (*top, *generation),
+			other => panic!("a page: {other:?}"),
+		};
+		assert_eq!(next.1, anchor.1, "appends keep the numbering");
+		// The window takes the pane narrower: its lines rewrap, so the line
+		// the next page ends before is another one now.
+		let have = daemon.panes[&7].seq;
+		daemon.resize_pane(7, (10, 4, 0, 0));
+		let replies = paged(&mut daemon, &window, 1, 7, next);
+		assert!(afresh(&replies, 7, 10), "{replies:?}");
+		let anchor = synced_afresh(&replies);
+		assert_eq!(anchor.0, daemon.panes[&7].term.screen().lines_pushed());
+		assert_ne!(anchor.1, next.1, "another numbering");
+		// Paging starts over from there, in the numbering it has now.
+		let replies = paged(&mut daemon, &window, 1, 7, anchor);
+		assert!(matches!(&replies[..], [Reply::History { cols: 10, .. }]), "{replies:?}");
+		// Nor does a window coming back resume across the rewrap: its pages
+		// would go on in the old numbering.
+		daemon.note(Note::Gone(1));
+		let again = welcomed(&mut daemon, 2);
+		synced_afresh(&synced(&mut daemon, &again, 2, 7, epoch, Some(have)));
+	}
+
+	#[test]
+	fn a_page_asked_in_a_numbering_gone_brings_a_new_connection_into_sync_afresh() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let epoch = daemon.epoch;
+		fed_pane(&mut daemon, 7, "");
+		let text = (0..1000).fold(String::new(), |mut text, n| {
+			let _ = std::fmt::Write::write_fmt(&mut text, format_args!("line {n} of the past\r\n"));
+			text
+		});
+		written(&mut daemon, 7, text.as_bytes());
+		// A window paged part of the scrollback, then went away.
+		let first = welcomed(&mut daemon, 1);
+		let anchor = synced_afresh(&synced(&mut daemon, &first, 1, 7, epoch, None));
+		let next = match &paged(&mut daemon, &first, 1, 7, anchor)[..] {
+			[Reply::History { top, more: true, generation, .. }] => (*top, *generation),
+			other => panic!("a page: {other:?}"),
+		};
+		// The scrollback rewraps (the window took the pane narrower), more
+		// output comes, and the window goes before asking another page.
+		daemon.resize_pane(7, (10, 4, 0, 0));
+		written(&mut daemon, 7, b"more\r\n");
+		let have = outputs(&heard(&first)).last().map(|(seq, _)| *seq);
+		daemon.note(Note::Gone(1));
+		// It comes back on a new connection, which the daemon knows nothing
+		// of, and resumes by replay: nothing it missed spans the rewrap…
+		let again = welcomed(&mut daemon, 2);
+		let replies = synced(&mut daemon, &again, 2, 7, epoch, have);
+		assert!(matches!(&replies[..], [Reply::Synced { replayed: true, .. }]), "{replies:?}");
+		// …but a page it asks in the numbering it kept finds that gone.
+		let replies = paged(&mut daemon, &again, 2, 7, next);
+		assert!(afresh(&replies, 7, 10), "{replies:?}");
+		// In the numbering of now, pages come.
+		let anchor = synced_afresh(&replies);
+		let replies = paged(&mut daemon, &again, 2, 7, anchor);
+		assert!(matches!(&replies[..], [Reply::History { .. }]), "{replies:?}");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_pane_a_pulling_window_starts_is_in_sync_there_and_reaches_the_others_blank() {
+		let run = tempfile::tempdir().expect("run dir");
+		let (wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(&run.path().join("daemon.sock"), Store::new(None), notes);
+		let (spawner, other) = (welcomed(&mut daemon, 1), welcomed(&mut daemon, 2));
+		let old = hello_at(&mut daemon, 3, wire::PULL_LEVEL - 1);
+		heard(&old);
+		let pane = 5;
+		let spawn = Spawn {
+			pane,
+			cwd: run.path().to_string_lossy().into_owned(),
+			program: String::from("/bin/sh"),
+			args: ["-c", "printf hi; sleep 30"].map(String::from).to_vec(),
+			cols: 80,
+			rows: 24,
+			theme: None,
+			keep_open: false,
+			prompt: None,
+			plugin: None,
+			limits: None,
+		};
+		daemon.note(Note::Request(1, Request::Spawn(spawn)));
+		assert!(of_pane(heard(&spawner), pane).is_empty(), "its mirror starts blank");
+		let theirs = of_pane(heard(&other), pane);
+		assert!(
+			matches!(&theirs[..], [Reply::Snapshot { .. }, Reply::Synced {
+				seq: 0,
+				replayed: false,
+				gone: false,
+				..
+			}]),
+			"{theirs:?}"
+		);
+		let older = of_pane(heard(&old), pane);
+		assert!(matches!(&older[..], [Reply::Snapshot { .. }]), "{older:?}");
+		let said_hi = |replies: &[Reply]| {
+			outputs(replies)
+				.iter()
+				.any(|(_, bytes)| bytes.windows(2).any(|w| w == b"hi"))
+		};
+		let seen = run_until(&mut daemon, &wakeup, &[&spawner, &other, &old], |_, seen| {
+			seen.iter().all(|replies| said_hi(replies))
+		});
+		for replies in &seen[..2] {
+			let seqs: Vec<u64> = outputs(replies).iter().map(|(seq, _)| *seq).collect();
+			assert_eq!(seqs, (1..).take(seqs.len()).collect::<Vec<u64>>());
+		}
 		daemon.note(Note::Request(1, Request::Kill { pane }));
 	}
 }

@@ -741,6 +741,70 @@ impl Scrollback {
 		}
 	}
 
+	/// [`Scrollback::save`] of the newest lines before line `end` that fit
+	/// in `cap` encoded bytes, and the index of the oldest line it holds:
+	/// the lines of `end`'s page before `end` as the tail, then as many of
+	/// the whole pages before them as fit, as they are stored (so the cost
+	/// is that of the pages written). The tail is written even when it alone
+	/// is over `cap`, and without a tail one page is, so lines before `end`
+	/// always give a page that is not empty.
+	pub(crate) fn save_before(&self, end: usize, cap: usize) -> (pb::History, usize) {
+		let end = end.min(self.len());
+		let cold = self.cold();
+		let (tail, mut first): (Vec<&Line>, usize) = if end > cold {
+			(self.hot.range(..end - cold).collect(), self.pages.len())
+		} else {
+			let at = end + self.skip;
+			let (page, within) = (at / PAGE, at % PAGE);
+			let from = if page == 0 { self.skip } else { 0 };
+			let tail = if within > from {
+				self.read(page)[from..within].iter().collect()
+			} else {
+				Vec::new()
+			};
+			(tail, page)
+		};
+		let tail_from = end - tail.len();
+		let hot = pack::pack_lines(tail.iter().copied()).into_vec();
+		let fixed = field_len(encoded_len_varint(u64::from(wire_size(self.skip))))
+			+ field_len(encoded_len_varint(u64::from(wire_size(tail.len()))))
+			+ field_len(bytes_len(hot.len()));
+		let mut left = cap.saturating_sub(fixed);
+		let (mut pages, mut landmarks) = (Vec::new(), Vec::new());
+		while first > 0 {
+			let (bytes, marks) = self.pages[first - 1].save();
+			let cost = field_len(bytes_len(bytes.len())) + field_len(bytes_len(marks.encoded_len()));
+			left = match left.checked_sub(cost) {
+				Some(rest) => rest,
+				None if tail.is_empty() && pages.is_empty() => 0,
+				None => break,
+			};
+			pages.push(bytes.into_vec());
+			landmarks.push(marks);
+			first -= 1;
+		}
+		pages.reverse();
+		landmarks.reverse();
+		let start = match (pages.is_empty(), first) {
+			(true, _) => tail_from,
+			(false, 0) => 0,
+			(false, page) => page * PAGE - self.skip,
+		};
+		let history = pb::History {
+			cols: 0,
+			skip: if first == 0 && !pages.is_empty() {
+				wire_size(self.skip)
+			} else {
+				0
+			},
+			pages,
+			hot_lines: wire_size(tail.len()),
+			hot,
+			landmarks,
+		};
+		(history, start)
+	}
+
 	/// A scrollback [`Scrollback::save`] wrote (its `cols` are the caller's).
 	/// Cold pages stay packed until read; those of a snapshot without
 	/// landmarks learn theirs in [`Scrollback::landmarks`].
@@ -1090,6 +1154,42 @@ mod tests {
 		let everything = of(all.clone()).save_within(usize::MAX);
 		let restored = Scrollback::restore(everything).expect("restores");
 		assert_eq!(lines(restored), all);
+	}
+
+	#[test]
+	fn pages_before_a_line_tile_the_scrollback() {
+		let mut sb = Scrollback::new();
+		let total = PAGE * 6 + 40;
+		for n in 0..total {
+			let mut l = Line::blank(40, Color::Default);
+			for (i, cell) in l.cells_mut().iter_mut().enumerate() {
+				cell.set_ch(char::from(b'a' + u8::try_from((n * 7 + i * 13) % 26).unwrap_or(0)));
+			}
+			sb.push_back(l);
+		}
+		// The limit took a part of the first page.
+		for _ in 0..PAGE / 3 {
+			sb.pop_front();
+		}
+		let all = lines(sb.clone());
+		let one_page = sb.save_before(PAGE * 3, 1).0.encoded_len();
+		// Ends inside the hot tail, inside a cold page, on a page boundary.
+		for end in [all.len(), all.len() - 3, PAGE * 4 + 9, PAGE * 3 - PAGE / 3] {
+			for cap in [1, one_page * 2, usize::MAX] {
+				let mut got: Vec<Line> = Vec::new();
+				let mut before = end;
+				while before > 0 {
+					let (history, start) = sb.save_before(before, cap);
+					assert!(start < before, "a page from {before} at cap {cap} is empty");
+					let page = lines(Scrollback::restore(history).expect("restores"));
+					assert_eq!(page.len(), before - start);
+					got = [page, got].concat();
+					before = start;
+				}
+				assert_eq!(got, all[..end].to_vec(), "end {end}, cap {cap}");
+			}
+		}
+		assert_eq!(sb.save_before(0, usize::MAX).1, 0);
 	}
 
 	#[test]

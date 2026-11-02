@@ -24,7 +24,7 @@ use stencil_term::{Inbox, Screen, Terminal, surface::SurfaceId};
 
 use super::{ClientKind, Daemon, Identity, Note, PluginLaunch, Reply, Spawn};
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
-use super::{Pane, expand_home};
+use super::{Pane, expand_home, replay::Replay};
 use crate::settings::Settings;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use crate::{plugins, profile};
@@ -205,6 +205,8 @@ impl Daemon {
 				tmux: super::FollowedTmux::default(),
 				password: None,
 				shadow: None,
+				seq: 0,
+				sent: Replay::default(),
 			});
 			self.sync_panes();
 			Ok(())
