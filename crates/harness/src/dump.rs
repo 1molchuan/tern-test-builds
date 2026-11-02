@@ -15,7 +15,6 @@ use stencil_ui::{
 	ComputedStyle, Document, NodeId, NodeKind, ScrollBlock,
 	color::{Rgba, Rgba8},
 	css::{self, FontFamily, GenericFamily, Keyword, Property, Value},
-	paint,
 };
 
 /// Most elements a `tree` returns.
@@ -422,7 +421,7 @@ pub fn center_of(doc: &mut Document, selector: &str) -> Result<[f32; 2], String>
 		.or_else(|| nodes.first().copied())
 		.ok_or_else(|| format!("no element matches `{selector}`"))?;
 	let r = doc.rect(node);
-	let hit = paint::hit_test(doc, r.x + r.w / 2.0, r.y + r.h / 2.0);
+	let hit = doc.hit_test(r.x + r.w / 2.0, r.y + r.h / 2.0);
 	if hit.is_some_and(|h| h == node || doc.ancestors(h).any(|a| a == node)) {
 		return Ok([r.x + r.w / 2.0, r.y + r.h / 2.0]);
 	}
@@ -494,7 +493,7 @@ pub fn dump_json(
 /// `pick x y`: the element hit at a viewport point, with its paths and rect.
 pub fn pick_json(doc: &mut Document, x: f32, y: f32) -> Json {
 	doc.flush();
-	let Some(node) = paint::hit_test(doc, x, y) else {
+	let Some(node) = doc.hit_test(x, y) else {
 		return Json::Null;
 	};
 	let (path, nth) = paths(doc, node);

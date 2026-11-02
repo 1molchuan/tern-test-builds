@@ -1638,7 +1638,7 @@ impl Grid {
 		// the field restyles (and the grid lays out) only when the caret moves.
 		let caret = caret.and_then(|c| {
 			let at = ui.rect(c);
-			stencil_ui::paint::to_local(ui, self.rows_el, at.x, at.y)
+			ui.to_local(self.rows_el, at.x, at.y)
 				.map(|[x, y]| [x.round(), y.round()])
 		});
 		if self.caret_at == caret {
@@ -1667,8 +1667,8 @@ impl Grid {
 			.filter(|_| style.glide_ms > 0 || style.effects())
 			.and_then(|c| {
 				let r = ui.rect(c);
-				let [x0, y0] = stencil_ui::paint::to_local(ui, self.fx_top, r.x, r.y)?;
-				let [x1, y1] = stencil_ui::paint::to_local(ui, self.fx_top, r.right(), r.bottom())?;
+				let [x0, y0] = ui.to_local(self.fx_top, r.x, r.y)?;
+				let [x1, y1] = ui.to_local(self.fx_top, r.right(), r.bottom())?;
 				Some(gfx::Rect::new(x0, y0, x1 - x0, y1 - y0))
 			});
 		match (caret, at) {

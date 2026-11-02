@@ -232,7 +232,7 @@ fn fade_out(app: &mut Tern, ghost: NodeId) {
 /// `y`) and its ref.
 fn target_at(app: &mut Tern, origin: &Origin, x: f32, y: f32) -> Option<(NodeId, RefTarget)> {
 	app.ui.flush();
-	let hit = paint::hit_test(app.ui.document(), x, y)?;
+	let hit = app.ui.hit_test(x, y)?;
 	let node = app
 		.ui
 		.inclusive_ancestors(hit)

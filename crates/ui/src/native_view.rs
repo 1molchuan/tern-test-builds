@@ -132,8 +132,6 @@ pub(crate) struct NativeViews {
 	pub(crate) holes: Vec<NodeId>,
 	/// Bumped whenever `holes` changes.
 	pub(crate) holed: u64,
-	/// What the extensions keep per document ([`Document::native_state`]).
-	state:            Vec<Box<dyn Any>>,
 }
 
 impl Document {
@@ -207,19 +205,6 @@ impl Document {
 	/// the buffers keep their capacity.
 	pub fn native_layers(&mut self, layers: &mut Vec<NativeLayer>, holes: &mut Vec<NativeHole>) {
 		crate::paint::native_view::layers(self, layers, holes);
-	}
-
-	/// The state the extension owning a kind of native view keeps for this
-	/// document, made with `T::default` on first use.
-	pub fn native_state<T: Default + 'static>(&mut self) -> &mut T {
-		let state = &mut self.native_views.state;
-		let at = if let Some(at) = state.iter().position(|s| s.is::<T>()) {
-			at
-		} else {
-			state.push(Box::new(T::default()));
-			state.len() - 1
-		};
-		state[at].downcast_mut().expect("the state found is a T")
 	}
 
 	/// Whether a native view has the keyboard ([`NativeSlot::keyboard`]):

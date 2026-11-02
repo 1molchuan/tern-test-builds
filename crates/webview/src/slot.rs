@@ -335,7 +335,7 @@ pub struct WebRequests {
 }
 
 /// What the document keeps for its web views beside their slots
-/// ([`Document::native_state`]).
+/// ([`Document::ext`]).
 #[derive(Default)]
 struct WebState {
 	/// Stores whose website data is to be erased
@@ -473,7 +473,7 @@ impl WebDocument for Document {
 	}
 
 	fn clear_web_data(&mut self, profile: &WebProfile) {
-		let clears = &mut self.native_state::<WebState>().clears;
+		let clears = &mut self.ext::<WebState>().clears;
 		if *profile != WebProfile::Private && !clears.contains(profile) {
 			clears.push(profile.clone());
 			tracing::debug!("website data erasure requested");
@@ -580,7 +580,7 @@ impl WebDocument for Document {
 
 	fn web_layers(&mut self, layers: &mut Vec<WebLayer>, holes: &mut Vec<NativeHole>) {
 		layers.clear();
-		let mut native = std::mem::take(&mut self.native_state::<WebState>().native);
+		let mut native = std::mem::take(&mut self.ext::<WebState>().native);
 		self.native_layers(&mut native, holes);
 		for layer in native.drain(..) {
 			let Some(slot) = self.web_slot(layer.node) else {
@@ -608,7 +608,7 @@ impl WebDocument for Document {
 				_ => hidden(slot),
 			});
 		}
-		self.native_state::<WebState>().native = native;
+		self.ext::<WebState>().native = native;
 	}
 
 	fn web_slot(&self, node: NodeId) -> Option<&WebSlot> {
@@ -694,7 +694,7 @@ fn sync_keyboard(doc: &mut Document, node: NodeId) {
 /// Takes the stores whose website data the driver is to erase
 /// ([`WebDocument::clear_web_data`]), each once, oldest first.
 pub(crate) fn take_clears(doc: &mut Document) -> Vec<WebProfile> {
-	std::mem::take(&mut doc.native_state::<WebState>().clears)
+	std::mem::take(&mut doc.ext::<WebState>().clears)
 }
 
 /// Element `node`'s slot takes in `event`: the title, the address it shows
@@ -882,12 +882,12 @@ mod tests {
 			app.log.extend(WebEvent::of(ev).cloned());
 		});
 		let url = WebEvent::Url(String::from("https://example.com/next"));
-		assert!(!deliver(&mut app, App::ui, page, url.clone()), "no web view yet");
+		assert!(!deliver(&mut app, page, url.clone()), "no web view yet");
 		app.ui.embed_web(page, "https://example.com/");
 		app.ui.take_web_requests(page);
-		assert!(deliver(&mut app, App::ui, page, url.clone()));
+		assert!(deliver(&mut app, page, url.clone()));
 		let title = WebEvent::Title(String::from("Next"));
-		assert!(deliver(&mut app, App::ui, page, title.clone()));
+		assert!(deliver(&mut app, page, title.clone()));
 		assert_eq!(app.log, [url, title]);
 		let slot = app.ui.web_slot(page).expect("the slot");
 		assert_eq!((slot.url.as_str(), slot.title.as_str()), ("https://example.com/next", "Next"));

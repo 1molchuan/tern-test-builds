@@ -145,19 +145,17 @@ pub(super) const fn running(doc: &Document) -> bool {
 
 /// Stops the coast before new wheel input or a press, sending its
 /// momentum `Canceled` when it began. Returns whether a handler ran.
-pub(super) fn stop<A: 'static>(app: &mut A, ui_of: UiOf<A>, hit_test: HitTest<'_>) -> bool {
-	match ui_of(app).input.kinetic.fling.take() {
-		Some(fling) if fling.began => {
-			emit(app, ui_of, hit_test, &fling, [0.0; 2], ScrollPhase::Canceled)
-		},
+pub(super) fn stop<A: HasUi>(app: &mut A, hit_test: HitTest<'_>) -> bool {
+	match app.ui().input.kinetic.fling.take() {
+		Some(fling) if fling.began => emit(app, hit_test, &fling, [0.0; 2], ScrollPhase::Canceled),
 		_ => false,
 	}
 }
 
 /// Steps the coast to the document time, sending its travel as momentum.
 /// Returns whether a handler ran.
-pub(super) fn run<A: 'static>(app: &mut A, ui_of: UiOf<A>, hit_test: HitTest<'_>) -> bool {
-	let doc: &mut Document = ui_of(app);
+pub(super) fn run<A: HasUi>(app: &mut A, hit_test: HitTest<'_>) -> bool {
+	let doc: &mut Document = app.ui();
 	let now = doc.now;
 	let Some(fling) = &mut doc.input.kinetic.fling else {
 		return false;
@@ -169,7 +167,7 @@ pub(super) fn run<A: 'static>(app: &mut A, ui_of: UiOf<A>, hit_test: HitTest<'_>
 	if momentum == ScrollPhase::Ended {
 		doc.input.kinetic.fling = None;
 	}
-	emit(app, ui_of, hit_test, &fling, travel, momentum)
+	emit(app, hit_test, &fling, travel, momentum)
 }
 
 /// Sends one momentum step of `fling` through the Wheel path, at the
@@ -187,7 +185,7 @@ fn emit<A: HasUi>(
 	let pos = doc.input.pointer.unwrap_or(fling.pos);
 	let wheel =
 		Wheel { pos, delta, precise: true, phase: ScrollPhase::None, momentum, mods: fling.mods };
-	scroll::wheel(app, ui_of, |doc| hit_test(doc, pos[0], pos[1]), wheel)
+	scroll::wheel(app, |doc| hit_test(doc, pos[0], pos[1]), wheel)
 }
 
 #[cfg(test)]

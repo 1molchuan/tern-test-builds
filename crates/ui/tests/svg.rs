@@ -487,7 +487,7 @@ fn hit_testing_follows_geometry() {
 	let [dot, line, off] = [0, 1, 2].map(|i| doc.children(root)[i]);
 	doc.set_viewport(100.0, 40.0, 1.0);
 	doc.update(0.0);
-	let hit = |x, y| stencil_ui::paint::hit_test(&doc, x, y);
+	let hit = |x, y| doc.hit_test(x, y);
 	// viewBox scale 0.5: the dot is at (15, 20) with radius 5.
 	assert_eq!(hit(15.0, 20.0), Some(dot));
 	assert_eq!(hit(18.0, 23.0), Some(dot));

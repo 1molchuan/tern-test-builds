@@ -100,9 +100,9 @@ fn renders_page_components() {
 	assert_eq!(image.pixel(4, 4), Rgba8([0xef, 0xef, 0xec, 255]));
 	// The body background propagates to the whole canvas, below the body box.
 	assert_eq!(image.pixel(1190, 790), Rgba8([0xef, 0xef, 0xec, 255]));
-	assert_eq!(stencil_ui::paint::canvas_color(&doc), Rgba::from_u32(0xefefec));
+	assert_eq!(doc.canvas_color(), Rgba::from_u32(0xefefec));
 	// Hit testing finds the button.
-	let hit = stencil_ui::paint::hit_test(&doc, r.x + r.w * 0.5, r.y + r.h * 0.5);
+	let hit = doc.hit_test(r.x + r.w * 0.5, r.y + r.h * 0.5);
 	assert_eq!(hit, Some(accent));
 }
 
@@ -125,21 +125,21 @@ fn inline_hits_discard_obsolete_anonymous_paragraphs() {
 	doc.update(0.0);
 	let r = doc.rect(label);
 	let (x, y) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
-	assert_eq!(stencil_ui::paint::hit_test(&doc, x, y), Some(label));
+	assert_eq!(doc.hit_test(x, y), Some(label));
 
 	// Mixed block/inline content publishes anonymous paragraphs instead.
 	let sibling = doc.create(Tag::Div);
 	doc.append_text(sibling, "block sibling");
 	doc.append(block, sibling);
 	doc.flush();
-	assert_eq!(stencil_ui::paint::hit_test(&doc, x, y), Some(label));
+	assert_eq!(doc.hit_test(x, y), Some(label));
 
 	// Returning to a single inline context must retire the anonymous output.
 	doc.remove(sibling);
 	doc.clear_children(label);
 	doc.append_text(label, "replacement text");
 	doc.flush();
-	assert_eq!(stencil_ui::paint::hit_test(&doc, x, y), Some(label));
+	assert_eq!(doc.hit_test(x, y), Some(label));
 }
 
 #[test]
@@ -178,7 +178,7 @@ fn nested_transforms_compose_with_origins() {
 	assert!((r.w - 50.0 * 0.8 * 0.992).abs() < 0.01, "{r:?}");
 	let cx = r.x + r.w * 0.5;
 	let cy = r.y + r.h * 0.5;
-	assert_eq!(stencil_ui::paint::hit_test(&doc, cx, cy), Some(label));
+	assert_eq!(doc.hit_test(cx, cy), Some(label));
 }
 
 #[test]
@@ -242,11 +242,11 @@ fn pointer_events_none_is_inherited_by_hit_testing() {
 	doc.update(0.0);
 	let r = doc.rect(zo);
 	let (x, y) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
-	let hit = stencil_ui::paint::hit_test(&doc, x, y);
+	let hit = doc.hit_test(x, y);
 	assert!(hit == Some(zo) || hit == Some(svg), "{hit:?}");
 	doc.add_class(cv, "reviewing");
 	doc.update(16.0);
-	assert_eq!(stencil_ui::paint::hit_test(&doc, x, y), Some(wrap), "falls through to #wrap");
+	assert_eq!(doc.hit_test(x, y), Some(wrap), "falls through to #wrap");
 }
 
 #[test]

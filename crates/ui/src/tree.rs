@@ -844,6 +844,9 @@ pub struct Document {
 	pub(crate) memos: crate::memo::Memos,
 	/// Components' typed per-node state ([`crate::state`]).
 	pub(crate) states: crate::state::NodeStates,
+	/// Drivers' and extensions' typed per-document state, one value per type
+	/// ([`Document::ext`]).
+	exts: FxHashMap<TypeId, Box<dyn Any>>,
 	/// Elements inserted since the last layout: where they were laid out
 	/// last (elsewhere, or never) is not where they are, so no scroll anchor
 	/// is chosen on them ([`crate::anchor`]).
@@ -911,6 +914,7 @@ impl Document {
 			anchors: FxHashMap::default(),
 			memos: crate::memo::Memos::default(),
 			states: crate::state::NodeStates::default(),
+			exts: FxHashMap::default(),
 			unplaced: FxHashSet::default(),
 			generation: 0,
 			structure: 0,

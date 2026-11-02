@@ -1322,7 +1322,7 @@ pub fn misspelling_at<A: 'static>(
 	at: [f32; 2],
 ) -> Option<Misspelling> {
 	let checker = ui.spell_checker()?;
-	let hit = stencil_ui::paint::hit_test(ui, at[0], at[1])?;
+	let hit = ui.hit_test(at[0], at[1])?;
 	let typo = ui.closest(hit, ".sf-t-typo")?;
 	if !ui.ancestors(typo).any(|a| a == m.el) {
 		return None;

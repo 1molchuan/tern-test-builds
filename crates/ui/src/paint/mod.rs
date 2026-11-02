@@ -9,7 +9,7 @@
 //! while its content is unchanged. Repaints are driven by
 //! [`crate::Dirty::PAINT`]. The same property trees drive
 //! [`Document::rect`](crate::Document::rect) (`getBoundingClientRect`) and
-//! [`hit_test`].
+//! [`Document::hit_test`](crate::Document::hit_test).
 //!
 //! Content and geometry changes carry [`crate::Dirty::CONTENT`] until paint
 //! consumes them, even after layout clears its own flags. Composite-only
@@ -76,14 +76,14 @@ use stencil_color::Rgba;
 pub use self::{
 	background::stops as gradient_stops,
 	geometry::to_viewport,
-	hit::{Hits, hit_test, hits, to_local},
+	hit::{Hits, hits},
 	masks::MaskCache,
 	scrollbar::GRAB as SCROLLBAR_REACH,
 };
 pub(crate) use self::{
-	convert::accent,
-	geometry::{has_transform, map_rect, to_parent, to_parent_content},
-	hit::{client_rect, shows_moves},
+	convert::{accent, radii},
+	geometry::{contains_rounded, has_transform, map_rect, to_parent, to_parent_content},
+	hit::{client_rect, hit_test, shows_moves, to_local},
 };
 use crate::{
 	Atom, ComputedStyle, Dirty, Document, ImageKey, NodeId, css::Property, gfx,
@@ -970,12 +970,21 @@ pub(crate) fn canvas_source(doc: &Document) -> NodeId {
 	}
 }
 
-/// The canvas background color hosts should clear with.
-pub fn canvas_color(doc: &Document) -> Rgba {
+/// The canvas background color hosts should clear with
+/// ([`Document::canvas_color`]).
+pub(crate) fn canvas_color(doc: &Document) -> Rgba {
 	doc.node(canvas_source(doc))
 		.style
 		.computed
 		.color(Property::BackgroundColor)
+}
+
+impl Document {
+	/// The canvas background color (the root's, else the body's), for hosts
+	/// clearing the window or a capture under the document.
+	pub fn canvas_color(&self) -> Rgba {
+		canvas_color(self)
+	}
 }
 
 /// Flags the painters whose repaint time ([`PaintCx::request_frame_at`]) has

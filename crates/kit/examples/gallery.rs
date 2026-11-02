@@ -342,7 +342,7 @@ fn shoot(
 		ui.scene(gpu, renderer);
 	}
 	let scene = ui.scene(gpu, renderer).clone();
-	let canvas = stencil_ui::paint::canvas_color(ui);
+	let canvas = ui.canvas_color();
 	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "scale 2")]
 	let px = |css: u32| (css as f32 * SCALE) as u32;
 	let image = renderer.render_to_image(

@@ -482,7 +482,7 @@ fn shoot(
 	let ui = &mut app.ui;
 	ui.update(now + 1_500.0);
 	ui.scene(gpu, renderer);
-	let canvas = stencil_ui::paint::canvas_color(ui);
+	let canvas = ui.canvas_color();
 	#[expect(
 		clippy::cast_possible_truncation,
 		clippy::cast_sign_loss,

@@ -459,7 +459,9 @@ fn tick(app: &mut Tern) {
 	if app.ui.node(body).scroll[1] != top {
 		super::rows::scrolled(app);
 		let (x, y) = app.tree.drag.pointer;
-		let lit = stencil_ui::paint::hit_test(&app.ui, x, y)
+		let lit = app
+			.ui
+			.hit_test(x, y)
 			.and_then(|n| target_at(app, n))
 			.and_then(|t| t.lit);
 		if app.tree.drag.lit.is_some() {
@@ -480,7 +482,7 @@ fn tree_drop(app: &mut Tern, ev: &mut Event) {
 		return;
 	}
 	ev.stop();
-	let node = stencil_ui::paint::hit_test(&app.ui, ev.x, ev.y).unwrap_or(ev.target);
+	let node = app.ui.hit_test(ev.x, ev.y).unwrap_or(ev.target);
 	let target = target_at(app, node);
 	let mods = app.tree.drag.mods;
 	app.tree.drag.over = false;

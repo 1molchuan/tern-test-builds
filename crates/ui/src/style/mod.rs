@@ -2526,7 +2526,7 @@ fn registered_paint(property: Property) -> bool {
 }
 
 /// Whether every longhand in `changed` is one no hit test
-/// ([`crate::paint::hit_test`]) reads, directly or through the paint order
+/// ([`crate::Document::hit_test`]) reads, directly or through the paint order
 /// and box geometry it walks: colors and registered paint-only longhands.
 fn hit_neutral_only(changed: &Longhands) -> bool {
 	let mut only = true;

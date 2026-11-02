@@ -598,10 +598,79 @@ impl Event {
 	}
 }
 
-/// Per-node input bookkeeping. Text-field fields apply to `<input>` and
-/// `<textarea>` elements; layout shapes `value` (with `preedit` spliced in at
-/// `caret`), paint draws caret and selection from them.
-#[derive(Clone, Debug, Default)]
+/// What a `KeyDown` or `KeyUp` carries ([`Event::as_key`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KeyEvent {
+	/// The logical key.
+	pub key:      Key,
+	/// The physical key.
+	pub physical: Physical,
+	/// Modifier keys.
+	pub mods:     Modifiers,
+}
+
+/// What a pointer event carries ([`Event::as_pointer`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointerEvent<'a> {
+	/// Position in viewport CSS px.
+	pub x:         f32,
+	/// Position in viewport CSS px.
+	pub y:         f32,
+	/// Button of a down, up or click.
+	pub button:    PointerButton,
+	/// The pointer (kind, id, pressure, tilt).
+	pub pointer:   Pointer,
+	/// Modifier keys.
+	pub mods:      Modifiers,
+	/// Click count of a down or click.
+	pub clicks:    u32,
+	/// Where a `PointerMove`'s pointer will probably be next
+	/// ([`Event::predicted`]).
+	pub predicted: &'a [PointerSample],
+}
+
+/// What a `Wheel` carries ([`Event::as_wheel_mut`]); writing `delta`
+/// rewrites the event's deltas.
+#[derive(Debug)]
+pub struct WheelEvent<'a> {
+	/// Pointer position in viewport CSS px.
+	pub x:        f32,
+	/// Pointer position in viewport CSS px.
+	pub y:        f32,
+	/// The event's deltas in CSS px ([`Event::delta`]).
+	pub delta:    &'a mut [f32; 2],
+	/// Whether the deltas are pixel-precise (trackpad).
+	pub precise:  bool,
+	/// Gesture phase of a trackpad scroll.
+	pub phase:    ScrollPhase,
+	/// Momentum phase after the fingers lifted.
+	pub momentum: ScrollPhase,
+	/// Modifier keys.
+	pub mods:     Modifiers,
+}
+
+/// What a system drag event carries ([`Event::as_drag`]).
+#[derive(Clone, Copy, Debug)]
+pub struct DragEvent<'a> {
+	/// Pointer position in viewport CSS px.
+	pub x:       f32,
+	/// Pointer position in viewport CSS px.
+	pub y:       f32,
+	/// What the drag carries.
+	pub kinds:   DragKinds,
+	/// Operations the drag source allows.
+	pub allowed: DragOps,
+	/// What was dropped (`Drop`).
+	pub data:    Option<&'a DragData>,
+	/// Modifier keys.
+	pub mods:    Modifiers,
+}
+
+/// Per-node input bookkeeping: what scroll containers, edit contexts and
+/// cursors need inline, and the text-field state of `<input>` and
+/// `<textarea>` elements boxed behind [`NodeInput::value`] and friends, so
+/// other elements carry one pointer for it.
+#[derive(Debug, Default)]
 pub struct NodeInput {
 	/// Horizontal scroll of an `<input>`'s text in CSS px (keeps the caret
 	/// visible; a `<textarea>` scrolls as a scroll container instead).
@@ -1419,18 +1488,13 @@ fn update_hover<A: 'static>(app: &mut A, ui_of: UiOf<A>, hit_test: HitTest<'_>) 
 }
 
 /// [`Ui::handle_input`] with an injectable hit test.
-fn handle<A: 'static>(
-	app: &mut A,
-	ui_of: UiOf<A>,
-	event: InputEvent,
-	hit_test: HitTest<'_>,
-) -> bool {
+fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bool {
 	// A drag the document carries turns its pointer's input into the events
 	// a system drag would bring.
 	if let Some(events) = drag::carry(app.ui(), &event) {
 		let mut ran = false;
 		for event in events {
-			ran |= handle(app, ui_of, event, hit_test);
+			ran |= handle(app, event, hit_test);
 		}
 		return ran;
 	}
@@ -1461,7 +1525,7 @@ fn handle<A: 'static>(
 	};
 	let starts = |phase: ScrollPhase| matches!(phase, ScrollPhase::None | ScrollPhase::Began);
 	if matches!(event, InputEvent::PointerDown { .. } | InputEvent::Wheel { .. })
-		&& kinetic::stop(app, ui_of, hit_test)
+		&& kinetic::stop(app, hit_test)
 	{
 		// The handlers of its end may have changed the DOM.
 		app.ui().flush();
@@ -1592,8 +1656,8 @@ fn handle<A: 'static>(
 			let delta = [dx * scale, dy * scale];
 			let wheel = scroll::Wheel { pos: [x, y], delta, precise, phase, momentum, mods };
 			// Latched events skip the hit test (see `scroll::wheel`).
-			let ran = scroll::wheel(app, ui_of, |doc| hit_test(doc, x, y), wheel);
-			kinetic::track(ui_of(app), &wheel);
+			let ran = scroll::wheel(app, |doc| hit_test(doc, x, y), wheel);
+			kinetic::track(app.ui(), &wheel);
 			ran
 		},
 		InputEvent::KeyDown { key, mods, physical, .. } => keys::down(app, key, mods, physical),

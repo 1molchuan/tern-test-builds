@@ -301,7 +301,7 @@ pub fn run(gpu: &gfx::Gpu, out: &Path) {
 			let ui = &mut app.ui;
 			ui.update(2_000.0);
 			let scene = ui.scene(gpu, &mut renderer).clone();
-			let canvas = stencil_ui::paint::canvas_color(ui);
+			let canvas = ui.canvas_color();
 			#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "scale 2")]
 			let px = |css: u32| (css as f32 * SCALE) as u32;
 			let image = renderer.render_to_image(

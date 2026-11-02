@@ -572,8 +572,9 @@ impl Editor {
 			_ => return false,
 		}
 		self.drag = None;
-		let hit =
-			paint::hit_test(ui, x, y).filter(|&h| h == root || ui.ancestors(h).any(|a| a == root));
+		let hit = ui
+			.hit_test(x, y)
+			.filter(|&h| h == root || ui.ancestors(h).any(|a| a == root));
 		if let Some(hit) = hit {
 			let chain: Vec<NodeId> = std::iter::once(hit)
 				.chain(ui.ancestors(hit))

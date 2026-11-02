@@ -10,7 +10,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use stencil_thread::Wake;
-use stencil_ui::{Document, InputEvent, Key, NodeId, paint};
+use stencil_ui::{Document, InputEvent, Key, NodeId};
 use stencil_window::Driver;
 
 #[cfg(feature = "sources")]
@@ -184,7 +184,8 @@ impl Inspector {
 
 /// The topmost element at `(x, y)` outside the overlay.
 fn pick(doc: &Document, overlay: &Overlay, x: f32, y: f32) -> Option<NodeId> {
-	paint::hit_test(doc, x, y).filter(|node| !overlay.contains(doc, *node))
+	doc.hit_test(x, y)
+		.filter(|node| !overlay.contains(doc, *node))
 }
 
 /// Each domain's agent state for one inspected document.

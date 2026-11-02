@@ -149,7 +149,8 @@ impl DrawnMenu {
 /// Whether viewport point `pos` is over popover `root` or one of its open
 /// submenus (which hang outside its box).
 fn over<A: 'static>(ui: &Ui<A>, root: NodeId, pos: Point) -> bool {
-	hit_test(ui, pos.x, pos.y).is_some_and(|hit| ui.inclusive_ancestors(hit).any(|a| a == root))
+	ui.hit_test(pos.x, pos.y)
+		.is_some_and(|hit| ui.inclusive_ancestors(hit).any(|a| a == root))
 }
 
 /// The popover rows of `rows`; choosing one records its command in

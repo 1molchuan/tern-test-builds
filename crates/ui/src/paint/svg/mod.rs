@@ -59,8 +59,8 @@
 //! - Fills and strokes retain their Bézier geometry in [`gfx::Scene`]; coverage
 //!   is evaluated at the final device scale. Masks compose retained drawing
 //!   operations in isolated GPU layers.
-//! - [`crate::paint::hit_test`] finds SVG elements by their filled and stroked
-//!   geometry, honoring `pointer-events` and `visibility`.
+//! - [`crate::Document::hit_test`] finds SVG elements by their filled and
+//!   stroked geometry, honoring `pointer-events` and `visibility`.
 //!
 //! Gaps: text strokes are not painted; `tspan`,
 //! `use`, `pattern`, `radialGradient`, `clipPath` elements, markers and

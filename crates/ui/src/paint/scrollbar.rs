@@ -123,7 +123,7 @@ pub(super) fn bars(doc: &Document, node: NodeId, g: &BoxGeom) -> [Option<Bar>; 2
 }
 
 /// The scrollbars of `node` in its border-box local coordinates (see
-/// [`super::to_local`]), as input hit-tests them.
+/// [`Document::to_local`]), as input hit-tests them.
 pub fn bars_local(doc: &Document, node: NodeId) -> [Option<Bar>; 2] {
 	let n = doc.node(node);
 	if !n.layout.has_box || n.is_text() || !Look::of_node(n).scroll.contains(&true) {

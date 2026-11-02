@@ -2489,7 +2489,7 @@ impl View {
 	/// under viewport point `at`, with the diagram, table or formula under
 	/// it, for a context menu to copy; `None` over anything else.
 	pub fn markdown_at<A: 'static>(&self, ui: &Ui<A>, at: [f32; 2]) -> Option<MarkdownAt> {
-		let hit = stencil_ui::paint::hit_test(ui.document(), at[0], at[1])?;
+		let hit = ui.hit_test(at[0], at[1])?;
 		let st = self.st.borrow();
 		st.nodes
 			.values()

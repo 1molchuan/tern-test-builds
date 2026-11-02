@@ -5,7 +5,7 @@
 //! `caretPositionFromPoint`.
 
 use smallvec::SmallVec;
-use stencil_ui::{Document, NodeId, Tag, TextPos, gfx::Rect, paint};
+use stencil_ui::{Document, NodeId, Tag, TextPos, gfx::Rect};
 
 use super::desc::{DescId, Kind, Tree, is_inside, text_len};
 use crate::edit::{
@@ -209,7 +209,8 @@ pub(super) fn pos_at_coords(
 ) -> Option<PosAtCoords> {
 	doc.flush();
 	let doc = &*doc;
-	let hit = paint::hit_test(doc, x, y)
+	let hit = doc
+		.hit_test(x, y)
 		.map(|n| {
 			if doc.node(n).is_text() {
 				doc.parent(n).unwrap_or(n)

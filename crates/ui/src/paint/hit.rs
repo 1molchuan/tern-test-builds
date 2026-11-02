@@ -83,7 +83,7 @@ fn inert(doc: &Document, node: NodeId, name: Atom) -> bool {
 /// What one viewport point hits ([`hits`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Hits {
-	/// The topmost element taking the pointer ([`hit_test`]).
+	/// The topmost element taking the pointer ([`Document::hit_test`]).
 	pub pointer: Option<NodeId>,
 	/// The topmost element taking the wheel: `pointer`, or one painted above
 	/// it whose `pointer-events: -stencil-wheel` passes the rest of the
@@ -106,8 +106,8 @@ impl Hits {
 	}
 }
 
-/// Topmost element at viewport `(x, y)`.
-pub fn hit_test(doc: &Document, x: f32, y: f32) -> Option<NodeId> {
+/// Topmost element at viewport `(x, y)` ([`Document::hit_test`]).
+pub(crate) fn hit_test(doc: &Document, x: f32, y: f32) -> Option<NodeId> {
 	hits(doc, x, y).pointer
 }
 
@@ -306,8 +306,8 @@ pub fn client_rect(doc: &Document, node: NodeId) -> gfx::Rect {
 
 /// Viewport point → `node`'s border-box local px (inverting ancestor
 /// transforms, perspective and scroll offsets). `None` when the mapping is
-/// degenerate.
-pub fn to_local(doc: &Document, node: NodeId, x: f32, y: f32) -> Option<[f32; 2]> {
+/// degenerate ([`Document::to_local`]).
+pub(crate) fn to_local(doc: &Document, node: NodeId, x: f32, y: f32) -> Option<[f32; 2]> {
 	if !doc.contains(node) {
 		return None;
 	}
@@ -321,6 +321,19 @@ pub fn to_local(doc: &Document, node: NodeId, x: f32, y: f32) -> Option<[f32; 2]
 }
 
 impl Document {
+	/// Topmost element at viewport point `(x, y)` (`elementFromPoint`), for
+	/// hosts and widgets routing pointers themselves; reads the last layout.
+	pub fn hit_test(&self, x: f32, y: f32) -> Option<NodeId> {
+		hit_test(self, x, y)
+	}
+
+	/// Viewport point `(x, y)` in `node`'s border-box local px (inverting
+	/// ancestor transforms, perspective and scroll offsets), for widgets
+	/// mapping pointers into their own space; `None` when degenerate.
+	pub fn to_local(&self, node: NodeId, x: f32, y: f32) -> Option<[f32; 2]> {
+		to_local(self, node, x, y)
+	}
+
 	/// Whether viewport point `(x, y)` is in a window drag region (CSS
 	/// `app-region` / `-webkit-app-region`), for frameless window drivers.
 	/// Brings layout up to date, hit-tests the point and walks the target and

@@ -6328,7 +6328,7 @@ fn a_dock_node_with_an_exit_stays_inert_until_it_is_over_and_a_return_cancels_it
 	assert!(ui.attr(col, "inert").is_some() && ui.attr(col, "aria-hidden").is_some());
 	assert!(ui.box_size(col).w > 0.0 && ui.box_size(col).h > 0.0, "still laid out where it was");
 	let r = ui.rect(col);
-	let hit = stencil_ui::paint::hit_test(ui.document(), r.x + 4.0, r.y + r.h / 2.0);
+	let hit = ui.hit_test(r.x + 4.0, r.y + r.h / 2.0);
 	assert!(
 		hit.is_none_or(|h| h != col && !ui.ancestors(h).any(|a| a == col)),
 		"the pointer passes through it"

@@ -1130,7 +1130,7 @@ mod tests {
 			app.ui.set_reduced_transparency(true);
 			app.render();
 			app.ui.flush();
-			stencil_ui::paint::canvas_color(app.ui.document()).0[3]
+			app.ui.canvas_color().0[3]
 		};
 		assert!(page_alpha(Settings::default()) >= 1.0, "defaults stay opaque");
 		let dimmed = Settings { opacity: 40, ..Settings::default() };

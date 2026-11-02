@@ -450,7 +450,7 @@ fn save(path: &std::path::Path, text: &str) -> Result<(), String> {
 fn press_target(target: &mut dyn Driver, overlay: &Overlay, x: f32, y: f32) -> String {
 	let point = || format!("{} {}", record::num(x), record::num(y));
 	let doc = target.document();
-	let Some(hit) = paint::hit_test(doc, x, y).filter(|n| !overlay.contains(doc, *n)) else {
+	let Some(hit) = doc.hit_test(x, y).filter(|n| !overlay.contains(doc, *n)) else {
 		return point();
 	};
 	let (html, body) = (doc.root(), doc.body());
@@ -480,7 +480,8 @@ fn press_target(target: &mut dyn Driver, overlay: &Overlay, x: f32, y: f32) -> S
 	let doc = target.document();
 	let r = doc.rect(node);
 	let center = [r.x + r.w / 2.0, r.y + r.h / 2.0];
-	let lands = paint::hit_test(doc, center[0], center[1])
+	let lands = doc
+		.hit_test(center[0], center[1])
 		.is_some_and(|h| h == node || doc.ancestors(h).any(|a| a == node));
 	let surface = r.w > SURFACE[0] || r.h > SURFACE[1];
 	let far = (x - center[0]).hypot(y - center[1]) > NEAR_CENTER;

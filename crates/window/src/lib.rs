@@ -346,7 +346,7 @@ pub trait Doc: HasUi + 'static {
 	/// The color behind the document: its canvas background (CSS root
 	/// background propagation). Opaque drivers composite it over white.
 	fn background(&mut self) -> Rgba {
-		paint::canvas_color(self.ui())
+		self.ui().canvas_color()
 	}
 
 	/// A window or environment event, before it reaches the document

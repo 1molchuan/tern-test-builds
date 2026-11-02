@@ -46,7 +46,7 @@ use stencil_kit::{MenuItem, motion::fling::VelocityTracker, toast};
 use stencil_thread::Wake;
 use stencil_ui::{
 	Event, EventKind, HasUi, InlineStyle, Key, NodeId, PointerButton, PointerType, ScrollPhase, Ui,
-	css::Property as P, paint::to_local, ui,
+	css::Property as P, ui,
 };
 
 use super::{
@@ -1099,7 +1099,7 @@ impl ImageView {
 
 	/// Stage px of viewport point (`x`, `y`).
 	fn local<A: 'static>(&self, ui: &Ui<A>, x: f32, y: f32) -> Option<[f32; 2]> {
-		to_local(ui, self.stage, x, y)
+		ui.to_local(self.stage, x, y)
 	}
 
 	/// The hovered color as `#RRGGBBAA`, when the pointer is over a pixel.
