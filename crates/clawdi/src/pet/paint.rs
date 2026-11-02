@@ -21,7 +21,8 @@ use crate::{render::Frame, state::ReactionBadge};
 /// Chrome animates at this rate (Swift's `animatedChromeFramesPerSecond`).
 pub const CHROME_FPS: f64 = 24.0;
 
-/// What the painters draw this frame, in view points (top-left, y down).
+/// The cat canvas's content: the cat frame and the particles over it, in
+/// view points (top-left, y down).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PaintFrame {
 	/// The cat frame, once one is recorded.

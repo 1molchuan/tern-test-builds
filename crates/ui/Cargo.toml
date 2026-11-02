@@ -16,6 +16,7 @@ inspect = []
 accesskit.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
+jiff.workspace = true
 parking_lot.workspace = true
 rustc-hash.workspace = true
 slotmap.workspace = true

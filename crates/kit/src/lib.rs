@@ -17,7 +17,6 @@ pub mod components;
 pub mod focus;
 pub mod fuzzy;
 pub mod motion;
-pub mod particles;
 pub mod scroll;
 pub mod scrollbar;
 pub mod sheets;

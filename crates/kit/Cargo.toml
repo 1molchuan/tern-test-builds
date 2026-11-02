@@ -11,14 +11,11 @@ authors.workspace = true
 serde = ["dep:serde"]
 
 [dependencies]
-jiff.workspace = true
 rustc-hash.workspace = true
 serde = { workspace = true, optional = true }
 # Browser views: a search engine's predicted searches (`browser::predictions`).
 serde_json.workspace = true
-stencil-effects.workspace = true
 stencil-icons.workspace = true
-stencil-image.workspace = true
 stencil-ui.workspace = true
 stencil-webview.workspace = true
 tracing.workspace = true
@@ -29,6 +26,7 @@ serde_json.workspace = true
 # The gallery's content page (`examples/gallery.rs`).
 stencil-diagram-view.workspace = true
 stencil-highlight.workspace = true
+stencil-image.workspace = true
 stencil-markdown-view.workspace = true
 stencil-theme-geist.workspace = true
 
