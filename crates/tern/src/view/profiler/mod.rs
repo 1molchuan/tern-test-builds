@@ -1925,8 +1925,8 @@ pub fn state(app: &Tern) -> serde_json::Value {
 /// Moves absolutely positioned `node` to (`left`, `top`) window px from its
 /// containing block (written over its zoom).
 fn place(ui: &mut Ui<Tern>, node: NodeId, left: f32, top: f32) {
-	let z = ui.current_zoom(node).max(0.01);
+	let z = ui.zoom_of(node).at_least(0.01);
 	ui.style(node)
-		.set(P::Left, stencil_ui::css::Length::Px(left / z))
-		.set(P::Top, stencil_ui::css::Length::Px(top / z));
+		.set(P::Left, stencil_ui::css::Length::Px(z.local(left)))
+		.set(P::Top, stencil_ui::css::Length::Px(z.local(top)));
 }

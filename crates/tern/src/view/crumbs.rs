@@ -856,8 +856,8 @@ fn place(app: &mut Tern, fresh: bool) {
 	let (block, crumb, was_up, was_w) = (o.block, o.crumb, o.up, o.width);
 	let Tern { ui, stage, crumbs, .. } = app;
 	let root = crumbs.root;
-	let z = ui.current_zoom(root);
-	let gap = GAP * z;
+	let z = ui.zoom_of(root);
+	let gap = z.window(GAP);
 	let mut rect = |n: NodeId| ui.contains(n).then(|| ui.rect(n)).filter(|r| r.w > 0.0);
 	let anchor = rect(crumb).or_else(|| {
 		stage
@@ -867,7 +867,7 @@ fn place(app: &mut Tern, fresh: bool) {
 	});
 	// Its natural size: the room's cap off while measuring (its layout
 	// box: the rect is mid open animation, scaled down).
-	ui.set_style(root, InlineStyle::new().with(P::MinWidth, was_w / z));
+	ui.set_style(root, InlineStyle::new().with(P::MinWidth, z.local(was_w)));
 	ui.flush();
 	let stencil_ui::gfx::Size { w, h } = ui.box_size(root);
 	let stencil_ui::gfx::Size { w: vw, h: vh } = ui.viewport;
@@ -881,24 +881,24 @@ fn place(app: &mut Tern, fresh: bool) {
 			was_up
 		};
 		let style = InlineStyle::new()
-			.with(P::Left, left / z)
-			.with(P::MinWidth, w / z);
+			.with(P::Left, z.local(left))
+			.with(P::MinWidth, z.local(w));
 		if up {
 			let style = style
-				.with(P::Bottom, (vh - r.y + gap) / z)
-				.with(P::MaxHeight, (above / z).min(MAX_HEIGHT));
+				.with(P::Bottom, z.local(vh - r.y + gap))
+				.with(P::MaxHeight, z.local(above).min(MAX_HEIGHT));
 			(style, true)
 		} else {
 			let style = style
-				.with(P::Top, top / z)
-				.with(P::MaxHeight, (below / z).min(MAX_HEIGHT));
+				.with(P::Top, z.local(top))
+				.with(P::MaxHeight, z.local(below).min(MAX_HEIGHT));
 			(style, false)
 		}
 	} else {
 		let style = InlineStyle::new()
-			.with(P::Left, ((vw - w) / 2.0).max(EDGE) / z)
-			.with(P::Top, vh * 0.2 / z)
-			.with(P::MinWidth, w / z);
+			.with(P::Left, z.local(((vw - w) / 2.0).max(EDGE)))
+			.with(P::Top, z.local(vh * 0.2))
+			.with(P::MinWidth, z.local(w));
 		(style, false)
 	};
 	ui.toggle_class(root, "up", up);

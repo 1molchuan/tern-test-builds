@@ -679,11 +679,11 @@ fn place(app: &mut Tern) {
 	};
 	let left = left.min(vw - r.w - EDGE).max(EDGE);
 	// The popover follows the font size: its px are at its zoom.
-	let zoom = app.ui.current_zoom(root);
+	let zoom = app.ui.zoom_of(root);
 	app.ui
 		.style(root)
-		.set(P::Left, left / zoom)
-		.set(P::Top, top / zoom);
+		.set(P::Left, zoom.local(left))
+		.set(P::Top, zoom.local(top));
 }
 
 /// The `alert` world command: an entry on the focused pane, as if it happened

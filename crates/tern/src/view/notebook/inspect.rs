@@ -13,7 +13,7 @@
 
 use stencil_notebook::{MimeBundle, kernel::RequestId};
 use stencil_ui::{
-	Event, InlineStyle, Key, KeyPress, NodeId, Ui, css::Property as P, gfx::Rect, ui,
+	Event, InlineStyle, Key, KeyPress, NodeId, Ui, Zoom, css::Property as P, gfx::Rect, ui,
 };
 
 use super::{complete::caret, kernel, output::text};
@@ -195,7 +195,7 @@ fn show(app: &mut Tern, id: u64, asked: Asked, found: bool, data: &MimeBundle) {
 	text::append_spans(ui, r.text, &stencil_notebook::ansi::parse(text.trim_end()));
 	let tall = asked.detail > 0;
 	ui.toggle_class(r.root, "more", tall);
-	let z = ui.current_zoom(r.root);
+	let z = ui.zoom_of(r.root);
 	let style =
 		place([ui.viewport.w, ui.viewport.h], caret_box, if tall { TALL } else { HEIGHT }, z);
 	ui.set_style(r.root, style);
@@ -207,21 +207,21 @@ fn show(app: &mut Tern, id: u64, asked: Asked, found: bool, data: &MimeBundle) {
 /// The card's position by the viewport box `caret`, in its own px at zoom
 /// `z` (it follows the font size): under the caret, or over it when a card
 /// `height` px tall fits only there.
-fn place(viewport: [f32; 2], caret: Rect, height: f32, z: f32) -> InlineStyle {
+fn place(viewport: [f32; 2], caret: Rect, height: f32, z: Zoom) -> InlineStyle {
 	let [vw, vh] = viewport;
-	let height = height * z;
-	let left = caret.x.min(vw - WIDTH * z - 8.0).max(8.0) / z;
+	let height = z.window(height);
+	let left = z.local(caret.x.min(vw - z.window(WIDTH) - 8.0).max(8.0));
 	let below = caret.y + caret.h + GAP;
 	if below + height > vh && caret.y - GAP > vh - below {
 		InlineStyle::new()
 			.with(P::Left, left)
-			.with(P::Bottom, (vh - caret.y + GAP) / z)
-			.with(P::MaxHeight, (caret.y - GAP - 8.0).min(height) / z)
+			.with(P::Bottom, z.local(vh - caret.y + GAP))
+			.with(P::MaxHeight, z.local((caret.y - GAP - 8.0).min(height)))
 	} else {
 		InlineStyle::new()
 			.with(P::Left, left)
-			.with(P::Top, below / z)
-			.with(P::MaxHeight, (vh - below - 8.0).min(height) / z)
+			.with(P::Top, z.local(below))
+			.with(P::MaxHeight, z.local((vh - below - 8.0).min(height)))
 	}
 }
 
@@ -286,7 +286,7 @@ pub fn key(app: &mut Tern, id: u64, ev: &Event) -> bool {
 #[cfg(test)]
 mod tests {
 	use stencil_ui::{
-		InlineStyle,
+		InlineStyle, Zoom,
 		css::{DeclValue, Length, Property as P, Value},
 		gfx::Rect,
 	};
@@ -307,7 +307,8 @@ mod tests {
 
 	#[test]
 	fn the_card_goes_over_the_caret_only_when_it_fits_better_there() {
-		let near_top = place([1200.0, 800.0], Rect::new(100.0, 100.0, 2.0, 18.0), HEIGHT, 1.0);
+		let at = |caret: Rect, z: f32| place([1200.0, 800.0], caret, HEIGHT, Zoom::new(z));
+		let near_top = at(Rect::new(100.0, 100.0, 2.0, 18.0), 1.0);
 		assert_eq!(px(&near_top, P::Top), Some(122.0), "{near_top:?}");
 		let near_bottom = place([1200.0, 800.0], Rect::new(100.0, 700.0, 2.0, 18.0), HEIGHT, 1.0);
 		assert_eq!(px(&near_bottom, P::Bottom), Some(104.0), "{near_bottom:?}");

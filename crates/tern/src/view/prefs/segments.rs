@@ -756,9 +756,8 @@ pub fn fit(app: &mut Tern) {
 	// frame scrolls.
 	let need = preview.sample.natural_width(ui);
 	if let (Some(need), Some(&root)) = (need, ui.children(preview.sw).last()) {
-		let scale = ui.current_zoom(root).max(f32::EPSILON);
-		ui.style(root)
-			.set(P::MinWidth, Length::Px(need.ceil() / scale));
+		let width = ui.zoom_of(root).at_least(f32::EPSILON).local(need.ceil());
+		ui.style(root).set(P::MinWidth, Length::Px(width));
 		ui.flush();
 		preview.sample.fit(ui);
 	}
@@ -1148,11 +1147,11 @@ fn follow(app: &mut Tern, ev: &mut Event) {
 		let held = (press.from.0 == side).then_some(press.from.1);
 		let mut slot = 0;
 		for (i, item) in items(ui, list).into_iter().enumerate() {
-			let scale = ui.current_zoom(item).max(f32::EPSILON);
+			let scale = ui.zoom_of(item).at_least(f32::EPSILON);
 			if Some(i) == held {
 				ui.add_class(item, "lifted");
 				ui.style(item)
-					.set(P::Transform, TransformFn::translate(dx / scale, dy / scale));
+					.set(P::Transform, TransformFn::translate(scale.local(dx), scale.local(dy)));
 				continue;
 			}
 			// Where it sits among the others, and whether the held one goes
@@ -1168,7 +1167,7 @@ fn follow(app: &mut Tern, ev: &mut Event) {
 				ui.style(item).clear(P::Transform);
 			} else {
 				ui.style(item)
-					.set(P::Transform, TransformFn::translate_y(shift / scale));
+					.set(P::Transform, TransformFn::translate_y(scale.local(shift)));
 			}
 			slot += 1;
 		}

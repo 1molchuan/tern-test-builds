@@ -607,9 +607,9 @@ pub fn help(app: &mut Tern, id: u64, x: f32, y: f32) {
 	}
 	// In the popover's px: it follows the font size, so window px over its
 	// zoom.
-	let z = ui.current_zoom(pop.root);
-	let left = ((x - r.x) / z).clamp(8.0, (r.w / z - 340.0).max(8.0));
-	let top = ((y - r.y) / z + 8.0).clamp(8.0, (r.h / z - 300.0).max(8.0));
+	let z = ui.zoom_of(pop.root);
+	let left = z.local(x - r.x).clamp(8.0, (z.local(r.w) - 340.0).max(8.0));
+	let top = (z.local(y - r.y) + 8.0).clamp(8.0, (z.local(r.h) - 300.0).max(8.0));
 	ui.style(pop.root).set(P::Left, left).set(P::Top, top);
 	ui.focus(pop.root);
 	if let Some(view) = app.stage.sqlite_mut(id) {

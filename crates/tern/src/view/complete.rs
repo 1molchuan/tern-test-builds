@@ -262,8 +262,8 @@ fn place(app: &mut Tern) {
 	let (pane, back) = (o.pane, o.request.prefix.chars().count());
 	let Tern { ui, stage, session, complete, .. } = app;
 	let root = complete.root;
-	let z = ui.current_zoom(root);
-	let (inset, gap) = (WORD_INSET * z, GAP * z);
+	let z = ui.zoom_of(root);
+	let (inset, gap) = (z.window(WORD_INSET), z.window(GAP));
 	let cell = session
 		.pane(pane)
 		.and_then(|p| p.term.as_ref())
@@ -283,23 +283,23 @@ fn place(app: &mut Tern) {
 		ui.toggle_class(root, "up", up);
 		if up {
 			InlineStyle::new()
-				.with(P::Left, left / z)
-				.with(P::Bottom, (vh - r.y + gap) / z)
-				.with(P::MinWidth, w / z)
-				.with(P::MaxHeight, above / z)
+				.with(P::Left, z.local(left))
+				.with(P::Bottom, z.local(vh - r.y + gap))
+				.with(P::MinWidth, z.local(w))
+				.with(P::MaxHeight, z.local(above))
 		} else {
 			InlineStyle::new()
-				.with(P::Left, left / z)
-				.with(P::Top, top / z)
-				.with(P::MinWidth, w / z)
-				.with(P::MaxHeight, below / z)
+				.with(P::Left, z.local(left))
+				.with(P::Top, z.local(top))
+				.with(P::MinWidth, z.local(w))
+				.with(P::MaxHeight, z.local(below))
 		}
 	} else {
 		ui.remove_class(root, "up");
 		InlineStyle::new()
-			.with(P::Left, ((vw - w) / 2.0).max(EDGE) / z)
-			.with(P::Top, vh * 0.2 / z)
-			.with(P::MinWidth, w / z)
+			.with(P::Left, z.local(((vw - w) / 2.0).max(EDGE)))
+			.with(P::Top, z.local(vh * 0.2))
+			.with(P::MinWidth, z.local(w))
 	};
 	ui.set_style(root, style);
 }

@@ -118,13 +118,12 @@ pub(super) struct Fk {
 /// card), in the card's px: it follows the font size, so window px over
 /// its zoom.
 fn place(ui: &mut Ui<Tern>, card: NodeId, anchor: NodeId, root: NodeId) {
-	let z = ui.current_zoom(root);
+	let z = ui.zoom_of(root);
 	let (c, a) = (ui.rect(card), ui.rect(anchor));
-	let size = ui.box_size(root);
-	let (w, h) = (size.w / z, size.h / z);
-	let (dx, dy, ch) = ((a.x - c.x) / z, (a.y - c.y) / z, c.h / z);
-	let left = dx.clamp(12.0, (c.w / z - w - 12.0).max(12.0));
-	let below = dy + a.h / z + 6.0;
+	let stencil_ui::gfx::Size { w, h } = z.local_size(ui.box_size(root));
+	let (dx, dy, ch) = (z.local(a.x - c.x), z.local(a.y - c.y), z.local(c.h));
+	let left = dx.clamp(12.0, (z.local(c.w) - w - 12.0).max(12.0));
+	let below = dy + z.local(a.h) + 6.0;
 	let top = if below + h > ch - 8.0 {
 		(dy - h - 6.0).max(8.0)
 	} else {

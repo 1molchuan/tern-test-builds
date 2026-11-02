@@ -424,7 +424,7 @@ fn lift(app: &mut Tern, next: &Shown) -> Option<Was> {
 	let layer = app.vtabs.ghosts;
 	let origin = app.ui.rect(layer);
 	// The ghosts are placed in the layer's px, at the frame's zoom.
-	let zoom = app.ui.current_zoom(layer);
+	let zoom = app.ui.zoom_of(layer);
 	let stays = |tab: u64| {
 		next
 			.groups
@@ -442,10 +442,10 @@ fn lift(app: &mut Tern, next: &Shown) -> Option<Was> {
 			node,
 			InlineStyle::new()
 				.with(Property::Position, Keyword::Absolute)
-				.with(Property::Left, (r.x - origin.x) / zoom)
-				.with(Property::Top, (r.y - origin.y) / zoom)
-				.with(Property::Width, r.w / zoom)
-				.with(Property::Height, r.h / zoom),
+				.with(Property::Left, zoom.local(r.x - origin.x))
+				.with(Property::Top, zoom.local(r.y - origin.y))
+				.with(Property::Width, zoom.local(r.w))
+				.with(Property::Height, zoom.local(r.h)),
 		);
 		let keys = frames([
 			Frame::new().set(Property::Opacity, "1"),
@@ -453,26 +453,6 @@ fn lift(app: &mut Tern, next: &Shown) -> Option<Was> {
 		]);
 		ui.animate(node, keys, timing(FADE_OUT_MS, OUT, Fill::Forwards));
 		ui.after(FADE_OUT_MS, move |app: &mut Tern| app.ui.remove(node));
-	}
-	Some(was)
-}
-
-/// After a change: the rows and heads that stay slide from where they were
-/// ([`Was`]), new ones (a new tab, a new session's group) fade in.
-fn settle(app: &mut Tern, was: &Was) {
-	let slide = timing(SETTLE_MS, OUT, Fill::Backwards);
-	let rows = app.vtabs.rows.clone();
-	let heads = app.vtabs.heads.clone();
-	// The slides are in the list's px, at the frame's zoom.
-	let zoom = app.ui.current_zoom(app.vtabs.list);
-	for (nodes, before) in [(&rows, &was.rows), (&heads, &was.heads)] {
-		for &(id, node) in nodes {
-			let to = scaled(app.ui.rect(node), zoom);
-			match before.iter().find(|(old, _)| *old == id) {
-				Some(&(_, from)) => flip(&mut app.ui, node, scaled(from, zoom), to, 1.0, slide),
-				None => flip(&mut app.ui, node, to, to, 0.0, timing(FADE_IN_MS, OUT, Fill::Backwards)),
-			};
-		}
 	}
 }
 
@@ -918,12 +898,12 @@ pub fn toggle(app: &mut Tern) {
 			continue;
 		}
 		// The travel is in the tab's px, at the frame's zoom.
-		let zoom = app.ui.current_zoom(node);
+		let zoom = app.ui.zoom_of(node);
 		let (dx, dy, fade) = from
 			.iter()
 			.find(|(t, _)| *t == tab)
 			.map_or((-16.0, 0.0, "0"), |(_, r)| {
-				(f64::from((r.x - to.x) / zoom), f64::from((r.y - to.y) / zoom), ".55")
+				(f64::from(zoom.local(r.x - to.x)), f64::from(zoom.local(r.y - to.y)), ".55")
 			});
 		let keys = frames([
 			Frame::new()

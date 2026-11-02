@@ -24,12 +24,13 @@
 //! Under a zoom, measured lengths (rects, box sizes, scroll offsets) are
 //! window px, while a px length written into a zoomed element's style is
 //! multiplied by its zoom: writers read an element's rect in its own px
-//! (`Ui::local_rect`) or divide window px by its zoom (`Ui::current_zoom`,
-//! or [`factor`] where a root is known to carry `--tn-zoom`), and a sheet's
-//! px constant mirrored in code is multiplied by it (uniform virtual rows
-//! take their stride in the sheet's px: `Ui::set_uniform_items_css`). A
-//! frame length the stage must clear is a window-px variable
-//! (`--tn-bar`, layouts.css) rather than a mirror in code.
+//! (`Ui::local_rect`) or convert window px with its zoom (`Ui::zoom_of`:
+//! `Zoom::local`, or [`factor`] where a root is known to carry
+//! `--tn-zoom`), and a sheet's px constant mirrored in code is multiplied by
+//! it (`Zoom::window`; uniform virtual rows take their stride in the sheet's
+//! px: `Ui::set_uniform_items_css`). A frame length the stage must clear is
+//! a window-px variable (`--tn-bar`, layouts.css) rather than a mirror in
+//! code.
 //!
 //! Two fingers on a touch screen (a trackpad pinch too) scale the grid's font
 //! from its size when the pinch began, in whole pixels within `FONT_RANGE`,

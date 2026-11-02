@@ -171,7 +171,7 @@ fn empty(ui: &mut Ui<Tern>, chunk: &Chunk, height: Option<f32>) {
 	let style = match height {
 		// Window px into the chunk's style: over its zoom (the notebook's
 		// text size, notebook-output.css).
-		Some(h) => InlineStyle::new().with(P::Height, h / ui.current_zoom(chunk.node)),
+		Some(h) => InlineStyle::new().with(P::Height, ui.zoom_of(chunk.node).local(h)),
 		None => InlineStyle::new().with_var("--n", chunk.lines),
 	};
 	ui.set_style(chunk.node, style);

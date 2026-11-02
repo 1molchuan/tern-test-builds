@@ -555,12 +555,19 @@ impl Document {
 	/// The node's effective `zoom`, the product of every declared `zoom`
 	/// from the root down (`Element.currentCSSZoom`). Rects and box sizes are
 	/// window px; a px length written into the node's style is multiplied by
-	/// this, so writers divide window px by it ([`Self::local_rect`],
-	/// [`Self::set_uniform_items_css`]).
+	/// this, so writers convert window px with it ([`Self::zoom_of`],
+	/// [`Self::local_rect`], [`Self::set_uniform_items_css`]).
 	pub fn current_zoom(&mut self, node: NodeId) -> f32 {
 		self.flush();
 		style::resolve_deferred(self, node);
 		self.nodes[node].style.computed.zoom()
+	}
+
+	/// The node's [`Self::current_zoom`] as the conversion between window px
+	/// and its own CSS px. Read it once for every number a writer converts:
+	/// each read flushes.
+	pub fn zoom_of(&mut self, node: NodeId) -> Zoom {
+		Zoom(self.current_zoom(node))
 	}
 
 	/// [`Self::rect`] in the node's own CSS px: each component over its
@@ -568,7 +575,59 @@ impl Document {
 	/// measures.
 	pub fn local_rect(&mut self, node: NodeId) -> gfx::Rect {
 		let r = self.rect(node);
-		let z = self.current_zoom(node);
-		gfx::Rect { x: r.x / z, y: r.y / z, w: r.w / z, h: r.h / z }
+		self.zoom_of(node).local_rect(r)
+	}
+}
+
+/// An element's effective `zoom` ([`Document::zoom_of`]): converts window px
+/// (rects, box sizes, scroll offsets, pointers) to the element's own CSS px
+/// (px lengths written into its style, which the zoom multiplies) and back
+/// (a sheet's px mirrored in code, compared with measured lengths).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Zoom(f32);
+
+impl Zoom {
+	/// No zoom: own px are window px.
+	pub const NONE: Self = Self(1.0);
+
+	/// A zoom of `factor` known without reading the document (one a sheet
+	/// is known to declare, a test's).
+	pub const fn new(factor: f32) -> Self {
+		Self(factor)
+	}
+
+	/// Window px per own px.
+	pub const fn factor(self) -> f32 {
+		self.0
+	}
+
+	/// This zoom, or `min` when smaller (a guard before dividing by it).
+	pub const fn at_least(self, min: f32) -> Self {
+		Self(self.0.max(min))
+	}
+
+	/// Window px `px` in own px.
+	pub const fn local(self, px: f32) -> f32 {
+		px / self.0
+	}
+
+	/// [`Self::local`] for `f64` px.
+	pub const fn local_f64(self, px: f64) -> f64 {
+		px / self.0 as f64
+	}
+
+	/// Own px `px` in window px.
+	pub const fn window(self, px: f32) -> f32 {
+		px * self.0
+	}
+
+	/// Window-px rect `r` in own px, component by component.
+	pub const fn local_rect(self, r: gfx::Rect) -> gfx::Rect {
+		gfx::Rect { x: self.local(r.x), y: self.local(r.y), w: self.local(r.w), h: self.local(r.h) }
+	}
+
+	/// Window-px size `s` in own px.
+	pub const fn local_size(self, s: gfx::Size) -> gfx::Size {
+		gfx::Size { w: self.local(s.w), h: self.local(s.h) }
 	}
 }

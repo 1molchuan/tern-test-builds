@@ -670,12 +670,12 @@ pub fn open_popover(app: &mut Tern, host: HostId, x: f32, y: f32) {
 	let left = x.min(vw - r.w - EDGE).max(EDGE);
 	let top = y.min(vh - r.h - EDGE).max(EDGE);
 	// The card follows the font size: its px are at its zoom.
-	let zoom = app.ui.current_zoom(card);
+	let zoom = app.ui.zoom_of(card);
 	app.ui.set_style(
 		card,
 		InlineStyle::new()
-			.with(P::Left, left / zoom)
-			.with(P::Top, top / zoom),
+			.with(P::Left, zoom.local(left))
+			.with(P::Top, zoom.local(top)),
 	);
 	let first = app
 		.ui

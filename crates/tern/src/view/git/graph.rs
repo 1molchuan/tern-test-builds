@@ -325,7 +325,7 @@ struct Resize {
 	/// Width at press (px at the graph's zoom).
 	w0:  f32,
 	/// The graph's zoom at press.
-	z:   f32,
+	z:   stencil_ui::Zoom,
 }
 
 /// What the footer under the rows shows.
@@ -1045,17 +1045,17 @@ fn reveal(app: &mut Tern, id: u64) {
 	};
 	let wips = g.model.as_ref().map_or_default(|m| m.wips.len());
 	let (scroller, rows) = (g.scroller, g.rows);
-	let z = app.ui.current_zoom(scroller);
-	let height = app.ui.rect(scroller).h / z;
+	let z = app.ui.zoom_of(scroller);
+	let height = z.local(app.ui.rect(scroller).h);
 	let [left, top] = app.ui.node(scroller).scroll;
-	let y = app.ui.item_top(rows, wips + row) / z;
-	if let Some((to, smooth)) = reveal_target(y, top / z, height) {
+	let y = z.local(app.ui.item_top(rows, wips + row));
+	if let Some((to, smooth)) = reveal_target(y, z.local(top), height) {
 		let behavior = if smooth {
 			ScrollBehavior::Smooth
 		} else {
 			ScrollBehavior::Instant
 		};
-		app.ui.scroll_to(scroller, left, to * z, behavior);
+		app.ui.scroll_to(scroller, left, z.window(to), behavior);
 	}
 }
 
@@ -1068,7 +1068,7 @@ fn on_scroll(app: &mut Tern, id: u64) {
 	let (scroller, track, root, rows) = (g.scroller, g.track, g.root, g.rows);
 	let wips = g.model.as_ref().map_or_default(|m| m.wips.len());
 	let [left, top] = app.ui.node(scroller).scroll;
-	let z = app.ui.current_zoom(scroller);
+	let x = app.ui.zoom_of(scroller).local(-left);
 	app.ui
 		.style(track)
 		.set(P::Transform, TransformFn::translate_x(-left / z));
@@ -1709,8 +1709,8 @@ fn grip_down(app: &mut Tern, id: u64, ev: &mut Event, col: Col) {
 		return;
 	};
 	// Widths are px at the graph's zoom; the pointer moves in window px.
-	let z = app.ui.current_zoom(cell);
-	let w0 = (app.ui.rect(cell).w / z).round();
+	let z = app.ui.zoom_of(cell);
+	let w0 = z.local(app.ui.rect(cell).w).round();
 	let Some(g) = graph_mut(&mut app.stage, id) else {
 		return;
 	};
@@ -1727,7 +1727,7 @@ fn grip_move(app: &mut Tern, id: u64, ev: &Event) {
 	let Some(r) = graph(&app.stage, id).and_then(|g| g.resize) else {
 		return;
 	};
-	let w = (r.w0 + (ev.x - r.x0) / r.z).round();
+	let w = (r.w0 + r.z.local(ev.x - r.x0)).round();
 	let s = &mut app.session.settings.git;
 	match r.col {
 		Col::Refs => s.ref_column_width = w.max(REFS_MIN),

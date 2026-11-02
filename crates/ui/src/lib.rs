@@ -114,7 +114,7 @@ pub use extents::{Extents, Slice};
 pub use font_metrics::ResolvedFont;
 #[cfg(feature = "inspect")]
 pub use frame::WorkTrace;
-pub use frame::{FlushTimes, Preferences, finish_layout};
+pub use frame::{FlushTimes, Preferences, Zoom, finish_layout};
 pub use host::{
 	HostCaps, HostConfig, HostPrefs, HostRequest, InputTuning, ScrollbarPolicy, SelectionHandles,
 	SwipeTuning,

@@ -101,11 +101,11 @@ fn place(app: &mut Tern, pop: NodeId, row: NodeId, x: f32) {
 	};
 	app.ui.toggle_class(pop, "above", top < anchor.y);
 	// Window px, in the card's zoomed px (`--tn-zoom`).
-	let z = app.ui.current_zoom(pop);
+	let z = app.ui.zoom_of(pop);
 	app.ui
 		.style(pop)
-		.set(P::Left, left / z)
-		.set(P::Top, top / z);
+		.set(P::Left, z.local(left))
+		.set(P::Top, z.local(top));
 }
 
 /// A ref label's icon and tint class.

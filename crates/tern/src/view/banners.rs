@@ -497,8 +497,8 @@ fn fly(app: &mut Tern, slot: NodeId) {
 	};
 	let ((fx, fy), (tx, ty)) = (center(app.ui.rect(card)), center(bell));
 	// The card's px are at its zoom.
-	let zoom = f64::from(app.ui.current_zoom(card));
-	let (dx, dy) = ((tx - fx) / zoom, (ty - fy) / zoom);
+	let zoom = app.ui.zoom_of(card);
+	let (dx, dy) = (zoom.local_f64(tx - fx), zoom.local_f64(ty - fy));
 	let at =
 		|t: f64, scale: f64| format!("translate({:.2}px,{:.2}px) scale({scale})", dx * t, dy * t);
 	let keys = frames([
@@ -537,8 +537,8 @@ fn place(app: &mut Tern) {
 	match below {
 		Some(y) => {
 			// The stack's px are at its zoom.
-			let zoom = app.ui.current_zoom(stack);
-			app.ui.style(stack).set(P::Top, (y + GAP) / zoom);
+			let top = app.ui.zoom_of(stack).local(y + GAP);
+			app.ui.style(stack).set(P::Top, top);
 		},
 		None => {
 			app.ui.style(stack).clear(P::Top);

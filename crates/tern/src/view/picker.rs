@@ -1141,12 +1141,12 @@ fn place_over(app: &mut Tern, pane: u64) -> bool {
 /// font size, so the corner is written over its zoom.
 fn place(app: &mut Tern, left: f32, top: f32) {
 	let card = app.picker.card;
-	let zoom = app.ui.current_zoom(card);
+	let zoom = app.ui.zoom_of(card);
 	app.ui.set_style(
 		card,
 		InlineStyle::new()
-			.with(P::Left, left / zoom)
-			.with(P::Top, top / zoom)
+			.with(P::Left, zoom.local(left))
+			.with(P::Top, zoom.local(top))
 			.with(P::Transform, Vec::<TransformFn>::new()),
 	);
 }

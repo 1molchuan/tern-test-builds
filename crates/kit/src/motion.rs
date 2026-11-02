@@ -251,13 +251,9 @@ pub fn flip<A: 'static>(
 ///
 /// Measures every `(key, node)` that `nodes` lists, runs `change`, then has
 /// each node `nodes` lists afterwards whose key it listed before travel from
-/// its old place into its new one ([`flip`] on `timing`, no fade); a box laid
-/// out at no height (hidden) before or after stays put. Keys follow a node
-/// rebuilt or moved under another parent. The places are `container`'s own
-/// px (window px over its [`current_zoom`](stencil_ui::Document::current_zoom)
-/// after `change`), as the nodes' transforms measure. Under reduced motion
-/// (or once `change` removed `container`) only `change` runs. Returns what
-/// `change` returns.
+/// its old place into its new one ([`flip`] on `timing`, no fade). Under
+/// reduced motion (or once `change` removed `container`) only `change`
+/// runs. Returns what `change` returns.
 pub fn flip_children<A, K, I, R>(
 	app: &mut A,
 	container: NodeId,
@@ -270,19 +266,75 @@ where
 	K: Eq + Hash,
 	I: IntoIterator<Item = (K, NodeId)>,
 {
-	if app.ui().reduced_motion {
-		return change(app);
+	flip_keyed(
+		app,
+		FlipSpace::Container { node: container, stay_hidden: true },
+		nodes,
+		|app, _| change(app),
+		FlipMotion::Eased(timing),
+		|_, _| {},
+	)
+}
+
+/// Where [`flip_keyed`] measures its nodes: the px their transforms move
+/// them in.
+pub enum FlipSpace<'a, A> {
+	/// `node`'s own px: window px ([`Ui::rect`]) over its
+	/// [`current_zoom`](stencil_ui::Document::current_zoom) after the change
+	/// (the places `change` sees are the window px). Nothing travels once the
+	/// change removed `node`; with `stay_hidden`, a box laid out at no height
+	/// (hidden) before or after stays put.
+	Container {
+		/// The nodes' container.
+		node:        NodeId,
+		/// Whether a box hidden before or after stays put.
+		stay_hidden: bool,
+	},
+	/// What `measure` returns for a node, before the change and after, as
+	/// is: say a scrolling strip's content coordinates with a drag's shift
+	/// in. Every node whose key was listed before travels.
+	Measured(&'a mut dyn FnMut(&mut A, NodeId) -> Rect),
+}
+
+/// How a FLIP's nodes travel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FlipMotion {
+	/// On an eased curve ([`flip`], no fade).
+	Eased(Timing),
+	/// On a spring, stiffness and damping, filling as given ([`flip_spring`]).
+	Spring((f64, f64), Fill),
+}
+
+impl FlipMotion {
+	/// Has `node`, laid out at `to`, travel from `from` on `transform`
+	/// alone: the animation and how long it plays (ms). `None` when it didn't
+	/// move, or under reduced motion.
+	pub fn play<A: 'static>(
+		self,
+		ui: &mut Ui<A>,
+		node: NodeId,
+		from: Rect,
+		to: Rect,
+	) -> Option<(AnimId, f64)> {
+		match self {
+			Self::Eased(t) => flip(ui, node, from, to, 1.0, t).map(|anim| (anim, t.duration)),
+			Self::Spring(spring, fill) => flip_spring(ui, node, from, to, spring, fill),
+		}
 	}
 	let before: HashMap<K, Rect> = nodes(app)
 		.into_iter()
 		.map(|(key, node)| (key, app.ui().rect(node)))
 		.collect();
-	let out = change(app);
-	if !app.ui().contains(container) {
-		return out;
-	}
-	let z = app.ui().current_zoom(container);
-	let local = |r: Rect| Rect { x: r.x / z, y: r.y / z, w: r.w / z, h: r.h / z };
+	let out = change(app, &before);
+	let zoom = match container {
+		Some(c) if !app.ui().contains(c) => return out,
+		Some(c) => Some(app.ui().current_zoom(c)),
+		None => None,
+	};
+	let local = |r: Rect| match zoom {
+		Some(z) => Rect { x: r.x / z, y: r.y / z, w: r.w / z, h: r.h / z },
+		None => r,
+	};
 	for (key, node) in nodes(app) {
 		let Some(&from) = before.get(&key) else {
 			continue;

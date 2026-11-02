@@ -533,7 +533,8 @@ fn list_key(app: &mut Tern, sheet: Sheet, ev: &mut Event) {
 		}
 	};
 	let scroll = sheet.lists(app).map_or(ev.current, |l| l.scroll);
-	let page = ((app.ui.rect(scroll).h / (ROW * app.ui.current_zoom(ev.current))) as usize)
+	let height = app.ui.rect(scroll).h;
+	let page = ((height / app.ui.zoom_of(ev.current).window(ROW)) as usize)
 		.saturating_sub(1)
 		.max(1);
 	let moved = match ev.key {

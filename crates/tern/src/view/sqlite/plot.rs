@@ -783,9 +783,9 @@ const fn type_code(ty: ColumnType) -> &'static str {
 /// these px and the `<svg>`'s `viewBox` maps them onto the box, so its
 /// ticks, titles and marks scale with the sheet.
 fn chart_size(ui: &mut Ui<Tern>, chart: NodeId) -> [f32; 2] {
-	let stencil_ui::gfx::Size { w, h } = ui.box_size(chart);
-	let z = ui.current_zoom(chart);
-	[w / z, h / z]
+	let size = ui.box_size(chart);
+	let stencil_ui::gfx::Size { w, h } = ui.zoom_of(chart).local_size(size);
+	[w, h]
 }
 
 /// Lays the chart out and puts it in the `<svg>` when anything it shows
@@ -1363,8 +1363,8 @@ pub fn follow_selection(app: &mut Tern, id: u64, rows: Span<usize>) {
 fn local(app: &mut Tern, id: u64, ev: &Event) -> Option<[f32; 2]> {
 	let chart = app.stage.sqlite(id)?.plot.chart;
 	let r = app.ui.rect(chart);
-	let z = app.ui.current_zoom(chart);
-	Some([(ev.x - r.x) / z, (ev.y - r.y) / z])
+	let z = app.ui.zoom_of(chart);
+	Some([z.local(ev.x - r.x), z.local(ev.y - r.y)])
 }
 
 /// Press on the chart: a drag starts (⇧: a span to select).

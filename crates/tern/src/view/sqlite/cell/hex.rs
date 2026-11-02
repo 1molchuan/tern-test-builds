@@ -312,8 +312,8 @@ impl HexEditor {
 	/// The scroller's scroll top and height in the view's px (window px
 	/// over its zoom: the sheet follows the font size).
 	fn viewport(&self, ui: &mut Ui<Tern>) -> [f32; 2] {
-		let z = ui.current_zoom(self.scroller);
-		[ui.node(self.scroller).scroll[1] / z, ui.box_size(self.scroller).h / z]
+		let z = ui.zoom_of(self.scroller);
+		[z.local(ui.node(self.scroller).scroll[1]), z.local(ui.box_size(self.scroller).h)]
 	}
 
 	/// Scrolls so the caret's row shows.
@@ -329,8 +329,8 @@ impl HexEditor {
 			top
 		};
 		if (new - top).abs() > 0.5 {
-			let z = ui.current_zoom(self.scroller);
-			ui.set_scroll(self.scroller, 0.0, new * z);
+			let top = ui.zoom_of(self.scroller).window(new);
+			ui.set_scroll(self.scroller, 0.0, top);
 		}
 	}
 

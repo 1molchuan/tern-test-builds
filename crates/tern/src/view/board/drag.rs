@@ -130,20 +130,20 @@ fn lift(app: &mut Tern, id: u64) {
 	};
 	let _span = tracing::debug_span!("board_drag", id).entered();
 	let r = ui.rect(drag.node);
-	let z = ui.current_zoom(view.root);
+	let z = ui.zoom_of(view.root);
 	drag.grab = (drag.press.0 - r.x, drag.press.1 - r.y);
 	drag.lifted = true;
 	ui.deny_click();
 	let slot = ui.create(Tag::Div);
 	ui.add_class(slot, "bd-slot");
-	ui.style(slot).set(Property::Height, r.h / z);
+	ui.style(slot).set(Property::Height, z.local(r.h));
 	if let Some(parent) = ui.parent(drag.node) {
 		ui.insert_before(parent, slot, Some(drag.node));
 	}
 	drag.slot = Some(slot);
 	ui.append(view.ghosts, drag.node);
 	ui.add_class(drag.node, "lifted");
-	ui.style(drag.node).set(Property::Width, r.w / z);
+	ui.style(drag.node).set(Property::Width, z.local(r.w));
 	ui.add_class(view.root, "dragging");
 }
 
@@ -158,9 +158,9 @@ fn place(app: &mut Tern, id: u64) {
 		return;
 	};
 	let frame = ui.rect(view.root);
-	let z = ui.current_zoom(view.root);
-	let x = (drag.pointer.0 - drag.grab.0 - frame.x) / z;
-	let y = (drag.pointer.1 - drag.grab.1 - frame.y) / z;
+	let z = ui.zoom_of(view.root);
+	let x = z.local(drag.pointer.0 - drag.grab.0 - frame.x);
+	let y = z.local(drag.pointer.1 - drag.grab.1 - frame.y);
 	ui.style(drag.node)
 		.set(Property::Transform, TransformFn::translate(x, y));
 	if target == drag.target {
@@ -233,9 +233,9 @@ fn edge_scroll(app: &mut Tern, id: u64) {
 	let Some(drag) = view.drag.as_ref() else {
 		return;
 	};
-	let z = ui.current_zoom(view.root);
+	let z = ui.zoom_of(view.root);
 	let speed = |at: f32, lo: f32, hi: f32| {
-		let (near, far) = ((at - lo) / z, (hi - at) / z);
+		let (near, far) = (z.local(at - lo), z.local(hi - at));
 		if near < EDGE {
 			-SCROLL_MAX * ((EDGE - near) / EDGE).min(1.0)
 		} else if far < EDGE {

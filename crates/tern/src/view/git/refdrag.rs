@@ -162,11 +162,11 @@ fn drag_move(app: &mut Tern, ev: &mut Event) {
 	};
 	if let Some(ghost) = drag.ghost {
 		// Window px, in the ghost's zoomed px (`--tn-zoom`).
-		let z = app.ui.current_zoom(ghost);
+		let z = app.ui.zoom_of(ghost);
 		app.ui
 			.style(ghost)
-			.set(P::Left, (ev.x + 12.0) / z)
-			.set(P::Top, (ev.y + 10.0) / z);
+			.set(P::Left, z.local(ev.x + 12.0))
+			.set(P::Top, z.local(ev.y + 10.0));
 	}
 	let over = target_at(app, &drag.origin, ev.x, ev.y)
 		.filter(|(_, t)| *t != drag.source)

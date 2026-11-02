@@ -111,18 +111,19 @@ impl CaretList {
 		}
 		// Window px, in the popover's own px: it follows the font size
 		// (complete.css).
-		let z = ui.current_zoom(r.root);
+		let z = ui.zoom_of(r.root);
 		let (vw, vh) = (ui.viewport.w, ui.viewport.h);
-		let left = caret.x.min(WIDTH.mul_add(-z, vw)).max(8.0) / z;
+		// The sheet's px fused into window-px sums (`mul_add`): the raw factor.
+		let left = z.local(caret.x.min(WIDTH.mul_add(-z.factor(), vw)).max(8.0));
 		let below = caret.y + caret.h + GAP;
-		let style = if HEIGHT.mul_add(z, below) > vh && caret.y > HEIGHT * z {
+		let style = if HEIGHT.mul_add(z.factor(), below) > vh && caret.y > z.window(HEIGHT) {
 			InlineStyle::new()
 				.with(P::Left, left)
-				.with(P::Bottom, (vh - caret.y + GAP) / z)
+				.with(P::Bottom, z.local(vh - caret.y + GAP))
 		} else {
 			InlineStyle::new()
 				.with(P::Left, left)
-				.with(P::Top, below / z)
+				.with(P::Top, z.local(below))
 		};
 		ui.set_style(r.root, style);
 		Self { root: r.root, doc: r.doc, rows: nodes, sel: 0 }

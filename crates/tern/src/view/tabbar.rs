@@ -1374,17 +1374,11 @@ pub fn fit(app: &mut Tern) {
 /// where a drag that just dropped left it ([`tabdrag::shift`]).
 fn placed(app: &mut Tern, rows: &[TabRow]) -> Vec<(u64, Rect)> {
 	let host = app.tabbar.tabs;
-	let zoom = app.ui.current_zoom(host);
-	rows
-		.iter()
-		.zip(&app.tabbar.items)
-		.map(|(row, item)| {
-			let [x, y] = app.ui.offset_in(item.root, host);
-			let stencil_ui::gfx::Size { w, h } = app.ui.box_size(item.root);
-			let [dx, dy] = tabdrag::shift(app, item.root);
-			(row.id, Rect::new(x / zoom + dx, y / zoom + dy, w / zoom, h / zoom))
-		})
-		.collect()
+	let zoom = app.ui.zoom_of(host);
+	let [x, y] = app.ui.offset_in(root, host);
+	let stencil_ui::gfx::Size { w, h } = zoom.local_size(app.ui.box_size(root));
+	let [dx, dy] = tabdrag::shift(app, root);
+	Rect::new(zoom.local(x) + dx, zoom.local(y) + dy, w, h)
 }
 
 /// The shape of the active tab's floating fill (the pill that glides).

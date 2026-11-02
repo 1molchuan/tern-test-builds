@@ -31,7 +31,7 @@
 
 use stencil_kit::motion::{Frame, spring_animate, translate};
 use stencil_ui::{
-	Event, EventKind, NodeId, PointerButton, Ui,
+	Event, EventKind, NodeId, PointerButton, Ui, Zoom,
 	anim::{AnimId, Fill},
 	css::{Property, TransformFn},
 };
@@ -93,7 +93,7 @@ struct Press {
 	vertical: bool,
 	/// The list's zoom (the frame's, `layouts.css`): slots and shifts are
 	/// in its px, the pointer's travel is divided by it.
-	zoom:     f32,
+	zoom:     Zoom,
 	/// Past the threshold: the tab follows the pointer.
 	lifted:   bool,
 	/// The session's tabs in the list (a session's drag: its host's
@@ -178,7 +178,7 @@ fn start(app: &mut Tern, list: List, what: What, id: u64, space: u64, ev: &Event
 	let vertical = list == List::Vertical || super::shell::layout(app) == Some(Layout::Rail);
 	let host = host(app, list);
 	app.ui.set_pointer_capture(host);
-	let zoom = app.ui.current_zoom(host);
+	let zoom = app.ui.zoom_of(host);
 	app.tab_drag.press = Some(Press {
 		list,
 		what,
@@ -312,8 +312,8 @@ fn place(app: &mut Tern) {
 				Slot {
 					id,
 					node,
-					start: app.ui.offset_in(node, host)[axis] / p.zoom,
-					size: len / p.zoom,
+					start: p.zoom.local(app.ui.offset_in(node, host)[axis]),
+					size: p.zoom.local(len),
 					shift: 0.0,
 				}
 			})
@@ -326,7 +326,7 @@ fn place(app: &mut Tern) {
 		app.ui.add_class(p.slots[from].node, "lifted");
 	}
 	let along = usize::from(p.vertical);
-	let travel = (p.at[along] - p.start[along]) / p.zoom;
+	let travel = p.zoom.local(p.at[along] - p.start[along]);
 	let (from, held) = (p.from, p.slots[p.from]);
 	let (first, last) = (p.slots[0], p.slots[p.slots.len() - 1]);
 	let offset = travel.clamp(

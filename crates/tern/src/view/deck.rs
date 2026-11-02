@@ -376,8 +376,8 @@ struct Due {
 	/// The face's box (window px).
 	size:   [f32; 2],
 	/// The face's zoom
-	/// ([`Document::current_zoom`](stencil_ui::Document::current_zoom)).
-	zoom:   f32,
+	/// ([`Document::zoom_of`](stencil_ui::Document::zoom_of)).
+	zoom:   stencil_ui::Zoom,
 	/// The glyph's size (em of the face's).
 	scale:  f32,
 	/// The glyph's offset from where it lays out (the face's px).
@@ -392,32 +392,34 @@ struct Due {
 /// at another. Whatever its font draws (a Nerd Fonts glyph small or large in
 /// its cell, an emoji with a margin), its ink's longer side spans
 /// [`FACE_INK`] of the face, centered on it. Reads the frame's layout, and
-/// lays it out twice more when some face needs a fit: run it from a
-/// post-layout pass (`Doc::fit`), once for all of a view's hosts.
-pub fn fit_faces(ui: &mut Ui<Tern>, parents: impl IntoIterator<Item = NodeId>) {
-	let mut due = Vec::new();
-	for parent in parents {
-		for i in 0..ui.children(parent).len() {
-			let node = ui.children(parent)[i];
-			if !ui.has_class(node, "g") {
-				continue;
-			}
-			let Some(&glyph) = ui.children(node).first() else {
-				continue;
-			};
-			let zoom = ui.current_zoom(node);
-			let fitted = matches!(
-				ui.attr(node, "data-fit"),
-				Some(&AttrValue::Num(at)) if at == f64::from(zoom)
-			);
-			let size = ui.box_size(node);
-			let size = [size.w, size.h];
-			// Laid out at no size (a hidden strip): fitted once it shows.
-			if fitted || size[0] <= 0.0 || size[1] <= 0.0 {
-				continue;
-			}
-			due.push(Due { node, glyph, size, zoom, scale: 1.0, offset: [0.0; 2] });
+/// lays it out twice more when some face needs a fit: the window's
+/// post-layout pass (`Doc::fit`) runs it every frame, once for every queued
+/// face (nothing to do while none is).
+pub fn fit_faces(app: &mut Tern) {
+	let Tern { ui, faces, .. } = app;
+	if faces.due.is_empty() {
+		return;
+	}
+	let mut due: Vec<Due> = Vec::new();
+	for node in faces.due.drain(..) {
+		if !ui.contains(node) || due.iter().any(|d| d.node == node) {
+			continue;
 		}
+		let Some(&glyph) = ui.children(node).first() else {
+			continue;
+		};
+		let zoom = ui.zoom_of(node);
+		let fitted = matches!(
+			ui.attr(node, "data-fit"),
+			Some(&AttrValue::Num(at)) if at == f64::from(zoom.factor())
+		);
+		let size = ui.box_size(node);
+		let size = [size.w, size.h];
+		// Laid out at no size (a hidden strip): fitted once it shows.
+		if fitted || size[0] <= 0.0 || size[1] <= 0.0 {
+			continue;
+		}
+		due.push(Due { node, glyph, size, zoom, scale: 1.0, offset: [0.0; 2] });
 	}
 	if due.is_empty() {
 		return;
@@ -454,7 +456,10 @@ pub fn fit_faces(ui: &mut Ui<Tern>, parents: impl IntoIterator<Item = NodeId>) {
 			return false;
 		};
 		let [w, h] = d.size;
-		d.offset = [((w - ink.w) / 2.0 - ink.x) / d.zoom, ((h - ink.h) / 2.0 - ink.y) / d.zoom];
+		d.offset = [
+			d.zoom.local((w - ink.w) / 2.0 - ink.x),
+			d.zoom.local((h - ink.h) / 2.0 - ink.y),
+		];
 		true
 	});
 	for d in &due {

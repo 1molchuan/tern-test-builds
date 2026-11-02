@@ -839,10 +839,10 @@ impl Document {
 	}
 
 	/// [`Self::set_uniform_items`] with `stride` in `container`'s CSS px (a
-	/// sheet's row height), times its [`Self::current_zoom`] in window px.
+	/// sheet's row height), in window px at its [`Self::zoom_of`].
 	pub fn set_uniform_items_css(&mut self, container: NodeId, len: usize, stride: f32) {
-		let zoom = self.current_zoom(container);
-		self.set_uniform_items(container, len, stride * zoom);
+		let stride = self.zoom_of(container).window(stride);
+		self.set_uniform_items(container, len, stride);
 	}
 
 	/// Sets how many consecutive children make one item of `container` (a
