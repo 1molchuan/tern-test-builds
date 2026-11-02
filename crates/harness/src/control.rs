@@ -25,7 +25,7 @@
 //! command means what it says where it was typed, wherever the app runs.
 //!
 //! A control source is a way lines reach a window besides its endpoint
-//! (Tern's `tern ctl` in one of its panes, relayed by its daemon to the
+//! (e.g. `<app> ctl` in a terminal app's pane, relayed by its daemon to the
 //! window showing the pane): `ctl` sends along its [`Source::route`], and
 //! the window's document hands the receiving end to its window as it
 //! attaches ([`add_source`]).
@@ -276,7 +276,7 @@ pub struct Request {
 }
 
 /// A way control lines reach an app's windows besides their endpoint
-/// (Tern's `tern ctl` in one of its panes, relayed by its daemon to the
+/// (e.g. `<app> ctl` in a terminal app's pane, relayed by its daemon to the
 /// window showing the pane), declared by the app
 /// ([`Harness::CONTROL_SOURCES`](crate::Harness::CONTROL_SOURCES)).
 #[derive(Clone, Copy, Debug)]
@@ -291,7 +291,7 @@ pub struct Source {
 }
 
 /// Hands the lines `requests` brings to the window attaching now, from a
-/// [`Doc::attached`](stencil_window::Doc::attached) hook (Tern's relayed `tern
+/// [`Doc::attached`](stencil_window::Doc::attached) hook (e.g. relayed `<app>
 /// ctl` lines): the window runs each as an endpoint client's line, on itself
 /// whatever `target` names, and sends the reply on the request's channel.
 /// It takes the lines when it wakes, so the sender wakes the window after
@@ -540,7 +540,7 @@ pub enum Control {
 	State,
 	/// `stats`: clocks, frames, document size, pointer, the resolved
 	/// `cursor` (the CSS keyword the host is asked to show, or
-	/// `rotate(<degrees>deg)` for a turned rotate cursor), what keeps
+	/// `custom(<id>, <angle>deg)` for a registered custom cursor), what keeps
 	/// frames coming, the drag out of the window in progress (`drag`,
 	/// [`drag_json`]) and what the extensions add
 	/// ([`Extension::stats`](stencil_window::Extension::stats):

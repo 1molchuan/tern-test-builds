@@ -1,5 +1,5 @@
 //! The editor's key table (the house convention: one documented table per
-//! app; Tern's `keys.rs` points here for file blocks).
+//! app; hosts' keymaps point here for file views).
 //!
 //! Most text keys come from the platform's text system as editing commands
 //! (macOS `doCommandBySelector:`, so custom `DefaultKeyBinding.dict`
@@ -24,8 +24,8 @@
 //! | ⌃⌥← / ⌃⌥→ (⇧ extends) | previous subword start / next subword end (camelCase humps, acronyms, digits, `snake_case` and `kebab-case` parts) | — |
 //! | ⌃⌥⌫ / ⌃⌥⌦ | delete to the previous subword start / next subword end | — |
 //! | ⌃⇧→ / ⌃⇧← | expand selection (subword, word, string contents, string, bracket contents, brackets, outward, whole lines, document) / shrink it back to the previous one | — |
-//! | ⌘L | select the carets' whole lines, line breaks included (again: one more line; code views take it from Tern's location field) | — |
-//! | ⌃J (Tern on PCs: Ctrl+J) | join each selection's lines (a caret's line with the next): each line break and the blanks around it become one space (none before `)` `]` `}` or a blank line); the carets go to the last join | — |
+//! | ⌘L | select the carets' whole lines, line breaks included (again: one more line; code views take it from the host's location field) | — |
+//! | ⌃J (hosts on PCs: Ctrl+J) | join each selection's lines (a caret's line with the next): each line break and the blanks around it become one space (none before `)` `]` `}` or a blank line); the carets go to the last join | — |
 //! | ⌘D | select the word, then add the next occurrence | — |
 //! | ⌥⌘D | skip to the next occurrence | — |
 //! | ⇧⌘L | select every occurrence | — |
@@ -53,7 +53,7 @@
 //! | Home / End | smart line start (first non-blank, then column 0) / line end (PCs: ⌃ the document's ends) | row start / end (PCs) |
 //!
 //! Rendered Markdown takes find's chords (⌘F, ⌘G / ⇧⌘G, Use Selection for
-//! Find) too, searching the text it draws (stencil-editor's `markdown::keys`).
+//! Find) too, searching the text it draws (the Markdown view's keys).
 //!
 //! Pointer: click places the caret, drag selects characters, double-click
 //! and drag words, triple-click lines, four clicks everything; ⇧-click

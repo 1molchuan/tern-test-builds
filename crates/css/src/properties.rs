@@ -31,7 +31,7 @@ pub enum Invalidation {
 	Layout,
 }
 
-/// A CSS property: a built-in longhand, a longhand registered at boot
+/// A CSS property: a built-in longhand, a longhand registered at run time
 /// ([`crate::register_property`]), a built-in shorthand (only stored
 /// unexpanded while it contains `var()`), or `Custom` for `--*`.
 ///
@@ -292,8 +292,8 @@ impl Property {
 			.then(|| &crate::registry::entry(self).syntax)
 	}
 
-	/// Every longhand, built-in then registered, in id order. Freezes the
-	/// property table ([`crate::register_property`] panics from then on).
+	/// Every longhand, built-in then registered so far, in id order; one
+	/// atomic load ([`crate::register_property`] may add more later).
 	#[must_use]
 	pub fn all_longhands() -> &'static [Self] {
 		crate::registry::all_longhands()

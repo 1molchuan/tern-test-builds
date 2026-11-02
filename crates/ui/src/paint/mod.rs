@@ -115,11 +115,12 @@ impl WindowCorners {
 impl Document {
 	/// Rounds the viewport's corners (`None`: square, the default): every
 	/// scene then starts with the rounded viewport filled with
-	/// [`WindowCorners::fill`] and clips everything to it, screen transitions
-	/// ([`crate::effect`]) included, so the renderer clears the corners
-	/// outside it to transparent. Screenshots ([`crate::screenshot`]) keep
-	/// their own framing: the corners come out in the page's canvas color.
-	/// Takes effect with the next [`Document::scene`].
+	/// [`WindowCorners::fill`] and clips everything to it (extensions drawing
+	/// over the whole frame, like screen transitions, clip to
+	/// [`Document::window_corners`] themselves), so the renderer clears the
+	/// corners outside it to transparent. Screenshots ([`crate::screenshot`])
+	/// keep their own framing: the corners come out in the page's canvas
+	/// color. Takes effect with the next [`Document::scene`].
 	pub fn set_window_corners(&mut self, corners: Option<WindowCorners>) {
 		let corners = corners.filter(|c| c.radius > 0.0);
 		if self.paint.corners != corners {

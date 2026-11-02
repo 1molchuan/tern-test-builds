@@ -20,8 +20,8 @@
 
 use super::cells::{Clusters, advance, is_blank};
 
-/// Where soft wrap may break a line (Scintilla's `SC_WRAP_*`, DB4S's
-/// `editor/wrap_lines`).
+/// Where soft wrap may break a line (Scintilla's `SC_WRAP_*`, DB Browser for
+/// SQLite's `editor/wrap_lines`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum WrapMode {
 	/// No soft wrap.

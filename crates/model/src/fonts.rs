@@ -9,7 +9,7 @@
 //! `FontStyle` families map onto the text stack's families: a named family
 //! as written, `SERIF`, `SANS` and `TYPEWRITER` as the generic `serif`,
 //! `sans-serif` and `monospace` (the platform's own where it has them, else
-//! the page's Geist and Ioskeley Mono). Each character takes the first
+//! the page faces the document aliases them to). Each character takes the first
 //! family that maps it, else the text stack's fallback cascade, as UI text
 //! does. Bold draws at weight 700, italic takes an italic face or slants an
 //! upright one. Among faces for the same characters the cascade picks by the

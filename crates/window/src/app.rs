@@ -143,7 +143,7 @@ pub trait App: Doc + Sized {
 	}
 
 	/// Rewrites the command line (without the program name) before parsing:
-	/// legacy spellings such as Reel's `SHOT_DIR`.
+	/// legacy spellings such as `SHOT_DIR`.
 	#[cfg(not(target_arch = "wasm32"))]
 	fn argv(args: Vec<String>) -> Vec<String> {
 		args

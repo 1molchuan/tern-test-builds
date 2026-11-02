@@ -29,8 +29,9 @@ struct Memo {
 }
 
 thread_local! {
-	/// Parsing is a pure function of the property and the text, so the memo
-	/// never goes stale: sheet, scheme and environment changes reach it as
+	/// Parsing is a pure function of the property, the text and the
+	/// registered longhands and functions, so the memo goes stale only when
+	/// those grow: sheet, scheme and environment changes reach it as
 	/// different text.
 	static MEMO: RefCell<Memo> = RefCell::default();
 }

@@ -132,7 +132,7 @@ impl<A: 'static> Ui<A> {
 		self.callbacks.shots.push(Box::new(then));
 	}
 
-	/// Whether any timer, finish, effect or screenshot callback is pending.
+	/// Whether any timer, finish, capture or screenshot callback is pending.
 	pub fn has_callbacks(&self) -> bool {
 		!self.callbacks.timers.is_empty()
 			|| !self.callbacks.finish.is_empty()

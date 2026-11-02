@@ -13,7 +13,7 @@ use crate::{Help, control, scenario::World};
 /// Resolves the app crate directory used by named scenarios and fixtures.
 ///
 /// `STENCIL_FIXTURE_ROOT` overrides the developer checkout root and should
-/// contain the app's `goldens` directory. For Tern, point it at `crates/tern`;
+/// contain the app's `goldens` directory. Point it at the app's crate;
 /// plugin fixtures remain at `../plugins/fixtures` relative to that root.
 /// Without it, a developer build finds its crate in the checkout at run time
 /// ([`SourceCrate`]). Prefer [`fixture_root!`](crate::fixture_root!), which
@@ -143,13 +143,13 @@ pub enum CommandError {
 	#[error("{0}")]
 	Failed(String),
 	/// The rest of the scenario does not apply (a precondition does not
-	/// hold, such as Reel's `select-chores` without a chores chapter): a
+	/// hold, such as a step that needs a chapter the document lacks): a
 	/// scenario file stops there without failing.
 	#[error("stopped: {0}")]
 	Stop(String),
 }
 
-/// A second document an app runs next to its main one (Reel's popup), for
+/// A second document an app runs next to its main one (e.g. a popup), for
 /// headless sessions; windows open their own and name them through
 /// [`DocWindow::named`](stencil_window::DocWindow::named).
 pub struct Companion {
@@ -173,7 +173,7 @@ pub trait Harness: App {
 	/// forms ([`Commands::of`](crate::commands::Commands::of)).
 	const HELP: Help = Help::NONE;
 	/// The ways control lines reach the app's windows besides their
-	/// endpoint (`#[app(control_sources = [SOURCE])]`; Tern's `tern ctl` in
+	/// endpoint (`#[app(control_sources = [SOURCE])]`; e.g. `<app> ctl` in
 	/// one of its panes): a bare `<app> ctl` sends along the first whose
 	/// route applies, else to the `serve` socket
 	/// ([`Endpoint::socket`](crate::control::Endpoint::socket)). None by

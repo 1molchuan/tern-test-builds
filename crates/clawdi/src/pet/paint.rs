@@ -3,8 +3,9 @@
 //! chrome drawn around it (port of `PetView`'s heat steam, purr hearts,
 //! sleep z's, jump sparkles and reaction badge).
 //!
-//! Each tick the pet computes a [`PaintFrame`]; the painters read it, and the
-//! pet marks their nodes for repaint only when it changed.
+//! Each tick the pet computes a [`CatPaint`] and a [`BadgePaint`], the
+//! painted contents of their nodes, and repaints a node only when its
+//! content changed.
 
 use std::{f32::consts::PI, sync::Arc};
 

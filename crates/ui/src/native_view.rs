@@ -122,8 +122,7 @@ pub struct NativeHole {
 	pub radius: [f32; 4],
 }
 
-/// A document's native view slots, holes and the per-document state of the
-/// extensions owning them.
+/// A document's native view slots and holes.
 #[derive(Default)]
 pub(crate) struct NativeViews {
 	/// The slots, in the order they were embedded.

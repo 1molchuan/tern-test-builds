@@ -60,45 +60,71 @@
 //!
 //! # Features
 //!
-//! Both on by default: `sources` builds the Sources panel and its Changes
+//! All on by default: `sources` builds the Sources panel and its Changes
 //! drawer (code views from `stencil-code`); `console-luau` builds the
-//! Console's Luau REPL (mlua), without which the Console shows the log only.
+//! Console's Luau REPL (mlua), without which the Console shows the log only;
+//! `webview` introspects the document's web views (`stencil-webview`: the
+//! Application panel's list, the Elements tree's badge and properties row).
 
-#![cfg(not(target_arch = "wasm32"))]
-
+#[cfg(not(target_arch = "wasm32"))]
 pub mod a11y;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod agent;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod animations;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod application;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod audits;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod console;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod device;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod edits;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod elements;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod extension;
 pub mod fps;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod layers;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod link;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod memory;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod node;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod overlay;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod perf;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod recorder;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod rendering;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod rows;
-#[cfg(feature = "sources")]
+#[cfg(all(feature = "sources", not(target_arch = "wasm32")))]
 pub mod sources;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod styles;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod target;
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) mod testing;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod view;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub use agent::{Core, Cx, Inspector, Level, Log};
+#[cfg(not(target_arch = "wasm32"))]
 pub use extension::{Devtools, NAME, toggle};
+#[cfg(not(target_arch = "wasm32"))]
 pub use link::{DrawerTab, Link, Model, Request, SideTab, Tab, View};
+#[cfg(not(target_arch = "wasm32"))]
 pub use target::FrameStats;
+#[cfg(not(target_arch = "wasm32"))]
 pub use view::{Effect, Front};
 
 /// The attribute marking the devtools' own DOM in the inspected document:

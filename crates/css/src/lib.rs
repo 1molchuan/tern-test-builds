@@ -1,7 +1,7 @@
 //! CSS subset: parser, typed values, selectors, keyframes, custom properties
 //! and interpolation for the retained UI.
 //!
-//! The subset is exactly what the Stencil page's stylesheet uses. Stylesheets
+//! The subset is exactly what the toolkit's stylesheets use. Stylesheets
 //! parse verbatim ([`parse_stylesheet`]), CSS Nesting included: nested style
 //! rules (`&`, relative selectors) and nested `@media` flatten into plain
 //! [`StyleRule`]s at parse time. Shorthands expand to longhands at

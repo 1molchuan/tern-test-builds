@@ -139,7 +139,7 @@ impl<A: 'static> MenuItem<A> {
 		Self { kind: Kind::Row { labeled: true }, ..Self::new(label) }.sub(controls)
 	}
 
-	/// A row of controls that say what they do themselves, such as Tern's
+	/// A row of controls that say what they do themselves, such as an app's
 	/// Send to cloud machine tiles: `<div class="mi-row bare" role="group"
 	/// aria-label=label><span class="sub">controls</span></div>`. `label`
 	/// names the row for assistive tech only; the controls take the row's

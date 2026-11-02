@@ -112,7 +112,9 @@ impl Seen {
 	}
 }
 
-/// Applies a style change `old` → `new` to the element's transitions.
+/// Applies a style change `old` → `new` to `node`'s transitions, recording
+/// the ones it completes or cancels in `motion`.
+#[allow(clippy::too_many_arguments, reason = "split borrows of the animation state")]
 pub fn update(
 	anim: &mut NodeAnim,
 	counter: &mut u64,

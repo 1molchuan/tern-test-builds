@@ -14,7 +14,8 @@
 //! the host popover and the Add remote host dialog ([`hosts`]), the shell's
 //! Tab completions under the cursor ([`complete`]), a file block's
 //! breadcrumb picker ([`crumbs`]), a program's image shown
-//! large ([`lightbox`]), and the FPS meter ([`fps`]). Tabs lie along the top or
+//! large ([`lightbox`]); the FPS meter is the devtools'
+//! (`stencil_devtools::fps`). Tabs lie along the top or
 //! down the side ([`vtabs`], ⇧⌘S), each with its Deck icon ([`deck`]), and are
 //! dragged to new places in either list ([`tabdrag`]); panes
 //! are dragged onto each other or onto tabs ([`panedrag`]); the status line
@@ -450,7 +451,8 @@ pub struct Tern {
 	pub asks:           ask::Asks,
 	/// Closing the window was confirmed ([`guard`]): the next sync closes it.
 	pub close_window:   bool,
-	/// The open question whether to replace a stale daemon ([`daemon::ask`]).
+	/// The question whether to replace a stale daemon is open
+	/// ([`daemon::ask`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub daemon_asking:  bool,
 	/// The outdated daemon was upgraded or its restart offered

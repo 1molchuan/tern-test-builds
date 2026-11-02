@@ -243,7 +243,7 @@ const fn typed_key(c: char) -> Key {
 	if c == ' ' { Key::Space } else { Key::Char(c) }
 }
 
-/// `held` as this host's keyboard reports the keys (a PC's Ctrl is `meta`).
+/// `held` as this host's keyboard reports the keys (a PC's Ctrl is `primary`).
 fn modifiers(app: &Tern, held: Held) -> Modifiers {
 	let physical = Modifiers { secondary: held.ctrl, alt: held.alt, ..Modifiers::default() };
 	app.session.settings.keyboard().physical(physical)

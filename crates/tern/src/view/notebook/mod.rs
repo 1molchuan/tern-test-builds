@@ -111,8 +111,7 @@ const CODE_KEYS: u32 = 1 << 22;
 const FONT_RANGE: (u16, u16) = (9, 28);
 
 /// The window's side of every notebook block: the wake kernels report
-/// through, the outputs' image cache, the native dialogs waiting for
-/// answers and the cell clipboard.
+/// through, the outputs' image cache and the cell clipboard.
 #[derive(Default)]
 pub struct Notebooks {
 	/// The window's wake (`Doc::waker`).

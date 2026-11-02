@@ -8,7 +8,7 @@
 use crate::{Document, NodeId};
 
 /// How a node retains its subtree, set with [`Document::set_retention`] by
-/// apps keeping views alive (Tern's panes, terminal blocks, indicators).
+/// apps keeping views alive (panes, terminal blocks, indicators).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Retention {
 	/// How the subtree records its paint.

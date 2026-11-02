@@ -55,7 +55,7 @@ const SHAPE_SIZE: (u32, u32) = (1440, 900);
 /// Device pixels per CSS px.
 const SCALE: f32 = 2.0;
 
-/// stencil-app's `.tl-prev` rules (its `tiles.css`), which the tile previews
+/// An app's `.tl-prev` rules (its `tiles.css`), which the tile previews
 /// below borrow.
 const TILE_PREVIEW_CSS: &str = "
 .tl-prev{flex:1;min-height:0;margin:0 7px \

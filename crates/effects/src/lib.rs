@@ -5,8 +5,9 @@
 //! (`-stencil-shape: shape-union(…)`), analytic filters (`analytic-lens()`,
 //! `ripple()`, `variable-blur()`, `snapshot-warp()`, `dissolve()`,
 //! `color-matrix()`), CSS-described snapshot transitions and background
-//! extension, retained glyph motion (`-stencil-text-effect`), and the GPU
-//! passes behind them.
+//! extension, retained glyph motion (`-stencil-text-effect`), whole-screen
+//! transitions over a captured frame ([`screen`]), and the GPU passes behind
+//! them.
 //!
 //! Apps list the [`Effects`] plugin first in `#[app(plugins = [..])]`,
 //! which registers it before the first stylesheet parses or

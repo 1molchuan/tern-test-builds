@@ -212,7 +212,7 @@ pub trait Arg: FromStr<Err: fmt::Display> + fmt::Display {
 }
 
 /// Text: one token, or in a `{name...}` place the remaining tokens' text
-/// joined by spaces (`carly ask what is this` asks `what is this`).
+/// joined by spaces (`assistant ask what is this` asks `what is this`).
 impl Arg for String {
 	fn from_rest(tokens: &[Token]) -> Result<Self, String> {
 		let texts: Vec<&str> = tokens.iter().map(|t| t.text.as_str()).collect();

@@ -58,7 +58,9 @@ pub fn no_animations(style: &ComputedStyle) -> bool {
 /// start at `now` (endless ones on `policy`'s beat before it, as resumed
 /// ones continue: [`FramePolicy::beat`]), and dropped names are canceled.
 /// `delay` (ms), an ancestor's [`crate::Document::retime_subtree`] delay,
-/// replaces every entry of `animation-delay`.
+/// replaces every entry of `animation-delay`. Dropped running animations
+/// are recorded in `motion` as canceled on `node`.
+#[allow(clippy::too_many_arguments, reason = "split borrows of the animation state")]
 pub fn update<'k>(
 	anim: &mut NodeAnim,
 	counter: &mut u64,

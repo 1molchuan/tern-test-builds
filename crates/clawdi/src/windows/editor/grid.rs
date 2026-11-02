@@ -21,7 +21,8 @@ const DIMMED: f32 = 0.35;
 /// Cell hairline: gray at 35 %.
 const LINE: Rgba = Rgba::new(0.5, 0.5, 0.5, 0.35);
 
-/// What the grid shows: the part's cells, row by row.
+/// What the grid shows: the part's cells, row by row; the grid node's
+/// content.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GridLook {
 	/// Columns.

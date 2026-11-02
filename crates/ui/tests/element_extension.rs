@@ -1,5 +1,6 @@
 //! Element extensions through a real Document: restyle dispatch gated by the
-//! extension's value groups, tracking, removal, frame hooks and paint.
+//! extension's value groups, tracking, removal, frame hooks and paint, and
+//! registration after documents exist.
 //!
 //! The extension and property tables are process-wide and append-only, so
 //! each test registers extensions and longhands of its own.
@@ -39,8 +40,8 @@ fn number(style: &ComputedStyle, p: Property) -> f32 {
 	}
 }
 
-/// Records every hook call.
-#[derive(Default)]
+/// Records every hook call; interested in elements whose `property` is
+/// above 0.
 struct Probe {
 	property: Property,
 	changed:  Vec<NodeId>,

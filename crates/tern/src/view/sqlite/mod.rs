@@ -113,7 +113,7 @@ use crate::{
 const NARROW: f32 = 720.0;
 
 /// The window's side of every SQLite block: the wake new connections
-/// report through and the native dialogs waiting for answers.
+/// report through and how many native dialogs wait for answers.
 #[derive(Default)]
 pub struct Sqlite {
 	/// The window's wake (`Doc::waker`), for in-process engines (a

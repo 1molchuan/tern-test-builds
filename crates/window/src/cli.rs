@@ -21,8 +21,9 @@
 //!
 //! Before anything else the runtime sets the app's identity
 //! ([`App::identity`]), associations (its [`App::BUNDLE`]'s) and web view
-//! policy ([`App::WEB_VIEWS`]). The window takes `--open-url URL` and
-//! `--open-file PATH` (how registered links and files launch the app) out
+//! policy (`App::WEB_VIEWS`, the `webview` feature). The window takes
+//! `--open-url URL` and `--open-file PATH` (how registered links and files
+//! launch the app) out
 //! of the arguments and delivers them as `SystemEvent::OpenUrl` /
 //! `OpenFiles` once the document is attached.
 //! `register` / `unregister` register the associations for the current
@@ -247,7 +248,8 @@ fn describe(associations: &Associations, desktop: &DesktopEntry) -> String {
 }
 
 /// `register` / `unregister`: the app's URL schemes, file types, folder
-/// action and terminal role for the current user.
+/// action and terminal role for the current user. Without the
+/// `associations` feature an app with any fails.
 ///
 /// # Errors
 /// Arguments were given.

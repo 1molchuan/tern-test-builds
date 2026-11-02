@@ -571,10 +571,10 @@ impl CanvasView {
 		Self::edit(app, key, |e, m| e.paste(paste, at, m)).unwrap_or(false)
 	}
 
-	/// Pastes what `board` holds ([`read`]) into canvas `key` at view point
-	/// `at` (`None`: where [`Editor::paste`] puts it), or exactly where it
-	/// was copied when `in_place` or the paste came from ⇧⌘V on a canvas
-	/// mapping its own keys; whether anything landed.
+	/// Pastes what clipboard `board` holds ([`read`]) into canvas `key` at
+	/// view point `at` (`None`: where [`Editor::paste`] puts it), or exactly
+	/// where it was copied when `in_place` or the paste came from ⇧⌘V on a
+	/// canvas mapping its own keys; whether anything landed.
 	pub fn paste_board<A: CanvasHost>(
 		app: &mut A,
 		key: u64,

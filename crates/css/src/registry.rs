@@ -1,6 +1,6 @@
-//! Longhands registered at boot ([`register_property`]): typed properties
-//! apps and effect crates add next to the built-ins without patching this
-//! crate.
+//! Longhands registered at run time ([`register_property`]): typed
+//! properties apps, effect crates and plugins add next to the built-ins
+//! without patching this crate.
 //!
 //! Registered longhands take the ids after the built-in ones, so per-longhand
 //! tables and bitsets index them like built-ins. The table is append-only: a
@@ -137,7 +137,7 @@ fn ident(input: &mut Parser<'_>, names: &'static [&'static str]) -> PResult<&'st
 #[derive(Clone, Copy, Debug)]
 pub struct PropertyDesc {
 	/// The CSS name: lowercase, unique, not a custom property (`--*`); a
-	/// vendor prefix (`-tern-`, `-stencil-`) keeps it apart from standard
+	/// vendor prefix (`-myapp-`, `-stencil-`) keeps it apart from standard
 	/// names.
 	pub name:         &'static str,
 	/// The value grammar.
@@ -204,13 +204,12 @@ static IDS: [Property; Property::LONGHAND_CAPACITY] = {
 
 /// Registers a typed longhand, returning its id. Cascade, inheritance,
 /// `var()`, transitions, animations and computed values treat it like a
-/// built-in of the same syntax. Apps and effect crates call this at boot.
+/// built-in of the same syntax. Apps, effect crates and plugins call this
+/// at any time; sheets parsed and styles computed from then on see it.
 ///
 /// # Panics
-/// After the property table froze (the first stylesheet parse or computed
-/// style), on a name that is taken or malformed, on an unsupported
-/// [`Syntax`], on an initial value that does not parse, and when the id
-/// space is full.
+/// On a name that is taken or malformed, on an unsupported [`Syntax`], on
+/// an initial value that does not parse, and when the id space is full.
 pub fn register_property(desc: PropertyDesc) -> Property {
 	let PropertyDesc { name, syntax, initial, inherited, animatable, invalidation } = desc;
 	assert!(

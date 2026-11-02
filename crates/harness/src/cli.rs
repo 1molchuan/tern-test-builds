@@ -21,7 +21,7 @@
 //! `EP` is a Unix-domain socket path or a loopback TCP port (0: any free
 //! port, printed as `{"control":{"host":…,"port":…}}`); `serve` defaults
 //! to `/tmp/<app>.sock`, and so does `ctl` unless one of the app's control
-//! sources routes it elsewhere ([`Harness::CONTROL_SOURCES`]: Tern's, in one
+//! sources routes it elsewhere ([`Harness::CONTROL_SOURCES`]: e.g. in one
 //! of its panes, to the window showing it). Shots go to `target/shots/<app>`
 //! by default: `<out>/<scenario>/<shot>.png` plus `<shot>.layout.json`
 //! (`--flat`: straight into `<out>`; `--theme both` runs each scenario light,

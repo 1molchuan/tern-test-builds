@@ -17,8 +17,8 @@
 //! are counted as idle.
 //!
 //! Launches are timed too ([`launch_mark`]): `main` (the runtime's, or the
-//! app's own when it marks it first, as Tern's does) → app boot (an app may
-//! add its own marks inside it, e.g. Tern's `instance`, `settings`, `daemon`
+//! app's own when it marks it first, as an app may) → app boot (an app may
+//! add its own marks inside it, e.g. `instance`, `settings`, `daemon`
 //! handshake and `ui`) and, on the device thread meanwhile, `gpu` (the device
 //! ready) → `gpu_joined` (the window took the device: later than `gpu` only
 //! when boot won the race), with the platform's milestones in between

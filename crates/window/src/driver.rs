@@ -24,7 +24,7 @@ pub trait Driver {
 	/// The document.
 	fn document(&mut self) -> &mut Document;
 
-	/// The document's window title (`Tern`, `Reel — review`).
+	/// The document's window title (`Example`, `Example — review`).
 	fn title(&self) -> String;
 
 	/// The driver's clock in ms: a window's app time, a headless session's

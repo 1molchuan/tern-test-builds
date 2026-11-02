@@ -39,7 +39,7 @@
 //! Controls update in place, and a rebuild of the same page keeps the
 //! scroll position and puts focus back on the same row and control.
 //!
-//! Keys (omp's settings, natively). The page holds focus: Tab and ⇧Tab
+//! Keys (a settings page, natively). The page holds focus: Tab and ⇧Tab
 //! cycle through its controls and never leave it. The page tabs are one Tab
 //! stop whose arrows open the previous or next page. The document's stops —
 //! its rows, list items (`.pf-item`), search result headings and any other
@@ -172,7 +172,7 @@ pub enum Form {
 	/// document beside it, Done at the top right.
 	#[default]
 	Page,
-	/// A sheet docked beside the main surface, which stays live (Tern): a
+	/// A sheet docked beside the main surface, which stays live: a
 	/// header with the title, close and search, the pages as an icon tab
 	/// strip (`role=tablist`, each titled), a narrow document whose text
 	/// fields sit under their labels. The app places and sizes `.pf.sheet`;
@@ -1053,7 +1053,8 @@ fn page_key<A: PrefsApp>(app: &mut A, ev: &mut Event) {
 			Some(i) if !on_stop => land(ui, stops[i]),
 			_ => {
 				escape(app);
-				// A cleared search leaves focus in its field, as omp's does.
+				// A cleared search leaves focus in its field, as a web settings
+				// page does.
 				if searching {
 					focus_search(app);
 				}

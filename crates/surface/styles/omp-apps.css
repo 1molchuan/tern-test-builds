@@ -20,7 +20,7 @@
 }
 
 /* ---------- shared app controls */
-/* the kit mode segmented control (the theme's shell.css .mode-seg): a well with a raised thumb */
+/* the kit mode segmented control (kit's base.css .mode-seg): a well with a raised thumb */
 .sf-tabs[data-role='omp.app.seg'] {
 	flex: none;
 	align-self: center;

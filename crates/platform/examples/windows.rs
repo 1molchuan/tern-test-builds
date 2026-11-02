@@ -1,4 +1,4 @@
-//! Live smoke test for macOS multi-window hosting (Reel's shape): a
+//! Live smoke test for macOS multi-window hosting (a card plus popup): a
 //! frameless, floating 340x640 "card" over the Sidebar vibrancy material
 //! opens a hidden 680x700 "popup" over the HUD material from its `attached`
 //! and shows it inactive beside the card: to the right with a 10 pt gap, or

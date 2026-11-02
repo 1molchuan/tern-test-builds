@@ -1,5 +1,5 @@
 //! Sidebar navigation: collapsible groups (`.nav-group`) and rows
-//! (`.nav-row`), index.html L3558-3593.
+//! (`.nav-row`).
 
 use std::rc::Rc;
 

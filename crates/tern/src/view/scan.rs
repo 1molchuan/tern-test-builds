@@ -293,7 +293,6 @@ fn close(app: &mut Tern) {
 	if let Some((key, _)) = app.scan.image.take() {
 		app.ui.remove_image(key);
 	}
-	*app.scan.shown.borrow_mut() = None;
 	if let Some(nodes) = app.scan.nodes {
 		app.ui.update_painted(nodes.feed, |f: &mut Feed| f.0 = None);
 		app.ui.set_attr(nodes.root, "hidden", true);

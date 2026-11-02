@@ -4,7 +4,7 @@
 //!
 //! A sync does nothing while neither the board, the view's own state nor the
 //! block changed ([`Shown`]). Lanes and cards keep their nodes by id across
-//! syncs, so a moved card is the same node re-inserted, and [`flip`] glides
+//! syncs, so a moved card is the same node re-inserted, and [`glide`] glides
 //! it (and the cards making room) from where it was.
 
 use std::collections::HashMap;

@@ -1,7 +1,7 @@
 //! Element extensions: per-element feature modules that own CSS longhands
 //! and hook into restyling, frame ticks, animation seeks, paint, ink bounds
-//! and node removal, registered at boot ([`register_extension`]) instead of
-//! patched into the pipeline.
+//! and node removal, registered ([`register_extension`]) instead of patched
+//! into the pipeline.
 //!
 //! The cascade calls an extension for a restyled element only when one of
 //! its longhands differs from the undeclared style's, compared only where a
@@ -40,6 +40,7 @@
 //!     paints: Some(|style| style.get(*GLOW) != &Value::Number(0.0)),
 //!     transforms: None,
 //!     prepare: None,
+//!     finish: None,
 //!     create: |_| -> Box<dyn ElementExtension> { Box::new(Glow) },
 //! });
 //! ```
@@ -166,8 +167,9 @@ pub trait ElementExtension: Any {
 	fn removed(&mut self, _doc: &mut Document, _node: NodeId) {}
 
 	/// Appends to the scene [`Document::scene`] built, after its subtree
-	/// captures ([`crate::snapshot`]) and before the screen transition
-	/// ([`crate::effect`]); `scene` is out of the document meanwhile.
+	/// captures ([`crate::snapshot`]) and before the
+	/// [`ExtensionDesc::finish`] hooks; `scene` is out of the document
+	/// meanwhile.
 	fn end_scene(&mut self, _doc: &mut Document, _scene: &mut gfx::Scene) {}
 
 	/// Whether its effects currently reach past the boxes whose looks name
@@ -417,7 +419,8 @@ impl ElementExtension for Vacant {}
 
 /// A document's extension instances.
 pub(crate) struct Extensions {
-	/// Instances by id.
+	/// Instances by id: the extensions registered when the document was
+	/// created.
 	slots:      Box<[Box<dyn ElementExtension>]>,
 	/// Their rows.
 	table:      Box<[&'static Entry]>,
@@ -429,7 +432,7 @@ pub(crate) struct Extensions {
 }
 
 impl Extensions {
-	/// Instantiates every extension, freezing the table.
+	/// Instantiates every extension registered so far.
 	pub(crate) fn new() -> Self {
 		let table: Box<[&'static Entry]> = registered().collect();
 		let slots: Box<[Box<dyn ElementExtension>]> = table
@@ -765,7 +768,8 @@ impl Document {
 
 	/// Makes extension `id` track `node` outside a style change (state it
 	/// holds for the node by other means): it hears the node's style
-	/// changes and removal until it answers [`Interest::Ignore`].
+	/// changes and removal until it answers [`Interest::Ignore`]. Does
+	/// nothing for an extension registered after the document was created.
 	pub fn track_extension(&mut self, id: ExtensionId, node: NodeId) {
 		if self.contains(node) && id.index() < self.extensions.slots.len() {
 			self.nodes[node].tracked |= id.bit();

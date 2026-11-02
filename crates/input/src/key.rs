@@ -129,7 +129,7 @@ macro_rules! codes {
 		///
 		/// On a PC keymap, where Ctrl is the shortcut key, the Ctrl and
 		/// Windows/Super keys report each other's codes, as their modifiers
-		/// swap ([`Modifiers::meta`]).
+		/// swap ([`Modifiers::primary`]).
 		#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 		#[repr(u16)]
 		pub enum Code {

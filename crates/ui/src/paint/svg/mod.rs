@@ -1018,7 +1018,7 @@ fn retained_path(p: &Path) -> Option<gfx::Path> {
 	b.finish()
 }
 
-/// A tiny-skia stroke for `n` with scale `k` (user → device) and the
+/// The stroke style of `n` with scale `k` (user → device) and the
 /// device-space outline length `len` (for `pathLength`).
 fn stroke_style(
 	n: &Node,

@@ -481,10 +481,11 @@ impl Document {
 
 	/// Uploads pending images, brings the display list up to date and returns
 	/// it. SVG geometry remains vector; procedural bitmaps and raster URL
-	/// images may upload on first use. A playing screen transition
-	/// ends the list, and a requested one captures the frame here
-	/// ([`crate::effect`]), as does a requested screenshot
-	/// ([`crate::screenshot`]).
+	/// images may upload on first use. Then retained subtrees requested are
+	/// captured ([`crate::snapshot`]), the extensions end the scene
+	/// ([`crate::ElementExtension::end_scene`],
+	/// [`crate::ExtensionDesc::finish`]: a screen transition draws over it or
+	/// captures it) and a requested screenshot is taken.
 	pub fn scene(&mut self, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> &gfx::Scene {
 		self.prepare_images(renderer, gpu);
 		paint::build(self, gpu, renderer);
@@ -518,9 +519,9 @@ impl Document {
 		});
 	}
 
-	/// [`Self::scene`] together with a glyph source over the document's fonts,
-	/// borrowed side by side for [`gfx::Renderer::draw`] /
-	/// [`gfx::Renderer::render_to_image`].
+	/// [`Self::scene`] together with the document's fonts, the glyph source
+	/// of [`gfx::Renderer::draw`] / [`gfx::Renderer::render_to_image`],
+	/// borrowed side by side.
 	pub fn frame(
 		&mut self,
 		gpu: &gfx::Gpu,
@@ -530,8 +531,8 @@ impl Document {
 		(&self.paint.scene, &mut self.fonts)
 	}
 
-	/// The display list [`Self::scene`] built last with a glyph source over
-	/// the document's fonts, without building it again (for work between
+	/// The display list [`Self::scene`] built last with the document's fonts
+	/// (the glyph source), without building it again (for work between
 	/// painting and rendering, like placing native web views).
 	pub const fn last_frame(&mut self) -> (&gfx::Scene, &mut text::FontSystem) {
 		(&self.paint.scene, &mut self.fonts)

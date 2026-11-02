@@ -386,7 +386,7 @@ pub enum HtmlToken {
 }
 
 impl HtmlToken {
-	/// The `.tk-*` class of kit's `highlight.css` the views color it with;
+	/// The `.tk-*` class of stencil-highlight's sheet the views color it with;
 	/// `None` for text, which keeps the prose color.
 	pub const fn class(self) -> Option<&'static str> {
 		match self {

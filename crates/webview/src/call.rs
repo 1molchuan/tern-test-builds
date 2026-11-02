@@ -32,7 +32,7 @@
 //! | `credentials` | `username`, `password` (both absent: clear) | `{}` |
 //! | `insecure` | `value` | `{}` |
 //!
-//! Tern's browser executor adds the following app-level operations (not
+//! An app's browser executor may add the following app-level operations (not
 //! accepted by [`parse_call`]); their evals use the isolated world and `act`
 //! follows ref resolution with the trusted `input`/`edit` calls above:
 //!
@@ -52,7 +52,7 @@
 //! Pick waits for a user click (Escape cancels); `picked` is
 //! `{ref,selector,tag,role,name?,text?,value?,box}`, its ref good for `act`.
 //!
-//! `snapshot` does not enable Tern dialog handling or create a driven-block
+//! `snapshot` does not enable app dialog handling or create a driven-block
 //! entry. Any native eval still installs the platform driver. Refs survive
 //! snapshots of the same document, not navigation. Password values are masked;
 //! iframe addresses are listed rather than entered. Key chords use `+`, e.g.

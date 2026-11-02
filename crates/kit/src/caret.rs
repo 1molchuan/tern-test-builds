@@ -5,7 +5,7 @@
 //! trails and pulses after popular cursor shaders and Neovide's
 //! cursor effects ([`Trail`], [`Pulse`]), all set by one [`CursorStyle`].
 //! Terminal grids (`stencil-termview`, which also carries a program
-//! composer's caret) and editors (`stencil-editor`) keep a [`Motion`] per
+//! composer's caret) and editors keep a [`Motion`] per
 //! caret, feed it the caret's box as it changes, show the caret where
 //! [`Motion::place`] puts it and draw [`Motion::effects`] under it with
 //! [`draw`] (inside their own painter) or [`painter`] (an overlay element).

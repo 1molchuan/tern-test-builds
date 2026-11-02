@@ -110,7 +110,7 @@
 //!
 //! app.web = Some(BrowserView::mount(&mut app.ui, panel, 0, Page::new(url)));
 //!
-//! // The app owns its pages (Tern's browser blocks live in its session):
+//! // The app owns its pages (e.g. browser blocks living in its session):
 //! fn page_event(&mut self, id: u64, event: &WebEvent) {
 //! 	if self.session.web_event(id, event) {
 //! 		self.render(); // calls `view.show(ui, page)` for each block

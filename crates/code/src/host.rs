@@ -8,8 +8,8 @@
 //! file service, opening links, menus, the shared font size — comes back
 //! through the trait's other methods. Hosts implement what they need: only
 //! [`CodeHost::code`], [`CodeHost::edited`] and [`CodeHost::set_font_size`]
-//! are required, so a host showing snippets (Reel, the devtools' Sources)
-//! stays small. stencil-editor's `EditorHost` builds the file views' host on
+//! are required, so a host showing snippets (a review view, the devtools'
+//! Sources) stays small. A file editor's host builds the file views' host on
 //! this one.
 
 use std::{
@@ -103,7 +103,7 @@ pub struct CodeMut<'a, A: 'static> {
 }
 
 /// A mutable document borrow: owned by the host directly, or shared between
-/// blocks on one file through a `RefCell` (Tern keys one document per file).
+/// blocks on one file through a `RefCell` (e.g. one document per file).
 pub enum DocMut<'a> {
 	/// A plain borrow.
 	Ref(&'a mut Document),
@@ -166,7 +166,7 @@ pub enum OpenTarget {
 }
 
 /// What was under the pointer when a context menu was asked for
-/// ([`CodeHost::menu`]): the code view's text, or (in stencil-editor's file
+/// ([`CodeHost::menu`]): the code view's text, or (in a file editor's file
 /// views) rendered Markdown, the hex view, an image or the block.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuContext {
@@ -207,13 +207,13 @@ pub enum MenuContext {
 		/// asked for it.
 		invoker: Option<stencil_ui::NodeId>,
 	},
-	/// The encoding chip or Reopen with Encoding…: stencil-editor's
+	/// The encoding chip or Reopen with Encoding…: the file editor's
 	/// `encoding_entries`.
 	Encoding {
 		/// The chip, which toggles the menu; `None` for Reopen with
 		/// Encoding….
 		invoker: Option<stencil_ui::NodeId>,
 	},
-	/// Line endings…: stencil-editor's `line_ending_entries`.
+	/// Line endings…: the file editor's entries.
 	LineEndings,
 }

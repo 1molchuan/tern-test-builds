@@ -1,8 +1,9 @@
 //! Screenshots: the document as it shows, rendered offscreen and laid out by
 //! the app ([`Ui::screenshot`](crate::Ui::screenshot)).
 //!
-//! Like a screen transition's capture ([`crate::effect`]), the request is
-//! honored at the next paint ([`Document::scene`]): the finished display
+//! Behind the `capture` feature (on by default). Like a screen transition's
+//! capture, the request is honored at the next paint ([`Document::scene`],
+//! after the extensions finished the scene): the finished display
 //! list renders into a texture at the viewport's device size (the
 //! [`Capture`]), the request's [`Compose`] lays that texture into a scene of
 //! its own ([`Capture::plain`]: the viewport alone), and the renderer reads

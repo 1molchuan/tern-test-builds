@@ -1,7 +1,7 @@
 //! Host path asks: a file to open, or a name to save under, on a host.
 //!
 //! On this machine ([`on_this_machine`]) the system's dialog asks and its
-//! answer comes back through [`dialog`]. On any other host (a remote one,
+//! answer goes to the reply. On any other host (a remote one,
 //! or the serving machine in a browser tab) the picker browses the host's
 //! files through its daemon ([`super::picker::pick_path`]), filtering by
 //! extension and asking before a Save replaces an existing name. Either way

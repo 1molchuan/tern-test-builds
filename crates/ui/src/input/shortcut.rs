@@ -149,7 +149,7 @@ const NONE: Modifiers = Modifiers {
 /// Modifier keys: the flag each sets, the name a tap of it goes by
 /// ([`Shortcut::tap`]), the codes of its left and right keys, and its
 /// keycap. Hosts report a modifier key by the role it plays, as they do its
-/// flag: a PC's Ctrl key is `MetaLeft`, its flag `meta`.
+/// flag: a PC's Ctrl key is `MetaLeft`, its flag `primary`.
 const MODIFIER_KEYS: [(Modifiers, &str, Code, Code, &str); 4] = [
 	(Modifiers { secondary: true, ..NONE }, "ctrl", Code::ControlLeft, Code::ControlRight, "⌃"),
 	(Modifiers { alt: true, ..NONE }, "alt", Code::AltLeft, Code::AltRight, "⌥"),

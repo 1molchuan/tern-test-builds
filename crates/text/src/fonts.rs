@@ -838,7 +838,7 @@ impl FontSystem {
 	/// codepoints mean nothing across fonts, so the cascade would draw
 	/// whatever an installed font happens to put there (constructed-script
 	/// letters, Last Resort boxes). Apps showing icon-font text register an
-	/// icon font here (Tern: Nerd Fonts' symbols). The bytes are kept as
+	/// icon font here (e.g. Nerd Fonts' symbols). The bytes are kept as
 	/// they are and parsed on the first private-use character that needs
 	/// them; bytes that do not parse are reported then and leave those
 	/// characters to the cascade. A later call replaces the face.

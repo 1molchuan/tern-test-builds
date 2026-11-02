@@ -2607,7 +2607,7 @@ mod tests {
 	/// [`Lab`]'s world commands.
 	#[derive(Clone, Debug, PartialEq, Grammar)]
 	enum LabWorld {
-		/// Resizes the pane towards a side (Tern's word, beside the
+		/// Resizes the pane towards a side (an app's word, beside the
 		/// runtime's `resize W H`).
 		#[op("resize-pane {side}")]
 		ResizePane(Side),

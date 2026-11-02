@@ -1,10 +1,15 @@
-//! What apps and effect crates register with what painting makes of it:
-//! filter functions ([`register_filter_fn`]), image functions
+//! What apps, effect crates and plugins register with what painting makes
+//! of it: filter functions ([`register_filter_fn`]), image functions
 //! ([`register_image_fn`]), the paint sources CSS `paint()` names
-//! ([`register_paint_source`]) and an analytic layer shape
+//! ([`register_paint_source`]) and analytic layer shapes
 //! ([`register_layer_shape`]). Each function registers its grammar with css
-//! and its paint half here, indexed by the css id; lookups at paint read
-//! without locks.
+//! and its paint half here, indexed by the css id.
+//!
+//! Every table is a static array whose rows are set once and never move, so
+//! paint reads them by index without locks, and registration stays open:
+//! a function is usable by sheets parsed after it registered, in every
+//! document; a layer shape applies to styles derived after it registered
+//! (each [`super::look::Look`] keeps the first shape accepting its style).
 
 use std::sync::{
 	OnceLock,
@@ -94,7 +99,8 @@ impl FilterPaint {
 /// clip to it.
 #[derive(Clone, Copy, Debug)]
 pub struct LayerShape {
-	/// Whether a computed style has a shape; asked once per style.
+	/// Whether a computed style has this shape; asked once per style, in
+	/// registration order until a shape accepts it.
 	pub has:    fn(&ComputedStyle) -> bool,
 	/// The shape over a border box of the size given, in border-box px
 	/// (asked only for styles [`Self::has`] accepts).
@@ -262,8 +268,8 @@ static SHAPE_REGISTER: Mutex<()> = Mutex::new(());
 /// Registers a CSS filter function (`filter`, `backdrop-filter`): `name(…)`
 /// parses with its grammar ([`css::register_filter_fn`]) and paints as
 /// the filters it draws, which also size the element's layer and damage
-/// ([`gfx::filter_margin`], [`FilterFnDesc::reach`]). Apps call this at
-/// boot, before any stylesheet uses it.
+/// ([`gfx::filter_margin`], [`FilterFnDesc::reach`]). Apps and plugins call
+/// this at any time, before parsing the sheets that use it.
 ///
 /// # Panics
 /// As [`css::register_filter_fn`].
@@ -281,8 +287,8 @@ pub fn register_filter_fn(desc: FilterFnDesc) -> FilterFnId {
 
 /// Registers a CSS image function (`background-image` layers and the
 /// like): `name(…)` parses with `parse` ([`css::register_image_fn`]) and
-/// paints each tile as the paint `to_gfx` makes of it. Apps call this at
-/// boot, before any stylesheet uses it.
+/// paints each tile as the paint `to_gfx` makes of it. Apps and plugins call
+/// this at any time, before parsing the sheets that use it.
 ///
 /// # Panics
 /// As [`css::register_image_fn`].
@@ -296,8 +302,8 @@ pub fn register_image_fn(name: &'static str, parse: ParseArgs, to_gfx: ImageToGf
 
 /// Registers a paint source: a `background-image` layer `paint(name[,
 /// <arg>]*)` runs `paint` for the boxes that use it, and only those
-/// ([`css::register_paint_name`]). Apps call this at boot, before any
-/// stylesheet uses it.
+/// ([`css::register_paint_name`]). Apps and plugins call this at any time,
+/// before parsing the sheets that use it.
 ///
 /// # Panics
 /// As [`css::register_paint_name`].
@@ -309,8 +315,9 @@ pub fn register_paint_source(name: &'static str, paint: PaintSource) -> PaintSou
 	id
 }
 
-/// Registers the analytic layer shape elements may clip to. Effect crates
-/// call this at boot, before the first [`Document`] paints.
+/// Registers an analytic layer shape elements may clip to, returning its
+/// id. Effect crates and plugins call this at any time: a style takes the
+/// first registered shape whose [`LayerShape::has`] accepts it.
 ///
 /// # Panics
 /// When [`MAX_LAYER_SHAPES`] are registered.

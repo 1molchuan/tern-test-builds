@@ -32,6 +32,7 @@ fn accessibility_guide() -> stencil_system::MessageBox {
 }
 
 /// The settings pane the guide's button `index` opens, if any.
+#[cfg(target_os = "macos")]
 const fn guide_pane(index: usize) -> Option<Permission> {
 	match index {
 		0 => Some(Permission::Accessibility),

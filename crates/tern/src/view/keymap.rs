@@ -1351,7 +1351,7 @@ enum Scope {
 /// [`Settings::keymap_prefix`]. `pc:` rows bind on PCs alone and name the
 /// physical keys as `keybinds` does there ([`keybind_keys`]: `ctrl` is the
 /// Ctrl key); `apple:` rows bind on Apple keyboards alone. The rest bind on
-/// both: on PCs, whose hosts report Ctrl as `meta`, their ⌘ layer moves
+/// both: on PCs, whose hosts report Ctrl as `primary`, their ⌘ layer moves
 /// onto Ctrl+Shift (keeping its ⌥) and ⌃ onto Ctrl, so plain Ctrl chords
 /// stay the program's and the Windows key has no defaults; a
 /// [`Scope::View`] row's ⌘ lands on plain Ctrl instead.
@@ -1483,8 +1483,8 @@ fn caps_on(keyboard: Keyboard, keys: &[Shortcut]) -> Vec<&'static str> {
 
 /// `shortcut` as keycaps on `keyboard`: macOS's glyphs in its order on
 /// Apple keyboards ([`Shortcut::caps`]: `⌃`, `⇧`, `T`); on PCs the modifiers
-/// by name in Windows' order, Ctrl for `meta` and Win (Linux: Super, a
-/// swapped Mac: Cmd) for `ctrl`, and named keys by name (`Ctrl`, `Shift`,
+/// by name in Windows' order, Ctrl for `primary` and Win (Linux: Super, a
+/// swapped Mac: Cmd) for `secondary`, and named keys by name (`Ctrl`, `Shift`,
 /// `Enter`). A tap shows its modifier (`⌘`, on PCs `Ctrl`).
 fn chord_caps(keyboard: Keyboard, shortcut: &Shortcut) -> Vec<&'static str> {
 	if let Some(flag) = shortcut.tapped() {
@@ -1512,7 +1512,7 @@ fn chord_caps(keyboard: Keyboard, shortcut: &Shortcut) -> Vec<&'static str> {
 
 /// Modifiers `mods` alone as one [`label`] on the keyboard in effect, as a
 /// chord shows them: `⇧⌘` on Apple keyboards, `Ctrl+Shift` on PCs (where
-/// `meta` is Ctrl).
+/// `primary` is Ctrl).
 pub fn modifier_label(mods: Modifiers) -> String {
 	label(&modifier_caps_on(keyboard(), mods))
 }
@@ -1808,8 +1808,8 @@ mod tests {
 
 	/// The first Tern action that applies everywhere ([`in_view`]) `map`
 	/// runs for a US PC keyboard's press of `key` with physical ⇧, Ctrl, Alt
-	/// and Win held, which PC hosts report with Ctrl as `meta` and Win as
-	/// `ctrl`.
+	/// and Win held, which PC hosts report with Ctrl as `primary` and Win as
+	/// `secondary`.
 	#[expect(clippy::fn_params_excessive_bools, reason = "one flag per modifier key")]
 	fn pc(map: &Keymap, key: Key, shift: bool, ctrl: bool, alt: bool, win: bool) -> Option<Action> {
 		let mods = Modifiers { shift, secondary: win, alt, primary: ctrl, alt_right: false };
@@ -1994,7 +1994,7 @@ mod tests {
 		assert_eq!(shown(Action::Run(Command::NewTab)), Some(vec!["Ctrl", "Shift", "T"]));
 		assert_eq!(shown(Action::Run(Command::SplitRight)), Some(vec!["Ctrl", "Shift", "Enter"]));
 		assert_eq!(shown(Action::Focus(Dir::Left)), Some(vec!["Ctrl", "Alt", "Shift", "←"]));
-		// The Super key (reported as `ctrl`) by Linux's name.
+		// The Super key (reported as `secondary`) by Linux's name.
 		assert_eq!(caps_on(Keyboard::Linux, &keys("ctrl+k")), ["Super", "K"]);
 		assert_eq!(caps_on(Keyboard::Apple, &keys("ctrl+shift+t")), ["⌃", "⇧", "T"]);
 		// Modifiers alone, as prose names them: ⌘ is Ctrl on PCs.
@@ -2461,7 +2461,7 @@ mod tests {
 	#[test]
 	fn taps_spell_by_the_key_tapped_and_go_only_with_taps() {
 		// Carly is ⌘ twice on a Mac, Ctrl twice on PCs: hosts report both as
-		// `meta`, the tap of the left Meta key.
+		// `primary`, the tap of the left Meta key.
 		let carly = [Action::Run(Command::Carly)];
 		for (keyboard, spelled, cap) in
 			[(Keyboard::Apple, "cmd>cmd", "⌘"), (Keyboard::Windows, "ctrl>ctrl", "Ctrl")]

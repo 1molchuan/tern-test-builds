@@ -109,7 +109,7 @@ const LANG_ALIASES: &[(&[&str], &str)] = &[
 	(&["xml"], "XML"),
 	(&["md", "markdown"], "Markdown"),
 	(&["sql"], "SQL"),
-	// Luau (Roblox, Tern plugins) is Lua plus types: Lua's grammar reads it.
+	// Luau (Roblox, app plugins) is Lua plus types: Lua's grammar reads it.
 	(&["lua", "luau"], "Lua"),
 	(&["r"], "R"),
 	(&["scala"], "Scala"),

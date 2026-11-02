@@ -12,7 +12,7 @@
 //! The area's mutations run through [`run`]: a job on the connection that
 //! toasts what happened (or SQLite's message under its own failure line),
 //! refreshes dirty/undo and the schema, then does what [`Then`] says.
-//! Native dialogs answer through [`track`] → [`answer`].
+//! Confirmations run their action through [`confirm`]'s continuation.
 
 use std::path::{Path, PathBuf};
 

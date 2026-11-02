@@ -2,7 +2,7 @@
 //! window's `StencilView`, so they draw above its `CAMetalLayer` at the
 //! rectangles the app gives (view points; the view is flipped, so frames are
 //! top-left based like the app's own coordinates). The shape follows
-//! `omp-webview`'s child surface (wry's model).
+//! wry's child-surface model.
 //!
 //! Each web view has a [`Watcher`]: its navigation and UI delegate (`WebKit`
 //! holds both weakly) and the key-value observer of its `title`, `URL`,

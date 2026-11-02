@@ -292,7 +292,7 @@ pub enum HostRequest {
 }
 
 impl Document {
-	/// The host's settings and capabilities ([`HostConfig`]).
+	/// The host's capabilities, preferences and input policy ([`HostConfig`]).
 	pub const fn host_config(&self) -> &HostConfig {
 		&self.host
 	}

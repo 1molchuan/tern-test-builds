@@ -30,9 +30,9 @@ use crate::{
 pub struct Help {
 	/// What the app is, as a phrase (`a multiplexing terminal`).
 	pub about:       &'static str,
-	/// Its command lines (`tern [DIR]`), each with what it does.
+	/// Its command lines (`app [DIR]`), each with what it does.
 	pub commands:    &'static [(&'static str, &'static str)],
-	/// Environment variables it reads (`TERN_AUTH_URL=ORIGIN`), each with
+	/// Environment variables it reads (`APP_AUTH_URL=ORIGIN`), each with
 	/// what it changes.
 	pub environment: &'static [(&'static str, &'static str)],
 }
@@ -50,7 +50,7 @@ const COLUMN: usize = 32;
 
 /// SGR style of titles and section headers.
 const ACCENT: &str = "1;35";
-/// Command literals (`tern`, `shot`).
+/// Command literals (`app`, `shot`).
 const LITERAL: &str = "1";
 /// Flags (`--out`).
 const FLAG: &str = "33";
@@ -246,7 +246,7 @@ const ENVIRONMENT: &[(&str, &str)] = &[
 /// How [`Writer::wrap`] paints a text.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ink {
-	/// Command grammar (`tern shot [--out DIR] <name>`).
+	/// Command grammar (`app shot [--out DIR] <name>`).
 	Grammar,
 	/// `NAME=VALUE`: the name bold, the value as grammar.
 	Env,

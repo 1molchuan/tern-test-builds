@@ -1,5 +1,6 @@
 //! Registered properties: registration, parsing, metadata, interpolation,
-//! serialization, and the panics on duplicate and late registration.
+//! serialization, the panics on duplicate registration, and registration
+//! after parsing.
 //!
 //! The property table is process-wide and append-only, so each test
 //! registers names of its own.

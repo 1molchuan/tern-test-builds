@@ -1,9 +1,9 @@
 //! Pointer cursors from the user's cursor theme (`Xcursor.theme` and
 //! `Xcursor.size`, else `$XCURSOR_THEME` and `$XCURSOR_SIZE`), loaded once
 //! per shape: the CSS name themes file it under, else its legacy X name,
-//! else the arrow. [`Cursor::None`] is a blank cursor. The rotate cursor
-//! is drawn at the display's scale through RENDER, once per angle and size
-//! (the theme's grab cursor without it).
+//! else the arrow. [`Cursor::None`] is a blank cursor. A custom cursor is
+//! drawn at the display's scale through RENDER, once per id, angle and size
+//! (its fallback's theme cursor without it).
 
 use std::{cell::RefCell, collections::HashMap};
 
@@ -104,7 +104,7 @@ fn blank(xcb: &XCBConnection, root: u32) -> Option<u32> {
 	Some(cursor)
 }
 
-/// The rotate cursor turned `degrees` at `scale` px per point, as an ARGB
+/// Custom cursor `look` turned `angle` at `scale` px per point, as an ARGB
 /// RENDER cursor; `None` without RENDER's 32-bit direct format.
 fn custom(
 	xcb: &XCBConnection,

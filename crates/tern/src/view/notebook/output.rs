@@ -19,8 +19,8 @@
 //!
 //! Output text is selectable. A secondary press on an output opens its
 //! menu: Copy output, and Copy image / Save image as… on images, Save PDF
-//! as… on PDFs, Open in browser block on web views; Save dialogs answer
-//! through [`dialog`]. Links open as Tern opens terminal links.
+//! as… on PDFs, Open in browser block on web views; a Save dialog's answer
+//! toasts how it went. Links open as Tern opens terminal links.
 //!
 //! Classes are `nbo-*`; `notebook-output.css` styles them.
 
@@ -962,7 +962,7 @@ fn extension(mime: &str) -> (&'static str, &'static str) {
 }
 
 /// Save image as… / Save PDF as…: the system writes it where the user
-/// says (a download in a browser tab, the share sheet on iOS); [`dialog`]
+/// says (a download in a browser tab, the share sheet on iOS); [`saved`]
 /// reports how it went.
 fn ask_save(app: &mut Tern, payload: &Payload, mime: &str, dir: &Path) {
 	let Some(bytes) = payload.bytes() else {

@@ -3,8 +3,8 @@
 //! `resize*Cursor`s and the zoom and diagonal cursors fall back to the arrow.
 //! AppKit has no help, busy, cell, move or all-scroll cursor: help and busy
 //! show the arrow (the system shows its own busy cursor), cell the
-//! crosshair, move and all-scroll the open hand. The rotate cursor is drawn
-//! for 1× and 2× screens, once per angle.
+//! crosshair, move and all-scroll the open hand. A custom cursor is drawn
+//! for 1× and 2× screens, once per id and angle.
 
 use std::{
 	cell::{OnceCell, RefCell},

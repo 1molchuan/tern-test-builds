@@ -1297,7 +1297,7 @@ mark.sf-mark {
 	}
 }
 
-/* reduced motion (Tern's setting; the system one is the theme's motion.css plus these):
+/* reduced motion (Tern's setting; the system one is kit's base.css plus these):
    spinners hold their first frame, shimmer and pulses stop, timers still tick */
 .sf-still .sf-spin .strip,
 .sf-still .sf-dots > i,

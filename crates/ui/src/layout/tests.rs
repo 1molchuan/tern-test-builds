@@ -573,7 +573,7 @@ fn absolute_max_content_width_ignores_insets_but_not_max_width() {
 
 #[test]
 fn absolute_inside_a_static_wrapper_uses_the_nearest_positioned_ancestor() {
-	// Tern's edge tab bar: the `+` sits in a padded flex wrapper of a fixed bar.
+	// An edge tab bar: the `+` sits in a padded flex wrapper of a fixed bar.
 	let mut d = doc(
 		".bar{position:fixed;top:0;left:0;right:0;height:40px;border:2px solid \
 		 red}.in{display:flex;margin:5px;padding:0 \
@@ -593,7 +593,7 @@ fn absolute_inside_a_static_wrapper_uses_the_nearest_positioned_ancestor() {
 
 #[test]
 fn centered_anonymous_grid_item_aligns_text_in_its_own_width() {
-	// Reel's `kbd`: bare text in an `inline-grid` with `place-items: center`,
+	// A `kbd` keycap: bare text in an `inline-grid` with `place-items: center`,
 	// inheriting `text-align: center` from a button.
 	let mut d = doc(
 		".b{text-align:center}.k{display:inline-grid;place-items:center;min-width:40px;height:20px;\

@@ -1,7 +1,7 @@
-//! Functions registered at boot: filter functions ([`register_filter_fn`]),
-//! image functions ([`register_image_fn`]) and the paint sources `paint()`
-//! names ([`register_paint_name`]), parsed next to the built-ins without
-//! patching this crate.
+//! Functions registered at run time: filter functions
+//! ([`register_filter_fn`]), image functions ([`register_image_fn`]) and the
+//! paint sources `paint()` names ([`register_paint_name`]), parsed next to
+//! the built-ins without patching this crate.
 //!
 //! A registered function parses to [`FilterFn::Registered`](crate::FilterFn)
 //! or [`Image::Registered`](crate::Image) holding its id and the values its
@@ -195,7 +195,8 @@ fn check(kind: &str, name: &str, builtin: &[&str], taken: usize, exists: bool) {
 
 /// Registers a filter function: `filter` and `backdrop-filter` accept
 /// `name(…)`, its arguments read by `parse`, as
-/// [`FilterFn::Registered`](crate::FilterFn). Apps call this at boot.
+/// [`FilterFn::Registered`](crate::FilterFn). Apps and plugins call this at
+/// any time, before parsing the sheets that use it.
 ///
 /// # Panics
 /// On a name that is built in, taken or not lowercase, and when all
@@ -210,7 +211,8 @@ pub fn register_filter_fn(name: &'static str, parse: ParseArgs) -> FilterFnId {
 
 /// Registers an image function: `<image>` values (`background-image`,
 /// `mask-image`, …) accept `name(…)`, its arguments read by `parse`, as
-/// [`Image::Registered`](crate::Image). Apps call this at boot.
+/// [`Image::Registered`](crate::Image). Apps and plugins call this at any
+/// time, before parsing the sheets that use it.
 ///
 /// # Panics
 /// As [`register_filter_fn`].

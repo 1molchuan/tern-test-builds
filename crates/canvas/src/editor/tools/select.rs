@@ -305,7 +305,7 @@ pub struct Select {
 	touch:   bool,
 	/// When the press began, ms.
 	since:   f64,
-	/// The finger rested past [`HOLD_MS`] without dragging.
+	/// The finger rested past the long press without dragging.
 	held:    bool,
 	/// The last click entered a group (the second click of a double click
 	/// there has nothing left to do).

@@ -11,8 +11,9 @@
 //! its look changes; the GPU keeps the last recording rasterized), places the
 //! DOM chrome ([`chrome`]) and the painted layers ([`paint`]), and picks how
 //! soon the next frame is needed (the [`FrameRateTier`]). [`Doc::sync`] follows
-//! the system cursor, moves the window and keeps clicks passing through
-//! everywhere but the cat and its buttons.
+//! the system cursor and moves the window; clicks pass through everywhere
+//! but the cat's hit shapes, the document's input region (the whole window
+//! while a drag runs).
 //!
 //! Features: [`menu`] (the context menu, [`Pet::run_menu_action`]),
 //! [`stretch`] (the stretch interval), [`guides`] (the permission guide)

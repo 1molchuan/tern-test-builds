@@ -1472,8 +1472,8 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 						closed: self.eof_fence != Some(id),
 					}
 				} else {
-					// An SVG or model fence maps as the code block it is written as
-					// (editors edit its source in place); the tree draws it.
+					// An SVG fence maps as the code block it is written as (editors
+					// edit its source in place); the tree draws it.
 					if m.on() {
 						let opened = self.line_end(node.start_line);
 						let body = self.body(lines).unwrap_or(opened..opened);

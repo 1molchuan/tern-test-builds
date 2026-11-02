@@ -95,7 +95,8 @@ fn source_of(ed: &MarkdownEditor, pos: usize, unit: bool) -> Option<(NodeType, K
 	})
 }
 
-/// Whether fence language `lang` draws a figure (mermaid, SVG, a model).
+/// Whether fence language `lang` draws a figure (mermaid, SVG, a registered
+/// renderer's: a model).
 fn is_figure(lang: &str) -> bool {
 	lang.eq_ignore_ascii_case("mermaid")
 		|| lang.eq_ignore_ascii_case("svg")

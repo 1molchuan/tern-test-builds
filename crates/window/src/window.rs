@@ -323,7 +323,7 @@ pub fn open<D: Doc>(
 	host.open_window(options, window)
 }
 
-/// [`open`] for another window of the app itself (Tern's New Window): its
+/// [`open`] for another window of the app itself (a New Window command): its
 /// world commands and `state` run on it, as on the main window, when its
 /// document hands it a control line ([`Doc::control`]).
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -709,7 +709,7 @@ impl<D: Doc> DocWindow<D> {
 	}
 
 	/// Names the window for the control protocol's `target` command (a
-	/// second window such as Reel's `popup`).
+	/// second window such as a `popup`).
 	#[must_use]
 	pub const fn named(mut self, name: &'static str) -> Self {
 		self.name = name;
@@ -899,7 +899,8 @@ impl<D: Doc> DocWindow<D> {
 	}
 
 	/// Pushes document state (the cursor unless the pointer is injected), the
-	/// app's queued effects, its web views and its menu changes to the host.
+	/// app's queued effects, its input region, its web views and its menu
+	/// changes to the host.
 	/// A drag out requested by an injected event stays with the control
 	/// channel (the host can only drag from a real press), which ends it with
 	/// `drag-end`; on iOS and Android, which drag nothing out of the window,

@@ -6,8 +6,8 @@
 //! line editing (⌘⌫ as `^U`) that way, so it holds under the kitty protocol.
 //!
 //! Presses are read as the physical keys held ([`Keyboard::physical`]). The
-//! PC hosts (Windows, Linux) report Ctrl as [`Modifiers::meta`], the
-//! platform's shortcut key like ⌘, and the Windows/Super key as `ctrl`; a
+//! PC hosts (Windows, Linux) report Ctrl as [`Modifiers::primary`], the
+//! platform's shortcut key like ⌘, and the Windows/Super key as `secondary`; a
 //! terminal swaps them back, so Ctrl+C sends `^C` and Ctrl+D, Ctrl+W and
 //! Ctrl+L reach the program, Ctrl+Shift+C / Ctrl+Shift+V copy and paste, and
 //! Super chords stay with the app. On macOS a grid may read keys as on PCs
@@ -42,23 +42,23 @@ pub enum Press {
 /// [`Modifiers`] stand for, and how `AltGr` arrives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Keyboard {
-	/// macOS and iOS: `meta` is ⌘, `ctrl` ⌃; Option types or is Alt
+	/// macOS and iOS: `primary` is ⌘, `secondary` ⌃; Option types or is Alt
 	/// ([`OptionAsAlt`]).
 	Apple,
-	/// Windows: `meta` is Ctrl, `ctrl` the Windows key; `AltGr` arrives as
-	/// Ctrl+Alt.
+	/// Windows: `primary` is Ctrl, `secondary` the Windows key; `AltGr` arrives
+	/// as Ctrl+Alt.
 	Windows,
-	/// Linux and Android: `meta` is Ctrl, `ctrl` the Super (Meta) key; `AltGr`
-	/// is a level of its own (no modifier the grid sees).
+	/// Linux and Android: `primary` is Ctrl, `secondary` the Super (Meta) key;
+	/// `AltGr` is a level of its own (no modifier the grid sees).
 	Linux,
 	/// The web client, whose host picks Apple's or the PC convention per
 	/// browser at run time, out of the app's sight: modifiers are taken as
-	/// reported (`meta` the shortcut key, as on Apple keyboards), Alt is
+	/// reported (`primary` the shortcut key, as on Apple keyboards), Alt is
 	/// always Alt, and Ctrl+Shift+C / V copy and paste.
 	Web,
 	/// macOS read as on PCs, for Ctrl and ⌘ swapped system-wide (Karabiner,
-	/// Modifier Keys): `meta` is the Ctrl key, `ctrl` ⌘; Option types or is
-	/// Alt as on Apple keyboards ([`OptionAsAlt`]).
+	/// Modifier Keys): `primary` is the Ctrl key, `secondary` ⌘; Option types or
+	/// is Alt as on Apple keyboards ([`OptionAsAlt`]).
 	Swapped,
 }
 
@@ -89,15 +89,15 @@ impl Keyboard {
 		}
 	}
 
-	/// Whether it reports Ctrl as `meta` and the Windows/Super key as `ctrl`
-	/// (Windows, Linux, [`Keyboard::Swapped`]).
+	/// Whether it reports Ctrl as `primary` and the Windows/Super key as
+	/// `secondary` (Windows, Linux, [`Keyboard::Swapped`]).
 	pub const fn is_pc(self) -> bool {
 		matches!(self, Self::Windows | Self::Linux | Self::Swapped)
 	}
 
-	/// `mods` as the physical keys: `ctrl` the Control key, `meta` ⌘ or the
-	/// Windows/Super key. On PCs `ctrl` and `meta` trade places, which also
-	/// turns physical modifiers back into reported ones.
+	/// `mods` as the physical keys: `secondary` the Control key, `primary` ⌘ or
+	/// the Windows/Super key. On PCs `secondary` and `primary` trade places,
+	/// which also turns physical modifiers back into reported ones.
 	pub const fn physical(self, mods: Modifiers) -> Modifiers {
 		if self.is_pc() {
 			Modifiers { secondary: mods.primary, primary: mods.secondary, ..mods }

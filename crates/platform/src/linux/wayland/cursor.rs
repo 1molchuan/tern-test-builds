@@ -1,7 +1,7 @@
 //! Pointer cursors: named shapes through `wp_cursor_shape_v1`, else the
 //! user's cursor theme (`$XCURSOR_THEME`, `$XCURSOR_SIZE`) drawn on a cursor
-//! surface at the window's scale. The rotate cursor, which neither has, is
-//! drawn on that surface from its own image (the grab shape stands in
+//! surface at the window's scale. A custom cursor, which neither has, is
+//! drawn on that surface from its registered image (its fallback stands in
 //! without `wl_shm`).
 
 use std::{
@@ -115,7 +115,7 @@ impl Cursors {
 		pointer.set_cursor(serial, Some(&*surface), (x / scale) as i32, (y / scale) as i32);
 	}
 
-	/// Shows the rotate cursor turned `degrees` on the cursor surface at the
+	/// Shows custom cursor `id` turned `angle` on the cursor surface at the
 	/// window's `scale` (rounded up); `false` when it cannot be drawn.
 	fn custom(
 		&self,

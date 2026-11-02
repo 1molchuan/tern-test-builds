@@ -932,7 +932,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 }
 
 /// What `key` with physical `mods` ([`stencil_termview::Keyboard::physical`]:
-/// `ctrl` is the Ctrl key on every host) does in the filter; `empty`: the
+/// `secondary` is the Ctrl key on every host) does in the filter; `empty`: the
 /// filter is empty, so ← → move in the tree rather than the field.
 const fn act(key: &Key, mods: Modifiers, empty: bool) -> Option<Act> {
 	let ctrl = mods.secondary && !mods.primary && !mods.alt;

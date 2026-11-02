@@ -74,7 +74,7 @@ pub(super) fn parse_part(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Anchor {
 	/// Built from leaf `map.blocks[i]` of the parse's source map (its runs;
-	/// a mermaid, SVG or model fence is one atom run).
+	/// a mermaid or SVG fence is one atom run).
 	Leaf(usize),
 	/// A table cell or header: its trimmed source (an empty range at its
 	/// row's end when the row lacks the cell).

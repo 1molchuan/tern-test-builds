@@ -1,5 +1,6 @@
 //! Registered properties through a real Document: sheet → cascade →
-//! computed style, inheritance, `var()` and transitions.
+//! computed style, inheritance, `var()` and transitions, and registration
+//! after documents exist.
 //!
 //! The property table is process-wide and append-only, so each test
 //! registers longhands of its own.

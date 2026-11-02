@@ -72,7 +72,7 @@ impl Sheet {
 /// # Example
 ///
 /// ```ignore
-/// pub const SHEETS: &[Sheet] = &[sheet!("tern-shell.css", "../../styles/shell.css")];
+/// pub const SHEETS: &[Sheet] = &[sheet!("app-shell.css", "../../styles/shell.css")];
 /// ```
 #[macro_export]
 macro_rules! sheet {

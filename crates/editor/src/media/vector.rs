@@ -17,7 +17,8 @@ use stencil_thread::Wake;
 use stencil_ui::gfx;
 
 /// Parses SVG source and retains its drawing on a worker, with the
-/// installed fonts so its text draws.
+/// document's SVG fonts (the installed fonts and the registered faces) so
+/// its text draws.
 pub struct Parse {
 	/// The source.
 	pub bytes: Arc<[u8]>,

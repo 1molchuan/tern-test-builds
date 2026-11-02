@@ -145,7 +145,10 @@ pub enum Block<'a> {
 		/// Body rows, each padded/truncated to `head.len()` cells.
 		rows:  Vec<Vec<Cell<'a>>>,
 	},
-	/// Fenced or indented code block (neither mermaid, SVG nor a 3D model).
+	/// Fenced or indented code block (neither mermaid nor SVG). Views route
+	/// fences by language: one a renderer claims draws as its figure
+	/// (`stencil-markdown-view`'s embeds, such as `stencil-model`'s 3D
+	/// models).
 	Code {
 		/// First word of the fence's info string as written (views compare it
 		/// case-insensitively); empty when none and for indented code.

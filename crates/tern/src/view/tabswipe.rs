@@ -125,7 +125,8 @@ struct Swipe {
 	moved:  bool,
 }
 
-/// Mounts the chip into the panel and listens for swipes over the window.
+/// Mounts the chip into the panel and listens for swipes over the window
+/// and for the end of the stage's motion.
 pub fn mount(app: &mut Tern) {
 	let panel = app.regions.panel;
 	let stage = app.stage.root();
@@ -343,7 +344,7 @@ fn switch(app: &mut Tern, s: Swipe) -> bool {
 }
 
 /// Lets the tab just shown arrive from the side `way` brings it in from
-/// (nothing with reduced motion).
+/// (nothing with reduced motion); [`arrived`] drops the class.
 fn arrive(app: &mut Tern, way: Way) {
 	if app.ui.reduced_motion {
 		return;

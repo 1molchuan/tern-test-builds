@@ -12,9 +12,9 @@
 //! visually hidden `<textarea>` at the cursor that owns keyboard focus. The
 //! host's [`CursorStyle`] ([`stencil_kit::caret`]) picks the shape a program
 //! has not, can stop or fade the blink, glide the cursor to each new cell and
-//! leave trails and pulses behind it, drawn by a painter under the cursor;
+//! leave trails and pulses behind it, drawn by an element under the cursor;
 //! a second style does the same for the composer's caret (a surface editor
-//! in the dock), its effects and glide drawn by a painter over the dock. An
+//! in the dock), its effects and glide drawn by an element over the dock. An
 //! IME composition is drawn inline (`compose.rs`): the marked text in the
 //! cells from the cursor, underlined, in the grid's face and colors, the
 //! cursor and the textarea (where the system anchors its candidate window)
@@ -1857,9 +1857,9 @@ impl Grid {
 		}
 	}
 
-	/// Publishes metrics before layout, so fitting only reads its font probe
-	/// (the rows in the face last styled: [`Grid::fit`] publishes them again
-	/// when the face changed).
+	/// Publishes metrics before layout, so fitting only reads the cells'
+	/// font (the rows in the face last styled: [`Grid::fit`] publishes them
+	/// again when the face changed).
 	fn font_style<A: 'static>(&self, ui: &mut Ui<A>) {
 		let h = self.row_height(ui, self.font);
 		ui.style(self.root)
@@ -1867,8 +1867,8 @@ impl Grid {
 			.var("--tv-lh", Length::Px(h));
 	}
 
-	/// The height (px) of the rows at font size `font` in the face the probe
-	/// computes ([`cell::row_height`]).
+	/// The height (px) of the rows at font size `font` in the face the cells
+	/// compute ([`cell::row_height`]).
 	fn row_height<A: 'static>(&self, ui: &mut Ui<A>, font: u16) -> f32 {
 		let face = text::TextStyle {
 			size: f32::from(font),
@@ -1957,15 +1957,18 @@ impl Grid {
 	/// would pile them up. A program on the screen (a command, a
 	/// full-screen app) is told every size as it comes.
 	///
-	/// Hosts call it once the frame is laid out: it reads that layout (and
-	/// flushes only what is still pending), so a grid whose element, font
-	/// and dock are as they were finds nothing to do without another style
-	/// or layout pass.
+	/// Hosts call it once the frame is laid out (`stencil_ui::finish_layout`,
+	/// which tells the grid its element's size first): it reads that layout
+	/// (and flushes only what is still pending), so a grid whose element,
+	/// font and dock are as they were finds nothing to do without another
+	/// style or layout pass.
 	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, term: &Terminal) -> Fit {
 		let _span = tracing::trace_span!("grid_fit", id = self.id).entered();
 		let font = self.font;
-		// The flush resolves the probe wherever the grid shows; where it does
-		// not (a hidden tab's deferred styles), it has no box and nothing fits.
+		// The flush lays out what is still pending (the edge a host reserved,
+		// the font size published before layout), whose box is read below;
+		// where the grid does not show (a hidden tab's deferred styles), it
+		// has no box and nothing fits.
 		ui.flush();
 		let cells = &ui.node(self.rows_el).style().computed;
 		let refaced = !self.face.as_ref().is_some_and(|face| face.is(cells));

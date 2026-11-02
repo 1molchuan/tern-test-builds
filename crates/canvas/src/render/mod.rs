@@ -5,13 +5,15 @@
 //! One painter ([`Renderer::paint`]) fills the canvas surface:
 //!
 //! 1. The world, cut into square tiles of [`TILE`] device px at the *raster
-//!    zoom*. Each visible tile is a `gfx::Layer` whose content is the page
-//!    color, the paper pattern and the shapes the spatial index puts on it,
-//!    emitted relative to the tile's corner, and whose transform carries the
-//!    camera. `gfx` keys a layer's raster by its content hash and raster scale,
-//!    not its transform, so a pan re-composites cached rasters and an edit
-//!    re-rasters only the tiles it touches. Tiles are opaque so the
-//!    highlighter's multiply blend has a backdrop to multiply.
+//!    zoom*. Each visible tile is a `gfx::Layer` whose transform carries the
+//!    camera and whose content is one retained recording
+//!    ([`PaintCx::retained`]) of the page color, the paper pattern and the
+//!    shapes the spatial index puts on it, emitted relative to the tile's
+//!    corner. A tile records again only when its version changes: the theme,
+//!    the paper, and per shape its entry's build, placement, opacity and
+//!    picture. So a pan re-composites the recordings' canvases without emitting
+//!    a command, and an edit re-records only the tiles it touches. Tiles are
+//!    opaque so the highlighter's multiply blend has a backdrop to multiply.
 //! 2. Previews and the wet stroke, then the chrome, in view space, uncached.
 //!
 //! The raster zoom follows the camera at rest and holds while it zooms
@@ -407,8 +409,9 @@ impl Renderer {
 		}
 	}
 
-	/// Draws `tiles` of `span` (of `grid`) from `layout`, each a cached
-	/// layer; true while an image waits for its decode.
+	/// Draws `tiles` of `span` (of `grid`) from `layout`, each a layer
+	/// around its retained recording; true while an image waits for its
+	/// decode.
 	#[expect(clippy::too_many_arguments, reason = "one grid's tiles and where they go")]
 	fn draw_tiles(
 		&mut self,

@@ -1,4 +1,4 @@
-//! Filter lists and the analytic layer shape in painting: registered filter
+//! Filter lists and analytic layer shapes in painting: registered filter
 //! functions ([`super::functions::register_filter_fn`]) convert in
 //! declaration order between the built-in ones, with the element's size,
 //! layer bounds and the GPU resources they keep for it; the registered
@@ -161,8 +161,9 @@ pub fn escapes(style: &ComputedStyle) -> bool {
 		})
 }
 
-/// The node's layer shape over a `w` × `h` border box, when its style has
-/// one; clones only its Arc on unchanged frames.
+/// The node's layer shape over a `w` × `h` border box (`style` is its
+/// computed style), when its style takes one; clones only its Arc on
+/// unchanged frames.
 pub fn layer_shape(
 	doc: &Document,
 	node: NodeId,
@@ -177,7 +178,7 @@ pub fn layer_shape(
 }
 
 /// The node's layer shape, else its rounded border box as one, cached for
-/// its style and size.
+/// its style (`style`, its computed style) and size.
 pub(super) fn cached_shape(
 	doc: &Document,
 	node: NodeId,

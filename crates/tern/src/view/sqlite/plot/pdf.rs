@@ -5,7 +5,7 @@
 //! The file is written by hand: a catalog, one page, the standard
 //! Helvetica in `WinAnsiEncoding` (one of the 14 fonts every reader has,
 //! so nothing is embedded), and one uncompressed content stream. Paths
-//! come from the scene's path data through the SVG painter's parser
+//! come from the scene's path data through gfx's SVG path-data parser
 //! (arcs arrive as cubics), so markers, lines and bars are curves and
 //! rectangles, not pixels. Text is measured with Helvetica's metrics for
 //! its anchors; superscript digits (`1.5×10⁶`) are raised smaller digits,

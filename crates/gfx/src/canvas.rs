@@ -2129,8 +2129,8 @@ fn uploads_encoder(device: &wgpu::Device) -> wgpu::CommandEncoder {
 type Encoded = (wgpu::CommandBuffer, u32, bool);
 
 /// The canvases of the fragments frames draw, by [`FragmentId`]. Canvases a
-/// window frame did not draw stay, unplanned, within [`RETAIN_BYTES`] and
-/// [`RETAIN_AGE`] ([`Self::end_frame`], [`Self::trim`]).
+/// window frame did not draw stay, unplanned, within their [`Retention`]
+/// ([`Self::end_frame`], [`Self::trim`]).
 #[derive(Debug, Default)]
 pub struct Fragments {
 	map:      FxHashMap<FragmentId, FragCanvas>,
@@ -3205,10 +3205,10 @@ impl Fragments {
 	}
 
 	/// Between frames, drops the canvases the last window frame did not draw
-	/// beyond the most recently drawn within [`RETAIN_BYTES`] and
-	/// [`RETAIN_AGE`] at `now` ([`retained`]), their targets handed to the
-	/// renderer-wide recycler. Returns how long until the oldest left
-	/// outlives the age (`None`: none is left).
+	/// beyond the most recently drawn within their [`Retention`] at `now`
+	/// ([`retained`]), their targets handed to the renderer-wide recycler.
+	/// Returns how long until the oldest left outlives the age (`None`:
+	/// none is left).
 	pub(crate) fn trim(&mut self, sh: &Shared, now: Instant) -> Option<Duration> {
 		let Self { map, hidden, retain, .. } = self;
 		hidden.clear();
@@ -3304,7 +3304,6 @@ struct Job {
 /// parked on [`Batch::ready`] while no job is queued (never spinning or
 /// yielding) and joined on drop.
 #[cfg(not(target_arch = "wasm32"))]
-#[derive(Default)]
 struct Planners {
 	/// The jobs and results shared with the threads.
 	batch:   Arc<Batch>,

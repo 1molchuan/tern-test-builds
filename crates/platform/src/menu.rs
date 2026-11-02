@@ -54,6 +54,9 @@ pub struct Menu {
 }
 
 /// One menu row.
+///
+/// Its variants depend on the crate's features (`share`), so other crates
+/// match it with a wildcard arm.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum MenuItem {
@@ -488,6 +491,9 @@ impl Target {
 }
 
 /// A resolved row: what a host builds.
+///
+/// Its variants depend on the crate's features (`share`), so other crates
+/// match it with a wildcard arm.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Entry {

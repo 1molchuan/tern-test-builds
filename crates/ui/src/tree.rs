@@ -1817,7 +1817,7 @@ impl<A: 'static> Ui<A> {
 		}
 	}
 
-	/// Takes `n` capture-phase handlers of `kind` off the count.
+	/// Takes `n` capture-phase handlers of `kind` off the counts.
 	fn uncount(&mut self, kind: EventKind, n: usize) {
 		self.doc.anim.motion.unlisten(kind, n);
 		if let Some(count) = self.capturing.get_mut(&kind) {

@@ -9,6 +9,9 @@
 //! - context menus where the host has no native ones (Linux, Android): the
 //!   document's [`Menus::popup`](stencil_window::Menus::popup) request as a kit
 //!   popover, kept modal by the window.
+//!
+//! It also holds the window controls an app draws where the window shows no
+//! system ones ([`controls`]: traffic lights, or minimize, maximize and close).
 
 mod drawn_menu;
 
@@ -21,7 +24,7 @@ use crate::drawn_menu::DrawnMenu;
 
 /// The runtime's default document chrome (see the crate docs): the tooltip
 /// overlay and drawn context menus of one document. Registered by every
-/// app (Tern, stencil-app, Reel, Clawdi, the examples, the web builds).
+/// app (desktop apps, the examples, the web builds).
 #[derive(Debug, Default)]
 pub struct Chrome {
 	/// The document's tooltip overlay.

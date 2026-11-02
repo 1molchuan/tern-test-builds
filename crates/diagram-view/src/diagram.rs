@@ -310,7 +310,7 @@ struct Jobs {
 }
 
 impl Jobs {
-	/// Loads the page fonts.
+	/// Fonts that load with the first job.
 	fn new() -> Self {
 		Self { fonts: LazyCell::new(|| Fonts::from_data(crate::page_fonts())) }
 	}

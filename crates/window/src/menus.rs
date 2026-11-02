@@ -14,7 +14,7 @@ use stencil_platform::{Check, MenuItem, Role, Submenu, SubmenuKind};
 use stencil_ui::{Document, InputEvent, Modifiers};
 
 /// The menus a document shows through its window: its menu bar, Dock menu
-/// and tray icon, and context-menu requests.
+/// and tray icon (the `tray` feature), and context-menu requests.
 ///
 /// The app owns one (returned by [`Doc::menus`](crate::Doc::menus)) and
 /// changes it from any handler; drivers push changes to the host after
@@ -251,7 +251,8 @@ impl Menus {
 	}
 
 	/// The `menus` control command's JSON: the menu bar, Dock menu, tray and
-	/// open context menu.
+	/// open context menu (`dock` and `tray` are `null` without the `tray`
+	/// feature).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn json(&self) -> Value {
 		#[cfg(feature = "tray")]

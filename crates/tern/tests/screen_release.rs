@@ -13,7 +13,7 @@ use stencil_harness::{Session, Viewport};
 use stencil_tern::view::Tern;
 use stencil_window::Json;
 
-/// The release chord as the host reports it: PCs report Ctrl as `meta`.
+/// The release chord as the host reports it: PCs report Ctrl as `primary`.
 const COMBO: &str = if cfg!(target_os = "macos") {
 	"Control+Alt+Escape"
 } else {

@@ -12,8 +12,8 @@ use crate::{
 	paint::Frame,
 };
 
-/// What a grid shows assistive technologies, shared between the grid (which
-/// notes each draw, [`Text::note`]) and its document (which reads it).
+/// What a grid shows assistive technologies besides its frame's rows: the
+/// grid notes each draw ([`Text::note`]), its document reads it.
 #[derive(Default)]
 pub struct Text {
 	/// How many of the frame's rows are the grid's (the rest are prompt

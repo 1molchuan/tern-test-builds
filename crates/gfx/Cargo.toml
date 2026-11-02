@@ -6,6 +6,8 @@ edition.workspace = true
 publish.workspace = true
 authors.workspace = true
 
+# `glam`, `usvg` and `wgpu` are public dependencies, re-exported from
+# `lib.rs`; tiny-skia and resvg stay private.
 [dependencies]
 flume.workspace = true
 bytemuck.workspace = true

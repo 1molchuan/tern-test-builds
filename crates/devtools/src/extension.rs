@@ -9,11 +9,14 @@
 //! input before the document does, and feeds it every drawn frame's timing.
 //! A window opens its devtools with ⌥⌘I (Ctrl+Shift+I off macOS) or F12,
 //! unless its app binds the toggle itself (`Devtools::new().shortcut(false)`
-//! and [`toggle`]: Tern's keymap, so it can be rebound or unbound), and with
+//! and [`toggle`]: the app's keymap, so it can be rebound or unbound), and with
 //! the `devtools [open|close]` command, as a second window named [`NAME`]
 //! (so `target devtools` drives it). The devtools close with the same keys,
 //! their own close button, or the inspected window: the agent first undoes
 //! what it changed in the document, then the devtools window closes.
+//!
+//! The extension also runs the [FPS meter](crate::fps) in its document
+//! (`fps [on|off]`), with or without the devtools open.
 //!
 //! The devtools open on macOS, Linux and Windows. The iOS host cannot open
 //! a second window, so there they do not open (the shortcut logs why,
@@ -77,7 +80,7 @@ impl Devtools {
 	}
 
 	/// Whether ⌥⌘I and F12 toggle them: `false` for an app whose own keymap
-	/// binds the toggle ([`toggle`]; Tern's), so people can rebind or unbind
+	/// binds the toggle ([`toggle`]; the app's), so people can rebind or unbind
 	/// it and F12 reaches the app.
 	#[must_use]
 	pub const fn shortcut(mut self, on: bool) -> Self {

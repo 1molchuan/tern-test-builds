@@ -407,10 +407,10 @@ fn arc_to(pb: &mut gfx::PathBuilder, c: DVec2, r: f64, a0: f64, a1: f64, first: 
 	}
 }
 
-/// The band's painter: the arc with round caps around `center` (design px
-/// in a palette box `width` design px wide; the node reaches [`SHADOW`]
-/// past it) from slot angle `lo` to `hi` (degrees clockwise from up), filled
-/// with the node's `color` and edged with its `--cv-pal-rim`; CSS adds the
+/// The band: the arc with round caps around `center` (design px in a
+/// palette box `width` design px wide; the node reaches [`SHADOW`] past it)
+/// from slot angle `lo` to `hi` (degrees clockwise from up), filled with
+/// the node's `color` and edged with its `--cv-pal-rim`; CSS adds the
 /// shadow.
 struct Band {
 	/// The arc's center, design px.

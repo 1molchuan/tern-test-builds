@@ -104,7 +104,7 @@ pub struct FieldMetrics {
 pub(super) const CARET_WIDTH: f32 = 1.0;
 
 /// A field state saved for undo.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 struct Snapshot {
 	/// Value.
 	value:    String,
@@ -131,7 +131,7 @@ pub(super) enum Group {
 }
 
 /// Undo/redo history of a field.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(super) struct History {
 	/// States to return to, oldest first.
 	undo:  Vec<Snapshot>,
@@ -1012,7 +1012,8 @@ impl Document {
 	/// Sets the value of text field (`<input>` / `<textarea>`) `node` (DOM
 	/// `input.value = …`; a textarea's line breaks are normalized to `\n`):
 	/// the caret moves to the end, composition and undo history are dropped,
-	/// no `Input` event fires, and known misspellings go.
+	/// no `Input` event fires, known misspellings go, and the field's
+	/// behavior hears of an edit replacing the whole value.
 	pub fn set_input_value(&mut self, node: NodeId, value: &str) {
 		let now = self.now;
 		let value = if is_textarea(self, node) {

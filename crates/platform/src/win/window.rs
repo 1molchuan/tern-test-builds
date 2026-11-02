@@ -2183,8 +2183,8 @@ impl Shared {
 	/// hand-grab, context-menu, alias, copy or cell system cursors: zoom,
 	/// context-menu, alias and copy fall back to the arrow, grab, grabbing,
 	/// move and all-scroll to the move cursor, cell to the crosshair; one-way
-	/// edge resizes use the two-way ones. The rotate cursor is drawn at the
-	/// window's scale (the move cursor if it cannot be).
+	/// edge resizes use the two-way ones. A custom cursor is drawn at the
+	/// window's scale (its fallback if it cannot be).
 	fn apply_cursor(&self) {
 		let cursor = if self.typing_hidden.get() {
 			Cursor::None

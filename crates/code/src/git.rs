@@ -50,7 +50,7 @@
 //! Files past the highlighting tier never diff, and a view without bases
 //! does no work at all.
 //!
-//! **Known diffs.** A host that already has the diff (Reel reviewing a
+//! **Known diffs.** A host that already has the diff (a review tool showing a
 //! unified diff's hunks) hands it over with [`Changes::set_diff`]: the base
 //! and the hunks are taken as they are (word marks made at once), nothing
 //! is hashed or diffed until the text is edited.

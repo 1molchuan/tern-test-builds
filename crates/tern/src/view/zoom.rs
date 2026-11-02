@@ -54,7 +54,8 @@ pub const PAGE_STEPS: f32 = 20.0;
 // `--tn-zoom`: one design size, or a surface outsizes the block beside it.
 const _: () = assert!(stencil_surface::view::DESIGN_FONT == DEFAULT_FONT as f32);
 
-/// A pinch in progress: the font it started from and the scale so far.
+/// A pinch in progress: the font it started from and the scale so far, and
+/// the zoom last synced.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Zoom {
 	/// The `--tn-zoom` [`sync`] last set.
@@ -71,7 +72,9 @@ pub fn factor(app: &Tern) -> f32 {
 	f32::from(app.session.settings.ui_size()) / f32::from(DEFAULT_FONT)
 }
 
-/// Sets `--tn-zoom` on `<html>` (unchanged values restyle nothing).
+/// Sets `--tn-zoom` on `<html>` (unchanged values restyle nothing). A new
+/// zoom tells the size observers again: the blocks fitting their chrome to
+/// their width read it in the zoomed sheet's px.
 pub fn sync(app: &mut Tern) {
 	let zoom = factor(app);
 	if (zoom - app.zoom.synced).abs() > f32::EPSILON {

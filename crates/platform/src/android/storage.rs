@@ -1,5 +1,5 @@
 //! Reading shared storage (`/sdcard`) on Android: folders other apps keep
-//! there, such as an omp configuration Termux shares. From Android 11 a
+//! there, such as a configuration Termux shares. From Android 11 a
 //! non-media file there is readable only with all files access
 //! (`MANAGE_EXTERNAL_STORAGE`), which the user turns on in the system's
 //! settings page for the app; before it, the `READ_EXTERNAL_STORAGE`

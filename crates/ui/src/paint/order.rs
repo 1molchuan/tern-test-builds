@@ -120,7 +120,7 @@ pub enum Item {
 	},
 	/// Closes the innermost layer.
 	Pop,
-	/// A box: shadows, backgrounds, borders, custom painter and inline
+	/// A box: shadows, backgrounds, borders, painted and inline
 	/// content.
 	Box {
 		/// The element.
@@ -712,8 +712,8 @@ fn local_effects(doc: &Document, node: NodeId, look: &Look) -> bool {
 /// Whether `node` (`n`, looking like `look`) folds its opacity into its
 /// background color instead of compositing a layer: opacity is its only
 /// layer effect, its style paints nothing but that color
-/// ([`Look::fadable`]) and nothing else paints in it (no children, custom
-/// painter, inline content, list marker, scrollbar or local effects), so
+/// ([`Look::fadable`]) and nothing else paints in it (no children, painted
+/// content, inline content, list marker, scrollbar or local effects), so
 /// the faded color is exactly what the layer would composite. The root and
 /// the body, whose backgrounds may paint the canvas, keep their layers.
 pub fn folds(doc: &Document, node: NodeId, n: &Node, look: &Look) -> bool {

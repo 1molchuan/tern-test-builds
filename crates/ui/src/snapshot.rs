@@ -167,7 +167,7 @@ pub struct SpaceCapture {
 	pub dependencies: Vec<(gfx::ImageId, Option<u64>)>,
 }
 
-/// Snapshot queues owned by the document's effect state.
+/// Snapshot queues owned by the document.
 #[derive(Debug, Default)]
 pub(crate) struct SnapshotState {
 	pending: Vec<(NodeId, Weak<RefCell<Capture>>)>,
@@ -248,7 +248,7 @@ impl Document {
 }
 
 /// Fulfills the independent captures of the tree. Called after the regular
-/// paint but before extension overlays, viewport effects and screenshots.
+/// paint but before the extensions end the scene and screenshots.
 pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) {
 	let pending = std::mem::take(&mut doc.snapshots.pending);
 	for (node, weak) in pending {

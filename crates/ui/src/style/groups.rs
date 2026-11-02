@@ -277,7 +277,7 @@ const UNPLACED: u32 = u32::MAX;
 static PLACES: [AtomicU32; MAX_REGISTERED] = [const { AtomicU32::new(UNPLACED) }; MAX_REGISTERED];
 
 /// Where registered longhand `p` is stored: its group in
-/// [`Values::registered`] and index in it.
+/// [`Values::registered`] and index in it. One relaxed load once known.
 fn registered_place(p: Property) -> (usize, usize) {
 	let slot = &PLACES[p.index() - LONGHANDS];
 	let mut place = slot.load(Ordering::Relaxed);
@@ -320,7 +320,7 @@ pub(crate) fn group_mask(p: Property) -> u64 {
 const _: () = assert!(GROUP_COUNT + 2 <= 64, "group sets are `u64` bitsets");
 
 /// Computed values of every longhand, grouped ([`GROUPS`]).
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(super) struct Values {
 	/// The built-in longhands' groups.
 	groups:     [Rc<[Value]>; GROUP_COUNT],
@@ -410,7 +410,8 @@ impl Values {
 		self.registered_at(g, i, p)
 	}
 
-	/// The value of longhand `p`, its group unshared first.
+	/// The value of longhand `p`, its group unshared first (and grown to
+	/// every longhand registered so far when it ends before `p`).
 	pub(super) fn get_mut(&mut self, p: Property) -> &mut Value {
 		if let Some(&(g, i)) = PLACE.get(p.index()) {
 			return &mut Rc::make_mut(&mut self.groups[usize::from(g)])[usize::from(i)];

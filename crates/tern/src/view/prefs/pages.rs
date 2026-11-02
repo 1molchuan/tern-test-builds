@@ -599,7 +599,7 @@ pub fn terminal(app: &mut Tern) {
 		|s| s.native_completion,
 		|s, v| s.native_completion = v,
 	);
-	// The Ctrl key: `meta` on PCs (`composer::pc_command`).
+	// The Ctrl key: `primary` on PCs (`composer::pc_command`).
 	let undo = chord_label(if app.session.settings.keyboard().is_pc() {
 		"cmd+z"
 	} else {

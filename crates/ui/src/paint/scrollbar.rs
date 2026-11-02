@@ -49,7 +49,7 @@ impl Bar {
 }
 
 /// How far a scrollbar thumb running along an edge must stay from a rounded
-/// corner so its outer side (`THUMB_INSET` off that edge) clears the curve.
+/// corner so its outer side (`inset` off that edge) clears the curve.
 /// `across` is the corner radius across the thumb, `along` the one along it.
 fn corner_clearance(inset: f32, across: f32, along: f32) -> f32 {
 	if across <= inset || along <= 0.0 {

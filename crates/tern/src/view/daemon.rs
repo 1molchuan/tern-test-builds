@@ -157,7 +157,7 @@ fn upgrade(
 /// Upgrades or offers to restart an outdated daemon, once it is outdated
 /// (`upgrade` decides which).
 ///
-/// A packaged build's question is a dialog ([`dialog`] answers it), asked
+/// A packaged build's question is a dialog, asked
 /// by the first window to get here at every launch until the daemon runs
 /// this build; Later leaves the palette's Restart session daemon. A
 /// development build's windows offer [`restart`] in a toast instead.

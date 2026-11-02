@@ -1,5 +1,5 @@
-//! The generic Stencil app runtime: every app (`stencil-app`, `tern`,
-//! `reel`) is a [`Doc`] plus an [`App`] impl, and gets the same window
+//! The generic Stencil app runtime: every app is a [`Doc`] plus an
+//! [`App`] impl, and gets the same window
 //! driver and command line. `stencil-harness` adds the headless session,
 //! scenarios, the control protocol and the `shot`, `serve` and `ctl`
 //! commands on top.
@@ -18,11 +18,11 @@
 //!   identity, boot and extensions on a `<canvas>`). The runtime sets the app's
 //!   identity ([`App::identity`]: id, display name and packaging metadata),
 //!   associations (its [`App::BUNDLE`]'s) and web view policy
-//!   ([`App::WEB_VIEWS`]) before anything else, and takes `--open-url` /
-//!   `--open-file` out of the launch's arguments (and of a single-instance
-//!   app's forwarded second launches), delivering them as `stencil-system`'s
-//!   `SystemEvent::OpenUrl` / `SystemEvent::OpenFiles` once the document is
-//!   attached.
+//!   (`App::WEB_VIEWS`, the `webview` feature) before anything else, and takes
+//!   `--open-url` / `--open-file` out of the launch's arguments (and of a
+//!   single-instance app's forwarded second launches), delivering them as
+//!   `stencil-system`'s `SystemEvent::OpenUrl` / `SystemEvent::OpenFiles` once
+//!   the document is attached.
 //! - [`Menus`] are a document's native menus (Electron's application and window
 //!   menus, context menus, Dock menu and tray): the app keeps them in its
 //!   document and changes them from any handler; [`DocWindow`] installs them in
@@ -153,7 +153,8 @@
 //! notes.menus.popup(menu, event.x, event.y);
 //! ```
 //!
-//! So do dialogs and other system calls (`stencil-system`), answered by id:
+//! So do dialogs and other system calls (`stencil-system`); a dialog's
+//! answer runs the continuation its call gave:
 //!
 //! ```ignore
 //! // In a click handler:
@@ -405,7 +406,8 @@ pub trait Doc: HasUi + 'static {
 	/// first.
 	fn menu_closed(&mut self) {}
 
-	/// The tray icon (without a menu; on Windows, a left click) was clicked.
+	/// The tray icon (without a menu; on Windows, a left click) was clicked
+	/// (the `tray` feature, which `Menus::set_tray` needs too).
 	fn tray_clicked(&mut self) {}
 }
 

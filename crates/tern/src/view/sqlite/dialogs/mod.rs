@@ -8,7 +8,7 @@
 //! kind in its module). Their work runs on the block's connection: quick
 //! checks and accepts as [`query`]s, long imports and exports as a [`job`]
 //! with a progress strip and Stop. Native file dialogs and confirmations
-//! they open answer through [`answer`] (the block's `AreaAsk::Dialogs`);
+//! they open answer through [`answer`] (their continuation);
 //! [`menu_items`] gives the ⋯ Database menu its rows; [`Script`] is the
 //! `sqlite dialogs …` world command.
 
@@ -739,8 +739,8 @@ fn deliver(
 	Ok(rows)
 }
 
-/// Opens native open dialog `dialog` for block `id`; `asked` routes the
-/// answer back.
+/// Opens native open dialog `dialog` for block `id`; its answer goes to
+/// [`answer`] as `asked`.
 fn ask_open(app: &mut Tern, id: u64, mut dialog: OpenDialog, asked: Asked) {
 	if dialog.directory.is_none() {
 		dialog.directory = super::dialog_dir(app);
@@ -748,7 +748,8 @@ fn ask_open(app: &mut Tern, id: u64, mut dialog: OpenDialog, asked: Asked) {
 	super::open_dialog_then(app, dialog, move |app, result| answer(app, id, asked, &result));
 }
 
-/// Opens native save dialog `dialog` for block `id`.
+/// Opens native save dialog `dialog` for block `id`; its answer goes to
+/// [`answer`] as `asked`.
 fn ask_save(app: &mut Tern, id: u64, mut dialog: SaveDialog, asked: Asked) {
 	if dialog.directory.is_none() {
 		dialog.directory = super::dialog_dir(app);
@@ -756,7 +757,8 @@ fn ask_save(app: &mut Tern, id: u64, mut dialog: SaveDialog, asked: Asked) {
 	super::save_dialog_then(app, dialog, move |app, result| answer(app, id, asked, &result));
 }
 
-/// Opens native message box `message` for block `id`.
+/// Opens native message box `message` for block `id`; its answer goes to
+/// [`answer`] as `asked`.
 fn ask_message(app: &mut Tern, id: u64, message: MessageBox, asked: Asked) {
 	super::message_box_then(app, message, move |app, result| answer(app, id, asked, &result));
 }

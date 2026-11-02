@@ -1,6 +1,6 @@
 //! Replays a [`Plan`] into a [`gfx::Scene`]: clip stack management, layers
 //! (transforms, opacity, filters, backdrop filters, masks, blend modes and
-//! raster caching), box decorations, custom painters and scrollbars.
+//! raster caching), box decorations, painted content and scrollbars.
 //!
 //! Boxes, inline decoration fragments and glyph runs lying wholly outside
 //! the clips pushed inside the current layer are skipped (culled): they
@@ -1118,7 +1118,7 @@ impl<'a> Emitter<'a> {
 	}
 
 	/// Paints one box: outer shadows, backgrounds (or the gradient rim),
-	/// inset shadows, borders, custom painter and inline content, of which
+	/// inset shadows, borders, painted and inline content, of which
 	/// `part`. What of it lies wholly outside `view` (clip bounds in its
 	/// space) is culled when the box [`cullable`].
 	fn paint_box(&mut self, node: NodeId, origin: [f32; 2], view: Option<gfx::Rect>, part: Part) {
@@ -1389,7 +1389,7 @@ impl<'a> Emitter<'a> {
 }
 
 /// Whether box `node` (`n`) may be culled: not the root (it paints the
-/// canvas), a custom painter (it draws anywhere and may animate), `svg`
+/// canvas; painted content may be, by its ink, which the caller asks), `svg`
 /// content (its text is measured while painting), a text field (caret,
 /// spelling marks) or a list marker.
 fn cullable(doc: &Document, node: NodeId, n: &Node) -> bool {
@@ -1407,7 +1407,7 @@ fn cullable(doc: &Document, node: NodeId, n: &Node) -> bool {
 /// and outline, its inline content and `svg` content, and its in-flow
 /// descendants, those under its overflow clip bounded by it. Empty when
 /// nothing paints, infinite while unbounded; `None` when the run must paint
-/// wherever it lies (a custom painter draws anywhere and may animate, the
+/// wherever it lies (painted content without ink bounds draws anywhere, the
 /// root paints the canvas). Cached per content generation, which every
 /// change in the subtree bumps (scrolling included).
 pub(super) fn flow_extent(doc: &Document, node: NodeId) -> Option<[f32; 2]> {

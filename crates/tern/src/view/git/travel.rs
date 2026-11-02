@@ -52,7 +52,7 @@ struct Swipe {
 }
 
 /// Mounts git block `id`'s edge chevron and listens for swipes over the
-/// block.
+/// block and for the end of its regions' swipe motion.
 pub fn mount(app: &mut Tern, id: u64) {
 	let Some(root) = view(app, id).map(|v| v.regions.root) else {
 		return;
@@ -229,7 +229,7 @@ fn follow(app: &mut Tern, id: u64, progress: f32) {
 }
 
 /// The fingers lifted past the threshold: slides git block `id`'s region
-/// out, travels, then lets the new state arrive.
+/// out, travels once [`settled`], then lets the new state arrive.
 fn commit(app: &mut Tern, id: u64) {
 	let t = state(app, id);
 	let Some(s) = t.swipe else {
@@ -252,7 +252,8 @@ fn commit(app: &mut Tern, id: u64) {
 }
 
 /// The fingers lifted short of the threshold: springs git block `id`'s
-/// region back.
+/// region back ([`settled`] drops the spring once it rests). A region that
+/// never moved has nothing to spring back.
 fn cancel(app: &mut Tern, id: u64) {
 	let Some(s) = take_swipe(app, id) else {
 		return;
@@ -325,7 +326,8 @@ fn settle(app: &mut Tern, id: u64, s: Swipe) {
 }
 
 /// Slides git block `id`'s region showing the new place in from the side
-/// the step came from (nothing with reduced motion).
+/// the step came from (nothing with reduced motion); [`arrived`] drops the
+/// class.
 fn arrive(app: &mut Tern, id: u64, way: Travel) {
 	if app.ui.reduced_motion {
 		return;

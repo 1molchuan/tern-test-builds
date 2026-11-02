@@ -9,7 +9,7 @@
 //! a discovery's sign-ins and machine ([`discover_sign_ins`],
 //! [`discard_discovery`]), and erasing browser blocks' website data
 //! ([`clear_web_data`], [`delete_profile`]).
-//! Answers come back through [`dialog`].
+//! Each message box's answer runs `answer` with what it asked.
 //!
 //! [`Settings::clipboard_write`]: crate::settings::Settings::clipboard_write
 //! [`Settings::hyperlinks`]: crate::settings::Settings::hyperlinks

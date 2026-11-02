@@ -939,8 +939,8 @@ impl Scene {
 	}
 
 	/// [`Self::stroke_path`] with a style of positive finite width that
-	/// `path` interned already (`Path::stroke_style`), for retained drawings
-	/// that stroke it every build.
+	/// `path` interned already (`Path::stroke_style`, converted to
+	/// tiny-skia), for retained drawings that stroke it every build.
 	pub(crate) fn stroke_path_styled(
 		&mut self,
 		path: &crate::Path,

@@ -1,6 +1,6 @@
 //! Registered filter and image functions and paint sources: parsing,
-//! serialization, interpolation, and the panics on duplicate, built-in and
-//! late registration.
+//! serialization, interpolation, the panics on duplicate and built-in
+//! names, and registration after parsing.
 //!
 //! The function tables are process-wide and append-only, so each test
 //! registers names of its own.

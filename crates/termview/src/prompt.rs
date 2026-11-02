@@ -1034,7 +1034,7 @@ fn line_height(font: u16, line: f32) -> f32 {
 /// blank columns: the bar in the gap above the prompt's row, the prompt
 /// over that row's blank columns, the cursor.
 pub struct PromptSample {
-	/// The painted rows.
+	/// The painted rows (its [`Frame`]).
 	rows_el:     NodeId,
 	/// The cursor after the input line.
 	cursor:      NodeId,
@@ -1218,8 +1218,9 @@ impl PromptSample {
 	}
 }
 
-/// Appends a chip for `segment` to `parent`; a `dir` segment's spans and
-/// their elements go to `dir`.
+/// Appends a chip for `segment` to `parent`, its icon from `glyphs` where
+/// the app supplies it; a `dir` segment's spans and their elements go to
+/// `dir`.
 fn chip<A: 'static>(
 	ui: &mut Ui<A>,
 	parent: NodeId,

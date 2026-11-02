@@ -121,8 +121,8 @@ impl Accelerator {
 	}
 
 	/// The modifiers a key event carries for this accelerator under `keymap`
-	/// ([`Modifiers::meta`] is the shortcut key: ⌘, or Ctrl on PCs, where
-	/// [`Modifiers::ctrl`] is the Windows key).
+	/// ([`Modifiers::primary`] is the shortcut key: ⌘, or Ctrl on PCs, where
+	/// [`Modifiers::secondary`] is the Windows key).
 	pub(crate) const fn modifiers(self, keymap: Keymap) -> Modifiers {
 		let m = self.mods;
 		match keymap {

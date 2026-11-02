@@ -14,6 +14,8 @@ sources = ["dep:stencil-code", "dep:stencil-diff", "dep:stencil-textbuf"]
 # The Console's Luau REPL; without it the Console shows the log only.
 console-luau = ["dep:mlua"]
 
+# On the web (wasm32) the crate is the FPS meter alone (`fps`): stencil-ui is
+# all it needs.
 [dependencies]
 jiff.workspace = true
 flume.workspace = true

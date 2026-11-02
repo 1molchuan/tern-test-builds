@@ -150,8 +150,8 @@ pub struct Picture {
 impl Picture {
 	/// An image file as a picture: PNG, JPEG, GIF and WebP as they are,
 	/// other raster formats re-encoded as PNG, SVG rasterized; one longer
-	/// than [`MAX_PICTURE_SIDE`] scaled down to it. `None` when `bytes` are
-	/// no image.
+	/// than [`MAX_PICTURE_SIDE`] scaled down to it, SVG text in `fonts`.
+	/// `None` when `bytes` are no image.
 	#[must_use]
 	pub fn decode(bytes: Vec<u8>, fonts: &SvgFonts) -> Option<Self> {
 		match Format::sniff(&bytes) {
@@ -163,7 +163,8 @@ impl Picture {
 	}
 
 	/// SVG markup (a file's, or text copied from a design tool) as a picture
-	/// at its own size; `None` when `text` is no SVG document.
+	/// at its own size, its text in `fonts` (the document's); `None` when
+	/// `text` is no SVG document.
 	#[must_use]
 	pub fn svg(text: &str, fonts: &SvgFonts) -> Option<Self> {
 		let t = text.trim_start();

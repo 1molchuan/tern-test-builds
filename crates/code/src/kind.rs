@@ -3,7 +3,7 @@
 //!
 //! The extension gives a first guess before any byte arrives
 //! ([`Kind::guess`]), so the block can mount the right view and skeleton at
-//! once; stencil-editor's `sniff` settles it from the content.
+//! once; the host's content sniffing settles it from the content.
 
 use std::path::Path;
 
@@ -50,8 +50,8 @@ pub enum Mode {
 	Card,
 	/// Delimited text (CSV) as a table: the host's own view, which a file
 	/// block's mode control offers when the host says it has one
-	/// (stencil-editor's `FileView::set_table`) but never shows itself (Tern
-	/// puts a SQLite block in its place).
+	/// (by a file editor's table view) but never shows itself (the host
+	/// puts a database view in its place).
 	Table,
 }
 

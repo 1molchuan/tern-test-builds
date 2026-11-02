@@ -2,7 +2,7 @@
 
 use stencil_ui::{Component, Handle, IntoChild, NodeId, Ui, ui};
 
-/// `<span class="badge">text</span>` (index.html L3582).
+/// `<span class="badge">text</span>`.
 #[derive(Clone, Debug, Default)]
 pub struct Badge {
 	/// The badge text.

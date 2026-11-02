@@ -16,11 +16,11 @@
 //! scrollbar ticks) and searches the text a view hands it
 //! ([`FindBar::search`], [`FindBar::find_next`], [`FindBar::scan`],
 //! counting on a worker: [`Count`]): the code view its document, rendered
-//! Markdown the text it draws (stencil-editor's `markdown::find`). The hex
+//! Markdown the text it draws (the Markdown view's find). The hex
 //! view searches its bytes itself.
 //!
 //! The bar's controls reach the view they belong to through a
-//! [`FindTarget`]: [`CodeTarget`] for a code view; stencil-editor
+//! [`FindTarget`]: [`CodeTarget`] for a code view; a file editor
 //! implements the hex view's and rendered Markdown's.
 
 use std::ops::Range;

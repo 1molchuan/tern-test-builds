@@ -1,7 +1,8 @@
 //! Inline content: inline element decorations (backgrounds, inset shadows,
 //! borders per fragment), `::selection` highlights, glyph runs with
 //! `color` / `background-clip: text`, text decorations, and text-field
-//! atoms (in their `::highlight()`), spelling marks (in `::spelling-error`),
+//! highlights (a field behavior's ranges, in their `::highlight()`), spelling
+//! marks (in `::spelling-error`),
 //! carets and IME underlines. Paragraphs, decoration fragments and glyph runs
 //! wholly outside the clip bounds are culled (see [`emit`]).
 //!

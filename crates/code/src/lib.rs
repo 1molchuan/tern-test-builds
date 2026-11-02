@@ -144,7 +144,7 @@ pub use self::{
 };
 
 /// The code view's stylesheet (`editor.css`: the view, its scrollbar, the
-/// find bar, hunk and peek bars); hosts add it after kit's, stencil-editor
+/// find bar, hunk and peek bars); hosts add it after kit's, a file editor
 /// within its own sheets.
 pub const SHEET: Sheet = sheet!("editor.css", "../styles/editor.css");
 
@@ -3324,7 +3324,7 @@ impl CodeView {
 		self.a11y_due = ui.now + A11Y_MS;
 	}
 
-	/// Inserts `s` at every selection (Tern's Insert path, host actions);
+	/// Inserts `s` at every selection (an app's insert path, host actions);
 	/// returns the transaction for [`CodeHost::edited`], `None` when
 	/// read-only.
 	pub fn insert_text<A: 'static>(

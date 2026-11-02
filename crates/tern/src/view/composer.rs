@@ -91,8 +91,8 @@ const fn command(keyboard: Keyboard, key: &Key, m: Modifiers) -> Option<EditComm
 	}
 }
 
-/// [`command`] on PC keyboards, whose hosts report Ctrl as `meta` and the
-/// Windows or Super key as `ctrl`: Windows' and GTK's text-field bindings,
+/// [`command`] on PC keyboards, whose hosts report Ctrl as `primary` and the
+/// Windows or Super key as `secondary`: Windows' and GTK's text-field bindings,
 /// Ctrl moving and deleting by word, never with Alt (the program's word
 /// moves, Tern's split resizing) or the Windows/Super key (the app's).
 const fn pc_command(key: &Key, m: Modifiers) -> Option<EditCommand> {
@@ -554,7 +554,7 @@ mod tests {
 		assert_eq!(on(Keyboard::Apple, Key::Char('z'), cmd), Some(EditCommand::Undo));
 		assert_eq!(on(Keyboard::Apple, Key::Char('Z'), shift_cmd), None);
 		assert_eq!(on(Keyboard::Apple, Key::Left, Modifiers { alt: true, ..ctrl }), None);
-		// On a PC `ctrl` is the Windows or Super key.
+		// On a PC `secondary` is the Windows or Super key.
 		for keyboard in [Keyboard::Windows, Keyboard::Linux] {
 			assert_eq!(on(keyboard, Key::Left, ctrl_shift), None);
 			assert_eq!(on(keyboard, Key::Char('x'), ctrl), None);
@@ -578,7 +578,7 @@ mod tests {
 		assert_eq!(apple(&press('ㅌ', Code::KeyX, cmd)), Some(EditCommand::Cut));
 		assert_eq!(apple(&press('с', Code::KeyC, cmd)), Some(EditCommand::Copy));
 		assert_eq!(apple(&press('ㅁ', Code::KeyA, cmd)), Some(EditCommand::SelectAll));
-		// Hosts of PC keyboards report Ctrl as `meta`.
+		// Hosts of PC keyboards report Ctrl as `primary`.
 		for keyboard in [Keyboard::Windows, Keyboard::Linux] {
 			assert_eq!(press_command(keyboard, &press('ч', Code::KeyX, cmd)), Some(EditCommand::Cut));
 		}

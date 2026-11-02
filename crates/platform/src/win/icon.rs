@@ -167,7 +167,7 @@ pub fn icon_from_pixels(side: i32, pixels: &[Rgba8]) -> Option<HICON> {
 }
 
 /// A `side`-square cursor (an `HCURSOR`) of straight-alpha `pixels`
-/// (top-down rows) with its hotspot `hotspot` px right of and below the
+/// (top-down rows) with its hotspot `(x, y)` px right of and below the
 /// top-left: the alpha channel is its mask.
 pub fn cursor_from_pixels(side: i32, pixels: &[Rgba8], hotspot: u32) -> Option<HICON> {
 	from_pixels(side, pixels, Some(hotspot))

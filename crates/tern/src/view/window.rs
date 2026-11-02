@@ -346,8 +346,9 @@ fn with_keys(item: Action, command: Command) -> Action {
 }
 
 /// The menu accelerator of modifier `flag`, as this host reports it, tapped
-/// twice: the shortcut key's for `meta` (⌘, a PC's Ctrl), and for `ctrl`
-/// the Control key on Apple keyboards, the Windows or Super key on PCs.
+/// twice: the shortcut key's for `primary` (⌘, a PC's Ctrl), and for
+/// `secondary` the Control key on Apple keyboards, the Windows or Super key on
+/// PCs.
 const fn double_tap(flag: Modifiers) -> Option<Accelerator> {
 	let pc = Keyboard::HOST.is_pc();
 	Accelerator::double_tap(AccelMods {
@@ -1178,7 +1179,7 @@ mod tests {
 		app.render();
 		super::super::stage::focus_grid(&mut app);
 		assert_eq!(super::super::composer::focused_grid(&app), Some(pane), "the grid has focus");
-		// The Control key as this host reports it (a PC's is `meta`).
+		// The Control key as this host reports it (a PC's is `primary`).
 		let ctrl = app
 			.session
 			.settings

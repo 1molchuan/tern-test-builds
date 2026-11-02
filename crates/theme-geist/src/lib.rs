@@ -18,15 +18,17 @@ pub const FONTS: Sheet = sheet!("fonts.css", "../styles/fonts.css");
 /// The tokens (`:root` custom properties, light and dark, glass) and base
 /// element rules.
 pub const THEME: Sheet = sheet!("theme.css", "../styles/theme.css");
-/// The shell's controls: buttons, keys, segmented controls, menus.
+/// The shell's own controls (ambient glow, logo, spacer) and Geist's deltas
+/// over kit's widget skins (the accent button's glow).
 pub const SHELL: Sheet = sheet!("shell.css", "../styles/shell.css");
-/// The sidebar (`#sidebar`), navigation groups and rows, badges, status dots.
+/// The sidebar (`#sidebar`), its folds, filter and cards, and its active
+/// row's gradient icon.
 pub const SIDEBAR: Sheet = sheet!("sidebar.css", "../styles/sidebar.css");
 /// Expanded surface heads, the scroller, doc pages and markdown.
 pub const DOC: Sheet = sheet!("doc.css", "../styles/doc.css");
 /// The command palette (`#pal`, `.cmdk`).
 pub const PALETTE: Sheet = sheet!("palette.css", "../styles/palette.css");
-/// Reduced motion, reduced transparency and more contrast.
+/// The tokens under reduced transparency and more contrast.
 pub const MOTION: Sheet = sheet!("motion.css", "../styles/motion.css");
 
 /// Geist Glass.

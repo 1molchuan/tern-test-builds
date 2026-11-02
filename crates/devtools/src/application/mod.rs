@@ -4,8 +4,8 @@
 //! beyond the DOM: its state (`App::state`, the `state` control command),
 //! its native menus, its system integration (notifications, dialogs,
 //! badge, global shortcuts, secret account names) and the document's web
-//! views. Refreshes about once a second while the panel shows (unless auto
-//! refresh is off) and on request.
+//! views (with the `webview` feature). Refreshes about once a second while
+//! the panel shows (unless auto refresh is off) and on request.
 
 pub mod json;
 pub mod view;
@@ -50,7 +50,7 @@ pub struct Model {
 	pub menus:    Json,
 	/// The document's system integration (`null` without any).
 	pub system:   Json,
-	/// The document's web views.
+	/// The document's web views (none without the `webview` feature).
 	pub webviews: Vec<WebView>,
 	/// Auto refresh is on.
 	pub auto:     bool,

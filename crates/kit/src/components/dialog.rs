@@ -69,7 +69,7 @@ impl DialogSize {
 /// Which end of the footer a [`Dialog::button`] sits at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
-	/// Left, apart from the actions (Reset, Help, Show SQL).
+	/// Left, apart from the actions (Reset, Help, Show Source).
 	Lead,
 	/// Right, before Cancel and the primary action.
 	Trail,
@@ -212,7 +212,7 @@ impl<A: 'static> Dialog<A> {
 		self
 	}
 
-	/// Adds a footer button with a tooltip (`"Copy SQL  ⌘⇧C"`).
+	/// Adds a footer button with a tooltip (`"Copy as JSON  ⌘⇧C"`).
 	#[must_use]
 	pub fn button_titled(
 		mut self,
@@ -315,7 +315,7 @@ impl DialogHandle {
 		}
 	}
 
-	/// Shows `message` (SQLite's own words, mono) in the error banner over
+	/// Shows `message` (the source's own words, mono) in the error banner over
 	/// the footer, or hides it.
 	pub fn set_error<A: 'static>(self, ui: &mut Ui<A>, message: Option<&str>) {
 		if let Some(m) = message {

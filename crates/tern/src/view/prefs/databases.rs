@@ -7,8 +7,7 @@
 //! The kit has no select or color picker: a choice of more than a few long
 //! options is a button opening a menu of them ([`select`]), a color a
 //! `#rrggbb` field beside a swatch ([`color`]). Folders and extension
-//! libraries come from the native open dialog ([`dialog`] takes its
-//! answer).
+//! libraries come from the native open dialog (`picked` takes its answer).
 
 use std::rc::Rc;
 
@@ -43,7 +42,7 @@ const FIELD_TYPES: [&str; 5] = ["INTEGER", "TEXT", "BLOB", "REAL", "NUMERIC"];
 /// The font sizes the steppers allow (pt).
 const FONT: Steps = Steps { min: 6, max: 40, step: 1, unit: "pt", zero: None };
 
-/// What a pending open dialog picks for the page.
+/// What an open dialog picks for the page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Picking {
 	/// The default location's folder.

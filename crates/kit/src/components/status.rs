@@ -34,8 +34,7 @@ impl DotState {
 	}
 }
 
-/// `<i class="sdot [live|done]" role="img" aria-label="…" [title]></i>`
-/// (index.html L3610, L3656).
+/// `<i class="sdot [live|done]" role="img" aria-label="…" [title]></i>`.
 ///
 /// The dot shows its state by color alone, so it is an image named by its
 /// title, else its state (`Idle`, `Live`, `Done`).

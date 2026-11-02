@@ -21,7 +21,7 @@ use stencil_canvas::{
 use stencil_color::{Rgba, Rgba8};
 use stencil_ui::{Document, NodeId, PaintCx, Painted, Tag, gfx};
 
-/// What the painter draws.
+/// What the canvas node draws.
 pub struct State {
 	/// The canvas renderer.
 	pub renderer: Renderer,

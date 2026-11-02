@@ -1,6 +1,7 @@
 //! CSS functions registered with their paint halves: a filter function
 //! converts to its gfx filter, and a paint source runs for exactly the boxes
-//! whose `background-image` uses it, inside the image's tile.
+//! whose `background-image` uses it, inside the image's tile. Functions,
+//! gfx filter kinds and layer shapes registered after documents exist.
 //!
 //! Registrations are process-wide and append-only, so each test registers
 //! names of its own.

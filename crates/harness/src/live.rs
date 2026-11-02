@@ -11,7 +11,7 @@
 //! that take time (`wait`, typing delays, settles) reply when it has passed,
 //! without blocking the UI thread, and later requests queue behind them. The
 //! hub runs without an endpoint too: control sources a document adds as it
-//! attaches ([`control::add_source`]: Tern's `tern ctl` in one of its panes)
+//! attaches ([`control::add_source`]: e.g. `<app> ctl` in one of its panes)
 //! hand their lines to that window, which takes them when their sender wakes
 //! it and runs them on itself, whatever `target` names, before the
 //! endpoint's next.

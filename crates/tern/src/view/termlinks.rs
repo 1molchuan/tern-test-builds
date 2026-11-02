@@ -174,7 +174,7 @@ struct Shown {
 
 /// Whether `mods` hold the link modifier (the grid's own for URLs): the
 /// platform's shortcut key, ⌘ on Apple systems, else Ctrl (which PC hosts
-/// report as `meta`).
+/// report as `primary`).
 const fn link_mod(mods: Modifiers) -> bool {
 	mods.primary
 }

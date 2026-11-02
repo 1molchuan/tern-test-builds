@@ -85,7 +85,7 @@
 //!   `differentiate-without-color on|off`: document accessibility preferences.
 //!   These affect only the session, never global OS settings.
 //! - `target <name>`: later input and inspection commands go to another of the
-//!   app's documents (Reel's `popup`); `main` is the first.
+//!   app's documents (e.g. `popup`); `main` is the first.
 //! - `menu <id>`: choose the enabled menu action `id` of the target document
 //!   ([`Doc::menus`](stencil_window::Doc::menus)): from its open context menu
 //!   (which then closes), else its menu bar, Dock or tray menu. `menu-close`
