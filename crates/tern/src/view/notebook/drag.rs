@@ -4,14 +4,11 @@
 //! (FLIP). A press that doesn't travel is a click: it selects the cell (⇧
 //! extends the selection).
 
-use std::collections::HashMap;
-
-use stencil_kit::motion::{OUT, flip, timing};
+use stencil_kit::motion::{OUT, flip_children, timing};
 use stencil_ui::{
-	Event, PointerButton,
+	Event, NodeId, PointerButton,
 	anim::Fill,
 	css::{Property as P, TransformFn},
-	gfx::Rect,
 };
 
 use super::{Focus, NotebookView};
@@ -141,67 +138,48 @@ pub fn up(app: &mut Tern, id: u64, _ev: &Event) {
 		app.render();
 		return;
 	}
-	let before = rects(app, id);
-	if let Some(view) = app.stage.notebook_mut(id)
-		&& let Some(model) = &mut view.model
-		&& let Some(from) = model.index(drag.key)
-	{
-		// The selection moves with the dragged cell when it is in it.
-		let range = if model.selected().contains(&from) {
-			model.selected()
-		} else {
-			from..from + 1
-		};
-		let to = if drag.target > range.start {
-			drag.target.saturating_sub(range.len())
-		} else {
-			drag.target
-		};
-		let delta = isize::try_from(to).unwrap_or(0) - isize::try_from(range.start).unwrap_or(0);
-		if delta != 0 {
-			model.shift(range.clone(), delta);
-		}
-		if (!range.contains(&from) || range.len() == 1)
-			&& let Some(i) = model.index(drag.key)
+	glide(app, id, |app| {
+		if let Some(view) = app.stage.notebook_mut(id)
+			&& let Some(model) = &mut view.model
+			&& let Some(from) = model.index(drag.key)
 		{
-			model.select(i);
+			// The selection moves with the dragged cell when it is in it.
+			let range = if model.selected().contains(&from) {
+				model.selected()
+			} else {
+				from..from + 1
+			};
+			let to = if drag.target > range.start {
+				drag.target.saturating_sub(range.len())
+			} else {
+				drag.target
+			};
+			let delta = isize::try_from(to).unwrap_or(0) - isize::try_from(range.start).unwrap_or(0);
+			if delta != 0 {
+				model.shift(range.clone(), delta);
+			}
+			if (!range.contains(&from) || range.len() == 1)
+				&& let Some(i) = model.index(drag.key)
+			{
+				model.select(i);
+			}
+			view.refocus = Some(Focus::List);
 		}
-		view.refocus = Some(Focus::List);
-	}
-	app.render();
-	glide(app, id, &before);
+		app.render();
+	});
 }
 
-/// Every cell's box in block `id`, by key (before a move).
-pub fn rects(app: &mut Tern, id: u64) -> HashMap<u32, Rect> {
-	let roots: Vec<(u32, stencil_ui::NodeId)> = app
-		.stage
-		.notebook(id)
-		.map_or_default(|v| v.views.iter().map(|(k, c)| (*k, c.root)).collect());
-	roots
-		.into_iter()
-		.map(|(key, root)| (key, app.ui.rect(root)))
-		.collect()
-}
-
-/// After a move: every cell that changed place glides from where it was
-/// (`before`), on transform alone.
-pub fn glide(app: &mut Tern, id: u64, before: &HashMap<u32, Rect>) {
-	if app.ui.reduced_motion {
-		return;
-	}
-	let roots: Vec<(u32, stencil_ui::NodeId)> = app
-		.stage
-		.notebook(id)
-		.map_or_default(|v| v.views.iter().map(|(k, c)| (*k, c.root)).collect());
-	let slide = timing(GLIDE_MS, OUT, Fill::Backwards);
-	for (key, root) in roots {
-		let Some(&from) = before.get(&key) else {
-			continue;
-		};
-		let to = app.ui.rect(root);
-		if from.h > 0.0 && to.h > 0.0 {
-			flip(&mut app.ui, root, from, to, 1.0, slide);
-		}
-	}
+/// Runs `change` (a move) on block `id`, then every cell that changed place
+/// glides from where it was, on transform alone; returns what `change`
+/// returns.
+pub fn glide<R>(app: &mut Tern, id: u64, change: impl FnOnce(&mut Tern) -> R) -> R {
+	let Some(root) = app.stage.notebook(id).map(|v| v.root) else {
+		return change(app);
+	};
+	let cells = move |app: &Tern| -> Vec<(u32, NodeId)> {
+		app.stage
+			.notebook(id)
+			.map_or_default(|v| v.views.iter().map(|(k, c)| (*k, c.root)).collect())
+	};
+	flip_children(app, root, cells, change, timing(GLIDE_MS, OUT, Fill::Backwards))
 }

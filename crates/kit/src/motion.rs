@@ -247,6 +247,55 @@ pub fn flip<A: 'static>(
 	Some(ui.animate(node, keys, timing))
 }
 
+/// FLIP around a change to keyed nodes.
+///
+/// Measures every `(key, node)` that `nodes` lists, runs `change`, then has
+/// each node `nodes` lists afterwards whose key it listed before travel from
+/// its old place into its new one ([`flip`] on `timing`, no fade); a box laid
+/// out at no height (hidden) before or after stays put. Keys follow a node
+/// rebuilt or moved under another parent. The places are `container`'s own
+/// px (window px over its [`current_zoom`](stencil_ui::Document::current_zoom)
+/// after `change`), as the nodes' transforms measure. Under reduced motion
+/// (or once `change` removed `container`) only `change` runs. Returns what
+/// `change` returns.
+pub fn flip_children<A, K, I, R>(
+	app: &mut A,
+	container: NodeId,
+	nodes: impl Fn(&A) -> I,
+	change: impl FnOnce(&mut A) -> R,
+	timing: Timing,
+) -> R
+where
+	A: HasUi,
+	K: Eq + Hash,
+	I: IntoIterator<Item = (K, NodeId)>,
+{
+	if app.ui().reduced_motion {
+		return change(app);
+	}
+	let before: HashMap<K, Rect> = nodes(app)
+		.into_iter()
+		.map(|(key, node)| (key, app.ui().rect(node)))
+		.collect();
+	let out = change(app);
+	if !app.ui().contains(container) {
+		return out;
+	}
+	let z = app.ui().current_zoom(container);
+	let local = |r: Rect| Rect { x: r.x / z, y: r.y / z, w: r.w / z, h: r.h / z };
+	for (key, node) in nodes(app) {
+		let Some(&from) = before.get(&key) else {
+			continue;
+		};
+		let ui = app.ui();
+		let to = ui.rect(node);
+		if from.h > 0.0 && to.h > 0.0 {
+			flip(ui, node, local(from), local(to), 1.0, timing);
+		}
+	}
+	out
+}
+
 /// [`flip`] on a spring (stiffness `k`, damping `c`, [`spring_frames`]):
 /// `node`, laid out at `to`, travels from `from` on `transform` alone.
 /// Returns the animation and its duration in ms; `None` when it didn't

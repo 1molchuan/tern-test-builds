@@ -317,27 +317,30 @@ pub(super) fn cancel(app: &mut Tern, id: u64) {
 /// Ends `drag`: the slot closes, the card leaves the ghost layer and moves
 /// to `to` (lane, slot), then glides from where it floated into its place.
 fn land(app: &mut Tern, id: u64, drag: &Drag, to: Option<(usize, usize)>) {
-	let floated = app.ui.rect(drag.node);
-	if let Some(slot) = drag.slot {
-		app.ui.remove(slot);
+	let landed = render::glide(app, id, Some(drag.card), |app| {
+		if let Some(slot) = drag.slot {
+			app.ui.remove(slot);
+		}
+		app.ui.remove_class(drag.node, "lifted");
+		app.ui
+			.style(drag.node)
+			.clear(Property::Transform)
+			.clear(Property::Width);
+		let Some(view) = app.stage.board_mut(id) else {
+			return false;
+		};
+		let root = view.root;
+		// The card goes back among the lanes at the next sync, moved or not.
+		view.touch();
+		app.ui.remove_class(root, "dragging");
+		if let Some((lane, slot)) = to {
+			ops::move_to(app, id, drag.card, lane, slot);
+		}
+		render::sync_view(app, id);
+		true
+	});
+	if landed {
+		io::catch_up(app, id);
+		app.render();
 	}
-	app.ui.remove_class(drag.node, "lifted");
-	app.ui
-		.style(drag.node)
-		.clear(Property::Transform)
-		.clear(Property::Width);
-	let Some(view) = app.stage.board_mut(id) else {
-		return;
-	};
-	let root = view.root;
-	// The card goes back among the lanes at the next sync, moved or not.
-	view.touch();
-	app.ui.remove_class(root, "dragging");
-	if let Some((lane, slot)) = to {
-		ops::move_to(app, id, drag.card, lane, slot);
-	}
-	render::sync_view(app, id);
-	render::flip(app, id, &[(drag.card, floated)]);
-	io::catch_up(app, id);
-	app.render();
 }

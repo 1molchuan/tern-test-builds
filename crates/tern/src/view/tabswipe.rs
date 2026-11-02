@@ -17,6 +17,7 @@
 //! three-finger swipe (a lone `Ended`) switches directly. Two fingers stay
 //! a git block's back / forward.
 
+use stencil_kit::gesture::{SwipeFollow, SwipeReach, SwipeStep};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, InlineStyle, NodeId, SwipeDirection, SwipeKind,
@@ -31,11 +32,6 @@ use super::{Tern, commands::Command, deck, palette, peek, picker};
 const FOLLOW_PX: f32 = 140.0;
 /// How far the chip slides in from its edge (px).
 const CHIP_PX: f32 = 18.0;
-/// The slide out when a swipe commits and the spring back when it does not
-/// (ms; matches `.tsw-go` / `.tsw-back` in `tabswipe.css`).
-const SETTLE_MS: f64 = 200.0;
-/// The arrival (ms; matches `.tsw-in-*` in `tabswipe.css`).
-const ARRIVE_MS: f64 = 380.0;
 /// The stage's classes while a swipe settles or its tab arrives.
 const STAGE_CLASSES: [&str; 4] = ["tsw-go", "tsw-back", "tsw-in-next", "tsw-in-prev"];
 
@@ -51,12 +47,9 @@ pub struct TabSwipe {
 	/// `.tsw-t`, the destination's title.
 	title:   NodeId,
 	/// The claimed swipe.
-	swipe:   Option<Swipe>,
+	swipe:   SwipeFollow<Swipe>,
 	/// A committed swipe whose stage slides out before its tab shows.
 	leaving: Option<Swipe>,
-	/// Bumped per claim and arrival, so a late timer leaves a newer swipe
-	/// alone.
-	seq:     u32,
 }
 
 /// Which way a swipe cycles.
@@ -109,6 +102,14 @@ impl Way {
 			Self::Prev => "tsw-in-prev",
 		}
 	}
+
+	/// The `@keyframes` the arrival class runs.
+	const fn arrival_keyframes(self) -> &'static str {
+		match self {
+			Self::Next => "tswInNext",
+			Self::Prev => "tswInPrev",
+		}
+	}
 }
 
 /// A claimed or committed swipe.
@@ -120,11 +121,14 @@ struct Swipe {
 	from:   u64,
 	/// The stage follows the fingers (not under reduced motion).
 	follow: bool,
+	/// The stage moved with the fingers, so a cancel springs it back.
+	moved:  bool,
 }
 
 /// Mounts the chip into the panel and listens for swipes over the window.
 pub fn mount(app: &mut Tern) {
 	let panel = app.regions.panel;
+	let stage = app.stage.root();
 	let ui = &mut app.ui;
 	let r = ui!(ui, panel =>
 		<div class="tsw" aria-hidden="true">
@@ -154,10 +158,9 @@ pub fn mount(app: &mut Tern) {
 pub fn settle(app: &mut Tern) {
 	let stage = app.stage.root();
 	let styled = STAGE_CLASSES.iter().any(|c| app.ui.has_class(stage, c));
-	if !styled && app.tabswipe.swipe.is_none() && app.tabswipe.leaving.is_none() {
+	if !styled && !app.tabswipe.swipe.is_held() && app.tabswipe.leaving.is_none() {
 		return;
 	}
-	app.tabswipe.seq = app.tabswipe.seq.wrapping_add(1);
 	if app.tabswipe.swipe.take().is_some() {
 		hide_chip(app);
 	}
@@ -176,29 +179,29 @@ fn swipe(app: &mut Tern, ev: &mut Event) {
 		return;
 	};
 	let _span = tracing::trace_span!("tab_swipe").entered();
-	let claimed = app.tabswipe.swipe.is_some();
-	match ev.phase {
-		ScrollPhase::Began => {
+	let tuning = app.ui.host_config().tuning.swipe;
+	match app.tabswipe.swipe.step(ev, tuning) {
+		SwipeStep::Begin => {
 			if can(app, way) {
 				ev.prevent();
 				begin(app, way);
 			}
 		},
-		ScrollPhase::Changed if claimed => follow(app, ev.progress),
-		ScrollPhase::Ended if claimed => commit(app),
+		SwipeStep::Follow(s, reach) => follow(app, s, reach),
+		SwipeStep::Commit(s) => commit(app, s),
 		// A discrete swipe: a lone `Ended` with the full progress.
-		ScrollPhase::Ended => {
+		SwipeStep::Discrete => {
 			land(app);
 			if ev.progress >= 1.0 && can(app, way) {
 				ev.prevent();
 				let from = app.session.tab().map_or_default(|t| t.id);
-				if switch(app, Swipe { way, from, follow: false }) {
+				if switch(app, Swipe { way, from, follow: false, moved: false }) {
 					arrive(app, way);
 				}
 			}
 		},
-		ScrollPhase::Canceled if claimed => cancel(app),
-		_ => {},
+		SwipeStep::Cancel(s) => cancel(app, s),
+		SwipeStep::Ignore => {},
 	}
 }
 
@@ -231,7 +234,6 @@ fn begin(app: &mut Tern, way: Way) {
 	};
 	let icon = deck::Deck::of(s, tab);
 	let title = icon.beside(s.tab_title(tab));
-	app.tabswipe.seq = app.tabswipe.seq.wrapping_add(1);
 	let follow = !app.ui.reduced_motion;
 	let stage = app.stage.root();
 	clear_stage(app);
@@ -254,15 +256,14 @@ fn begin(app: &mut Tern, way: Way) {
 	ui.toggle_class(root, "next", way == Way::Next);
 	ui.add_class(root, "on");
 	ui.style(chip).set(P::Opacity, 0.0);
-	app.tabswipe.swipe = Some(Swipe { way, from, follow });
+	app.tabswipe
+		.swipe
+		.claim(Swipe { way, from, follow, moved: false });
 }
 
-/// Moves the stage and the chip to `progress` (`0..=1`).
-fn follow(app: &mut Tern, progress: f32) {
-	let Some(s) = app.tabswipe.swipe else {
-		return;
-	};
-	let p = progress.clamp(0.0, 1.0);
+/// Moves the stage and the chip as far as claimed swipe `s` reached.
+fn follow(app: &mut Tern, s: Swipe, reach: SwipeReach) {
+	let p = reach.progress;
 	let sign = s.way.sign();
 	// The chip slides in from its edge and is all there once lifting
 	// switches.
@@ -279,15 +280,13 @@ fn follow(app: &mut Tern, progress: f32) {
 		let x = sign * FOLLOW_PX * p.mul_add(-0.35, 1.0) * p;
 		ui.style(stage)
 			.set(P::Transform, TransformFn::translate_x(x));
+		app.tabswipe.swipe.claim(Swipe { moved: true, ..s });
 	}
 }
 
-/// The fingers lifted past the threshold: slides the stage out, then
-/// switches ([`land`]).
-fn commit(app: &mut Tern) {
-	let Some(s) = app.tabswipe.swipe.take() else {
-		return;
-	};
+/// The fingers lifted swipe `s` past the threshold: slides the stage out,
+/// then switches ([`land`], once [`settled`]).
+fn commit(app: &mut Tern, s: Swipe) {
 	hide_chip(app);
 	if !s.follow {
 		switch(app, s);
@@ -301,12 +300,24 @@ fn commit(app: &mut Tern) {
 		.set(P::Transform, TransformFn::translate_x(s.way.sign() * w * 0.5))
 		.set(P::Opacity, 0.0);
 	app.tabswipe.leaving = Some(s);
-	let seq = app.tabswipe.seq;
-	app.ui.after(SETTLE_MS, move |app: &mut Tern| {
-		if app.tabswipe.seq == seq {
-			land(app);
-		}
-	});
+}
+
+/// The stage's listener for its transitions' ends and cancels: the slide
+/// out's fade (`.tsw-go`, which always runs: the stage goes from shown to
+/// transparent) lands the switch, the spring back's move (`.tsw-back`)
+/// drops its class. A swipe begun meanwhile cleared both classes first.
+fn settled(app: &mut Tern, ev: &mut Event) {
+	let stage = app.stage.root();
+	if ev.target != stage {
+		return;
+	}
+	match ev.property {
+		Some(P::Opacity) if app.ui.has_class(stage, "tsw-go") => land(app),
+		Some(P::Transform) if app.ui.has_class(stage, "tsw-back") => {
+			app.ui.remove_class(stage, "tsw-back");
+		},
+		_ => {},
+	}
 }
 
 /// Lands a committed swipe whose stage slides out: the stage comes back
@@ -337,37 +348,37 @@ fn arrive(app: &mut Tern, way: Way) {
 	if app.ui.reduced_motion {
 		return;
 	}
-	app.tabswipe.seq = app.tabswipe.seq.wrapping_add(1);
-	let seq = app.tabswipe.seq;
 	let stage = app.stage.root();
-	let class = way.arrival();
 	clear_stage(app);
-	app.ui.add_class(stage, class);
-	app.ui.after(ARRIVE_MS, move |app: &mut Tern| {
-		if app.tabswipe.seq == seq {
-			app.ui.remove_class(stage, class);
-		}
-	});
+	app.ui.add_class(stage, way.arrival());
 }
 
-/// The fingers lifted short of the threshold: springs the stage back.
-fn cancel(app: &mut Tern) {
-	let Some(s) = app.tabswipe.swipe.take() else {
+/// The stage's listener for its animations' ends and cancels: an arrival
+/// that ran its course or was cut short drops its class, so it does not
+/// play again on the next reveal.
+fn arrived(app: &mut Tern, ev: &mut Event) {
+	let stage = app.stage.root();
+	if ev.target != stage {
 		return;
-	};
+	}
+	for way in [Way::Next, Way::Prev] {
+		if ev.animation.as_deref() == Some(way.arrival_keyframes()) {
+			app.ui.remove_class(stage, way.arrival());
+		}
+	}
+}
+
+/// The fingers lifted swipe `s` short of the threshold: springs the stage
+/// back ([`settled`] drops the spring once it rests). A stage that never
+/// moved has nothing to spring back.
+fn cancel(app: &mut Tern, s: Swipe) {
 	hide_chip(app);
-	if !s.follow {
+	if !s.moved {
 		return;
 	}
 	let stage = app.stage.root();
 	app.ui.add_class(stage, "tsw-back");
 	app.ui.style(stage).clear(P::Transform);
-	let seq = app.tabswipe.seq;
-	app.ui.after(SETTLE_MS, move |app: &mut Tern| {
-		if app.tabswipe.seq == seq {
-			app.ui.remove_class(stage, "tsw-back");
-		}
-	});
 }
 
 /// Fades the chip out.

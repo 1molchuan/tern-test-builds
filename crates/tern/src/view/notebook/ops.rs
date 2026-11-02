@@ -472,17 +472,17 @@ fn select_step(app: &mut Tern, id: u64, dir: isize, extend: bool) {
 
 /// Moves the selected cells up (−1) or down (1), gliding into place.
 fn shift(app: &mut Tern, id: u64, delta: isize) {
-	let before = drag::rects(app, id);
-	let moved = parts(app, id).is_some_and(|Parts { reveal, model, .. }| {
-		let range = model.selected();
-		let moved = model.shift(range, delta);
-		*reveal = moved;
-		moved
+	drag::glide(app, id, |app| {
+		let moved = parts(app, id).is_some_and(|Parts { reveal, model, .. }| {
+			let range = model.selected();
+			let moved = model.shift(range, delta);
+			*reveal = moved;
+			moved
+		});
+		if moved {
+			app.render();
+		}
 	});
-	if moved {
-		app.render();
-		drag::glide(app, id, &before);
-	}
 }
 
 /// ⇧M: the selected cells merge (one selected: with the one below);

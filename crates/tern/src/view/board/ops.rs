@@ -123,10 +123,10 @@ pub(super) fn change_result<R>(
 
 /// Runs `f`, then glides the cards it moved to their new places.
 fn glide(app: &mut Tern, id: u64, f: impl FnOnce(&mut Tern)) {
-	let before = render::places(app, id);
-	f(app);
-	render::sync_view(app, id);
-	render::flip(app, id, &before);
+	render::glide(app, id, None, |app| {
+		f(app);
+		render::sync_view(app, id);
+	});
 }
 
 /// Selects `card` (or lane `lane` with no card) and scrolls it into view.

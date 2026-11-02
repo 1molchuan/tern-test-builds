@@ -1734,7 +1734,7 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 			} else {
 				hit(app, x, y)
 			};
-			gesture::magnify(app, ui_of, target, [x, y], scale, phase)
+			gesture::magnify(app, target, [x, y], scale, phase)
 		},
 		InputEvent::Rotate { x, y, degrees, phase } => {
 			let target = if starts(phase) {
@@ -1742,11 +1742,11 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 			} else {
 				hit(app, x, y)
 			};
-			gesture::rotate(app, ui_of, target, [x, y], degrees, phase)
+			gesture::rotate(app, target, [x, y], degrees, phase)
 		},
 		InputEvent::SmartMagnify { x, y } => {
 			let target = hit_dismissing(app, x, y);
-			gesture::smart_magnify(app, ui_of, target, [x, y])
+			gesture::smart_magnify(app, target, [x, y])
 		},
 		InputEvent::Swipe { x, y, direction } => {
 			let target = hit(app, x, y);
@@ -1757,9 +1757,9 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 			swipe::fingers(app, target, [x, y], [dx, dy], phase)
 		},
 		InputEvent::Pressure { x, y, stage, pressure } => {
-			gesture::pressure(app, ui_of, [x, y], stage, pressure)
+			gesture::pressure(app, [x, y], stage, pressure)
 		},
-		InputEvent::Pencil { pencil, phase } => gesture::pencil(app, ui_of, pencil, phase),
+		InputEvent::Pencil { pencil, phase } => gesture::pencil(app, pencil, phase),
 		InputEvent::Wheel { x, y, dx, dy, precise, phase, momentum, mods } => {
 			if momentum == ScrollPhase::None
 				&& starts(phase)
