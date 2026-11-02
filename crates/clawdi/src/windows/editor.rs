@@ -36,7 +36,7 @@ use stencil_ui::{
 	Component, Event, EventKind, Handle, HasUi, Key, NodeId, PointerButton, ScrollBlock, Sheet, Tag,
 	Ui, css::Property as P, sheet,
 };
-use stencil_window::{Doc, Shared};
+use stencil_window::{Chrome, Doc, Shared, Size, WindowOptions};
 
 use self::{
 	grid::GridLook,

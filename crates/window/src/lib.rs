@@ -242,9 +242,9 @@ use stencil_platform as platform;
 pub use stencil_platform::Tray;
 pub use stencil_platform::{
 	AccelMods, Accelerator, Action, Agent, AppIcon, AppIdentity, Associations, BundleConfig, Check,
-	ClipboardData, DesktopEntry, FileRole, FileType, HostError, Image, MacBundle, Menu, MenuItem,
-	PlistValue, Rect, Role, RoleItem, ShareData, ShareMenu, Submenu, SubmenuKind, Tray, UrlScheme,
-	UserAgent, WebViewPolicy, WindowOptions,
+	Chrome, Clipboard, ClipboardData, DesktopEntry, Display, Event, FileRole, FileType, Host,
+	HostError, Image, Level, MacBundle, Material, Menu, MenuItem, PlistValue, Point, Rect, Role,
+	RoleItem, Size, Submenu, SubmenuKind, UrlScheme, WindowOptions,
 };
 use stencil_thread::Wake;
 /// An app's diagnostics configuration, which [`App::trace`] adjusts

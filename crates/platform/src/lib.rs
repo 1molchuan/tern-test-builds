@@ -414,8 +414,8 @@ pub use stencil_input::{
 #[cfg(feature = "notifications")]
 pub use system::Notification;
 pub use system::{
-	ClipboardData, Display, HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake,
-	PowerEvent, Progress,
+	Display, HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake, PowerEvent,
+	Progress,
 };
 pub use text_input::{EditMenu, TextField, TextFieldFrame, TextInput, TextLine};
 #[cfg(target_arch = "wasm32")]

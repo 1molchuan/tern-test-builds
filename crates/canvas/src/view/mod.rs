@@ -47,15 +47,16 @@
 //!    [`CanvasEvent::Copied`]) and copies as PNG on ⇧⌘C (raising
 //!    [`CanvasEvent::CopyAs`]); ⌘V is left to the host's paste path
 //!    (`stencil_window::Doc::paste`), which calls [`CanvasView::paste_board`]
-//!    over its pasteboard ([`Pasteboard`]: [`read`] decides what lands) when
-//!    [`CanvasView::holds_focus`], in place for ⇧⌘V. A host with its own keymap
-//!    (Tern) passes `keys: false`, binds [`Command::ALL`] by [`Command::keys`]
-//!    and runs them with [`CanvasView::run`] while the canvas holds focus, and
-//!    routes its copy/cut/paste commands to [`CanvasView::copy`],
-//!    [`CanvasView::cut`] and [`CanvasView::paste_board`]. Keys no binding took
-//!    (Space, Escape, Delete, arrows, Enter, Tab) reach the editor either way.
-//!    Plain-letter bindings must skip text fields: the in-place editor is a
-//!    `<textarea>` inside [`CanvasView::root`].
+//!    over its clipboard ([`stencil_ui::Clipboard`]: [`read`] decides what
+//!    lands) when [`CanvasView::holds_focus`], in place for ⇧⌘V. A host with
+//!    its own keymap (Tern) passes `keys: false`, binds [`Command::ALL`] by
+//!    [`Command::keys`] and runs them with [`CanvasView::run`] while the canvas
+//!    holds focus, and routes its copy/cut/paste commands to
+//!    [`CanvasView::copy`], [`CanvasView::cut`] and
+//!    [`CanvasView::paste_board`]. Keys no binding took (Space, Escape, Delete,
+//!    arrows, Enter, Tab) reach the editor either way. Plain-letter bindings
+//!    must skip text fields: the in-place editor is a `<textarea>` inside
+//!    [`CanvasView::root`].
 //! 5. Focus: [`CanvasView::focus`] gives the canvas the keys (a press on it
 //!    does too). Losing focus cancels whatever the pointers were doing.
 //! 6. Theme: the canvas follows the `color-scheme` of its node (kit's
@@ -96,7 +97,7 @@ pub use self::{
 	input::{button, pencil, phase, pointer},
 	measure::Measurer,
 	menu::{MenuCommand, MenuEntry, menu_items},
-	pasteboard::{Pasteboard, Standard, read},
+	pasteboard::read,
 };
 use crate::{
 	camera::Scrolling,
@@ -569,7 +570,7 @@ impl CanvasView {
 	pub fn paste_board<A: CanvasHost>(
 		app: &mut A,
 		key: u64,
-		board: &dyn Pasteboard,
+		board: &dyn Clipboard,
 		at: Option<DVec2>,
 		in_place: bool,
 	) -> bool {

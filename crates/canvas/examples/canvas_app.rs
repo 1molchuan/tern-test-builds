@@ -36,7 +36,7 @@ use stencil_ui::{
 	PointerType, Preferences, ScrollPhase, Ui,
 };
 use stencil_window::{
-	Clipboard, ClipboardData, Doc, Mode, WindowOptions,
+	Chrome, Clipboard, ClipboardData, Doc, Host, Mode, Size, WindowOptions,
 	grammar::{Arg, Grammar},
 };
 
@@ -59,29 +59,6 @@ enum Pending {
 struct MenuPaste {
 	/// Where, view px (`None`: where the editor puts it).
 	at: Option<DVec2>,
-}
-
-/// A clipboard as the canvas reads it.
-struct Board<'a>(&'a dyn Clipboard);
-
-impl view::Pasteboard for Board<'_> {
-	fn types(&self) -> Vec<String> {
-		self.0.types()
-	}
-
-	fn flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
-		self.0.flavors(types)
-	}
-
-	fn standard(&self) -> view::Standard {
-		let data = self.0.data();
-		view::Standard {
-			text:   data.text,
-			html:   data.html,
-			files:  data.files,
-			bitmap: data.image.map(|i| (i.width, i.height, i.scale, i.pixels)),
-		}
-	}
 }
 
 /// The app: one canvas.

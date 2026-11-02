@@ -2,7 +2,7 @@
 //! (`settings.json`'s `petPosition`, in AppKit's bottom-left space) and the
 //! display the window is on.
 
-use stencil_platform::Display;
+use stencil_window::Display;
 
 use crate::{
 	features::settings::{Settings, StoredPoint},
@@ -91,14 +91,6 @@ pub fn initial_frame(settings: &Settings, displays: &[Display]) -> Rect {
 		WindowGeometry::default_position(work_area, size)
 	});
 	Rect { x: origin.x, y: origin.y, width: size.width, height: size.height }
-}
-
-/// Whether `point` lies inside `rect`.
-pub fn contains(rect: Rect, point: Point) -> bool {
-	point.x >= rect.x
-		&& point.x < rect.x + rect.width
-		&& point.y >= rect.y
-		&& point.y < rect.y + rect.height
 }
 
 #[cfg(test)]

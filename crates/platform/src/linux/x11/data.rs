@@ -46,8 +46,7 @@ use x11rb::{
 
 use super::Conn;
 use crate::{
-	ClipboardData, DragData, DragKinds, DragOps, DropOp, Event as AppEvent, Image, Point64,
-	conventions::{Held, Keymap},
+	ClipboardData, DragData, DragKinds, DragOps, DropOp, Event as AppEvent, Image, Keymap, Point64,
 	linux::{
 		fail,
 		payload::{self, Payload, TEXT},

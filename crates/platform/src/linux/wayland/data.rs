@@ -39,8 +39,7 @@ use wayland_protocols::wp::primary_selection::zv1::client::{
 
 use super::{Conn, dispatch::State};
 use crate::{
-	ClipboardData, DragData, DragKinds, DragOps, DropOp, Event, Image, Point64,
-	conventions::Keymap,
+	ClipboardData, DragData, DragKinds, DragOps, DropOp, Event, Image, Keymap, Point64,
 	linux::{
 		payload::{self, Payload, TEXT, URI_LIST},
 		shared::Shared,

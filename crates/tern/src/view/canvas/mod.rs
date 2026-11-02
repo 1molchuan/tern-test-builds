@@ -47,7 +47,6 @@ use stencil_canvas::{
 	model::{Change, Ids, Op, Snapshot},
 	view::{
 		CanvasEvent, CanvasHost, CanvasView, Export, ImageFormat, MenuCommand, MenuEntry, Options,
-		Pasteboard, Standard,
 	},
 };
 use stencil_kit::{MenuItem, Theme, ToastLevel};
@@ -841,29 +840,6 @@ pub fn takes_paste(app: &Tern) -> bool {
 pub fn ask_paste(app: &mut Tern, id: u64, in_place: bool) {
 	app.canvases.paste_at = Some((id, None, in_place));
 	app.paste = Some(super::Paste::Pane);
-}
-
-/// A clipboard as a canvas reads it.
-struct Board<'a>(&'a dyn Clipboard);
-
-impl Pasteboard for Board<'_> {
-	fn types(&self) -> Vec<String> {
-		self.0.types()
-	}
-
-	fn flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
-		self.0.flavors(types)
-	}
-
-	fn standard(&self) -> Standard {
-		let data = self.0.data();
-		Standard {
-			text:   data.text,
-			html:   data.html,
-			files:  data.files,
-			bitmap: data.image.map(|i| (i.width, i.height, i.scale, i.pixels)),
-		}
-	}
 }
 
 /// Pastes `clipboard` into the canvas [`takes_paste`] names, in the order

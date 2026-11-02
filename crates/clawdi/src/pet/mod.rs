@@ -41,7 +41,9 @@ use stencil_platform::{Chrome as WindowChrome, Level};
 use stencil_platform::{Display, Host};
 use stencil_system::{GlobalInput, HasSystem, System, SystemEvent};
 use stencil_ui::{HasUi, Sheet, Ui, sheet, text::FontSystem};
-use stencil_window::{Doc, Menus, Mode, Shared, WindowOptions};
+use stencil_window::{Chrome as WindowChrome, Doc, Level, Menus, Mode, Shared, WindowOptions};
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+use stencil_window::{Display, Host};
 
 pub use self::{agents::Agents, chrome::Chrome, sound::SoundPlayer, tick::Motion, world::World};
 use self::{

@@ -27,10 +27,7 @@ use super::{
 use crate::GlobalInput;
 #[cfg(feature = "webview")]
 use crate::WebViewId;
-use crate::{
-	App, ClipboardData, DragData, DragOps, DropOp, Event, Image, Point64, WindowOptions,
-	conventions::Held,
-};
+use crate::{App, ClipboardData, DragData, DragOps, DropOp, Event, Image, Point64, WindowOptions};
 
 /// Client-side key repeat of the key held last.
 #[derive(Clone, Copy, Debug)]

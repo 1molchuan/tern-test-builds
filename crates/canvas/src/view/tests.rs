@@ -413,23 +413,6 @@ fn shift_command_c_copies_as_png() {
 	assert!(!app.log.iter().any(|e| matches!(e, CanvasEvent::Copied(_))), "not a plain copy");
 }
 
-/// A pasteboard holding only the canvas's own clip.
-struct ClipBoard(Vec<u8>);
-
-impl Pasteboard for ClipBoard {
-	fn types(&self) -> Vec<String> {
-		vec![crate::editor::CLIP_TYPE.to_owned()]
-	}
-
-	fn flavors(&self, _: &[&str]) -> Vec<(String, Vec<u8>)> {
-		vec![(crate::editor::CLIP_TYPE.to_owned(), self.0.clone())]
-	}
-
-	fn standard(&self) -> Standard {
-		Standard::default()
-	}
-}
-
 #[test]
 fn shift_command_v_lands_the_paste_it_brings_in_place() {
 	let mut app = App::new(boxed(), Options::default());
@@ -449,7 +432,11 @@ fn shift_command_v_lands_the_paste_it_brings_in_place() {
 		Modifiers { ctrl: true, shift: true, ..Modifiers::default() }
 	};
 	app.key(Key::Char('V'), accel);
-	let board = ClipBoard(clip.data);
+	// A clipboard holding only the canvas's own clip.
+	let board = stencil_ui::ClipboardData {
+		custom: vec![(crate::editor::CLIP_TYPE.to_owned(), clip.data)],
+		..stencil_ui::ClipboardData::default()
+	};
 	assert!(CanvasView::paste_board(&mut app, 1, &board, None, false));
 	assert_eq!(x(&app), original, "in place, over the original");
 	assert!(CanvasView::paste_board(&mut app, 1, &board, None, false));

@@ -1,0 +1,103 @@
+//! The clipboard a paste reads: its contents ([`ClipboardData`]) and the
+//! on-demand reader a host or headless session hands a document
+//! ([`Clipboard`]).
+
+use std::path::PathBuf;
+
+use crate::Image;
+
+/// Clipboard contents in several flavors (Electron's `clipboard` read/write
+/// of text, HTML, images and files, plus raw flavors of any type).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ClipboardData {
+	/// Plain text.
+	pub text:   Option<String>,
+	/// HTML markup (a fragment).
+	pub html:   Option<String>,
+	/// A bitmap.
+	pub image:  Option<Image>,
+	/// File paths (macOS, Windows).
+	pub files:  Vec<PathBuf>,
+	/// Raw flavors by type name, in order: a UTI on Apple hosts
+	/// (`com.apple.drawing`), a registered clipboard format name on
+	/// Windows, a MIME type on Linux and the web. Writes put them beside
+	/// the standard flavors (on the same pasteboard item on Apple hosts);
+	/// a host's standard read ([`Clipboard::data`]) leaves them empty: read
+	/// them with [`Clipboard::flavors`].
+	pub custom: Vec<(String, Vec<u8>)>,
+}
+
+impl ClipboardData {
+	/// Whether no flavor is present.
+	pub const fn is_empty(&self) -> bool {
+		self.text.is_none()
+			&& self.html.is_none()
+			&& self.image.is_none()
+			&& self.files.is_empty()
+			&& self.custom.is_empty()
+	}
+
+	/// The raw flavors of `types` among [`Self::custom`], in its order (the
+	/// first of each type): what [`Clipboard::flavors`] answers for a
+	/// clipboard holding this data.
+	pub fn flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
+		let mut found: Vec<(String, Vec<u8>)> = Vec::new();
+		for (kind, bytes) in &self.custom {
+			if types.contains(&kind.as_str()) && !found.iter().any(|(k, _)| k == kind) {
+				found.push((kind.clone(), bytes.clone()));
+			}
+		}
+		found
+	}
+
+	/// The distinct types of [`Self::custom`], in order.
+	pub fn custom_types(&self) -> Vec<String> {
+		let mut types: Vec<String> = Vec::new();
+		for (kind, _) in &self.custom {
+			if !types.contains(kind) {
+				types.push(kind.clone());
+			}
+		}
+		types
+	}
+}
+
+/// The clipboard a paste reads, on demand: the host's in a window
+/// (`stencil-platform`'s `Host`), the headless one ([`ClipboardData`]) in a
+/// headless session. `stencil-window`'s `Doc::paste` and the documents it
+/// hands the clipboard to read it.
+pub trait Clipboard {
+	/// The plain text alone, for a paste that takes nothing else.
+	fn text(&self) -> Option<String>;
+	/// The standard flavors: text, HTML, image and files
+	/// ([`ClipboardData::custom`] stays empty; read raw flavors with
+	/// [`Clipboard::flavors`]).
+	fn data(&self) -> ClipboardData;
+	/// The type names present, distinct, in clipboard order (for prefixed
+	/// families such as `com.apple.freeform.CRLAsset.*`).
+	fn types(&self) -> Vec<String>;
+	/// The raw bytes of each of `types` present, in clipboard order (the
+	/// first of each type).
+	fn flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)>;
+}
+
+/// Clipboard contents held in memory (the headless clipboard): its raw
+/// flavors are [`ClipboardData::custom`], whose types are the only ones
+/// [`Clipboard::types`] names.
+impl Clipboard for ClipboardData {
+	fn text(&self) -> Option<String> {
+		self.text.clone()
+	}
+
+	fn data(&self) -> ClipboardData {
+		Self { custom: Vec::new(), ..self.clone() }
+	}
+
+	fn types(&self) -> Vec<String> {
+		self.custom_types()
+	}
+
+	fn flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
+		Self::flavors(self, types)
+	}
+}

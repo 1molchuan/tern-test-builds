@@ -1,5 +1,5 @@
-//! What a paste or a drop puts on a canvas, read from the host's pasteboard
-//! in one order for every host:
+//! What a paste or a drop puts on a canvas, read from the host's clipboard
+//! ([`Clipboard`]) in one order for every host:
 //!
 //! 1. the canvas's own clip ([`CLIP_TYPE`], or the HTML flavor carrying it
 //!    where pasteboards hold no custom types: the web),
@@ -12,9 +12,10 @@
 //! 5. text: SVG markup as a picture, anything else (HTML without plain text
 //!    stripped to it) as a text box.
 
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
-use stencil_color::Rgba8;
+use stencil_text::SvgFonts;
+use stencil_ui::Clipboard;
 
 use crate::{
 	editor::{CLIP_TYPE, Clip, Paste, Picture},
@@ -42,35 +43,11 @@ const IMAGE_TYPES: &[&str] = &[
 	"image/tiff",
 ];
 
-/// The standard flavors of a pasteboard ([`Pasteboard::standard`]).
-#[derive(Clone, Debug, Default)]
-pub struct Standard {
-	/// Plain text.
-	pub text:   Option<String>,
-	/// HTML markup.
-	pub html:   Option<String>,
-	/// File paths.
-	pub files:  Vec<PathBuf>,
-	/// A decoded bitmap: width, height, pixels per point and straight-alpha
-	/// pixels, row-major from the top-left.
-	pub bitmap: Option<(u32, u32, f64, Arc<[Rgba8]>)>,
-}
-
-/// A pasteboard as a canvas reads it; hosts implement it over their
-/// clipboard (`stencil_window::Clipboard`).
-pub trait Pasteboard {
-	/// The type names present, in pasteboard order.
-	fn types(&self) -> Vec<String>;
-	/// The raw bytes of each of `types` present (the first of each).
-	fn flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)>;
-	/// The standard flavors; read at most once per paste (decoding the
-	/// bitmap can be slow).
-	fn standard(&self) -> Standard;
-}
-
 /// What pasting `board` puts on a canvas (see the module docs); `None`
-/// when it holds nothing a canvas shows.
-pub fn read(board: &dyn Pasteboard) -> Option<Paste> {
+/// when it holds nothing a canvas shows. Reads its standard flavors
+/// ([`Clipboard::data`]) at most once: decoding the bitmap can be slow.
+/// SVG text draws in `fonts` (the document's [`SvgFonts`]).
+pub fn read(board: &dyn Clipboard, fonts: &SvgFonts) -> Option<Paste> {
 	let types = board.types();
 	let has = |kind: &str| types.iter().any(|t| t == kind);
 	if has(CLIP_TYPE)
@@ -89,11 +66,11 @@ pub fn read(board: &dyn Pasteboard) -> Option<Paste> {
 			return Some(Paste::Shapes(import));
 		}
 	}
-	let standard = board.standard();
+	let standard = board.data();
 	if let Some(bytes) = standard.html.as_deref().and_then(Clip::from_html) {
 		return Some(Paste::Clip(bytes));
 	}
-	let pictures = files(&standard.files);
+	let pictures = files(&standard.files, fonts);
 	if !pictures.is_empty() {
 		return Some(Paste::Pictures(pictures));
 	}
@@ -106,10 +83,10 @@ pub fn read(board: &dyn Pasteboard) -> Option<Paste> {
 	flavored.sort_by_key(|(kind, _)| raw.iter().position(|t| t == kind));
 	let picture = flavored
 		.into_iter()
-		.find_map(|(_, bytes)| Picture::decode(bytes))
+		.find_map(|(_, bytes)| Picture::decode(bytes, fonts))
 		.or_else(|| {
-			let (width, height, scale, pixels) = standard.bitmap.as_ref()?;
-			Picture::bitmap(*width, *height, *scale, pixels)
+			let image = standard.image.as_ref()?;
+			Picture::bitmap(image.width, image.height, image.scale, &image.pixels)
 		});
 	if let Some(picture) = picture {
 		return Some(Paste::Pictures(vec![picture]));
@@ -119,30 +96,30 @@ pub fn read(board: &dyn Pasteboard) -> Option<Paste> {
 		.filter(|t| !t.trim().is_empty())
 		.or_else(|| standard.html.as_deref().map(strip_html))
 		.filter(|t| !t.trim().is_empty())?;
-	Some(text_or_svg(text))
+	Some(text_or_svg(text, fonts))
 }
 
 /// What a system drag drops: its image files and blobs laid out together,
-/// else its text, else its links (one per line).
-pub fn dropped(data: stencil_ui::DragData) -> Option<Paste> {
-	let mut pictures = files(&data.files);
+/// else its text, else its links (one per line). SVG text draws in `fonts`.
+pub fn dropped(data: stencil_ui::DragData, fonts: &SvgFonts) -> Option<Paste> {
+	let mut pictures = files(&data.files, fonts);
 	pictures.extend(
 		data
 			.blobs
 			.into_iter()
-			.filter_map(|blob| Picture::decode(blob.bytes.to_vec())),
+			.filter_map(|blob| Picture::decode(blob.bytes.to_vec(), fonts)),
 	);
 	if !pictures.is_empty() {
 		return Some(Paste::Pictures(pictures));
 	}
 	if let Some(text) = data.text.filter(|t| !t.trim().is_empty()) {
-		return Some(text_or_svg(text));
+		return Some(text_or_svg(text, fonts));
 	}
 	(!data.urls.is_empty()).then(|| Paste::Text(data.urls.join("\n")))
 }
 
 /// The image files among `paths`, read from disk.
-fn files(paths: &[PathBuf]) -> Vec<Picture> {
+fn files(paths: &[PathBuf], fonts: &SvgFonts) -> Vec<Picture> {
 	paths
 		.iter()
 		.filter_map(|path| {
@@ -150,13 +127,13 @@ fn files(paths: &[PathBuf]) -> Vec<Picture> {
 				.inspect_err(|e| tracing::debug!(path = %path.display(), %e, "file unread"))
 				.ok()
 		})
-		.filter_map(Picture::decode)
+		.filter_map(|bytes| Picture::decode(bytes, fonts))
 		.collect()
 }
 
 /// SVG markup as a picture, other text as a text box.
-fn text_or_svg(text: String) -> Paste {
-	match Picture::svg(&text) {
+fn text_or_svg(text: String, fonts: &SvgFonts) -> Paste {
+	match Picture::svg(&text, fonts) {
 		Some(picture) => Paste::Pictures(vec![picture]),
 		None => Paste::Text(text),
 	}
@@ -213,32 +190,32 @@ fn strip_html(html: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+	use std::sync::Arc;
+
+	use stencil_color::Rgba8;
+	use stencil_ui::ClipboardData;
+
 	use super::*;
 
-	/// A pasteboard of raw flavors and standard ones.
-	#[derive(Default)]
-	struct Board {
-		custom:   Vec<(String, Vec<u8>)>,
-		standard: Standard,
+	/// [`super::read`] with a registry without registered faces.
+	fn read(board: &dyn Clipboard) -> Option<Paste> {
+		super::read(board, &stencil_text::FontSystem::new().svg_fonts())
 	}
 
-	impl Pasteboard for Board {
-		fn types(&self) -> Vec<String> {
-			self.custom.iter().map(|(t, _)| t.clone()).collect()
-		}
+	/// [`super::dropped`] with a registry without registered faces.
+	fn dropped(data: stencil_ui::DragData) -> Option<Paste> {
+		super::dropped(data, &stencil_text::FontSystem::new().svg_fonts())
+	}
 
-		fn flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
-			self
-				.custom
-				.iter()
-				.filter(|(t, _)| types.contains(&t.as_str()))
-				.cloned()
-				.collect()
-		}
-
-		fn standard(&self) -> Standard {
-			self.standard.clone()
-		}
+	/// A decoded bitmap of `width` × `height` opaque black pixels at `scale`.
+	fn bitmap(width: u32, height: u32, scale: f64) -> Option<stencil_window::Image> {
+		Some(stencil_window::Image {
+			width,
+			height,
+			scale,
+			pixels: Arc::from(vec![Rgba8::new(0, 0, 0, 255); (width * height) as usize]),
+			template: false,
+		})
 	}
 
 	fn png(width: u32, height: u32) -> Vec<u8> {
@@ -257,12 +234,13 @@ mod tests {
 
 	#[test]
 	fn the_canvas_clip_wins_over_its_picture_and_text() {
-		let board = Board {
-			custom:   vec![
+		let board = ClipboardData {
+			custom: vec![
 				("public.png".into(), png(2, 2)),
 				(CLIP_TYPE.into(), b"{\"shapes\":[]}".to_vec()),
 			],
-			standard: Standard { text: Some("hi".into()), ..Standard::default() },
+			text: Some("hi".into()),
+			..ClipboardData::default()
 		};
 		assert!(matches!(read(&board), Some(Paste::Clip(b)) if b.starts_with(b"{")));
 	}
@@ -277,14 +255,11 @@ mod tests {
 		};
 		// Browsers wrap what they put on the pasteboard.
 		let html = format!("<meta charset='utf-8'><html><body>{}</body></html>", clip.html());
-		let board = Board {
-			standard: Standard {
-				text: Some("a < b & c".into()),
-				html: Some(html.clone()),
-				bitmap: Some((1, 1, 1.0, Arc::from([Rgba8::new(0, 0, 0, 255)]))),
-				..Standard::default()
-			},
-			..Board::default()
+		let board = ClipboardData {
+			text: Some("a < b & c".into()),
+			html: Some(html.clone()),
+			image: bitmap(1, 1, 1.0),
+			..ClipboardData::default()
 		};
 		assert!(matches!(read(&board), Some(Paste::Clip(b)) if b == clip.data));
 		assert_eq!(strip_html(&html), "a < b & c\nnext", "other apps get the text");
@@ -298,13 +273,11 @@ mod tests {
 		std::fs::write(&a, png(30, 20)).expect("write");
 		std::fs::write(&b, png(10, 10)).expect("write");
 		std::fs::write(&notes, "not a picture").expect("write");
-		let board = Board {
-			custom:   vec![("public.tiff".into(), png(64, 64))],
-			standard: Standard {
-				text: Some("a.png".into()),
-				files: vec![a, notes, b],
-				..Standard::default()
-			},
+		let board = ClipboardData {
+			custom: vec![("public.tiff".into(), png(64, 64))],
+			text: Some("a.png".into()),
+			files: vec![a, notes, b],
+			..ClipboardData::default()
 		};
 		let got = pictures(read(&board));
 		std::fs::remove_dir_all(&dir).ok();
@@ -315,44 +288,30 @@ mod tests {
 	#[test]
 	fn an_image_flavor_keeps_its_bytes_before_the_decoded_bitmap() {
 		let bytes = png(8, 4);
-		let board = Board {
-			custom:   vec![("public.png".into(), bytes.clone())],
-			standard: Standard {
-				bitmap: Some((1, 1, 1.0, Arc::from([Rgba8::new(0, 0, 0, 255)]))),
-				..Standard::default()
-			},
+		let board = ClipboardData {
+			custom: vec![("public.png".into(), bytes.clone())],
+			image: bitmap(1, 1, 1.0),
+			..ClipboardData::default()
 		};
 		assert_eq!(pictures(read(&board))[0].bytes, bytes, "a PNG-only copy is a picture");
 		// The web hands a decoded bitmap at its own density.
-		let board = Board {
-			standard: Standard {
-				bitmap: Some((4, 2, 2.0, Arc::from(vec![Rgba8::new(0, 0, 0, 255); 8]))),
-				..Standard::default()
-			},
-			..Board::default()
-		};
+		let board = ClipboardData { image: bitmap(4, 2, 2.0), ..ClipboardData::default() };
 		let got = pictures(read(&board));
 		assert_eq!(got[0].size, glam::DVec2::new(2.0, 1.0));
 	}
 
 	#[test]
 	fn text_pastes_as_text_svg_markup_as_a_picture_and_bare_html_as_its_text() {
-		let text = |t: &str| Board {
-			standard: Standard { text: Some(t.into()), ..Standard::default() },
-			..Board::default()
-		};
+		let text = |t: &str| ClipboardData { text: Some(t.into()), ..ClipboardData::default() };
 		assert!(
 			matches!(read(&text("https://tldraw.dev")), Some(Paste::Text(t)) if t == "https://tldraw.dev")
 		);
 		let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="10"><rect width="30" height="10"/></svg>"#;
 		let got = pictures(read(&text(svg)));
 		assert_eq!((got[0].size, got[0].mime.as_str()), (glam::DVec2::new(30.0, 10.0), "image/png"));
-		let html = Board {
-			standard: Standard {
-				html: Some("<p>One</p><p>Two &amp; <b>three</b></p><script>x()</script>".into()),
-				..Standard::default()
-			},
-			..Board::default()
+		let html = ClipboardData {
+			html: Some("<p>One</p><p>Two &amp; <b>three</b></p><script>x()</script>".into()),
+			..ClipboardData::default()
 		};
 		assert!(matches!(read(&html), Some(Paste::Text(t)) if t == "One\nTwo & three"));
 		assert!(read(&text("  \n")).is_none());
