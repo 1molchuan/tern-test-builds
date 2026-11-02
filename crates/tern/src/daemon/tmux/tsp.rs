@@ -30,35 +30,45 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 #[derive(Debug, Default)]
 pub(in crate::daemon) struct Scanner {
 	/// The end of what came before, as long as a marker minus one.
-	tail: Vec<u8>,
+	tail: [u8; MARKER.len() - 1],
+	/// How much of `tail` is filled (its last bytes).
+	len:  usize,
 }
 
 impl Scanner {
 	/// The output from the first `ESC _ tsp;` on, once `chunk` (after the
 	/// chunks before) holds one.
 	pub(in crate::daemon) fn scan(&mut self, chunk: &[u8]) -> Option<Vec<u8>> {
-		if !self.tail.is_empty() {
-			let mut seam = self.tail.clone();
-			seam.extend_from_slice(&chunk[..chunk.len().min(MARKER.len() - 1)]);
-			if let Some(at) = find(&seam, MARKER).filter(|&at| at < self.tail.len()) {
-				let mut found = self.tail[at..].to_vec();
+		const KEEP: usize = MARKER.len() - 1;
+		if self.len > 0 {
+			let head = chunk.len().min(KEEP);
+			let mut seam = [0; 2 * KEEP];
+			seam[..self.len].copy_from_slice(&self.tail[..self.len]);
+			seam[self.len..self.len + head].copy_from_slice(&chunk[..head]);
+			if let Some(at) = find(&seam[..self.len + head], MARKER).filter(|&at| at < self.len) {
+				let mut found = Vec::with_capacity(self.len - at + chunk.len());
+				found.extend_from_slice(&self.tail[at..self.len]);
 				found.extend_from_slice(chunk);
-				self.tail.clear();
+				self.len = 0;
 				return Some(found);
 			}
 		}
 		if let Some(at) = find(chunk, MARKER) {
-			self.tail.clear();
+			self.len = 0;
 			return Some(chunk[at..].to_vec());
 		}
-		let keep = MARKER.len() - 1;
-		if chunk.len() >= keep {
-			self.tail.clear();
-			self.tail.extend_from_slice(&chunk[chunk.len() - keep..]);
+		if chunk.len() >= KEEP {
+			self.tail.copy_from_slice(&chunk[chunk.len() - KEEP..]);
+			self.len = KEEP;
 		} else {
-			self.tail.extend_from_slice(chunk);
-			let excess = self.tail.len().saturating_sub(keep);
-			self.tail.drain(..excess);
+			let total = self.len + chunk.len();
+			if total > KEEP {
+				let drop = total - KEEP;
+				self.tail.copy_within(drop..self.len, 0);
+				self.len -= drop;
+			}
+			self.tail[self.len..self.len + chunk.len()].copy_from_slice(chunk);
+			self.len += chunk.len();
 		}
 		None
 	}

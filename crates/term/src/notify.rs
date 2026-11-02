@@ -7,6 +7,9 @@
 
 mod filter;
 
+use std::fmt;
+
+use stencil_cache::Lru;
 use stencil_encoding::base64::{Decoder, decode_python};
 
 pub use self::filter::{FilterError, NotificationFilter};
@@ -699,44 +702,40 @@ fn decode_str(value: &str) -> Option<String> {
 /// Icon data received with a notification, keyed by the `g` key the program
 /// chose, so later notifications can refer to it without retransmitting. The
 /// least recently used entries are evicted past [`MAX_ICON_CACHE`] bytes.
-#[derive(Debug)]
 struct IconCache {
-	entries: Vec<(String, Vec<u8>)>,
-	total:   usize,
+	entries: Lru<String, Vec<u8>>,
+}
+
+impl fmt::Debug for IconCache {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_struct("IconCache")
+			.field("entries", &self.entries.len())
+			.field("bytes", &self.entries.weight())
+			.finish()
+	}
 }
 
 impl IconCache {
 	/// An empty cache.
-	const fn new() -> Self {
-		Self { entries: Vec::new(), total: 0 }
+	fn new() -> Self {
+		Self { entries: Lru::new(MAX_ICON_CACHE) }
 	}
 
-	/// Stores (or replaces) the data for `key`.
+	/// Stores (or replaces) the data for `key`; an icon over the budget is kept
+	/// alone.
 	fn insert(&mut self, key: &str, data: Vec<u8>) {
-		if let Some(at) = self.entries.iter().position(|(name, _)| name == key) {
-			let (_, old) = self.entries.remove(at);
-			self.total -= old.len();
-		}
-		self.total += data.len();
-		self.entries.push((key.to_owned(), data));
-		while self.total > MAX_ICON_CACHE && self.entries.len() > 1 {
-			let (_, old) = self.entries.remove(0);
-			self.total -= old.len();
-		}
+		let weight = data.len().min(MAX_ICON_CACHE);
+		self.entries.insert(key.to_owned(), data, weight);
 	}
 
 	/// The data for `key`, marking it as recently used.
 	fn get(&mut self, key: &str) -> Option<&[u8]> {
-		let at = self.entries.iter().position(|(name, _)| name == key)?;
-		let entry = self.entries.remove(at);
-		let (_, data) = self.entries.push_mut(entry);
-		Some(data)
+		self.entries.get(key).map(|data| data.as_slice())
 	}
 
 	/// Forgets everything.
 	fn clear(&mut self) {
 		self.entries.clear();
-		self.total = 0;
 	}
 }
 

@@ -5,8 +5,9 @@
 //! A [`Line`] costs 24 bytes a cell in memory; a packed page of ordinary
 //! output costs about one, so a long scrollback stays small.
 //! Reading a cold line (scrolling back, selecting) unpacks its page once and
-//! keeps it unpacked until the next page is sealed; changing one unpacks it
-//! for good until it is sealed again. Passes over every line (finding,
+//! keeps it unpacked while it is among the [`OPEN_PAGES`] most recently read
+//! ([`Scrollback::trim_open`] packs the others again); changing one unpacks
+//! it for good until it is sealed again. Passes over every line (finding,
 //! marking, renumbering hyperlinks) take a page at a time
 //! ([`Scrollback::visit`], [`Scrollback::for_each_mut`]), so they never hold
 //! the scrollback unpacked, and moving every line elsewhere (a resize
@@ -21,9 +22,10 @@
 //! what the screen indexes on the side ([`Scrollback::landmarks`]) by
 //! unpacking only the pages with a prompt bar.
 //!
-//! Sealing a page visits only the pages that need it: those unpacked since
-//! the last seal and those whose packing is still out, so the cost of a seal
-//! does not grow with the length of the scrollback.
+//! Sealing a page visits only the pages that need it: those unpacked beyond
+//! the [`OPEN_PAGES`] most recently read and those whose packing is still
+//! out, so the cost of a seal does not grow with the length of the
+//! scrollback.
 
 use std::{
 	cell::{OnceCell, RefCell},
@@ -45,6 +47,11 @@ const HOT: usize = 128;
 /// Pages' worth of returned cell buffers kept for rows scrolling in at most
 /// (see [`Scrollback::push_back`]).
 const SPARE_PAGES: usize = 8;
+/// Cold pages kept unpacked once read, the most recently read ones: a tall
+/// viewport spans two or three, the rest cover scrolling back and forth, a
+/// search's hits and a selection's ends, while an idle pane scrolled through
+/// cannot grow back to its whole uncompressed size.
+const OPEN_PAGES: usize = 16;
 
 /// The lines of a page that the screen indexes on the side (surface
 /// anchors, prompt bars), by index within the page, ascending: what a page
@@ -246,6 +253,18 @@ const fn bytes_len(len: usize) -> usize {
 	encoded_len_varint(len as u64) + len
 }
 
+/// Notes the page `name` as the most recently read of the unpacked `open`
+/// ones, oldest first.
+fn touch(open: &mut VecDeque<u64>, name: u64) {
+	if open.back() == Some(&name) {
+		return;
+	}
+	if let Some(at) = open.iter().rposition(|&n| n == name) {
+		open.remove(at);
+	}
+	open.push_back(name);
+}
+
 /// The page named `name` (see [`Scrollback::base`]), if still kept.
 fn page_mut(pages: &mut VecDeque<Page>, base: u64, name: u64) -> Option<&mut Page> {
 	pages.get_mut(usize::try_from(name.checked_sub(base)?).ok()?)
@@ -270,8 +289,8 @@ pub(crate) struct Scrollback {
 	base:    u64,
 	/// Pages whose packer answer is not collected yet, oldest first.
 	pending: VecDeque<u64>,
-	/// Pages unpacked since the last seal.
-	open:    RefCell<Vec<u64>>,
+	/// Pages unpacked, the least recently read first (see [`OPEN_PAGES`]).
+	open:    RefCell<VecDeque<u64>>,
 }
 
 impl Scrollback {
@@ -284,26 +303,38 @@ impl Scrollback {
 			spares:  Vec::new(),
 			base:    0,
 			pending: VecDeque::new(),
-			open:    RefCell::new(Vec::new()),
+			open:    RefCell::new(VecDeque::new()),
 		}
 	}
 
-	/// Page `page`'s lines, noting a page this unpacks.
+	/// Page `page`'s lines, noting the page as the most recently read.
 	fn read(&self, page: usize) -> &[Line] {
 		let p = &self.pages[page];
-		if p.lines.get().is_none() {
-			self.open.borrow_mut().push(self.base + page as u64);
-		}
+		touch(&mut self.open.borrow_mut(), self.base + page as u64);
 		p.lines()
 	}
 
-	/// Page `page`'s lines for changing, noting a page this unpacks.
+	/// Page `page`'s lines for changing, noting the page as the most
+	/// recently read.
 	fn write(&mut self, page: usize) -> &mut Vec<Line> {
 		let p = &mut self.pages[page];
-		if p.lines.get().is_none() {
-			self.open.get_mut().push(self.base + page as u64);
-		}
+		touch(self.open.get_mut(), self.base + page as u64);
 		p.lines_mut()
+	}
+
+	/// Seals the unpacked pages beyond the [`OPEN_PAGES`] most recently read,
+	/// as a new page does: reads only note pages, so whoever holds the
+	/// scrollback for changing calls this to bound what they unpacked.
+	pub(crate) fn trim_open(&mut self) {
+		let open = self.open.get_mut();
+		let excess = open.len().saturating_sub(OPEN_PAGES);
+		for name in open.drain(..excess) {
+			if let Some(p) = page_mut(&mut self.pages, self.base, name)
+				&& p.seal()
+			{
+				self.pending.push_back(name);
+			}
+		}
 	}
 
 	/// A blank row of `cols` default cells in a packed line's buffer, when
@@ -377,14 +408,7 @@ impl Scrollback {
 		self.hot.push_back(line);
 		if self.hot.len() >= HOT + PAGE {
 			let page: Vec<Line> = self.hot.drain(..PAGE).collect();
-			for name in self.open.get_mut().drain(..) {
-				let Some(p) = page_mut(&mut self.pages, self.base, name) else {
-					continue;
-				};
-				if p.seal() {
-					self.pending.push_back(name);
-				}
-			}
+			self.trim_open();
 			let in_flight = self.pending.len();
 			let (pages, spares) = (&mut self.pages, &mut self.spares);
 			self.pending.retain(|&name| {
@@ -982,6 +1006,43 @@ mod tests {
 		let flipped: Vec<bool> = all[PAGE + 4..].iter().map(|l| !l.wrapped).collect();
 		let wrapped: Vec<bool> = restored.into_lines().map(|l| l.wrapped).collect();
 		assert_eq!(wrapped, flipped);
+	}
+
+	#[test]
+	fn reading_every_page_leaves_only_the_latest_unpacked_after_a_trim() {
+		let total = PAGE * (OPEN_PAGES + 8) + HOT;
+		let mut expected: Vec<Line> = (0..total).map(line).collect();
+		let mut sb = of(expected.clone());
+		assert!(sb.pages.len() > OPEN_PAGES + 4, "more pages than the bound");
+		let unpacked = |s: &Scrollback| s.pages.iter().filter(|p| p.lines.get().is_some()).count();
+		// A cold line changed while its page is unpacked: that page is the
+		// oldest read and must be packed again with the change.
+		let blue = Pen { bg: Color::Indexed(4), ..Pen::default() };
+		sb.get_mut(3).expect("cold line").cells_mut()[0].set_pen(&blue);
+		expected[3].cells_mut()[0].set_pen(&blue);
+		for page in 0..sb.pages.len() {
+			assert!(sb.get(page * PAGE).is_some());
+		}
+		assert_eq!(unpacked(&sb), sb.pages.len(), "reading alone keeps pages unpacked");
+		sb.trim_open();
+		assert_eq!(unpacked(&sb), OPEN_PAGES);
+		assert!(
+			sb.pages
+				.iter()
+				.rev()
+				.take(OPEN_PAGES)
+				.all(|p| p.lines.get().is_some()),
+			"the most recently read pages stay"
+		);
+		assert!(
+			sb.pages[0].lines.get().is_none() && sb.pages[0].packed.is_some(),
+			"a changed page is packed again"
+		);
+		let read: Vec<Line> = (0..sb.len()).filter_map(|i| sb.get(i).cloned()).collect();
+		assert_eq!(read, expected);
+		sb.trim_open();
+		assert!(unpacked(&sb) <= OPEN_PAGES);
+		assert_eq!(lines(sb), expected);
 	}
 
 	/// What [`Scrollback::landmarks`] reports: each line index with the

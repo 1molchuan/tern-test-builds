@@ -176,7 +176,7 @@ fn show(app: &mut Tern, id: u64, asked: Asked, found: bool, data: &MimeBundle) {
 		stage.notebook_mut(id).and_then(|v| {
 			let doc = &v.model.as_ref()?.get(asked.at.0)?.doc;
 			v.views
-				.get_mut(&asked.at.0)?
+				.get_mut(asked.at.0)?
 				.code
 				.as_mut()?
 				.caret_box(ui, doc)

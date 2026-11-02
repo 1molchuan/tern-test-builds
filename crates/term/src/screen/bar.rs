@@ -21,12 +21,17 @@
 //! Rows in the scrollback are packed, so the scrollback's bars are indexed
 //! on the side (`bar_index`, absolute line numbers oldest first, like the
 //! surface anchors) and kept in step by every path that moves lines in or
-//! out of it; bars in the grid are found by scanning its rows. At most one
-//! row's bar is live: the current prompt's.
+//! out of it, and stamped, so that a drawer can tell when they changed
+//! ([`Screen::history_bars_stamp`]); bars in the grid are found by scanning
+//! its rows. At most one row's bar is live: the current prompt's.
 
-use std::{collections::VecDeque, sync::Arc};
+use std::{
+	collections::{VecDeque, vec_deque},
+	ops::{Deref, DerefMut},
+	sync::{Arc, atomic::Ordering},
+};
 
-use super::Screen;
+use super::{NEXT_VERSION, Screen};
 use crate::{
 	Event,
 	cell::Line,
@@ -75,6 +80,48 @@ pub(crate) struct Bars {
 	pub cursor:      Option<(usize, usize)>,
 }
 
+/// The scrollback's indexed bars: (absolute line, bar), oldest first. Every
+/// mutable access takes a new stamp, so no edit of them goes unseen by
+/// [`Screen::history_bars_stamp`].
+#[derive(Clone, Debug)]
+pub(super) struct BarIndex {
+	/// The bars.
+	rows:  VecDeque<(u64, RowBar)>,
+	/// Differs from every other index's and from this one's before its last
+	/// mutable access.
+	stamp: u64,
+}
+
+impl Default for BarIndex {
+	fn default() -> Self {
+		Self { rows: VecDeque::new(), stamp: NEXT_VERSION.fetch_add(1, Ordering::Relaxed) }
+	}
+}
+
+impl Deref for BarIndex {
+	type Target = VecDeque<(u64, RowBar)>;
+
+	fn deref(&self) -> &Self::Target {
+		&self.rows
+	}
+}
+
+impl DerefMut for BarIndex {
+	fn deref_mut(&mut self) -> &mut Self::Target {
+		self.stamp = NEXT_VERSION.fetch_add(1, Ordering::Relaxed);
+		&mut self.rows
+	}
+}
+
+impl<'a> IntoIterator for &'a mut BarIndex {
+	type IntoIter = vec_deque::IterMut<'a, (u64, RowBar)>;
+	type Item = &'a mut (u64, RowBar);
+
+	fn into_iter(self) -> Self::IntoIter {
+		self.deref_mut().iter_mut()
+	}
+}
+
 /// What a predicted prompt ([`Bars::predicted`]) superseded, to put back
 /// when no prompt comes.
 #[derive(Clone, Debug)]
@@ -106,25 +153,57 @@ impl Screen {
 	/// it is drawn above (like [`Screen::anchors`]: a grid row at offset 0,
 	/// negative for the scrollback), but those that draw nothing
 	/// ([`PromptBar::shows`]). Nothing while the alternate screen is
-	/// active. Costs a pass over the grid's rows and the bars, not over the
-	/// scrollback.
+	/// active. A pass over the scrollback's bars and the grid's rows: a
+	/// drawer reads [`Screen::history_bars`] only when
+	/// [`Screen::history_bars_stamp`] changed.
 	#[must_use]
 	pub fn prompt_bars(&self) -> Vec<(i64, RowBar)> {
-		if self.alt_screen() {
-			return Vec::new();
-		}
-		let mut out: Vec<(i64, RowBar)> = self
-			.bar_index
-			.iter()
+		self
+			.history_bars()
+			.chain(self.grid_bars())
+			.map(|(row, bar)| (row, bar.clone()))
+			.collect()
+	}
+
+	/// The prompt bars in the scrollback, oldest first, with the range row
+	/// each is drawn above (negative), but those that draw nothing
+	/// ([`PromptBar::shows`]). Nothing while the alternate screen is
+	/// active. A pass over every bar of the scrollback.
+	pub fn history_bars(&self) -> impl Iterator<Item = (i64, &RowBar)> {
+		(!self.alt_screen())
+			.then(|| self.bar_index.iter())
+			.into_iter()
+			.flatten()
 			.filter(|(_, bar)| bar.bar.shows())
-			.map(|(abs, bar)| (abs.wrapping_sub(self.pushed).cast_signed(), bar.clone()))
-			.collect();
-		for (row, line) in self.grid.iter().enumerate() {
-			if let Some(bar) = line.bar.as_ref().filter(|bar| bar.bar.shows()) {
-				out.push((i64::try_from(row).unwrap_or(i64::MAX), bar.clone()));
-			}
+			.map(|(abs, bar)| (abs.wrapping_sub(self.pushed).cast_signed(), bar))
+	}
+
+	/// The prompt bars in the grid, top row first, with the range row each
+	/// is drawn above (its grid row), but those that draw nothing
+	/// ([`PromptBar::shows`]). Nothing while the alternate screen is
+	/// active. A pass over the grid's rows, whatever the scrollback holds.
+	pub fn grid_bars(&self) -> impl Iterator<Item = (i64, &RowBar)> {
+		(!self.alt_screen())
+			.then(|| self.grid.iter())
+			.into_iter()
+			.flatten()
+			.enumerate()
+			.filter_map(|(row, line)| {
+				let bar = line.bar.as_ref().filter(|bar| bar.bar.shows())?;
+				Some((i64::try_from(row).unwrap_or(i64::MAX), bar))
+			})
+	}
+
+	/// Identifies what [`Screen::history_bars`] yields, rows included: equal
+	/// stamps, of any screens, mean the same bars at the same rows. Changes
+	/// with every edit of the scrollback's bars and every line pushed or
+	/// taken back; `(0, 0)` while the alternate screen is active.
+	#[must_use]
+	pub const fn history_bars_stamp(&self) -> (u64, u64) {
+		if self.alt_screen() {
+			return (0, 0);
 		}
-		out
+		(self.bar_index.stamp, self.pushed)
 	}
 
 	/// Whether the live bar's prompt is up: shown and taking input, before
@@ -636,7 +715,7 @@ impl Screen {
 	/// lines, bar): re-index it.
 	pub(super) fn bar_history_rebuilt(&mut self, bars: Vec<(usize, RowBar)>) {
 		let base = self.pushed - self.history.len() as u64;
-		self.bar_index = bars
+		*self.bar_index = bars
 			.into_iter()
 			.map(|(i, bar)| (base + i as u64, bar))
 			.collect();
@@ -654,7 +733,7 @@ impl Screen {
 			*abs += base;
 		}
 		older.append(&mut self.bar_index);
-		self.bar_index = older;
+		*self.bar_index = older;
 	}
 }
 

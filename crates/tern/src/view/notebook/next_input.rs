@@ -41,7 +41,7 @@ fn replace_source(app: &mut Tern, id: u64, cell: u32, text: &str) {
 			return;
 		};
 		let len = c.doc.text.len();
-		let code = view.views.get_mut(&cell).and_then(|v| v.code.as_mut());
+		let code = view.views.get_mut(cell).and_then(|v| v.code.as_mut());
 		let before = code
 			.as_ref()
 			.map_or_else(|| Selections::caret(len), |v| v.selections().clone());

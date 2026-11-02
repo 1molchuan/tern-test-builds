@@ -27,8 +27,9 @@ pub mod tools;
 pub mod transcript;
 pub mod welcome;
 
-use std::{collections::HashMap, path::Path};
+use std::path::Path;
 
+use rustc_hash::{FxHashMap, FxHashSet};
 use tern_sdk::ui::{self, Node, Span};
 
 use crate::{
@@ -80,7 +81,7 @@ pub struct Context<'a> {
 #[derive(Default)]
 pub struct Main {
 	/// Entry id → (rev, node).
-	cache: HashMap<u64, (u64, Node<Msg>)>,
+	cache: FxHashMap<u64, (u64, Node<Msg>)>,
 	/// The [`Context::fork`] the cached nodes were built with.
 	fork:  bool,
 }
@@ -103,9 +104,8 @@ impl Main {
 		let items = transcript.items();
 		let mut out = Vec::with_capacity(items.len());
 		for (index, item) in items.iter().enumerate() {
-			let key = format!("e{}", item.id);
 			if matches!(item.entry, Entry::Welcome) {
-				out.push(welcome::node(&key, cx));
+				out.push(welcome::node(&format!("e{}", item.id), cx));
 				continue;
 			}
 			if let Some((rev, node)) = self.cache.get(&item.id)
@@ -114,12 +114,13 @@ impl Main {
 				out.push(node.clone());
 				continue;
 			}
-			let node = transcript::entry(transcript, index, item, &key, cx);
+			let node = transcript::entry(transcript, index, item, &format!("e{}", item.id), cx);
 			self.cache.insert(item.id, (item.rev, node.clone()));
 			out.push(node);
 		}
 		if self.cache.len() > items.len() {
-			self.cache.retain(|id, _| items.iter().any(|i| i.id == *id));
+			let live: FxHashSet<u64> = items.iter().map(|i| i.id).collect();
+			self.cache.retain(|id, _| live.contains(id));
 		}
 		out
 	}

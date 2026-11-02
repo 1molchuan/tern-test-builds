@@ -178,7 +178,8 @@ struct Pane {
 	drained: Option<Arc<Values>>,
 	dirty:   bool,
 	hold:    Option<Hold>,
-	segs:    HashMap<usize, SegState>,
+	/// Per-segment state, indexed by catalog position.
+	segs:    Vec<Option<SegState>>,
 }
 
 /// Directory-dependent values settling after a directory change.
@@ -323,7 +324,11 @@ impl Engine {
 		let work =
 			Values { cwd_dependent: self.shared.cwd_dependent_names(&shown), ..Values::default() };
 		let public = Arc::new(work.clone());
-		let segs = shown.iter().map(|&s| (s, SegState::default())).collect();
+		let mut segs: Vec<Option<SegState>> = Vec::new();
+		segs.resize_with(self.shared.catalog.len(), || None);
+		for &s in &shown {
+			segs[s] = Some(SegState::default());
+		}
 		let mut st = self.shared.state.lock();
 		let old = st.panes.insert(pane, Pane {
 			shown,
@@ -337,7 +342,7 @@ impl Engine {
 			segs,
 		});
 		if let Some(old) = old {
-			let unwatch = st.release_watches(pane, old.segs.into_iter());
+			let unwatch = st.release_watches(pane, occupied(old.segs));
 			drop(st);
 			self.shared.unwatch(&unwatch);
 		}
@@ -372,7 +377,7 @@ impl Engine {
 			if let Some(h) = &mut p.hold {
 				h.pending.remove(&seg);
 			}
-			if let Some(state) = p.segs.remove(&seg) {
+			if let Some(state) = p.segs.get_mut(seg).and_then(Option::take) {
 				gone.push((seg, state));
 			}
 		}
@@ -383,7 +388,7 @@ impl Engine {
 			p.dirty = true;
 		}
 		for &seg in &added {
-			p.segs.insert(seg, SegState::default());
+			*p.seg_entry(seg) = SegState::default();
 		}
 		let started = p.cwd.is_some();
 		let dirty = p.dirty;
@@ -435,7 +440,7 @@ impl Engine {
 				.collect();
 			for &seg in &pending {
 				p.put(shared, seg, Out::Hidden, false);
-				if let Some(s) = p.segs.get_mut(&seg) {
+				if let Some(s) = p.seg_mut(seg) {
 					s.basis = None;
 				}
 			}
@@ -455,7 +460,7 @@ impl Engine {
 			if trigger {
 				checks.push((seg, None));
 			} else if new_prompt
-				&& let Some(basis) = p.segs.get(&seg).and_then(|s| s.basis.clone())
+				&& let Some(basis) = p.seg(seg).and_then(|s| s.basis.clone())
 				&& (!w.files.is_empty() || !basis.deps.is_empty())
 			{
 				checks.push((seg, Some(basis)));
@@ -491,7 +496,7 @@ impl Engine {
 		let Some(p) = st.panes.remove(&pane) else {
 			return;
 		};
-		let unwatch = st.release_watches(pane, p.segs.into_iter());
+		let unwatch = st.release_watches(pane, occupied(p.segs));
 		drop(st);
 		self.shared.unwatch(&unwatch);
 	}
@@ -619,7 +624,7 @@ impl Shared {
 				continue;
 			}
 			if let Done::Computed(out, basis, took) = &done {
-				let seg = p.segs.entry(key.seg).or_default();
+				let seg = p.seg_entry(key.seg);
 				#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 				{
 					seg.took = *took;
@@ -712,7 +717,7 @@ impl Shared {
 		}
 		let now = Instant::now();
 		for (pane, seg) in hit {
-			let Some(s) = st.panes.get_mut(&pane).and_then(|p| p.segs.get_mut(&seg)) else {
+			let Some(s) = st.panes.get_mut(&pane).and_then(|p| p.seg_mut(seg)) else {
 				continue;
 			};
 			let rest = shared.throttle.max(s.took.saturating_mul(SLOW_REST));
@@ -771,7 +776,7 @@ impl Shared {
 				let live = st
 					.panes
 					.get(&pane)
-					.and_then(|p| p.segs.get(&seg))
+					.and_then(|p| p.seg(seg))
 					.is_some_and(|s| s.timer == epoch);
 				if live {
 					st.request(self, pane, seg, None);
@@ -789,7 +794,7 @@ impl Shared {
 			},
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			Timer::Throttled { pane, seg, epoch } => {
-				let Some(s) = st.panes.get_mut(&pane).and_then(|p| p.segs.get_mut(&seg)) else {
+				let Some(s) = st.panes.get_mut(&pane).and_then(|p| p.seg_mut(seg)) else {
 					return;
 				};
 				if s.throttled == epoch {
@@ -820,7 +825,7 @@ impl State {
 		let state = Arc::clone(&p.state);
 		// A pane with no value yet takes a running computation's result as
 		// it is; for anything else a trigger may postdate the start.
-		let fresh = p.segs.get(&seg).is_none_or(|s| s.basis.is_none());
+		let fresh = p.seg(seg).is_none_or(|s| s.basis.is_none());
 		if let Some(job) = self.jobs.get_mut(&key) {
 			let joined = !job.subscribers.contains(&pane);
 			if joined {
@@ -852,7 +857,7 @@ impl State {
 		let Some(every) = shared.watches[seg].every.filter(|e| !e.is_zero()) else {
 			return;
 		};
-		let Some(s) = self.panes.get_mut(&pane).and_then(|p| p.segs.get_mut(&seg)) else {
+		let Some(s) = self.panes.get_mut(&pane).and_then(|p| p.seg_mut(seg)) else {
 			return;
 		};
 		self.next_gen += 1;
@@ -908,7 +913,38 @@ fn until_next_tick(every: Duration) -> Duration {
 	Duration::from_millis(every_ms - now_ms % every_ms + 5)
 }
 
+/// The occupied slots of a pane's segment table with their indexes.
+fn occupied(segs: Vec<Option<SegState>>) -> impl Iterator<Item = (usize, SegState)> {
+	segs
+		.into_iter()
+		.enumerate()
+		.filter_map(|(i, s)| Some((i, s?)))
+}
+
+/// The state in `segs[seg]`, created (growing the table) if absent.
+fn slot(segs: &mut Vec<Option<SegState>>, seg: usize) -> &mut SegState {
+	if seg >= segs.len() {
+		segs.resize_with(seg + 1, || None);
+	}
+	segs[seg].get_or_insert_default()
+}
+
 impl Pane {
+	/// State of segment `seg`, if tracked.
+	fn seg(&self, seg: usize) -> Option<&SegState> {
+		self.segs.get(seg)?.as_ref()
+	}
+
+	/// Mutable state of segment `seg`, if tracked.
+	fn seg_mut(&mut self, seg: usize) -> Option<&mut SegState> {
+		self.segs.get_mut(seg)?.as_mut()
+	}
+
+	/// State of segment `seg`, created if absent.
+	fn seg_entry(&mut self, seg: usize) -> &mut SegState {
+		slot(&mut self.segs, seg)
+	}
+
 	/// The inputs `seg` computes from in this pane now.
 	fn key(&self, shared: &Shared, seg: usize) -> Key {
 		let w = &shared.watches[seg];
@@ -934,7 +970,7 @@ impl Pane {
 	/// when `public`.
 	fn put(&mut self, shared: &Shared, seg: usize, out: Out, public: bool) {
 		let name = shared.catalog[seg].name();
-		let state = self.segs.entry(seg).or_default();
+		let state = slot(&mut self.segs, seg);
 		let prev = state.last.take();
 		put(&mut self.work, name, prev.as_ref(), &out);
 		if public {

@@ -105,7 +105,6 @@ mod overview;
 
 use std::{
 	cell::RefCell,
-	collections::VecDeque,
 	hash::{DefaultHasher, Hash, Hasher},
 	ops::Range,
 	rc::{Rc, Weak},
@@ -116,6 +115,7 @@ use std::{
 };
 
 use rustc_hash::FxHashMap;
+use stencil_cache::Lru;
 use stencil_highlight::{Grammar, Job, Spans};
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
@@ -160,70 +160,31 @@ const MEMO_LINES: usize = 128 * 1024;
 /// (virtualized away, or its view gone) and any block mounting the same
 /// text with the same grammar paints a copy at once. Past [`MEMO_LINES`]
 /// lines the least recently used go.
-#[derive(Default)]
 pub struct Memo {
-	/// The use stamp and one spans per line, by key.
-	kept:  FxHashMap<u64, (u64, Vec<Spans>)>,
-	/// Uses as `(stamp, key)`, oldest first. A use is stale once its key's
-	/// stamp moved on; stale uses are skipped and, past twice the kept keys,
-	/// swept, so a use costs O(1) amortized.
-	order: VecDeque<(u64, u64)>,
-	/// The next use stamp.
-	stamp: u64,
-	/// Lines kept.
-	lines: usize,
+	/// One spans per line, by key, weighed by lines.
+	kept: Lru<u64, Vec<Spans>>,
 }
 
 thread_local! {
 	/// The UI thread's [`Memo`], outliving the views.
-	static MEMO: RefCell<Memo> = RefCell::default();
+	static MEMO: RefCell<Memo> = RefCell::new(Memo { kept: Lru::new(MEMO_LINES) });
 }
 
 impl Memo {
 	/// Keeps `spans` (one per line) under `key`, replacing what it held.
 	fn put(&mut self, key: u64, spans: Vec<Spans>) {
-		if spans.is_empty() || spans.len() > MEMO_LINES {
+		if spans.is_empty() {
 			return;
 		}
-		let stamp = self.stamp;
-		self.stamp += 1;
-		self.order.push_back((stamp, key));
-		self.lines += spans.len();
-		if let Some((_, old)) = self.kept.insert(key, (stamp, spans)) {
-			self.lines -= old.len();
+		let lines = spans.len();
+		if lines <= MEMO_LINES {
+			self.kept.insert(key, spans, lines);
 		}
-		while self.lines > MEMO_LINES {
-			let Some((stamp, old)) = self.order.pop_front() else {
-				break;
-			};
-			if self.kept.get(&old).is_some_and(|&(s, _)| s == stamp)
-				&& let Some((_, gone)) = self.kept.remove(&old)
-			{
-				self.lines -= gone.len();
-			}
-		}
-		self.sweep();
 	}
 
 	/// A copy of the spans kept under `key`, now the most recently used.
 	fn get(&mut self, key: u64) -> Option<Vec<Spans>> {
-		let (stamp, spans) = self.kept.get_mut(&key)?;
-		*stamp = self.stamp;
-		let spans = spans.clone();
-		self.order.push_back((self.stamp, key));
-		self.stamp += 1;
-		self.sweep();
-		Some(spans)
-	}
-
-	/// Drops the stale uses once they outnumber the kept keys.
-	fn sweep(&mut self) {
-		if self.order.len() > 2 * self.kept.len() + 64 {
-			let kept = &self.kept;
-			self
-				.order
-				.retain(|(stamp, key)| kept.get(key).is_some_and(|(s, _)| s == stamp));
-		}
+		self.kept.get(&key).cloned()
 	}
 }
 

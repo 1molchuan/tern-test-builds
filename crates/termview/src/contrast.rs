@@ -12,8 +12,7 @@
 //! relights the blend for the background, so selections carry the wash's
 //! gradient down the window.
 
-use std::collections::HashMap;
-
+use rustc_hash::FxHashMap;
 use stencil_ui::color::{Oklch, Rgb8};
 
 /// Steps of the lightness walk.
@@ -95,7 +94,7 @@ pub struct Corrector {
 	/// holds answers for.
 	key:  Option<(u64, Rgb8, Vec<Rgb8>)>,
 	/// (text, background) → corrected text.
-	memo: HashMap<(Rgb8, Rgb8), Rgb8>,
+	memo: FxHashMap<(Rgb8, Rgb8), Rgb8>,
 }
 
 impl Corrector {

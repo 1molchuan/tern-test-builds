@@ -908,7 +908,7 @@ pub fn reply_input(app: &mut Tern, id: u64) {
 	let Some(input) = view.kernel.input.take() else {
 		return;
 	};
-	let Some(field) = view.views.get(&input.cell).map(|c| c.stdin_field) else {
+	let Some(field) = view.views.get(input.cell).map(|c| c.stdin_field) else {
 		return;
 	};
 	let value = ui.input_value(field).to_owned();

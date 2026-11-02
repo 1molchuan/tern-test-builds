@@ -64,6 +64,49 @@ pub fn folds(model: &Model) -> Folds {
 	folds
 }
 
+/// What a collapsed heading does to one cell.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Fold {
+	/// A collapsed heading hides it.
+	pub hidden: bool,
+	/// How many cells it hides, if it is a collapsed heading.
+	pub hides:  usize,
+}
+
+/// [`folds`] per cell in model order, found again only when the cells'
+/// structure, a markdown cell's text or a heading's collapse flag changed.
+#[derive(Debug, Default)]
+pub struct FoldCache {
+	/// What the folds were found from.
+	stamp: (u64, u64),
+	/// Each cell's fold.
+	per:   Vec<Fold>,
+}
+
+impl FoldCache {
+	/// Each of `model`'s cells' fold, in order.
+	pub fn refresh(&mut self, model: &Model) -> &[Fold] {
+		let digest = model
+			.cells
+			.iter()
+			.filter(|c| c.kind == CellKind::Markdown)
+			.fold(0, |acc, c| {
+				model::mix(model::mix(acc, c.doc.version), u64::from(c.heading_collapsed()))
+			});
+		let stamp = (model.cells.rev(), digest);
+		if self.stamp != stamp {
+			self.stamp = stamp;
+			let found = folds(model);
+			self.per.clear();
+			self.per.extend(model.cells.iter().map(|c| Fold {
+				hidden: found.hidden.contains(&c.key),
+				hides:  found.hides.get(&c.key).copied().unwrap_or(0),
+			}));
+		}
+		&self.per
+	}
+}
+
 /// What `state` says about `output`.
 pub fn output_kind(output: &Output) -> Value {
 	let mimes = |data: &MimeBundle| data.0.keys().cloned().collect::<Vec<_>>();
@@ -520,7 +563,7 @@ fn split(app: &mut Tern, id: u64) {
 	let Some(key) = view.editing(&app.ui) else {
 		return;
 	};
-	let Some(code) = view.views.get(&key).and_then(|v| v.code.as_ref()) else {
+	let Some(code) = view.views.get(key).and_then(|v| v.code.as_ref()) else {
 		return;
 	};
 	let mut at: Vec<usize> = code
@@ -707,7 +750,7 @@ pub fn attach_image(app: &mut Tern, id: u64, image: &stencil_window::Image) -> b
 		};
 		let NotebookView { model, views, .. } = view;
 		let (Some(model), Some(code)) =
-			(model.as_mut(), views.get_mut(&key).and_then(|v| v.code.as_mut()))
+			(model.as_mut(), views.get_mut(key).and_then(|v| v.code.as_mut()))
 		else {
 			return false;
 		};

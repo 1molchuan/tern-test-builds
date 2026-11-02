@@ -2,6 +2,7 @@
 //! the ancestor bloom filter used while restyling.
 
 use std::{
+	cell::RefCell,
 	hash::{Hash, Hasher},
 	rc::Rc,
 };
@@ -1395,10 +1396,9 @@ impl Document {
 	/// `Element.matches`). Invalid lists and pseudo-element selectors match
 	/// nothing.
 	pub fn matches(&self, node: NodeId, selectors: &str) -> bool {
-		let Ok(list) = css::parse_selectors(selectors) else {
+		let Ok(compiled) = compiled_list(selectors) else {
 			return false;
 		};
-		let compiled = compile_list(&list);
 		self.nodes[node].tag().is_some() && compiled.iter().any(|s| s.matches(self, node))
 	}
 
@@ -1408,7 +1408,7 @@ impl Document {
 	/// # Errors
 	/// The selector list does not parse.
 	pub fn query_all(&self, selectors: &str) -> Result<Vec<NodeId>, css::ParseError> {
-		let compiled = compile_list(&css::parse_selectors(selectors)?);
+		let compiled = compiled_list(selectors)?;
 		let mut found = Vec::new();
 		let mut stack = vec![self.root()];
 		while let Some(node) = stack.pop() {
@@ -1427,12 +1427,39 @@ impl Document {
 	/// The nearest inclusive ancestor element of `node` matching the selector
 	/// list (DOM `Element.closest`); none once `node` is removed.
 	pub fn closest(&self, node: NodeId, selectors: &str) -> Option<NodeId> {
-		let list = css::parse_selectors(selectors).ok()?;
-		let compiled = compile_list(&list);
+		let compiled = compiled_list(selectors).ok()?;
 		self
 			.inclusive_ancestors(node)
 			.find(|&n| self.nodes[n].tag().is_some() && compiled.iter().any(|s| s.matches(self, n)))
 	}
+}
+
+/// A compiled ad-hoc selector list, or the error its source failed to parse
+/// with.
+type Compiled = Result<Rc<[CompiledSelector]>, css::ParseError>;
+
+/// Ad-hoc selector lists kept before the memo is cleared.
+const MEMO_CAP: usize = 256;
+
+thread_local! {
+	/// Compiled ad-hoc selector lists by source text. Per thread because atoms
+	/// are interned per thread.
+	static MEMO: RefCell<FxHashMap<Box<str>, Compiled>> = RefCell::new(FxHashMap::default());
+}
+
+/// The compiled list for `selectors`, parsing it only on first use.
+fn compiled_list(selectors: &str) -> Compiled {
+	MEMO.with_borrow_mut(|memo| {
+		if let Some(hit) = memo.get(selectors) {
+			return hit.clone();
+		}
+		if memo.len() >= MEMO_CAP {
+			memo.clear();
+		}
+		let compiled = css::parse_selectors(selectors).map(|list| compile_list(&list).into());
+		memo.insert(selectors.into(), compiled.clone());
+		compiled
+	})
 }
 
 /// Compiles an ad-hoc selector list (element selectors only).

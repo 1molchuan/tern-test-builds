@@ -277,7 +277,9 @@ impl Path {
 	pub(crate) fn stroke_style(&self, stroke: &StrokeStyle) -> (Arc<Stroke>, u64) {
 		static NEXT: AtomicU64 = AtomicU64::new(1);
 		let mut styles = self.0.styles.lock();
-		if let Some((_, style, key)) = styles.iter().find(|(s, ..)| s == stroke) {
+		if let Some(i) = styles.iter().position(|(s, ..)| s == stroke) {
+			styles[i..].rotate_left(1);
+			let (_, style, key) = styles.last().expect("promoted entry");
 			return (style.clone(), *key);
 		}
 		let key = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -293,12 +295,16 @@ impl Path {
 		// Round upward to quarter octaves: zoom reuse never sacrifices the
 		// requested tolerance. Bound caches on long-lived, animated paths.
 		let scale = 2.0_f32.powf((scale.max(1e-6).log2() * 4.0).ceil() / 4.0);
-		let mut cache = self.0.prepared.lock();
-		if let Some(p) = cache
-			.iter()
-			.find(|p| p.scale == scale && p.stroke.as_ref() == stroke)
-		{
-			return p.edges.clone();
+		let find = |cache: &mut Vec<Prepared>| {
+			let i = cache
+				.iter()
+				.position(|p| p.scale == scale && p.stroke.as_ref() == stroke)?;
+			cache[i..].rotate_left(1);
+			cache.last().map(|p| p.edges.clone())
+		};
+		let hit = find(&mut self.0.prepared.lock());
+		if let Some(edges) = hit {
+			return edges;
 		}
 		let outline;
 		let dashed;
@@ -321,6 +327,11 @@ impl Path {
 			&self.0.path
 		};
 		let edges: Arc<[[f32; 4]]> = flatten(path, 0.125 / scale).into();
+		let mut cache = self.0.prepared.lock();
+		// Another thread may have prepared the same key meanwhile.
+		if let Some(edges) = find(&mut cache) {
+			return edges;
+		}
 		if cache.len() == 4 {
 			cache.remove(0);
 		}

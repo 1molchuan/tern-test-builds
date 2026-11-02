@@ -35,7 +35,6 @@
 use std::{
 	borrow::Cow,
 	cell::RefCell,
-	collections::HashMap,
 	fmt::Write as _,
 	io,
 	ops::{Range, RangeInclusive},
@@ -43,6 +42,7 @@ use std::{
 	sync::Arc,
 };
 
+use rustc_hash::FxHashMap;
 use stencil_code::{
 	MenuContext, Metrics,
 	bar::{self, BarFrame},
@@ -379,7 +379,7 @@ struct Pager {
 	/// Its size.
 	len:      usize,
 	/// Held pages and when each was last shown.
-	pages:    HashMap<u64, (Arc<[u8]>, u64)>,
+	pages:    FxHashMap<u64, (Arc<[u8]>, u64)>,
 	/// The use clock.
 	clock:    u64,
 	/// The read running.
@@ -399,7 +399,7 @@ impl Pager {
 		Self {
 			source,
 			len,
-			pages: HashMap::new(),
+			pages: FxHashMap::default(),
 			clock: 0,
 			reading: None,
 			inflight: Vec::new(),

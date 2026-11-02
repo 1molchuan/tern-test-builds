@@ -369,7 +369,9 @@ pub struct Canvases {
 	/// Links by host.
 	links:     HashMap<HostId, Link>,
 	/// What the links heard: the host, the link's id, the news.
-	inbox:     Arc<Mutex<Vec<(HostId, u64, Heard)>>>,
+	inbox:     flume::Receiver<(HostId, u64, Heard)>,
+	/// The sending end the links push into.
+	outbox:    flume::Sender<(HostId, u64, Heard)>,
 	/// Wakes the window when an in-process hub answers.
 	wake:      stencil_thread::Later,
 	/// Documents by id.
@@ -428,17 +430,19 @@ fn client_id() -> u64 {
 impl Canvases {
 	/// No links, no documents, a fresh random client id.
 	pub fn new() -> Self {
+		let (outbox, inbox) = flume::unbounded();
 		Self {
-			me:        client_id(),
-			links:     HashMap::new(),
-			inbox:     Arc::new(Mutex::new(Vec::new())),
-			wake:      stencil_thread::Later::default(),
-			docs:      HashMap::new(),
-			next:      1,
-			number:    0,
-			events:    Vec::new(),
+			me: client_id(),
+			links: HashMap::new(),
+			inbox,
+			outbox,
+			wake: stencil_thread::Later::default(),
+			docs: HashMap::new(),
+			next: 1,
+			number: 0,
+			events: Vec::new(),
 			deletions: Vec::new(),
-			refused:   HashSet::new(),
+			refused: HashSet::new(),
 		}
 	}
 
@@ -459,7 +463,7 @@ impl Canvases {
 	/// any link it had; documents already open there resync.
 	pub fn connect(&mut self, host: HostId, client: &Client) {
 		self.disconnect(host);
-		let (id, inbox, me) = (self.ticket(), Arc::clone(&self.inbox), self.me);
+		let (id, outbox, me) = (self.ticket(), self.outbox.clone(), self.me);
 		let assembler = Mutex::new(Assembler::default());
 		client.set_canvases(Some(Arc::new(move |inbound| {
 			let inbound = match inbound {
@@ -476,7 +480,7 @@ impl Canvases {
 				},
 			};
 			if let Some(heard) = Heard::of(me, inbound) {
-				inbox.lock().push((host, id, heard));
+				outbox.send((host, id, heard)).ok();
 			}
 		})));
 		self
@@ -491,8 +495,7 @@ impl Canvases {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn in_process(&mut self, host: HostId, hub: &Arc<Hub>) {
 		self.disconnect(host);
-		let (id, inbox, wake, me) =
-			(self.ticket(), Arc::clone(&self.inbox), self.wake.clone(), self.me);
+		let (id, outbox, wake, me) = (self.ticket(), self.outbox.clone(), self.wake.clone(), self.me);
 		let conn = hub.attach(
 			Access::Edit,
 			Sink::Values(Arc::new(move |reply| {
@@ -500,7 +503,7 @@ impl Canvases {
 				let Some(heard) = Heard::of(me, Inbound::Reply(reply)) else {
 					return;
 				};
-				inbox.lock().push((host, id, heard));
+				outbox.send((host, id, heard)).ok();
 				Wake::Later(wake.clone()).wake();
 			})),
 		);
@@ -728,7 +731,7 @@ impl Canvases {
 	/// What the hubs said since the last call: apply them in order.
 	pub fn poll(&mut self) -> impl Iterator<Item = CanvasEvent> + '_ {
 		let _span = tracing::trace_span!("canvas_client_poll").entered();
-		let inbound = std::mem::take(&mut *self.inbox.lock());
+		let inbound: Vec<_> = self.inbox.try_iter().collect();
 		for (host, link, heard) in inbound {
 			// A link since replaced or dropped: its news is stale.
 			if self.links.get(&host).is_none_or(|l| l.id() != link) {

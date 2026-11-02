@@ -29,7 +29,12 @@ versions (`src/changelog.rs`).
 - **Calmer cursor**: the cursor stops blinking after 10 seconds without typing and holds still until you type, click or come back to the window, so an idle window no longer redraws; Smooth blink also redraws far less while it fades
 - **Lighter on CPU and battery**: spinners, pulses and a working tab's shimmer animate at up to 60 frames a second instead of your display's full refresh rate and redraw only themselves, and idle windows, Clawdi and agents reading long files cost far less CPU
 - **Faster remote sessions**: the tab you look at loads first, older scrollback loads as you scroll up, typing stays responsive while the rest arrives, and a dropped connection or a phone back from the background picks up where it left off instead of loading every tab again
-- **Lighter on memory**: long agent chats and busy windows take less memory, system fonts load once however many windows and weights use them, accessibility apps no longer keep a window's memory at its peak, and a large image in a hidden tab gives back its full-resolution pixels until you look at it again
+- **Lighter on memory**: long agent chats and busy windows take less memory, system fonts load once however many windows and weights use them, accessibility apps no longer keep a window's memory at its peak, a large image in a hidden tab gives back its full-resolution pixels until you look at it again, scrolling back through a long history no longer keeps all of it unpacked, diagrams you edited away are let go, and undo in a SQLite cell's hex editor keeps your edits instead of a copy of the whole value per keystroke
+- **Long sessions stay fast**: a terminal that has run thousands of commands draws as quickly as a fresh one, long agent chats redraw faster, and large notebooks, SQLite `REGEXP` filters, conditional formats and window resizing do less work per frame
+
+#### Plugins
+
+- Cloning a view node in the Rust SDK is now instant, so a plugin can keep the nodes it built and hand them back on every render
 
 ### Fixed
 

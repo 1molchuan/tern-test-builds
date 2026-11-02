@@ -66,7 +66,7 @@ use stencil_ui::{HasUi, ImageKey, NodeId, Tag, Ui, gfx};
 const IMAGE_MAX_PX: u32 = 2048;
 
 /// Highlighted lines kept as stand-ins for texts still being highlighted;
-/// past it the cache starts over.
+/// the current generation rotates into the previous one at half of it.
 const LINES_KEEP: usize = 4096;
 
 /// What the view shows of an image source.
@@ -250,17 +250,19 @@ struct Line {
 /// Code highlighting by text: kit's highlighter on background jobs.
 struct Highlighter {
 	/// Wakes the window as batches land.
-	waker:   Wake,
+	waker:     Wake,
 	/// Texts by [`key`]: those the view draws (and those it drew since the
 	/// last [`KitViews::tick`]).
-	blocks:  FxHashMap<u64, Block>,
+	blocks:    FxHashMap<u64, Block>,
 	/// Highlighted lines by [`key`] of grammar and line.
-	lines:   FxHashMap<u64, Line>,
+	lines:     FxHashMap<u64, Line>,
+	/// The previous generation of `lines`; hits move back into `lines`.
+	old_lines: FxHashMap<u64, Line>,
 	/// The class of each token, shared by every highlight.
-	classes: FxHashMap<Token, Rc<str>>,
+	classes:   FxHashMap<Token, Rc<str>>,
 	/// A job started since the last [`KitViews::tick`] (texts no longer
 	/// drawn are dropped then).
-	started: bool,
+	started:   bool,
 }
 
 impl Highlighter {
@@ -300,11 +302,21 @@ impl Highlighter {
 	}
 
 	/// The highlighting of the lines of `text` highlighted before as `lang`.
-	fn stand_in(&self, lang: &str, text: &str) -> Vec<Highlight> {
+	fn stand_in(&mut self, lang: &str, text: &str) -> Vec<Highlight> {
 		let mut out = Vec::new();
 		let mut at = 0;
 		for line in text.split('\n') {
-			if let Some(l) = self.lines.get(&key(lang, line))
+			let k = key(lang, line);
+			if !self.lines.contains_key(&k)
+				&& self
+					.old_lines
+					.get(&k)
+					.is_some_and(|l| *l.lang == *lang && *l.text == *line)
+				&& let Some(l) = self.old_lines.remove(&k)
+			{
+				self.lines.insert(k, l);
+			}
+			if let Some(l) = self.lines.get(&k)
 				&& *l.lang == *lang
 				&& *l.text == *line
 			{
@@ -321,7 +333,7 @@ impl Highlighter {
 	/// Takes the jobs' published highlighting: whether some are still
 	/// running, and the keys of the texts whose highlighting landed.
 	fn land(&mut self) -> (bool, Vec<u64>) {
-		let Self { blocks, lines, classes, .. } = self;
+		let Self { blocks, lines, old_lines, classes, .. } = self;
 		let mut busy = false;
 		let mut landed = Vec::new();
 		for (&k, block) in blocks.iter_mut() {
@@ -336,8 +348,8 @@ impl Highlighter {
 				busy = true;
 				continue;
 			}
-			if lines.len() + block.rows.len() > LINES_KEEP {
-				lines.clear();
+			if lines.len() + block.rows.len() > LINES_KEEP / 2 {
+				*old_lines = std::mem::take(lines);
 			}
 			let mut out = Vec::new();
 			for (i, row) in block.rows.iter().enumerate() {
@@ -399,11 +411,12 @@ impl KitViews {
 		Self {
 			assets: Rc::new(RefCell::new(Assets::default())),
 			code: Highlighter {
-				waker:   waker.clone(),
-				blocks:  FxHashMap::default(),
-				lines:   FxHashMap::default(),
-				classes: FxHashMap::default(),
-				started: false,
+				waker:     waker.clone(),
+				blocks:    FxHashMap::default(),
+				lines:     FxHashMap::default(),
+				old_lines: FxHashMap::default(),
+				classes:   FxHashMap::default(),
+				started:   false,
 			},
 			waker,
 			drawn: FxHashMap::default(),

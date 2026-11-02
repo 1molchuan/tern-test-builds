@@ -240,6 +240,9 @@ pub(super) struct Matched {
 	pub specificity: u32,
 	/// Pseudo-element the rule styles.
 	pub pseudo:      Option<PseudoElement>,
+	/// Where the rule first matched while collecting, so equal cascade keys
+	/// keep discovery order (saturates past `u16::MAX` matches).
+	seq:             u16,
 }
 
 impl Matched {
@@ -974,15 +977,12 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom, out: &mut
 			if !selector.matches(doc, node) {
 				continue;
 			}
-			let pseudo = selector.pseudo_element;
-			if let Some(existing) = out
-				.iter_mut()
-				.find(|m| Rc::ptr_eq(&m.rule, rule) && m.pseudo == pseudo)
-			{
-				existing.specificity = existing.specificity.max(selector.specificity);
-			} else {
-				out.push(Matched { rule: Rc::clone(rule), specificity: selector.specificity, pseudo });
-			}
+			out.push(Matched {
+				rule:        Rc::clone(rule),
+				specificity: selector.specificity,
+				pseudo:      selector.pseudo_element,
+				seq:         u16::try_from(out.len()).unwrap_or(u16::MAX),
+			});
 		}
 	};
 	let index = &doc.styles.index;
@@ -991,5 +991,33 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom, out: &mut
 		index.parent.each(doc, parent, &mut consider);
 	}
 	consider(&index.universal);
-	out.sort_by_key(Matched::key);
+	if out.len() > 1 {
+		merge_duplicates(out);
+		out.sort_unstable_by_key(|m| (m.key(), m.seq));
+	}
+}
+
+/// Merges `out`'s repeated (rule, pseudo-element) matches into the first of
+/// each, at its highest specificity.
+fn merge_duplicates(out: &mut Vec<Matched>) {
+	out.sort_unstable_by_key(|m| (Rc::as_ptr(&m.rule).addr(), m.seq));
+	let mut kept = 0;
+	// Start of the kept run of matches sharing one rule.
+	let mut run = 0;
+	for i in 0..out.len() {
+		if kept == 0 || !Rc::ptr_eq(&out[run].rule, &out[i].rule) {
+			run = kept;
+		} else if let Some(at) = out[run..kept]
+			.iter()
+			.position(|m| m.pseudo == out[i].pseudo)
+		{
+			let specificity = out[i].specificity;
+			let first = &mut out[run + at];
+			first.specificity = first.specificity.max(specificity);
+			continue;
+		}
+		out.swap(kept, i);
+		kept += 1;
+	}
+	out.truncate(kept);
 }

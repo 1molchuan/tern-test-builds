@@ -91,10 +91,12 @@ impl Screen {
 		self.set_offset(offset.clamp(0, self.history.len() as i64) as usize);
 	}
 
-	/// Scrolls the viewport to `offset` lines back (clamped).
+	/// Scrolls the viewport to `offset` lines back (clamped), packing the
+	/// scrollback pages that earlier views left unpacked.
 	pub(super) fn set_offset(&mut self, offset: usize) {
 		if !self.alt_screen() {
 			self.offset = offset.min(self.history.len());
+			self.history.trim_open();
 		}
 	}
 

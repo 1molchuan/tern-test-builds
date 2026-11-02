@@ -3,7 +3,10 @@
 //! kill ring, prompt history and pasted images live here. Offsets are UTF-16
 //! code units, as TSP's `cursor` and `edit` events count them.
 
-use std::time::{Duration, Instant};
+use std::{
+	collections::VecDeque,
+	time::{Duration, Instant},
+};
 
 use tern_sdk::{Key, wire::Edit};
 
@@ -51,7 +54,7 @@ pub struct Composer {
 	pub cursor:  usize,
 	/// Bumped on every change, so the app knows to render.
 	pub rev:     u64,
-	undo:        Vec<Snapshot>,
+	undo:        VecDeque<Snapshot>,
 	redo:        Vec<Snapshot>,
 	/// When the last mergeable edit happened; `None` ends the typing burst.
 	last_edit:   Option<Instant>,
@@ -72,7 +75,7 @@ impl Composer {
 			text: String::new(),
 			cursor: 0,
 			rev: 0,
-			undo: Vec::new(),
+			undo: VecDeque::new(),
 			redo: Vec::new(),
 			last_edit: None,
 			kill: String::new(),
@@ -141,7 +144,7 @@ impl Composer {
 
 	/// Restores the text before the last undo step.
 	pub fn undo(&mut self) {
-		let Some(prev) = self.undo.pop() else {
+		let Some(prev) = self.undo.pop_back() else {
 			return;
 		};
 		let now =
@@ -159,7 +162,7 @@ impl Composer {
 		};
 		let now =
 			Snapshot { text: std::mem::replace(&mut self.text, next.text), cursor: self.cursor };
-		self.undo.push(now);
+		self.undo.push_back(now);
 		self.cursor = next.cursor;
 		self.last_edit = None;
 		self.changed();
@@ -442,9 +445,9 @@ impl Composer {
 		if !merge || !burst || self.undo.is_empty() {
 			self
 				.undo
-				.push(Snapshot { text: self.text.clone(), cursor: self.cursor });
+				.push_back(Snapshot { text: self.text.clone(), cursor: self.cursor });
 			if self.undo.len() > UNDO_LIMIT {
-				self.undo.remove(0);
+				self.undo.pop_front();
 			}
 		}
 		self.last_edit = merge.then_some(now);

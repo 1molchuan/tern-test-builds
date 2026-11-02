@@ -39,7 +39,7 @@
 
 use std::{
 	cell::OnceCell,
-	collections::{BTreeMap, HashMap, HashSet},
+	collections::{BTreeMap, HashMap},
 	io,
 	num::NonZeroU32,
 	path::{Path, PathBuf},
@@ -62,6 +62,7 @@ use bytes::Bytes;
 #[cfg(windows)]
 use flume::RecvTimeoutError;
 use flume::{Receiver, Sender};
+use rustc_hash::FxHashSet;
 use stencil_files::{proto as fs, worker::Worker};
 use stencil_lens::Registry;
 use stencil_screen::{Failure, FailureKind, proto as screen};
@@ -741,7 +742,7 @@ struct Client {
 	sizes:      HashMap<u64, (u16, u16, u16, u16)>,
 	/// The panes whose mirror it brought into sync ([`Request::Sync`]), if
 	/// it pulls its screens ([`Client::pulls`]): only theirs reach it.
-	synced:     HashSet<u64>,
+	synced:     FxHashSet<u64>,
 }
 
 impl Client {
@@ -2610,7 +2611,7 @@ impl Daemon {
 					json: false,
 					closed: false,
 					sizes: HashMap::new(),
-					synced: HashSet::new(),
+					synced: FxHashSet::default(),
 				});
 			},
 			Note::Gone(id) => {

@@ -37,6 +37,7 @@ pub mod dialog;
 pub mod diff;
 pub mod editor;
 pub mod fmt;
+mod fold;
 pub mod graph;
 pub mod inspector;
 pub mod menus;

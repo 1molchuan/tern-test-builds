@@ -143,7 +143,7 @@ pub(super) fn caret(app: &Tern, id: u64) -> Option<(u32, String, usize)> {
 	if cell.kind != CellKind::Code {
 		return None;
 	}
-	let sels = view.views.get(&key)?.code.as_ref()?.selections();
+	let sels = view.views.get(key)?.code.as_ref()?.selections();
 	let primary = sels.primary();
 	if sels.len() != 1 || !primary.is_empty() {
 		return None;
@@ -272,7 +272,7 @@ fn answer(app: &mut Tern, id: u64, asked: &Asked, reply: Completions) {
 	let Some(caret_box) = ({
 		let Tern { ui, stage, .. } = &mut *app;
 		stage.notebook_mut(id).and_then(|v| {
-			let cv = v.views.get_mut(&cell)?;
+			let cv = v.views.get_mut(cell)?;
 			let doc = &v.model.as_ref()?.get(cell)?.doc;
 			cv.code.as_mut()?.caret_box(ui, doc)
 		})
@@ -413,7 +413,7 @@ fn insert(app: &mut Tern, id: u64, cell: u32, start: usize, end: usize, text: &s
 		let Some(view) = stage.notebook_mut(id) else {
 			return;
 		};
-		let (Some(cv), Some(model)) = (view.views.get_mut(&cell), view.model.as_mut()) else {
+		let (Some(cv), Some(model)) = (view.views.get_mut(cell), view.model.as_mut()) else {
 			return;
 		};
 		let (Some(code), Some(c)) = (cv.code.as_mut(), model.get_mut(cell)) else {
@@ -500,7 +500,7 @@ fn narrow_open(app: &mut Tern, id: u64, typed: &str) {
 	let Some(caret_box) = ({
 		let Tern { ui, stage, .. } = &mut *app;
 		stage.notebook_mut(id).and_then(|v| {
-			let cv = v.views.get_mut(&open.cell)?;
+			let cv = v.views.get_mut(open.cell)?;
 			let doc = &v.model.as_ref()?.get(open.cell)?.doc;
 			cv.code.as_mut()?.caret_box(ui, doc)
 		})

@@ -24,11 +24,9 @@
 //! command mode) takes a Replace back, and a Replace all, however many
 //! cells it changed, in one step. Output matches are found, never replaced.
 
-use std::{
-	collections::{HashMap, HashSet},
-	ops::Range,
-};
+use std::{collections::HashMap, ops::Range};
 
+use rustc_hash::FxHashSet;
 use stencil_code::find::thousands;
 use stencil_notebook::CellKind;
 use stencil_tern_icons::Icon;
@@ -38,7 +36,10 @@ use stencil_textbuf::{
 };
 use stencil_ui::{Event, Key, NodeId, ScrollBehavior, ScrollBlock, Ui, ui};
 
-use super::{Caret, Focus, NotebookView, contents, model::Model};
+use super::{
+	Caret, Focus, NotebookView, contents,
+	model::{Model, mix},
+};
 use crate::view::Tern;
 
 /// The most matches a search keeps.
@@ -155,29 +156,24 @@ pub fn replaced(
 	out
 }
 
-/// What a search last ran over, per cell: key, build, document version and
-/// the outputs' revision (0 unsearched).
-type Stamp = Vec<(u32, u64, u64, u64)>;
+/// What a search last ran over: the cells' structure revision and a digest
+/// of every cell's document version and (when searched) outputs.
+type Stamp = (u64, u64);
 
 /// The stamp of `model`'s cells (`outputs`: their outputs count too).
 fn stamp(model: &Model, outputs: bool) -> Stamp {
-	model
-		.cells
-		.iter()
-		.map(|c| {
-			let outs = if outputs && c.kind == CellKind::Code {
-				c.outputs
-					.items()
-					.iter()
-					.fold(c.outputs.items().len() as u64, |acc, i| {
-						acc.wrapping_mul(31).wrapping_add(i.rev)
-					})
-			} else {
-				0
-			};
-			(c.key, c.generation, c.doc.version, outs)
-		})
-		.collect()
+	let digest = model.cells.iter().fold(u64::from(outputs), |acc, c| {
+		let outs = if outputs && c.kind == CellKind::Code {
+			c.outputs
+				.items()
+				.iter()
+				.fold(c.outputs.items().len() as u64, |acc, i| acc.wrapping_mul(31).wrapping_add(i.rev))
+		} else {
+			0
+		};
+		mix(mix(acc, c.doc.version), outs)
+	});
+	(model.cells.rev(), digest)
 }
 
 /// The bar's nodes.
@@ -221,16 +217,16 @@ pub struct Find {
 	current:   Option<usize>,
 	/// What the matches were collected from.
 	stamp:     Stamp,
+	/// The indices of the cells holding source matches (valid while the
+	/// stamp holds).
+	hit_cells: Vec<usize>,
 	/// The query or options changed: collect again.
 	stale:     bool,
 	/// After collecting again, the current match is the first at or after
 	/// this (cell index, place, byte).
 	resume:    Option<(usize, Place, usize)>,
 	/// Markdown and raw cells showing their source for their matches.
-	opened:    HashSet<u32>,
-	/// What each cell's editor marks: its editor's root, the search
-	/// revision and the current match.
-	marked:    HashMap<u32, (NodeId, u64, Option<Range<usize>>)>,
+	opened:    FxHashSet<u32>,
 	/// Bumped when the query or options change.
 	rev:       u64,
 	/// The current match scrolls into view after the next sync.
@@ -259,6 +255,14 @@ impl Find {
 		}
 	}
 
+	/// Collects the matches again when the query changed or `model`'s cells
+	/// differ from what they were collected from.
+	fn refresh(&mut self, model: &Model) {
+		if self.stale || self.stamp != stamp(model, self.opts.outputs) {
+			self.recollect(model);
+		}
+	}
+
 	/// Collects the matches again; the current one stays where it was (or
 	/// moves to [`Find::resume`]).
 	fn recollect(&mut self, model: &Model) {
@@ -268,6 +272,7 @@ impl Find {
 		});
 		self.stale = false;
 		self.stamp = stamp(model, self.opts.outputs);
+		self.hit_cells.clear();
 		let Some(matcher) = &self.matcher else {
 			self.hits.clear();
 			self.current = None;
@@ -289,6 +294,14 @@ impl Find {
 				.map(|(c, o)| (c.key, &c.doc.text, o.as_ref())),
 			matcher,
 		);
+		// Hits come in notebook order: a cell's source hits are adjacent.
+		for hit in self.hits.iter().filter(|h| h.place == Place::Source) {
+			if let Some(i) = model.index(hit.cell)
+				&& self.hit_cells.last() != Some(&i)
+			{
+				self.hit_cells.push(i);
+			}
+		}
 		self.current = anchor.and_then(|at| self.first_from(model, at));
 	}
 
@@ -308,7 +321,7 @@ pub fn open(app: &mut Tern, id: u64, replacing: bool) {
 	let seed = app.stage.notebook(id).and_then(|view| {
 		let key = view.editing(&app.ui)?;
 		let doc = &view.model.as_ref()?.get(key)?.doc;
-		let sel = view.views.get(&key)?.code.as_ref()?.selections().primary();
+		let sel = view.views.get(key)?.code.as_ref()?.selections().primary();
 		let text = doc.text.text(sel.range()).into_owned();
 		(!text.is_empty() && !text.contains('\n') && text.len() < 256).then_some(text)
 	});
@@ -523,9 +536,7 @@ pub fn step(app: &mut Tern, id: u64, back: bool) {
 	let NotebookView { find, model: Some(model), .. } = view else {
 		return;
 	};
-	if find.stale || find.stamp != stamp(model, find.opts.outputs) {
-		find.recollect(model);
-	}
+	find.refresh(model);
 	let n = find.hits.len();
 	if n == 0 {
 		return;
@@ -570,8 +581,9 @@ pub fn close(app: &mut Tern, id: u64) {
 				cell.rendered = true;
 			}
 		}
-		for (key, _) in find.marked.drain() {
-			if let (Some(cell), Some(cv)) = (model.get(key), views.get_mut(&key))
+		for (cv, mark) in views.marked_mut() {
+			if mark.take().is_some()
+				&& let Some(cell) = model.get(cv.key)
 				&& let Some(code) = &mut cv.code
 			{
 				code.mark_matches(ui, &cell.doc, None, None);
@@ -609,9 +621,7 @@ pub fn replace(app: &mut Tern, id: u64, all: bool) {
 		return;
 	};
 	let template = ui.input_value(bar.replace).to_owned();
-	if find.stale || find.stamp != stamp(model, find.opts.outputs) {
-		find.recollect(model);
-	}
+	find.refresh(model);
 	let Some(matcher) = &find.matcher else {
 		return;
 	};
@@ -725,9 +735,7 @@ pub fn prepare(app: &mut Tern, id: u64) {
 	if !find.open {
 		return;
 	}
-	if find.stale || find.stamp != stamp(model, find.opts.outputs) {
-		find.recollect(model);
-	}
+	find.refresh(model);
 	if find.reveal
 		&& let Some(hit) = find.current.and_then(|i| find.hits.get(i))
 		&& let Some(index) = model.index(hit.cell)
@@ -737,17 +745,13 @@ pub fn prepare(app: &mut Tern, id: u64) {
 			model.select(index);
 		}
 	}
-	let mut with_hits: HashSet<u32> = HashSet::new();
-	for hit in find.hits.iter().filter(|h| h.place == Place::Source) {
-		with_hits.insert(hit.cell);
-	}
-	for key in with_hits {
-		if let Some(cell) = model.get_mut(key)
+	for &i in &find.hit_cells {
+		if let Some(cell) = model.cells.get_mut(i)
 			&& cell.kind != CellKind::Code
 			&& cell.rendered
 		{
 			cell.rendered = false;
-			find.opened.insert(key);
+			find.opened.insert(cell.key);
 		}
 	}
 }
@@ -759,7 +763,7 @@ pub fn sync(app: &mut Tern, id: u64) {
 	let Some(view) = stage.notebook_mut(id) else {
 		return;
 	};
-	let NotebookView { find, model: Some(model), views, scroll, .. } = view else {
+	let NotebookView { find, model: Some(model), views, scroll, synced, .. } = view else {
 		return;
 	};
 	if !find.open {
@@ -775,29 +779,29 @@ pub fn sync(app: &mut Tern, id: u64) {
 	}
 	let current = find.current.and_then(|i| find.hits.get(i)).cloned();
 	let rev = find.rev;
-	for cell in &model.cells {
-		let Some(cv) = views.get_mut(&cell.key) else {
-			continue;
-		};
-		ui.toggle_class(
-			cv.root,
-			"nb-found",
-			current
+	// The views pair with the cells once the block's sync has run.
+	if *synced == model.cells.rev() {
+		for (cell, (cv, mark)) in model.cells.iter().zip(views.marked_mut()) {
+			ui.toggle_class(
+				cv.root,
+				"nb-found",
+				current
+					.as_ref()
+					.is_some_and(|h| h.cell == cell.key && h.place == Place::Output),
+			);
+			let Some(code) = &mut cv.code else {
+				*mark = None;
+				continue;
+			};
+			let here = current
 				.as_ref()
-				.is_some_and(|h| h.cell == cell.key && h.place == Place::Output),
-		);
-		let Some(code) = &mut cv.code else {
-			find.marked.remove(&cell.key);
-			continue;
-		};
-		let here = current
-			.as_ref()
-			.filter(|h| h.cell == cell.key && h.place == Place::Source)
-			.map(|h| h.range.clone());
-		let want = (code.root(), rev, here.clone());
-		if find.marked.get(&cell.key) != Some(&want) {
-			code.mark_matches(ui, &cell.doc, find.query.as_ref(), here);
-			find.marked.insert(cell.key, want);
+				.filter(|h| h.cell == cell.key && h.place == Place::Source)
+				.map(|h| h.range.clone());
+			let want = (code.root(), rev, here.clone());
+			if mark.as_ref() != Some(&want) {
+				code.mark_matches(ui, &cell.doc, find.query.as_ref(), here);
+				*mark = Some(want);
+			}
 		}
 	}
 	if !std::mem::take(&mut find.reveal) {
@@ -811,14 +815,14 @@ pub fn sync(app: &mut Tern, id: u64) {
 		.selected
 		.filter(|&k| k != hit.cell || hit.place != Place::Source)
 		&& let (Some(cell), Some(code)) =
-			(model.get(was), views.get_mut(&was).and_then(|v| v.code.as_mut()))
+			(model.get(was), views.get_mut(was).and_then(|v| v.code.as_mut()))
 	{
 		let at = code.selections().primary().start();
 		code.set_selections(ui, &cell.doc, Selections::single(Selection::new(at, at)));
 		code.layout(ui, &cell.doc);
 	}
 	find.selected = (hit.place == Place::Source).then_some(hit.cell);
-	let (Some(cell), Some(cv)) = (model.get(hit.cell), views.get_mut(&hit.cell)) else {
+	let (Some(cell), Some(cv)) = (model.get(hit.cell), views.get_mut(hit.cell)) else {
 		return;
 	};
 	let port = ui.rect(*scroll);

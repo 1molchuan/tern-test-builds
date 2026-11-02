@@ -15,7 +15,7 @@
 //! export remains explicit and separate.
 
 use std::{
-	cell::{LazyCell, RefCell},
+	cell::{Cell, LazyCell, RefCell},
 	collections::VecDeque,
 	hash::{Hash, Hasher},
 	rc::Rc,
@@ -135,7 +135,7 @@ impl DiagramHandle {
 		if self.fit == DiagramFit::Natural {
 			ui.set_intrinsic(svg, Some([diagram.width, diagram.height]));
 		}
-		ui.set_painted(svg, DiagramPaint { source, fit: self.fit });
+		ui.set_painted(svg, DiagramPaint::new(source, self.fit));
 		ui.append(self.root, svg);
 		self.svg = svg;
 	}
@@ -170,12 +170,58 @@ impl<A: 'static> Component<A> for DiagramView {
 	}
 }
 
+/// Cached entries above which a sweep looks for idle ones.
+const SWEEP_AT: usize = 32;
+
+/// Cache insertions after which an unused entry of a source no painter shows
+/// may go.
+const IDLE: u64 = 32;
+
+/// A cached value and the [`CLOCK`] reading of its last use.
+struct Used<T> {
+	/// The cached value.
+	value: T,
+	/// [`CLOCK`] when the entry was inserted or last used.
+	tick:  u64,
+}
+
+impl<T> Used<T> {
+	/// A new entry, counted as an insertion.
+	fn new(value: T) -> Self {
+		let tick = CLOCK.get() + 1;
+		CLOCK.set(tick);
+		Self { value, tick }
+	}
+
+	/// The value, marked as used now.
+	fn touch(&mut self) -> &T {
+		self.tick = CLOCK.get();
+		&self.value
+	}
+}
+
+/// Drops the entries that no painter shows and that no insertion or use has
+/// kept for [`IDLE`] insertions, once the cache holds over [`SWEEP_AT`].
+fn sweep<T>(cache: &mut FxHashMap<(u64, Theme), Used<T>>) {
+	if cache.len() <= SWEEP_AT {
+		return;
+	}
+	let now = CLOCK.get();
+	SHOWN.with_borrow(|shown| {
+		cache.retain(|&(hash, _), used| shown.contains_key(&hash) || now - used.tick <= IDLE);
+	});
+}
+
 /// Rendered diagrams per (source hash, theme); `None` caches a render failure.
-type DiagramCache = FxHashMap<(u64, Theme), Option<Arc<Diagram>>>;
+type DiagramCache = FxHashMap<(u64, Theme), Used<Option<Arc<Diagram>>>>;
 
 thread_local! {
 	/// Rendered diagrams per (source hash, theme).
 	static DIAGRAMS: RefCell<DiagramCache> = RefCell::new(FxHashMap::default());
+	/// Cache insertions so far, the age of [`Used`] entries.
+	static CLOCK: Cell<u64> = const { Cell::new(0) };
+	/// Painters alive per source hash: their diagrams stay cached.
+	static SHOWN: RefCell<FxHashMap<u64, usize>> = RefCell::new(FxHashMap::default());
 	/// The retained drawing worker and cache of this (UI) thread.
 	static DRAWINGS: RefCell<Drawings> = RefCell::new(Drawings::new());
 	/// The page fonts ([`crate::adopt_fonts`]) for diagrams laid out
@@ -253,7 +299,7 @@ struct Drawings {
 	/// Keys sent and not received yet, including theme prefetches.
 	pending: FxHashSet<(u64, Theme)>,
 	/// Retained drawings; `None` caches a preparation failure.
-	ready:   FxHashMap<(u64, Theme), Option<Rc<gfx::Svg>>>,
+	ready:   FxHashMap<(u64, Theme), Used<Option<Rc<gfx::Svg>>>>,
 }
 
 impl Drawings {
@@ -273,8 +319,14 @@ impl Drawings {
 		}
 		if !self.worker.send(job()) {
 			self.pending.remove(&key);
-			self.ready.insert(key, None);
+			self.ready.insert(key, Used::new(None));
 		}
+	}
+
+	/// Frees the drawings and layouts of sources no longer shown.
+	fn sweep(&mut self) {
+		sweep(&mut self.ready);
+		DIAGRAMS.with_borrow_mut(sweep);
 	}
 
 	/// Takes finished geometry and layouts. With `block`, waits for all
@@ -287,15 +339,20 @@ impl Drawings {
 				if waiting {
 					// The worker is gone: nothing pending will arrive.
 					for key in self.pending.drain() {
-						self.ready.insert(key, None);
+						self.ready.insert(key, Used::new(None));
 					}
 				}
+				self.sweep();
 				return any;
 			};
 			self.pending.remove(&done.key);
-			self.ready.insert(done.key, done.drawing.map(Rc::new));
+			self
+				.ready
+				.insert(done.key, Used::new(done.drawing.map(Rc::new)));
 			DIAGRAMS.with_borrow_mut(|cache| {
-				cache.entry(done.key).or_insert(done.diagram);
+				cache
+					.entry(done.key)
+					.or_insert_with(|| Used::new(done.diagram));
 			});
 			any = true;
 		}
@@ -444,7 +501,8 @@ fn prefetch(source: &Arc<str>, theme: Theme) {
 		Theme::Dark => Theme::Light,
 	};
 	let key = (source_hash(source), other);
-	let cached = DIAGRAMS.with_borrow(|cache| cache.get(&key).cloned());
+	let cached =
+		DIAGRAMS.with_borrow_mut(|cache| cache.get_mut(&key).map(|used| used.touch().clone()));
 	DRAWINGS.with_borrow_mut(|drawings| match cached {
 		Some(Some(diagram)) => drawings.request(key, || Job::Prepare { key, diagram }),
 		Some(None) => {},
@@ -470,7 +528,8 @@ fn source_hash(source: &str) -> u64 {
 /// finished ahead included).
 fn diagram(source: &str, theme: Theme) -> Option<Arc<Diagram>> {
 	let key = (source_hash(source), theme);
-	let cached = || DIAGRAMS.with_borrow(|cache| cache.get(&key).cloned());
+	let cached =
+		|| DIAGRAMS.with_borrow_mut(|cache| cache.get_mut(&key).map(|used| used.touch().clone()));
 	if let Some(diagram) = cached() {
 		return diagram;
 	}
@@ -486,7 +545,8 @@ fn diagram(source: &str, theme: Theme) -> Option<Arc<Diagram>> {
 	let rendered = FONTS
 		.with(|fonts| render(source, theme, fonts))
 		.map(Arc::new);
-	DIAGRAMS.with_borrow_mut(|cache| cache.insert(key, rendered.clone()));
+	DIAGRAMS.with_borrow_mut(|cache| cache.insert(key, Used::new(rendered.clone())));
+	DRAWINGS.with_borrow_mut(Drawings::sweep);
 	rendered
 }
 
@@ -529,7 +589,8 @@ fn drawing(cx: &PaintCx<'_>, diagram: &Arc<Diagram>, key: (u64, Theme)) -> Optio
 	let (drawing, waiting) = DRAWINGS.with_borrow_mut(|drawings| {
 		drawings.receive(false);
 		drawings.request(key, || Job::Prepare { key, diagram: Arc::clone(diagram) });
-		(drawings.ready.get(&key).cloned().flatten(), drawings.pending.contains(&key))
+		let ready = drawings.ready.get_mut(&key);
+		(ready.and_then(|used| used.touch().clone()), drawings.pending.contains(&key))
 	});
 	if waiting {
 		cx.request_frame();
@@ -542,8 +603,34 @@ fn drawing(cx: &PaintCx<'_>, diagram: &Arc<Diagram>, key: (u64, Theme)) -> Optio
 struct DiagramPaint {
 	/// The mermaid source.
 	source: Arc<str>,
+	/// [`source_hash`] of `source`.
+	hash:   u64,
 	/// Placement inside the box.
 	fit:    DiagramFit,
+}
+
+impl DiagramPaint {
+	/// A painter of `source`, which keeps its diagram cached while alive.
+	fn new(source: Arc<str>, fit: DiagramFit) -> Self {
+		let hash = source_hash(&source);
+		SHOWN.with_borrow_mut(|shown| *shown.entry(hash).or_default() += 1);
+		Self { source, hash, fit }
+	}
+}
+
+impl Drop for DiagramPaint {
+	fn drop(&mut self) {
+		// The thread's locals may be gone when the UI drops at thread exit.
+		let _ = SHOWN.try_with(|shown| {
+			let mut shown = shown.borrow_mut();
+			if let Some(count) = shown.get_mut(&self.hash) {
+				*count -= 1;
+				if *count == 0 {
+					shown.remove(&self.hash);
+				}
+			}
+		});
+	}
 }
 
 impl Painted for DiagramPaint {
@@ -558,7 +645,7 @@ impl Painted for DiagramPaint {
 		let Some((dest, slice)) = place(self.fit, rect, w, h) else {
 			return;
 		};
-		let Some(drawing) = drawing(cx, &diagram, (source_hash(&self.source), theme)) else {
+		let Some(drawing) = drawing(cx, &diagram, (self.hash, theme)) else {
 			return;
 		};
 		if slice {

@@ -41,7 +41,15 @@ use stencil_ui::{
 };
 use stencil_window::grammar::Grammar;
 
-use super::{Origin, dialog::Form, fmt, menus, menus::RefTarget, refdrag};
+use super::{
+	Origin,
+	dialog::Form,
+	fmt,
+	fold::{Keys, Probe},
+	menus,
+	menus::RefTarget,
+	refdrag,
+};
 use crate::{filetree::FilesTab, view::Tern};
 
 /// Remote branches a remote's sub-list shows before it scrolls.
@@ -126,7 +134,7 @@ pub struct Refs {
 	pub(in crate::view::git) root: Option<Place>,
 	/// Collapsed folder keys (`b:feature`, `b:feature/ui`) and remotes
 	/// (`r:origin`).
-	closed: FxHashSet<String>,
+	closed: Keys,
 	/// The filter text.
 	query: String,
 	/// Sections folded while filtering (reset with the filter).
@@ -679,7 +687,7 @@ fn section(app: &Tern, kind: Kind) -> Section {
 	let snap = &repo.snap;
 	let q = app.git.refs.query.trim().to_lowercase();
 	let keep = |name: &str| q.is_empty() || name.to_lowercase().contains(&q);
-	let closed = &app.git.refs.closed;
+	let mut closed = app.git.refs.closed.probe();
 	match kind {
 		Kind::Branches => {
 			let current = snap.head.branch();
@@ -694,7 +702,7 @@ fn section(app: &Tern, kind: Kind) -> Section {
 				|b| b.name.as_str(),
 				"b:",
 				0,
-				closed,
+				&mut closed,
 				!q.is_empty(),
 				&mut rows,
 				&|b, label, depth| Row {
@@ -732,7 +740,7 @@ fn section(app: &Tern, kind: Kind) -> Section {
 				}
 				list.sort_by(|a, b| a.short().cmp(b.short()));
 				count += list.len();
-				let is_closed = closed.contains(&format!("r:{}", remote.name)) && q.is_empty();
+				let is_closed = q.is_empty() && closed.is_closed(&["r:", &remote.name]);
 				let rows = if is_closed {
 					Vec::new()
 				} else {
@@ -927,7 +935,7 @@ fn tree<T>(
 	name: fn(&T) -> &str,
 	prefix: &str,
 	depth: u8,
-	closed: &FxHashSet<String>,
+	closed: &mut Probe<'_>,
 	flat: bool,
 	out: &mut Vec<Row>,
 	leaf: &dyn Fn(&T, String, u8) -> Row,
@@ -952,7 +960,7 @@ fn nest<T>(
 	prefix: &str,
 	path: &str,
 	depth: u8,
-	closed: &FxHashSet<String>,
+	closed: &mut Probe<'_>,
 	out: &mut Vec<Row>,
 	leaf: &dyn Fn(&T, String, u8) -> Row,
 ) {
@@ -970,10 +978,9 @@ fn nest<T>(
 					.iter()
 					.position(|t| !name(t).starts_with(&sub))
 					.map_or(items.len(), |n| i + n);
-				let key = format!("{prefix}{path}{folder}");
-				let is_closed = closed.contains(&key);
+				let is_closed = closed.is_closed(&[prefix, path, folder]);
 				out.push(Row {
-					item: Item::Folder { key, closed: is_closed },
+					item: Item::Folder { key: closed.key().to_owned(), closed: is_closed },
 					dim: String::new(),
 					label: folder.to_owned(),
 					depth,
@@ -1293,9 +1300,7 @@ fn wire(app: &mut Tern, el: NodeId, item: Item) {
 /// open in git blocks of their own.
 fn click(app: &mut Tern, item: &Item) {
 	if let Item::Folder { key, .. } = item {
-		if !app.git.refs.closed.remove(key) {
-			app.git.refs.closed.insert(key.clone());
-		}
+		app.git.refs.closed.toggle(key);
 		sync(app);
 		return;
 	}
@@ -1528,9 +1533,7 @@ fn capitalize(s: &str) -> String {
 mod tests {
 	use std::cmp::Ordering;
 
-	use rustc_hash::FxHashSet;
-
-	use super::{Item, Meta, Row, fold_line, nest, stash_label, version_cmp};
+	use super::{Item, Keys, Meta, Row, fold_line, nest, stash_label, version_cmp};
 
 	fn leaf(name: &&str, label: String, depth: u8) -> Row {
 		Row {
@@ -1552,7 +1555,8 @@ mod tests {
 		let names = ["a", "feat/x", "feat/y/z", "main"];
 		let items: Vec<&&str> = names.iter().collect();
 		let mut out = Vec::new();
-		nest(&items, |n: &&str| *n, "b:", "", 0, &FxHashSet::default(), &mut out, &leaf);
+		let keys = Keys::default();
+		nest(&items, |n: &&str| *n, "b:", "", 0, &mut keys.probe(), &mut out, &leaf);
 		assert_eq!(labels(&out), [
 			("a".into(), 0),
 			("feat".into(), 0),
@@ -1561,9 +1565,9 @@ mod tests {
 			("z".into(), 2),
 			("main".into(), 0)
 		]);
-		let closed = FxHashSet::from_iter([String::from("b:feat")]);
+		let closed = Keys::from_iter([String::from("b:feat")]);
 		let mut out = Vec::new();
-		nest(&items, |n: &&str| *n, "b:", "", 0, &closed, &mut out, &leaf);
+		nest(&items, |n: &&str| *n, "b:", "", 0, &mut closed.probe(), &mut out, &leaf);
 		assert_eq!(labels(&out), [("a".into(), 0), ("feat".into(), 0), ("main".into(), 0)]);
 		assert!(matches!(&out[1].item, Item::Folder { closed: true, .. }));
 		assert_eq!(out[1].meta, Meta::Text(String::from("2")), "the folder counts its branches");

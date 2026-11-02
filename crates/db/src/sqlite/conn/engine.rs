@@ -188,32 +188,48 @@ const REGEX_CACHE: usize = 50;
 /// [`crate::sqlite::regex`] (Unicode-aware; an invalid pattern fails with
 /// DB4S's "invalid operand"; `NULL` reads as empty text).
 fn register_regexp(db: &rusqlite::Connection) -> rusqlite::Result<()> {
-	let cache: Mutex<Vec<(String, Arc<crate::sqlite::regex::Regex>)>> =
-		Mutex::new(Vec::with_capacity(REGEX_CACHE));
+	type Regex = crate::sqlite::regex::Regex;
+	// Least recently used at the front.
+	let cache: Mutex<Vec<(String, Arc<Regex>)>> = Mutex::new(Vec::with_capacity(REGEX_CACHE));
 	db.create_scalar_function(
 		"REGEXP",
 		2,
 		FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
 		move |ctx| {
-			let pattern = Value::from_ref(ctx.get_raw(0), None).text().into_owned();
-			let regex = {
-				let mut cache = cache.lock();
-				if let Some(at) = cache.iter().position(|(p, _)| *p == pattern) {
-					Arc::clone(&cache[at].1)
-				} else {
+			let regex = ctx
+				.get_or_create_aux(0, |raw| -> Result<Arc<Regex>, FunctionError> {
+					let owned;
+					let pattern = match raw {
+						rusqlite::types::ValueRef::Text(b) if let Ok(s) = std::str::from_utf8(b) => s,
+						other => {
+							owned = Value::from_ref(other, None).text().into_owned();
+							&owned
+						},
+					};
+					let mut cache = cache.lock();
+					if let Some(at) = cache.iter().position(|(p, _)| p == pattern) {
+						let hit = cache.remove(at);
+						let regex = Arc::clone(&hit.1);
+						cache.push(hit);
+						return Ok(regex);
+					}
 					let compiled =
-						Arc::new(crate::sqlite::regex::Regex::new(&pattern).map_err(|_| {
-							rusqlite::Error::UserFunctionError(Box::new(FunctionError("invalid operand")))
-						})?);
+						Arc::new(Regex::new(pattern).map_err(|_| FunctionError("invalid operand"))?);
 					if cache.len() == REGEX_CACHE {
 						cache.remove(0);
 					}
-					cache.push((pattern, Arc::clone(&compiled)));
-					compiled
-				}
-			};
-			let text = Value::from_ref(ctx.get_raw(1), None);
-			Ok(regex.is_match(&text.text()))
+					cache.push((pattern.to_owned(), Arc::clone(&compiled)));
+					Ok(compiled)
+				})
+				.map_err(|_| {
+					rusqlite::Error::UserFunctionError(Box::new(FunctionError("invalid operand")))
+				})?;
+			match ctx.get_raw(1) {
+				rusqlite::types::ValueRef::Text(b) if let Ok(s) = std::str::from_utf8(b) => {
+					Ok(regex.is_match(s))
+				},
+				other => Ok(regex.is_match(&Value::from_ref(other, None).text())),
+			}
 		},
 	)
 }

@@ -452,7 +452,7 @@ fn go(app: &mut Tern, id: u64, cell: u32) {
 		model.select(index);
 	}
 	view.refocus = Some(Focus::List);
-	let root = view.views.get(&cell).map(|cv| cv.root);
+	let root = view.views.get(cell).map(|cv| cv.root);
 	app.render();
 	if let Some(root) = root {
 		app.ui.scroll_into_view(root, ScrollBlock::Start);

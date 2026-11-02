@@ -32,7 +32,6 @@
 
 use std::{
 	cell::{Cell, RefCell},
-	collections::VecDeque,
 	rc::{Rc, Weak},
 	sync::{
 		Arc,
@@ -41,6 +40,7 @@ use std::{
 };
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use stencil_cache::Lru;
 use stencil_image::{Format, Limits};
 use stencil_markdown_view::MarkdownHandle;
 use stencil_term::{Kind, Node, Surfaces};
@@ -274,15 +274,27 @@ type Completed = (Result<Upload, Missing>, Vec<String>);
 /// Raster uploads owned by one view, with a bounded least-recently-used
 /// idle queue. Keys cannot cross UI documents. Blob ids are content hashes;
 /// callers still check the blob store before reusing a cached upload.
-#[derive(Default)]
 pub(crate) struct ImageCache {
-	entries:    FxHashMap<String, CachedImage>,
-	idle:       VecDeque<String>,
-	idle_bytes: usize,
+	entries:  FxHashMap<String, CachedImage>,
+	/// Unused entries by id, least recently released first, weighted by their
+	/// resident bytes. Unbudgeted: [`ImageCache::trim`] evicts so the GPU
+	/// frames of what goes are released too.
+	idle:     Lru<String, ()>,
 	/// Skip the active-entry eviction walk once every decoder has finished.
-	decoding:   usize,
+	decoding: usize,
 	/// Mounted thumbnails by key ([`thumb`]).
-	thumbs:     FxHashMap<String, thumb::Host>,
+	thumbs:   FxHashMap<String, thumb::Host>,
+}
+
+impl Default for ImageCache {
+	fn default() -> Self {
+		Self {
+			entries:  FxHashMap::default(),
+			idle:     Lru::new(usize::MAX),
+			decoding: 0,
+			thumbs:   FxHashMap::default(),
+		}
+	}
 }
 
 impl ImageCache {
@@ -293,12 +305,11 @@ impl ImageCache {
 			image.users.is_empty() && matches!(image.data, CachedData::Missing(Missing::Absent))
 		}) {
 			self.entries.remove(id);
-			self.idle.retain(|old| old != id);
+			self.idle.remove(id);
 		}
 		if let Some(image) = self.entries.get_mut(id) {
 			if image.users.is_empty() {
-				self.idle.retain(|old| old != id);
-				self.idle_bytes -= image.bytes();
+				self.idle.remove(id);
 			}
 			if matches!(image.data, CachedData::Missing(Missing::Absent)) {
 				// The source returned before the old poll installed its absent
@@ -392,19 +403,17 @@ impl ImageCache {
 			self.entries.remove(id);
 			return;
 		}
-		self.idle_bytes += image.bytes();
-		self.idle.push_back(id.to_owned());
+		self.idle.insert(id.to_owned(), (), image.bytes());
 		self.trim(ui, IDLE_IMAGE_BYTES);
 	}
 
 	/// Evicts only unused uploads, oldest first.
 	fn trim<A: 'static>(&mut self, ui: &mut Ui<A>, bytes: usize) {
-		while self.idle_bytes > bytes || self.idle.len() > IDLE_IMAGES {
-			let Some(id) = self.idle.pop_front() else {
+		while self.idle.weight() > bytes || self.idle.len() > IDLE_IMAGES {
+			let Some((id, ())) = self.idle.pop_lru() else {
 				break;
 			};
 			if let Some(image) = self.entries.remove(&id) {
-				self.idle_bytes -= image.bytes();
 				if let CachedData::Ready(upload) = image.data {
 					upload.frames.remove(ui);
 				}
@@ -415,12 +424,11 @@ impl ImageCache {
 	/// The blob store may evict data independently of the viewport. Do not
 	/// retain its idle upload; mounted images keep their current pixels.
 	pub(crate) fn prune<A: 'static>(&mut self, ui: &mut Ui<A>, surfaces: &Surfaces) {
-		self.idle.retain(|id| {
+		self.idle.retain(|id, ()| {
 			if surfaces.blob(id).is_some() {
 				return true;
 			}
 			if let Some(image) = self.entries.remove(id) {
-				self.idle_bytes -= image.bytes();
 				if let CachedData::Ready(upload) = image.data {
 					upload.frames.remove(ui);
 				}
@@ -447,7 +455,6 @@ impl ImageCache {
 			}
 		}
 		self.idle.clear();
-		self.idle_bytes = 0;
 		self.decoding = 0;
 		self.thumbs.clear();
 	}
@@ -1357,7 +1364,7 @@ mod tests {
 		}
 		assert_eq!(cache.entries.len(), IDLE_IMAGES);
 		assert_eq!(cache.idle.len(), IDLE_IMAGES);
-		assert!(cache.idle_bytes <= IDLE_IMAGE_BYTES);
+		assert!(cache.idle.weight() <= IDLE_IMAGE_BYTES);
 		assert_eq!(
 			ui.images
 				.values()

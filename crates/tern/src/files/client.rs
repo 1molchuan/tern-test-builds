@@ -26,7 +26,6 @@
 
 use std::{collections::HashMap, ops::Range, path::PathBuf, sync::Arc};
 
-use parking_lot::Mutex;
 use stencil_files::proto::path_string;
 use stencil_textbuf::{ChangeSet, ot};
 use stencil_thread::Wake;
@@ -352,7 +351,9 @@ pub struct Files {
 	/// Links by host.
 	links:     HashMap<HostId, Link>,
 	/// What the links heard: the host, the link's id, the news.
-	inbox:     Arc<Mutex<Vec<(HostId, u64, Inbound)>>>,
+	inbox:     flume::Receiver<(HostId, u64, Inbound)>,
+	/// The sending end the links push into.
+	outbox:    flume::Sender<(HostId, u64, Inbound)>,
 	/// Wakes the window when an in-process hub answers.
 	wake:      stencil_thread::Later,
 	/// Documents by id.
@@ -386,15 +387,17 @@ impl Default for Files {
 impl Files {
 	/// No links, no documents.
 	pub fn new() -> Self {
+		let (outbox, inbox) = flume::unbounded();
 		Self {
-			links:     HashMap::new(),
-			inbox:     Arc::new(Mutex::new(Vec::new())),
-			wake:      stencil_thread::Later::default(),
-			docs:      HashMap::new(),
+			links: HashMap::new(),
+			inbox,
+			outbox,
+			wake: stencil_thread::Later::default(),
+			docs: HashMap::new(),
 			by_handle: HashMap::new(),
-			tickets:   HashMap::new(),
-			next:      1,
-			events:    Vec::new(),
+			tickets: HashMap::new(),
+			next: 1,
+			events: Vec::new(),
 			deletions: Vec::new(),
 		}
 	}
@@ -410,8 +413,10 @@ impl Files {
 	/// already open there resume.
 	pub fn connect(&mut self, host: HostId, client: &Client) {
 		self.disconnect(host);
-		let (id, inbox) = (self.ticket(), Arc::clone(&self.inbox));
-		client.set_files(Some(Arc::new(move |inbound| inbox.lock().push((host, id, inbound)))));
+		let (id, outbox) = (self.ticket(), self.outbox.clone());
+		client.set_files(Some(Arc::new(move |inbound| {
+			outbox.send((host, id, inbound)).ok();
+		})));
 		self
 			.links
 			.insert(host, Link::Daemon { id, client: client.clone(), up: true });
@@ -424,11 +429,11 @@ impl Files {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn in_process(&mut self, host: HostId, hub: &Arc<Hub>) {
 		self.disconnect(host);
-		let (id, inbox, wake) = (self.ticket(), Arc::clone(&self.inbox), self.wake.clone());
+		let (id, outbox, wake) = (self.ticket(), self.outbox.clone(), self.wake.clone());
 		let conn = hub.attach(
 			Access::Edit,
 			Sink::Values(Arc::new(move |reply| {
-				inbox.lock().push((host, id, Inbound::Reply(reply)));
+				outbox.send((host, id, Inbound::Reply(reply))).ok();
 				Wake::Later(wake.clone()).wake();
 			})),
 		);
@@ -759,7 +764,7 @@ impl Files {
 	/// What the hubs said since the last call: apply them in order.
 	pub fn poll(&mut self) -> impl Iterator<Item = FileEvent> + '_ {
 		let _span = tracing::trace_span!("file_client_poll").entered();
-		let inbound = std::mem::take(&mut *self.inbox.lock());
+		let inbound: Vec<_> = self.inbox.try_iter().collect();
 		for (host, link, inbound) in inbound {
 			// A link since replaced or dropped: its news is stale (a lost
 			// daemon connection's `Lost` would end the new link).

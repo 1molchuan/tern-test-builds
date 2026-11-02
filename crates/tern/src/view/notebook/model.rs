@@ -10,8 +10,13 @@
 //! cells with snapshots ([`Saved`]) or moves a run; its inverse is the same
 //! shape, so undo and redo are one function.
 
-use std::{collections::BTreeMap, ops::Range, time::Duration};
+use std::{
+	collections::{BTreeMap, VecDeque},
+	ops::{Deref, DerefMut, Range},
+	time::Duration,
+};
 
+use rustc_hash::FxHashMap;
 use serde_json::{Map, Value};
 use stencil_code::{Document, FileMeta, Kind};
 use stencil_notebook::{Cell as NbCell, CellKind, MimeBundle, Notebook, outputs::Outputs};
@@ -34,6 +39,82 @@ pub enum Run {
 /// Counts cells made from snapshots, so views tell a rebuilt cell (a new
 /// document) from the one they mounted.
 static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Folds `x` into the digest `acc` (a cache's stamp of cells' contents).
+pub const fn mix(acc: u64, x: u64) -> u64 {
+	(acc.rotate_left(5) ^ x).wrapping_mul(0x517c_c1b7_2722_0a95)
+}
+
+/// Hands out [`Cells::rev`] values, unique across every model.
+static REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The cells in order, with a key index and a revision that change only
+/// through [`Model`] (insert, remove, move, rebuild); a slice view lets the
+/// rest of the view read and edit a cell's contents, never the list.
+#[derive(Default)]
+pub struct Cells {
+	/// The cells.
+	list: Vec<Cell>,
+	/// Each cell's position, by key.
+	at:   FxHashMap<u32, usize>,
+	/// Changes whenever the set, order or build of the cells does.
+	rev:  u64,
+}
+
+impl Cells {
+	/// Rebuilds the key index and takes a new revision after the list
+	/// changed.
+	fn reindex(&mut self) {
+		self.at.clear();
+		self
+			.at
+			.extend(self.list.iter().enumerate().map(|(i, c)| (c.key, i)));
+		self.rev = REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+	}
+
+	/// The revision of the list's structure: equal revisions mean the same
+	/// cells (keys and builds) in the same order.
+	pub const fn rev(&self) -> u64 {
+		self.rev
+	}
+
+	/// The index of the cell keyed `key`.
+	pub fn position(&self, key: u32) -> Option<usize> {
+		self.at.get(&key).copied()
+	}
+}
+
+impl Deref for Cells {
+	type Target = [Cell];
+
+	fn deref(&self) -> &[Cell] {
+		&self.list
+	}
+}
+
+impl DerefMut for Cells {
+	fn deref_mut(&mut self) -> &mut [Cell] {
+		&mut self.list
+	}
+}
+
+impl<'a> IntoIterator for &'a Cells {
+	type IntoIter = std::slice::Iter<'a, Cell>;
+	type Item = &'a Cell;
+
+	fn into_iter(self) -> Self::IntoIter {
+		self.list.iter()
+	}
+}
+
+impl<'a> IntoIterator for &'a mut Cells {
+	type IntoIter = std::slice::IterMut<'a, Cell>;
+	type Item = &'a mut Cell;
+
+	fn into_iter(self) -> Self::IntoIter {
+		self.list.iter_mut()
+	}
+}
 
 /// One cell.
 pub struct Cell {
@@ -126,13 +207,13 @@ pub struct Model {
 	/// Notebook metadata, verbatim.
 	pub metadata:  Map<String, Value>,
 	/// The cells in order.
-	pub cells:     Vec<Cell>,
+	pub cells:     Cells,
 	/// The selection.
 	pub selection: Selection,
 	/// The next free key.
 	next_key:      u32,
 	/// Undone by Z.
-	undo:          Vec<Op>,
+	undo:          VecDeque<Op>,
 	/// Redone by ⇧Z.
 	redo:          Vec<Op>,
 	/// Cells were added, removed, rewritten or ran since the last save.
@@ -366,10 +447,10 @@ impl Model {
 			nbformat:  nb.nbformat,
 			minor:     nb.nbformat_minor,
 			metadata:  nb.metadata,
-			cells:     Vec::with_capacity(nb.cells.len()),
+			cells:     Cells::default(),
 			selection: Selection::default(),
 			next_key:  1,
-			undo:      Vec::new(),
+			undo:      VecDeque::new(),
 			redo:      Vec::new(),
 			changed:   false,
 			waker:     waker.clone(),
@@ -377,8 +458,9 @@ impl Model {
 		for cell in nb.cells {
 			let key = model.fresh_key();
 			let cell = model.cell(Saved { key, cell, took: None });
-			model.cells.push(cell);
+			model.cells.list.push(cell);
 		}
+		model.cells.reindex();
 		if let Some(first) = model.cells.first() {
 			model.selection = Selection { active: first.key, anchor: first.key };
 		}
@@ -441,17 +523,18 @@ impl Model {
 
 	/// The index of the cell keyed `key`.
 	pub fn index(&self, key: u32) -> Option<usize> {
-		self.cells.iter().position(|c| c.key == key)
+		self.cells.position(key)
 	}
 
 	/// The cell keyed `key`.
 	pub fn get(&self, key: u32) -> Option<&Cell> {
-		self.cells.iter().find(|c| c.key == key)
+		self.cells.list.get(self.cells.position(key)?)
 	}
 
 	/// The cell keyed `key`, mutably.
 	pub fn get_mut(&mut self, key: u32) -> Option<&mut Cell> {
-		self.cells.iter_mut().find(|c| c.key == key)
+		let at = self.cells.position(key)?;
+		self.cells.list.get_mut(at)
 	}
 
 	/// The active cell's index.
@@ -508,7 +591,7 @@ impl Model {
 	}
 
 	/// Whether Z has something to undo.
-	pub const fn can_undo(&self) -> bool {
+	pub fn can_undo(&self) -> bool {
 		!self.undo.is_empty()
 	}
 
@@ -520,9 +603,9 @@ impl Model {
 	/// Does `op` and records it for undo (dropping the redo stack).
 	pub fn perform(&mut self, op: Op) {
 		let inverse = self.apply(op);
-		self.undo.push(inverse);
+		self.undo.push_back(inverse);
 		if self.undo.len() > UNDO_DEPTH {
-			self.undo.remove(0);
+			self.undo.pop_front();
 		}
 		self.redo.clear();
 		self.changed = true;
@@ -530,7 +613,7 @@ impl Model {
 
 	/// Undoes the last cell operation; whether there was one.
 	pub fn undo(&mut self) -> bool {
-		let Some(op) = self.undo.pop() else {
+		let Some(op) = self.undo.pop_back() else {
 			return false;
 		};
 		let inverse = self.apply(op);
@@ -545,7 +628,7 @@ impl Model {
 			return false;
 		};
 		let inverse = self.apply(op);
-		self.undo.push(inverse);
+		self.undo.push_back(inverse);
 		self.changed = true;
 		true
 	}
@@ -556,7 +639,7 @@ impl Model {
 			Op::Replace { at, before, after, was, is } => {
 				let at = at.min(self.cells.len());
 				let end = (at + before.len()).min(self.cells.len());
-				let mut old: Vec<Cell> = self.cells.drain(at..end).collect();
+				let mut old: Vec<Cell> = self.cells.list.drain(at..end).collect();
 				let removed: Vec<Saved> = old.iter().map(Cell::save).collect();
 				let fresh: Vec<Cell> = after
 					.iter()
@@ -582,9 +665,8 @@ impl Model {
 						}
 					})
 					.collect();
-				for (i, cell) in fresh.into_iter().enumerate() {
-					self.cells.insert(at + i, cell);
-				}
+				self.cells.list.splice(at..at, fresh);
+				self.cells.reindex();
 				self.next_key = self
 					.next_key
 					.max(after.iter().map(|s| s.key + 1).max().unwrap_or(0));
@@ -597,11 +679,10 @@ impl Model {
 				let n = self.cells.len();
 				let from = from.min(n);
 				let len = len.min(n - from);
-				let moved: Vec<Cell> = self.cells.drain(from..from + len).collect();
+				let moved: Vec<Cell> = self.cells.list.drain(from..from + len).collect();
 				let to = to.min(self.cells.len());
-				for (i, cell) in moved.into_iter().enumerate() {
-					self.cells.insert(to + i, cell);
-				}
+				self.cells.list.splice(to..to, moved);
+				self.cells.reindex();
 				Op::Move { from: to, len, to: from }
 			},
 		}
@@ -609,7 +690,7 @@ impl Model {
 
 	/// Keeps the selection on cells that exist.
 	fn fix_selection(&mut self) {
-		let has = |key: u32| self.cells.iter().any(|c| c.key == key);
+		let has = |key: u32| self.cells.position(key).is_some();
 		if !has(self.selection.active) {
 			let first = self.cells.first().map_or_default(|c| c.key);
 			self.selection.active = first;

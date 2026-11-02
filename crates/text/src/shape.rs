@@ -20,7 +20,7 @@ pub const NO_LIGATURES: u8 = 2;
 /// out in visual order, their clusters descending.
 pub const RIGHT_TO_LEFT: u8 = 4;
 
-/// Entries kept before the shaping cache is flushed.
+/// Entries kept across both cache generations; the current one rotates at half.
 const MAX_ENTRIES: usize = 16_384;
 
 /// One shaped glyph in CSS px.
@@ -55,16 +55,32 @@ struct Entry {
 /// Shaping results plus reusable harfrust state.
 #[derive(Default)]
 pub struct ShapeCache {
-	/// Results by hash of the key; collisions resolved by comparing keys.
+	/// Current generation by hash of the key; collisions resolved by comparing
+	/// keys.
 	entries:  FxHashMap<u64, SmallVec<[Entry; 1]>>,
-	/// Number of entries.
+	/// Number of entries in `entries`.
 	len:      usize,
+	/// Previous generation; hits move back into `entries`.
+	previous: FxHashMap<u64, SmallVec<[Entry; 1]>>,
 	/// Reused input buffer.
 	buffer:   Option<UnicodeBuffer>,
 	/// Backend advances by (instance, size bits).
 	advances: FxHashMap<(u32, u32), Advances>,
 	/// Shape plans by (instance, script, flags).
 	plans:    FxHashMap<(u32, Option<harfrust::Script>, u8), ShapePlan>,
+}
+
+impl ShapeCache {
+	/// Adds `entry` to the current generation, retiring it to `previous` at half
+	/// capacity.
+	fn insert(&mut self, hash: u64, entry: Entry) {
+		if self.len >= MAX_ENTRIES / 2 {
+			self.previous = std::mem::take(&mut self.entries);
+			self.len = 0;
+		}
+		self.entries.entry(hash).or_default().push(entry);
+		self.len += 1;
+	}
 }
 
 impl FontSystem {
@@ -86,27 +102,38 @@ impl FontSystem {
 			flags.hash(&mut hasher);
 			hasher.finish()
 		};
-		if let Some(entries) = self.shaping.entries.get(&hash)
-			&& let Some(entry) = entries.iter().find(|e| {
-				e.font == font && e.size == size.to_bits() && e.flags == flags && &*e.text == text
-			}) {
+		let matches = |e: &Entry| {
+			e.font == font && e.size == size.to_bits() && e.flags == flags && &*e.text == text
+		};
+		if let Some(entry) = self
+			.shaping
+			.entries
+			.get(&hash)
+			.and_then(|entries| entries.iter().find(|e| matches(e)))
+		{
 			out.extend_from_slice(&entry.glyphs);
+			return;
+		}
+		if let Some(entries) = self.shaping.previous.get_mut(&hash)
+			&& let Some(at) = entries.iter().position(matches)
+		{
+			let entry = entries.swap_remove(at);
+			if entries.is_empty() {
+				self.shaping.previous.remove(&hash);
+			}
+			out.extend_from_slice(&entry.glyphs);
+			self.shaping.insert(hash, entry);
 			return;
 		}
 		let start = out.len();
 		self.shape_uncached(font, size, flags, text, out);
-		if self.shaping.len >= MAX_ENTRIES {
-			self.shaping.entries.clear();
-			self.shaping.len = 0;
-		}
-		self.shaping.entries.entry(hash).or_default().push(Entry {
+		self.shaping.insert(hash, Entry {
 			text: text.into(),
 			font,
 			size: size.to_bits(),
 			flags,
 			glyphs: out[start..].into(),
 		});
-		self.shaping.len += 1;
 	}
 
 	/// Runs harfrust for [`FontSystem::shape`].

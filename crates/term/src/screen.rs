@@ -570,7 +570,7 @@ pub struct Screen {
 	surface_anchors:     std::collections::VecDeque<(u64, SurfaceId)>,
 	/// Prompt bars in `history`: (absolute line, bar), oldest first (see
 	/// `screen/bar.rs`).
-	bar_index:           std::collections::VecDeque<(u64, crate::prompt_bar::RowBar)>,
+	bar_index:           bar::BarIndex,
 	/// The prompt bars' lifecycle (see `screen/bar.rs`).
 	bars:                bar::Bars,
 	/// The first prompt, drawn before the shell draws it (see
@@ -711,7 +711,7 @@ impl Screen {
 			graphics_alt_active: false,
 			surfaces,
 			surface_anchors: std::collections::VecDeque::new(),
-			bar_index: std::collections::VecDeque::new(),
+			bar_index: bar::BarIndex::default(),
 			bars: bar::Bars::default(),
 			ahead: None,
 			surface_answers: None,

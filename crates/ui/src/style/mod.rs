@@ -608,6 +608,11 @@ pub struct Styles {
 	selection_cache: FxHashMap<SelectionKey, (Weak<Vars>, Rc<ComputedStyle>)>,
 	/// `selection_cache` size at which the next insert drops dead entries.
 	selection_prune: usize,
+	/// Elements whose styles read the viewport ([`note_viewport`]), so a
+	/// resize visits them instead of the document ([`viewport_changed`]).
+	/// Freed nodes leave it; one whose styles stopped reading goes at the
+	/// next resize.
+	viewport_readers: FxHashSet<NodeId>,
 }
 
 impl Default for Styles {
@@ -636,6 +641,7 @@ impl Default for Styles {
 			demand_resolution: false,
 			selection_cache: FxHashMap::default(),
 			selection_prune: SELECTION_PRUNE_MIN,
+			viewport_readers: FxHashSet::default(),
 		};
 		sheet::load_user_agent(&mut styles);
 		styles
@@ -1292,6 +1298,20 @@ fn drop_root(styles: &mut Styles, node: NodeId) {
 pub(crate) fn freed(styles: &mut Styles, node: NodeId) {
 	if !styles.hidden_roots.is_empty() {
 		drop_root(styles, node);
+	}
+	styles.viewport_readers.remove(&node);
+}
+
+/// Files `node` under [`Styles::viewport_readers`] when one of its styles
+/// reads the viewport.
+fn note_viewport(doc: &mut Document, node: NodeId) {
+	let n = &doc.nodes[node];
+	let s = &n.style;
+	if !n.is_text()
+		&& n.pseudo.is_none()
+		&& (s.base.reads_viewport || s.computed.reads_viewport || pseudo_reads_viewport(s))
+	{
+		doc.styles.viewport_readers.insert(node);
 	}
 }
 
@@ -2094,6 +2114,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	if pseudo {
 		update_pseudo_styles(doc, node);
 	}
+	note_viewport(doc, node);
 	if (pseudo || style_dirty) && (had || generated(&doc.nodes[node].style)) {
 		sync_generated(doc, node);
 	}
@@ -2423,6 +2444,7 @@ pub(crate) fn slot_restyle(doc: &mut Document, node: NodeId) -> Rc<ComputedStyle
 			t.style.computed = Rc::clone(&new);
 		}
 	}
+	note_viewport(doc, node);
 	old
 }
 
@@ -3512,6 +3534,25 @@ pub(crate) fn viewport_changed(doc: &mut Document, old: gfx::Size) {
 	doc.styles
 		.selection_cache
 		.retain(|_, (_, style)| !style.reads_viewport);
+	if flipped.is_empty() {
+		let mut readers = std::mem::take(&mut doc.styles.viewport_readers);
+		readers.retain(|&node| {
+			let Some(n) = doc.nodes.get(node) else {
+				return false;
+			};
+			let s = &n.style;
+			let recascade = s.base.reads_viewport || pseudo_reads_viewport(s);
+			let animated = s.computed.reads_viewport;
+			if recascade {
+				doc.mark_cascade(node);
+			} else if animated {
+				doc.mark_animated(node);
+			}
+			recascade || animated
+		});
+		doc.styles.viewport_readers = readers;
+		return;
+	}
 	let mut stack = vec![doc.root()];
 	while let Some(node) = stack.pop() {
 		let n = &doc.nodes[node];

@@ -65,7 +65,7 @@ pub fn moved(app: &mut Tern, id: u64, ev: &Event) {
 	if !drag.moving && dy.abs() < SLOP {
 		return;
 	}
-	let Some(me) = views.get(&drag.key).map(|v| v.root) else {
+	let Some(me) = views.get(drag.key).map(|v| v.root) else {
 		return;
 	};
 	if !drag.moving {
@@ -78,7 +78,7 @@ pub fn moved(app: &mut Tern, id: u64, ev: &Event) {
 	let mut target = model.cells.len();
 	let mut line_y = None;
 	for (i, cell) in model.cells.iter().enumerate() {
-		let Some(cv) = views.get(&cell.key) else {
+		let Some(cv) = views.get(cell.key) else {
 			continue;
 		};
 		if cell.key == drag.key {
@@ -114,7 +114,7 @@ pub fn up(app: &mut Tern, id: u64, _ev: &Event) {
 	let root = app
 		.stage
 		.notebook(id)
-		.and_then(|v| v.views.get(&drag.key))
+		.and_then(|v| v.views.get(drag.key))
 		.map(|v| v.root);
 	if let Some(line) = drag.line {
 		app.ui.remove(line);

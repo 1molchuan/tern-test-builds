@@ -30,6 +30,7 @@ stencil-acp = { path = "crates/acp" }
 stencil-acpchat = { path = "crates/acpchat" }
 stencil-app = { path = "crates/app" }
 stencil-board = { path = "crates/board" }
+stencil-cache = { path = "crates/cache" }
 stencil-canvas = { path = "crates/canvas" }
 stencil-carly = { path = "crates/carly" }
 stencil-chrome = { path = "crates/chrome" }

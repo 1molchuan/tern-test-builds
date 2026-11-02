@@ -58,6 +58,7 @@ mod ops;
 mod properties;
 mod sheets;
 mod variables;
+mod views;
 
 use std::{
 	collections::HashMap,
@@ -73,9 +74,9 @@ use stencil_ui::{
 
 pub use self::io::{new_notebook, open_dialog};
 use self::{
-	cells::CellView,
 	keymap_notebook::{Mode, Twice},
 	model::{Model, Run},
+	views::Views,
 };
 /// The keymap's notebook module, by a name that reads here.
 use super::keymap::notebook as keymap_notebook;
@@ -220,7 +221,11 @@ pub struct NotebookView {
 	/// The kernel.
 	pub kernel:     kernel::Runner,
 	/// The cells' views, by key.
-	views:          HashMap<u32, CellView>,
+	views:          Views,
+	/// The [`model::Cells::rev`] the views and the list last followed.
+	synced:         u64,
+	/// The folds of the cells' collapsed headings.
+	folds:          ops::FoldCache,
 	/// The text size ⌘+ ⌘− set in this block (px; `None`: the font size,
 	/// followed as it changes).
 	font:           Option<u16>,
@@ -524,7 +529,9 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 		file: None,
 		asking_disk: false,
 		kernel: kernel::Runner::default(),
-		views: HashMap::new(),
+		views: Views::default(),
+		synced: 0,
+		folds: ops::FoldCache::default(),
 		font: None,
 		shown: None,
 		twice: None,
@@ -580,7 +587,7 @@ pub fn poll(app: &mut Tern) {
 	if app.notebooks.images.poll() {
 		let Tern { ui, stage, .. } = app;
 		for view in stage.notebook_views() {
-			for cell in view.views.values_mut() {
+			for cell in view.views.ordered_mut() {
 				cell.refresh_images(ui);
 			}
 		}
@@ -733,34 +740,20 @@ fn sync_view(app: &mut Tern, id: u64) {
 	let Some(model) = &view.model else {
 		return;
 	};
-	// Cells gone or rebuilt (a type change, an undo) drop their views.
-	let live: HashMap<u32, u64> = model.cells.iter().map(|c| (c.key, c.generation)).collect();
-	view.views.retain(|key, cv| {
-		let keep = live.get(key) == Some(&cv.generation);
-		if !keep {
-			ui.remove(cv.root);
-		}
-		keep
-	});
-	for cell in &model.cells {
-		if !view.views.contains_key(&cell.key) {
-			let cv = CellView::mount(ui, view.list, id, cell);
-			view.views.insert(cell.key, cv);
-		}
-	}
-	// DOM order follows the model; a rebuilt cell's view mounted last.
-	let roots: Vec<NodeId> = model
-		.cells
-		.iter()
-		.filter_map(|c| view.views.get(&c.key).map(|cv| cv.root))
-		.collect();
-	if ui.children(view.list) != roots.as_slice() {
-		for root in roots {
-			ui.append(view.list, root);
+	if view.synced != model.cells.rev() {
+		view.synced = model.cells.rev();
+		// Cells gone or rebuilt (a type change, an undo) drop their views.
+		view.views.rebuild(ui, view.list, id, model);
+		// DOM order follows the model; a rebuilt cell's view mounted last.
+		let roots: Vec<NodeId> = view.views.values().map(|cv| cv.root).collect();
+		if ui.children(view.list) != roots.as_slice() {
+			for root in roots {
+				ui.append(view.list, root);
+			}
 		}
 	}
 	let selected = model.selected();
-	let folds = ops::folds(model);
+	let folds = view.folds.refresh(model);
 	let input = view
 		.kernel
 		.input
@@ -772,10 +765,13 @@ fn sync_view(app: &mut Tern, id: u64) {
 	ui.style(view.root)
 		.var("--nb-fs", Length::Px(f32::from(font)))
 		.var("--nb-zoom", zoom);
-	for (i, cell) in model.cells.iter().enumerate() {
-		let Some(cv) = view.views.get_mut(&cell.key) else {
-			continue;
-		};
+	for (i, ((cell, cv), fold)) in model
+		.cells
+		.iter()
+		.zip(view.views.ordered_mut())
+		.zip(folds)
+		.enumerate()
+	{
 		let cx = cells::Cx {
 			block: id,
 			dir: &dir,
@@ -789,8 +785,8 @@ fn sync_view(app: &mut Tern, id: u64) {
 			sel: selected.contains(&i),
 			active: model.selection.active == cell.key,
 			edit: editing == Some(cell.key),
-			folded: folds.hidden.contains(&cell.key),
-			hides: folds.hides.get(&cell.key).copied().unwrap_or(0),
+			folded: fold.hidden,
+			hides: fold.hides,
 			input: input
 				.as_ref()
 				.filter(|(key, ..)| *key == cell.key)
@@ -802,7 +798,7 @@ fn sync_view(app: &mut Tern, id: u64) {
 	match view.refocus.take() {
 		Some(Focus::List) => ui.focus(view.scroll),
 		Some(Focus::Editor(key, caret)) => {
-			if let (Some(cv), Some(cell)) = (view.views.get_mut(&key), model.get(key)) {
+			if let (Some(cv), Some(cell)) = (view.views.get_mut(key), model.get(key)) {
 				let cx = cells::Cx {
 					block: id,
 					dir: &dir,
@@ -833,7 +829,7 @@ fn sync_view(app: &mut Tern, id: u64) {
 		},
 		None => {},
 	}
-	if reveal && let Some(cv) = view.views.get(&model.selection.active) {
+	if reveal && let Some(cv) = view.views.get(model.selection.active) {
 		ui.scroll_into_view(cv.root, stencil_ui::ScrollBlock::Nearest);
 	}
 }
@@ -975,7 +971,7 @@ pub fn tick(app: &mut Tern, window: bool) -> bool {
 		}
 		let port = ui.rect(view.scroll);
 		for cell in &mut model.cells {
-			let Some(cv) = view.views.get_mut(&cell.key) else {
+			let Some(cv) = view.views.get_mut(cell.key) else {
 				continue;
 			};
 			let Some(code) = &mut cv.code else {
@@ -1004,7 +1000,7 @@ fn page_scrolled(app: &mut Tern, id: u64) {
 		return;
 	};
 	for cell in &model.cells {
-		if let Some(cv) = view.views.get_mut(&cell.key) {
+		if let Some(cv) = view.views.get_mut(cell.key) {
 			cv.page_scrolled(ui, cell);
 		}
 	}
@@ -1874,7 +1870,7 @@ pub fn code(app: &mut Tern, id: u64) -> Option<stencil_code::CodeMut<'_, Tern>> 
 		.cells
 		.iter_mut()
 		.find(|c| c.key == key)?;
-	let code = view.views.get_mut(&key)?.code.as_mut()?;
+	let code = view.views.get_mut(key)?.code.as_mut()?;
 	Some(stencil_code::CodeMut { ui, view: code, doc: stencil_code::DocMut::from(&mut cell.doc) })
 }
 
@@ -1985,7 +1981,7 @@ fn section_key(app: &mut Tern, id: u64, ev: &mut Event) {
 	else {
 		return;
 	};
-	let Some(root) = view.views.get(&cell).map(|cv| cv.root) else {
+	let Some(root) = view.views.get(cell).map(|cv| cv.root) else {
 		return;
 	};
 	if !app.ui.has_class(root, "heading") || app.ui.has_class(root, "h-collapsed") != expand {

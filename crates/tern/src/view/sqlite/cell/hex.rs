@@ -18,7 +18,7 @@
 //! selection as hex (the ASCII side: as text); a paste inserts hex digits
 //! in the hex side (else the text's bytes); ⌘Z/⇧⌘Z undo and redo.
 
-use std::ops::Range;
+use std::{collections::VecDeque, ops::Range};
 
 use stencil_encoding::hex;
 use stencil_ui::{
@@ -42,6 +42,40 @@ pub enum Side {
 	Hex,
 	/// The ASCII characters.
 	Ascii,
+}
+
+/// One undoable edit: replaces the bytes `cut` at `at` with `put`.
+/// Applying it yields the edit that reverts it, so undo and redo share it.
+struct Step {
+	/// Where the edit starts.
+	at:    usize,
+	/// The bytes there now, removed.
+	cut:   Vec<u8>,
+	/// The bytes put in their place.
+	put:   Vec<u8>,
+	/// The caret once applied.
+	caret: usize,
+}
+
+/// Bytes an `n`-byte write at `at` of `len` bytes replaces: those it lands
+/// on when overwriting, none when inserting.
+fn overwritten(len: usize, at: usize, n: usize, overwrite: bool) -> usize {
+	if overwrite {
+		n.min(len.saturating_sub(at))
+	} else {
+		0
+	}
+}
+
+impl Step {
+	/// Applies it to `bytes` (the caret now `caret`); the step that reverts it.
+	fn apply(self, bytes: &mut Vec<u8>, caret: usize) -> Self {
+		let Self { at, cut, put, .. } = self;
+		bytes
+			.splice(at..at + cut.len(), put.iter().copied())
+			.for_each(drop);
+		Self { at, cut: put, put: cut, caret }
+	}
 }
 
 /// One pooled row.
@@ -86,10 +120,10 @@ pub struct HexEditor {
 	read_only:   bool,
 	/// A pointer drag selects.
 	dragging:    bool,
-	/// Earlier states (bytes, caret) for undo.
-	undo:        Vec<(Vec<u8>, usize)>,
-	/// Undone states for redo.
-	redo:        Vec<(Vec<u8>, usize)>,
+	/// Edits that revert the last ones, newest last, for undo.
+	undo:        VecDeque<Step>,
+	/// Edits that redo what was undone, newest last.
+	redo:        Vec<Step>,
 	/// Bumps with every edit.
 	pub version: u64,
 	/// Offset digits.
@@ -127,7 +161,7 @@ impl HexEditor {
 			overwrite: false,
 			read_only: false,
 			dragging: false,
-			undo: Vec::new(),
+			undo: VecDeque::new(),
 			redo: Vec::new(),
 			version: 0,
 			digits: 4,
@@ -346,54 +380,118 @@ impl HexEditor {
 		self.low = false;
 	}
 
-	/// Records the state before an edit.
-	fn snapshot(&mut self) {
-		self.undo.push((self.bytes.clone(), self.caret));
+	/// Records an undo step (the caret as it is now) and drops the redo ones.
+	fn record(&mut self, at: usize, cut: Vec<u8>, put: Vec<u8>) {
+		self
+			.undo
+			.push_back(Step { at, cut, put, caret: self.caret });
 		if self.undo.len() > UNDO {
-			self.undo.remove(0);
+			self.undo.pop_front();
 		}
 		self.redo.clear();
 		self.version += 1;
 	}
 
-	/// Deletes the selection; whether there was one.
-	fn delete_selection(&mut self) -> bool {
-		let sel = self.selection();
-		if sel.is_empty() {
-			return false;
-		}
-		self.bytes.drain(sel.clone());
-		self.caret = sel.start;
-		self.anchor = None;
-		self.low = false;
-		true
+	/// Replaces `cut` bytes at `at` with `put`, as one undo step. The caret
+	/// and selection are the caller's to move after.
+	fn splice(&mut self, at: usize, cut: usize, put: &[u8]) {
+		let old: Vec<u8> = self
+			.bytes
+			.splice(at..at + cut, put.iter().copied())
+			.collect();
+		self.record(at, put.to_vec(), old);
 	}
 
 	/// Puts `new` bytes at the caret (over the selection), overwriting or
 	/// inserting.
 	fn put(&mut self, new: &[u8]) {
-		self.snapshot();
-		let replaced = self.delete_selection();
-		for &b in new {
-			place(&mut self.bytes, self.caret, b, self.overwrite && !replaced);
-			self.caret += 1;
+		let sel = self.selection();
+		let (at, cut) = if sel.is_empty() {
+			(self.caret, overwritten(self.bytes.len(), self.caret, new.len(), self.overwrite))
+		} else {
+			(sel.start, sel.len())
+		};
+		self.splice(at, cut, new);
+		if !sel.is_empty() {
+			self.anchor = None;
 		}
+		self.caret = at + new.len();
+		self.low = false;
+	}
+
+	/// Deletes the selection, else the byte before (`back`) or at the
+	/// caret.
+	fn erase(&mut self, back: bool) {
+		let sel = self.selection();
+		let (at, cut) = if !sel.is_empty() {
+			(sel.start, sel.len())
+		} else if back && self.caret > 0 {
+			(self.caret - 1, 1)
+		} else if !back && self.caret < self.bytes.len() {
+			(self.caret, 1)
+		} else {
+			(self.caret, 0)
+		};
+		self.splice(at, cut, &[]);
+		if !sel.is_empty() {
+			self.anchor = None;
+		}
+		self.caret = at;
 		self.low = false;
 	}
 
 	/// Types hex digit `d` at the caret: the high nibble, then the low one.
 	fn nibble(&mut self, d: u8) {
-		if self.low && self.caret < self.bytes.len() {
-			self.version += 1;
-			self.bytes[self.caret] = (self.bytes[self.caret] & 0xf0) | d;
+		let at = self.caret;
+		if self.low && at < self.bytes.len() {
+			let old = self.bytes[at];
+			let new = (old & 0xf0) | d;
+			self.bytes[at] = new;
+			// The high nibble's step covers the whole byte.
+			match self.undo.back_mut() {
+				Some(step) if step.at == at && step.cut.len() == 1 => {
+					step.cut[0] = new;
+					self.version += 1;
+				},
+				_ => self.record(at, vec![new], vec![old]),
+			}
 			self.caret += 1;
 			self.low = false;
 			return;
 		}
-		self.snapshot();
-		let replaced = self.delete_selection();
-		high_nibble(&mut self.bytes, self.caret, d, self.overwrite && !replaced);
+		let sel = self.selection();
+		if !sel.is_empty() {
+			self.splice(sel.start, sel.len(), &[d << 4]);
+			self.anchor = None;
+			self.caret = sel.start;
+		} else if self.overwrite && at < self.bytes.len() {
+			self.splice(at, 1, &[(d << 4) | (self.bytes[at] & 0x0f)]);
+		} else {
+			self.splice(at, 0, &[d << 4]);
+		}
 		self.low = true;
+	}
+
+	/// Undoes (or redoes) the last edit; whether there was one.
+	fn step(&mut self, undo: bool) -> bool {
+		let step = if undo {
+			self.undo.pop_back()
+		} else {
+			self.redo.pop()
+		};
+		let Some(step) = step else {
+			return false;
+		};
+		let caret = step.caret;
+		let back = step.apply(&mut self.bytes, self.caret);
+		if undo {
+			self.redo.push(back);
+		} else {
+			self.undo.push_back(back);
+		}
+		self.move_to(caret, false);
+		self.version += 1;
+		true
 	}
 
 	/// Typed `text`; whether anything changed.
@@ -483,12 +581,7 @@ impl HexEditor {
 				if self.read_only {
 					return Some(false);
 				}
-				self.snapshot();
-				if !self.delete_selection() && self.caret > 0 {
-					self.caret -= 1;
-					self.bytes.remove(self.caret);
-				}
-				self.low = false;
+				self.erase(true);
 				return Some(true);
 			},
 			EditCommand::DeleteForward
@@ -497,30 +590,16 @@ impl HexEditor {
 				if self.read_only {
 					return Some(false);
 				}
-				self.snapshot();
-				if !self.delete_selection() && self.caret < self.bytes.len() {
-					self.bytes.remove(self.caret);
-				}
-				self.low = false;
+				self.erase(false);
 				return Some(true);
 			},
 			EditCommand::Undo => {
-				if let Some((bytes, caret)) = self.undo.pop().filter(|_| !self.read_only) {
-					self
-						.redo
-						.push((std::mem::replace(&mut self.bytes, bytes), self.caret));
-					self.move_to(caret, false);
-					self.version += 1;
+				if !self.read_only && self.step(true) {
 					return Some(true);
 				}
 			},
 			EditCommand::Redo => {
-				if let Some((bytes, caret)) = self.redo.pop().filter(|_| !self.read_only) {
-					self
-						.undo
-						.push((std::mem::replace(&mut self.bytes, bytes), self.caret));
-					self.move_to(caret, false);
-					self.version += 1;
+				if !self.read_only && self.step(false) {
 					return Some(true);
 				}
 			},
@@ -621,8 +700,8 @@ fn before_input(app: &mut Tern, id: u64, ev: &mut Event) {
 				if hex.read_only || copy.is_none() {
 					false
 				} else {
-					hex.snapshot();
-					hex.delete_selection()
+					hex.erase(false);
+					true
 				}
 			},
 			BeforeInput::Command(cmd) => match hex.command(cmd) {
@@ -643,26 +722,6 @@ fn before_input(app: &mut Tern, id: u64, ev: &mut Event) {
 	}
 	ev.prevent();
 	after(app, id, changed, true);
-}
-
-/// Writes byte `b` at `at`: over the byte there when overwriting (and one
-/// is there), else inserted before it.
-fn place(bytes: &mut Vec<u8>, at: usize, b: u8, overwrite: bool) {
-	if overwrite && at < bytes.len() {
-		bytes[at] = b;
-	} else {
-		bytes.insert(at, b);
-	}
-}
-
-/// Types hex digit `d` as the high nibble at `at`: over the byte there
-/// (keeping its low nibble) when overwriting, else a new byte.
-fn high_nibble(bytes: &mut Vec<u8>, at: usize, d: u8, overwrite: bool) {
-	if overwrite && at < bytes.len() {
-		bytes[at] = (d << 4) | (bytes[at] & 0x0f);
-	} else {
-		bytes.insert(at, d << 4);
-	}
 }
 
 /// Keys the text system doesn't turn into commands: pages (Insert
@@ -776,21 +835,26 @@ fn scrolled(app: &mut Tern, id: u64) {
 
 #[cfg(test)]
 mod tests {
-	use super::{address_digits, high_nibble, parse_hex, place};
+	use super::{Step, address_digits, overwritten, parse_hex};
 
 	#[test]
-	fn typing_inserts_or_overwrites_bytes() {
-		let mut bytes = vec![0x11, 0x22];
-		place(&mut bytes, 1, 0xaa, false);
-		assert_eq!(bytes, [0x11, 0xaa, 0x22], "insertion pushes the byte at the caret along");
-		place(&mut bytes, 1, 0xbb, true);
-		assert_eq!(bytes, [0x11, 0xbb, 0x22], "overwriting replaces it");
-		place(&mut bytes, 3, 0xcc, true);
-		assert_eq!(bytes, [0x11, 0xbb, 0x22, 0xcc], "past the end, overwriting appends");
-		high_nibble(&mut bytes, 0, 0x7, true);
-		assert_eq!(bytes[0], 0x71, "an overwritten high nibble keeps the low one");
-		high_nibble(&mut bytes, 0, 0x5, false);
-		assert_eq!(&bytes[..2], [0x50, 0x71], "an inserted digit starts a new byte");
+	fn writes_replace_only_what_they_overwrite() {
+		assert_eq!(overwritten(4, 1, 2, false), 0, "inserting replaces nothing");
+		assert_eq!(overwritten(4, 1, 2, true), 2, "overwriting replaces the bytes it lands on");
+		assert_eq!(overwritten(4, 3, 3, true), 1, "past the end, overwriting appends");
+		assert_eq!(overwritten(4, 4, 3, true), 0);
+	}
+
+	#[test]
+	fn a_step_applied_twice_restores_the_bytes() {
+		let mut bytes = vec![0x11, 0xaa, 0xbb];
+		let undo = Step { at: 1, cut: vec![0xaa, 0xbb], put: vec![0x22], caret: 0 };
+		let redo = undo.apply(&mut bytes, 3);
+		assert_eq!(bytes, [0x11, 0x22]);
+		assert_eq!(redo.caret, 3, "the reverting step carries the caret it was applied at");
+		let again = redo.apply(&mut bytes, 0);
+		assert_eq!(bytes, [0x11, 0xaa, 0xbb]);
+		assert_eq!((again.at, again.cut, again.put), (1, vec![0xaa, 0xbb], vec![0x22]));
 	}
 
 	#[test]

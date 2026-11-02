@@ -19,12 +19,9 @@
 //! selected cells, exactly as DB4S's `modifyFormat`; it reflects the
 //! current cell's format.
 
-use std::{
-	cell::RefCell,
-	collections::{BTreeMap, HashMap},
-	sync::Arc,
-};
+use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
 
+use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_color::{Rgba, Rgba8};
 use stencil_db::sqlite::{
 	Value,
@@ -99,6 +96,12 @@ impl Rule {
 /// index, the cell's text).
 type Undecided = (bool, usize, usize, String);
 
+/// Where a condition lives: (row-id format, grid column, rule index).
+type Slot = (bool, usize, usize);
+
+/// Cell texts by condition, looked up by borrowed text.
+type ByText<V> = FxHashMap<Slot, V>;
+
 /// The pattern of a `/regex/` filter (DB4S: wrapped in `/`, longer than
 /// two characters).
 #[cfg(not(target_arch = "wasm32"))]
@@ -146,10 +149,10 @@ pub struct Styles {
 	/// The filter escape character.
 	escape:  Option<char>,
 	/// SQLite's verdicts on conditions Rust could not decide.
-	decided: HashMap<Undecided, bool>,
+	decided: ByText<FxHashMap<Box<str>, bool>>,
 	/// Undecided conditions painting met, to ask SQLite (painting holds
 	/// the styles shared).
-	asked:   RefCell<Vec<Undecided>>,
+	asked:   RefCell<ByText<FxHashSet<Box<str>>>>,
 	/// The batch the engine decides: its op and the conditions asked, in
 	/// order.
 	pending: Option<(Ticket, Vec<Undecided>)>,
@@ -169,8 +172,8 @@ impl Styles {
 			columns: compile(&settings.cond_formats),
 			rows: compile(&settings.row_id_formats),
 			escape,
-			decided: HashMap::new(),
-			asked: RefCell::new(Vec::new()),
+			decided: FxHashMap::default(),
+			asked: RefCell::new(FxHashMap::default()),
 			pending: None,
 		}
 	}
@@ -191,10 +194,21 @@ impl Styles {
 		if self.pending.is_some() {
 			return;
 		}
-		let mut asked = std::mem::take(self.asked.get_mut());
+		let mut asked: Vec<Undecided> = std::mem::take(self.asked.get_mut())
+			.into_iter()
+			.flat_map(|((rows, col, i), texts)| {
+				texts
+					.into_iter()
+					.map(move |t| (rows, col, i, String::from(t)))
+			})
+			.collect();
 		asked.sort_unstable();
-		asked.dedup();
-		asked.retain(|k| !self.decided.contains_key(k));
+		asked.retain(|k| {
+			!self
+				.decided
+				.get(&(k.0, k.1, k.2))
+				.is_some_and(|m| m.contains_key(k.3.as_str()))
+		});
 		if asked.is_empty() {
 			return;
 		}
@@ -226,7 +240,15 @@ impl Styles {
 			return false;
 		};
 		match reply {
-			Reply::Verdicts(verdicts) => self.decided.extend(keys.into_iter().zip(verdicts)),
+			Reply::Verdicts(verdicts) => {
+				for ((rows, col, i, text), verdict) in keys.into_iter().zip(verdicts) {
+					self
+						.decided
+						.entry((rows, col, i))
+						.or_default()
+						.insert(text.into_boxed_str(), verdict);
+				}
+			},
 			other => tracing::warn!(?other, "conditional formats got an unexpected reply"),
 		}
 		true
@@ -253,11 +275,24 @@ impl Styles {
 		let rules = if rows { &self.rows } else { &self.columns }.get(&col)?;
 		rules.iter().enumerate().find_map(|(i, r)| {
 			let hit = r.matches(text, self.escape).unwrap_or_else(|| {
-				let key = (rows, col, i, text.to_owned());
-				self.decided.get(&key).copied().unwrap_or_else(|| {
-					self.asked.borrow_mut().push(key);
-					false
-				})
+				let slot = (rows, col, i);
+				self
+					.decided
+					.get(&slot)
+					.and_then(|m| m.get(text))
+					.copied()
+					.unwrap_or_else(|| {
+						// While a batch is in flight the repaint after it lands asks
+						// again.
+						if self.pending.is_none() {
+							let mut asked = self.asked.borrow_mut();
+							let texts = asked.entry(slot).or_default();
+							if !texts.contains(text) {
+								texts.insert(Box::from(text));
+							}
+						}
+						false
+					})
 			});
 			hit.then_some(r)
 		})

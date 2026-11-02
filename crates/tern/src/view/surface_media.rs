@@ -60,6 +60,7 @@
 //! and notebook editors the top bits `10` and `11`.
 
 use std::{
+	collections::VecDeque,
 	path::{Path, PathBuf},
 	sync::Arc,
 };
@@ -117,13 +118,15 @@ pub const fn owns(id: u64) -> bool {
 #[derive(Default)]
 pub struct SurfaceMedia {
 	/// Every mounted viewer.
-	hosted: Vec<Hosted>,
+	hosted:     Vec<Hosted>,
 	/// What slots not mounted show when they mount, oldest first.
-	kept:   Vec<Kept>,
+	kept:       VecDeque<Kept>,
+	/// The bytes [`Self::kept`] holds, summed.
+	kept_bytes: usize,
 	/// Files nodes named that are read for [`Self::kept`] ([`snap`]).
-	snaps:  Vec<Snap>,
+	snaps:      Vec<Snap>,
 	/// The next viewer's or [`Snap`]'s counter (its id's low bits).
-	next:   u64,
+	next:       u64,
 }
 
 impl SurfaceMedia {
@@ -153,14 +156,27 @@ impl SurfaceMedia {
 	/// Keeps `kept` for its node's next slot in place of what the node kept
 	/// before, dropping the oldest kept past [`KEPT_BYTES`].
 	fn hold(&mut self, kept: Kept) {
-		self
-			.kept
-			.retain(|k| !(k.pane == kept.pane && k.key == kept.key && k.node == kept.node));
-		self.kept.push(kept);
-		let mut total: usize = self.kept.iter().map(|k| k.bytes.len()).sum();
-		while total > KEPT_BYTES {
-			total -= self.kept.remove(0).bytes.len();
+		self.forget_kept(|k| k.pane == kept.pane && k.key == kept.key && k.node == kept.node);
+		self.kept_bytes += kept.bytes.len();
+		self.kept.push_back(kept);
+		while self.kept_bytes > KEPT_BYTES
+			&& let Some(old) = self.kept.pop_front()
+		{
+			self.kept_bytes -= old.bytes.len();
 		}
+	}
+
+	/// Drops every kept entry `gone` is true of.
+	fn forget_kept(&mut self, mut gone: impl FnMut(&Kept) -> bool) {
+		let mut freed = 0;
+		self.kept.retain(|k| {
+			let drop = gone(k);
+			if drop {
+				freed += k.bytes.len();
+			}
+			!drop
+		});
+		self.kept_bytes -= freed;
 	}
 
 	/// Takes what node `node` of surface `key` of pane `pane` kept, when it
@@ -170,7 +186,8 @@ impl SurfaceMedia {
 			.kept
 			.iter()
 			.position(|k| k.pane == pane && k.key == key && k.node == node)?;
-		let kept = self.kept.remove(at);
+		let kept = self.kept.remove(at)?;
+		self.kept_bytes -= kept.bytes.len();
 		kept.asked.same_file(asked).then_some(kept)
 	}
 }
@@ -460,15 +477,14 @@ pub fn unmount(app: &mut Tern, pane: u64, key: SurfaceId, node: String) {
 /// surface is gone.
 pub fn forget(app: &mut Tern, pane: u64, key: SurfaceId) {
 	app.surface_media
-		.kept
-		.retain(|k| k.pane != pane || k.key != key);
+		.forget_kept(|k| k.pane == pane && k.key == key);
 	drop_snaps(app, |s| s.pane == pane && s.key == key);
 }
 
 /// Drops the viewers, and what slots kept, of every pane not in `alive`
 /// (closed panes drop their surface views without telling each slot).
 pub fn keep_panes(app: &mut Tern, alive: &[u64]) {
-	app.surface_media.kept.retain(|k| alive.contains(&k.pane));
+	app.surface_media.forget_kept(|k| !alive.contains(&k.pane));
 	drop_snaps(app, |s| !alive.contains(&s.pane));
 	while let Some(at) = app
 		.surface_media

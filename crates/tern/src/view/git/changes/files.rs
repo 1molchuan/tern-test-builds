@@ -18,12 +18,8 @@
 //! discard an unstaged one. The row buttons are pointer shortcuts for
 //! these, out of the Tab order.
 
-use std::{
-	collections::{BTreeMap, HashSet},
-	rc::Rc,
-};
+use std::{collections::BTreeMap, rc::Rc};
 
-use rustc_hash::FxHashSet;
 use stencil_git::{
 	model::{Change, DiffRequest, FileChange, Oid, Scope, WorkingFile},
 	ops::Op,
@@ -39,6 +35,7 @@ use crate::view::{
 	Tern,
 	git::{
 		self, Origin, fmt,
+		fold::{Keys, Probe},
 		menus::{self, FileScope},
 	},
 };
@@ -106,7 +103,7 @@ pub struct Lists {
 	/// The lists, top to bottom.
 	all:        Vec<List>,
 	/// Collapsed folder keys (list prefix + folder path).
-	closed:     FxHashSet<String>,
+	closed:     Keys,
 	/// The cursors of the lists before the sheet last rebuilt (a list of
 	/// the same kind takes its cursor over).
 	cursors:    Vec<(ListKind, usize)>,
@@ -286,12 +283,7 @@ struct Dir<'a> {
 /// The tree has folders first, each level sorted by name, single-child
 /// folder chains compacted, and the folders in `closed` (keys
 /// `prefix + path`) hiding their contents.
-pub fn flatten<S: std::hash::BuildHasher>(
-	entries: &[Entry],
-	tree: bool,
-	prefix: &str,
-	closed: &HashSet<String, S>,
-) -> Vec<Item> {
+pub fn flatten(entries: &[Entry], tree: bool, prefix: &str, closed: &Keys) -> Vec<Item> {
 	if !tree {
 		let mut order: Vec<usize> = (0..entries.len()).collect();
 		order.sort_by(|&a, &b| entries[a].path.cmp(&entries[b].path));
@@ -315,18 +307,18 @@ pub fn flatten<S: std::hash::BuildHasher>(
 		}
 	}
 	let mut out = Vec::with_capacity(entries.len());
-	emit(&root, "", 0, prefix, closed, &mut out);
+	emit(&root, "", 0, prefix, &mut closed.probe(), &mut out);
 	out
 }
 
 /// Appends `dir`'s rows (see [`flatten`]); `path` is its folder path with
 /// a trailing `/` (empty at the root).
-fn emit<S: std::hash::BuildHasher>(
+fn emit(
 	dir: &Dir<'_>,
 	path: &str,
 	depth: u16,
 	prefix: &str,
-	closed: &HashSet<String, S>,
+	closed: &mut Probe<'_>,
 	out: &mut Vec<Item>,
 ) {
 	for (name, sub) in &dir.dirs {
@@ -339,10 +331,9 @@ fn emit<S: std::hash::BuildHasher>(
 			sub = deeper;
 		}
 		let full = format!("{path}{label}");
-		let key = format!("{prefix}{full}");
-		let is_closed = closed.contains(&key);
+		let is_closed = closed.is_closed(&[prefix, path, &label]);
 		out.push(Item::Folder {
-			key,
+			key: closed.key().to_owned(),
 			path: full.clone(),
 			label,
 			depth,
@@ -639,9 +630,7 @@ fn toggle_folder(app: &mut Tern, sheet: Sheet, key: &str) {
 	let Some(lists) = sheet.lists_mut(app) else {
 		return;
 	};
-	if !lists.closed.remove(key) {
-		lists.closed.insert(key.to_owned());
-	}
+	lists.closed.toggle(key);
 	relayout(app, sheet);
 }
 
@@ -1069,7 +1058,7 @@ mod tests {
 	#[test]
 	fn flat_mode_sorts_by_path() {
 		let entries = vec![entry("src/b.rs"), entry("README.md"), entry("src/a.rs")];
-		let items = flatten(&entries, false, "c:", &FxHashSet::default());
+		let items = flatten(&entries, false, "c:", &Keys::default());
 		let order: Vec<&str> = items
 			.iter()
 			.map(|i| match i {
@@ -1089,7 +1078,7 @@ mod tests {
 			entry("Cargo.toml"),
 			entry("docs/guide/intro.md"),
 		];
-		let items = flatten(&entries, true, "c:", &FxHashSet::default());
+		let items = flatten(&entries, true, "c:", &Keys::default());
 		assert_eq!(labels(&items, &entries), [
 			"crates/tern/ (3)",
 			"  src/view/ (2)",
@@ -1106,7 +1095,7 @@ mod tests {
 	#[test]
 	fn closed_folders_hide_their_contents_by_prefixed_key() {
 		let entries = vec![entry("a/x.rs"), entry("a/b/y.rs"), entry("a/b/z.rs"), entry("c.rs")];
-		let closed: FxHashSet<String> = std::iter::once(String::from("u:a/b")).collect();
+		let closed = Keys::from_iter([String::from("u:a/b")]);
 		let items = flatten(&entries, true, "u:", &closed);
 		assert_eq!(labels(&items, &entries), ["a/ (3)", "  b/ (2) +", "  x.rs", "c.rs"]);
 		// Another list's prefix does not collapse it.

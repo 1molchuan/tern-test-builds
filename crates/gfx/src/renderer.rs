@@ -435,6 +435,10 @@ pub struct Shared {
 	/// ([`crate::NodeUpload::state`]).
 	#[cfg(feature = "custom-gpu")]
 	pub(crate) node_states:     crate::node::NodeStates,
+	/// Scratch of [`crate::node::Shared::retire_nodes`]: surviving render
+	/// image -> last frame drawn, kept for its capacity.
+	#[cfg(feature = "custom-gpu")]
+	pub(crate) drawn:           FxHashMap<u64, u64>,
 	/// Counter of planned frames (window frames and side renders).
 	pub(crate) frame:           u64,
 	pub(crate) max_dim:         u32,
@@ -1574,6 +1578,8 @@ impl Renderer {
 			nodes: FxHashMap::default(),
 			#[cfg(feature = "custom-gpu")]
 			node_states: FxHashMap::default(),
+			#[cfg(feature = "custom-gpu")]
+			drawn: FxHashMap::default(),
 			frame: 0,
 			max_dim: device.limits().max_texture_dimension_2d,
 			edge: 1.0,

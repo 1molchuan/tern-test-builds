@@ -342,14 +342,16 @@ impl Shared {
 		if self.node_states.is_empty() {
 			return;
 		}
-		let nodes = &self.nodes;
-		let drawn = |image: u64| {
-			nodes
+		let used = &mut self.drawn;
+		used.clear();
+		used.extend(
+			self
+				.nodes
 				.values()
 				.flat_map(|data| &data.renders)
-				.find(|r| r.image == image)
-				.map(|r| r.used)
-		};
+				.map(|r| (r.image, r.used)),
+		);
+		let drawn = |image: u64| used.get(&image).copied();
 		for state in self.node_states.values_mut() {
 			state.begin_frame(frame, &drawn);
 		}

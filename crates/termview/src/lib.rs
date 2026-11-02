@@ -856,6 +856,8 @@ pub struct Grid {
 	anchors:       Vec<(i64, SurfaceId)>,
 	/// The content as last laid out.
 	layout:        Layout,
+	/// What the layout was built from.
+	spans:         Spans,
 	/// The range row the tail never scrolls past the top of (its gap
 	/// included) as last laid out: a cleared screen's first row, else the
 	/// row under the live prompt bar.
@@ -958,6 +960,104 @@ struct Hold {
 	/// How far into the block the last draw placed the viewport's top (px,
 	/// before any clamp): where [`Grid::laid_out`] expects the line still.
 	at:  f64,
+}
+
+/// What the layout is built from besides the rows: the surface blocks' spans
+/// and the prompt bars' gaps ([`Grid::lay_out`]). The scrollback's gaps are
+/// derived again only when the screen's stamp of its bars, the first row or
+/// the row height changed, and the layout is built again only when one of
+/// its inputs did.
+#[derive(Default)]
+struct Spans {
+	/// The blocks' spans this draw measured.
+	next:      Vec<Span>,
+	/// The blocks' spans the layout was built from.
+	blocks:    Vec<Span>,
+	/// What the scrollback's gaps are for: the screen's stamp of its bars,
+	/// the first row and the row height (`None`: no bars show).
+	history:   Option<((u64, u64), i64, f64)>,
+	/// The gap above each bar that has one, oldest first: the scrollback's
+	/// (`past` of them), then the grid's.
+	gaps:      Vec<Span>,
+	/// How many of `gaps` are the scrollback's.
+	past:      usize,
+	/// The range row of the scrollback's live bar.
+	live:      Option<i64>,
+	/// The grid's gaps as this draw found them, to compare with the kept.
+	grid:      Vec<Span>,
+	/// The range row of the grid's live bar.
+	grid_live: Option<i64>,
+	/// Some bar shows in the grid, collapsed or not.
+	grid_bar:  bool,
+}
+
+impl Spans {
+	/// Brings the gaps up to date with the prompt bars of `screen`, none
+	/// unless `barred` (not on the alternate screen, nor under a surface
+	/// owning the pane), for rows of `row_h` px from `first`; whether they
+	/// changed.
+	///
+	/// A bar's gap is a row; a spaced one adds a blank row above it when
+	/// something is above (not at the content's top, not on a cleared
+	/// screen's first row). A collapsed bar has none.
+	fn sync(
+		&mut self,
+		screen: &stencil_term::Screen,
+		barred: bool,
+		row_h: f64,
+		first: i64,
+		cleared: bool,
+	) -> bool {
+		let gap = |row: i64, spaced: bool| {
+			let above = row > first && !(cleared && row == 0);
+			let rows = if spaced && above { 2.0 } else { 1.0 };
+			Span { row, h: rows * row_h }
+		};
+		let mut changed = false;
+		let history = barred.then(|| (screen.history_bars_stamp(), first, row_h));
+		if self.history != history {
+			self.history = history;
+			self.gaps.clear();
+			self.live = None;
+			if barred {
+				for (row, bar) in screen.history_bars() {
+					if bar.live() && self.live.is_none() {
+						self.live = Some(row);
+					}
+					if bar.state != BarState::Collapsed {
+						self.gaps.push(gap(row, bar.bar.spaced));
+					}
+				}
+			}
+			self.past = self.gaps.len();
+			changed = true;
+		}
+		self.grid.clear();
+		self.grid_live = None;
+		self.grid_bar = false;
+		if barred {
+			for (row, bar) in screen.grid_bars() {
+				self.grid_bar = true;
+				if bar.live() && self.grid_live.is_none() {
+					self.grid_live = Some(row);
+				}
+				if bar.state != BarState::Collapsed {
+					self.grid.push(gap(row, bar.bar.spaced));
+				}
+			}
+		}
+		if self.gaps[self.past..] != self.grid {
+			self.gaps.truncate(self.past);
+			self.gaps.extend_from_slice(&self.grid);
+			changed = true;
+		}
+		changed
+	}
+
+	/// The range row of the live bar: the scrollback's before the grid's.
+	fn live(&self) -> Option<i64> {
+		self.live.or(self.grid_live)
+	}
 }
 
 /// A landmark inside a surface block that the scrollbar's track shows as a
@@ -2405,40 +2505,35 @@ impl Grid {
 		};
 		let row_h = f64::from(m.h);
 		self.stale = !self.blocks.is_empty() && ui.needs_flush();
-		let spans: Vec<Span> = self
-			.anchors
-			.iter()
-			.map(|&(row, key)| {
-				let h = self
-					.blocks
-					.iter_mut()
-					.find(|b| b.key == key)
-					.map_or_default(|b| {
-						b.height = ui.box_size(b.el).h;
-						b.height
-					});
-				Span { row, h: f64::from(h).max(row_h) }
-			})
-			.collect();
+		let next = &mut self.spans.next;
+		next.clear();
+		next.extend(self.anchors.iter().map(|&(row, key)| {
+			let h = self
+				.blocks
+				.iter_mut()
+				.find(|b| b.key == key)
+				.map_or_default(|b| {
+					b.height = ui.box_size(b.el).h;
+					b.height
+				});
+			Span { row, h: f64::from(h).max(row_h) }
+		}));
+		let used = i64::from(screen.used_rows());
+		let cleared = owner.is_none() && screen.cleared();
+		let first = owner.map_or_else(|| -i64::try_from(history).unwrap_or(i64::MAX), |(row, _)| row);
 		// Prompt bars: a row's height above their rows, on the main screen.
-		let prompts = if screen.alt_screen() || owner.is_some() {
-			Vec::new()
-		} else {
-			screen.prompt_bars()
-		};
+		let regapped =
+			self
+				.spans
+				.sync(screen, !(screen.alt_screen() || owner.is_some()), row_h, first, cleared);
 		// A block or a bar on the screen ends the content at the rows in use,
 		// so the transcript isn't followed by a screenful of blank rows (which
 		// would push its top out of view). A cleared screen keeps all of them
 		// below its top row, which the tail pins to the view's top: the blank
 		// rows, not that row, go out of view under what blocks and bars add.
-		let used = i64::from(screen.used_rows());
-		let cleared = owner.is_none() && screen.cleared();
 		let end = if let Some((row, _)) = owner {
 			row + 1
-		} else if !cleared
-			&& (self.anchors.iter().any(|&(row, _)| row >= 0)
-				|| prompts.last().is_some_and(|&(row, _)| row >= 0))
-		{
+		} else if !cleared && (self.anchors.iter().any(|&(row, _)| row >= 0) || self.spans.grid_bar) {
 			used
 		} else {
 			rows
@@ -2455,17 +2550,12 @@ impl Grid {
 			self.dock_styles(ui, docked);
 			self.docked = Some(docked);
 		}
-		let first = owner.map_or_else(|| -i64::try_from(history).unwrap_or(i64::MAX), |(row, _)| row);
 		// The live bar stays in sight while its prompt is up; its command's
 		// output may scroll it away.
 		self.pin = if cleared {
 			Some(0)
 		} else {
-			prompts
-				.iter()
-				.find(|(_, b)| b.live())
-				.filter(|_| screen.prompt_bar_up())
-				.map(|&(row, _)| row)
+			self.spans.live().filter(|_| screen.prompt_bar_up())
 		};
 		// Scrolled out of the viewport, the cursor is at most on the last
 		// row in use.
@@ -2473,19 +2563,14 @@ impl Grid {
 			|| end.min(used) - 1,
 			|(row, _)| i64::from(row) - i64::try_from(offset).unwrap_or(0),
 		);
-		// A bar's gap is a row; a spaced one adds a blank row above it when
-		// something is above (not at the content's top, not on a cleared
-		// screen's first row). A collapsed bar has none.
-		let gaps: Vec<Span> = prompts
-			.iter()
-			.filter(|(_, bar)| bar.state != BarState::Collapsed)
-			.map(|&(row, ref bar)| {
-				let above = row > first && !(cleared && row == 0);
-				let rows = if bar.bar.spaced && above { 2.0 } else { 1.0 };
-				Span { row, h: rows * row_h }
-			})
-			.collect();
-		self.layout = Layout::new(row_h, first, end, &spans, &gaps);
+		let spans = &mut self.spans;
+		if regapped
+			|| spans.blocks != spans.next
+			|| (self.layout.row_h, self.layout.first, self.layout.end) != (row_h, first, end)
+		{
+			std::mem::swap(&mut spans.blocks, &mut spans.next);
+			self.layout = Layout::new(row_h, first, end, &spans.blocks, &spans.gaps);
+		}
 		// The dock sits on the pane's bottom edge, not on its last whole row:
 		// ending at the rows instead would leave a gap above the dock that
 		// grows with the pane's height and snaps shut a row at a time, the
