@@ -287,7 +287,7 @@ impl Trace {
 		);
 		let mut trace = Self {
 			runs,
-			longhands: vec![None; Property::all_longhands().len()],
+			longhands: vec![None; Property::LONGHAND_CAPACITY],
 			customs: FxHashMap::default(),
 		};
 		let mut hints_due = true;
@@ -501,10 +501,7 @@ struct Blocked {
 
 impl Blocked {
 	fn new() -> Self {
-		Self {
-			longhands: vec![false; Property::all_longhands().len()],
-			customs:   FxHashSet::default(),
-		}
+		Self { longhands: vec![false; Property::LONGHAND_CAPACITY], customs: FxHashSet::default() }
 	}
 
 	/// Adds what `trace`'s element declares (`inherit`, and `unset` of an

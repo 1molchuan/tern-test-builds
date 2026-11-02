@@ -3,13 +3,13 @@
 use std::rc::Rc;
 
 use super::{
-	FramePolicy, NodeAnim,
+	FramePolicy, Motion, NodeAnim,
 	effect::{Effect, Frame, Kind, Track, close_track, keyframe_property, push_frame, resolve},
 	next_id,
 	timing::{Direction, Fill, Timing, secs_to_ms},
 };
 use crate::{
-	ComputedStyle,
+	ComputedStyle, NodeId,
 	css::{DeclValue, Keyframes, Keyword, Property, TimingFunction, Value},
 };
 
@@ -64,6 +64,8 @@ pub fn no_animations(style: &ComputedStyle) -> bool {
 pub fn update<'k>(
 	anim: &mut NodeAnim,
 	counter: &mut u64,
+	motion: &mut Motion,
+	node: NodeId,
 	now: f64,
 	new: &ComputedStyle,
 	delay: Option<f64>,
@@ -176,6 +178,9 @@ pub fn update<'k>(
 			}
 			anim.effects.push(effect);
 		}
+	}
+	for gone in &previous {
+		motion.canceled(node, gone);
 	}
 }
 

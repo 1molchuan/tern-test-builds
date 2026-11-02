@@ -29,7 +29,7 @@ struct Host;
 /// The read-only renderer's sheets, which style the editor alike.
 const KIT_SHEETS: [(&str, &str); 2] = [
 	("doc.css", include_str!("../../../../theme-geist/styles/doc.css")),
-	("markdown.css", include_str!("../../../../kit/styles/markdown.css")),
+	("markdown.css", include_str!("../../../../markdown-view/styles/markdown.css")),
 ];
 
 /// A UI with the Markdown sheets and a 800 px tall scroller holding a

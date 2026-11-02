@@ -301,10 +301,10 @@ mod tests {
 	#[test]
 	fn a_word_two_sets_claim_is_rejected_naming_both() {
 		let world =
-			CommandSet::new("tern", Vec::leak(vec![Form::text("resize", "<dir>", "resizes a pane")]));
+			CommandSet::new("app", Vec::leak(vec![Form::text("resize", "<dir>", "resizes a pane")]));
 		assert_eq!(
 			Commands::new([DEVTOOLS], world).map(|_| ()),
-			Err(Collision { head: "resize", first: "control", second: "tern" })
+			Err(Collision { head: "resize", first: "control", second: "app" })
 		);
 		let twice = CommandSet::new("other", Vec::leak(vec![Form::text("devtools", "", "again")]));
 		let error = Commands::new([DEVTOOLS, twice], CommandSet::new("app", &[]))

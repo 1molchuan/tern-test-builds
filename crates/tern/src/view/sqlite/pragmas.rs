@@ -685,7 +685,7 @@ pub fn save(app: &mut Tern, id: u64) {
 		save_now(app, id);
 		return;
 	}
-	let dialog = app.system.message_box(MessageBox {
+	let message = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Commit your changes?")),
 		message:  String::from(
@@ -698,8 +698,8 @@ pub fn save(app: &mut Tern, id: u64) {
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
-	});
-	tools::track(app, dialog, id, tools::Asked::CommitPragmas);
+	};
+	tools::confirm(app, message, move |app| save_now(app, id));
 }
 
 /// Sets each edited pragma in DB4S's order, then reads them all back.

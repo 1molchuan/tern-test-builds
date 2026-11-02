@@ -168,20 +168,20 @@ mod tests {
 	#[test]
 	fn command_lines_quote_arguments_only_when_needed() {
 		assert_eq!(
-			command_line(r"C:\Program Files\Tern\tern.exe", &["daemon", "--login", "a b", ""]),
-			r#""C:\Program Files\Tern\tern.exe" daemon --login "a b" """#
+			command_line(r"C:\Program Files\Example\example.exe", &["daemon", "--login", "a b", ""]),
+			r#""C:\Program Files\Example\example.exe" daemon --login "a b" """#
 		);
 	}
 
 	#[test]
 	fn command_lines_read_back_as_the_words_they_were_made_of() {
-		let program = r"C:\Program Files\Tern\tern.exe";
+		let program = r"C:\Program Files\Example\example.exe";
 		let args = [
 			"remote",
 			"serve",
 			"--user",
 			"--state-dir",
-			r"C:\Users\a b\AppData\Roaming\tern\",
+			r"C:\Users\a b\AppData\Roaming\example\",
 			"",
 			r#"say "hi" \"#,
 			r"\\server\share\x",
@@ -190,8 +190,11 @@ mod tests {
 		expected.extend(args.iter().map(|arg| String::from(*arg)));
 		assert_eq!(words(&command_line(program, &args)), expected);
 		// Written by hand: an unquoted program, tabs, `""` within quotes.
-		assert_eq!(words("  tern.exe\tremote  \"a \"\"b\"\"\" c\\d"), [
-			"tern.exe", "remote", "a \"b\"", "c\\d"
+		assert_eq!(words("  example.exe\tremote  \"a \"\"b\"\"\" c\\d"), [
+			"example.exe",
+			"remote",
+			"a \"b\"",
+			"c\\d"
 		]);
 		assert!(words(" \t").is_empty());
 	}

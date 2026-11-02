@@ -20,7 +20,7 @@
 //! a filter, Show all, and every longhand with a ▸ trace of the
 //! declarations that set it and a live marker on animated ones.
 
-use std::{ops::Range, sync::LazyLock};
+use std::ops::Range;
 
 use rustc_hash::FxHashSet;
 use stencil_icons::Icon;
@@ -1113,8 +1113,9 @@ fn add_class_key(dt: &mut Front, ev: &mut Event) {
 // Editing
 // ---------------------------------------------------------------------------
 
-/// Every property name, sorted, for completion.
-static PROPERTY_NAMES: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+/// Every property name, longhands registered so far included, sorted, for
+/// completion.
+fn property_names() -> Vec<&'static str> {
 	let mut names: Vec<&'static str> = Property::all_longhands()
 		.iter()
 		.chain(Property::SHORTHANDS)
@@ -1124,7 +1125,7 @@ static PROPERTY_NAMES: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
 	names.sort_unstable();
 	names.dedup();
 	names
-});
+}
 
 /// Opens an editor on `field` of declaration `index` of section `sec`
 /// (the selector: any index), committing an open one first.
@@ -1338,10 +1339,8 @@ fn editor_input(dt: &mut Front, input: NodeId) {
 	let items: Vec<String> = if query.is_empty() {
 		Vec::new()
 	} else {
-		let all = vars
-			.iter()
-			.map(String::as_str)
-			.chain(PROPERTY_NAMES.iter().copied());
+		let names = property_names();
+		let all = vars.iter().map(String::as_str).chain(names.iter().copied());
 		let (prefix, rest): (Vec<&str>, Vec<&str>) = all
 			.filter(|n| n.contains(query.as_str()) && *n != query)
 			.partition(|n| n.starts_with(query.as_str()));
@@ -1436,7 +1435,7 @@ fn step_number(dt: &mut Front, by: f64) {
 	};
 	let input = e.input;
 	let text = dt.ui.input_value(input).to_owned();
-	let caret = dt.ui.node(input).input().caret;
+	let caret = dt.ui.node(input).input().caret();
 	let Some((range, number)) = number_at(&text, caret) else {
 		return;
 	};

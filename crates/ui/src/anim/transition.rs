@@ -2,13 +2,13 @@
 //! retargeting and canceling transitions on a style change.
 
 use super::{
-	NodeAnim,
+	Motion, NodeAnim,
 	effect::{Effect, Kind},
 	next_id,
 	timing::secs_to_ms,
 };
 use crate::{
-	ComputedStyle,
+	ComputedStyle, NodeId,
 	css::{self, Property, TimingFunction, TransitionTarget, Value},
 };
 
@@ -118,15 +118,21 @@ impl Seen {
 pub fn update(
 	anim: &mut NodeAnim,
 	counter: &mut u64,
+	motion: &mut Motion,
+	node: NodeId,
 	now: f64,
 	old: &ComputedStyle,
 	new: &ComputedStyle,
 	settings: &Settings<'_>,
 ) {
 	// Completed transitions no longer count as running.
-	anim
-		.effects
-		.retain(|e| !matches!(e.kind, Kind::Transition { .. }) || e.local(now) < e.timing.end_time());
+	anim.effects.retain(|e| {
+		let keep = !matches!(e.kind, Kind::Transition { .. }) || e.local(now) < e.timing.end_time();
+		if !keep {
+			motion.ended(node, e);
+		}
+		keep
+	});
 
 	let mut seen = Seen([0; Property::LONGHAND_CAPACITY / 64]);
 
@@ -142,7 +148,8 @@ pub fn update(
 		seen.insert(property);
 		let after = new.get(property);
 		let Some((duration, delay, easing)) = settings.matching(property) else {
-			anim.effects.remove(i);
+			let gone = anim.effects.remove(i);
+			motion.canceled(node, &gone);
 			continue;
 		};
 		if end == after {
@@ -156,7 +163,8 @@ pub fn update(
 			|| !transitionable(property, &current, after)
 			|| duration.max(0.0) + delay <= 0.0
 		{
-			anim.effects.remove(i);
+			let gone = anim.effects.remove(i);
+			motion.canceled(node, &gone);
 			continue;
 		}
 		let replacement = if reversing_start == after {
@@ -186,7 +194,8 @@ pub fn update(
 				(duration, delay, easing),
 			)
 		};
-		anim.effects[i] = replacement;
+		let replaced = std::mem::replace(&mut anim.effects[i], replacement);
+		motion.canceled(node, &replaced);
 		i += 1;
 	}
 

@@ -169,11 +169,13 @@ impl Document {
 				AnimControl::Seek(ms) => take_control(effect, now).seek(now, ms),
 				AnimControl::Cancel => match effect.kind {
 					Kind::Css { .. } => {
+						self.anim.motion.canceled(node, effect);
 						effect.canceled = true;
 						effect.controlled = true;
 					},
 					Kind::Transition { .. } => {
-						effects.remove(at);
+						let gone = effects.remove(at);
+						self.anim.motion.canceled(node, &gone);
 					},
 					Kind::Waapi => {
 						effects.remove(at);

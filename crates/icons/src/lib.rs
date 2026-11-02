@@ -186,3 +186,12 @@ macro_rules! icon_component {
 icon_component!(AnyIcon);
 
 include!(concat!(env!("OUT_DIR"), "/Icon.rs"));
+
+impl Icon {
+	/// The icon as an [`AnyIcon`] in a `const` (glyph tables of theme packs);
+	/// [`IconSet::any`] at run time.
+	#[must_use]
+	pub const fn to_any(self) -> AnyIcon {
+		AnyIcon(&ICON_DATA[self as usize])
+	}
+}

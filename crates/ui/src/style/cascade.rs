@@ -1,7 +1,11 @@
 //! The cascade proper: declared values from matched rules and inline style,
 //! custom properties, `var()` resolution, inheritance and computed values.
 
-use std::{borrow::Cow, cell::Cell, rc::Rc, sync::LazyLock};
+use std::{
+	borrow::Cow,
+	cell::{Cell, RefCell},
+	rc::Rc,
+};
 
 use smallvec::SmallVec;
 
@@ -376,7 +380,7 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 	};
 	// Undeclared longhands keep the groups they start from: the parent's
 	// values for inherited ones, the undeclared style's for reset ones.
-	let undeclared = undeclared_style();
+	let (undeclared, inherits) = undeclared();
 	let mut values = Values::sharing(&parent.values, &undeclared.values);
 	// Declared values but `zoom` and `font-size`, made absolute once those
 	// are known and stored only where they differ: one equal to the parent's
@@ -385,7 +389,6 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 	let mut declared_zoom = None;
 	let mut declared_size = None;
 	let mut fresh: Longhands = [0; WORDS];
-	let inherits: &Longhands = &INHERITED;
 	// Longhands whose value is the parent's.
 	let mut inherited: Longhands = std::array::from_fn(|w| inherits[w] & !declared.mask[w]);
 	for (word, &bits) in declared.mask.iter().enumerate() {
@@ -529,36 +532,56 @@ const STYLED_WIDTHS: [(Property, Property); 5] = [
 	(Property::OutlineStyle, Property::OutlineWidth),
 ];
 
-/// Inherited longhands, built-in and registered.
-static INHERITED: LazyLock<Longhands> = LazyLock::new(|| {
-	let mut set = [0; WORDS];
-	for &p in Property::all_longhands() {
-		if p.inherited() {
-			let i = p.index();
-			set[i / 64] |= 1 << (i % 64);
-		}
-	}
-	set
-});
-
-thread_local! {
+/// [`UNDECLARED`]'s contents, for the longhands registered when built.
+struct Undeclared {
 	/// What an element declaring nothing computes for every reset longhand:
 	/// the initial values, border and outline widths 0 under their initial
 	/// `none` styles. The cascade shares its reset groups.
-	static UNDECLARED: Rc<ComputedStyle> = {
+	style:     Rc<ComputedStyle>,
+	/// Inherited longhands, built-in and registered.
+	inherited: Longhands,
+}
+
+impl Undeclared {
+	/// For the longhands registered so far.
+	fn now() -> Self {
 		let mut style = (*initial_style()).clone();
 		for (_, width) in STYLED_WIDTHS {
 			style.values.set(width, Value::Length(Length::Px(0.0)));
 		}
-		Rc::new(style)
-	};
+		let mut inherited = [0; WORDS];
+		for &p in Property::all_longhands() {
+			if p.inherited() {
+				let i = p.index();
+				inherited[i / 64] |= 1 << (i % 64);
+			}
+		}
+		Self { style: Rc::new(style), inherited }
+	}
+}
+
+thread_local! {
+	/// The undeclared style and the inherited longhands, rebuilt when
+	/// longhands register ([`undeclared`]).
+	static UNDECLARED: RefCell<Undeclared> = RefCell::new(Undeclared::now());
 	/// [`compute`]'s list of declared values, kept for its allocation.
 	static DECLARED_VALUES: Cell<Vec<(Property, Value)>> = const { Cell::new(Vec::new()) };
 }
 
+/// The shared undeclared style and the inherited longhands ([`UNDECLARED`]),
+/// rebuilt first when longhands registered since; otherwise one atomic load.
+fn undeclared() -> (Rc<ComputedStyle>, Longhands) {
+	UNDECLARED.with_borrow_mut(|undeclared| {
+		if !undeclared.style.values.covers_registered() {
+			*undeclared = Undeclared::now();
+		}
+		(Rc::clone(&undeclared.style), undeclared.inherited)
+	})
+}
+
 /// The shared undeclared style ([`UNDECLARED`]).
 pub(crate) fn undeclared_style() -> Rc<ComputedStyle> {
-	UNDECLARED.with(Rc::clone)
+	undeclared().0
 }
 
 /// Sets animated values over `style` with their `em` (against `style`'s font

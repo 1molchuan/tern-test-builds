@@ -1,12 +1,13 @@
 [package]
 name = "stencil-chrome"
-description = "The Stencil runtime's default document chrome: a `stencil-window` extension drawing the tooltip overlay and, where the host has no native ones, context menus as `stencil-kit` popovers."
+description = "The Stencil runtime's default document chrome: a `stencil-window` extension drawing the tooltip overlay and, where the host has no native ones, context menus as `stencil-kit` popovers; plus window controls apps draw themselves."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 authors.workspace = true
 
 [dependencies]
+stencil-icons.workspace = true
 stencil-kit.workspace = true
 stencil-platform.workspace = true
 stencil-ui.workspace = true

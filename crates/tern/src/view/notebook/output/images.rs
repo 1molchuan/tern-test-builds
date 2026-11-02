@@ -31,7 +31,6 @@ use stencil_encoding::base64::{decode_forgiving, decode_head};
 use stencil_image::{Format, Limits, PremulBitmap};
 use stencil_markdown_view::{OnImage, Picture};
 use stencil_notebook::MimeBundle;
-use stencil_system::DialogId;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::{Builder, Qos};
 use stencil_ui::{
@@ -170,13 +169,6 @@ struct Entry {
 #[derive(Clone, Debug)]
 pub struct Hold(#[expect(dead_code, reason = "held for its reference count")] Rc<()>);
 
-/// A Save image as… / Save… waiting for its dialog.
-#[derive(Clone, Debug)]
-pub struct Save {
-	/// What the toast calls it (`image`, `PDF`).
-	pub noun: &'static str,
-}
-
 /// The channel decodes report on.
 #[cfg(not(target_arch = "wasm32"))]
 struct Results {
@@ -201,8 +193,6 @@ struct State {
 	wake:     stencil_thread::Wake,
 	/// Use counter.
 	tick:     u64,
-	/// Save dialogs waiting.
-	saves:    FxHashMap<DialogId, Save>,
 	/// Other hosts' files to read through their hubs: the block asking and
 	/// the path.
 	wanted:   Vec<(u64, PathBuf)>,
@@ -268,16 +258,6 @@ impl Images {
 			};
 		}
 		true
-	}
-
-	/// Remembers a Save dialog's bytes until it answers.
-	pub fn track_save(&self, dialog: DialogId, save: Save) {
-		self.0.borrow_mut().saves.insert(dialog, save);
-	}
-
-	/// The bytes Save dialog `dialog` was opened for (taken).
-	pub fn take_save(&self, dialog: DialogId) -> Option<Save> {
-		self.0.borrow_mut().saves.remove(&dialog)
 	}
 
 	/// Takes the other hosts' files asked for since the last call: the

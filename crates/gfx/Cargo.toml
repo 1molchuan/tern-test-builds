@@ -18,7 +18,6 @@ rustc-hash.workspace = true
 smallvec.workspace = true
 stencil-color.workspace = true
 stencil-geom.workspace = true
-stencil-image.workspace = true
 thiserror.workspace = true
 tiny-skia.workspace = true
 tracing.workspace = true
@@ -52,6 +51,8 @@ web-sys.workspace = true
 
 [dev-dependencies]
 naga.workspace = true
+# `examples/specimen.rs` saves its render as PNG.
+stencil-image.workspace = true
 
 [features]
 # External render nodes (`RenderNode`, `Scene::node`), whose trait exposes

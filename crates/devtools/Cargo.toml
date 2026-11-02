@@ -7,20 +7,25 @@ publish.workspace = true
 authors.workspace = true
 
 [features]
-default = ["sources", "console-luau"]
+default = ["sources", "console-luau", "webview"]
 # The Sources panel: stylesheets and snippets in code views, and the Changes
 # drawer's diffs.
 sources = ["dep:stencil-code", "dep:stencil-diff", "dep:stencil-textbuf"]
 # The Console's Luau REPL; without it the Console shows the log only.
 console-luau = ["dep:mlua"]
+# Web view introspection: the Application panel's web views, the Elements
+# tree's web badge and the properties' web view row.
+webview = ["dep:stencil-webview"]
 
 # On the web (wasm32) the crate is the FPS meter alone (`fps`): stencil-ui is
 # all it needs.
 [dependencies]
+stencil-ui.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 jiff.workspace = true
 flume.workspace = true
 parking_lot.workspace = true
-glam.workspace = true
 rustc-hash.workspace = true
 serde_json.workspace = true
 smallvec.workspace = true
@@ -39,12 +44,9 @@ stencil-thread.workspace = true
 stencil-trace.workspace = true
 stencil-ui = { workspace = true, features = ["inspect"] }
 stencil-window.workspace = true
-stencil-webview.workspace = true
+stencil-webview = { workspace = true, optional = true }
 tracing.workspace = true
-
-# The Console's Luau VM (mlua has no wasm32-unknown-unknown backend; the crate
-# is empty there).
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The Console's Luau VM (mlua has no wasm32-unknown-unknown backend).
 mlua = { workspace = true, optional = true }
 
 [dev-dependencies]

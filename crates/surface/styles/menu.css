@@ -1,6 +1,6 @@
 /* Menus (kinds/menu.rs): the `menu` kind (a button opening a dropdown) and the popover other
-   kinds open from their own anchors (`.sf-menu-pop`). The look is kit's `.pop`/`.mi` (theme
-   shell.css): a frosted 12px sheet, 8px row pills, a lead column for icons and marks, mono
+   kinds open from their own anchors (`.sf-menu-pop`). The look is kit's `.pop`/`.mi` (kit's
+   base.css): a frosted 12px sheet, 8px row pills, a lead column for icons and marks, mono
    keys at the right. `dense` rows are 24px; a row with a `detail` is a rich two-line row. */
 
 /* ---------- the node: its trigger, and the box its popover hangs from */

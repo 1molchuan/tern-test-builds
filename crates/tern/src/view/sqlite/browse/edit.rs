@@ -30,7 +30,7 @@ use stencil_kit::{
 };
 use stencil_ui::{DragData, EventKind, Key, NodeId, Ui, ui};
 
-use super::{Asked, Tab, clipboard, model::RowCount, tab, with_current};
+use super::{Tab, clipboard, model::RowCount, tab, with_current};
 use crate::view::Tern;
 
 /// What the open inline editor lists under it.
@@ -816,7 +816,7 @@ pub fn paste(app: &mut Tern, id: u64, data: stencil_window::ClipboardData) -> bo
 		return true;
 	};
 	if plan.mismatch {
-		let dialog = app.system.message_box(stencil_system::MessageBox {
+		let message = stencil_system::MessageBox {
 			kind:     stencil_system::MessageKind::Question,
 			title:    Some(String::from("Paste anyway?")),
 			message:  String::from("The clipboard holds more cells than the range selected."),
@@ -825,8 +825,8 @@ pub fn paste(app: &mut Tern, id: u64, data: stencil_window::ClipboardData) -> bo
 			default:  0,
 			cancel:   Some(1),
 			checkbox: None,
-		});
-		super::super::track(app, dialog, id, super::super::AreaAsk::Browse(Asked::Paste(plan)));
+		};
+		super::ask(app, message, move |app| write_plan(app, id, plan));
 		return true;
 	}
 	write_plan(app, id, plan);

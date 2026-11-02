@@ -963,7 +963,7 @@ pub fn ask_restart(app: &mut Tern, id: u64, after: After) {
 		After::Clear => ("Restart the kernel and clear every output?", "Restart"),
 		After::RunAll => ("Restart the kernel and run every cell?", "Restart"),
 	};
-	let dialog = app.system.message_box(MessageBox {
+	let dialog = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Restart kernel")),
 		message:  message.to_owned(),
@@ -972,8 +972,8 @@ pub fn ask_restart(app: &mut Tern, id: u64, after: After) {
 		default:  0,
 		cancel:   Some(1),
 		checkbox: Some((String::from("Don't ask again"), false)),
-	});
-	app.notebooks.asks.push((dialog, Ask::Restart(id, after)));
+	};
+	io::ask_message(app, dialog, Ask::Restart(id, after));
 }
 
 /// Restarts block `id`'s kernel at once, then `after`.

@@ -3,10 +3,12 @@
 //! and dissolve.
 use std::sync::Arc;
 
-use glam::{Mat4, Vec3};
 use stencil_color::{Rgba, Rgba8};
 use stencil_effects::gpu;
-use stencil_ui::gfx::*;
+use stencil_ui::gfx::{
+	glam::{Mat4, Vec3},
+	*,
+};
 
 struct Blocks;
 impl GlyphSource for Blocks {

@@ -11,8 +11,13 @@
 
 pub mod view;
 
-use glam::{Mat4, Vec3};
-use stencil_ui::{Document, gfx};
+use stencil_ui::{
+	Document,
+	gfx::{
+		self,
+		glam::{Mat4, Vec3, Vec4},
+	},
+};
 
 use crate::{agent::Cx, link::Tab};
 
@@ -217,7 +222,7 @@ fn map_rect(m: &Mat4, r: &gfx::Rect) -> [f32; 4] {
 	let mut lo = [f32::INFINITY; 2];
 	let mut hi = [f32::NEG_INFINITY; 2];
 	for (x, y) in [(r.x, r.y), (r.right(), r.y), (r.right(), r.bottom()), (r.x, r.bottom())] {
-		let p = *m * glam::Vec4::new(x, y, 0.0, 1.0);
+		let p = *m * Vec4::new(x, y, 0.0, 1.0);
 		if p.w <= 1e-6 {
 			continue;
 		}
@@ -291,8 +296,10 @@ fn short(debug: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-	use glam::{Mat4, Vec3};
-	use stencil_ui::gfx::Rect;
+	use stencil_ui::gfx::{
+		Rect,
+		glam::{Mat4, Vec3},
+	};
 
 	use super::{css_transform, map_rect, variant};
 

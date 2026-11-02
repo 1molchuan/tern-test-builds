@@ -6,7 +6,7 @@ use std::sync::Arc;
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
 	Filter, FilterDesc, FilterKind, GlyphImage, GlyphKey, GlyphSource, Gpu, Image, Layer, Paint,
-	PaintDesc, Radii, Rect, Renderer, Scene, filter_margin,
+	PaintDesc, Radii, Rect, Renderer, Scene, filter_margin, register_filter, register_paint,
 };
 
 struct NoGlyphs;
@@ -132,6 +132,43 @@ fn paint_main(pr: Prim, p: vec2f, fp: vec2f) -> vec4f {
 	return select(data[pr.paint + 3u], data[pr.paint + 2u], p.x - origin.x < split);
 }
 ";
+
+#[test]
+fn kinds_registered_after_a_renderer_drew_draw_at_its_next_frame() {
+	let gpu = Gpu::new().expect("Metal device");
+	let mut renderer = Renderer::new(&gpu);
+	let plain = render(&mut renderer, &gpu, &scene(None));
+	let kind = register_filter(FilterDesc {
+		label:   "test late invert",
+		wgsl:    INVERT.into(),
+		margin:  first_param,
+		passes:  1,
+		spatial: None,
+	});
+	let custom = Filter::Custom { kind, params: Vec::new().into(), aux: None, shape: None };
+	let filtered = render(&mut renderer, &gpu, &scene(Some(vec![custom])));
+	let Rgba8([r, g, b, a]) = plain.pixel(6, 6);
+	assert!(a > 0, "the scene drew there");
+	let (got, want) = (filtered.pixel(6, 6), Rgba8([255 - r, 255 - g, 255 - b, a]));
+	assert!(close(got, want), "inverted: {got:?}, want {want:?}");
+
+	let kind =
+		register_paint(PaintDesc { label: "test late split", wgsl: SPLIT.into(), encode: None });
+	let data: Arc<[f32]> =
+		Arc::from([10.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.5, 0.5].as_slice());
+	let mut scene = Scene::new();
+	scene.fill(Rect::new(4.0, 4.0, 20.0, 8.0), Radii::ZERO, &Paint::Custom {
+		kind,
+		data,
+		tile: None,
+		offset: [0.0; 2],
+	});
+	let img = render(&mut renderer, &gpu, &scene);
+	for (x, want) in [(5, Rgba8([255, 0, 0, 255])), (23, Rgba8([0, 0, 255, 128]))] {
+		let got = img.pixel(x, 8);
+		assert!(close(got, want), "at {x},8: {got:?}, want {want:?}");
+	}
+}
 
 #[test]
 fn a_registered_paint_kind_draws_its_shader_with_its_data() {

@@ -481,25 +481,25 @@ mod tests {
 	fn entries_name_the_themed_icon_and_window_class() {
 		static ICON: crate::AppIcon = crate::AppIcon { png: &[], icns: &[], ico: &[] };
 		let mut app = AppIdentity {
-			id:     String::from("so.stencil.tern"),
-			name:   String::from("Tern"),
+			id:     String::from("com.example.app"),
+			name:   String::from("Example"),
 			icon:   Some(&ICON),
 			bundle: crate::BundleConfig::DEFAULT,
 		};
 		assert_eq!(
-			desktop_entry(&app, "\"/bin/tern\" --open-url %u", "x-scheme-handler/tern;", true),
+			desktop_entry(&app, "\"/bin/example\" --open-url %u", "x-scheme-handler/example;", true),
 			concat!(
-				"[Desktop Entry]\nType=Application\nName=Tern\n",
-				"Exec=\"/bin/tern\" --open-url %u\nMimeType=x-scheme-handler/tern;\n",
-				"Icon=so.stencil.tern\nStartupWMClass=so.stencil.tern\n",
+				"[Desktop Entry]\nType=Application\nName=Example\n",
+				"Exec=\"/bin/example\" --open-url %u\nMimeType=x-scheme-handler/example;\n",
+				"Icon=com.example.app\nStartupWMClass=com.example.app\n",
 				"NoDisplay=true\nTerminal=false\n",
 			)
 		);
 		app.icon = None;
-		let entry = desktop_entry(&app, "\"/bin/tern\" --open-file %f", "text/plain;", false);
+		let entry = desktop_entry(&app, "\"/bin/example\" --open-file %f", "text/plain;", false);
 		assert!(!entry.contains("Icon="), "{entry}");
 		assert!(!entry.contains("NoDisplay"), "{entry}");
-		assert!(entry.contains("\nStartupWMClass=so.stencil.tern\n"), "{entry}");
+		assert!(entry.contains("\nStartupWMClass=com.example.app\n"), "{entry}");
 	}
 
 	#[test]
@@ -512,8 +512,8 @@ mod tests {
 			..crate::BundleConfig::DEFAULT
 		};
 		let mut app = AppIdentity {
-			id:     String::from("so.stencil.tern"),
-			name:   String::from("Tern"),
+			id:     String::from("com.example.app"),
+			name:   String::from("Example"),
 			icon:   None,
 			bundle: terminal,
 		};
@@ -531,7 +531,7 @@ mod tests {
 		};
 		let data = Path::new("/home/me/.local/share");
 		let layout = |app: &AppIdentity, associations: &Associations, folders: bool| {
-			files(app, associations, "/opt/tern/tern", folders, data)
+			files(app, associations, "/opt/example/example", folders, data)
 		};
 		let text = |files: &[(PathBuf, String)], name: &str| {
 			files
@@ -542,31 +542,31 @@ mod tests {
 		let terminal = layout(&app, &associations, true);
 		assert_eq!(terminal.len(), 3, "launcher, file entry, XFCE helper");
 		// KDE runs a terminal's Exec as a shell line: no field codes in it.
-		let launcher = text(&terminal, "applications/so.stencil.tern.desktop");
-		assert!(launcher.contains("\nExec=\"/opt/tern/tern\"\n"), "{launcher}");
+		let launcher = text(&terminal, "applications/com.example.app.desktop");
+		assert!(launcher.contains("\nExec=\"/opt/example/example\"\n"), "{launcher}");
 		assert!(launcher.contains("\nCategories=System;TerminalEmulator;\n"), "{launcher}");
 		assert!(!launcher.contains("MimeType") && !launcher.contains("NoDisplay"), "{launcher}");
-		let open = text(&terminal, "applications/so.stencil.tern.open.desktop");
-		assert!(open.contains("\nExec=\"/opt/tern/tern\" --open-file %f\n"), "{open}");
+		let open = text(&terminal, "applications/com.example.app.open.desktop");
+		assert!(open.contains("\nExec=\"/opt/example/example\" --open-file %f\n"), "{open}");
 		assert!(open.contains("\nMimeType=text/markdown;inode/directory;\n"), "{open}");
 		assert!(open.contains("\nNoDisplay=true\n"), "{open}");
-		let helper = text(&terminal, "xfce4/helpers/so.stencil.tern.desktop");
+		let helper = text(&terminal, "xfce4/helpers/com.example.app.desktop");
 		let lines: Vec<&str> = helper.lines().collect();
 		assert!(lines.contains(&"X-XFCE-Category=TerminalEmulator"), "{helper}");
-		assert!(lines.contains(&"X-XFCE-Commands='/opt/tern/tern';"), "{helper}");
+		assert!(lines.contains(&"X-XFCE-Commands='/opt/example/example';"), "{helper}");
 		assert!(
-			lines.contains(&"X-XFCE-CommandsWithParameter='/opt/tern/tern' -e \"%s\";"),
+			lines.contains(&"X-XFCE-CommandsWithParameter='/opt/example/example' -e \"%s\";"),
 			"{helper}"
 		);
 		// Without folders' default, folders stay out of the file entry.
-		let open = text(&layout(&app, &associations, false), "so.stencil.tern.open.desktop");
+		let open = text(&layout(&app, &associations, false), "com.example.app.open.desktop");
 		assert!(open.contains("\nMimeType=text/markdown;\n"), "{open}");
 		// Any other app's launcher opens its files itself, declaring its own
 		// categories.
 		app.bundle.desktop = crate::DesktopEntry { categories: &["Office"], command_flag: None };
 		let plain = layout(&app, &associations, true);
 		assert_eq!(plain.len(), 1);
-		let launcher = text(&plain, "applications/so.stencil.tern.desktop");
+		let launcher = text(&plain, "applications/com.example.app.desktop");
 		assert!(launcher.contains("--open-file %f\nMimeType=text/markdown;inode/directory;\n"));
 		assert!(launcher.contains("\nCategories=Office;\n"), "{launcher}");
 		assert!(!launcher.contains("TerminalEmulator"), "{launcher}");

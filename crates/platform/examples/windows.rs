@@ -180,7 +180,7 @@ mod mac {
 			);
 			if let Role::Card { popup } = &mut self.role {
 				let options = WindowOptions {
-					title: String::from("Reel popup"),
+					title: String::from("Example popup"),
 					size: POPUP,
 					min_size: POPUP,
 					chrome: Chrome::None,
@@ -286,7 +286,7 @@ mod mac {
 		};
 		let gpu = Rc::new(Gpu::new().expect("gpu"));
 		let options = WindowOptions {
-			title: String::from("Reel"),
+			title: String::from("Example"),
 			size: CARD,
 			min_size: CARD,
 			chrome: Chrome::None,

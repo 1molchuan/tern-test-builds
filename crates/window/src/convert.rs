@@ -61,8 +61,8 @@ fn text_field(doc: &Document, node: NodeId) -> platform::TextField {
 	platform::TextField {
 		id: a11y::node_id(node).0,
 		frame: doc.rect_now(node),
-		text: input.value.clone(),
-		selection: (input.anchor, input.caret),
+		text: input.value().to_owned(),
+		selection: (input.anchor(), input.caret()),
 		lines,
 	}
 }
@@ -203,7 +203,6 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 		| Event::CloseRequested
 		| Event::Menu(_)
 		| Event::MenuClosed
-		| Event::TrayClick
 		| Event::AccessibilityActive(_)
 		| Event::AccessibilityAction(_)
 		| Event::Dialog { .. }
@@ -214,7 +213,6 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 		| Event::Power(_)
 		| Event::AccentColor(_)
 		| Event::DisplaysChanged
-		| Event::ShareFinished(_)
 		| Event::FindTextFields { .. }
 		| Event::FocusTextField { .. } => return None,
 		_ => return None,

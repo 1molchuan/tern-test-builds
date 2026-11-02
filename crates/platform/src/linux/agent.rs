@@ -113,15 +113,15 @@ mod tests {
 	#[test]
 	fn entries_quote_the_executable_and_arguments() {
 		assert_eq!(
-			entry("Tern", "/opt/my app/tern", &["daemon", "--login"]),
-			"[Desktop Entry]\nType=Application\nName=Tern\nExec=\"/opt/my app/tern\" \"daemon\" \
-			 \"--login\"\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n"
+			entry("Example", "/opt/my app/example", &["daemon", "--login"]),
+			"[Desktop Entry]\nType=Application\nName=Example\nExec=\"/opt/my app/example\" \
+			 \"daemon\" \"--login\"\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n"
 		);
 	}
 
 	#[test]
 	fn entries_turned_off_by_desktop_settings() {
-		let on = entry("Tern", "/bin/tern", &[]);
+		let on = entry("Example", "/bin/example", &[]);
 		assert!(!turned_off(&on));
 		assert!(turned_off(&format!("{on}Hidden=true\n")));
 		assert!(turned_off(&on.replace("enabled=true", "enabled=false")));

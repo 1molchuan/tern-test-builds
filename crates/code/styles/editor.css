@@ -2,7 +2,7 @@
    (.ed-text) draws rows, gutter, selections and carets, reading its colors
    from these properties at paint time; the overlay scrollbar (.ed-sbar) is
    painted too, CSS only fades and widens its track. The text uses the host's
-   code font when it names one (--code-font: Tern's Code font), else the
+   code font when it names one (--code-font: the app's code font), else the
    terminal's face, and the terminal's surface (--tv-font, --tv-bg/--tv-fg)
    so terminals and files read as one surface, falling back to the kit's
    mono and ink in hosts without terminals; the size comes from the view

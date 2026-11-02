@@ -721,7 +721,7 @@ pub fn folds(doc: &Document, node: NodeId, n: &Node, look: &Look) -> bool {
 		&& node != doc.root()
 		&& node != doc.body()
 		&& doc.children(node).is_empty()
-		&& n.painter.is_none()
+		&& n.painted.is_none()
 		&& n.layout.inline.is_none()
 		&& n.layout.anonymous.is_empty()
 		&& n.layout.symbol.is_none()

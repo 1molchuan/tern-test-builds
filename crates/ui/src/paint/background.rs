@@ -398,7 +398,7 @@ fn paint_layer(
 	}
 	let (area, _) = g.area(keyword_at(style, Property::BackgroundOrigin, i, Keyword::PaddingBox));
 	if let Image::Url(url) = image {
-		let Some(image) = e.urls.get(url, e.gpu, e.renderer, e.frame) else {
+		let Some(image) = e.urls.get(url, node, e.gpu, e.renderer, e.frame) else {
 			return;
 		};
 		let Some(tile) = tile_layout(style, i, &area, Some(image.size())) else {
@@ -497,6 +497,7 @@ fn paint_source(
 		gpu: e.gpu,
 		renderer: &mut *e.renderer,
 		masks: &mut *e.masks,
+		retained: &mut *e.retained,
 		frame: e.frame,
 		animate: &animate,
 		wake: &wake,

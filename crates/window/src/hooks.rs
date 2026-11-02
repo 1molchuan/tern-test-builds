@@ -160,7 +160,7 @@ impl<D: Doc> Driver for WindowDriver<'_, D> {
 
 	fn click(&mut self, node: NodeId) -> bool {
 		self.host.request_frame();
-		Ui::click(&mut self.window.doc, D::ui, node)
+		Ui::click(&mut self.window.doc, node)
 	}
 
 	fn state(&mut self) -> Json {

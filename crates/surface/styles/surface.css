@@ -1372,7 +1372,7 @@ mark.sf-mark {
    markdown fences, md* the prose (headings, quotes and bullets in
    content.css); categories an omp theme has no token for take the nearest
    one it has (tags as keywords, properties as variables, escapes as
-   operators). Unset, each falls back to the kit's highlight.css color. */
+   operators). Unset, each falls back to stencil-highlight's highlight.css color. */
 .sf-region .tk-comment {
 	color: var(--omp-syntaxComment, var(--tk-comment));
 }

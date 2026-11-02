@@ -208,7 +208,7 @@ mod tests {
 		assert_eq!(of("s.css"), Comments { line: None, block: Some(("/*", "*/")) });
 		assert_eq!(of("i.html").block, Some(("<!--", "-->")));
 		assert_eq!(comments(&Grammar::Name(String::from("lua"))).line, Some("--"));
-		assert_eq!(of("tern.d.luau").line, Some("--"));
+		assert_eq!(of("example.d.luau").line, Some("--"));
 		assert_eq!(of("boot.asm").line, Some(";"));
 		assert_eq!(of("a.ll").line, Some(";"));
 		assert_eq!(of("arch/x86/kernel/head_64.S").line, Some("#"));

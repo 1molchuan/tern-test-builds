@@ -301,7 +301,7 @@ plugin's directory (the one holding `plugin.toml`, whatever file of `styles`
 the rule is in), such as `url(icons/ts.svg)` or `url('./icons/ts.svg')`.
 Tern resolves it when it installs the sheet, in manifest `styles` and
 `tern.css` sheets alike, and loads it once per image however many rules and
-rows use it.
+rows use it, off the UI thread: the rows paint it once it has loaded.
 
 - `background-image` paints SVG, PNG, JPEG, GIF, WebP, BMP, ICO and TIFF
   files (an animation's first frame), up to 4096 px a side. An SVG is

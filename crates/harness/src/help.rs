@@ -432,7 +432,7 @@ mod tests {
 	#[test]
 	fn tables_wrap_within_the_width_and_put_a_wide_commands_description_below_it() {
 		let long = "word ".repeat(40);
-		let wide = "tern a command far wider than the column it would sit in";
+		let wide = "app a command far wider than the column it would sit in";
 		let alternatives = format!("pip {}", "choice|".repeat(30));
 		let mut w = Writer { out: String::new(), color: false };
 		w.table(&[("short", &long), (&alternatives, "alternatives"), (wide, "below")], Ink::Grammar);
@@ -507,9 +507,9 @@ mod tests {
 	#[test]
 	fn styles_paint_the_grammar_without_moving_anything() {
 		let rows: &[(&str, &str)] = &[
-			("tern shot [SCENARIO...] [--out DIR] \"<name>\" a|b", "see `perf mark` here"),
+			("app shot [SCENARIO...] [--out DIR] \"<name>\" a|b", "see `perf mark` here"),
 			(
-				"tern ls|inspect|new|split|run|move|pip|dock|rename|focus|close|kill|wait|keep-open|send|\
+				"app ls|inspect|new|split|run|move|pip|dock|rename|focus|close|kill|wait|keep-open|send|\
 				 capture",
 				"long",
 			),
@@ -522,7 +522,7 @@ mod tests {
 		let styled = table(true, Ink::Grammar);
 		assert_eq!(plain(&styled), table(false, Ink::Grammar));
 		for part in [
-			"\x1b[1mtern\x1b[0m \x1b[1mshot\x1b[0m \
+			"\x1b[1mapp\x1b[0m \x1b[1mshot\x1b[0m \
 			 \x1b[2m[\x1b[0m\x1b[36mSCENARIO\x1b[0m\x1b[2m...]\x1b[0m",
 			"\x1b[33m--out\x1b[0m",
 			"\x1b[2m\"\x1b[0m\x1b[36m<name>\x1b[0m\x1b[2m\"\x1b[0m",
@@ -531,10 +531,10 @@ mod tests {
 			assert!(styled.contains(part), "{part:?} in {styled:?}");
 		}
 		let mut w = Writer { out: String::new(), color: true };
-		w.table(&[("TERN_X=ORIGIN|none", "x")], Ink::Env);
+		w.table(&[("APP_X=ORIGIN|none", "x")], Ink::Env);
 		assert!(
 			w.out
-				.starts_with("  \x1b[1mTERN_X\x1b[0m\x1b[2m=\x1b[0m\x1b[36mORIGIN\x1b[0m"),
+				.starts_with("  \x1b[1mAPP_X\x1b[0m\x1b[2m=\x1b[0m\x1b[36mORIGIN\x1b[0m"),
 			"{:?}",
 			w.out
 		);

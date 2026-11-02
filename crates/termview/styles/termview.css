@@ -80,14 +80,6 @@
 	position: absolute;
 	inset: 0;
 }
-.tv-probe {
-	position: absolute;
-	left: 0;
-	top: 0;
-	visibility: hidden;
-	white-space: pre;
-	pointer-events: none;
-}
 /* a mirror of the cells (Grid::mirror): live thumbnails, inset by the grid's padding */
 .tv-mirror {
 	position: absolute;

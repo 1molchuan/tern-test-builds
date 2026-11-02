@@ -364,9 +364,10 @@
 	}
 }
 
-/* ---------- FPS meter (view/fps.rs): a small pill in the bottom-right
-   corner over everything, never in the pointer's way */
-.tn-fps {
+/* ---------- FPS meter (stencil_devtools::fps, palette: Debug: Show FPS): a
+   small pill in the bottom-right corner over everything, never in the
+   pointer's way; every property of the devtools' own look is set here */
+[data-devtools="fps"] {
 	position: fixed;
 	right: 12px;
 	bottom: 12px;
@@ -384,8 +385,8 @@
 	white-space: nowrap;
 	background: var(--pop-bg);
 	box-shadow: 0 0 0 1px var(--l2);
-	&[hidden] {
-		display: none;
+	> span {
+		letter-spacing: 0;
 	}
 }
 

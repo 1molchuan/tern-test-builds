@@ -104,7 +104,7 @@ impl<D: crate::Doc> Served for D {
 	}
 
 	fn native_event(&mut self, node: NodeId, payload: Rc<dyn Any>) -> bool {
-		Ui::native_event(self, D::ui, node, payload)
+		Ui::native_event(self, node, payload)
 	}
 }
 

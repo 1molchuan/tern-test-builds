@@ -57,10 +57,10 @@ fn main() {
 	}
 	for zoom in zooms {
 		let camera = Camera { origin: center - DVec2::new(720.0, 450.0) / zoom, zoom };
-		h.state.borrow_mut().camera = camera;
+		h.state().camera = camera;
 		let first = std::time::Instant::now();
 		let t = h.frame(16.0);
-		let built = h.state.borrow().renderer.stats();
+		let built = h.state().renderer.stats();
 		println!(
 			"\nzoom {zoom:.3}: first frame {:.1} ms wall (build {:.1}, plan {:.1}), {} tiles, {} \
 			 shape draws, {} entries built",
@@ -76,13 +76,13 @@ fn main() {
 		}
 		run(&mut h, "idle", |_, _| {});
 		run(&mut h, "pan", |h, i| {
-			let s = &mut *h.state.borrow_mut();
+			let s = &mut *h.state();
 			let step = if (i / 45) % 2 == 0 { 1.0 } else { -1.0 };
 			s.camera.origin += DVec2::new(7.3, 3.1) * step / s.camera.zoom;
 		});
-		h.state.borrow_mut().camera = camera;
+		h.state().camera = camera;
 		run(&mut h, "zoom", |h, i| {
-			let s = &mut *h.state.borrow_mut();
+			let s = &mut *h.state();
 			s.moving = true;
 			let k = if i < FRAMES / 2 { 1.012 } else { 1.0 / 1.012 };
 			s.camera = s
@@ -90,14 +90,14 @@ fn main() {
 				.zoomed_about(DVec2::new(720.0, 450.0), s.camera.zoom * k);
 		});
 		{
-			let s = &mut *h.state.borrow_mut();
+			let s = &mut *h.state();
 			s.moving = false;
 			s.camera = camera;
 		}
 		h.frame(200.0);
 		let dragged = pick(&h, camera);
 		run(&mut h, "drag", |h, i| {
-			let s = &mut *h.state.borrow_mut();
+			let s = &mut *h.state();
 			let Some(mut shape) = dragged.and_then(|id| s.doc.shape(id).cloned()) else {
 				return;
 			};
@@ -109,7 +109,7 @@ fn main() {
 		let mut rng = Rng::new(99);
 		let mut seed = 1000;
 		run(&mut h, "commit", |h, _| {
-			let s = &mut *h.state.borrow_mut();
+			let s = &mut *h.state();
 			seed += 1;
 			let at = s
 				.camera
@@ -132,7 +132,7 @@ fn main() {
 
 /// The labelled box nearest the view's center.
 fn pick(h: &Harness, camera: Camera) -> Option<stencil_canvas::model::Id> {
-	let s = h.state.borrow();
+	let s = h.state();
 	let mut ids = Vec::new();
 	let c = camera.to_page(DVec2::new(720.0, 450.0));
 	let r = 600.0 / camera.zoom;
@@ -156,7 +156,7 @@ fn run(h: &mut Harness, name: &str, mut step: impl FnMut(&mut Harness, usize)) {
 		step(h, i);
 		times.push(h.frame(16.0));
 	}
-	let stats = h.state.borrow().renderer.stats();
+	let stats = h.state().renderer.stats();
 	let pct = |f: &dyn Fn(&Timing) -> f64, q: f64| {
 		let mut v: Vec<f64> = times.iter().map(f).collect();
 		v.sort_by(f64::total_cmp);

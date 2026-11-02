@@ -13,6 +13,7 @@
 //! It also holds the window controls an app draws where the window shows no
 //! system ones ([`controls`]: traffic lights, or minimize, maximize and close).
 
+pub mod controls;
 mod drawn_menu;
 
 use stencil_kit::TooltipLayer;

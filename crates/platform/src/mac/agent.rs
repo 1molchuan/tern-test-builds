@@ -182,13 +182,13 @@ mod tests {
 
 	#[test]
 	fn a_running_jobs_pid_is_read_and_a_stopped_one_has_none() {
-		let running = "gui/501/so.stencil.tern.daemon = {\n\tactive count = 1\n\tpath = \
-		               /Applications/Tern.app/Contents/Library/LaunchAgents/so.stencil.tern.daemon.\
-		               plist\n\tstate = running\n\n\tprogram = \
-		               /Applications/Tern.app/Contents/MacOS/tern\n\tpid = 4242\n\timmediate reason \
-		               = speculative\n}\n";
+		let running = "gui/501/com.example.app.daemon = {\n\tactive count = 1\n\tpath = \
+		               /Applications/Example.app/Contents/Library/LaunchAgents/com.example.app.\
+		               daemon.plist\n\tstate = running\n\n\tprogram = \
+		               /Applications/Example.app/Contents/MacOS/example\n\tpid = 4242\n\timmediate \
+		               reason = speculative\n}\n";
 		assert_eq!(job_pid(running), Some(4242));
-		let stopped = "gui/501/so.stencil.tern.daemon = {\n\tactive count = 0\n\tstate = not \
+		let stopped = "gui/501/com.example.app.daemon = {\n\tactive count = 0\n\tstate = not \
 		               running\n\tlast exit code = 0\n}\n";
 		assert_eq!(job_pid(stopped), None);
 	}

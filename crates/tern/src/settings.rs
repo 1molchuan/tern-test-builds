@@ -1837,10 +1837,11 @@ impl Settings {
 	/// How the window draws and presents (the Rendering settings).
 	pub fn render_options(&self) -> RenderOptions {
 		RenderOptions {
-			antialias:     self.antialias,
-			msaa:          self.msaa.samples(),
-			vsync:         self.sync_to_display,
+			antialias: self.antialias,
+			msaa: self.msaa.samples(),
+			vsync: self.sync_to_display,
 			frame_latency: u32::from(self.frames_queued),
+			..RenderOptions::default()
 		}
 	}
 

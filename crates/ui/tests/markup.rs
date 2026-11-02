@@ -107,8 +107,8 @@ fn footer_and_kbd_tags_with_ua_styles_and_text_transform() {
 	let body = ui.body();
 	let r = ui!(&mut ui, body =>
 		<footer ref=foot>
-			<span ref=up class="up">"reel straße"<kbd ref=key>"j"</kbd></span>
-			<div><span ref=plain>"REEL STRASSE"<kbd>"J"</kbd></span></div>
+			<span ref=up class="up">"real straße"<kbd ref=key>"j"</kbd></span>
+			<div><span ref=plain>"REAL STRASSE"<kbd>"J"</kbd></span></div>
 		</footer>
 	);
 	ui.update(0.0);
@@ -128,7 +128,7 @@ fn footer_and_kbd_tags_with_ua_styles_and_text_transform() {
 	));
 	// The DOM keeps the source text; layout shapes the uppercased text (the
 	// transform inherits into the kbd).
-	assert_eq!(ui.text_content(r.up), "reel straßej");
+	assert_eq!(ui.text_content(r.up), "real straßej");
 	let (up, plain) = (ui.rect(r.up), ui.rect(r.plain));
 	assert!((up.w - plain.w).abs() < 0.01, "{} vs {}", up.w, plain.w);
 }

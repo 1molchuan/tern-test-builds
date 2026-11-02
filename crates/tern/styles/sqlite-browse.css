@@ -248,14 +248,14 @@
      cell kind; per-cell format fonts stay inline over it. */
 	.gr-c,
 	.gr-c.num,
-	.gr-c.blob,
+	.gr-c.binary,
 	.gr-ed {
 		font-size: var(--sq-cell-size);
 	}
 }
 .sq-own-font .gr-c,
 .sq-own-font .gr-c.num,
-.sq-own-font .gr-c.blob,
+.sq-own-font .gr-c.binary,
 .sq-own-font .gr-ed {
 	font-family: var(--sq-cell-font);
 }
