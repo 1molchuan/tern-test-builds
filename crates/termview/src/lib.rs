@@ -628,7 +628,8 @@ pub struct Grid {
 	/// draws wider than its cell, shrunk as the cells shrink it
 	/// ([`paint::cell_fit`]); `None` keeps the grid's.
 	cursor_font:   Option<f32>,
-	/// `.tv-fx`: the cursor's trails and pulses, under the cursor.
+	/// `.tv-fx`: the cursor's trails and pulses, under the cursor
+	/// ([`Effects`]).
 	fx:            NodeId,
 	/// What `.tv-fx` draws this frame.
 	fx_shapes:     Rc<RefCell<Vec<caret::Shape>>>,
@@ -636,7 +637,7 @@ pub struct Grid {
 	/// between.
 	travel:        caret::Motion,
 	/// `.tv-fx.top`: the composer caret's trails, pulses and glide, over the
-	/// dock.
+	/// dock ([`Effects`]).
 	fx_top:        NodeId,
 	/// What `.tv-fx.top` draws this frame.
 	top_shapes:    Rc<RefCell<Vec<caret::Shape>>>,
@@ -4733,7 +4734,7 @@ mod tests {
 	#[test]
 	fn minimap_and_thumb_reset_when_overflow_ends_or_alt_screen_starts() {
 		for alternate in [false, true] {
-			stencil_effects::install();
+			<stencil_effects::Effects as stencil_ui::Plugin>::register();
 			let mut ui = Ui::<BarApp>::new();
 			ui.add_compiled(&SHEET);
 			ui.set_viewport(800.0, 600.0, 1.0);
@@ -4801,7 +4802,7 @@ mod tests {
 
 	#[test]
 	fn a_bar_stays_live_through_its_command_and_the_next_prompt_supersedes_it_in_one_draw() {
-		stencil_effects::install();
+		<stencil_effects::Effects as stencil_ui::Plugin>::register();
 		let mut ui = Ui::<BarApp>::new();
 		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
@@ -4894,7 +4895,7 @@ mod tests {
 
 	#[test]
 	fn a_shaped_bar_draws_its_blocks_as_shapes_without_powerline_glyphs() {
-		stencil_effects::install();
+		<stencil_effects::Effects as stencil_ui::Plugin>::register();
 		let mut ui = Ui::<BarApp>::new();
 		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
@@ -4941,7 +4942,7 @@ mod tests {
 
 	#[test]
 	fn prompt_jumps_move_a_smooth_view_to_the_marks_and_hold_there() {
-		stencil_effects::install();
+		<stencil_effects::Effects as stencil_ui::Plugin>::register();
 		let mut ui = Ui::<BarApp>::new();
 		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
@@ -4995,7 +4996,7 @@ mod tests {
 
 	#[test]
 	fn typing_into_a_field_in_the_content_keeps_the_view_where_it_is() {
-		stencil_effects::install();
+		<stencil_effects::Effects as stencil_ui::Plugin>::register();
 		let mut ui = Ui::<BarApp>::new();
 		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
@@ -5047,7 +5048,7 @@ mod tests {
 	#[test]
 	fn pointer_option_picks_the_cells_cursor_and_links_keep_the_hand() {
 		use stencil_ui::css::Keyword;
-		stencil_effects::install();
+		<stencil_effects::Effects as stencil_ui::Plugin>::register();
 		let mut ui = Ui::<BarApp>::new();
 		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
@@ -5074,7 +5075,7 @@ mod tests {
 	#[test]
 	fn mouse_tracking_shows_the_arrow_until_shift_bypasses_it() {
 		use stencil_ui::css::Keyword;
-		stencil_effects::install();
+		<stencil_effects::Effects as stencil_ui::Plugin>::register();
 		let mut ui = Ui::<BarApp>::new();
 		ui.add_compiled(&SHEET);
 		ui.set_viewport(800.0, 600.0, 1.0);
@@ -5173,7 +5174,7 @@ mod tests {
 		/// Twenty 100 px children, read from 1000 px down the block: the
 		/// top of child 10, as the user scrolled there.
 		fn new() -> Self {
-			stencil_effects::install();
+			<stencil_effects::Effects as stencil_ui::Plugin>::register();
 			let mut ui = Ui::<BarApp>::new();
 			ui.add_compiled(&SHEET);
 			ui.set_viewport(800.0, 600.0, 1.0);

@@ -343,6 +343,7 @@ fn options() -> WindowOptions {
 		stencil_system::Integration,
 		stencil_spelling::Spelling
 	],
+	plugins = [stencil_effects::Effects],
 	state = App::state
 )]
 pub fn boot(_args: &[String], mode: Mode) -> Result<App, String> {

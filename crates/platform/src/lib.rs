@@ -407,8 +407,9 @@ pub use share::{ShareData, ShareMenu};
 pub use sound::Sound;
 pub use stencil_geom::{Point, Rect, Size};
 pub use stencil_input::{
-	Blob, Code, Cursor, DragData, DragKinds, DragOps, DropOp, EditCommand, Key, Modifiers,
-	PencilAction, PencilGesture, Pointer, PointerButton, PointerType, ScrollPhase, SwipeDirection,
+	Blob, Clipboard, ClipboardData, Code, Cursor, CursorId, CursorImage, DragData, DragKinds,
+	DragOps, DropOp, EditCommand, Image, Key, Keymap, Modifiers, PencilAction, PencilGesture,
+	Pointer, PointerButton, PointerType, ScrollPhase, SwipeDirection, register_cursor,
 };
 #[cfg(feature = "notifications")]
 pub use system::Notification;

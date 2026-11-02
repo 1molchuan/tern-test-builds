@@ -18,16 +18,16 @@ use stencil_ui::{
 	snapshot::{Snapshot, SnapshotStatus},
 };
 
-/// `-stencil-background-extension`, registered by [`crate::install`].
+/// `-stencil-background-extension`, registered by [`crate::Effects`].
 static PROPERTY: OnceLock<Property> = OnceLock::new();
-/// The mirror extension, registered by [`crate::install`].
+/// The mirror extension, registered by [`crate::Effects`].
 static EXTENSION: OnceLock<ExtensionId> = OnceLock::new();
 
-/// `-stencil-background-extension` (registered by [`crate::install`]).
+/// `-stencil-background-extension` (registered by [`crate::Effects`]).
 pub fn property() -> Property {
 	*PROPERTY
 		.get()
-		.expect("`stencil_effects::install` registers `-stencil-background-extension`")
+		.expect("`stencil_effects::Effects` registers `-stencil-background-extension`")
 }
 
 /// Whether `style` mirrors its first element child across its box.
@@ -46,7 +46,7 @@ pub(crate) fn register() {
 		invalidation: Invalidation::Paint,
 	});
 	if PROPERTY.set(property).is_err() {
-		unreachable!("`install` registers once");
+		unreachable!("`Effects` registers once");
 	}
 	let id = register_extension(ExtensionDesc {
 		name:       "background-extension",
@@ -54,10 +54,11 @@ pub(crate) fn register() {
 		paints:     Some(enabled),
 		transforms: None,
 		prepare:    Some(prepare),
+		finish:     None,
 		create:     |_| -> Box<dyn ElementExtension> { Box::new(Mirrors::default()) },
 	});
 	if EXTENSION.set(id).is_err() {
-		unreachable!("`install` registers once");
+		unreachable!("`Effects` registers once");
 	}
 }
 

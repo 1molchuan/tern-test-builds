@@ -19,7 +19,7 @@ use x11rb::{
 };
 
 use super::Conn;
-use crate::{Cursor, rotate_cursor};
+use crate::{Cursor, CursorId, CursorImage, custom_cursor};
 
 /// The theme and the cursors loaded from it.
 pub struct Cursors {
@@ -27,8 +27,8 @@ pub struct Cursors {
 	handle: Option<Handle>,
 	/// X cursors by shape.
 	loaded: RefCell<HashMap<Cursor, u32>>,
-	/// Rotate cursors by angle and pixel size.
-	rotate: RefCell<HashMap<(u16, u32), u32>>,
+	/// Custom cursors by id, angle and display scale (its bits).
+	custom: RefCell<HashMap<(CursorId, u16, u64), u32>>,
 }
 
 impl Cursors {
@@ -40,20 +40,20 @@ impl Cursors {
 		if handle.is_none() {
 			tracing::debug!("cannot read the cursor theme");
 		}
-		Self { handle, loaded: RefCell::new(HashMap::new()), rotate: RefCell::new(HashMap::new()) }
+		Self { handle, loaded: RefCell::new(HashMap::new()), custom: RefCell::new(HashMap::new()) }
 	}
 
 	/// The X cursor of `cursor` (`0`: the parent's, the default arrow).
 	pub fn get(&self, x: &Conn, cursor: Cursor) -> u32 {
-		if let Cursor::Rotate(degrees) = cursor {
+		if let Cursor::Custom { id, angle } = cursor {
 			let scale = x.scale.get();
-			let side = (f64::from(rotate_cursor::SIZE) * scale).ceil() as u32;
-			if let Some(&drawn) = self.rotate.borrow().get(&(degrees, side)) {
+			let key = (id, angle, scale.to_bits());
+			if let Some(&drawn) = self.custom.borrow().get(&key) {
 				return drawn;
 			}
-			let drawn =
-				rotate(x.xcb, x.root, degrees, scale).unwrap_or_else(|| self.get(x, Cursor::Grab));
-			self.rotate.borrow_mut().insert((degrees, side), drawn);
+			let drawn = custom(x.xcb, x.root, &id.image(), angle, scale)
+				.unwrap_or_else(|| self.get(x, cursor.keyword()));
+			self.custom.borrow_mut().insert(key, drawn);
 			return drawn;
 		}
 		if let Some(&loaded) = self.loaded.borrow().get(&cursor) {
@@ -106,10 +106,18 @@ fn blank(xcb: &XCBConnection, root: u32) -> Option<u32> {
 
 /// The rotate cursor turned `degrees` at `scale` px per point, as an ARGB
 /// RENDER cursor; `None` without RENDER's 32-bit direct format.
-fn rotate(xcb: &XCBConnection, root: u32, degrees: u16, scale: f64) -> Option<u32> {
-	let image = rotate_cursor::image(degrees, scale)?;
+fn custom(
+	xcb: &XCBConnection,
+	root: u32,
+	look: &CursorImage,
+	angle: u16,
+	scale: f64,
+) -> Option<u32> {
+	let image = custom_cursor::image(look, angle, scale)?;
 	let width = u16::try_from(image.width).ok()?;
 	let height = u16::try_from(image.height).ok()?;
+	let (hx, hy) = custom_cursor::hotspot_px(look, image.scale);
+	let (hx, hy) = (u16::try_from(hx).ok()?, u16::try_from(hy).ok()?);
 	let formats = xcb.render_query_pict_formats().ok()?.reply().ok()?;
 	let format = formats
 		.formats
@@ -143,9 +151,7 @@ fn rotate(xcb: &XCBConnection, root: u32, degrees: u16, scale: f64) -> Option<u3
 	xcb.render_create_picture(picture, pixmap, format, &CreatePictureAux::new())
 		.ok()?;
 	let cursor = xcb.generate_id().ok()?;
-	let hotspot = (f64::from(rotate_cursor::HOTSPOT) * image.scale).round() as u16;
-	xcb.render_create_cursor(cursor, picture, hotspot, hotspot)
-		.ok()?;
+	xcb.render_create_cursor(cursor, picture, hx, hy).ok()?;
 	xcb.render_free_picture(picture).ok()?;
 	xcb.free_gc(gc).ok()?;
 	xcb.free_pixmap(pixmap).ok()?;
@@ -155,18 +161,20 @@ fn rotate(xcb: &XCBConnection, root: u32, degrees: u16, scale: f64) -> Option<u3
 /// The `cursorfont.h` name older themes file `cursor` under.
 const fn legacy(cursor: Cursor) -> &'static str {
 	match cursor {
-		Cursor::Default | Cursor::None | Cursor::ContextMenu | Cursor::Alias | Cursor::Copy => {
-			"left_ptr"
-		},
+		// `get` draws a custom cursor, else loads its fallback.
+		Cursor::Default
+		| Cursor::None
+		| Cursor::ContextMenu
+		| Cursor::Alias
+		| Cursor::Copy
+		| Cursor::Custom { .. } => "left_ptr",
 		Cursor::Help => "question_arrow",
 		Cursor::Pointer => "hand2",
 		Cursor::Progress => "left_ptr_watch",
 		Cursor::Wait => "watch",
 		Cursor::Cell | Cursor::Crosshair => "crosshair",
 		Cursor::Text | Cursor::VerticalText => "xterm",
-		Cursor::Move | Cursor::AllScroll | Cursor::Grab | Cursor::Grabbing | Cursor::Rotate(_) => {
-			"fleur"
-		},
+		Cursor::Move | Cursor::AllScroll | Cursor::Grab | Cursor::Grabbing => "fleur",
 		Cursor::NoDrop | Cursor::NotAllowed => "crossed_circle",
 		Cursor::ColResize | Cursor::EwResize | Cursor::EResize | Cursor::WResize => {
 			"sb_h_double_arrow"

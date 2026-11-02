@@ -1342,8 +1342,7 @@ pub(crate) fn follow_link(
 mod tests {
 	#[test]
 	fn stylesheets_parse() {
-		stencil_effects::install();
-		super::monochrome::register();
+		<super::Tern as stencil_window::App>::register_plugins();
 		for sheet in super::SHEETS.iter().chain(stencil_editor::SHEETS) {
 			let (_, errors) = stencil_ui::css::parse_stylesheet(sheet.css, sheet.name);
 			assert!(errors.is_empty(), "{}: {errors:?}", sheet.name);

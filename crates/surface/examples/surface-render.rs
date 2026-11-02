@@ -21,7 +21,7 @@ use serde_json::{Map, Value, json};
 use stencil_kit::Theme;
 use stencil_surface::{Chat, Env, Hosts, Output, Place, View, view::TAB_WIDTH};
 use stencil_term::{Config, Screen};
-use stencil_ui::{HasUi, NodeId, NodeKind, Tag, Ui, gfx};
+use stencil_ui::{HasUi, NodeId, NodeKind, Plugin, Tag, Ui, gfx};
 
 /// `--help`: the options and the input language.
 const USAGE: &str = r#"surface-render [options] FILE...
@@ -340,7 +340,7 @@ fn draw(
 	let now = 0.0;
 	// A fresh document mints its own glyph and layer keys.
 	gfx.renderer.reset_caches();
-	stencil_effects::install();
+	<stencil_effects::Effects as Plugin>::register();
 	let mut app = App { ui: Ui::new() };
 	let ui = &mut app.ui;
 	stencil_kit::install(ui, &stencil_theme_geist::GEIST);

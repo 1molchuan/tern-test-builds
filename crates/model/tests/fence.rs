@@ -1,4 +1,4 @@
-//! Kit markdown's model fences as [`stencil_model::install`] registers them:
+//! Kit markdown's model fences as [`stencil_model::Models`] registers them:
 //! streamed, decided, shown as code, sized by the lazy layout and taking
 //! the wheel.
 
@@ -169,8 +169,8 @@ fn model_fences_draw_as_they_stream_and_show_an_empty_finish_as_code() {
 	assert_eq!(with_class(&app.ui, root, "code").len(), 1, "the fence is its code block");
 }
 
-/// Without [`stencil_model::install`] for its app type, a view shows model
-/// fences as their code.
+/// Without [`stencil_model::Models`] installed for its app type, a view shows
+/// model fences as their code.
 #[test]
 fn model_fences_of_apps_without_the_renderer_are_code() {
 	/// An app that never installed model fences.

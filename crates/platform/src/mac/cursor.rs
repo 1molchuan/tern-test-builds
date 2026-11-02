@@ -19,7 +19,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSSize};
 
 use super::menu;
-use crate::{Cursor, rotate_cursor};
+use crate::{Cursor, CursorId, custom_cursor};
 
 /// The `NSCursor` for `cursor`.
 pub fn ns_cursor(cursor: Cursor) -> Retained<NSCursor> {
@@ -76,31 +76,35 @@ pub fn ns_cursor(cursor: Cursor) -> Retained<NSCursor> {
 				NSCursor::arrowCursor()
 			}
 		},
-		Cursor::Rotate(degrees) => rotate(degrees),
+		Cursor::Custom { id, angle } => custom(id, angle),
 	}
 }
 
-/// The rotate cursor turned `degrees`, made once per angle per thread (the
-/// open hand if it cannot be drawn).
-fn rotate(degrees: u16) -> Retained<NSCursor> {
+/// Custom cursor `id` turned `angle`, made once per id and angle per thread
+/// (its fallback if it cannot be drawn).
+fn custom(id: CursorId, angle: u16) -> Retained<NSCursor> {
 	thread_local! {
-		static ROTATE: RefCell<HashMap<u16, Retained<NSCursor>>> = RefCell::new(HashMap::new());
+		static CUSTOM: RefCell<HashMap<(CursorId, u16), Retained<NSCursor>>> =
+			RefCell::new(HashMap::new());
 	}
-	ROTATE.with(|cache| {
+	CUSTOM.with(|cache| {
 		cache
 			.borrow_mut()
-			.entry(degrees)
-			.or_insert_with(|| draw_rotate(degrees).unwrap_or_else(NSCursor::openHandCursor))
+			.entry((id, angle))
+			.or_insert_with(|| {
+				draw_custom(id, angle)
+					.unwrap_or_else(|| ns_cursor(Cursor::Custom { id, angle }.keyword()))
+			})
 			.clone()
 	})
 }
 
-/// The rotate cursor turned `degrees`: one image with 2× and 1×
-/// representations (AppKit shows the one the screen under it needs),
-/// hotspot in the middle.
-fn draw_rotate(degrees: u16) -> Option<Retained<NSCursor>> {
-	let image = menu::image(&rotate_cursor::image(degrees, 2.0)?)?;
-	if let Some(one) = rotate_cursor::image(degrees, 1.0)
+/// Custom cursor `id` turned `angle`: one image with 2× and 1×
+/// representations (AppKit shows the one the screen under it needs).
+fn draw_custom(id: CursorId, angle: u16) -> Option<Retained<NSCursor>> {
+	let look = id.image();
+	let image = menu::image(&custom_cursor::image(&look, angle, 2.0)?)?;
+	if let Some(one) = custom_cursor::image(&look, angle, 1.0)
 		.as_ref()
 		.and_then(menu::image)
 	{
@@ -108,8 +112,9 @@ fn draw_rotate(degrees: u16) -> Option<Retained<NSCursor>> {
 			image.addRepresentation(&rep);
 		}
 	}
-	let hotspot = f64::from(rotate_cursor::HOTSPOT);
-	Some(NSCursor::initWithImage_hotSpot(NSCursor::alloc(), &image, NSPoint::new(hotspot, hotspot)))
+	let (x, y) = look.hotspot;
+	let hotspot = NSPoint::new(f64::from(x), f64::from(y));
+	Some(NSCursor::initWithImage_hotSpot(NSCursor::alloc(), &image, hotspot))
 }
 
 /// Whether `NSCursor` answers class method `sel` (macOS 15 cursors).

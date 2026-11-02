@@ -147,7 +147,7 @@ fn options() -> stencil_platform::WindowOptions {
 
 /// Mounts exactly the same CSS effects in a native window and headless
 /// scenario.
-#[stencil_window::app(name="effects",id="so.stencil.effects",world=World,window=options,goldens="goldens/effects",default_shots=["overview","css-authoring","motion","snapshots","lifecycle","accessibility","caret"],appearances=[false,true],extensions=[stencil_chrome::Chrome,stencil_devtools::Devtools,stencil_spelling::Spelling],state=Gallery::state)]
+#[stencil_window::app(name="effects",id="so.stencil.effects",world=World,window=options,goldens="goldens/effects",default_shots=["overview","css-authoring","motion","snapshots","lifecycle","accessibility","caret"],appearances=[false,true],extensions=[stencil_chrome::Chrome,stencil_devtools::Devtools,stencil_spelling::Spelling],plugins=[stencil_effects::Effects],state=Gallery::state)]
 pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
 	stencil_effects::install();
 	let mut ui = Ui::new();

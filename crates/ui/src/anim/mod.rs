@@ -345,13 +345,13 @@ impl Document {
 	}
 
 	/// Puts every running effect — CSS transitions and animations, WAAPI
-	/// animations — at `ms` of its own local time (delay included), and a
-	/// playing screen effect ([`crate::effect::Effect`]) `ms` into its
-	/// play: the frame `ms` into every motion under way, however long ago
-	/// each started. Effects `ms` has run past finish (as their end would
-	/// have them); paused and finished ones keep their time, including on
-	/// subsequent backward seeks. A screen effect still waiting for its
-	/// capture starts from 0. CSS followers replay a running input's curve;
+	/// animations — at `ms` of its own local time (delay included), and
+	/// what the extensions play `ms` into its play
+	/// ([`crate::ElementExtension::seek`]: a screen transition): the frame
+	/// `ms` into every motion under way, however long ago each started.
+	/// Effects `ms` has run past finish (as their end would have them);
+	/// paused and finished ones keep their time, including on subsequent
+	/// backward seeks. CSS followers replay a running input's curve;
 	/// after it finishes, their remaining physical tail is a separate segment.
 	///
 	/// Drivers pair it with a stopped timeline (the scenario's

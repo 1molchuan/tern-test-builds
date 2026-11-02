@@ -61,7 +61,7 @@ fn main() {
 	let mut screen = Screen::with_config(120, 40, Config { surfaces: true, ..Config::default() });
 	screen.set_surface_clock(1_000);
 	feed(&mut screen);
-	stencil_effects::install();
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	let mut app = App { ui: Ui::new() };
 	let ui = &mut app.ui;
 	stencil_kit::install(ui, &stencil_theme_geist::GEIST);

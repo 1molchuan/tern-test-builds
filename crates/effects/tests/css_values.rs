@@ -20,13 +20,13 @@ use stencil_ui::css::{
 };
 
 fn value(property: Property, css: &str) -> Value {
-	stencil_effects::install();
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	parse_value(property, css)
 		.unwrap_or_else(|error| panic!("{}: {css}: {error:?}", property.name()))
 }
 
 fn rejects(property: Property, css: &str) -> bool {
-	stencil_effects::install();
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	parse_value(property, css).is_err()
 }
 
@@ -48,7 +48,7 @@ fn image_arg<T: Native>(image: &Image) -> &T {
 
 #[test]
 fn complete_authoring_surface_is_typed() {
-	stencil_effects::install();
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	for (property, css) in [
 		(
 			shape::property(),
@@ -79,7 +79,7 @@ fn complete_authoring_surface_is_typed() {
 
 #[test]
 fn invalid_units_ranges_topologies_and_nonfinite_values_fail() {
-	stencil_effects::install();
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	for (property, css) in [
 		(shape::property(), "shape-union(0px)"),
 		(shape::property(), "shape-union(0px, round-rect(0 0 -2px 20px / 4px))"),
@@ -169,7 +169,7 @@ fn serialization_round_trips() {
 
 #[test]
 fn variables_and_calc_preserve_reference_geometry() {
-	stencil_effects::install();
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	let raw = "shape-union(var(--blend), round-rect(calc(50% - 4px) 0 80px 40px / 8px))";
 	let (decls, errors) = parse_inline(&format!("-stencil-shape:{raw}"));
 	assert!(errors.is_empty());
@@ -338,7 +338,7 @@ fn fill_topology_interpolates_or_switches_discretely() {
 
 #[test]
 fn keyframe_payloads_use_the_same_interpolator_as_transitions() {
-	stencil_effects::install();
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	let (sheet, errors) = parse_stylesheet(
 		"@keyframes wave { from { -stencil-time:0s; filter:ripple(0 0, 2px, 1, 0, 10) } to { \
 		 -stencil-time:2s; filter:ripple(100% 100%, 6px, 3, 2, 30) } }",

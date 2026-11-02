@@ -21,7 +21,7 @@ use support::{App, Pane, apc};
 
 #[test]
 fn stylesheets_parse() {
-	stencil_effects::install();
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	for sheet in stencil_surface::SHEETS {
 		let (_, errors) = stencil_ui::css::parse_stylesheet(sheet.css, sheet.name);
 		assert!(errors.is_empty(), "{}: {errors:?}", sheet.name);

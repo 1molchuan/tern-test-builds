@@ -2865,26 +2865,30 @@ fn a_restyled_cursor_shows_under_a_still_pointer() {
 fn a_set_cursor_beats_css_under_a_still_pointer_until_cleared() {
 	let (mut app, grip) = grip_app(".g{height:20px;cursor:text}");
 	send_real(&mut app, move_at(5.0, 5.0));
-	app.ui
-		.set_cursor(grip, Some(Cursor::rotate(std::f64::consts::FRAC_PI_4)));
-	update_hover(&mut app, ui_of, &crate::paint::hits);
-	assert_eq!(app.ui.input.cursor, Cursor::Rotate(45));
+	app.ui.set_cursor(grip, Some(Cursor::Grab));
+	update_hover(&mut app, &crate::paint::hits);
+	assert_eq!(app.ui.input.cursor, Cursor::Grab);
 	app.ui.set_cursor(grip, None);
 	update_hover(&mut app, &crate::paint::hits);
 	assert_eq!(app.ui.input.cursor, Cursor::Text, "back to CSS");
 }
 
 #[test]
-fn rotate_cursors_quantize_to_whole_steps_below_a_turn() {
-	let deg = |d: f64| Cursor::rotate(d.to_radians());
-	assert_eq!(deg(0.0), Cursor::Rotate(0));
-	assert_eq!(deg(47.4), Cursor::Rotate(45));
-	assert_eq!(deg(47.6), Cursor::Rotate(50));
-	assert_eq!(deg(-90.0), Cursor::Rotate(270), "counter-clockwise wraps");
-	assert_eq!(deg(358.0), Cursor::Rotate(0), "a full turn is none");
-	assert_eq!(deg(720.0 + 95.0), Cursor::Rotate(95));
-	assert_eq!(deg(f64::NAN), Cursor::Rotate(0));
-	assert_eq!(Cursor::Rotate(45).to_string(), "rotate(45deg)");
+fn a_custom_cursor_names_its_fallback_and_prints_its_id_and_angle() {
+	let id = crate::register_cursor(crate::CursorImage {
+		svg:      "<rect width='4' height='4'/>",
+		hotspot:  (2.0, 2.0),
+		size:     4,
+		shadow:   false,
+		fallback: Cursor::Crosshair,
+	});
+	let cursor = Cursor::Custom { id, angle: 45 };
+	assert_eq!(cursor.keyword(), Cursor::Crosshair);
+	assert_eq!(cursor.name(), "crosshair");
+	assert!(cursor.to_string().ends_with(", 45deg)"), "{cursor}");
+	let nested = crate::register_cursor(crate::CursorImage { fallback: cursor, ..id.image() });
+	let nested = Cursor::Custom { id: nested, angle: 0 };
+	assert_eq!(nested.keyword(), Cursor::Default, "a custom fallback falls back to the arrow");
 }
 
 #[test]

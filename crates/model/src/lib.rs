@@ -11,8 +11,8 @@
 //!
 //! The file viewer (`stencil-editor`) and kit markdown's model fences share
 //! both: a mesh parses on a worker, [`build`] runs there too, and the stage
-//! on the UI thread only frames and draws what arrives. [`install`] makes
-//! markdown views draw ```` ```obj ```` / ```` ```ply ```` /
+//! on the UI thread only frames and draws what arrives. The [`Models`]
+//! plugin makes markdown views draw ```` ```obj ```` / ```` ```ply ```` /
 //! ```` ```wrl ```` … fences as model figures and offscreen captures wait
 //! for their streamed models ([`settle_models`]).
 //! ```ignore

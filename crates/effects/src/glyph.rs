@@ -104,44 +104,44 @@ struct Properties {
 	duration: Property,
 }
 
-/// The glyph-effect longhands, registered by [`crate::install`].
+/// The glyph-effect longhands, registered by [`crate::Effects`].
 static PROPERTIES: OnceLock<Properties> = OnceLock::new();
-/// The glyph-effects extension, registered by [`crate::install`].
+/// The glyph-effects extension, registered by [`crate::Effects`].
 static EXTENSION: OnceLock<ExtensionId> = OnceLock::new();
 
 /// The glyph-effect longhands.
 fn properties() -> Properties {
 	*PROPERTIES
 		.get()
-		.expect("`stencil_effects::install` registers `-stencil-text-effect`")
+		.expect("`stencil_effects::Effects` registers `-stencil-text-effect`")
 }
 
-/// `-stencil-text-effect` (registered by [`crate::install`]).
+/// `-stencil-text-effect` (registered by [`crate::Effects`]).
 pub fn effect_property() -> Property {
 	properties().effect
 }
 
-/// `-stencil-text-stagger` (registered by [`crate::install`]).
+/// `-stencil-text-stagger` (registered by [`crate::Effects`]).
 pub fn stagger_property() -> Property {
 	properties().stagger
 }
 
-/// `-stencil-text-offset` (registered by [`crate::install`]).
+/// `-stencil-text-offset` (registered by [`crate::Effects`]).
 pub fn offset_property() -> Property {
 	properties().offset
 }
 
-/// `-stencil-text-scale` (registered by [`crate::install`]).
+/// `-stencil-text-scale` (registered by [`crate::Effects`]).
 pub fn scale_property() -> Property {
 	properties().scale
 }
 
-/// `-stencil-text-blur` (registered by [`crate::install`]).
+/// `-stencil-text-blur` (registered by [`crate::Effects`]).
 pub fn blur_property() -> Property {
 	properties().blur
 }
 
-/// `-stencil-text-duration` (registered by [`crate::install`]).
+/// `-stencil-text-duration` (registered by [`crate::Effects`]).
 pub fn duration_property() -> Property {
 	properties().duration
 }
@@ -208,7 +208,7 @@ pub(crate) fn register() {
 	let duration = longhand("-stencil-text-duration", native(parse_duration), "300ms", true);
 	let set = Properties { effect, stagger, offset, scale, blur, duration };
 	if PROPERTIES.set(set).is_err() {
-		unreachable!("`install` registers once");
+		unreachable!("`Effects` registers once");
 	}
 	let id = register_extension(ExtensionDesc {
 		name:       "glyph-effects",
@@ -216,10 +216,11 @@ pub(crate) fn register() {
 		paints:     None,
 		transforms: None,
 		prepare:    None,
+		finish:     None,
 		create:     |id| -> Box<dyn ElementExtension> { Box::new(Glyphs::new(id)) },
 	});
 	if EXTENSION.set(id).is_err() {
-		unreachable!("`install` registers once");
+		unreachable!("`Effects` registers once");
 	}
 }
 
@@ -1231,7 +1232,7 @@ impl Entry {
 }
 
 /// Glyph effects on a [`Document`] (and on a `Ui`, through its document).
-/// Without [`crate::install`] they do nothing.
+/// Without [`crate::Effects`] they do nothing.
 pub trait DocumentGlyphEffects {
 	/// Whether this node owns a running glyph reveal, morph or numeric roll.
 	/// Static attributes and inherited effects do not count as active motion.
@@ -1357,7 +1358,7 @@ impl DocumentGlyphEffects for Document {
 	}
 }
 
-/// The document's glyph effects; `None` without [`crate::install`] or while
+/// The document's glyph effects; `None` without [`crate::Effects`] or while
 /// one of their hooks runs.
 fn state(doc: &Document) -> Option<&Glyphs> {
 	doc.extension::<Glyphs>(*EXTENSION.get()?)
@@ -1838,7 +1839,7 @@ mod tests {
 	use super::*;
 
 	fn label(text: &str) -> (Document, NodeId) {
-		crate::install();
+		<crate::Effects as stencil_ui::Plugin>::register();
 		let mut doc = Document::new();
 		assert!(
 			doc.add_sheet(
@@ -1857,7 +1858,7 @@ mod tests {
 
 	/// The document's glyph effects.
 	fn glyphs(doc: &Document) -> &Glyphs {
-		state(doc).expect("`install` registers glyph effects")
+		state(doc).expect("`Effects` registers glyph effects")
 	}
 
 	#[test]

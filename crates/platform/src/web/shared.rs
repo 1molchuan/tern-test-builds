@@ -859,10 +859,10 @@ impl Shared {
 }
 
 /// The CSS `cursor` value for `cursor`: its keyword, or for
-/// [`Cursor::Rotate`] its SVG as a data URL with the hotspot in the middle
-/// (the browser draws it at the display's scale), falling back to `grab`.
+/// [`Cursor::Custom`] its SVG as a data URL with its hotspot (the browser
+/// draws it at the display's scale), falling back to its fallback keyword.
 fn css_cursor(cursor: Cursor) -> Cow<'static, str> {
-	let Cursor::Rotate(degrees) = cursor else {
+	let Cursor::Custom { id, angle } = cursor else {
 		return Cow::Borrowed(cursor.name());
 	};
 	let look = id.image();

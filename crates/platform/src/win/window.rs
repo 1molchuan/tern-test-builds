@@ -2191,21 +2191,26 @@ impl Shared {
 		} else {
 			self.cursor.get()
 		};
+		let cursor = match cursor {
+			Cursor::Custom { id, angle } => {
+				if let Some(custom) = super::cursor::custom(id, angle, self.scale.get()) {
+					// SAFETY: a live cursor the cache keeps for the thread.
+					unsafe { SetCursor(custom) };
+					return;
+				}
+				cursor.keyword()
+			},
+			cursor => cursor,
+		};
 		let name = match cursor {
 			Cursor::None => {
 				// SAFETY: a null cursor hides it over the client area.
 				unsafe { SetCursor(ptr::null_mut()) };
 				return;
 			},
-			Cursor::Rotate(degrees) => {
-				if let Some(rotate) = super::cursor::rotate(degrees, self.scale.get()) {
-					// SAFETY: a live cursor the cache keeps for the thread.
-					unsafe { SetCursor(rotate) };
-					return;
-				}
-				IDC_SIZEALL
-			},
+			// Drawn above, else its fallback.
 			Cursor::Default
+			| Cursor::Custom { .. }
 			| Cursor::ContextMenu
 			| Cursor::Alias
 			| Cursor::Copy

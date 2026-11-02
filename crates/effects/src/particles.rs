@@ -581,16 +581,16 @@ fn parse(input: &mut Parser<'_>) -> PResult<Value> {
 	Ok(Value::Native(NativeValue::new(particles)))
 }
 
-/// `-stencil-particles`, registered by [`crate::install`].
+/// `-stencil-particles`, registered by [`crate::Effects`].
 static PROPERTY: OnceLock<Property> = OnceLock::new();
-/// The particles extension, registered by [`crate::install`].
+/// The particles extension, registered by [`crate::Effects`].
 static EXTENSION: OnceLock<ExtensionId> = OnceLock::new();
 
-/// `-stencil-particles` (registered by [`crate::install`]).
+/// `-stencil-particles` (registered by [`crate::Effects`]).
 pub fn property() -> Property {
 	*PROPERTY
 		.get()
-		.expect("`stencil_effects::install` registers `-stencil-particles`")
+		.expect("`stencil_effects::Effects` registers `-stencil-particles`")
 }
 
 /// The descriptor `style` emits particles with; `None` for `none`.
@@ -609,7 +609,7 @@ pub(crate) fn register() {
 		invalidation: Invalidation::Paint,
 	});
 	if PROPERTY.set(property).is_err() {
-		unreachable!("`install` registers once");
+		unreachable!("`Effects` registers once");
 	}
 	let id = register_extension(ExtensionDesc {
 		name:       "particles",
@@ -617,10 +617,11 @@ pub(crate) fn register() {
 		paints:     Some(|style| of(style).is_some()),
 		transforms: None,
 		prepare:    None,
+		finish:     None,
 		create:     |_| -> Box<dyn ElementExtension> { Box::new(Extension::default()) },
 	});
 	if EXTENSION.set(id).is_err() {
-		unreachable!("`install` registers once");
+		unreachable!("`Effects` registers once");
 	}
 }
 

@@ -17,7 +17,6 @@ use std::{
 	sync::OnceLock,
 };
 
-use glam::{Mat4, Vec3};
 use rustc_hash::FxHashMap;
 use stencil_ui::{
 	ComputedStyle, Document, ElementExtension, ExtensionDesc, ExtensionId, Interest, NodeId,
@@ -108,29 +107,29 @@ struct Properties {
 	squash: Property,
 }
 
-/// The follow longhands, registered by [`crate::install`].
+/// The follow longhands, registered by [`crate::Effects`].
 static PROPERTIES: OnceLock<Properties> = OnceLock::new();
-/// The follow extension, registered by [`crate::install`].
+/// The follow extension, registered by [`crate::Effects`].
 static EXTENSION: OnceLock<ExtensionId> = OnceLock::new();
 
 /// The follow longhands.
 fn properties() -> Properties {
 	*PROPERTIES
 		.get()
-		.expect("`stencil_effects::install` registers `-stencil-follow`")
+		.expect("`stencil_effects::Effects` registers `-stencil-follow`")
 }
 
-/// `-stencil-follow` (registered by [`crate::install`]).
+/// `-stencil-follow` (registered by [`crate::Effects`]).
 pub fn property() -> Property {
 	properties().follow
 }
 
-/// `-stencil-follow-target` (registered by [`crate::install`]).
+/// `-stencil-follow-target` (registered by [`crate::Effects`]).
 pub fn target_property() -> Property {
 	properties().target
 }
 
-/// `-stencil-squash` (registered by [`crate::install`]).
+/// `-stencil-squash` (registered by [`crate::Effects`]).
 pub fn squash_property() -> Property {
 	properties().squash
 }
@@ -170,7 +169,7 @@ pub(crate) fn register() {
 		.set(Properties { follow, target, squash })
 		.is_err()
 	{
-		unreachable!("`install` registers once");
+		unreachable!("`Effects` registers once");
 	}
 	let id = register_extension(ExtensionDesc {
 		name:       "follow",
@@ -178,10 +177,11 @@ pub(crate) fn register() {
 		paints:     None,
 		transforms: Some(|style| of(style).is_some()),
 		prepare:    None,
+		finish:     None,
 		create:     |_| -> Box<dyn ElementExtension> { Box::new(Extension::default()) },
 	});
 	if EXTENSION.set(id).is_err() {
-		unreachable!("`install` registers once");
+		unreachable!("`Effects` registers once");
 	}
 }
 

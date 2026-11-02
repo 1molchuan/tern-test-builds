@@ -41,6 +41,10 @@
 //!   (`#[app(extensions = [...])]`, [`App::extensions`]): every driver builds a
 //!   fresh [`Extensions`] per document and calls them where it updates the
 //!   document, shows a context menu in it and routes input while one holds it.
+//! - [`Plugin`]s are the process-wide registrations an app's sheets and views
+//!   need (`#[app(plugins = [...])]`: native effects, markdown, model fences):
+//!   registered in that order before the app boots ([`App::register_plugins`])
+//!   and installed on its document as the app makes its `Ui` ([`App::new_ui`]).
 //! - Touch, pen and trackpad gestures: every pointer event carries its pointer
 //!   (mouse, pen or finger, id, pressure, tilt), and trackpad pinches,
 //!   rotations, smart magnify, swipes and Force Touch pressure arrive as their
@@ -254,6 +258,8 @@ use stencil_thread::Wake;
 /// An app's diagnostics configuration, which [`App::trace`] adjusts
 /// (named here for `#[app(trace = …)]`).
 pub use stencil_trace::Config as TraceConfig;
+/// What `#[app(plugins = [..])]` lists ([`App::register_plugins`]).
+pub use stencil_ui::Plugin;
 pub use stencil_ui::gfx::{GpuChoice, RenderOptions};
 use stencil_ui::{Document, HasUi, HostRequest, Preferences, Ui, color::Rgba};
 pub use window::{DocClock, DocWindow, Refusal, SystemMedia};

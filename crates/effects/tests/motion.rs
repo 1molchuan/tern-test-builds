@@ -14,7 +14,7 @@ use stencil_ui::{
 };
 
 fn document() -> (Document, NodeId) {
-	stencil_effects::install();
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	let mut doc = Document::new();
 	doc.set_viewport(400.0, 240.0, 1.0);
 	let node = doc.create(Tag::Div);
@@ -48,7 +48,7 @@ fn value(property: stencil_ui::css::Property, css: &str) -> Value {
 
 #[test]
 fn grammar_parses_serializes_and_rejects() {
-	stencil_effects::install();
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	for (property, css) in [
 		(particles::property(), "particles(confetti, 4294967295, 128, 1200ms, -20)"),
 		(follow::property(), "follow(3 .7 -1)"),

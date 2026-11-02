@@ -7,10 +7,10 @@
 //! reads as its outline. A color emoji reads like line art; dark text keeps
 //! its exact coverage. The ink defaults to `currentColor`.
 //!
-//! Tern registers it at boot ([`register`]) as a CSS filter function over
-//! two registered filter passes (`monochrome.wgsl`): one drawing the ink,
-//! and for a stroke a second kind whose first pass takes each row's least
-//! alpha within the stroke and whose second draws the ink against the
+//! Tern registers it at boot (the [`Monochrome`] plugin) as a CSS filter
+//! function over two registered filter passes (`monochrome.wgsl`): one drawing
+//! the ink, and for a stroke a second kind whose first pass takes each row's
+//! least alpha within the stroke and whose second draws the ink against the
 //! column of those (the stroke's square window, separably). Deck faces use
 //! it ([`super::deck`], `deck.css`).
 
@@ -18,27 +18,32 @@ use std::sync::{LazyLock, Once};
 
 use smallvec::smallvec;
 use stencil_ui::{
-	FilterCx,
+	FilterCx, Plugin,
 	css::{Keyword, Length, PResult, Parser, Property, Value, grammar, invalid},
 	gfx,
 };
 
-/// Registers `monochrome()` with the CSS engine. Call it before the first
-/// stylesheet parses ([`super::Tern::new`] does); later calls do nothing.
-pub fn register() {
-	static ONCE: Once = Once::new();
-	ONCE.call_once(|| {
-		kinds();
-		stencil_ui::register_filter_fn(stencil_ui::FilterFnDesc {
-			name: "monochrome",
-			parse,
-			to_gfx,
-			active: None,
-			spatial: false,
-			reach: None,
-			escapes: false,
+/// `monochrome()` as a [`Plugin`] of Tern's (`#[app(plugins = [..])]`):
+/// registers the filter function with the CSS engine, before the first
+/// stylesheet parses.
+pub struct Monochrome;
+
+impl Plugin for Monochrome {
+	fn register() {
+		static ONCE: Once = Once::new();
+		ONCE.call_once(|| {
+			kinds();
+			stencil_ui::register_filter_fn(stencil_ui::FilterFnDesc {
+				name: "monochrome",
+				parse,
+				to_gfx,
+				active: None,
+				spatial: false,
+				reach: None,
+				escapes: false,
+			});
 		});
-	});
+	}
 }
 
 /// The filter kinds: one pass without a stroke, two with one.
@@ -120,10 +125,10 @@ mod tests {
 		css::{FilterFn, Property, Value, parse_value},
 	};
 
-	use super::register;
+	use super::{Monochrome, Plugin};
 
 	fn filters(css: &str) -> Result<Vec<FilterFn>, String> {
-		register();
+		Monochrome::register();
 		match parse_value(Property::Filter, css) {
 			Ok(Value::Filters(list)) => Ok(list),
 			other => Err(format!("{other:?}")),

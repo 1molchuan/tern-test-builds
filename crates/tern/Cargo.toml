@@ -35,7 +35,7 @@ stencil-code.workspace = true
 stencil-color.workspace = true
 stencil-diff.workspace = true
 stencil-editor.workspace = true
-# Native effects in its sheets and views (`stencil_effects::install`).
+# Native effects in its sheets and views (the `stencil_effects::Effects` plugin).
 stencil-effects.workspace = true
 # SQLite blocks: table encodings and Browse Data's clipboard parsing.
 encoding_rs.workspace = true
@@ -56,7 +56,7 @@ stencil-markdown-view.workspace = true
 stencil-platform = { workspace = true, features = ["associations", "camera", "locale"] }
 stencil-lens.workspace = true
 stencil-markdown.workspace = true
-# Model fences in markdown views (`stencil_model::install`).
+# Model fences in markdown views (the `stencil_model::Models` plugin).
 stencil-model.workspace = true
 # Notebook blocks: the nbformat model, outputs and kernel requests on every
 # target; the Python kernel (it runs a `python` executable) on process

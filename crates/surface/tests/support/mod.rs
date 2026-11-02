@@ -75,7 +75,7 @@ impl Pane {
 
 	/// A pane whose program's `hello` lists `features`.
 	pub fn for_program(features: &[&str]) -> Self {
-		stencil_effects::install();
+		<stencil_effects::Effects as stencil_ui::Plugin>::register();
 		let mut app = App { ui: Ui::new() };
 		let ui = &mut app.ui;
 		stencil_kit::install(ui, &stencil_theme_geist::GEIST);

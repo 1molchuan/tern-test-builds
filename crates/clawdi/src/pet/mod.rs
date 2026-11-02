@@ -48,7 +48,7 @@ use stencil_window::{Display, Host};
 pub use self::{agents::Agents, chrome::Chrome, sound::SoundPlayer, tick::Motion, world::World};
 use self::{
 	input::Drag,
-	paint::{BadgeDraw, CHROME_FPS, CatDraw, Effects, PaintCell, PaintFrame},
+	paint::{BadgeDraw, BadgePaint, CHROME_FPS, CatDraw, CatPaint, Effects},
 	windows::Windows,
 };
 use crate::{

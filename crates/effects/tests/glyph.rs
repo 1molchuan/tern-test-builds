@@ -18,7 +18,7 @@ fn value(property: Property, css: &str) -> Value {
 }
 
 fn doc_with(css: &str) -> Document {
-	stencil_effects::install();
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	let mut doc = Document::new();
 	let errors = doc.add_sheet("test.css", css);
 	assert!(errors.is_empty(), "{errors:?}");
@@ -62,7 +62,7 @@ fn red(doc: &Document, node: NodeId) -> u8 {
 
 /// A document with Geist loaded and a `width` × `height` viewport.
 fn geist(width: f32, height: f32) -> Document {
-	stencil_effects::install();
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	let mut doc = Document::new();
 	doc.fonts
 		.add_face(
@@ -78,7 +78,7 @@ fn geist(width: f32, height: f32) -> Document {
 
 #[test]
 fn grammar_parses_serializes_and_rejects() {
-	stencil_effects::install();
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	for (property, css) in [
 		(glyph::effect_property(), "morph"),
 		(glyph::stagger_property(), ".02"),

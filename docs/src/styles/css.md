@@ -618,8 +618,9 @@ Longhands you leave out reset to their initial value.
 
 Properties prefixed `-stencil-` drive native effects that CSS has no word for. They are Tern's engine features, not
 web standards; Tern's own sheets use only `-stencil-time` and `-stencil-particles` today. All but
-`-stencil-caret-animation` come from the `stencil-effects` crate: an app calls `stencil_effects::install()` at boot,
-before its first stylesheet parses, and without it sheets drop them as unknown properties.
+`-stencil-caret-animation` come from the `stencil-effects` crate: an app lists its plugin first in
+`#[app(plugins = [stencil_effects::Effects, ..])]`, which registers it before the first stylesheet parses, and
+without it sheets drop them as unknown properties.
 
 | Property | Values | Initial | Inherited | Animates | Effect |
 | --- | --- | --- | --- | --- | --- |

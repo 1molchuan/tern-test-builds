@@ -290,40 +290,40 @@ impl css::Native for Target {
 const TRANSITIONS: &[&str] =
 	&["none", "fade", "blur", "wipe-left", "wipe-right", "wipe-up", "wipe-down", "genie", "poof"];
 
-/// `-stencil-snapshot-transition`, registered by [`crate::install`].
+/// `-stencil-snapshot-transition`, registered by [`crate::Effects`].
 static TRANSITION: OnceLock<Property> = OnceLock::new();
-/// `-stencil-snapshot-duration`, registered by [`crate::install`].
+/// `-stencil-snapshot-duration`, registered by [`crate::Effects`].
 static DURATION: OnceLock<Property> = OnceLock::new();
-/// `-stencil-snapshot-target`, registered by [`crate::install`].
+/// `-stencil-snapshot-target`, registered by [`crate::Effects`].
 static TARGET: OnceLock<Property> = OnceLock::new();
-/// The transitions extension, registered by [`crate::install`].
+/// The transitions extension, registered by [`crate::Effects`].
 static EXTENSION: OnceLock<ExtensionId> = OnceLock::new();
 
-/// `-stencil-snapshot-transition` (registered by [`crate::install`]).
+/// `-stencil-snapshot-transition` (registered by [`crate::Effects`]).
 pub fn transition() -> Property {
 	*TRANSITION
 		.get()
-		.expect("`stencil_effects::install` registers `-stencil-snapshot-transition`")
+		.expect("`stencil_effects::Effects` registers `-stencil-snapshot-transition`")
 }
 
-/// `-stencil-snapshot-duration` (registered by [`crate::install`]).
+/// `-stencil-snapshot-duration` (registered by [`crate::Effects`]).
 pub fn duration() -> Property {
 	*DURATION
 		.get()
-		.expect("`stencil_effects::install` registers `-stencil-snapshot-duration`")
+		.expect("`stencil_effects::Effects` registers `-stencil-snapshot-duration`")
 }
 
-/// `-stencil-snapshot-target` (registered by [`crate::install`]).
+/// `-stencil-snapshot-target` (registered by [`crate::Effects`]).
 pub fn target() -> Property {
 	*TARGET
 		.get()
-		.expect("`stencil_effects::install` registers `-stencil-snapshot-target`")
+		.expect("`stencil_effects::Effects` registers `-stencil-snapshot-target`")
 }
 
 fn extension() -> ExtensionId {
 	*EXTENSION
 		.get()
-		.expect("`stencil_effects::install` registers the snapshot transitions")
+		.expect("`stencil_effects::Effects` registers the snapshot transitions")
 }
 
 fn parse_duration(input: &mut Parser<'_>) -> PResult<Value> {
@@ -364,7 +364,7 @@ pub(crate) fn register() {
 	];
 	for (slot, desc) in properties {
 		if slot.set(css::register_property(desc)).is_err() {
-			unreachable!("`install` registers once");
+			unreachable!("`Effects` registers once");
 		}
 	}
 	let id = register_extension(ExtensionDesc {
@@ -373,10 +373,11 @@ pub(crate) fn register() {
 		paints:     None,
 		transforms: None,
 		prepare:    None,
+		finish:     None,
 		create:     |_| -> Box<dyn ElementExtension> { Box::new(Transitions::default()) },
 	});
 	if EXTENSION.set(id).is_err() {
-		unreachable!("`install` registers once");
+		unreachable!("`Effects` registers once");
 	}
 }
 

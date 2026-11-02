@@ -145,6 +145,29 @@ pub trait App: Doc + Sized {
 		args
 	}
 
+	/// Registers the app's plugins (`#[app(plugins = [..])]`) in the order
+	/// listed ([`Plugin::register`](crate::Plugin::register)). The
+	/// generated [`App::boot`] and [`App::web_boot`] call it first, so before
+	/// any sheet parses; tests that parse the app's sheets without booting
+	/// call it too. None by default.
+	fn register_plugins() {}
+
+	/// Installs the app's plugins on its [`Ui`] in the order listed
+	/// ([`Plugin::install`](crate::Plugin::install)), through
+	/// [`App::new_ui`]. None by default.
+	fn install_plugins(_ui: &mut Ui<Self>) {}
+
+	/// A fresh [`Ui`] for the app's document with its plugins in:
+	/// [`App::register_plugins`], `Ui::new`, then [`App::install_plugins`].
+	/// The app's constructor calls it in place of `Ui::new`, so constructing
+	/// the app outside the runtime (tests) sets plugins up the same way.
+	fn new_ui() -> Ui<Self> {
+		Self::register_plugins();
+		let mut ui = Ui::new();
+		Self::install_plugins(&mut ui);
+		ui
+	}
+
 	/// The app's runtime extensions (`#[app(extensions = [...])]`), fresh
 	/// for a document of type `D`: every driver builds them for each
 	/// document it shows (the main window or canvas, [`open`](crate::open)ed

@@ -26,7 +26,7 @@ fn round_trips(property: Property, values: &[&str]) {
 
 #[test]
 fn snapshot_longhands_parse_and_serialize() {
-	stencil_effects::install();
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	round_trips(snapshot::duration(), &["0s", "350ms"]);
 	round_trips(snapshot::target(), &["1px 2px 30px 40px", "80% 90% 20px 30px"]);
 	round_trips(snapshot::transition(), &[
@@ -53,7 +53,7 @@ fn snapshot_longhands_parse_and_serialize() {
 
 #[test]
 fn released_snapshots_do_not_play() {
-	stencil_effects::install();
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	let mut doc = Document::new();
 	let snapshot = doc.capture_subtree(doc.body());
 	snapshot.release();
@@ -65,7 +65,7 @@ fn released_snapshots_do_not_play() {
 
 #[test]
 fn playback_follows_the_document_clock() {
-	stencil_effects::install();
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	let Ok(gpu) = gfx::Gpu::new() else {
 		return;
 	};
@@ -137,7 +137,7 @@ fn css_capture_sequences_mutation_and_does_not_double_the_capture_frame() {
 			&mut self.ui
 		}
 	}
-	stencil_effects::install();
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	let Ok(gpu) = gfx::Gpu::new() else {
 		return;
 	};
@@ -167,8 +167,8 @@ fn css_capture_sequences_mutation_and_does_not_double_the_capture_frame() {
 	app.ui.update(0.0);
 	stencil_ui::run_callbacks(&mut app);
 	assert!(app.ui.contains(source), "mutation waits for this request's capture");
-	let (scene, mut glyphs) = app.ui.frame(&gpu, &mut renderer);
-	let image = renderer.render_to_image(&gpu, scene, &mut glyphs, 40, 40, 1.0, Rgba::TRANSPARENT);
+	let (scene, glyphs) = app.ui.frame(&gpu, &mut renderer);
+	let image = renderer.render_to_image(&gpu, scene, glyphs, 40, 40, 1.0, Rgba::TRANSPARENT);
 	assert!(
 		(127..=128).contains(&image.pixel(12, 12).0[3]),
 		"auto playback must not overlay the still-mounted source in its capture frame"
@@ -191,13 +191,13 @@ fn css_capture_sequences_mutation_and_does_not_double_the_capture_frame() {
 }
 
 fn render(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> gfx::Image {
-	let (scene, mut glyphs) = doc.frame(gpu, renderer);
-	renderer.render_to_image(gpu, scene, &mut glyphs, 200, 100, 1.0, Rgba::TRANSPARENT)
+	let (scene, glyphs) = doc.frame(gpu, renderer);
+	renderer.render_to_image(gpu, scene, glyphs, 200, 100, 1.0, Rgba::TRANSPARENT)
 }
 
 #[test]
 fn css_mirror_reuses_source_and_applies_host_effects_once() {
-	stencil_effects::install();
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	let Ok(gpu) = gfx::Gpu::new() else {
 		return;
 	};

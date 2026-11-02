@@ -26,38 +26,47 @@ pub mod particles;
 pub mod perimeter;
 pub mod props;
 pub mod ripple;
+pub mod screen;
 pub mod shape;
 pub mod snapshot;
 pub mod warp;
 
 use std::sync::Once;
 
-use stencil_ui::css::{Length, lerp_length};
+use stencil_ui::{
+	Plugin,
+	css::{Length, lerp_length},
+};
 
-/// Registers every effect with the CSS engine, the renderer and the
-/// document: properties, functions, paint kinds, filter passes and element
-/// extensions. Call it before the first stylesheet parses; later calls do
-/// nothing.
-pub fn install() {
-	static ONCE: Once = Once::new();
-	ONCE.call_once(|| {
-		gpu::register();
-		props::register();
-		shape::register();
-		field::register();
-		perimeter::register();
-		mesh::register();
-		lens::register();
-		ripple::register();
-		blur::register();
-		warp::register();
-		matrix::register();
-		snapshot::register();
-		mirror::register();
-		particles::register();
-		follow::register();
-		glyph::register();
-	});
+/// The effects as a [`Plugin`] (`#[app(plugins = [stencil_effects::Effects,
+/// ..])]`): registers every effect with the CSS engine, the renderer and the
+/// document (properties, functions, paint kinds, filter passes and element
+/// extensions), which must precede the first stylesheet parse.
+pub struct Effects;
+
+impl Plugin for Effects {
+	fn register() {
+		static ONCE: Once = Once::new();
+		ONCE.call_once(|| {
+			gpu::register();
+			props::register();
+			shape::register();
+			field::register();
+			perimeter::register();
+			mesh::register();
+			lens::register();
+			ripple::register();
+			blur::register();
+			warp::register();
+			matrix::register();
+			snapshot::register();
+			mirror::register();
+			particles::register();
+			follow::register();
+			glyph::register();
+			screen::register();
+		});
+	}
 }
 
 /// `a` → `b` at `t`, as css interpolates numbers.

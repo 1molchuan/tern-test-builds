@@ -554,7 +554,7 @@ impl Document {
 	/// Shows `cursor` over `node` in place of its computed `cursor` (`None`:
 	/// back to CSS), while the pointer is over the node itself or the node
 	/// holds it; descendants keep their own. For cursors CSS cannot name,
-	/// such as a turned [`Cursor::Rotate`].
+	/// such as a turned [`Cursor::Custom`].
 	pub fn set_cursor(&mut self, node: NodeId, cursor: Option<Cursor>) {
 		if !self.contains(node) {
 			return;

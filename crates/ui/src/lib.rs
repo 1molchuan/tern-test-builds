@@ -129,12 +129,19 @@ pub use paint::{
 	},
 };
 pub use painter_animation::PainterTimeline;
+pub use plugin::Plugin;
 pub use retention::Retention;
 pub use stencil_color as color;
 pub use stencil_css as css;
 pub use stencil_css::{FilterFnId, ImageFnId, PaintSourceId};
 pub use stencil_gfx as gfx;
-pub use stencil_macros::{Props, ui};
+/// The clipboard a paste reads (`stencil-input`'s), which hosts hand
+/// documents and widgets (`stencil_window::Doc::paste`).
+pub use stencil_input::{Clipboard, ClipboardData};
+/// Custom cursors a view registers once and shows as [`Cursor::Custom`]
+/// (`stencil-input`'s registry, which hosts draw from).
+pub use stencil_input::{CursorId, CursorImage, register_cursor};
+pub use stencil_macros::Props;
 pub use stencil_text as text;
 #[cfg(feature = "inspect")]
 pub use style::{Cascade, DeclStatus, InheritedTrace, TracedBlock, TracedDeclaration, TracedRule};

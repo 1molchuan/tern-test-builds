@@ -19,7 +19,9 @@ mod image;
 mod key;
 mod pointer;
 
-pub use cursor::Cursor;
+pub use clipboard::{Clipboard, ClipboardData};
+pub use conventions::{Held, Keymap};
+pub use cursor::{Cursor, CursorId, CursorImage, register_cursor};
 pub use drag::{Blob, DragData, DragKinds, DragOps, DropOp};
 pub use edit::EditCommand;
 pub use event::EventKind;

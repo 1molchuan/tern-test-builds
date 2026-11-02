@@ -62,14 +62,23 @@ pub use self::{
 	tracker::Tracker,
 };
 
-/// Registers [`settle_trackers`] ([`Phase::Tick`]) and [`settle`]
-/// ([`Phase::Update`]) with offscreen capture; later calls do nothing.
-pub fn install() {
-	static ONCE: Once = Once::new();
-	ONCE.call_once(|| {
-		capture::register(Phase::Tick, settle_trackers);
-		capture::register(Phase::Update, settle);
-	});
+/// The `.tk-*` classes and their `--tk-*` palette on `:root`, light and
+/// dark: added after kit's widget sheets, before the app's.
+pub const SHEET: Sheet = sheet!("highlight.css", "../styles/highlight.css");
+
+/// Highlighting as a [`Plugin`] (`#[app(plugins = [..])]`): registers
+/// [`settle_trackers`] ([`Phase::Tick`]) and [`settle`] ([`Phase::Update`])
+/// with offscreen capture, so captures show highlighted code.
+pub struct Highlight;
+
+impl Plugin for Highlight {
+	fn register() {
+		static ONCE: Once = Once::new();
+		ONCE.call_once(|| {
+			capture::register(Phase::Tick, settle_trackers);
+			capture::register(Phase::Update, settle);
+		});
+	}
 }
 
 /// Which grammar highlights a text; resolved on the highlighting thread,

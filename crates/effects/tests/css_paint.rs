@@ -6,7 +6,7 @@ use stencil_color::{Rgba, Rgba8};
 use stencil_ui::{Document, NodeId, Tag, gfx};
 
 fn document(css: &str, width: f32, height: f32) -> Document {
-	stencil_effects::install();
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	let mut doc = Document::new();
 	assert!(
 		doc.add_sheet("native-css.css", &format!("body{{margin:0}}*{{box-sizing:border-box}}{css}"))

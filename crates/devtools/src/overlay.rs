@@ -15,10 +15,7 @@ use std::borrow::Cow;
 
 use stencil_ui::{Document, NodeId, Tag, css::Property, gfx::Size};
 
-use crate::{link::Highlight, node};
-
-/// The attribute marking the overlay's root.
-pub const ATTR: &str = "data-devtools";
+use crate::{ATTR, link::Highlight, node};
 
 /// Chrome's highlight colors.
 mod color {

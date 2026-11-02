@@ -1310,13 +1310,13 @@ fn the_rotate_cursor_turns_to_its_handle_its_corner_and_the_rotation() {
 	let corners = m.ed.overlay().selection.as_ref().unwrap().corners;
 	let dot = render::rotate_handle(&corners);
 	m.to(dot.x, dot.y, NONE);
-	assert_eq!(m.ed.cursor(), Cursor::Rotate(45), "the handle above faces up");
+	assert_eq!(m.ed.cursor(), rotate_cursor::at(45), "the handle above faces up");
 	m.to(90.0, 90.0, NONE);
-	assert_eq!(m.ed.cursor(), Cursor::Rotate(0), "outside the top-left corner");
+	assert_eq!(m.ed.cursor(), rotate_cursor::at(0), "outside the top-left corner");
 	m.to(310.0, 90.0, NONE);
-	assert_eq!(m.ed.cursor(), Cursor::Rotate(90));
+	assert_eq!(m.ed.cursor(), rotate_cursor::at(90));
 	m.to(310.0, 210.0, NONE);
-	assert_eq!(m.ed.cursor(), Cursor::Rotate(180));
+	assert_eq!(m.ed.cursor(), rotate_cursor::at(180));
 	// A quarter turn clockwise about the center (200, 150) from that zone.
 	m.down(310.0, 210.0, NONE);
 	let center = DVec2::new(200.0, 150.0);
@@ -1325,7 +1325,7 @@ fn the_rotate_cursor_turns_to_its_handle_its_corner_and_the_rotation() {
 		let p = center + DVec2::from_angle(FRAC_PI_2 * f64::from(i) / 6.0).rotate(from);
 		m.to(p.x, p.y, NONE);
 	}
-	assert_eq!(m.ed.cursor(), Cursor::Rotate(270), "the cursor turns with the drag");
+	assert_eq!(m.ed.cursor(), rotate_cursor::at(270), "the cursor turns with the drag");
 	let end = center + DVec2::from_angle(FRAC_PI_2).rotate(from);
 	m.up(end.x, end.y, NONE);
 	assert!(close(m.shape(1).rotation, FRAC_PI_2), "{}", m.shape(1).rotation);
@@ -1334,7 +1334,7 @@ fn the_rotate_cursor_turns_to_its_handle_its_corner_and_the_rotation() {
 	let corners = m.ed.overlay().selection.as_ref().unwrap().corners;
 	let zone = corners[0] + (corners[0] - (corners[0] + corners[2]) * 0.5).normalize() * 12.0;
 	m.to(zone.x, zone.y, NONE);
-	assert_eq!(m.ed.cursor(), Cursor::Rotate(90));
+	assert_eq!(m.ed.cursor(), rotate_cursor::at(90));
 }
 
 #[test]
