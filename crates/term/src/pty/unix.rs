@@ -78,7 +78,7 @@ impl Local {
 	) -> Result<Self, TermError> {
 		let io = |e: std::io::Error| TermError::Io(e.to_string());
 		let pid = libc::pid_t::try_from(pid).map_err(|e| TermError::Io(e.to_string()))?;
-		stencil_sys::fd::set_on_exec(&master, stencil_sys::fd::OnExec::Close).map_err(io)?;
+		stencil_os::fd::set_on_exec(&master, stencil_os::fd::OnExec::Close).map_err(io)?;
 		let local = Self::on(File::from(master), pid, status, queue, wake)?;
 		tracing::debug!(pid, "pty program adopted");
 		Ok(local)
@@ -92,7 +92,7 @@ impl Local {
 		queue: Arc<Mutex<Vec<u8>>>,
 		wake: Wake,
 	) -> Result<Self, TermError> {
-		stencil_sys::fd::set_nonblocking(&master).map_err(|e| TermError::Io(e.to_string()))?;
+		stencil_os::fd::set_nonblocking(&master).map_err(|e| TermError::Io(e.to_string()))?;
 		let local = Self { port: Port::new(master, Shared::new(queue, wake)), pid, status };
 		local.port.read()?;
 		Ok(local)

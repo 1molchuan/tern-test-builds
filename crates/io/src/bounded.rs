@@ -61,7 +61,7 @@ pub fn output(
 ) -> Result<Vec<u8>, Bounded> {
 	let input = input.map(<[u8]>::to_vec);
 	let (tx, rx) = flume::bounded(1);
-	crate::io(crate::Qos::User).spawn(async move {
+	crate::io(stencil_thread::Qos::User).spawn(async move {
 		let result = run(command, input, deadline, limit).await;
 		let _ = tx.send(result);
 	});

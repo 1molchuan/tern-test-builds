@@ -146,7 +146,7 @@ pub(super) struct Feed {
 	changed:   Arc<AtomicBool>,
 	/// The watch on [`Self::path`] while [`Self::watching`].
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	watch:     Option<stencil_sys::watch::FileWatch>,
+	watch:     Option<stencil_os::watch::FileWatch>,
 	/// Its window's uploads and the exports going back (removed with it).
 	staging:   Staging,
 	/// Ops' last events waiting for their exports to go, in order.
@@ -197,11 +197,11 @@ impl Feed {
 		};
 		let changed = Arc::clone(&self.changed);
 		let wake = self.wake.clone();
-		let sink: stencil_sys::watch::Sink = Box::new(move |_events| {
+		let sink: stencil_os::watch::Sink = Box::new(move |_events| {
 			changed.store(true, Ordering::Relaxed);
 			wake.wake();
 		});
-		match stencil_sys::watch::files(WATCH_LATENCY, sink) {
+		match stencil_os::watch::files(WATCH_LATENCY, sink) {
 			Ok(watch) => {
 				watch.add(path);
 				tracing::debug!(feed = self.id, path = %path.display(), "watching a SQLite database file");

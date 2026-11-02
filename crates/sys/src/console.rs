@@ -1,6 +1,6 @@
 //! Consoles of a GUI-subsystem program on Windows.
 //!
-//! Such a program (Tern's `tern.exe`) starts with no console, so every
+//! Such a program (`example.exe`) starts with no console, so every
 //! console program it runs would open a console window of its own unless
 //! started [`windowless`]; and its command-line modes borrow the console
 //! they were typed in (`attach_parent`, Windows only). Elsewhere a program
@@ -106,13 +106,13 @@ fn message_box(title: &str, message: &str) {
 	}
 }
 
-/// Gives a GUI-subsystem program run from a console (`tern.exe ls` typed in
+/// Gives a GUI-subsystem program run from a console (`example.exe ls` typed in
 /// PowerShell) that console's input and output.
 ///
 /// When a standard handle is missing (or invalid), attaches to the parent
 /// process's console and points each such handle at it (`CONIN$`,
 /// `CONOUT$`). Handles the caller passed (pipes, files, the console handles
-/// `tern.com` hands down) are kept as they are, and without a parent
+/// `example.com` hands down) are kept as they are, and without a parent
 /// console nothing changes. Call it first thing in a command-line mode,
 /// never in a windowed one.
 #[cfg(windows)]

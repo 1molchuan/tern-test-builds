@@ -12,7 +12,7 @@
 //!
 //! A closing pane (SIGHUP; SIGTERM too, and the console's close event on
 //! Windows) wakes the loop the same way and quits it as the user would
-//! ([`stencil_sys::hangup`]): `session/close`, then the agent stopped.
+//! ([`stencil_os::hangup`]): `session/close`, then the agent stopped.
 
 use std::{
 	collections::{HashMap, HashSet, VecDeque},
@@ -34,7 +34,7 @@ use stencil_acp::{
 	install::{self, Installed, Progress},
 	launch, traffic,
 };
-use stencil_sys::hangup;
+use stencil_os::hangup;
 use stencil_thread::{Builder, Later, Qos, Wake};
 use tern_sdk::{
 	Input, Key, Options, Session, Surface, SurfaceOptions, View,
@@ -3469,7 +3469,7 @@ impl App {
 		match write_log(&path, &text) {
 			Ok(()) => {
 				let text = format!("Saved the log to {}", path.display());
-				match stencil_sys::path::file_url(&path) {
+				match stencil_os::path::file_url(&path) {
 					Some(url) => self.transcript.notice_link(Tone::Success, text, url),
 					None => self.transcript.notice(Tone::Success, text),
 				};

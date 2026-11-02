@@ -88,10 +88,10 @@ fn absolute(p: &str, cwd: Option<&Path>) -> Option<PathBuf> {
 }
 
 /// Absolute `path` as a percent-encoded `file://` URL
-/// (`stencil_sys::path::file_url`), with a `#L12C4` fragment when `line`
+/// (`stencil_os::path::file_url`), with a `#L12C4` fragment when `line`
 /// is given; `None` for a relative path.
 fn file_url(path: &Path, line: Option<u32>, col: Option<u32>) -> Option<String> {
-	let mut url = stencil_sys::path::file_url(path)?;
+	let mut url = stencil_os::path::file_url(path)?;
 	if let Some(line) = line {
 		let _ = write!(url, "#L{line}");
 		if let Some(col) = col {

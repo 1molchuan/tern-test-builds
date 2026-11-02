@@ -12,7 +12,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use stencil_thread::bounded::{self, Bounded};
+use stencil_io::bounded::{self, Bounded};
 
 /// How long `gh` or the credential helper gets to answer.
 const TIMEOUT: Duration = Duration::from_secs(10);

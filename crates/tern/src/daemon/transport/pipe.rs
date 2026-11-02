@@ -306,7 +306,7 @@ impl Server {
 	pub(super) fn bind(path: &Path) -> io::Result<Option<Self>> {
 		let security = Security::for_user(&User::current()?)?;
 		let name = path.to_owned();
-		let _guard = stencil_thread::io(stencil_thread::Qos::User).enter();
+		let _guard = stencil_io::io(stencil_thread::Qos::User).enter();
 		let first = match instance(&name, &security, true) {
 			Ok(first) => first,
 			// The name exists (FILE_FLAG_FIRST_PIPE_INSTANCE): another

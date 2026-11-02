@@ -28,6 +28,7 @@ web-time.workspace = true
 # The in-process engine (`stencil_git::IN_PROCESS`): a browser tab and iOS
 # run git on an attached host instead.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
+stencil-io.workspace = true
 sha2.workspace = true
 stencil-diff.workspace = true
 # `console::windowless`: git starts without a console window on Windows.

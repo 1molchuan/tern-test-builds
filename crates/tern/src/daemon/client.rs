@@ -4970,7 +4970,7 @@ fn stop(pid: u32, socket: &Path) -> Result<(), String> {
 /// `TERN_PANE_SOCKET` names that socket), which it is about to stop: the
 /// shell passes SIGHUP on to its jobs as the daemon ends it, and the
 /// signal's default action would end this window with them. SIGHUP is
-/// caught and left unread ([`stencil_sys::signal`]) rather than set to
+/// caught and left unread ([`stencil_os::signal`]) rather than set to
 /// `SIG_IGN`, which every program this process starts from then on would
 /// inherit.
 #[cfg(unix)]
@@ -4978,7 +4978,7 @@ fn outlive_pane(socket: &Path) {
 	if std::env::var_os(PANE_SOCKET_ENV).is_none_or(|own| Path::new(&own) != socket) {
 		return;
 	}
-	if let Err(error) = stencil_sys::signal::catch(&[libc::SIGHUP]) {
+	if let Err(error) = stencil_os::signal::catch(&[libc::SIGHUP]) {
 		tracing::warn!(%error, "cannot outlive the pane's hang-up");
 	}
 }
@@ -5048,7 +5048,7 @@ pub(super) fn start_daemon(exe: &Path, socket: &Path) -> io::Result<()> {
 		command.process_group(0);
 		// SAFETY: `restore` is async-signal-safe. The daemon's shells get
 		// the user's open-file limit, not the one this process raised to.
-		unsafe { command.pre_exec(stencil_sys::open_files::restore) };
+		unsafe { command.pre_exec(stencil_os::open_files::restore) };
 	}
 	#[cfg(windows)]
 	{

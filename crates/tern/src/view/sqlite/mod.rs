@@ -439,7 +439,7 @@ pub struct SqliteView {
 	/// The watch on a read-only database's file (the Databases preference
 	/// "Refresh read-only databases").
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	watch:            Option<stencil_sys::watch::FileWatch>,
+	watch:            Option<stencil_os::watch::FileWatch>,
 	/// Set by the watch when the file changed; the next poll refreshes.
 	file_changed:     Arc<std::sync::atomic::AtomicBool>,
 	/// The database's path as the log names it, once it opened.
@@ -1154,11 +1154,11 @@ fn watch_here(view: &mut SqliteView, session: &Session, want: bool, wake: &stenc
 		(true, Some(path), false) => {
 			let changed = Arc::clone(&view.file_changed);
 			let wake = wake.clone();
-			let sink: stencil_sys::watch::Sink = Box::new(move |_events| {
+			let sink: stencil_os::watch::Sink = Box::new(move |_events| {
 				changed.store(true, std::sync::atomic::Ordering::Relaxed);
 				wake.wake();
 			});
-			match stencil_sys::watch::files(WATCH_LATENCY, sink) {
+			match stencil_os::watch::files(WATCH_LATENCY, sink) {
 				Ok(watch) => {
 					watch.add(&path);
 					tracing::debug!(id = view.id, path = %path.display(), "watching database file");

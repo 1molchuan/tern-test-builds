@@ -39,7 +39,7 @@
 //! replacement where it loses nothing, else in place). The hub remembers
 //! the disk state (stat and content hash) each buffer last matched, so its
 //! own writes are not mistaken for outside changes. Every open file is
-//! watched (`stencil_sys::watch::files`, 50 ms coalescing); an event
+//! watched (`stencil_os::watch::files`, 50 ms coalescing); an event
 //! stats the file, and only a changed stat reads and hashes it. A clean
 //! buffer then follows the disk *as an edit* ([`diff::line_changes`], origin
 //! [`DISK`]); a dirty one reports [`DiskChange::Modified`] once per disk
@@ -451,8 +451,8 @@ impl Drop for Hub {
 /// platform has no watching, or it could not start: buffers then follow
 /// the disk only when saved or reverted).
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-fn watcher(tx: &Sender<Msg>) -> Option<stencil_sys::watch::FileWatch> {
-	use stencil_sys::watch::{self, Event};
+fn watcher(tx: &Sender<Msg>) -> Option<stencil_os::watch::FileWatch> {
+	use stencil_os::watch::{self, Event};
 	let tx = tx.clone();
 	let sink: watch::Sink = Box::new(move |events: Vec<Event>| {
 		let paths = events
@@ -492,7 +492,7 @@ impl NoWatch {
 
 /// The watch type of this platform.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-type Watch = stencil_sys::watch::FileWatch;
+type Watch = stencil_os::watch::FileWatch;
 /// The watch type of this platform.
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 type Watch = NoWatch;

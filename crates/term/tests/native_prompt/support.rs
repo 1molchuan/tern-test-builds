@@ -72,7 +72,7 @@ pub fn columns(style: PromptStyle) -> Option<u16> {
 
 /// The path of `name` on `PATH`; `None` (the test skips) when it isn't there.
 pub fn which(name: &str) -> Option<PathBuf> {
-	stencil_sys::path::which(name, &std::env::var_os("PATH")?, None)
+	stencil_os::path::which(name, &std::env::var_os("PATH")?, None)
 }
 
 /// Pumps `term` until `check` holds or `timeout` passes.

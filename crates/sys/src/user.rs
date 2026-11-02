@@ -11,8 +11,8 @@
 //!
 //! # Example
 //! ```ignore
-//! let settings = user::Env::current().config_dir("Tern");
-//! // macOS: ~/Library/Application Support/Tern, Linux: ~/.config/tern
+//! let settings = user::Env::current().config_dir("Example");
+//! // macOS: ~/Library/Application Support/Example, Linux: ~/.config/example
 //! ```
 
 use std::{ffi::OsString, path::PathBuf};
@@ -87,17 +87,17 @@ impl<'a> Env<'a> {
 		self.path(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
 	}
 
-	/// Where `app` (its display name, `Tern`) keeps settings:
+	/// Where `app` (its display name, `Example`) keeps settings:
 	/// `~/Library/Application Support/<app>` on Apple systems,
 	/// `%APPDATA%\<app>` (roaming) on Windows, else
-	/// `$XDG_CONFIG_HOME/<app lowercased>` (`~/.config/tern`).
+	/// `$XDG_CONFIG_HOME/<app lowercased>` (`~/.config/example`).
 	pub fn config_dir(self, app: &str) -> Option<PathBuf> {
 		self.app_dir(&CONFIG, app)
 	}
 
 	/// Where `app` keeps caches: `~/Library/Caches/<app>` on Apple systems,
 	/// `%LOCALAPPDATA%\<app>` on Windows, else
-	/// `$XDG_CACHE_HOME/<app lowercased>` (`~/.cache/tern`).
+	/// `$XDG_CACHE_HOME/<app lowercased>` (`~/.cache/example`).
 	pub fn cache_dir(self, app: &str) -> Option<PathBuf> {
 		self.app_dir(&CACHE, app)
 	}
@@ -105,14 +105,14 @@ impl<'a> Env<'a> {
 	/// Where `app` keeps state that stays on this machine:
 	/// `~/Library/Application Support/<app>` on Apple systems,
 	/// `%LOCALAPPDATA%\<app>` on Windows, else
-	/// `$XDG_STATE_HOME/<app lowercased>` (`~/.local/state/tern`).
+	/// `$XDG_STATE_HOME/<app lowercased>` (`~/.local/state/example`).
 	pub fn state_dir(self, app: &str) -> Option<PathBuf> {
 		self.app_dir(&STATE, app)
 	}
 
 	/// Where `app` writes its logs: `~/Library/Logs/<app>` on Apple systems
 	/// (where Console.app looks), `%LOCALAPPDATA%\<app>\Logs` on Windows, else
-	/// `$XDG_STATE_HOME/<app lowercased>/logs` (`~/.local/state/tern/logs`).
+	/// `$XDG_STATE_HOME/<app lowercased>/logs` (`~/.local/state/example/logs`).
 	pub fn log_dir(self, app: &str) -> Option<PathBuf> {
 		if cfg!(any(target_os = "macos", target_os = "ios")) {
 			return self
@@ -299,7 +299,7 @@ impl Account {
 }
 
 /// The user this process runs as, on Windows: what a service serving them
-/// alone needs (`tern remote serve --user`).
+/// alone needs (`example remote serve --user`).
 #[cfg(windows)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Account {
@@ -428,10 +428,10 @@ mod tests {
 		let var = env(&[("HOME", "/home/u"), ("USERPROFILE", r"C:\Users\u")]);
 		let env = Env::new(&var);
 		let dirs = [
-			env.config_dir("Tern"),
-			env.cache_dir("Tern"),
-			env.state_dir("Tern"),
-			env.log_dir("Tern"),
+			env.config_dir("Example"),
+			env.cache_dir("Example"),
+			env.state_dir("Example"),
+			env.log_dir("Example"),
 		];
 		let expected: [&str; 4] = if cfg!(windows) {
 			// No %APPDATA% or %LOCALAPPDATA% set: nothing to resolve.
@@ -439,17 +439,17 @@ mod tests {
 			return;
 		} else if cfg!(any(target_os = "macos", target_os = "ios")) {
 			[
-				"/home/u/Library/Application Support/Tern",
-				"/home/u/Library/Caches/Tern",
-				"/home/u/Library/Application Support/Tern",
-				"/home/u/Library/Logs/Tern",
+				"/home/u/Library/Application Support/Example",
+				"/home/u/Library/Caches/Example",
+				"/home/u/Library/Application Support/Example",
+				"/home/u/Library/Logs/Example",
 			]
 		} else {
 			[
-				"/home/u/.config/tern",
-				"/home/u/.cache/tern",
-				"/home/u/.local/state/tern",
-				"/home/u/.local/state/tern/logs",
+				"/home/u/.config/example",
+				"/home/u/.cache/example",
+				"/home/u/.local/state/example",
+				"/home/u/.local/state/example/logs",
 			]
 		};
 		assert_eq!(dirs, expected.map(|dir| Some(PathBuf::from(dir))));
@@ -468,10 +468,10 @@ mod tests {
 			("XDG_RUNTIME_DIR", "/run/user/501"),
 		]);
 		let env = Env::new(&var);
-		assert_eq!(env.config_dir("Tern"), Some(PathBuf::from("/cfg/tern")));
-		assert_eq!(env.cache_dir("Tern"), Some(PathBuf::from("/home/u/.cache/tern")));
-		assert_eq!(env.state_dir("Tern"), Some(PathBuf::from("/home/u/.local/state/tern")));
-		assert_eq!(env.runtime_dir("Tern"), Some(PathBuf::from("/run/user/501/tern")));
+		assert_eq!(env.config_dir("Example"), Some(PathBuf::from("/cfg/example")));
+		assert_eq!(env.cache_dir("Example"), Some(PathBuf::from("/home/u/.cache/example")));
+		assert_eq!(env.state_dir("Example"), Some(PathBuf::from("/home/u/.local/state/example")));
+		assert_eq!(env.runtime_dir("Example"), Some(PathBuf::from("/run/user/501/example")));
 	}
 
 	#[cfg(unix)]
@@ -480,13 +480,16 @@ mod tests {
 		let me = Account::current().expect("this process has a passwd entry");
 		assert_eq!(me.uid, uid());
 		assert_eq!(Account::lookup(&me.name).as_ref(), Some(&me));
-		assert!(Account::lookup("no-such-user-tern-test").is_none());
+		assert!(Account::lookup("no-such-user-example-test").is_none());
 	}
 
 	#[test]
 	fn no_home_means_no_directories() {
 		let var = env(&[("HOME", "")]);
 		let env = Env::new(&var);
-		assert_eq!((env.home(), env.config_dir("Tern"), env.runtime_dir("Tern")), (None, None, None));
+		assert_eq!(
+			(env.home(), env.config_dir("Example"), env.runtime_dir("Example")),
+			(None, None, None)
+		);
 	}
 }

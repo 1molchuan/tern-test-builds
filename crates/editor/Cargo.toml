@@ -29,8 +29,8 @@ stencil-model.workspace = true
 # `Keymap`: the host's keyboard conventions (shortcut labels, ⌃-click, drop
 # copy); `path::file_url` for the external view's page.
 stencil-platform.workspace = true
-stencil-sys.workspace = true
-stencil-text.workspace = true
+stencil-os.workspace = true
+stencil-text = { workspace = true, features = ["svg"] }
 stencil-textbuf.workspace = true
 stencil-thread.workspace = true
 stencil-ui.workspace = true

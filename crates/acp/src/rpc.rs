@@ -31,10 +31,8 @@ use flume::{Receiver, Sender};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use stencil_thread::{
-	Qos, Wake,
-	process::{read_lines, reap},
-};
+use stencil_io::process::{read_lines, reap};
+use stencil_thread::{Qos, Wake};
 use tokio::{
 	io::AsyncWriteExt as _,
 	process::{Child, ChildStderr, ChildStdin, ChildStdout},
@@ -188,7 +186,7 @@ pub fn spawn(mut command: Command, wake: Wake) -> Result<Connection, SpawnError>
 	stencil_sys::console::windowless(&mut command);
 	#[cfg(unix)]
 	detach(&mut command);
-	let runtime = stencil_thread::io(Qos::User);
+	let runtime = stencil_io::io(Qos::User);
 	let _guard = runtime.enter();
 	let mut child = tokio::process::Command::from(command)
 		.spawn()
@@ -197,7 +195,7 @@ pub fn spawn(mut command: Command, wake: Wake) -> Result<Connection, SpawnError>
 		(child.stdin.take(), child.stdout.take(), child.stderr.take())
 	else {
 		let _ = child.start_kill();
-		stencil_thread::io(Qos::Background).spawn(async move {
+		stencil_io::io(Qos::Background).spawn(async move {
 			let _ = child.wait().await;
 		});
 		let source = io::Error::other("its pipes are missing");
@@ -273,11 +271,11 @@ fn start_tasks(
 	// that found the agent taken waits for.
 	let (done, reaped) = flume::bounded::<()>(0);
 	let keeper = Arc::clone(shared);
-	stencil_thread::io(Qos::User).spawn(async move { keep_stderr(stderr, &keeper, said).await });
+	stencil_io::io(Qos::User).spawn(async move { keep_stderr(stderr, &keeper, said).await });
 	let reader = Arc::clone(shared);
-	stencil_thread::io(Qos::User).spawn(async move { read(stdout, &reader, &ended, done).await });
+	stencil_io::io(Qos::User).spawn(async move { read(stdout, &reader, &ended, done).await });
 	let writer = Arc::clone(shared);
-	stencil_thread::io(Qos::User).spawn(async move { write(stdin, &lines, &writer).await });
+	stencil_io::io(Qos::User).spawn(async move { write(stdin, &lines, &writer).await });
 	reaped
 }
 
@@ -353,7 +351,7 @@ impl Connection {
 		let child = self.shared.child.lock().take();
 		if let Some(child) = child {
 			let (done, waited) = flume::bounded(1);
-			stencil_thread::io(Qos::Background).spawn(async move {
+			stencil_io::io(Qos::Background).spawn(async move {
 				let _ = done.send_async(reap(child, GRACE).await.ok()).await;
 			});
 			let status = waited.recv().ok().flatten();
@@ -374,7 +372,7 @@ impl Drop for Connection {
 		// closes stdin; a writer stuck on a full pipe is unstuck by the kill.
 		let child = self.shared.child.lock().take();
 		if let Some(child) = child {
-			stencil_thread::io(Qos::Background).spawn(reap(child, GRACE));
+			stencil_io::io(Qos::Background).spawn(reap(child, GRACE));
 		}
 	}
 }
@@ -478,7 +476,7 @@ async fn read(
 	let status = match child {
 		Some(child) => {
 			let (done, waited) = flume::bounded(1);
-			stencil_thread::io(Qos::Background).spawn(async move {
+			stencil_io::io(Qos::Background).spawn(async move {
 				let _ = done.send_async(reap(child, GRACE).await.ok()).await;
 			});
 			waited.recv_async().await.ok().flatten()

@@ -152,7 +152,7 @@ impl Candidates {
 
 /// This host's interfaces that are up: name and address.
 fn interfaces_up() -> Vec<(String, IpAddr)> {
-	stencil_sys::net::addresses()
+	stencil_os::net::addresses()
 		.unwrap_or_default()
 		.into_iter()
 		.filter(|address| address.up)
@@ -235,7 +235,7 @@ pub(crate) fn host_addresses() -> Vec<IpAddr> {
 			ips.extend(interfaces.addresses(network));
 		}
 	}
-	let listed = stencil_sys::net::addresses().unwrap_or_default();
+	let listed = stencil_os::net::addresses().unwrap_or_default();
 	ips.extend(
 		listed
 			.into_iter()

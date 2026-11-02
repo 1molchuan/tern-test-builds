@@ -799,7 +799,7 @@ pub fn version_in(out: &[u8]) -> Option<String> {
 fn run_version(file: &Path) -> Option<String> {
 	let mut command = std::process::Command::new(file);
 	command.arg("--version");
-	let out = stencil_thread::bounded::output(command, None, Instant::now() + VERSION_TIMEOUT, 4096)
+	let out = stencil_io::bounded::output(command, None, Instant::now() + VERSION_TIMEOUT, 4096)
 		.inspect_err(|e| tracing::debug!(error = ?e, "other omp's version unknown"))
 		.ok()?;
 	version_in(&out)

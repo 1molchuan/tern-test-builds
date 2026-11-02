@@ -176,7 +176,7 @@ impl Portal {
 		let address = session_bus();
 		let conn = {
 			// The connection's tasks and timers run on the shared I/O runtime.
-			let _runtime = stencil_thread::io(Qos::User).enter();
+			let _runtime = stencil_io::io(Qos::User).enter();
 			wait(
 				Builder::address(address.as_str())
 					.method_timeout(METHOD_TIMEOUT)

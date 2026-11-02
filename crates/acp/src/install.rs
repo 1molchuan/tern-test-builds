@@ -14,7 +14,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use stencil_sys::path::which;
+use stencil_os::path::which;
 use stencil_thread::Qos;
 use tokio::io::AsyncRead;
 
@@ -216,7 +216,7 @@ fn run(
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped());
 	let mut child = {
-		let _guard = stencil_thread::io(Qos::User).enter();
+		let _guard = stencil_io::io(Qos::User).enter();
 		tokio::process::Command::from(command).spawn()?
 	};
 	let (tx, rx) = flume::unbounded();
@@ -237,7 +237,7 @@ fn run(
 		progress(Progress::Output(line));
 	}
 	let (done, waited) = flume::bounded(1);
-	stencil_thread::io(Qos::User).spawn(async move {
+	stencil_io::io(Qos::User).spawn(async move {
 		let _ = done.send_async(child.wait().await).await;
 	});
 	let status = waited.recv().map_err(io::Error::other)??;
@@ -246,8 +246,8 @@ fn run(
 
 /// Sends `reader`'s lines over `tx` from an I/O task until it ends.
 fn forward(reader: impl AsyncRead + Unpin + Send + 'static, tx: flume::Sender<String>) {
-	stencil_thread::io(Qos::User).spawn(async move {
-		let _ = stencil_thread::process::read_lines(reader, |line| {
+	stencil_io::io(Qos::User).spawn(async move {
+		let _ = stencil_io::process::read_lines(reader, |line| {
 			let text = String::from_utf8_lossy(line);
 			let text = text.trim_end_matches(['\r', '\n']);
 			if !text.is_empty() {

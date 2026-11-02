@@ -18,6 +18,7 @@ stencil-acp.workspace = true
 stencil-diff.workspace = true
 stencil-encoding.workspace = true
 stencil-image.workspace = true
+stencil-os.workspace = true
 stencil-sys.workspace = true
 stencil-tern-icons.workspace = true
 stencil-thread.workspace = true

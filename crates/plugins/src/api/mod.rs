@@ -198,7 +198,7 @@ fn off_async(
 ) {
 	let finished = Arc::clone(&state.finished);
 	let wake = state.wake.clone();
-	stencil_thread::io(Qos::User).spawn(async move {
+	stencil_io::io(Qos::User).spawn(async move {
 		let outcome = work.await;
 		finished
 			.lock()

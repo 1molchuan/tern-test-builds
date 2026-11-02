@@ -134,7 +134,7 @@ fn spawn(
 	cmd.env("TERN_PLUGIN_DATA", &state.data);
 	let mut cmd = tokio::process::Command::from(cmd);
 	let mut child = {
-		let _runtime = stencil_thread::io(Qos::User).enter();
+		let _runtime = stencil_io::io(Qos::User).enter();
 		cmd.spawn()
 			.map_err(|e| mlua::Error::runtime(format!("tern.process.run {program}: {e}")))?
 	};

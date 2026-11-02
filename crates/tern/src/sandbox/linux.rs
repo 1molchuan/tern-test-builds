@@ -92,7 +92,7 @@ pub(super) fn run(args: Args) -> Result<ExitCode, Error> {
 	if state.trim() != "active" {
 		// Kept open across `systemd-run`'s exec into the joined run, which
 		// lets it go once the scope exists.
-		stencil_sys::fd::set_on_exec(&lock, stencil_sys::fd::OnExec::Inherit)
+		stencil_os::fd::set_on_exec(&lock, stencil_os::fd::OnExec::Inherit)
 			.map_err(io("can't pass the sandbox's lock on"))?;
 		let exe = std::env::current_exe().map_err(io("can't find this tern executable"))?;
 		let mut command = Command::new("systemd-run");

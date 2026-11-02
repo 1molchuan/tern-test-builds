@@ -222,7 +222,7 @@ fn bus() -> Result<Bus, HostError> {
 	let _span = tracing::debug_span!("secret_service_open").entered();
 	let conn = {
 		// The connection's tasks and timers run on the shared I/O runtime.
-		let _runtime = stencil_thread::io(Qos::User).enter();
+		let _runtime = stencil_io::io(Qos::User).enter();
 		wait(BusBuilder::session().method_timeout(TIMEOUT).build())
 	}
 	.map_err(|error| {

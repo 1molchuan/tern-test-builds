@@ -22,10 +22,11 @@ use std::{
 
 use parking_lot::Mutex;
 use serde_json::Value;
-use stencil_thread::{
-	Qos, Wake, io,
+use stencil_io::{
+	io,
 	process::{read_lines, reap, write_queued},
 };
+use stencil_thread::{Qos, Wake};
 use tokio::process::Child;
 
 /// Builds the omp command: the program and its environment (Carly adds the

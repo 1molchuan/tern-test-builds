@@ -395,7 +395,7 @@ impl Listener {
 			.ok_or_else(|| io::Error::new(io::ErrorKind::AddrInUse, "the window's socket is taken"))?;
 		let mut listener = listener.into_async()?;
 		let (tx, incoming) = flume::unbounded();
-		stencil_thread::io(stencil_thread::Qos::User).spawn(async move {
+		stencil_io::io(stencil_thread::Qos::User).spawn(async move {
 			loop {
 				let stream = match listener.accept().await {
 					Ok(Some(stream)) => stream,
@@ -710,7 +710,7 @@ fn launch_window(dir: &Path) -> io::Result<()> {
 		command.process_group(0);
 		// SAFETY: `restore` is async-signal-safe. The window's shells get
 		// the user's open-file limit, not one this process raised to.
-		unsafe { command.pre_exec(stencil_sys::open_files::restore) };
+		unsafe { command.pre_exec(stencil_os::open_files::restore) };
 	}
 	command
 		.spawn()

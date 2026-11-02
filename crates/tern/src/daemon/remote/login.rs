@@ -255,7 +255,7 @@ fn start_daemon_as(
 				return Err(io::Error::other("could not drop root"));
 			}
 			// The service's own open-file limit, not the one it raised to.
-			stencil_sys::open_files::restore()?;
+			stencil_os::open_files::restore()?;
 			close_inherited();
 			Ok(())
 		});

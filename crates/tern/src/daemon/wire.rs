@@ -1737,7 +1737,7 @@ pub struct Handoff {
 	/// The lines of scrollback each pane keeps.
 	pub scrollback: u64,
 	/// The soft open-file limit programs get
-	/// (`stencil_sys::open_files::inherited`): the one the daemon found
+	/// (`stencil_os::open_files::inherited`): the one the daemon found
 	/// before it raised its own, which the `exec` keeps. `None` when none
 	/// was recorded, or from a build before it.
 	pub open_files: Option<u64>,

@@ -78,6 +78,7 @@ stencil-db.workspace = true
 # heartbeat engine where processes run.
 stencil-carly.workspace = true
 stencil-surface.workspace = true
+stencil-os.workspace = true
 stencil-sys.workspace = true
 stencil-term.workspace = true
 stencil-termview.workspace = true
@@ -105,6 +106,7 @@ yaml-rust.workspace = true
 # Programs, sockets and the network: a browser tab has none of them (its
 # panes live in the daemon `tern web serve` fronts).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+stencil-io.workspace = true
 getrandom.workspace = true
 libc.workspace = true
 # The environment panes start from (a fresh login's) and the user's omp

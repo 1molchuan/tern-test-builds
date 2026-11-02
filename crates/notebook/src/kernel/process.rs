@@ -72,7 +72,7 @@ impl Process {
 				),
 			});
 		}
-		let runtime = stencil_thread::io(Qos::User);
+		let runtime = stencil_io::io(Qos::User);
 		let mut child = {
 			let _guard = runtime.enter();
 			tokio::process::Command::from(command(&spec, &root))
@@ -119,8 +119,7 @@ impl Process {
 		});
 		runtime.spawn(async move {
 			let _ =
-				stencil_thread::process::write_queued(stdin, outbox, |bytes| Some(bytes.as_slice()))
-					.await;
+				stencil_io::process::write_queued(stdin, outbox, |bytes| Some(bytes.as_slice())).await;
 		});
 		{
 			let shared = Arc::clone(&shared);

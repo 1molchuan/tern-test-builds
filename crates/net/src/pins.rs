@@ -42,7 +42,7 @@ fn untrusted(file: &File) -> io::Result<Option<String>> {
 	}
 	// A group whose one member is this user (`umask 002`) counts as nobody.
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
-	if stencil_sys::strict::foreign_writers(&meta, me).is_none() {
+	if stencil_os::strict::foreign_writers(&meta, me).is_none() {
 		return Ok(None);
 	}
 	Ok((meta.mode() & 0o022 != 0)
@@ -359,11 +359,11 @@ mod tests {
 		// The group may write: no pin, unless that group's only member is
 		// this user (a private group under `umask 002`, or root's own `root`
 		// group when the tests run as root), which sshd's StrictModes as
-		// Debian ships it lets in too (`stencil_sys::strict`). Which one the
+		// Debian ships it lets in too (`stencil_os::strict`). Which one the
 		// file's group is depends on who runs the test.
 		let meta = std::fs::metadata(known.path()).expect("stat");
 		#[cfg(not(any(target_os = "ios", target_os = "android")))]
-		let shared = stencil_sys::strict::foreign_writers(&meta, meta.uid()).is_some();
+		let shared = stencil_os::strict::foreign_writers(&meta, meta.uid()).is_some();
 		#[cfg(any(target_os = "ios", target_os = "android"))]
 		let shared = true;
 		let want = if shared {

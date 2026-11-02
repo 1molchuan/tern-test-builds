@@ -687,7 +687,7 @@ impl Nvm {
 			v = format!("v{v}");
 		}
 		if v.starts_with('v') && v[1..].matches('.').count() >= 2 {
-			let node = |dir: PathBuf| stencil_sys::path::executable(&dir.join(&v).join("bin/node"));
+			let node = |dir: PathBuf| stencil_os::path::executable(&dir.join(&v).join("bin/node"));
 			if node(nvm_dir.join("versions/node")) || node(nvm_dir.to_path_buf()) {
 				return Some(v);
 			}
@@ -1644,10 +1644,10 @@ impl AsdfMeta {
 			if legacy_on {
 				let bin = meta.root.join("plugins").join(&plugin).join("bin");
 				let list = bin.join("list-legacy-filenames");
-				if stencil_sys::path::executable(&list)
+				if stencil_os::path::executable(&list)
 					&& let Some(names) = list.to_str().and_then(|list| cx.run_keyed(list, &[], &[]))
 				{
-					let parse = stencil_sys::path::executable(&bin.join("parse-legacy-file"));
+					let parse = stencil_os::path::executable(&bin.join("parse-legacy-file"));
 					for name in names.split_whitespace() {
 						if name.contains('/') || name == ".tool-versions" {
 							continue;

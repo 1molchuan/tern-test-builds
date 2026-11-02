@@ -229,7 +229,7 @@
 //!   rather than widened; the system service reads a user's `authorized_keys`
 //!   only if it, `.ssh` and the home are the user's (or root's) and writable by
 //!   nobody else — a group of the user's alone counts as nobody, as for
-//!   Debian's sshd ([`stencil_sys::strict`]) — checking each as opened with no
+//!   Debian's sshd ([`stencil_os::strict`]) — checking each as opened with no
 //!   symlinks below the home, so nothing can be swapped in between check and
 //!   read.
 //! - **Spoofed tailnet sources**: Tailscale identities count only when the

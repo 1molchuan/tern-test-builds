@@ -434,7 +434,7 @@ fn spawn_error(err: &io::Error, what: &str) -> Error {
 fn find_perf() -> Option<PathBuf> {
 	let path = std::env::var_os("PATH");
 	let path = path.as_deref().unwrap_or_else(|| OsStr::new(DEFAULT_PATH));
-	stencil_sys::path::which(PERF, path, None)
+	stencil_os::path::which(PERF, path, None)
 }
 
 /// Reads a child's `stderr` on a thread of its own so the child never

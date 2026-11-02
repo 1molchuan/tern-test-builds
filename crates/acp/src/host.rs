@@ -490,7 +490,7 @@ fn write_atomically(path: &Path, content: &[u8]) -> io::Result<()> {
 /// Spawns `command` and the I/O tasks that collect its output and exit.
 fn start(command: Command, limit: Option<usize>, wake: &Wake) -> io::Result<Arc<Mutex<Run>>> {
 	let mut child = {
-		let _guard = stencil_thread::io(Qos::User).enter();
+		let _guard = stencil_io::io(Qos::User).enter();
 		tokio::process::Command::from(command).spawn()?
 	};
 	let (kill, killed) = flume::unbounded();
@@ -521,7 +521,7 @@ fn start_tasks(
 	}
 	drop(reading);
 	let (waiter, wake) = (Arc::clone(run), wake.clone());
-	stencil_thread::io(Qos::User)
+	stencil_io::io(Qos::User)
 		.spawn(async move { wait_exit(child, killed, &waiter, &wake, &drained).await });
 }
 
@@ -534,7 +534,7 @@ fn collect(
 	reading: Sender<()>,
 ) {
 	let (run, wake) = (Arc::clone(run), wake.clone());
-	stencil_thread::io(Qos::User).spawn(async move {
+	stencil_io::io(Qos::User).spawn(async move {
 		let mut buffer = vec![0; CHUNK];
 		// Bytes read but not yet decoded: an incomplete UTF-8 sequence.
 		let mut pending = Vec::new();

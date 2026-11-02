@@ -63,8 +63,8 @@ pub(super) fn get() -> std::io::Result<&'static Poller> {
 		return Ok(poller);
 	}
 	let (woken, wake) = std::io::pipe()?;
-	stencil_sys::fd::set_nonblocking(&woken)?;
-	stencil_sys::fd::set_nonblocking(&wake)?;
+	stencil_os::fd::set_nonblocking(&woken)?;
+	stencil_os::fd::set_nonblocking(&wake)?;
 	Builder::new("term-pty-poller", Qos::User).spawn(move || run(POLLER.wait(), &woken))?;
 	Ok(POLLER.get_or_init(|| Poller { watched: Mutex::new(Vec::new()), wake }))
 }

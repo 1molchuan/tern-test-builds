@@ -630,7 +630,7 @@ pub fn shell() -> &'static str {
 		login_shell(
 			&|key| std::env::var_os(key).map(PathBuf::from),
 			&|| Account::current().and_then(|account| account.shell),
-			&stencil_sys::path::executable,
+			&stencil_os::path::executable,
 		)
 	});
 	PROGRAM.as_str()
@@ -687,7 +687,7 @@ fn login_vars(shell: &str, env: &[(String, String)], timeout: Duration) -> Optio
 	// and in nu) as a variable the shell lacks is just not printed. `env` by
 	// path when it is there, so no alias or builtin stands in; `-0` ends each
 	// entry with a NUL so a value keeps its newlines.
-	let env_program = env_program(shell, stencil_sys::path::executable(Path::new(USR_BIN_ENV)));
+	let env_program = env_program(shell, stencil_os::path::executable(Path::new(USR_BIN_ENV)));
 	let script = format!("printf '{MARK}\\n'; {env_program} -0; printf '{MARK}\\n'");
 	let mut command = Command::new(shell);
 	command

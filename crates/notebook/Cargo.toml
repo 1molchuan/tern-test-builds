@@ -28,7 +28,9 @@ sha2.workspace = true
 # Windows; `process::signal_group`: interrupting the kernel's process group;
 # `user::Env`: the home directory interpreters are found under; `path::which`:
 # the default interpreter on `PATH`.
+stencil-os.workspace = true
 stencil-sys.workspace = true
+stencil-io.workspace = true
 stencil-thread.workspace = true
 tokio.workspace = true
 

@@ -593,7 +593,7 @@ fn inject_wsl(args: &mut Vec<String>, env: &mut Env, dir: &Path) -> bool {
 		options.extend([option.clone(), value.clone()]);
 	}
 	let dir = dir.to_string_lossy();
-	let dir = stencil_sys::path::legacy_windows(&dir).unwrap_or_else(|| dir.into_owned());
+	let dir = stencil_os::path::legacy_windows(&dir).unwrap_or_else(|| dir.into_owned());
 	set_env(env, WSL_DIR, &dir);
 	let shared = WSL_SHARED.join(":");
 	let listed = match env_value(env, "WSLENV").filter(|listed| !listed.is_empty()) {
@@ -2127,7 +2127,7 @@ mod tests {
 	/// The path to `name` on `PATH`, if it is there.
 	fn which(name: &str) -> Option<String> {
 		let path = std::env::var_os("PATH")?;
-		stencil_sys::path::which(name, &path, None).map(|p| p.display().to_string())
+		stencil_os::path::which(name, &path, None).map(|p| p.display().to_string())
 	}
 
 	/// A stand-in for ssh, first on `PATH` for [`SshRig`]. `-G` answers for a

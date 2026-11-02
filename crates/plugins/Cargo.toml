@@ -25,7 +25,9 @@ parking_lot.workspace = true
 # SHA-256).
 stencil-encoding.workspace = true
 stencil-surface.workspace = true
+stencil-os.workspace = true
 stencil-sys.workspace = true
+stencil-io.workspace = true
 stencil-thread.workspace = true
 tokio.workspace = true
 toml.workspace = true

@@ -492,7 +492,7 @@ fn flavors(data: stencil_window::ClipboardData) -> Vec<(String, Vec<u8>)> {
 		for url in data
 			.files
 			.iter()
-			.filter_map(|path| stencil_sys::path::file_url(path))
+			.filter_map(|path| stencil_os::path::file_url(path))
 		{
 			list.push_str(&url);
 			list.push_str("\r\n");

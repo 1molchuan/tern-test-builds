@@ -30,7 +30,7 @@ use std::{
 use std::{os::unix::net::UnixStream, path::Path};
 
 use serde_json::Value;
-use stencil_thread::bounded::{self, Bounded};
+use stencil_io::bounded::{self, Bounded};
 
 /// Where tailscaled's `LocalAPI` listens (Linux packages, then the
 /// open-source daemon on macOS).

@@ -107,7 +107,7 @@ pub struct Interfaces(Vec<(Network, IpAddr)>);
 impl Interfaces {
 	/// The interfaces now; none when they cannot be listed.
 	pub fn current() -> Self {
-		let listed: Vec<(String, IpAddr)> = stencil_sys::net::addresses()
+		let listed: Vec<(String, IpAddr)> = stencil_os::net::addresses()
 			.unwrap_or_default()
 			.into_iter()
 			.map(|address| (address.interface, address.ip))

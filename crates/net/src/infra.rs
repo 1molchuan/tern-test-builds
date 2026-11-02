@@ -96,7 +96,7 @@ pub enum ProxyError {
 /// On macOS, where none of those variables is set (a launchd service, an
 /// app opened from the Dock), the HTTPS proxy and bypass list of the
 /// network settings count as `HTTPS_PROXY` and `NO_PROXY`
-/// (`stencil_sys::net::system_https_proxy`).
+/// (`stencil_os::net::system_https_proxy`).
 ///
 /// # Errors
 /// When the proxy named is not an `http` or `https` URL (the relay link
@@ -106,7 +106,7 @@ pub fn proxy_for(target: &Url) -> Result<Option<Url>, ProxyError> {
 	if PROXY_NAMES
 		.iter()
 		.all(|name| std::env::var_os(name).is_none())
-		&& let Some((proxy, bypass)) = stencil_sys::net::system_https_proxy()
+		&& let Some((proxy, bypass)) = stencil_os::net::system_https_proxy()
 	{
 		return proxy_in(target, |name| match name {
 			"HTTPS_PROXY" => Some(proxy.clone()),

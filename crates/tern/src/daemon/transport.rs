@@ -77,7 +77,7 @@ pub(in crate::daemon) type AsyncClientStream = tokio::net::windows::named_pipe::
 /// # Errors
 /// When the connection cannot become nonblocking or be registered.
 pub(in crate::daemon) fn into_async(stream: Stream) -> io::Result<AsyncClientStream> {
-	let _guard = stencil_thread::io(stencil_thread::Qos::User).enter();
+	let _guard = stencil_io::io(stencil_thread::Qos::User).enter();
 	#[cfg(unix)]
 	{
 		stream.set_nonblocking(true)?;
@@ -173,7 +173,7 @@ impl Listener {
 		#[cfg(unix)]
 		{
 			self.socket.set_nonblocking(true)?;
-			let _guard = stencil_thread::io(stencil_thread::Qos::User).enter();
+			let _guard = stencil_io::io(stencil_thread::Qos::User).enter();
 			Ok(AsyncListener {
 				socket: tokio::net::UnixListener::from_std(self.socket)?,
 				me:     self.me,
@@ -443,12 +443,12 @@ pub(in crate::daemon) fn prepare_dir(dir: &Path) -> io::Result<()> {
 /// account, which `umask 002` setups hand down to every folder (sshd's
 /// `StrictModes` allows it on Debian too, [`strict`]).
 ///
-/// [`strict`]: stencil_sys::strict
+/// [`strict`]: stencil_os::strict
 #[cfg(unix)]
 fn own_group_only(meta: &std::fs::Metadata, me: libc::uid_t) -> bool {
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	{
-		meta.uid() == me && stencil_sys::strict::foreign_writers(meta, me).is_none()
+		meta.uid() == me && stencil_os::strict::foreign_writers(meta, me).is_none()
 	}
 	#[cfg(any(target_os = "ios", target_os = "android"))]
 	{

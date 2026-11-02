@@ -1041,7 +1041,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	let (wakeup, notes) = channel()?;
 	if process {
 		#[cfg(unix)]
-		stencil_sys::signal::catch(&STOP_SIGNALS)?;
+		stencil_os::signal::catch(&STOP_SIGNALS)?;
 	}
 	if let Some(dir) = profile::blob_cache() {
 		stencil_thread::Builder::new("tern-daemon-prune", stencil_thread::Qos::Background)
@@ -1142,7 +1142,7 @@ fn accept(listener: Listener, notes: Notes) -> io::Result<()> {
 	use tokio::io::AsyncWriteExt as _;
 
 	let mut listener = listener.into_async()?;
-	stencil_thread::io(stencil_thread::Qos::User).spawn(async move {
+	stencil_io::io(stencil_thread::Qos::User).spawn(async move {
 		for id in 1u64.. {
 			let stream = match listener.accept().await {
 				Ok(Some(stream)) => stream,
@@ -1820,7 +1820,7 @@ impl Daemon {
 				return End::Failed;
 			}
 			#[cfg(unix)]
-			if let Some(signal) = stencil_sys::signal::take().first(&STOP_SIGNALS) {
+			if let Some(signal) = stencil_os::signal::take().first(&STOP_SIGNALS) {
 				return End::Stopped(Some(signal));
 			}
 			if self.stopping {
@@ -1921,7 +1921,7 @@ impl Daemon {
 	fn wait(&mut self, wakeup: &Wakeup, timeout: i32) -> bool {
 		// The stop signals' socket too ([`STOP_SIGNALS`]; -1, skipped, in a
 		// daemon that does not catch them): the loop takes them after.
-		let signals = stencil_sys::signal::fd().map_or(-1, |fd| fd.as_raw_fd());
+		let signals = stencil_os::signal::fd().map_or(-1, |fd| fd.as_raw_fd());
 		let mut fds = [
 			libc::pollfd { fd: wakeup.poke.as_raw_fd(), events: libc::POLLIN, revents: 0 },
 			libc::pollfd { fd: signals, events: libc::POLLIN, revents: 0 },
@@ -5232,7 +5232,7 @@ fn retire<T: Send + 'static>(engines: Vec<T>) {
 }
 
 /// The signals that stop `tern daemon` ([`serve_process`]): the loop polls
-/// their socket ([`stencil_sys::signal`]) beside its wake socket, so it
+/// their socket ([`stencil_os::signal`]) beside its wake socket, so it
 /// notices at once and writes the state off the handler.
 #[cfg(unix)]
 const STOP_SIGNALS: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGHUP, libc::SIGINT];

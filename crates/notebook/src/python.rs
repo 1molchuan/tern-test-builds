@@ -608,7 +608,7 @@ fn which(env: Option<&[(String, String)]>, names: &[&str]) -> Option<PathBuf> {
 	let path = var(env, "PATH")?;
 	names
 		.iter()
-		.find_map(|name| stencil_sys::path::which(name, &path, None))
+		.find_map(|name| stencil_os::path::which(name, &path, None))
 }
 
 /// The interpreter a notebook in `dir` uses unless one was chosen: a folder

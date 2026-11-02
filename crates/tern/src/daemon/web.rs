@@ -271,7 +271,7 @@ fn serve_main(args: &[String]) -> ExitCode {
 		fonts: fonts::Fonts::new(),
 	});
 	let (done, stopped) = flume::bounded(1);
-	stencil_thread::io(stencil_thread::Qos::User).spawn(async move {
+	stencil_io::io(stencil_thread::Qos::User).spawn(async move {
 		if let Err(error) = accept(server, listener).await {
 			tracing::error!(%error, "web listener stopped");
 		}
@@ -297,7 +297,7 @@ async fn accept(server: Arc<Server>, listener: TcpListener) -> io::Result<()> {
 		};
 		let server = Arc::clone(&server);
 		let peer = stream.peer_addr().ok();
-		stencil_thread::io(stencil_thread::Qos::User).spawn(tracing::Instrument::instrument(
+		stencil_io::io(stencil_thread::Qos::User).spawn(tracing::Instrument::instrument(
 			async move {
 				tracing::debug!("web connection accepted");
 				if let Err(error) = handle(server, stream, pending).await {

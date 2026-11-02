@@ -58,6 +58,7 @@ stencil-icons = { path = "crates/icons" }
 stencil-input = { path = "crates/input" }
 stencil-icons-build = { path = "crates/icons-build" }
 stencil-image = { path = "crates/image" }
+stencil-io = { path = "crates/io" }
 stencil-kit = { path = "crates/kit" }
 stencil-layout = { path = "crates/layout" }
 stencil-lens = { path = "crates/lens" }
@@ -70,6 +71,7 @@ stencil-mesh = { path = "crates/mesh" }
 stencil-model = { path = "crates/model" }
 stencil-net = { path = "crates/net" }
 stencil-notebook = { path = "crates/notebook" }
+stencil-os = { path = "crates/os" }
 stencil-platform = { path = "crates/platform" }
 stencil-plugins = { path = "crates/plugins" }
 stencil-procs = { path = "crates/procs" }
@@ -560,7 +562,7 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 	"std",
 	"tracing-log",
 ] }
-# Async I/O: `stencil_thread::io`'s runtimes (sockets, child processes'
+# Async I/O: `stencil_io::io`'s runtimes (sockets, child processes'
 # pipes and exits: `process`) and Tern remoting's QUIC service and client
 # tasks (`signal`: the service closes its connections on SIGTERM).
 tokio = { version = "1.54.1", features = ["rt", "net", "io-util", "time", "sync", "macros", "signal", "process"] }
@@ -810,7 +812,7 @@ xxhash-rust = { version = "0.8.19", features = ["xxh3"] }
 # stencil-screen (Linux): the desktop portal's ScreenCast, RemoteDesktop and
 # Clipboard sessions over the D-Bus session bus (pure Rust); stencil-platform
 # (Linux): the Secret Service (GNOME Keyring, KWallet). zbus 6 has no blocking
-# API: connections run on `stencil_thread::io`'s tokio runtime and blocking
+# API: connections run on `stencil_io::io`'s tokio runtime and blocking
 # threads wait on their calls through `pollster`. `tokio` instead of
 # `default-rt`, which would add a second runtime (zruntime's executor and
 # reactor; zruntime's locks and channels come with any build). No `proxy`,

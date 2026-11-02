@@ -603,7 +603,7 @@ pub fn open_page(app: &mut Tern, open: &Open) -> Option<u64> {
 	{
 		return None;
 	}
-	let url = stencil_sys::path::file_url(path)?;
+	let url = stencil_os::path::file_url(path)?;
 	let reuse = matches!(open.how, Where::Default | Where::Preview | Where::Replace(_));
 	let id = if let Some(id) = app.session.browser_showing(&url).filter(|_| reuse) {
 		app.session.focus(id);
@@ -4853,7 +4853,7 @@ mod tests {
 		let open = |url: &str| file_url_text(url, true, |server| server != "me");
 		let path = |p: &str| {
 			let url =
-				stencil_sys::path::file_url_of(p.as_bytes(), stencil_sys::path::PathStyle::Windows)?;
+				stencil_os::path::file_url_of(p.as_bytes(), stencil_os::path::PathStyle::Windows)?;
 			open(&url).map(|(path, ..)| path)
 		};
 		let memo = "C:/Users/山田/メモ #1.txt";

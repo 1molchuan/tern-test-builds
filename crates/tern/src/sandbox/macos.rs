@@ -35,7 +35,7 @@ use std::{
 };
 
 use serde::Deserialize;
-use stencil_sys::signal;
+use stencil_os::signal;
 
 use super::{Args, say};
 
@@ -143,7 +143,7 @@ const fn io(what: &'static str) -> impl FnOnce(io::Error) -> Error {
 /// Runs `args` as a session in its tab's VM, made (or remade) first.
 pub(super) fn run(args: Args) -> Result<ExitCode, Error> {
 	let path = std::env::var_os("PATH").unwrap_or_default();
-	let container = stencil_sys::path::which("container", &path, None).ok_or(Error::NoContainer)?;
+	let container = stencil_os::path::which("container", &path, None).ok_or(Error::NoContainer)?;
 	signal::catch(&CAUGHT).map_err(io("can't watch for signals"))?;
 	let home = stencil_sys::user::home().ok_or(Error::NoHome)?;
 	let state = super::state_dir(&args.name).ok_or(Error::NoCache)?;
@@ -564,7 +564,7 @@ fn user_name() -> String {
 		.unwrap_or_else(|| String::from("tern"))
 }
 
-/// The signals the launcher catches ([`stencil_sys::signal`]): those
+/// The signals the launcher catches ([`stencil_os::signal`]): those
 /// that stop it ([`STOPPING`]: the pane closing) and `SIGCHLD`, which tells
 /// it the client changed.
 const CAUGHT: [libc::c_int; 4] = [libc::SIGHUP, libc::SIGTERM, libc::SIGINT, libc::SIGCHLD];

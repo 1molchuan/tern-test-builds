@@ -125,7 +125,7 @@ impl Writer {
 		let (out, frames) = flume::bounded::<Frame>(1);
 		let stop = Arc::new(Stop { stopped: AtomicBool::new(false), notify: Notify::new() });
 		let finished = Arc::clone(&stop);
-		stencil_thread::io(stencil_thread::Qos::User).spawn(async move {
+		stencil_io::io(stencil_thread::Qos::User).spawn(async move {
 			let mut closed = false;
 			loop {
 				let frame = tokio::select! {

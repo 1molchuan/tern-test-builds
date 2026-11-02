@@ -3958,7 +3958,7 @@ impl Session {
 		}
 		let armed = Arc::clone(&self.backlog_poll);
 		let wake = woken.tagged(Source::Session);
-		stencil_thread::io(stencil_thread::Qos::User).spawn(async move {
+		stencil_io::io(stencil_thread::Qos::User).spawn(async move {
 			tokio::time::sleep(BACKLOG_POLL).await;
 			armed.store(false, Ordering::Release);
 			wake.wake();

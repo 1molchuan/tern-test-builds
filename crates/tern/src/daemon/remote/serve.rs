@@ -64,9 +64,9 @@ use stencil_net::{
 	relay::{self, RelayError, RelayIdentity, RelayLink, RelayTarget, Relaying},
 	tailscale, tls,
 };
-use stencil_sshkey::PublicKey;
 #[cfg(unix)]
-use stencil_sys::strict;
+use stencil_os::strict;
+use stencil_sshkey::PublicKey;
 use stencil_sys::user::Account;
 #[cfg(unix)]
 use tokio::net::UnixStream;
@@ -898,7 +898,7 @@ fn start_again(exe: &Path) -> ExitCode {
 	// SAFETY: `restore` is async-signal-safe. The new build finds (and
 	// passes on) the service's open-file limit, not the one this process
 	// raised to; should the exec fail, this process exits anyway.
-	unsafe { command.pre_exec(stencil_sys::open_files::restore) };
+	unsafe { command.pre_exec(stencil_os::open_files::restore) };
 	let error = command.exec();
 	tracing::error!(error = %error, "cannot start the updated build");
 	eprintln!("tern remote serve: cannot start the updated build: {error}");
@@ -2143,7 +2143,7 @@ fn admit_resolved(
 /// Opens `name` (relative to `dir` when given) with `flags` and checks the
 /// opened file: owned by `uid` or root, writable by nobody else (a group
 /// of `uid`'s alone counts as nobody, as for Debian's sshd: see
-/// [`stencil_sys::strict`]).
+/// [`stencil_os::strict`]).
 #[cfg(unix)]
 fn open_owned(
 	dir: Option<&File>,
@@ -2343,7 +2343,7 @@ fn login_helper(user: &str, from: &str, identity: &str, pam: Pam) -> io::Result<
 	// SAFETY: `restore` is async-signal-safe. The helper finds (and gives
 	// the user's daemon) the service's open-file limit, not the one this
 	// process raised to.
-	unsafe { command.pre_exec(stencil_sys::open_files::restore) };
+	unsafe { command.pre_exec(stencil_os::open_files::restore) };
 	let mut child = command.spawn()?;
 	tracing::debug!(program = "tern", pid = child.id(), "login helper spawned");
 	let mut line = String::new();
@@ -2777,7 +2777,7 @@ mod tests {
 		assert!(owned_authorized_keys(&home, me).is_err(), "a world-writable home");
 		chmod(&home, 0o755);
 		// Group write access counts only for a group of the user's alone
-		// (stencil_sys::strict tests the rule; which group a temporary folder
+		// (stencil_os::strict tests the rule; which group a temporary folder
 		// gets depends on the system).
 		// A symlinked .ssh or authorized_keys is never followed, whoever
 		// owns the target.

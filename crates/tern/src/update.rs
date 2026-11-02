@@ -1760,7 +1760,7 @@ pub fn relaunch(why: Relaunch, windows: &[String]) -> Result<(), String> {
 		// SAFETY: `restore` is async-signal-safe. The new Tern finds (and
 		// passes on to its shells) the user's open-file limit, not the one
 		// this process raised to.
-		unsafe { command.pre_exec(stencil_sys::open_files::restore) };
+		unsafe { command.pre_exec(stencil_os::open_files::restore) };
 	}
 	command
 		.spawn()

@@ -317,7 +317,7 @@ impl Control {
 			.stdin(Stdio::piped())
 			.stdout(Stdio::piped())
 			.stderr(Stdio::null());
-		let runtime = stencil_thread::io(stencil_thread::Qos::User);
+		let runtime = stencil_io::io(stencil_thread::Qos::User);
 		let mut command = tokio::process::Command::from(command);
 		let mut child = {
 			let _guard = runtime.enter();
@@ -334,7 +334,7 @@ impl Control {
 		let writer = Writer(Arc::new(Mutex::new(Queue { tx: Some(tx), kinds: VecDeque::new() })));
 		let writing = runtime.spawn(async move {
 			if let Err((_, error)) =
-				stencil_thread::process::write_queued(stdin, rx, |line| Some(line.as_slice())).await
+				stencil_io::process::write_queued(stdin, rx, |line| Some(line.as_slice())).await
 			{
 				tracing::debug!(error = %error, "tmux control client stopped reading");
 			}
@@ -385,7 +385,7 @@ impl Control {
 		if let Some(child) = self.child.take() {
 			let writing = self.writing.take();
 			let (tx, rx) = flume::bounded(1);
-			stencil_thread::io(stencil_thread::Qos::Background).spawn(async move {
+			stencil_io::io(stencil_thread::Qos::Background).spawn(async move {
 				leave(child, writing).await;
 				let _ = tx.send(());
 			});
@@ -400,7 +400,7 @@ impl Drop for Control {
 		let (Some(child), writing) = (self.child.take(), self.writing.take()) else {
 			return;
 		};
-		stencil_thread::io(stencil_thread::Qos::Background).spawn(leave(child, writing));
+		stencil_io::io(stencil_thread::Qos::Background).spawn(leave(child, writing));
 	}
 }
 
@@ -410,7 +410,7 @@ async fn leave(child: Child, writing: Option<JoinHandle<()>>) {
 	if let Some(writing) = writing {
 		let _ = writing.await;
 	}
-	if let Err(error) = stencil_thread::process::reap(child, LEAVE_TIMEOUT).await {
+	if let Err(error) = stencil_io::process::reap(child, LEAVE_TIMEOUT).await {
 		tracing::debug!(%error, "cannot reap the tmux control client");
 	}
 }

@@ -299,7 +299,7 @@ pub fn read(
 	for entry in std::fs::read_dir(dir)? {
 		let Ok(entry) = entry else { continue };
 		let os_name = entry.file_name();
-		let name = stencil_sys::path::to_bytes(&os_name);
+		let name = stencil_os::path::to_bytes(&os_name);
 		if never_shown(&name) {
 			continue;
 		}

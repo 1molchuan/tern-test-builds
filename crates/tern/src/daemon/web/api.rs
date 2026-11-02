@@ -664,7 +664,7 @@ fn run(script: &mut Script, method: &str, raw: Value, writer: &Arc<Writer>) -> R
 			// happens after this answer is missed.
 			script.reload()?;
 			let writer = Arc::clone(writer);
-			stencil_thread::io(stencil_thread::Qos::User).spawn(async move {
+			stencil_io::io(stencil_thread::Qos::User).spawn(async move {
 				loop {
 					let event = tokio::select! {
 						event = feed.recv_async() => match event {
@@ -733,7 +733,7 @@ async fn wait(call: Call, writer: &Arc<Writer>, socket: &Path) {
 	};
 	let socket = socket.to_owned();
 	let reply_to = Arc::clone(writer);
-	stencil_thread::io(stencil_thread::Qos::User).spawn(async move {
+	stencil_io::io(stencil_thread::Qos::User).spawn(async move {
 		let preparing = tokio::task::spawn_blocking(move || {
 			let script = Script::connect_to(&socket)?;
 			let block = script.resolve(&block)?;
