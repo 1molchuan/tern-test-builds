@@ -273,7 +273,9 @@ pub fn mount(
 	id: u64,
 	block: &BoardBlock,
 ) -> BoardView {
-	render::mount(ui, body, id, block)
+	let view = render::mount(ui, body, id, block);
+	ui.observe_size(view.root, resized);
+	view
 }
 
 /// The focused pane, when it is a board block.
@@ -284,21 +286,22 @@ pub fn focused(app: &Tern) -> Option<u64> {
 		.map(|p| p.id)
 }
 
-/// Drops toolbar parts that don't fit each board block's width (`narrow`,
-/// `tiny`) as panes resize or the font size changes; every frame, cheap
-/// while widths stay.
-pub fn fit(app: &mut Tern) {
+/// Drops toolbar parts that don't fit the board block whose root is `root`
+/// (`narrow`, `tiny`) as its pane resizes or the font size changes (its
+/// size observer, [`stencil_ui::Ui::observe_size`]).
+fn resized(app: &mut Tern, root: NodeId, size: stencil_ui::gfx::Size) {
 	let z = super::zoom::factor(app);
 	let Tern { ui, stage, .. } = app;
-	for view in stage.board_views() {
-		let width = ui.box_size(view.root).w / z;
-		if width <= 0.0 || (width - view.width).abs() < 1.0 {
-			continue;
-		}
-		view.width = width;
-		ui.toggle_class(view.root, "narrow", width < NARROW);
-		ui.toggle_class(view.root, "tiny", width < TINY);
+	let Some(view) = stage.board_views().find(|v| v.root == root) else {
+		return;
+	};
+	let width = size.w / z;
+	if width <= 0.0 || (width - view.width).abs() < 1.0 {
+		return;
 	}
+	view.width = width;
+	ui.toggle_class(view.root, "narrow", width < NARROW);
+	ui.toggle_class(view.root, "tiny", width < TINY);
 }
 
 /// Brings every board block's view up to date: binds each to its file's

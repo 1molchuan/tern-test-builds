@@ -38,8 +38,8 @@ mod walk;
 use std::sync::Once;
 
 use stencil_ui::{
-	HasUi,
-	settle::{self, Phase},
+	HasUi, Plugin, Ui,
+	headless::{self, Phase},
 };
 
 pub use self::{
@@ -55,14 +55,20 @@ pub use self::{
 	stage::{ModelStage, Navigate, Wheel, set_wall_clock},
 };
 
-/// Makes kit markdown views of app type `A` draw model fences as 3D figures
-/// ([`stencil_markdown_view::register_embed`]); the first call also
-/// registers the settler offscreen captures wait for streamed models with
-/// ([`stencil_ui::settle`]). Apps call it beside `stencil_kit::install`.
-pub fn install<A: HasUi>() {
-	SETTLERS.call_once(|| settle::register(Phase::Updates, settle_models));
-	stencil_markdown_view::register_embed(markdown::embed::<A>());
-}
+/// Model fences as a [`Plugin`] (`#[app(plugins = [..])]`, after
+/// `stencil_markdown_view::Markdown`): registers the settler offscreen
+/// captures wait for streamed models with ([`stencil_ui::headless`]), and
+/// makes the app's kit markdown views draw model fences as 3D figures
+/// ([`stencil_markdown_view::register_embed`] for its app type).
+pub struct Models;
 
-/// Guards the settler registration of [`install`].
-static SETTLERS: Once = Once::new();
+impl Plugin for Models {
+	fn register() {
+		static SETTLERS: Once = Once::new();
+		SETTLERS.call_once(|| headless::register(Phase::Updates, settle_models));
+	}
+
+	fn install<A: HasUi>(_ui: &mut Ui<A>) {
+		stencil_markdown_view::register_embed(markdown::embed::<A>());
+	}
+}

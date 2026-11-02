@@ -752,6 +752,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 	let schema_tree = structure::mount_sheet(ui, r.sheet_body, id);
 	let log = execute::mount_log(ui, r.drawer_body, id);
 	let dialogs = dialogs::mount(ui, r.root, id);
+	ui.observe_size(r.root, resized);
 	SqliteView {
 		id,
 		root: r.root,
@@ -1906,9 +1907,10 @@ fn sync_state(ui: &mut Ui<Tern>, view: &SqliteView, block: &SqliteBlock, phase: 
 	}
 }
 
-/// Fits each SQLite block's header to its width (`narrow` drops labels);
-/// every frame, cheap while widths stay.
-pub fn fit(app: &mut Tern) {
+/// Fits the header of the SQLite block whose root is `root` to its width
+/// (`narrow` drops labels) as its pane resizes or the font size changes
+/// (its size observer, [`Ui::observe_size`]).
+fn resized(app: &mut Tern, root: NodeId, size: stencil_ui::gfx::Size) {
 	let zoom = super::zoom::factor(app);
 	let Tern { ui, stage, .. } = app;
 	for view in stage.sqlite_views() {

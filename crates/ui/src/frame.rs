@@ -23,14 +23,19 @@ pub struct Preferences {
 
 /// Finishes a host's open layout batch and refits committed measurements.
 ///
-/// An oscillating fit yields after four rounds and requests another frame.
+/// Each round first tells the size observers whose node's border box changed
+/// ([`Ui::observe_size`]), then runs `fit`, then commits the batch; it ends
+/// once neither the commit changed layout nor an observed box moved. An
+/// oscillating fit yields after four rounds and requests another frame.
 ///
 /// # Panics
 /// Panics when the host has not called [`Document::begin_layout_batch`].
 pub fn finish_layout<A: HasUi>(app: &mut A, mut fit: impl FnMut(&mut A)) {
 	for round in 0..4 {
+		notify_sizes(app);
 		fit(app);
-		if !app.ui().end_layout_batch() {
+		let ui = app.ui();
+		if !ui.end_layout_batch() && !ui.sizes_moved() {
 			return;
 		}
 		if round == 3 {
@@ -41,6 +46,85 @@ pub fn finish_layout<A: HasUi>(app: &mut A, mut fit: impl FnMut(&mut A)) {
 		}
 		app.ui().begin_layout_batch();
 		crate::settle_items(app);
+	}
+}
+
+/// A size observer ([`Ui::observe_size`]): its node, its function and the
+/// border-box size it was last told.
+pub(crate) struct SizeObserver<A> {
+	node: NodeId,
+	f:    fn(&mut A, NodeId, gfx::Size),
+	told: Option<gfx::Size>,
+}
+
+impl<A: 'static> Ui<A> {
+	/// Calls `f` with `node`'s border-box size (window px, before
+	/// transforms, as [`Document::box_size`]) inside [`finish_layout`]: after
+	/// the first layout that follows, then after every layout that changed
+	/// it. Observing an observed node replaces its function and tells it
+	/// again. A removed node's observer goes with it.
+	pub fn observe_size(&mut self, node: NodeId, f: fn(&mut A, NodeId, gfx::Size)) {
+		match self.size_observers.iter_mut().find(|o| o.node == node) {
+			Some(o) => {
+				o.f = f;
+				o.told = None;
+			},
+			None => self
+				.size_observers
+				.push(SizeObserver { node, f, told: None }),
+		}
+	}
+
+	/// Stops telling `node`'s size ([`Self::observe_size`]).
+	pub fn unobserve_size(&mut self, node: NodeId) {
+		self.size_observers.retain(|o| o.node != node);
+	}
+
+	/// Tells every size observer again after the next layout, whatever its
+	/// size: for observers reading more than the size (a zoom that leaves
+	/// the box as it was).
+	pub fn renotify_sizes(&mut self) {
+		for o in &mut self.size_observers {
+			o.told = None;
+		}
+	}
+
+	/// Whether an observed node's border box differs from the size its
+	/// observer was last told.
+	fn sizes_moved(&self) -> bool {
+		self
+			.size_observers
+			.iter()
+			.any(|o| self.contains(o.node) && o.told != Some(self.box_size(o.node)))
+	}
+}
+
+/// Tells each size observer whose node's border box changed since it was
+/// last told, on the layout as it stands (flushed first), in registration
+/// order; drops the observers of removed nodes.
+fn notify_sizes<A: HasUi>(app: &mut A) {
+	let ui = app.ui();
+	if ui.size_observers.is_empty() {
+		return;
+	}
+	ui.flush();
+	let mut i = 0;
+	loop {
+		let ui = app.ui();
+		let Some(&SizeObserver { node, f, told }) = ui.size_observers.get(i) else {
+			return;
+		};
+		if !ui.contains(node) {
+			ui.size_observers.remove(i);
+			continue;
+		}
+		i += 1;
+		let size = ui.box_size(node);
+		if told == Some(size) {
+			continue;
+		}
+		ui.size_observers[i - 1].told = Some(size);
+		f(app, node, size);
 	}
 }
 
@@ -85,6 +169,15 @@ pub struct WorkTrace {
 	pub laid_out: Vec<NodeId>,
 	/// Elements whose layout was written ([`FlushTimes::emitted`]).
 	pub emitted:  Vec<NodeId>,
+}
+
+/// Without the `capture` feature no screenshot is ever requested.
+#[cfg(not(feature = "capture"))]
+impl Document {
+	/// Whether a screenshot waits for the next paint: never.
+	const fn screenshot_pending(&self) -> bool {
+		false
+	}
 }
 
 /// Style-and-layout rounds one [`Document::flush`] runs at most while
@@ -233,7 +326,6 @@ impl Document {
 		crate::paint::wake_due(self);
 		anim::tick(self);
 		crate::extension::tick(self);
-		crate::effect::tick(self);
 		let scrolling = input::tick(self);
 		self.flush();
 		// After the flush: a class change since the last frame starts its
@@ -249,7 +341,6 @@ impl Document {
 			|| input::caret_fading(self)
 			|| scrolling
 			|| self.paint.animating
-			|| self.effect.active()
 			|| self.capture_pending()
 	}
 
@@ -365,17 +456,27 @@ impl Document {
 	}
 
 	/// Whether the display list [`Self::scene`] built last no longer shows
-	/// the document: paint, style or layout work is pending, a screen
-	/// transition plays (each frame draws its next step) or a capture waits
-	/// for the next paint. Drivers keep presenting the last frame while it
-	/// is false.
-	pub const fn needs_paint(&self) -> bool {
+	/// the document: paint, style or layout work is pending, an extension
+	/// asked for a scene ([`Self::request_scene`]: a screen transition draws
+	/// its next step) or a capture waits for the next paint. Drivers keep
+	/// presenting the last frame while it is false.
+	pub fn needs_paint(&self) -> bool {
 		self.paint.dirty
 			|| self.styles.dirty
 			|| self.layout.dirty
-			|| self.effect.active()
 			|| self.capture_pending()
 			|| self.fragment_record_pending()
+	}
+
+	/// Whether the next paint captures the frame: for retained subtrees
+	/// ([`Self::subtree_capture_pending`]), an extension
+	/// ([`crate::ElementExtension::capture_pending`]: a screen transition) or a
+	/// screenshot. Drivers that do not paint every frame (headless ones)
+	/// paint then.
+	pub fn capture_pending(&self) -> bool {
+		self.subtree_capture_pending()
+			|| crate::extension::capture_pending(self)
+			|| self.screenshot_pending()
 	}
 
 	/// Uploads pending images, brings the display list up to date and returns
@@ -387,7 +488,9 @@ impl Document {
 	pub fn scene(&mut self, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> &gfx::Scene {
 		self.prepare_images(renderer, gpu);
 		paint::build(self, gpu, renderer);
-		crate::effect::end_scene(self, gpu, renderer);
+		crate::snapshot::end_scene(self, gpu, renderer);
+		crate::extension::end_scene(self, gpu, renderer);
+		#[cfg(feature = "capture")]
 		crate::screenshot::end_scene(self, gpu, renderer);
 		&self.paint.scene
 	}
@@ -458,7 +561,6 @@ impl Document {
 		style::resolve_deferred(self, node);
 		self.nodes[node].style.computed.zoom()
 	}
-}
 
 	/// [`Self::rect`] in the node's own CSS px: each component over its
 	/// [`Self::current_zoom`], as a px length written into its style

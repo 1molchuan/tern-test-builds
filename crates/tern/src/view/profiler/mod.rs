@@ -622,6 +622,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ProfileBlock) -> 
 			app.ui.remove(node);
 		}),
 	});
+	ui.observe_size(r.root, resized);
 	ProfilerView {
 		id,
 		root: r.root,
@@ -1767,10 +1768,10 @@ const fn sampled_here(_profiles: &Profiles, _id: u64) -> Option<(u64, bool)> {
 	None
 }
 
-/// Drops columns and the sheet that don't fit each profile block's width
-/// (`narrow`, `tiny`) as panes resize or the font size changes; every
-/// frame, cheap while widths stay.
-pub fn fit(app: &mut Tern) {
+/// Drops columns and the sheet that don't fit the profile block whose root
+/// is `root` (`narrow`, `tiny`) as its pane resizes or the font size
+/// changes (its size observer, [`Ui::observe_size`]).
+fn resized(app: &mut Tern, root: NodeId, size: stencil_ui::gfx::Size) {
 	let z = super::zoom::factor(app);
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.profiler_views().find(|v| v.root == root) else {

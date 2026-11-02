@@ -12,6 +12,9 @@ path = "src/main.rs"
 
 [dependencies]
 flume.workspace = true
+# The devtools (`devtools` in the keymap) and the FPS meter (`devtools`
+# feature); on the web the crate is the FPS meter alone.
+stencil-devtools = { workspace = true, optional = true }
 # The daemon protocol: its messages (`src/pb.rs`, generated from
 # `proto/*.proto`) and their payloads as slices of the frame they came in.
 bytes.workspace = true
@@ -24,7 +27,7 @@ parking_lot.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2.workspace = true
-# The melt's filter params (`stencil_ui::FilterEffect`).
+# The melt's filter params (`stencil_effects::screen::FilterTransition`).
 smallvec.workspace = true
 stencil-board.workspace = true
 # Canvas blocks: the document records the host's canvas hub sequences and
@@ -90,7 +93,9 @@ stencil-secrets.workspace = true
 stencil-spelling.workspace = true
 stencil-system.workspace = true
 stencil-theme-geist.workspace = true
-stencil-ui.workspace = true
+# Screenshots (`stencil_ui::screenshot`): the window's and plot exports.
+stencil-ui = { workspace = true, features = ["capture"] }
+stencil-ui-loaders.workspace = true
 stencil-vcs.workspace = true
 stencil-webview.workspace = true
 stencil-window = { workspace = true, features = ["associations", "webview"] }
@@ -114,8 +119,6 @@ libc.workspace = true
 stencil-login.workspace = true
 # Plugins' window half: Luau handlers on the UI thread (`plugins::window`).
 mlua.workspace = true
-# The devtools (`devtools` in the keymap); the crate is empty on the web.
-stencil-devtools.workspace = true
 # World commands, shots, `tern ctl` and the control endpoint (`view::world`).
 stencil-harness.workspace = true
 # The file hub: hot-exit journals (deflate).
@@ -155,7 +158,7 @@ stencil-e2b.workspace = true
 # The desktop pet (Clawdi) the palette turns on (`view::clawdi`): its window,
 # agent hooks and usage limits, on the hosts that open its window.
 [target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dependencies]
-stencil-clawdi.workspace = true
+stencil-clawdi = { workspace = true, default-features = false }
 
 # The session daemon's named pipe, its DACL and user checks on Windows.
 [target.'cfg(windows)'.dependencies]

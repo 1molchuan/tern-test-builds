@@ -7,19 +7,28 @@
 mod diagram;
 pub mod figure;
 
-use std::sync::Once;
+use std::sync::{Once, OnceLock};
 
-use stencil_ui::settle::{self, Phase};
+use stencil_ui::{
+	Sheet,
+	headless::{self, Phase},
+	sheet,
+	text::{FaceData, FontRegistrations, FontSystem},
+};
 
 pub use self::diagram::*;
+
+/// Mermaid diagrams' SVG (`.mmd`) and its fallback and waiting states:
+/// added after kit's widget sheets, before the app's.
+pub const SHEET: Sheet = sheet!("mermaid.css", "../styles/mermaid.css");
 
 /// Registers [`settle_diagrams`] then [`figure::settle_figures`]
 /// ([`Phase::Scene`]) with offscreen capture; later calls do nothing.
 pub fn install() {
 	static ONCE: Once = Once::new();
 	ONCE.call_once(|| {
-		settle::register(Phase::Scene, settle_diagrams);
-		settle::register(Phase::Scene, figure::settle_figures);
+		headless::register(Phase::Scene, settle_diagrams);
+		headless::register(Phase::Scene, figure::settle_figures);
 	});
 }
 

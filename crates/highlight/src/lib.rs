@@ -26,12 +26,16 @@
 //!   background thread at startup.
 //! - [`settle`] blocks until every job of this thread is done and
 //!   [`settle_trackers`] until every [`Tracker`]'s viewport is exact, so
-//!   offscreen captures show highlighted code; [`install`] registers both with
-//!   [`stencil_ui::settle`].
+//!   offscreen captures show highlighted code; the [`Highlight`] plugin
+//!   registers both with [`stencil_ui::headless`].
 
 use std::sync::Once;
 
-use stencil_ui::settle::{self as capture, Phase};
+use stencil_ui::{
+	Plugin, Sheet,
+	headless::{self as capture, Phase},
+	sheet,
+};
 
 mod comments;
 mod fill;

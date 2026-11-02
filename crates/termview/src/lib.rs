@@ -547,6 +547,21 @@ pub struct GridMut<'a, A: 'static> {
 	pub term: Option<&'a mut Terminal>,
 }
 
+/// The host's id of the grid whose root holds it (node state), for
+/// [`resized`].
+struct GridKey(u64);
+
+/// A grid's root changed size ([`Ui::observe_size`]): the next
+/// [`Grid::fit`] fits the new box.
+fn resized<A: TermHost>(app: &mut A, root: NodeId, size: gfx::Size) {
+	let Some(&GridKey(id)) = app.ui().state::<GridKey>(root) else {
+		return;
+	};
+	if let Some(GridMut { grid, .. }) = app.grid(id) {
+		grid.size = size;
+	}
+}
+
 /// A grid's measured cell ([`Grid::cell`]), to share with a grid that
 /// could not measure its own ([`Grid::adopt_cell`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1291,17 +1306,12 @@ impl Grid {
 				grid.touch = None;
 			}
 		});
-		let frame = Rc::new(RefCell::new(Frame::default()));
-		ui.set_painter(r.rows, Some(painter(Rc::clone(&frame))));
-		let text = Rc::new(a11y::Text::new(Rc::clone(&frame), r.rows));
-		let content: Rc<dyn stencil_ui::a11y::AccessibleContent> = text.clone();
-		ui.set_accessible_content(r.rows, Some(content));
-		let fx_shapes = Rc::new(RefCell::new(Vec::new()));
-		ui.set_painter(r.fx, Some(caret::painter(Rc::clone(&fx_shapes))));
-		let top_shapes = Rc::new(RefCell::new(Vec::new()));
-		ui.set_painter(r.fx_top, Some(caret::painter(Rc::clone(&top_shapes))));
-		let cursor_sprite = Rc::new(std::cell::Cell::new(None));
-		ui.set_painter(r.cursor, Some(powerline::cursor_painter(Rc::clone(&cursor_sprite))));
+		ui.set_painted(r.rows, Cells::default());
+		ui.set_painted(r.fx, Effects::default());
+		ui.set_painted(r.fx_top, Effects::default());
+		ui.set_painted(r.cursor, powerline::CursorSprite(None));
+		ui.set_state(r.root, GridKey(id));
+		ui.observe_size(r.root, resized::<A>);
 		let mut grid = Self {
 			id,
 			root: r.root,

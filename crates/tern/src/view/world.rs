@@ -27,6 +27,8 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use stencil_chrome::controls::Controls;
+use stencil_effects::screen::ScreenTransition;
 use stencil_harness::{CommandError, Settle, scenario};
 use stencil_termview::{CellAdjust, GridMenu};
 use stencil_window::{
@@ -34,7 +36,7 @@ use stencil_window::{
 	grammar::{Arg, Grammar, OnOff},
 };
 
-use super::{Tern, csd::Controls, find, fixture::Fixture, menus, palette, stage};
+use super::{Tern, find, fixture::Fixture, menus, palette, stage};
 use crate::{
 	layout::{Axis, Dir},
 	profile::FontStyle,
@@ -1100,9 +1102,6 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	if !headless {
 		session.remote_only();
 	}
-	// VRML worlds keep real time in windows; headless runs keep a fixed
-	// epoch, so their shots are the same every run.
-	stencil_model::set_wall_clock(!headless);
 	let mut app = Tern::new(session);
 	// The view built: the kit, its fonts and the plugins loaded.
 	stencil_window::perf::launch_mark("ui");
@@ -1618,7 +1617,7 @@ impl Tern {
 			"files": self.files_state(),
 			"file_blocks": file_blocks,
 			"pip_commits": self.pip.commits(),
-			"melt": self.ui.effect_playing().map(|(effect, progress)| {
+			"melt": stencil_effects::screen::playing(&self.ui).map(|(effect, progress)| {
 				let effect = match effect {
 					ScreenTransition::Fade => "fade",
 					ScreenTransition::Filter(f) if f.kind == super::melt::filter() => "melt",

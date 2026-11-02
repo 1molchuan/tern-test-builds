@@ -74,6 +74,10 @@ pub fn factor(app: &Tern) -> f32 {
 /// Sets `--tn-zoom` on `<html>` (unchanged values restyle nothing).
 pub fn sync(app: &mut Tern) {
 	let zoom = factor(app);
+	if (zoom - app.zoom.synced).abs() > f32::EPSILON {
+		app.zoom.synced = zoom;
+		app.ui.renotify_sizes();
+	}
 	let html = app.ui.root();
 	app.ui.style(html).var("--tn-zoom", zoom);
 }

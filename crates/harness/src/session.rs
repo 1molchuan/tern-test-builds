@@ -88,6 +88,12 @@ use crate::{
 	synth::{self, Script},
 };
 
+/// The wall clock headless sessions pin ([`stencil_ui::clock`]): the
+/// reference harness's fixed `Date`, 2026-09-27T12:00:00Z.
+pub const PINNED_NOW: jiff::Timestamp = jiff::Timestamp::constant(1_790_510_400, 0);
+/// The random seed headless sessions pin ([`stencil_ui::clock::seed`]).
+pub const PINNED_SEED: u64 = 7;
+
 /// One display frame at 120 Hz, in ms.
 pub const FRAME_MS: f64 = 1000.0 / 120.0;
 /// From the page's boot-time CSS animations starting (the document is built

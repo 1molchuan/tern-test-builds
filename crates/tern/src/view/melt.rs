@@ -2,14 +2,13 @@
 //! away, the window's last frame melts down in ragged strips (Doom's
 //! screen wipe) and uncovers what the window shows next.
 //!
-//! It is an engine screen transition ([`effect`], a
-//! [`stencil_ui::FilterEffect`]), not DOM: the document renders its last
-//! frame into a GPU texture and a filter pass Tern registers (`melt.wgsl`)
-//! shifts that texture per strip every frame ([`stencil_ui::effect`]). DOM
-//! columns could only slide rebuilt copies of the UI; the effect moves the
-//! exact pixels the window showed, glass and terminal output included, at
-//! any window size. Under reduced motion the engine plays a crossfade
-//! instead.
+//! It is a screen transition ([`effect`], a [`FilterTransition`]), not DOM:
+//! the document renders its last frame into a GPU texture and a filter pass
+//! Tern registers (`melt.wgsl`) shifts that texture per strip every frame
+//! ([`stencil_effects::screen`]). DOM columns could only slide rebuilt
+//! copies of the UI; the effect moves the exact pixels the window showed,
+//! glass and terminal output included, at any window size. Under reduced
+//! motion a crossfade plays instead.
 //!
 //! Doom gives every 2 px column a start delay from a bounded random walk:
 //! neighbors start close together, far columns drift apart, and the edge
@@ -30,9 +29,10 @@
 use std::{fmt, str::FromStr, sync::LazyLock};
 
 use smallvec::{SmallVec, smallvec};
+use stencil_effects::screen::{self, FilterTransition, ScreenTransition};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_harness::Settle;
-use stencil_ui::{Effect, FilterEffect, gfx};
+use stencil_ui::gfx;
 use stencil_window::grammar::Arg;
 
 use super::Tern;
@@ -42,9 +42,9 @@ use super::Tern;
 /// follow-up renders).
 pub fn hold(app: &mut Tern) -> bool {
 	if std::mem::take(&mut app.session.melt) {
-		app.ui.play_effect_then(effect(), Tern::render);
+		screen::play_then(&mut app.ui, effect(), Tern::render);
 	}
-	app.ui.effect_capture_pending()
+	screen::capture_pending(&app.ui)
 }
 
 /// World command `melt [progress]`: closes the current session through the real

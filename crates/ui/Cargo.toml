@@ -7,6 +7,11 @@ publish.workspace = true
 authors.workspace = true
 
 [features]
+default = ["capture"]
+# Screenshots (`stencil_ui::screenshot`, `Ui::screenshot`): the document as
+# it shows, rendered offscreen at the next paint and read back from the GPU.
+# On by default; apps taking screenshots enable it explicitly.
+capture = []
 # Introspection only devtools use: cascade traces (`Document::cascade`),
 # animation listing (`Document::animations`), the accessibility audit
 # (`a11y::audit`) and the restyle/layout work trace (`WorkTrace`).
@@ -18,7 +23,6 @@ strip-css = []
 
 [dependencies]
 accesskit.workspace = true
-bytemuck.workspace = true
 glam.workspace = true
 jiff.workspace = true
 parking_lot.workspace = true
@@ -29,11 +33,10 @@ stencil-color.workspace = true
 stencil-css.workspace = true
 stencil-encoding.workspace = true
 stencil-gfx.workspace = true
-stencil-image.workspace = true
 stencil-input.workspace = true
 stencil-layout.workspace = true
 stencil-macros.workspace = true
-stencil-text.workspace = true
+stencil-text = { workspace = true, features = ["gfx"] }
 stencil-textbuf.workspace = true
 tiny-skia.workspace = true
 tracing.workspace = true
@@ -43,6 +46,7 @@ web-time.workspace = true
 [dev-dependencies]
 accesskit_consumer.workspace = true
 resvg.workspace = true
+stencil-image.workspace = true
 stencil-thread.workspace = true
 stencil-ui = { workspace = true, features = ["inspect"] }
 

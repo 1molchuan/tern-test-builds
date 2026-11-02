@@ -644,6 +644,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 		ui.add_class(h.root, column.code());
 		h.root
 	});
+	ui.observe_size(r.root, resized);
 	let table = vrows::container(ui, r.list, 0, stencil_kit::TREE_ROW);
 	ui.set_items(table, Items {
 		mount:   Box::new(move |app: &mut Tern, i| mount_row(app, id, i)),
@@ -695,10 +696,10 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 	}
 }
 
-/// Drops columns that don't fit each task-manager block's width (`narrow`,
-/// `tiny`) as panes resize or the font size changes; every frame, cheap
-/// while widths stay.
-pub fn fit(app: &mut Tern) {
+/// Drops columns that don't fit the task-manager block whose root is `root`
+/// (`narrow`, `tiny`) as its pane resizes or the font size changes (its
+/// size observer, [`Ui::observe_size`]).
+fn resized(app: &mut Tern, root: NodeId, size: stencil_ui::gfx::Size) {
 	let z = super::zoom::factor(app);
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.procs_views().find(|v| v.root == root) else {

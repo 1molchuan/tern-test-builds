@@ -70,13 +70,9 @@ impl Document {
 		self.screenshot.pending = Some(compose);
 	}
 
-	/// Whether the next paint captures the frame: for a screen transition
-	/// ([`Self::effect_capture_pending`]) or a screenshot. Drivers that do
-	/// not paint every frame (headless ones) paint then.
-	pub const fn capture_pending(&self) -> bool {
-		self.effect_capture_pending()
-			|| self.screenshot.pending.is_some()
-			|| self.subtree_capture_pending()
+	/// Whether a screenshot waits for the next paint.
+	pub(crate) const fn screenshot_pending(&self) -> bool {
+		self.screenshot.pending.is_some()
 	}
 
 	/// The screenshot the last paint took, once.
@@ -107,7 +103,7 @@ pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::
 	);
 	let Composed { scene, size: [fw, fh], clear } =
 		compose(Capture { page, viewport, scale, canvas });
-	let image = renderer.render_to_image(gpu, &scene, &mut glyphs, px(fw), px(fh), scale, clear);
+	let image = renderer.render_to_image(gpu, &scene, &mut doc.fonts, px(fw), px(fh), scale, clear);
 	renderer.remove_image(page);
 	doc.screenshot.taken = Some(image);
 }

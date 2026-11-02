@@ -444,64 +444,6 @@ pub fn render_options<D: Doc>(doc: &mut D) -> RenderOptions {
 		.map_or_else(RenderOptions::default, |gpu| gpu.render_options())
 }
 
-/// The clipboard a paste reads ([`Doc::paste`]), on demand: the host's in a
-/// window, the headless one ([`ClipboardData`]) in a headless session.
-pub trait Clipboard {
-	/// The plain text alone, for a paste that takes nothing else.
-	fn text(&self) -> Option<String>;
-	/// The standard flavors: text, HTML, image and files
-	/// ([`ClipboardData::custom`] stays empty; read raw flavors with
-	/// [`Clipboard::flavors`]).
-	fn data(&self) -> ClipboardData;
-	/// The type names present, distinct, in clipboard order (for prefixed
-	/// families such as `com.apple.freeform.CRLAsset.*`): see
-	/// [`Host::clipboard_types`].
-	fn types(&self) -> Vec<String>;
-	/// The raw bytes of each of `types` present, in clipboard order (the
-	/// first of each type): see [`Host::clipboard_flavors`].
-	fn flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)>;
-}
-
-/// The host's clipboard.
-impl Clipboard for Host {
-	fn text(&self) -> Option<String> {
-		self.clipboard_text()
-	}
-
-	fn data(&self) -> ClipboardData {
-		self.clipboard()
-	}
-
-	fn types(&self) -> Vec<String> {
-		self.clipboard_types()
-	}
-
-	fn flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
-		self.clipboard_flavors(types)
-	}
-}
-
-/// Clipboard contents held in memory (the headless clipboard): its raw
-/// flavors are [`ClipboardData::custom`], whose types are the only ones
-/// [`Clipboard::types`] names.
-impl Clipboard for ClipboardData {
-	fn text(&self) -> Option<String> {
-		self.text.clone()
-	}
-
-	fn data(&self) -> ClipboardData {
-		Self { custom: Vec::new(), ..self.clone() }
-	}
-
-	fn types(&self) -> Vec<String> {
-		self.custom_types()
-	}
-
-	fn flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
-		Self::flavors(self, types)
-	}
-}
-
 /// Every driver's frame of `doc` at document time `now_ms` (app time minus
 /// `freeze-anims` spans): document update (animations, due timers), due
 /// callbacks, forced style and layout, [`Doc::fit`] (and style and layout

@@ -33,15 +33,7 @@
 //! streamed markdown reply) mounts the same stage on its new element and the
 //! camera stays where the user left it.
 
-use std::{
-	cell::RefCell,
-	collections::BTreeMap,
-	rc::Rc,
-	sync::{
-		Arc,
-		atomic::{AtomicBool, Ordering},
-	},
-};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 
 use glam::{Mat4, Quat, Vec3};
 use stencil_color::Rgba;
@@ -98,21 +90,10 @@ const PINCH_SECONDS: f32 = 2.0;
 /// Seconds of travel of one `+` / `−`.
 const KEY_SECONDS: f32 = 0.5;
 
-/// VRML time at document time 0 unless the app runs the wall clock
-/// ([`set_wall_clock`]): 2026-01-01T00:00:00Z, so headless runs and tests
-/// see the same time every run.
+/// VRML time at document time 0 while the clock is pinned
+/// ([`stencil_ui::clock::pinned`]: headless runs and tests):
+/// 2026-01-01T00:00:00Z, so they see the same time every run.
 const EPOCH: f64 = 1_767_225_600.0;
-
-/// Stages run VRML time on the wall clock ([`set_wall_clock`]).
-static WALL_CLOCK: AtomicBool = AtomicBool::new(false);
-
-/// Makes stages run VRML time (ISO/IEC 14772-1 4.11) on the wall clock.
-///
-/// A live window calls it once at startup. Otherwise a stage's VRML time is
-/// a fixed instant plus document time, the same in every headless run.
-pub fn set_wall_clock(on: bool) {
-	WALL_CLOCK.store(on, Ordering::Relaxed);
-}
 
 /// Anchor activations kept for the owner to collect ([`ModelStage::actions`]);
 /// older ones are dropped.
@@ -381,7 +362,9 @@ impl State {
 		}
 	}
 
-	/// VRML time at document time `now` ms.
+	/// VRML time (ISO/IEC 14772-1 4.11) at document time `now` ms: the wall
+	/// clock ([`stencil_ui::clock::now`]), or the fixed [`EPOCH`] plus
+	/// document time while the clock is pinned (headless).
 	fn time(&mut self, now: f64) -> f64 {
 		let epoch = *self.epoch.get_or_insert_with(|| {
 			if WALL_CLOCK.load(Ordering::Relaxed) {
@@ -976,25 +959,6 @@ impl Painted for StagePaint {
 		st.render
 			.draw(cx.scene, rect, Radii::default(), &model, &view, &st.look);
 	}
-	if cx.doc.reduced_motion {
-		// Input moves the view at once rather than easing it there.
-		st.orbit.settle();
-	}
-	let (moving, m) = step(&mut st, cx.now, rect.w / rect.h);
-	if moving {
-		cx.request_frame();
-	}
-	let Some(model) = st.built.as_ref().map(|b| Arc::clone(&b.model)) else {
-		return;
-	};
-	let view = ModelView {
-		clip:       m.clip,
-		view:       m.view,
-		base:       st.base.get(BASE),
-		point_size: POINT_SIZE,
-	};
-	st.render
-		.draw(cx.scene, rect, Radii::default(), &model, &view, &st.look);
 }
 
 /// One frame at document time `now` ms in a viewport of `aspect`: the
@@ -1461,7 +1425,8 @@ mod tests {
 		}
 	}
 
-	/// A stage running the VRML scene `body`, one frame drawn at time 0.
+	/// A stage running the VRML scene `body`, one frame drawn at time 0, on
+	/// the clock the headless harness pins (VRML time from [`EPOCH`]).
 	fn open(body: &str) -> (App, ModelStage, NodeId) {
 		let mut app = App { ui: Ui::new() };
 		app.ui.set_viewport(800.0, 600.0, 1.0);

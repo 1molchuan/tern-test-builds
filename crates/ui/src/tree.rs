@@ -831,6 +831,7 @@ pub struct Document {
 	/// Retained subtree captures ([`crate::snapshot`]).
 	pub(crate) snapshots: crate::snapshot::SnapshotState,
 	/// Screenshots ([`crate::screenshot`]).
+	#[cfg(feature = "capture")]
 	pub(crate) screenshot: crate::screenshot::ScreenshotState,
 	/// Native view slots and holes ([`crate::native_view`]).
 	pub(crate) native_views: crate::native_view::NativeViews,
@@ -908,7 +909,8 @@ impl Document {
 			flush_times: crate::FlushTimes::default(),
 			#[cfg(feature = "inspect")]
 			work_trace: None,
-			effect: crate::effect::EffectState::default(),
+			snapshots: crate::snapshot::SnapshotState::default(),
+			#[cfg(feature = "capture")]
 			screenshot: crate::screenshot::ScreenshotState::default(),
 			native_views: crate::native_view::NativeViews::default(),
 			visibility: crate::visibility::VisibilityState::default(),
@@ -1700,6 +1702,8 @@ pub struct Ui<A: 'static> {
 	pub(crate) items: FxHashMap<NodeId, crate::items::Items<A>>,
 	/// The open light-dismiss popups ([`Ui::light_dismiss`]).
 	pub(crate) popups: crate::input::dismiss::Popups<A>,
+	/// Size observers ([`Ui::observe_size`]), in registration order.
+	pub(crate) size_observers: Vec<crate::frame::SizeObserver<A>>,
 }
 
 impl<A: 'static> Default for Ui<A> {
@@ -1720,6 +1724,7 @@ impl<A: 'static> Ui<A> {
 			snapshot_callbacks: crate::snapshot::SnapshotCallbacks::default(),
 			items:              FxHashMap::default(),
 			popups:             crate::input::dismiss::Popups::default(),
+			size_observers:     Vec::new(),
 		}
 	}
 

@@ -2,7 +2,7 @@
 
 use stencil_ui::{
 	Document, gfx,
-	settle::{Phase, settle},
+	headless::{Phase, settle},
 };
 use stencil_window::{Pane, clear_color};
 
@@ -18,7 +18,7 @@ pub enum Caret {
 
 /// Renders `pane` offscreen at its viewport's device size as a window
 /// showing it idle would: waits for what worker threads are producing by
-/// running the registered settlers ([`stencil_ui::settle`]) phase by phase
+/// running the registered settlers ([`stencil_ui::headless`]) phase by phase
 /// (ticking the app at `now_ms`, app time, while [`Phase::Tick`] settlers
 /// have work to pull), paints again while layers settle, renders again when
 /// the glyph atlas ran out of room.
@@ -67,12 +67,12 @@ pub fn capture(
 	}
 	let (scale, gfx::Size { w, h }) = (doc.scale, doc.viewport);
 	let px = |v: f32| (v * scale).round() as u32;
-	let (scene, mut glyphs) = doc.frame(gpu, renderer);
-	let first = renderer.render_to_image(gpu, scene, &mut glyphs, px(w), px(h), scale, clear);
+	let (scene, glyphs) = doc.frame(gpu, renderer);
+	let first = renderer.render_to_image(gpu, scene, &mut *glyphs, px(w), px(h), scale, clear);
 	// Glyphs the atlas had no room for draw in the next frame, which makes
 	// room and which the window renders at once.
 	let image = if renderer.missing_glyphs() {
-		renderer.render_to_image(gpu, scene, &mut glyphs, px(w), px(h), scale, clear)
+		renderer.render_to_image(gpu, scene, glyphs, px(w), px(h), scale, clear)
 	} else {
 		first
 	};

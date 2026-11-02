@@ -82,6 +82,7 @@ mod extents;
 mod font_metrics;
 mod frame;
 pub mod glyphs;
+pub mod headless;
 mod host;
 pub mod input;
 mod items;
@@ -93,6 +94,7 @@ mod painted;
 mod painter_animation;
 mod plugin;
 pub mod retention;
+#[cfg(feature = "capture")]
 pub mod screenshot;
 pub mod snapshot;
 mod state;
@@ -105,8 +107,8 @@ pub use atom::Atom;
 pub use callbacks::{HasUi, TimerId, run_callbacks};
 pub use component::{Child, Component, Fragment, Handle, IntoChild};
 pub use extension::{
-	CreateExtension, ElementExtension, ExtensionDesc, ExtensionId, Interest, PrepareExtension,
-	ReplaceText, SpanMemo, register_extension,
+	CreateExtension, ElementExtension, ExtensionDesc, ExtensionId, FinishExtension, Interest,
+	PrepareExtension, ReplaceText, SpanMemo, register_extension,
 };
 pub use extents::{Extents, Slice};
 pub use font_metrics::ResolvedFont;

@@ -131,6 +131,14 @@ pub trait ElementExtension: Any {
 		false
 	}
 
+	/// Whether the next [`Document::scene`] captures the frame for it (a
+	/// screen transition's [`ExtensionDesc::finish`]): drivers that do not
+	/// paint every frame paint then ([`Document::capture_pending`]), and
+	/// [`Ui::after_capture`](crate::Ui::after_capture) callbacks wait for it.
+	fn capture_pending(&self) -> bool {
+		false
+	}
+
 	/// Paints `cx.node`'s content, above its background and below its
 	/// painter and children, for styles [`ExtensionDesc::paints`] accepts.
 	fn paint(&self, _cx: &mut PaintCx<'_>) {}
@@ -273,6 +281,12 @@ pub struct ExtensionDesc {
 	/// [`Document::extension`]; hold no borrow of it across document calls):
 	/// GPU work the build then paints, such as subtree rasters.
 	pub prepare:    Option<PrepareExtension>,
+	/// Runs at the end of every [`Document::scene`], after the build, its
+	/// subtree captures and every [`ElementExtension::end_scene`], before a
+	/// requested screenshot, in id order, with the instance left in place
+	/// and the finished scene out of the document: GPU work over the whole
+	/// frame, such as capturing it for a screen transition.
+	pub finish:     Option<FinishExtension>,
 	/// Creates a document's instance.
 	pub create:     CreateExtension,
 }
@@ -281,7 +295,13 @@ pub struct ExtensionDesc {
 /// the build's GPU and renderer.
 pub type PrepareExtension = fn(ExtensionId, &mut Document, &gfx::Gpu, &mut gfx::Renderer);
 
-/// A frozen table row.
+/// An [`ExtensionDesc::finish`] hook: the extension's id, the document, the
+/// finished scene (out of the document meanwhile) and the build's GPU and
+/// renderer.
+pub type FinishExtension =
+	fn(ExtensionId, &mut Document, &mut gfx::Scene, &gfx::Gpu, &mut gfx::Renderer);
+
+/// A registered extension's row.
 struct Entry {
 	/// [`ExtensionDesc::name`].
 	name:       &'static str,
@@ -296,6 +316,8 @@ struct Entry {
 	transforms: Option<fn(&ComputedStyle) -> bool>,
 	/// [`ExtensionDesc::prepare`].
 	prepare:    Option<PrepareExtension>,
+	/// [`ExtensionDesc::finish`].
+	finish:     Option<FinishExtension>,
 	/// [`ExtensionDesc::create`].
 	create:     CreateExtension,
 }
@@ -550,6 +572,15 @@ pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::
 		}
 	}
 	doc.paint.scene = scene;
+}
+
+/// Whether an extension waits for the next scene to capture the frame
+/// ([`ElementExtension::capture_pending`]).
+pub(crate) fn capture_pending(doc: &Document) -> bool {
+	doc.extensions
+		.slots
+		.iter()
+		.any(|extension| extension.capture_pending())
 }
 
 /// [`ElementExtension::flushed`] of every extension.

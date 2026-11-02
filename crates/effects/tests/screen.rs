@@ -3,7 +3,11 @@
 //! it into a fade.
 
 use smallvec::SmallVec;
-use stencil_ui::{Effect, FilterEffect, HasUi, Ui, gfx, run_callbacks};
+use stencil_effects::{
+	Effects,
+	screen::{self, FilterTransition, ScreenTransition},
+};
+use stencil_ui::{HasUi, Plugin, Ui, gfx, run_callbacks};
 
 struct App {
 	ui:      Ui<Self>,
@@ -17,6 +21,7 @@ impl HasUi for App {
 }
 
 fn app(reduced_motion: bool) -> App {
+	Effects::register();
 	let mut ui = Ui::<App>::new();
 	ui.set_viewport(120.0, 80.0, 1.0);
 	ui.set_reduced_motion(reduced_motion);
@@ -25,27 +30,31 @@ fn app(reduced_motion: bool) -> App {
 
 /// Plays `effect` from t=0 and returns what played, checking the change ran
 /// only after the capture and the effect ended after its duration.
-fn play(app: &mut App, effect: Effect, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> Effect {
+fn play(
+	app: &mut App,
+	effect: ScreenTransition,
+	gpu: &gfx::Gpu,
+	renderer: &mut gfx::Renderer,
+) -> ScreenTransition {
 	app.ui.update(0.0);
-	app.ui
-		.play_effect_then(effect, |app: &mut App| app.changed = true);
+	screen::play_then(&mut app.ui, effect, |app: &mut App| app.changed = true);
 	assert!(app.ui.update(0.0), "a requested effect wants frames");
 	run_callbacks(app);
 	assert!(!app.changed, "the change waits for the capture");
 	app.ui.scene(gpu, renderer);
-	assert!(!app.ui.effect_capture_pending());
+	assert!(!screen::capture_pending(&app.ui));
 	run_callbacks(app);
 	assert!(app.changed, "the change runs once the frame is captured");
-	let (played, start) = app.ui.effect_playing().expect("playing");
+	let (played, start) = screen::playing(&app.ui).expect("playing");
 	assert_eq!(start, 0.0);
 	let half = played.duration() / 2.0;
 	assert!(app.ui.update(half));
 	app.ui.scene(gpu, renderer);
-	let (_, mid) = app.ui.effect_playing().expect("still playing");
+	let (_, mid) = screen::playing(&app.ui).expect("still playing");
 	assert!((mid - 0.5).abs() < 1e-3, "progress follows the document clock: {mid}");
 	app.ui.update(played.duration());
 	app.ui.scene(gpu, renderer);
-	assert_eq!(app.ui.effect_playing(), None, "it ends after its duration");
+	assert_eq!(screen::playing(&app.ui), None, "it ends after its duration");
 	assert!(!app.ui.update(played.duration() + 16.0), "and stops asking for frames");
 	played
 }
@@ -57,7 +66,8 @@ fn effects_capture_before_the_change_and_fade_under_reduced_motion() {
 		return;
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
-	assert_eq!(play(&mut app(false), Effect::Fade, &gpu, &mut renderer), Effect::Fade);
+	let faded = play(&mut app(false), ScreenTransition::Fade, &gpu, &mut renderer);
+	assert_eq!(faded, ScreenTransition::Fade);
 	let kind = renderer.register_filter(&gpu, gfx::FilterDesc {
 		label:   "effect test copy",
 		wgsl:    COPY.into(),
@@ -65,13 +75,13 @@ fn effects_capture_before_the_change_and_fade_under_reduced_motion() {
 		passes:  1,
 		spatial: None,
 	});
-	let wipe = Effect::Filter(FilterEffect {
+	let wipe = ScreenTransition::Filter(FilterTransition {
 		kind,
 		duration: 900.0,
 		params: |t, seed| SmallVec::from_slice(&[[t, seed as f32, 0.0, 0.0]]),
 	});
 	assert_eq!(play(&mut app(false), wipe, &gpu, &mut renderer), wipe);
-	assert_eq!(play(&mut app(true), wipe, &gpu, &mut renderer), Effect::Fade);
+	assert_eq!(play(&mut app(true), wipe, &gpu, &mut renderer), ScreenTransition::Fade);
 }
 
 /// A filter that leaves its input as it is.

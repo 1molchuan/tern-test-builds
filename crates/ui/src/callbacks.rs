@@ -7,7 +7,7 @@
 
 use rustc_hash::FxHashMap;
 
-use crate::{Ui, anim::AnimId, gfx};
+use crate::{Ui, anim::AnimId};
 
 /// Access to an app's [`Ui`] from the app itself, so library components can
 /// attach behavior (a nav group toggling `collapsed`, a toast removing itself)
@@ -27,7 +27,8 @@ pub struct TimerId(u64);
 type Callback<A> = Box<dyn FnOnce(&mut A)>;
 
 /// A boxed callback taking a screenshot ([`Ui::screenshot`]).
-type ShotCallback<A> = Box<dyn FnOnce(&mut A, gfx::Image)>;
+#[cfg(feature = "capture")]
+type ShotCallback<A> = Box<dyn FnOnce(&mut A, crate::gfx::Image)>;
 
 /// Pending timers and finish callbacks of one [`Ui`].
 pub(crate) struct Callbacks<A> {
@@ -35,10 +36,11 @@ pub(crate) struct Callbacks<A> {
 	timers:   Vec<(f64, u64, Callback<A>)>,
 	/// Callbacks waiting for WAAPI animations to finish.
 	finish:   FxHashMap<AnimId, Vec<Callback<A>>>,
-	/// Changes waiting for an effect's frame capture
-	/// ([`Ui::play_effect_then`]).
+	/// Changes waiting for an extension's frame capture
+	/// ([`Ui::after_capture`]).
 	captured: Vec<Callback<A>>,
 	/// Callbacks waiting for a screenshot ([`Ui::screenshot`]).
+	#[cfg(feature = "capture")]
 	shots:    Vec<ShotCallback<A>>,
 	/// Next timer id (ids also order timers that are due at the same time).
 	next:     u64,
@@ -47,11 +49,12 @@ pub(crate) struct Callbacks<A> {
 impl<A> Default for Callbacks<A> {
 	fn default() -> Self {
 		Self {
-			timers:   Vec::new(),
-			finish:   FxHashMap::default(),
+			timers: Vec::new(),
+			finish: FxHashMap::default(),
 			captured: Vec::new(),
-			shots:    Vec::new(),
-			next:     0,
+			#[cfg(feature = "capture")]
+			shots: Vec::new(),
+			next: 0,
 		}
 	}
 }
@@ -103,16 +106,11 @@ impl<A: 'static> Ui<A> {
 			.reduce(f64::min)
 	}
 
-	/// Plays `effect` over what the document shows now
-	/// ([`crate::Document::play_effect`]) and runs `then`, the change the
-	/// effect uncovers, once the next paint has captured the frame (in the
-	/// following [`run_callbacks`]).
-	pub fn play_effect_then(
-		&mut self,
-		effect: crate::effect::Effect,
-		then: impl FnOnce(&mut A) + 'static,
-	) {
-		self.doc.play_effect(effect);
+	/// Runs `then` once no extension waits for a paint to capture the frame
+	/// ([`crate::ElementExtension::capture_pending`]), in the first
+	/// [`run_callbacks`] after that paint: the change a screen transition
+	/// requested just now uncovers.
+	pub fn after_capture(&mut self, then: impl FnOnce(&mut A) + 'static) {
 		self.callbacks.captured.push(Box::new(then));
 	}
 
@@ -121,10 +119,11 @@ impl<A: 'static> Ui<A> {
 	/// [`crate::screenshot::Capture::plain`] for the viewport alone), and
 	/// runs `then` with it (in the following [`run_callbacks`]). Native only:
 	/// on the web `then` never runs.
+	#[cfg(feature = "capture")]
 	pub fn screenshot(
 		&mut self,
 		compose: impl FnOnce(crate::screenshot::Capture) -> crate::screenshot::Composed + 'static,
-		then: impl FnOnce(&mut A, gfx::Image) + 'static,
+		then: impl FnOnce(&mut A, crate::gfx::Image) + 'static,
 	) {
 		if cfg!(target_arch = "wasm32") {
 			return;
@@ -138,8 +137,20 @@ impl<A: 'static> Ui<A> {
 		!self.callbacks.timers.is_empty()
 			|| !self.callbacks.finish.is_empty()
 			|| !self.callbacks.captured.is_empty()
-			|| !self.callbacks.shots.is_empty()
+			|| self.shots_pending()
 			|| self.snapshot_callbacks.pending()
+	}
+
+	/// Whether a screenshot callback waits ([`Self::screenshot`]).
+	#[cfg(feature = "capture")]
+	const fn shots_pending(&self) -> bool {
+		!self.callbacks.shots.is_empty()
+	}
+
+	/// Whether a screenshot callback waits: never without `capture`.
+	#[cfg(not(feature = "capture"))]
+	const fn shots_pending(&self) -> bool {
+		false
 	}
 }
 
@@ -186,18 +197,19 @@ pub fn run_callbacks<A: HasUi>(app: &mut A) -> bool {
 	for (_, _, f) in due {
 		f(app);
 	}
-	if !app.ui().effect_capture_pending() {
+	if !crate::extension::capture_pending(&app.ui().doc) {
 		for f in std::mem::take(&mut app.ui().callbacks.captured) {
 			f(app);
 		}
 	}
+	#[cfg(feature = "capture")]
 	if let Some(image) = app.ui().take_screenshot() {
 		for f in std::mem::take(&mut app.ui().callbacks.shots) {
 			f(app, image.clone());
 		}
 	}
 	crate::snapshot::run_callbacks(app);
-	crate::input::run_due(app, A::ui);
+	crate::input::run_due(app);
 	crate::settle_items(app);
 	app.ui().has_callbacks()
 }

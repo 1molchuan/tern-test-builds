@@ -457,7 +457,7 @@ const fn covered(app: &Tern) -> bool {
 /// Mission Control pushes it aside (their thumbnails draw its pages'
 /// stills, as they showed), or a screen transition plays over the window.
 fn away(app: &Tern) -> bool {
-	super::peek::is_open(app) || app.ui.effect_playing().is_some()
+	super::peek::is_open(app) || stencil_effects::screen::playing(&app.ui).is_some()
 }
 
 /// Whether a git form dialog or commit peek is open.

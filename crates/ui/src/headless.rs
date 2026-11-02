@@ -1,5 +1,5 @@
-//! Settlers: how an offscreen capture waits for work running on worker
-//! threads.
+//! Headless capture support. Settlers: how an offscreen capture waits for
+//! work running on worker threads.
 //!
 //! A settler is a plain [`Settler`] function. Content crates whose components
 //! hand work to worker threads (code highlighting, diagram and figure
