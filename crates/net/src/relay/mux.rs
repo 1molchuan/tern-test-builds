@@ -8,6 +8,12 @@
 //! come up with their peer's synthetic address. Errors other than a full
 //! socket buffer are logged and the datagram dropped, as noq's own socket
 //! does: an error returned to noq would end the connection.
+//!
+//! A receive error returned to noq ends the endpoint for good, so a UDP
+//! socket the system took away (iOS reclaims a suspended app's sockets:
+//! receives then fail with `ENOTCONN`, sends with `EPIPE`) is replaced by
+//! a fresh one on its address instead ([`Udp::replace`]); its connections
+//! carry on from there as from a new path, and relayed ones never notice.
 
 use std::{
 	fmt,
@@ -26,21 +32,74 @@ use noq::{
 	AsyncUdpSocket, UdpSender,
 	udp::{RecvMeta, Transmit, UdpSocketState},
 };
+use parking_lot::{RwLock, RwLockReadGuard};
 use tokio::io::Interest;
 
 use super::{RelayLink, is_relayed, link::Relayed};
-use crate::direct::Permits;
+use crate::{direct::Permits, live};
 
 /// How often a failing UDP send is logged at most.
 const LOG_EVERY: Duration = Duration::from_secs(60);
 
-/// What a [`Mux`] and its senders share of the UDP socket.
+/// The UDP socket a [`Mux`] and its senders share: the one in use, until
+/// the system takes it away ([`Udp::replace`]).
 #[derive(Clone)]
-struct Udp {
-	/// The socket, registered with Tokio.
-	io:    Arc<tokio::net::UdpSocket>,
+struct Udp(Arc<RwLock<Arc<Bound>>>);
+
+/// A UDP socket, registered with Tokio.
+struct Bound {
+	/// The socket.
+	io:    tokio::net::UdpSocket,
 	/// noq's state for it (GSO, GRO, ECN, MTU options).
-	state: Arc<UdpSocketState>,
+	state: UdpSocketState,
+	/// Where it is bound: a fresh socket takes the address again.
+	addr:  SocketAddr,
+}
+
+impl Bound {
+	/// `socket` (bound, not yet registered with Tokio), registered.
+	fn new(socket: std::net::UdpSocket) -> io::Result<Self> {
+		let addr = socket.local_addr()?;
+		let state = UdpSocketState::new((&socket).into())?;
+		let io = tokio::net::UdpSocket::from_std(socket)?;
+		Ok(Self { io, state, addr })
+	}
+}
+
+impl Udp {
+	/// The socket in use, held: [`Self::replace`] waits for it.
+	fn current(&self) -> RwLockReadGuard<'_, Arc<Bound>> {
+		self.0.read()
+	}
+
+	/// Replaces `taken`, the socket the system took away (`why`), with a
+	/// fresh one on its address (a server's port stays the one its peers
+	/// dial), or on another port of its IP while something still holds the
+	/// taken one open; nothing when another caller replaced it already.
+	///
+	/// # Errors
+	/// When no socket can be bound.
+	fn replace(&self, taken: Arc<Bound>, why: &io::Error) -> io::Result<()> {
+		let mut current = self.0.write();
+		if !Arc::ptr_eq(&current, &taken) {
+			return Ok(());
+		}
+		let addr = taken.addr;
+		// The taken socket keeps its port until it closes: another port
+		// stands in while it does.
+		*current = Arc::new(Bound::new(live::bind_udp(SocketAddr::new(addr.ip(), 0))?)?);
+		drop(taken);
+		if let Ok(bound) = live::bind_udp(addr).and_then(Bound::new) {
+			*current = Arc::new(bound);
+		}
+		tracing::info!(
+			error = %why,
+			from = %addr,
+			to = %current.addr,
+			"the system took the node's UDP socket; moved to a fresh one"
+		);
+		Ok(())
+	}
 }
 
 /// The node endpoint's socket: UDP and, when the node has a relay, its
@@ -70,26 +129,29 @@ impl Mux {
 		relay: Option<RelayLink>,
 		permits: Option<Arc<Permits>>,
 	) -> io::Result<Self> {
-		let state = Arc::new(UdpSocketState::new((&socket).into())?);
-		let io = Arc::new(tokio::net::UdpSocket::from_std(socket)?);
+		let udp = Udp(Arc::new(RwLock::new(Arc::new(Bound::new(socket)?))));
 		let relay = relay.map(|link| {
 			let stream = Box::pin(link.inbound().into_stream());
 			(link, stream)
 		});
-		Ok(Self { udp: Udp { io, state }, relay, relay_first: false, permits })
+		Ok(Self { udp, relay, relay_first: false, permits })
 	}
 
-	/// Fills `bufs` and `meta` from the UDP socket, or registers to be woken.
+	/// Fills `bufs` and `meta` from the UDP socket, or registers to be woken;
+	/// a socket the system took away is replaced first ([`Udp::replace`]).
 	fn poll_udp(
 		&self,
 		cx: &mut Context<'_>,
 		bufs: &mut [IoSliceMut<'_>],
 		meta: &mut [RecvMeta],
 	) -> Poll<io::Result<usize>> {
-		let Udp { io, state } = &self.udp;
 		loop {
-			ready!(io.poll_recv_ready(cx))?;
-			match io.try_io(Interest::READABLE, || state.recv((&**io).into(), bufs, meta)) {
+			let udp = self.udp.current();
+			ready!(udp.io.poll_recv_ready(cx))?;
+			let received = udp
+				.io
+				.try_io(Interest::READABLE, || udp.state.recv((&udp.io).into(), bufs, meta));
+			match received {
 				Ok(count) => {
 					if let Some(permits) = &self.permits {
 						let now = Instant::now();
@@ -104,6 +166,11 @@ impl Mux {
 					return Poll::Ready(Ok(count));
 				},
 				Err(error) if error.kind() == io::ErrorKind::WouldBlock => {},
+				Err(error) if error.kind() == io::ErrorKind::NotConnected => {
+					let taken = Arc::clone(&udp);
+					drop(udp);
+					self.udp.replace(taken, &error)?;
+				},
 				Err(error) => return Poll::Ready(Err(error)),
 			}
 		}
@@ -145,7 +212,7 @@ impl Mux {
 impl fmt::Debug for Mux {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_struct("Mux")
-			.field("udp", &self.udp.io)
+			.field("udp", &self.udp.current().addr)
 			.field("relay", &self.relay.is_some())
 			.finish_non_exhaustive()
 	}
@@ -182,15 +249,15 @@ impl AsyncUdpSocket for Mux {
 	}
 
 	fn local_addr(&self) -> io::Result<SocketAddr> {
-		self.udp.io.local_addr()
+		Ok(self.udp.current().addr)
 	}
 
 	fn max_receive_segments(&self) -> NonZeroUsize {
-		self.udp.state.gro_segments()
+		self.udp.current().state.gro_segments()
 	}
 
 	fn may_fragment(&self) -> bool {
-		self.udp.state.may_fragment()
+		self.udp.current().state.may_fragment()
 	}
 }
 
@@ -240,12 +307,15 @@ impl UdpSender for MuxSender {
 				this.writable = None;
 				ready?;
 			}
-			let Udp { io, state } = &this.udp;
-			match io.try_io(Interest::WRITABLE, || state.try_send((&**io).into(), transmit)) {
+			let udp = this.udp.current();
+			match udp
+				.io
+				.try_io(Interest::WRITABLE, || udp.state.try_send((&udp.io).into(), transmit))
+			{
 				Ok(()) => return Poll::Ready(Ok(())),
 				Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-					let io = Arc::clone(io);
-					this.writable = Some(Box::pin(async move { io.writable().await }));
+					let udp = Arc::clone(&udp);
+					this.writable = Some(Box::pin(async move { udp.io.writable().await }));
 				},
 				Err(error) => {
 					let now = Instant::now();
@@ -268,6 +338,6 @@ impl UdpSender for MuxSender {
 	}
 
 	fn max_transmit_segments(&self) -> NonZeroUsize {
-		self.udp.state.max_gso_segments()
+		self.udp.current().state.max_gso_segments()
 	}
 }

@@ -5,15 +5,20 @@
 //! stalled ([`STALL`], [`stall_after`]), the [`Watchdog`] that tells, how
 //! long a reconnect waits ([`backoff`]) and may take
 //! ([`RECONNECT_DEADLINE`]), and moving an endpoint to a fresh socket when
-//! the network under it may be gone ([`rebind`]).
+//! the network under it may be gone ([`rebind`]). A dialing endpoint
+//! ([`endpoint`]) also moves to a fresh socket by itself when the system
+//! takes its own away (iOS reclaims a suspended app's sockets), rather than
+//! stopping.
 //!
 //! Keep-alives ([`tls::KEEP_ALIVE`](crate::tls::KEEP_ALIVE), every second)
 //! give a live connection something to hear, so silence means a stalled
 //! path rather than an idle peer.
 
-use std::{net::SocketAddr, time::Duration};
+use std::{io, net::SocketAddr, sync::Arc, time::Duration};
 
 use tokio::time::Instant;
+
+use crate::relay::Mux;
 
 /// The least silence after which a connection counts as stalled.
 ///
@@ -52,7 +57,24 @@ pub fn stall_after(rtt: Option<Duration>) -> Duration {
 	rtt.map_or(STALL, |rtt| STALL.max(rtt.saturating_mul(4)))
 }
 
-/// Moves `endpoint` to a fresh UDP socket of its address family.
+/// A dialing endpoint on a fresh UDP socket bound to `addr` (port 0: any).
+///
+/// When the system takes its socket away it moves to a fresh one and
+/// dials on, where noq's own socket would stop the endpoint for good.
+///
+/// # Errors
+/// When the socket cannot be bound.
+pub fn endpoint(addr: SocketAddr) -> io::Result<noq::Endpoint> {
+	noq::Endpoint::new_with_abstract_socket(
+		noq::EndpointConfig::default(),
+		None,
+		socket(addr)?,
+		Arc::new(noq::TokioRuntime),
+	)
+}
+
+/// Moves `endpoint` (an [`endpoint`]) to a fresh UDP socket of its address
+/// family.
 ///
 /// The old one may be bound to a network that is gone, and QUIC migrates
 /// its connection, if any, to the new one.
@@ -60,10 +82,33 @@ pub fn rebind(endpoint: &noq::Endpoint) {
 	let local = endpoint
 		.local_addr()
 		.map_or_else(|_| SocketAddr::from(([0u8; 4], 0)), |a| SocketAddr::new(a.ip(), 0));
-	match std::net::UdpSocket::bind(local).and_then(|socket| endpoint.rebind(socket)) {
+	match socket(local).and_then(|socket| endpoint.rebind_abstract(socket)) {
 		Ok(()) => tracing::debug!("remote client moved to a fresh socket"),
 		Err(error) => tracing::debug!(error = %error, "cannot move remote client to a fresh socket"),
 	}
+}
+
+/// A dialing endpoint's socket on `addr`: UDP that a fresh socket replaces
+/// when the system takes it away ([`Mux`], without a relay).
+fn socket(addr: SocketAddr) -> io::Result<Box<dyn noq::AsyncUdpSocket>> {
+	Ok(Box::new(Mux::new(bind_udp(addr)?, None, None)?))
+}
+
+/// A UDP socket bound to `addr`, an IPv6 one dual-stack where the system
+/// allows (as noq's `Endpoint::client` and `Endpoint::server` bind).
+///
+/// # Errors
+/// When the address cannot be bound (in use, not this host's).
+pub(crate) fn bind_udp(addr: SocketAddr) -> io::Result<std::net::UdpSocket> {
+	use socket2::{Domain, Protocol, Socket, Type};
+	let socket = Socket::new(Domain::for_address(addr), Type::DGRAM, Some(Protocol::UDP))?;
+	if addr.is_ipv6()
+		&& let Err(error) = socket.set_only_v6(false)
+	{
+		tracing::debug!(%error, "the UDP socket is IPv6 only");
+	}
+	socket.bind(&addr.into())?;
+	Ok(socket.into())
 }
 
 /// What changed about a connection's liveness ([`Watchdog::heard`]).

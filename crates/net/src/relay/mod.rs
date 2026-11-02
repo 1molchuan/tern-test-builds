@@ -30,7 +30,7 @@ use std::{
 };
 
 pub use link::{Reaching, RelayLink, Stages};
-use mux::Mux;
+pub(crate) use mux::Mux;
 pub use proto::ProtoError;
 use rustls::pki_types::CertificateDer;
 use url::Url;

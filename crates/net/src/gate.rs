@@ -36,7 +36,7 @@ use crate::NodeId;
 use crate::{
 	Conn, close,
 	limit::{Limiter, Source},
-	relay,
+	live, relay,
 };
 
 /// How long a stopping server waits for its closes to go out: what the
@@ -472,25 +472,11 @@ pub fn bind_dual_stack(
 	candidates: crate::direct::Candidates,
 ) -> io::Result<relay::Bound> {
 	let socket = match listen {
-		Some(addr) => server_socket(addr)?,
-		None => server_socket(SocketAddr::from(([0u16; 8], default_port)))
-			.or_else(|_| server_socket(SocketAddr::from(([0u8; 4], default_port))))?,
+		Some(addr) => live::bind_udp(addr)?,
+		None => live::bind_udp(SocketAddr::from(([0u16; 8], default_port)))
+			.or_else(|_| live::bind_udp(SocketAddr::from(([0u8; 4], default_port))))?,
 	};
 	relay::bind(socket, noq::EndpointConfig::default(), Some(config), relaying, candidates)
-}
-
-/// A UDP socket bound to `addr`, an IPv6 one dual-stack where the system
-/// allows (as `noq::Endpoint::server` binds).
-fn server_socket(addr: SocketAddr) -> io::Result<std::net::UdpSocket> {
-	use socket2::{Domain, Protocol, Socket, Type};
-	let socket = Socket::new(Domain::for_address(addr), Type::DGRAM, Some(Protocol::UDP))?;
-	if addr.is_ipv6()
-		&& let Err(error) = socket.set_only_v6(false)
-	{
-		tracing::debug!(%error, "the server's socket is IPv6 only");
-	}
-	socket.bind(&addr.into())?;
-	Ok(socket.into())
 }
 
 #[cfg(test)]

@@ -220,7 +220,7 @@ impl Dialer {
 		} else {
 			SocketAddr::from(([0u8; 4], 0))
 		};
-		let endpoint = noq::Endpoint::client(any)?;
+		let endpoint = live::endpoint(any)?;
 		*slot = Some(endpoint.clone());
 		Ok(endpoint)
 	}

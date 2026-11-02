@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### iOS & Android
+
+- A host no longer stays on Reconnecting after Tern sat idle in the background; it comes back without restarting the app (iPhone and iPad)
+
 ## 0.9.9
 
 ### Added
