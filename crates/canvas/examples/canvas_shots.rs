@@ -32,7 +32,7 @@ fn main() {
 				return;
 			};
 			{
-				let s = &mut *h.state.borrow_mut();
+				let s = &mut *h.state();
 				s.dark = dark;
 				s.overlay = overlay;
 				s.camera.origin = DVec2::new(-40.0, -40.0);
@@ -40,18 +40,20 @@ fn main() {
 			let image = h.image();
 			let theme = if dark { "dark" } else { "light" };
 			let path = out.join(format!("canvas-shot-{theme}-{name}.png"));
-			image.save_png(&path).expect("png writes");
+			stencil_image::write_png(&path, image.width, image.height, &image.pixels)
+				.expect("png writes");
 			println!("{}", path.display());
 			if look == Look::Clean && !dark {
 				// Mid-gesture: zoomed 1.15× past the raster zoom.
 				{
-					let s = &mut *h.state.borrow_mut();
+					let s = &mut *h.state();
 					s.moving = true;
 					s.camera = s.camera.zoomed_about(DVec2::new(300.0, 200.0), 1.15);
 				}
 				let held = h.image();
 				let path = out.join("canvas-shot-held.png");
-				held.save_png(&path).expect("png writes");
+				stencil_image::write_png(&path, held.width, held.height, &held.pixels)
+					.expect("png writes");
 				println!("{}", path.display());
 			}
 		}
@@ -64,12 +66,14 @@ fn main() {
 	let center = DVec2::new(cols as f64, rows as f64) * cell * 0.5;
 	for zoom in [1.0, 0.5, 0.25, 0.15, 0.1, 0.065] {
 		{
-			let s = &mut *h.state.borrow_mut();
+			let s = &mut *h.state();
 			s.camera.origin = center - DVec2::new(450.0, 300.0) / zoom;
 			s.camera.zoom = zoom;
 		}
 		let path = out.join(format!("canvas-shot-dense-{zoom}.png"));
-		h.image().save_png(&path).expect("png writes");
+		let image = h.image();
+		stencil_image::write_png(&path, image.width, image.height, &image.pixels)
+			.expect("png writes");
 		println!("{}", path.display());
 	}
 }

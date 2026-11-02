@@ -313,7 +313,8 @@ pub fn run(gpu: &gfx::Gpu, out: &Path) {
 				SCALE,
 				canvas,
 			);
-			image.save_png(&path).expect("write png");
+			stencil_image::write_png(&path, image.width, image.height, &image.pixels)
+				.expect("write png");
 			println!("{name} {}: {}", theme.name(), path.display());
 		}
 	}

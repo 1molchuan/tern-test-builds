@@ -264,6 +264,6 @@ fn main() {
 	if let Some(dir) = path.parent() {
 		std::fs::create_dir_all(dir).expect("target dir");
 	}
-	image.save_png(&path).expect("write png");
+	stencil_image::write_png(&path, image.width, image.height, &image.pixels).expect("write png");
 	println!("wrote {}", path.display());
 }

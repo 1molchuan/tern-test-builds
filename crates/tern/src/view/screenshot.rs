@@ -156,7 +156,7 @@ fn taken(app: &mut Tern, image: gfx::Image) {
 	let _span = tracing::debug_span!("screenshot_store").entered();
 	let saved = (!app.session.ephemeral()).then(|| {
 		let path = folder().join(file_name());
-		image.save_png(&path).map(|()| path)
+		stencil_image::write_png(&path, image.width, image.height, &image.pixels).map(|()| path)
 	});
 	let clip = Image {
 		width:    image.width,

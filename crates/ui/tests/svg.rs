@@ -157,13 +157,14 @@ fn check(
 	let refr = reference(refsvg, w, h);
 	let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/svg-tests");
 	std::fs::create_dir_all(&out).unwrap();
-	image
-		.save_png(&out.join(format!("{name}-ours.png")))
-		.unwrap();
-	let ref_image = gfx::Image { width: w * 2, height: h * 2, pixels: refr.clone() };
-	ref_image
-		.save_png(&out.join(format!("{name}-ref.png")))
-		.unwrap();
+	stencil_image::write_png(
+		&out.join(format!("{name}-ours.png")),
+		image.width,
+		image.height,
+		&image.pixels,
+	)
+	.unwrap();
+	stencil_image::write_png(&out.join(format!("{name}-ref.png")), w * 2, h * 2, &refr).unwrap();
 	let (all, ink) = diff(&image.pixels, &refr);
 	eprintln!("{name}: mean |Δ| {all:.3} (ink {ink:.2})");
 	assert!(all <= max_all && ink <= max_ink, "{name}: mean |Δ| {all:.3} (ink {ink:.2})");
@@ -406,10 +407,14 @@ fn dashoffset_keyframes_advance_with_time() {
 		.replace("@keyframes flow{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}", "");
 	let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/svg-tests");
 	std::fs::create_dir_all(&out).unwrap();
-	image.save_png(&out.join("keyframes-ours.png")).unwrap();
-	gfx::Image { width: 400, height: 120, pixels: refr_of(&still) }
-		.save_png(&out.join("keyframes-ref.png"))
-		.unwrap();
+	stencil_image::write_png(
+		&out.join("keyframes-ours.png"),
+		image.width,
+		image.height,
+		&image.pixels,
+	)
+	.unwrap();
+	stencil_image::write_png(&out.join("keyframes-ref.png"), 400, 120, &refr_of(&still)).unwrap();
 	let (all, ink) = diff(&image.pixels, &refr_of(&still));
 	eprintln!("keyframes @400ms: mean |Δ| {all:.3} (ink {ink:.2})");
 	assert!(all < 0.2 && ink < 6.0, "keyframes @400ms: mean |Δ| {all:.3} (ink {ink:.2})");
@@ -533,10 +538,14 @@ fn glow_blur_scales_with_ctm_under_group_opacity() {
 	);
 	let refr = reference(&refsvg, 200, 120);
 	let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/svg-tests");
-	image.save_png(&out.join("glowscale-ours.png")).unwrap();
-	gfx::Image { width: 400, height: 240, pixels: refr.clone() }
-		.save_png(&out.join("glowscale-ref.png"))
-		.unwrap();
+	stencil_image::write_png(
+		&out.join("glowscale-ours.png"),
+		image.width,
+		image.height,
+		&image.pixels,
+	)
+	.unwrap();
+	stencil_image::write_png(&out.join("glowscale-ref.png"), 400, 240, &refr).unwrap();
 	let (all, ink) = diff(&image.pixels, &refr);
 	eprintln!("glowscale: mean |Δ| {all:.3} (ink {ink:.2})");
 	assert!(all < 0.5 && ink < 3.0, "glowscale: mean |Δ| {all:.3} (ink {ink:.2})");

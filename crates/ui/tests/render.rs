@@ -88,7 +88,7 @@ fn renders_page_components() {
 	let image =
 		renderer.render_to_image(&gpu, &scene, &mut doc.glyph_source(), 1200, 800, 2.0, Rgba::WHITE);
 	let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-render.png");
-	image.save_png(&out).unwrap();
+	stencil_image::write_png(&out, image.width, image.height, &image.pixels).unwrap();
 
 	let r = doc.rect(accent);
 	assert!(r.w > 40.0 && r.h > 30.0, "accent button laid out: {r:?}");

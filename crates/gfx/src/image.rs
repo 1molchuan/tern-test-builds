@@ -1,8 +1,6 @@
 //! CPU-side pixel buffers: uploads ([`ImageData`]), in-place updates of
 //! their regions ([`ImageRegion`]) and readbacks ([`Image`]).
 
-use std::{fs::File, io::BufWriter, path::Path};
-
 use stencil_color::Rgba8;
 
 /// Pixel layout of an [`ImageData`] upload.
@@ -98,11 +96,5 @@ impl Image {
 	/// The pixel at `(x, y)`.
 	pub fn pixel(&self, x: u32, y: u32) -> Rgba8 {
 		self.pixels[(y * self.width + x) as usize]
-	}
-
-	/// Writes an sRGB-tagged 8-bit RGBA PNG.
-	pub fn save_png(&self, path: &Path) -> std::io::Result<()> {
-		let file = BufWriter::new(File::create(path)?);
-		stencil_image::encode_png(self.width, self.height, &self.pixels, file)
 	}
 }

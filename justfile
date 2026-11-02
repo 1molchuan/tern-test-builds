@@ -386,7 +386,7 @@ remote-bench *args:
 # 16–32 px, tern-full.svg, web/favicon.svg): png/tern-N.png, tern.icns, tern.ico, web/ and ios/.
 [group('tern')]
 tern-icons:
-    cargo run -p stencil-image --example app-icon --locked -- crates/tern/assets/icon tern
+    cargo run -p stencil-window --example app-icon --locked -- crates/tern/assets/icon tern
 
 # ---------------------------------------------------------------------------
 # Cloud

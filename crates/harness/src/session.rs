@@ -2020,7 +2020,8 @@ pub fn write_shot(
 	};
 	fs::create_dir_all(out_dir).map_err(write_err(out_dir))?;
 	let png = out_dir.join(format!("{name}.png"));
-	image.save_png(&png).map_err(write_err(&png))?;
+	stencil_image::write_png(&png, image.width, image.height, &image.pixels)
+		.map_err(write_err(&png))?;
 	let elements = dump::elements(doc);
 	let header = dump::Header::new(doc, page, scenario, name);
 	let layout = out_dir.join(format!("{name}.layout.json"));

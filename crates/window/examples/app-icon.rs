@@ -1,7 +1,7 @@
 //! Renders an app's icon art into every file its platforms ask for:
 //!
 //! ```text
-//! cargo run -p stencil-image --example app-icon -- DIR STEM
+//! cargo run -p stencil-window --example app-icon -- DIR STEM
 //! ```
 //!
 //! reads, from `DIR`, the master art `STEM.svg` (macOS grid: the body inset in

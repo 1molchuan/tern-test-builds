@@ -1,6 +1,10 @@
 //! PNG, JPEG and BMP encoding.
 
-use std::io::{self, Write};
+use std::{
+	fs::File,
+	io::{self, BufWriter, Write},
+	path::Path,
+};
 
 use stencil_color::Rgba8;
 
@@ -20,6 +24,13 @@ pub fn encode_png(width: u32, height: u32, pixels: &[Rgba8], out: impl Write) ->
 	writer.write_image_data(bytemuck::cast_slice(pixels))?;
 	writer.finish()?;
 	Ok(())
+}
+
+/// Creates the file at `path` and writes `pixels` to it as an [`encode_png`]
+/// PNG; the one-call form screenshot, golden and gallery tools use to save a
+/// rendered frame.
+pub fn write_png(path: &Path, width: u32, height: u32, pixels: &[Rgba8]) -> io::Result<()> {
+	encode_png(width, height, pixels, BufWriter::new(File::create(path)?))
 }
 
 /// Writes `width × height` straight-alpha `pixels` (rows top to bottom) to
