@@ -83,6 +83,8 @@ pub mod settings;
 pub mod snippet;
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 pub mod ssh;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod syntaxes;
 pub mod themes;
 pub mod unwind;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]

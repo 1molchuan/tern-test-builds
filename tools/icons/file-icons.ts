@@ -33,6 +33,11 @@ const VSCODE = '/Applications/Visual Studio Code.app/Contents/Resources/app/exte
 const PREFIX = 'mi-';
 /** What an executable gets when nothing names it: Stencil's own association. */
 const EXEC = 'console';
+/**
+ * Extensions the theme leaves unnamed and Stencil gives an icon (by theme icon id): sklang's
+ * `.sk`, a GPU kernel language, reads as a shader like WGSL and Slang.
+ */
+const EXTS: Names = { sk: 'shader' };
 /** The opacity of the color painted first (the last is solid). */
 const MIN = 0.45;
 /** The paint properties made one color. */
@@ -80,7 +85,7 @@ const vscodeVersion = JSON.parse(
 ).version;
 
 const fileNames = lower(theme.fileNames, 'fileNames');
-const fileExts = lower(theme.fileExtensions, 'fileExtensions');
+const fileExts = lower({ ...theme.fileExtensions, ...EXTS }, 'fileExtensions');
 const folders = lower(theme.folderNames, 'folderNames');
 const opens = lower(theme.folderNamesExpanded, 'folderNamesExpanded');
 const languageIds = lower(theme.languageIds, 'languageIds');

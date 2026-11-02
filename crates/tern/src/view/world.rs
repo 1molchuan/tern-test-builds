@@ -1031,6 +1031,12 @@ pub const WEB_VIEWS: stencil_window::WebViewPolicy = stencil_window::WebViewPoli
 pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	stencil_secrets::boot(mode);
 	let headless = mode == Mode::Headless;
+	// Headless runs (shots, goldens) highlight with the built-in grammars
+	// only, whatever the machine has in its syntax folder.
+	#[cfg(not(target_arch = "wasm32"))]
+	if !headless {
+		crate::syntaxes::install();
+	}
 	let launch = Launch::parse(args, Path::new(""))?;
 	let settings = if headless {
 		// Shots follow the `appearance` command; goldens are written against

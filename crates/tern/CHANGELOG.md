@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Your own syntax highlighting**: put a Sublime syntax (`NAME.sublime-syntax`) in the syntaxes folder (Settings › Advanced › Syntaxes folder) to highlight a language Tern doesn't know, or replace a built-in one; restart Tern to pick it up
+
 ## 0.9.10
 
 ### Added

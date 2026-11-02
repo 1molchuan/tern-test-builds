@@ -2,8 +2,9 @@
 //!
 //! Syntect grammars (bat's curated set of 220 through `two-face`, plus the
 //! `syntaxes/` this crate patches or writes itself, such as Rust, TypeScript,
-//! Astro, Gleam, LLVM IR, PTX and x86 and ARM64 assembly; one there overrides
-//! bat's of the same name) run on the Oniguruma regex engine, with every scope
+//! Astro, Gleam, LLVM IR, PTX, sklang and x86 and ARM64 assembly; one there
+//! overrides bat's of the same name, and so does one of the user's folder,
+//! [`user_syntaxes`]) run on the Oniguruma regex engine, with every scope
 //! folded into one of nineteen [`Token`] categories styled by the `.tk-*`
 //! classes of the crate's sheet ([`SHEET`], which apps add after
 //! `stencil_kit::install`; its `--tk-*` palette is what painters read).
@@ -63,7 +64,7 @@ pub use self::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use self::{
 	job::Job,
-	syntax::{HighlightStream, Lang, language, lookup, warm},
+	syntax::{HighlightStream, Lang, language, lookup, user_syntaxes, warm},
 	tracker::Tracker,
 };
 

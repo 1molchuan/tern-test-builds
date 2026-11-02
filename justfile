@@ -474,10 +474,17 @@ tern-ios-signed *args:
     codesign --verify --strict target/ios/device/Tern.app && echo signed-ok
 
 # DEVICE is a name or id from `xcrun devicectl list devices`, or `iphone`/`ipad`: the one paired
-# device of that kind.
+# device of that kind. Runs share target/ios/device/Tern.app, which each rebuilds from scratch, so
+# concurrent ones (`tern-ipad-run` beside `tern-ios-run`) take turns: build, install and launch.
 # Build a signed release Tern.app (`tern-ios-signed`), install it on DEVICE and launch it.
 [group('ios')]
-tern-ios-run device="iphone": (tern-ios-signed "--release")
+tern-ios-run device="iphone":
+    mkdir -p target/ios
+    lockf -k target/ios/device.lock "{{ just_executable() }}" _tern-ios-install '{{ device }}'
+
+# tern-ios-run's work, under its lock.
+[private]
+_tern-ios-install device: (tern-ios-signed "--release")
     #!/usr/bin/env bash
     set -euo pipefail
     export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"

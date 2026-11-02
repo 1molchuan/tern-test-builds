@@ -1,12 +1,17 @@
 //! The syntect engine: grammars, scope-to-[`Token`] folding and the
 //! stateful [`HighlightStream`].
 
-use std::{cell::RefCell, ops::Range, sync::LazyLock};
+use std::{
+	cell::RefCell,
+	ops::Range,
+	path::{Path, PathBuf},
+	sync::{LazyLock, OnceLock},
+};
 
 use rustc_hash::FxHashMap;
 use stencil_thread::Qos;
 use syntect::{
-	parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet},
+	parsing::{ParseState, Scope, ScopeStack, SyntaxDefinition, SyntaxReference, SyntaxSet},
 	util::LinesWithEndings,
 };
 
@@ -45,9 +50,32 @@ impl PartialEq for Lang {
 
 impl Eq for Lang {}
 
+/// The folder of the user's own grammars ([`user_syntaxes`]).
+static USER_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Adds the `*.sublime-syntax` grammars in `dir` to the grammar set.
+///
+/// They cover the languages the built-in grammars do not know and win a
+/// lookup by name or extension they share with a built-in one (name a
+/// grammar `Rust` or list `rs` and it highlights Rust).
+///
+/// Must run before the first highlight (the set is built once, on first use,
+/// and reads the folder then): a later call, or a second one, is ignored with
+/// a warning. A missing folder adds nothing; a grammar that does not load is
+/// skipped with a warning, the rest still load. Grammars use syntect's
+/// [Sublime syntax](https://www.sublimetext.com/docs/syntax.html) format;
+/// their scopes fold into [`Token`]s as the built-in ones' do.
+pub fn user_syntaxes(dir: PathBuf) {
+	if LazyLock::get(&SYNTAX_SET).is_some() {
+		tracing::warn!(dir = %dir.display(), "grammars already loaded: user grammars ignored");
+	} else if let Err(dir) = USER_DIR.set(dir) {
+		tracing::warn!(dir = %dir.display(), "user grammar folder already set: ignored");
+	}
+}
+
 /// The grammars: bat's set (`two-face`) plus the vendored `syntaxes/`,
-/// precompiled by `build.rs`; each grammar's contexts decompress on its
-/// first use.
+/// precompiled by `build.rs` (each grammar's contexts decompress on its
+/// first use), plus the user's ([`user_syntaxes`]).
 static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(|| {
 	let _span = tracing::debug_span!("load_syntaxes").entered();
 	let started = std::time::Instant::now();
@@ -56,6 +84,10 @@ static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(|| {
 		"/syntaxes.packdump"
 	)))
 	.expect("the grammar dump build.rs wrote");
+	let set = match USER_DIR.get() {
+		Some(dir) => with_user_grammars(set, dir),
+		None => set,
+	};
 	tracing::info!(
 		grammars = set.syntaxes().len(),
 		elapsed = ?started.elapsed(),
@@ -63,6 +95,51 @@ static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(|| {
 	);
 	set
 });
+
+/// `set` with the grammars of `dir` linked in after its own, so they win
+/// every lookup they share with one; `set` itself when `dir` has none.
+fn with_user_grammars(set: SyntaxSet, dir: &Path) -> SyntaxSet {
+	let defs = read_user_grammars(dir);
+	if defs.is_empty() {
+		return set;
+	}
+	let mut builder = set.into_builder();
+	for def in defs {
+		builder.add(def);
+	}
+	builder.build()
+}
+
+/// The grammars in `dir`'s `*.sublime-syntax` files, in file name order. A
+/// file that does not read or parse (a regex that does not compile
+/// included) is skipped with a warning.
+fn read_user_grammars(dir: &Path) -> Vec<SyntaxDefinition> {
+	let Ok(entries) = std::fs::read_dir(dir) else {
+		return Vec::new();
+	};
+	let mut files: Vec<PathBuf> = entries
+		.flatten()
+		.map(|entry| entry.path())
+		.filter(|path| path.extension().is_some_and(|ext| ext == "sublime-syntax"))
+		.collect();
+	files.sort();
+	files
+		.into_iter()
+		.filter_map(|path| {
+			let loaded = std::fs::read_to_string(&path)
+				.map_err(|e| e.to_string())
+				.and_then(|src| {
+					let stem = path.file_stem().and_then(|s| s.to_str());
+					SyntaxDefinition::load_from_str(&src, true, stem).map_err(|e| e.to_string())
+				});
+			loaded
+				.inspect_err(|error| {
+					tracing::warn!(file = %path.display(), %error, "user grammar skipped");
+				})
+				.ok()
+		})
+		.collect()
+}
 
 /// The grammars.
 pub(super) fn syntax_set() -> &'static SyntaxSet {
@@ -722,6 +799,7 @@ mod tests {
 			("ini", "[s]\nk=v ; c\n"),
 			("gitignore", "# c\n!/target/*.rs\n"),
 			("kt", "fun main() { val s = \"x$y\" }\n"),
+			("sk", "kernel k(a: global bf16[M, K]) threads(128) { let x = a[0, 0]; }\n"),
 		] {
 			let lang_ref = lookup(lang).unwrap_or_else(|| panic!("{lang}"));
 			let (mut parse, _) = lang_ref.fresh();
@@ -729,6 +807,113 @@ mod tests {
 				assert!(parse.parse_line(line, syntax_set()).is_ok(), "{lang}: {line:?}");
 			}
 		}
+	}
+
+	#[test]
+	fn sklang_folds_into_tokens() {
+		let code = "// head\n\
+		            kernel gemm[BK: int = 16](a: global bf16[M, K], out: global f32[8]) threads(256) \
+		            grid(1) {\n\
+		            \tpipe ab: stages(4) { a: bf16x2[8, BK] }\n\
+		            \tvar acc: warpgroup f32[64, 8] = 0.0;\n\
+		            \tconsume ab @defer(1) { acc += ab.a @ ab.b.T; }\n\
+		            \tfor i in tid..0xFF step nthreads { out[i] = max(warp.sum(1_000), 1e-5) as f32; }\n\
+		            }\n";
+		assert_eq!(token_at("sk", code, 0, "head"), Some(Token::Comment));
+		assert_eq!(token_at("sk", code, 1, "kernel"), Some(Token::Keyword));
+		assert_eq!(token_at("sk", code, 1, "gemm"), Some(Token::Function));
+		assert_eq!(token_at("sk", code, 1, "int"), Some(Token::Type));
+		assert_eq!(token_at("sk", code, 1, "global"), Some(Token::Keyword));
+		assert_eq!(token_at("sk", code, 1, "bf16"), Some(Token::Type));
+		assert_eq!(token_at("sk", code, 1, "threads"), Some(Token::Keyword));
+		assert_eq!(token_at("sk", code, 1, "grid"), Some(Token::Keyword));
+		assert_eq!(token_at("sk", code, 2, "ab"), Some(Token::Type));
+		assert_eq!(token_at("sk", code, 2, "stages"), Some(Token::Keyword));
+		assert_eq!(token_at("sk", code, 2, "bf16x2"), Some(Token::Type));
+		assert_eq!(token_at("sk", code, 3, "acc"), Some(Token::Variable));
+		assert_eq!(token_at("sk", code, 3, "warpgroup"), Some(Token::Keyword));
+		assert_eq!(token_at("sk", code, 3, "0.0"), Some(Token::Number));
+		assert_eq!(token_at("sk", code, 4, "defer"), Some(Token::Macro));
+		// Matmul has a space after its `@`: an operator, not an attribute.
+		assert_eq!(token_at("sk", code, 4, "@ ab"), Some(Token::Operator));
+		assert_eq!(token_at("sk", code, 5, "for"), Some(Token::Keyword));
+		assert_eq!(token_at("sk", code, 5, "tid"), Some(Token::Constant));
+		assert_eq!(token_at("sk", code, 5, "0xFF"), Some(Token::Number));
+		assert_eq!(token_at("sk", code, 5, "max"), Some(Token::Function));
+		assert_eq!(token_at("sk", code, 5, "warp.sum"), Some(Token::Function));
+		assert_eq!(token_at("sk", code, 5, "1_000"), Some(Token::Number));
+		assert_eq!(token_at("sk", code, 5, "1e-5"), Some(Token::Number));
+		assert_eq!(token_at("sk", code, 5, "as"), Some(Token::Operator));
+		// Indexing is not a call.
+		assert_eq!(token_at("sk", code, 5, "out["), None);
+	}
+
+	/// A user grammar's language resolves by extension and name, wins over a
+	/// built-in grammar claiming the same, and a broken file is skipped
+	/// without costing the rest.
+	#[test]
+	fn user_grammars_join_and_override() {
+		let dir = tempfile::tempdir().expect("a temp dir");
+		let write = |name: &str, src: &str| {
+			std::fs::write(dir.path().join(name), src).expect("a written grammar");
+		};
+		write(
+			"zed.sublime-syntax",
+			"%YAML 1.2\n---\nname: Zed\nfile_extensions: [zed]\nscope: source.zed\ncontexts:\n  \
+			 main:\n    - match: '\\bwidget\\b'\n      scope: keyword.control.zed\n    - match: \
+			 '#.*'\n      scope: comment.line.zed\n",
+		);
+		// Replaces the built-in `.ini`.
+		write(
+			"ini.sublime-syntax",
+			"%YAML 1.2\n---\nname: INI\nfile_extensions: [ini]\nscope: source.ini\ncontexts:\n  \
+			 main:\n    - match: 'mine'\n      scope: keyword.control.ini\n",
+		);
+		write("broken.sublime-syntax", "name: [unclosed\n");
+		write(
+			"badregex.sublime-syntax",
+			"%YAML 1.2\n---\nname: Bad\nfile_extensions: [bad]\nscope: source.bad\ncontexts:\n  \
+			 main:\n    - match: '(unclosed'\n      scope: keyword.control.bad\n",
+		);
+		write(
+			"badref.sublime-syntax",
+			"%YAML 1.2\n---\nname: Ref\nfile_extensions: [ref]\nscope: source.ref\ncontexts:\n  \
+			 main:\n    - match: 'x'\n      push: nowhere\n",
+		);
+		write("notes.txt", "not a grammar");
+		let set = with_user_grammars(
+			syntect::dumps::from_uncompressed_data(include_bytes!(concat!(
+				env!("OUT_DIR"),
+				"/syntaxes.packdump"
+			)))
+			.expect("the dump"),
+			dir.path(),
+		);
+		let find = |token: &str| set.find_syntax_by_token(token).map(|s| s.name.as_str());
+		assert_eq!(find("zed"), Some("Zed"));
+		assert_eq!(find("ini"), Some("INI"));
+		assert_eq!(find("bad"), None);
+		// An unresolved context reference links to nothing, as in any set.
+		assert_eq!(find("ref"), Some("Ref"));
+		assert_eq!(find("rs"), Some("Rust"));
+		let ini = set.find_syntax_by_token("ini").expect("INI");
+		assert_eq!(ini.file_extensions, ["ini"], "the user's INI replaced bat's");
+		let mut parse = ParseState::new(set.find_syntax_by_token("zed").expect("Zed"));
+		let mut stack = ScopeStack::new();
+		let mut tokens = Vec::new();
+		scan_line(
+			"widget # c\n",
+			&set,
+			&mut parse,
+			&mut stack,
+			Some(&mut |token, range| tokens.push((token, range))),
+		);
+		assert_eq!(tokens, [(Token::Keyword, 0..6), (Token::Comment, 7..10)]);
+	}
+
+	#[test]
+	fn missing_user_folder_adds_nothing() {
+		assert!(read_user_grammars(Path::new("/nonexistent/stencil/syntaxes")).is_empty());
 	}
 
 	#[test]

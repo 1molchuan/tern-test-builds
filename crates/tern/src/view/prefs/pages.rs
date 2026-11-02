@@ -913,6 +913,18 @@ pub fn advanced(app: &mut Tern) {
 	}
 
 	#[cfg(not(target_arch = "wasm32"))]
+	if let Some(dir) = crate::syntaxes::folder() {
+		value(
+			app,
+			sec,
+			"Syntaxes folder",
+			"Sublime syntaxes here (NAME.sublime-syntax) highlight more languages, or replace the \
+			 built-in ones. Make the folder if it is missing; changes show after a restart.",
+			&dir.display().to_string(),
+		);
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
 	omp_folder(app, sec);
 }
 
