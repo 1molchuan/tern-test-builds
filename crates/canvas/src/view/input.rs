@@ -19,7 +19,7 @@ pub fn button(ev: &Event) -> Option<Button> {
 	match ev.button {
 		PointerButton::Primary
 			if cfg!(any(target_os = "macos", target_os = "ios"))
-				&& ev.mods.ctrl
+				&& ev.mods.secondary
 				&& ev.pointer.kind == PointerType::Mouse =>
 		{
 			Some(Button::Secondary)
@@ -149,7 +149,7 @@ mod tests {
 		ev.button = PointerButton::Back;
 		assert_eq!(button(&ev), None);
 		ev.button = PointerButton::Primary;
-		ev.mods.ctrl = true;
+		ev.mods.secondary = true;
 		let expect = if cfg!(any(target_os = "macos", target_os = "ios")) {
 			Button::Secondary
 		} else {

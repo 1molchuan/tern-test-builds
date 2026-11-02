@@ -32,7 +32,7 @@ use stencil_window::{
 	grammar::{CommandSet, Form, Token},
 };
 
-use crate::{Effect, FrameStats, Front, Inspector};
+use crate::{Effect, FrameStats, Front, Inspector, fps};
 
 /// The `target` name of a devtools document.
 pub const NAME: &str = "devtools";
@@ -196,7 +196,7 @@ impl<D: Doc> Extension<D> for Devtools {
 			return true;
 		}
 		let Some(inspector) = &mut self.inspector else {
-			return false;
+			return metered;
 		};
 		if inspector.closed() {
 			self.close(driver);
@@ -206,7 +206,7 @@ impl<D: Doc> Extension<D> for Devtools {
 		if let Some(ms) = inspector.serve(driver) {
 			driver.request_frame_after(ms);
 		}
-		driver.document().generation() != generation
+		metered || driver.document().generation() != generation
 	}
 
 	fn intercept(&mut self, driver: &mut dyn Driver, event: &InputEvent) -> bool {
@@ -314,11 +314,11 @@ fn toggle_key(event: &Event) -> Option<bool> {
 		_ => *code == stencil_platform::Code::KeyI,
 	};
 	#[cfg(target_os = "macos")]
-	let chord = mods.meta && mods.alt && !mods.shift && !mods.ctrl;
+	let chord = mods.primary && mods.alt && !mods.shift && !mods.secondary;
 	// `meta` is Ctrl off macOS.
 	#[cfg(not(target_os = "macos"))]
-	let chord = mods.meta && mods.shift && !mods.alt && !mods.ctrl;
-	let bare = !(mods.meta || mods.alt || mods.shift || mods.ctrl);
+	let chord = mods.primary && mods.shift && !mods.alt && !mods.secondary;
+	let bare = !(mods.primary || mods.alt || mods.shift || mods.secondary);
 	let f12 = bare && (*key == Key::F(12) || *code == stencil_platform::Code::F12);
 	((chord && letter_i) || f12).then_some(*down && !*repeat)
 }
@@ -351,12 +351,12 @@ mod tests {
 		let shift = Modifiers { shift: true, ..none };
 		assert_eq!(toggle_key(&press(f12, None, shift, true, false)), None, "⇧F12 is the app's");
 		#[cfg(target_os = "macos")]
-		let chord = Modifiers { meta: true, alt: true, ..none };
+		let chord = Modifiers { primary: true, alt: true, ..none };
 		#[cfg(not(target_os = "macos"))]
-		let chord = Modifiers { meta: true, shift: true, ..none };
+		let chord = Modifiers { primary: true, shift: true, ..none };
 		let i = Key::Char('i');
 		assert_eq!(toggle_key(&press(i, Some('i'), chord, true, false)), Some(true));
-		let cmd = Modifiers { meta: true, ..none };
+		let cmd = Modifiers { primary: true, ..none };
 		assert_eq!(toggle_key(&press(i, Some('i'), cmd, true, false)), None, "⌘I is the app's");
 	}
 

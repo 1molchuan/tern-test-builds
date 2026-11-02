@@ -392,7 +392,8 @@ fn profiles(app: &mut Tern) {
 					save(app);
 				}}
 				on:keydown={move |app: &mut Tern, ev: &mut Event| {
-					let plain = !(ev.mods.meta || ev.mods.ctrl || ev.mods.alt || ev.mods.shift);
+					let m = ev.mods;
+					let plain = !(m.primary || m.secondary || m.alt || m.shift);
 					if plain && matches!(ev.key, Some(KeyName::Delete | KeyName::Backspace)) {
 						ev.prevent();
 						ev.stop();

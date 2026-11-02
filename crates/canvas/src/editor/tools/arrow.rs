@@ -87,7 +87,7 @@ impl Aim {
 	/// skipping `except`. Arriving on another shape restarts the dwell
 	/// clock, or attaches where it points at once when slow.
 	fn pick(&mut self, core: &Core, at: DVec2, except: &[Id], mods: Modifiers) -> Option<Id> {
-		let target = if mods.meta || mods.ctrl {
+		let target = if mods.primary || mods.secondary {
 			None
 		} else {
 			core.bindable_at(at, except)
@@ -528,7 +528,7 @@ impl Gesture for Connector {
 				label_at: 0.5,
 			};
 			let mods = input.pointer.mods;
-			let target = (!mods.meta && !mods.ctrl)
+			let target = (!mods.primary && !mods.secondary)
 				.then(|| core.bindable_at(input.page, &[]))
 				.flatten();
 			(Kind::Arrow(arrow), target)
@@ -561,7 +561,7 @@ impl Gesture for Connector {
 		let Some(drag) = &mut self.drag else {
 			// The shape a press would start the arrow on lights up.
 			let mods = input.pointer.mods;
-			core.overlay.targets = (!self.line && !mods.meta && !mods.ctrl)
+			core.overlay.targets = (!self.line && !mods.primary && !mods.secondary)
 				.then(|| core.bindable_at(input.page, &[]))
 				.flatten()
 				.into_iter()
@@ -678,13 +678,13 @@ mod tests {
 
 	const NONE: Modifiers = Modifiers {
 		shift:     false,
-		ctrl:      false,
+		secondary: false,
 		alt:       false,
-		meta:      false,
-		right_alt: false,
+		primary:   false,
+		alt_right: false,
 	};
 	const ALT: Modifiers = Modifiers { alt: true, ..NONE };
-	const CMD: Modifiers = Modifiers { meta: true, ..NONE };
+	const CMD: Modifiers = Modifiers { primary: true, ..NONE };
 	const SHIFT: Modifiers = Modifiers { shift: true, ..NONE };
 
 	#[test]

@@ -300,8 +300,9 @@ fn advance(app: &Tern, press: &KeyPress) -> (Option<Resolved>, Sequence) {
 		return (Some(resolved), after);
 	}
 	let mods = press.mods;
-	let typed = mods.right_alt && !mods.ctrl && !mods.meta && matches!(press.key, Key::Char(_));
-	if typed || (!mods.meta && !mods.ctrl && app.ui.focused().is_some_and(|n| is_field(app, n))) {
+	let chord = mods.secondary || mods.primary;
+	let typed = mods.alt_right && !chord && matches!(press.key, Key::Char(_));
+	if typed || (!chord && app.ui.focused().is_some_and(|n| is_field(app, n))) {
 		return (None, Sequence::default());
 	}
 	first(&keymap, press, here)
@@ -315,7 +316,7 @@ fn chords(press: &KeyPress) -> impl Iterator<Item = Shortcut> {
 	let typed = match press.key {
 		Key::Char(c) if press.mods.shift && !c.is_alphabetic() => Some(Shortcut {
 			key:  Key::Char(c),
-			mods: Modifiers { shift: false, right_alt: false, ..press.mods },
+			mods: Modifiers { shift: false, alt_right: false, ..press.mods },
 		}),
 		_ => None,
 	};
@@ -775,7 +776,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 							pressed(app, action);
 							true
 						},
-						_ if m.meta || m.ctrl => false,
+						_ if m.primary || m.secondary => false,
 						_ => match key {
 							Key::Escape => dismiss_chrome(app),
 							Key::Enter => !prefs::has_focus(app) && restart_ended(app),
@@ -822,11 +823,11 @@ fn keyup(app: &mut Tern, ev: &mut Event) {
 /// flags it carries.
 fn numbers(shown: bool, press: &KeyPress, down: bool) -> bool {
 	let m = press.mods;
-	let others = m.ctrl || m.shift || m.meta;
+	let others = m.secondary || m.shift || m.primary;
 	match press.key {
 		OPTION => down && !others,
 		Key::Other(code) if code.is_modifier() => false,
-		_ => shown && m.alt && !m.right_alt && !others && (!down || digit(press)),
+		_ => shown && m.alt && !m.alt_right && !others && (!down || digit(press)),
 	}
 }
 
@@ -997,14 +998,15 @@ mod tests {
 	/// Modifiers from flags: ⇧ ⌃ ⌥ ⌘.
 	#[expect(clippy::fn_params_excessive_bools, reason = "one flag per modifier key")]
 	const fn mods(shift: bool, ctrl: bool, alt: bool, meta: bool) -> Modifiers {
-		Modifiers { shift, ctrl, alt, meta, right_alt: false }
+		Modifiers { shift, secondary: ctrl, alt, primary: meta, alt_right: false }
 	}
 
 	const NONE: Modifiers = mods(false, false, false, false);
 
 	/// A press of `key`, with Ctrl as this host reports it when `ctrl`.
 	fn press(key: Key, ctrl: bool) -> KeyPress {
-		KeyPress::new(key, stencil_termview::Keyboard::HOST.physical(Modifiers { ctrl, ..NONE }))
+		let mods = Modifiers { secondary: ctrl, ..NONE };
+		KeyPress::new(key, stencil_termview::Keyboard::HOST.physical(mods))
 	}
 
 	/// tmux's table behind ⌃B.
@@ -1223,8 +1225,8 @@ mod tests {
 		std::fs::write(&path, "# Notes\n\nSome text.\n").expect("write");
 		let (mut app, block, keyboard) = pc_markdown(dir.path(), &path);
 		let mode = |app: &Tern| file_mode(app, block);
-		// The host reports the PC's Ctrl key as `meta`.
-		let ctrl = |mods: Modifiers| keyboard.physical(Modifiers { ctrl: true, ..mods });
+		// The host reports the PC's Ctrl key as `primary`.
+		let ctrl = |mods: Modifiers| keyboard.physical(Modifiers { secondary: true, ..mods });
 		let shift = mods(true, false, false, false);
 
 		let capital = letter('v', shift);
@@ -1257,7 +1259,7 @@ mod tests {
 		let path = dir.path().join("notes.md");
 		std::fs::write(&path, "# Notes\n\nSome text.\n").expect("write");
 		let (mut app, block, keyboard) = pc_markdown(dir.path(), &path);
-		let ctrl_s = letter('s', keyboard.physical(Modifiers { ctrl: true, ..NONE }));
+		let ctrl_s = letter('s', keyboard.physical(Modifiers { secondary: true, ..NONE }));
 		let on_disk = |want: char| std::fs::read_to_string(&path).expect("read").contains(want);
 		let saved = |app: &mut Tern, want: char| {
 			let start = std::time::Instant::now();
@@ -1277,7 +1279,8 @@ mod tests {
 			type_key(&mut app, &ctrl_s);
 			saved(&mut app, capital);
 			if toggle {
-				type_key(&mut app, &letter('e', keyboard.physical(Modifiers { ctrl: true, ..NONE })));
+				let ctrl_e = keyboard.physical(Modifiers { secondary: true, ..NONE });
+				type_key(&mut app, &letter('e', ctrl_e));
 				assert_eq!(file_mode(&app, block), Some(Mode::Source));
 			}
 		}

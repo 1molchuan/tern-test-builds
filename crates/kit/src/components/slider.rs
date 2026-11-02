@@ -289,7 +289,7 @@ impl<A: HasUi> Component<A> for Slider<A> {
 		ui.on(track, EventKind::PointerCancel, end);
 		ui.on(track, EventKind::LostPointerCapture, end);
 		ui.on(track, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
-			if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+			if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 				return;
 			}
 			let Some((now, max)) = app
@@ -353,7 +353,7 @@ mod tests {
 	/// control row after one item, opened from a focused button.
 	fn open() -> (App, SliderHandle) {
 		let mut app = App { ui: Ui::new(), log: Rc::default() };
-		crate::install(&mut app.ui, &crate::testing::GEIST);
+		crate::install(&mut app.ui, &[&crate::testing::GEIST]);
 		app.ui.set_viewport(800.0, 600.0, 1.0);
 		let body = app.ui.body();
 		let opener = app.ui.create(Tag::Button);

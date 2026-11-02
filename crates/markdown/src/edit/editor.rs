@@ -40,7 +40,7 @@ use std::ops::Range;
 use stencil_textbuf::EditKind;
 use stencil_ui::{
 	BeforeInput, EditCommand, EditContext, Key, KeyPress, Modifiers, NodeId, PointerButton,
-	ScrollBehavior, Tag, Ui, gfx::Rect, paint,
+	ScrollBehavior, Tag, Ui, gfx::Rect,
 };
 
 use crate::edit::{
@@ -587,7 +587,11 @@ impl Editor {
 				}
 				return true;
 			}
-			let link_mod = if self.mac { mods.meta } else { mods.ctrl };
+			let link_mod = if self.mac {
+				mods.primary
+			} else {
+				mods.secondary
+			};
 			if link_mod
 				&& let Some(&a) = chain.iter().find(|&&n| ui.node(n).tag() == Some(Tag::A))
 				&& let Some(href) = self.link_href(ui, a)
@@ -1488,7 +1492,7 @@ const fn kind_of(tr: &Transaction) -> EditKind {
 
 /// Whether no modifier is held.
 const fn plain(m: Modifiers) -> bool {
-	!(m.shift || m.ctrl || m.alt || m.meta)
+	!(m.shift || m.secondary || m.alt || m.primary)
 }
 
 /// The selection a click at `pos` makes: a caret in inline content, a gap

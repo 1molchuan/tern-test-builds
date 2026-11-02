@@ -369,7 +369,7 @@ impl<A: HasUi> Component<A> for Tree<A> {
 			});
 		}
 		ui.on(root, EventKind::KeyDown, move |app: &mut A, ev| {
-			if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+			if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 				return;
 			}
 			let Some(key) = ev.key else { return };

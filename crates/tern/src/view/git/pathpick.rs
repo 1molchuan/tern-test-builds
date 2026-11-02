@@ -491,7 +491,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		return;
 	};
 	let m = ev.mods;
-	let plain = !m.meta && !m.ctrl && !m.alt;
+	let plain = !m.primary && !m.secondary && !m.alt;
 	// Tab completes a partly typed name (or the highlight the user moved
 	// to); with nothing to complete it moves focus on, as everywhere.
 	let completes = navigated || {

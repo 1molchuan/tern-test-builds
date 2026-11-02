@@ -251,7 +251,7 @@ fn open_outside(app: &mut Tern) {
 /// Keys the image view leaves: Esc closes, ←/→ step through the images
 /// (the view gives them up while there are several, [`keeps`]).
 fn key(app: &mut Tern, ev: &mut Event) {
-	let plain = !ev.mods.meta && !ev.mods.ctrl && !ev.mods.alt;
+	let plain = !ev.mods.primary && !ev.mods.secondary && !ev.mods.alt;
 	match ev.key {
 		Some(Key::Escape) => {
 			close(app);
@@ -268,7 +268,7 @@ fn key(app: &mut Tern, ev: &mut Event) {
 /// ([`CodeHost::keeps`](stencil_code::CodeHost::keeps)): plain ←/→ while there
 /// are images to step to.
 pub fn keeps(app: &Tern, key: &Key, mods: Modifiers) -> bool {
-	let plain = !mods.meta && !mods.ctrl && !mods.alt;
+	let plain = !mods.primary && !mods.secondary && !mods.alt;
 	plain
 		&& matches!(key, Key::Left | Key::Right)
 		&& app

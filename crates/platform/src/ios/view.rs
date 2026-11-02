@@ -2043,7 +2043,7 @@ impl StencilView {
 		let stroke = Stroke { key, code, unshifted: keys::unshifted(&unmodified, flags) };
 		let chars = keys::characters(usage, key, &typed.to_string());
 		let mut mods = held.modifiers(Keymap::Apple);
-		mods.right_alt = held.alt && self.ivars().right_alt.get();
+		mods.alt_right = held.alt && self.ivars().right_alt.get();
 		if down {
 			// One the app took never reaches the input system, which then no
 			// longer knows what is before the caret.

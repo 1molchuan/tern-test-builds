@@ -935,9 +935,9 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 /// `ctrl` is the Ctrl key on every host) does in the filter; `empty`: the
 /// filter is empty, so ← → move in the tree rather than the field.
 const fn act(key: &Key, mods: Modifiers, empty: bool) -> Option<Act> {
-	let ctrl = mods.ctrl && !mods.meta && !mods.alt;
-	let plain = !(mods.ctrl || mods.meta || mods.alt || mods.shift);
-	let alt = mods.alt && !(mods.ctrl || mods.meta || mods.shift);
+	let ctrl = mods.secondary && !mods.primary && !mods.alt;
+	let plain = !(mods.secondary || mods.primary || mods.alt || mods.shift);
+	let alt = mods.alt && !(mods.secondary || mods.primary || mods.shift);
 	Some(match key {
 		Key::Up if plain => Act::Move(-1),
 		Key::Down if plain => Act::Move(1),
@@ -1167,7 +1167,7 @@ mod tests {
 	fn arrows_move_in_the_tree_only_while_the_filter_is_empty() {
 		let none = Modifiers::default();
 		let alt = Modifiers { alt: true, ..Modifiers::default() };
-		let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+		let ctrl = Modifiers { secondary: true, ..Modifiers::default() };
 		assert_eq!(act(&Key::Right, none, true), Some(Act::Right));
 		assert_eq!(act(&Key::Right, none, false), None);
 		assert_eq!(act(&Key::Left, none, true), Some(Act::Left));

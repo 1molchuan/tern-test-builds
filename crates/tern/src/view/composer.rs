@@ -97,8 +97,8 @@ const fn command(keyboard: Keyboard, key: &Key, m: Modifiers) -> Option<EditComm
 /// moves, Tern's split resizing) or the Windows/Super key (the app's).
 const fn pc_command(key: &Key, m: Modifiers) -> Option<EditCommand> {
 	use EditCommand as E;
-	let (extend, word) = (m.shift, m.meta);
-	if m.ctrl || m.alt {
+	let (extend, word) = (m.shift, m.primary);
+	if m.secondary || m.alt {
 		return None;
 	}
 	Some(match key {
@@ -134,11 +134,11 @@ const fn pc_command(key: &Key, m: Modifiers) -> Option<EditCommand> {
 const fn apple_command(key: &Key, m: Modifiers) -> Option<EditCommand> {
 	use EditCommand as E;
 	let extend = m.shift;
-	if m.meta && m.alt {
+	if m.primary && m.alt {
 		return None;
 	}
-	if m.ctrl {
-		if m.meta || m.alt {
+	if m.secondary {
+		if m.primary || m.alt {
 			return None;
 		}
 		return match key {
@@ -150,27 +150,27 @@ const fn apple_command(key: &Key, m: Modifiers) -> Option<EditCommand> {
 		};
 	}
 	Some(match key {
-		Key::Left if m.meta => E::MoveLineStart { extend },
+		Key::Left if m.primary => E::MoveLineStart { extend },
 		Key::Left if m.alt => E::MoveWordLeft { extend },
 		Key::Left => E::MoveLeft { extend },
-		Key::Right if m.meta => E::MoveLineEnd { extend },
+		Key::Right if m.primary => E::MoveLineEnd { extend },
 		Key::Right if m.alt => E::MoveWordRight { extend },
 		Key::Right => E::MoveRight { extend },
-		Key::Up if m.meta => E::MoveDocStart { extend },
+		Key::Up if m.primary => E::MoveDocStart { extend },
 		Key::Up => E::MoveUp { extend },
-		Key::Down if m.meta => E::MoveDocEnd { extend },
+		Key::Down if m.primary => E::MoveDocEnd { extend },
 		Key::Down => E::MoveDown { extend },
 		Key::Home => E::MoveLineStart { extend },
 		Key::End => E::MoveLineEnd { extend },
-		Key::Backspace if m.meta => E::DeleteToLineStart,
+		Key::Backspace if m.primary => E::DeleteToLineStart,
 		Key::Backspace if m.alt => E::DeleteWordBackward,
 		Key::Backspace => E::DeleteBackward,
 		Key::Delete if m.alt => E::DeleteWordForward,
 		Key::Delete => E::DeleteForward,
-		Key::Char('a' | 'A') if m.meta && !m.shift => E::SelectAll,
-		Key::Char('c' | 'C') if m.meta && !m.shift => E::Copy,
-		Key::Char('x' | 'X') if m.meta && !m.shift => E::Cut,
-		Key::Char('z' | 'Z') if m.meta && !m.shift => E::Undo,
+		Key::Char('a' | 'A') if m.primary && !m.shift => E::SelectAll,
+		Key::Char('c' | 'C') if m.primary && !m.shift => E::Copy,
+		Key::Char('x' | 'X') if m.primary && !m.shift => E::Cut,
+		Key::Char('z' | 'Z') if m.primary && !m.shift => E::Undo,
 		_ => return None,
 	})
 }
@@ -180,7 +180,9 @@ const fn apple_command(key: &Key, m: Modifiers) -> Option<EditCommand> {
 pub(super) fn focused_grid(app: &Tern) -> Option<u64> {
 	app.ui
 		.focused()
-		.is_some_and(|n| app.ui.has_class(n, "tv-input") && app.ui.node(n).input().preedit.is_none())
+		.is_some_and(|n| {
+			app.ui.has_class(n, "tv-input") && app.ui.node(n).input().preedit().is_none()
+		})
 		.then(|| app.session.focus_id())
 		.flatten()
 }
@@ -501,7 +503,7 @@ mod tests {
 	use super::*;
 
 	const fn mods(shift: bool, alt: bool, meta: bool) -> Modifiers {
-		Modifiers { shift, ctrl: false, alt, meta, right_alt: false }
+		Modifiers { shift, secondary: false, alt, primary: meta, alt_right: false }
 	}
 
 	#[test]
@@ -522,7 +524,7 @@ mod tests {
 		// ⌥⌘ arrows focus and move panes; ⌃ keys are the program's.
 		assert_eq!(apple(Key::Left, mods(true, true, true)), None);
 		assert_eq!(apple(Key::Up, mods(false, true, true)), None);
-		let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+		let ctrl = Modifiers { secondary: true, ..Modifiers::default() };
 		let ctrl_shift = Modifiers { shift: true, ..ctrl };
 		assert_eq!(apple(Key::Up, ctrl_shift), None);
 		assert_eq!(apple(Key::Char('a'), ctrl), None);
@@ -533,7 +535,7 @@ mod tests {
 
 	#[test]
 	fn apple_ctrl_selects_by_word_cuts_and_undoes() {
-		let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+		let ctrl = Modifiers { secondary: true, ..Modifiers::default() };
 		let ctrl_shift = Modifiers { shift: true, ..ctrl };
 		let on = |keyboard, key: Key, m| command(keyboard, &key, m);
 		assert_eq!(
@@ -590,7 +592,7 @@ mod tests {
 		for keyboard in [Keyboard::Windows, Keyboard::Linux] {
 			// The physical keys held, reported as the host reports them.
 			let on = |key: Key, ctrl: bool, shift: bool, alt: bool| {
-				let held = Modifiers { shift, ctrl, alt, ..Modifiers::default() };
+				let held = Modifiers { shift, secondary: ctrl, alt, ..Modifiers::default() };
 				command(keyboard, &key, keyboard.physical(held))
 			};
 			assert_eq!(on(Key::Char('a'), true, false, false), Some(E::SelectAll));

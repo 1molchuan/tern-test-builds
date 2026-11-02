@@ -16,7 +16,7 @@ fn next(app: &mut App) {
 
 /// Modifiers: ⌘, ⇧, ⌥.
 const fn mods(meta: bool, shift: bool, alt: bool) -> Modifiers {
-	Modifiers { meta, shift, alt, ctrl: false, right_alt: false }
+	Modifiers { primary: meta, shift, alt, secondary: false, alt_right: false }
 }
 
 /// Presses `key` with `mods`.

@@ -760,7 +760,7 @@ fn wire<A: HasUi>(ui: &mut Ui<A>, level: &Rc<Level<A>>, rows: &[NodeId]) {
 		let ui = app.ui();
 		// Keys belong to the level holding focus; a submenu's unhandled keys
 		// bubble through its parent's `.pop` untouched.
-		if ui.closest(ev.target, ".pop") != Some(l.root) || ev.mods.meta || ev.mods.ctrl {
+		if ui.closest(ev.target, ".pop") != Some(l.root) || ev.mods.primary || ev.mods.secondary {
 			return;
 		}
 		let Some(key) = ev.key else {

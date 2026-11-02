@@ -1371,7 +1371,8 @@ impl<W: fmt::Display> fmt::Display for Command<W> {
 
 /// Writes held modifiers as option words (` ctrl meta alt shift`).
 fn mod_words(f: &mut fmt::Formatter<'_>, m: Modifiers) -> fmt::Result {
-	for (on, name) in [(m.ctrl, "ctrl"), (m.meta, "meta"), (m.alt, "alt"), (m.shift, "shift")] {
+	let words = [(m.secondary, "ctrl"), (m.primary, "meta"), (m.alt, "alt"), (m.shift, "shift")];
+	for (on, name) in words {
 		if on {
 			write!(f, " {name}")?;
 		}
@@ -1382,8 +1383,8 @@ fn mod_words(f: &mut fmt::Formatter<'_>, m: Modifiers) -> fmt::Result {
 /// Folds a modifier word into `mods`; false when `word` is not one.
 fn modifier(word: &str, mods: &mut Modifiers) -> bool {
 	match word {
-		"ctrl" | "control" => mods.ctrl = true,
-		"meta" | "cmd" => mods.meta = true,
+		"ctrl" | "control" => mods.secondary = true,
+		"meta" | "cmd" => mods.primary = true,
 		"alt" | "option" => mods.alt = true,
 		"shift" => mods.shift = true,
 		_ => return false,
@@ -1629,7 +1630,7 @@ mod tests {
 				dx:   0.0,
 				dy:   -3.0,
 				opts: WheelOpts {
-					mods: Modifiers { ctrl: true, ..Modifiers::default() },
+					mods: Modifiers { secondary: true, ..Modifiers::default() },
 					phase: ScrollPhase::Began,
 					lines: true,
 					..WheelOpts::default()

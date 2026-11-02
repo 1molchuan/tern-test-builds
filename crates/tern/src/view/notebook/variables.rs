@@ -265,7 +265,7 @@ const ROW: &str = "nb-vars-row";
 /// ↓ in block `id`'s filter: focus goes to the first row.
 fn filter_key(app: &mut Tern, id: u64, ev: &mut Event) {
 	let m = ev.mods;
-	if ev.key != Some(Key::Down) || m.meta || m.ctrl || m.alt || m.shift {
+	if ev.key != Some(Key::Down) || m.primary || m.secondary || m.alt || m.shift {
 		return;
 	}
 	let Some(table) = app
@@ -291,7 +291,7 @@ fn row_key(app: &mut Tern, id: u64, name: &str, value: &str, ev: &mut Event) {
 		return;
 	};
 	let m = ev.mods;
-	if m.meta || m.ctrl || m.alt {
+	if m.primary || m.secondary || m.alt {
 		return;
 	}
 	let first = app
@@ -322,7 +322,7 @@ fn row_key(app: &mut Tern, id: u64, name: &str, value: &str, ev: &mut Event) {
 /// name, Copy value, Inspect).
 fn row_press(app: &mut Tern, id: u64, name: &str, value: &str, ev: &mut Event) {
 	let secondary =
-		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
+		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
 	if !secondary {
 		return;
 	}

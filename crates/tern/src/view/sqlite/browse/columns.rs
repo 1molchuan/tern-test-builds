@@ -189,7 +189,7 @@ fn mount_finder(ui: &mut Ui<Tern>, bar: NodeId, id: u64) -> Finder {
 	ui.set_attr(field.input, "spellcheck", "false");
 	let input = field.input;
 	ui.on(input, EventKind::KeyDown, move |app: &mut Tern, ev: &mut Event| {
-		if ev.key == Some(Key::Enter) && !ev.mods.meta && !ev.mods.ctrl && !ev.mods.alt {
+		if ev.key == Some(Key::Enter) && !ev.mods.primary && !ev.mods.secondary && !ev.mods.alt {
 			ev.prevent();
 			step(app, id, !ev.mods.shift);
 		}
@@ -346,7 +346,7 @@ fn update(app: &mut Tern, id: u64, f: impl FnOnce(&mut BrowseSettings)) {
 /// A header click on grid column `col` (DB4S `headerClicked`): sorts
 /// (⌘/⌃ adds to the sort), then selects the column's first cell.
 pub fn header_click(app: &mut Tern, id: u64, col: usize, mods: Modifiers) {
-	let additive = if mods.meta || mods.ctrl {
+	let additive = if mods.primary || mods.secondary {
 		Additive::Yes
 	} else {
 		Additive::No

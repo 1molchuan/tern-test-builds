@@ -1306,7 +1306,7 @@ fn user_layer(
 /// `send-prefix` does.
 const fn control(chord: &Shortcut) -> Option<u8> {
 	let m = chord.mods;
-	if !m.ctrl || m.alt || m.shift || m.meta {
+	if !m.secondary || m.alt || m.shift || m.primary {
 		return None;
 	}
 	match chord.key {
@@ -1382,9 +1382,10 @@ fn default_keys(
 		if !pc {
 			return shortcut;
 		}
-		let Modifiers { shift, ctrl, alt, meta, right_alt } = shortcut.mods;
-		let shift = shift || (meta && scope == Scope::Tern);
-		let mods = Modifiers { shift, ctrl: false, alt, meta: ctrl || meta, right_alt };
+		let Modifiers { shift, secondary, alt, primary, alt_right } = shortcut.mods;
+		let shift = shift || (primary && scope == Scope::Tern);
+		let mods =
+			Modifiers { shift, secondary: false, alt, primary: secondary || primary, alt_right };
 		Shortcut { mods, ..shortcut }
 	};
 	Some(split(keys).into_iter().map(chord).collect())
@@ -1501,7 +1502,7 @@ fn chord_caps(keyboard: Keyboard, shortcut: &Shortcut) -> Vec<&'static str> {
 		_ => "Win",
 	};
 	let mut out: Vec<&'static str> =
-		[(m.meta, "Ctrl"), (m.ctrl, win), (m.alt, "Alt"), (m.shift, "Shift")]
+		[(m.primary, "Ctrl"), (m.secondary, win), (m.alt, "Alt"), (m.shift, "Shift")]
 			.into_iter()
 			.filter_map(|(held, name)| held.then_some(name))
 			.collect();
@@ -1784,7 +1785,8 @@ mod tests {
 	/// ⇧ ⌃ ⌥ ⌘.
 	#[expect(clippy::fn_params_excessive_bools, reason = "one flag per modifier key")]
 	fn first(key: Key, shift: bool, ctrl: bool, alt: bool, meta: bool) -> Option<Action> {
-		first_of(&us_press(key, Modifiers { shift, ctrl, alt, meta, right_alt: false }))
+		let mods = Modifiers { shift, secondary: ctrl, alt, primary: meta, alt_right: false };
+		first_of(&us_press(key, mods))
 	}
 
 	/// Whether `action` applies only in a view of its own: the editor's
@@ -1810,7 +1812,8 @@ mod tests {
 	/// `ctrl`.
 	#[expect(clippy::fn_params_excessive_bools, reason = "one flag per modifier key")]
 	fn pc(map: &Keymap, key: Key, shift: bool, ctrl: bool, alt: bool, win: bool) -> Option<Action> {
-		let press = us_press(key, Modifiers { shift, ctrl: win, alt, meta: ctrl, right_alt: false });
+		let mods = Modifiers { shift, secondary: win, alt, primary: ctrl, alt_right: false };
+		let press = us_press(key, mods);
 		Shortcut::pressed(&press).find_map(|chord| {
 			let actions = map.get(&[chord]);
 			actions.iter().find(|a| !in_view(a)).cloned()
@@ -1831,7 +1834,7 @@ mod tests {
 			physical: Physical { code, unshifted: Some(unshifted) },
 		};
 		// Ctrl+Shift, as PC hosts report it.
-		let cs = Modifiers { meta: true, shift: true, ..Modifiers::default() };
+		let cs = Modifiers { primary: true, shift: true, ..Modifiers::default() };
 		let pc = |press: KeyPress| first_on(Keyboard::Windows, &press);
 		// Turkish Q: Ctrl+Shift+3 types `^` (US ⇧6), Ctrl+Shift+4 `+` (US ⇧=),
 		// Ctrl+Shift+0 `=`; the font keys are where US `=` and `-` are.
@@ -1841,7 +1844,7 @@ mod tests {
 		assert_eq!(pc(press('_', cs, Code::Equal, '-')), Some(Action::Run(Command::FontUp)));
 		assert_eq!(pc(press('?', cs, Code::Minus, '*')), Some(Action::Run(Command::FontDown)));
 		// AZERTY: the digit row types `&` alone; ⌘ on it is still tab 1.
-		let cmd = Modifiers { meta: true, ..Modifiers::default() };
+		let cmd = Modifiers { primary: true, ..Modifiers::default() };
 		assert_eq!(first_of(&press('&', cmd, Code::Digit1, '&')), Some(Action::Tab(0)));
 		// Russian: the letters read as their US keys, ⌘ on the key typing `е`
 		// (US T) opens a tab, `л` (US K) the palette, Ctrl+Shift+Е on PCs too.

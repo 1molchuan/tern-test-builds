@@ -506,7 +506,7 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 /// and fields opens the pane menu.
 fn pressed(app: &mut Tern, id: u64, ev: &mut Event) {
 	let secondary =
-		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
+		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
 	if secondary
 		&& app
 			.ui

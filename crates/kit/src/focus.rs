@@ -138,7 +138,7 @@ pub fn cycle<A: 'static>(ui: &mut Ui<A>, root: NodeId, forward: bool) -> bool {
 /// any other key.
 pub fn trap<A: 'static>(ui: &mut Ui<A>, root: NodeId, ev: &mut Event) -> bool {
 	let m = ev.mods;
-	if ev.key != Some(Key::Tab) || m.meta || m.ctrl || m.alt {
+	if ev.key != Some(Key::Tab) || m.primary || m.secondary || m.alt {
 		return false;
 	}
 	cycle(ui, root, !m.shift);
@@ -208,7 +208,7 @@ fn tab_stop<A: 'static>(ui: &mut Ui<A>, items: &[NodeId], current: usize) {
 /// row navigation, a list around it).
 fn stepped(ev: &Event, axis: Axis, len: usize, at: usize) -> Option<usize> {
 	let m = ev.mods;
-	if len == 0 || m.meta || m.ctrl || m.alt {
+	if len == 0 || m.primary || m.secondary || m.alt {
 		return None;
 	}
 	let row = matches!(axis, Axis::Row | Axis::Both);
@@ -276,7 +276,7 @@ fn wire<A: HasUi>(ui: &mut Ui<A>, root: NodeId, axis: Axis, activation: Activati
 		match activation {
 			// The click bubbles to the handler below, which moves the Tab stop.
 			Activation::Follow => {
-				Ui::click(app, |app: &mut A| app.ui(), target);
+				Ui::click(app, target);
 			},
 			Activation::Manual => tab_stop(ui, &items, next),
 		}

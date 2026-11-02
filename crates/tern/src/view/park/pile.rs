@@ -586,14 +586,14 @@ fn place(app: &mut Tern) {
 /// threshold slides the pile or leaves as a dragged pane; a secondary one
 /// (⌃-click on macOS, which deals nothing) sizes the pile ([`drag`]).
 fn press(app: &mut Tern, pane: u64, ev: &Event) {
-	let ctrl_click = cfg!(target_os = "macos") && ev.mods.ctrl;
+	let ctrl_click = cfg!(target_os = "macos") && ev.mods.secondary;
 	let gesture = match ev.button {
 		PointerButton::Secondary => Gesture::Size(app.session.settings.park_pile_size),
 		PointerButton::Primary if ctrl_click => {
 			app.ui.deny_click();
 			Gesture::Size(app.session.settings.park_pile_size)
 		},
-		PointerButton::Primary if !ev.mods.ctrl => Gesture::Pending,
+		PointerButton::Primary if !ev.mods.secondary => Gesture::Pending,
 		_ => {
 			app.park.pile.press = None;
 			return;

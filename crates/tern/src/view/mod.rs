@@ -1246,7 +1246,7 @@ pub(crate) fn routed_link(app: &mut Tern, id: u64, url: &str, mods: stencil_ui::
 	let link = LinkRequest {
 		url:  url.to_owned(),
 		pane: app.session.pane(id).map(|p| p.id),
-		mods: Mods { cmd: mods.meta, alt: mods.alt, shift: mods.shift, ctrl: mods.ctrl },
+		mods: Mods { cmd: mods.primary, alt: mods.alt, shift: mods.shift, ctrl: mods.secondary },
 	};
 	let how = if mods.alt {
 		file::Where::Beside

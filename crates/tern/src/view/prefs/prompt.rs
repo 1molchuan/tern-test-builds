@@ -735,7 +735,7 @@ fn style_of(app: &Tern, option: NodeId) -> Option<PromptStyle> {
 /// is the list's Tab stop), ⏎ and Space pick it. ↑ on the first and ↓ on
 /// the last go on to the page's rows around the list.
 fn key(app: &mut Tern, ev: &mut Event) {
-	if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+	if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 		return;
 	}
 	let list = ev.current;

@@ -142,7 +142,7 @@ impl Panel {
 		);
 		let add = r.add;
 		ui.on(add, EventKind::KeyDown, move |dt: &mut Front, ev: &mut Event| {
-			if ev.key != Some(Key::Enter) || ev.mods.meta || ev.mods.ctrl {
+			if ev.key != Some(Key::Enter) || ev.mods.primary || ev.mods.secondary {
 				return;
 			}
 			ev.prevent();
@@ -170,7 +170,7 @@ impl Panel {
 		});
 		for field in [name_in, path_in] {
 			ui.on(field, EventKind::KeyDown, |dt: &mut Front, ev: &mut Event| {
-				if ev.key == Some(Key::Enter) && !ev.mods.meta && !ev.mods.ctrl {
+				if ev.key == Some(Key::Enter) && !ev.mods.primary && !ev.mods.secondary {
 					ev.prevent();
 					save(dt);
 				}
@@ -299,7 +299,7 @@ fn mount_row(ui: &mut Ui<Front>, list: NodeId, before: NodeId, i: usize) -> Row 
 	ui.insert_before(list, r.root, Some(before));
 	let line = r.line;
 	ui.on(line, EventKind::KeyDown, move |dt: &mut Front, ev: &mut Event| match ev.key {
-		Some(Key::Enter) if !ev.mods.meta && !ev.mods.ctrl => {
+		Some(Key::Enter) if !ev.mods.primary && !ev.mods.secondary => {
 			ev.prevent();
 			ev.stop();
 			commit(dt, i, line);
@@ -407,9 +407,9 @@ fn save(dt: &mut Front) {
 /// The panel's keys: ⌘E records, ⌘⏎ replays, ⇧⌘C copies.
 fn keys(dt: &mut Front, ev: &mut Event) {
 	let cmd = if cfg!(target_os = "macos") {
-		ev.mods.meta
+		ev.mods.primary
 	} else {
-		ev.mods.ctrl
+		ev.mods.secondary
 	};
 	if !cmd {
 		return;

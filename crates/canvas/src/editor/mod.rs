@@ -30,6 +30,7 @@ mod crop;
 mod edit;
 mod navigate;
 mod note;
+mod rotate_cursor;
 mod script;
 mod snap;
 mod style;
@@ -836,7 +837,7 @@ impl Editor {
 	/// when [`Scrolling::smooth`].
 	pub fn wheel(&mut self, at: DVec2, delta: DVec2, precise: bool, mods: Modifiers, time: f64) {
 		self.core.now = time;
-		let zoom = mods.meta || mods.ctrl || mods.alt;
+		let zoom = mods.primary || mods.secondary || mods.alt;
 		// macOS turns Shift+wheel sideways itself; elsewhere it arrives
 		// vertical.
 		let delta = if mods.shift && !zoom && delta.x == 0.0 {
@@ -936,7 +937,7 @@ impl Editor {
 			Key::Down => Some(DVec2::Y),
 			_ => None,
 		};
-		let accel = mods.meta || mods.ctrl;
+		let accel = mods.primary || mods.secondary;
 		if arrow.is_none() || accel {
 			self.settle();
 		}

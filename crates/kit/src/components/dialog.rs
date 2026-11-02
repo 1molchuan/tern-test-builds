@@ -422,14 +422,14 @@ impl<A: HasUi> Dialog<A> {
 		ui.add_class(x, "mdl-x");
 		ui.set_attr(x, "aria-label", "Close");
 		ui.set_attr(x, "title", "Close  Esc");
-		super::decorative_icon(ui, Icon::X, x);
+		super::decorative_glyph(ui, |g| g.close, x);
 		ui.append(head, x);
 
 		let body = div(ui, card, "mdl-body");
 		let error = div(ui, card, "mdl-err");
 		ui.set_attr(error, "role", "alert");
 		ui.set_attr(error, "hidden", true);
-		super::decorative_icon(ui, Icon::Warn, error);
+		super::decorative_glyph(ui, |g| g.warn, error);
 		let msg = ui.create(Tag::Span);
 		ui.add_class(msg, "mono");
 		let error_text = ui.append_text(msg, "");
@@ -514,7 +514,7 @@ impl<A: HasUi> Dialog<A> {
 			let Some(key) = ev.key else {
 				return;
 			};
-			let chord = ev.mods.meta || ev.mods.ctrl;
+			let chord = ev.mods.primary || ev.mods.secondary;
 			match key {
 				Key::Escape if !chord => dismiss(app),
 				Key::Enter if chord => {
@@ -594,7 +594,7 @@ mod tests {
 	#[test]
 	fn focus_is_trapped_and_keys_run_the_actions() {
 		let mut app = App { ui: Ui::new(), log: Rc::default() };
-		crate::install(&mut app.ui, &crate::testing::GEIST);
+		crate::install(&mut app.ui, &[&crate::testing::GEIST]);
 		app.ui.set_viewport(900.0, 700.0, 1.0);
 		let body = app.ui.body();
 		let outside = app.ui.create(Tag::Button);
@@ -628,9 +628,9 @@ mod tests {
 		press(&mut app, Key::Tab, Modifiers { shift: true, ..Modifiers::default() });
 		assert_eq!(app.ui.focused(), Some(seen[2]), "⇧Tab wraps backwards");
 
-		press(&mut app, Key::Enter, Modifiers { meta: true, ..Modifiers::default() });
+		press(&mut app, Key::Enter, Modifiers { primary: true, ..Modifiers::default() });
 		dlg.set_primary_enabled(&mut app.ui, false);
-		press(&mut app, Key::Enter, Modifiers { meta: true, ..Modifiers::default() });
+		press(&mut app, Key::Enter, Modifiers { primary: true, ..Modifiers::default() });
 		assert_eq!(*app.log.borrow(), ["primary"], "a disabled primary does not run");
 		press(&mut app, Key::Escape, Modifiers::default());
 		assert_eq!(*app.log.borrow(), ["primary", "closed"]);

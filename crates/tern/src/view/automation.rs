@@ -707,14 +707,14 @@ fn press_events(op: &Json, generate: bool) -> Result<Vec<webcall::WebInput>, Fai
 			if part.eq_ignore_ascii_case("shift") {
 				mods.shift = true;
 			} else if part.eq_ignore_ascii_case("ctrl") || part.eq_ignore_ascii_case("control") {
-				mods.ctrl = true;
+				mods.secondary = true;
 			} else if part.eq_ignore_ascii_case("alt") || part.eq_ignore_ascii_case("option") {
 				mods.alt = true;
 			} else if part.eq_ignore_ascii_case("meta")
 				|| part.eq_ignore_ascii_case("cmd")
 				|| part.eq_ignore_ascii_case("command")
 			{
-				mods.meta = true;
+				mods.primary = true;
 			} else {
 				return Err(Fail::invalid("act press: unknown modifier"));
 			}

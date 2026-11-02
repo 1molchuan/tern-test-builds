@@ -4568,7 +4568,7 @@ fn a_cmd_click_on_a_markdown_link_opens_it() {
 	pane.click(a);
 	pane.sync();
 	assert_eq!(pane.view.take(), [], "a plain click opens nothing");
-	let cmd = Modifiers { meta: true, ..Modifiers::default() };
+	let cmd = Modifiers { primary: true, ..Modifiers::default() };
 	pane.click_with(a, cmd);
 	pane.sync();
 	assert_eq!(pane.view.take(), [Output::Open {
@@ -4609,7 +4609,7 @@ fn a_cmd_click_on_a_link_opens_it_over_its_item_or_click_action() {
 		{"id": "y", "k": "text", "p": {"spans": link("https://b.example"), "actions": {"click": "rerun"}}},
 	]}]]));
 	pane.sync();
-	let cmd = Modifiers { meta: true, alt: true, ..Modifiers::default() };
+	let cmd = Modifiers { primary: true, alt: true, ..Modifiers::default() };
 	let (item, y) = (pane.el("i1").expect("item"), pane.el("y").expect("y"));
 	let label = pane
 		.app

@@ -1154,7 +1154,7 @@ pub(super) fn toggle_subtask(app: &mut Tern, id: u64, n: usize) {
 /// its menu, on a lane's header the lane's menu. Whether it was on a card.
 pub(super) fn press_card(app: &mut Tern, id: u64, ev: &mut Event) -> Option<CardId> {
 	let secondary =
-		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
+		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
 	let card = card_of(app, id, ev.target);
 	if secondary {
 		if let Some(card) = card {

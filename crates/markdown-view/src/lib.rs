@@ -1300,7 +1300,9 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			.ui
 			.on(cb, EventKind::Click, move |app: &mut A, _| on_click(app, toggle));
 		self.ui.on(cb, EventKind::KeyDown, move |app: &mut A, ev| {
-			if matches!(ev.key, Some(Key::Space)) && !(ev.mods.meta || ev.mods.ctrl || ev.mods.alt) {
+			if matches!(ev.key, Some(Key::Space))
+				&& !(ev.mods.primary || ev.mods.secondary || ev.mods.alt)
+			{
 				ev.prevent();
 				ev.stop();
 				f(app, toggle);

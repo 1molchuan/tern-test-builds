@@ -25,7 +25,7 @@ struct Host;
 /// The read-only renderer's sheets, which style the editor alike.
 const KIT_SHEETS: [(&str, &str); 2] = [
 	("doc.css", include_str!("../../../../theme-geist/styles/doc.css")),
-	("markdown.css", include_str!("../../../../kit/styles/markdown.css")),
+	("markdown.css", include_str!("../../../../markdown-view/styles/markdown.css")),
 ];
 
 /// An editor in a 600 × 800 px scroller.
@@ -61,9 +61,9 @@ fn mount(src: &str) -> T {
 /// ⌘ on macOS, Ctrl elsewhere.
 fn mod_key() -> Modifiers {
 	if cfg!(target_os = "macos") {
-		Modifiers { meta: true, ..Modifiers::default() }
+		Modifiers { primary: true, ..Modifiers::default() }
 	} else {
-		Modifiers { ctrl: true, ..Modifiers::default() }
+		Modifiers { secondary: true, ..Modifiers::default() }
 	}
 }
 

@@ -395,7 +395,7 @@ fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
 		return;
 	}
 	let m = ev.mods;
-	if m.meta || m.ctrl || m.alt {
+	if m.primary || m.secondary || m.alt {
 		return;
 	}
 	let Some(row) = app.ui.closest(ev.target, ".nb-toc-row") else {

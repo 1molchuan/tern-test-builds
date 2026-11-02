@@ -491,7 +491,8 @@ fn links(ui: &mut Ui<Tern>, root: NodeId, pane: Option<u64>) {
 		app.open_url(id, &url, ev.mods);
 	});
 	ui.on(root, EventKind::PointerDown, move |app: &mut Tern, ev| {
-		if ev.button != PointerButton::Secondary && !(cfg!(target_os = "macos") && ev.mods.ctrl) {
+		let ctrl_click = cfg!(target_os = "macos") && ev.mods.secondary;
+		if ev.button != PointerButton::Secondary && !ctrl_click {
 			return;
 		}
 		let Some(url) = stencil_termview::link_at(&app.ui, ev.target) else {

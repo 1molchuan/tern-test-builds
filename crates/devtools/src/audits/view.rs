@@ -46,9 +46,9 @@ impl Panel {
 		);
 		ui.on(r.root, EventKind::KeyDown, |dt: &mut Front, ev| {
 			let cmd = if cfg!(target_os = "macos") {
-				ev.mods.meta
+				ev.mods.primary
 			} else {
-				ev.mods.ctrl
+				ev.mods.secondary
 			};
 			if cmd && ev.key == Some(Key::Enter) {
 				dt.send(Top::Audits(Request::Run));

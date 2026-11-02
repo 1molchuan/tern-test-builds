@@ -347,8 +347,8 @@ fn item_row(
 		let mods = accelerator.modifiers(Keymap::Apple);
 		let mut mask = NSEventModifierFlags::empty();
 		for (held, flag) in [
-			(mods.meta, NSEventModifierFlags::Command),
-			(mods.ctrl, NSEventModifierFlags::Control),
+			(mods.primary, NSEventModifierFlags::Command),
+			(mods.secondary, NSEventModifierFlags::Control),
 			(mods.alt, NSEventModifierFlags::Option),
 			(mods.shift, NSEventModifierFlags::Shift),
 		] {

@@ -618,16 +618,16 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	let m = ev.mods;
 	if key == Key::Escape {
 		close(app);
-	} else if ev.target != app.inbox.list || m.alt || (m.meta && key != Key::Backspace) {
+	} else if ev.target != app.inbox.list || m.alt || (m.primary && key != Key::Backspace) {
 		return;
 	} else {
 		match key {
 			Key::Down => step(app, 1),
-			Key::Char('j') if !m.ctrl => step(app, 1),
-			Key::Char('n') if m.ctrl => step(app, 1),
+			Key::Char('j') if !m.secondary => step(app, 1),
+			Key::Char('n') if m.secondary => step(app, 1),
 			Key::Up => step(app, -1),
-			Key::Char('k') if !m.ctrl => step(app, -1),
-			Key::Char('p') if m.ctrl => step(app, -1),
+			Key::Char('k') if !m.secondary => step(app, -1),
+			Key::Char('p') if m.secondary => step(app, -1),
 			Key::Home => {
 				app.inbox.sel = 0;
 				select(app);
@@ -640,7 +640,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 				let sel = app.inbox.sel;
 				jump(app, sel);
 			},
-			Key::Backspace if m.meta => clear_all(app),
+			Key::Backspace if m.primary => clear_all(app),
 			Key::Backspace | Key::Delete => {
 				if let Some(&(_, seq, _)) = app.inbox.rows.get(app.inbox.sel) {
 					dismiss(app, seq);

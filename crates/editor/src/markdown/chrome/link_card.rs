@@ -298,7 +298,7 @@ fn button<A: EditorHost>(app: &mut A, id: u64, act: Act) {
 		}
 	});
 	if let Some(Some(href)) = href {
-		app.open(id, &target_of(&href), Modifiers { meta: true, ..Modifiers::default() });
+		app.open(id, &target_of(&href), Modifiers { primary: true, ..Modifiers::default() });
 	}
 }
 

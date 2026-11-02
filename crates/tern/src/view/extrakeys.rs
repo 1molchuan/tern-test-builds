@@ -207,9 +207,9 @@ fn held_key(app: &mut Tern, ev: &mut Event) {
 		return;
 	}
 	let add = modifiers(app, Held { ctrl, alt });
-	ev.mods.ctrl |= add.ctrl;
+	ev.mods.secondary |= add.secondary;
 	ev.mods.alt |= add.alt;
-	ev.mods.meta |= add.meta;
+	ev.mods.primary |= add.primary;
 	set_held(app, Held::default());
 }
 
@@ -245,7 +245,7 @@ const fn typed_key(c: char) -> Key {
 
 /// `held` as this host's keyboard reports the keys (a PC's Ctrl is `meta`).
 fn modifiers(app: &Tern, held: Held) -> Modifiers {
-	let physical = Modifiers { ctrl: held.ctrl, alt: held.alt, ..Modifiers::default() };
+	let physical = Modifiers { secondary: held.ctrl, alt: held.alt, ..Modifiers::default() };
 	app.session.settings.keyboard().physical(physical)
 }
 

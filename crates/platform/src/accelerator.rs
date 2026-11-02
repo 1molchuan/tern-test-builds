@@ -128,17 +128,17 @@ impl Accelerator {
 		match keymap {
 			Keymap::Apple => Modifiers {
 				shift:     m.shift,
-				ctrl:      m.ctrl,
+				secondary: m.ctrl,
 				alt:       m.alt,
-				meta:      m.shortcut || m.meta,
-				right_alt: false,
+				primary:   m.shortcut || m.meta,
+				alt_right: false,
 			},
 			Keymap::Pc => Modifiers {
 				shift:     m.shift,
-				ctrl:      m.meta,
+				secondary: m.meta,
 				alt:       m.alt,
-				meta:      m.shortcut || m.ctrl,
-				right_alt: false,
+				primary:   m.shortcut || m.ctrl,
+				alt_right: false,
 			},
 		}
 	}
@@ -151,7 +151,7 @@ impl Accelerator {
 		if self.double_tapped().is_some() {
 			return false;
 		}
-		let mods = Modifiers { right_alt: false, ..mods };
+		let mods = Modifiers { alt_right: false, ..mods };
 		let same_key = match (self.key, key) {
 			(Key::Char(want), Key::Char(got)) => got.to_lowercase().eq(std::iter::once(want)),
 			(want, got) => want == got,
@@ -180,7 +180,7 @@ impl Accelerator {
 	pub(crate) fn characters(self) -> Option<char> {
 		if self.double_tapped().is_some() {
 			let m = self.modifiers(Keymap::Apple);
-			return [(m.meta, '⌘'), (m.ctrl, '⌃'), (m.alt, '⌥'), (m.shift, '⇧')]
+			return [(m.primary, '⌘'), (m.secondary, '⌃'), (m.alt, '⌥'), (m.shift, '⇧')]
 				.into_iter()
 				.find_map(|(held, glyph)| held.then_some(glyph));
 		}
@@ -388,10 +388,10 @@ mod tests {
 	fn mods(glyphs: &str) -> Modifiers {
 		Modifiers {
 			shift:     glyphs.contains('⇧'),
-			ctrl:      glyphs.contains('⌃'),
+			secondary: glyphs.contains('⌃'),
 			alt:       glyphs.contains('⌥'),
-			meta:      glyphs.contains('⌘'),
-			right_alt: false,
+			primary:   glyphs.contains('⌘'),
+			alt_right: false,
 		}
 	}
 
@@ -483,15 +483,15 @@ mod tests {
 
 	#[test]
 	fn a_modifier_after_itself_is_a_double_tap_shown_but_never_performed() {
-		let carly = parse("CmdOrCtrl+CmdOrCtrl");
-		assert_eq!(carly.double_tapped(), Some(AccelMods { shortcut: true, ..AccelMods::default() }));
-		assert_eq!(carly.to_string(), "CmdOrCtrl+CmdOrCtrl");
+		let twice = parse("CmdOrCtrl+CmdOrCtrl");
+		assert_eq!(twice.double_tapped(), Some(AccelMods { shortcut: true, ..AccelMods::default() }));
+		assert_eq!(twice.to_string(), "CmdOrCtrl+CmdOrCtrl");
 		assert_eq!(parse("shift+SHIFT").to_string(), "Shift+Shift");
 		assert_eq!(twice.label(Keymap::Apple), "⌘⌘");
 		assert_eq!(twice.label(Keymap::Pc), "Ctrl Ctrl");
 		assert_eq!(parse("Meta+Meta").label(Keymap::Pc), "Win Win");
 		// AppKit draws ⌘ then the glyph, which no key types.
-		assert_eq!(carly.characters(), Some('⌘'));
+		assert_eq!(twice.characters(), Some('⌘'));
 		assert_eq!(parse("Ctrl+Ctrl").characters(), Some('⌃'));
 		// The modifier's own key down (its flag reported before or after
 		// the change) performs nothing.

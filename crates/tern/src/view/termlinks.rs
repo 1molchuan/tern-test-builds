@@ -176,7 +176,7 @@ struct Shown {
 /// platform's shortcut key, ⌘ on Apple systems, else Ctrl (which PC hosts
 /// report as `meta`).
 const fn link_mod(mods: Modifiers) -> bool {
-	mods.meta
+	mods.primary
 }
 
 /// Mounts pane `pane`'s underline into its body and listens there.

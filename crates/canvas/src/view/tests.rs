@@ -260,9 +260,9 @@ fn command_enter_commits_and_blur_after_an_escape_commits_nothing() {
 	let text = app.text();
 	app.ui.set_input_value(text, "Saved");
 	let accel = if cfg!(any(target_os = "macos", target_os = "ios")) {
-		Modifiers { meta: true, ..Modifiers::default() }
+		Modifiers { primary: true, ..Modifiers::default() }
 	} else {
-		Modifiers { ctrl: true, ..Modifiers::default() }
+		Modifiers { secondary: true, ..Modifiers::default() }
 	};
 	app.key(Key::Enter, accel);
 	assert_eq!(app.label(), "Saved");
@@ -336,9 +336,9 @@ fn copy_and_cut_keys_hand_the_clip_to_the_host() {
 	let surface = app.view().surface();
 	app.ui.focus(surface);
 	let accel = if cfg!(any(target_os = "macos", target_os = "ios")) {
-		Modifiers { meta: true, ..Modifiers::default() }
+		Modifiers { primary: true, ..Modifiers::default() }
 	} else {
-		Modifiers { ctrl: true, ..Modifiers::default() }
+		Modifiers { secondary: true, ..Modifiers::default() }
 	};
 	app.key(Key::Char('a'), accel);
 	app.key(Key::Char('x'), accel);
@@ -403,9 +403,9 @@ fn shift_command_c_copies_as_png() {
 	let surface = app.view().surface();
 	app.ui.focus(surface);
 	let accel = if cfg!(any(target_os = "macos", target_os = "ios")) {
-		Modifiers { meta: true, ..Modifiers::default() }
+		Modifiers { primary: true, ..Modifiers::default() }
 	} else {
-		Modifiers { ctrl: true, ..Modifiers::default() }
+		Modifiers { secondary: true, ..Modifiers::default() }
 	};
 	app.key(Key::Char('a'), accel);
 	app.key(Key::Char('C'), Modifiers { shift: true, ..accel });
@@ -427,9 +427,9 @@ fn shift_command_v_lands_the_paste_it_brings_in_place() {
 	};
 	let original = x(&app);
 	let accel = if cfg!(any(target_os = "macos", target_os = "ios")) {
-		Modifiers { meta: true, shift: true, ..Modifiers::default() }
+		Modifiers { primary: true, shift: true, ..Modifiers::default() }
 	} else {
-		Modifiers { ctrl: true, shift: true, ..Modifiers::default() }
+		Modifiers { secondary: true, shift: true, ..Modifiers::default() }
 	};
 	app.key(Key::Char('V'), accel);
 	// A clipboard holding only the canvas's own clip.
@@ -539,7 +539,7 @@ fn menu_rows(app: &App) -> Vec<NodeId> {
 
 /// Chooses menu row `row` (the harness has no kit sheets to place menus).
 fn choose(app: &mut App, row: NodeId) {
-	Ui::click(app, |app| &mut app.ui, row);
+	Ui::click(app, row);
 	app.frame();
 }
 

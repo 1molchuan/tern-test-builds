@@ -1651,7 +1651,7 @@ pub fn press(app: &mut Tern, id: u64, ev: &mut Event) {
 		return;
 	}
 	let context = ev.button == PointerButton::Secondary
-		|| (ev.button == PointerButton::Primary && ev.mods.ctrl && cfg!(target_os = "macos"));
+		|| (ev.button == PointerButton::Primary && ev.mods.secondary && cfg!(target_os = "macos"));
 	if context {
 		let Some((row, change)) = diff_row_at(app, id, ev.y) else {
 			return;
@@ -1678,7 +1678,7 @@ pub fn press(app: &mut Tern, id: u64, ev: &mut Event) {
 	if !change {
 		return;
 	}
-	let (extend, toggle) = (ev.mods.shift, ev.mods.meta);
+	let (extend, toggle) = (ev.mods.shift, ev.mods.primary);
 	git::with_repo(app, id, |repo, _| repo.pick_row(row, extend, toggle));
 	if !extend && !toggle {
 		if let Some(diff) = surface_mut(app, id) {

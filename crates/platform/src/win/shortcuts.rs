@@ -134,10 +134,15 @@ fn hot_key(accelerator: Accelerator) -> Option<(HOT_KEY_MODIFIERS, VIRTUAL_KEY)>
 /// The hot-key modifiers `accelerator` holds under the PC keymap.
 fn modifiers(accelerator: Accelerator) -> HOT_KEY_MODIFIERS {
 	let held = accelerator.modifiers(Keymap::Pc);
-	[(held.meta, MOD_CONTROL), (held.ctrl, MOD_WIN), (held.alt, MOD_ALT), (held.shift, MOD_SHIFT)]
-		.into_iter()
-		.filter(|&(on, _)| on)
-		.fold(0, |mods, (_, bit)| mods | bit)
+	[
+		(held.primary, MOD_CONTROL),
+		(held.secondary, MOD_WIN),
+		(held.alt, MOD_ALT),
+		(held.shift, MOD_SHIFT),
+	]
+	.into_iter()
+	.filter(|&(on, _)| on)
+	.fold(0, |mods, (_, bit)| mods | bit)
 }
 
 /// The layout-independent virtual key of `key`: ASCII letters and digits

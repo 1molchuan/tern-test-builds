@@ -275,7 +275,7 @@ fn a_zoom_over_an_inline_model_never_scrolls_the_page() {
 	let (x, y) = (r.x + r.w / 2.0, r.y.max(0.0) + 20.0);
 	assert!(y < 300.0, "the stage shows in the scroller at {r:?}");
 	let top = app.ui.node(scroller).scroll[1];
-	let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+	let ctrl = Modifiers { secondary: true, ..Modifiers::default() };
 	let mut t = 0.0;
 	let mut wheel = |app: &mut App, dy: f32, precise: bool, phase, momentum, mods| {
 		t += 16.0;

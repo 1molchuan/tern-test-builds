@@ -447,7 +447,7 @@ fn wire_keys(app: &mut Tern, list: NodeId) {
 			let Some(key) = ev.key.clone() else {
 				return;
 			};
-			if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+			if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 				return;
 			}
 			let all = focusables(app);
@@ -1279,7 +1279,7 @@ fn wire(app: &mut Tern, el: NodeId, item: Item) {
 	app.ui
 		.on(el, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
 			if ev.button == PointerButton::Secondary
-				|| (ev.button == PointerButton::Primary && ev.mods.ctrl)
+				|| (ev.button == PointerButton::Primary && ev.mods.secondary)
 			{
 				context(app, &item, ev.x, ev.y);
 				ev.prevent();

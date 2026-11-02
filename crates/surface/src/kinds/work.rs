@@ -669,7 +669,7 @@ fn agent<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass)
 				.get(&key)
 				.and_then(|m| m.get::<Agent>())
 				.is_some_and(|s| s.collapsible);
-			if collapsible && !ev.mods.meta && !view::click_selected(ui) {
+			if collapsible && !ev.mods.primary && !view::click_selected(ui) {
 				st.toggle(ui, &key);
 			}
 		});

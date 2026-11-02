@@ -624,7 +624,8 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 			});
 			ui.on(r.root, EventKind::KeyDown, move |app: &mut Tern, ev: &mut Event| {
 				let m = ev.mods;
-				if matches!(ev.key, Some(Key::Enter | Key::Space)) && !(m.meta || m.ctrl || m.alt) {
+				let chord = m.primary || m.secondary || m.alt;
+				if matches!(ev.key, Some(Key::Enter | Key::Space)) && !chord {
 					ev.prevent();
 					ev.stop();
 					app.session.select_tab(index);
@@ -717,10 +718,10 @@ pub fn focus_list(app: &mut Tern) {
 /// handler).
 fn list_key(app: &mut Tern, ev: &mut Event) {
 	let m = ev.mods;
-	if m.alt && !(m.meta || m.ctrl || m.shift) && move_session_key(app, ev) {
+	if m.alt && !(m.primary || m.secondary || m.shift) && move_session_key(app, ev) {
 		return;
 	}
-	if m.meta || m.ctrl || m.alt {
+	if m.primary || m.secondary || m.alt {
 		return;
 	}
 	let list = app.vtabs.list;

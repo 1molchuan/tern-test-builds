@@ -762,7 +762,7 @@ fn editor_keys(app: &mut Tern, id: u64, ev: &mut Event) {
 	let Some(key) = ev.key.clone() else {
 		return;
 	};
-	if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+	if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 		return;
 	}
 	match key {
@@ -788,7 +788,7 @@ pub fn keeps(app: &Tern, press: &KeyPress) -> bool {
 		return false;
 	}
 	let m = press.mods;
-	!(m.meta || m.ctrl || m.alt)
+	!(m.primary || m.secondary || m.alt)
 		&& matches!(
 			press.key,
 			Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Enter | Key::Tab | Key::Escape
@@ -989,10 +989,10 @@ pub enum Asked {
 }
 
 /// Answers a native dialog the area of block `id` opened.
-pub fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
+fn answer(app: &mut Tern, id: u64, asked: Asked, result: DialogResult) {
 	match (asked, result) {
 		(Asked::CloseUnsaved(key), DialogResult::Message { button, .. }) => {
-			tabs::answer_unsaved(app, id, key, *button);
+			tabs::answer_unsaved(app, id, key, button);
 		},
 		(Asked::CloseRunning(key), DialogResult::Message { button: 0, .. }) => {
 			run::stop(app, id);
@@ -1002,27 +1002,26 @@ pub fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
 			run::replace(app, id, scope);
 		},
 		(Asked::Commit, DialogResult::Message { button, .. }) => {
-			run::commit_answer(app, id, *button == 0);
+			run::commit_answer(app, id, button == 0);
 		},
 		(Asked::Commit, _) => run::commit_answer(app, id, false),
 		(Asked::Reload(key), DialogResult::Message { button, .. }) => {
-			tabs::reload_answer(app, id, key, *button);
+			tabs::reload_answer(app, id, key, button);
 		},
 		(Asked::GuardFile(key), DialogResult::Message { button, .. }) => {
-			close::answer_file(app, id, key, *button);
+			close::answer_file(app, id, key, button);
 		},
 		(Asked::GuardBuffers, DialogResult::Message { button, .. }) => {
-			close::answer_buffers(app, id, *button);
+			close::answer_buffers(app, id, button);
 		},
 		(Asked::GuardRunning, DialogResult::Message { button, .. }) => {
-			close::answer_running(app, id, *button);
+			close::answer_running(app, id, button);
 		},
 		(Asked::GuardFile(_) | Asked::GuardBuffers | Asked::GuardRunning, _) => {
 			close::cancel(app, id);
 		},
 		_ => {},
 	}
-	app.render();
 }
 
 /// Asks the native `message` for block `id`'s area; its answer comes back

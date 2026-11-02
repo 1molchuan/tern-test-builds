@@ -66,7 +66,6 @@ use std::{
 
 use stencil_kit::{MenuItem, Segmented, SegmentedHandle, Select, SelectHandle};
 use stencil_notebook::{CellKind, store::Export};
-use stencil_system::{DialogId, DialogResult};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, Key, NodeId, PointerButton, ScrollBehavior, Ui, css::Length, ui,
@@ -120,8 +119,6 @@ pub struct Notebooks {
 	wake:        stencil_thread::Wake,
 	/// Decoded output and markdown images, shared by every block.
 	pub images:  output::Images,
-	/// Open dialogs and message boxes, with what they ask.
-	asks:        Vec<(DialogId, io::Ask)>,
 	/// Cells copied or cut (pasted with V), with the text the system
 	/// clipboard got for them.
 	clip:        Option<(Vec<stencil_notebook::Cell>, String)>,
@@ -1285,7 +1282,7 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 /// own menus opens the pane menu.
 fn pressed(app: &mut Tern, id: u64, ev: &mut Event) {
 	let secondary =
-		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
+		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
 	if secondary && app.ui.closest(ev.target, "input,textarea").is_none() {
 		ev.prevent();
 		ev.stop();
@@ -1515,16 +1512,6 @@ pub fn guard_close(app: &mut Tern, target: guard::Target) -> bool {
 pub fn guard_quit(app: &mut Tern) -> bool {
 	let blocks: Vec<u64> = app.stage.notebook_views_ref().map(|v| v.id).collect();
 	io::ask_close(app, &blocks, io::Then::Quit)
-}
-
-/// A native dialog answered; whether it was one of these (the outputs'
-/// Save image as… included).
-pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
-	let images = app.notebooks.images.clone();
-	if output::dialog(app, &images, id, result) {
-		return true;
-	}
-	io::dialog(app, id, result)
 }
 
 /// File menu item ids.
@@ -1980,7 +1967,7 @@ fn section_key(app: &mut Tern, id: u64, ev: &mut Event) {
 		Some(Key::Right) => true,
 		_ => return,
 	};
-	if m.meta || m.ctrl || m.alt || m.shift {
+	if m.primary || m.secondary || m.alt || m.shift {
 		return;
 	}
 	let Some(view) = app.stage.notebook(id) else {

@@ -224,7 +224,7 @@ pub(super) fn key<A: EditorHost>(
 	ui: &mut Ui<A>,
 	press: &KeyPress,
 ) -> bool {
-	let plain = !(press.mods.shift || press.mods.ctrl || press.mods.alt || press.mods.meta);
+	let plain = !(press.mods.shift || press.mods.secondary || press.mods.alt || press.mods.primary);
 	if press.key != Key::Enter || !plain {
 		return false;
 	}
@@ -354,7 +354,7 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		return;
 	};
 	ev.stop();
-	let done = press.key == Key::Enter && (press.mods.meta || press.mods.ctrl);
+	let done = press.key == Key::Enter && (press.mods.primary || press.mods.secondary);
 	let revert = press.key == Key::Escape;
 	if !done && !revert {
 		return;

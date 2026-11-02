@@ -101,7 +101,7 @@ fn text_input_goes_to_the_focused_edit_context_not_to_fields() {
 #[test]
 fn keys_reach_the_node_first_and_unprevented_ones_go_on_to_text_input() {
 	let (mut app, _, node) = editor(EDITOR);
-	let cmd = Modifiers { meta: true, ..Modifiers::default() };
+	let cmd = Modifiers { primary: true, ..Modifiers::default() };
 	assert!(!send(&mut app, key_with(Key::Char('d'), cmd), None), "unprevented: to the platform");
 	assert!(!send(&mut app, key(Key::Enter), None), "Enter is the platform's insertNewline:");
 	assert_eq!(app.keys, [Key::Char('d'), Key::Enter]);
@@ -122,7 +122,7 @@ fn plain_keys_belong_to_the_ime_while_composing() {
 	assert!(!send(&mut app, key(Key::Enter), None));
 	assert!(!send(&mut app, key(Key::Char('a')), None));
 	assert!(app.keys.is_empty(), "the IME's keys are not dispatched");
-	let cmd = Modifiers { meta: true, ..Modifiers::default() };
+	let cmd = Modifiers { primary: true, ..Modifiers::default() };
 	send(&mut app, key_with(Key::Char('s'), cmd), None);
 	assert_eq!(app.keys, [Key::Char('s')], "chords still reach the node");
 	send(&mut app, InputEvent::Command(EditCommand::MoveLeft { extend: false }), None);
@@ -215,7 +215,7 @@ fn edit_contexts_take_focus_like_text_fields() {
 	assert!(
 		app.ui
 			.node(node)
-			.state
+			.element_state
 			.contains(ElementState::FOCUS_VISIBLE),
 		"text targets always show focus"
 	);
@@ -233,7 +233,7 @@ fn edit_contexts_take_focus_like_text_fields() {
 	assert!(
 		app.ui
 			.node(node)
-			.state
+			.element_state
 			.contains(ElementState::FOCUS_VISIBLE)
 	);
 

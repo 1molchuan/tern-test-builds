@@ -75,13 +75,13 @@ pub fn parse_chord(name: &str, mac: bool) -> Result<Chord, ChordError> {
 		match m {
 			"Mod" => {
 				if mac {
-					mods.meta = true;
+					mods.primary = true;
 				} else {
-					mods.ctrl = true;
+					mods.secondary = true;
 				}
 			},
-			"Cmd" | "Meta" | "m" => mods.meta = true,
-			"Ctrl" | "Control" | "c" => mods.ctrl = true,
+			"Cmd" | "Meta" | "m" => mods.primary = true,
+			"Ctrl" | "Control" | "c" => mods.secondary = true,
 			"Alt" | "a" => mods.alt = true,
 			"Shift" | "s" => mods.shift = true,
 			_ => return Err(ChordError::Modifier(name.to_owned(), m.to_owned())),

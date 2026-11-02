@@ -117,7 +117,7 @@ impl Draw {
 		let zoom = core.camera.zoom;
 		let sample = Sample { pos: page, pressure: p.pressure, time_ms: p.time };
 		if p.mods.shift {
-			drawing.push_straight(sample, p.mods.ctrl, zoom);
+			drawing.push_straight(sample, p.mods.secondary, zoom);
 		} else {
 			drawing.push(sample, zoom);
 		}
@@ -583,7 +583,7 @@ impl Gesture for Draw {
 			let zoom = core.camera.zoom;
 			let sample = Sample { pos: input.page, pressure: p.pressure, time_ms: p.time };
 			if p.mods.shift {
-				stroke.drawing.push_straight(sample, p.mods.ctrl, zoom);
+				stroke.drawing.push_straight(sample, p.mods.secondary, zoom);
 			} else {
 				stroke.drawing.push(sample, zoom);
 			}

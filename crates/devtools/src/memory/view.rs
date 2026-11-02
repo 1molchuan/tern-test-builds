@@ -195,9 +195,9 @@ impl Panel {
 		);
 		ui.on(r.root, EventKind::KeyDown, |dt: &mut Front, ev| {
 			let cmd = if cfg!(target_os = "macos") {
-				ev.mods.meta
+				ev.mods.primary
 			} else {
-				ev.mods.ctrl
+				ev.mods.secondary
 			};
 			if cmd && matches!(ev.key, Some(stencil_ui::Key::Char('s' | 'S'))) {
 				dt.send(Top::Memory(Request::Snapshot));

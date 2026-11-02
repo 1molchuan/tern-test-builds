@@ -1285,7 +1285,7 @@ fn repaint(app: &mut Tern, id: u64, sheet: bool) {
 /// arms a drag.
 fn press(app: &mut Tern, id: u64, sheet: bool, key: &str, ev: &mut Event) {
 	let secondary =
-		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
+		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
 	if ev.button != PointerButton::Primary && !secondary {
 		return;
 	}
@@ -1300,7 +1300,7 @@ fn press(app: &mut Tern, id: u64, sheet: bool, key: &str, ev: &mut Event) {
 		} else {
 			listing.select(key);
 		}
-	} else if ev.mods.meta || (ev.mods.ctrl && !cfg!(target_os = "macos")) {
+	} else if ev.mods.primary || (ev.mods.secondary && !cfg!(target_os = "macos")) {
 		listing.toggle(key);
 	} else if ev.mods.shift {
 		listing.extend(key);
@@ -1396,7 +1396,7 @@ fn key(app: &mut Tern, id: u64, sheet: bool, ev: &mut Event) {
 	let Some(key) = ev.key.clone() else {
 		return;
 	};
-	if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+	if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 		return;
 	}
 	let shift = ev.mods.shift;
@@ -1694,7 +1694,7 @@ pub fn ask_delete(app: &mut Tern, id: u64, kind: Kind, oid: &ObjectId) {
 		_ => "",
 	};
 	let drop = format!("DROP {} {};", kind.object_kind().keyword(), oid.qualified());
-	let dialog = app.system.message_box(MessageBox {
+	let message = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(format!("Delete {} {}?", kind.code(), oid.name)),
 		message:  format!("Are you sure you want to delete the {} '{}'?", kind.code(), oid.name),
@@ -1703,8 +1703,9 @@ pub fn ask_delete(app: &mut Tern, id: u64, kind: Kind, oid: &ObjectId) {
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
-	});
-	tools::track(app, dialog, id, tools::Asked::Delete(kind, oid.clone()));
+	};
+	let oid = oid.clone();
+	tools::confirm(app, message, move |app| drop_object(app, id, kind, &oid));
 }
 
 /// Deletes `oid` (the question was answered).

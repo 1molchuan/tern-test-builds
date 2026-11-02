@@ -360,10 +360,10 @@ fn hot_key(
 	let mods = accelerator.modifiers(Keymap::Apple);
 	let mut flags = 0;
 	for (held, flag) in [
-		(mods.meta, CMD_KEY),
+		(mods.primary, CMD_KEY),
 		(mods.shift || shifted, SHIFT_KEY),
 		(mods.alt, OPTION_KEY),
-		(mods.ctrl, CONTROL_KEY),
+		(mods.secondary, CONTROL_KEY),
 	] {
 		if held {
 			flags |= flag;

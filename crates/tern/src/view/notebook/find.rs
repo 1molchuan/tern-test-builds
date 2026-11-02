@@ -681,7 +681,7 @@ fn field_key(app: &mut Tern, id: u64, ev: &mut Event, in_replace: bool) {
 	};
 	let m = ev.mods;
 	match key {
-		Key::Enter if m.alt && m.meta => {
+		Key::Enter if m.alt && m.primary => {
 			ev.prevent();
 			replace(app, id, true);
 		},
@@ -693,11 +693,11 @@ fn field_key(app: &mut Tern, id: u64, ev: &mut Event, in_replace: bool) {
 			ev.prevent();
 			step(app, id, m.shift);
 		},
-		Key::Char('g' | 'G') if m.meta => {
+		Key::Char('g' | 'G') if m.primary => {
 			ev.prevent();
 			step(app, id, m.shift);
 		},
-		Key::Char('f' | 'F') if m.meta && m.alt => {
+		Key::Char('f' | 'F') if m.primary && m.alt => {
 			ev.prevent();
 			ev.stop();
 			toggle_replace(app, id);

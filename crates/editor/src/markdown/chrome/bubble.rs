@@ -357,7 +357,7 @@ pub(super) fn key<A: EditorHost>(
 	press: &KeyPress,
 ) -> bool {
 	let m = press.mods;
-	if !ed.chrome.bubble.shown || m.meta || m.ctrl || m.shift {
+	if !ed.chrome.bubble.shown || m.primary || m.secondary || m.shift {
 		return false;
 	}
 	match press.key {
@@ -681,7 +681,7 @@ fn bar_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let Some(press) = ev.key_press() else {
 		return;
 	};
-	if press.mods.meta || press.mods.ctrl {
+	if press.mods.primary || press.mods.secondary {
 		return;
 	}
 	ev.stop();

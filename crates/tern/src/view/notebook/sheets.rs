@@ -79,7 +79,7 @@ pub fn key(app: &mut Tern, id: u64, ev: &mut Event) {
 		return;
 	}
 	let m = ev.mods;
-	if ev.key == Some(Key::Escape) && !(m.meta || m.ctrl || m.alt || m.shift) {
+	if ev.key == Some(Key::Escape) && !(m.primary || m.secondary || m.alt || m.shift) {
 		ev.prevent();
 		ev.stop();
 		app.ui.focus(scroll);
@@ -159,7 +159,7 @@ pub fn focus_row(ui: &mut Ui<Tern>, list: NodeId, row: &str, node: NodeId) {
 /// focus to another row. Whether the key was used.
 pub fn list_key(ui: &mut Ui<Tern>, list: NodeId, row: &str, ev: &mut Event) -> bool {
 	let m = ev.mods;
-	if m.meta || m.ctrl || m.alt {
+	if m.primary || m.secondary || m.alt {
 		return false;
 	}
 	let all = rows(ui, list, row);

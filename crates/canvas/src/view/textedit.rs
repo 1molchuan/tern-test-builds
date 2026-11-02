@@ -37,9 +37,9 @@ pub(super) fn wire<A: CanvasHost>(ui: &mut Ui<A>, area: NodeId, key: u64) {
 			return;
 		};
 		let commit_key = if cfg!(any(target_os = "macos", target_os = "ios")) {
-			ev.mods.meta
+			ev.mods.primary
 		} else {
-			ev.mods.ctrl
+			ev.mods.secondary
 		};
 		// A note's keys go on to its neighbours, as in tldraw.
 		let side = match ev.key {

@@ -76,8 +76,8 @@ fn type_text(s: &EditorState, text: &str) -> EditorState {
 
 #[test]
 fn parses_key_names() {
-	let meta = Modifiers { meta: true, ..Modifiers::default() };
-	let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+	let meta = Modifiers { primary: true, ..Modifiers::default() };
+	let ctrl = Modifiers { secondary: true, ..Modifiers::default() };
 	assert_eq!(parse_chord("Mod-b", true), Ok(Shortcut { key: Key::Char('b'), mods: meta }));
 	assert_eq!(parse_chord("Mod-b", false), Ok(Shortcut { key: Key::Char('b'), mods: ctrl }));
 	assert_eq!(parse_chord("Mod-B", true), parse_chord("Mod-b", true));
@@ -108,7 +108,7 @@ fn parses_key_names() {
 fn handles_key_presses_through_their_chords() {
 	let s = state(&doc_![p!["<a>ab<b>"]]);
 	let km = Keymap::new(true);
-	let meta = Modifiers { meta: true, ..Modifiers::default() };
+	let meta = Modifiers { primary: true, ..Modifiers::default() };
 	let tr = km
 		.handle(&s, &KeyPress::new(Key::Char('b'), meta), None)
 		.expect("⌘B is bound");
@@ -123,7 +123,7 @@ fn handles_key_presses_through_their_chords() {
 		pc.handle(&s, &KeyPress::new(Key::Char('b'), meta), None)
 			.is_none()
 	);
-	let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+	let ctrl = Modifiers { secondary: true, ..Modifiers::default() };
 	assert!(
 		pc.handle(&s, &KeyPress::new(Key::Char('b'), ctrl), None)
 			.is_some()

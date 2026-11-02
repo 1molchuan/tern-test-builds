@@ -313,12 +313,12 @@ mod tests {
 	fn pc_shortcut_key_is_ctrl_and_super_is_ctrl_modifier() {
 		let held = Held { ctrl: true, meta: true, ..PLAIN };
 		assert_eq!(held.modifiers(Keymap::Pc), Modifiers {
-			ctrl: true,
-			meta: true,
+			secondary: true,
+			primary: true,
 			..Modifiers::default()
 		});
 		let super_only = Held { meta: true, ..PLAIN }.modifiers(Keymap::Pc);
-		assert!(super_only.ctrl && !super_only.meta);
+		assert!(super_only.secondary && !super_only.primary);
 	}
 
 	#[test]

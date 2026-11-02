@@ -255,7 +255,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 			.is_some_and(|s| s.collapsible);
 		// A drag that selected the command (to copy it) leaves the tool as it
 		// is.
-		if collapsible && !ev.mods.meta && !view::click_selected(ui) {
+		if collapsible && !ev.mods.primary && !view::click_selected(ui) {
 			st.toggle(ui, &key);
 		}
 	});

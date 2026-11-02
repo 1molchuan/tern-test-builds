@@ -437,10 +437,10 @@ impl Event {
 			precise: false,
 			mods: Modifiers {
 				shift:     false,
-				ctrl:      false,
+				secondary: false,
 				alt:       false,
-				meta:      false,
-				right_alt: false,
+				primary:   false,
+				alt_right: false,
 			},
 			key: None,
 			physical: Physical { code: Code::Unidentified, unshifted: None },
@@ -1093,7 +1093,7 @@ type Chain = SmallVec<[NodeId; 32]>;
 /// Sets or clears `flag` on `node`, restyling it when it changed and some
 /// selector tests the flag on an element like it.
 fn set_flag(doc: &mut Document, node: NodeId, flag: ElementState, on: bool) {
-	let state = &mut doc.node_mut(node).state;
+	let state = &mut doc.node_mut(node).element_state;
 	if state.contains(flag) == on {
 		return;
 	}

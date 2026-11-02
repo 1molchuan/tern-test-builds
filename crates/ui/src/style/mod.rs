@@ -56,6 +56,7 @@ mod trace;
 
 use std::{
 	borrow::Cow,
+	cell::RefCell,
 	hash::{Hash, Hasher},
 	rc::{Rc, Weak},
 };
@@ -246,7 +247,7 @@ impl MatchSig {
 					Some((*name, hasher.finish()))
 				})
 				.collect(),
-			state:   node.state,
+			state:   node.element_state,
 		}
 	}
 
@@ -315,17 +316,29 @@ impl Default for ComputedStyle {
 }
 
 thread_local! {
-	/// Every longhand at its initial value, parsed once per thread.
-	static INITIAL: Rc<ComputedStyle> = Rc::new(ComputedStyle {
-		values: Values::from_fn(|p| p.initial().unwrap_or(Value::Keyword(Keyword::Auto))),
-		vars: Rc::default(),
-		reads_viewport: false,
-	});
+	/// Every longhand at its initial value, parsed once per thread and again
+	/// when longhands register ([`initial_style`]).
+	static INITIAL: RefCell<Rc<ComputedStyle>> = RefCell::new(initial_now());
 }
 
-/// The shared initial style.
+/// Every longhand registered so far at its initial value.
+fn initial_now() -> Rc<ComputedStyle> {
+	Rc::new(ComputedStyle {
+		values:         Values::from_fn(groups::initial_value),
+		vars:           Rc::default(),
+		reads_viewport: false,
+	})
+}
+
+/// The shared initial style, rebuilt first when longhands registered since
+/// it was built; otherwise one atomic load.
 fn initial_style() -> Rc<ComputedStyle> {
-	INITIAL.with(Rc::clone)
+	INITIAL.with_borrow_mut(|initial| {
+		if !initial.values.covers_registered() {
+			*initial = initial_now();
+		}
+		Rc::clone(initial)
+	})
 }
 
 impl ComputedStyle {
@@ -559,7 +572,7 @@ pub struct Styles {
 	/// inline style declares ([`crate::extension::owning`]), by
 	/// [`crate::ExtensionId::bit`]. Like selector dependency flags,
 	/// conservatively retained after removal.
-	pub(crate) declared: u32,
+	pub(crate) declared: u64,
 	/// Cascade slots handed out so far (UA included).
 	sheet_count: u32,
 	/// The next restyle re-matches and recomputes everything.
@@ -599,7 +612,7 @@ impl Default for Styles {
 			keyframes: FxHashMap::default(),
 			sheets: Vec::new(),
 			deps: AncestorDeps::default(),
-			explicit_inherit: vec![false; Property::all_longhands().len()].into_boxed_slice(),
+			explicit_inherit: vec![false; Property::LONGHAND_CAPACITY].into_boxed_slice(),
 			uses_position: false,
 			uses_siblings: false,
 			uses_empty: false,
@@ -649,7 +662,7 @@ impl Styles {
 	/// The element extensions owning a longhand some rule, keyframe or
 	/// inline style declares, by [`crate::ExtensionId::bit`]: only they are
 	/// asked to replace text ([`crate::ElementExtension::replace_text`]).
-	pub(crate) const fn declared_extensions(&self) -> u32 {
+	pub(crate) const fn declared_extensions(&self) -> u64 {
 		self.declared
 	}
 
@@ -1054,6 +1067,13 @@ pub(crate) fn restyle(doc: &mut Document) {
 
 fn restyle_for(doc: &mut Document, resolve: Option<NodeId>) {
 	let previous_demand = std::mem::replace(&mut doc.styles.demand_resolution, resolve.is_some());
+	// Longhands registered since the last restyle: styles computed from now
+	// on start from groups that hold them ([`groups`]).
+	let initial = initial_style();
+	if !Rc::ptr_eq(&initial, &doc.styles.initial) {
+		doc.styles.initial = initial;
+		doc.extensions.refresh_undeclared();
+	}
 	doc.styles.dirty = false;
 	let full = std::mem::take(&mut doc.styles.full);
 	let mut walk = std::mem::take(&mut doc.styles.walk);
@@ -2311,7 +2331,9 @@ fn hash_sibling(doc: &Document, c: NodeId, hasher: &mut FxHasher) {
 	let n = &doc.nodes[c];
 	c.hash(hasher);
 	n.tag().hash(hasher);
-	n.state.intersection(deps.sibling_states).hash(hasher);
+	n.element_state
+		.intersection(deps.sibling_states)
+		.hash(hasher);
 	for class in n
 		.classes
 		.iter()

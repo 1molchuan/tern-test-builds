@@ -140,7 +140,7 @@ pub fn click(app: &mut Tern, _: &mut Event) {
 fn press(app: &mut Tern, ev: &mut Event) {
 	app.tabbar.add.held = false;
 	stop_timer(app);
-	if ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl) {
+	if ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary) {
 		ev.stop();
 		open(app, false, false);
 		return;

@@ -983,7 +983,7 @@ fn commit(app: &mut Tern, index: usize) {
 /// gallery's Tab stop), ⏎ keeps the focused one. ↑ on the first row and ↓
 /// on the last go on to the page's rows around the gallery.
 fn gallery_key(app: &mut Tern, ev: &mut Event) {
-	if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+	if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 		return;
 	}
 	let Some(tile) = app.ui.focused().filter(|&n| app.ui.has_class(n, "tn-pg-t")) else {

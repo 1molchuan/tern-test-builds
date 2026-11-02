@@ -500,7 +500,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, card: bool) {
 		let in_end = end.is_some_and(|end| ui.inclusive_ancestors(ev.target).any(|n| n == end));
 		// Links and controls inside the head keep their own clicks, and a drag
 		// that selected the head's text leaves it as it is.
-		if collapsible && !in_end && !ev.mods.meta && !view::click_selected(ui) {
+		if collapsible && !in_end && !ev.mods.primary && !view::click_selected(ui) {
 			st.toggle(ui, &key);
 		}
 	});

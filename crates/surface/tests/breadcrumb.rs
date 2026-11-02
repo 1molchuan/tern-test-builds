@@ -166,7 +166,7 @@ fn a_cmd_click_on_a_linked_crumb_opens_the_link_instead() {
 		{"id": "api", "label": "API"},
 	]}})]);
 	let docs = pane.one(".bc-crumb[data-item=\"docs\"]");
-	pane.click_with(docs, Modifiers { meta: true, ..Modifiers::default() });
+	pane.click_with(docs, Modifiers { primary: true, ..Modifiers::default() });
 	pane.sync();
 	let out = pane.view.take();
 	assert!(

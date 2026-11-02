@@ -73,7 +73,7 @@ fn math_source_updates_the_atom_live_and_commits_one_edit() {
 	assert_eq!(app.text(), "Euler:\n\n$$\ny^3\n$$\n\nAfter.\n");
 	let after = app.md().editor.view().node_dom(pos).expect("drawn");
 	assert_ne!(before, after, "the formula was typeset again");
-	press(&mut app, Key::Enter, Modifiers { meta: true, ..Modifiers::default() });
+	press(&mut app, Key::Enter, Modifiers { primary: true, ..Modifiers::default() });
 	assert!(app.md().chrome.source.is_none(), "⌘⏎ closes it");
 	assert_eq!(app.text(), "Euler:\n\n$$\ny^3\n$$\n\nAfter.\n");
 	// One undo step takes both keystrokes back.

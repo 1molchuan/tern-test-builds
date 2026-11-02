@@ -65,16 +65,18 @@ impl Key {
 	pub const fn modifier(self) -> Option<Modifiers> {
 		let none = Modifiers {
 			shift:     false,
-			ctrl:      false,
+			secondary: false,
 			alt:       false,
-			meta:      false,
-			right_alt: false,
+			primary:   false,
+			alt_right: false,
 		};
 		Some(match self {
 			Self::Other(Code::ShiftLeft | Code::ShiftRight) => Modifiers { shift: true, ..none },
-			Self::Other(Code::ControlLeft | Code::ControlRight) => Modifiers { ctrl: true, ..none },
+			Self::Other(Code::ControlLeft | Code::ControlRight) => {
+				Modifiers { secondary: true, ..none }
+			},
 			Self::Other(Code::AltLeft | Code::AltRight) => Modifiers { alt: true, ..none },
-			Self::Other(Code::MetaLeft | Code::MetaRight) => Modifiers { meta: true, ..none },
+			Self::Other(Code::MetaLeft | Code::MetaRight) => Modifiers { primary: true, ..none },
 			_ => return None,
 		})
 	}
@@ -434,16 +436,18 @@ impl fmt::Display for Code {
 pub struct Modifiers {
 	/// Shift is held.
 	pub shift:     bool,
-	/// Control is held (the Windows/Super key on PC keymaps).
-	pub ctrl:      bool,
+	/// The other control key is held: ⌃ Control on Apple keyboards, the
+	/// Windows/Super key on PC keyboards.
+	pub secondary: bool,
 	/// Option (Alt) is held.
 	pub alt:       bool,
-	/// The shortcut key is held: Command on a Mac, Ctrl on PC keymaps.
-	pub meta:      bool,
+	/// The platform shortcut key is held: ⌘ Command on Apple keyboards,
+	/// Ctrl on PC keyboards.
+	pub primary:   bool,
 	/// The right Option key is among the held ones (macOS
 	/// `NX_DEVICERALTKEYMASK`), so a terminal can treat one side as Alt and
 	/// let the other type; `false` elsewhere. Shortcuts ignore it.
-	pub right_alt: bool,
+	pub alt_right: bool,
 }
 
 #[cfg(test)]

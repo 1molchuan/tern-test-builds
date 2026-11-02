@@ -2308,7 +2308,7 @@ pub fn press(app: &mut Tern, id: u64, ev: &mut Event, head: bool) {
 		return;
 	}
 	let secondary =
-		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
+		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
 	ev.stop();
 	if secondary {
 		ev.prevent();

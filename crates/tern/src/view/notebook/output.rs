@@ -465,8 +465,8 @@ impl OutputArea {
 		let dir = cx.dir.to_owned();
 		let cache = cx.images.clone();
 		ui.on(row, EventKind::PointerDown, move |app: &mut Tern, ev| {
-			let secondary =
-				ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
+			let secondary = ev.button == PointerButton::Secondary
+				|| (cfg!(target_os = "macos") && ev.mods.secondary);
 			if !secondary {
 				return;
 			}

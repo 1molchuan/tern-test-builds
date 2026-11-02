@@ -798,7 +798,7 @@ fn move_picked(app: &mut Tern, id: u64, down: bool) {
 
 /// A key on one of the lists.
 fn list_key(app: &mut Tern, id: u64, list: List, ev: &mut Event) {
-	if ev.target != ev.current || ev.mods.meta || ev.mods.ctrl {
+	if ev.target != ev.current || ev.mods.primary || ev.mods.secondary {
 		return;
 	}
 	let Some(d) = super::get::<EditIndex>(app, id) else {

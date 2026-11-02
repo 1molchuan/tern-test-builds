@@ -54,7 +54,7 @@ pub(super) fn down<A: 'static>(
 	let doc: &mut Document = ui_of(app);
 	focus::key_pressed(doc, mods.ctrl, mods.alt, mods.meta);
 	let press = KeyPress { key, mods, physical };
-	if composing(doc) && !mods.meta && !mods.ctrl {
+	if composing(doc) && !mods.primary && !mods.secondary {
 		doc.input.ime_key = Some(press);
 		return false;
 	}
@@ -80,7 +80,7 @@ fn pressed<A: 'static>(app: &mut A, ui_of: UiOf<A>, press: KeyPress) -> bool {
 	let editing = editing.filter(|&node| doc.focused() == Some(node));
 	let focused = focus::focused_field(doc);
 	let in_field = focused.is_some() || editing.is_some();
-	let plain = !mods.meta && !mods.ctrl && !mods.alt;
+	let plain = !mods.primary && !mods.secondary && !mods.alt;
 	// An editable multi-line context takes Tab as text (`insertTab:`).
 	let tab_is_text = editing.is_some_and(|node| edit::takes_tab(doc, node));
 	let button = focused_button(doc).filter(|_| plain);
@@ -97,7 +97,7 @@ fn pressed<A: 'static>(app: &mut A, ui_of: UiOf<A>, press: KeyPress) -> bool {
 		},
 		// Space activates on release; swallow the press.
 		Key::Space if button.is_some() => true,
-		Key::Char('c') if mods.meta && !in_field => select::copy(doc),
+		Key::Char('c') if mods.primary && !in_field => select::copy(doc),
 		_ => false,
 	};
 	default || (ran && !in_field)
@@ -117,7 +117,7 @@ pub(super) fn up<A: 'static>(
 	if event.is_prevented() {
 		return true;
 	}
-	let plain = !mods.meta && !mods.ctrl && !mods.alt;
+	let plain = !mods.primary && !mods.secondary && !mods.alt;
 	if key == Key::Space
 		&& plain
 		&& let Some(button) = focused_button(ui_of(app))

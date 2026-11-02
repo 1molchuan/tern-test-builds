@@ -753,12 +753,12 @@ fn key(dt: &mut Front, ev: &mut Event) {
 	};
 	let mods = ev.mods;
 	let cmd = if cfg!(target_os = "macos") {
-		mods.meta
+		mods.primary
 	} else {
-		mods.ctrl
+		mods.secondary
 	};
 	let clear = (cmd && !mods.shift && c.eq_ignore_ascii_case(&'k'))
-		|| (mods.ctrl && !mods.meta && c.eq_ignore_ascii_case(&'l'));
+		|| (mods.secondary && !mods.primary && c.eq_ignore_ascii_case(&'l'));
 	if clear {
 		ev.prevent();
 		ev.stop();
@@ -772,7 +772,7 @@ fn prompt_key(dt: &mut Front, ev: &mut Event) {
 	let mods = ev.mods;
 	let prompt = dt.panels.console.prompt;
 	let value = dt.ui.input_value(prompt).to_owned();
-	let caret = dt.ui.node(prompt).input().caret.min(value.len());
+	let caret = dt.ui.node(prompt).input().caret().min(value.len());
 	let listing = dt.panels.console.open.is_some();
 	let handled = match key {
 		Key::Enter if listing && !mods.shift => {
@@ -783,7 +783,7 @@ fn prompt_key(dt: &mut Front, ev: &mut Event) {
 			run(dt, &value);
 			true
 		},
-		Key::Tab if !mods.shift && !mods.meta && !mods.ctrl => {
+		Key::Tab if !mods.shift && !mods.primary && !mods.secondary => {
 			if listing {
 				accept(dt);
 			} else {
@@ -863,7 +863,7 @@ fn typed(dt: &mut Front) {
 	}
 	let prompt = dt.panels.console.prompt;
 	let value = dt.ui.input_value(prompt);
-	let caret = dt.ui.node(prompt).input().caret.min(value.len());
+	let caret = dt.ui.node(prompt).input().caret().min(value.len());
 	let before = value[..caret].to_owned();
 	dt.panels.console.asked = Some(before.clone());
 	dt.send(Request::Complete(before).into());
@@ -992,7 +992,7 @@ fn close_list(dt: &mut Front) {
 fn apply(dt: &mut Front, input: &str, start: usize, item: &str) {
 	let prompt = dt.panels.console.prompt;
 	let value = dt.ui.input_value(prompt).to_owned();
-	let caret = dt.ui.node(prompt).input().caret.min(value.len());
+	let caret = dt.ui.node(prompt).input().caret().min(value.len());
 	let tail = if value.starts_with(input) {
 		&value[input.len().max(caret)..]
 	} else {

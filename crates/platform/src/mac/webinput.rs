@@ -107,7 +107,7 @@ fn handled_keys(stamps: &[u64]) {
 
 /// The Edit menu command ⌘ chord `stroke` with `mods` stands for.
 fn menu_edit(stroke: &Stroke, mods: Modifiers) -> Option<WebEdit> {
-	if !mods.meta || mods.ctrl || mods.alt {
+	if !mods.primary || mods.secondary || mods.alt {
 		return None;
 	}
 	Some(match (stroke.bare.to_lowercase().as_str(), mods.shift) {
@@ -445,7 +445,7 @@ impl Player {
 					0.0
 				};
 				let secondary = kind == NSEventType::RightMouseDown
-					|| (kind == NSEventType::LeftMouseDown && mods.ctrl);
+					|| (kind == NSEventType::LeftMouseDown && mods.secondary);
 				if secondary && !self.menu.replace(true) {
 					MENU_CLICKS.with_borrow_mut(|clicks| clicks.push(address(web)));
 				}
@@ -576,9 +576,9 @@ fn flags(mods: Modifiers) -> NSEventModifierFlags {
 	let mut flags = NSEventModifierFlags::empty();
 	for (held, flag) in [
 		(mods.shift, NSEventModifierFlags::Shift),
-		(mods.ctrl, NSEventModifierFlags::Control),
+		(mods.secondary, NSEventModifierFlags::Control),
 		(mods.alt, NSEventModifierFlags::Option),
-		(mods.meta, NSEventModifierFlags::Command),
+		(mods.primary, NSEventModifierFlags::Command),
 	] {
 		if held {
 			flags |= flag;

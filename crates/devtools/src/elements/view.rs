@@ -591,9 +591,9 @@ fn tree_hover(dt: &mut Front, ev: &mut Event) {
 /// Whether `ev` is ⌘ (Ctrl off macOS).
 const fn cmd(ev: &Event) -> bool {
 	if cfg!(target_os = "macos") {
-		ev.mods.meta
+		ev.mods.primary
 	} else {
-		ev.mods.ctrl
+		ev.mods.secondary
 	}
 }
 

@@ -137,7 +137,7 @@ impl Drag {
 		let (start, aspect) = (self.start, self.aspect);
 		let mut b = drag_box(start, p, mods, aspect);
 		core.overlay.guides.clear();
-		if !mods.meta && !mods.ctrl && !self.targets.is_empty() {
+		if !mods.primary && !mods.secondary && !self.targets.is_empty() {
 			let d = p - start;
 			// Held to its proportion, only the side reaching further follows
 			// the pointer.
@@ -441,14 +441,14 @@ pub(super) mod tests {
 				.find_map(|s| (s.x < 300.0).then(|| geo(&s).0))
 				.expect("the new box")
 		};
-		let cmd = Modifiers { meta: true, ..Modifiers::default() };
+		let cmd = Modifiers { primary: true, ..Modifiers::default() };
 		for (mods, w) in [(Modifiers::default(), 200.0), (cmd, 195.0)] {
 			let mut core = core();
 			neighbour(&mut core);
 			let mut tool = GeoTool::new(Form::Rect);
 			feed(&mut tool, &mut core, 'd', &mouse(100.0, 160.0, 0.0));
 			feed(&mut tool, &mut core, 'm', &with(mods, mouse(295.0, 230.0, 10.0)));
-			assert_eq!(core.overlay.guides.is_empty(), mods.meta, "{mods:?}");
+			assert_eq!(core.overlay.guides.is_empty(), mods.primary, "{mods:?}");
 			feed(&mut tool, &mut core, 'u', &with(mods, mouse(295.0, 230.0, 20.0)));
 			assert_eq!(created(&core), Rect::new(100.0, 160.0, w, 70.0), "{mods:?}");
 			assert!(core.overlay.guides.is_empty(), "guides go with the drag");

@@ -226,7 +226,7 @@ impl Recording {
 		let Some(combo) = combo(key, mods) else {
 			return;
 		};
-		let printable = matches!(key, Key::Char(_) | Key::Space) && !mods.meta && !mods.ctrl;
+		let printable = matches!(key, Key::Char(_) | Key::Space) && !mods.primary && !mods.secondary;
 		if printable {
 			self.pending = Some((combo, at));
 		} else {
@@ -456,9 +456,12 @@ pub fn combo(key: &Key, mods: Modifiers) -> Option<String> {
 		Key::F(_) | Key::Other(_) => return None,
 	};
 	let mut out = String::new();
-	for (on, word) in
-		[(mods.meta, "Meta"), (mods.ctrl, "Control"), (mods.alt, "Alt"), (mods.shift, "Shift")]
-	{
+	for (on, word) in [
+		(mods.primary, "Meta"),
+		(mods.secondary, "Control"),
+		(mods.alt, "Alt"),
+		(mods.shift, "Shift"),
+	] {
 		if on {
 			out.push_str(word);
 			out.push('+');
@@ -472,7 +475,7 @@ pub fn combo(key: &Key, mods: Modifiers) -> Option<String> {
 fn mod_words(mods: Modifiers) -> String {
 	let mut out = String::new();
 	for (on, word) in
-		[(mods.ctrl, "ctrl"), (mods.meta, "meta"), (mods.alt, "alt"), (mods.shift, "shift")]
+		[(mods.secondary, "ctrl"), (mods.primary, "meta"), (mods.alt, "alt"), (mods.shift, "shift")]
 	{
 		if on {
 			out.push(' ');

@@ -366,7 +366,7 @@ fn mount(
 						}
 					}}
 					on:pointerdown={move |app: &mut Tern, ev: &mut Event| {
-						let secondary = ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
+						let secondary = ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
 						if secondary {
 							ev.prevent();
 							ev.stop();

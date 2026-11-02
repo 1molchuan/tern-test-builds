@@ -529,13 +529,15 @@ fn hover_state_restyles_descendants() {
 	let g = el(&mut doc, body, Tag::Div, "g");
 	let c = el(&mut doc, g, Tag::Div, "c");
 	assert_eq!(style(&mut doc, c).number(Property::Opacity), Some(1.0));
-	doc.node_mut(g).state.set(ElementState::HOVER, true);
+	doc.node_mut(g).element_state.set(ElementState::HOVER, true);
 	doc.mark_style(g);
 	assert_eq!(style(&mut doc, c).number(Property::Opacity), Some(0.5));
-	doc.node_mut(c).state.set(ElementState::HOVER, true);
+	doc.node_mut(c).element_state.set(ElementState::HOVER, true);
 	doc.mark_style(c);
 	assert_eq!(rgba(style(&mut doc, c).color(Property::Color)), [1, 2, 3, 100]);
-	doc.node_mut(g).state.set(ElementState::HOVER, false);
+	doc.node_mut(g)
+		.element_state
+		.set(ElementState::HOVER, false);
 	doc.mark_style(g);
 	assert_eq!(style(&mut doc, c).number(Property::Opacity), Some(1.0));
 }
@@ -548,10 +550,12 @@ fn hover_state_restyles_the_next_sibling() {
 	let p = el(&mut doc, row, Tag::Div, "p");
 	let x = el(&mut doc, row, Tag::Div, "x");
 	assert_eq!(style(&mut doc, x).number(Property::Opacity), Some(1.0));
-	doc.node_mut(p).state.set(ElementState::HOVER, true);
+	doc.node_mut(p).element_state.set(ElementState::HOVER, true);
 	doc.mark_style(p);
 	assert_eq!(style(&mut doc, x).number(Property::Opacity), Some(0.5));
-	doc.node_mut(p).state.set(ElementState::HOVER, false);
+	doc.node_mut(p)
+		.element_state
+		.set(ElementState::HOVER, false);
 	doc.mark_style(p);
 	assert_eq!(style(&mut doc, x).number(Property::Opacity), Some(1.0));
 }
@@ -1127,7 +1131,7 @@ fn complex_is_where_and_not_arguments_follow_their_context() {
 	let p = el(&mut doc, body, Tag::Div, "p");
 	let k = el(&mut doc, p, Tag::Span, "k");
 	assert_eq!(style(&mut doc, k).number(Property::Opacity), Some(1.0));
-	doc.node_mut(p).state.set(ElementState::HOVER, true);
+	doc.node_mut(p).element_state.set(ElementState::HOVER, true);
 	doc.mark_style(p);
 	assert_eq!(style(&mut doc, k).number(Property::Opacity), Some(0.5));
 }
@@ -1352,12 +1356,14 @@ fn ancestor_state_attribute_and_id_changes_re_match_their_subjects() {
 	fillers(&mut doc, g, 5);
 
 	let restyled = restyled_by(&mut doc, |doc| {
-		doc.node_mut(g).state.set(ElementState::HOVER, true);
+		doc.node_mut(g).element_state.set(ElementState::HOVER, true);
 		doc.mark_style(g);
 	});
 	assert_eq!(restyled, [g, c]);
 	assert_eq!(style(&mut doc, c).number(Property::Opacity), Some(0.5));
-	doc.node_mut(g).state.set(ElementState::HOVER, false);
+	doc.node_mut(g)
+		.element_state
+		.set(ElementState::HOVER, false);
 	doc.mark_style(g);
 	assert_eq!(style(&mut doc, c).number(Property::Opacity), Some(1.0));
 
@@ -1390,7 +1396,7 @@ fn a_state_on_an_is_compound_is_tested_only_on_elements_meeting_an_alternative()
 	// An element no alternative accepts is not restyled when hovered.
 	assert!(!tests(&doc, other) && !tests(&doc, x) && !tests(&doc, body));
 	let restyled = restyled_by(&mut doc, |doc| {
-		doc.node_mut(s).state.set(ElementState::HOVER, true);
+		doc.node_mut(s).element_state.set(ElementState::HOVER, true);
 		doc.mark_style(s);
 	});
 	assert_eq!(restyled, [s]);
@@ -1971,7 +1977,7 @@ fn deferred_hide_under_a_hover_change_re_matches_only_its_subjects_on_show() {
 		fillers(&mut doc, pane, 40);
 		doc.set_retention(pane, policy);
 		for n in [stage, pane] {
-			doc.node_mut(n).state.set(ElementState::HOVER, true);
+			doc.node_mut(n).element_state.set(ElementState::HOVER, true);
 			doc.mark_style(n);
 		}
 		doc.flush();
@@ -1984,10 +1990,14 @@ fn deferred_hide_under_a_hover_change_re_matches_only_its_subjects_on_show() {
 	// then its ancestor loses it while it is hidden.
 	for (doc, [stage, pane, ..]) in [(&mut eager, e), (&mut deferred, d)] {
 		doc.add_class(pane, "off");
-		doc.node_mut(pane).state.set(ElementState::HOVER, false);
+		doc.node_mut(pane)
+			.element_state
+			.set(ElementState::HOVER, false);
 		doc.mark_style(pane);
 		doc.flush();
-		doc.node_mut(stage).state.set(ElementState::HOVER, false);
+		doc.node_mut(stage)
+			.element_state
+			.set(ElementState::HOVER, false);
 		doc.mark_style(stage);
 		doc.flush();
 	}

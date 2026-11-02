@@ -570,7 +570,7 @@ mod tests {
 		click(&mut p, 20.0, 20.0, PointerButton::Primary, 1, none);
 		click(&mut p, 30.0, 70.0, PointerButton::Primary, 1, none);
 		click(&mut p, 30.0, 70.0, PointerButton::Primary, 2, none);
-		let shift = Modifiers { shift: true, meta: true, ..none };
+		let shift = Modifiers { shift: true, primary: true, ..none };
 		click(&mut p, 20.0, 20.0, PointerButton::Secondary, 1, shift);
 		// Nothing there: the point itself.
 		click(&mut p, 600.0, 500.0, PointerButton::Primary, 1, none);
@@ -600,8 +600,8 @@ mod tests {
 		press(&mut p, Key::Space, none, Some(" "));
 		press(&mut p, Key::Char('"'), shift, Some("\""));
 		press(&mut p, Key::Enter, none, None);
-		press(&mut p, Key::Char('k'), Modifiers { meta: true, ..none }, None);
-		press(&mut p, Key::Char('z'), Modifiers { meta: true, shift: true, ..none }, None);
+		press(&mut p, Key::Char('k'), Modifiers { primary: true, ..none }, None);
+		press(&mut p, Key::Char('z'), Modifiers { primary: true, shift: true, ..none }, None);
 		press(&mut p, Key::Down, Modifiers { alt: true, ..none }, None);
 		press(&mut p, Key::Char('j'), none, None);
 		p.settle();

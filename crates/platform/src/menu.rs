@@ -41,10 +41,6 @@
 //! `stencil-window` for the context menus it draws in the document on Linux,
 //! where Wayland has no native ones.
 
-use std::sync::Arc;
-
-use stencil_color::Rgba8;
-
 #[cfg(feature = "share")]
 use crate::ShareMenu;
 use crate::{Accelerator, Image, Key, Keymap, Modifiers};
@@ -205,26 +201,6 @@ pub struct RoleItem {
 	pub label:       Option<String>,
 	/// Replaces the platform shortcut.
 	pub accelerator: Option<Accelerator>,
-}
-
-/// A bitmap for menu items and tray icons.
-///
-/// Template images are masks (only alpha counts) that the host tints like
-/// text: macOS template images, the menu or taskbar text color on Windows,
-/// the menu text color on the web.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Image {
-	/// Width in pixels.
-	pub width:    u32,
-	/// Height in pixels.
-	pub height:   u32,
-	/// Pixels per point (the point size is `width / scale`).
-	pub scale:    f64,
-	/// Straight-alpha sRGB pixels, row-major from the top-left
-	/// (`width * height` of them; shared, so clones are cheap).
-	pub pixels:   Arc<[Rgba8]>,
-	/// Only alpha counts; the host tints it.
-	pub template: bool,
 }
 
 /// A tray icon (macOS status item, Windows notification-area icon).
@@ -898,7 +874,7 @@ mod tests {
 			.submenu("Open", Menu::new().item(Action::new("on", "On").keys("CmdOrCtrl+Shift+D")))
 			.role(Role::SelectAll);
 		let entries = resolve(&menu, Target::Windows, "App");
-		let cmd = Modifiers { meta: true, ..Modifiers::default() };
+		let cmd = Modifiers { primary: true, ..Modifiers::default() };
 		let find = |key, mods| find_accelerator(&entries, key, mods, Keymap::Pc).cloned();
 		assert_eq!(find(Key::Char('d'), cmd), None);
 		assert_eq!(find(Key::Char('h'), cmd), None);
@@ -917,12 +893,12 @@ mod tests {
 		let entries = resolve(&Menu::standard(), Target::Mac, "App");
 		for c in 'a'..='z' {
 			for (shift, alt) in [(false, false), (true, false), (false, true), (true, true)] {
-				let mods = Modifiers { ctrl: true, shift, alt, ..Modifiers::default() };
+				let mods = Modifiers { secondary: true, shift, alt, ..Modifiers::default() };
 				let key = Key::Char(if shift { c.to_ascii_uppercase() } else { c });
 				assert_eq!(find_accelerator(&entries, key, mods, Keymap::Apple), None, "{mods:?} {c}");
 			}
 		}
-		let cmd = Modifiers { meta: true, ..Modifiers::default() };
+		let cmd = Modifiers { primary: true, ..Modifiers::default() };
 		assert_eq!(
 			find_accelerator(&entries, Key::Char('a'), cmd, Keymap::Apple),
 			Some(&Command::Role(Role::SelectAll))

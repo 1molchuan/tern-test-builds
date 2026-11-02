@@ -565,7 +565,7 @@ pub struct Node {
 	/// Inline style (highest-priority normal declarations); `None` when empty.
 	pub inline:            Option<Box<InlineStyle>>,
 	/// Interaction state for pseudo-classes.
-	pub state:             ElementState,
+	pub element_state:     ElementState,
 	/// Pending pipeline work.
 	pub(crate) dirty:      Dirty,
 	/// Scroll offset `[left, top]` in CSS px (scroll containers only).
@@ -605,7 +605,7 @@ impl Node {
 			classes: SmallVec::new(),
 			attrs: SmallVec::new(),
 			inline: None,
-			state: ElementState::default(),
+			element_state: ElementState::default(),
 			dirty: Dirty::STYLE | Dirty::LAYOUT | Dirty::PAINT | Dirty::CONTENT,
 			scroll: [0.0; 2],
 			painter: None,

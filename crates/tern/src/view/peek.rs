@@ -816,7 +816,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	let Some(key) = ev.key.clone() else {
 		return;
 	};
-	if ev.mods.meta || ev.mods.ctrl {
+	if ev.mods.primary || ev.mods.secondary {
 		return;
 	}
 	let handled = if let Some(arrow) = arrow_of(&key, ev.mods) {
@@ -1386,7 +1386,7 @@ fn mount_card(app: &mut Tern, host: NodeId, index: usize, n: usize) -> Card {
 /// A secondary press on card `at` of the open level (a strip card or a
 /// block) selects it and opens its tab's menu, never the card.
 fn menu_press(app: &mut Tern, at: Option<usize>, ev: &mut Event) {
-	if ev.button != PointerButton::Secondary && !(cfg!(target_os = "macos") && ev.mods.ctrl) {
+	if ev.button != PointerButton::Secondary && !(cfg!(target_os = "macos") && ev.mods.secondary) {
 		return;
 	}
 	ev.prevent();
@@ -1412,7 +1412,7 @@ fn card_menu(app: &mut Tern, x: f32, y: f32) {
 /// [`Session::holds_press`] (another session's card, set to stay) only
 /// selects it; ⏎ or a double click opens it.
 fn opens(app: &mut Tern, at: usize, index: usize, ev: &mut Event) -> bool {
-	if ev.button != PointerButton::Primary || (cfg!(target_os = "macos") && ev.mods.ctrl) {
+	if ev.button != PointerButton::Primary || (cfg!(target_os = "macos") && ev.mods.secondary) {
 		return false;
 	}
 	ev.stop();

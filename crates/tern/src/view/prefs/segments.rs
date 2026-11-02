@@ -853,7 +853,7 @@ fn choose_side(app: &mut Tern, side: Side, button: NodeId) {
 
 /// The list keys (see the module docs).
 fn list_key(app: &mut Tern, ev: &mut Event) {
-	if ev.mods.meta || ev.mods.ctrl {
+	if ev.mods.primary || ev.mods.secondary {
 		return;
 	}
 	let Some(item) = app.ui.closest(ev.target, ".tn-sd-it") else {
@@ -991,7 +991,7 @@ fn focus_row(app: &mut Tern, catalog: NodeId, row: NodeId) {
 /// The catalog's keys: ↑↓ Home End move, ⏎ and Space pick, ↑ on the first
 /// goes back to the search field.
 fn catalog_key(app: &mut Tern, ev: &mut Event) {
-	if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+	if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 		return;
 	}
 	let Some(catalog) = app.prefs.segments.catalog else {

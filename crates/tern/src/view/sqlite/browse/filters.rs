@@ -204,7 +204,7 @@ fn mount_field(ui: &mut Ui<Tern>, slot: NodeId, id: u64, col: usize, name: &str)
 	ui.set_attr(handle.input, "spellcheck", "false");
 	let input = handle.input;
 	ui.on(input, EventKind::KeyDown, move |app: &mut Tern, ev: &mut Event| {
-		if ev.key == Some(Key::Tab) && !ev.mods.meta && !ev.mods.ctrl && !ev.mods.alt {
+		if ev.key == Some(Key::Tab) && !ev.mods.primary && !ev.mods.secondary && !ev.mods.alt {
 			ev.prevent();
 			ev.stop();
 			let text = app.ui.input_value(input).to_owned();
@@ -219,7 +219,7 @@ fn mount_field(ui: &mut Ui<Tern>, slot: NodeId, id: u64, col: usize, name: &str)
 	ui.on(input, EventKind::Focus, move |app: &mut Tern, _| guard_focus(app, id, input));
 	ui.on(input, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
 		let secondary =
-			ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
+			ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
 		if secondary {
 			ev.prevent();
 			ev.stop();

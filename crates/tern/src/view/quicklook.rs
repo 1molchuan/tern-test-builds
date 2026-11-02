@@ -521,7 +521,7 @@ fn key(app: &mut Tern, ev: &mut Event) {
 			close(app);
 			super::stage::focus_grid(app);
 		},
-		Some(Key::Enter) if !ev.mods.meta && !ev.mods.ctrl => go(app, ev.mods.alt),
+		Some(Key::Enter) if !ev.mods.primary && !ev.mods.secondary => go(app, ev.mods.alt),
 		_ => return,
 	}
 	ev.prevent();

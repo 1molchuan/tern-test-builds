@@ -380,7 +380,7 @@ mod tests {
 		let field = summary_field(&app);
 		app.ui.focus(field);
 		input(&mut app, InputEvent::Text(String::from("add staged file")));
-		let meta = Modifiers { meta: true, ..Modifiers::default() };
+		let meta = Modifiers { primary: true, ..Modifiers::default() };
 		input(&mut app, InputEvent::KeyDown {
 			key:      Key::Enter,
 			mods:     meta,

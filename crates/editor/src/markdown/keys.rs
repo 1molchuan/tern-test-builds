@@ -125,7 +125,7 @@ mod tests {
 
 	#[test]
 	fn the_palette_and_mode_chords_stay_the_hosts() {
-		let meta = Modifiers { meta: true, ..Modifiers::default() };
+		let meta = Modifiers { primary: true, ..Modifiers::default() };
 		assert_eq!(chord(&KeyPress::new(Key::Char('k'), meta)), None, "⌘K is the palette");
 		assert_eq!(chord(&KeyPress::new(Key::Char('e'), meta)), None, "⌘E toggles the mode");
 		assert_eq!(

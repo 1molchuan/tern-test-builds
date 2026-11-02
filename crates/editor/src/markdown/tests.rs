@@ -719,7 +719,7 @@ mod find {
 
 	/// Presses `key` with ⌘ (and ⇧).
 	fn cmd(app: &mut App, key: Key, shift: bool) {
-		let mods = Modifiers { meta: true, shift, ..Modifiers::default() };
+		let mods = Modifiers { primary: true, shift, ..Modifiers::default() };
 		app.send(InputEvent::KeyDown { key, mods, repeat: false, physical: Default::default() });
 		app.send(InputEvent::KeyUp { key, mods, physical: Default::default() });
 	}

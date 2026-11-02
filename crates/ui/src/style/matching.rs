@@ -1219,7 +1219,7 @@ impl MatchCx<'_> {
 			return false;
 		}
 		compound.pseudo.iter().all(|pseudo| match pseudo {
-			CompiledPseudo::State(state) => node.state.contains(*state),
+			CompiledPseudo::State(state) => node.element_state.contains(*state),
 			CompiledPseudo::FirstChild => is_first_child(self.doc, id),
 			CompiledPseudo::LastChild => is_last_child(self.doc, id),
 			CompiledPseudo::OnlyChild => is_first_child(self.doc, id) && is_last_child(self.doc, id),

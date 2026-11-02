@@ -595,7 +595,7 @@ impl CodeView {
 				.hit_at(ui, doc, x, y)
 				.is_some_and(|(_, row, col)| self.chip_at(doc, row, col).is_some());
 		ui.toggle_class(self.text_el, "chip", chip);
-		let link = if mods.meta && !gutter {
+		let link = if mods.primary && !gutter {
 			self.link_under(ui, doc, x, y).map(|(r, _)| r)
 		} else {
 			None
@@ -1400,7 +1400,7 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 		let in_gutter = ev.x < view.text_left(ui, &doc);
 		let secondary = ev.button == PointerButton::Secondary
 			|| (Keymap::HOST.ctrl_click_is_secondary()
-				&& ev.mods.ctrl
+				&& ev.mods.secondary
 				&& ev.button == PointerButton::Primary);
 		let then = if secondary {
 			let inside = view.sels.iter().any(|s| s.range().contains(&at));
@@ -1425,7 +1425,7 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 				diagram:   false,
 			})
 		} else if ev.button == PointerButton::Primary
-			&& ev.mods.meta
+			&& ev.mods.primary
 			&& !in_gutter
 			&& let Some((_, target)) = view.link_under(ui, &doc, ev.x, ev.y)
 		{

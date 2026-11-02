@@ -142,7 +142,7 @@ pub fn general(app: &mut Tern) {
 		|s, v| s.copy_on_select = v,
 	);
 
-	let command_click = format!("{}-click", modifier(|m| &mut m.meta));
+	let command_click = format!("{}-click", modifier(|m| &mut m.primary));
 	let sec = section(app, "Links");
 	segmented(
 		app,

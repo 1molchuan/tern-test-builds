@@ -1015,9 +1015,9 @@ fn key_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event, down: bool) {
 /// Whether `mods` hold this platform's command key alone.
 const fn accel(mods: Modifiers) -> bool {
 	if cfg!(any(target_os = "macos", target_os = "ios")) {
-		mods.meta && !mods.ctrl && !mods.alt
+		mods.primary && !mods.secondary && !mods.alt
 	} else {
-		mods.ctrl && !mods.meta && !mods.alt
+		mods.secondary && !mods.primary && !mods.alt
 	}
 }
 

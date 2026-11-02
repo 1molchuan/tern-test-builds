@@ -168,7 +168,7 @@ pub fn arm_session(app: &mut Tern, space: u64, ev: &Event) {
 /// that touches as one).
 fn start(app: &mut Tern, list: List, what: What, id: u64, space: u64, ev: &Event) {
 	if ev.button != PointerButton::Primary
-		|| (cfg!(target_os = "macos") && ev.mods.ctrl)
+		|| (cfg!(target_os = "macos") && ev.mods.secondary)
 		|| app.ui.direct(ev.pointer)
 	{
 		return;

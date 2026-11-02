@@ -712,7 +712,7 @@ fn popover_key(app: &mut Tern, ev: &mut Event) {
 		ev.stop();
 		return;
 	}
-	if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+	if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 		return;
 	}
 	let acts = app.ui.query_all(".tn-hp .tn-hp-act").unwrap_or_default();
@@ -1544,7 +1544,7 @@ fn dialog_key(app: &mut Tern, ev: &mut Event) {
 /// focus moves to another in its list and makes it the list's Tab stop;
 /// `false` for other keys.
 fn peer_key(app: &mut Tern, ev: &Event) -> bool {
-	if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+	if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 		return false;
 	}
 	let Some(list) = app.ui.parent(ev.target) else {

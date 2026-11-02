@@ -617,9 +617,9 @@ fn key(dt: &mut Front, ev: &mut Event) {
 		return;
 	};
 	let cmd = if cfg!(target_os = "macos") {
-		ev.mods.meta
+		ev.mods.primary
 	} else {
-		ev.mods.ctrl
+		ev.mods.secondary
 	};
 	let handled = match key {
 		Key::Char(c) if cmd && c.eq_ignore_ascii_case(&'e') => {

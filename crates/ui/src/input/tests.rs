@@ -82,7 +82,7 @@ fn key(key: Key, shift: bool) -> InputEvent {
 }
 
 fn state(app: &App, node: NodeId, flag: ElementState) -> bool {
-	app.ui.node(node).state.contains(flag)
+	app.ui.node(node).element_state.contains(flag)
 }
 
 #[test]
@@ -1312,7 +1312,7 @@ fn keys_go_on_to_a_focused_page_unless_prevented() {
 		});
 	let cmd = |c| InputEvent::KeyDown {
 		key:      Key::Char(c),
-		mods:     Modifiers { meta: true, ..Modifiers::default() },
+		mods:     Modifiers { primary: true, ..Modifiers::default() },
 		repeat:   false,
 		physical: Default::default(),
 	};
@@ -1347,7 +1347,7 @@ fn focus_visible_follows_blinks_keyboard_heuristic() {
 	let visible = |app: &App, n| state(app, n, ElementState::FOCUS_VISIBLE);
 	let chord = |key: Key, meta: bool, ctrl: bool| InputEvent::KeyDown {
 		key,
-		mods: Modifiers { meta, ctrl, ..Modifiers::default() },
+		mods: Modifiers { primary: meta, secondary: ctrl, ..Modifiers::default() },
 		repeat: false,
 		physical: Default::default(),
 	};

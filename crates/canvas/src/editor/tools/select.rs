@@ -777,7 +777,7 @@ impl Select {
 					}
 				}
 				let snapped = match t.frame {
-					Some(f) if !mods.meta && !mods.ctrl => {
+					Some(f) if !mods.primary && !mods.secondary => {
 						let moved = Rect { x: f.x + delta.x, y: f.y + delta.y, ..f };
 						snap::snap(moved, &t.targets, snap::THRESHOLD / zoom, axes)
 					},
@@ -819,7 +819,7 @@ impl Select {
 				core.commit(Change { ops });
 			},
 			State::Resize(r) => {
-				let snapped = if mods.meta || mods.ctrl {
+				let snapped = if mods.primary || mods.secondary {
 					Snap::default()
 				} else {
 					r.snap(page, mods, zoom)
@@ -1297,7 +1297,7 @@ impl Gesture for Select {
 			return;
 		}
 		// ⌘ or ⌃ reaches into groups: the shape itself, not its group.
-		let hit = if p.mods.meta || p.mods.ctrl {
+		let hit = if p.mods.primary || p.mods.secondary {
 			core.leaf_at(page)
 		} else {
 			core.shape_at(page)
@@ -1913,10 +1913,10 @@ mod tests {
 
 	const SHIFT: Modifiers = Modifiers {
 		shift:     true,
-		ctrl:      false,
+		secondary: false,
 		alt:       false,
-		meta:      false,
-		right_alt: false,
+		primary:   false,
+		alt_right: false,
 	};
 
 	#[test]
@@ -2084,7 +2084,7 @@ mod tests {
 		// ⌘ reaches into an unentered group at once.
 		click(&mut select, &mut core, mouse(800.0, 600.0, 1000.0));
 		assert_eq!(core.focus, None);
-		let cmd = Modifiers { meta: true, ..Modifiers::default() };
+		let cmd = Modifiers { primary: true, ..Modifiers::default() };
 		click(&mut select, &mut core, with(cmd, mouse(150.0, 150.0, 2000.0)));
 		assert_eq!((core.selection.clone(), core.focus), (vec![a], Some(g)));
 	}

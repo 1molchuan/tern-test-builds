@@ -69,7 +69,7 @@ pub fn report<A: EditorHost>(app: &mut A, id: u64, dids: Vec<Did>) {
 			},
 			Did::Refused => app.refused(id),
 			Did::Open(target, beside) => {
-				let mods = Modifiers { meta: true, alt: beside, ..Modifiers::default() };
+				let mods = Modifiers { primary: true, alt: beside, ..Modifiers::default() };
 				app.open(id, &target, mods);
 			},
 			Did::Menu(..) => {},

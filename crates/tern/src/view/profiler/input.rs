@@ -20,7 +20,7 @@ const TIP_GAP: f32 = 14.0;
 
 /// Whether `ev` is a secondary press (a ⌃-click on macOS).
 fn secondary(ev: &Event) -> bool {
-	ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl)
+	ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary)
 }
 
 /// Block `id`'s view, when it shows its graph.
@@ -257,7 +257,7 @@ pub fn graph_wheel(app: &mut Tern, id: u64, ev: &mut Event) {
 	{
 		let mut flame = view.flame.borrow_mut();
 		let (mut dx, mut dy) = (ev.delta[0], ev.delta[1]);
-		if ev.mods.meta || ev.mods.ctrl {
+		if ev.mods.primary || ev.mods.secondary {
 			flame.zoom_at(x, (f64::from(dy) * WHEEL_ZOOM).exp());
 		} else {
 			if ev.mods.shift && dx == 0.0 {
@@ -300,7 +300,7 @@ pub fn graph_key(app: &mut Tern, id: u64, ev: &mut Event) {
 		return;
 	};
 	let m = ev.mods;
-	if m.meta || m.ctrl || m.alt {
+	if m.primary || m.secondary || m.alt {
 		return;
 	}
 	let Some(view) = app.stage.profiler_mut(id) else {

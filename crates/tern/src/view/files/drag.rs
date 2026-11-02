@@ -167,7 +167,7 @@ pub fn attach(app: &mut Tern) {
 /// A primary press on row `row`: arms a drag of the selection (when the
 /// row is in it) or of the row.
 pub fn arm(app: &mut Tern, row: usize, ev: &Event) {
-	if ev.button != PointerButton::Primary || ev.mods.ctrl {
+	if ev.button != PointerButton::Primary || ev.mods.secondary {
 		return;
 	}
 	let Some(root) = app.session.files.root() else {
@@ -276,7 +276,7 @@ fn pick(want: DropOp, allowed: DragOps) -> Option<DropOp> {
 const fn forced(mods: Modifiers) -> Option<DropOp> {
 	if mods.alt {
 		Some(DropOp::Copy)
-	} else if mods.meta {
+	} else if mods.primary {
 		Some(DropOp::Move)
 	} else {
 		None

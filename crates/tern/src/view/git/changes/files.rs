@@ -496,7 +496,7 @@ fn move_cursor(app: &mut Tern, sheet: Sheet, i: usize, at: usize) {
 
 /// The focused list's keys (see the module docs).
 fn list_key(app: &mut Tern, sheet: Sheet, ev: &mut Event) {
-	if ev.target != ev.current || ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+	if ev.target != ev.current || ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 		return;
 	}
 	let Some(i) = list_at(app, sheet, ev.current) else {
@@ -872,7 +872,7 @@ fn mount_row(
 			app.ui
 				.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
 					if ev.button == PointerButton::Secondary
-						|| (ev.button == PointerButton::Primary && ev.mods.ctrl)
+						|| (ev.button == PointerButton::Primary && ev.mods.secondary)
 					{
 						if let Some(origin) = sheet.origin(app) {
 							menus::file(app, &origin, &p, scope.clone(), ev.x, ev.y);

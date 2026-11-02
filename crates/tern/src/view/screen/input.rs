@@ -62,13 +62,13 @@ const fn mods(m: Modifiers) -> Mods {
 	if m.shift {
 		bits |= Mods::SHIFT.0;
 	}
-	if m.ctrl {
+	if m.secondary {
 		bits |= Mods::CONTROL.0;
 	}
 	if m.alt {
 		bits |= Mods::ALT.0;
 	}
-	if m.meta {
+	if m.primary {
 		bits |= Mods::META.0;
 	}
 	Mods(bits)
@@ -140,7 +140,7 @@ fn locate(ui: &mut Ui<Tern>, view: &ScreenView, x: f32, y: f32) -> Option<Spot> 
 /// Whether an input method composes in `view`'s input, which then shows
 /// what it composes (the text goes to the host once committed).
 fn composing(ui: &mut Ui<Tern>, view: &ScreenView) -> bool {
-	let on = ui.node(view.input).input().preedit.is_some();
+	let on = ui.node(view.input).input().preedit().is_some();
 	ui.toggle_class(view.input, "ime", on);
 	on
 }

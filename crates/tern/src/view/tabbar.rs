@@ -527,7 +527,7 @@ pub fn tab_press(app: &mut Tern, index: usize, ev: &mut Event) {
 		return;
 	}
 	let secondary =
-		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
+		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
 	if !secondary && pick(app, index, ev.mods) {
 		return;
 	}
@@ -557,7 +557,7 @@ fn select(app: &mut Tern, index: usize) {
 /// Mac's ⌃-click opened the tab's menu on the press ([`tab_press`]) and
 /// keeps what that picked.
 fn click(app: &mut Tern, index: usize, ev: &Event) {
-	if !(cfg!(target_os = "macos") && ev.mods.ctrl) {
+	if !(cfg!(target_os = "macos") && ev.mods.secondary) {
 		if pick(app, index, ev.mods) {
 			return;
 		}
@@ -573,9 +573,9 @@ fn click(app: &mut Tern, index: usize, ev: &Event) {
 /// neither or the tab is another session's: the click selects it as usual.
 fn pick(app: &mut Tern, index: usize, mods: Modifiers) -> bool {
 	let toggle = if cfg!(target_os = "macos") {
-		mods.meta
+		mods.primary
 	} else {
-		mods.ctrl
+		mods.secondary
 	};
 	if !(mods.shift || toggle) {
 		return false;
@@ -849,7 +849,11 @@ fn sideways(app: &mut Tern, ev: &mut Event) {
 /// to the selected tab's terminal, Esc too.
 fn strip_key(app: &mut Tern, ev: &mut Event) {
 	let m = ev.mods;
-	if m.meta || m.ctrl || m.alt || !matches!(ev.key, Some(Key::Enter | Key::Space | Key::Escape)) {
+	if m.primary
+		|| m.secondary
+		|| m.alt
+		|| !matches!(ev.key, Some(Key::Enter | Key::Space | Key::Escape))
+	{
 		return;
 	}
 	// Other buttons in the strip (the session and host tabs) keep theirs.
@@ -1245,7 +1249,8 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
 			// A plain primary press selects on `on:click`, unless it drags
 			// the tab to another place.
-			if ev.button != PointerButton::Primary || (cfg!(target_os = "macos") && ev.mods.ctrl) {
+			if ev.button != PointerButton::Primary || (cfg!(target_os = "macos") && ev.mods.secondary)
+			{
 				tab_press(app, index, ev);
 			} else {
 				tabdrag::arm(app, List::Bar, id, ev);

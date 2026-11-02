@@ -642,7 +642,7 @@ pub(crate) fn detach(state: &mut State, cx: &mut Cx<'_>) {
 	let doc = cx.target.document();
 	for (node, flags) in state.forced.drain(..) {
 		if doc.contains(node) {
-			doc.node_mut(node).state.set(flags, false);
+			doc.node_mut(node).element_state.set(flags, false);
 			doc.mark_style(node);
 		}
 	}
@@ -694,7 +694,7 @@ fn force(state: &mut State, cx: &mut Cx<'_>, node: NodeId, flag: ElementState, o
 		None if on => state.forced.push((node, flags)),
 		None => {},
 	}
-	doc.node_mut(node).state.set(flag, on);
+	doc.node_mut(node).element_state.set(flag, on);
 	doc.mark_style(node);
 }
 
@@ -703,8 +703,8 @@ fn force(state: &mut State, cx: &mut Cx<'_>, node: NodeId, flag: ElementState, o
 fn reapply_forced(state: &mut State, doc: &mut Document) {
 	state.forced.retain(|(n, _)| doc.contains(*n));
 	for &(node, flags) in &state.forced {
-		if !doc.node(node).state.contains(flags) {
-			doc.node_mut(node).state.set(flags, true);
+		if !doc.node(node).element_state.contains(flags) {
+			doc.node_mut(node).element_state.set(flags, true);
 			doc.mark_style(node);
 		}
 	}
@@ -1559,7 +1559,7 @@ fn properties(doc: &Document, node: NodeId) -> Vec<Section> {
 	}
 	let mut flags = Vec::new();
 	for (flag, name) in STATES {
-		if n.state.contains(*flag) {
+		if n.element_state.contains(*flag) {
 			flags.push(*name);
 		}
 	}
@@ -1575,7 +1575,7 @@ fn properties(doc: &Document, node: NodeId) -> Vec<Section> {
 		row("focused", (doc.focused() == Some(node)).to_string()),
 	];
 	if n.tag().is_some_and(stencil_ui::Tag::is_text_field) {
-		st.push(row("value", n.input().value.clone()));
+		st.push(row("value", n.input().value().to_owned()));
 	}
 	out.push(Section { title: "State", rows: st });
 	let l = n.layout();

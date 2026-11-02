@@ -232,7 +232,7 @@ fn set_hotkey(app: &mut Tern, _: &(), presses: &[KeyPress]) -> Result<(), String
 		return Err(String::from("The hotkey needs a key, not a modifier alone"));
 	}
 	let m = chord.mods;
-	if !(m.ctrl || m.alt || m.meta) {
+	if !(m.secondary || m.alt || m.primary) {
 		return Err(String::from("Hold ⌃, ⌥ or ⌘ (Ctrl, Alt or Win) with the key"));
 	}
 	app.session.settings.global_hotkey = keymap::spelled(std::slice::from_ref(&chord));
@@ -526,7 +526,7 @@ fn add(app: &mut Tern, row: &Rc<Row>, presses: &[KeyPress]) -> Result<(), String
 /// and ⎋ need a modifier; other keys (arrows, F-keys, …) bind bare.
 fn bindable(shortcut: &Shortcut) -> Result<(), String> {
 	let m = shortcut.mods;
-	let chord = m.ctrl || m.alt || m.meta;
+	let chord = m.secondary || m.alt || m.primary;
 	let ok = match shortcut.key {
 		Key::Char(_) | Key::Space => chord,
 		Key::Enter | Key::Tab | Key::Backspace | Key::Delete | Key::Escape => chord || m.shift,
@@ -543,9 +543,9 @@ fn bindable(shortcut: &Shortcut) -> Result<(), String> {
 		};
 		Err(format!(
 			"Add {}, {} or {}: programs need {}",
-			held(|m| &mut m.ctrl),
+			held(|m| &mut m.secondary),
 			held(|m| &mut m.alt),
-			held(|m| &mut m.meta),
+			held(|m| &mut m.primary),
 			keymap::label(&caps)
 		))
 	}
@@ -867,7 +867,7 @@ mod tests {
 
 	#[test]
 	fn tabs_bind_by_the_digit_rows_position_where_the_key_is_known() {
-		let cmd = Modifiers { meta: true, ..Modifiers::default() };
+		let cmd = Modifiers { primary: true, ..Modifiers::default() };
 		// AZERTY: the key types `&` alone, its position is digit 1.
 		let azerty = KeyPress {
 			key:      Key::Char('&'),

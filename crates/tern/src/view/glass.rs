@@ -297,7 +297,7 @@ fn keydown(app: &mut Tern, ev: &mut Event, knob: Knob) {
 	let Some(key) = ev.key.clone() else {
 		return;
 	};
-	if ev.mods.meta || ev.mods.ctrl {
+	if ev.mods.primary || ev.mods.secondary {
 		return;
 	}
 	let step = if ev.mods.alt && !knob.binary() {

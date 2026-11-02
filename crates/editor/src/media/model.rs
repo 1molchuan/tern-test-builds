@@ -2007,7 +2007,7 @@ fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		return;
 	}
 	let mods = press.mods;
-	if mods.meta || mods.ctrl || mods.alt {
+	if mods.primary || mods.secondary || mods.alt {
 		return;
 	}
 	let handled = match press.latin_key() {

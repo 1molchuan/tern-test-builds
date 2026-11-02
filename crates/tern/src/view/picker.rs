@@ -1464,7 +1464,7 @@ fn mount_row(app: &mut Tern, list: NodeId, row: &Row, on: bool) -> NodeId {
 	});
 	ui.on(root, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
 		if let Some(i) = app.picker.rows.iter().position(|&r| r == root) {
-			choose(app, i, ev.mods.meta);
+			choose(app, i, ev.mods.primary);
 		}
 	});
 	root
@@ -1660,7 +1660,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		Some(Key::Char('n')) if super::palette::ctrl_key(ev) => step(app, 1),
 		Some(Key::Up) => step(app, -1),
 		Some(Key::Char('p')) if super::palette::ctrl_key(ev) => step(app, -1),
-		Some(Key::Enter) => choose_selected(app, ev.mods.meta),
+		Some(Key::Enter) => choose_selected(app, ev.mods.primary),
 		Some(Key::Escape) => cancel(app),
 		Some(Key::Char('/') | Key::Tab) if browsing => {
 			descend(app);

@@ -1233,7 +1233,7 @@ fn wheel<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
 	if ev.phase == ScrollPhase::Began || (ev.phase == ScrollPhase::None && !coasting) {
 		st.claim = None;
 	}
-	let chord = ev.mods.meta || ev.mods.ctrl;
+	let chord = ev.mods.primary || ev.mods.secondary;
 	let claim = match (st.claim, st.wheel, chord, ev.precise) {
 		(Some(claim), ..) => claim,
 		(None, _, true, _) | (None, Wheel::Capture, false, false) => Claim::Zoom,
@@ -1286,7 +1286,7 @@ fn key<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
 		return;
 	};
 	let mods = press.mods;
-	if mods.meta || mods.ctrl || mods.alt {
+	if mods.primary || mods.secondary || mods.alt {
 		return;
 	}
 	let mut st = state.borrow_mut();

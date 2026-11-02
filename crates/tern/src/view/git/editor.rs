@@ -710,8 +710,8 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: MenuContext) {
 pub fn keeps(app: &Tern, press: &KeyPress) -> bool {
 	let KeyPress { key, mods, .. } = press;
 	mods.alt
-		&& !mods.meta
-		&& !mods.ctrl
+		&& !mods.primary
+		&& !mods.secondary
 		&& matches!(key, Key::Up | Key::Down)
 		&& app.stage.gits().any(|(_, v)| {
 			v.editor.shows

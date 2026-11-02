@@ -2932,7 +2932,7 @@ fn send_action<A: HasUi>(
 		ev["checked"] = json!(checked);
 	}
 	let names: Vec<&str> =
-		[(mods.shift, "shift"), (mods.ctrl, "ctrl"), (mods.alt, "alt"), (mods.meta, "meta")]
+		[(mods.shift, "shift"), (mods.secondary, "ctrl"), (mods.alt, "alt"), (mods.primary, "meta")]
 			.into_iter()
 			.filter_map(|(on, name)| on.then_some(name))
 			.collect();
@@ -4698,7 +4698,7 @@ impl State {
 	/// selection; a node's `href` (a tool card's) keeps to ⌘, since a plain
 	/// click there folds or runs its action.
 	pub fn link_click<A: 'static>(&self, ui: &Ui<A>, ev: &Event) -> Option<String> {
-		if ev.mods.meta {
+		if ev.mods.primary {
 			return stencil_termview::link_at(ui, ev.target);
 		}
 		// A citation (its chip, pill or cited run, a sources row) opens on a
@@ -4721,7 +4721,7 @@ impl State {
 	/// Whether a click with `mods` opens a link where one is (a mini
 	/// terminal's URLs): ⌘, or no ⇧ under [`Env::plain_links`].
 	pub const fn link_mods(&self, mods: Modifiers) -> bool {
-		mods.meta || (self.plain_links && !mods.shift)
+		mods.primary || (self.plain_links && !mods.shift)
 	}
 }
 

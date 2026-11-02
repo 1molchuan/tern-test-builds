@@ -279,7 +279,7 @@ impl<A: HasUi> Component<A> for Split<A> {
 		});
 		let cb = on_resize;
 		ui.on(grip, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
-			if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+			if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 				return;
 			}
 			let step = if ev.mods.shift { 0.1 } else { 0.02 };

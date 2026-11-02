@@ -534,7 +534,7 @@ fn browser_clipboard_key(command: &Command, key: Key, mods: Modifiers) -> bool {
 		_ => return false,
 	};
 	matches!(key, Key::Char(ch) if ch.eq_ignore_ascii_case(&letter))
-		&& mods == Modifiers { meta: true, ..Modifiers::default() }
+		&& mods == Modifiers { primary: true, ..Modifiers::default() }
 }
 
 /// Key-up: [`Event::Key`] with `down: false`.

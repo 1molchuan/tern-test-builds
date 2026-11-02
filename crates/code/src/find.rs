@@ -702,7 +702,7 @@ fn field_key<A: CodeHost, T: FindTarget<A>>(
 	};
 	let m = ev.mods;
 	match key {
-		Key::Enter if m.alt && m.meta => {
+		Key::Enter if m.alt && m.primary => {
 			ev.prevent();
 			target.replace(app, id, true);
 		},
@@ -718,11 +718,11 @@ fn field_key<A: CodeHost, T: FindTarget<A>>(
 				target.step(app, id, m.shift);
 			}
 		},
-		Key::Char('g') if m.meta => {
+		Key::Char('g') if m.primary => {
 			ev.prevent();
 			target.step(app, id, m.shift);
 		},
-		Key::Char('f') if m.meta && m.alt => {
+		Key::Char('f') if m.primary && m.alt => {
 			ev.prevent();
 			target.open_replace(app, id);
 		},

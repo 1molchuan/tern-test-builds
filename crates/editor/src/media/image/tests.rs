@@ -212,24 +212,24 @@ fn gif(w: u16, h: u16, frames: usize, delay_cs: u16) -> Vec<u8> {
 
 const META: Modifiers = Modifiers {
 	shift:     false,
-	ctrl:      false,
+	secondary: false,
 	alt:       false,
-	meta:      true,
-	right_alt: false,
+	primary:   true,
+	alt_right: false,
 };
 const SHIFT_META: Modifiers = Modifiers {
 	shift:     true,
-	ctrl:      false,
+	secondary: false,
 	alt:       false,
-	meta:      true,
-	right_alt: false,
+	primary:   true,
+	alt_right: false,
 };
 const NONE: Modifiers = Modifiers {
 	shift:     false,
-	ctrl:      false,
+	secondary: false,
 	alt:       false,
-	meta:      false,
-	right_alt: false,
+	primary:   false,
+	alt_right: false,
 };
 
 #[test]
@@ -525,7 +525,6 @@ fn an_external_file_loads_scoped_and_falls_back_to_the_card() {
 	// web view gone.
 	stencil_webview::deliver(
 		&mut app,
-		|a| &mut a.ui,
 		page,
 		WebEvent::Failed(String::from("web views are not supported")),
 	);
@@ -551,7 +550,7 @@ fn a_click_into_the_external_page_activates_the_block() {
 	// The native view keeps the press from the document: its focus is all
 	// the block hears.
 	let focus = |app: &mut App, on| {
-		stencil_webview::deliver(app, |a| &mut a.ui, page, WebEvent::Focus(on));
+		stencil_webview::deliver(app, page, WebEvent::Focus(on));
 	};
 	focus(&mut app, false);
 	assert_eq!(app.active, 0);

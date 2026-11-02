@@ -331,7 +331,7 @@ impl<A: HasUi, T: Clone + PartialEq + 'static> Component<A> for Select<A, T> {
 		ui.add_class(v, "v");
 		let text = ui.append_text(v, "");
 		ui.append(root, v);
-		super::decorative_icon(ui, Icon::Chev, root);
+		super::decorative_glyph(ui, |g| g.chev, root);
 		ui.append(parent, root);
 		ui.set_state(root, SelectState {
 			icon,
@@ -372,7 +372,7 @@ impl<A: HasUi, T: Clone + PartialEq + 'static> Component<A> for Select<A, T> {
 			}
 		});
 		ui.on(root, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
-			if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+			if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 				return;
 			}
 			match ev.key {
@@ -723,7 +723,7 @@ impl<A: HasUi> Component<A> for Combo<A> {
 		ui.add_class(drop, "fld-drop");
 		ui.set_attr(drop, "aria-label", "Show suggestions");
 		ui.set_attr(drop, "tabindex", "-1");
-		super::decorative_icon(ui, Icon::Chev, drop);
+		super::decorative_glyph(ui, |g| g.chev, drop);
 		ui.append(root, drop);
 		ui.set_state(root, ComboState {
 			field,
@@ -766,7 +766,7 @@ impl<A: HasUi> Component<A> for Combo<A> {
 			}
 		});
 		ui.on(field.input, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
-			if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+			if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 				return;
 			}
 			let ui = app.ui();
@@ -836,7 +836,7 @@ mod tests {
 
 	fn app() -> App {
 		let mut app = App { ui: Ui::new(), got: Rc::default() };
-		crate::install(&mut app.ui, &crate::testing::GEIST);
+		crate::install(&mut app.ui, &[&crate::testing::GEIST]);
 		app.ui.set_viewport(800.0, 600.0, 1.0);
 		app
 	}

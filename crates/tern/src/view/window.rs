@@ -27,7 +27,7 @@ use stencil_window::{Doc, GpuPolicy, Menus, RenderOptions};
 use super::{
 	Tern,
 	commands::Command,
-	fps, palette, peek, stage, tabbar,
+	palette, peek, stage, tabbar,
 	windows::Quit,
 	woken::{Source, Sources, Woken},
 };
@@ -351,11 +351,11 @@ fn with_keys(item: Action, command: Command) -> Action {
 const fn double_tap(flag: Modifiers) -> Option<Accelerator> {
 	let pc = Keyboard::HOST.is_pc();
 	Accelerator::double_tap(AccelMods {
-		shortcut: flag.meta,
-		ctrl:     flag.ctrl && !pc,
+		shortcut: flag.primary,
+		ctrl:     flag.secondary && !pc,
 		alt:      flag.alt,
 		shift:    flag.shift,
-		meta:     flag.ctrl && pc,
+		meta:     flag.secondary && pc,
 	})
 }
 
@@ -1219,7 +1219,7 @@ mod tests {
 			.session
 			.settings
 			.keyboard()
-			.physical(Modifiers { ctrl: true, ..Modifiers::default() });
+			.physical(Modifiers { secondary: true, ..Modifiers::default() });
 		for c in ['a', 'e', 'k', 'u', 'w', 'b'] {
 			let (code, unshifted) = Key::Char(c).us_physical();
 			let down = InputEvent::KeyDown {

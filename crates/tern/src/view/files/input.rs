@@ -148,7 +148,7 @@ fn press(app: &mut Tern, ev: &mut Event) {
 		return;
 	};
 	let secondary =
-		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
+		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
 	if secondary {
 		ev.stop();
 		ev.prevent();
@@ -186,7 +186,7 @@ fn press(app: &mut Tern, ev: &mut Event) {
 		focus_rows(app);
 		return;
 	}
-	if m.meta {
+	if m.primary {
 		if let Some(root) = app.session.files.root_mut() {
 			root.shown_mut().2.toggle(i);
 		}
@@ -239,9 +239,9 @@ fn segment_click(app: &mut Tern, i: usize, k: u16) {
 fn click(app: &mut Tern, ev: &mut Event) {
 	if ev.button != PointerButton::Primary
 		|| ev.clicks > 1
-		|| ev.mods.meta
+		|| ev.mods.primary
 		|| ev.mods.shift
-		|| ev.mods.ctrl
+		|| ev.mods.secondary
 	{
 		return;
 	}
@@ -466,7 +466,7 @@ fn filter_key(app: &mut Tern, ev: &mut Event) {
 			ev.prevent();
 			ev.stop();
 			if let Some(i) = cursor(app) {
-				let how = if ev.mods.meta {
+				let how = if ev.mods.primary {
 					Where::Beside
 				} else {
 					Where::Default
@@ -549,7 +549,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 fn tree_key(app: &mut Tern, key: &Key, m: Modifiers, now: f64) -> bool {
 	let n = len(app);
 	let cur = cursor(app);
-	let (cmd, shift, alt, ctrl) = (m.meta, m.shift, m.alt, m.ctrl);
+	let (cmd, shift, alt, ctrl) = (m.primary, m.shift, m.alt, m.secondary);
 	let step = |app: &mut Tern, to: usize, extend: bool| {
 		if let Some(root) = app.session.files.root_mut() {
 			let sel = root.shown_mut().2;

@@ -1229,7 +1229,7 @@ fn field_key<A: BrowserHost>(app: &mut A, id: u64, ev: &mut Event) {
 		return;
 	};
 	let listed = !view.predicted.is_empty();
-	let plain = !(ev.mods.meta || ev.mods.ctrl || ev.mods.alt);
+	let plain = !(ev.mods.primary || ev.mods.secondary || ev.mods.alt);
 	match ev.key {
 		Some(Key::Down) if listed && plain => view.step(ui, true),
 		Some(Key::Up) if listed && plain => view.step(ui, false),

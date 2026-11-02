@@ -4000,7 +4000,7 @@ fn secondary(ev: &Event) -> bool {
 	ev.button == PointerButton::Secondary
 		|| (Keymap::HOST.ctrl_click_is_secondary()
 			&& ev.button == PointerButton::Primary
-			&& ev.mods.ctrl)
+			&& ev.mods.secondary)
 }
 
 /// [`pointerdown`] on a borrowed grid; `plain`: [`TermHost::plain_links`].
@@ -4018,7 +4018,7 @@ fn grid_press<A: 'static>(
 	};
 	let primary = ev.button == PointerButton::Primary;
 	// The platform's shortcut key: ⌘, or Ctrl on PCs (reported as `meta`).
-	if ev.mods.meta
+	if ev.mods.primary
 		&& primary
 		&& let Some(url) = term.screen().url_at(at.0, at.1)
 	{
@@ -4212,7 +4212,7 @@ fn url_hover<A: 'static>(
 	plain: bool,
 ) {
 	let screen = term.screen();
-	let opens = ev.mods.meta || (plain && !ev.mods.shift && !screen.mouse_reporting());
+	let opens = ev.mods.primary || (plain && !ev.mods.shift && !screen.mouse_reporting());
 	// A marker of long output clicks without ⌘.
 	let marks = !ev.mods.shift && !screen.mouse_reporting();
 	let on = (opens || marks)

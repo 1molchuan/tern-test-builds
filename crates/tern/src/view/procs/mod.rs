@@ -701,16 +701,17 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 pub fn fit(app: &mut Tern) {
 	let z = super::zoom::factor(app);
 	let Tern { ui, stage, .. } = app;
-	for view in stage.procs_views() {
-		// In the sheet's px (`.tn-procs` carries the font size's zoom).
-		let width = ui.box_size(view.root).w / z;
-		if width <= 0.0 || (width - view.width).abs() < 1.0 {
-			continue;
-		}
-		view.width = width;
-		ui.toggle_class(view.root, "narrow", width < NARROW);
-		ui.toggle_class(view.root, "tiny", width < TINY);
+	let Some(view) = stage.procs_views().find(|v| v.root == root) else {
+		return;
+	};
+	// In the sheet's px (`.tn-procs` carries the font size's zoom).
+	let width = size.w / z;
+	if width <= 0.0 || (width - view.width).abs() < 1.0 {
+		return;
 	}
+	view.width = width;
+	ui.toggle_class(view.root, "narrow", width < NARROW);
+	ui.toggle_class(view.root, "tiny", width < TINY);
 }
 
 /// Opens a task-manager block beside the focused pane; its table takes the
@@ -1274,7 +1275,7 @@ fn press(app: &mut Tern, id: u64, ev: &mut Event) {
 		return;
 	};
 	let secondary =
-		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
+		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
 	if secondary {
 		ev.prevent();
 		ev.stop();
@@ -1301,7 +1302,7 @@ fn press(app: &mut Tern, id: u64, ev: &mut Event) {
 	let Some((view, snap)) = view_of(app, id) else {
 		return;
 	};
-	if ev.mods.meta || (ev.mods.ctrl && !cfg!(target_os = "macos")) {
+	if ev.mods.primary || (ev.mods.secondary && !cfg!(target_os = "macos")) {
 		view.toggle(pid);
 	} else if ev.mods.shift {
 		view.extend(&snap, pid);
@@ -1363,8 +1364,8 @@ fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
 	let at = view.cursor.and_then(|pid| view.row_of(&snap, pid));
 	let target = |to: usize| to.min(len.saturating_sub(1));
 	let goto = match key {
-		Key::Up if !m.meta => Some(at.map_or_default(|a| a.saturating_sub(1))),
-		Key::Down if !m.meta => Some(at.map_or_default(|a| target(a + 1))),
+		Key::Up if !m.primary => Some(at.map_or_default(|a| a.saturating_sub(1))),
+		Key::Down if !m.primary => Some(at.map_or_default(|a| target(a + 1))),
 		Key::Home => Some(0),
 		Key::End => Some(target(usize::MAX)),
 		Key::PageUp => Some(at.map_or_default(|a| a.saturating_sub(page))),
@@ -1386,7 +1387,7 @@ fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
 	}
 	let current = at.map(|a| view.rows[a]);
 	match key {
-		Key::Left | Key::Right if !m.meta && !m.alt => {
+		Key::Left | Key::Right if !m.primary && !m.alt => {
 			let Some(r) = current else { return };
 			let pid = snap.procs[r.at].pid;
 			let shut = view.shut.contains(&pid);
@@ -1413,7 +1414,7 @@ fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
 		Key::Backspace | Key::Delete if !view.selected.is_empty() => {
 			ev.prevent();
 			ev.stop();
-			ask_quit(app, id, m.meta);
+			ask_quit(app, id, m.primary);
 		},
 		Key::Escape if !view.selected.is_empty() => {
 			ev.prevent();
@@ -1423,12 +1424,12 @@ fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
 			view.edits += 1;
 			resync(app, id);
 		},
-		Key::Char('/') if !m.meta && !m.ctrl => {
+		Key::Char('/') if !m.primary && !m.secondary => {
 			ev.prevent();
 			ev.stop();
 			focus_filter(app);
 		},
-		Key::Char(ch) if !m.meta && !m.ctrl && !m.alt && !ch.is_control() && ch != ' ' => {
+		Key::Char(ch) if !m.primary && !m.secondary && !m.alt && !ch.is_control() && ch != ' ' => {
 			ev.prevent();
 			ev.stop();
 			// Typing filters: the pill pops up with the letter, keys go on there.

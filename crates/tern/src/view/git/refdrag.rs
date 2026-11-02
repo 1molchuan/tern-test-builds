@@ -86,7 +86,7 @@ pub fn attach(app: &mut Tern, origin: &Origin, node: NodeId, target: &RefTarget)
 	let source = target.clone();
 	let origin = origin.clone();
 	ui.on(node, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-		if ev.button == PointerButton::Primary && !ev.mods.ctrl {
+		if ev.button == PointerButton::Primary && !ev.mods.secondary {
 			cancel(app);
 			app.git.drag = Some(RefDrag {
 				origin: origin.clone(),

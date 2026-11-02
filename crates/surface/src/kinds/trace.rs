@@ -479,7 +479,7 @@ fn place<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 fn on_toggle<A: HasUi>(cx: &mut Cx<'_, A>, target: NodeId, id: &str, item: Option<String>) {
 	let id = id.to_owned();
 	cx.on(target, EventKind::Click, move |st: &mut State, ui, ev| {
-		if ev.mods.meta || view::click_selected(ui) {
+		if ev.mods.primary || view::click_selected(ui) {
 			return;
 		}
 		flip(st, ui, &id, item.as_deref());

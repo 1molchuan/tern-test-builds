@@ -453,9 +453,9 @@ fn mods(value: &Json) -> Result<Modifiers, String> {
 	for name in names {
 		match name.as_str().ok_or("input: `mods` holds strings")? {
 			"shift" => mods.shift = true,
-			"ctrl" | "control" => mods.ctrl = true,
+			"ctrl" | "control" => mods.secondary = true,
 			"alt" | "option" => mods.alt = true,
-			"meta" | "cmd" | "command" => mods.meta = true,
+			"meta" | "cmd" | "command" => mods.primary = true,
 			other => {
 				return Err(format!("input: unknown modifier {other:?} (shift, ctrl, alt, meta)"));
 			},
@@ -569,7 +569,7 @@ mod tests {
 			panic!("a mouse step")
 		};
 		assert_eq!(
-			(*clicks, *button, mods.shift, mods.meta, mods.ctrl),
+			(*clicks, *button, mods.shift, mods.primary, mods.secondary),
 			(1, PointerButton::Primary, true, true, false)
 		);
 		assert!(parse_call(&json!({ "op": "eval" })).is_err(), "eval needs a function");

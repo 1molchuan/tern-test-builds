@@ -1860,7 +1860,7 @@ fn chord(edit: WebEdit) -> VecDeque<WebInput> {
 		WebEdit::Undo => "z",
 		WebEdit::Redo => "y",
 	};
-	let mods = Modifiers { ctrl: true, ..Modifiers::default() };
+	let mods = Modifiers { secondary: true, ..Modifiers::default() };
 	VecDeque::from([true, false].map(|down| WebInput::Key {
 		down,
 		key: key.to_owned(),
@@ -1873,8 +1873,8 @@ fn chord(edit: WebEdit) -> VecDeque<WebInput> {
 /// `DevTools`' modifier bits: Alt 1, Ctrl 2, Meta (⌘) 4, Shift 8.
 const fn modifiers(mods: Modifiers) -> u32 {
 	(mods.alt as u32)
-		| ((mods.ctrl as u32) << 1)
-		| ((mods.meta as u32) << 2)
+		| ((mods.secondary as u32) << 1)
+		| ((mods.primary as u32) << 2)
 		| ((mods.shift as u32) << 3)
 }
 
@@ -1918,7 +1918,7 @@ fn key_event(
 			} else {
 				(key.chars().count() == 1).then(|| key.to_owned())
 			};
-			typed.filter(|_| !(mods.ctrl || mods.alt || mods.meta))
+			typed.filter(|_| !(mods.secondary || mods.alt || mods.primary))
 		})
 	} else {
 		None
@@ -2046,7 +2046,7 @@ mod tests {
 		assert_eq!(enter["text"].as_str(), Some("\r"), "Enter types a return, which submits");
 		let left = key_event(true, "ArrowLeft", None, None, none);
 		assert_eq!((left["type"].as_str(), left["location"].as_u64()), (Some("rawKeyDown"), Some(0)));
-		let ctrl = Modifiers { ctrl: true, ..none };
+		let ctrl = Modifiers { secondary: true, ..none };
 		let select = key_event(true, "a", None, None, ctrl);
 		assert_eq!(select["type"].as_str(), Some("rawKeyDown"), "a chord types nothing");
 		assert_eq!(select["modifiers"].as_u64(), Some(2));

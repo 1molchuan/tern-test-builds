@@ -100,7 +100,7 @@ impl Keyboard {
 	/// turns physical modifiers back into reported ones.
 	pub const fn physical(self, mods: Modifiers) -> Modifiers {
 		if self.is_pc() {
-			Modifiers { ctrl: mods.meta, meta: mods.ctrl, ..mods }
+			Modifiers { secondary: mods.primary, primary: mods.secondary, ..mods }
 		} else {
 			mods
 		}
@@ -153,8 +153,8 @@ impl OptionAsAlt {
 			&& match self {
 				Self::Off => false,
 				Self::Both => true,
-				Self::Left => !mods.right_alt,
-				Self::Right => mods.right_alt,
+				Self::Left => !mods.alt_right,
+				Self::Right => mods.alt_right,
 			}
 	}
 }
@@ -180,8 +180,8 @@ pub fn press(
 	let alt = option.is_alt(keyboard, pressed.mods);
 	let mods = keyboard.physical(pressed.mods);
 	let m = encoded(mods);
-	if mods.meta {
-		let plain = !mods.ctrl && !mods.alt && !mods.shift;
+	if mods.primary {
+		let plain = !mods.secondary && !mods.alt && !mods.shift;
 		if !keyboard.is_pc() {
 			match latin {
 				Key::Char('c') if plain => return Press::Copy,
@@ -201,15 +201,15 @@ pub fn press(
 	let send = |code| Press::Send(code, m);
 	// Windows reports AltGr as Ctrl+Alt with the key's own character (`q`
 	// for German AltGr+Q, which types `@`): its characters come as text.
-	let altgr = matches!(keyboard, Keyboard::Windows) && mods.ctrl && mods.alt;
+	let altgr = matches!(keyboard, Keyboard::Windows) && mods.secondary && mods.alt;
 	// Off Apple keyboards Ctrl+C is SIGINT, so copy and paste are
 	// Ctrl+Shift+C / V.
-	let shifted_clipboard = !matches!(keyboard, Keyboard::Apple) && mods.ctrl && mods.shift;
+	let shifted_clipboard = !matches!(keyboard, Keyboard::Apple) && mods.secondary && mods.shift;
 	match key {
 		Key::Char(_) if altgr => Press::Text,
 		Key::Char(_) if shifted_clipboard && matches!(latin, Key::Char('c' | 'C')) => Press::Copy,
 		Key::Char(_) if shifted_clipboard && matches!(latin, Key::Char('v' | 'V')) => Press::App,
-		Key::Char(c) if mods.ctrl => send(TermKey::Char(*c)),
+		Key::Char(c) if mods.secondary => send(TermKey::Char(*c)),
 		// Alt+character is the character typed without Option, ESC-prefixed:
 		// a letter keeps Shift for the encoder (`ESC B`), a symbol already
 		// carries it (⌥⇧2 is `ESC @`).
@@ -222,7 +222,7 @@ pub fn press(
 			Press::Send(TermKey::Char(c.to_ascii_lowercase()), Mods::ALT | shift)
 		},
 		Key::Char(_) => Press::Text,
-		Key::Space if mods.ctrl || alt => send(TermKey::Char(' ')),
+		Key::Space if mods.secondary || alt => send(TermKey::Char(' ')),
 		Key::Space => Press::Text,
 		Key::Enter => send(TermKey::Enter),
 		Key::Escape => send(TermKey::Escape),
@@ -230,10 +230,10 @@ pub fn press(
 		Key::Backspace => send(TermKey::Backspace),
 		Key::Delete => send(TermKey::Delete),
 		// Option+←/→ move by word, like Terminal.app.
-		Key::Left if mods.alt && !mods.ctrl && !mods.shift => {
+		Key::Left if mods.alt && !mods.secondary && !mods.shift => {
 			Press::Send(TermKey::Char('b'), Mods::ALT)
 		},
-		Key::Right if mods.alt && !mods.ctrl && !mods.shift => {
+		Key::Right if mods.alt && !mods.secondary && !mods.shift => {
 			Press::Send(TermKey::Char('f'), Mods::ALT)
 		},
 		Key::Left => send(TermKey::Left),
@@ -242,8 +242,8 @@ pub fn press(
 		Key::Down => send(TermKey::Down),
 		Key::Home => send(TermKey::Home),
 		Key::End => send(TermKey::End),
-		Key::PageUp if mods.shift && !mods.ctrl && !mods.alt => Press::Page(1),
-		Key::PageDown if mods.shift && !mods.ctrl && !mods.alt => Press::Page(-1),
+		Key::PageUp if mods.shift && !mods.secondary && !mods.alt => Press::Page(1),
+		Key::PageDown if mods.shift && !mods.secondary && !mods.alt => Press::Page(-1),
 		Key::PageUp => send(TermKey::PageUp),
 		Key::PageDown => send(TermKey::PageDown),
 		Key::F(n @ 1..=12) => send(TermKey::F(*n)),
@@ -271,7 +271,7 @@ const fn is_system_chord(key: &Key, mods: Modifiers) -> bool {
 	match key {
 		Key::Char(c) => match c.to_ascii_lowercase() {
 			'v' | 'h' | 'm' | 'q' | 'w' | '`' => true,
-			'f' => mods.ctrl,
+			'f' => mods.secondary,
 			_ => false,
 		},
 		_ => false,
@@ -338,7 +338,7 @@ const fn encoded(mods: Modifiers) -> Mods {
 	if mods.shift {
 		out.insert(Mods::SHIFT);
 	}
-	if mods.ctrl {
+	if mods.secondary {
 		out.insert(Mods::CTRL);
 	}
 	if mods.alt {
@@ -354,7 +354,7 @@ mod tests {
 	/// Modifiers from flags.
 	#[expect(clippy::fn_params_excessive_bools, reason = "one flag per modifier key")]
 	const fn mods(shift: bool, ctrl: bool, alt: bool, meta: bool) -> Modifiers {
-		Modifiers { shift, ctrl, alt, meta, right_alt: false }
+		Modifiers { shift, secondary: ctrl, alt, primary: meta, alt_right: false }
 	}
 
 	/// [`super::press`] of `key` with `mods`, its physical key unknown.
@@ -405,7 +405,7 @@ mod tests {
 	const NONE: Modifiers = mods(false, false, false, false);
 	const CTRL: Modifiers = mods(false, true, false, false);
 	const ALT: Modifiers = mods(false, false, true, false);
-	const RIGHT_ALT: Modifiers = Modifiers { right_alt: true, ..ALT };
+	const RIGHT_ALT: Modifiers = Modifiers { alt_right: true, ..ALT };
 	const META: Modifiers = mods(false, false, false, true);
 	const SHIFT: Modifiers = mods(true, false, false, false);
 
@@ -662,7 +662,7 @@ mod tests {
 	#[test]
 	fn swapped_macs_keep_the_option_keys_typing() {
 		let left_alt = mods(false, false, true, false);
-		let right_alt = Modifiers { right_alt: true, ..left_alt };
+		let right_alt = Modifiers { alt_right: true, ..left_alt };
 		let on = |m| press(Keyboard::Swapped, &Key::Char('a'), m, false, OptionAsAlt::Left, false);
 		assert_eq!(on(left_alt), Press::Send(TermKey::Char('a'), Mods::ALT));
 		assert_eq!(on(right_alt), Press::Text);

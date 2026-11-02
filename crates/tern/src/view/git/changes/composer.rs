@@ -268,7 +268,7 @@ fn keydown(app: &mut Tern, ev: &mut Event, summary: bool) {
 	if ev.key != Some(Key::Enter) {
 		return;
 	}
-	if ev.mods.meta || ev.mods.ctrl {
+	if ev.mods.primary || ev.mods.secondary {
 		ev.prevent();
 		ev.stop();
 		commit(app, ev.mods.shift);

@@ -205,7 +205,7 @@ fn forced_state_survives_a_hover_recompute() {
 		p.target
 			.document()
 			.node(main)
-			.state
+			.element_state
 			.contains(ElementState::HOVER)
 	);
 	assert_eq!(p.front.model().elements.forced, [(main, ElementState::HOVER)]);
@@ -223,7 +223,7 @@ fn forced_state_survives_a_hover_recompute() {
 		p.target
 			.document()
 			.node(main)
-			.state
+			.element_state
 			.contains(ElementState::HOVER)
 	);
 	p.send(Request::Elements(R::ForceState { node: main, flag: ElementState::HOVER, on: false }));
@@ -233,7 +233,7 @@ fn forced_state_survives_a_hover_recompute() {
 		!p.target
 			.document()
 			.node(main)
-			.state
+			.element_state
 			.contains(ElementState::HOVER)
 	);
 }

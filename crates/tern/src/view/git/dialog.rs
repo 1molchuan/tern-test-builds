@@ -1338,7 +1338,7 @@ fn backdrop(app: &mut Tern, ev: &mut Event) {
 
 /// Enter submits (⌘Enter in a multi-line field), Esc cancels.
 fn keydown(app: &mut Tern, ev: &mut Event) {
-	let cmd = ev.mods.meta || ev.mods.ctrl;
+	let cmd = ev.mods.primary || ev.mods.secondary;
 	match ev.key {
 		Some(Key::Escape) => {
 			close(app);

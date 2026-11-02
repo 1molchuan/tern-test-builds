@@ -655,7 +655,7 @@ fn mount_row(app: &mut Tern, id: u64, item: usize) -> NodeId {
 	});
 	ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
 		if ev.button == PointerButton::Secondary
-			|| (ev.button == PointerButton::Primary && ev.mods.ctrl)
+			|| (ev.button == PointerButton::Primary && ev.mods.secondary)
 		{
 			row_menu(app, id, item, ev.x, ev.y);
 			ev.prevent();
@@ -739,8 +739,8 @@ pub fn focus(app: &mut Tern, id: u64) {
 /// End select the newest / oldest loaded commit, `PgUp` / `PgDn` move a page,
 /// ⏎ moves focus into the inspector.
 fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
-	if ev.mods.meta
-		|| ev.mods.ctrl
+	if ev.mods.primary
+		|| ev.mods.secondary
 		|| ev.mods.alt
 		|| Some(ev.target) != graph(&app.stage, id).map(|g| g.scroller)
 	{
@@ -1444,7 +1444,7 @@ fn wire_chip(app: &mut Tern, id: u64, el: NodeId, chip: &Chip, commit: &str) {
 	let c = chip.clone();
 	ui.on(el, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
 		if ev.button == PointerButton::Secondary
-			|| (ev.button == PointerButton::Primary && ev.mods.ctrl)
+			|| (ev.button == PointerButton::Primary && ev.mods.secondary)
 		{
 			ev.prevent();
 			ev.stop();
@@ -1574,7 +1574,7 @@ fn row_click(app: &mut Tern, id: u64, item: usize, ev: &Event) {
 	}
 	match target(app, id, item) {
 		Some(Target::Commit(commit)) => {
-			let (extend, toggle) = (ev.mods.shift, ev.mods.meta);
+			let (extend, toggle) = (ev.mods.shift, ev.mods.primary);
 			super::with_repo(app, id, |repo, _| repo.select_commit(&commit, extend, toggle));
 			app.render();
 		},

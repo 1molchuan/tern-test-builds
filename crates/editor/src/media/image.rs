@@ -1186,8 +1186,8 @@ fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	}
 	// Letter keys on any layout: a non-Latin letter reads as its US key.
 	let (key, mods) = (press.latin_key(), press.mods);
-	let chord = mods.meta || mods.ctrl;
-	let plain = !mods.meta && !mods.ctrl && !mods.alt;
+	let chord = mods.primary || mods.secondary;
+	let plain = !mods.primary && !mods.secondary && !mods.alt;
 	let handled = match key {
 		Key::Char('=' | '+') if chord || plain => {
 			with(app, id, |ui, v| v.step_zoom(ui, true)).is_some()

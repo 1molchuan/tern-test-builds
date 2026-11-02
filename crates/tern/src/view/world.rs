@@ -1620,9 +1620,9 @@ impl Tern {
 			"pip_commits": self.pip.commits(),
 			"melt": self.ui.effect_playing().map(|(effect, progress)| {
 				let effect = match effect {
-					stencil_ui::Effect::Fade => "fade",
-					stencil_ui::Effect::Filter(f) if f.kind == super::melt::filter() => "melt",
-					stencil_ui::Effect::Filter(_) => "filter",
+					ScreenTransition::Fade => "fade",
+					ScreenTransition::Filter(f) if f.kind == super::melt::filter() => "melt",
+					ScreenTransition::Filter(_) => "filter",
 				};
 				json!({ "effect": effect, "progress": progress })
 			}),

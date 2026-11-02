@@ -283,7 +283,7 @@ pub fn middle_close(app: &mut Tern, pane: u64, ev: &mut Event) -> bool {
 /// A primary press on a handle (a pane's, or a strip block's icon): arms a
 /// drag of `dragged`.
 pub fn arm(app: &mut Tern, dragged: Dragged, ev: &Event) {
-	if ev.button == PointerButton::Primary && !ev.mods.ctrl {
+	if ev.button == PointerButton::Primary && !ev.mods.secondary {
 		app.pane_drag.press = Some((dragged, ev.x, ev.y));
 	}
 }

@@ -1094,7 +1094,7 @@ fn switch(app: &mut Tern, id: u64) {
 
 /// The drawer's own keys: Esc closes it.
 fn drawer_key(app: &mut Tern, ev: &mut Event) {
-	if ev.key == Some(Key::Escape) && !(ev.mods.meta || ev.mods.ctrl || ev.mods.alt) {
+	if ev.key == Some(Key::Escape) && !(ev.mods.primary || ev.mods.secondary || ev.mods.alt) {
 		ev.prevent();
 		ev.stop();
 		close(app);

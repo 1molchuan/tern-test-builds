@@ -20,35 +20,35 @@ use crate::{
 
 const SHIFT: Modifiers = Modifiers {
 	shift:     true,
-	ctrl:      false,
+	secondary: false,
 	alt:       false,
-	meta:      false,
-	right_alt: false,
+	primary:   false,
+	alt_right: false,
 };
 const ALT: Modifiers = Modifiers {
 	shift:     false,
-	ctrl:      false,
+	secondary: false,
 	alt:       true,
-	meta:      false,
-	right_alt: false,
+	primary:   false,
+	alt_right: false,
 };
 /// ⌘ holds snapping off.
 const CMD: Modifiers = Modifiers {
 	shift:     false,
-	ctrl:      false,
+	secondary: false,
 	alt:       false,
-	meta:      true,
-	right_alt: false,
+	primary:   true,
+	alt_right: false,
 };
 const NONE: Modifiers = Modifiers {
 	shift:     false,
-	ctrl:      false,
+	secondary: false,
 	alt:       false,
-	meta:      false,
-	right_alt: false,
+	primary:   false,
+	alt_right: false,
 };
-const SHIFT_CMD: Modifiers = Modifiers { shift: true, meta: true, ..NONE };
-const ALT_CMD: Modifiers = Modifiers { alt: true, meta: true, ..NONE };
+const SHIFT_CMD: Modifiers = Modifiers { shift: true, primary: true, ..NONE };
+const ALT_CMD: Modifiers = Modifiers { alt: true, primary: true, ..NONE };
 
 /// Measures monospaced text: 0.6 em per char, 1.2 em per line, wrapping
 /// whole words at the width.

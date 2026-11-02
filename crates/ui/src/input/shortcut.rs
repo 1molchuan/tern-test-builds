@@ -140,10 +140,10 @@ const NAMED: [(Key, &str, &[&str], &str); 14] = [
 /// No modifier held.
 const NONE: Modifiers = Modifiers {
 	shift:     false,
-	ctrl:      false,
+	secondary: false,
 	alt:       false,
-	meta:      false,
-	right_alt: false,
+	primary:   false,
+	alt_right: false,
 };
 
 /// Modifier keys: the flag each sets, the name a tap of it goes by
@@ -151,10 +151,10 @@ const NONE: Modifiers = Modifiers {
 /// keycap. Hosts report a modifier key by the role it plays, as they do its
 /// flag: a PC's Ctrl key is `MetaLeft`, its flag `meta`.
 const MODIFIER_KEYS: [(Modifiers, &str, Code, Code, &str); 4] = [
-	(Modifiers { ctrl: true, ..NONE }, "ctrl", Code::ControlLeft, Code::ControlRight, "⌃"),
+	(Modifiers { secondary: true, ..NONE }, "ctrl", Code::ControlLeft, Code::ControlRight, "⌃"),
 	(Modifiers { alt: true, ..NONE }, "alt", Code::AltLeft, Code::AltRight, "⌥"),
 	(Modifiers { shift: true, ..NONE }, "shift", Code::ShiftLeft, Code::ShiftRight, "⇧"),
-	(Modifiers { meta: true, ..NONE }, "cmd", Code::MetaLeft, Code::MetaRight, "⌘"),
+	(Modifiers { primary: true, ..NONE }, "cmd", Code::MetaLeft, Code::MetaRight, "⌘"),
 ];
 
 /// The [`MODIFIER_KEYS`] row of the key at `code`, on either side.
@@ -200,7 +200,7 @@ fn modifier_key(code: Code) -> Option<(Modifiers, &'static str, Code, Code, &'st
 /// // Turkish Q: ⌃⇧2 reports `'`, from the key typing `2` alone.
 /// let press = KeyPress {
 /// 	key:      Key::Char('\''),
-/// 	mods:     Modifiers { ctrl: true, shift: true, ..Modifiers::default() },
+/// 	mods:     Modifiers { secondary: true, shift: true, ..Modifiers::default() },
 /// 	physical: Physical { code: Code::Digit2, unshifted: Some('2') },
 /// };
 /// assert!(Shortcut::pressed(&press).any(|chord| chord == tab));
@@ -210,7 +210,7 @@ fn modifier_key(code: Code) -> Option<(Modifiers, &'static str, Code, Code, &'st
 pub struct Shortcut {
 	/// The key (see the type docs).
 	pub key:  Key,
-	/// The held modifiers; `right_alt` is always false.
+	/// The held modifiers; `alt_right` is always false.
 	pub mods: Modifiers,
 }
 
@@ -261,9 +261,9 @@ impl KeyPress {
 		let own = self.key.modifier()?;
 		let m = self.mods;
 		let other = (m.shift && !own.shift)
-			|| (m.ctrl && !own.ctrl)
+			|| (m.secondary && !own.secondary)
 			|| (m.alt && !own.alt)
-			|| (m.meta && !own.meta);
+			|| (m.primary && !own.primary);
 		(!other).then_some(own)
 	}
 
@@ -341,7 +341,7 @@ impl Shortcut {
 	/// bound, else `cmd+t`. Modifiers stay as held (Shift too); either Option
 	/// key is `alt`.
 	pub fn pressed(press: &KeyPress) -> impl Iterator<Item = Self> + use<> {
-		let mods = Modifiers { right_alt: false, ..press.mods };
+		let mods = Modifiers { alt_right: false, ..press.mods };
 		let Physical { code, unshifted } = press.physical;
 		let keys = [
 			(code != Code::Unidentified).then(|| Key::from(code)),
@@ -370,7 +370,7 @@ impl Shortcut {
 	/// can name.
 	pub fn recorded(press: &KeyPress) -> Option<Self> {
 		if let Some(flag) = press.key.modifier() {
-			let held = Modifiers { right_alt: false, ..press.mods };
+			let held = Modifiers { alt_right: false, ..press.mods };
 			return if held == NONE { Self::tap(flag) } else { None };
 		}
 		let key = match (press.key, press.us_char().or(press.physical.unshifted)) {
@@ -380,7 +380,7 @@ impl Shortcut {
 		if !matches!(key, Key::Char(_)) {
 			keycap(key)?;
 		}
-		Some(Self { key, mods: Modifiers { right_alt: false, ..press.mods } })
+		Some(Self { key, mods: Modifiers { alt_right: false, ..press.mods } })
 	}
 
 	/// The chord as keycaps in macOS order (`["⌃", "⇧", "T"]`); a physical
@@ -389,7 +389,7 @@ impl Shortcut {
 	pub fn caps(&self) -> Vec<&'static str> {
 		let m = self.mods;
 		let mut caps: Vec<&'static str> =
-			[(m.ctrl, "⌃"), (m.alt, "⌥"), (m.shift, "⇧"), (m.meta, "⌘")]
+			[(m.secondary, "⌃"), (m.alt, "⌥"), (m.shift, "⇧"), (m.primary, "⌘")]
 				.into_iter()
 				.filter_map(|(held, glyph)| held.then_some(glyph))
 				.collect();
@@ -402,7 +402,7 @@ impl Shortcut {
 	/// alone (`cmd`). Its left key's code stands for either side's. `None`
 	/// for no modifier or several.
 	pub fn tap(flag: Modifiers) -> Option<Self> {
-		let flag = Modifiers { right_alt: false, ..flag };
+		let flag = Modifiers { alt_right: false, ..flag };
 		MODIFIER_KEYS
 			.iter()
 			.find(|&&(f, ..)| f == flag)
@@ -518,10 +518,10 @@ fn parse_key(name: &str) -> Option<Key> {
 /// The flag of `held` that modifier name `part` (lowercase) sets.
 fn modifier<'a>(held: &'a mut Modifiers, part: &str) -> Option<&'a mut bool> {
 	Some(match part {
-		"ctrl" | "control" => &mut held.ctrl,
+		"ctrl" | "control" => &mut held.secondary,
 		"alt" | "opt" | "option" => &mut held.alt,
 		"shift" => &mut held.shift,
-		"cmd" | "command" | "super" | "meta" => &mut held.meta,
+		"cmd" | "command" | "super" | "meta" => &mut held.primary,
 		_ => return None,
 	})
 }
@@ -564,7 +564,7 @@ impl fmt::Display for Shortcut {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		let m = self.mods;
 		for (held, name) in
-			[(m.ctrl, "ctrl+"), (m.alt, "alt+"), (m.shift, "shift+"), (m.meta, "cmd+")]
+			[(m.secondary, "ctrl+"), (m.alt, "alt+"), (m.shift, "shift+"), (m.primary, "cmd+")]
 		{
 			if held {
 				f.write_str(name)?;
@@ -606,7 +606,7 @@ mod tests {
 
 	#[expect(clippy::fn_params_excessive_bools, reason = "one flag per modifier key")]
 	const fn mods(ctrl: bool, alt: bool, shift: bool, meta: bool) -> Modifiers {
-		Modifiers { shift, ctrl, alt, meta, right_alt: false }
+		Modifiers { shift, secondary: ctrl, alt, primary: meta, alt_right: false }
 	}
 
 	/// The chords of a press of `key` at `code` typing `unshifted` alone.
@@ -640,7 +640,7 @@ mod tests {
 		// Letters fold; Shift stays held.
 		assert_eq!(chords('T', cs, Code::KeyT, 't'), ["ctrl+shift+key_t", "ctrl+shift+t"]);
 		// Either Option key; a typed space is the Space key.
-		let right = Modifiers { right_alt: true, ..mods(false, true, false, false) };
+		let right = Modifiers { alt_right: true, ..mods(false, true, false, false) };
 		assert_eq!(chords('z', right, Code::KeyZ, 'z'), ["alt+key_z", "alt+z"]);
 		let space = KeyPress::new(Key::Char(' '), mods(true, false, false, false));
 		assert_eq!(Shortcut::pressed(&space).collect::<Vec<_>>(), [parse("ctrl+space")]);

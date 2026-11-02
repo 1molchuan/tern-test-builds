@@ -1116,7 +1116,7 @@ fn press(
 	let handled = window.inject(host, down);
 	let field = window.pane().doc().input().caret().is_some();
 	let command = synth::edit_command(key, mods);
-	let menu = mods.meta
+	let menu = mods.primary
 		&& matches!(
 			command,
 			Some(

@@ -445,7 +445,7 @@ pub fn mount<A: PrefsApp>(app: &mut A, parent: NodeId, options: Options) {
 /// The search field's keys: Esc clears a query (else goes [`back`]), ⏎
 /// opens the first result's page, ↓ moves to the document's first stop.
 fn search_key<A: PrefsApp>(app: &mut A, ev: &mut Event) {
-	if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+	if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 		return;
 	}
 	match ev.key {
@@ -930,7 +930,7 @@ fn activate<A: PrefsApp>(app: &mut A, stop: NodeId) {
 	};
 	match click.or(only) {
 		Some(node) => {
-			Ui::click(app, |app: &mut A| app.ui(), node);
+			Ui::click(app, node);
 		},
 		None => {
 			if let Some(&first) = controls.first() {
@@ -989,7 +989,7 @@ fn section_step<A: 'static>(ui: &Ui<A>, stops: &[NodeId], at: usize, back: bool)
 /// The page's keys (see the module docs), after its controls' own.
 fn page_key<A: PrefsApp>(app: &mut A, ev: &mut Event) {
 	let m = ev.mods;
-	if m.meta || m.ctrl || m.alt {
+	if m.primary || m.secondary || m.alt {
 		return;
 	}
 	let Some(key) = ev.key else {
@@ -1464,7 +1464,7 @@ pub fn stepper_input<A: PrefsApp>(
 	);
 	let (minus, plus) = (r.minus, r.plus);
 	ui.on(r.root, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
-		if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+		if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 			return;
 		}
 		let button = match ev.key {
@@ -1474,7 +1474,7 @@ pub fn stepper_input<A: PrefsApp>(
 		};
 		ev.prevent();
 		ev.stop();
-		Ui::click(app, |app: &mut A| app.ui(), button);
+		Ui::click(app, button);
 	});
 	for (button, sign) in [(r.minus, -1), (r.plus, 1)] {
 		let value = r.value;
@@ -1732,7 +1732,7 @@ fn recorded<A: PrefsApp, K: Clone + 'static>(
 		return;
 	}
 	let m = press.mods;
-	let bare = !(m.ctrl || m.alt || m.shift || m.meta);
+	let bare = !(m.secondary || m.alt || m.shift || m.primary);
 	if press.key == Key::Escape && bare {
 		record(app, node, false);
 		return;
@@ -2110,7 +2110,7 @@ mod tests {
 				settings: Settings::default(),
 				opened:   false,
 			};
-			crate::install(&mut app.ui, &crate::testing::GEIST);
+			crate::install(&mut app.ui, &[&crate::testing::GEIST]);
 			app.ui.set_viewport(500.0, 700.0, 1.0);
 			let body = app.ui.body();
 			let outside = app.ui.create(stencil_ui::Tag::Button);

@@ -1934,7 +1934,7 @@ pub fn focused(app: &Tern) -> Option<u64> {
 /// menus opens the pane menu.
 fn pressed(app: &mut Tern, id: u64, ev: &mut Event) {
 	let secondary =
-		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
+		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
 	if secondary && app.ui.closest(ev.target, "input,textarea").is_none() {
 		ev.prevent();
 		ev.stop();
@@ -2116,7 +2116,8 @@ pub fn toggle_log(app: &mut Tern, id: u64) {
 /// left alone) hides it.
 fn panel_key(app: &mut Tern, id: u64, ev: &mut Event, log: bool) {
 	let m = ev.mods;
-	if ev.key != Some(Key::Escape) || ev.is_prevented() || m.meta || m.ctrl || m.alt || m.shift {
+	let held = m.primary || m.secondary || m.alt || m.shift;
+	if ev.key != Some(Key::Escape) || ev.is_prevented() || held {
 		return;
 	}
 	ev.prevent();

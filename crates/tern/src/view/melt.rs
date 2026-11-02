@@ -59,7 +59,7 @@ pub fn run(app: &mut Tern, progress: Progress) -> Settle<Tern> {
 	app.session.close_space(space);
 	app.render();
 	let played = if app.ui.reduced_motion {
-		Effect::Fade
+		ScreenTransition::Fade
 	} else {
 		effect()
 	};
@@ -84,8 +84,8 @@ pub const KNOT: u32 = 8;
 const JITTER: f32 = 0.12;
 
 /// The melt as a screen transition.
-pub fn effect() -> Effect {
-	Effect::Filter(FilterEffect { kind: filter(), duration: DURATION, params })
+pub fn effect() -> ScreenTransition {
+	ScreenTransition::Filter(FilterTransition { kind: filter(), duration: DURATION, params })
 }
 
 /// The melt's filter pass, registered on first use (every renderer builds

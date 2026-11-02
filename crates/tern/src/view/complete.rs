@@ -616,8 +616,8 @@ fn keep_focus(app: &mut Tern, ev: &mut Event) {
 /// `ctrl` is the Ctrl key on every host) does in the filter; `empty`: the
 /// filter is empty.
 const fn act(key: &Key, mods: Modifiers, empty: bool) -> Option<Act> {
-	let ctrl = mods.ctrl && !mods.meta && !mods.alt;
-	let plain = !(mods.ctrl || mods.meta || mods.alt || mods.shift);
+	let ctrl = mods.secondary && !mods.primary && !mods.alt;
+	let plain = !(mods.secondary || mods.primary || mods.alt || mods.shift);
 	Some(match key {
 		Key::Up => Act::Move(-1),
 		Key::Down => Act::Move(1),
@@ -936,7 +936,7 @@ mod tests {
 	#[test]
 	fn keys_move_accept_dismiss_and_erase_only_on_an_empty_filter() {
 		let none = Modifiers::default();
-		let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+		let ctrl = Modifiers { secondary: true, ..Modifiers::default() };
 		let shift = Modifiers { shift: true, ..Modifiers::default() };
 		// ⇥ picks the selected candidate, closing the list; ⇧⇥ moves up.
 		assert_eq!(act(&Key::Tab, none, false), Some(Act::Accept));

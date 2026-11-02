@@ -284,7 +284,7 @@ pub(super) fn key<A: EditorHost>(
 		return false;
 	};
 	let m = press.mods;
-	if m.shift || m.ctrl || m.alt || m.meta {
+	if m.shift || m.secondary || m.alt || m.primary {
 		return false;
 	}
 	let (n, index) = (open.shown.len(), open.index);

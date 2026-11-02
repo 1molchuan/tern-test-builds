@@ -48,10 +48,10 @@ pub fn proximity(event: &NSEvent) {
 pub const fn modifiers(flags: NSEventModifierFlags) -> Modifiers {
 	Modifiers {
 		shift:     flags.contains(NSEventModifierFlags::Shift),
-		ctrl:      flags.contains(NSEventModifierFlags::Control),
+		secondary: flags.contains(NSEventModifierFlags::Control),
 		alt:       flags.contains(NSEventModifierFlags::Option),
-		meta:      flags.contains(NSEventModifierFlags::Command),
-		right_alt: flags.contains(NSEventModifierFlags::Option) && flags.0 & DEVICE_RIGHT_ALT != 0,
+		primary:   flags.contains(NSEventModifierFlags::Command),
+		alt_right: flags.contains(NSEventModifierFlags::Option) && flags.0 & DEVICE_RIGHT_ALT != 0,
 	}
 }
 
@@ -305,7 +305,7 @@ pub fn unbound_command(event: &NSEvent) -> Option<EditCommand> {
 
 /// [`unbound_command`] of key code `code` with `mods` held.
 const fn unbound(code: u16, mods: Modifiers) -> Option<EditCommand> {
-	if code == vk::FORWARD_DELETE && mods.meta && !mods.alt && !mods.ctrl {
+	if code == vk::FORWARD_DELETE && mods.primary && !mods.alt && !mods.secondary {
 		Some(EditCommand::DeleteToLineEnd)
 	} else {
 		None
@@ -350,7 +350,7 @@ mod tests {
 
 	#[test]
 	fn command_forward_delete_deletes_to_the_line_end() {
-		let cmd = Modifiers { meta: true, ..Modifiers::default() };
+		let cmd = Modifiers { primary: true, ..Modifiers::default() };
 		assert_eq!(unbound(vk::FORWARD_DELETE, cmd), Some(EditCommand::DeleteToLineEnd));
 		let alt_cmd = Modifiers { alt: true, ..cmd };
 		assert_eq!(unbound(vk::FORWARD_DELETE, alt_cmd), None);

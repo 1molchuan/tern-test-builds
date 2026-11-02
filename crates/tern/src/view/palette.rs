@@ -460,7 +460,7 @@ pub(super) const PAGE: usize = 8;
 /// the query is empty (in a typed query they move the caret). The new
 /// selection of `n` rows from `sel`, or `None` for any other key.
 pub(super) fn list_jump(ev: &Event, sel: usize, n: usize, empty: bool) -> Option<usize> {
-	if n == 0 || ev.mods.meta || ev.mods.ctrl || ev.mods.alt || ev.mods.shift {
+	if n == 0 || ev.mods.primary || ev.mods.secondary || ev.mods.alt || ev.mods.shift {
 		return None;
 	}
 	match ev.key {
@@ -1644,7 +1644,7 @@ fn set_targets(app: &Tern, targets: Vec<(FileRef, Option<u32>, Option<u32>)>) {
 /// since PC hosts report Ctrl as `meta`.
 pub(super) fn ctrl_key(ev: &Event) -> bool {
 	let mods = super::keymap::keyboard().physical(ev.mods);
-	mods.ctrl && !mods.meta && !mods.alt
+	mods.secondary && !mods.primary && !mods.alt
 }
 
 /// The field's keys: ↑/↓ (⌃P/⌃N) move, ⇞/⇟ page, Home/End (empty query)
@@ -1679,7 +1679,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		ev.stop();
 		return;
 	}
-	let plain = !ev.mods.meta && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift;
+	let plain = !ev.mods.primary && !ev.mods.secondary && !ev.mods.alt && !ev.mods.shift;
 	let turn = |app: &mut Tern, d: isize| {
 		let scope = app.palette.scope.cycle(d, in_repo(app));
 		set_scope(app, scope);
@@ -1701,7 +1701,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		Some(Key::Char('p')) if ctrl_key(ev) => step(app, -1),
 		Some(Key::Enter) => {
 			let sel = app.palette.sel;
-			let how = if ev.mods.meta {
+			let how = if ev.mods.primary {
 				Some(Where::Beside)
 			} else if ev.mods.alt {
 				Some(Where::Tab)

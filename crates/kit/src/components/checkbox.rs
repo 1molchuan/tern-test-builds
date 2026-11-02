@@ -189,7 +189,7 @@ impl<A: HasUi> Component<A> for Checkbox<A> {
 		});
 		// ⏎ does not toggle the box (a button's default action would).
 		ui.on(root, EventKind::KeyDown, |_: &mut A, ev| {
-			if ev.key == Some(Key::Enter) && !ev.mods.meta && !ev.mods.ctrl {
+			if ev.key == Some(Key::Enter) && !ev.mods.primary && !ev.mods.secondary {
 				ev.prevent();
 			}
 		});

@@ -224,13 +224,13 @@ pub fn drop_rejected(pos: Point) -> String {
 const fn hold(mods: &mut Modifiers, code: Code, on: bool) {
 	match code {
 		Code::ShiftLeft => mods.shift = on,
-		Code::ControlLeft => mods.ctrl = on,
+		Code::ControlLeft => mods.secondary = on,
 		Code::AltLeft => mods.alt = on,
 		Code::AltRight => {
 			mods.alt = on;
-			mods.right_alt = on;
+			mods.alt_right = on;
 		},
-		Code::MetaLeft => mods.meta = on,
+		Code::MetaLeft => mods.primary = on,
 		_ => {},
 	}
 }
@@ -280,12 +280,12 @@ pub fn parse_combo(combo: &str) -> Option<(Key, Modifiers)> {
 	let mut mods = Modifiers::default();
 	for part in mods_part.split('+').filter(|p| !p.is_empty()) {
 		match part.to_ascii_lowercase().as_str() {
-			"meta" | "cmd" | "command" | "controlormeta" => mods.meta = true,
-			"ctrl" | "control" => mods.ctrl = true,
+			"meta" | "cmd" | "command" | "controlormeta" => mods.primary = true,
+			"ctrl" | "control" => mods.secondary = true,
 			"alt" | "option" | "opt" => mods.alt = true,
 			"altright" | "ralt" | "rightoption" => {
 				mods.alt = true;
-				mods.right_alt = true;
+				mods.alt_right = true;
 			},
 			"shift" => mods.shift = true,
 			_ => return None,
@@ -361,17 +361,17 @@ fn shifted(ch: char, mods: Modifiers) -> Key {
 pub const fn edit_command(key: Key, mods: Modifiers) -> Option<EditCommand> {
 	let extend = mods.shift;
 	Some(match key {
-		Key::Backspace if mods.meta => EditCommand::DeleteToLineStart,
+		Key::Backspace if mods.primary => EditCommand::DeleteToLineStart,
 		Key::Backspace if mods.alt => EditCommand::DeleteWordBackward,
 		Key::Backspace => EditCommand::DeleteBackward,
 		// AppKit sends `noop:` for ⌘⌦; the macOS host reads it as this.
-		Key::Delete if mods.meta => EditCommand::DeleteToLineEnd,
+		Key::Delete if mods.primary => EditCommand::DeleteToLineEnd,
 		Key::Delete if mods.alt => EditCommand::DeleteWordForward,
 		Key::Delete => EditCommand::DeleteForward,
-		Key::Left if mods.meta => EditCommand::MoveLineStart { extend },
+		Key::Left if mods.primary => EditCommand::MoveLineStart { extend },
 		Key::Left if mods.alt => EditCommand::MoveWordLeft { extend },
 		Key::Left => EditCommand::MoveLeft { extend },
-		Key::Right if mods.meta => EditCommand::MoveLineEnd { extend },
+		Key::Right if mods.primary => EditCommand::MoveLineEnd { extend },
 		Key::Right if mods.alt => EditCommand::MoveWordRight { extend },
 		Key::Right => EditCommand::MoveRight { extend },
 		Key::Up => EditCommand::MoveUp { extend },
@@ -385,12 +385,12 @@ pub const fn edit_command(key: Key, mods: Modifiers) -> Option<EditCommand> {
 		Key::Enter => EditCommand::InsertNewline,
 		Key::Tab => EditCommand::InsertTab,
 		Key::Escape => EditCommand::Cancel,
-		Key::Char('a' | 'A') if mods.meta => EditCommand::SelectAll,
-		Key::Char('c' | 'C') if mods.meta => EditCommand::Copy,
-		Key::Char('x' | 'X') if mods.meta => EditCommand::Cut,
-		Key::Char('v' | 'V') if mods.meta => EditCommand::Paste,
-		Key::Char('z' | 'Z') if mods.meta && mods.shift => EditCommand::Redo,
-		Key::Char('z' | 'Z') if mods.meta => EditCommand::Undo,
+		Key::Char('a' | 'A') if mods.primary => EditCommand::SelectAll,
+		Key::Char('c' | 'C') if mods.primary => EditCommand::Copy,
+		Key::Char('x' | 'X') if mods.primary => EditCommand::Cut,
+		Key::Char('v' | 'V') if mods.primary => EditCommand::Paste,
+		Key::Char('z' | 'Z') if mods.primary && mods.shift => EditCommand::Redo,
+		Key::Char('z' | 'Z') if mods.primary => EditCommand::Undo,
 		_ => return None,
 	})
 }
@@ -398,7 +398,7 @@ pub const fn edit_command(key: Key, mods: Modifiers) -> Option<EditCommand> {
 /// The text a printable key inserts (none with ⌘ or ⌃ held):
 /// `NSEvent.characters`.
 pub fn key_text(key: Key, mods: Modifiers) -> Option<String> {
-	if mods.meta || mods.ctrl {
+	if mods.primary || mods.secondary {
 		return None;
 	}
 	match key {
@@ -415,7 +415,7 @@ mod tests {
 
 	#[test]
 	fn combos_parse_like_playwright() {
-		let cmd = Modifiers { meta: true, ..Modifiers::default() };
+		let cmd = Modifiers { primary: true, ..Modifiers::default() };
 		assert_eq!(parse_combo("Meta+k"), Some((Key::Char('k'), cmd)));
 		let shift = Modifiers { shift: true, ..Modifiers::default() };
 		assert_eq!(parse_combo("Shift++"), Some((Key::Char('+'), shift)));

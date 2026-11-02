@@ -301,10 +301,10 @@ mod tests {
 		let has = |c| held.contains(c);
 		Modifiers {
 			shift:     has('s'),
-			ctrl:      has('c'),
+			secondary: has('c'),
 			alt:       has('a'),
-			meta:      has('m'),
-			right_alt: false,
+			primary:   has('m'),
+			alt_right: false,
 		}
 	}
 

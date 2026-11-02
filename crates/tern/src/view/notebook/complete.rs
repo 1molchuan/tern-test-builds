@@ -565,7 +565,7 @@ pub fn keeps(app: &Tern, press: &KeyPress) -> bool {
 		.is_some_and(|v| v.complete.is_open());
 	let m = press.mods;
 	open
-		&& !(m.meta || m.ctrl || m.alt || m.shift)
+		&& !(m.primary || m.secondary || m.alt || m.shift)
 		&& matches!(
 			press.key,
 			Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Enter | Key::Tab | Key::Escape
@@ -579,7 +579,7 @@ pub fn key(app: &mut Tern, id: u64, ev: &Event) -> bool {
 		return false;
 	}
 	let m = ev.mods;
-	if m.meta || m.ctrl || m.alt || m.shift {
+	if m.primary || m.secondary || m.alt || m.shift {
 		return false;
 	}
 	match ev.key {

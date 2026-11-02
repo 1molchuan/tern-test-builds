@@ -375,8 +375,8 @@ impl Command {
 			};
 			let mut chord: Shortcut = spelled.parse().ok()?;
 			if !apple {
-				chord.mods.meta |= chord.mods.ctrl;
-				chord.mods.ctrl = false;
+				chord.mods.primary |= chord.mods.secondary;
+				chord.mods.secondary = false;
 			}
 			Some(chord)
 		})
@@ -809,15 +809,15 @@ mod tests {
 
 	const NONE: Modifiers = Modifiers {
 		shift:     false,
-		ctrl:      false,
+		secondary: false,
 		alt:       false,
-		meta:      false,
-		right_alt: false,
+		primary:   false,
+		alt_right: false,
 	};
 	const SHIFT: Modifiers = Modifiers { shift: true, ..NONE };
 	const ALT: Modifiers = Modifiers { alt: true, ..NONE };
-	const CMD: Modifiers = Modifiers { meta: true, ..NONE };
-	const SHIFT_CMD: Modifiers = Modifiers { shift: true, meta: true, ..NONE };
+	const CMD: Modifiers = Modifiers { primary: true, ..NONE };
+	const SHIFT_CMD: Modifiers = Modifiers { shift: true, primary: true, ..NONE };
 
 	/// Rectangle `id` (from 1) for each `(x, y, w, h)`, in paint order.
 	fn rects(rects: &[(f64, f64, f64, f64)]) -> Vec<Shape> {

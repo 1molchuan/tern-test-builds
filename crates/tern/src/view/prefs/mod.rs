@@ -82,7 +82,6 @@ use stencil_ui::{
 };
 use stencil_window::grammar::Grammar;
 
-pub use self::databases::dialog;
 use super::{Tern, fixture::Fixture, menus, palette, stage, zoom};
 use crate::settings::{DEFAULT_PREFS_WIDTH, MIN_PREFS_WIDTH, Settings};
 
@@ -318,8 +317,6 @@ pub struct Prefs {
 	pub(crate) git: git::GitPrefs,
 	/// Scheduled task disclosures and the unsaved inline editor.
 	carly:          carly::TaskPrefs,
-	/// The open dialog the Databases page waits on, and what it picks.
-	dialog:         Option<(stencil_system::DialogId, databases::Picking)>,
 	/// The Plugins page's Install… field and running install.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	install:        plugins::Install,
@@ -654,7 +651,7 @@ pub fn escape(app: &mut Tern) -> bool {
 
 /// The sheet's chords while focus is in it: ⌘W closes it, ⌘F searches.
 pub fn key(app: &mut Tern, key: &Key, m: Modifiers) -> bool {
-	if !has_focus(app) || !m.meta || m.ctrl || m.alt || m.shift {
+	if !has_focus(app) || !m.primary || m.secondary || m.alt || m.shift {
 		return false;
 	}
 	match key {
@@ -694,7 +691,7 @@ pub fn mount(app: &mut Tern) {
 /// ← → move the sheet's edge 16 px (⇧: 64), ⏎ restores the default width.
 fn grip_key(app: &mut Tern, ev: &mut Event) {
 	let m = ev.mods;
-	if m.meta || m.ctrl || m.alt {
+	if m.primary || m.secondary || m.alt {
 		return;
 	}
 	let step = if m.shift { 64.0 } else { 16.0 };
