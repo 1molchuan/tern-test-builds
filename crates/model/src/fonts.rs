@@ -170,9 +170,9 @@ mod tests {
 	use super::*;
 
 	/// The page's Geist.
-	const GEIST: &[u8] = include_bytes!("../../../assets/fonts/GeistVariable.ttf");
+	const GEIST: &[u8] = include_bytes!("../../theme-geist/fonts/GeistVariable.ttf");
 	/// The page's regular Ioskeley Mono.
-	const MONO: &[u8] = include_bytes!("../../../assets/fonts/IoskeleyMonoTerm-Regular.ttf");
+	const MONO: &[u8] = include_bytes!("../../theme-geist/fonts/IoskeleyMonoTerm-Regular.ttf");
 	/// The page's medium Ioskeley Mono (it serves bold).
 	const MONO_BOLD: &[u8] = include_bytes!("../../../assets/fonts/IoskeleyMonoTerm-Medium.ttf");
 	/// Nerd Fonts' icons, the private-use fallback an app registers.
@@ -222,9 +222,11 @@ mod tests {
 
 	#[test]
 	fn generic_families_differ_and_characters_fall_back_one_by_one() {
-		let fonts = ModelFonts::new();
-		let mut inner = Inner::load().expect("the page fonts parse");
-		inner.text.add_private_use_fallback(SYMBOLS);
+		let fonts = ModelFonts::new(geist());
+		let mut inner = Inner::load(&geist());
+		inner
+			.text
+			.add_private_use_fallback(stencil_fonts_symbols::SYMBOLS);
 		*fonts.inner.lock() = Registry::Loaded(Box::new(inner));
 		let sans = face(&fonts, &[FontFamily::Sans], false, false, 'A');
 		let typewriter = face(&fonts, &[FontFamily::Typewriter], false, false, 'A');

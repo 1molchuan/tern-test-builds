@@ -12,7 +12,7 @@ use stencil_text::{
 	layout,
 };
 
-const ASSETS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts");
+const ASSETS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
 
 /// Apple's CJK and sbix emoji fonts plus a Noto font for a script no
 /// preference list names (Gothic).

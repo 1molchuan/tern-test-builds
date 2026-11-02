@@ -9,7 +9,7 @@ use stencil_text::{
 	WhiteSpace, Wrap, layout, layout_shaped, shape,
 };
 
-const FONTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts");
+const FONTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
 
 const LOREM: &str = "Agents draft documents, diagrams and reviews on a shared canvas while you \
                      steer them with comments, approvals and quick edits from the sidebar.";

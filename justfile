@@ -425,7 +425,7 @@ tern-web:
     cp crates/tern-web/index.html crates/tern-web/manifest.webmanifest crates/tern/assets/icon/web/* target/tern-web/
 
 # Rebuild the fallback faces web builds register for what the page fonts lack
-# (assets/fonts/web: Inter and DejaVu Sans symbol subsets, Twemoji).
+# (crates/theme-geist/fonts/web: Inter and DejaVu Sans symbol subsets, Twemoji).
 [group('web')]
 web-fonts:
     uv run crates/theme-geist/tools/web-fonts.py

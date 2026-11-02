@@ -236,7 +236,7 @@ fn procedural_background_space_round_and_text_no_repeat_keep_css_clipping() {
 		180.0,
 		164.0,
 	);
-	let fonts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+	let fonts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../text/tests/fixtures");
 	doc.fonts
 		.add_face("Geist", &fonts.join("GeistVariable.ttf"), (100.0, 900.0), false)
 		.unwrap();

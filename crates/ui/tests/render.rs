@@ -33,7 +33,7 @@ fn renders_page_components() {
 		return;
 	};
 	let mut doc = Document::new();
-	let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+	let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../text/tests/fixtures");
 	doc.fonts
 		.add_face("Geist", &fonts.join("GeistVariable.ttf"), (100.0, 900.0), false)
 		.unwrap();
@@ -109,7 +109,7 @@ fn renders_page_components() {
 #[test]
 fn inline_hits_discard_obsolete_anonymous_paragraphs() {
 	let mut doc = Document::new();
-	let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+	let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../text/tests/fixtures");
 	doc.fonts
 		.add_face("Geist", &fonts.join("GeistVariable.ttf"), (100.0, 900.0), false)
 		.unwrap();
@@ -184,7 +184,7 @@ fn nested_transforms_compose_with_origins() {
 #[test]
 fn wrapped_inline_client_rect_unions_fragments() {
 	let mut doc = Document::new();
-	let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+	let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../text/tests/fixtures");
 	doc.fonts
 		.add_face("Geist", &fonts.join("GeistVariable.ttf"), (100.0, 900.0), false)
 		.unwrap();

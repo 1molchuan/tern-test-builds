@@ -26,7 +26,7 @@ fn fixtures() -> Vec<(String, String)> {
 }
 
 fn fonts_dir() -> PathBuf {
-	Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts")
+	Path::new(env!("CARGO_MANIFEST_DIR")).join("../text/tests/fixtures")
 }
 
 #[test]

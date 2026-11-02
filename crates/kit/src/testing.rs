@@ -25,22 +25,22 @@ const SKINS: &[Sheet] = &[
 const FACES: &[FontFace] = &[
 	FontFace {
 		family: "Geist",
-		data:   include_bytes!("../../../assets/fonts/GeistVariable.ttf"),
+		data:   include_bytes!("../../theme-geist/fonts/GeistVariable.ttf"),
 		weight: (100.0, 900.0),
 	},
 	FontFace {
 		family: "Ioskeley Mono Term",
-		data:   include_bytes!("../../../assets/fonts/IoskeleyMonoTerm-Regular.ttf"),
+		data:   include_bytes!("../../theme-geist/fonts/IoskeleyMonoTerm-Regular.ttf"),
 		weight: (400.0, 400.0),
 	},
 	FontFace {
 		family: "Ioskeley Mono Term",
-		data:   include_bytes!("../../../assets/fonts/IoskeleyMonoTerm-Medium.ttf"),
+		data:   include_bytes!("../../theme-geist/fonts/IoskeleyMonoTerm-Medium.ttf"),
 		weight: (500.0, 600.0),
 	},
 	FontFace {
 		family: "Excalifont",
-		data:   include_bytes!("../../../assets/fonts/Excalifont-Regular.ttf"),
+		data:   include_bytes!("../../theme-geist/fonts/Excalifont-Regular.ttf"),
 		weight: (400.0, 400.0),
 	},
 ];

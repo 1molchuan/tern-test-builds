@@ -352,11 +352,6 @@ fn options() -> WindowOptions {
 	}
 }
 
-/// Nerd Fonts' icons (Symbols Nerd Font 3.5.1, the proportional one), the
-/// face private-use characters in the canvas's text take when no family of
-/// their style maps them ([`boot`]).
-const SYMBOLS: &[u8] = include_bytes!("../../../assets/fonts/SymbolsNerdFont-Regular.ttf");
-
 /// Boots the app with an empty canvas.
 #[stencil_window::app(
 	name = "canvas_app",

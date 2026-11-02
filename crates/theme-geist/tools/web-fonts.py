@@ -3,7 +3,7 @@
 # dependencies = ["fonttools[woff]>=4.53"]
 # ///
 """Builds the fallback faces the web builds of the native apps register
-(`stencil_theme_geist::GEIST`'s fallbacks on wasm32) into `assets/fonts/web/`.
+(`stencil_theme_geist::GEIST`'s fallbacks on wasm32) into `crates/theme-geist/fonts/web/`.
 
 A browser gives wasm none of its installed fonts, so whatever the page fonts
 (Geist, Ioskeley Mono, Excalifont) lack would draw as `.notdef` boxes: keycaps
@@ -38,7 +38,7 @@ from fontTools.ttLib import TTFont
 from fontTools.varLib import instancer
 
 ROOT = Path(__file__).resolve().parents[3]
-PAGE_FONTS = ROOT / 'assets/fonts'
+PAGE_FONTS = ROOT / 'crates/theme-geist/fonts'
 SOURCES = ROOT / 'packages/ui/fonts'
 OUT = PAGE_FONTS / 'web'
 CACHE = ROOT / 'target/web-fonts'

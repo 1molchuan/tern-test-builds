@@ -47,22 +47,22 @@ pub const GEIST: ThemePack = ThemePack {
 const FACES: [FontFace; 4] = [
 	FontFace {
 		family: "Geist",
-		data:   include_bytes!("../../../assets/fonts/GeistVariable.ttf"),
+		data:   include_bytes!("../fonts/GeistVariable.ttf"),
 		weight: (100.0, 900.0),
 	},
 	FontFace {
 		family: "Ioskeley Mono Term",
-		data:   include_bytes!("../../../assets/fonts/IoskeleyMonoTerm-Regular.ttf"),
+		data:   include_bytes!("../fonts/IoskeleyMonoTerm-Regular.ttf"),
 		weight: (400.0, 400.0),
 	},
 	FontFace {
 		family: "Ioskeley Mono Term",
-		data:   include_bytes!("../../../assets/fonts/IoskeleyMonoTerm-Medium.ttf"),
+		data:   include_bytes!("../fonts/IoskeleyMonoTerm-Medium.ttf"),
 		weight: (500.0, 600.0),
 	},
 	FontFace {
 		family: "Excalifont",
-		data:   include_bytes!("../../../assets/fonts/Excalifont-Regular.ttf"),
+		data:   include_bytes!("../fonts/Excalifont-Regular.ttf"),
 		weight: (400.0, 400.0),
 	},
 ];
@@ -74,18 +74,12 @@ const FACES: [FontFace; 4] = [
 /// (`just web-fonts`) builds them.
 #[cfg(target_arch = "wasm32")]
 const FALLBACKS: &[FallbackFace] = &[
-	FallbackFace {
-		name: "Inter",
-		data: include_bytes!("../../../assets/fonts/web/Inter-Fallback.ttf"),
-	},
+	FallbackFace { name: "Inter", data: include_bytes!("../fonts/web/Inter-Fallback.ttf") },
 	FallbackFace {
 		name: "DejaVu Sans",
-		data: include_bytes!("../../../assets/fonts/web/DejaVuSans-Fallback.ttf"),
+		data: include_bytes!("../fonts/web/DejaVuSans-Fallback.ttf"),
 	},
-	FallbackFace {
-		name: "Twemoji Mozilla",
-		data: include_bytes!("../../../assets/fonts/web/Twemoji.ttf"),
-	},
+	FallbackFace { name: "Twemoji Mozilla", data: include_bytes!("../fonts/web/Twemoji.ttf") },
 ];
 
 /// No cascade fallbacks off the web: installed fonts back the cascade.

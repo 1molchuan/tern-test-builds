@@ -24,7 +24,7 @@ stencil-icons.workspace = true
 stencil-image.workspace = true
 # Popover menus and HasUi-based components of the view's chrome.
 stencil-kit.workspace = true
-stencil-text.workspace = true
+stencil-text = { workspace = true, features = ["svg"] }
 stencil-ui.workspace = true
 thiserror.workspace = true
 tiny-skia.workspace = true
@@ -36,8 +36,8 @@ usvg.workspace = true
 stencil-chrome.workspace = true
 stencil-devtools.workspace = true
 stencil-effects.workspace = true
+stencil-fonts-symbols.workspace = true
 stencil-harness.workspace = true
-stencil-platform.workspace = true
 stencil-spelling.workspace = true
 stencil-system.workspace = true
 stencil-theme-geist.workspace = true

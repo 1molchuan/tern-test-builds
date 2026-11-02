@@ -919,7 +919,7 @@ mod tests {
 		}
 	}
 
-	static GEIST: &[u8] = include_bytes!("../../../../assets/fonts/GeistVariable.ttf");
+	static GEIST: &[u8] = include_bytes!("../../../theme-geist/fonts/GeistVariable.ttf");
 
 	/// Geist for every family, bold through its `wght` axis, italic slanted.
 	struct Geist;

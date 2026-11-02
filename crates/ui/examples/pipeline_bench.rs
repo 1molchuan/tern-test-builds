@@ -142,7 +142,7 @@ fn now(k: usize) -> f64 {
 /// scale 2.
 fn document(css: &str) -> Document {
 	let mut doc = Document::new();
-	let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+	let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../text/tests/fixtures");
 	for (family, file, weight) in [
 		("Geist", "GeistVariable.ttf", (100.0, 900.0)),
 		("Ioskeley Mono Term", "IoskeleyMonoTerm-Regular.ttf", (400.0, 400.0)),

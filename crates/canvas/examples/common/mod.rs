@@ -74,7 +74,7 @@ impl Harness {
 		let gpu = gfx::Gpu::new().ok()?;
 		let renderer = gfx::Renderer::new(&gpu);
 		let mut ui = Document::new();
-		let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+		let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../text/tests/fixtures");
 		for (family, file, weight) in [
 			("Geist", "GeistVariable.ttf", (100.0, 900.0)),
 			("Ioskeley Mono Term", "IoskeleyMonoTerm-Regular.ttf", (400.0, 400.0)),

@@ -285,7 +285,7 @@ mod tests {
 
 	#[test]
 	fn a_label_edits_at_the_size_it_was_fitted_to() {
-		let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+		let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../text/tests/fixtures");
 		let mut fonts = FontSystem::new();
 		fonts
 			.add_face("Geist", &dir.join("GeistVariable.ttf"), (100.0, 900.0), false)

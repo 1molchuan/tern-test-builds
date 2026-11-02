@@ -48,7 +48,7 @@ fn within<T: Send + 'static>(secs: u64, f: impl FnOnce() -> T + Send + 'static) 
 
 /// A font system with the faces the canvas lays text out in.
 fn fonts() -> FontSystem {
-	let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+	let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../text/tests/fixtures");
 	let mut fonts = FontSystem::new();
 	for (family, file, weight) in [
 		("Geist", "GeistVariable.ttf", (100.0, 900.0)),

@@ -33,6 +33,8 @@ wgpu.workspace = true
 naga.workspace = true
 png.workspace = true
 stencil-markdown.workspace = true
+stencil-fonts-symbols.workspace = true
+stencil-theme-geist.workspace = true
 
 [lints]
 workspace = true

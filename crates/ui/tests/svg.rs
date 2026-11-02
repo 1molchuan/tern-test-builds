@@ -18,7 +18,7 @@ use stencil_ui::{Document, NodeId, Tag, css::Property, gfx};
 const SCALE: f32 = 2.0;
 
 fn fonts_dir() -> std::path::PathBuf {
-	Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts")
+	Path::new(env!("CARGO_MANIFEST_DIR")).join("../text/tests/fixtures")
 }
 
 fn tag(name: &str) -> Tag {

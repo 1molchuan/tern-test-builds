@@ -12,7 +12,7 @@ use stencil_diagram::{Fonts, Parsed, Raster, Theme, render};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
 	let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-	let fonts = Fonts::load(&manifest.join("../../assets/fonts"));
+	let fonts = Fonts::load(&manifest.join("../text/tests/fixtures"));
 	let out_dir = manifest.join("../../target/diagrams");
 	std::fs::create_dir_all(&out_dir)?;
 
