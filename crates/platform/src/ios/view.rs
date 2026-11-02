@@ -10,7 +10,8 @@
 //! software keyboard shows only while a field is focused and the user
 //! tapped since with a finger, or with Apple Pencil while the system expects
 //! no handwriting (an empty `inputView` hides it otherwise): a pan or a long
-//! press brings none.
+//! press brings none, except the text interaction's long press inside the
+//! focused field, which places the caret.
 //!
 //! Being a `UITextInput`, the whole view would be one field to Scribble,
 //! which would then take every Apple Pencil stroke for writing. Its
@@ -19,6 +20,13 @@
 //! fields under the pencil ([`Event::FindTextFields`]) and focuses the one
 //! the user writes in ([`Event::FocusTextField`]); anywhere else the pencil
 //! is a pointer.
+//!
+//! While a field is focused, a `UITextInteraction` over the document draws
+//! `UIKit`'s caret, selection, handles and loupe for it and takes the
+//! touches that tap, long-press or drag them inside the field's box: the
+//! touches it takes reach the app as canceled pointers, and its edit menu
+//! offers what the document allows. Taps elsewhere and pans everywhere stay
+//! the app's.
 //!
 //! Apple Pencil hovering over the view (iPadOS 16.1+ on iPads that sense
 //! it) is that pen pointer moving unpressed, through a
@@ -47,7 +55,7 @@ use objc2_quartz_core::{CACurrentMediaTime, CADisplayLink, CAFrameRateRange, CAM
 
 use super::{
 	clipboard,
-	document::{Changes, Document},
+	document::{Changes, Document, Lift},
 	gesture::{self, Fingers, Touch},
 	host::Host,
 	keyrow::{KeyRowView, RowKey},
@@ -59,7 +67,7 @@ use super::{
 		UIAccessibilityReduceMotionStatusDidChangeNotification,
 		UIIndirectScribbleInteractionDelegate, UIKey, UIKeyInput, UIPencilInteractionDelegate,
 		UIPress, UIResponder, UIScribbleInteractionDelegate, UITextInput, UITextInputTraits,
-		UITextPosition, UITextRange, UITextSelectionRect, UITouch, UIView,
+		UITextInteractionDelegate, UITextPosition, UITextRange, UITextSelectionRect, UITouch, UIView,
 	},
 };
 use crate::{
@@ -207,6 +215,12 @@ pub struct ViewIvars {
 	edit_items: Cell<Option<EditMenu>>,
 	/// What the last edit menu points at, view points.
 	edit_rect: Cell<Rect64>,
+	/// The `UITextInteraction` over the focused field and the field's id,
+	/// while a field is focused ([`StencilView::sync_text_interaction`]).
+	text_interaction: RefCell<Option<(Retained<AnyObject>, u64)>>,
+	/// The `UITextLoupeSession` the app's loupe shows in
+	/// ([`StencilView::show_loupe`]), while it shows.
+	loupe: RefCell<Option<Retained<AnyObject>>>,
 }
 
 define_class!(
@@ -350,15 +364,15 @@ define_class!(
 		}
 
 		#[unsafe(method(canPerformAction:withSender:))]
-		fn can_perform_action(&self, action: Sel, _sender: Option<&AnyObject>) -> bool {
+		fn can_perform_action(&self, action: Sel, sender: Option<&AnyObject>) -> bool {
 			// No early `return`: `define_class!` turns a `bool` result into `Bool`
 			// around the body, so a `return false` would skip the conversion.
-			edit_action(action).is_some_and(|command| {
-				self.ivars()
-					.edit_items
-					.get()
-					.is_none_or(|menu| offers(&menu, command))
-			})
+			let iv = self.ivars();
+			match iv.edit_items.get() {
+				Some(menu) => edit_action(action).is_some_and(|command| offers(&menu, command)),
+				None if iv.text_interaction.borrow().is_some() => self.field_performs(action, sender),
+				None => edit_action(action).is_some(),
+			}
 		}
 
 		#[unsafe(method(editMenuInteraction:targetRectForConfiguration:))]
@@ -398,6 +412,11 @@ define_class!(
 		#[unsafe(method(selectAll:))]
 		fn menu_select_all(&self, _sender: Option<&AnyObject>) {
 			self.dispatch(Event::Command(EditCommand::SelectAll));
+		}
+
+		#[unsafe(method(select:))]
+		fn menu_select(&self, _sender: Option<&AnyObject>) {
+			self.select_word();
 		}
 
 		#[unsafe(method(stencilDisplayTick:))]
@@ -652,19 +671,7 @@ define_class!(
 
 		#[unsafe(method_id(tokenizer))]
 		fn tokenizer(&self) -> Retained<AnyObject> {
-			self.ivars()
-				.tokenizer
-				.get_or_init(|| {
-					let class = AnyClass::get(c"UITextInputStringTokenizer")
-						.expect("UIKit defines UITextInputStringTokenizer");
-					// SAFETY: `initWithTextInput:` is the tokenizer's designated
-					// initializer, taking this `UITextInput` responder.
-					unsafe {
-						let tokenizer: Allocated<AnyObject> = msg_send![class, alloc];
-						msg_send![tokenizer, initWithTextInput: self]
-					}
-				})
-				.clone()
+			self.string_tokenizer()
 		}
 
 		#[unsafe(method_id(positionWithinRange:farthestInDirection:))]
@@ -734,6 +741,15 @@ define_class!(
 		fn character_range_at_point(&self, point: CGPoint) -> Option<Retained<UITextRange>> {
 			let (start, end) = self.ivars().document.borrow().character_at(to_point(point));
 			Some(Retained::into_super(TextRange::new(start, end)))
+		}
+	}
+
+	// SAFETY: every `UITextInteractionDelegate` method is optional; the
+	// signature matches the protocol's.
+	unsafe impl UITextInteractionDelegate for StencilView {
+		#[unsafe(method(interactionShouldBegin:atPoint:))]
+		fn text_interaction_should_begin(&self, _interaction: &AnyObject, point: CGPoint) -> bool {
+			self.ivars().document.borrow().writes_at(to_point(point))
 		}
 	}
 
@@ -907,6 +923,147 @@ impl StencilView {
 		let was = self.ivars().editing.replace(true);
 		edit();
 		self.ivars().editing.set(was);
+	}
+
+	/// The `UITextInputStringTokenizer` over the document, made the first
+	/// time one is asked for.
+	fn string_tokenizer(&self) -> Retained<AnyObject> {
+		self
+			.ivars()
+			.tokenizer
+			.get_or_init(|| {
+				let class = AnyClass::get(c"UITextInputStringTokenizer")
+					.expect("UIKit defines UITextInputStringTokenizer");
+				// SAFETY: `initWithTextInput:` is the tokenizer's designated
+				// initializer, taking this `UITextInput` responder.
+				unsafe {
+					let tokenizer: Allocated<AnyObject> = msg_send![class, alloc];
+					msg_send![tokenizer, initWithTextInput: self]
+				}
+			})
+			.clone()
+	}
+
+	/// Whether the text interaction's edit menu offers `action` over the
+	/// focused field: Copy and Cut over a selection, Paste while the
+	/// pasteboard holds text, Select All unless everything is selected,
+	/// Select at a caret in text; `UIKit`'s own items (Look Up, Translate,
+	/// Share…, which read the document) as `UIResponder` answers them.
+	fn field_performs(&self, action: Sel, sender: Option<&AnyObject>) -> bool {
+		let (selection, end) = {
+			let document = self.ivars().document.borrow();
+			(document.selection(), document.end())
+		};
+		let selected = selection.0 != selection.1;
+		match edit_action(action) {
+			Some(EditCommand::Copy | EditCommand::Cut) => selected,
+			Some(EditCommand::Paste) => clipboard::has_text(),
+			Some(EditCommand::SelectAll) => selection != (0, end),
+			Some(_) => false,
+			None if action == sel!(select:) => !selected && end > 0,
+			// SAFETY: forwarding the same selector and arguments to UIView.
+			None => unsafe { msg_send![super(self), canPerformAction: action, withSender: sender] },
+		}
+	}
+
+	/// The edit menu's Select: the word around the caret, as the tokenizer
+	/// finds it (the one after the caret, else the one before), selected as
+	/// the input system selects (`setSelectedTextRange:`), which it is told
+	/// of.
+	fn select_word(&self) {
+		let (start, end) = self.ivars().document.borrow().selection();
+		if start != end {
+			return;
+		}
+		let tokenizer = self.string_tokenizer();
+		let at = TextPosition::new(start);
+		let word = |direction: isize| -> Option<Retained<UITextRange>> {
+			// SAFETY: `rangeEnclosingPosition:withGranularity:inDirection:`
+			// takes one of the document's positions, a `UITextGranularity` and
+			// a `UITextDirection` (both `NSInteger`) and returns a range of the
+			// document's or nil.
+			unsafe {
+				msg_send![
+					&*tokenizer,
+					rangeEnclosingPosition: &*at,
+					withGranularity: uikit::TEXT_GRANULARITY_WORD,
+					inDirection: direction
+				]
+			}
+		};
+		let range =
+			word(uikit::STORAGE_DIRECTION_FORWARD).or_else(|| word(uikit::STORAGE_DIRECTION_BACKWARD));
+		let Some(span) = text::span_of(range.as_deref()).filter(|span| span.start != span.end) else {
+			return;
+		};
+		let changes = Changes { text: false, selection: true };
+		self.notify(changes, false);
+		self.select_text(span.start, span.end);
+		self.notify(changes, true);
+	}
+
+	/// Holds a `UITextInteraction` over the focused field while one is
+	/// focused (none before iOS 13): made for each field focus moves to,
+	/// removed when the field goes.
+	fn sync_text_interaction(&self) {
+		let iv = self.ivars();
+		let field = iv.document.borrow().field().map(|field| field.id);
+		let held = iv.text_interaction.borrow().as_ref().map(|&(_, id)| id);
+		if field == held {
+			return;
+		}
+		if let Some((old, _)) = iv.text_interaction.take() {
+			// SAFETY: `removeInteraction:` takes one of the view's
+			// interactions.
+			let _: () = unsafe { msg_send![self, removeInteraction: &*old] };
+		}
+		if let Some(id) = field
+			&& let Some(interaction) = self.add_text_interaction()
+		{
+			iv.text_interaction.replace(Some((interaction, id)));
+		}
+	}
+
+	/// Adds a `UITextInteraction` for editable text over the document, its
+	/// gestures beginning only inside the focused field
+	/// (`interactionShouldBegin:atPoint:`). Its recognizers hold back no
+	/// touch's end (`delaysTouchesEnded`): a tap anywhere reaches the app at
+	/// once, not after its double tap gave up, and one inside the field
+	/// still focuses and brings the keyboard. `None` before iOS 13.
+	fn add_text_interaction(&self) -> Option<Retained<AnyObject>> {
+		let class = AnyClass::get(c"UITextInteraction")?;
+		let this: &AnyObject = self;
+		// SAFETY: `textInteractionForMode:` takes a `UITextInteractionMode`
+		// (`NSInteger`) and returns an interaction or nil; `setTextInput:`
+		// takes this `UITextInput` responder and `setDelegate:` an object
+		// answering the delegate's optional methods (both held weakly: the
+		// view owns the interaction); `addInteraction:` takes a
+		// `UIInteraction`, which it is; `setDelaysTouchesEnded:` takes a
+		// `BOOL`, on the recognizers the interaction added.
+		unsafe {
+			let interaction: Option<Retained<AnyObject>> =
+				msg_send![class, textInteractionForMode: uikit::TEXT_INTERACTION_EDITABLE];
+			let interaction = interaction?;
+			let _: () = msg_send![&*interaction, setTextInput: this];
+			let _: () = msg_send![&*interaction, setDelegate: this];
+			let before = self.recognizers();
+			let _: () = msg_send![self, addInteraction: &*interaction];
+			for recognizer in self.recognizers() {
+				if !before.iter().any(|old| std::ptr::eq(&**old, &*recognizer)) {
+					let _: () = msg_send![&*recognizer, setDelaysTouchesEnded: false];
+				}
+			}
+			Some(interaction)
+		}
+	}
+
+	/// The view's gesture recognizers.
+	fn recognizers(&self) -> Vec<Retained<AnyObject>> {
+		// SAFETY: `gestureRecognizers` returns an array of the view's
+		// recognizers, or nil.
+		let list: Option<Retained<NSArray<AnyObject>>> =
+			unsafe { msg_send![self, gestureRecognizers] };
+		list.map_or_default(|list| list.iter().collect())
 	}
 
 	/// `UITextAutocorrectionType` and `UITextSpellCheckingType`: yes in an
@@ -1110,6 +1267,8 @@ impl StencilView {
 			edit_menu: OnceCell::new(),
 			edit_items: Cell::new(None),
 			edit_rect: Cell::new(Rect64::default()),
+			text_interaction: RefCell::new(None),
+			loupe: RefCell::new(None),
 		});
 		let frame = uikit::rect(0.0, 0.0, 0.0, 0.0);
 		// SAFETY: `initWithFrame:` is UIView's designated initializer.
@@ -1458,11 +1617,13 @@ impl StencilView {
 
 	/// Enables (`Some`) or disables text input. The input system hears of
 	/// the app's own changes to the field (not of the outcome of its
-	/// edits); turning text input off ends a composition. The software
-	/// keyboard stays up while text input stays on and goes with it; a tap
-	/// brings it up ([`Self::tapped`]). Focus moving between an input that
-	/// takes prose and one that does not turns autocorrection on or off in
-	/// the keyboard showing.
+	/// edits), its geometry's included, which lays the text interaction's
+	/// caret and handles out again ([`Self::sync_text_interaction`]: one
+	/// over each field focused); turning text input off ends a composition.
+	/// The software keyboard stays up while text input stays on and goes
+	/// with it; a tap brings it up ([`Self::tapped`]). Focus moving between
+	/// an input that takes prose and one that does not turns autocorrection
+	/// on or off in the keyboard showing.
 	pub(crate) fn set_text_input(&self, input: Option<&TextInput>) {
 		let iv = self.ivars();
 		let changes = iv.document.borrow().changes(input);
@@ -1475,6 +1636,7 @@ impl StencilView {
 		if tell {
 			self.notify(changes, true);
 		}
+		self.sync_text_interaction();
 		let keyboard = input.is_some() && iv.keyboard.get();
 		self.show_keyboard(keyboard);
 		if keyboard && iv.document.borrow().autocorrects() != was_prose {
@@ -1560,6 +1722,52 @@ impl StencilView {
 			];
 			let _: () = msg_send![&**interaction, presentEditMenuWithConfiguration: &*configuration];
 		}
+	}
+
+	/// Shows the loupe magnifying the view around `at` (view points) as the
+	/// app drags a selection handle of its own, moving it while it shows;
+	/// `None` hides it. A `UITextLoupeSession`: nothing before iOS 17.
+	pub(crate) fn show_loupe(&self, at: Option<Point64>) {
+		let iv = self.ivars();
+		let Some(at) = at else {
+			if let Some(loupe) = iv.loupe.take() {
+				// SAFETY: `invalidate` takes nothing.
+				let _: () = unsafe { msg_send![&*loupe, invalidate] };
+			}
+			return;
+		};
+		let point = CGPoint::new(at.x, at.y);
+		if let Some(loupe) = iv.loupe.borrow().as_ref() {
+			// SAFETY: `moveToPoint:withCaretRect:trackingCaret:` takes a point
+			// and a rect in the session's view and a `BOOL`: the loupe follows
+			// the point, not a caret.
+			let _: () = unsafe {
+				msg_send![
+					&**loupe,
+					moveToPoint: point,
+					withCaretRect: uikit::rect(at.x, at.y, 0.0, 0.0),
+					trackingCaret: false
+				]
+			};
+			return;
+		}
+		let Some(class) = AnyClass::get(c"UITextLoupeSession") else {
+			return;
+		};
+		let no_widget: Option<&UIView> = None;
+		// SAFETY: `beginLoupeSessionAtPoint:fromSelectionWidgetView:inView:`
+		// takes a point in the view, an optional selection handle view (none:
+		// the app draws its handles) and the view, and returns the session or
+		// nil.
+		let loupe: Option<Retained<AnyObject>> = unsafe {
+			msg_send![
+				class,
+				beginLoupeSessionAtPoint: point,
+				fromSelectionWidgetView: no_widget,
+				inView: self
+			]
+		};
+		iv.loupe.replace(loupe);
 	}
 
 	/// Tells the input delegate the document's text or selection will
@@ -1904,15 +2112,19 @@ impl StencilView {
 	/// Touches began, ended or were canceled: one by one through the finger
 	/// tracker to the app, each touch's events delivered at its time before
 	/// the next touch is taken (the app asks for raw touches while a
-	/// finger's `PointerDown` is delivered). A touch beginning may move the
-	/// caret: the input system's typed text goes ([`Self::forget_typed`]).
+	/// finger's `PointerDown` is delivered). Touches lifting are told to
+	/// the document first ([`Self::lifted`]).
 	fn touches(&self, touches: &NSSet<UITouch>, phase: Phase) {
-		if phase == Phase::Began {
-			self.forget_typed();
-		}
 		let iv = self.ivars();
 		for touch in touches.iter() {
 			let touch = self.touch(&touch);
+			match phase {
+				Phase::Began => iv.document.borrow_mut().pressed(touch.pos),
+				Phase::Ended | Phase::Canceled => {
+					let lift = iv.document.borrow_mut().lifted(phase == Phase::Canceled);
+					self.lifted(lift, touch.kind);
+				},
+			}
 			let events = {
 				let mut fingers = iv.fingers.borrow_mut();
 				match phase {
@@ -1927,6 +2139,28 @@ impl StencilView {
 			if touch.kind == PointerType::Pen && phase != Phase::Began {
 				self.pencil_lifted();
 			}
+		}
+	}
+
+	/// The last contact on the view lifted as `lift`, the last one a
+	/// `kind` touch. A tap or long press may move the caret: the input
+	/// system's typed text goes ([`Self::forget_typed`]); pans, scrolls and
+	/// pinches keep it. A press inside the focused field that the text
+	/// interaction took (its tap, its loupe), which the app saw canceled,
+	/// is the tap that brings the keyboard ([`Self::tapped`]).
+	fn lifted(&self, lift: Lift, kind: PointerType) {
+		match lift {
+			Lift::Tap => self.forget_typed(),
+			Lift::Taken => {
+				let in_field = {
+					let document = self.ivars().document.borrow();
+					document.writes_at(document.press_start())
+				};
+				if in_field && self.ivars().text_interaction.borrow().is_some() {
+					self.tapped(kind);
+				}
+			},
+			Lift::Down | Lift::Moved => {},
 		}
 	}
 
@@ -2029,6 +2263,12 @@ impl StencilView {
 				samples.push(self.touch(touch));
 			} else {
 				samples.extend(coalesced);
+			}
+		}
+		{
+			let mut document = self.ivars().document.borrow_mut();
+			for sample in &samples {
+				document.dragged(sample.pos);
 			}
 		}
 		let (events, pen) = {

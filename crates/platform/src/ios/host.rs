@@ -199,6 +199,14 @@ impl Host {
 		self.view.show_edit_menu(menu);
 	}
 
+	/// Shows the system loupe magnifying the view around `at` (view points)
+	/// while the app drags a selection handle it draws, following each
+	/// later `Some`; `None` hides it. Nothing before iOS 17
+	/// (`UITextLoupeSession`).
+	pub fn show_loupe(&mut self, at: Option<Point>) {
+		self.view.show_loupe(at.map(crate::Point64::from));
+	}
+
 	/// Always `true`: `UIKit`'s text system reads the focused field, which
 	/// Apple Pencil writes into, scratches words out of and selects by its
 	/// glyphs (Scribble).

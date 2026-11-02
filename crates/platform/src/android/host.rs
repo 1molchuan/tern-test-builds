@@ -12,12 +12,9 @@ use std::{
 };
 
 use android_activity::{AndroidAppWaker, WindowManagerFlags};
-use jni::{
-	JavaVM, jni_sig, jni_str,
-	objects::{JObject, JValue},
-};
+use jni::{jni_sig, jni_str, objects::JValue};
 
-use super::{State, now};
+use super::{State, ime::on_ui_thread, now};
 #[cfg(feature = "notifications")]
 use crate::Notification;
 #[cfg(feature = "share")]
@@ -124,25 +121,11 @@ impl Host {
 			return;
 		}
 		self.state.starting.set(false);
-		let app = self.state.activity.clone();
 		// StencilActivity's pre-draw gate lives on the Java UI thread.
-		self
-			.state
-			.activity
-			.run_on_java_main_thread(Box::new(move || {
-				// SAFETY: the activity's VM stays valid for the process.
-				let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
-				let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
-					// SAFETY: the glue owns the global activity reference;
-					// this borrow does not delete it.
-					let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
-					env.call_method(&activity, jni_str!("firstFramePresented"), jni_sig!("()V"), &[])?;
-					Ok(())
-				});
-				if let Err(error) = result {
-					tracing::error!(%error, "cannot release the launch screen");
-				}
-			}));
+		on_ui_thread(&self.state.activity, "release the launch screen", |env, activity| {
+			env.call_method(activity, jni_str!("firstFramePresented"), jni_sig!("()V"), &[])?;
+			Ok(())
+		});
 	}
 
 	/// Requests a frame after `seconds` (an earlier pending request wins).
@@ -207,13 +190,29 @@ impl Host {
 	/// compositions as [`Event::Preedit`](crate::Event::Preedit). A finger
 	/// tap shows the software keyboard; blurring hides it. Focus moving to
 	/// another input ([`TextInput::element`]) restarts the connection.
+	///
+	/// The keyboard reads and edits the focused [`TextInput::field`]: its
+	/// edits arrive as [`Event::SelectText`](crate::Event::SelectText)
+	/// followed by the text, composition or Backspace that replaces the
+	/// selection, and the app answers each with the field's new state before
+	/// it returns. A prose field ([`TextInput::autocorrect`]) gets the
+	/// keyboard's suggestions and autocorrection. Focus moving or the field's
+	/// text or selection changing closes the edit menu.
 	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
+		let edited = self.state.ime.set_field(
+			input.and_then(|input| input.field.as_ref()),
+			input.is_some_and(|input| input.autocorrect),
+		);
 		let element = input.map(|input| input.element);
 		let was = self.state.text_input.replace(element);
 		if element.is_none() || was.is_none() {
 			self.state.touched.set(false);
 		}
 		self.state.sync_keyboard(false);
+		self.state.ime.push_field(&self.state.activity);
+		if edited || was != element {
+			self.state.hide_edit_menu();
+		}
 	}
 
 	/// A finger or pen tapped (a press that clicked, reported after the text
@@ -226,10 +225,59 @@ impl Host {
 		}
 	}
 
-	/// Always `false`: the keyboard reads no field ([`TextInput::field`]
-	/// stays `None`).
+	/// Always `true`: the keyboard reads and edits the focused field
+	/// ([`TextInput::field`]), so its suggestions replace the words it
+	/// sees.
 	pub const fn reads_text_fields(&self) -> bool {
-		false
+		true
+	}
+
+	/// Shows the system's floating text toolbar beside `menu.rect` (view
+	/// points) with the items it offers; a pick arrives as its
+	/// [`Event::Command`](crate::Event::Command). The next touch closes it,
+	/// as does a change of focus or of the field's text or selection
+	/// ([`Self::set_text_input`]).
+	pub fn show_edit_menu(&mut self, menu: &crate::EditMenu) {
+		if !(menu.cut || menu.copy || menu.paste || menu.select_all) {
+			self.state.hide_edit_menu();
+			return;
+		}
+		let rect = menu.rect;
+		let [left, top] = self.state.window_px(rect.x, rect.y);
+		let [right, bottom] = self.state.window_px(rect.x + rect.w, rect.y + rect.h);
+		let menu = *menu;
+		self.state.edit_menu.set(true);
+		on_ui_thread(&self.state.activity, "show the edit menu", move |env, activity| {
+			env.call_method(activity, jni_str!("showEditMenu"), jni_sig!("(FFFFZZZZ)V"), &[
+				JValue::Float(left),
+				JValue::Float(top),
+				JValue::Float(right),
+				JValue::Float(bottom),
+				JValue::Bool(menu.cut),
+				JValue::Bool(menu.copy),
+				JValue::Bool(menu.paste),
+				JValue::Bool(menu.select_all),
+			])?;
+			Ok(())
+		});
+	}
+
+	/// Magnifies the text around `at` (view points) above it, as a dragged
+	/// selection handle does, or (`None`) stops: the system `Magnifier`,
+	/// best effort (a window it cannot copy from shows none).
+	pub fn show_loupe(&mut self, at: Option<crate::Point>) {
+		let (shown, [x, y]) = match at {
+			Some(at) => (true, self.state.window_px(at.x, at.y)),
+			None => (false, [0.0, 0.0]),
+		};
+		on_ui_thread(&self.state.activity, "show the loupe", move |env, activity| {
+			env.call_method(activity, jni_str!("showLoupe"), jni_sig!("(ZFF)V"), &[
+				JValue::Bool(shown),
+				JValue::Float(x),
+				JValue::Float(y),
+			])?;
+			Ok(())
+		});
 	}
 
 	/// No-op: nothing asks for handwriting targets
@@ -247,53 +295,29 @@ impl Host {
 		if self.state.light_bars.replace(Some(light)) == Some(light) {
 			return;
 		}
-		let app = self.state.activity.clone();
-		self
-			.state
-			.activity
-			.run_on_java_main_thread(Box::new(move || {
-				// SAFETY: the activity's VM stays valid for the process.
-				let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
-				let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
-					// SAFETY: the glue owns the global activity reference;
-					// this borrow does not delete it.
-					let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
-					let window = env
-						.call_method(
-							&activity,
-							jni_str!("getWindow"),
-							jni_sig!("()Landroid/view/Window;"),
-							&[],
-						)?
-						.l()?;
-					let decor = env
-						.call_method(
-							&window,
-							jni_str!("getDecorView"),
-							jni_sig!("()Landroid/view/View;"),
-							&[],
-						)?
-						.l()?;
-					let flags = env
-						.call_method(&decor, jni_str!("getSystemUiVisibility"), jni_sig!("()I"), &[])?
-						.i()?;
-					// LIGHT_STATUS_BAR and LIGHT_NAVIGATION_BAR, supported on
-					// every Android version we ship. Preserve layout/IME flags.
-					const LIGHT_BARS: i32 = 0x2000 | 0x10;
-					let flags = if light {
-						flags | LIGHT_BARS
-					} else {
-						flags & !LIGHT_BARS
-					};
-					env.call_method(&decor, jni_str!("setSystemUiVisibility"), jni_sig!("(I)V"), &[
-						JValue::Int(flags),
-					])?;
-					Ok(())
-				});
-				if let Err(error) = result {
-					tracing::error!(%error, "cannot set system-bar icon contrast");
-				}
-			}));
+		on_ui_thread(&self.state.activity, "set system-bar icon contrast", move |env, activity| {
+			let window = env
+				.call_method(activity, jni_str!("getWindow"), jni_sig!("()Landroid/view/Window;"), &[])?
+				.l()?;
+			let decor = env
+				.call_method(&window, jni_str!("getDecorView"), jni_sig!("()Landroid/view/View;"), &[])?
+				.l()?;
+			let flags = env
+				.call_method(&decor, jni_str!("getSystemUiVisibility"), jni_sig!("()I"), &[])?
+				.i()?;
+			// LIGHT_STATUS_BAR and LIGHT_NAVIGATION_BAR, supported on every
+			// Android version we ship. Preserve layout/IME flags.
+			const LIGHT_BARS: i32 = 0x2000 | 0x10;
+			let flags = if light {
+				flags | LIGHT_BARS
+			} else {
+				flags & !LIGHT_BARS
+			};
+			env.call_method(&decor, jni_str!("setSystemUiVisibility"), jni_sig!("(I)V"), &[
+				JValue::Int(flags),
+			])?;
+			Ok(())
+		});
 	}
 
 	/// No-op: the window stops above the navigation bar.

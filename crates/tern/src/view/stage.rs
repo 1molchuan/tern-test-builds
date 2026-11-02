@@ -2992,6 +2992,8 @@ pub fn fit(app: &mut Tern) {
 	}
 	super::file::fit(app, &visible);
 	super::carly::block::fit(app);
+	// The composer as the frame laid it out, for the host's text system.
+	super::composer::publish(app);
 }
 
 /// Gives the live panes the sizes their grids planned

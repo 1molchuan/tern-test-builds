@@ -14,6 +14,14 @@
 //! [`Plan::Caret`]), after which the program's next frame shows the result.
 //!
 //! Offsets are UTF-16 code units, as on the wire.
+//!
+//! Input the program has not echoed yet ([`Predict`]): typing and ⌫ sent to
+//! it at its caret, and each `edit` event, leave an expected text and
+//! caret. Until its frames catch up, [`plan`] runs on the newest
+//! expectation, so an event's offsets (and its `len`) fit the text the
+//! program will hold once it reads the input queued ahead of the event.
+
+use std::collections::VecDeque;
 
 use stencil_textbuf::segment;
 use stencil_ui::EditCommand;
@@ -292,6 +300,144 @@ pub fn line(text: &str, at: usize, down: bool) -> Option<usize> {
 	Some(byte_to_utf16(text, to))
 }
 
+/// How long expectations wait for a frame that matches one (ms of the
+/// document clock) before [`Predict`] drops them.
+pub const EXPECT_MS: f64 = 1000.0;
+
+/// A program's text and caret (UTF-16): one it reported, or one it is
+/// expected to report ([`Predict`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Echo {
+	/// The text.
+	pub text:   String,
+	/// The caret (UTF-16).
+	pub cursor: usize,
+}
+
+impl Echo {
+	/// Whether the program reporting `text` with its caret at `cursor` is
+	/// this.
+	fn is(&self, text: &str, cursor: usize) -> bool {
+		self.cursor == cursor && self.text == text
+	}
+
+	/// This with `typed` inserted at the caret, the caret after it.
+	#[must_use]
+	pub fn typed(&self, typed: &str) -> Self {
+		let at = utf16_to_byte(&self.text, self.cursor);
+		let mut text = String::with_capacity(self.text.len() + typed.len());
+		text.push_str(&self.text[..at]);
+		text.push_str(typed);
+		text.push_str(&self.text[at..]);
+		Self { text, cursor: byte_to_utf16(&self.text, at) + len16(typed) }
+	}
+
+	/// This after ⌫: the grapheme before the caret deleted (nothing at the
+	/// text's start).
+	#[must_use]
+	pub fn backspace(&self) -> Self {
+		let at = utf16_to_byte(&self.text, self.cursor);
+		let from = segment::prev_grapheme(&self.text, at);
+		let mut text = self.text.clone();
+		text.replace_range(from..at, "");
+		Self { text, cursor: byte_to_utf16(&self.text, from) }
+	}
+
+	/// This after an `edit` event replacing `from..to` (UTF-16) with `with`,
+	/// the caret after it ([`Plan::Replace`]).
+	#[must_use]
+	pub fn replaced(&self, from: usize, to: usize, with: &str) -> Self {
+		let (a, b) = (utf16_to_byte(&self.text, from), utf16_to_byte(&self.text, to.max(from)));
+		let mut text = self.text.clone();
+		text.replace_range(a..b, with);
+		Self { text, cursor: byte_to_utf16(&self.text, a) + len16(with) }
+	}
+}
+
+/// What the terminal sent a program that keeps its own text, at its caret
+/// ([`Predict`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sent<'a> {
+	/// Typed text, written as typed.
+	Text(&'a str),
+	/// ⌫, unmodified.
+	Backspace,
+	/// Any other key, or a paste: what it does to the text is unknown.
+	Other,
+}
+
+/// The program's text and caret as expected after input it has not echoed
+/// yet: one expectation per input, oldest first.
+///
+/// When the program reports its state ([`Predict::reconcile`]): the newest
+/// expectation clears them all; an older one drops those through it; the
+/// state the program had when the oldest went out (the base) keeps them
+/// waiting; anything else drops them (its state wins). They go after
+/// [`EXPECT_MS`] without a match ([`Predict::expire`]).
+#[derive(Clone, Debug, Default)]
+pub struct Predict {
+	/// The program's state when the oldest pending expectation went out.
+	base:  Echo,
+	/// Pending expectations, oldest first.
+	queue: VecDeque<Echo>,
+	/// When the queue started or last matched (document ms).
+	since: f64,
+}
+
+impl Predict {
+	/// The newest expectation: the state the program will show once it
+	/// reads what was sent; `None` without any.
+	pub fn newest(&self) -> Option<&Echo> {
+		self.queue.back()
+	}
+
+	/// Expects the program to show `next` after input sent at `now`, while
+	/// its last report is `shown` (the base when nothing was pending).
+	pub fn expect(&mut self, shown: impl FnOnce() -> Echo, next: Echo, now: f64) {
+		if self.queue.is_empty() {
+			self.base = shown();
+			self.since = now;
+		}
+		self.queue.push_back(next);
+	}
+
+	/// Drops every expectation: input with an unknown effect went out, or
+	/// the program's state no longer leads to them.
+	pub fn clear(&mut self) {
+		self.queue.clear();
+	}
+
+	/// Whether the expectations have waited past [`EXPECT_MS`] at `now`
+	/// without a match.
+	pub fn expired(&self, now: f64) -> bool {
+		!self.queue.is_empty() && now - self.since > EXPECT_MS
+	}
+
+	/// Drops the expectations once [`Predict::expired`].
+	pub fn expire(&mut self, now: f64) {
+		if self.expired(now) {
+			self.clear();
+		}
+	}
+
+	/// The program reported `text` with its caret at `cursor` (UTF-16) at
+	/// `now`; see [`Predict`] for what that does to the expectations.
+	pub fn reconcile(&mut self, text: &str, cursor: usize, now: f64) {
+		self.expire(now);
+		let Some(newest) = self.queue.back() else {
+			return;
+		};
+		if newest.is(text, cursor) {
+			self.clear();
+		} else if let Some(i) = self.queue.iter().position(|e| e.is(text, cursor)) {
+			self.base = self.queue.drain(..=i).next_back().unwrap_or_default();
+			self.since = now;
+		} else if !self.base.is(text, cursor) {
+			self.clear();
+		}
+	}
+}
+
 /// The UTF-16 length of `text`.
 pub fn len16(text: &str) -> usize {
 	text.encode_utf16().count()
@@ -456,6 +602,86 @@ mod tests {
 		assert_eq!(byte_to_utf16(t, 3), 1);
 	}
 
+	fn echo(text: &str, cursor: usize) -> Echo {
+		Echo { text: text.to_owned(), cursor }
+	}
+
+	/// Expectations `a`, `ab`, `abc` typed from an empty text at time 0.
+	fn typed_abc() -> Predict {
+		let mut p = Predict::default();
+		let mut at = echo("", 0);
+		for c in ["a", "b", "c"] {
+			let next = at.typed(c);
+			p.expect(|| echo("", 0), next.clone(), 0.0);
+			at = next;
+		}
+		p
+	}
+
+	#[test]
+	fn the_newest_expectation_clears_the_queue() {
+		let mut p = typed_abc();
+		assert_eq!(p.newest(), Some(&echo("abc", 3)));
+		p.reconcile("abc", 3, 10.0);
+		assert_eq!(p.newest(), None);
+	}
+
+	#[test]
+	fn an_older_expectation_drops_those_through_it() {
+		let mut p = typed_abc();
+		p.reconcile("ab", 2, 10.0);
+		assert_eq!(p.newest(), Some(&echo("abc", 3)));
+		// The matched state is the new base: reporting it again waits on.
+		p.reconcile("ab", 2, 20.0);
+		assert_eq!(p.newest(), Some(&echo("abc", 3)));
+		// Its match restarted the clock.
+		p.reconcile("ab", 2, 10.0 + EXPECT_MS);
+		assert_eq!(p.newest(), Some(&echo("abc", 3)));
+	}
+
+	#[test]
+	fn the_base_keeps_waiting_and_anything_else_wins() {
+		let mut p = typed_abc();
+		p.reconcile("", 0, 10.0);
+		assert_eq!(p.newest(), Some(&echo("abc", 3)), "the program has not read it yet");
+		// Same text, another caret: not an expected state.
+		p.reconcile("ab", 0, 20.0);
+		assert_eq!(p.newest(), None);
+	}
+
+	#[test]
+	fn expectations_expire_without_a_match() {
+		let mut p = typed_abc();
+		assert!(!p.expired(EXPECT_MS));
+		assert!(p.expired(EXPECT_MS + 1.0));
+		p.reconcile("", 0, EXPECT_MS + 1.0);
+		assert_eq!(p.newest(), None);
+		// A new queue takes its base and clock afresh.
+		p.expect(|| echo("x", 1), echo("xy", 2), 5000.0);
+		p.reconcile("x", 1, 5500.0);
+		assert_eq!(p.newest(), Some(&echo("xy", 2)));
+	}
+
+	#[test]
+	fn echoes_follow_typing_deleting_and_edits_in_utf16() {
+		let e = echo("héllo 👋", 8);
+		assert_eq!(e.typed("!"), echo("héllo 👋!", 9));
+		assert_eq!(e.backspace(), echo("héllo ", 6), "the emoji goes whole");
+		assert_eq!(echo("", 0).backspace(), echo("", 0));
+		assert_eq!(e.replaced(1, 5, "ola"), echo("hola 👋", 4));
+	}
+
+	#[test]
+	fn edits_planned_on_a_prediction_fit_the_text_it_will_have() {
+		// "ab" went out typed after "x": the program will hold "xab".
+		let next = echo("x", 1).typed("ab");
+		assert_eq!(
+			run(&next.text, next.cursor, Some(sel(1, 3)), Op::Insert("cd")),
+			Some(Plan::Replace { from: 1, to: 3, text: "cd".into(), copy: None })
+		);
+		let start = cmd(EditCommand::MoveDocStart { extend: false });
+		assert_eq!(run(&next.text, next.cursor, None, start), Some(Plan::Caret(0)));
+	}
 	#[test]
 	fn logical_lines_keep_the_column_and_stop_at_the_ends() {
 		let t = "abcdef\nxy\nlonger";

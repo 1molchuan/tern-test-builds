@@ -760,6 +760,20 @@ pub(super) fn pointer_down(
 	Some(Drag::Field { node, unit, origin })
 }
 
+/// A touch's long press selects the word at viewport point `pos` in field
+/// `node`. Returns its byte range (the drag's origin); `None` while
+/// composing or before layout.
+pub(super) fn select_word(
+	doc: &mut Document,
+	node: NodeId,
+	pos: [f32; 2],
+) -> Option<(usize, usize)> {
+	let offset = offset_at(doc, node, pos)?;
+	let (a, b) = unit_at(doc, node, Unit::Word, offset);
+	select(doc, node, b, a);
+	Some((a, b))
+}
+
 /// Pointer moved to `pos` while selecting in field `node`.
 pub(super) fn drag(
 	doc: &mut Document,

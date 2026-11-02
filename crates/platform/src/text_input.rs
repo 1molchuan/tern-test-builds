@@ -5,10 +5,11 @@
 //!
 //! Every host anchors input methods at the [`TextInput::caret`]. A host
 //! whose text system reads and edits fields itself
-//! ([`Host::reads_text_fields`](crate::Host::reads_text_fields): iPadOS,
-//! where Apple Pencil writes into fields, scratches words out and circles
-//! them) also gets the focused field's value, selection and glyph geometry
-//! ([`TextInput::field`]), and edits it back through
+//! ([`Host::reads_text_fields`](crate::Host::reads_text_fields): iOS and
+//! Android, whose keyboards read the words around the caret to correct
+//! them, and where Apple Pencil writes into fields, scratches words out and
+//! circles them) also gets the focused field's value, selection and glyph
+//! geometry ([`TextInput::field`]), and edits it back through
 //! [`Event::SelectText`](crate::Event::SelectText) followed by
 //! [`Event::Text`](crate::Event::Text).
 
@@ -29,10 +30,12 @@ pub struct TextInput {
 	/// HTML `spellcheck` state says. Hosts without such corrections ignore
 	/// it.
 	pub autocorrect: bool,
-	/// The focused text field when it takes handwriting (an editable,
-	/// visible field that is not a password) and the host reads fields;
-	/// `None` for elements whose app owns the text, whose text system sees
-	/// only what it types there itself (and compositions).
+	/// The focused text field when the host reads fields: the text the app
+	/// keeps for the focused input (a program's composer), else the focused
+	/// field when it takes handwriting (an editable, visible field that is
+	/// not a password). `None` for other elements whose app owns the text
+	/// (a terminal's command line, a password), whose text system sees only
+	/// what it types there itself (and compositions).
 	pub field:       Option<TextField>,
 }
 

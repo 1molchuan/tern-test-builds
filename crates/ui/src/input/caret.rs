@@ -113,6 +113,8 @@ fn visible(doc: &Document, node: NodeId) -> bool {
 	input.focused == Some(node)
 		&& !input.window_blurred
 		&& !input.caret_hidden
+		// The host's text interaction draws the caret of a field it edits.
+		&& !doc.host_interacts(node)
 		&& (n.input.caret == n.input.anchor || n.input.preedit.is_some())
 		&& super::caret_color(&n.style.computed).0[3] > 0.0
 }

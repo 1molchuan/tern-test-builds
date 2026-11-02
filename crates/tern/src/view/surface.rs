@@ -850,6 +850,29 @@ impl Views {
 			.is_some_and(|(surface, view)| view.pages_pane(ui, surface))
 	}
 
+	/// The live view's focused editor as the host's text system reads it
+	/// ([`View::host_text`]) while `shown`; every other view's editor stops
+	/// being hosted.
+	pub fn host_text(
+		&mut self,
+		ui: &mut Ui<Tern>,
+		term: &Terminal,
+		shown: bool,
+	) -> Option<stencil_ui::HostText> {
+		let live = term.screen().surfaces().live_id();
+		let mut text = None;
+		let mut found = false;
+		for m in &mut self.mounted {
+			let is_live = !found && Some(m.key) == live;
+			found |= is_live;
+			let t = m.view.host_text(ui, shown && is_live);
+			if is_live {
+				text = t;
+			}
+		}
+		text
+	}
+
 	/// [`Views::live`], to edit through.
 	pub fn live_mut(&mut self, term: &Terminal) -> Option<&mut View> {
 		let live = term.screen().surfaces().live_id()?;

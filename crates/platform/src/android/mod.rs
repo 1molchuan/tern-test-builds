@@ -21,9 +21,13 @@
 //! physical codes as on Linux, under the PC keymap; Back is navigation, with
 //! Escape as the fallback when the app does not take it. The
 //! `StencilActivity` NativeActivity subclass adds a non-drawing editor view
-//! for IME commits, composition and editing actions. Its composing buffer
-//! mirrors only uncommitted text, not the native document, plus the tail of
-//! what it committed to measure the input method's deletions in. Touches that
+//! for IME commits, composition and editing actions. Over a field the host
+//! reads ([`TextInput::field`](crate::TextInput::field)) its buffer mirrors
+//! the field, and the input method's edits arrive as selections of the
+//! range they replace (`field`); elsewhere (terminals) it mirrors only
+//! uncommitted text, plus the tail of what it committed to measure the
+//! input method's deletions in. The system's floating text toolbar is the
+//! edit menu, and `Magnifier` the loupe. Touches that
 //! begin in the system Back gesture's edge insets are held until the system
 //! declines them (a lift, vertical movement, a second finger, a brief rest
 //! that makes it a press, long presses included), then replayed
@@ -39,6 +43,7 @@ mod boot;
 #[cfg(feature = "camera")]
 pub(crate) mod camera;
 mod clipboard;
+mod field;
 mod frame;
 #[path = "../ios/gesture.rs"]
 #[allow(dead_code, reason = "Apple Pencil's helpers have no use on Android")]
@@ -67,7 +72,7 @@ use std::{
 pub use android_activity::AndroidApp;
 use android_activity::{
 	InputStatus, MainEvent, PollEvent,
-	input::{InputEvent, Keycode, MetaState},
+	input::{InputEvent, Keycode, MetaState, MotionAction},
 	ndk::{configuration::UiModeNight, native_window::NativeWindow},
 };
 pub use host::{Host, Proxy};
@@ -169,6 +174,8 @@ pub(crate) struct State {
 	keyboard:      Cell<bool>,
 	/// A finger tapped since text input last changed.
 	touched:       Cell<bool>,
+	/// The edit menu may be showing.
+	edit_menu:     Cell<bool>,
 	/// The window menu's resolved entries (accelerators).
 	menu:          RefCell<Vec<Entry>>,
 	/// Events posted during a callback, delivered after it.
@@ -208,6 +215,7 @@ impl State {
 			text_input: Cell::new(None),
 			keyboard: Cell::new(false),
 			touched: Cell::new(false),
+			edit_menu: Cell::new(false),
 			menu: RefCell::new(Vec::new()),
 			posted: RefCell::new(Vec::new()),
 			event_time: Cell::new(None),
@@ -232,6 +240,26 @@ impl State {
 		if self.ime.sync(&self.activity, input, show, tapped) {
 			self.post(Event::Preedit { text: String::new(), cursor: None });
 		}
+	}
+
+	/// Closes the edit menu if it may be showing.
+	fn hide_edit_menu(&self) {
+		if self.edit_menu.replace(false) {
+			ime::on_ui_thread(&self.activity, "hide the edit menu", |env, activity| {
+				env.call_method(activity, jni::jni_str!("hideEditMenu"), jni::jni_sig!("()V"), &[])?;
+				Ok(())
+			});
+		}
+	}
+
+	/// View point `(x, y)` in the window's device pixels, where the native
+	/// surface and the activity's views both start.
+	fn window_px(&self, x: f32, y: f32) -> [f32; 2] {
+		let [left, top, ..] = self.content.get();
+		let scale = self.scale.get();
+		let x = f64::from(left) + f64::from(x) * scale;
+		let y = f64::from(top) + f64::from(y) * scale;
+		[x as f32, y as f32]
 	}
 
 	/// The density's scale (160 dpi is 1) and the night theme, from the
@@ -581,7 +609,9 @@ impl Looper {
 		}
 	}
 
-	/// The IME's commits, compositions and explicit keys, in one FIFO.
+	/// The IME's commits, compositions and explicit keys, in one FIFO; then
+	/// the field they left (or that they left it as it was) goes to the
+	/// input connection.
 	fn text_input(&mut self) {
 		while let Some(edit) = self.state.ime.next() {
 			match edit {
@@ -596,6 +626,16 @@ impl Looper {
 					}
 					if !text.is_empty() {
 						self.dispatch(Event::Text(text));
+					} else if self.state.ime.selected() {
+						// Nothing replaces the field's selection: Backspace
+						// deletes it in fields and in apps that keep the text
+						// (a terminal's composer) alike.
+						self.tap(Keycode::Del);
+					}
+				},
+				ime::Edit::Select { anchor, focus } => {
+					if let Some((anchor, focus)) = self.state.ime.select(anchor, focus) {
+						self.dispatch(Event::SelectText { anchor, focus });
 					}
 				},
 				ime::Edit::Preedit { text, cursor } => {
@@ -619,6 +659,7 @@ impl Looper {
 				},
 			}
 		}
+		self.state.ime.push_field(&self.state.activity);
 	}
 
 	/// Delivers the links VIEW intents opened, once the app is attached (the
@@ -656,6 +697,9 @@ impl Looper {
 		self.text_input();
 		let taken = match event {
 			InputEvent::MotionEvent(motion) => {
+				if motion.action() == MotionAction::Down {
+					self.state.hide_edit_menu();
+				}
 				for (event, time) in input::motion(&self.state, motion) {
 					self.state.event_time.set(Some(time));
 					self.dispatch(event);

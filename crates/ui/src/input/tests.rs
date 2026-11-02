@@ -4178,6 +4178,156 @@ fn a_long_press_on_text_selects_its_word_and_offers_copy() {
 	assert_eq!(app.ui.input.edit_menu, None);
 }
 
+/// Dragging the end handle of a selection a long press made moves that end
+/// to the text the handle aims at and keeps the start; the press reaches
+/// nothing under the handle, the loupe follows the drag and goes with the
+/// lift, which offers the edit menu.
+#[test]
+fn a_handle_drag_extends_a_touch_selection() {
+	let mut app = app();
+	let errors = app.ui.add_sheet("select.css", "html,body,p{ margin:0 }");
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let p = el(&mut app, body, Tag::P);
+	app.ui.append_text(p, "hello brave new world");
+	log_presses(&mut app, p);
+	app.ui.update(0.0);
+	app.ui.host.edit_menus = true;
+	app.ui.host.selection_handles = crate::SelectionHandles::Teardrop;
+	send(&mut app, touch_down(1, 2.0, 5.0), Some(p));
+	app.ui.update(LONG_PRESS_MS);
+	crate::run_callbacks(&mut app);
+	send(&mut app, touch_up(1, 2.0, 5.0), Some(p));
+	assert_eq!(selection_text(&app.ui), "hello");
+	app.ui.input.edit_menu = None;
+	app.log.clear();
+
+	// The end's teardrop hangs below the caret after "hello".
+	let end = app.ui.input.selection().expect("a selection").focus;
+	let caret = app.ui.caret_rect(end).expect("laid out");
+	let grip = [caret.x + 11.0, caret.bottom() + 11.0];
+	send(&mut app, touch_down(2, grip[0], grip[1]), Some(p));
+	assert!(matches!(app.ui.input.loupe.take(), Some(Some(_))), "the loupe comes up");
+	send(&mut app, touch_move(2, 600.0, grip[1]), Some(p));
+	assert_eq!(selection_text(&app.ui), "hello brave new world", "the end moved, the start stayed");
+	assert!(matches!(app.ui.input.loupe.take(), Some(Some(_))), "the loupe follows");
+	assert_eq!(app.ui.input.edit_menu, None, "not while dragging");
+	send(&mut app, touch_up(2, 600.0, grip[1]), Some(p));
+	assert_eq!(app.ui.input.loupe, Some(None), "the loupe goes");
+	let menu = app.ui.input.edit_menu.take().expect("the edit menu");
+	assert!(menu.copy && !menu.cut && !menu.paste, "{menu:?}");
+	assert!(app.log.is_empty(), "the handle took the press: {:?}", app.log);
+	assert_eq!(selection_text(&app.ui), "hello brave new world");
+}
+
+/// Where selections show handles (Android), a finger held in a text field
+/// focuses it and selects the word under it instead of opening its context
+/// menu; the lift offers the field's edit menu over the word.
+#[test]
+fn a_long_press_in_a_field_selects_its_word_where_handles_show() {
+	let (mut app, input) = field_app();
+	app.ui.set_input_value(input, "hello brave");
+	app.ui.blur();
+	app.ui.update(0.0);
+	app.ui.host.edit_menus = true;
+	app.ui.host.selection_handles = crate::SelectionHandles::Teardrop;
+	let body = app.ui.body();
+	log_with(&mut app, body, EventKind::PointerDown, "down", |e| format!("{:?}", e.button));
+	send(&mut app, touch_down(1, 2.0, 5.0), Some(input));
+	assert_eq!(app.ui.focused(), Some(input));
+	app.ui.update(LONG_PRESS_MS);
+	crate::run_callbacks(&mut app);
+	assert_eq!(caret(&app, input), (0, 5), "the word under the finger");
+	assert_eq!(app.log, ["down Primary"], "no context menu press");
+	assert_eq!(app.ui.input.edit_menu, None, "not while the finger is down");
+	send(&mut app, touch_up(1, 2.0, 5.0), Some(input));
+	let menu = app
+		.ui
+		.input
+		.edit_menu
+		.take()
+		.expect("the field's edit menu");
+	assert!(menu.copy && menu.cut && menu.paste && menu.select_all, "{menu:?}");
+	assert_eq!(caret(&app, input), (0, 5));
+}
+
+/// Where the host's text interaction edits the focused field (iOS), a
+/// finger's press on it leaves the caret alone and arms no long press, and
+/// the document paints no caret (no blink wakeups); the mouse still places
+/// the caret.
+#[test]
+fn under_text_interaction_a_finger_leaves_the_fields_caret_to_the_host() {
+	let (mut app, input) = field_app();
+	app.ui.set_input_value(input, "hello");
+	app.ui.update(0.0);
+	app.ui.host.text_interaction = true;
+	assert_eq!(caret(&app, input), (5, 5));
+	assert_eq!(caret_due(&app.ui), None, "the host draws the caret");
+	send(&mut app, touch_down(1, 1.0, 5.0), Some(input));
+	assert_eq!(caret(&app, input), (5, 5), "the press moved nothing");
+	assert_eq!(app.ui.input.long_press_due(), None, "the host's long press");
+	send(&mut app, touch_up(1, 1.0, 5.0), Some(input));
+	assert_eq!(caret(&app, input), (5, 5));
+	send(&mut app, down(1), Some(input));
+	send(&mut app, up(), Some(input));
+	assert_eq!(caret(&app, input), (0, 0), "the mouse places the caret");
+}
+
+/// Dragging a handle of the focused input's host text tells the app the
+/// new selection as `BeforeInput::Select`, keeping the other end.
+#[test]
+fn a_host_text_handle_drag_delivers_select() {
+	let mut app = app();
+	let body = app.ui.body();
+	let area = el(&mut app, body, Tag::Textarea);
+	app.ui.focus(area);
+	app.ui.update(0.0);
+	app.ui.host.edit_menus = true;
+	app.ui.host.selection_handles = crate::SelectionHandles::Teardrop;
+	// "hello world" on one 20 px line, 10 px per character.
+	let text = "hello world";
+	let lines = vec![FieldLine {
+		rect:  gfx::Rect::new(0.0, 0.0, 110.0, 20.0),
+		stops: (0..=11_u16)
+			.map(|i| (usize::from(i), f32::from(i) * 10.0))
+			.collect(),
+	}];
+	app.ui.set_host_text(
+		area,
+		Some(HostText {
+			text: text.into(),
+			selection: (0, 5),
+			frame: gfx::Rect::new(0.0, 0.0, 110.0, 20.0),
+			lines,
+		}),
+	);
+	app.ui
+		.on(area, EventKind::BeforeInput, move |app: &mut App, e: &mut Event| {
+			if let Some(BeforeInput::Select { anchor, focus }) = &e.before_input {
+				let (anchor, focus) = (*anchor, *focus);
+				app.log.push(format!("select {anchor} {focus}"));
+				let mut text = app.ui.host_text(area).cloned().expect("host text");
+				text.selection = (anchor, focus);
+				app.ui.set_host_text(area, Some(text));
+			}
+		});
+	// A tap on the input: selections show handles from now on.
+	send(&mut app, touch_down(1, 300.0, 300.0), Some(area));
+	send(&mut app, touch_up(1, 300.0, 300.0), Some(area));
+	assert_eq!(app.ui.focused(), Some(area));
+
+	// The end's teardrop hangs below x 50; the finger drags it 3
+	// characters on.
+	send(&mut app, touch_down(2, 61.0, 31.0), None);
+	send(&mut app, touch_move(2, 91.0, 31.0), None);
+	assert_eq!(app.log, ["select 0 8"]);
+	send(&mut app, touch_up(2, 91.0, 31.0), None);
+	assert_eq!(app.ui.input.loupe, Some(None));
+	let menu = app.ui.input.edit_menu.take().expect("the edit menu");
+	assert!(menu.copy && menu.cut && menu.paste && menu.select_all, "{menu:?}");
+	assert_eq!(menu.rect, [0.0, 0.0, 80.0, 20.0], "over the selection");
+}
+
 /// Copy with a text field holding the keys but nothing selected in it (a
 /// terminal's hidden input) copies the document selection.
 #[test]

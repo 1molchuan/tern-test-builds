@@ -16,51 +16,81 @@ pub struct HostConfig {
 	/// Whether scrolling rubber-bands past a scroll container's ends (touch
 	/// pans here; trackpad views like terminal grids and code views consult
 	/// it too). On by default.
-	pub rubber_band:   bool,
+	pub rubber_band:       bool,
 	/// Whether the engine coasts trackpad scrolls on after the fingers lift
 	/// (momentum-phase Wheel events): for hosts whose platform ends them
 	/// without momentum, where kinetic scrolling is the client's job
 	/// (Wayland's `axis_stop`, an iPad trackpad's pan). Off by default:
 	/// AppKit, Windows and browsers supply the momentum themselves.
-	pub kinetic_wheel: bool,
+	pub kinetic_wheel:     bool,
 	/// Whether pens touch the screen they point at (iOS, Android): a pen
 	/// pressed while no finger is down then pans, taps and long-presses as a
 	/// finger does and starts no text selection, though it still hovers
 	/// ([`crate::input`]'s touch rules). Off by default: a desktop tablet's
 	/// pen is a precise pointer, like a mouse.
-	pub direct_pens:   bool,
+	pub direct_pens:       bool,
 	/// Whether the host shows the system edit menu
-	/// ([`Document::show_edit_menu`], iOS): a long press that selects text
-	/// offers Copy there when the finger lifts; without one it opens the
-	/// context menu instead. Off by default.
-	pub edit_menus:    bool,
+	/// ([`Document::show_edit_menu`], iOS and Android): a long press that
+	/// selects text offers Copy there when the finger lifts; without one it
+	/// opens the context menu instead. Off by default.
+	pub edit_menus:        bool,
+	/// Whether the host's own text interaction edits the focused text field
+	/// (iOS `UITextInteraction`): it draws the field's caret, selection,
+	/// handles and loupe, and touches on the field place its caret, select
+	/// and open the edit menu. The document then paints neither caret nor
+	/// selection in the focused field and leaves long presses on it to the
+	/// host; an app drawing the text it keeps for an input
+	/// ([`Document::set_host_text`]) hides its own caret and selection
+	/// there. Off by default.
+	pub text_interaction:  bool,
+	/// The drag handles a selection made by touch shows at its ends
+	/// (Android, and iOS outside the field its text interaction edits):
+	/// dragging one moves that end while the host's loupe
+	/// ([`HostRequest::Loupe`]) magnifies it. None by default.
+	pub selection_handles: SelectionHandles,
 	/// Whether fingers moving together that never scroll (three on a trackpad,
 	/// two on a touch screen, and discrete three-finger swipes) are offered as
 	/// [`crate::EventKind::Swipe`]s; off, they do nothing. On by default.
-	pub finger_swipes: bool,
+	pub finger_swipes:     bool,
 	/// What wheel and trackpad scroll travel is multiplied by before it is
 	/// dispatched (a user's scroll speed): every Wheel event's handlers and
 	/// default scrolling see the scaled delta. 1 by default.
-	pub wheel_scale:   f32,
+	pub wheel_scale:       f32,
 	/// Whether discrete mouse-wheel travel glides with [`crate::WheelScroll`].
 	/// On by default; precise trackpad/touch deltas stay direct. Reduced
 	/// motion overrides this preference. Disabling it resolves pending wheel
 	/// travel on the next [`Document::update`] instead of discarding distance.
-	pub smooth_scroll: bool,
+	pub smooth_scroll:     bool,
 }
 
 impl Default for HostConfig {
 	fn default() -> Self {
 		Self {
-			rubber_band:   true,
-			kinetic_wheel: false,
-			direct_pens:   false,
-			edit_menus:    false,
-			finger_swipes: true,
-			wheel_scale:   1.0,
-			smooth_scroll: true,
+			rubber_band:       true,
+			kinetic_wheel:     false,
+			direct_pens:       false,
+			edit_menus:        false,
+			text_interaction:  false,
+			selection_handles: SelectionHandles::None,
+			finger_swipes:     true,
+			wheel_scale:       1.0,
+			smooth_scroll:     true,
 		}
 	}
+}
+
+/// The platform look of the drag handles at a touch selection's ends
+/// ([`HostConfig::selection_handles`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SelectionHandles {
+	/// No handles: a touch selection cannot be dragged wider.
+	#[default]
+	None,
+	/// iOS's: a bar the height of the line at each end, a dot above the
+	/// start's and below the end's.
+	Lollipop,
+	/// Android's: a teardrop hanging below each end, pointing at it.
+	Teardrop,
 }
 
 /// A one-shot request a document makes of its host, which drivers take
@@ -79,6 +109,10 @@ pub enum HostRequest {
 	/// Show the system edit menu ([`Document::show_edit_menu`]), replacing
 	/// one shown; hosts without one drop it.
 	EditMenu(EditMenu),
+	/// Magnify the document around a viewport point with the system loupe
+	/// (a selection handle being dragged), or (`None`) put it away; hosts
+	/// without one drop it.
+	Loupe(Option<[f32; 2]>),
 	/// Put `text` on the clipboard, with `html` as its HTML flavor when set.
 	Clipboard {
 		/// The plain-text flavor.

@@ -53,6 +53,12 @@ reach it as an event it drops.
   (the text's start or end) and Ctrl+Backspace/Delete stay yours too.
 - Over a misspelling decorated `typo`, the context menu leads with the
   platform spell checker's guesses; a pick sends an `edit`.
+- On iPhone, iPad and Android, the keyboard reads the composer's text
+  around the caret: a suggestion or autocorrection replacing a word you
+  hold reaches you as one `edit` over that word, and the system's caret,
+  selection handles and edit menu select as the keys above do. Tern
+  measures each `edit` against the text you will hold once you read the
+  input queued before it, so keep applying input in the order it arrives.
 
 **Undo.** With the `undo` feature too, ⌘Z or ⌃Z (Ctrl+Z on PC keyboards) in a
 natively edited field goes to you as one `undo` event instead of a key, with

@@ -10,7 +10,9 @@
 //! marked text, the caret at its end, after what the input system typed
 //! there itself when the element takes prose (a composer, not a terminal's
 //! commands or a password) since it last could lose track of the app's
-//! text (focus moved, a key other than delete, a touch): autocorrection
+//! text (focus moved, a key other than delete, a touch that ended as a tap
+//! or long press: [`Document::lifted`]; pans, scrolls and pinches move no
+//! caret): autocorrection
 //! reads the word it corrects there and dictation the words it revises,
 //! and their replacements of that text become deletes and typing
 //! ([`Document::retype`]). It starts with [`APP_TEXT`], standing for the
@@ -31,6 +33,11 @@ use crate::{Point64, Rect64, TextField, TextInput, TextLine, input::utf16_to_byt
 /// keyboard as a word break, so the words typed after it stay whole.
 const APP_TEXT: &str = " ";
 
+/// How far (points) a contact travels before it pans instead of tapping or
+/// long-pressing: stencil-ui's `TOUCH_SLOP`, so the presses that may move
+/// the app's caret are the ones it takes for taps and long presses.
+const TOUCH_SLOP: f64 = 10.0;
+
 /// What the input system reads and edits.
 #[derive(Debug, Default)]
 pub struct Document {
@@ -43,6 +50,35 @@ pub struct Document {
 	/// Without a field, in an input taking prose: what the input system
 	/// typed, the document before the marked text (see the module docs).
 	typed:            String,
+	/// The contacts on the view since the first of them landed.
+	press:            Press,
+}
+
+/// The contacts on the view since the first of them landed, as far as they
+/// tell whether they may move the app's caret.
+#[derive(Clone, Copy, Debug, Default)]
+struct Press {
+	/// How many contacts are down.
+	contacts: usize,
+	/// Where the first one landed, view points.
+	start:    Point64,
+	/// They panned, pinched or `UIKit` canceled one: no tap, no long press.
+	moved:    bool,
+}
+
+/// How the contacts on the view ended ([`Document::lifted`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lift {
+	/// Contacts are still down.
+	Down,
+	/// One contact landed and lifted without traveling: a tap or a long
+	/// press, which may move the app's caret.
+	Tap,
+	/// One contact landed and `UIKit` canceled it without its traveling: a
+	/// gesture recognizer (the text interaction's tap or loupe) took it.
+	Taken,
+	/// The contacts panned, pinched or swiped.
+	Moved,
 }
 
 /// What [`Document::set_input`] changed, for the input delegate.
@@ -51,7 +87,8 @@ pub struct Changes {
 	/// The document's text (another field, its value, or the composition
 	/// ended).
 	pub text:      bool,
-	/// The selection.
+	/// The selection, or where it shows: the field's box, its lines or the
+	/// caret moved.
 	pub selection: bool,
 }
 
@@ -107,10 +144,15 @@ impl Document {
 		let new = input.and_then(|input| input.field.as_ref());
 		let forgets = self.forgets(input);
 		let value = old.map(|f| (f.id, &f.text)) != new.map(|f| (f.id, &f.text));
-		Changes {
-			text:      ended || forgets || value,
-			selection: forgets || old.map(|f| f.selection) != new.map(|f| f.selection),
-		}
+		let selection = old.map(|f| f.selection) != new.map(|f| f.selection);
+		let caret = self.input.as_ref().map(|old| old.caret) != input.map(|new| new.caret);
+		let geometry = match (old, new) {
+			(Some(old), Some(new)) if old.id == new.id => {
+				caret || old.frame != new.frame || old.lines != new.lines
+			},
+			_ => false,
+		};
+		Changes { text: ended || forgets || value, selection: forgets || selection || geometry }
 	}
 
 	/// Takes the app's text input (`None`: text input off, which ends any
@@ -167,6 +209,53 @@ impl Document {
 	/// system: the typed text no longer tells what is before the caret.
 	pub fn forget_typed(&mut self) {
 		self.typed.clear();
+	}
+
+	/// A contact (a finger or Apple Pencil) landed at `at`.
+	pub const fn pressed(&mut self, at: Point64) {
+		let press = &mut self.press;
+		if press.contacts == 0 {
+			*press = Press { contacts: 0, start: at, moved: false };
+		} else {
+			press.moved = true;
+		}
+		press.contacts += 1;
+	}
+
+	/// A contact moved to `at`: past [`TOUCH_SLOP`] from where it landed,
+	/// it pans.
+	pub fn dragged(&mut self, at: Point64) {
+		let press = &mut self.press;
+		let (dx, dy) = (at.x - press.start.x, at.y - press.start.y);
+		if press.contacts == 1 && dx.hypot(dy) > TOUCH_SLOP {
+			press.moved = true;
+		}
+	}
+
+	/// A contact lifted (`canceled`: `UIKit` canceled it): how the contacts
+	/// ended once the last one lifted. A tap or long press may have moved
+	/// the app's caret, which the typed text then no longer is before
+	/// ([`Self::forget_typed`]); pans, scrolls and pinches move none.
+	pub const fn lifted(&mut self, canceled: bool) -> Lift {
+		let press = &mut self.press;
+		if press.contacts == 0 {
+			return Lift::Moved;
+		}
+		press.contacts -= 1;
+		match (press.contacts, press.moved, canceled) {
+			(1.., ..) => {
+				press.moved |= canceled;
+				Lift::Down
+			},
+			(0, true, _) => Lift::Moved,
+			(0, false, false) => Lift::Tap,
+			(0, false, true) => Lift::Taken,
+		}
+	}
+
+	/// Where the contacts down landed (the first of them).
+	pub const fn press_start(&self) -> Point64 {
+		self.press.start
 	}
 
 	/// Replaces UTF-16 `start..end` of the document, inside the typed text,
@@ -669,6 +758,50 @@ mod tests {
 		let mut other = field("ab", (0, 0), &[]);
 		other.field.as_mut().unwrap().id = 8;
 		assert!(doc.changes(Some(&other)).text, "another field is another document");
+	}
+
+	#[test]
+	fn the_fields_geometry_moving_tells_a_selection_change() {
+		let doc = doc(field("ab", (1, 1), &[(0, 2)]));
+		let wrapped = field("ab", (1, 1), &[(0, 1), (1, 2)]);
+		assert_eq!(doc.changes(Some(&wrapped)), Changes { text: false, selection: true });
+		let mut moved = field("ab", (1, 1), &[(0, 2)]);
+		moved.field.as_mut().unwrap().frame.y += 30.0;
+		assert_eq!(doc.changes(Some(&moved)), Changes { text: false, selection: true });
+		let mut caret = field("ab", (1, 1), &[(0, 2)]);
+		caret.caret.y += 20.0;
+		assert!(doc.changes(Some(&caret)).selection, "the caret stands in for missing lines");
+		let same = field("ab", (1, 1), &[(0, 2)]);
+		assert_eq!(doc.changes(Some(&same)), Changes::default());
+		let mut composer = Document::default();
+		composer.set_input(Some(fieldless(3, true)));
+		let mut moved = fieldless(3, true);
+		moved.caret.x += 10.0;
+		assert_eq!(composer.changes(Some(&moved)), Changes::default(), "no field, no geometry");
+	}
+
+	#[test]
+	fn only_a_tap_or_long_press_may_move_the_caret() {
+		let mut doc = Document::default();
+		let at = |x: f64, y: f64| Point64 { x, y };
+		doc.pressed(at(100.0, 100.0));
+		doc.dragged(at(106.0, 107.0));
+		assert_eq!(doc.lifted(false), Lift::Tap, "a finger's jitter is still a tap");
+		doc.pressed(at(100.0, 100.0));
+		doc.dragged(at(100.0, 140.0));
+		doc.dragged(at(100.0, 100.0));
+		assert_eq!(doc.lifted(false), Lift::Moved, "a pan, even one that came back");
+		doc.pressed(at(100.0, 100.0));
+		doc.pressed(at(200.0, 100.0));
+		assert_eq!(doc.lifted(false), Lift::Down);
+		assert_eq!(doc.lifted(false), Lift::Moved, "a pinch");
+		doc.pressed(at(10.0, 20.0));
+		assert_eq!(doc.press_start(), at(10.0, 20.0));
+		assert_eq!(doc.lifted(true), Lift::Taken, "a recognizer took the tap");
+		doc.pressed(at(10.0, 20.0));
+		doc.dragged(at(10.0, 90.0));
+		assert_eq!(doc.lifted(true), Lift::Moved);
+		assert_eq!(doc.lifted(false), Lift::Moved, "a lift without a contact down");
 	}
 
 	#[test]

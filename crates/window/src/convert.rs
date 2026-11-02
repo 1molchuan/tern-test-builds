@@ -19,14 +19,18 @@ const MIN_SCALE: f64 = 1e-3;
 /// The document's text input as the host takes it (`None`: off): the
 /// focused input's caret, accessibility id and whether it takes prose (its
 /// `spellcheck` state, [`Document::spellchecks`]) and, for a host that reads
-/// fields (`fields`), the focused text field when it takes handwriting
-/// ([`Document::takes_handwriting`]).
+/// fields (`fields`), the text the app keeps for the focused input
+/// ([`Document::host_text`]), else the focused text field when it takes
+/// handwriting ([`Document::takes_handwriting`]).
 pub fn text_input(doc: &Document, fields: bool) -> Option<platform::TextInput> {
 	let [x, y, w, h] = doc.input().caret()?;
 	let focused = doc.focused();
 	let field = focused
-		.filter(|&node| fields && doc.takes_handwriting(node))
-		.map(|node| text_field(doc, node));
+		.filter(|_| fields)
+		.and_then(|node| match doc.host_text(node) {
+			Some(host) => Some(host_field(node, host)),
+			None => doc.takes_handwriting(node).then(|| text_field(doc, node)),
+		});
 	Some(platform::TextInput {
 		caret: gfx::Rect::new(x, y, w, h),
 		element: focused.map_or_default(|node| a11y::node_id(node).0),
@@ -37,7 +41,7 @@ pub fn text_input(doc: &Document, fields: bool) -> Option<platform::TextInput> {
 
 /// Document → platform edit menu
 /// ([`stencil_ui::HostRequest::EditMenu`]).
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", target_os = "android"))]
 pub fn host_edit_menu(menu: stencil_ui::input::EditMenu) -> platform::EditMenu {
 	let [x, y, w, h] = menu.rect;
 	platform::EditMenu {
@@ -53,24 +57,37 @@ pub fn host_edit_menu(menu: stencil_ui::input::EditMenu) -> platform::EditMenu {
 /// accessibility id ([`text_field_node`] reads it back).
 fn text_field(doc: &Document, node: NodeId) -> platform::TextField {
 	let input = doc.node(node).input();
-	let lines = doc
-		.field_lines(node)
-		.into_iter()
-		.map(|line| platform::TextLine {
-			rect:  line.rect,
-			stops: line
-				.stops
-				.into_iter()
-				.map(|(at, x)| (at, f64::from(x)))
-				.collect(),
-		})
-		.collect();
+	let lines = doc.field_lines(node).iter().map(text_line).collect();
 	platform::TextField {
 		id: a11y::node_id(node).0,
 		frame: doc.rect_now(node),
 		text: input.value.clone(),
 		selection: (input.anchor, input.caret),
 		lines,
+	}
+}
+
+/// The text the app keeps for input `node` ([`stencil_ui::HostText`]) as
+/// the host's text system reads it, named by the input's accessibility id.
+fn host_field(node: NodeId, host: &stencil_ui::HostText) -> platform::TextField {
+	platform::TextField {
+		id:        a11y::node_id(node).0,
+		frame:     host.frame,
+		text:      host.text.clone(),
+		selection: host.selection,
+		lines:     host.lines.iter().map(text_line).collect(),
+	}
+}
+
+/// A field line as the host's text system measures it.
+fn text_line(line: &stencil_ui::FieldLine) -> platform::TextLine {
+	platform::TextLine {
+		rect:  line.rect,
+		stops: line
+			.stops
+			.iter()
+			.map(|&(at, x)| (at, f64::from(x)))
+			.collect(),
 	}
 }
 

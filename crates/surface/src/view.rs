@@ -96,8 +96,8 @@ use stencil_term::{
 use stencil_termview::{Docking, Mark};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	EditCommand, Event, EventKind, HasUi, InlineStyle, ItemsRevision, Modifiers, NodeId, NodeKind,
-	PointerButton, SCOPE_ATTR, ScrollBehavior, ScrollBlock, Tag, Ui,
+	EditCommand, Event, EventKind, HasUi, HostText, InlineStyle, ItemsRevision, Modifiers, NodeId,
+	NodeKind, PointerButton, SCOPE_ATTR, ScrollBehavior, ScrollBlock, Tag, Ui,
 	anim::{AnimId, Fill},
 	css::{Keyword, Length, Property, TimingFunction},
 	gfx,
@@ -110,7 +110,7 @@ use crate::{
 	fold,
 	kinds::{
 		self, Children, chips,
-		editing::{Motion, Op as EditOp},
+		editing::{Motion, Op as EditOp, Sent as EditSent},
 		editor::{Edited, Misspelling},
 		run::{Ran, RunId, Shell},
 	},
@@ -1017,6 +1017,9 @@ pub struct State {
 	pub focus:          Option<String>,
 	/// The editor drawing the host's IME composition ([`View::compose`]).
 	composing:          Option<String>,
+	/// The editor whose caret and selection the host's text interaction
+	/// draws ([`View::host_text`]).
+	hosted:             Option<String>,
 	/// [`Env::native_editing`] at the last sync, for a program that applies
 	/// `edit` events.
 	pub native_edit:    bool,
@@ -1694,6 +1697,7 @@ impl View {
 			pin: None,
 			focus: None,
 			composing: None,
+			hosted: None,
 			native_edit: false,
 			features: ProgramFeatures::default(),
 			plain_links: false,
@@ -2330,6 +2334,91 @@ impl View {
 		}
 		let m = st.nodes.get_mut(&id)?;
 		let mut edited = kinds::editor::edit(ui, m, &id, op)?;
+		if let Some(Value::Object(ev)) = &mut edited.event {
+			ev.insert("sf".into(), Value::String(st.sf.clone()));
+		}
+		st.refit.push(id);
+		st.dirty = true;
+		Some(edited)
+	}
+
+	/// The host wrote `sent` to the program at the focused editor's caret
+	/// ([`kinds::editor::sent`]): native editing and [`View::host_text`] work
+	/// on what its text and caret will be until its frames show them.
+	pub fn sent<A: 'static>(&mut self, ui: &Ui<A>, sent: EditSent<'_>) {
+		let mut st = self.st.borrow_mut();
+		let st = &mut *st;
+		let Some(m) = st.focus.as_ref().and_then(|id| st.nodes.get_mut(id)) else {
+			return;
+		};
+		if matches!(m.kind, Kind::Editor | Kind::Input) {
+			kinds::editor::sent(ui, m, sent);
+		}
+	}
+
+	/// The focused editor's text for the host's text system
+	/// ([`kinds::editor::host_text`]) while `shown` (the host shows it
+	/// there: Tern's focused pane, the editor its composer) and native
+	/// editing applies to it (the setting is on and the program applies
+	/// `edit` events); `None` otherwise.
+	///
+	/// While it is shown and the host's text interaction draws its caret and
+	/// selection ([`stencil_ui::HostConfig::text_interaction`]), the editor
+	/// is `.hosted` ([`kinds::editor::set_hosted`]); otherwise none is.
+	pub fn host_text<A: 'static>(&mut self, ui: &mut Ui<A>, shown: bool) -> Option<HostText> {
+		let mut st = self.st.borrow_mut();
+		let st = &mut *st;
+		let text = if shown && st.native_edit {
+			st.focus
+				.as_ref()
+				.and_then(|id| st.nodes.get_mut(id))
+				.filter(|m| matches!(m.kind, Kind::Editor | Kind::Input) && ui.contains(m.el))
+				.and_then(|m| kinds::editor::host_text(ui, m))
+		} else {
+			None
+		};
+		let hosted = st
+			.focus
+			.clone()
+			.filter(|_| text.is_some() && ui.host_config().text_interaction);
+		if st.hosted != hosted {
+			if let Some(m) = st.hosted.as_ref().and_then(|id| st.nodes.get(id)) {
+				kinds::editor::set_hosted(ui, m, false);
+			}
+			st.hosted = hosted;
+		}
+		// Every time: a node drawn anew under the same id lost the mark.
+		if let Some(m) = st.hosted.as_ref().and_then(|id| st.nodes.get(id)) {
+			kinds::editor::set_hosted(ui, m, true);
+		}
+		text
+	}
+
+	/// The host's text system moved the focused editor's selection to
+	/// `anchor..focus`: UTF-16 offsets into the text [`View::host_text`]
+	/// last gave ([`kinds::editor::select`]). Returns the `edit` event (its
+	/// `sf` set) to send the program when its caret moved; `None` when
+	/// native editing does not apply.
+	pub fn host_select<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		anchor: usize,
+		focus: usize,
+	) -> Option<Edited> {
+		let mut st = self.st.borrow_mut();
+		let st = &mut *st;
+		if !st.native_edit {
+			return None;
+		}
+		let id = st.focus.clone()?;
+		let m = st
+			.nodes
+			.get_mut(&id)
+			.filter(|m| matches!(m.kind, Kind::Editor | Kind::Input))?;
+		if kinds::editor::holds(m) {
+			return None;
+		}
+		let mut edited = kinds::editor::select(ui, m, &id, anchor, focus)?;
 		if let Some(Value::Object(ev)) = &mut edited.event {
 			ev.insert("sf".into(), Value::String(st.sf.clone()));
 		}

@@ -1,16 +1,27 @@
-//! Text fields as a host's text system reads and edits them, for Apple
-//! Pencil writing into fields (iPadOS Scribble): which fields take
-//! handwriting ([`Document::takes_handwriting`],
-//! [`Document::handwriting_fields`]), where the focused one's characters sit
-//! ([`Document::field_lines`]), focusing the field written in
-//! ([`super::InputEvent::FocusField`]) and moving its selection
-//! ([`super::InputEvent::Select`]) before the text system types over it.
+//! Text fields as a host's text system reads and edits them (iOS and
+//! Android keyboards reading the words around the caret, Apple Pencil
+//! writing into fields): which fields take handwriting
+//! ([`Document::takes_handwriting`], [`Document::handwriting_fields`]),
+//! where the focused one's characters sit ([`Document::field_lines`]),
+//! focusing the field written in ([`super::InputEvent::FocusField`]) and
+//! moving its selection ([`super::InputEvent::Select`]) before the text
+//! system types over it.
+//!
+//! An input whose value is not the text it edits (a terminal's IME field
+//! standing in for a program's composer) shows the host the app's text
+//! instead ([`Document::set_host_text`]): the host's selection requests
+//! then reach the app as [`BeforeInput::Select`], and its typing arrives as
+//! the input's usual text and keys. Touches select in it the same way:
+//! where the host's text interaction edits it
+//! ([`Document::host_interacts`]) the host handles fingers inside its
+//! frame; elsewhere a long press or double tap there selects a word and
+//! its selection shows drag handles ([`super::handles`]).
 
 use accesskit::Role;
 use stencil_textbuf::segment;
 
 use super::{
-	field, focus,
+	BeforeInput, UiOf, edit, field, focus,
 	glyphs::{self, LineGeom},
 };
 use crate::{
@@ -36,7 +47,75 @@ pub struct FieldLine {
 	pub stops: Vec<(usize, f32)>,
 }
 
+/// The text an app keeps for a focused input in place of its value, which
+/// the host's text system reads and edits as the field's
+/// ([`Document::set_host_text`]).
+///
+/// A terminal's hidden IME field reports the program's composer this way,
+/// so a keyboard's suggestions and autocorrection see the words around the
+/// caret.
+///
+/// The app answers edits at once: a [`BeforeInput::Select`] moves its
+/// selection, then the input's text and keys replace it as a text field's
+/// would, and the next report shows the result (predicted, while a program
+/// that owns the text has yet to echo it).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HostText {
+	/// The text.
+	pub text:      String,
+	/// The selection as `(anchor, focus)` byte offsets into `text` (equal
+	/// for a caret); clamped to character boundaries.
+	pub selection: (usize, usize),
+	/// The text's box, viewport CSS px: handwriting that starts inside it
+	/// goes to it.
+	pub frame:     gfx::Rect,
+	/// Its visual lines, as [`Document::field_lines`] reports a field's;
+	/// empty while the app cannot tell (before layout, or while the text
+	/// drawn is not yet `text`).
+	pub lines:     Vec<FieldLine>,
+}
+
 impl Document {
+	/// Reports the text the app keeps for input `node` (see [`HostText`]),
+	/// or (`None`) that its value is its text again. Call whenever the text,
+	/// selection or layout changes, including from the handlers of the
+	/// edits it answers: drivers send the focused input's to the host after
+	/// every event and frame.
+	pub fn set_host_text(&mut self, node: NodeId, text: Option<HostText>) {
+		let Some(n) = self.nodes.get_mut(node) else {
+			return;
+		};
+		let text = text.map(|mut text| {
+			let floor = |at: usize| segment::floor_char(&text.text, at.min(text.text.len()));
+			text.selection = (floor(text.selection.0), floor(text.selection.1));
+			text
+		});
+		if n.input.host_text.as_deref() != text.as_ref() {
+			n.input.host_text = text.map(Box::new);
+			// Its selection may show handles, which go where it is now.
+			if self.host.selection_handles != crate::SelectionHandles::None {
+				self.request_scene();
+			}
+		}
+	}
+
+	/// Whether the host's text interaction
+	/// ([`crate::HostConfig::text_interaction`]) edits input `node`: it is
+	/// focused and takes handwriting or keeps host text. The document then
+	/// paints neither its caret nor its selection, and a finger's press on
+	/// it (or inside its host text's frame) neither moves them nor
+	/// long-presses.
+	pub(crate) fn host_interacts(&self, node: NodeId) -> bool {
+		self.host.text_interaction
+			&& self.input.focused == Some(node)
+			&& (self.host_text(node).is_some() || self.takes_handwriting(node))
+	}
+
+	/// The text the app keeps for input `node` ([`Document::set_host_text`]).
+	pub fn host_text(&self, node: NodeId) -> Option<&HostText> {
+		self.nodes.get(node)?.input.host_text.as_deref()
+	}
+
 	/// Whether text field `node` takes handwriting: an `<input>` or
 	/// `<textarea>` that is editable (not `disabled` or `readonly`), not a
 	/// password, and can be hit (not `pointer-events: none | -stencil-wheel`
@@ -139,8 +218,20 @@ impl Document {
 
 /// The host's text system moved the focused text field's selection to
 /// bytes `anchor..focus` of its value (clamped and floored to character
-/// boundaries). Returns whether a field took it.
-pub(super) fn select(doc: &mut Document, anchor: usize, focus_at: usize) -> bool {
+/// boundaries), or of the text the app keeps for the focused input
+/// ([`HostText`]), which hears of it as [`BeforeInput::Select`]. Returns
+/// whether an input took it.
+pub(super) fn select<A: 'static>(
+	app: &mut A,
+	ui_of: UiOf<A>,
+	anchor: usize,
+	focus_at: usize,
+) -> bool {
+	let doc: &mut Document = ui_of(app);
+	if let Some(node) = doc.focused().filter(|&n| doc.host_text(n).is_some()) {
+		edit::deliver(app, ui_of, node, BeforeInput::Select { anchor, focus: focus_at });
+		return true;
+	}
 	let Some(node) = focus::focused_field(doc) else {
 		return false;
 	};
@@ -149,6 +240,72 @@ pub(super) fn select(doc: &mut Document, anchor: usize, focus_at: usize) -> bool
 	let (anchor, caret) = (floor(anchor), floor(focus_at));
 	field::select(doc, node, caret, anchor);
 	true
+}
+
+/// The character boundary in the text `lines` lay out nearest viewport
+/// point `pos`: on the line nearest it vertically (the first at a tie), the
+/// stop nearest it horizontally. `None` without lines.
+pub(super) fn offset_at(lines: &[FieldLine], pos: [f32; 2]) -> Option<usize> {
+	let gap = |line: &FieldLine| {
+		(line.rect.y - pos[1])
+			.max(pos[1] - line.rect.bottom())
+			.max(0.0)
+	};
+	let line = lines.iter().min_by(|a, b| gap(a).total_cmp(&gap(b)))?;
+	line
+		.stops
+		.iter()
+		.min_by(|a, b| (a.1 - pos[0]).abs().total_cmp(&(b.1 - pos[0]).abs()))
+		.map(|stop| stop.0)
+}
+
+/// A touch selects the word at viewport point `pos` in the text the app
+/// keeps for input `node` ([`HostText`]): the app hears of it as
+/// [`BeforeInput::Select`]. Returns the word's byte range; `None` (nothing
+/// delivered) without host text or its lines.
+pub(super) fn select_word<A: 'static>(
+	app: &mut A,
+	ui_of: UiOf<A>,
+	node: NodeId,
+	pos: [f32; 2],
+) -> Option<(usize, usize)> {
+	let text = ui_of(app).host_text(node)?;
+	let at = offset_at(&text.lines, pos)?;
+	let (anchor, focus) = segment::word_at(text.text.as_str(), at);
+	edit::deliver(app, ui_of, node, BeforeInput::Select { anchor, focus });
+	Some((anchor, focus))
+}
+
+/// The finger whose long press selected word `origin` of input `node`'s
+/// host text moved to `pos`: the selection grows by words to the one
+/// there, keeping `origin`, and the app hears of each change as
+/// [`BeforeInput::Select`].
+pub(super) fn drag_words<A: 'static>(
+	app: &mut A,
+	ui_of: UiOf<A>,
+	node: NodeId,
+	origin: (usize, usize),
+	pos: [f32; 2],
+) {
+	let doc: &mut Document = ui_of(app);
+	if doc.input.focused != Some(node) {
+		return;
+	}
+	let Some(text) = doc.host_text(node) else {
+		return;
+	};
+	let Some(at) = offset_at(&text.lines, pos) else {
+		return;
+	};
+	let (a, b) = segment::word_at(text.text.as_str(), at);
+	let (anchor, focus) = if a < origin.0 {
+		(origin.1, a)
+	} else {
+		(origin.0, b.max(origin.1))
+	};
+	if text.selection != (anchor, focus) {
+		edit::deliver(app, ui_of, node, BeforeInput::Select { anchor, focus });
+	}
 }
 
 /// The host's text system is about to write into text field `node`: it

@@ -13,11 +13,18 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### iOS & Android
+
+- **Native text selection**: in text fields and omp's composer, iPhone and iPad show Apple's caret, selection handles, loupe and edit menu; on Android, long-press a word, then drag its handles to select more while the magnifier follows, with Cut, Copy and Paste above it
+
 ### Fixed
 
 #### iOS & Android
 
 - A host no longer stays on Reconnecting after Tern sat idle in the background; it comes back without restarting the app (iPhone and iPad)
+- Tapping a keyboard suggestion or autocorrection in omp's composer replaces the misspelled word instead of adding the word after it (Gboard and the system keyboard)
 
 ## 0.9.9
 

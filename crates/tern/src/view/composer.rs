@@ -60,9 +60,23 @@
 //! program whose `hello` lacks `undo`, Vim mode and the setting off leave
 //! ⌃Z the program's. Redo has no event: the program keeps its own keys for
 //! it.
+//!
+//! The host's text system (a phone keyboard's suggestions and
+//! autocorrection, UIKit's caret, handles and edit menu) reads the
+//! composer as the text of the grid's input field ([`publish`]): the text
+//! and caret the program will show once it reads the input sent to it,
+//! predicted from the typing and ⌫ written to it ([`sending`]) and the
+//! `edit` events, the selection and the lines drawn. Its selection
+//! requests move the caret or select ([`select`]); its text and keys then
+//! arrive as typing does, and its edit menu's Copy, Cut and Select All
+//! run here.
 
-use stencil_surface::EditOp;
-use stencil_termview::Keyboard;
+use stencil_surface::{
+	EditOp, EditSent,
+	kinds::editing::{EXPECT_MS, byte_to_utf16},
+};
+use stencil_term::{Key as TermKey, Mods};
+use stencil_termview::{Keyboard, Sending};
 use stencil_ui::{EditCommand, Key, KeyPress, Modifiers};
 
 use super::Tern;
@@ -250,6 +264,126 @@ pub fn insert(app: &mut Tern, text: &str) -> bool {
 	apply(app, EditOp::Insert(text))
 }
 
+/// Shows the focused pane's composer to the host's text system: its grid's
+/// input field reports the live surface's focused editor
+/// ([`stencil_surface::View::host_text`]) while the field has the keys and
+/// sits at that editor in the dock, and native editing applies to it;
+/// otherwise its own value. Runs after every frame and every change the
+/// composer hears of here, so the host reads it as it is.
+pub fn publish(app: &mut Tern) {
+	let pane = app.session.focus_id();
+	if let Some(old) = app.host_text.filter(|&old| Some(old) != pane) {
+		show(app, old, false);
+	}
+	app.host_text = pane.filter(|&id| show(app, id, true));
+}
+
+/// Publishes pane `id`'s composer while `shown` ([`publish`]), else takes
+/// it back; whether the field now reports it.
+fn show(app: &mut Tern, id: u64, shown: bool) -> bool {
+	let Tern { ui, session, stage, .. } = app;
+	let Some((grid, views)) = stage.surfaces_mut(id) else {
+		return false;
+	};
+	let input = grid.input();
+	let shown = shown && grid.at_composer() && ui.focused() == Some(input);
+	let text = session
+		.pane(id)
+		.and_then(|p| p.term.as_ref())
+		.and_then(|term| views.host_text(ui, term, shown));
+	let published = text.is_some();
+	ui.set_host_text(input, text);
+	published
+}
+
+/// Whether pane `id`'s grid reports its composer to the host's text system
+/// ([`publish`]).
+pub fn published(app: &Tern, id: u64) -> bool {
+	app.host_text == Some(id)
+		&& app
+			.stage
+			.grid(id)
+			.is_some_and(|g| app.ui.host_text(g.input()).is_some())
+}
+
+/// Input is about to go to pane `id`'s program
+/// (`TermHost::grid_sending`): while its composer is published, what it
+/// does to the text is expected until the program shows it ([`sent`]):
+/// typing and a plain ⌫ are foreseen, other keys and pastes are not.
+pub fn sending(app: &mut Tern, id: u64, input: Sending<'_>) {
+	let sent = match input {
+		Sending::Text(text) => EditSent::Text(text),
+		Sending::Key(TermKey::Backspace, mods) if mods == Mods::EMPTY => EditSent::Backspace,
+		Sending::Key(..) | Sending::Paste(_) => EditSent::Other,
+	};
+	self::sent(app, id, sent);
+}
+
+/// Pane `id`'s program is about to get `sent` at its composer's caret:
+/// while the composer is published, the prediction of its text follows
+/// ([`stencil_surface::View::sent`]) and the host reads the result.
+pub fn sent(app: &mut Tern, id: u64, sent: EditSent<'_>) {
+	if !published(app, id) {
+		return;
+	}
+	let Tern { ui, session, stage, .. } = app;
+	let Some(term) = session.pane(id).and_then(|p| p.term.as_ref()) else {
+		return;
+	};
+	if let Some(view) = stage.surfaces_mut(id).and_then(|(_, v)| v.live_mut(term)) {
+		view.sent(ui, sent);
+	}
+	publish(app);
+	if sent != EditSent::Other {
+		recheck(app);
+	}
+}
+
+/// Publishes again once what was just expected may have expired
+/// ([`EXPECT_MS`]): a program that never shows it leaves the host reading
+/// the program's own text again, though no frame follows.
+fn recheck(app: &mut Tern) {
+	app.ui.after(EXPECT_MS + 1.0, publish);
+}
+
+/// The host's text system moved the selection in pane `id`'s published
+/// composer to bytes `anchor..focus` of the text it last read
+/// (`TermHost::grid_select`): a caret goes to the program as an `edit`
+/// event, a range becomes the native selection. Whether it took it.
+pub fn select(app: &mut Tern, id: u64, anchor: usize, focus: usize) -> bool {
+	if !published(app, id) {
+		return false;
+	}
+	let Tern { ui, session, stage, .. } = app;
+	let Some(input) = stage.grid(id).map(|g| g.input()) else {
+		return false;
+	};
+	let Some((anchor, focus)) = ui
+		.host_text(input)
+		.map(|t| (byte_to_utf16(&t.text, anchor), byte_to_utf16(&t.text, focus)))
+	else {
+		return false;
+	};
+	let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut()) else {
+		return false;
+	};
+	let Some(view) = stage.surfaces_mut(id).and_then(|(_, v)| v.live_mut(term)) else {
+		return false;
+	};
+	let Some(edited) = view.host_select(ui, anchor, focus) else {
+		return false;
+	};
+	if let Some(event) = &edited.event {
+		term.respond(|s| s.surface_event(event));
+	}
+	publish(app);
+	if edited.event.is_some() {
+		recheck(app);
+	}
+	app.render();
+	true
+}
+
 /// Writes to pane `id`'s program the typing its focused field kept while
 /// the program could not read input (`typeahead`), as typed: input about to
 /// go to the program (a key the field does not keep, a paste) reaches it
@@ -353,6 +487,10 @@ fn apply(app: &mut Tern, op: EditOp<'_>) -> bool {
 	}
 	if let Some(text) = edited.copy {
 		ui.copy(text);
+	}
+	publish(app);
+	if edited.event.is_some() && published(app, id) {
+		recheck(app);
 	}
 	app.render();
 	true

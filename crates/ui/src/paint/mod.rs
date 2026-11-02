@@ -81,6 +81,7 @@ pub use self::{
 	scrollbar::GRAB as SCROLLBAR_REACH,
 };
 pub(crate) use self::{
+	convert::accent,
 	geometry::{has_transform, map_rect, to_parent, to_parent_content},
 	hit::{client_rect, shows_moves},
 };
@@ -1394,6 +1395,9 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 		);
 		e.wakes = wakes;
 		e.run(&plan);
+		// Selection handles paint over everything, where the selection is
+		// after this frame's scrolling and layout.
+		crate::input::paint_handles(e.doc, e.scene);
 		// Requested recordings the window scene did not reference (shown
 		// nowhere, or inside a reused recording).
 		for &(ticket, node) in &requests {

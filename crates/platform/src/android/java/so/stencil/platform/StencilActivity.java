@@ -11,24 +11,34 @@ import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.Selection;
+import android.text.TextUtils;
+import android.util.Log;
+import android.view.ActionMode;
 import android.view.KeyEvent;
+import android.view.Menu;
+import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
 import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.CorrectionInfo;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.ExtractedText;
+import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import android.view.inputmethod.SurroundingText;
 import android.view.inputmethod.TextAttribute;
 import android.view.inputmethod.TextSnapshot;
+import android.widget.Magnifier;
 import java.text.BreakIterator;
 
 /**
- * NativeActivity's surface and input queue, with an editor only for IME input and a
- * pre-draw gate that keeps the launch screen until the first native frame presented.
+ * NativeActivity's surface and input queue, with an editor only for IME input, the
+ * edit menu and loupe, and a pre-draw gate that keeps the launch screen until the
+ * first native frame presented.
  */
 public final class StencilActivity extends NativeActivity {
     private static final int COMMIT = 0;
@@ -38,6 +48,11 @@ public final class StencilActivity extends NativeActivity {
     private static final int KEY_DOWN = 4;
     private static final int KEY_UP = 5;
     private static final int KEY_REPEAT = 6;
+    // The range of the native field the next COMMIT or PREEDIT replaces (UTF-16).
+    private static final int SELECT = 7;
+    // The generation of edit menu picks: they belong to no input connection.
+    private static final long MENU_SESSION = -1;
+    private static final String TAG = "stencil";
     // Committed text an input connection keeps to measure deletions in (UTF-16 units).
     private static final int COMMITTED_TAIL = 256;
     // Most characters taken back from committed text at once (ime.rs MAX_DELETE).
@@ -69,9 +84,27 @@ public final class StencilActivity extends NativeActivity {
     private String pendingUrl;
     // The last intent whose link was forwarded: each delivery opens once.
     private Intent forwarded;
+    // The number of the last edit sent to native code, of any generation, and of
+    // the last one sent in this generation (0: none). Native code reports the
+    // last one it handled (its ack): a field report older than lastSeq misses
+    // edits this side already applied (UI thread only).
+    private long nextSeq;
+    private long lastSeq;
+    // The focused field native code reports, as the input method edits it; null
+    // when the focused input has none (terminals), or for another generation.
+    private FieldMirror field;
+    // The floating edit menu while it shows, where it points (in nativeContent's
+    // coordinates) and its items.
+    private ActionMode editMenu;
+    private final Rect editMenuRect = new Rect();
+    private boolean menuCut;
+    private boolean menuCopy;
+    private boolean menuPaste;
+    private boolean menuSelectAll;
+    private Magnifier loupe;
 
     private static native void nativeEdit(
-            long generation, int kind, String text, int start, int end);
+            long generation, long seq, int kind, String text, int start, int end);
 
     private static native void nativeInsets(
             boolean keyboardVisible, int backGestureLeft, int backGestureRight);
@@ -183,11 +216,204 @@ public final class StencilActivity extends NativeActivity {
         if (restart && editor != null) {
             editor.cancelConnection();
         }
+        if (generation != nextGeneration) {
+            lastSeq = 0;
+        }
         generation = nextGeneration;
         inputEnabled = enabled;
         keyboardRequested = showKeyboard;
         if (editor != null) {
             applyTextInput(restart);
+        }
+    }
+
+    /**
+     * Called by native code on the UI thread, ahead of the setTextInput that starts
+     * its generation, and whenever the focused field ({@code text}, null for none),
+     * its selection (UTF-16 {@code anchor} and {@code focus}) or the last edit native
+     * code handled ({@code ack}) changed. Reports missing edits this side applied
+     * already are stale; otherwise the field is native code's: other text is an
+     * outside change (the program reformatted it, recalled history, a send cleared
+     * it) that restarts the input method, another selection moves its own.
+     */
+    public void setTextField(long session, long ack, String text, int anchor, int focus,
+            boolean autocorrect) {
+        try {
+            if (session != generation) {
+                field = text == null ? null
+                        : new FieldMirror(session, text, anchor, focus, autocorrect);
+                return;
+            }
+            if (field == null && text == null) {
+                return;
+            }
+            if (field == null || text == null || field.autocorrect != autocorrect) {
+                // Another kind of connection: mirroring or not, prose or not.
+                replaceField(text == null ? null
+                        : new FieldMirror(session, text, anchor, focus, autocorrect));
+                return;
+            }
+            if (ack < lastSeq) {
+                return;
+            }
+            boolean moved = anchor != field.nativeAnchor || focus != field.nativeFocus;
+            if (!field.nativeText().equals(text) || (moved && field.replaced != null)) {
+                replaceField(new FieldMirror(session, text, anchor, focus, autocorrect));
+            } else if (moved) {
+                field.nativeAnchor = anchor;
+                field.nativeFocus = focus;
+                Selection.setSelection(field.text, anchor, focus);
+                if (editor != null) {
+                    editor.selectionChanged();
+                }
+            }
+        } catch (RuntimeException e) {
+            Log.e(TAG, "cannot mirror the text field", e);
+        }
+    }
+
+    /** Mirrors {@code next} instead, in a new input connection. */
+    private void replaceField(FieldMirror next) {
+        // The old connection's composition ends in native code with it.
+        if (editor != null) {
+            editor.cancelConnection();
+        }
+        field = next;
+        if (editor != null && inputEnabled && editor.hasFocus()) {
+            inputMethodManager().restartInput(editor);
+        }
+    }
+
+    /** Sends edit {@code kind} of generation {@code session} to native code, numbered. */
+    private void send(long session, int kind, String text, int start, int end) {
+        long seq = ++nextSeq;
+        if (session == generation) {
+            lastSeq = seq;
+        }
+        send(seq, kind, text, start, end);
+    }
+
+    /**
+     * Called by native code on the UI thread: the floating text toolbar beside
+     * window pixels {@code left..right, top..bottom} offering the items given, until
+     * a pick, hideEditMenu or the system closes it.
+     */
+    public void showEditMenu(float left, float top, float right, float bottom, boolean cut,
+            boolean copy, boolean paste, boolean selectAll) {
+        if (nativeContent == null) {
+            return;
+        }
+        try {
+            int[] origin = new int[2];
+            nativeContent.getLocationInWindow(origin);
+            editMenuRect.set((int) Math.floor(left) - origin[0], (int) Math.floor(top) - origin[1],
+                    (int) Math.ceil(right) - origin[0], (int) Math.ceil(bottom) - origin[1]);
+            menuCut = cut;
+            menuCopy = copy;
+            menuPaste = paste;
+            menuSelectAll = selectAll;
+            if (editMenu != null) {
+                editMenu.invalidate();
+                editMenu.invalidateContentRect();
+            } else {
+                editMenu = nativeContent.startActionMode(new EditMenu(), ActionMode.TYPE_FLOATING);
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "cannot show the edit menu", e);
+        }
+    }
+
+    /** Called by native code on the UI thread: closes the edit menu if it shows. */
+    public void hideEditMenu() {
+        if (editMenu != null) {
+            ActionMode menu = editMenu;
+            editMenu = null;
+            menu.finish();
+        }
+    }
+
+    /**
+     * Called by native code on the UI thread: magnifies the window around window
+     * pixel {@code (x, y)} above it ({@code shown}), or stops. Best effort: some
+     * windows cannot be copied from.
+     */
+    public void showLoupe(boolean shown, float x, float y) {
+        try {
+            if (!shown) {
+                if (loupe != null) {
+                    loupe.dismiss();
+                }
+                return;
+            }
+            if (loupe == null) {
+                View decor = getWindow().getDecorView();
+                loupe = Build.VERSION.SDK_INT >= 29 ? new Magnifier.Builder(decor).build()
+                        : newMagnifier(decor);
+            }
+            loupe.show(x, y);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "cannot show the loupe", e);
+        }
+    }
+
+    /** Android 9's magnifier, which only its constructor builds. */
+    @SuppressWarnings("deprecation")
+    private static Magnifier newMagnifier(View view) {
+        return new Magnifier(view);
+    }
+
+    /** The system's floating text toolbar as the edit menu: Cut, Copy, Paste, Select all. */
+    private final class EditMenu extends ActionMode.Callback2 {
+        private void fill(Menu menu) {
+            menu.clear();
+            int order = 0;
+            if (menuCut) {
+                add(menu, android.R.id.cut, order++, android.R.string.cut);
+            }
+            if (menuCopy) {
+                add(menu, android.R.id.copy, order++, android.R.string.copy);
+            }
+            if (menuPaste) {
+                add(menu, android.R.id.paste, order++, android.R.string.paste);
+            }
+            if (menuSelectAll) {
+                add(menu, android.R.id.selectAll, order, android.R.string.selectAll);
+            }
+        }
+
+        private void add(Menu menu, int id, int order, int title) {
+            menu.add(Menu.NONE, id, order, title).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
+        }
+
+        @Override
+        public boolean onCreateActionMode(ActionMode mode, Menu menu) {
+            fill(menu);
+            return true;
+        }
+
+        @Override
+        public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
+            fill(menu);
+            return true;
+        }
+
+        @Override
+        public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
+            nativeEdit(MENU_SESSION, 0, COMMAND, "", item.getItemId(), 0);
+            mode.finish();
+            return true;
+        }
+
+        @Override
+        public void onDestroyActionMode(ActionMode mode) {
+            if (editMenu == mode) {
+                editMenu = null;
+            }
+        }
+
+        @Override
+        public void onGetContentRect(ActionMode mode, View view, Rect outRect) {
+            outRect.set(editMenuRect);
         }
     }
 
@@ -246,13 +472,17 @@ public final class StencilActivity extends NativeActivity {
         if (editor != null) {
             editor.cancelConnection();
         }
+        hideEditMenu();
+        if (loupe != null) {
+            loupe.dismiss();
+        }
         inputEnabled = false;
         keyboardRequested = false;
         super.onDestroy();
     }
 
     private final class EditorView extends View {
-        private EditorConnection connection;
+        private Connection connection;
 
         EditorView() {
             super(StencilActivity.this);
@@ -278,15 +508,30 @@ public final class StencilActivity extends NativeActivity {
             if (!inputEnabled || !hasFocus() || !hasWindowFocus()) {
                 return null;
             }
-            info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                    | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
-            // Only the text being typed is mirrored, not a document to extract.
             info.imeOptions = EditorInfo.IME_ACTION_NONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI
                     | EditorInfo.IME_FLAG_NO_FULLSCREEN;
-            info.initialSelStart = ORIGIN;
-            info.initialSelEnd = ORIGIN;
             info.initialCapsMode = 0;
-            connection = new EditorConnection(this, generation);
+            FieldMirror mirror = field != null && field.session == generation ? field : null;
+            if (mirror == null) {
+                // Only the text being typed is mirrored: the keyboard suggests nothing
+                // it could not replace.
+                info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                        | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+                info.initialSelStart = ORIGIN;
+                info.initialSelEnd = ORIGIN;
+                connection = new EditorConnection(this, generation);
+                return connection;
+            }
+            // Prose takes suggestions and autocorrection; commands and code don't.
+            info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                    | (mirror.autocorrect ? InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+                            : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            info.initialSelStart = Selection.getSelectionStart(mirror.text);
+            info.initialSelEnd = Selection.getSelectionEnd(mirror.text);
+            if (Build.VERSION.SDK_INT >= 30) {
+                info.setInitialSurroundingText(mirror.text);
+            }
+            connection = new FieldConnection(this, mirror);
             return connection;
         }
 
@@ -314,66 +559,63 @@ public final class StencilActivity extends NativeActivity {
                 connection = null;
             }
         }
+
+        /** The mirrored field's selection moved outside the input method's edits. */
+        void selectionChanged() {
+            if (connection instanceof FieldConnection) {
+                connection.updateSelection();
+            }
+        }
     }
 
-    private final class EditorConnection extends BaseInputConnection {
-        private final EditorView view;
-        private final long session;
-        private final Editable composing = Editable.Factory.getInstance().newEditable("");
-        // The latest text this connection committed (at most COMMITTED_TAIL UTF-16
-        // units), ending where the editable starts. Input methods count deletions in
-        // text they committed even though the editable never shows it; their units
-        // convert to characters over it, so deleting one emoji is one native
-        // Backspace. It is also the text before the cursor they read, re-mark and
-        // replace (Gboard autocorrects a word typed without composing that way).
-        private final StringBuilder committed = new StringBuilder();
-        // Where the editable starts in the input method's offsets (UTF-16 units):
-        // ORIGIN plus what this connection committed, less what it deleted.
-        // Selections are reported and offsets taken in these coordinates, as in
-        // a whole document.
-        private int base = ORIGIN;
+    /**
+     * An input connection of one generation of native text input: it reaches native
+     * code while that generation is current and its view has focus.
+     */
+    private abstract class Connection extends BaseInputConnection {
+        final EditorView view;
+        final long session;
         private boolean valid = true;
-        private boolean preeditReported;
         private int batchDepth;
         private boolean selectionDirty;
 
-        EditorConnection(EditorView view, long session) {
+        Connection(EditorView view, long session) {
             super(view, true);
             this.view = view;
             this.session = session;
-            Selection.setSelection(composing, 0);
         }
 
-        private boolean isCurrent() {
+        boolean isCurrent() {
             // Android may ask for a new connection without serving it yet.
             // The previous one remains usable until closeConnection or blur.
             return valid && inputEnabled && session == generation;
         }
 
-        private boolean isActive() {
+        final boolean isActive() {
             return isCurrent() && view.hasFocus() && view.hasWindowFocus();
         }
 
-        @Override
-        public Editable getEditable() {
-            return isActive() ? composing : null;
-        }
-
-        private void clearComposing() {
-            composing.clear();
-            composing.clearSpans();
-            Selection.setSelection(composing, 0);
-        }
-
+        /** Invalidates the connection: nothing it gets later reaches native code. */
         void cancel() {
-            if (isCurrent() && preeditReported) {
-                nativeEdit(session, PREEDIT, "", 0, 0);
-            }
             valid = false;
-            preeditReported = false;
             selectionDirty = false;
             batchDepth = 0;
-            clearComposing();
+        }
+
+        /** Tells the input method where the selection and composition are now. */
+        abstract void reportSelection();
+
+        /** Tells the input method the selection once no batch edit is open. */
+        final void updateSelection() {
+            selectionDirty = true;
+            if (batchDepth == 0) {
+                reportSelection();
+                selectionDirty = false;
+            }
+        }
+
+        final void send(int kind, String text, int start, int end) {
+            StencilActivity.this.send(session, kind, text, start, end);
         }
 
         @Override
@@ -405,22 +647,126 @@ public final class StencilActivity extends NativeActivity {
             return batchDepth > 0;
         }
 
-        private void updateSelection() {
-            selectionDirty = true;
-            if (batchDepth == 0) {
-                int candidatesStart = getComposingSpanStart(composing);
-                int candidatesEnd = getComposingSpanEnd(composing);
-                inputMethodManager().updateSelection(view,
-                        base + Selection.getSelectionStart(composing),
-                        base + Selection.getSelectionEnd(composing),
-                        candidatesStart < 0 ? -1 : base + candidatesStart,
-                        candidatesEnd < 0 ? -1 : base + candidatesEnd);
-                selectionDirty = false;
+        @Override
+        public boolean performEditorAction(int actionCode) {
+            if (!isActive()) {
+                return false;
             }
+            finishComposingText();
+            // BaseInputConnection supplies Enter down/up through our sendKeyEvent.
+            return super.performEditorAction(actionCode);
+        }
+    }
+
+    /** The edit kind of key event {@code event}, or -1 for none. */
+    private static int keyKind(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            return event.getRepeatCount() == 0 ? KEY_DOWN : KEY_REPEAT;
+        }
+        return event.getAction() == KeyEvent.ACTION_UP ? KEY_UP : -1;
+    }
+
+    /** The character key event {@code event} types, ignoring Ctrl; "" for none. */
+    private static String keyText(KeyEvent event) {
+        int codePoint = event.getUnicodeChar();
+        if (Character.isISOControl(codePoint) && event.isCtrlPressed()) {
+            codePoint = event.getUnicodeChar(event.getMetaState() & ~KeyEvent.META_CTRL_MASK);
+        }
+        return Character.isValidCodePoint(codePoint) && !Character.isISOControl(codePoint)
+                ? new String(Character.toChars(codePoint)) : "";
+    }
+
+    /** The context menu action {@code id} as a COMMAND edit, or -1 for none. */
+    private static int contextCommand(int id) {
+        switch (id) {
+            case android.R.id.copy:
+            case android.R.id.cut:
+            case android.R.id.paste:
+            case android.R.id.selectAll:
+                return id;
+            case android.R.id.pasteAsPlainText:
+                // Terminals and native fields only take plain text anyway.
+                return android.R.id.paste;
+            default:
+                return -1;
+        }
+    }
+
+    /** {@code offset}, moved back off the low half of a surrogate pair in {@code text}. */
+    private static int floorUnit(CharSequence text, int offset) {
+        if (offset > 0 && offset < text.length()
+                && Character.isHighSurrogate(text.charAt(offset - 1))
+                && Character.isLowSurrogate(text.charAt(offset))) {
+            return offset - 1;
+        }
+        return offset;
+    }
+
+    /** {@code offset}, moved forward off the low half of a surrogate pair in {@code text}. */
+    private static int ceilUnit(CharSequence text, int offset) {
+        return floorUnit(text, offset) == offset ? offset : offset + 1;
+    }
+
+    /**
+     * The input connection where native code reports no field (terminals): its
+     * editable mirrors only the text being composed, and the input method's view
+     * of the text around it is made up (see ORIGIN and COMMITTED_TAIL).
+     */
+    private final class EditorConnection extends Connection {
+        private final Editable composing = Editable.Factory.getInstance().newEditable("");
+        // The latest text this connection committed (at most COMMITTED_TAIL UTF-16
+        // units), ending where the editable starts. Input methods count deletions in
+        // text they committed even though the editable never shows it; their units
+        // convert to characters over it, so deleting one emoji is one native
+        // Backspace. It is also the text before the cursor they read, re-mark and
+        // replace (Gboard autocorrects a word typed without composing that way).
+        private final StringBuilder committed = new StringBuilder();
+        // Where the editable starts in the input method's offsets (UTF-16 units):
+        // ORIGIN plus what this connection committed, less what it deleted.
+        // Selections are reported and offsets taken in these coordinates, as in
+        // a whole document.
+        private int base = ORIGIN;
+        private boolean preeditReported;
+
+        EditorConnection(EditorView view, long session) {
+            super(view, session);
+            Selection.setSelection(composing, 0);
+        }
+
+        @Override
+        public Editable getEditable() {
+            return isActive() ? composing : null;
+        }
+
+        private void clearComposing() {
+            composing.clear();
+            composing.clearSpans();
+            Selection.setSelection(composing, 0);
+        }
+
+        @Override
+        void cancel() {
+            if (isCurrent() && preeditReported) {
+                send(PREEDIT, "", 0, 0);
+            }
+            super.cancel();
+            preeditReported = false;
+            clearComposing();
+        }
+
+        @Override
+        void reportSelection() {
+            int candidatesStart = getComposingSpanStart(composing);
+            int candidatesEnd = getComposingSpanEnd(composing);
+            inputMethodManager().updateSelection(view,
+                    base + Selection.getSelectionStart(composing),
+                    base + Selection.getSelectionEnd(composing),
+                    candidatesStart < 0 ? -1 : base + candidatesStart,
+                    candidatesEnd < 0 ? -1 : base + candidatesEnd);
         }
 
         private void reportPreedit() {
-            nativeEdit(session, PREEDIT, composing.toString(),
+            send(PREEDIT, composing.toString(),
                     Selection.getSelectionStart(composing), Selection.getSelectionEnd(composing));
             preeditReported = composing.length() != 0;
             updateSelection();
@@ -429,9 +775,9 @@ public final class StencilActivity extends NativeActivity {
         private void commit(String text) {
             clearComposing();
             preeditReported = false;
-            nativeEdit(session, PREEDIT, "", 0, 0);
+            send(PREEDIT, "", 0, 0);
             if (!text.isEmpty()) {
-                nativeEdit(session, COMMIT, text, 0, 0);
+                send(COMMIT, text, 0, 0);
                 base += text.length();
                 committed.append(text);
                 int excess = committed.length() - COMMITTED_TAIL;
@@ -512,7 +858,7 @@ public final class StencilActivity extends NativeActivity {
             int selectionEnd = Selection.getSelectionEnd(composing);
             committed.setLength(from);
             base -= text.length();
-            nativeEdit(session, DELETE, "", characters, 0);
+            send(DELETE, "", characters, 0);
             composing.insert(0, text);
             Selection.setSelection(composing, selectionStart + text.length(),
                     selectionEnd + text.length());
@@ -688,16 +1034,11 @@ public final class StencilActivity extends NativeActivity {
         }
 
         private int floorBoundary(int offset) {
-            if (offset > 0 && offset < composing.length()
-                    && Character.isHighSurrogate(composing.charAt(offset - 1))
-                    && Character.isLowSurrogate(composing.charAt(offset))) {
-                return offset - 1;
-            }
-            return offset;
+            return floorUnit(composing, offset);
         }
 
         private int ceilBoundary(int offset) {
-            return floorBoundary(offset) == offset ? offset : offset + 1;
+            return ceilUnit(composing, offset);
         }
 
         @Override
@@ -774,8 +1115,8 @@ public final class StencilActivity extends NativeActivity {
                 presses = 1;
             }
             for (int press = 0; press < presses; press++) {
-                nativeEdit(session, KEY_DOWN, "", key, 0);
-                nativeEdit(session, KEY_UP, "", key, 0);
+                send(KEY_DOWN, "", key, 0);
+                send(KEY_UP, "", key, 0);
             }
             rebase(target);
             endBatchEdit();
@@ -848,7 +1189,7 @@ public final class StencilActivity extends NativeActivity {
             if (outsideBefore != 0 || outsideAfter != 0) {
                 // The native document is not mirrored: these are counts of native
                 // Backspace and Delete presses, not offsets into the field.
-                nativeEdit(session, DELETE, "", outsideBefore, outsideAfter);
+                send(DELETE, "", outsideBefore, outsideAfter);
             }
             endBatchEdit();
             return true;
@@ -859,20 +1200,10 @@ public final class StencilActivity extends NativeActivity {
             if (!isActive()) {
                 return false;
             }
-            int kind;
-            if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                kind = event.getRepeatCount() == 0 ? KEY_DOWN : KEY_REPEAT;
-            } else if (event.getAction() == KeyEvent.ACTION_UP) {
-                kind = KEY_UP;
-            } else {
+            int kind = keyKind(event);
+            if (kind < 0) {
                 return false;
             }
-            int codePoint = event.getUnicodeChar();
-            if (Character.isISOControl(codePoint) && event.isCtrlPressed()) {
-                codePoint = event.getUnicodeChar(event.getMetaState() & ~KeyEvent.META_CTRL_MASK);
-            }
-            String text = Character.isValidCodePoint(codePoint) && !Character.isISOControl(codePoint)
-                    ? new String(Character.toChars(codePoint)) : "";
             if (kind == KEY_DOWN || kind == KEY_REPEAT) {
                 if (event.getKeyCode() == KeyEvent.KEYCODE_DEL) {
                     // The input method drops the character it deleted from its own copy.
@@ -885,18 +1216,8 @@ public final class StencilActivity extends NativeActivity {
             // Keep IME keys in the same FIFO as commits: dispatching to the NDK
             // input queue would let Enter overtake a preceding clipboard commit.
             // Hardware events still go through NativeActivity's untouched queue.
-            nativeEdit(session, kind, text, event.getKeyCode(), event.getMetaState());
+            send(kind, keyText(event), event.getKeyCode(), event.getMetaState());
             return true;
-        }
-
-        @Override
-        public boolean performEditorAction(int actionCode) {
-            if (!isActive()) {
-                return false;
-            }
-            finishComposingText();
-            // BaseInputConnection supplies Enter down/up through our sendKeyEvent.
-            return super.performEditorAction(actionCode);
         }
 
         @Override
@@ -904,24 +1225,558 @@ public final class StencilActivity extends NativeActivity {
             if (!isActive()) {
                 return false;
             }
-            int command;
-            switch (id) {
-                case android.R.id.copy:
-                case android.R.id.cut:
-                case android.R.id.paste:
-                case android.R.id.selectAll:
-                    command = id;
-                    break;
-                case android.R.id.pasteAsPlainText:
-                    // Terminals and native fields only take plain text anyway.
-                    command = android.R.id.paste;
-                    break;
-                default:
-                    return false;
+            int command = contextCommand(id);
+            if (command < 0) {
+                return false;
             }
             finishComposingText();
             committed.setLength(0);
-            nativeEdit(session, COMMAND, "", command, 0);
+            send(COMMAND, "", command, 0);
+            return true;
+        }
+    }
+
+    /**
+     * The focused field native code reports, as the input method edits it: its text
+     * with the input method's selection and composition, and what native code has
+     * of it. Native code's text lacks the composition: it keeps the range the
+     * composition replaces ({@link #replaced}) selected until the commit, so its text
+     * is the editable with that range in place of the composition. Edits go to
+     * native code as the range they replace (SELECT), then the text (COMMIT) or
+     * composition (PREEDIT) that replaces it.
+     */
+    private final class FieldMirror {
+        final long session;
+        final boolean autocorrect;
+        final Editable text;
+        // The native text the composition stands for while native code composes;
+        // null when it doesn't. The editable has a composing span exactly then.
+        String replaced;
+        // The native selection the edits sent leave (UTF-16, into native text).
+        int nativeAnchor;
+        int nativeFocus;
+
+        FieldMirror(long session, String value, int anchor, int focus, boolean autocorrect) {
+            this.session = session;
+            this.autocorrect = autocorrect;
+            text = Editable.Factory.getInstance().newEditable(value);
+            nativeAnchor = Math.max(0, Math.min(anchor, value.length()));
+            nativeFocus = Math.max(0, Math.min(focus, value.length()));
+            Selection.setSelection(text, nativeAnchor, nativeFocus);
+        }
+
+        /** Native code's text: the editable with the composition's range in its place. */
+        String nativeText() {
+            int start = BaseInputConnection.getComposingSpanStart(text);
+            int end = BaseInputConnection.getComposingSpanEnd(text);
+            if (replaced == null || start < 0 || end < start) {
+                return text.toString();
+            }
+            return new StringBuilder(text.length() - (end - start) + replaced.length())
+                    .append(text, 0, start).append(replaced).append(text, end, text.length())
+                    .toString();
+        }
+
+        /** Native code selects {@code anchor..focus}, what the next edit replaces. */
+        void select(int anchor, int focus) {
+            send(session, SELECT, "", anchor, focus);
+            nativeAnchor = anchor;
+            nativeFocus = focus;
+        }
+
+        /** Native code replaces its selection (and composition) with {@code committed}. */
+        void commit(String committed) {
+            send(session, COMMIT, committed, 0, 0);
+            nativeAnchor = Math.min(nativeAnchor, nativeFocus) + committed.length();
+            nativeFocus = nativeAnchor;
+            replaced = null;
+        }
+
+        /** Native code composes the editable's composition, its selection inside it. */
+        void preedit() {
+            int start = BaseInputConnection.getComposingSpanStart(text);
+            int end = BaseInputConnection.getComposingSpanEnd(text);
+            int length = end - start;
+            int a = Math.max(0, Math.min(Selection.getSelectionStart(text) - start, length));
+            int b = Math.max(0, Math.min(Selection.getSelectionEnd(text) - start, length));
+            send(session, PREEDIT, text.subSequence(start, end).toString(), a, b);
+        }
+
+        /**
+         * Native code commits its composition as the editable shows it: its text is
+         * the editable again, which may keep composing.
+         */
+        void flatten() {
+            if (replaced == null) {
+                return;
+            }
+            int start = BaseInputConnection.getComposingSpanStart(text);
+            int end = BaseInputConnection.getComposingSpanEnd(text);
+            if (start < 0 || end < start) {
+                cancelComposition();
+                return;
+            }
+            select(start, start + replaced.length());
+            commit(text.subSequence(start, end).toString());
+        }
+
+        /**
+         * After {@link #flatten}: native code composes the editable's composition
+         * again, over its own copy of that text, or takes its selection.
+         */
+        void recompose() {
+            int start = BaseInputConnection.getComposingSpanStart(text);
+            int end = BaseInputConnection.getComposingSpanEnd(text);
+            if (start < 0 || start >= end) {
+                BaseInputConnection.removeComposingSpans(text);
+                syncSelection();
+                return;
+            }
+            replaced = text.subSequence(start, end).toString();
+            select(start, end);
+            preedit();
+        }
+
+        /** Native code takes the editable's selection, outside a composition. */
+        void syncSelection() {
+            if (replaced != null) {
+                return;
+            }
+            int anchor = Selection.getSelectionStart(text);
+            int focus = Selection.getSelectionEnd(text);
+            if (anchor >= 0 && focus >= 0 && (anchor != nativeAnchor || focus != nativeFocus)) {
+                select(anchor, focus);
+            }
+        }
+
+        /** Ends the composition in native code and here, its range back in its place. */
+        void cancelComposition() {
+            if (replaced == null) {
+                return;
+            }
+            send(session, PREEDIT, "", 0, 0);
+            int start = BaseInputConnection.getComposingSpanStart(text);
+            int end = BaseInputConnection.getComposingSpanEnd(text);
+            if (start >= 0 && end >= start) {
+                text.replace(start, end, replaced);
+            }
+            replaced = null;
+            BaseInputConnection.removeComposingSpans(text);
+            int length = text.length();
+            Selection.setSelection(text, Math.min(nativeAnchor, length),
+                    Math.min(nativeFocus, length));
+        }
+    }
+
+    /** The grapheme cluster boundary before {@code offset} in {@code text}. */
+    private static int precedingCluster(CharSequence text, int offset) {
+        if (offset <= 0) {
+            return 0;
+        }
+        BreakIterator clusters = BreakIterator.getCharacterInstance();
+        clusters.setText(text.toString());
+        int at = clusters.preceding(Math.min(offset, text.length()));
+        return at == BreakIterator.DONE ? 0 : at;
+    }
+
+    /** The grapheme cluster boundary after {@code offset} in {@code text}. */
+    private static int followingCluster(CharSequence text, int offset) {
+        if (offset >= text.length()) {
+            return text.length();
+        }
+        BreakIterator clusters = BreakIterator.getCharacterInstance();
+        clusters.setText(text.toString());
+        int at = clusters.following(Math.max(offset, 0));
+        return at == BreakIterator.DONE ? text.length() : at;
+    }
+
+    /** {@code count} code points before {@code offset} in {@code text}, or its start. */
+    private static int codePointsBack(CharSequence text, int offset, int count) {
+        int at = offset;
+        for (int n = 0; n < count && at > 0; n++) {
+            at -= Character.charCount(Character.codePointBefore(text, at));
+        }
+        return at;
+    }
+
+    /** {@code count} code points after {@code offset} in {@code text}, or its end. */
+    private static int codePointsAhead(CharSequence text, int offset, int count) {
+        int at = offset;
+        for (int n = 0; n < count && at < text.length(); n++) {
+            at += Character.charCount(Character.codePointAt(text, at));
+        }
+        return at;
+    }
+
+    /**
+     * The input connection of a field native code reports: the input method edits
+     * the field's mirror ({@link FieldMirror}) at once, as in a text view, and every
+     * edit goes to native code as the range it replaces and its replacement.
+     */
+    private final class FieldConnection extends Connection {
+        private final FieldMirror field;
+
+        FieldConnection(EditorView view, FieldMirror field) {
+            super(view, field.session);
+            this.field = field;
+        }
+
+        @Override
+        boolean isCurrent() {
+            return super.isCurrent() && field == StencilActivity.this.field;
+        }
+
+        @Override
+        public Editable getEditable() {
+            return isActive() ? field.text : null;
+        }
+
+        @Override
+        void cancel() {
+            if (isCurrent()) {
+                field.cancelComposition();
+            }
+            super.cancel();
+        }
+
+        @Override
+        void reportSelection() {
+            Editable text = field.text;
+            inputMethodManager().updateSelection(view, Selection.getSelectionStart(text),
+                    Selection.getSelectionEnd(text), getComposingSpanStart(text),
+                    getComposingSpanEnd(text));
+        }
+
+        /**
+         * The native range the next text replaces: the composition's, else the
+         * selection.
+         */
+        private int[] target() {
+            Editable text = field.text;
+            int start = getComposingSpanStart(text);
+            if (field.replaced != null && start >= 0) {
+                return new int[] {start, start + field.replaced.length()};
+            }
+            int anchor = Math.max(0, Selection.getSelectionStart(text));
+            int focus = Math.max(0, Selection.getSelectionEnd(text));
+            return new int[] {Math.min(anchor, focus), Math.max(anchor, focus)};
+        }
+
+        @Override
+        public boolean commitText(CharSequence text, int newCursorPosition) {
+            if (!isActive()) {
+                return false;
+            }
+            beginBatchEdit();
+            int[] range = target();
+            field.select(range[0], range[1]);
+            field.commit(text.toString());
+            super.commitText(text, newCursorPosition);
+            // A cursor placed elsewhere than after the text moves there.
+            field.syncSelection();
+            updateSelection();
+            endBatchEdit();
+            return true;
+        }
+
+        @Override
+        public boolean setComposingText(CharSequence text, int newCursorPosition) {
+            if (!isActive()) {
+                return false;
+            }
+            beginBatchEdit();
+            int[] range = target();
+            String replaced = field.replaced != null ? field.replaced
+                    : field.text.subSequence(range[0], range[1]).toString();
+            super.setComposingText(text, newCursorPosition);
+            int start = getComposingSpanStart(field.text);
+            int end = getComposingSpanEnd(field.text);
+            if (start >= 0 && start < end) {
+                field.select(range[0], range[1]);
+                field.replaced = replaced;
+                field.preedit();
+            } else {
+                // An empty composition deletes what it replaces.
+                removeComposingSpans(field.text);
+                if (field.replaced != null || range[0] != range[1]) {
+                    field.select(range[0], range[1]);
+                    field.commit("");
+                }
+                field.syncSelection();
+            }
+            updateSelection();
+            endBatchEdit();
+            return true;
+        }
+
+        @Override
+        public boolean setComposingRegion(int start, int end) {
+            if (!isActive()) {
+                return false;
+            }
+            Editable text = field.text;
+            int length = text.length();
+            int low = Math.max(0, Math.min(Math.min(start, end), length));
+            int high = Math.max(0, Math.min(Math.max(start, end), length));
+            beginBatchEdit();
+            field.flatten();
+            super.setComposingRegion(floorUnit(text, low), ceilUnit(text, high));
+            field.recompose();
+            updateSelection();
+            endBatchEdit();
+            return true;
+        }
+
+        @Override
+        public boolean finishComposingText() {
+            if (!isActive()) {
+                return false;
+            }
+            beginBatchEdit();
+            field.flatten();
+            super.finishComposingText();
+            field.syncSelection();
+            updateSelection();
+            endBatchEdit();
+            return true;
+        }
+
+        @Override
+        public boolean deleteSurroundingText(int beforeLength, int afterLength) {
+            return deleteSurrounding(beforeLength, afterLength, false);
+        }
+
+        @Override
+        public boolean deleteSurroundingTextInCodePoints(int beforeLength, int afterLength) {
+            return deleteSurrounding(beforeLength, afterLength, true);
+        }
+
+        private boolean deleteSurrounding(int beforeLength, int afterLength, boolean codePoints) {
+            if (!isActive()) {
+                return false;
+            }
+            Editable text = field.text;
+            int before = Math.max(0, beforeLength);
+            int after = Math.max(0, afterLength);
+            int anchor = Math.max(0, Selection.getSelectionStart(text));
+            int focus = Math.max(0, Selection.getSelectionEnd(text));
+            int a = Math.min(anchor, focus);
+            int b = Math.max(anchor, focus);
+            int ca = getComposingSpanStart(text);
+            int cb = getComposingSpanEnd(text);
+            if (ca >= 0 && cb >= 0) {
+                // BaseInputConnection protects both the selection and composing span.
+                a = Math.min(a, Math.min(ca, cb));
+                b = Math.max(b, Math.max(ca, cb));
+            }
+            int length = text.length();
+            int from;
+            int to;
+            if (codePoints) {
+                from = codePointsBack(text, a, before);
+                to = codePointsAhead(text, b, after);
+            } else {
+                // Widen a UTF-16 deletion by one unit rather than leave half a surrogate.
+                from = floorUnit(text, a - Math.min(before, a));
+                to = ceilUnit(text, b + Math.min(after, length - b));
+            }
+            beginBatchEdit();
+            field.flatten();
+            // After first: the range before keeps its offsets.
+            if (to > b) {
+                field.select(b, to);
+                field.commit("");
+            }
+            if (from < a) {
+                field.select(from, a);
+                field.commit("");
+            }
+            super.deleteSurroundingText(a - from, to - b);
+            field.recompose();
+            updateSelection();
+            endBatchEdit();
+            return true;
+        }
+
+        @Override
+        public boolean setSelection(int start, int end) {
+            if (!isActive()) {
+                return false;
+            }
+            Editable text = field.text;
+            int length = text.length();
+            if (start < 0 || end < 0 || start > length || end > length) {
+                return true;
+            }
+            if (start == end) {
+                start = end = floorUnit(text, start);
+            } else if (start < end) {
+                start = floorUnit(text, start);
+                end = ceilUnit(text, end);
+            } else {
+                start = ceilUnit(text, start);
+                end = floorUnit(text, end);
+            }
+            beginBatchEdit();
+            int ca = getComposingSpanStart(text);
+            int cb = getComposingSpanEnd(text);
+            boolean inside = field.replaced != null && ca >= 0
+                    && Math.min(start, end) >= ca && Math.max(start, end) <= cb;
+            if (field.replaced != null && !inside) {
+                // Native code selects nothing outside its composition: it ends.
+                field.flatten();
+                removeComposingSpans(text);
+            }
+            super.setSelection(start, end);
+            if (inside) {
+                field.preedit();
+            } else {
+                field.syncSelection();
+            }
+            updateSelection();
+            endBatchEdit();
+            return true;
+        }
+
+        // Android 14's replacement API; BaseInputConnection's bypasses commitText.
+        @Override
+        public boolean replaceText(int start, int end, CharSequence text,
+                int newCursorPosition, TextAttribute attributes) {
+            if (!isActive()) {
+                return false;
+            }
+            Editable content = field.text;
+            int length = content.length();
+            int low = floorUnit(content, Math.max(0, Math.min(Math.min(start, end), length)));
+            int high = ceilUnit(content, Math.max(0, Math.min(Math.max(start, end), length)));
+            beginBatchEdit();
+            field.flatten();
+            removeComposingSpans(content);
+            field.select(low, high);
+            field.commit(text.toString());
+            content.replace(low, high, text);
+            int cursor = newCursorPosition > 0 ? low + text.length() + newCursorPosition - 1
+                    : low + newCursorPosition;
+            Selection.setSelection(content, Math.max(0, Math.min(cursor, content.length())));
+            field.syncSelection();
+            updateSelection();
+            endBatchEdit();
+            return true;
+        }
+
+        @Override
+        public boolean commitCorrection(CorrectionInfo correction) {
+            if (!isActive()) {
+                return false;
+            }
+            Editable text = field.text;
+            CharSequence old = correction.getOldText();
+            CharSequence now = correction.getNewText();
+            int start = correction.getOffset();
+            int end = old == null ? -1 : start + old.length();
+            // The input method may have committed the correction already.
+            if (now == null || start < 0 || end < start || end > text.length()
+                    || !TextUtils.equals(text.subSequence(start, end), old)) {
+                return true;
+            }
+            beginBatchEdit();
+            field.flatten();
+            field.select(start, end);
+            field.commit(now.toString());
+            text.replace(start, end, now);
+            field.recompose();
+            updateSelection();
+            endBatchEdit();
+            return true;
+        }
+
+        @Override
+        public ExtractedText getExtractedText(ExtractedTextRequest request, int flags) {
+            if (!isActive()) {
+                return null;
+            }
+            Editable text = field.text;
+            ExtractedText extracted = new ExtractedText();
+            extracted.text = request != null
+                    && (request.flags & InputConnection.GET_TEXT_WITH_STYLES) != 0
+                    ? new android.text.SpannableString(text) : text.toString();
+            extracted.startOffset = 0;
+            extracted.partialStartOffset = -1;
+            extracted.partialEndOffset = -1;
+            extracted.selectionStart = Selection.getSelectionStart(text);
+            extracted.selectionEnd = Selection.getSelectionEnd(text);
+            return extracted;
+        }
+
+        @Override
+        public boolean sendKeyEvent(KeyEvent event) {
+            if (!isActive()) {
+                return false;
+            }
+            int kind = keyKind(event);
+            if (kind < 0) {
+                return false;
+            }
+            String typed = keyText(event);
+            beginBatchEdit();
+            if (kind != KEY_UP) {
+                if (field.replaced != null) {
+                    // Keys act on native code's text, not inside a composition.
+                    field.flatten();
+                    removeComposingSpans(field.text);
+                }
+                predict(event, typed);
+            }
+            // In the FIFO with the edits before it, as in EditorConnection.
+            send(kind, typed, event.getKeyCode(), event.getMetaState());
+            updateSelection();
+            endBatchEdit();
+            return true;
+        }
+
+        /**
+         * Applies key press {@code event} to the mirror as native code does where it
+         * can tell: Backspace and Delete delete the selection or the character beside
+         * it, a character replaces the selection. Other keys' changes arrive with
+         * native code's next report.
+         */
+        private void predict(KeyEvent event, String typed) {
+            if (event.isCtrlPressed() || event.isAltPressed() || event.isMetaPressed()) {
+                return;
+            }
+            Editable text = field.text;
+            int anchor = Math.max(0, Selection.getSelectionStart(text));
+            int focus = Math.max(0, Selection.getSelectionEnd(text));
+            int a = Math.min(anchor, focus);
+            int b = Math.max(anchor, focus);
+            String inserted = "";
+            if (event.getKeyCode() == KeyEvent.KEYCODE_DEL) {
+                a = a == b ? precedingCluster(text, a) : a;
+            } else if (event.getKeyCode() == KeyEvent.KEYCODE_FORWARD_DEL) {
+                b = a == b ? followingCluster(text, b) : b;
+            } else if (!typed.isEmpty()) {
+                inserted = typed;
+            } else {
+                return;
+            }
+            text.replace(a, b, inserted);
+            int caret = a + inserted.length();
+            Selection.setSelection(text, caret);
+            field.nativeAnchor = caret;
+            field.nativeFocus = caret;
+        }
+
+        @Override
+        public boolean performContextMenuAction(int id) {
+            if (!isActive()) {
+                return false;
+            }
+            int command = contextCommand(id);
+            if (command < 0) {
+                return false;
+            }
+            finishComposingText();
+            send(COMMAND, "", command, 0);
             return true;
         }
     }

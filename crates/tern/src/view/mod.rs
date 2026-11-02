@@ -336,6 +336,9 @@ pub struct Tern {
 	/// A clipboard paste waiting for the host
 	/// ([`Doc::sync`](stencil_window::Doc::sync)).
 	pub paste:          Option<Paste>,
+	/// The pane whose grid's input field shows its composer to the host's
+	/// text system ([`composer::publish`]).
+	pub host_text:      Option<u64>,
 	/// Shell calls to the system (open files and links).
 	pub system:         stencil_system::System,
 	/// Quick pickers (interface style, go to directory, insert path, move
@@ -566,6 +569,7 @@ impl Tern {
 			#[cfg(not(target_arch = "wasm32"))]
 			script: world::Script::default(),
 			paste: None,
+			host_text: None,
 			system: stencil_system::System::default(),
 			picker: picker::Picker::default(),
 			complete: complete::Complete::default(),
@@ -810,6 +814,8 @@ impl Tern {
 	/// as typing does ([`stencil_termview::Grid::show_input`]).
 	pub fn paste_into(&mut self, pane: u64, text: &str, flavors: Vec<(String, Vec<u8>)>) {
 		composer::send_kept(self, pane);
+		// What a paste does to the composer is the program's to tell.
+		composer::sent(self, pane, stencil_surface::EditSent::Other);
 		self.session.paste_into(pane, text, flavors);
 		if let Some(GridMut { ui, grid, term: Some(term) }) = self.grid(pane) {
 			grid.show_input(ui, term);
@@ -1151,8 +1157,13 @@ impl TermHost for Tern {
 		extrakeys::text(self, text) || composer::insert(self, text)
 	}
 
-	fn grid_sending(&mut self, id: u64) {
+	fn grid_sending(&mut self, id: u64, input: stencil_termview::Sending<'_>) {
 		composer::send_kept(self, id);
+		composer::sending(self, id, input);
+	}
+
+	fn grid_select(&mut self, id: u64, anchor: usize, focus: usize) -> bool {
+		composer::select(self, id, anchor, focus)
 	}
 
 	/// Through kitty's `paste_actions` ([`ask::paste`]).

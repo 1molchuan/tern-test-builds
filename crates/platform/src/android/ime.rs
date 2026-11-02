@@ -1,10 +1,10 @@
 //! The Java input connection's edits, delivered on the native event loop,
-//! and the window insets the activity pushes for input handling.
-//! Keyboard commits and its explicit keys share one queue: Enter must not
-//! overtake the text the keyboard just committed.
+//! the focused field it mirrors, and the window insets the activity pushes
+//! for input handling. Keyboard commits and its explicit keys share one
+//! queue: Enter must not overtake the text the keyboard just committed.
 
 use std::{
-	cell::Cell,
+	cell::{Cell, RefCell},
 	ffi::c_void,
 	sync::{
 		OnceLock,
@@ -17,23 +17,28 @@ use android_activity::{
 	input::{Keycode, MetaState},
 };
 use jni::{
-	EnvUnowned, JavaVM, NativeMethod,
+	Env, EnvUnowned, JavaVM, NativeMethod,
 	errors::ThrowRuntimeExAndDefault,
 	jni_sig, jni_str,
 	objects::{JClass, JObject, JString, JValue},
 	sys::{jboolean, jint, jlong},
 };
 
-use super::input::VirtualKey;
-use crate::{EditCommand, input::utf16_to_byte};
+use super::{field::FieldSync, input::VirtualKey};
+use crate::{EditCommand, TextField, input::utf16_to_byte};
 
 /// The most Backspace or Delete presses one [`Edit::Delete`] side replays.
 const MAX_DELETE: usize = 64;
 
+/// The generation of the activity's edit menu picks: they belong to no
+/// input connection.
+const MENU: i64 = -1;
+
 /// One editing operation, in the keyboard's order.
 pub(super) enum Edit {
 	/// Committed text, not synthetic key presses; a lone newline outside a
-	/// composition is the keyboard's Return, delivered as Enter.
+	/// composition is the keyboard's Return, delivered as Enter. Empty text
+	/// over a field's selection deletes it.
 	Text(String),
 	/// Composition and its UTF-8 selection.
 	Preedit { text: String, cursor: (usize, usize) },
@@ -45,15 +50,21 @@ pub(super) enum Edit {
 	/// is clamped to [`MAX_DELETE`], since an input method may ask for any
 	/// count up to `Integer.MAX_VALUE`.
 	Delete { before: usize, after: usize },
-	/// An input connection's context-menu action.
+	/// An input connection's context-menu action, or the edit menu's.
 	Command(EditCommand),
 	/// An explicit IME key (Backspace, Enter, arrows, or a shortcut).
 	Key(VirtualKey),
+	/// The connection mirroring a field moved its selection to UTF-16
+	/// `anchor..focus` of the field it last got, before the text or
+	/// composition that replaces it.
+	Select { anchor: usize, focus: usize },
 }
 
 /// An operation from one particular input connection.
 struct Pending {
 	generation: i64,
+	/// The connection's number for it (0: an edit menu pick).
+	seq:        i64,
 	edit:       Edit,
 }
 
@@ -88,6 +99,31 @@ pub(super) fn back_insets() -> [i32; 2] {
 		.map(|inset| inset.load(Ordering::Relaxed))
 }
 
+/// Runs `f` with the activity on its Java UI thread, after what was queued
+/// there before, in its own local reference frame; a failure (a Java
+/// exception it caught included) is logged as `what`, the action it could
+/// not do.
+pub(super) fn on_ui_thread(
+	activity: &AndroidApp,
+	what: &'static str,
+	f: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> jni::errors::Result<()> + Send + 'static,
+) {
+	let app = activity.clone();
+	activity.run_on_java_main_thread(Box::new(move || {
+		// SAFETY: the activity's VM lives for the process.
+		let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
+		let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+			// SAFETY: the activity glue owns the global reference; only a
+			// borrow is used for this call.
+			let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+			f(env, &activity)
+		});
+		if let Err(error) = result {
+			tracing::error!(%error, "cannot {what}");
+		}
+	}));
+}
+
 /// The native side of the activity's text input connection.
 pub(super) struct Ime {
 	receiver:      flume::Receiver<Pending>,
@@ -99,6 +135,8 @@ pub(super) struct Ime {
 	shown:         Cell<bool>,
 	/// Whether the native document currently displays a composition.
 	pub composing: Cell<bool>,
+	/// The focused field and the last edit handled, as Java mirrors them.
+	field:         RefCell<FieldSync>,
 }
 
 impl Ime {
@@ -122,7 +160,7 @@ impl Ime {
 				env.register_native_methods(class, &[
 					NativeMethod::from_raw_parts(
 						jni_str!("nativeEdit"),
-						jni_str!("(JILjava/lang/String;II)V"),
+						jni_str!("(JJILjava/lang/String;II)V"),
 						native_edit as *mut c_void,
 					),
 					NativeMethod::from_raw_parts(
@@ -146,21 +184,10 @@ impl Ime {
 			"only one NativeActivity input connection may run"
 		);
 		// The launch intent's link waits in Java until nativeOpenUrl exists.
-		let app = activity.clone();
-		activity.run_on_java_main_thread(Box::new(move || {
-			// SAFETY: the activity's VM lives for the process.
-			let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
-			let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
-				// SAFETY: the activity glue owns the global reference; only
-				// a borrow is used for this call.
-				let object = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
-				env.call_method(&object, jni_str!("nativeOpenUrlReady"), jni_sig!("()V"), &[])?;
-				Ok(())
-			});
-			if let Err(error) = result {
-				tracing::error!(%error, "cannot take Android's opened links");
-			}
-		}));
+		on_ui_thread(activity, "take Android's opened links", |env, activity| {
+			env.call_method(activity, jni_str!("nativeOpenUrlReady"), jni_sig!("()V"), &[])?;
+			Ok(())
+		});
 		Ok(Self {
 			receiver,
 			urls,
@@ -168,6 +195,7 @@ impl Ime {
 			input: Cell::new(None),
 			shown: Cell::new(false),
 			composing: Cell::new(false),
+			field: RefCell::new(FieldSync::default()),
 		})
 	}
 
@@ -194,31 +222,77 @@ impl Ime {
 			self
 				.generation
 				.update(|generation| generation.wrapping_add(1));
+			self.field.borrow_mut().restart(self.generation.get());
 		}
 		// The old connection's own cancel arrives under its stale generation.
 		let canceled = restart && self.composing.replace(false);
-		let enabled = input.is_some();
+		self.post(activity, Some((input.is_some(), shown)));
+		canceled
+	}
+
+	/// The focused input's field (`None`: the keyboard reads no text there)
+	/// and whether it takes prose, which [`Ime::push_field`] sends to Java;
+	/// returns whether the field, its text or its selection changed.
+	pub fn set_field(&self, field: Option<&TextField>, autocorrect: bool) -> bool {
+		self.field.borrow_mut().set_field(field, autocorrect)
+	}
+
+	/// Sends Java the field and the last edit handled, when either changed
+	/// since it last heard.
+	pub fn push_field(&self, activity: &AndroidApp) {
+		self.post(activity, None);
+	}
+
+	/// The field's byte range of an [`Edit::Select`], `None` without a
+	/// field.
+	pub fn select(&self, anchor: usize, focus: usize) -> Option<(usize, usize)> {
+		self.field.borrow().select(anchor, focus)
+	}
+
+	/// The field has a non-empty selection.
+	pub fn selected(&self) -> bool {
+		self.field.borrow().selected()
+	}
+
+	/// Sends Java what changed of the field (first, so a restarted
+	/// connection starts from it) and, with `keyboard`, the connection's
+	/// `(enabled, shown)` state.
+	fn post(&self, activity: &AndroidApp, keyboard: Option<(bool, bool)>) {
+		let report = self.field.borrow_mut().report();
+		if report.is_none() && keyboard.is_none() {
+			return;
+		}
 		let generation = self.generation.get();
-		let app = activity.clone();
-		activity.run_on_java_main_thread(Box::new(move || {
-			// SAFETY: the activity's VM lives for the process.
-			let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
-			let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
-				// SAFETY: the activity glue owns the global reference; only
-				// a borrow is used for this call.
-				let object = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
-				env.call_method(&object, jni_str!("setTextInput"), jni_sig!("(JZZ)V"), &[
+		on_ui_thread(activity, "update Android text input", move |env, activity| {
+			if let Some(report) = report {
+				let (text, anchor, focus): (JObject<'_>, _, _) = match report.field {
+					Some(field) => (env.new_string(&field.text)?.into(), field.anchor, field.focus),
+					None => (JObject::null(), 0, 0),
+				};
+				let offset = |at: usize| i32::try_from(at).unwrap_or(i32::MAX);
+				env.call_method(
+					activity,
+					jni_str!("setTextField"),
+					jni_sig!("(JJLjava/lang/String;IIZ)V"),
+					&[
+						JValue::Long(report.generation),
+						JValue::Long(report.ack),
+						JValue::Object(&text),
+						JValue::Int(offset(anchor)),
+						JValue::Int(offset(focus)),
+						JValue::Bool(report.autocorrect),
+					],
+				)?;
+			}
+			if let Some((enabled, shown)) = keyboard {
+				env.call_method(activity, jni_str!("setTextInput"), jni_sig!("(JZZ)V"), &[
 					JValue::Long(generation),
 					JValue::Bool(enabled),
 					JValue::Bool(shown),
 				])?;
-				Ok(())
-			});
-			if let Err(error) = result {
-				tracing::error!(%error, "cannot update Android text input");
 			}
-		}));
-		canceled
+			Ok(())
+		});
 	}
 
 	/// The next link a VIEW intent opened.
@@ -226,10 +300,16 @@ impl Ime {
 		self.urls.try_recv().ok()
 	}
 
-	/// Discards callbacks from connections invalidated by blur or suspend.
+	/// The next edit to handle, counted as handled for the reports that
+	/// follow. Discards callbacks from connections invalidated by blur or
+	/// suspend; edit menu picks pass.
 	pub fn next(&self) -> Option<Edit> {
 		while let Ok(pending) = self.receiver.try_recv() {
+			if pending.generation == MENU {
+				return Some(pending.edit);
+			}
 			if self.input.get().is_some() && pending.generation == self.generation.get() {
+				self.field.borrow_mut().handling(pending.seq);
 				return Some(pending.edit);
 			}
 		}
@@ -243,6 +323,7 @@ extern "system" fn native_edit<'local>(
 	mut env: EnvUnowned<'local>,
 	_class: JClass<'local>,
 	generation: jlong,
+	seq: jlong,
 	kind: jint,
 	text: JString<'local>,
 	start: jint,
@@ -278,9 +359,14 @@ extern "system" fn native_edit<'local>(
 				down:   kind != 5,
 				repeat: kind == 6,
 			}),
+			7 => Edit::Select { anchor: count(start), focus: count(end) },
 			_ => return Ok(()),
 		};
-		if bridge.sender.send(Pending { generation, edit }).is_ok() {
+		if bridge
+			.sender
+			.send(Pending { generation, seq, edit })
+			.is_ok()
+		{
 			bridge.wake.wake();
 		}
 		Ok(())

@@ -57,7 +57,10 @@
 //! ([`FLING_DECAY`], [`RUBBER_BAND`], [`SPRING_RATE`]), a press held
 //! [`LONG_PRESS_MS`] opens the context menu (a secondary press, no click)
 //! or, on selectable text, selects the word and offers Copy when it lifts,
-//! and two fingers pinch and rotate; CSS `touch-action` takes pans and
+//! and two fingers pinch and rotate; where the host asks for them
+//! ([`crate::HostConfig::selection_handles`]), a selection made after a
+//! touch shows drag handles at its ends that move them, with the host's
+//! loupe ([`handles`]); CSS `touch-action` takes pans and
 //! pinches away (`none`: every finger reaches the document as its own
 //! pointer, as drawing surfaces need; [`InputState::raw_touches`]). Pen
 //! pointers say when their eraser end is used ([`Pointer::eraser`]); a move
@@ -91,6 +94,7 @@ mod field;
 mod focus;
 mod gesture;
 pub(crate) mod glyphs;
+mod handles;
 mod host_text;
 mod keys;
 mod kinetic;
@@ -118,7 +122,8 @@ pub(crate) use caret::{caret_due, caret_fading, caret_opacity};
 pub use drag::{DragImage, DragOut};
 pub use edit::{AccessibleText, BeforeInput, EditContext, MAX_ACCESSIBLE_TEXT};
 pub use field::InputAtom;
-pub use host_text::FieldLine;
+pub(crate) use handles::paint as paint_handles;
+pub use host_text::{FieldLine, HostText};
 pub use momentum::{FLING_DECAY, FLING_MIN, FLING_STOP, RUBBER_BAND, SPRING_RATE};
 pub use scroll::{ScrollBehavior, ScrollBlock};
 pub(crate) use scroll::{align_axis, programmatic_scroller};
@@ -646,51 +651,54 @@ impl Event {
 #[derive(Clone, Debug, Default)]
 pub struct NodeInput {
 	/// Current field value.
-	pub value:         String,
+	pub value:            String,
 	/// Caret byte offset into `value`.
-	pub caret:         usize,
+	pub caret:            usize,
 	/// Selection anchor byte offset (`== caret` when collapsed).
-	pub anchor:        usize,
+	pub anchor:           usize,
 	/// IME composition in progress, shown at `caret`.
-	pub preedit:       Option<Preedit>,
+	pub preedit:          Option<Preedit>,
 	/// Horizontal scroll of an `<input>`'s text in CSS px (keeps the caret
 	/// visible; a `<textarea>` scrolls as a scroll container instead).
-	pub scroll_x:      f32,
+	pub scroll_x:         f32,
 	/// Document time (ms) of the last caret move; blink phase starts there.
-	pub caret_epoch:   f64,
+	pub caret_epoch:      f64,
 	/// Document time (ms) of the last scroll of this container (overlay
 	/// scrollbar fade).
-	pub last_scroll:   f64,
+	pub last_scroll:      f64,
 	/// Rubber-band displacement of a scroll container's content past its
 	/// scroll range `[x, y]` in CSS px, in scroll-offset terms (negative past
 	/// the start, positive past the end): a touch pan stretching past an edge,
 	/// or momentum overshooting one, until it springs back. Paint only
 	/// ([`crate::Node::painted_scroll`]); the scroll offset stays in range.
-	pub overscroll:    [f32; 2],
+	pub overscroll:       [f32; 2],
 	/// Undo history (text fields that were edited).
-	history:           Option<Box<field::History>>,
+	history:              Option<Box<field::History>>,
 	/// Paragraph x a textarea's caret keeps across consecutive Up/Down moves.
-	goal_x:            Option<f32>,
+	goal_x:               Option<f32>,
 	/// Typing replaces the grapheme after the caret
 	/// ([`Document::set_input_overwrite`]).
-	overwrite:         bool,
+	overwrite:            bool,
 	/// The host's input method is off while this text input is focused
 	/// ([`Document::set_ime`]).
-	ime_off:           bool,
+	ime_off:              bool,
 	/// Counts value changes (spelling results carry the generation they were
 	/// computed for).
-	generation:        u64,
+	generation:           u64,
 	/// Spelling marks (text fields that were spell-checked).
-	spelling:          Option<Box<spelling::FieldSpelling>>,
+	spelling:             Option<Box<spelling::FieldSpelling>>,
 	/// Atoms: byte ranges of `value` edited as one unit, sorted and disjoint
 	/// ([`Document::insert_input_atom`]).
-	atoms:             Vec<field::InputAtom>,
+	atoms:                Vec<field::InputAtom>,
 	/// The edit context (elements given one with
 	/// [`Document::set_edit_context`]).
-	pub(crate) edit:   Option<Box<edit::EditState>>,
+	pub(crate) edit:      Option<Box<edit::EditState>>,
+	/// The text the app keeps in place of the value
+	/// ([`Document::set_host_text`]).
+	pub(crate) host_text: Option<Box<host_text::HostText>>,
 	/// The cursor shown over the element in place of its computed `cursor`
 	/// ([`Document::set_cursor`]).
-	pub(crate) cursor: Option<Cursor>,
+	pub(crate) cursor:    Option<Cursor>,
 }
 
 /// IME marked text.
@@ -792,6 +800,12 @@ pub struct InputState {
 	/// The edit menu to show ([`Document::show_edit_menu`];
 	/// [`HostRequest::EditMenu`]).
 	pub(crate) edit_menu: Option<EditMenu>,
+	/// Where the host's loupe should magnify, or (`Some(None)`) that it
+	/// goes away ([`HostRequest::Loupe`]): a selection handle's drag.
+	pub(crate) loupe: Option<Option<[f32; 2]>>,
+	/// Whether selections show drag handles, and the one dragged
+	/// ([`handles`]).
+	handles: handles::HandleState,
 	/// The text field whose edit menu was asked for last, until a press, key
 	/// or the next command: Select All from it shows the menu again
 	/// ([`assist::field_menu`]).
@@ -946,6 +960,9 @@ impl InputState {
 		}
 		if let Some(kind) = self.tapped.take() {
 			out.push(HostRequest::Tapped(kind));
+		}
+		if let Some(at) = self.loupe.take() {
+			out.push(HostRequest::Loupe(at));
 		}
 		if let Some(menu) = self.edit_menu.take() {
 			out.push(HostRequest::EditMenu(menu));
@@ -1122,6 +1139,15 @@ enum Drag {
 		unit:   Unit,
 		/// Initial range.
 		origin: (TextPos, TextPos),
+	},
+	/// A finger's long press selected word `origin` (byte range) of the
+	/// text the app keeps for focused input `node` ([`HostText`]): its
+	/// moves extend the selection by words.
+	Host {
+		/// The input.
+		node:   NodeId,
+		/// The word selected first.
+		origin: (usize, usize),
 	},
 	/// Moving the overlay scrollbar thumb of scroll container `node` along
 	/// `axis` (0 horizontal, 1 vertical), held `grab` CSS px from its start.
@@ -1545,6 +1571,9 @@ fn handle<A: 'static>(
 	}
 	let handled = match event {
 		InputEvent::PointerMove { x, y, pointer, mods } => {
+			if let Some(ran) = handles::moved(app, ui_of, pointer.id, [x, y]) {
+				return finish(app, ui_of, ran);
+			}
 			let target = hit(app, x, y);
 			// The hit is fresh: hover is up to date with the flushed layout.
 			ui_of(app).input.hover_settled();
@@ -1565,12 +1594,19 @@ fn handle<A: 'static>(
 			}
 		},
 		InputEvent::PointerDown { x, y, button, clicks, pointer, mods } => {
+			let p = pointer::PointerInput { pos: [x, y], button, clicks, pointer, mods };
+			// Selection handles take a finger's press before anything under
+			// them.
+			let direct = touch::takes(ui_of(app), &p, true) && button == PointerButton::Primary;
+			if direct && handles::grab(ui_of(app), pointer.id, [x, y]) {
+				return finish(app, ui_of, true);
+			}
+			handles::pressed(ui_of(app), direct);
 			let target = hit_dismissing(app, x, y);
 			scroll::end_ticks(ui_of(app), None);
 			if let Some(target) = target {
 				wheel_smooth::cancel_path(ui_of(app), target);
 			}
-			let p = pointer::PointerInput { pos: [x, y], button, clicks, pointer, mods };
 			if touch::takes(ui_of(app), &p, true) {
 				touch::down(app, ui_of, target, p, &hit)
 			} else {
@@ -1578,6 +1614,9 @@ fn handle<A: 'static>(
 			}
 		},
 		InputEvent::PointerUp { x, y, button, pointer, mods } => {
+			if let Some(ran) = handles::up(ui_of(app), pointer.id) {
+				return finish(app, ui_of, ran);
+			}
 			let target = hit(app, x, y);
 			let p = pointer::PointerInput { pos: [x, y], button, clicks: 0, pointer, mods };
 			if touch::takes(ui_of(app), &p, false) {
@@ -1586,7 +1625,9 @@ fn handle<A: 'static>(
 				pointer::up(app, ui_of, target, p)
 			}
 		},
-		InputEvent::PointerCancel { id } => touch::cancel(app, ui_of, id),
+		InputEvent::PointerCancel { id } => {
+			handles::cancel(ui_of(app), id) || touch::cancel(app, ui_of, id)
+		},
 		InputEvent::PointerLeave => pointer::leave(app, ui_of),
 		InputEvent::Magnify { x, y, scale, phase } => {
 			let target = if starts(phase) {
@@ -1643,7 +1684,7 @@ fn handle<A: 'static>(
 		InputEvent::Paste(text) => keys::text(app, ui_of, text, true),
 		InputEvent::Preedit { text, cursor } => keys::preedit(app, ui_of, Preedit { text, cursor }),
 		InputEvent::Command(command) => keys::command(app, ui_of, command),
-		InputEvent::Select { anchor, focus } => host_text::select(ui_of(app), anchor, focus),
+		InputEvent::Select { anchor, focus } => host_text::select(app, ui_of, anchor, focus),
 		InputEvent::FocusField { node, x, y } => host_text::focus_field(ui_of(app), node, [x, y]),
 		InputEvent::WindowFocus(focused) => {
 			let doc: &mut Document = ui_of(app);
@@ -1666,6 +1707,12 @@ fn handle<A: 'static>(
 		InputEvent::Drop { x, y, data, op } => drag::drop(app, ui_of, [x, y], data, op),
 		InputEvent::DragEnd(op) => drag::end(app, ui_of, op),
 	};
+	finish(app, ui_of, handled)
+}
+
+/// Ends [`handle`]'s turn: delivers the events it queued and brings a
+/// field whose caret moved into view. Returns `handled`.
+fn finish<A: 'static>(app: &mut A, ui_of: UiOf<A>, handled: bool) -> bool {
 	dispatch::flush_pending(app, ui_of);
 	let doc: &mut Document = ui_of(app);
 	doc.input.time = None;

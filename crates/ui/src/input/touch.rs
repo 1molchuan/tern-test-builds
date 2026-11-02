@@ -26,7 +26,18 @@
 //!   context menu; the finger's moves extend the selection by words, and its
 //!   lift offers Copy: the host's edit menu beside the selection where it has
 //!   one ([`crate::HostConfig::edit_menus`]), else the context menu at the
-//!   lift.
+//!   lift. Where selections show handles
+//!   ([`crate::HostConfig::selection_handles`]) and the host has no text
+//!   interaction of its own ([`crate::HostConfig::text_interaction`]), a press
+//!   held in a text field (which it focuses) or inside the focused input's host
+//!   text ([`crate::HostText::frame`]) selects the word there the same way, its
+//!   lift offering the field's edit menu (Copy, Cut, Paste, Select All); a
+//!   double tap selects the word under it in either, or on selectable text, and
+//!   its lift offers the menu too.
+//! - Where the host's text interaction edits the focused field or host text
+//!   ([`crate::Document::host_interacts`]), a press there (on the field, or
+//!   inside the host text's frame) neither moves its caret nor long-presses:
+//!   the host handles those touches. It still pans and taps.
 //! - A second finger turns the contact into a pinch: `PointerCancel` of the
 //!   first finger's press (or the end of its pan), then `Magnify` and `Rotate`
 //!   about the two fingers' centroid — `Began` at the element under it, which
@@ -55,14 +66,17 @@
 use smallvec::SmallVec;
 
 use super::{
-	EditMenu, EventKind, Modifiers, Pointer, PointerButton, PointerType, ScrollPhase, UiOf, assist,
+	Drag, EventKind, Modifiers, Pointer, PointerButton, PointerType, ScrollPhase, UiOf, Unit,
+	assist,
 	dispatch::dispatch,
-	edit, gesture, momentum,
+	edit, field, focus, gesture,
+	handles::{self, Owner},
+	host_text, momentum,
 	pointer::{self, PointerInput},
 	scroll, select,
 };
 use crate::{
-	Document, NodeId,
+	Document, NodeId, SelectionHandles,
 	css::{Keyword, Property, Value},
 };
 
@@ -214,9 +228,9 @@ pub(super) struct TouchState {
 	allowed:  Allowed,
 	/// Document time the held press opens the context menu at.
 	long_due: Option<f64>,
-	/// The first finger's long press selected text: its moves extend the
-	/// selection, its lift offers Copy ([`offer_copy`]).
-	select:   bool,
+	/// The selection the first finger's long press (or double tap) made:
+	/// its moves extend it, its lift offers the edit menu ([`offer_menu`]).
+	select:   Option<Owner>,
 }
 
 impl TouchState {
@@ -409,10 +423,16 @@ pub(super) fn down<A: 'static>(
 			let from = hit.unwrap_or_else(|| doc.root());
 			let caught = momentum::catch(doc, from);
 			doc.input.touch.mode = Mode::Press { id, start: p.pos };
-			doc.input.touch.long_due = Some(doc.now + LONG_PRESS_MS);
-			let ran = pointer::down(app, ui_of, hit, p);
+			// Long presses where the host's text interaction handles touches
+			// are the host's.
+			doc.input.touch.long_due =
+				(!host_owned(doc, target, p.pos)).then_some(doc.now + LONG_PRESS_MS);
+			let mut ran = pointer::down(app, ui_of, hit, p);
 			if caught && let Some(press) = &mut ui_of(app).input.press {
 				press.no_click = true;
+			}
+			if p.clicks == 2 && ui_of(app).host.selection_handles != SelectionHandles::None {
+				ran |= double_tap(app, ui_of, p);
 			}
 			ran
 		},
@@ -574,8 +594,61 @@ fn lift(doc: &mut Document, id: u32) {
 	if touch.contacts.is_empty() {
 		touch.mode = Mode::Idle;
 		touch.long_due = None;
-		touch.select = false;
+		touch.select = None;
 	}
+}
+
+/// Whether touch selections in fields and host text are the document's:
+/// it shows their handles and the host has no text interaction of its own.
+fn touch_selects(doc: &Document) -> bool {
+	!doc.host.text_interaction && doc.host.selection_handles != SelectionHandles::None
+}
+
+/// The focused input whose host text's frame holds viewport point `pos`
+/// (its taps and long presses select there, not in what lies under it).
+pub(super) fn host_frame(doc: &Document, pos: [f32; 2]) -> Option<NodeId> {
+	let node = doc.input.focused?;
+	doc.host_text(node)
+		.is_some_and(|text| handles::inside(text.frame, pos))
+		.then_some(node)
+}
+
+/// Whether a finger pressing `target` at viewport point `pos` presses where
+/// the host's text interaction handles touches: on the focused input it
+/// edits ([`Document::host_interacts`]), or inside its host text's frame.
+pub(super) fn host_owned(doc: &Document, target: NodeId, pos: [f32; 2]) -> bool {
+	doc.input
+		.focused
+		.filter(|&node| doc.host_interacts(node))
+		.is_some_and(|node| {
+			host_frame(doc, pos) == Some(node) || doc.inclusive_ancestors(target).any(|n| n == node)
+		})
+}
+
+/// The first finger's second tap in a row pressed (where selections show
+/// handles): inside the focused input's host text, it selects the word
+/// there; its lift offers the edit menu over the selection the press made
+/// (a word in a field or selectable text, [`pointer`]'s default action).
+/// Returns whether text was selected.
+fn double_tap<A: 'static>(app: &mut A, ui_of: UiOf<A>, p: PointerInput) -> bool {
+	let doc: &mut Document = ui_of(app);
+	if doc
+		.input
+		.press
+		.is_none_or(|press| press.pointer.id != p.pointer.id || press.claimed)
+	{
+		return false;
+	}
+	if touch_selects(doc)
+		&& let Some(node) = host_frame(doc, p.pos)
+		&& host_text::select_word(app, ui_of, node, p.pos).is_some()
+	{
+		ui_of(app).input.touch.select = Some(Owner::Host(node));
+		return true;
+	}
+	let doc: &mut Document = ui_of(app);
+	doc.input.touch.select = handles::selected(doc);
+	doc.input.touch.select.is_some()
 }
 
 /// A finger lifted over `hit`.
@@ -607,8 +680,8 @@ pub(super) fn up<A: 'static>(
 			let selected = doc.input.touch.select;
 			lift(doc, id);
 			let ran = pointer::up(app, ui_of, hit, p);
-			if selected {
-				return offer_copy(app, ui_of, contact.target, p) || ran;
+			if let Some(owner) = selected {
+				return offer_menu(app, ui_of, owner, contact.target, p) || ran;
 			}
 			ran
 		},
@@ -683,9 +756,10 @@ pub(super) fn cancel<A: 'static>(app: &mut A, ui_of: UiOf<A>, id: u32) -> bool {
 }
 
 /// The held press's long-press time came: selects the word under it when it
-/// is over selectable text, else opens the context menu with a secondary
-/// press at the press target; `:active` stays, the lift clicks nothing.
-/// Returns whether a handler ran or text was selected.
+/// is over selectable text (or, where touch selects there, in a field or
+/// the focused input's host text), else opens the context menu with a
+/// secondary press at the press target; `:active` stays, the lift clicks
+/// nothing. Returns whether a handler ran or text was selected.
 pub(super) fn long_press<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
 	let doc: &mut Document = ui_of(app);
 	doc.input.touch.long_due = None;
@@ -707,6 +781,34 @@ pub(super) fn long_press<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
 	if !doc.contains(press.target) {
 		return false;
 	}
+	if touch_selects(doc) {
+		// Host text and fields select the word under the finger, which
+		// goes on extending it by words; the lift offers their edit menu.
+		if let Some(node) = host_frame(doc, press.pos)
+			&& let Some(origin) = host_text::select_word(app, ui_of, node, press.pos)
+		{
+			let doc: &mut Document = ui_of(app);
+			doc.input.drag = Some(Drag::Host { node, origin });
+			doc.input.touch.select = Some(Owner::Host(node));
+			return true;
+		}
+		let doc: &mut Document = ui_of(app);
+		let field = doc
+			.inclusive_ancestors(press.target)
+			.find(|&n| field::is_field(doc, n))
+			.filter(|&n| doc.focused() == Some(n) || focus::focusable(doc, n));
+		if let Some(node) = field {
+			if doc.focused() != Some(node) {
+				focus::set_focus(doc, Some(node), focus::FocusType::Mouse);
+			}
+			if let Some(origin) = field::select_word(doc, node, press.pos) {
+				doc.input.drag = Some(Drag::Field { node, unit: Unit::Word, origin });
+				doc.input.touch.select = Some(Owner::Field(node));
+				return true;
+			}
+		}
+	}
+	let doc: &mut Document = ui_of(app);
 	// Over selectable text the press selects the word there, as a double
 	// click does, and goes on extending it by words; editors (edit
 	// contexts, and text boxes a view edits itself, `role=textbox`) keep
@@ -721,28 +823,31 @@ pub(super) fn long_press<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
 		&& let Some(drag) = select::pointer_down(doc, press.target, press.pos, 2, false)
 	{
 		doc.input.drag = Some(drag);
-		doc.input.touch.select = true;
+		doc.input.touch.select = Some(Owner::Text);
 		return true;
 	}
 	assist::context_menu(app, ui_of, press.target, press.pos, press.pointer)
 }
 
-/// A finger whose long press selected text lifted at `p` (it touched down on
-/// `target`): the host's edit menu offers Copy beside the selection, or,
-/// without one, the context menu opens at the lift. Nothing when the
-/// selection is gone. Returns whether a handler ran or a menu was asked for.
-fn offer_copy<A: 'static>(app: &mut A, ui_of: UiOf<A>, target: NodeId, p: PointerInput) -> bool {
+/// A finger whose long press (or double tap) made selection `owner` lifted
+/// at `p` (it touched down on `target`): the host's edit menu shows beside
+/// the selection (Copy over document text; a field's or host text's
+/// menu), or, without one, the context menu opens at the lift. Nothing
+/// when the selection is gone. Returns whether a handler ran or a menu was
+/// asked for.
+fn offer_menu<A: 'static>(
+	app: &mut A,
+	ui_of: UiOf<A>,
+	owner: Owner,
+	target: NodeId,
+	p: PointerInput,
+) -> bool {
 	let doc: &mut Document = ui_of(app);
-	let Some(bounds) = select::rects(doc).into_iter().reduce(|a, b| a.union(&b)) else {
+	if !handles::live(doc, owner) {
 		return false;
-	};
+	}
 	if doc.host.edit_menus {
-		doc.show_edit_menu(EditMenu {
-			rect: [bounds.x, bounds.y, bounds.w, bounds.h],
-			copy: true,
-			..EditMenu::default()
-		});
-		return true;
+		return handles::show_menu(doc, owner);
 	}
 	doc.contains(target) && assist::context_menu(app, ui_of, target, p.pos, p.pointer)
 }

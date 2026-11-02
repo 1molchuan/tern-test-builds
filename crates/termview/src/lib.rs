@@ -356,11 +356,20 @@ pub trait TermHost: HasUi + Sized + 'static {
 		}
 	}
 
-	/// A key or text the user typed is about to go to grid `id`'s program:
-	/// hosts first send it what they held back from it, so it reads both in
-	/// typing order (Tern: what a field kept while the program could not
-	/// read input).
-	fn grid_sending(&mut self, _id: u64) {}
+	/// A key or text the user typed (`input`) is about to go to grid `id`'s
+	/// program: hosts first send it what they held back from it, so it
+	/// reads both in typing order (Tern: what a field kept while the program
+	/// could not read input), and may expect what it does (Tern: the text
+	/// a composer will show).
+	fn grid_sending(&mut self, _id: u64, _input: Sending<'_>) {}
+
+	/// The host's text system moved the selection of the text grid `id`'s
+	/// input field reports for the app (`stencil_ui::HostText`): bytes
+	/// `anchor..focus` into the text last reported. True when the app took
+	/// it (Tern: a program's composer).
+	fn grid_select(&mut self, _id: u64, _anchor: usize, _focus: usize) -> bool {
+		false
+	}
 
 	/// The user typed into grid `id` (a key or text went to its program):
 	/// hosts hide chrome that would distract while typing (Tern's floating
@@ -399,6 +408,18 @@ pub trait TermHost: HasUi + Sized + 'static {
 	/// scrollback holds only in part: hosts show it (Tern: in the editor).
 	/// Does nothing by default.
 	fn grid_output(&mut self, _id: u64, _text: String) {}
+}
+
+/// What is about to go to a grid's program ([`TermHost::grid_sending`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sending<'a> {
+	/// Text typed or committed by an input method, written as typed.
+	Text(&'a str),
+	/// Text an input method committed going as a paste
+	/// ([`TermHost::grid_paste`]).
+	Paste(&'a str),
+	/// A key with its modifiers, encoded for the program.
+	Key(TermKey, Mods),
 }
 
 /// A context-menu request on a grid ([`TermHost::grid_menu`]).
@@ -1202,6 +1223,15 @@ impl Grid {
 				</div>
 			</div>
 		);
+		// The host's text system selecting in the text the app reports for
+		// the field ([`TermHost::grid_select`]).
+		ui.on(r.input, EventKind::BeforeInput, move |app: &mut A, ev: &mut Event| {
+			if let Some(stencil_ui::BeforeInput::Select { anchor, focus }) = ev.before_input
+				&& app.grid_select(id, anchor, focus)
+			{
+				ev.prevent();
+			}
+		});
 		// A contact the system took away (a pinch, an OS gesture) ends the
 		// finger's pan.
 		ui.on(r.root, EventKind::PointerCancel, move |app: &mut A, _: &mut Event| {
@@ -1291,6 +1321,17 @@ impl Grid {
 	/// The `.tv` element.
 	pub const fn root(&self) -> NodeId {
 		self.root
+	}
+
+	/// The hidden `<textarea>` taking the keys and text input (`.tv-input`).
+	pub const fn input(&self) -> NodeId {
+		self.input
+	}
+
+	/// Whether the input field sits at the caret of a surface editor in the
+	/// dock, the program's composer ([`Grid::set_caret`]).
+	pub const fn at_composer(&self) -> bool {
+		self.composer
 	}
 
 	/// The host's id for this grid.
@@ -3697,8 +3738,8 @@ fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 			press
 		}
 	};
-	if matches!(press, Press::Send(..)) {
-		app.grid_sending(id);
+	if let Press::Send(key, mods) = press {
+		app.grid_sending(id, Sending::Key(key, mods));
 	}
 	let Some(GridMut { ui, grid, mut term }) = app.grid(id) else {
 		return;
@@ -3785,7 +3826,14 @@ fn input<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 	if app.grid_text(id, &text) {
 		return;
 	}
-	app.grid_sending(id);
+	app.grid_sending(
+		id,
+		if commits_as_paste(&text) {
+			Sending::Paste(&text)
+		} else {
+			Sending::Text(&text)
+		},
+	);
 	let pasted = {
 		let Some(GridMut { ui, grid, term }) = app.grid(id) else {
 			return;

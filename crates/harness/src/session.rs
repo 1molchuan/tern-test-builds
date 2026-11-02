@@ -747,6 +747,10 @@ impl<A: Harness> Session<A> {
 				self.press(key, mods, None, Some(text));
 				self.frame();
 			},
+			Op::SelectText { anchor, focus } => {
+				self.platform(platform::Event::SelectText { anchor: *anchor, focus: *focus });
+				self.frame();
+			},
 			Op::WindowFocus(on) => {
 				if self.target == 0 {
 					self.media.focused = *on;
@@ -1519,11 +1523,12 @@ impl<A: Harness> Session<A> {
 				},
 				HostRequest::PrimarySelection(text) => self.primary = Some(text),
 				HostRequest::PastePrimary => paste_primary = true,
-				// No system pointer to hide, software keyboard, edit menu or
-				// drag out of the window: `drag-end` ends a drag.
+				// No system pointer to hide, software keyboard, edit menu,
+				// loupe or drag out of the window: `drag-end` ends a drag.
 				HostRequest::HidePointer
 				| HostRequest::Tapped(_)
 				| HostRequest::EditMenu(_)
+				| HostRequest::Loupe(_)
 				| HostRequest::StartDrag(_) => {},
 			}
 		}

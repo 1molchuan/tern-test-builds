@@ -246,6 +246,11 @@ mod accelerator;
 mod agent;
 #[cfg(target_os = "android")]
 pub mod android;
+// The Android host's field sync with its input connection, tested everywhere.
+#[cfg(all(test, not(target_os = "android")))]
+#[allow(dead_code, reason = "only its tests run off Android")]
+#[path = "android/field.rs"]
+mod android_field;
 mod associations;
 #[cfg(feature = "camera")]
 pub mod camera;

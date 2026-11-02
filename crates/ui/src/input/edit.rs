@@ -95,7 +95,10 @@ pub enum BeforeInput {
 	/// Clipboard text to insert at the selection.
 	Paste(String),
 	/// An assistive technology moved the selection: byte offsets into the
-	/// last [`AccessibleText::text`] reported.
+	/// last [`AccessibleText::text`] reported. In an input with
+	/// [`super::HostText`], the host's text system moved it (a keyboard
+	/// picking the word it corrects, a selection handle dragged): byte
+	/// offsets into the last [`super::HostText::text`] reported.
 	Select {
 		/// Where the selection starts.
 		anchor: usize,

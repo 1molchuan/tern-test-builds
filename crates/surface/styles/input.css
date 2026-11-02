@@ -155,6 +155,16 @@
 .sf-input.selecting .sf-caret {
 	visibility: hidden;
 }
+/* the host's text interaction (UIKit) draws the caret and selection of a hosted field */
+.sf-editor.hosted .sf-caret,
+.sf-input.hosted .sf-caret {
+	visibility: hidden;
+	animation: none;
+}
+.sf-editor.hosted .sf-ed-sel,
+.sf-input.hosted .sf-ed-sel {
+	background: none;
+}
 @keyframes sf-blink {
 	0%,
 	48% {

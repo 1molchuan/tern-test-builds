@@ -92,7 +92,7 @@ use stencil_ui::{Sheet, sheet};
 
 pub use self::{
 	kinds::{
-		editing::Op as EditOp,
+		editing::{Op as EditOp, Sent as EditSent},
 		editor::{Edited, Misspelling},
 		run::{Ran, RunId, Shell},
 	},

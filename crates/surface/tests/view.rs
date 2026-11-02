@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use serde_json::{Value, json};
 use stencil_surface::{
-	Chat, EditOp, Env, Output, Place, Ran, RunId, Shell,
+	Chat, EditOp, EditSent, Env, Output, Place, Ran, RunId, Shell,
 	view::{DESIGN_FONT, TAB_WIDTH},
 };
 use stencil_ui::{
@@ -2105,16 +2105,22 @@ fn arrows_move_between_the_lines_the_text_is_drawn_on() {
 	pane.sync();
 	let up = EditOp::Command(EditCommand::MoveUp { extend: false });
 	let down = EditOp::Command(EditCommand::MoveDown { extend: false });
-	// The caret the key asks the program for; `None`: the key is the program's.
+	// The caret the key asks the program for, which it then moves to;
+	// `None`: the key is the program's.
 	let press = |pane: &mut Pane, from: usize, op: EditOp<'_>| {
 		pane.frame(json!([["set", "ed", {"cursor": from}]]));
 		pane.sync();
 		let taken = pane.view.accepts(&pane.app.ui, op);
 		let edited = pane.view.edit(&mut pane.app.ui, op);
 		assert_eq!(taken, edited.is_some(), "a key taken from the program is applied");
-		edited
+		let to = edited
 			.and_then(|e| e.event)
-			.map(|e| e["cursor"].as_u64().expect("a caret") as usize)
+			.map(|e| e["cursor"].as_u64().expect("a caret") as usize);
+		if let Some(to) = to {
+			pane.frame(json!([["set", "ed", {"cursor": to}]]));
+			pane.sync();
+		}
+		to
 	};
 	// Past the end of the wrapped-off "layout": its end, not the line above it.
 	assert_eq!(press(&mut pane, at("it goes") + 7, up), Some(at("layout") + 6));
@@ -2440,6 +2446,90 @@ fn native_editing_selects_by_layout_and_hands_the_program_one_edit() {
 	pane.frame(json!([["set", "ed", {"mode": "NORMAL"}]]));
 	pane.sync();
 	assert!(!pane.view.accepts(&pane.app.ui, up));
+}
+
+/// Typing the program has yet to show: native edits and the host's text
+/// system work on the text it will hold, and its frames catch them up.
+#[test]
+fn native_edits_fit_the_text_the_program_will_hold() {
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": "hello", "cursor": 5}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	// " wörld" went to the program as typed; its frame has not come.
+	pane.view.sent(&pane.app.ui, EditSent::Text(" wörld"));
+	let host = pane
+		.view
+		.host_text(&mut pane.app.ui, true)
+		.expect("published");
+	assert_eq!((host.text.as_str(), host.selection), ("hello wörld", (12, 12)));
+	assert!(host.lines.is_empty(), "the text drawn is not that text yet");
+	// The host picks the word (UTF-16 offsets) and types over it.
+	let picked = pane
+		.view
+		.host_select(&mut pane.app.ui, 6, 11)
+		.expect("selects");
+	assert_eq!(picked.event, None);
+	let typed = pane
+		.view
+		.edit(&mut pane.app.ui, EditOp::Insert("world"))
+		.expect("replaces the selection");
+	assert_eq!(
+		typed.event,
+		Some(
+			json!({"ev": "edit", "sf": "s1", "id": "ed", "from": 6, "to": 11, "text": "world", "cursor": 11, "len": 11})
+		)
+	);
+	// The program shows the typing first: the edit is still expected.
+	pane.frame(json!([["set", "ed", {"text": "hello wörld", "cursor": 11}]]));
+	pane.sync();
+	let host = pane
+		.view
+		.host_text(&mut pane.app.ui, true)
+		.expect("published");
+	assert_eq!(host.text, "hello world");
+	// Then the edit: nothing is left expected, and the lines are read off
+	// the drawing.
+	pane.frame(json!([["set", "ed", {"text": "hello world", "cursor": 11}]]));
+	pane.sync();
+	let host = pane
+		.view
+		.host_text(&mut pane.app.ui, true)
+		.expect("published");
+	assert_eq!((host.text.as_str(), host.selection), ("hello world", (11, 11)));
+	assert_eq!(host.lines.len(), 1);
+	let stops = &host.lines[0].stops;
+	assert_eq!(stops.len(), 12, "a stop per character and the line's end");
+	assert!(
+		stops
+			.array_windows()
+			.all(|&[(a, ax), (b, bx)]| a < b && ax <= bx)
+	);
+	// A caret from the host goes to the program at once.
+	let moved = pane
+		.view
+		.host_select(&mut pane.app.ui, 5, 5)
+		.expect("moves the caret");
+	assert_eq!(
+		moved.event,
+		Some(
+			json!({"ev": "edit", "sf": "s1", "id": "ed", "from": 5, "to": 5, "text": "", "cursor": 5, "len": 11})
+		)
+	);
+	// A key whose effect is unknown: the program's own text stands.
+	pane.view.sent(&pane.app.ui, EditSent::Text("!"));
+	pane.view.sent(&pane.app.ui, EditSent::Other);
+	let host = pane.view.host_text(&mut pane.app.ui, false);
+	assert_eq!(host, None, "not shown to the host");
+	let host = pane
+		.view
+		.host_text(&mut pane.app.ui, true)
+		.expect("published");
+	assert_eq!(host.text, "hello world");
 }
 
 /// A double click selects the whole word under it, though the caret its

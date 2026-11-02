@@ -22,7 +22,8 @@
 //!   trackpad, keyboard and IME input: `dblclick`, `wheel` options (modifiers,
 //!   trackpad phases, `lines`), `keydown` / `keyup`, `preedit` / `commit` (and
 //!   `commit "<text>" <combo>`, an IME ending its composition on a key it
-//!   passes on) and `window-focus`.
+//!   passes on), `select-text ANCHOR FOCUS` (a keyboard picking the word it
+//!   corrects, a selection handle dragged) and `window-focus`.
 //! - Gestures, as the platform hosts deliver them (steps one 120 Hz frame
 //!   apart):
 //!   - `pinch X Y SCALE [steps N]` / `rotate X Y DEGREES [steps N]`: a phased
@@ -377,6 +378,16 @@ pub enum Op {
 		/// The key the IME commits on and passes on.
 		key:  Option<String>,
 	},
+	/// `select-text ANCHOR FOCUS`: the host's text system moves the focused
+	/// field's selection to these byte offsets of the text it reads (a
+	/// keyboard selecting the word its suggestion replaces, before the
+	/// `commit`).
+	SelectText {
+		/// Where the selection starts.
+		anchor: usize,
+		/// Where it ends (the caret).
+		focus:  usize,
+	},
 	/// `window-focus on|off`: the window becomes / stops being key.
 	WindowFocus(bool),
 	/// `appearance light|dark`: the system appearance (`true`: dark).
@@ -527,6 +538,7 @@ impl Op {
 			Self::Type(_) => "type",
 			Self::Preedit(_) => "preedit",
 			Self::Commit { .. } => "commit",
+			Self::SelectText { .. } => "select-text",
 			Self::WindowFocus(_) => "window-focus",
 			Self::Appearance(_) => "appearance",
 			Self::ReduceMotion(_) => "reduce-motion",
@@ -573,6 +585,7 @@ impl Op {
 				| Self::Type(_)
 				| Self::Preedit(_)
 				| Self::Commit { .. }
+				| Self::SelectText { .. }
 				| Self::A11y { .. }
 				| Self::Drop { .. }
 				| Self::DragEnd(_)
@@ -678,6 +691,17 @@ impl Op {
 						a.len()
 					));
 				},
+			},
+			"select-text" => {
+				a.arity(2)?;
+				let offset = |i, name| {
+					a.num(i, name).and_then(|n| {
+						(n >= 0.0 && n.fract() == 0.0)
+							.then_some(n as usize)
+							.ok_or_else(|| format!("select-text: {name} must be a byte offset, got {n}"))
+					})
+				};
+				Self::SelectText { anchor: offset(0, "ANCHOR")?, focus: offset(1, "FOCUS")? }
 			},
 			"window-focus" => Self::WindowFocus(a.on_off()?),
 			"appearance" => match a.text()?.as_str() {
@@ -864,6 +888,7 @@ impl fmt::Display for Op {
 				quoted(f, text)?;
 				write!(f, " {key}")
 			},
+			Self::SelectText { anchor, focus } => write!(f, " {anchor} {focus}"),
 			Self::Shot(name) | Self::Target(name) => write!(f, " {name}"),
 			Self::Menu(id) => {
 				f.write_str(" ")?;

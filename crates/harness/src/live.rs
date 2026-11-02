@@ -893,6 +893,10 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 			window.inject(host, Event::Text(text.clone()));
 			done(Ok(None))
 		},
+		Op::SelectText { anchor, focus } => {
+			window.inject(host, Event::SelectText { anchor: *anchor, focus: *focus });
+			done(Ok(None))
+		},
 		Op::Commit { text, key: Some(combo) } => match synth::combo(combo) {
 			Ok((key, mods)) => {
 				press(window, host, key, mods, None, Some(text));

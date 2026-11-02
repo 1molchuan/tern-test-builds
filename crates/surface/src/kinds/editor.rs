@@ -44,6 +44,16 @@
 //! drawing, and dragging on extends that selection by words. Undo goes to
 //! the program as an `undo` event: the text's history is the program's.
 //!
+//! Until the program echoes input sent to it (typing and ⌫ its host
+//! reports, [`sent`]; each `edit` event), native editing works on the text
+//! and caret it is expected to hold ([`super::editing::Predict`]) while
+//! the drawing stays the program's. [`host_text`] shows the host's text
+//! system (a phone keyboard's suggestions, `UIKit`'s text interaction) that
+//! text with the selection and the lines drawn, and [`select`] takes the
+//! selection it asks for. `.hosted` marks a field whose caret and
+//! selection the host draws ([`set_hosted`]): its own hide, and a finger's
+//! release leaves the caret to the host.
+//!
 //! An IME composition under way in the focused field ([`compose`]: the
 //! host's input field holds it, keys and the commit still go to the
 //! program) draws at the caret as `span.sf-ed-preedit` (underlined), the
@@ -100,8 +110,8 @@ use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_textbuf::segment;
 use stencil_ui::{
-	EditCommand, Event, EventKind, HasUi, InlineStyle, NodeId, NodeKind, PointerButton, Tag,
-	TextPos, Ui,
+	EditCommand, Event, EventKind, FieldLine, HasUi, HostText, InlineStyle, NodeId, NodeKind,
+	PointerButton, Tag, TextPos, Ui,
 	css::{Property as P, TransformFn},
 	gfx,
 	input::{Preedit, selection_range},
@@ -109,7 +119,7 @@ use stencil_ui::{
 use xutf::Text as _;
 
 use self::markdown::{Look, Preview};
-use super::editing::{self, Motion, Op, Plan, Sel, byte_to_utf16, len16};
+use super::editing::{self, Echo, Motion, Op, Plan, Predict, Sel, Sent, byte_to_utf16, len16};
 use crate::{
 	icons,
 	kinds::{
@@ -327,69 +337,88 @@ struct Line {
 #[derive(Default)]
 struct Ed {
 	/// The scroller.
-	scroll:  Option<NodeId>,
+	scroll:   Option<NodeId>,
 	/// The text flow.
-	text:    Option<NodeId>,
+	text:     Option<NodeId>,
 	/// The caret beam.
-	caret:   Option<NodeId>,
+	caret:    Option<NodeId>,
 	/// The vim mode chip.
-	mode:    Option<NodeId>,
+	mode:     Option<NodeId>,
 	/// Content drawn.
-	drawn:   Option<Drawn>,
+	drawn:    Option<Drawn>,
 	/// Mode label drawn.
-	shown:   Option<String>,
+	shown:    Option<String>,
 	/// `maxLines` applied.
-	lines:   Option<usize>,
+	lines:    Option<usize>,
 	/// The text's grammar (`lang`).
-	grammar: Option<Grammar>,
+	grammar:  Option<Grammar>,
 	/// The text's lines while it has a grammar.
-	code:    Vec<Line>,
+	code:     Vec<Line>,
 	/// The running highlight.
-	hl:      Option<Hl>,
+	hl:       Option<Hl>,
 	/// The text's Markdown structure while it draws its Markdown.
-	preview: Option<Preview>,
+	preview:  Option<Preview>,
 	/// The node has the document's focus: its syntax shows at the caret.
-	focused: bool,
-	/// The program's caret (UTF-16, within the text) as last sent.
-	cursor:  usize,
+	focused:  bool,
+	/// The program's caret (UTF-16, within the text) as drawn: as last
+	/// sent, or where a native edit just moved it.
+	cursor:   usize,
+	/// The program's caret as it last sent it.
+	reported: usize,
+	/// The text and caret expected once the program reads the input sent
+	/// to it ([`editing::Predict`]).
+	predict:  Predict,
+	/// The text's geometry as last read for the host's text system
+	/// ([`host_text`]); dropped when the text draws anew.
+	geom:     Option<Geom>,
 	/// The program's selection anchor as last sent.
-	anchor:  Option<usize>,
+	anchor:   Option<usize>,
 	/// The decorations as last sent.
-	decor:   Vec<Decor>,
+	decor:    Vec<Decor>,
 	/// The program edits modally (a vim `mode`) or not at all (`readonly`):
 	/// native editing steps aside.
-	modal:   bool,
+	modal:    bool,
 	/// The native selection, drawn instead of the program's caret and
 	/// anchor; dropped when the text changes.
-	sel:     Option<Sel>,
+	sel:      Option<Sel>,
 	/// The word (text bytes) a double click selected, while its button
 	/// stays down: moves extend the selection from it by words.
-	word:    Option<(usize, usize)>,
+	word:     Option<(usize, usize)>,
 	/// The x (viewport px) a run of ↑/↓ keeps to.
-	goal:    Option<f32>,
+	goal:     Option<f32>,
 	/// How far the caret is drawn from where it is laid out (px,
 	/// [`place_caret`]).
-	nudge:   [f32; 2],
+	nudge:    [f32; 2],
 	/// The IME composition drawn at the caret ([`compose`]).
-	preedit: Option<Preedit>,
+	preedit:  Option<Preedit>,
 	/// Typing kept for a program that cannot read input yet.
-	ahead:   Ahead,
+	ahead:    Ahead,
 	/// The addons drawn.
-	addons:  Option<Addons>,
+	addons:   Option<Addons>,
 	/// Their elements, removed when the addons change.
-	parts:   Vec<NodeId>,
+	parts:    Vec<NodeId>,
 	/// A secret field's eye button.
-	eye:     Option<NodeId>,
+	eye:      Option<NodeId>,
 	/// The program's text while the field is `secret` (what is drawn may
 	/// be its dots).
-	secret:  Option<String>,
+	secret:   Option<String>,
 	/// A secret field shows its text.
-	showing: bool,
+	showing:  bool,
 	/// The `reveal` prop last drawn (`None` before the first draw or while
 	/// not secret).
-	reveal:  Option<bool>,
+	reveal:   Option<bool>,
 	/// The node's local-state identity while secret (the eye's choice).
-	key:     Option<LocalKey<'static>>,
+	key:      Option<LocalKey<'static>>,
+}
+
+/// Where an editor's text is drawn, for the host's text system
+/// ([`HostText::lines`]).
+struct Geom {
+	/// The text flow's viewport box it was read in: a box moved since
+	/// (scrolled, resized) reads it anew.
+	at:    gfx::Rect,
+	/// The lines.
+	lines: Vec<FieldLine>,
 }
 
 /// Typing a field keeps while its program cannot read input yet (the
@@ -466,6 +495,36 @@ pub struct Edited {
 }
 
 impl Ed {
+	/// The text and caret native editing works on at `now`: the program's
+	/// newest expected state ([`editing::Predict`]), else the text it last
+	/// sent with the caret drawn. `None` before the first draw.
+	fn state(&self, now: f64) -> Option<(&str, usize)> {
+		if let Some(e) = self.predict.newest().filter(|_| !self.predict.expired(now)) {
+			return Some((e.text.as_str(), e.cursor));
+		}
+		let d = self.drawn.as_ref()?;
+		Some((d.text.as_str(), self.cursor))
+	}
+
+	/// [`Ed::state`], owned.
+	fn echo(&self, now: f64) -> Option<Echo> {
+		self
+			.state(now)
+			.map(|(text, cursor)| Echo { text: text.to_owned(), cursor })
+	}
+
+	/// Expects the program to show `next` after input sent at `now`. Never
+	/// for a field drawn as dots, whose drawing is not its text.
+	fn expect(&mut self, next: Echo, now: f64) {
+		let (Some(d), false) = (&self.drawn, self.masked()) else {
+			return;
+		};
+		let reported = self.reported;
+		self
+			.predict
+			.expect(|| Echo { text: d.text.clone(), cursor: reported }, next, now);
+	}
+
 	/// The caret and anchor drawn: the native selection's, else the
 	/// program's.
 	fn selection(&self) -> (usize, Option<usize>) {
@@ -536,6 +595,10 @@ impl Ed {
 		let md = self.md(&d.text);
 		let Some(d) = self.drawn.as_mut() else { return };
 		if d.pieces != next || d.md != md {
+			// Markdown syntax shows at the caret and hides away from it.
+			if d.md != md {
+				self.geom = None;
+			}
 			d.pieces = next;
 			d.md = md;
 			draw(ui, flow, caret, d);
@@ -617,6 +680,7 @@ impl Lit for Ed {
 		if d.syntax != syntax {
 			d.syntax = syntax;
 			draw(ui, flow, caret, d);
+			self.geom = None;
 		}
 	}
 }
@@ -754,17 +818,30 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ed.preview = Some(Preview::parse(text));
 	}
 	ed.focused = focused;
-	if edited || mode.is_some() || readonly {
+	let cursor = cursor.min(len16(text));
+	// A selection made over the text expected (the host picking a word
+	// typed a moment ago) holds once the program's frame shows that text.
+	let foreseen = ed.predict.newest().is_some_and(|e| e.text == text);
+	if ed.masked() {
+		ed.predict.clear();
+	} else {
+		ed.predict.reconcile(text, cursor, ui.now);
+	}
+	if edited {
+		ed.word = None;
+	}
+	if (edited && !foreseen) || mode.is_some() || readonly {
 		ed.sel = None;
 		ed.word = None;
 		ed.goal = None;
 	}
 	// The program moved its caret itself (←/→, typing): a run of ↑/↓
 	// starts over from where it is.
-	if ed.cursor != cursor.min(len16(text)) {
+	if ed.cursor != cursor {
 		ed.goal = None;
 	}
-	ed.cursor = cursor.min(len16(text));
+	ed.cursor = cursor;
+	ed.reported = cursor;
 	ed.anchor = anchor;
 	ed.modal = mode.is_some() || readonly;
 	ed.decor = decor;
@@ -800,6 +877,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if ed.drawn.as_ref() != Some(&next) {
 		draw(ui, flow, caret, &next);
 		ed.drawn = Some(next);
+		ed.geom = None;
 	}
 	if ed.shown != mode {
 		if let Some(label) = &mode {
@@ -844,6 +922,7 @@ pub fn compose<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, preedit: Option<&Pre
 		return false;
 	}
 	ed.preedit = preedit.cloned();
+	ed.geom = None;
 	let (Some(flow), Some(caret), Some(d)) = (ed.text, ed.caret, ed.drawn.as_mut()) else {
 		return true;
 	};
@@ -919,6 +998,7 @@ fn redraw_ahead<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) {
 	ui.toggle_class(el, "empty", d.text.is_empty() && ahead.is_empty());
 	d.ahead = ahead;
 	draw(ui, flow, caret, d);
+	ed.geom = None;
 }
 
 /// Whether `node` is in omp's composer (an `omp.editor*` column), the one
@@ -944,18 +1024,22 @@ fn in_composer(doc: &Document, node: &Node) -> bool {
 /// reach). While that layout is stale (the text redrawn since) ↑/↓ read
 /// logical lines: a logical line past the caret is a drawn one too, so
 /// [`edit`], which lays out first, never finds less than this promised.
+///
+/// It plans on the text and caret the program is expected to have
+/// ([`Ed::state`]); while that is not the text drawn, motions read
+/// logical lines too.
 pub fn accepts<A: 'static>(ui: &Ui<A>, m: &Mounted, op: Op<'_>) -> bool {
 	let Some(ed) = m.get::<Ed>().filter(|ed| !ed.modal) else {
 		return false;
 	};
-	let (Some(d), Some(flow)) = (&ed.drawn, ed.text) else {
+	let (Some(d), Some(flow), Some((text, cursor))) = (&ed.drawn, ed.text, ed.state(ui.now)) else {
 		return false;
 	};
-	let current = !ui.styles().dirty && !ui.layout().dirty;
+	let current = !ui.styles().dirty && !ui.layout().dirty && d.text == text;
 	let mut goal = ed.goal;
-	editing::plan(&d.text, ed.cursor, ed.sel, op, |at, m| {
+	editing::plan(text, cursor, ed.sel, op, |at, m| {
 		let runs = runs(ui, flow, d.text.len()).filter(|_| current);
-		drawn(ui, runs.as_deref(), &d.text, at, m, &mut goal)
+		drawn(ui, runs.as_deref(), text, at, m, &mut goal)
 	})
 	.is_some()
 }
@@ -972,12 +1056,15 @@ pub fn edit<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, id: &str, op: Op<'_>) -
 		return None;
 	}
 	let el = m.el;
+	let now = ui.now;
 	let ed = m.state::<Ed>();
-	let text = ed.drawn.as_ref()?.text.clone();
+	ed.predict.expire(now);
+	let Echo { text, cursor } = ed.echo(now)?;
 	let flow = ed.text?;
-	let runs = runs(ui, flow, text.len());
+	let drawn_text = ed.drawn.as_ref().is_some_and(|d| d.text == text);
+	let runs = runs(ui, flow, text.len()).filter(|_| drawn_text);
 	let mut goal = ed.goal;
-	let plan = editing::plan(&text, ed.cursor, ed.sel, op, |at, m| {
+	let plan = editing::plan(&text, cursor, ed.sel, op, |at, m| {
 		drawn(ui, runs.as_deref(), &text, at, m, &mut goal)
 	})?;
 	let upright =
@@ -997,6 +1084,7 @@ pub fn edit<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, id: &str, op: Op<'_>) -
 			ed.sel = None;
 			ed.cursor = at;
 			out.event = Some(edit_event(id, &text, (at, at), "", at));
+			ed.expect(Echo { text, cursor: at }, now);
 		},
 		// Keys typed before the program answers go to it as usual, landing
 		// after the replacement.
@@ -1004,15 +1092,224 @@ pub fn edit<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, id: &str, op: Op<'_>) -
 			ed.sel = None;
 			out.copy = copy;
 			out.event = Some(edit_event(id, &text, (from, to), &with, from + len16(&with)));
+			ed.expect(Echo { text, cursor }.replaced(from, to, &with), now);
 		},
-		// The program's next frame shows the text undone.
+		// The program's next frame shows the text undone, whatever it was.
 		Plan::Undo => {
 			ed.sel = None;
+			ed.predict.clear();
 			out.event = Some(json!({ "ev": "undo", "id": id }));
 		},
 	}
 	ed.reselect(ui, el);
 	Some(out)
+}
+
+/// The host wrote `sent` to editor `m`'s program at its caret: typing and
+/// ⌫ leave what the text and caret will become ([`editing::Predict`]),
+/// anything else drops what was expected (its effect is unknown).
+pub fn sent<A: 'static>(ui: &Ui<A>, m: &mut Mounted, sent: Sent<'_>) {
+	if m.get::<Ed>().is_none() {
+		return;
+	}
+	let now = ui.now;
+	let ed = m.state::<Ed>();
+	ed.predict.expire(now);
+	let Some(at) = ed.echo(now) else {
+		return;
+	};
+	let next = match sent {
+		Sent::Text(typed) if !typed.is_empty() && !typed.contains(char::is_control) => {
+			at.typed(typed)
+		},
+		Sent::Backspace => at.backspace(),
+		Sent::Text(_) | Sent::Other => {
+			ed.predict.clear();
+			return;
+		},
+	};
+	if next != at {
+		ed.expect(next, now);
+	}
+}
+
+/// The host's text system moved editor `m`'s (node `id`) selection to
+/// `anchor..focus` (UTF-16 offsets into the text expected, [`host_text`]).
+///
+/// A caret moves the program's (an `edit` event replacing nothing,
+/// returned while it moved, as a click does); a range becomes the native
+/// selection. `None` when native editing does not apply.
+pub fn select<A: 'static>(
+	ui: &mut Ui<A>,
+	m: &mut Mounted,
+	id: &str,
+	anchor: usize,
+	focus: usize,
+) -> Option<Edited> {
+	let el = m.el;
+	if m
+		.get::<Ed>()
+		.is_none_or(|ed| ed.modal || ed.drawn.is_none())
+	{
+		return None;
+	}
+	let now = ui.now;
+	let ed = m.state::<Ed>();
+	ed.predict.expire(now);
+	let Echo { text, cursor } = ed.echo(now)?;
+	let len = len16(&text);
+	let (anchor, focus) = (anchor.min(len), focus.min(len));
+	let mut out = Edited::default();
+	ed.goal = None;
+	ed.word = None;
+	if anchor == focus {
+		ed.sel = None;
+		if focus != cursor {
+			ed.cursor = focus;
+			out.event = Some(edit_event(id, &text, (focus, focus), "", focus));
+			ed.expect(Echo { text, cursor: focus }, now);
+		}
+	} else {
+		ed.sel = Some(Sel { anchor, head: focus });
+		ui.clear_selection();
+	}
+	ed.reselect(ui, el);
+	Some(out)
+}
+
+/// Editor `m`'s text as the host's text system reads it
+/// ([`HostText`]), `None` while native editing steps aside from it (a
+/// modal or `readonly` field, typing kept for the program, a `secret`).
+///
+/// The text and caret are the ones expected ([`Ed::state`]); the selection
+/// is the native one, else the program's caret and anchor (while nothing
+/// is expected). The frame is the field's visible text box; the lines are
+/// read off the layout (and kept until the text draws anew or moves), none
+/// while the text drawn is not the text expected, an IME composition draws
+/// in it, or layout is stale and nothing was read yet.
+pub fn host_text<A: 'static>(ui: &Ui<A>, m: &mut Mounted) -> Option<HostText> {
+	let ed = m.get::<Ed>()?;
+	if ed.modal || ed.secret.is_some() || !ed.ahead.kept.is_empty() {
+		return None;
+	}
+	let (scroll, flow) = (ed.scroll?, ed.text?);
+	let now = ui.now;
+	let (text, cursor) = ed.state(now)?;
+	let (anchor, focus) = match ed.sel {
+		Some(s) => (s.anchor, s.head),
+		None if ed.predict.newest().is_none() => (ed.anchor.unwrap_or(cursor), cursor),
+		None => (cursor, cursor),
+	};
+	let text = text.to_owned();
+	let selection = (utf16_to_byte(&text, anchor), utf16_to_byte(&text, focus));
+	let frame = ui.rect_now(scroll);
+	let drawn = ed.drawn.as_ref().is_some_and(|d| d.text == text) && ed.preedit.is_none();
+	let current = !ui.styles().dirty && !ui.layout().dirty;
+	let at = ui.rect_now(flow);
+	let ed = m.state::<Ed>();
+	let lines = if !drawn {
+		Vec::new()
+	} else if let Some(g) = ed.geom.as_ref().filter(|g| !current || g.at == at) {
+		g.lines.clone()
+	} else if current {
+		let lines = runs(ui, flow, text.len())
+			.and_then(|runs| field_lines(ui, &runs, &text))
+			.unwrap_or_default();
+		ed.geom = Some(Geom { at, lines: lines.clone() });
+		lines
+	} else {
+		Vec::new()
+	};
+	Some(HostText { text, selection, frame, lines })
+}
+
+/// Marks editor `m` as drawn by the host's text interaction (`.hosted`:
+/// its own caret and selection hide,
+/// [`stencil_ui::HostConfig::text_interaction`]).
+pub fn set_hosted<A: 'static>(ui: &mut Ui<A>, m: &Mounted, hosted: bool) {
+	ui.toggle_class(m.el, "hosted", hosted);
+}
+
+/// The drawn lines of `text` (its `runs`) for the host's text system, in
+/// viewport px ([`FieldLine`]): a stop at each grapheme's left edge and at
+/// the line's end, a line breaking where the next grapheme draws on
+/// another line or after a `\n` (which no line holds). Characters drawn as
+/// nothing (Markdown syntax hidden away from the caret) stop where their
+/// line has got to. `None` when layout cannot place the text.
+fn field_lines<A: 'static>(ui: &Ui<A>, runs: &[Run], text: &str) -> Option<Vec<FieldLine>> {
+	/// A line being read.
+	struct Open {
+		/// Its box's top.
+		y:     f32,
+		/// Its box's height.
+		h:     f32,
+		/// Its stops so far.
+		stops: Vec<(usize, f32)>,
+		/// The right edge of its last glyph.
+		right: f32,
+	}
+	fn close(open: Open, end: usize, lines: &mut Vec<FieldLine>) {
+		let mut stops = open.stops;
+		stops.push((end, open.right));
+		let (left, right) = stops
+			.iter()
+			.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &(_, x)| (lo.min(x), hi.max(x)));
+		lines.push(FieldLine { rect: gfx::Rect::new(left, open.y, right - left, open.h), stops });
+	}
+	// A line with no glyph (empty, or only hidden characters): its stops
+	// and end at the caret's place.
+	let bare = |pending: &mut Vec<usize>, end: usize, lines: &mut Vec<FieldLine>| {
+		let c = ui.caret_rect(pos_of(runs, end)?)?;
+		let stops = pending.drain(..).map(|b| (b, c.x)).collect();
+		close(Open { y: c.y, h: c.h, stops, right: c.x }, end, lines);
+		Some(())
+	};
+	let mut lines = Vec::new();
+	let mut open: Option<Open> = None;
+	// Hidden characters before the line's first glyph.
+	let mut pending = Vec::new();
+	let mut b = 0;
+	while b < text.len() {
+		let next = segment::next_grapheme(text, b);
+		if text[b..next].ends_with('\n') {
+			match open.take() {
+				Some(o) => close(o, b, &mut lines),
+				None => bare(&mut pending, b, &mut lines)?,
+			}
+			b = next;
+			continue;
+		}
+		match ui.text_rects(pos_of(runs, b)?, pos_of(runs, next)?).first() {
+			Some(g) => {
+				let mid = g.y + g.h / 2.0;
+				if open
+					.as_ref()
+					.is_some_and(|o| (mid - (o.y + o.h / 2.0)).abs() >= o.h * 0.5)
+					&& let Some(o) = open.take()
+				{
+					close(o, b, &mut lines);
+				}
+				let o = open.get_or_insert_with(|| Open {
+					y:     g.y,
+					h:     g.h,
+					stops: pending.drain(..).map(|p| (p, g.x)).collect(),
+					right: g.x,
+				});
+				o.stops.push((b, g.x));
+				o.right = g.x + g.w;
+			},
+			None => match open.as_mut() {
+				Some(o) => o.stops.push((b, o.right)),
+				None => pending.push(b),
+			},
+		}
+		b = next;
+	}
+	match open {
+		Some(o) => close(o, text.len(), &mut lines),
+		None => bare(&mut pending, text.len(), &mut lines)?,
+	}
+	Some(lines)
 }
 
 /// The `typo` decoration of editor `m` (node `id`) under viewport point `at`,
@@ -1184,6 +1481,12 @@ fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) 
 		return;
 	};
 	let el = m.el;
+	// The host's text interaction places the caret and selects under a
+	// finger (UIKit's taps and handles), telling the field through its
+	// host text ([`select`]).
+	if ui.direct(ev.pointer) && ui.has_class(el, "hosted") {
+		return;
+	}
 	let Some(ed) = m.get::<Ed>().filter(|ed| !ed.modal) else {
 		return;
 	};
@@ -1191,6 +1494,7 @@ fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) 
 		return;
 	};
 	let text = d.text.clone();
+	let now = ui.now;
 	let Some(runs) = runs(ui, flow, text.len()) else {
 		return;
 	};
@@ -1212,9 +1516,16 @@ fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) 
 	{
 		let at = byte_to_utf16(&text, b);
 		ed.sel = None;
-		if at != ed.cursor {
+		// Typing the program has yet to show leaves the click in a text it
+		// will not hold: the event goes as before (its `len` lets the program
+		// drop it), expecting nothing.
+		let expected = ed.echo(now).filter(|e| e.text == text);
+		if at != expected.as_ref().map_or(ed.cursor, |e| e.cursor) {
 			ed.cursor = at;
 			event = Some(edit_event(id, &text, (at, at), "", at));
+			if expected.is_some() {
+				ed.expect(Echo { text, cursor: at }, now);
+			}
 		}
 	} else {
 		return;

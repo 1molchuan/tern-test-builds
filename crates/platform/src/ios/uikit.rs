@@ -107,6 +107,15 @@ pub const LAYOUT_DIRECTION_LEFT: isize = 3;
 pub const LAYOUT_DIRECTION_UP: isize = 4;
 /// `NSWritingDirectionLeftToRight`.
 pub const WRITING_DIRECTION_LTR: isize = 0;
+/// `UITextInteractionModeEditable`: the caret, selection, handles, loupe
+/// and edit menu of editable text.
+pub const TEXT_INTERACTION_EDITABLE: isize = 0;
+/// `UITextGranularityWord`.
+pub const TEXT_GRANULARITY_WORD: isize = 1;
+/// `UITextStorageDirectionForward` (a `UITextDirection`).
+pub const STORAGE_DIRECTION_FORWARD: isize = 0;
+/// `UITextStorageDirectionBackward` (a `UITextDirection`).
+pub const STORAGE_DIRECTION_BACKWARD: isize = 1;
 /// `UIStatusBarStyleDarkContent`: dark glyphs on a light page.
 pub const STATUS_BAR_DARK_CONTENT: isize = 3;
 /// `UIStatusBarStyleLightContent`: light glyphs on a dark page.
@@ -369,6 +378,12 @@ extern_protocol!(
 	/// `UIIndirectScribbleInteractionDelegate`: the text fields drawn inside
 	/// a view that Apple Pencil may write into (iOS 14+).
 	pub unsafe trait UIIndirectScribbleInteractionDelegate: NSObjectProtocol {}
+);
+
+extern_protocol!(
+	/// `UITextInteractionDelegate`: where `UITextInteraction`'s gestures may
+	/// begin (every method optional; iOS 13+).
+	pub unsafe trait UITextInteractionDelegate: NSObjectProtocol {}
 );
 
 /// `[UIApplication sharedApplication]`.

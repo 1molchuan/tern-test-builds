@@ -656,6 +656,20 @@ impl Doc for Tern {
 		{
 			return true;
 		}
+		// The edit menu (iOS) or floating toolbar (Android) over the composer
+		// the host's text system reads: its selection. Paste comes through
+		// the window's paste ([`Self::paste`]), over the selection too.
+		if let Event::Command(
+			command @ (EditCommand::Copy | EditCommand::Cut | EditCommand::SelectAll),
+		) = event
+			&& self
+				.session
+				.focus_id()
+				.is_some_and(|id| super::composer::published(self, id))
+			&& super::composer::run(self, *command)
+		{
+			return true;
+		}
 		if matches!(event, Event::CloseRequested) {
 			return super::guard::window_requested(self);
 		}

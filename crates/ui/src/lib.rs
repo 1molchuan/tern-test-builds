@@ -105,11 +105,11 @@ pub use extents::{Extents, Slice};
 #[cfg(feature = "inspect")]
 pub use frame::WorkTrace;
 pub use frame::{FlushTimes, Preferences, finish_layout};
-pub use host::{HostConfig, HostRequest};
+pub use host::{HostConfig, HostRequest, SelectionHandles};
 pub use input::{
 	AccessibleText, BeforeInput, Blob, CaretAnimation, Code, Cursor, DragData, DragKinds, DragOps,
-	DropOp, EditCommand, EditContext, Event, EventKind, FieldLine, InputAtom, InputEvent, Key,
-	KeyPress, Modifiers, Pencil, PencilAction, PencilGesture, Physical, Pointer, PointerButton,
+	DropOp, EditCommand, EditContext, Event, EventKind, FieldLine, HostText, InputAtom, InputEvent,
+	Key, KeyPress, Modifiers, Pencil, PencilAction, PencilGesture, Physical, Pointer, PointerButton,
 	PointerSample, PointerType, ScrollBehavior, ScrollBlock, ScrollPhase, Shortcut, ShortcutError,
 	SwipeDirection, SwipeKind, TextPos,
 	spelling::{Misspelling, SpellChecker, SpellRequest},

@@ -230,6 +230,15 @@ pub(super) fn position_from_point(
 		.then_some(at)
 }
 
+/// The selectable text position under (or nearest to) viewport point
+/// `pos`, hit testing the element there (a dragged selection handle's).
+pub(super) fn position_at(doc: &Document, pos: [f32; 2]) -> Option<TextPos> {
+	let element = paint::hit_test(doc, pos[0], pos[1])
+		.and_then(|node| super::dispatch::element_of(doc, node))
+		.unwrap_or_else(|| doc.root());
+	position_from_point(doc, element, pos)
+}
+
 /// Where text node `node` sits in the IFC that lays it out: the holder, the
 /// IFC and the node's span index. `None` for nodes that are not laid-out text.
 fn span_of(doc: &Document, node: NodeId) -> Option<(NodeId, &InlineLayout, u32)> {

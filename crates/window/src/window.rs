@@ -1491,8 +1491,21 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			// Apple Pencil and Android styluses draw right on the screen: they
 			// scroll and tap as fingers do.
 			direct_pens: cfg!(any(target_os = "ios", target_os = "android")),
-			// UIKit shows the edit menu a long press on text offers Copy in.
-			edit_menus: cfg!(target_os = "ios"),
+			// UIKit and Android's floating toolbar show the edit menu a long
+			// press on text offers Copy in.
+			edit_menus: cfg!(any(target_os = "ios", target_os = "android")),
+			// UITextInteraction draws and drives the focused field's caret,
+			// selection, handles and loupe.
+			text_interaction: cfg!(target_os = "ios"),
+			// Touch selections elsewhere get the document's handles, in the
+			// platform's look.
+			selection_handles: if cfg!(target_os = "ios") {
+				stencil_ui::SelectionHandles::Lollipop
+			} else if cfg!(target_os = "android") {
+				stencil_ui::SelectionHandles::Teardrop
+			} else {
+				stencil_ui::SelectionHandles::None
+			},
 			..*ui.host_config()
 		};
 		ui.set_host_config(config);

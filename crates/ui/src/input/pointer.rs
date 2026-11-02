@@ -9,10 +9,10 @@ use super::{
 	ChainKind, Cursor, Drag, Event, EventKind, Modifiers, Pointer, PointerButton, PointerType,
 	Press, UiOf,
 	dispatch::{dispatch, element_of},
-	field, focus, scrollbar, select, set_chain,
+	field, focus, host_text, scrollbar, select, set_chain, touch,
 };
 use crate::{
-	Document, NodeId, Tag,
+	Document, NodeId, SelectionHandles, Tag,
 	css::{Keyword, Property},
 };
 
@@ -195,7 +195,9 @@ pub(super) fn down<A: 'static>(
 /// Default actions of primary press `down`: focus the nearest focusable
 /// ancestor (or blur) unless a handler kept focus ([`Event::keep_focus`]),
 /// then place the caret in a focused field or start a document selection (or
-/// clear it).
+/// clear it). A finger's caret stays where it is in a field the host's text
+/// interaction edits ([`Document::host_interacts`]); its double tap on
+/// selectable text selects the word there where selections show handles.
 fn default_down(doc: &mut Document, down: &Event, p: &PointerInput) -> bool {
 	let target = down.target;
 	let focus_target = doc
@@ -211,9 +213,20 @@ fn default_down(doc: &mut Document, down: &Event, p: &PointerInput) -> bool {
 	let finger = p.touch() || doc.input.touch.holds(p.pointer.id);
 	let drag = if field::is_field(doc, target) && doc.focused() == Some(target) {
 		select::set_selection(doc, None);
-		field::pointer_down(doc, target, p.pos, p.clicks, p.mods.shift)
+		if finger && touch::host_owned(doc, target, p.pos) {
+			None
+		} else {
+			field::pointer_down(doc, target, p.pos, p.clicks, p.mods.shift)
+		}
 	} else if !finger && select::can_start(doc, target) {
 		select::pointer_down(doc, target, p.pos, p.clicks, p.mods.shift)
+	} else if finger
+		&& p.clicks == 2
+		&& doc.host.selection_handles != SelectionHandles::None
+		&& touch::host_frame(doc, p.pos).is_none()
+		&& select::over_text(doc, target, p.pos)
+	{
+		select::pointer_down(doc, target, p.pos, 2, false)
 	} else {
 		select::set_selection(doc, None);
 		None
@@ -274,11 +287,14 @@ pub(super) fn moved<A: 'static>(
 					select::drag(doc, hit, unit, origin, p.pos);
 				}
 			},
+			Some(Drag::Host { node, origin }) => {
+				host_text::drag_words(app, ui_of, node, origin, p.pos);
+			},
 			Some(Drag::Thumb { .. }) | None => {},
 		}
 	}
 	if !touch {
-		update_cursor(doc, p.pos);
+		update_cursor(ui_of(app), p.pos);
 	}
 	ran
 }

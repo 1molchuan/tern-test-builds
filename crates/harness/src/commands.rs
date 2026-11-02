@@ -102,6 +102,11 @@ pub const SCENARIO: CommandSet = CommandSet::new("scenario", &[
 	Form::text("type", "\"TEXT\"", "type text into the focused element"),
 	Form::text("preedit", "\"TEXT\"", "IME composition text (empty ends it)"),
 	Form::text("commit", "\"TEXT\" [COMBO]", "IME-committed text, maybe as a key goes down"),
+	Form::text(
+		"select-text",
+		"ANCHOR FOCUS",
+		"the text system selects bytes of the focused field's text (a keyboard's correction)",
+	),
 	Form::text("window-focus", "on|off", "the window becomes, or stops being, the key window"),
 	Form::text("appearance", "light|dark", "the system appearance every document follows"),
 	Form::text("reduce-motion", "on|off", "the system Reduce Motion setting"),

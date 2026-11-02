@@ -894,6 +894,7 @@ pub(super) fn run(app: &mut Tern, action: Action) {
 		Action::Send(bytes) => {
 			if let Some(id) = app.session.focus_id() {
 				super::composer::send_kept(app, id);
+				super::composer::sent(app, id, stencil_surface::EditSent::Other);
 				if let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) {
 					grid.type_bytes(ui, term, &bytes);
 				}

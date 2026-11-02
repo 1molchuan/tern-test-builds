@@ -585,11 +585,18 @@ impl HostSync {
 					let _ = kind;
 				},
 				HostRequest::EditMenu(menu) => {
-					// Only iOS shows one.
-					#[cfg(target_os = "ios")]
+					// iOS and Android show one.
+					#[cfg(any(target_os = "ios", target_os = "android"))]
 					host.show_edit_menu(&convert::host_edit_menu(menu));
-					#[cfg(not(target_os = "ios"))]
+					#[cfg(not(any(target_os = "ios", target_os = "android")))]
 					let _ = menu;
+				},
+				HostRequest::Loupe(at) => {
+					// iOS and Android magnify a dragged selection handle.
+					#[cfg(any(target_os = "ios", target_os = "android"))]
+					host.show_loupe(at.map(|[x, y]| platform::Point::new(x, y)));
+					#[cfg(not(any(target_os = "ios", target_os = "android")))]
+					let _ = at;
 				},
 				HostRequest::Clipboard { text, html } => match html {
 					Some(html) => host.set_clipboard(&ClipboardData {

@@ -1149,9 +1149,12 @@ fn selections(e: &mut Emitter<'_>, root: NodeId, inline: &layout::InlineLayout, 
 	let para = &inline.paragraph;
 	let n = doc.node(root);
 	if n.tag().is_some_and(Tag::is_text_field) {
+		// The host's text interaction draws the selection of a field it
+		// edits.
 		if doc.input.focused != Some(root)
 			|| n.input.anchor == n.input.caret
 			|| showing_placeholder(doc, root)
+			|| doc.host_interacts(root)
 		{
 			return;
 		}
