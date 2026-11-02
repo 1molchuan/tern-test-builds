@@ -7,8 +7,10 @@
 //! - `camera`: the pose maths — fit, the zoom steps, pinch, pans with a rubber
 //!   band, flings and spring flights, pixel readout, mip level and tile
 //!   coverage.
-//! - `pyramid`: stills. A worker decodes the file, keeps the exact straight
-//!   pixels (readout, copy) and builds a premultiplied, box-filtered mip
+//! - `pyramid`: stills. A worker decodes the file, hands over the exact
+//!   straight pixels (readout, copy; large ones are released once the view
+//!   has been hidden a while and decoded again when needed) and builds a
+//!   premultiplied, box-filtered mip
 //!   pyramid cut into tiles; the view keeps on the GPU only the level the zoom
 //!   needs (plus a one-texture cover level to draw under anything not uploaded
 //!   yet) and, at the finest level, only the tiles the viewport covers,

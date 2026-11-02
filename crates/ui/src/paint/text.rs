@@ -255,19 +255,20 @@ impl ParagraphInfo {
 /// leaves it to hold.
 fn prepared(doc: &Document, root: NodeId, painting: bool) -> Ref<'_, InlineCache> {
 	let n = doc.node(root);
+	let cell = n.paint.inline.get_or_init(Box::default);
 	let generation = Some(n.paint.generation);
 	let structure = (!doc.styles.dirty && !doc.layout.dirty).then(|| doc.structure_generation());
 	let holds = |(g, s): (Option<u64>, Option<u64>)| {
 		(painting && g == generation) || (structure.is_some() && s == structure)
 	};
-	let cached = n.paint.inline.borrow();
+	let cached = cell.borrow();
 	let current = holds((cached.generation, cached.structure));
 	let baked = !painting || holds(cached.painted);
 	if current && baked {
 		return cached;
 	}
 	drop(cached);
-	let mut cached = n.paint.inline.borrow_mut();
+	let mut cached = cell.borrow_mut();
 	let count = usize::from(n.layout.inline.is_some()) + n.layout.anonymous.len();
 	let InlineCache { generation: built, structure: at, paragraphs, paint, painted } = &mut *cached;
 	if !current {
@@ -292,7 +293,7 @@ fn prepared(doc: &Document, root: NodeId, painting: bool) -> Ref<'_, InlineCache
 		*painted = (generation, structure);
 	}
 	drop(cached);
-	n.paint.inline.borrow()
+	cell.borrow()
 }
 
 /// Diameter of a spelling mark's dots (CSS px).

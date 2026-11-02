@@ -67,7 +67,7 @@ mod svg_image;
 pub(crate) mod text;
 
 use std::{
-	cell::{Cell, Ref, RefCell},
+	cell::{Cell, OnceCell, Ref, RefCell},
 	rc::Rc,
 	sync::Arc,
 };
@@ -438,12 +438,22 @@ pub fn object_fit(fit: crate::css::Keyword, bounds: gfx::Rect, natural: [f32; 2]
 	gfx::Rect::new(bounds.x + (bounds.w - w) * 0.5, bounds.y + (bounds.h - h) * 0.5, w, h)
 }
 
+/// `(size, radii)` of a box's border-box radii at a border-box size.
+type SizedRadii = Cell<Option<([f32; 2], gfx::Radii)>>;
+
+/// A computed style newer than the cached one with its look.
+type Memo = Option<Box<(Rc<ComputedStyle>, look::Look)>>;
+
 /// Per-node paint bookkeeping.
+///
+/// What only some nodes populate (filter and shape resources, paragraph
+/// caches, radii, a newer style's look) is boxed on first write, so a plain
+/// node allocates nothing and stays small.
 #[derive(Clone, Debug, Default)]
 pub struct NodePaint {
 	/// The layer shape and filter textures retained across unchanged paint
-	/// builds.
-	pub(crate) native: RefCell<filters::FilterCache>,
+	/// builds, once a shape or registered filter texture is kept.
+	pub(crate) native: OnceCell<Box<RefCell<filters::FilterCache>>>,
 	/// Bumped whenever the node's painted output changes (keys cached ink
 	/// bounds).
 	pub generation:    u64,
@@ -461,17 +471,17 @@ pub struct NodePaint {
 	/// What painting reads of `style` ([`look::Look::of_node`]).
 	look:              look::Look,
 	/// `(size, radii)`: the border-box radii of `style` at the border-box
-	/// size painted last ([`look::radii`]).
-	radii:             Cell<Option<([f32; 2], gfx::Radii)>>,
+	/// size painted last ([`look::radii`]), once a rounded box asked.
+	radii:             OnceCell<Box<SizedRadii>>,
 	/// The look of a computed style newer than `style`, derived by a read
 	/// before a repaint refreshes `look` (a restyle changing nothing that
 	/// paints swaps the style without asking for one), held like `style`;
 	/// dropped when `look` is refreshed.
-	memo:              RefCell<Option<(Rc<ComputedStyle>, look::Look)>>,
+	memo:              RefCell<Memo>,
 	/// Paragraph bounds and inline ancestors with each paragraph's resolved
 	/// spans and baked glyph runs, retained across unchanged content and
-	/// scroll-only repaints.
-	inline:            RefCell<text::InlineCache>,
+	/// scroll-only repaints, once the node holds a paragraph.
+	inline:            OnceCell<Box<RefCell<text::InlineCache>>>,
 	/// `(generation, extent)` of the box's subtree culling bounds
 	/// ([`emit::flow_extent`]).
 	flow:              Cell<Option<(u64, Option<[f32; 2]>)>>,
@@ -485,8 +495,8 @@ impl NodePaint {
 	/// and baked text, shape and filter textures): it paints nothing until
 	/// revealed, rebuilt then.
 	pub(crate) fn shed(&mut self) {
-		self.native = RefCell::default();
-		self.inline = RefCell::default();
+		self.native = OnceCell::new();
+		self.inline = OnceCell::new();
 		self.flow.set(None);
 		self.ink.set(None);
 	}

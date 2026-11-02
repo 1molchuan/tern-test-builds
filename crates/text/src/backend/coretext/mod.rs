@@ -7,6 +7,7 @@ mod raster;
 use std::{
 	cell::RefCell,
 	ffi::c_void,
+	hash::Hasher,
 	ops::Deref,
 	ptr::{self, NonNull},
 	sync::{
@@ -31,13 +32,14 @@ use objc2_core_text::{
 	kCTFontManagerRegisteredFontsChangedNotification, kCTFontSymbolicTrait, kCTFontTraitsAttribute,
 	kCTFontVariationAttribute, kCTFontWeightTrait,
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHasher};
 use smallvec::SmallVec;
 
 pub use self::raster::{glyph_mask, rasterize};
+use super::shared::SharedFaces;
 use crate::fonts::{
-	Face, FaceId, FaceStyle, FontInstance, FontSystem, Presentation, SYSTEM_MONO, SYSTEM_UI,
-	emoji_presentation, family_key, interpolate, match_face,
+	Face, FaceData, FaceId, FaceStyle, FontInstance, FontSystem, Presentation, SYSTEM_MONO,
+	SYSTEM_UI, emoji_presentation, family_key, interpolate, match_face,
 };
 
 /// Point size used for size-independent CoreText handles (matching, fallback).
@@ -634,6 +636,28 @@ pub fn system(
 	system_face(fonts, font).map(|face| (face, synthetic))
 }
 
+/// System faces' [`Tables::Shaping`] sfnts by PostScript name, shared by
+/// every [`FontSystem`].
+static SHAPING_BY_NAME: SharedFaces<String> = SharedFaces::new();
+
+/// System faces' [`Tables::Shaping`] sfnts by length and hash: the instances
+/// of a variable font (`.SFNS-Regular`, `.SFNS-Bold`) have names of their own
+/// but the same tables.
+static SHAPING_BY_CONTENT: SharedFaces<(usize, u64)> = SharedFaces::new();
+
+/// The [`Tables::Shaping`] sfnt of `font`, named `postscript`, built once
+/// for every [`FontSystem`] and font instance with the same tables.
+fn shaping_sfnt(font: &CTFont, postscript: &str) -> FaceData {
+	if let Some(data) = SHAPING_BY_NAME.get(postscript) {
+		return data;
+	}
+	let data = FaceData::from(sfnt_from_tables(font, Tables::Shaping));
+	let mut hasher = FxHasher::default();
+	hasher.write(&data);
+	let data = SHAPING_BY_CONTENT.share((data.len(), hasher.finish()), data);
+	SHAPING_BY_NAME.share(postscript.to_owned(), data)
+}
+
 /// Face for a CoreText font, deduplicated by PostScript name.
 fn system_face(fonts: &mut FontSystem, font: CFRetained<CTFont>) -> Option<FaceId> {
 	let postscript = postscript_name(&font);
@@ -641,12 +665,12 @@ fn system_face(fonts: &mut FontSystem, font: CFRetained<CTFont>) -> Option<FaceI
 		return Some(id);
 	}
 	let _span = tracing::debug_span!("font_load", family = %postscript).entered();
-	let data = sfnt_from_tables(&font, Tables::Shaping);
+	let data = shaping_sfnt(&font, &postscript);
 	let italic = is_italic(&font);
 	let color = is_color(&font);
 	let apple_ui = postscript.starts_with('.');
 	let handle = FaceHandle { ct: Some(Cf(font)), cg: None };
-	let face = Face::new(data.into(), 0, None, italic, apple_ui, Some(color), handle)
+	let face = Face::new(data, 0, None, italic, apple_ui, Some(color), handle)
 		.map_err(|error| {
 			tracing::warn!(family = %postscript, error = %error, "cannot parse CoreText font");
 		})
@@ -768,7 +792,39 @@ impl FontFuncs for AdvanceFuncs<'_> {
 
 #[cfg(test)]
 mod tests {
+	use std::sync::Arc;
+
 	use super::*;
+
+	/// Font systems share system faces' bytes, the named instances of a
+	/// variable font (`Skia-Regular`, `Skia-Regular_Bold`) share them too,
+	/// and the bytes go with the last face holding them.
+	#[test]
+	fn font_systems_share_system_face_bytes_until_the_last_drops() {
+		let load = |fonts: &mut FontSystem, family: &str, weight: f32| {
+			let (id, _) = system(fonts, family, weight, false)?;
+			let face = &fonts.faces[id as usize];
+			let name = postscript_name(face.platform.ct.as_deref()?);
+			Some((face.data.shared(), name))
+		};
+		let (mut first, mut second) = (FontSystem::new(), FontSystem::new());
+		let (ui, _) = load(&mut first, SYSTEM_UI, 400.0).expect("the system UI font");
+		assert!(Arc::ptr_eq(&ui, &load(&mut second, SYSTEM_UI, 400.0).unwrap().0));
+		drop(ui);
+		// Other tests hold the system UI font: release is checked on a family
+		// none of them loads.
+		let Some((regular, regular_name)) = load(&mut first, "Skia", 400.0) else {
+			return;
+		};
+		let (bold, bold_name) = load(&mut second, "Skia", 700.0).unwrap();
+		assert_ne!(regular_name, bold_name);
+		assert!(Arc::ptr_eq(&regular, &bold));
+		let freed = Arc::downgrade(&regular);
+		drop((regular, bold, first));
+		assert!(freed.upgrade().is_some(), "the second font system holds them");
+		drop(second);
+		assert!(freed.upgrade().is_none(), "freed with the last face");
+	}
 
 	/// A CJK fallback face holds only the tables shaping reads, in a buffer
 	/// of exactly their size: `PingFang`'s `hvgl` outlines (56 MiB on recent

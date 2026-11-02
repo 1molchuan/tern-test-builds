@@ -18,9 +18,12 @@ use smallvec::SmallVec;
 use stencil_thread::{Builder, Qos};
 
 use super::FaceHandle;
-use crate::fonts::{
-	Face, FaceId, FaceStyle, FontSystem, Presentation, SYSTEM_MONO, SYSTEM_UI, cjk_shared,
-	emoji_presentation, family_key, has_color_tables, match_face,
+use crate::{
+	backend::shared::SharedFaces,
+	fonts::{
+		Face, FaceData, FaceId, FaceStyle, FontSystem, Presentation, SYSTEM_MONO, SYSTEM_UI,
+		cjk_shared, emoji_presentation, family_key, has_color_tables, match_face,
+	},
 };
 
 /// Whether the target has platform font directories to scan: Windows,
@@ -262,6 +265,24 @@ impl Installed {
 	}
 }
 
+/// Installed font files' bytes by path, shared by every [`FontSystem`] and
+/// by the faces of one collection.
+static FILES: SharedFaces<PathBuf> = SharedFaces::new();
+
+/// The bytes of the installed font file at `path`, read once for every
+/// [`FontSystem`].
+fn file_bytes(path: &Path) -> Option<FaceData> {
+	if let Some(data) = FILES.get(path) {
+		return Some(data);
+	}
+	let data = std::fs::read(path)
+		.map_err(|error| {
+			tracing::warn!(path = %path.display(), error = %error, "cannot read installed font");
+		})
+		.ok()?;
+	Some(FILES.share(path.to_owned(), data.into()))
+}
+
 /// Loads `pick` into `fonts` (once per file and collection index).
 fn load(fonts: &mut FontSystem, pick: Pick) -> Option<FaceId> {
 	let key = (pick.path, pick.index);
@@ -269,12 +290,8 @@ fn load(fonts: &mut FontSystem, pick: Pick) -> Option<FaceId> {
 		return Some(id);
 	}
 	let _span = tracing::debug_span!("font_load", path = %key.0.display(), index = key.1).entered();
-	let data = std::fs::read(&key.0)
-		.map_err(|error| {
-			tracing::warn!(path = %key.0.display(), error = %error, "cannot read installed font");
-		})
-		.ok()?;
-	let face = Face::new(data.into(), key.1, None, pick.italic, false, None, FaceHandle::default())
+	let data = file_bytes(&key.0)?;
+	let face = Face::new(data, key.1, None, pick.italic, false, None, FaceHandle::default())
 		.map_err(|error| {
 			tracing::warn!(path = %key.0.display(), error = %error, "cannot parse installed font");
 		})

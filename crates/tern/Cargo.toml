@@ -161,6 +161,10 @@ stencil-e2b.workspace = true
 [target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dependencies]
 stencil-clawdi = { workspace = true, default-features = false }
 
+# mimalloc's options: its heap tagged as app memory, not IOAccelerator (`main.rs`).
+[target.'cfg(target_vendor = "apple")'.dependencies]
+libmimalloc-sys.workspace = true
+
 # The session daemon's named pipe, its DACL and user checks on Windows.
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

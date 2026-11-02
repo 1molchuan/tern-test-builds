@@ -125,9 +125,10 @@ impl App {
 			.load(ui, Arc::from(bytes), name, &waker);
 	}
 
-	/// One frame at `now`: layout, then the view's tick.
+	/// One frame at `now`: layout, due timers, then the view's tick.
 	fn frame(&mut self, now: f64) -> bool {
 		self.ui.update(now);
+		stencil_ui::run_callbacks(self);
 		let Self { ui, view, .. } = self;
 		let more = view
 			.as_mut()
@@ -279,6 +280,93 @@ fn a_png_decodes_fits_and_reads_pixels_under_the_pointer() {
 	assert_eq!(app.copied, Some((300, 200)));
 	app.key(Key::Char('c'), SHIFT_META);
 	assert_eq!(app.ui.copied(), Some("#251507C8"));
+}
+
+/// Whether the shown still holds its exact pixels.
+fn held(app: &mut App) -> bool {
+	matches!(&app.image().content, Content::Raster(p) if p.held())
+}
+
+/// Lets one release-check period pass as an idle window does: document
+/// time and due timers, no ticks. Returns the time reached.
+fn idle(app: &mut App, now: f64) -> f64 {
+	let now = now + crate::media::pyramid::EXACT_IDLE_MS;
+	app.ui.update(now);
+	stencil_ui::run_callbacks(app);
+	now
+}
+
+/// Hides the view as a background tab's pane is (`display: none`, not
+/// ticked) until its exact pixels leave, checking they stay through the
+/// first check that finds it hidden, then shows it again. Returns the time
+/// reached.
+fn hidden_until_released(app: &mut App, now: f64) -> f64 {
+	let root = app.image().root;
+	app.ui.set_style(root, "display:none");
+	let now = idle(app, now);
+	assert!(held(app), "kept until hidden for the whole delay");
+	let now = idle(app, now);
+	assert!(!held(app), "released once hidden for the delay");
+	app.ui.set_style(root, "");
+	now
+}
+
+#[test]
+fn large_exact_pixels_leave_once_hidden_and_decode_again_for_zoom_copy_and_readout() {
+	use crate::media::pyramid::EXACT_KEEP_BYTES;
+	let mut app = app(Kind::Image, true);
+	// At 1× a fitted 1700 × 1300 picture needs level 1, not its pixels.
+	app.ui.set_viewport(800.0, 600.0, 1.0);
+	let (w, h) = (1700, 1300);
+	assert!((w * h * 4) as usize > EXACT_KEEP_BYTES);
+	app.load(png(w, h), "poster.png");
+	let mut now = app.until(0.0, "the pyramid", |a| {
+		a.image().timings().pyramid.is_some() && a.image().settled()
+	});
+	let timings = app.image().timings();
+	// Shown, they stay however long nothing happens.
+	for _ in 0..3 {
+		now = idle(&mut app, now);
+	}
+	assert!(held(&mut app));
+	// Hidden a while they leave; shown again nothing decodes by itself.
+	let now = hidden_until_released(&mut app, now);
+	app.frame(now + 1.0);
+	assert!(!held(&mut app));
+	// 100% needs level 0: decoded again, cut, sharp.
+	app.focus();
+	app.key(Key::Char('f'), NONE);
+	let now = app.until(now + 1.0, "level 0 again", |a| a.image().settled());
+	assert!((app.image().facts().zoom - 100.0).abs() < 0.01);
+	assert!(held(&mut app));
+	// A copy decodes them again and goes out when they land.
+	app.key(Key::Char('0'), META);
+	app.frame(now + 1.0);
+	let now = hidden_until_released(&mut app, now + 1.0);
+	app.frame(now + 1.0);
+	app.focus();
+	app.key(Key::Char('c'), META);
+	assert_eq!(app.copied, None);
+	let now = app.until(now + 1.0, "the deferred copy", |a| a.copied.is_some());
+	assert_eq!(app.copied, Some((w, h)));
+	assert!(held(&mut app));
+	// A readout waits for them, then is exact.
+	let now = hidden_until_released(&mut app, now);
+	app.frame(now + 1.0);
+	let origin = app.stage_at();
+	let pose = app.image().camera.as_ref().expect("camera").pose();
+	app.send(InputEvent::PointerMove {
+		x:       origin[0] + pose.origin[0] + 400.5 * pose.k,
+		y:       origin[1] + pose.origin[1] + 300.5 * pose.k,
+		pointer: Pointer::default(),
+		mods:    NONE,
+	});
+	assert_eq!(app.image().facts().pointer, None);
+	app.until(now + 1.0, "the readout", |a| a.image().facts().pointer.is_some());
+	assert_eq!(app.image().facts().pointer, Some((400, 300, Rgba8::new(144, 44, 7, 200))));
+	// The load's timings stay the load's.
+	let after = app.image().timings();
+	assert_eq!((after.decode, after.pyramid), (timings.decode, timings.pyramid));
 }
 
 #[test]

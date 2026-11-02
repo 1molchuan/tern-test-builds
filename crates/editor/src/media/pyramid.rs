@@ -18,6 +18,18 @@
 //! premultiplied by a worker ([`Crop`]) only when the zoom needs them and
 //! only those the viewport covers.
 //!
+//! The exact straight pixels (readout, copy, level 0's tiles) stay with the
+//! view while it is shown. Up to [`EXACT_KEEP_BYTES`] they stay for good;
+//! larger ones leave once the view has been hidden (its stage out of the
+//! render tree: `display: none` like a background tab's pane, skipped by
+//! `content-visibility`, or detached) for [`EXACT_IDLE_MS`]. A timer checks
+//! every [`EXACT_IDLE_MS`], as a hidden view is not ticked; the decode and
+//! crop tasks drop theirs as they finish. Shown again, nothing decodes until
+//! something needs them: level 0's tiles not cut yet, a readout or a copy
+//! decode them again from the file on the worker ([`Redecode`]); meanwhile
+//! level 0's missing tiles show the cover, a readout is blank and a copy
+//! waits, until they land.
+//!
 //! [`Pyramid`] decides each frame what is on the GPU: the **cover** (the
 //! first level that fits one tile: always resident, drawn under everything
 //! so nothing is ever a hole) and the tiles of the level the zoom needs
@@ -27,12 +39,17 @@
 //! complete, other levels leave; beyond the view's share of
 //! [`IMAGE_GPU_BUDGET`] the least recently needed tiles leave too.
 
-use std::{cell::Cell, collections::VecDeque, sync::Arc};
+use std::{
+	cell::{Cell, RefCell},
+	collections::VecDeque,
+	rc::{Rc, Weak},
+	sync::Arc,
+};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_code::{
 	limits::{IMAGE_GPU_BUDGET, IMAGE_PIXELS, IMAGE_TILE, IMAGE_UPLOAD_BYTES},
-	work::{Budget, Task},
+	work::{Budget, Handle, Task},
 };
 use stencil_color::PremulRgba8;
 use stencil_image::{
@@ -41,7 +58,7 @@ use stencil_image::{
 };
 use stencil_thread::Wake;
 use stencil_ui::{
-	ImageKey, Ui,
+	HasUi, ImageKey, NodeId, Ui,
 	gfx::{ImageData, ImageFormat},
 };
 use web_time::Instant;
@@ -58,6 +75,12 @@ const MIN_SIDE: u32 = 64;
 /// fitted 6000 px photo 1560 device px wide previews at 1500 px (¼), not
 /// 3000 (½), until the full decode brings the exact level.
 const PREVIEW_SLACK: f32 = 1.15;
+/// Exact pixels of at most this many bytes stay with the view for good
+/// (a 1920 × 1080 screenshot's 8.3 MB do); larger ones leave once hidden.
+pub const EXACT_KEEP_BYTES: usize = 8 << 20;
+/// How long (ms) a hidden view keeps large exact pixels, and how often it
+/// is checked.
+pub const EXACT_IDLE_MS: f64 = 10_000.0;
 
 /// The reduction (a power of two, 0 to 3) a preview of a `size` image
 /// shown fitted in `target` device px decodes at, never past the cover.
@@ -271,6 +294,13 @@ fn failure(kind: FailureKind, detail: impl Into<String>) -> Failure {
 	Failure { kind, detail: detail.into() }
 }
 
+/// Decodes the exact straight pixels of `bytes`, upright: the load's full
+/// decode and every re-decode.
+fn decode_full(format: Format, bytes: &[u8]) -> Result<Bitmap, Failure> {
+	let _span = tracing::debug_span!("image_full_decode", bytes = bytes.len()).entered();
+	decode(format, bytes, LIMITS).map_err(|err| failure(FailureKind::Unsupported, err.to_string()))
+}
+
 impl Task for Decode {
 	type Out = Decoded;
 
@@ -349,13 +379,11 @@ impl Task for Decode {
 					return false;
 				},
 				Stage::Decode => {
-					let _span =
-						tracing::debug_span!("image_full_decode", bytes = self.bytes.len()).entered();
 					let (format, at) = (self.format, Instant::now());
-					let full = match decode(format, &self.bytes, LIMITS) {
+					let full = match decode_full(format, &self.bytes) {
 						Ok(full) => full,
 						Err(err) => {
-							out.push(Decoded::Failed(failure(FailureKind::Unsupported, err.to_string())));
+							out.push(Decoded::Failed(err));
 							return true;
 						},
 					};
@@ -461,6 +489,101 @@ impl Task for Crop {
 	}
 }
 
+/// A re-decode's result: the exact pixels and the decode time (ms).
+type Redecoded = Result<(Arc<Bitmap>, f64), Failure>;
+
+/// Decodes a still's exact pixels again, once [`Pyramid`] released them.
+struct Redecode {
+	/// The file.
+	file:   Arc<[u8]>,
+	/// Its format.
+	format: Format,
+}
+
+impl Task for Redecode {
+	type Out = Redecoded;
+
+	fn run(&mut self, _budget: &Budget, out: &mut Vec<Self::Out>) -> bool {
+		let at = Instant::now();
+		out.push(decode_full(self.format, &self.file).map(|full| (Arc::new(full), since(at))));
+		true
+	}
+}
+
+/// A still's exact straight pixels, held while the view is shown (see the
+/// module docs): shared between the [`Pyramid`] and its release timer.
+struct Exact {
+	/// The pixels, while held.
+	pixels: RefCell<Option<Arc<Bitmap>>>,
+	/// The view's stage: whether it is in the render tree says whether the
+	/// view is shown.
+	stage:  NodeId,
+	/// Since when (document ms) the timer has found the view hidden.
+	hidden: Cell<Option<f64>>,
+	/// A release check is scheduled.
+	armed:  Cell<bool>,
+}
+
+impl Exact {
+	/// The pixels, when held.
+	fn get(&self) -> Option<Arc<Bitmap>> {
+		self.pixels.borrow().clone()
+	}
+}
+
+/// Whether `stage` is shown: attached and laid out with a box, not skipped
+/// by `content-visibility` (a background tab's pane is `display: none`).
+/// Reads the last layout, idle frames or not.
+fn shown<A: 'static>(ui: &Ui<A>, stage: NodeId) -> bool {
+	ui.contains(stage) && ui.is_attached(stage) && ui.layout_ready(stage)
+}
+
+/// Holds `full` in `exact`, and schedules release checks unless it is small
+/// enough to keep ([`EXACT_KEEP_BYTES`]).
+fn hold<A: HasUi>(ui: &mut Ui<A>, exact: &Rc<Exact>, full: Arc<Bitmap>) {
+	let large = size_of_val(full.pixels.as_slice()) > EXACT_KEEP_BYTES;
+	let due = ui.now + EXACT_IDLE_MS;
+	*exact.pixels.borrow_mut() = Some(full);
+	exact.hidden.set(None);
+	if large && !exact.armed.replace(true) {
+		check_at(ui, Rc::downgrade(exact), due);
+	}
+}
+
+/// At `due` (document ms), releases `exact`'s pixels when the view has been
+/// hidden since a check [`EXACT_IDLE_MS`] ago, else checks again then. A
+/// timer: it runs whether or not the view is ticked.
+fn check_at<A: HasUi>(ui: &mut Ui<A>, exact: Weak<Exact>, due: f64) {
+	ui.after(due - ui.now, move |app: &mut A| {
+		let Some(exact) = exact.upgrade() else {
+			return;
+		};
+		let ui = app.ui();
+		let now = ui.now;
+		let since = if shown(ui, exact.stage) {
+			None
+		} else {
+			Some(exact.hidden.get().unwrap_or(now))
+		};
+		exact.hidden.set(since);
+		match since {
+			Some(since) if now - since >= EXACT_IDLE_MS => {
+				exact.armed.set(false);
+				exact.hidden.set(None);
+				let full = exact.pixels.borrow_mut().take();
+				if let Some(full) = full {
+					tracing::debug!(
+						bytes = size_of_val(full.pixels.as_slice()),
+						"image exact pixels released"
+					);
+				}
+			},
+			Some(since) => check_at(ui, Rc::downgrade(&exact), since + EXACT_IDLE_MS),
+			None => check_at(ui, Rc::downgrade(&exact), now + EXACT_IDLE_MS),
+		}
+	});
+}
+
 /// A tile on the GPU.
 #[derive(Debug)]
 struct Resident {
@@ -486,8 +609,20 @@ struct Upload {
 /// The view's side of a still: the exact pixels, the pyramid and what of it
 /// is on the GPU (see the module docs).
 pub struct Pyramid {
-	/// The straight pixels (readout, copy), once decoded.
-	pub full:   Option<Arc<Bitmap>>,
+	/// The exact straight pixels while held, shared with their release
+	/// timer.
+	straight:   Rc<Exact>,
+	/// The load decoded the exact pixels: level 0 can be cut (after a
+	/// re-decode once they were released).
+	decoded:    bool,
+	/// The exact pixels arrived since [`Self::take_landed`] last looked.
+	landed:     bool,
+	/// The released exact pixels being decoded again.
+	decoding:   Option<Handle<Redecoded>>,
+	/// The file, for a re-decode.
+	file:       Arc<[u8]>,
+	/// Its format.
+	format:     Format,
 	/// No pixel is transparent.
 	pub opaque: bool,
 	/// The placeholder until the cover is up: waiting to upload, then on
@@ -510,7 +645,7 @@ pub struct Pyramid {
 	/// Pending uploads.
 	queue:      VecDeque<Upload>,
 	/// Full-resolution tiles being cut.
-	crop:       Option<stencil_code::work::Handle<(u32, u32, PremulBitmap)>>,
+	crop:       Option<Handle<(u32, u32, PremulBitmap)>>,
 	/// Tiles the running crop was asked for.
 	asked:      FxHashSet<(u32, u32)>,
 	/// Scratch: the cells needed this frame.
@@ -518,13 +653,25 @@ pub struct Pyramid {
 }
 
 impl Pyramid {
-	/// The pyramid of a `size` image, filled as levels arrive.
-	pub fn new(size: [u32; 2], opaque: bool) -> Self {
-		let sizes = level_sizes(size[0], size[1]);
+	/// The pyramid of the image `info` describes, filled as levels arrive;
+	/// `file` is decoded again when its released exact pixels are needed,
+	/// which leave once `stage` (the view's) has been hidden a while.
+	pub fn new(info: &Info, file: Arc<[u8]>, stage: NodeId) -> Self {
+		let sizes = level_sizes(info.width, info.height);
 		let levels = sizes.iter().map(|_| None).collect();
 		Self {
-			full: None,
-			opaque,
+			straight: Rc::new(Exact {
+				pixels: RefCell::new(None),
+				stage,
+				hidden: Cell::new(None),
+				armed: Cell::new(false),
+			}),
+			decoded: false,
+			landed: false,
+			decoding: None,
+			file,
+			format: info.format,
+			opaque: info.format == Format::Jpeg,
 			thumb: None,
 			thumb_key: None,
 			sharp: false,
@@ -540,10 +687,45 @@ impl Pyramid {
 		}
 	}
 
-	/// The exact pixels arrived.
-	pub fn set_full(&mut self, full: Arc<Bitmap>, opaque: bool) {
-		self.full = Some(full);
+	/// The exact pixels arrived (the load's decode).
+	pub fn set_full<A: HasUi>(&mut self, ui: &mut Ui<A>, full: Arc<Bitmap>, opaque: bool) {
+		hold(ui, &self.straight, full);
+		self.decoded = true;
+		self.landed = true;
 		self.opaque = opaque;
+	}
+
+	/// The exact straight pixels (readout, copy): `None` before the load
+	/// decodes them, or while a re-decode (started here once they were
+	/// released; `wake` wakes the window as it lands) brings them back.
+	pub fn exact(&mut self, wake: &Wake) -> Option<Arc<Bitmap>> {
+		let full = self.straight.get();
+		if full.is_none() {
+			self.redecode(wake);
+		}
+		full
+	}
+
+	/// Whether the exact pixels are held.
+	pub fn held(&self) -> bool {
+		self.straight.pixels.borrow().is_some()
+	}
+
+	/// Whether the exact pixels arrived since the last call (a readout
+	/// waiting on them can be answered).
+	pub const fn take_landed(&mut self) -> bool {
+		std::mem::replace(&mut self.landed, false)
+	}
+
+	/// Starts decoding the released exact pixels again: not before the load
+	/// decoded them, nor while a re-decode runs.
+	fn redecode(&mut self, wake: &Wake) {
+		if !self.decoded || self.decoding.is_some() || self.held() {
+			return;
+		}
+		tracing::debug!(bytes = self.file.len(), "image exact pixels decoding again");
+		let task = Redecode { file: Arc::clone(&self.file), format: self.format };
+		self.decoding = Some(stencil_code::work::spawn(task, wake.clone()));
 	}
 
 	/// The placeholder arrived (ignored once the cover is up).
@@ -594,10 +776,10 @@ impl Pyramid {
 	}
 
 	/// Whether level `n`'s tiles can be had: built, or cut on demand from
-	/// the exact pixels (level 0).
+	/// the exact pixels (level 0, decoded again if released).
 	fn built(&self, n: usize) -> bool {
 		if n == 0 {
-			self.full.is_some()
+			self.decoded
 		} else {
 			self.levels[n].is_some()
 		}
@@ -629,7 +811,7 @@ impl Pyramid {
 	/// Brings the GPU up to date for `camera` at device scale `dpr`, and
 	/// writes the textures to draw into `draws`. Returns whether work is
 	/// still pending (uploads queued, tiles being cut).
-	pub fn update<A: 'static>(
+	pub fn update<A: HasUi>(
 		&mut self,
 		ui: &mut Ui<A>,
 		camera: &Camera,
@@ -638,6 +820,31 @@ impl Pyramid {
 		draws: &mut Vec<Draw>,
 	) -> bool {
 		self.clock += 1;
+		// Ticked while shown: hidden for the release timer only from its
+		// next check on.
+		if shown(ui, self.straight.stage) {
+			self.straight.hidden.set(None);
+		}
+		// The exact pixels decoded again.
+		let mut again = None;
+		if self
+			.decoding
+			.as_ref()
+			.is_some_and(|d| d.drain(|out| again = Some(out)))
+		{
+			self.decoding = None;
+		}
+		match again {
+			Some(Ok((full, ms))) => {
+				tracing::debug!(ms, "image exact pixels decoded again");
+				hold(ui, &self.straight, full);
+				self.landed = true;
+			},
+			Some(Err(err)) => {
+				tracing::warn!(detail = %err.detail, "cannot decode an image's exact pixels again");
+			},
+			None => {},
+		}
 		// Tiles cut since the last frame.
 		let mut cut = Vec::new();
 		let done = self
@@ -704,18 +911,21 @@ impl Pyramid {
 				None => {},
 			}
 		}
-		if !missing_full.is_empty()
-			&& let Some(full) = &self.full
-		{
-			// One cutter at a time, asked for everything missing (nearest
-			// last: it pops from the end).
-			self.asked.extend(missing_full.iter().copied());
-			let mut want: Vec<(u32, u32)> = self.asked.iter().copied().collect();
-			let dist =
-				|&(c, r): &(u32, u32)| (c as f32 + 0.5 - center[0]).hypot(r as f32 + 0.5 - center[1]);
-			want.sort_by(|a, b| dist(b).total_cmp(&dist(a)));
-			self.crop =
-				Some(stencil_code::work::spawn(Crop { full: Arc::clone(full), want }, wake.clone()));
+		if !missing_full.is_empty() {
+			if let Some(full) = self.straight.get() {
+				// One cutter at a time, asked for everything missing
+				// (nearest last: it pops from the end).
+				self.asked.extend(missing_full.iter().copied());
+				let mut want: Vec<(u32, u32)> = self.asked.iter().copied().collect();
+				let dist = |&(c, r): &(u32, u32)| {
+					(c as f32 + 0.5 - center[0]).hypot(r as f32 + 0.5 - center[1])
+				};
+				want.sort_by(|a, b| dist(b).total_cmp(&dist(a)));
+				self.crop = Some(stencil_code::work::spawn(Crop { full, want }, wake.clone()));
+			} else {
+				// Released: cut once they are decoded again.
+				self.redecode(wake);
+			}
 		}
 		// The placeholder until the cover is up, then gone.
 		let covered = self.resident.contains_key(&(cover, 0, 0));

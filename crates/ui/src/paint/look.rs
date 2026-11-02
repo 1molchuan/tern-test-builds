@@ -200,7 +200,13 @@ impl Look {
 	pub fn of_node(n: &Node) -> Self {
 		Self::cached(n).unwrap_or_else(|| {
 			let look = Self::of(&n.style.computed);
-			*n.paint.memo.borrow_mut() = Some((Rc::clone(&n.style.computed), look));
+			let memo = (Rc::clone(&n.style.computed), look);
+			let mut slot = n.paint.memo.borrow_mut();
+			if let Some(held) = slot.as_deref_mut() {
+				*held = memo;
+			} else {
+				*slot = Some(Box::new(memo));
+			}
 			look
 		})
 	}
@@ -218,7 +224,7 @@ impl Look {
 		n.paint
 			.memo
 			.borrow()
-			.as_ref()
+			.as_deref()
 			.filter(|(style, _)| Rc::ptr_eq(style, &n.style.computed))
 			.map(|&(_, look)| look)
 	}
@@ -237,11 +243,15 @@ pub fn refresh(n: &mut Node) {
 		.is_some_and(|s| Rc::ptr_eq(s, &n.style.computed))
 	{
 		*look = Look::of(&n.style.computed);
-		native
-			.borrow_mut()
-			.refresh(&n.style.computed, look.shape.is_some());
+		if let Some(native) = native.get_mut() {
+			native
+				.get_mut()
+				.refresh(&n.style.computed, look.shape.is_some());
+		}
 		*style = Some(Rc::clone(&n.style.computed));
-		radii.set(None);
+		if let Some(radii) = radii.get_mut() {
+			radii.set(None);
+		}
 	}
 	*memo.get_mut() = None;
 }
@@ -266,13 +276,14 @@ pub fn radii(n: &Node, w: f32, h: f32) -> gfx::Radii {
 	if !p.look.rounded {
 		return gfx::Radii::ZERO;
 	}
-	if let Some((size, radii)) = p.radii.get()
+	let cached = p.radii.get_or_init(Box::default);
+	if let Some((size, radii)) = cached.get()
 		&& size == [w, h]
 	{
 		return radii;
 	}
 	let radii = convert::radii(&n.style.computed, w, h);
-	p.radii.set(Some(([w, h], radii)));
+	cached.set(Some(([w, h], radii)));
 	radii
 }
 

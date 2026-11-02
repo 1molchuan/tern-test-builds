@@ -83,6 +83,26 @@ use mimalloc::MiMalloc;
 #[global_allocator]
 static ALLOC: MiMalloc = MiMalloc;
 
+/// Tags mimalloc's OS memory `VM_MEMORY_APPLICATION_SPECIFIC_1` (240):
+/// its default tag, 100, is `VM_MEMORY_IOACCELERATOR`, so `vmmap`,
+/// `footprint` and Instruments would count the Rust heap as GPU memory.
+/// mimalloc reads the tag on every mmap, so it must be set before the
+/// first arena is reserved, i.e. before the first Rust allocation. That
+/// can precede `main` (std runtime setup, other crates' static
+/// initializers), so this runs as a Mach-O static initializer of the
+/// executable; mimalloc's own constructor reserves nothing by default.
+#[cfg(target_vendor = "apple")]
+#[used]
+#[unsafe(link_section = "__DATA,__mod_init_func")]
+static TAG_MIMALLOC_MEMORY: extern "C" fn() = {
+	extern "C" fn tag_mimalloc_memory() {
+		// SAFETY: `mi_option_set` only stores an option value; it is
+		// safe to call at any time, including before mimalloc's init.
+		unsafe { libmimalloc_sys::mi_option_set(libmimalloc_sys::mi_option_os_tag, 240) };
+	}
+	tag_mimalloc_memory
+};
+
 /// `tern daemon`, `tern remote …`, `tern whoami` and the scripting
 /// commands serve, inspect and drive sessions ([`stencil_tern::daemon`]),
 /// `tern cloud` applies a transferred checkout ([`stencil_tern::cloud`]),

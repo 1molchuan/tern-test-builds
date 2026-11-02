@@ -22,6 +22,8 @@ mod dwrite;
 mod outline;
 #[cfg(portable)]
 mod portable;
+#[cfg(not(dwrite))]
+mod shared;
 
 #[cfg(not(coretext))]
 pub use advances::Advances;

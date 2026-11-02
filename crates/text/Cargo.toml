@@ -20,6 +20,9 @@ svg = ["dep:fontdb"]
 [dependencies]
 fontdb = { workspace = true, optional = true }
 harfrust.workspace = true
+# Process-wide caches: face bytes shared by font systems, DirectWrite's
+# registered faces.
+parking_lot.workspace = true
 rustc-hash.workspace = true
 skrifa.workspace = true
 smallvec.workspace = true
@@ -50,7 +53,6 @@ web-time.workspace = true
 # ClearType tuner's text settings (registry, primary display). `implement`
 # expands to `windows_core` paths.
 [target.'cfg(windows)'.dependencies]
-parking_lot.workspace = true
 windows = { workspace = true, features = ["Win32_Graphics_DirectWrite", "Win32_System_Registry"] }
 windows-core.workspace = true
 

@@ -33,7 +33,7 @@
 //! and a tap shows the animation strip. Secondary click asks the host for
 //! the context menu with the pixel under the pointer.
 
-use std::{fmt::Write as _, path::Path, sync::Arc};
+use std::{any::Any, fmt::Write as _, path::Path, sync::Arc};
 
 use stencil_code::{
 	MenuContext,
@@ -250,6 +250,9 @@ pub struct ImageView {
 	pointer:     Option<[f32; 2]>,
 	/// The pixel under it.
 	readout:     Option<(u32, u32, Rgba8)>,
+	/// A copy waiting for the still's exact pixels to be decoded again: a
+	/// [`Deferred`] for the host's type, run once they land.
+	copy:        Option<Box<dyn Any>>,
 	/// Facts changed since the host last looked.
 	facts_dirty: bool,
 	/// Drag velocity.
@@ -390,6 +393,7 @@ impl ImageView {
 			timings: Timings::default(),
 			pointer: None,
 			readout: None,
+			copy: None,
 			facts_dirty: false,
 			velocity: VelocityTracker::default(),
 			space: false,
@@ -470,6 +474,7 @@ impl ImageView {
 		self.stale = true;
 		self.timings = Timings::default();
 		self.readout = None;
+		self.copy = None;
 		self.bytes = Arc::clone(&bytes);
 		if Format::sniff(&bytes).is_some() {
 			self.parse = None;
@@ -647,27 +652,22 @@ impl ImageView {
 		self.zoom(ui, Zoom::Percent(next * 100.0), None);
 	}
 
-	/// The exact pixels shown (a still, or an animation's frame).
-	fn bitmap(&self) -> Option<&Bitmap> {
-		match &self.content {
-			Content::Raster(p) => p.full.as_deref(),
-			Content::Anim(p) => p.bitmap().map(|b| &**b),
-			_ => None,
-		}
-	}
-
-	/// The pixel under stage point `at`, with its color when known now.
+	/// The pixel under stage point `at`, with its color when known now: a
+	/// still's from its exact pixels, decoded again when released.
 	fn read(&mut self, at: Option<[f32; 2]>, dpr: f32) -> Option<(u32, u32, Rgba8)> {
 		let at = at?;
 		let cam = self.camera.as_ref()?;
 		let (x, y) = cam.pixel_at(at)?;
-		if let Content::Vector(v) = &mut self.content {
-			let p = cam.to_image(at);
-			v.probe(p, cam.pose().k * dpr, &self.wake)
-				.map(|c| (x, y, c))
-		} else {
-			let b = self.bitmap()?;
-			(x < b.width && y < b.height).then(|| (x, y, b.pixel(x, y)))
+		let pixel = |b: &Bitmap| (x < b.width && y < b.height).then(|| (x, y, b.pixel(x, y)));
+		match &mut self.content {
+			Content::Vector(v) => {
+				let p = cam.to_image(at);
+				v.probe(p, cam.pose().k * dpr, &self.wake)
+					.map(|c| (x, y, c))
+			},
+			Content::Raster(p) => pixel(&*p.exact(&self.wake)?),
+			Content::Anim(p) => pixel(&**p.bitmap()?),
+			Content::None => None,
 		}
 	}
 
@@ -743,6 +743,7 @@ impl ImageView {
 			match &mut self.content {
 				Content::Raster(p) => {
 					more |= p.update(ui, cam, dpr, &self.wake, next);
+					probed = p.take_landed();
 					scene.alpha = !p.opaque;
 					changed = *next != scene.draws;
 				},
@@ -784,13 +785,21 @@ impl ImageView {
 			ui.mark_paint(self.stage);
 		}
 		// The pixel under a still pointer moves with the image; an SVG
-		// answers asynchronously at the current camera scale.
+		// answers asynchronously at the current camera scale, a still once
+		// its exact pixels land.
 		if self.pointer.is_some() && (repaint || probed) {
 			let readout = self.read(self.pointer, dpr);
 			if readout != self.readout {
 				self.readout = readout;
 				self.facts_dirty = true;
 			}
+		}
+		if let Content::Raster(p) = &self.content
+			&& p.held()
+			&& let Some(copy) = self.copy.take()
+			&& let Ok(copy) = copy.downcast::<Deferred<A>>()
+		{
+			ui.after(0.0, *copy);
 		}
 		let visible = match &self.content {
 			Content::Raster(p) => p.visible(),
@@ -888,7 +897,7 @@ impl ImageView {
 	}
 
 	/// Lands worker results: headers, pixels, levels, drawings.
-	fn land<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) {
+	fn land<A: HasUi>(&mut self, ui: &mut Ui<A>, now: f64) {
 		let mut got = Vec::new();
 		let done = self
 			.decode
@@ -959,7 +968,7 @@ impl ImageView {
 				},
 				Decoded::Full { full, opaque, ms } => {
 					if let Some(p) = self.raster(ui) {
-						p.set_full(full, opaque);
+						p.set_full(ui, full, opaque);
 					}
 					self.timings.decode = Some(ms);
 				},
@@ -1025,10 +1034,9 @@ impl ImageView {
 	/// first pixels (`None` before the headers).
 	fn raster<A: 'static>(&mut self, ui: &mut Ui<A>) -> Option<&mut Pyramid> {
 		if self.stale || !matches!(self.content, Content::Raster(_)) {
-			let info = self.info.as_ref()?;
-			let (size, opaque) = ([info.width, info.height], info.format == Format::Jpeg);
+			let pyramid = Pyramid::new(self.info.as_deref()?, Arc::clone(&self.bytes), self.stage);
 			self.release(ui);
-			self.content = Content::Raster(Box::new(Pyramid::new(size, opaque)));
+			self.content = Content::Raster(Box::new(pyramid));
 			self.stale = false;
 			ui.remove_class(self.root, "anim");
 		}
@@ -1127,12 +1135,23 @@ fn write_percent(out: &mut String, zoom: f32) {
 	};
 }
 
+/// A host callback put off until worker results land.
+type Deferred<A> = Box<dyn FnOnce(&mut A)>;
+
 /// Copies the image `id` shows (⌘C, Copy image): through
-/// [`EditorHost::copy_image`]. An SVG copies as rendered at the device
-/// scale.
+/// [`EditorHost::copy_image`]. A still copies its exact pixels, once they
+/// are decoded again when released; an SVG copies as rendered at the
+/// device scale.
 pub fn copy_image<A: EditorHost>(app: &mut A, id: u64) {
-	let Some(bitmap) = with(app, id, |ui, v| match &v.content {
-		Content::Raster(p) => p.full.clone(),
+	let Some(bitmap) = with(app, id, |ui, v| match &mut v.content {
+		Content::Raster(p) => {
+			let full = p.exact(&v.wake);
+			if full.is_none() {
+				let copy: Deferred<A> = Box::new(move |app: &mut A| copy_image(app, id));
+				v.copy = Some(Box::new(copy));
+			}
+			full
+		},
 		Content::Anim(p) => p.bitmap().cloned(),
 		Content::Vector(vec) => {
 			// Rendered once, capped at 16 Mpx, for an explicit copy.

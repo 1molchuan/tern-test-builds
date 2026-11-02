@@ -260,6 +260,9 @@ libfreeform = "1.0.0"
 # run time so hosts without PipeWire still start. 0.8, the version wgpu-hal,
 # ash and khronos-egl build on, so it compiles once (0.9 is out).
 libloading = "0.8.9"
+# tern (Apple): `mi_option_set` to retag mimalloc's OS memory; same version
+# `mimalloc` builds on, so the C library compiles once.
+libmimalloc-sys = { version = "0.1.49", features = ["extended"] }
 # stencil-trace: what dependencies log through the `log` facade (wgpu, naga,
 # ureq, rustls) arrives as tracing events; its max level gates their callsites.
 # `std`, one build: runtime enables it; prost-build leaves it off.

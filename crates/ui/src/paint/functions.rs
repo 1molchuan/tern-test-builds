@@ -203,8 +203,11 @@ impl FilterCx<'_> {
 		let (property, index, function) = (self.property, self.index, self.function);
 		{
 			let n = self.doc.node(self.node);
-			let mut cache = n.paint.native.borrow_mut();
-			if let Some(id) = cache.texture(property, index, &key, self.scene) {
+			if let Some(cache) = n.paint.native.get()
+				&& let Some(id) = cache
+					.borrow_mut()
+					.texture(property, index, &key, self.scene)
+			{
 				return Some(id);
 			}
 		}
@@ -221,13 +224,13 @@ impl FilterCx<'_> {
 		let lease = self.renderer.retire_image_on_drop(id);
 		let id = lease.id();
 		self.scene.retain_image(&lease);
-		self.doc.node(self.node).paint.native.borrow_mut().keep(
-			property,
-			index,
-			function,
-			std::rc::Rc::new(key),
-			lease,
-		);
+		self.doc
+			.node(self.node)
+			.paint
+			.native
+			.get_or_init(Box::default)
+			.borrow_mut()
+			.keep(property, index, function, std::rc::Rc::new(key), lease);
 		Some(id)
 	}
 }

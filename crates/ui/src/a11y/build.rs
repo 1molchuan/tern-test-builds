@@ -368,7 +368,7 @@ struct Entry {
 	shown:  Option<Shown>,
 	/// Its content space → its space matrix while it is a space root
 	/// ([`Walk::root`]).
-	space:  Option<Mat4>,
+	space:  Option<Box<Mat4>>,
 	/// The platform holds it (reachable from the window in the last update).
 	live:   bool,
 	/// Its output.
@@ -381,6 +381,14 @@ impl Entry {
 	/// Whether a walk-up of pass `pass` marked it with one of `marks`.
 	const fn marked(&self, pass: u64, marks: u8) -> bool {
 		self.pass == pass && self.marks & marks != 0
+	}
+
+	/// Records its space root matrix, reusing the box it already has.
+	fn set_space(&mut self, space: Option<Mat4>) {
+		match (&mut self.space, space) {
+			(Some(b), Some(m)) => **b = m,
+			(s, m) => *s = m.map(Box::new),
+		}
 	}
 
 	/// Marks it for walk-up `mark` of pass `pass`.
@@ -862,10 +870,53 @@ pub(super) fn update(
 		cache.referrers.retain(|&node| doc.contains(node));
 		cache.dependents.retain(|&node| doc.contains(node));
 	}
+	cache.trim();
 	if !full && sink.nodes.is_empty() && !refocused {
 		return None;
 	}
 	Some(TreeUpdate { nodes: sink.nodes, tree: full.then(info), tree_id: TreeId::ROOT, focus })
+}
+
+/// Capacity below which a per-node map is never shrunk.
+const TRIM_FLOOR: usize = 1024;
+
+/// A hash table whose capacity can be cut back to its length.
+trait Trim {
+	/// Shrinks to twice the length once capacity exceeds four times it
+	/// (and [`TRIM_FLOOR`]), so a steady size never reallocates.
+	fn trim(&mut self);
+}
+
+impl<K: Eq + std::hash::Hash, V, S: std::hash::BuildHasher> Trim for std::collections::HashMap<K, V, S> {
+	fn trim(&mut self) {
+		if self.capacity() > TRIM_FLOOR.max(4 * self.len()) {
+			self.shrink_to(2 * self.len());
+		}
+	}
+}
+
+impl<K: Eq + std::hash::Hash, S: std::hash::BuildHasher> Trim for std::collections::HashSet<K, S> {
+	fn trim(&mut self) {
+		if self.capacity() > TRIM_FLOOR.max(4 * self.len()) {
+			self.shrink_to(2 * self.len());
+		}
+	}
+}
+
+impl Cache {
+	/// Gives back the capacity a past peak left in the per-node maps.
+	fn trim(&mut self) {
+		self.entries.trim();
+		self.holders.trim();
+		self.referrers.trim();
+		self.dependents.trim();
+		let s = &mut self.scratch;
+		s.matrices.trim();
+		s.spaces.trim();
+		s.roots.trim();
+		s.bare.trim();
+		s.under.trim();
+	}
 }
 
 /// The complete tree of `doc` for a window titled `title`, built from
@@ -1036,7 +1087,7 @@ impl Walk<'_> {
 		e.walked = walked;
 		e.frame = frame;
 		e.spaced = spaced;
-		e.space = space;
+		e.set_space(space);
 		e.shown = shown;
 		e.out = out;
 		e.runs = runs;
@@ -1049,7 +1100,7 @@ impl Walk<'_> {
 		let n = doc.node(id);
 		let e = &self.cache.entries[&id];
 		let (own, below, walked, old_frame) = (e.moved, e.below, e.walked, e.frame);
-		let (spaced, old_space) = (e.spaced, e.space);
+		let (spaced, old_space) = (e.spaced, e.space.as_deref().copied());
 		let exposed = matches!(e.out, Out::Exposed(_));
 		let any = moved || own;
 		// Text runs and scroll positions follow geometry beyond bounds.
@@ -1150,7 +1201,7 @@ impl Walk<'_> {
 			Out::Nothing => {},
 		}
 		e.frame = frame;
-		e.space = space;
+		e.set_space(space);
 		e.moved = false;
 		e.below = false;
 		e.out.contribute(id, &mut self.cache.scratch.kids);
@@ -1924,5 +1975,26 @@ impl Walk<'_> {
 		};
 		let m = self.in_space(id, from, m, false);
 		Some(paint::map_rect(&m, &union))
+	}
+}
+
+#[cfg(test)]
+mod trim_tests {
+	use super::*;
+
+	#[test]
+	fn trim_shrinks_after_peak_but_not_steady() {
+		let mut m: FxHashMap<u32, u64> = (0..100_000).map(|i| (i, 0)).collect();
+		m.retain(|&k, _| k < 10_000);
+		m.trim();
+		assert!(m.capacity() <= 4 * m.len(), "{} for {}", m.capacity(), m.len());
+		let cap = m.capacity();
+		m.trim();
+		assert_eq!(m.capacity(), cap);
+		let mut small: FxHashMap<u32, u64> = (0..500).map(|i| (i, 0)).collect();
+		small.clear();
+		let cap = small.capacity();
+		small.trim();
+		assert_eq!(small.capacity(), cap);
 	}
 }
