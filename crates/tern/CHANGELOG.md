@@ -15,33 +15,30 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- Right-click a file's toolbar to copy its path or relative path, reveal it in Finder or Files, or open it in another app; right-click a folder in its breadcrumbs to copy or reveal that folder, or open a tab or split there
+- Right-click a file's toolbar or breadcrumbs to copy a path, reveal it in Finder or Files, open the file in another app, or open a tab or split in a folder
 
 #### iOS & Android
 
-- **Native text selection**: in text fields and omp's composer, iPhone and iPad show Apple's caret, selection handles, loupe and edit menu; on Android, long-press a word, then drag its handles to select more while the magnifier follows, with Cut, Copy and Paste above it
+- **Native text selection**: text fields and omp's composer get the system caret, selection handles, magnifier and edit menu
 
 ### Changed
 
-- Spinners now repaint on a shared 30 Hz grid, reducing per‑spinner frame overhead
-- The window now paints into a retained fragment, avoiding full‑window redraws when idle
-- Element extensions animate every frame during recent user interaction, improving responsiveness
-- **Calmer cursor**: the cursor stops blinking after 10 seconds without typing and holds still until you type, click or come back to the window, so an idle window no longer redraws; Smooth blink also redraws far less while it fades
-- **Lighter on CPU and battery**: spinners, pulses and a working tab's shimmer animate at up to 60 frames a second instead of your display's full refresh rate and redraw only themselves, and idle windows, Clawdi and agents reading long files cost far less CPU
-- **Faster remote sessions**: the tab you look at loads first, older scrollback loads as you scroll up, typing stays responsive while the rest arrives, and a dropped connection or a phone back from the background picks up where it left off instead of loading every tab again
-- **Lighter on memory**: long agent chats and busy windows take less memory, system fonts load once however many windows and weights use them, accessibility apps no longer keep a window's memory at its peak, a large image in a hidden tab gives back its full-resolution pixels until you look at it again, scrolling back through a long history no longer keeps all of it unpacked, diagrams you edited away are let go, and undo in a SQLite cell's hex editor keeps your edits instead of a copy of the whole value per keystroke
-- **Long sessions stay fast**: a terminal that has run thousands of commands draws as quickly as a fresh one, long agent chats redraw faster, and large notebooks, SQLite `REGEXP` filters, conditional formats and window resizing do less work per frame
+- **Lighter on CPU and battery**, especially in idle windows, with Clawdi, and while agents read long files
+- **Lighter on memory**, especially with long agent chats, many windows, hidden images and long scrollback
+- **Faster remote sessions**: the tab you're viewing loads first, scrollback loads as you scroll, and a dropped connection resumes instead of reloading every tab
+- The cursor stops blinking after 10 seconds without typing and starts again when you type, click or return to the window
+- Long-running terminals, long agent chats, large notebooks and filtered SQLite tables redraw faster, and resizing a window is smoother
 
 #### Plugins
 
-- Cloning a view node in the Rust SDK is now instant, so a plugin can keep the nodes it built and hand them back on every render
+- Rust SDK: cloning a view node is free, so a plugin can keep its nodes and return them on every render
 
 ### Fixed
 
 #### iOS & Android
 
-- A host no longer stays on Reconnecting after Tern sat idle in the background; it comes back without restarting the app (iPhone and iPad)
-- Tapping a keyboard suggestion or autocorrection in omp's composer replaces the misspelled word instead of adding the word after it (Gboard and the system keyboard)
+- A host no longer stays on Reconnecting after Tern sat in the background (iPhone and iPad)
+- Picking a keyboard suggestion or autocorrection in omp's composer replaces the misspelled word instead of adding one after it
 
 ## 0.9.9
 
