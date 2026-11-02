@@ -1090,7 +1090,7 @@ mod tests {
 			..Pointer::MOUSE
 		};
 		let (button, mods) = (PointerButton::Primary, Modifiers::default());
-		let input = |app: &mut Tern, ev| Ui::handle_input(app, |app: &mut Tern| &mut app.ui, ev);
+		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
 
 		let (tile, _) = shown(&mut app)
 			.into_iter()

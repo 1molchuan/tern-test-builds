@@ -9,7 +9,7 @@ use stencil_surface::{
 	view::{DESIGN_FONT, TAB_WIDTH},
 };
 use stencil_ui::{
-	EditCommand, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior, Tag,
+	EditCommand, InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior, Tag,
 	TextPos, Ui,
 	css::{self, FontFamily, GenericFamily, Keyword, Property},
 	gfx,
@@ -1863,7 +1863,7 @@ fn selecting_an_open_tools_command_keeps_it_open_and_a_click_still_folds() {
 	let pointer = Pointer::default();
 	let mods = Modifiers::default();
 	let press = |pane: &mut Pane, (x, y): (f32, f32)| {
-		Ui::handle_input(&mut pane.app, App::ui, InputEvent::PointerDown {
+		Ui::handle_input(&mut pane.app, InputEvent::PointerDown {
 			x,
 			y,
 			button: PointerButton::Primary,
@@ -1873,7 +1873,7 @@ fn selecting_an_open_tools_command_keeps_it_open_and_a_click_still_folds() {
 		});
 	};
 	let release = |pane: &mut Pane, (x, y): (f32, f32)| {
-		Ui::handle_input(&mut pane.app, App::ui, InputEvent::PointerUp {
+		Ui::handle_input(&mut pane.app, InputEvent::PointerUp {
 			x,
 			y,
 			button: PointerButton::Primary,
@@ -1884,12 +1884,7 @@ fn selecting_an_open_tools_command_keeps_it_open_and_a_click_still_folds() {
 	// Drag down the command, selecting lines of it.
 	let (from, to) = ((r.x + 2.0, r.y + 30.0), (r.x + 60.0, r.y + 120.0));
 	press(&mut pane, from);
-	Ui::handle_input(&mut pane.app, App::ui, InputEvent::PointerMove {
-		x: to.0,
-		y: to.1,
-		pointer,
-		mods,
-	});
+	Ui::handle_input(&mut pane.app, InputEvent::PointerMove { x: to.0, y: to.1, pointer, mods });
 	release(&mut pane, to);
 	let selected = stencil_ui::input::selection_text(&pane.app.ui);
 	assert!(selected.contains("a long heredoc line\n"), "{selected:?}");
@@ -3233,7 +3228,7 @@ fn a_block_shows_its_native_view_and_switches_to_raw_locally() {
 		})
 		.expect("raw button");
 	let r = pane.app.ui.rect(raw);
-	Ui::handle_input(&mut pane.app, App::ui, InputEvent::PointerMove {
+	Ui::handle_input(&mut pane.app, InputEvent::PointerMove {
 		x:       r.x + 4.0,
 		y:       r.y + r.h / 2.0,
 		pointer: Pointer::default(),
@@ -3301,7 +3296,7 @@ fn native_command_output_off_shows_blocks_raw_but_keeps_a_pick() {
 		})
 		.expect("b's Native button");
 	let r = pane.app.ui.rect(native);
-	Ui::handle_input(&mut pane.app, App::ui, InputEvent::PointerMove {
+	Ui::handle_input(&mut pane.app, InputEvent::PointerMove {
 		x:       r.x + 4.0,
 		y:       r.y + r.h / 2.0,
 		pointer: Pointer::default(),
@@ -3338,7 +3333,7 @@ fn terminal_output_selects_with_the_mouse_like_the_grid() {
 	let pointer = Pointer::default();
 	let mods = Modifiers::default();
 	let press = |pane: &mut Pane, (x, y): (f32, f32), clicks: u32| {
-		Ui::handle_input(&mut pane.app, App::ui, InputEvent::PointerDown {
+		Ui::handle_input(&mut pane.app, InputEvent::PointerDown {
 			x,
 			y,
 			button: PointerButton::Primary,
@@ -3348,7 +3343,7 @@ fn terminal_output_selects_with_the_mouse_like_the_grid() {
 		});
 	};
 	let release = |pane: &mut Pane, (x, y): (f32, f32)| {
-		Ui::handle_input(&mut pane.app, App::ui, InputEvent::PointerUp {
+		Ui::handle_input(&mut pane.app, InputEvent::PointerUp {
 			x,
 			y,
 			button: PointerButton::Primary,
@@ -3359,7 +3354,7 @@ fn terminal_output_selects_with_the_mouse_like_the_grid() {
 	// A drag selects cells linearly, lines ending in a line break.
 	press(&mut pane, at(6.0, 0.0), 1);
 	let (x, y) = at(5.0, 1.0);
-	Ui::handle_input(&mut pane.app, App::ui, InputEvent::PointerMove { x, y, pointer, mods });
+	Ui::handle_input(&mut pane.app, InputEvent::PointerMove { x, y, pointer, mods });
 	release(&mut pane, (x, y));
 	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), "line\nsecond");
 	// A double click selects a word.
@@ -4217,7 +4212,7 @@ fn table_rows_select_activate_and_act_naming_the_row() {
 	);
 	// A right-click lists the row's menu, then Copy row; a choice names the row.
 	let r = pane.app.ui.rect(a);
-	Ui::handle_input(&mut pane.app, App::ui, InputEvent::PointerDown {
+	Ui::handle_input(&mut pane.app, InputEvent::PointerDown {
 		x:       r.x + 4.0,
 		y:       r.y + r.h / 2.0,
 		button:  PointerButton::Secondary,
@@ -4275,7 +4270,7 @@ fn a_disabled_table_row_sends_nothing() {
 	pane.click(cell);
 	pane.click(btn);
 	let r = pane.app.ui.rect(b);
-	Ui::handle_input(&mut pane.app, App::ui, InputEvent::PointerDown {
+	Ui::handle_input(&mut pane.app, InputEvent::PointerDown {
 		x:       r.x + 4.0,
 		y:       r.y + r.h / 2.0,
 		button:  PointerButton::Secondary,

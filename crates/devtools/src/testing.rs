@@ -101,11 +101,11 @@ impl Driver for Fake {
 	}
 
 	fn input(&mut self, event: InputEvent) -> bool {
-		Ui::handle_input(&mut self.app, App::ui, event)
+		Ui::handle_input(&mut self.app, event)
 	}
 
 	fn click(&mut self, node: NodeId) -> bool {
-		Ui::click(&mut self.app, App::ui, node)
+		Ui::click(&mut self.app, node)
 	}
 
 	fn state(&mut self) -> Json {
@@ -222,7 +222,7 @@ impl Pair {
 			InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods },
 			InputEvent::PointerUp { x, y, button, pointer, mods },
 		] {
-			Ui::handle_input(&mut self.front, <Front as HasUi>::ui, event);
+			Ui::handle_input(&mut self.front, event);
 		}
 		self.settle();
 	}

@@ -207,9 +207,13 @@ mod convert;
 #[cfg(not(target_arch = "wasm32"))]
 mod driver;
 mod extension;
+#[cfg(not(target_arch = "wasm32"))]
+mod gpu_env;
 pub mod grammar;
 #[cfg(not(target_arch = "wasm32"))]
 mod hooks;
+#[cfg(not(target_arch = "wasm32"))]
+mod hung_gpus;
 mod launch;
 mod menus;
 #[cfg(not(target_arch = "wasm32"))]
@@ -251,13 +255,27 @@ use stencil_thread::Wake;
 /// (named here for `#[app(trace = …)]`).
 pub use stencil_trace::Config as TraceConfig;
 pub use stencil_ui::gfx::{GpuChoice, RenderOptions};
-use stencil_ui::{Document, HasUi, HostRequest, Preferences, Ui, color::Rgba, paint};
+use stencil_ui::{Document, HasUi, HostRequest, Preferences, Ui, color::Rgba};
 pub use window::{DocClock, DocWindow, Refusal, SystemMedia};
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub use window::{open, open_app};
 
 /// The first document's name for the control protocol's `target` command.
 pub const MAIN: &str = "main";
+
+/// What an app crate imports to boot (`use stencil_window::prelude::*;`):
+/// the [`#[app]`](app) attribute, the [`App`] and [`Doc`] it implements, the
+/// window, host and wake types their hooks name, and the `stencil-ui`
+/// document vocabulary. The document's event is `UiEvent` here, beside the
+/// host's [`Event`].
+pub mod prelude {
+	pub use stencil_macros::app;
+	pub use stencil_ui::{Event as UiEvent, EventKind, HasUi, NodeId, Preferences, Ui, ui};
+
+	pub use crate::{
+		App, Clipboard, Doc, Event, Host, Menus, Mode, Point, Shared, Size, Wake, WindowOptions,
+	};
+}
 
 /// A document and its app-side behavior, run by [`DocWindow`] and
 /// `stencil-harness`'s headless session.
@@ -489,7 +507,7 @@ pub fn update<D: Doc>(doc: &mut D, now_ms: f64) -> bool {
 	doc.ui().flush();
 	let mut fitting = false;
 	stencil_ui::finish_layout(doc, |doc| fitting |= doc.fit(now_ms));
-	let hovered = Ui::update_hover(doc, D::ui);
+	let hovered = Ui::update_hover(doc);
 	animating || hovered || fitting || doc.ui().animating()
 }
 
@@ -508,13 +526,32 @@ pub fn clear_color(background: Rgba, transparent: bool) -> Rgba {
 #[derive(Debug, Default)]
 pub struct HostSync {
 	/// Cursor shape.
-	cursor:     Option<platform::Cursor>,
+	cursor:        Option<platform::Cursor>,
 	/// The input method is on for the focused text input.
-	ime:        Option<bool>,
+	ime:           Option<bool>,
 	/// The focused text input as last pushed.
-	text_input: Option<platform::TextInput>,
+	text_input:    Option<platform::TextInput>,
+	/// The document's touch slop as last pushed (iOS's text input document
+	/// tells taps from pans by it).
+	#[cfg(target_os = "ios")]
+	touch_slop:    Option<f32>,
 	/// The document's host requests drained so far this turn (reused).
-	requests:   Vec<HostRequest>,
+	requests:      Vec<HostRequest>,
+	/// Whether the window's input region as last pushed is the document's
+	/// rects (`Some(false)`: the whole window; `None`: never pushed, the
+	/// window keeps its own).
+	#[cfg(target_os = "linux")]
+	region_on:     Option<bool>,
+	/// The input region's rects as last pushed.
+	#[cfg(target_os = "linux")]
+	region:        Vec<platform::Rect>,
+	/// The input region's rects this turn (reused).
+	#[cfg(target_os = "linux")]
+	region_now:    Vec<platform::Rect>,
+	/// Whether clicks pass through the window, as last pushed (`None`:
+	/// never pushed, the window keeps its own).
+	#[cfg(any(target_os = "macos", windows))]
+	click_through: Option<bool>,
 }
 
 impl HostSync {

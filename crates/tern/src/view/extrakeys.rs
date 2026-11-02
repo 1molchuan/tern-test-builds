@@ -189,7 +189,7 @@ fn tap(app: &mut Tern, does: Does) {
 			press(app, key, held);
 		},
 		Does::Type(c) if held == Held::default() => {
-			Ui::handle_input(app, ui_of, InputEvent::Text(c.to_string()));
+			Ui::handle_input(app, InputEvent::Text(c.to_string()));
 		},
 		Does::Type(c) => {
 			set_held(app, Held::default());
@@ -228,14 +228,14 @@ fn press(app: &mut Tern, key: Key, held: Held) {
 	};
 	let key = key.lowercase();
 	let down = InputEvent::KeyDown { key: key.clone(), mods, repeat: false, physical };
-	let taken = Ui::handle_input(app, ui_of, down);
+	let taken = Ui::handle_input(app, down);
 	if !taken
 		&& !held.ctrl
 		&& let Some(c) = typed
 	{
-		Ui::handle_input(app, ui_of, InputEvent::Text(c.to_string()));
+		Ui::handle_input(app, InputEvent::Text(c.to_string()));
 	}
-	Ui::handle_input(app, ui_of, InputEvent::KeyUp { key, mods, physical });
+	Ui::handle_input(app, InputEvent::KeyUp { key, mods, physical });
 }
 
 /// The key that types `c` (Space for a space).
@@ -260,9 +260,4 @@ fn set_held(app: &mut Tern, held: Held) {
 	let pressed = |on: bool| if on { "true" } else { "false" };
 	app.ui.set_attr(ctrl, "aria-pressed", pressed(held.ctrl));
 	app.ui.set_attr(alt, "aria-pressed", pressed(held.alt));
-}
-
-/// The app's document, for [`Ui::handle_input`].
-const fn ui_of(app: &mut Tern) -> &mut Ui<Tern> {
-	&mut app.ui
 }

@@ -907,7 +907,7 @@ pub(super) fn run(app: &mut Tern, action: Action) {
 		Action::Edit(EditCommand::Paste) => app.paste = Some(super::Paste::Text),
 		Action::Edit(command) => {
 			if !super::composer::run(app, command) {
-				Ui::handle_input(app, |app| &mut app.ui, InputEvent::Command(command));
+				Ui::handle_input(app, InputEvent::Command(command));
 			}
 		},
 		Action::Code(chord) => {
@@ -1151,18 +1151,14 @@ mod tests {
 	fn type_key(app: &mut Tern, press: &KeyPress) {
 		let KeyPress { key, mods, physical } = press.clone();
 		let down = InputEvent::KeyDown { key: key.clone(), mods, repeat: false, physical };
-		if !Ui::handle_input(app, |app: &mut Tern| &mut app.ui, down)
-			&& !mods.meta
-			&& !mods.ctrl
+		if !Ui::handle_input(app, down)
+			&& !mods.primary
+			&& !mods.secondary
 			&& let Key::Char(c) = key
 		{
-			Ui::handle_input(app, |app: &mut Tern| &mut app.ui, InputEvent::Text(c.to_string()));
+			Ui::handle_input(app, InputEvent::Text(c.to_string()));
 		}
-		Ui::handle_input(app, |app: &mut Tern| &mut app.ui, InputEvent::KeyUp {
-			key,
-			mods,
-			physical,
-		});
+		Ui::handle_input(app, InputEvent::KeyUp { key, mods, physical });
 		app.render();
 	}
 

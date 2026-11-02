@@ -118,7 +118,7 @@
 //! }
 //! ```
 
-use std::{fmt::Write as _, rc::Rc};
+use std::fmt::Write as _;
 
 use serde_json::Value as Json;
 use stencil_icons::Icon;
@@ -1103,7 +1103,7 @@ fn still_painter(page: NodeId) -> Painter {
 		let rect = gfx::Rect { x: r.x, y: r.y, w: w * cover, h: h * cover };
 		cx.scene
 			.image(rect, gfx::Radii::ZERO, image, 1.0, gfx::Sampling::Linear);
-	})
+	}
 }
 
 /// Replaces element `node`'s text (no text node while empty).
@@ -1439,7 +1439,7 @@ mod tests {
 
 	#[test]
 	fn only_sends_count_not_where_the_page_went_on_its_own() {
-		let mut page = Page::new(String::from("https://www.google.com/search?q=tern"));
+		let mut page = Page::new(String::from("https://www.google.com/search?q=rust"));
 		page.apply(&WebEvent::Url(String::from("https://consent.google.com/ml")));
 		assert_eq!(page.sent, 0, "a redirect is no send");
 		page.navigate("https://example.com/");
@@ -1471,7 +1471,7 @@ mod tests {
 			chips:  Vec::new(),
 			opened: Vec::new(),
 		};
-		crate::install(&mut app.ui, &crate::testing::GEIST);
+		crate::install(&mut app.ui, &[&crate::testing::GEIST]);
 		app.ui.set_viewport(900.0, 600.0, 1.0);
 		let body = app.ui.body();
 		app.view = Some(BrowserView::mount(&mut app.ui, body, 7, Page::new(url.to_owned())));
@@ -1512,7 +1512,7 @@ mod tests {
 
 	/// Sends `event` to the app.
 	fn input(app: &mut App, event: stencil_ui::InputEvent) {
-		Ui::handle_input(app, |app| &mut app.ui, event);
+		Ui::handle_input(app, event);
 	}
 
 	/// Presses `key`.
@@ -1596,14 +1596,14 @@ mod tests {
 		let field = field(&app);
 		app.ui.focus(field);
 		app.ui.set_input_value(field, "");
-		input(&mut app, stencil_ui::InputEvent::Text(String::from("tern")));
-		answer(&mut app, "tern", &["tern terminal", "tern bird"]);
+		input(&mut app, stencil_ui::InputEvent::Text(String::from("rust")));
+		answer(&mut app, "rust", &["rust language", "rust belt"]);
 		key(&mut app, Key::Down);
 		key(&mut app, Key::Escape);
 		assert!(listed(&app).is_empty());
-		assert_eq!(app.ui.input_value(field), "tern", "what was typed comes back");
+		assert_eq!(app.ui.input_value(field), "rust", "what was typed comes back");
 		assert_eq!(app.ui.focused(), Some(field), "the field keeps focus");
-		answer(&mut app, "tern", &["tern terminal"]);
+		answer(&mut app, "rust", &["rust language"]);
 		assert!(listed(&app).is_empty(), "a late answer lists nothing");
 		key(&mut app, Key::Escape);
 		assert_eq!(app.ui.input_value(field), "https://a.dev/");
@@ -1625,21 +1625,8 @@ mod tests {
 		let r = app.ui.rect(node);
 		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
 		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
-		Ui::handle_input(app, |app| &mut app.ui, InputEvent::PointerDown {
-			x,
-			y,
-			button,
-			clicks: 1,
-			pointer,
-			mods,
-		});
-		Ui::handle_input(app, |app| &mut app.ui, InputEvent::PointerUp {
-			x,
-			y,
-			button,
-			pointer,
-			mods,
-		});
+		Ui::handle_input(app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		Ui::handle_input(app, InputEvent::PointerUp { x, y, button, pointer, mods });
 	}
 
 	#[test]
@@ -1651,7 +1638,7 @@ mod tests {
 		};
 		let shown = |app: &App| app.ui.attr(key, "hidden").is_none();
 		let report = |app: &mut App, event| {
-			stencil_webview::deliver(app, |a| &mut a.ui, page, event);
+			stencil_webview::deliver(app, page, event);
 			app.ui.update(0.0);
 		};
 		report(&mut app, WebEvent::Progress(1.0));
@@ -1681,7 +1668,7 @@ mod tests {
 		};
 		let shown = |app: &App| app.ui.attr(media, "hidden").is_none();
 		let report = |app: &mut App, event| {
-			stencil_webview::deliver(app, |a| &mut a.ui, page, event);
+			stencil_webview::deliver(app, page, event);
 			app.ui.update(0.0);
 		};
 		let blocked = || WebEvent::MediaBlocked(String::from("Install WPE WebKit"));
@@ -1773,20 +1760,14 @@ mod tests {
 		// What mouse utilities send for the side buttons: lone swipes, back
 		// the way `WebKit` goes back.
 		for direction in [SwipeDirection::Left, SwipeDirection::Right, SwipeDirection::Up] {
-			Ui::handle_input(&mut app, |app| &mut app.ui, InputEvent::Swipe { x, y, direction });
+			Ui::handle_input(&mut app, InputEvent::Swipe { x, y, direction });
 		}
 		assert_eq!(app.ui.take_web_requests(page).navs, [WebNav::Back, WebNav::Forward]);
 		// Three fingers moving on the trackpad stay the window's swipe.
 		for (dx, phase) in
 			[(0.0, ScrollPhase::Began), (300.0, ScrollPhase::Changed), (0.0, ScrollPhase::Ended)]
 		{
-			Ui::handle_input(&mut app, |app| &mut app.ui, InputEvent::FingerSwipe {
-				x,
-				y,
-				dx,
-				dy: 0.0,
-				phase,
-			});
+			Ui::handle_input(&mut app, InputEvent::FingerSwipe { x, y, dx, dy: 0.0, phase });
 		}
 		assert!(app.ui.take_web_requests(page).navs.is_empty());
 	}
@@ -1836,7 +1817,7 @@ mod tests {
 			format: gfx::ImageFormat::Rgba8Premul,
 			bytes:  vec![255; 64],
 		});
-		stencil_webview::deliver(app, |a| &mut a.ui, page, WebEvent::Snapshot { key, size: [4, 4] });
+		stencil_webview::deliver(app, page, WebEvent::Snapshot { key, size: [4, 4] });
 	}
 
 	/// Whether the native view is out of sight (the page area drawing what

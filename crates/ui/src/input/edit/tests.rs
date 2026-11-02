@@ -18,8 +18,10 @@ struct App {
 	keys: Vec<Key>,
 }
 
-fn ui_of(app: &mut App) -> &mut Ui<App> {
-	&mut app.ui
+impl crate::HasUi for App {
+	fn ui(&mut self) -> &mut Ui<Self> {
+		&mut self.ui
+	}
 }
 
 const EDITOR: EditContext = EditContext { multiline: true, read_only: false };
@@ -54,7 +56,7 @@ fn editor(context: EditContext) -> (App, NodeId, NodeId) {
 }
 
 fn send(app: &mut App, event: InputEvent, hit: Option<NodeId>) -> bool {
-	handle(app, ui_of, event, &move |_: &Document, _: f32, _: f32| Hits::both(hit))
+	handle(app, event, &move |_: &Document, _: f32, _: f32| Hits::both(hit))
 }
 
 fn key_with(key: Key, mods: Modifiers) -> InputEvent {
@@ -331,7 +333,7 @@ fn assistive_technologies_read_the_text_window_and_move_its_selection() {
 		target_node: id,
 		data:        Some(ActionData::SetTextSelection(reselect)),
 	};
-	assert!(Ui::accessibility_action(&mut app, ui_of, &request));
+	assert!(Ui::accessibility_action(&mut app, &request));
 	assert_eq!(app.got, [BeforeInput::Select { anchor: 3, focus: 20 }]);
 
 	app.ui
@@ -352,7 +354,7 @@ fn assistive_technologies_read_the_text_window_and_move_its_selection() {
 		target_node: id,
 		data:        Some(ActionData::Value("x".into())),
 	};
-	assert!(!Ui::accessibility_action(&mut app, ui_of, &replace), "read-only takes no edits");
+	assert!(!Ui::accessibility_action(&mut app, &replace), "read-only takes no edits");
 }
 
 #[test]

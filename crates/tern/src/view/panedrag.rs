@@ -684,7 +684,7 @@ mod tests {
 		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
 		let mods = Modifiers::default();
 		let kinds = DragKinds { text: true, ..DragKinds::default() };
-		let input = |app: &mut Tern, ev| Ui::handle_input(app, |app: &mut Tern| &mut app.ui, ev);
+		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
 		input(&mut app, InputEvent::DragEnter { x, y, kinds, allowed: DragOps::MOVE, mods });
 		assert_eq!(app.ui.input().drop_operation(), Some(DropOp::Move), "the pane takes it");
 		let data = DragData { text: Some(format!("{PAYLOAD}{other}")), ..DragData::default() };
@@ -732,7 +732,7 @@ mod tests {
 		assert!(r.w > 0.0, "the grip is laid out");
 		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
 		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
-		let input = |app: &mut Tern, ev| Ui::handle_input(app, |app: &mut Tern| &mut app.ui, ev);
+		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
 		let button = PointerButton::Auxiliary;
 		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 		input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });

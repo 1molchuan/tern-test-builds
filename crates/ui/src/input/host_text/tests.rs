@@ -9,8 +9,10 @@ struct App {
 	ui: Ui<Self>,
 }
 
-fn ui_of(app: &mut App) -> &mut Ui<App> {
-	&mut app.ui
+impl crate::HasUi for App {
+	fn ui(&mut self) -> &mut Ui<Self> {
+		&mut self.ui
+	}
 }
 
 /// An app styled by `css` after unpadded, borderless block fields.
@@ -32,7 +34,7 @@ fn field(app: &mut App, tag: Tag) -> NodeId {
 
 /// Sends `event` hit tested against the laid-out document.
 fn send(app: &mut App, event: InputEvent) -> bool {
-	handle(app, ui_of, event, &crate::paint::hits)
+	handle(app, event, &crate::paint::hits)
 }
 
 fn select(anchor: usize, focus: usize) -> InputEvent {
@@ -41,7 +43,7 @@ fn select(anchor: usize, focus: usize) -> InputEvent {
 
 /// `(anchor, caret)` of field `node`.
 fn selection(app: &App, node: NodeId) -> (usize, usize) {
-	let input = &app.ui.node(node).input;
+	let input = app.ui.node(node).input.field();
 	(input.anchor, input.caret)
 }
 

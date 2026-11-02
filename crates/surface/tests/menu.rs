@@ -8,8 +8,8 @@ use stencil_surface::{
 	Output,
 	view::{MenuItem, MenuRow},
 };
-use stencil_ui::{HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, Ui};
-use support::{App, Pane, apc};
+use stencil_ui::{InputEvent, Modifiers, NodeId, Pointer, PointerButton, Ui};
+use support::{Pane, apc};
 
 fn menu(id: &str, props: Value) -> Value {
 	json!({"id": id, "k": "menu", "p": props})
@@ -83,7 +83,7 @@ impl Pane {
 
 	fn right_click(&mut self, el: NodeId) {
 		let r = self.app.ui.rect(el);
-		Ui::handle_input(&mut self.app, App::ui, InputEvent::PointerDown {
+		Ui::handle_input(&mut self.app, InputEvent::PointerDown {
 			x:       r.x + 4.0,
 			y:       r.y + r.h / 2.0,
 			button:  PointerButton::Secondary,

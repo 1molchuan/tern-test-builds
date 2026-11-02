@@ -639,12 +639,12 @@ fn build<A: HasUi>(
 			if let Some(Check::Box(on) | Check::Radio(on)) = check {
 				ui.set_attr(row, "aria-checked", if on { "true" } else { "false" });
 				if on {
-					super::decorative_icon(ui, Icon::Check, mark);
+					super::decorative_glyph(ui, |g| g.check, mark);
 				}
 			}
 		}
 		if item_row && leads && lead.is_none() {
-			let blank = super::decorative_icon(ui, Icon::Check, row);
+			let blank = super::decorative_glyph(ui, |g| g.check, row);
 			ui.add_class(blank, "mi-blank");
 		}
 		if let Some(lead) = lead {
@@ -686,7 +686,7 @@ fn build<A: HasUi>(
 				ui.set_attr(row, "aria-expanded", "false");
 				let arrow = ui.create(Tag::Span);
 				ui.add_class(arrow, "mi-arrow");
-				super::decorative_icon(ui, Icon::ChevR, arrow);
+				super::decorative_glyph(ui, |g| g.chev_r, arrow);
 				ui.append(row, arrow);
 				let pop = ui.create(Tag::Div);
 				ui.add_class(pop, "pop");
@@ -1041,7 +1041,7 @@ mod tests {
 	/// An app with a focused button (the menu's opener) and `menu` open.
 	fn open(menu: Menu<App>) -> (App, NodeId, MenuHandle) {
 		let mut app = App { ui: Ui::new(), log: Rc::default() };
-		crate::install(&mut app.ui, &crate::testing::GEIST);
+		crate::install(&mut app.ui, &[&crate::testing::GEIST]);
 		app.ui.set_viewport(800.0, 600.0, 1.0);
 		let body = app.ui.body();
 		let opener = app.ui.create(Tag::Button);
@@ -1061,7 +1061,7 @@ mod tests {
 			repeat: false,
 			physical: Default::default(),
 		};
-		Ui::handle_input(app, |app| &mut app.ui, event);
+		Ui::handle_input(app, event);
 	}
 
 	/// The focused element's text.
@@ -1073,7 +1073,7 @@ mod tests {
 	/// below it.
 	fn open_under(menu: Menu<App>, viewport: [f32; 2], x: f32, y: f32) -> (App, NodeId, NodeId) {
 		let mut app = App { ui: Ui::new(), log: Rc::default() };
-		crate::install(&mut app.ui, &crate::testing::GEIST);
+		crate::install(&mut app.ui, &[&crate::testing::GEIST]);
 		app.ui.set_viewport(viewport[0], viewport[1], 1.0);
 		let body = app.ui.body();
 		let anchor = app.ui.create(Tag::Button);
@@ -1256,7 +1256,7 @@ mod tests {
 						mods: Modifiers::default(),
 					}
 				};
-				Ui::handle_input(app, |app| &mut app.ui, event);
+				Ui::handle_input(app, event);
 			}
 		};
 		app.ui.update(10_000.0);
@@ -1289,7 +1289,7 @@ mod tests {
 	#[test]
 	fn a_press_on_a_surface_keeping_it_closes_the_menu_opened_from_there() {
 		let mut app = App { ui: Ui::new(), log: Rc::default() };
-		crate::install(&mut app.ui, &crate::testing::GEIST);
+		crate::install(&mut app.ui, &[&crate::testing::GEIST]);
 		app.ui.set_viewport(800.0, 600.0, 1.0);
 		// A canvas: focused when the menu opened, it keeps every press to
 		// itself and takes focus back.
@@ -1319,7 +1319,7 @@ mod tests {
 			pointer: Pointer::MOUSE,
 			mods:    Modifiers::default(),
 		};
-		Ui::handle_input(&mut app, |app| &mut app.ui, down);
+		Ui::handle_input(&mut app, down);
 		assert!(!handle.is_open(&app.ui));
 		assert_eq!(*app.log.borrow(), ["closed"]);
 		assert_eq!(app.ui.focused(), Some(canvas));
@@ -1329,7 +1329,7 @@ mod tests {
 	/// submenu: the menu's top-left and the submenu's offset from it.
 	fn zoomed(zoom: f32) -> ([f32; 2], [f32; 2]) {
 		let mut app = App { ui: Ui::new(), log: Rc::default() };
-		crate::install(&mut app.ui, &crate::testing::GEIST);
+		crate::install(&mut app.ui, &[&crate::testing::GEIST]);
 		app.ui
 			.add_sheet("zoom", &format!("body>.pop{{zoom:{zoom}}}"));
 		app.ui.set_viewport(1600.0, 1200.0, 1.0);

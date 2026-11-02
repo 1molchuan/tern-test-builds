@@ -306,7 +306,7 @@ mod tests {
 			repeat: false,
 			physical: Default::default(),
 		};
-		Ui::handle_input(doc, Page::ui, event);
+		Ui::handle_input(doc, event);
 		doc.ui.update(0.0);
 	}
 
@@ -337,7 +337,7 @@ mod tests {
 			InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods },
 			InputEvent::PointerUp { x, y, button, pointer, mods },
 		] {
-			Ui::handle_input(doc, Page::ui, event);
+			Ui::handle_input(doc, event);
 		}
 		doc.ui.update(0.0);
 	}

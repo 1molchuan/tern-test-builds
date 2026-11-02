@@ -1662,7 +1662,7 @@ impl Walk<'_> {
 		out: &mut Vec<(AkId, Node)>,
 	) {
 		let names = self.names;
-		let input = &n.input;
+		let input = n.input.field();
 		let masked = role == Role::PasswordInput;
 		let mut runs = std::mem::take(&mut self.cache.scratch.runs);
 		text::runs(self.doc, id, &mut runs);

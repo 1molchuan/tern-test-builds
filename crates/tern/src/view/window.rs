@@ -400,7 +400,7 @@ fn paste(app: &mut Tern, to: super::Paste, clipboard: &dyn stencil_window::Clipb
 	match to {
 		super::Paste::Text => {
 			if let Some(text) = text {
-				Ui::handle_input(app, |app| &mut app.ui, InputEvent::Paste(text));
+				Ui::handle_input(app, InputEvent::Paste(text));
 			} else if let Some(image) = clipboard.data().image {
 				// Rendered Markdown saves a pasted image beside its document.
 				super::file::paste_markdown_image(app, image);
@@ -1228,7 +1228,7 @@ mod tests {
 				repeat:   false,
 				physical: Physical { code, unshifted },
 			};
-			assert!(Ui::handle_input(&mut app, |app: &mut Tern| &mut app.ui, down), "⌃{c} consumed");
+			assert!(Ui::handle_input(&mut app, down), "⌃{c} consumed");
 		}
 		until(&mut app, "the control bytes", |t| {
 			t.screen().scrollback_text().contains("^A^E^K^U^W^B")

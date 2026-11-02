@@ -48,8 +48,8 @@
 //! and the end.
 
 use super::{
-	Event, EventKind, ScrollPhase, SwipeDirection, SwipeKind, UiOf, dispatch::dispatch,
-	scroll::Wheel, snap,
+	Event, EventKind, ScrollPhase, SwipeDirection, SwipeKind, dispatch::dispatch, scroll::Wheel,
+	snap,
 };
 use crate::{Document, NodeId};
 
@@ -174,13 +174,13 @@ fn route(doc: &Document, target: NodeId, claimant: NodeId) -> Option<NodeId> {
 }
 
 /// Dispatches `swipe` along [`route`]; whether a handler ran.
-fn deliver<A: 'static>(app: &mut A, ui_of: UiOf<A>, claimant: NodeId, mut swipe: Event) -> bool {
-	let Some(target) = route(ui_of(app), swipe.target, claimant) else {
+fn deliver<A: HasUi>(app: &mut A, claimant: NodeId, mut swipe: Event) -> bool {
+	let Some(target) = route(app.ui(), swipe.target, claimant) else {
 		return false;
 	};
 	swipe.target = target;
 	swipe.current = target;
-	dispatch(app, ui_of, &mut swipe)
+	dispatch(app, &mut swipe)
 }
 
 /// How far `travel` (delta convention) went in `direction`, as progress.
@@ -222,7 +222,7 @@ fn lift(direction: SwipeDirection, now: f32, last: f32) -> ScrollPhase {
 	} else {
 		last
 	};
-	if commits(now, along) {
+	if commits(s, now, along) {
 		ScrollPhase::Ended
 	} else {
 		ScrollPhase::Canceled
@@ -241,13 +241,13 @@ fn coast(doc: &mut Document) {
 /// Ends two-finger swipe state `state` with `Canceled` at `pos` when it is a
 /// claimed swipe (the gesture will not end it: a new one began, a mouse
 /// wheel turned, the window lost focus); whether a handler ran.
-fn cancel_scroll<A: 'static>(app: &mut A, ui_of: UiOf<A>, state: Track, pos: [f32; 2]) -> bool {
+fn cancel_scroll<A: HasUi>(app: &mut A, state: Track, pos: [f32; 2]) -> bool {
 	let Track::Claimed { target, claimant, direction, travel, .. } = state else {
 		return false;
 	};
 	let now = progress(direction, travel);
 	let end = event(SwipeKind::Scroll, target, pos, direction, ScrollPhase::Canceled, now);
-	deliver(app, ui_of, claimant, end)
+	deliver(app, claimant, end)
 }
 
 /// Whether two fingers scroll on the trackpad after `wheel`, given whether
@@ -268,8 +268,8 @@ const fn scrolling(was: bool, wheel: &Wheel) -> bool {
 /// fingers and a palm or resting finger beside them, never a swipe: touches
 /// still being judged are dropped ([`Fingers::Scrolled`]) and a swipe they
 /// claimed ends `Canceled`. Returns whether a handler ran.
-pub(super) fn two_fingers<A: 'static>(app: &mut A, ui_of: UiOf<A>, wheel: &Wheel) -> bool {
-	let doc: &mut Document = ui_of(app);
+pub(super) fn two_fingers<A: HasUi>(app: &mut A, wheel: &Wheel) -> bool {
+	let doc: &mut Document = app.ui();
 	doc.input.two_fingers = scrolling(doc.input.two_fingers, wheel);
 	if !doc.input.two_fingers {
 		return false;
@@ -278,7 +278,7 @@ pub(super) fn two_fingers<A: 'static>(app: &mut A, ui_of: UiOf<A>, wheel: &Wheel
 	match state {
 		Fingers::Watching { .. } | Fingers::Claimed { .. } => {
 			doc.input.fingers = Fingers::Scrolled;
-			cancel_fingers(app, ui_of, state, wheel.pos)
+			cancel_fingers(app, state, wheel.pos)
 		},
 		Fingers::Idle | Fingers::Scrolled | Fingers::Ended => false,
 	}
@@ -295,7 +295,7 @@ pub(super) fn track<A: 'static>(app: &mut A, ui_of: UiOf<A>, wheel: &Wheel) -> b
 	let mouse = wheel.phase == ScrollPhase::None && wheel.momentum == ScrollPhase::None;
 	if mouse || !wheel.precise {
 		let state = std::mem::replace(&mut doc.input.swipe, Track::Idle);
-		cancel_scroll(app, ui_of, state, wheel.pos);
+		cancel_scroll(app, state, wheel.pos);
 		return false;
 	}
 	if wheel.phase == ScrollPhase::Began {
@@ -303,7 +303,7 @@ pub(super) fn track<A: 'static>(app: &mut A, ui_of: UiOf<A>, wheel: &Wheel) -> b
 			travel: [0.0; 2],
 			taken:  false,
 		});
-		cancel_scroll(app, ui_of, state, wheel.pos);
+		cancel_scroll(app, state, wheel.pos);
 		return false;
 	}
 	match doc.input.swipe {
@@ -319,9 +319,9 @@ pub(super) fn track<A: 'static>(app: &mut A, ui_of: UiOf<A>, wheel: &Wheel) -> b
 			let dx = wheel.delta[0];
 			let travel = travel + dx;
 			let last = if dx == 0.0 { last } else { dx };
-			let now = progress(direction, travel);
+			let now = progress(s, direction, travel);
 			let phase = match wheel.phase {
-				ScrollPhase::Ended => lift(direction, now, last),
+				ScrollPhase::Ended => lift(s, direction, now, last),
 				ScrollPhase::Canceled => ScrollPhase::Canceled,
 				_ => ScrollPhase::Changed,
 			};
@@ -331,19 +331,19 @@ pub(super) fn track<A: 'static>(app: &mut A, ui_of: UiOf<A>, wheel: &Wheel) -> b
 				coast(doc);
 			}
 			let step = event(SwipeKind::Scroll, target, wheel.pos, direction, phase, now);
-			deliver(app, ui_of, claimant, step);
+			deliver(app, claimant, step);
 			true
 		},
 		Track::Claimed { target, claimant, direction, travel, last } => {
 			// Momentum, the fingers' end never seen: they lifted.
-			let now = progress(direction, travel);
+			let now = progress(s, direction, travel);
 			coast(doc);
 			if matches!(wheel.momentum, ScrollPhase::Ended | ScrollPhase::Canceled) {
 				doc.input.swipe = Track::Idle;
 			}
-			let phase = lift(direction, now, last);
+			let phase = lift(s, direction, now, last);
 			let end = event(SwipeKind::Scroll, target, wheel.pos, direction, phase, now);
-			deliver(app, ui_of, claimant, end);
+			deliver(app, claimant, end);
 			true
 		},
 		Track::Coasting => {
@@ -362,21 +362,21 @@ pub(super) fn track<A: 'static>(app: &mut A, ui_of: UiOf<A>, wheel: &Wheel) -> b
 
 /// Ends three-finger swipe state `state` with `Canceled` at `pos` when it is
 /// a claimed swipe; whether a handler ran.
-fn cancel_fingers<A: 'static>(app: &mut A, ui_of: UiOf<A>, state: Fingers, pos: [f32; 2]) -> bool {
+fn cancel_fingers<A: HasUi>(app: &mut A, state: Fingers, pos: [f32; 2]) -> bool {
 	let Fingers::Claimed { target, claimant, direction, travel, .. } = state else {
 		return false;
 	};
 	let progress = (travel / SWIPE_DISTANCE).clamp(0.0, 1.0);
 	let end = event(SwipeKind::Fingers, target, pos, direction, ScrollPhase::Canceled, progress);
-	deliver(app, ui_of, claimant, end)
+	deliver(app, claimant, end)
 }
 
 /// The window lost key focus: the gestures under way may end elsewhere, so
 /// a claimed swipe of either kind ends `Canceled` now (a two-finger one's
 /// momentum is swallowed, as after any end), and two fingers no longer
 /// count as scrolling. Returns whether a handler ran.
-pub(super) fn blurred<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
-	let doc: &mut Document = ui_of(app);
+pub(super) fn blurred<A: HasUi>(app: &mut A) -> bool {
+	let doc: &mut Document = app.ui();
 	doc.input.two_fingers = false;
 	let pos = doc.input.pointer.unwrap_or_default();
 	let scroll = doc.input.swipe;
@@ -387,8 +387,8 @@ pub(super) fn blurred<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
 	if matches!(fingers, Fingers::Claimed { .. }) {
 		doc.input.fingers = Fingers::Idle;
 	}
-	let ran = cancel_scroll(app, ui_of, scroll, pos);
-	cancel_fingers(app, ui_of, fingers, pos) || ran
+	let ran = cancel_scroll(app, scroll, pos);
+	cancel_fingers(app, fingers, pos) || ran
 }
 
 /// A `Wheel` handler prevented the event: the gesture stays with the app.
@@ -402,14 +402,8 @@ pub(super) const fn refuse(doc: &mut Document) {
 /// untaken: once the gesture traveled [`SWIPE_DECIDE`], offers a mostly
 /// horizontal one whose horizontal delta nothing took as a `Swipe` `Began`
 /// at `target`, claimed when prevented. Returns whether a handler ran.
-pub(super) fn offer<A: 'static>(
-	app: &mut A,
-	ui_of: UiOf<A>,
-	target: NodeId,
-	wheel: &Wheel,
-	rest: [f32; 2],
-) -> bool {
-	let doc: &mut Document = ui_of(app);
+pub(super) fn offer<A: HasUi>(app: &mut A, target: NodeId, wheel: &Wheel, rest: [f32; 2]) -> bool {
+	let doc: &mut Document = app.ui();
 	let Track::Watching { travel, taken } = doc.input.swipe else {
 		return false;
 	};
@@ -433,10 +427,10 @@ pub(super) fn offer<A: 'static>(
 		SwipeDirection::Left
 	};
 	let mut began = event(SwipeKind::Scroll, target, wheel.pos, direction, ScrollPhase::Began, 0.0);
-	let ran = dispatch(app, ui_of, &mut began);
+	let ran = dispatch(app, &mut began);
 	if began.is_prevented() {
 		let claimant = began.prevented_by.unwrap_or(target);
-		ui_of(app).input.swipe =
+		app.ui().input.swipe =
 			Track::Claimed { target, claimant, direction, travel: travel[0], last: wheel.delta[0] };
 	}
 	ran
@@ -447,14 +441,13 @@ pub(super) fn offer<A: 'static>(
 /// three-finger swipe, which it repeats; ignored while two fingers scroll
 /// or with [`HostConfig::finger_swipes`](crate::HostConfig::finger_swipes)
 /// off).
-pub(super) fn discrete<A: 'static>(
+pub(super) fn discrete<A: HasUi>(
 	app: &mut A,
-	ui_of: UiOf<A>,
 	hit: Option<NodeId>,
 	pos: [f32; 2],
 	direction: SwipeDirection,
 ) -> bool {
-	let doc: &mut Document = ui_of(app);
+	let doc: &mut Document = app.ui();
 	if matches!(doc.input.fingers, Fingers::Ended) {
 		doc.input.fingers = Fingers::Idle;
 		return true;
@@ -467,7 +460,7 @@ pub(super) fn discrete<A: 'static>(
 	}
 	let target = hit.unwrap_or_else(|| doc.root());
 	let mut end = event(SwipeKind::Fingers, target, pos, direction, ScrollPhase::Ended, 1.0);
-	dispatch(app, ui_of, &mut end)
+	dispatch(app, &mut end)
 }
 
 /// The way three fingers that traveled `[x, y]` (finger convention) swipe:
@@ -489,15 +482,14 @@ const fn lean([x, y]: [f32; 2]) -> Option<SwipeDirection> {
 /// travel in points, positive right / down) at `pos` over `hit`: judged,
 /// offered, then followed as a swipe (see the module docs). Returns whether
 /// a handler ran.
-pub(super) fn fingers<A: 'static>(
+pub(super) fn fingers<A: HasUi>(
 	app: &mut A,
-	ui_of: UiOf<A>,
 	hit: Option<NodeId>,
 	pos: [f32; 2],
 	delta: [f32; 2],
 	phase: ScrollPhase,
 ) -> bool {
-	let doc: &mut Document = ui_of(app);
+	let doc: &mut Document = app.ui();
 	let state = doc.input.fingers;
 	let swipe = |target, direction, phase, progress| {
 		event(SwipeKind::Fingers, target, pos, direction, phase, progress)
@@ -511,7 +503,7 @@ pub(super) fn fingers<A: 'static>(
 				Fingers::Watching { travel: [0.0; 2] }
 			};
 			// Fingers landing again cancel a swipe that never saw its end.
-			cancel_fingers(app, ui_of, state, pos)
+			cancel_fingers(app, state, pos)
 		},
 		(ScrollPhase::Changed, Fingers::Watching { travel }) => {
 			if !doc.host.finger_swipes {
@@ -519,17 +511,17 @@ pub(super) fn fingers<A: 'static>(
 				return false;
 			}
 			let travel = [travel[0] + delta[0], travel[1] + delta[1]];
-			if travel[0].hypot(travel[1]) < FINGERS_DECIDE {
+			if travel[0].hypot(travel[1]) < s.fingers_decide {
 				doc.input.fingers = Fingers::Watching { travel };
 				return false;
 			}
 			doc.input.fingers = Fingers::Idle;
-			let Some(direction) = lean(travel) else {
+			let Some(direction) = lean(s, travel) else {
 				return false;
 			};
 			let target = hit.unwrap_or_else(|| doc.root());
 			let mut began = swipe(target, direction, ScrollPhase::Began, 0.0);
-			let ran = dispatch(app, ui_of, &mut began);
+			let ran = dispatch(app, &mut began);
 			if !began.is_prevented() {
 				return ran;
 			}
@@ -560,7 +552,7 @@ pub(super) fn fingers<A: 'static>(
 			} else {
 				ScrollPhase::Canceled
 			};
-			deliver(app, ui_of, claimant, swipe(target, direction, end, progress))
+			deliver(app, claimant, swipe(target, direction, end, progress))
 		},
 		(ScrollPhase::Ended | ScrollPhase::Canceled, _) => {
 			doc.input.fingers = Fingers::Idle;

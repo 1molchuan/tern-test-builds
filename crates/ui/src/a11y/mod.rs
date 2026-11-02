@@ -135,7 +135,8 @@ use slotmap::{Key, KeyData};
 use smallvec::SmallVec;
 
 use crate::{
-	AccessibleText, Atom, ComputedStyle, Document, EventKind, NodeId, Nodes, Ui, css::Property,
+	AccessibleText, Atom, ComputedStyle, Document, EventKind, HasUi, NodeId, Nodes, Ui,
+	css::Property,
 };
 
 /// Text an element paints itself (a terminal grid, a canvas), for assistive
@@ -729,17 +730,13 @@ fn within(nodes: &Nodes, outside: &mut FxHashSet<NodeId>, id: NodeId, focus: Nod
 	false
 }
 
-impl<A: 'static> Ui<A> {
+impl<A: HasUi> Ui<A> {
 	/// Performs an assistive technology's action request on its target
 	/// element (see the [module docs](self)) and delivers the events it
 	/// raised, like [`Ui::handle_input`]. Returns whether it was performed:
 	/// `false` for unknown targets, actions the target does not support and
 	/// disabled controls.
-	pub fn accessibility_action(
-		app: &mut A,
-		ui_of: fn(&mut A) -> &mut Self,
-		request: &ActionRequest,
-	) -> bool {
-		crate::input::perform_action(app, ui_of, request)
+	pub fn accessibility_action(app: &mut A, request: &ActionRequest) -> bool {
+		crate::input::perform_action(app, request)
 	}
 }

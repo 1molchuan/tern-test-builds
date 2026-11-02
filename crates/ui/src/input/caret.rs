@@ -101,7 +101,7 @@ impl Document {
 		}
 		self.input.caret_animation = animation;
 		if let Some(node) = super::focus::focused_field(self) {
-			self.node_mut(node).input.caret_epoch = self.now;
+			self.node_mut(node).input.field_mut().caret_epoch = self.now;
 			self.mark_repaint(node);
 		}
 	}
@@ -110,12 +110,13 @@ impl Document {
 fn visible(doc: &Document, node: NodeId) -> bool {
 	let input = &doc.input;
 	let n = doc.node(node);
+	let field = n.input.field();
 	input.focused == Some(node)
 		&& !input.window_blurred
 		&& !input.caret_hidden
 		// The host's text interaction draws the caret of a field it edits.
 		&& !doc.host_interacts(node)
-		&& (n.input.caret == n.input.anchor || n.input.preedit.is_some())
+		&& (field.caret == field.anchor || field.preedit.is_some())
 		&& super::caret_color(&n.style.computed).0[3] > 0.0
 }
 
@@ -140,7 +141,7 @@ fn sample(doc: &Document, node: NodeId) -> Sample {
 	} else {
 		doc.input.caret_animation
 	};
-	animation.sample((doc.now - doc.node(node).input.caret_epoch).max(0.0))
+	animation.sample((doc.now - doc.node(node).input.field().caret_epoch).max(0.0))
 }
 
 /// Whether newly resolved CSS caret timing needs frames between timer
@@ -164,7 +165,7 @@ pub fn caret_due(doc: &Document) -> Option<f64> {
 	let node = super::focus::focused_field(doc)?;
 	sample(doc, node)
 		.next
-		.map(|next| doc.node(node).input.caret_epoch + next)
+		.map(|next| doc.node(node).input.field().caret_epoch + next)
 }
 
 /// Invalidates changed caret opacity and requests refresh-rate frames only

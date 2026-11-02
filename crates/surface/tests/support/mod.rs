@@ -307,7 +307,7 @@ impl Pane {
 	/// Presses the primary button at `(x, y)` as press number `clicks` of a
 	/// multi-click.
 	pub fn press(&mut self, (x, y): (f32, f32), clicks: u32) {
-		Ui::handle_input(&mut self.app, App::ui, InputEvent::PointerDown {
+		Ui::handle_input(&mut self.app, InputEvent::PointerDown {
 			x,
 			y,
 			button: PointerButton::Primary,
@@ -319,7 +319,7 @@ impl Pane {
 
 	/// Moves the pointer to `(x, y)`.
 	pub fn move_to(&mut self, (x, y): (f32, f32)) {
-		Ui::handle_input(&mut self.app, App::ui, InputEvent::PointerMove {
+		Ui::handle_input(&mut self.app, InputEvent::PointerMove {
 			x,
 			y,
 			pointer: Pointer::default(),
@@ -329,7 +329,7 @@ impl Pane {
 
 	/// Releases the primary button at `(x, y)`.
 	pub fn release(&mut self, (x, y): (f32, f32)) {
-		Ui::handle_input(&mut self.app, App::ui, InputEvent::PointerUp {
+		Ui::handle_input(&mut self.app, InputEvent::PointerUp {
 			x,
 			y,
 			button: PointerButton::Primary,
@@ -347,7 +347,7 @@ impl Pane {
 		let r = self.app.ui.rect(el);
 		let (x, y) = (r.x + 4.0, r.y + r.h / 2.0);
 		let pointer = Pointer::default();
-		Ui::handle_input(&mut self.app, App::ui, InputEvent::PointerDown {
+		Ui::handle_input(&mut self.app, InputEvent::PointerDown {
 			x,
 			y,
 			button: PointerButton::Primary,
@@ -355,7 +355,7 @@ impl Pane {
 			pointer,
 			mods,
 		});
-		Ui::handle_input(&mut self.app, App::ui, InputEvent::PointerUp {
+		Ui::handle_input(&mut self.app, InputEvent::PointerUp {
 			x,
 			y,
 			button: PointerButton::Primary,

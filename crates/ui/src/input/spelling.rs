@@ -135,8 +135,11 @@ fn request(doc: &mut Document, node: NodeId) {
 	if !active(doc, node) {
 		return;
 	}
-	let input = &mut doc.node_mut(node).input;
-	input.spelling.get_or_insert_default();
+	doc.node_mut(node)
+		.input
+		.field_mut()
+		.spelling
+		.get_or_insert_default();
 	let queued = &mut doc.input.spelling.queued;
 	if !queued.contains(&node) {
 		queued.push(node);
@@ -155,7 +158,7 @@ pub(super) fn edited(
 	text: &str,
 	typing: bool,
 ) {
-	let input = &mut doc.node_mut(node).input;
+	let input = doc.node_mut(node).input.field_mut();
 	if let Some(state) = input.spelling.as_deref_mut() {
 		let removed = to - from;
 		let inserted = text.len();
@@ -186,7 +189,7 @@ pub(super) fn edited(
 /// before or has focus.
 pub(super) fn replaced(doc: &mut Document, node: NodeId) {
 	let focused = doc.input.focused == Some(node);
-	let input = &mut doc.node_mut(node).input;
+	let input = doc.node_mut(node).input.field_mut();
 	let checked = match input.spelling.as_deref_mut() {
 		Some(state) => {
 			state.ranges.clear();
@@ -203,7 +206,7 @@ pub(super) fn replaced(doc: &mut Document, node: NodeId) {
 /// The caret of field `node` is about to move to `caret` (`anchor`) without
 /// a value change: typing ends once it leaves the word it was in.
 pub(super) fn caret_moving(doc: &mut Document, node: NodeId, caret: usize, anchor: usize) {
-	let Some(state) = doc.node(node).input.spelling.as_deref() else {
+	let Some(state) = doc.node(node).input.field().spelling.as_deref() else {
 		return;
 	};
 	let Some(word) = &state.typing else {
@@ -213,7 +216,7 @@ pub(super) fn caret_moving(doc: &mut Document, node: NodeId, caret: usize, ancho
 		return;
 	}
 	let marks = !state.ranges.is_empty();
-	if let Some(state) = doc.node_mut(node).input.spelling.as_deref_mut() {
+	if let Some(state) = doc.node_mut(node).input.field_mut().spelling.as_deref_mut() {
 		state.typing = None;
 	}
 	if marks {
@@ -228,7 +231,7 @@ pub(super) fn focused(doc: &mut Document, node: NodeId) {
 
 /// Field `node` lost focus: the word being typed is done.
 pub(super) fn blurred(doc: &mut Document, node: NodeId) {
-	if let Some(state) = doc.node_mut(node).input.spelling.as_deref_mut() {
+	if let Some(state) = doc.node_mut(node).input.field_mut().spelling.as_deref_mut() {
 		state.typing = None;
 	}
 }
@@ -237,7 +240,7 @@ pub(super) fn blurred(doc: &mut Document, node: NodeId) {
 /// offsets): none while spell checking is off for it, and not the word
 /// under the caret while it is being typed or composed.
 pub(crate) fn shown(doc: &Document, node: NodeId) -> Vec<Range<usize>> {
-	let input = &doc.node(node).input;
+	let input = doc.node(node).input.field();
 	// Without marks there is nothing to show, checked or not.
 	let Some(state) = input.spelling.as_deref().filter(|s| !s.ranges.is_empty()) else {
 		return Vec::new();
@@ -336,12 +339,15 @@ impl Document {
 		let checked: Vec<NodeId> = self
 			.nodes
 			.iter()
-			.filter(|(_, n)| n.input.spelling.is_some())
+			.filter(|(_, n)| n.input.field().spelling.is_some())
 			.map(|(id, _)| id)
 			.collect();
 		for node in checked {
-			if !on && let Some(state) = self.node_mut(node).input.spelling.as_deref_mut() {
-				state.ranges.clear();
+			if !on {
+				let field = self.node_mut(node).input.field_mut();
+				if let Some(state) = field.spelling.as_deref_mut() {
+					state.ranges.clear();
+				}
 			}
 			self.mark_paint(node);
 			request(self, node);
@@ -364,7 +370,7 @@ impl Document {
 			.into_iter()
 			.filter(|&node| field::is_field(self, node) && active(self, node))
 			.map(|node| {
-				let input = &self.node(node).input;
+				let input = self.node(node).input.field();
 				SpellRequest {
 					field:      node,
 					text:       input.value.clone(),
@@ -388,7 +394,7 @@ impl Document {
 		if !field::is_field(self, field) || !active(self, field) {
 			return false;
 		}
-		let input = &mut self.node_mut(field).input;
+		let input = self.node_mut(field).input.field_mut();
 		if input.generation != generation {
 			return false;
 		}
@@ -435,7 +441,7 @@ impl Document {
 		if !field::is_field(self, field) {
 			return Vec::new();
 		}
-		let value = &self.node(field).input.value;
+		let value = &self.node(field).input.field().value;
 		shown(self, field)
 			.into_iter()
 			.map(|range| Misspelling { word: value[range.clone()].to_owned(), range })
@@ -464,7 +470,7 @@ impl Document {
 		if !field::is_field(self, field) {
 			return Vec::new();
 		}
-		let value = &self.node(field).input.value;
+		let value = &self.node(field).input.field().value;
 		if value.get(misspelling.range.clone()) != Some(misspelling.word.as_str()) {
 			return Vec::new();
 		}
@@ -479,7 +485,7 @@ impl Document {
 		if !field::is_field(self, field) {
 			return false;
 		}
-		let input = &self.node(field).input;
+		let input = self.node(field).input.field();
 		let value = &input.value;
 		if input.preedit.is_some()
 			|| range.start > range.end
@@ -514,8 +520,9 @@ impl Document {
 	/// Drops the marks of `word` in every field, then re-checks them.
 	fn forget_misspelling(&mut self, word: &str) {
 		for (_, n) in self.nodes.iter_mut() {
-			let input = &mut n.input;
-			if let Some(state) = input.spelling.as_deref_mut() {
+			if let Some(input) = n.input.field.as_deref_mut()
+				&& let Some(state) = input.spelling.as_deref_mut()
+			{
 				let value = &input.value;
 				state.ranges.retain(|r| &value[r.clone()] != word);
 			}
@@ -571,12 +578,14 @@ mod tests {
 		inputs: usize,
 	}
 
-	fn ui_of(app: &mut App) -> &mut Ui<App> {
-		&mut app.ui
+	impl crate::HasUi for App {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
 	}
 
 	fn send(app: &mut App, event: InputEvent) {
-		handle(app, ui_of, event, &|_: &Document, _: f32, _: f32| Hits::default());
+		handle(app, event, &|_: &Document, _: f32, _: f32| Hits::default());
 	}
 
 	fn command(app: &mut App, command: EditCommand) {
@@ -731,7 +740,7 @@ mod tests {
 			app.ui
 				.replace_misspelling(input, misspelling.range, "hello")
 		);
-		Ui::dispatch_pending(&mut app, ui_of);
+		Ui::dispatch_pending(&mut app);
 		assert_eq!(app.inputs, 1);
 		assert_eq!(app.ui.input_value(input), "hello world");
 		assert!(shown(&app, input).is_empty());

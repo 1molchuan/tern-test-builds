@@ -21,8 +21,10 @@ struct App {
 	log: Vec<String>,
 }
 
-fn ui_of(app: &mut App) -> &mut Ui<App> {
-	&mut app.ui
+impl crate::HasUi for App {
+	fn ui(&mut self) -> &mut Ui<Self> {
+		&mut self.ui
+	}
 }
 
 fn app() -> App {
@@ -69,7 +71,7 @@ fn request(target: NodeId, action: Action, data: Option<ActionData>) -> ActionRe
 
 fn act(app: &mut App, target: NodeId, action: Action, data: Option<ActionData>) -> bool {
 	app.ui.update(0.0);
-	Ui::accessibility_action(app, ui_of, &request(target, action, data))
+	Ui::accessibility_action(app, &request(target, action, data))
 }
 
 /// Ignores a consumer tree's change notifications.
@@ -586,10 +588,10 @@ fn changes_away_from_the_focus_may_wait() {
 		mods:     Modifiers::default(),
 	};
 	// The first tick also moves hover onto the scroller.
-	Ui::handle_input(&mut app, ui_of, wheel.clone());
+	Ui::handle_input(&mut app, wheel.clone());
 	app.ui.update(0.0);
 	app.ui.accessibility_update(Some("T"), false);
-	Ui::handle_input(&mut app, ui_of, wheel);
+	Ui::handle_input(&mut app, wheel);
 	assert_eq!(pending(&mut app, "T"), Pending::None, "scrolling under the wheel");
 	assert!(app.ui.wake.is_some_and(|at| at <= 100.0), "a frame when the scroll pauses");
 	app.ui.update(150.0);

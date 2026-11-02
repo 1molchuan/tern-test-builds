@@ -11,7 +11,9 @@ use crate::{Ui, anim::AnimId, gfx};
 
 /// Access to an app's [`Ui`] from the app itself, so library components can
 /// attach behavior (a nav group toggling `collapsed`, a toast removing itself)
-/// without knowing the app type.
+/// without knowing the app type, and input entry points
+/// ([`Ui::handle_input`], [`Ui::dispatch_pending`]) reach the UI between the
+/// handlers they run.
 pub trait HasUi: Sized + 'static {
 	/// The app's UI.
 	fn ui(&mut self) -> &mut Ui<Self>;

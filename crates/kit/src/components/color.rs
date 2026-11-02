@@ -6,7 +6,8 @@
 use std::{marker::PhantomData, rc::Rc};
 
 use stencil_ui::{
-	Component, Event, EventKind, Handle, HasUi, Key, NodeId, Props, Tag, Ui, css::Property as P,
+	Component, Document, Event, EventKind, Handle, HasUi, Key, NodeId, Props, Tag, Ui,
+	css::Property as P,
 };
 
 use crate::Theme;

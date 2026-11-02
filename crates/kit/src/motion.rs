@@ -18,8 +18,10 @@
 //! });
 //! ```
 
+use std::{collections::HashMap, hash::Hash};
+
 use stencil_ui::{
-	NodeId, Ui,
+	HasUi, NodeId, Ui,
 	anim::{AnimId, Fill, KeyframeSpec, Timing},
 	css::{Property, TimingFunction},
 	gfx::Rect,

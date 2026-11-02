@@ -279,7 +279,7 @@ fn a_zoom_over_an_inline_model_never_scrolls_the_page() {
 	let mut t = 0.0;
 	let mut wheel = |app: &mut App, dy: f32, precise: bool, phase, momentum, mods| {
 		t += 16.0;
-		Ui::handle_input(app, |app| &mut app.ui, InputEvent::Wheel {
+		Ui::handle_input(app, InputEvent::Wheel {
 			x,
 			y,
 			dx: 0.0,

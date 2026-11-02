@@ -5,8 +5,7 @@
 
 use std::rc::Rc;
 
-use super::UiOf;
-use crate::{Document, NodeId, Ui};
+use crate::{Document, HasUi, NodeId, Ui};
 
 /// What a popup's owner runs when the popup is dismissed.
 type OnDismiss<A> = Rc<dyn Fn(&mut A)>;
@@ -84,19 +83,18 @@ fn holds<A: 'static>(doc: &Document, popup: &Popup<A>, target: NodeId) -> bool {
 /// document) falls outside of; `target` is only asked for while a popup is
 /// open. Returns whether a popup's `on_dismiss` ran, which may have changed
 /// the DOM.
-pub(super) fn outside<A: 'static>(
+pub(super) fn outside<A: HasUi>(
 	app: &mut A,
-	ui_of: UiOf<A>,
 	target: impl FnOnce(&mut A) -> Option<NodeId>,
 ) -> bool {
-	let ui = ui_of(app);
+	let ui = app.ui();
 	let doc = &ui.doc;
 	ui.popups.0.retain(|p| doc.contains(p.root));
 	if ui.popups.0.is_empty() {
 		return false;
 	}
 	let target = target(app);
-	let ui = ui_of(app);
+	let ui = app.ui();
 	let doc = &ui.doc;
 	let keep = target
 		.and_then(|t| ui.popups.0.iter().rposition(|p| holds(doc, p, t)))
@@ -105,7 +103,7 @@ pub(super) fn outside<A: 'static>(
 	let mut ran = false;
 	for popup in doomed.into_iter().rev() {
 		// A handler above may have taken this one down with its own.
-		if ui_of(app).contains(popup.root) {
+		if app.ui().contains(popup.root) {
 			(popup.on_dismiss)(app);
 			ran = true;
 		}

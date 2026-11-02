@@ -2374,11 +2374,7 @@ pub fn paste(app: &mut Tern, id: u64, text: &str) -> bool {
 		.sqlite(id)
 		.is_some_and(|v| v.cell.mode == Mode::Binary && v.cell.hex.focused(&app.ui));
 	if focused {
-		stencil_ui::Ui::handle_input(
-			app,
-			|app| &mut app.ui,
-			stencil_ui::InputEvent::Paste(text.to_owned()),
-		);
+		stencil_ui::Ui::handle_input(app, stencil_ui::InputEvent::Paste(text.to_owned()));
 	}
 	focused
 }

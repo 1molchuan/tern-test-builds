@@ -133,7 +133,7 @@ impl App {
 
 	/// Sends `event` through the window's input path.
 	pub fn send(&mut self, event: InputEvent) {
-		Ui::handle_input(self, |a| &mut a.ui, event);
+		Ui::handle_input(self, event);
 	}
 
 	/// Types `text`.

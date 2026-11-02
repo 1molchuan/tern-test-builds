@@ -21,11 +21,11 @@ use accesskit::Role;
 use stencil_textbuf::segment;
 
 use super::{
-	BeforeInput, UiOf, edit, field, focus,
+	BeforeInput, edit, field, focus,
 	glyphs::{self, LineGeom},
 };
 use crate::{
-	Atom, Document, NodeId, Tag,
+	Atom, Document, HasUi, NodeId, Tag,
 	css::{Keyword, Property},
 	gfx, paint,
 };
@@ -174,7 +174,7 @@ impl Document {
 			return Vec::new();
 		};
 		let n = self.node(node);
-		let value = n.input.value.as_str();
+		let value = n.input.field().value.as_str();
 		let origin = n
 			.layout
 			.inline
@@ -221,21 +221,16 @@ impl Document {
 /// boundaries), or of the text the app keeps for the focused input
 /// ([`HostText`]), which hears of it as [`BeforeInput::Select`]. Returns
 /// whether an input took it.
-pub(super) fn select<A: 'static>(
-	app: &mut A,
-	ui_of: UiOf<A>,
-	anchor: usize,
-	focus_at: usize,
-) -> bool {
-	let doc: &mut Document = ui_of(app);
+pub(super) fn select<A: HasUi>(app: &mut A, anchor: usize, focus_at: usize) -> bool {
+	let doc: &mut Document = app.ui();
 	if let Some(node) = doc.focused().filter(|&n| doc.host_text(n).is_some()) {
-		edit::deliver(app, ui_of, node, BeforeInput::Select { anchor, focus: focus_at });
+		edit::deliver(app, node, BeforeInput::Select { anchor, focus: focus_at });
 		return true;
 	}
 	let Some(node) = focus::focused_field(doc) else {
 		return false;
 	};
-	let value = doc.node(node).input.value.as_str();
+	let value = doc.node(node).input.field().value.as_str();
 	let floor = |at: usize| segment::floor_char(value, at.min(value.len()));
 	let (anchor, caret) = (floor(anchor), floor(focus_at));
 	field::select(doc, node, caret, anchor);
@@ -263,16 +258,15 @@ pub(super) fn offset_at(lines: &[FieldLine], pos: [f32; 2]) -> Option<usize> {
 /// keeps for input `node` ([`HostText`]): the app hears of it as
 /// [`BeforeInput::Select`]. Returns the word's byte range; `None` (nothing
 /// delivered) without host text or its lines.
-pub(super) fn select_word<A: 'static>(
+pub(super) fn select_word<A: HasUi>(
 	app: &mut A,
-	ui_of: UiOf<A>,
 	node: NodeId,
 	pos: [f32; 2],
 ) -> Option<(usize, usize)> {
-	let text = ui_of(app).host_text(node)?;
+	let text = app.ui().host_text(node)?;
 	let at = offset_at(&text.lines, pos)?;
 	let (anchor, focus) = segment::word_at(text.text.as_str(), at);
-	edit::deliver(app, ui_of, node, BeforeInput::Select { anchor, focus });
+	edit::deliver(app, node, BeforeInput::Select { anchor, focus });
 	Some((anchor, focus))
 }
 
@@ -280,14 +274,13 @@ pub(super) fn select_word<A: 'static>(
 /// host text moved to `pos`: the selection grows by words to the one
 /// there, keeping `origin`, and the app hears of each change as
 /// [`BeforeInput::Select`].
-pub(super) fn drag_words<A: 'static>(
+pub(super) fn drag_words<A: HasUi>(
 	app: &mut A,
-	ui_of: UiOf<A>,
 	node: NodeId,
 	origin: (usize, usize),
 	pos: [f32; 2],
 ) {
-	let doc: &mut Document = ui_of(app);
+	let doc: &mut Document = app.ui();
 	if doc.input.focused != Some(node) {
 		return;
 	}
@@ -304,7 +297,7 @@ pub(super) fn drag_words<A: 'static>(
 		(origin.0, b.max(origin.1))
 	};
 	if text.selection != (anchor, focus) {
-		edit::deliver(app, ui_of, node, BeforeInput::Select { anchor, focus });
+		edit::deliver(app, node, BeforeInput::Select { anchor, focus });
 	}
 }
 

@@ -697,7 +697,7 @@ impl<'a> FieldAtoms<'a> {
 		if !n.tag().is_some_and(Tag::is_text_field) || n.style.highlights.is_empty() {
 			return None;
 		}
-		let atoms = doc.input_atoms(root);
+		let atoms = doc.field_highlights(root);
 		let looks: SmallVec<[(Option<gfx::Paint>, Rgba); 2]> = atoms
 			.iter()
 			.map(|atom| {
@@ -724,8 +724,13 @@ impl<'a> FieldAtoms<'a> {
 		}
 		Some(Self {
 			atoms,
-			caret: n.input.caret,
-			shift: n.input.preedit.as_ref().map_or_default(|p| p.text.len()),
+			caret: n.input.field().caret,
+			shift: n
+				.input
+				.field()
+				.preedit
+				.as_ref()
+				.map_or_default(|p| p.text.len()),
 			looks,
 		})
 	}
@@ -828,7 +833,7 @@ pub(crate) fn capture_glyphs(doc: &mut Document, target: NodeId) -> GlyphSnapsho
 					let source = match &doc.node(span).kind {
 						crate::NodeKind::Text(value) => value.as_str(),
 						_ if doc.node(span).tag().is_some_and(Tag::is_text_field) => {
-							doc.node(span).input.value.as_str()
+							doc.node(span).input.field().value.as_str()
 						},
 						_ => "",
 					};
@@ -888,8 +893,8 @@ pub(crate) fn capture_glyphs(doc: &mut Document, target: NodeId) -> GlyphSnapsho
 fn showing_placeholder(doc: &Document, root: NodeId) -> bool {
 	let n = doc.node(root);
 	n.tag().is_some_and(Tag::is_text_field)
-		&& n.input.value.is_empty()
-		&& n.input.preedit.is_none()
+		&& n.input.field().value.is_empty()
+		&& n.input.field().preedit.is_none()
 		&& doc.attr(root, "placeholder").is_some()
 }
 
@@ -1149,17 +1154,18 @@ fn selections(e: &mut Emitter<'_>, root: NodeId, inline: &layout::InlineLayout, 
 	let para = &inline.paragraph;
 	let n = doc.node(root);
 	if n.tag().is_some_and(Tag::is_text_field) {
+		let field = n.input.field();
 		// The host's text interaction draws the selection of a field it
 		// edits.
 		if doc.input.focused != Some(root)
-			|| n.input.anchor == n.input.caret
+			|| field.anchor == field.caret
 			|| showing_placeholder(doc, root)
 			|| doc.host_interacts(root)
 		{
 			return;
 		}
 		let color = selection_color(e, root);
-		for r in para.selection_rects((0, n.input.anchor), (0, n.input.caret)) {
+		for r in para.selection_rects((0, field.anchor), (0, field.caret)) {
 			e.scene.fill(
 				convert::rect4(r).translate(dx, dy),
 				gfx::Radii::ZERO,
@@ -1227,7 +1233,8 @@ fn spelling_marks(
 	let para = &inline.paragraph;
 	let (dx, dy) = (bx + inline.origin[0], by + inline.origin[1]);
 	// The paragraph shows the value with the preedit spliced in at the caret.
-	let (caret, shift) = (n.input.caret, n.input.preedit.as_ref().map_or_default(|p| p.text.len()));
+	let field = n.input.field();
+	let (caret, shift) = (field.caret, field.preedit.as_ref().map_or_default(|p| p.text.len()));
 	let display = |at: usize| if at > caret { at + shift } else { at };
 	for range in ranges {
 		for (x, y, w, h) in para.selection_rects((0, display(range.start)), (0, display(range.end))) {
@@ -1278,10 +1285,11 @@ fn field_overlays(
 	let para = &inline.paragraph;
 	let (dx, dy) = (bx + inline.origin[0], by + inline.origin[1]);
 	let text_color = style.color(Property::Color);
-	let mut caret = n.input.caret;
-	if let Some(p) = &n.input.preedit {
-		let end = n.input.caret + p.text.len();
-		for r in para.selection_rects((0, n.input.caret), (0, end)) {
+	let field = n.input.field();
+	let mut caret = field.caret;
+	if let Some(p) = &field.preedit {
+		let end = field.caret + p.text.len();
+		for r in para.selection_rects((0, field.caret), (0, end)) {
 			let r = convert::rect4(r).translate(dx, dy);
 			let line = gfx::Rect::new(r.x, e.snap_y(r.bottom() - 2.0), r.w, 1.0);
 			e.scene

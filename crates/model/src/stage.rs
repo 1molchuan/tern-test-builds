@@ -1476,7 +1476,7 @@ mod tests {
 	}
 
 	fn input(app: &mut App, event: InputEvent) {
-		Ui::handle_input(app, |app| &mut app.ui, event);
+		Ui::handle_input(app, event);
 	}
 
 	/// A primary-button drag from `from` to `to`, viewport px.

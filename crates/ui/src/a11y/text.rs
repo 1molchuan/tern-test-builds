@@ -85,7 +85,7 @@ fn split(s: &str, start: usize, end: usize, line: Option<usize>, out: &mut Vec<R
 /// layout.
 pub fn runs(doc: &Document, field: NodeId, out: &mut Vec<Run>) {
 	out.clear();
-	let value = doc.node(field).input.value.as_str();
+	let value = doc.node(field).input.field().value.as_str();
 	let Some(para) = glyphs::paragraph(doc, field) else {
 		split(value, 0, value.len(), None, out);
 		return;
@@ -211,7 +211,7 @@ pub(super) fn char_selection(
 	}
 	let mut list = Vec::new();
 	runs(doc, field, &mut list);
-	let value = doc.node(field).input.value.as_str();
+	let value = doc.node(field).input.field().value.as_str();
 	let range = (char_to_byte(value, anchor), char_to_byte(value, focus));
 	Some(selection(value, field, &list, 0, range))
 }
@@ -282,7 +282,7 @@ pub(super) fn push_runs(
 	kids: &mut Vec<AkId>,
 ) {
 	let n = doc.node(field);
-	let value = n.input.value.as_str();
+	let value = n.input.field().value.as_str();
 	let para = glyphs::paragraph(doc, field);
 	let origin = n.layout.inline.as_ref().map_or_default(|i| i.origin);
 	let scroll = if n.tag() == Some(Tag::Textarea) {

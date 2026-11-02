@@ -182,7 +182,7 @@ fn chord(app: &mut App, paint: &mut Option<Paint>, now: &mut f64, c: Chord) {
 /// Types `text` and runs the frame after it.
 fn key(app: &mut App, paint: &mut Option<Paint>, now: &mut f64, text: String) {
 	*now += FRAME_MS;
-	Ui::handle_input(app, |a| &mut a.ui, InputEvent::Text(text));
+	Ui::handle_input(app, InputEvent::Text(text));
 	frame(app, paint, *now);
 }
 
@@ -206,7 +206,7 @@ fn gutter_frames(app: &mut App, paint: &mut Option<Paint>, now: &mut f64) {
 	frames(app, paint, now, 2);
 	let text = app.view.as_ref().map(CodeView::text_node).expect("mounted");
 	let rect = app.ui.rect(text);
-	Ui::handle_input(app, |a| &mut a.ui, InputEvent::PointerMove {
+	Ui::handle_input(app, InputEvent::PointerMove {
 		x:       rect.x + 2.0,
 		y:       rect.y + rect.h * 0.5,
 		pointer: Pointer::MOUSE,

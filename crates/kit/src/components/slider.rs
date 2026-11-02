@@ -379,7 +379,7 @@ mod tests {
 	}
 
 	fn input(app: &mut App, event: InputEvent) {
-		Ui::handle_input(app, |app| &mut app.ui, event);
+		Ui::handle_input(app, event);
 	}
 
 	fn key(app: &mut App, key: Key, mods: Modifiers) {

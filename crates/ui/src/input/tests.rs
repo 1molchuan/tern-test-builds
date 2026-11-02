@@ -14,10 +14,6 @@ struct App {
 	log: Vec<String>,
 }
 
-fn ui_of(app: &mut App) -> &mut Ui<App> {
-	&mut app.ui
-}
-
 fn app() -> App {
 	App { ui: Ui::new(), log: Vec::new() }
 }
@@ -39,7 +35,7 @@ fn log(app: &mut App, node: NodeId, kind: EventKind, label: &'static str) {
 
 /// Sends `event` with every point hitting `hit`.
 fn send(app: &mut App, event: InputEvent, hit: Option<NodeId>) -> bool {
-	handle(app, ui_of, event, &move |_: &Document, _: f32, _: f32| Hits::both(hit))
+	handle(app, event, &move |_: &Document, _: f32, _: f32| Hits::both(hit))
 }
 
 fn down(clicks: u32) -> InputEvent {
@@ -165,7 +161,7 @@ fn capture_sees_events_that_do_not_bubble_until_its_node_goes() {
 	log_capture(&mut app, outer, EventKind::Focus, "outer capture");
 	log_capture(&mut app, body, EventKind::Focus, "body capture");
 	let focus = |app: &mut App| {
-		dispatch::dispatch(app, ui_of, &mut Event::new(EventKind::Focus, inner));
+		dispatch::dispatch(app, &mut Event::new(EventKind::Focus, inner));
 	};
 	focus(&mut app);
 	assert_eq!(app.log, ["body capture", "outer capture", "inner"], "no bubbling to outer");
@@ -376,27 +372,27 @@ fn content_moving_under_a_still_pointer_updates_hover() {
 	send(&mut app, move_to(), Some(a));
 	app.log.clear();
 
-	assert!(!update_hover(&mut app, ui_of, &at_b), "nothing moved: no re-hit-test");
+	assert!(!update_hover(&mut app, &at_b), "nothing moved: no re-hit-test");
 	app.ui.mark_paint(a);
-	assert!(!update_hover(&mut app, ui_of, &at_b), "a repaint alone moves nothing");
+	assert!(!update_hover(&mut app, &at_b), "a repaint alone moves nothing");
 	app.ui.input.moved(b);
-	assert!(update_hover(&mut app, ui_of, &at_b));
+	assert!(update_hover(&mut app, &at_b));
 	assert_eq!(app.log, ["leave a", "enter b"], "boundary events only, no move");
 	assert!(state(&app, b, ElementState::HOVER) && !state(&app, a, ElementState::HOVER));
-	assert!(!update_hover(&mut app, ui_of, &at_b), "unchanged target");
+	assert!(!update_hover(&mut app, &at_b), "unchanged target");
 
 	app.log.clear();
 	send(&mut app, down(1), Some(b));
 	app.ui.input.moved(b);
 	assert!(
-		!update_hover(&mut app, ui_of, &|_: &Document, _: f32, _: f32| Hits::both(Some(a))),
+		!update_hover(&mut app, &|_: &Document, _: f32, _: f32| Hits::both(Some(a))),
 		"not while pressed"
 	);
 	send(&mut app, up(), Some(b));
 	send(&mut app, InputEvent::PointerLeave, None);
 	app.log.clear();
 	app.ui.input.moved(b);
-	assert!(!update_hover(&mut app, ui_of, &at_b), "not outside the window");
+	assert!(!update_hover(&mut app, &at_b), "not outside the window");
 	assert!(app.log.is_empty());
 
 	// A drag released beyond the window's edge leaves the pointer there:
@@ -404,9 +400,9 @@ fn content_moving_under_a_still_pointer_updates_hover() {
 	send(&mut app, move_to(), Some(a));
 	app.ui.input.pointer = Some([app.ui.viewport.w + 10.0, 1.0]);
 	app.ui.input.moved(b);
-	assert!(!update_hover(&mut app, ui_of, &at_b), "not beyond the window's edge");
+	assert!(!update_hover(&mut app, &at_b), "not beyond the window's edge");
 	app.ui.input.pointer = Some([1.0, 1.0]);
-	assert!(update_hover(&mut app, ui_of, &at_b), "back inside");
+	assert!(update_hover(&mut app, &at_b), "back inside");
 	assert!(state(&app, b, ElementState::HOVER));
 }
 
@@ -426,11 +422,11 @@ fn wheel_scrolling_holds_hover_until_it_pauses() {
 	let at_b = |_: &Document, _: f32, _: f32| Hits::both(Some(b));
 	app.ui.input.moved(b);
 	app.ui.update(16.0);
-	assert!(!update_hover(&mut app, ui_of, &at_b), "held while scrolling");
+	assert!(!update_hover(&mut app, &at_b), "held while scrolling");
 	assert!(state(&app, a, ElementState::HOVER));
 	let due = app.ui.wake.expect("woken once the scroll pauses");
 	app.ui.update(due);
-	assert!(update_hover(&mut app, ui_of, &at_b));
+	assert!(update_hover(&mut app, &at_b));
 	assert!(state(&app, b, ElementState::HOVER) && !state(&app, a, ElementState::HOVER));
 }
 
@@ -475,7 +471,7 @@ fn hover_hit_tests_only_where_content_moved() {
 	};
 	let frame = |app: &mut App, now: f64| {
 		app.ui.update(now);
-		update_hover(app, ui_of, &counting);
+		update_hover(app, &counting);
 		hits.get()
 	};
 
@@ -529,7 +525,7 @@ fn scroll_extent_changes_keep_hover_invalidation_inside_the_port() {
 	};
 	let frame = |app: &mut App, now: f64| {
 		app.ui.update(now);
-		update_hover(app, ui_of, &counting);
+		update_hover(app, &counting);
 		hits.get()
 	};
 
@@ -775,7 +771,7 @@ fn carried_app() -> (App, NodeId, NodeId, NodeId, NodeId) {
 fn a_carried_drag_follows_its_finger_and_drops_where_accepted() {
 	let (mut app, row, zone, plain, button) = carried_app();
 	send(&mut app, touch_down(1, 5.0, 5.0), Some(row));
-	assert!(!Ui::drag_inside(&mut app, ui_of), "nothing runs until the finger moves");
+	assert!(!Ui::drag_inside(&mut app), "nothing runs until the finger moves");
 	assert!(app.ui.input.start_drag().is_none(), "the document carries it, not the host");
 	assert_eq!(app.ui.next_timer_due(), None, "a dragging finger opens no context menu");
 
@@ -811,7 +807,7 @@ fn a_carried_drag_abandoned_or_rejected_ends_with_no_operation() {
 	] {
 		let (mut app, row, _, plain, _) = carried_app();
 		send(&mut app, touch_down(1, 5.0, 5.0), Some(row));
-		Ui::drag_inside(&mut app, ui_of);
+		Ui::drag_inside(&mut app);
 		send(&mut app, touch_move(1, 5.0, 40.0), Some(plain));
 		app.log.clear();
 		send(&mut app, end.clone(), Some(plain));
@@ -822,7 +818,7 @@ fn a_carried_drag_abandoned_or_rejected_ends_with_no_operation() {
 	// After Esc the finger moves on as a plain press that clicks nothing.
 	let (mut app, row, _, plain, _) = carried_app();
 	send(&mut app, touch_down(1, 5.0, 5.0), Some(row));
-	Ui::drag_inside(&mut app, ui_of);
+	Ui::drag_inside(&mut app);
 	send(&mut app, key(Key::Escape, false), None);
 	app.log.clear();
 	send(&mut app, touch_move(1, 5.0, 60.0), Some(plain));
@@ -840,7 +836,7 @@ fn a_carried_drag_with_no_press_to_follow_ends_at_once() {
 		None,
 		DragOps::COPY,
 	);
-	assert!(Ui::drag_inside(&mut app, ui_of));
+	assert!(Ui::drag_inside(&mut app));
 	assert_eq!(app.log, ["end"]);
 	assert!(app.ui.input.drag_out().is_none());
 }
@@ -1010,7 +1006,7 @@ fn command(app: &mut App, command: EditCommand) -> bool {
 }
 
 fn caret(app: &App, input: NodeId) -> (usize, usize) {
-	let state = &app.ui.node(input).input;
+	let state = app.ui.node(input).input.field();
 	(state.anchor, state.caret)
 }
 
@@ -1207,7 +1203,7 @@ fn ime_preedit_then_commit() {
 	send(&mut app, InputEvent::Text("ab".into()), None);
 	app.log.clear();
 	send(&mut app, InputEvent::Preedit { text: "ni".into(), cursor: Some((2, 2)) }, None);
-	let state = &app.ui.node(input).input;
+	let state = app.ui.node(input).input.field();
 	assert_eq!(state.value, "ab");
 	assert_eq!(state.preedit, Some(Preedit { text: "ni".into(), cursor: Some((2, 2)) }));
 	assert!(app.log.is_empty(), "composition does not change the value");
@@ -1218,7 +1214,7 @@ fn ime_preedit_then_commit() {
 
 	send(&mut app, InputEvent::Preedit { text: String::new(), cursor: None }, None);
 	send(&mut app, InputEvent::Text("你".into()), None);
-	let state = &app.ui.node(input).input;
+	let state = app.ui.node(input).input.field();
 	assert_eq!(state.value, "ab你");
 	assert_eq!(state.preedit, None);
 	assert_eq!((state.anchor, state.caret), (5, 5));
@@ -1589,7 +1585,7 @@ fn textarea_app(css: &str) -> (App, NodeId) {
 fn caret_line(app: &App, area: NodeId) -> usize {
 	let n = app.ui.node(area);
 	let para = &n.layout.inline.as_ref().expect("laid out").paragraph;
-	let (_, y, _) = para.caret(0, n.input.caret);
+	let (_, y, _) = para.caret(0, n.input.field().caret);
 	para
 		.lines
 		.iter()
@@ -2517,7 +2513,7 @@ fn mouse_wheel_ticks_stay_with_the_element_their_transaction_began_on() {
 	send(&mut app, tick.clone(), Some(a));
 	send(&mut app, tick.clone(), Some(b));
 	let no_hit = |_: &Document, _: f32, _: f32| -> Hits { panic!("a latched tick hit-tests") };
-	handle(&mut app, ui_of, tick.clone(), &no_hit);
+	handle(&mut app, tick.clone(), &no_hit);
 	assert_eq!(app.log, ["a", "a", "a"], "the first tick's element keeps the ticks");
 
 	send(&mut app, move_at(5.0, 5.0), Some(b));
@@ -2914,7 +2910,7 @@ fn grip_app(css: &str) -> (App, NodeId) {
 
 /// Sends `event` hit tested against the laid-out document.
 fn send_real(app: &mut App, event: InputEvent) -> bool {
-	handle(app, ui_of, event, &crate::paint::hits)
+	handle(app, event, &crate::paint::hits)
 }
 
 fn move_at(x: f32, y: f32) -> InputEvent {
@@ -2985,7 +2981,7 @@ fn a_restyled_cursor_shows_under_a_still_pointer() {
 	assert_eq!(app.ui.input.cursor, Cursor::Text);
 	app.ui.add_class(grip, "link");
 	app.ui.update(0.0);
-	update_hover(&mut app, ui_of, &crate::paint::hits);
+	update_hover(&mut app, &crate::paint::hits);
 	assert_eq!(app.ui.input.cursor, Cursor::Pointer);
 }
 
@@ -2998,7 +2994,7 @@ fn a_set_cursor_beats_css_under_a_still_pointer_until_cleared() {
 	update_hover(&mut app, ui_of, &crate::paint::hits);
 	assert_eq!(app.ui.input.cursor, Cursor::Rotate(45));
 	app.ui.set_cursor(grip, None);
-	update_hover(&mut app, ui_of, &crate::paint::hits);
+	update_hover(&mut app, &crate::paint::hits);
 	assert_eq!(app.ui.input.cursor, Cursor::Text, "back to CSS");
 }
 
@@ -4371,7 +4367,7 @@ fn two_fingers_pinch_and_rotate_about_their_centroid() {
 			));
 		});
 	let send = |app: &mut App, event: InputEvent| {
-		handle(app, ui_of, event, &move |_: &Document, x: f32, _: f32| {
+		handle(app, event, &move |_: &Document, x: f32, _: f32| {
 			Hits::both(Some(if x < 150.0 { a } else { b }))
 		})
 	};

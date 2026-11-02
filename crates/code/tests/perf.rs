@@ -254,7 +254,7 @@ fn a_million_lines_scroll_without_allocating_and_take_keystrokes() {
 	for i in 0..200 {
 		now += 1000.0 / 120.0;
 		let ch = char::from(b'a' + (i % 26) as u8).to_string();
-		Ui::handle_input(&mut app, |a| &mut a.ui, InputEvent::Text(ch));
+		Ui::handle_input(&mut app, InputEvent::Text(ch));
 		frame(&mut app, &mut renderer, now);
 	}
 	let typed = app.doc.text.line(LINES / 2 - 1).into_owned();

@@ -313,7 +313,7 @@ mod tests {
 			..Pointer::MOUSE
 		};
 		let (button, mods) = (PointerButton::Primary, Modifiers::default());
-		let input = |app: &mut Tern, ev| Ui::handle_input(app, |app: &mut Tern| &mut app.ui, ev);
+		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
 		let center = |app: &mut Tern, node: NodeId| {
 			let r = app.ui.rect(node);
 			(r.x + r.w / 2.0, r.y + r.h / 2.0)
@@ -364,7 +364,7 @@ mod tests {
 			..Pointer::MOUSE
 		};
 		let (button, mods) = (PointerButton::Primary, Modifiers::default());
-		let input = |app: &mut Tern, ev| Ui::handle_input(app, |app: &mut Tern| &mut app.ui, ev);
+		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
 		let tap = |app: &mut Tern, node: NodeId| {
 			let r = app.ui.rect(node);
 			let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);

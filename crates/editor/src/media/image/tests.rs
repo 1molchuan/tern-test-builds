@@ -154,7 +154,7 @@ impl App {
 
 	/// Sends `event`.
 	fn send(&mut self, event: InputEvent) {
-		Ui::handle_input(self, |a| &mut a.ui, event);
+		Ui::handle_input(self, event);
 	}
 
 	/// The stage's top-left in the viewport.

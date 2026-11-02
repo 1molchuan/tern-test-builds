@@ -449,21 +449,13 @@ fn selected_tables_and_formulas_copy_as_text() {
 	app.ui.update(0.0);
 	let blocks = elements(&app.ui, md);
 	let (first, last) = (app.ui.rect(blocks[0].1), app.ui.rect(blocks[blocks.len() - 1].1));
-	let ui_of: fn(&mut App) -> &mut Ui<App> = |app| &mut app.ui;
 	let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
 	let (x, y) = (first.x + 1.0, first.y + first.h / 2.0);
 	let button = PointerButton::Primary;
-	Ui::handle_input(&mut app, ui_of, InputEvent::PointerDown {
-		x,
-		y,
-		button,
-		clicks: 1,
-		pointer,
-		mods,
-	});
+	Ui::handle_input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 	let (x, y) = (last.x + last.w - 1.0, last.y + last.h / 2.0);
-	Ui::handle_input(&mut app, ui_of, InputEvent::PointerMove { x, y, pointer, mods });
-	Ui::handle_input(&mut app, ui_of, InputEvent::PointerUp { x, y, button, pointer, mods });
+	Ui::handle_input(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
+	Ui::handle_input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
 	assert_eq!(
 		selection_text(app.ui.document()),
 		"Area $\\pi r^2$ here.\n\na\tb\n1\t$x$\n\tz\n\n$$e^{i\\pi}$$\n\nafter"
@@ -639,10 +631,9 @@ fn svg_fences_draw_as_they_stream_and_show_a_broken_finish_as_code() {
 fn click(app: &mut App, el: NodeId) {
 	let rect = app.ui.rect(el);
 	let (x, y) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
-	let ui_of: fn(&mut App) -> &mut Ui<App> = |app| &mut app.ui;
 	let (button, pointer, mods) = (PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
-	Ui::handle_input(app, ui_of, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
-	Ui::handle_input(app, ui_of, InputEvent::PointerUp { x, y, button, pointer, mods });
+	Ui::handle_input(app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+	Ui::handle_input(app, InputEvent::PointerUp { x, y, button, pointer, mods });
 	app.ui.update(0.0);
 }
 
@@ -1012,21 +1003,8 @@ fn code_copy_hands_over_the_complete_source() {
 	let pointer = Pointer::MOUSE;
 	let mods = Modifiers::default();
 	let button = PointerButton::Primary;
-	Ui::handle_input(&mut app, |app| &mut app.ui, InputEvent::PointerDown {
-		x,
-		y,
-		button,
-		clicks: 1,
-		pointer,
-		mods,
-	});
-	Ui::handle_input(&mut app, |app| &mut app.ui, InputEvent::PointerUp {
-		x,
-		y,
-		button,
-		pointer,
-		mods,
-	});
+	Ui::handle_input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+	Ui::handle_input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
 	assert_eq!(*copied.borrow(), code);
 }
 

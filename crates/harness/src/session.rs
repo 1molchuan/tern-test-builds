@@ -1853,7 +1853,7 @@ impl<A: Harness> Driver for SessionDriver<'_, A> {
 
 	fn click(&mut self, node: NodeId) -> bool {
 		self.session.wants = true;
-		Ui::click(&mut self.session.app, <A as HasUi>::ui, node)
+		Ui::click(&mut self.session.app, node)
 	}
 
 	fn state(&mut self) -> Value {

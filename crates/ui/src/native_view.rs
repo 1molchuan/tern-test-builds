@@ -23,7 +23,7 @@
 
 use std::{any::Any, ops::Range, rc::Rc};
 
-use crate::{Document, Event, EventKind, NodeId, Ui, input::dispatch};
+use crate::{Document, Event, EventKind, HasUi, NodeId, Ui, input::dispatch};
 
 /// What a native view slot holds for the extension owning its kind of view
 /// (a web view's address, title and requests).
@@ -257,19 +257,14 @@ impl Document {
 	}
 }
 
-impl<A: 'static> Ui<A> {
+impl<A: HasUi> Ui<A> {
 	/// Delivers what element `node`'s native view reported:
 	/// [`EventKind::Native`] with `payload` ([`Event::native`]) runs at `node`
 	/// and bubbles. Returns whether a handler ran.
-	pub fn native_event(
-		app: &mut A,
-		ui_of: fn(&mut A) -> &mut Self,
-		node: NodeId,
-		payload: Rc<dyn Any>,
-	) -> bool {
+	pub fn native_event(app: &mut A, node: NodeId, payload: Rc<dyn Any>) -> bool {
 		let mut dispatched = Event::new(EventKind::Native, node);
 		dispatched.native = Some(payload);
-		dispatch::dispatch(app, ui_of, &mut dispatched)
+		dispatch::dispatch(app, &mut dispatched)
 	}
 }
 
@@ -474,8 +469,8 @@ mod tests {
 		app.ui.on(body, EventKind::Native, |app: &mut App, ev| {
 			app.log.extend(ev.native::<u32>().copied());
 		});
-		assert!(Ui::native_event(&mut app, App::ui, page, Rc::new(7_u32)));
-		assert!(Ui::native_event(&mut app, App::ui, page, Rc::new("other")));
+		assert!(Ui::native_event(&mut app, page, Rc::new(7_u32)));
+		assert!(Ui::native_event(&mut app, page, Rc::new("other")));
 		assert_eq!(app.log, [7], "handlers read the payloads they know");
 	}
 }

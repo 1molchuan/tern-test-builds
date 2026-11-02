@@ -2,7 +2,7 @@
 
 use web_time::Instant;
 
-use crate::{Document, HasUi, NodeId, anim, css, gfx, input, layout, paint, style, text};
+use crate::{Document, HasUi, NodeId, Ui, anim, css, gfx, input, layout, paint, style, text};
 
 /// The appearance and accessibility preferences a document follows
 /// ([`Document::set_preferences`]): the system's, unless the app keeps

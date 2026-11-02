@@ -6,7 +6,7 @@
 use smallvec::SmallVec;
 
 use super::{
-	EventKind, Modifiers, ScrollPhase, UiOf,
+	EventKind, Modifiers, ScrollPhase,
 	dispatch::{dispatch, element_of, queue},
 	pointer::{self, PointerInput},
 	smooth::{self, Curve},
@@ -14,7 +14,7 @@ use super::{
 	swipe, wheel_smooth,
 };
 use crate::{
-	Document, Event, NodeId,
+	Document, Event, HasUi, NodeId,
 	css::{Keyword, Property, Value},
 	layout,
 	paint::Hits,
@@ -306,9 +306,6 @@ impl Document {
 		}
 	}
 }
-
-/// How long overlay scrollbars stay visible after the last scroll, ms.
-pub(super) const SCROLLBAR_FADE_MS: f64 = 1300.0;
 
 /// A user-scrollable box in the scroll chain.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -615,7 +612,7 @@ fn wheel_target(
 				.filter(|t| {
 					t.pos == wheel.pos
 						&& t.mods == wheel.mods
-						&& now - t.at < super::WHEEL_TICKS_MS
+						&& now - t.at < latch
 						&& doc.contains(t.target)
 						&& doc.is_attached(t.target)
 				})
@@ -647,15 +644,8 @@ fn wheel_target(
 /// event's delta as the handlers left it. A redirected step keeps its
 /// gesture from becoming a navigation swipe, as a prevented one does. `hit`
 /// runs at most once, and not at all for a latched event under held hover.
-///
-/// [`HOVER_HOLD_MS`]: super::HOVER_HOLD_MS
-pub(super) fn wheel<A: 'static>(
-	app: &mut A,
-	ui_of: UiOf<A>,
-	hit: impl Fn(&Document) -> Hits,
-	wheel: Wheel,
-) -> bool {
-	let doc: &mut Document = ui_of(app);
+pub(super) fn wheel<A: HasUi>(app: &mut A, hit: impl Fn(&Document) -> Hits, wheel: Wheel) -> bool {
+	let doc: &mut Document = app.ui();
 	let still = doc.input.pointer == Some(wheel.pos);
 	let held = still && doc.input.hover_held(doc.now).is_some();
 	doc.input.pointer = Some(wheel.pos);
@@ -665,13 +655,13 @@ pub(super) fn wheel<A: 'static>(
 	let mut ran = false;
 	if !held {
 		let p = PointerInput::at(wheel.pos, wheel.mods);
-		let doc: &mut Document = ui_of(app);
+		let doc: &mut Document = app.ui();
 		let under = hit_once(doc).pointer;
 		let under = pointer::target(doc, under);
-		ran = pointer::hover(app, ui_of, under, &p);
-		pointer::update_cursor(ui_of(app), wheel.pos);
+		ran = pointer::hover(app, under, &p);
+		pointer::update_cursor(app.ui(), wheel.pos);
 	}
-	let doc: &mut Document = ui_of(app);
+	let doc: &mut Document = app.ui();
 	let target = wheel_target(doc, &wheel, |doc| {
 		let hit = hit_once(doc).wheel;
 		hit.and_then(|node| element_of(doc, node))
@@ -680,8 +670,8 @@ pub(super) fn wheel<A: 'static>(
 	if wheel.precise {
 		wheel_smooth::cancel_path(doc, target);
 	}
-	ran |= swipe::two_fingers(app, ui_of, &wheel);
-	if swipe::track(app, ui_of, &wheel) {
+	ran |= swipe::two_fingers(app, &wheel);
+	if swipe::track(app, &wheel) {
 		return true;
 	}
 	let mut event = Event::new(EventKind::Wheel, target);
@@ -692,12 +682,12 @@ pub(super) fn wheel<A: 'static>(
 	event.phase = wheel.phase;
 	event.momentum = wheel.momentum;
 	event.mods = wheel.mods;
-	ran |= dispatch(app, ui_of, &mut event);
+	ran |= dispatch(app, &mut event);
 	if event.is_prevented() {
-		swipe::refuse(ui_of(app));
+		swipe::refuse(app.ui());
 		return true;
 	}
-	let doc: &mut Document = ui_of(app);
+	let doc: &mut Document = app.ui();
 	if !doc.contains(target) {
 		return ran;
 	}
@@ -707,7 +697,7 @@ pub(super) fn wheel<A: 'static>(
 		return scroll_default(doc, target, &redirected).0 || ran;
 	}
 	let (scrolled, rest) = scroll_default(doc, target, &wheel);
-	ran |= swipe::offer(app, ui_of, target, &wheel, rest);
+	ran |= swipe::offer(app, target, &wheel, rest);
 	scrolled || ran
 }
 
@@ -715,13 +705,15 @@ pub(super) fn wheel<A: 'static>(
 /// fades; returns whether any still fades.
 pub(super) fn tick(doc: &mut Document) -> bool {
 	let now = doc.now;
+	let bars = doc.host.scrollbars;
+	let shown = bars.hold_ms + bars.fade_ms;
 	let mut scrolling = std::mem::take(&mut doc.input.scrolling);
 	scrolling.retain(|node| {
 		if !doc.contains(*node) {
 			return false;
 		}
 		doc.mark_repaint(*node);
-		now - doc.node(*node).input.last_scroll < SCROLLBAR_FADE_MS
+		now - doc.node(*node).input.last_scroll < shown
 	});
 	let fading = !scrolling.is_empty();
 	doc.input.scrolling = scrolling;

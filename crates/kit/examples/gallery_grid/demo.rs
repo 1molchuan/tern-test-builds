@@ -265,7 +265,7 @@ fn build(app: &mut App, shot: Shot) {
 			ui.append(pop, row);
 		}
 	}
-	Ui::dispatch_pending(app, |app| &mut app.ui);
+	Ui::dispatch_pending(app);
 	let App { ui, grid, model } = app;
 	ui.update(0.0);
 	grid.as_mut().expect("mounted").sync(ui, model);

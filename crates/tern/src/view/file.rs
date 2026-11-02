@@ -129,11 +129,7 @@ pub fn paste_markdown_image(app: &mut Tern, image: stencil_window::Image) -> boo
 		return false;
 	}
 	app.files.pasted = Some(image);
-	stencil_ui::Ui::handle_input(
-		app,
-		|app| &mut app.ui,
-		stencil_ui::InputEvent::Paste(String::new()),
-	);
+	stencil_ui::Ui::handle_input(app, stencil_ui::InputEvent::Paste(String::new()));
 	app.files.pasted = None;
 	true
 }

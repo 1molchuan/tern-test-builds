@@ -5,8 +5,8 @@
 
 use smallvec::SmallVec;
 
-use super::{Event, EventKind, UiOf};
-use crate::{Document, NodeId, Ui, tree::Handler};
+use super::{Event, EventKind};
+use crate::{Document, HasUi, NodeId, Ui, tree::Handler};
 
 /// Picks the handlers one phase runs on a node ([`Ui::capture_handlers`] or
 /// [`Ui::handlers`]).
@@ -46,10 +46,10 @@ pub(super) const fn bubbles(kind: EventKind) -> bool {
 /// stops propagation. All handlers of one node run even when an earlier one
 /// stops (DOM `stopPropagation`). Nodes removed by an earlier handler are
 /// skipped. Returns whether any handler ran.
-pub fn dispatch<A: 'static>(app: &mut A, ui_of: UiOf<A>, event: &mut Event) -> bool {
+pub fn dispatch<A: HasUi>(app: &mut A, event: &mut Event) -> bool {
 	let _span = tracing::trace_span!("event_dispatch", kind = ?event.kind).entered();
 	let (path, capture) = {
-		let ui: &Ui<A> = ui_of(app);
+		let ui: &Ui<A> = app.ui();
 		if !ui.contains(event.target) {
 			tracing::debug!(id = ?event.target, kind = ?event.kind, "event target was removed");
 			return false;
@@ -69,7 +69,7 @@ pub fn dispatch<A: 'static>(app: &mut A, ui_of: UiOf<A>, event: &mut Event) -> b
 	let mut ran = false;
 	if capture {
 		for &node in path.iter().rev() {
-			ran |= run(app, ui_of, event, node, Ui::capture_handlers);
+			ran |= run(app, event, node, Ui::capture_handlers);
 			if event.is_stopped() {
 				return ran;
 			}
@@ -77,7 +77,7 @@ pub fn dispatch<A: 'static>(app: &mut A, ui_of: UiOf<A>, event: &mut Event) -> b
 	}
 	let bubble = if bubbles(event.kind) { path.len() } else { 1 };
 	for &node in &path[..bubble] {
-		ran |= run(app, ui_of, event, node, Ui::handlers);
+		ran |= run(app, event, node, Ui::handlers);
 		if event.is_stopped() {
 			break;
 		}
@@ -87,15 +87,9 @@ pub fn dispatch<A: 'static>(app: &mut A, ui_of: UiOf<A>, event: &mut Event) -> b
 
 /// Runs `node`'s handlers of `event.kind` that `of` picks; whether any ran
 /// (none on a node an earlier handler removed).
-fn run<A: 'static>(
-	app: &mut A,
-	ui_of: UiOf<A>,
-	event: &mut Event,
-	node: NodeId,
-	of: HandlersOf<A>,
-) -> bool {
+fn run<A: HasUi>(app: &mut A, event: &mut Event, node: NodeId, of: HandlersOf<A>) -> bool {
 	let handlers = {
-		let ui = ui_of(app);
+		let ui = app.ui();
 		if !ui.contains(node) {
 			return false;
 		}
@@ -116,15 +110,20 @@ pub(super) fn queue(doc: &mut Document, kind: EventKind, target: NodeId) {
 	doc.input.pending.push_back(Event::new(kind, target));
 }
 
-/// Delivers queued events in order (including ones their handlers queue).
-/// Returns whether any handler ran.
-pub(super) fn flush_pending<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
+/// Delivers queued events in order (including ones their handlers queue),
+/// then the CSS transition and animation ends the animation stage recorded
+/// ([`queue_motion`]). Returns whether any handler ran.
+pub(super) fn flush_pending<A: HasUi>(app: &mut A) -> bool {
 	let mut ran = false;
 	for _ in 0..MAX_PENDING {
-		let Some(mut event) = ui_of(app).input.pending.pop_front() else {
+		let doc: &mut Document = app.ui();
+		if doc.input.pending.is_empty() && doc.anim.motion.pending() {
+			queue_motion(doc);
+		}
+		let Some(mut event) = doc.input.pending.pop_front() else {
 			break;
 		};
-		ran |= dispatch(app, ui_of, &mut event);
+		ran |= dispatch(app, &mut event);
 	}
 	ran
 }

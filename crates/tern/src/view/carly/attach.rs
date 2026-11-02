@@ -82,7 +82,7 @@ pub fn paste(app: &mut Tern, data: ClipboardData) {
 	};
 	match pasted(data) {
 		Some(Pasted::Text(text)) => {
-			Ui::handle_input(app, |app| &mut app.ui, InputEvent::Paste(text));
+			Ui::handle_input(app, InputEvent::Paste(text));
 		},
 		Some(Pasted::Attach(list)) => {
 			let (list, files) = split(list, super::thinks_here(app));
@@ -311,7 +311,7 @@ mod tests {
 		super::super::open(&mut app);
 		let input = app.carly.nodes.input;
 		let key = |app: &mut Tern, event| {
-			Ui::handle_input(app, |app| &mut app.ui, event);
+			Ui::handle_input(app, event);
 		};
 		let file = |path: &str| ClipboardData {
 			files: vec![PathBuf::from(path)],

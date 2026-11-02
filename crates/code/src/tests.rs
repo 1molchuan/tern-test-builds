@@ -16,8 +16,7 @@ use std::{
 use stencil_textbuf::{Rope, Selection, Selections, Transaction, encoding};
 use stencil_thread::Wake;
 use stencil_ui::{
-	EditCommand, HasUi, HostConfig, HostRequest, InputEvent, Pointer, PointerButton, ScrollPhase,
-	Ui,
+	EditCommand, HasUi, HostRequest, InputEvent, Pointer, PointerButton, ScrollPhase, Ui,
 	css::{Keyword as K, Property as P},
 };
 
@@ -110,7 +109,7 @@ fn frame(app: &mut App, now: f64) {
 fn wheel(app: &mut App, dx: f32, dy: f32, precise: bool) {
 	let text = app.view.as_ref().expect("mounted").text_el;
 	let rect = app.ui.rect(text);
-	Ui::handle_input(app, |a| &mut a.ui, InputEvent::Wheel {
+	Ui::handle_input(app, InputEvent::Wheel {
 		x: rect.x + rect.w * 0.5,
 		y: rect.y + rect.h * 0.5,
 		dx,
@@ -189,7 +188,7 @@ fn wheel_is_immediate_without_motion_and_cancels_for_precise_reveal_and_thumb_dr
 	let rect = app.ui.rect(bar_el);
 	let (top, len) = view.bar.borrow().thumb(rect.h).expect("scrollbar");
 	let (x, y) = (rect.x + rect.w * 0.5, rect.y + top + len * 0.5);
-	Ui::handle_input(&mut app, |a| &mut a.ui, InputEvent::PointerDown {
+	Ui::handle_input(&mut app, InputEvent::PointerDown {
 		x,
 		y,
 		button: PointerButton::Primary,
@@ -198,13 +197,13 @@ fn wheel_is_immediate_without_motion_and_cancels_for_precise_reveal_and_thumb_dr
 		mods: Default::default(),
 	});
 	assert!(app.view.as_ref().expect("mounted").grab.is_some());
-	Ui::handle_input(&mut app, |a| &mut a.ui, InputEvent::PointerMove {
+	Ui::handle_input(&mut app, InputEvent::PointerMove {
 		x,
 		y: y + 30.0,
 		pointer: Pointer::default(),
 		mods: Default::default(),
 	});
-	Ui::handle_input(&mut app, |a| &mut a.ui, InputEvent::PointerUp {
+	Ui::handle_input(&mut app, InputEvent::PointerUp {
 		x,
 		y: y + 30.0,
 		button: PointerButton::Primary,
@@ -520,7 +519,7 @@ mod pointer {
 		let (x, y) = cell(app, at);
 		let pointer = Pointer::MOUSE;
 		let event = InputEvent::PointerDown { x, y, button, clicks, pointer, mods };
-		Ui::handle_input(app, |a| &mut a.ui, event);
+		Ui::handle_input(app, event);
 	}
 
 	/// Moves the pointer over cell `at`.
@@ -528,14 +527,14 @@ mod pointer {
 		let (x, y) = cell(app, at);
 		let mods = Modifiers::default();
 		let event = InputEvent::PointerMove { x, y, pointer: Pointer::MOUSE, mods };
-		Ui::handle_input(app, |a| &mut a.ui, event);
+		Ui::handle_input(app, event);
 	}
 
 	/// Releases `button` over cell `at`.
 	fn up(app: &mut App, at: (u32, u32), button: PointerButton, mods: Modifiers) {
 		let (x, y) = cell(app, at);
 		let event = InputEvent::PointerUp { x, y, button, pointer: Pointer::MOUSE, mods };
-		Ui::handle_input(app, |a| &mut a.ui, event);
+		Ui::handle_input(app, event);
 	}
 
 	/// A primary click of `clicks` over cell `at`.
@@ -565,7 +564,7 @@ mod pointer {
 	fn a_finger_pans_taps_the_caret_and_holds_to_select_a_word() {
 		let finger = Pointer { kind: PointerType::Touch, id: 2, primary: true, ..Pointer::MOUSE };
 		let (button, mods) = (PointerButton::Primary, Modifiers::default());
-		let send = |app: &mut App, event: InputEvent| Ui::handle_input(app, |a| &mut a.ui, event);
+		let send = |app: &mut App, event: InputEvent| Ui::handle_input(app, event);
 		let down = |(x, y): (f32, f32)| InputEvent::PointerDown {
 			x,
 			y,

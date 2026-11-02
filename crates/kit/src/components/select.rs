@@ -848,7 +848,7 @@ mod tests {
 			repeat: false,
 			physical: Default::default(),
 		};
-		Ui::handle_input(app, |app| &mut app.ui, event);
+		Ui::handle_input(app, event);
 	}
 
 	fn types() -> Select<App, &'static str> {

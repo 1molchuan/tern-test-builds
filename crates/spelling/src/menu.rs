@@ -117,7 +117,7 @@ pub fn text_field_action<D: Doc>(doc: &mut D, id: &str) -> bool {
 				&& current
 				&& ui.replace_misspelling(field, misspelling.range, guess)
 			{
-				Ui::dispatch_pending(doc, D::ui);
+				Ui::dispatch_pending(doc);
 			}
 		},
 	}

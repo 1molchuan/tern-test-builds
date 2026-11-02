@@ -224,8 +224,8 @@ impl HasSystem for App {
 impl App {
 	/// Feeds `event` to the document as the window would.
 	fn input(&mut self, event: InputEvent) {
-		Ui::handle_input(self, |app| &mut app.ui, event);
-		Ui::dispatch_pending(self, |app| &mut app.ui);
+		Ui::handle_input(self, event);
+		Ui::dispatch_pending(self);
 	}
 
 	/// The scenario pen touching with `pressure` (0 hovering), tilted

@@ -244,7 +244,7 @@ fn press(app: &mut App, key: Key) {
 		repeat: false,
 		physical: Default::default(),
 	};
-	Ui::handle_input(app, |app| &mut app.ui, event);
+	Ui::handle_input(app, event);
 }
 
 #[test]

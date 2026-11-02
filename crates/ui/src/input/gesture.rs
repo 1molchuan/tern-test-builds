@@ -10,8 +10,8 @@
 //! hosts that report them as magnification) hit test each time. The two
 //! latch independently, since a trackpad reports both at once.
 
-use super::{Event, EventKind, Pencil, PointerButton, ScrollPhase, UiOf, dispatch::dispatch};
-use crate::{Document, NodeId};
+use super::{Event, EventKind, Pencil, PointerButton, ScrollPhase, dispatch::dispatch};
+use crate::{Document, HasUi, NodeId};
 
 /// The elements holding the phased gestures in progress.
 #[derive(Clone, Copy, Debug, Default)]
@@ -57,79 +57,61 @@ fn latched(
 }
 
 /// A pinch step zooming by `scale` about `pos` over `hit`.
-pub(super) fn magnify<A: 'static>(
+pub(super) fn magnify<A: HasUi>(
 	app: &mut A,
-	ui_of: UiOf<A>,
 	hit: Option<NodeId>,
 	pos: [f32; 2],
 	scale: f32,
 	phase: ScrollPhase,
 ) -> bool {
-	let doc: &mut Document = ui_of(app);
+	let doc: &mut Document = app.ui();
 	let mut latch = doc.input.gestures.magnify;
 	let target = latched(doc, &mut latch, hit, phase);
 	doc.input.gestures.magnify = latch;
 	let mut event = event(EventKind::Magnify, target, pos, phase);
 	event.scale = scale;
-	dispatch(app, ui_of, &mut event)
+	dispatch(app, &mut event)
 }
 
 /// A rotation step of `degrees` (clockwise) about `pos` over `hit`.
-pub(super) fn rotate<A: 'static>(
+pub(super) fn rotate<A: HasUi>(
 	app: &mut A,
-	ui_of: UiOf<A>,
 	hit: Option<NodeId>,
 	pos: [f32; 2],
 	degrees: f32,
 	phase: ScrollPhase,
 ) -> bool {
-	let doc: &mut Document = ui_of(app);
+	let doc: &mut Document = app.ui();
 	let mut latch = doc.input.gestures.rotate;
 	let target = latched(doc, &mut latch, hit, phase);
 	doc.input.gestures.rotate = latch;
 	let mut event = event(EventKind::Rotate, target, pos, phase);
 	event.rotation = degrees;
-	dispatch(app, ui_of, &mut event)
+	dispatch(app, &mut event)
 }
 
 /// A two-finger double tap at `pos` over `hit`.
-pub(super) fn smart_magnify<A: 'static>(
-	app: &mut A,
-	ui_of: UiOf<A>,
-	hit: Option<NodeId>,
-	pos: [f32; 2],
-) -> bool {
-	let target = hit.unwrap_or_else(|| ui_of(app).root());
-	dispatch(app, ui_of, &mut event(EventKind::SmartMagnify, target, pos, ScrollPhase::None))
+pub(super) fn smart_magnify<A: HasUi>(app: &mut A, hit: Option<NodeId>, pos: [f32; 2]) -> bool {
+	let target = hit.unwrap_or_else(|| app.ui().root());
+	dispatch(app, &mut event(EventKind::SmartMagnify, target, pos, ScrollPhase::None))
 }
 
 /// An Apple Pencil gesture: `Pencil` at the focused element (the root
 /// without one), anchored where the Pencil hovered when the host knows.
-pub(super) fn pencil<A: 'static>(
-	app: &mut A,
-	ui_of: UiOf<A>,
-	pencil: Pencil,
-	phase: ScrollPhase,
-) -> bool {
-	let doc: &mut Document = ui_of(app);
+pub(super) fn pencil<A: HasUi>(app: &mut A, pencil: Pencil, phase: ScrollPhase) -> bool {
+	let doc: &mut Document = app.ui();
 	let target = doc.focused().unwrap_or_else(|| doc.root());
 	let mut event = event(EventKind::Pencil, target, pencil.hover.unwrap_or_default(), phase);
 	event.pencil = Some(pencil);
-	dispatch(app, ui_of, &mut event)
+	dispatch(app, &mut event)
 }
 
 /// Force Touch pressure during a press: the first time `stage` reaches 2
 /// while the primary button is down, `ForceClick` at the press target
 /// (its [`Event::pointer`] carries `pressure`); preventing it takes the
 /// release's `Click` away. Other stages and presses report nothing.
-pub(super) fn pressure<A: 'static>(
-	app: &mut A,
-	ui_of: UiOf<A>,
-	pos: [f32; 2],
-	stage: u8,
-	pressure: f32,
-) -> bool {
-	let doc: &mut Document = ui_of(app);
+pub(super) fn pressure<A: HasUi>(app: &mut A, pos: [f32; 2], stage: u8, pressure: f32) -> bool {
+	let doc: &mut Document = app.ui();
 	let Some(press) = &mut doc.input.press else {
 		return false;
 	};
@@ -145,9 +127,9 @@ pub(super) fn pressure<A: 'static>(
 	event.clicks = press.clicks;
 	event.pointer = press.pointer;
 	event.pointer.pressure = pressure;
-	let ran = dispatch(app, ui_of, &mut event);
+	let ran = dispatch(app, &mut event);
 	if event.is_prevented()
-		&& let Some(press) = &mut ui_of(app).input.press
+		&& let Some(press) = &mut app.ui().input.press
 	{
 		press.no_click = true;
 	}

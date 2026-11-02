@@ -1802,7 +1802,7 @@ mod tests {
 		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
 		let to = |app: &mut Tern, x: f32, y: f32| {
 			let ev = InputEvent::PointerMove { x, y, pointer, mods };
-			Ui::handle_input(app, |app: &mut Tern| &mut app.ui, ev);
+			Ui::handle_input(app, ev);
 		};
 		to(&mut app, 300.0, 300.0);
 		typed(&mut app);

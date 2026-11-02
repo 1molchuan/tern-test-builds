@@ -14,8 +14,8 @@ use crate::{Document, NodeId, text::Paragraph};
 pub fn paragraph(doc: &Document, field: NodeId) -> Option<&Paragraph> {
 	let n = doc.node(field);
 	let para = &n.layout.inline.as_ref()?.paragraph;
-	(!n.input.value.is_empty() && n.input.preedit.is_none() && !para.lines.is_empty())
-		.then_some(para)
+	let input = n.input.field();
+	(!input.value.is_empty() && input.preedit.is_none() && !para.lines.is_empty()).then_some(para)
 }
 
 /// The byte ranges of `value`'s visual lines in `para`, line by line: a

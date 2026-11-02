@@ -30,9 +30,9 @@ use stencil_color::Rgba8;
 
 use super::{
 	DragData, DragKinds, DragOps, DropOp, Event, EventKind, InputEvent, InputState, Key, Modifiers,
-	UiOf, dispatch::dispatch,
+	dispatch::dispatch,
 };
-use crate::{Document, NodeId, Ui};
+use crate::{Document, HasUi, NodeId, Ui};
 
 /// The picture that follows the pointer during a drag out of the window.
 #[derive(Clone, Debug, PartialEq)]
@@ -149,7 +149,7 @@ impl Document {
 	}
 }
 
-impl<A: 'static> Ui<A> {
+impl<A: HasUi> Ui<A> {
 	/// Carries the drag the document asked for ([`Document::start_drag`])
 	/// inside the window, for hosts that drag nothing out of it (iOS,
 	/// Android): they call it after every event in place of handing the
@@ -161,15 +161,15 @@ impl<A: 'static> Ui<A> {
 	/// target chose (`None`: abandoned or rejected). No image follows the
 	/// pointer. A drag asked for with no press to follow ends at once.
 	/// Returns whether a handler ran.
-	pub fn drag_inside(app: &mut A, ui_of: fn(&mut A) -> &mut Self) -> bool {
-		let doc: &mut Document = ui_of(app);
+	pub fn drag_inside(app: &mut A) -> bool {
+		let doc: &mut Document = app.ui();
 		let pointer = doc.input.press.map(|press| press.pointer.id);
 		let Some(out) = doc.input.drag_out.as_mut().filter(|out| !out.started) else {
 			return false;
 		};
 		out.started = true;
 		out.follows = pointer;
-		pointer.is_none() && end(app, ui_of, None)
+		pointer.is_none() && end(app, None)
 	}
 }
 
@@ -233,31 +233,29 @@ const fn event(
 }
 
 /// A drag entered the window at `hit`: `DragEnter` there, then `DragOver`.
-pub(super) fn enter<A: 'static>(
+pub(super) fn enter<A: HasUi>(
 	app: &mut A,
-	ui_of: UiOf<A>,
 	hit: Option<NodeId>,
 	pos: [f32; 2],
 	kinds: DragKinds,
 	allowed: DragOps,
 	mods: Modifiers,
 ) -> bool {
-	let ran = leave(app, ui_of);
-	ui_of(app).input.dropping = Some(Dropping { target: None, kinds, allowed, answer: None });
-	ran | over(app, ui_of, hit, pos, allowed, mods)
+	let ran = leave(app);
+	app.ui().input.dropping = Some(Dropping { target: None, kinds, allowed, answer: None });
+	ran | over(app, hit, pos, allowed, mods)
 }
 
 /// The drag moved to `hit`: `DragEnter` there and `DragLeave` at the previous
 /// target when it changed, then `DragOver`, whose answer the document keeps.
-pub(super) fn over<A: 'static>(
+pub(super) fn over<A: HasUi>(
 	app: &mut A,
-	ui_of: UiOf<A>,
 	hit: Option<NodeId>,
 	pos: [f32; 2],
 	allowed: DragOps,
 	mods: Modifiers,
 ) -> bool {
-	let doc: &mut Document = ui_of(app);
+	let doc: &mut Document = app.ui();
 	let d = doc.input.dropping.get_or_insert_with(|| Dropping {
 		target: None,
 		kinds: DragKinds::default(),
@@ -268,50 +266,44 @@ pub(super) fn over<A: 'static>(
 	let (old, d) = (d.target, *d);
 	let mut ran = false;
 	if old != hit {
-		if let Some(state) = &mut ui_of(app).input.dropping {
+		if let Some(state) = &mut app.ui().input.dropping {
 			state.target = hit;
 		}
 		if let Some(new) = hit {
-			ran |= dispatch(app, ui_of, &mut event(EventKind::DragEnter, new, &d, pos, mods));
+			ran |= dispatch(app, &mut event(EventKind::DragEnter, new, &d, pos, mods));
 		}
 		if let Some(old) = old {
-			ran |= dispatch(app, ui_of, &mut event(EventKind::DragLeave, old, &d, pos, mods));
+			ran |= dispatch(app, &mut event(EventKind::DragLeave, old, &d, pos, mods));
 		}
 	}
 	let answer = hit.and_then(|target| {
 		let mut over = event(EventKind::DragOver, target, &d, pos, mods);
-		ran |= dispatch(app, ui_of, &mut over);
+		ran |= dispatch(app, &mut over);
 		over.drop_operation().filter(|&op| allowed.contains(op))
 	});
-	if let Some(state) = &mut ui_of(app).input.dropping {
+	if let Some(state) = &mut app.ui().input.dropping {
 		state.answer = answer;
 	}
 	ran
 }
 
 /// The drag left the window (or was canceled): `DragLeave` at the target.
-pub(super) fn leave<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
-	let doc: &mut Document = ui_of(app);
+pub(super) fn leave<A: HasUi>(app: &mut A) -> bool {
+	let doc: &mut Document = app.ui();
 	let Some(d) = doc.input.dropping.take() else {
 		return false;
 	};
 	let pos = doc.input.pointer.unwrap_or_default();
 	d.target.is_some_and(|target| {
 		let mut leave = event(EventKind::DragLeave, target, &d, pos, Modifiers::default());
-		dispatch(app, ui_of, &mut leave)
+		dispatch(app, &mut leave)
 	})
 }
 
 /// The drag was dropped with `op`: `Drop` at the target when it accepted
 /// the drag, then its `DragLeave`.
-pub(super) fn drop<A: 'static>(
-	app: &mut A,
-	ui_of: UiOf<A>,
-	pos: [f32; 2],
-	data: DragData,
-	op: DropOp,
-) -> bool {
-	let Some(d) = ui_of(app).input.dropping.take() else {
+pub(super) fn drop<A: HasUi>(app: &mut A, pos: [f32; 2], data: DragData, op: DropOp) -> bool {
+	let Some(d) = app.ui().input.dropping.take() else {
 		return false;
 	};
 	let Some(target) = d.target else {
@@ -323,15 +315,15 @@ pub(super) fn drop<A: 'static>(
 		drop.kinds = data.kinds();
 		drop.data = Some(data);
 		drop.drop_op = Some(op);
-		ran |= dispatch(app, ui_of, &mut drop);
+		ran |= dispatch(app, &mut drop);
 	}
 	let mut leave = event(EventKind::DragLeave, target, &d, pos, Modifiers::default());
-	ran | dispatch(app, ui_of, &mut leave)
+	ran | dispatch(app, &mut leave)
 }
 
 /// The drag out of the window ended with `op`: `DragEnd` at its source.
-pub(super) fn end<A: 'static>(app: &mut A, ui_of: UiOf<A>, op: Option<DropOp>) -> bool {
-	let doc: &mut Document = ui_of(app);
+pub(super) fn end<A: HasUi>(app: &mut A, op: Option<DropOp>) -> bool {
+	let doc: &mut Document = app.ui();
 	let Some(out) = doc.input.drag_out.take() else {
 		return false;
 	};
@@ -340,5 +332,5 @@ pub(super) fn end<A: 'static>(app: &mut A, ui_of: UiOf<A>, op: Option<DropOp>) -
 	end.kinds = out.data.kinds();
 	end.allowed = out.allowed;
 	end.drop_op = op;
-	dispatch(app, ui_of, &mut end)
+	dispatch(app, &mut end)
 }

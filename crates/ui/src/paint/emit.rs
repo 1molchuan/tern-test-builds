@@ -1820,8 +1820,10 @@ mod tests {
 		ui: Ui<Self>,
 	}
 
-	fn ui_of(app: &mut App) -> &mut Ui<App> {
-		&mut app.ui
+	impl crate::HasUi for App {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
 	}
 
 	/// A bordered scroll pane of long rows under a sticky header: rows with
@@ -2166,7 +2168,7 @@ mod tests {
 		];
 		for (at, scroller) in [(100.0, pane), (270.0, prose)] {
 			for (dx, dy, phase) in trackpad {
-				Ui::handle_input(&mut app, ui_of, wheel(at, dx, dy, true, phase));
+				Ui::handle_input(&mut app, wheel(at, dx, dy, true, phase));
 				t += 16.0;
 				app.ui.update(t);
 				paint(&mut app.ui, &gpu, &mut renderer, &format!("trackpad {phase:?} {dx} {dy}"));
@@ -2179,7 +2181,7 @@ mod tests {
 		}
 
 		let top = app.ui.node(pane).scroll[1];
-		Ui::handle_input(&mut app, ui_of, wheel(100.0, 0.0, 120.0, false, ScrollPhase::None));
+		Ui::handle_input(&mut app, wheel(100.0, 0.0, 120.0, false, ScrollPhase::None));
 		settle(&mut app, &mut t, &gpu, &mut renderer, "wheel tick");
 		assert!(app.ui.node(pane).scroll[1] > top, "the wheel tick scrolled");
 		let ours = render(&mut app.ui, &gpu, &mut renderer);
@@ -2210,10 +2212,10 @@ mod tests {
 		let mods = Modifiers::default();
 		let (button, x) = (PointerButton::Primary, 150.0);
 		let down = InputEvent::PointerDown { x, y: 60.0, button, clicks: 1, pointer: finger, mods };
-		Ui::handle_input(&mut app, ui_of, down);
+		Ui::handle_input(&mut app, down);
 		for y in [90.0, 130.0, 170.0] {
 			t += 16.0;
-			Ui::handle_input(&mut app, ui_of, InputEvent::PointerMove { x, y, pointer: finger, mods });
+			Ui::handle_input(&mut app, InputEvent::PointerMove { x, y, pointer: finger, mods });
 			app.ui.update(t);
 			paint(&mut app.ui, &gpu, &mut renderer, &format!("pulled to {y}"));
 		}
@@ -2222,7 +2224,7 @@ mod tests {
 		let ours = render(&mut app.ui, &gpu, &mut renderer);
 		same(&fresh(&app.ui, scrollers, &gpu), &ours, "overscrolled");
 		let up = InputEvent::PointerUp { x, y: 170.0, button, pointer: finger, mods };
-		Ui::handle_input(&mut app, ui_of, up);
+		Ui::handle_input(&mut app, up);
 		settle(&mut app, &mut t, &gpu, &mut renderer, "spring back");
 		assert_eq!(app.ui.node(pane).input.overscroll, [0.0; 2], "sprung back");
 	}

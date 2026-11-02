@@ -79,8 +79,8 @@ impl App {
 	}
 
 	fn input(&mut self, event: InputEvent) {
-		Ui::handle_input(self, |app| &mut app.ui, event);
-		Ui::dispatch_pending(self, |app| &mut app.ui);
+		Ui::handle_input(self, event);
+		Ui::dispatch_pending(self);
 		self.frame();
 	}
 

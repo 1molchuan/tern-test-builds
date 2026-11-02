@@ -58,12 +58,12 @@ impl<D: Doc> Pane for D {
 	}
 
 	fn input(&mut self, event: InputEvent) -> bool {
-		Ui::handle_input(self, D::ui, event)
+		Ui::handle_input(self, event)
 	}
 
 	fn accessibility_action(&mut self, request: &ActionRequest) -> bool {
 		self.ui().flush();
-		Ui::accessibility_action(self, D::ui, request)
+		Ui::accessibility_action(self, request)
 	}
 
 	fn gpu_opened(&mut self, info: &gfx::GpuInfo) {
@@ -89,7 +89,7 @@ impl<D: Doc> Pane for D {
 	}
 
 	fn dispatch_pending(&mut self) -> bool {
-		Ui::dispatch_pending(self, D::ui)
+		Ui::dispatch_pending(self)
 	}
 
 	fn preferences(&mut self, system: Preferences, before: Option<Preferences>) {

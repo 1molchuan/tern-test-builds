@@ -174,15 +174,14 @@ pub(super) fn run<A: 'static>(app: &mut A, ui_of: UiOf<A>, hit_test: HitTest<'_>
 
 /// Sends one momentum step of `fling` through the Wheel path, at the
 /// pointer (where the fingers lifted once it left the window).
-fn emit<A: 'static>(
+fn emit<A: HasUi>(
 	app: &mut A,
-	ui_of: UiOf<A>,
 	hit_test: HitTest<'_>,
 	fling: &Fling,
 	delta: [f32; 2],
 	momentum: ScrollPhase,
 ) -> bool {
-	let doc: &mut Document = ui_of(app);
+	let doc: &mut Document = app.ui();
 	// Hit testing reads laid-out spans (see `handle`).
 	doc.flush();
 	let pos = doc.input.pointer.unwrap_or(fling.pos);

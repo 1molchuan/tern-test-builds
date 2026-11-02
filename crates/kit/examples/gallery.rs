@@ -580,7 +580,7 @@ fn gx_press(app: &mut App, key: Key) {
 		repeat: false,
 		physical: Default::default(),
 	};
-	Ui::handle_input(app, |app| &mut app.ui, event);
+	Ui::handle_input(app, event);
 }
 
 /// SQLite's column types, as a select's options.

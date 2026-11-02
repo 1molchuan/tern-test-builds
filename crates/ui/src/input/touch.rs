@@ -66,8 +66,7 @@
 use smallvec::SmallVec;
 
 use super::{
-	Drag, EventKind, Modifiers, Pointer, PointerButton, PointerType, ScrollPhase, UiOf, Unit,
-	assist,
+	Drag, EventKind, Modifiers, Pointer, PointerButton, PointerType, ScrollPhase, Unit, assist,
 	dispatch::dispatch,
 	edit, field, focus, gesture,
 	handles::{self, Owner},
@@ -76,7 +75,7 @@ use super::{
 	scroll, select,
 };
 use crate::{
-	Document, NodeId, SelectionHandles,
+	Document, HasUi, NodeId, SelectionHandles,
 	css::{Keyword, Property, Value},
 };
 
@@ -282,9 +281,8 @@ fn wrap(degrees: f32) -> f32 {
 
 /// Dispatches one pinch step (`Magnify` by `scale`, `Rotate` by `degrees`)
 /// at `target` about `pos`; a `Changed` step skips what did not change.
-fn pinch_step<A: 'static>(
+fn pinch_step<A: HasUi>(
 	app: &mut A,
-	ui_of: UiOf<A>,
 	target: NodeId,
 	pos: [f32; 2],
 	scale: f32,
@@ -296,12 +294,12 @@ fn pinch_step<A: 'static>(
 	if !changed || scale != 1.0 {
 		let mut event = gesture::event(EventKind::Magnify, target, pos, phase);
 		event.scale = scale;
-		ran |= dispatch(app, ui_of, &mut event);
+		ran |= dispatch(app, &mut event);
 	}
 	if !changed || degrees != 0.0 {
 		let mut event = gesture::event(EventKind::Rotate, target, pos, phase);
 		event.rotation = degrees;
-		ran |= dispatch(app, ui_of, &mut event);
+		ran |= dispatch(app, &mut event);
 	}
 	ran
 }
@@ -372,14 +370,13 @@ impl Document {
 }
 
 /// A finger touched down over `hit` (`hit_at` hit-tests other points).
-pub(super) fn down<A: 'static>(
+pub(super) fn down<A: HasUi>(
 	app: &mut A,
-	ui_of: UiOf<A>,
 	hit: Option<NodeId>,
 	p: PointerInput,
 	hit_at: &dyn Fn(&mut A, f32, f32) -> Option<NodeId>,
 ) -> bool {
-	let doc: &mut Document = ui_of(app);
+	let doc: &mut Document = app.ui();
 	let id = p.pointer.id;
 	if doc.input.touch.contacts.iter().any(|c| c.id == id) {
 		return false;
@@ -409,7 +406,7 @@ pub(super) fn down<A: 'static>(
 		if matches!(touch.mode, Mode::Idle) {
 			touch.mode = Mode::Raw;
 		}
-		return pointer::raw(app, ui_of, EventKind::PointerDown, target, p);
+		return pointer::raw(app, EventKind::PointerDown, target, p);
 	}
 	let touch = &mut doc.input.touch;
 	if touch.contacts.len() >= 2 {
@@ -450,28 +447,23 @@ pub(super) fn down<A: 'static>(
 					momentum::release(doc, pan.node, [0.0; 2], true);
 					false
 				},
-				_ => pointer::cancel(app, ui_of, first),
+				_ => pointer::cancel(app, first),
 			};
-			let doc: &mut Document = ui_of(app);
+			let doc: &mut Document = app.ui();
 			let Some((centroid, span, angle)) = span(&doc.input.touch.contacts) else {
 				return ran;
 			};
-			let target = hit_at(app, centroid[0], centroid[1]).unwrap_or_else(|| ui_of(app).root());
-			ui_of(app).input.touch.mode = Mode::Pinch { target, span, angle };
-			ran |= pinch_step(app, ui_of, target, centroid, 1.0, 0.0, ScrollPhase::Began);
+			let target = hit_at(app, centroid[0], centroid[1]).unwrap_or_else(|| app.ui().root());
+			app.ui().input.touch.mode = Mode::Pinch { target, span, angle };
+			ran |= pinch_step(app, target, centroid, 1.0, 0.0, ScrollPhase::Began);
 			ran
 		},
 	}
 }
 
 /// A finger moved over `hit`.
-pub(super) fn moved<A: 'static>(
-	app: &mut A,
-	ui_of: UiOf<A>,
-	hit: Option<NodeId>,
-	p: PointerInput,
-) -> bool {
-	let doc: &mut Document = ui_of(app);
+pub(super) fn moved<A: HasUi>(app: &mut A, hit: Option<NodeId>, p: PointerInput) -> bool {
+	let doc: &mut Document = app.ui();
 	let id = p.pointer.id;
 	let Some(contact) = doc.input.touch.contacts.iter_mut().find(|c| c.id == id) else {
 		return false;
@@ -479,12 +471,12 @@ pub(super) fn moved<A: 'static>(
 	contact.pos = p.pos;
 	let contact = *contact;
 	if contact.raw {
-		return pointer::raw(app, ui_of, EventKind::PointerMove, contact.target, p);
+		return pointer::raw(app, EventKind::PointerMove, contact.target, p);
 	}
 	if presses(doc, id) && !owns_press(doc, id) {
 		// Another pointer took the press: this finger goes on raw.
 		go_raw(doc, id);
-		return pointer::raw(app, ui_of, EventKind::PointerMove, contact.target, p);
+		return pointer::raw(app, EventKind::PointerMove, contact.target, p);
 	}
 	match &mut doc.input.touch.mode {
 		Mode::Press { id: pressing, start } if *pressing == id => {
@@ -508,10 +500,10 @@ pub(super) fn moved<A: 'static>(
 				if let Some(press) = &mut doc.input.press {
 					press.no_click = true;
 				}
-				return pointer::moved(app, ui_of, hit, p);
+				return pointer::moved(app, hit, p);
 			};
-			pointer::cancel(app, ui_of, id);
-			let doc: &mut Document = ui_of(app);
+			pointer::cancel(app, id);
+			let doc: &mut Document = app.ui();
 			let stretch = momentum::grab(doc, node);
 			let mut pan =
 				Pan { id, node, last: start, stretch, samples: momentum::Tracker::default() };
@@ -520,7 +512,7 @@ pub(super) fn moved<A: 'static>(
 			doc.input.touch.mode = Mode::Pan(pan);
 			true
 		},
-		Mode::Held { id: holding } if *holding == id => pointer::moved(app, ui_of, hit, p),
+		Mode::Held { id: holding } if *holding == id => pointer::moved(app, hit, p),
 		Mode::Pan(pan) if pan.id == id => {
 			let mut pan = pan.clone();
 			pan_to(doc, &mut pan, p.pos, ScrollPhase::Changed);
@@ -539,7 +531,7 @@ pub(super) fn moved<A: 'static>(
 				1.0
 			};
 			let degrees = wrap(angle - last_angle);
-			pinch_step(app, ui_of, target, centroid, scale, degrees, ScrollPhase::Changed)
+			pinch_step(app, target, centroid, scale, degrees, ScrollPhase::Changed)
 		},
 		_ => false,
 	}
@@ -578,13 +570,13 @@ fn pan_to(doc: &mut Document, pan: &mut Pan, pos: [f32; 2], phase: ScrollPhase) 
 }
 
 /// Ends the pinch at `target` with `phase` (the fingers left are ignored).
-fn end_pinch<A: 'static>(app: &mut A, ui_of: UiOf<A>, target: NodeId, phase: ScrollPhase) -> bool {
-	let doc: &mut Document = ui_of(app);
+fn end_pinch<A: HasUi>(app: &mut A, target: NodeId, phase: ScrollPhase) -> bool {
+	let doc: &mut Document = app.ui();
 	let pos = span(&doc.input.touch.contacts).map_or_else(
 		|| doc.input.touch.contacts.first().map_or_default(|c| c.pos),
 		|(centroid, ..)| centroid,
 	);
-	pinch_step(app, ui_of, target, pos, 1.0, 0.0, phase)
+	pinch_step(app, target, pos, 1.0, 0.0, phase)
 }
 
 /// Forgets finger `id`; back to idle once none is left.
@@ -630,8 +622,8 @@ pub(super) fn host_owned(doc: &Document, target: NodeId, pos: [f32; 2]) -> bool 
 /// there; its lift offers the edit menu over the selection the press made
 /// (a word in a field or selectable text, [`pointer`]'s default action).
 /// Returns whether text was selected.
-fn double_tap<A: 'static>(app: &mut A, ui_of: UiOf<A>, p: PointerInput) -> bool {
-	let doc: &mut Document = ui_of(app);
+fn double_tap<A: HasUi>(app: &mut A, p: PointerInput) -> bool {
+	let doc: &mut Document = app.ui();
 	if doc
 		.input
 		.press
@@ -641,24 +633,19 @@ fn double_tap<A: 'static>(app: &mut A, ui_of: UiOf<A>, p: PointerInput) -> bool 
 	}
 	if touch_selects(doc)
 		&& let Some(node) = host_frame(doc, p.pos)
-		&& host_text::select_word(app, ui_of, node, p.pos).is_some()
+		&& host_text::select_word(app, node, p.pos).is_some()
 	{
-		ui_of(app).input.touch.select = Some(Owner::Host(node));
+		app.ui().input.touch.select = Some(Owner::Host(node));
 		return true;
 	}
-	let doc: &mut Document = ui_of(app);
+	let doc: &mut Document = app.ui();
 	doc.input.touch.select = handles::selected(doc);
 	doc.input.touch.select.is_some()
 }
 
 /// A finger lifted over `hit`.
-pub(super) fn up<A: 'static>(
-	app: &mut A,
-	ui_of: UiOf<A>,
-	hit: Option<NodeId>,
-	p: PointerInput,
-) -> bool {
-	let doc: &mut Document = ui_of(app);
+pub(super) fn up<A: HasUi>(app: &mut A, hit: Option<NodeId>, p: PointerInput) -> bool {
+	let doc: &mut Document = app.ui();
 	let id = p.pointer.id;
 	let Some(contact) = doc
 		.input
@@ -672,16 +659,16 @@ pub(super) fn up<A: 'static>(
 	};
 	if contact.raw || (presses(doc, id) && !owns_press(doc, id)) {
 		lift(doc, id);
-		return pointer::raw(app, ui_of, EventKind::PointerUp, contact.target, p);
+		return pointer::raw(app, EventKind::PointerUp, contact.target, p);
 	}
 	let mode = doc.input.touch.mode.clone();
 	match mode {
 		Mode::Press { id: pressing, .. } | Mode::Held { id: pressing } if pressing == id => {
 			let selected = doc.input.touch.select;
 			lift(doc, id);
-			let ran = pointer::up(app, ui_of, hit, p);
+			let ran = pointer::up(app, hit, p);
 			if let Some(owner) = selected {
-				return offer_menu(app, ui_of, owner, contact.target, p) || ran;
+				return offer_menu(app, owner, contact.target, p) || ran;
 			}
 			ran
 		},
@@ -692,8 +679,8 @@ pub(super) fn up<A: 'static>(
 			true
 		},
 		Mode::Pinch { target, .. } => {
-			let ran = end_pinch(app, ui_of, target, ScrollPhase::Ended);
-			let doc: &mut Document = ui_of(app);
+			let ran = end_pinch(app, target, ScrollPhase::Ended);
+			let doc: &mut Document = app.ui();
 			doc.input.touch.mode = Mode::Done;
 			lift(doc, id);
 			ran
@@ -707,8 +694,8 @@ pub(super) fn up<A: 'static>(
 
 /// The host took finger (or pen) `id` away: its press is canceled, its pan
 /// springs back without momentum, its pinch is canceled.
-pub(super) fn cancel<A: 'static>(app: &mut A, ui_of: UiOf<A>, id: u32) -> bool {
-	let doc: &mut Document = ui_of(app);
+pub(super) fn cancel<A: HasUi>(app: &mut A, id: u32) -> bool {
+	let doc: &mut Document = app.ui();
 	let Some(contact) = doc
 		.input
 		.touch
@@ -717,7 +704,7 @@ pub(super) fn cancel<A: 'static>(app: &mut A, ui_of: UiOf<A>, id: u32) -> bool {
 		.find(|c| c.id == id)
 		.copied()
 	else {
-		return pointer::cancel(app, ui_of, id);
+		return pointer::cancel(app, id);
 	};
 	if contact.raw || (presses(doc, id) && !owns_press(doc, id)) {
 		lift(doc, id);
@@ -728,13 +715,13 @@ pub(super) fn cancel<A: 'static>(app: &mut A, ui_of: UiOf<A>, id: u32) -> bool {
 			pointer: Pointer { kind: PointerType::Touch, id, pressure: 0.0, ..Pointer::MOUSE },
 			mods:    Modifiers::default(),
 		};
-		return pointer::raw(app, ui_of, EventKind::PointerCancel, contact.target, p);
+		return pointer::raw(app, EventKind::PointerCancel, contact.target, p);
 	}
 	let mode = doc.input.touch.mode.clone();
 	match mode {
 		Mode::Press { id: pressing, .. } | Mode::Held { id: pressing } if pressing == id => {
 			lift(doc, id);
-			pointer::cancel(app, ui_of, id)
+			pointer::cancel(app, id)
 		},
 		Mode::Pan(pan) if pan.id == id => {
 			momentum::release(doc, pan.node, [0.0; 2], true);
@@ -742,8 +729,8 @@ pub(super) fn cancel<A: 'static>(app: &mut A, ui_of: UiOf<A>, id: u32) -> bool {
 			true
 		},
 		Mode::Pinch { target, .. } => {
-			let ran = end_pinch(app, ui_of, target, ScrollPhase::Canceled);
-			let doc: &mut Document = ui_of(app);
+			let ran = end_pinch(app, target, ScrollPhase::Canceled);
+			let doc: &mut Document = app.ui();
 			doc.input.touch.mode = Mode::Done;
 			lift(doc, id);
 			ran
@@ -760,8 +747,8 @@ pub(super) fn cancel<A: 'static>(app: &mut A, ui_of: UiOf<A>, id: u32) -> bool {
 /// the focused input's host text), else opens the context menu with a
 /// secondary press at the press target; `:active` stays, the lift clicks
 /// nothing. Returns whether a handler ran or text was selected.
-pub(super) fn long_press<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
-	let doc: &mut Document = ui_of(app);
+pub(super) fn long_press<A: HasUi>(app: &mut A) -> bool {
+	let doc: &mut Document = app.ui();
 	doc.input.touch.long_due = None;
 	let Mode::Press { id, .. } = doc.input.touch.mode else {
 		return false;
@@ -785,14 +772,14 @@ pub(super) fn long_press<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
 		// Host text and fields select the word under the finger, which
 		// goes on extending it by words; the lift offers their edit menu.
 		if let Some(node) = host_frame(doc, press.pos)
-			&& let Some(origin) = host_text::select_word(app, ui_of, node, press.pos)
+			&& let Some(origin) = host_text::select_word(app, node, press.pos)
 		{
-			let doc: &mut Document = ui_of(app);
+			let doc: &mut Document = app.ui();
 			doc.input.drag = Some(Drag::Host { node, origin });
 			doc.input.touch.select = Some(Owner::Host(node));
 			return true;
 		}
-		let doc: &mut Document = ui_of(app);
+		let doc: &mut Document = app.ui();
 		let field = doc
 			.inclusive_ancestors(press.target)
 			.find(|&n| field::is_field(doc, n))
@@ -808,7 +795,7 @@ pub(super) fn long_press<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
 			}
 		}
 	}
-	let doc: &mut Document = ui_of(app);
+	let doc: &mut Document = app.ui();
 	// Over selectable text the press selects the word there, as a double
 	// click does, and goes on extending it by words; editors (edit
 	// contexts, and text boxes a view edits itself, `role=textbox`) keep
@@ -826,7 +813,7 @@ pub(super) fn long_press<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
 		doc.input.touch.select = Some(Owner::Text);
 		return true;
 	}
-	assist::context_menu(app, ui_of, press.target, press.pos, press.pointer)
+	assist::context_menu(app, press.target, press.pos, press.pointer)
 }
 
 /// A finger whose long press (or double tap) made selection `owner` lifted
@@ -835,19 +822,13 @@ pub(super) fn long_press<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
 /// menu), or, without one, the context menu opens at the lift. Nothing
 /// when the selection is gone. Returns whether a handler ran or a menu was
 /// asked for.
-fn offer_menu<A: 'static>(
-	app: &mut A,
-	ui_of: UiOf<A>,
-	owner: Owner,
-	target: NodeId,
-	p: PointerInput,
-) -> bool {
-	let doc: &mut Document = ui_of(app);
+fn offer_menu<A: HasUi>(app: &mut A, owner: Owner, target: NodeId, p: PointerInput) -> bool {
+	let doc: &mut Document = app.ui();
 	if !handles::live(doc, owner) {
 		return false;
 	}
 	if doc.host.edit_menus {
 		return handles::show_menu(doc, owner);
 	}
-	doc.contains(target) && assist::context_menu(app, ui_of, target, p.pos, p.pointer)
+	doc.contains(target) && assist::context_menu(app, target, p.pos, p.pointer)
 }

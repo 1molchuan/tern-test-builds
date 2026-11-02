@@ -869,14 +869,14 @@ impl<D: Doc> DocWindow<D> {
 	/// events an earlier turn queued, and a stale Focus would reach its
 	/// handlers after focus moved on.
 	fn deliver_queued(&mut self, host: &mut Host) {
-		if Ui::dispatch_pending(&mut self.doc, D::ui) {
+		if Ui::dispatch_pending(&mut self.doc) {
 			host.request_frame();
 		}
 	}
 
 	/// Feeds one input event to the document.
 	pub(crate) fn dispatch(&mut self, event: InputEvent) -> bool {
-		Ui::handle_input(&mut self.doc, D::ui, event)
+		Ui::handle_input(&mut self.doc, event)
 	}
 
 	/// Pushes document state (the cursor unless the pointer is injected), the

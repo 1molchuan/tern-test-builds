@@ -23,11 +23,11 @@
 use stencil_color::Rgba;
 
 use super::{
-	BeforeInput, EditMenu, Selection, TextPos, UiOf, assist, edit, field,
+	BeforeInput, EditMenu, Selection, TextPos, assist, edit, field,
 	host_text::{self, FieldLine},
 	select,
 };
-use crate::{Document, NodeId, SelectionHandles, css::Property, gfx, paint};
+use crate::{Document, HasUi, NodeId, SelectionHandles, css::Property, gfx, paint};
 
 /// The smallest side of a handle's touch target, CSS px (Apple's and
 /// Material's minimum).
@@ -128,7 +128,7 @@ pub(super) fn selected(doc: &Document) -> Option<Owner> {
 				return Some(Owner::Host(node));
 			}
 		} else if field::is_field(doc, node) {
-			let input = &doc.node(node).input;
+			let input = doc.node(node).input.field();
 			if input.anchor != input.caret && input.preedit.is_none() {
 				return Some(Owner::Field(node));
 			}
@@ -167,7 +167,7 @@ fn ends(doc: &Document, owner: Owner) -> [Option<End>; 2] {
 			if !doc.contains(node) {
 				return [None; 2];
 			}
-			let input = &doc.node(node).input;
+			let input = doc.node(node).input.field();
 			let range = (input.anchor.min(input.caret), input.anchor.max(input.caret));
 			on_lines(&doc.field_lines(node), range, doc.rect_now(node))
 		},
@@ -346,7 +346,7 @@ pub(super) fn grab(doc: &mut Document, pointer: u32, pos: [f32; 2]) -> bool {
 			Fixed::Text(if which == 0 { b } else { a })
 		},
 		Owner::Field(node) => {
-			let input = &doc.node(node).input;
+			let input = doc.node(node).input.field();
 			let (a, b) = (input.anchor.min(input.caret), input.anchor.max(input.caret));
 			Fixed::Byte(if which == 0 { b } else { a })
 		},
@@ -368,28 +368,24 @@ pub(super) fn grab(doc: &mut Document, pointer: u32, pos: [f32; 2]) -> bool {
 /// Pointer `pointer` moved to `pos`: when it drags a handle, that end of
 /// the selection moves to the text it aims at and the loupe follows.
 /// `None` when it drags none.
-pub(super) fn moved<A: 'static>(
-	app: &mut A,
-	ui_of: UiOf<A>,
-	pointer: u32,
-	pos: [f32; 2],
-) -> Option<bool> {
-	let grab = ui_of(app)
+pub(super) fn moved<A: HasUi>(app: &mut A, pointer: u32, pos: [f32; 2]) -> Option<bool> {
+	let grab = app
+		.ui()
 		.input
 		.handles
 		.grab
 		.filter(|grab| grab.pointer == pointer)?;
 	let aim = [pos[0] + grab.offset[0], pos[1] + grab.offset[1]];
-	let end = drag_end(app, ui_of, grab, aim);
-	ui_of(app).input.loupe = Some(Some(end.map_or(aim, End::aim)));
+	let end = drag_end(app, grab, aim);
+	app.ui().input.loupe = Some(Some(end.map_or(aim, End::aim)));
 	Some(true)
 }
 
 /// Moves the dragged end of `grab`'s selection to the text nearest
 /// viewport point `aim`, keeping the other (never onto it). Returns the
 /// caret at the dragged end.
-fn drag_end<A: 'static>(app: &mut A, ui_of: UiOf<A>, grab: Grab, aim: [f32; 2]) -> Option<End> {
-	let doc: &mut Document = ui_of(app);
+fn drag_end<A: HasUi>(app: &mut A, grab: Grab, aim: [f32; 2]) -> Option<End> {
+	let doc: &mut Document = app.ui();
 	match (grab.owner, grab.fixed) {
 		(Owner::Text, Fixed::Text(fixed)) => {
 			let at = select::position_at(doc, aim)?;
@@ -403,7 +399,7 @@ fn drag_end<A: 'static>(app: &mut A, ui_of: UiOf<A>, grab: Grab, aim: [f32; 2]) 
 				return None;
 			}
 			let at = field::offset_at(doc, node, aim)?;
-			let fixed = fixed.min(doc.node(node).input.value.len());
+			let fixed = fixed.min(doc.node(node).input.field().value.len());
 			if at != fixed {
 				field::select(doc, node, at, fixed);
 			}
@@ -417,7 +413,7 @@ fn drag_end<A: 'static>(app: &mut A, ui_of: UiOf<A>, grab: Grab, aim: [f32; 2]) 
 			let at = host_text::offset_at(&text.lines, aim)?;
 			let caret = line_caret(&text.lines, at, at > fixed);
 			if at != fixed && text.selection != (fixed, at) {
-				edit::deliver(app, ui_of, node, BeforeInput::Select { anchor: fixed, focus: at });
+				edit::deliver(app, node, BeforeInput::Select { anchor: fixed, focus: at });
 			}
 			caret
 		},
@@ -477,7 +473,7 @@ pub(super) fn show_menu(doc: &mut Document, owner: Owner) -> bool {
 			doc.show_edit_menu(EditMenu { rect: rect4(bounds), copy: true, ..EditMenu::default() });
 		},
 		Owner::Field(node) => {
-			let input = &doc.node(node).input;
+			let input = doc.node(node).input.field();
 			let (a, b) = (input.anchor.min(input.caret), input.anchor.max(input.caret));
 			let rect = range_rect(&doc.field_lines(node), a, b)
 				.map(rect4)

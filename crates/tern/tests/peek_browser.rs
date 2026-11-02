@@ -7,7 +7,7 @@
 use stencil_harness::{Session, Viewport};
 use stencil_image::{Bitmap, Format, Limits};
 use stencil_tern::view::{Tern, peek, thumbs};
-use stencil_ui::{HasUi, NodeId, gfx};
+use stencil_ui::{NodeId, gfx};
 use stencil_webview::{WebDocument as _, WebEvent};
 use stencil_window::Json;
 
@@ -121,7 +121,7 @@ fn a_browser_thumbnail_draws_the_page_once_its_still_arrives() {
 		bytes:  PAGE.repeat(16),
 	});
 	let still = WebEvent::Snapshot { key, size: [4, 4] };
-	assert!(stencil_webview::deliver(app, <Tern as HasUi>::ui, page, still));
+	assert!(stencil_webview::deliver(app, page, still));
 	finish_capture(&mut session);
 	let (shot, [x, y, w, h]) = thumbnail(&mut session, "peek-browser-page");
 	let [r, g, b, _] = pixel(&shot, x + w / 2, y + h / 2);

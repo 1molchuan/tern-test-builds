@@ -77,8 +77,8 @@
 //! text selection dragged past a scroll container's edge scrolls it
 //! ([`autoscroll`]).
 //!
-//! Handlers receive the whole app (`&mut A`); the UI is reached through the
-//! `ui_of` accessor between handler calls, so handlers may mutate the tree
+//! Handlers receive the whole app (`&mut A`); the UI is reached through
+//! [`crate::HasUi::ui`] between handler calls, so handlers may mutate the tree
 //! freely (removed nodes are skipped). Events raised by default actions and
 //! document-level calls (Focus, Blur, Input, Scroll) are queued and delivered
 //! at the end of [`Ui::handle_input`] (or by [`Ui::dispatch_pending`]).
@@ -100,6 +100,7 @@ mod keys;
 mod kinetic;
 mod momentum;
 mod pointer;
+mod region;
 mod scroll;
 mod scrollbar;
 mod select;
@@ -139,10 +140,7 @@ pub use swipe::{SWIPE_COMMIT, SWIPE_DECIDE, SWIPE_DISTANCE, SWIPE_FLICK, SWIPE_F
 pub use tooltip::{TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS, Tooltip};
 pub use touch::{LONG_PRESS_MS, TOUCH_SLOP};
 
-use crate::{Document, ElementState, HostRequest, NodeId, Ui, gfx, paint::Hits};
-
-/// How input code reaches the UI inside the app between handler calls.
-type UiOf<A> = fn(&mut A) -> &mut Ui<A>;
+use crate::{Document, ElementState, HasUi, HostRequest, NodeId, Ui, gfx, paint::Hits};
 
 /// A position in the document's text: a text node and a byte offset into it.
 ///
@@ -451,6 +449,8 @@ impl Event {
 			before_input: None,
 			predicted: Vec::new(),
 			pencil: None,
+			property: None,
+			animation: None,
 			time: 0.0,
 			anchored: false,
 			stopped: false,
@@ -527,6 +527,75 @@ impl Event {
 	pub const fn is_prevented(&self) -> bool {
 		self.prevented
 	}
+
+	/// The payload of a `KeyDown` or `KeyUp`, for handlers that read keys
+	/// without picking through every field; `None` for other kinds.
+	pub fn as_key(&self) -> Option<KeyEvent> {
+		if !matches!(self.kind, EventKind::KeyDown | EventKind::KeyUp) {
+			return None;
+		}
+		Some(KeyEvent { key: self.key?, physical: self.physical, mods: self.mods })
+	}
+
+	/// The payload of a pointer event (`PointerDown`/`Up`/`Move`/`Enter`/
+	/// `Leave`/`Cancel`, `LostPointerCapture`, `Click`, `DblClick`,
+	/// `ForceClick`) for pointer handlers; `None` for other kinds.
+	pub fn as_pointer(&self) -> Option<PointerEvent<'_>> {
+		use EventKind as K;
+		matches!(
+			self.kind,
+			K::PointerDown
+				| K::PointerUp
+				| K::PointerMove
+				| K::PointerEnter
+				| K::PointerLeave
+				| K::PointerCancel
+				| K::LostPointerCapture
+				| K::Click
+				| K::DblClick
+				| K::ForceClick
+		)
+		.then_some(PointerEvent {
+			x:         self.x,
+			y:         self.y,
+			button:    self.button,
+			pointer:   self.pointer,
+			mods:      self.mods,
+			clicks:    self.clicks,
+			predicted: &self.predicted,
+		})
+	}
+
+	/// The payload of a `Wheel`, with its deltas writable (the default scroll
+	/// moves by what they hold after dispatch), for wheel handlers that
+	/// redirect scrolling; `None` for other kinds.
+	pub fn as_wheel_mut(&mut self) -> Option<WheelEvent<'_>> {
+		(self.kind == EventKind::Wheel).then_some(WheelEvent {
+			x:        self.x,
+			y:        self.y,
+			delta:    &mut self.delta,
+			precise:  self.precise,
+			phase:    self.phase,
+			momentum: self.momentum,
+			mods:     self.mods,
+		})
+	}
+
+	/// The payload of a system drag event (`DragEnter`, `DragOver`,
+	/// `DragLeave`, `Drop`, `DragEnd`) for drop-target handlers; `None` for
+	/// other kinds.
+	pub fn as_drag(&self) -> Option<DragEvent<'_>> {
+		use EventKind as K;
+		matches!(self.kind, K::DragEnter | K::DragOver | K::DragLeave | K::Drop | K::DragEnd)
+			.then_some(DragEvent {
+				x:       self.x,
+				y:       self.y,
+				kinds:   self.kinds,
+				allowed: self.allowed,
+				data:    self.data.as_ref(),
+				mods:    self.mods,
+			})
+	}
 }
 
 /// Per-node input bookkeeping. Text-field fields apply to `<input>` and
@@ -534,19 +603,9 @@ impl Event {
 /// `caret`), paint draws caret and selection from them.
 #[derive(Clone, Debug, Default)]
 pub struct NodeInput {
-	/// Current field value.
-	pub value:            String,
-	/// Caret byte offset into `value`.
-	pub caret:            usize,
-	/// Selection anchor byte offset (`== caret` when collapsed).
-	pub anchor:           usize,
-	/// IME composition in progress, shown at `caret`.
-	pub preedit:          Option<Preedit>,
 	/// Horizontal scroll of an `<input>`'s text in CSS px (keeps the caret
 	/// visible; a `<textarea>` scrolls as a scroll container instead).
 	pub scroll_x:         f32,
-	/// Document time (ms) of the last caret move; blink phase starts there.
-	pub caret_epoch:      f64,
 	/// Document time (ms) of the last scroll of this container (overlay
 	/// scrollbar fade).
 	pub last_scroll:      f64,
@@ -556,13 +615,6 @@ pub struct NodeInput {
 	/// or momentum overshooting one, until it springs back. Paint only
 	/// ([`crate::Node::painted_scroll`]); the scroll offset stays in range.
 	pub overscroll:       [f32; 2],
-	/// Undo history (text fields that were edited).
-	history:              Option<Box<field::History>>,
-	/// Paragraph x a textarea's caret keeps across consecutive Up/Down moves.
-	goal_x:               Option<f32>,
-	/// Typing replaces the grapheme after the caret
-	/// ([`Document::set_input_overwrite`]).
-	overwrite:            bool,
 	/// The host's input method is off while this text input is focused
 	/// ([`Document::set_ime`]).
 	ime_off:              bool,
@@ -1250,18 +1302,18 @@ pub(crate) fn anchored(doc: &mut Document, node: NodeId, delta: [f32; 2]) {
 /// queued outside input handling (Scroll events of momentum, snap and smooth
 /// scrolls; Focus/Blur from document calls). Returns whether a handler ran.
 /// Called by [`crate::run_callbacks`].
-pub(crate) fn run_due<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
-	let mut ran = kinetic::run(app, ui_of, &crate::paint::hits);
-	let doc: &mut Document = ui_of(app);
+pub(crate) fn run_due<A: HasUi>(app: &mut A) -> bool {
+	let mut ran = kinetic::run(app, &crate::paint::hits);
+	let doc: &mut Document = app.ui();
 	if doc
 		.input
 		.touch
 		.long_press_due()
 		.is_some_and(|due| due <= doc.now)
 	{
-		ran |= touch::long_press(app, ui_of);
+		ran |= touch::long_press(app);
 	}
-	dispatch::flush_pending(app, ui_of) || ran
+	dispatch::flush_pending(app) || ran
 }
 
 /// Hit testing used by [`handle`]: viewport point → the topmost nodes taking
@@ -1271,17 +1323,6 @@ type HitTest<'a> = &'a dyn Fn(&Document, f32, f32) -> Hits;
 /// Moved nodes [`InputState::moved`] keeps; beyond, the next hover update
 /// hit-tests wherever the pointer is.
 const MAX_MOVED: usize = 1024;
-
-/// How long (ms) after a Wheel event hover holds still: content scrolling
-/// under a still pointer flips `:hover` (and fires enter and leave) once
-/// the scroll pauses, not on every frame of it, as browsers do.
-const HOVER_HOLD_MS: f64 = 100.0;
-
-/// How long (ms) a mouse-wheel transaction waits for its next tick before
-/// ending: the ticks of one scroll keep the element the first one hit (see
-/// `scroll::wheel_target`), as Chrome's 500 ms wheel latching does
-/// (Firefox waits 1.5 s).
-const WHEEL_TICKS_MS: f64 = 500.0;
 
 impl InputState {
 	/// `node`'s box or subtree moved or changed (layout moved it or it
@@ -1321,10 +1362,7 @@ impl InputState {
 	/// ([`HOVER_HOLD_MS`]), when it lets go. Accessibility geometry holds
 	/// with it ([`crate::Document::accessibility_pending`]).
 	pub(crate) fn hover_held(&self, now: f64) -> Option<f64> {
-		self
-			.wheel_at
-			.map(|at| at + HOVER_HOLD_MS)
-			.filter(|&until| now < until)
+		self.hover_until.filter(|&until| now < until)
 	}
 }
 
@@ -1369,9 +1407,9 @@ fn update_hover<A: 'static>(app: &mut A, ui_of: UiOf<A>, hit_test: HitTest<'_>) 
 	}
 	let hit = pointer::target(doc, hit_test(doc, pos[0], pos[1]).pointer);
 	let before = doc.input.hovered;
-	pointer::hover(app, ui_of, hit, &pointer::PointerInput::at(pos, Modifiers::default()));
-	dispatch::flush_pending(app, ui_of);
-	let doc: &mut Document = ui_of(app);
+	pointer::hover(app, hit, &pointer::PointerInput::at(pos, Modifiers::default()));
+	dispatch::flush_pending(app);
+	let doc: &mut Document = app.ui();
 	pointer::update_cursor(doc, pos);
 	if before == hit {
 		return false;
@@ -1389,7 +1427,7 @@ fn handle<A: 'static>(
 ) -> bool {
 	// A drag the document carries turns its pointer's input into the events
 	// a system drag would bring.
-	if let Some(events) = drag::carry(ui_of(app), &event) {
+	if let Some(events) = drag::carry(app.ui(), &event) {
 		let mut ran = false;
 		for event in events {
 			ran |= handle(app, ui_of, event, hit_test);
@@ -1399,7 +1437,7 @@ fn handle<A: 'static>(
 	// Hit testing reads laid-out inline spans: DOM changed since the last frame
 	// (app code run by a wake or an earlier event) would leave them naming
 	// removed nodes.
-	let doc: &mut Document = ui_of(app);
+	let doc: &mut Document = app.ui();
 	doc.flush();
 	if !doc.host.smooth_scroll || doc.reduced_motion {
 		// Resolve a preference change before an interaction can cancel the
@@ -1407,7 +1445,7 @@ fn handle<A: 'static>(
 		wheel_smooth::tick(doc);
 	}
 	let hit = |app: &mut A, x: f32, y: f32| {
-		let doc: &mut Document = ui_of(app);
+		let doc: &mut Document = app.ui();
 		pointer::target(doc, hit_test(doc, x, y).pointer)
 	};
 	// Input starting at a point first dismisses the popups it falls outside
@@ -1415,10 +1453,10 @@ fn handle<A: 'static>(
 	// again.
 	let hit_dismissing = |app: &mut A, x: f32, y: f32| {
 		let target = hit(app, x, y);
-		if !dismiss::outside(app, ui_of, |_| target) {
+		if !dismiss::outside(app, |_| target) {
 			return target;
 		}
-		ui_of(app).flush();
+		app.ui().flush();
 		hit(app, x, y)
 	};
 	let starts = |phase: ScrollPhase| matches!(phase, ScrollPhase::None | ScrollPhase::Began);
@@ -1426,7 +1464,7 @@ fn handle<A: 'static>(
 		&& kinetic::stop(app, ui_of, hit_test)
 	{
 		// The handlers of its end may have changed the DOM.
-		ui_of(app).flush();
+		app.ui().flush();
 	}
 	match &event {
 		InputEvent::PointerDown { .. }
@@ -1437,8 +1475,8 @@ fn handle<A: 'static>(
 		| InputEvent::FingerSwipe { phase: ScrollPhase::Began, .. }
 		| InputEvent::KeyDown { .. }
 		| InputEvent::WindowFocus(false)
-		| InputEvent::DragEnter { .. } => tooltip::dismiss(ui_of(app)),
-		InputEvent::PointerLeave => tooltip::clear(ui_of(app)),
+		| InputEvent::DragEnter { .. } => tooltip::dismiss(app.ui()),
+		InputEvent::PointerLeave => tooltip::clear(app.ui()),
 		_ => {},
 	}
 	// Only a command right after it can come from a field's edit menu.
@@ -1446,22 +1484,22 @@ fn handle<A: 'static>(
 		event,
 		InputEvent::PointerDown { .. } | InputEvent::KeyDown { .. } | InputEvent::Text(_)
 	) {
-		ui_of(app).input.menu_field = None;
+		app.ui().input.menu_field = None;
 	}
 	// A key the IME kept waits through the IME's answer to it (preedit,
 	// commit, the key passed back as a command), nothing else.
 	if !matches!(event, InputEvent::Preedit { .. } | InputEvent::Text(_) | InputEvent::Command(_)) {
-		ui_of(app).input.ime_key = None;
+		app.ui().input.ime_key = None;
 	}
 	let handled = match event {
 		InputEvent::PointerMove { x, y, pointer, mods } => {
-			if let Some(ran) = handles::moved(app, ui_of, pointer.id, [x, y]) {
-				return finish(app, ui_of, ran);
+			if let Some(ran) = handles::moved(app, pointer.id, [x, y]) {
+				return finish(app, ran);
 			}
 			let target = hit(app, x, y);
 			// The hit is fresh: hover is up to date with the flushed layout.
-			ui_of(app).input.hover_settled();
-			scroll::end_ticks(ui_of(app), Some([x, y]));
+			app.ui().input.hover_settled();
+			scroll::end_ticks(app.ui(), Some([x, y]));
 			let p = pointer::PointerInput {
 				pos: [x, y],
 				button: PointerButton::Primary,
@@ -1469,11 +1507,11 @@ fn handle<A: 'static>(
 				pointer,
 				mods,
 			};
-			if touch::takes(ui_of(app), &p, false) {
-				touch::moved(app, ui_of, target, p)
+			if touch::takes(app.ui(), &p, false) {
+				touch::moved(app, target, p)
 			} else {
-				let ran = pointer::moved(app, ui_of, target, p);
-				tooltip::moved(ui_of(app));
+				let ran = pointer::moved(app, target, p);
+				tooltip::moved(app.ui());
 				ran
 			}
 		},
@@ -1481,38 +1519,36 @@ fn handle<A: 'static>(
 			let p = pointer::PointerInput { pos: [x, y], button, clicks, pointer, mods };
 			// Selection handles take a finger's press before anything under
 			// them.
-			let direct = touch::takes(ui_of(app), &p, true) && button == PointerButton::Primary;
-			if direct && handles::grab(ui_of(app), pointer.id, [x, y]) {
-				return finish(app, ui_of, true);
+			let direct = touch::takes(app.ui(), &p, true) && button == PointerButton::Primary;
+			if direct && handles::grab(app.ui(), pointer.id, [x, y]) {
+				return finish(app, true);
 			}
-			handles::pressed(ui_of(app), direct);
+			handles::pressed(app.ui(), direct);
 			let target = hit_dismissing(app, x, y);
-			scroll::end_ticks(ui_of(app), None);
+			scroll::end_ticks(app.ui(), None);
 			if let Some(target) = target {
-				wheel_smooth::cancel_path(ui_of(app), target);
+				wheel_smooth::cancel_path(app.ui(), target);
 			}
-			if touch::takes(ui_of(app), &p, true) {
-				touch::down(app, ui_of, target, p, &hit)
+			if touch::takes(app.ui(), &p, true) {
+				touch::down(app, target, p, &hit)
 			} else {
-				pointer::down(app, ui_of, target, p)
+				pointer::down(app, target, p)
 			}
 		},
 		InputEvent::PointerUp { x, y, button, pointer, mods } => {
-			if let Some(ran) = handles::up(ui_of(app), pointer.id) {
-				return finish(app, ui_of, ran);
+			if let Some(ran) = handles::up(app.ui(), pointer.id) {
+				return finish(app, ran);
 			}
 			let target = hit(app, x, y);
 			let p = pointer::PointerInput { pos: [x, y], button, clicks: 0, pointer, mods };
-			if touch::takes(ui_of(app), &p, false) {
-				touch::up(app, ui_of, target, p)
+			if touch::takes(app.ui(), &p, false) {
+				touch::up(app, target, p)
 			} else {
-				pointer::up(app, ui_of, target, p)
+				pointer::up(app, target, p)
 			}
 		},
-		InputEvent::PointerCancel { id } => {
-			handles::cancel(ui_of(app), id) || touch::cancel(app, ui_of, id)
-		},
-		InputEvent::PointerLeave => pointer::leave(app, ui_of),
+		InputEvent::PointerCancel { id } => handles::cancel(app.ui(), id) || touch::cancel(app, id),
+		InputEvent::PointerLeave => pointer::leave(app),
 		InputEvent::Magnify { x, y, scale, phase } => {
 			let target = if starts(phase) {
 				hit_dismissing(app, x, y)
@@ -1535,11 +1571,11 @@ fn handle<A: 'static>(
 		},
 		InputEvent::Swipe { x, y, direction } => {
 			let target = hit(app, x, y);
-			swipe::discrete(app, ui_of, target, [x, y], direction)
+			swipe::discrete(app, target, [x, y], direction)
 		},
 		InputEvent::FingerSwipe { x, y, dx, dy, phase } => {
 			let target = hit(app, x, y);
-			swipe::fingers(app, ui_of, target, [x, y], [dx, dy], phase)
+			swipe::fingers(app, target, [x, y], [dx, dy], phase)
 		},
 		InputEvent::Pressure { x, y, stage, pressure } => {
 			gesture::pressure(app, ui_of, [x, y], stage, pressure)
@@ -1548,9 +1584,9 @@ fn handle<A: 'static>(
 		InputEvent::Wheel { x, y, dx, dy, precise, phase, momentum, mods } => {
 			if momentum == ScrollPhase::None
 				&& starts(phase)
-				&& dismiss::outside(app, ui_of, |app| hit(app, x, y))
+				&& dismiss::outside(app, |app| hit(app, x, y))
 			{
-				ui_of(app).flush();
+				app.ui().flush();
 			}
 			let scale = ui_of(app).host.wheel_scale;
 			let delta = [dx * scale, dy * scale];
@@ -1560,45 +1596,43 @@ fn handle<A: 'static>(
 			kinetic::track(ui_of(app), &wheel);
 			ran
 		},
-		InputEvent::KeyDown { key, mods, physical, .. } => {
-			keys::down(app, ui_of, key, mods, physical)
-		},
-		InputEvent::KeyUp { key, mods, physical } => keys::up(app, ui_of, key, mods, physical),
-		InputEvent::Text(text) => keys::text(app, ui_of, text, false),
-		InputEvent::Paste(text) => keys::text(app, ui_of, text, true),
-		InputEvent::Preedit { text, cursor } => keys::preedit(app, ui_of, Preedit { text, cursor }),
-		InputEvent::Command(command) => keys::command(app, ui_of, command),
-		InputEvent::Select { anchor, focus } => host_text::select(app, ui_of, anchor, focus),
-		InputEvent::FocusField { node, x, y } => host_text::focus_field(ui_of(app), node, [x, y]),
+		InputEvent::KeyDown { key, mods, physical, .. } => keys::down(app, key, mods, physical),
+		InputEvent::KeyUp { key, mods, physical } => keys::up(app, key, mods, physical),
+		InputEvent::Text(text) => keys::text(app, text, false),
+		InputEvent::Paste(text) => keys::text(app, text, true),
+		InputEvent::Preedit { text, cursor } => keys::preedit(app, Preedit { text, cursor }),
+		InputEvent::Command(command) => keys::command(app, command),
+		InputEvent::Select { anchor, focus } => host_text::select(app, anchor, focus),
+		InputEvent::FocusField { node, x, y } => host_text::focus_field(app.ui(), node, [x, y]),
 		InputEvent::WindowFocus(focused) => {
-			let doc: &mut Document = ui_of(app);
+			let doc: &mut Document = app.ui();
 			doc.input.window_blurred = !focused;
 			focus::update_visible(doc);
 			if let Some(node) = doc.focused() {
 				doc.mark_paint(node);
 			}
-			!focused && swipe::blurred(app, ui_of)
+			!focused && swipe::blurred(app)
 		},
 		InputEvent::DragEnter { x, y, kinds, allowed, mods } => {
 			let target = hit(app, x, y);
-			drag::enter(app, ui_of, target, [x, y], kinds, allowed, mods)
+			drag::enter(app, target, [x, y], kinds, allowed, mods)
 		},
 		InputEvent::DragOver { x, y, allowed, mods } => {
 			let target = hit(app, x, y);
-			drag::over(app, ui_of, target, [x, y], allowed, mods)
+			drag::over(app, target, [x, y], allowed, mods)
 		},
-		InputEvent::DragLeave => drag::leave(app, ui_of),
-		InputEvent::Drop { x, y, data, op } => drag::drop(app, ui_of, [x, y], data, op),
-		InputEvent::DragEnd(op) => drag::end(app, ui_of, op),
+		InputEvent::DragLeave => drag::leave(app),
+		InputEvent::Drop { x, y, data, op } => drag::drop(app, [x, y], data, op),
+		InputEvent::DragEnd(op) => drag::end(app, op),
 	};
-	finish(app, ui_of, handled)
+	finish(app, handled)
 }
 
 /// Ends [`handle`]'s turn: delivers the events it queued and brings a
 /// field whose caret moved into view. Returns `handled`.
-fn finish<A: 'static>(app: &mut A, ui_of: UiOf<A>, handled: bool) -> bool {
-	dispatch::flush_pending(app, ui_of);
-	let doc: &mut Document = ui_of(app);
+fn finish<A: HasUi>(app: &mut A, handled: bool) -> bool {
+	dispatch::flush_pending(app);
+	let doc: &mut Document = app.ui();
 	doc.input.time = None;
 	doc.input.predicted.clear();
 	if std::mem::take(&mut doc.input.reveal) {
@@ -1610,10 +1644,10 @@ fn finish<A: 'static>(app: &mut A, ui_of: UiOf<A>, handled: bool) -> bool {
 	handled
 }
 
-impl<A: 'static> Ui<A> {
+impl<A: HasUi> Ui<A> {
 	/// Feeds one input event: updates hover/active/focus state, dispatches to
-	/// handlers (which get `&mut A` via `ui_of`), runs default actions and
-	/// delivers the events they raised.
+	/// handlers (which get `&mut A` and reach the UI through [`HasUi::ui`]),
+	/// runs default actions and delivers the events they raised.
 	///
 	/// Returns whether anything handled it: a handler ran or a default action
 	/// consumed it. Keys are the exception while a text field or an edit
@@ -1623,8 +1657,8 @@ impl<A: 'static> Ui<A> {
 	/// [`InputEvent::Command`]). Text, preedit and paste are consumed when a
 	/// field or an edit context is focused; editing commands when the field
 	/// applied them or the edit context's handler prevented them.
-	pub fn handle_input(app: &mut A, ui_of: fn(&mut A) -> &mut Self, event: InputEvent) -> bool {
-		handle(app, ui_of, event, &crate::paint::hits)
+	pub fn handle_input(app: &mut A, event: InputEvent) -> bool {
+		handle(app, event, &crate::paint::hits)
 	}
 
 	/// Re-hit-tests the last pointer position after content moved under a
@@ -1641,21 +1675,21 @@ impl<A: 'static> Ui<A> {
 	/// for the frame it pauses in). Returns whether the hovered element
 	/// changed (style is flushed again then; the caller should request another
 	/// frame).
-	pub fn update_hover(app: &mut A, ui_of: fn(&mut A) -> &mut Self) -> bool {
-		update_hover(app, ui_of, &crate::paint::hits)
+	pub fn update_hover(app: &mut A) -> bool {
+		update_hover(app, &crate::paint::hits)
 	}
 
 	/// Delivers events queued outside [`Ui::handle_input`] (Focus/Blur from
 	/// [`Document::focus`] / [`Document::blur`] called by app code). Returns
 	/// whether any handler ran.
-	pub fn dispatch_pending(app: &mut A, ui_of: fn(&mut A) -> &mut Self) -> bool {
-		dispatch::flush_pending(app, ui_of)
+	pub fn dispatch_pending(app: &mut A) -> bool {
+		dispatch::flush_pending(app)
 	}
 
 	/// Clicks `node` (DOM `el.click()`): a Click with `clicks == 0`, as a
 	/// keyboard activation sends, through its handlers. Returns whether any
 	/// ran.
-	pub fn click(app: &mut A, ui_of: fn(&mut A) -> &mut Self, node: NodeId) -> bool {
-		dispatch::dispatch(app, ui_of, &mut Event::new(EventKind::Click, node))
+	pub fn click(app: &mut A, node: NodeId) -> bool {
+		dispatch::dispatch(app, &mut Event::new(EventKind::Click, node))
 	}
 }

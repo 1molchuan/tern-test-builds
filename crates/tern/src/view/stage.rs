@@ -3107,12 +3107,8 @@ pub fn tick(app: &mut Tern) -> bool {
 	}
 	frames |= super::surface_media::tick(app);
 	frames |= super::file::tick(app, &visible, window);
-	super::procs::fit(app);
-	super::board::fit(app);
 	super::canvas::fit(app);
-	super::profiler::fit(app);
 	frames |= super::screen::tick(app);
-	super::sqlite::fit(app);
 	frames |= super::sqlite::tick(app, window);
 	super::notebook::fit(app);
 	frames |= super::notebook::tick(app, window);
@@ -3143,7 +3139,7 @@ mod tests {
 
 	/// Delivers the Focus/Blur events focus moves queued, as a frame does.
 	fn deliver(app: &mut Tern) {
-		Ui::dispatch_pending(app, |app: &mut Tern| &mut app.ui);
+		Ui::dispatch_pending(app);
 	}
 
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -3220,17 +3216,12 @@ mod tests {
 		let r = app.ui.rect(badge);
 		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
 		let (button, pointer, mods) = (PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
-		Ui::handle_input(&mut app, |app: &mut Tern| &mut app.ui, InputEvent::PointerMove {
-			x,
-			y,
-			pointer,
-			mods,
-		});
+		Ui::handle_input(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
 		stencil_window::Doc::tick(&mut app, 1000.0);
 		app.ui.update(1000.0);
 		stencil_window::Doc::fit(&mut app, 1000.0);
 		app.ui.update(1000.0);
-		Ui::handle_input(&mut app, |app: &mut Tern| &mut app.ui, InputEvent::PointerDown {
+		Ui::handle_input(&mut app, InputEvent::PointerDown {
 			x,
 			y,
 			button,
@@ -3238,13 +3229,7 @@ mod tests {
 			pointer,
 			mods,
 		});
-		Ui::handle_input(&mut app, |app: &mut Tern| &mut app.ui, InputEvent::PointerUp {
-			x,
-			y,
-			button,
-			pointer,
-			mods,
-		});
+		Ui::handle_input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
 		deliver(&mut app);
 		// Only the input-frame update follows: no later tick or terminal wake.
 		stencil_window::update(&mut app, 1000.0);
@@ -3287,9 +3272,6 @@ mod tests {
 
 	#[test]
 	fn a_render_while_new_tab_is_pressed_keeps_the_new_tab() {
-		fn ui_of(app: &mut Tern) -> &mut Ui<Tern> {
-			&mut app.ui
-		}
 		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
 		app.session.set_wake(stencil_thread::Wake::Noop);
@@ -3306,15 +3288,15 @@ mod tests {
 		// wake: no frame delivers its events), handing the keys back to the
 		// first tab's grid; the click then opens a tab whose grid takes them.
 		let press = InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods };
-		Ui::handle_input(&mut app, ui_of, press);
+		Ui::handle_input(&mut app, press);
 		app.render();
-		Ui::handle_input(&mut app, ui_of, InputEvent::PointerUp { x, y, button, pointer, mods });
+		Ui::handle_input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
 		assert_eq!(app.session.active, 1, "the new tab shows");
 		let pane = app.session.focus_id().expect("the new tab's pane");
 		let Tern { ui, stage, .. } = &mut app;
 		assert!(stage.grid_mut(pane).is_some_and(|g| g.focused(ui)), "its grid has the keys");
 		// The first tab's stale Focus took nothing back: no refocus queued the
 		// next one, the two tabs trading focus every frame.
-		assert!(!Ui::dispatch_pending(&mut app, ui_of), "focus settled");
+		assert!(!Ui::dispatch_pending(&mut app), "focus settled");
 	}
 }

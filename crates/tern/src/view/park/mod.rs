@@ -1422,7 +1422,7 @@ mod tests {
 		app.render();
 		stage::focus_grid(&mut app);
 		assert_eq!(app.ui.focused(), Some(hand), "the hand keeps the keys");
-		Ui::handle_input(&mut app, |app: &mut Tern| &mut app.ui, InputEvent::KeyDown {
+		Ui::handle_input(&mut app, InputEvent::KeyDown {
 			key:      Key::Down,
 			mods:     Modifiers::default(),
 			repeat:   false,
@@ -1453,7 +1453,7 @@ mod tests {
 		let (x, y) = (r.x + r.w / 2.0, r.y + r.h - 20.0);
 		let mods = Modifiers::default();
 		let kinds = DragKinds { text: true, ..DragKinds::default() };
-		let input = |app: &mut Tern, ev| Ui::handle_input(app, |app: &mut Tern| &mut app.ui, ev);
+		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
 		input(&mut app, InputEvent::DragEnter { x, y, kinds, allowed: DragOps::MOVE, mods });
 		assert_eq!(app.ui.input().drop_operation(), Some(DropOp::Move), "the pile takes it");
 		let data = DragData { text: Some(format!("{PAYLOAD}{left}")), ..DragData::default() };
@@ -1481,7 +1481,7 @@ mod tests {
 		let r = app.ui.rect(card);
 		let (x, y) = (r.x + r.w / 2.0, r.y + 12.0);
 		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
-		let input = |app: &mut Tern, ev| Ui::handle_input(app, |app: &mut Tern| &mut app.ui, ev);
+		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
 		let button = PointerButton::Primary;
 		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 		input(&mut app, InputEvent::PointerMove { x, y: y - 40.0, pointer, mods });
@@ -1544,19 +1544,14 @@ mod tests {
 		let (x, y) = (bottom[0] + up * sin + out * cos, bottom[1] - up * cos + out * sin);
 		let pointer = Pointer::MOUSE;
 		let mods = Modifiers::default();
-		Ui::handle_input(&mut app, |app: &mut Tern| &mut app.ui, InputEvent::PointerMove {
-			x,
-			y,
-			pointer,
-			mods,
-		});
+		Ui::handle_input(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
 		let card = app.ui.query_all(".pk-card").expect("parses")[0];
 		// A second and a half of frames: the lift, the turn and their ease.
 		for frame in 1..=90_u32 {
 			let now = 3000.0 + 16.0 * f64::from(frame);
 			app.ui.update(now);
 			tick(&mut app, now);
-			Ui::update_hover(&mut app, |app: &mut Tern| &mut app.ui);
+			Ui::update_hover(&mut app);
 			let hovered = app.ui.query_all(".pk-card:hover").expect("parses");
 			assert_eq!(hovered, [card], "the pointed card at {now} ms");
 		}
@@ -1596,7 +1591,7 @@ mod tests {
 			app.ui.rect(node)
 		};
 		let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
-		let input = |app: &mut Tern, ev| Ui::handle_input(app, |app: &mut Tern| &mut app.ui, ev);
+		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
 		// Drags `pane`'s card right, just past `past`'s left edge.
 		let drag = |app: &mut Tern, pane: u64, past: u64| {
 			let (r, to) = (rect(app, pane), rect(app, past));
@@ -1616,7 +1611,7 @@ mod tests {
 		app.ui.update(5000.0);
 
 		let (x, y) = drag(&mut app, a, c);
-		Ui::handle_input(&mut app, |app: &mut Tern| &mut app.ui, InputEvent::KeyDown {
+		Ui::handle_input(&mut app, InputEvent::KeyDown {
 			key: Key::Escape,
 			mods,
 			repeat: false,
@@ -1645,7 +1640,7 @@ mod tests {
 		let r = app.ui.rect(card);
 		let (x, y) = (r.x + r.w / 2.0, r.y + 12.0);
 		let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
-		let input = |app: &mut Tern, ev| Ui::handle_input(app, |app: &mut Tern| &mut app.ui, ev);
+		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
 		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 		input(&mut app, InputEvent::PointerMove { x: x - 30.0, y: y - 4.0, pointer, mods });
 		input(&mut app, InputEvent::PointerMove { x: x - 200.0, y: y - 6.0, pointer, mods });
@@ -1681,7 +1676,7 @@ mod tests {
 		let (x, y) = (r.x + r.w / 2.0, r.y + 12.0);
 		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
 		let button = PointerButton::Secondary;
-		let input = |app: &mut Tern, ev| Ui::handle_input(app, |app: &mut Tern| &mut app.ui, ev);
+		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
 		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 		input(&mut app, InputEvent::PointerMove { x, y: y - 120.0, pointer, mods });
 		app.render();

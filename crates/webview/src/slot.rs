@@ -46,7 +46,9 @@
 
 use std::{ops::Range, rc::Rc};
 
-use stencil_ui::{Document, Event, ImageKey, NativeHole, NativeLayer, NativeView, NodeId, Ui};
+use stencil_ui::{
+	Document, Event, HasUi, ImageKey, NativeHole, NativeLayer, NativeView, NodeId, Ui,
+};
 
 /// A history or loading command for a web view ([`WebDocument::web_nav`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -727,16 +729,11 @@ pub(crate) fn take_in(doc: &mut Document, node: NodeId, event: &WebEvent) -> boo
 /// [`EventKind::Native`](stencil_ui::EventKind::Native) carrying `event`
 /// ([`WebEvent::of`]) runs at `node` and bubbles. Returns whether a handler
 /// ran; `false` when `node` has no web view.
-pub fn deliver<A: 'static>(
-	app: &mut A,
-	ui_of: fn(&mut A) -> &mut Ui<A>,
-	node: NodeId,
-	event: WebEvent,
-) -> bool {
-	if !take_in(ui_of(app), node, &event) {
+pub fn deliver<A: HasUi>(app: &mut A, node: NodeId, event: WebEvent) -> bool {
+	if !take_in(app.ui(), node, &event) {
 		return false;
 	}
-	Ui::native_event(app, ui_of, node, Rc::new(event))
+	Ui::native_event(app, node, Rc::new(event))
 }
 
 #[cfg(test)]

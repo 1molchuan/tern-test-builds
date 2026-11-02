@@ -795,7 +795,7 @@ impl Tree<'_> {
 			return field.line;
 		}
 		let node = &self.doc.nodes[n];
-		let field = &node.input;
+		let field = node.input.field();
 		let (content, style) = if field.value.is_empty() && field.preedit.is_none() {
 			let placeholder = node
 				.attr(Atom::new("placeholder"))

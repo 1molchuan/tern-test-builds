@@ -1772,7 +1772,7 @@ mod tests {
 		let backspace = |app: &mut Tern| {
 			let input = app.palette.input;
 			app.ui.focus(input);
-			Ui::handle_input(app, |app: &mut Tern| &mut app.ui, InputEvent::KeyDown {
+			Ui::handle_input(app, InputEvent::KeyDown {
 				key:      Key::Backspace,
 				mods:     Modifiers::default(),
 				repeat:   false,

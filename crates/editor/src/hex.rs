@@ -1755,7 +1755,7 @@ mod tests {
 	fn wheel(app: &mut App, dx: f32, dy: f32, precise: bool) {
 		let text = app.view.as_ref().expect("mounted").text_el;
 		let rect = app.ui.rect(text);
-		Ui::handle_input(app, |a| &mut a.ui, InputEvent::Wheel {
+		Ui::handle_input(app, InputEvent::Wheel {
 			x: rect.x + rect.w * 0.5,
 			y: rect.y + rect.h * 0.5,
 			dx,
@@ -1824,7 +1824,7 @@ mod tests {
 		let rect = app.ui.rect(bar_el);
 		let (top, len) = view.bar.borrow().thumb(rect.h).expect("scrollbar");
 		let (x, y) = (rect.x + rect.w * 0.5, rect.y + top + len * 0.5);
-		Ui::handle_input(&mut app, |a| &mut a.ui, InputEvent::PointerDown {
+		Ui::handle_input(&mut app, InputEvent::PointerDown {
 			x,
 			y,
 			button: PointerButton::Primary,
@@ -1833,13 +1833,13 @@ mod tests {
 			mods: Default::default(),
 		});
 		assert!(app.view.as_ref().expect("mounted").grab.is_some());
-		Ui::handle_input(&mut app, |a| &mut a.ui, InputEvent::PointerMove {
+		Ui::handle_input(&mut app, InputEvent::PointerMove {
 			x,
 			y: y + 30.0,
 			pointer: Pointer::default(),
 			mods: Default::default(),
 		});
-		Ui::handle_input(&mut app, |a| &mut a.ui, InputEvent::PointerUp {
+		Ui::handle_input(&mut app, InputEvent::PointerUp {
 			x,
 			y: y + 30.0,
 			button: PointerButton::Primary,

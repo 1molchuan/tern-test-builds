@@ -179,7 +179,7 @@ fn referenced(
 		if let Some(label) = attr_text(t, names.aria_label) {
 			text.push_str(&label);
 		} else if t.tag().is_some_and(Tag::is_text_field) {
-			text.push_str(&t.input.value);
+			text.push_str(&t.input.field().value);
 		} else {
 			content(doc, names, target, target, &mut text);
 		}
@@ -245,7 +245,7 @@ fn content(doc: &Document, names: &Names, node: NodeId, skip: NodeId, out: &mut 
 				out.push_str(&alt);
 			}
 		} else if tag.is_text_field() {
-			out.push_str(&c.input.value);
+			out.push_str(&c.input.field().value);
 		} else if tag != Tag::Svg {
 			content(doc, names, child, skip, out);
 		}

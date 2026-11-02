@@ -22,11 +22,11 @@
 //! by UAX #9; Left/Right then move the caret visually and word moves follow
 //! the reading direction.
 
-use std::{borrow::Cow, ops::Range};
+use std::{any::Any, borrow::Cow, fmt, ops::Range};
 
 use stencil_textbuf::segment;
 
-use super::{Drag, EditCommand, EventKind, NodeInput, Preedit, Unit, dispatch::queue, spelling};
+use super::{Drag, EditCommand, EventKind, FieldState, Preedit, Unit, dispatch::queue, spelling};
 use crate::{Document, NodeId, Tag, css::HighlightName, paint, text::Paragraph};
 
 /// An atom of a text field's value ([`Document::insert_input_atom`]).
@@ -47,9 +47,9 @@ const UNDO_LIMIT: usize = 100;
 #[derive(Clone, Debug, Default)]
 struct Snapshot {
 	/// Value.
-	value:  String,
+	value:    String,
 	/// Caret byte offset.
-	caret:  usize,
+	caret:    usize,
 	/// Anchor byte offset.
 	anchor: usize,
 	/// Atoms.
@@ -108,7 +108,7 @@ fn clean(textarea: bool, text: &str) -> Cow<'_, str> {
 }
 
 /// The selected byte range, ordered.
-const fn range(input: &NodeInput) -> (usize, usize) {
+const fn range(input: &FieldState) -> (usize, usize) {
 	if input.caret < input.anchor {
 		(input.caret, input.anchor)
 	} else {
@@ -117,7 +117,7 @@ const fn range(input: &NodeInput) -> (usize, usize) {
 }
 
 /// The caret offset in the displayed text (value with preedit spliced in).
-fn display_caret(input: &NodeInput) -> usize {
+fn display_caret(input: &FieldState) -> usize {
 	input.caret
 		+ input
 			.preedit
@@ -128,7 +128,7 @@ fn display_caret(input: &NodeInput) -> usize {
 /// Restarts the blink, schedules caret reveal and invalidates the field.
 fn touched(doc: &mut Document, node: NodeId, value_changed: bool) {
 	let now = doc.now;
-	let input = &mut doc.node_mut(node).input;
+	let input = doc.node_mut(node).input.field_mut();
 	input.caret_epoch = now;
 	if value_changed {
 		input.generation = input.generation.wrapping_add(1);
@@ -153,27 +153,28 @@ fn outside(atoms: &[InputAtom], at: usize, forward: bool) -> usize {
 /// Moves caret and anchor (no value change). The caret steps over an atom
 /// the way it is going; an anchor inside one takes in all of it.
 pub(super) fn select(doc: &mut Document, node: NodeId, caret: usize, anchor: usize) {
-	let input = &mut doc.node_mut(node).input;
+	let input = doc.node_mut(node).input.field_mut();
 	if let Some(history) = &mut input.history {
 		history.group = Group::None;
 	}
-	let (caret, anchor) = if input.atoms.is_empty() {
-		(caret, anchor)
-	} else {
-		let snapped = outside(&input.atoms, caret, caret >= input.caret);
-		let anchor = if anchor == caret {
-			snapped
-		} else {
-			outside(&input.atoms, anchor, anchor > caret)
-		};
-		(snapped, anchor)
+	let (caret, anchor) = match input.behavior.as_deref() {
+		None => (caret, anchor),
+		Some(behavior) => {
+			let snapped = behavior.snap(&input.value, caret, caret >= input.caret);
+			let anchor = if anchor == caret {
+				snapped
+			} else {
+				behavior.snap(&input.value, anchor, anchor > caret)
+			};
+			(snapped, anchor)
+		},
 	};
 	input.goal_x = None;
 	if input.caret == caret && input.anchor == anchor {
 		return;
 	}
 	spelling::caret_moving(doc, node, caret, anchor);
-	let input = &mut doc.node_mut(node).input;
+	let input = doc.node_mut(node).input.field_mut();
 	input.caret = caret;
 	input.anchor = anchor;
 	touched(doc, node, false);
@@ -223,19 +224,11 @@ fn splice(
 	if from == to && text.is_empty() {
 		return false;
 	}
-	record(input, group);
+	record(input, group, limit);
 	input.value.replace_range(from..to, text);
-	input.atoms.retain_mut(|InputAtom { range: atom, .. }| {
-		if atom.end <= from {
-			true
-		} else if atom.start >= to {
-			atom.start = atom.start - to + from + text.len();
-			atom.end = atom.end - to + from + text.len();
-			true
-		} else {
-			false
-		}
-	});
+	if let Some(behavior) = input.behavior.as_deref_mut() {
+		behavior.edited(from, to, text.len());
+	}
 	input.caret = from + text.len();
 	input.anchor = input.caret;
 	input.goal_x = None;
@@ -256,8 +249,14 @@ pub(super) fn replace(doc: &mut Document, node: NodeId, from: usize, to: usize, 
 /// line breaks) and ends any composition.
 pub(super) fn insert(doc: &mut Document, node: NodeId, text: &str, group: Group) {
 	let text = clean(is_textarea(doc, node), text);
-	let had_preedit = doc.node_mut(node).input.preedit.take().is_some();
-	let (from, to) = range(&doc.node(node).input);
+	let had_preedit = doc
+		.node_mut(node)
+		.input
+		.field_mut()
+		.preedit
+		.take()
+		.is_some();
+	let (from, to) = range(doc.node(node).input.field());
 	if !splice(doc, node, from, to, &text, group) && had_preedit {
 		doc.mark_layout(node);
 		touched(doc, node, false);
@@ -269,7 +268,7 @@ pub(super) fn insert(doc: &mut Document, node: NodeId, text: &str, group: Group)
 /// (an editor's Insert-key mode); a selection or composition is replaced
 /// as by [`insert`].
 pub(super) fn overwrite(doc: &mut Document, node: NodeId, text: &str) {
-	let input = &doc.node(node).input;
+	let input = doc.node(node).input.field();
 	let (from, to) = range(input);
 	if from != to || input.preedit.is_some() {
 		insert(doc, node, text, Group::Typing);
@@ -295,18 +294,25 @@ pub(super) fn compose(
 	cursor: Option<(usize, usize)>,
 ) {
 	if text.is_empty() {
-		if doc.node_mut(node).input.preedit.take().is_some() {
+		if doc
+			.node_mut(node)
+			.input
+			.field_mut()
+			.preedit
+			.take()
+			.is_some()
+		{
 			doc.mark_layout(node);
 			touched(doc, node, false);
 		}
 		return;
 	}
-	let (from, to) = range(&doc.node(node).input);
+	let (from, to) = range(doc.node(node).input.field());
 	if from != to {
 		splice(doc, node, from, to, "", Group::None);
 	}
 	let cursor = cursor.map(|(a, b)| (segment::floor_char(&text, a), segment::floor_char(&text, b)));
-	doc.node_mut(node).input.preedit = Some(Preedit { text, cursor });
+	doc.node_mut(node).input.field_mut().preedit = Some(Preedit { text, cursor });
 	doc.mark_layout(node);
 	touched(doc, node, false);
 }
@@ -314,7 +320,7 @@ pub(super) fn compose(
 /// Moves the caret to `to`, keeping the anchor when extending.
 fn move_to(doc: &mut Document, node: NodeId, to: usize, extend: bool) -> bool {
 	let anchor = if extend {
-		doc.node(node).input.anchor
+		doc.node(node).input.field().anchor
 	} else {
 		to
 	};
@@ -326,7 +332,7 @@ fn move_to(doc: &mut Document, node: NodeId, to: usize, extend: bool) -> bool {
 /// undo step). `group` coalesces consecutive single-grapheme deletes in one
 /// direction; word and line deletes pass [`Group::None`].
 fn delete(doc: &mut Document, node: NodeId, from: usize, to: usize, group: Group) -> bool {
-	let (start, end) = range(&doc.node(node).input);
+	let (start, end) = range(doc.node(node).input.field());
 	if start == end {
 		splice(doc, node, from, to, "", group);
 	} else {
@@ -337,13 +343,13 @@ fn delete(doc: &mut Document, node: NodeId, from: usize, to: usize, group: Group
 
 /// Selects the whole value.
 pub(super) fn select_all(doc: &mut Document, node: NodeId) {
-	let len = doc.node(node).input.value.len();
+	let len = doc.node(node).input.field().value.len();
 	select(doc, node, len, 0);
 }
 
 /// Puts the selection on the clipboard ([`Document::copy`]).
 fn copy(doc: &mut Document, node: NodeId) -> bool {
-	let input = &doc.node(node).input;
+	let input = doc.node(node).input.field();
 	let (start, end) = range(input);
 	if start == end {
 		return false;
@@ -355,7 +361,7 @@ fn copy(doc: &mut Document, node: NodeId) -> bool {
 
 /// Restores the previous (or undone, for `redo`) state.
 fn undo(doc: &mut Document, node: NodeId, redo: bool) {
-	let input = &mut doc.node_mut(node).input;
+	let input = doc.node_mut(node).input.field_mut();
 	let Some(history) = input.history.as_deref_mut() else {
 		return;
 	};
@@ -373,6 +379,9 @@ fn undo(doc: &mut Document, node: NodeId, redo: bool) {
 		anchor: input.anchor,
 		atoms:  std::mem::replace(&mut input.atoms, snapshot.atoms),
 	});
+	if let Some(behavior) = input.behavior.as_deref_mut() {
+		behavior.restore(snapshot.behavior);
+	}
 	history.group = Group::None;
 	input.caret = snapshot.caret;
 	input.anchor = snapshot.anchor;
@@ -437,13 +446,13 @@ fn hit_line(para: &Paragraph, value: &str, line: usize, x: f32) -> usize {
 fn value_paragraph(doc: &Document, node: NodeId) -> Option<&Paragraph> {
 	let n = doc.node(node);
 	let para = &n.layout.inline.as_ref()?.paragraph;
-	(!n.input.value.is_empty() && !para.lines.is_empty()).then_some(para)
+	(!n.input.field().value.is_empty() && !para.lines.is_empty()).then_some(para)
 }
 
 /// The visual line of textarea `node` holding offset `at`, as a value range
 /// (Home / End targets); the whole value before layout.
 fn visual_line(doc: &Document, node: NodeId, at: usize) -> (usize, usize) {
-	let value = doc.node(node).input.value.as_str();
+	let value = doc.node(node).input.field().value.as_str();
 	let Some(para) = value_paragraph(doc, node) else {
 		return (0, value.len());
 	};
@@ -469,7 +478,7 @@ fn bidi_layout(doc: &mut Document, node: NodeId) -> Option<bool> {
 /// (`right`: to its right, across lines in reading order); `from` at the
 /// value's visual ends.
 fn visual_step(doc: &Document, node: NodeId, from: usize, right: bool) -> usize {
-	let value = doc.node(node).input.value.as_str();
+	let value = doc.node(node).input.field().value.as_str();
 	value_paragraph(doc, node)
 		.and_then(|para| para.visual_step(0, from, right))
 		.map_or(from, |(_, to)| segment::snap(value, to))
@@ -480,7 +489,7 @@ fn visual_step(doc: &Document, node: NodeId, from: usize, right: bool) -> usize 
 /// vertical moves). Past the first / last line it goes to the value's start
 /// / end.
 fn vertical(doc: &Document, node: NodeId, from: usize, down: bool) -> (usize, Option<f32>) {
-	let input = &doc.node(node).input;
+	let input = doc.node(node).input.field();
 	let value = input.value.as_str();
 	let edge = if down { value.len() } else { 0 };
 	let Some(para) = value_paragraph(doc, node) else {
@@ -525,7 +534,7 @@ pub(super) fn command(doc: &mut Document, node: NodeId, command: EditCommand) ->
 	} else {
 		None
 	};
-	let input = &doc.node(node).input;
+	let input = doc.node(node).input.field();
 	if input.preedit.is_some() {
 		return false;
 	}
@@ -596,7 +605,7 @@ pub(super) fn command(doc: &mut Document, node: NodeId, command: EditCommand) ->
 			};
 			let (to, goal) = vertical(doc, node, from, down);
 			move_to(doc, node, to, extend);
-			doc.node_mut(node).input.goal_x = goal;
+			doc.node_mut(node).input.field_mut().goal_x = goal;
 			true
 		},
 		// A textarea pages to its value's ends.
@@ -692,7 +701,7 @@ pub(super) fn command(doc: &mut Document, node: NodeId, command: EditCommand) ->
 /// before layout).
 pub(super) fn offset_at(doc: &Document, node: NodeId, pos: [f32; 2]) -> Option<usize> {
 	let n = doc.node(node);
-	let input = &n.input;
+	let input = n.input.field();
 	if input.preedit.is_some() {
 		return None;
 	}
@@ -706,7 +715,7 @@ pub(super) fn offset_at(doc: &Document, node: NodeId, pos: [f32; 2]) -> Option<u
 	let scroll = if textarea {
 		n.scroll
 	} else {
-		[input.scroll_x, 0.0]
+		[n.input.scroll_x, 0.0]
 	};
 	let (x, y) = (x - inline.origin[0] + scroll[0], y - inline.origin[1] + scroll[1]);
 	let offset = segment::snap(&input.value, para.hit(x, y).1);
@@ -720,7 +729,7 @@ pub(super) fn offset_at(doc: &Document, node: NodeId, pos: [f32; 2]) -> Option<u
 /// `offset` selects: a word; a textarea's line between line breaks, an
 /// input's whole value.
 fn unit_at(doc: &Document, node: NodeId, unit: Unit, offset: usize) -> (usize, usize) {
-	let value = doc.node(node).input.value.as_str();
+	let value = doc.node(node).input.field().value.as_str();
 	match unit {
 		Unit::Char => (offset, offset),
 		Unit::Word => segment::word_at(value, offset),
@@ -740,7 +749,7 @@ pub(super) fn pointer_down(
 	extend: bool,
 ) -> Option<Drag> {
 	let offset = offset_at(doc, node, pos)?;
-	let input = &doc.node(node).input;
+	let input = doc.node(node).input.field();
 	let (caret, anchor, unit, origin) = match clicks {
 		0 | 1 => {
 			let anchor = if extend { input.anchor } else { offset };
@@ -806,7 +815,7 @@ pub(super) fn drag(
 
 /// Field `node` gained focus (it is spell-checked from now on).
 pub(super) fn focused(doc: &mut Document, node: NodeId) {
-	doc.node_mut(node).input.caret_epoch = doc.now;
+	doc.node_mut(node).input.field_mut().caret_epoch = doc.now;
 	doc.input.reveal = true;
 	doc.mark_paint(node);
 	spelling::focused(doc, node);
@@ -816,7 +825,10 @@ pub(super) fn focused(doc: &mut Document, node: NodeId) {
 /// the start.
 pub(super) fn blurred(doc: &mut Document, node: NodeId) {
 	let input = &mut doc.node_mut(node).input;
-	let had_preedit = input.preedit.take().is_some();
+	let had_preedit = input
+		.field
+		.as_mut()
+		.is_some_and(|f| f.preedit.take().is_some());
 	input.scroll_x = 0.0;
 	if had_preedit {
 		doc.mark_layout(node);
@@ -840,7 +852,7 @@ pub(super) fn reveal(doc: &mut Document, node: NodeId, follow: bool) {
 		doc.input.caret = None;
 		return;
 	};
-	let input = &n.input;
+	let input = n.input.field();
 	let l = &n.layout;
 	let width = (l.width - l.border[1] - l.border[3] - l.padding[1] - l.padding[3]).max(0.0);
 	let placeholder = input.value.is_empty() && input.preedit.is_none();
@@ -852,7 +864,7 @@ pub(super) fn reveal(doc: &mut Document, node: NodeId, follow: bool) {
 	} else {
 		inline.paragraph.width
 	};
-	let mut scroll = input.scroll_x;
+	let mut scroll = n.input.scroll_x;
 	if x - scroll > width - CARET_WIDTH {
 		scroll = x - width + CARET_WIDTH;
 	}
@@ -861,7 +873,7 @@ pub(super) fn reveal(doc: &mut Document, node: NodeId, follow: bool) {
 	}
 	scroll = scroll.clamp(0.0, (text_width + CARET_WIDTH - width).max(0.0));
 	let origin = inline.origin;
-	let old = input.scroll_x;
+	let old = n.input.scroll_x;
 	let rect = doc.rect_now(node);
 	doc.input.caret =
 		Some([rect.x + origin[0] + x - scroll, rect.y + origin[1] + y, CARET_WIDTH, h]);
@@ -894,7 +906,7 @@ fn reveal_textarea(doc: &mut Document, node: NodeId, follow: bool) {
 		doc.input.caret = None;
 		return;
 	};
-	let input = &n.input;
+	let input = n.input.field();
 	let l = &n.layout;
 	let placeholder = input.value.is_empty() && input.preedit.is_none();
 	let (x, y, h) = inline
@@ -931,7 +943,7 @@ impl Document {
 	/// The value of text field (`<input>` / `<textarea>`) `node` (DOM
 	/// `input.value`).
 	pub fn input_value(&self, node: NodeId) -> &str {
-		&self.node(node).input.value
+		&self.node(node).input.field().value
 	}
 
 	/// Visual (soft-wrapped) lines textarea `node`'s value takes at its
@@ -952,16 +964,20 @@ impl Document {
 		} else {
 			Cow::Borrowed(value)
 		};
-		let input = &mut self.node_mut(node).input;
-		if input.value == value && input.preedit.is_none() {
+		let field = self.node(node).input.field();
+		if field.value == value && field.preedit.is_none() {
+			// Unchanged: a field never edited keeps no state.
 			return;
+		}
+		let input = self.node_mut(node).input.field_mut();
+		if let Some(behavior) = input.behavior.as_deref_mut() {
+			behavior.edited(0, input.value.len(), value.len());
 		}
 		(*value).clone_into(&mut input.value);
 		input.caret = value.len();
 		input.anchor = input.caret;
 		input.preedit = None;
 		input.history = None;
-		input.atoms.clear();
 		input.goal_x = None;
 		input.caret_epoch = now;
 		input.generation = input.generation.wrapping_add(1);
@@ -1042,7 +1058,7 @@ impl Document {
 	/// units): both clamp to the value's length and a `start` past `end`
 	/// collapses to `end`.
 	pub fn select_input_range(&mut self, node: NodeId, start: usize, end: usize) {
-		let value = &self.node(node).input.value;
+		let value = &self.node(node).input.field().value;
 		let byte = |chars: usize| {
 			value
 				.char_indices()

@@ -7,12 +7,12 @@
 
 use super::{
 	ChainKind, Cursor, Drag, Event, EventKind, Modifiers, Pointer, PointerButton, PointerType,
-	Press, UiOf,
+	Press,
 	dispatch::{dispatch, element_of},
 	field, focus, host_text, scrollbar, select, set_chain, touch,
 };
 use crate::{
-	Document, NodeId, SelectionHandles, Tag,
+	Document, HasUi, NodeId, SelectionHandles, Tag,
 	css::{Keyword, Property},
 };
 
@@ -72,13 +72,8 @@ pub(super) fn target(doc: &mut Document, hit: Option<NodeId>) -> Option<NodeId> 
 /// fires `PointerLeave` (deepest first) on nodes that left it and
 /// `PointerEnter` (outermost first) on nodes that joined it. Returns whether a
 /// handler ran.
-pub(super) fn hover<A: 'static>(
-	app: &mut A,
-	ui_of: UiOf<A>,
-	hit: Option<NodeId>,
-	p: &PointerInput,
-) -> bool {
-	let doc: &mut Document = ui_of(app);
+pub(super) fn hover<A: HasUi>(app: &mut A, hit: Option<NodeId>, p: &PointerInput) -> bool {
+	let doc: &mut Document = app.ui();
 	doc.input.hovered = hit;
 	let Some((left, entered)) = set_chain(doc, ChainKind::Hover, hit) else {
 		return false;
@@ -86,10 +81,10 @@ pub(super) fn hover<A: 'static>(
 	scrollbar::entered(doc, &entered);
 	let mut ran = false;
 	for node in left {
-		ran |= dispatch(app, ui_of, &mut event(EventKind::PointerLeave, node, p));
+		ran |= dispatch(app, &mut event(EventKind::PointerLeave, node, p));
 	}
 	for node in entered {
-		ran |= dispatch(app, ui_of, &mut event(EventKind::PointerEnter, node, p));
+		ran |= dispatch(app, &mut event(EventKind::PointerEnter, node, p));
 	}
 	ran
 }
@@ -98,8 +93,8 @@ pub(super) fn hover<A: 'static>(
 /// whether a handler ran: `None` once it left the document, which the first
 /// time fires `LostPointerCapture` at the root (the caller falls back to the
 /// hit node).
-fn captured<A: 'static>(app: &mut A, ui_of: UiOf<A>, p: &PointerInput) -> (Option<NodeId>, bool) {
-	let doc: &mut Document = ui_of(app);
+fn captured<A: HasUi>(app: &mut A, p: &PointerInput) -> (Option<NodeId>, bool) {
+	let doc: &mut Document = app.ui();
 	let Some(press) = doc.input.press else {
 		return (None, false);
 	};
@@ -113,17 +108,12 @@ fn captured<A: 'static>(app: &mut A, ui_of: UiOf<A>, p: &PointerInput) -> (Optio
 		press.lost = true;
 	}
 	let root = doc.root();
-	(None, dispatch(app, ui_of, &mut event(EventKind::LostPointerCapture, root, p)))
+	(None, dispatch(app, &mut event(EventKind::LostPointerCapture, root, p)))
 }
 
 /// Button pressed over `hit` (a mouse reports pressure 0.5 while a button is
 /// down, like the DOM).
-pub(super) fn down<A: 'static>(
-	app: &mut A,
-	ui_of: UiOf<A>,
-	hit: Option<NodeId>,
-	mut p: PointerInput,
-) -> bool {
+pub(super) fn down<A: HasUi>(app: &mut A, hit: Option<NodeId>, mut p: PointerInput) -> bool {
 	if p.pointer.kind == PointerType::Mouse {
 		p.pointer.pressure = 0.5;
 	}
@@ -131,19 +121,20 @@ pub(super) fn down<A: 'static>(
 	let mut ran = if touch {
 		false
 	} else {
-		ui_of(app).input.pointer = Some(p.pos);
-		hover(app, ui_of, hit, &p)
+		app.ui().input.pointer = Some(p.pos);
+		hover(app, hit, &p)
 	};
 	// An earlier press of this button whose release never came (a native
 	// loop or another window took it) ends canceled before this one starts.
-	let lost = ui_of(app)
+	let lost = app
+		.ui()
 		.input
 		.press
 		.is_some_and(|press| press.pointer.id == p.pointer.id && press.button == p.button);
 	if lost {
-		ran |= cancel(app, ui_of, p.pointer.id);
+		ran |= cancel(app, p.pointer.id);
 	}
-	let doc: &mut Document = ui_of(app);
+	let doc: &mut Document = app.ui();
 	let target = hit.unwrap_or_else(|| doc.root());
 	doc.input.press = Some(Press {
 		target,
@@ -176,8 +167,8 @@ pub(super) fn down<A: 'static>(
 		set_chain(doc, ChainKind::Active, hit);
 	}
 	let mut down = event(EventKind::PointerDown, target, &p);
-	ran |= dispatch(app, ui_of, &mut down);
-	let doc: &mut Document = ui_of(app);
+	ran |= dispatch(app, &mut down);
+	let doc: &mut Document = app.ui();
 	if down.is_prevented()
 		&& let Some(press) = &mut doc.input.press
 	{
@@ -236,15 +227,10 @@ fn default_down(doc: &mut Document, down: &Event, p: &PointerInput) -> bool {
 }
 
 /// Pointer moved over `hit`.
-pub(super) fn moved<A: 'static>(
-	app: &mut A,
-	ui_of: UiOf<A>,
-	hit: Option<NodeId>,
-	mut p: PointerInput,
-) -> bool {
+pub(super) fn moved<A: HasUi>(app: &mut A, hit: Option<NodeId>, mut p: PointerInput) -> bool {
 	let touch = p.touch();
 	let mut ran = false;
-	let doc: &mut Document = ui_of(app);
+	let doc: &mut Document = app.ui();
 	if p.pointer.kind == PointerType::Mouse {
 		p.pointer.pressure = if doc.input.press.is_some() { 0.5 } else { 0.0 };
 	}
@@ -255,8 +241,8 @@ pub(super) fn moved<A: 'static>(
 	}
 	if !touch {
 		doc.input.pointer = Some(p.pos);
-		ran = hover(app, ui_of, hit, &p);
-		let doc: &mut Document = ui_of(app);
+		ran = hover(app, hit, &p);
+		let doc: &mut Document = app.ui();
 		if let Some(Drag::Thumb { node, axis, grab }) = doc.input.drag {
 			scrollbar::moved(doc, node, axis, grab, p.pos);
 			update_cursor(doc, p.pos);
@@ -267,13 +253,13 @@ pub(super) fn moved<A: 'static>(
 			scrollbar::hold(doc, bar);
 		}
 	}
-	let (capture, lost) = captured(app, ui_of, &p);
+	let (capture, lost) = captured(app, &p);
 	ran |= lost;
-	let doc: &mut Document = ui_of(app);
+	let doc: &mut Document = app.ui();
 	let target = capture.or(hit).unwrap_or_else(|| doc.root());
 	let mut moved = event(EventKind::PointerMove, target, &p);
-	ran |= dispatch(app, ui_of, &mut moved);
-	let doc: &mut Document = ui_of(app);
+	ran |= dispatch(app, &mut moved);
+	let doc: &mut Document = app.ui();
 	if moved.is_prevented()
 		&& let Some(press) = &mut doc.input.press
 	{
@@ -288,13 +274,13 @@ pub(super) fn moved<A: 'static>(
 				}
 			},
 			Some(Drag::Host { node, origin }) => {
-				host_text::drag_words(app, ui_of, node, origin, p.pos);
+				host_text::drag_words(app, node, origin, p.pos);
 			},
 			Some(Drag::Thumb { .. }) | None => {},
 		}
 	}
 	if !touch {
-		update_cursor(ui_of(app), p.pos);
+		update_cursor(app.ui(), p.pos);
 	}
 	ran
 }
@@ -311,20 +297,15 @@ fn common_ancestor(doc: &Document, a: NodeId, b: NodeId) -> Option<NodeId> {
 /// release targets, unless the press started a drag out of the window or was
 /// denied its click (a prevented [`EventKind::ForceClick`], a touch that
 /// moved past the slop or long-pressed, [`Document::deny_click`]).
-pub(super) fn up<A: 'static>(
-	app: &mut A,
-	ui_of: UiOf<A>,
-	hit: Option<NodeId>,
-	mut p: PointerInput,
-) -> bool {
+pub(super) fn up<A: HasUi>(app: &mut A, hit: Option<NodeId>, mut p: PointerInput) -> bool {
 	if p.pointer.kind == PointerType::Mouse {
 		p.pointer.pressure = 0.0;
 	}
 	let touch = p.touch();
 	if !touch {
-		ui_of(app).input.pointer = Some(p.pos);
+		app.ui().input.pointer = Some(p.pos);
 	}
-	let doc: &mut Document = ui_of(app);
+	let doc: &mut Document = app.ui();
 	if let Some(Drag::Thumb { .. }) = doc.input.drag
 		&& doc
 			.input
@@ -338,8 +319,8 @@ pub(super) fn up<A: 'static>(
 		update_cursor(doc, p.pos);
 		return true;
 	}
-	let (capture, lost) = captured(app, ui_of, &p);
-	let doc: &mut Document = ui_of(app);
+	let (capture, lost) = captured(app, &p);
+	let doc: &mut Document = app.ui();
 	let press = doc.input.press.filter(|press| press.button == p.button);
 	let target = capture.or(hit).unwrap_or_else(|| doc.root());
 	if press.is_some() {
@@ -350,8 +331,8 @@ pub(super) fn up<A: 'static>(
 	if primary {
 		set_chain(doc, ChainKind::Active, None);
 	}
-	let mut ran = dispatch(app, ui_of, &mut event(EventKind::PointerUp, target, &p)) || lost;
-	let doc: &mut Document = ui_of(app);
+	let mut ran = dispatch(app, &mut event(EventKind::PointerUp, target, &p)) || lost;
+	let doc: &mut Document = app.ui();
 	if primary
 		&& doc.input.drag_out.is_none()
 		&& let Some(press) = press
@@ -365,13 +346,13 @@ pub(super) fn up<A: 'static>(
 		if p.pointer.kind != PointerType::Mouse {
 			doc.input.tapped = Some(p.pointer.kind);
 		}
-		ran |= dispatch(app, ui_of, &mut event(EventKind::Click, click_target, &clicked));
+		ran |= dispatch(app, &mut event(EventKind::Click, click_target, &clicked));
 		if press.clicks == 2 {
-			ran |= dispatch(app, ui_of, &mut event(EventKind::DblClick, click_target, &clicked));
+			ran |= dispatch(app, &mut event(EventKind::DblClick, click_target, &clicked));
 		}
 	}
 	if !touch {
-		update_cursor(ui_of(app), p.pos);
+		update_cursor(app.ui(), p.pos);
 	}
 	ran
 }
@@ -382,8 +363,8 @@ pub(super) fn up<A: 'static>(
 /// capture target (the root once it left the document), with the press,
 /// `:active` and any selection drag cleared and no `Click`. Returns whether
 /// a handler ran; false without such a press.
-pub(super) fn cancel<A: 'static>(app: &mut A, ui_of: UiOf<A>, id: u32) -> bool {
-	let doc: &mut Document = ui_of(app);
+pub(super) fn cancel<A: HasUi>(app: &mut A, id: u32) -> bool {
+	let doc: &mut Document = app.ui();
 	let Some(press) = doc.input.press.filter(|press| press.pointer.id == id) else {
 		return false;
 	};
@@ -406,9 +387,9 @@ pub(super) fn cancel<A: 'static>(app: &mut A, ui_of: UiOf<A>, id: u32) -> bool {
 		pointer: Pointer { pressure: 0.0, ..press.pointer },
 		mods:    Modifiers::default(),
 	};
-	let ran = dispatch(app, ui_of, &mut event(EventKind::PointerCancel, target, &p));
+	let ran = dispatch(app, &mut event(EventKind::PointerCancel, target, &p));
 	if !p.touch() {
-		let doc: &mut Document = ui_of(app);
+		let doc: &mut Document = app.ui();
 		update_cursor(doc, press.pos);
 	}
 	ran
@@ -419,28 +400,22 @@ pub(super) fn cancel<A: 'static>(app: &mut A, ui_of: UiOf<A>, id: u32) -> bool {
 /// touched down on (touch pointers are implicitly captured), or the root
 /// once that left the document. No hover, `:active`, focus, click, capture
 /// or cursor change. Returns whether a handler ran.
-pub(super) fn raw<A: 'static>(
-	app: &mut A,
-	ui_of: UiOf<A>,
-	kind: EventKind,
-	target: NodeId,
-	p: PointerInput,
-) -> bool {
-	let doc: &mut Document = ui_of(app);
+pub(super) fn raw<A: HasUi>(app: &mut A, kind: EventKind, target: NodeId, p: PointerInput) -> bool {
+	let doc: &mut Document = app.ui();
 	let target = if doc.contains(target) {
 		target
 	} else {
 		doc.root()
 	};
-	dispatch(app, ui_of, &mut event(kind, target, &p))
+	dispatch(app, &mut event(kind, target, &p))
 }
 
 /// Pointer left the window: the hovered chain empties. An explicit capture
 /// keeps its cursor (the drag goes on outside the window).
-pub(super) fn leave<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
-	let pos = ui_of(app).input.pointer.unwrap_or([0.0, 0.0]);
-	let ran = hover(app, ui_of, None, &PointerInput::at(pos, Modifiers::default()));
-	let doc: &mut Document = ui_of(app);
+pub(super) fn leave<A: HasUi>(app: &mut A) -> bool {
+	let pos = app.ui().input.pointer.unwrap_or([0.0, 0.0]);
+	let ran = hover(app, None, &PointerInput::at(pos, Modifiers::default()));
+	let doc: &mut Document = app.ui();
 	if !matches!(doc.input.drag, Some(Drag::Thumb { .. })) {
 		scrollbar::hold(doc, None);
 	}

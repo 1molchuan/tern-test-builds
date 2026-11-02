@@ -1885,7 +1885,7 @@ mod tests {
 		};
 		let play = |app: &mut Tern, events: &[InputEvent]| {
 			for ev in events {
-				Ui::handle_input(app, |app: &mut Tern| &mut app.ui, ev.clone());
+				Ui::handle_input(app, ev.clone());
 			}
 		};
 		let swipe =

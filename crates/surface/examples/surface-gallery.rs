@@ -140,7 +140,7 @@ fn main() {
 			// ([`stencil_surface::hovercard::DELAY_MS`]).
 			if let Some(pill) = element(&app.ui, "jobs", panes[0]) {
 				let r = app.ui.rect_now(pill);
-				Ui::handle_input(&mut app, App::ui, InputEvent::PointerMove {
+				Ui::handle_input(&mut app, InputEvent::PointerMove {
 					x:       r.x + r.w / 2.0,
 					y:       r.y + r.h / 2.0,
 					pointer: Pointer::default(),

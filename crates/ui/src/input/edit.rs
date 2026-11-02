@@ -46,8 +46,8 @@ use stencil_textbuf::segment;
 
 #[cfg(doc)]
 use super::InputState;
-use super::{EditCommand, Event, EventKind, UiOf, dispatch::dispatch, field::CARET_WIDTH, focus};
-use crate::{Document, NodeId, gfx};
+use super::{EditCommand, Event, EventKind, dispatch::dispatch, field::CARET_WIDTH, focus};
+use crate::{Document, HasUi, NodeId, gfx};
 
 #[cfg(test)]
 mod tests;
@@ -196,13 +196,8 @@ pub(super) fn blurred(doc: &mut Document, node: NodeId) {
 
 /// Dispatches `input` to edit context `node` as [`EventKind::BeforeInput`];
 /// returns the event (prevented when a handler handled it).
-pub(super) fn deliver<A: 'static>(
-	app: &mut A,
-	ui_of: UiOf<A>,
-	node: NodeId,
-	input: BeforeInput,
-) -> Event {
-	let doc: &mut Document = ui_of(app);
+pub(super) fn deliver<A: HasUi>(app: &mut A, node: NodeId, input: BeforeInput) -> Event {
+	let doc: &mut Document = app.ui();
 	if let Some(state) = doc.node_mut(node).input.edit.as_deref_mut() {
 		match &input {
 			BeforeInput::Preedit { text, .. } => state.composing = !text.is_empty(),
@@ -212,7 +207,7 @@ pub(super) fn deliver<A: 'static>(
 	}
 	let mut event = Event::new(EventKind::BeforeInput, node);
 	event.before_input = Some(input);
-	dispatch(app, ui_of, &mut event);
+	dispatch(app, &mut event);
 	event
 }
 
