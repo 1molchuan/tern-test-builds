@@ -7,11 +7,19 @@
 //! class="fld-in">[extras]</div>`; the wrapper draws the well, its hairline
 //! and the focus ring (`:focus-within`), so icons and buttons sit inside the
 //! field.
+//!
+//! [`Atoms`] makes runs of any text field's value edit as one unit (a chat
+//! field's attachment tokens).
 
-use std::rc::Rc;
+use std::{any::Any, ops::Range, rc::Rc};
 
-use stencil_icons::Icon;
-use stencil_ui::{Component, Event, EventKind, Handle, HasUi, Key, NodeId, Tag, Ui};
+use stencil_icons::{AnyIcon, IconSet};
+use stencil_ui::{
+	Component, Event, EventKind, FieldBehavior, FieldHighlight, Handle, HasUi, Key, NodeId, Tag, Ui,
+	css::HighlightName,
+};
+
+use crate::Glyphs;
 
 /// Text callback.
 type OnText<A> = Rc<dyn Fn(&mut A, &str)>;
@@ -137,7 +145,7 @@ fn mount_field<A: HasUi>(
 	ui: &mut Ui<A>,
 	parent: NodeId,
 	look: &Look,
-	icon: Option<Icon>,
+	icon: Option<AnyIcon>,
 	class: &str,
 ) -> (NodeId, NodeId) {
 	let root = ui.create(Tag::Div);
@@ -183,7 +191,7 @@ fn mount_clear<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> NodeId {
 	ui.set_attr(clear, "aria-label", "Clear");
 	ui.set_attr(clear, "title", "Clear");
 	ui.set_attr(clear, "tabindex", "-1");
-	super::decorative_icon(ui, Icon::X, clear);
+	super::decorative_glyph(ui, |g| g.close, clear);
 	ui.append(root, clear);
 	clear
 }
@@ -246,6 +254,8 @@ macro_rules! look_setters {
 pub struct TextField<A: 'static> {
 	/// Shared options.
 	look:      Look,
+	/// Leading icon.
+	icon:      Option<AnyIcon>,
 	/// Whether a clear button shows while there is text.
 	clearable: bool,
 	/// Called with the text after every edit.
@@ -256,7 +266,13 @@ pub struct TextField<A: 'static> {
 
 impl<A: 'static> Default for TextField<A> {
 	fn default() -> Self {
-		Self { look: Look::default(), clearable: false, on_input: None, on_commit: None }
+		Self {
+			look:      Look::default(),
+			icon:      None,
+			clearable: false,
+			on_input:  None,
+			on_commit: None,
+		}
 	}
 }
 
@@ -267,6 +283,13 @@ impl<A: 'static> TextField<A> {
 	#[must_use]
 	pub const fn spellcheck(mut self, on: bool) -> Self {
 		self.look.spellcheck = on;
+		self
+	}
+
+	/// Shows `icon` (of any set) before the text.
+	#[must_use]
+	pub fn icon(mut self, icon: impl IconSet) -> Self {
+		self.icon = Some(icon.any());
 		self
 	}
 
@@ -296,7 +319,7 @@ impl<A: HasUi> Component<A> for TextField<A> {
 	type Handle = FieldHandle;
 
 	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> FieldHandle {
-		let (root, input) = mount_field(ui, parent, &self.look, None, "");
+		let (root, input) = mount_field(ui, parent, &self.look, self.icon, "");
 		let clear = self.clearable.then(|| mount_clear(ui, root));
 		let handle = FieldHandle { root, input, clear };
 		wire_text(ui, handle, self.on_input, self.on_commit, Escape::Off);
@@ -332,7 +355,7 @@ fn wire_text<A: HasUi>(
 	};
 	let f = on_input.clone();
 	ui.on(input, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
-		if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+		if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 			return;
 		}
 		match ev.key {
@@ -441,7 +464,8 @@ impl<A: HasUi> Component<A> for SearchField<A> {
 	type Handle = FieldHandle;
 
 	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> FieldHandle {
-		let (root, input) = mount_field(ui, parent, &self.look, Some(Icon::Search), "search");
+		let search = Glyphs::of(ui).search;
+		let (root, input) = mount_field(ui, parent, &self.look, Some(search), "search");
 		ui.set_attr(input, "type", "search");
 		if let Some(keys) = self.keys {
 			let kbd = ui.create(Tag::Span);
@@ -644,7 +668,8 @@ impl<A: HasUi> Component<A> for NumberField<A> {
 		let steps = ui.create(Tag::Span);
 		ui.add_class(steps, "fld-step");
 		ui.append(root, steps);
-		for (icon, label, dir) in [(Icon::ChevUp, "Increase", 1), (Icon::Chev, "Decrease", -1)] {
+		let glyphs = Glyphs::of(ui);
+		for (icon, label, dir) in [(glyphs.chev_up, "Increase", 1), (glyphs.chev, "Decrease", -1)] {
 			let b = ui.create(Tag::Button);
 			ui.set_attr(b, "aria-label", label);
 			ui.set_attr(b, "tabindex", "-1");
@@ -676,7 +701,7 @@ impl<A: HasUi> Component<A> for NumberField<A> {
 				Some(Key::Down) => -1,
 				_ => return,
 			};
-			if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+			if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 				return;
 			}
 			ev.prevent();
@@ -706,9 +731,214 @@ fn nudge<A: HasUi>(app: &mut A, handle: NumberHandle, times: i64, f: Option<&OnN
 	}
 }
 
+/// Atoms of a text field's value (its [`FieldBehavior`]): runs edited as
+/// one unit, such as a chat field's attachment tokens. The caret steps over
+/// an atom, a selection takes it in whole, a deletion that reaches into one
+/// removes all of it, and an edit splitting one turns it into plain text.
+/// Each paints in its custom highlight: the `color` and `background-color`
+/// of the field's `::highlight(<name>)` (the field's own text color without
+/// one). Undo and redo bring atoms back with their text; setting the value
+/// drops them.
+#[derive(Debug, Default)]
+pub struct Atoms {
+	/// The atoms, sorted and disjoint.
+	atoms: Vec<FieldHighlight>,
+}
+
+impl Atoms {
+	/// Puts `atom` over the selection of text field `node` (ending any
+	/// composition) as one unit in custom highlight `highlight`, giving the
+	/// field [`Atoms`] unless it has them. A space keeps it apart from the
+	/// text on either side; the caret lands after it. One undo step.
+	pub fn insert<A: 'static>(ui: &mut Ui<A>, node: NodeId, atom: &str, highlight: &str) {
+		// An input drops line breaks (a textarea keeps them).
+		let textarea = ui.node(node).tag() == Some(Tag::Textarea);
+		if atom.is_empty() || !textarea && atom.chars().all(|c| matches!(c, '\r' | '\n')) {
+			return;
+		}
+		if ui.field_behavior::<Self>(node).is_none() {
+			ui.set_field_behavior(node, Some(Box::new(Self::default())));
+		}
+		let input = ui.node(node).input();
+		let (caret, anchor) = (input.caret(), input.anchor());
+		let (from, to) = (caret.min(anchor), caret.max(anchor));
+		let value = input.value();
+		let lead = value[..from]
+			.chars()
+			.next_back()
+			.is_some_and(|c| !c.is_whitespace());
+		let trail = !value[to..].starts_with(char::is_whitespace);
+		// The edit takes in the atoms the selection reaches into.
+		let start = match ui.field_behavior::<Self>(node) {
+			Some(atoms) if from < to => atoms.widen(value, from..to).start,
+			_ => from,
+		};
+		let mut text = String::with_capacity(atom.len() + 2);
+		if lead {
+			text.push(' ');
+		}
+		text.push_str(atom);
+		if trail {
+			text.push(' ');
+		}
+		ui.insert_input_text(node, &text);
+		let end = ui.node(node).input().caret() - usize::from(trail);
+		let start = start + usize::from(lead);
+		let Some(atoms) = ui.field_behavior_mut::<Self>(node) else {
+			return;
+		};
+		let at = atoms.atoms.partition_point(|a| a.range.end <= start);
+		let highlight = HighlightName::new(highlight);
+		atoms
+			.atoms
+			.insert(at, FieldHighlight { range: start..end, highlight });
+	}
+
+	/// The atoms of text field `node`, in order of their place in its
+	/// value (none without [`Atoms`]).
+	pub fn of<A: 'static>(ui: &Ui<A>, node: NodeId) -> &[FieldHighlight] {
+		ui.field_behavior::<Self>(node)
+			.map_or(&[][..], |atoms| &atoms.atoms)
+	}
+}
+
+impl FieldBehavior for Atoms {
+	fn snap(&self, _value: &str, at: usize, forward: bool) -> usize {
+		self
+			.atoms
+			.iter()
+			.map(|a| &a.range)
+			.find(|a| a.start < at && at < a.end)
+			.map_or(at, |a| if forward { a.end } else { a.start })
+	}
+
+	fn widen(&self, _value: &str, range: Range<usize>) -> Range<usize> {
+		let Range { start: mut from, end: mut to } = range;
+		// Sorted and disjoint: one pass reaches every atom the range touches.
+		for FieldHighlight { range: atom, .. } in &self.atoms {
+			if atom.start < to && atom.end > from {
+				from = from.min(atom.start);
+				to = to.max(atom.end);
+			}
+		}
+		from..to
+	}
+
+	fn edited(&mut self, from: usize, to: usize, inserted: usize) {
+		self.atoms.retain_mut(|FieldHighlight { range: atom, .. }| {
+			if atom.end <= from {
+				true
+			} else if atom.start >= to {
+				atom.start = atom.start - to + from + inserted;
+				atom.end = atom.end - to + from + inserted;
+				true
+			} else {
+				false
+			}
+		});
+	}
+
+	fn highlights(&self) -> &[FieldHighlight] {
+		&self.atoms
+	}
+
+	fn save(&self) -> Option<Box<dyn Any + Send + Sync>> {
+		if self.atoms.is_empty() {
+			return None;
+		}
+		Some(Box::new(self.atoms.clone()))
+	}
+
+	fn restore(&mut self, saved: Option<Box<dyn Any + Send + Sync>>) {
+		self.atoms = saved
+			.and_then(|saved| saved.downcast::<Vec<FieldHighlight>>().ok())
+			.map(|atoms| *atoms)
+			.unwrap_or_default();
+	}
+}
+
 #[cfg(test)]
 mod tests {
-	use super::NumberRange;
+	use stencil_ui::{EditCommand, HasUi, InputEvent, NodeId, Tag, Ui, css::HighlightName};
+
+	use super::{Atoms, NumberRange};
+
+	struct App {
+		ui: Ui<Self>,
+	}
+
+	impl HasUi for App {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	/// A focused `<input>`.
+	fn field_app() -> (App, NodeId) {
+		let mut app = App { ui: Ui::new() };
+		let body = app.ui.body();
+		let input = app.ui.create(Tag::Input);
+		app.ui.append(body, input);
+		app.ui.focus(input);
+		(app, input)
+	}
+
+	fn command(app: &mut App, command: EditCommand) {
+		Ui::handle_input(app, InputEvent::Command(command));
+	}
+
+	fn caret(app: &App, input: NodeId) -> (usize, usize) {
+		let state = app.ui.node(input).input();
+		(state.anchor(), state.caret())
+	}
+
+	#[test]
+	fn atoms_are_spaced_stepped_over_and_deleted_whole() {
+		let (mut app, input) = field_app();
+		let atoms = |app: &App| -> Vec<(usize, usize)> {
+			Atoms::of(&app.ui, input)
+				.iter()
+				.map(|a| (a.range.start, a.range.end))
+				.collect()
+		};
+		Ui::handle_input(&mut app, InputEvent::Text("see".into()));
+		Atoms::insert(&mut app.ui, input, "@#1", "ref");
+		assert_eq!(app.ui.input_value(input), "see @#1 ", "a space keeps it apart on both sides");
+		assert_eq!(atoms(&app), [(4, 7)]);
+		Ui::handle_input(&mut app, InputEvent::Text("ok".into()));
+
+		command(&mut app, EditCommand::MoveWordLeft { extend: false });
+		command(&mut app, EditCommand::MoveLeft { extend: false });
+		command(&mut app, EditCommand::MoveLeft { extend: false });
+		assert_eq!(caret(&app, input), (4, 4), "the caret steps over the atom");
+		command(&mut app, EditCommand::MoveRight { extend: true });
+		assert_eq!(caret(&app, input), (4, 7), "a selection takes it in whole");
+		command(&mut app, EditCommand::MoveRight { extend: false });
+
+		command(&mut app, EditCommand::DeleteBackward);
+		assert_eq!(app.ui.input_value(input), "see  ok", "one backspace removes all of it");
+		assert!(Atoms::of(&app.ui, input).is_empty());
+		command(&mut app, EditCommand::Undo);
+		assert_eq!(app.ui.input_value(input), "see @#1 ok");
+		assert_eq!(atoms(&app), [(4, 7)], "undo brings the atom back");
+
+		// Text typed before it moves it along; an atom set at a space keeps it.
+		command(&mut app, EditCommand::MoveDocStart { extend: false });
+		Ui::handle_input(&mut app, InputEvent::Text("we ".into()));
+		assert_eq!(atoms(&app), [(7, 10)]);
+		command(&mut app, EditCommand::MoveDocEnd { extend: false });
+		Atoms::insert(&mut app.ui, input, "@#2", "file");
+		assert_eq!(app.ui.input_value(input), "we see @#1 ok @#2 ");
+		assert_eq!(atoms(&app), [(7, 10), (14, 17)]);
+		let highlights: Vec<_> = Atoms::of(&app.ui, input)
+			.iter()
+			.map(|a| a.highlight)
+			.collect();
+		let named = HighlightName::new;
+		assert_eq!(highlights, [named("ref"), named("file")], "each atom keeps its highlight");
+		app.ui.set_input_value(input, "plain");
+		assert!(Atoms::of(&app.ui, input).is_empty(), "a new value has none");
+	}
 
 	#[test]
 	fn range_parses_integers_within_bounds() {

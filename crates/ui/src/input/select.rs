@@ -4,13 +4,19 @@
 //!
 //! Positions are `(text node, byte offset)`, found by hit-testing the inline
 //! formatting context ([`crate::layout::InlineLayout`]) under the pointer.
+//!
+//! Copying joins the selected text of each line box, a line break between
+//! lines (a blank line where the document's [`SelectionSerializer`] spaces
+//! blocks apart), tabs between table cells, and indents nested list items
+//! under their parent's marker. An element covered whole copies its
+//! [`Document::set_copy_text`] in place of its content.
 
 use std::{borrow::Cow, cmp::Ordering, rc::Rc};
 
 use smallvec::SmallVec;
 use stencil_textbuf::segment;
 
-use super::{Drag, PaintedSelection, Selection, TextPos, Unit};
+use super::{Drag, PaintedSelection, Selection, SelectionSerializer, TextPos, Unit};
 use crate::{
 	Document, NodeId, NodeKind, Tag,
 	css::{Keyword, Property, PseudoElement},
@@ -667,15 +673,11 @@ impl Bounds {
 	}
 }
 
-/// The attribute giving a replaced element (`img`, `svg`) the text a
-/// selection spanning it copies, as its pixels hold none (a typeset
-/// formula's TeX source).
-const COPY_TEXT: &str = "data-copy";
-
 /// What selected node `node` contributes to the copied text: the selected
-/// part of a shown text node, or the [`COPY_TEXT`] of a shown, selectable
-/// replaced element the selection spans (the walk only visits elements
-/// between its endpoints, which are text).
+/// part of a shown text node, or the copy text
+/// ([`Document::set_copy_text`]) of a shown, selectable element the
+/// selection covers whole (the walk only visits elements after its start,
+/// a text node; one holding its end is covered in part).
 fn copied_piece<'a>(doc: &'a Document, bounds: &Bounds, node: NodeId) -> Option<Cow<'a, str>> {
 	let shown = |n: NodeId| {
 		!doc
@@ -685,13 +687,11 @@ fn copied_piece<'a>(doc: &'a Document, bounds: &Bounds, node: NodeId) -> Option<
 			.is(Property::Display, Keyword::None)
 	};
 	let Some(text) = text_of(doc, node) else {
-		if !matches!(doc.node(node).tag(), Some(Tag::Img | Tag::Svg))
-			|| !shown(node)
-			|| !selectable(doc, node)
-		{
+		let copy = doc.node(node).input.copy_text.as_deref()?;
+		if !shown(node) || !selectable(doc, node) || bounds.end_chain.contains(&node) {
 			return None;
 		}
-		return doc.attr(node, COPY_TEXT)?.text();
+		return Some(Cow::Borrowed(copy));
 	};
 	if !shown(doc.parent(node)?) {
 		return None;
@@ -716,17 +716,27 @@ fn cell_of(doc: &Document, node: NodeId) -> Option<(NodeId, NodeId, usize)> {
 	Some((cell, row, index))
 }
 
-/// Whether text node `node` is a list item's marker: its `::marker`, or a
-/// `::before` drawing one for a list styled `list-style: none` (omp's
-/// console `-`).
-fn in_marker(doc: &Document, node: NodeId) -> bool {
-	doc.parent(node).is_some_and(|p| match doc.node(p).pseudo {
+/// The document's selection serializer, if it has one.
+fn serializer(doc: &Document) -> Option<&dyn SelectionSerializer> {
+	doc.input.serializer.as_deref()
+}
+
+/// Whether generated box `pseudo` draws its list item's marker: a
+/// `::marker`, or a `::before` the serializer says draws one
+/// ([`SelectionSerializer::before_is_marker`]).
+fn is_marker(doc: &Document, pseudo: NodeId) -> bool {
+	match doc.node(pseudo).pseudo {
 		Some(PseudoElement::Marker) => true,
-		Some(PseudoElement::Before) => doc
-			.parent(p)
-			.is_some_and(|li| doc.node(li).tag() == Some(Tag::Li)),
+		Some(PseudoElement::Before) => {
+			serializer(doc).is_some_and(|s| s.before_is_marker(doc, pseudo))
+		},
 		_ => false,
-	})
+	}
+}
+
+/// Whether text node `node` is a list item's marker ([`is_marker`]).
+fn in_marker(doc: &Document, node: NodeId) -> bool {
+	doc.parent(node).is_some_and(|p| is_marker(doc, p))
 }
 
 /// The columns list item `li`'s shown marker takes on its line: its text
@@ -735,9 +745,12 @@ fn marker_width(doc: &Document, li: NodeId) -> usize {
 	doc.children(li)
 		.iter()
 		.filter(|&&c| {
-			let node = doc.node(c);
-			matches!(node.pseudo, Some(PseudoElement::Marker | PseudoElement::Before))
-				&& !node.style.computed.is(Property::Display, Keyword::None)
+			is_marker(doc, c)
+				&& !doc
+					.node(c)
+					.style
+					.computed
+					.is(Property::Display, Keyword::None)
 		})
 		.find_map(|&m| doc.children(m).iter().find_map(|&t| text_of(doc, t)))
 		.map_or_default(|text| match text.trim_end().chars().count() {
@@ -759,29 +772,19 @@ fn indent(doc: &Document, node: NodeId, out: &mut String) {
 	out.extend(std::iter::repeat_n(' ', width));
 }
 
-/// Whether element `n` is a block a copy sets apart by a blank line, as
-/// Markdown separates its blocks: a paragraph, heading, quote, code block,
-/// table, or a list outside any list item (a nested list goes on with its
-/// item).
-fn spaced(doc: &Document, n: NodeId) -> bool {
-	match doc.node(n).tag() {
-		Some(
-			Tag::P | Tag::H1 | Tag::H2 | Tag::H3 | Tag::H4 | Tag::Pre | Tag::Blockquote | Tag::Table,
-		) => true,
-		Some(Tag::Ul | Tag::Ol) => !doc.ancestors(n).any(|a| doc.node(a).tag() == Some(Tag::Li)),
-		_ => false,
-	}
-}
-
 /// The line break between copied nodes `from` and `to` on different lines:
-/// a blank line when it leaves or enters a [`spaced`] block.
+/// a blank line when it leaves or enters a block the serializer spaces
+/// apart ([`SelectionSerializer::spaced`]).
 fn line_break(doc: &Document, from: NodeId, to: NodeId) -> &'static str {
+	let Some(serializer) = serializer(doc) else {
+		return "\n";
+	};
 	let (a, b) = (chain_of(doc, from), chain_of(doc, to));
 	let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
 	if a[common..]
 		.iter()
 		.chain(&b[common..])
-		.any(|&n| spaced(doc, n))
+		.any(|&n| serializer.spaced(doc, n))
 	{
 		"\n\n"
 	} else {
@@ -805,10 +808,21 @@ pub(super) fn text(doc: &Document) -> String {
 	// from its item's text but heads the item's first line: no line break
 	// after it, a space when the marker has none.
 	let mut after_marker = false;
+	// The element whose copy text stands in for its content.
+	let mut replaced: Option<NodeId> = None;
 	walk(doc, bounds.start.node, bounds.end.node, |node| {
+		if let Some(element) = replaced {
+			if doc.ancestors(node).any(|a| a == element) {
+				return;
+			}
+			replaced = None;
+		}
 		let Some(piece) = copied_piece(doc, &bounds, node) else {
 			return;
 		};
+		if !doc.node(node).is_text() {
+			replaced = Some(node);
+		}
 		// Content laid out outside any inline formatting context (a block
 		// formula) is a line of its own.
 		let holder = inline_layout(doc, node)
@@ -891,6 +905,19 @@ impl Document {
 	/// `getSelection().removeAllRanges()`).
 	pub fn clear_selection(&mut self) {
 		set_selection(self, None);
+	}
+
+	/// Makes a selection covering element `node` whole copy `text` in place
+	/// of its content (a typeset formula's TeX source, an image's alt text),
+	/// or its content again (`None`).
+	pub fn set_copy_text(&mut self, node: NodeId, text: Option<Box<str>>) {
+		self.node_mut(node).input.copy_text = text;
+	}
+
+	/// Sets how the selection copies where content conventions decide
+	/// ([`SelectionSerializer`]), or the plain rule again (`None`).
+	pub fn set_selection_serializer(&mut self, serializer: Option<Rc<dyn SelectionSerializer>>) {
+		self.input.serializer = serializer;
 	}
 
 	/// Makes `painted` the selection ([`PaintedSelection`]): clears the

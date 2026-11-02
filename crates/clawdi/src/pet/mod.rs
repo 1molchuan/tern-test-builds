@@ -32,13 +32,8 @@ mod tick;
 pub mod windows;
 pub mod world;
 
-use std::{cell::RefCell, rc::Rc};
-
 use serde_json::json;
 use stencil_color::Rgba;
-use stencil_platform::{Chrome as WindowChrome, Level};
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-use stencil_platform::{Display, Host};
 use stencil_system::{GlobalInput, HasSystem, System, SystemEvent};
 use stencil_ui::{HasUi, Sheet, Ui, sheet, text::FontSystem};
 use stencil_window::{Chrome as WindowChrome, Doc, Level, Menus, Mode, Shared, WindowOptions};
@@ -156,8 +151,6 @@ pub struct Pet {
 	agents:             Agents,
 	/// The DOM chrome.
 	pub chrome:         Chrome,
-	/// What the painters draw.
-	paint:              PaintCell,
 	/// Sound state.
 	pub sound:          SoundPlayer,
 	/// Settings applied so far.
@@ -170,20 +163,10 @@ pub struct Pet {
 	fonts:              Option<fn(&mut FontSystem)>,
 	/// The document runs in a window.
 	windowed:           bool,
-	/// Clicks pass through the window: where the cursor is (macOS,
-	/// Windows: off the cat and chrome); Linux: everywhere but the cat and
-	/// chrome, unless a drag holds the whole window.
-	click_through:      bool,
-	/// The rects the window takes clicks over (Linux's input region; kept
-	/// to reuse its allocation).
-	#[cfg(target_os = "linux")]
-	input_region:       Vec<stencil_platform::Rect>,
 	/// The window's display may have changed.
 	displays_dirty:     bool,
 	/// The pattern editor window.
 	windows:            Windows,
-	/// The Accessibility guide alert while it shows.
-	guide:              Option<stencil_system::DialogId>,
 	/// When the next scheduled stretch runs, document seconds; `None` off.
 	stretch_due:        Option<f64>,
 	/// The stretch interval scheduled, minutes.
@@ -200,6 +183,7 @@ impl Pet {
 		ui.set_painted(chrome.cat_canvas, CatPaint::default());
 		ui.set_painted(chrome.badge_canvas, BadgePaint::default());
 		Self::install_input(&mut ui);
+		ui.set_input_region(Some(chrome.hits.to_vec()));
 
 		// The coat names its preset when it matches one (Swift's launch).
 		let matching = {
@@ -255,19 +239,14 @@ impl Pet {
 			last_drag_ended_at: f64::NEG_INFINITY,
 			agents: Agents::default(),
 			chrome,
-			paint,
 			sound: SoundPlayer::default(),
 			applied: Applied { revision: shared.revision(), pet_size: settings.pet_size },
 			hide_requested: false,
 			on_hide: None,
 			fonts: None,
 			windowed: false,
-			click_through: true,
-			#[cfg(target_os = "linux")]
-			input_region: Vec::new(),
 			displays_dirty: false,
 			windows: Windows::default(),
-			guide: None,
 			stretch_due: None,
 			stretch_interval: 0,
 			system,
@@ -433,7 +412,7 @@ impl Pet {
 			((s.heat - 0.5) * 2.0).clamp(0.0, 1.0) as f32
 		};
 		let animating = steam > 0.0 || s.purring || s.sleeping;
-		let next = PaintFrame {
+		let next_cat = CatPaint {
 			cat:     Some(draw),
 			effects: Effects {
 				cat: rect4(cat),
@@ -448,7 +427,9 @@ impl Pet {
 				jump_phase: s.jump_phase as f32,
 				jump_lift: (s.jump_y * cat.height) as f32,
 			},
-			badge:   (s.reaction_badge != crate::state::ReactionBadge::None).then_some(BadgeDraw {
+		};
+		let next_badge =
+			BadgePaint((s.reaction_badge != crate::state::ReactionBadge::None).then_some(BadgeDraw {
 				kind:  s.reaction_badge,
 				phase: s.reaction_badge_phase as f32,
 				cat:   rect4(cat),
@@ -489,49 +470,17 @@ impl Pet {
 		}
 	}
 
-	/// Lets clicks through the window wherever they would miss the pet:
-	/// while the cursor is off the cat and its interactive chrome (and no
-	/// press on the cat continues), from the cursor the host reports.
-	#[cfg(any(target_os = "macos", windows))]
-	fn sync_click_through(&mut self, host: &mut Host) {
-		use crate::motion::layout::CatHitTester;
-
-		let at = self.to_view(self.mouse);
-		let hits = self.drag.is_some()
-			|| CatHitTester::is_cat_hit(at, self.cat_rect(), self.state.pose == PetPose::StretchEnd)
-			|| self
-				.chrome
-				.interactive
-				.iter()
-				.any(|rect| place::contains(*rect, at));
-		self.click_through = !hits;
-		host.set_click_through(self.click_through);
-	}
-
-	/// Lets clicks through the window wherever they would miss the pet: the
-	/// window takes input only over the cat's hit shapes (their bounding
-	/// boxes) and the interactive chrome, or everywhere while a drag runs
-	/// (so it keeps hearing the pointer). Wayland reports no cursor outside
-	/// the window, so the region, not the cursor, decides.
-	#[cfg(target_os = "linux")]
-	fn sync_click_through(&mut self, host: &mut Host) {
-		use crate::motion::layout::CatHitTester;
-
-		self.click_through = self.drag.is_none();
-		if !self.click_through {
-			host.set_input_region(None);
+	/// Takes clicks only over the cat's hit shapes (the window runtime lets
+	/// the rest pass through), or over the whole window while a drag runs,
+	/// so it keeps hearing the pointer.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	fn sync_input_region(&mut self) {
+		let dragging = self.drag.is_some();
+		if dragging == self.ui.input_region().is_none() {
 			return;
 		}
-		let stretched = self.state.pose == PetPose::StretchEnd;
-		self.input_region.clear();
-		let platform = stencil_platform::Rect::from;
-		self
-			.input_region
-			.extend(CatHitTester::hit_boxes(self.cat_rect(), stretched).map(platform));
-		self
-			.input_region
-			.extend(self.chrome.interactive.iter().copied().map(platform));
-		host.set_input_region(Some(&self.input_region));
+		let region = (!dragging).then(|| self.chrome.hits.to_vec());
+		self.ui.set_input_region(region);
 	}
 
 	/// The pet's state for `ctl state` (assertions and live inspection).
@@ -539,6 +488,8 @@ impl Pet {
 		let s = &self.state;
 		let cat = self.cat_rect();
 		let stats = self.compositor.cache_stats();
+		let at = self.to_view(self.mouse);
+		let click_through = !self.ui.in_input_region(at.x as f32, at.y as f32);
 		json!({
 			"pose": s.pose.name(),
 			"thinking": s.thinking,
@@ -559,7 +510,7 @@ impl Pet {
 			"frame": [self.frame.x, self.frame.y, self.frame.width, self.frame.height],
 			"catRect": [cat.x, cat.y, cat.width, cat.height],
 			"mouse": [self.mouse.x, self.mouse.y],
-			"clickThrough": self.click_through,
+			"clickThrough": click_through,
 			"dragging": self.drag.is_some(),
 			"skin": crate::pet::menu::skin_key(self.compositor.skin()),
 			"petSize": self.applied.pet_size,
@@ -686,7 +637,7 @@ impl Doc for Pet {
 			self.update_displays(&host.displays());
 		}
 		self.open_pattern_editor(host);
-		self.sync_click_through(host);
+		self.sync_input_region();
 	}
 
 	fn menus(&mut self) -> Option<&mut Menus> {
@@ -713,7 +664,7 @@ impl HasSystem for Pet {
 				self.displays_dirty = true;
 				self.frame_due = f64::NEG_INFINITY;
 			},
-			event => self.handle_system_event(event),
+			_ => {},
 		}
 	}
 }

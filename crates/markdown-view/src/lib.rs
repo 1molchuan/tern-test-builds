@@ -49,7 +49,7 @@
 //!   `currentColor` unless the TeX colors it; a formula that does not typeset
 //!   shows its source as `code.math-err`, titled with the error. The wrapper
 //!   holds the TeX in `data-tex`; the svg copies as `$tex$` / `$$tex$$` in a
-//!   text selection (`data-copy`).
+//!   text selection (its copy text, `Document::set_copy_text`).
 //! - Streaming ([`MarkdownView::streaming`]): a mermaid fence the source ends
 //!   inside is a `mermaid` code block, so a half-written diagram is not laid
 //!   out on every append; it becomes a figure once its closing fence arrives or
@@ -95,19 +95,73 @@ use stencil_markdown::{
 };
 use stencil_math::{Paint, Style};
 use stencil_ui::{
-	Component, EventKind, Handle, HasUi, ImageKey, InlineStyle, Key, NodeId, PaintCx, Tag, Ui,
+	Component, EventKind, Handle, HasUi, ImageKey, InlineStyle, Key, NodeId, PaintCx, Painted,
+	Plugin, SelectionSerializer, Sheet, Tag, Ui,
 	css::{Length, Property as P, Value},
-	gfx,
+	gfx, sheet,
 };
 
 pub use self::embed::{Embed, EmbedFence, register_embed};
 
-/// Registers the capture settlers of the content markdown draws: code
-/// highlighting ([`stencil_highlight::install`]) then diagrams and figures
-/// ([`stencil_diagram_view::install`]); later calls do nothing.
-pub fn install() {
-	stencil_highlight::install();
-	stencil_diagram_view::install();
+/// Markdown views beyond the theme's `.md` prose skin: math, h5/h6, breaks,
+/// loose items, swatches, images, raw HTML, figures.
+pub const SHEET: Sheet = sheet!("markdown.css", "../styles/markdown.css");
+
+/// The sheets of what Markdown views draw, in cascade order: diagrams
+/// ([`stencil_diagram_view::SHEET`]), highlighted code
+/// ([`stencil_highlight::SHEET`]), then [`SHEET`]. Apps add them after
+/// `stencil_kit::install`, before their own.
+pub const SHEETS: &[Sheet] = &[stencil_diagram_view::SHEET, highlight::SHEET, SHEET];
+
+/// Markdown views as a [`Plugin`] (`#[app(plugins = [..])]`): registers the
+/// capture settlers of the content markdown draws, code highlighting
+/// ([`stencil_highlight::Highlight`]) then diagrams and figures
+/// ([`stencil_diagram_view::install`]), and copies the app document's
+/// selection as Markdown reads ([`MarkdownCopy`]).
+pub struct Markdown;
+
+impl Plugin for Markdown {
+	fn register() {
+		stencil_highlight::Highlight::register();
+		stencil_diagram_view::install();
+	}
+
+	fn install<A: HasUi>(ui: &mut Ui<A>) {
+		ui.set_selection_serializer(Some(Rc::new(MarkdownCopy)));
+	}
+}
+
+/// Copies a document's selection as Markdown separates its blocks
+/// ([`SelectionSerializer`]): a blank line around each paragraph, heading,
+/// quote, code block, table and list outside any list item (a nested list
+/// goes on with its item), and a list item's `::before` as its marker (a
+/// list styled `list-style: none` drawing its own, as omp's console does).
+pub struct MarkdownCopy;
+
+impl SelectionSerializer for MarkdownCopy {
+	fn spaced(&self, doc: &stencil_ui::Document, node: NodeId) -> bool {
+		match doc.node(node).tag() {
+			Some(
+				Tag::P
+				| Tag::H1
+				| Tag::H2
+				| Tag::H3
+				| Tag::H4
+				| Tag::Pre
+				| Tag::Blockquote
+				| Tag::Table,
+			) => true,
+			Some(Tag::Ul | Tag::Ol) => !doc
+				.ancestors(node)
+				.any(|a| doc.node(a).tag() == Some(Tag::Li)),
+			_ => false,
+		}
+	}
+
+	fn before_is_marker(&self, doc: &stencil_ui::Document, before: NodeId) -> bool {
+		doc.parent(before)
+			.is_some_and(|li| doc.node(li).tag() == Some(Tag::Li))
+	}
 }
 
 /// Copy callback: receives the code block's text.
@@ -1668,7 +1722,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	/// Typesets `tex` into `host`: an `svg` sized in em (returned with the
 	/// formula's depth), or on failure `code.math-err` showing the source.
 	/// `host` keeps the TeX in `data-tex` (a context menu's Copy TeX); the
-	/// svg copies as it in a text selection, delimited (`data-copy`).
+	/// svg copies as it in a text selection, delimited (its copy text).
 	fn formula(&mut self, host: NodeId, tex: &str, style: Style) -> Option<(NodeId, f32)> {
 		self.ui.set_attr(host, "data-tex", tex.to_owned());
 		let math = match stencil_math::render(tex, style) {
@@ -1700,7 +1754,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		};
 		self
 			.ui
-			.set_attr(svg, "data-copy", format!("{fence}{tex}{fence}"));
+			.set_copy_text(svg, Some(format!("{fence}{tex}{fence}").into()));
 		for shape in &math.shapes {
 			let path = self.el(svg, Tag::Path, &[]);
 			self.ui.set_attr(path, "d", shape.d.clone());
@@ -1909,8 +1963,17 @@ mod tests {
 	use std::borrow::Cow;
 
 	use stencil_markdown::Inline;
+	use stencil_ui::css::parse_stylesheet;
 
-	use super::hoist_breaks;
+	use super::{SHEETS, hoist_breaks};
+
+	#[test]
+	fn every_sheet_parses() {
+		for sheet in SHEETS {
+			let (_, errors) = parse_stylesheet(sheet.css, sheet.name);
+			assert!(errors.is_empty(), "{}: {errors:?}", sheet.name);
+		}
+	}
 
 	/// Text node.
 	fn t(s: &str) -> Inline<'_> {

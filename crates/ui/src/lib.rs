@@ -120,11 +120,12 @@ pub use host::{
 	SwipeTuning,
 };
 pub use input::{
-	AccessibleText, BeforeInput, Blob, CaretAnimation, Code, Cursor, DragData, DragKinds, DragOps,
-	DropOp, EditCommand, EditContext, Event, EventKind, FieldLine, HostText, InputAtom, InputEvent,
-	Key, KeyPress, Modifiers, Pencil, PencilAction, PencilGesture, Physical, Pointer, PointerButton,
-	PointerSample, PointerType, ScrollBehavior, ScrollBlock, ScrollPhase, Shortcut, ShortcutError,
-	SwipeDirection, SwipeKind, TextPos,
+	AccessibleText, BeforeInput, Blob, CaretAnimation, Code, Cursor, DragData, DragEvent, DragKinds,
+	DragOps, DropOp, EditCommand, EditContext, Event, EventKind, FieldBehavior, FieldHighlight,
+	FieldLine, FieldMetrics, HostText, InputEvent, Key, KeyEvent, KeyPress, Keymap, Modifiers,
+	Pencil, PencilAction, PencilGesture, Physical, Pointer, PointerButton, PointerEvent,
+	PointerSample, PointerType, ScrollBehavior, ScrollBlock, ScrollPhase, SelectionSerializer,
+	Shortcut, ShortcutError, SwipeDirection, SwipeKind, TextPos, WheelEvent,
 	spelling::{Misspelling, SpellChecker, SpellRequest},
 };
 pub use items::{ItemExtent, Items, ItemsRevision, MAX_EXTENT, Mount, Unmount, settle_items};

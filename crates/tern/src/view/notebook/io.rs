@@ -19,7 +19,7 @@ use stencil_kit::ToastLevel;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use stencil_notebook::store;
 use stencil_notebook::{Notebook, store::Export};
-use stencil_system::{DialogId, DialogResult, FileFilter, MessageBox, MessageKind};
+use stencil_system::{DialogResult, FileFilter, MessageBox, MessageKind};
 
 use super::{Phase, kernel, model::Model};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -645,7 +645,7 @@ fn write_checkpoint(app: &mut Tern, id: u64, file: &FileRef, json: &str) {
 /// (`what` says which), before a save: Overwrite / Reload / Cancel.
 fn ask_overwrite(app: &mut Tern, id: u64, again: Again, over: Option<u64>, what: &str) {
 	let name = name_of(app, id);
-	let dialog = app.system.message_box(MessageBox {
+	let message = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("File changed on disk")),
 		message:  format!("“{name}” {what}"),
@@ -656,10 +656,8 @@ fn ask_overwrite(app: &mut Tern, id: u64, again: Again, over: Option<u64>, what:
 		default:  2,
 		cancel:   Some(2),
 		checkbox: None,
-	});
-	app.notebooks
-		.asks
-		.push((dialog, Ask::Overwrite(id, again, over)));
+	};
+	ask_message(app, message, Ask::Overwrite(id, again, over));
 }
 
 /// The block's file name.
@@ -765,7 +763,7 @@ pub fn ask_revert(app: &mut Tern, id: u64) {
 	};
 	let modified = jiff::Timestamp::from_nanosecond(i128::from(written))
 		.map_or_default(|t| t.strftime("%Y-%m-%d %H:%M").to_string());
-	let dialog = app.system.message_box(MessageBox {
+	let message = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Revert to checkpoint")),
 		message:  format!("Revert “{}” to its checkpoint?", name_of(app, id)),
@@ -776,8 +774,8 @@ pub fn ask_revert(app: &mut Tern, id: u64) {
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
-	});
-	app.notebooks.asks.push((dialog, Ask::Revert(id)));
+	};
+	ask_message(app, message, Ask::Revert(id));
 }
 
 /// Opens block `id`'s checkpoint to replace its cells with
@@ -862,7 +860,7 @@ pub fn ask_reload(app: &mut Tern, id: u64) {
 		reload(app, id);
 		return;
 	}
-	let dialog = app.system.message_box(MessageBox {
+	let message = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Reload notebook")),
 		message:  format!("Reload “{}” from disk?", name_of(app, id)),
@@ -871,8 +869,8 @@ pub fn ask_reload(app: &mut Tern, id: u64) {
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
-	});
-	app.notebooks.asks.push((dialog, Ask::Reload(id)));
+	};
+	ask_message(app, message, Ask::Reload(id));
 }
 
 /// Reads block `id`'s file again: a document holding a save that didn't go
@@ -1172,7 +1170,7 @@ fn poll_disk(app: &mut Tern, id: u64, h: DocHandle) -> bool {
 	if dirty {
 		view.asking_disk = true;
 		let name = name_of(app, id);
-		let dialog = app.system.message_box(MessageBox {
+		let message = MessageBox {
 			kind:     MessageKind::Warning,
 			title:    Some(String::from("File changed on disk")),
 			message:  format!("“{name}” changed on disk."),
@@ -1181,8 +1179,8 @@ fn poll_disk(app: &mut Tern, id: u64, h: DocHandle) -> bool {
 			default:  1,
 			cancel:   Some(1),
 			checkbox: None,
-		});
-		app.notebooks.asks.push((dialog, Ask::Changed(id)));
+		};
+		ask_message(app, message, Ask::Changed(id));
 	} else {
 		tracing::info!(id, "notebook changed on disk, reloading");
 		view.phase = Phase::Loading;
@@ -1256,7 +1254,7 @@ pub fn ask_close(app: &mut Tern, blocks: &[u64], then: Then) -> bool {
 			String::from("Your changes are lost if you don't save them."),
 		),
 	};
-	let dialog = app.system.message_box(MessageBox {
+	let message = MessageBox {
 		kind: MessageKind::Warning,
 		title: Some(String::from("Unsaved changes")),
 		message,
@@ -1265,16 +1263,14 @@ pub fn ask_close(app: &mut Tern, blocks: &[u64], then: Then) -> bool {
 		default: 0,
 		cancel: Some(2),
 		checkbox: None,
-	});
+	};
 	let ids: Vec<u64> = dirty.iter().map(|(id, _)| *id).collect();
 	for &id in &ids {
 		if let Some(view) = app.stage.notebook_mut(id) {
 			view.closing = Some(then);
 		}
 	}
-	app.notebooks
-		.asks
-		.push((dialog, Ask::Close { blocks: ids, then }));
+	ask_message(app, message, Ask::Close { blocks: ids, then });
 	true
 }
 
@@ -1427,5 +1423,4 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 		_ => {},
 	}
 	app.render();
-	true
 }

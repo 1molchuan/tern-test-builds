@@ -74,13 +74,15 @@ impl CatHitTester {
 		shapes(stretched).iter().any(|shape| shape.contains(x, y))
 	}
 
-	/// The bounding boxes of the hit shapes of the cat drawn in `bounds`
-	/// (view points): every point [`is_cat_hit`](Self::is_cat_hit) hits
-	/// lies in one of them. For hosts that take input only over given rects.
-	pub fn hit_boxes(bounds: Rect, stretched: bool) -> impl Iterator<Item = Rect> {
+	/// The hit shapes of the cat drawn in `bounds` (view points) as their
+	/// bounding boxes, each with whether the shape is the ellipse filling it
+	/// (else the box itself): their union is what
+	/// [`is_cat_hit`](Self::is_cat_hit) hits. For elements standing in for
+	/// the shapes (the window's input region).
+	pub fn hit_shapes(bounds: Rect, stretched: bool) -> impl Iterator<Item = (Rect, bool)> {
 		shapes(stretched)
 			.iter()
-			.map(move |shape| shape.bounding(bounds))
+			.map(move |&shape| (shape.bounding(bounds), matches!(shape, Shape::Ellipse { .. })))
 	}
 
 	/// Whether `point` is over the cat's head in `bounds` (view points,
@@ -407,10 +409,12 @@ mod tests {
 	}
 
 	#[test]
-	fn hit_boxes_cover_every_hit() {
+	fn hit_shape_boxes_cover_every_hit() {
 		let bounds = Rect { x: 10.0, y: 20.0, width: 100.0, height: 160.0 };
 		for stretched in [false, true] {
-			let boxes: Vec<Rect> = CatHitTester::hit_boxes(bounds, stretched).collect();
+			let boxes: Vec<Rect> = CatHitTester::hit_shapes(bounds, stretched)
+				.map(|(r, _)| r)
+				.collect();
 			let inside = |p: Point, r: &Rect| {
 				(r.x..=r.x + r.width).contains(&p.x) && (r.y..=r.y + r.height).contains(&p.y)
 			};

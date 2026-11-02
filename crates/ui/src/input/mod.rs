@@ -122,7 +122,7 @@ pub use caret::CaretAnimation;
 pub(crate) use caret::{caret_due, caret_fading, caret_opacity};
 pub use drag::{DragImage, DragOut};
 pub use edit::{AccessibleText, BeforeInput, EditContext, MAX_ACCESSIBLE_TEXT};
-pub use field::InputAtom;
+pub use field::{FieldBehavior, FieldHighlight, FieldMetrics};
 pub(crate) use handles::paint as paint_handles;
 pub use host_text::{FieldLine, HostText};
 pub use scroll::{ScrollBehavior, ScrollBlock};
@@ -688,14 +688,9 @@ pub struct NodeInput {
 	/// The host's input method is off while this text input is focused
 	/// ([`Document::set_ime`]).
 	ime_off:              bool,
-	/// Counts value changes (spelling results carry the generation they were
-	/// computed for).
-	generation:           u64,
-	/// Spelling marks (text fields that were spell-checked).
-	spelling:             Option<Box<spelling::FieldSpelling>>,
-	/// Atoms: byte ranges of `value` edited as one unit, sorted and disjoint
-	/// ([`Document::insert_input_atom`]).
-	atoms:                Vec<field::InputAtom>,
+	/// Text-field state, boxed on the element's first edit (`None` reads as
+	/// [`FieldState::EMPTY`]).
+	field:                Option<Box<FieldState>>,
 	/// The edit context (elements given one with
 	/// [`Document::set_edit_context`]).
 	pub(crate) edit:      Option<Box<edit::EditState>>,
@@ -705,6 +700,95 @@ pub struct NodeInput {
 	/// The cursor shown over the element in place of its computed `cursor`
 	/// ([`Document::set_cursor`]).
 	pub(crate) cursor:    Option<Cursor>,
+	/// The text a selection covering the element copies in place of its
+	/// content ([`Document::set_copy_text`]).
+	copy_text:            Option<Box<str>>,
+}
+
+/// What [`NodeInput::field`] reads for elements whose field state was never
+/// created.
+static EMPTY_FIELD: FieldState = FieldState::EMPTY;
+
+impl NodeInput {
+	/// The text field's value (empty for other elements); read by hosts'
+	/// text systems and tools.
+	pub fn value(&self) -> &str {
+		&self.field().value
+	}
+
+	/// The text field's caret byte offset into [`NodeInput::value`] (0 for
+	/// other elements); read by hosts' text systems and tools.
+	pub fn caret(&self) -> usize {
+		self.field().caret
+	}
+
+	/// The text field's selection anchor byte offset (`== caret` when
+	/// collapsed); read by hosts' text systems and tools.
+	pub fn anchor(&self) -> usize {
+		self.field().anchor
+	}
+
+	/// The text field's IME composition in progress, shown at the caret;
+	/// read by views that mirror a field's composition (terminals).
+	pub fn preedit(&self) -> Option<&Preedit> {
+		self.field().preedit.as_ref()
+	}
+
+	/// The text-field state; the empty one when it was never created.
+	/// Read by field editing, layout, paint and accessibility.
+	pub(crate) fn field(&self) -> &FieldState {
+		self.field.as_deref().unwrap_or(&EMPTY_FIELD)
+	}
+
+	/// The text-field state, boxed on first use: called by the edits that
+	/// make an element a text field (value, caret, composition, behavior).
+	pub(crate) fn field_mut(&mut self) -> &mut FieldState {
+		self.field.get_or_insert_default()
+	}
+}
+
+/// Text-field state of an `<input>` or `<textarea>` ([`NodeInput::field`]):
+/// layout shapes `value` (with `preedit` spliced in at `caret`), paint
+/// draws caret and selection from it.
+#[derive(Debug, Default)]
+pub(crate) struct FieldState {
+	/// Current field value.
+	pub(crate) value:   String,
+	/// Caret byte offset into `value`.
+	pub(crate) caret:   usize,
+	/// Selection anchor byte offset (`== caret` when collapsed).
+	pub(crate) anchor:  usize,
+	/// IME composition in progress, shown at `caret`.
+	pub(crate) preedit: Option<Preedit>,
+	/// Document time (ms) of the last caret move; blink phase starts there.
+	caret_epoch:        f64,
+	/// Undo history (text fields that were edited).
+	history:            Option<Box<field::History>>,
+	/// Paragraph x a textarea's caret keeps across consecutive Up/Down moves.
+	goal_x:             Option<f32>,
+	/// Counts value changes (spelling results carry the generation they were
+	/// computed for).
+	generation:         u64,
+	/// Spelling marks (text fields that were spell-checked).
+	spelling:           Option<Box<spelling::FieldSpelling>>,
+	/// Editing beyond plain text ([`Document::set_field_behavior`]).
+	behavior:           Option<Box<dyn FieldBehavior>>,
+}
+
+impl FieldState {
+	/// A field that was never edited: what elements without field state read.
+	const EMPTY: Self = Self {
+		value:       String::new(),
+		caret:       0,
+		anchor:      0,
+		preedit:     None,
+		caret_epoch: 0.0,
+		history:     None,
+		goal_x:      None,
+		generation:  0,
+		spelling:    None,
+		behavior:    None,
+	};
 }
 
 /// IME marked text.
@@ -739,6 +823,24 @@ pub trait PaintedSelection {
 	fn rects(&self, doc: &Document) -> Vec<gfx::Rect>;
 	/// Another selection replaced it or it was cleared: drop the highlight.
 	fn release(&self, doc: &mut Document);
+}
+
+/// How a document's selection copies as text where content conventions
+/// decide ([`Document::set_selection_serializer`]), such as rendered
+/// Markdown's blank lines between blocks.
+///
+/// Without one, copied lines join with one line break and only `::marker`
+/// boxes head their list item's line; table cells, list indents and
+/// [`Document::set_copy_text`] apply either way.
+pub trait SelectionSerializer {
+	/// Whether element `node`, entered or left between two copied lines,
+	/// sets them apart by a blank line.
+	fn spaced(&self, doc: &Document, node: NodeId) -> bool;
+
+	/// Whether generated `::before` box `before` draws its parent list
+	/// item's marker (a list styled `list-style: none` drawing its own), so
+	/// it heads the item's line like a `::marker`.
+	fn before_is_marker(&self, doc: &Document, before: NodeId) -> bool;
 }
 
 /// The system edit menu of a document.
@@ -789,6 +891,12 @@ pub struct InputState {
 	/// The painted selection standing in for `selection`
 	/// ([`Document::claim_selection`]).
 	painted: Option<Rc<dyn PaintedSelection>>,
+	/// How the selection copies where content conventions decide
+	/// ([`Document::set_selection_serializer`]).
+	serializer: Option<Rc<dyn SelectionSerializer>>,
+	/// The elements the window takes pointer input over; `None`: all of it
+	/// ([`Document::set_input_region`]).
+	input_region: Option<Vec<NodeId>>,
 	/// Text for the host to put on the clipboard (set by copy/cut;
 	/// [`HostRequest::Clipboard`]).
 	pub(crate) copied: Option<String>,
@@ -1283,14 +1391,14 @@ pub fn selection_range(doc: &crate::Document, text: NodeId) -> Option<(usize, us
 
 /// The document selection as text (DOM `getSelection().toString()`).
 ///
-/// Text nodes in tree order, a line break between lines, a blank line
-/// around paragraphs, headings, quotes, code blocks, tables and top-level
-/// lists, a list item's marker (`::marker`, or an item's `::before`) on its
-/// first line, nested items indented by their parents' markers, table cells
-/// tab-separated with a row per line,
-/// and the `data-copy` text of a spanned `img` or `svg` (a formula's TeX);
-/// a claimed [`PaintedSelection`]'s text instead; empty when nothing is
-/// selected.
+/// Text nodes in tree order, a line break between lines (a blank line where
+/// the document's [`SelectionSerializer`] spaces blocks apart), a list
+/// item's marker (`::marker`, or a `::before` the serializer calls one) on
+/// its first line, nested items indented by their parents' markers, table
+/// cells tab-separated with a row per line, and the copy text of an element
+/// covered whole in place of its content ([`Document::set_copy_text`], a
+/// formula's TeX); a claimed [`PaintedSelection`]'s text instead; empty when
+/// nothing is selected.
 pub fn selection_text(doc: &crate::Document) -> String {
 	select::text(doc)
 }

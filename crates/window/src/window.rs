@@ -926,6 +926,8 @@ impl<D: Doc> DocWindow<D> {
 		}
 		self.synced.push(host, self.doc.ui(), cursor);
 		self.doc.sync(host);
+		// After the document's own sync, which may move its region.
+		self.synced.push_input_region(host, self.doc.ui());
 		// The document may have traded the native traffic lights for its own.
 		self.sync_inset(host);
 		#[cfg(any(target_os = "linux", target_os = "android"))]

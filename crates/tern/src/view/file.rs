@@ -41,7 +41,7 @@ use stencil_editor::{
 	SaveRequest, Status,
 };
 use stencil_kit::{MenuHandle, MenuItem};
-use stencil_system::{DialogId, DialogResult, MessageBox, MessageKind, SaveDialog};
+use stencil_system::{DialogResult, MessageBox, MessageKind, SaveDialog};
 use stencil_textbuf::{ChangeSet, Rope, Transaction};
 use stencil_ui::{KeyPress, Modifiers, NodeId, Ui};
 
@@ -401,6 +401,23 @@ enum Ask {
 	Table(u64),
 	/// Overwrite a file that changed on disk (its hash now).
 	Overwrite(u64, u64),
+}
+
+impl Ask {
+	/// The block asked about.
+	const fn block(&self) -> u64 {
+		let (Self::SaveAs(id) | Self::Close(id) | Self::Table(id) | Self::Overwrite(id, _)) = self;
+		*id
+	}
+}
+
+/// Asks `message` about `ask`'s block; the answer goes to [`answer`].
+fn ask_message(app: &mut Tern, message: MessageBox, ask: Ask) {
+	app.files.asking.push(ask.block());
+	app.system
+		.message_box_then(message, move |app: &mut Tern, result| {
+			answer(app, ask, &result);
+		});
 }
 
 /// How a block leaves once its text is written (Save in a question about
@@ -1473,7 +1490,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					let hash = disk.hash;
 					let block = app.files.blocks.iter().find(|s| s.doc == doc).map(|s| s.id);
 					if let Some(block) = block {
-						let id = app.system.message_box(MessageBox {
+						let message = MessageBox {
 							kind:     MessageKind::Warning,
 							title:    Some(String::from("Save")),
 							message:  format!("{name} changed on disk since you opened it. Overwrite?"),
@@ -1486,8 +1503,8 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 							default:  0,
 							cancel:   Some(2),
 							checkbox: None,
-						});
-						app.files.dialogs.push((id, Ask::Overwrite(block, hash)));
+						};
+						ask_message(app, message, Ask::Overwrite(block, hash));
 					}
 				},
 				wire::SaveFailure::Error(error) => {
@@ -2381,7 +2398,7 @@ pub fn close_pane(app: &mut Tern, id: u64) -> bool {
 		.pane(id)
 		.and_then(Pane::file)
 		.map_or_default(|b| b.file.name().to_owned());
-	let dialog = app.system.message_box(MessageBox {
+	let message = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Close")),
 		message:  format!("Save changes to {name}?"),
@@ -2390,8 +2407,8 @@ pub fn close_pane(app: &mut Tern, id: u64) -> bool {
 		default:  0,
 		cancel:   Some(2),
 		checkbox: None,
-	});
-	app.files.dialogs.push((dialog, Ask::Close(id)));
+	};
+	ask_message(app, message, Ask::Close(id));
 	false
 }
 
@@ -2430,7 +2447,7 @@ pub fn show_table(app: &mut Tern, id: u64) {
 	if let Some(view) = app.stage.file(id) {
 		view.reset_mode_control(&mut app.ui);
 	}
-	let dialog = app.system.message_box(MessageBox {
+	let message = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Show as Table")),
 		message:  format!("Save changes to {name}?"),
@@ -2439,8 +2456,8 @@ pub fn show_table(app: &mut Tern, id: u64) {
 		default:  0,
 		cancel:   Some(2),
 		checkbox: None,
-	});
-	app.files.dialogs.push((dialog, Ask::Table(id)));
+	};
+	ask_message(app, message, Ask::Table(id));
 }
 
 /// Puts file block `id`'s file's table in its place now.
@@ -2542,7 +2559,6 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 		_ => {},
 	}
 	app.render();
-	true
 }
 
 /// Saves file block `id` (⌘S): writes its text, or asks where for a new
@@ -2668,10 +2684,7 @@ fn auto_save(app: &mut Tern, doc: u64) {
 		.filter(|s| s.doc == doc)
 		.map(|s| s.id)
 		.collect();
-	let asking = files.dialogs.iter().any(|(_, ask)| {
-		let (Ask::SaveAs(id) | Ask::Close(id) | Ask::Table(id) | Ask::Overwrite(id, _)) = ask;
-		blocks.contains(id)
-	});
+	let asking = files.asking.iter().any(|id| blocks.contains(id));
 	let safe = d.edited
 		&& d.text.is_some()
 		&& d.load == Load::Ready
@@ -4534,7 +4547,7 @@ impl EditorHost for Tern {
 					.is_some_and(|d| d.new_file && d.file.path.is_empty())
 		{
 			if crate::session::hosts::on_this_machine(block.file.host) {
-				let dialog = self.system.save_dialog(SaveDialog {
+				let dialog = SaveDialog {
 					title:       Some(String::from("Save As")),
 					message:     None,
 					button:      Some(String::from("Save")),
@@ -5176,7 +5189,7 @@ mod tests {
 		let SaveState::Changed(disk) = document_save_state(&app, h) else {
 			panic!("not a conflict: {:?}", document_save_state(&app, h));
 		};
-		assert!(app.files.dialogs.is_empty(), "no Overwrite? box for a handle's save");
+		assert!(app.files.asking.is_empty(), "no Overwrite? box for a handle's save");
 		assert!(
 			app.files
 				.doc_of_handle(h)

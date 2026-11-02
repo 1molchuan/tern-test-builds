@@ -513,6 +513,46 @@ impl HostSync {
 		self.requests.len() != before
 	}
 
+	/// Pushes the document's input region ([`Document::set_input_region`])
+	/// when it changed: on Linux as the window's input region (its boxes'
+	/// bounding rects, layout as last laid out), on macOS and Windows as
+	/// click-through while the cursor the host reports is off every box. A
+	/// document that never set a region leaves the window as its options
+	/// made it.
+	pub fn push_input_region(&mut self, host: &mut Host, doc: &Document) {
+		#[cfg(target_os = "linux")]
+		{
+			self.region_now.clear();
+			let on = doc.input_region_rects(&mut self.region_now);
+			let unchanged = match self.region_on {
+				None => !on,
+				Some(was) => was == on && (!on || self.region == self.region_now),
+			};
+			if !unchanged {
+				host.set_input_region(on.then_some(&self.region_now[..]));
+				self.region_on = Some(on);
+				std::mem::swap(&mut self.region, &mut self.region_now);
+			}
+		}
+		#[cfg(any(target_os = "macos", windows))]
+		{
+			let through = match doc.input_region() {
+				None if self.click_through.is_none() => return,
+				None => false,
+				Some(_) => !host.cursor_position().is_some_and(|at| {
+					let frame = host.window().frame();
+					doc.in_input_region(at.x - frame.x, at.y - frame.y)
+				}),
+			};
+			if self.click_through != Some(through) {
+				self.click_through = Some(through);
+				host.set_click_through(through);
+			}
+		}
+		#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+		let _ = (host, doc);
+	}
+
 	/// Drops the document's drag out request, if it made one
 	/// ([`HostRequest::StartDrag`]): the host can only drag from a real press.
 	/// Its other requests wait for [`HostSync::push`].

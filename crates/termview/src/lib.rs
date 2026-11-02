@@ -2337,10 +2337,10 @@ impl Grid {
 				.flatten()
 				.map(|row| (row, c, n))
 		});
-		let mut frame = self.frame.borrow_mut();
-		if frame.hit != shown {
-			frame.hit = shown;
-			drop(frame);
+		let rehit = ui
+			.painted_mut::<Cells>(self.rows_el)
+			.is_some_and(|mut cells| std::mem::replace(&mut cells.frame.hit, shown) != shown);
+		if rehit {
 			self.repaint(ui);
 		}
 	}
@@ -3172,7 +3172,7 @@ impl Grid {
 	/// The viewport rectangle of the emphasized search hit while it is on
 	/// screen.
 	pub fn hit_rect<A: 'static>(&self, ui: &mut Ui<A>) -> Option<gfx::Rect> {
-		let (row, col, cols) = self.frame.borrow().hit?;
+		let (row, col, cols) = ui.painted::<Cells>(self.rows_el)?.frame.hit?;
 		self.cell_rect(ui, row, col, cols)
 	}
 

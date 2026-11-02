@@ -66,7 +66,7 @@ use stencil_kit::{Kbds, MenuItem, Select, SelectHandle, SelectOption, ToastLevel
 use stencil_system::{DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog};
 use stencil_tern_icons::Icon;
 use stencil_textbuf::{Rope, Transaction};
-use stencil_ui::{Component, Event, Key, NodeId, Ui, css::Length, ui};
+use stencil_ui::{Component, Event, FieldBehavior, Key, NodeId, Ui, css::Length, ui};
 use stencil_window::grammar::{Arg, Grammar, OnOff};
 
 use self::hex::HexEditor;
@@ -1525,8 +1525,22 @@ pub fn toggle_overwrite(app: &mut Tern, id: u64) {
 	tracing::debug!(block = id, overwrite = cv.overwrite, "cell editor typing mode");
 	cv.hex.set_overwrite(ui, cv.overwrite);
 	cv.code.set_overwrite(cv.overwrite);
-	ui.set_input_overwrite(cv.rtl, cv.overwrite);
+	let rtl = cv
+		.overwrite
+		.then(|| Box::new(Overwrite) as Box<dyn FieldBehavior>);
+	ui.set_field_behavior(cv.rtl, rtl);
 	show(ui, cv, settings);
+}
+
+/// The right-to-left text field's overwrite mode: typing replaces the
+/// grapheme after the caret, never a line break; pastes and compositions
+/// still insert.
+struct Overwrite;
+
+impl FieldBehavior for Overwrite {
+	fn overwrite(&self) -> bool {
+		true
+	}
 }
 
 /// A key in the sheet: Insert switches between inserting and overwriting

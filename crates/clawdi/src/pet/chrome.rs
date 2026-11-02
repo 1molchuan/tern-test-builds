@@ -13,6 +13,7 @@ use super::{Pet, paint::ease_out_back};
 use crate::{
 	assets::{ANTHROPIC_LOGO, OPENAI_LOGO},
 	geom::{Rect, Size},
+	motion::layout::CatHitTester,
 	state::{EditPop, PetPose, RenderState, SpeechKind},
 };
 
@@ -72,9 +73,9 @@ pub struct Chrome {
 	pops:             Vec<PopNode>,
 	/// Text shown by the bubble.
 	shown:            String,
-	/// Interactive chrome rects (view points) the click-through hit test
-	/// keeps clickable.
-	pub interactive:  Vec<Rect>,
+	/// One invisible `.hit` element per cat hit shape (an ellipse
+	/// `.round`), stowed past the pose's shapes: the window's input region.
+	pub hits:         [NodeId; 3],
 }
 
 impl Chrome {
@@ -91,6 +92,7 @@ impl Chrome {
 		let openai = segment(ui, thinking, OPENAI_LOGO);
 		let anthropic = segment(ui, thinking, ANTHROPIC_LOGO);
 		let badge_canvas = div(ui, root, "canvas overlay");
+		let hits = [0, 1, 2].map(|_| div(ui, root, "hit stowed"));
 		Self {
 			root,
 			cat_canvas,
@@ -103,14 +105,14 @@ impl Chrome {
 			anthropic,
 			pops: Vec::new(),
 			shown: String::new(),
-			interactive: Vec::new(),
+			hits,
 		}
 	}
 
 	/// Places and fills every element for `s` with the resting cat square
 	/// `cat` in a `view`-sized window.
 	pub fn update(&mut self, ui: &mut Ui<Pet>, s: &RenderState, cat: Rect, view: Size) {
-		self.interactive.clear();
+		self.place_hits(ui, s, cat);
 		let mid_x = cat.x + cat.width / 2.0;
 
 		let speech = s.speech.as_deref().filter(|text| !text.is_empty());
@@ -142,6 +144,24 @@ impl Chrome {
 		}
 
 		self.update_pops(ui, s, cat, view);
+	}
+
+	/// Fits the hit elements to the cat's hit shapes in `cat`.
+	fn place_hits(&self, ui: &mut Ui<Pet>, s: &RenderState, cat: Rect) {
+		let mut shapes = CatHitTester::hit_shapes(cat, s.pose == PetPose::StretchEnd);
+		for &el in &self.hits {
+			let shape = shapes.next();
+			ui.toggle_class(el, "stowed", shape.is_none());
+			let Some((r, ellipse)) = shape else {
+				continue;
+			};
+			ui.toggle_class(el, "round", ellipse);
+			ui.style(el)
+				.set(P::Left, r.x as f32)
+				.set(P::Top, r.y as f32)
+				.set(P::Width, r.width as f32)
+				.set(P::Height, r.height as f32);
+		}
 	}
 
 	/// The edit-pop pills on their ballistic arcs: launched off the chin at

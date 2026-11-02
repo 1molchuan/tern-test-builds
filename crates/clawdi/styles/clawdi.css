@@ -34,6 +34,16 @@ body {
 	pointer-events: none;
 }
 
+/* Invisible stand-ins for the cat's hit shapes (the pet places them each
+   frame): the window's input region, clicks pass through everywhere else. */
+.hit {
+	position: absolute;
+	pointer-events: none;
+}
+.hit.round {
+	border-radius: 50%;
+}
+
 /* project>file +a -r diff stats on their arcs: the anchor is the pill's
    center; the pet writes left/top, opacity and the pop-in scale. */
 .pill {

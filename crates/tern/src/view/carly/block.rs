@@ -443,7 +443,10 @@ fn sync_view(ui: &mut Ui<Tern>, view: &mut CarlyView, carly: &Carly, around: &Ar
 	}
 	let text = ui.input_value(view.input);
 	let typed = !text.trim().is_empty();
-	let lines = ui.textarea_lines(view.input).min(MAX_LINES);
+	let lines = ui
+		.field_metrics(view.input)
+		.map_or(1, |m| m.lines)
+		.min(MAX_LINES);
 	ui.style(view.input).var("--cb-lines", lines);
 	let chrome = Chrome {
 		past:   carly.past.clone(),

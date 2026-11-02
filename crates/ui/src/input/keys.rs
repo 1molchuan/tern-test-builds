@@ -5,8 +5,8 @@
 //! [`super::EventKind::BeforeInput`]) or text field.
 
 use super::{
-	BeforeInput, EditCommand, Event, EventKind, Key, KeyPress, Modifiers, Physical, Preedit, UiOf,
-	assist, dispatch::dispatch, edit, field, focus, select,
+	BeforeInput, EditCommand, Event, EventKind, FieldBehavior, Key, KeyPress, Modifiers, Physical,
+	Preedit, assist, dispatch::dispatch, edit, field, focus, select,
 };
 use crate::{Document, HasUi, NodeId, Tag};
 
@@ -133,7 +133,8 @@ pub(super) fn text<A: HasUi>(app: &mut A, text: String, paste: bool) -> bool {
 	let Some(node) = focus::focused_field(doc) else {
 		return false;
 	};
-	if !paste && doc.node(node).input.overwrite {
+	let overwrite = doc.node(node).input.field().behavior.as_deref();
+	if !paste && overwrite.is_some_and(FieldBehavior::overwrite) {
 		field::overwrite(doc, node, &text);
 		return true;
 	}

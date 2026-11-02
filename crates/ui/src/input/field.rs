@@ -11,11 +11,11 @@
 //! line (Up/Down keep a goal x, Home/End go to the logical ends of the
 //! visual line).
 //!
-//! Atoms ([`Document::insert_input_atom`]) are runs of the value edited as
-//! one unit: the caret steps over them, a selection takes them in whole, a
-//! deletion that reaches into one removes all of it, and an edit that splits
-//! one turns it into plain text. Each belongs to a custom highlight its
-//! field's `::highlight(name)` rules paint.
+//! A field's [`FieldBehavior`] ([`Document::set_field_behavior`]) shapes its
+//! editing where an app needs more than plain text: where the caret lands,
+//! how far an edit reaches, what typing replaces, state an undo step
+//! restores, and ranges painted in a custom highlight (the field's
+//! `::highlight(name)` rules). Fields without one edit plain text.
 //!
 //! The `dir` attribute (`rtl`, `ltr`, `auto`) sets the base direction. A
 //! bidirectional value (right-to-left base or right-to-left text) lays out
@@ -29,13 +29,75 @@ use stencil_textbuf::segment;
 use super::{Drag, EditCommand, EventKind, FieldState, Preedit, Unit, dispatch::queue, spelling};
 use crate::{Document, NodeId, Tag, css::HighlightName, paint, text::Paragraph};
 
-/// An atom of a text field's value ([`Document::insert_input_atom`]).
+/// A range of a text field's value painted in a custom highlight
+/// ([`FieldBehavior::highlights`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InputAtom {
+pub struct FieldHighlight {
 	/// Its bytes of the value.
 	pub range:     Range<usize>,
 	/// The custom highlight it paints in (the field's `::highlight(name)`).
 	pub highlight: HighlightName,
+}
+
+/// How one text field edits beyond plain text
+/// ([`Document::set_field_behavior`]), such as a chat field's atomic
+/// attachment tokens or an editor's overwrite mode. Every method defaults
+/// to plain text editing. Behaviors hold plain data (`Send + Sync`), like
+/// the rest of a field's state.
+pub trait FieldBehavior: Any + Send + Sync {
+	/// Where a caret or selection end moved to byte `at` of `value` lands
+	/// (`forward`: it is moving toward the end).
+	fn snap(&self, _value: &str, at: usize, _forward: bool) -> usize {
+		at
+	}
+
+	/// The bytes an edit replacing non-empty `range` of `value` takes in.
+	fn widen(&self, _value: &str, range: Range<usize>) -> Range<usize> {
+		range
+	}
+
+	/// Bytes `from..to` of the value were replaced by `inserted` bytes
+	/// (setting the value replaces all of it).
+	fn edited(&mut self, _from: usize, _to: usize, _inserted: usize) {}
+
+	/// Whether typing replaces the grapheme after the caret, never a line
+	/// break (an editor's overwrite mode). Pastes and compositions still
+	/// insert.
+	fn overwrite(&self) -> bool {
+		false
+	}
+
+	/// Ranges of the value painted in custom highlights, in value order.
+	fn highlights(&self) -> &[FieldHighlight] {
+		&[]
+	}
+
+	/// The state an undo step saves, given back to [`Self::restore`] when
+	/// it is undone or redone.
+	fn save(&self) -> Option<Box<dyn Any + Send + Sync>> {
+		None
+	}
+
+	/// Restores what [`Self::save`] returned; `None` for a step saved
+	/// before the behavior was set.
+	fn restore(&mut self, _saved: Option<Box<dyn Any + Send + Sync>>) {}
+}
+
+impl fmt::Debug for dyn FieldBehavior {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str("FieldBehavior")
+	}
+}
+
+/// What [`Document::field_metrics`] reports of a text field's laid-out
+/// value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FieldMetrics {
+	/// Visual (soft-wrapped) lines the value takes at the field's width; 1
+	/// while empty.
+	pub lines:       usize,
+	/// The field's computed `line-height` in CSS px.
+	pub line_height: f32,
 }
 
 /// Caret width in CSS px.
@@ -49,9 +111,9 @@ struct Snapshot {
 	/// Caret byte offset.
 	caret:    usize,
 	/// Anchor byte offset.
-	anchor: usize,
-	/// Atoms.
-	atoms:  Vec<InputAtom>,
+	anchor:   usize,
+	/// What the field's behavior saved ([`FieldBehavior::save`]).
+	behavior: Option<Box<dyn Any + Send + Sync>>,
 }
 
 /// Kind of the last edit; consecutive edits of one kind share an undo step.
@@ -138,18 +200,9 @@ fn touched(doc: &mut Document, node: NodeId, value_changed: bool) {
 	doc.input.reveal = true;
 }
 
-/// `at` moved out of the atom of `atoms` it falls strictly inside, if any:
-/// to the atom's end when `forward`, else to its start.
-fn outside(atoms: &[InputAtom], at: usize, forward: bool) -> usize {
-	atoms
-		.iter()
-		.map(|a| &a.range)
-		.find(|a| a.start < at && at < a.end)
-		.map_or(at, |a| if forward { a.end } else { a.start })
-}
-
-/// Moves caret and anchor (no value change). The caret steps over an atom
-/// the way it is going; an anchor inside one takes in all of it.
+/// Moves caret and anchor (no value change), each where the field's
+/// behavior lands it ([`FieldBehavior::snap`]): the caret the way it is
+/// going, an anchor away from the caret.
 pub(super) fn select(doc: &mut Document, node: NodeId, caret: usize, anchor: usize) {
 	let input = doc.node_mut(node).input.field_mut();
 	if let Some(history) = &mut input.history {
@@ -182,10 +235,10 @@ pub(super) fn select(doc: &mut Document, node: NodeId, caret: usize, anchor: usi
 /// keeping at most `limit` steps ([`crate::InputTuning::undo_limit`]).
 fn record(input: &mut FieldState, group: Group, limit: usize) {
 	let snapshot = Snapshot {
-		value:  input.value.clone(),
-		caret:  input.caret,
-		anchor: input.anchor,
-		atoms:  input.atoms.clone(),
+		value:    input.value.clone(),
+		caret:    input.caret,
+		anchor:   input.anchor,
+		behavior: input.behavior.as_deref().and_then(FieldBehavior::save),
 	};
 	let history = input.history.get_or_insert_default();
 	history.redo.clear();
@@ -200,8 +253,8 @@ fn record(input: &mut FieldState, group: Group, limit: usize) {
 }
 
 /// Replaces bytes `from..to` with `text`, collapsing the caret after it. A
-/// range reaching into an atom grows to take all of it; atoms after the
-/// edit move with their text, and one it splits becomes plain text.
+/// non-empty range grows as the field's behavior widens it
+/// ([`FieldBehavior::widen`]), which then hears of the edit.
 fn splice(
 	doc: &mut Document,
 	node: NodeId,
@@ -259,7 +312,8 @@ pub(super) fn insert(doc: &mut Document, node: NodeId, text: &str, group: Group)
 	}
 }
 
-/// Typed text in overwrite mode: at a collapsed caret it replaces as many
+/// Typed text in overwrite mode ([`FieldBehavior::overwrite`]): at a
+/// collapsed caret it replaces as many
 /// graphemes after the caret as `text` holds, stopping at a line break
 /// (an editor's Insert-key mode); a selection or composition is replaced
 /// as by [`insert`].
@@ -370,10 +424,10 @@ fn undo(doc: &mut Document, node: NodeId, redo: bool) {
 		return;
 	};
 	to.push(Snapshot {
-		value:  std::mem::replace(&mut input.value, snapshot.value),
-		caret:  input.caret,
-		anchor: input.anchor,
-		atoms:  std::mem::replace(&mut input.atoms, snapshot.atoms),
+		value:    std::mem::replace(&mut input.value, snapshot.value),
+		caret:    input.caret,
+		anchor:   input.anchor,
+		behavior: input.behavior.as_deref().and_then(FieldBehavior::save),
 	});
 	if let Some(behavior) = input.behavior.as_deref_mut() {
 		behavior.restore(snapshot.behavior);
@@ -942,11 +996,17 @@ impl Document {
 		&self.node(node).input.field().value
 	}
 
-	/// Visual (soft-wrapped) lines textarea `node`'s value takes at its
-	/// current width, its layout brought up to date first; 1 while empty.
-	pub fn textarea_lines(&mut self, node: NodeId) -> usize {
+	/// The lines and line height of text field `node`'s value at its
+	/// current width, its layout brought up to date first (a message box
+	/// growing with its text); `None` when `node` is no text field.
+	pub fn field_metrics(&mut self, node: NodeId) -> Option<FieldMetrics> {
+		if !is_field(self, node) {
+			return None;
+		}
 		self.flush();
-		value_paragraph(self, node).map_or(1, |para| para.lines.len().max(1))
+		let lines = value_paragraph(self, node).map_or(1, |para| para.lines.len().max(1));
+		let line_height = self.font_metrics(node)?.line_height;
+		Some(FieldMetrics { lines, line_height })
 	}
 
 	/// Sets the value of text field (`<input>` / `<textarea>`) `node` (DOM
@@ -982,66 +1042,48 @@ impl Document {
 		self.input.reveal = true;
 	}
 
-	/// Puts `atom` over the selection of text field `node` (ending any
-	/// composition) as one unit, such as a chat field's attachment token: the
-	/// caret steps over it, a deletion that reaches into it removes all of
-	/// it, and it belongs to custom highlight `highlight`, painting in the
-	/// `color` and `background-color` of the field's
-	/// `::highlight(<highlight>)` (the field's own text color without one).
-	/// A space keeps it apart from the text on either side; the caret lands
-	/// after it. One undo step; [`Self::set_input_value`] drops the atoms.
-	pub fn insert_input_atom(&mut self, node: NodeId, atom: &str, highlight: &str) {
-		let atom = clean(is_textarea(self, node), atom);
-		if atom.is_empty() {
-			return;
-		}
-		if self.node_mut(node).input.preedit.take().is_some() {
-			self.mark_layout(node);
-		}
-		let input = &self.node(node).input;
-		let (from, to) = range(input);
-		let lead = input.value[..from]
-			.chars()
-			.next_back()
-			.is_some_and(|c| !c.is_whitespace());
-		let trail = !input.value[to..].starts_with(char::is_whitespace);
-		let mut text = String::with_capacity(atom.len() + 2);
-		if lead {
-			text.push(' ');
-		}
-		text.push_str(&atom);
-		if trail {
-			text.push(' ');
-		}
-		splice(self, node, from, to, &text, Group::None);
-		let input = &mut self.node_mut(node).input;
-		let end = input.caret - usize::from(trail);
-		let start = end - atom.len();
-		let at = input.atoms.partition_point(|a| a.range.end <= start);
-		let highlight = HighlightName::new(highlight);
-		input
-			.atoms
-			.insert(at, InputAtom { range: start..end, highlight });
+	/// Inserts `text` over the selection of text field `node` (see
+	/// [`Self::set_input_value`] for line breaks) as its own undo step,
+	/// ending any composition, with the caret after it; an `Input` event
+	/// fires.
+	pub fn insert_input_text(&mut self, node: NodeId, text: &str) {
+		insert(self, node, text, Group::None);
 	}
 
-	/// The atoms of text field `node` ([`Self::insert_input_atom`]), in
-	/// order of their place in its value.
-	pub fn input_atoms(&self, node: NodeId) -> &[InputAtom] {
-		&self.node(node).input.atoms
+	/// Gives text field `node` `behavior` (its editing beyond plain text;
+	/// [`FieldBehavior`]), replacing any it had, or plain text editing
+	/// again (`None`).
+	pub fn set_field_behavior(&mut self, node: NodeId, behavior: Option<Box<dyn FieldBehavior>>) {
+		let input = self.node_mut(node).input.field_mut();
+		input.behavior = behavior;
+		self.mark_paint(node);
 	}
 
-	/// Makes typing in text field `node` replace the grapheme after the
-	/// caret, never a line break (an editor's overwrite mode, which apps
-	/// toggle with Insert), or insert (the default). Pastes and
-	/// compositions still insert.
-	pub fn set_input_overwrite(&mut self, node: NodeId, on: bool) {
-		self.node_mut(node).input.overwrite = on;
+	/// Text field `node`'s behavior when it is a `B`
+	/// ([`Self::set_field_behavior`]).
+	pub fn field_behavior<B: FieldBehavior>(&self, node: NodeId) -> Option<&B> {
+		let behavior: &dyn Any = self.node(node).input.field().behavior.as_deref()?;
+		behavior.downcast_ref()
 	}
 
-	/// Whether typing in text field `node` overwrites
-	/// ([`Self::set_input_overwrite`]).
-	pub fn input_overwrite(&self, node: NodeId) -> bool {
-		self.node(node).input.overwrite
+	/// Text field `node`'s behavior when it is a `B`, to change; marks
+	/// nothing for repaint.
+	pub fn field_behavior_mut<B: FieldBehavior>(&mut self, node: NodeId) -> Option<&mut B> {
+		let field = self.node_mut(node).input.field.as_deref_mut()?;
+		let behavior: &mut dyn Any = field.behavior.as_deref_mut()?;
+		behavior.downcast_mut()
+	}
+
+	/// The custom-highlighted ranges of text field `node`'s value
+	/// ([`FieldBehavior::highlights`]), in value order.
+	pub(crate) fn field_highlights(&self, node: NodeId) -> &[FieldHighlight] {
+		self
+			.node(node)
+			.input
+			.field()
+			.behavior
+			.as_deref()
+			.map_or(&[][..], FieldBehavior::highlights)
 	}
 
 	/// Selects the whole value of text field `node` (DOM `input.select()`).

@@ -677,11 +677,12 @@ fn paragraph(
 	}
 }
 
-/// The atoms of a text field ([`Document::insert_input_atom`]) as its glyphs
-/// paint them: each in its custom highlight's `::highlight()` style.
+/// The highlighted ranges of a text field
+/// ([`input::FieldBehavior::highlights`]) as its glyphs paint them: each in its
+/// custom highlight's `::highlight()` style.
 struct FieldAtoms<'a> {
-	/// The atoms, in value order.
-	atoms: &'a [input::InputAtom],
+	/// The ranges, in value order.
+	atoms: &'a [input::FieldHighlight],
 	/// Where the preedit is spliced into the shown text, and its length.
 	caret: usize,
 	shift: usize,

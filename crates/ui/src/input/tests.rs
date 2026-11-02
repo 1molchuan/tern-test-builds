@@ -1629,14 +1629,18 @@ fn textarea_up_down_follow_explicit_lines_and_keep_the_goal_x() {
 }
 
 #[test]
-fn textarea_lines_count_soft_wraps_without_a_frame() {
+fn field_metrics_count_soft_wraps_without_a_frame() {
 	// Each 4-letter word fits the 50px content box alone, two do not.
-	let (mut app, area) = textarea_app("width:50px");
-	assert_eq!(app.ui.textarea_lines(area), 1, "empty shows one line");
+	let (mut app, area) = textarea_app("width:50px;line-height:20px");
+	let lines = |app: &mut App| app.ui.field_metrics(area).expect("a text field").lines;
+	assert_eq!(lines(&mut app), 1, "empty shows one line");
+	assert_eq!(app.ui.field_metrics(area).map(|m| m.line_height), Some(20.0));
 	app.ui.set_input_value(area, "aaaa bbbb cccc");
 	assert_eq!(lines(&mut app), 3, "wrapped before the next update");
 	app.ui.set_input_value(area, "aaaa\n\nbbbb cccc\n");
-	assert_eq!(app.ui.textarea_lines(area), 5, "breaks, wraps and the empty last line");
+	assert_eq!(lines(&mut app), 5, "breaks, wraps and the empty last line");
+	let body = app.ui.body();
+	assert_eq!(app.ui.field_metrics(body), None, "no text field");
 }
 
 #[test]
@@ -1712,10 +1716,16 @@ fn rtl_textarea_moves_the_caret_visually() {
 
 #[test]
 fn overwrite_mode_types_over_graphemes_up_to_the_line_break() {
+	/// Overwrite mode, as an editor's Insert key toggles it.
+	struct Overwrite;
+	impl super::FieldBehavior for Overwrite {
+		fn overwrite(&self) -> bool {
+			true
+		}
+	}
 	let (mut app, area) = textarea_app("");
 	app.ui.set_input_value(area, "abc\ndef");
-	app.ui.set_input_overwrite(area, true);
-	assert!(app.ui.input_overwrite(area));
+	app.ui.set_field_behavior(area, Some(Box::new(Overwrite)));
 	app.ui.select_input_range(area, 1, 1);
 	send(&mut app, InputEvent::Text("X".into()), None);
 	assert_eq!(app.ui.input_value(area), "aXc\ndef");
@@ -1728,7 +1738,7 @@ fn overwrite_mode_types_over_graphemes_up_to_the_line_break() {
 	app.ui.select_input_range(area, 0, 0);
 	send(&mut app, InputEvent::Text("x".into()), None);
 	assert_eq!(app.ui.input_value(area), "xf", "a grapheme cluster goes whole");
-	app.ui.set_input_overwrite(area, false);
+	app.ui.set_field_behavior(area, None);
 	send(&mut app, InputEvent::Text("y".into()), None);
 	assert_eq!(app.ui.input_value(area), "xyf", "insertion again");
 }
@@ -2743,9 +2753,57 @@ fn a_copied_table_is_tab_separated_rows() {
 	assert_eq!(selection_text(&app.ui), "intro\na\tb\tc\n\t2 more\t3\nx\t\tz\noutro");
 }
 
-/// A selection spanning a typeset formula (an `svg` with no text) copies
-/// its `data-copy` source in place: inline within its line, a block formula
-/// on a line of its own.
+/// A serializer sets blocks apart by blank lines, and a `::before` it calls
+/// a marker heads its item's line (indenting nested items) like a
+/// `::marker`.
+#[test]
+fn a_selection_serializer_spaces_blocks_and_names_markers() {
+	/// Paragraphs apart; every `::before` a marker.
+	struct Spaced;
+	impl super::SelectionSerializer for Spaced {
+		fn spaced(&self, doc: &Document, node: NodeId) -> bool {
+			doc.node(node).tag() == Some(Tag::P)
+		}
+
+		fn before_is_marker(&self, _doc: &Document, _before: NodeId) -> bool {
+			true
+		}
+	}
+	let mut app = app();
+	let errors = app.ui.add_sheet(
+		"list.css",
+		"html,body{margin:0;font:16px/20px \
+		 sans-serif}p{margin:0}ul{list-style:none;padding-left:0;margin:0}li{position:relative;\
+		 padding-left:16px}li::before{content:'-';position:absolute;left:0;top:0}ul ul \
+		 li::before{content:'+'}",
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let p = el(&mut app, body, Tag::P);
+	app.ui.append_text(p, "intro");
+	let ul = el(&mut app, body, Tag::Ul);
+	let li = el(&mut app, ul, Tag::Li);
+	let t = el(&mut app, li, Tag::Div);
+	app.ui.append_text(t, "one");
+	let nested = el(&mut app, li, Tag::Ul);
+	let inner = el(&mut app, nested, Tag::Li);
+	let last = el(&mut app, inner, Tag::Div);
+	app.ui.append_text(last, "two");
+	app.ui.update(0.0);
+	select_between(&mut app, p, last);
+	assert_eq!(
+		selection_text(&app.ui),
+		"intro\n-\none\n+\ntwo",
+		"plain: a `::before` is a line of its own"
+	);
+	app.ui.set_selection_serializer(Some(Rc::new(Spaced)));
+	assert_eq!(selection_text(&app.ui), "intro\n\n- one\n  + two");
+}
+
+/// A selection covering a typeset formula (an `svg` with no text) copies
+/// its copy text in place: inline within its line, a block formula on a
+/// line of its own; one covering an element with text copies its copy text
+/// for all of it, one ending inside it its text.
 #[test]
 fn a_copied_formula_is_its_source() {
 	let mut app = app();
@@ -2755,19 +2813,28 @@ fn a_copied_formula_is_its_source() {
 	let p = el(&mut app, body, Tag::P);
 	app.ui.append_text(p, "area ");
 	let inline = el(&mut app, p, Tag::Svg);
-	app.ui.set_attr(inline, "data-copy", "$\\pi r^2$");
+	app.ui.set_copy_text(inline, Some("$\\pi r^2$".into()));
 	app.ui.set_style(inline, "width:20px;height:10px");
 	app.ui.append_text(p, " here");
 	let display = el(&mut app, body, Tag::Div);
 	let block = el(&mut app, display, Tag::Svg);
 	app.ui.add_class(block, "block");
-	app.ui.set_attr(block, "data-copy", "$$e^{i\\pi}$$");
+	app.ui.set_copy_text(block, Some("$$e^{i\\pi}$$".into()));
 	app.ui.set_style(block, "width:20px;height:10px");
 	let after = el(&mut app, body, Tag::P);
 	app.ui.append_text(after, "done");
 	app.ui.update(0.0);
 	select_between(&mut app, p, after);
-	assert_eq!(selection_text(&app.ui), "area $\\pi r^2$ here\n\n$$e^{i\\pi}$$\n\ndone");
+	assert_eq!(selection_text(&app.ui), "area $\\pi r^2$ here\n$$e^{i\\pi}$$\ndone");
+	app.ui.set_copy_text(after, Some("[done]".into()));
+	select_between(&mut app, p, after);
+	assert_eq!(
+		selection_text(&app.ui),
+		"area $\\pi r^2$ here\n$$e^{i\\pi}$$\ndone",
+		"the selection ends inside it"
+	);
+	app.ui.set_copy_text(display, Some("[formula]".into()));
+	assert_eq!(selection_text(&app.ui), "area $\\pi r^2$ here\n[formula]\ndone");
 }
 
 /// A laid-out app with one `.g` element in `<body>`, styled by `css`.

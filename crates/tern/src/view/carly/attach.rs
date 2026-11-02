@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use stencil_carly::{Attachment, Image};
 use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_image::Format;
+use stencil_kit::field::Atoms;
 use stencil_ui::{InputEvent, NodeId, Ui};
 use stencil_window::ClipboardData;
 
@@ -212,7 +213,7 @@ fn is_video(path: &Path) -> bool {
 /// Whether field `input` still holds `attached`'s token.
 fn held(ui: &Ui<Tern>, input: NodeId, attached: &Attached) -> bool {
 	let (value, token) = (ui.input_value(input), attached.token());
-	ui.input_atoms(input)
+	Atoms::of(ui, input)
 		.iter()
 		.any(|atom| value[atom.range.clone()] == token)
 }
@@ -238,8 +239,7 @@ fn add(app: &mut Tern, input: NodeId, body: Attachment) {
 		.unwrap_or(0)
 		+ 1;
 	let attached = Attached { input, n, body };
-	app.ui
-		.insert_input_atom(input, &attached.token(), HIGHLIGHT);
+	Atoms::insert(&mut app.ui, input, &attached.token(), HIGHLIGHT);
 	app.carly.attached.push(attached);
 }
 
@@ -254,7 +254,7 @@ pub(super) fn take(app: &mut Tern, input: NodeId) -> (String, Vec<(u32, Attachme
 		.extract_if(.., |a| a.input == input)
 		.collect();
 	let (mut text, mut kept, mut at) = (String::with_capacity(value.len()), Vec::new(), 0);
-	for atom in app.ui.input_atoms(input).iter().map(|a| &a.range) {
+	for atom in Atoms::of(&app.ui, input).iter().map(|a| &a.range) {
 		let token = &value[atom.clone()];
 		let Some(i) = attached.iter().position(|a| a.token() == token) else {
 			continue;
