@@ -1,4 +1,4 @@
-/* markdown beyond the prototype (MarkdownView): math, h5/h6, breaks, loose items, swatches, images, raw html, kit-only */
+/* markdown beyond the prototype (MarkdownView): math, h5/h6, breaks, loose items, swatches, images, raw html */
 .md {
 	h4 {
 		&.h5 {
@@ -198,7 +198,7 @@
 		display: inline-block;
 		white-space: pre-wrap;
 	}
-	/* SVG figures (stencil_kit::figure): the mermaid figure's card; the drawing paints its own
+	/* SVG figures (stencil_diagram_view::figure): the mermaid figure's card; the drawing paints its own
 	   marks on a transparent canvas in the --fig-* palette, at its intrinsic size shrunk to the
 	   column and the viewport, aspect kept */
 	.sfig {

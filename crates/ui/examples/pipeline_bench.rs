@@ -391,8 +391,8 @@ impl Painted for PaintedRow {
 			});
 		}
 		cx.scene
-			.glyphs(&glyphs, &gfx::Paint::Solid(Rgba::new(0.1, 0.11, 0.13, 1.0)));
-	})
+			.glyphs(&self.glyphs, &gfx::Paint::Solid(Rgba::new(0.1, 0.11, 0.13, 1.0)));
+	}
 }
 
 /// Prints the skip line of GPU scenario `name`.

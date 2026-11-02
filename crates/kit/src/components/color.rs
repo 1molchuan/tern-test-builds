@@ -10,7 +10,7 @@ use stencil_ui::{
 	css::Property as P,
 };
 
-use crate::Theme;
+use crate::{Glyphs, Installed, Theme};
 
 /// Pick callback: the chosen color, `None` for none / default.
 type OnPick<A> = Rc<dyn Fn(&mut A, &Option<String>)>;
@@ -25,12 +25,12 @@ enum Outcome {
 	Picked(Option<String>),
 }
 
-/// Swatches per palette row.
-const COLUMNS: usize = 9;
+/// Swatches per palette row ([`Swatches`]).
+pub const SWATCH_COLUMNS: usize = 9;
 
 /// The light theme's palette: neutrals, strong hues (text, marks), mid
 /// tints, soft tints (cell backgrounds).
-const LIGHT: [[&str; COLUMNS]; 4] = [
+const LIGHT: [[&str; SWATCH_COLUMNS]; 4] = [
 	[
 		"#000000", "#1b1c20", "#55575f", "#8a8c94", "#b3b5bb", "#d9dadd", "#ececea", "#f6f6f4",
 		"#ffffff",
@@ -51,7 +51,7 @@ const LIGHT: [[&str; COLUMNS]; 4] = [
 
 /// The dark theme's palette, tuned for a black page: neutrals, bright
 /// hues, mid tones, deep tints (cell backgrounds).
-const DARK: [[&str; COLUMNS]; 4] = [
+const DARK: [[&str; SWATCH_COLUMNS]; 4] = [
 	[
 		"#ffffff", "#ededed", "#a1a1a1", "#757575", "#4f4f4f", "#2a2a2c", "#1c1c1e", "#111113",
 		"#000000",
@@ -70,11 +70,35 @@ const DARK: [[&str; COLUMNS]; 4] = [
 	],
 ];
 
-/// The palette for `theme`.
-pub const fn palette(theme: Theme) -> &'static [[&'static str; COLUMNS]; 4] {
-	match theme {
-		Theme::Light => &LIGHT,
-		Theme::Dark => &DARK,
+/// The [`ColorPicker`]'s palettes, one per theme, as rows of
+/// [`SWATCH_COLUMNS`] `#rrggbb` swatches: a theme pack's
+/// ([`crate::ThemePack::swatches`]), read at mount through [`Swatches::of`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Swatches {
+	/// Under the light theme.
+	pub light: &'static [[&'static str; SWATCH_COLUMNS]],
+	/// Under the dark theme.
+	pub dark:  &'static [[&'static str; SWATCH_COLUMNS]],
+}
+
+impl Swatches {
+	/// Neutrals, strong hues, mid tints and soft tints, tuned per theme.
+	pub const DEFAULT: Self = Self { light: &LIGHT, dark: &DARK };
+
+	/// The palette for `theme`.
+	#[must_use]
+	pub const fn palette(&self, theme: Theme) -> &'static [[&'static str; SWATCH_COLUMNS]] {
+		match theme {
+			Theme::Light => self.light,
+			Theme::Dark => self.dark,
+		}
+	}
+
+	/// The swatches of the pack installed in `doc` ([`Installed`]), the
+	/// defaults where none was.
+	pub fn of(doc: &Document) -> &'static Self {
+		doc.ext_ref::<Installed>()
+			.map_or(&Self::DEFAULT, |i| i.swatches)
 	}
 }
 
@@ -109,7 +133,7 @@ pub fn push_recent(recent: &mut Vec<String>, color: &str, max: usize) {
 }
 
 /// How many recent colors the picker shows.
-pub const RECENT_MAX: usize = COLUMNS;
+pub const RECENT_MAX: usize = SWATCH_COLUMNS;
 
 /// A color popover: [`ColorPicker::open`] / [`ColorPicker::open_below`].
 ///
@@ -256,7 +280,7 @@ impl<A: HasUi> ColorPicker<A> {
 		let grid = ui.create(Tag::Div);
 		ui.add_class(grid, "cp-grid");
 		ui.append(root, grid);
-		for row in palette(Theme::current(ui)) {
+		for row in Swatches::of(ui).palette(Theme::current(ui)) {
 			let line = ui.create(Tag::Div);
 			ui.add_class(line, "cp-row");
 			ui.append(grid, line);
@@ -618,7 +642,8 @@ impl<A: HasUi> Component<A> for ColorWell<A> {
 		ui.add_class(t, "v");
 		let text = ui.append_text(t, "");
 		ui.append(root, t);
-		super::decorative_icon(ui, Icon::Chev, root);
+		let chev = Glyphs::of(ui).chev;
+		super::decorative_icon(ui, chev, root);
 		ui.append(parent, root);
 		ui.set_state(root, WellState {
 			chip,

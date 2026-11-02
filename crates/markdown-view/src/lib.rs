@@ -8,7 +8,9 @@
 //! element, inside the `<div class="md">` the page puts it in; the page's
 //! `hydrate` (L3306-3321) behavior comes along: the code blocks' Copy buttons
 //! and, when [`MarkdownView::on_open`] handles them, the mermaid figures' Open
-//! buttons. The rest is kit's own markup, styled by `markdown.css`:
+//! buttons. The rest is the crate's own markup, styled by its sheet
+//! ([`SHEET`]; [`SHEETS`] with the highlighting and diagram sheets, which
+//! apps add after `stencil_kit::install`):
 //!
 //! - Headings 5 and 6 (stencil-ui has no `h5` / `h6`): `h4.h5` / `h4.h6`.
 //! - Lists: `ol[start]` when an ordered list does not start at 1 (its items'

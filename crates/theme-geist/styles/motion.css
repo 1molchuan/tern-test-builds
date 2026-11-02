@@ -1,13 +1,4 @@
-@media (prefers-reduced-motion: reduce) {
-	*,
-	*::before,
-	*::after {
-		animation-duration: 0s !important;
-		animation-iteration-count: 1 !important;
-		transition-duration: 0s !important;
-	}
-}
-
+/* Geist's tokens under reduced transparency (opaque surfaces) and more contrast; kit's base.css stops motion and backdrop blur */
 @media (prefers-reduced-transparency: reduce) {
 	:root {
 		--page: light-dark(#efefec, #08080a) !important;
@@ -19,11 +10,6 @@
 		--tile-b: light-dark(#fafbfe, #141417) !important;
 		--sheet-a: var(--card) !important;
 		--sheet-b: var(--card) !important;
-	}
-	*,
-	*::before,
-	*::after {
-		backdrop-filter: none !important;
 	}
 }
 

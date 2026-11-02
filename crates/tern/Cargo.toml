@@ -90,6 +90,7 @@ stencil-textbuf.workspace = true
 stencil-thread.workspace = true
 stencil-trace.workspace = true
 stencil-secrets.workspace = true
+stencil-shell.workspace = true
 stencil-spelling.workspace = true
 stencil-system.workspace = true
 stencil-theme-geist.workspace = true

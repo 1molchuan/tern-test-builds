@@ -194,8 +194,9 @@ impl Front {
 	/// Mounts the devtools document over `link`.
 	pub(crate) fn new(link: Shared) -> Self {
 		let mut ui = Ui::<Self>::new();
-		stencil_kit::install(&mut ui, &stencil_theme_geist::GEIST);
-		stencil_highlight::install();
+		stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
+		stencil_kit::add_sheets(&mut ui, &[stencil_highlight::SHEET]);
+		<stencil_highlight::Highlight as stencil_ui::Plugin>::register();
 		stencil_kit::add_sheets(&mut ui, SHEETS);
 		let (shell, hosts) = mount_shell(&mut ui);
 		let panels = Panels {

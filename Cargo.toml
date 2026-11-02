@@ -79,6 +79,7 @@ stencil-procs = { path = "crates/procs" }
 stencil-prompt = { path = "crates/prompt" }
 stencil-screen = { path = "crates/screen" }
 stencil-secrets = { path = "crates/secrets" }
+stencil-shell = { path = "crates/shell" }
 stencil-spelling = { path = "crates/spelling" }
 stencil-sshkey = { path = "crates/sshkey" }
 stencil-surface = { path = "crates/surface" }

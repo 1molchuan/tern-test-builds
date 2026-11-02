@@ -4,7 +4,7 @@
 
 use stencil_ui::{Sheet, sheet};
 
-use crate::{FallbackFace, FontFace, ThemePack};
+use crate::{FallbackFace, FontFace, Glyphs, Swatches, ThemePack};
 
 /// The theme's sheets, in its cascade order.
 const TOKENS: &[Sheet] = &[
@@ -61,4 +61,6 @@ pub(crate) const GEIST: ThemePack = ThemePack {
 		("monospace", "Ioskeley Mono Term"),
 		("cursive", "Excalifont"),
 	],
+	glyphs:    &Glyphs::DEFAULT,
+	swatches:  &Swatches::DEFAULT,
 };

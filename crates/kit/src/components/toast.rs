@@ -128,6 +128,7 @@ fn show<A: HasUi>(
 	for n in old {
 		ui.remove(n);
 	}
+	let glyphs = crate::Glyphs::of(ui);
 	let (icon, class, stay_default) = match level {
 		ToastLevel::Success => (glyphs.check, None, TOAST_MS),
 		ToastLevel::Info => (glyphs.info, Some("info"), LONG_TOAST_MS),

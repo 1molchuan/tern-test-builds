@@ -20,6 +20,9 @@ fn pair() -> Pair {
 	let mut p = Pair::default();
 	let doc = p.target.document();
 	doc.add_compiled(&stencil_kit::SHEETS[0]);
+	doc.ext::<stencil_kit::Installed>()
+		.sheets
+		.push(stencil_kit::SHEETS[0].name);
 	doc.add_sheet("app.css", APP);
 	doc.add_sheet("inspector.css", ".x { color: blue; }");
 	p.front.show(Tab::Sources);

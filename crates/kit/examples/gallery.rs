@@ -182,7 +182,7 @@ fn main() {
 		{
 			let mut renderer = gfx::Renderer::new(&gpu);
 			let mut app = App { ui: Ui::new() };
-			stencil_kit::install(&mut app.ui, &stencil_theme_geist::GEIST);
+			stencil_kit::install(&mut app.ui, &[&stencil_theme_geist::GEIST]);
 			let errors = app.ui.add_sheet("gallery.css", CONTROLS_CSS);
 			assert!(errors.is_empty(), "{errors:?}");
 			#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
@@ -201,7 +201,7 @@ fn main() {
 		let mut renderer = gfx::Renderer::new(&gpu);
 		let mut app = App { ui: Ui::new() };
 		let ui = &mut app.ui;
-		stencil_kit::install(ui, &stencil_theme_geist::GEIST);
+		stencil_kit::install(ui, &[&stencil_theme_geist::GEIST]);
 		let errors = ui.add_sheet("gallery.css", SHAPE_CSS);
 		assert!(errors.is_empty(), "{errors:?}");
 		#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
@@ -219,7 +219,8 @@ fn main() {
 fn content(gpu: &gfx::Gpu, renderer: &mut gfx::Renderer, out: &Path) {
 	let mut app = App { ui: Ui::new() };
 	let ui = &mut app.ui;
-	stencil_kit::install(ui, &stencil_theme_geist::GEIST);
+	stencil_kit::install(ui, &[&stencil_theme_geist::GEIST]);
+	stencil_kit::add_sheets(ui, stencil_markdown_view::SHEETS);
 	let errors = ui.add_sheet("gallery.css", TILE_PREVIEW_CSS);
 	assert!(errors.is_empty(), "{errors:?}");
 	#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
@@ -289,7 +290,8 @@ fn content(gpu: &gfx::Gpu, renderer: &mut gfx::Renderer, out: &Path) {
 fn features(gpu: &gfx::Gpu, renderer: &mut gfx::Renderer, out: &Path) {
 	let mut app = App { ui: Ui::new() };
 	let ui = &mut app.ui;
-	stencil_kit::install(ui, &stencil_theme_geist::GEIST);
+	stencil_kit::install(ui, &[&stencil_theme_geist::GEIST]);
+	stencil_kit::add_sheets(ui, stencil_markdown_view::SHEETS);
 	#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
 	ui.set_viewport(WIDTH as f32, HEIGHT as f32, SCALE);
 	let body = ui.body();

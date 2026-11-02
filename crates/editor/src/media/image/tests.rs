@@ -89,6 +89,7 @@ impl EditorHost for App {
 fn app(kind: Kind, reduced: bool) -> App {
 	let mut ui = Ui::<App>::new();
 	stencil_kit::add_sheets(&mut ui, stencil_theme_geist::GEIST.tokens);
+	stencil_kit::add_sheets(&mut ui, &[stencil_kit::sheets::BASE]);
 	stencil_kit::add_sheets(&mut ui, stencil_theme_geist::GEIST.skins);
 	stencil_kit::add_sheets(&mut ui, stencil_kit::SHEETS);
 	stencil_kit::add_sheets(&mut ui, crate::SHEETS);

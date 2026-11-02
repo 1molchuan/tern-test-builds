@@ -3,23 +3,24 @@
 //! an earlier one's of equal specificity.
 //!
 //! The sheets style kit's widgets through a theme's tokens (`var(--…)`,
-//! [`crate::ThemePack`]). Each is a constant so an app whose own sheets sit
-//! between them can list its whole cascade ([`crate::install_with`]).
+//! [`crate::TOKENS`], [`crate::ThemePack`]). Each is a constant so an app
+//! whose own sheets sit between them can list its whole cascade
+//! ([`crate::install_with`]). Content crates own their sheets
+//! (`stencil_markdown_view::SHEETS`, `stencil_diagram_view::SHEET`,
+//! `stencil_highlight::SHEET`): an app adds them after [`crate::install`].
 
 use stencil_ui::{Sheet, sheet};
 
-/// Mermaid diagrams' SVG (`.mmd`).
-pub const MERMAID: Sheet = sheet!("mermaid.css", "../styles/mermaid.css");
+/// The widgets' base skins (buttons, keycaps, segmented controls, menus,
+/// navigation, badges, status dots) and the accessibility media policy,
+/// between a theme's tokens and its skins ([`crate::install`]).
+pub const BASE: Sheet = sheet!("base.css", "../styles/base.css");
 /// Toasts.
 pub const TOAST: Sheet = sheet!("toast.css", "../styles/toast.css");
 /// Trees and the docked tree pane.
 pub const TREE: Sheet = sheet!("tree.css", "../styles/tree.css");
 /// Tooltips.
 pub const TOOLTIP: Sheet = sheet!("tooltip.css", "../styles/tooltip.css");
-/// Syntax highlighting tokens.
-pub const HIGHLIGHT: Sheet = sheet!("highlight.css", "../styles/highlight.css");
-/// Markdown views.
-pub const MARKDOWN: Sheet = sheet!("markdown.css", "../styles/markdown.css");
 /// The preferences page.
 pub const PREFS: Sheet = sheet!("prefs.css", "../styles/prefs.css");
 /// Browser views.
@@ -33,12 +34,9 @@ pub const DIALOG: Sheet = sheet!("dialog.css", "../styles/dialog.css");
 /// Split views.
 pub const SPLIT: Sheet = sheet!("split.css", "../styles/split.css");
 
-/// The widget sheets in cascade order, after a theme's tokens and skins
+/// The widget sheets in cascade order, after a theme's skins
 /// ([`crate::install`]).
-pub const SHEETS: &[Sheet] = &[
-	MERMAID, TOAST, TREE, TOOLTIP, HIGHLIGHT, MARKDOWN, PREFS, BROWSER, GRID, CONTROLS, DIALOG,
-	SPLIT,
-];
+pub const SHEETS: &[Sheet] = &[TOAST, TREE, TOOLTIP, PREFS, BROWSER, GRID, CONTROLS, DIALOG, SPLIT];
 
 /// Adds `sheets` to `ui` in order, after every sheet so far.
 ///
@@ -61,11 +59,11 @@ pub fn add_sheets<A: 'static>(ui: &mut stencil_ui::Ui<A>, sheets: &[Sheet]) {
 mod tests {
 	use stencil_ui::css::parse_stylesheet;
 
-	use super::SHEETS;
+	use super::{BASE, SHEETS};
 
 	#[test]
 	fn every_sheet_parses() {
-		for sheet in SHEETS {
+		for sheet in SHEETS.iter().chain([&BASE]) {
 			let (_, errors) = parse_stylesheet(sheet.css, sheet.name);
 			assert!(errors.is_empty(), "{}: {errors:?}", sheet.name);
 		}

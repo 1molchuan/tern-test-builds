@@ -332,11 +332,11 @@ fn options() -> WindowOptions {
 	plugins = [stencil_effects::Effects],
 	state = App::state
 )]
-pub fn boot(_args: &[String], mode: Mode) -> Result<App, String> {
-	stencil_effects::install();
-	let mut ui = Ui::new();
-	stencil_kit::install(&mut ui, &stencil_theme_geist::GEIST);
-	ui.fonts.add_private_use_fallback(SYMBOLS);
+pub fn boot(_args: &[String], _mode: Mode) -> Result<App, String> {
+	let mut ui = <App as stencil_window::App>::new_ui();
+	stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
+	ui.fonts
+		.add_private_use_fallback(stencil_fonts_symbols::SYMBOLS);
 	ui.add_compiled(&view::SHEET);
 	ui.add_sheet("canvas_app.css", "body{margin:0;overflow:hidden;background:var(--page)}");
 	let editor = Editor::new(Snapshot::default(), stencil_ui::clock::seed());

@@ -38,6 +38,8 @@ stencil-effects.workspace = true
 stencil-encoding.workspace = true
 # surface-render: the model fences chat fixtures hold.
 stencil-model.workspace = true
+# The product overlay its sheets' --ink-pen comes from in Tern.
+stencil-shell.workspace = true
 stencil-theme-geist.workspace = true
 # The examples' documents load local url() images.
 stencil-ui-loaders.workspace = true

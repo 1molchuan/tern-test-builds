@@ -88,9 +88,11 @@ fn png() -> Arc<[u8]> {
 /// [`DOC`] laid out).
 fn app() -> App {
 	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui, &stencil_theme_geist::GEIST);
-	stencil_markdown_view::install();
-	stencil_model::install::<App>();
+	stencil_kit::install(&mut app.ui, &[&stencil_theme_geist::GEIST]);
+	stencil_kit::add_sheets(&mut app.ui, stencil_markdown_view::SHEETS);
+	<stencil_markdown_view::Markdown as stencil_ui::Plugin>::register();
+	<stencil_model::Models as stencil_ui::Plugin>::register();
+	<stencil_model::Models as stencil_ui::Plugin>::install(&mut app.ui);
 	stencil_kit::add_sheets(&mut app.ui, crate::SHEETS);
 	app.ui.set_viewport(1280.0, 4000.0, 1.0);
 	app

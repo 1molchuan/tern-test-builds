@@ -272,11 +272,11 @@
 			text-align: right;
 		}
 	}
-	&.null {
+	&.absent {
 		color: var(--t4);
 		font-style: italic;
 	}
-	&.blob {
+	&.binary {
 		font: 11.5px/1.3 var(--mono);
 		letter-spacing: 0;
 		color: var(--t3);

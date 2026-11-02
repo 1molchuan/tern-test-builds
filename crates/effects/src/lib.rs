@@ -8,8 +8,10 @@
 //! extension, retained glyph motion (`-stencil-text-effect`), and the GPU
 //! passes behind them.
 //!
-//! Apps call [`install`] at boot, before the first stylesheet parses or
-//! [`stencil_ui::Document`] is created (next to `stencil_kit::install`).
+//! Apps list the [`Effects`] plugin first in `#[app(plugins = [..])]`,
+//! which registers it before the first stylesheet parses or
+//! [`stencil_ui::Document`] is created; tests without an app call
+//! [`Plugin::register`] on it.
 
 pub mod blur;
 pub mod compose;

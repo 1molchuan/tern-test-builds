@@ -843,7 +843,7 @@
 			pointer-events: none;
 		}
 	}
-	/* keyboard focus on a row (omp's `.focus`, the kit page's own :focus-visible) and its section's title */
+	/* keyboard focus on a row (a host's `.focus`, the kit page's own :focus-visible) and its section's title */
 	&.focus,
 	&:focus-visible {
 		border-radius: 12px;
@@ -1198,7 +1198,7 @@
 		padding: 0;
 		border-radius: 7px;
 		color: var(--t3);
-		/* the kit's label sits in .pf-txt; a host drawing the plain nav row (omp's surface) has a bare .lbl */
+		/* the kit's label sits in .pf-txt; a host drawing the plain nav row (a web surface) has a bare .lbl */
 		> .lbl,
 		.pf-txt,
 		.pf-chev {

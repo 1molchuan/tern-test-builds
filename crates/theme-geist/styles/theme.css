@@ -33,12 +33,10 @@
 	--ok: light-dark(#2fae74, #3ecf8e);
 	--warn: light-dark(#d98a0b, #f5a524);
 	--bad: light-dark(#e5484d, #ff6166);
-	--ink-pen: light-dark(#e8552d, #ff7040);
 	/* Filled controls carrying white ink use a separate, contrast-safe tone. */
 	--ok-fill: light-dark(#167a4d, #137348);
 	--bad-fill: light-dark(#bf3038, #b52c35);
 	--live-fill: light-dark(#7540bd, #6d37b5);
-	--ink-pen-fill: light-dark(#b43f1e, #a9391b);
 	--r-chip: 6px;
 	--r-ctl: 8px;
 	--r-card: 12px;

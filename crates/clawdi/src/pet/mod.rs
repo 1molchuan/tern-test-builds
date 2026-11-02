@@ -177,7 +177,7 @@ impl Pet {
 	/// The pet over `shared`'s settings and coat, for `mode`.
 	pub fn new(shared: Shared<Data>, mode: Mode) -> Self {
 		let mut ui = Ui::<Self>::new();
-		stencil_kit::install(&mut ui, &stencil_theme_geist::GEIST);
+		stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
 		stencil_kit::add_sheets(&mut ui, &[SHEET]);
 		let chrome = Chrome::mount(&mut ui);
 		ui.set_painted(chrome.cat_canvas, CatPaint::default());

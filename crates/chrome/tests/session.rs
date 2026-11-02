@@ -38,7 +38,7 @@ impl App for Tools {
 
 	fn boot(_: &[String], _: Mode) -> Result<Self, String> {
 		let mut ui = Ui::new();
-		stencil_kit::install(&mut ui, &stencil_theme_geist::GEIST);
+		stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
 		let body = ui.body();
 		for (class, title, left) in [("a", "New branch  ⌘B", 40), ("b", "Undo  ⌘Z", 80)] {
 			let button = ui.create(Tag::Button);
@@ -98,7 +98,7 @@ impl App for Copyable {
 
 	fn boot(_: &[String], _: Mode) -> Result<Self, String> {
 		let mut ui = Ui::new();
-		stencil_kit::install(&mut ui, &stencil_theme_geist::GEIST);
+		stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
 		let body = ui.body();
 		for (class, top) in [("nav-row", 20), ("xp-scroll", 80)] {
 			let el = ui.create(Tag::Div);

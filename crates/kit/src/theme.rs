@@ -1,11 +1,15 @@
 //! Themes: the light/dark scheme (`document.documentElement.dataset.theme`)
-//! and theme packs, a design system's tokens, skins and fonts as data
-//! ([`ThemePack`], installed by [`crate::install`]).
+//! and theme packs, a design system's tokens, skins, fonts, glyphs and
+//! swatches as data ([`ThemePack`], installed by [`crate::install`], which
+//! records what it installed in the document: [`Installed`]).
 
+use stencil_icons::{AnyIcon, Icon};
 use stencil_ui::{
 	Atom, Document, Preferences, Sheet, Ui,
 	text::{Error, Family, FontSystem},
 };
+
+use crate::Swatches;
 
 /// The page theme, selected by `:root[data-theme]`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -84,17 +88,23 @@ pub struct FallbackFace {
 	pub data: &'static [u8],
 }
 
-/// A design system as data: its sheets in cascade order and its fonts.
+/// A design system as data: its sheets in cascade order, its fonts, and the
+/// glyphs and swatches kit's widgets draw with.
 ///
-/// [`crate::install`] adds `tokens`, then `skins`, then kit's widget sheets
-/// ([`crate::SHEETS`]), so the theme's tokens and the skins of markup it
-/// styles beyond kit's widgets (shell, command palette, media-query token
-/// overrides) come ahead of the widgets' rules.
+/// [`crate::install`] adds the `tokens` of every pack it gets, then kit's
+/// base skins ([`crate::sheets::BASE`]), then every pack's `skins`, then
+/// kit's widget sheets ([`crate::SHEETS`]): the tokens (the custom
+/// properties kit reads, [`crate::TOKENS`]) come first, a pack's skins carry
+/// its deltas over kit's base skins and style markup beyond kit's widgets
+/// (shell, command palette, media-query token overrides), and the widgets'
+/// own rules come last. An overlay pack (an app family's product tokens and
+/// skins) follows the design system it extends; glyphs and swatches come
+/// from the first pack.
 #[derive(Clone, Copy, Debug)]
 pub struct ThemePack {
 	/// `@font-face` rules, custom properties and base element rules.
 	pub tokens:    &'static [Sheet],
-	/// The theme's component skins, after the tokens.
+	/// The theme's component skins, after the tokens and kit's base skins.
 	pub skins:     &'static [Sheet],
 	/// The faces `@font-face` families resolve to.
 	pub fonts:     &'static [FontFace],
@@ -103,17 +113,32 @@ pub struct ThemePack {
 	/// `(CSS family name, theme family)`: generic and system families
 	/// resolved to a theme family where the platform has no font for them.
 	pub aliases:   &'static [(&'static str, &'static str)],
+	/// The glyphs kit's widgets draw ([`Glyphs::DEFAULT`]: stencil-icons').
+	pub glyphs:    &'static Glyphs,
+	/// The [`crate::ColorPicker`]'s palettes ([`Swatches::DEFAULT`]).
+	pub swatches:  &'static Swatches,
 }
 
 impl ThemePack {
+	/// A pack adding nothing, for overlays to fill in
+	/// (`ThemePack { tokens, skins, ..ThemePack::EMPTY }`).
+	pub const EMPTY: Self = Self {
+		tokens:    &[],
+		skins:     &[],
+		fonts:     &[],
+		fallbacks: &[],
+		aliases:   &[],
+		glyphs:    &Glyphs::DEFAULT,
+		swatches:  &Swatches::DEFAULT,
+	};
+
 	/// Registers the pack's fonts, its web fallbacks (wasm32) and its
 	/// family aliases.
 	///
 	/// The system's own families win where they exist.
 	///
 	/// # Errors
-	/// The first font that does not parse (a Git LFS pointer when the checkout
-	/// never ran `git lfs pull`).
+	/// The first font that does not parse.
 	pub fn register_fonts(&self, fonts: &mut FontSystem) -> Result<(), Error> {
 		let _span = tracing::debug_span!("register_fonts", faces = self.fonts.len()).entered();
 		for face in self.fonts {
@@ -133,5 +158,92 @@ impl ThemePack {
 			fonts.alias(Family::from_name(family), to);
 		}
 		Ok(())
+	}
+}
+
+/// The glyphs kit's widgets draw, one per role: a theme pack's
+/// ([`ThemePack::glyphs`]), read at mount through [`Glyphs::of`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Glyphs {
+	/// Points down: dropdowns (select, color well), disclosure (tree, nav
+	/// group), a stepper's decrease.
+	pub chev:    AnyIcon,
+	/// Points right: a menu item's submenu.
+	pub chev_r:  AnyIcon,
+	/// Points up: a stepper's increase.
+	pub chev_up: AnyIcon,
+	/// A check: checkboxes, checked menu items, a success toast.
+	pub check:   AnyIcon,
+	/// Closes or clears: a dialog's close button, a field's clear button.
+	pub close:   AnyIcon,
+	/// A search field's lead.
+	pub search:  AnyIcon,
+	/// A warning: a dialog's error line, an error toast.
+	pub warn:    AnyIcon,
+	/// An informational toast.
+	pub info:    AnyIcon,
+	/// A sorted grid column's direction: points down (`.gr-so.up` turns it).
+	pub sort:    AnyIcon,
+	/// A tree's filter field.
+	pub filter:  AnyIcon,
+}
+
+impl Glyphs {
+	/// stencil-icons' glyphs.
+	pub const DEFAULT: Self = Self {
+		chev:    Icon::Chev.to_any(),
+		chev_r:  Icon::ChevR.to_any(),
+		chev_up: Icon::ChevUp.to_any(),
+		check:   Icon::Check.to_any(),
+		close:   Icon::X.to_any(),
+		search:  Icon::Search.to_any(),
+		warn:    Icon::Warn.to_any(),
+		info:    Icon::Info.to_any(),
+		sort:    Icon::ArrowDown.to_any(),
+		filter:  Icon::Funnel.to_any(),
+	};
+
+	/// The glyphs of the pack installed in `doc` ([`Installed`]), the
+	/// defaults where none was.
+	pub fn of(doc: &Document) -> &'static Self {
+		doc.ext_ref::<Installed>()
+			.map_or(&Self::DEFAULT, |i| i.glyphs)
+	}
+}
+
+/// What [`crate::install`] put in a document, kept as its
+/// [`Document::ext`] value: the sheets it added and the first pack's glyphs
+/// and swatches, which kit's widgets read at mount.
+#[derive(Clone, Debug)]
+pub struct Installed {
+	/// The names of the packs' and kit's sheets install added, in cascade
+	/// order (not the app's own, which [`crate::install_with`] interleaves).
+	pub sheets:   Vec<&'static str>,
+	/// The glyphs kit's widgets draw ([`Glyphs::of`]).
+	pub glyphs:   &'static Glyphs,
+	/// The color picker's palettes ([`Swatches::of`]).
+	pub swatches: &'static Swatches,
+}
+
+impl Default for Installed {
+	fn default() -> Self {
+		Self { sheets: Vec::new(), glyphs: &Glyphs::DEFAULT, swatches: &Swatches::DEFAULT }
+	}
+}
+
+impl Installed {
+	/// Records in `ui` the sheets named `sheets` and `packs`' glyphs and
+	/// swatches (the first pack's, the defaults for none).
+	pub(crate) fn record<A: 'static>(
+		ui: &mut Ui<A>,
+		packs: &[&ThemePack],
+		sheets: impl IntoIterator<Item = &'static str>,
+	) {
+		let installed = ui.ext::<Self>();
+		installed.sheets.extend(sheets);
+		if let Some(first) = packs.first() {
+			installed.glyphs = first.glyphs;
+			installed.swatches = first.swatches;
+		}
 	}
 }

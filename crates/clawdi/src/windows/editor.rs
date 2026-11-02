@@ -257,7 +257,7 @@ impl PatternEditor {
 			Clock::Pinned { seed: 0x00c1_a3d1 }
 		};
 		let mut ui = Ui::<Self>::new();
-		stencil_kit::install(&mut ui, &stencil_theme_geist::GEIST);
+		stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
 		stencil_kit::add_sheets(&mut ui, &[SHEET]);
 		let refs = mount(&mut ui);
 		let mut editor = Self {

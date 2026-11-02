@@ -1,15 +1,16 @@
 //! Geist Glass, the Stencil theme, as data ([`GEIST`]): the `@font-face`
-//! fonts and design tokens, the skins of the Geist shell (topbar controls,
-//! sidebar navigation, menus), documents and the command palette, and its
-//! media-query token overrides, with the font files they name compiled in
-//! from the repository's `assets/fonts` (Git LFS).
+//! fonts and design tokens (every one kit reads, `stencil_kit::TOKENS`),
+//! its deltas over kit's widget skins, the skins of the Geist shell (logo,
+//! sidebar), documents and the command palette, and its media-query token
+//! overrides, with the font files they name compiled in from the crate's
+//! `fonts/` (regular Git blobs, not LFS). Kit's default glyphs and swatches.
 //!
 //! # Example
 //! ```ignore
-//! stencil_kit::install(&mut ui, &stencil_theme_geist::GEIST);
+//! stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
 //! ```
 
-use stencil_kit::{FallbackFace, FontFace, ThemePack};
+use stencil_kit::{FallbackFace, FontFace, Glyphs, Swatches, ThemePack};
 use stencil_ui::{Sheet, sheet};
 
 /// The `@font-face` rules.
@@ -41,6 +42,8 @@ pub const GEIST: ThemePack = ThemePack {
 		("monospace", "Ioskeley Mono Term"),
 		("cursive", "Excalifont"),
 	],
+	glyphs:    &Glyphs::DEFAULT,
+	swatches:  &Swatches::DEFAULT,
 };
 
 /// The faces of the `@font-face` families.
@@ -98,5 +101,14 @@ mod tests {
 			let (_, errors) = parse_stylesheet(sheet.css, sheet.name);
 			assert!(errors.is_empty(), "{}: {errors:?}", sheet.name);
 		}
+	}
+
+	#[test]
+	fn defines_every_token_kit_reads() {
+		let missing: Vec<_> = stencil_kit::missing_tokens(&GEIST)
+			.iter()
+			.map(|token| token.name)
+			.collect();
+		assert!(missing.is_empty(), "Geist leaves out {missing:?}");
 	}
 }

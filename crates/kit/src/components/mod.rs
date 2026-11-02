@@ -1,5 +1,7 @@
-//! Reusable components mirroring the page's DOM and CSS classes. The contract
-//! (DOM, props, handles) is `plan/kit-contract.md`.
+//! Reusable components mirroring the page's DOM and CSS classes, documented
+//! with each component (DOM, props, handles). They draw the installed theme
+//! pack's glyphs ([`crate::Glyphs`]) and are skinned through its tokens
+//! ([`crate::TOKENS`]).
 //!
 //! Components carry their accessibility semantics as WAI-ARIA attributes
 //! (`role`, `aria-*`) that `stencil-ui`'s accessibility tree reads: icons next
@@ -36,12 +38,13 @@
 
 mod avatar;
 mod badge;
+pub mod banners;
 pub mod browser;
 mod button;
 mod checkbox;
 mod color;
 mod dialog;
-mod field;
+pub mod field;
 pub mod form;
 pub mod grid;
 mod kbd;
@@ -86,6 +89,7 @@ pub use self::{
 	tooltip::*,
 	tree::*,
 };
+use crate::Glyphs;
 
 /// Mounts `icon` under `parent` as decoration (`aria-hidden="true"`, as the
 /// page's `<svg aria-hidden="true">`): the surrounding element carries the
@@ -94,6 +98,17 @@ pub fn decorative_icon<A: 'static>(ui: &mut Ui<A>, icon: impl IconSet, parent: N
 	let svg = IconHandle::mount(icon, ui, parent).root;
 	ui.set_attr(svg, "aria-hidden", "true");
 	svg
+}
+
+/// [`decorative_icon`] of the glyph `role` picks from the installed pack's
+/// ([`Glyphs::of`]). Returns the `<svg>`.
+fn decorative_glyph<A: 'static>(
+	ui: &mut Ui<A>,
+	role: fn(&Glyphs) -> AnyIcon,
+	parent: NodeId,
+) -> NodeId {
+	let icon = role(Glyphs::of(ui));
+	decorative_icon(ui, icon, parent)
 }
 
 /// Makes `el` a `content-visibility: auto` box standing in by `height` px

@@ -343,9 +343,12 @@ fn draw(
 	<stencil_effects::Effects as Plugin>::register();
 	let mut app = App { ui: Ui::new() };
 	let ui = &mut app.ui;
-	stencil_kit::install(ui, &stencil_theme_geist::GEIST);
-	stencil_markdown_view::install();
-	stencil_model::install::<App>();
+	stencil_kit::install(ui, &[&stencil_theme_geist::GEIST, &stencil_shell::PRODUCT]);
+	stencil_kit::add_sheets(ui, stencil_markdown_view::SHEETS);
+	<stencil_markdown_view::Markdown as Plugin>::register();
+	<stencil_model::Models as Plugin>::register();
+	<stencil_model::Models as Plugin>::install(ui);
+	<stencil_ui_loaders::Files as Plugin>::install(ui);
 	stencil_termview::add_symbols(&mut ui.fonts);
 	stencil_kit::add_sheets(ui, &[stencil_termview::SHEET]);
 	stencil_kit::add_sheets(ui, stencil_surface::SHEETS);

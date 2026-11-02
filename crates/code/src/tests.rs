@@ -81,8 +81,9 @@ fn app(text: &str, layout: Layout, w: f32, h: f32) -> (App, Arc<AtomicU64>) {
 		FileMeta::new("notes.dat", Kind::Code, text.len() as u64, encoding::Meta::default(), false);
 	let doc = Document::new(Rope::from(text), meta, &waker);
 	let mut app = App { ui: Ui::new(), view: None, doc };
-	stencil_kit::install(&mut app.ui, &stencil_theme_geist::GEIST);
-	stencil_highlight::install();
+	stencil_kit::install(&mut app.ui, &[&stencil_theme_geist::GEIST]);
+	stencil_kit::add_sheets(&mut app.ui, &[stencil_highlight::SHEET]);
+	<stencil_highlight::Highlight as stencil_ui::Plugin>::register();
 	stencil_kit::add_sheets(&mut app.ui, &[crate::SHEET]);
 	app.ui.set_viewport(w, h, 1.0);
 	let body = app.ui.body();

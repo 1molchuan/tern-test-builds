@@ -32,8 +32,9 @@ impl HasUi for App {
 /// A fresh app with the kit installed and a `div.md` to build into.
 fn app() -> (App, NodeId) {
 	let mut app = App { ui: Ui::new(), log: Vec::new() };
-	stencil_kit::install(&mut app.ui, &stencil_theme_geist::GEIST);
-	stencil_markdown_view::install();
+	stencil_kit::install(&mut app.ui, &[&stencil_theme_geist::GEIST]);
+	stencil_kit::add_sheets(&mut app.ui, stencil_markdown_view::SHEETS);
+	<stencil_markdown_view::Markdown as stencil_ui::Plugin>::register();
 	app.ui.set_viewport(800.0, 600.0, 1.0);
 	let root = app.ui.create(Tag::Div);
 	app.ui.add_class(root, "md");

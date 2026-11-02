@@ -149,9 +149,8 @@ fn options() -> stencil_platform::WindowOptions {
 /// scenario.
 #[stencil_window::app(name="effects",id="so.stencil.effects",world=World,window=options,goldens="goldens/effects",default_shots=["overview","css-authoring","motion","snapshots","lifecycle","accessibility","caret"],appearances=[false,true],extensions=[stencil_chrome::Chrome,stencil_devtools::Devtools,stencil_spelling::Spelling],plugins=[stencil_effects::Effects],state=Gallery::state)]
 pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
-	stencil_effects::install();
-	let mut ui = Ui::new();
-	stencil_kit::install(&mut ui, &stencil_theme_geist::GEIST);
+	let mut ui = <Gallery as stencil_window::App>::new_ui();
+	stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
 	ui.add_sheet("effects.css", include_str!("effects/effects.css"));
 	let body = ui.body();
 	let top = node(&mut ui, body, Tag::Header, "fx-top", "");

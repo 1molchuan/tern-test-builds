@@ -312,6 +312,13 @@ pub trait TermHost: HasUi + Sized + 'static {
 	/// opens its context menu for `menu`.
 	fn grid_menu(&mut self, id: u64, menu: GridMenu);
 
+	/// The glyphs prompt bars draw the language runtimes' segments with,
+	/// read when a grid or [`PromptSample`] mounts: an app with its own
+	/// logos supplies them (Tern: its Python, Node and Go marks).
+	fn prompt_glyphs() -> PromptGlyphs {
+		PromptGlyphs::default()
+	}
+
 	/// The mouse's Back side button on grid `id` where its program does not
 	/// take it (no mouse reporting, or a press on surface content): hosts
 	/// go back (Tern: omp's subagent view to the main session).
@@ -1331,7 +1338,7 @@ impl Grid {
 			dock: r.dock,
 			layer: r.layer,
 			cover: r.cover,
-			bars: prompt::Bars::new(r.pbars),
+			bars: prompt::Bars::new(r.pbars, A::prompt_glyphs()),
 			font: 12,
 			blinks: true,
 			window: true,

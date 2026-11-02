@@ -28,12 +28,13 @@ const REFRESH_MS: f64 = 100.0;
 pub enum Group {
 	/// The engine's built-in `ua.css` (read-only).
 	UserAgent,
-	/// The design system's sheets: the theme's ([`stencil_theme_geist::GEIST`])
-	/// and the widgets' ([`stencil_kit::SHEETS`]).
+	/// The design system's sheets: those [`stencil_kit::install`] added (the
+	/// theme packs' and the widgets', [`stencil_kit::Installed`]).
 	Kit,
 	/// The app's own sheets.
 	App,
-	/// The devtools' own sheet in the inspected document (`inspector.css`).
+	/// The devtools' own sheets in the inspected document (`inspector.css`,
+	/// the FPS meter's [`crate::fps::SHEET`]).
 	Front,
 }
 
@@ -51,19 +52,14 @@ impl Group {
 		}
 	}
 
-	/// The group of sheet `name`.
-	pub fn of(name: &str, user_agent: bool) -> Self {
+	/// The group of sheet `name`, given the names of the sheets
+	/// [`stencil_kit::install`] added to its document (`kit`).
+	pub fn of(name: &str, user_agent: bool, kit: &[&str]) -> Self {
 		if user_agent {
 			Self::UserAgent
-		} else if name == "inspector.css" {
+		} else if name == "inspector.css" || name == crate::fps::SHEET {
 			Self::Front
-		} else if stencil_theme_geist::GEIST
-			.tokens
-			.iter()
-			.chain(stencil_theme_geist::GEIST.skins)
-			.chain(stencil_kit::SHEETS)
-			.any(|kit| kit.name == name)
-		{
+		} else if kit.iter().any(|&k| k == name) {
 			Self::Kit
 		} else {
 			Self::App
@@ -204,7 +200,11 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 	}
 	let force = std::mem::take(&mut state.force);
 	state.edits_seen = Some(edits);
-	let sheets = cx.target.document().sheets();
+	let doc: &stencil_ui::Document = cx.target.document();
+	let sheets = doc.sheets();
+	let kit = doc
+		.ext_ref::<stencil_kit::Installed>()
+		.map_or(&[][..], |installed| &installed.sheets[..]);
 	let signature: Vec<(usize, usize)> = sheets
 		.iter()
 		.map(|s| (s.source.as_ptr().addr(), s.source.len()))

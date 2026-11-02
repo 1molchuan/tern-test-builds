@@ -8,7 +8,7 @@ use stencil_ui::{Ui, sheet};
 #[test]
 fn themed_mark_groups_take_the_accent_and_the_live_color() {
 	let mut ui = Ui::<()>::new();
-	stencil_kit::install(&mut ui, &stencil_theme_geist::GEIST);
+	stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST, &stencil_shell::PRODUCT]);
 	stencil_kit::add_sheets(&mut ui, &[
 		stencil_termview::SHEET,
 		sheet!("themes.css", "../styles/themes.css"),

@@ -1088,8 +1088,7 @@ impl PromptSample {
 		Self {
 			rows_el,
 			cursor,
-			frame,
-			bars: Bars::new(host),
+			bars: Bars::new(host, A::prompt_glyphs()),
 			bar: Arc::new(bar),
 			font,
 			line_height: line,

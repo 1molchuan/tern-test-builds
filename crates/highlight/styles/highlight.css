@@ -1,4 +1,4 @@
-/* syntax highlighting (highlight::Token) .tk-* classes, kit-only */
+/* syntax highlighting: the .tk-* classes of highlight::Token */
 /* the nineteen categories on the Stencil lane hues, deepened for light pages and lifted for dark ones; painters read --tk-* through computed style */
 /* the newer eight fill the hue gaps between the first (OKLCH, same lightness band): constants gold, macros magenta, tags coral, links sky, headings violet; fields a muted slate, doc comments a teal-gray, escapes a deeper (light) or paler (dark) string green */
 :root {

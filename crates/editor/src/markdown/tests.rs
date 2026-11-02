@@ -205,8 +205,9 @@ pub(super) fn app(text: &str) -> App {
 		FileMeta::new("doc.md", Kind::Markdown, text.len() as u64, encoding::Meta::default(), false);
 	let doc = Document::new(Rope::from(text), meta, &waker);
 	let mut ui = Ui::<App>::new();
-	stencil_kit::install(&mut ui, &stencil_theme_geist::GEIST);
-	stencil_markdown_view::install();
+	stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
+	stencil_kit::add_sheets(&mut ui, stencil_markdown_view::SHEETS);
+	<stencil_markdown_view::Markdown as stencil_ui::Plugin>::register();
 	stencil_kit::add_sheets(&mut ui, crate::SHEETS);
 	ui.set_viewport(1280.0, 800.0, 2.0);
 	let body = ui.body();

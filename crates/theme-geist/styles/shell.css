@@ -1,4 +1,4 @@
-/* ============ shell: the Geist shell controls (buttons, keys, segmented, menus) ============ */
+/* ============ shell: the Geist shell's own controls and its deltas over kit's widget skins (kit's base.css) ============ */
 #ambient {
 	position: fixed;
 	inset: 0;
@@ -31,151 +31,12 @@
 	flex: 1;
 	min-width: 12px;
 }
-.seg.mode-seg {
-	position: relative;
-	display: grid;
-	grid-template-columns: repeat(var(--n), 1fr);
-	height: 30px;
-	padding: 2px;
-	border-radius: 9px;
-	background: var(--l1);
-	box-shadow: inset 0 0 0 1px var(--l1);
-	margin-right: 10px;
-	flex: none;
-}
-.mode-seg {
-	button {
-		position: relative;
-		z-index: 1;
-		text-align: center;
-		height: 26px;
-		padding: 0 12px;
-		border-radius: 7px;
-		font-size: 13px;
-		font-weight: 500;
-		color: var(--t3);
-		transition: color 0.2s;
-		&.on {
-			color: var(--t1);
-		}
-		/* an icon segment (Segmented::icon_option): the glyph centered */
-		&.ico-seg {
-			display: grid;
-			place-items: center;
-			padding: 0 9px;
-			.ico {
-				width: 15px;
-				height: 15px;
-			}
-		}
-	}
-	.mthumb {
-		position: absolute;
-		top: 2px;
-		bottom: 2px;
-		left: 2px;
-		width: calc((100% - 4px) / var(--n));
-		border-radius: 7px;
-		background: light-dark(var(--card), var(--raise));
-		box-shadow:
-			0 1px 2px rgba(0, 0, 0, 0.08),
-			0 0 0 1px var(--l1);
-		transition: transform 0.45s var(--out);
-	}
-}
-[data-theme='dark'] .mode-seg .mthumb {
-	box-shadow:
-		inset 0 1px 0 rgba(255, 255, 255, 0.08),
-		0 0 0 1px var(--l2);
-}
-.kbd {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	min-width: 20px;
-	height: 20px;
-	padding: 0 5px;
-	border-radius: 5px;
-	font: 500 11px/1 var(--mono);
-	color: var(--t2);
-	background: var(--l1);
-	box-shadow:
-		inset 0 0 0 1px var(--l2),
-		inset 0 -1px 0 var(--l1);
-}
-.kbds {
-	display: inline-flex;
-	gap: 3px;
-}
-.kbd-then {
-	display: inline-flex;
-	align-items: center;
-	font: 500 11px/1 var(--mono);
-	color: var(--t4);
-}
-.btn {
-	height: 32px;
-	padding: 0 12px;
-	border-radius: 8px;
-	display: inline-flex;
-	align-items: center;
-	gap: 7px;
-	font-size: 13.5px;
-	font-weight: 500;
-	color: var(--t1);
-	background: light-dark(var(--card), var(--raise));
-	box-shadow:
-		inset 0 0 0 1px var(--l2),
-		0 1px 2px rgba(0, 0, 0, 0.05);
-	transition:
-		box-shadow 0.15s,
-		background 0.15s,
-		transform 0.1s;
-	white-space: nowrap;
-	[data-theme='dark'] & {
-		box-shadow:
-			inset 0 0 0 1px var(--l2),
-			inset 0 1px 0 rgba(255, 255, 255, 0.05);
-	}
-	&:hover {
-		box-shadow:
-			inset 0 0 0 1px var(--l3),
-			0 1px 2px rgba(0, 0, 0, 0.06);
-	}
-}
-.btn:active,
-.nav-row:active,
-.icon-btn:active,
 .tile:active {
 	transform: scale(0.97);
 }
+/* the accent button glows in the gradient's blue (--a2); a sent one settles on the card */
 .btn {
-	&.sm {
-		height: 28px;
-		padding: 0 10px;
-		font-size: 12.5px;
-		.ico {
-			width: 14px;
-			height: 14px;
-		}
-	}
-	&.quiet {
-		background: transparent;
-		box-shadow: none;
-		color: var(--t2);
-		&:hover {
-			background: var(--l1);
-			color: var(--t1);
-		}
-	}
-	&.on {
-		background: rgb(from var(--accent) r g b/10%);
-		color: var(--accent-ink);
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/25%);
-	}
 	&.accent {
-		color: var(--grad-ink);
-		background: var(--grad);
 		box-shadow:
 			inset 0 1px 0 rgba(255, 255, 255, 0.35),
 			0 6px 18px -6px rgba(59, 108, 255, 0.55);
@@ -184,108 +45,10 @@
 				inset 0 1px 0 rgba(255, 255, 255, 0.35),
 				0 8px 22px -6px rgba(59, 108, 255, 0.7);
 		}
-		.kbd {
-			color: inherit;
-			background: transparent;
-		}
 		&.sent {
 			background: var(--card);
 			color: var(--ok);
 			box-shadow: inset 0 0 0 1px var(--l2);
 		}
-	}
-}
-.icon-btn {
-	width: 28px;
-	height: 28px;
-	display: grid;
-	place-items: center;
-	border-radius: 8px;
-	color: var(--t2);
-	transition:
-		background 0.15s,
-		color 0.15s,
-		transform 0.1s;
-	&:hover {
-		background: var(--l1);
-		color: var(--t1);
-	}
-}
-.pop {
-	position: fixed;
-	z-index: 95;
-	min-width: 220px;
-	padding: 6px;
-	border-radius: 12px;
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(24px) saturate(180%);
-	backdrop-filter: blur(24px) saturate(180%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 18px 50px -12px rgba(0, 0, 0, 0.3),
-		inset 0 1px 0 var(--glass-hi);
-	animation: popIn 0.22s var(--out);
-	transform-origin: 0 0;
-}
-@keyframes popIn {
-	from {
-		opacity: 0;
-		transform: scale(0.97) translateY(-3px);
-	}
-}
-.pop {
-	.mi {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		width: 100%;
-		height: 34px;
-		padding: 0 10px;
-		border-radius: 8px;
-		font-size: 13.5px;
-		color: var(--t1);
-		&:hover {
-			background: var(--l1);
-		}
-		.sub {
-			margin-left: auto;
-			font: 12px var(--mono);
-			color: var(--t3);
-		}
-		.ico {
-			color: var(--t3);
-		}
-	}
-	.mi-row {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		height: 34px;
-		padding: 0 10px;
-		font-size: 13.5px;
-		color: var(--t1);
-		.sub {
-			display: flex;
-			align-items: center;
-			margin-left: auto;
-		}
-		.ico {
-			color: var(--t3);
-		}
-		/* no label: the controls take the row */
-		&.bare {
-			height: auto;
-			padding-top: 4px;
-			padding-bottom: 4px;
-			.sub {
-				flex: 1;
-				margin-left: 0;
-			}
-		}
-	}
-	.sep {
-		height: 1px;
-		background: var(--l1);
-		margin: 5px 4px;
 	}
 }

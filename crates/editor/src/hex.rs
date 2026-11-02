@@ -1728,7 +1728,7 @@ mod tests {
 
 	fn app() -> App {
 		let mut ui = Ui::new();
-		stencil_kit::install(&mut ui, &stencil_theme_geist::GEIST);
+		stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
 		stencil_kit::add_sheets(&mut ui, crate::SHEETS);
 		ui.set_viewport(320.0, 200.0, 1.0);
 		let body = ui.body();

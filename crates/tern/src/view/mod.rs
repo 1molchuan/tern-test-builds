@@ -533,12 +533,9 @@ impl Tern {
 	/// Boots the document over `session`: design system, stylesheets, the
 	/// shell and every view, then the first render.
 	pub fn new(session: Session) -> Self {
-		stencil_effects::install();
-		monochrome::register();
-		let mut ui = Ui::<Self>::new();
-		stencil_kit::install(&mut ui, &stencil_theme_geist::GEIST);
-		stencil_markdown_view::install();
-		stencil_model::install::<Self>();
+		let mut ui = <Self as stencil_window::App>::new_ui();
+		stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST, &stencil_shell::PRODUCT]);
+		stencil_kit::add_sheets(&mut ui, stencil_markdown_view::SHEETS);
 		stencil_termview::add_symbols(&mut ui.fonts);
 		stencil_kit::add_sheets(&mut ui, &[stencil_termview::SHEET]);
 		stencil_kit::add_sheets(&mut ui, stencil_surface::SHEETS);
@@ -1142,6 +1139,16 @@ impl TermHost for Tern {
 		let copy = stencil_surface::EditOp::Command(stencil_ui::EditCommand::Copy);
 		menu.selected = menu.selected || composer::accepts(self, copy);
 		menus::pane_menu(self, id, menu);
+	}
+
+	/// Tern's Python, Node and Go marks.
+	fn prompt_glyphs() -> stencil_termview::PromptGlyphs {
+		use stencil_tern_icons::Icon;
+		stencil_termview::PromptGlyphs {
+			python: Icon::AppPython.any(),
+			node:   Icon::AppNode.any(),
+			go:     Icon::AppGo.any(),
+		}
 	}
 
 	fn grid_keeps(&self, press: &stencil_ui::KeyPress) -> bool {

@@ -3,6 +3,11 @@
 //! documents of markdown fences. Both prepare their drawings on worker
 //! threads; [`install`] registers [`settle_diagrams`] and
 //! [`figure::settle_figures`] so offscreen captures wait for them.
+//!
+//! Text lays out and draws in the page fonts: the faces registered with the
+//! document that first shows a diagram or figure ([`adopt_fonts`]), so the
+//! host's theme pack decides them. The diagrams' look is [`SHEET`], which
+//! apps add after `stencil_kit::install`.
 
 mod diagram;
 pub mod figure;

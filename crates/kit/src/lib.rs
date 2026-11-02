@@ -1,10 +1,13 @@
 //! Stencil widgets: reusable components built on `stencil-ui`, styled by a
 //! theme's tokens.
 //!
-//! [`install`] prepares a [`Ui`] with a theme ([`ThemePack`]): its fonts,
-//! its token and skin sheets and the widget sheets in cascade order, and
-//! the light theme on `:root`. Apps add their own sheets after it with
-//! [`add_sheets`]; the cascade orders sheets as they are added.
+//! [`install`] prepares a [`Ui`] with themes ([`ThemePack`]: a design
+//! system, then overlays): their fonts, their token sheets, kit's base
+//! skins, their skin sheets and the widget sheets in cascade order, and the
+//! light theme on `:root`. A theme defines the custom properties kit's
+//! sheets read ([`TOKENS`]) and may swap the glyphs and swatches kit's
+//! widgets draw ([`Glyphs`], [`Swatches`]). Apps add their own sheets after
+//! it with [`add_sheets`]; the cascade orders sheets as they are added.
 //!
 //! [`browser::BrowserView`] embeds web pages: a toolbar over an element the
 //! window's native web view fills (`stencil-window` drives the view; apps
@@ -16,6 +19,7 @@ pub mod caret;
 pub mod components;
 pub mod focus;
 pub mod fuzzy;
+pub mod gesture;
 pub mod motion;
 pub mod scroll;
 pub mod scrollbar;
@@ -23,44 +27,60 @@ pub mod sheets;
 #[cfg(test)]
 mod testing;
 mod theme;
+mod tokens;
 
 pub use components::*;
 pub use sheets::{SHEETS, add_sheets};
 use stencil_ui::{Sheet, Ui};
-pub use theme::{FallbackFace, FontFace, Theme, ThemePack};
+pub use theme::{FallbackFace, FontFace, Glyphs, Installed, Theme, ThemePack};
+pub use tokens::{TOKENS, Token, TokenKind, missing_tokens};
 
-/// Registers `theme`'s fonts, adds its tokens and skins, then the widget
-/// sheets ([`SHEETS`]), and applies the light theme.
+/// Registers the fonts of `packs`, adds every pack's tokens, kit's base
+/// skins ([`sheets::BASE`]), every pack's skins, then the widget sheets
+/// ([`SHEETS`]), records them ([`Installed`]) and applies the light theme.
+///
+/// Packs apply in order: a design system, then overlays extending it (an
+/// app family's product tokens and skins); see [`ThemePack`].
 ///
 /// # Panics
 /// If a compiled-in font does not parse (see [`ThemePack::register_fonts`]).
-pub fn install<A: 'static>(ui: &mut Ui<A>, theme: &ThemePack) {
-	let _span = tracing::debug_span!("install_kit").entered();
-	register_fonts(ui, theme);
-	add_sheets(ui, theme.tokens);
-	add_sheets(ui, theme.skins);
-	add_sheets(ui, SHEETS);
-	Theme::Light.apply(ui);
+pub fn install<A: 'static>(ui: &mut Ui<A>, packs: &[&ThemePack]) {
+	let cascade: Vec<Sheet> = pack_sheets(packs).copied().collect();
+	install_with(ui, packs, &cascade);
 }
 
 /// [`install`] with `sheets` as the whole cascade, for a page whose own
 /// sheets sit between the theme's and the widgets': `sheets` holds the
-/// theme's ([`ThemePack::tokens`], [`ThemePack::skins`]) and kit's too.
+/// packs' ([`ThemePack::tokens`], [`ThemePack::skins`]) and kit's
+/// ([`sheets::BASE`], [`SHEETS`]) too.
 ///
 /// # Panics
 /// If a compiled-in font does not parse (see [`ThemePack::register_fonts`]).
-pub fn install_with<A: 'static>(ui: &mut Ui<A>, theme: &ThemePack, sheets: &[Sheet]) {
-	let _span = tracing::debug_span!("install_kit").entered();
-	register_fonts(ui, theme);
+pub fn install_with<A: 'static>(ui: &mut Ui<A>, packs: &[&ThemePack], sheets: &[Sheet]) {
+	let _span = tracing::debug_span!("install_kit", packs = packs.len()).entered();
+	for pack in packs {
+		if let Err(err) = pack.register_fonts(&mut ui.fonts) {
+			panic!("stencil-kit: cannot load the theme's fonts: {err}");
+		}
+	}
 	add_sheets(ui, sheets);
+	let ours = sheets
+		.iter()
+		.map(|sheet| sheet.name)
+		.filter(|&name| pack_sheets(packs).any(|sheet| sheet.name == name));
+	Installed::record(ui, packs, ours);
 	Theme::Light.apply(ui);
 }
 
-/// Registers `theme`'s fonts in `ui`, panicking when one does not parse.
-fn register_fonts<A: 'static>(ui: &mut Ui<A>, theme: &ThemePack) {
-	if let Err(err) = theme.register_fonts(&mut ui.fonts) {
-		panic!("stencil-kit: cannot load the theme's fonts (run `git lfs pull`): {err}");
-	}
+/// The sheets of `packs` and kit's in [`install`]'s cascade order: every
+/// pack's tokens, kit's base skins, every pack's skins, the widget sheets.
+fn pack_sheets(packs: &[&ThemePack]) -> impl Iterator<Item = &'static Sheet> {
+	packs
+		.iter()
+		.flat_map(|pack| pack.tokens)
+		.chain([&sheets::BASE])
+		.chain(packs.iter().flat_map(|pack| pack.skins))
+		.chain(SHEETS)
 }
 
 /// Makes the page translucent over a window's vibrancy (`html.glass`).
