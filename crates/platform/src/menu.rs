@@ -59,6 +59,7 @@ pub struct Menu {
 
 /// One menu row.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum MenuItem {
 	/// A command the app handles.
 	Action(Action),
@@ -512,6 +513,7 @@ impl Target {
 
 /// A resolved row: what a host builds.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Entry {
 	/// A choosable item.
 	Item(Item),

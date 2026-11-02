@@ -93,7 +93,7 @@ stencil-theme-geist.workspace = true
 stencil-ui.workspace = true
 stencil-vcs.workspace = true
 stencil-webview.workspace = true
-stencil-window.workspace = true
+stencil-window = { workspace = true, features = ["associations", "webview"] }
 thiserror.workspace = true
 tracing.workspace = true
 # Content identity (FxHash): the file hub, notebook output images and pages.

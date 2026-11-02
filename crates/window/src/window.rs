@@ -1380,6 +1380,7 @@ impl<D: Doc> DocWindow<D> {
 				self.menu_closed();
 				true
 			},
+			#[cfg(feature = "tray")]
 			Event::TrayClick => {
 				self.doc.tray_clicked();
 				true

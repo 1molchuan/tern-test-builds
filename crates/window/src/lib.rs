@@ -237,7 +237,9 @@ pub use pane::Pane;
 pub use serde_json::Value as Json;
 pub use shared::Shared;
 pub use stencil_macros::app;
-use stencil_platform::{self as platform, Event, Host};
+use stencil_platform as platform;
+#[cfg(feature = "tray")]
+pub use stencil_platform::Tray;
 pub use stencil_platform::{
 	AccelMods, Accelerator, Action, Agent, AppIcon, AppIdentity, Associations, BundleConfig, Check,
 	ClipboardData, DesktopEntry, FileRole, FileType, HostError, Image, MacBundle, Menu, MenuItem,

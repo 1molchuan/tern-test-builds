@@ -6,7 +6,9 @@ use std::any::Any;
 
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::{Value, json};
-use stencil_platform::{Action, Host, Menu, Point, Tray};
+#[cfg(feature = "tray")]
+use stencil_platform::Tray;
+use stencil_platform::{Action, Host, Menu, Point};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_platform::{Check, MenuItem, Role, Submenu, SubmenuKind};
 use stencil_ui::{Document, InputEvent, Modifiers};
@@ -28,8 +30,10 @@ pub struct Menus {
 	/// The window's menu bar.
 	bar:     Option<Menu>,
 	/// The Dock icon's menu.
+	#[cfg(feature = "tray")]
 	dock:    Option<Menu>,
 	/// The tray icon.
+	#[cfg(feature = "tray")]
 	tray:    Option<Tray>,
 	/// What changed since the last push.
 	dirty:   Dirty,
@@ -55,8 +59,10 @@ struct Dirty {
 	/// The menu bar.
 	bar:  bool,
 	/// The Dock menu.
+	#[cfg(feature = "tray")]
 	dock: bool,
 	/// The tray icon.
+	#[cfg(feature = "tray")]
 	tray: bool,
 }
 
@@ -97,12 +103,14 @@ impl Menus {
 	}
 
 	/// Sets the Dock icon's menu (macOS; ignored elsewhere).
+	#[cfg(feature = "tray")]
 	pub fn set_dock(&mut self, dock: Option<Menu>) {
 		self.dirty.dock |= replace(&mut self.dock, dock);
 	}
 
 	/// Sets the window's tray icon (macOS status item, Windows
 	/// notification-area icon); `None` removes it.
+	#[cfg(feature = "tray")]
 	pub fn set_tray(&mut self, tray: Option<Tray>) {
 		self.dirty.tray |= replace(&mut self.tray, tray);
 	}
@@ -148,11 +156,13 @@ impl Menus {
 	}
 
 	/// The Dock menu.
+	#[cfg(feature = "tray")]
 	pub const fn dock(&self) -> Option<&Menu> {
 		self.dock.as_ref()
 	}
 
 	/// The tray icon.
+	#[cfg(feature = "tray")]
 	pub const fn tray(&self) -> Option<&Tray> {
 		self.tray.as_ref()
 	}
@@ -164,9 +174,11 @@ impl Menus {
 		if dirty.bar {
 			host.set_menu(self.bar.as_ref());
 		}
+		#[cfg(feature = "tray")]
 		if dirty.dock {
 			host.set_dock_menu(self.dock.as_ref());
 		}
+		#[cfg(feature = "tray")]
 		if dirty.tray {
 			host.set_tray(self.tray.as_ref());
 		}
@@ -226,8 +238,11 @@ impl Menus {
 		{
 			return Some(true);
 		}
+		#[cfg(feature = "tray")]
 		let installed =
 			[self.bar.as_ref(), self.dock.as_ref(), self.tray.as_ref().and_then(|t| t.menu.as_ref())];
+		#[cfg(not(feature = "tray"))]
+		let installed = [self.bar.as_ref()];
 		installed
 			.into_iter()
 			.flatten()
@@ -239,15 +254,24 @@ impl Menus {
 	/// open context menu.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn json(&self) -> Value {
+		#[cfg(feature = "tray")]
+		let (dock, tray) = (
+			self.dock.as_ref().map(menu_json),
+			self.tray.as_ref().map(|tray| {
+				json!({
+					"title": tray.title,
+					"tooltip": tray.tooltip,
+					"icon": tray.icon.is_some(),
+					"menu": tray.menu.as_ref().map(menu_json),
+				})
+			}),
+		);
+		#[cfg(not(feature = "tray"))]
+		let (dock, tray): (Option<Value>, Option<Value>) = (None, None);
 		json!({
 			"bar": self.bar.as_ref().map(menu_json),
-			"dock": self.dock.as_ref().map(menu_json),
-			"tray": self.tray.as_ref().map(|tray| json!({
-				"title": tray.title,
-				"tooltip": tray.tooltip,
-				"icon": tray.icon.is_some(),
-				"menu": tray.menu.as_ref().map(menu_json),
-			})),
+			"dock": dock,
+			"tray": tray,
 			"popup": self.open.as_ref().map(|p| json!({ "at": p.at, "items": menu_json(&p.menu) })),
 		})
 	}
@@ -294,6 +318,7 @@ fn item_json(item: &MenuItem) -> Value {
 		},
 		MenuItem::Separator => json!({ "separator": true }),
 		MenuItem::Header(label) => json!({ "header": label }),
+		#[cfg(feature = "share")]
 		MenuItem::Share(share) => json!({
 			"title": share.data.title,
 			"text": share.data.text,
@@ -301,6 +326,8 @@ fn item_json(item: &MenuItem) -> Value {
 			"files": share.data.files.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>(),
 			"share": share.label,
 		}),
+		// A share row without this crate's `share` feature.
+		_ => Value::Null,
 	}
 }
 

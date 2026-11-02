@@ -299,6 +299,20 @@ pub(super) struct Values {
 	groups:     [Rc<[Value]>; GROUP_COUNT],
 	/// The registered longhands' groups: reset, then inherited.
 	registered: [Rc<[Value]>; 2],
+	/// The initial style the values of longhands registered after
+	/// `registered` was built are read from, taken by the first such read
+	/// (see the [module](self) docs).
+	late:       OnceCell<Rc<ComputedStyle>>,
+}
+
+/// The groups ([`Values::late`] is derived).
+impl std::fmt::Debug for Values {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Values")
+			.field("groups", &self.groups)
+			.field("registered", &self.registered)
+			.finish_non_exhaustive()
+	}
 }
 
 impl Values {

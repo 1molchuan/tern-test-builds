@@ -37,7 +37,9 @@
 
 use std::{path::PathBuf, process::ExitCode};
 
-use stencil_platform::{Associations, DesktopEntry};
+use stencil_platform::Associations;
+#[cfg(feature = "associations")]
+use stencil_platform::{AppIdentity, DesktopEntry};
 
 use crate::{App, Mode, boot, launch};
 
@@ -220,6 +222,7 @@ pub fn window<A: App>(args: Vec<String>, mut launcher: impl Launcher) -> Result<
 /// The associations as indented lines: `scheme://` rows, file types with
 /// their extensions, then folders and, for an app whose desktop entry makes
 /// it one (`desktop`), the terminal emulator role.
+#[cfg(feature = "associations")]
 fn describe(associations: &Associations, desktop: &DesktopEntry) -> String {
 	let mut lines = Vec::new();
 	for scheme in &associations.schemes {
@@ -258,13 +261,25 @@ pub fn associate<A: App>(register: bool, args: &[String]) -> Result<ExitCode, Us
 		println!("{}: nothing to {verb}", A::NAME);
 		return Ok(ExitCode::SUCCESS);
 	}
+	Ok(apply::<A>(register, verb, app, associations))
+}
+
+/// Registers (`register`) or unregisters `associations` for `app`, then
+/// prints what it did and which schemes the app is the default handler of.
+#[cfg(feature = "associations")]
+fn apply<A: App>(
+	register: bool,
+	verb: &str,
+	app: &AppIdentity,
+	associations: &Associations,
+) -> ExitCode {
 	let result = if register {
 		stencil_platform::register_associations(app, associations)
 	} else {
 		stencil_platform::unregister_associations(app, associations)
 	};
 	if let Err(err) = result {
-		return Ok(fail::<A>(format!("{verb}: {err}")));
+		return fail::<A>(format!("{verb}: {err}"));
 	}
 	let done = if register {
 		"registered"
@@ -287,7 +302,18 @@ pub fn associate<A: App>(register: bool, args: &[String]) -> Result<ExitCode, Us
 		};
 		println!("  default handler of {}://: {answer}", scheme.scheme);
 	}
-	Ok(ExitCode::SUCCESS)
+	ExitCode::SUCCESS
+}
+
+/// Fails: this build cannot register (no `associations` feature).
+#[cfg(not(feature = "associations"))]
+fn apply<A: App>(
+	_register: bool,
+	verb: &str,
+	_app: &stencil_platform::AppIdentity,
+	_associations: &Associations,
+) -> ExitCode {
+	fail::<A>(format!("{verb}: built without the `associations` feature"))
 }
 
 /// `bundle`: a macOS app bundle around this executable, or around the
