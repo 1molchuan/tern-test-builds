@@ -1,6 +1,9 @@
 //! [`RenderOptions`]: the user-facing rendering settings, applied by
 //! [`Renderer::set_options`](crate::Renderer::set_options) (edges, MSAA)
-//! and [`Surface::set_options`](crate::Surface::set_options) (presentation).
+//! and [`Surface::set_options`](crate::Surface::set_options) (presentation),
+//! plus the renderer's fragment canvas cache policy.
+
+use std::time::Duration;
 
 /// How a [`Renderer`](crate::Renderer) rasterizes and a
 /// [`Surface`](crate::Surface) presents.
@@ -15,20 +18,47 @@
 pub struct RenderOptions {
 	/// Anti-aliased shape edges; off draws hard edges (smoothed only by
 	/// MSAA's samples, when on). Glyph masks keep their own smoothing.
-	pub antialias:     bool,
+	pub antialias:             bool,
 	/// MSAA samples per pixel: 1 (off), 2, 4 or 8, lowered to the largest
 	/// count the GPU supports ([`crate::Renderer::samples`]).
-	pub msaa:          u32,
+	pub msaa:                  u32,
 	/// Presents on the display's refresh (no tearing); off presents at once,
 	/// where the surface offers that.
-	pub vsync:         bool,
+	pub vsync:                 bool,
 	/// Frames the swapchain may queue ahead of the display (1–3): fewer
 	/// shortens input-to-photon latency, more smooths heavy frames.
-	pub frame_latency: u32,
+	pub frame_latency:         u32,
+	/// Most resident texel bytes the canvases of fragments the last window
+	/// frame did not draw keep between them: a pane switched back to finds
+	/// its canvas warm. Beyond it the least recently drawn are dropped.
+	/// Every renderer (window) has its own, so it stays small: a few hidden
+	/// panes of a large window (64 MiB).
+	pub fragment_retain_bytes: u64,
+	/// Wall time a canvas no window frame drew is kept at most, also while
+	/// no frame runs
+	/// ([`Renderer::trim_fragments`](crate::Renderer::trim_fragments)),
+	/// so hidden tabs and fragments gone for good do not hold their targets.
+	/// The tradeoff: a pane shown again after longer re-renders in full on
+	/// its first frame back (a few ms), where a warm canvas would have drawn
+	/// only what changed (30 s).
+	pub fragment_retain_age:   Duration,
+	/// Most planning threads a renderer hands a level's fragment canvases
+	/// to, at most one less than the available parallelism and at least one
+	/// (4). Fixed once the renderer's first parallel level starts them: a
+	/// change after that takes effect on the next renderer.
+	pub planner_lanes:         usize,
 }
 
 impl Default for RenderOptions {
 	fn default() -> Self {
-		Self { antialias: true, msaa: 1, vsync: true, frame_latency: 2 }
+		Self {
+			antialias:             true,
+			msaa:                  1,
+			vsync:                 true,
+			frame_latency:         2,
+			fragment_retain_bytes: 64 << 20,
+			fragment_retain_age:   Duration::from_secs(30),
+			planner_lanes:         4,
+		}
 	}
 }

@@ -26,7 +26,7 @@
 //!
 //! # Adapter and backend
 //!
-//! [`Gpu::open_with_choice`] draws on a GPU wherever one runs the renderer:
+//! [`Gpu::open_with_options`] draws on a GPU wherever one runs the renderer:
 //! a hardware adapter (discrete or integrated) beats a software one
 //! (llvmpipe, lavapipe, WARP, any adapter of wgpu's CPU type), whatever its
 //! backend. Linux and Android ask Vulkan and GL together; Windows asks
@@ -43,8 +43,8 @@
 //!
 //! `WGPU_BACKEND` (`dx12`, `vulkan`, `gl`, or a comma list) names the
 //! backends outright: no fallback backends and none of these driver
-//! defaults, though hardware still beats software among them. `STENCIL_GPU`
-//! and [`GpuChoice`] pick the GPU, not its backend. The log names the
+//! defaults, though hardware still beats software among them. [`GpuChoice`]
+//! picks the GPU, not its backend. The log names the
 //! adapter, its backend and why it was chosen, at info level.
 // Proving `Gpu::open`'s future `Send` walks wgpu-core's whole type graph.
 #![recursion_limit = "256"]
@@ -185,9 +185,6 @@ pub fn set_shader_cache(dir: std::path::PathBuf) {
 /// Errors from device, surface and frame setup.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-	/// `STENCIL_GPU` names no known adapter preference.
-	#[error("STENCIL_GPU={0:?}: expected `high-performance`, `low-power` or `cpu`")]
-	Preference(String),
 	/// No GPU adapter (Metal on macOS, DX12, Vulkan or GL on Windows, Vulkan
 	/// or GL on Linux, WebGPU in the browser) was found.
 	#[error("no GPU adapter: {0}")]
@@ -246,34 +243,23 @@ impl Default for GpuChoice {
 	}
 }
 
-impl GpuChoice {
-	/// `STENCIL_GPU`: `high-performance` is [`Self::Discrete`], `low-power`
-	/// [`Self::Integrated`], `cpu` [`Self::Cpu`]; `Ok(None)` when unset or
-	/// blank.
-	///
-	/// # Errors
-	///
-	/// [`Error::Preference`] for any other value.
-	pub fn from_env() -> Result<Option<Self>, Error> {
-		match std::env::var("STENCIL_GPU") {
-			Err(std::env::VarError::NotPresent) => Ok(None),
-			Err(std::env::VarError::NotUnicode(value)) => {
-				Err(Error::Preference(value.to_string_lossy().into_owned()))
-			},
-			Ok(value) => Self::parse(&value),
-		}
-	}
-
-	/// [`Self::from_env`] on the variable's value.
-	fn parse(value: &str) -> Result<Option<Self>, Error> {
-		match value.trim() {
-			"" => Ok(None),
-			"high-performance" => Ok(Some(Self::Discrete)),
-			"low-power" => Ok(Some(Self::Integrated)),
-			"cpu" => Ok(Some(Self::Cpu)),
-			_ => Err(Error::Preference(value.to_owned())),
-		}
-	}
+/// How a [`Gpu`] opens ([`Gpu::open_with_options`]): the device and the
+/// driver workarounds its renderers apply. Runtimes fill it from their own
+/// configuration (`stencil-window` from its environment variables); the
+/// default is the automatic behaviour.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GpuOptions {
+	/// Which device draws.
+	pub choice:            GpuChoice,
+	/// Per-frame arrays in a buffer per binding (`Some(true)`) or packed in
+	/// one shared buffer (`Some(false)`); `None` splits them on `VMware`'s
+	/// SVGA 3D adapter only, whose driver misreads bindings at nonzero
+	/// offsets.
+	pub split_frame_data:  Option<bool>,
+	/// Per-frame arrays written straight into the buffers passes read
+	/// (`Some(true)`, wherever the device maps storage buffers) or copied in
+	/// (`Some(false)`); `None` writes them directly on unified memory only.
+	pub direct_frame_data: Option<bool>,
 }
 
 /// The wgpu instance, adapter, device and queue shared by every renderer.
@@ -284,17 +270,21 @@ pub struct Gpu {
 	/// wasm32).
 	pub instance: wgpu::Instance,
 	/// The GPU adapter.
-	pub adapter:  wgpu::Adapter,
+	pub adapter: wgpu::Adapter,
 	/// Logical device, created with the adapter's full limits.
-	pub device:   wgpu::Device,
+	pub device: wgpu::Device,
 	/// Submission queue.
-	pub queue:    wgpu::Queue,
+	pub queue: wgpu::Queue,
 	/// What the adapter is, for diagnostics and settings pages.
-	pub info:     GpuInfo,
+	pub info: GpuInfo,
 	/// Set when the device is lost ([`Self::lost`]), from wgpu's callback.
-	lost:         std::sync::Arc<std::sync::atomic::AtomicBool>,
+	lost: std::sync::Arc<std::sync::atomic::AtomicBool>,
 	/// The errors no [`ErrorScope`] caught, which wgpu's handler logs.
-	uncaptured:   std::sync::Arc<scope::Uncaptured>,
+	uncaptured: std::sync::Arc<scope::Uncaptured>,
+	/// [`GpuOptions::split_frame_data`], for its renderers.
+	pub(crate) split_frame_data: Option<bool>,
+	/// [`GpuOptions::direct_frame_data`], for its renderers.
+	pub(crate) direct_frame_data: Option<bool>,
 }
 
 /// The adapter a [`Gpu`] renders on, as diagnostics and settings pages
@@ -434,8 +424,8 @@ impl std::fmt::Display for Reason {
 	}
 }
 
-/// The adapter for `choice` (already overridden by `STENCIL_GPU`), on an
-/// instance made from `descriptor` with `flags`.
+/// The adapter for `choice`, on an instance made from `descriptor` with
+/// `flags`.
 ///
 /// # Errors
 /// [`Error`] when no adapter is left.
@@ -942,7 +932,7 @@ pub fn is_software(device_type: wgpu::DeviceType, name: &str) -> bool {
 }
 
 impl Gpu {
-	/// [`Self::open_with_choice`] with the default choice
+	/// [`Self::open_with_options`] with the default options
 	/// ([`GpuChoice::Auto`], avoiding nothing). The only constructor on
 	/// wasm32, where the browser resolves adapter and device asynchronously.
 	#[cfg_attr(
@@ -953,12 +943,12 @@ impl Gpu {
 		)
 	)]
 	pub async fn open() -> Result<Self, Error> {
-		Self::open_with_choice(GpuChoice::default()).await
+		Self::open_with_options(GpuOptions::default()).await
 	}
 
-	/// Opens the adapter `choice` names and a device with the adapter's own
-	/// limits (16384 px textures on Apple GPUs and D3D12). `STENCIL_GPU`
-	/// overrides `choice` ([`GpuChoice::from_env`]).
+	/// Opens the adapter `options` choose ([`GpuOptions::choice`]) and a
+	/// device with the adapter's own limits (16384 px textures on Apple GPUs
+	/// and D3D12).
 	///
 	/// `Discrete` asks for the high-performance GPU and `Integrated` for the
 	/// low-power one on dual-GPU machines; `Auto` picks the discrete one,
@@ -985,11 +975,11 @@ impl Gpu {
 			reason = "WebGPU handles are JS objects of the page's thread"
 		)
 	)]
-	pub async fn open_with_choice(choice: GpuChoice) -> Result<Self, Error> {
-		Self::open_with(wgpu::InstanceDescriptor::new_without_display_handle(), choice).await
+	pub async fn open_with_options(options: GpuOptions) -> Result<Self, Error> {
+		Self::open_with(wgpu::InstanceDescriptor::new_without_display_handle(), options).await
 	}
 
-	/// [`Self::with_choice`] on the Wayland connection `display` (a
+	/// [`Self::with_options`] on the Wayland connection `display` (a
 	/// `wl_display`), which windows' surfaces ([`Surface::from_wayland`]) then
 	/// present to. Vulkan needs no display up front, but GL does: EGL binds
 	/// its display to the connection when the instance is created. Offscreen
@@ -1001,16 +991,16 @@ impl Gpu {
 	#[cfg(target_os = "linux")]
 	pub unsafe fn new_on_wayland(
 		display: std::ptr::NonNull<std::ffi::c_void>,
-		choice: GpuChoice,
+		options: GpuOptions,
 	) -> Result<Self, Error> {
 		let display = Box::new(surface::LinuxDisplay::Wayland(display));
 		pollster::block_on(Self::open_with(
 			wgpu::InstanceDescriptor::new_with_display_handle(display),
-			choice,
+			options,
 		))
 	}
 
-	/// [`Self::with_choice`] on the X server connection `connection` (an
+	/// [`Self::with_options`] on the X server connection `connection` (an
 	/// `xcb_connection_t`) and its `screen`, which windows' surfaces
 	/// ([`Surface::from_xcb`]) then present to. As on Wayland, GL needs the
 	/// display up front (EGL's XCB platform); Vulkan does not.
@@ -1023,16 +1013,16 @@ impl Gpu {
 	pub unsafe fn new_on_xcb(
 		connection: std::ptr::NonNull<std::ffi::c_void>,
 		screen: i32,
-		choice: GpuChoice,
+		options: GpuOptions,
 	) -> Result<Self, Error> {
 		let display = Box::new(surface::LinuxDisplay::Xcb(connection, screen));
 		pollster::block_on(Self::open_with(
 			wgpu::InstanceDescriptor::new_with_display_handle(display),
-			choice,
+			options,
 		))
 	}
 
-	/// [`Self::open_with_choice`] with `descriptor`'s display handle. On
+	/// [`Self::open_with_options`] with `descriptor`'s display handle. On
 	/// Windows, window surfaces become DXGI swapchains on a
 	/// `DirectComposition` visual over the window
 	/// (`Dx12SwapchainKind::DxgiFromVisual`) instead of swapchains made from
@@ -1048,9 +1038,9 @@ impl Gpu {
 	)]
 	async fn open_with(
 		descriptor: wgpu::InstanceDescriptor,
-		choice: GpuChoice,
+		options: GpuOptions,
 	) -> Result<Self, Error> {
-		let choice = GpuChoice::from_env()?.unwrap_or(choice);
+		let GpuOptions { choice, split_frame_data, direct_frame_data } = options;
 		// FXC ships with Windows. wgpu's default (`Auto`) loads a bare
 		// `dxcompiler.dll` through the DLL search path, which includes `PATH`,
 		// so another app's copy (Obsidian's crashes with 0xc000001d) ends up
@@ -1182,7 +1172,17 @@ impl Gpu {
 		device.on_uncaptured_error(std::sync::Arc::new(move |error: wgpu::Error| {
 			handler.log(error);
 		}));
-		Ok(Self { instance, adapter, device, queue, info, lost, uncaptured })
+		Ok(Self {
+			instance,
+			adapter,
+			device,
+			queue,
+			info,
+			lost,
+			uncaptured,
+			split_frame_data,
+			direct_frame_data,
+		})
 	}
 
 	/// Whether the device was lost: its driver removed or reset it (a hang
@@ -1230,14 +1230,14 @@ impl Gpu {
 	/// [`Self::open`], blocking the calling thread until the device is ready.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn new() -> Result<Self, Error> {
-		Self::with_choice(GpuChoice::default())
+		Self::with_options(GpuOptions::default())
 	}
 
-	/// [`Self::open_with_choice`], blocking the calling thread until the
+	/// [`Self::open_with_options`], blocking the calling thread until the
 	/// device is ready.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn with_choice(choice: GpuChoice) -> Result<Self, Error> {
-		pollster::block_on(Self::open_with_choice(choice))
+	pub fn with_options(options: GpuOptions) -> Result<Self, Error> {
+		pollster::block_on(Self::open_with_options(options))
 	}
 
 	/// Metal command buffers that hung the GPU in this process so far (ran
@@ -1315,7 +1315,7 @@ mod tests {
 		DeviceType::{Cpu, DiscreteGpu, IntegratedGpu, Other},
 	};
 
-	use super::{Error, GpuChoice, INTEL, Policy, Reason, is_nvk_kepler, is_software, rank};
+	use super::{INTEL, Policy, Reason, is_nvk_kepler, is_software, rank};
 
 	/// Linux's defaults with no `WGPU_BACKEND`, asking for high performance.
 	const LINUX: Policy = Policy { forced: None, low_power: false, linux: true };
@@ -1437,15 +1437,6 @@ mod tests {
 		assert_eq!(rank(&[nvk], LINUX), [(0, Reason::NvkNoGl)]);
 		// Nothing at all.
 		assert!(rank(&[], LINUX).is_empty());
-	}
-
-	#[test]
-	fn stencil_gpu_values_name_choices() {
-		assert_eq!(GpuChoice::parse("high-performance").ok(), Some(Some(GpuChoice::Discrete)));
-		assert_eq!(GpuChoice::parse("low-power").ok(), Some(Some(GpuChoice::Integrated)));
-		assert_eq!(GpuChoice::parse(" cpu\n").ok(), Some(Some(GpuChoice::Cpu)));
-		assert_eq!(GpuChoice::parse("  ").ok(), Some(None));
-		assert!(matches!(GpuChoice::parse("warp"), Err(Error::Preference(value)) if value == "warp"));
 	}
 
 	#[test]

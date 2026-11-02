@@ -555,10 +555,11 @@ const VMWARE: u32 = 0x15ad;
 /// Whether the per-frame arrays need a buffer per binding (`FrameBuf`):
 /// `VMware`'s SVGA 3D driver misreads uniform and storage bindings at nonzero
 /// offsets into one shared buffer, so primitives decode from the wrong bytes
-/// (oversized or missing text, stray gradient blocks). `STENCIL_GPU_SPLIT=1`
-/// forces the split layout on other adapters and `=0` turns it off.
-pub fn splits_frame_data(info: &wgpu::AdapterInfo) -> bool {
-	split_policy(info.vendor, std::env::var("STENCIL_GPU_SPLIT").ok().as_deref())
+/// (oversized or missing text, stray gradient blocks).
+/// [`GpuOptions::split_frame_data`](crate::GpuOptions::split_frame_data)
+/// forces the split layout on other adapters or turns it off.
+pub fn splits_frame_data(gpu: &Gpu, info: &wgpu::AdapterInfo) -> bool {
+	split_policy(info.vendor, gpu.split_frame_data)
 }
 
 /// Whether canvases write their per-frame arrays straight into the buffers
@@ -567,28 +568,23 @@ pub fn splits_frame_data(info: &wgpu::AdapterInfo) -> bool {
 /// fast as one it copies into. Metal keeps a pool of memory for transfer
 /// work in every process that copies on the GPU each frame (about 150 MB
 /// on Apple silicon), which a frame without copies spares.
-/// `STENCIL_GPU_DIRECT=0` copies anyway, `=1` writes wherever the device
-/// can map storage buffers.
+/// [`GpuOptions::direct_frame_data`](crate::GpuOptions::direct_frame_data)
+/// copies anyway (`false`) or writes wherever the device can map storage
+/// buffers (`true`).
 fn writes_frame_data(gpu: &Gpu) -> bool {
 	let mappable = gpu
 		.device
 		.features()
 		.contains(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS);
-	let forced = std::env::var("STENCIL_GPU_DIRECT").ok();
 	mappable
-		&& match forced.as_deref() {
-			Some("1" | "true") => true,
-			Some("0" | "false") => false,
-			_ => gpu.unified_memory(),
-		}
+		&& gpu
+			.direct_frame_data
+			.unwrap_or_else(|| gpu.unified_memory())
 }
 
-fn split_policy(vendor: u32, forced: Option<&str>) -> bool {
-	match forced {
-		Some("1" | "true") => true,
-		Some("0" | "false") => false,
-		_ => vendor == VMWARE,
-	}
+/// The split layout `forced`, else on `VMware`'s adapter (`vendor`) only.
+fn split_policy(vendor: u32, forced: Option<bool>) -> bool {
+	forced.unwrap_or(vendor == VMWARE)
 }
 
 const fn storage_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
@@ -1518,7 +1514,7 @@ impl Renderer {
 		};
 		let atlas = Atlas::new(device, geometry, min_layers);
 		let dummy = create_target(device, &pipes.tex_layout, 1, 1);
-		let split = splits_frame_data(&info);
+		let split = splits_frame_data(gpu, &info);
 		if split {
 			tracing::info!("splitting per-frame data into a buffer per binding for this adapter");
 		}
@@ -1592,8 +1588,12 @@ impl Renderer {
 	/// the GPU supports: [`Self::samples`]). A change rebuilds the pipelines
 	/// when the sample count changed and redraws everything the next frame
 	/// (cached layer rasters hold the old edges); an unchanged call is free,
-	/// so drivers call it every frame.
+	/// so drivers call it every frame. It also takes the fragment canvas
+	/// cache policy ([`RenderOptions::fragment_retain_bytes`],
+	/// [`RenderOptions::fragment_retain_age`],
+	/// [`RenderOptions::planner_lanes`]).
 	pub fn set_options(&mut self, gpu: &Gpu, options: &RenderOptions) {
+		self.fragments.set_options(options);
 		let samples = supported_samples(gpu, options.msaa);
 		let (edge, pixel_edge) = if options.antialias {
 			// Per-sample ramps as wide as the sample spacing.
@@ -2351,8 +2351,7 @@ mod tests {
 		const NVIDIA: u32 = 0x10de;
 		assert!(split_policy(VMWARE, None));
 		assert!(!split_policy(NVIDIA, None));
-		assert!(split_policy(NVIDIA, Some("1")));
-		assert!(!split_policy(VMWARE, Some("0")));
-		assert!(split_policy(VMWARE, Some("bogus")));
+		assert!(split_policy(NVIDIA, Some(true)));
+		assert!(!split_policy(VMWARE, Some(false)));
 	}
 }

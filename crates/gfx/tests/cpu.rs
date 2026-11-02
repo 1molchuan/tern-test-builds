@@ -82,12 +82,14 @@ fn render(gpu: &Gpu) -> Image {
 
 #[test]
 fn cpu_renderer_matches_the_gpu() {
-	let cpu = Gpu::with_choice(GpuChoice::Cpu).expect("cpu device");
+	let cpu = Gpu::with_options(GpuOptions { choice: GpuChoice::Cpu, ..GpuOptions::default() })
+		.expect("cpu device");
 	if !cpu.info.cpu {
 		return;
 	}
 	assert!(cpu.info.software, "{} is no cpu renderer", cpu.info);
-	let gpu = Gpu::with_choice(GpuChoice::Discrete).expect("gpu device");
+	let gpu = Gpu::with_options(GpuOptions { choice: GpuChoice::Discrete, ..GpuOptions::default() })
+		.expect("gpu device");
 	let (actual, expected) = (render(&cpu), render(&gpu));
 	assert_eq!((actual.width, actual.height), (expected.width, expected.height));
 	let channel = |a: Rgba8, b: Rgba8| (0..4).map(|c| a.0[c].abs_diff(b.0[c])).max().unwrap_or(0);

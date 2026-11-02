@@ -36,8 +36,9 @@ impl<D: crate::Doc> DocWindow<D> {
 pub type GpuOpening = std::thread::JoinHandle<Result<Gpu, String>>;
 
 /// Starts opening the GPU device `choice` picks ([`App::gpu_choice`], called
-/// on that thread) on a thread of its own, so it overlaps the app's boot
-/// and the platform's launch instead of preceding them. The first frame
+/// on that thread, under the GPU environment variables:
+/// [`crate::gpu_options`]) on a thread of its own, so it overlaps the app's
+/// boot and the platform's launch instead of preceding them. The first frame
 /// waits for it, so the thread runs in [`Qos::Interactive`].
 ///
 /// # Errors

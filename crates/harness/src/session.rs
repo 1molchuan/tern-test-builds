@@ -329,13 +329,17 @@ impl std::fmt::Display for ExecError {
 }
 
 impl<A: Harness> Session<A> {
-	/// Opens the GPU and boots the app from `args` (not laid out yet; call
-	/// [`Session::open`] before running commands).
+	/// Opens the GPU (the system's pick, under the GPU environment
+	/// variables: [`stencil_window::gpu_options`]) and boots the app from
+	/// `args` (not laid out yet; call [`Session::open`] before running
+	/// commands).
 	///
 	/// # Errors
-	/// No GPU, or the app does not boot.
+	/// A bad `STENCIL_GPU`, no GPU, or the app does not boot.
 	pub fn new(args: Vec<String>) -> Result<Self, String> {
-		let gpu = Gpu::new().map_err(|e| e.to_string())?;
+		let options =
+			stencil_window::gpu_options(gfx::GpuChoice::default()).map_err(|e| e.to_string())?;
+		let gpu = Gpu::with_options(options).map_err(|e| e.to_string())?;
 		let launch = platform::split_launch(args);
 		let cwd = std::env::current_dir().unwrap_or_default();
 		let opens = stencil_window::opens(launch.urls, launch.files, &cwd);
@@ -1469,13 +1473,13 @@ impl<A: Harness> Session<A> {
 		let start = Instant::now();
 		let doc = self.app.doc();
 		let span = tracing::trace_span!("paint").entered();
-		let (scene, mut glyphs) = doc.frame(&self.gpu, &mut slot.renderer);
+		let (scene, glyphs) = doc.frame(&self.gpu, &mut slot.renderer);
 		drop(span);
 		sample.paint = ms_since(start);
 		let span = tracing::trace_span!("render").entered();
 		slot
 			.renderer
-			.render_offscreen(&self.gpu, scene, &mut glyphs, w, h, scale, clear);
+			.render_offscreen(&self.gpu, scene, glyphs, w, h, scale, clear);
 		drop(span);
 		sample.painted(self.app.doc().take_paint_counts());
 		sample.gfx = slot.renderer.frame_timings();
@@ -2793,12 +2797,12 @@ mod tests {
 			session.control("resize left").0,
 			Err("resize: expected W H (positive)".to_owned())
 		);
-		let tern = stencil_window::grammar::CommandSet::new(
-			"tern",
+		let app = stencil_window::grammar::CommandSet::new(
+			"app",
 			Vec::leak(vec![Form::text("resize", "<dir>", "")]),
 		);
-		let collision = Commands::new(std::iter::empty(), tern).expect_err("`resize` is taken");
-		assert_eq!((collision.first, collision.second), ("control", "tern"));
+		let collision = Commands::new(std::iter::empty(), app).expect_err("`resize` is taken");
+		assert_eq!((collision.first, collision.second), ("control", "app"));
 	}
 
 	#[test]

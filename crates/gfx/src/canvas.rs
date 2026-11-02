@@ -97,7 +97,7 @@ use stencil_thread::Qos;
 use web_time::Instant;
 
 use crate::{
-	Gpu, Rect,
+	Gpu, Rect, RenderOptions,
 	atlas::PageSet,
 	belt::Belt,
 	gpu_types::{Comp, FParams, Globals, Prim, fmode},
@@ -113,18 +113,6 @@ use crate::{
 /// Most fragment levels below a scene that are planned (deeper references
 /// draw nothing).
 const MAX_DEPTH: usize = 16;
-/// Most resident texel bytes ([`Canvas::resident_bytes`]) the canvases of
-/// fragments the last window frame did not draw keep between them: a pane
-/// switched back to finds its canvas warm. Beyond it the least recently
-/// drawn are dropped ([`Fragments::end_frame`]). Every renderer (window)
-/// has its own, so it stays small: a few hidden panes of a large window.
-const RETAIN_BYTES: u64 = 64 << 20;
-/// Wall time a canvas no window frame drew is kept at most, also while no
-/// frame runs ([`Fragments::trim`]), so hidden tabs and fragments gone for
-/// good do not hold their targets. The tradeoff: a pane shown again after
-/// longer re-renders in full on its first frame back (a few ms), where a
-/// warm canvas would have drawn only what changed.
-const RETAIN_AGE: Duration = Duration::from_secs(30);
 /// Estimated render cost (ms) per scene command of a canvas without a
 /// measured render to go by (never rendered, or redrawing in full).
 #[cfg(not(target_arch = "wasm32"))]
@@ -137,10 +125,6 @@ const CMD_MS: f64 = 0.001;
 /// time.
 #[cfg(not(target_arch = "wasm32"))]
 const HANDOFF_MS: f64 = 0.25;
-/// Most planning threads ([`Planners`]) [`offload`] plans a level's
-/// handed-over canvases on.
-#[cfg(not(target_arch = "wasm32"))]
-const MAX_LANES: usize = 4;
 
 /// How planning reaches the shared state.
 pub enum Access<'a> {
@@ -2159,9 +2143,36 @@ pub struct Fragments {
 	newest:   FxHashMap<FragmentId, Arc<Fragment>>,
 	/// Scratch of [`Self::end_frame`]: the canvases the frame did not draw.
 	hidden:   Vec<Hidden>,
+	/// What of those stays ([`Self::set_options`]).
+	retain:   Retention,
 	/// Threads planning the canvases a parallel level hands over.
 	#[cfg(not(target_arch = "wasm32"))]
 	planners: Planners,
+}
+
+/// The budget of the canvases the last window frame did not draw
+/// ([`retained`]): [`RenderOptions::fragment_retain_bytes`] and
+/// [`RenderOptions::fragment_retain_age`].
+#[derive(Copy, Clone, Debug)]
+struct Retention {
+	/// Most resident texel bytes ([`Canvas::resident_bytes`]) they keep.
+	bytes: u64,
+	/// Longest one stays undrawn.
+	age:   Duration,
+}
+
+impl Retention {
+	/// The budget `options` set.
+	const fn of(options: &RenderOptions) -> Self {
+		Self { bytes: options.fragment_retain_bytes, age: options.fragment_retain_age }
+	}
+}
+
+impl Default for Retention {
+	/// [`RenderOptions::default`]'s budget.
+	fn default() -> Self {
+		Self::of(&RenderOptions::default())
+	}
 }
 
 /// A fragment canvas the last window frame did not draw ([`retained`]).
@@ -2460,17 +2471,15 @@ fn offload(costs: &[f64], workers: usize) -> Vec<bool> {
 
 /// Planning threads a level can hand canvases to ([`Planners`]): one less
 /// than the available parallelism (the caller's thread renders too), at
-/// most [`MAX_LANES`] and at least one. Read once: the query is a syscall
-/// (cgroup files on Linux), and the planners it sizes do not grow either.
+/// most `max` ([`RenderOptions::planner_lanes`]) and at least one. The
+/// parallelism is read once: the query is a syscall (cgroup files on
+/// Linux), and the planners it sizes do not grow either.
 #[cfg(not(target_arch = "wasm32"))]
-fn lanes() -> usize {
-	static LANES: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
-		std::thread::available_parallelism()
-			.map_or(1, std::num::NonZero::get)
-			.saturating_sub(1)
-			.clamp(1, MAX_LANES)
+fn lanes(max: usize) -> usize {
+	static PARALLELISM: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
+		std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
 	});
-	*LANES
+	PARALLELISM.saturating_sub(1).clamp(1, max.max(1))
 }
 
 /// The fraction of the device scale from which a fragment canvas stays at
@@ -3049,7 +3058,7 @@ impl Fragments {
 			.iter()
 			.map(|id| self.map.get(id).map_or_default(FragCanvas::estimate))
 			.collect();
-		let off = offload(&costs, lanes());
+		let off = offload(&costs, self.planners.lanes);
 		if !off.contains(&true) {
 			return readers;
 		}
@@ -3186,13 +3195,22 @@ impl Fragments {
 		}
 	}
 
+	/// Takes the cache policy of `options`: the budget of the canvases a
+	/// window frame did not draw, and the planning threads' count until
+	/// they start. Called with every frame's options, so it only copies.
+	pub(crate) fn set_options(&mut self, options: &RenderOptions) {
+		self.retain = Retention::of(options);
+		#[cfg(not(target_arch = "wasm32"))]
+		self.planners.set_max(options.planner_lanes);
+	}
+
 	/// Between frames, drops the canvases the last window frame did not draw
 	/// beyond the most recently drawn within [`RETAIN_BYTES`] and
 	/// [`RETAIN_AGE`] at `now` ([`retained`]), their targets handed to the
 	/// renderer-wide recycler. Returns how long until the oldest left
 	/// outlives the age (`None`: none is left).
 	pub(crate) fn trim(&mut self, sh: &Shared, now: Instant) -> Option<Duration> {
-		let Self { map, hidden, .. } = self;
+		let Self { map, hidden, retain, .. } = self;
 		hidden.clear();
 		hidden.extend(
 			map.iter()
@@ -3212,7 +3230,11 @@ impl Fragments {
 			}
 		}
 		let oldest = hidden[..keep].last()?;
-		Some(RETAIN_AGE.saturating_sub(now.saturating_duration_since(oldest.shown)))
+		Some(
+			retain
+				.age
+				.saturating_sub(now.saturating_duration_since(oldest.shown)),
+		)
 	}
 
 	/// Draws `fragment` for its id wherever a scene references an older
@@ -3288,17 +3310,40 @@ struct Planners {
 	batch:   Arc<Batch>,
 	/// The threads (`None`: not started yet).
 	threads: Option<Vec<std::thread::JoinHandle<()>>>,
+	/// Threads [`offload`] plans a level's handed-over canvases on and
+	/// [`Self::start`] starts ([`lanes`]); fixed once they started.
+	lanes:   usize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Default for Planners {
+	/// Not started, sized by [`RenderOptions::default`].
+	fn default() -> Self {
+		Self {
+			batch:   Arc::default(),
+			threads: None,
+			lanes:   lanes(RenderOptions::default().planner_lanes),
+		}
+	}
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Planners {
+	/// Sizes the threads by [`RenderOptions::planner_lanes`] `max` while
+	/// they have not started; started ones stay as they are.
+	fn set_max(&mut self, max: usize) {
+		if self.threads.is_none() {
+			self.lanes = lanes(max);
+		}
+	}
+
 	/// The batch the threads serve, starting them when they are not yet. A
 	/// thread the OS refuses only means fewer helpers: the caller runs every
 	/// job none started.
 	fn start(&mut self) -> Arc<Batch> {
-		let Self { batch, threads } = self;
+		let Self { batch, threads, lanes } = self;
 		threads.get_or_insert_with(|| {
-			(0..lanes())
+			(0..*lanes)
 				.filter_map(|i| {
 					let batch = Arc::clone(batch);
 					stencil_thread::Builder::new(format!("frag-planner-{i}"), Qos::Interactive)
@@ -3833,10 +3878,11 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 		assert!(renderer.fragments.get(kept).is_some());
 		frame(&mut renderer, &gpu, &Scene::new());
 		let now = Instant::now();
+		let age = RenderOptions::default().fragment_retain_age;
 		let due = renderer.fragments.trim(&renderer.sh, now);
-		assert!(due.is_some_and(|d| d <= RETAIN_AGE), "a hidden canvas stays for a while");
+		assert!(due.is_some_and(|d| d <= age), "a hidden canvas stays for a while");
 		assert!(renderer.fragments.get(kept).is_some());
-		let later = now + RETAIN_AGE + Duration::from_secs(1);
+		let later = now + age + Duration::from_secs(1);
 		assert_eq!(renderer.fragments.trim(&renderer.sh, later), None, "none is left");
 		assert!(renderer.fragments.get(kept).is_none(), "an old hidden canvas goes unframed");
 		let t = frame(&mut renderer, &gpu, &both);
