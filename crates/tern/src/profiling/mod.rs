@@ -30,12 +30,13 @@
 //! ```no_run
 //! # #[cfg(target_os = "macos")]
 //! # {
-//! use std::{sync::Arc, time::Duration};
+//! use std::time::Duration;
 //!
 //! use stencil_tern::profiling::{Recording, Shape};
+//! use stencil_thread::Wake;
 //!
 //! let out = std::env::temp_dir().join("tern.sample.txt");
-//! let recording = Recording::start(4242, Duration::from_secs(5), out, Arc::new(|| {}));
+//! let recording = Recording::start(4242, Duration::from_secs(5), out, Wake::Noop);
 //! std::thread::sleep(Duration::from_secs(6));
 //! if let Some(Ok(profile)) = recording.take() {
 //! 	let tree = profile.tree(Shape { hide_idle: true, ..Shape::default() });
