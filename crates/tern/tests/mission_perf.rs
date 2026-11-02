@@ -153,3 +153,77 @@ fn mission_control_preserves_prose_and_sleeps_with_cached_frames() {
 	let cached = warm["cached"].as_u64().expect("cached frame count");
 	assert_eq!(pruned["cached"].as_u64(), Some(cached - 1), "closed tab retained its GPU frame");
 }
+
+/// A tab with a picture in picture goes to the darkroom; its frame stays
+/// current across a closed overlay while its native blocks show the same,
+/// and is captured again on reopening once one changed.
+#[test]
+fn a_darkroom_frame_follows_native_blocks_changed_while_closed() {
+	let mut session = hermetic::session("mission-native");
+	let out = std::env::temp_dir().join(format!("stencil-mission-native-{}", std::process::id()));
+	let viewport = Viewport { width: 1280.0, height: 800.0, scale: 2.0 };
+	session
+		.open("mission-native", out, viewport, false, "")
+		.expect("tern boots");
+	let setup = [
+		"window-focus on",
+		"ready",
+		"files hide",
+		"file fixture large",
+		"file wait",
+		"split right",
+		"ready",
+		"pip float",
+		"ready",
+		"tab new",
+		"ready",
+		"peek mission",
+		"wait 3000",
+	];
+	for line in setup {
+		run(&mut session, line);
+	}
+	let cold = thumbnails(&mut session);
+	let completed = cold["completed"].as_u64().expect("completed captures");
+	assert!(completed >= 1, "the tab with a picture in picture went to the darkroom: {cold}");
+	assert_eq!(cold["inFlight"], Json::Null, "captures settled: {cold}");
+
+	for line in [
+		"peek close",
+		"wait 600",
+		"tab 1",
+		"wait 300",
+		"tab 2",
+		"wait 300",
+		"peek mission",
+		"wait 3000",
+	] {
+		run(&mut session, line);
+	}
+	let same = thumbnails(&mut session);
+	assert_eq!(
+		same["completed"].as_u64(),
+		Some(completed),
+		"an unchanged tab was captured again: {same}"
+	);
+
+	for line in [
+		"peek close",
+		"wait 600",
+		"tab 1",
+		"file mode hex",
+		"wait 500",
+		"tab 2",
+		"wait 300",
+		"peek mission",
+		"wait 3000",
+	] {
+		run(&mut session, line);
+	}
+	let changed = thumbnails(&mut session);
+	assert_eq!(
+		changed["completed"].as_u64(),
+		Some(completed + 1),
+		"a native block changed while closed kept its old frame: {changed}"
+	);
+}

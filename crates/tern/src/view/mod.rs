@@ -694,6 +694,8 @@ impl Tern {
 	/// one ([`melt::hold`]).
 	pub fn render(&mut self) {
 		let _span = tracing::trace_span!("view_render").entered();
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		clawdi::changed(self);
 		// Blocks closed since: what scripts did with them goes.
 		automation::forget_gone(self);
 		if melt::hold(self) {
@@ -1019,6 +1021,8 @@ impl Tern {
 	/// the published structure depend on the session's state alone.
 	fn render_screens(&mut self) {
 		let _span = tracing::trace_span!("screens").entered();
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		clawdi::changed(self);
 		if melt::hold(self) {
 			return;
 		}

@@ -1,0 +1,671 @@
+//! Automatic isolation of ambient motion: an element whose endless effect
+//! animates inside a retained fragment root paints into a fragment of its
+//! own (a barrier, see [`super::emit`]), so a tick records it alone and the
+//! recording around it is kept. Paint-only effects promote the element;
+//! layer effects (opacity, transforms, filters, shadows), which the
+//! recording around a root draws, promote the smallest box holding it.
+//! Promotion is all or nothing per enclosing root, and demotes a second
+//! after the effect stops.
+
+use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
+
+use super::{convert, emit, look::Look};
+use crate::{Document, NodeId, css::Property, gfx, layout, retention::Recording, visibility};
+
+/// Largest border-box area (CSS px²) promoted.
+const MAX_PROMOTED_AREA: f32 = 65_536.0;
+/// A root at most this large (CSS px², 128×128) is cheap to record again and
+/// promotes nothing inside it. A tab strip (1280×40) is not.
+const MIN_ROOT_AREA: f32 = 16_384.0;
+/// Most promoted roots under one enclosing root.
+const MAX_PER_ROOT: usize = 4;
+/// Most promoted roots in a document.
+const MAX_PROMOTED: usize = 16;
+/// How long (ms) a promoted root no longer wanted stays one.
+const DEMOTE_MS: f64 = 1_000.0;
+/// How long (ms) a root found not drawn as a barrier stays refused.
+const REFUSE_MS: f64 = 5_000.0;
+/// Most elements under a candidate walked for what promotion would reorder.
+const SUBTREE_LIMIT: usize = 256;
+/// Ink past the border box (CSS px) still counted inside it.
+const INK_SLACK: f32 = 0.5;
+
+/// The roots promoted automatically ([`sync`]).
+#[derive(Default)]
+pub(super) struct Promotion {
+	/// Promoted roots.
+	promoted: FxHashMap<NodeId, Promoted>,
+	/// Targets not drawn as barriers when promoted, until a document time.
+	refused:  FxHashMap<NodeId, f64>,
+	/// The earliest demotion due, while a promoted root idles.
+	due:      Option<f64>,
+	/// Reused buffer of the nodes with running effects.
+	running:  Vec<NodeId>,
+	/// Reused buffer of the targets under each enclosing root.
+	groups:   Vec<Group>,
+}
+
+/// A promoted root.
+struct Promoted {
+	/// The build that promoted it.
+	frame: u64,
+	/// Since when (document ms) nothing wanted it.
+	idle:  Option<f64>,
+}
+
+/// The targets under one enclosing root.
+struct Group {
+	/// The enclosing root.
+	root:    NodeId,
+	/// What to promote under it.
+	targets: SmallVec<[NodeId; 4]>,
+	/// Some endless effect under it cannot be isolated.
+	failed:  bool,
+}
+
+impl Promotion {
+	/// The app set `node`'s retention: promotion leaves it alone.
+	pub(super) fn claim(&mut self, node: NodeId) {
+		self.promoted.remove(&node);
+	}
+
+	/// Drops a removed node.
+	pub(super) fn forget(&mut self, node: NodeId) {
+		self.promoted.remove(&node);
+		self.refused.remove(&node);
+	}
+}
+
+/// Whether a demotion is due at the document's time.
+pub(super) fn due(doc: &Document) -> bool {
+	doc.paint.promotion.due.is_some_and(|at| at <= doc.now)
+}
+
+/// What an endless track asks of the recording around its element.
+enum Class {
+	/// The element paints the change inside its own border box.
+	Inside,
+	/// The recording around the element reads it; `moves`: it may paint
+	/// outside the element's border box.
+	Layer { moves: bool },
+	/// Cannot be isolated.
+	Other,
+}
+
+/// The class of an endless track animating `property`; `spill`: the element
+/// paints outside its border box (outline, outer shadow).
+fn class(property: Property, spill: bool) -> Class {
+	use Property as P;
+	match property {
+		P::Color if !spill => Class::Inside,
+		p if super::inside_only(p) => Class::Inside,
+		P::Opacity => Class::Layer { moves: false },
+		P::Color
+		| P::Transform
+		| P::TransformOrigin
+		| P::Translate
+		| P::Rotate
+		| P::Scale
+		| P::Filter
+		| P::BoxShadow
+		| P::OutlineColor
+		| P::OutlineWidth
+		| P::OutlineOffset
+		| P::OutlineStyle => Class::Layer { moves: true },
+		_ => Class::Other,
+	}
+}
+
+/// Brings the promoted roots up to date before build `frame` paints.
+pub(super) fn sync(doc: &mut Document, frame: u64) {
+	if doc.anim.running().is_empty() && doc.paint.promotion.promoted.is_empty() {
+		doc.paint.promotion.due = None;
+		return;
+	}
+	let mut p = std::mem::take(&mut doc.paint.promotion);
+	let now = doc.now;
+	p.refused.retain(|_, until| *until > now);
+	// Promoted roots the last build did not draw as barriers isolate nothing.
+	let ineffective: SmallVec<[NodeId; 4]> = {
+		let fragments = doc.paint.fragments.borrow();
+		p.promoted
+			.iter()
+			.filter(|(t, pr)| {
+				frame > pr.frame && fragments.get(*t).is_some_and(|s| s.barrier.is_none())
+			})
+			.map(|(&t, _)| t)
+			.collect()
+	};
+	for &t in &ineffective {
+		p.refused.insert(t, now + REFUSE_MS);
+		p.promoted.remove(&t);
+		doc.set_recording(t, Recording::Inline);
+		tracing::debug!(?t, "promoted root not drawn as a barrier: refused");
+	}
+	let mut running = std::mem::take(&mut p.running);
+	running.clear();
+	running.extend_from_slice(doc.anim.running());
+	let mut groups = std::mem::take(&mut p.groups);
+	groups.clear();
+	for &e in &running {
+		let Some((root, target)) = assess(doc, &p, e) else {
+			continue;
+		};
+		let at = groups
+			.iter()
+			.position(|g| g.root == root)
+			.unwrap_or_else(|| {
+				groups.push(Group { root, targets: SmallVec::new(), failed: false });
+				groups.len() - 1
+			});
+		let g = &mut groups[at];
+		match target {
+			Some(t) if !g.targets.contains(&t) => g.targets.push(t),
+			Some(_) => {},
+			None => g.failed = true,
+		}
+	}
+	let mut wanted: SmallVec<[NodeId; 16]> = SmallVec::new();
+	for g in &mut groups {
+		let targets = g.targets.clone();
+		g.targets
+			.retain(|t| !doc.ancestors(*t).any(|a| targets.contains(&a)));
+		if !g.failed && g.targets.len() <= MAX_PER_ROOT {
+			wanted.extend_from_slice(&g.targets);
+		}
+	}
+	// Roots promoted already keep their place under the cap.
+	wanted.sort_by_key(|t| !p.promoted.contains_key(t));
+	wanted.truncate(MAX_PROMOTED);
+	for &t in &wanted {
+		if let Some(pr) = p.promoted.get_mut(&t) {
+			pr.idle = None;
+		} else if !doc.paint.is_fragment(t) {
+			doc.set_recording(t, Recording::Fragment);
+			p.promoted.insert(t, Promoted { frame, idle: None });
+		}
+	}
+	let mut due: Option<f64> = None;
+	let mut demote: SmallVec<[NodeId; 4]> = SmallVec::new();
+	for (&t, pr) in &mut p.promoted {
+		if wanted.contains(&t) {
+			continue;
+		}
+		let since = *pr.idle.get_or_insert(now);
+		if now - since >= DEMOTE_MS || !doc.contains(t) {
+			demote.push(t);
+		} else {
+			due = Some(due.map_or(since + DEMOTE_MS, |d| d.min(since + DEMOTE_MS)));
+		}
+	}
+	for t in demote {
+		p.promoted.remove(&t);
+		// Ignored for a removed node.
+		doc.set_recording(t, Recording::Inline);
+	}
+	p.due = due;
+	if let Some(at) = due
+		&& !doc.occluded
+	{
+		doc.wake_at(at);
+	}
+	p.running = running;
+	p.groups = groups;
+	doc.paint.promotion = p;
+}
+
+/// Whether `e` or an ancestor is not rendered, or a strict ancestor skips
+/// its contents: nothing of `e` paints.
+fn hidden(doc: &Document, e: NodeId) -> bool {
+	doc.inclusive_ancestors(e).any(|a| {
+		let n = doc.node(a);
+		convert::display_none(&n.style.computed)
+			|| (a != e && (n.layout.skipped() || visibility::skips(n)))
+	})
+}
+
+/// What running endless effect `e` asks of promotion: the root around it
+/// and the node to promote, `None` for that when the effect cannot be
+/// isolated. `None` altogether when it asks nothing: no endless effect, not
+/// shown, no root around it, its target an app root already, or the root
+/// around it small.
+fn assess(doc: &Document, p: &Promotion, e: NodeId) -> Option<(NodeId, Option<NodeId>)> {
+	// A value slot composites the effect without recording anything again
+	// ([`crate::anim::slots`]): a promoted root would only add a canvas.
+	if !doc.contains(e) || doc.anim.value_slots.get(e).is_some() {
+		return None;
+	}
+	let n = doc.node(e);
+	let mut tracks = n.anim.endless_tracks().peekable();
+	tracks.peek()?;
+	if hidden(doc, e) {
+		return None;
+	}
+	let spill = Look::of_node(n).spill != 0;
+	let svg = doc.is_svg_content(e);
+	let (mut inside, mut moves, mut other) = (true, false, false);
+	for property in tracks {
+		match class(property, spill) {
+			Class::Inside => {},
+			Class::Layer { moves: m } => {
+				inside = false;
+				moves |= m || svg;
+			},
+			Class::Other => {
+				inside = false;
+				// SVG content has no CSS box: any such change repaints its
+				// `svg` as a whole, like a layer effect.
+				if svg {
+					moves = true;
+				} else {
+					other = true;
+				}
+			},
+		}
+	}
+	if other {
+		// A change no promotion isolates records the root around the element
+		// again, whatever else is promoted in it.
+		let root = doc
+			.ancestors(e)
+			.find(|&a| doc.paint.is_fragment(a) && !p.promoted.contains_key(&a))?;
+		let r = &doc.node(root).layout;
+		return (r.width * r.height > MIN_ROOT_AREA).then_some((root, None));
+	}
+	let target = if inside && !svg && n.layout.has_box {
+		e
+	} else {
+		doc.ancestors(e).find(|&a| doc.node(a).layout.has_box)?
+	};
+	if doc.paint.is_fragment(target) && !p.promoted.contains_key(&target) {
+		return None;
+	}
+	let root = doc
+		.ancestors(target)
+		.find(|&a| doc.paint.is_fragment(a) && !p.promoted.contains_key(&a))?;
+	let r = &doc.node(root).layout;
+	if r.width * r.height <= MIN_ROOT_AREA {
+		return None;
+	}
+	if p.refused.contains_key(&target) || !qualifies(doc, target, moves) {
+		return Some((root, None));
+	}
+	Some((root, Some(target)))
+}
+
+/// Whether `t` can be promoted: small, drawn at a plain translation,
+/// containing what moves in it, and neither reordering nor blending with
+/// what is around it. `moves`: its content may paint outside its border box.
+fn qualifies(doc: &Document, t: NodeId, moves: bool) -> bool {
+	if t == doc.root() || t == doc.body() {
+		return false;
+	}
+	let n = doc.node(t);
+	let (w, h) = (n.layout.width, n.layout.height);
+	if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 && w * h <= MAX_PROMOTED_AREA) {
+		return false;
+	}
+	let look = Look::of_node(n);
+	if look.layer || look.transform || look.extensions != 0 || look.clip_inset {
+		return false;
+	}
+	let clips = look.clip == [true, true];
+	if moves {
+		if !clips {
+			return false;
+		}
+	} else if !clips {
+		let ink = emit::inner_ink(doc, t);
+		if ink.x < -INK_SLACK
+			|| ink.y < -INK_SLACK
+			|| ink.x + ink.w > w + INK_SLACK
+			|| ink.y + ink.h > h + INK_SLACK
+		{
+			return false;
+		}
+	}
+	quiet_subtree(doc, t) && !overlaps_sibling(doc, t)
+}
+
+/// Whether nothing under `t` escapes its stacking order or blends with what
+/// is behind it: no z-ordered positioned box, blend mode or backdrop filter
+/// (at most [`SUBTREE_LIMIT`] elements are looked at).
+fn quiet_subtree(doc: &Document, t: NodeId) -> bool {
+	let mut stack: SmallVec<[NodeId; 16]> = doc.children(t).iter().copied().collect();
+	let mut seen = 0;
+	while let Some(c) = stack.pop() {
+		let cn = doc.node(c);
+		if cn.is_text() {
+			continue;
+		}
+		seen += 1;
+		if seen > SUBTREE_LIMIT {
+			return false;
+		}
+		let style = &*cn.style.computed;
+		if convert::display_none(style) {
+			continue;
+		}
+		let look = Look::of_node(cn);
+		if (look.positioned && look.z_set)
+			|| convert::blend(style) != gfx::BlendMode::Normal
+			|| convert::has_filters(style, Property::BackdropFilter)
+		{
+			return false;
+		}
+		stack.extend(cn.children.iter().copied());
+	}
+	true
+}
+
+/// Whether an element sibling of `t` (in the same layout space) overlaps its
+/// border box: promoting `t` paints it after its in-flow siblings.
+fn overlaps_sibling(doc: &Document, t: NodeId) -> bool {
+	let Some(parent) = doc.parent(t) else {
+		return false;
+	};
+	let space = layout::layout_parent(doc, t);
+	let l = &doc.node(t).layout;
+	doc.children(parent).iter().any(|&s| {
+		if s == t {
+			return false;
+		}
+		let sn = doc.node(s);
+		if sn.is_text() || !sn.layout.has_box || layout::layout_parent(doc, s) != space {
+			return false;
+		}
+		let o = &sn.layout;
+		l.x < o.x + o.width && o.x < l.x + l.width && l.y < o.y + o.height && o.y < l.y + l.height
+	})
+}
+
+#[cfg(test)]
+mod tests {
+	use std::sync::Arc;
+
+	use crate::{Document, NodeId, Retention, Tag, gfx};
+
+	/// A pane at `(10, 20)` of 400×300 px holding ten text rows and a holder
+	/// after them; returns the pane and the holder. `extra` is more CSS.
+	/// Value slots are off: they take opacity and transform effects, which
+	/// promotion serves only where a slot cannot.
+	fn page(doc: &mut Document, extra: &str) -> [NodeId; 2] {
+		doc.anim.value_slots.off = true;
+		let css = format!(
+			"body{{margin:0;font:14px/20px sans-serif}}
+			.pane{{position:absolute;left:10px;top:20px;width:400px;height:300px;overflow:hidden;
+				background:#eee}}
+			.glint{{width:80px;height:16px;
+				background:linear-gradient(90deg,#000,#fff,#000);background-size:200% 100%}}
+			.on{{animation:sweep 1s linear infinite}}
+			@keyframes sweep{{from{{background-position:100% 0}}to{{background-position:0% 0}}}}
+			{extra}"
+		);
+		let errors = doc.add_sheet("t.css", &css);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(600.0, 400.0, 2.0);
+		let body = doc.body();
+		let pane = doc.create(Tag::Div);
+		doc.add_class(pane, "pane");
+		doc.append(body, pane);
+		for i in 0..10 {
+			let row = doc.create(Tag::Div);
+			doc.append_text(row, &format!("row {i}"));
+			doc.append(pane, row);
+		}
+		let holder = doc.create(Tag::Div);
+		doc.append(pane, holder);
+		[pane, holder]
+	}
+
+	/// A glint `holder` appended to `pane`.
+	fn glint(doc: &mut Document, pane: NodeId) -> NodeId {
+		let g = doc.create(Tag::Div);
+		doc.add_class(g, "glint");
+		doc.add_class(g, "on");
+		doc.append(pane, g);
+		g
+	}
+
+	/// Builds the document's scene at `t` ms; the fragments recorded and
+	/// reused.
+	fn paint(
+		doc: &mut Document,
+		gpu: &gfx::Gpu,
+		renderer: &mut gfx::Renderer,
+		t: f64,
+	) -> (u32, u32) {
+		doc.update(t);
+		doc.scene(gpu, renderer);
+		let c = std::mem::take(&mut doc.paint_counts);
+		(c.recorded, c.reused)
+	}
+
+	/// The fragment roots of `doc`, sorted.
+	fn roots(doc: &Document) -> Vec<NodeId> {
+		let mut roots: Vec<NodeId> = doc.fragment_roots().iter().map(|r| r.0).collect();
+		roots.sort_unstable();
+		roots
+	}
+
+	/// The sorted `nodes`.
+	fn sorted<const N: usize>(mut nodes: [NodeId; N]) -> Vec<NodeId> {
+		nodes.sort_unstable();
+		nodes.to_vec()
+	}
+
+	/// An endless paint-only effect inside a retained root promotes its
+	/// element, so each tick records it alone and keeps the pane's recording.
+	#[test]
+	fn an_endless_glint_inside_a_root_records_alone() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let [pane, holder] = page(&mut doc, "");
+		doc.set_retention(pane, Retention::FRAGMENT);
+		doc.add_class(holder, "glint");
+		doc.add_class(holder, "on");
+		assert_eq!(paint(&mut doc, &gpu, &mut renderer, 0.0), (2, 0));
+		assert_eq!(roots(&doc), sorted([pane, holder]));
+		let kept = doc.fragment(pane).expect("the pane records");
+		for t in [16.0, 32.0, 48.0] {
+			assert_eq!(paint(&mut doc, &gpu, &mut renderer, t), (1, 1), "at {t} ms");
+			let now = doc.fragment(pane).expect("still recorded");
+			assert!(Arc::ptr_eq(&kept, &now), "the pane's recording is kept at {t} ms");
+		}
+	}
+
+	/// A promoted element stays one for a second after its effect stops,
+	/// then demotes at the document's wake; an app's own retention is never
+	/// undone.
+	#[test]
+	fn a_promoted_glint_demotes_a_second_after_it_stops() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let [pane, holder] = page(&mut doc, "");
+		doc.set_retention(pane, Retention::FRAGMENT);
+		doc.add_class(holder, "glint");
+		doc.add_class(holder, "on");
+		paint(&mut doc, &gpu, &mut renderer, 0.0);
+		paint(&mut doc, &gpu, &mut renderer, 16.0);
+		paint(&mut doc, &gpu, &mut renderer, 32.0);
+		doc.remove_class(holder, "on");
+		paint(&mut doc, &gpu, &mut renderer, 100.0);
+		assert!(roots(&doc).contains(&holder), "kept while it may start again");
+		doc.add_class(holder, "on");
+		let (_, reused) = paint(&mut doc, &gpu, &mut renderer, 500.0);
+		assert_eq!(reused, 1, "the pane is not recorded again");
+		doc.remove_class(holder, "on");
+		let (_, reused) = paint(&mut doc, &gpu, &mut renderer, 600.0);
+		assert_eq!(reused, 1, "the pane is not recorded again");
+		doc.update(1650.0);
+		assert!(doc.needs_paint(), "the demotion's wake");
+		doc.scene(&gpu, &mut renderer);
+		let c = std::mem::take(&mut doc.paint_counts);
+		assert!(!roots(&doc).contains(&holder), "demoted");
+		assert_eq!((c.recorded, c.reused), (1, 0), "the pane records without it");
+		// The app claims it.
+		doc.add_class(holder, "on");
+		paint(&mut doc, &gpu, &mut renderer, 1700.0);
+		paint(&mut doc, &gpu, &mut renderer, 1716.0);
+		assert!(roots(&doc).contains(&holder), "promoted again");
+		doc.set_retention(holder, Retention::FRAGMENT);
+		doc.remove_class(holder, "on");
+		paint(&mut doc, &gpu, &mut renderer, 1800.0);
+		paint(&mut doc, &gpu, &mut renderer, 3800.0);
+		assert!(roots(&doc).contains(&holder), "the app's root stays");
+	}
+
+	/// Opacity promotes the box holding the element, whose recording then
+	/// holds the element's layer.
+	#[test]
+	fn opacity_promotes_the_box_holding_it() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let [pane, wrap] = page(
+			&mut doc,
+			".wrap{width:24px;height:24px;display:flex}
+			.dot{width:10px;height:10px;background:#000}
+			.pulse{animation:p 1s linear infinite}
+			@keyframes p{from{opacity:1}to{opacity:.2}}",
+		);
+		doc.set_retention(pane, Retention::FRAGMENT);
+		doc.add_class(wrap, "wrap");
+		let dot = doc.create(Tag::Div);
+		doc.add_class(dot, "dot");
+		doc.add_class(dot, "pulse");
+		doc.append(wrap, dot);
+		paint(&mut doc, &gpu, &mut renderer, 0.0);
+		assert_eq!(roots(&doc), sorted([pane, wrap]));
+		let kept = doc.fragment(pane).expect("the pane records");
+		for t in [16.0, 32.0] {
+			assert_eq!(paint(&mut doc, &gpu, &mut renderer, t), (1, 1), "at {t} ms");
+			let now = doc.fragment(pane).expect("still recorded");
+			assert!(Arc::ptr_eq(&kept, &now), "the pane's recording is kept at {t} ms");
+		}
+	}
+
+	/// Motion beyond the border box promotes a clipping holder only.
+	#[test]
+	fn motion_needs_a_clipping_holder() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let [pane, wrap] = page(
+			&mut doc,
+			".wrap{width:24px;height:24px;display:flex}
+			.clip{overflow:hidden}
+			.dot{width:10px;height:10px;background:#000;animation:s 1s linear infinite}
+			@keyframes s{to{transform:rotate(1turn)}}",
+		);
+		doc.set_retention(pane, Retention::FRAGMENT);
+		doc.add_class(wrap, "wrap");
+		let dot = doc.create(Tag::Div);
+		doc.add_class(dot, "dot");
+		doc.append(wrap, dot);
+		paint(&mut doc, &gpu, &mut renderer, 0.0);
+		assert_eq!(roots(&doc), vec![pane]);
+		for t in [16.0, 32.0] {
+			assert_eq!(paint(&mut doc, &gpu, &mut renderer, t), (1, 0), "at {t} ms");
+		}
+		doc.add_class(wrap, "clip");
+		paint(&mut doc, &gpu, &mut renderer, 48.0);
+		paint(&mut doc, &gpu, &mut renderer, 64.0);
+		assert!(roots(&doc).contains(&wrap), "the clipping holder is promoted");
+		for t in [80.0, 96.0] {
+			assert_eq!(paint(&mut doc, &gpu, &mut renderer, t), (1, 1), "at {t} ms");
+		}
+	}
+
+	/// Promotion happens for every endless effect under a root or for none.
+	#[test]
+	fn promotion_is_all_or_nothing_per_root() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let extra = ".wide{width:10px;height:10px;animation:w 1s linear infinite}
+			@keyframes w{to{width:50px}}
+			.small{width:120px;height:100px}";
+		// (a) A layout effect beside the glint.
+		let mut doc = Document::new();
+		let [pane, holder] = page(&mut doc, extra);
+		doc.set_retention(pane, Retention::FRAGMENT);
+		doc.add_class(holder, "glint");
+		doc.add_class(holder, "on");
+		let wide = doc.create(Tag::Div);
+		doc.add_class(wide, "wide");
+		doc.append(pane, wide);
+		paint(&mut doc, &gpu, &mut renderer, 0.0);
+		assert_eq!(roots(&doc), vec![pane], "a layout effect fails its root");
+		for t in [16.0, 32.0] {
+			assert_eq!(paint(&mut doc, &gpu, &mut renderer, t), (1, 0), "at {t} ms");
+		}
+		// (b) More glints than a root takes.
+		let mut doc = Document::new();
+		let [pane, holder] = page(&mut doc, extra);
+		doc.set_retention(pane, Retention::FRAGMENT);
+		doc.add_class(holder, "glint");
+		doc.add_class(holder, "on");
+		for _ in 0..4 {
+			glint(&mut doc, pane);
+		}
+		paint(&mut doc, &gpu, &mut renderer, 0.0);
+		paint(&mut doc, &gpu, &mut renderer, 16.0);
+		assert_eq!(roots(&doc), vec![pane], "five glints are too many");
+		// (c) No root around it.
+		let mut doc = Document::new();
+		let [_, holder] = page(&mut doc, extra);
+		doc.add_class(holder, "glint");
+		doc.add_class(holder, "on");
+		paint(&mut doc, &gpu, &mut renderer, 0.0);
+		paint(&mut doc, &gpu, &mut renderer, 16.0);
+		assert!(doc.fragment_roots().is_empty(), "the top level is thin already");
+		// (d) A small root records cheaply.
+		let mut doc = Document::new();
+		let [pane, holder] = page(&mut doc, extra);
+		doc.add_class(pane, "small");
+		doc.set_retention(pane, Retention::FRAGMENT);
+		doc.add_class(holder, "glint");
+		doc.add_class(holder, "on");
+		paint(&mut doc, &gpu, &mut renderer, 0.0);
+		paint(&mut doc, &gpu, &mut renderer, 16.0);
+		assert_eq!(roots(&doc), vec![pane], "a small root promotes nothing");
+	}
+
+	/// An element under a layer rastered at another scale than the device's
+	/// paints inline, so its promotion is refused for a while.
+	#[test]
+	fn a_scaled_layer_refuses_promotion() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let [pane, _] = page(&mut doc, ".zoom{transform:scale(3);transform-origin:0 0}");
+		doc.set_retention(pane, Retention::FRAGMENT);
+		let zoom = doc.create(Tag::Div);
+		doc.add_class(zoom, "zoom");
+		doc.append(pane, zoom);
+		let holder = glint(&mut doc, zoom);
+		for t in [0.0, 16.0, 32.0] {
+			paint(&mut doc, &gpu, &mut renderer, t);
+		}
+		assert!(!roots(&doc).contains(&holder), "refused");
+		for t in [1000.0, 3000.0, 4500.0] {
+			paint(&mut doc, &gpu, &mut renderer, t);
+			assert!(!roots(&doc).contains(&holder), "still refused at {t} ms");
+		}
+	}
+}

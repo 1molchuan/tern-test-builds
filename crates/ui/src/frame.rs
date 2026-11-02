@@ -70,11 +70,7 @@ impl<A: 'static> Ui<A> {
 	/// boxed once here, never per frame. Observing an observed node replaces
 	/// its function and tells it again. A removed node's observer goes with
 	/// it.
-	pub fn observe_size(
-		&mut self,
-		node: NodeId,
-		f: impl Fn(&mut A, NodeId, gfx::Size) + 'static,
-	) {
+	pub fn observe_size(&mut self, node: NodeId, f: impl Fn(&mut A, NodeId, gfx::Size) + 'static) {
 		let f: SizeFn<A> = Rc::new(f);
 		match self.size_observers.iter_mut().find(|o| o.node == node) {
 			Some(o) => {
@@ -253,6 +249,13 @@ impl Document {
 	/// ([`crate::Ui::after`]) and [`Self::wake_at`] requests are unaffected.
 	pub const fn set_occluded(&mut self, on: bool) {
 		self.occluded = on;
+	}
+
+	/// Whether the document is out of sight ([`Self::set_occluded`]): its window
+	/// covered, minimized or on another Space; apps pause work nobody can
+	/// see.
+	pub const fn occluded(&self) -> bool {
+		self.occluded
 	}
 
 	/// Sets `prefers-color-scheme`.
@@ -485,6 +488,7 @@ impl Document {
 	/// presenting the last frame while it is false.
 	pub fn needs_paint(&self) -> bool {
 		self.paint.dirty
+			|| self.anim.value_slots.pending()
 			|| self.styles.dirty
 			|| self.layout.dirty
 			|| self.capture_pending()
@@ -511,11 +515,14 @@ impl Document {
 	/// captures it) and a requested screenshot is taken.
 	pub fn scene(&mut self, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> &gfx::Scene {
 		self.prepare_images(renderer, gpu);
-		paint::build(self, gpu, renderer);
-		crate::snapshot::end_scene(self, gpu, renderer);
-		crate::extension::end_scene(self, gpu, renderer);
-		#[cfg(feature = "capture")]
-		crate::screenshot::end_scene(self, gpu, renderer);
+		// A frame that only pushed value slots keeps the scene as it was:
+		// what appends to it must not run twice.
+		if paint::build(self, gpu, renderer) {
+			crate::snapshot::end_scene(self, gpu, renderer);
+			crate::extension::end_scene(self, gpu, renderer);
+			#[cfg(feature = "capture")]
+			crate::screenshot::end_scene(self, gpu, renderer);
+		}
 		&self.paint.scene
 	}
 

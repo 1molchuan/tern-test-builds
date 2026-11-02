@@ -417,9 +417,9 @@ pub fn step_caret<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, now: f64)
 }
 
 /// Blinks the caret (and the gap cursor), switching or fading as the caret
-/// style says, and dims it all when the editor loses focus; true while it
-/// blinks.
-pub fn blink<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, now: f64) -> bool {
+/// style says, waking for its next change ([`stencil_code::cursor::blink`]),
+/// and dims it all when the editor loses focus.
+pub fn blink<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, now: f64) {
 	let focused = ui.focused() == Some(ed.editor.root());
 	let sel = ed.editor.state().selection;
 	let blinking = focused
@@ -427,7 +427,10 @@ pub fn blink<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, now: f64) -> bool 
 		&& (sel.cursor().is_some() || sel.is_gap())
 		&& !ui.reduced_motion
 		&& ed.cursor.blink;
-	let (hidden, _) = stencil_code::cursor::blink(ed.cursor, blinking, ed.epoch, now);
+	let (hidden, wake) = stencil_code::cursor::blink(ed.cursor, blinking, ed.epoch, now);
+	if let Some(at) = wake {
+		ui.wake_at(at);
+	}
 	let mut o = ed.overlay.borrow_mut();
 	let hollow = !focused;
 	if o.blink != hidden || o.hollow != hollow {
@@ -436,7 +439,6 @@ pub fn blink<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, now: f64) -> bool 
 		drop(o);
 		ui.mark_paint(ed.over);
 	}
-	blinking
 }
 
 /// The border box (viewport px) of the block drawing position `pos`: its

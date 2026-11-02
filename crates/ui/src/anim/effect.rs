@@ -4,12 +4,12 @@
 use std::rc::Rc;
 
 use super::{
-	AnimPlayState, DUE_SLACK_MS, FramePolicy,
+	AnimClass, AnimPlayState, FramePolicy, grid_after, grid_ceil, grid_floor,
 	timing::{Direction, Fill, Timing},
 };
 use crate::{
 	ComputedStyle,
-	css::{self, Property, TimingFunction, Value},
+	css::{self, Invalidation, Property, TimingFunction, Value},
 	style::{self, Vars},
 };
 
@@ -190,51 +190,55 @@ impl Effect {
 		!self.paused && !self.finished && !self.canceled
 	}
 
-	/// The beat (ms) `policy` samples the effect on: endless effects whose
-	/// every track only repaints ([`repaint_only`]) while it steps repaints
-	/// ([`FramePolicy::step_repaints`]). `None`: sampled at every frame.
-	fn beat(&self, policy: FramePolicy) -> Option<f64> {
-		if !policy.step_repaints
-			|| !self.timing.iterations.is_infinite()
-			|| !self.tracks.iter().all(|t| repaint_only(t.property))
-		{
+	/// What the effect animates: [`AnimClass::Repaint`] when every track only
+	/// repaints ([`repaint_only`]).
+	fn class(&self) -> AnimClass {
+		if self.tracks.iter().all(|t| repaint_only(t.property)) {
+			AnimClass::Repaint
+		} else {
+			AnimClass::Motion
+		}
+	}
+
+	/// The rate (Hz) `policy` samples the effect at: an endless effect at its
+	/// class's [`FramePolicy::pace`]. `None`: every frame.
+	fn pace_hz(&self, policy: FramePolicy) -> Option<f64> {
+		if !self.timing.iterations.is_infinite() {
 			return None;
 		}
-		policy.beat_ms()
+		policy.pace.hz(self.class())
 	}
 
 	/// Timeline time the effect shows at the frame at `now` under `policy`:
-	/// `now`, or for an effect sampled on the beat ([`Self::beat`]) the beat
-	/// the frame falls in (a frame [`DUE_SLACK_MS`] early counts as on the
-	/// next one), [`PAST_JUMP_MS`] past it so a `steps()` jump on the beat
+	/// `now`, or for a paced effect ([`Self::pace_hz`]) the tick of its grid
+	/// the frame falls in (a frame `DUE_SLACK_MS` early counts as on the
+	/// next one), [`PAST_JUMP_MS`] past it so a `steps()` jump on the tick
 	/// shows, and never before the effect's start.
 	pub fn sample_time(&self, now: f64, policy: FramePolicy) -> f64 {
-		if self.beat(policy).is_some() {
-			(policy.beat_floor(now + DUE_SLACK_MS) + PAST_JUMP_MS).max(self.start)
-		} else {
-			now
+		match self.pace_hz(policy) {
+			Some(hz) => (grid_floor(now, hz) + PAST_JUMP_MS).max(self.start),
+			None => now,
 		}
 	}
 
 	/// Timeline time of the effect's next value change after `now` under
-	/// `policy` ([`Self::change_after`]). An effect sampled on the beat
-	/// ([`Self::sample_time`]) changes at the first beat after the one `now`
-	/// shows on which its sample can differ: the next beat while its value
-	/// moves, the beat a plateau ends on (rounded up) while it holds still.
+	/// `policy` ([`Self::change_after`]). A paced effect
+	/// ([`Self::sample_time`]) changes at the first tick after the one `now`
+	/// shows on which its sample can differ: the next tick while its value
+	/// moves, the tick a plateau ends on (rounded up) while it holds still.
 	pub fn next_change(&self, now: f64, policy: FramePolicy) -> f64 {
-		let Some(beat) = self.beat(policy).filter(|_| self.pending == 0) else {
+		let Some(hz) = self.pace_hz(policy).filter(|_| self.pending == 0) else {
 			return self.change_after(now);
 		};
 		let at = self.sample_time(now, policy);
-		let next = policy.beat_floor(now + DUE_SLACK_MS) + beat;
+		let next = grid_after(now, hz);
 		let change = self.change_after(at);
 		if change <= at {
 			return next;
 		}
-		// The first beat whose sample (`PAST_JUMP_MS` past it) reaches the
+		// The first tick whose sample (`PAST_JUMP_MS` past it) reaches the
 		// change, with the same slack for floating point.
-		let first = ((change - PAST_JUMP_MS - DUE_SLACK_MS) / beat).ceil() * beat;
-		first.max(next)
+		grid_ceil(change - PAST_JUMP_MS, hz).max(next)
 	}
 
 	/// Timeline time of the effect's next value change after `now`: until
@@ -605,35 +609,19 @@ pub const fn keyframe_property(property: Property) -> bool {
 }
 
 /// Whether animating `property` only repaints the element in place: it moves
-/// and resizes nothing (opacity, colors, shadows, filters). The frame policy
-/// samples endless effects of only such properties on its beat while the
-/// machine saves power ([`FramePolicy::step_repaints`]); everything else
-/// counts as motion and keeps the display's rate.
-pub const fn repaint_only(property: Property) -> bool {
+/// and resizes nothing (opacity, colors, shadows, filters, backgrounds, clip
+/// and mask geometry, outlines, strokes; registered paint properties such as
+/// `-stencil-time`). Read off the property table: paint invalidation, and of
+/// the compositing properties opacity and filters; transforms and layout
+/// properties count as motion. The frame policy samples endless effects of
+/// only such properties at its repaint rate ([`FramePolicy::pace`]).
+pub fn repaint_only(property: Property) -> bool {
 	use Property as P;
-	matches!(
-		property,
-		P::Opacity
-			| P::FillOpacity
-			| P::StrokeOpacity
-			| P::Color
-			| P::BackgroundColor
-			| P::BorderTopColor
-			| P::BorderRightColor
-			| P::BorderBottomColor
-			| P::BorderLeftColor
-			| P::OutlineColor
-			| P::TextDecorationColor
-			| P::CaretColor
-			| P::AccentColor
-			| P::ScrollbarColor
-			| P::Fill
-			| P::Stroke
-			| P::StopColor
-			| P::BoxShadow
-			| P::Filter
-			| P::BackdropFilter
-	)
+	match property.invalidation() {
+		Invalidation::None | Invalidation::Paint => true,
+		Invalidation::Composite => matches!(property, P::Opacity | P::Filter | P::BackdropFilter),
+		Invalidation::Layout => false,
+	}
 }
 
 /// Parses keyframe text for `property` (shorthands expand) after substituting

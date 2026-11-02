@@ -760,6 +760,7 @@ impl Doc for Tern {
 		// `.ph-typing` and the extra keys catch up.
 		super::softkeys::sync(self);
 		super::canvas::tick(self);
+		super::procs::tick(self);
 		let stage = stage::tick(self);
 		let pip = super::pip::tick(self);
 		let peek = peek::tick(self, now_ms);

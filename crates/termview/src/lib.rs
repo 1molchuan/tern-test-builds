@@ -183,9 +183,9 @@ use stencil_term::{
 	prompt_bar::{BarLook, BarState},
 };
 use stencil_ui::{
-	AccessibleText, Atom, Component, Document, Event, EventKind, HasUi, InlineStyle, KeyPress,
-	Keymap, Modifiers, NodeId, PaintCx, Painted, PointerButton, Retention, ScrollPhase, Sheet,
-	TimerId, Ui, WheelScroll,
+	AccessibleText, Atom, CARET_BLINK_TIMEOUT_MS, Component, Document, Event, EventKind, HasUi,
+	InlineStyle, KeyPress, Keymap, Modifiers, NodeId, PaintCx, Painted, PointerButton, Retention,
+	ScrollPhase, Sheet, TimerId, Ui, WheelScroll,
 	css::{Length, Property as P, TransformFn},
 	gfx,
 	input::Preedit,
@@ -755,9 +755,13 @@ pub struct Grid {
 	caret:         Option<Caret>,
 	/// The program wants a blinking cursor.
 	blinks:        bool,
-	/// Document time the blink phase starts from (last input or cursor
-	/// move).
+	/// Document time the blink phase starts from (last input, focus or
+	/// cursor move); idle [`CARET_BLINK_TIMEOUT_MS`] past it, carets stop
+	/// blinking.
 	epoch:         f64,
+	/// The input had focus in a focused window at the last [`Grid::tick`]:
+	/// gaining it again restarts the blink.
+	was_live:      bool,
 	/// The window has key focus (last [`Grid::tick`]).
 	window:        bool,
 	/// The grid never takes keyboard focus nor reports focus to its
@@ -3424,6 +3428,12 @@ impl Grid {
 				ui.wake_at(due);
 			}
 		}
+		// Focus coming back (the window's or the input's) restarts the blink.
+		let live = window && self.focused(ui);
+		if live && !self.was_live {
+			self.epoch = ui.now;
+		}
+		self.was_live = live;
 		self.blink(ui, true);
 		let cursor = self.step_cursor(ui);
 		let edge = self.step_edge(ui);
@@ -3635,9 +3645,13 @@ impl Grid {
 
 	/// Shows the cursor solid while the input has focus in a focused window
 	/// and hollow otherwise; `animate` (frame ticks) applies the blink phase
-	/// and asks for a frame at the next one, other callers show it on.
+	/// and asks for a frame at the next one, other callers show it on. Idle
+	/// [`CARET_BLINK_TIMEOUT_MS`] past [`Self::epoch`] no off phase starts:
+	/// the cursor holds on and `.caret-idle` on the root stills the carets
+	/// of the grid's content (`termview.css`); blinking text blinks on.
 	fn blink<A: 'static>(&self, ui: &mut Ui<A>, animate: bool) {
 		let focused = self.window && self.focused(ui);
+		let live = animate && focused;
 		let phases = ((ui.now - self.epoch).max(0.0) / BLINK_MS).floor();
 		#[expect(
 			clippy::cast_possible_truncation,
@@ -3645,10 +3659,14 @@ impl Grid {
 			reason = "non-negative phase count"
 		)]
 		let phase = phases as u64;
-		let off = animate && focused && self.blinks && !phase.is_multiple_of(2);
+		let odd = !phase.is_multiple_of(2);
+		let start = phases.mul_add(BLINK_MS, self.epoch);
+		let next = start + BLINK_MS;
+		let stop = self.epoch + CARET_BLINK_TIMEOUT_MS;
+		let cursor_off = odd && start < stop;
 		ui.toggle_class(self.cursor, "hollow", !focused);
-		ui.toggle_class(self.cursor, "off", off);
-		let blink_off = animate && focused && !phase.is_multiple_of(2) && self.blinking;
+		ui.toggle_class(self.cursor, "off", live && self.blinks && cursor_off);
+		let blink_off = live && odd && self.blinking;
 		let blinked = ui
 			.painted_mut::<Cells>(self.rows_el)
 			.is_some_and(|mut cells| {
@@ -3657,8 +3675,15 @@ impl Grid {
 		if blinked {
 			ui.mark_paint(self.rows_el);
 		}
-		if animate && focused && (self.blinks || self.blinking) {
-			ui.wake_at(phases.mul_add(BLINK_MS, self.epoch) + BLINK_MS);
+		let idle = live && ui.now >= stop;
+		ui.toggle_class(self.root, "caret-idle", idle);
+		if live {
+			if self.blinking || (self.blinks && (cursor_off || next < stop)) {
+				ui.wake_at(next);
+			}
+			if !idle {
+				ui.wake_at(stop);
+			}
 		}
 	}
 
@@ -5128,6 +5153,54 @@ mod tests {
 		grid.type_bytes(&mut ui, &mut term, b"2");
 		frame(&mut ui, &mut grid, &mut term);
 		assert_eq!(term.screen().display_offset(), 0, "back at the live end");
+	}
+
+	#[test]
+	fn the_cursor_stops_blinking_once_idle_until_typing_or_focus() {
+		<stencil_effects::Effects as stencil_ui::Plugin>::register();
+		let mut ui = Ui::<BarApp>::new();
+		ui.add_compiled(&SHEET);
+		ui.set_viewport(800.0, 600.0, 1.0);
+		let body = ui.body();
+		let mut grid = Grid::mount(&mut ui, body, 1);
+		ui.set_style(grid.root(), "width:800px;height:600px");
+		grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+		let inbox = stencil_term::Inbox::new();
+		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Box::new(Silent), &inbox);
+		inbox.push(b"$ ");
+		ui.update(0.0);
+		grid.focus(&mut ui);
+		term.pump();
+		grid.draw(&mut ui, &mut term);
+		let tick = |ui: &mut Ui<BarApp>, grid: &mut Grid, term: &mut Terminal, now: f64, window| {
+			ui.update(now);
+			grid.tick(ui, Some(term), window);
+		};
+		// The first focused tick restarts the blink (focus gained): at 0, as the
+		// focus did.
+		tick(&mut ui, &mut grid, &mut term, 0.0, true);
+		tick(&mut ui, &mut grid, &mut term, BLINK_MS + 10.0, true);
+		assert!(ui.has_class(grid.cursor, "off"), "it blinks");
+		let past = 21.0 * BLINK_MS + 10.0; // an odd phase starting past the timeout
+		tick(&mut ui, &mut grid, &mut term, past, true);
+		assert!(!ui.has_class(grid.cursor, "off"), "idle, it holds on");
+		assert!(ui.has_class(grid.root, "caret-idle"));
+		assert!(
+			ui.next_timer_due()
+				.is_none_or(|due| due >= past + 2.0 * BLINK_MS),
+			"and wakes nothing"
+		);
+		grid.type_bytes(&mut ui, &mut term, b"x");
+		assert!(!ui.has_class(grid.root, "caret-idle"), "typing wakes it");
+		tick(&mut ui, &mut grid, &mut term, past + BLINK_MS + 10.0, true);
+		assert!(ui.has_class(grid.cursor, "off"), "and it blinks again");
+		// Away from the window past the timeout, then back: it blinks from the
+		// refocus.
+		tick(&mut ui, &mut grid, &mut term, past + 2.0 * BLINK_MS, false);
+		let back = past + 30_000.0;
+		tick(&mut ui, &mut grid, &mut term, back, true);
+		tick(&mut ui, &mut grid, &mut term, back + BLINK_MS + 10.0, true);
+		assert!(ui.has_class(grid.cursor, "off"), "the window back, it blinks again");
 	}
 
 	#[test]

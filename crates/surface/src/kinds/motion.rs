@@ -71,14 +71,13 @@ const SPINDLE_MS: f64 = 1200.0;
 /// .12 s after the one above, so the last turn ends as the first starts
 /// again and the stack never rests.
 const LAYER_LAG_MS: [f64; 3] = [0.0, 120.0, 240.0];
-/// How long each loop frame shows, ms: half the default beat
-/// ([`stencil_ui::anim::FramePolicy`]), so the mark wakes the window 40
-/// times a second and every other frame lands on the frames CSS animations
-/// step on.
-const SPINDLE_FRAME_MS: f64 = 25.0;
-/// Frames per loop, each rasterized once and then replayed.
-#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "48")]
-const SPINDLE_FRAMES: u32 = (SPINDLE_MS / SPINDLE_FRAME_MS) as u32;
+/// Frames per loop, each rasterized once and then replayed: 30 a second,
+/// the paced repaint rate ([`stencil_ui::anim::Pace`]), so the mark draws
+/// on the frames endless CSS animations draw on.
+const SPINDLE_FRAMES: u32 = 36;
+/// How long each loop frame shows, ms: [`SPINDLE_MS`] over
+/// [`SPINDLE_FRAMES`] (36).
+const SPINDLE_FRAME_MS: f64 = SPINDLE_MS / 36.0;
 /// How long a running mark holds still, ms, before its frames are drawn at
 /// its own sub-pixel phase: moves in between (a rubber band, a transition,
 /// wheel steps between paints) keep the phase drawn so far.
@@ -131,7 +130,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				timer
 			};
 			cx.ui.toggle_class(m.el, "sf-fast", timer.fast(cx.env.now));
-			cx.ui.set_text(m.el, &timer.text(cx.env.now));
+			// As `View::tick`: text effects resolve styles on any write.
+			let text = timer.text(cx.env.now);
+			if cx.ui.text_content(m.el) != text {
+				cx.ui.set_text(m.el, &text);
+			}
 			cx.ui.set_attr(m.el, "role", "timer");
 			cx.st.timers.insert(node.id().to_owned(), (m.el, timer));
 		},
@@ -148,8 +151,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				},
 				_ => Rate::at(value, now),
 			};
-			cx.ui
-				.set_text(m.el, &clock::rate_text(rate.value(now), &unit));
+			let text = clock::rate_text(rate.value(now), &unit);
+			if cx.ui.text_content(m.el) != text {
+				cx.ui.set_text(m.el, &text);
+			}
 			cx.st.rates.insert(node.id().to_owned(), (m.el, rate, unit));
 		},
 		_ => {},
@@ -347,8 +352,14 @@ fn loop_frame(elapsed: f64) -> u32 {
 		clippy::cast_sign_loss,
 		reason = "0..=SPINDLE_FRAMES"
 	)]
-	let f = (t / SPINDLE_FRAME_MS).floor() as u32;
+	let f = frames_in(t) as u32;
 	f % SPINDLE_FRAMES
+}
+
+/// Whole loop frames in `elapsed` ms; one a hair short in floating point
+/// counts as reached.
+fn frames_in(elapsed: f64) -> f64 {
+	(elapsed / SPINDLE_FRAME_MS + 1e-6).floor()
 }
 
 /// The raster cache key of loop `frame` in `color` at `k` device px per user
@@ -386,7 +397,7 @@ fn paint_spindle(spindle: &Spindle, cx: &mut PaintCx<'_>) {
 			.unwrap_or_else(|| cx.doc.frame_policy().beat_floor(cx.now));
 		spindle.start.set(Some(t0));
 		let elapsed = cx.now - t0;
-		let shown = (elapsed / SPINDLE_FRAME_MS).floor();
+		let shown = frames_in(elapsed);
 		cx.request_frame_at((shown + 1.0).mul_add(SPINDLE_FRAME_MS, t0));
 		loop_frame(elapsed)
 	} else {

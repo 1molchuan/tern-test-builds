@@ -251,14 +251,26 @@
 		display: none;
 	}
 }
-/* the grid options' smooth blink: the cursor fades out, and back in quickly */
+/* the grid options' smooth blink: the cursor fades out, and back in quickly, in steps of about 1/30 s (a fade eased
+   at the display's rate draws every frame); stencil-code's cursor::blink paints the editors' fade in the same steps */
 .tv.smooth-blink .tv-cursor {
-	transition: opacity 0.1s var(--ease);
+	animation: tv-cursor-in 0.1s steps(3);
 	&.off {
 		background: var(--tv-cur);
 		color: var(--tv-cur-ink);
 		opacity: 0;
-		transition: opacity 0.25s var(--ease);
+		animation: tv-cursor-out 0.25s steps(8);
+	}
+}
+/* each from the shown or hidden opacity to the cursor's own (a hollow one's 0.7) */
+@keyframes tv-cursor-in {
+	from {
+		opacity: 0;
+	}
+}
+@keyframes tv-cursor-out {
+	from {
+		opacity: 1;
 	}
 }
 /* a program reading a password: the cursor is a lock in its color (Grid::set_password_input), blinking and hollow
@@ -323,7 +335,7 @@
 		animation: none;
 	}
 	&.caret-fade .sf-editor.focused .sf-caret {
-		animation: tv-caret-fade 1s var(--ease) infinite;
+		animation: tv-caret-fade 1s steps(6) infinite;
 	}
 	.sf-still &.caret-fade .sf-editor.focused .sf-caret,
 	.sf-paused &.caret-fade .sf-editor.focused .sf-caret,
@@ -351,6 +363,14 @@
 	100% {
 		opacity: 1;
 	}
+}
+/* a grid idle past the caret blink timeout (Grid::blink, stencil_ui::CARET_BLINK_TIMEOUT_MS): the carets of its
+   content hold solid until the next input; important to win over each kind's own blink, whichever sheet is later */
+.tv.caret-idle .sf-caret,
+.tv.caret-idle .sf-otp-caret,
+.tv.caret-idle .sf-select-caret,
+.tv.caret-idle .pk-search .caret {
+	animation: none !important;
 }
 .tv-input {
 	position: absolute;

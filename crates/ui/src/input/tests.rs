@@ -438,7 +438,9 @@ fn wheel_scrolling_holds_hover_until_it_pauses() {
 /// Hover hit-tests again only where something moved: rows streaming into a
 /// clipping pane away from the pointer leave it be, rows in the pane under
 /// it do not, and scrolling counts inside the scroller only. A blurred
-/// window waits until it is key again.
+/// window waits until it is key again. A restyle of values no hit test reads
+/// (a color, a background sweep, a fade within one stacking context) does not
+/// either.
 #[test]
 fn hover_hit_tests_only_where_content_moved() {
 	let mut app = app();
@@ -489,12 +491,22 @@ fn hover_hit_tests_only_where_content_moved() {
 	assert_eq!(frame(&mut app, 64.0), 1, "nothing moved since");
 	app.ui.set_style(a, "color:red");
 	assert_eq!(frame(&mut app, 72.0), 1, "a color change under the pointer moves nothing");
+	app.ui.set_style(a, "color:red;opacity:.5");
+	assert_eq!(frame(&mut app, 73.0), 2, "fading from 1 makes a stacking context");
+	app.ui.set_style(a, "color:red;opacity:.3");
+	assert_eq!(frame(&mut app, 74.0), 2, "a fade within it moves nothing");
+	app.ui
+		.set_style(a, "color:red;opacity:.3;background-position:10px 0");
+	assert_eq!(frame(&mut app, 75.0), 2, "a background sweep moves nothing");
+	app.ui
+		.set_style(a, "color:red;opacity:.3;background-position:10px 0;transform:translateX(1px)");
+	assert_eq!(frame(&mut app, 76.0), 3, "a transform under the pointer");
 
 	send(&mut app, InputEvent::WindowFocus(false), None);
 	row(&mut app, near);
-	assert_eq!(frame(&mut app, 80.0), 1, "blurred");
+	assert_eq!(frame(&mut app, 80.0), 3, "blurred");
 	send(&mut app, InputEvent::WindowFocus(true), None);
-	assert_eq!(frame(&mut app, 96.0), 2, "key again");
+	assert_eq!(frame(&mut app, 96.0), 4, "key again");
 }
 
 /// Crossing the scrollbar threshold changes the content of a stationary
@@ -989,6 +1001,21 @@ fn a_focused_fields_caret_blinks_on_a_timer_not_every_frame() {
 	app.ui.set_style(input, "caret-color:transparent");
 	app.ui.update(700.0);
 	assert_eq!(app.ui.next_timer_due(), None, "a transparent caret has nothing to blink");
+}
+
+#[test]
+fn an_idle_fields_caret_holds_until_typing_or_the_window_coming_back() {
+	let (mut app, _input) = field_app();
+	app.ui.update(crate::CARET_BLINK_TIMEOUT_MS + 100.0);
+	assert_eq!(app.ui.next_timer_due(), None, "idle past the timeout, nothing wakes");
+	send(&mut app, InputEvent::Text("a".into()), None);
+	app.ui.update(crate::CARET_BLINK_TIMEOUT_MS + 200.0);
+	assert!(app.ui.next_timer_due().is_some(), "typing restarts it");
+	send(&mut app, InputEvent::WindowFocus(false), None);
+	app.ui.update(30_000.0);
+	send(&mut app, InputEvent::WindowFocus(true), None);
+	app.ui.update(30_100.0);
+	assert_eq!(app.ui.next_timer_due(), Some(30_500.0), "the window back, it blinks again");
 }
 
 #[test]

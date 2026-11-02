@@ -7,7 +7,10 @@
 //! for its primary caret.
 
 use stencil_kit::caret::{CaretShape, CursorStyle};
-use stencil_ui::gfx::{self, Rect};
+use stencil_ui::{
+	CARET_BLINK_TIMEOUT_MS,
+	gfx::{self, Rect},
+};
 
 /// A bar's width and an underline's height (px).
 pub const THIN: f32 = 2.0;
@@ -17,6 +20,11 @@ pub const BLINK_MS: f64 = 530.0;
 const FADE_OUT_MS: f64 = 250.0;
 /// How long a smooth blink fades it back in (ms), the terminal's.
 const FADE_IN_MS: f64 = 100.0;
+/// The steps a smooth blink's fade out takes (about 30 a second, not the
+/// display's rate), the terminal's (`termview.css` `tv-cursor-out … steps(8)`).
+const FADE_OUT_STEPS: f64 = 8.0;
+/// The steps its fade in takes, the terminal's (`tv-cursor-in … steps(3)`).
+const FADE_IN_STEPS: f64 = 3.0;
 /// A block's opacity: the character under it shows through.
 const BLOCK_ALPHA: f32 = 0.5;
 
@@ -47,8 +55,10 @@ pub fn fill_alpha(shape: Option<CaretShape>) -> f32 {
 }
 
 /// How far `style`'s blink has hidden a caret at `now` (0 shown, 1 hidden)
-/// whose blink started at `epoch`, and when it next changes (`now` while a
-/// smooth blink fades). It shows steady unless `live` (focused, motion not
+/// whose blink started at `epoch`, and when it next changes (the next of its
+/// ~30 Hz steps while a smooth blink fades; `None` once it holds). Idle
+/// [`CARET_BLINK_TIMEOUT_MS`] past `epoch` no off phase starts: it holds
+/// shown. It shows steady unless `live` (focused, motion not
 /// reduced) and `style` blinks; switching, it is shown for a phase, hidden
 /// for the next; fading, each off phase fades it out and each later on
 /// phase back in, as the terminal's cursor does.
@@ -56,34 +66,88 @@ pub fn blink(style: CursorStyle, live: bool, epoch: f64, now: f64) -> (f32, Opti
 	if !live || !style.blink {
 		return (0.0, None);
 	}
+	// Idle this long, no off phase starts: the caret holds on until the next
+	// input.
+	let stop = epoch + CARET_BLINK_TIMEOUT_MS;
 	let phases = ((now - epoch).max(0.0) / BLINK_MS).floor();
 	let start = phases.mul_add(BLINK_MS, epoch);
 	let end = start + BLINK_MS;
-	let off = phases as u64 % 2 == 1;
+	let odd = phases as u64 % 2 == 1;
+	let off = odd && start < stop;
+	// It next changes at the phase's end while it blinks: back on after an off
+	// phase, off when the next phase starts before the stop.
+	let next = (off || end < stop).then_some(end);
 	if !style.smooth_blink {
-		return (if off { 1.0 } else { 0.0 }, Some(end));
+		return (if off { 1.0 } else { 0.0 }, next);
 	}
-	// Right after a keystroke (phase 0) it is simply shown.
-	let ramp = if off {
-		FADE_OUT_MS
-	} else if phases > 0.0 {
-		FADE_IN_MS
+	// An off phase fades out, the on phase after it back in; right after a
+	// keystroke (phase 0) and once it stopped the caret is simply shown.
+	let (ramp, steps) = if off {
+		(FADE_OUT_MS, FADE_OUT_STEPS)
+	} else if !odd && phases > 0.0 && start - BLINK_MS < stop {
+		(FADE_IN_MS, FADE_IN_STEPS)
 	} else {
-		0.0
+		return (0.0, next);
 	};
-	let t = if ramp > 0.0 {
-		((now - start).max(0.0) / ramp).min(1.0)
-	} else {
-		1.0
-	};
+	let step = ramp / steps;
+	let k = ((now - start).max(0.0) / step).floor().min(steps);
+	let t = k / steps;
 	let eased = t * t * 2.0f64.mul_add(-t, 3.0);
 	let hidden = if off { eased } else { 1.0 - eased };
-	(hidden as f32, Some(if t < 1.0 { now } else { end }))
+	(
+		hidden as f32,
+		if k < steps {
+			Some(k.mul_add(step, start) + step)
+		} else {
+			next
+		},
+	)
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn blinks_stop_holding_shown_once_idle_past_the_timeout() {
+		let plain = CursorStyle::PLAIN;
+		let t = CARET_BLINK_TIMEOUT_MS;
+		// Phase 17 (9010 ms) is the last off phase to start before the stop;
+		// phase 18 turns it on for good.
+		assert_eq!(blink(plain, true, 0.0, 17.0 * BLINK_MS + 10.0), (1.0, Some(18.0 * BLINK_MS)));
+		assert_eq!(blink(plain, true, 0.0, 18.0 * BLINK_MS + 10.0), (0.0, None));
+		assert_eq!(
+			blink(plain, true, 0.0, 19.0 * BLINK_MS + 10.0),
+			(0.0, None),
+			"no off phase past it"
+		);
+		assert_eq!(
+			blink(plain, true, 5000.0, 5000.0 + t + 3.0 * BLINK_MS),
+			(0.0, None),
+			"from the epoch"
+		);
+		let fade = CursorStyle { smooth_blink: true, ..plain };
+		let (hidden, wake) = blink(fade, true, 0.0, 18.0 * BLINK_MS + 40.0);
+		assert!(hidden > 0.0 && wake.is_some(), "the last fade in still steps");
+		assert_eq!(blink(fade, true, 0.0, 18.0 * BLINK_MS + 200.0), (0.0, None));
+		assert_eq!(blink(fade, true, 0.0, 3_600_000.0), (0.0, None));
+	}
+
+	#[test]
+	fn a_fade_steps_about_thirty_times_a_second() {
+		let fade = CursorStyle { smooth_blink: true, ..CursorStyle::PLAIN };
+		let mut at = BLINK_MS;
+		let mut wakes = Vec::new();
+		while let (_, Some(wake)) = blink(fade, true, 0.0, at) {
+			if wake > BLINK_MS + FADE_OUT_MS + 1e-6 {
+				break;
+			}
+			wakes.push(wake);
+			at = wake;
+		}
+		assert_eq!(wakes.len(), FADE_OUT_STEPS as usize, "{wakes:?}");
+		assert!(wakes.windows(2).all(|w| w[1] - w[0] >= 30.0), "{wakes:?}");
+	}
 
 	#[test]
 	fn shapes_take_the_cell_the_editor_bar_straddles_its_edge() {
@@ -104,7 +168,9 @@ mod tests {
 		assert_eq!(blink(steady, true, 0.0, 600.0), (0.0, None));
 		let fade = CursorStyle { smooth_blink: true, ..plain };
 		let (mid, wake) = blink(fade, true, 0.0, BLINK_MS + FADE_OUT_MS * 0.5);
-		assert!((mid - 0.5).abs() < 1e-6 && wake == Some(BLINK_MS + FADE_OUT_MS * 0.5));
+		let step = FADE_OUT_MS / FADE_OUT_STEPS;
+		let next = BLINK_MS + 5.0 * step;
+		assert!((mid - 0.5).abs() < 1e-6 && wake == Some(next), "{mid} {wake:?}");
 		assert_eq!(blink(fade, true, 0.0, BLINK_MS + 300.0), (1.0, Some(2.0 * BLINK_MS)));
 		assert_eq!(blink(fade, true, 0.0, 2.0 * BLINK_MS + 200.0), (0.0, Some(3.0 * BLINK_MS)));
 		assert_eq!(blink(fade, true, 0.0, 10.0), (0.0, Some(BLINK_MS)));

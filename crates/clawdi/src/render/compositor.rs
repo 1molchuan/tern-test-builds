@@ -29,7 +29,10 @@ use crate::{
 		cells::{CellMappings, CellPixelMapping},
 		dynamic::{dynamic_transform, hunting_amount, stretch_pose_peak},
 		path::numbers,
-		rhythm::{KNEAD_PERIOD, blinking, breathe_phase, ear_angles, idle_tail_angle, phase},
+		rhythm::{
+			BREATHE_STEPS, KNEAD_PERIOD, KNEAD_STEPS, TAIL_STEPS, blinking, breathe_phase, ear_angles,
+			idle_tail_angle, phase,
+		},
 		scene::{ColorRef, NodeStyle, Pose, PoseLibrary, RectGeometry, SceneNode, ViewBox},
 		stretch::StretchMorph,
 	},
@@ -101,7 +104,9 @@ pub struct CacheStats {
 	pub recorded: u64,
 }
 
-/// Everything that distinguishes one frame's look from another's.
+/// Everything that distinguishes one frame's look from another's: equal keys
+/// draw identical frames (the pose draws the snapped values,
+/// [`crate::render::rhythm::snap`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrameKey {
 	pose:              PetPose,
@@ -392,7 +397,7 @@ fn idle_animation_signature(state: &RenderState) -> AnimationSignature {
 		state.flourish_phase,
 	);
 	let breathe = if !state.hunting && !state.hunting_return {
-		quantized(breathe_phase(time), 12.0)
+		quantized(breathe_phase(time), BREATHE_STEPS)
 	} else {
 		-1
 	};
@@ -408,10 +413,11 @@ fn idle_animation_signature(state: &RenderState) -> AnimationSignature {
 		u8::from(blinking(time))
 	};
 	let bob = u8::from(state.purring && phase(time, 1.1) >= 0.5);
-	let knead = (state.knead_phase > 0.0)
-		.then(|| (quantized(state.knead_phase, 32.0), quantized(phase(time, KNEAD_PERIOD), 32.0)));
+	let knead = (state.knead_phase > 0.0).then(|| {
+		(quantized(state.knead_phase, KNEAD_STEPS), quantized(phase(time, KNEAD_PERIOD), KNEAD_STEPS))
+	});
 	AnimationSignature::Idle {
-		tail: quantized(tail, 1.0),
+		tail: quantized(tail, TAIL_STEPS),
 		breathe,
 		whiskers,
 		ears: (quantized(left, 1.0), quantized(right, 1.0)),
@@ -1093,6 +1099,33 @@ mod tests {
 		state.tracking.pupils = Point { x: 1.5, y: 1.0 };
 		frame_at(&mut compositor, &state, 8.0);
 		assert_eq!(compositor.cache_stats().reused, 1);
+	}
+
+	#[test]
+	fn times_sharing_a_frame_key_draw_the_same_motion() {
+		let body = node("g", &[("id", "body"), ("class", "breathe-anim tail-sway")], Vec::new());
+		let mut compositor = cat();
+		let thinking = |time: f64| RenderState {
+			time,
+			knead_phase: 1.0,
+			thinking: true,
+			..RenderState::default()
+		};
+		let makers: [&dyn Fn(f64) -> RenderState; 2] = [&at, &thinking];
+		for make in makers {
+			let (a, b) = (make(0.0), make(0.01));
+			let (a, b) = if compositor.frame_key(&a) == compositor.frame_key(&b) {
+				(a, b)
+			} else {
+				(0..2000)
+					.map(|i| f64::from(i) * 0.001)
+					.map(|t| (make(t), make(t + 0.001)))
+					.find(|(a, b)| compositor.frame_key(a) == compositor.frame_key(b))
+					.expect("some adjacent times share a key")
+			};
+			assert_ne!(breathe_phase(a.time), breathe_phase(b.time));
+			assert_eq!(dynamic_transform(&body, &a, None), dynamic_transform(&body, &b, None));
+		}
 	}
 
 	#[test]

@@ -38,11 +38,9 @@ static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
 /// Whether the machine saves power: it runs on battery, or in a
 /// power-saving mode (Low Power Mode, battery saver).
 ///
-/// The window runtime calls it every frame to have endless animations that
-/// only repaint (opacity, colors, shadows) step on the document's beat
-/// rather than run at the display's rate
-/// (`stencil_ui::anim::FramePolicy::step_repaints`). Cheap: the system is
-/// asked at most once every two seconds, from whichever thread asks first
+/// The window runtime calls it every frame to halve the rates endless
+/// animations sample at (`stencil_ui::anim::Pace::Saving`). Cheap: the system
+/// is asked at most once every two seconds, from whichever thread asks first
 /// after that.
 pub fn saving_power() -> bool {
 	#[cfg(target_arch = "wasm32")]

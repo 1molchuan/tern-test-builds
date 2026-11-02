@@ -325,7 +325,9 @@ pub trait Doc: HasUi + 'static {
 	/// document updates; the document's clock already reads the frame's
 	/// document time. Returns whether the app needs a frame on every refresh;
 	/// a change due later asks for one then instead
-	/// ([`stencil_ui::Document::wake_at`]).
+	/// ([`stencil_ui::Document::wake_at`]). Ambient motion of its own
+	/// (looping, not answering input) wakes on the document's pace instead
+	/// ([`stencil_ui::anim::FramePolicy::next_tick`]).
 	fn tick(&mut self, _now_ms: f64) -> bool {
 		false
 	}

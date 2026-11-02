@@ -32,13 +32,13 @@
 //! every eligible frame is clean. Cold opens use the same bounded queue.
 
 use std::{
-	collections::hash_map::DefaultHasher,
 	fmt::Write as _,
 	hash::{Hash, Hasher},
 	rc::Rc,
 	sync::Arc,
 };
 
+use rustc_hash::FxHasher;
 use stencil_term::SurfaceId;
 use stencil_ui::{
 	AttrValue, InlineStyle, NodeId, NodeKind, PaintCx, Painted, Retention,
@@ -65,6 +65,8 @@ struct Frame {
 	focus:           u64,
 	pips:            Vec<u64>,
 	shape:           u64,
+	/// Its native panes' content stamp ([`sync_native`]), current only while
+	/// the overlay is open.
 	native:          u64,
 	native_revision: u64,
 	image:           Option<Image>,
@@ -376,11 +378,12 @@ impl Painted for NativeThumb {
 	}
 }
 
-/// Hashes native DOM content on structural renders, not every output batch.
+/// Hashes native DOM content on structural renders while the overlay is open
+/// ([`sync_native`]), not every output batch.
 /// CSS clock values and dirty bits are deliberately excluded: animation is
 /// not a content signal and must not turn a static native card into a loop.
-fn native_stamp(app: &Tern, node: NodeId, hash: &mut DefaultHasher) {
-	struct Sink<'a>(&'a mut DefaultHasher);
+fn native_stamp(app: &Tern, node: NodeId, hash: &mut FxHasher) {
+	struct Sink<'a>(&'a mut FxHasher);
 	impl std::fmt::Write for Sink<'_> {
 		fn write_str(&mut self, s: &str) -> std::fmt::Result {
 			self.0.write(s.as_bytes());
@@ -416,7 +419,8 @@ fn native_stamp(app: &Tern, node: NodeId, hash: &mut DefaultHasher) {
 	}
 }
 
-/// Structural invalidation and pruning, including while the overlay is closed.
+/// Structural invalidation and pruning, including while the overlay is closed;
+/// native content is stamped only while it is open ([`sync_native`]).
 pub fn sync(app: &mut Tern) {
 	let appearance = (app.session.surface_env().dark, app.ui.reduced_motion, app.ui.scale.to_bits());
 	if app.thumbs.settings.as_ref() != Some(&app.session.settings)
@@ -448,7 +452,7 @@ pub fn sync(app: &mut Tern) {
 		};
 		panes.extend(super::pip::thumbs(tab, size));
 		let pips: Vec<_> = tab.pips.iter().map(|p| p.pane).collect();
-		let mut hash = DefaultHasher::new();
+		let mut hash = FxHasher::default();
 		tab.focus.hash(&mut hash);
 		pips.hash(&mut hash);
 		for &(id, r) in &panes {
@@ -458,13 +462,6 @@ pub fn sync(app: &mut Tern) {
 			}
 		}
 		let shape = hash.finish();
-		let mut hash = DefaultHasher::new();
-		for &(id, _) in &panes {
-			if let Some((_, body)) = app.stage.native_body(id) {
-				native_stamp(app, body, &mut hash);
-			}
-		}
-		let native = hash.finish();
 		if let Some(f) = app.thumbs.frames.iter_mut().find(|f| f.tab == tab.id) {
 			if f.shape != shape {
 				cancel_job |= app.thumbs.job.as_ref().is_some_and(|j| j.tab == tab.id);
@@ -473,7 +470,6 @@ pub fn sync(app: &mut Tern) {
 				f.focus = tab.focus;
 				f.shape = shape;
 			}
-			f.native = native;
 		} else {
 			app.thumbs.frames.push(Frame {
 				tab: tab.id,
@@ -481,7 +477,7 @@ pub fn sync(app: &mut Tern) {
 				focus: tab.focus,
 				pips,
 				shape,
-				native,
+				native: 0,
 				native_revision: 0,
 				image: None,
 				stamp: 0,
@@ -491,8 +487,26 @@ pub fn sync(app: &mut Tern) {
 			});
 		}
 	}
+	if peek::is_open(app) {
+		sync_native(app);
+	}
 	if cancel_job {
 		cancel(app);
+	}
+}
+
+/// Stamps each frame's native panes ([`native_stamp`]) as they show now.
+/// Only an open overlay compares the stamps ([`fresh`], [`start`]), so a
+/// closed one skips the walk and [`open`] takes it afresh.
+fn sync_native(app: &mut Tern) {
+	for at in 0..app.thumbs.frames.len() {
+		let mut hash = FxHasher::default();
+		for &(id, _) in &app.thumbs.frames[at].panes {
+			if let Some((_, body)) = app.stage.native_body(id) {
+				native_stamp(app, body, &mut hash);
+			}
+		}
+		app.thumbs.frames[at].native = hash.finish();
 	}
 }
 
@@ -511,7 +525,7 @@ fn fresh(app: &Tern, f: &Frame) -> bool {
 /// What a still of a `size` px stage taken with look `look` showing layout
 /// `shape` is stamped with.
 fn still_stamp(look: u64, size: [f32; 2], shape: u64) -> u64 {
-	let mut hash = DefaultHasher::new();
+	let mut hash = FxHasher::default();
 	look.hash(&mut hash);
 	size.map(f32::to_bits).hash(&mut hash);
 	shape.hash(&mut hash);
@@ -524,7 +538,7 @@ fn stamp(app: &Tern, f: &Frame) -> u64 {
 }
 
 fn stamp_native(app: &Tern, f: &Frame, native: (u64, u64)) -> u64 {
-	let mut hash = DefaultHasher::new();
+	let mut hash = FxHasher::default();
 	app.thumbs.geometry.hash(&mut hash);
 	f.shape.hash(&mut hash);
 	native.hash(&mut hash);
@@ -736,7 +750,11 @@ fn start(app: &mut Tern, tab: u64) {
 ///
 /// Freezes only the live tab's pages, so a native page cannot sit above the
 /// moving overlay. Hidden pages are requested with their one-tab job.
+///
+/// First stamps native content ([`sync_native`]): the overlay is not open yet
+/// as far as [`sync`] can tell.
 pub fn open(app: &mut Tern) {
+	sync_native(app);
 	if let Some((tab, panes)) = app.stage.laid().map(|(tab, panes)| (tab, panes.to_vec())) {
 		take(app, tab, &panes);
 	}
@@ -941,7 +959,10 @@ pub fn page_still(app: &mut Tern, id: u64) {
 	}
 }
 
-/// Advances one job after the window's real layout and primary fit passes.
+/// Advances one job after the window's real layout and primary fit passes,
+/// every frame while the overview is open (`peek::fit`): a capture reads
+/// the frame's layout. First it rebuilds the stills for a new device scale,
+/// which the host sets without telling the views.
 pub fn fit(app: &mut Tern) {
 	if app
 		.thumbs

@@ -2,8 +2,10 @@
 //! whether a subtree paints into a recording of its own, and when the
 //! descendants of a hidden subtree resolve their computed styles.
 //!
-//! These are opt-ins an app places on the nodes it retains (a terminal's
-//! pane, a block in it, a busy indicator), not CSS containment.
+//! These are opt-ins an app places on the nodes it retains. Painting also
+//! promotes small elements with an endless animation inside a fragment root
+//! to roots of their own while it runs (`paint::promote`); an app's own
+//! setting always wins.
 
 use crate::{Document, NodeId};
 
@@ -46,7 +48,9 @@ pub enum Recording {
 	/// windowed root switched to this records all of its border box again.
 	/// Inside another root's recording and drawn there at a plain
 	/// translation, a change inside it records it alone: the recording around
-	/// it is kept and shows its newest recording.
+	/// it is kept and shows its newest recording. Painting may also make a
+	/// node one by itself, while an endless animation runs in it, until the
+	/// app sets its retention.
 	Fragment,
 	/// Like [`Self::Fragment`], but the recording holds only a window of the
 	/// subtree's ink around what the clips around the root show (its
@@ -94,6 +98,7 @@ impl Document {
 		if !self.contains(node) {
 			return;
 		}
+		self.paint.claim(node);
 		self.set_styling(node, retention.styling);
 		self.set_recording(node, retention.recording);
 	}

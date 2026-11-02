@@ -23,6 +23,8 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- **Calmer cursor**: the cursor stops blinking after 10 seconds without typing and holds still until you type, click or come back to the window, so an idle window no longer redraws; Smooth blink also redraws far less while it fades
+- **Lighter on CPU and battery**: spinners, pulses and a working tab's shimmer animate at up to 60 frames a second instead of your display's full refresh rate and redraw only themselves, and idle windows, Clawdi and agents reading long files cost far less CPU
 - **Faster remote sessions**: the tab you look at loads first, older scrollback loads as you scroll up, typing stays responsive while the rest arrives, and a dropped connection or a phone back from the background picks up where it left off instead of loading every tab again
 
 ### Fixed

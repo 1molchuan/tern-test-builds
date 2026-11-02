@@ -33,8 +33,11 @@ pub struct FrameTimings {
 	pub encode_ms:    f64,
 	/// `present` (includes the Core Animation commit during live resize).
 	pub present_ms:   f64,
-	/// Render passes encoded (including the present blit).
+	/// Render passes encoded (the present copy included once encoded).
 	pub passes:       u32,
+	/// Instanced draw calls encoded into the frame's passes (clears and the
+	/// present copy excluded).
+	pub draws:        u32,
 	/// Offscreen targets created (texture allocations) while planning.
 	pub created:      u32,
 	/// Backdrop-filter results recomputed (the rest were reused).
@@ -49,6 +52,9 @@ pub struct FrameTimings {
 	pub side_created: u32,
 	/// Fragment canvases replanned this frame.
 	pub canvases:     u32,
+	/// The window frame changed nothing on screen: its present acquired, copied
+	/// and presented nothing ([`Renderer::present`](crate::Renderer::present)).
+	pub unchanged:    bool,
 }
 
 /// Readback slots in flight; a frame is skipped when every slot is busy.

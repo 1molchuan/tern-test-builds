@@ -868,7 +868,7 @@ impl MarkdownEditor {
 		self.schedule_a11y(ui, doc, now);
 		// A glance hides the overlay: nothing to blink.
 		if !stencil_code::within(ui, self.root, "pip-glance") {
-			more |= overlay::blink(self, ui, now);
+			overlay::blink(self, ui, now);
 		}
 		self.note_summary(doc);
 		more

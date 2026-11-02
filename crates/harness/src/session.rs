@@ -212,8 +212,8 @@ pub struct Session<A: Harness> {
 	/// The extensions' overrides of [`Session::media`] for the main
 	/// document ([`Driver::emulate`]).
 	emulated:   Emulation,
-	/// `battery on`: every document's endless repaint-only animations step
-	/// on the beat ([`stencil_ui::anim::FramePolicy::step_repaints`]).
+	/// `battery on`: every document's endless animations sample at half the
+	/// ambient rates ([`stencil_ui::anim::Pace::Saving`]).
 	battery:    bool,
 	/// Scenario name (layout dump header).
 	scenario:   String,
@@ -441,17 +441,24 @@ impl<A: Harness> Session<A> {
 			});
 			self.companions.push(doc);
 		}
-		self.apply_battery();
+		self.apply_pace();
 	}
 
-	/// Has every document (the parked ones too) pace its frames as
-	/// [`Session::battery`] says.
-	fn apply_battery(&mut self) {
+	/// The pace a window would set: half rates on battery, every frame while
+	/// the timeline stands still.
+	const fn pace(&self) -> stencil_ui::anim::Pace {
+		stencil_ui::anim::Pace::of(self.battery, self.frozen)
+	}
+
+	/// Has every document (the parked ones too) sample its endless animations
+	/// at the session's pace ([`Session::pace`]).
+	fn apply_pace(&mut self) {
+		let pace = self.pace();
 		let docs = std::iter::once(Pane::doc(&mut self.app))
 			.chain(self.companions.iter_mut().map(|c| c.doc()))
 			.chain(self.parked.iter_mut().map(|(_, _, c)| c.doc()));
 		for doc in docs {
-			set_battery(doc, self.battery);
+			set_pace(doc, pace);
 		}
 	}
 
@@ -565,7 +572,7 @@ impl<A: Harness> Session<A> {
 		self.emulated = Emulation::default();
 		self.applied = None;
 		self.battery = false;
-		self.apply_battery();
+		self.apply_pace();
 		self.push_media();
 		let scale = viewport.scale;
 		self.set_viewport(0, viewport);
@@ -781,7 +788,7 @@ impl<A: Harness> Session<A> {
 			Op::ReduceMotion(on) => self.set_media(|m| m.reduce_motion = *on),
 			Op::Battery(on) => {
 				self.battery = *on;
-				self.apply_battery();
+				self.apply_pace();
 				self.wants = true;
 				self.frame();
 			},
@@ -790,10 +797,14 @@ impl<A: Harness> Session<A> {
 			Op::DifferentiateWithoutColor(on) => {
 				self.set_media(|m| m.differentiate_without_color = *on);
 			},
-			Op::FreezeAnims => self.frozen = true,
+			Op::FreezeAnims => {
+				self.frozen = true;
+				self.apply_pace();
+			},
 			Op::Thaw => self.thaw(),
 			Op::MotionAt(ms) => {
 				self.frozen = true;
+				self.apply_pace();
 				self.poll_wakes();
 				for i in 0..self.slots.len() {
 					self.pane(i).doc().seek_animations(*ms);
@@ -954,7 +965,7 @@ impl<A: Harness> Session<A> {
 		doc.gpu_opened(&self.gpu.info);
 		doc.waker(Wake::Channel(self.wake.clone()));
 		doc.preferences(self.media.preferences(), None);
-		set_battery(doc.doc(), self.battery);
+		set_pace(doc.doc(), self.pace());
 		self.slots.push(Slot {
 			name,
 			title: options.title,
@@ -1263,8 +1274,9 @@ impl<A: Harness> Session<A> {
 	}
 
 	/// Resumes the document timeline after `freeze-anims`.
-	pub const fn thaw(&mut self) {
+	pub fn thaw(&mut self) {
 		self.frozen = false;
+		self.apply_pace();
 	}
 
 	/// Advances virtual time by `ms` in 120 Hz frames (at least one frame),
@@ -1983,12 +1995,11 @@ impl<A: Harness> Driver for SessionDriver<'_, A> {
 	}
 }
 
-/// Has `doc` take the machine as saving power (`on`) or not: its endless
-/// repaint-only animations step on its beat while it does.
-fn set_battery(doc: &mut Document, on: bool) {
+/// Has `doc` sample its endless animations at `pace`.
+fn set_pace(doc: &mut Document, pace: stencil_ui::anim::Pace) {
 	let policy = doc.frame_policy();
-	if policy.step_repaints != on {
-		doc.set_frame_policy(stencil_ui::anim::FramePolicy { step_repaints: on, ..policy });
+	if policy.pace != pace {
+		doc.set_frame_policy(stencil_ui::anim::FramePolicy { pace, ..policy });
 	}
 }
 
@@ -2842,15 +2853,20 @@ mod tests {
 	}
 
 	#[test]
-	fn battery_steps_repaints() {
+	fn battery_and_a_stopped_timeline_set_the_pace() {
+		use stencil_ui::anim::Pace;
 		let out = tempfile::tempdir().expect("a temp dir");
 		let mut session = lab(out.path());
-		let stepped = |session: &mut Session<Lab>| session.app.doc().frame_policy().step_repaints;
-		assert!(!stepped(&mut session), "off by default");
+		let pace = |session: &mut Session<Lab>| session.app.doc().frame_policy().pace;
+		assert_eq!(pace(&mut session), Pace::Ambient, "a window's pace by default");
 		session.control("battery on").0.expect("battery on");
-		assert!(stepped(&mut session));
+		assert_eq!(pace(&mut session), Pace::Saving);
+		session.control("freeze-anims").0.expect("freeze-anims");
+		assert_eq!(pace(&mut session), Pace::Full, "a stopped timeline samples exactly");
+		session.control("thaw").0.expect("thaw");
+		assert_eq!(pace(&mut session), Pace::Saving);
 		session.control("battery off").0.expect("battery off");
-		assert!(!stepped(&mut session));
+		assert_eq!(pace(&mut session), Pace::Ambient);
 	}
 
 	#[test]

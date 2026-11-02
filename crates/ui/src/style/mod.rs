@@ -347,6 +347,12 @@ impl ComputedStyle {
 		(*initial_style()).clone()
 	}
 
+	/// Calls `f` with every longhand whose value differs between `self` and
+	/// `other`, skipping the groups they share.
+	pub(crate) fn for_each_difference(&self, other: &Self, f: impl FnMut(Property)) {
+		self.values.for_each_difference(&other.values, f);
+	}
+
 	/// The computed value of longhand `p`. Panics on shorthands and `Custom`.
 	pub fn get(&self, p: Property) -> &Value {
 		self.values.get(p)
@@ -2400,6 +2406,26 @@ fn enter_generated(doc: &mut Document, node: NodeId, pass: Pass, animated: bool)
 	Some(Frame { node, len, next: 0, kind: FrameKind::Generated { pass } })
 }
 
+/// Applies `node`'s animation overlay onto its base without a restyle (value
+/// slots, [`crate::anim`]); text children keep sharing the element's style.
+/// Returns the previous computed style. Touches no dirty flags.
+pub(crate) fn slot_restyle(doc: &mut Document, node: NodeId) -> Rc<ComputedStyle> {
+	let n = &doc.nodes[node];
+	let mut effective = (*n.style.base).clone();
+	cascade::apply_overlay(&mut effective, n.anim.overlay(), doc.viewport);
+	let new = Rc::new(effective);
+	let old = std::mem::replace(&mut doc.nodes[node].style.computed, Rc::clone(&new));
+	for i in 0..doc.nodes[node].children.len() {
+		let c = doc.nodes[node].children[i];
+		let t = &mut doc.nodes[c];
+		if t.is_text() && Rc::ptr_eq(&t.style.computed, &old) {
+			t.style.base = Rc::clone(&new);
+			t.style.computed = Rc::clone(&new);
+		}
+	}
+	old
+}
+
 /// Points a text node's style at its parent's computed style.
 fn sync_text(doc: &mut Document, node: NodeId) {
 	let Some(parent) = doc.nodes[node].parent else {
@@ -2477,10 +2503,14 @@ fn finalize(
 	}
 	// A `cursor` change invalidates nothing else, but a still pointer over
 	// the node must pick it up (a view toggling its cursor on a modifier).
-	// A change of only values no hit test reads (a color shimmer) leaves
+	// A change of only values no hit test reads (a color shimmer, a
+	// background sweep, a fade that keeps its stacking context) leaves
 	// the target under a still pointer as it was.
 	let hit_moved = invalidation != Invalidation::None
-		&& !(vars.is_empty() && prune.as_ref().is_some_and(hit_neutral_only));
+		&& !(vars.is_empty()
+			&& prune.as_ref().is_some_and(|changed| {
+				hit_neutral(changed, || crate::paint::filters::reorders(&doc.nodes[node], &computed))
+			}));
 	if hit_moved || old.keyword(Property::Cursor) != computed.keyword(Property::Cursor) {
 		doc.input.moved(node);
 	}
@@ -2527,15 +2557,24 @@ fn registered_paint(property: Property) -> bool {
 
 /// Whether every longhand in `changed` is one no hit test
 /// ([`crate::Document::hit_test`]) reads, directly or through the paint order
-/// and box geometry it walks: colors and registered paint-only longhands.
-fn hit_neutral_only(changed: &Longhands) -> bool {
+/// and box geometry it walks: colors, background positions and sizes,
+/// registered paint-only longhands, and `opacity` unless `reorders()` (a value
+/// crossing 1 makes or ends a stacking context, which the walk follows).
+fn hit_neutral(changed: &Longhands, reorders: impl FnOnce() -> bool) -> bool {
 	let mut only = true;
+	let mut opacity = false;
 	for_each_longhand(changed, |property| {
+		if property == Property::Opacity {
+			opacity = true;
+			return;
+		}
 		only &= registered_paint(property)
 			|| matches!(
 				property,
 				Property::Color
 					| Property::BackgroundColor
+					| Property::BackgroundPosition
+					| Property::BackgroundSize
 					| Property::BorderTopColor
 					| Property::BorderRightColor
 					| Property::BorderBottomColor
@@ -2545,7 +2584,7 @@ fn hit_neutral_only(changed: &Longhands) -> bool {
 					| Property::CaretColor
 			);
 	});
-	only
+	only && !(opacity && reorders())
 }
 
 /// Whether every longhand in `changed` is a registered paint-only one.

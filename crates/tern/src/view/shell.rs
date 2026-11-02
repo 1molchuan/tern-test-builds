@@ -3,9 +3,11 @@
 //!
 //! The skeleton is the ambient glow, the vertical tab column's `#sidebar`, the
 //! panel, the drag band an auto-hidden column leaves in rail and studio, the
-//! tab bar and the status line, and the phone shell's top bar and drawer.
+//! tab bar and the status line, and the phone shell's top bar and drawer; the
+//! tab column, the tab strip and the status line each paint into a retained
+//! fragment.
 
-use stencil_ui::ui;
+use stencil_ui::{Retention, ui};
 
 use super::{Regions, Tern};
 use crate::settings::{Layout, PaneHeaders};
@@ -17,6 +19,8 @@ pub fn mount(app: &mut Tern) {
 	let body = ui.body();
 	ui!(ui, body => <div id="ambient"/>);
 	let sidebar = ui!(ui, body => <aside id="sidebar" aria-label="Tabs"/>).root;
+	// The tab column paints into a retained fragment (see `tabbar::mount`).
+	ui.set_retention(sidebar, Retention::FRAGMENT);
 	let panel = ui!(ui, body => <main id="panel"/>).root;
 	// Rail's and studio's top bar is the tab column's head: while an
 	// auto-hidden column is in, this keeps the traffic lights' place and a

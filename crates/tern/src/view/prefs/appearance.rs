@@ -455,7 +455,8 @@ fn cursor(app: &mut Tern) {
 		app,
 		sec,
 		"Blink",
-		"The cursor blinks (in terminals, when the program asks it to).",
+		"The cursor blinks (in terminals, when the program asks it to) and holds still after 10 \
+		 seconds without typing.",
 		|s| s.cursor.blink,
 		|s, v| s.cursor.blink = v,
 	);

@@ -25,8 +25,10 @@
 //! barrier: a change inside it records it alone, after the build painted,
 //! while the recording around it is kept (as long as the root is drawn
 //! there alike) and shows its newest recording, which the renderer is
-//! handed. Under a layer rastered at another scale than the device's, a
-//! nested root paints inline. A windowed root
+//! handed. Painting promotes elements whose endless animations would
+//! re-record a large recording around them to barriers of their own while
+//! they run ([`super::promote`]). Under a layer rastered at another scale
+//! than the device's, a nested root paints inline. A windowed root
 //! ([`crate::retention::Recording::Windowed`]) records only a window of its
 //! ink around what the clips around it show, so a tall one moved by layout (a
 //! terminal block scrolling by) keeps its recording while the window still
@@ -108,6 +110,9 @@ pub struct Emitter<'a> {
 	pub timed:          &'a mut Vec<NodeId>,
 	/// Whether something asked for another frame.
 	pub animating:      bool,
+	/// Whether a layer moved this build ([`Self::raster`]): it settles at
+	/// its exact raster scale and position in a later build.
+	pub settling:       bool,
 	/// Painters' later repaint times ([`super::PaintCx::request_frame_at`]):
 	/// the last build's, each replaced by its painter's request when it runs.
 	pub wakes:          Vec<(NodeId, f64)>,
@@ -212,6 +217,7 @@ impl<'a> Emitter<'a> {
 			frame,
 			timed,
 			animating: false,
+			settling: false,
 			wakes: Vec::new(),
 			snap: [0.0, 0.0],
 			canvas: super::canvas_source(doc),
@@ -361,7 +367,7 @@ impl<'a> Emitter<'a> {
 						geo.snap
 					};
 					let layer = self.layer(node, geo.origin, transform);
-					let to_screen = space.map(|s| plan.spaces[s as usize].to_viewport);
+					let to_screen = self.screen(plan, node, space);
 					self.open(node, layer, to_screen, geo.clip);
 				},
 				Item::Pop => self.close(plan),
@@ -398,6 +404,16 @@ impl<'a> Emitter<'a> {
 				},
 			}
 		}
+	}
+
+	/// The local → viewport transform a layer of `node` in `space` settles its
+	/// raster through ([`Self::raster`]). A value slot animating the layer's
+	/// transform ([`crate::anim::slots`]) shares its parent's texel grid, so
+	/// the cached raster serves every value the slot takes.
+	fn screen(&self, plan: &Plan, node: NodeId, space: Option<u32>) -> Option<Mat4> {
+		space
+			.filter(|_| !self.doc.anim.value_slots.forces_space(node))
+			.map(|s| plan.spaces[s as usize].to_viewport)
 	}
 
 	/// Pushes `layer` of stacking context `node` (raster settled through
@@ -477,6 +493,7 @@ impl<'a> Emitter<'a> {
 		self.snap = [0.0, 0.0];
 		let layer = self.layer(node, outer.origin, transform);
 		let plain = inner.clip == outer.clip
+			&& layer.slot.is_none()
 			&& layer.opacity >= 1.0
 			&& layer.filters.is_empty()
 			&& layer.backdrop.is_empty()
@@ -499,7 +516,7 @@ impl<'a> Emitter<'a> {
 			self.snap = t;
 			(t, outer.space)
 		} else {
-			let to_screen = space.map(|s| plan.spaces[s as usize].to_viewport);
+			let to_screen = self.screen(plan, node, space);
 			self.open(node, layer, to_screen, outer.clip);
 			self.sync(plan, inner.clip);
 			self.snap = inner.snap;
@@ -531,6 +548,9 @@ impl<'a> Emitter<'a> {
 		else {
 			return None;
 		};
+		if self.doc.anim.value_slots.forces_layer(node) {
+			return None;
+		}
 		let plain = plan.geos[geo as usize].clip == plan.geos[inner as usize].clip;
 		let at = plain
 			.then(|| geometry::as_translation(&plan.spaces[space as usize].transform))
@@ -545,9 +565,10 @@ impl<'a> Emitter<'a> {
 
 	/// Before painting: the barrier roots that repainted themselves
 	/// ([`super::PaintState::barriers`]) and are no longer drawn as the
-	/// recordings around them drew them (moved, resized, restyled, painting
-	/// inline or gone from the order) make those recordings stale, up to the
-	/// first barrier, as a change inside them would.
+	/// recordings around them drew them (moved, resized, restyled outside
+	/// their border boxes, painting inline or gone from the order) make
+	/// those recordings stale, up to the first barrier, as a change inside
+	/// them would.
 	fn check_barriers(&self, plan: &Plan) {
 		let checks = &self.doc.paint.barriers;
 		if checks.is_empty() {
@@ -987,6 +1008,7 @@ impl<'a> Emitter<'a> {
 			layer.transform = m;
 		}
 		layer.opacity = convert::opacity(style);
+		layer.slot = doc.anim.value_slots.get(node).map(|s| s.id);
 		layer.shape = super::filters::layer_shape(self.doc, node, style, w, h);
 		super::filters::filters(
 			self,
@@ -1028,7 +1050,7 @@ impl<'a> Emitter<'a> {
 	/// current layer. The scale is the current scale times the layer
 	/// transform's screen scale, exact once it stops changing and quantized
 	/// while it moves (see [`gfx::raster_scale`]); a moving layer asks for one
-	/// more build so it settles at the exact scale.
+	/// more build ([`Self::settling`]) so it settles at the exact scale.
 	///
 	/// The raster translation (see [`grid_offset`]) follows the same rule:
 	/// while the layer's screen translation moves, the previous one is kept
@@ -1059,7 +1081,7 @@ impl<'a> Emitter<'a> {
 				|| (r.translation[1] - translation[1]).abs() > 1e-3
 		});
 		if moving {
-			self.animating = true;
+			self.settling = true;
 		}
 		let scale = if k == 1.0 {
 			self.scale
@@ -1769,6 +1791,23 @@ fn measure_ink(doc: &Document, node: NodeId, n: &Node) -> gfx::Rect {
 	if let Some((outset, ..)) = outline(style).filter(|(outset, ..)| *outset > 0.0) {
 		r = r.union(&gfx::Rect::new(0.0, 0.0, l.width, l.height).outset(outset));
 	}
+	content_ink(doc, node, n, r)
+}
+
+/// Paint extent of `node`'s subtree in its border-box space, without what
+/// the node paints outside its border box itself (outer shadows, outline):
+/// what a fragment recording of it holds. Not cached.
+pub(crate) fn inner_ink(doc: &Document, node: NodeId) -> gfx::Rect {
+	let n = doc.node(node);
+	let border = gfx::Rect::new(0.0, 0.0, n.layout.width, n.layout.height);
+	content_ink(doc, node, n, border)
+}
+
+/// `r` grown by what `node` paints inside and through its content: element
+/// extensions, filter shapes, text, SVG and the children's ink.
+fn content_ink(doc: &Document, node: NodeId, n: &Node, mut r: gfx::Rect) -> gfx::Rect {
+	let style = &*n.style.computed;
+	let l = &n.layout;
 	let extended = Look::of_node(n).extensions;
 	if extended != 0 {
 		let content = BoxGeom::of(doc, node, [0.0; 2], [0.0; 2]).content_box();
@@ -1809,10 +1848,54 @@ fn measure_ink(doc: &Document, node: NodeId, n: &Node) -> gfx::Rect {
 			continue;
 		}
 		let (_, m) = geometry::to_parent(doc, c);
-		let child = geometry::map_rect(&m, &ink(doc, c));
+		let child = if doc.anim.value_slots.forces_space(c) {
+			slot_envelope(doc, c, &cn.style.computed, &m)
+		} else {
+			geometry::map_rect(&m, &ink(doc, c))
+		};
 		r = r.union(&child);
 	}
 	crate::extension::ink_reach(doc, node, r)
+}
+
+/// Where `c`, whose transform a value slot animates ([`crate::anim::slots`]),
+/// may draw in its parent while it turns or shrinks about its origin: the
+/// disc around the current image of its transform origin that reaches the
+/// farthest corner of its ink. `to_parent` is its current local → parent
+/// transform. Ticks of the slot then stay inside what the parent measured.
+fn slot_envelope(doc: &Document, c: NodeId, style: &ComputedStyle, to_parent: &Mat4) -> gfx::Rect {
+	let n = doc.node(c);
+	let [ox, oy] =
+		geometry::origin(style, Property::TransformOrigin, n.layout.width, n.layout.height);
+	let centre = to_parent.transform_point3(gfx::glam::Vec3::new(ox, oy, 0.0));
+	let extent = ink(doc, c);
+	let far = |x: f32, y: f32| (x - ox).hypot(y - oy);
+	let radius = far(extent.x, extent.y)
+		.max(far(extent.right(), extent.y))
+		.max(far(extent.x, extent.bottom()))
+		.max(far(extent.right(), extent.bottom()));
+	gfx::Rect::new(centre.x - radius, centre.y - radius, 2.0 * radius, 2.0 * radius)
+}
+
+/// What `node`'s transform slot may draw within without a full emit: the
+/// source ink of the nearest ancestor with a box, which measures it (the
+/// ancestors above it hold what it holds).
+pub(crate) fn slot_allowance(doc: &Document, node: NodeId) -> Option<gfx::Rect> {
+	let parent = doc
+		.inclusive_ancestors(node)
+		.skip(1)
+		.find(|&a| doc.node(a).layout.has_box)?;
+	Some(source_ink(doc, parent))
+}
+
+/// Whether `node`'s ink, as its transform is now, lies within its slot's
+/// allowance ([`slot_allowance`], taken at the last full emit).
+pub(crate) fn slot_contained(doc: &Document, node: NodeId) -> bool {
+	let Some(allowance) = doc.anim.value_slots.get(node).and_then(|s| s.allowance) else {
+		return false;
+	};
+	let (_, m) = geometry::to_parent(doc, node);
+	within(&geometry::map_rect(&m, &ink(doc, node)), &allowance)
 }
 
 /// Snaps a CSS px coordinate to the device pixel grid.
@@ -2080,6 +2163,81 @@ mod tests {
 		doc.update(200.0);
 		assert_eq!(doc.wake, None, "out of view, no wake-up is left");
 		assert!(!doc.paint.dirty);
+	}
+
+	/// Painter wakes of a paced document move up to the motion grid, and a
+	/// time already reached asks for the next tick, not a frame per refresh.
+	#[test]
+	fn paced_documents_round_painter_wakes_to_the_motion_grid() {
+		/// Asks for 25 ms after the first paint, then for the time it ran at.
+		struct Asker;
+		impl crate::Painted for Asker {
+			fn paint(&mut self, cx: &mut super::super::PaintCx<'_>) {
+				cx.request_frame_at(if cx.now == 0.0 { cx.now + 25.0 } else { cx.now });
+			}
+		}
+		let Ok(gpu) = gfx::Gpu::new() else {
+			eprintln!("no GPU; skipping");
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let errors = doc.add_sheet("t.css", ".sprite{width:20px;height:20px}");
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(200.0, 200.0, 1.0);
+		doc.set_frame_policy(crate::anim::FramePolicy {
+			pace: crate::anim::Pace::Ambient,
+			..crate::anim::FramePolicy::default()
+		});
+		let sprite = doc.create(Tag::Div);
+		doc.add_class(sprite, "sprite");
+		let body = doc.body();
+		doc.append(body, sprite);
+		doc.set_painted(sprite, Asker);
+		doc.update(0.0);
+		doc.scene(&gpu, &mut renderer);
+		assert_eq!(doc.wake, Some(2000.0 / 60.0), "25 ms waits for the 60 Hz tick after it");
+		doc.update(2000.0 / 60.0);
+		doc.scene(&gpu, &mut renderer);
+		assert!(!doc.paint.animating, "a time already reached is no frame per refresh");
+		assert_eq!(doc.wake, Some(3000.0 / 60.0));
+	}
+
+	/// A layer that moved settles at its exact raster at the next frame
+	/// unpaced, at the next motion tick paced.
+	#[test]
+	fn paced_documents_settle_moved_layers_on_the_next_tick() {
+		use crate::anim::{FramePolicy, Pace};
+		let Ok(gpu) = gfx::Gpu::new() else {
+			eprintln!("no GPU; skipping");
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		for (pace, every_frame) in [(Pace::Full, true), (Pace::Ambient, false)] {
+			let mut doc = Document::new();
+			let errors = doc.add_sheet(
+				"t.css",
+				".l{width:40px;height:40px;background:red;will-change:transform;
+				transform:scale(1.01)}.l.on{transform:scale(1.2)}",
+			);
+			assert!(errors.is_empty(), "{errors:?}");
+			doc.set_viewport(200.0, 200.0, 1.0);
+			doc.set_frame_policy(FramePolicy { pace, ..FramePolicy::default() });
+			let layer = doc.create(Tag::Div);
+			doc.add_class(layer, "l");
+			let body = doc.body();
+			doc.append(body, layer);
+			doc.update(0.0);
+			doc.scene(&gpu, &mut renderer);
+			doc.add_class(layer, "on");
+			doc.update(10.0);
+			doc.scene(&gpu, &mut renderer);
+			assert_eq!(doc.paint.animating, every_frame, "{pace:?}");
+			assert!(doc.paint.dirty, "{pace:?}: the settle paints");
+			if !every_frame {
+				assert_eq!(doc.wake, Some(1000.0 / 60.0), "{pace:?}: the next motion tick");
+			}
+		}
 	}
 
 	/// A timed painter recorded in a fragment of its own keeps its wake-up
@@ -2600,8 +2758,9 @@ mod tests {
 
 	/// A translucent box painting only its background color fades that color
 	/// instead of compositing a layer, painting as that layer would; inline
-	/// and transitioning opacity changes repaint it on the next frame; a
-	/// child or a border gives it its layer back.
+	/// opacity changes repaint it on the next frame, a running transition
+	/// composites a layer of its own meanwhile; a child or a border gives it
+	/// its layer back.
 	#[test]
 	fn translucent_backgrounds_fold_opacity_into_their_color() {
 		/// Updates `doc` to `now` and paints it: its layer count and render.
@@ -2675,9 +2834,10 @@ mod tests {
 		doc.add_class(leaf, "dim");
 		frame(&mut doc, 10.0, &gpu, &mut renderer);
 		let (layers, image) = frame(&mut doc, 60.0, &gpu, &mut renderer);
-		assert_eq!(layers, 0, "a transition keeps it folded");
+		assert_eq!(layers, 1, "a running transition composites its value-slot layer");
 		assert!(faded(&image, 0.3), "halfway to .1: {:?}", image.pixel(30, 30));
-		let (_, image) = frame(&mut doc, 200.0, &gpu, &mut renderer);
+		let (layers, image) = frame(&mut doc, 200.0, &gpu, &mut renderer);
+		assert_eq!(layers, 0, "settled, it folds again");
 		assert!(faded(&image, 0.1), "settled at .1: {:?}", image.pixel(30, 30));
 
 		let dot = doc.create(Tag::Div);
@@ -2690,5 +2850,125 @@ mod tests {
 		assert_eq!(frame(&mut doc, 301.0, &gpu, &mut renderer).0, 0, "a leaf again folds");
 		doc.add_class(leaf, "edge");
 		assert_eq!(frame(&mut doc, 302.0, &gpu, &mut renderer).0, 1, "a border keeps the layer");
+	}
+	/// A pane (a fragment root) of a text row and a bordered box running
+	/// `animation` (`@keyframes p`), in a document that runs value slots or
+	/// not (`slots`).
+	fn slot_page(keyframes: &str, slots: bool) -> (Document, NodeId, NodeId) {
+		let mut doc = Document::new();
+		doc.anim.value_slots.off = !slots;
+		let errors = doc.add_sheet(
+			"t.css",
+			&format!(
+				"body{{margin:0;font:14px/20px sans-serif}}
+				.pane{{position:absolute;left:0;top:0;width:100px;height:100px;background:#eee}}
+				.box{{position:absolute;left:30px;top:30px;width:40px;height:40px;
+					border:2px solid #013;background:#03f;animation:p 1000ms linear infinite}}
+				{keyframes}"
+			),
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(120.0, 120.0, 1.0);
+		let pane = doc.create(Tag::Div);
+		doc.add_class(pane, "pane");
+		let body = doc.body();
+		doc.append(body, pane);
+		let row = doc.create(Tag::Div);
+		doc.append_text(row, "a row of text");
+		doc.append(pane, row);
+		let spinner = doc.create(Tag::Div);
+		doc.add_class(spinner, "box");
+		doc.append(pane, spinner);
+		doc.set_retention(pane, Retention::FRAGMENT);
+		(doc, pane, spinner)
+	}
+
+	/// Frames of a slot-driven animation inside a fragment root skip restyle,
+	/// layout and recording, and render like full paints of the same moment.
+	#[test]
+	fn opacity_slot_frames_render_like_full_paints() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			eprintln!("no GPU; skipping");
+			return;
+		};
+		let keyframes = "@keyframes p{from{opacity:.2}to{opacity:.9}}";
+		let (mut slot, pane, _) = slot_page(keyframes, true);
+		let (mut reference, ..) = slot_page(keyframes, false);
+		let (mut slot_renderer, mut reference_renderer) =
+			(gfx::Renderer::new(&gpu), gfx::Renderer::new(&gpu));
+		for t in [0.0, 16.0] {
+			for (doc, renderer) in
+				[(&mut slot, &mut slot_renderer), (&mut reference, &mut reference_renderer)]
+			{
+				doc.update(t);
+				doc.scene(&gpu, renderer);
+			}
+		}
+		let mut before = slot.fragment(pane).expect("the pane is recorded");
+		slot.paint_counts = Default::default();
+		for t in [48.0, 160.0, 700.0] {
+			slot.take_flush_times();
+			slot.update(t);
+			assert_eq!(slot.take_flush_times().flushes, 0, "t={t}");
+			slot.scene(&gpu, &mut slot_renderer);
+			let counts = std::mem::take(&mut slot.paint_counts);
+			assert_eq!((counts.recorded, counts.reused), (0, 0), "t={t}: nothing is emitted");
+			let now = slot.fragment(pane).expect("still recorded");
+			assert!(std::sync::Arc::ptr_eq(&before, &now), "t={t}: the recording is kept");
+			before = now;
+			reference.update(t);
+			reference.scene(&gpu, &mut reference_renderer);
+			let a = render(&mut slot, &gpu, &mut slot_renderer);
+			let b = render(&mut reference, &gpu, &mut reference_renderer);
+			same(&a, &b, &format!("t={t}"));
+		}
+	}
+
+	/// A spinner turning in a slot renders like the full paint of the same
+	/// moment, and its ticks stay within what its parent measured, so they
+	/// flag no repaint.
+	#[test]
+	fn transform_slot_frames_render_like_full_paints() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			eprintln!("no GPU; skipping");
+			return;
+		};
+		let keyframes = "@keyframes p{to{transform:rotate(360deg)}}";
+		let (mut doc, pane, spinner) = slot_page(keyframes, true);
+		let (mut reference, ..) = slot_page(keyframes, false);
+		let (mut renderer, mut reference_renderer) =
+			(gfx::Renderer::new(&gpu), gfx::Renderer::new(&gpu));
+		for t in [0.0, 16.0] {
+			for (doc, renderer) in
+				[(&mut doc, &mut renderer), (&mut reference, &mut reference_renderer)]
+			{
+				doc.update(t);
+				doc.scene(&gpu, renderer);
+			}
+		}
+		assert!(doc.anim.value_slots.forces_space(spinner), "the spinner turns in a slot");
+		for t in [100.0, 300.0, 500.0, 900.0] {
+			doc.update(t);
+			assert!(doc.paint.flagged.is_empty(), "t={t}: the turn stays within its parent's ink");
+			doc.scene(&gpu, &mut renderer);
+			let a = render(&mut doc, &gpu, &mut renderer);
+			// The same moment, painted in full with the slot.
+			doc.mark_paint(spinner);
+			doc.scene(&gpu, &mut renderer);
+			let b = render(&mut doc, &gpu, &mut renderer);
+			same(&a, &b, &format!("t={t}"));
+			reference.update(t);
+			reference.scene(&gpu, &mut reference_renderer);
+			let c = render(&mut reference, &gpu, &mut reference_renderer);
+			// Sub-texel raster grids differ by design: a few edge pixels may.
+			let off = a
+				.pixels
+				.iter()
+				.zip(&c.pixels)
+				.filter(|(p, q)| p.0.iter().zip(q.0).any(|(&x, y)| x.abs_diff(y) > 16))
+				.count();
+			assert!(off * 100 <= a.pixels.len(), "t={t}: {off} pixels differ from the full paint");
+		}
+		assert!(doc.fragment(pane).is_some());
 	}
 }

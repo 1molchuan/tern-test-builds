@@ -63,20 +63,22 @@ enum Seg {
 	Ops(Vec<Op>),
 }
 
-/// Appends draw `range` to `draws`, extending the last draw when compatible.
-fn append_draw(draws: &mut Vec<Draw>, pipe: Pipe, tex: Tex, range: Range<u32>) {
+/// Appends draw `range` to `draws`, extending the last draw when compatible;
+/// `bounds` (its instances' extent) widens the draw's.
+fn append_draw(draws: &mut Vec<Draw>, pipe: Pipe, tex: Tex, range: Range<u32>, bounds: Rect) {
 	if let Some(last) = draws.last_mut()
 		&& last.pipe == pipe
 		&& last.range.end == range.start
 		&& (last.tex == tex || tex == Tex::Dummy || last.tex == Tex::Dummy)
 	{
 		last.range.end = range.end;
+		last.bounds = last.bounds.union(&bounds);
 		if last.tex == Tex::Dummy {
 			last.tex = tex;
 		}
 		return;
 	}
-	draws.push(Draw { pipe, tex, range });
+	draws.push(Draw { pipe, tex, range, bounds });
 }
 
 /// A planned glyph run's instances, kept for reuse by the next plan's
@@ -248,12 +250,12 @@ impl Surf {
 	}
 
 	/// Appends instances, extending the last draw when compatible.
-	fn add_draw(&mut self, pipe: Pipe, tex: Tex, range: Range<u32>) {
+	fn add_draw(&mut self, pipe: Pipe, tex: Tex, range: Range<u32>, bounds: Rect) {
 		if !matches!(self.segs.last(), Some(Seg::Draws(_))) {
 			self.segs.push(Seg::Draws(Vec::new()));
 		}
 		if let Some(Seg::Draws(draws)) = self.segs.last_mut() {
-			append_draw(draws, pipe, tex, range);
+			append_draw(draws, pipe, tex, range, bounds);
 		}
 	}
 }
@@ -875,6 +877,7 @@ pub fn fragment_refs(
 	base: f32,
 	device: f32,
 	max: f32,
+	slots: &crate::slots::Slots,
 	f: &mut dyn FnMut(&Arc<Fragment>, f32, Rect),
 ) {
 	/// A surface of the walk: its density and clip stack (visible rects).
@@ -905,7 +908,8 @@ pub fn fragment_refs(
 		let visible = level.clips.last().copied().unwrap_or(bounds);
 		match cmd {
 			Cmd::PushLayer(layer) => {
-				let Some(g) = layer_geom(layer, &layer.transform, &visible, level.scale, device, max)
+				let layer = slots.resolve(layer);
+				let Some(g) = layer_geom(&layer, &layer.transform, &visible, level.scale, device, max)
 				else {
 					skipped = 1;
 					continue;
@@ -1271,12 +1275,13 @@ impl Canvas {
 			let idx = self.comps.len() as u32;
 			self.comps.push(comp);
 			// No shape, no clip: never a ShapeSet or retained path.
-			append_draw(&mut draws, Pipe::CompPathless, s.target, idx..idx + 1);
+			let bounds = project_bounds(&m, &src).unwrap_or(parent.bounds);
+			append_draw(&mut draws, Pipe::CompPathless, s.target, idx..idx + 1, bounds);
 		}
 		for seg in &parent.segs {
 			if let Seg::Draws(parent_draws) = seg {
 				for d in parent_draws {
-					append_draw(&mut draws, d.pipe, d.tex, d.range.clone());
+					append_draw(&mut draws, d.pipe, d.tex, d.range.clone(), d.bounds);
 				}
 			}
 		}
@@ -1362,7 +1367,10 @@ impl Canvas {
 						return;
 					}
 				},
-				Cmd::PushLayer(layer) => self.plan_layer(cx, sh, cursor, surf, layer),
+				Cmd::PushLayer(layer) => {
+					let layer = sh.slots.resolve(layer);
+					self.plan_layer(cx, sh, cursor, surf, &layer);
+				},
 				Cmd::PushClip(rect, radii) => self.push_clip(surf, moved(rect), *radii),
 				Cmd::PopClip => {
 					surf.clips.pop();
@@ -1633,14 +1641,15 @@ impl Canvas {
 
 	fn push_prim(&mut self, surf: &mut Surf, mut p: Prim, tex: Tex) {
 		p.clip = Self::clip_for_quad(&self.data, surf.clip_idx(), &p.quad, self.clip_pad(surf));
-		surf.touch(Rect::new(p.quad[0], p.quad[1], p.quad[2], p.quad[3]));
+		let quad = Rect::new(p.quad[0], p.quad[1], p.quad[2], p.quad[3]);
+		surf.touch(quad);
 		let idx = self.prims.len() as u32;
 		let pipe = match self.prim_pipe(p.kind, p.clip, p.paint) {
 			Pipe::Rect if p.p0 == [0.0; 4] => Pipe::Fill,
 			pipe => pipe,
 		};
 		self.prims.push(p);
-		surf.add_draw(pipe, tex, idx..idx + 1);
+		surf.add_draw(pipe, tex, idx..idx + 1, quad);
 	}
 
 	fn push_comp(&mut self, surf: &mut Surf, mut comp: Comp, pipe: Pipe, tex: Tex) {
@@ -1652,10 +1661,11 @@ impl Canvas {
 		}
 		let m = Mat4::from_cols_array(&comp.m);
 		let quad = Rect::new(comp.quad[0], comp.quad[1], comp.quad[2], comp.quad[3]);
-		surf.touch(project_bounds(&m, &quad).unwrap_or(surf.bounds));
+		let bounds = project_bounds(&m, &quad).unwrap_or(surf.bounds);
+		surf.touch(bounds);
 		let idx = self.comps.len() as u32;
 		self.comps.push(comp);
-		surf.add_draw(pipe, tex, idx..idx + 1);
+		surf.add_draw(pipe, tex, idx..idx + 1, bounds);
 	}
 
 	/// Pushes `rect`/`radii` intersected with the current clip. A nested clip
@@ -2130,7 +2140,7 @@ impl Canvas {
 			let end = self.prims.len() as u32;
 			if let Some(bounds) = run.bounds {
 				surf.touch(bounds);
-				surf.add_draw(pipe, Tex::Dummy, start..end);
+				surf.add_draw(pipe, Tex::Dummy, start..end, bounds);
 			}
 			self.runs.insert(key, GlyphRun { prims: start..end, ..run });
 			return;
@@ -2214,7 +2224,7 @@ impl Canvas {
 		let end = self.prims.len() as u32;
 		if let Some(bounds) = bounds {
 			surf.touch(bounds);
-			surf.add_draw(pipe, Tex::Dummy, start..end);
+			surf.add_draw(pipe, Tex::Dummy, start..end, bounds);
 		}
 		surf.missing |= self.missing != missing;
 		// A glyph without room is retried next frame, not frozen out.
@@ -4280,7 +4290,7 @@ mod tests {
 	}
 
 	fn draws(tex: Tex) -> Vec<Draw> {
-		vec![Draw { pipe: Pipe::Prim, tex, range: 0..1 }]
+		vec![Draw { pipe: Pipe::Prim, tex, range: 0..1, bounds: Rect::new(0.0, 0.0, 4.0, 4.0) }]
 	}
 
 	/// `(clear, draw count)` of each pass `ops` holds into `target`.

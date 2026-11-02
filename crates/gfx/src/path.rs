@@ -897,6 +897,15 @@ impl Tiles {
 const CACHED_GRIDS: usize = 1024;
 /// Bytes of cached bins past which no new placement is cached.
 const CACHED_BYTES: usize = 8 << 20;
+/// Plans a placement stays cached unused while the cache is within
+/// [`KEEP_GRIDS`] and [`KEEP_BYTES`]: an animation cycling through a few transforms (a breathing pet)
+/// finds its bins again; past them only the last two plans' stay.
+const KEEP_PLANS: u64 = 256;
+/// Placements (and path extents) past which only the last two plans' stay.
+const KEEP_GRIDS: usize = 768;
+/// Bytes of cached bins past which only the last two plans' stay.
+const KEEP_BYTES: usize = 2 << 20;
+const _: () = assert!(KEEP_GRIDS < CACHED_GRIDS && KEEP_BYTES < CACHED_BYTES);
 /// Evicted grids kept for their allocations.
 const SPARE_GRIDS: usize = 32;
 /// Largest evicted grid kept for its allocations.
@@ -947,9 +956,9 @@ impl Grid {
 	}
 }
 
-/// Bins of the paths a canvas drew in its last two plans, by flattened edges
-/// (their allocation, kept alive with the entry), the linear part of the
-/// transform, the scale and where the grid lands relative to the
+/// Bins of the paths a canvas drew lately (see [`TileCache::begin`]), by
+/// flattened edges (their allocation, kept alive with the entry), the linear
+/// part of the transform, the scale and where the grid lands relative to the
 /// translation: its corner and its columns and rows (see `grid`), all a
 /// fresh [`Tiles::bin`] depends on, so reused bins are exactly the ones it
 /// would build. A path drawn again, moved by scrolling say, lands the same
@@ -958,8 +967,9 @@ impl Grid {
 /// power-of-two range), barring rounding ties, and the support rect clips no
 /// side differently; other draws prepare again. Each placement keeps bins of
 /// its own, so a path drawn at several places in one plan (an icon down a
-/// list) reuses every one of them in the next plan. Entries not drawn in the
-/// last two plans go; placements past [`CACHED_GRIDS`] or [`CACHED_BYTES`]
+/// list) reuses every one of them in the next plan. Entries unused for
+/// [`KEEP_PLANS`] plans go, or for two once the cache passes [`KEEP_GRIDS`] or
+/// [`KEEP_BYTES`]; placements past [`CACHED_GRIDS`] or [`CACHED_BYTES`]
 /// are binned into scratch, uncached.
 #[derive(Debug, Default)]
 pub struct TileCache {
@@ -1024,17 +1034,21 @@ struct Cached {
 
 impl TileCache {
 	/// Starts a plan: forgets the paths and placements not drawn in the
-	/// last two.
+	/// last [`KEEP_PLANS`] plans, or the last two once past the budget.
 	pub fn begin(&mut self) {
 		self.frame += 1;
 		let frame = self.frame;
-		for (_, cached) in self.cached.extract_if(|_, c| frame - c.used > 2) {
+		let within = self.cached.len() <= KEEP_GRIDS
+			&& self.extents.len() <= KEEP_GRIDS
+			&& self.bytes <= KEEP_BYTES;
+		let horizon = if within { KEEP_PLANS } else { 2 };
+		for (_, cached) in self.cached.extract_if(|_, c| frame - c.used > horizon) {
 			self.bytes -= cached.grid.bytes();
 			if self.spare.len() < SPARE_GRIDS && cached.grid.bytes() <= SPARE_BYTES {
 				self.spare.push(cached.grid);
 			}
 		}
-		self.extents.retain(|_, e| frame - e.used <= 2);
+		self.extents.retain(|_, e| frame - e.used <= horizon);
 	}
 
 	/// The target bounds and bins of `edges` under `transform`, as
@@ -1327,6 +1341,69 @@ mod tests {
 			assert_eq!(*grid, expected);
 		}
 		assert!(cache.tiles.edges.is_empty(), "neither placement is prepared again");
+	}
+
+	fn triangle(x: f32) -> PathBuilder {
+		let mut b = PathBuilder::new();
+		b.move_to(x, 0.3);
+		b.line_to(x + 12.4, 0.3);
+		b.line_to(x + 5.8, 13.9);
+		b.close();
+		b
+	}
+
+	#[test]
+	fn a_placement_unused_for_many_plans_is_kept_within_the_budget() {
+		let p = triangle(0.3).finish().unwrap();
+		let other = triangle(2.0).finish().unwrap();
+		let at = |x: f32, y: f32| Affine2::from_translation(Vec2::new(x, y));
+		let edges = p.edges(1.0, None);
+		let other_edges = other.edges(1.0, None);
+		let visible = Rect::new(0.0, 0.0, 1000.0, 1000.0);
+		let place = at(100.3, 40.7);
+		let mut cache = TileCache::default();
+		cache.begin();
+		assert!(cache.prepare(&edges, place, visible, 1.0).is_some());
+		for _ in 0..100 {
+			cache.begin();
+			assert!(
+				cache
+					.prepare(&other_edges, at(7.0, 9.0), visible, 1.0)
+					.is_some()
+			);
+		}
+		cache.begin();
+		cache.tiles.edges.clear();
+		let (bounds, grid) = cache.prepare(&edges, place, visible, 1.0).unwrap();
+		let fresh = Tiles::new(&edges, place, visible, 1.0).unwrap();
+		let mut expected = Grid::default();
+		fresh.store(&mut expected);
+		assert_eq!(bounds, fresh.bounds);
+		assert_eq!(*grid, expected);
+		assert!(cache.tiles.edges.is_empty(), "the placement is not prepared again");
+	}
+
+	#[test]
+	fn past_the_budget_only_the_last_two_plans_are_kept() {
+		let p = triangle(0.3).finish().unwrap();
+		let many = triangle(1.0).finish().unwrap();
+		let edges = p.edges(1.0, None);
+		let many_edges = many.edges(1.0, None);
+		let visible = Rect::new(0.0, 0.0, 1000.0, 1000.0);
+		let place = Affine2::from_translation(Vec2::new(100.3, 40.7));
+		let mut cache = TileCache::default();
+		cache.begin();
+		assert!(cache.prepare(&edges, place, visible, 1.0).is_some());
+		cache.begin();
+		for i in 0..=KEEP_GRIDS {
+			let turn = Affine2::from_angle_translation(i as f32 * 1e-3, Vec2::new(500.0, 500.0));
+			assert!(cache.prepare(&many_edges, turn, visible, 1.0).is_some());
+		}
+		cache.begin();
+		cache.begin();
+		cache.tiles.edges.clear();
+		assert!(cache.prepare(&edges, place, visible, 1.0).is_some());
+		assert!(!cache.tiles.edges.is_empty(), "prepared again");
 	}
 
 	#[test]

@@ -68,6 +68,7 @@ mod raster;
 mod renderer;
 mod scene;
 mod scope;
+mod slots;
 mod surface;
 mod svg;
 pub mod svg_path;
@@ -98,6 +99,7 @@ pub use scene::{
 	Paint, RadialGradient, Radii, Sampling, Scene, Shadow, Shape, ShapeSet, Stop, Tile,
 };
 pub use scope::ErrorScope;
+pub use slots::{SlotId, SlotValue};
 pub use stencil_geom::{Point, Rect, Size};
 pub use surface::{Presented, Surface};
 pub use svg::{Svg, SvgGradient};

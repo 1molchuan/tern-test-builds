@@ -431,11 +431,16 @@ impl Window {
 				"presentOther": Self::stats(self.frames.iter().filter(|f| !f.sample.web).map(|f| f.sample.gfx.present_ms).collect()),
 			},
 			"passes": of(|s| f64::from(s.gfx.passes)),
+			// Draw calls and backdrop results recomputed per frame.
+			"draws": of(|s| f64::from(s.gfx.draws)),
+			"backdrops": of(|s| f64::from(s.gfx.backdrops)),
 			"targetsCreated": self.frames.iter().map(|f| f.sample.gfx.created).sum::<u32>(),
-			// Frames that redrew the root canvas in full, side renders (and the
+			// Frames that redrew the root canvas in full, frames whose present was
+			// skipped because the screen already showed them, side renders (and the
 			// targets they created) since the previous frame, and fragment
 			// canvases replanned per frame.
 			"fullRedraws": self.frames.iter().filter(|f| f.sample.gfx.full_redraw).count(),
+			"unchangedPresents": self.frames.iter().filter(|f| f.sample.gfx.unchanged).count(),
 			"sideRenders": self.frames.iter().map(|f| u64::from(f.sample.gfx.side_renders)).sum::<u64>(),
 			"sideTargetsCreated": self.frames.iter().map(|f| u64::from(f.sample.gfx.side_created)).sum::<u64>(),
 			"canvases": of(|s| f64::from(s.gfx.canvases)),

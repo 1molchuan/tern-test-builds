@@ -592,7 +592,7 @@ impl Doc for Pet {
 			FrameRateTier::Interactive => true,
 			tier => {
 				let fps = f64::from(tier.range().preferred);
-				self.ui.wake_at(doc_now + 1000.0 / fps);
+				self.ui.wake_at(stencil_ui::anim::grid_after(doc_now, fps));
 				false
 			},
 		}

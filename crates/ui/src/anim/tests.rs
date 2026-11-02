@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use super::{
-	AnimControl, AnimKind, AnimPlayState, Direction, Fill, FramePolicy, KeyframeSpec, Timing,
+	AnimControl, AnimKind, AnimPlayState, Direction, Fill, FramePolicy, KeyframeSpec, Pace, Timing,
 	restyled, tick,
 };
 use crate::{
@@ -745,54 +745,110 @@ fn an_occluded_document_asks_no_frames_for_animation_steps() {
 	);
 }
 
-/// The default frame policy with [`FramePolicy::step_repaints`] set to `on`.
-fn saving_power(on: bool) -> FramePolicy {
-	FramePolicy { step_repaints: on, ..FramePolicy::default() }
+/// The default frame policy at `pace`.
+fn paced(pace: Pace) -> FramePolicy {
+	FramePolicy { pace, ..FramePolicy::default() }
 }
 
 #[test]
-fn saving_power_samples_endless_repaints_on_the_beat() {
+fn ambient_pace_samples_endless_repaints_at_30_hz() {
 	let sheet = "@keyframes pulse{from{opacity:1}to{opacity:.2}}
 		 .p{animation:pulse 1.2s ease-in-out infinite}";
 	let (mut doc, nodes) = doc_with(sheet, &["p"]);
-	doc.set_frame_policy(saving_power(true));
+	doc.set_frame_policy(paced(Pace::Ambient));
 	doc.update(0.0);
-	assert!(!doc.update(110.0), "between beats it holds: no frame per refresh");
-	assert_eq!(doc.wake, Some(150.0), "woken on the next beat");
+	assert!(!doc.update(110.0), "between ticks it holds: no frame per refresh");
+	assert_eq!(doc.wake, Some(4000.0 / 30.0), "woken on the next 30 Hz tick");
 	let held = computed_opacity(&doc, nodes[0]);
 	assert!(!doc.update(118.0));
-	assert_eq!(computed_opacity(&doc, nodes[0]), held, "8 ms later it shows the same beat");
-	doc.update(150.0);
-	assert_ne!(computed_opacity(&doc, nodes[0]), held, "the next beat moves it on");
+	assert_eq!(computed_opacity(&doc, nodes[0]), held, "8 ms later it shows the same tick");
+	doc.update(4000.0 / 30.0);
+	assert_ne!(computed_opacity(&doc, nodes[0]), held, "the next tick moves it on");
 
 	let (mut doc, nodes) = doc_with(sheet, &["p"]);
 	doc.update(0.0);
 	doc.update(110.0);
 	let before = computed_opacity(&doc, nodes[0]);
-	assert!(doc.update(118.0), "on power it changes every frame");
+	assert!(doc.update(118.0), "unpaced, it changes every frame");
 	assert_ne!(computed_opacity(&doc, nodes[0]), before);
 }
 
 #[test]
-fn saving_power_keeps_endless_motion_at_the_display_rate() {
+fn ambient_pace_samples_endless_motion_at_60_hz() {
 	let (mut doc, nodes) = doc_with(
 		"@keyframes spin{to{transform:rotate(1turn)}}.s{animation:spin 1s linear infinite}",
 		&["s"],
 	);
-	doc.set_frame_policy(saving_power(true));
+	doc.set_frame_policy(paced(Pace::Ambient));
 	let turn = |doc: &Document| doc.node(nodes[0]).style.computed.get(P::Transform).clone();
 	doc.update(0.0);
-	doc.update(110.0);
+	assert!(!doc.update(110.0), "between ticks it holds");
+	assert_eq!(doc.wake, Some(7000.0 / 60.0), "woken on the next 60 Hz tick");
 	let before = turn(&doc);
-	assert!(doc.update(118.0), "motion asks for every frame");
-	assert_ne!(turn(&doc), before);
+	assert!(!doc.update(115.0));
+	assert_eq!(turn(&doc), before, "the same tick");
+	doc.update(7000.0 / 60.0);
+	assert_ne!(turn(&doc), before, "the next tick turns it on");
 }
 
 #[test]
-fn saving_power_leaves_finite_transitions_smooth() {
+fn saving_power_halves_the_rates() {
+	let (mut doc, _) = doc_with(
+		"@keyframes pulse{from{opacity:1}to{opacity:.2}}.p{animation:pulse 1.2s linear infinite}",
+		&["p"],
+	);
+	doc.set_frame_policy(paced(Pace::Saving));
+	doc.update(0.0);
+	assert!(!doc.update(70.0));
+	assert_eq!(doc.wake, Some(2000.0 / 15.0), "repaints at 15 Hz");
+
+	let (mut doc, _) = doc_with(
+		"@keyframes spin{to{transform:rotate(1turn)}}.s{animation:spin 1s linear infinite}",
+		&["s"],
+	);
+	doc.set_frame_policy(paced(Pace::Saving));
+	doc.update(0.0);
+	assert!(!doc.update(70.0));
+	assert_eq!(doc.wake, Some(3000.0 / 30.0), "motion at 30 Hz");
+}
+
+#[test]
+fn what_an_endless_animation_changes_sets_its_pace() {
+	let rows: [(&str, &str, f64); 6] = [
+		("from{opacity:1}to{opacity:.2}", "opacity repaints", 4000.0 / 30.0),
+		(
+			"from{background-position:130% 0}to{background-position:-30% 0}",
+			"the tab glint repaints",
+			4000.0 / 30.0,
+		),
+		(
+			"from{background-size:100% 100%}to{background-size:200% 100%}",
+			"background size repaints",
+			4000.0 / 30.0,
+		),
+		("to{transform:rotate(1turn)}", "a transform moves", 7000.0 / 60.0),
+		("from{width:0}to{width:100px}", "a width lays out", 7000.0 / 60.0),
+		(
+			"from{opacity:1;transform:none}to{opacity:.2;transform:translateX(9px)}",
+			"one motion track makes it motion",
+			7000.0 / 60.0,
+		),
+	];
+	for (frames, what, expected) in rows {
+		let sheet = format!("@keyframes k{{{frames}}}.a{{animation:k 2.4s linear infinite}}");
+		let (mut doc, _) = doc_with(&sheet, &["a"]);
+		doc.set_frame_policy(paced(Pace::Ambient));
+		doc.update(0.0);
+		assert!(!doc.update(110.0), "{what}");
+		assert_eq!(doc.wake, Some(expected), "{what}");
+	}
+}
+
+#[test]
+fn paced_documents_leave_finite_transitions_smooth() {
 	let (mut doc, nodes) =
 		doc_with(".t{opacity:0;transition:opacity 1s ease-in-out}.t.on{opacity:1}", &["t"]);
-	doc.set_frame_policy(saving_power(true));
+	doc.set_frame_policy(paced(Pace::Saving));
 	doc.update(0.0);
 	doc.add_class(nodes[0], "on");
 	doc.update(10.0);
@@ -803,22 +859,22 @@ fn saving_power_leaves_finite_transitions_smooth() {
 }
 
 #[test]
-fn flipping_step_repaints_keeps_an_animations_phase() {
+fn changing_the_pace_keeps_an_animations_phase() {
 	let (mut doc, nodes) = doc_with(
 		"@keyframes fade{from{opacity:0}to{opacity:1}}.f{animation:fade 1s linear infinite}",
 		&["f"],
 	);
-	doc.set_frame_policy(saving_power(true));
+	doc.set_frame_policy(paced(Pace::Ambient));
 	doc.update(0.0);
 	doc.update(230.0);
 	assert_close(computed_opacity(&doc, nodes[0]), 0.2);
-	doc.set_frame_policy(saving_power(false));
-	assert!(doc.update(240.0), "back on power, it runs every frame at once");
+	doc.set_frame_policy(paced(Pace::Full));
+	assert!(doc.update(240.0), "unpaced, every frame at once");
 	assert_close(computed_opacity(&doc, nodes[0]), 0.24);
-	doc.set_frame_policy(saving_power(true));
-	assert!(!doc.update(260.0));
-	assert_close(computed_opacity(&doc, nodes[0]), 0.25);
-	assert_eq!(doc.wake, Some(300.0));
+	doc.set_frame_policy(paced(Pace::Ambient));
+	assert!(!doc.update(270.0));
+	assert_close(computed_opacity(&doc, nodes[0]), 0.2667);
+	assert_eq!(doc.wake, Some(9000.0 / 30.0));
 }
 
 /// A document with `sheet` and one `div.<class>` per class, appended to the

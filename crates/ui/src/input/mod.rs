@@ -118,7 +118,7 @@ mod wheel_smooth;
 use std::{collections::VecDeque, rc::Rc};
 
 pub(crate) use assist::perform as perform_action;
-pub use caret::CaretAnimation;
+pub use caret::{CARET_BLINK_TIMEOUT_MS, CaretAnimation};
 pub(crate) use caret::{caret_due, caret_fading, caret_opacity};
 pub use drag::{DragImage, DragOut};
 pub use edit::{AccessibleText, BeforeInput, EditContext, MAX_ACCESSIBLE_TEXT};
@@ -132,8 +132,8 @@ pub use shortcut::{KeyPress, Shortcut, ShortcutError};
 use smallvec::SmallVec;
 pub use stencil_input::{
 	Blob, Code, Cursor, DragData, DragKinds, DragOps, DropOp, EditCommand, EventKind, Held, Key,
-	Keymap, Modifiers, PencilAction, PencilGesture, Pointer, PointerButton, PointerType, ScrollPhase,
-	SwipeDirection,
+	Keymap, Modifiers, PencilAction, PencilGesture, Pointer, PointerButton, PointerType,
+	ScrollPhase, SwipeDirection,
 };
 pub use tooltip::Tooltip;
 
@@ -1788,6 +1788,12 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 		InputEvent::WindowFocus(focused) => {
 			let doc: &mut Document = app.ui();
 			doc.input.window_blurred = !focused;
+			// Coming back, the caret blinks again from now (it may have gone
+			// idle).
+			if focused && let Some(node) = focus::focused_field(doc) {
+				let now = doc.now;
+				doc.node_mut(node).input.field_mut().caret_epoch = now;
+			}
 			focus::update_visible(doc);
 			if let Some(node) = doc.focused() {
 				doc.mark_paint(node);

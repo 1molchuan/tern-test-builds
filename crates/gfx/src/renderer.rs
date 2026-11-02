@@ -140,9 +140,12 @@ pub enum Pipe {
 /// An instanced draw: `range` indexes `prims` or `comps` depending on `pipe`.
 #[derive(Clone, Debug)]
 pub struct Draw {
-	pub pipe:  Pipe,
-	pub tex:   Tex,
-	pub range: Range<u32>,
+	pub pipe:   Pipe,
+	pub tex:    Tex,
+	pub range:  Range<u32>,
+	/// Where its instances can write pixels, in the logical px of the surface
+	/// it draws into: [`Canvas::encode`] skips it for damage rects it misses.
+	pub bounds: crate::Rect,
 }
 
 /// A GPU operation in execution order.
@@ -416,6 +419,8 @@ pub struct Shared {
 	/// 1x1 transparent placeholder target.
 	pub(crate) dummy:           Target,
 	pub(crate) images:          FxHashMap<u64, ImageEntry>,
+	/// Values of the layers' animated slots ([`Renderer::set_slot`]).
+	pub(crate) slots:           crate::slots::Slots,
 	free_images:                FreeImages,
 	retired_images:             Arc<Mutex<Vec<ImageId>>>,
 	image_leases:               FxHashMap<u64, Weak<ImageRetirement>>,
@@ -458,10 +463,37 @@ pub struct Scratch {
 	pub(crate) canvas: Canvas,
 }
 
-/// A window frame drawn into the root canvas, short of its last pass: the
-/// copy into a drawable ([`Renderer::present`]).
+/// A window frame's recorded passes, not yet submitted: the fragment canvases'
+/// work and the open encoder holding the root canvas's `passes`.
+#[derive(Debug)]
+struct Work {
+	rendered: Rendered,
+	encoder:  wgpu::CommandEncoder,
+	passes:   u32,
+}
+
+/// What a presented window frame put on screen: the root canvas's
+/// [`Renderer::frame_version`] at that size, place, format and clear color, on
+/// a surface composited with `alpha`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Screen {
+	version:    u64,
+	size:       [u32; 2],
+	origin:     Option<[u32; 2]>,
+	format:     wgpu::TextureFormat,
+	alpha:      wgpu::CompositeAlphaMode,
+	background: wgpu::Color,
+}
+
+/// A window frame drawn into the root canvas, short of its last pass, the
+/// copy into a drawable ([`Renderer::present`]), and of its submission.
 #[derive(Debug)]
 struct Drawn {
+	/// Its passes until submitted with the copy ([`Renderer::copy_frame`]) or
+	/// ahead of it ([`Renderer::submit_drawn`]).
+	work:       Option<Work>,
+	/// [`Renderer::frame_version`] once drawn.
+	version:    u64,
 	/// Format of the drawable it copies into.
 	format:     wgpu::TextureFormat,
 	/// The document canvas, device px.
@@ -483,26 +515,32 @@ struct Drawn {
 pub struct Renderer {
 	/// Shared with planning threads only while a frame's fragment canvases
 	/// plan; the caller's thread has it to itself otherwise (`shared_mut`).
-	pub(crate) sh:        SharedRef,
+	pub(crate) sh:            SharedRef,
 	/// The window's canvas ([`Self::draw`], [`Self::render_offscreen`]).
-	pub(crate) root:      Canvas,
+	pub(crate) root:          Canvas,
 	/// Canvases of [`Self::render_to_texture`] and [`Self::render_to_image`].
-	pub(crate) scratch:   Vec<Scratch>,
+	pub(crate) scratch:       Vec<Scratch>,
 	/// Canvases of the fragments frames draw.
-	pub(crate) fragments: Fragments,
+	pub(crate) fragments:     Fragments,
 	/// GPU frame timer ([`Renderer::set_gpu_timing`]).
-	gpu_timer:            Option<crate::timing::GpuTimer>,
+	gpu_timer:                Option<crate::timing::GpuTimer>,
 	/// Target of [`Renderer::render_offscreen`].
-	offscreen:            Option<wgpu::Texture>,
+	offscreen:                Option<wgpu::Texture>,
 	/// The window frame [`Self::draw`] drew and [`Self::present`] has yet to
 	/// copy into a drawable.
-	drawn:                Option<Drawn>,
+	drawn:                    Option<Drawn>,
+	/// Bumped by every window frame whose root canvas encoded anything: what the
+	/// window shows changed, or may have.
+	pub(crate) frame_version: u64,
+	/// What the drawable last presented shows, while nothing may have left the
+	/// screen behind it ([`Self::forget_screen`]).
+	screen:                   Option<Screen>,
 	/// Side renders since the last window frame.
-	side_renders:         u32,
+	side_renders:             u32,
 	/// Render targets those side renders created.
-	side_created:         u32,
+	side_created:             u32,
 	/// Phases and counters of the last render (window frame or side render).
-	timings:              crate::FrameTimings,
+	timings:                  crate::FrameTimings,
 }
 
 /// The shared state, for writing: no planning thread holds it between the
@@ -1525,6 +1563,7 @@ impl Renderer {
 			atlas,
 			dummy,
 			images: FxHashMap::default(),
+			slots: crate::slots::Slots::default(),
 			free_images: FreeImages::default(),
 			retired_images: Arc::new(Mutex::new(Vec::new())),
 			image_leases: FxHashMap::default(),
@@ -1551,6 +1590,8 @@ impl Renderer {
 			gpu_timer: None,
 			offscreen: None,
 			drawn: None,
+			frame_version: 0,
+			screen: None,
 			side_renders: 0,
 			side_created: 0,
 			timings: crate::FrameTimings::default(),
@@ -1676,6 +1717,9 @@ impl Renderer {
 	/// freed by [`Self::remove_image`] with the same size and format lends
 	/// its texture, so replacing a raster only writes texels.
 	pub fn upload_image(&mut self, gpu: &Gpu, image: &ImageData) -> ImageId {
+		// Writes and side renders follow the drawn frame's passes, as they would
+		// once submitted.
+		self.submit_drawn(gpu);
 		shared_mut(&mut self.sh).upload_image(gpu, image)
 	}
 
@@ -1699,7 +1743,22 @@ impl Renderer {
 		pixels: &[u8],
 		stride: usize,
 	) {
+		// Writes and side renders follow the drawn frame's passes, as they would
+		// once submitted.
+		self.submit_drawn(gpu);
 		shared_mut(&mut self.sh).update_image(gpu, id, region, pixels, stride);
+	}
+
+	/// Sets the values slot `id` gives the layers naming it (`Layer::slot`): the
+	/// next frame composites them with these, replanning only the canvases
+	/// that hold such a layer.
+	pub fn set_slot(&mut self, id: crate::SlotId, value: crate::SlotValue) {
+		shared_mut(&mut self.sh).slots.set(id, value);
+	}
+
+	/// Forgets slot `id`: its layers composite with their own values again.
+	pub fn remove_slot(&mut self, id: crate::SlotId) {
+		shared_mut(&mut self.sh).slots.remove(id);
 	}
 
 	/// Whether the last frame left glyphs out for want of atlas room. The next
@@ -1802,13 +1861,14 @@ impl Renderer {
 	}
 
 	/// Draws `scene` at `scale` device px per logical px for `surface`:
-	/// plans, encodes and submits every pass of the window frame but its
-	/// last, the copy into a drawable that [`Self::present`] makes. Needs no
-	/// drawable, so a host whose surface holds them all draws at the
-	/// refresh and presents once one comes back, the wait costing the frame
-	/// none of its time. A frame drawn before and never presented is
-	/// dropped. False when the surface has nothing to draw for (unconfigured
-	/// or empty).
+	/// plans and encodes every pass of the window frame; [`Self::present`]
+	/// submits them with its last, the copy into a drawable, in one command
+	/// buffer ([`Self::submit_drawn`] submits them ahead for a frame that waits
+	/// for a drawable). Needs no drawable, so a host whose surface holds them
+	/// all draws at the refresh and presents once one comes back, the wait
+	/// costing the frame none of its time. A frame drawn before and never
+	/// presented is submitted without its copy and dropped. False when the
+	/// surface has nothing to draw for (unconfigured or empty).
 	pub fn draw(
 		&mut self,
 		gpu: &Gpu,
@@ -1818,7 +1878,7 @@ impl Renderer {
 		scale: f32,
 		clear: Rgba,
 	) -> bool {
-		self.drop_drawn();
+		self.drop_drawn(gpu);
 		let [left, top, width, height] = surface.content_rect();
 		if !surface.configured || width == 0 || height == 0 {
 			return false;
@@ -1844,6 +1904,11 @@ impl Renderer {
 	/// [`Error::SurfaceTexture`] when acquiring failed validation; the frame
 	/// is dropped.
 	///
+	/// A frame that changed no pixel of the window's canvas since the frame last
+	/// shown, at the same size, place, format, alpha mode and clear color, needs
+	/// no drawable: it is [`Presented::Shown`] without acquiring, copying or
+	/// presenting, unless [`Self::forget_screen`] came since.
+	///
 	/// Skips the frame, also dropping it, as [`Presented::Hidden`] while the
 	/// surface has nothing to show it in (unconfigured, empty or occluded)
 	/// and as [`Presented::Late`] when no drawable came in time, nothing was
@@ -1851,7 +1916,7 @@ impl Renderer {
 	/// since the draw.
 	pub fn present(&mut self, gpu: &Gpu, surface: &mut Surface) -> Result<Presented, Error> {
 		let [left, top, width, height] = surface.content_rect();
-		let Some(drawn) = self.drawn.take() else {
+		let Some(mut drawn) = self.drawn.take() else {
 			return Ok(if !surface.configured || width == 0 || height == 0 {
 				Presented::Hidden
 			} else {
@@ -1863,9 +1928,31 @@ impl Renderer {
 			|| drawn.origin != origin
 			|| drawn.format != surface.config.format
 		{
+			self.submit_work(gpu, &mut drawn);
 			self.end_window_frame();
 			return Ok(Presented::Late);
 		}
+		let screen = Screen {
+			version: drawn.version,
+			size: drawn.size,
+			origin,
+			format: drawn.format,
+			alpha: surface.config.alpha_mode,
+			background: drawn.background,
+		};
+		if self.screen == Some(screen) {
+			// The drawable on screen already shows this frame; what the fragment
+			// canvases drew off screen still goes to the GPU.
+			self.submit_work(gpu, &mut drawn);
+			let t = &mut self.root.timings;
+			t.acquire_ms = 0.0;
+			t.present_ms = 0.0;
+			t.unchanged = true;
+			self.end_window_frame();
+			return Ok(Presented::Shown);
+		}
+		// Until this present shows, the screen may hold anything.
+		self.screen = None;
 		let start = web_time::Instant::now();
 		let span = tracing::trace_span!("acquire").entered();
 		let acquired = surface.acquire(gpu);
@@ -1874,10 +1961,12 @@ impl Renderer {
 		let frame = match acquired {
 			Ok(Acquired::Texture(frame)) => frame,
 			Ok(Acquired::Skip(skip)) => {
+				self.submit_work(gpu, &mut drawn);
 				self.end_window_frame();
 				return Ok(skip);
 			},
 			Err(err) => {
+				self.submit_work(gpu, &mut drawn);
 				self.end_window_frame();
 				return Err(err);
 			},
@@ -1885,20 +1974,48 @@ impl Renderer {
 		let view = frame
 			.texture
 			.create_view(&wgpu::TextureViewDescriptor::default());
-		self.copy_frame(gpu, &view, &drawn);
+		self.copy_frame(gpu, &view, drawn);
 		let start = web_time::Instant::now();
 		let span = tracing::trace_span!("present").entered();
 		gpu.queue.present(frame);
 		drop(span);
+		self.screen = Some(screen);
 		self.root.timings.present_ms = ms_since(start);
 		self.end_window_frame();
 		Ok(Presented::Shown)
 	}
 
+	/// Makes the next [`Self::present`] show its frame even when it changed
+	/// nothing: the screen may not show the last frame presented (the window was
+	/// hidden, exposed or resized), or the present must go out with the frame
+	/// (native view geometry in its transaction).
+	pub fn forget_screen(&mut self) {
+		self.screen = None;
+	}
+
+	/// Submits the passes `drawn` still holds, without a copy into a drawable.
+	fn submit_work(&mut self, gpu: &Gpu, drawn: &mut Drawn) {
+		if let Some(Work { rendered, encoder, passes }) = drawn.work.take() {
+			self.fragments.submit(&gpu.queue, rendered, encoder, passes);
+		}
+	}
+
+	/// Submits the passes of the frame [`Self::draw`] drew now, for a frame that
+	/// waits for a drawable: the GPU renders it meanwhile, and its copy goes in
+	/// a command buffer of its own at [`Self::present`].
+	pub fn submit_drawn(&mut self, gpu: &Gpu) {
+		if let Some(mut drawn) = self.drawn.take() {
+			self.submit_work(gpu, &mut drawn);
+			self.drawn = Some(drawn);
+		}
+	}
+
 	/// Ends the window frame [`Self::draw`] drew, if any, without presenting
-	/// it: its canvases go back as after a present.
-	fn drop_drawn(&mut self) {
-		if self.drawn.take().is_some() {
+	/// it: its passes are submitted without the copy and its canvases go back
+	/// as after a present.
+	fn drop_drawn(&mut self, gpu: &Gpu) {
+		if let Some(mut drawn) = self.drawn.take() {
+			self.submit_work(gpu, &mut drawn);
 			self.end_window_frame();
 		}
 	}
@@ -1948,11 +2065,11 @@ impl Renderer {
 		else {
 			return;
 		};
-		self.drop_drawn();
+		self.drop_drawn(gpu);
 		self.root.timings.acquire_ms = 0.0;
 		self.draw_frame(gpu, format, [w, h], None, scene, glyphs, scale, clear);
 		if let Some(drawn) = self.drawn.take() {
-			self.copy_frame(gpu, &view, &drawn);
+			self.copy_frame(gpu, &view, drawn);
 		}
 		self.root.timings.present_ms = 0.0;
 		self.end_window_frame();
@@ -1987,8 +2104,8 @@ impl Renderer {
 	}
 
 	/// Plans, encodes and submits a `size` document canvas for a drawable in
-	/// `format`: fragment passes, then root passes. Its last pass, the copy
-	/// into the drawable ([`Self::copy_frame`]), waits in [`Self::drawn`].
+	/// `format`: fragment passes, then root passes. Its passes and the copy
+	/// into the drawable ([`Self::copy_frame`]) wait in [`Self::drawn`].
 	#[expect(clippy::too_many_arguments, reason = "one frame's full inputs")]
 	fn draw_frame(
 		&mut self,
@@ -2036,39 +2153,51 @@ impl Renderer {
 			.as_ref()
 			.filter(|_| !rendered.stamped)
 			.map(Stamp::writes);
+		if !self.root.encodes_nothing() {
+			self.frame_version += 1;
+		}
 		let env = Env { sh: &self.sh, frags: &views };
-		// The copy is the frame's own last pass.
-		let own = self.root.encode(env, &mut encoder, &mut writes) + 1;
-		let passes = rendered.passes + own;
+		let own = self.root.encode(env, &mut encoder, &mut writes);
+		let passes = rendered.passes + own.passes;
+		let draws = rendered.draws + own.draws;
 		let background = if origin.is_some() {
 			let [r, g, b, a] = clear.premultiply().0.map(f64::from);
 			wgpu::Color { r, g, b, a }
 		} else {
 			wgpu::Color::BLACK
 		};
+		let unstamped = writes.is_some();
 		self.drawn = Some(Drawn {
+			work: Some(Work { rendered, encoder, passes: own.passes }),
+			version: self.frame_version,
 			format,
 			size: [w, h],
 			origin,
 			params: blit_params,
 			background,
-			unstamped: writes.is_some(),
+			unstamped,
 		});
-		self.fragments.submit(&gpu.queue, rendered, encoder, own);
 		self.root.timings.passes = passes;
+		self.root.timings.draws = draws;
+		self.root.timings.unchanged = false;
 		drop(span);
 		self.root.timings.encode_ms = ms(start);
 	}
 
 	/// The last pass of the window frame `drawn`: copies the root canvas 1:1
 	/// into `view` (at its origin when the surface also holds system
-	/// decorations), ends the frame's GPU timing and submits.
-	fn copy_frame(&mut self, gpu: &Gpu, view: &wgpu::TextureView, drawn: &Drawn) {
+	/// decorations), ends the frame's GPU timing and submits, in the frame's
+	/// command buffer while its passes still wait, else in one of its own.
+	fn copy_frame(&mut self, gpu: &Gpu, view: &wgpu::TextureView, drawn: Drawn) {
 		let start = web_time::Instant::now();
 		let span = tracing::trace_span!("copy").entered();
-		let mut encoder = gpu
-			.device
-			.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("stencil copy") });
+		let (mut encoder, work) = match drawn.work {
+			Some(Work { rendered, encoder, passes }) => (encoder, Some((rendered, passes))),
+			None => {
+				let desc = wgpu::CommandEncoderDescriptor { label: Some("stencil copy") };
+				(gpu.device.create_command_encoder(&desc), None)
+			},
+		};
 		{
 			let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
 				label: Some("stencil present"),
@@ -2106,7 +2235,18 @@ impl Renderer {
 		if let Some(timer) = &self.gpu_timer {
 			timer.resolve(&mut encoder);
 		}
-		gpu.queue.submit([encoder.finish()]);
+		match work {
+			// The frame's passes and its copy: one command buffer.
+			Some((rendered, passes)) => {
+				self
+					.fragments
+					.submit(&gpu.queue, rendered, encoder, passes + 1);
+			},
+			None => {
+				gpu.queue.submit([encoder.finish()]);
+			},
+		}
+		self.root.timings.passes += 1;
 		if let Some(timer) = &mut self.gpu_timer {
 			timer.submitted(gpu);
 		}
@@ -2179,6 +2319,9 @@ impl Renderer {
 		clear: Rgba,
 		label: &str,
 	) -> (wgpu::CommandEncoder, usize, Rendered) {
+		// Writes and side renders follow the drawn frame's passes, as they would
+		// once submitted.
+		self.submit_drawn(gpu);
 		let i = self.scratch_for(&gpu.device, px);
 		let (mut rendered, views) =
 			plan_into(&mut self.sh, &mut self.fragments, &mut self.scratch[i].canvas, gpu, Frame {
@@ -2193,7 +2336,9 @@ impl Renderer {
 		let canvas = &mut self.scratch[i].canvas;
 		rendered.upload(canvas, &self.sh, &gpu.device, &mut encoder);
 		let env = Env { sh: &self.sh, frags: &views };
-		canvas.timings.passes = rendered.passes + canvas.encode(env, &mut encoder, &mut None);
+		let own = canvas.encode(env, &mut encoder, &mut None);
+		canvas.timings.passes = rendered.passes + own.passes;
+		canvas.timings.draws = rendered.draws + own.draws;
 		(encoder, i, rendered)
 	}
 

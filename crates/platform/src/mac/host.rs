@@ -170,6 +170,15 @@ impl Host {
 		self.view.request_frame_after(seconds);
 	}
 
+	/// Caps the display link at `hz` frames a second while the app's frames
+	/// need no more (paced ambient animation), letting a variable-refresh
+	/// display (ProMotion) refresh slower; `None` (the default) is the
+	/// display's full rate. Requested frames come at the link's next tick at
+	/// that rate. No effect on macOS 13, whose clock is a timer.
+	pub fn set_frame_rate(&mut self, hz: Option<f64>) {
+		self.view.set_frame_rate(hz);
+	}
+
 	/// A handle other threads use to wake the app on the main thread
 	/// ([`App::wake`](crate::App::wake)).
 	pub fn proxy(&self) -> Proxy {

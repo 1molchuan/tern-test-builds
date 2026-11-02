@@ -382,9 +382,9 @@ mark.sf-mark {
 .sf-t-hide {
 	display: none;
 }
-/* Endless indicators run on continuous eases. The engine paces them: motion (spinners, sweeps,
-   shimmers) always at the display rate, repaint-only ones (pulses: opacity, color, shadow) sampled
-   on the 50 ms beat while the machine saves power (stencil_ui::anim::FramePolicy::step_repaints). */
+/* Endless indicators run on continuous eases. The engine paces them (stencil_ui::anim::Pace):
+   motion (spinners) at 60 Hz, repaint-only ones (pulses, shimmers: opacity, color, shadow,
+   background) at 30 Hz, half that while the machine saves power. */
 .sf-fx-pulse {
 	animation: sf-pulse 1.6s var(--ease) infinite;
 }

@@ -25,7 +25,9 @@ use crate::{Error, Gpu, RenderOptions};
 /// was asked to present.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Presented {
-	/// It is on its way to the screen.
+	/// It is on its way to the screen, or already there: a window frame that
+	/// changed nothing since the last one shown presents nothing
+	/// ([`Renderer::present`](crate::Renderer::present)).
 	Shown,
 	/// Skipped: the surface is unconfigured (zero size) or occluded. A
 	/// resize or the window showing again brings the next frame.

@@ -9,7 +9,10 @@ use tiny_skia::Transform;
 use crate::{
 	render::{
 		path::{about, rotate_about, translate},
-		rhythm::{KNEAD_PERIOD, blinking, breathe_phase, ear_angles, idle_tail_angle, phase},
+		rhythm::{
+			BREATHE_STEPS, KNEAD_PERIOD, KNEAD_STEPS, TAIL_STEPS, blinking, breathe_phase, ear_angles,
+			idle_tail_angle, phase, snap,
+		},
 		scene::{MotionClasses, SceneNode},
 		stretch::{SEGMENT_COUNT, StretchMorph, segment_dx},
 	},
@@ -91,8 +94,11 @@ pub(crate) fn dynamic_transform(
 	if let Some(id) = id {
 		if state.pose == PetPose::Idle
 			&& state.knead_phase > 0.0
-			&& let Some(knead) = knead_transform(id, time, state.knead_phase)
-		{
+			&& let Some(knead) = knead_transform(
+				id,
+				snap(phase(time, KNEAD_PERIOD), KNEAD_STEPS) * KNEAD_PERIOD,
+				snap(state.knead_phase, KNEAD_STEPS),
+			) {
 			t = t.post_concat(knead);
 		}
 		if state.pose == PetPose::JumpIng
@@ -113,7 +119,7 @@ pub(crate) fn dynamic_transform(
 		}
 	}
 	if node.motion.contains(MotionClasses::BREATHE) && !state.hunting && !state.hunting_return {
-		let p = breathe_phase(time);
+		let p = snap(breathe_phase(time), BREATHE_STEPS);
 		t = t.post_concat(about(16.0, 22.0, 1.0 + 0.015 * p, 1.0 - 0.015 * p, 0.4 * p));
 	}
 	if node.motion.contains(MotionClasses::TAIL_SWAY) {
@@ -126,7 +132,7 @@ pub(crate) fn dynamic_transform(
 			state.flourish,
 			state.flourish_phase,
 		);
-		t = t.post_concat(rotate_about(angle, 24.0, 31.0));
+		t = t.post_concat(rotate_about(snap(angle, TAIL_STEPS), 24.0, 31.0));
 	}
 	if node.motion.contains(MotionClasses::WHISKERS_FLEX) {
 		if state.purring {

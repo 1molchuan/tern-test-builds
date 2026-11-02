@@ -36,7 +36,10 @@ use objc2_foundation::{
 	NSNotificationCenter, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRangePointer, NSRect,
 	NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer, NSUInteger,
 };
-use objc2_quartz_core::{CACurrentMediaTime, CADisplayLink, CALayer, CAMetalLayer};
+use objc2_quartz_core::{
+	CACurrentMediaTime, CADisplayLink, CAFrameRateRange, CAFrameRateRangeDefault, CALayer,
+	CAMetalLayer,
+};
 
 use super::{
 	a11y::Accessibility,
@@ -157,6 +160,27 @@ enum Clock {
 }
 
 impl Clock {
+	/// Caps the link's ticks at `hz` a second (`None`: the display's own
+	/// rate), so a variable-refresh display can refresh slower while the
+	/// app's frames need no more. The timer (macOS 13) keeps its interval.
+	fn set_rate(&self, hz: Option<f64>) {
+		let Self::Link(link) = self else {
+			return;
+		};
+		let range = match hz {
+			Some(hz) => {
+				#[expect(clippy::cast_possible_truncation, reason = "a frame rate")]
+				let hz = hz as f32;
+				// A zero minimum under a nonzero maximum throws: pin all three.
+				CAFrameRateRange::new(hz, hz, hz)
+			},
+			// SAFETY: an immutable QuartzCore constant.
+			None => unsafe { CAFrameRateRangeDefault },
+		};
+		link.setPreferredFrameRateRange(range);
+		tracing::debug!(?hz, "display link rate");
+	}
+
 	/// Stops or resumes the ticks. A resumed timer ticks when its paused
 	/// tick was due (at once when that has passed), then every interval.
 	fn set_paused(&self, paused: bool) {
@@ -1342,6 +1366,13 @@ impl StencilView {
 		&self.ivars().accessibility
 	}
 
+	/// Caps the vsync clock at `hz` frames a second (`None`: uncapped).
+	pub(crate) fn set_frame_rate(&self, hz: Option<f64>) {
+		if let Some(clock) = self.ivars().clock.borrow().as_ref() {
+			clock.set_rate(hz);
+		}
+	}
+
 	/// Requests a display-link frame.
 	pub(crate) fn request_frame(&self) {
 		self.ivars().frame_requested.set(true);
@@ -1827,8 +1858,9 @@ impl StencilView {
 			let link =
 				unsafe { self.displayLinkWithTarget_selector(target, sel!(stencilDisplayTick:)) };
 			link.setPaused(true);
-			// No preferred range: the link runs at the display's own rate. A
-			// 120 Hz ceiling (ProMotion's) asks a 144 or 165 Hz display for a
+			// No preferred range at first: the link runs at the display's own
+			// rate until the app caps it ([`Clock::set_rate`]). A fixed 120 Hz
+			// ceiling (ProMotion's) would ask a 144 or 165 Hz display for a
 			// rate its refreshes do not divide into.
 			// SAFETY: scheduling on the main run loop from the main thread;
 			// the mode is an immutable Foundation constant.

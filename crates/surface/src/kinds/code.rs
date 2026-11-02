@@ -69,11 +69,13 @@
 //! it opens that instead, and inside an open one the preview gives way
 //! ([`Cx::opened`]).
 //!
-//! Highlighting runs on kit's background [`Job`] over the whole text (so
-//! multi-line constructs color right) and lands per line: every line keeps
-//! its highlighted spans, so rows mounted later, rows re-shown after
-//! scrolling, and unchanged lines of a streaming text paint at once without
-//! waiting for the next job.
+//! Highlighting runs on kit's background [`Job`] over the text from its
+//! first line (so multi-line constructs color right): the first
+//! [`FIRST_LINES`] at once, the rest once the rows come near them (a long
+//! block behind a preview highlights only what it can show). It lands per line:
+//! every line keeps its highlighted spans, so rows mounted later, rows re-shown
+//! after scrolling, and unchanged lines of a streaming text paint at once
+//! without waiting for the next job.
 //!
 //! A row draws at most [`LINE_BYTES`] of its line ([`drawn`]); a longer
 //! line ends in `span.sf-elided` counting the characters left out, and is
@@ -142,6 +144,11 @@ pub const LINE_BYTES: usize = 4_096;
 pub fn drawn(line: &str) -> &str {
 	&line[..line.floor_char_boundary(LINE_BYTES)]
 }
+
+/// Lines a code block highlights before its rows reach further: a preview or
+/// the first screens; the rest is highlighted once the rows come within half of
+/// it.
+const FIRST_LINES: usize = 512;
 
 /// Lines of spans the [`Memo`] keeps.
 const MEMO_LINES: usize = 128 * 1024;
@@ -246,13 +253,17 @@ static GENERATION: AtomicU64 = AtomicU64::new(1);
 /// stream 0; a diff its old and new side), pulled by [`poll`].
 pub struct Hl {
 	/// The job.
-	job:   Job,
+	job:     Job,
 	/// Its generation.
-	epoch: u64,
+	epoch:   u64,
 	/// Per stream, the next line whose spans have not landed.
-	next:  [usize; 2],
+	next:    [usize; 2],
 	/// Per stream, the lines pushed.
-	total: [usize; 2],
+	total:   [usize; 2],
+	/// [`Self::source`]'s shared text and the rows not pushed yet.
+	rest:    Option<(Arc<str>, Arc<[Range<usize>]>)>,
+	/// Whether a [`poll`] drives it.
+	polling: bool,
 }
 
 impl Hl {
@@ -270,15 +281,45 @@ impl Hl {
 				job.push(stream, Arc::from(run));
 			}
 		}
-		Self { job, epoch: GENERATION.fetch_add(1, Ordering::Relaxed), next: [0; 2], total }
+		Self {
+			job,
+			epoch: GENERATION.fetch_add(1, Ordering::Relaxed),
+			next: [0; 2],
+			total,
+			rest: None,
+			polling: true,
+		}
 	}
 
-	/// Highlights shared source ranges without per-line UI-thread source copies.
+	/// Starts highlighting shared source rows, the first [`FIRST_LINES`] of
+	/// them; the rest waits for [`Self::reach`].
 	pub fn source(grammar: Grammar, source: Arc<str>, rows: Arc<[Range<usize>]>) -> Self {
-		let total = [rows.len(), 0];
 		let job = Job::start(grammar, Wake::Noop);
-		job.push_source(0, source, rows);
-		Self { job, epoch: GENERATION.fetch_add(1, Ordering::Relaxed), next: [0; 2], total }
+		let first = rows.len().min(FIRST_LINES);
+		let rest = if first == rows.len() {
+			job.push_source(0, source, rows);
+			None
+		} else {
+			job.push_source(0, Arc::clone(&source), Arc::from(&rows[..first]));
+			Some((source, rows))
+		};
+		let epoch = GENERATION.fetch_add(1, Ordering::Relaxed);
+		Self { job, epoch, next: [0; 2], total: [first, 0], rest, polling: true }
+	}
+
+	/// Pushes the rows not yet pushed once line `line` comes within half of
+	/// [`FIRST_LINES`] of them; the generation to [`poll`] when that restarts
+	/// the polling.
+	fn reach(&mut self, line: usize) -> Option<u64> {
+		if line + FIRST_LINES / 2 < self.total[0] {
+			return None;
+		}
+		let (source, rows) = self.rest.take()?;
+		self
+			.job
+			.push_source(0, source, Arc::from(&rows[self.total[0]..]));
+		self.total[0] = rows.len();
+		(!std::mem::replace(&mut self.polling, true)).then_some(self.epoch)
 	}
 
 	/// The generation [`poll`] is started with.
@@ -347,9 +388,18 @@ fn step<A: 'static, S: Lit>(ui: &mut Ui<A>, s: &mut S, epoch: u64) -> bool {
 	if any {
 		s.settle(ui);
 	}
-	if done || !pending {
+	let Some(hl) = s.hl().as_mut() else {
+		return false;
+	};
+	if !pending && !done || done && hl.rest.is_none() {
 		// Finished (or no grammar): release the thread.
 		*s.hl() = None;
+		return false;
+	}
+	if done {
+		// Caught up with what was pushed: the job idles until the rows reach
+		// further.
+		hl.polling = false;
 		return false;
 	}
 	true
@@ -792,6 +842,16 @@ impl Lit for CodeState {
 }
 
 impl CodeState {
+	/// The line after the last one `window`'s rows draw (a closed fold's head
+	/// draws its first line).
+	fn reach_of(&self, window: &Range<usize>) -> usize {
+		match window.end.checked_sub(1).and_then(|i| self.items.get(i)) {
+			Some(Item::Line(i) | Item::Gap(i)) => i + 1,
+			Some(Item::Head(f)) => self.folds.get(*f).map_or(0, |f| f.lines.start + 1),
+			None => 0,
+		}
+	}
+
 	/// The gutter of line `i`.
 	fn gutter(&self, i: usize) -> Gutter {
 		let num = self.numbers.then(|| self.numbering.num(i));
@@ -1688,6 +1748,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		changed || restructured || rewrapped,
 	);
 	let window = s.window_wanted(ui, dom.lines);
+	let reach = s.reach_of(&window);
+	if let Some(epoch) = s.hl.as_mut().and_then(|hl| hl.reach(reach)) {
+		started = Some(epoch);
+	}
 	s.sync_rows(ui, &mut cx.st.hover, dom, window);
 	let mapped = p.flag("overview");
 	let built = mapped && s.overview.is_none();
@@ -1817,7 +1881,7 @@ fn more_note<A: 'static>(ui: &mut Ui<A>, more: NodeId, note: Option<usize>) {
 /// Mounts the rows the engine wants for the block's line container (a
 /// find target's rows while one is held) after layout, and moves the
 /// overview's bracket over the lines in view.
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
+pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let s = m.state::<CodeState>();
 	let Some(dom) = s.dom else {
 		return;
@@ -1828,6 +1892,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		s.reflow(cx.ui, dom.lines, width - gutter, cx.env.cell.0, cx.st.line, false);
 	}
 	let window = s.window_wanted(cx.ui, dom.lines);
+	let reach = s.reach_of(&window);
+	if let Some(epoch) = s.hl.as_mut().and_then(|hl| hl.reach(reach)) {
+		poll::<A, CodeState>(cx.ui, Rc::downgrade(cx.rc), node.id().to_owned(), epoch);
+	}
 	if window != s.window {
 		s.sync_rows(cx.ui, &mut cx.st.hover, dom, window);
 	}

@@ -180,7 +180,8 @@ fn a_glance_shows_no_caret_and_needs_no_frames() {
 	let over = app.md().over;
 	let (md, ui, doc) = app.parts();
 	let now = ui.now + 16.0;
-	assert!(md.tick(ui, doc, now), "a focused caret blinks");
+	assert!(!md.tick(ui, doc, now), "a focused caret blinks on a timer, not on every frame");
+	assert!(app.ui.next_timer_due().is_some(), "it wakes for its next phase");
 	let body = app.ui.body();
 	app.ui.add_class(body, "pip-glance");
 	after(&mut app, 16.0);

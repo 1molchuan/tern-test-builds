@@ -2,9 +2,9 @@
 //! runs on, as Activity Monitor or Task Manager does, among the terminals.
 //!
 //! One sampler per window and machine ([`Procs`]) runs while a task-manager
-//! block of that machine shows in the current tab: on this machine
-//! `stencil_procs::Monitor` on its own thread, on a remote host (or a
-//! browser tab's host) that host's session daemon
+//! block of that machine shows in the current tab and the window is in sight:
+//! on this machine `stencil_procs::Monitor` on its own thread, on a remote host
+//! (or a browser tab's host) that host's session daemon
 //! ([`crate::daemon::client::ProcsSession`]), which also signals the
 //! processes there. Every block draws its machine's latest snapshot: the
 //! machine's meters (CPU and GPU with
@@ -102,6 +102,8 @@ pub struct Procs {
 	interval: usize,
 	/// Sampling paused by hand.
 	paused:   bool,
+	/// The window was out of sight at the last [`sync`].
+	hidden:   bool,
 	/// Remote hosts whose feeds stay without a block of them, until when
 	/// ([`request`]).
 	kept:     HashMap<HostId, web_time::Instant>,
@@ -114,6 +116,7 @@ impl Default for Procs {
 			feeds:    HashMap::new(),
 			interval: 2,
 			paused:   false,
+			hidden:   false,
 			kept:     HashMap::new(),
 		}
 	}
@@ -733,17 +736,28 @@ const fn interval(app: &Tern) -> Duration {
 	Duration::from_millis(INTERVALS[app.procs.interval])
 }
 
+/// Pauses or resumes this machine's sampler as the window goes out of sight or
+/// shows again (the frame learned it), sampling at once on return.
+pub fn tick(app: &mut Tern) {
+	if app.procs.hidden != app.ui.occluded() && !app.procs.feeds.is_empty() {
+		sync(app);
+	}
+}
+
 /// Brings every process block's view up to date from its machine's sampler.
 ///
 /// Runs each machine's sampler while a task-manager block of that machine
-/// shows in the current tab and sampling isn't paused (a remote host's
-/// session ends once no block of it is left), and takes what they sampled
-/// and how signals there went.
+/// shows in the current tab, the window is in sight and sampling isn't paused
+/// (a remote host's session ends once no block of it is left), and takes what
+/// they sampled and how signals there went.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("procs_sync").entered();
 	let visible = app.session.tab().map_or_default(|t| t.visible());
 	let every = interval(app);
 	let paused = app.procs.paused;
+	// Nobody sees the window: this machine's sampler waits until it shows.
+	let hidden = app.ui.occluded();
+	app.procs.hidden = hidden;
 	// The machines with blocks, and whether one of them shows.
 	let mut machines: HashMap<HostId, bool> = HashMap::new();
 	for view in app.stage.procs_views_ref() {
@@ -778,7 +792,8 @@ pub fn sync(app: &mut Tern) {
 	for (&host, &shown) in &machines {
 		connect(app, host);
 		if let Some(feed) = app.procs.feeds.get_mut(&host) {
-			feed.run(shown && !paused, every);
+			let seen = shown && !(hidden && hosts::on_this_machine(host));
+			feed.run(seen && !paused, every);
 		}
 	}
 	let mut signaled = Vec::new();
@@ -2143,6 +2158,45 @@ pub fn state(app: &Tern) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
 	use super::Script;
+
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[test]
+	fn sampling_pauses_while_the_window_is_out_of_sight() {
+		use std::{path::PathBuf, time::Duration};
+
+		use super::{Tern, open, poll, sync, tick};
+		use crate::{
+			session::{Session, hosts},
+			settings::Settings,
+		};
+
+		fn seq(app: &mut Tern) -> u64 {
+			app.procs.latest_snapshot(hosts::LOCAL).map_or(0, |s| s.seq)
+		}
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		app.procs.interval = 0;
+		open(&mut app);
+		let start = web_time::Instant::now();
+		while seq(&mut app) == 0 {
+			assert!(start.elapsed() < Duration::from_secs(10), "no first sample");
+			std::thread::sleep(Duration::from_millis(20));
+			poll(&mut app);
+		}
+		app.ui.set_occluded(true);
+		sync(&mut app);
+		let held = seq(&mut app);
+		std::thread::sleep(Duration::from_millis(1600));
+		poll(&mut app);
+		assert!(seq(&mut app) <= held + 1, "sampled while out of sight");
+		app.ui.set_occluded(false);
+		tick(&mut app);
+		let start = web_time::Instant::now();
+		while seq(&mut app) <= held + 1 {
+			assert!(start.elapsed() < Duration::from_secs(3), "no sample after it showed again");
+			std::thread::sleep(Duration::from_millis(20));
+			poll(&mut app);
+		}
+	}
 
 	#[test]
 	fn world_commands_print_back_as_they_parse() {

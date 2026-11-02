@@ -66,7 +66,7 @@ pub trait ChannelWindow {
 	/// Closes the document's open context menu.
 	fn close_popup(&mut self, host: &mut Host);
 	/// Has its frames take the machine as saving power (`true`: endless
-	/// repaint-only animations step on the document's beat) or not, over
+	/// animations sample at half the ambient rates) or not, over
 	/// what the system reports, until it closes (`battery on|off`), from
 	/// its next frame (asked for here) on.
 	fn set_battery(&mut self, host: &mut Host, on: bool);

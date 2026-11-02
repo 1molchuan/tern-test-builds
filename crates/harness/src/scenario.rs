@@ -54,6 +54,8 @@
 //! - `click` / `dblclick` options: `right` (secondary button) or `middle`
 //!   (auxiliary button: a primary-selection paste on Linux, emulated headless)
 //!   and held modifiers (`ctrl`, `meta`, `alt`, `shift`) after the target.
+//! - `freeze-anims`: stops the document timeline; while it stands still,
+//!   animations sample every frame.
 //! - `motion-at <ms>`: stops the document timeline like `freeze-anims` and puts
 //!   every running animation (CSS transitions and animations, WAAPI animations,
 //!   a playing screen effect) `ms` into its own run
@@ -76,11 +78,10 @@
 //! - `reduce-motion on|off`: the system Reduce Motion setting every document
 //!   follows (animations and transitions jump to their end).
 //! - `battery on|off`: the machine runs on battery (or in a power-saving mode):
-//!   every document's endless animations that only repaint (opacity, colors,
-//!   shadows, filters) step on the 50 ms beat
-//!   ([`FramePolicy::step_repaints`](stencil_ui::anim::FramePolicy::step_repaints));
-//!   motion stays smooth. Off by default; live, it overrides the system's power
-//!   state for the target window until it closes.
+//!   every document's endless animations sample at half the ambient rates
+//!   (motion 30 Hz, repaint-only 15 Hz instead of 60 / 30 Hz;
+//!   [`Pace`](stencil_ui::anim::Pace)). Off by default; live, it overrides the
+//!   system's power state for the target window until it closes.
 //! - `reduce-transparency on|off`, `increase-contrast on|off`,
 //!   `differentiate-without-color on|off`: document accessibility preferences.
 //!   These affect only the session, never global OS settings.
@@ -394,8 +395,8 @@ pub enum Op {
 	Appearance(bool),
 	/// `reduce-motion on|off`: the system Reduce Motion setting.
 	ReduceMotion(bool),
-	/// `battery on|off`: the machine runs on battery (endless repaint-only
-	/// animations step on the beat).
+	/// `battery on|off`: the machine runs on battery (endless animations
+	/// sample at half rate).
 	Battery(bool),
 	/// `reduce-transparency on|off`: prefer opaque material fallbacks.
 	ReduceTransparency(bool),

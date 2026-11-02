@@ -1,8 +1,8 @@
 //! What the pet hears of one window's agent panes: omp (and Hermes)
 //! sessions, read from what Tern already knows of them, with no hooks.
 //!
-//! Each sync while the pet is out, [`Watch::look`] compares every agent
-//! pane ([`Pane::is_agent`]) with what it saw last:
+//! Each sync after the window rendered while the pet is out, [`Watch::look`]
+//! compares every agent pane ([`Pane::is_agent`]) with what it saw last:
 //!
 //! - working: its program says it works (OSC 7501, or OSC 9;4 standing in),
 //!   with the model its chat's status bar shows (`omp.status.model` in the
@@ -19,8 +19,9 @@
 //! sets the baseline. The walk for tool cards visits only the subtrees that
 //! changed since the last look ([`Node::subtree`] stamps).
 
-use std::collections::{HashMap, HashSet, hash_map::Entry};
+use std::collections::{HashSet, hash_map::Entry};
 
+use rustc_hash::FxHashMap;
 use stencil_clawdi::agents::{AgentNews, Ask, FileEdit};
 use stencil_term::{
 	status::State,
@@ -40,7 +41,7 @@ use crate::{
 #[derive(Default)]
 pub struct Watch {
 	/// The agent panes, by id.
-	panes:   HashMap<u64, Watched>,
+	panes:   FxHashMap<u64, Watched>,
 	/// The models of its working sessions, as last reported.
 	working: Vec<String>,
 }
@@ -67,9 +68,9 @@ impl Watch {
 	pub fn look(&mut self, session: &Session) -> (Vec<AgentNews>, Option<Vec<String>>) {
 		let mut news = Vec::new();
 		let mut working = Vec::new();
-		let mut agents = HashSet::new();
+		let mut agents = Vec::new();
 		for pane in session.panes.iter().filter(|pane| pane.is_agent()) {
-			agents.insert(pane.id);
+			agents.push(pane.id);
 			let busy = pane.state() == Some(State::Working);
 			let watched = match self.panes.entry(pane.id) {
 				Entry::Vacant(entry) => entry.insert(Watched::baseline(pane, busy)),

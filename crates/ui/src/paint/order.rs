@@ -254,6 +254,8 @@ struct Sig {
 	effects:          bool,
 	/// Its opacity folds into its background color ([`folds`]).
 	fold:             bool,
+	/// A value slot animates it: it keeps its own layer ([`slotted`]).
+	slotted:          bool,
 }
 
 impl Sig {
@@ -271,6 +273,7 @@ impl Sig {
 			scroll_container: geometry::is_scroll_container(&n.style.computed),
 			effects:          local_effects(doc, node, &look),
 			fold:             folds(doc, node, n, &look),
+			slotted:          slotted(doc, node),
 		}
 	}
 
@@ -696,6 +699,7 @@ pub fn is_stacking_context(doc: &Document, node: NodeId, look: &Look) -> bool {
 fn stacks(doc: &Document, node: NodeId, look: &Look, effects: bool) -> bool {
 	look.stacking
 		|| effects
+		|| slotted(doc, node)
 		|| (look.z_set
 			&& doc
 				.parent(node)
@@ -706,7 +710,14 @@ fn stacks(doc: &Document, node: NodeId, look: &Look, effects: bool) -> bool {
 /// space, as does a fragment root's recording
 /// ([`crate::retention::Recording::Fragment`]).
 fn local_effects(doc: &Document, node: NodeId, look: &Look) -> bool {
-	look.local_space || doc.paint.is_fragment(node)
+	look.local_space || doc.paint.is_fragment(node) || doc.anim.value_slots.forces_space(node)
+}
+
+/// Whether a value slot animates `node` ([`crate::anim`]): it stacks and keeps
+/// a layer of its own, whatever its current opacity or transform, so the
+/// order does not change as the animated values pass `1` or `none`.
+fn slotted(doc: &Document, node: NodeId) -> bool {
+	doc.anim.value_slots.forces_layer(node)
 }
 
 /// Whether `node` (`n`, looking like `look`) folds its opacity into its
@@ -726,6 +737,7 @@ pub fn folds(doc: &Document, node: NodeId, n: &Node, look: &Look) -> bool {
 		&& n.layout.anonymous.is_empty()
 		&& n.layout.symbol.is_none()
 		&& !scrollable(n, look)
+		&& !slotted(doc, node)
 		&& !local_effects(doc, node, look)
 }
 
@@ -801,6 +813,16 @@ impl Plan {
 	/// its first (its [`Item::Push`] when layered), as the last walk left it.
 	pub fn span(&self, node: NodeId) -> Option<u32> {
 		self.recs.get(node).map(|rec| rec.len)
+	}
+
+	/// The space of `node`'s own layer, while it keeps one: a value-slotted
+	/// context ([`slotted`]) always does.
+	pub(crate) fn layer_space(&self, node: NodeId) -> Option<u32> {
+		self
+			.recs
+			.get(node)
+			.map(|r| r.slots.space)
+			.filter(|&s| s != NONE)
 	}
 
 	/// Hands `f` every box whose placement in its space changed since the
@@ -1573,7 +1595,7 @@ impl Plan {
 			self.apply(outcome, outer, m, force_space);
 		}
 		let fold = space.is_none() && folds(doc, node, n, &look);
-		let layered = space.is_some() || (look.layer && !fold);
+		let layered = space.is_some() || ((look.layer || slotted(doc, node)) && !fold);
 		if layered {
 			self.items.push(Item::Push { node, geo, space });
 		}

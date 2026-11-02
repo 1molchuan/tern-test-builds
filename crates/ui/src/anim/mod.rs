@@ -37,6 +37,7 @@ mod effect;
 mod events;
 mod inspect;
 mod keyframes;
+pub(crate) mod slots;
 #[cfg(test)]
 mod tests;
 mod timing;
@@ -69,32 +70,109 @@ pub struct FramePolicy {
 	/// back to the beat at most this far), so the plateaus of every animation
 	/// whose step lengths, keyframe offsets and delays are multiples of it
 	/// end on the same frames instead of each waking the document on its
-	/// own, and so do the samples [`Self::step_repaints`] takes. Painters that
+	/// own. Painters that
 	/// step on their own clock ([`crate::PaintCx::request_frame_at`]) step on
 	/// it too ([`Self::beat_floor`]). `None` (or zero) starts each at its own
-	/// time and samples every animation at every frame.
-	pub beat:          Option<Duration>,
-	/// Endless animations (CSS and [`Document::animate`]) whose every
-	/// property only repaints in place (opacity, colors, shadows, filters:
-	/// `effect::repaint_only`) sample at the document time floored to
-	/// [`Self::beat`] instead of at every frame, waking the document only on
-	/// the beats where their value changes. Motion (transforms, positions,
-	/// sizes, background positions…) and finite animations keep the display's
-	/// rate. Flipping it re-paces running animations at their next sample
-	/// without restarting them. The window runtime turns it on while the
-	/// machine saves power (on battery, Low Power Mode); headless, the
-	/// `battery on` scenario command.
-	pub step_repaints: bool,
+	/// time.
+	pub beat: Option<Duration>,
+	/// How often endless animations (CSS and [`Document::animate`]) sample:
+	/// each at the rate its [`Pace`] gives its [`AnimClass`], on that rate's
+	/// grid of document time, holding still (no frame) in between. Finite
+	/// animations and transitions sample every frame. Painters that wake on
+	/// their own clock ([`crate::PaintCx::request_frame_at`]) wake on the
+	/// motion grid. Changing it re-paces running animations at their next
+	/// sample without restarting them. Drivers set it every frame
+	/// ([`Pace::of`]); the default is [`Pace::Full`].
+	pub pace: Pace,
+}
+
+/// Every rate divides 60 Hz, so the grids nest: a slower grid's ticks are
+/// ticks of every faster one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pace {
+	/// Every frame, at the display's rate: a stopped timeline (`freeze-anims`,
+	/// `motion-at`) shows exactly the time it was put at.
+	Full,
+	/// Motion at 60 Hz, repaints at 30 Hz: windows and headless sessions.
+	Ambient,
+	/// The machine saves power: motion at 30 Hz, repaints at 15 Hz.
+	Saving,
+}
+
+/// What an effect animates, which sets the rate its [`Pace`] samples it at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnimClass {
+	/// Something moves or resizes (transforms, layout properties).
+	Motion,
+	/// Every property only repaints in place (`effect::repaint_only`).
+	Repaint,
+}
+
+impl Pace {
+	/// A driver's pace: [`Self::Full`] while its timeline stands still,
+	/// [`Self::Saving`] while the machine saves power, else [`Self::Ambient`].
+	pub const fn of(saving: bool, frozen: bool) -> Self {
+		if frozen {
+			Self::Full
+		} else if saving {
+			Self::Saving
+		} else {
+			Self::Ambient
+		}
+	}
+
+	/// The rate (Hz) endless effects of `class` sample at; `None`: every frame.
+	pub const fn hz(self, class: AnimClass) -> Option<f64> {
+		match (self, class) {
+			(Self::Full, _) => None,
+			(Self::Ambient, AnimClass::Motion) => Some(60.0),
+			(Self::Ambient, AnimClass::Repaint) | (Self::Saving, AnimClass::Motion) => Some(30.0),
+			(Self::Saving, AnimClass::Repaint) => Some(15.0),
+		}
+	}
+}
+
+/// Tick `k` of the `hz` grid of document time, as `k × 1000 / hz`: for rates
+/// dividing 60 Hz a tick of a slower grid equals the same instant of a faster
+/// one bit for bit (the product is exact, the division rounds once).
+fn grid_tick(k: f64, hz: f64) -> f64 {
+	k * 1000.0 / hz
+}
+
+/// The latest tick of the `hz` grid at or before `ms` (one [`DUE_SLACK_MS`]
+/// ahead counts as reached).
+pub(crate) fn grid_floor(ms: f64, hz: f64) -> f64 {
+	grid_tick(((ms + DUE_SLACK_MS) * hz / 1000.0).floor(), hz)
+}
+
+/// The first tick of the `hz` grid at or after `ms` (one [`DUE_SLACK_MS`]
+/// short counts).
+pub(crate) fn grid_ceil(ms: f64, hz: f64) -> f64 {
+	grid_tick(((ms - DUE_SLACK_MS) * hz / 1000.0).ceil(), hz)
+}
+
+/// The first tick of the `hz` grid (document time, `hz` dividing 60) after
+/// `ms`: when something sampled on that grid next changes. Apps that animate
+/// on their own clock wake then ([`crate::Document::wake_at`]) to draw on the
+/// frames the document's paced animations draw on.
+pub fn grid_after(ms: f64, hz: f64) -> f64 {
+	grid_tick(((ms + DUE_SLACK_MS) * hz / 1000.0).floor() + 1.0, hz)
 }
 
 impl Default for FramePolicy {
-	/// A 50 ms beat, every animation at the display's rate.
+	/// A 50 ms beat, every animation sampled every frame.
 	fn default() -> Self {
-		Self { beat: Some(Duration::from_millis(50)), step_repaints: false }
+		Self { beat: Some(Duration::from_millis(50)), pace: Pace::Full }
 	}
 }
 
 impl FramePolicy {
+	/// The first tick after `ms` on which effects of `class` sample under
+	/// this policy; `None` under [`Pace::Full`].
+	pub fn next_tick(self, class: AnimClass, ms: f64) -> Option<f64> {
+		self.pace.hz(class).map(|hz| grid_after(ms, hz))
+	}
+
 	/// The latest beat at or before `ms` (document time); `ms` itself without
 	/// a beat.
 	pub fn beat_floor(self, ms: f64) -> f64 {
@@ -182,6 +260,17 @@ impl NodeAnim {
 		effect::sample_seek(&self.effects, base, now, ms, out);
 	}
 
+	/// The longhands its running endless effects animate (CSS
+	/// `animation-iteration-count: infinite`, WAAPI `Infinity`), repeats
+	/// included.
+	pub(crate) fn endless_tracks(&self) -> impl Iterator<Item = Property> + '_ {
+		self
+			.effects
+			.iter()
+			.filter(|e| e.running() && e.timing.iterations.is_infinite())
+			.flat_map(|e| e.tracks.iter().map(|t| t.property))
+	}
+
 	/// The highest-priority running input for a property, including its
 	/// delay. A filling effect alone is not a moving input.
 	pub fn running_source(&self, property: Property) -> Option<u64> {
@@ -218,56 +307,59 @@ impl NodeAnim {
 /// Document-wide animation state.
 #[derive(Default)]
 pub struct AnimState {
+	/// The nodes whose animated opacity or transform runs in a renderer slot
+	/// ([`slots`]).
+	pub(crate) value_slots: slots::ValueSlots,
 	/// Last issued effect id.
-	next_id:           u64,
+	next_id:                u64,
 	/// Live WAAPI animations → their node.
-	waapi:             FxHashMap<AnimId, NodeId>,
+	waapi:                  FxHashMap<AnimId, NodeId>,
 	/// Nodes with effects that advance with time.
-	running:           Vec<NodeId>,
+	running:                Vec<NodeId>,
 	/// Nodes with attached effects (paused/filling included) or CSS effects
 	/// awaiting reveal. Hidden boundaries manage them through this sparse
 	/// index without traversing their clean descendants.
-	effect_nodes:      FxHashSet<NodeId>,
+	effect_nodes:           FxHashSet<NodeId>,
 	/// Earliest [`Effect::next_change`] of the running effects, gathered
 	/// since the last [`tick`] (an effect started or restyled after it
 	/// included).
-	next:              Option<f64>,
+	next:                   Option<f64>,
 	/// WAAPI animations finished since the last [`Document::take_finished`].
-	finished:          Vec<AnimId>,
+	finished:               Vec<AnimId>,
 	/// Reused overlay buffer.
-	scratch:           Vec<(Property, Value)>,
+	scratch:                Vec<(Property, Value)>,
 	/// `waapi` size that triggers the next stale-entry sweep.
-	sweep_at:          usize,
+	sweep_at:               usize,
 	/// Roots of disconnected subtrees: `false` while awaiting re-insertion,
 	/// `true` once their CSS animations restarted (their `fresh` flags clear
 	/// on the following tick).
-	moved:             Vec<(NodeId, bool)>,
+	moved:                  Vec<(NodeId, bool)>,
 	/// Roots of subtrees [`Document::lift`] detached since the last tick.
-	lifted:            Vec<NodeId>,
+	lifted:                 Vec<NodeId>,
 	/// Reused subtree walk stack.
-	stack:             Vec<NodeId>,
+	stack:                  Vec<NodeId>,
 	/// Nodes with CSS animations configured while unrendered
 	/// ([`NodeAnim::pending_css`]), awaiting a reveal to start.
-	pending:           FxHashSet<NodeId>,
+	pending:                FxHashSet<NodeId>,
 	/// [`hide_deferred`]'s answers per walked node: it or an ancestor hides
 	/// ([`crate::style::hidden_boundary_memo`]). Kept across passes; a
 	/// boundary that starts or stops hiding ([`crate::style::hiding_changed`])
 	/// and a lifted subtree's root ([`lifted`]) drop the answers they may
 	/// turn ([`forget_below`]), a disconnected subtree drops its nodes'
 	/// answers ([`disconnected`]), a freed node drops its own.
-	below_hidden:      FxHashMap<NodeId, bool>,
+	below_hidden:           FxHashMap<NodeId, bool>,
 	/// Reused ancestor path of that walk.
-	path:              Vec<NodeId>,
+	path:                   Vec<NodeId>,
 	/// Finished CSS transitions kept for inspection, oldest first, while
 	/// [`Document::anim_retain_finished`] is on (`None` otherwise).
-	retired:           Option<std::collections::VecDeque<(NodeId, Effect)>>,
+	retired:                Option<std::collections::VecDeque<(NodeId, Effect)>>,
 	/// The document's frame policy ([`Document::set_frame_policy`]).
-	policy:            FramePolicy,
+	policy:                 FramePolicy,
 	/// The `animation-delay` (ms) each node's descendants' CSS animations run
 	/// with instead of their own ([`Document::retime_subtree`]).
-	delays:            FxHashMap<NodeId, f64>,
+	delays:                 FxHashMap<NodeId, f64>,
 	/// Ended and canceled CSS effects awaiting their events.
-	pub(crate) motion: Motion,
+	pub(crate) motion:      Motion,
 }
 
 impl AnimState {
@@ -279,8 +371,8 @@ impl AnimState {
 	/// Timeline time (ms) at which the next running effect's value changes,
 	/// `None` while nothing runs: at or before the document's time while some
 	/// value changes continuously, later while every running effect holds
-	/// still (a start delay, a flat keyframe stretch, a `steps()` plateau, a
-	/// repaint sampled on the beat: [`FramePolicy::step_repaints`]).
+	/// still (a start delay, a flat keyframe stretch, a `steps()` plateau, an
+	/// endless effect between its ticks: [`FramePolicy::pace`]).
 	pub fn next_change(&self) -> Option<f64> {
 		self.next.filter(|_| !self.running.is_empty())
 	}
@@ -319,7 +411,7 @@ impl Document {
 	/// Sets how the document paces animation frames. Endless CSS animations
 	/// started (or resumed) from now on start on its beat; every running
 	/// effect is sampled under it from the next [`Self::update`] on, where it
-	/// was in its run ([`FramePolicy::step_repaints`]). The window runtime
+	/// was in its run ([`FramePolicy::pace`]). The window runtime
 	/// calls it every frame, so an unchanged policy costs nothing.
 	pub fn set_frame_policy(&mut self, policy: FramePolicy) {
 		if self.anim.policy == policy {
@@ -432,6 +524,7 @@ pub(crate) fn tick(doc: &mut Document) -> bool {
 	if !doc.anim.moved.is_empty() {
 		reinserted(doc);
 	}
+	slots::sweep(doc);
 	let mut list = std::mem::take(&mut doc.anim.running);
 	list.retain(|&node| {
 		if let Some(n) = doc.nodes.get_mut(node) {
@@ -445,9 +538,7 @@ pub(crate) fn tick(doc: &mut Document) -> bool {
 			n.anim.effects.iter_mut().for_each(|e| e.tick_pending(now));
 		}
 		let result = refresh(&mut doc.nodes, &mut doc.anim, now, node, None);
-		if result.changed {
-			doc.mark_animated(node);
-		}
+		slots::refreshed(doc, node, result);
 		if !result.running
 			&& let Some(n) = doc.nodes.get_mut(node)
 		{
@@ -750,6 +841,7 @@ pub(crate) fn stop_hidden(doc: &mut Document, roots: &[NodeId]) -> bool {
 
 /// Drops the sparse effect entries when a node is freed.
 pub(crate) fn freed(state: &mut AnimState, node: NodeId, anim: &NodeAnim) {
+	state.value_slots.forget(node);
 	state.below_hidden.remove(&node);
 	if !state.delays.is_empty() {
 		state.delays.remove(&node);

@@ -113,7 +113,8 @@ pub const SCENARIO: CommandSet = CommandSet::new("scenario", &[
 	Form::text(
 		"battery",
 		"on|off",
-		"the machine runs on battery: endless animations that only repaint step on the 50 ms beat",
+		"the machine runs on battery: endless animations sample at half rate (motion 30 Hz, \
+		 repaints 15 Hz)",
 	),
 	Form::text("reduce-transparency", "on|off", "the system Reduce Transparency setting"),
 	Form::text("increase-contrast", "on|off", "the system Increase Contrast setting"),

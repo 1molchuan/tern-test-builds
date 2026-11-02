@@ -67,7 +67,8 @@ use stencil_kit::{
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, InlineStyle, Key, Modifiers, NodeId, PointerButton, TimerId,
+	Component, Event, EventKind, InlineStyle, Key, Modifiers, NodeId, PointerButton, Retention,
+	TimerId,
 	anim::{AnimId, Fill, KeyframeSpec},
 	css::{Keyword, Property, TimingFunction},
 	gfx::Rect,
@@ -770,6 +771,12 @@ pub fn mount(app: &mut Tern) {
 			<span ref=plugin class="sl-plugins"/>
 		</footer>
 	);
+	// The strip and the status line paint into retained fragments: a change in
+	// one records it alone, and the window's own scene stays a few references.
+	// The strip, not the bar: float's strip filters its backdrop, which a root
+	// draws in the scene around it.
+	ui.set_retention(r.inner, Retention::FRAGMENT);
+	ui.set_retention(s.root, Retention::FRAGMENT);
 	let dot = StatusDot::new(DotState::Idle)
 		.title("Running")
 		.mount(ui, s.run)
@@ -1220,7 +1227,10 @@ fn remount(
 	let host = app.tabbar.tabs;
 	let mut leaving = Vec::new();
 	for &Item { root: node, id, .. } in &app.tabbar.items {
-		match was.get(&id).filter(|_| !rows.iter().any(|new| new.id == id)) {
+		match was
+			.get(&id)
+			.filter(|_| !rows.iter().any(|new| new.id == id))
+		{
 			Some(&r) => {
 				app.ui.remove_class(node, "on");
 				app.ui.add_class(node, "leaving");
@@ -1268,16 +1278,8 @@ fn remount(
 				tabdrag::arm(app, List::Bar, id, ev);
 			}
 		});
-		let mut item = Item {
-			root: r.root,
-			id,
-			nm:   r.nm,
-			sub:  r.sub,
-			mk:   r.mk,
-			lim:  r.lim,
-			fc:   r.fc,
-			dk:   None,
-		};
+		let mut item =
+			Item { root: r.root, id, nm: r.nm, sub: r.sub, mk: r.mk, lim: r.lim, fc: r.fc, dk: None };
 		let old = before.and_then(|b| b.iter().find(|p| p.id == row.id));
 		fill(ui, &mut item, row, i, i > 0 && rows[i - 1].on, old, true);
 		app.tabbar.items.push(item);
@@ -1431,7 +1433,11 @@ fn animate_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 		app,
 		FlipSpace::Measured(&mut placed),
 		|app: &Tern| -> Vec<(u64, NodeId)> {
-			app.tabbar.items.iter().map(|item| (item.id, item.root)).collect()
+			app.tabbar
+				.items
+				.iter()
+				.map(|item| (item.id, item.root))
+				.collect()
 		},
 		|app, was| {
 			let active_was = before.iter().find(|r| r.on).and_then(|r| {

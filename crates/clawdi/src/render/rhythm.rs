@@ -19,6 +19,19 @@ pub const BREATHE_PERIOD: f64 = 3.5;
 /// Blink cycle, seconds.
 pub const BLINK_PERIOD: f64 = 4.0;
 
+/// Breathing steps per breath the frame keys tell apart.
+pub const BREATHE_STEPS: f64 = 12.0;
+/// Tail steps per degree the frame keys tell apart.
+pub const TAIL_STEPS: f64 = 1.0;
+/// Knead phase and intensity steps the frame keys tell apart.
+pub const KNEAD_STEPS: f64 = 32.0;
+
+/// `value` snapped to the nearest of `steps` steps per unit: the pose draws
+/// what its frame key buckets, so equal keys draw identical frames.
+pub fn snap(value: f64, steps: f64) -> f64 {
+	(value * steps).round() / steps
+}
+
 /// `time` within `period`, 0..1 (negative times stay negative, like Swift's
 /// `truncatingRemainder`).
 pub fn phase(time: f64, period: f64) -> f64 {

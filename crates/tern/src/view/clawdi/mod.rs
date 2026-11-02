@@ -106,6 +106,9 @@ pub struct Seen {
 	id:      Option<u64>,
 	/// Its agent panes as the pet last heard of them.
 	watch:   Watch,
+	/// The watch looked at the agent panes since the window last rendered
+	/// ([`changed`]); nothing it reads changes otherwise.
+	looked:  bool,
 }
 
 impl Drop for Seen {
@@ -166,12 +169,23 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 	report(app);
 }
 
+/// Window `app` rendered (its session or its screens changed): its next
+/// sync looks at its agent panes again ([`report`]).
+pub const fn changed(app: &mut Tern) {
+	app.clawdi.looked = false;
+}
+
 /// Tells the pet what changed in window `app`'s agent panes since its last
 /// sync; while the pet is away the window watches nothing, so the next pet
-/// starts from what the panes show then.
+/// starts from what the panes show then. It looks only after the window
+/// rendered since its last look ([`changed`]).
 fn report(app: &mut Tern) {
 	if PET.with_borrow(|p| p.out.is_none()) {
 		app.clawdi.watch = Watch::default();
+		app.clawdi.looked = false;
+		return;
+	}
+	if std::mem::replace(&mut app.clawdi.looked, true) {
 		return;
 	}
 	let id = *app.clawdi.id.get_or_insert_with(|| {

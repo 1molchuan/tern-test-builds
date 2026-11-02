@@ -129,7 +129,7 @@ pub enum Liveness {
 /// [`Conn::received`](crate::Conn::received): unheard for the quiet window
 /// its caller gives (usually [`stall_after`] the round trip), the
 /// connection has stalled; heard after that, it has resumed. The caller
-/// looks every so often (a quarter second, say) and acts on what changed
+/// looks every so often (a quarter of the quiet window, say) and acts on what changed
 /// ([`Liveness`]).
 #[derive(Clone, Copy, Debug)]
 pub struct Watchdog {

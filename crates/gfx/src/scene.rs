@@ -615,6 +615,9 @@ pub struct Layer {
 	/// gesture keeps its cached rasters instead of re-rasterizing each
 	/// frame); without it an explicit density is only ever raised.
 	pub raster_hold:    bool,
+	/// The value slot whose values replace opacity and transform when
+	/// compositing ([`crate::SlotId`]).
+	pub slot:           Option<crate::SlotId>,
 }
 
 impl Layer {
@@ -634,6 +637,7 @@ impl Layer {
 			raster_scale: None,
 			raster_offset: None,
 			raster_hold: false,
+			slot: None,
 		}
 	}
 }
@@ -846,6 +850,14 @@ impl Scene {
 				depth = depth.saturating_sub(1);
 				None
 			},
+			_ => None,
+		})
+	}
+
+	/// The slots of this scene's own layers, not entering referenced fragments.
+	pub fn own_slots(&self) -> impl Iterator<Item = crate::SlotId> + '_ {
+		self.cmds.iter().filter_map(|cmd| match cmd {
+			Cmd::PushLayer(l) => l.slot,
 			_ => None,
 		})
 	}

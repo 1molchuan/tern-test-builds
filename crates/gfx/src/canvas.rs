@@ -46,9 +46,10 @@
 //! before reporting, so the caller then has the shared state to itself
 //! again). The root (or scratch) canvas plans last on the caller's thread
 //! and the frame submits every command buffer at once, in children-first
-//! order, the shared encoder's last. Canvases share nothing mutable while
-//! planning but the [`Recycler`] (below), whose targets every use clears,
-//! so the output does not depend on which thread planned what.
+//! order, the shared encoder's last (which a window frame's copy into its
+//! drawable joins, [`crate::Renderer::present`]). Canvases share nothing
+//! mutable while planning but the [`Recycler`] (below), whose targets every use
+//! clears, so the output does not depend on which thread planned what.
 //!
 //! Targets. Each canvas plans with its own pool of [`bucket`]-sized
 //! targets (`Tex::Pool` slots, layer cache rasters, backdrop atlases and
@@ -881,13 +882,13 @@ impl Canvas {
 	) -> bool {
 		let _span = tracing::trace_span!("prepare", commands = scene.cmds.len()).entered();
 		self.prepared = None;
-		self.hashes.compute(scene, &sh.images);
+		self.hashes.compute(scene, &sh.images, &sh.slots);
 		self.place_glyphs(sh, gpu, scene, glyphs).0
 	}
 
 	/// [`Self::prepare`] of fragment `recording`, `key` hashing what its
 	/// content hashes read besides it (the contents of the images it draws,
-	/// [`FragCanvas::image_deps`]). When the last prepass had the same
+	/// [`FragCanvas::deps`]). When the last prepass had the same
 	/// recording ([`Prepared`]) it keeps the content hashes while `key` is
 	/// unchanged, and when it placed every glyph in full under the current
 	/// atlas epoch it only marks their pages used: an unchanged recording
@@ -910,7 +911,7 @@ impl Canvas {
 			tracing::trace_span!("prepare", commands = scene.cmds.len(), reused = same.is_some())
 				.entered();
 		let Some(mut p) = same else {
-			self.hashes.compute(scene, &sh.images);
+			self.hashes.compute(scene, &sh.images, &sh.slots);
 			let (uploads, placed) = self.place_glyphs(sh, gpu, scene, glyphs);
 			self.prepared =
 				Some(Prepared { recording: Arc::downgrade(recording), key, uploads, glyphs: placed });
@@ -918,7 +919,7 @@ impl Canvas {
 		};
 		// An image rewritten in place: the hashes that name it change.
 		if p.key != key {
-			self.hashes.compute(scene, &sh.images);
+			self.hashes.compute(scene, &sh.images, &sh.slots);
 			p.key = key;
 		}
 		match p.glyphs {
@@ -1501,8 +1502,9 @@ impl Canvas {
 	/// Records every planned operation; the first pass it begins takes
 	/// `stamp` (the GPU frame timer's start timestamp). Passes into the
 	/// persistent frame are limited to this plan's damage (scissored, with a
-	/// clear of the damaged rects instead of the whole target). Returns how
-	/// many render passes were begun.
+	/// clear of the damaged rects instead of the whole target). Returns the
+	/// render passes begun and the draws issued. Draws whose bounds miss a
+	/// damage rect are not issued for it.
 	///
 	/// Under MSAA ([`Self::plan_msaa`]) a drawing pass draws into its
 	/// target's multisampled shadow (first filled from the target when it
@@ -1512,7 +1514,8 @@ impl Canvas {
 		env: Env<'_>,
 		encoder: &mut wgpu::CommandEncoder,
 		stamp: &mut Option<wgpu::RenderPassTimestampWrites<'_>>,
-	) -> u32 {
+	) -> Recorded {
+		let mut draws_issued = 0;
 		let mut passes = self.encode_shift(env, encoder, stamp);
 		#[cfg(feature = "custom-gpu")]
 		{
@@ -1593,7 +1596,16 @@ impl Canvas {
 					pass.set_bind_group(0, &self.bufs[self.current].main, &[*globals]);
 					let mut bound = Bound::default();
 					for r in rects {
-						self.draw_list(env, raster, &mut pass, &mut bound, draws, *globals, *r);
+						self.draw_list(
+							env,
+							raster,
+							&mut pass,
+							&mut bound,
+							draws,
+							*globals,
+							*r,
+							&mut draws_issued,
+						);
 					}
 				},
 				Op::Filter { target, extent, params, src, aux, kind } => {
@@ -1620,7 +1632,16 @@ impl Canvas {
 					for slot in slots {
 						let r = slot.rect;
 						pass.set_bind_group(0, &self.bufs[self.current].main, &[slot.globals]);
-						self.draw_list(env, base, &mut pass, &mut bound, &slot.draws, slot.globals, r);
+						self.draw_list(
+							env,
+							base,
+							&mut pass,
+							&mut bound,
+							&slot.draws,
+							slot.globals,
+							r,
+							&mut draws_issued,
+						);
 					}
 				},
 				Op::Extract { target, extent, src, slots } => {
@@ -1660,7 +1681,7 @@ impl Canvas {
 				},
 			}
 		}
-		passes
+		Recorded { passes, draws: draws_issued }
 	}
 
 	/// Records this plan's [`Shift`], if any: clears the new frame target to
@@ -1734,7 +1755,9 @@ impl Canvas {
 
 	/// Records instanced draws with `raster`'s pipelines (pass globals
 	/// already bound), skipping the state `bound` says `pass` already has
-	/// from the draws recorded into it before (and updating it).
+	/// from the draws recorded into it before (and updating it). Draws whose
+	/// bounds miss `scissor` ([`reaches`]) are skipped; `draws` counts those
+	/// issued.
 	fn draw_list(
 		&self,
 		env: Env<'_>,
@@ -1744,9 +1767,13 @@ impl Canvas {
 		draws: &[Draw],
 		globals: u32,
 		scissor: [u32; 4],
+		issued: &mut u32,
 	) {
 		let g = &self.globals[globals as usize / SLOT as usize];
 		for d in draws {
+			if !reaches(d, g, scissor) {
+				continue;
+			}
 			let r = self.composite_scissor(d, g, scissor);
 			if r[2] == 0 || r[3] == 0 {
 				continue;
@@ -1763,6 +1790,7 @@ impl Canvas {
 				pass.set_bind_group(1, self.bind_of(env, d.tex), &[]);
 				bound.tex = Some(d.tex);
 			}
+			*issued += 1;
 			pass.draw(0..4, d.range.clone());
 		}
 	}
@@ -1971,9 +1999,13 @@ pub struct FragCanvas {
 	/// Where the window lies in the full raster and the texture size it
 	/// asks for ([`window_of`]).
 	window:            Window,
-	/// Hash of the image contents the recording draws ([`Self::image_deps`]).
+	/// Hash of the image contents the recording draws and of the values of
+	/// its layers' slots ([`Self::deps`]).
 	deps:              u64,
-	/// The recording [`Self::image_deps`] last listed the images of, and
+	/// The slots of the layers of the recording `images` was listed for (its
+	/// own, not nested ones).
+	slots:             Vec<crate::SlotId>,
+	/// The recording [`Self::deps`] last listed the images of, and
 	/// those images (each once, nested recordings' included).
 	images:            Option<(Weak<Fragment>, Vec<ImageId>)>,
 	/// The external render nodes that recording draws (nested recordings'
@@ -2081,6 +2113,8 @@ pub struct Rendered {
 	pub(crate) planned: Vec<FragmentId>,
 	/// Render passes they began.
 	pub(crate) passes:  u32,
+	/// Instanced draws they issued.
+	pub(crate) draws:   u32,
 	/// The frame's start timestamp was written by one of them.
 	pub(crate) stamped: bool,
 }
@@ -2123,10 +2157,40 @@ fn uploads_encoder(device: &wgpu::Device) -> wgpu::CommandEncoder {
 	device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("stencil uploads") })
 }
 
-/// A canvas a planning worker rendered: its command buffer, the render
-/// passes it began and whether it wrote the start timestamp.
+/// What [`Canvas::encode`] recorded: render passes begun and instanced draw
+/// calls issued.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Recorded {
+	pub(crate) passes: u32,
+	pub(crate) draws:  u32,
+}
+
+/// Device px a draw's bounds are widened by before [`reaches`] tests them:
+/// float rounding of the quad's corners.
+const REACH_PAD: f32 = 2.0;
+
+/// Whether `draw` can change a pixel of `rect` (`[x, y, w, h]`, device px) in a
+/// pass mapped by `g`. Non-finite bounds always reach.
+fn reaches(draw: &Draw, g: &Globals, rect: [u32; 4]) -> bool {
+	let b = draw.bounds;
+	// Bounds the planner could not measure reach everything.
+	if ![b.x, b.y, b.w, b.h].iter().all(|v| v.is_finite()) {
+		return true;
+	}
+	let [ox, oy] = g.origin;
+	let x0 = (b.x - ox) * g.scale - REACH_PAD;
+	let y0 = (b.y - oy) * g.scale - REACH_PAD;
+	let x1 = (b.right() - ox) * g.scale + REACH_PAD;
+	let y1 = (b.bottom() - oy) * g.scale + REACH_PAD;
+	let [rx, ry, rw, rh] = rect.map(|v| v as f32);
+	!(x1 <= rx || y1 <= ry || x0 >= rx + rw || y0 >= ry + rh)
+}
+
+/// A canvas a planning worker rendered: its command buffer, what it recorded
+/// (the render passes it began and draws it issued) and whether it wrote the
+/// start timestamp.
 #[cfg(not(target_arch = "wasm32"))]
-type Encoded = (wgpu::CommandBuffer, u32, bool);
+type Encoded = (wgpu::CommandBuffer, Recorded, bool);
 
 /// The canvases of the fragments frames draw, by [`FragmentId`]. Canvases a
 /// window frame did not draw stay, unplanned, within their [`Retention`]
@@ -2268,10 +2332,11 @@ impl FragCanvas {
 	/// without a new recording). The images are listed once per recording
 	/// (an `Arc<Fragment>` never changes, nor do the recordings it
 	/// references); each frame only hashes their contents (`images`).
-	fn image_deps(
+	fn deps(
 		&mut self,
 		recording: &Arc<Fragment>,
 		images: &FxHashMap<u64, crate::renderer::ImageEntry>,
+		slots: &crate::slots::Slots,
 	) -> u64 {
 		if !self
 			.images
@@ -2285,6 +2350,12 @@ impl FragCanvas {
 				.filter(|id| seen.insert(*id))
 				.collect();
 			self.images = Some((Arc::downgrade(recording), ids));
+			let mut seen = FxHashSet::default();
+			self.slots = recording
+				.scene
+				.own_slots()
+				.filter(|id| seen.insert(*id))
+				.collect();
 			#[cfg(feature = "custom-gpu")]
 			{
 				self.nodes.clear();
@@ -2296,10 +2367,14 @@ impl FragCanvas {
 		let seed = crate::node::versions(&self.nodes);
 		#[cfg(not(feature = "custom-gpu"))]
 		let seed = 0;
-		self.images.as_ref().map_or_default(|(_, ids)| {
+		let h = self.images.as_ref().map_or(seed, |(_, ids)| {
 			ids.iter()
 				.fold(seed, |h, &id| crate::damage::mix(h, crate::damage::image_hash(images, id)))
-		})
+		});
+		self
+			.slots
+			.iter()
+			.fold(h, |h, &id| crate::damage::mix(h, slots.hash(id)))
 	}
 
 	/// A canvas never planned, the `born`-th made: its generations start at
@@ -2314,6 +2389,7 @@ impl FragCanvas {
 			px: [0; 2],
 			window: Window { at: [0; 2], cap: [0; 2] },
 			deps: 0,
+			slots: Vec::new(),
 			images: None,
 			#[cfg(feature = "custom-gpu")]
 			nodes: Vec::new(),
@@ -2349,7 +2425,7 @@ impl FragCanvas {
 	/// and publishes the result for parents. The upload goes to the frame's
 	/// `uploads` encoder (opened when none is) when given, else to the start
 	/// of `encoder`, and is skipped when the plan encodes nothing. Returns
-	/// the render passes begun. Sets [`Self::cost`] to the wall time this
+	/// what it recorded. Sets [`Self::cost`] to the wall time this
 	/// took; whoever finishes `encoder` adds its share of that.
 	fn render(
 		&mut self,
@@ -2361,7 +2437,7 @@ impl FragCanvas {
 		uploads: Option<&mut Option<wgpu::CommandEncoder>>,
 		encoder: &mut wgpu::CommandEncoder,
 		stamp: &mut Option<wgpu::RenderPassTimestampWrites<'_>>,
-	) -> u32 {
+	) -> Recorded {
 		let start = web_time::Instant::now();
 		let _span = tracing::trace_span!("fragment_canvas", commands = self.cmds).entered();
 		let view = self.next.take().unwrap_or_else(|| View {
@@ -2400,14 +2476,14 @@ impl FragCanvas {
 			};
 			canvas.upload(sh, device, to);
 		}
-		let passes = canvas.encode(Env { sh, frags }, encoder, stamp);
+		let recorded = canvas.encode(Env { sh, frags }, encoder, stamp);
 		self.cost = Some(ms_since(start));
-		passes
+		recorded
 	}
 
 	/// [`Self::render`] into a command buffer of its own, finished here (its
 	/// cost included); the first pass takes `stamp`, if given. Returns the
-	/// buffer, the render passes begun and whether `stamp` was written.
+	/// buffer, what it recorded and whether `stamp` was written.
 	#[cfg(not(target_arch = "wasm32"))]
 	fn render_alone(
 		&mut self,
@@ -2417,17 +2493,17 @@ impl FragCanvas {
 		id: FragmentId,
 		recording: &Fragment,
 		stamp: Option<&Stamp>,
-	) -> (wgpu::CommandBuffer, u32, bool) {
+	) -> (wgpu::CommandBuffer, Recorded, bool) {
 		let start = web_time::Instant::now();
 		let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
 			label: Some("stencil fragment canvas"),
 		});
 		let mut writes = stamp.map(Stamp::writes);
-		let passes = self.render(sh, device, frags, id, recording, None, &mut encoder, &mut writes);
+		let recorded = self.render(sh, device, frags, id, recording, None, &mut encoder, &mut writes);
 		let stamped = stamp.is_some() && writes.is_none();
 		let buffer = encoder.finish();
 		self.cost = Some(ms_since(start));
-		(buffer, passes, stamped)
+		(buffer, recorded, stamped)
 	}
 }
 
@@ -2737,9 +2813,17 @@ impl Fragments {
 			*w = w.max(s);
 			seen.add(visible, f.size);
 		};
-		crate::plan::fragment_refs(scene, bounds, scale, scale, max, &mut |f, s, visible| {
-			want(&mut wanted, f, s, visible);
-		});
+		crate::plan::fragment_refs(
+			scene,
+			bounds,
+			scale,
+			scale,
+			max,
+			&sh.slots,
+			&mut |f, s, visible| {
+				want(&mut wanted, f, s, visible);
+			},
+		);
 		let mut views: FxHashMap<FragmentId, (f32, f32, Window, [u32; 2])> = FxHashMap::default();
 		let mut kids: FxHashMap<FragmentId, Vec<FragmentId>> = FxHashMap::default();
 		let mut done: FxHashSet<FragmentId> = FxHashSet::default();
@@ -2766,15 +2850,23 @@ impl Fragments {
 				px[0] as f32 / raster,
 				px[1] as f32 / raster,
 			);
-			crate::plan::fragment_refs(&frag.scene, local, raster, scale, max, &mut |f, s, v| {
-				if done.contains(&f.id) {
-					return;
-				}
-				want(&mut wanted, f, s, v);
-				if !mine.contains(&f.id) {
-					mine.push(f.id);
-				}
-			});
+			crate::plan::fragment_refs(
+				&frag.scene,
+				local,
+				raster,
+				scale,
+				max,
+				&sh.slots,
+				&mut |f, s, v| {
+					if done.contains(&f.id) {
+						return;
+					}
+					want(&mut wanted, f, s, v);
+					if !mine.contains(&f.id) {
+						mine.push(f.id);
+					}
+				},
+			);
 		}
 		// Children first: a canvas plans one level above the deepest
 		// planning canvas it draws.
@@ -2805,7 +2897,7 @@ impl Fragments {
 			f.used = frame;
 			f.shown = now;
 			f.ideal = ideal;
-			let deps = f.image_deps(frag, &sh.images);
+			let deps = f.deps(frag, &sh.images, &sh.slots);
 			let own = f.canvas.full_redraw
 				|| f.version != frag.version
 				|| f.size != frag.size
@@ -2967,22 +3059,24 @@ impl Fragments {
 		});
 		let mut writes = stamp.map(Stamp::writes);
 		let uploads = Some(&mut out.uploads);
-		let passes = f.render(sh, device, views, id, recording, uploads, encoder, &mut writes);
+		let recorded = f.render(sh, device, views, id, recording, uploads, encoder, &mut writes);
 		if stamp.is_some() && writes.is_none() {
 			*stamp = None;
 			out.stamped = true;
 		}
-		out.members.push((id, passes));
-		out.passes += passes;
+		out.members.push((id, recorded.passes));
+		out.passes += recorded.passes;
+		out.draws += recorded.draws;
 		out.planned.push(id);
 	}
 
 	/// Finishes `encoder`, the frame's last command buffer: `rendered`'s
 	/// open encoder continued with the frame's own canvas (`passes` render
-	/// passes of it), else that canvas's alone. Submits it after
-	/// `rendered`'s buffers, all after `rendered`'s upload encoder, and
-	/// charges the fragment canvases recorded into it their share of the
-	/// finish (the uploads' included, [`Self::charge`]).
+	/// passes of it, the copy into a drawable included when it holds one), else
+	/// that canvas's alone. Submits it after `rendered`'s buffers, all after
+	/// `rendered`'s upload encoder, and charges the fragment canvases
+	/// recorded into it their share of the finish (the uploads' included,
+	/// [`Self::charge`]).
 	pub(crate) fn submit(
 		&mut self,
 		queue: &wgpu::Queue,
@@ -3139,9 +3233,10 @@ impl Fragments {
 			self.finish(done, &mut results);
 		}
 		drop(pending);
-		for (id, (buffer, passes, stamped)) in results.into_iter().flatten() {
+		for (id, (buffer, recorded, stamped)) in results.into_iter().flatten() {
 			out.buffers.push(buffer);
-			out.passes += passes;
+			out.passes += recorded.passes;
+			out.draws += recorded.draws;
 			out.stamped |= stamped;
 			out.planned.push(id);
 		}
@@ -3545,6 +3640,82 @@ mod tests {
 	fn frame(renderer: &mut Renderer, gpu: &Gpu, scene: &Scene) -> crate::FrameTimings {
 		renderer.render_offscreen(gpu, scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
 		renderer.frame_timings()
+	}
+
+	/// Eight 128 px tiles in a row, each with a fill and a ring (alternating
+	/// pipelines, so every shape is a draw of its own): a change in one tile
+	/// issues only that tile's two draws.
+	#[test]
+	fn partial_redraws_issue_only_the_draws_their_damage_reaches() {
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = Renderer::new(&gpu);
+		let tiles = |hot: Rgba| {
+			let mut scene = Scene::new();
+			for i in 0..8 {
+				let x = i as f32 * 128.0 + 32.0;
+				fill(
+					&mut scene,
+					Rect::new(x, 32.0, 24.0, 24.0),
+					if i == 3 { hot } else { Rgba::WHITE },
+				);
+				scene.ring(
+					Rect::new(x + 40.0, 32.0, 24.0, 24.0),
+					Radii::ZERO,
+					2.0,
+					&Paint::Solid(Rgba::WHITE),
+				);
+			}
+			scene
+		};
+		let mut frame = |scene: &Scene| {
+			renderer.render_offscreen(&gpu, scene, &mut NoGlyphs, 1024, 128, 1.0, Rgba::BLACK);
+			renderer.frame_timings()
+		};
+		let t = frame(&tiles(Rgba::WHITE));
+		assert_eq!((t.passes, t.draws), (2, 16), "a full redraw issues every shape");
+		let t = frame(&tiles(Rgba::new(1.0, 0.0, 0.0, 1.0)));
+		assert_eq!((t.passes, t.draws), (2, 2), "the damaged tile issues its own two shapes");
+	}
+
+	#[test]
+	fn draws_reach_only_rects_their_bounds_touch() {
+		let g = Globals {
+			origin: [10.0, 0.0],
+			size:   [256.0, 256.0],
+			scale:  2.0,
+			edge:   1.0,
+			pad:    [0.0; 2],
+		};
+		let draw = |bounds| Draw { pipe: Pipe::Fill, tex: Tex::Dummy, range: 0..1, bounds };
+		let d = draw(Rect::new(10.0, 0.0, 8.0, 8.0));
+		assert!(reaches(&d, &g, [0, 0, 4, 4]));
+		assert!(reaches(&d, &g, [17, 0, 8, 8]), "within the pad");
+		assert!(!reaches(&d, &g, [19, 0, 8, 8]));
+		assert!(reaches(&draw(Rect::new(f32::NAN, 0.0, 1.0, 1.0)), &g, [100, 100, 4, 4]));
+	}
+
+	#[test]
+	fn window_frames_that_draw_nothing_keep_the_frame_version() {
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = Renderer::new(&gpu);
+		let mut scene = Scene::new();
+		fill(&mut scene, Rect::new(4.0, 4.0, 20.0, 20.0), Rgba::WHITE);
+		let t = frame(&mut renderer, &gpu, &scene);
+		assert_eq!(t.passes, 2, "the root pass and the copy");
+		let first = renderer.frame_version;
+		let t = frame(&mut renderer, &gpu, &scene);
+		assert_eq!(
+			(renderer.frame_version, t.passes, t.draws),
+			(first, 1, 0),
+			"unchanged: the copy alone"
+		);
+		let image = renderer.render_to_texture(&gpu, &scene, &mut NoGlyphs, 32, 16, 1.0, Rgba::BLACK);
+		renderer.remove_image(image);
+		frame(&mut renderer, &gpu, &scene);
+		assert_eq!(renderer.frame_version, first, "a side render leaves the window's pixels");
+		fill(&mut scene, Rect::new(30.0, 30.0, 10.0, 10.0), Rgba::WHITE);
+		frame(&mut renderer, &gpu, &scene);
+		assert!(renderer.frame_version > first);
 	}
 
 	#[test]
@@ -4262,5 +4433,72 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 			assert!(redrawn.is_some_and(|a| a < whole), "only what it did not hold: {redrawn:?}");
 			check(&mut renderer, y);
 		}
+	}
+	/// A slot's value replans the canvases drawing a layer that names it, with
+	/// no new recording; the same value again, or none, replans nothing.
+	#[test]
+	fn slot_values_replan_canvases_without_new_versions() {
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = Renderer::new(&gpu);
+		let id = FragmentId::next();
+		let slot = crate::SlotId::next();
+		let mut inner = Scene::new();
+		let mut layer = Layer::new(Rect::new(0.0, 0.0, 40.0, 30.0));
+		layer.slot = Some(slot);
+		inner.push_layer(layer);
+		content(&mut inner);
+		inner.pop_layer();
+		let recording = Arc::new(Fragment { id, version: 1, size: [40.0, 30.0], scene: inner });
+		let mut scene = Scene::new();
+		scene.fragment(Rect::new(8.0, 8.0, 40.0, 30.0), &recording);
+		assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 1);
+		assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 0, "unchanged");
+		let value = |opacity| crate::SlotValue { opacity: Some(opacity), transform: None };
+		renderer.set_slot(slot, value(0.5));
+		assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 1, "a new slot value replans it");
+		assert_eq!(renderer.fragments.get(id).unwrap().version, 1, "the recording is the same");
+		renderer.set_slot(slot, value(0.5));
+		assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 0, "the same value again");
+		renderer.remove_slot(slot);
+		assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 1, "a removed slot replans it");
+	}
+
+	/// A slotted layer of the root scene damages only the tiles its old and new
+	/// composite touch.
+	#[test]
+	fn slotted_root_layer_damages_only_its_tiles() {
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = Renderer::new(&gpu);
+		let slot = crate::SlotId::next();
+		let bounds = Rect::new(300.0, 300.0, 40.0, 40.0);
+		let mut scene = Scene::new();
+		fill(&mut scene, Rect::new(0.0, 0.0, 512.0, 512.0), Rgba::new(0.9, 0.9, 0.9, 1.0));
+		let mut layer = Layer::new(bounds);
+		layer.slot = Some(slot);
+		scene.push_layer(layer);
+		fill(&mut scene, bounds, Rgba::new(0.1, 0.2, 0.8, 1.0));
+		scene.pop_layer();
+		let draw = |renderer: &mut Renderer| {
+			renderer.render_offscreen(&gpu, &scene, &mut NoGlyphs, 512, 512, 1.0, Rgba::BLACK);
+			renderer.frame_timings()
+		};
+		draw(&mut renderer);
+		// Device rects `[x, y, w, h]` of the redraw, within `[x0, y0, x1, y1]`.
+		let within = |renderer: &Renderer, [x0, y0, x1, y1]: [u32; 4]| {
+			let rects = renderer.root.redraw.as_ref().expect("a partial redraw");
+			!rects.is_empty()
+				&& rects
+					.iter()
+					.all(|r| r[0] >= x0 && r[1] >= y0 && r[0] + r[2] <= x1 && r[1] + r[3] <= y1)
+		};
+		renderer.set_slot(slot, crate::SlotValue { opacity: Some(0.4), transform: None });
+		let t = draw(&mut renderer);
+		assert!(!t.full_redraw);
+		assert!(within(&renderer, [256, 256, 384, 384]), "{:?}", renderer.root.redraw);
+		let shift = Mat4::from_translation(Vec3::new(40.0, 0.0, 0.0));
+		renderer.set_slot(slot, crate::SlotValue { opacity: Some(0.4), transform: Some(shift) });
+		let t = draw(&mut renderer);
+		assert!(!t.full_redraw);
+		assert!(within(&renderer, [256, 256, 512, 384]), "{:?}", renderer.root.redraw);
 	}
 }

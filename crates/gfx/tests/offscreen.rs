@@ -1586,3 +1586,27 @@ fn image_updates_clip_to_the_image_and_the_rows_given() {
 	renderer.update_image(&gpu, image, region, &rows(region, 16), 8);
 	assert_shows(&render_image(&gpu, &mut renderer, &scene), &model, "clipped");
 }
+
+#[test]
+fn partial_redraw_keeps_transformed_composites_that_reach_into_the_damage() {
+	let gpu = Gpu::new().expect("Metal device");
+	let mut renderer = Renderer::new(&gpu);
+	for (step, blue) in [0.0, 1.0].into_iter().enumerate() {
+		let mut scene = Scene::new();
+		scene.fill(Rect::new(0.0, 0.0, 384.0, 128.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+		// A rotated layer across the first tile edge (x = 128): its composite
+		// reaches into the tile the change below damages.
+		let card = Rect::new(96.0, 40.0, 48.0, 48.0);
+		let mut layer = Layer::new(card);
+		layer.transform = Mat4::from_translation(Vec3::new(120.0, 64.0, 0.0))
+			* Mat4::from_rotation_z(0.5)
+			* Mat4::from_translation(Vec3::new(-120.0, -64.0, 0.0));
+		scene.push_layer(layer);
+		scene.fill(card, Radii::all(6.0), &Paint::Solid(RED));
+		scene.pop_layer();
+		let swatch = Rgba::new(0.0, 0.0, blue, 1.0);
+		scene.fill(Rect::new(200.0, 50.0, 20.0, 20.0), Radii::ZERO, &Paint::Solid(swatch));
+		let img = renderer.render_to_image(&gpu, &scene, &mut Blocks, 384, 128, 1.0, Rgba::WHITE);
+		assert_eq!(img, render(&scene, 384, 128, Rgba::WHITE), "step {step}");
+	}
+}

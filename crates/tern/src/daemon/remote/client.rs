@@ -1081,13 +1081,20 @@ struct Reached {
 /// [`proto::MAX_AUTH_FRAME`] beside the keys and the chain. A larger one
 /// goes on the stream once the host accepted.
 const MAX_GREETING: usize = 16 << 10;
-/// How often [`Link::pump`] looks at what the connection heard.
+/// How often [`watched`] looks at the handshake, and the least time between two
+/// of [`Link::pump`]'s looks at the connection ([`look_after`]).
 const TICK: Duration = Duration::from_millis(250);
 /// The silence after the app came back to the front ([`Ask::Check`]) past
 /// which a connection counts as stalled: a keep-alive interval and a half,
 /// as a live one answers the first keep-alive (or a direct one's move to a
 /// fresh socket) by then.
 const WAKE_STALL: Duration = Duration::from_millis(1500);
+/// How long [`Link::pump`] waits before it looks again at what the connection
+/// heard: a quarter of the silence that would count as a stall (`quiet`), at
+/// least [`TICK`], so a stall is noticed within a quarter of its window.
+fn look_after(quiet: Duration) -> Duration {
+	(quiet / 4).max(TICK)
+}
 /// The most a handshake may take in all while the host keeps sending its
 /// welcome ([`Watch`]): a link that only trickles gets a fresh attempt
 /// rather than holding this one forever.
@@ -1438,8 +1445,9 @@ impl Link {
 		requests: &mut mpsc::UnboundedReceiver<Outgoing>,
 		retry: &mut mpsc::UnboundedReceiver<Ask>,
 	) -> Pumped {
-		let mut tick = tokio::time::interval(TICK);
-		tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+		// The first look is immediate; each look schedules the next
+		// ([`look_after`]).
+		let mut look = std::pin::pin!(tokio::time::sleep(Duration::ZERO));
 		// The datagrams received so far, when that count last moved, and
 		// whether the connection stalled since.
 		let mut watch = Watchdog::new(session.conn.received(), Instant::now());
@@ -1491,9 +1499,10 @@ impl Link {
 						woke = true;
 						watch.reset(session.conn.received(), Instant::now());
 						dialer.endpoints.rebind();
+						look.as_mut().reset(tokio::time::Instant::now() + look_after(WAKE_STALL));
 					}
 				},
-				_ = tick.tick() => {
+				() = &mut look => {
 					let Some(state) = shared.upgrade() else {
 						return Pumped::Done;
 					};
@@ -1505,6 +1514,7 @@ impl Link {
 					let received = session.conn.received();
 					let now = Instant::now();
 					let quiet = if woke { WAKE_STALL } else { live::stall_after(rtt) };
+					look.as_mut().reset(tokio::time::Instant::now() + look_after(quiet));
 					if watch.moved(received) {
 						woke = false;
 					} else if woke && watch.silent(now) >= live::stall_after(rtt) {
@@ -2600,6 +2610,18 @@ mod tests {
 			}
 		};
 		assert_eq!((elapsed, late), (WELCOME_MOST, Late::Slow));
+	}
+
+	/// The link looks a few times per stall window, never faster than a tick.
+	#[test]
+	fn a_link_looks_four_times_per_quiet_window_but_never_more_often_than_a_tick() {
+		assert_eq!(look_after(live::STALL), Duration::from_millis(750));
+		assert_eq!(look_after(WAKE_STALL), Duration::from_millis(375));
+		assert_eq!(
+			look_after(live::stall_after(Some(Duration::from_secs(2)))),
+			Duration::from_secs(2)
+		);
+		assert_eq!(look_after(Duration::from_millis(400)), TICK);
 	}
 
 	/// The user's retry starts the count over: after attempts that wait

@@ -590,6 +590,33 @@ mod tests {
 	}
 
 	#[test]
+	fn a_push_after_the_job_caught_up_continues_its_parse() {
+		let lines = source(BATCH + 50);
+		let want = one_pass(&lines);
+		let text: Arc<str> = Arc::from(lines.join("\n"));
+		let mut at = 0;
+		let rows: Vec<_> = lines
+			.iter()
+			.map(|line| {
+				let row = at..at + line.len();
+				at = row.end + 1;
+				row
+			})
+			.collect();
+		// The template literal opens in the first push and closes in the second.
+		let split = BATCH - 1;
+		let mut h = Job::start(Grammar::Path(String::from("a.ts")), Wake::Noop);
+		h.push_source(0, Arc::clone(&text), Arc::from(&rows[..split]));
+		until(&mut h, |h| h.spans(0, split - 1).is_some());
+		assert!(!h.pending());
+		h.push_source(0, text, Arc::from(&rows[split..]));
+		until(&mut h, |h| h.spans(0, lines.len() - 1).is_some());
+		for (i, want) in want.iter().enumerate() {
+			assert_eq!(h.spans(0, i), Some(want), "line {i}");
+		}
+	}
+
+	#[test]
 	fn resets_start_the_parser_over() {
 		let mut h = Job::start(Grammar::Name(String::from("rust")), Wake::Noop);
 		h.push(0, Arc::from(vec![String::from("/* open")]));

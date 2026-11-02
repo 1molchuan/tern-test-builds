@@ -633,6 +633,44 @@ fn a_code_block_scrolled_back_in_shows_its_colors_at_once() {
 }
 
 #[test]
+fn a_long_code_block_highlights_only_what_its_rows_reach_until_scrolled() {
+	let mut pane = Pane::new();
+	pane.clip(300.0);
+	pane.main(&[json!({"id": "c", "k": "code", "p": {"text": rust_lines(3000), "lang": "rust"}})]);
+	stencil_highlight::settle();
+	pane.app.ui.update(pane.now);
+	stencil_ui::run_callbacks(&mut pane.app);
+	assert!(!with_class(&pane, "tk-keyword").is_empty(), "the top rows are colored");
+
+	let height = pane.view.height(&mut pane.app.ui);
+	pane.sync_range(height - 100.0, height);
+	assert!(
+		with_class(&pane, "tk-keyword").is_empty(),
+		"rows past the first lines wait for their highlight"
+	);
+	for _ in 0..2 {
+		stencil_highlight::settle();
+		pane.app.ui.update(pane.now);
+		stencil_ui::run_callbacks(&mut pane.app);
+	}
+	assert!(!with_class(&pane, "tk-keyword").is_empty(), "colored once the rows reached them");
+}
+
+#[test]
+fn a_code_block_given_the_same_text_again_starts_no_highlight() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "c", "k": "code", "p": {"text": rust_lines(4), "lang": "rust"}})]);
+	stencil_highlight::settle();
+	pane.app.ui.update(pane.now);
+	stencil_ui::run_callbacks(&mut pane.app);
+	assert!(!stencil_highlight::settle(), "no live job");
+	pane.frame(json!([["set", "c", {"text": rust_lines(4), "lang": "rust"}]]));
+	pane.sync();
+	assert!(!stencil_highlight::settle(), "still no live job");
+	assert!(!with_class(&pane, "tk-keyword").is_empty(), "the colors stay");
+}
+
+#[test]
 fn a_code_block_shown_again_in_a_new_pane_shows_its_colors_at_once() {
 	let frame = json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 		{"id": "c", "k": "code", "p": {"text": rust_lines(4), "lang": "rust"}}

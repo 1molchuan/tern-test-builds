@@ -33,6 +33,12 @@ use crate::{
 	translate,
 };
 
+/// How long after the user's last input the display keeps its full rate
+/// (ms of app time): the program output answering it (a shell's echo)
+/// draws at the next refresh rather than on a capped one.
+#[cfg(target_os = "macos")]
+const INPUT_HOLD_MS: f64 = 1000.0;
+
 /// A platform window showing a [`Doc`].
 ///
 /// It owns the GPU surface, input, host sync, `-webkit-app-region` dragging,
@@ -183,6 +189,12 @@ pub struct DocWindow<D: Doc> {
 	/// on|off` set it, over [`stencil_platform::saving_power`]'s answer,
 	/// until the window closes.
 	pub(crate) battery:     Option<bool>,
+	/// App time (ms) of the user's last input ([`interactive`]).
+	#[cfg(target_os = "macos")]
+	input_at:               f64,
+	/// The display link's cap as last set ([`Host::set_frame_rate`]).
+	#[cfg(target_os = "macos")]
+	display_hz:             Option<f64>,
 	/// The latest host pointer move not yet dispatched, with its host event
 	/// time: moves arrive faster than frames and each one hit-tests, so only
 	/// the last one before a frame or any other event reaches the document.
@@ -566,6 +578,35 @@ const fn on_screen(_: &Host) -> bool {
 	true
 }
 
+/// Whether `event` is the user's input (pointer, wheel, gestures, keys,
+/// text, a drag over the window), which keeps the display at its full rate
+/// for [`INPUT_HOLD_MS`].
+#[cfg(target_os = "macos")]
+const fn interactive(event: &Event) -> bool {
+	matches!(
+		event,
+		Event::PointerDown { .. }
+			| Event::PointerUp { .. }
+			| Event::PointerMove { .. }
+			| Event::PointerCancel { .. }
+			| Event::Scroll { .. }
+			| Event::Magnify { .. }
+			| Event::Rotate { .. }
+			| Event::SmartMagnify { .. }
+			| Event::Swipe { .. }
+			| Event::FingerSwipe { .. }
+			| Event::Pressure { .. }
+			| Event::Pencil { .. }
+			| Event::Key { .. }
+			| Event::Text(_)
+			| Event::Preedit { .. }
+			| Event::Command(_)
+			| Event::DragEnter { .. }
+			| Event::DragOver { .. }
+			| Event::Drop { .. }
+	)
+}
+
 /// The platform's current keyboard layout id, interned for
 /// [`stencil_ui::HostCaps::keyboard_layout`].
 fn keyboard_layout() -> Option<stencil_ui::Atom> {
@@ -595,6 +636,15 @@ fn page_wake(proxy: stencil_platform::Proxy) -> Wake {
 }
 
 impl<D: Doc> DocWindow<D> {
+	/// Caps the display at `hz` (`None`: its full rate) when that changed.
+	#[cfg(target_os = "macos")]
+	fn cap_display(&mut self, host: &mut Host, hz: Option<f64>) {
+		if self.display_hz != hz {
+			self.display_hz = hz;
+			host.set_frame_rate(hz);
+		}
+	}
+
 	/// Wraps `doc` for a window opened with `options` (a `material`, and on
 	/// macOS, Linux and Windows
 	/// [`Chrome::Bare`](stencil_platform::Chrome::Bare), makes the swapchain
@@ -687,6 +737,10 @@ impl<D: Doc> DocWindow<D> {
 			injecting: false,
 			synthetic_pointer: false,
 			battery: None,
+			#[cfg(target_os = "macos")]
+			input_at: f64::NEG_INFINITY,
+			#[cfg(target_os = "macos")]
+			display_hz: None,
 			pending_move: None,
 			scrolls: Resampler::default(),
 			#[cfg(not(target_arch = "wasm32"))]
@@ -1664,13 +1718,19 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// first one back in view paints afresh.
 		let visible = on_screen(host);
 		self.doc.ui().set_occluded(!visible);
-		// While the machine saves power, endless animations that only
-		// repaint step on the document's beat.
+		// Endless animations sample on the document's pace: 60 Hz motion and
+		// 30 Hz repaints, half that while the machine saves power, every frame
+		// while the timeline stands still (`motion-at` shows its exact time).
 		let saving = self.battery.unwrap_or_else(stencil_platform::saving_power);
+		#[cfg(not(target_arch = "wasm32"))]
+		let frozen = self.timeline.frozen();
+		#[cfg(target_arch = "wasm32")]
+		let frozen = false;
+		let pace = stencil_ui::anim::Pace::of(saving, frozen);
 		let ui = self.doc.ui();
 		let policy = ui.frame_policy();
-		if policy.step_repaints != saving {
-			ui.set_frame_policy(stencil_ui::anim::FramePolicy { step_repaints: saving, ..policy });
+		if policy.pace != pace {
+			ui.set_frame_policy(stencil_ui::anim::FramePolicy { pace, ..policy });
 		}
 		// The server lost what the window showed (X11 expose, shown again):
 		// the last frame draws again even when nothing changed.
@@ -1726,7 +1786,10 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			self.renderer.set_options(&self.gpu, &options);
 			let look = Some((options, clear));
 			let ui = self.doc.ui();
-			let stale = std::mem::take(&mut self.stale) || self.look != look || ui.needs_paint();
+			// Drawn again whatever changed: the screen may not show the last
+			// frame (not shown, hidden, exposed, resized) or the look changed.
+			let forced = std::mem::take(&mut self.stale) || self.look != look;
+			let stale = forced || ui.needs_paint();
 			self.look = look;
 			let scale = ui.scale;
 			if stale {
@@ -1742,6 +1805,11 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			// the document is unchanged), in the transaction they commit in.
 			drawn = stale || web;
 			if drawn {
+				// It presents even unchanged when the screen may lag or web views
+				// move with it (in the transaction they commit in).
+				if forced || web {
+					self.renderer.forget_screen();
+				}
 				let (scene, glyphs) = self.doc.ui().last_frame();
 				let span = tracing::trace_span!("render").entered();
 				let ready = self
@@ -1758,7 +1826,11 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		}
 		// A frame that waits for a drawable presents later; the rest now.
 		let hold = match staged {
-			Some((web, true)) => Some(web),
+			Some((web, true)) => {
+				// Rendered while it waits for a drawable; only its copy waits.
+				self.renderer.submit_drawn(&self.gpu);
+				Some(web)
+			},
 			Some((web, false)) => {
 				self.present(host, web, now);
 				sample.web = web;
@@ -1812,6 +1884,17 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		}
 		// Out of sight, only the app's own tick keeps frames coming at once.
 		let next = (more && visible) || ticking || self.scrolls.pending();
+		// Only paced animation (or nothing) pending and no input for a while:
+		// the display may refresh at the motion rate.
+		#[cfg(target_os = "macos")]
+		{
+			let quiet = self.now - self.input_at >= INPUT_HOLD_MS;
+			let pace = self.doc.ui().frame_policy().pace;
+			let hz = pace
+				.hz(stencil_ui::anim::AnimClass::Motion)
+				.filter(|_| quiet && !next);
+			self.cap_display(host, hz);
+		}
 		if let Some(web) = hold {
 			self.perf.deferred();
 			#[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -1845,6 +1928,11 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		}
 		self.perf.turn();
 		self.perf.event();
+		#[cfg(target_os = "macos")]
+		if interactive(&event) {
+			self.input_at = (host.now() - self.start) * 1000.0;
+			self.cap_display(host, None);
+		}
 		// Host hover moves wait for the next frame (the latest one wins).
 		// Moves with a button down apply at once: a drag out of the window
 		// begins from the event being dispatched (macOS). Injected ones too,
@@ -1884,6 +1972,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		self.perf.woke();
 		self.catch_up(host);
 		self.tell_refused();
+		// Wakes run while frames may not (macOS stops them out of sight): the
+		// document learns whether it shows before it handles what woke it.
+		self.doc.ui().set_occluded(!on_screen(host));
 		self.doc.refresh();
 		#[cfg(not(target_arch = "wasm32"))]
 		self.serve_extensions(host);

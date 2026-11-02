@@ -5,8 +5,15 @@ use crate::{
 	css::{Property, Value},
 };
 
+/// How long a caret blinks after the last input, focus or caret move (ms): then
+/// it holds solid and wakes nothing until the next one (GTK's
+/// `gtk-cursor-blink-timeout` default). Every caret shares it: text fields',
+/// the code and Markdown editors', terminal cursors and the carets of a
+/// terminal's content.
+pub const CARET_BLINK_TIMEOUT_MS: f64 = 10_000.0;
+
 /// A text caret's on/off cycle in milliseconds; fades need frames only during
-/// their ramps.
+/// their ramps, and nothing past [`CARET_BLINK_TIMEOUT_MS`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CaretAnimation {
 	/// Visible interval, including the fade-out at its end.
@@ -62,6 +69,11 @@ impl CaretAnimation {
 		let phase = elapsed.rem_euclid(period);
 		let cycle = elapsed - phase;
 		let fade_out = self.on_ms - self.fade_ms;
+		// Idle past the timeout, no cycle starts hiding the caret: it holds
+		// solid.
+		if cycle + fade_out >= CARET_BLINK_TIMEOUT_MS {
+			return Sample { opacity: 1.0, next: None, fading: false };
+		}
 		let fade_in = period - self.fade_ms;
 		if phase < fade_out {
 			Sample { opacity: 1.0, next: Some(cycle + fade_out), fading: false }
@@ -156,8 +168,9 @@ pub fn caret_opacity(doc: &Document, node: NodeId) -> f32 {
 	sample(doc, node).opacity
 }
 
-/// The next plateau/ramp boundary; static, hidden and unfocused carets, and
-/// those of a document out of sight, schedule no wakeup.
+/// The next plateau/ramp boundary; static, hidden, unfocused and idle (past
+/// [`CARET_BLINK_TIMEOUT_MS`]) carets, and those of a document out of sight,
+/// schedule no wakeup.
 pub fn caret_due(doc: &Document) -> Option<f64> {
 	if doc.occluded {
 		return None;
@@ -182,6 +195,18 @@ pub(super) fn tick(doc: &mut Document, node: NodeId) -> bool {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn the_blink_holds_solid_once_idle_past_the_timeout() {
+		for animation in [CaretAnimation::default(), CaretAnimation::BREATHING] {
+			let last = animation.sample(CARET_BLINK_TIMEOUT_MS - 50.0);
+			assert_eq!(last.next, Some(CARET_BLINK_TIMEOUT_MS), "the cycle under way runs out");
+			for time in [CARET_BLINK_TIMEOUT_MS, CARET_BLINK_TIMEOUT_MS + 650.0, 3_600_000.0] {
+				let s = animation.sample(time);
+				assert_eq!((s.opacity, s.next, s.fading), (1.0, None, false), "at {time}");
+			}
+		}
+	}
 
 	#[test]
 	fn breathing_has_continuous_edges_and_sleeps_on_plateaus() {

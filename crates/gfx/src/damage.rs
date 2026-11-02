@@ -416,7 +416,12 @@ pub struct SceneHashes {
 
 impl SceneHashes {
 	/// Recomputes the hashes of `scene`, whose images are `images`.
-	pub fn compute(&mut self, scene: &Scene, images: &FxHashMap<u64, ImageEntry>) {
+	pub fn compute(
+		&mut self,
+		scene: &Scene,
+		images: &FxHashMap<u64, ImageEntry>,
+		slots: &crate::slots::Slots,
+	) {
 		let n = scene.cmds.len();
 		self.cmd.clear();
 		self.cmd.resize(n, 0);
@@ -454,9 +459,10 @@ impl SceneHashes {
 					let Cmd::PushLayer(layer) = &scene.cmds[at] else {
 						continue;
 					};
+					let layer = slots.resolve(layer);
 					let parent = open.last().map_or_default(|p| p.3);
-					let at = placement(layer, parent);
-					mix(mix(composite_params(layer, images), content), at)
+					let at = placement(&layer, parent);
+					mix(mix(composite_params(&layer, images), content), at)
 				},
 				_ => cmd_hash(scene, cmd, images, origin),
 			};
@@ -810,14 +816,14 @@ mod tests {
 		scene.push_layer(plain); // 9: unclosed ancestors still see descendants.
 		scene.push_layer(glass); // 10
 		let mut hashes = SceneHashes::default();
-		hashes.compute(&scene, &FxHashMap::default());
+		hashes.compute(&scene, &FxHashMap::default(), &crate::slots::Slots::default());
 		for (at, end, backdrop) in
 			[(1, 9, true), (2, 6, true), (3, 5, false), (6, 8, false), (9, 11, true), (10, 11, false)]
 		{
 			assert_eq!(hashes.end[at], end, "layer {at}");
 			assert_eq!(hashes.backdrop_below[at], backdrop, "layer {at}");
 		}
-		hashes.compute(&Scene::new(), &FxHashMap::default());
+		hashes.compute(&Scene::new(), &FxHashMap::default(), &crate::slots::Slots::default());
 		assert!(hashes.end.is_empty());
 		assert!(hashes.backdrop_below.is_empty());
 	}
@@ -838,7 +844,7 @@ mod tests {
 			s.glyphs(&moved, &paint);
 			s.pop_layer();
 			let mut h = SceneHashes::default();
-			h.compute(&s, &FxHashMap::default());
+			h.compute(&s, &FxHashMap::default(), &crate::slots::Slots::default());
 			(h.cmd[1], h.layer[0])
 		};
 		// Lengths around the lane count: full chunks, remainders, both.
@@ -875,7 +881,7 @@ mod tests {
 			s.fill(Rect::new(x, 0.0, 5.0, 5.0), Radii::ZERO, &Paint::Solid(Rgba::BLACK));
 			s.pop_layer();
 			let mut h = SceneHashes::default();
-			h.compute(&s, &FxHashMap::default());
+			h.compute(&s, &FxHashMap::default(), &crate::slots::Slots::default());
 			(h.layer[0], h.cmd[2])
 		};
 		let (a, a_item) = build(0.0, 1.0);
@@ -884,5 +890,38 @@ mod tests {
 		assert_eq!(a, b, "opacity only affects the composite");
 		assert_ne!(a_item, b_item, "but the parent's item sees it");
 		assert_ne!(a, c, "content changes the raster hash");
+	}
+	#[test]
+	fn slot_values_change_the_composite_hash_not_the_raster_hash() {
+		use crate::{SlotId, SlotValue, slots::Slots};
+		let id = SlotId::next();
+		let mut s = Scene::new();
+		let mut l = Layer::new(Rect::new(0.0, 0.0, 10.0, 10.0));
+		l.slot = Some(id);
+		s.push_layer(l);
+		s.fill(Rect::new(0.0, 0.0, 5.0, 5.0), Radii::ZERO, &Paint::Solid(Rgba::BLACK));
+		s.pop_layer();
+		let hashes = |slots: &Slots| {
+			let mut h = SceneHashes::default();
+			h.compute(&s, &FxHashMap::default(), slots);
+			(h.layer[0], h.cmd[2])
+		};
+		let mut slots = Slots::default();
+		slots.set(id, SlotValue { opacity: Some(0.5), transform: None });
+		let (a, a_item) = hashes(&slots);
+		slots.set(id, SlotValue { opacity: Some(0.25), transform: None });
+		let (b, b_item) = hashes(&slots);
+		assert_eq!(a, b, "a slot only affects the composite");
+		assert_ne!(a_item, b_item, "but the parent's item sees it");
+		slots.set(id, SlotValue {
+			opacity:   None,
+			transform: Some(glam::Mat4::from_translation(glam::Vec3::new(5.0, 0.0, 0.0))),
+		});
+		let (c, c_item) = hashes(&slots);
+		assert_eq!(a, c);
+		assert_ne!(b_item, c_item, "and its transform");
+		slots.remove(id);
+		let (_, d_item) = hashes(&slots);
+		assert_ne!(c_item, d_item, "a removed slot composites the layer's own values");
 	}
 }

@@ -53,12 +53,13 @@ mod convert;
 pub(crate) mod emit;
 pub(crate) mod filters;
 pub(crate) mod functions;
-mod geometry;
+pub(crate) mod geometry;
 mod hit;
 mod look;
 mod masks;
 pub(crate) mod native_view;
 mod order;
+mod promote;
 pub(crate) mod retained;
 pub(crate) mod scrollbar;
 pub(crate) mod svg;
@@ -248,12 +249,25 @@ impl PaintCx<'_> {
 
 	/// Asks for a repaint of this node at document time `at_ms`, without a
 	/// frame on every refresh until then: painters whose picture changes at
-	/// known times (animated images). The earliest request of a paint wins;
-	/// it lapses unless the paint it causes asks again.
+	/// known times (animated images, spinners). The earliest request of a
+	/// paint wins; it lapses unless the paint it causes asks again. While the
+	/// document paces its animations ([`crate::anim::FramePolicy::pace`]) the
+	/// time moves up to the next tick of the motion grid (a time already
+	/// reached: the tick after now), so painters draw on the frames paced
+	/// animations draw on.
 	pub fn request_frame_at(&self, at_ms: f64) {
+		let at = match self
+			.doc
+			.frame_policy()
+			.pace
+			.hz(crate::anim::AnimClass::Motion)
+		{
+			Some(hz) => crate::anim::grid_ceil(at_ms, hz).max(crate::anim::grid_after(self.now, hz)),
+			None => at_ms,
+		};
 		self
 			.wake
-			.update(|wake| Some(wake.map_or(at_ms, |at| at.min(at_ms))));
+			.update(|wake| Some(wake.map_or(at, |w| w.min(at))));
 	}
 
 	/// Whether `rect` (scene coordinates) may show inside the clips around
@@ -523,6 +537,8 @@ pub struct PaintState {
 	/// Fragment roots ([`Recording::Fragment`]) with their recordings,
 	/// updated by the emitter while it reads the document.
 	fragments: RefCell<FxHashMap<NodeId, Fragmented>>,
+	/// Roots promoted automatically for ambient motion ([`promote`]).
+	promotion: promote::Promotion,
 	/// Former fragment roots turned back to [`Recording::Inline`]: their
 	/// renderer canvas id and last recording version, resumed when they are
 	/// turned on again (the renderer then finds its canvas) and dropped with
@@ -565,6 +581,10 @@ pub struct PaintState {
 	flagged: Vec<NodeId>,
 	/// The live nodes the last build found flagged.
 	dirty_nodes: Vec<NodeId>,
+	/// The paint order's [`order::Plan::items_id`] and [`Key`] of the last
+	/// full emit: while both hold and nothing else asks for painting, a build
+	/// only pushes value slots ([`push_slots`]) and keeps the scene.
+	emitted: Option<(u64, Key)>,
 	/// Nodes' resolved fonts ([`Document::font_metrics`]).
 	pub(crate) font_memos: crate::font_metrics::Memos,
 	/// Paints what builds cull outside the clips too (tests compare both).
@@ -650,6 +670,80 @@ impl Fragmented {
 	}
 }
 
+/// Whether a change of `property` shows only inside the border box of the
+/// element it styles: the recording around a fragment root never reads it
+/// (backgrounds, border, text, SVG and scrollbar colors).
+const fn inside_only(property: Property) -> bool {
+	use Property as P;
+	matches!(
+		property,
+		P::BackgroundColor
+			| P::BackgroundImage
+			| P::BackgroundPosition
+			| P::BackgroundSize
+			| P::BackgroundRepeat
+			| P::BackgroundOrigin
+			| P::BackgroundClip
+			| P::BorderTopColor
+			| P::BorderRightColor
+			| P::BorderBottomColor
+			| P::BorderLeftColor
+			| P::TextDecorationColor
+			| P::CaretColor
+			| P::AccentColor
+			| P::ScrollbarColor
+			| P::Fill
+			| P::FillOpacity
+			| P::Stroke
+			| P::StrokeOpacity
+			| P::StrokeDasharray
+			| P::StrokeDashoffset
+			| P::StopColor
+			| P::StopOpacity
+			| P::StencilCaretAnimation
+	)
+}
+
+/// Whether `property` draws nothing itself: animation and transition settings
+/// and custom properties (what they drive shows in other longhands).
+const fn draws_nothing(property: Property) -> bool {
+	use Property as P;
+	matches!(
+		property,
+		P::Custom
+			| P::TransitionProperty
+			| P::TransitionDuration
+			| P::TransitionTimingFunction
+			| P::TransitionDelay
+			| P::AnimationName
+			| P::AnimationDuration
+			| P::AnimationTimingFunction
+			| P::AnimationDelay
+			| P::AnimationIterationCount
+			| P::AnimationDirection
+			| P::AnimationFillMode
+			| P::AnimationPlayState
+	)
+}
+
+/// Whether styles `a` and `b` of one fragment root draw it alike in the
+/// recording around it: they differ only inside its border box
+/// ([`inside_only`]) or in what draws nothing ([`draws_nothing`]), or in
+/// `color` while neither paints outside it.
+fn outside_alike(a: &ComputedStyle, b: &ComputedStyle) -> bool {
+	let mut alike = true;
+	let mut spill = None;
+	a.for_each_difference(b, |p| {
+		alike &= inside_only(p)
+			|| draws_nothing(p)
+			|| (p == Property::Color
+				&& *spill.get_or_insert_with(|| {
+					look::Look::of(a).spill == 0 && look::Look::of(b).spill == 0
+				}));
+	});
+	alike
+}
+
 /// Where a barrier fragment root ([`Fragmented::barrier`]) is drawn in the
 /// recording around it: everything that recording reads of the root itself
 /// (its own layer, outer shadows and outline follow from its style and
@@ -665,9 +759,12 @@ struct Placement {
 }
 
 impl Placement {
-	/// Whether `self` and `other` draw the root alike.
+	/// Whether `self` and `other` draw the root alike: same place and size,
+	/// and its style the same outside its border box ([`outside_alike`]).
 	fn same(&self, other: &Self) -> bool {
-		self.at == other.at && self.size == other.size && Rc::ptr_eq(&self.style, &other.style)
+		self.at == other.at
+			&& self.size == other.size
+			&& (Rc::ptr_eq(&self.style, &other.style) || outside_alike(&self.style, &other.style))
 	}
 }
 
@@ -675,6 +772,7 @@ impl PaintState {
 	/// Drops a removed node's fragment state; the next build drops its
 	/// renderer canvas.
 	pub(crate) fn forget(&mut self, node: NodeId) {
+		self.promotion.forget(node);
 		let fragment = self.fragments.get_mut().remove(&node).map(|state| state.id);
 		let parked = self.parked.remove(&node).map(|(id, _)| id);
 		self.removed_fragments.extend(fragment.or(parked));
@@ -689,6 +787,18 @@ impl PaintState {
 	/// painted content was replaced; the next build drops their canvases.
 	pub(crate) fn forget_retained(&mut self, node: NodeId) {
 		self.caches.retained.forget(node);
+	}
+
+	/// The app set `node`'s retention: automatic promotion leaves it alone
+	/// from now on.
+	pub(crate) fn claim(&mut self, node: NodeId) {
+		self.promotion.claim(node);
+	}
+
+	/// Whether `node` is a windowed fragment root ([`Recording::Windowed`]).
+	pub(crate) fn windowed(&self, node: NodeId) -> bool {
+		let fragments = self.fragments.borrow();
+		!fragments.is_empty() && fragments.get(&node).is_some_and(|s| s.windowed)
 	}
 
 	/// Whether `node` is a fragment root ([`Recording::Fragment`]).
@@ -904,13 +1014,16 @@ impl Document {
 #[derive(Default)]
 struct Order {
 	/// The last built order.
-	plan:    RefCell<order::Plan>,
+	plan:         RefCell<order::Plan>,
 	/// The [`plan_key`] `plan` is up to date at: `None` before the first
 	/// build and after one over pending style or layout work.
-	built:   Cell<Option<Key>>,
+	built:        Cell<Option<Key>>,
 	/// Nodes whose paint-order inputs changed since its last update, each
 	/// listed once, consumed even when no display list is built.
-	changed: RefCell<Vec<NodeId>>,
+	changed:      RefCell<Vec<NodeId>>,
+	/// A value slot moved a node since the last update: its geometry is
+	/// replayed though the key holds ([`slot_moved`]).
+	replay_slots: Cell<bool>,
 }
 
 /// A document state a paint order is up to date at (see [`plan_key`]).
@@ -940,9 +1053,23 @@ fn plan_key(doc: &Document) -> Option<Key> {
 fn update(doc: &Document, plan: &mut order::Plan, built: Option<Key>) -> Option<Key> {
 	let mut changed = doc.paint.order.changed.borrow_mut();
 	let key = plan_key(doc);
+	let replay = doc.paint.order.replay_slots.replace(false);
 	let _span = tracing::trace_span!("paint_order", count = changed.len()).entered();
 	match (built, key) {
-		(Some(built), Some(key)) if built == key => {},
+		(Some(built), Some(key)) if built == key => {
+			// A value slot moved nodes without a change the key sees.
+			if replay && !plan.replay(doc, changed.iter().copied()) {
+				plan.build(doc);
+			}
+			#[cfg(test)]
+			{
+				if replay {
+					let mut fresh = order::Plan::default();
+					fresh.build(doc);
+					assert!(plan.same(&fresh), "a slot-replayed paint order differs from a fresh one");
+				}
+			}
+		},
 		(Some(built), Some(key))
 			if plan.same_tree()
 				&& (built.structure == key.structure || plan.holds(doc, changed.iter().copied()))
@@ -1015,7 +1142,7 @@ fn shifted_fragments(doc: &Document, plan: &mut order::Plan) {
 fn plan(doc: &Document) -> Ref<'_, order::Plan> {
 	let order = &doc.paint.order;
 	let built = order.built.get();
-	if built.is_none() || built != plan_key(doc) {
+	if built.is_none() || built != plan_key(doc) || order.replay_slots.get() {
 		order
 			.built
 			.set(update(doc, &mut order.plan.borrow_mut(), built));
@@ -1099,6 +1226,10 @@ impl Document {
 /// Flags the painters whose repaint time ([`PaintCx::request_frame_at`]) has
 /// come and asks for a frame at the earliest one still ahead.
 pub(crate) fn wake_due(doc: &mut Document) {
+	if promote::due(doc) {
+		// A promoted root's demotion is due: the next build demotes it.
+		doc.paint.dirty = true;
+	}
 	if doc.paint.wakes.is_empty() {
 		return;
 	}
@@ -1464,13 +1595,64 @@ pub(crate) fn capture_in(
 	})
 }
 
+/// Lists `node`, whose transform a value slot moved ([`crate::anim::slots`]),
+/// for the next order update to replay though no key moved.
+pub(crate) fn slot_moved(doc: &Document, node: NodeId) {
+	if !doc.node(node).paint.order_pending.replace(true) {
+		doc.paint.order.changed.borrow_mut().push(node);
+	}
+	doc.paint.order.replay_slots.set(true);
+}
+
+/// Whether the ink of `node`, whose transform a value slot animates, still lies
+/// within what its parents measured at the last emit
+/// ([`emit::slot_contained`]).
+pub(crate) fn slot_contained(doc: &Document, node: NodeId) -> bool {
+	emit::slot_contained(doc, node)
+}
+
+/// Gives the renderer the values of the document's value slots as `plan`
+/// places them, and forgets the released ones. What a full emit writes into
+/// the layers' fields is what each slot holds then.
+fn push_slots(doc: &mut Document, plan: &order::Plan, renderer: &mut gfx::Renderer) {
+	for id in doc.anim.value_slots.released.drain(..) {
+		renderer.remove_slot(id);
+	}
+	let nodes = &doc.nodes;
+	for (node, slot) in doc.anim.value_slots.iter_mut() {
+		let Some(n) = nodes.get(node) else {
+			continue;
+		};
+		let value = gfx::SlotValue {
+			opacity:   slot
+				.drives
+				.opacity
+				.then(|| convert::opacity(&n.style.computed)),
+			transform: slot
+				.drives
+				.transform
+				.then(|| plan.layer_space(node))
+				.flatten()
+				.map(|s| plan.spaces[s as usize].transform),
+		};
+		if slot.pushed != Some(value) {
+			renderer.set_slot(slot.id, value);
+			slot.pushed = Some(value);
+		}
+	}
+	doc.anim.value_slots.dirty = false;
+}
+
 /// Rebuilds [`PaintState::scene`], rasterizing and uploading images on first
-/// use.
-pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) {
+/// use. `false` when nothing but value slots changed: the scene is kept as it
+/// was and the renderer got the slots' new values.
+pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> bool {
 	let _span = tracing::trace_span!("display_list").entered();
+	let requested = doc.paint.dirty;
 	doc.paint.frame += 1;
 	let frame = doc.paint.frame;
 	svg_image::poll(doc);
+	promote::sync(doc, frame);
 	invalidate(doc, frame);
 	crate::extension::prepare(doc, gpu, renderer);
 	// Closed panes and the like: their canvases go now, not when they age.
@@ -1480,6 +1662,30 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	doc.paint.caches.retained.release(renderer);
 	refresh_fragments(doc, renderer);
 	doc.paint.dirty = false;
+	// Only a frame that moved value slots and nothing else keeps the scene;
+	// any other build (a forced one included) emits as before.
+	let slots = &doc.anim.value_slots;
+	if (slots.dirty || !slots.released.is_empty())
+		&& !requested
+		&& doc.paint.dirty_nodes.is_empty()
+		&& doc.paint.fragment_requests.is_empty()
+		&& !doc.capture_pending()
+		&& doc.paint.emitted.is_some()
+	{
+		let built = doc.paint.order.built.get();
+		let mut plan = std::mem::take(doc.paint.order.plan.get_mut());
+		let key = update(doc, &mut plan, built);
+		let kept = key.is_some_and(|k| doc.paint.emitted == Some((plan.items_id, k)))
+			&& !doc.paint.fragments.get_mut().values().any(|s| s.stale);
+		if kept {
+			push_slots(doc, &plan, renderer);
+		}
+		*doc.paint.order.plan.get_mut() = plan;
+		doc.paint.order.built.set(key);
+		if kept {
+			return false;
+		}
+	}
 	let built = doc.paint.order.built.get();
 	let mut scene = std::mem::take(&mut doc.paint.scene);
 	// Out of the cell while painting: a painter hit-testing meanwhile
@@ -1501,7 +1707,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	let wakes = std::mem::take(&mut doc.paint.wakes);
 	let mut requests = std::mem::take(&mut doc.paint.fragment_requests);
 	let mut results = std::mem::take(&mut doc.paint.fragment_results);
-	let (animating, wakes, counts) = {
+	let (animating, settling, wakes, counts) = {
 		let mut e = emit::Emitter::new(
 			doc,
 			&mut scene,
@@ -1522,7 +1728,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 		for &(ticket, node) in &requests {
 			results.push((ticket, e.fragment_of(&plan, node)));
 		}
-		(e.animating, std::mem::take(&mut e.wakes), e.counts)
+		(e.animating, e.settling, std::mem::take(&mut e.wakes), e.counts)
 	};
 	requests.clear();
 	doc.paint.fragment_requests = requests;
@@ -1533,6 +1739,19 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 		doc.wake_at(at);
 	}
 	doc.paint.wakes = wakes;
+	// A layer that moved settles on the next tick of the motion grid while
+	// the document paces its animations (with its next paced sample, when
+	// one comes), else at the next frame.
+	let settle_at = settling
+		.then(|| {
+			doc.frame_policy()
+				.next_tick(crate::anim::AnimClass::Motion, doc.now)
+		})
+		.flatten();
+	if let Some(at) = settle_at {
+		doc.wake_at(at);
+	}
+	let animating = animating || (settling && settle_at.is_none());
 	if corners.is_some() {
 		scene.pop_clip();
 	}
@@ -1544,12 +1763,22 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	doc.fonts = fonts;
 	let ps = &mut doc.paint;
 	ps.scene = scene;
-	*ps.order.plan.get_mut() = plan;
-	ps.order.built.set(key);
+	ps.emitted = key.map(|k| (plan.items_id, k));
 	ps.caches = caches;
 	ps.animating = animating || !timed.is_empty() || ps.caches.urls.waiting();
-	ps.dirty = ps.animating;
+	ps.dirty = ps.animating || settle_at.is_some();
 	ps.timed = timed;
+	push_slots(doc, &plan, renderer);
+	// Where each transform slot may move before an emit measures again.
+	let transformed: Vec<NodeId> = doc.anim.value_slots.transformed().collect();
+	for node in transformed {
+		let allowance = emit::slot_allowance(doc, node);
+		doc.anim.value_slots.allow(node, allowance);
+	}
+	let ps = &mut doc.paint;
+	*ps.order.plan.get_mut() = plan;
+	ps.order.built.set(key);
+	true
 }
 
 #[cfg(test)]
@@ -1705,6 +1934,39 @@ mod tests {
 			paint(&mut doc, &mut renderer, 32.0),
 			(2, 0),
 			"moved, the row is recorded around again"
+		);
+	}
+
+	/// A barrier root restyled only inside its border box (its background)
+	/// keeps the recording around it; one restyled where the recording around
+	/// it draws (an outer shadow) records it again.
+	#[test]
+	fn barrier_roots_restyled_inside_keep_the_recording_around() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let [pane, row, _] = fragment_page(&mut doc);
+		doc.set_retention(pane, Retention::FRAGMENT);
+		doc.set_retention(row, Retention::FRAGMENT);
+		let paint = |doc: &mut Document, renderer: &mut gfx::Renderer, t: f64| {
+			doc.update(t);
+			doc.scene(&gpu, renderer);
+			let counts = std::mem::take(&mut doc.paint_counts);
+			(counts.recorded, counts.reused)
+		};
+		assert_eq!(paint(&mut doc, &mut renderer, 0.0), (2, 0));
+		let kept = doc.fragment(pane).expect("the pane records");
+		doc.style(row).text(Property::BackgroundColor, "#f00");
+		assert_eq!(paint(&mut doc, &mut renderer, 16.0), (1, 1), "the row records alone");
+		let pane_now = doc.fragment(pane).expect("still recorded");
+		assert!(std::sync::Arc::ptr_eq(&kept, &pane_now), "the pane's recording is kept");
+		doc.style(row).text(Property::BoxShadow, "0 0 4px #000");
+		assert_eq!(
+			paint(&mut doc, &mut renderer, 32.0),
+			(2, 0),
+			"the pane draws the row's outer shadow"
 		);
 	}
 

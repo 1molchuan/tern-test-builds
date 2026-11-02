@@ -1,11 +1,13 @@
 //! An idle window costs nothing: with shells at their prompts, a focused
 //! terminal and nothing arriving, frames come only for the cursor's blink
-//! (a phase change every 530 ms) and restyle and lay out next to nothing.
+//! (a phase change every 530 ms, for 10 s after the last input) and restyle
+//! and lay out next to nothing.
 //!
 //! Headless ([`hermetic::session`]: stock shells, no git repository), on the
 //! session's virtual 120 Hz clock with timing on (every frame the window
 //! would draw is counted, what asked for it included).
 
+mod checkout;
 mod hermetic;
 
 use stencil_harness::{Session, Viewport};
@@ -69,6 +71,65 @@ fn idle(session: &mut Session<Tern>, layout: &str, files: bool) -> (u64, f64, f6
 	let frames = since["frames"].as_u64().expect("frames");
 	let max = |key: &str| since[key]["max"].as_f64().unwrap_or(0.0);
 	(frames, max("restyled"), max("laidOut"), since)
+}
+
+/// Idle past the caret blink timeout (10 s after the last cursor move), a
+/// focused window draws nothing.
+#[test]
+fn an_idle_window_stops_drawing_once_the_cursor_stops_blinking() {
+	let mut session = hermetic::session("idle-timeout");
+	let viewport = Viewport { width: 1200.0, height: 800.0, scale: 1.0 };
+	let out = std::env::temp_dir().join("stencil-idle");
+	session
+		.open("idle-timeout", out, viewport, false, "")
+		.expect("tern boots");
+	for line in ["window-focus on", "ready", "git-read", "wait 11000", "perf mark", "wait 3000"] {
+		run(&mut session, line);
+	}
+	let since = run(&mut session, "perf since").expect("perf since replies");
+	let frames = since["frames"].as_u64().expect("frames");
+	assert!(frames <= 1, "{frames} frames idle past the blink timeout: {since}");
+	// A click into the pane restarts the blink.
+	for line in ["click .tv-rows", "perf mark", "wait 2000"] {
+		run(&mut session, line);
+	}
+	let since = run(&mut session, "perf since").expect("perf since replies");
+	assert!(since["frames"].as_u64().expect("frames") >= 3, "blinking again: {since}");
+}
+
+/// A background tab whose title glint and face pulse run redraws only
+/// those: the tab strip and the panes around them are reused, and each frame
+/// records the two animated elements at most.
+#[test]
+fn a_working_tab_redraws_only_its_motion() {
+	let mut session = hermetic::session("working");
+	let viewport = Viewport { width: 1280.0, height: 800.0, scale: 2.0 };
+	let out = std::env::temp_dir().join("stencil-idle");
+	session
+		.open("working", out, viewport, false, "")
+		.expect("tern boots");
+	let fixture = checkout::crate_dir().join("goldens/fixtures/status-working.txt");
+	let feed = format!("feed {:?}", fixture.display().to_string());
+	for line in [
+		"layout tiles",
+		"window-focus off",
+		"ready",
+		feed.as_str(),
+		"tab new",
+		"ready",
+		"wait 1000",
+		"perf mark",
+		"wait 2400",
+	] {
+		run(&mut session, line);
+	}
+	let since = run(&mut session, "perf since").expect("perf since replies");
+	let stat = |key: &str, field: &str| since[key][field].as_f64();
+	assert!(stat("fragmentsReused", "p50") >= Some(2.0), "the strip and pane are reused: {since}");
+	assert!(
+		stat("fragmentsRecorded", "max") <= Some(2.0),
+		"only the glint and the pulse record: {since}"
+	);
 }
 
 #[test]
