@@ -483,7 +483,8 @@ impl ImageView {
 			self.decode = Some(work::spawn(Decode::new(bytes, target), waker.clone()));
 		} else {
 			self.decode = None;
-			self.parse = Some(work::spawn(vector::Parse { bytes }, waker.clone()));
+			let fonts = ui.fonts.svg_fonts();
+			self.parse = Some(work::spawn(vector::Parse { bytes, fonts }, waker.clone()));
 		}
 		ui.add_class(self.root, "loading");
 		self.facts_dirty = true;
@@ -680,7 +681,8 @@ impl ImageView {
 		if let Some((_, due)) = self.pending {
 			if now >= due {
 				if let Some((bytes, _)) = self.pending.take() {
-					self.parse = Some(work::spawn(vector::Parse { bytes }, self.wake.clone()));
+					let fonts = ui.fonts.svg_fonts();
+					self.parse = Some(work::spawn(vector::Parse { bytes, fonts }, self.wake.clone()));
 				}
 			} else {
 				ui.wake_at(due);

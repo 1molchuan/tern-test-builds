@@ -709,6 +709,7 @@ impl ModelView {
 	pub fn load<A: 'static>(&mut self, ui: &mut Ui<A>, bytes: Arc<[u8]>, name: &str, waker: &Wake) {
 		let _span = tracing::debug_span!("model_load", name, bytes = bytes.len()).entered();
 		self.wake = waker.clone();
+		stencil_model::adopt_fonts(&ui.fonts);
 		let mut kept = Files::default();
 		kept.set_fonts(ModelFonts::shared());
 		if self.name == name {

@@ -10,6 +10,12 @@ authors.workspace = true
 # Pure-Rust font backend (installed fonts from the font directories, skrifa +
 # tiny-skia) on macOS, iOS and Windows too, instead of CoreText or DirectWrite.
 portable = ["dep:tiny-skia", "dep:fontdb", "dep:stencil-image", "dep:web-time"]
+# `impl stencil_gfx::GlyphSource for FontSystem`: the renderer rasterizes
+# atlas misses straight from the registry.
+gfx = ["dep:stencil-gfx"]
+# `FontSystem::svg_fonts`: a usvg font database (installed fonts plus the
+# registered faces) for SVG documents' text.
+svg = ["dep:fontdb"]
 
 [dependencies]
 fontdb = { workspace = true, optional = true }
@@ -18,6 +24,7 @@ rustc-hash.workspace = true
 skrifa.workspace = true
 smallvec.workspace = true
 stencil-color.workspace = true
+stencil-gfx = { workspace = true, optional = true }
 # OpenType SVG glyphs of the portable and DirectWrite backends.
 stencil-image = { workspace = true, optional = true }
 thiserror.workspace = true

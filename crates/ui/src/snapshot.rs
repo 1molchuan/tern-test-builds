@@ -205,7 +205,6 @@ impl Document {
 		let snapshot = Snapshot(Rc::new(RefCell::new(Capture { status, image: None, info: None })));
 		if status == SnapshotStatus::Pending {
 			self
-				.effect
 				.snapshots
 				.pending
 				.push((node, Rc::downgrade(&snapshot.0)));
@@ -235,7 +234,7 @@ impl Document {
 	/// Whether the next paint has any queued subtree captures to complete.
 	/// Fragment recordings do not count ([`Self::fragment_record_pending`]).
 	pub const fn subtree_capture_pending(&self) -> bool {
-		self.effect.snapshots.pending()
+		self.snapshots.pending()
 	}
 
 	/// Whether fragment recordings ([`Ui::record_fragment_then`]) wait for
@@ -251,7 +250,7 @@ impl Document {
 /// Fulfills the independent captures of the tree. Called after the regular
 /// paint but before extension overlays, viewport effects and screenshots.
 pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) {
-	let pending = std::mem::take(&mut doc.effect.snapshots.pending);
+	let pending = std::mem::take(&mut doc.snapshots.pending);
 	for (node, weak) in pending {
 		let Some(capture) = weak.upgrade() else {
 			continue;
@@ -370,8 +369,6 @@ pub(crate) fn run_callbacks<A: HasUi>(app: &mut A) {
 
 #[cfg(test)]
 mod tests {
-	use std::{cell::Cell, rc::Rc};
-
 	use super::*;
 
 	#[test]
@@ -440,11 +437,10 @@ mod tests {
 		snapshot.release();
 		// The handle is released before submission: Scene's lease must keep
 		// the pixels alive through the renderer's queued image retirement.
-		let mut glyphs = doc.glyph_source();
 		let image = renderer.render_to_image(
 			&gpu,
 			&scene,
-			&mut glyphs,
+			&mut doc.fonts,
 			80,
 			40,
 			1.0,
@@ -472,7 +468,11 @@ mod tests {
 		);
 		doc.update(40.0);
 		doc.scene(&gpu, &mut renderer);
-		assert_eq!(invocations.get(), 2, "one ordinary paint and one isolated capture");
+		assert_eq!(
+			doc.painted::<Releasing>(cancel_node).map(|r| r.paints),
+			Some(2),
+			"one ordinary paint and one isolated capture"
+		);
 		assert_eq!(
 			cancelled_capture.status(),
 			SnapshotStatus::Released,
@@ -513,11 +513,10 @@ mod tests {
 			gfx::Rect::new(0.0, 0.0, info.viewport_bounds.w, info.viewport_bounds.h),
 			1.0,
 		);
-		let mut glyphs = doc.glyph_source();
 		let image = renderer.render_to_image(
 			&gpu,
 			&scene,
-			&mut glyphs,
+			&mut doc.fonts,
 			info.pixel_size[0],
 			info.pixel_size[1],
 			info.scale,

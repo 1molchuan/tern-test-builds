@@ -30,7 +30,7 @@ fn frame(
 ) -> gfx::Image {
 	doc.flush();
 	let scene = doc.scene(gpu, renderer).clone();
-	renderer.render_to_image(gpu, &scene, &mut doc.glyph_source(), width, height, 1.0, Rgba::WHITE)
+	renderer.render_to_image(gpu, &scene, &mut doc.fonts, width, height, 1.0, Rgba::WHITE)
 }
 
 #[test]

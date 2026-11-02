@@ -94,6 +94,7 @@ stencil-theme-geist = { path = "crates/theme-geist" }
 stencil-thread = { path = "crates/thread" }
 stencil-trace = { path = "crates/trace" }
 stencil-ui = { path = "crates/ui" }
+stencil-ui-loaders = { path = "crates/ui-loaders" }
 stencil-vcs = { path = "crates/vcs" }
 stencil-webview = { path = "crates/webview" }
 stencil-window = { path = "crates/window" }

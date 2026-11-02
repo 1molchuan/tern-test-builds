@@ -206,7 +206,7 @@ fn css_reveal_scene_preserves_pixels_without_relayout() {
 	let frame = |doc: &mut Document, renderer: &mut gfx::Renderer| {
 		doc.flush();
 		let scene = doc.scene(&gpu, renderer).clone();
-		renderer.render_to_image(&gpu, &scene, &mut doc.glyph_source(), 240, 64, 1.0, Rgba::WHITE)
+		renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 240, 64, 1.0, Rgba::WHITE)
 	};
 	let plain = frame(&mut doc, &mut renderer);
 	let white = Rgba8([255; 4]);
@@ -260,8 +260,7 @@ fn retained_text_paint_follows_its_current_glyph_effect_owner() {
 	let mut shows = |doc: &mut Document| {
 		doc.flush();
 		let scene = doc.scene(&gpu, &mut renderer).clone();
-		let image =
-			renderer.render_to_image(&gpu, &scene, &mut doc.glyph_source(), 240, 96, 1.0, Rgba::WHITE);
+		let image = renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 240, 96, 1.0, Rgba::WHITE);
 		image.pixels.iter().any(|pixel| *pixel != Rgba8([255; 4]))
 	};
 	assert!(shows(&mut doc));

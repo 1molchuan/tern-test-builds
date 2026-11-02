@@ -86,12 +86,6 @@ const FALLBACKS: &[FallbackFace] = &[
 #[cfg(not(target_arch = "wasm32"))]
 const FALLBACKS: &[FallbackFace] = &[];
 
-/// The page fonts' files, for rasterizers outside the text stack (diagrams,
-/// SVG figures).
-pub fn font_files() -> impl Iterator<Item = &'static [u8]> {
-	FACES.iter().map(|face| face.data)
-}
-
 #[cfg(test)]
 mod tests {
 	use stencil_ui::css::parse_stylesheet;

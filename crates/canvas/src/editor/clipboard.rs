@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use stencil_color::Rgba8;
 use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_image::{Bitmap, Format, Limits, svg::Svg};
+use stencil_text::SvgFonts;
 
 use super::{Clip, Core, Measure, Paste};
 use crate::{
@@ -152,7 +153,7 @@ impl Picture {
 	/// than [`MAX_PICTURE_SIDE`] scaled down to it. `None` when `bytes` are
 	/// no image.
 	#[must_use]
-	pub fn decode(bytes: Vec<u8>) -> Option<Self> {
+	pub fn decode(bytes: Vec<u8>, fonts: &SvgFonts) -> Option<Self> {
 		match Format::sniff(&bytes) {
 			Some(format) => Self::raster(bytes, format),
 			None => std::str::from_utf8(&bytes).ok().and_then(Self::svg),
@@ -162,7 +163,7 @@ impl Picture {
 	/// SVG markup (a file's, or text copied from a design tool) as a picture
 	/// at its own size; `None` when `text` is no SVG document.
 	#[must_use]
-	pub fn svg(text: &str) -> Option<Self> {
+	pub fn svg(text: &str, fonts: &SvgFonts) -> Option<Self> {
 		let t = text.trim_start();
 		let svg = t.starts_with("<svg")
 			|| (t.starts_with("<?xml") || t.starts_with("<!DOCTYPE svg") || t.starts_with("<!--"))
@@ -172,7 +173,7 @@ impl Picture {
 		}
 		// Text draws only with fonts, which take a moment to index.
 		let options = if t.contains("<text") {
-			usvg::Options { fontdb: stencil_image::svg::system_fonts(), ..usvg::Options::default() }
+			usvg::Options { fontdb: fonts.database(), ..usvg::Options::default() }
 		} else {
 			usvg::Options::default()
 		};
@@ -683,6 +684,11 @@ mod tests {
 		model::{FORMAT, Form, Geo, Label, Look, Stroke},
 	};
 
+	/// SVG fonts of a registry without registered faces.
+	fn fonts() -> SvgFonts {
+		stencil_text::FontSystem::new().svg_fonts()
+	}
+
 	/// Measures monospaced text: 0.6 em per char, 1.2 em per line, wrapping
 	/// at the width.
 	struct Mono;
@@ -900,9 +906,9 @@ mod tests {
 
 	#[test]
 	fn a_retina_screenshot_shows_at_its_point_size() {
-		let shot = Picture::decode(png_at(400, 200, 144.0)).expect("a picture");
+		let shot = Picture::decode(png_at(400, 200, 144.0), &fonts()).expect("a picture");
 		assert_eq!((shot.width, shot.height, shot.size), (400, 200, DVec2::new(200.0, 100.0)));
-		let plain = Picture::decode(png_at(400, 200, 72.0)).expect("a picture");
+		let plain = Picture::decode(png_at(400, 200, 72.0), &fonts()).expect("a picture");
 		assert_eq!(plain.size, DVec2::new(400.0, 200.0));
 		let mut ed = editor(Vec::new());
 		assert!(ed.paste(Paste::Pictures(vec![shot]), None, &mut Mono));
@@ -917,20 +923,20 @@ mod tests {
 		let pixels = vec![Rgba8::new(9, 9, 9, 255); 5000 * 2];
 		let mut bmp = Vec::new();
 		stencil_image::encode_bmp(5000, 2, &pixels, &mut bmp).expect("encodes");
-		let picture = Picture::decode(bmp).expect("a picture");
+		let picture = Picture::decode(bmp, &fonts()).expect("a picture");
 		assert_eq!(picture.mime, "image/png");
 		assert_eq!((picture.width, picture.height), (2500, 1), "halved to fit");
 		assert_eq!(picture.size, DVec2::new(5000.0, 2.0), "it still shows at its size");
-		assert!(Picture::decode(b"not a picture".to_vec()).is_none());
+		assert!(Picture::decode(b"not a picture".to_vec(), &fonts()).is_none());
 	}
 
 	#[test]
 	fn svg_markup_rasterizes_at_twice_its_size() {
 		let svg = r#"<?xml version="1.0"?>
 			<svg xmlns="http://www.w3.org/2000/svg" width="30" height="10"><rect width="30" height="10"/></svg>"#;
-		let picture = Picture::decode(svg.as_bytes().to_vec()).expect("a picture");
+		let picture = Picture::decode(svg.as_bytes().to_vec(), &fonts()).expect("a picture");
 		assert_eq!((picture.width, picture.height, picture.size), (60, 20, DVec2::new(30.0, 10.0)));
-		assert!(Picture::svg("<b>not svg</b>").is_none());
+		assert!(Picture::svg("<b>not svg</b>", &fonts()).is_none());
 	}
 
 	#[test]

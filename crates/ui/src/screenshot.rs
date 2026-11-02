@@ -96,9 +96,15 @@ pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::
 	let gfx::Size { w, h } = viewport;
 	let px = |v: f32| (v * scale).round() as u32;
 	let canvas = crate::paint::canvas_color(doc);
-	let mut glyphs = crate::frame::GlyphSource { fonts: &mut doc.fonts };
-	let page =
-		renderer.render_to_texture(gpu, &doc.paint.scene, &mut glyphs, px(w), px(h), scale, canvas);
+	let page = renderer.render_to_texture(
+		gpu,
+		&doc.paint.scene,
+		&mut doc.fonts,
+		px(w),
+		px(h),
+		scale,
+		canvas,
+	);
 	let Composed { scene, size: [fw, fh], clear } =
 		compose(Capture { page, viewport, scale, canvas });
 	let image = renderer.render_to_image(gpu, &scene, &mut glyphs, px(fw), px(fh), scale, clear);

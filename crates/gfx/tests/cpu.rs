@@ -3,8 +3,8 @@
 
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
-	Filter, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, Gpu, GpuChoice, Image, Layer,
-	LinearGradient, Paint, Radii, Rect, Renderer, Scene, Shadow, Stop,
+	Filter, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, Gpu, GpuChoice, GpuOptions, Image,
+	Layer, LinearGradient, Paint, Radii, Rect, Renderer, Scene, Shadow, Stop,
 };
 
 /// Every key rasterizes to an opaque 3x3 block whose top sits 3 px above the

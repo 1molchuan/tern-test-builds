@@ -5,9 +5,9 @@ use std::sync::Arc;
 use glam::{Mat4, Vec3};
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
-	AtlasGeometry, Filter, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, Gpu, Image, ImageData,
-	ImageFormat, ImageId, ImageRegion, Layer, Paint, Radii, Rect, RenderOptions, Renderer, Sampling,
-	Scene, Shadow,
+	AtlasGeometry, FillRule, Filter, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, Gpu, Image,
+	ImageData, ImageFormat, ImageId, ImageRegion, Layer, LineCap, Paint, PathBuilder, Radii, Rect,
+	RenderOptions, Renderer, Sampling, Scene, Shadow, StrokeStyle,
 };
 
 /// Every key rasterizes to an opaque 3x3 block whose top sits 3 px above the

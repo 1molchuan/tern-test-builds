@@ -100,7 +100,7 @@ fn ours(gpu: &gfx::Gpu, doc: &mut Document, w: u32, h: u32, now: f64) -> gfx::Im
 	doc.update(now);
 	let mut renderer = gfx::Renderer::new(gpu);
 	let scene = doc.scene(gpu, &mut renderer).clone();
-	renderer.render_to_image(gpu, &scene, &mut doc.glyph_source(), w * 2, h * 2, SCALE, Rgba::WHITE)
+	renderer.render_to_image(gpu, &scene, &mut doc.fonts, w * 2, h * 2, SCALE, Rgba::WHITE)
 }
 
 /// resvg's rendering of `svg` over white (opaque, so its premultiplied

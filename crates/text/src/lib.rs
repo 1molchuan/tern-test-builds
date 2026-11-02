@@ -78,3 +78,6 @@ pub use layout::{
 	PlacedBox, PlacedGlyph, RunGlyphs, Shaped, WhiteSpace, Wrap, layout, layout_shaped, shape,
 };
 pub use raster::{FontSmoothing, GlyphBitmap, GlyphKey, GlyphMask, TextSnap};
+pub use registrations::FontRegistrations;
+#[cfg(feature = "svg")]
+pub use svg::SvgFonts;

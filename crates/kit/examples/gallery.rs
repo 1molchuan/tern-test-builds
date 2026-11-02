@@ -345,16 +345,9 @@ fn shoot(
 	let canvas = ui.canvas_color();
 	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "scale 2")]
 	let px = |css: u32| (css as f32 * SCALE) as u32;
-	let image = renderer.render_to_image(
-		gpu,
-		&scene,
-		&mut ui.glyph_source(),
-		px(size.0),
-		px(size.1),
-		SCALE,
-		canvas,
-	);
-	image.save_png(path).expect("write png");
+	let image =
+		renderer.render_to_image(gpu, &scene, &mut ui.fonts, px(size.0), px(size.1), SCALE, canvas);
+	stencil_image::write_png(path, image.width, image.height, &image.pixels).expect("write png");
 }
 
 /// The `#panel` every shape shares. Returns it.

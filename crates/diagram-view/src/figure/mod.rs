@@ -44,7 +44,6 @@ use std::{
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use stencil_color::{PremulRgba8, Rgba8};
 use stencil_diagram::Fonts;
-use stencil_theme_geist::font_files;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::Qos;
 use stencil_ui::{ComputedStyle, NodeId, PaintCx, Ui, VarColor, gfx, text::Family};
@@ -66,8 +65,9 @@ const KEEP: usize = 48;
 /// Largest raster [`raster`] draws, in pixels.
 const MAX_PIXELS: f32 = 16e6;
 
-/// The page fonts every figure parse draws text with, loaded by the first.
-static FONTS: LazyLock<Fonts> = LazyLock::new(|| Fonts::from_data(font_files()));
+/// The page fonts ([`crate::adopt_fonts`]) every figure parse draws text
+/// with, loaded by the first.
+static FONTS: LazyLock<Fonts> = LazyLock::new(|| Fonts::from_data(crate::page_fonts()));
 
 /// The draw backend's form of a prepared figure: retained vector geometry.
 pub type Drawing = gfx::Svg;
@@ -92,7 +92,8 @@ fn draw(cx: &mut PaintCx<'_>, drawing: &Drawing, rect: gfx::Rect) {
 fn parse(svg: &str) -> Result<usvg::Tree, usvg::Error> {
 	let (fontdb, select_fallback) = FONTS.fallback(svg);
 	let options = usvg::Options {
-		font_family: "Geist".to_owned(),
+		// Text naming no family draws in the page's sans face.
+		font_family: fontdb.family_name(&fontdb::Family::SansSerif).to_owned(),
 		fontdb,
 		font_resolver: usvg::FontResolver { select_font: Box::new(select_font), select_fallback },
 		image_href_resolver: source::image_hrefs(),
@@ -391,6 +392,7 @@ pub enum Fence {
 /// written. A finished source is checked (parsed) here, once per source:
 /// one that does not parse is code.
 pub fn fence<A: 'static>(ui: &Ui<A>, root: NodeId, at: usize, text: &str, partial: bool) -> Fence {
+	crate::adopt_fonts(&ui.fonts);
 	let (source, size) = if partial {
 		let repaired = repair(text);
 		let size = repaired.as_deref().and_then(root_size);
@@ -614,6 +616,16 @@ pub fn raster(source: &str, palette: &Palette, scale: f32, background: Rgba8) ->
 mod tests {
 	use super::*;
 
+	/// Makes the Geist theme's faces the page fonts, before any test parses
+	/// (the first parse loads [`FONTS`]).
+	fn page_fonts() {
+		let mut fonts = stencil_ui::text::FontSystem::new();
+		stencil_theme_geist::GEIST
+			.register_fonts(&mut fonts)
+			.expect("the Geist faces parse");
+		crate::adopt_fonts(&fonts);
+	}
+
 	/// `Figure 01` in black, in `font-family` `families`, drawn as a figure.
 	fn pixels(families: &str) -> Vec<PremulRgba8> {
 		line(families, "Figure 01")
@@ -621,6 +633,7 @@ mod tests {
 
 	/// A line of black `text` in `font-family` `families`, drawn as a figure.
 	fn line(families: &str, text: &str) -> Vec<PremulRgba8> {
+		page_fonts();
 		let svg = format!(
 			r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 40" font-family="{families}"><text x="4" y="28" font-size="20" font-weight="700" fill="#000">{text}</text></svg>"##
 		);
@@ -666,6 +679,7 @@ mod tests {
 	/// A finished figure state drawing `svg`, and the key of its drawing in
 	/// the default palette.
 	fn finished(svg: &str) -> (State, u64) {
+		page_fonts();
 		let source: Arc<str> = Arc::from(svg);
 		let hash_of = hash(&*source);
 		let mut st = fresh();

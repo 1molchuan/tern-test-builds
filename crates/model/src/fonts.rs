@@ -2,6 +2,10 @@
 //! `Text`, §6.47), so model text draws with the faces the rest of the app
 //! uses.
 //!
+//! The faces are the page fonts: those registered with the first document
+//! with registered faces that shows a model ([`adopt_fonts`]), with its
+//! family aliases.
+//!
 //! `FontStyle` families map onto the text stack's families: a named family
 //! as written, `SERIF`, `SANS` and `TYPEWRITER` as the generic `serif`,
 //! `sans-serif` and `monospace` (the platform's own where it has them, else
@@ -11,12 +15,12 @@
 //! upright one. Among faces for the same characters the cascade picks by the
 //! user's locale, not the text's `language`.
 
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, OnceLock};
 
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use stencil_mesh::{Face, FontFamily, FontQuery, FontSource};
-use stencil_ui::text::{Family, FontSystem, TextStyle};
+use stencil_ui::text::{Family, FontRegistrations, FontSystem, TextStyle};
 
 /// CSS weight of a `BOLD` face.
 const BOLD: f32 = 700.0;
@@ -35,12 +39,10 @@ pub struct ModelFonts {
 
 /// Where the registry stands.
 enum Registry {
-	/// No lookup yet.
-	Unloaded,
+	/// No lookup yet: the registrations to load it from.
+	Unloaded(FontRegistrations),
 	/// Loaded, with its answers.
 	Loaded(Box<Inner>),
-	/// The page fonts did not parse: text draws nothing.
-	Broken,
 }
 
 /// The loaded registry and its answers.
@@ -59,19 +61,14 @@ struct Inner {
 }
 
 impl Inner {
-	/// The registry with the page fonts; None when they do not parse.
-	fn load() -> Option<Self> {
-		let mut text = FontSystem::new();
-		stencil_theme_geist::GEIST
-			.register_fonts(&mut text)
-			.inspect_err(|e| tracing::warn!(error = %e, "model text has no fonts"))
-			.ok()?;
-		Some(Self {
-			text,
-			styles: Vec::new(),
-			faces: FxHashMap::default(),
+	/// The registry `fonts` describe.
+	fn load(fonts: &FontRegistrations) -> Self {
+		Self {
+			text:     fonts.font_system(),
+			styles:   Vec::new(),
+			faces:    FxHashMap::default(),
 			outlines: FxHashMap::default(),
-		})
+		}
 	}
 
 	/// The index into `styles` of `query`'s style, added on first use.
@@ -126,31 +123,47 @@ fn family(family: &FontFamily) -> Family {
 	)
 }
 
-impl ModelFonts {
-	/// Fonts that load on their first lookup.
-	pub const fn new() -> Self {
-		Self { inner: Mutex::new(Registry::Unloaded) }
-	}
+/// The page fonts, from the first document with registered faces.
+static PAGE_FONTS: OnceLock<FontRegistrations> = OnceLock::new();
 
-	/// The fonts every model parse of the process shares.
-	pub fn shared() -> Arc<Self> {
-		static SHARED: LazyLock<Arc<ModelFonts>> = LazyLock::new(|| Arc::new(ModelFonts::new()));
-		Arc::clone(&SHARED)
+/// Takes the faces and aliases registered with `fonts` as the page fonts of
+/// every model's text ([`ModelFonts::shared`]), unless a document gave them
+/// already or `fonts` has no face registered. Model views call it with their
+/// document's fonts as they show a model. Copies the registration list once.
+pub fn adopt_fonts(fonts: &FontSystem) {
+	if PAGE_FONTS.get().is_some() {
+		return;
+	}
+	let registrations = fonts.registrations();
+	if registrations.faces().next().is_some() {
+		PAGE_FONTS.get_or_init(|| registrations);
 	}
 }
 
-impl Default for ModelFonts {
-	fn default() -> Self {
-		Self::new()
+impl ModelFonts {
+	/// Fonts over a document's registrations
+	/// ([`FontSystem::registrations`]) that load on their first lookup.
+	pub fn new(fonts: FontRegistrations) -> Self {
+		Self { inner: Mutex::new(Registry::Unloaded(fonts)) }
+	}
+
+	/// The fonts every model parse of the process shares, over the page
+	/// fonts ([`adopt_fonts`]); before a document gave them, fonts without
+	/// registered faces that are not kept.
+	pub fn shared() -> Arc<Self> {
+		static SHARED: OnceLock<Arc<ModelFonts>> = OnceLock::new();
+		PAGE_FONTS.get().map_or_else(
+			|| Arc::new(Self::new(FontRegistrations::default())),
+			|page| Arc::clone(SHARED.get_or_init(|| Arc::new(Self::new(page.clone())))),
+		)
 	}
 }
 
 impl FontSource for ModelFonts {
 	fn face(&self, query: &FontQuery<'_>, ch: char) -> Option<Face> {
 		let mut registry = self.inner.lock();
-		if matches!(*registry, Registry::Unloaded) {
-			*registry =
-				Inner::load().map_or(Registry::Broken, |inner| Registry::Loaded(Box::new(inner)));
+		if let Registry::Unloaded(fonts) = &*registry {
+			*registry = Registry::Loaded(Box::new(Inner::load(fonts)));
 		}
 		let Registry::Loaded(inner) = &mut *registry else {
 			return None;
@@ -174,9 +187,16 @@ mod tests {
 	/// The page's regular Ioskeley Mono.
 	const MONO: &[u8] = include_bytes!("../../theme-geist/fonts/IoskeleyMonoTerm-Regular.ttf");
 	/// The page's medium Ioskeley Mono (it serves bold).
-	const MONO_BOLD: &[u8] = include_bytes!("../../../assets/fonts/IoskeleyMonoTerm-Medium.ttf");
-	/// Nerd Fonts' icons, the private-use fallback an app registers.
-	const SYMBOLS: &[u8] = include_bytes!("../../../assets/fonts/SymbolsNerdFont-Regular.ttf");
+	const MONO_BOLD: &[u8] = include_bytes!("../../theme-geist/fonts/IoskeleyMonoTerm-Medium.ttf");
+
+	/// The Geist theme's registrations, as a document holds them.
+	fn geist() -> FontRegistrations {
+		let mut fonts = FontSystem::new();
+		stencil_theme_geist::GEIST
+			.register_fonts(&mut fonts)
+			.expect("the Geist faces parse");
+		fonts.registrations()
+	}
 
 	/// The face `fonts` gives `ch` for `families`.
 	fn face(
@@ -197,7 +217,7 @@ mod tests {
 
 	#[test]
 	fn named_families_come_first_in_order() {
-		let fonts = ModelFonts::new();
+		let fonts = ModelFonts::new(geist());
 		let named = |name: &str| FontFamily::Named(name.to_owned());
 		let families = [named("No Such Family"), named("Ioskeley Mono Term"), FontFamily::Sans];
 		let found = face(&fonts, &families, false, false, 'A');
@@ -209,7 +229,7 @@ mod tests {
 
 	#[test]
 	fn bold_and_italic_pick_the_face_and_instance() {
-		let fonts = ModelFonts::new();
+		let fonts = ModelFonts::new(geist());
 		let mono = [FontFamily::Named(String::from("Ioskeley Mono Term"))];
 		let bold = face(&fonts, &mono, true, false, 'A');
 		assert_eq!(bytes(&bold), MONO_BOLD, "the heavier face serves bold");
@@ -243,7 +263,7 @@ mod tests {
 
 	#[test]
 	fn characters_of_one_face_share_its_outline_bytes() {
-		let fonts = ModelFonts::new();
+		let fonts = ModelFonts::new(geist());
 		let geist = [FontFamily::Named(String::from("Geist"))];
 		let first = face(&fonts, &geist, false, false, 'a');
 		let second = face(&fonts, &geist, true, false, 'b');

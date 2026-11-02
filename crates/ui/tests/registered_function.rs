@@ -268,8 +268,7 @@ fn registered_filters_convert_and_paint_sources_run_only_where_used() {
 	doc.update(0.0);
 	doc.flush();
 	let scene = doc.scene(&gpu, &mut renderer).clone();
-	let image =
-		renderer.render_to_image(&gpu, &scene, &mut doc.glyph_source(), 160, 60, 1.0, Rgba::WHITE);
+	let image = renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 160, 60, 1.0, Rgba::WHITE);
 
 	let faded = image.pixel(20, 20).0;
 	assert!(faded[0].abs_diff(128) <= 2 && faded[2] == 255, "half-faded blue: {faded:?}");

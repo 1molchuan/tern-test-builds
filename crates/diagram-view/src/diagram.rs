@@ -15,7 +15,7 @@
 //! export remains explicit and separate.
 
 use std::{
-	cell::RefCell,
+	cell::{LazyCell, RefCell},
 	collections::VecDeque,
 	hash::{Hash, Hasher},
 	rc::Rc,
@@ -25,7 +25,6 @@ use std::{
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use stencil_diagram::{Diagram, Fonts, Parsed};
 use stencil_kit::Theme;
-use stencil_theme_geist::font_files;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::{Builder, Qos};
 use stencil_ui::{Component, Handle, NodeId, PaintCx, Tag, Ui, gfx};
@@ -118,6 +117,7 @@ impl Handle for DiagramHandle {
 impl DiagramHandle {
 	/// Replaces the diagram (re-renders the host's content).
 	pub fn set_source<A: 'static>(&mut self, ui: &mut Ui<A>, source: &str) {
+		crate::adopt_fonts(&ui.fonts);
 		ui.clear_children(self.root);
 		ui.remove_class(self.root, "failed");
 		let source: Arc<str> = Arc::from(source);
@@ -179,9 +179,10 @@ thread_local! {
 	static DIAGRAMS: RefCell<DiagramCache> = RefCell::new(FxHashMap::default());
 	/// The retained drawing worker and cache of this (UI) thread.
 	static DRAWINGS: RefCell<Drawings> = RefCell::new(Drawings::new());
-	/// The page fonts for diagrams laid out ([`diagram`]) or drawn
-	/// ([`diagram_raster`], [`diagram_svg`]) on this thread.
-	static FONTS: Fonts = Fonts::from_data(font_files());
+	/// The page fonts ([`crate::adopt_fonts`]) for diagrams laid out
+	/// ([`diagram`]) or drawn ([`diagram_raster`], [`diagram_svg`]) on this
+	/// thread.
+	static FONTS: Fonts = Fonts::from_data(crate::page_fonts());
 }
 
 /// Largest copied raster, in pixels ([`diagram_raster`]).
@@ -304,14 +305,15 @@ impl Drawings {
 
 /// Job execution with the page fonts.
 struct Jobs {
-	/// Fonts text outlines are drawn with.
-	fonts: Fonts,
+	/// Fonts text outlines are drawn with, loaded by the first job (the
+	/// worker may start before a document gave the page fonts).
+	fonts: LazyCell<Fonts>,
 }
 
 impl Jobs {
 	/// Loads the page fonts.
 	fn new() -> Self {
-		Self { fonts: Fonts::from_data(font_files()) }
+		Self { fonts: LazyCell::new(|| Fonts::from_data(crate::page_fonts())) }
 	}
 
 	/// Runs `job`; the UI deduplicates requests by source and theme.

@@ -1896,7 +1896,7 @@ mod tests {
 	fn render(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> gfx::Image {
 		let crate::gfx::Size { w, h } = doc.viewport;
 		let scale = doc.scale;
-		let (scene, mut glyphs) = doc.painted();
+		let (scene, glyphs) = doc.last_frame();
 		let (w, h) = ((w * scale) as u32, (h * scale) as u32);
 		renderer.render_to_image(gpu, scene, &mut glyphs, w, h, scale, Rgba::WHITE)
 	}

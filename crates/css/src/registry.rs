@@ -184,6 +184,24 @@ pub(crate) fn count_registration() {
 	REGISTRATIONS.fetch_add(1, Ordering::Release);
 }
 
+/// How many longhands and functions have registered so far (one atomic
+/// load): what a parse makes of a text holds while this does, so parse
+/// caches keyed by text (`stencil_ui`'s `var()` results) compare it.
+pub fn registrations() -> usize {
+	REGISTRATIONS.load(Ordering::Acquire)
+}
+
+/// Every longhand id, in order: [`all_longhands`] is a prefix of it.
+static IDS: [Property; Property::LONGHAND_CAPACITY] = {
+	let mut ids = [Property::from_index(0); Property::LONGHAND_CAPACITY];
+	let mut i = 0;
+	while i < ids.len() {
+		ids[i] = Property::from_index(i);
+		i += 1;
+	}
+	ids
+};
+
 /// Registers a typed longhand, returning its id. Cascade, inheritance,
 /// `var()`, transitions, animations and computed values treat it like a
 /// built-in of the same syntax. Apps and effect crates call this at boot.

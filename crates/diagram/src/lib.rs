@@ -329,8 +329,10 @@ impl Fonts {
 		Self::from_db(db)
 	}
 
-	/// [`Self::load`] from compiled-in font files. Unparsable data is skipped.
-	pub fn from_data(files: impl IntoIterator<Item = &'static [u8]>) -> Self {
+	/// [`Self::load`] from font files in memory (compiled in, or a
+	/// document's registered faces, `FontRegistrations::faces`), shared
+	/// without copying. Unparsable data is skipped.
+	pub fn from_data(files: impl IntoIterator<Item = impl Into<FaceData>>) -> Self {
 		let mut db = fontdb::Database::new();
 		for data in files {
 			db.load_font_source(fontdb::Source::Binary(Arc::new(data)));

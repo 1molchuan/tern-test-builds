@@ -9,14 +9,14 @@
 //! allocated and checked against the [`Limits`].
 //!
 //! Text renders only with fonts: [`Svg::parse_with`] takes `usvg::Options`
-//! carrying a font database (such as [`system_fonts`]); [`Svg::parse`] uses
-//! none.
+//! carrying a font database (`stencil_text::SvgFonts` builds the app's);
+//! [`Svg::parse`] uses none.
 //!
 //! [`Svg::element`] and [`Svg::root`] render one element (or the whole
 //! document) under any transform onto a caller's pixmap, for content placed
 //! by its own coordinates rather than fitted to a box (OpenType SVG glyphs).
 
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use stencil_color::PremulRgba8;
 pub use usvg;
@@ -202,19 +202,6 @@ impl Element<'_> {
 			.pre_translate(bounds.x(), bounds.y());
 		resvg::render_node(node, transform, pixmap);
 	}
-}
-
-/// The installed fonts, indexed once on first use (files memory-mapped,
-/// read only for faces text uses): the database a viewer hands
-/// [`Svg::parse_with`] so `<text>` draws in the families the SVG names.
-pub fn system_fonts() -> Arc<usvg::fontdb::Database> {
-	static FONTS: LazyLock<Arc<usvg::fontdb::Database>> = LazyLock::new(|| {
-		let _span = tracing::debug_span!("svg_system_fonts").entered();
-		let mut db = usvg::fontdb::Database::new();
-		db.load_system_fonts();
-		Arc::new(db)
-	});
-	Arc::clone(&FONTS)
 }
 
 /// Parses `bytes` (without fonts) and renders it like [`Svg::rasterize`].

@@ -1739,7 +1739,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			// the document is unchanged), in the transaction they commit in.
 			drawn = stale || web;
 			if drawn {
-				let (scene, mut glyphs) = self.doc.ui().painted();
+				let (scene, glyphs) = self.doc.ui().last_frame();
 				let span = tracing::trace_span!("render").entered();
 				let ready = self
 					.renderer

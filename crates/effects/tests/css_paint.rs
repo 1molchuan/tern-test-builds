@@ -32,7 +32,7 @@ fn frame(
 ) -> gfx::Image {
 	doc.flush();
 	let scene = doc.scene(gpu, renderer).clone();
-	renderer.render_to_image(gpu, &scene, &mut doc.glyph_source(), width, height, 1.0, Rgba::WHITE)
+	renderer.render_to_image(gpu, &scene, &mut doc.fonts, width, height, 1.0, Rgba::WHITE)
 }
 
 fn changed(a: &gfx::Image, b: &gfx::Image) -> usize {
@@ -314,14 +314,7 @@ fn variable_blur_masks_are_spatial_and_survive_class_change_and_source_removal()
 	);
 	doc.remove(node);
 	let _ = frame(&mut doc, &gpu, &mut renderer, 160, 128);
-	let replay = renderer.render_to_image(
-		&gpu,
-		&retained,
-		&mut doc.glyph_source(),
-		160,
-		128,
-		1.0,
-		Rgba::WHITE,
-	);
+	let replay =
+		renderer.render_to_image(&gpu, &retained, &mut doc.fonts, 160, 128, 1.0, Rgba::WHITE);
 	assert_eq!(gradient.pixels, replay.pixels, "scene lease outlives removed CSS mask/node");
 }

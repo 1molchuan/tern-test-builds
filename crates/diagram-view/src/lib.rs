@@ -22,3 +22,31 @@ pub fn install() {
 		settle::register(Phase::Scene, figure::settle_figures);
 	});
 }
+
+/// The page fonts, from the first document with registered faces.
+static PAGE_FONTS: OnceLock<FontRegistrations> = OnceLock::new();
+
+/// Takes the faces registered with `fonts` as the page fonts every diagram
+/// and figure of the process lays out and draws text in, unless a document
+/// gave them already or `fonts` has none registered. Views call it as they
+/// attach (with their document's fonts); hosts that draw without a view
+/// ([`diagram_raster`], [`figure::raster`]) call it first. Copies the
+/// registration list once.
+pub fn adopt_fonts(fonts: &FontSystem) {
+	if PAGE_FONTS.get().is_some() {
+		return;
+	}
+	let registrations = fonts.registrations();
+	if registrations.faces().next().is_some() {
+		PAGE_FONTS.get_or_init(|| registrations);
+	}
+}
+
+/// The page fonts' files in registration order; none before
+/// [`adopt_fonts`].
+pub(crate) fn page_fonts() -> impl Iterator<Item = FaceData> {
+	PAGE_FONTS
+		.get()
+		.into_iter()
+		.flat_map(|fonts| fonts.faces().cloned())
+}

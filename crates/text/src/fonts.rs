@@ -23,6 +23,7 @@ use smallvec::SmallVec;
 
 use crate::{
 	backend::{self, FaceHandle, SizedHandle},
+	registrations::{FontRegistrations, Registration},
 	shape::ShapeCache,
 };
 
@@ -679,6 +680,12 @@ pub struct FontSystem {
 	pub(crate) inks:          FxHashMap<(u32, u16), Option<[f32; 4]>>,
 	/// Shaping results and reusable buffers.
 	pub(crate) shaping:       ShapeCache,
+	/// The registration calls that succeeded, in order
+	/// ([`FontSystem::registrations`]).
+	pub(crate) registrations: Vec<Registration>,
+	/// [`FontSystem::svg_fonts`] since the last face registration.
+	#[cfg(feature = "svg")]
+	pub(crate) svg:           Option<crate::svg::SvgFonts>,
 }
 
 impl Default for FontSystem {
@@ -752,7 +759,7 @@ impl FontSystem {
 		let data = data.into();
 		let _span = tracing::debug_span!("font_register", bytes = data.len()).entered();
 		let weight = (weight.0.min(weight.1), weight.0.max(weight.1));
-		let face = Face::new(data, 0, Some(weight), italic, false, None, Default::default())
+		let face = Face::new(data.clone(), 0, Some(weight), italic, false, None, Default::default())
 			.map_err(|message| Error::Parse { family: family.to_owned(), message })?;
 		let id = self.push_face(face);
 		self
@@ -809,7 +816,7 @@ impl FontSystem {
 	) -> Result<(), Error> {
 		let data = data.into();
 		let _span = tracing::debug_span!("font_register", bytes = data.len()).entered();
-		let face = Face::new(data, index, None, false, false, None, FaceHandle::default())
+		let face = Face::new(data.clone(), index, None, false, false, None, FaceHandle::default())
 			.map_err(|message| Error::Parse { family: name.to_owned(), message })?;
 		let id = self.push_face(face);
 		self.cascade_faces.push(id);
@@ -887,8 +894,18 @@ impl FontSystem {
 			Family::Named(name) => Family::from_name(&name),
 			generic => generic,
 		};
-		self.aliases.insert(family, normalize_family(to));
+		self.aliases.insert(family.clone(), normalize_family(to));
 		self.chains.clear();
+		self
+			.registrations
+			.push(Registration::Alias { family, to: to.to_owned() });
+	}
+
+	/// The faces and aliases registered so far, for renderers that rebuild
+	/// this registry elsewhere (a worker thread laying out diagram or model
+	/// text). Copies the registration list once; the bytes are shared.
+	pub fn registrations(&self) -> FontRegistrations {
+		FontRegistrations(Arc::from(self.registrations.as_slice()))
 	}
 
 	/// Metrics of the primary font of `style` at `style.size`.

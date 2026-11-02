@@ -491,17 +491,9 @@ fn shoot(
 	)]
 	let px = |css: u32| (css as f32 * SCALE) as u32;
 	let scene = ui.scene(gpu, renderer).clone();
-	let image = renderer.render_to_image(
-		gpu,
-		&scene,
-		&mut ui.glyph_source(),
-		px(size.0),
-		px(size.1),
-		SCALE,
-		canvas,
-	);
-	image
-		.save_png(path)
+	let image =
+		renderer.render_to_image(gpu, &scene, &mut ui.fonts, px(size.0), px(size.1), SCALE, canvas);
+	stencil_image::write_png(path, image.width, image.height, &image.pixels)
 		.map_err(|e| format!("{}: {e}", path.display()))
 }
 

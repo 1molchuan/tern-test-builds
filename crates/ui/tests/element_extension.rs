@@ -197,19 +197,7 @@ fn extensions_hear_only_declaring_or_tracked_elements_and_paint_their_looks() {
 	assert!(doc.extension_tracks(id, lit));
 
 	// Paint and ink reach boxes whose look the extension paints.
-	if let Ok(gpu) = gfx::Gpu::new() {
-		let mut renderer = gfx::Renderer::new(&gpu);
-		doc.flush();
-		let scene = doc.scene(&gpu, &mut renderer).clone();
-		let image = renderer.render_to_image(
-			&gpu,
-			&scene,
-			&mut doc.glyph_source(),
-			100,
-			100,
-			1.0,
-			Rgba::WHITE,
-		);
+	if let Some(image) = render(&mut doc) {
 		assert!(probe(&doc, id).paints.get() >= 1);
 		assert_eq!(image.pixel(10, 10), Rgba8([255, 0, 0, 255]), "the extension painted the box");
 		assert_eq!(image.pixel(10, 30), Rgba8([255, 255, 255, 255]), "not the plain box");

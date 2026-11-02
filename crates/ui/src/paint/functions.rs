@@ -164,7 +164,8 @@ impl FilterCx<'_> {
 		super::background::gradient_paint(image, size[0], size[1], self.style)
 	}
 
-	/// Draws URL image `url` (`data:`, `file://`, a local path) into `rect`
+	/// Draws URL image `url` (`data:` SVG, or what the document's
+	/// [`crate::UrlLoader`] loads) into `rect`
 	/// of `scene`; false when it cannot load.
 	pub fn draw_url(
 		&mut self,
@@ -205,7 +206,7 @@ impl FilterCx<'_> {
 		let id = self.renderer.render_to_texture(
 			self.gpu,
 			&texture.scene,
-			&mut crate::frame::GlyphSource { fonts: &mut *self.fonts },
+			&mut *self.fonts,
 			texture.size[0],
 			texture.size[1],
 			texture.scale,

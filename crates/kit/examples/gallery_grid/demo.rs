@@ -307,7 +307,7 @@ pub fn run(gpu: &gfx::Gpu, out: &Path) {
 			let image = renderer.render_to_image(
 				gpu,
 				&scene,
-				&mut ui.glyph_source(),
+				&mut ui.fonts,
 				px(SIZE.0),
 				px(SIZE.1),
 				SCALE,

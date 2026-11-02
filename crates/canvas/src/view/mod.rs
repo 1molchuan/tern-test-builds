@@ -579,7 +579,8 @@ impl CanvasView {
 		};
 		// ⇧⌘V on a canvas mapping its own keys pastes in place.
 		let in_place = in_place || std::mem::take(&mut inner.state.borrow_mut().in_place);
-		let Some(paste) = read(board) else {
+		let fonts = app.ui().fonts.svg_fonts();
+		let Some(paste) = read(board, &fonts) else {
 			return false;
 		};
 		Self::edit(app, key, |e, m| {
@@ -601,7 +602,11 @@ impl CanvasView {
 		files: Vec<Vec<u8>>,
 		at: Option<DVec2>,
 	) -> bool {
-		let pictures: Vec<Picture> = files.into_iter().filter_map(Picture::decode).collect();
+		let fonts = app.ui().fonts.svg_fonts();
+		let pictures: Vec<Picture> = files
+			.into_iter()
+			.filter_map(|bytes| Picture::decode(bytes, &fonts))
+			.collect();
 		if pictures.is_empty() {
 			return false;
 		}
@@ -1106,7 +1111,8 @@ fn drag_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 			};
 			let origin = inner.sync_size(ui);
 			let at = DVec2::new(f64::from(ev.x - origin[0]), f64::from(ev.y - origin[1]));
-			if let Some(paste) = pasteboard::dropped(data) {
+			let fonts = ui.fonts.svg_fonts();
+			if let Some(paste) = pasteboard::dropped(data, &fonts) {
 				inner
 					.state
 					.borrow_mut()

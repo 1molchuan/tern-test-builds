@@ -1,6 +1,6 @@
 //! Headless render smoke test: page CSS rules, real fonts, GPU readback.
 
-use std::{path::Path, rc::Rc};
+use std::path::Path;
 
 use stencil_color::{Rgba, Rgba8};
 use stencil_ui::{Document, ImageKey, PaintCx, Tag, gfx};
@@ -85,8 +85,7 @@ fn renders_page_components() {
 	doc.update(0.0);
 	let mut renderer = gfx::Renderer::new(&gpu);
 	let scene = doc.scene(&gpu, &mut renderer).clone();
-	let image =
-		renderer.render_to_image(&gpu, &scene, &mut doc.glyph_source(), 1200, 800, 2.0, Rgba::WHITE);
+	let image = renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 1200, 800, 2.0, Rgba::WHITE);
 	let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-render.png");
 	stencil_image::write_png(&out, image.width, image.height, &image.pixels).unwrap();
 
@@ -271,8 +270,7 @@ fn renders_textarea_lines_clipped_to_the_box() {
 	doc.update(0.0);
 	let mut renderer = gfx::Renderer::new(&gpu);
 	let scene = doc.scene(&gpu, &mut renderer).clone();
-	let image =
-		renderer.render_to_image(&gpu, &scene, &mut doc.glyph_source(), 240, 100, 1.0, Rgba::WHITE);
+	let image = renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 240, 100, 1.0, Rgba::WHITE);
 	// Rows of the 30px line band starting at `top` holding ink.
 	let inked = |top: u32| {
 		(top..top + 30)
@@ -314,8 +312,7 @@ fn hidden_elements_paint_no_backdrop() {
 	let mut line_at = |doc: &mut Document, at: f64| {
 		doc.update(at);
 		let scene = doc.scene(&gpu, &mut renderer).clone();
-		let image =
-			renderer.render_to_image(&gpu, &scene, &mut doc.glyph_source(), 200, 80, 1.0, Rgba::WHITE);
+		let image = renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 200, 80, 1.0, Rgba::WHITE);
 		image.pixel(100, 41)
 	};
 	assert_ne!(line_at(&mut doc, 0.0), Rgba8([0, 0, 0, 255]), "a shown glass blurs the line");
@@ -344,14 +341,13 @@ fn resizing_an_opacity_layer_updates_its_ink_bounds() {
 	let mut renderer = gfx::Renderer::new(&gpu);
 	doc.update(0.0);
 	let scene = doc.scene(&gpu, &mut renderer).clone();
-	renderer.render_to_image(&gpu, &scene, &mut doc.glyph_source(), 100, 80, 1.0, Rgba::WHITE);
+	renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 100, 80, 1.0, Rgba::WHITE);
 
 	doc.set_viewport(200.0, 160.0, 1.0);
 	doc.set_style(pane, "opacity:.25");
 	doc.update(16.0);
 	let scene = doc.scene(&gpu, &mut renderer).clone();
-	let image =
-		renderer.render_to_image(&gpu, &scene, &mut doc.glyph_source(), 200, 160, 1.0, Rgba::WHITE);
+	let image = renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 200, 160, 1.0, Rgba::WHITE);
 	assert_eq!(doc.rect(pane), gfx::Rect::new(0.0, 0.0, 200.0, 160.0));
 	assert_eq!(image.pixel(150, 120), Rgba8([191, 191, 191, 255]));
 }
@@ -382,8 +378,7 @@ fn renders_outlines_with_offsets() {
 	doc.update(0.0);
 	let mut renderer = gfx::Renderer::new(&gpu);
 	let scene = doc.scene(&gpu, &mut renderer).clone();
-	let image =
-		renderer.render_to_image(&gpu, &scene, &mut doc.glyph_source(), 240, 60, 1.0, Rgba::WHITE);
+	let image = renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 240, 60, 1.0, Rgba::WHITE);
 	let px = |x: u32, y: u32| image.pixel(x, y);
 	// Negative offset: the 2px ring lies inside the border box.
 	assert_eq!(px(20, 30), Rgba8([255, 0, 0, 255]));
@@ -422,8 +417,7 @@ fn renders_dashed_and_dotted_outlines() {
 	doc.update(0.0);
 	let mut renderer = gfx::Renderer::new(&gpu);
 	let scene = doc.scene(&gpu, &mut renderer).clone();
-	let image =
-		renderer.render_to_image(&gpu, &scene, &mut doc.glyph_source(), 240, 60, 1.0, Rgba::WHITE);
+	let image = renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 240, 60, 1.0, Rgba::WHITE);
 	let px = |x: u32, y: u32| image.pixel(x, y);
 	let white = Rgba8([255, 255, 255, 255]);
 	let red = Rgba8([255, 0, 0, 255]);
@@ -514,7 +508,7 @@ fn image_frame(
 ) -> gfx::Image {
 	doc.update(now);
 	let scene = doc.scene(gpu, renderer).clone();
-	renderer.render_to_image(gpu, &scene, &mut doc.glyph_source(), IMG[0], IMG[1], 1.0, Rgba::BLACK)
+	renderer.render_to_image(gpu, &scene, &mut doc.fonts, IMG[0], IMG[1], 1.0, Rgba::BLACK)
 }
 
 /// Asserts `img` shows `model` pixel for pixel.

@@ -422,21 +422,16 @@ impl Document {
 		&mut self,
 		gpu: &gfx::Gpu,
 		renderer: &mut gfx::Renderer,
-	) -> (&gfx::Scene, GlyphSource<'_>) {
+	) -> (&gfx::Scene, &mut text::FontSystem) {
 		self.scene(gpu, renderer);
-		(&self.paint.scene, GlyphSource { fonts: &mut self.fonts })
+		(&self.paint.scene, &mut self.fonts)
 	}
 
 	/// The display list [`Self::scene`] built last with a glyph source over
 	/// the document's fonts, without building it again (for work between
 	/// painting and rendering, like placing native web views).
-	pub const fn painted(&mut self) -> (&gfx::Scene, GlyphSource<'_>) {
-		(&self.paint.scene, GlyphSource { fonts: &mut self.fonts })
-	}
-
-	/// A glyph source over the document's fonts for [`gfx::Renderer::draw`].
-	pub const fn glyph_source(&mut self) -> GlyphSource<'_> {
-		GlyphSource { fonts: &mut self.fonts }
+	pub const fn last_frame(&mut self) -> (&gfx::Scene, &mut text::FontSystem) {
+		(&self.paint.scene, &mut self.fonts)
 	}
 
 	/// The node's border box in viewport CSS px after transforms

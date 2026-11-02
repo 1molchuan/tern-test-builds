@@ -10,8 +10,9 @@ use stencil_code::work::{self, Budget, Handle, Task};
 use stencil_color::Rgba8;
 use stencil_image::{
 	Limits, PixelRect,
-	svg::{Svg, system_fonts, usvg},
+	svg::{Svg, usvg},
 };
+use stencil_text::SvgFonts;
 use stencil_thread::Wake;
 use stencil_ui::gfx;
 
@@ -20,6 +21,8 @@ use stencil_ui::gfx;
 pub struct Parse {
 	/// The source.
 	pub bytes: Arc<[u8]>,
+	/// The fonts its text draws in, their database built on the worker.
+	pub fonts: SvgFonts,
 }
 
 impl Task for Parse {
@@ -27,7 +30,7 @@ impl Task for Parse {
 
 	fn run(&mut self, _budget: &Budget, out: &mut Vec<Self::Out>) -> bool {
 		let _span = tracing::debug_span!("svg_parse", bytes = self.bytes.len()).entered();
-		let options = usvg::Options { fontdb: system_fonts(), ..usvg::Options::default() };
+		let options = usvg::Options { fontdb: self.fonts.database(), ..usvg::Options::default() };
 		out.push(
 			Svg::parse_with(&self.bytes, &options)
 				.map(|svg| Vector {

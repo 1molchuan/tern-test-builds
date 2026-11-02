@@ -1,0 +1,86 @@
+//! [`FontRegistrations`]: what a [`FontSystem`] was given, to rebuild it
+//! elsewhere.
+
+use std::sync::Arc;
+
+use crate::{FaceData, Family, FontSystem};
+
+/// One registration call that succeeded, as it was made.
+#[derive(Clone)]
+pub(crate) enum Registration {
+	/// [`FontSystem::add_face_data`].
+	Face {
+		/// The `@font-face` family, as given.
+		family: String,
+		/// The font file.
+		data:   FaceData,
+		/// CSS weight range.
+		weight: (f32, f32),
+		/// Italic style.
+		italic: bool,
+	},
+	/// [`FontSystem::add_fallback_data`].
+	#[cfg_attr(not(portable), expect(dead_code, reason = "cascade faces are portable-only"))]
+	Fallback {
+		/// The label of parse errors.
+		name:  String,
+		/// The font file.
+		data:  FaceData,
+		/// Face index in a collection.
+		index: u32,
+	},
+	/// [`FontSystem::alias`].
+	Alias {
+		/// The generic or system family.
+		family: Family,
+		/// The registered family it resolves to.
+		to:     String,
+	},
+}
+
+/// The `@font-face` faces, cascade fallback faces and family aliases
+/// registered with a [`FontSystem`] ([`FontSystem::registrations`]), in
+/// registration order and sharing its font bytes: what renderers outside the
+/// document (diagram layout, model text) rebuild the document's fonts from.
+/// Cheap to clone and `Send`.
+#[derive(Clone, Default)]
+pub struct FontRegistrations(pub(crate) Arc<[Registration]>);
+
+impl FontRegistrations {
+	/// A new registry given the same registrations in the same order (its
+	/// caches start empty, and the private-use fallback is not carried
+	/// over), so it matches and falls back as the original does.
+	pub fn font_system(&self) -> FontSystem {
+		let mut fonts = FontSystem::new();
+		for registration in self.0.iter() {
+			let replayed = match registration {
+				Registration::Face { family, data, weight, italic } => {
+					fonts.add_face_data(family, data.clone(), *weight, *italic)
+				},
+				#[cfg(portable)]
+				Registration::Fallback { name, data, index } => {
+					fonts.add_fallback_data(name, data.clone(), *index)
+				},
+				#[cfg(not(portable))]
+				Registration::Fallback { .. } => Ok(()),
+				Registration::Alias { family, to } => {
+					fonts.alias(family.clone(), to);
+					Ok(())
+				},
+			};
+			// Each parsed once already: only a backend difference fails here.
+			if let Err(error) = replayed {
+				tracing::warn!(%error, "a font registration does not replay");
+			}
+		}
+		fonts
+	}
+
+	/// The font files of the `@font-face` faces, in registration order.
+	pub fn faces(&self) -> impl Iterator<Item = &FaceData> {
+		self.0.iter().filter_map(|registration| match registration {
+			Registration::Face { data, .. } => Some(data),
+			_ => None,
+		})
+	}
+}

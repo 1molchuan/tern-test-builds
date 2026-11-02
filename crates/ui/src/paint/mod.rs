@@ -78,7 +78,7 @@ pub use self::{
 	geometry::to_viewport,
 	hit::{Hits, hits},
 	masks::MaskCache,
-	scrollbar::GRAB as SCROLLBAR_REACH,
+	svg_image::{ImageLimits, UrlLoader, UrlResource, decode_image_url},
 };
 pub(crate) use self::{
 	convert::{accent, radii},
@@ -1325,7 +1325,6 @@ pub(crate) fn capture_in(
 		scene.pop_clip();
 	}
 	scene.pop_layer();
-	let mut glyphs = crate::frame::GlyphSource { fonts: &mut fonts };
 	let image = renderer.render_to_texture(
 		gpu,
 		&scene,
@@ -1980,7 +1979,7 @@ mod tests {
 	fn render(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> gfx::Image {
 		let crate::gfx::Size { w, h } = doc.viewport;
 		let scale = doc.scale;
-		let (scene, mut glyphs) = doc.painted();
+		let (scene, glyphs) = doc.last_frame();
 		let (w, h) = ((w * scale) as u32, (h * scale) as u32);
 		renderer.render_to_image(gpu, scene, &mut glyphs, w, h, scale, stencil_color::Rgba::WHITE)
 	}

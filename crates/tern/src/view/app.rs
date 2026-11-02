@@ -36,6 +36,13 @@ use super::Tern;
 		stencil_spelling::Spelling,
 		stencil_secrets::Accounts,
 	],
+	plugins = [
+		stencil_effects::Effects,
+		super::monochrome::Monochrome,
+		stencil_markdown_view::Markdown,
+		stencil_model::Models,
+		stencil_ui_loaders::Files,
+	],
 	trace = crate::trace,
 	control_sources = [crate::daemon::ctl::PANE],
 	bundle = super::world::BUNDLE,

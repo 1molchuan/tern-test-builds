@@ -44,6 +44,7 @@ fn render<A: HasUi>(
 ) -> Option<NodeId> {
 	let &EmbedFence { lang, source, partial, .. } = fence;
 	let format = Format::from_name(lang)?;
+	crate::adopt_fonts(&b.ui().fonts);
 	let root = b.ui().closest(parent, ".md").unwrap_or(parent);
 	let at = b.fence_at(source, root);
 	let state = match fence::fence(b.ui(), root, at, format, source, partial) {
