@@ -47,7 +47,7 @@ CORE = [
 	"stencil-sys",
 	"stencil-window",
 	"stencil-input",
-	"stencil-geom",
+	"stencil-layout",
 ]
 
 OPTIONAL = [
@@ -58,7 +58,6 @@ OPTIONAL = [
 	"stencil-devtools",
 	"stencil-code",
 	"stencil-harness",
-	"stencil-widgets",
 	"stencil-theme-geist",
 	"stencil-webview",
 	"stencil-effects",
@@ -76,6 +75,8 @@ LEAF = [
 	"stencil-math",
 	"stencil-mesh",
 	"stencil-diagram",
+	"stencil-io",
+	"stencil-fonts-symbols",
 ]
 
 APP_NAMES = re.compile(
