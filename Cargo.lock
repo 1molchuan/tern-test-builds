@@ -7512,6 +7512,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "stencil-io",
+ "stencil-os",
  "stencil-sys",
  "stencil-thread",
  "tempfile",
@@ -7537,6 +7539,7 @@ dependencies = [
  "stencil-diff",
  "stencil-encoding",
  "stencil-image",
+ "stencil-os",
  "stencil-sys",
  "stencil-tern-icons",
  "stencil-thread",
@@ -7562,6 +7565,7 @@ dependencies = [
  "stencil-diagram-view",
  "stencil-effects",
  "stencil-engine",
+ "stencil-fonts-symbols",
  "stencil-harness",
  "stencil-highlight",
  "stencil-icons",
@@ -7569,11 +7573,12 @@ dependencies = [
  "stencil-kit",
  "stencil-markdown-view",
  "stencil-model",
- "stencil-platform",
+ "stencil-shell",
  "stencil-spelling",
  "stencil-system",
  "stencil-theme-geist",
  "stencil-ui",
+ "stencil-ui-loaders",
  "stencil-window",
 ]
 
@@ -7601,12 +7606,12 @@ dependencies = [
  "stencil-devtools",
  "stencil-effects",
  "stencil-encoding",
+ "stencil-fonts-symbols",
  "stencil-gfx",
  "stencil-harness",
  "stencil-icons",
  "stencil-image",
  "stencil-kit",
- "stencil-platform",
  "stencil-spelling",
  "stencil-system",
  "stencil-text",
@@ -7629,6 +7634,7 @@ dependencies = [
  "parking_lot",
  "serde",
  "serde_json",
+ "stencil-io",
  "stencil-sys",
  "stencil-thread",
  "tempfile",
@@ -7642,6 +7648,7 @@ name = "stencil-chrome"
 version = "0.1.0"
 dependencies = [
  "stencil-harness",
+ "stencil-icons",
  "stencil-kit",
  "stencil-platform",
  "stencil-theme-geist",
@@ -7658,7 +7665,6 @@ dependencies = [
  "flume",
  "foldhash 0.2.0",
  "getrandom 0.4.3",
- "glam",
  "hashbrown 0.17.1",
  "indexmap 2.14.2",
  "jiff",
@@ -7699,7 +7705,6 @@ dependencies = [
  "stencil-highlight",
  "stencil-icons",
  "stencil-kit",
- "stencil-platform",
  "stencil-textbuf",
  "stencil-theme-geist",
  "stencil-thread",
@@ -7765,7 +7770,6 @@ name = "stencil-devtools"
 version = "0.1.0"
 dependencies = [
  "flume",
- "glam",
  "jiff",
  "mlua",
  "parking_lot",
@@ -7874,8 +7878,8 @@ dependencies = [
  "stencil-math",
  "stencil-mesh",
  "stencil-model",
+ "stencil-os",
  "stencil-platform",
- "stencil-sys",
  "stencil-text",
  "stencil-textbuf",
  "stencil-theme-geist",
@@ -7891,7 +7895,6 @@ dependencies = [
 name = "stencil-effects"
 version = "0.1.0"
 dependencies = [
- "glam",
  "rustc-hash 2.1.3",
  "smallvec",
  "stencil-color",
@@ -7929,12 +7932,17 @@ dependencies = [
  "prost-build",
  "protox",
  "rustc-hash 2.1.3",
+ "stencil-os",
  "stencil-sys",
  "stencil-thread",
  "stencil-vcs",
  "tempfile",
  "tracing",
 ]
+
+[[package]]
+name = "stencil-fonts-symbols"
+version = "0.1.0"
 
 [[package]]
 name = "stencil-geom"
@@ -7986,6 +7994,7 @@ dependencies = [
  "stencil-diff",
  "stencil-encoding",
  "stencil-image",
+ "stencil-io",
  "stencil-sys",
  "stencil-textbuf",
  "stencil-thread",
@@ -8003,8 +8012,10 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "flume",
+ "jiff",
  "serde",
  "serde_json",
+ "stencil-image",
  "stencil-platform",
  "stencil-sys",
  "stencil-thread",
@@ -8087,18 +8098,31 @@ dependencies = [
 [[package]]
 name = "stencil-input"
 version = "0.1.0"
+dependencies = [
+ "parking_lot",
+ "stencil-color",
+]
+
+[[package]]
+name = "stencil-io"
+version = "0.1.0"
+dependencies = [
+ "flume",
+ "libc",
+ "stencil-thread",
+ "tempfile",
+ "tokio",
+]
 
 [[package]]
 name = "stencil-kit"
 version = "0.1.0"
 dependencies = [
- "jiff",
  "png",
  "rustc-hash 2.1.3",
  "serde",
  "serde_json",
  "stencil-diagram-view",
- "stencil-effects",
  "stencil-highlight",
  "stencil-icons",
  "stencil-image",
@@ -8122,7 +8146,7 @@ dependencies = [
  "regex",
  "regex-automata",
  "serde_json",
- "stencil-sys",
+ "stencil-os",
  "stencil-term",
  "tracing",
  "xutf",
@@ -8133,6 +8157,7 @@ name = "stencil-login"
 version = "0.1.0"
 dependencies = [
  "flume",
+ "stencil-os",
  "stencil-sys",
  "stencil-thread",
  "tracing",
@@ -8145,6 +8170,7 @@ version = "0.1.0"
 dependencies = [
  "proc-macro2",
  "quote",
+ "stencil-input",
  "syn 3.0.9",
 ]
 
@@ -8180,7 +8206,6 @@ dependencies = [
  "stencil-theme-geist",
  "stencil-ui",
  "tracing",
- "usvg",
 ]
 
 [[package]]
@@ -8229,6 +8254,7 @@ dependencies = [
  "rustc-hash 2.1.3",
  "stencil-color",
  "stencil-diagram-view",
+ "stencil-fonts-symbols",
  "stencil-gfx",
  "stencil-icons",
  "stencil-image",
@@ -8269,6 +8295,8 @@ dependencies = [
  "sha2 0.11.1",
  "socket2",
  "stencil-encoding",
+ "stencil-io",
+ "stencil-os",
  "stencil-sshkey",
  "stencil-sys",
  "stencil-thread",
@@ -8294,7 +8322,9 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "stencil-encoding",
+ "stencil-io",
  "stencil-markdown",
+ "stencil-os",
  "stencil-sys",
  "stencil-thread",
  "tempfile",
@@ -8302,6 +8332,24 @@ dependencies = [
  "tokio",
  "tracing",
  "web-time",
+]
+
+[[package]]
+name = "stencil-os"
+version = "0.1.0"
+dependencies = [
+ "dispatch2",
+ "flume",
+ "libc",
+ "objc2-core-foundation",
+ "objc2-system-configuration",
+ "parking_lot",
+ "stencil-sys",
+ "stencil-thread",
+ "tempfile",
+ "tracing",
+ "windows",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8352,6 +8400,7 @@ dependencies = [
  "stencil-gfx",
  "stencil-image",
  "stencil-input",
+ "stencil-io",
  "stencil-sys",
  "stencil-thread",
  "tempfile",
@@ -8388,7 +8437,9 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "stencil-encoding",
+ "stencil-io",
  "stencil-lens",
+ "stencil-os",
  "stencil-surface",
  "stencil-sys",
  "stencil-term",
@@ -8429,6 +8480,7 @@ dependencies = [
  "libc",
  "parking_lot",
  "serde_json",
+ "stencil-os",
  "stencil-sys",
  "stencil-term",
  "stencil-thread",
@@ -8454,12 +8506,15 @@ dependencies = [
  "stencil-code",
  "stencil-devtools",
  "stencil-encoding",
+ "stencil-fonts-symbols",
  "stencil-harness",
  "stencil-highlight",
  "stencil-icons",
  "stencil-icons-build",
  "stencil-kit",
+ "stencil-markdown-view",
  "stencil-platform",
+ "stencil-shell",
  "stencil-spelling",
  "stencil-sys",
  "stencil-textbuf",
@@ -8499,6 +8554,8 @@ dependencies = [
  "stencil-color",
  "stencil-image",
  "stencil-input",
+ "stencil-io",
+ "stencil-os",
  "stencil-platform",
  "stencil-sys",
  "stencil-thread",
@@ -8522,6 +8579,14 @@ dependencies = [
  "stencil-window",
  "tempfile",
  "tracing",
+]
+
+[[package]]
+name = "stencil-shell"
+version = "0.1.0"
+dependencies = [
+ "stencil-kit",
+ "stencil-ui",
 ]
 
 [[package]]
@@ -8575,6 +8640,7 @@ dependencies = [
  "stencil-markdown",
  "stencil-markdown-view",
  "stencil-model",
+ "stencil-shell",
  "stencil-term",
  "stencil-termview",
  "stencil-tern-icons",
@@ -8582,6 +8648,7 @@ dependencies = [
  "stencil-theme-geist",
  "stencil-thread",
  "stencil-ui",
+ "stencil-ui-loaders",
  "tiny-skia",
  "tracing",
  "usvg",
@@ -8592,17 +8659,11 @@ dependencies = [
 name = "stencil-sys"
 version = "0.1.0"
 dependencies = [
- "dispatch2",
- "flume",
  "libc",
  "objc2 0.6.5",
- "objc2-core-foundation",
  "objc2-foundation 0.3.2",
  "objc2-system-configuration",
- "parking_lot",
  "serde",
- "stencil-thread",
- "tempfile",
  "tracing",
  "windows",
  "windows-core",
@@ -8654,6 +8715,7 @@ dependencies = [
  "stencil-color",
  "stencil-encoding",
  "stencil-image",
+ "stencil-os",
  "stencil-sys",
  "stencil-thread",
  "tempfile",
@@ -8673,10 +8735,10 @@ dependencies = [
  "serde",
  "serde_json",
  "stencil-effects",
+ "stencil-fonts-symbols",
+ "stencil-icons",
  "stencil-kit",
- "stencil-platform",
  "stencil-term",
- "stencil-tern-icons",
  "stencil-ui",
  "tiny-skia",
  "tracing",
@@ -8742,6 +8804,7 @@ dependencies = [
  "stencil-hpatch",
  "stencil-icons",
  "stencil-image",
+ "stencil-io",
  "stencil-kit",
  "stencil-lens",
  "stencil-login",
@@ -8750,12 +8813,14 @@ dependencies = [
  "stencil-model",
  "stencil-net",
  "stencil-notebook",
+ "stencil-os",
  "stencil-platform",
  "stencil-plugins",
  "stencil-procs",
  "stencil-prompt",
  "stencil-screen",
  "stencil-secrets",
+ "stencil-shell",
  "stencil-spelling",
  "stencil-sshkey",
  "stencil-surface",
@@ -8769,6 +8834,7 @@ dependencies = [
  "stencil-thread",
  "stencil-trace",
  "stencil-ui",
+ "stencil-ui-loaders",
  "stencil-vcs",
  "stencil-webview",
  "stencil-window",
@@ -8828,6 +8894,7 @@ dependencies = [
  "skrifa",
  "smallvec",
  "stencil-color",
+ "stencil-gfx",
  "stencil-image",
  "stencil-thread",
  "thiserror 2.0.21",
@@ -8869,8 +8936,6 @@ dependencies = [
  "libc",
  "parking_lot",
  "rayon",
- "tempfile",
- "tokio",
  "tracing",
 ]
 
@@ -8900,8 +8965,8 @@ version = "0.1.0"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
- "bytemuck",
  "glam",
+ "jiff",
  "parking_lot",
  "resvg",
  "rustc-hash 2.1.3",
@@ -8923,6 +8988,20 @@ dependencies = [
  "tracing",
  "usvg",
  "web-time",
+]
+
+[[package]]
+name = "stencil-ui-loaders"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "flume",
+ "rustc-hash 2.1.3",
+ "stencil-color",
+ "stencil-image",
+ "stencil-thread",
+ "stencil-ui",
+ "tracing",
 ]
 
 [[package]]
@@ -8964,11 +9043,14 @@ version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
  "parking_lot",
+ "png",
  "serde_json",
  "stencil-chrome",
+ "stencil-color",
  "stencil-devtools",
  "stencil-effects",
  "stencil-harness",
+ "stencil-image",
  "stencil-kit",
  "stencil-macros",
  "stencil-platform",
@@ -8978,6 +9060,7 @@ dependencies = [
  "stencil-thread",
  "stencil-trace",
  "stencil-ui",
+ "tempfile",
  "thiserror 2.0.21",
  "tracing",
  "wasm-bindgen",
