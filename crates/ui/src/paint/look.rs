@@ -10,7 +10,7 @@
 
 use std::rc::Rc;
 
-use super::{NodePaint, background, convert, geometry};
+use super::{NodePaint, background, convert, functions::LayerShapeId, geometry};
 use crate::{
 	ComputedStyle, Node,
 	css::{Image, Keyword, Property, Value},
@@ -44,11 +44,14 @@ pub struct Look {
 	pub local_space:  bool,
 	/// The element extensions painting content ([`crate::extension`]), by
 	/// [`crate::extension::ExtensionId::bit`].
-	pub extensions:   u32,
+	pub extensions:   u64,
 	/// The element extensions transforming the box
 	/// ([`crate::extension::ElementExtension::transform`]), by
 	/// [`crate::extension::ExtensionId::bit`].
-	pub transforms:   u32,
+	pub transforms:   u64,
+	/// The registered layer shape the element clips to: the first whose
+	/// [`super::functions::LayerShape::has`] accepts the style.
+	pub shape:        Option<LayerShapeId>,
 	/// Any of `translate`, `rotate`, `scale` or `transform` is set, or an
 	/// element extension transforms the box.
 	pub transform:    bool,
@@ -99,7 +102,8 @@ impl Look {
 		let perspective = style.px_opt(Property::Perspective, 0.0).is_some();
 		let translucent = convert::opacity(style) < 1.0;
 		let mask = has_mask(style);
-		let shape = super::filters::has_shape(style);
+		let shape_id = super::functions::shape_of(style);
+		let shape = shape_id.is_some();
 		// `will-change` of what composites in a layer, and of `filter`.
 		let composites =
 			convert::will_change(style, &["transform", "translate", "rotate", "scale", "opacity"]);
@@ -130,7 +134,7 @@ impl Look {
 			|| (mask && !background::is_ring_mask(style))
 			|| blend
 			|| composites;
-		let local_space = super::filters::local_space(style);
+		let local_space = super::filters::local_space(style, shape);
 		let extensions = crate::extension::Extensions::painting(style);
 		let outline = super::emit::outline(style).is_some();
 		let fadable = translucent
@@ -154,6 +158,7 @@ impl Look {
 			local_space,
 			extensions,
 			transforms,
+			shape: shape_id,
 			transform,
 			positioned,
 			fixed,
@@ -170,7 +175,7 @@ impl Look {
 			spill: if extensions != 0 {
 				u32::MAX
 			} else {
-				spill(style)
+				spill(style, shape)
 			},
 		}
 	}
@@ -185,6 +190,7 @@ impl Look {
 			outline: false,
 			rounded: false,
 			extensions: 0,
+			shape: None,
 			spill: 0,
 			..self
 		}
@@ -230,8 +236,10 @@ pub fn refresh(n: &mut Node) {
 		.as_ref()
 		.is_some_and(|s| Rc::ptr_eq(s, &n.style.computed))
 	{
-		native.borrow_mut().refresh(&n.style.computed);
 		*look = Look::of(&n.style.computed);
+		native
+			.borrow_mut()
+			.refresh(&n.style.computed, look.shape.is_some());
 		*style = Some(Rc::clone(&n.style.computed));
 		radii.set(None);
 	}
@@ -300,11 +308,12 @@ fn bordered(style: &ComputedStyle) -> bool {
 /// How far outside the border box the outer box shadows
 /// ([`super::emit::paint_decorations`]) and the outline of `style` may
 /// paint, in whole CSS px: each shadow's offset plus its blur's reach
-/// (`1.5 × blur`, three sigmas) and spread, the outline's width and offset.
-fn spill(style: &ComputedStyle) -> u32 {
+/// (`1.5 × blur`, three sigmas) and spread, the outline's width and offset;
+/// `shaped`: it takes a layer shape.
+fn spill(style: &ComputedStyle, shaped: bool) -> u32 {
 	// These declarations can place content arbitrarily far from the box.
 	// Exact geometry is resolved by the emitter once layout dimensions exist.
-	if super::filters::has_shape(style) || super::filters::escapes(style) {
+	if shaped || super::filters::escapes(style) {
 		return u32::MAX;
 	}
 	let mut spill = super::emit::outline(style).map_or_default(|(outset, ..)| outset.max(0.0));

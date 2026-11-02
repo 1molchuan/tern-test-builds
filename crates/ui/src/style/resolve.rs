@@ -21,9 +21,11 @@ const CAPACITY: usize = 4096;
 #[derive(Default)]
 struct Memo {
 	/// Entries per property.
-	parsed: FxHashMap<Property, FxHashMap<Box<str>, Option<Expanded>>>,
+	parsed:        FxHashMap<Property, FxHashMap<Box<str>, Option<Expanded>>>,
 	/// Entries across properties.
-	len:    usize,
+	len:           usize,
+	/// [`css::registrations`] when the entries were parsed.
+	registrations: usize,
 }
 
 thread_local! {
@@ -48,6 +50,11 @@ pub(super) fn resolve(
 	let substituted = css::substitute_vars(raw, &lookup)?;
 	let text = css::pick_light_dark(&substituted, scheme);
 	MEMO.with_borrow_mut(|memo| {
+		if memo.registrations != registrations {
+			memo.parsed.clear();
+			memo.len = 0;
+			memo.registrations = registrations;
+		}
 		if let Some(hit) = memo
 			.parsed
 			.get(&property)

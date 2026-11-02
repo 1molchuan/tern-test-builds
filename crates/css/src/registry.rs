@@ -3,11 +3,18 @@
 //! crate.
 //!
 //! Registered longhands take the ids after the built-in ones, so per-longhand
-//! tables and bitsets index them like built-ins. The table freezes at the
-//! first parse or style computation ([`Property::all_longhands`]); from then
-//! on ids, names and metadata are fixed and read without locks.
+//! tables and bitsets index them like built-ins. The table is append-only: a
+//! row never changes or moves once registered, and the count of rows is
+//! published after the row, so readers index it without locks while
+//! registration stays open for the life of the process. Parsing resolves
+//! names when it runs: a sheet parsed before a longhand registered keeps its
+//! declarations of that name as unknown, so register a longhand before
+//! parsing the sheets that use it.
 
-use std::sync::{LazyLock, OnceLock};
+use std::sync::{
+	OnceLock,
+	atomic::{AtomicUsize, Ordering},
+};
 
 use cssparser::Parser;
 use parking_lot::Mutex;
@@ -162,24 +169,19 @@ const MAX_REGISTERED: usize = Property::LONGHAND_CAPACITY - BUILTIN_LONGHAND_COU
 static REGISTERED: [OnceLock<Registered>; MAX_REGISTERED] =
 	[const { OnceLock::new() }; MAX_REGISTERED];
 
-/// Registration state: serializes [`register_property`] against freezing.
-static STATE: Mutex<State> = Mutex::new(State { frozen: false, count: 0 });
+/// How many rows of [`REGISTERED`] are set: stored (release) after the row,
+/// so a reader that loads a count (acquire) finds every row below it.
+static COUNT: AtomicUsize = AtomicUsize::new(0);
 
-/// Every longhand, built-in then registered; building it freezes the table.
-static ALL_LONGHANDS: LazyLock<Box<[Property]>> = LazyLock::new(|| {
-	let mut state = STATE.lock();
-	state.frozen = true;
-	(0..BUILTIN_LONGHAND_COUNT + state.count)
-		.map(Property::from_index)
-		.collect()
-});
+/// Serializes [`register_property`]: the count it hands the next id from.
+static STATE: Mutex<usize> = Mutex::new(0);
 
-/// [`STATE`]'s contents.
-struct State {
-	/// No more registrations.
-	frozen: bool,
-	/// Registered longhands so far.
-	count:  usize,
+/// Longhands and functions registered so far ([`registrations`]).
+static REGISTRATIONS: AtomicUsize = AtomicUsize::new(0);
+
+/// Counts a registration once its row is published ([`registrations`]).
+pub(crate) fn count_registration() {
+	REGISTRATIONS.fetch_add(1, Ordering::Release);
 }
 
 /// Registers a typed longhand, returning its id. Cascade, inheritance,
@@ -202,25 +204,20 @@ pub fn register_property(desc: PropertyDesc) -> Property {
 	if let Err(error) = parsed.parse_entirely(|i| syntax.parse(i)) {
 		panic!("initial value `{initial}` of registered property `{name}` does not parse: {error:?}");
 	}
-	let mut state = STATE.lock();
-	assert!(
-		!state.frozen,
-		"`register_property` for `{name}` after the property table froze: register properties at \
-		 boot, before any stylesheet parses or style computes"
-	);
+	let mut count = STATE.lock();
 	let taken = Property::lookup(name).is_some()
 		|| ALIASES.iter().any(|(n, _)| *n == name)
 		|| IGNORED_PROPERTIES.contains(&name)
-		|| REGISTERED[..state.count]
+		|| REGISTERED[..*count]
 			.iter()
 			.filter_map(OnceLock::get)
 			.any(|r| r.meta.name == name);
 	assert!(!taken, "property `{name}` is already defined");
 	assert!(
-		state.count < MAX_REGISTERED,
+		*count < MAX_REGISTERED,
 		"cannot register `{name}`: all {MAX_REGISTERED} registered property ids are taken"
 	);
-	let index = state.count;
+	let index = *count;
 	let meta = Meta {
 		name,
 		ident: name,
@@ -233,20 +230,15 @@ pub fn register_property(desc: PropertyDesc) -> Property {
 	if REGISTERED[index].set(Registered { meta, syntax }).is_err() {
 		unreachable!("registered ids are handed out once, under the lock");
 	}
-	state.count += 1;
+	*count += 1;
+	COUNT.store(*count, Ordering::Release);
+	count_registration();
 	Property::from_index(BUILTIN_LONGHAND_COUNT + index)
 }
 
-/// Freezes the property table: registrations panic from here on. Hosts
-/// (`stencil_ui`'s `Document`) call this before computing styles; parsing
-/// freezes it too.
-pub fn freeze_properties() {
-	all_longhands();
-}
-
-/// Every longhand, built-in then registered; freezes the table.
+/// Every longhand, built-in then registered so far.
 pub fn all_longhands() -> &'static [Property] {
-	&ALL_LONGHANDS
+	&IDS[..BUILTIN_LONGHAND_COUNT + COUNT.load(Ordering::Acquire)]
 }
 
 /// The table row of registered longhand `p`.

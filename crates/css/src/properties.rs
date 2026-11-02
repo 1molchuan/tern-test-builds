@@ -173,10 +173,12 @@ macro_rules! properties {
 const SHORTHAND_BASE: u16 = Property::LONGHAND_CAPACITY as u16;
 
 impl Property {
-	/// Size of the longhand id space: the built-in longhands plus room for
-	/// registered ones, a whole number of 64-bit words so per-longhand bitsets
-	/// (`stencil_ui` style) are `[u64; LONGHAND_CAPACITY / 64]`.
-	pub const LONGHAND_CAPACITY: usize = (BUILTIN_LONGHAND_COUNT + 32).div_ceil(64) * 64;
+	/// Size of the longhand id space: the built-in longhands plus room for at
+	/// least 64 registered ones, a whole number of 64-bit words so
+	/// per-longhand bitsets (`stencil_ui` style) are
+	/// `[u64; LONGHAND_CAPACITY / 64]`. Each further word costs 8 bytes per
+	/// element (its animation-overlay set) and per cascade.
+	pub const LONGHAND_CAPACITY: usize = (BUILTIN_LONGHAND_COUNT + 64).div_ceil(64) * 64;
 
 	/// The id: an index into per-longhand tables for longhands (below
 	/// [`Self::LONGHAND_CAPACITY`]).
@@ -574,8 +576,8 @@ pub const IGNORED_PROPERTIES: &[&str] = &[
 
 impl Property {
 	/// Looks up a property by name (ASCII case-insensitive), including vendor
-	/// aliases and registered longhands. Parsing starts here, so this freezes
-	/// the property table ([`crate::register_property`]).
+	/// aliases and the longhands registered so far
+	/// ([`crate::register_property`]).
 	#[must_use]
 	pub fn from_name(name: &str) -> Option<Self> {
 		let registered = &Self::all_longhands()[BUILTIN_LONGHAND_COUNT..];

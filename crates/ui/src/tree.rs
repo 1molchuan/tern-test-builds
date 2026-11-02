@@ -592,7 +592,7 @@ pub struct Node {
 	pub(crate) visibility: crate::visibility::Visibility,
 	/// The element extensions tracking it, by
 	/// [`crate::extension::ExtensionId::bit`] ([`crate::extension::Interest`]).
-	pub(crate) tracked:    u32,
+	pub(crate) tracked:    u64,
 }
 
 impl Node {

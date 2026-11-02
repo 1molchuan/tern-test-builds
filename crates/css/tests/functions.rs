@@ -2,8 +2,8 @@
 //! serialization, interpolation, and the panics on duplicate, built-in and
 //! late registration.
 //!
-//! The function table is process-wide and freezes at the first lookup, so
-//! this binary holds one test that runs every step in order.
+//! The function tables are process-wide and append-only, so each test
+//! registers names of its own.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -34,7 +34,7 @@ fn value(property: Property, css: &str) -> Value {
 }
 
 #[test]
-fn registered_functions_parse_serialize_interpolate_and_freeze() {
+fn registered_functions_parse_serialize_and_interpolate() {
 	let glow_id = register_filter_fn("test-glow", glow);
 	let dots_id = register_image_fn("test-dots", dots);
 	let rings = register_paint_name("test-rings");
@@ -110,9 +110,26 @@ fn registered_functions_parse_serialize_interpolate_and_freeze() {
 		source: rings,
 		args:   [Value::Length(Length::Px(2.0))].into(),
 	});
+}
 
-	let late = catch_unwind(|| {
-		register_filter_fn("test-late", glow);
-	});
-	assert!(late.is_err(), "registration after the table froze");
+#[test]
+fn functions_registered_after_a_parse_resolve_in_later_parses() {
+	assert!(parse_value(Property::Filter, "test-late-glow(red)").is_err(), "unknown yet");
+	assert!(parse_value(Property::BackgroundImage, "test-late-dots(1)").is_err());
+	assert!(parse_value(Property::BackgroundImage, "paint(test-late-rings)").is_err());
+
+	let glow_id = register_filter_fn("test-late-glow", glow);
+	let dots_id = register_image_fn("test-late-dots", dots);
+	let rings = register_paint_name("test-late-rings");
+	let Value::Filters(filters) = value(Property::Filter, "test-late-glow(red)") else {
+		panic!("a filter list")
+	};
+	assert!(matches!(&filters[0], FilterFn::Registered { id, .. } if *id == glow_id));
+	let Value::Images(images) =
+		value(Property::BackgroundImage, "test-late-dots(1), paint(test-late-rings)")
+	else {
+		panic!("images")
+	};
+	assert!(matches!(&images[0], Image::Registered { id, .. } if *id == dots_id));
+	assert!(matches!(&images[1], Image::Paint { source, .. } if *source == rings));
 }

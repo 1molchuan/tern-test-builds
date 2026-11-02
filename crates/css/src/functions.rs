@@ -6,13 +6,17 @@
 //! A registered function parses to [`FilterFn::Registered`](crate::FilterFn)
 //! or [`Image::Registered`](crate::Image) holding its id and the values its
 //! grammar read; `paint(<name>[, <arg>]*)` parses to
-//! [`Image::Paint`](crate::Image). The table freezes the first time a parse
-//! looks a name up in it (a function no built-in grammar knows, or a
-//! `paint()`): from then on names and ids are fixed and read without locks,
-//! so no two parses ever meet different tables. Registering after that
-//! panics.
+//! [`Image::Paint`](crate::Image). Each kind's table is append-only: a row
+//! never changes or moves once registered and the count of rows is published
+//! after it, so parses read names and ids without locks while registration
+//! stays open. A parse resolves names when it runs: a sheet parsed before a
+//! function registered keeps a declaration using it as invalid, so register
+//! a function before parsing the sheets that use it.
 
-use std::sync::LazyLock;
+use std::sync::{
+	OnceLock,
+	atomic::{AtomicUsize, Ordering},
+};
 
 use cssparser::Parser;
 use parking_lot::Mutex;
@@ -24,8 +28,12 @@ use crate::values::{PResult, Value};
 /// back space-separated (`name(a b c)`), which the grammar must read.
 pub type ParseArgs = fn(&mut Parser<'_>) -> PResult<Vec<Value>>;
 
-/// How many functions of each kind can register.
-pub const MAX_REGISTERED_FUNCTIONS: usize = 64;
+/// How many functions of each kind can register: each kind's table (here
+/// and in hosts, such as `stencil_ui`'s paint halves) is a static array of
+/// this many rows, indexed by `u16` ids.
+pub const MAX_REGISTERED_FUNCTIONS: usize = 256;
+
+const _: () = assert!(MAX_REGISTERED_FUNCTIONS <= u16::MAX as usize, "function ids are `u16`");
 
 /// The built-in filter functions (and `url()`), which no registration may
 /// shadow.
@@ -76,7 +84,7 @@ impl FilterFnId {
 	/// The CSS name.
 	#[must_use]
 	pub fn name(self) -> &'static str {
-		TABLE.filters[self.index()].name
+		FILTERS.get(self.index()).name
 	}
 }
 
@@ -90,7 +98,7 @@ impl ImageFnId {
 	/// The CSS name.
 	#[must_use]
 	pub fn name(self) -> &'static str {
-		TABLE.images[self.index()].name
+		IMAGES.get(self.index()).name
 	}
 }
 
@@ -104,7 +112,7 @@ impl PaintSourceId {
 	/// The name `paint()` takes.
 	#[must_use]
 	pub fn name(self) -> &'static str {
-		TABLE.paints[self.index()]
+		PAINTS.get(self.index())
 	}
 }
 
@@ -115,46 +123,68 @@ struct Entry {
 	parse: ParseArgs,
 }
 
-/// Every registered function, by kind, in registration order.
-#[derive(Default)]
-struct Table {
-	filters: Vec<Entry>,
-	images:  Vec<Entry>,
-	paints:  Vec<&'static str>,
+/// One kind's registered functions in registration order, append-only (see
+/// the [module](self) docs).
+struct Table<T> {
+	/// Rows by id, each set once.
+	rows:  [OnceLock<T>; MAX_REGISTERED_FUNCTIONS],
+	/// How many rows are set: stored (release) after the row, so a reader
+	/// that loads it (acquire) finds every row below it.
+	count: AtomicUsize,
 }
 
-/// Registration state: serializes registrations against freezing.
-static STATE: Mutex<State> = Mutex::new(State {
-	frozen: false,
-	table:  Table { filters: Vec::new(), images: Vec::new(), paints: Vec::new() },
-});
+impl<T: Copy> Table<T> {
+	/// No rows.
+	const fn new() -> Self {
+		Self {
+			rows:  [const { OnceLock::new() }; MAX_REGISTERED_FUNCTIONS],
+			count: AtomicUsize::new(0),
+		}
+	}
 
-/// The frozen table; building it freezes registration.
-static TABLE: LazyLock<Table> = LazyLock::new(|| {
-	let mut state = STATE.lock();
-	state.frozen = true;
-	std::mem::take(&mut state.table)
-});
+	/// The rows registered so far, by id.
+	fn rows(&self) -> impl Iterator<Item = T> + '_ {
+		self.rows[..self.count.load(Ordering::Acquire)]
+			.iter()
+			.filter_map(|row| row.get().copied())
+	}
 
-/// [`STATE`]'s contents.
-struct State {
-	/// No more registrations.
-	frozen: bool,
-	/// Registrations so far.
-	table:  Table,
+	/// Row `index`, which an id handed out names.
+	fn get(&self, index: usize) -> T {
+		match self.rows[index].get() {
+			Some(&row) => row,
+			None => unreachable!("ids come from registration"),
+		}
+	}
+
+	/// Appends `row` (under [`REGISTER`]), returning its id.
+	fn push(&self, row: T) -> u16 {
+		let index = self.count.load(Ordering::Relaxed);
+		if self.rows[index].set(row).is_err() {
+			unreachable!("rows are appended once, under the lock");
+		}
+		self.count.store(index + 1, Ordering::Release);
+		crate::registry::count_registration();
+		index as u16
+	}
 }
+
+/// Registered filter functions.
+static FILTERS: Table<Entry> = Table::new();
+/// Registered image functions.
+static IMAGES: Table<Entry> = Table::new();
+/// Registered paint source names.
+static PAINTS: Table<&'static str> = Table::new();
+
+/// Serializes registrations.
+static REGISTER: Mutex<()> = Mutex::new(());
 
 /// Panics unless `name` can register as a `kind` function: lowercase, not
-/// built in, not taken, the table not frozen nor full.
-fn check(state: &State, kind: &str, name: &str, builtin: &[&str], taken: usize, exists: bool) {
+/// built in, not taken, the table not full.
+fn check(kind: &str, name: &str, builtin: &[&str], taken: usize, exists: bool) {
 	assert!(
 		!name.is_empty() && name == name.to_ascii_lowercase(),
 		"registered {kind} `{name}` must be a lowercase name"
-	);
-	assert!(
-		!state.frozen,
-		"registering {kind} `{name}` after the CSS function table froze: register functions at \
-		 boot, before any stylesheet uses one"
 	);
 	assert!(!builtin.contains(&name) && !exists, "{kind} `{name}` is already defined");
 	assert!(
@@ -168,15 +198,14 @@ fn check(state: &State, kind: &str, name: &str, builtin: &[&str], taken: usize, 
 /// [`FilterFn::Registered`](crate::FilterFn). Apps call this at boot.
 ///
 /// # Panics
-/// After the function table froze, on a name that is built in, taken or not
-/// lowercase, and when all [`MAX_REGISTERED_FUNCTIONS`] ids are taken.
+/// On a name that is built in, taken or not lowercase, and when all
+/// [`MAX_REGISTERED_FUNCTIONS`] ids are taken.
 pub fn register_filter_fn(name: &'static str, parse: ParseArgs) -> FilterFnId {
-	let mut state = STATE.lock();
-	let exists = state.table.filters.iter().any(|e| e.name == name);
-	check(&state, "filter function", name, BUILTIN_FILTERS, state.table.filters.len(), exists);
-	let id = FilterFnId(state.table.filters.len() as u16);
-	state.table.filters.push(Entry { name, parse });
-	id
+	let _register = REGISTER.lock();
+	let exists = FILTERS.rows().any(|e| e.name == name);
+	let taken = FILTERS.count.load(Ordering::Relaxed);
+	check("filter function", name, BUILTIN_FILTERS, taken, exists);
+	FilterFnId(FILTERS.push(Entry { name, parse }))
 }
 
 /// Registers an image function: `<image>` values (`background-image`,
@@ -186,12 +215,11 @@ pub fn register_filter_fn(name: &'static str, parse: ParseArgs) -> FilterFnId {
 /// # Panics
 /// As [`register_filter_fn`].
 pub fn register_image_fn(name: &'static str, parse: ParseArgs) -> ImageFnId {
-	let mut state = STATE.lock();
-	let exists = state.table.images.iter().any(|e| e.name == name);
-	check(&state, "image function", name, BUILTIN_IMAGES, state.table.images.len(), exists);
-	let id = ImageFnId(state.table.images.len() as u16);
-	state.table.images.push(Entry { name, parse });
-	id
+	let _register = REGISTER.lock();
+	let exists = IMAGES.rows().any(|e| e.name == name);
+	let taken = IMAGES.count.load(Ordering::Relaxed);
+	check("image function", name, BUILTIN_IMAGES, taken, exists);
+	ImageFnId(IMAGES.push(Entry { name, parse }))
 }
 
 /// Registers a paint source's name: `paint(name[, <arg>]*)` parses to
@@ -202,30 +230,27 @@ pub fn register_image_fn(name: &'static str, parse: ParseArgs) -> ImageFnId {
 /// # Panics
 /// As [`register_filter_fn`] (no name is built in).
 pub fn register_paint_name(name: &'static str) -> PaintSourceId {
-	let mut state = STATE.lock();
-	let exists = state.table.paints.contains(&name);
-	check(&state, "paint source", name, &[], state.table.paints.len(), exists);
-	let id = PaintSourceId(state.table.paints.len() as u16);
-	state.table.paints.push(name);
-	id
+	let _register = REGISTER.lock();
+	let exists = PAINTS.rows().any(|n| n == name);
+	let taken = PAINTS.count.load(Ordering::Relaxed);
+	check("paint source", name, &[], taken, exists);
+	PaintSourceId(PAINTS.push(name))
 }
 
-/// The registered filter function `name` (lowercase) and its grammar;
-/// freezes the table.
+/// The registered filter function `name` (lowercase) and its grammar.
 pub(crate) fn filter_fn(name: &str) -> Option<(FilterFnId, ParseArgs)> {
-	let index = TABLE.filters.iter().position(|e| e.name == name)?;
-	Some((FilterFnId(index as u16), TABLE.filters[index].parse))
+	let (index, entry) = FILTERS.rows().enumerate().find(|(_, e)| e.name == name)?;
+	Some((FilterFnId(index as u16), entry.parse))
 }
 
-/// The registered image function `name` (lowercase) and its grammar;
-/// freezes the table.
+/// The registered image function `name` (lowercase) and its grammar.
 pub(crate) fn image_fn(name: &str) -> Option<(ImageFnId, ParseArgs)> {
-	let index = TABLE.images.iter().position(|e| e.name == name)?;
-	Some((ImageFnId(index as u16), TABLE.images[index].parse))
+	let (index, entry) = IMAGES.rows().enumerate().find(|(_, e)| e.name == name)?;
+	Some((ImageFnId(index as u16), entry.parse))
 }
 
-/// The paint source `name` (lowercase); freezes the table.
+/// The paint source `name` (lowercase).
 pub(crate) fn paint_source(name: &str) -> Option<PaintSourceId> {
-	let index = TABLE.paints.iter().position(|&n| n == name)?;
+	let index = PAINTS.rows().position(|n| n == name)?;
 	Some(PaintSourceId(index as u16))
 }

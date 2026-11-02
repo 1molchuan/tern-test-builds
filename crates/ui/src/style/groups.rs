@@ -10,10 +10,24 @@
 //! one style. Registered longhands (`css::register_property`) take two more
 //! groups, their reset ones and their inherited ones, so a style that
 //! declares none of them shares both by pointer.
+//!
+//! Longhands may register at any time, so a registered group ends where the
+//! registrations stood when it was built. A style computed before a longhand
+//! registered reads its initial value (nothing could declare it then): the
+//! first such read keeps a reference to the current initial style beside the
+//! style and reads it there, without allocating. The first write to it grows
+//! the group. The shared initial and undeclared styles are rebuilt when
+//! longhands register ([`Values::covers_registered`]), so the groups new
+//! styles start from hold every registered longhand.
 
-use std::{rc::Rc, sync::LazyLock};
+use std::{
+	cell::OnceCell,
+	rc::Rc,
+	sync::atomic::{AtomicU32, Ordering},
+};
 
-use crate::css::{Property, Value};
+use super::ComputedStyle;
+use crate::css::{Keyword, Property, Value};
 
 /// Number of built-in longhands.
 const LONGHANDS: usize = Property::BUILTIN_LONGHANDS.len();
@@ -248,36 +262,49 @@ const GROUP_INHERITED: [bool; GROUP_COUNT] = {
 	inherited
 };
 
-/// Registered longhands' storage: [`Values::registered`]`[0]` holds the
-/// reset ones, `[1]` the inherited ones, each in id order.
-struct Registered {
-	/// Per registered longhand (by id past the built-ins): its group (0 or
-	/// 1) and index in it.
-	place:   Box<[(u8, u16)]>,
-	/// Each group's longhands, in storage order.
-	members: [Box<[Property]>; 2],
-}
+/// How many longhands can register: the id space past the built-ins.
+const MAX_REGISTERED: usize = Property::LONGHAND_CAPACITY - LONGHANDS;
 
-/// [`Registered`] for the frozen property table.
-static REGISTERED: LazyLock<Registered> = LazyLock::new(|| {
-	let mut members: [Vec<Property>; 2] = [Vec::new(), Vec::new()];
-	let place = Property::all_longhands()[LONGHANDS..]
-		.iter()
-		.map(|&p| {
-			let group = &mut members[usize::from(p.inherited())];
-			let index = u16::try_from(group.len()).unwrap_or(u16::MAX);
-			group.push(p);
-			(u8::from(p.inherited()), index)
-		})
-		.collect();
-	Registered { place, members: members.map(Vec::into_boxed_slice) }
-});
+/// A [`PLACES`] entry not worked out yet.
+const UNPLACED: u32 = u32::MAX;
+
+/// Registered longhands' storage: [`Values::registered`]`[0]` holds the
+/// reset ones, `[1]` the inherited ones, each in id order. Per registered
+/// longhand (by id past the built-ins): its group in bit 16 and its index in
+/// it below, or [`UNPLACED`]. A place depends only on the registrations
+/// before it, which never change, so threads working one out at once store
+/// the same value and relaxed accesses suffice.
+static PLACES: [AtomicU32; MAX_REGISTERED] = [const { AtomicU32::new(UNPLACED) }; MAX_REGISTERED];
 
 /// Where registered longhand `p` is stored: its group in
 /// [`Values::registered`] and index in it.
 fn registered_place(p: Property) -> (usize, usize) {
-	let (g, i) = REGISTERED.place[p.index() - LONGHANDS];
-	(usize::from(g), usize::from(i))
+	let slot = &PLACES[p.index() - LONGHANDS];
+	let mut place = slot.load(Ordering::Relaxed);
+	if place == UNPLACED {
+		let group = u32::from(p.inherited());
+		let earlier = Property::all_longhands()[LONGHANDS..p.index()]
+			.iter()
+			.filter(|q| u32::from(q.inherited()) == group)
+			.count();
+		place = (group << 16) | u32::try_from(earlier).unwrap_or(u32::MAX >> 16);
+		slot.store(place, Ordering::Relaxed);
+	}
+	((place >> 16) as usize, (place & 0xffff) as usize)
+}
+
+/// The registered longhands stored in group `g` of [`Values::registered`],
+/// in storage order.
+fn members(g: usize) -> impl Iterator<Item = Property> {
+	Property::all_longhands()[LONGHANDS..]
+		.iter()
+		.copied()
+		.filter(move |&p| registered_place(p).0 == g)
+}
+
+/// Longhand `p`'s initial value, as the initial style holds it.
+pub(super) fn initial_value(p: Property) -> Value {
+	p.initial().unwrap_or(Value::Keyword(Keyword::Auto))
 }
 
 /// The bit of longhand `p`'s group in a set of groups: built-in groups take
@@ -319,9 +346,45 @@ impl Values {
 	/// Values with `value(p)` for every longhand `p`.
 	pub(super) fn from_fn(mut value: impl FnMut(Property) -> Value) -> Self {
 		let groups = std::array::from_fn(|g| GROUPS[g].iter().map(|&p| value(p)).collect());
-		let registered =
-			std::array::from_fn(|g| REGISTERED.members[g].iter().map(|&p| value(p)).collect());
-		Self { groups, registered }
+		let registered = std::array::from_fn(|g| members(g).map(&mut value).collect());
+		Self { groups, registered, late: OnceCell::new() }
+	}
+
+	/// Whether the registered groups hold every longhand registered so far:
+	/// one atomic load.
+	pub(super) fn covers_registered(&self) -> bool {
+		self.registered[0].len() + self.registered[1].len()
+			== Property::all_longhands().len() - LONGHANDS
+	}
+
+	/// Registered longhand `p`'s value, at index `i` of registered group `g`.
+	fn registered_at(&self, g: usize, i: usize, p: Property) -> &Value {
+		match self.registered[g].get(i) {
+			Some(value) => value,
+			None => self.late(p),
+		}
+	}
+
+	/// The initial value of registered longhand `p`, which registered after
+	/// this style's groups were built: read from the initial style
+	/// [`Self::late`] keeps (which, built before `p` too, reads it from a
+	/// newer one in turn).
+	#[cold]
+	fn late(&self, p: Property) -> &Value {
+		self.late.get_or_init(super::initial_style).get(p)
+	}
+
+	/// Whether registered group `g` holds the same values in `self` and
+	/// `other`.
+	fn registered_eq(&self, other: &Self, g: usize) -> bool {
+		let (a, b) = (&self.registered[g], &other.registered[g]);
+		if a.len() == b.len() {
+			return Rc::ptr_eq(a, b) || a == b;
+		}
+		members(g)
+			.enumerate()
+			.take(a.len().max(b.len()))
+			.all(|(i, p)| self.registered_at(g, i, p) == other.registered_at(g, i, p))
 	}
 
 	/// Values sharing every inherited group with `inherited` and every reset
@@ -333,6 +396,7 @@ impl Values {
 				Rc::clone(&source.groups[g])
 			}),
 			registered: [Rc::clone(&reset.registered[0]), Rc::clone(&inherited.registered[1])],
+			late:       OnceCell::new(),
 		}
 	}
 
@@ -343,7 +407,7 @@ impl Values {
 			return &self.groups[usize::from(g)][usize::from(i)];
 		}
 		let (g, i) = registered_place(p);
-		&self.registered[g][i]
+		self.registered_at(g, i, p)
 	}
 
 	/// The value of longhand `p`, its group unshared first.
@@ -352,7 +416,16 @@ impl Values {
 			return &mut Rc::make_mut(&mut self.groups[usize::from(g)])[usize::from(i)];
 		}
 		let (g, i) = registered_place(p);
-		&mut Rc::make_mut(&mut self.registered[g])[i]
+		let group = &mut self.registered[g];
+		if group.len() <= i {
+			let len = group.len();
+			*group = group
+				.iter()
+				.cloned()
+				.chain(members(g).skip(len).map(initial_value))
+				.collect();
+		}
+		&mut Rc::make_mut(group)[i]
 	}
 
 	/// Sets longhand `p` to `value`, unsharing its group unless it holds
@@ -405,8 +478,8 @@ impl Values {
 			if Rc::ptr_eq(a, b) {
 				continue;
 			}
-			for (&p, (x, y)) in REGISTERED.members[g].iter().zip(a.iter().zip(b.iter())) {
-				if x != y {
+			for (i, p) in members(g).enumerate().take(a.len().max(b.len())) {
+				if self.registered_at(g, i, p) != other.registered_at(g, i, p) {
 					f(p);
 				}
 			}
@@ -419,8 +492,8 @@ impl PartialEq for Values {
 		self
 			.groups
 			.iter()
-			.chain(&self.registered)
-			.zip(other.groups.iter().chain(&other.registered))
+			.zip(&other.groups)
 			.all(|(a, b)| Rc::ptr_eq(a, b) || a == b)
+			&& (0..2).all(|g| self.registered_eq(other, g))
 	}
 }

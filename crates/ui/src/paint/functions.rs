@@ -6,7 +6,12 @@
 //! and its paint half here, indexed by the css id; lookups at paint read
 //! without locks.
 
-use std::sync::OnceLock;
+use std::sync::{
+	OnceLock,
+	atomic::{AtomicUsize, Ordering},
+};
+
+use parking_lot::Mutex;
 
 use crate::{
 	ComputedStyle, Document, NodeId, PaintCx,
@@ -168,7 +173,10 @@ impl FilterCx<'_> {
 		rect: gfx::Rect,
 		sampling: gfx::Sampling,
 	) -> bool {
-		let Some(image) = self.urls.get(url, self.gpu, self.renderer, self.frame) else {
+		let Some(image) = self
+			.urls
+			.get(url, self.node, self.gpu, self.renderer, self.frame)
+		else {
 			return false;
 		};
 		image.draw(scene, rect, sampling);
@@ -226,8 +234,29 @@ static IMAGES: [OnceLock<ImageToGfx>; MAX_REGISTERED_FUNCTIONS] =
 /// Registered paint sources, by css id.
 static PAINTS: [OnceLock<PaintSource>; MAX_REGISTERED_FUNCTIONS] =
 	[const { OnceLock::new() }; MAX_REGISTERED_FUNCTIONS];
-/// The registered layer shape.
-static SHAPE: OnceLock<LayerShape> = OnceLock::new();
+
+/// How many layer shapes a process can register.
+pub const MAX_LAYER_SHAPES: usize = 32;
+
+/// A registered layer shape ([`register_layer_shape`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LayerShapeId(u8);
+
+impl LayerShapeId {
+	/// Its index in registration order.
+	pub const fn index(self) -> usize {
+		self.0 as usize
+	}
+}
+
+/// Registered layer shapes, by [`LayerShapeId`], each set once.
+static SHAPES: [OnceLock<LayerShape>; MAX_LAYER_SHAPES] =
+	[const { OnceLock::new() }; MAX_LAYER_SHAPES];
+/// How many rows of [`SHAPES`] are set: stored (release) after the row, so
+/// a reader that loads it (acquire) finds every row below it.
+static SHAPE_COUNT: AtomicUsize = AtomicUsize::new(0);
+/// Serializes [`register_layer_shape`].
+static SHAPE_REGISTER: Mutex<()> = Mutex::new(());
 
 /// Registers a CSS filter function (`filter`, `backdrop-filter`): `name(…)`
 /// parses with its grammar ([`css::register_filter_fn`]) and paints as
@@ -283,9 +312,16 @@ pub fn register_paint_source(name: &'static str, paint: PaintSource) -> PaintSou
 /// call this at boot, before the first [`Document`] paints.
 ///
 /// # Panics
-/// When a shape is registered already.
-pub fn register_layer_shape(shape: LayerShape) {
-	assert!(SHAPE.set(shape).is_ok(), "a layer shape is registered already");
+/// When [`MAX_LAYER_SHAPES`] are registered.
+pub fn register_layer_shape(shape: LayerShape) -> LayerShapeId {
+	let _register = SHAPE_REGISTER.lock();
+	let count = SHAPE_COUNT.load(Ordering::Relaxed);
+	assert!(count < MAX_LAYER_SHAPES, "all {MAX_LAYER_SHAPES} layer shape ids are taken");
+	if SHAPES[count].set(shape).is_err() {
+		unreachable!("layer shape ids are handed out once, under the lock");
+	}
+	SHAPE_COUNT.store(count + 1, Ordering::Release);
+	LayerShapeId(count as u8)
 }
 
 /// The paint half of registered filter function `id`.
@@ -309,7 +345,20 @@ pub(crate) fn paint_source(id: PaintSourceId) -> Option<PaintSource> {
 	PAINTS[id.index()].get().copied()
 }
 
-/// The registered layer shape.
-pub(crate) fn layer_shape() -> Option<&'static LayerShape> {
-	SHAPE.get()
+/// The first registered layer shape whose [`LayerShape::has`] accepts
+/// `style`: one call per registered shape until one does, so the paint look
+/// keeps the answer per computed style.
+pub(crate) fn shape_of(style: &ComputedStyle) -> Option<LayerShapeId> {
+	SHAPES[..SHAPE_COUNT.load(Ordering::Acquire)]
+		.iter()
+		.position(|shape| shape.get().is_some_and(|shape| (shape.has)(style)))
+		.map(|i| LayerShapeId(i as u8))
+}
+
+/// Registered layer shape `id`.
+pub(crate) fn layer_shape(id: LayerShapeId) -> &'static LayerShape {
+	match SHAPES[id.index()].get() {
+		Some(shape) => shape,
+		None => unreachable!("layer shape ids come from registration"),
+	}
 }

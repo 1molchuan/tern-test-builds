@@ -18,9 +18,14 @@
 //! while some extension reaches, so documents without such state pay one
 //! bitset test per query.
 //!
-//! The table is process-wide and freezes when the first [`Document`] is
-//! created; every document then instantiates each extension once, and the
-//! instance holds the extension's state for that document.
+//! The table is process-wide and append-only: a row never changes or moves
+//! once registered and the count of rows is published after it, so styles
+//! and documents read it without locks and registration stays open (a
+//! plugin may register after windows exist). A document instantiates each
+//! extension registered before it was created, once, and the instance holds
+//! the extension's state for that document; documents created earlier
+//! ignore a later extension (their styles may carry its paint and transform
+//! bits, which they skip).
 //!
 //! ```ignore
 //! struct Glow;
@@ -39,7 +44,14 @@
 //! });
 //! ```
 
-use std::{any::Any, rc::Rc, sync::LazyLock};
+use std::{
+	any::Any,
+	rc::Rc,
+	sync::{
+		OnceLock,
+		atomic::{AtomicU64, AtomicUsize, Ordering},
+	},
+};
 
 use glam::Mat4;
 use parking_lot::Mutex;
@@ -47,8 +59,8 @@ use parking_lot::Mutex;
 use crate::{ComputedStyle, Document, InlinePaintCx, NodeId, PaintCx, css::Property, gfx, text};
 
 /// How many extensions a process can register: per-node and per-look sets
-/// of them are `u32` bitsets.
-pub const MAX_EXTENSIONS: usize = 32;
+/// of them are `u64` bitsets.
+pub const MAX_EXTENSIONS: usize = 64;
 
 /// A registered extension ([`register_extension`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -56,7 +68,7 @@ pub struct ExtensionId(u8);
 
 impl ExtensionId {
 	/// Its bit in per-node and per-look extension sets.
-	pub const fn bit(self) -> u32 {
+	pub const fn bit(self) -> u64 {
 		1 << self.0
 	}
 
@@ -67,7 +79,7 @@ impl ExtensionId {
 
 	/// Its name ([`ExtensionDesc::name`]).
 	pub fn name(self) -> &'static str {
-		TABLE[self.index()].name
+		entry(self.index()).name
 	}
 }
 
@@ -288,86 +300,85 @@ struct Entry {
 	create:     CreateExtension,
 }
 
-/// Registrations before the table froze.
-struct State {
-	/// No more registrations.
-	frozen: bool,
-	/// Registered extensions, in id order.
-	added:  Vec<ExtensionDesc>,
+/// Registered extensions by id, each set once ([`register_extension`]).
+static TABLE: [OnceLock<Entry>; MAX_EXTENSIONS] = [const { OnceLock::new() }; MAX_EXTENSIONS];
+
+/// How many rows of [`TABLE`] are set: stored (release) after the row, so a
+/// reader that loads it (acquire) finds every row below it.
+static COUNT: AtomicUsize = AtomicUsize::new(0);
+
+/// The extensions owning each longhand ([`ExtensionDesc::properties`]), by
+/// [`Property::index`], as [`ExtensionId::bit`] sets.
+static OWNERS: [AtomicU64; Property::LONGHAND_CAPACITY] =
+	[const { AtomicU64::new(0) }; Property::LONGHAND_CAPACITY];
+
+/// Serializes [`register_extension`].
+static REGISTER: Mutex<()> = Mutex::new(());
+
+/// The row of extension `i`, which registration handed out.
+fn entry(i: usize) -> &'static Entry {
+	match TABLE[i].get() {
+		Some(entry) => entry,
+		None => unreachable!("extension ids come from registration"),
+	}
 }
 
-/// Registration state: serializes [`register_extension`] against freezing.
-static STATE: Mutex<State> = Mutex::new(State { frozen: false, added: Vec::new() });
+/// The extensions registered so far, in id order.
+fn registered() -> impl Iterator<Item = &'static Entry> {
+	TABLE[..COUNT.load(Ordering::Acquire)]
+		.iter()
+		.filter_map(OnceLock::get)
+}
 
-/// The registered extensions; building it freezes them.
-static TABLE: LazyLock<Box<[Entry]>> = LazyLock::new(|| {
-	let added = {
-		let mut state = STATE.lock();
-		state.frozen = true;
-		std::mem::take(&mut state.added)
-	};
-	added
-		.into_iter()
-		.map(|desc| Entry {
-			name:       desc.name,
-			groups:     desc
-				.properties
-				.iter()
-				.fold(0, |set, &p| set | crate::style::group_mask(p)),
-			properties: desc.properties,
-			paints:     desc.paints,
-			transforms: desc.transforms,
-			prepare:    desc.prepare,
-			create:     desc.create,
-		})
-		.collect()
-});
-
-/// Registers an element extension, returning its id. Apps and effect crates
-/// call this at boot, after registering the longhands it owns.
+/// Registers an element extension, returning its id. Apps, effect crates
+/// and plugins call this at any time, after registering the longhands it
+/// owns; documents created from then on instantiate it.
 ///
 /// # Panics
-/// After the first [`Document`] was created, on a name that is taken, and
-/// when [`MAX_EXTENSIONS`] are registered.
+/// On a name that is taken, and when [`MAX_EXTENSIONS`] are registered.
 pub fn register_extension(desc: ExtensionDesc) -> ExtensionId {
-	let mut state = STATE.lock();
+	let _register = REGISTER.lock();
 	let name = desc.name;
+	let count = COUNT.load(Ordering::Relaxed);
+	assert!(!registered().any(|e| e.name == name), "extension `{name}` is already registered");
 	assert!(
-		!state.frozen,
-		"`register_extension` for `{name}` after the first Document: register extensions at boot"
-	);
-	assert!(!state.added.iter().any(|d| d.name == name), "extension `{name}` is already registered");
-	assert!(
-		state.added.len() < MAX_EXTENSIONS,
+		count < MAX_EXTENSIONS,
 		"cannot register `{name}`: all {MAX_EXTENSIONS} extension ids are taken"
 	);
-	state.added.push(desc);
-	ExtensionId((state.added.len() - 1) as u8)
+	let id = ExtensionId(count as u8);
+	for p in &desc.properties {
+		OWNERS[p.index()].fetch_or(id.bit(), Ordering::Relaxed);
+	}
+	let entry = Entry {
+		name,
+		groups: desc
+			.properties
+			.iter()
+			.fold(0, |set, &p| set | crate::style::group_mask(p)),
+		properties: desc.properties,
+		paints: desc.paints,
+		transforms: desc.transforms,
+		prepare: desc.prepare,
+		finish: desc.finish,
+		create: desc.create,
+	};
+	if TABLE[count].set(entry).is_err() {
+		unreachable!("extension ids are handed out once, under the lock");
+	}
+	COUNT.store(count + 1, Ordering::Release);
+	id
 }
 
-/// The extensions owning each longhand, by [`Property::index`]; building it
-/// freezes the table.
-static OWNERS: LazyLock<Box<[u32]>> = LazyLock::new(|| {
-	let mut owners = Vec::new();
-	for (i, entry) in TABLE.iter().enumerate() {
-		for p in &entry.properties {
-			if owners.len() <= p.index() {
-				owners.resize(p.index() + 1, 0);
-			}
-			owners[p.index()] |= 1 << i;
-		}
-	}
-	owners.into()
-});
-
 /// The extensions owning longhand `p` ([`ExtensionDesc::properties`]), by
-/// [`ExtensionId::bit`].
-pub(crate) fn owning(p: Property) -> u32 {
-	OWNERS.get(p.index()).copied().unwrap_or(0)
+/// [`ExtensionId::bit`]: one relaxed load.
+pub(crate) fn owning(p: Property) -> u64 {
+	OWNERS
+		.get(p.index())
+		.map_or(0, |owners| owners.load(Ordering::Relaxed))
 }
 
 /// The set bits of `set`, lowest first.
-fn bits(mut set: u32) -> impl Iterator<Item = usize> {
+fn bits(mut set: u64) -> impl Iterator<Item = usize> {
 	std::iter::from_fn(move || {
 		(set != 0).then(|| {
 			let i = set.trailing_zeros() as usize;
@@ -386,19 +397,19 @@ impl ElementExtension for Vacant {}
 pub(crate) struct Extensions {
 	/// Instances by id.
 	slots:      Box<[Box<dyn ElementExtension>]>,
-	/// The frozen table.
-	table:      &'static [Entry],
+	/// Their rows.
+	table:      Box<[&'static Entry]>,
 	/// What an element declaring nothing computes: groups shared with it
 	/// hold no declared longhand.
 	undeclared: Rc<ComputedStyle>,
 	/// The extensions that [`ElementExtension::reaches`].
-	reach:      u32,
+	reach:      u64,
 }
 
 impl Extensions {
 	/// Instantiates every extension, freezing the table.
 	pub(crate) fn new() -> Self {
-		let table: &'static [Entry] = &TABLE;
+		let table: Box<[&'static Entry]> = registered().collect();
 		let slots: Box<[Box<dyn ElementExtension>]> = table
 			.iter()
 			.enumerate()
@@ -412,26 +423,32 @@ impl Extensions {
 		Self { slots, table, undeclared: crate::style::undeclared_style(), reach }
 	}
 
-	/// The extensions painting `style` ([`ExtensionDesc::paints`]).
-	pub(crate) fn painting(style: &ComputedStyle) -> u32 {
-		TABLE
-			.iter()
+	/// Takes the undeclared style again: the restyle that calls this rebuilt
+	/// it for longhands registered since.
+	pub(crate) fn refresh_undeclared(&mut self) {
+		self.undeclared = crate::style::undeclared_style();
+	}
+
+	/// The extensions registered so far painting `style`
+	/// ([`ExtensionDesc::paints`]); a document skips those it predates.
+	pub(crate) fn painting(style: &ComputedStyle) -> u64 {
+		registered()
 			.enumerate()
 			.filter(|(_, entry)| entry.paints.is_some_and(|paints| paints(style)))
 			.fold(0, |set, (i, _)| set | (1 << i))
 	}
 
-	/// The extensions transforming `style` ([`ExtensionDesc::transforms`]).
-	pub(crate) fn transforming(style: &ComputedStyle) -> u32 {
-		TABLE
-			.iter()
+	/// The extensions registered so far transforming `style`
+	/// ([`ExtensionDesc::transforms`]); a document skips those it predates.
+	pub(crate) fn transforming(style: &ComputedStyle) -> u64 {
+		registered()
 			.enumerate()
 			.filter(|(_, entry)| entry.transforms.is_some_and(|transforms| transforms(style)))
 			.fold(0, |set, (i, _)| set | (1 << i))
 	}
 
 	/// The extensions that currently reach ([`ElementExtension::reaches`]).
-	pub(crate) const fn reach(&self) -> u32 {
+	pub(crate) const fn reach(&self) -> u64 {
 		self.reach
 	}
 }
@@ -494,7 +511,7 @@ pub(crate) fn style_changed(doc: &mut Document, node: NodeId, style: &ComputedSt
 
 /// Tells the extensions tracking `node` ([`crate::Node::tracked`]) that it
 /// was removed.
-pub(crate) fn removed(doc: &mut Document, node: NodeId, tracked: u32) {
+pub(crate) fn removed(doc: &mut Document, node: NodeId, tracked: u64) {
 	for i in bits(tracked) {
 		with(doc, i, |extension, doc| extension.removed(doc, node));
 	}
@@ -513,19 +530,25 @@ pub(crate) fn laid_out(doc: &mut Document) {
 /// [`ExtensionDesc::prepare`] of the extensions having one, in id order; a
 /// test of the table per build when none has.
 pub(crate) fn prepare(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) {
-	let table = doc.extensions.table;
-	for (i, entry) in table.iter().enumerate() {
-		if let Some(prepare) = entry.prepare {
+	for i in 0..doc.extensions.table.len() {
+		if let Some(prepare) = doc.extensions.table[i].prepare {
 			prepare(ExtensionId(i as u8), doc, gpu, renderer);
 		}
 	}
 }
 
-/// [`ElementExtension::end_scene`] of every extension, the document's scene
-/// taken out meanwhile.
-pub(crate) fn end_scene(doc: &mut Document) {
+/// [`ElementExtension::end_scene`] of every extension, then
+/// [`ExtensionDesc::finish`] of those having one in id order (a test of the
+/// table per build when none has), the document's scene taken out
+/// meanwhile.
+pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) {
 	let mut scene = std::mem::take(&mut doc.paint.scene);
 	each(doc, |extension, doc| extension.end_scene(doc, &mut scene));
+	for i in 0..doc.extensions.table.len() {
+		if let Some(finish) = doc.extensions.table[i].finish {
+			finish(ExtensionId(i as u8), doc, &mut scene, gpu, renderer);
+		}
+	}
 	doc.paint.scene = scene;
 }
 
@@ -547,11 +570,14 @@ pub(crate) fn active(doc: &Document) -> bool {
 		.any(|extension| extension.active(doc))
 }
 
-/// Paints the content of the extensions in `set` for `cx.node`.
-pub(crate) fn paint(cx: &mut PaintCx<'_>, set: u32) {
+/// Paints the content of the extensions in `set` for `cx.node` (those the
+/// document has).
+pub(crate) fn paint(cx: &mut PaintCx<'_>, set: u64) {
 	let doc = cx.doc;
 	for i in bits(set) {
-		doc.extensions.slots[i].paint(cx);
+		if let Some(extension) = doc.extensions.slots.get(i) {
+			extension.paint(cx);
+		}
 	}
 }
 
@@ -561,18 +587,18 @@ pub(crate) fn ink(
 	node: NodeId,
 	style: &ComputedStyle,
 	content: gfx::Rect,
-	set: u32,
+	set: u64,
 ) -> Option<gfx::Rect> {
 	bits(set)
-		.filter_map(|i| doc.extensions.slots[i].ink(doc, node, style, content))
+		.filter_map(|i| doc.extensions.slots.get(i)?.ink(doc, node, style, content))
 		.reduce(|a, b| a.union(&b))
 }
 
 /// The transforms of the extensions in `set` for `node`, composed in id
 /// order (the lowest applies last); `None` when all are the identity.
-pub(crate) fn transform(doc: &Document, node: NodeId, origin: [f32; 2], set: u32) -> Option<Mat4> {
+pub(crate) fn transform(doc: &Document, node: NodeId, origin: [f32; 2], set: u64) -> Option<Mat4> {
 	bits(set)
-		.filter_map(|i| doc.extensions.slots[i].transform(doc, node, origin))
+		.filter_map(|i| doc.extensions.slots.get(i)?.transform(doc, node, origin))
 		.reduce(|outer, inner| outer * inner)
 }
 
@@ -710,7 +736,7 @@ impl Document {
 	/// holds for the node by other means): it hears the node's style
 	/// changes and removal until it answers [`Interest::Ignore`].
 	pub fn track_extension(&mut self, id: ExtensionId, node: NodeId) {
-		if self.contains(node) {
+		if self.contains(node) && id.index() < self.extensions.slots.len() {
 			self.nodes[node].tracked |= id.bit();
 		}
 	}

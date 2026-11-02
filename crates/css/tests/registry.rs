@@ -1,8 +1,8 @@
 //! Registered properties: registration, parsing, metadata, interpolation,
 //! serialization, and the panics on duplicate and late registration.
 //!
-//! The property table is process-wide and freezes at the first parse, so
-//! this binary holds one test that runs every step in order.
+//! The property table is process-wide and append-only, so each test
+//! registers names of its own.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -56,7 +56,7 @@ fn declared(css: &str, property: Property) -> Value {
 }
 
 #[test]
-fn registered_properties_parse_interpolate_and_freeze() {
+fn registered_properties_parse_and_interpolate() {
 	let level = register_property(desc("-test-level", Syntax::Number, "1"));
 	let tint = register_property(PropertyDesc {
 		inherited: true,
@@ -95,10 +95,10 @@ fn registered_properties_parse_interpolate_and_freeze() {
 	assert_eq!(format!("{level:?}"), "Registered(\"-test-level\")");
 	assert_eq!(format!("{:?}", Property::Width), "Width");
 
-	// Parsing a sheet freezes the table; registered names resolve.
+	// Registered names resolve.
 	assert_eq!(declared(".a{-test-level:2.5}", level), Value::Number(2.5));
 	assert_eq!(Property::from_name("-TEST-LEVEL"), Some(level));
-	assert_eq!(Property::all_longhands().last(), Some(&wobbly));
+	assert!(Property::all_longhands().contains(&wobbly));
 	assert_eq!(declared(".a{-test-mode:soft}", mode), Value::Ident("soft"));
 	assert_eq!(
 		declared(".a{-test-offset:4px 1em}", offset),
@@ -129,11 +129,18 @@ fn registered_properties_parse_interpolate_and_freeze() {
 		interpolate_property(wobbly, &Value::Number(0.0), &Value::Number(4.0), 0.5),
 		Some(Value::Number(1.0))
 	);
+}
 
-	// Registration after the freeze panics.
-	let late = catch_unwind(|| {
-		register_property(desc("-test-late", Syntax::Number, "0"));
-	});
-	assert!(late.is_err(), "registration after the first parse");
+#[test]
+fn a_longhand_registered_after_a_parse_resolves_in_later_parses() {
+	let css = ".a{-test-late:2}";
+	let (sheet, errors) = parse_stylesheet(css, "before.css");
+	assert!(!errors.is_empty(), "unknown before it registers");
+	assert!(sheet.rules.iter().all(|rule| rule.declarations.is_empty()));
 	assert_eq!(Property::from_name("-test-late"), None);
+
+	let late = register_property(desc("-test-late", Syntax::Number, "0"));
+	assert_eq!(Property::from_name("-test-late"), Some(late));
+	assert!(Property::all_longhands().contains(&late));
+	assert_eq!(declared(css, late), Value::Number(2.0));
 }

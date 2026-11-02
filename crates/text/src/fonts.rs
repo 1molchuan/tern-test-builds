@@ -717,6 +717,9 @@ impl FontSystem {
 			metrics: FxHashMap::default(),
 			inks: FxHashMap::default(),
 			shaping: ShapeCache::default(),
+			registrations: Vec::new(),
+			#[cfg(feature = "svg")]
+			svg: None,
 		}
 	}
 
@@ -757,6 +760,16 @@ impl FontSystem {
 			.entry(normalize_family(family))
 			.or_default()
 			.push(id);
+		self.registrations.push(Registration::Face {
+			family: family.to_owned(),
+			data,
+			weight,
+			italic,
+		});
+		#[cfg(feature = "svg")]
+		{
+			self.svg = None;
+		}
 		// The new family may be what a face name read as another's names.
 		self.face_names.clear();
 		self.chains.clear();
@@ -800,6 +813,13 @@ impl FontSystem {
 			.map_err(|message| Error::Parse { family: name.to_owned(), message })?;
 		let id = self.push_face(face);
 		self.cascade_faces.push(id);
+		self
+			.registrations
+			.push(Registration::Fallback { name: name.to_owned(), data, index });
+		#[cfg(feature = "svg")]
+		{
+			self.svg = None;
+		}
 		self.fallbacks.clear();
 		self.cascade += 1;
 		Ok(())

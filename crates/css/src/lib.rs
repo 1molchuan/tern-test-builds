@@ -56,7 +56,7 @@ pub use crate::{
 		parse_stylesheet, parse_value, pick_light_dark, resolve_unresolved, substitute_vars,
 	},
 	properties::{IGNORED_PROPERTIES, Invalidation, Property, translate_webkit_mask_composite},
-	registry::{PropertyDesc, Syntax, freeze_properties, register_property},
+	registry::{PropertyDesc, Syntax, register_property, registrations},
 	selectors::{
 		AttrOp, AttrSelector, Combinator, Compound, HighlightName, Nth, PseudoClass, PseudoElement,
 		Selector, pack_specificity, parse_selectors,

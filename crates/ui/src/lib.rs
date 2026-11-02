@@ -121,8 +121,8 @@ pub use paint::{
 	InlinePaintCx, PaintCounts, PaintCx, Painter, WindowCorners,
 	functions::{
 		FilterActive, FilterCx, FilterFnDesc, FilterReach, FilterToGfx, ImageToGfx, LayerShape,
-		PaintSource, Texture, register_filter_fn, register_image_fn, register_layer_shape,
-		register_paint_source,
+		LayerShapeId, MAX_LAYER_SHAPES, PaintSource, Texture, register_filter_fn, register_image_fn,
+		register_layer_shape, register_paint_source,
 	},
 };
 pub use painter_animation::PainterTimeline;

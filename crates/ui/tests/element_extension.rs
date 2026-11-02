@@ -1,8 +1,8 @@
 //! Element extensions through a real Document: restyle dispatch gated by the
 //! extension's value groups, tracking, removal, frame hooks and paint.
 //!
-//! The extension and property tables are process-wide and freeze at the
-//! first Document, so this binary registers once and holds one test.
+//! The extension and property tables are process-wide and append-only, so
+//! each test registers extensions and longhands of its own.
 
 use std::{cell::Cell, sync::LazyLock};
 
@@ -14,21 +14,26 @@ use stencil_ui::{
 	gfx, register_extension,
 };
 
-/// The probe's longhand, registered at the start of the test.
-static GLOW: LazyLock<Property> = LazyLock::new(|| {
+/// A paint-only number longhand named `name`, initially 0.
+fn number_longhand(name: &'static str) -> Property {
 	register_property(PropertyDesc {
-		name:         "-test-glow",
-		syntax:       Syntax::Number,
-		initial:      "0",
-		inherited:    false,
-		animatable:   true,
+		name,
+		syntax: Syntax::Number,
+		initial: "0",
+		inherited: false,
+		animatable: true,
 		invalidation: Invalidation::Paint,
 	})
-});
+}
 
-/// `-test-glow` of `style`.
-fn glow(style: &ComputedStyle) -> f32 {
-	match style.get(*GLOW) {
+/// The first test's longhand, registered at its start.
+static GLOW: LazyLock<Property> = LazyLock::new(|| number_longhand("-test-glow"));
+/// The late test's longhand, registered after its first document.
+static LATE_GLOW: LazyLock<Property> = LazyLock::new(|| number_longhand("-test-late-glow"));
+
+/// `p` of `style` as a number.
+fn number(style: &ComputedStyle, p: Property) -> f32 {
+	match style.get(p) {
 		Value::Number(n) => *n,
 		_ => 0.0,
 	}
@@ -37,11 +42,25 @@ fn glow(style: &ComputedStyle) -> f32 {
 /// Records every hook call.
 #[derive(Default)]
 struct Probe {
-	changed: Vec<NodeId>,
-	removed: Vec<NodeId>,
-	ticks:   usize,
-	flushes: usize,
-	paints:  Cell<usize>,
+	property: Property,
+	changed:  Vec<NodeId>,
+	removed:  Vec<NodeId>,
+	ticks:    usize,
+	flushes:  usize,
+	paints:   Cell<usize>,
+}
+
+impl Probe {
+	fn new(property: Property) -> Self {
+		Self {
+			property,
+			changed: Vec::new(),
+			removed: Vec::new(),
+			ticks: 0,
+			flushes: 0,
+			paints: Cell::new(0),
+		}
+	}
 }
 
 impl ElementExtension for Probe {
@@ -52,7 +71,7 @@ impl ElementExtension for Probe {
 		style: &ComputedStyle,
 	) -> Interest {
 		self.changed.push(node);
-		if glow(style) > 0.0 {
+		if number(style, self.property) > 0.0 {
 			Interest::Track
 		} else {
 			Interest::Ignore
@@ -91,6 +110,15 @@ impl ElementExtension for Probe {
 	}
 }
 
+/// A document with `css`, 100 × 100.
+fn document(css: &str) -> Document {
+	let mut doc = Document::new();
+	doc.set_viewport(100.0, 100.0, 1.0);
+	let errors = doc.add_sheet("extension.css", css);
+	assert!(errors.is_empty(), "{errors:?}");
+	doc
+}
+
 /// Appends a `div` with `class` to `parent`.
 fn element(doc: &mut Document, parent: NodeId, class: &str) -> NodeId {
 	let node = doc.create(Tag::Div);
@@ -99,34 +127,42 @@ fn element(doc: &mut Document, parent: NodeId, class: &str) -> NodeId {
 	node
 }
 
+/// The document's probe for extension `id`.
+fn probe(doc: &Document, id: ExtensionId) -> &Probe {
+	doc.extension::<Probe>(id).expect("the probe")
+}
+
+/// The document rendered, when a GPU is available.
+fn render(doc: &mut Document) -> Option<gfx::Image> {
+	let gpu = gfx::Gpu::new().ok()?;
+	let mut renderer = gfx::Renderer::new(&gpu);
+	doc.flush();
+	let scene = doc.scene(&gpu, &mut renderer).clone();
+	Some(renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 100, 100, 1.0, Rgba::WHITE))
+}
+
 #[test]
 fn extensions_hear_only_declaring_or_tracked_elements_and_paint_their_looks() {
 	let property = *GLOW;
 	let id = register_extension(ExtensionDesc {
 		name:       "test-glow",
 		properties: vec![property],
-		paints:     Some(|style| glow(style) > 0.0),
+		paints:     Some(|style| number(style, *GLOW) > 0.0),
 		transforms: None,
 		prepare:    None,
-		create:     |_| -> Box<dyn ElementExtension> { Box::new(Probe::default()) },
+		finish:     None,
+		create:     |_| -> Box<dyn ElementExtension> { Box::new(Probe::new(*GLOW)) },
 	});
 	assert_eq!(id.name(), "test-glow");
 
-	let mut doc = Document::new();
-	doc.set_viewport(100.0, 100.0, 1.0);
-	let errors = doc.add_sheet(
-		"extension.css",
+	let mut doc = document(
 		"body{margin:0} div{width:20px;height:20px}
 		 .glow{-test-glow:1} .off{-test-glow:0} .red{color:red}",
 	);
-	assert!(errors.is_empty(), "{errors:?}");
 	let body = doc.body();
 	let lit = element(&mut doc, body, "glow");
 	let plain = element(&mut doc, body, "plain");
 	doc.update(0.0);
-	fn probe(doc: &Document, id: ExtensionId) -> &Probe {
-		doc.extension::<Probe>(id).expect("the probe")
-	}
 	let changed = probe(&doc, id).changed.len();
 	assert!(changed > 0, "the declaring element is dispatched");
 	assert!(
@@ -183,17 +219,55 @@ fn extensions_hear_only_declaring_or_tracked_elements_and_paint_their_looks() {
 	doc.remove(plain);
 	doc.remove(lit);
 	assert_eq!(probe(&doc, id).removed, [lit]);
+}
 
-	// The table froze with the first Document.
-	let late = std::panic::catch_unwind(|| {
-		register_extension(ExtensionDesc {
-			name:       "late",
-			properties: Vec::new(),
-			paints:     None,
-			transforms: None,
-			prepare:    None,
-			create:     |_| -> Box<dyn ElementExtension> { Box::new(Probe::default()) },
-		})
+#[test]
+fn an_extension_registered_after_a_document_exists_runs_in_documents_created_later() {
+	const CSS: &str = "body{margin:0} div{width:20px;height:20px} .lit{-test-late-glow:1}";
+	let mut early = document("body{margin:0} div{width:20px;height:20px}");
+	let body = early.body();
+	let before = element(&mut early, body, "lit");
+	early.update(0.0);
+
+	let property = *LATE_GLOW;
+	let id = register_extension(ExtensionDesc {
+		name:       "test-late-glow",
+		properties: vec![property],
+		paints:     Some(|style| number(style, *LATE_GLOW) > 0.0),
+		transforms: None,
+		prepare:    None,
+		finish:     None,
+		create:     |_| -> Box<dyn ElementExtension> { Box::new(Probe::new(*LATE_GLOW)) },
 	});
-	assert!(late.is_err(), "registration after the first Document panics");
+
+	// The earlier document reads the new longhand (initial on the styles it
+	// computed before, declared by sheets parsed after) and skips the
+	// extension it predates.
+	assert_eq!(number(&early.node(before).style().computed, property), 0.0);
+	let errors = early.add_sheet("late.css", CSS);
+	assert!(errors.is_empty(), "{errors:?}");
+	early.update(16.0);
+	assert_eq!(number(&early.node(before).style().computed, property), 1.0);
+	assert!(early.extension::<Probe>(id).is_none(), "not instantiated in the earlier document");
+	early.track_extension(id, before);
+	assert!(!early.extension_tracks(id, before));
+	if let Some(image) = render(&mut early) {
+		assert_eq!(image.pixel(10, 10), Rgba8([255, 255, 255, 255]), "nothing paints for it");
+	}
+
+	// A document created after the registration runs it.
+	let mut doc = document(CSS);
+	let body = doc.body();
+	let lit = element(&mut doc, body, "lit");
+	let plain = element(&mut doc, body, "plain");
+	doc.update(0.0);
+	let changed = &probe(&doc, id).changed;
+	assert!(!changed.is_empty(), "the declaring element is dispatched");
+	assert!(changed.iter().all(|&node| node == lit), "only the declaring element is dispatched");
+	assert!(doc.extension_tracks(id, lit));
+	assert!(!doc.extension_tracks(id, plain));
+	if let Some(image) = render(&mut doc) {
+		assert_eq!(image.pixel(10, 10), Rgba8([255, 0, 0, 255]), "the extension painted the box");
+		assert_eq!(image.pixel(10, 30), Rgba8([255, 255, 255, 255]), "not the plain box");
+	}
 }

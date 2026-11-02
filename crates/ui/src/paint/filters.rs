@@ -2,8 +2,8 @@
 //! functions ([`super::functions::register_filter_fn`]) convert in
 //! declaration order between the built-in ones, with the element's size,
 //! layer bounds and the GPU resources they keep for it; the registered
-//! layer shape ([`super::functions::register_layer_shape`]) clips an
-//! element's content and backdrop.
+//! layer shape a style takes ([`super::functions::register_layer_shape`],
+//! kept in its [`Look`]) clips an element's content and backdrop.
 //!
 //! Coordinates are the border box's. Shapes and filter textures are owned by
 //! the node and retained by recorded scenes; a style without them, or the
@@ -14,7 +14,7 @@ use std::{any::Any, rc::Rc};
 use super::{
 	convert,
 	emit::Emitter,
-	functions::{self, FilterCx},
+	functions::{self, FilterCx, LayerShapeId},
 	look::Look,
 };
 use crate::{
@@ -27,8 +27,9 @@ use crate::{
 /// Ordinary styles allocate nothing.
 #[derive(Clone, Debug, Default)]
 pub struct FilterCache {
-	/// The shape built last: for the style and size it was built for.
-	shape:    Option<(Rc<ComputedStyle>, [f32; 2], gfx::ShapeSet)>,
+	/// The shape built last: for the style, size and registered shape it
+	/// was built for.
+	shape:    Option<(Rc<ComputedStyle>, [f32; 2], Option<LayerShapeId>, gfx::ShapeSet)>,
 	/// Textures registered filters keep ([`FilterCx::texture`]).
 	textures: Vec<Kept>,
 }
@@ -60,9 +61,10 @@ impl std::fmt::Debug for Kept {
 }
 
 impl FilterCache {
-	/// Retires resources as soon as a class/style stops selecting them.
-	pub(crate) fn refresh(&mut self, style: &ComputedStyle) {
-		if self.shape.is_some() && !has_shape(style) && !has_registered(style) {
+	/// Retires resources as soon as a class/style stops selecting them;
+	/// `shaped`: the style takes a layer shape ([`Look::shape`]).
+	pub(crate) fn refresh(&mut self, style: &ComputedStyle, shaped: bool) {
+		if self.shape.is_some() && !shaped && !has_registered(style) {
 			self.shape = None;
 		}
 		self.textures.retain(|kept| {
@@ -123,16 +125,11 @@ fn has_registered(style: &ComputedStyle) -> bool {
 		})
 }
 
-/// Whether this style clips its element to the registered layer shape.
-pub fn has_shape(style: &ComputedStyle) -> bool {
-	functions::layer_shape().is_some_and(|shape| (shape.has)(style))
-}
-
 /// Whether an active registered filter of `style` works in border-box
-/// coordinates, or its shape does: the element's layer then draws in local
-/// space even without a transform.
-pub fn local_space(style: &ComputedStyle) -> bool {
-	has_shape(style)
+/// coordinates, or it takes a layer shape (`shaped`, [`Look::shape`]): the
+/// element's layer then draws in local space even without a transform.
+pub fn local_space(style: &ComputedStyle, shaped: bool) -> bool {
+	shaped
 		|| [Property::Filter, Property::BackdropFilter]
 			.into_iter()
 			.any(|p| {
@@ -173,7 +170,7 @@ pub fn layer_shape(
 	w: f32,
 	h: f32,
 ) -> Option<gfx::ShapeSet> {
-	if !has_shape(style) {
+	if Look::of_node(doc.node(node)).shape.is_none() {
 		return None;
 	}
 	Some(cached_shape(doc, node, style, w, h))
@@ -189,19 +186,22 @@ pub(super) fn cached_shape(
 	h: f32,
 ) -> gfx::ShapeSet {
 	let n = doc.node(node);
-	let registered = functions::layer_shape();
+	let id = Look::of_node(n).shape;
+	let registered = id.map(functions::layer_shape);
 	let mut cache = n.paint.native.borrow_mut();
-	if let Some((old, size, shape)) = &cache.shape
+	if let Some((old, size, kind, shape)) = &cache.shape
 		&& *size == [w, h]
 		&& (Rc::ptr_eq(old, &n.style.computed)
-			|| (registered.is_none_or(|r| (r.same)(old, style))
+			|| (*kind == id
 				&& old.length_context(w) == style.length_context(w)
-				&& (has_shape(style) || convert::radii(old, w, h) == convert::radii(style, w, h))))
+				&& match registered {
+					Some(r) => (r.same)(old, style),
+					None => convert::radii(old, w, h) == convert::radii(style, w, h),
+				}))
 	{
 		return shape.clone();
 	}
 	let shape = registered
-		.filter(|r| (r.has)(style))
 		.and_then(|r| (r.shape)(style, [w, h]))
 		.unwrap_or_else(|| {
 			gfx::ShapeSet::new(
@@ -213,18 +213,15 @@ pub(super) fn cached_shape(
 				0.0,
 			)
 		});
-	cache.shape = Some((Rc::clone(&n.style.computed), [w, h], shape.clone()));
+	cache.shape = Some((Rc::clone(&n.style.computed), [w, h], id, shape.clone()));
 	shape
 }
 
-/// The layer shape's extent over a `w` × `h` border box, without building
-/// geometry.
-pub fn source_bounds(style: &ComputedStyle, w: f32, h: f32) -> Option<gfx::Rect> {
-	let shape = functions::layer_shape()?;
-	if !(shape.has)(style) {
-		return None;
-	}
-	(shape.bounds)(style, [w, h])
+/// The extent of `n`'s layer shape over a `w` × `h` border box, without
+/// building geometry.
+pub fn source_bounds(n: &Node, w: f32, h: f32) -> Option<gfx::Rect> {
+	let shape = functions::layer_shape(Look::of_node(n).shape?);
+	(shape.bounds)(&n.style.computed, [w, h])
 }
 
 /// Foreground output extent: `bounds` grown by what `filter`'s functions

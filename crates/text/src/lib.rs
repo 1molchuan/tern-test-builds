@@ -57,9 +57,14 @@ mod backend;
 mod bidi;
 mod breaks;
 mod fonts;
+#[cfg(feature = "gfx")]
+mod gfx;
 mod layout;
 mod raster;
+mod registrations;
 mod shape;
+#[cfg(feature = "svg")]
+mod svg;
 
 pub use bidi::Direction;
 #[cfg(portable)]

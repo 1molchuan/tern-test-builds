@@ -3,8 +3,7 @@
 //! rectangles (superellipse exponent 2–8) that clips the element's content
 //! and backdrop and shapes its `analytic-lens()` refraction. Geometry is
 //! relative to the border box (length-percentages, `calc()` included).
-//! Registered as the document's layer shape
-//! ([`stencil_ui::register_layer_shape`]).
+//! Registered as a layer shape ([`stencil_ui::register_layer_shape`]).
 
 use std::{
 	fmt::{self, Display, Formatter},

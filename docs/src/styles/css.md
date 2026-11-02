@@ -652,12 +652,13 @@ before its first stylesheet parses, and without it sheets drop them as unknown p
 
 ### Registered properties
 
-A Rust app or effect crate adds typed longhands of its own with `stencil_css::register_property` at boot, before any
-stylesheet parses or document exists (registering later panics, as does a taken name). Each gets a name, a syntax
-(`<number>`, `<length>`, `<length-percentage>`, `<time>`, `<angle>`, `<color>`, one identifier of a list, a pair of
-numbers or lengths, a comma-separated list of times or identifiers, or a native grammar), an initial value, and whether
-it inherits and animates. Sheets then use it like a built-in: the cascade, CSS-wide keywords, `var()`, transitions,
-`@keyframes` and computed values all work.
+A Rust app, effect crate or plugin adds typed longhands of its own with `stencil_css::register_property`, at any time
+before parsing the sheets that use them (a sheet parsed earlier keeps the name unknown; a taken name panics). Styles
+computed before the registration read the initial value. Each gets a name, a syntax (`<number>`, `<length>`,
+`<length-percentage>`, `<time>`, `<angle>`, `<color>`, one identifier of a list, a pair of numbers or lengths, a
+comma-separated list of times or identifiers, or a native grammar), an initial value, and whether it inherits and
+animates. Sheets then use it like a built-in: the cascade, CSS-wide keywords, `var()`, transitions, `@keyframes` and
+computed values all work.
 
 ```rust
 let level = stencil_css::register_property(stencil_css::PropertyDesc {
@@ -672,27 +673,27 @@ let level = stencil_css::register_property(stencil_css::PropertyDesc {
 
 ### Registered functions
 
-An app adds CSS functions the same way, at boot, before a stylesheet uses them (registering later panics, as does a
-taken or built-in name): a filter function with `stencil_ui::register_filter_fn(FilterFnDesc { name, parse, to_gfx,
-active, spatial, reach, escapes })`, an image function with `stencil_ui::register_image_fn(name, parse, to_gfx)` and a
-paint source with `stencil_ui::register_paint_source(name, paint)`. `parse` reads the function's arguments into values
-(they print back space-separated, `name(a b c)`; a `css::Native` value prints as its own type does). A filter's
-`to_gfx` pushes the `gfx::Filter`s an element's layer applies, given a `FilterCx` (the element, its size, layer bounds
-and scale, its layer shape, and textures kept for it across paints); `active` says whether it changes anything (an
-inactive one takes no layer), `spatial` whether it works in border-box space, `reach` how far its output grows the
-element's ink and `escapes` whether it can land anywhere. An image function's `to_gfx` gives the `gfx::Paint` each
-background tile fills with. `stencil_ui::register_layer_shape` adds the analytic shape an element's content and
-backdrop clip to (`-stencil-shape` in `stencil-effects`). A paint source draws `background-image: paint(name[,
-<arg>]*)` itself, its arguments numbers, lengths, colors, strings or URLs: it runs only for boxes that use it, given
-the image's tile in `PaintCx::content`, clipped to the layer's painting area. A registered function interpolates
-argument by argument when both ends are the same function with as many arguments, else discretely.
+An app adds CSS functions the same way, at any time before parsing the sheets that use them (a taken or built-in name
+panics): a filter function with `stencil_ui::register_filter_fn(FilterFnDesc { name, parse, to_gfx, active, spatial,
+reach, escapes })`, an image function with `stencil_ui::register_image_fn(name, parse, to_gfx)` and a paint source with
+`stencil_ui::register_paint_source(name, paint)`. `parse` reads the function's arguments into values (they print back
+space-separated, `name(a b c)`; a `css::Native` value prints as its own type does). A filter's `to_gfx` pushes the
+`gfx::Filter`s an element's layer applies, given a `FilterCx` (the element, its size, layer bounds and scale, its layer
+shape, and textures kept for it across paints); `active` says whether it changes anything (an inactive one takes no
+layer), `spatial` whether it works in border-box space, `reach` how far its output grows the element's ink and `escapes`
+whether it can land anywhere. An image function's `to_gfx` gives the `gfx::Paint` each background tile fills with.
+`stencil_ui::register_layer_shape` adds an analytic shape an element's content and backdrop clip to (`-stencil-shape` in
+`stencil-effects`); several may register, and a style takes the first whose `has` accepts it. A paint source draws
+`background-image: paint(name[, <arg>]*)` itself, its arguments numbers, lengths, colors, strings or URLs: it runs only
+for boxes that use it, given the image's tile in `PaintCx::content`, clipped to the layer's painting area. A registered
+function interpolates argument by argument when both ends are the same function with as many arguments, else discretely.
 
-An element extension (`stencil_ui::register_extension`, also at boot) is a native feature module that owns registered
-longhands: the document calls it when an element's style declares one of them (or while it tracks the element), every
-frame and flush, on `seek_animations`, and when a tracked element is removed; it paints content for elements whose style
-it claims (`ExtensionDesc::paints`) and may add a transform before the authored one (`ExtensionDesc::transforms`).
-Elements that declare none of its longhands cost a pointer compare per restyle. `stencil-effects` builds glyph motion,
-particles and follow this way.
+An element extension (`stencil_ui::register_extension`, at any time; documents created afterwards instantiate it, up to
+64 per process) is a native feature module that owns registered longhands: the document calls it when an element's style
+declares one of them (or while it tracks the element), every frame and flush, on `seek_animations`, and when a tracked
+element is removed; it paints content for elements whose style it claims (`ExtensionDesc::paints`) and may add a
+transform before the authored one (`ExtensionDesc::transforms`). Elements that declare none of its longhands cost a
+pointer compare per restyle. `stencil-effects` builds glyph motion, particles and follow this way.
 
 Tern registers `monochrome([<color>] [<knockout>] [<stroke>])`: the content in one ink (default `currentColor`), its
 light parts losing `<knockout>` (0–1, default 1) of it, a band `<stroke>` wide (default 0) inside its silhouette's

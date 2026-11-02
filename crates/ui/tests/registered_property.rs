@@ -1,8 +1,8 @@
 //! Registered properties through a real Document: sheet → cascade →
 //! computed style, inheritance, `var()` and transitions.
 //!
-//! The property table is process-wide and freezes at the first Document, so
-//! this binary registers once and holds one test.
+//! The property table is process-wide and append-only, so each test
+//! registers longhands of its own.
 
 use stencil_ui::{
 	Document, NodeId, Tag,
@@ -92,4 +92,60 @@ fn registered_properties_cascade_inherit_and_transition() {
 	assert!((halfway - 5.0).abs() < 0.1, "halfway: {halfway}");
 	assert!(!doc.update(1100.0), "the finished transition needs no frames");
 	assert_eq!(computed(&doc, t, level), Value::Number(10.0));
+}
+
+#[test]
+fn properties_registered_after_a_document_exists_cascade_there_and_in_later_ones() {
+	const CSS: &str = ".outer{-test-late-level:2;-test-late-gap:3px}";
+	let mut early = Document::new();
+	let body = early.body();
+	let outer = element(&mut early, body, "outer");
+	let inner = element(&mut early, outer, "inner");
+	early.update(0.0);
+
+	let level = register_property(PropertyDesc {
+		name:         "-test-late-level",
+		syntax:       Syntax::Number,
+		initial:      "4",
+		inherited:    false,
+		animatable:   true,
+		invalidation: Invalidation::Paint,
+	});
+	let gap = register_property(PropertyDesc {
+		name:         "-test-late-gap",
+		syntax:       Syntax::Length,
+		initial:      "1px",
+		inherited:    true,
+		animatable:   true,
+		invalidation: Invalidation::Layout,
+	});
+	// Styles computed before the registration read the initial values.
+	assert_eq!(computed(&early, outer, level), Value::Number(4.0));
+	assert_eq!(computed(&early, inner, gap), Value::Length(Length::Px(1.0)));
+
+	// Sheets parsed from now on declare them, in the earlier document too.
+	let errors = early.add_sheet("late.css", CSS);
+	assert!(errors.is_empty(), "{errors:?}");
+	early.update(16.0);
+	let later_element = element(&mut early, body, "outer");
+	early.update(32.0);
+	for doc_outer in [outer, later_element] {
+		assert_eq!(computed(&early, doc_outer, level), Value::Number(2.0));
+	}
+	assert_eq!(computed(&early, inner, level), Value::Number(4.0), "reset longhands do not inherit");
+	assert_eq!(computed(&early, inner, gap), Value::Length(Length::Px(3.0)));
+
+	// And in a document created after it.
+	let mut doc = Document::new();
+	let errors = doc.add_sheet("late.css", CSS);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = doc.body();
+	let outer = element(&mut doc, body, "outer");
+	let inner = element(&mut doc, outer, "inner");
+	let plain = element(&mut doc, body, "plain");
+	doc.update(0.0);
+	assert_eq!(computed(&doc, outer, level), Value::Number(2.0));
+	assert_eq!(computed(&doc, inner, gap), Value::Length(Length::Px(3.0)));
+	assert_eq!(computed(&doc, plain, level), Value::Number(4.0));
+	assert_eq!(computed(&doc, plain, gap), Value::Length(Length::Px(1.0)));
 }
