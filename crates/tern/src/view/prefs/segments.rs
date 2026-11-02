@@ -36,6 +36,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, Key, NodeId, PointerButton, ScrollBlock, Ui,
 	css::{Length, Property as P, TransformFn},
+	gfx::Size,
 	ui,
 };
 
@@ -354,8 +355,6 @@ pub struct Designer {
 	side:    Side,
 	/// A press on a segment.
 	press:   Option<Press>,
-	/// The sheet width the preview was laid out for.
-	fitted:  Option<u16>,
 	/// The font zoom the preview was mounted at.
 	zoom:    f32,
 	/// The background the preview was drawn for.
@@ -430,7 +429,7 @@ pub fn build(app: &mut Tern, sec: NodeId) {
 		);
 	}
 	focus::roving(ui, r.to, Axis::Row);
-	let preview = Swatch::mount(ui, r.sw, bar, zoom);
+	let preview = Swatch::mount(ui, r.sw, bar, zoom, resized);
 	app.prefs.segments = Designer {
 		row: holder,
 		preview: Some(preview),
@@ -442,7 +441,6 @@ pub fn build(app: &mut Tern, sec: NodeId) {
 		query,
 		side,
 		press: None,
-		fitted: None,
 		zoom,
 		dark,
 	};
@@ -616,14 +614,13 @@ fn refresh(app: &mut Tern, focus_at: Option<(Side, usize)>) {
 	let d = &mut app.prefs.segments;
 	if let Some(preview) = &mut d.preview {
 		if (d.zoom - zoom).abs() > f32::EPSILON || d.dark != dark {
-			preview.remount(&mut app.ui, bar, zoom);
+			preview.remount(&mut app.ui, bar, zoom, resized);
 			d.zoom = zoom;
 			d.dark = dark;
 		} else {
 			preview.sample.set_bar(&mut app.ui, bar);
 		}
 	}
-	d.fitted = None;
 	if let Some((side, at)) = focus_at {
 		focus_item(app, side, at);
 	}
@@ -732,20 +729,16 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
-/// Lays the preview out for the sheet's width once the frame is laid out
-/// ([`super::fit`]): as wide as its bar needs, scrolling sideways when
-/// that is wider. Without a box (a search result section far from view) it
-/// draws in the first frame that gives it one.
-pub fn fit(app: &mut Tern) {
-	let width = app.prefs.width;
-	let d = &mut app.prefs.segments;
-	if d.row.is_none() {
-		return;
-	}
-	let Some(preview) = &mut d.preview else {
+/// The preview's element `el` was laid out at a new size, or draws another
+/// bar (its size observer, [`Swatch::mount`]): it lays out for its width,
+/// as wide as its bar needs, scrolling sideways when that is wider. Without
+/// a box (a search result section far from view) it draws once a layout
+/// gives it one, which changes its size.
+fn resized(app: &mut Tern, el: NodeId, _: Size) {
+	let Some(preview) = &mut app.prefs.segments.preview else {
 		return;
 	};
-	if d.fitted.is_some() && d.fitted == width {
+	if preview.sample.el() != el {
 		return;
 	}
 	let ui = &mut app.ui;
@@ -761,7 +754,6 @@ pub fn fit(app: &mut Tern) {
 		ui.flush();
 		preview.sample.fit(ui);
 	}
-	d.fitted = width;
 }
 
 /// The style changed (the style picker): the lists show its segments when

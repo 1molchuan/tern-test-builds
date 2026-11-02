@@ -228,15 +228,19 @@ pub(super) fn app(text: &str) -> App {
 	app
 }
 
-/// One frame as the window runs it: the view's tick, layout, the view's
-/// fit.
+/// One frame as the window runs it: the view's tick, layout, then the size
+/// observers and the view's fit ([`stencil_ui::finish_layout`]).
 pub(super) fn frame(app: &mut App, now: f64) {
 	let App { ui, view, doc, .. } = app;
 	let view = view.as_mut().expect("mounted");
 	ui.set_time(now);
 	view.tick(ui, Some(&mut *doc), now, true);
+	ui.begin_layout_batch();
 	ui.update(now);
-	view.fit(ui, Some(&*doc));
+	stencil_ui::finish_layout(app, |app| {
+		let App { ui, view, doc, .. } = app;
+		view.as_mut().expect("mounted").fit(ui, Some(&*doc));
+	});
 }
 
 /// How many nodes are under `node`.

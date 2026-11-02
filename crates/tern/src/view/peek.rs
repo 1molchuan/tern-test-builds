@@ -948,18 +948,22 @@ pub fn resting(app: &Tern) -> bool {
 	app.peek.level != Level::Closed && matches!(app.peek.motion, Motion::Still)
 }
 
-/// Paid post-layout pass: measure real geometry changes, then advance only
-/// the current darkroom job. A clean overlay schedules no periodic wake.
-pub fn fit(app: &mut Tern) {
-	if !is_open(app) {
-		return;
-	}
-	let stage = app.ui.box_size(app.stage.root());
-	if [stage.w, stage.h] != app.peek.geometry.stage {
+/// The stage resized ([`super::stage`]'s size observer): an open overview
+/// lays its strip and grid out again for the new size.
+pub fn stage_resized(app: &mut Tern, stage: stencil_ui::gfx::Size) {
+	if is_open(app) && [stage.w, stage.h] != app.peek.geometry.stage {
 		sync_geometry(app);
 		sync_views(app);
 	}
-	thumbs::fit(app);
+}
+
+/// Paid post-layout pass while the overview is open, every frame: advances
+/// only the current darkroom job ([`thumbs::fit`], which needs the frame's
+/// layout). A clean overlay schedules no periodic wake.
+pub fn fit(app: &mut Tern) {
+	if is_open(app) {
+		thumbs::fit(app);
+	}
 }
 
 /// The open level's tabs and the nodes holding their images: strip

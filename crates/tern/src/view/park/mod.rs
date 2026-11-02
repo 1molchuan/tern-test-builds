@@ -388,14 +388,6 @@ fn fill(ui: &mut Ui<Tern>, parts: Parts, look: &Look, before: Option<&Look>) {
 	}
 }
 
-/// Sizes the session icons of `cards`' parts by their ink once laid out and
-/// again at another zoom ([`deck::fit_faces`]; a hidden back's wait until it
-/// turns up).
-fn fit_icons(ui: &mut Ui<Tern>, cards: impl IntoIterator<Item = Parts>) {
-	let hosts = cards.into_iter().flat_map(|p| [p.icon, p.bicon, p.corner]);
-	deck::fit_faces(ui, hosts);
-}
-
 /// Installs pane `pane`'s face on `parts` (its tile while it has none).
 fn paint(app: &mut Tern, parts: Parts, pane: u64) {
 	let painter = app.park.face(pane).and_then(Face::painter);
@@ -1190,12 +1182,19 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
-/// Post-layout pass: sizes the pile to the stage and keeps it out of the
-/// caret's way ([`pile::dodge`]), fits the shown cards' session icons
-/// ([`fit_icons`]), then starts the next waiting face capture.
+/// The stage resized (the stage's size observer): the pile zooms and moves
+/// for it.
+pub fn stage_resized(app: &mut Tern, stage: stencil_ui::gfx::Size) {
+	pile::staged(app, stage);
+}
+
+/// Post-layout pass, every frame (both read the frame's layout and are
+/// flag- or queue-driven, cheap while idle): keeps the pile out of the
+/// caret's way when the caret or the pile moved ([`pile::dodge`]), then
+/// starts the next waiting face capture ([`face::fit`]). The cards' session
+/// icons are fitted with the tabs' ([`deck::fit_faces`]).
 pub fn fit(app: &mut Tern) {
 	pile::fit(app);
-	fit_icons(&mut app.ui, app.park.cards.iter().map(|card| card.parts));
 	face::fit(app);
 }
 
@@ -1385,6 +1384,13 @@ mod tests {
 		app.session.tab().expect("a tab").root.leaves()
 	}
 
+	/// The window's post-layout pass: the size observers (the stage's sizes
+	/// the pile), then the park's [`fit`].
+	fn laid_out(app: &mut Tern) {
+		app.ui.begin_layout_batch();
+		stencil_ui::finish_layout(app, fit);
+	}
+
 	/// ⌃⇧↓ parks the focused pane; ⌃⇧↑ raises the hand on the first card and
 	/// again deals it back beside the focused pane.
 	#[test]
@@ -1534,7 +1540,7 @@ mod tests {
 		for _ in 0..3 {
 			Command::ParkPane.run(&mut app);
 		}
-		fit(&mut app);
+		laid_out(&mut app);
 		// The fan opens as cards join it.
 		app.ui.update(2000.0);
 		app.ui.update(3000.0);
@@ -1635,7 +1641,7 @@ mod tests {
 
 		let (mut app, left, right) = split_app();
 		park(&mut app, right);
-		fit(&mut app);
+		laid_out(&mut app);
 		app.ui.update(2000.0);
 		let pile = app.ui.query_all(".pk-pile").expect("parses")[0];
 		let before = app.ui.rect(pile);
@@ -1670,7 +1676,7 @@ mod tests {
 
 		let (mut app, left, right) = split_app();
 		park(&mut app, right);
-		fit(&mut app);
+		laid_out(&mut app);
 		app.ui.update(2000.0);
 		let pile = app.ui.query_all(".pk-pile").expect("parses")[0];
 		let before = app.ui.rect(pile);

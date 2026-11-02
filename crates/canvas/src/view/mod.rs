@@ -64,9 +64,10 @@
 //!    painter redraws at once. The chrome colors the renderer reads are CSS
 //!    custom properties on `.cv` (`--canvas-accent`, …, see
 //!    [`crate::theme::Overrides`]).
-//! 7. Size: call [`CanvasView::fit`] every frame after layout so the chrome
-//!    takes its narrow layouts as the view narrows (the view's own input refits
-//!    it too).
+//! 7. Size: nothing to call. The view observes its root's size
+//!    ([`stencil_ui::Ui::observe_size`]), so the chrome takes its narrow
+//!    layouts as the view narrows in the host's post-layout pass
+//!    ([`stencil_ui::finish_layout`]; the view's own input refits it too).
 //!
 //! Everything happens on the UI thread: hosts never borrow the editor
 //! across a call into the view.
@@ -445,6 +446,7 @@ impl CanvasView {
 				.after(0.0, move |app: &mut A| focus_event(app, key));
 		});
 		textedit::wire::<A>(ui, r.text, key);
+		ui.observe_size(root, move |app: &mut A, _, size| resized(app, key, size));
 		let view = Self { inner };
 		refresh_view(ui, &view.inner, true);
 		view
@@ -655,13 +657,6 @@ impl CanvasView {
 		self.inner.state.borrow().minimap.on
 	}
 
-	/// Fits the chrome's layout to the view's width (`.cv-narrow`,
-	/// `.cv-tiny`) after a layout pass; cheap while the width stays, so
-	/// hosts call it every frame (`stencil_window::Doc::fit`).
-	pub fn fit<A: 'static>(&self, ui: &mut Ui<A>) {
-		chrome::fit(ui, &self.inner);
-	}
-
 	/// Does what an object menu item chose; whether it did something.
 	pub fn menu_command<A: CanvasHost>(app: &mut A, key: u64, command: MenuCommand) -> bool {
 		match command {
@@ -834,9 +829,17 @@ fn refresh_view<A: 'static>(ui: &mut Ui<A>, inner: &Inner, full: bool) {
 	}
 	textedit::sync(ui, inner);
 	if full {
-		chrome::fit(ui, inner);
 		chrome::sync(ui, inner);
 		palette::sync(ui, inner);
+	}
+}
+
+/// Canvas `key`'s view resized (its size observer,
+/// [`stencil_ui::Ui::observe_size`]): the chrome takes the layout for the
+/// new width (`.cv-narrow`, `.cv-tiny`).
+fn resized<A: CanvasHost>(app: &mut A, key: u64, size: gfx::Size) {
+	if let Some(inner) = inner_of(app, key) {
+		chrome::fit(app.ui(), &inner, size.w);
 	}
 }
 

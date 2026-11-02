@@ -310,13 +310,13 @@ mod tests {
 		let at = |caret: Rect, z: f32| place([1200.0, 800.0], caret, HEIGHT, Zoom::new(z));
 		let near_top = at(Rect::new(100.0, 100.0, 2.0, 18.0), 1.0);
 		assert_eq!(px(&near_top, P::Top), Some(122.0), "{near_top:?}");
-		let near_bottom = place([1200.0, 800.0], Rect::new(100.0, 700.0, 2.0, 18.0), HEIGHT, 1.0);
+		let near_bottom = at(Rect::new(100.0, 700.0, 2.0, 18.0), 1.0);
 		assert_eq!(px(&near_bottom, P::Bottom), Some(104.0), "{near_bottom:?}");
-		let right_edge = place([1200.0, 800.0], Rect::new(1150.0, 100.0, 2.0, 18.0), HEIGHT, 1.0);
+		let right_edge = at(Rect::new(1150.0, 100.0, 2.0, 18.0), 1.0);
 		assert_eq!(px(&right_edge, P::Left), Some(772.0), "{right_edge:?}");
 		// At twice the font size the card is twice as wide in window px, and
 		// what is written into it is in its own (halved) px.
-		let zoomed = place([1200.0, 800.0], Rect::new(1150.0, 100.0, 2.0, 18.0), HEIGHT, 2.0);
+		let zoomed = at(Rect::new(1150.0, 100.0, 2.0, 18.0), 2.0);
 		assert_eq!(px(&zoomed, P::Left), Some(176.0), "{zoomed:?}");
 		assert_eq!(px(&zoomed, P::Top), Some(61.0), "{zoomed:?}");
 	}

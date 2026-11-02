@@ -378,6 +378,9 @@ pub struct Tern {
 	pub park:           park::View,
 	/// Retained tab frames, shared by both overview levels.
 	pub thumbs:         thumbs::Thumbs,
+	/// The tabs' and parked cards' text faces waiting for their ink fit
+	/// ([`deck::fit_faces`]).
+	pub faces:          deck::Faces,
 	/// Three fingers swiping between tabs.
 	pub tabswipe:       tabswipe::TabSwipe,
 	/// The phone shell: its top bar and drawer.
@@ -574,6 +577,7 @@ impl Tern {
 			peek: peek::Peek::default(),
 			park: park::View::default(),
 			thumbs: thumbs::Thumbs::default(),
+			faces: deck::Faces::default(),
 			tabswipe: tabswipe::TabSwipe::default(),
 			phone: phone::Phone::default(),
 			softkeys: softkeys::SoftKeys::default(),

@@ -1010,6 +1010,19 @@ pub fn mount(app: &mut Tern) {
 		</div>
 	);
 	app.stage.root = r.root;
+	ui.observe_size(r.root, resized);
+}
+
+/// The stage resized (its size observer, [`stencil_ui::Ui::observe_size`]):
+/// the session keeps its size (while it has one), an open overview lays out
+/// for it ([`super::peek::stage_resized`]) and the pile of parked panes
+/// follows ([`super::park::stage_resized`]).
+fn resized(app: &mut Tern, _: NodeId, size: stencil_ui::gfx::Size) {
+	if size.w > 0.0 && size.h > 0.0 {
+		app.session.stage_size = [size.w, size.h];
+	}
+	super::peek::stage_resized(app, size);
+	super::park::stage_resized(app, size);
 }
 
 /// The font settings [`sync_face`] applies: Font and its bold, italic and
@@ -2923,11 +2936,6 @@ pub fn focus_grid(app: &mut Tern) {
 /// window drag) waits for the slowest of them, not for all in turn.
 pub fn fit(app: &mut Tern) {
 	let _span = tracing::trace_span!("stage_fit").entered();
-	let size = app.ui.box_size(app.stage.root);
-	let size = [size.w, size.h];
-	if size[0] > 0.0 && size[1] > 0.0 {
-		app.session.stage_size = size;
-	}
 	let visible = shown(app).map_or_default(Tab::visible);
 	let typed = typed_in(app, shown(app).map(|t| t.focus));
 	let places = places_shown(&app.session);
@@ -3107,10 +3115,8 @@ pub fn tick(app: &mut Tern) -> bool {
 	}
 	frames |= super::surface_media::tick(app);
 	frames |= super::file::tick(app, &visible, window);
-	super::canvas::fit(app);
 	frames |= super::screen::tick(app);
 	frames |= super::sqlite::tick(app, window);
-	super::notebook::fit(app);
 	frames |= super::notebook::tick(app, window);
 	// The find bar keeps out of the current match's way as the view moves.
 	find::follow(app);

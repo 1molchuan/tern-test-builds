@@ -1,5 +1,7 @@
 //! The per-frame pipeline and the renderer bridge.
 
+use std::rc::Rc;
+
 use web_time::Instant;
 
 use crate::{Document, HasUi, NodeId, Ui, anim, css, gfx, input, layout, paint, style, text};
@@ -49,11 +51,14 @@ pub fn finish_layout<A: HasUi>(app: &mut A, mut fit: impl FnMut(&mut A)) {
 	}
 }
 
+/// A size observer's function ([`Ui::observe_size`]).
+type SizeFn<A> = Rc<dyn Fn(&mut A, NodeId, gfx::Size)>;
+
 /// A size observer ([`Ui::observe_size`]): its node, its function and the
 /// border-box size it was last told.
 pub struct SizeObserver<A> {
 	node: NodeId,
-	f:    fn(&mut A, NodeId, gfx::Size),
+	f:    SizeFn<A>,
 	told: Option<gfx::Size>,
 }
 
@@ -61,9 +66,16 @@ impl<A: 'static> Ui<A> {
 	/// Calls `f` with `node`'s border-box size (window px, before
 	/// transforms, as [`Document::box_size`]) inside [`finish_layout`]: after
 	/// the first layout that follows, then after every layout that changed
-	/// it. Observing an observed node replaces its function and tells it
-	/// again. A removed node's observer goes with it.
-	pub fn observe_size(&mut self, node: NodeId, f: fn(&mut A, NodeId, gfx::Size)) {
+	/// it. `f` may capture what finds its view again (a block's id): it is
+	/// boxed once here, never per frame. Observing an observed node replaces
+	/// its function and tells it again. A removed node's observer goes with
+	/// it.
+	pub fn observe_size(
+		&mut self,
+		node: NodeId,
+		f: impl Fn(&mut A, NodeId, gfx::Size) + 'static,
+	) {
+		let f: SizeFn<A> = Rc::new(f);
 		match self.size_observers.iter_mut().find(|o| o.node == node) {
 			Some(o) => {
 				o.f = f;
@@ -85,6 +97,15 @@ impl<A: 'static> Ui<A> {
 	/// the box as it was).
 	pub fn renotify_sizes(&mut self) {
 		for o in &mut self.size_observers {
+			o.told = None;
+		}
+	}
+
+	/// Tells `node`'s size observer again after the next layout, whatever
+	/// its size ([`Self::renotify_sizes`] for one node): its view changed
+	/// something it fits by besides the size.
+	pub fn renotify_size(&mut self, node: NodeId) {
+		if let Some(o) = self.size_observers.iter_mut().find(|o| o.node == node) {
 			o.told = None;
 		}
 	}
@@ -111,7 +132,7 @@ fn notify_sizes<A: HasUi>(app: &mut A) {
 	let mut i = 0;
 	loop {
 		let ui = app.ui();
-		let Some(&SizeObserver { node, f, told }) = ui.size_observers.get(i) else {
+		let Some(&SizeObserver { node, told, .. }) = ui.size_observers.get(i) else {
 			return;
 		};
 		if !ui.contains(node) {
@@ -123,7 +144,9 @@ fn notify_sizes<A: HasUi>(app: &mut A) {
 		if told == Some(size) {
 			continue;
 		}
-		ui.size_observers[i - 1].told = Some(size);
+		let o = &mut ui.size_observers[i - 1];
+		o.told = Some(size);
+		let f = Rc::clone(&o.f);
 		f(app, node, size);
 	}
 }

@@ -47,7 +47,8 @@
 //! **`PiP`.** While an ancestor has `.pip-moving` (the picture-in-picture
 //! morph) the editor reads no outside changes, lands no images or
 //! highlights and measures nothing: the pane lays out once at its final
-//! size and the editor catches up then. Under `.pip-glance` the overlay and
+//! size (its size observer records it) and the editor catches up when the
+//! morph lands. Under `.pip-glance` the overlay and
 //! the scrollbar are hidden (`mdedit.css`; the host decides what of the
 //! pointer reaches the editor), and the caret neither blinks nor glides (no
 //! frames).
@@ -70,7 +71,7 @@ pub(crate) use chrome::clipboard::{menu_command, menu_diagram};
 pub use find::find_chord;
 pub use input::run_chord;
 use stencil_code::{
-	Document,
+	Document, Mode,
 	document::{Change, Since},
 	find::FindBar,
 };
@@ -85,7 +86,7 @@ use stencil_thread::Wake;
 use stencil_ui::{NodeId, Ui, ui};
 
 use self::{find::MarkdownFind, input::Did, nodes::KitViews, overlay::Overlay};
-use crate::EditorHost;
+use crate::{EditorHost, EditorMut};
 
 /// Where the rendered and source views line up across the ⌘E toggle.
 ///
@@ -133,7 +134,7 @@ pub struct MarkdownEditor {
 	travel_head: Option<usize>,
 	/// The marked text of an IME composition (`span.mde-preedit`).
 	preedit_el:  Option<NodeId>,
-	/// The scroller's size, as last laid out.
+	/// The scroller's size, as last laid out while shown ([`resized`]).
 	size:        [f32; 2],
 	/// The overlay needs recomputing at the next [`Self::fit`].
 	dirty:       bool,
@@ -180,6 +181,31 @@ fn hooks<A: EditorHost>(id: u64) -> Hooks<A> {
 	}
 }
 
+/// Block `id`'s scroller laid out at `size` (its size observer, registered
+/// by [`MarkdownEditor::mount`]). While the view shows (Rendered mode) a new
+/// size dirties the overlay; observers run before the host's `Doc::fit`, so
+/// [`MarkdownEditor::fit`] lays it out anew in the same frame. In another
+/// mode the scroller is `display: none` and keeps its last box, so the
+/// first layout back is told only when the size moved meanwhile. During the
+/// `PiP` morph the size is recorded too and `fit` applies it once the morph
+/// lands (the tick keeps the overlay dirty until then).
+fn resized<A: EditorHost>(app: &mut A, id: u64, size: stencil_ui::gfx::Size) {
+	let Some(EditorMut { view, .. }) = app.editor(id) else {
+		return;
+	};
+	if view.mode() != Mode::Rendered {
+		return;
+	}
+	let Some(md) = view.markdown_mut() else {
+		return;
+	};
+	let size = [size.w, size.h];
+	if size != md.size {
+		md.size = size;
+		md.dirty = true;
+	}
+}
+
 impl MarkdownEditor {
 	/// Mounts the editor of block `id` into `parent`; `waker` wakes the
 	/// window when an image decode or a highlight lands. It shows nothing
@@ -199,6 +225,7 @@ impl MarkdownEditor {
 		input::wire(ui, r.root, editor.root(), id);
 		let find_host = ui!(ui, parent => <div class="ed-findhost"/>).root;
 		let find = FindBar::mount(ui, find_host, id, MarkdownFind);
+		ui.observe_size(r.root, move |app: &mut A, _, size| resized(app, id, size));
 		Self {
 			id,
 			root: r.root,
@@ -851,18 +878,15 @@ impl MarkdownEditor {
 	/// lays the caret, selection, find marks and change marks over the text
 	/// where this frame draws it, and steps the caret's glide. Measured in
 	/// [`Self::tick`], before layout, they would trail text that a resize
-	/// or an animated split reflows by a frame.
+	/// or an animated split reflows by a frame. A resize is not read here:
+	/// the scroller's size observer ([`resized`]) marks the overlay dirty
+	/// before this runs; what stays per frame is laying out what is due and
+	/// the glide's step.
 	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
 		let _span = tracing::trace_span!("md_fit").entered();
 		// The morph lays the pane out at its final size once it lands.
 		if stencil_code::within(ui, self.root, "pip-moving") {
 			return;
-		}
-		let stencil_ui::gfx::Size { w, h } = ui.box_size(self.root);
-		let size = [w, h];
-		if size != self.size {
-			self.size = size;
-			self.dirty = true;
 		}
 		if self.dirty {
 			self.dirty = false;

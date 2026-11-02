@@ -180,13 +180,6 @@ impl Doc for App {
 		system
 	}
 
-	fn fit(&mut self, _now_ms: f64) -> bool {
-		if let Some(view) = &self.view {
-			view.fit(&mut self.ui);
-		}
-		false
-	}
-
 	fn paste(&mut self, clipboard: &dyn Clipboard) -> bool {
 		if !self.view.as_ref().is_some_and(|v| v.holds_focus(&self.ui)) {
 			return false;

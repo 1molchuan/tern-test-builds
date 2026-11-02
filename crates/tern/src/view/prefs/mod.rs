@@ -817,16 +817,6 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
-/// Fits the prompt samples to the frame's layout
-/// ([`stencil_window::Doc::fit`]); every frame while the sheet shows, cheap
-/// once each sample drew at the sheet's width.
-pub fn fit(app: &mut Tern) {
-	if is_open(app) {
-		prompt::fit(app);
-		segments::fit(app);
-	}
-}
-
 /// The sheet's scrolling document (`.pf-scroll`).
 fn scroller(app: &Tern) -> Option<NodeId> {
 	let root = app.prefs.kit.root();

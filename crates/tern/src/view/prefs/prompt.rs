@@ -26,9 +26,10 @@
 //!
 //! Each list is one Tab stop (its chosen option): ↑↓ ←→ Home End move
 //! between options, ⏎ or Space picks one; ↑ on the first and ↓ on the last
-//! go on to the page's rows around it. The samples lay out after the
-//! frame's layout ([`fit`]), again when the sheet changes width; a new font
-//! size or theme rebuilds the page.
+//! go on to the page's rows around it. Each sample lays out once its
+//! element is laid out, again whenever that element changes size (the
+//! sheet's width, a row the search shows; its size observer, [`resized`])
+//! or draws another bar; a new font size or theme rebuilds the page.
 //!
 //! [`Session::set_prompt_style`]: crate::session::Session::set_prompt_style
 //! [`Session::preview_prompt`]: crate::session::Session::preview_prompt
@@ -46,7 +47,7 @@ use stencil_term::{
 };
 use stencil_termview::PromptSample;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, Key, NodeId, Ui, css::Property as P, ui};
+use stencil_ui::{Event, Key, NodeId, Ui, css::Property as P, gfx::Size, ui};
 
 use super::Tern;
 use crate::{
@@ -89,8 +90,6 @@ pub struct Picker {
 	switches: Vec<NodeId>,
 	/// The prompt character's own field.
 	own_char: Option<NodeId>,
-	/// The sheet width the samples were laid out for.
-	fitted:   Option<u16>,
 	/// The font zoom the samples were mounted at.
 	zoom:     f32,
 	/// The background the samples were drawn for (palettes have a light and
@@ -132,8 +131,15 @@ pub(super) struct Swatch {
 impl Swatch {
 	/// Mounts `bar` into swatch `sw` for font zoom `zoom`: at [`FONT`] ×
 	/// `zoom` px, its root zoomed by 1 / `zoom` so the grid lays out in
-	/// window px under the zoomed sheet.
-	pub(super) fn mount(ui: &mut Ui<Tern>, sw: NodeId, bar: PromptBar, zoom: f32) -> Self {
+	/// window px under the zoomed sheet. `resized` lays it out as its
+	/// element is laid out and changes size (its size observer).
+	pub(super) fn mount(
+		ui: &mut Ui<Tern>,
+		sw: NodeId,
+		bar: PromptBar,
+		zoom: f32,
+		resized: fn(&mut Tern, NodeId, Size),
+	) -> Self {
 		#[expect(
 			clippy::cast_possible_truncation,
 			clippy::cast_sign_loss,
@@ -144,13 +150,21 @@ impl Swatch {
 		if let Some(&root) = ui.children(sw).last() {
 			ui.style(root).set(P::Zoom, 1.0 / zoom);
 		}
+		ui.observe_size(sample.el(), resized);
 		Self { sw, sample }
 	}
 
-	/// Draws `bar` instead, mounted afresh at font zoom `zoom`.
-	pub(super) fn remount(&mut self, ui: &mut Ui<Tern>, bar: PromptBar, zoom: f32) {
+	/// Draws `bar` instead, mounted afresh at font zoom `zoom` and observed
+	/// by `resized` ([`Swatch::mount`]).
+	pub(super) fn remount(
+		&mut self,
+		ui: &mut Ui<Tern>,
+		bar: PromptBar,
+		zoom: f32,
+		resized: fn(&mut Tern, NodeId, Size),
+	) {
 		ui.clear_children(self.sw);
-		*self = Self::mount(ui, self.sw, bar, zoom);
+		*self = Self::mount(ui, self.sw, bar, zoom, resized);
 	}
 }
 
@@ -347,7 +361,7 @@ fn build_presets(app: &mut Tern, sec: NodeId) {
 		}
 		ui!(ui, r.head => <span class="tag">"Custom"</span>);
 		ui!(ui, r.head => <i:check/>);
-		let swatch = Swatch::mount(ui, r.sw, preset_bar(style, collapse, dark), zoom);
+		let swatch = Swatch::mount(ui, r.sw, preset_bar(style, collapse, dark), zoom, resized);
 		styles.push((r.root, swatch));
 	}
 	// One Tab stop: the chosen preset.
@@ -400,7 +414,7 @@ fn build_part(app: &mut Tern, sec: NodeId, part: Part) {
 				<span ref=sw class="tn-ps-sw"/>
 			</button>
 		);
-		let swatch = Swatch::mount(ui, r.sw, pick_bar(&config, &pick, dark), zoom);
+		let swatch = Swatch::mount(ui, r.sw, pick_bar(&config, &pick, dark), zoom, resized);
 		options.push((pick, r.root, swatch));
 	}
 	if let Some(row) = holder {
@@ -502,7 +516,6 @@ fn refresh(app: &mut Tern) {
 	if let Some(own) = picker.own_char {
 		ui.toggle_class(own, "on", matches!(design.char, PromptChar::Custom(_)));
 	}
-	picker.fitted = None;
 }
 
 /// A new font size or theme rebuilds the page: every sample draws at the
@@ -516,28 +529,26 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
-/// Lays the samples out for the sheet's width once the frame is laid out
-/// ([`super::fit`]). A sample without a box (in a search result section
-/// far from view, or a row the search hides) draws in the first frame
-/// that gives it one.
-pub fn fit(app: &mut Tern) {
+/// Sample element `el` was laid out at a new size, or draws another bar
+/// (its size observer, [`Swatch::mount`]): it lays out for its width. A
+/// sample without a box (in a search result section far from view, or a
+/// row the search hides) draws once a layout gives it one, which changes
+/// its size.
+fn resized(app: &mut Tern, el: NodeId, _: Size) {
 	let picker = &mut app.prefs.prompt;
-	if picker.presets.is_none() || (picker.fitted.is_some() && picker.fitted == app.prefs.width) {
-		return;
-	}
-	let ui = &mut app.ui;
-	let mut laid = true;
-	let samples = picker.styles.iter_mut().map(|(_, s)| s).chain(
-		picker
-			.parts
-			.iter_mut()
-			.flat_map(|r| r.options.iter_mut().map(|(_, _, s)| s)),
-	);
-	for swatch in samples {
-		laid &= swatch.sample.fit(ui);
-	}
-	if laid {
-		picker.fitted = app.prefs.width;
+	let swatch = picker
+		.styles
+		.iter_mut()
+		.map(|(_, s)| s)
+		.chain(
+			picker
+				.parts
+				.iter_mut()
+				.flat_map(|r| r.options.iter_mut().map(|(_, _, s)| s)),
+		)
+		.find(|s| s.sample.el() == el);
+	if let Some(swatch) = swatch {
+		swatch.sample.fit(&mut app.ui);
 	}
 }
 

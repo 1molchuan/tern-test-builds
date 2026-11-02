@@ -594,15 +594,6 @@ fn push(app: &mut Tern, key: u64, changes: Vec<Change>) {
 	}
 }
 
-/// Fits each canvas block's chrome to its width (narrow panes condense
-/// it); every frame after layout, cheap while widths stay.
-pub fn fit(app: &mut Tern) {
-	let Tern { stage, ui, .. } = app;
-	for view in stage.canvas_views() {
-		view.view.fit(ui);
-	}
-}
-
 /// Saves where each canvas looks once its view rests: every frame, cheap
 /// while cameras stay.
 pub fn tick(app: &mut Tern) {

@@ -367,6 +367,22 @@ fn fit(ui: &mut Ui<Tern>, node: NodeId) {
 	}
 }
 
+/// The text faces ([`face`]) waiting for [`fit_faces`]: each face's size
+/// observer queues it once it lays out and again whenever its box changes
+/// (a new zoom resizes it: a park pile's; the interface's tells every
+/// observer again, `zoom::sync`).
+#[derive(Default)]
+pub struct Faces {
+	/// The faces told, in order (one may come more than once).
+	due: Vec<NodeId>,
+}
+
+/// Text face `node`'s size observer ([`Ui::observe_size`]): queues it for
+/// [`fit_faces`].
+fn face_resized(app: &mut Tern, node: NodeId, _: stencil_ui::gfx::Size) {
+	app.faces.due.push(node);
+}
+
 /// A text face [`fit_faces`] fits this frame.
 struct Due {
 	/// The face (`span.tn-face.g`).
@@ -384,8 +400,8 @@ struct Due {
 	offset: [f32; 2],
 }
 
-/// Sizes and centers the session icon of each text face ([`face`]) among
-/// `parents`' children by its ink.
+/// Sizes and centers the session icon of each text face ([`face`]) its size
+/// observer queued ([`Faces`]) by its ink.
 ///
 /// Fits a face once it lays out, and again whenever its zoom changes (the
 /// interface's size, a park pile's): a fit made at one zoom sits off center
@@ -426,7 +442,7 @@ pub fn fit_faces(app: &mut Tern) {
 	}
 	// Measured at its own size and place, without another zoom's fit.
 	for d in &due {
-		ui.set_attr(d.node, "data-fit", d.zoom);
+		ui.set_attr(d.node, "data-fit", d.zoom.factor());
 		ui.style(d.glyph)
 			.clear(Property::FontSize)
 			.clear(Property::Left)
@@ -479,7 +495,10 @@ pub fn fit_faces(app: &mut Tern) {
 /// symbol ([`Program::glyph`]) filling a `span.tn-face` (CSS sizes it).
 pub fn face(ui: &mut Ui<Tern>, parent: NodeId, card: &Card) -> NodeId {
 	let node = if let Some(glyph) = &card.glyph {
-		ui!(ui, parent => <span class="tn-face g"><span>{glyph.as_str()}</span></span>).root
+		let node =
+			ui!(ui, parent => <span class="tn-face g"><span>{glyph.as_str()}</span></span>).root;
+		ui.observe_size(node, face_resized);
+		node
 	} else {
 		let icon = card.icon.unwrap_or_else(|| card.program.glyph());
 		let node = ui!(ui, parent => <span class="tn-face">{icon}</span>).root;

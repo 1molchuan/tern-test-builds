@@ -88,14 +88,16 @@ impl App {
 		self.view.as_ref().expect("mounted")
 	}
 
-	/// Makes the canvas `width` px wide and lets the host fit it.
+	/// Makes the canvas `width` px wide and runs the post-layout pass that
+	/// tells the view its size.
 	fn resize(&mut self, width: f32) {
 		let body = self.ui.body();
 		self
 			.ui
 			.set_style(body, format!("margin:0;width:{width}px;height:600px;position:relative"));
 		self.frame();
-		self.view.as_ref().expect("mounted").fit(&mut self.ui);
+		self.ui.begin_layout_batch();
+		stencil_ui::finish_layout(self, |_| {});
 		self.frame();
 	}
 

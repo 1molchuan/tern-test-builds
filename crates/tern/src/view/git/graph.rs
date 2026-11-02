@@ -1071,7 +1071,7 @@ fn on_scroll(app: &mut Tern, id: u64) {
 	let x = app.ui.zoom_of(scroller).local(-left);
 	app.ui
 		.style(track)
-		.set(P::Transform, TransformFn::translate_x(-left / z));
+		.set(P::Transform, TransformFn::translate_x(x));
 	app.ui.toggle_class(root, "scrolled", top > 1.0);
 	let Some(repo) = super::repo(app, id) else {
 		return;

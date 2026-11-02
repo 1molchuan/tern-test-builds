@@ -935,7 +935,8 @@ pub(super) fn pointer<A: 'static>(ui: &mut Ui<A>, inner: &Inner, kind: PointerTy
 		st.chrome.width = 0.0;
 	}
 	ui.toggle_class(inner.root, "cv-touch", touch);
-	fit(ui, inner);
+	let width = ui.box_size(inner.root).w;
+	fit(ui, inner, width);
 }
 
 /// Closes the last menu a chrome button opened, if it is open.
@@ -957,13 +958,14 @@ pub(super) fn close_style<A: 'static>(ui: &mut Ui<A>, inner: &Inner) -> bool {
 	was
 }
 
-/// Picks the layout for the view's width (see the module docs); cheap
-/// while the width stays.
-pub(super) fn fit<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
+/// Picks the layout for the view's border-box `width` (window px; see the
+/// module docs): as the view resizes (its size observer, `super::resized`)
+/// and when the pointer kind changes ([`pointer`]). Nothing to do while the
+/// width stays within a px of the last one fitted.
+pub(super) fn fit<A: 'static>(ui: &mut Ui<A>, inner: &Inner, width: f32) {
 	if inner.chrome.is_none() {
 		return;
 	}
-	let width = ui.box_size(inner.root).w;
 	if width <= 0.0 || (width - inner.state.borrow().chrome.width).abs() < 1.0 {
 		return;
 	}

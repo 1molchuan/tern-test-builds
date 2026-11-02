@@ -62,7 +62,7 @@ use stencil_ui::{
 use super::{
 	Look, Parts, Tern,
 	face::{stale, want},
-	fill, fit_icons, mount_parts, paint,
+	fill, mount_parts, paint,
 	turn::{self, Turn},
 };
 use crate::{
@@ -170,6 +170,9 @@ pub struct Pile {
 	/// The stage's width, the zoom and the place the pile was last put at
 	/// for ([`place`]).
 	placed:   Option<[f32; 3]>,
+	/// The stage's size as last laid out ([`staged`]); `None` before the
+	/// first layout.
+	stage:    Option<[f32; 2]>,
 	/// A card pressed.
 	press:    Option<Press>,
 	/// The caret is under the cards: the pile is see-through.
@@ -179,13 +182,13 @@ pub struct Pile {
 	recheck:  bool,
 	/// Panes just parked: their cards rise in.
 	arriving: Vec<u64>,
-	/// The zoom it wears ([`zoom`] times its size; 0 before the first
-	/// [`fit`]).
+	/// The zoom it wears ([`zoom`] times its size; 0 before the stage first
+	/// laid out).
 	zoom:     f32,
 }
 
 impl Pile {
-	/// The zoom it wears, 1 before the first [`fit`].
+	/// The zoom it wears, 1 before the stage first laid out.
 	fn worn(&self) -> f32 {
 		if self.zoom > 0.0 { self.zoom } else { 1.0 }
 	}
@@ -268,6 +271,8 @@ fn fan(quiet: usize, calling: usize) -> Vec<f32> {
 /// changed, or that comes into the pile showing an older look of its pane,
 /// has its face taken again.
 pub fn sync(app: &mut Tern) {
+	// The settings it rests at and is sized by may have changed.
+	wear(app);
 	let park = app.session.park();
 	let (quiet, calling) = front(park.quiet.len(), park.calling.len());
 	let order: Vec<(u64, bool)> = park.quiet[park.quiet.len() - quiet..]
@@ -518,24 +523,30 @@ fn zoom(stage: [f32; 2]) -> f32 {
 	(z.clamp(1.0, MAX_ZOOM) * 20.0).round() / 20.0
 }
 
-/// Post-layout pass: zooms and places the pile ([`wear`]), keeps it out of
-/// the caret's way when that may have changed ([`check_dodge`]) and fits its
-/// cards' session icons.
-pub(super) fn fit(app: &mut Tern) {
+/// The stage resized ([`super::stage_resized`], from the stage's size
+/// observer): the pile zooms and moves for it ([`wear`]).
+pub(super) fn staged(app: &mut Tern, stage: gfx::Size) {
+	app.park.pile.stage = Some([stage.w, stage.h]);
 	wear(app);
-	// After `wear`, whose writes move the cards. Reads the frame's layout,
-	// laid out again here only when `wear` or an earlier view's fit wrote.
+}
+
+/// Post-layout pass, every frame: keeps the pile out of the caret's way
+/// when that may have changed ([`check_dodge`], which reads the frame's
+/// layout; the flag [`dodge`] sets says whether to look).
+pub(super) fn fit(app: &mut Tern) {
 	if std::mem::take(&mut app.park.pile.recheck) {
 		check_dodge(app);
 	}
-	fit_icons(&mut app.ui, app.park.pile.cards.iter().map(|card| card.parts));
 }
 
 /// Zooms the pile for the stage's size times the size it was given (at its
-/// own size, none) and puts it in its place.
+/// own size, none) and puts it in its place; nothing before the stage laid
+/// out.
 fn wear(app: &mut Tern) {
-	let stage = app.ui.box_size(app.stage.root());
-	let z = zoom([stage.w, stage.h]) * app.session.settings.park_pile_size;
+	let Some(stage) = app.park.pile.stage else {
+		return;
+	};
+	let z = zoom(stage) * app.session.settings.park_pile_size;
 	if app.park.pile.zoom != z {
 		app.park.pile.zoom = z;
 		let root = app.park.pile.root;
@@ -568,9 +579,12 @@ fn center(stage: f32, z: f32, share: f32) -> f32 {
 	left(stage, z, share) + WIDTH * z / 2.0
 }
 
-/// Puts the pile where the settings rest it on the stage's bottom edge.
+/// Puts the pile where the settings rest it on the stage's bottom edge;
+/// nothing before the stage laid out.
 fn place(app: &mut Tern) {
-	let stage = app.ui.box_size(app.stage.root()).w;
+	let Some([stage, _]) = app.park.pile.stage else {
+		return;
+	};
 	let z = app.park.pile.worn();
 	let share = app.session.settings.park_pile;
 	if app.park.pile.placed == Some([stage, z, share]) {

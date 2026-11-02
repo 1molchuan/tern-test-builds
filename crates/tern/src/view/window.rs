@@ -768,6 +768,12 @@ impl Doc for Tern {
 		stage || pip || peek || park || git || launching || backlogged
 	}
 
+	/// The post-layout work of every frame. What only follows a node's size
+	/// (blocks' chrome, the stage's size, the pile, the overview's geometry,
+	/// prompt samples) runs from size observers before this
+	/// ([`stencil_ui::Ui::observe_size`]); what stays reads the frame's
+	/// layout for other reasons: the panes' grids and surfaces, the
+	/// overview's and the parked panes' captures, queued face fits.
 	fn fit(&mut self, _now_ms: f64) -> bool {
 		let _span = tracing::trace_span!("view_fit").entered();
 		stage::fit(self);
@@ -776,8 +782,7 @@ impl Doc for Tern {
 		self.session.want_scrolled_history();
 		peek::fit(self);
 		super::park::fit(self);
-		tabbar::fit(self);
-		super::prefs::fit(self);
+		super::deck::fit_faces(self);
 		// Last: whether this frame draws anyway is known once the fits wrote.
 		super::thumbs::retire(self);
 		false

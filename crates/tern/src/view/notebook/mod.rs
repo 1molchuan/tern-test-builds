@@ -496,6 +496,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 		.mount(ui, r.sheet_modes);
 	ui.add_class(sheet_modes.root, "mode-seg");
 	ui.set_attr(sheet_modes.root, "aria-label", "Sheet");
+	ui.observe_size(r.root, resized);
 	NotebookView {
 		id,
 		root: r.root,
@@ -938,19 +939,21 @@ fn sync_state(ui: &mut Ui<Tern>, view: &NotebookView, block: &NotebookBlock, pha
 	}
 }
 
-/// Fits each notebook block's toolbar to its width (`narrow` drops the
-/// secondary buttons); every frame, cheap while widths stay.
-pub fn fit(app: &mut Tern) {
+/// Fits the toolbar of the notebook block whose root is `root` to its width
+/// (`narrow` drops the secondary buttons) as its pane resizes or the font
+/// size changes (its size observer, [`stencil_ui::Ui::observe_size`]).
+fn resized(app: &mut Tern, root: NodeId, size: stencil_ui::gfx::Size) {
 	let Tern { ui, stage, .. } = app;
-	for view in stage.notebook_views() {
-		// The room in the toolbar's own px: it follows the font size.
-		let width = ui.box_size(view.root).w / ui.node(view.bar).style().computed.zoom();
-		if width <= 0.0 || (width - view.width).abs() < 1.0 {
-			continue;
-		}
-		view.width = width;
-		ui.toggle_class(view.bar, "narrow", width < NARROW);
+	let Some(view) = stage.notebook_views().find(|v| v.root == root) else {
+		return;
+	};
+	// The room in the toolbar's own px: it follows the font size.
+	let width = size.w / ui.node(view.bar).style().computed.zoom();
+	if width <= 0.0 || (width - view.width).abs() < 1.0 {
+		return;
 	}
+	view.width = width;
+	ui.toggle_class(view.bar, "narrow", width < NARROW);
 }
 
 /// Every frame: the cells' editors (highlighting, blink, wrap) and the

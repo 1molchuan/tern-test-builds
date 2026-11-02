@@ -1098,7 +1098,15 @@ impl PromptSample {
 		}
 	}
 
-	/// Draws `bar` instead, at the next [`PromptSample::fit`].
+	/// The element it fits ([`PromptSample::fit`]): the one to observe the
+	/// size of ([`Ui::observe_size`]).
+	pub const fn el(&self) -> NodeId {
+		self.rows_el
+	}
+
+	/// Draws `bar` instead, at the next [`PromptSample::fit`]: the element's
+	/// size observer is told again after the next layout
+	/// ([`Ui::renotify_size`]).
 	pub fn set_bar<A: 'static>(&mut self, ui: &mut Ui<A>, bar: PromptBar) {
 		if *self.bar == bar {
 			return;
@@ -1106,6 +1114,7 @@ impl PromptSample {
 		self.bar = Arc::new(bar);
 		self.cols = 0;
 		ui.mark_paint(self.rows_el);
+		ui.renotify_size(self.rows_el);
 	}
 
 	/// Columns the bar needs to show whole (a shaped bar: its prefix, both
