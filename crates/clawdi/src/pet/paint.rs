@@ -6,15 +6,13 @@
 //! Each tick the pet computes a [`PaintFrame`]; the painters read it, and the
 //! pet marks their nodes for repaint only when it changed.
 
-use std::{cell::RefCell, f32::consts::PI, rc::Rc, sync::Arc};
+use std::{f32::consts::PI, sync::Arc};
 
-use glam::{Affine2, Mat4, Vec3};
 use stencil_color::Rgba;
 use stencil_ui::{
 	PaintCx, Painter,
 	gfx::{self, Paint, Radii},
 };
-use tiny_skia::{FillRule, LineCap, LineJoin, PathBuilder, Stroke};
 
 use crate::{render::Frame, state::ReactionBadge};
 
@@ -24,14 +22,17 @@ pub const CHROME_FPS: f64 = 24.0;
 /// The cat canvas's content: the cat frame and the particles over it, in
 /// view points (top-left, y down).
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct PaintFrame {
+pub struct CatPaint {
 	/// The cat frame, once one is recorded.
 	pub cat:     Option<CatDraw>,
 	/// Particles over the cat.
 	pub effects: Effects,
-	/// The reaction badge, when one shows.
-	pub badge:   Option<BadgeDraw>,
 }
+
+/// The badge canvas's content: the reaction badge (above the speech
+/// bubble), when one shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BadgePaint(pub Option<BadgeDraw>);
 
 /// The cat frame's placement.
 #[derive(Clone, Debug, PartialEq)]
@@ -85,10 +86,10 @@ pub fn cat_painter(cell: PaintCell) -> Painter {
 	Rc::new(move |cx: &mut PaintCx<'_>| {
 		let frame = cell.borrow();
 		let origin = [cx.content.x, cx.content.y];
-		if let Some(cat) = &frame.cat {
+		if let Some(cat) = &self.cat {
 			draw_cat(cx.scene, cat, origin);
 		}
-		let fx = frame.effects;
+		let fx = self.effects;
 		if fx.steam > 0.0 {
 			draw_steam(cx.scene, &fx, origin);
 		}
@@ -135,8 +136,8 @@ fn loop_phase(time: f32, delay: f32, period: f32) -> f32 {
 }
 
 /// Round-capped stroke style of `width`.
-fn round_stroke(width: f32) -> Stroke {
-	Stroke { width, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default() }
+fn round_stroke(width: f32) -> StrokeStyle {
+	StrokeStyle { width, cap: LineCap::Round, join: LineJoin::Round, ..StrokeStyle::default() }
 }
 
 /// Five staggered red steam wisps over a hot cat.
@@ -349,11 +350,9 @@ fn draw_glyph(scene: &mut gfx::Scene, kind: ReactionBadge, center: [f32; 2], h: 
 		ReactionBadge::Plan => {
 			let slate = Rgba::new(0.36, 0.44, 0.66, alpha);
 			let board = (center[0] - 0.26 * h, center[1] - 0.3 * h, 0.52 * h, 0.7 * h);
-			if let Some(rect) = tiny_skia::Rect::from_xywh(board.0, board.1, board.2, board.3) {
-				let mut b = PathBuilder::new();
-				push_round_rect(&mut b, rect, 0.07 * h);
-				stroke_path(scene, b, &line, slate);
-			}
+			let mut b = PathBuilder::new();
+			push_round_rect(&mut b, gfx::Rect::new(board.0, board.1, board.2, board.3), 0.07 * h);
+			stroke_path(scene, b, &line, slate);
 			scene.fill(
 				gfx::Rect::new(center[0] - 0.11 * h, center[1] - 0.38 * h, 0.22 * h, 0.13 * h),
 				Radii::all(0.04 * h),
@@ -379,10 +378,10 @@ fn curve(b: &mut PathBuilder, c1: (f32, f32), c2: (f32, f32), to: (f32, f32)) {
 }
 
 /// A rounded rectangle contour.
-fn push_round_rect(b: &mut PathBuilder, r: tiny_skia::Rect, radius: f32) {
+fn push_round_rect(b: &mut PathBuilder, r: gfx::Rect, radius: f32) {
 	// Cubic quarter circles (kappa).
 	let k = radius * 0.552_284_8;
-	let (l, t, rt, bm) = (r.left(), r.top(), r.right(), r.bottom());
+	let (l, t, rt, bm) = (r.x, r.y, r.right(), r.bottom());
 	b.move_to(l + radius, t);
 	b.line_to(rt - radius, t);
 	b.cubic_to(rt - radius + k, t, rt, t + radius - k, rt, t + radius);
@@ -405,18 +404,13 @@ fn dot(scene: &mut gfx::Scene, (x, y): (f32, f32), radius: f32, color: Rgba) {
 /// Fills `b`'s path.
 fn fill_path(scene: &mut gfx::Scene, b: PathBuilder, color: Rgba) {
 	if let Some(path) = b.finish() {
-		scene.fill_path(
-			&gfx::Path::new(path),
-			FillRule::Winding,
-			Affine2::IDENTITY,
-			&Paint::Solid(color),
-		);
+		scene.fill_path(&path, FillRule::NonZero, Affine2::IDENTITY, &Paint::Solid(color));
 	}
 }
 
 /// Strokes `b`'s path.
-fn stroke_path(scene: &mut gfx::Scene, b: PathBuilder, stroke: &Stroke, color: Rgba) {
+fn stroke_path(scene: &mut gfx::Scene, b: PathBuilder, stroke: &StrokeStyle, color: Rgba) {
 	if let Some(path) = b.finish() {
-		scene.stroke_path(&gfx::Path::new(path), stroke, Affine2::IDENTITY, &Paint::Solid(color));
+		scene.stroke_path(&path, stroke, Affine2::IDENTITY, &Paint::Solid(color));
 	}
 }

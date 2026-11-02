@@ -42,10 +42,13 @@ mod paper;
 mod shadow;
 pub mod tiles;
 
-use std::sync::Arc;
+use std::{
+	hash::{Hash, Hasher},
+	sync::Arc,
+};
 
 use glam::{DAffine2, DVec2, Mat4, Vec3};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use stencil_gfx as gfx;
 use stencil_text::FontSmoothing;
 use stencil_ui::PaintCx;
@@ -63,7 +66,7 @@ pub use self::{
 use self::{
 	emit::{Scratch, Target},
 	entry::{Entry, affine, to_gfx},
-	images::Images,
+	images::{Found, Images},
 	overlay::{Chromes, PillCache},
 	tiles::{Backdrop, Grid, RasterZoom, Span},
 };
@@ -178,6 +181,8 @@ pub struct Renderer {
 	smoothing: FontSmoothing,
 	/// Bumped whenever the theme changes (entries resolve colors with it).
 	rev:       u64,
+	/// Entries built ([`Entry::serial`]).
+	serial:    u64,
 	/// The raster zoom policy.
 	raster:    RasterZoom,
 	/// Frames painted.
@@ -361,6 +366,8 @@ impl Renderer {
 				let mut e = Entry::build(shape, look, &theme, self.smoothing, cx.fonts);
 				e.version = version;
 				e.rev = self.rev;
+				self.serial += 1;
+				e.serial = self.serial;
 				self.entries.insert(id, e);
 				self.stats.built += 1;
 			}
@@ -422,8 +429,9 @@ impl Renderer {
 		let k = (camera.zoom / rz) as f32;
 		let page = gfx::Paint::Solid(theme.chrome.page);
 		let paper = doc.meta().paper;
+		let grid_color = theme.chrome.grid;
 		let mut pending = false;
-		let Self { entries, inplace, images, scratch, stats, .. } = self;
+		let Self { entries, inplace, images, scratch, stats, rev, .. } = self;
 		let Layout { items, buckets, .. } = layout;
 		for (x, y) in tiles {
 			let bucket = &buckets[span.index(x, y)];
@@ -441,26 +449,38 @@ impl Renderer {
 				raster_hold: k != 1.0,
 				..gfx::Layer::new(bounds)
 			});
-			cx.scene.fill(bounds, gfx::Radii::ZERO, &page);
-			paper::draw(cx.scene, bounds, rz, corner, paper, theme.chrome.grid);
+			// Everything the tile draws besides its grid (the key) and the
+			// raster scale (the recording's own): the theme, the paper, and
+			// per shape in paint order its entry's build, placement, opacity
+			// and picture. Pictures are fetched here (decoding as emission
+			// would) so the version holds what emission will find.
+			let mut version = FxHasher::default();
+			version.write_u64(*rev);
+			paper.hash(&mut version);
 			for &i in bucket {
 				let item = &items[i as usize];
-				let cache = if item.stand {
-					&mut *inplace
-				} else {
-					&mut *entries
-				};
-				let Some(entry) = cache.get_mut(&item.id) else {
+				let cache = if item.stand { &*inplace } else { &*entries };
+				let Some(entry) = cache.get(&item.id) else {
 					continue;
 				};
-				let target = Target {
-					m:       DAffine2::from_scale(DVec2::splat(rz)) * item.page,
-					shift:   corner,
-					units:   rz,
-					density: cx.scale,
-					clip:    bounds,
-				};
-				pending |= emit::emit(cx, images, doc, scratch, entry, &target, item.alpha);
+				version.write_u64(entry.serial);
+				for v in item.page.to_cols_array() {
+					version.write_u64(v.to_bits());
+				}
+				version.write_u32(item.alpha.to_bits());
+				if let Some(picture) = entry.picture {
+					match images.get(cx, doc, picture.asset) {
+						Found::Ready(image) => {
+							version.write_u8(0);
+							image.hash(&mut version);
+						},
+						Found::Pending => {
+							version.write_u8(1);
+							pending = true;
+						},
+						Found::Missing => version.write_u8(2),
+					}
+				}
 			}
 			cx.scene.pop_layer();
 		}
@@ -498,6 +518,8 @@ impl Renderer {
 				e.rev = self.rev;
 				e.version = look_key(look);
 				e.kind = Some(shape.kind.clone());
+				self.serial += 1;
+				e.serial = self.serial;
 				self.inplace.insert(shape.id, e);
 				self.stats.built += 1;
 			}
@@ -604,18 +626,26 @@ impl Renderer {
 				.entry(key)
 				.or_insert_with(|| (Arc::clone(chunk), to_gfx(chunk)));
 			if let Some(path) = path {
-				cx.scene
-					.fill_path(path, tiny_skia::FillRule::Winding, m, &paint);
+				cx.scene.fill_path(path, gfx::FillRule::NonZero, m, &paint);
 			}
 		}
 		if let Some(tail) = to_gfx(&wet.tail) {
-			cx.scene
-				.fill_path(&tail, tiny_skia::FillRule::Winding, m, &paint);
+			cx.scene.fill_path(&tail, gfx::FillRule::NonZero, m, &paint);
 		}
 		if highlighter || faded {
 			cx.scene.pop_layer();
 		}
 	}
+}
+
+/// The [`PaintCx::retained`] key of tile `(x, y)` of `grid`.
+fn tile_key(grid: Grid, x: i64, y: i64) -> u64 {
+	let mut h = FxHasher::default();
+	h.write_u64(grid.zoom.to_bits());
+	h.write_u64(grid.scale.to_bits());
+	h.write_i64(x);
+	h.write_i64(y);
+	h.finish()
 }
 
 /// A preview entry's stand-in version: previews rebuild when the look

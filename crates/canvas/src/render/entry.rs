@@ -2,6 +2,8 @@
 //! with resolved paints, its text shaped, the inputs of its level of
 //! detail, all in the shape's local space so moving the shape keeps them.
 
+use std::sync::Arc;
+
 use glam::{DAffine2, DVec2};
 use stencil_color::Rgba;
 use stencil_gfx as gfx;
@@ -28,7 +30,7 @@ pub(super) enum Draw {
 	/// Filled (nonzero).
 	Fill,
 	/// Stroked.
-	Stroke(tiny_skia::Stroke),
+	Stroke(gfx::StrokeStyle),
 }
 
 /// One painted piece of a shape, ready to emit.
@@ -146,6 +148,9 @@ pub(super) struct Entry {
 	pub rev:     u64,
 	/// The kind it was built from (previews key on it).
 	pub kind:    Option<Kind>,
+	/// Which of the renderer's builds made it: the version of what it
+	/// draws, folded into the tiles' ([`super::Renderer`]).
+	pub serial:  u64,
 	/// Painted parts, back to front.
 	pub parts:   Vec<Part>,
 	/// Group opacity from the outline (the highlighter's).
@@ -258,6 +263,7 @@ impl Entry {
 			version: 0,
 			rev: 0,
 			kind: None,
+			serial: 0,
 			parts,
 			alpha: outline.alpha,
 			blend,
@@ -361,7 +367,7 @@ fn overflows(layout: &TextLayout, area: Rect) -> bool {
 
 /// `path` as a retained `gfx` path (`None` when it draws nothing).
 pub(super) fn to_gfx(path: &geom::Path) -> Option<gfx::Path> {
-	let mut b = tiny_skia::PathBuilder::with_capacity(path.els.len(), path.els.len() * 2);
+	let mut b = gfx::PathBuilder::with_capacity(path.els.len(), path.els.len() * 2);
 	let f = |p: DVec2| (p.x as f32, p.y as f32);
 	for el in &path.els {
 		match *el {
@@ -384,22 +390,22 @@ pub(super) fn to_gfx(path: &geom::Path) -> Option<gfx::Path> {
 			geom::El::Close => b.close(),
 		}
 	}
-	b.finish().map(gfx::Path::new)
+	b.finish()
 }
 
-/// The `tiny-skia` stroke of a part: its width, caps and joins, and its
-/// dash scaled by the width (dashed `4w 2w`, dotted `w 2w`).
-pub(super) fn stroke_style(width: f32, dash: Dash, cap: Cap) -> tiny_skia::Stroke {
-	let (line_cap, line_join) = match cap {
-		Cap::Round => (tiny_skia::LineCap::Round, tiny_skia::LineJoin::Round),
-		Cap::Butt => (tiny_skia::LineCap::Butt, tiny_skia::LineJoin::Miter),
+/// The stroke style of a part: its width, caps and joins, and its dash
+/// scaled by the width (dashed `4w 2w`, dotted `w 2w`).
+pub(super) fn stroke_style(width: f32, dash: Dash, cap: Cap) -> gfx::StrokeStyle {
+	let (cap, join) = match cap {
+		Cap::Round => (gfx::LineCap::Round, gfx::LineJoin::Round),
+		Cap::Butt => (gfx::LineCap::Butt, gfx::LineJoin::Miter),
 	};
-	let pattern = match dash {
+	let pattern: Option<Arc<[f32]>> = match dash {
 		Dash::Solid => None,
-		Dash::Dashed => Some(vec![width * 4.0, width * 2.0]),
-		Dash::Dotted => Some(vec![width, width * 2.0]),
+		Dash::Dashed => Some(Arc::from([width * 4.0, width * 2.0])),
+		Dash::Dotted => Some(Arc::from([width, width * 2.0])),
 	};
-	tiny_skia::Stroke {
+	gfx::StrokeStyle {
 		width,
 		line_cap,
 		line_join,

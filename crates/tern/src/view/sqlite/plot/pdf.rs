@@ -13,7 +13,7 @@
 
 use std::fmt::{self, Write as _};
 
-use stencil_ui::paint::svg::path::{Path, Seg};
+use stencil_ui::gfx::svg_path::{Path, Seg};
 
 use super::chart::{Data, Palette, Scene};
 

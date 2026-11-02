@@ -22,7 +22,7 @@
 //! the buttons, are its own), on Esc (an open flyout first) and when the
 //! canvas loses focus.
 
-use std::{f64::consts::PI, rc::Rc};
+use std::f64::consts::PI;
 
 use glam::DVec2;
 use stencil_color::{Rgba, Rgba8};
@@ -386,7 +386,7 @@ fn hex(Rgba8([r, g, b, _]): Rgba8) -> String {
 /// Appends an arc of radius `r` around `c` from screen angle `a0` to `a1`
 /// (radians, clockwise from +x as y points down) as cubics, moving to its
 /// start when `first`, else drawing a line there.
-fn arc_to(pb: &mut tiny_skia::PathBuilder, c: DVec2, r: f64, a0: f64, a1: f64, first: bool) {
+fn arc_to(pb: &mut gfx::PathBuilder, c: DVec2, r: f64, a0: f64, a1: f64, first: bool) {
 	let at = |a: f64| c + DVec2::new(a.cos(), a.sin()) * r;
 	let p = at(a0);
 	if first {
@@ -420,7 +420,7 @@ fn band_painter(center: DVec2, lo: f64, hi: f64, width: f64) -> Painter {
 		let (a0, a1) = ((lo - 90.0).to_radians(), (hi - 90.0).to_radians());
 		let end = |a: f64| c + DVec2::new(a.cos(), a.sin()) * RADIUS * s;
 		let half = BAND / 2.0 * s;
-		let mut pb = tiny_skia::PathBuilder::new();
+		let mut pb = gfx::PathBuilder::new();
 		arc_to(&mut pb, c, RADIUS * s + half, a0, a1, true);
 		arc_to(&mut pb, end(a1), half, a1, a1 + PI, false);
 		arc_to(&mut pb, c, RADIUS * s - half, a1, a0, false);
@@ -429,13 +429,11 @@ fn band_painter(center: DVec2, lo: f64, hi: f64, width: f64) -> Painter {
 		let Some(path) = pb.finish() else {
 			return;
 		};
-		let path = gfx::Path::new(path);
 		let fill = gfx::Paint::Solid(cx.style.color(P::Color));
 		let id = glam::Affine2::IDENTITY;
-		cx.scene
-			.fill_path(&path, tiny_skia::FillRule::Winding, id, &fill);
+		cx.scene.fill_path(&path, gfx::FillRule::NonZero, id, &fill);
 		if let Some(rim) = cx.style.var_color("--cv-pal-rim") {
-			let stroke = tiny_skia::Stroke { width: 1.0, ..tiny_skia::Stroke::default() };
+			let stroke = gfx::StrokeStyle { width: 1.0, ..gfx::StrokeStyle::default() };
 			cx.scene
 				.stroke_path(&path, &stroke, id, &gfx::Paint::Solid(rim));
 		}
@@ -462,14 +460,14 @@ fn ring_painter() -> Painter {
 		let width = f64::from(r.w) * 0.105;
 		let radius = f64::from(r.w) / 2.0 - width / 2.0;
 		let step = 2.0 * PI / f64::from(HUES);
-		let stroke = tiny_skia::Stroke {
+		let stroke = gfx::StrokeStyle {
 			width: width as f32,
-			line_cap: tiny_skia::LineCap::Butt,
-			..tiny_skia::Stroke::default()
+			cap: gfx::LineCap::Butt,
+			..gfx::StrokeStyle::default()
 		};
 		for i in 0..HUES {
 			let a = f64::from(i) * step - PI / 2.0;
-			let mut pb = tiny_skia::PathBuilder::new();
+			let mut pb = gfx::PathBuilder::new();
 			// A hair past the next part, so no seams show.
 			arc_to(&mut pb, c, radius, a, a + step * 1.15, true);
 			let Some(path) = pb.finish() else {
@@ -478,9 +476,9 @@ fn ring_painter() -> Painter {
 			let hue = 60.0 - f32::from(i) * 360.0 / f32::from(HUES);
 			let paint = gfx::Paint::Solid(Rgba::from(hsl(hue, 0.67, 0.6)));
 			cx.scene
-				.stroke_path(&gfx::Path::new(path), &stroke, glam::Affine2::IDENTITY, &paint);
+				.stroke_path(&path, &stroke, glam::Affine2::IDENTITY, &paint);
 		}
-	})
+	}
 }
 
 /// Opens the palette around view point `at` (or where the Pencil hovered),

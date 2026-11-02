@@ -3,8 +3,7 @@
 
 use glam::{Affine2, Vec2};
 
-use super::path::Scanner;
-use crate::{Atom, AttrValue, Node};
+use crate::{Atom, AttrValue, Node, gfx::svg_path::Scanner};
 
 /// The attribute's text or number.
 fn value<'n>(n: &'n Node, name: &str) -> Option<&'n AttrValue> {

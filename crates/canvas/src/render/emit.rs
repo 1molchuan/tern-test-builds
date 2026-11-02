@@ -113,11 +113,11 @@ pub(super) fn emit(
 		if let Some(line) = ink.line(dpp) {
 			// Joins this thin are invisible; round ones would add an arc per
 			// vertex.
-			let stroke = tiny_skia::Stroke {
+			let stroke = gfx::StrokeStyle {
 				width,
-				line_cap: tiny_skia::LineCap::Round,
-				line_join: tiny_skia::LineJoin::Bevel,
-				..tiny_skia::Stroke::default()
+				cap: gfx::LineCap::Round,
+				join: gfx::LineJoin::Bevel,
+				..gfx::StrokeStyle::default()
 			};
 			cx.scene
 				.stroke_path(line, &stroke, affine(&scene_m), &gfx::Paint::Solid(color));
@@ -161,9 +161,7 @@ fn part_draw(
 		.and_then(|lod| lod.at(dpp, ink))
 		.unwrap_or(path);
 	match draw {
-		Draw::Fill => cx
-			.scene
-			.fill_path(path, tiny_skia::FillRule::Winding, m, &paint),
+		Draw::Fill => cx.scene.fill_path(path, gfx::FillRule::NonZero, m, &paint),
 		Draw::Stroke(s) => cx.scene.stroke_path(path, s, m, &paint),
 	}
 }
@@ -299,7 +297,7 @@ fn broken_mark(cx: &mut PaintCx<'_>, rect: &Rect, alpha: f32) {
 	let c = rect.center();
 	let (hw, hh) = (side * 0.5, side * 0.375);
 	let f = |x: f64, y: f64| ((c.x + x) as f32, (c.y + y) as f32);
-	let mut b = tiny_skia::PathBuilder::new();
+	let mut b = gfx::PathBuilder::new();
 	let corners = [f(-hw, -hh), f(hw, -hh), f(hw, hh), f(-hw, hh)];
 	b.move_to(corners[0].0, corners[0].1);
 	for (x, y) in &corners[1..] {
@@ -313,19 +311,15 @@ fn broken_mark(cx: &mut PaintCx<'_>, rect: &Rect, alpha: f32) {
 	let Some(path) = b.finish() else {
 		return;
 	};
-	let stroke = tiny_skia::Stroke {
+	let stroke = gfx::StrokeStyle {
 		width: (side * 0.06).max(1.0) as f32,
-		line_cap: tiny_skia::LineCap::Round,
-		line_join: tiny_skia::LineJoin::Round,
-		..tiny_skia::Stroke::default()
+		cap: gfx::LineCap::Round,
+		join: gfx::LineJoin::Round,
+		..gfx::StrokeStyle::default()
 	};
 	let ink = Rgba::new(0.5, 0.5, 0.55, 0.6 * alpha);
-	cx.scene.stroke_path(
-		&gfx::Path::new(path),
-		&stroke,
-		glam::Affine2::IDENTITY,
-		&gfx::Paint::Solid(ink),
-	);
+	cx.scene
+		.stroke_path(&path, &stroke, glam::Affine2::IDENTITY, &gfx::Paint::Solid(ink));
 }
 
 /// Draws a text block: its pill, then glyphs (or greek bars when tiny),

@@ -15,7 +15,10 @@ use std::sync::{
 use glam::{Affine2, Vec2};
 use stencil_color::Rgba;
 
-use crate::{BlendMode, Filter, Layer, Paint, Path, Rect, Scene, Stop};
+use crate::{
+	BlendMode, FillRule, Filter, Layer, LineCap, LineJoin, Paint, Path, PathBuilder, Rect, Scene,
+	Stop, StrokeStyle,
+};
 
 mod turbulence;
 
@@ -105,7 +108,7 @@ enum Op {
 struct DrawPath {
 	path:         Path,
 	bounds:       Rect,
-	fill:         Option<(Brush, tiny_skia::FillRule)>,
+	fill:         Option<(Brush, FillRule)>,
 	/// The stroke with its style interned in `path` (`Path::stroke_style`)
 	/// once (usvg widths are positive and finite).
 	stroke:       Option<(Brush, Arc<tiny_skia::Stroke>, u64)>,
@@ -248,17 +251,17 @@ impl DrawPath {
 				Brush::new(fill.paint(), fill.opacity().get())
 			};
 			(brush, match fill.rule() {
-				usvg::FillRule::NonZero => tiny_skia::FillRule::Winding,
-				usvg::FillRule::EvenOdd => tiny_skia::FillRule::EvenOdd,
+				usvg::FillRule::NonZero => FillRule::NonZero,
+				usvg::FillRule::EvenOdd => FillRule::EvenOdd,
 			})
 		});
-		let data = Path::new(path.data().clone())
+		let data = Path::from_skia(path.data().clone())
 			.with_antialias(path.rendering_mode().use_shape_antialiasing());
 		let stroke = if clip_only {
 			None
 		} else {
 			path.stroke().map(|s| {
-				let (style, key) = data.stroke_style(&s.to_tiny_skia());
+				let (style, key) = data.stroke_style(&stroke_style(s));
 				(Brush::new(s.paint(), s.opacity().get()), style, key)
 			})
 		};
@@ -286,7 +289,7 @@ impl DrawPath {
 					scene,
 					&self.path,
 					self.bounds,
-					tiny_skia::FillRule::Winding,
+					FillRule::NonZero,
 					Some((style, *key)),
 					transform,
 					tint,
@@ -343,7 +346,7 @@ impl Brush {
 		scene: &mut Scene,
 		path: &Path,
 		bounds: Rect,
-		rule: tiny_skia::FillRule,
+		rule: FillRule,
 		stroke: Option<(&Arc<tiny_skia::Stroke>, u64)>,
 		transform: Affine2,
 		tint: Option<&Paint>,
@@ -396,7 +399,7 @@ impl Brush {
 								rect.x + x as f32 * rect.w,
 								rect.y + y as f32 * rect.h,
 							));
-						scene.push_path_clip(tile_clip, tiny_skia::FillRule::Winding, tile);
+						scene.push_path_clip(tile_clip, FillRule::NonZero, tile);
 						root.draw(scene, tile, None, target);
 						scene.pop_clip();
 					}
@@ -483,7 +486,7 @@ impl SvgMask {
 
 	fn apply(&self, scene: &mut Scene, transform: Affine2, bounds: Rect) {
 		mask_layer(scene, bounds, self.luminance);
-		scene.push_path_clip(&self.clip, tiny_skia::FillRule::Winding, transform);
+		scene.push_path_clip(&self.clip, FillRule::NonZero, transform);
 		self.root.draw(scene, transform, None, bounds);
 		scene.pop_clip();
 		if let Some(parent) = &self.parent {
@@ -536,14 +539,34 @@ fn transformed(r: Rect, t: Affine2) -> Rect {
 	Rect::new(min.x, min.y, max.x - min.x, max.y - min.y)
 }
 
+/// usvg's stroke as gfx's style, matching `usvg::Stroke::to_tiny_skia`.
+fn stroke_style(s: &usvg::Stroke) -> StrokeStyle {
+	StrokeStyle {
+		width:       s.width().get(),
+		cap:         match s.linecap() {
+			usvg::LineCap::Butt => LineCap::Butt,
+			usvg::LineCap::Round => LineCap::Round,
+			usvg::LineCap::Square => LineCap::Square,
+		},
+		join:        match s.linejoin() {
+			usvg::LineJoin::Miter => LineJoin::Miter,
+			usvg::LineJoin::MiterClip => LineJoin::MiterClip,
+			usvg::LineJoin::Round => LineJoin::Round,
+			usvg::LineJoin::Bevel => LineJoin::Bevel,
+		},
+		miter_limit: s.miterlimit().get(),
+		dash:        s.dasharray().map(|d| (Arc::from(d), s.dashoffset())),
+	}
+}
+
 fn rect_path(r: Rect) -> Path {
-	let mut p = tiny_skia::PathBuilder::new();
+	let mut p = PathBuilder::new();
 	p.move_to(r.x, r.y);
 	p.line_to(r.right(), r.y);
 	p.line_to(r.right(), r.bottom());
 	p.line_to(r.x, r.bottom());
 	p.close();
-	Path::new(p.finish().expect("finite nonempty SVG rectangle"))
+	p.finish().expect("finite nonempty SVG rectangle")
 }
 
 static NEXT_RASTER: AtomicU64 = AtomicU64::new(1);

@@ -26,6 +26,7 @@ use stencil_ui::{
 		Value, grammar as css_grammar, invalid,
 		physics::{FollowParams, FollowState},
 	},
+	gfx::glam::{Mat4, Vec3},
 	register_extension,
 };
 

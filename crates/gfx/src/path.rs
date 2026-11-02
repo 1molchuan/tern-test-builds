@@ -1,5 +1,8 @@
 //! Immutable curves retained until their effective device scale is known.
 //! Only geometry is prepared on the CPU; winding and coverage run on the GPU.
+//!
+//! The vector vocabulary ([`PathBuilder`], [`FillRule`], [`StrokeStyle`])
+//! belongs to gfx; tiny-skia only does the geometry work behind it.
 
 use std::{
 	collections::hash_map,
@@ -22,8 +25,184 @@ use crate::{
 	limits::{MAX_BIN_EDGES, MAX_BIN_SPLITS},
 };
 
+/// Which regions of a self-overlapping path count as inside, for
+/// [`crate::Scene::fill_path`] and [`crate::Scene::push_path_clip`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum FillRule {
+	/// Inside where the winding number is nonzero (SVG `nonzero`).
+	#[default]
+	NonZero = 0,
+	/// Inside where an odd number of edges is crossed (SVG `evenodd`).
+	EvenOdd = 1,
+}
+
+/// The shape drawn at open contour ends, for [`StrokeStyle::cap`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LineCap {
+	/// Ends flush with the endpoint.
+	#[default]
+	Butt,
+	/// A half-disc beyond the endpoint.
+	Round,
+	/// A half-square beyond the endpoint.
+	Square,
+}
+
+/// The shape drawn where segments meet, for [`StrokeStyle::join`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LineJoin {
+	/// A sharp corner, beveled past [`StrokeStyle::miter_limit`].
+	#[default]
+	Miter,
+	/// A sharp corner, clipped at [`StrokeStyle::miter_limit`] (SVG
+	/// `miter-clip`).
+	MiterClip,
+	/// A circular arc.
+	Round,
+	/// A straight cut across the corner.
+	Bevel,
+}
+
+/// How [`crate::Scene::stroke_path`] outlines a path: caps, joins and dashes
+/// in the path's local space. Scenes intern it per path, so restating an
+/// equal style every frame converts and allocates nothing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StrokeStyle {
+	/// Line width in local units; non-positive or non-finite draws nothing.
+	pub width:       f32,
+	/// Open contour ends.
+	pub cap:         LineCap,
+	/// Segment joins.
+	pub join:        LineJoin,
+	/// Miter length limit, in widths, before a miter join bevels.
+	pub miter_limit: f32,
+	/// Dash intervals (on, off, …) and the offset into them. An invalid
+	/// pattern (odd count, negative interval, zero sum) strokes solid.
+	pub dash:        Option<(Arc<[f32]>, f32)>,
+}
+
+impl Default for StrokeStyle {
+	/// A solid one-unit line with butt caps, miter joins and a miter limit
+	/// of 4.
+	fn default() -> Self {
+		Self {
+			width:       1.0,
+			cap:         LineCap::Butt,
+			join:        LineJoin::Miter,
+			miter_limit: 4.0,
+			dash:        None,
+		}
+	}
+}
+
+impl StrokeStyle {
+	/// The tiny-skia stroke the renderer expands; built once per interned
+	/// style ([`Path::stroke_style`]).
+	fn to_skia(&self) -> Stroke {
+		Stroke {
+			width:       self.width,
+			miter_limit: self.miter_limit,
+			line_cap:    match self.cap {
+				LineCap::Butt => tiny_skia::LineCap::Butt,
+				LineCap::Round => tiny_skia::LineCap::Round,
+				LineCap::Square => tiny_skia::LineCap::Square,
+			},
+			line_join:   match self.join {
+				LineJoin::Miter => tiny_skia::LineJoin::Miter,
+				LineJoin::MiterClip => tiny_skia::LineJoin::MiterClip,
+				LineJoin::Round => tiny_skia::LineJoin::Round,
+				LineJoin::Bevel => tiny_skia::LineJoin::Bevel,
+			},
+			dash:        self.dash.as_ref().and_then(|(intervals, offset)| {
+				tiny_skia::StrokeDash::new(intervals.to_vec(), *offset)
+			}),
+		}
+	}
+}
+
+/// Builds a [`Path`] from contours of lines and curves; every drawing that
+/// hands gfx vector geometry starts here.
+#[derive(Clone, Debug)]
+pub struct PathBuilder(tiny_skia::PathBuilder);
+
+impl Default for PathBuilder {
+	fn default() -> Self {
+		Self::new()
+	}
+}
+
+impl PathBuilder {
+	/// An empty builder.
+	pub fn new() -> Self {
+		Self(tiny_skia::PathBuilder::new())
+	}
+
+	/// An empty builder with room for `verbs` segments and `points` points,
+	/// for callers that know their path's size.
+	pub fn with_capacity(verbs: usize, points: usize) -> Self {
+		Self(tiny_skia::PathBuilder::with_capacity(verbs, points))
+	}
+
+	/// A closed rectangle path; `None` when `rect` is inverted or not finite.
+	pub fn from_rect(rect: Rect) -> Option<Path> {
+		skia_rect(rect).map(|r| Path::from_skia(tiny_skia::PathBuilder::from_rect(r)))
+	}
+
+	/// A closed circle path; `None` when the radius is not positive or finite.
+	pub fn from_circle(cx: f32, cy: f32, radius: f32) -> Option<Path> {
+		tiny_skia::PathBuilder::from_circle(cx, cy, radius).map(Path::from_skia)
+	}
+
+	/// Starts a contour at `(x, y)`.
+	pub fn move_to(&mut self, x: f32, y: f32) {
+		self.0.move_to(x, y);
+	}
+
+	/// A straight segment to `(x, y)`.
+	pub fn line_to(&mut self, x: f32, y: f32) {
+		self.0.line_to(x, y);
+	}
+
+	/// A quadratic Bézier through control `(x1, y1)` to `(x, y)`.
+	pub fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+		self.0.quad_to(x1, y1, x, y);
+	}
+
+	/// A cubic Bézier through controls `(x1, y1)`, `(x2, y2)` to `(x, y)`.
+	pub fn cubic_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+		self.0.cubic_to(x1, y1, x2, y2, x, y);
+	}
+
+	/// Closes the current contour back to its start.
+	pub fn close(&mut self) {
+		self.0.close();
+	}
+
+	/// Adds a closed rectangle contour; skips an inverted or non-finite one.
+	pub fn push_rect(&mut self, rect: Rect) {
+		if let Some(r) = skia_rect(rect) {
+			self.0.push_rect(r);
+		}
+	}
+
+	/// Adds a closed circle contour.
+	pub fn push_circle(&mut self, cx: f32, cy: f32, radius: f32) {
+		self.0.push_circle(cx, cy, radius);
+	}
+
+	/// The retained path; `None` when it is empty or has a non-finite point.
+	pub fn finish(self) -> Option<Path> {
+		self.0.finish().map(Path::from_skia)
+	}
+}
+
+fn skia_rect(r: Rect) -> Option<tiny_skia::Rect> {
+	tiny_skia::Rect::from_xywh(r.x, r.y, r.w, r.h)
+}
+
 /// A cheap-clone immutable path, including its quadratic/cubic curves and
-/// contours.
+/// contours. Built with [`PathBuilder`].
 #[derive(Clone, Debug)]
 pub struct Path(Arc<Inner>, bool);
 
@@ -32,7 +211,7 @@ struct Inner {
 	path:     tiny_skia::Path,
 	hash:     u64,
 	prepared: Mutex<Vec<Prepared>>,
-	styles:   Mutex<Vec<(Arc<Stroke>, u64)>>,
+	styles:   Mutex<Vec<(StrokeStyle, Arc<Stroke>, u64)>>,
 }
 
 #[derive(Debug)]
@@ -44,7 +223,7 @@ struct Prepared {
 
 impl Path {
 	/// Retains path geometry without rasterizing or flattening it.
-	pub fn new(path: tiny_skia::Path) -> Self {
+	pub(crate) fn from_skia(path: tiny_skia::Path) -> Self {
 		let mut hash = FxHasher::default();
 		for segment in path.segments() {
 			match segment {
@@ -93,20 +272,20 @@ impl Path {
 		crate::damage::mix(self.0.hash, u64::from(self.1))
 	}
 
-	// tiny-skia's dash fields are private. Intern the complete style by its
-	// semantic equality instead of serializing Debug or copying dash arrays.
-	pub(crate) fn stroke_style(&self, stroke: &Stroke) -> (Arc<Stroke>, u64) {
+	// Intern the complete style by its semantic equality: an equal style
+	// restated every frame reuses the converted tiny-skia stroke and its key.
+	pub(crate) fn stroke_style(&self, stroke: &StrokeStyle) -> (Arc<Stroke>, u64) {
 		static NEXT: AtomicU64 = AtomicU64::new(1);
 		let mut styles = self.0.styles.lock();
-		if let Some((style, key)) = styles.iter().find(|(s, _)| s.as_ref() == stroke) {
+		if let Some((_, style, key)) = styles.iter().find(|(s, ..)| s == stroke) {
 			return (style.clone(), *key);
 		}
 		let key = NEXT.fetch_add(1, Ordering::Relaxed);
-		let style = Arc::new(stroke.clone());
+		let style = Arc::new(stroke.to_skia());
 		if styles.len() == 16 {
 			styles.remove(0);
 		}
-		styles.push((style.clone(), key));
+		styles.push((stroke.clone(), style.clone(), key));
 		(style, key)
 	}
 
@@ -936,13 +1115,13 @@ mod tests {
 
 	#[test]
 	fn open_contours_close_independently_and_curves_refine() {
-		let mut b = tiny_skia::PathBuilder::new();
+		let mut b = PathBuilder::new();
 		b.move_to(0.0, 0.0);
 		b.quad_to(5.0, 10.0, 10.0, 0.0);
 		b.move_to(20.0, 0.0);
 		b.line_to(25.0, 5.0);
 		b.line_to(30.0, 0.0);
-		let p = Path::new(b.finish().unwrap());
+		let p = b.finish().unwrap();
 		let coarse = p.edges(1.0, None);
 		let fine = p.edges(64.0, None);
 		assert!(fine.len() > coarse.len());
@@ -993,14 +1172,14 @@ mod tests {
 
 	#[test]
 	fn tile_reference_winding_matches_full_self_intersecting_contours() {
-		let mut b = tiny_skia::PathBuilder::new();
+		let mut b = PathBuilder::new();
 		b.move_to(-40.0, -40.0);
 		b.line_to(100.0, 100.0);
 		b.line_to(-40.0, 100.0);
 		b.line_to(100.0, -40.0);
 		b.close();
-		b.push_rect(tiny_skia::Rect::from_xywh(-100.0, -100.0, 300.0, 300.0).unwrap());
-		let p = Path::new(b.finish().unwrap());
+		b.push_rect(Rect::new(-100.0, -100.0, 300.0, 300.0));
+		let p = b.finish().unwrap();
 		let edges = p.edges(1.0, None);
 		let tiles =
 			Tiles::new(&edges, Affine2::IDENTITY, Rect::new(0.0, 0.0, 96.0, 96.0), 1.0).unwrap();
@@ -1015,7 +1194,7 @@ mod tests {
 	#[test]
 	fn crowded_bins_split_within_the_edge_cap_and_keep_their_winding() {
 		// 200 wedges meeting at (64, 64): 400 edges through one point.
-		let mut b = tiny_skia::PathBuilder::new();
+		let mut b = PathBuilder::new();
 		let wedges = 200;
 		for i in 0..wedges {
 			let angle = |k: f32| (i as f32 + k) * std::f32::consts::TAU / wedges as f32;
@@ -1024,7 +1203,7 @@ mod tests {
 			b.line_to(64.0 + 60.0 * angle(0.5).cos(), 64.0 + 60.0 * angle(0.5).sin());
 			b.close();
 		}
-		let p = Path::new(b.finish().unwrap());
+		let p = b.finish().unwrap();
 		let edges = p.edges(1.0, None);
 		let tiles =
 			Tiles::new(&edges, Affine2::IDENTITY, Rect::new(0.0, 0.0, 128.0, 128.0), 1.0).unwrap();
@@ -1062,14 +1241,13 @@ mod tests {
 	fn crowded_sub_bins_split_again_and_keep_their_winding() {
 		// Text a few px tall: a 0.4 px square every px, 144 edges within
 		// reach of each 4 px sub-bin, few enough for a 1/2 px one.
-		let mut b = tiny_skia::PathBuilder::new();
+		let mut b = PathBuilder::new();
 		for y in 0..32 {
 			for x in 0..32 {
-				let r = tiny_skia::Rect::from_xywh(32.3 + x as f32, 32.3 + y as f32, 0.4, 0.4);
-				b.push_rect(r.unwrap());
+				b.push_rect(Rect::new(32.3 + x as f32, 32.3 + y as f32, 0.4, 0.4));
 			}
 		}
-		let p = Path::new(b.finish().unwrap());
+		let p = b.finish().unwrap();
 		let edges = p.edges(1.0, None);
 		let tiles =
 			Tiles::new(&edges, Affine2::IDENTITY, Rect::new(0.0, 0.0, 128.0, 128.0), 1.0).unwrap();
@@ -1086,14 +1264,14 @@ mod tests {
 
 	#[test]
 	fn moved_paths_reuse_bins_identical_to_fresh_ones() {
-		let mut b = tiny_skia::PathBuilder::new();
+		let mut b = PathBuilder::new();
 		b.move_to(-30.0, -30.0);
 		b.line_to(60.0, 70.0);
 		b.line_to(-30.0, 70.0);
 		b.line_to(60.0, -30.0);
 		b.close();
 		b.push_circle(15.0, 20.0, 25.0);
-		let p = Path::new(b.finish().unwrap());
+		let p = b.finish().unwrap();
 		let linear = Mat2::from_scale_angle(Vec2::new(1.5, 0.75), 0.3);
 		let at = |x: f32, y: f32| Affine2::from_mat2_translation(linear, Vec2::new(x, y));
 		let scale = 2.0;
@@ -1121,12 +1299,12 @@ mod tests {
 
 	#[test]
 	fn a_path_drawn_at_several_places_reuses_the_bins_of_each() {
-		let mut b = tiny_skia::PathBuilder::new();
+		let mut b = PathBuilder::new();
 		b.move_to(0.3, 0.3);
 		b.line_to(12.7, 0.3);
 		b.line_to(6.1, 13.9);
 		b.close();
-		let p = Path::new(b.finish().unwrap());
+		let p = b.finish().unwrap();
 		let at = |x: f32, y: f32| Affine2::from_translation(Vec2::new(x, y));
 		let edges = p.edges(1.0, None);
 		let visible = Rect::new(0.0, 0.0, 1000.0, 1000.0);
@@ -1159,17 +1337,17 @@ mod tests {
 
 	#[test]
 	fn stroke_dashes_and_caps_are_geometry_not_images() {
-		let mut b = tiny_skia::PathBuilder::new();
+		let mut b = PathBuilder::new();
 		b.move_to(0.0, 0.0);
 		b.line_to(20.0, 0.0);
-		let p = Path::new(b.finish().unwrap());
-		let stroke = Stroke {
+		let p = b.finish().unwrap();
+		let stroke = StrokeStyle {
 			width: 2.0,
-			line_cap: tiny_skia::LineCap::Square,
-			dash: tiny_skia::StrokeDash::new(vec![4.0, 4.0], 0.0),
-			..Stroke::default()
+			cap: LineCap::Square,
+			dash: Some((Arc::from([4.0, 4.0]), 0.0)),
+			..StrokeStyle::default()
 		};
-		let edges = p.edges(1.0, Some(&stroke));
+		let edges = p.edges(1.0, Some(&stroke.to_skia()));
 		assert!(edges.iter().any(|e| e[0] < 0.0 || e[2] < 0.0));
 		assert!(edges.len() >= 12);
 		let mut scene = crate::Scene::new();

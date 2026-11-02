@@ -149,6 +149,7 @@ fn dense_polyline_with_a_long_pattern_keeps_its_dashes() {
 fn fan_through_one_point_matches_a_reference_rasterizer() {
 	// 200 wedges meeting at (64, 64): 400 edges cross the center bin.
 	let mut builder = tiny_skia::PathBuilder::new();
+	let mut retained = stencil_gfx::PathBuilder::new();
 	let wedges = 200;
 	let at = |k: f32| {
 		let angle = k * std::f32::consts::TAU / wedges as f32;
@@ -161,6 +162,10 @@ fn fan_through_one_point_matches_a_reference_rasterizer() {
 		builder.line_to(x0, y0);
 		builder.line_to(x1, y1);
 		builder.close();
+		retained.move_to(64.0, 64.0);
+		retained.line_to(x0, y0);
+		retained.line_to(x1, y1);
+		retained.close();
 	}
 	let outline = builder.finish().unwrap();
 	let mut reference = tiny_skia::Pixmap::new(128, 128).unwrap();
@@ -173,11 +178,11 @@ fn fan_through_one_point_matches_a_reference_rasterizer() {
 		tiny_skia::Transform::identity(),
 		None,
 	);
-	let path = stencil_gfx::Path::new(outline);
+	let path = retained.finish().unwrap();
 	let mut scene = Scene::new();
 	scene.fill_path(
 		&path,
-		tiny_skia::FillRule::Winding,
+		stencil_gfx::FillRule::NonZero,
 		glam::Affine2::IDENTITY,
 		&Paint::Solid(RED),
 	);

@@ -134,11 +134,11 @@ pub fn draw_transition(
 			layer.filters.push(crate::gpu::dissolve(t, seed));
 			layer.filters.push(gfx::Filter::Blur(blur.max(0.0) * t));
 			layer.opacity = 1.0 - t;
-			let center = glam::Vec3::new(rect.x + rect.w * 0.5, rect.y + rect.h * 0.5, 0.0);
+			let center = gfx::glam::Vec3::new(rect.x + rect.w * 0.5, rect.y + rect.h * 0.5, 0.0);
 			let scale = (1.0 + spread * t).max(0.01);
-			layer.transform = glam::Mat4::from_translation(center)
-				* glam::Mat4::from_scale(glam::Vec3::new(scale, scale, 1.0))
-				* glam::Mat4::from_translation(-center);
+			layer.transform = gfx::glam::Mat4::from_translation(center)
+				* gfx::glam::Mat4::from_scale(gfx::glam::Vec3::new(scale, scale, 1.0))
+				* gfx::glam::Mat4::from_translation(-center);
 		},
 	}
 	if let Some(clip) = clip {

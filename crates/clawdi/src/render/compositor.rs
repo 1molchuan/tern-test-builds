@@ -13,10 +13,12 @@
 
 use std::{f64::consts::PI, sync::Arc};
 
-use glam::{Affine2, Mat4};
 use stencil_color::Rgb8;
-use stencil_ui::gfx;
-use tiny_skia::{FillRule, LineCap, LineJoin, PathBuilder, Stroke, Transform};
+use stencil_ui::gfx::{
+	self, FillRule, LineCap, LineJoin, PathBuilder, StrokeStyle,
+	glam::{Affine2, Mat4},
+};
+use tiny_skia::Transform;
 
 use crate::{
 	assets,
@@ -632,7 +634,7 @@ impl Recorder<'_> {
 				};
 				self
 					.scene
-					.push_path_clip(&path, FillRule::Winding, affine(ctm));
+					.push_path_clip(&path, FillRule::NonZero, affine(ctm));
 				true
 			},
 			None => false,
@@ -678,7 +680,7 @@ impl Recorder<'_> {
 	fn fill(&mut self, path: &gfx::Path, color: Rgb8, ctm: Transform) {
 		self
 			.scene
-			.fill_path(path, FillRule::Winding, affine(ctm), &solid(color));
+			.fill_path(path, FillRule::NonZero, affine(ctm), &solid(color));
 	}
 
 	fn stroke(&mut self, path: &gfx::Path, style: Inherited, ctm: Transform) {
@@ -692,10 +694,10 @@ impl Recorder<'_> {
 		if width <= 0.0 {
 			return;
 		}
-		let stroke = Stroke {
+		let stroke = StrokeStyle {
 			width,
-			line_cap: style.line_cap.unwrap_or(LineCap::Butt),
-			line_join: style.line_join.unwrap_or(LineJoin::Miter),
+			cap: style.line_cap.unwrap_or(LineCap::Butt),
+			join: style.line_join.unwrap_or(LineJoin::Miter),
 			// Core Graphics' default miter limit.
 			miter_limit: 10.0,
 			dash: None,
@@ -805,7 +807,7 @@ impl Recorder<'_> {
 	fn flush_spots(&mut self, builder: &mut PathBuilder, color: Option<Rgb8>, ctm: Transform) {
 		let path = std::mem::take(builder).finish();
 		if let (Some(path), Some(color)) = (path, color) {
-			self.fill(&gfx::Path::new(path), color, ctm);
+			self.fill(&path, color, ctm);
 		}
 	}
 
@@ -817,9 +819,7 @@ impl Recorder<'_> {
 		builder: &mut PathBuilder,
 	) {
 		let push = |builder: &mut PathBuilder, geometry: RectGeometry| {
-			if let Some(r) = geometry.to_rect() {
-				builder.push_rect(r);
-			}
+			builder.push_rect(geometry.to_rect());
 		};
 		if target.is_stretch_body {
 			match target
@@ -869,9 +869,7 @@ impl Recorder<'_> {
 		let Some(block) = morph.block(block_x, block_y) else {
 			return;
 		};
-		if let Some(r) = block.morphed(self.state).to_rect() {
-			builder.push_rect(r);
-		}
+		builder.push_rect(block.morphed(self.state).to_rect());
 	}
 
 	fn draw_mochi_body_and_pattern(&mut self, ctm: Transform) {
@@ -881,9 +879,7 @@ impl Recorder<'_> {
 		};
 		let mut builder = PathBuilder::new();
 		for stretch_rect in &morph.paint_order {
-			if let Some(r) = stretch_rect.morphed(self.state).to_rect() {
-				builder.push_rect(r);
-			}
+			builder.push_rect(stretch_rect.morphed(self.state).to_rect());
 		}
 		self.flush_spots(&mut builder, Some(body), ctm);
 		if self.skip_user_patches {

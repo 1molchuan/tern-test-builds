@@ -1,5 +1,7 @@
 //! Headless renders checked pixel by pixel.
 
+use std::sync::Arc;
+
 use glam::{Mat4, Vec3};
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
@@ -91,17 +93,10 @@ fn vector_layer_density_keeps_glyph_source_metrics() {
 fn retained_path_preserves_fractional_clip_coverage() {
 	let clip = Rect::new(10.75, 0.0, 10.0, 32.0);
 	let bounds = Rect::new(0.0, 0.0, 32.0, 32.0);
-	let path = stencil_gfx::Path::new(tiny_skia::PathBuilder::from_rect(
-		tiny_skia::Rect::from_xywh(0.0, 0.0, 32.0, 32.0).unwrap(),
-	));
+	let path = PathBuilder::from_rect(Rect::new(0.0, 0.0, 32.0, 32.0)).unwrap();
 	let mut scene = Scene::new();
 	scene.push_clip(clip, Radii::ZERO);
-	scene.fill_path(
-		&path,
-		tiny_skia::FillRule::Winding,
-		glam::Affine2::IDENTITY,
-		&Paint::Solid(RED),
-	);
+	scene.fill_path(&path, FillRule::NonZero, glam::Affine2::IDENTITY, &Paint::Solid(RED));
 	scene.pop_clip();
 	let actual = render(&scene, 32, 32, Rgba::WHITE);
 	let mut reference = Scene::new();
@@ -120,12 +115,12 @@ fn retained_path_preserves_fractional_clip_coverage() {
 fn ordinary_draws_and_composites_keep_ancestor_path_clips() {
 	let gpu = Gpu::new().expect("GPU device");
 	let mut renderer = Renderer::new(&gpu);
-	let mut builder = tiny_skia::PathBuilder::new();
+	let mut builder = PathBuilder::new();
 	builder.push_circle(16.0, 16.0, 12.0);
-	let circle = stencil_gfx::Path::new(builder.finish().unwrap());
+	let circle = builder.finish().unwrap();
 	let bounds = Rect::new(0.0, 0.0, 32.0, 32.0);
 	let mut scene = Scene::new();
-	scene.push_path_clip(&circle, tiny_skia::FillRule::Winding, glam::Affine2::IDENTITY);
+	scene.push_path_clip(&circle, FillRule::NonZero, glam::Affine2::IDENTITY);
 	scene.push_clip(Rect::new(0.0, 0.0, 24.0, 32.0), Radii::ZERO);
 	scene.fill(bounds, Radii::ZERO, &Paint::Solid(RED));
 	scene.glyphs(
@@ -223,16 +218,16 @@ fn pixel_aligned_layers_preserve_opacity_without_clamped_edge_fringes() {
 
 #[test]
 fn long_edges_keep_winding_when_zoomed_far_beyond_the_viewport() {
-	let mut builder = tiny_skia::PathBuilder::new();
+	let mut builder = PathBuilder::new();
 	builder.move_to(-128.0, -128.0);
 	builder.line_to(128.0, 128.0);
 	builder.line_to(128.0, -128.0);
 	builder.close();
-	let path = stencil_gfx::Path::new(builder.finish().unwrap());
+	let path = builder.finish().unwrap();
 	let mut scene = Scene::new();
 	scene.fill_path(
 		&path,
-		tiny_skia::FillRule::Winding,
+		FillRule::NonZero,
 		glam::Affine2::from_scale(glam::Vec2::splat(1_048_576.0)),
 		&Paint::Solid(RED),
 	);
@@ -245,20 +240,18 @@ fn long_edges_keep_winding_when_zoomed_far_beyond_the_viewport() {
 fn retained_curves_keep_fill_rules_clips_and_overlap_seams_at_zoom() {
 	let gpu = Gpu::new().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
-	let mut builder = tiny_skia::PathBuilder::new();
+	let mut builder = PathBuilder::new();
 	builder.push_circle(32.0, 32.0, 28.0);
 	builder.push_circle(32.0, 32.0, 10.0);
-	let path = stencil_gfx::Path::new(builder.finish().unwrap());
-	let mut builder = tiny_skia::PathBuilder::new();
-	builder.push_circle(32.0, 32.0, 25.0);
-	let clip = stencil_gfx::Path::new(builder.finish().unwrap());
+	let path = builder.finish().unwrap();
+	let clip = PathBuilder::from_circle(32.0, 32.0, 25.0).unwrap();
 	for zoom in [1.0, 8.0] {
 		let transform = glam::Affine2::from_scale(glam::Vec2::splat(zoom));
 		let size = (64.0 * zoom) as u32;
-		for rule in [tiny_skia::FillRule::Winding, tiny_skia::FillRule::EvenOdd] {
+		for rule in [FillRule::NonZero, FillRule::EvenOdd] {
 			let mut scene = Scene::new();
 			scene.push_clip(Rect::new(0.0, 0.0, size as f32, 48.0 * zoom), Radii::ZERO);
-			scene.push_path_clip(&clip, tiny_skia::FillRule::Winding, transform);
+			scene.push_path_clip(&clip, FillRule::NonZero, transform);
 			scene.fill_path(&path, rule, transform, &Paint::Solid(RED));
 			scene.pop_clip();
 			scene.pop_clip();
@@ -275,7 +268,7 @@ fn retained_curves_keep_fill_rules_clips_and_overlap_seams_at_zoom() {
 			assert_eq!(at(32.0, 6.0), Rgba8([255, 255, 255, 255]), "curved clip");
 			assert_eq!(at(32.0, 50.0), Rgba8([255, 255, 255, 255]), "rect clip");
 			assert_eq!(at(1.0, 61.0), Rgba8([255, 0, 0, 255]), "balanced clip stack");
-			if rule == tiny_skia::FillRule::Winding {
+			if rule == FillRule::NonZero {
 				assert_eq!(at(32.0, 32.0), Rgba8([255, 0, 0, 255]));
 				assert_eq!(
 					at(32.0, 22.0),
@@ -293,21 +286,16 @@ fn retained_curves_keep_fill_rules_clips_and_overlap_seams_at_zoom() {
 fn zoomed_layer_rasterizes_retained_curve_at_final_scale() {
 	let gpu = Gpu::new().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
-	let mut b = tiny_skia::PathBuilder::new();
+	let mut b = PathBuilder::new();
 	b.push_circle(4.0, 4.0, 3.0);
-	let path = stencil_gfx::Path::new(b.finish().unwrap());
+	let path = b.finish().unwrap();
 	let mut scene = Scene::new();
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 8.0, 8.0));
 	layer.transform = Mat4::from_scale(Vec3::new(16.0, 16.0, 1.0));
 	// Old callers' density hints must not impose the old 4x quality ceiling.
 	layer.raster_scale = Some(2.0);
 	scene.push_layer(layer);
-	scene.fill_path(
-		&path,
-		tiny_skia::FillRule::Winding,
-		glam::Affine2::IDENTITY,
-		&Paint::Solid(RED),
-	);
+	scene.fill_path(&path, FillRule::NonZero, glam::Affine2::IDENTITY, &Paint::Solid(RED));
 	scene.pop_layer();
 	let image = renderer.render_to_image(&gpu, &scene, &mut Blocks, 128, 128, 1.0, Rgba::WHITE);
 	assert_eq!(image.pixel(64, 15), Rgba8([255, 255, 255, 255]));
@@ -322,9 +310,7 @@ fn zoomed_layer_rasterizes_retained_curve_at_final_scale() {
 fn reflected_nonuniform_path_transform_preserves_local_gradient_and_stroke() {
 	let gpu = Gpu::new().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
-	let path = stencil_gfx::Path::new(tiny_skia::PathBuilder::from_rect(
-		tiny_skia::Rect::from_xywh(10.0, 10.0, 20.0, 20.0).unwrap(),
-	));
+	let path = PathBuilder::from_rect(Rect::new(10.0, 10.0, 20.0, 20.0)).unwrap();
 	let transform = glam::Affine2::from_scale_angle_translation(
 		glam::Vec2::new(-2.0, 1.0),
 		0.0,
@@ -341,18 +327,18 @@ fn reflected_nonuniform_path_transform_preserves_local_gradient_and_stroke() {
 		tile:      None,
 	});
 	let mut scene = Scene::new();
-	scene.fill_path(&path, tiny_skia::FillRule::Winding, transform, &paint);
-	let mut builder = tiny_skia::PathBuilder::new();
+	scene.fill_path(&path, FillRule::NonZero, transform, &paint);
+	let mut builder = PathBuilder::new();
 	builder.move_to(10.0, 40.0);
 	builder.line_to(30.0, 40.0);
-	let line = stencil_gfx::Path::new(builder.finish().unwrap());
+	let line = builder.finish().unwrap();
 	scene.stroke_path(
 		&line,
-		&tiny_skia::Stroke {
+		&StrokeStyle {
 			width: 4.0,
-			line_cap: tiny_skia::LineCap::Square,
-			dash: tiny_skia::StrokeDash::new(vec![4.0, 4.0], 0.0),
-			..tiny_skia::Stroke::default()
+			cap: LineCap::Square,
+			dash: Some((Arc::from([4.0, 4.0]), 0.0)),
+			..StrokeStyle::default()
 		},
 		transform,
 		&Paint::Solid(RED),
@@ -1131,13 +1117,13 @@ fn far_scene(far: f32) -> Scene {
 	layer.raster_scale = Some(3.0);
 	layer.raster_offset = Some([0.0; 2]);
 	scene.push_layer(layer);
-	let mut icon = tiny_skia::PathBuilder::new();
-	icon.push_rect(tiny_skia::Rect::from_xywh(4.0, 4.0, 18.0, 22.0).unwrap());
-	icon.push_rect(tiny_skia::Rect::from_xywh(8.5, 8.5, 9.0, 13.0).unwrap());
+	let mut icon = PathBuilder::new();
+	icon.push_rect(Rect::new(4.0, 4.0, 18.0, 22.0));
+	icon.push_rect(Rect::new(8.5, 8.5, 9.0, 13.0));
 	icon.push_circle(13.0, 15.0, 2.75);
-	let icon = stencil_gfx::Path::new(icon.finish().unwrap());
+	let icon = icon.finish().unwrap();
 	let at = glam::Affine2::from_translation(glam::Vec2::new(0.0, far));
-	scene.fill_path(&icon, tiny_skia::FillRule::EvenOdd, at, &Paint::Solid(Rgba::BLACK));
+	scene.fill_path(&icon, FillRule::EvenOdd, at, &Paint::Solid(Rgba::BLACK));
 	scene.border(
 		Rect::new(28.5, far + 4.5, 30.0, 20.0),
 		Radii::all(7.0),

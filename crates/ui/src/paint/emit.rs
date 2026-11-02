@@ -185,7 +185,7 @@ impl<'a> Emitter<'a> {
 		frame: u64,
 		timed: &'a mut Vec<NodeId>,
 	) -> Self {
-		let Caches { masks, urls, texts, svg_paths, raster, glyphs, clips } = caches;
+		let Caches { masks, urls, texts, svg_paths, raster, glyphs, clips, retained } = caches;
 		#[cfg(test)]
 		let cull = !doc.paint.unculled;
 		#[cfg(not(test))]

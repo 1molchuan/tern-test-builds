@@ -136,7 +136,7 @@ pub(super) fn fill(cx: &mut Chromes<'_>, vertices: Vec<gfx::MeshVertex>, triangl
 		gfx::Mesh { vertices: vertices.into(), triangles: triangles.into(), tile: None };
 	cx.scene.fill_path(
 		&path,
-		tiny_skia::FillRule::Winding,
+		gfx::FillRule::NonZero,
 		glam::Affine2::IDENTITY,
 		&gfx::Paint::Mesh(mesh),
 	);

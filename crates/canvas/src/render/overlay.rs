@@ -175,11 +175,8 @@ impl Chromes<'_> {
 		let Some(path) = to_gfx(&geom::Path::polyline(points, true)) else {
 			return;
 		};
-		let stroke = tiny_skia::Stroke {
-			width,
-			line_join: tiny_skia::LineJoin::Miter,
-			..tiny_skia::Stroke::default()
-		};
+		let stroke =
+			gfx::StrokeStyle { width, join: gfx::LineJoin::Miter, ..gfx::StrokeStyle::default() };
 		self
 			.scene
 			.stroke_path(&path, &stroke, glam::Affine2::IDENTITY, &Self::solid(color));
@@ -291,7 +288,7 @@ pub(super) fn draw(
 		if let Some(path) = to_gfx(&geom::Path::polyline(&frame, true)) {
 			cx.scene.fill_path(
 				&path,
-				tiny_skia::FillRule::Winding,
+				gfx::FillRule::NonZero,
 				glam::Affine2::IDENTITY,
 				&gfx::Paint::Solid(c.accent.fade(0.08)),
 			);
@@ -372,7 +369,7 @@ fn lasso_draw(cx: &mut Chromes<'_>, lasso: &[DVec2]) {
 	{
 		cx.scene.fill_path(
 			&path,
-			tiny_skia::FillRule::EvenOdd,
+			gfx::FillRule::EvenOdd,
 			glam::Affine2::IDENTITY,
 			&gfx::Paint::Solid(c.accent.fade(LASSO_TINT)),
 		);
@@ -478,7 +475,7 @@ fn tip_draw(cx: &mut Chromes<'_>, tip: &Tip, zoom: f64, shadow: Option<&Shadow>,
 			if let Some(path) = to_gfx(&geom::Path::polyline(&chisel(at, r, corner, turn), true)) {
 				cx.scene.fill_path(
 					&path,
-					tiny_skia::FillRule::Winding,
+					gfx::FillRule::NonZero,
 					glam::Affine2::IDENTITY,
 					&gfx::Paint::Solid(ink.fade(geom::HIGHLIGHTER_ALPHA)),
 				);

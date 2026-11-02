@@ -58,14 +58,14 @@ fn scene() -> Scene {
 	scene.push_layer(layer);
 	scene.fill(glass, Radii::all(12.0), &Paint::Solid(Rgba::new(1.0, 1.0, 1.0, 0.3)));
 	scene.pop_layer();
-	let mut path = tiny_skia::PathBuilder::new();
+	let mut path = stencil_gfx::PathBuilder::new();
 	path.move_to(30.0, 100.0);
 	path.cubic_to(50.0, 70.0, 70.0, 120.0, 90.0, 90.0);
 	path.line_to(90.0, 110.0);
 	path.close();
 	scene.fill_path(
-		&stencil_gfx::Path::new(path.finish().expect("path")),
-		tiny_skia::FillRule::Winding,
+		&path.finish().expect("path"),
+		stencil_gfx::FillRule::NonZero,
 		glam::Affine2::IDENTITY,
 		&Paint::Solid(Rgba::new(0.0, 0.6, 0.3, 0.8)),
 	);

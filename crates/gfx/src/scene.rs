@@ -672,7 +672,7 @@ pub struct Fragment {
 
 /// One recorded display-list entry.
 #[derive(Clone, Debug)]
-pub enum Cmd {
+pub(crate) enum Cmd {
 	PushLayer(Box<Layer>),
 	PopLayer,
 	PushClip(Rect, Radii),
@@ -680,7 +680,7 @@ pub enum Cmd {
 	/// Filled curves in local user coordinates.
 	FillPath {
 		path:      crate::Path,
-		rule:      tiny_skia::FillRule,
+		rule:      crate::FillRule,
 		transform: glam::Affine2,
 		paint:     Paint,
 	},
@@ -695,7 +695,7 @@ pub enum Cmd {
 	/// A curved clip, balanced by `PopClip`.
 	PushPathClip {
 		path:      crate::Path,
-		rule:      tiny_skia::FillRule,
+		rule:      crate::FillRule,
 		transform: glam::Affine2,
 	},
 	FillShape {
@@ -913,7 +913,7 @@ impl Scene {
 	pub fn fill_path(
 		&mut self,
 		path: &crate::Path,
-		rule: tiny_skia::FillRule,
+		rule: crate::FillRule,
 		transform: glam::Affine2,
 		paint: &Paint,
 	) {
@@ -927,7 +927,7 @@ impl Scene {
 	pub fn stroke_path(
 		&mut self,
 		path: &crate::Path,
-		stroke: &tiny_skia::Stroke,
+		stroke: &crate::StrokeStyle,
 		transform: glam::Affine2,
 		paint: &Paint,
 	) {
@@ -962,7 +962,7 @@ impl Scene {
 	pub fn push_path_clip(
 		&mut self,
 		path: &crate::Path,
-		rule: tiny_skia::FillRule,
+		rule: crate::FillRule,
 		transform: glam::Affine2,
 	) {
 		self

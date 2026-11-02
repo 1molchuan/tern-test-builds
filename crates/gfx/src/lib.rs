@@ -70,6 +70,7 @@ mod scene;
 mod scope;
 mod surface;
 mod svg;
+pub mod svg_path;
 mod timing;
 mod turbulence_render;
 
@@ -79,12 +80,15 @@ pub use custom::{
 	FilterDesc, FilterKind, MAX_FILTER_PARAMS, MAX_SPATIAL_PARAMS, PaintDesc, PaintEncode,
 	PaintFill, PaintKind, PaintRecord, Spatial, register_filter, register_paint,
 };
+/// Public dependency: [`Layer::transform`] and the path, mesh and paint
+/// transforms are `glam` types; callers name them through this re-export.
+pub use glam;
 pub use image::{Image, ImageData, ImageFormat, ImageRegion};
 pub use memory::{CanvasMemory, FragmentMemory, Memory};
 #[cfg(feature = "custom-gpu")]
 pub use node::{NodeEncode, NodeState, NodeUpload, RenderNode};
 pub use options::RenderOptions;
-pub use path::Path;
+pub use path::{FillRule, LineCap, LineJoin, Path, PathBuilder, StrokeStyle};
 pub use plan::filter_margin;
 pub use raster::{axis_aligned, raster_scale, transform_scale};
 pub use renderer::Renderer;
@@ -98,6 +102,13 @@ pub use stencil_geom::{Point, Rect, Size};
 pub use surface::{Presented, Surface};
 pub use svg::{Svg, SvgGradient};
 pub use timing::FrameTimings;
+/// Public dependency: [`Svg::new`] converts a parsed `usvg` tree, which
+/// callers build themselves (custom font resolvers, image hrefs) and share
+/// with CPU rasterizers.
+pub use usvg;
+/// Public dependency: [`Gpu`], [`Surface`] and custom render nodes expose
+/// wgpu's instance, device, queue and texture types.
+pub use wgpu;
 
 /// The only wgpu backend compiled for the target.
 #[cfg(any(target_os = "macos", target_os = "ios"))]

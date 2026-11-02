@@ -1,6 +1,8 @@
 //! SVG path geometry: the `d` grammar (all commands, absolute and relative,
 //! arcs converted to cubics), shape outlines, affine transforms, flattening
-//! into polylines and polygon queries for hit testing.
+//! into polylines and polygon queries for hit testing. Pure data, no
+//! rendering: ui's SVG painter builds retained [`crate::Path`]s from it and
+//! exporters (such as a PDF writer) write its segments out.
 
 use glam::{Affine2, Vec2};
 

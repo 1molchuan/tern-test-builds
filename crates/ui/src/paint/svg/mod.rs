@@ -72,19 +72,21 @@
 //! [`Document::set_attr`]: crate::Document::set_attr
 
 mod attrs;
-pub mod path;
 
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use glam::{Affine2, Mat4, Vec2, Vec4};
 use stencil_color::Rgba;
 
-use self::path::{Path, Polylines};
 use super::{convert, emit::Emitter, geometry};
 use crate::{
 	ComputedStyle, Document, Node, NodeId, Tag,
 	css::{Keyword, Length, Property, Value},
-	gfx, style, text as txt,
+	gfx::{
+		self,
+		svg_path::{self as path, Path, Polylines},
+	},
+	style, text as txt,
 };
 
 /// Curve flattening tolerance, device px.
@@ -98,9 +100,7 @@ pub(crate) struct CachedPath {
 
 /// Unit-square clip shared by every mask region.
 static MASK_RECT: LazyLock<gfx::Path> = LazyLock::new(|| {
-	gfx::Path::new(tiny_skia::PathBuilder::from_rect(
-		tiny_skia::Rect::from_xywh(0.0, 0.0, 1.0, 1.0).expect("unit rectangle"),
-	))
+	gfx::PathBuilder::from_rect(gfx::Rect::new(0.0, 0.0, 1.0, 1.0)).expect("unit rectangle")
 });
 /// A resolved `mask="url(#id)"` reference in scene space.
 #[derive(Clone, Copy, Debug)]
@@ -404,7 +404,7 @@ fn paint_node(cx: &mut Cx<'_, '_>, node: NodeId, parent: Affine2) {
 		|| convert::has_filters(style, Property::BackdropFilter);
 	let clipped = matches!(style.get(Property::ClipPath), Value::ClipInset(_));
 	// Glyphs and clips cannot rotate: such elements draw in their own space.
-	let space = super::filters::local_space(style)
+	let space = super::look::Look::of_node(n).local_space
 		|| convert::has_filters(style, Property::BackdropFilter)
 		|| (!axis_aligned(&m) && (tag == Tag::Text || clipped));
 	let inner = if space { Affine2::IDENTITY } else { m };
@@ -701,7 +701,7 @@ fn source_extent(
 			union(bounds, stroke)
 		},
 	}?;
-	if ink && let Some(shape) = super::filters::source_bounds(style, vp[0], vp[1]) {
+	if ink && let Some(shape) = super::filters::source_bounds(n, vp[0], vp[1]) {
 		let shape =
 			map_bounds(&m, [Vec2::new(shape.x, shape.y), Vec2::new(shape.right(), shape.bottom())]);
 		return Some([out[0].min(shape[0]), out[1].max(shape[1])]);
@@ -984,7 +984,7 @@ fn paint_mask(cx: &mut Cx<'_, '_>, mask: &MaskRef, bounds: gfx::Rect) {
 		cx.masks.push(mask.node);
 		cx.e
 			.scene
-			.push_path_clip(&MASK_RECT, tiny_skia::FillRule::Winding, mask.region);
+			.push_path_clip(&MASK_RECT, gfx::FillRule::NonZero, mask.region);
 		for &child in &cx.e.doc.node(mask.node).children {
 			paint_node(cx, child, mask.content);
 		}
@@ -995,17 +995,17 @@ fn paint_mask(cx: &mut Cx<'_, '_>, mask: &MaskRef, bounds: gfx::Rect) {
 }
 
 /// `fill-rule` from the attribute (`evenodd` / default `nonzero`).
-fn fill_rule(n: &Node) -> tiny_skia::FillRule {
+fn fill_rule(n: &Node) -> gfx::FillRule {
 	if attrs::text(n, "fill-rule").is_some_and(|r| r == "evenodd") {
-		tiny_skia::FillRule::EvenOdd
+		gfx::FillRule::EvenOdd
 	} else {
-		tiny_skia::FillRule::Winding
+		gfx::FillRule::NonZero
 	}
 }
 
 /// The retained Bézier outline of `p` in its existing coordinate space.
-fn skia_path(p: &Path) -> Option<tiny_skia::Path> {
-	let mut b = tiny_skia::PathBuilder::new();
+fn retained_path(p: &Path) -> Option<gfx::Path> {
+	let mut b = gfx::PathBuilder::new();
 	for seg in &p.segs {
 		match *seg {
 			path::Seg::Move(a) => b.move_to(a.x, a.y),
@@ -1020,32 +1020,28 @@ fn skia_path(p: &Path) -> Option<tiny_skia::Path> {
 
 /// A tiny-skia stroke for `n` with scale `k` (user → device) and the
 /// device-space outline length `len` (for `pathLength`).
-fn skia_stroke(
+fn stroke_style(
 	n: &Node,
 	style: &ComputedStyle,
 	vp: [f32; 2],
 	k: f32,
 	len: f32,
-) -> tiny_skia::Stroke {
-	let mut s = tiny_skia::Stroke {
-		width: stroke_width(style, vp) * k,
+) -> gfx::StrokeStyle {
+	gfx::StrokeStyle {
+		width:       stroke_width(style, vp) * k,
+		cap:         match style.keyword(Property::StrokeLinecap) {
+			Some(Keyword::Round) => gfx::LineCap::Round,
+			Some(Keyword::Square) => gfx::LineCap::Square,
+			_ => gfx::LineCap::Butt,
+		},
+		join:        match style.keyword(Property::StrokeLinejoin) {
+			Some(Keyword::Round) => gfx::LineJoin::Round,
+			Some(Keyword::Bevel) => gfx::LineJoin::Bevel,
+			_ => gfx::LineJoin::Miter,
+		},
 		miter_limit: style.number(Property::StrokeMiterlimit).unwrap_or(4.0),
-		..tiny_skia::Stroke::default()
-	};
-	s.line_cap = match style.keyword(Property::StrokeLinecap) {
-		Some(Keyword::Round) => tiny_skia::LineCap::Round,
-		Some(Keyword::Square) => tiny_skia::LineCap::Square,
-		_ => tiny_skia::LineCap::Butt,
-	};
-	s.line_join = match style.keyword(Property::StrokeLinejoin) {
-		Some(Keyword::Round) => tiny_skia::LineJoin::Round,
-		Some(Keyword::Bevel) => tiny_skia::LineJoin::Bevel,
-		_ => tiny_skia::LineJoin::Miter,
-	};
-	if let Some((pattern, offset)) = dashes(n, style, vp, len, k) {
-		s.dash = tiny_skia::StrokeDash::new(pattern, offset);
+		dash:        dashes(n, style, vp, len, k),
 	}
-	s
 }
 
 /// The dash pattern and offset of `n` in output units: `len` is the outline
@@ -1057,7 +1053,7 @@ fn dashes(
 	vp: [f32; 2],
 	len: f32,
 	k: f32,
-) -> Option<(Vec<f32>, f32)> {
+) -> Option<(Arc<[f32]>, f32)> {
 	let Value::Dashes(list) = style.get(Property::StrokeDasharray) else {
 		return None;
 	};
@@ -1067,15 +1063,16 @@ fn dashes(
 		Some(pl) if pl > 0.0 => len / pl,
 		_ => k,
 	};
-	let mut pattern: Vec<f32> = list
-		.iter()
-		.map(|l: &Length| l.resolve(&cx) * unit)
+	// An odd list repeats once to an even one; collected in one allocation.
+	let count = list.len() << (list.len() % 2);
+	let pattern: Arc<[f32]> = (0..count)
+		.map(|i| {
+			let l: &Length = &list[i % list.len()];
+			l.resolve(&cx) * unit
+		})
 		.collect();
 	if pattern.iter().any(|v| *v < 0.0 || !v.is_finite()) || pattern.iter().sum::<f32>() <= 0.0 {
 		return None;
-	}
-	if pattern.len() % 2 == 1 {
-		pattern.extend_from_within(..);
 	}
 	let offset = style
 		.px_opt(Property::StrokeDashoffset, diag)
@@ -1105,7 +1102,7 @@ fn paint_shape(cx: &mut Cx<'_, '_>, node: NodeId, tag: Tag, m: Affine2, alpha: f
 	{
 		cached.path.clone()
 	} else {
-		let Some(path) = skia_path(&cx.path).map(gfx::Path::new) else {
+		let Some(path) = retained_path(&cx.path) else {
 			return;
 		};
 		let cached = cx
@@ -1138,7 +1135,7 @@ fn paint_shape(cx: &mut Cx<'_, '_>, node: NodeId, tag: Tag, m: Affine2, alpha: f
 		} else {
 			0.0
 		};
-		let style = skia_stroke(n, style, cx.vp, 1.0, length);
+		let style = stroke_style(n, style, cx.vp, 1.0, length);
 		cx.e.scene.stroke_path(&path, &style, m, &stroke);
 	}
 }
@@ -1256,9 +1253,7 @@ fn hit_node(
 	sc.path.flatten(0.25, &mut sc.lines);
 	let filled = tag != Tag::Line
 		&& paints(style, Property::Fill)
-		&& sc
-			.lines
-			.contains(p, fill_rule(n) == tiny_skia::FillRule::EvenOdd);
+		&& sc.lines.contains(p, fill_rule(n) == gfx::FillRule::EvenOdd);
 	let stroked = paints(style, Property::Stroke)
 		&& sc.lines.distance(p) <= stroke_width(style, vp) * scale_of(&m) * 0.5;
 	(filled || stroked).then_some(node)

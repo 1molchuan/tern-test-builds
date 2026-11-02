@@ -9,14 +9,14 @@ use std::collections::HashMap;
 
 use prost::Message as _;
 use stencil_color::Rgb8;
-use stencil_ui::gfx;
-use tiny_skia::{LineCap, LineJoin, Path, PathBuilder, Rect, Transform};
+use stencil_ui::gfx::{self, LineCap, LineJoin};
+use tiny_skia::{Path, PathBuilder, Rect, Transform};
 
 use crate::{
 	assets::pb,
 	motion::ScrollReaction,
 	pattern::model::parse_hex_rgb,
-	render::path::{PathError, numbers, parse_path, parse_transform},
+	render::path::{PathError, numbers, parse_path, parse_transform, push, retain},
 };
 
 /// The pose every lookup falls back to.
@@ -268,18 +268,18 @@ impl Clip {
 		if self.strips.is_empty() {
 			return self.retained.clone();
 		}
-		let mut builder = PathBuilder::new();
+		let mut builder = gfx::PathBuilder::new();
 		if let Some(fixed) = &self.fixed {
-			builder.push_path(fixed);
+			push(&mut builder, fixed);
 		}
 		let height = ScrollReaction::paper_height(scroll_progress);
 		for (geometry, transform) in &self.strips {
 			let strip = RectGeometry { height, ..*geometry };
 			if let Some(path) = strip.path().and_then(|path| path.transform(*transform)) {
-				builder.push_path(&path);
+				push(&mut builder, &path);
 			}
 		}
-		builder.finish().map(gfx::Path::new)
+		builder.finish()
 	}
 }
 
@@ -466,14 +466,16 @@ pub struct RectGeometry {
 }
 
 impl RectGeometry {
-	/// The rectangle in drawing units; `None` when inverted or not finite.
-	pub(crate) fn to_rect(self) -> Option<Rect> {
-		Rect::from_xywh(self.x as f32, self.y as f32, self.width as f32, self.height as f32)
+	/// The rectangle in drawing units ([`gfx::PathBuilder::push_rect`] skips
+	/// it when inverted or not finite).
+	pub(crate) fn to_rect(self) -> gfx::Rect {
+		gfx::Rect::new(self.x as f32, self.y as f32, self.width as f32, self.height as f32)
 	}
 
 	/// The rectangle as a closed path.
 	fn path(self) -> Option<Path> {
-		self.to_rect().map(PathBuilder::from_rect)
+		let r = self.to_rect();
+		Rect::from_xywh(r.x, r.y, r.w, r.h).map(PathBuilder::from_rect)
 	}
 }
 

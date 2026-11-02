@@ -160,13 +160,14 @@ impl Boxes {
 		self.anchor = content.min();
 		let least = content.w.max(content.h) * LEAST;
 		let chosen: FxHashSet<Id> = selection.iter().copied().collect();
-		let mut rest = tiny_skia::PathBuilder::new();
-		let mut picked = tiny_skia::PathBuilder::new();
+		let mut rest = gfx::PathBuilder::new();
+		let mut picked = gfx::PathBuilder::new();
 		for &id in doc.paint_order() {
 			let b = doc.bounds(id);
 			let grow = DVec2::new((least - b.w).max(0.0), (least - b.h).max(0.0)) * 0.5;
 			let at = b.min() - grow - self.anchor;
-			let Some(rect) = tiny_skia::Rect::from_xywh(
+			// `push_rect` skips an inverted or non-finite rectangle.
+			let rect = gfx::Rect::new(
 				at.x as f32,
 				at.y as f32,
 				(b.w + 2.0 * grow.x) as f32,
@@ -263,7 +264,7 @@ fn painter(inner: Rc<Inner>) -> Painter {
 		for (path, color) in [(&boxes.rest, shape), (&boxes.picked, pick)] {
 			if let Some(path) = path {
 				cx.scene
-					.fill_path(path, tiny_skia::FillRule::Winding, m, &gfx::Paint::Solid(color));
+					.fill_path(path, gfx::FillRule::NonZero, m, &gfx::Paint::Solid(color));
 			}
 		}
 		cx.scene.pop_layer();

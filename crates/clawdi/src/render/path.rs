@@ -6,6 +6,7 @@
 //! `a.concatenating(b)` (apply `a`, then `b`), and `t.pre_translate(x, y)` is
 //! `t.translatedBy(x:y:)` (translate in `t`'s local space).
 
+use stencil_ui::gfx;
 use tiny_skia::{Path, PathBuilder, PathSegment, Transform};
 
 /// Why a path's `d` attribute could not be parsed.
@@ -216,6 +217,27 @@ pub fn about(px: f64, py: f64, sx: f64, sy: f64, ty: f64) -> Transform {
 		.pre_scale(sx as f32, sy as f32)
 		.pre_translate(0.0, ty as f32)
 		.pre_translate(-px as f32, -py as f32)
+}
+
+/// Appends `path`'s contours to `builder`: pose geometry is parsed, transformed
+/// and hit-tested as tiny-skia paths, then handed to the renderer.
+pub(crate) fn push(builder: &mut gfx::PathBuilder, path: &Path) {
+	for segment in path.segments() {
+		match segment {
+			PathSegment::MoveTo(p) => builder.move_to(p.x, p.y),
+			PathSegment::LineTo(p) => builder.line_to(p.x, p.y),
+			PathSegment::QuadTo(a, p) => builder.quad_to(a.x, a.y, p.x, p.y),
+			PathSegment::CubicTo(a, b, p) => builder.cubic_to(a.x, a.y, b.x, b.y, p.x, p.y),
+			PathSegment::Close => builder.close(),
+		}
+	}
+}
+
+/// `path` retained for the renderer (built once at load, not per frame).
+pub(crate) fn retain(path: &Path) -> Option<gfx::Path> {
+	let mut builder = gfx::PathBuilder::with_capacity(path.len(), path.points().len());
+	push(&mut builder, path);
+	builder.finish()
 }
 
 /// Point-in-fill test with the nonzero winding rule; open contours count as

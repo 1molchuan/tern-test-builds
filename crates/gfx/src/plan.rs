@@ -1374,7 +1374,7 @@ impl Canvas {
 					self.path_prim(
 						surf,
 						path,
-						tiny_skia::FillRule::Winding,
+						crate::FillRule::NonZero,
 						Some(stroke),
 						placed(transform),
 						paint,
@@ -1683,7 +1683,7 @@ impl Canvas {
 		&mut self,
 		surf: &Surf,
 		path: &crate::Path,
-		rule: tiny_skia::FillRule,
+		rule: crate::FillRule,
 		stroke: Option<&tiny_skia::Stroke>,
 		transform: glam::Affine2,
 	) -> Option<(Rect, u32)> {
@@ -1710,7 +1710,7 @@ impl Canvas {
 		data.push([bounds.x, bounds.y, grid.size, grid.width as f32]);
 		data.push([
 			grid.height as f32,
-			flag(rule == tiny_skia::FillRule::EvenOdd),
+			flag(rule == crate::FillRule::EvenOdd),
 			flag(path.antialias()),
 			0.0,
 		]);
@@ -1744,7 +1744,7 @@ impl Canvas {
 		&mut self,
 		surf: &mut Surf,
 		path: &crate::Path,
-		rule: tiny_skia::FillRule,
+		rule: crate::FillRule,
 		stroke: Option<&tiny_skia::Stroke>,
 		transform: glam::Affine2,
 		paint: &Paint,
@@ -1772,7 +1772,7 @@ impl Canvas {
 		&mut self,
 		surf: &mut Surf,
 		path: &crate::Path,
-		rule: tiny_skia::FillRule,
+		rule: crate::FillRule,
 		transform: glam::Affine2,
 		hash: u64,
 	) {
