@@ -543,28 +543,25 @@ impl Painted for FramePaint {
 /// A rendered markdown document: `<div class="md">…</div>`.
 pub struct MarkdownView<A: 'static> {
 	/// Markdown source.
-	source:     String,
-	/// Drop a leading `# ` title (the doc view shows it separately).
-	skip_title: bool,
-	/// Every line ending inside a paragraph is a line break.
-	breaks:     bool,
+	source:    String,
+	/// Parse options.
+	opts:      Options,
 	/// Host callbacks.
-	hooks:      Hooks<A>,
+	hooks:     Hooks<A>,
 	/// The source is still arriving.
-	streaming:  bool,
+	streaming: bool,
 	/// The whole document's definitions (the source is a chunk of it).
-	defs:       Rc<Definitions>,
+	defs:      Rc<Definitions>,
 }
 
 impl<A: 'static> Default for MarkdownView<A> {
 	fn default() -> Self {
 		Self {
-			source:     String::new(),
-			skip_title: false,
-			breaks:     false,
-			hooks:      Hooks::default(),
-			streaming:  false,
-			defs:       Rc::default(),
+			source:    String::new(),
+			opts:      Options::default(),
+			hooks:     Hooks::default(),
+			streaming: false,
+			defs:      Rc::default(),
 		}
 	}
 }
@@ -580,7 +577,7 @@ impl<A: 'static> MarkdownView<A> {
 	/// Drops a leading `# ` title (`renderMarkdown(src, { skipTitle })`).
 	#[must_use]
 	pub const fn skip_title(mut self, skip_title: bool) -> Self {
-		self.skip_title = skip_title;
+		self.opts.skip_title = skip_title;
 		self
 	}
 
@@ -588,7 +585,15 @@ impl<A: 'static> MarkdownView<A> {
 	/// does in a terminal ([`Options::breaks`]); CommonMark joins the lines.
 	#[must_use]
 	pub const fn breaks(mut self, breaks: bool) -> Self {
-		self.breaks = breaks;
+		self.opts.breaks = breaks;
+		self
+	}
+
+	/// Typesets math (the default); off, its delimiters draw as text
+	/// ([`Options::math`]).
+	#[must_use]
+	pub const fn math(mut self, math: bool) -> Self {
+		self.opts.math = math;
 		self
 	}
 
@@ -734,6 +739,12 @@ impl<A: HasUi> MarkdownHandle<A> {
 		self.defs = defs;
 	}
 
+	/// Sets whether math typesets (see [`MarkdownView::math`]) for the
+	/// next [`Self::set_source`].
+	pub const fn set_math(&mut self, math: bool) {
+		self.opts.math = math;
+	}
+
 	/// The code blocks drawn since the last call, with
 	/// [`MarkdownView::fences`]: every render (a source change) draws them
 	/// anew, and the elements of those before it are gone.
@@ -866,7 +877,7 @@ impl<A: HasUi> Component<A> for MarkdownView<A> {
 			figures: Vec::new(),
 			highlights: Vec::new(),
 			images: Images::default(),
-			opts: Options { skip_title: self.skip_title, breaks: self.breaks, ..Options::default() },
+			opts: self.opts,
 			hooks: self.hooks,
 			streaming: self.streaming,
 			held: false,

@@ -17,8 +17,12 @@ use crate::{
 /// How the editor parses: as CommonMark, but keeping the spaces that end a
 /// paragraph's or heading's lines as text (a typed space stays where it was
 /// typed), as the old editor did.
-pub const OPTIONS: Options =
-	Options { skip_title: false, trailing_spaces: true, breaks: false };
+pub const OPTIONS: Options = Options {
+	skip_title:      false,
+	trailing_spaces: true,
+	breaks:          false,
+	math:            true,
+};
 
 /// A parsed document.
 #[derive(Clone, Debug)]

@@ -354,12 +354,7 @@ fn work(doc: &Document, node: &Node) -> Option<Work> {
 		Kind::Card => role.strip_prefix("omp.tool.").map(tool),
 		Kind::Col if role == "omp.assistant" => {
 			let kids: Vec<&Node> = doc.children(node).collect();
-			let thinking = |n: &&Node| {
-				Props(n.props())
-					.str("role")
-					.is_some_and(|r| r.starts_with("omp.thinking"))
-			};
-			if kids.is_empty() || !kids.iter().all(thinking) {
+			if kids.is_empty() || !kids.iter().all(|n| view::is_thought(n)) {
 				return None;
 			}
 			// Each thought's section carries its own `took`.

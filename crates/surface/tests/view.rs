@@ -156,6 +156,25 @@ fn a_live_thought_shows_whole_in_every_chat_style() {
 	}
 }
 
+#[test]
+fn a_thought_reads_dollars_as_shell_not_math() {
+	let shell = "($HOME), so a != b; R=$HOME is shared";
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "a", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+			{"id": "t", "k": "section", "p": {"role": "omp.thinking.live", "head": "Thinking…",
+				"collapsible": true, "collapsed": false}, "c": [
+				{"id": "reason", "k": "md", "p": {"text": shell, "stream": true}},
+			]},
+			{"id": "answer", "k": "md", "p": {"text": shell}},
+		]},
+	]}]]));
+	pane.sync();
+	assert!(all(&pane, "[data-id='reason'] .math").is_empty(), "the thought typesets nothing");
+	assert_eq!(only_text(&pane, "[data-id='reason'] p"), shell);
+	assert_eq!(all(&pane, "[data-id='answer'] .math").len(), 1, "an answer still has math");
+}
+
 /// Two assistant messages that each hold one finished thought, as omp sends
 /// them when a quiet tool call (a displaced `todo`) sits between.
 fn two_thoughts(second_role: &str) -> Value {

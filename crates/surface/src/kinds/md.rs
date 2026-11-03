@@ -30,6 +30,11 @@
 //! skill and mention tokens in a sent prompt) is drawn as that span wherever
 //! it occurs in prose ([`marked`]).
 //!
+//! The body of one of omp's thoughts (an `md` right under an
+//! `omp.thinking…` section, [`view::is_thought`]) reads no math: a model
+//! thinking aloud writes shell (`$HOME/…=$HOME`), not TeX, so its `$`s stay
+//! text ([`MarkdownView::math`]).
+//!
 //! File paths written in prose or as a whole code span (`src/a.rs:12`,
 //! `crates/x/y.rs:10-20`, `src/a.rs#L4`, the forms
 //! [`stencil_termview::pathlink`] reads) are drawn as linked `path` spans
@@ -75,7 +80,7 @@ use crate::{
 	kinds::run,
 	props::Props,
 	text::{self, Span},
-	view::{CopiedTable, Cx, FitWhen, MarkdownAt, Mounted, Output, Pass, State, text_rows},
+	view::{self, CopiedTable, Cx, FitWhen, MarkdownAt, Mounted, Output, Pass, State, text_rows},
 };
 
 /// The `marks` spans a view's prose draws, shared with its chunks' views.
@@ -108,6 +113,8 @@ struct MdState<A: 'static> {
 	stream:   bool,
 	/// [`crate::Env::run_code`] drawn.
 	run_code: bool,
+	/// Math typesets (the node is not a thought's body).
+	math:     bool,
 	/// `marks` drawn.
 	marks:    Marks,
 	/// The source's link reference definitions, shared by the chunks.
@@ -123,6 +130,7 @@ impl<A: 'static> Default for MdState<A> {
 			source:   String::new(),
 			stream:   false,
 			run_code: false,
+			math:     true,
 			marks:    Marks::default(),
 			defs:     Rc::default(),
 			wrap:     (0.0, 0),
@@ -136,6 +144,8 @@ pub(crate) struct Content<'a, A: 'static> {
 	pub source:      &'a str,
 	/// An unfinished streamed chunk.
 	pub streaming:   bool,
+	/// Math typesets ([`MarkdownView::math`]).
+	pub math:        bool,
 	/// Source-backed prose marks.
 	pub marks:       Marks,
 	/// The whole document's reference links.
@@ -159,10 +169,11 @@ pub(crate) fn mount_view<A: HasUi>(
 	parent: NodeId,
 	content: Content<'_, A>,
 ) -> MarkdownHandle<A> {
-	let Content { source, streaming, marks, definitions, state: st, images } = content;
+	let Content { source, streaming, math, marks, definitions, state: st, images } = content;
 	let mut view = MarkdownView::<A>::default()
 		.source(source)
 		.breaks(true)
+		.math(math)
 		.streaming(streaming)
 		.definitions(definitions)
 		.fences(true)
@@ -279,6 +290,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let p = Props(node.props());
 	let source = p.str("text").unwrap_or_default();
 	let stream = p.flag("stream");
+	let doc = cx.doc();
+	let math = !node
+		.parent()
+		.and_then(|parent| doc.get(parent))
+		.is_some_and(view::is_thought);
 	let el = m.el;
 	let s = m.state::<MdState<A>>();
 	let marks = pass.props.then(|| p.text("marks"));
@@ -358,13 +374,14 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		source.clone_into(&mut s.source);
 	}
 	let run_code = cx.env.run_code;
-	if remark || redefined || s.stream != stream || s.run_code != run_code {
+	if remark || redefined || s.stream != stream || s.run_code != run_code || s.math != math {
 		for chunk in &mut s.chunks {
 			chunk.dirty = true;
 		}
 	}
 	s.stream = stream;
 	s.run_code = run_code;
+	s.math = math;
 	draw(cx, node.id(), el, s);
 	m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
 }
@@ -386,6 +403,7 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 			chunk.view = Some(mount_view(cx.ui, el, Content {
 				source:      &chunk.src,
 				streaming:   live,
+				math:        s.math,
 				marks:       Rc::clone(&s.marks),
 				definitions: Rc::clone(&s.defs),
 				state:       Rc::downgrade(cx.rc),
@@ -397,6 +415,7 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 		let view = chunk.view.as_mut().expect("a selected chunk is mounted");
 		if chunk.dirty {
 			view.set_streaming(live);
+			view.set_math(s.math);
 			view.set_definitions(Rc::clone(&s.defs));
 			view.set_source(cx.ui, &chunk.src);
 			chunk.dirty = false;
@@ -496,7 +515,10 @@ pub fn block_of<A: 'static>(ui: &Ui<A>, m: &Mounted, el: NodeId) -> Option<Markd
 	let table = ui
 		.inclusive_ancestors(el)
 		.find(|&n| ui.node(n).tag() == Some(Tag::Table))
-		.and_then(|table| copied_table(ui, view.root, table, &chunk.src, &state.defs));
+		.and_then(|table| {
+			let opts = Options { math: state.math, ..Options::default() };
+			copied_table(ui, view.root, table, &chunk.src, opts, &state.defs)
+		});
 	let figure = stencil_diagram_view::figure::source_at(ui, el)
 		.zip(stencil_diagram_view::figure::palette_at(ui, el))
 		.filter(|_| inside(view.root));
@@ -504,13 +526,14 @@ pub fn block_of<A: 'static>(ui: &Ui<A>, m: &Mounted, el: NodeId) -> Option<Markd
 }
 
 /// The clipboard flavors of rendered `table` in the chunk drawn from `src`
-/// into `root`: the parsed table at the same place among the chunk's
-/// tables (in tree order, nested ones included).
+/// into `root`: the table parsed with `opts` at the same place among the
+/// chunk's tables (in tree order, nested ones included).
 fn copied_table<A: 'static>(
 	ui: &Ui<A>,
 	root: NodeId,
 	table: NodeId,
 	src: &str,
+	opts: Options,
 	defs: &Definitions,
 ) -> Option<CopiedTable> {
 	let mut index = 0;
@@ -525,7 +548,7 @@ fn copied_table<A: 'static>(
 		}
 		stack.extend(ui.children(node).iter().rev());
 	}
-	let doc = stencil_markdown::parse_with(src, &Options::default(), defs);
+	let doc = stencil_markdown::parse_with(src, &opts, defs);
 	let mut tables = Vec::new();
 	tables_in(&doc.blocks, &mut tables);
 	let found = *tables.get(index)?;

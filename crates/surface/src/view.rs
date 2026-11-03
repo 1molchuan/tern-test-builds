@@ -729,6 +729,14 @@ pub fn local_key(node: &Node) -> LocalKey<'_> {
 	}
 }
 
+/// Whether `node` is one of omp's thoughts: its role is `omp.thinking…`
+/// (`omp.thinking.live` while it streams).
+pub fn is_thought(node: &Node) -> bool {
+	Props(node.props())
+		.str("role")
+		.is_some_and(|r| r.starts_with("omp.thinking"))
+}
+
 /// Boolean view state, with keyed siblings separate from unkeyed node ids.
 #[derive(Default)]
 pub struct LocalState {
@@ -1616,11 +1624,7 @@ impl<'a, A: HasUi> Cx<'a, A> {
 	/// Whether `node` is one of omp's thoughts (an `omp.thinking…` section)
 	/// with [`Env::expand_thoughts`] on: it stays open and offers no toggle.
 	pub fn held_open(&self, node: &Node) -> bool {
-		self.env.expand_thoughts
-			&& node.kind() == Kind::Section
-			&& Props(node.props())
-				.str("role")
-				.is_some_and(|r| r.starts_with("omp.thinking"))
+		self.env.expand_thoughts && node.kind() == Kind::Section && is_thought(node)
 	}
 }
 
@@ -3547,9 +3551,7 @@ fn decor_sig(doc: &Document, block: &Node) -> u64 {
 		},
 		Kind::Col if role.starts_with("omp.assistant") => {
 			for kid in doc.children(block) {
-				let thinking = Props(kid.props())
-					.str("role")
-					.is_some_and(|r| r.starts_with("omp.thinking"));
+				let thinking = is_thought(kid);
 				kid.kind().as_str().hash(&mut h);
 				thinking.hash(&mut h);
 				if thinking {

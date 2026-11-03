@@ -729,6 +729,37 @@ fn breaks_makes_every_line_ending_a_hard_break() {
 }
 
 #[test]
+fn math_off_reads_its_delimiters_as_text() {
+	let opts = Options { math: false, ..Options::default() };
+	let shell = "($HOME), so a != b; R=$HOME is shared";
+	assert!(
+		inlines(shell)
+			.iter()
+			.any(|n| matches!(n, Inline::Math { .. })),
+		"math by default"
+	);
+	let [Block::Paragraph(p)] = &parse(shell, &opts).blocks[..] else {
+		panic!("one paragraph")
+	};
+	assert_eq!(flat(p), shell);
+	let [Block::Paragraph(p)] = &parse(r"\(x\) $$y$$", &opts).blocks[..] else {
+		panic!("one paragraph")
+	};
+	assert_eq!(flat(p), "(x) $$y$$", "an escaped paren, then dollars");
+	for block in ["$$\nz\n$$", "\\[\nz\n\\]", "\\begin{align}\nz\n\\end{align}"] {
+		assert!(
+			matches!(&parse(block, &opts).blocks[..], [Block::Paragraph(_)]),
+			"{block:?} is a paragraph"
+		);
+	}
+	let table = "| a | b |\n| - | - |\n| $|x|$ |";
+	let [Block::Table { rows, .. }] = &parse(table, &opts).blocks[..] else {
+		panic!("one table")
+	};
+	assert_eq!(rows[0][..], [Cell::Inline(vec![text("$")]), Cell::Inline(vec![text("x")])]);
+}
+
+#[test]
 fn heading_ids_slug_the_plain_text() {
 	match &blocks("## Rate *limiting* for `POST /login` <b>x</b> — ok ##")[..] {
 		[Block::Heading { id, .. }] => assert_eq!(id, "rate-limiting-for-post-login-x-ok"),

@@ -16,7 +16,7 @@ use std::{borrow::Cow, cell::OnceCell, ops::Range};
 use stencil_color::Rgba8;
 
 use crate::{
-	Inline, MAX_DEPTH,
+	Inline, MAX_DEPTH, Options,
 	content::{Content, TextRuns},
 	entity, is_artifact_path,
 	link::{self, Refs, Target},
@@ -24,15 +24,10 @@ use crate::{
 	math, tag,
 };
 
-/// Parses a leaf's inline content (`spaces`: keeping the spaces and tabs
-/// before a soft break as text; `breaks`: every line ending a hard break).
-pub fn parse<'a>(
-	content: &Content<'a>,
-	refs: &Refs<'a, '_>,
-	spaces: bool,
-	breaks: bool,
-) -> Vec<Inline<'a>> {
-	let mut scanner = Scanner::new(content, refs, false, spaces, breaks);
+/// Parses a leaf's inline content as `opts` say (trailing spaces, line
+/// breaks and math; `skip_title` is the block parser's).
+pub fn parse<'a>(content: &Content<'a>, refs: &Refs<'a, '_>, opts: Options) -> Vec<Inline<'a>> {
+	let mut scanner = Scanner::new(content, refs, false, opts);
 	scanner.scan();
 	scanner.process_emphasis(0);
 	scanner.build(None)
@@ -43,11 +38,10 @@ pub fn parse<'a>(
 pub fn parse_mapped<'a>(
 	content: &Content<'a>,
 	refs: &Refs<'a, '_>,
-	spaces: bool,
-	breaks: bool,
+	opts: Options,
 	runs: &mut TextRuns,
 ) -> Vec<Inline<'a>> {
-	let mut scanner = Scanner::new(content, refs, true, spaces, breaks);
+	let mut scanner = Scanner::new(content, refs, true, opts);
 	scanner.scan();
 	scanner.process_emphasis(0);
 	scanner.build(Some(runs))
@@ -357,10 +351,8 @@ struct Scanner<'s, 'a> {
 	ticks:    Ticks,
 	/// Terminator cache.
 	last:     Last,
-	/// Whether spaces and tabs before a soft break stay text.
-	spaces:   bool,
-	/// Whether every line ending is a hard break ([`crate::Options::breaks`]).
-	breaks:   bool,
+	/// Trailing spaces, line breaks and math ([`Options`]).
+	opts:     Options,
 }
 
 /// Offset of the last occurrence of each far-reaching terminator, found on
@@ -389,16 +381,9 @@ fn occurs_from(cell: &OnceCell<Option<usize>>, s: &str, needle: &str, from: usiz
 }
 
 impl<'s, 'a> Scanner<'s, 'a> {
-	/// A scanner over `content`, recording hints when `mapped`, keeping the
-	/// spaces before soft breaks when `spaces`, breaking every line ending
-	/// when `breaks`.
-	fn new(
-		content: &'s Content<'a>,
-		refs: &'s Refs<'a, 's>,
-		mapped: bool,
-		spaces: bool,
-		breaks: bool,
-	) -> Self {
+	/// A scanner over `content` parsing as `opts` say, recording hints when
+	/// `mapped`.
+	fn new(content: &'s Content<'a>, refs: &'s Refs<'a, 's>, mapped: bool, opts: Options) -> Self {
 		Self {
 			content,
 			s: content.as_str(),
@@ -411,8 +396,7 @@ impl<'s, 'a> Scanner<'s, 'a> {
 			pending: 0,
 			ticks: Ticks::default(),
 			last: Last::default(),
-			spaces,
-			breaks,
+			opts,
 		}
 	}
 
@@ -484,8 +468,8 @@ impl<'s, 'a> Scanner<'s, 'a> {
 	/// `breaks`).
 	fn newline(&mut self, pos: usize) -> usize {
 		let b = self.s.as_bytes();
-		let hard = self.breaks || (pos >= 2 && b[pos - 1] == b' ' && b[pos - 2] == b' ');
-		self.flush(pos, hard || !self.spaces);
+		let hard = self.opts.breaks || (pos >= 2 && b[pos - 1] == b' ' && b[pos - 2] == b' ');
+		self.flush(pos, hard || !self.opts.trailing_spaces);
 		if hard {
 			let mut spaces = pos;
 			while spaces > self.pending && matches!(b[spaces - 1], b' ' | b'\t') {
@@ -521,8 +505,12 @@ impl<'s, 'a> Scanner<'s, 'a> {
 		}
 	}
 
-	/// A math span at `pos`, emitted.
+	/// A math span at `pos`, emitted; `None` when there is none or the
+	/// options read no math.
 	fn math(&mut self, pos: usize) -> Option<usize> {
+		if !self.opts.math {
+			return None;
+		}
 		let far_closer = match self.s.as_bytes().get(pos..pos + 2) {
 			Some(b"\\(") => Some((&self.last.paren, "\\)")),
 			Some(b"\\[") => Some((&self.last.bracket, "\\]")),

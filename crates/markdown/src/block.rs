@@ -62,8 +62,7 @@ fn parse_filtered<'a>(
 	let lines = source_lines(src);
 	let mut machine = Machine::new(src, &lines, defs);
 	machine.window = window;
-	machine.spaces = opts.trailing_spaces;
-	machine.breaks = opts.breaks;
+	machine.opts = opts;
 	machine.run();
 	let mut m = Mapper { map, parent: BlockSpan::ROOT };
 	let mut mermaid = 0;
@@ -634,12 +633,8 @@ struct Machine<'s, 'a, 'd> {
 	eof_fence: Option<usize>,
 	/// Inline leaves outside this source interval are deferred.
 	window:    Option<std::ops::Range<usize>>,
-	/// Keep paragraph and heading lines' trailing spaces and tabs as text
-	/// ([`Options::trailing_spaces`]).
-	spaces:    bool,
-	/// Every line ending inside a paragraph is a hard break
-	/// ([`Options::breaks`]).
-	breaks:    bool,
+	/// How it parses: trailing spaces, line breaks, math.
+	opts:      Options,
 }
 
 /// A math opener whose closer a lookahead searches for.
@@ -751,9 +746,9 @@ fn is_rule(rest: &str) -> bool {
 
 /// Splits a table row into cells, each as the source pieces that remain
 /// once the backslashes of `\|` are dropped: outer pipes removed, cells
-/// trimmed. Pipes inside a math span (`$|x|$`, `\(\|v\|\)`) belong to the
-/// TeX and neither split nor unescape.
-fn row_cells(row: &str) -> Vec<Vec<&str>> {
+/// trimmed. When `opts` reads math, pipes inside a math span (`$|x|$`,
+/// `\(\|v\|\)`) belong to the TeX and neither split nor unescape.
+fn row_cells(row: &str, opts: Options) -> Vec<Vec<&str>> {
 	let t = row.trim_matches([' ', '\t']);
 	let t = t.strip_prefix('|').unwrap_or(t);
 	let b = t.as_bytes();
@@ -779,7 +774,12 @@ fn row_cells(row: &str) -> Vec<Vec<&str>> {
 				piece = i + 1;
 				i += 2;
 			},
-			b'$' | b'\\' if let Some(span) = math::span_at(&t[..end], i) => i = span.end,
+			b'$' | b'\\'
+				if opts.math
+					&& let Some(span) = math::span_at(&t[..end], i) =>
+			{
+				i = span.end;
+			},
 			b'\\' => i += 2,
 			b'|' => {
 				pieces.push(&t[piece..i]);
@@ -809,8 +809,8 @@ fn trim_pieces(mut pieces: Vec<&str>) -> Vec<&str> {
 
 /// Column alignments of a delimiter row, when `row` is one (every cell
 /// `:?-+:?`).
-fn delimiter_row(row: &str) -> Option<Vec<Align>> {
-	row_cells(row)
+fn delimiter_row(row: &str, opts: Options) -> Option<Vec<Align>> {
+	row_cells(row, opts)
 		.into_iter()
 		.map(|cell| {
 			let [cell] = cell.as_slice() else {
@@ -867,8 +867,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 			unclosed: Vec::new(),
 			eof_fence: None,
 			window: None,
-			spaces: false,
-			breaks: false,
+			opts: Options::default(),
 		}
 	}
 
@@ -959,7 +958,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 				container = self.add(container, Kind::Quote);
 				continue;
 			}
-			if !indented && let Some((level, text)) = atx_heading(rest, self.spaces) {
+			if !indented && let Some((level, text)) = atx_heading(rest, self.opts.trailing_spaces) {
 				let lines = vec![Line { pad: "", text, nl: "" }];
 				let heading = Kind::Heading { level, lines, underline: None };
 				container = self.add(container, heading);
@@ -1003,6 +1002,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 			}
 			if !indented
 				&& !interrupting
+				&& self.opts.math
 				&& let Some(fence) = math::Fence::open(&line.text[cur.offset..])
 				&& let Some(close) = self.math_close(container, fence)
 			{
@@ -1011,6 +1011,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 				break;
 			}
 			if !indented
+				&& self.opts.math
 				&& let Some(name) = math::env_begin(&line.text[cur.offset..])
 				&& let Some(end) = self.env_end(container - usize::from(para_like), name)
 			{
@@ -1303,8 +1304,8 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 		if !rest.contains('|') && !head.contains('|') {
 			return None;
 		}
-		let align = delimiter_row(rest)?;
-		if row_cells(head).len() != align.len() {
+		let align = delimiter_row(rest, self.opts)?;
+		if row_cells(head, self.opts).len() != align.len() {
 			return None;
 		}
 		let id = self.open[depth];
@@ -1539,7 +1540,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 	/// A paragraph's or heading's `lines` as inline content: the last one's
 	/// trailing spaces and tabs dropped unless kept.
 	fn content_lines(&self, lines: &[Line<'a>]) -> Vec<Line<'a>> {
-		if self.spaces {
+		if self.opts.trailing_spaces {
 			lines.to_vec()
 		} else {
 			trimmed(lines)
@@ -1558,10 +1559,10 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 		}
 		if m.on() {
 			let mut runs = TextRuns::default();
-			let nodes = inline::parse_mapped(content, &self.refs, self.spaces, self.breaks, &mut runs);
+			let nodes = inline::parse_mapped(content, &self.refs, self.opts, &mut runs);
 			(nodes, Some(runs))
 		} else {
-			(inline::parse(content, &self.refs, self.spaces, self.breaks), None)
+			(inline::parse(content, &self.refs, self.opts), None)
 		}
 	}
 
@@ -1725,7 +1726,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 		let src = self.src;
 		// With a map: each drawn cell's pieces and runs, in source order.
 		let mut cells: Vec<(Vec<&'a str>, TextRuns)> = Vec::new();
-		let head_cells: Vec<Vec<Inline<'a>>> = row_cells(head)
+		let head_cells: Vec<Vec<Inline<'a>>> = row_cells(head, self.opts)
 			.into_iter()
 			.map(|pieces| {
 				let (nodes, runs) = self.inlines(&Content::new(src, &pieces), m);
@@ -1738,7 +1739,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 		let body = rows
 			.iter()
 			.map(|row| {
-				let mut row_pieces = row_cells(row);
+				let mut row_pieces = row_cells(row, self.opts);
 				row_pieces.resize_with(head_cells.len(), Vec::new);
 				row_pieces
 					.into_iter()

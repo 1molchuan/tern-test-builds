@@ -77,7 +77,7 @@ pub use self::{
 const MAX_DEPTH: usize = 32;
 
 /// Parse options.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Options {
 	/// Drop the first `#` heading when it is the first block (the doc view
 	/// shows the title separately).
@@ -91,6 +91,21 @@ pub struct Options {
 	/// as omp draws Markdown in a terminal and GitHub draws comments
 	/// (CommonMark joins the lines with a space).
 	pub breaks:          bool,
+	/// Read math: `$…$` and `\(…\)` inline, `$$…$$`, `\[…\]` and
+	/// `\begin{env}` blocks (on by default). Off, the delimiters are text,
+	/// as in a model's thinking full of shell `$VAR`s.
+	pub math:            bool,
+}
+
+impl Default for Options {
+	fn default() -> Self {
+		Self {
+			skip_title:      false,
+			trailing_spaces: false,
+			breaks:          false,
+			math:            true,
+		}
+	}
 }
 
 /// A parsed markdown document, borrowing from its source.
