@@ -2,7 +2,9 @@
 //! `elicitation/create` (one field per property of the requested schema)
 //! and Cursor's `cursor/ask_question` (one choice block per question).
 //! Strings and numbers are typed, enums and booleans are radio rows,
-//! arrays of enums are checkboxes. Each field is checked against its
+//! arrays of enums are checkboxes. A click or tap on a row picks it (a
+//! checkbox flips), as Space does to the highlighted row, so the sheet
+//! answers without keys (a phone's). Each field is checked against its
 //! schema as it's answered, its problem shown under it; Submit is refused
 //! while any field has one. Submit accepts, Decline (Skip) declines, Esc
 //! cancels.
@@ -957,13 +959,15 @@ impl Overlay for Ask {
 				Step::Stay
 			},
 			Action::Select(item) => {
-				self.row(&item);
-				Step::Stay
-			},
-			Action::Activate(item) => {
 				if let Some((field, r)) = self.row(&item) {
 					field.activate(r);
 				}
+				Step::Stay
+			},
+			// The double click's two clicks picked the row already (a
+			// checkbox flipped and back, as anywhere else).
+			Action::Activate(item) => {
+				self.row(&item);
 				Step::Stay
 			},
 		}
@@ -1204,6 +1208,28 @@ mod tests {
 		let expected = cursor::AskOutcome::Answered(vec![
 			cursor::Answer { question_id: "q1".into(), option_ids: vec!["my".into()] },
 			cursor::Answer { question_id: "q2".into(), option_ids: vec!["a".into(), "b".into()] },
+		]);
+		assert_eq!(result, expected.to_result());
+	}
+
+	#[test]
+	fn clicks_answer_without_keys() {
+		let mut ask = cursor_ask();
+		let click = |ask: &mut Ask, row: &str| {
+			ask.action(Action::Select(format!("layer.ask.body.{row}")));
+		};
+		click(&mut ask, "f0.options.1");
+		click(&mut ask, "f1.options.0");
+		click(&mut ask, "f1.options.1");
+		click(&mut ask, "f1.options.0");
+		// A double click on a checkbox: two clicks, then `activate`.
+		click(&mut ask, "f1.options.1");
+		click(&mut ask, "f1.options.1");
+		ask.action(Action::Activate("layer.ask.body.f1.options.1".into()));
+		let result = respond(ask.action(Action::Act("submit".into())));
+		let expected = cursor::AskOutcome::Answered(vec![
+			cursor::Answer { question_id: "q1".into(), option_ids: vec!["my".into()] },
+			cursor::Answer { question_id: "q2".into(), option_ids: vec!["b".into()] },
 		]);
 		assert_eq!(result, expected.to_result());
 	}

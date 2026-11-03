@@ -25,6 +25,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- An agent's questions can be answered on iPhone and iPad: a tap on an answer picks it, as a click now does on desktop, instead of only highlighting it
 - A model's thoughts no longer show shell variables like $HOME as garbled math formulas
 - Link tooltips in agent chats say Ctrl-click instead of ⌘-click on Windows and Linux
 
