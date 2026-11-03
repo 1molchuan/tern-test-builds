@@ -45,7 +45,10 @@
 //! [`DISK`]); a dirty one reports [`DiskChange::Modified`] once per disk
 //! state; a removed file [`DiskChange::Deleted`]. A file that now holds
 //! binary content is not decoded: the hub lets go of the buffer and its
-//! windows read the file by range ([`DiskChange::Binary`]).
+//! windows read the file by range ([`DiskChange::Binary`]). A file with no
+//! buffer (a binary a window shows from disk or reads by range) is followed
+//! with [`Request::Watch`]: the watching window gets the file's stat, then
+//! a fresh one after every event on it, and reads it again itself.
 //!
 //! # Git
 //!
@@ -605,6 +608,15 @@ enum Msg {
 	},
 	/// Watched files changed.
 	Watch(Vec<PathBuf>),
+	/// A [`Request::Watch`]'s path was resolved.
+	Watching {
+		/// The connection.
+		conn: u64,
+		/// Its watch id.
+		id:   u64,
+		/// The canonical path (the absolute one of a missing file).
+		path: PathBuf,
+	},
 	/// Buffers' stored versions were read: each buffer and what was read.
 	Git(Vec<(u64, super::git::Read)>),
 	/// A hunk was staged into a buffer's file's index and its stored
@@ -969,6 +981,9 @@ struct State {
 	/// Repository files watched for buffers' stored versions, and how many
 	/// buffers watch each.
 	git_watch:    HashMap<PathBuf, usize>,
+	/// Files followed without a buffer ([`Request::Watch`]) by connection
+	/// and watch id.
+	watched:      HashMap<(u64, u64), PathBuf>,
 }
 
 impl State {
@@ -993,6 +1008,7 @@ impl State {
 			next_replica: 1,
 			reconciled: false,
 			git_watch: HashMap::new(),
+			watched: HashMap::new(),
 		}
 	}
 
@@ -1127,6 +1143,11 @@ impl State {
 					}
 					git |= self.git_watch.contains_key(path);
 				}
+				for (&(conn, id), path) in &self.watched {
+					if paths.contains(path) {
+						self.tell_stat(conn, id, path);
+					}
+				}
 				if git {
 					let stale: Vec<u64> = self
 						.files
@@ -1149,6 +1170,17 @@ impl State {
 					self.read_git([handle]);
 				}
 			},
+			Msg::Watching { conn, id, path } => {
+				// Unwatched (or its connection gone) while it resolved.
+				let Some(watched) = self.watched.get_mut(&(conn, id)) else {
+					return;
+				};
+				watched.clone_from(&path);
+				if let Some(watch) = &self.watch {
+					watch.add(&path);
+				}
+				self.tell_stat(conn, id, &path);
+			},
 			Msg::Checked { handle, version, check } => self.checked(handle, version, check),
 			Msg::Journaled { handle, path, version } => self.journaled(handle, &path, version),
 			Msg::Stop => {},
@@ -1158,6 +1190,14 @@ impl State {
 	/// Connection `conn` left: its replicas wait for it.
 	fn leave(&mut self, conn: u64) {
 		self.conns.remove(&conn);
+		let gone: Vec<PathBuf> = self
+			.watched
+			.extract_if(|&(c, _), _| c == conn)
+			.map(|(_, path)| path)
+			.collect();
+		for path in gone {
+			self.unwatch(&path);
+		}
 		let now = Instant::now();
 		for entry in self.files.values_mut() {
 			for replica in &mut entry.replicas {
@@ -1172,6 +1212,30 @@ impl State {
 				entry.idle_since = Some(now);
 			}
 		}
+	}
+
+	/// Stops the OS watch on `path` unless a buffer, a repository read or a
+	/// window's [`Request::Watch`] still follows it.
+	fn unwatch(&self, path: &Path) {
+		let needed = self.paths.contains_key(path)
+			|| self.git_watch.contains_key(path)
+			|| self.watched.values().any(|p| p == path);
+		if !needed && let Some(watch) = &self.watch {
+			watch.remove(path);
+		}
+	}
+
+	/// Tells connection `conn` what `path`, the file its watch `id`
+	/// follows, is now ([`Reply::Stat`], from a worker).
+	fn tell_stat(&self, conn: u64, id: u64, path: &Path) {
+		let Some(sink) = self.conns.get(&conn).map(|c| c.sink.clone()) else {
+			return;
+		};
+		let path = path.to_owned();
+		self.pool.run(move || {
+			let stat = disk::stat(&path).map(|s| s.wire()).map_err(Error::from);
+			sink.send(Reply::Stat { id, path: path.to_string_lossy().into_owned(), stat });
+		});
 	}
 
 	/// Sends `reply` to connection `conn`.
@@ -1324,6 +1388,23 @@ impl State {
 					let read = super::git::read(&[(path, text)]).pop().unwrap_or_default();
 					let _ = tx.send(Msg::Staged { handle, read, conn, result });
 				});
+			},
+			Request::Watch { id, path } => {
+				// Taken at once, so an Unwatch overtaking the resolve finds
+				// it; the OS watch starts once the path is canonical.
+				let full = expand_home(&path);
+				self.watched.insert((conn, id), full.clone());
+				let tx = self.tx.clone();
+				self.pool.run(move || {
+					// A missing file is watched for its creation.
+					let path = dunce::canonicalize(&full).unwrap_or(full);
+					let _ = tx.send(Msg::Watching { conn, id, path });
+				});
+			},
+			Request::Unwatch { id } => {
+				if let Some(path) = self.watched.remove(&(conn, id)) {
+					self.unwatch(&path);
+				}
 			},
 			Request::DeleteNote { path } => {
 				// A viewer may not delete what it cannot change.
@@ -1598,9 +1679,7 @@ impl State {
 				*n -= 1;
 				if *n == 0 {
 					self.git_watch.remove(path);
-					if let Some(watch) = &self.watch {
-						watch.remove(path);
-					}
+					self.unwatch(path);
 				}
 			}
 		}
@@ -1890,11 +1969,11 @@ impl State {
 						entry.journaled = None;
 						entry.journal_at = Some(Instant::now());
 					}
+					self.paths.remove(&from);
+					self.unwatch(&from);
 					if let Some(watch) = &self.watch {
-						watch.remove(&from);
 						watch.add(&to);
 					}
-					self.paths.remove(&from);
 					// Another buffer of the new path follows the disk as its
 					// watch tells it.
 					self.paths.insert(to, handle);
@@ -2191,9 +2270,7 @@ impl State {
 			if self.paths.get(&entry.path) == Some(&handle) {
 				self.paths.remove(&entry.path);
 			}
-			if let Some(watch) = &self.watch {
-				watch.remove(&entry.path);
-			}
+			self.unwatch(&entry.path);
 			self.watch_git(&[], &entry.git_files);
 		}
 	}

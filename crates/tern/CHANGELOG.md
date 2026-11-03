@@ -19,6 +19,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- PDFs, images and other binary files no longer keep showing the old file after a build or another app rewrites it: they reload in place with the "Updated from disk" chip, as text files do
 - Arrow keys in a rendered Markdown file no longer leave it with unsaved changes (past a code block at its start or end, or inline code at a line's end), which made outside edits raise a conflict instead of reloading
 
 ## 0.9.10

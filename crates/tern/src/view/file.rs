@@ -19,7 +19,8 @@
 //! (each view keeps its own carets and scroll), and the hub keeps every
 //! window's copy in step. Text files load as text chunks (the view paints
 //! the first screen before the load ends); binaries and images load as
-//! bytes.
+//! bytes (or show from disk) and follow their file there as a clean text
+//! does ([`watched`]).
 //!
 //! Other blocks (notebooks, boards, databases) read and write their files
 //! through the same documents, with a [`DocHandle`] per block and file
@@ -32,7 +33,10 @@ use std::{
 	cell::RefCell,
 	path::{Path, PathBuf},
 	rc::Rc,
-	sync::Arc,
+	sync::{
+		Arc,
+		atomic::{AtomicU64, Ordering},
+	},
 };
 
 use stencil_code::{CodeHost, DocMut, Document, FileMeta, Kind, MenuContext, Mode, OpenTarget};
@@ -62,6 +66,10 @@ use crate::{
 const SAVING_MS: f64 = 150.0;
 /// How long the "Updated from disk" chip stays (ms).
 const UPDATED_MS: f64 = 2_000.0;
+/// How long a binary's file must rest after a change before its blocks
+/// read it again (ms): a build writing a PDF for seconds reloads it once,
+/// written.
+const SETTLE_MS: f64 = 400.0;
 
 /// The window's open files and its link to their hubs.
 #[derive(Default)]
@@ -353,11 +361,16 @@ impl LocalCopy {
 		&self.0
 	}
 
-	/// Creates owner `key`'s empty file `name`.
+	/// Creates owner `key`'s empty file `name`, in a folder of its own: a
+	/// fresh copy of a file that changed has another address than the copy
+	/// it replaces (which goes when dropped).
 	fn open(key: u64, name: &std::ffi::OsStr) -> std::io::Result<(std::fs::File, Self)> {
+		/// Tells one owner's copies apart.
+		static NEXT: AtomicU64 = AtomicU64::new(0);
+		let n = NEXT.fetch_add(1, Ordering::Relaxed);
 		let dir = std::env::temp_dir()
 			.join(format!("tern-files-{}", std::process::id()))
-			.join(key.to_string());
+			.join(format!("{key}-{n}"));
 		std::fs::create_dir_all(&dir)?;
 		let path = dir.join(name);
 		Ok((std::fs::File::create(&path)?, Self(path)))
@@ -501,6 +514,8 @@ struct Doc {
 	/// Who asked each save in flight, oldest first: a block (`None`), or
 	/// a handle and whether the file was missing then.
 	savers:      std::collections::VecDeque<Option<(DocHandle, bool)>>,
+	/// A binary's file on disk as its watch last told ([`watched`]).
+	seen:        Option<Result<wire::Stat, wire::Error>>,
 }
 
 impl Doc {
@@ -538,6 +553,7 @@ impl Doc {
 			disk_seq: 0,
 			error: None,
 			savers: std::collections::VecDeque::new(),
+			seen: None,
 		}
 	}
 }
@@ -1386,6 +1402,10 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			}
 			true
 		},
+		FileEvent::Watched { doc, stat } => {
+			watched(app, doc, stat);
+			false
+		},
 		FileEvent::Stat { ticket, stat, .. } => {
 			if let Some(at) = app.files.stats.iter().position(|(t, _)| *t == ticket) {
 				let (_, reply) = app.files.stats.swap_remove(at);
@@ -1647,6 +1667,16 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				return false;
 			};
 			d.error = Some(error.clone());
+			// A binary its blocks show (from disk, read whole, paged) follows
+			// its file there as a text does ([`watched`]).
+			let shown = match error {
+				wire::Error::Binary(_) => true,
+				wire::Error::TooLarge(_) => crate::session::hosts::on_this_machine(d.file.host),
+				_ => false,
+			};
+			if shown && d.id == ticket {
+				app.files.client.watch(d.id, &d.file);
+			}
 			match error {
 				wire::Error::Binary(size) if d.kind == Kind::External => {
 					// The platform's reader or player shows it from disk:
@@ -1762,6 +1792,87 @@ fn ticket_owner(docs: &[Doc], file: &FileRef) -> u64 {
 		.iter()
 		.find(|d| &d.file == file)
 		.map_or_default(|d| d.id)
+}
+
+/// The hub's watch told what binary document `doc`'s file is now
+/// ([`client::Files::watch`]): its first word is what the blocks show; a
+/// change from there is read again once the file rests ([`SETTLE_MS`]),
+/// in place, the way a clean text follows the disk.
+fn watched(app: &mut Tern, doc: u64, stat: Result<wire::Stat, wire::Error>) {
+	let Some(d) = app.files.doc_mut(doc) else {
+		return;
+	};
+	if d.seen.as_ref() == Some(&stat) {
+		return;
+	}
+	let first = d.seen.is_none();
+	d.seen = Some(stat.clone());
+	if let Ok(s) = &stat {
+		d.mtime = Some(s.mtime);
+	}
+	if !first {
+		app.ui
+			.after(SETTLE_MS, move |app: &mut Tern| reread(app, doc, &stat));
+	}
+}
+
+/// Binary document `doc`'s file rested at `stat` after a change: every
+/// block showing it shows the file as it is now, keeping its mode and
+/// place, with the "Updated from disk" chip; a file gone shows the deleted
+/// bar until it is back. A later change has a timer of its own.
+fn reread(app: &mut Tern, doc: u64, stat: &Result<wire::Stat, wire::Error>) {
+	let now = app.ui.now;
+	let Some(d) = app
+		.files
+		.doc_mut(doc)
+		.filter(|d| d.seen.as_ref() == Some(stat))
+	else {
+		return;
+	};
+	let stat = match stat {
+		Ok(stat) => stat,
+		Err(wire::Error::NotFound) => {
+			d.bar = Bar::Deleted { dirty: false };
+			app.render();
+			return;
+		},
+		Err(error) => {
+			tracing::debug!(id = doc, path = %d.file.path.display(), error = %error,
+				"cannot follow binary file");
+			return;
+		},
+	};
+	tracing::debug!(id = doc, path = %d.file.path.display(), "binary file changed on disk");
+	d.bar = Bar::None;
+	d.size = stat.size;
+	d.updated = Some(now);
+	let file = d.file.clone();
+	let local = crate::session::hosts::on_this_machine(file.host);
+	if d.pages.is_some() {
+		match open_pages(&file) {
+			Ok((pages, _)) => d.pages = Some(pages),
+			Err(error) => {
+				tracing::warn!(path = %file.path.display(), error = %error, "cannot open file pages");
+			},
+		}
+	}
+	let (bytes, copy, external) = (d.bytes.is_some(), d.local.is_some(), d.kind == Kind::External);
+	if bytes {
+		fetch_whole(app, &file, stat.size);
+	}
+	if copy {
+		// A fresh copy at a new address: the reader loads it there.
+		copy_external(app, doc, &file);
+	} else if external && local {
+		// The reader shows the file itself: it loads it again.
+		let Tern { ui, stage, files, .. } = app;
+		for shown in files.blocks.iter().filter(|s| s.doc == doc) {
+			if let Some(page) = stage.file_mut(shown.id).and_then(FileView::external_mut) {
+				page.reload(ui);
+			}
+		}
+	}
+	app.render();
 }
 
 /// What the error card says for a hub error.

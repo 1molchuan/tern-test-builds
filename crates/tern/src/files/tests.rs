@@ -387,6 +387,77 @@ fn a_clean_buffer_whose_file_turns_binary_is_let_go_not_decoded() {
 	);
 }
 
+#[test]
+fn a_watched_binary_hears_every_rewrite_until_it_closes() {
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("out.pdf");
+	let pdf = |pages: usize| {
+		let mut bytes = b"%PDF-1.4\n\0\x01\x02\n".to_vec();
+		bytes.extend(b"1 0 obj <</Type/Page>> endobj\n".repeat(pages));
+		bytes.extend(b"%%EOF\n");
+		bytes
+	};
+	std::fs::write(&path, pdf(1)).unwrap();
+	let file = FileRef::local(&path);
+	let hub = hub();
+	// Two windows show it; each follows it on disk.
+	let mut windows: Vec<(Files, u64, Vec<FileEvent>)> = (0..2)
+		.map(|_| {
+			let mut files = Files::new();
+			files.in_process(LOCAL, &hub);
+			let doc = files.open(&file, false);
+			let mut heard = Vec::new();
+			wait(
+				&mut files,
+				&mut heard,
+				|e| matches!(e, FileEvent::Failed { ticket, error: Error::Binary(_) } if *ticket == doc),
+			);
+			files.watch(doc, &file);
+			(files, doc, Vec::new())
+		})
+		.collect();
+	let told = |doc: u64, size: Option<usize>| {
+		move |e: &FileEvent| match e {
+			FileEvent::Watched { doc: d, stat } if *d == doc => {
+				stat.as_ref().ok().map(|s| s.size) == size.map(|n| n as u64)
+			},
+			_ => false,
+		}
+	};
+	for (files, doc, heard) in &mut windows {
+		wait(files, heard, told(*doc, Some(pdf(1).len())));
+	}
+
+	// A build writes it again; then cleans it away and writes it anew.
+	std::fs::write(&path, pdf(3)).unwrap();
+	for (files, doc, heard) in &mut windows {
+		wait(files, heard, told(*doc, Some(pdf(3).len())));
+	}
+	std::fs::remove_file(&path).unwrap();
+	for (files, doc, heard) in &mut windows {
+		let doc = *doc;
+		wait(
+			files,
+			heard,
+			|e| matches!(e, FileEvent::Watched { doc: d, stat: Err(Error::NotFound) } if *d == doc),
+		);
+	}
+	std::fs::write(&path, pdf(2)).unwrap();
+	for (files, doc, heard) in &mut windows {
+		wait(files, heard, told(*doc, Some(pdf(2).len())));
+	}
+
+	// The first window closes it: the second still hears, the first no more.
+	let (first, rest) = windows.split_first_mut().unwrap();
+	first.0.close(first.1);
+	std::fs::write(&path, pdf(5)).unwrap();
+	let (files, doc, heard) = &mut rest[0];
+	wait(files, heard, told(*doc, Some(pdf(5).len())));
+	thread::sleep(Duration::from_millis(100));
+	let after: Vec<FileEvent> = first.0.poll().collect();
+	assert!(after.is_empty(), "{after:?}");
+}
+
 /// Polls `files` into `heard` until an event `done` accepts arrives.
 fn wait(files: &mut Files, heard: &mut Vec<FileEvent>, done: impl Fn(&FileEvent) -> bool) {
 	let start = Instant::now();

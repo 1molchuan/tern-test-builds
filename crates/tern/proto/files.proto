@@ -193,6 +193,18 @@ message Request {
     // The unified-diff hunk against the index (`@@ … @@` and its lines).
     string hunk = 2;
   }
+  // Follow a file on disk that has no buffer (a binary shown from disk or
+  // read by range): `Reply.Stat` now and after every change, until
+  // `Unwatch`.
+  message Watch {
+    uint64 id = 1;
+    string path = 2;
+  }
+  // Stop following the file `Watch` `id` named.
+  message Unwatch {
+    uint64 id = 1;
+  }
+
 
   oneof kind {
     Open open = 1;
@@ -206,6 +218,8 @@ message Request {
     Stat stat = 9;
     DeleteNote delete_note = 10;
     Stage stage = 11;
+    Watch watch = 12;
+    Unwatch unwatch = 13;
   }
 }
 

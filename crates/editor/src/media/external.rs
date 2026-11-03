@@ -24,7 +24,7 @@
 use std::path::Path;
 
 use stencil_ui::{NodeId, Ui, ui};
-use stencil_webview::{WebDocument as _, WebEvent};
+use stencil_webview::{WebDocument as _, WebEvent, WebNav};
 
 use crate::{EditorHost, MediaMut};
 
@@ -114,6 +114,14 @@ impl ExternalView {
 		} else {
 			ui.unembed_web(self.page);
 			self.set_unavailable(Some(reason.to_owned()));
+		}
+	}
+
+	/// Loads the file again (it changed on disk): the engine keeps the
+	/// reader's place where it can. Nothing without a page showing.
+	pub fn reload<A: 'static>(&self, ui: &mut Ui<A>) {
+		if ui.web_slot(self.page).is_some() {
+			ui.web_nav(self.page, WebNav::Reload);
 		}
 	}
 

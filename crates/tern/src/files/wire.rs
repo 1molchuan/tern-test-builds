@@ -23,7 +23,9 @@
 //!   once); daemon frames carry the text. A file the hub already holds (another
 //!   block, another window) comes from its buffer, with its unsaved edits. A
 //!   binary file is refused with [`Error::Binary`]: it is read by range with
-//!   [`Request::Bytes`] → [`Reply::Bytes`], and no buffer is kept.
+//!   [`Request::Bytes`] → [`Reply::Bytes`], and no buffer is kept;
+//!   [`Request::Watch`] follows it on disk instead ([`Reply::Stat`] now and
+//!   after every change the watcher sees), until [`Request::Unwatch`].
 //! - [`Request::Edit`] carries a window's change against the hub version it
 //!   last saw (`base`) with its sequence number; the hub transforms it over the
 //!   changes sequenced since, applies it and relays it to every window holding
@@ -337,6 +339,20 @@ pub enum Request {
 		/// The hunk.
 		hunk:   String,
 	},
+	/// Follow `path` on disk without a buffer (a binary the window shows
+	/// from disk or read by range): [`Reply::Stat`] `id` now and after every
+	/// change the watcher sees, until [`Request::Unwatch`] `id`.
+	Watch {
+		/// The window's id for the answers.
+		id:   u64,
+		/// The file.
+		path: String,
+	},
+	/// Stop following the file [`Request::Watch`] `id` named.
+	Unwatch {
+		/// The watch.
+		id: u64,
+	},
 }
 
 /// What a file hub tells a window.
@@ -431,7 +447,8 @@ pub enum Reply {
 		/// What happened.
 		kind:    DiskChange,
 	},
-	/// What [`Request::Stat`] `id` asked.
+	/// What [`Request::Stat`] `id` asked, or what the file
+	/// [`Request::Watch`] `id` follows is now.
 	Stat {
 		/// The request.
 		id:   u64,
@@ -524,6 +541,8 @@ impl From<&Request> for pb::Request {
 			Request::Stage { handle, hunk } => {
 				Kind::Stage(w::Stage { handle: *handle, hunk: hunk.clone() })
 			},
+			Request::Watch { id, path } => Kind::Watch(w::Watch { id: *id, path: path.clone() }),
+			Request::Unwatch { id } => Kind::Unwatch(w::Unwatch { id: *id }),
 		};
 		Self { kind: Some(kind) }
 	}
@@ -566,6 +585,8 @@ impl TryFrom<pb::Request> for Request {
 			Kind::Stat(m) => Self::Stat { id: m.id, path: m.path },
 			Kind::DeleteNote(m) => Self::DeleteNote { path: m.path },
 			Kind::Stage(m) => Self::Stage { handle: m.handle, hunk: m.hunk },
+			Kind::Watch(m) => Self::Watch { id: m.id, path: m.path },
+			Kind::Unwatch(m) => Self::Unwatch { id: m.id },
 		})
 	}
 }
@@ -1038,6 +1059,8 @@ mod tests {
 			Request::Stat { id: 18, path: String::from("/d") },
 			Request::DeleteNote { path: String::from("note:0123abcd") },
 			Request::Stage { handle: 19, hunk: String::from("@@ -1,1 +1,1 @@\n-a\n+b\n") },
+			Request::Watch { id: 20, path: String::from("/f.pdf") },
+			Request::Unwatch { id: 20 },
 		];
 		for request in requests {
 			let framed = DaemonRequest::File(request);

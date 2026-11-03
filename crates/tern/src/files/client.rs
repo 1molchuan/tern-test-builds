@@ -23,6 +23,10 @@
 //!
 //! Save, revert and reopen wait until the window's own changes are
 //! acknowledged, so the hub writes (or drops) exactly what the window has.
+//!
+//! A binary document has no buffer at the hub: [`Files::watch`] follows its
+//! file on disk instead ([`FileEvent::Watched`]), across dropped links, until
+//! the document closes.
 
 use std::{collections::HashMap, ops::Range, path::PathBuf, sync::Arc};
 
@@ -141,6 +145,15 @@ pub enum FileEvent {
 		path:   String,
 		/// Its metadata.
 		stat:   Result<WireStat, Error>,
+	},
+	/// What the file of `doc`, a document [`Files::watch`] follows, is on
+	/// disk now: when the watch starts (again, after a dropped link) and
+	/// after every change the hub's watcher sees.
+	Watched {
+		/// The document.
+		doc:  u64,
+		/// Its file's metadata.
+		stat: Result<WireStat, Error>,
 	},
 	/// `doc` changed: apply `changes` to the replica and map carets through
 	/// them (they are already transformed over the window's pending
@@ -288,6 +301,9 @@ enum Ticket {
 	Bytes(HostId),
 	/// A stat of a path on a host.
 	Stat(HostId),
+	/// A binary document's file followed on a host ([`Files::watch`]), by
+	/// the path the hub is asked.
+	Watch(HostId, String),
 }
 
 impl Ticket {
@@ -296,7 +312,7 @@ impl Ticket {
 	const fn read_on(&self) -> Option<HostId> {
 		match self {
 			Self::Bytes(host) | Self::Stat(host) => Some(*host),
-			Self::Open | Self::Resume(_) => None,
+			Self::Open | Self::Resume(_) | Self::Watch(..) => None,
 		}
 	}
 }
@@ -537,6 +553,22 @@ impl Files {
 		ticket
 	}
 
+	/// Follows binary document `doc`'s `file` on disk (the hub refused it as
+	/// text, [`Error::Binary`], and keeps no buffer for it):
+	/// [`FileEvent::Watched`] now and after every change, until `doc`
+	/// closes ([`Self::close`]).
+	pub fn watch(&mut self, doc: u64, file: &FileRef) {
+		if self.tickets.contains_key(&doc) {
+			return;
+		}
+		let path = path_string(&file.path);
+		// Without a link now, its next one sends it ([`Self::resume`]).
+		if let Some(link) = self.links.get(&file.host) {
+			link.send(Request::Watch { id: doc, path: path.clone() });
+		}
+		self.tickets.insert(doc, Ticket::Watch(file.host, path));
+	}
+
 	/// Sends `request` (answered by `ticket`) to `host`'s hub, or fails
 	/// the ticket when the host has no link, or when it is a read and the
 	/// link is down (a read is not sent again when it is back).
@@ -608,6 +640,13 @@ impl Files {
 	/// The window no longer shows `doc`: the last window closing a file
 	/// drops its buffer, saved or not (ask before closing a dirty one).
 	pub fn close(&mut self, doc: u64) {
+		if let Some(Ticket::Watch(host, _)) = self.tickets.get(&doc) {
+			if let Some(link) = self.links.get(host) {
+				link.send(Request::Unwatch { id: doc });
+			}
+			self.tickets.remove(&doc);
+			return;
+		}
 		let Some(d) = self.docs.get(&doc) else {
 			return;
 		};
@@ -732,6 +771,13 @@ impl Files {
 				}
 				!here
 			});
+			for (&id, ticket) in &self.tickets {
+				if let Ticket::Watch(h, path) = ticket
+					&& *h == host
+				{
+					link.send(Request::Watch { id, path: path.clone() });
+				}
+			}
 		}
 		let docs: Vec<u64> = self
 			.docs
@@ -896,10 +942,13 @@ impl Files {
 					.events
 					.push(FileEvent::Bytes { ticket: id, offset, bytes, size, last });
 			},
-			Reply::Stat { id, path, stat } => {
-				if matches!(self.tickets.remove(&id), Some(Ticket::Stat(_))) {
+			Reply::Stat { id, path, stat } => match self.tickets.get(&id) {
+				Some(Ticket::Stat(_)) => {
+					self.tickets.remove(&id);
 					self.events.push(FileEvent::Stat { ticket: id, path, stat });
-				}
+				},
+				Some(Ticket::Watch(..)) => self.events.push(FileEvent::Watched { doc: id, stat }),
+				_ => {},
 			},
 			Reply::Edited { handle, version, origin, seq, changes } => {
 				let Some(doc) = self.doc_of(host, handle) else {
