@@ -605,23 +605,13 @@ pub fn splits_frame_data(gpu: &Gpu, info: &wgpu::AdapterInfo) -> bool {
 }
 
 /// Whether canvases write their per-frame arrays straight into the buffers
-/// their passes read: on a GPU sharing the CPU's memory that offers mapped
-/// storage buffers (Apple silicon), where a buffer the CPU writes reads as
-/// fast as one it copies into. Metal keeps a pool of memory for transfer
-/// work in every process that copies on the GPU each frame (about 150 MB
-/// on Apple silicon), which a frame without copies spares.
-/// [`GpuOptions::direct_frame_data`](crate::GpuOptions::direct_frame_data)
-/// copies anyway (`false`) or writes wherever the device can map storage
-/// buffers (`true`).
+/// their passes read: on a device with mappable storage buffers, which
+/// [`Gpu`] asks for only where that pays off
+/// ([`direct_frame_data`](crate::direct_frame_data)).
 fn writes_frame_data(gpu: &Gpu) -> bool {
-	let mappable = gpu
-		.device
+	gpu.device
 		.features()
-		.contains(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS);
-	mappable
-		&& gpu
-			.direct_frame_data
-			.unwrap_or_else(|| gpu.unified_memory())
+		.contains(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS)
 }
 
 /// The split layout `forced`, else on `VMware`'s adapter (`vendor`) only.

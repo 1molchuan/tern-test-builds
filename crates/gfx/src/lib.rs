@@ -297,8 +297,6 @@ pub struct Gpu {
 	uncaptured: std::sync::Arc<scope::Uncaptured>,
 	/// [`GpuOptions::split_frame_data`], for its renderers.
 	pub(crate) split_frame_data: Option<bool>,
-	/// [`GpuOptions::direct_frame_data`], for its renderers.
-	pub(crate) direct_frame_data: Option<bool>,
 }
 
 /// The adapter a [`Gpu`] renders on, as diagnostics and settings pages
@@ -945,6 +943,25 @@ pub fn is_software(device_type: wgpu::DeviceType, name: &str) -> bool {
 	NAMES.iter().any(|software| name.contains(software))
 }
 
+/// Whether canvases on an adapter write their per-frame arrays straight into
+/// the buffers their passes read, which takes a device with mappable storage
+/// buffers (`MAPPABLE_PRIMARY_BUFFERS`): as `forced`
+/// ([`GpuOptions::direct_frame_data`]), else on Metal on Apple silicon, whose
+/// GPU shares the CPU's memory, so a buffer the CPU writes reads as fast as
+/// one it copies into. Metal keeps a pool of memory for transfer work in every
+/// process that copies on the GPU each frame (about 150 MB on Apple silicon),
+/// which a frame without copies spares. A discrete GPU would read those
+/// buffers across the bus every draw, and wgpu warns against mapping them
+/// there.
+fn direct_frame_data(info: &wgpu::AdapterInfo, forced: Option<bool>) -> bool {
+	// Metal calls a GPU integrated exactly when it has unified memory.
+	forced.unwrap_or(
+		cfg!(target_os = "macos")
+			&& info.backend == wgpu::Backend::Metal
+			&& info.device_type == wgpu::DeviceType::IntegratedGpu,
+	)
+}
+
 impl Gpu {
 	/// [`Self::open_with_options`] with the default options
 	/// ([`GpuChoice::Auto`], avoiding nothing). The only constructor on
@@ -1054,7 +1071,7 @@ impl Gpu {
 		descriptor: wgpu::InstanceDescriptor,
 		options: GpuOptions,
 	) -> Result<Self, Error> {
-		let GpuOptions { choice, split_frame_data, direct_frame_data } = options;
+		let GpuOptions { choice, split_frame_data, direct_frame_data: direct } = options;
 		// FXC ships with Windows. wgpu's default (`Auto`) loads a bare
 		// `dxcompiler.dll` through the DLL search path, which includes `PATH`,
 		// so another app's copy (Obsidian's crashes with 0xc000001d) ends up
@@ -1085,17 +1102,22 @@ impl Gpu {
 		let mut candidate = first;
 		let (device, queue) = loop {
 			let adapter = &candidate.adapter;
+			let mappable = if direct_frame_data(&adapter.get_info(), direct) {
+				wgpu::Features::MAPPABLE_PRIMARY_BUFFERS
+			} else {
+				wgpu::Features::empty()
+			};
 			let opened = adapter
 				.request_device(&wgpu::DeviceDescriptor {
 					label: Some("stencil-gfx"),
 					// Timestamp queries back the opt-in GPU frame timer; the
 					// adapter's own format features allow MSAA counts beyond 4.
 					// Mappable storage buffers let canvases write per-frame data
-					// in place on unified memory (`renderer::writes_frame_data`).
+					// in place, asked for only where that pays off.
 					required_features: adapter.features()
 						& (wgpu::Features::TIMESTAMP_QUERY
 							| wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
-							| wgpu::Features::MAPPABLE_PRIMARY_BUFFERS),
+							| mappable),
 					required_limits: adapter.limits(),
 					// A UI renderer's working set is small; `Performance` sizes
 					// 128-256 MB blocks for games (Vulkan/DX12 read it, Metal
@@ -1186,17 +1208,7 @@ impl Gpu {
 		device.on_uncaptured_error(std::sync::Arc::new(move |error: wgpu::Error| {
 			handler.log(error);
 		}));
-		Ok(Self {
-			instance,
-			adapter,
-			device,
-			queue,
-			info,
-			lost,
-			uncaptured,
-			split_frame_data,
-			direct_frame_data,
-		})
+		Ok(Self { instance, adapter, device, queue, info, lost, uncaptured, split_frame_data })
 	}
 
 	/// Whether the device was lost: its driver removed or reset it (a hang
@@ -1290,26 +1302,6 @@ impl Gpu {
 		None
 	}
 
-	/// Whether the GPU reads the CPU's memory as its own (Metal's
-	/// `hasUnifiedMemory`: Apple silicon), so buffers the CPU writes cost
-	/// the GPU nothing extra to read.
-	#[cfg(target_os = "macos")]
-	#[must_use]
-	pub fn unified_memory(&self) -> bool {
-		use objc2_metal::MTLDevice as _;
-		// SAFETY: the Metal device is only read, and the guard drops before
-		// returning.
-		unsafe { self.device.as_hal::<wgpu::hal::api::Metal>() }
-			.is_some_and(|hal| hal.raw_device().hasUnifiedMemory())
-	}
-
-	/// Whether the GPU shares the CPU's memory: only Metal says.
-	#[cfg(not(target_os = "macos"))]
-	#[must_use]
-	pub const fn unified_memory(&self) -> bool {
-		false
-	}
-
 	/// Blocks until the GPU has finished all submitted work (and runs its
 	/// completion callbacks). Native only: the browser cannot block on the
 	/// GPU.
@@ -1324,12 +1316,12 @@ impl Gpu {
 #[cfg(test)]
 mod tests {
 	use wgpu::{
-		Backend::{Dx12, Gl, Vulkan},
+		Backend::{Dx12, Gl, Metal, Vulkan},
 		Backends,
 		DeviceType::{Cpu, DiscreteGpu, IntegratedGpu, Other},
 	};
 
-	use super::{INTEL, Policy, Reason, is_nvk_kepler, is_software, rank};
+	use super::{INTEL, Policy, Reason, direct_frame_data, is_nvk_kepler, is_software, rank};
 
 	/// Linux's defaults with no `WGPU_BACKEND`, asking for high performance.
 	const LINUX: Policy = Policy { forced: None, low_power: false, linux: true };
@@ -1480,5 +1472,21 @@ mod tests {
 		assert!(!is_software(IntegratedGpu, "Apple M3 Max"));
 		assert!(!is_software(DiscreteGpu, "NVIDIA GeForce RTX 4090"));
 		assert!(!is_software(Other, "Mesa Intel(R) UHD Graphics 620 (KBL GT2)"));
+	}
+
+	#[test]
+	fn only_unified_memory_maps_frame_data_unless_forced() {
+		let apple = adapter(Metal, IntegratedGpu, 0, "Apple M3 Max");
+		let radeon = adapter(Metal, DiscreteGpu, 0x1002, "AMD Radeon Pro 5500M");
+		let rtx = adapter(Vulkan, DiscreteGpu, 0x10de, "NVIDIA GeForce RTX 4090");
+		let [iris, _] = iris();
+		assert_eq!(direct_frame_data(&apple, None), cfg!(target_os = "macos"));
+		// wgpu warns against mappable storage buffers on a discrete GPU.
+		assert!(!direct_frame_data(&radeon, None));
+		assert!(!direct_frame_data(&rtx, None));
+		assert!(!direct_frame_data(&iris, None));
+		// A forced choice wins either way.
+		assert!(direct_frame_data(&rtx, Some(true)));
+		assert!(!direct_frame_data(&apple, Some(false)));
 	}
 }
