@@ -193,7 +193,7 @@ A token Tern does not know (`s = "myTone"`) gets no class and no color. There ar
 ### Links
 
 A span with `href` draws as `span.sf-link[data-href]` (link color, pointer cursor, underline on hover) with the
-tooltip `<href>  ⌘-click to open`. ⌘-click opens it. With Tern's "Open links with" setting on plain click, a
+tooltip `<href>  ⌘-click to open` (`Ctrl-click` on Windows and Linux). ⌘-click (Ctrl-click) opens it. With Tern's "Open links with" setting on plain click, a
 plain click opens it too, unless ⇧ is held or the click ended a text selection.
 
 | `href` | Opens |

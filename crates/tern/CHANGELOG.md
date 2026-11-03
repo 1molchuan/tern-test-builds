@@ -26,6 +26,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - A model's thoughts no longer show shell variables like $HOME as garbled math formulas
+- Link tooltips in agent chats say Ctrl-click instead of ⌘-click on Windows and Linux
 
 ## 0.9.10
 

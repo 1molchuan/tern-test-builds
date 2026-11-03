@@ -401,7 +401,7 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		// The tool's `href` (on its element: ⌘-click anywhere opens it) is
 		// shown as the target's link.
 		if let Some(href) = p.str("href") {
-			ui.set_attr(t, "title", format!("{href}  ⌘-click to open"));
+			ui.set_attr(t, "title", text::link_title(href));
 		}
 	}
 	for meta in p.arr("meta") {

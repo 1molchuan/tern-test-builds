@@ -13,9 +13,10 @@
 //! Span DOM: a span with no style is a bare text node; a styled one is
 //! `span.sf-t-<token>…` (omp theme tokens mapped by [`crate::tokens`],
 //! colored by the host theme's variable for the token when it sets one);
-//! `href` spans are `span.sf-link` that open on ⌘-click; `fx:"shimmer"` and
-//! `fx:"pulse"` add `sf-fx-*`, their loops phased to the document clock so a
-//! redrawn span carries on where the last one was. `icon` spans hold a Nerd
+//! `href` spans are `span.sf-link` that open on ⌘-click (PC: Ctrl-click),
+//! titled so ([`link_title`]); `fx:"shimmer"` and `fx:"pulse"` add
+//! `sf-fx-*`, their loops phased to the document clock so a redrawn span
+//! carries on where the last one was. `icon` spans hold a Nerd
 //! Font codepoint and render at icon metrics in the Nerd-patched mono face,
 //! with a small gap when text follows. A Nerd codepoint anywhere else (an
 //! editor's buffer, markdown prose) becomes such an `icon` span too
@@ -34,7 +35,7 @@ use std::fmt::Write as _;
 use serde_json::Value;
 use stencil_textbuf::segment;
 use stencil_ui::{
-	NodeId, Tag, Ui,
+	Keymap, NodeId, Tag, Ui,
 	css::{Property as P, Value as CssValue},
 };
 
@@ -341,6 +342,17 @@ pub fn append<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) {
 	append_cited(ui, parent, spans);
 }
 
+/// The tooltip of a link to `href`: the target, then the click that opens it
+/// ([`crate::view::State::link_click`]), with the shortcut modifier as this
+/// platform names it (`⌘-click`, `Ctrl-click`).
+pub fn link_title(href: &str) -> String {
+	let key = match Keymap::HOST {
+		Keymap::Apple => "⌘",
+		Keymap::Pc => "Ctrl",
+	};
+	format!("{href}  {key}-click to open")
+}
+
 /// [`append`], returning the cited spans drawn, in order.
 pub fn append_cited<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) -> Vec<CiteEl> {
 	if let Some(split) = icon_runs(spans) {
@@ -381,7 +393,7 @@ pub fn append_cited<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) 
 		if let Some(href) = &span.href {
 			ui.add_class(el, "sf-link");
 			ui.set_attr(el, "data-href", href.clone());
-			ui.set_attr(el, "title", format!("{href}  ⌘-click to open"));
+			ui.set_attr(el, "title", link_title(href));
 		}
 		if let Some(color) = &theme {
 			ui.style(el).text(P::Color, color);
