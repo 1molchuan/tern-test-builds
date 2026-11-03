@@ -461,11 +461,13 @@ pub fn selection_to_insertion_end(tr: &mut Transaction, start_len: usize, bias: 
 ///
 /// That is between blocks, with something that cannot hold a caret (a
 /// leaf, an atom, an isolating node, or the edge of an isolating parent or
-/// of the document) on both sides, in a parent whose default content is a
-/// textblock.
+/// of the document) on both sides, or beside a code block at its parent's
+/// edge (after one ending it, before one starting it: no caret gets past
+/// it otherwise, and arrowing out of it must not write a paragraph into
+/// the file), in a parent whose default content is a textblock.
 pub fn gap_cursor_valid(rp: &ResolvedPos) -> bool {
 	let parent = rp.parent();
-	if parent.inline_content() || !closed_before(rp) || !closed_after(rp) {
+	if parent.inline_content() || !(code_at_edge(rp) || (closed_before(rp) && closed_after(rp))) {
 		return false;
 	}
 	// The node spec's `allowGapCursor` override: GFM table cells hold inline
@@ -550,6 +552,15 @@ pub fn find_gap_cursor_from(rp: &ResolvedPos, dir: i8, mut must_move: bool) -> O
 /// `pos` moved one token in direction `dir`.
 const fn step(pos: usize, dir: i8) -> usize {
 	if dir > 0 { pos + 1 } else { pos - 1 }
+}
+
+/// Whether `rp` is between a code block and its parent's edge: after the
+/// parent's last child, a code block, or before its first.
+fn code_at_edge(rp: &ResolvedPos) -> bool {
+	let parent = rp.parent();
+	let (index, count) = (rp.index(rp.depth()), parent.child_count());
+	let code = |i: usize| parent.child(i).kind() == NodeType::CodeBlock;
+	count > 0 && ((index == count && code(count - 1)) || (index == 0 && code(0)))
 }
 
 /// Whether a node of this kind needs a gap cursor beside it.

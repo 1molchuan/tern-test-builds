@@ -263,23 +263,34 @@ fn code_block_arrow_down_exits_at_the_end() {
 		code_block_arrow_down,
 		Some(&doc_![pre!["ab"], p!["<a>c"]]),
 	);
-	apply(&doc_![pre!["ab<a>"]], code_block_arrow_down, Some(&doc_![pre!["ab"], p!["<a>"]]));
 	apply(&doc_![pre!["a<a>b"], p!["c"]], code_block_arrow_down, None);
 }
 
-// Tiptap's `code-block.test.ts` (ArrowUp exit).
+// Not Tiptap's `exitOnArrowDown` paragraph: arrow keys never edit.
 #[test]
-fn code_block_arrow_up_inserts_a_paragraph_above_the_only_node() {
-	apply(&doc_![pre!["<a>hello"]], code_block_arrow_up, Some(&doc_![p!["<a>"], pre!["hello"]]));
+fn code_block_arrow_down_leaves_the_last_code_block_for_a_gap_cursor() {
+	let after = apply(&doc_![pre!["ab<a>"]], code_block_arrow_down, Some(&doc_![pre!["ab"]]));
+	assert_eq!(after.map(|s| s.selection), Some(Selection::gap(4)));
+	let after = apply(
+		&doc_![blockquote![pre!["ab<a>"]], p!["c"]],
+		code_block_arrow_down,
+		Some(&doc_![blockquote![pre!["ab"]], p!["c"]]),
+	);
+	assert_eq!(after.map(|s| s.selection), Some(Selection::gap(5)));
 }
 
+// Not Tiptap's `exitOnArrowUp` paragraph (`code-block.test.ts`): arrow keys
+// never edit.
 #[test]
-fn code_block_arrow_up_inserts_a_paragraph_above_the_first_node() {
-	apply(
+fn code_block_arrow_up_leaves_the_first_code_block_for_a_gap_cursor() {
+	let after = apply(&doc_![pre!["<a>hello"]], code_block_arrow_up, Some(&doc_![pre!["hello"]]));
+	assert_eq!(after.map(|s| s.selection), Some(Selection::gap(0)));
+	let after = apply(
 		&doc_![pre!["<a>hello"], p!["after"]],
 		code_block_arrow_up,
-		Some(&doc_![p!["<a>"], pre!["hello"], p!["after"]]),
+		Some(&doc_![pre!["hello"], p!["after"]]),
 	);
+	assert_eq!(after.map(|s| s.selection), Some(Selection::gap(0)));
 }
 
 #[test]

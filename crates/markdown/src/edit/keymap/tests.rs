@@ -319,8 +319,55 @@ fn tab_moves_between_table_cells() {
 fn arrow_right_at_the_end_of_code_leaves_the_mark() {
 	let s = state(&doc_![p!["a", code!["b<a>"]]]);
 	let next = press(&s, "ArrowRight").expect("exits");
-	assert_eq!(next.doc, *doc_![p!["a", code!["b"], " "]].node());
-	assert_eq!(next.selection, Selection::cursor_at(4));
+	// No space typed outside the mark: the caret stays, what is typed next
+	// is not code.
+	assert_eq!(next.doc, s.doc);
+	assert_eq!(next.selection, Selection::cursor_at(3));
+	assert_eq!(type_text(&next, "c").doc, *doc_![p!["a", code!["b"], "c"]].node());
+	// Out of the mark, the next press is the view's (it moves on).
+	assert!(press(&next, "ArrowRight").is_none());
+}
+
+/// A rendered Markdown block writes every change to its file, so an arrow
+/// key, which only moves, must leave the document as it is: Tiptap's ways
+/// out of a code block at the document's end or start (a new paragraph)
+/// and out of inline code at a textblock's end (a space) marked a file
+/// changed the user had only read.
+#[test]
+fn arrow_keys_never_edit_the_document() {
+	let docs = [
+		doc_![p!["a"], pre!["code"]],
+		doc_![pre!["code"], p!["a"]],
+		doc_![pre!["one\ntwo"]],
+		doc_![p!["a"], blockquote![pre!["code"]]],
+		doc_![p!["run ", code!["build"]], p!["b"]],
+		doc_![ul![li![p!["a ", code!["b"]]]]],
+		doc_![p!["a"], hr(), table![row![td!["c"]]]],
+	];
+	let km = Keymap::new(true);
+	let layouts: [Option<&dyn Layout>; 2] = [None, Some(&AtEdges)];
+	for (i, doc) in docs.iter().enumerate() {
+		let d = doc.node();
+		for pos in 0..=d.content().size() {
+			if !d.resolve(pos).parent().inline_content() {
+				continue;
+			}
+			for key in ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"] {
+				for layout in layouts {
+					// Twice: a press can leave state (stored marks, a gap
+					// cursor) the next one starts from.
+					let mut s = EditorState::with_selection(d.clone(), Selection::cursor_at(pos));
+					for _ in 0..2 {
+						let Some(tr) = km.handle_name(&s, key, layout) else {
+							break;
+						};
+						s = s.apply(tr);
+						assert_eq!(s.doc, *d, "{key} from {pos} in document {i} edited it");
+					}
+				}
+			}
+		}
+	}
 }
 
 /// A layout where every caret is at the end of its textblock.

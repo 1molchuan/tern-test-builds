@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use super::{
 	Cx, base,
-	core::{self, Content, InsertAt, InsertDefaultBlockOptions, InsertOptions},
+	core::{self, Content, InsertAt, InsertOptions},
 	first,
 };
 use crate::{
@@ -26,7 +26,7 @@ use crate::{
 		model::{
 			Attrs, Fragment, Image, Mark, MarkSet, MarkType, Node, NodeType, ResolvedPos, Slice,
 		},
-		state::Selection,
+		state::{Selection, gap_cursor_valid},
 		transform::{Mappable, StepError, lift_target},
 	},
 };
@@ -270,7 +270,11 @@ pub fn code_block_enter(cx: &mut Cx<'_>) -> bool {
 }
 
 /// Arrow down at the end of a code block: into the block after it, or a
-/// new paragraph when it is the last (Tiptap's `exitOnArrowDown`).
+/// gap cursor after it when it is the last.
+///
+/// Typing at the gap opens a paragraph. Tiptap's `exitOnArrowDown`
+/// inserts that paragraph at once, which here would write it into the
+/// file: an arrow key never edits.
 ///
 /// The caret at the content's end is on its last line, so no layout is
 /// needed.
@@ -281,19 +285,23 @@ pub fn code_block_arrow_down(cx: &mut Cx<'_>) -> bool {
 	if rf.parent_offset() != rf.parent().content().size() {
 		return false;
 	}
-	let after = rf.after(rf.depth());
-	let doc = cx.doc();
-	if doc.node_at(after).is_none() {
-		return base::exit_code(cx);
-	}
+	let after = cx.doc().resolve(rf.after(rf.depth()));
+	let to = if after.node_after().is_some() {
+		Selection::near(&after, 1)
+	} else if gap_cursor_valid(&after) {
+		Selection::gap(after.pos())
+	} else {
+		return false;
+	};
 	if !cx.dry {
-		cx.tr.set_selection(Selection::near(&doc.resolve(after), 1));
+		cx.tr.set_selection(to);
 	}
 	true
 }
 
-/// Arrow up at the start of a code block that starts the document: opens
-/// a paragraph above it (Tiptap's `exitOnArrowUp`).
+/// Arrow up at the start of a code block that starts its parent: a gap
+/// cursor before it (typing there opens a paragraph), not Tiptap's
+/// `exitOnArrowUp` paragraph (see [`code_block_arrow_down`]).
 pub fn code_block_arrow_up(cx: &mut Cx<'_>) -> bool {
 	let Some(rf) = code_cursor(cx) else {
 		return false;
@@ -301,14 +309,14 @@ pub fn code_block_arrow_up(cx: &mut Cx<'_>) -> bool {
 	if rf.parent_offset() != 0 {
 		return false;
 	}
-	let before = rf.before(rf.depth());
-	if before > 0 {
+	let before = cx.doc().resolve(rf.before(rf.depth()));
+	if before.index(before.depth()) > 0 || !gap_cursor_valid(&before) {
 		return false;
 	}
-	core::insert_default_block(InsertDefaultBlockOptions {
-		pos: Some(before),
-		..InsertDefaultBlockOptions::default()
-	})(cx)
+	if !cx.dry {
+		cx.tr.set_selection(Selection::gap(before.pos()));
+	}
+	true
 }
 
 /// A code block's text, its content start and the touched lines (start

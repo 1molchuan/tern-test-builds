@@ -379,6 +379,21 @@ fn gap_cursor_is_valid_between_leaf_blocks_only() {
 }
 
 #[test]
+fn gap_cursor_is_valid_beside_a_code_block_at_its_parents_edge() {
+	// Before the first code block and after the last; not between a code
+	// block and a paragraph.
+	let d = doc_![pre!["a"], p!["b"], pre!["c"]];
+	assert!(gap_cursor_valid(&d.node().resolve(0)));
+	assert!(!gap_cursor_valid(&d.node().resolve(3)));
+	assert!(!gap_cursor_valid(&d.node().resolve(6)));
+	assert!(gap_cursor_valid(&d.node().resolve(9)));
+	// The same at a quote's edges.
+	let q = doc_![p!["x"], blockquote![pre!["a"]]];
+	assert!(gap_cursor_valid(&q.node().resolve(4)));
+	assert!(gap_cursor_valid(&q.node().resolve(7)));
+}
+
+#[test]
 fn gap_cursor_search_moves_past_blocks() {
 	// Between two rules is a gap; a selectable rule itself stops the search
 	// (the arrow node-selects it instead).

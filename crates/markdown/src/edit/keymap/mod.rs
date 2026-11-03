@@ -403,7 +403,11 @@ pub fn handle_enter(cx: &mut Cx<'_>) -> bool {
 }
 
 /// Leaving an exitable mark (→ at the end of a textblock ending in the
-/// mark): type a space outside the mark.
+/// mark): what is typed next goes outside it.
+///
+/// The stored marks drop it, and the next → moves on. Tiptap types a space
+/// outside the mark instead, which here would write it into the file: an
+/// arrow key never edits.
 pub fn mark_exit(kind: MarkType) -> impl Fn(&mut Cx<'_>) -> bool + Send + Sync + 'static {
 	move |cx| {
 		let doc = cx.doc();
@@ -411,13 +415,16 @@ pub fn mark_exit(kind: MarkType) -> impl Fn(&mut Cx<'_>) -> bool + Send + Sync +
 		if from.pos() != from.end(from.depth()) {
 			return false;
 		}
-		let marks = from.marks();
+		let marks = cx
+			.tr
+			.stored_marks()
+			.cloned()
+			.unwrap_or_else(|| from.marks());
 		let Some(mark) = marks.get(kind).cloned() else {
 			return false;
 		};
 		if !cx.dry {
 			cx.tr.remove_stored_mark(&mark);
-			cx.tr.insert_text(" ", Some((from.pos(), from.pos())));
 		}
 		true
 	}

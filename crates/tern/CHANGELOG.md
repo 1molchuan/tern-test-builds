@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - **Your own syntax highlighting**: put a Sublime syntax (`NAME.sublime-syntax`) in the syntaxes folder (Settings › Advanced › Syntaxes folder) to highlight a language Tern doesn't know, or replace a built-in one; restart Tern to pick it up
 
+### Fixed
+
+- Arrow keys in a rendered Markdown file no longer leave it with unsaved changes (past a code block at its start or end, or inline code at a line's end), which made outside edits raise a conflict instead of reloading
+
 ## 0.9.10
 
 ### Added
