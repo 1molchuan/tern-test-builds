@@ -1,5 +1,5 @@
 //! The recent log in memory, for viewers inside the process (the devtools
-//! Console).
+//! Console) and crash reports ([`crate::crash`]).
 //!
 //! A bounded ring of the last [`CAPACITY`] events the log file lets through.
 //! [`init`](crate::init) installs its layer beside the log file's;
@@ -10,6 +10,7 @@ use std::{
 	collections::VecDeque,
 	fmt::Write as _,
 	sync::atomic::{AtomicU64, Ordering},
+	time::Duration,
 };
 
 use parking_lot::Mutex;
@@ -93,6 +94,43 @@ pub fn recent(after: u64) -> Vec<Record> {
 /// what a viewer saw last, [`recent`] has nothing new.
 pub fn last() -> u64 {
 	LAST.load(Ordering::Acquire)
+}
+
+/// The newest records as log lines, oldest first, in at most `max` bytes
+/// (a crash report's log); `None` when the ring stays locked for `wait` (a
+/// panic of the thread holding it).
+pub(crate) fn tail(max: usize, wait: Duration) -> Option<String> {
+	let ring = RING.try_lock_for(wait)?;
+	Some(lines(&ring.records, max, &jiff::tz::TimeZone::system(), std::process::id()))
+}
+
+/// The newest of `records` as log lines (local time in `zone`, `pid`, level,
+/// target, message and fields, as the log file reads), oldest first, whole
+/// lines in at most `max` bytes.
+fn lines(records: &VecDeque<Record>, max: usize, zone: &jiff::tz::TimeZone, pid: u32) -> String {
+	let mut kept = Vec::new();
+	let mut size = 0;
+	for record in records.iter().rev() {
+		let offset = zone.to_offset(record.at);
+		let mut line = format!(
+			"{:.3} {pid} {:>5} {}: {}",
+			record.at.display_with_offset(offset),
+			record.level,
+			record.target,
+			record.message
+		);
+		for (name, value) in &record.fields {
+			let _ = write!(line, " {name}={value}");
+		}
+		// A newline before each but the first.
+		size += line.len() + usize::from(!kept.is_empty());
+		if size > max {
+			break;
+		}
+		kept.push(line);
+	}
+	kept.reverse();
+	kept.join("\n")
 }
 
 /// The layer that fills the ring; [`init`](crate::init) adds it with the log
@@ -217,5 +255,27 @@ mod tests {
 		assert_eq!(r.message, "sheet x failed");
 		assert_eq!(r.fields, [("path", "a.css".to_owned()), ("count", "3".to_owned())]);
 		assert!(r.seq > before);
+	}
+
+	#[test]
+	fn the_tail_keeps_the_newest_whole_lines_within_its_size() {
+		let mut ring = Ring::new();
+		for i in 0..100 {
+			let mut r = record(&format!("m{i:02}"));
+			r.fields.push(("n", i.to_string()));
+			ring.push(r, 128);
+		}
+		let utc = jiff::tz::TimeZone::UTC;
+		let all = lines(&ring.records, usize::MAX, &utc, 9);
+		let first = all.lines().next().unwrap();
+		assert_eq!(first, "1970-01-01T00:00:00.000+00:00 9  INFO test: m00 n=0");
+		let max = all.lines().last().unwrap().len() * 3 + 2;
+		let tail = lines(&ring.records, max, &utc, 9);
+		assert!(tail.len() <= max);
+		let messages: Vec<_> = tail
+			.lines()
+			.map(|l| l.split_whitespace().nth(4).unwrap())
+			.collect();
+		assert_eq!(messages, ["m97", "m98", "m99"]);
 	}
 }

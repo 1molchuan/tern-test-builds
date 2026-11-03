@@ -1,6 +1,6 @@
 [package]
 name = "stencil-trace"
-description = "Diagnostics for every Stencil process: the tracing subscriber behind the `tracing` facade every crate logs through. A rotating log file written off the logging thread, standard error, panics with backtraces, `log` records, and Chrome/Perfetto profiles recorded on demand."
+description = "Diagnostics for every Stencil process: the tracing subscriber behind the `tracing` facade every crate logs through. A rotating log file written off the logging thread, standard error, panics with backtraces and bounded crash reports, `log` records, and Chrome/Perfetto profiles recorded on demand."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -15,6 +15,9 @@ jiff.workspace = true
 libc.workspace = true
 log.workspace = true
 parking_lot.workspace = true
+# Crash reports: the build service's JSON body (`crash`).
+serde.workspace = true
+serde_json.workspace = true
 stencil-sys.workspace = true
 stencil-thread.workspace = true
 tracing-log.workspace = true
@@ -29,7 +32,6 @@ wasm-bindgen.workspace = true
 web-sys.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

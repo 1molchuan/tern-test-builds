@@ -183,6 +183,9 @@ errno = "0.3.14"
 # version and features gix-hash builds it with, so it stays one build (1.0 is
 # out).
 faster-hex = { version = "0.10.1", default-features = false, features = ["std"] }
+# stencil-tern: crash reports sent gzipped (`crash`); the version and default
+# features png and parquet already build it with.
+flate2 = "1.1.10"
 # stencil-text (portable backend): installed font discovery and the family
 # index over file headers, memory-mapped (already in the tree through usvg).
 fontdb = { version = "0.24.0", default-features = false, features = ["fs", "memmap"] }

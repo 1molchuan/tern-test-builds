@@ -26,6 +26,8 @@
 //! `firstrun` moves a downloaded macOS bundle to Applications
 //! (`view::relocate` asks) and integrates a Linux tarball with the desktop;
 //! `crashlog` writes a Windows panic where the user can find it;
+//! `crash` fills and sends crash reports (Settings › Advanced › Send crash
+//! reports);
 //! [`changelog`] the release notes a launch shows after an update.
 //! [`layout`] is the split tree, [`session`] the tabs, panes and their
 //! programs, [`profile`] the baked-in setup (font, glass, shell),
@@ -50,6 +52,8 @@ pub mod changelog;
 pub mod cloud;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod completion;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+pub mod crash;
 #[cfg(windows)]
 pub mod crashlog;
 pub mod daemon;
@@ -136,11 +140,26 @@ pub fn exe() -> Option<&'static str> {
 	EXE.as_deref()
 }
 
-/// Tern's diagnostics identity on top of `config`: a profile records
-/// gitoxide's coarse spans too. Every Tern process starts its diagnostics
-/// with it (`#[app(trace)]`, which the web client's shares, and `main.rs`).
-pub fn trace(config: stencil_trace::Config<'_>) -> stencil_trace::Config<'_> {
-	config.with_profile("gix=info")
+/// Tern's diagnostics identity on top of `config`.
+///
+/// A profile records gitoxide's coarse spans too, and a desktop Tern's
+/// panics leave crash reports (`crash`). Every Tern process starts its
+/// diagnostics with it (`#[app(trace)]`, which the web client's shares, and
+/// `main.rs`).
+pub const fn trace(config: stencil_trace::Config<'_>) -> stencil_trace::Config<'_> {
+	crash_reports(config.with_profile("gix=info"))
+}
+
+/// `config` with Tern's crash reports ([`crash::hooks`]).
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+const fn crash_reports(config: stencil_trace::Config<'_>) -> stencil_trace::Config<'_> {
+	config.with_crash_reports(crash::hooks())
+}
+
+/// `config`: no crash reports where Tern can't send them.
+#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+const fn crash_reports(config: stencil_trace::Config<'_>) -> stencil_trace::Config<'_> {
+	config
 }
 
 /// The allocator of `libtern.so`, as `main.rs` declares it for the binary.

@@ -592,6 +592,9 @@ impl Doc for Tern {
 		{
 			super::gate::attach(self, woken.tagged(Source::Gate));
 			super::update::start(self, woken.tagged(Source::Update));
+			if let Some(access) = super::gate::access(self) {
+				crate::crash::start(access);
+			}
 			super::omp::start(self, woken.tagged(Source::Omp));
 			super::cloud::attach(self, woken.tagged(Source::Cloud));
 		}
@@ -868,6 +871,8 @@ impl GpuPolicy for Tern {
 	fn opened(&mut self, info: &stencil_ui::gfx::GpuInfo) {
 		#[cfg(not(target_arch = "wasm32"))]
 		super::hangs::attach(self);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		crate::crash::gpu(info);
 		super::prefs::set_gpu(self, info);
 	}
 

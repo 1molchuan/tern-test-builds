@@ -91,6 +91,9 @@ pub fn install(config: Config<'_>) {
 	} else {
 		LevelFilter::OFF
 	});
+	let crash_dir = dir
+		.clone()
+		.filter(|_| log.is_some() && config.crash.is_some());
 	let log_layer = log.map(|log| {
 		fmt::layer()
 			.with_writer(log)
@@ -128,6 +131,9 @@ pub fn install(config: Config<'_>) {
 		.with_max_level(dependencies.as_log())
 		.init();
 	hook_panics();
+	if let (Some(dir), Some(hooks)) = (&crash_dir, config.crash) {
+		crate::crash::enable(dir, config.role, hooks);
+	}
 	// SAFETY: `at_exit` is an `extern "C" fn()` that never unwinds (it only
 	// writes buffered bytes).
 	unsafe { libc::atexit(at_exit) };
@@ -173,8 +179,9 @@ pub fn set_profile_dependencies(level: Option<LevelFilter>) {
 	log::set_max_level(level.map_or(base, |level| level.max(base)).as_log());
 }
 
-/// Logs every panic as an error with its backtrace and writes the log out
-/// before the previous hook runs (which may abort).
+/// Logs every panic as an error with its backtrace, writes the crash report
+/// when reports are on ([`crate::crash`]) and writes the log out before the
+/// previous hook runs (which may abort).
 ///
 /// The backtrace is the full one, every frame with its address, beside the
 /// [`image_base`]: a shipped build is stripped, so its frames have no names
@@ -185,14 +192,21 @@ fn hook_panics() {
 	std::panic::set_hook(Box::new(move |info| {
 		let message = info.payload_as_str().unwrap_or("(not a string)");
 		let thread = std::thread::current();
+		let thread = thread.name().unwrap_or("(unnamed)");
 		let location = info.location().map(ToString::to_string);
-		let backtrace = std::backtrace::Backtrace::force_capture();
+		let trace = format!("{:#}", std::backtrace::Backtrace::force_capture());
 		tracing::error!(
-			thread = thread.name().unwrap_or("(unnamed)"),
+			thread,
 			location = location.as_deref().unwrap_or("(unknown)"),
 			image_base = format_args!("{:#x}", image_base()),
-			"panicked: {message}\n{backtrace:#}"
+			"panicked: {message}\n{trace}"
 		);
+		crate::crash::report(&crate::crash::Panic {
+			thread,
+			message,
+			location: location.as_deref(),
+			trace: &trace,
+		});
 		crate::flush();
 		previous(info);
 	}));

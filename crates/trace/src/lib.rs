@@ -35,7 +35,9 @@
 //!   through, in memory, for viewers inside the process (the devtools Console).
 //! - **Panics** log their message, thread, location, [`image_base`] and full
 //!   backtrace (each frame's address, for the symbols of a stripped build) as
-//!   an error, then run the previous hook.
+//!   an error, then run the previous hook. With [`Config::with_crash_reports`]
+//!   a panic also leaves a bounded crash report for the app to send
+//!   ([`crash`]): `<dir>/crashes/<ms>-<pid>.json`.
 //! - **`log` records** (wgpu, naga, ureq, rustls) arrive as events of their
 //!   module's target.
 //!
@@ -114,6 +116,8 @@
 #[cfg(target_arch = "wasm32")]
 mod console;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod crash;
+#[cfg(not(target_arch = "wasm32"))]
 mod file;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
@@ -122,6 +126,8 @@ pub mod profile;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ring;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use crash::crash_context;
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::image_base;
 #[cfg(not(target_arch = "wasm32"))]
@@ -161,6 +167,22 @@ pub struct Config<'a> {
 	/// Whether the process logs to standard error.
 	#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "a browser logs to its console"))]
 	stderr:  bool,
+	/// Crash reports, when the app wants them.
+	#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "a browser has no files"))]
+	crash:   Option<CrashHooks>,
+}
+
+/// What the app does around its crash reports
+/// ([`Config::with_crash_reports`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CrashHooks {
+	/// Runs once, right after the subscriber is installed, when reports are
+	/// on (a log file in a log directory): where the app fills
+	/// [`crash_context`].
+	pub start:   Option<fn()>,
+	/// Runs from the panic hook with a report's path once it is written:
+	/// it must not panic, and should be quick (the process is going down).
+	pub written: Option<fn(&std::path::Path)>,
 }
 
 impl<'a> Config<'a> {
@@ -178,6 +200,7 @@ impl<'a> Config<'a> {
 			profile: None,
 			file: true,
 			stderr: true,
+			crash: None,
 		}
 	}
 
@@ -215,6 +238,12 @@ impl<'a> Config<'a> {
 	/// No log file: a short command whose standard error is read at once.
 	pub const fn without_file(self) -> Self {
 		Self { file: false, ..self }
+	}
+
+	/// Panics also write a crash report ([`crash`]) when the process has a
+	/// log file, with the app's `hooks`.
+	pub const fn with_crash_reports(self, hooks: CrashHooks) -> Self {
+		Self { crash: Some(hooks), ..self }
 	}
 }
 

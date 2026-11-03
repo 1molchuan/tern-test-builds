@@ -1365,6 +1365,11 @@ pub struct Settings {
 	/// (`crate::update`); off, only Check for Updates asks and only Restart
 	/// to Update installs.
 	pub auto_update:             bool,
+	/// A shipped Tern sends the crash reports its panics leave in the logs
+	/// folder to build.stencil.so (`crate::crash`; Settings › Advanced ›
+	/// Send crash reports); off, they stay on disk unsent.
+	/// `TERN_CRASH_REPORTS=0|1` overrides it.
+	pub crash_reports:           bool,
 	/// macOS: a Tern started from a disk image, App Translocation or
 	/// Downloads offers to move itself to Applications (`view::relocate`);
 	/// its "Don't ask again" turns this off.
@@ -1687,6 +1692,7 @@ impl Default for Settings {
 			share_sessions: true,
 			reconnect_hosts: true,
 			auto_update: true,
+			crash_reports: true,
 			ask_to_move: true,
 			desktop_integration: true,
 			prefs_width: DEFAULT_PREFS_WIDTH,
@@ -1864,14 +1870,28 @@ impl Settings {
 			/// [`Settings::renderer`].
 			renderer: Renderer,
 		}
-		let Some(path) = config_dir().map(|dir| dir.join(FILE)) else {
-			return Renderer::default();
-		};
-		std::fs::read(&path)
-			.ok()
-			.and_then(|text| serde_json::from_slice::<Saved>(&text).ok())
-			.unwrap_or_default()
-			.renderer
+		saved::<Saved>().renderer
+	}
+
+	/// The saved [`Settings::crash_reports`] alone, or the default: what a
+	/// crash report sender reads (`tern crash-report send` has no window),
+	/// without building every setting.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn saved_crash_reports() -> bool {
+		/// The one field read of `settings.json`.
+		#[derive(Deserialize)]
+		#[serde(default)]
+		struct Saved {
+			/// [`Settings::crash_reports`].
+			crash_reports: bool,
+		}
+		impl Default for Saved {
+			/// On, as in [`Settings::default`].
+			fn default() -> Self {
+				Self { crash_reports: true }
+			}
+		}
+		saved::<Saved>().crash_reports
 	}
 
 	/// The settings the page's local storage keeps, or the defaults.
@@ -2227,6 +2247,19 @@ pub fn start_folder_in(text: &str, home: &Path) -> PathBuf {
 	}
 	tracing::warn!(start_folder = text, "the start folder is not a folder: starting at home");
 	home.to_path_buf()
+}
+
+/// The fields `T` reads of the saved `settings.json`, or `T`'s defaults
+/// when it is missing or unreadable.
+#[cfg(not(target_arch = "wasm32"))]
+fn saved<T: serde::de::DeserializeOwned + Default>() -> T {
+	let Some(path) = config_dir().map(|dir| dir.join(FILE)) else {
+		return T::default();
+	};
+	std::fs::read(&path)
+		.ok()
+		.and_then(|text| serde_json::from_slice::<T>(&text).ok())
+		.unwrap_or_default()
 }
 
 /// Where settings live: `$TERN_CONFIG_DIR`, else the platform's

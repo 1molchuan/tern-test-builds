@@ -51,6 +51,8 @@
 //!   program running on (`stencil_tern::daemon::cli`).
 //! - `tern __complete WORD…` answers the integrated shells' completion of
 //!   `tern`'s own command line (`stencil_tern::completion`).
+//! - `tern crash-report send` (hidden: a crash starts it, detached) sends the
+//!   pending crash reports and exits (`stencil_tern::crash`).
 //! - `tern open [--split right|down|--tab|--preview] [--wait]
 //!   PATH[:LINE[:COL]]…` shows files in file blocks beside the block it runs
 //!   in, starting Tern when none runs; `--wait` returns once they close, so
@@ -222,6 +224,8 @@ fn main() -> ExitCode {
 		Some("sandbox") => stencil_tern::sandbox::main(),
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		Some("__complete") => stencil_tern::completion::main(),
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		Some(stencil_tern::crash::COMMAND) => stencil_tern::crash::main(),
 		#[cfg(not(target_arch = "wasm32"))]
 		Some(command) if stencil_tern::daemon::cli::handles(command) => stencil_tern::daemon::cli::main(),
 		_ => {
@@ -294,6 +298,12 @@ fn trace(command: Option<&str>) {
 		// A pane's sandbox launcher prints only its own messages on the pane;
 		// its siblings of every pane would share one log file.
 		Some("sandbox") => {},
+		// The crash report sender logs to a file of its own and writes no
+		// crash report: one that crashed would start another sender.
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		Some(stencil_tern::crash::COMMAND) => {
+			init(stencil_trace::Config::new("Tern", "tern-crash-report"));
+		},
 		Some(command) if command == "whoami" || stencil_tern::daemon::cli::handles(command) => {
 			init(config("tern").without_file());
 		},
@@ -364,5 +374,6 @@ fn is_command_line(command: &str) -> bool {
 			| "help"
 			| "-h"
 			| "--help"
-	) || stencil_tern::daemon::cli::handles(command)
+	) || command == stencil_tern::crash::COMMAND
+		|| stencil_tern::daemon::cli::handles(command)
 }

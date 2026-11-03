@@ -900,6 +900,16 @@ pub fn advanced(app: &mut Tern) {
 			&dir.display().to_string(),
 		);
 	}
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	switch(
+		app,
+		sec,
+		"Send crash reports",
+		"When Tern crashes, send the error, recent log lines and system and GPU details to Stencil. \
+		 Reports also stay in the logs folder.",
+		|s| s.crash_reports,
+		|s, v| s.crash_reports = v,
+	);
 
 	if let Some(dir) = crate::themes::folder() {
 		value(
