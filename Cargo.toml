@@ -1091,8 +1091,16 @@ strip = "none"
 # platform looper ignores, so it only silences that per-frame error. The change
 # is also kept as vendor/android-activity.patch, to reapply on an upgrade; drop
 # it once upstream stops treating callback results as errors.
+# noq-proto 1.4.0 with a `// stencil patch:` fix to BBRv3 (Tern's remote
+# sessions' controller): a connection that trickled (keep-alives, keystrokes)
+# took its own app-limited samples for the path's bandwidth, left Startup and
+# sank to a four-packet window, so the next paste or screen crawled at a
+# fraction of a megabit. Upstream (main) still has it. The change is also kept
+# as vendor/noq-proto.patch, to reapply on an upgrade; drop it once upstream
+# marks an idle sender app-limited on every ACK.
 [patch.crates-io]
 android-activity = { path = "vendor/android-activity" }
 merman-render = { path = "vendor/merman-render" }
+noq-proto = { path = "vendor/noq-proto" }
 tracing-core = { path = "vendor/tracing-core" }
 wgpu-hal = { path = "vendor/wgpu-hal" }

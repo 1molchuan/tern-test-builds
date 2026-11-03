@@ -630,7 +630,7 @@ mod tests {
 	use std::net::{Ipv4Addr, SocketAddr};
 
 	use super::*;
-	use crate::KeyFiles;
+	use crate::{KeyFiles, testing::shim::Shim};
 
 	#[test]
 	fn seeded_keys_mix_both_inputs_and_keep_existing_keys() {
@@ -946,5 +946,46 @@ mod tests {
 				);
 			}
 		}
+	}
+
+	/// A `BBRv3` connection that trickled (keystrokes, a round trip apart)
+	/// keeps its initial window, so a paste after them still leaves in its
+	/// first round trips: the trickle is app-limited, and its delivery rates
+	/// neither end Startup nor become the path's bandwidth
+	/// (`vendor/noq-proto.patch`). Unpatched, the window sank to four packets
+	/// paced at the trickle's rate, and a 320 KB paste over a 40 ms round
+	/// trip took two seconds instead of a tenth of one.
+	#[tokio::test]
+	async fn a_bbr3_connection_that_trickled_keeps_its_initial_window() {
+		let opts = TlsOpts {
+			congestion: Congestion::Bbr3,
+			max_udp_payload: DEFAULT_UDP_PAYLOAD,
+			..node_opts()
+		};
+		let key = NodeKey::generate_ephemeral().expect("key");
+		let config = server_config(&key, &opts).expect("server config");
+		let server =
+			noq::Endpoint::server(config, SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).expect("bind");
+		let shim = Shim::start(server.local_addr().expect("addr"))
+			.await
+			.expect("shim");
+		shim.set_latency(Duration::from_millis(5));
+		let config = client_config(vec![key.fingerprint().to_owned()], Arc::default(), &opts)
+			.expect("client config");
+		let client = client();
+		let dialing = client
+			.connect_with(config, shim.addr(), "node")
+			.expect("dial");
+		let (dialed, accepted) = tokio::join!(dialing, accept(&server));
+		let dialed = Conn::from(dialed.expect("dialed"));
+		let _host = accepted.expect("accepted");
+
+		let mut keys = dialed.open_uni().await.expect("open");
+		for _ in 0..100 {
+			keys.write_all(&[b'k'; 16]).await.expect("keystroke");
+			tokio::time::sleep(Duration::from_millis(12)).await;
+		}
+		let stats = dialed.link_stats();
+		assert!(stats.cwnd >= INITIAL_WINDOW, "the window after keystrokes: {stats}");
 	}
 }

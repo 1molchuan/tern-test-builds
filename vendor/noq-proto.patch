@@ -1,0 +1,30 @@
+Stencil's patch on noq-proto 1.4.0 (crates.io), vendored as vendor/noq-proto.
+
+BBRv3 marks a connection app-limited only when an ACK arrives while the sender
+has nothing to send, and its `else if` skipped that on the ACK that clears the
+previous mark. On a trickling connection (keep-alives, keystrokes) every other
+ACK left the next packets unmarked, so their tiny delivery rates counted as the
+path's: Startup ended at the trickle's rate, max_bw became it, and the window
+sank to four packets, pacing a later bulk transfer at a fraction of a megabit.
+Mark the sender again in the same ACK. Drop it once upstream does.
+
+Reapply on a fresh copy of a newer noq-proto:
+`patch -p1 -d vendor/noq-proto < vendor/noq-proto.patch`.
+
+--- a/src/congestion/bbr3/mod.rs
++++ b/src/congestion/bbr3/mod.rs
+@@ -1740,7 +1740,13 @@
+         if largest_packet_num_acked.is_some() {
+             if self.app_limited != 0 && self.delivered > self.app_limited {
+                 self.app_limited = 0;
+-            } else if app_limited {
++            }
++            // stencil patch: a sender still out of data is marked again by the ACK that ends
++            // its last app-limited stretch. Upstream's `else if` skipped that, so every other
++            // ACK of a trickling connection (keep-alives, keystrokes) left the next packets
++            // unmarked: their tiny delivery rates ended Startup and became max_bw, and the
++            // window sank to four packets with pacing at the trickle's rate.
++            if app_limited {
+                 self.app_limited = Ord::max(self.delivered + self.inflight, 1);
+             }
+             let round_count = self.round_count;
