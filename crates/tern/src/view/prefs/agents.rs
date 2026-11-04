@@ -27,7 +27,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{Event, NodeId, Ui};
 use stencil_ui::{EventKind, ui};
 
-use super::Tern;
+use super::{At, Tern};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use crate::settings::agents::{CustomAgent, McpServer};
 use crate::{
@@ -37,6 +37,13 @@ use crate::{
 	},
 	view::{commands::Command, keymap::command_label as key, menus},
 };
+
+/// The agents section the host rows edit: the focused tab's host's, which
+/// runs the agents typed in its shells (all but the notifications are host
+/// preferences: [`crate::settings::side`]).
+fn host_agents(app: &mut Tern) -> &mut AgentSettings {
+	&mut super::remote::settings(app, At::Host).agents
+}
 
 /// Builds the page.
 pub fn build(app: &mut Tern) {
@@ -169,7 +176,7 @@ fn default(app: &mut Tern) {
 				item.on_click(move |app: &mut Tern| {
 					app.session.settings.agent_command.clone_from(&command);
 					kit::refresh(app);
-					kit::save(app);
+					kit::save(app, At::Client);
 				})
 			})
 			.collect();
@@ -180,7 +187,7 @@ fn default(app: &mut Tern) {
 				app.session.settings.agent_command.clear();
 			}
 			kit::refresh(app);
-			kit::save(app);
+			kit::save(app, At::Client);
 		}));
 		menus::toggle_below(app, ev.current, items);
 	});
@@ -277,20 +284,21 @@ fn acp_chats(app: &mut Tern) {
 			_ => String::new(),
 		};
 		let ctl = agent_row(app, sec, &agent, &format!("{found}{adapter}"));
-		let own = app.session.settings.agents.own_tools.contains(&agent.id);
+		super::remote::place_key(app, ctl, "agents.keep_tui");
+		let own = host_agents(app).own_tools.contains(&agent.id);
 		let id = agent.id.clone();
 		own_tools_switch(&mut app.ui, ctl, &agent.name, own, move |agents| {
 			toggle_agent(&mut agents.own_tools, &id);
 			Some(agents.own_tools.contains(&id))
 		});
-		let on = !app.session.settings.agents.keep_tui.contains(&agent.id);
+		let on = !host_agents(app).keep_tui.contains(&agent.id);
 		let id = agent.id.clone();
 		let ui = &mut app.ui;
 		ui!(ui, ctl =>
 			<button class="pf-sw" class:on={on} role="switch" aria-checked={on.to_string()}
 				aria-label="Open as ACP chat" title="Open as ACP chat"
 				on:click={move |app: &mut Tern, ev: &mut Event| {
-					let keep = &mut app.session.settings.agents.keep_tui;
+					let keep = &mut host_agents(app).keep_tui;
 					let on = keep.contains(&id);
 					if on {
 						keep.retain(|k| *k != id);
@@ -299,7 +307,7 @@ fn acp_chats(app: &mut Tern) {
 					}
 					app.ui.toggle_class(ev.current, "on", on);
 					app.ui.set_attr(ev.current, "aria-checked", on.to_string());
-					kit::save(app);
+					kit::save(app, At::Host);
 				}}><i class="knob"/></button>
 		);
 	}
@@ -321,12 +329,12 @@ fn own_tools_switch(
 		<button class="pf-sw" class:on={on} role="switch" aria-checked={on.to_string()}
 			aria-label={label.clone()} title={label}
 			on:click={move |app: &mut Tern, ev: &mut Event| {
-				let Some(on) = flip(&mut app.session.settings.agents) else {
+				let Some(on) = flip(host_agents(app)) else {
 					return;
 				};
 				app.ui.toggle_class(ev.current, "on", on);
 				app.ui.set_attr(ev.current, "aria-checked", on.to_string());
-				kit::save(app);
+				kit::save(app, At::Host);
 			}}><i class="knob"/></button>
 	);
 }
@@ -391,9 +399,10 @@ fn custom_list(app: &mut Tern) {
 		"Agents",
 		"Commands that speak ACP over stdio. Environment variables are set in settings.json.",
 	);
-	let agents = app.session.settings.agents.custom.clone();
+	super::remote::place_key(app, ctl, "agents.custom");
+	let agents = host_agents(app).custom.clone();
 	let mut claims = Claims { owns: vec![None; agents.len()] };
-	let settings = &app.session.settings.agents;
+	let settings = &*host_agents(app);
 	for (i, agent) in agents.iter().enumerate() {
 		if settings.own_tools.contains(&agent.id) && claims.claimable(settings, i, &agent.id) {
 			claims.owns[i] = Some(agent.id.clone());
@@ -403,7 +412,7 @@ fn custom_list(app: &mut Tern) {
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
 		<button class="btn sm" on:click={|app: &mut Tern, _| {
-			let custom = &mut app.session.settings.agents.custom;
+			let custom = &mut host_agents(app).custom;
 			let id = (1..=custom.len() + 1)
 				.map(|n| format!("agent-{n}"))
 				.find(|id| !custom.iter().any(|a| a.id == *id))
@@ -416,7 +425,7 @@ fn custom_list(app: &mut Tern) {
 				env: BTreeMap::new(),
 			});
 			kit::refresh(app);
-			kit::save(app);
+			kit::save(app, At::Host);
 		}}><i:plus/>"Add"</button>
 	);
 	let list = ui!(ui, sec => <div class="pf-list pf-db-list"/>).root;
@@ -439,7 +448,7 @@ fn custom_list(app: &mut Tern) {
 						on:input={move |app: &mut Tern, ev: &mut Event| {
 							let v = app.ui.input_value(ev.current).to_owned();
 							edit(app, i, |a| a.id = v);
-							let agents = &mut app.session.settings.agents;
+							let agents = host_agents(app);
 							if claims_id.borrow_mut().follow_id(agents, i) {
 								// The row's switch already shows it.
 								super::seen(app);
@@ -461,10 +470,10 @@ fn custom_list(app: &mut Tern) {
 				</div>
 				<button class="icon-btn" title="Remove" aria-label="Remove"
 					on:click={move |app: &mut Tern, _| {
-						let agents = &mut app.session.settings.agents;
+						let agents = host_agents(app);
 						if claims_remove.borrow_mut().remove(agents, i) {
 							kit::refresh(app);
-							kit::save(app);
+							kit::save(app, At::Host);
 						}
 					}}><i:trash/></button>
 			</div>
@@ -496,7 +505,8 @@ fn mcp_list(app: &mut Tern) {
 		"Tools agents get in Tern's chat. Environment variables and headers are set in \
 		 settings.json; ${VAR} reads the environment.",
 	);
-	let servers = app.session.settings.agents.mcp.clone();
+	super::remote::place_key(app, ctl, "agents.mcp");
+	let servers = host_agents(app).mcp.clone();
 	let catalog: Rc<[(String, String)]> = app
 		.session
 		.agents
@@ -508,7 +518,7 @@ fn mcp_list(app: &mut Tern) {
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
 		<button class="btn sm" on:click={|app: &mut Tern, _| {
-			let mcp = &mut app.session.settings.agents.mcp;
+			let mcp = &mut host_agents(app).mcp;
 			let name = (1..=mcp.len() + 1)
 				.map(|n| format!("server-{n}"))
 				.find(|name| !mcp.iter().any(|s| s.name == *name))
@@ -524,7 +534,7 @@ fn mcp_list(app: &mut Tern) {
 				},
 			});
 			kit::refresh(app);
-			kit::save(app);
+			kit::save(app, At::Host);
 		}}><i:plus/>"Add"</button>
 	);
 	let list = ui!(ui, sec => <div class="pf-list pf-db-list"/>).root;
@@ -545,11 +555,11 @@ fn mcp_list(app: &mut Tern) {
 				</div>
 				<button class="icon-btn" title="Remove" aria-label="Remove"
 					on:click={move |app: &mut Tern, _| {
-						let mcp = &mut app.session.settings.agents.mcp;
+						let mcp = &mut host_agents(app).mcp;
 						if i < mcp.len() {
 							mcp.remove(i);
 							kit::refresh(app);
-							kit::save(app);
+							kit::save(app, At::Host);
 						}
 					}}><i:trash/></button>
 			</div>
@@ -619,14 +629,14 @@ fn mcp_list(app: &mut Tern) {
 				<button class="pf-sw" class:on={on} role="switch" aria-checked={on.to_string()}
 					aria-label="Enabled" title="Enabled"
 					on:click={move |app: &mut Tern, ev: &mut Event| {
-						let Some(server) = app.session.settings.agents.mcp.get_mut(i) else {
+						let Some(server) = host_agents(app).mcp.get_mut(i) else {
 							return;
 						};
 						server.enabled = !server.enabled;
 						let on = server.enabled;
 						app.ui.toggle_class(ev.current, "on", on);
 						app.ui.set_attr(ev.current, "aria-checked", on.to_string());
-						kit::save(app);
+						kit::save(app, At::Host);
 					}}><i class="knob"/></button>
 			</div>
 		);
@@ -651,11 +661,11 @@ fn mcp_list(app: &mut Tern) {
 						item
 					};
 					item.on_click(move |app: &mut Tern| {
-						if let Some(server) = app.session.settings.agents.mcp.get_mut(i) {
+						if let Some(server) = host_agents(app).mcp.get_mut(i) {
 							server.transport = retransport(&server.transport, label);
 						}
 						kit::refresh(app);
-						kit::save(app);
+						kit::save(app, At::Host);
 					})
 				})
 				.collect();
@@ -680,11 +690,11 @@ fn mcp_list(app: &mut Tern) {
 				all
 			};
 			let mut items = vec![all.on_click(move |app: &mut Tern| {
-				if let Some(server) = app.session.settings.agents.mcp.get_mut(i) {
+				if let Some(server) = host_agents(app).mcp.get_mut(i) {
 					server.agents.clear();
 				}
 				kit::refresh(app);
-				kit::save(app);
+				kit::save(app, At::Host);
 			})];
 			// The catalog's agents, then ids it no longer has, so they can go.
 			let unknown = listed
@@ -700,11 +710,11 @@ fn mcp_list(app: &mut Tern) {
 					item
 				};
 				items.push(item.on_click(move |app: &mut Tern| {
-					if let Some(server) = app.session.settings.agents.mcp.get_mut(i) {
+					if let Some(server) = host_agents(app).mcp.get_mut(i) {
 						toggle_agent(&mut server.agents, &id);
 					}
 					kit::refresh(app);
-					kit::save(app);
+					kit::save(app, At::Host);
 				}));
 			}
 			menus::toggle_below(app, ev.current, items);
@@ -715,9 +725,9 @@ fn mcp_list(app: &mut Tern) {
 /// Changes MCP server `i` with `f`, saving shortly after.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn edit_mcp(app: &mut Tern, i: usize, f: impl FnOnce(&mut McpServer)) {
-	if let Some(server) = app.session.settings.agents.mcp.get_mut(i) {
+	if let Some(server) = host_agents(app).mcp.get_mut(i) {
 		f(server);
-		kit::save_soon(app);
+		kit::save_soon(app, At::Host);
 	}
 }
 
@@ -878,9 +888,9 @@ fn rename_agent(agents: &mut Vec<String>, old: &str, new: &str) {
 /// Changes custom agent `i` with `f`, saving shortly after.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn edit(app: &mut Tern, i: usize, f: impl FnOnce(&mut CustomAgent)) {
-	if let Some(agent) = app.session.settings.agents.custom.get_mut(i) {
+	if let Some(agent) = host_agents(app).custom.get_mut(i) {
 		f(agent);
-		kit::save_soon(app);
+		kit::save_soon(app, At::Host);
 	}
 }
 

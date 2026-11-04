@@ -6,7 +6,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::Event;
 use stencil_ui::{Modifiers, NodeId, ui};
 
-use super::Tern;
+use super::{At, Tern};
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use crate::{firstrun::Integration, settings::Renderer, view::hangs};
 use crate::{
@@ -281,28 +281,37 @@ pub fn general(app: &mut Tern) {
 fn start_folder(app: &mut Tern, sec: NodeId) {
 	use crate::view::git::pathpick;
 
-	let value = app.session.settings.start_folder.clone();
 	let ctl = row(
 		app,
 		sec,
 		"Start folder",
 		&format!(
-			"Where new windows and sessions on {} start, and new tabs with no directory to inherit. \
-			 Empty, or a folder that is gone, starts at home.",
+			"Where new windows and sessions on {} start, and new tabs with no directory to inherit; \
+			 a remote host's tabs start in its own. Empty, or a folder that is gone, starts at home.",
 			hosts::THIS_MACHINE
 		),
 	);
+	let at = super::remote::place_key(app, ctl, "start_folder");
+	let value = super::remote::settings(app, at).start_folder.clone();
+	// The host's folders, through its daemon, for a remote host's.
+	let source = match (at, super::remote::host(app)) {
+		(At::Host, Some(host)) => app
+			.session
+			.files_client(host)
+			.map_or_default(crate::browse::Source::Remote),
+		_ => crate::browse::Source::Local,
+	};
 	stack(app, ctl);
 	app.ui.add_class(ctl, "wide");
 	let opts = pathpick::Opts {
-		value:       &value,
+		value: &value,
 		placeholder: "~",
-		kind:        pathpick::Kind::Dir,
-		inline:      false,
-		source:      crate::browse::Source::Local,
-		on_change:   std::rc::Rc::new(|app: &mut Tern, text: &str| {
-			text.clone_into(&mut app.session.settings.start_folder);
-			stencil_kit::prefs::save_soon(app);
+		kind: pathpick::Kind::Dir,
+		inline: false,
+		source,
+		on_change: std::rc::Rc::new(move |app: &mut Tern, text: &str| {
+			text.clone_into(&mut super::remote::settings(app, at).start_folder);
+			stencil_kit::prefs::save_soon(app, at);
 		}),
 	};
 	let picker = pathpick::mount(app, ctl, &opts);
@@ -434,7 +443,7 @@ fn start_at_login(app: &mut Tern, on: bool) -> bool {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn integrate(app: &mut Tern, how: Integration) {
 	app.session.settings.desktop_integration = how == Integration::Install;
-	stencil_kit::prefs::save(app);
+	stencil_kit::prefs::save(app, At::Client);
 	if !app.session.ephemeral() {
 		crate::firstrun::integrate(how);
 	}
@@ -976,7 +985,7 @@ fn omp_folder(app: &mut Tern, sec: NodeId) {
 		source:      crate::browse::Source::Local,
 		on_change:   std::rc::Rc::new(|app: &mut Tern, text: &str| {
 			text.trim().clone_into(&mut app.session.settings.omp_dir);
-			stencil_kit::prefs::save_soon(app);
+			stencil_kit::prefs::save_soon(app, At::Client);
 		}),
 	};
 	let picker = pathpick::mount(app, ctl, &opts);

@@ -99,13 +99,22 @@ use crate::{
 /// scrollback ([`Request::HistoryPage`], [`Reply::History`]'s `top` and
 /// `more`) and say which panes they show ([`Request::Shown`])
 /// ([`PULL_LEVEL`]).
+/// 43: windows say whether shells draw native prompts
+/// ([`Request::NativePrompt`]) and read and edit the machine's host
+/// preferences ([`Request::HostSettings`], [`Reply::HostSettings`],
+/// [`HOST_SETTINGS_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 42;
+pub const VERSION: u32 = 43;
+
+/// The first level whose daemons answer [`Request::HostSettings`]: a
+/// window shows and edits a remote host's host preferences
+/// ([`crate::settings::side`]) only on one of this level or later.
+pub const HOST_SETTINGS_LEVEL: u32 = 43;
 
 /// The first level whose windows pull each pane's screen.
 ///
@@ -616,6 +625,18 @@ pub enum Request {
 	Lenses {
 		/// The lenses' ids (`git.log`).
 		off: Vec<String>,
+	},
+	/// Whether shells draw native prompt bars (the window's
+	/// `native_prompt` setting, a viewer preference): off, a shell's fork
+	/// starts without one.
+	NativePrompt(bool),
+	/// This machine's host preferences ([`crate::settings::side`]),
+	/// answered by [`Reply::HostSettings`]: as they are, or after applying
+	/// `patch` (JSON, `settings.json`'s shape, host preferences only) and
+	/// saving them. Windows only.
+	HostSettings {
+		/// What to change; `None` reads.
+		patch: Option<String>,
 	},
 	/// Replace the daemon with the build at `exe` in place (Unix `exec`),
 	/// handing it every running program with its screen and scrollback
@@ -1269,8 +1290,9 @@ pub struct Spawn {
 	pub pane:      u64,
 	/// Working directory.
 	pub cwd:       String,
-	/// The program; empty for the daemon user's login shell (`$SHELL` as
-	/// the daemon sees it, run with the login flag).
+	/// The program; empty for the daemon's machine's shell (its Shell
+	/// setting, else `$SHELL` as the daemon sees it, run with the login
+	/// flag).
 	pub program:   String,
 	/// Its arguments.
 	pub args:      Vec<String>,
@@ -1690,6 +1712,15 @@ pub enum Reply {
 		epoch: u64,
 		/// The panes.
 		panes: Vec<u64>,
+	},
+	/// The answer to [`Request::HostSettings`]: the machine's host
+	/// preferences after the patch, if any.
+	HostSettings {
+		/// The host preferences (JSON, `settings.json`'s shape).
+		settings: String,
+		/// Why the patch was refused or did not save; empty when it did (or
+		/// there was none).
+		error:    String,
 	},
 	/// Pane `pane` is in sync ([`PULL_LEVEL`]): its [`Reply::Snapshot`], or
 	/// the output the window missed (`replayed`), came just before on its
@@ -2762,6 +2793,10 @@ impl From<&Request> for pb::Request {
 			}),
 			&Request::Scrollback { lines } => Kind::Scrollback(request::Scrollback { lines }),
 			Request::Lenses { off } => Kind::Lenses(request::Lenses { off: off.clone() }),
+			&Request::NativePrompt(on) => Kind::NativePrompt(request::NativePrompt { on }),
+			Request::HostSettings { patch } => {
+				Kind::HostSettings(request::HostSettings { patch: patch.clone() })
+			},
 			Request::Upgrade { id, exe } => {
 				Kind::Upgrade(request::Upgrade { id: *id, exe: exe.clone() })
 			},
@@ -2930,6 +2965,8 @@ impl TryFrom<pb::Request> for Request {
 			},
 			Kind::Scrollback(m) => Self::Scrollback { lines: m.lines },
 			Kind::Lenses(m) => Self::Lenses { off: m.off },
+			Kind::NativePrompt(m) => Self::NativePrompt(m.on),
+			Kind::HostSettings(m) => Self::HostSettings { patch: m.patch },
 			Kind::Upgrade(m) => Self::Upgrade { id: m.id, exe: m.exe },
 			Kind::PluginReload(m) => Self::PluginReload { id: m.id, plugin: m.plugin },
 			Kind::BlockEvent(m) => Self::BlockEvent { pane: m.pane, block: m.block, event: m.event },
@@ -3152,6 +3189,10 @@ impl From<&Reply> for pb::Reply {
 			Reply::Panes { epoch, panes } => {
 				Kind::Panes(reply::Panes { epoch: *epoch, panes: panes.clone() })
 			},
+			Reply::HostSettings { settings, error } => Kind::HostSettings(reply::HostSettings {
+				settings: settings.clone(),
+				error:    error.clone(),
+			}),
 			&Reply::Synced { pane, seq, lines, replayed, gone, generation } => {
 				Kind::Synced(reply::Synced { pane, seq, lines, replayed, gone, generation })
 			},
@@ -3271,6 +3312,7 @@ impl TryFrom<pb::Reply> for Reply {
 			Kind::Relaunch(_) => Self::Relaunch,
 			Kind::Restart(m) => Self::Restart { id: m.id, windows: m.windows, kept: m.kept },
 			Kind::Panes(m) => Self::Panes { epoch: m.epoch, panes: m.panes },
+			Kind::HostSettings(m) => Self::HostSettings { settings: m.settings, error: m.error },
 			Kind::Synced(m) => Self::Synced {
 				pane:       m.pane,
 				seq:        m.seq,
@@ -3686,6 +3728,11 @@ mod tests {
 			Request::Scrollback { lines: 200_000 },
 			Request::Lenses { off: vec![String::from("git.log"), String::from("files.ls")] },
 			Request::Lenses { off: Vec::new() },
+			Request::NativePrompt(false),
+			Request::NativePrompt(true),
+			Request::HostSettings { patch: None },
+			Request::HostSettings { patch: Some(String::new()) },
+			Request::HostSettings { patch: Some(String::from("{\"shell\":\"fish\"}")) },
 			Request::Layout(String::from("{\"spaces\":[]}")),
 			Request::Theme(Box::new(theme())),
 			Request::Theme(Box::default()),
@@ -3892,6 +3939,14 @@ mod tests {
 			},
 			Reply::Output { pane: 2, bytes: Bytes::from(vec![0, 255, 27]), seq: u64::MAX },
 			Reply::Panes { epoch: 1 << 50, panes: vec![2, 9] },
+			Reply::HostSettings {
+				settings: String::from("{\"shell\":\"fish\"}"),
+				error:    String::new(),
+			},
+			Reply::HostSettings {
+				settings: String::from("{}"),
+				error:    String::from("`font_size` is not a host preference"),
+			},
 			Reply::Synced {
 				pane:       2,
 				seq:        7,

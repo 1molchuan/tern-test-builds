@@ -1,6 +1,7 @@
 //! Proc macros for the retained UI (`ui!` markup that mounts element trees and
-//! binds refs), apps (`#[app]`), command grammars (`#[derive(Grammar)]`) and
-//! widget props (`#[derive(Props)]`).
+//! binds refs), apps (`#[app]`), command grammars (`#[derive(Grammar)]`),
+//! widget props (`#[derive(Props)]`) and the machine each setting belongs to
+//! (`#[derive(Sides)]`).
 //!
 //! `stencil_ui::ui!` (which forwards to [`ui_impl!`] with its `$crate`)
 //! lowers HTML-like markup into calls on `stencil_ui::Ui`:
@@ -46,6 +47,7 @@ mod app;
 mod grammar;
 mod markup;
 mod props;
+mod sides;
 mod ui;
 
 /// Makes an app binary out of its boot function (re-exported as
@@ -205,6 +207,40 @@ pub fn grammar(input: TokenStream) -> TokenStream {
 #[proc_macro_derive(Props, attributes(prop))]
 pub fn props(input: TokenStream) -> TokenStream {
 	match props::expand(input.into()) {
+		Ok(tokens) => tokens.into(),
+		Err(error) => error.into_compile_error().into(),
+	}
+}
+
+/// Says which machine each field of a settings struct belongs to: the one
+/// running the programs (`host`), the one showing them (`viewer`, a field
+/// without the attribute), or each its own (`host | viewer`).
+///
+/// Implements `Sides` of the module `#[sides(…)]` names, which also holds
+/// `Side` (with `HOST`, `VIEWER` and `BOTH`): `side(path)` answers for a
+/// field's name, followed by any keys inside it. A `#[side(nested)]` field's
+/// type derives `Sides` too and answers for the keys under it; the field
+/// itself answers `None`, as does a name the struct lacks.
+///
+/// ```ignore
+/// #[derive(Sides)]
+/// #[sides(crate::settings::side)]
+/// pub struct Settings {
+/// 	/// The window's font size.
+/// 	pub font_size: u16,
+/// 	/// The shell this machine's panes run.
+/// 	#[side(host)]
+/// 	pub shell:     String,
+/// 	/// Each machine checks for its own updates.
+/// 	#[side(host | viewer)]
+/// 	pub auto_update: bool,
+/// 	#[side(nested)]
+/// 	pub agents:    AgentSettings,
+/// }
+/// ```
+#[proc_macro_derive(Sides, attributes(side, sides))]
+pub fn sides(input: TokenStream) -> TokenStream {
+	match sides::expand(input.into()) {
 		Ok(tokens) => tokens.into(),
 		Err(error) => error.into_compile_error().into(),
 	}

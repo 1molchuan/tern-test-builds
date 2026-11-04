@@ -82,6 +82,20 @@ pub fn any(app: &Tern) -> bool {
 		.any(|h| offered(app, h.id).is_some())
 }
 
+/// Updates host `id` unasked, as its own Update automatically setting says
+/// (`auto_update`, which each machine keeps: a host without a window of its
+/// own updates when a window reaches it): when it runs an older Tern whose
+/// service updates over the link and this window is signed in to Stencil.
+/// Otherwise its Update button stays the way (the system service asks for
+/// a password in a tab there).
+pub fn auto(app: &mut Tern, id: HostId) {
+	let over_link = offered(app, id).is_some_and(|upgrade| upgrade.command().is_none());
+	if over_link && gate::signed_in(app) && gate::access(app).is_some() {
+		tracing::info!(host = id, "remote host updates itself: updating it");
+		start(app, id);
+	}
+}
+
 /// Updates host `id` the way its service takes it: over the link, else in
 /// a tab there running `tern remote update`.
 pub fn start(app: &mut Tern, id: HostId) {

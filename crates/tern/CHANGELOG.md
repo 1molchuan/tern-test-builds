@@ -16,11 +16,14 @@ versions (`src/changelog.rs`).
 ### Added
 
 - **Your own syntax highlighting**: put a Sublime syntax (`NAME.sublime-syntax`) in the syntaxes folder (Settings › Advanced › Syntaxes folder) to highlight a language Tern doesn't know, or replace a built-in one; restart Tern to pick it up
+- **Remote hosts' own settings**: in a tab on a remote host, every setting says whether it applies at the host or at the client; the host's (its shell, start folder, agent chats, custom agents and MCP servers, sharing) show and save on the host, and those each machine keeps (updates, crash reports, plugins) let you pick which one you edit
 
 ### Changed
 
 - **Signing in is optional**: Tern opens without a Stencil account and offers it once on first start; sign in later from the palette (Sign in to Stencil) for updates and Stencil Cloud
 - Clicking a working tree's row in a git block shows its changes beside the graph, ready to stage and commit, instead of switching the Files pane; double-click another worktree's row to open it
+- A remote host's new tabs start in its own Start folder and run its own Shell setting
+- A remote host with Update automatically on updates itself when Tern connects to it running an older version
 
 #### omp & agent chats
 
@@ -33,6 +36,7 @@ versions (`src/changelog.rs`).
 - Arrow keys in a rendered Markdown file no longer leave it with unsaved changes (past a code block at its start or end, or inline code at a line's end), which made outside edits raise a conflict instead of reloading
 - Pastes, screens and scrollback in remote sessions no longer crawl after a few seconds of typing or light output; they move at the connection's full speed again
 - Worktrees with the same folder name no longer share one name in git blocks, where opening one could open the other: their parent folder tells them apart
+- Turning the native prompt off now also applies to chats forked on a remote host, which used to follow that host's own settings
 
 #### omp & agent chats
 

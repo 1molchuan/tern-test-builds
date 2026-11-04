@@ -63,10 +63,13 @@
 //! impl PrefsApp for MyApp {
 //! 	type Page = Page;
 //! 	type Settings = Settings;
+//! 	type Place = ();
 //! 	type Key = ();
+//! 	const OWN: () = ();
 //! 	fn prefs(&mut self) -> &mut Prefs<Self> { &mut self.prefs }
-//! 	fn settings(&mut self) -> &mut Settings { &mut self.settings }
-//! 	fn save_settings(&mut self) { let _ = self.settings.save(); }
+//! 	fn settings(&mut self, (): ()) -> &mut Settings { &mut self.settings }
+//! 	fn save_settings(&mut self, (): ()) { let _ = self.settings.save(); }
+//! 	fn place(&mut self, _: NodeId, _: &dyn Fn(&mut Settings)) {}
 //! 	fn render(&mut self) { stencil_kit::prefs::sync(self) }
 //! 	fn key(&self) {}
 //! 	fn groups(&self) -> Vec<Group<Page>> { vec![Group::new("App", Page::ALL.to_vec())] }
@@ -118,17 +121,30 @@ pub trait PrefsApp: HasUi + Sized + 'static {
 	type Page: Page;
 	/// The settings the controls read and write.
 	type Settings;
+	/// Which copy of the settings a control reads and writes: `()` for an
+	/// app with one, else its own and others' (another machine's).
+	type Place: Copy + PartialEq + 'static;
 	/// Everything besides the page and the query the pages' structure
 	/// depends on (open repository, hosts, …); the page rebuilds when it
 	/// changes.
 	type Key: PartialEq;
 
+	/// The app's own settings: where rows editing through the app's own
+	/// handlers ([`keys`]) save.
+	const OWN: Self::Place;
+
 	/// The page's state.
 	fn prefs(&mut self) -> &mut Prefs<Self>;
-	/// The settings.
-	fn settings(&mut self) -> &mut Self::Settings;
-	/// Persists (and applies) the settings: the persistence hook.
-	fn save_settings(&mut self);
+	/// The settings at `place`.
+	fn settings(&mut self, place: Self::Place) -> &mut Self::Settings;
+	/// Persists (and applies) the settings at `place`: the persistence
+	/// hook.
+	fn save_settings(&mut self, place: Self::Place);
+	/// Where the control in row slot `ctl` reads and writes, told by what
+	/// its setter changes: `probe` gives it another value on a copy of the
+	/// app's own settings. The app may mark the row (with the machine it
+	/// edits); a control the probe changes nothing of is the app's own.
+	fn place(&mut self, ctl: NodeId, probe: &dyn Fn(&mut Self::Settings)) -> Self::Place;
 	/// Re-renders the app (which calls [`sync`]).
 	fn render(&mut self);
 	/// The current [`Self::Key`].
@@ -261,8 +277,8 @@ pub struct Prefs<A: PrefsApp> {
 	rev:       u64,
 	/// Debounced saves: the latest request.
 	save_seq:  u64,
-	/// Settings changed but not yet saved.
-	dirty:     bool,
+	/// Where settings changed but are not yet saved.
+	pending:   Option<A::Place>,
 	/// The chords a sequence recorder has so far.
 	chords:    Vec<KeyPress>,
 	/// The modifier key pressed alone on a recorder: a tap if it goes up
@@ -295,7 +311,7 @@ impl<A: PrefsApp> Default for Prefs<A> {
 			found:     None,
 			rev:       0,
 			save_seq:  0,
-			dirty:     false,
+			pending:   None,
 			chords:    Vec::new(),
 			tap:       None,
 			chord_seq: 0,
@@ -1288,25 +1304,34 @@ fn filter<A: 'static>(ui: &mut stencil_ui::Ui<A>, doc: NodeId, terms: &[String])
 
 // ------------------------------------------------------------ persistence
 
-/// Saves the settings now and re-renders (discrete controls).
-pub fn save<A: PrefsApp>(app: &mut A) {
-	let p = app.prefs();
-	p.dirty = false;
-	p.save_seq += 1;
-	app.save_settings();
+/// Saves the settings at `place` now (with edits elsewhere still waiting)
+/// and re-renders (discrete controls).
+pub fn save<A: PrefsApp>(app: &mut A, place: A::Place) {
+	if let Some(other) = app.prefs().pending.take().filter(|&other| other != place) {
+		app.save_settings(other);
+	}
+	app.prefs().save_seq += 1;
+	app.save_settings(place);
 	app.render();
 }
 
-/// Saves shortly after the last keystroke (text fields).
-pub fn save_soon<A: PrefsApp>(app: &mut A) {
+/// Saves the settings at `place` shortly after the last keystroke (text
+/// fields); edits waiting elsewhere save at once.
+pub fn save_soon<A: PrefsApp>(app: &mut A, place: A::Place) {
+	if let Some(other) = app
+		.prefs()
+		.pending
+		.replace(place)
+		.filter(|&other| other != place)
+	{
+		app.save_settings(other);
+	}
 	let p = app.prefs();
-	p.dirty = true;
 	p.save_seq += 1;
 	let seq = p.save_seq;
 	app.ui().after(SAVE_DELAY_MS, move |app: &mut A| {
-		let p = app.prefs();
-		if p.save_seq == seq && p.dirty {
-			save(app);
+		if app.prefs().save_seq == seq && app.prefs().pending.is_some() {
+			save(app, place);
 		}
 	});
 }
@@ -1314,10 +1339,9 @@ pub fn save_soon<A: PrefsApp>(app: &mut A) {
 /// Saves edits still waiting for their debounce.
 pub fn flush<A: PrefsApp>(app: &mut A) {
 	let p = app.prefs();
-	if p.dirty {
-		p.dirty = false;
+	if let Some(place) = p.pending.take() {
 		p.save_seq += 1;
-		app.save_settings();
+		app.save_settings(place);
 	}
 }
 
@@ -1382,18 +1406,19 @@ pub fn switch<A: PrefsApp>(
 	get: Get<A, bool>,
 	set: Set<A, bool>,
 ) -> NodeId {
-	let on = get(app.settings());
 	let ctl = row(app, sec, label, hint);
+	let place = app.place(ctl, &|s| set(s, !get(s)));
+	let on = get(app.settings(place));
 	let ui = app.ui();
 	ui!(ui, ctl =>
 		<button class="pf-sw" class:on={on} role="switch" aria-checked={on.to_string()} aria-label={label.to_owned()}
 			on:click={move |app: &mut A, ev: &mut Event| {
-				let on = !get(app.settings());
-				set(app.settings(), on);
+				let on = !get(app.settings(place));
+				set(app.settings(place), on);
 				let ui = app.ui();
 				ui.toggle_class(ev.current, "on", on);
 				ui.set_attr(ev.current, "aria-checked", on.to_string());
-				save(app);
+				save(app, place);
 			}}><i class="knob"/></button>
 	);
 	ctl
@@ -1453,7 +1478,18 @@ pub fn stepper_input<A: PrefsApp>(
 	set: Set<A, i64>,
 	steps: Steps,
 ) -> NodeId {
-	let v = get(app.settings());
+	let place = app.place(parent, &|s| {
+		let v = get(s);
+		set(
+			s,
+			if v < steps.max {
+				v + steps.step.max(1)
+			} else {
+				v - steps.step.max(1)
+			},
+		);
+	});
+	let v = get(app.settings(place));
 	let (less, more) = (format!("Decrease {label}"), format!("Increase {label}"));
 	let ui = app.ui();
 	let r = ui!(ui, parent =>
@@ -1480,12 +1516,12 @@ pub fn stepper_input<A: PrefsApp>(
 	for (button, sign) in [(r.minus, -1), (r.plus, 1)] {
 		let value = r.value;
 		ui.on(button, EventKind::Click, move |app: &mut A, _| {
-			let old = get(app.settings());
+			let old = get(app.settings(place));
 			let new = (old + sign * steps.step).clamp(steps.min, steps.max);
 			if new != old {
-				set(app.settings(), new);
+				set(app.settings(place), new);
 				app.ui().set_text(value, &steps.label(new));
-				save(app);
+				save(app, place);
 			}
 		});
 	}
@@ -1503,12 +1539,11 @@ pub fn text<A: PrefsApp>(
 	get: Get<A, String>,
 	set: Set<A, String>,
 ) -> NodeId {
-	let v = get(app.settings());
 	let ctl = row(app, sec, label, hint);
 	if app.prefs().form == Form::Sheet {
 		stack(app, ctl);
 	}
-	let input = text_input(app, ctl, placeholder, &v, set);
+	let input = text_input(app, ctl, placeholder, get, set);
 	app.ui().set_attr(input, "aria-label", label.to_owned());
 	ctl
 }
@@ -1518,20 +1553,22 @@ pub fn text_input<A: PrefsApp>(
 	app: &mut A,
 	parent: NodeId,
 	placeholder: &str,
-	value: &str,
+	get: Get<A, String>,
 	set: Set<A, String>,
 ) -> NodeId {
+	let place = app.place(parent, &|s| set(s, format!("{}\u{1}", get(s))));
+	let value = get(app.settings(place));
 	let ui = app.ui();
 	let input = ui!(ui, parent =>
 		<input class="pf-in mono" placeholder={placeholder.to_owned()} autocomplete="off" spellcheck="false"
 			on:input={move |app: &mut A, ev: &mut Event| {
 				let v = app.ui().input_value(ev.current).to_owned();
-				set(app.settings(), v);
-				save_soon(app);
+				set(app.settings(place), v);
+				save_soon(app, place);
 			}}/>
 	)
 	.root;
-	ui.set_input_value(input, value);
+	ui.set_input_value(input, &value);
 	input
 }
 
@@ -1545,8 +1582,14 @@ pub fn segmented<A: PrefsApp, T: Copy + PartialEq + 'static>(
 	get: Get<A, T>,
 	set: Set<A, T>,
 ) -> NodeId {
-	let current = get(app.settings());
 	let ctl = row(app, sec, label, hint);
+	let other = |current: T| options.iter().map(|&(v, _)| v).find(|&v| v != current);
+	let place = app.place(ctl, &|s| {
+		if let Some(v) = other(get(s)) {
+			set(s, v);
+		}
+	});
+	let current = get(app.settings(place));
 	let ui = app.ui();
 	let seg =
 		ui!(ui, ctl => <div class="pf-seg" role="radiogroup" aria-label={label.to_owned()}/>).root;
@@ -1562,8 +1605,8 @@ pub fn segmented<A: PrefsApp, T: Copy + PartialEq + 'static>(
 							ui.set_attr(b, "aria-checked", (b == ev.current).to_string());
 						}
 					}
-					set(app.settings(), value);
-					save(app);
+					set(app.settings(place), value);
+					save(app, place);
 				}}>{name.to_owned()}</button>
 		);
 	}
@@ -1842,7 +1885,7 @@ fn commit<A: PrefsApp, K>(
 /// puts focus back on the row, on its recorder (aria-label `recorder`).
 fn edited<A: PrefsApp>(app: &mut A, recorder: &str) {
 	refresh(app);
-	save(app);
+	save(app, A::OWN);
 	let ui = app.ui();
 	let found = ui.query_all(".pf-add").ok().and_then(|nodes| {
 		nodes.into_iter().find(|&n| {
@@ -2037,17 +2080,22 @@ mod tests {
 		impl PrefsApp for App {
 			type Key = (bool, bool);
 			type Page = P;
+			type Place = ();
 			type Settings = Settings;
+
+			const OWN: () = ();
 
 			fn prefs(&mut self) -> &mut Prefs<Self> {
 				&mut self.prefs
 			}
 
-			fn settings(&mut self) -> &mut Settings {
+			fn settings(&mut self, (): ()) -> &mut Settings {
 				&mut self.settings
 			}
 
-			fn save_settings(&mut self) {}
+			fn save_settings(&mut self, (): ()) {}
+
+			fn place(&mut self, _: NodeId, _: &dyn Fn(&mut Settings)) {}
 
 			fn render(&mut self) {
 				super::super::sync(self);

@@ -108,7 +108,8 @@ its entry runs. The controls that exist are coarse:
   Plugins has a switch per plugin.
 - Each machine reads its own settings and plugins folder: disabling a
   plugin on your Mac does not disable it on a remote host, and the other
-  way round.
+  way round. In a tab on that host, Preferences › Plugins can switch its
+  plugins too (At host).
 
 See [Packages and Manifests](packages.md#settings).
 

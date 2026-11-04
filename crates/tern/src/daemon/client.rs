@@ -314,6 +314,15 @@ pub enum Update {
 	/// Tern restarts ([`wire::Reply::Relaunch`]; for a window that said it
 	/// starts again when asked, [`Client::offer_relaunch`]).
 	Relaunch,
+	/// The daemon's machine's host preferences (JSON, `settings.json`'s
+	/// shape) after a [`Client::host_settings`], with why its patch was
+	/// refused (empty: it saved, or there was none).
+	HostSettings {
+		/// The host preferences.
+		settings: String,
+		/// Why the patch did not apply.
+		error:    String,
+	},
 	/// The daemon's plugin catalog (JSON) after a reload of `plugin` (empty:
 	/// all of them).
 	Plugins {
@@ -1791,6 +1800,7 @@ impl Shared {
 			| Update::ControlCall { .. }
 			| Update::Relaunch
 			| Update::Plugins { .. }
+			| Update::HostSettings { .. }
 			| Update::LensView { .. }
 			| Update::Effects(_)
 			| Update::Prompt { .. }
@@ -1983,6 +1993,9 @@ impl Shared {
 			},
 			Reply::Plugins { id: 0, catalog, plugin } => {
 				self.push(Update::Plugins { catalog, plugin });
+			},
+			Reply::HostSettings { settings, error } => {
+				self.push(Update::HostSettings { settings, error });
 			},
 			Reply::Inspect { id, .. }
 			| Reply::Process { id, .. }
@@ -3382,6 +3395,25 @@ impl Client {
 	/// off, its running ones included.
 	pub fn lenses(&self, off: Vec<String>) {
 		self.shared.send(&Request::Lenses { off });
+	}
+
+	/// Says whether shells draw native prompt bars (the window's setting):
+	/// off, the daemon forks a shell without its prompt.
+	pub fn native_prompt(&self, on: bool) {
+		self.shared.send(&Request::NativePrompt(on));
+	}
+
+	/// Asks for the daemon's machine's host preferences
+	/// ([`crate::settings::side`]), after applying `patch` (JSON,
+	/// `settings.json`'s shape) when given; they arrive as
+	/// [`Update::HostSettings`]. False (nothing sent) when the daemon is
+	/// older than [`wire::HOST_SETTINGS_LEVEL`].
+	pub fn host_settings(&self, patch: Option<String>) -> bool {
+		let runs = self.shared.level.load(Ordering::Relaxed) >= wire::HOST_SETTINGS_LEVEL;
+		if runs {
+			self.shared.send(&Request::HostSettings { patch });
+		}
+		runs
 	}
 
 	/// Has every pane of the daemon keep at most `lines` lines of

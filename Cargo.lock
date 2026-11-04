@@ -8827,6 +8827,7 @@ dependencies = [
  "stencil-kit",
  "stencil-lens",
  "stencil-login",
+ "stencil-macros",
  "stencil-markdown",
  "stencil-markdown-view",
  "stencil-model",

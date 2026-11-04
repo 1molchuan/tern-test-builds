@@ -19,6 +19,7 @@ use std::{
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use stencil_kit::caret::{CaretShape, CursorStyle, Pulse, Trail};
+use stencil_macros::Sides;
 use stencil_surface::{Chat, view::TAB_WIDTH};
 use stencil_sys::user::Env;
 use stencil_term::{ClipboardPolicy, PromptConfig, PromptStyle, prompt_bar::design::Parts};
@@ -1056,9 +1057,12 @@ pub enum CrossSessionClick {
 	Stay,
 }
 
-/// Everything Tern remembers between launches.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// Everything Tern remembers between launches; each field's `#[side]` says
+/// which machine it applies on in a remote tab ([`side`]: the window's
+/// unless marked).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Sides)]
 #[serde(default)]
+#[sides(crate::settings::side)]
 pub struct Settings {
 	/// Appearance: follow the system, or always light or dark; it picks
 	/// [`Settings::theme_dark`] or [`Settings::theme_light`].
@@ -1266,8 +1270,10 @@ pub struct Settings {
 	pub fold_output_lines:       u32,
 	/// Plugins under `<config>/plugins` (`docs`) load on
 	/// this machine; off, none does.
+	#[side(host | viewer)]
 	pub plugins:                 bool,
 	/// Plugin ids that stay unloaded while [`Self::plugins`] is on.
+	#[side(host | viewer)]
 	pub plugins_disabled:        Vec<String>,
 	/// The shell's Tab completions show in a native popover at the cursor
 	/// (the shell still decides what completes); off, the shell lists them.
@@ -1306,7 +1312,9 @@ pub struct Settings {
 	/// The shell local blocks run as a login shell (`fish`,
 	/// `/opt/homebrew/bin/nu`, `~/.local/bin/nu`), with the flags it takes
 	/// ([`crate::profile::login_args`]); empty: the baked one
-	/// ([`crate::profile::shell`]).
+	/// ([`crate::profile::shell`]). A remote host's shells are its own
+	/// setting's.
+	#[side(host)]
 	pub shell:                   String,
 	/// Lines of scrollback each terminal pane keeps (default
 	/// [`crate::profile::SCROLLBACK_LINES`]); older lines are dropped as new
@@ -1344,6 +1352,7 @@ pub struct Settings {
 	/// The folder on this machine where windows, sessions and tabs start
 	/// when they have no directory to inherit (`~` for home; empty: home).
 	/// One that is missing or no folder starts at home.
+	#[side(host)]
 	pub start_folder:            String,
 	/// What new tabs and splits run (⌘T, ⌘D, ⇧⌘D…): a shell or the
 	/// agent command.
@@ -1357,18 +1366,23 @@ pub struct Settings {
 	/// (one already serving keeps serving until it stops). Connecting to
 	/// other machines' sessions does not read it, nor does the system
 	/// service (`tern remote serve` as root, `/etc/tern/access.toml`).
+	#[side(host)]
 	pub share_sessions:          bool,
 	/// Reconnect to the remote hosts the last window used when Tern starts.
 	pub reconnect_hosts:         bool,
 	/// Tern checks for new builds on its own, downloads them in the
 	/// background and installs a downloaded one when it quits
 	/// (`crate::update`); off, only Check for Updates asks and only Restart
-	/// to Update installs.
+	/// to Update installs. Each machine keeps its own: a remote host's
+	/// updates it when a window reaches it running an older Tern
+	/// (`view::hosts::update::auto`).
+	#[side(host | viewer)]
 	pub auto_update:             bool,
 	/// A shipped Tern sends the crash reports its panics leave in the logs
 	/// folder to build.stencil.so (`crate::crash`; Settings › Advanced ›
 	/// Send crash reports); off, they stay on disk unsent.
 	/// `TERN_CRASH_REPORTS=0|1` overrides it.
+	#[side(host | viewer)]
 	pub crash_reports:           bool,
 	/// macOS: a Tern started from a disk image, App Translocation or
 	/// Downloads offers to move itself to Applications (`view::relocate`);
@@ -1438,6 +1452,7 @@ pub struct Settings {
 	pub carly:                   carly::CarlySettings,
 	/// ACP agents: typed agent commands opening as ACP chats and your own
 	/// agents (Settings › Agents).
+	#[side(nested)]
 	pub agents:                  agents::AgentSettings,
 	/// Keys bound over the defaults, by shortcut (`ctrl+a`): each replaces
 	/// every default binding of its keys (`view::keymap` names the
@@ -2059,6 +2074,21 @@ impl Settings {
 		Ok(())
 	}
 
+	/// Writes the settings to [`config_dir`] now, on this thread, after any
+	/// queued save: a session daemon saving the host preferences a window
+	/// edited for its machine ([`side::apply_host`]).
+	///
+	/// # Errors
+	/// No configuration directory, or the settings do not serialize or
+	/// write.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn save_now(&self) -> io::Result<()> {
+		let dir = config_dir()
+			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no configuration directory"))?;
+		flush();
+		write(&dir, self.changes().map_err(io::Error::other)?)
+	}
+
 	/// Writes the settings to the page's local storage (`wake` is unused: the
 	/// write is done on return).
 	///
@@ -2214,6 +2244,7 @@ pub mod cloud;
 pub mod notebook;
 pub mod prompt;
 pub(crate) mod schema;
+pub mod side;
 pub mod sqlite;
 #[cfg(not(target_arch = "wasm32"))]
 mod writer;

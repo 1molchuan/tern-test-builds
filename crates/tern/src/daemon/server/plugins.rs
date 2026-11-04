@@ -303,6 +303,24 @@ impl Daemon {
 	/// every plugin), the catalog to it as the answer and to every window
 	/// as the broadcast (id 0), which reloads the same in them.
 	pub(super) fn reload_plugins(&mut self, from: u64, id: u64, plugin: &str) {
+		let catalog = self.reload_catalog(plugin);
+		tracing::info!(id, plugin, "plugins reloaded");
+		let plugin = plugin.to_owned();
+		self.send(from, &Reply::Plugins { id, catalog: catalog.clone(), plugin: plugin.clone() });
+		self.tell_windows(&Reply::Plugins { id: 0, catalog, plugin });
+	}
+
+	/// The plugin switches changed on disk (a window edited this machine's
+	/// host preferences): every plugin reloads under them, and every window
+	/// hears the catalog (the broadcast of [`Self::reload_plugins`]).
+	pub(super) fn reload_plugins_everywhere(&mut self) {
+		let catalog = self.reload_catalog("");
+		self.tell_windows(&Reply::Plugins { id: 0, catalog, plugin: String::new() });
+	}
+
+	/// Reloads plugin `plugin` (empty: every plugin) under the settings as
+	/// saved; the catalog after.
+	fn reload_catalog(&mut self, plugin: &str) -> String {
 		let settings = Settings::load();
 		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		match &mut self.plugins {
@@ -315,14 +333,10 @@ impl Daemon {
 			None => self.load_plugins(&settings),
 		}
 		#[cfg(any(target_os = "ios", target_os = "android"))]
-		let _ = settings;
-		let catalog = self
+		let _ = (settings, plugin);
+		self
 			.catalog_json()
-			.unwrap_or_else(|| stencil_plugins::catalog::Catalog::default().to_json());
-		tracing::info!(id, plugin, "plugins reloaded");
-		let plugin = plugin.to_owned();
-		self.send(from, &Reply::Plugins { id, catalog: catalog.clone(), plugin: plugin.clone() });
-		self.tell_windows(&Reply::Plugins { id: 0, catalog, plugin });
+			.unwrap_or_else(|| stencil_plugins::catalog::Catalog::default().to_json())
 	}
 
 	/// Pane `pane`'s lens block `block` heard `event` (JSON) from a window:

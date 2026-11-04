@@ -24,7 +24,7 @@ use stencil_kit::{
 use stencil_tern_icons::Icon;
 use stencil_ui::{Key, KeyPress, Modifiers, Shortcut, ui};
 
-use super::Tern;
+use super::{At, Tern};
 use crate::{
 	layout::Dir,
 	settings::{Binding, DEFAULT_PREFIX, KeymapPreset, OptionKey, Settings},
@@ -619,7 +619,7 @@ fn restore(app: &mut Tern, keybinds: BTreeMap<String, Binding>) {
 	app.session.settings.keybinds = keybinds;
 	crate::view::keys::apply(app);
 	kit::refresh(app);
-	kit::save(app);
+	kit::save(app, At::Client);
 }
 
 /// A keymap name as words (`add_next_occurrence`: "Add next occurrence").

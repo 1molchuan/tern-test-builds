@@ -67,11 +67,13 @@ mod notebooks;
 mod pages;
 mod plugins;
 mod prompt;
+mod remote;
 mod segments;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 
+pub use remote::At;
 use serde_json::{Value, json};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_harness::{CommandError, Settle};
@@ -280,14 +282,26 @@ impl kit::Page for Page {
 /// whose theme the gallery chooses, and, while the Git page is built
 /// (shown, or under a search, which builds every page), its repository
 /// and profiles ([`git::Key`]; other pages stay put as focus moves between
-/// checkouts), and the agents found and their installs.
-type Shape = (Vec<(u8, String)>, bool, bool, Option<git::Key>, (u64, u64), u64, u64);
+/// checkouts), the agents found and their installs, and the focused tab's
+/// remote host with its settings ([`remote::key`]).
+type Shape = (
+	Vec<(u8, String)>,
+	bool,
+	bool,
+	Option<git::Key>,
+	(u64, u64),
+	u64,
+	u64,
+	Option<(u8, u64, Vec<(String, At)>)>,
+);
 
 /// The mounted preferences.
 #[derive(Default)]
 pub struct Prefs {
 	/// The kit page.
 	kit:            kit::Prefs<Tern>,
+	/// The rows' machines while the focused tab runs on a remote host.
+	remote:         remote::Remote,
 	/// The theme the gallery previews (catalog index).
 	preview:        Option<usize>,
 	/// The settings as the page last saw them (text fields aside): a
@@ -376,40 +390,58 @@ fn off_switch(
 	id: String,
 	off: fn(&mut Settings) -> &mut Vec<String>,
 ) {
-	let on = !off(&mut app.session.settings).contains(&id);
+	let at = remote::place(app, ctl, &|s| {
+		flip(off(s), &id);
+	});
+	let on = !off(remote::settings(app, at)).contains(&id);
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
 		<button class="pf-sw" class:on={on} role="switch" aria-checked={on.to_string()} aria-label={label.to_owned()}
 			on:click={move |app: &mut Tern, ev: &mut Event| {
-				let list = off(&mut app.session.settings);
-				let on = if let Some(at) = list.iter().position(|d| *d == id) {
-					list.remove(at);
-					true
-				} else {
-					list.push(id.clone());
-					false
-				};
+				let on = flip(off(remote::settings(app, at)), &id);
 				app.ui.toggle_class(ev.current, "on", on);
 				app.ui.set_attr(ev.current, "aria-checked", on.to_string());
-				PrefsApp::save_settings(app);
+				PrefsApp::save_settings(app, at);
 			}}><i class="knob"/></button>
 	);
+}
+
+/// Takes `id` out of the id list `list` or puts it in; true when it took it
+/// out (what [`off_switch`] turns on).
+fn flip(list: &mut Vec<String>, id: &str) -> bool {
+	if let Some(at) = list.iter().position(|d| d == id) {
+		list.remove(at);
+		true
+	} else {
+		list.push(id.to_owned());
+		false
+	}
 }
 
 impl PrefsApp for Tern {
 	type Key = Shape;
 	type Page = Page;
+	type Place = At;
 	type Settings = Settings;
+
+	const OWN: At = At::Client;
 
 	fn prefs(&mut self) -> &mut kit::Prefs<Self> {
 		&mut self.prefs.kit
 	}
 
-	fn settings(&mut self) -> &mut Settings {
-		&mut self.session.settings
+	fn settings(&mut self, at: At) -> &mut Settings {
+		remote::settings(self, at)
 	}
 
-	fn save_settings(&mut self) {
+	fn place(&mut self, ctl: NodeId, probe: &dyn Fn(&mut Settings)) -> At {
+		remote::place(self, ctl, probe)
+	}
+
+	fn save_settings(&mut self, at: At) {
+		if at == At::Host && remote::save(self) {
+			return;
+		}
 		// Choosing auto-save after a delay shows its Delay row (and hides
 		// it again): the page rebuilds.
 		let delay =
@@ -501,7 +533,8 @@ impl PrefsApp for Tern {
 		let agents = self.session.agents.rev();
 		#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 		let agents = 0;
-		(hosts, attached, self.dark_slot(), git, plugins, tasks, agents)
+		let remote = remote::key(self);
+		(hosts, attached, self.dark_slot(), git, plugins, tasks, agents, remote)
 	}
 
 	fn groups(&self) -> Vec<Group<Page>> {
@@ -530,6 +563,7 @@ impl PrefsApp for Tern {
 			Page::Hosts => hosts::build(self),
 			Page::Advanced => pages::advanced(self),
 		}
+		remote::mark_rest(self);
 	}
 
 	fn showing(&mut self, page: Page) {
@@ -544,6 +578,7 @@ impl PrefsApp for Tern {
 	fn clearing(&mut self) {
 		self.prefs.prompt = prompt::Picker::default();
 		git::clearing(self);
+		remote::clearing(self);
 	}
 
 	fn closed(&mut self) {

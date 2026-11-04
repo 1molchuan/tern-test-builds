@@ -150,11 +150,9 @@ impl Daemon {
 			rows,
 			theme: None,
 			keep_open: false,
-			// Its source's style, unless the user turned the native prompt off
-			// since (the daemon isn't told: read as it starts).
-			prompt: source
-				.prompt
-				.filter(|_| crate::settings::Settings::load().native_prompt),
+			// Its source's style, unless a window said since that the user
+			// turned the native prompt off.
+			prompt: source.prompt.filter(|_| self.native_prompt),
 			plugin: None,
 			// The fork shares its source's tab, and so its sandbox.
 			limits: source.limits,

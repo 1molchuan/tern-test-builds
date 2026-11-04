@@ -435,6 +435,18 @@ message Request {
     // The lenses' ids (`git.log`).
     repeated string off = 1;
   }
+  // Whether shells draw native prompt bars (the window's `native_prompt`
+  // setting, level 43): off, a shell's fork starts without one.
+  message NativePrompt {
+    bool on = 1;
+  }
+  // This machine's host preferences (`settings::side`, level 43), answered
+  // by `Reply.HostSettings`: read when `patch` is unset, else after applying
+  // `patch` (JSON, `settings.json`'s shape, host preferences only) and
+  // saving.
+  message HostSettings {
+    optional string patch = 1;
+  }
   // Send pane `pane`'s screen to this window (level 42: a window of this
   // level gets no screen unasked but those of panes started after its
   // hello). `have` is the last `Reply.Output.seq` its mirror applied, set
@@ -701,6 +713,9 @@ message Request {
     Sync sync = 59;
     HistoryPage history_page = 60;
     Shown shown = 61;
+    // Level 43.
+    NativePrompt native_prompt = 62;
+    HostSettings host_settings = 63;
   }
   reserved 23, 29;
 }
@@ -917,6 +932,14 @@ message Reply {
   // scrollback line the snapshot leaves out, where `Request.HistoryPage`
   // starts (0 when replayed), counted in scrollback numbering `generation`
   // (0 when replayed). `gone`: the daemon has no such pane.
+  // The answer to `Request.HostSettings` (level 43): `settings` the
+  // machine's host preferences as JSON (`settings.json`'s shape) after the
+  // patch, if any; `error` why the patch was refused or did not save
+  // (empty: it did).
+  message HostSettings {
+    string settings = 1;
+    string error = 2;
+  }
   message Synced {
     uint64 pane = 1;
     uint64 seq = 2;
@@ -1283,6 +1306,8 @@ message Reply {
     // Level 42.
     Panes panes = 47;
     Synced synced = 48;
+    // Level 43.
+    HostSettings host_settings = 49;
   }
   reserved 17, 21;
 }

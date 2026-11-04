@@ -123,7 +123,9 @@ race, and the last rename wins. See
 ## Settings
 
 Two keys in `<config>/settings.json` decide which plugins load. Each machine
-reads its own settings; nothing syncs between hosts.
+keeps its own: a remote host loads its plugins by its file, your window by
+yours. In a tab on a remote host, Preferences › Plugins edits either one (its
+rows say At host or At client).
 
 | Key | Default | Effect |
 | --- | --- | --- |

@@ -59,6 +59,7 @@ stencil-markdown-view.workspace = true
 stencil-platform = { workspace = true, features = ["associations", "camera", "locale"] }
 stencil-lens.workspace = true
 stencil-markdown.workspace = true
+stencil-macros.workspace = true
 # Model fences in markdown views (the `stencil_model::Models` plugin).
 stencil-model.workspace = true
 # Notebook blocks: the nbformat model, outputs and kernel requests on every

@@ -932,6 +932,10 @@ pub struct Session {
 	/// looked ([`Self::take_relaunch`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	relaunch:              bool,
+	/// Remote hosts whose own settings say they update automatically, as
+	/// their first answer since attaching said
+	/// ([`Self::take_auto_updates`]).
+	auto_updates:          Vec<hosts::HostId>,
 	/// The window has key focus.
 	pub window_focused:    bool,
 	/// The colors programs see ([`Session::set_colors`]).
@@ -940,6 +944,10 @@ pub struct Session {
 	/// ([`Settings::scrollback_lines`], applied by
 	/// [`Self::apply_scrollback`]).
 	scrollback:            usize,
+	/// Whether shells draw native prompts, as told to the daemons
+	/// ([`Settings::native_prompt`], applied by
+	/// [`Self::apply_native_prompt`]).
+	native_prompt:         bool,
 	/// The built-in lenses every screen here runs, with the ones turned off
 	/// as told to the daemons ([`Settings::lenses_disabled`], applied by
 	/// [`Self::apply_lenses`]).
@@ -1118,6 +1126,7 @@ impl Session {
 		let native_completion = settings.native_completion;
 		let fold_lines = NonZeroU32::new(settings.fold_output_lines);
 		let scrollback = settings.scrollback_lines;
+		let native_prompt = settings.native_prompt;
 		let lenses = stencil_lens::Registry::new(&settings.lenses_disabled);
 		let prompt_config = settings.prompt_config();
 		let names = if ephemeral {
@@ -1167,9 +1176,11 @@ impl Session {
 			relaunches: false,
 			#[cfg(not(target_arch = "wasm32"))]
 			relaunch: false,
+			auto_updates: Vec::new(),
 			window_focused: true,
 			colors: stencil_term::Theme::default(),
 			scrollback,
+			native_prompt,
 			lenses: lenses.clone(),
 			prompt_config,
 			prompt_preview: None,
@@ -1804,9 +1815,9 @@ impl Session {
 		} else {
 			home_dir()
 		};
-		// A remote shell is the remote account's login shell: an empty
-		// program, which that host's daemon resolves and starts with its
-		// login flags.
+		// A remote shell is the host's (its Shell setting, else the remote
+		// account's login shell): an empty program, which that host's
+		// daemon resolves and starts with its login flags.
 		let program = if here { program } else { String::new() };
 		let args = pane.args(&program);
 		// A shell block's first prompt shows at once and takes what is typed
@@ -3797,6 +3808,7 @@ impl Session {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		self.agents.configure(&self.settings.agents);
 		self.apply_scrollback();
+		self.apply_native_prompt();
 		self.apply_lenses();
 		self.apply_prompt_config();
 		self.apply_omp_dir();
@@ -3829,6 +3841,19 @@ impl Session {
 		}
 		for term in self.panes.iter_mut().filter_map(|p| p.term.as_mut()) {
 			term.screen_mut().set_scrollback_lines(lines);
+		}
+	}
+
+	/// Applies a changed [`Settings::native_prompt`]: every daemon forks
+	/// shells with or without their native prompt from now on.
+	fn apply_native_prompt(&mut self) {
+		let on = self.settings.native_prompt;
+		if on == self.native_prompt {
+			return;
+		}
+		self.native_prompt = on;
+		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
+			client.native_prompt(on);
 		}
 	}
 
@@ -3869,6 +3894,7 @@ impl Session {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		self.agents.configure(&self.settings.agents);
 		self.apply_scrollback();
+		self.apply_native_prompt();
 		self.apply_lenses();
 		self.apply_prompt_config();
 		self.apply_omp_dir();
@@ -4438,6 +4464,7 @@ pub mod carly;
 mod control;
 pub mod file;
 pub mod git;
+pub mod host_prefs;
 pub mod hosts;
 pub mod mark;
 pub mod notebook;

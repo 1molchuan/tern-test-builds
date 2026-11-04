@@ -1,0 +1,107 @@
+//! A remote host's own host preferences ([`crate::settings::side`]) as the
+//! Settings screen shows and edits them for a tab running there: read from
+//! and saved through the host's daemon ([`Client::host_settings`]).
+
+use serde_json::Value;
+
+use super::{Session, hosts::HostId};
+#[cfg(doc)]
+use crate::daemon::client::Client;
+use crate::settings::{Settings, side};
+
+/// What the window knows of a remote host's host preferences.
+#[derive(Debug, Default)]
+pub struct HostPrefs {
+	/// As its daemon last said them, over the defaults (only the host
+	/// preferences mean anything); `None` until it answers.
+	pub settings: Option<Settings>,
+	/// Why the last save did not apply.
+	pub error:    Option<String>,
+	/// Bumped with each answer (the Settings screen rebuilds).
+	pub rev:      u64,
+}
+
+impl Session {
+	/// Asks remote host `host`'s daemon for its host preferences unless
+	/// asked since it attached; they arrive in [`Host::prefs`]. False when
+	/// there is nothing to ask: no such remote host, no daemon, or one older
+	/// than [`crate::daemon::wire::HOST_SETTINGS_LEVEL`].
+	///
+	/// [`Host::prefs`]: super::hosts::Host::prefs
+	pub fn ask_host_prefs(&mut self, host: HostId) -> bool {
+		let Some(h) = self.host_mut(host).filter(|h| !h.is_local()) else {
+			return false;
+		};
+		if h.prefs.is_some() {
+			return true;
+		}
+		let asked = h
+			.client
+			.as_ref()
+			.is_some_and(|client| client.host_settings(None));
+		if asked {
+			h.prefs = Some(HostPrefs::default());
+		}
+		asked
+	}
+
+	/// Remote host `host`'s host preferences to edit in place, once its
+	/// daemon said them; [`Self::save_host_prefs`] sends the edit.
+	pub fn host_prefs_mut(&mut self, host: HostId) -> Option<&mut Settings> {
+		self.host_mut(host)?.prefs.as_mut()?.settings.as_mut()
+	}
+
+	/// Sends remote host `host`'s edited host preferences to its daemon,
+	/// which saves them to its `settings.json` and answers with them as
+	/// saved (or why it refused).
+	pub fn save_host_prefs(&mut self, host: HostId) {
+		let Some(h) = self.host_mut(host) else {
+			return;
+		};
+		let (Some(client), Some(settings)) =
+			(&h.client, h.prefs.as_ref().and_then(|p| p.settings.as_ref()))
+		else {
+			return;
+		};
+		let patch = Value::Object(side::host_part(settings)).to_string();
+		if !client.host_settings(Some(patch)) {
+			tracing::warn!(host, "host settings unsaved: the daemon is too old");
+		}
+	}
+
+	/// Remote hosts that update automatically (their own Update
+	/// automatically on), each once per connection: the window updates them
+	/// when they run an older Tern (`view::hosts::update::auto`).
+	pub fn take_auto_updates(&mut self) -> Vec<HostId> {
+		std::mem::take(&mut self.auto_updates)
+	}
+
+	/// Host `host`'s daemon said its host preferences (`json`), with why its
+	/// last patch was refused (`error`, empty when it applied).
+	pub(super) fn hear_host_prefs(&mut self, host: HostId, json: &str, error: String) {
+		let Some(prefs) = self.host_mut(host).map(|h| h.prefs.get_or_insert_default()) else {
+			return;
+		};
+		prefs.rev += 1;
+		prefs.error = (!error.is_empty()).then_some(error);
+		// Keys of a newer build's host preferences are ignored: serde skips
+		// fields Settings lacks.
+		let updates = match serde_json::from_str::<Settings>(json) {
+			Ok(settings) => {
+				let first = prefs.settings.is_none();
+				let updates = first && settings.auto_update;
+				prefs.settings = Some(settings);
+				updates
+			},
+			Err(error) => {
+				tracing::warn!(host, error = %error, "cannot decode host settings");
+				prefs.error = Some(format!("Its settings did not decode: {error}"));
+				false
+			},
+		};
+		if updates {
+			self.auto_updates.push(host);
+		}
+		self.touch();
+	}
+}

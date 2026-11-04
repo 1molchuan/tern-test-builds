@@ -1,10 +1,38 @@
 /* Preferences (src/view/prefs): the kit's sheet (kit styles/prefs.css,
    .pf.sheet) docked at the stage's right edge; the theme gallery (tn-pg),
    the prompt style and shape pickers (tn-ps), the prompt segment designer
-   (tn-sd), host rows (tn-ph), pinned keys (tn-pk)
-   and copyable values (tn-pf-val). The sheet's content (nav strip, search,
+   (tn-sd), host rows (tn-ph), pinned keys (tn-pk), copyable values
+   (tn-pf-val) and, in a remote tab, the machine each row applies at
+   (tn-at). The sheet's content (nav strip, search,
    document) follows the font size (--tn-zoom); the sheet itself, its width
    (--tn-sheet) and its edge grip stay window px. */
+
+/* ---------- a remote tab: under each row's label, the machine it applies at (a tag), or for a setting
+   each machine keeps, a choice of the two; a host row waits, dimmed and inert, for the host's settings */
+.pf-lbl .tn-at {
+	display: flex;
+	width: max-content;
+	margin-top: 5px;
+}
+.tn-at-tag {
+	padding: 1px 6px;
+	border-radius: 5px;
+	font-size: 11px;
+	font-weight: 500;
+	color: var(--t3);
+	box-shadow: inset 0 0 0 1px var(--l2);
+}
+.pf-seg.tn-at {
+	button {
+		height: 20px;
+		padding: 0 8px;
+		font-size: 11px;
+	}
+}
+.pf-row.tn-at-wait .pf-ctl {
+	opacity: 0.45;
+	pointer-events: none;
+}
 
 /* ---------- the sheet: --tn-sheet (set from Rust, 0 while closed) is taken off the stage's right (stage.css) and the sheet
    hangs just outside it (left:100%), so it keeps the stage's top and bottom under every layout's tab bar and status line */

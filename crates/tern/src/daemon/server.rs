@@ -113,6 +113,7 @@ const fn surfaces_of(settings: &Settings) -> SurfaceEnv {
 mod fork;
 #[cfg(unix)]
 mod handoff;
+mod host_settings;
 mod notebooks;
 #[cfg_attr(
 	any(target_os = "ios", target_os = "android"),
@@ -834,6 +835,9 @@ struct Daemon {
 	/// the user's `lenses_disabled` setting, then what a window says
 	/// ([`Request::Lenses`]).
 	lenses:         Registry,
+	/// A shell's fork keeps its native prompt: true until a window says the
+	/// user turned native prompts off ([`Request::NativePrompt`]).
+	native_prompt:  bool,
 	/// The surface clock's origin (TSP chunk timeouts, `elapsed` ages).
 	started:        Instant,
 	/// The state file.
@@ -1306,6 +1310,7 @@ impl Daemon {
 			told: false,
 			scrollback: profile::SCROLLBACK_LINES,
 			lenses: Registry::default(),
+			native_prompt: true,
 			started: Instant::now(),
 			store,
 			dirty: false,
@@ -2125,17 +2130,13 @@ impl Daemon {
 			.iter()
 			.flat_map(|(window, layout)| pane_ids(layout).into_iter().map(|id| (id, window.as_str())))
 			.collect();
-		// A shell started with a native prompt starts again without one once
-		// the user turned it off (read as it starts: the daemon isn't told).
-		let native_prompt = Settings::load().native_prompt;
 		for pane in saved.panes {
 			let id = pane.pane;
 			let window = owners.get(&id).copied().unwrap_or_default().to_owned();
 			// A safe start (#113): a pane whose restore panics is left out,
 			// the others restore. AssertUnwindSafe: a panic leaves at most
 			// this pane half started, which goes below.
-			let restore =
-				std::panic::AssertUnwindSafe(|| self.restore_pane(pane, window, native_prompt));
+			let restore = std::panic::AssertUnwindSafe(|| self.restore_pane(pane, window));
 			match crate::unwind::isolate("daemon restore", id, restore) {
 				Some(true) => restored.push(id),
 				Some(false) => {},
@@ -2156,9 +2157,8 @@ impl Daemon {
 
 	/// Starts saved pane `pane` again in window key `window`
 	/// ([`Self::restore`]); true when it runs a login shell in place of its
-	/// program (the structure marks it restored). `native_prompt`: a shell
-	/// may start with its native prompt again.
-	fn restore_pane(&mut self, pane: PaneState, window: String, native_prompt: bool) -> bool {
+	/// program (the structure marks it restored).
+	fn restore_pane(&mut self, pane: PaneState, window: String) -> bool {
 		if pane.plugin.is_some() {
 			self.restore_block(pane, window);
 			return false;
@@ -2199,7 +2199,9 @@ impl Daemon {
 			rows: pane.rows,
 			theme: None,
 			keep_open: pane.keep_open,
-			prompt: pane.prompt.filter(|_| native_prompt),
+			// The native prompt is the window's to give (a viewer
+			// preference): a restored shell starts again with the one it had.
+			prompt: pane.prompt,
 			plugin: None,
 			limits: pane.limits,
 		};
@@ -2823,6 +2825,7 @@ impl Daemon {
 			Request::Theme(_)
 			| Request::Scrollback { .. }
 			| Request::Lenses { .. }
+			| Request::NativePrompt(_)
 			| Request::Surfaces { .. }
 			| Request::PromptConfig(_)
 			| Request::PromptPreview(_)
@@ -2846,6 +2849,8 @@ impl Daemon {
 			Request::Lenses { off } => {
 				self.lenses.set_off(&off);
 			},
+			Request::NativePrompt(on) => self.native_prompt = on,
+			Request::HostSettings { patch } => self.host_settings(from, patch.as_deref()),
 			Request::Surfaces {
 				enabled,
 				dark,
@@ -4353,8 +4358,10 @@ impl Daemon {
 
 	/// Starts `spawn`'s program as pane `spawn.pane` of window key
 	/// `window`, on behalf of `identity`: its plugin block when it names
-	/// one, else its program (no program means the daemon user's login
-	/// shell) as the plugins' `spawn` filters leave it.
+	/// one, else its program (no program means this machine's shell) as the
+	/// plugins' `spawn` filters leave it. This machine's host preferences
+	/// apply ([`crate::settings::side`]): its shell, its start folder and
+	/// whether typed agent CLIs open as chats.
 	///
 	/// # Errors
 	/// When the block type is unknown here, or the pseudoterminal or the
@@ -4364,8 +4371,9 @@ impl Daemon {
 		if let Some(launch) = &spawn.plugin {
 			return self.start_block(spawn, launch, identity, window);
 		}
+		let settings = Settings::load();
 		let (mut program, mut args) = if spawn.program.is_empty() {
-			login_shell(&spawn.args)
+			login_shell(&settings, &spawn.args)
 		} else {
 			(spawn.program.clone(), spawn.args.clone())
 		};
@@ -4374,9 +4382,16 @@ impl Daemon {
 			spawn.limits.as_ref(),
 			&self.socket.to_string_lossy(),
 		)?;
-		// A window cannot know a remote home: `~` expands here, and a
-		// directory that is gone starts the program at home.
-		let mut cwd = Some(expand_home(&spawn.cwd))
+		// A window cannot know a remote home: a bare `~` (a window's
+		// "nothing to inherit" on another machine) is this machine's start
+		// folder, `~/…` expands here, and a directory that is gone starts
+		// the program at home.
+		let asked = if spawn.cwd == "~" {
+			settings.start_folder_dir()
+		} else {
+			expand_home(&spawn.cwd)
+		};
+		let mut cwd = Some(asked)
 			.filter(|dir| dir.is_dir())
 			.unwrap_or_else(crate::session::home_dir);
 		let mut env = vec![
@@ -4393,9 +4408,8 @@ impl Daemon {
 			profile::blob_dir_var(),
 		];
 		env.extend(crate::settings::pane_vars(self.surfaces.lenses, self.surfaces.complete));
-		// Read as the pane starts: the window saves the switch, the daemon
-		// isn't told.
-		env.push(crate::settings::acp_var(&Settings::load().agents));
+		// A host preference: this machine's own switch.
+		env.push(crate::settings::acp_var(&settings.agents));
 		// A native prompt's shell reports the variables the engine's segments
 		// read and follows its control file.
 		if spawn.prompt.is_some() {
@@ -4507,6 +4521,8 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Surfaces { .. } => "surfaces",
 		Request::Scrollback { .. } => "scrollback",
 		Request::Lenses { .. } => "lenses",
+		Request::NativePrompt(_) => "native_prompt",
+		Request::HostSettings { .. } => "host_settings",
 		Request::SetKeepOpen { .. } => "set_keep_open",
 		Request::Inspect { .. } => "inspect",
 		Request::Process { .. } => "process",
@@ -4741,15 +4757,16 @@ fn mark_restored(layout: &str, panes: &[u64]) -> String {
 	value.to_string()
 }
 
-/// The daemon user's login shell running `args` ([`profile::shell`] as the
-/// daemon resolves it), with its login flags ([`profile::login_args`]) in
-/// front unless `args` has them.
-fn login_shell(args: &[String]) -> (String, Vec<String>) {
-	let program = profile::shell();
-	let mut all = profile::login_args(program);
+/// This machine's shell running `args`: the Shell setting of `settings`
+/// (this machine's, a host preference: [`Settings::shell_program`]), else
+/// the daemon user's login shell, with its login flags
+/// ([`profile::login_args`]) in front unless `args` has them.
+fn login_shell(settings: &Settings, args: &[String]) -> (String, Vec<String>) {
+	let program = settings.shell_program();
+	let mut all = profile::login_args(&program);
 	all.retain(|flag| !args.contains(flag));
 	all.extend_from_slice(args);
-	(program.to_owned(), all)
+	(program, all)
 }
 
 /// Answers what pane `id`'s program asked of the terminal itself

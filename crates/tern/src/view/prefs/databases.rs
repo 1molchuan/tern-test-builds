@@ -22,7 +22,7 @@ use stencil_system::{DialogResult, FileFilter, OpenDialog, Pick};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, InlineStyle, NodeId, css::Property as P, ui};
 
-use super::Tern;
+use super::{At, Tern};
 use crate::{
 	settings::sqlite::{
 		CellColors, FileType, KeywordCase, Location, MAX_RECENT, SqliteSettings, Wrap,
@@ -190,7 +190,7 @@ fn folder(app: &mut Tern, sec: NodeId) {
 				on:click={|app: &mut Tern, _| {
 					app.session.settings.sqlite.location_dir.clear();
 					kit::refresh(app);
-					kit::save(app);
+					kit::save(app, At::Client);
 				}}><i:x/></button>
 		);
 	}
@@ -232,7 +232,7 @@ fn file_types(app: &mut Tern) {
 				patterns:    vec![String::from("*.extension")],
 			});
 			kit::refresh(app);
-			kit::save(app);
+			kit::save(app, At::Client);
 		}}><i:plus/>"Add"</button>
 	);
 	let list = ui!(ui, sec => <div class="pf-list pf-db-list"/>).root;
@@ -250,7 +250,7 @@ fn file_types(app: &mut Tern) {
 							let v = app.ui.input_value(ev.current).to_owned();
 							if let Some(t) = app.session.settings.sqlite.file_types.get_mut(i) {
 								t.description = v;
-								kit::save_soon(app);
+								kit::save_soon(app, At::Client);
 							}
 						}}/>
 					<input ref=patterns class="pf-in mono" placeholder="*.db *.sqlite" autocomplete="off" spellcheck="false"
@@ -259,7 +259,7 @@ fn file_types(app: &mut Tern) {
 							let v = app.ui.input_value(ev.current).to_owned();
 							if let Some(t) = app.session.settings.sqlite.file_types.get_mut(i) {
 								t.patterns = v.split_whitespace().map(str::to_owned).collect();
-								kit::save_soon(app);
+								kit::save_soon(app, At::Client);
 							}
 						}}/>
 				</div>
@@ -273,7 +273,7 @@ fn file_types(app: &mut Tern) {
 						if i < types.len() {
 							types.remove(i);
 							kit::refresh(app);
-							kit::save(app);
+							kit::save(app, At::Client);
 						}
 					}}><i:trash/></button>
 			</div>
@@ -291,7 +291,7 @@ fn move_type(app: &mut Tern, a: usize, b: usize) {
 	if a < types.len() && b < types.len() {
 		types.swap(a, b);
 		kit::refresh(app);
-		kit::save(app);
+		kit::save(app, At::Client);
 	}
 }
 
@@ -391,7 +391,7 @@ fn database(app: &mut Tern) {
 		<textarea class="pf-area mono pf-db-sql" spellcheck="false" aria-label="SQL to run after opening"
 			on:input={|app: &mut Tern, ev: &mut Event| {
 				app.session.settings.sqlite.startup_sql = app.ui.input_value(ev.current).to_owned();
-				kit::save_soon(app);
+				kit::save_soon(app, At::Client);
 			}}/>
 	)
 	.root;
@@ -740,7 +740,7 @@ fn extensions(app: &mut Tern) {
 						if i < paths.len() {
 							paths.remove(i);
 							kit::refresh(app);
-							kit::save(app);
+							kit::save(app, At::Client);
 						}
 					}}><i:x/></button>
 			</div>
@@ -789,7 +789,7 @@ fn picked(app: &mut Tern, picking: Picking, result: &DialogResult) {
 		},
 	}
 	kit::refresh(app);
-	kit::save(app);
+	kit::save(app, At::Client);
 }
 
 /// A font size stepper's value as points.
@@ -841,7 +841,7 @@ fn select<T: Copy + PartialEq + 'static>(
 				item.on_click(move |app: &mut Tern| {
 					set(&mut app.session.settings, v);
 					app.ui.set_text(value, &name);
-					kit::save(app);
+					kit::save(app, At::Client);
 				})
 			})
 			.collect();
@@ -873,7 +873,7 @@ fn number(
 				app.ui.toggle_class(ev.current, "pf-db-bad", n.is_none());
 				if let Some(n) = n {
 					set(&mut app.session.settings, n);
-					kit::save_soon(app);
+					kit::save_soon(app, At::Client);
 				}
 			}}
 			on:blur={move |app: &mut Tern, ev: &mut Event| {
@@ -927,7 +927,7 @@ fn color(
 		if let Ok(c) = parsed {
 			paint_swatch(&mut app.ui, swatch, c.as_deref());
 			set(&mut app.session.settings, c);
-			kit::save_soon(app);
+			kit::save_soon(app, At::Client);
 		}
 	});
 	ui.on(r.input, EventKind::Blur, move |app: &mut Tern, ev: &mut Event| {

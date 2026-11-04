@@ -753,6 +753,7 @@ impl Session {
 			client.surfaces(self.surface_env);
 			client.scrollback(self.scrollback);
 			client.lenses(self.settings.lenses_disabled.clone());
+			client.native_prompt(self.native_prompt);
 			client.prompt_config(self.prompt_config.clone());
 			if self.prompt_preview.is_some() {
 				client.prompt_preview(self.prompt_preview.clone());
@@ -817,6 +818,13 @@ impl Session {
 		// daemon runs git sessions (sessions kept from a connection before
 		// move to this one).
 		self.link_git(host);
+		// A remote host's own settings: what the Settings screen shows for
+		// its tabs, and whether it updates itself through this window. A
+		// new connection may reach another build: asked again.
+		if let Some(h) = self.host_mut(host) {
+			h.prefs = None;
+		}
+		self.ask_host_prefs(host);
 		// Before the screens restore: they open the lenses its plugins claim.
 		self.hear_catalog(host, welcome.plugins.as_deref());
 		if reattach {
@@ -1767,6 +1775,7 @@ impl Session {
 					Update::ControlCall { .. } => "control_call",
 					Update::Relaunch => "relaunch",
 					Update::Plugins { .. } => "plugins",
+					Update::HostSettings { .. } => "host_settings",
 					Update::LensView { .. } => "lens_view",
 					Update::Effects(_) => "effects",
 					Update::Prompt { .. } => "prompt",
@@ -1862,6 +1871,9 @@ impl Session {
 				#[cfg(target_arch = "wasm32")]
 				Update::Relaunch => {},
 				Update::Plugins { catalog, plugin } => self.hear_reload(host, &catalog, &plugin),
+				Update::HostSettings { settings, error } => {
+					self.hear_host_prefs(host, &settings, error);
+				},
 				Update::LensView { pane, block, view } => {
 					self.hear_lens_view(tag(pane), block, view);
 				},
@@ -1904,6 +1916,8 @@ impl Session {
 			return;
 		};
 		h.client = None;
+		// Asked again from the next daemon (perhaps another build).
+		h.prefs = None;
 		let name = h.name.clone();
 		let local = host == LOCAL;
 		if !local && !matches!(h.state, HostState::Failed(_)) {

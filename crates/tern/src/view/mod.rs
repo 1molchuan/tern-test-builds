@@ -974,6 +974,13 @@ impl Tern {
 			Some(_) => crate::plugins::reload(self),
 			None => {},
 		}
+		let auto_updates = self.session.take_auto_updates();
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		for host in auto_updates {
+			hosts::update::auto(self, host);
+		}
+		#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+		let _ = auto_updates;
 		// `tern restart`: Restart Tern.
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		if self.session.take_relaunch() {

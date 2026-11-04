@@ -31,7 +31,7 @@ use stencil_kit::{
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, Key as KeyName, NodeId, css::Property as P, ui};
 
-use super::Tern;
+use super::{At, Tern};
 use crate::{
 	session::hosts::{LOCAL, runs_git_here},
 	view::git::{Origin, focused_root, menus, pathpick},
@@ -355,7 +355,7 @@ fn views(app: &mut Tern) {
 			s.graph_column_width = d.graph_column_width;
 			s.message_column_width = d.message_column_width;
 			s.inspector_width = d.inspector_width;
-			save(app);
+			save(app, At::Client);
 		}}><i:rewind/>"Reset sizes"</button>
 	);
 }
@@ -374,7 +374,7 @@ fn profiles(app: &mut Tern) {
 			aria-checked={picked.is_none().to_string()}
 			on:click={|app: &mut Tern, _| {
 				app.session.settings.git.profile = None;
-				save(app);
+				save(app, At::Client);
 			}}>
 			<span class="radio"/>
 			<span class="gp-prof-ic"><i:branch/></span>
@@ -389,7 +389,7 @@ fn profiles(app: &mut Tern) {
 				aria-keyshortcuts="Delete Backspace"
 				on:click={move |app: &mut Tern, _| {
 					app.session.settings.git.profile = Some(name.clone());
-					save(app);
+					save(app, At::Client);
 				}}
 				on:keydown={move |app: &mut Tern, ev: &mut Event| {
 					let m = ev.mods;
@@ -449,7 +449,7 @@ fn profiles(app: &mut Tern) {
 		}
 		s.profiles
 			.push(Profile { name: n, identity: Identity { name: a, email: e } });
-		save(app);
+		save(app, At::Client);
 	};
 	ui.on(r.add, EventKind::Click, add);
 	for input in [name, author, email] {
@@ -470,7 +470,7 @@ fn delete_profile(app: &mut Tern, name: &str) {
 	if s.profile.as_deref() == Some(name) {
 		s.profile = None;
 	}
-	save(app);
+	save(app, At::Client);
 }
 
 /// Why a new profile cannot be added, or `None`.
@@ -518,7 +518,7 @@ fn path(
 		source: crate::browse::Source::Local,
 		on_change: Rc::new(move |app: &mut Tern, text: &str| {
 			set(&mut app.session.settings, text.to_owned());
-			save_soon(app);
+			save_soon(app, At::Client);
 		}),
 	};
 	let picker = pathpick::mount(app, ctl, &opts);

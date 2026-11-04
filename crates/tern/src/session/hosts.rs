@@ -325,6 +325,9 @@ pub struct Host {
 	/// What its Tern service is, standing in for what its link heard
 	/// (automation: goldens show a host's version without a network).
 	pub(super) staged:    Option<Service>,
+	/// Its own host preferences, once the Settings screen asked for them
+	/// (remote hosts; [`Session::ask_host_prefs`]).
+	pub prefs:            Option<super::host_prefs::HostPrefs>,
 }
 
 /// What to show once a host attaches.
@@ -374,6 +377,7 @@ impl Host {
 			cloud_resume: CloudResume::default(),
 			settable: false,
 			staged: None,
+			prefs: None,
 		}
 	}
 
@@ -1168,6 +1172,7 @@ impl Session {
 			cloud_resume: CloudResume::default(),
 			settable: false,
 			staged: None,
+			prefs: None,
 		});
 		self.touch();
 		Ok(id)

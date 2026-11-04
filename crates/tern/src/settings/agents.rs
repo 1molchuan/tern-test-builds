@@ -8,23 +8,30 @@
 use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
+use stencil_macros::Sides;
 
 /// The built-in agent ids a custom agent can't take: `stencil_acp`'s built-in
 /// table, which the wasm and iOS builds lack.
 const BUILT_IN: &[&str] = &["claude", "codex", "copilot"];
 
-/// The agents section of `settings.json`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The agents section of `settings.json`: the agents run on the host whose
+/// shell they are typed in, which reads these from its own file, all but the
+/// notifications the window posts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Sides)]
 #[serde(default)]
+#[sides(crate::settings::side)]
 pub struct AgentSettings {
 	/// Typing an agent CLI (`claude`, `codex`, …) in a Tern shell opens it
 	/// as an ACP chat in Tern instead of the agent's own interface. Shells
 	/// started while it is on wrap the CLIs (`TERN_ACP=1`); off, typing one
 	/// runs it untouched.
+	#[side(host)]
 	pub auto_acp:               bool,
 	/// Built-in agent ids that keep their own interface when typed.
+	#[side(host)]
 	pub keep_tui:               Vec<String>,
 	/// Your own ACP agents: an id, a name and the command that starts them.
+	#[side(host)]
 	pub custom:                 Vec<CustomAgent>,
 	/// MCP servers Tern's chat hands agents' sessions: a name, a `command`
 	/// with `args` and `env` (stdio) or a `url` with `headers` and
@@ -33,11 +40,14 @@ pub struct AgentSettings {
 	/// read the environment, e.g. `{"name": "linear", "transport": "http",
 	/// "url": "https://mcp.linear.app/mcp", "headers": {"Authorization":
 	/// "Bearer ${LINEAR_TOKEN}"}}`.
+	#[side(host)]
 	pub mcp:                    Vec<McpServer>,
 	/// Claude's chat shows its (summarized) thinking.
+	#[side(host)]
 	pub show_claude_thinking:   bool,
 	/// Agent ids that use their own file and terminal tools instead of
 	/// Tern's.
+	#[side(host)]
 	pub own_tools:              Vec<String>,
 	/// While Tern is not the active app, a program in a pane starting to
 	/// wait on you (an agent blocked or asking, OSC 7501 `blocked`, or a
