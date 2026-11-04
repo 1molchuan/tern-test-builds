@@ -988,6 +988,8 @@ pub struct State {
 	pub timers:         FxHashMap<String, (NodeId, Timer)>,
 	/// Mounted `rate` values: element, easing and unit.
 	pub rates:          FxHashMap<String, (NodeId, Rate, String)>,
+	/// Streaming `md` nodes typing out, by id ([`kinds::md::pace`]).
+	pub(crate) typing:  FxHashMap<String, kinds::md::Typing>,
 	/// Nodes whose fit must run next sync (local changes).
 	pub refit:          Vec<String>,
 	/// Pointer actions waiting for the document.
@@ -1073,6 +1075,9 @@ pub struct State {
 	/// it holds and nothing local is pending, a sync is idle
 	/// ([`State::idle`]).
 	drawn:              Option<Drawn>,
+	/// The document version drawn before the latest change a sync drew
+	/// (`None` until a sync follows the first): see [`State::arrived`].
+	since:              Option<u64>,
 	/// `main`'s blocks, kept in step with the document ([`Blocks`]).
 	blocks:             Blocks,
 	/// `layer` holds a `prefs` page ([`View::aside`]), as of the last sync
@@ -1323,7 +1328,15 @@ impl State {
 			&& self.sheets_version == surface.sheets_version()
 			&& self.blob_version == env.surfaces.blob_version()
 			&& self.images_version == env.images_version
+			&& self.typing.values().all(|typing| !typing.ready(env.now))
 			&& self.drawn.as_ref().is_some_and(|d| d.holds(surface, env))
+	}
+
+	/// Whether `node` changed with the latest document change a sync drew:
+	/// it arrives as the view watches, rather than with the screen the view
+	/// first draws, or comes back into reach as it was.
+	pub(crate) fn arrived(&self, node: &Node) -> bool {
+		self.since.is_some_and(|since| node.version() > since)
 	}
 
 	/// Whether a [`View::fit`] now would find nothing due and change
@@ -1685,6 +1698,7 @@ impl View {
 			sheets: Vec::new(),
 			timers: FxHashMap::default(),
 			rates: FxHashMap::default(),
+			typing: FxHashMap::default(),
 			refit: Vec::new(),
 			acts: Vec::new(),
 			actions: FxHashMap::default(),
@@ -1721,6 +1735,7 @@ impl View {
 			zoom: 1.0,
 			prompts: Vec::new(),
 			drawn: None,
+			since: None,
 			blocks: Blocks::new(),
 			aside: false,
 			tracked: FxHashSet::default(),
@@ -1908,6 +1923,11 @@ impl View {
 				ui.toggle_class(el, chat.class(), chat_skin && chat == env.chat);
 			}
 		}
+		if let Some(drawn) = &st.drawn
+			&& drawn.doc != surface.doc().version()
+		{
+			st.since = Some(drawn.doc);
+		}
 		let mut cx = Cx { ui, st, rc: &rc, env, surface };
 		resolve_acts(&mut cx);
 		let reflow = cx.st.force | respace(&mut cx);
@@ -1974,9 +1994,11 @@ impl View {
 			cx.st.images_version = images;
 			changed |= kinds::md::arrived(&mut cx);
 		}
+		changed |= kinds::md::pace(&mut cx);
 		sweep_orphans(&mut cx);
 		kinds::chrome::prune(cx.ui, cx.st, doc);
 		kinds::run::prune(cx.st, doc);
+		kinds::md::prune(cx.st, doc);
 		let ui = &*cx.ui;
 		cx.st.tracked.retain(|&c| ui.contains(c));
 		Drawn::record(&mut cx.st.drawn, surface, env);
@@ -2078,10 +2100,11 @@ impl View {
 	}
 
 	/// Advances terminal-clocked text (timers, rates) and removes the
-	/// [`Ghost`]s whose exit is over. Returns when it next needs a call
-	/// (document ms), `None` when nothing moves; now while `main` wants
-	/// blocks it has not mounted, so the next fit runs on the next frame
-	/// rather than on the next input.
+	/// [`Ghost`]s whose exit is over; asks for the frames typing streams
+	/// step on ([`kinds::md::pace`], in the next sync). Returns when it next
+	/// needs a call (document ms), `None` when nothing moves; now while
+	/// `main` wants blocks it has not mounted, so the next fit runs on the
+	/// next frame rather than on the next input.
 	pub fn tick<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) -> Option<f64> {
 		let mut st = self.st.borrow_mut();
 		let mut next: Option<f64> = reap(ui, &mut st, now);
@@ -2110,6 +2133,11 @@ impl View {
 		}
 		if let Some(t) = st.runs.tick(ui, now) {
 			due(t);
+		}
+		for typing in st.typing.values() {
+			if let Some(t) = typing.due() {
+				due(t);
+			}
 		}
 		if let Some(t) = crate::hovercard::tick(ui, &mut st, now) {
 			due(t);

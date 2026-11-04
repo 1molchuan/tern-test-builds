@@ -389,7 +389,7 @@ that host). A source Tern cannot read keeps the chip — an image icon and the a
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `text` | string | `""` | The Markdown source |
-| `stream` | bool | `false` | The source is still arriving: the last block is provisional (`.streaming`), it may be an unclosed fence or list. Its last element draws at 86% opacity, and a trailing paragraph, heading or list item ends in a pulsing accent caret. A mermaid fence left open shows as code until it closes or `stream` turns off, so a half-written diagram is never laid out |
+| `stream` | bool | `false` | The source is still arriving: the last block is provisional (`.streaming`), it may be an unclosed fence or list. Its last element draws at 86% opacity, and a trailing paragraph, heading or list item ends in a pulsing accent caret. A mermaid fence left open shows as code until it closes or `stream` turns off, so a half-written diagram is never laid out. Text that arrives while the pane shows the node types out at a steady pace (feature `pace`): 30 steps a second, each at least three characters and an eighth of what waits, so a burst catches up within about a second. A link's destination, a formula and a table row appear whole. It shows whole once `stream` turns off, under Reduce Motion, and when the node first draws with a restored screen |
 | `marks` | `Spans` | none | Spans drawn in place of their literal text wherever it occurs in prose. At each point the earliest match wins, the longest on a tie. omp uses it for chips, skills and mentions in a sent prompt |
 
 ### Dialect

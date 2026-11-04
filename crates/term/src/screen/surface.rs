@@ -49,7 +49,7 @@ const VERSION: u64 = 1;
 /// Unacknowledged frames a sender may have in flight.
 const CREDITS: u64 = 2;
 /// Features the `hello` reply lists.
-const FEATURES: [&str; 10] = [
+const FEATURES: [&str; 11] = [
 	"blobs",
 	"settle",
 	"adopt",
@@ -60,6 +60,7 @@ const FEATURES: [&str; 10] = [
 	"styles",
 	"flow",
 	"font",
+	"pace",
 ];
 /// Chunk size of snapshot replay messages.
 const SNAPSHOT_CHUNK: usize = 60_000;

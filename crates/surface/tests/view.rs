@@ -175,6 +175,45 @@ fn a_thought_reads_dollars_as_shell_not_math() {
 	assert_eq!(all(&pane, "[data-id='answer'] .math").len(), 1, "an answer still has math");
 }
 
+#[test]
+fn a_stream_arriving_as_the_view_watches_types_out_and_shows_whole_when_it_ends() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": []}]]));
+	pane.sync();
+	let count = |pane: &Pane, word: &str| {
+		let el = pane.el("m").expect("md drawn");
+		pane.app.ui.text_content(el).matches(word).count()
+	};
+	pane.frame(json!([["add", "m", "main", null,
+		{"id": "m", "k": "md", "p": {"text": "word ".repeat(120), "stream": true}}]]));
+	pane.sync();
+	let first = count(&pane, "word");
+	assert!((1..120).contains(&first), "its first step shows at once, not all of it: {first}");
+	let mut frames = 0;
+	while count(&pane, "word") < 120 {
+		assert!(pane.view.tick(&mut pane.app.ui, pane.now).is_some(), "typing asks for frames");
+		elapse(&mut pane, 1000.0 / 30.0);
+		pane.sync();
+		frames += 1;
+		assert!(frames < 60, "caught up within two seconds");
+	}
+	assert!(frames > 10, "it typed rather than jumped: {frames} frames");
+	assert_eq!(pane.view.tick(&mut pane.app.ui, pane.now), None, "caught up, it asks for no frames");
+	// An append types on; the end of the stream shows the rest at once.
+	pane.frame(json!([["text", "m", "append", "more ".repeat(60)]]));
+	pane.sync();
+	assert!(count(&pane, "more") < 60, "an append types out too");
+	pane.frame(json!([["set", "m", {"stream": null}]]));
+	pane.sync();
+	assert_eq!(count(&pane, "more"), 60, "a finished stream shows whole");
+	assert_eq!(pane.view.tick(&mut pane.app.ui, pane.now), None);
+	// Under Reduce Motion a stream shows as it arrives.
+	pane.still = true;
+	pane.frame(json!([["set", "m", {"stream": true}], ["text", "m", "append", " tail".repeat(40)]]));
+	pane.sync();
+	assert_eq!(count(&pane, "tail"), 40);
+}
+
 /// Two assistant messages that each hold one finished thought, as omp sends
 /// them when a quiet tool call (a displaced `todo`) sits between.
 fn two_thoughts(second_role: &str) -> Value {
@@ -6852,9 +6891,14 @@ fn run_is_offered_on_settled_shell_code_in_main_while_the_host_runs_code() {
 	]));
 	pane.sync();
 	assert!(all(&pane, ".code-run").is_empty(), "the tail of a stream may still change");
-	// The stream moves past the fence: it is complete while the rest streams.
+	// The stream moves past the fence: it is complete while the rest streams
+	// (and types out).
 	pane.frame(json!([["set", "m", {"text": text}]]));
 	pane.sync();
+	for _ in 0..30 {
+		elapse(&mut pane, 1000.0 / 30.0);
+		pane.sync();
+	}
 	let [run] = all(&pane, ".code-run")[..] else {
 		panic!("Run on the sh fence alone: {:?}", all(&pane, ".code-run"))
 	};

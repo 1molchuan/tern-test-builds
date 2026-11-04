@@ -24,7 +24,9 @@
 //! DOMs, drops) stay within their stack.
 //!
 //! Math is only delimited here ([`Inline::Math`], [`Block::Math`]); the TeX
-//! is typeset by `stencil-math`. Fenced code keeps its text verbatim
+//! is typeset by `stencil-math`. [`math_span`] finds an inline span by the
+//! same delimiter grammar, for a caller reading raw source (a stream typing
+//! out, which shows a formula whole). Fenced code keeps its text verbatim
 //! ([`Block::Code`]); views highlight it (`stencil_highlight`).
 //!
 //! Editors and incremental views: [`parse_mapped`] also returns a
@@ -68,6 +70,7 @@ use stencil_color::Rgba8;
 pub use self::{
 	chunk::{ChunkIter, Definitions, chunk_iter, chunks, definitions},
 	map::{AtomKind, BlockKind, BlockSpan, Marks, Pair, Pos, Run, RunKind, SourceMap},
+	math::{Span as MathSpan, span_at as math_span},
 	tag::{HtmlToken, TagKind, html_tag, html_tokens, is_void, needs_closing, open_elements},
 };
 

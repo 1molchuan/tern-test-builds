@@ -25,6 +25,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - SVG figures in a streaming answer draw themselves shape by shape, keeping pace with the reply, instead of appearing in jumps
+- Streaming replies and thoughts type out at a steady pace in Tern itself, in omp and in ACP agent chats, with links, formulas and table rows appearing whole; omp no longer spends its own CPU pacing them (Reduce Motion shows text as it arrives)
 
 ### Fixed
 

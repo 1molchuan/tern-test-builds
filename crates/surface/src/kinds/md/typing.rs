@@ -1,0 +1,514 @@
+//! Typing out a streaming `md` node's source (hello feature `pace`): the
+//! arriving text shows at a steady pace instead of in the jumps its
+//! `append`s make, so a program sends text as it arrives and never paces it
+//! itself.
+//!
+//! A [`Typing`] steps on the view's clock, [`STEP_MS`] apart
+//! ([`crate::View::tick`] wakes the frames): each step shows at least
+//! [`MIN_STEP`] graphemes and an eighth of the backlog, so a burst is caught
+//! up within about a second while a slow stream reads as typing (omp's
+//! terminal render types at the same pace). Steps are measured in time, not
+//! frames: a step that comes late shows what the missed ones would have.
+//!
+//! A step never stops where the cut draws something the text won't
+//! ([`settle`]): a link or image destination, a math span or a table row is
+//! shown whole once it arrived, rather than as raw source that turns into
+//! a link, a formula or a reflowed table a few frames later.
+
+use std::ops::Range;
+
+/// Time between steps (ms).
+const STEP_MS: f64 = 1000.0 / 30.0;
+/// Fewest graphemes a step shows.
+const MIN_STEP: f64 = 3.0;
+/// The share of the backlog a step shows.
+const CATCH_UP: f64 = 1.0 / 8.0;
+/// How early (ms) a frame may come and still take a due step: frame clocks
+/// round.
+const EARLY_MS: f64 = 1.0;
+/// Math openers [`math_end`] tries back from the cut: the formula being
+/// shown almost always opened at the last one.
+const MATH_TRIES: usize = 3;
+
+/// How far a streaming `md` node has typed its source out.
+#[derive(Clone, Debug)]
+pub struct Typing {
+	/// Bytes of the source shown.
+	shown:  usize,
+	/// Document time (ms) of the last step.
+	at:     f64,
+	/// Graphemes owed to the next step (less than one).
+	carry:  f64,
+	/// The source runs on past `shown`.
+	behind: bool,
+}
+
+impl Typing {
+	/// Typing that shows `shown` bytes as of `now`; [`Self::retarget`] tells
+	/// it the source.
+	pub const fn new(shown: usize, now: f64) -> Self {
+		Self { shown, at: now, carry: 0.0, behind: false }
+	}
+
+	/// Bytes of the source shown.
+	pub const fn shown(&self) -> usize {
+		self.shown
+	}
+
+	/// When the next step is due (document ms); `None` while the whole
+	/// source shows.
+	pub fn due(&self) -> Option<f64> {
+		self.behind.then_some(self.at + STEP_MS)
+	}
+
+	/// Whether a step is due at `now`.
+	pub fn ready(&self, now: f64) -> bool {
+		self.due().is_some_and(|due| now + EARLY_MS >= due)
+	}
+
+	/// The source is now `len` bytes, of which the first `kept` read as
+	/// before: what shows past them goes. Text arriving after a lull shows
+	/// its first step at once, then at the pace.
+	pub fn retarget(&mut self, kept: usize, len: usize, now: f64) {
+		self.shown = self.shown.min(kept);
+		let behind = self.shown < len;
+		if behind && !self.behind {
+			self.at = now - STEP_MS;
+			self.carry = 0.0;
+		}
+		self.behind = behind;
+	}
+
+	/// Shows the whole source of `len` bytes.
+	pub const fn finish(&mut self, len: usize) {
+		self.shown = len;
+		self.behind = false;
+		self.carry = 0.0;
+	}
+
+	/// Shows more of `source` when a step is due at `now` ([`Self::due`]),
+	/// the cut [`settle`]d (`math`: the source typesets math). Returns
+	/// whether more shows.
+	pub fn step(&mut self, source: &str, now: f64, math: bool) -> bool {
+		if !self.ready(now) {
+			return false;
+		}
+		let steps = (now - self.at) / STEP_MS;
+		self.at = now;
+		let rest = &source[self.shown..];
+		let backlog = xutf::graphemes_str(rest).count();
+		let caught = backlog as f64 * (1.0 - (1.0 - CATCH_UP).powf(steps));
+		let owed = (MIN_STEP * steps).max(caught) + self.carry;
+		// Time differences round: a whole step owes its 3, not 2.999….
+		let whole = (owed + 1e-9).floor();
+		self.carry = (owed - whole).max(0.0);
+		let n = (whole as usize).min(backlog);
+		if n == 0 {
+			return false;
+		}
+		let cut = xutf::grapheme_indices_str(rest)
+			.nth(n)
+			.map_or(source.len(), |(at, _)| self.shown + at);
+		self.shown = settle(source, cut, math);
+		if self.shown >= source.len() {
+			self.finish(source.len());
+		}
+		true
+	}
+}
+
+/// `cut` (a byte offset into `source`, on a character boundary) moved on
+/// past what a cut there draws otherwise than the text will, once that
+/// arrived: to the end of a link or image destination, of a math span
+/// (`math`: the source typesets math) or of a table row (the delimiter
+/// row's, under the header).
+fn settle(source: &str, mut cut: usize, math: bool) -> usize {
+	loop {
+		match row_end(source, cut).or_else(|| inline_end(source, cut, math)) {
+			Some(end) if end > cut => cut = end,
+			_ => return cut,
+		}
+	}
+}
+
+/// The end of the link destination or math span `cut` is in, within its
+/// paragraph (a span cannot cross a blank line).
+fn inline_end(source: &str, cut: usize, math: bool) -> Option<usize> {
+	let start = source[..cut].rfind("\n\n").map_or(0, |at| at + 2);
+	let end = source[cut..]
+		.find("\n\n")
+		.map_or(source.len(), |at| cut + at);
+	let text = &source[start..end];
+	let code = Code::of(text);
+	let at = cut - start;
+	let found =
+		link_end(text, at, &code).or_else(|| math.then(|| math_end(text, at, &code)).flatten())?;
+	Some(start + found)
+}
+
+/// The end of the link or image destination `cut` is in (past its `)`, or
+/// right before its `(`), once it closed: a destination draws nothing, and
+/// until it closes the link draws as raw text.
+fn link_end(text: &str, cut: usize, code: &Code) -> Option<usize> {
+	let b = text.as_bytes();
+	let dest = if text[..cut].ends_with(']') && text[cut..].starts_with('(') {
+		cut - 1
+	} else {
+		text[..cut].rfind("](")?
+	};
+	// `<…>` destinations and titles are not followed.
+	if escaped(b, dest) || b.get(dest + 2) == Some(&b'<') {
+		return None;
+	}
+	let label = label_start(b, dest)?;
+	if !code.prose(label) || !code.prose(dest) {
+		return None;
+	}
+	let mut depth = 1_usize;
+	let mut at = dest + 2;
+	while at < b.len() {
+		match b[at] {
+			b'\\' => at += 1,
+			b'(' => depth += 1,
+			b')' => {
+				depth -= 1;
+				if depth == 0 {
+					// Closed before the cut: the cut is past it.
+					return (at >= cut).then_some(at + 1);
+				}
+			},
+			b' ' | b'\t' | b'\n' | b'\r' => return None,
+			_ => {},
+		}
+		at += 1;
+	}
+	None
+}
+
+/// The `[` opening the label that the `]` at `close` ends, nested brackets
+/// skipped.
+fn label_start(b: &[u8], close: usize) -> Option<usize> {
+	let mut nested = 0_usize;
+	for at in (0..close).rev() {
+		match b[at] {
+			b']' if !escaped(b, at) => nested += 1,
+			b'[' if !escaped(b, at) => {
+				if nested == 0 {
+					return Some(at);
+				}
+				nested -= 1;
+			},
+			_ => {},
+		}
+	}
+	None
+}
+
+/// The end of the math span `cut` is in ([`stencil_markdown::math_span`]),
+/// once it closed: until then its TeX draws as raw text.
+fn math_end(text: &str, cut: usize, code: &Code) -> Option<usize> {
+	let b = text.as_bytes();
+	let mut from = cut;
+	let mut tries = 0;
+	while tries < MATH_TRIES {
+		let at = (0..from).rev().find(|&at| {
+			b[at] == b'$' || (b[at] == b'\\' && matches!(b.get(at + 1), Some(b'(' | b'[')))
+		})?;
+		from = at;
+		// The second `$` of a `$$` opener opens nothing itself.
+		if b[at] == b'$' && at > 0 && b[at - 1] == b'$' {
+			continue;
+		}
+		tries += 1;
+		if escaped(b, at) || !code.prose(at) {
+			continue;
+		}
+		if let Some(span) = stencil_markdown::math_span(text, at)
+			&& span.end > cut
+		{
+			return Some(span.end);
+		}
+	}
+	None
+}
+
+/// The end of the table line `cut` is in (past its newline; the delimiter
+/// row's, when it is the header), once that line arrived whole: the table
+/// sizes its columns by every row it has, so a row growing cell by cell
+/// would reflow it at every step.
+fn row_end(source: &str, cut: usize) -> Option<usize> {
+	let start = source[..cut].rfind('\n').map_or(0, |at| at + 1);
+	if start == cut {
+		return None;
+	}
+	let end = line_end(source, cut)?;
+	let line = &source[start..end - 1];
+	if has_pipe(line)
+		&& let Some(next) = line_end(source, end)
+		&& delimiter_row(&source[end..next - 1])
+	{
+		return Some(next);
+	}
+	if delimiter_row(line) {
+		return line_above(source, start)
+			.is_some_and(|(_, above)| has_pipe(above))
+			.then_some(end);
+	}
+	// A body row: the pipe lines over it reach a delimiter row under a header.
+	let mut at = start;
+	while let Some((above_start, above)) = line_above(source, at) {
+		if delimiter_row(above) {
+			return line_above(source, above_start)
+				.is_some_and(|(_, header)| has_pipe(header))
+				.then_some(end);
+		}
+		if !has_pipe(above) {
+			return None;
+		}
+		at = above_start;
+	}
+	None
+}
+
+/// The offset past the newline ending the line `from` is in.
+fn line_end(source: &str, from: usize) -> Option<usize> {
+	source[from..].find('\n').map(|at| from + at + 1)
+}
+
+/// The start and text (no newline) of the line above the one starting at
+/// `start`.
+fn line_above(source: &str, start: usize) -> Option<(usize, &str)> {
+	let end = start.checked_sub(1)?;
+	let above = source[..end].rfind('\n').map_or(0, |at| at + 1);
+	Some((above, &source[above..end]))
+}
+
+/// Whether `line` holds an unescaped `|`: a GFM table row needs no outer
+/// pipes.
+fn has_pipe(line: &str) -> bool {
+	let b = line.as_bytes();
+	(0..b.len()).any(|at| b[at] == b'|' && !escaped(b, at))
+}
+
+/// Whether `line` is a GFM delimiter row (`| --- | :-: |`, `--- | ---`):
+/// cells of dashes with optional colons, after any blockquote markers.
+/// Without a leading pipe it needs an inner one: a lone `---` is a rule.
+fn delimiter_row(line: &str) -> bool {
+	let line = line.trim_start_matches([' ', '\t', '>']).trim_ascii_end();
+	let (lead, cells) = line
+		.strip_prefix('|')
+		.map_or((false, line), |rest| (true, rest));
+	let cells = cells.strip_suffix('|').unwrap_or(cells);
+	let mut count = 0;
+	for cell in cells.split('|') {
+		let cell = cell.trim_matches([' ', '\t']);
+		let cell = cell.strip_prefix(':').unwrap_or(cell);
+		let cell = cell.strip_suffix(':').unwrap_or(cell);
+		if cell.is_empty() || cell.bytes().any(|c| c != b'-') {
+			return false;
+		}
+		count += 1;
+	}
+	lead || count > 1
+}
+
+/// Whether the byte at `at` follows an odd run of backslashes.
+fn escaped(b: &[u8], at: usize) -> bool {
+	!b[..at]
+		.iter()
+		.rev()
+		.take_while(|&&c| c == b'\\')
+		.count()
+		.is_multiple_of(2)
+}
+
+/// Where a paragraph's text is code: its closed code spans, and everything
+/// from a backtick run nothing closes (a span still arriving).
+struct Code {
+	/// Closed code spans, backticks included.
+	spans: Vec<Range<usize>>,
+	/// Start of the unclosed run; the text's length when there is none.
+	open:  usize,
+}
+
+impl Code {
+	/// The code of `text`.
+	fn of(text: &str) -> Self {
+		let b = text.as_bytes();
+		let run = |at: usize| b[at..].iter().take_while(|&&c| c == b'`').count();
+		let mut spans = Vec::new();
+		let mut at = 0;
+		while let Some(found) = text[at..].find('`') {
+			let start = at + found;
+			let len = run(start);
+			at = start + len;
+			if len == 1 && escaped(b, start) {
+				continue;
+			}
+			let mut from = at;
+			let close = loop {
+				let Some(found) = text[from..].find('`') else {
+					break None;
+				};
+				let close = from + found;
+				let n = run(close);
+				if n == len {
+					break Some(close + n);
+				}
+				from = close + n;
+			};
+			let Some(end) = close else {
+				return Self { spans, open: start };
+			};
+			spans.push(start..end);
+			at = end;
+		}
+		Self { spans, open: text.len() }
+	}
+
+	/// Whether `at` is prose: outside every code span and before any still
+	/// open.
+	fn prose(&self, at: usize) -> bool {
+		at < self.open && !self.spans.iter().any(|span| span.contains(&at))
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// `text` typed on `frames` frames `every` ms apart from 0: what shows
+	/// after each.
+	fn typed(text: &str, every: f64, frames: u32) -> Vec<String> {
+		let mut typing = Typing::new(0, 0.0);
+		typing.retarget(0, text.len(), 0.0);
+		(0..frames)
+			.map(|k| {
+				typing.step(text, f64::from(k) * every, true);
+				text[..typing.shown()].to_owned()
+			})
+			.collect()
+	}
+
+	#[test]
+	fn a_burst_types_out_fast_then_catches_up_and_stops() {
+		let text = "word ".repeat(120);
+		let shown = typed(&text, STEP_MS, 60);
+		// The first step is due at once: an eighth of the 600 graphemes.
+		assert_eq!(shown[0].len(), 75);
+		let done = shown
+			.iter()
+			.position(|s| s.len() == text.len())
+			.expect("caught up");
+		assert!((24..40).contains(&done), "a burst catches up in about a second: {done} steps");
+		// Each step shows at least three graphemes until it has all of them.
+		for [a, b] in shown[..=done].array_windows() {
+			assert!(b.len() >= a.len() + 3 || b.len() == text.len());
+		}
+	}
+
+	#[test]
+	fn late_frames_show_what_the_missed_steps_would_have() {
+		let text = "word ".repeat(120);
+		let paced = typed(&text, STEP_MS, 24);
+		let late = typed(&text, 2.0 * STEP_MS, 12);
+		// Give or take a grapheme of rounding per step.
+		for (k, shown) in late.iter().enumerate() {
+			let on_time = &paced[2 * k];
+			assert!(
+				shown.len().abs_diff(on_time.len()) <= 3,
+				"frame {k}: {} vs {}",
+				shown.len(),
+				on_time.len()
+			);
+		}
+		// More frames than steps: a frame between two steps shows nothing new.
+		let fast = typed(&text, STEP_MS / 4.0, 8);
+		assert_eq!(fast[3], fast[0]);
+		assert_eq!(fast[4], paced[1]);
+	}
+
+	#[test]
+	fn a_step_counts_graphemes_not_bytes() {
+		let family = "👨\u{200d}👩\u{200d}👧";
+		let text = format!("{family}é漢字{family}{family}");
+		let mut typing = Typing::new(0, 0.0);
+		typing.retarget(0, text.len(), 0.0);
+		assert!(typing.step(&text, 0.0, true));
+		// Three clusters: the family whole, é and 漢.
+		assert_eq!(&text[..typing.shown()], format!("{family}é漢"));
+	}
+
+	#[test]
+	fn retargeting_drops_what_no_longer_reads_as_shown_and_a_lull_shows_at_once() {
+		let mut typing = Typing::new(0, 0.0);
+		typing.retarget(0, 4, 0.0);
+		assert!(typing.step("see)", 0.0, true));
+		typing.step("see)", 100.0, true);
+		assert_eq!((typing.shown(), typing.due()), (4, None), "caught up, nothing due");
+		// The closer it showed was rewritten: what still matches stays.
+		typing.retarget(3, 6, 500.0);
+		assert_eq!(typing.shown(), 3);
+		assert!(!typing.step("seeab)", 490.0, true), "nothing is due before the text came");
+		assert!(typing.step("seeab)", 500.0, true), "text after a lull shows on its frame");
+		assert_eq!(typing.shown(), 6);
+	}
+
+	#[test]
+	fn a_cut_in_a_link_or_image_destination_shows_it_whole() {
+		let text = "See [the docs](https://x.io/a_(b)) and ![img](p.png) now";
+		for cut in [text.find("(https").expect("dest"), text.find("x.io").expect("in dest")] {
+			assert_eq!(&text[..settle(text, cut, true)], "See [the docs](https://x.io/a_(b))");
+		}
+		let cut = text.find(".png").expect("in image");
+		assert_eq!(
+			&text[..settle(text, cut, true)],
+			"See [the docs](https://x.io/a_(b)) and ![img](p.png)"
+		);
+		// Still arriving, or no link at all: the cut stays.
+		let open = "See [the docs](https://x.io/a";
+		assert_eq!(settle(open, open.len() - 3, true), open.len() - 3);
+		for text in ["a `[x](y.z)` code span", "an escaped \\[x](y.z) label", "a title [x](y \"t\")"]
+		{
+			let cut = text.find('y').expect("y") + 1;
+			assert_eq!(settle(text, cut, true), cut, "{text}");
+		}
+	}
+
+	#[test]
+	fn a_cut_in_a_math_span_shows_it_whole_unless_math_is_off() {
+		let text = "Then $x^2 + y^2$ and $$\\frac{a}{b}$$ and \\(z\\) cost $5 and $6.";
+		for (inside, whole) in [
+			("^2 +", "Then $x^2 + y^2$"),
+			("frac", "Then $x^2 + y^2$ and $$\\frac{a}{b}$$"),
+			("z\\)", "Then $x^2 + y^2$ and $$\\frac{a}{b}$$ and \\(z\\)"),
+		] {
+			let cut = text.find(inside).expect("in the text");
+			assert_eq!(&text[..settle(text, cut, true)], whole);
+			assert_eq!(settle(text, cut, false), cut, "a thought's dollars are text");
+		}
+		let price = text.find("5 and").expect("price");
+		assert_eq!(settle(text, price, true), price, "a price is no formula");
+	}
+
+	#[test]
+	fn a_cut_in_a_table_shows_its_row_whole() {
+		let text = "Intro\n\n| a | b |\n| - | - |\n| 1 | 2 |\n| 3 | 4\n";
+		let at = |s: &str| text.find(s).expect("in the table");
+		let shown = |cut: usize| &text[..settle(text, cut, true)];
+		assert_eq!(
+			shown(at("a |")),
+			"Intro\n\n| a | b |\n| - | - |\n",
+			"the header takes its delimiter row"
+		);
+		assert_eq!(shown(at("- | - |") + 1), "Intro\n\n| a | b |\n| - | - |\n");
+		assert_eq!(shown(at("1 |")), "Intro\n\n| a | b |\n| - | - |\n| 1 | 2 |\n");
+		assert_eq!(shown(at("3 |")), text, "a row ends with its newline");
+		// A row still arriving, prose with a pipe, and a line start stay.
+		let open = "| a |\n| - |\n| 1 | 2";
+		assert_eq!(settle(open, open.len() - 2, true), open.len() - 2);
+		let prose = "a | b\nc | d\n";
+		assert_eq!(settle(prose, 2, true), 2);
+		assert_eq!(settle(text, at("| 1"), true), at("| 1"));
+	}
+}

@@ -19,6 +19,12 @@
 //! ([`stencil_diagram_view::figure`]), in the surface's colors (`--fig-*`
 //! from the theme's `--omp-*`, `content.css`).
 //!
+//! A stream arriving as the view watches types out ([`Typing`], hello
+//! feature `pace`): what draws is a prefix of the source that catches up at
+//! a steady pace, stepped by [`pace`] on the view's clock, rather than each
+//! `append` as it lands. It shows whole once `stream` ends, under Reduce
+//! Motion, while the pane is hidden and while the node is out of reach.
+//!
 //! An image (`![alt](src)`) resolves through the host ([`crate::Env::images`],
 //! kit's `on_image`): the host reads and decodes the source, and the pixels
 //! show in place as they land ([`arrived`], called when the host bumps
@@ -70,19 +76,22 @@ use std::{
 use stencil_diagram_view::figure;
 use stencil_markdown::{Block, Definitions, Options};
 use stencil_markdown_view::{MarkdownHandle, MarkdownView, OnImage};
-use stencil_term::{Kind, Node};
+use stencil_term::{Document, Kind, Node};
 use stencil_termview::pathlink::{self, Found};
 use stencil_ui::{
 	Component, HasUi, NodeId, ScrollBlock, Tag, Ui,
 	css::{Keyword, Property},
 };
 
+pub(crate) use self::typing::Typing;
 use crate::{
 	kinds::run,
 	props::Props,
 	text::{self, Span},
 	view::{self, CopiedTable, Cx, FitWhen, MarkdownAt, Mounted, Output, Pass, State, text_rows},
 };
+
+mod typing;
 
 /// The `marks` spans a view's prose draws, shared with its chunks' views.
 pub type Marks = Rc<RefCell<Vec<Span>>>;
@@ -106,10 +115,13 @@ struct Chunk<A: 'static> {
 
 /// A drawn `md` node.
 struct MdState<A: 'static> {
-	/// Mounted chunks, in order.
+	/// Mounted chunks, in order: of `source` up to `shown`.
 	chunks:   Vec<Chunk<A>>,
-	/// The source drawn.
+	/// The source (`text`).
 	source:   String,
+	/// Bytes of `source` drawn: all of them unless it types out
+	/// ([`Typing`]).
+	shown:    usize,
 	/// `stream` drawn.
 	stream:   bool,
 	/// [`crate::Env::run_code`] drawn.
@@ -129,6 +141,7 @@ impl<A: 'static> Default for MdState<A> {
 		Self {
 			chunks:   Vec::new(),
 			source:   String::new(),
+			shown:    0,
 			stream:   false,
 			run_code: false,
 			math:     true,
@@ -286,7 +299,7 @@ fn push(st: &Weak<RefCell<State>>, out: Output) {
 }
 
 /// Re-renders the chunks whose source, marks, definitions or streaming
-/// changed.
+/// changed, and the prefix of the source a typing stream shows by now.
 pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let p = Props(node.props());
 	let source = p.str("text").unwrap_or_default();
@@ -326,14 +339,16 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	} else {
 		false
 	};
-	if changed || pass.first {
-		let parts = stencil_markdown::chunks(source);
+	let shown = typed(cx, node, &s.source, source, stream, math, pass);
+	let drawn = &source[..shown];
+	if pass.first || shown != s.shown || (changed && s.source.get(..shown) != Some(drawn)) {
+		let parts = stencil_markdown::chunks(drawn);
 		// Runs follow their chunks: forgotten with the code they ran, moved
 		// with chunks the text before them moved (all at once, from the old
 		// starts, so no run moves twice).
 		let mut moves = Vec::new();
 		for (index, range) in parts.iter().enumerate() {
-			let part = &source[range.clone()];
+			let part = &drawn[range.clone()];
 			match s.chunks.get_mut(index) {
 				Some(chunk) if chunk.src == part => {
 					if chunk.start != range.start {
@@ -372,6 +387,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		if !moves.is_empty() {
 			cx.st.runs.relocate(node.id(), &moves);
 		}
+		s.shown = shown;
+	}
+	if changed {
 		source.clone_into(&mut s.source);
 	}
 	let run_code = cx.env.run_code;
@@ -385,6 +403,97 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	s.math = math;
 	draw(cx, node.id(), el, s);
 	m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
+}
+
+/// How much of `source` (bytes) `node` draws, `old` the source it drew from
+/// until now: all of it, unless it streams in a shown pane without Reduce
+/// Motion and types out ([`Typing`]).
+fn typed<A: HasUi>(
+	cx: &mut Cx<'_, A>,
+	node: &Node,
+	old: &str,
+	source: &str,
+	stream: bool,
+	math: bool,
+	pass: Pass,
+) -> usize {
+	let id = node.id();
+	if !stream || cx.env.reduce_motion || !cx.env.visible {
+		cx.st.typing.remove(id);
+		return source.len();
+	}
+	let now = cx.env.now;
+	// A stream arriving as the view watches types out from its start; one
+	// on the screen the view first draws, coming into reach as it was, or
+	// starting to stream later shows what it has.
+	let fresh = pass.first && cx.st.arrived(node);
+	let typing = cx
+		.st
+		.typing
+		.entry(id.to_owned())
+		.or_insert_with(|| Typing::new(if fresh { 0 } else { source.len() }, now));
+	if pass.props {
+		// Mounted again (back in reach), it shows what it showed; else what
+		// still reads as before.
+		let kept = if pass.first {
+			source.floor_char_boundary(typing.shown())
+		} else {
+			common_prefix(old, source)
+		};
+		typing.retarget(kept, source.len(), now);
+	}
+	typing.step(source, now, math);
+	typing.shown()
+}
+
+/// Bytes `a` and `b` share from their start, on a character boundary.
+fn common_prefix(a: &str, b: &str) -> usize {
+	if b.starts_with(a) {
+		return a.len();
+	}
+	let same = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
+	b.floor_char_boundary(same)
+}
+
+/// Steps the typing streams due by now ([`Typing::ready`]): draws more of
+/// each mounted one; one out of reach shows whole, as nothing of it is in
+/// view. [`crate::View::sync`] calls it on the frames
+/// [`crate::View::tick`] asks for. Returns whether any drew.
+pub(crate) fn pace<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let now = cx.env.now;
+	let due: Vec<String> = cx
+		.st
+		.typing
+		.iter()
+		.filter(|(_, typing)| typing.ready(now))
+		.map(|(id, _)| id.clone())
+		.collect();
+	let mut drew = false;
+	for id in &due {
+		match cx.doc().get(id) {
+			Some(_) if cx.st.nodes.contains_key(id) => {
+				view::with_mounted(cx, id, |cx, node, m| {
+					render(cx, node, m, Pass { first: false, props: false });
+				});
+				drew = true;
+			},
+			Some(node) => {
+				let len = Props(node.props()).str("text").map_or(0, str::len);
+				if let Some(typing) = cx.st.typing.get_mut(id) {
+					typing.finish(len);
+				}
+			},
+			None => {
+				cx.st.typing.remove(id);
+			},
+		}
+	}
+	drew
+}
+
+/// Forgets the typing of nodes no longer in `doc`.
+pub(crate) fn prune(st: &mut State, doc: &Document) {
+	st.typing.retain(|id, _| doc.get(id).is_some());
 }
 
 /// Draws the chunks whose views are missing or stale, in order.
