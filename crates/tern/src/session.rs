@@ -1910,7 +1910,8 @@ impl Session {
 		let sandbox = match crate::limits::confine(&mut program, limits.as_ref(), &scope) {
 			Ok(sandbox) => sandbox,
 			Err(error) => {
-				if let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) {
+				let pane = self.panes.iter_mut().find(|p| p.id == id);
+				if let Some(pane) = pane {
 					pane.error = Some(error);
 				}
 				return;
