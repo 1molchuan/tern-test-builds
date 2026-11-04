@@ -1,4 +1,5 @@
-# The Changes tab's AI staging banner once the run finished: what it staged.
+# The working tree's AI staging banner in the block's inspector once the run finished: what it
+# staged.
 ready
 git open fixture
 zoom

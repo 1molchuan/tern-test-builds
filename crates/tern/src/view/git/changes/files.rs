@@ -1,9 +1,9 @@
 //! Virtualized file lists for commits, ranges and the working tree.
 //!
 //! They serve a commit's, a range's (the git block's inspector), and the
-//! working tree's unstaged and staged changes (the Changes tab), flat (dim
-//! directory + name) or as a folder tree (single-child folder chains
-//! compacted, folders collapsible).
+//! working tree's unstaged and staged changes (the inspector or the Changes
+//! tab, [`super`]), flat (dim directory + name) or as a folder tree
+//! (single-child folder chains compacted, folders collapsible).
 //!
 //! A list is a uniform virtual container inside its sheet's scroller: the
 //! engine mounts the row slots in (and near) the scroller's viewport, and
@@ -31,6 +31,7 @@ use stencil_ui::{
 	Event, EventKind, Items, Key, NodeId, PointerButton, ScrollBlock, Tag, css::Property as P, ui,
 };
 
+use super::Panel;
 use crate::view::{
 	Tern,
 	git::{
@@ -45,8 +46,8 @@ pub const ROW: f32 = 24.0;
 /// Indent per tree level (px).
 const INDENT: f32 = 14.0;
 
-/// Which sheet lists are in: a git block's inspector (commits, ranges) or
-/// the Files pane's Changes tab (the working tree).
+/// Which sheet lists are in: a git block's inspector (a commit, a range or
+/// a working tree) or the Files pane's Changes tab (the working tree).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sheet {
 	/// Git block `id`'s inspector.
@@ -56,42 +57,54 @@ pub enum Sheet {
 }
 
 impl Sheet {
-	/// The repository the sheet shows.
-	fn root(self, app: &Tern) -> Option<Place> {
-		match self {
-			Self::Block(id) => git::root(app, id),
-			Self::Changes => app.git.changes.root.clone(),
-		}
+	/// The repository the sheet shows: the block's, or a linked
+	/// worktree's whose working tree the block's inspector shows.
+	pub(in crate::view::git) fn root(self, app: &Tern) -> Option<Place> {
+		self.panel(app)?.root.clone()
 	}
 
-	/// The repository its actions concern, and the block they come from.
-	fn origin(self, app: &Tern) -> Option<Origin> {
+	/// The repository its actions concern, and the block they come from
+	/// (none for a linked worktree's: the block shows another repository).
+	pub(in crate::view::git) fn origin(self, app: &Tern) -> Option<Origin> {
+		let root = self.root(app)?;
 		match self {
-			Self::Block(id) => Origin::block(app, id),
-			Self::Changes => app.git.changes.root.clone().map(Origin::repo),
+			Self::Block(id) if git::root(app, id).as_ref() == Some(&root) => {
+				Some(Origin { root, block: Some(id) })
+			},
+			Self::Block(_) | Self::Changes => Some(Origin::repo(root)),
 		}
 	}
 
 	/// The repository it shows, once open.
-	fn repo(self, app: &Tern) -> Option<&RepoSession> {
+	pub(in crate::view::git) fn repo(self, app: &Tern) -> Option<&RepoSession> {
 		let root = self.root(app)?;
 		app.session.repos.get(&root)
 	}
 
+	/// Its mounted parts.
+	pub(in crate::view::git) fn panel(self, app: &Tern) -> Option<&Panel> {
+		match self {
+			Self::Block(id) => git::view(app, id).map(|v| &v.inspector.panel),
+			Self::Changes => Some(&app.git.changes.panel),
+		}
+	}
+
+	/// Its mounted parts, mutably.
+	pub(in crate::view::git) fn panel_mut(self, app: &mut Tern) -> Option<&mut Panel> {
+		match self {
+			Self::Block(id) => git::view_mut(app, id).map(|v| &mut v.inspector.panel),
+			Self::Changes => Some(&mut app.git.changes.panel),
+		}
+	}
+
 	/// Its lists.
 	fn lists(self, app: &Tern) -> Option<&Lists> {
-		match self {
-			Self::Block(id) => git::view(app, id).map(|v| &v.inspector.lists),
-			Self::Changes => Some(&app.git.changes.lists),
-		}
+		self.panel(app).map(|p| &p.lists)
 	}
 
 	/// Its lists, mutably.
 	fn lists_mut(self, app: &mut Tern) -> Option<&mut Lists> {
-		match self {
-			Self::Block(id) => git::view_mut(app, id).map(|v| &mut v.inspector.lists),
-			Self::Changes => Some(&mut app.git.changes.lists),
-		}
+		self.panel_mut(app).map(|p| &mut p.lists)
 	}
 }
 
@@ -608,8 +621,8 @@ fn relayout(app: &mut Tern, sheet: Sheet) {
 	let tree = app.session.settings.git.path_tree;
 	let Tern { ui, stage, git, .. } = app;
 	let lists = match sheet {
-		Sheet::Block(id) => stage.git_mut(id).map(|v| &mut v.inspector.lists),
-		Sheet::Changes => Some(&mut git.changes.lists),
+		Sheet::Block(id) => stage.git_mut(id).map(|v| &mut v.inspector.panel.lists),
+		Sheet::Changes => Some(&mut git.changes.panel.lists),
 	};
 	let Some(lists) = lists else {
 		return;
@@ -871,17 +884,19 @@ fn mount_row(
 	}
 }
 
-/// Opens `request` of the sheet's repository. In a block, in its diff
-/// surface. From the Changes tab: in the diff surface of the tab's git
-/// block on that repository (the working tree selected, so no commit's
-/// inspector stays beside it), else the worktree file in a file block,
-/// whose gutter shows the change; a file no longer on disk has no file
-/// block to show it, so a git block opens for its diff.
+/// Opens `request` of the sheet's repository. In a block on it, in its
+/// diff surface. From the Changes tab or a linked worktree's sheet in
+/// another repository's block: in the diff surface of the tab's git block
+/// on that repository (the working tree selected, so no commit's inspector
+/// stays beside it), else the worktree file in a file block, whose gutter
+/// shows the change; a file no longer on disk has no file block to show
+/// it, so a git block opens for its diff.
 fn open(app: &mut Tern, sheet: Sheet, request: DiffRequest, mode: OpenMode) {
 	let Some(root) = sheet.root(app) else {
 		return;
 	};
-	if sheet == Sheet::Changes {
+	let own = matches!(sheet, Sheet::Block(id) if git::root(app, id).as_ref() == Some(&root));
+	if !own {
 		let path = stencil_files::proto::join(&root.root, request.path.as_bytes());
 		let block = git::block_for(app, &root);
 		// Another host's disk is not here to ask: its working tree says

@@ -18,13 +18,10 @@ use stencil_git::{
 use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, NodeId, ui};
 
-use super::{
-	files::{self, Entry, ListKind, Sheet},
-	origin,
-};
+use super::files::{self, Entry, ListKind, Sheet};
 use crate::view::{
 	Tern,
-	git::{self, dialog, dialog::Form, fmt, inspector},
+	git::{self, dialog, dialog::Form, fmt},
 };
 
 /// What the working-tree frame shows.
@@ -88,13 +85,11 @@ pub fn frame(repo: &RepoSession, tree: bool) -> WipFrame {
 	}
 }
 
-/// Mounts the working tree's header and lists.
-pub fn mount(app: &mut Tern, f: &WipFrame) {
-	let head = app.git.changes.head;
-	// No branch tag: the pane is narrow, and the Refs tab and the block's
-	// toolbar name the branch.
-	let acts = inspector::eyebrow(&mut app.ui, head, Icon::Diff, "Working tree", "");
-	let Some(origin) = origin(app) else {
+/// Mounts the working tree's lists into `sheet`'s body and its header
+/// buttons into `acts`.
+pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
+	let (Some(origin), Some(scroll)) = (sheet.origin(app), sheet.panel(app).map(|p| p.lists.scroll))
+	else {
 		return;
 	};
 	let Some(repo) = app.session.repos.get(&origin.root) else {
@@ -121,12 +116,11 @@ pub fn mount(app: &mut Tern, f: &WipFrame) {
 				on:click={move |app: &mut Tern, _| dialog::open(app, &o, Form::Stash)}><i:stash/></button>
 		);
 	}
-	let scroll = app.git.changes.lists.scroll;
 	if let Some(op) = &f.op {
 		mount_operation(app, scroll, op);
 	}
 	if let Some(staging) = &f.staging {
-		mount_staging(app, scroll, staging);
+		mount_staging(app, sheet, scroll, staging);
 	}
 	if !dirty {
 		ui!(&mut app.ui, scroll =>
@@ -202,7 +196,7 @@ pub fn mount(app: &mut Tern, f: &WipFrame) {
 			}}>"Stage all"</button>
 		);
 		files::mount_counts(app, r.counts, &unstaged);
-		files::mount(app, Sheet::Changes, scroll, ListKind::Unstaged, unstaged);
+		files::mount(app, sheet, scroll, ListKind::Unstaged, unstaged);
 	} else {
 		ui!(&mut app.ui, r.counts => <span class="ki-none">"No unstaged changes"</span>);
 	}
@@ -229,15 +223,15 @@ pub fn mount(app: &mut Tern, f: &WipFrame) {
 			}}>"Unstage all"</button>
 		);
 		files::mount_counts(app, r.counts, &staged);
-		files::mount(app, Sheet::Changes, scroll, ListKind::Staged, staged);
+		files::mount(app, sheet, scroll, ListKind::Staged, staged);
 	} else {
 		ui!(&mut app.ui, r.counts => <span class="ki-none">"Stage files to include them in the next commit"</span>);
 	}
 }
 
-/// The AI staging banner: progress (updated by [`sync_progress`]) with
-/// Cancel, or the outcome with Dismiss.
-fn mount_staging(app: &mut Tern, parent: NodeId, s: &Staging) {
+/// The AI staging banner of `sheet`: progress (updated by
+/// [`sync_progress`]) with Cancel, or the outcome with Dismiss.
+fn mount_staging(app: &mut Tern, sheet: Sheet, parent: NodeId, s: &Staging) {
 	let quoted = format!("\u{201c}{}\u{201d}", s.instruction);
 	let ui = &mut app.ui;
 	let r = ui!(ui, parent =>
@@ -247,8 +241,8 @@ fn mount_staging(app: &mut Tern, parent: NodeId, s: &Staging) {
 				<div ref=title class="ttl"/>
 				<div ref=sub class="sub"/>
 			</div>
-			<button ref=x class="icon-btn" on:click={|app: &mut Tern, _| {
-				if let Some(origin) = origin(app) {
+			<button ref=x class="icon-btn" on:click={move |app: &mut Tern, _| {
+				if let Some(origin) = sheet.origin(app) {
 					app.session.repos.with(&origin.root, |repo, _| repo.dismiss_ai_stage());
 				}
 				app.render();
@@ -262,9 +256,11 @@ fn mount_staging(app: &mut Tern, parent: NodeId, s: &Staging) {
 			ui.add_class(r.card, "run");
 			ui.set_attr(r.x, "title", "Cancel");
 			ui.set_attr(r.x, "aria-label", "Cancel AI staging");
-			app.git.changes.stage_line = Some(r.sub);
-			app.git.changes.stage_text.clear();
-			sync_progress(app);
+			if let Some(p) = sheet.panel_mut(app) {
+				p.stage_line = Some(r.sub);
+				p.stage_text.clear();
+			}
+			sync_progress(app, sheet);
 			return;
 		},
 		Some(Ok(message)) => {
@@ -284,18 +280,25 @@ fn mount_staging(app: &mut Tern, parent: NodeId, s: &Staging) {
 	ui.set_attr(r.x, "aria-label", "Dismiss");
 }
 
-/// Writes the running AI staging's progress line into its banner.
-pub fn sync_progress(app: &mut Tern) {
-	let Some(line) = app.git.changes.stage_line.filter(|&n| app.ui.contains(n)) else {
+/// Writes the running AI staging's progress line into `sheet`'s banner.
+pub fn sync_progress(app: &mut Tern, sheet: Sheet) {
+	let Some(line) = sheet
+		.panel(app)
+		.and_then(|p| p.stage_line)
+		.filter(|&n| app.ui.contains(n))
+	else {
 		return;
 	};
-	let progress = origin(app)
-		.and_then(|o| app.session.repos.get(&o.root))
+	let progress = sheet
+		.repo(app)
 		.and_then(|r| r.staging.as_ref())
 		.map_or_default(|s| s.progress.clone());
-	if progress != app.git.changes.stage_text {
-		app.ui.set_text(line, &progress);
-		app.git.changes.stage_text = progress;
+	if sheet.panel(app).is_some_and(|p| p.stage_text == progress) {
+		return;
+	}
+	app.ui.set_text(line, &progress);
+	if let Some(p) = sheet.panel_mut(app) {
+		p.stage_text = progress;
 	}
 }
 

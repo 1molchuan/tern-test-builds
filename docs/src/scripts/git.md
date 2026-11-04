@@ -54,7 +54,7 @@ reports open-file errors. `repo` can be null before the repository opens.
 
 | Command | Does |
 | --- | --- |
-| `git select wip` | Selects the working tree and shows the Files pane's Changes tab. |
+| `git select wip` | Selects the working tree: the block's inspector shows its changes and the commit composer. |
 | `git select none` | Clears the selection. |
 | `git select <n>` | Selects and scrolls to graph row `n`, starting at zero. |
 | `git select <a>..<b>` | Selects the range between two graph rows. |
@@ -68,8 +68,8 @@ at least one letter to be treated as a revision. Missing rows or unresolved
 revisions fail. A stash is inspected rather than located in the graph.
 
 State reflects these commands in `git_blocks.blocks[].repo.selection`
-(`kind`: `none`, `wip` or `commits`, with commit `ids`) and `repo.search`.
-The selected working tree also changes `git_blocks.files_tab` to `changes`.
+(`kind`: `none`, `wip`, `worktree` with a linked worktree's `root`, or
+`commits` with commit `ids`) and `repo.search`.
 
 ## Diffs and files
 
@@ -144,8 +144,8 @@ An unknown tab or section is an error. State exposes the current tab as
 
 These stage sample UI, not a real AI request or staging operation.
 `explain` and `message` fail if `HEAD` has no commit. `staging` and `staged`
-also show the Changes tab. State reflects the selection and
-`git_blocks.files_tab`, but does not expose the sample AI answer or banner.
+show the banner in the block's inspector. State reflects the selection, but
+does not expose the sample AI answer or banner.
 
 ## Dialogs, menus and peek
 

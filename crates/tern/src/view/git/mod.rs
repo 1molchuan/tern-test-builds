@@ -4,17 +4,17 @@
 //!
 //! A git block ([`GitBlock`](crate::session::git::GitBlock)) shows the
 //! repository at its root: the graph ([`graph`]) with the inspector sheet
-//! beside it ([`inspector`], the selected commits) and the diff surface
+//! beside it ([`inspector`]: the selected commits, or the selected working
+//! tree's staging and commit composer, [`changes`]) and the diff surface
 //! expanded over the graph ([`diff`], the whole file at a revision in
 //! [`editor`]), under its toolbar ([`toolbar`]: branch, fetch, pull, push,
 //! stash, undo), a row across the top of the block. Back / forward
 //! through selections and diffs is [`travel`], the commit peek [`peek`],
 //! dragging refs onto each other [`refdrag`].
 //!
-//! The working tree is not in the block: selecting its row in the graph
-//! shows the Files pane's Changes tab ([`changes`]: staging and the commit
-//! composer), and the ref digest is its Refs tab ([`refs`]); both follow the
-//! focused block's repository, else the focused pane's checkout
+//! The Files pane's Changes tab shows the working tree too ([`changes`]),
+//! and the ref digest is its Refs tab ([`refs`]); both follow the focused
+//! block's repository, else the focused pane's checkout
 //! ([`focused_root`]). Form dialogs ([`dialog`]), context menus
 //! ([`menus`]) and the palette's git rows ([`palette`]) act on a repository
 //! ([`Origin`]).
@@ -356,6 +356,11 @@ fn blocks(app: &Tern) -> Vec<u64> {
 		.collect()
 }
 
+/// Every mounted git block, in mount order, those of hidden tabs too.
+pub(in crate::view::git) fn mounted(app: &Tern) -> Vec<u64> {
+	app.stage.gits().map(|(id, _)| id).collect()
+}
+
 /// Opens every block's repository, mounts blocks new to the stage and
 /// syncs every part with its repository, then the window-level parts.
 pub fn sync(app: &mut Tern) {
@@ -388,24 +393,32 @@ pub fn sync(app: &mut Tern) {
 	refs::sync(app);
 	dialog::sync(app);
 	avatar::sync(app);
-	let mut active = tab_roots(app);
-	active.extend(blocks(app).into_iter().filter_map(|id| root(app, id)));
+	let visible = blocks(app);
+	let mut active = sheet_roots(app, &visible);
+	active.extend(visible.iter().filter_map(|&id| root(app, id)));
 	active.sort();
 	active.dedup();
 	app.session.repos.set_active(&active);
-	let mut retained = tab_roots(app);
+	// A hidden tab's inspector keeps its linked worktree (and the message
+	// in its composer) for when the tab shows again.
+	let mut retained = sheet_roots(app, &mounted(app));
 	retained.extend(super::prefs::git::retained_root(app));
 	app.session.retain_repos(&retained);
 }
 
-/// The repositories the Files pane's Changes and Refs tabs opened (roots as
-/// the repositories resolved them, which may differ from the followed
-/// directory's spelling through symlinks).
-fn tab_roots(app: &Tern) -> Vec<Place> {
-	[&app.git.changes.root, &app.git.refs.root]
+/// The repositories the Files pane's Changes and Refs tabs and the
+/// inspectors of `blocks` opened beside the blocks' own (a linked
+/// worktree's working tree; roots as the repositories resolved them, which
+/// may differ from the followed directory's spelling through symlinks).
+fn sheet_roots(app: &Tern, blocks: &[u64]) -> Vec<Place> {
+	let inspectors = blocks
+		.iter()
+		.filter_map(|&id| view(app, id)?.inspector.panel.root.clone());
+	[&app.git.changes.panel.root, &app.git.refs.root]
 		.into_iter()
 		.flatten()
 		.cloned()
+		.chain(inspectors)
 		.collect()
 }
 
@@ -515,7 +528,7 @@ fn sync_layout(app: &mut Tern, id: u64) {
 		return;
 	};
 	let repo = session.repos.get(&view.root);
-	let inspector = repo.is_some_and(|r| matches!(r.sel, Selection::Commits { .. }));
+	let inspector = repo.is_some_and(|r| r.sel != Selection::None);
 	let surface = repo.is_some_and(|r| r.open.is_some());
 	let (root, state) = (view.regions.root, view.regions.state);
 	ui.toggle_class(root, "insp-open", inspector);
@@ -593,13 +606,12 @@ pub fn window_focus(app: &mut Tern, focused: bool) {
 	}
 }
 
-/// Re-reads the repositories the blocks and the Files tabs show.
+/// Re-reads the repositories the blocks, their inspectors and the Files
+/// tabs show.
 fn refresh_shown(app: &mut Tern) {
-	let mut roots: Vec<Place> = blocks(app)
-		.into_iter()
-		.filter_map(|id| root(app, id))
-		.collect();
-	roots.extend(tab_roots(app));
+	let visible = blocks(app);
+	let mut roots: Vec<Place> = visible.iter().filter_map(|&id| root(app, id)).collect();
+	roots.extend(sheet_roots(app, &visible));
 	roots.sort();
 	roots.dedup();
 	for root in roots {

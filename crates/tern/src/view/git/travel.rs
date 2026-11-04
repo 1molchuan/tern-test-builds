@@ -158,13 +158,13 @@ fn swipe(app: &mut Tern, id: u64, ev: &mut Event) {
 }
 
 /// The region of git block `id` showing the current place: the diff
-/// surface, else the inspector while commits are selected.
+/// surface, else the inspector while something is selected.
 fn current_region(app: &Tern, id: u64) -> Option<NodeId> {
 	let repo = super::repo(app, id)?;
 	let regions = view(app, id)?.regions;
 	if repo.open.is_some() {
 		Some(regions.surface)
-	} else if matches!(repo.sel, Selection::Commits { .. }) {
+	} else if repo.sel != Selection::None {
 		Some(regions.inspector)
 	} else {
 		None

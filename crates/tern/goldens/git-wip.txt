@@ -1,5 +1,5 @@
-# The working tree's row selected in the graph: the Files pane opens on its Changes tab (staged,
-# unstaged and untracked files, the commit composer).
+# The working tree's row selected in the graph: the block's inspector shows it (staged, unstaged
+# and untracked files, the commit composer).
 ready
 git open fixture
 zoom

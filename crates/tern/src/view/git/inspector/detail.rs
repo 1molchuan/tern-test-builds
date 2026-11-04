@@ -114,7 +114,7 @@ pub fn frame(repo: &RepoSession, id: &str, tree: bool) -> CommitFrame {
 /// Mounts a commit's header and body into block `id`'s inspector.
 pub fn mount(app: &mut Tern, id: u64, c: &CommitFrame) {
 	let (Some(origin), Some(scroll)) =
-		(Origin::block(app, id), git::view(app, id).map(|v| v.inspector.lists.scroll))
+		(Origin::block(app, id), git::view(app, id).map(|v| v.inspector.panel.lists.scroll))
 	else {
 		return;
 	};
@@ -621,7 +621,7 @@ pub fn range_frame(repo: &RepoSession, ids: &[Oid], tree: bool) -> RangeFrame {
 
 /// Mounts a range's header and body into block `id`'s inspector.
 pub fn mount_range(app: &mut Tern, id: u64, f: &RangeFrame) {
-	let Some(scroll) = git::view(app, id).map(|v| v.inspector.lists.scroll) else {
+	let Some(scroll) = git::view(app, id).map(|v| v.inspector.panel.lists.scroll) else {
 		return;
 	};
 	let n = f.ids.len();

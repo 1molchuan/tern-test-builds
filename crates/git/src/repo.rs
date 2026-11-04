@@ -91,6 +91,8 @@ pub enum Selection {
 	None,
 	/// The working tree (the WIP row).
 	Wip,
+	/// A linked worktree's working tree (its WIP row), by root.
+	Worktree(PathBuf),
 	/// One or more commits, newest first (graph order); the anchor is the
 	/// last plainly clicked one (Shift extends from it).
 	Commits {
@@ -1007,8 +1009,18 @@ impl RepoSession {
 
 	/// Selects the working tree.
 	pub fn select_wip(&mut self) {
+		self.select_tree(Selection::Wip);
+	}
+
+	/// Selects the working tree of the linked worktree at `root`.
+	pub fn select_worktree(&mut self, root: PathBuf) {
+		self.select_tree(Selection::Worktree(root));
+	}
+
+	/// Selects a working tree (`sel`), dropping the commit detail.
+	fn select_tree(&mut self, sel: Selection) {
 		let before = self.place();
-		self.sel = Selection::Wip;
+		self.sel = sel;
 		self.detail = None;
 		self.range = None;
 		self.ai = None;

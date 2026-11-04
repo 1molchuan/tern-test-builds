@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - **Your own syntax highlighting**: put a Sublime syntax (`NAME.sublime-syntax`) in the syntaxes folder (Settings › Advanced › Syntaxes folder) to highlight a language Tern doesn't know, or replace a built-in one; restart Tern to pick it up
 
+### Changed
+
+- Clicking a working tree's row in a git block shows its changes beside the graph, ready to stage and commit, instead of switching the Files pane; double-click another worktree's row to open it
+
 ### Fixed
 
 - PDFs, images and other binary files no longer keep showing the old file after a build or another app rewrites it: they reload in place with the "Updated from disk" chip, as text files do

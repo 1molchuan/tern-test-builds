@@ -1,60 +1,66 @@
-//! The Files pane's Changes tab: the working tree of the repository the
-//! pane follows ([`git::focused_root`]).
+//! The working tree's sheet: its changes to stage and the commit composer.
 //!
-//! Unstaged and staged lists ([`wip`], rows from [`files`], shared with
-//! the git blocks' inspectors) with the [`composer`] docked under them.
-//! Clicking a file opens its diff in a git block on the repository (one
-//! drawn in the tab, else a new one beside the focused pane); the diff
-//! surface stages lines. Selecting the working tree's row in a block's
-//! graph shows this tab ([`show`]).
+//! Unstaged and staged lists ([`wip`], rows from [`files`], shared with the
+//! commit inspector) with the [`composer`] docked under them. It shows in a
+//! git block's inspector while a working-tree row of its graph is selected
+//! (the block's own working tree or a linked worktree's), and in the Files
+//! pane's Changes tab (the repository the pane follows,
+//! [`git::focused_root`]).
+//!
+//! Clicking a file opens its diff: in the block's diff surface when the
+//! sheet is that block's own working tree, else in a git block on the
+//! repository (one drawn in the tab, else a new one beside the focused
+//! pane); the diff surface stages lines.
 //!
 //! Like the inspector it keeps what it last rendered: the frame (header
 //! and body) rebuilds only when its model changes, list rows only when
 //! their window, marks or items change, and the composer's fields only
-//! when the repository's composer stamp moves, so a render never
-//! overwrites what the user is typing.
+//! when the repository's composer stamp moves (or, in a field without
+//! focus, when another sheet's composer edited the message), so a render
+//! never overwrites what the user is typing.
 //!
-//! DOM (in the pane's `div.ft-tab.changes`):
+//! DOM (`div.ki` in the block's `.gb-inspector`, or `div.ki.gb-changes` in
+//! the pane's `div.ft-tab.changes`), `.ki-wip` while it shows a working
+//! tree:
 //!
 //! ```text
-//! div.ki.gb-changes
-//!   div.ki-head     eyebrow (branch) · Path / Tree · stash
+//! div.ki.ki-wip
+//!   div.ki-head     eyebrow · Path / Tree · stash
 //!   div.ki-scroll   operation and AI staging banners · Unstaged · Staged
 //!   div.ki-foot     the composer
 //! ```
 
-mod composer;
+pub(super) mod composer;
 pub mod files;
-mod wip;
+pub(super) mod wip;
 
 use stencil_git::{
 	ops::Op,
 	repo::Selection,
 	repos::{Opening, Place},
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, ScrollBehavior, ui};
 
-use super::{Origin, dialog::Form, fmt};
+use self::files::Sheet;
+use super::{Origin, dialog::Form, fmt, inspector};
 use crate::{
 	filetree::FilesTab,
 	view::{Tern, files::tab_body, git},
 };
 
-/// The mounted Changes tab.
+/// A sheet's mounted parts: the Changes tab's, or a git block
+/// inspector's (its commit frames use the header and lists too).
 #[derive(Default)]
-pub struct Changes {
-	/// Mounted (the Files pane mounted its body).
-	mounted: bool,
-	/// The repository shown: the followed checkout's, once open.
+pub struct Panel {
+	/// The repository shown, once open.
 	pub(in crate::view::git) root: Option<Place>,
 	/// `.ki-head`: eyebrow and actions.
-	head: NodeId,
+	pub(in crate::view::git) head: NodeId,
 	/// `.ki-foot`: the composer host.
-	foot: NodeId,
+	pub(in crate::view::git) foot: NodeId,
 	/// The file lists (and the `.ki-scroll` they are in).
 	pub(in crate::view::git) lists: files::Lists,
-	/// What the frame last showed, for which repository.
-	shown: Option<(Place, View)>,
 	/// The mounted composer.
 	composer: Option<composer::Refs>,
 	/// The AI staging banner's progress line, while it runs.
@@ -63,10 +69,30 @@ pub struct Changes {
 	stage_text: String,
 }
 
-/// What the header and body show.
+impl Panel {
+	/// Forgets what the body showed (the sheet is rebuilding); the
+	/// composer stays.
+	pub(in crate::view::git) fn clear(&mut self) {
+		self.lists.clear();
+		self.stage_line = None;
+	}
+}
+
+/// The mounted Changes tab.
+#[derive(Default)]
+pub struct Changes {
+	/// Mounted (the Files pane mounted its body).
+	mounted: bool,
+	/// Its sheet; the repository is the followed checkout's, once open.
+	pub(in crate::view::git) panel: Panel,
+	/// What the frame last showed, for which repository.
+	shown: Option<(Place, View)>,
+}
+
+/// What a working-tree sheet shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum View {
-	/// The repository is opening.
+pub(in crate::view::git) enum View {
+	/// The repository is being found or read.
 	Opening,
 	/// It could not open.
 	Failed(String),
@@ -78,7 +104,7 @@ enum View {
 pub fn mount(app: &mut Tern) {
 	let host = tab_body(app, FilesTab::Changes);
 	let r = ui!(&mut app.ui, host =>
-		<div class="ki gb-changes">
+		<div class="ki gb-changes ki-wip">
 			<div ref=head class="ki-head"/>
 			<div ref=scroll class="ki-scroll"/>
 			<div ref=foot class="ki-foot"/>
@@ -86,9 +112,9 @@ pub fn mount(app: &mut Tern) {
 	);
 	let c = &mut app.git.changes;
 	c.mounted = true;
-	c.head = r.head;
-	c.lists.scroll = r.scroll;
-	c.foot = r.foot;
+	c.panel.head = r.head;
+	c.panel.lists.scroll = r.scroll;
+	c.panel.foot = r.foot;
 	let _ = r.root;
 }
 
@@ -99,18 +125,39 @@ pub fn sync(app: &mut Tern) {
 		|| !crate::view::files::is_open(app)
 		|| crate::view::files::tab(app) != FilesTab::Changes
 	{
-		app.git.changes.root = None;
+		app.git.changes.panel.root = None;
 		return;
 	}
-	let followed = git::focused_root(app).map(|dir| {
-		let opening = app.session.repos.open(&dir);
-		(dir, opening)
-	});
-	app.git.changes.root = followed.as_ref().and_then(|(_, opening)| match opening {
-		Opening::Open(root) => Some(root.clone()),
-		Opening::Finding | Opening::Failed(_) => None,
-	});
-	let next = followed.map(|(dir, opening)| match opening {
+	let next = git::focused_root(app).map(|dir| follow(app, dir));
+	app.git.changes.panel.root = next
+		.as_ref()
+		.map(|(root, _)| root)
+		.filter(|root| app.session.repos.get(root).is_some())
+		.cloned();
+	if next != app.git.changes.shown {
+		let subject = |s: &Option<(Place, View)>| {
+			s.as_ref()
+				.map(|(root, view)| (root.clone(), std::mem::discriminant(view)))
+		};
+		let moved = subject(&next) != subject(&app.git.changes.shown);
+		rebuild(app, next.as_ref(), moved);
+		app.git.changes.shown = next;
+	}
+	sync_sheet(app, Sheet::Changes);
+	files::refill(app, Sheet::Changes);
+}
+
+/// Brings `sheet`'s composer (there while it shows a read working tree)
+/// and AI staging progress up to date.
+pub(in crate::view::git) fn sync_sheet(app: &mut Tern, sheet: Sheet) {
+	composer::sync(app, sheet);
+	wip::sync_progress(app, sheet);
+}
+
+/// The repository at (or around) `dir`, opening it: its root once found,
+/// and what its working tree's sheet shows.
+pub(in crate::view::git) fn follow(app: &mut Tern, dir: Place) -> (Place, View) {
+	match app.session.repos.open(&dir) {
 		// A provisional (cached) snapshot refuses changes: the lists show
 		// once the repository is read.
 		Opening::Open(root) => {
@@ -124,19 +171,7 @@ pub fn sync(app: &mut Tern) {
 		},
 		Opening::Finding => (dir, View::Opening),
 		Opening::Failed(error) => (dir, View::Failed(error)),
-	});
-	if next != app.git.changes.shown {
-		let subject = |s: &Option<(Place, View)>| {
-			s.as_ref()
-				.map(|(root, view)| (root.clone(), std::mem::discriminant(view)))
-		};
-		let moved = subject(&next) != subject(&app.git.changes.shown);
-		rebuild(app, next.as_ref(), moved);
-		app.git.changes.shown = next;
 	}
-	composer::sync(app);
-	wip::sync_progress(app);
-	files::refill(app, files::Sheet::Changes);
 }
 
 /// Rebuilds the header and body for `next`; `moved` (another repository)
@@ -149,12 +184,11 @@ fn rebuild(app: &mut Tern, next: Option<&(Place, View)>, moved: bool) {
 	} else {
 		git::keep(&mut app.ui, host)
 	};
-	let c = &mut app.git.changes;
-	let (head, scroll) = (c.head, c.lists.scroll);
-	c.lists.clear();
-	c.stage_line = None;
+	let p = &mut app.git.changes.panel;
+	p.clear();
+	let (head, scroll) = (p.head, p.lists.scroll);
 	if moved {
-		composer::unmount(app);
+		composer::unmount(app, Sheet::Changes);
 	}
 	app.ui.clear_children(head);
 	app.ui.clear_children(scroll);
@@ -162,21 +196,40 @@ fn rebuild(app: &mut Tern, next: Option<&(Place, View)>, moved: bool) {
 	if moved {
 		app.ui.scroll_to(scroll, 0.0, 0.0, ScrollBehavior::Instant);
 	}
-	match next {
-		None => {},
-		Some((root, View::Opening)) => {
-			card(app, "Reading the repository…", &root.root.display().to_string());
-		},
-		Some((_, View::Failed(error))) => card(app, git::CANNOT_OPEN, error),
-		Some((_, View::Wip(w))) => wip::mount(app, w),
+	if let Some((root, view)) = next {
+		// No branch tag: the pane is narrow, and the Refs tab and the
+		// block's toolbar name the branch.
+		let acts = inspector::eyebrow(&mut app.ui, head, Icon::Diff, "Working tree", "");
+		mount_view(app, Sheet::Changes, acts, root, view);
 	}
 	// The control focus was on (a list, a button) takes it again.
 	git::refocus(&mut app.ui, host, kept);
 }
 
-/// A calm card in the body: `title` over `sub`.
-fn card(app: &mut Tern, title: &str, sub: &str) {
-	let scroll = app.git.changes.lists.scroll;
+/// Mounts `view` of `root`'s working tree into `sheet`'s body (cleared):
+/// a card while it opens or when it cannot, else the lists; `acts`, the
+/// header's actions group, takes the working tree's buttons.
+pub(in crate::view::git) fn mount_view(
+	app: &mut Tern,
+	sheet: Sheet,
+	acts: NodeId,
+	root: &Place,
+	view: &View,
+) {
+	match view {
+		View::Opening => {
+			card(app, sheet, "Reading the repository…", &root.root.display().to_string());
+		},
+		View::Failed(error) => card(app, sheet, git::CANNOT_OPEN, error),
+		View::Wip(w) => wip::mount(app, sheet, acts, w),
+	}
+}
+
+/// A calm card in `sheet`'s body: `title` over `sub`.
+fn card(app: &mut Tern, sheet: Sheet, title: &str, sub: &str) {
+	let Some(scroll) = sheet.panel(app).map(|p| p.lists.scroll) else {
+		return;
+	};
 	ui!(&mut app.ui, scroll =>
 		<section class="ki-empty">
 			<div class="t">{title.to_owned()}</div>
@@ -185,25 +238,36 @@ fn card(app: &mut Tern, title: &str, sub: &str) {
 	);
 }
 
-/// The repository the tab shows, as the origin of its actions.
-fn origin(app: &Tern) -> Option<Origin> {
-	app.git.changes.root.clone().map(Origin::repo)
-}
-
-/// Opens the Files pane on the Changes tab for `origin`'s repository.
-///
-/// The tab follows the focused block or checkout, so another repository's
-/// block (the origin's, else one drawn in the tab) takes focus first.
-pub fn show(app: &mut Tern, origin: &Origin) {
-	if git::focused_root(app).as_ref() != Some(&origin.root)
-		&& let Some(id) = origin.block.or_else(|| git::block_for(app, &origin.root))
-	{
-		app.session.focus(id);
+/// Whether `sheet` shows a read working tree (its lists and composer).
+fn shows_wip(app: &Tern, sheet: Sheet) -> bool {
+	match sheet {
+		Sheet::Changes => matches!(app.git.changes.shown, Some((_, View::Wip(_)))),
+		Sheet::Block(id) => matches!(inspector::tree_view(app, id), Some(View::Wip(_))),
 	}
-	crate::view::files::show_tab(app, FilesTab::Changes);
 }
 
-/// `c`: selects the working tree, shows the Changes tab and focuses the
+/// Shows `origin`'s working tree, selected in its repository; returns the
+/// sheet it shows in.
+///
+/// That is the inspector of a git block on the repository (the origin's,
+/// else one drawn in the tab); without one, or while focus is in the
+/// Changes tab showing the repository, the Changes tab.
+pub fn show(app: &mut Tern, origin: &Origin) -> Sheet {
+	let in_tab = has_focus(app) && app.git.changes.panel.root.as_ref() == Some(&origin.root);
+	let block = origin
+		.block
+		.or_else(|| git::block_for(app, &origin.root))
+		.filter(|_| !in_tab);
+	if let Some(id) = block {
+		app.render();
+		Sheet::Block(id)
+	} else {
+		crate::view::files::show_tab(app, FilesTab::Changes);
+		Sheet::Changes
+	}
+}
+
+/// `c`: selects the working tree, shows it ([`show`]) and focuses the
 /// commit summary.
 pub fn focus_composer(app: &mut Tern, origin: &Origin) {
 	app.session.repos.with(&origin.root, |repo, _| {
@@ -211,9 +275,16 @@ pub fn focus_composer(app: &mut Tern, origin: &Origin) {
 			repo.select_wip();
 		}
 	});
-	show(app, origin);
-	if let Some(r) = &app.git.changes.composer {
-		let summary = r.summary();
+	let sheet = show(app, origin);
+	if let Sheet::Block(id) = sheet {
+		app.session.focus(id);
+		app.render();
+	}
+	let summary = sheet
+		.panel(app)
+		.and_then(|p| p.composer.as_ref())
+		.map(composer::Refs::summary);
+	if let Some(summary) = summary {
 		app.ui.focus(summary);
 	}
 }
@@ -307,7 +378,7 @@ mod tests {
 		app.session.set_wake(stencil_thread::Wake::Noop);
 		app.ui.set_viewport(1440.0, 900.0, 1.0);
 		crate::view::files::show_tab(&mut app, FilesTab::Changes);
-		settle(&mut app, |app| app.git.changes.composer.is_some());
+		settle(&mut app, |app| app.git.changes.panel.composer.is_some());
 		app
 	}
 
@@ -326,6 +397,7 @@ mod tests {
 		let root = app
 			.git
 			.changes
+			.panel
 			.root
 			.as_ref()
 			.expect("the tab shows a repository");
@@ -339,6 +411,7 @@ mod tests {
 	fn summary_field(app: &Tern) -> NodeId {
 		app.git
 			.changes
+			.panel
 			.composer
 			.as_ref()
 			.expect("the working tree mounts the composer")
@@ -356,7 +429,7 @@ mod tests {
 
 		// The repository's value moving without a stamp change (a render
 		// racing the user's typing) leaves the field alone.
-		let root = app.git.changes.root.clone().expect("a repository");
+		let root = app.git.changes.panel.root.clone().expect("a repository");
 		app.session
 			.repos
 			.with(&root, |r, _| r.composer.summary = String::from("stale"));

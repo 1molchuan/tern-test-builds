@@ -1378,7 +1378,7 @@ fn in_block(app: &mut Tern, origin: &Origin, f: impl FnOnce(&mut Tern, u64)) {
 	}
 }
 
-/// Selects the working tree and shows it in the Files pane's Changes tab.
+/// Selects the working tree and shows it ([`changes::show`]).
 fn show_wip(app: &mut Tern, origin: &Origin) {
 	with(app, origin, |repo, _| {
 		repo.close_file();

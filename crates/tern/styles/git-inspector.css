@@ -1,9 +1,10 @@
 /* Git sheets (src/view/git/inspector, src/view/git/changes): a git block's inspector (.gb-inspector: commit detail with its
-   message box, people, meta and AI panel; range detail) and the Files pane's Changes tab (.gb-changes in .ft-tab.changes:
-   working-tree lists, AI staging banner, commit composer). Both are a .ki sheet (header, scroller, footer) sharing the
-   virtualized file rows (changes/files.rs). Classes are prefixed ki-; every rule is scoped to its sheet. */
+   message box, people, meta and AI panel; range detail; a working tree) and the Files pane's Changes tab (.gb-changes in
+   .ft-tab.changes). Both are a .ki sheet (header, scroller, footer) sharing the virtualized file rows (changes/files.rs);
+   one showing a working tree (lists, AI staging banner, commit composer) is .ki-wip. Classes are prefixed ki-; every rule
+   is scoped to its sheet. */
 
-/* ---------- the block's sheet: beside the graph while commits are selected (.gb.insp-open, width --insp, view/git/mod.rs) */
+/* ---------- the block's sheet: beside the graph while something is selected (.gb.insp-open, width --insp, view/git/mod.rs) */
 .gb-inspector {
 	position: relative;
 	flex: none;
@@ -1114,7 +1115,7 @@
 }
 
 /* hover actions (working-tree rows) */
-.gb-changes {
+.ki-wip {
 	.ki-acts {
 		display: none;
 		align-items: center;
@@ -1172,7 +1173,7 @@
 		}
 	}
 }
-.gb-inspector .ki-acts {
+.ki:not(.ki-wip) .ki-acts {
 	display: none;
 }
 
@@ -1232,7 +1233,7 @@
 }
 
 /* ---------- working tree */
-.gb-changes {
+.ki-wip {
 	.ki-group {
 		padding: 8px 12px 4px;
 		box-shadow: none;
@@ -1328,7 +1329,7 @@
 }
 
 /* ---------- composer */
-.gb-changes {
+.ki-wip {
 	.ki-foot {
 		flex: none;
 		display: flex;
@@ -1418,7 +1419,7 @@
 			flex: none;
 		}
 	}
-	/* the Files pane is narrow: Write it and Amend on one line, the commit button across the next */
+	/* the sheet is narrow: Write it and Amend on one line, the commit button across the next */
 	.ki-cm-act {
 		display: flex;
 		flex-wrap: wrap;
@@ -1553,7 +1554,7 @@
 }
 
 /* AI staging: the Unstaged header's action and the progress / outcome banner */
-.gb-changes {
+.ki-wip {
 	.ki-aistage .ico {
 		color: var(--accent);
 	}
@@ -1575,7 +1576,7 @@
 		transform: translateY(-4px);
 	}
 }
-.gb-changes {
+.ki-wip {
 	.ki-ai-ic {
 		display: flex;
 		align-items: center;

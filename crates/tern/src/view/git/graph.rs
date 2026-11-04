@@ -10,9 +10,10 @@
 //! dirty, then every linked worktree with changes, each tied to its `HEAD`
 //! row by a dashed line), the commits (ref chips, lanes, message, author,
 //! date, SHA) and a footer (paging, end of history, the empty and loading
-//! states). Selecting the main working tree's row shows the Files pane's
-//! Changes tab ([`super::changes::show`]); a linked worktree's opens a git
-//! block on it. Each commit row paints its own band of lanes from
+//! states). Selecting a working-tree row shows its staging and commit
+//! composer in the inspector ([`super::changes`]); double-clicking a linked
+//! worktree's takes the block to it. Each commit row paints its own band of
+//! lanes from
 //! [`stencil_git::graph::Row`]: a line between lanes runs horizontally at
 //! the node's height and turns into the other lane's vertical with a
 //! rounded corner; dots, hollow merge rings, avatars at the start of an
@@ -665,6 +666,9 @@ fn mount_row(app: &mut Tern, id: u64, item: usize) -> NodeId {
 			row_press(app, id, item);
 		}
 	});
+	ui.on(r.root, EventKind::DblClick, move |app: &mut Tern, _| {
+		row_open(app, id, item);
+	});
 	ui.on(r.root, EventKind::ForceClick, move |app: &mut Tern, ev: &mut Event| {
 		row_peek(app, id, item, ev);
 	});
@@ -1004,7 +1008,7 @@ fn set_foot(app: &mut Tern, id: u64, foot: Foot) {
 					<div class="kg-empty-t">"No commits yet"</div>
 					<div class="kg-empty-s">"Stage files and write a message to make the first commit."</div>
 					<button ref=go class="btn sm accent"
-						on:click={move |app: &mut Tern, _| select_wip(app, id)}><i:diff/>"Review changes"</button>
+						on:click={move |app: &mut Tern, _| select_tree(app, id, None)}><i:diff/>"Review changes"</button>
 				</div>
 			);
 			if !dirty {
@@ -1138,10 +1142,13 @@ fn sync_states(app: &mut Tern, id: u64, snap: &Snapshot, wips: usize) {
 		return;
 	};
 	let g = &mut view.graph;
-	let (ids, wip): (FxHashSet<&str>, bool) = match &repo.sel {
-		Selection::Commits { ids, .. } => (ids.iter().map(String::as_str).collect(), false),
-		Selection::Wip => (FxHashSet::default(), true),
-		Selection::None => (FxHashSet::default(), false),
+	// The selected working tree: `Some(None)` the block's own, `Some(root)`
+	// a linked one's.
+	let (ids, tree): (FxHashSet<&str>, Option<Option<&Path>>) = match &repo.sel {
+		Selection::Commits { ids, .. } => (ids.iter().map(String::as_str).collect(), None),
+		Selection::Wip => (FxHashSet::default(), Some(None)),
+		Selection::Worktree(root) => (FxHashSet::default(), Some(Some(root.as_path()))),
+		Selection::None => (FxHashSet::default(), None),
 	};
 	let (hits, cur): (&[usize], Option<usize>) = repo
 		.search
@@ -1150,11 +1157,12 @@ fn sync_states(app: &mut Tern, id: u64, snap: &Snapshot, wips: usize) {
 	for slot in &mut g.slots {
 		let item = slot.item;
 		let state = if item < wips {
-			let main = g
+			let sel = g
 				.model
 				.as_ref()
-				.is_some_and(|m| m.wips.get(item).is_some_and(|w| w.linked.is_none()));
-			RowState { sel: wip && main, hit: false, cur: false }
+				.and_then(|m| m.wips.get(item))
+				.is_some_and(|w| tree == Some(w.linked.as_deref()));
+			RowState { sel, hit: false, cur: false }
 		} else {
 			let row = item - wips;
 			let id = snap.commits.get(row).map_or_default(|c| c.id.as_str());
@@ -1273,7 +1281,10 @@ fn fill_wip(app: &mut Tern, id: u64, slot: Slot, wip: &Wip, links: Vec<Dashed>) 
 			ui.set_attr(
 				slot.root,
 				"title",
-				format!("{} — click to open this worktree", path.display()),
+				format!(
+					"{} — click to review and commit, double-click to open this worktree",
+					path.display()
+				),
 			);
 		},
 	}
@@ -1554,19 +1565,18 @@ fn more_menu(app: &mut Tern, id: u64, anchor: NodeId, hidden: &[Chip], commit: &
 	menus::toggle_below(app, anchor, items);
 }
 
-/// Selects git block `id`'s working tree and shows it in the Files pane's
-/// Changes tab.
-fn select_wip(app: &mut Tern, id: u64) {
-	super::with_repo(app, id, |repo, _| repo.select_wip());
-	if let Some(origin) = Origin::block(app, id) {
-		super::changes::show(app, &origin);
-	}
+/// Selects a working tree of git block `id` for its inspector: the linked
+/// worktree at root `linked`, else the block's own.
+fn select_tree(app: &mut Tern, id: u64, linked: Option<PathBuf>) {
+	super::with_repo(app, id, |repo, _| match linked {
+		Some(root) => repo.select_worktree(root),
+		None => repo.select_wip(),
+	});
 	app.render();
 }
 
 /// A click on item row `item` of git block `id`: selects its commit
-/// (Shift extends, ⌘ toggles) or the working tree / opens a linked
-/// worktree.
+/// (Shift extends, ⌘ toggles) or working tree.
 fn row_click(app: &mut Tern, id: u64, item: usize, ev: &Event) {
 	if refdrag::swallow_click(app) {
 		return;
@@ -1577,25 +1587,32 @@ fn row_click(app: &mut Tern, id: u64, item: usize, ev: &Event) {
 			super::with_repo(app, id, |repo, _| repo.select_commit(&commit, extend, toggle));
 			app.render();
 		},
-		Some(Target::Wip(None)) => select_wip(app, id),
-		Some(Target::Wip(Some(path))) => open_worktree(app, id, &path),
+		Some(Target::Wip(linked)) => select_tree(app, id, linked),
 		None => {},
 	}
 }
 
-/// A primary press on item row `item` of git block `id`: the main
-/// working tree selects on press, like a native list row, so the refill a
-/// status refresh brings (its counts change while files are edited, and
-/// every time the window regains focus) cannot take the release's click
-/// away. Commit rows select on click (Shift / ⌘ extend there).
+/// A primary press on item row `item` of git block `id`: a working tree
+/// selects on press, like a native list row, so the refill a status
+/// refresh brings (its counts change while files are edited, and every
+/// time the window regains focus) cannot take the release's click away.
+/// Commit rows select on click (Shift / ⌘ extend there).
 fn row_press(app: &mut Tern, id: u64, item: usize) {
-	if matches!(target(app, id, item), Some(Target::Wip(None))) {
-		select_wip(app, id);
+	if let Some(Target::Wip(linked)) = target(app, id, item) {
+		select_tree(app, id, linked);
+	}
+}
+
+/// A double-click on item row `item` of git block `id`: a linked
+/// worktree's row takes the block to it.
+fn row_open(app: &mut Tern, id: u64, item: usize) {
+	if let Some(Target::Wip(Some(root))) = target(app, id, item) {
+		open_worktree(app, id, &root);
 	}
 }
 
 /// Right-click on item row `item` of git block `id`: selects an
-/// unselected commit and opens its menu.
+/// unselected commit and opens its menu, or selects a working tree.
 fn row_menu(app: &mut Tern, id: u64, item: usize, x: f32, y: f32) {
 	match target(app, id, item) {
 		Some(Target::Commit(commit)) => {
@@ -1608,8 +1625,8 @@ fn row_menu(app: &mut Tern, id: u64, item: usize, x: f32, y: f32) {
 				menus::commit(app, &origin, &commit, x, y);
 			}
 		},
-		Some(Target::Wip(None)) => select_wip(app, id),
-		Some(Target::Wip(Some(_))) | None => {},
+		Some(Target::Wip(linked)) => select_tree(app, id, linked),
+		None => {},
 	}
 }
 

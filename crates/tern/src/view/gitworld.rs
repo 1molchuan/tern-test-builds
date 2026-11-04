@@ -778,6 +778,10 @@ fn settled(app: &Tern) -> bool {
 		Selection::Commits { ids, .. } if ids.len() > 1 => repo.range.is_some(),
 		Selection::Commits { .. } => repo.detail.is_some(),
 		Selection::None | Selection::Wip => true,
+		Selection::Worktree(root) => git::root(app, id).is_some_and(|own| {
+			let linked = stencil_git::repos::Place::new(own.host, root.clone());
+			app.session.repos.get(&linked).is_some_and(|r| r.ready)
+		}),
 	};
 	repo.ready
 		&& detail
@@ -853,6 +857,9 @@ pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> Value {
 	value["selection"] = match &repo.sel {
 		Selection::None => json!({ "kind": "none" }),
 		Selection::Wip => json!({ "kind": "wip" }),
+		Selection::Worktree(root) => {
+			json!({ "kind": "worktree", "root": root.display().to_string() })
+		},
 		Selection::Commits { ids, .. } => json!({ "kind": "commits", "ids": ids }),
 	};
 	value["open"] = json!(repo.open.as_ref().map(|o| json!({
@@ -945,6 +952,9 @@ pub fn state(app: &Tern) -> Value {
 				let selection = match &r.sel {
 					Selection::None => json!({ "kind": "none" }),
 					Selection::Wip => json!({ "kind": "wip" }),
+					Selection::Worktree(root) => {
+						json!({ "kind": "worktree", "root": root.display().to_string() })
+					},
 					Selection::Commits { ids, .. } => json!({ "kind": "commits", "ids": ids }),
 				};
 				let open = r.open.as_ref().map(|o| {

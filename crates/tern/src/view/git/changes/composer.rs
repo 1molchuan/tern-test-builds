@@ -4,19 +4,21 @@
 //! button with its "Commit and push" menu (⌘⏎ commits from either field,
 //! ⇧⌘⏎ commits and pushes).
 //!
-//! The fields are the user's: a render writes them only when the
-//! repository's composer stamp moved (prefill, AI, clearing after a
-//! commit), never while the stamp is the one already shown.
+//! The fields are the user's: a render writes them when the repository's
+//! composer stamp moved (prefill, AI, clearing after a commit), and a field
+//! without focus when its text is not the repository's (the composer of
+//! another sheet on the repository edited it), never the field being typed
+//! in while the stamp is the one already shown.
 
 use stencil_git::repo::{AiAsk, AiState, RepoSession};
 use stencil_kit::MenuItem;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, Key, NodeId, ui};
 
-use super::{View, origin};
+use super::files::Sheet;
 use crate::view::{
 	Tern,
-	git::{fmt, menus},
+	git::{self, fmt, menus},
 };
 
 /// The conventional subject length limit.
@@ -80,22 +82,22 @@ struct State {
 	generate: bool,
 }
 
-/// Removes the composer (the tab shows another repository: the next sync
+/// Removes `sheet`'s composer (it shows another repository: the next sync
 /// mounts a fresh one filled from it).
-pub fn unmount(app: &mut Tern) {
-	if let Some(r) = app.git.changes.composer.take() {
+pub fn unmount(app: &mut Tern, sheet: Sheet) {
+	if let Some(r) = sheet.panel_mut(app).and_then(|p| p.composer.take()) {
 		app.ui.remove(r.root);
 	}
 }
 
-/// Mounts, updates or removes the composer with the working-tree frame.
-pub fn sync(app: &mut Tern) {
-	let wip = matches!(app.git.changes.shown, Some((_, View::Wip(_))));
-	if !wip {
-		unmount(app);
+/// Mounts, updates or removes `sheet`'s composer with its working-tree
+/// frame.
+pub fn sync(app: &mut Tern, sheet: Sheet) {
+	if !super::shows_wip(app, sheet) {
+		unmount(app, sheet);
 		return;
 	}
-	let Some(repo) = origin(app).and_then(|o| app.session.repos.get(&o.root)) else {
+	let Some(repo) = sheet.repo(app) else {
 		return;
 	};
 	let c = &repo.composer;
@@ -114,29 +116,49 @@ pub fn sync(app: &mut Tern) {
 		}),
 		generate: empty_form(repo) && repo.snap.working.is_dirty(),
 	};
-	if app.git.changes.composer.is_none() {
-		let refs = mount(app, stamp.wrapping_sub(1));
-		app.git.changes.composer = Some(refs);
+	if sheet.panel(app).is_some_and(|p| p.composer.is_none()) {
+		let refs = mount(app, sheet, stamp.wrapping_sub(1));
+		if let Some(p) = sheet.panel_mut(app) {
+			p.composer = Some(refs);
+		}
 	}
-	let Some(r) = app.git.changes.composer.as_mut() else {
+	let Some(fields) = sheet
+		.panel(app)
+		.and_then(|p| p.composer.as_ref())
+		.map(|r| (r.stamp, r.summary, r.body))
+	else {
 		return;
 	};
-	if r.stamp != stamp {
-		r.stamp = stamp;
-		let (s, b) = (r.summary, r.body);
-		app.ui.set_input_value(s, &summary);
-		app.ui.set_input_value(b, &body);
+	let moved = fields.0 != stamp;
+	let focused = app.ui.focused();
+	for (field, text) in [(fields.1, &summary), (fields.2, &body)] {
+		if moved || (focused != Some(field) && app.ui.input_value(field) != text.as_str()) {
+			app.ui.set_input_value(field, text);
+		}
 	}
+	let Some(r) = sheet.panel_mut(app).and_then(|p| p.composer.as_mut()) else {
+		return;
+	};
+	r.stamp = stamp;
 	if r.shown.as_ref() == Some(&state) {
 		return;
 	}
 	r.shown = Some(state.clone());
 	let r = Refs { shown: None, ..*r };
-	apply(app, &r, &state);
+	apply(app, sheet, &r, &state);
 }
 
-/// Writes `state` into the composer's chrome.
-fn apply(app: &mut Tern, r: &Refs, s: &State) {
+/// Syncs every sheet's composer, so the others on the repository show what
+/// was just typed in one.
+fn sync_every(app: &mut Tern) {
+	let blocks = git::mounted(app).into_iter().map(Sheet::Block);
+	for sheet in blocks.chain([Sheet::Changes]) {
+		sync(app, sheet);
+	}
+}
+
+/// Writes `state` into `sheet`'s composer's chrome.
+fn apply(app: &mut Tern, sheet: Sheet, r: &Refs, s: &State) {
 	let ui = &mut app.ui;
 	ui.toggle_class(r.amend, "on", s.amend);
 	ui.set_attr(r.amend, "aria-checked", if s.amend { "true" } else { "false" });
@@ -172,8 +194,8 @@ fn apply(app: &mut Tern, r: &Refs, s: &State) {
 			<span class="t"><i:warn/>{error.clone()}</span>
 		);
 		ui!(ui, r.note =>
-			<button class="ki-mini" title="Dismiss" aria-label="Dismiss" on:click={|app: &mut Tern, _| {
-				if let Some(origin) = origin(app) {
+			<button class="ki-mini" title="Dismiss" aria-label="Dismiss" on:click={move |app: &mut Tern, _| {
+				if let Some(origin) = sheet.origin(app) {
 					app.session.repos.with(&origin.root, |repo, _| repo.dismiss_ai());
 				}
 				app.render();
@@ -186,39 +208,39 @@ fn apply(app: &mut Tern, r: &Refs, s: &State) {
 	}
 }
 
-/// Mounts the composer into the footer; `stamp` is the stamp treated as
-/// shown (one behind the repository's, so the first sync fills the
+/// Mounts the composer into `sheet`'s footer; `stamp` is the stamp treated
+/// as shown (one behind the repository's, so the first sync fills the
 /// fields).
-fn mount(app: &mut Tern, stamp: u64) -> Refs {
-	let foot = app.git.changes.foot;
+fn mount(app: &mut Tern, sheet: Sheet, stamp: u64) -> Refs {
+	let foot = sheet.panel(app).map_or_default(|p| p.foot);
 	let r = ui!(&mut app.ui, foot =>
 		<div class="ki-composer">
 			<div class="ki-cm-sum">
 				<input ref=summary class="ki-summary" placeholder="Summary" aria-label="Commit summary" spellcheck="false" autocomplete="off"
-					on:input={|app: &mut Tern, ev| {
+					on:input={move |app: &mut Tern, ev| {
 						let text = app.ui.input_value(ev.target).to_owned();
-						if let Some(origin) = origin(app) {
+						if let Some(origin) = sheet.origin(app) {
 							app.session.repos.with(&origin.root, |repo, _| repo.set_summary(&text));
 						}
-						sync(app);
+						sync_every(app);
 					}}
-					on:keydown={|app: &mut Tern, ev| keydown(app, ev, true)}/>
+					on:keydown={move |app: &mut Tern, ev| keydown(app, sheet, ev, true)}/>
 				<span ref=count class="ki-count72 zero" title="Summary length (72 is the convention)">"0"</span>
 			</div>
 			<textarea ref=body class="ki-desc" placeholder="Why this change…" aria-label="Commit description" spellcheck="false"
-				on:input={|app: &mut Tern, ev| {
+				on:input={move |app: &mut Tern, ev| {
 					let text = app.ui.input_value(ev.target).to_owned();
-					if let Some(origin) = origin(app) {
+					if let Some(origin) = sheet.origin(app) {
 						app.session.repos.with(&origin.root, |repo, _| repo.set_body(&text));
 					}
-					sync(app);
+					sync_every(app);
 				}}
-				on:keydown={|app: &mut Tern, ev| keydown(app, ev, false)}/>
+				on:keydown={move |app: &mut Tern, ev| keydown(app, sheet, ev, false)}/>
 			<div ref=note class="ki-cm-note"/>
 			<div class="ki-cm-act">
 				<button ref=ai class="ki-cm-t ai" title="Write the message from the staged changes"
-					on:click={|app: &mut Tern, _| {
-						if let Some(origin) = origin(app) {
+					on:click={move |app: &mut Tern, _| {
+						if let Some(origin) = sheet.origin(app) {
 							app.session.repos.ask_ai_compose(&origin.root);
 						}
 						app.render();
@@ -226,8 +248,8 @@ fn mount(app: &mut Tern, stamp: u64) -> Refs {
 					<i:sparkle/><span class="ki-spin"/>"Write it"
 				</button>
 				<button ref=amend class="ki-cm-t amend" role="switch" aria-checked="false" title="Amend the last commit (its message is loaded)"
-					on:click={|app: &mut Tern, _| {
-						if let Some(origin) = origin(app) {
+					on:click={move |app: &mut Tern, _| {
+						if let Some(origin) = sheet.origin(app) {
 							app.session.repos.with(&origin.root, |repo, _| repo.toggle_amend());
 						}
 						app.render();
@@ -237,11 +259,11 @@ fn mount(app: &mut Tern, stamp: u64) -> Refs {
 				<span class="grow"/>
 				<div class="ki-split">
 					<button ref=commit class="btn sm ki-commit" title="Commit  ⌘⏎ · Commit and push  ⇧⌘⏎"
-						on:click={|app: &mut Tern, _| commit(app, false)}>
+						on:click={move |app: &mut Tern, _| commit(app, sheet, false)}>
 						<span class="ki-spin"/><span ref=label>"Commit"</span><span class="kbd">"⌘⏎"</span>
 					</button>
 					<button ref=chev class="btn sm ki-chev" title="Commit options" aria-label="Commit options"
-						on:click={|app: &mut Tern, ev| options(app, ev.current)}><i:chev/></button>
+						on:click={move |app: &mut Tern, ev| options(app, sheet, ev.current)}><i:chev/></button>
 				</div>
 			</div>
 		</div>
@@ -262,20 +284,23 @@ fn mount(app: &mut Tern, stamp: u64) -> Refs {
 	}
 }
 
-/// Field keys: ⌘⏎ commits (⇧ also pushes); Enter in the summary moves to
-/// the description.
-fn keydown(app: &mut Tern, ev: &mut Event, summary: bool) {
+/// Field keys of `sheet`'s composer: ⌘⏎ commits (⇧ also pushes); Enter in
+/// the summary moves to the description.
+fn keydown(app: &mut Tern, sheet: Sheet, ev: &mut Event, summary: bool) {
 	if ev.key != Some(Key::Enter) {
 		return;
 	}
 	if ev.mods.primary || ev.mods.secondary {
 		ev.prevent();
 		ev.stop();
-		commit(app, ev.mods.shift);
+		commit(app, sheet, ev.mods.shift);
 	} else if summary {
 		ev.prevent();
-		if let Some(r) = &app.git.changes.composer {
-			let body = r.body;
+		let body = sheet
+			.panel(app)
+			.and_then(|p| p.composer.as_ref())
+			.map(|r| r.body);
+		if let Some(body) = body {
 			app.ui.focus(body);
 		}
 	}
@@ -283,8 +308,8 @@ fn keydown(app: &mut Tern, ev: &mut Event, summary: bool) {
 
 /// Commits (and pushes when `push`); an empty form instead generates the
 /// message (`omp git`'s empty commit form).
-fn commit(app: &mut Tern, push: bool) {
-	let Some(origin) = origin(app) else {
+fn commit(app: &mut Tern, sheet: Sheet, push: bool) {
+	let Some(origin) = sheet.origin(app) else {
 		return;
 	};
 	if app.session.repos.get(&origin.root).is_some_and(empty_form) {
@@ -304,20 +329,18 @@ fn empty_form(repo: &RepoSession) -> bool {
 }
 
 /// The Commit button's options menu.
-fn options(app: &mut Tern, anchor: NodeId) {
-	let can = origin(app)
-		.and_then(|o| app.session.repos.get(&o.root))
-		.is_some_and(RepoSession::can_commit);
+fn options(app: &mut Tern, sheet: Sheet, anchor: NodeId) {
+	let can = sheet.repo(app).is_some_and(RepoSession::can_commit);
 	if !can {
 		return;
 	}
 	let items = vec![
 		MenuItem::new("Commit and push")
 			.lead(Icon::Push)
-			.on_click(|app: &mut Tern| commit(app, true)),
+			.on_click(move |app: &mut Tern| commit(app, sheet, true)),
 		MenuItem::new("Commit")
 			.lead(Icon::Check)
-			.on_click(|app: &mut Tern| commit(app, false)),
+			.on_click(move |app: &mut Tern| commit(app, sheet, false)),
 	];
 	menus::toggle_below(app, anchor, items);
 }
