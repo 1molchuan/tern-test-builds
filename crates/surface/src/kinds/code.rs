@@ -562,8 +562,9 @@ impl Default for Numbering {
 }
 
 impl Numbering {
-	/// `nums` when it numbers all `n` lines in strictly ascending order, else
-	/// counting from `start` (default 1).
+	/// `nums` when it numbers all `n` lines (one or more) in strictly
+	/// ascending order, else counting from `start` (default 1). An absent
+	/// `nums` reads as empty, so a block without lines counts from `start`.
 	fn of(p: Props<'_>, n: usize) -> Self {
 		let nums: Option<Vec<usize>> = p
 			.arr("nums")
@@ -571,7 +572,9 @@ impl Numbering {
 			.map(|v| v.as_u64().and_then(|n| usize::try_from(n).ok()))
 			.collect();
 		match nums {
-			Some(nums) if nums.len() == n && nums.is_sorted_by(|a, b| a < b) => Self::Each(nums),
+			Some(nums) if n > 0 && nums.len() == n && nums.is_sorted_by(|a, b| a < b) => {
+				Self::Each(nums)
+			},
 			_ => Self::From(p.count("start").unwrap_or(1)),
 		}
 	}
@@ -1936,6 +1939,19 @@ mod tests {
 		assert_eq!(digits(9), 1);
 		assert_eq!(digits(10), 2);
 		assert_eq!(digits(12_345), 5);
+	}
+
+	#[test]
+	fn a_block_without_lines_numbers_its_gutter_from_start() {
+		let mut s = CodeState::default();
+		assert!(!s.set_text(""), "an empty block stays empty");
+		let props = serde_json::Map::new();
+		s.numbering = Numbering::of(Props(&props), s.lines.len());
+		assert_eq!(s.gutter_px(10.0), 10.0);
+		let serde_json::Value::Object(props) = serde_json::json!({"nums": [], "start": 7}) else {
+			unreachable!()
+		};
+		assert_eq!(Numbering::of(Props(&props), 0).num(0), 7);
 	}
 
 	#[test]

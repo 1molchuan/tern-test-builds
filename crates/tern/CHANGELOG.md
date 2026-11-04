@@ -37,6 +37,7 @@ versions (`src/changelog.rs`).
 
 - An agent's questions can be answered on iPhone and iPad: a tap on an answer picks it, as a click now does on desktop, instead of only highlighting it
 - A model's thoughts no longer show shell variables like $HOME as garbled math formulas
+- Tern no longer crashes when a chat shows a tool result with no output, which for some made it crash on every launch since 0.9.9
 - Link tooltips in agent chats say Ctrl-click instead of ⌘-click on Windows and Linux
 - Typing fast while omp starts no longer scrambles the prompt: keys typed just as omp became ready no longer land ahead of the text typed before them
 
