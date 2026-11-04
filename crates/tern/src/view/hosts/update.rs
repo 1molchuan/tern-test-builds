@@ -17,7 +17,7 @@ use std::collections::HashMap;
 
 use stencil_kit::ToastLevel;
 
-use super::{Tern, gate};
+use super::{Tern, account};
 use crate::{
 	daemon::remote::{HostUpdate, UpdateEvent, Upgrade},
 	session::hosts::{HostId, HostState},
@@ -90,7 +90,7 @@ pub fn any(app: &Tern) -> bool {
 /// a password in a tab there).
 pub fn auto(app: &mut Tern, id: HostId) {
 	let over_link = offered(app, id).is_some_and(|upgrade| upgrade.command().is_none());
-	if over_link && gate::signed_in(app) && gate::access(app).is_some() {
+	if over_link && account::signed_in(app) && account::access(app).is_some() {
 		tracing::info!(host = id, "remote host updates itself: updating it");
 		start(app, id);
 	}
@@ -116,7 +116,7 @@ pub fn start(app: &mut Tern, id: HostId) {
 		super::super::stage::focus_grid(app);
 		return;
 	}
-	let Some(access) = gate::access(app).filter(|_| gate::signed_in(app)) else {
+	let Some(access) = account::access(app).filter(|_| account::signed_in(app)) else {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,

@@ -1126,8 +1126,7 @@ fn render(app: &mut Tern) {
 		"Git" => 1,
 		"Branches" => 2,
 		"Commits" => 3,
-		"Changed files" => 4,
-		_ => 5,
+		_ => 4,
 	};
 	let mut best: Vec<(Cow<'static, str>, f64)> = Vec::new();
 	if !query.is_empty() {

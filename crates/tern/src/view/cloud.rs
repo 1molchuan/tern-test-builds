@@ -34,7 +34,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, TimerId, ui};
 use stencil_window::grammar::Grammar;
 
-use super::{Tern, ask, gate, inbox};
+use super::{Tern, account, ask, inbox};
 use crate::{
 	cloud::{
 		discover::{Discovered, Next, Pickup, Poller},
@@ -152,7 +152,7 @@ fn provider_for(
 			settings.self_hosted.api_url.clone_from(api);
 		},
 	}
-	let access = gate::access(app).filter(|_| gate::signed_in(app));
+	let access = account::access(app).filter(|_| account::signed_in(app));
 	Provider::new(&settings, access)
 }
 
@@ -164,9 +164,10 @@ fn start_keepers(app: &mut Tern) {
 		.iter()
 		.map(|m| m.provider.clone())
 		.collect();
-	if let Ok(provider) =
-		Provider::new(&app.session.settings.cloud, gate::access(app).filter(|_| gate::signed_in(app)))
-	{
+	if let Ok(provider) = Provider::new(
+		&app.session.settings.cloud,
+		account::access(app).filter(|_| account::signed_in(app)),
+	) {
 		ids.push(provider.id);
 	}
 	for id in ids {
@@ -199,7 +200,7 @@ pub fn unavailable(app: &Tern) -> Option<String> {
 	if app.cloud.job.is_some() || app.cloud.back.is_some() {
 		return Some(String::from("A send to cloud is under way"));
 	}
-	if app.session.settings.cloud.provider == Choice::Stencil && !gate::signed_in(app) {
+	if app.session.settings.cloud.provider == Choice::Stencil && !account::signed_in(app) {
 		return Some(String::from("Sign in to Stencil to send to Stencil Cloud"));
 	}
 	let Some(tab) = app.session.tab() else {
@@ -390,7 +391,7 @@ pub fn send(app: &mut Tern, id: u64) {
 		);
 		return;
 	};
-	let access = gate::access(app).filter(|_| gate::signed_in(app));
+	let access = account::access(app).filter(|_| account::signed_in(app));
 	let mut settings = app.session.settings.cloud.clone();
 	settings.size = picked.unwrap_or_else(|| tab::size_for(plan.limits, settings.size));
 	let provider = match Provider::new(&settings, access.clone()) {
@@ -451,7 +452,7 @@ pub fn discover_unavailable(app: &Tern) -> Option<String> {
 	if app.cloud.job.is_some() || app.cloud.back.is_some() {
 		return Some(String::from("A send to cloud is under way"));
 	}
-	if app.session.settings.cloud.provider == Choice::Stencil && !gate::signed_in(app) {
+	if app.session.settings.cloud.provider == Choice::Stencil && !account::signed_in(app) {
 		return Some(String::from("Sign in to Stencil to use Stencil Cloud"));
 	}
 	None
@@ -504,7 +505,7 @@ pub fn start_discovery(app: &mut Tern, root: PathBuf, fix: bool) {
 	if discover_unavailable(app).is_some() {
 		return;
 	}
-	let access = gate::access(app).filter(|_| gate::signed_in(app));
+	let access = account::access(app).filter(|_| account::signed_in(app));
 	let settings = app.session.settings.cloud.clone();
 	let provider = match Provider::new(&settings, access.clone()) {
 		Ok(provider) => provider,
@@ -766,7 +767,7 @@ fn stop_asked(app: &mut Tern) {
 /// Applies job events and successful keeper lists, then updates connected
 /// leases.
 pub fn poll(app: &mut Tern) {
-	if gate::signed_in(app)
+	if account::signed_in(app)
 		&& app
 			.cloud
 			.machines
@@ -1235,7 +1236,7 @@ pub fn sync(app: &mut Tern) {
 	};
 	let name = app.cloud.back.as_ref().map(|job| job.name()).or(name);
 	let title = name.map_or_default(|n| format!("Cloud transfer · {n} · Click to stop"));
-	let running = name.is_some() && !gate::is_shown(app);
+	let running = name.is_some() && !account::is_shown(app);
 	if running != app.ui.has_class(html, "tn-cloud") {
 		app.ui.toggle_class(html, "tn-cloud", running);
 		let pills = app.cloud.pills.clone();

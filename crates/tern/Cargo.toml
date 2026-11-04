@@ -138,7 +138,7 @@ url.workspace = true
 zstd.workspace = true
 # The daemon's state file: its chunks' identity and its saves' checksums.
 xxhash-rust.workspace = true
-# Signing in to the Stencil account the closed beta requires (`account`),
+# Signing in to the Stencil account (`account`),
 # and notebook outputs' `http(s)` images (a browser tab fetches its own).
 ureq.workspace = true
 

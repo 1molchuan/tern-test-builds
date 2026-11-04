@@ -12,8 +12,8 @@
 #      wgpu on lavapipe) into OUT_DIR/headless;
 #   3. starts a headless Weston (pixman renderer, --debug for the
 #      screenshooter), launches `tern` on it with a control socket, opens a
-#      second tab (in the same window's tab strip), lifts the sign-in gate
-#      (`account signed-in`) so its glass shows, shoots the window through
+#      second tab (in the same window's tab strip), closes the first start's
+#      sign-in card (`account signed-in`) so its glass shows, shoots the window through
 #      the control channel into OUT_DIR/live and the whole compositor with
 #      weston-screenshooter into OUT_DIR/weston-*.png: Weston grants no
 #      server-side decorations, so the window carries the host's client-side

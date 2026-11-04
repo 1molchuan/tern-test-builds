@@ -30,6 +30,7 @@ versions (`src/changelog.rs`).
 - A chat or plugin view that hits a bug while drawing shows a notice in its place instead of closing Tern
 - A remote host's new tabs start in its own Start folder and run its own Shell setting
 - A remote host with Update automatically on updates itself when Tern connects to it running an older version
+- The palette no longer lists the repository's changed files; open them from the Files pane's Changes tab
 
 #### omp & agent chats
 

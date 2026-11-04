@@ -1003,7 +1003,7 @@ impl Session {
 	/// launch does.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn restore_windows(&mut self, mut keys: Vec<String>) {
-		// The first window's key first: that window carries the gate and
+		// The first window's key first: that window carries the account and
 		// the updater.
 		if let Some(at) = keys.iter().position(String::is_empty) {
 			keys[..=at].rotate_right(1);

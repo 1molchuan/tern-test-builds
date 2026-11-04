@@ -2797,7 +2797,7 @@ pub fn return_focus(app: &mut Tern, prev: Option<NodeId>) {
 /// Gives the focused pane's grid keyboard focus unless an overlay or
 /// another text field holds it.
 pub fn focus_grid(app: &mut Tern) {
-	if super::gate::is_shown(app)
+	if super::account::is_shown(app)
 		|| palette::is_open(app)
 		|| menus::is_open(app)
 		|| find::has_focus(app)

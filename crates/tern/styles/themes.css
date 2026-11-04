@@ -56,7 +56,7 @@ html.tn-themed {
 	.btn.accent:not(.sent),
 	.pf-mark,
 	.me,
-	.tn-gate-mark.brand,
+	.tn-signin-mark.brand,
 	.sf-chat-spine.sf-main > [data-role^='omp.assistant'] > .sf-md::before,
 	.sf-chat-spine [data-role='omp.app.git.avatar'],
 	.sf-button[data-variant='primary'],

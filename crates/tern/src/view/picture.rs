@@ -1,5 +1,5 @@
 //! The signed-in Stencil account's profile picture (the `id_token`'s
-//! `picture` claim, [`gate::picture`]) on the account's avatars: the tab
+//! `picture` claim, [`account::picture`]) on the account's avatars: the tab
 //! bar's peer stack and the host popover (`view::hosts`).
 //!
 //! A picture loads off the UI thread once per [`Source`]. Its URL is
@@ -22,7 +22,7 @@ use stencil_image::{Format, Limits, PixelRect, PremulBitmap};
 use stencil_ui::gfx::{ImageData, ImageFormat};
 use stencil_ui::{ImageKey, NodeId, PaintCx, Painted, Ui, gfx};
 
-use super::{Tern, gate};
+use super::{Tern, account};
 
 /// The largest picture file or download read, in bytes.
 #[cfg(not(target_arch = "wasm32"))]
@@ -113,10 +113,10 @@ impl Painted for Avatar {
 	}
 }
 
-/// Follows the gate's account: drops the picture of an account no longer
+/// Follows the window's account: drops the picture of an account no longer
 /// signed in and starts loading the new one's.
 pub fn sync(app: &mut Tern) {
-	let wanted = gate::picture(app);
+	let wanted = account::picture(app);
 	if app.picture.source.as_ref() == wanted {
 		return;
 	}

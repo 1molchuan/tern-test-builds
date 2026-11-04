@@ -1,14 +1,15 @@
-/* The closed-beta gate: a frosted veil over the whole window (it still moves
+/* The sign-in card: a frosted veil over the whole window (it still moves
    the window) and one glass card in the middle: the mark, a pill naming the
    state, title, lead, the actions (the accent button is the hero), an
-   alternative link line and where the account lives. Waiting and reading the
-   saved sign-in ring the mark in --accent; waitlisted is --ink-pen (a
-   person's turn), failed and an unreadable sign-in --bad.
+   alternative link line, where the account lives and a × bead on its
+   corner that closes it. Waiting
+   for the browser rings the mark in --accent; waitlisted is --ink-pen (a
+   person's turn), failed --bad.
    The card follows the font size (view/zoom.rs); the veil and its padding
    (clear of the window controls) keep window px, and the veil scrolls a
    card taller than the window. */
 
-.tn-gate {
+.tn-signin {
 	position: fixed;
 	inset: 0;
 	z-index: 98;
@@ -25,29 +26,24 @@
 		rgba(239, 239, 236, 0.66);
 	-webkit-backdrop-filter: blur(26px) saturate(150%);
 	backdrop-filter: blur(26px) saturate(150%);
-	animation: tnGateFade 0.3s var(--ease);
+	animation: tnSigninFade 0.3s var(--ease);
 	[data-theme='dark'] & {
 		background: rgba(0, 0, 0, 0.62);
-	}
-	/* Reading the saved sign-in: it covers the window at once but shows only
-	   once the read takes a while (the system asking to unlock its keyring). */
-	&.late {
-		animation: tnGateFade 0.3s var(--ease) 0.6s backwards;
 	}
 	&[hidden] {
 		display: none;
 	}
 }
-html.gated .csd-ctl {
+html.tn-signin-open .csd-ctl {
 	z-index: 99;
 }
-@keyframes tnGateFade {
+@keyframes tnSigninFade {
 	from {
 		opacity: 0;
 	}
 }
 
-.tn-gate-card {
+.tn-signin-card {
 	position: relative;
 	flex: none;
 	margin: auto 0;
@@ -69,7 +65,7 @@ html.gated .csd-ctl {
 		0 0 0 1px var(--l2),
 		0 30px 80px -24px rgba(24, 30, 70, 0.35),
 		inset 0 1px 0 var(--glass-hi);
-	animation: tnGateIn 0.45s var(--out);
+	animation: tnSigninIn 0.45s var(--out);
 	[data-theme='dark'] & {
 		box-shadow:
 			0 0 0 1px var(--l2),
@@ -96,31 +92,69 @@ html.gated .csd-ctl {
 		mask-composite: exclude;
 	}
 	> * {
-		animation: tnGateUp 0.35s var(--out) both;
+		animation: tnSigninUp 0.35s var(--out) both;
 	}
 }
-@keyframes tnGateIn {
+@keyframes tnSigninIn {
 	from {
 		opacity: 0;
 		transform: translateY(10px) scale(0.985);
 	}
 }
-@keyframes tnGateUp {
+@keyframes tnSigninUp {
 	from {
 		opacity: 0;
 		transform: translateY(4px);
 	}
 }
 
+/* ×: a glass bead on the card's top-left corner, as on banners */
+.tn-signin-x {
+	position: absolute;
+	left: -5px;
+	top: -5px;
+	z-index: 3;
+	width: 22px;
+	height: 22px;
+	display: grid;
+	place-items: center;
+	border-radius: 50%;
+	color: var(--t2);
+	background: light-dark(rgba(255, 255, 255, 0.62), rgb(from var(--pop-bg) r g b/70%));
+	-webkit-backdrop-filter: blur(16px) saturate(1.8);
+	backdrop-filter: blur(16px) saturate(1.8);
+	box-shadow:
+		0 1px 4px light-dark(rgba(20, 24, 60, 0.22), rgba(0, 0, 0, 0.6)),
+		inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.14));
+	transition:
+		color 0.12s,
+		transform 0.12s var(--ease);
+	.ico {
+		width: 10px;
+		height: 10px;
+	}
+	&:hover {
+		color: var(--t1);
+	}
+	&:active {
+		transform: scale(0.92);
+	}
+	&:focus-visible {
+		outline: none;
+		box-shadow:
+			0 1px 4px light-dark(rgba(20, 24, 60, 0.22), rgba(0, 0, 0, 0.6)),
+			0 0 0 2px rgb(from var(--accent) r g b/55%);
+	}
+}
 /* ---------- mark and state pill */
-.tn-gate-head {
+.tn-signin-head {
 	display: flex;
 	flex-direction: column;
 	align-items: center;
 	gap: 16px;
 	margin-bottom: 16px;
 }
-.tn-gate-mark {
+.tn-signin-mark {
 	position: relative;
 	width: 52px;
 	height: 52px;
@@ -145,10 +179,10 @@ html.gated .csd-ctl {
 		inset: -6px;
 		border-radius: 20px;
 		box-shadow: 0 0 0 1.5px rgb(from var(--accent) r g b/55%);
-		animation: tnGateRing 1.8s var(--ease) infinite;
+		animation: tnSigninRing 1.8s var(--ease) infinite;
 	}
 }
-@keyframes tnGateRing {
+@keyframes tnSigninRing {
 	0% {
 		opacity: 0.9;
 		transform: scale(0.94);
@@ -158,7 +192,7 @@ html.gated .csd-ctl {
 		transform: scale(1.12);
 	}
 }
-.tn-gate-mark {
+.tn-signin-mark {
 	&.wait {
 		color: var(--ink-pen);
 		background: rgb(from var(--ink-pen) r g b/10%);
@@ -171,7 +205,7 @@ html.gated .csd-ctl {
 			light-dark(rgb(from var(--bad) r g b/22%), rgb(from var(--bad) r g b/26%));
 	}
 }
-.tn-gate-pill {
+.tn-signin-pill {
 	height: 20px;
 	padding: 0 9px;
 	border-radius: 999px;
@@ -184,7 +218,7 @@ html.gated .csd-ctl {
 }
 
 /* ---------- words */
-.tn-gate-t {
+.tn-signin-t {
 	margin: 0;
 	font-size: 19px;
 	line-height: 1.3;
@@ -192,7 +226,7 @@ html.gated .csd-ctl {
 	letter-spacing: -0.018em;
 	color: var(--t1);
 }
-.tn-gate-s {
+.tn-signin-s {
 	margin: 6px 0 0;
 	max-width: 310px;
 	font-size: 13px;
@@ -205,7 +239,7 @@ html.gated .csd-ctl {
 		user-select: text;
 	}
 }
-.tn-gate-wait {
+.tn-signin-wait {
 	margin-top: 16px;
 	display: inline-flex;
 	align-items: center;
@@ -218,7 +252,7 @@ html.gated .csd-ctl {
 	background: rgb(from var(--accent) r g b/7%);
 	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/20%);
 }
-.tn-gate-err {
+.tn-signin-err {
 	margin-top: 14px;
 	width: 100%;
 	box-sizing: border-box;
@@ -235,7 +269,7 @@ html.gated .csd-ctl {
 }
 
 /* ---------- actions */
-.tn-gate-acts {
+.tn-signin-acts {
 	margin-top: 22px;
 	width: 100%;
 	display: flex;
@@ -251,7 +285,7 @@ html.gated .csd-ctl {
 		}
 	}
 }
-.tn-gate-alt {
+.tn-signin-alt {
 	margin-top: 12px;
 	display: flex;
 	align-items: center;
@@ -260,7 +294,7 @@ html.gated .csd-ctl {
 	font-size: 12.5px;
 	color: var(--t3);
 }
-.tn-gate-link {
+.tn-signin-link {
 	display: inline-flex;
 	align-items: center;
 	gap: 4px;
@@ -288,7 +322,7 @@ html.gated .csd-ctl {
 		height: 12px;
 	}
 }
-.tn-gate-by {
+.tn-signin-by {
 	margin-top: 18px;
 	padding-top: 12px;
 	width: calc(100% + 56px);
@@ -308,19 +342,19 @@ html.gated .csd-ctl {
 
 /* ---------- short windows: the mark beside its pill, tighter rhythm */
 @media (max-height: 600px) {
-	.tn-gate {
+	.tn-signin {
 		padding-top: 44px;
 		padding-bottom: 16px;
 	}
-	.tn-gate-card {
+	.tn-signin-card {
 		padding-top: 20px;
 	}
-	.tn-gate-head {
+	.tn-signin-head {
 		flex-direction: row;
 		gap: 10px;
 		margin-bottom: 12px;
 	}
-	.tn-gate-mark {
+	.tn-signin-mark {
 		width: 34px;
 		height: 34px;
 		border-radius: 10px;
@@ -333,10 +367,10 @@ html.gated .csd-ctl {
 			border-radius: 13px;
 		}
 	}
-	.tn-gate-acts {
+	.tn-signin-acts {
 		margin-top: 16px;
 	}
-	.tn-gate-by {
+	.tn-signin-by {
 		margin-top: 12px;
 		padding-top: 10px;
 	}

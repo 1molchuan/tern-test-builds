@@ -428,8 +428,10 @@ pub enum Command {
 	OpenFileOutside,
 	/// Copy the focused file's path.
 	CopyFilePath,
-	/// Sign out of the Stencil account the closed beta needs (the gate
-	/// shows).
+	/// Sign in to a Stencil account: the browser opens and the sign-in card
+	/// waits for it.
+	SignIn,
+	/// Sign out of the Stencil account.
 	SignOut,
 	/// Ask the build service for a newer Tern now (desktop windows that
 	/// update: `super::update`).
@@ -456,7 +458,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 215] = [
+	pub const ALL: [Self; 216] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -663,6 +665,7 @@ impl Command {
 		Self::RevealFile,
 		Self::OpenFileOutside,
 		Self::CopyFilePath,
+		Self::SignIn,
 		Self::SignOut,
 		Self::CheckForUpdates,
 		Self::ReleaseNotes,
@@ -883,6 +886,7 @@ impl Command {
 			Self::RevealFile => "Reveal file in Finder",
 			Self::OpenFileOutside => "Open file in default app",
 			Self::CopyFilePath => "Copy file path",
+			Self::SignIn => "Sign in to Stencil",
 			Self::SignOut => "Sign out of Stencil",
 			Self::CheckForUpdates => "Check for updates",
 			Self::ReleaseNotes => "What's new: release notes",
@@ -1135,6 +1139,7 @@ impl Command {
 			Self::RevealFile => "reveal_file",
 			Self::OpenFileOutside => "open_file_outside",
 			Self::CopyFilePath => "copy_file_path",
+			Self::SignIn => "sign_in",
 			Self::SignOut => "sign_out",
 			Self::CheckForUpdates => "check_for_updates",
 			Self::ReleaseNotes => "release_notes",
@@ -1362,6 +1367,7 @@ impl Command {
 			Self::RevealFile => Icon::FolderGo,
 			Self::OpenFileOutside => Icon::Open,
 			Self::CopyFilePath => Icon::Copy,
+			Self::SignIn => Icon::LogIn,
 			Self::SignOut => Icon::LogOut,
 			Self::CheckForUpdates => Icon::Fetch,
 			Self::ReleaseNotes => Icon::History,
@@ -1418,8 +1424,9 @@ impl Command {
 			Self::ExpandAllSessions => {
 				super::vtabs::vertical(app) && app.session.spaces.iter().any(|s| s.folded)
 			},
-			// A gated window with someone signed in.
-			Self::SignOut => super::gate::signed_in(app),
+			// A desktop window, signed out or in.
+			Self::SignIn => super::account::signed_out(app),
+			Self::SignOut => super::account::signed_in(app),
 			// A window that updates itself; Restart while a build is pending.
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::CheckForUpdates => super::update::applies(app),
@@ -2201,9 +2208,14 @@ impl Command {
 				super::file::command(app, self);
 				return;
 			},
+			Self::SignIn => {
+				palette::close(app);
+				super::account::sign_in(app, false);
+				return;
+			},
 			Self::SignOut => {
 				palette::close(app);
-				super::gate::sign_out(app);
+				super::account::sign_out(app);
 				return;
 			},
 			Self::RestartSessionDaemon => {

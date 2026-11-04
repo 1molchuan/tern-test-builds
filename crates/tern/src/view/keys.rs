@@ -652,8 +652,8 @@ pub fn install(app: &mut Tern) {
 /// numbers ([`numbers`]) whatever handles the key, as a focused grid keeps
 /// ⌥⌫ from the document's own listeners.
 fn follow_numbers(app: &mut Tern, ev: &mut Event) {
-	// The closed-beta gate keeps every shortcut from the window behind it.
-	let Some(press) = ev.key_press().filter(|_| !super::gate::is_shown(app)) else {
+	// The sign-in card keeps every shortcut from the window behind it.
+	let Some(press) = ev.key_press().filter(|_| !super::account::is_shown(app)) else {
 		return;
 	};
 	let shown = tabbar::numbers(app);
@@ -674,7 +674,7 @@ fn interrupt(app: &mut Tern, ev: &mut Event) {
 /// drawer. The Android host gives a visible software keyboard Back first.
 pub fn back(app: &mut Tern) -> bool {
 	if !super::phone::on(app)
-		|| super::gate::is_shown(app)
+		|| super::account::is_shown(app)
 		|| local_keys(app)
 		|| super::glass::is_open(app)
 		|| super::peek::is_open(app)
@@ -725,8 +725,10 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		return;
 	};
 	let key = press.key.clone();
-	// The closed-beta gate keeps every shortcut from the window behind it.
-	if super::gate::is_shown(app) {
+	// The sign-in card keeps every shortcut from the window behind it, and
+	// takes its own keys when nothing in it has focus.
+	if super::account::is_shown(app) {
+		super::account::key(app, ev);
 		return;
 	}
 	super::termlinks::modifiers(app, ev.mods);

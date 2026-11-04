@@ -20,7 +20,7 @@
 //! closing the last window, which
 //! quits the app. Closing a window while others stay open closes it for
 //! good ([`close`]): its programs end and it does not come back. Only the
-//! first window carries the closed-beta gate and the updater. Each window's
+//! first window carries the Stencil account and the updater. Each window's
 //! title is its session's name, so Mission Control and the Window menu tell
 //! them apart.
 //!
@@ -349,10 +349,10 @@ fn alone(app: &Tern) -> bool {
 ///
 /// On the desktop, attached to this machine's daemon of this build (it keeps
 /// the windows' sessions apart; an older build's may not read the new window's
-/// hello), past the gate.
+/// hello), with the sign-in card closed.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub fn can_open(app: &Tern) -> bool {
-	app.session.attached() && !app.session.daemon_outdated() && !super::gate::is_shown(app)
+	app.session.attached() && !app.session.daemon_outdated() && !super::account::is_shown(app)
 }
 
 /// Whether window `app` can open another: never in a browser tab or on iOS.

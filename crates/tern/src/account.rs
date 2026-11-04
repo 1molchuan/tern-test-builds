@@ -1,9 +1,9 @@
-//! The Stencil account Tern's closed beta signs in with.
+//! The Stencil account a desktop Tern may sign in with.
 //!
 //! OAuth 2.0 authorization code + PKCE against `auth.stencil.so` (or
 //! [`AUTH_URL_ENV`]), the session kept in the system's secret store, and
-//! the worker thread that talks to the network. No DOM: the gate
-//! (`view::gate`) drives it and shows what it reports.
+//! the worker thread that talks to the network. No DOM: the window's
+//! account (`view::account`) drives it and shows what it reports.
 //!
 //! Sign-in ([`Flow`]): a listener on `127.0.0.1:0` is the redirect URI; the
 //! browser opens the authorize URL (a random PKCE verifier and `state`),
@@ -24,7 +24,7 @@
 //! Launch refreshes it in the background once it is [`CHECK_EVERY`] old
 //! ([`Worker::check`]): refresh tokens rotate and are single-use, so the
 //! new one is stored before anything else. `access_denied` keeps the
-//! claims without a token (the gate shows who is waitlisted),
+//! claims without a token (the window remembers who is waitlisted),
 //! `invalid_grant` deletes the blob, and network or server errors keep the
 //! session (offline never locks anyone out) until the next launch.
 //!
@@ -166,7 +166,7 @@ impl Account {
 }
 
 /// The session in the secret store: the refresh token (none once the
-/// account lost access: the gate still names who is waitlisted), the
+/// account lost access: the window still names who is waitlisted), the
 /// account and when the issuer last vouched for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stored {
@@ -940,7 +940,7 @@ pub enum SignIn {
 	Waitlisted,
 	/// Something failed: the message.
 	Failed(String),
-	/// Canceled from the gate.
+	/// Canceled from the sign-in card.
 	Canceled,
 	/// The browser never came back.
 	TimedOut,

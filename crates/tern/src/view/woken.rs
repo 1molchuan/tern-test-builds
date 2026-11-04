@@ -46,7 +46,7 @@ pub enum Source {
 	Scan,
 	/// Account and access changes.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	Gate,
+	Account,
 	/// Release checks and downloads.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	Update,

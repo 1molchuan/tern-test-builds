@@ -33,7 +33,7 @@ use stencil_tern_icons::Icon;
 use stencil_thread::Wake;
 use stencil_ui::{Component, Event, NodeId, TimerId, Ui, ui};
 
-use super::{Tern, gate, git::fmt};
+use super::{Tern, account, git::fmt};
 use crate::{
 	account::Access,
 	cloud::{
@@ -356,7 +356,7 @@ pub(super) fn root(app: &Tern) -> Option<PathBuf> {
 /// Whether the sheet can open: the focused pane is a local checkout, and
 /// Stencil Cloud has an account signed in.
 pub fn available(app: &Tern) -> bool {
-	(app.session.settings.cloud.provider == Choice::SelfHosted || gate::signed_in(app))
+	(app.session.settings.cloud.provider == Choice::SelfHosted || account::signed_in(app))
 		&& root(app).is_some()
 }
 
@@ -400,7 +400,7 @@ fn start(app: &mut Tern, root: PathBuf, project: Option<ProjectKey>, seed: Optio
 	let (work_tx, replies) = flume::unbounded();
 	let init = Init {
 		cloud:   app.session.settings.cloud.clone(),
-		access:  gate::access(app).filter(|_| gate::signed_in(app)),
+		access:  account::access(app).filter(|_| account::signed_in(app)),
 		root:    root.clone(),
 		project: project.clone(),
 	};

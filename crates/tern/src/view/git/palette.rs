@@ -1,6 +1,6 @@
 //! The palette's git rows: commands on the focused repository, its
-//! branches, loaded commits and changed files, and the diff surface's
-//! commands while a file is open.
+//! branches and loaded commits, and the diff surface's commands while a
+//! file is open.
 //!
 //! They list while [`super::focused_root`] names a repository (Clone
 //! repository… and Create repository… always): a few of each group in the
@@ -62,8 +62,6 @@ pub enum Group {
 	Branches,
 	/// Loaded commits to jump to.
 	Commits,
-	/// Changed working-tree files to open.
-	Files,
 }
 
 impl Group {
@@ -74,23 +72,21 @@ impl Group {
 			Self::Commands => "Git",
 			Self::Branches => "Branches",
 			Self::Commits => "Commits",
-			Self::Files => "Changed files",
 		}
 	}
 
 	/// Rows shown in `scope`, with or without a query. The All scope lists
-	/// every command, as it does the palette's own, and a few refs,
-	/// commits and files (their scopes list the rest).
+	/// every command, as it does the palette's own, and a few refs and
+	/// commits (their scopes list the rest).
 	const fn cap(self, scope: Scope, querying: bool) -> usize {
 		match (scope, querying) {
 			(Scope::All, false) => match self {
 				Self::Editor | Self::Commands => SCOPED_CAP,
 				Self::Branches | Self::Commits => 5,
-				Self::Files => 6,
 			},
 			(Scope::All, true) => match self {
 				Self::Editor | Self::Commands => SCOPED_CAP,
-				Self::Branches | Self::Files => 8,
+				Self::Branches => 8,
 				Self::Commits => 10,
 			},
 			_ => SCOPED_CAP,
@@ -102,7 +98,7 @@ impl Group {
 		match self {
 			Self::Branches => Some(Scope::Branches),
 			Self::Commits => Some(Scope::Commits),
-			Self::Editor | Self::Commands | Self::Files => None,
+			Self::Editor | Self::Commands => None,
 		}
 	}
 }
@@ -112,8 +108,6 @@ impl Group {
 pub enum Lead {
 	/// An icon tile.
 	Icon(Icon),
-	/// A change-kind letter pill (`M`, `modified`).
-	Status(&'static str, &'static str),
 	/// The author's avatar.
 	Avatar {
 		/// Author name.
@@ -275,8 +269,6 @@ pub enum Action {
 	Checkout(String),
 	/// Select a commit and scroll the graph to it.
 	Jump(Oid),
-	/// Open a changed file's diff.
-	OpenFile(DiffRequest),
 }
 
 /// One palette row.
@@ -357,12 +349,11 @@ impl Item {
 		self
 	}
 
-	/// The icon the palette's row tile shows (status pills and avatars
-	/// replace it: [`decorate`]).
+	/// The icon the palette's row tile shows (avatars replace it:
+	/// [`decorate`]).
 	pub const fn icon(&self) -> Icon {
 		match self.lead {
 			Lead::Icon(icon) => icon,
-			Lead::Status(..) => Icon::File,
 			Lead::Avatar { .. } => Icon::Commit,
 		}
 	}
@@ -471,9 +462,7 @@ pub fn search(ctx: &Context<'_>, scope: Scope, query: &str) -> Vec<Section> {
 	let q = query.trim();
 	let querying = !q.is_empty();
 	let groups: &[Group] = match scope {
-		Scope::All => {
-			&[Group::Editor, Group::Commands, Group::Branches, Group::Commits, Group::Files]
-		},
+		Scope::All => &[Group::Editor, Group::Commands, Group::Branches, Group::Commits],
 		Scope::Commands => &[Group::Editor, Group::Commands],
 		Scope::Branches => &[Group::Branches],
 		Scope::Commits => &[Group::Commits],
@@ -485,7 +474,6 @@ pub fn search(ctx: &Context<'_>, scope: Scope, query: &str) -> Vec<Section> {
 			let cap = group.cap(scope, querying);
 			let mut hits = match group {
 				Group::Commits => commits(ctx, q),
-				Group::Files => rank_long(items(ctx, group), q),
 				_ => rank(items(ctx, group), q),
 			};
 			if hits.is_empty() {
@@ -498,29 +486,10 @@ pub fn search(ctx: &Context<'_>, scope: Scope, query: &str) -> Vec<Section> {
 		.collect()
 }
 
-/// [`long_match`] of `query` in a commit subject or a path, a little under
+/// [`long_match`] of `query` in a commit subject or author, a little under
 /// a short label with the same hits so commands stay first.
 fn long_hit(query: &str, text: &str) -> Option<(f64, Vec<usize>)> {
 	long_match(query, text).map(|m| (m.score - 0.5, m.hits))
-}
-
-/// [`rank`] for items with long labels: [`long_hit`] on the label, else
-/// the sub line.
-fn rank_long(items: Vec<Item>, query: &str) -> Vec<Hit> {
-	let mut hits: Vec<Hit> = items
-		.into_iter()
-		.filter_map(|item| {
-			let (score, marks) = long_hit(query, &item.label).or_else(|| {
-				let (score, _) = long_hit(query, item.sub.as_deref()?)?;
-				Some((score - 3.0, Vec::new()))
-			})?;
-			Some(Hit { item, score, marks })
-		})
-		.collect();
-	if !query.is_empty() {
-		hits.sort_by(|a, b| b.score.total_cmp(&a.score));
-	}
-	hits
 }
 
 /// Matches `query` against an item: the label (highlighted), else the sub
@@ -557,7 +526,6 @@ fn items(ctx: &Context<'_>, group: Group) -> Vec<Item> {
 		Group::Editor => editor_items(ctx),
 		Group::Commands => commands(ctx),
 		Group::Branches => branch_items(ctx),
-		Group::Files => files(ctx),
 		Group::Commits => Vec::new(),
 	}
 }
@@ -1043,44 +1011,6 @@ fn ahead_behind(ahead: u32, behind: u32) -> String {
 	}
 }
 
-/// Changed working-tree files (unstaged side first).
-fn files(ctx: &Context<'_>) -> Vec<Item> {
-	let Some(repo) = &ctx.repo else {
-		return Vec::new();
-	};
-	repo
-		.files
-		.iter()
-		.filter_map(|f| {
-			let (change, scope) = match (f.unstaged, f.staged) {
-				(Some(c), _) => (c, DiffScope::Unstaged),
-				(None, Some(c)) => (c, DiffScope::Staged),
-				(None, None) => return None,
-			};
-			let side = match (f.staged.is_some(), f.unstaged.is_some()) {
-				(true, true) => "partly staged",
-				(true, false) => "staged",
-				_ => "unstaged",
-			};
-			let request = DiffRequest {
-				path: f.path.clone(),
-				old_path: f.old_path.clone(),
-				scope,
-				whitespace: Default::default(),
-			};
-			let mut item =
-				Item::new(Group::Files, f.path.clone(), Icon::File, Action::OpenFile(request))
-					.note(side)
-					.keys("open diff file");
-			item.lead = Lead::Status(change.marker(), change.as_str());
-			if let Some(old) = &f.old_path {
-				item = item.sub(format!("from {old}"));
-			}
-			Some(item)
-		})
-		.collect()
-}
-
 /// Loaded commits matching `query`: an id prefix, else the subject, else
 /// the author; the newest few without a query.
 fn commits(ctx: &Context<'_>, query: &str) -> Vec<Hit> {
@@ -1261,8 +1191,8 @@ pub fn keys(hint: &Hint) -> Vec<&'static str> {
 	}
 }
 
-/// Dresses palette row `root` for listed hit `n`: a change-kind pill or
-/// the author's avatar in place of the icon tile, a trailing text hint.
+/// Dresses palette row `root` for listed hit `n`: the author's avatar in
+/// place of the icon tile, a trailing text hint.
 pub fn decorate(app: &mut Tern, root: NodeId, n: usize) {
 	let Some(item) = app.palette.git.borrow().hits.get(n).map(|h| h.item.clone()) else {
 		return;
@@ -1272,12 +1202,6 @@ pub fn decorate(app: &mut Tern, root: NodeId, n: usize) {
 	};
 	match &item.lead {
 		Lead::Icon(_) => {},
-		Lead::Status(marker, kind) => {
-			app.ui.clear_children(tile);
-			app.ui.append_text(tile, marker);
-			app.ui.add_class(tile, "tn-pl-st");
-			app.ui.add_class(tile, kind);
-		},
 		Lead::Avatar { name, email } => {
 			app.ui.clear_children(tile);
 			app.ui.add_class(tile, "tn-pl-avatar");
@@ -1590,7 +1514,6 @@ pub fn run(app: &mut Tern, origin: &Origin, action: Action) {
 		Action::Scope(scope) => crate::view::palette::open_scope(app, scope),
 		Action::Checkout(name) => git(app, Op::Checkout(name)),
 		Action::Jump(id) => jump(app, origin, &id),
-		Action::OpenFile(request) => open_file(app, origin, request, OpenMode::Diff),
 	}
 }
 
@@ -1905,10 +1828,6 @@ mod tests {
 			.map(|h| h.item.label)
 			.collect();
 		assert_eq!(fetch, ["Refactor fetch loop"]);
-		// Paths too: `mrs` hits word starts in src/main.rs, `sin` scatters.
-		let files = |q| labels(&search(&ctx, Scope::All, q), Group::Files);
-		assert_eq!(files("mrs"), ["src/main.rs"]);
-		assert!(files("sin").is_empty());
 	}
 
 	#[test]
@@ -1933,26 +1852,6 @@ mod tests {
 		let scoped = search(&ctx, Scope::Commits, "");
 		assert_eq!(scoped[0].hits.len(), 40);
 		assert_eq!(scoped[0].more, 0);
-	}
-
-	#[test]
-	fn files_open_their_unstaged_side_first() {
-		let f = Fixture::new();
-		let ctx = f.ctx(None);
-		let hits: Vec<Hit> = search(&ctx, Scope::All, "")
-			.into_iter()
-			.filter(|s| s.group == Group::Files)
-			.flat_map(|s| s.hits)
-			.collect();
-		let scopes: Vec<_> = hits
-			.iter()
-			.map(|h| match &h.item.action {
-				Action::OpenFile(r) => (r.path.as_str(), r.scope.clone()),
-				other => panic!("unexpected {other:?}"),
-			})
-			.collect();
-		assert_eq!(scopes, [("src/main.rs", DiffScope::Staged), ("README.md", DiffScope::Unstaged)]);
-		assert_eq!(hits[1].item.lead, Lead::Status("A", "untracked"));
 	}
 
 	#[test]

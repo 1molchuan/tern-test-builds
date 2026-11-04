@@ -25,9 +25,9 @@
 //! three fingers swiping sideways cycle the tabs ([`tabswipe`]). Settings… (⌘,)
 //! docks the preferences as a sheet at the stage's right edge, the panes live
 //! beside it ([`prefs`], the kit's scaffold). Over everything, a desktop
-//! window's closed-beta gate ([`gate`]): signed out, waiting for the browser,
-//! waitlisted or failed, until a Stencil account with Tern access signs in.
-//! Behind it, a desktop window updates itself ([`update`]): a Restart to
+//! window's sign-in card ([`account`]), offered once on the first start and
+//! from the palette: signing in to a Stencil account is optional.
+//! A desktop window updates itself ([`update`]): a Restart to
 //! update pill in the chrome once a new build is ready. At the top right,
 //! the assistant ([`carly`], ⌘ tapped twice): Siri's liquid glass pill over
 //! her last answer, running on the user's omp (a browser tab's and an iOS
@@ -43,6 +43,7 @@
 //! without terminal text, typed keys, clipboard data or account details.
 //! Browser navigation diagnostics include only the scheme and host.
 
+pub mod account;
 pub mod addstrip;
 pub mod app;
 pub mod ask;
@@ -77,7 +78,6 @@ pub mod fileworld;
 pub mod find;
 pub mod fixture;
 pub mod framing;
-pub mod gate;
 pub mod git;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod gitworld;
@@ -258,7 +258,7 @@ const SHEETS: &[Sheet] = &[
 	sheet!("glimpse.css", "../../styles/glimpse.css"),
 	sheet!("complete.css", "../../styles/complete.css"),
 	sheet!("crumbs.css", "../../styles/crumbs.css"),
-	sheet!("gate.css", "../../styles/gate.css"),
+	sheet!("signin.css", "../../styles/signin.css"),
 	sheet!("update.css", "../../styles/update.css"),
 	sheet!("cloud.css", "../../styles/cloud.css"),
 	sheet!("cloud-env.css", "../../styles/cloud-env.css"),
@@ -473,8 +473,8 @@ pub struct Tern {
 	/// ([`crate::changelog`]), waiting to open as a note once the window
 	/// has settled.
 	pub whats_new:      Option<String>,
-	/// The closed-beta gate and the Stencil account behind it.
-	pub gate:           gate::Gate,
+	/// The Stencil account and its sign-in card.
+	pub account:        account::View,
 	/// The signed-in account's profile picture on its avatars.
 	pub picture:        picture::Picture,
 	/// This window among the process's windows.
@@ -625,7 +625,7 @@ impl Tern {
 			#[cfg(not(target_arch = "wasm32"))]
 			hangs: hangs::Hangs::default(),
 			whats_new: None,
-			gate: gate::Gate::default(),
+			account: account::View::default(),
 			picture: picture::Picture::default(),
 			windows: windows::Window::default(),
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -682,7 +682,7 @@ impl Tern {
 		sessions::mount(&mut app);
 		hosts::mount(&mut app);
 		prefs::mount(&mut app);
-		gate::mount(&mut app);
+		account::mount(&mut app);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		update::mount(&mut app);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -762,7 +762,7 @@ impl Tern {
 		notices::sync(self);
 		complete::sync(self);
 		crumbs::sync(self);
-		gate::sync(self);
+		account::sync(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		update::sync(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -911,8 +911,8 @@ impl Tern {
 			open::poll(self);
 		}
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		if sources.has(Source::Gate) {
-			gate::poll(self);
+		if sources.has(Source::Account) {
+			account::poll(self);
 		}
 		#[cfg(not(target_arch = "wasm32"))]
 		if sources.has(Source::Picture) {
@@ -927,7 +927,7 @@ impl Tern {
 			omp::poll(self);
 		}
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		if sources.has(Source::Cloud) || sources.has(Source::Gate) {
+		if sources.has(Source::Cloud) || sources.has(Source::Account) {
 			// Signing in can start the Stencil keeper without a cloud reply.
 			cloud::poll(self);
 		}

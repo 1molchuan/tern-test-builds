@@ -516,8 +516,8 @@ impl Doc for Tern {
 	}
 
 	fn menu_action(&mut self, id: &str) {
-		// The closed-beta gate keeps the window's commands out of reach.
-		if super::gate::is_shown(self) {
+		// The sign-in card keeps the window's commands out of reach.
+		if super::account::is_shown(self) {
 			return;
 		}
 		if id == SETTINGS_ITEM {
@@ -590,9 +590,9 @@ impl Doc for Tern {
 		self.scan.set_wake(woken.tagged(Source::Scan));
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		{
-			super::gate::attach(self, woken.tagged(Source::Gate));
+			super::account::attach(self, woken.tagged(Source::Account));
 			super::update::start(self, woken.tagged(Source::Update));
-			if let Some(access) = super::gate::access(self) {
+			if let Some(access) = super::account::access(self) {
 				crate::crash::start(access);
 			}
 			super::omp::start(self, woken.tagged(Source::Omp));

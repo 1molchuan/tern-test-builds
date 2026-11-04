@@ -290,6 +290,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `devtools` | Toggle developer tools | ⌥⌘I, F12 | F12 | In a browser block these keys inspect its page instead (`inspect_page`) |
 | `screenshot` | Screenshot | | | |
 | `show_commands` | Show all commands | ⇧⌘P | Ctrl+Shift+F1 | Pressed again while the palette lists commands with focus, closes it |
+| `sign_in` | Sign in to Stencil | | | Desktop; while signed out |
 | `sign_out` | Sign out of Stencil | | | |
 | `check_for_updates` | Check for updates | | | |
 | `release_notes` | What's new: release notes | | | |

@@ -14,9 +14,9 @@
 //! [`daemon`] keeps the programs running between windows; [`device`] is the
 //! key a client without `~/.ssh` (iOS) signs in to remote hosts with
 //! (`stencil-sshkey` reads and checks the OpenSSH keys and signatures);
-//! `account` is the Stencil account a desktop window signs in with during
-//! the closed beta (OAuth with PKCE, the session in the secret store; the
-//! gate in `view::gate` shows it), and `update` keeps a packaged desktop
+//! `account` is the Stencil account a desktop window may sign in with
+//! (OAuth with PKCE, the session in the secret store; `view::account`
+//! shows it), and `update` keeps a packaged desktop
 //! Tern on the newest build.stencil.so build (`view::update` shows it),
 //! and `cloud` sends a checkout to a cloud.stencil.so machine and
 //! connects to it (`view::cloud` shows it);

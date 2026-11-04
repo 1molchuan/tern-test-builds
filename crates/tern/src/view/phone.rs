@@ -62,10 +62,10 @@ use stencil_ui::{
 use stencil_window::grammar::{Grammar, OnOff};
 
 use super::{
-	Tern,
+	Tern, account,
 	commands::Command,
 	deck::{self, Card, Deck},
-	gate, hosts, inbox, menus, palette, place, prefs, stage,
+	hosts, inbox, menus, palette, place, prefs, stage,
 	tabbar::{self, TabRow},
 };
 use crate::{
@@ -630,7 +630,7 @@ pub fn sync(app: &mut Tern) {
 fn who(app: &Tern) -> Who {
 	let s = &app.session;
 	let host = s.host(s.current_host());
-	let name = gate::signed_in_as(app).map_or_else(
+	let name = account::signed_in_as(app).map_or_else(
 		|| {
 			host
 				.and_then(|h| h.identity.as_ref())

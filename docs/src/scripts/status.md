@@ -1,6 +1,6 @@
 # Account, Updates and Kickoff
 
-These commands put the account gate, update UI and cloud kickoff progress into
+These commands put the account's sign-in card, update UI and cloud kickoff progress into
 known states without signing in, downloading a build or provisioning a machine.
 Use them to capture account screens, update preferences and progress pills in
 scripts or through `tern ctl`.
@@ -9,13 +9,14 @@ scripts or through `tern ctl`.
 
 | Command | Does |
 | --- | --- |
-| `account signed-out` | Shows the sign-in gate and clears the account handle and picture. |
-| `account waiting` | Shows sign-in waiting for the browser. |
-| `account waitlisted [<username>]` | Shows the waitlist gate, optionally naming the account. |
-| `account failed <message>` | Shows the sign-in failure gate with the supplied message. |
-| `account signed-in [<username>] [picture <file>]` | Hides the gate, shows the account avatar and offers signing out. |
+| `account welcome` | Shows the first start's sign-in card and clears the account handle and picture. |
+| `account signed-out` | Closes the card, clears the account handle and picture, and offers signing in. |
+| `account waiting` | Shows the card waiting for the browser. |
+| `account waitlisted [<username>]` | Shows the card's waitlist, optionally naming the account. |
+| `account failed <message>` | Shows the card's sign-in failure with the supplied message. |
+| `account signed-in [<username>] [picture <file>]` | Closes the card, shows the account avatar and offers signing out. |
 
-Every form makes the gate apply even in a normally ungated headless window.
+Every form makes the window sign in as a desktop window does, even headless.
 It cancels any pending sign-in wait, but does not authenticate an account or
 wait for a browser or network reply. Each command settles for 450 ms.
 
@@ -26,17 +27,18 @@ a name uses `@ada`; a waitlisted account without a name has no handle.
 file argument and must come after the optional name. It uses a local image:
 an absolute path or an existing relative path is used directly; otherwise the
 path is resolved under Tern's fixture root. Fixture-root resolution can fail.
-`account signed-out` and `account waiting` ignore trailing words.
+`account welcome`, `account signed-out` and `account waiting` ignore trailing
+words.
 
-`tern ctl state` reflects these commands in `gate`: `applies`, `phase`,
+`tern ctl state` reflects these commands in `account`: `applies`, `phase`,
 `signed_in`, `handle` and `error`. Signing in sets `phase` to `off`; a failure
 sets `error` to its message. Waiting and failure do not clear an earlier handle
 or picture. The picture itself is not included in state.
 
 ```text
 ready
-account signed-out
-shot account-signed-out
+account welcome
+shot account-welcome
 account waiting
 shot account-waiting
 account waitlisted "ada"

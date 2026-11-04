@@ -2,14 +2,14 @@
 //! downloads in the background; the window says so only when there is
 //! something to do.
 //!
-//! A gated desktop window starts the updater once it can be woken
-//! ([`start`], with the account's tokens from [`super::gate::access`]);
+//! A desktop window starts the updater once it can be woken
+//! ([`start`], with the account's tokens from [`super::account::access`]);
 //! headless runs, the web client and iOS never do, except when a scenario
 //! puts a status in place (`update …`, [`Script`]). [`poll`] applies what
 //! the updater reports. The first time a build is ready (or another
 //! window installed one) an "Update ready" toast offers Restart; from then
 //! on a "Restart to update" pill sits in the chrome of every layout
-//! (hidden behind the gate; it arrives once with a settling color field
+//! (hidden behind the sign-in card; it arrives once with a settling color field
 //! and its label resolving, [`arrive`]), the palette offers "Restart to update"
 //! and the macOS app menu's "Check for Updates…" reads "Restart to Update".
 //! Automatic checks and downloads say nothing; one the user asked for
@@ -40,7 +40,7 @@ use crate::update::{self, Relaunch, Release, Status, Updater};
 /// The window's side of the updater.
 #[derive(Debug, Default)]
 pub struct View {
-	/// The updater, in a gated desktop window.
+	/// The updater, in a desktop window.
 	updater:   Option<Updater>,
 	/// What it last reported (or a scenario put in place).
 	status:    Option<Status>,
@@ -115,13 +115,13 @@ pub fn mount(app: &mut Tern) {
 	}
 }
 
-/// Starts the updater in a gated desktop window (the account worker runs:
-/// [`super::gate::attach`]); elsewhere nothing.
+/// Starts the updater in a desktop window (the account worker runs:
+/// [`super::account::attach`]); elsewhere nothing.
 pub fn start(app: &mut Tern, wake: stencil_thread::Wake) {
 	if app.update.updater.is_some() {
 		return;
 	}
-	let Some(access) = super::gate::access(app) else {
+	let Some(access) = super::account::access(app) else {
 		return;
 	};
 	let auto = app.session.settings.auto_update;
@@ -345,7 +345,7 @@ pub fn sync(app: &mut Tern) {
 		app.update.auto = auto;
 	}
 	let html = app.ui.root();
-	let show = pending(app).is_some() && !super::gate::is_shown(app);
+	let show = pending(app).is_some() && !super::account::is_shown(app);
 	if show != app.ui.has_class(html, "tn-update") {
 		app.ui.toggle_class(html, "tn-update", show);
 		let pills = app.update.pills.clone();

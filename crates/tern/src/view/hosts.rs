@@ -13,7 +13,7 @@
 //!   name, who acts there and New session while every session runs here
 //!   ([`Session::named`](crate::session::Session::named)).
 //! - **The peer stack** beside the host button: the signed-in Stencil account's
-//!   picture or initial first ([`gate::signed_in_as`], [`super::picture`]),
+//!   picture or initial first ([`account::signed_in_as`], [`super::picture`]),
 //!   then the initials of the clients attached to the current session's host
 //!   from other machines; shown while either is there. Rail's column gives it a
 //!   row of its own, where the account's name follows its picture. A press
@@ -43,7 +43,7 @@ use stencil_kit::{Kbd, Kbds};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, ImageKey, InlineStyle, Key, NodeId, css::Property as P, ui};
 
-use super::{Tern, commands::Command, gate, palette, picture::Picture, sessions};
+use super::{Tern, account, commands::Command, palette, picture::Picture, sessions};
 use crate::{
 	daemon::identity::Identity,
 	session::hosts::{self, Host, HostId, HostState},
@@ -511,7 +511,7 @@ const STACK: usize = 3;
 /// session's host ([`others`]), as the peer stack (hidden when there is
 /// neither).
 fn sync_stack(app: &mut Tern) {
-	let me = gate::signed_in_as(app).map(str::to_owned);
+	let me = account::signed_in_as(app).map(str::to_owned);
 	let pictured = app.picture.shown();
 	let next = others(app, app.session.current_host());
 	if app
@@ -558,7 +558,7 @@ fn sync_stack(app: &mut Tern) {
 /// The popover's account section while signed in: who, Go to Stencil (the
 /// account's page at the issuer), Settings… and Sign out.
 fn render_account(ui: &mut stencil_ui::Ui<Tern>, picture: &Picture, card: NodeId, me: &str) {
-	let (host, url) = gate::profile();
+	let (host, url) = account::profile();
 	let r = ui!(ui, card =>
 		<div class="tn-hp-me">
 			<div class="tn-hp-acct">
@@ -583,7 +583,7 @@ fn render_account(ui: &mut stencil_ui::Ui<Tern>, picture: &Picture, card: NodeId
 	});
 	let out = action(ui, r.acts, Icon::LogOut, "Sign out", &[], |app| {
 		close_popover(app);
-		gate::sign_out(app);
+		account::sign_out(app);
 	});
 	ui.add_class(out, "danger");
 }
@@ -767,7 +767,7 @@ fn render_popover(app: &mut Tern) {
 		local:    host.is_local(),
 		named:    app.session.named(host),
 		current:  app.session.current_host() == id,
-		me:       gate::signed_in_as(app).map(str::to_owned),
+		me:       account::signed_in_as(app).map(str::to_owned),
 		pictured: app.picture.shown(),
 		here:     others(app, id),
 	};

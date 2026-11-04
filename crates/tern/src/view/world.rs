@@ -293,9 +293,9 @@ pub enum World {
 	/// Profile blocks ([`super::profiler::Script`]).
 	#[op(flatten)]
 	Profile(super::profiler::Script),
-	/// The closed-beta gate ([`super::gate::Script`]).
+	/// The Stencil account and its sign-in card ([`super::account::Script`]).
 	#[op(flatten)]
-	Account(super::gate::Script),
+	Account(super::account::Script),
 	/// Auto update ([`super::update::Script`]).
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	#[op(flatten)]
@@ -898,8 +898,7 @@ pub(super) const HELP: stencil_harness::Help = stencil_harness::Help {
 		("TERN_DAEMON_SOCKET=PATH", "the session daemon's socket"),
 		(
 			"TERN_AUTH_URL=ORIGIN",
-			"sign in to the Stencil account the closed beta requires at ORIGIN (default \
-			 https://auth.stencil.so)",
+			"sign in to the Stencil account at ORIGIN (default https://auth.stencil.so)",
 		),
 		(
 			"TERN_BUILD_URL=ORIGIN",
@@ -1137,11 +1136,11 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 			crate::changelog::since(crate::changelog::CHANGELOG, &seen, crate::VERSION)
 		});
 	}
-	// The closed beta: a desktop window needs a Stencil account with Tern
-	// access (shots, goldens and `serve` render ungated).
+	// A desktop window may sign in to a Stencil account (shots, goldens and
+	// `serve` never do).
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	if !headless {
-		super::gate::launch(&mut app);
+		super::account::launch(&mut app);
 		// A desktop window manages omp once the user asks.
 		super::omp::launch(&mut app);
 	}
@@ -1649,7 +1648,7 @@ impl Tern {
 			state["connect_mobile"] = super::pair::state(self);
 		}
 		state["term_link"] = super::termlinks::state(self);
-		state["gate"] = super::gate::state(self);
+		state["account"] = super::account::state(self);
 		state["task_manager_blocks"] = super::procs::state(self);
 		state["screen_blocks"] = super::screen::state(self);
 		state["git_blocks"] = super::gitworld::state(self);

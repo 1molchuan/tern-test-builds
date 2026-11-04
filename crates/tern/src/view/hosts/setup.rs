@@ -169,7 +169,7 @@ pub(super) fn start_typed(app: &mut Tern) {
 /// runs Tern can be set up.
 fn start(app: &mut Tern, destination: &str) {
 	cancel(app);
-	let access = super::gate::access(app).filter(|_| super::gate::signed_in(app));
+	let access = super::account::access(app).filter(|_| super::account::signed_in(app));
 	let wake = app.source_wake(crate::view::woken::Source::Hosts);
 	let started = crate::daemon::remote::known_hosts_path()
 		.ok_or_else(|| String::from("Tern has no config directory to pin the host's key in"))
