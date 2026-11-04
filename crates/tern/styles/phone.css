@@ -7,7 +7,7 @@
    shrinking and rounding.
 
    The window runs under the home indicator (--tn-home, layouts.css): a
-   terminal stops above it, a chat's composer rests partway into it.
+   terminal stops above it, a chat's folded composer floats clear of it.
 
    Phone chrome keeps its size whatever the font size: a pinch grows the
    terminal's text, not the bars a thumb reaches for. While the software
@@ -26,6 +26,11 @@ html.tn-phone {
 	--ph-top: 52px;
 	--ph-dw: min(320px, 84vw);
 	--ph-keys: 80px;
+	/* a chat's folded composer, a 48px pill, keeps the screen's corner
+	   radius less its own off the window's sides and foot (about 62pt on an
+	   Air or a Pro, so 38px), its ends concentric with the screen's corners;
+	   8px where the window's foot isn't the screen's (no home indicator) */
+	--ph-island: min(38px, calc(var(--tn-home) + 8px));
 
 	#tabbar,
 	#sidebar,
@@ -115,7 +120,7 @@ html.tn-phone {
 		padding: 0;
 	}
 	/* the pane runs under the home indicator, its content stopping above
-	   it; a chat's composer rests partway into it (below) */
+	   it; a chat's composer floats over it (below) */
 	.tn-body {
 		overflow: hidden;
 		padding-bottom: var(--tn-home);
@@ -138,11 +143,11 @@ html.tn-phone {
 	.tn-grip {
 		display: none;
 	}
-	/* a chat's composer at a phone's type size. At rest it is an island a
-	   thumb finds, inset from the edges; typing (#panel.ph-typing,
-	   softkeys.rs) it spreads nearly to the window's edges, just over the
-	   keyboard, round all around. The dock it sits in drops the terminal's
-	   padding. */
+	/* a chat's composer at a phone's type size. At rest, folded, it is a
+	   pill a thumb finds, floating concentric with the screen's corners
+	   (--ph-island); typing (#panel.ph-typing, softkeys.rs) it spreads
+	   nearly to the window's edges, just over the keyboard, round all
+	   around. The dock it sits in drops the terminal's padding. */
 	.tv-dock {
 		left: 0;
 		right: 0;
@@ -154,10 +159,14 @@ html.tn-phone {
 		max-width: none;
 		margin: 0 8px calc(var(--tn-home) * 0.4 + 6px);
 		padding: 12px 12px 8px 16px;
+		/* unfolding, the pill springs open (snappy); the rows' height glides
+		   beside it (surface view.rs `fold_row`) */
 		transition:
-			margin 0.38s var(--out),
-			border-radius 0.38s var(--out),
-			padding 0.38s var(--out);
+			margin 0.7s spring(500ms, 0.15),
+			border-radius 0.7s spring(500ms, 0.15),
+			padding 0.7s spring(500ms, 0.15),
+			gap 0.7s spring(500ms, 0.15),
+			box-shadow 0.3s var(--ease);
 		.sf-editor {
 			--sf-lh: 24px;
 			font-size: 16px;
@@ -170,7 +179,41 @@ html.tn-phone {
 	}
 	.sf-chat-reader.sf-folded .sf-col[data-role^='omp.editor'] {
 		min-height: 48px;
+		margin: 0 var(--ph-island) var(--ph-island);
 		padding: 8px 12px 8px 18px;
+		border-radius: 24px;
+		/* folding, it draws back into the pill quicker, without the give */
+		transition:
+			margin 0.6s spring(400ms, 0),
+			border-radius 0.6s spring(400ms, 0),
+			padding 0.6s spring(400ms, 0),
+			gap 0.6s spring(400ms, 0),
+			box-shadow 0.3s var(--ease);
+	}
+	/* unfolding, the caption leaves before the text and chips come in
+	   (omp-composer.css): they fade in once the pill has begun to open */
+	.sf-chat-reader:not(.sf-folded)
+		.sf-col[data-role^='omp.editor']
+		> :is(
+			[data-role='omp.composer.focus'],
+			[data-role='omp.composer.line'],
+			[data-role='omp.composer.chips'],
+			.sf-editor
+		) {
+		transition-delay: 0.08s, 0s;
+	}
+	.sf-chat-reader:not(.sf-folded)
+		.sf-row[data-role='omp.composer.bar']
+		> :is(
+			[data-role='omp.composer.model'],
+			[data-role='omp.composer.effort'],
+			[data-role='omp.composer.rate'],
+			[data-role='omp.composer.extras'],
+			[data-role='omp.composer.send'],
+			[data-role='omp.composer.stop'],
+			.sf-place
+		) {
+		transition-delay: 0.08s, 0.08s, 0s, 0s, 0s;
 	}
 	.sf-chat-reader .sf-caption {
 		font-size: 15px;

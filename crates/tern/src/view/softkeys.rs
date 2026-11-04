@@ -21,8 +21,8 @@
 //! (Android) the phone shell draws Termux's extra keys there instead
 //! ([`super::extrakeys`]). While the focused pane is a chat, `#panel`
 //! carries `.ph-chat`, and while the user types into a pane `.ph-typing`
-//! ([`sync`]): the phone shell rests a chat's composer low over the home
-//! indicator and spreads it to the window's edges over the keyboard
+//! ([`sync`]): the phone shell floats a chat's folded composer as a pill over
+//! the home indicator and spreads it to the window's edges over the keyboard
 //! (`phone.css`).
 //!
 //! A mouse or trackpad pointer (an iPad's) and every desktop keep the

@@ -202,7 +202,7 @@ fn backdrop(s: &settings::Settings, reduced: bool) -> Backdrop {
 /// In points (0 while the keyboard is up, or with no indicator), as
 /// `--tn-home` on `<html>`: what reaches the window's bottom edge runs under
 /// it, its content kept clear of the pill (`layouts.css`); the phone shell's
-/// panes keep out of it and a chat's composer rests partway into it
+/// panes keep out of it and a chat's folded composer floats over it
 /// (`phone.css`). The iOS app reports its host's `home_indicator` each
 /// frame; `home-indicator` stands in for it.
 pub fn set_home_indicator(app: &mut Tern, points: f64) {

@@ -27,6 +27,10 @@ versions (`src/changelog.rs`).
 
 - The question before closing a busy block, tab, session or window is Tern's own dialog, so program names keep their Nerd Font icons
 
+#### iOS & Android
+
+- A chat's folded composer rests as a pill clear of the iPhone's rounded corners, and springs open into the full composer when you tap it
+
 ### Fixed
 
 - Renewed sign-in credentials are kept while the credential store recovers; failed sign-outs report an error instead of hiding the account
