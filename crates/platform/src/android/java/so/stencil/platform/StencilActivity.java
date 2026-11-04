@@ -290,7 +290,7 @@ public final class StencilActivity extends NativeActivity {
         if (session == generation) {
             lastSeq = seq;
         }
-        send(seq, kind, text, start, end);
+        nativeEdit(session, seq, kind, text, start, end);
     }
 
     /**

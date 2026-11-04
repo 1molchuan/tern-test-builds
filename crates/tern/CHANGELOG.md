@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### iOS & Android
+
+- Typing on Android no longer crashes Tern
+
 ## 0.9.11
 
 ### Added
