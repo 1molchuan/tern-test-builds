@@ -338,6 +338,140 @@ impl Path {
 		cache.push(Prepared { scale, stroke: stroke.cloned(), edges: edges.clone() });
 		edges
 	}
+
+	/// The first `fraction` (0–1) of this path's length as a pen traces it:
+	/// contour after contour, each from its start (an outline being drawn
+	/// on). `None` while that is empty.
+	pub(crate) fn trimmed(&self, fraction: f32) -> Option<Self> {
+		let path = &self.0.path;
+		let mut left = fraction.clamp(0.0, 1.0) * pieces(path).map(Piece::length).sum::<f32>();
+		let mut out = tiny_skia::PathBuilder::new();
+		for piece in pieces(path) {
+			if left <= 0.0 {
+				break;
+			}
+			let length = piece.length();
+			if length <= left {
+				piece.push(&mut out);
+				left -= length;
+			} else {
+				piece.head(piece.at_length(left)).push(&mut out);
+				break;
+			}
+		}
+		Some(Self::from_skia(out.finish()?).with_antialias(self.1))
+	}
+}
+
+/// Chords a curve is measured by ([`Piece::length`]).
+const CURVE_CHORDS: u8 = 16;
+
+/// One piece of a path's outline, from where the pen is.
+#[derive(Clone, Copy, Debug)]
+enum Piece {
+	/// A contour starts at the point.
+	Move(Vec2),
+	/// Straight between the points; `true` when it closes its contour.
+	Line(Vec2, Vec2, bool),
+	/// Quadratic Bézier: start, control, end.
+	Quad(Vec2, Vec2, Vec2),
+	/// Cubic Bézier: start, two controls, end.
+	Cubic(Vec2, Vec2, Vec2, Vec2),
+}
+
+/// `path`'s pieces in drawing order.
+fn pieces(path: &tiny_skia::Path) -> impl Iterator<Item = Piece> + '_ {
+	let point = |p: tiny_skia::Point| Vec2::new(p.x, p.y);
+	let (mut start, mut at) = (Vec2::ZERO, Vec2::ZERO);
+	path.segments().map(move |segment| {
+		let piece = match segment {
+			PathSegment::MoveTo(p) => {
+				start = point(p);
+				Piece::Move(start)
+			},
+			PathSegment::LineTo(p) => Piece::Line(at, point(p), false),
+			PathSegment::QuadTo(c, p) => Piece::Quad(at, point(c), point(p)),
+			PathSegment::CubicTo(c1, c2, p) => Piece::Cubic(at, point(c1), point(c2), point(p)),
+			PathSegment::Close => Piece::Line(at, start, true),
+		};
+		at = piece.end();
+		piece
+	})
+}
+
+impl Piece {
+	/// Where it ends.
+	const fn end(self) -> Vec2 {
+		match self {
+			Self::Move(p) | Self::Line(_, p, _) | Self::Quad(.., p) | Self::Cubic(.., p) => p,
+		}
+	}
+
+	/// Its first `t` (curve parameter, 0–1), split off by de Casteljau.
+	fn head(self, t: f32) -> Self {
+		match self {
+			Self::Move(_) => self,
+			Self::Line(a, b, _) => Self::Line(a, a.lerp(b, t), false),
+			Self::Quad(a, c, b) => {
+				let (ac, cb) = (a.lerp(c, t), c.lerp(b, t));
+				Self::Quad(a, ac, ac.lerp(cb, t))
+			},
+			Self::Cubic(a, c1, c2, b) => {
+				let (p, q, r) = (a.lerp(c1, t), c1.lerp(c2, t), c2.lerp(b, t));
+				let (pq, qr) = (p.lerp(q, t), q.lerp(r, t));
+				Self::Cubic(a, p, pq, pq.lerp(qr, t))
+			},
+		}
+	}
+
+	/// Its length: exact for lines, over [`CURVE_CHORDS`] chords for curves.
+	fn length(self) -> f32 {
+		match self {
+			Self::Move(_) => 0.0,
+			Self::Line(a, b, _) => a.distance(b),
+			Self::Quad(..) | Self::Cubic(..) => self.chords().map(|(_, length)| length).sum(),
+		}
+	}
+
+	/// The curve parameter `length` along it (by [`Self::length`]'s
+	/// measure), for a `length` short of its whole.
+	fn at_length(self, length: f32) -> f32 {
+		if let Self::Line(a, b, _) = self {
+			return (length / a.distance(b)).clamp(0.0, 1.0);
+		}
+		let step = 1.0 / f32::from(CURVE_CHORDS);
+		let mut walked = 0.0;
+		for (t, chord) in self.chords() {
+			if walked + chord >= length {
+				return t - step + step * (length - walked) / chord.max(f32::EPSILON);
+			}
+			walked += chord;
+		}
+		1.0
+	}
+
+	/// A curve's chords: the parameter each ends at, and its length.
+	fn chords(self) -> impl Iterator<Item = (f32, f32)> {
+		let mut from = self.head(0.0).end();
+		(1..=CURVE_CHORDS).map(move |i| {
+			let t = f32::from(i) / f32::from(CURVE_CHORDS);
+			let to = self.head(t).end();
+			let chord = from.distance(to);
+			from = to;
+			(t, chord)
+		})
+	}
+
+	/// Appends it to `out`.
+	fn push(self, out: &mut tiny_skia::PathBuilder) {
+		match self {
+			Self::Move(p) => out.move_to(p.x, p.y),
+			Self::Line(_, _, true) => out.close(),
+			Self::Line(_, b, false) => out.line_to(b.x, b.y),
+			Self::Quad(_, c, b) => out.quad_to(c.x, c.y, b.x, b.y),
+			Self::Cubic(_, c1, c2, b) => out.cubic_to(c1.x, c1.y, c2.x, c2.y, b.x, b.y),
+		}
+	}
 }
 
 /// Conservative maximum stretch, including shear and reflection.
@@ -1446,5 +1580,43 @@ mod tests {
 			&crate::Paint::Solid(stencil_color::Rgba::new(1.0, 1.0, 1.0, 1.0)),
 		);
 		assert_eq!(scene.image_dependencies().count(), 0);
+	}
+
+	#[test]
+	fn a_trimmed_path_traces_contours_in_order_from_their_starts() {
+		let mut b = PathBuilder::new();
+		b.move_to(0.0, 0.0);
+		b.line_to(10.0, 0.0);
+		b.move_to(0.0, 5.0);
+		b.line_to(10.0, 5.0);
+		// A closed 10-unit square: 60 units in all.
+		b.move_to(20.0, 0.0);
+		b.line_to(30.0, 0.0);
+		b.line_to(30.0, 10.0);
+		b.line_to(20.0, 10.0);
+		b.close();
+		let p = b.finish().unwrap();
+		let last = |fraction: f32| pieces(&p.trimmed(fraction).unwrap().0.path).last().unwrap();
+		assert!(p.trimmed(0.0).is_none());
+		assert!(
+			matches!(last(0.25), Piece::Line(_, end, false) if end == Vec2::new(5.0, 5.0)),
+			"the first contour whole, half the second"
+		);
+		assert!(
+			matches!(last(0.9), Piece::Line(_, end, false) if end.distance(Vec2::new(20.0, 6.0)) < 1e-4),
+			"partway along the closing side"
+		);
+		assert!(matches!(last(1.0), Piece::Line(_, _, true)), "closed once whole");
+
+		// A straight cubic: half its length is its middle.
+		let mut b = PathBuilder::new();
+		b.move_to(0.0, 0.0);
+		b.cubic_to(2.0, 0.0, 9.0, 0.0, 10.0, 0.0);
+		let p = b.finish().unwrap();
+		let end = pieces(&p.trimmed(0.5).unwrap().0.path)
+			.last()
+			.unwrap()
+			.end();
+		assert!(end.distance(Vec2::new(5.0, 0.0)) < 0.1, "{end}");
 	}
 }

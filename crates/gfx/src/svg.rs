@@ -7,9 +7,12 @@
 //! `resvg` has no output-region/dependency API: an island's full filter input
 //! must be rendered before its visible output can be cropped for upload.
 
-use std::sync::{
-	Arc, OnceLock,
-	atomic::{AtomicU64, Ordering},
+use std::{
+	ops::Range,
+	sync::{
+		Arc, OnceLock,
+		atomic::{AtomicU64, Ordering},
+	},
 };
 
 use glam::{Affine2, Vec2};
@@ -42,28 +45,36 @@ pub struct SvgGradient {
 /// threads. Raster export remains the responsibility of the image crate.
 #[derive(Debug)]
 pub struct Svg {
-	size: [f32; 2],
-	root: Group,
+	size:   [f32; 2],
+	root:   Group,
+	/// Its shapes ([`Self::shapes`]).
+	shapes: u32,
 }
 
 impl Svg {
 	/// Converts an already parsed tree, including flattened text and uses.
 	pub fn new(tree: Arc<usvg::Tree>) -> Self {
 		let size = [tree.size().width(), tree.size().height()];
+		let mut shapes = 0;
 		let root = if let Some(noise) = Turbulence::detect(&tree) {
 			Group {
 				transform: Affine2::IDENTITY,
 				bounds:    Rect::new(0.0, 0.0, size[0], size[1]),
 				opacity:   1.0,
 				isolate:   false,
-				children:  vec![Op::Raster(Arc::new(DeferredSvg::noise(&tree, noise)))],
+				children:  vec![Op::Raster(
+					Arc::new(DeferredSvg::noise(&tree, noise)),
+					next_shape(&mut shapes),
+				)],
 				clip:      None,
 				mask:      None,
+				shapes:    0..shapes,
+				whole:     None,
 			}
 		} else {
-			Group::new(tree.root(), false)
+			Group::new(tree.root(), false, &mut shapes)
 		};
-		Self { size, root }
+		Self { size, root, shapes }
 	}
 
 	/// The intrinsic SVG canvas size in user units.
@@ -71,19 +82,71 @@ impl Svg {
 		self.size
 	}
 
+	/// How many shapes [`Self::draw_revealed`] draws one after another: its
+	/// paths, texts, images and filtered groups, in paint order.
+	pub const fn shapes(&self) -> usize {
+		self.shapes as usize
+	}
+
 	/// Stretches the intrinsic canvas into `rect`, without parsing or
 	/// rasterizing ordinary geometry. A tint replaces ordinary path paint,
 	/// preserving fill/stroke opacity; effect islands and images keep colors.
 	pub fn draw(&self, scene: &mut Scene, rect: Rect, tint: Option<&Paint>) {
+		self.paint(scene, rect, tint, SvgReveal::ALL);
+	}
+
+	/// [`Self::draw`] untinted, as far as `reveal` has drawn it: a streamed
+	/// figure drawn on shape by shape.
+	pub fn draw_revealed(&self, scene: &mut Scene, rect: Rect, reveal: SvgReveal) {
+		self.paint(scene, rect, None, reveal);
+	}
+
+	fn paint(&self, scene: &mut Scene, rect: Rect, tint: Option<&Paint>, reveal: SvgReveal) {
 		if rect.is_empty() {
 			return;
 		}
 		let transform = Affine2::from_translation(Vec2::new(rect.x, rect.y))
 			* Affine2::from_scale(Vec2::new(rect.w / self.size[0], rect.h / self.size[1]));
 		scene.push_clip(rect, crate::Radii::ZERO);
-		self.root.draw(scene, transform, tint, rect);
+		self.root.draw(scene, transform, tint, rect, reveal);
 		scene.pop_clip();
 	}
+}
+
+/// How far [`Svg::draw_revealed`] has drawn an SVG, shape by shape in paint
+/// order ([`Svg::shapes`]): the first `drawn` whole, the next `progress` of
+/// the way, the rest not at all.
+///
+/// A shape part of the way is drawn as a pen draws it: its outline traced
+/// from its start, any fill under it fading in; a fill alone wiped in along
+/// its longer side, left to right or bottom to top on screen; text wiped in
+/// along its baseline; images and filtered groups fading in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SvgReveal {
+	/// Shapes drawn whole.
+	pub drawn:    usize,
+	/// How far the next shape is drawn: 0 not at all, 1 whole.
+	pub progress: f32,
+}
+
+impl SvgReveal {
+	/// Every shape drawn whole.
+	pub const ALL: Self = Self { drawn: usize::MAX, progress: 0.0 };
+
+	/// How far shape `shape` is drawn, 0–1.
+	fn part(self, shape: u32) -> f32 {
+		match (shape as usize).cmp(&self.drawn) {
+			std::cmp::Ordering::Less => 1.0,
+			std::cmp::Ordering::Equal => self.progress.clamp(0.0, 1.0),
+			std::cmp::Ordering::Greater => 0.0,
+		}
+	}
+}
+
+/// The next shape number of a drawing being converted, counted in `shapes`.
+const fn next_shape(shapes: &mut u32) -> u32 {
+	*shapes += 1;
+	*shapes - 1
 }
 
 #[derive(Debug)]
@@ -95,19 +158,36 @@ struct Group {
 	children:  Vec<Op>,
 	clip:      Option<Box<Clip>>,
 	mask:      Option<Box<SvgMask>>,
+	/// The shapes in its subtree ([`SvgReveal`]). Clips, masks and patterns
+	/// number their own and draw whole with whatever uses them.
+	shapes:    Range<u32>,
+	/// How it draws part of the way when its subtree is one shape.
+	whole:     Option<Whole>,
+}
+
+/// How a group that is one shape draws part of the way.
+#[derive(Clone, Copy, Debug)]
+enum Whole {
+	/// Wiped in along its local x axis (text, along its baseline).
+	Wipe,
+	/// Faded in (an embedded SVG document).
+	Fade,
 }
 
 #[derive(Debug)]
 enum Op {
 	Group(Group),
 	Path(Box<DrawPath>),
-	Raster(Arc<DeferredSvg>),
+	/// Pixels (an image, a filtered group, noise) and their shape.
+	Raster(Arc<DeferredSvg>, u32),
 }
 
 #[derive(Debug)]
 struct DrawPath {
 	path:         Path,
 	bounds:       Rect,
+	/// Its shape ([`SvgReveal`]).
+	shape:        u32,
 	fill:         Option<(Brush, FillRule)>,
 	/// The stroke with its style interned in `path` (`Path::stroke_style`)
 	/// once (usvg widths are positive and finite).
@@ -143,8 +223,11 @@ struct SvgMask {
 }
 
 impl Group {
-	fn new(group: &usvg::Group, clip_only: bool) -> Self {
+	/// Converts `group`, numbering its shapes on from `shapes`.
+	fn new(group: &usvg::Group, clip_only: bool, shapes: &mut u32) -> Self {
+		let first = *shapes;
 		if !clip_only && (!group.filters().is_empty() || needs_backdrop(group)) {
+			let source = Arc::new(DeferredSvg::effect(group.clone()));
 			return Self {
 				transform: Affine2::IDENTITY,
 				bounds:    transformed(
@@ -153,26 +236,35 @@ impl Group {
 				),
 				opacity:   1.0,
 				isolate:   false,
-				children:  vec![Op::Raster(Arc::new(DeferredSvg::effect(group.clone())))],
+				children:  vec![Op::Raster(source, next_shape(shapes))],
 				clip:      None,
 				mask:      None,
+				shapes:    first..*shapes,
+				whole:     None,
 			};
 		}
 		let mut children = Vec::with_capacity(group.children().len());
 		for node in group.children() {
 			match node {
-				usvg::Node::Group(g) => children.push(Op::Group(Self::new(g, clip_only))),
-				usvg::Node::Text(t) => children.push(Op::Group(Self::new(t.flattened(), clip_only))),
+				usvg::Node::Group(g) => children.push(Op::Group(Self::new(g, clip_only, shapes))),
+				usvg::Node::Text(t) => {
+					let text = Self::one(t.flattened(), clip_only, Whole::Wipe, shapes);
+					children.push(Op::Group(text));
+				},
 				usvg::Node::Path(p) if p.is_visible() => {
-					children.push(Op::Path(Box::new(DrawPath::new(p, clip_only))));
+					let path = DrawPath::new(p, clip_only, next_shape(shapes));
+					children.push(Op::Path(Box::new(path)));
 				},
 				usvg::Node::Image(image) if image.is_visible() && !clip_only => match image.kind() {
 					usvg::ImageKind::SVG(tree) => {
-						let mut root = Self::new(tree.root(), false);
+						let mut root = Self::one(tree.root(), false, Whole::Fade, shapes);
 						root.isolate = true;
 						children.push(Op::Group(root));
 					},
-					_ => children.push(Op::Raster(Arc::new(DeferredSvg::image(image.clone())))),
+					_ => children.push(Op::Raster(
+						Arc::new(DeferredSvg::image(image.clone())),
+						next_shape(shapes),
+					)),
 				},
 				_ => {},
 			}
@@ -193,15 +285,49 @@ impl Group {
 			} else {
 				group.mask().map(|m| Box::new(SvgMask::new(m)))
 			},
+			shapes: first..*shapes,
+			whole: None,
 		}
 	}
 
-	fn draw(&self, scene: &mut Scene, parent: Affine2, tint: Option<&Paint>, viewport: Rect) {
+	/// Converts `group` as the one shape next in `shapes`, drawn part of the
+	/// way as `whole` says.
+	fn one(group: &usvg::Group, clip_only: bool, whole: Whole, shapes: &mut u32) -> Self {
+		let mut one = Self::new(group, clip_only, &mut 0);
+		let shape = next_shape(shapes);
+		one.shapes = shape..shape + 1;
+		one.whole = Some(whole);
+		one
+	}
+
+	fn draw(
+		&self,
+		scene: &mut Scene,
+		parent: Affine2,
+		tint: Option<&Paint>,
+		viewport: Rect,
+		reveal: SvgReveal,
+	) {
+		if reveal.part(self.shapes.start) == 0.0 {
+			return;
+		}
 		let transform = parent * self.transform;
 		let bounds = transformed(self.bounds, transform).intersect(&viewport);
 		if bounds.is_empty() {
 			return;
 		}
+		// A group that is one shape draws itself part of the way around
+		// whole content; any other hands the reveal on to its shapes, all
+		// whole once every one of them is.
+		let partway = self
+			.whole
+			.map(|whole| (whole, reveal.part(self.shapes.start)))
+			.filter(|&(_, part)| part < 1.0);
+		let reveal = if self.whole.is_some() || self.shapes.end as usize <= reveal.drawn {
+			SvgReveal::ALL
+		} else {
+			reveal
+		};
 		let layered =
 			self.isolate || self.opacity != 1.0 || self.clip.is_some() || self.mask.is_some();
 		if layered {
@@ -209,12 +335,41 @@ impl Group {
 			layer.opacity = self.opacity;
 			scene.push_layer(layer);
 		}
+		let partway = match partway {
+			Some((Whole::Wipe, part)) => wipe(self.bounds, part, true, true).map(|clip| {
+				scene.push_path_clip(&clip, FillRule::NonZero, transform);
+				Whole::Wipe
+			}),
+			Some((Whole::Fade, part)) => {
+				let mut layer = Layer::new(bounds);
+				layer.opacity = part;
+				scene.push_layer(layer);
+				Some(Whole::Fade)
+			},
+			None => None,
+		};
 		for op in &self.children {
 			match op {
-				Op::Group(g) => g.draw(scene, transform, tint, bounds),
-				Op::Path(p) => p.draw(scene, transform, tint, bounds),
-				Op::Raster(source) => scene.svg_raster(source, transform),
+				Op::Group(g) => g.draw(scene, transform, tint, bounds, reveal),
+				Op::Path(p) => p.draw(scene, transform, tint, bounds, reveal.part(p.shape)),
+				Op::Raster(source, shape) => {
+					let part = reveal.part(*shape);
+					if part >= 1.0 {
+						scene.svg_raster(source, transform);
+					} else if part > 0.0 {
+						let mut layer = Layer::new(transformed(source.bounds(), transform));
+						layer.opacity = part;
+						scene.push_layer(layer);
+						scene.svg_raster(source, transform);
+						scene.pop_layer();
+					}
+				},
 			}
+		}
+		match partway {
+			Some(Whole::Wipe) => scene.pop_clip(),
+			Some(Whole::Fade) => scene.pop_layer(),
+			None => {},
 		}
 		if let Some(clip) = &self.clip {
 			clip.apply(scene, transform, bounds);
@@ -243,7 +398,7 @@ fn needs_backdrop(group: &usvg::Group) -> bool {
 }
 
 impl DrawPath {
-	fn new(path: &usvg::Path, clip_only: bool) -> Self {
+	fn new(path: &usvg::Path, clip_only: bool, shape: u32) -> Self {
 		let fill = path.fill().map(|fill| {
 			let brush = if clip_only {
 				Brush::white()
@@ -268,34 +423,75 @@ impl DrawPath {
 		Self {
 			path: data,
 			bounds: rect(path.stroke_bounding_box()),
+			shape,
 			fill,
 			stroke,
 			stroke_first: path.paint_order() == usvg::PaintOrder::StrokeAndFill,
 		}
 	}
 
-	fn draw(&self, scene: &mut Scene, transform: Affine2, tint: Option<&Paint>, viewport: Rect) {
-		if !transformed(self.bounds, transform).intersects(&viewport) {
+	/// Draws it `part` (0–1) of the way ([`SvgReveal`]).
+	fn draw(
+		&self,
+		scene: &mut Scene,
+		transform: Affine2,
+		tint: Option<&Paint>,
+		viewport: Rect,
+		part: f32,
+	) {
+		if part <= 0.0 || !transformed(self.bounds, transform).intersects(&viewport) {
 			return;
 		}
+		let whole = part >= 1.0;
 		let fill = |scene: &mut Scene| {
-			if let Some((brush, rule)) = &self.fill {
+			let Some((brush, rule)) = &self.fill else {
+				return;
+			};
+			let draw = |scene: &mut Scene| {
 				brush.draw(scene, &self.path, self.bounds, *rule, None, transform, tint, viewport);
+			};
+			if whole {
+				draw(scene);
+			} else if self.stroke.is_some() {
+				// Under an outline being traced: fading in.
+				let mut layer = Layer::new(transformed(self.bounds, transform).intersect(&viewport));
+				layer.opacity = part;
+				scene.push_layer(layer);
+				draw(scene);
+				scene.pop_layer();
+			} else {
+				let (along_x, forward) = wipe_direction(self.bounds, transform);
+				if let Some(clip) = wipe(self.bounds, part, along_x, forward) {
+					scene.push_path_clip(&clip, FillRule::NonZero, transform);
+					draw(scene);
+					scene.pop_clip();
+				}
 			}
 		};
 		let stroke = |scene: &mut Scene| {
-			if let Some((brush, style, key)) = &self.stroke {
-				brush.draw(
-					scene,
-					&self.path,
-					self.bounds,
-					FillRule::NonZero,
-					Some((style, *key)),
-					transform,
-					tint,
-					viewport,
-				);
-			}
+			let Some((brush, style, key)) = &self.stroke else {
+				return;
+			};
+			let traced;
+			let path = if whole {
+				&self.path
+			} else {
+				let Some(trimmed) = self.path.trimmed(part) else {
+					return;
+				};
+				traced = trimmed;
+				&traced
+			};
+			brush.draw(
+				scene,
+				path,
+				self.bounds,
+				FillRule::NonZero,
+				Some((style, *key)),
+				transform,
+				tint,
+				viewport,
+			);
 		};
 		if self.stroke_first {
 			stroke(scene);
@@ -330,7 +526,7 @@ impl Brush {
 			usvg::Paint::Pattern(p) => {
 				let r = rect(p.rect().to_rect());
 				BrushPaint::Pattern {
-					root:      Group::new(p.root(), false),
+					root:      Group::new(p.root(), false, &mut 0),
 					transform: affine(p.transform()),
 					rect:      r,
 					tile_clip: rect_path(Rect::new(0.0, 0.0, r.w, r.h)),
@@ -400,7 +596,7 @@ impl Brush {
 								rect.y + y as f32 * rect.h,
 							));
 						scene.push_path_clip(tile_clip, FillRule::NonZero, tile);
-						root.draw(scene, tile, None, target);
+						root.draw(scene, tile, None, target, SvgReveal::ALL);
 						scene.pop_clip();
 					}
 				}
@@ -457,7 +653,7 @@ impl Clip {
 	fn new(clip: &usvg::ClipPath) -> Self {
 		Self {
 			transform: affine(clip.transform()),
-			root:      Group::new(clip.root(), true),
+			root:      Group::new(clip.root(), true, &mut 0),
 			parent:    clip.clip_path().map(|c| Box::new(Self::new(c))),
 		}
 	}
@@ -466,7 +662,7 @@ impl Clip {
 		mask_layer(scene, bounds, false);
 		self
 			.root
-			.draw(scene, transform * self.transform, None, bounds);
+			.draw(scene, transform * self.transform, None, bounds, SvgReveal::ALL);
 		if let Some(parent) = &self.parent {
 			parent.apply(scene, transform, bounds);
 		}
@@ -477,7 +673,7 @@ impl Clip {
 impl SvgMask {
 	fn new(mask: &usvg::Mask) -> Self {
 		Self {
-			root:      Group::new(mask.root(), false),
+			root:      Group::new(mask.root(), false, &mut 0),
 			clip:      rect_path(rect(mask.rect().to_rect())),
 			luminance: mask.kind() == usvg::MaskType::Luminance,
 			parent:    mask.mask().map(|m| Box::new(Self::new(m))),
@@ -487,7 +683,9 @@ impl SvgMask {
 	fn apply(&self, scene: &mut Scene, transform: Affine2, bounds: Rect) {
 		mask_layer(scene, bounds, self.luminance);
 		scene.push_path_clip(&self.clip, FillRule::NonZero, transform);
-		self.root.draw(scene, transform, None, bounds);
+		self
+			.root
+			.draw(scene, transform, None, bounds, SvgReveal::ALL);
 		scene.pop_clip();
 		if let Some(parent) = &self.parent {
 			parent.apply(scene, transform, bounds);
@@ -557,6 +755,54 @@ fn stroke_style(s: &usvg::Stroke) -> StrokeStyle {
 		miter_limit: s.miterlimit().get(),
 		dash:        s.dasharray().map(|d| (Arc::from(d), s.dashoffset())),
 	}
+}
+
+/// What a wipe `part` (0–1) of the way across local `bounds` has uncovered,
+/// along local x (`along_x`) or y, toward larger coordinates (`forward`) or
+/// smaller: a clip reaching well past `bounds` on every other side, so no
+/// edge pixel is cut. `None` for empty or infinite bounds.
+fn wipe(bounds: Rect, part: f32, along_x: bool, forward: bool) -> Option<Path> {
+	let pad = bounds.w.max(bounds.h).max(1.0);
+	let [mut x0, mut y0, mut x1, mut y1] =
+		[bounds.x - pad, bounds.y - pad, bounds.right() + pad, bounds.bottom() + pad];
+	let (from, length) = if along_x {
+		(bounds.x, bounds.w)
+	} else {
+		(bounds.y, bounds.h)
+	};
+	let edge = from + length * if forward { part } else { 1.0 - part };
+	match (along_x, forward) {
+		(true, true) => x1 = edge,
+		(true, false) => x0 = edge,
+		(false, true) => y1 = edge,
+		(false, false) => y0 = edge,
+	}
+	let mut p = PathBuilder::new();
+	p.move_to(x0, y0);
+	p.line_to(x1, y0);
+	p.line_to(x1, y1);
+	p.line_to(x0, y1);
+	p.close();
+	p.finish()
+}
+
+/// How a fill alone wipes in across local `bounds` drawn through
+/// `transform`, as [`wipe`]'s `along_x` and `forward`: along its longer
+/// side on screen, left to right or bottom to top.
+fn wipe_direction(bounds: Rect, transform: Affine2) -> (bool, bool) {
+	let x = transform.matrix2.x_axis * bounds.w;
+	let y = transform.matrix2.y_axis * bounds.h;
+	let (along_x, side) = if x.length_squared() >= y.length_squared() {
+		(true, x)
+	} else {
+		(false, y)
+	};
+	let forward = if side.x.abs() >= side.y.abs() {
+		side.x >= 0.0
+	} else {
+		side.y <= 0.0
+	};
+	(along_x, forward)
 }
 
 fn rect_path(r: Rect) -> Path {
@@ -813,7 +1059,7 @@ mod tests {
 		);
 		assert!(svg.root.children.iter().any(|op| matches!(op, Op::Path(_))));
 		assert!(svg.root.children.iter().any(
-			|op| matches!(op, Op::Group(g) if g.children.iter().any(|op| matches!(op, Op::Raster(_))))
+			|op| matches!(op, Op::Group(g) if g.children.iter().any(|op| matches!(op, Op::Raster(..))))
 		));
 	}
 

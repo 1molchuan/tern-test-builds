@@ -8,7 +8,8 @@
 //! [`Hooks::on_zoom`], a complete figure's drawing (`.mfig-zoom`) reports a
 //! click on it.
 //!
-//! A fence still being written draws what has arrived; a finished one whose
+//! A fence still being written draws what has arrived, drawing each shape on
+//! as it comes ([`stencil_diagram_view::figure`]); a finished one whose
 //! SVG does not parse shows as an `svg` code block. A mapped render (an
 //! editor) shows every SVG fence as the code block it edits as.
 

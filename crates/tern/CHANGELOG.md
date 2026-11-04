@@ -19,7 +19,12 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- **Signing in is optional**: Tern opens without a Stencil account and offers it once on first start; sign in later from the palette (Sign in to Stencil) for updates and Stencil Cloud
 - Clicking a working tree's row in a git block shows its changes beside the graph, ready to stage and commit, instead of switching the Files pane; double-click another worktree's row to open it
+
+#### omp & agent chats
+
+- SVG figures in a streaming answer draw themselves shape by shape, keeping pace with the reply, instead of appearing in jumps
 
 ### Fixed
 

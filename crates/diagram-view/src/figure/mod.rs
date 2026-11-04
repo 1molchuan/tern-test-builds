@@ -17,7 +17,9 @@
 //!   queued one, and no more often than every [`STREAM_MS`]; the last drawing
 //!   stays until the next lands, and one that does not parse is skipped. Its
 //!   box comes from the root tag ([`root_size`]), complete before any content,
-//!   so the layout holds still.
+//!   so the layout holds still. The shapes each drawing adds are drawn on one
+//!   after another at the stream's pace ([`pen`]); a figure first seen
+//!   finished, or any under reduced motion, shows whole at once.
 //! - A figure's state outlives the DOM rebuilt on each append: it is kept per
 //!   markdown view root and fence position.
 //! - No answer leaves a figure blank for good: a drawing still in preparation
@@ -29,6 +31,7 @@
 //! wasm32 has no threads: there a drawing is prepared when the painter
 //! collects it, one frame after the request.
 
+mod pen;
 mod source;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -49,6 +52,7 @@ use stencil_thread::Qos;
 use stencil_ui::{ComputedStyle, NodeId, PaintCx, Painted, Ui, VarColor, gfx, text::Family};
 use usvg::fontdb;
 
+use self::pen::Pen;
 pub use self::source::{Palette, TOKENS, label, prepare, repair, root_size, size};
 
 /// Least time between two drawings of a figure still being written, in ms.
@@ -81,9 +85,10 @@ fn build(svg: &str) -> Option<Drawing> {
 	Some(gfx::Svg::new(Arc::new(tree)))
 }
 
-/// The draw backend seam, paint side: `drawing` stretched over `rect`.
-fn draw(cx: &mut PaintCx<'_>, drawing: &Drawing, rect: gfx::Rect) {
-	drawing.draw(cx.scene, rect, None);
+/// The draw backend seam, paint side: `drawing` stretched over `rect`, as
+/// far as `reveal` has drawn it.
+fn draw(cx: &mut PaintCx<'_>, drawing: &Drawing, rect: gfx::Rect, reveal: gfx::SvgReveal) {
+	drawing.draw_revealed(cx.scene, rect, reveal);
 }
 
 /// Parses prepared `svg` with the page [`FONTS`]: text as outlines in the
@@ -151,6 +156,14 @@ pub struct State {
 	palette: Option<Palette>,
 	/// The drawing shown and its key.
 	shown:   Option<(u64, Rc<Drawing>)>,
+	/// How far the shown drawing is drawn on, once a build was partial;
+	/// `None` draws it whole.
+	pen:     Option<Pen>,
+	/// When its fence text last changed (document ms).
+	built:   f64,
+	/// When it last painted, and the latest paint before that time (a
+	/// capture paints twice at one time, around waiting for drawings).
+	paints:  [f64; 2],
 	/// The drawing in preparation: its key, and whether it is a partial's
 	/// (not kept once shown).
 	flying:  Option<(u64, bool)>,
@@ -162,6 +175,19 @@ pub struct State {
 }
 
 impl State {
+	/// Shows `drawing`, of key `key`, landed by document time `now`: a
+	/// streamed figure draws on the shapes it adds ([`Pen::arrive`]) from
+	/// when a paint could first have shown them, its paint before `now` or
+	/// its text's last change if later. A headless capture paints only when
+	/// it shoots, then waits for the drawing: its shapes have been drawing
+	/// on since their text came.
+	fn show(&mut self, key: u64, drawing: Rc<Drawing>, now: f64) {
+		if let Some(pen) = &mut self.pen {
+			pen.arrive(drawing.shapes(), self.built.max(self.paints[1]).min(now));
+		}
+		self.shown = Some((key, drawing));
+	}
+
 	/// The palette `style` holds, read again only when a token changed;
 	/// tokens it does not set take its text color, else black.
 	fn palette(&mut self, style: &ComputedStyle) -> Palette {
@@ -421,9 +447,15 @@ pub fn fence<A: 'static>(ui: &Ui<A>, root: NodeId, at: usize, text: &str, partia
 	});
 	{
 		let mut st = state.borrow_mut();
+		if st.text != text {
+			st.built = ui.now;
+		}
 		text.clone_into(&mut st.text);
 		st.source = source;
 		st.partial = partial;
+		if partial && st.pen.is_none() {
+			st.pen = Some(Pen::new());
+		}
 		// Each build asks once more for a drawing that failed.
 		st.tried = None;
 	}
@@ -445,6 +477,9 @@ fn fresh() -> State {
 		colors:  Default::default(),
 		palette: None,
 		shown:   None,
+		pen:     None,
+		built:   f64::NEG_INFINITY,
+		paints:  [f64::NEG_INFINITY; 2],
 		flying:  None,
 		sent:    f64::NEG_INFINITY,
 		tried:   None,
@@ -464,9 +499,13 @@ struct FigurePaint(Rc<RefCell<State>>);
 
 impl Painted for FigurePaint {
 	/// Requests the drawing of the current source and palette ([`request`])
-	/// and draws the last one prepared over the content box.
+	/// and draws the last one prepared over the content box, as far as its
+	/// pen has drawn it.
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let mut st = self.0.borrow_mut();
+		if cx.now > st.paints[0] {
+			st.paints = [cx.now, st.paints[0]];
+		}
 		let palette = st.palette(cx.style);
 		let due = FIGURES.with_borrow_mut(|f| {
 			f.receive(false);
@@ -475,12 +514,17 @@ impl Painted for FigurePaint {
 		if let Some(due) = due {
 			cx.request_frame_at(due);
 		}
-		if st.flying.is_some() {
+		let State { shown, pen, flying, .. } = &mut *st;
+		let reveal = pen
+			.as_mut()
+			.filter(|_| !cx.doc.reduced_motion)
+			.and_then(|pen| pen.at(cx.now));
+		if flying.is_some() || reveal.is_some() {
 			cx.request_frame();
 		}
-		if let Some((_, drawing)) = &st.shown {
+		if let Some((_, drawing)) = shown {
 			let rect = cx.content;
-			draw(cx, drawing, rect);
+			draw(cx, drawing, rect, reveal.unwrap_or(gfx::SvgReveal::ALL));
 		}
 	}
 }
@@ -498,7 +542,7 @@ fn request(st: &mut State, f: &mut Figures, palette: Palette, now: f64) -> Optio
 			Some(drawing) => {
 				st.flying = None;
 				if let Some(drawing) = drawing {
-					st.shown = Some((key, drawing));
+					st.show(key, drawing, now);
 				}
 				if partial {
 					f.forget(key);
@@ -519,7 +563,7 @@ fn request(st: &mut State, f: &mut Figures, palette: Palette, now: f64) -> Optio
 	}
 	match f.done.get(&key).cloned() {
 		Some(Some(drawing)) => {
-			st.shown = Some((key, drawing));
+			st.show(key, drawing, now);
 			return None;
 		},
 		// It does not parse: the last drawing stays.

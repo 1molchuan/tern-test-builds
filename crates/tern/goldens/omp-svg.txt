@@ -2,7 +2,7 @@
 size 1315 912
 ready
 surface-play "goldens/fixtures/omp-svg.jsonl" until 1
-wait 300
+wait 1000
 shot omp-svg
 palette "Chat style: Console"
 key Enter
@@ -11,7 +11,7 @@ shot omp-svg-console
 palette "Chat style: Reader"
 key Enter
 surface-play "goldens/fixtures/omp-svg.jsonl" from 1 until 2
-wait 300
+wait 1000
 shot omp-svg-done
 size 520 820
 wait 300

@@ -102,7 +102,7 @@ pub use scope::ErrorScope;
 pub use slots::{SlotId, SlotValue};
 pub use stencil_geom::{Point, Rect, Size};
 pub use surface::{Presented, Surface};
-pub use svg::{Svg, SvgGradient};
+pub use svg::{Svg, SvgGradient, SvgReveal};
 pub use timing::FrameTimings;
 /// Public dependency: [`Svg::new`] converts a parsed `usvg` tree, which
 /// callers build themselves (custom font resolvers, image hrefs) and share

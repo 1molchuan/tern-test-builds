@@ -15,8 +15,9 @@
 //! mermaid fence it leaves open shows as code
 //! ([`MarkdownView::streaming`]) and becomes a diagram once it closes or the
 //! stream ends, so no half-written diagram is laid out per append. An SVG
-//! fence instead draws as it arrives ([`stencil_diagram_view::figure`]), in the
-//! surface's colors (`--fig-*` from the theme's `--omp-*`, `content.css`).
+//! fence instead draws as it arrives, shape by shape as a pen draws
+//! ([`stencil_diagram_view::figure`]), in the surface's colors (`--fig-*`
+//! from the theme's `--omp-*`, `content.css`).
 //!
 //! An image (`![alt](src)`) resolves through the host ([`crate::Env::images`],
 //! kit's `on_image`): the host reads and decodes the source, and the pixels

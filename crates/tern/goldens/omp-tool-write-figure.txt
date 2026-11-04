@@ -2,10 +2,10 @@
 size 1100 1900
 ready
 surface-play "goldens/fixtures/omp-tool-write-figure.jsonl" until 4
-wait 300
+wait 1000
 shot omp-tool-write-figure-streaming
 surface-play "goldens/fixtures/omp-tool-write-figure.jsonl" from 4 until 5
-wait 300
+wait 1000
 shot omp-tool-write-figure
 click ".sfig .mfig-source"
 click ".m3d .mfig-source"
