@@ -453,6 +453,7 @@ pixel (hard pixel-art edges); the other values scale smoothly.
 | `border-bottom-right-radius` | same | `0` | no | yes |
 | `border-bottom-left-radius` | same | `0` | no | yes |
 | `border-collapse` | `collapse` `separate` | `separate` | yes | no |
+| `-stencil-table-shrink` | `auto` `widest` (on a table narrower than its columns' max-content widths: `auto` takes width from every column in proportion, as Chrome does; `widest` from the widest columns first, so short ones such as dates keep one line) | `auto` | no | no |
 | `outline-width` | same as `border-top-width` | `medium` | no | yes |
 | `outline-style` | same as `border-top-style` | `none` | no | no |
 | `outline-color` | `<color>` | `currentcolor` | no | yes |
@@ -715,7 +716,7 @@ tables, list items and absolute, fixed and sticky positioning.
 | `inline` | Inline content of the nearest block |
 | `inline-block`, `inline-flex`, `inline-grid`, `-webkit-inline-box` | Atomic inline box |
 | `flex`, `grid` | Flex / grid container |
-| `table`, `table-row`, `table-row-group`, `table-header-group` | Table (automatic column layout) |
+| `table`, `table-row`, `table-row-group`, `table-header-group` | Table (automatic column layout; `-stencil-table-shrink` picks which columns narrow first) |
 | `contents` | No box; children take its place |
 | `none` | Not rendered |
 

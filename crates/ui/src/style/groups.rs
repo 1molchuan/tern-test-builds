@@ -166,7 +166,7 @@ const GROUPS: &[&[Property]] = {
 			P::AppRegion,
 		],
 		&[P::OutlineWidth, P::OutlineStyle, P::OutlineColor, P::OutlineOffset],
-		&[P::Content, P::StopColor, P::StopOpacity, P::Rx, P::Ry, P::All],
+		&[P::Content, P::StopColor, P::StopOpacity, P::Rx, P::Ry, P::All, P::StencilTableShrink],
 		// Inherited.
 		&[
 			P::Zoom,

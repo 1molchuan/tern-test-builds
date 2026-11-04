@@ -58,15 +58,34 @@ fn cells(tree: &Tree<'_>, row: NodeId) -> Vec<NodeId> {
 		.collect()
 }
 
+/// Which columns give up width when the table is narrower than their
+/// max-content widths (`-stencil-table-shrink`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shrink {
+	/// Every column by the same fraction of its max-content minus
+	/// min-content width, as Blink does: a short column with a break
+	/// opportunity (`06-14`, `Last edit`) wraps once any column has to.
+	Auto,
+	/// The widest columns first, down to the next widest, as terminal table
+	/// renderers (Rich) do: a column keeps its max-content width until every
+	/// wider one is down to it.
+	Widest,
+}
+
 /// Distributes `width` over columns with `min`/`max` content widths (CSS
-/// 2.1 automatic table layout as implemented by Blink, without colspans).
-fn distribute(min: &[f32], max: &[f32], width: f32) -> Vec<f32> {
+/// 2.1 automatic table layout as implemented by Blink, without colspans),
+/// taking width from columns as `shrink` says when it falls short of their
+/// max-content widths.
+fn distribute(min: &[f32], max: &[f32], width: f32, shrink: Shrink) -> Vec<f32> {
 	let sum_min: f32 = min.iter().sum();
 	let sum_max: f32 = max.iter().sum();
 	if width <= sum_min {
 		return min.to_vec();
 	}
 	if width <= sum_max && sum_max > sum_min {
+		if shrink == Shrink::Widest {
+			return cap_widest(min, max, width);
+		}
 		let t = (width - sum_min) / (sum_max - sum_min);
 		return min.iter().zip(max).map(|(a, b)| a + (b - a) * t).collect();
 	}
@@ -76,6 +95,31 @@ fn distribute(min: &[f32], max: &[f32], width: f32) -> Vec<f32> {
 	}
 	let each = width / max.len().max(1) as f32;
 	vec![each; max.len()]
+}
+
+/// Widths summing to `width` that cap every column at one width, each kept
+/// within its own `min`/`max`: the widest columns give way first and the
+/// narrow ones keep their max-content width. Needs `sum(min) < width <=
+/// sum(max)` and `min[i] <= max[i]`.
+fn cap_widest(min: &[f32], max: &[f32], width: f32) -> Vec<f32> {
+	let capped = |cap: f32| min.iter().zip(max).map(move |(&lo, &hi)| cap.clamp(lo, hi));
+	let total = |cap: f32| capped(cap).sum::<f32>();
+	// The total is linear in the cap between consecutive column bounds: find
+	// the span reaching `width` and solve on it. The lowest bound totals the
+	// min-content sum, below `width`; the highest the max-content sum.
+	let mut bounds: Vec<f32> = min.iter().chain(max).copied().collect();
+	bounds.sort_by(f32::total_cmp);
+	let (mut lo, mut at_lo) = (bounds[0], total(bounds[0]));
+	let mut cap = lo;
+	for &hi in &bounds[1..] {
+		let at_hi = total(hi);
+		if at_hi >= width {
+			cap = lo + (hi - lo) * (width - at_lo) / (at_hi - at_lo);
+			break;
+		}
+		(lo, at_lo) = (hi, at_hi);
+	}
+	capped(cap).collect()
 }
 
 /// Lays out table `table` (out of line: see `Tree::leaf`).
@@ -143,7 +187,12 @@ pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -
 		},
 		|w| (w - inset_w - spacing_total).max(sum_min),
 	);
-	let widths = distribute(&min, &max, content_w);
+	let shrink = if cs.is(P::StencilTableShrink, K::Widest) {
+		Shrink::Widest
+	} else {
+		Shrink::Auto
+	};
+	let widths = distribute(&min, &max, content_w, shrink);
 	let table_w = outer
 		.unwrap_or(0.0)
 		.max(content_w + inset_w + spacing_total);

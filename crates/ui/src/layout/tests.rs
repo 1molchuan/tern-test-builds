@@ -255,6 +255,45 @@ fn table_sizes_three_columns() {
 	assert!(rect(&d, rows[1][0])[1] > rect(&d, rows[0][0])[1]);
 }
 
+/// A one-row table of `texts` in a `div.{class}`; its cells.
+fn table_row(d: &mut Document, class: &str, texts: &[&str]) -> Vec<NodeId> {
+	let body = d.body();
+	let wrap = el(d, body, Tag::Div, class);
+	let table = el(d, wrap, Tag::Table, "");
+	let tr = el(d, table, Tag::Tr, "");
+	texts
+		.iter()
+		.map(|t| {
+			let td = el(d, tr, Tag::Td, "");
+			d.append_text(td, t);
+			td
+		})
+		.collect()
+}
+
+#[test]
+fn widest_table_shrink_keeps_short_columns_whole() {
+	let mut d = doc(
+		"table{border-collapse:collapse}td{padding:0}.wide{width:4000px}.narrow{width:400px}\
+		 .widest table{-stencil-table-shrink:widest}",
+	);
+	let texts = [
+		"06-14",
+		"Brought the ladder back, but only for waits on a message from another agent",
+		"Replaced the hub with wait; the job ladder was deleted for a cap",
+	];
+	let natural = table_row(&mut d, "wide", &texts);
+	let auto = table_row(&mut d, "narrow", &texts);
+	let widest = table_row(&mut d, "narrow widest", &texts);
+	d.flush();
+	let w = |cells: &[NodeId]| cells.iter().map(|&c| rect(&d, c)[2]).collect::<Vec<_>>();
+	let (natural, auto, widest) = (w(&natural), w(&auto), w(&widest));
+	assert!(auto[0] < natural[0], "Blink's default squeezes the date too: {auto:?}");
+	assert!((widest[0] - natural[0]).abs() < 0.05, "{widest:?} vs {natural:?}");
+	assert!((widest[1] - widest[2]).abs() < 0.05, "the wide columns share one cap: {widest:?}");
+	assert!((widest.iter().sum::<f32>() - 400.0).abs() < 0.05, "{widest:?}");
+}
+
 #[test]
 fn input_placeholder_has_line_height() {
 	let mut d = doc("input{font-size:15px;line-height:20px;padding:0;border:0;width:200px}");

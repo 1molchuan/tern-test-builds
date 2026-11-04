@@ -382,6 +382,7 @@ properties! {
 		BorderBottomRightRadius => "border-bottom-right-radius", "0", false, true, Paint;
 		BorderBottomLeftRadius => "border-bottom-left-radius", "0", false, true, Paint;
 		BorderCollapse => "border-collapse", "separate", true, false, Layout;
+		StencilTableShrink => "-stencil-table-shrink", "auto", false, false, Layout;
 		BoxShadow => "box-shadow", "none", false, true, Paint;
 		Opacity => "opacity", "1", false, true, Composite;
 		Transform => "transform", "none", false, true, Composite;
@@ -1250,6 +1251,7 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		| P::BorderBottomRightRadius
 		| P::BorderBottomLeftRadius => radius(input),
 		P::BorderCollapse => kw(input, &[K::Collapse, K::Separate]),
+		P::StencilTableShrink => kw(input, &[K::Auto, K::Widest]),
 		P::BoxShadow => values::shadows(input).map(Value::Shadows),
 		P::Opacity | P::StrokeOpacity | P::FillOpacity | P::StopOpacity => alpha(input),
 		P::Transform => values::transforms(input).map(Value::Transforms),

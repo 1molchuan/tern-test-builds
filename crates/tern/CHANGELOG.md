@@ -25,7 +25,6 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
-- **Signing in is optional**: Tern opens without a Stencil account and offers it once on first start; sign in later from the palette (Sign in to Stencil) for updates and Stencil Cloud
 - Clicking a working tree's row in a git block shows its changes beside the graph, ready to stage and commit, instead of switching the Files pane; double-click another worktree's row to open it
 - A chat or plugin view that hits a bug while drawing shows a crashed page in its place instead of closing Tern, with Reload to try again and a dino runner to play while you wait
 - A remote host's new tabs start in its own Start folder and run its own Shell setting
@@ -45,6 +44,7 @@ versions (`src/changelog.rs`).
 - Pastes, screens and scrollback in remote sessions no longer crawl after a few seconds of typing or light output; they move at the connection's full speed again
 - Worktrees with the same folder name no longer share one name in git blocks, where opening one could open the other: their parent folder tells them apart
 - Turning the native prompt off now also applies to chats forked on a remote host, which used to follow that host's own settings
+- Markdown tables in chats and files no longer break dates, hashes and other short cells across lines to make room: the widest column wraps first
 
 #### omp & agent chats
 

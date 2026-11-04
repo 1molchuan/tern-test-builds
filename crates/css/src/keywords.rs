@@ -270,6 +270,8 @@ keywords! {
 	SubpixelAntialiased => "subpixel-antialiased",
 	// -stencil-text-snap
 	Pixel => "pixel",
+	// -stencil-table-shrink
+	Widest => "widest",
 	// pointer-events: only the wheel stops at the element
 	StencilWheel => "-stencil-wheel",
 	// object-fit

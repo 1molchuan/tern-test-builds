@@ -303,9 +303,11 @@
 	background: var(--card);
 }
 .md {
+	/* the widest column wraps first: dates, hashes and other short cells stay on one line */
 	table {
 		width: 100%;
 		border-collapse: collapse;
+		-stencil-table-shrink: widest;
 		font-size: 13.5px;
 		line-height: 1.5;
 	}
