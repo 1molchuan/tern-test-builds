@@ -24,7 +24,7 @@
 
 use stencil_kit::motion::{Frame, OUT, frames, timing};
 use stencil_ui::{
-	Event, EventKind, NodeId,
+	Document, Event, EventKind, NodeId,
 	anim::Fill,
 	css::{Length, Property as P, TimingFunction, TransformFn},
 	gfx, ui,
@@ -53,8 +53,28 @@ pub struct Glimpses {
 	invoker: Option<NodeId>,
 	/// The viewport box the next glimpse grows out of ([`grow_from`]).
 	grow:    Option<gfx::Rect>,
-	/// A dragged glimpse's view root and where the drag first passed.
-	pull:    Option<(NodeId, f32, f32)>,
+	/// A dragged glimpse's lean ([`pull`]).
+	pull:    Option<Pull>,
+}
+
+/// A dragged glimpse leaning after the pointer ([`pull`]).
+#[derive(Clone, Copy)]
+struct Pull {
+	/// The glimpse's view root.
+	root: NodeId,
+	/// Where the drag first passed.
+	from: (f32, f32),
+	/// How far it leans (px).
+	lean: (f32, f32),
+}
+
+impl Pull {
+	/// Writes the lean as the root's inline translate.
+	fn show(self, ui: &mut Document) {
+		let (dx, dy) = self.lean;
+		ui.style(self.root)
+			.set(P::Transform, vec![TransformFn::translate(Length::Px(dx), Length::Px(dy))]);
+	}
 }
 
 /// Mounts the scrim into the stage.
@@ -78,21 +98,23 @@ fn pull(app: &mut Tern, ev: &mut Event) {
 	let Some(root) = app.stage.pane_root(g.pane) else {
 		return;
 	};
-	let (_, x0, y0) = *app.glimpse.pull.get_or_insert((root, ev.x, ev.y));
+	let (root, from) = app
+		.glimpse
+		.pull
+		.map_or((root, (ev.x, ev.y)), |p| (p.root, p.from));
 	let max = PULL_MAX * super::zoom::factor(app);
 	// Near-linear for small moves, saturating at `max`.
-	let lean = |d: f32| d.signum() * max * (1.0 - 1.0 / (1.0 + d.abs() * PULL_GAIN / max));
-	let (dx, dy) = (lean(ev.x - x0), lean(ev.y - y0));
-	app.ui
-		.style(root)
-		.set(P::Transform, vec![TransformFn::translate(Length::Px(dx), Length::Px(dy))]);
+	let band = |d: f32| d.signum() * max * (1.0 - 1.0 / (1.0 + d.abs() * PULL_GAIN / max));
+	let pull = Pull { root, from, lean: (band(ev.x - from.0), band(ev.y - from.1)) };
+	app.glimpse.pull = Some(pull);
+	pull.show(&mut app.ui);
 }
 
 /// The drag ended (dropped, cancelled or gone): the glimpse it leaned
 /// eases back ([`pull`]), or the block kept elsewhere stands where it went.
 pub fn release_pull(app: &mut Tern) {
-	if let Some((root, ..)) = app.glimpse.pull.take() {
-		app.ui.style(root).clear(P::Transform);
+	if let Some(p) = app.glimpse.pull.take() {
+		app.ui.style(p.root).clear(P::Transform);
 	}
 }
 
@@ -116,6 +138,13 @@ pub fn sync(app: &mut Tern) {
 		.session
 		.glimpse()
 		.and_then(|g| Some((g.pane, app.stage.pane_root(g.pane)?)));
+	// Writing the root's box, the stage dropped the lean: put back, or the
+	// glimpse would ease home and lean out again on the next move.
+	if let Some(p) = app.glimpse.pull
+		&& shown.is_some_and(|(_, root)| root == p.root)
+	{
+		p.show(&mut app.ui);
+	}
 	let scrim = app.glimpse.scrim;
 	app.ui.toggle_class(scrim, "on", shown.is_some());
 	let pending = app.glimpse.invoker.take();
@@ -209,5 +238,56 @@ pub fn escape(app: &mut Tern) -> bool {
 pub fn keep(app: &mut Tern, how: Where) {
 	if app.session.keep_glimpse(how).is_some() {
 		app.render();
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_ui::{DragOps, InputEvent, Modifiers, Ui, input::DragKinds};
+
+	use super::*;
+	use crate::view::{
+		file::{self, FileRef, Open},
+		panedrag,
+	};
+
+	/// A render while the glimpse is dragged (any change in the session:
+	/// output, a title) leaves it leaning after the pointer, not easing home
+	/// to lean out again on the next move.
+	#[test]
+	fn a_dragged_glimpse_keeps_its_lean_through_a_render() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let path = dir.path().join("notes.txt");
+		std::fs::write(&path, "text\n").expect("write");
+		let settings =
+			crate::settings::Settings { shell: String::from("/bin/sh"), ..Default::default() };
+		let session = crate::session::Session::new(settings, dir.path().to_path_buf(), true);
+		let mut app = Tern::new(session);
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let file = FileRef::local(dunce::canonicalize(&path).expect("the file"));
+		let pane = file::open(&mut app, Open::new(file, Where::Glimpse)).expect("a glimpse");
+		app.render();
+		app.ui.update(1000.0);
+		let root = app.stage.pane_root(pane).expect("the glimpse's view");
+		let transform = |app: &Tern| app.ui.node(root).style().computed.get(P::Transform).clone();
+		let still = transform(&app);
+
+		panedrag::begin(&mut app, Dragged::Pane(pane));
+		let (y, mods, allowed) = (400.0, Modifiers::default(), DragOps::MOVE);
+		let kinds = DragKinds { text: true, ..DragKinds::default() };
+		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
+		input(&mut app, InputEvent::DragEnter { x: 700.0, y, kinds, allowed, mods });
+		for x in [700.0, 640.0] {
+			input(&mut app, InputEvent::DragOver { x, y, allowed, mods });
+		}
+		app.ui.update(2000.0);
+		let leaning = transform(&app);
+		assert_ne!(leaning, still, "it leans after the pointer");
+
+		app.render();
+		app.ui.update(2050.0);
+		app.ui.update(3000.0);
+		assert_eq!(transform(&app), leaning, "it holds the lean");
 	}
 }
