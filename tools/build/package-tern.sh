@@ -407,6 +407,20 @@ linux-musl-*)
 	objcopy=objcopy
 	;;
 esac
+# A macOS bundle's Info.plist and icon come from this host's own Tern (`tern
+# bundle`), which runs once and needs no optimization. Built unoptimized, at
+# the lowest priority and in its own target directory (so neither build waits
+# on the other's lock), it fills the cores the shipped build leaves idle
+# while it compiles and links stencil-tern, instead of a second release build
+# after it.
+if [[ $target == macos-* ]]; then
+	bundler_dir=$target_dir/bundler
+	CARGO_TARGET_DIR=$bundler_dir nice -n 19 cargo build -p stencil-tern --no-default-features \
+		--locked --config profile.dev.opt-level=0 --config 'profile.dev.package."*".opt-level=0' \
+		>"$stage/bundler.log" 2>&1 &
+	bundler=$!
+	trap 'kill "$bundler" 2>/dev/null || true; rm -rf "$stage"' EXIT
+fi
 # Release builds carry Luau's native code generator for plugins; dev builds
 # leave it out (`luau-jit`, crates/tern/Cargo.toml). Every `ci` profile build
 # leaves out Tern's default features but the devtools (`devtools`): Send to
@@ -484,9 +498,13 @@ macos-*)
 		https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/apple-codesign-0.29.0-ARCH-unknown-linux-musl.tar.gz \
 		dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002 \
 		4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f 1)/rcodesign
-	# The bundle's Info.plist and icon come from this host's own Tern build.
-	cargo build -p stencil-tern --no-default-features --profile ci --locked >&2
-	"$target_dir/ci/tern" bundle --exe "$bin" --icns crates/tern/assets/icon/tern.icns \
+	if ! wait "$bundler"; then
+		cat "$stage/bundler.log" >&2
+		echo "$0: building the host Tern that writes the bundle failed" >&2
+		exit 1
+	fi
+	tail -n 1 "$stage/bundler.log" >&2
+	"$bundler_dir/debug/tern" bundle --exe "$bin" --icns crates/tern/assets/icon/tern.icns \
 		--out "$stage/bundle" --version "$version" >&2
 	app=$stage/bundle/Tern.app
 	archive=$out/$name.zip
