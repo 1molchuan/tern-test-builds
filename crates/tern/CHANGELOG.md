@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.11
+
 ### Added
 
 - **Glimpse files**: click a file in the Files pane to view it in a card over your blocks (hover for a quick preview); ↑ ↓ steps through files, Esc closes, double-click or drag it onto a pane or tab to keep it
