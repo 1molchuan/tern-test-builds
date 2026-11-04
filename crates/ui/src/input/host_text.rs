@@ -69,6 +69,9 @@ pub struct HostText {
 	/// The text's box, viewport CSS px: handwriting that starts inside it
 	/// goes to it.
 	pub frame:     gfx::Rect,
+	/// The caret's box as the app draws it, viewport CSS px: where the host
+	/// shows its caret while `lines` are unknown.
+	pub caret:     gfx::Rect,
 	/// Its visual lines, as [`Document::field_lines`] reports a field's;
 	/// empty while the app cannot tell (before layout, or while the text
 	/// drawn is not yet `text`).

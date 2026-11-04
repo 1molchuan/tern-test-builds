@@ -1826,7 +1826,8 @@ impl Grid {
 
 	/// Follows the composer's caret element (`None`: no composer has focus)
 	/// for its glide and effects, in `.tv` px. Its box changing starts them
-	/// on the frames that follow.
+	/// on the frames that follow; none while the host draws the caret
+	/// ([`Grid::composer_hosted`]).
 	fn follow_composer<A: 'static>(&mut self, ui: &mut Ui<A>, caret: Option<NodeId>) {
 		if self.composer_at != caret
 			&& let Some(old) = self.composer_at.filter(|&c| ui.contains(c))
@@ -1837,7 +1838,7 @@ impl Grid {
 		self.style_composer(ui);
 		let style = self.options.composer;
 		let at = caret
-			.filter(|_| style.glide_ms > 0 || style.effects())
+			.filter(|_| (style.glide_ms > 0 || style.effects()) && !self.composer_hosted(ui))
 			.and_then(|c| {
 				let r = ui.rect(c);
 				let [x0, y0] = ui.to_local(self.fx_top, r.x, r.y)?;
@@ -1858,6 +1859,17 @@ impl Grid {
 			},
 			_ => self.composer_fx.hide(),
 		}
+	}
+
+	/// Whether the host's text interaction draws the composer's caret (its
+	/// editor `.hosted`, `stencil_surface::View::host_text`): the caret
+	/// Tern draws there hides, and so do its glide's stand-in and effects.
+	fn composer_hosted<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		self
+			.composer_at
+			.filter(|&c| ui.contains(c))
+			.and_then(|c| ui.closest(c, ".sf-editor"))
+			.is_some_and(|e| ui.has_class(e, "hosted"))
 	}
 
 	/// Puts the composer caret's shape and blink classes on the dock
@@ -3573,8 +3585,17 @@ impl Grid {
 			ui.mark_paint(self.fx);
 		}
 		// The composer's caret: while it glides, a stand-in on its way over
-		// the dock and the caret itself hidden.
-		let style = still(self.options.composer);
+		// the dock and the caret itself hidden. A caret the host draws
+		// stands still.
+		let hosted = self.composer_hosted(ui);
+		if hosted {
+			self.composer_fx.hide();
+		}
+		let style = if hosted {
+			self.options.composer.still()
+		} else {
+			still(self.options.composer)
+		};
 		let gliding = self.composer_fx.gliding();
 		let glide = self.composer_fx.target().filter(|_| gliding).map(|to| {
 			let at = self.composer_fx.place(to, now, style.glide_ms);
@@ -4891,6 +4912,8 @@ fn wheel_scrollback<A: TermHost>(
 
 #[cfg(test)]
 mod tests {
+	use stencil_ui::Tag;
+
 	use super::*;
 
 	#[test]
@@ -5239,6 +5262,48 @@ mod tests {
 		grid.type_bytes(&mut ui, &mut term, b"2");
 		frame(&mut ui, &mut grid, &mut term);
 		assert_eq!(term.screen().display_offset(), 0, "back at the live end");
+	}
+
+	/// The composer's caret glides as a stand-in over the dock, unless the
+	/// host draws it (its editor `.hosted`, `UIKit`'s caret on iPhone and iPad):
+	/// Tern then shows no caret of its own beside the host's.
+	#[test]
+	fn a_hosted_composer_caret_glides_no_stand_in() {
+		<stencil_effects::Effects as stencil_ui::Plugin>::register();
+		let mut ui = Ui::<BarApp>::new();
+		ui.add_compiled(&SHEET);
+		ui.set_viewport(800.0, 600.0, 1.0);
+		let body = ui.body();
+		let mut grid = Grid::mount(&mut ui, body, 1);
+		ui.set_style(grid.root(), "width:800px;height:600px");
+		let composer = CursorStyle { glide_ms: 150, ..CursorStyle::PLAIN };
+		grid.set_options(&mut ui, Options { composer, ..Options::default() });
+		grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+		let editor = ui.create(Tag::Div);
+		ui.add_class(editor, "sf-editor");
+		ui.append(grid.dock(), editor);
+		let caret = ui.create(Tag::Span);
+		ui.add_class(caret, "sf-caret");
+		ui.append(editor, caret);
+		grid.focus(&mut ui);
+		let mut now = 0.0;
+		// The caret moves 40 px along its line: whether Tern glides a stand-in.
+		let mut glides = |ui: &mut Ui<BarApp>, grid: &mut Grid, hosted: bool| {
+			ui.toggle_class(editor, "hosted", hosted);
+			for left in [0, 40] {
+				now += 100.0;
+				ui.set_style(
+					caret,
+					format!("display:inline-block;width:2px;height:17px;margin-left:{left}px"),
+				);
+				ui.update(now);
+				grid.set_caret(ui, Some(caret));
+				grid.tick(ui, None, true);
+			}
+			ui.has_class(caret, "tv-gliding")
+		};
+		assert!(glides(&mut ui, &mut grid, false), "Tern's caret glides");
+		assert!(!glides(&mut ui, &mut grid, true), "the host's caret stands alone");
 	}
 
 	#[test]

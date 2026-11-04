@@ -6,11 +6,12 @@ use std::fmt::Write as _;
 use serde_json::{Value, json};
 use stencil_surface::{
 	Chat, EditOp, EditSent, Env, Output, Place, Ran, RunId, Shell,
+	kinds::editing::EXPECT_MS,
 	view::{DESIGN_FONT, TAB_WIDTH},
 };
 use stencil_ui::{
-	EditCommand, InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior, Tag,
-	TextPos, Ui,
+	EditCommand, HostText, InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior,
+	Tag, TextPos, Ui,
 	css::{self, FontFamily, GenericFamily, Keyword, Property},
 	gfx,
 };
@@ -2685,6 +2686,89 @@ fn a_double_click_selects_the_whole_word_and_drags_by_words() {
 	assert_eq!(pane.selected("ed"), "beta gamma");
 	double_click(&mut pane);
 	pane.move_to(before);
+/// While the host's text interaction draws the caret (`UIKit`'s), typing the
+/// program has yet to show draws at the caret: the host reads the lines of
+/// the text expected and its caret sits after the letters typed, until the
+/// program's frame shows them or the expectation lapses. A ⌫ waits for the
+/// program, the host's caret on the one drawn.
+#[test]
+fn a_hosted_field_draws_the_typing_expected_at_its_caret() {
+	let mut pane = Pane::new();
+	let mut config = *pane.app.ui.host_config();
+	config.caps.text_interaction = true;
+	pane.app.ui.set_host_config(config);
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": "hello", "cursor": 5}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	// The editor's drawn text, the typing at its caret in braces, the caret `|`.
+	let drawn = |pane: &Pane| {
+		let ui = &pane.app.ui;
+		let mut out = String::new();
+		let mut stack = vec![pane.el("ed").expect("editor drawn")];
+		while let Some(n) = stack.pop() {
+			if ui.has_class(n, "sf-caret") {
+				out.push('|');
+			} else if ui.has_class(n, "sf-ed-ahead") {
+				write!(out, "{{{}}}", ui.text_content(n)).expect("a String takes it");
+			} else if ui.children(n).is_empty() {
+				out.push_str(&ui.text_content(n));
+			} else if !ui.has_class(n, "sf-ed-mode") {
+				stack.extend(ui.children(n).iter().rev());
+			}
+		}
+		out
+	};
+	// A change the host hears of publishes the text; the frame after it lays
+	// out what that drew.
+	let publish = |pane: &mut Pane| {
+		pane
+			.view
+			.host_text(&mut pane.app.ui, true)
+			.expect("published");
+		pane.sync();
+		pane
+			.view
+			.host_text(&mut pane.app.ui, true)
+			.expect("published")
+	};
+	let end = |host: &HostText| host.lines.last().and_then(|l| l.stops.last()).map(|s| s.1);
+	let before = end(&publish(&mut pane)).expect("a line");
+	pane.view.sent(&pane.app.ui, EditSent::Text(" wörld"));
+	let host = publish(&mut pane);
+	assert_eq!(drawn(&pane), "hello{ wörld}|");
+	assert_eq!((host.text.as_str(), host.selection), ("hello wörld", (12, 12)));
+	assert_eq!(host.lines.len(), 1);
+	assert_eq!(host.lines[0].stops.len(), 12, "a stop per character and the line's end");
+	let typed = end(&host).expect("a line");
+	assert!(typed > before, "the line holds the typing: {typed} after {before}");
+	assert!((host.caret.x - typed).abs() < 2.0, "the caret {:?} after the typing", host.caret);
+	// The program shows it: drawn as its own, where it was.
+	pane.frame(json!([["set", "ed", {"text": "hello wörld", "cursor": 11}]]));
+	let host = publish(&mut pane);
+	assert_eq!(drawn(&pane), "hello wörld|");
+	assert_eq!(end(&host), Some(typed));
+	// ⌫ waits for the program's frame: no lines, the host's caret the one
+	// drawn.
+	pane.view.sent(&pane.app.ui, EditSent::Backspace);
+	let host = publish(&mut pane);
+	assert_eq!(host.text, "hello wörl");
+	assert!(host.lines.is_empty(), "the text drawn is not that text yet");
+	assert!((host.caret.x - typed).abs() < 2.0, "the caret {:?} as drawn", host.caret);
+	// Typing the program never shows draws until the expectation lapses.
+	pane.frame(json!([["set", "ed", {"text": "hello wörl", "cursor": 10}]]));
+	publish(&mut pane);
+	pane.view.sent(&pane.app.ui, EditSent::Text("d"));
+	publish(&mut pane);
+	assert_eq!(drawn(&pane), "hello wörl{d}|");
+	pane.now += EXPECT_MS + 1.0;
+	publish(&mut pane);
+	assert_eq!(drawn(&pane), "hello wörl|");
+}
+
 	pane.release(before);
 	assert_eq!(pane.selected("ed"), "alpha beta");
 }

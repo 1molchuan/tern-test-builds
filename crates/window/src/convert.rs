@@ -20,19 +20,25 @@ const MIN_SCALE: f64 = 1e-3;
 /// focused input's caret, accessibility id and whether it takes prose (its
 /// `spellcheck` state, [`Document::spellchecks`]) and, for a host that reads
 /// fields (`fields`), the text the app keeps for the focused input
-/// ([`Document::host_text`]), else the focused text field when it takes
-/// handwriting ([`Document::takes_handwriting`]).
+/// ([`Document::host_text`]: its caret then stands for the input's, as wide
+/// as a beam), else the focused text field when it takes handwriting
+/// ([`Document::takes_handwriting`]).
 pub fn text_input(doc: &Document, fields: bool) -> Option<platform::TextInput> {
 	let [x, y, w, h] = doc.input().caret()?;
 	let focused = doc.focused();
-	let field = focused
-		.filter(|_| fields)
-		.and_then(|node| match doc.host_text(node) {
-			Some(host) => Some(host_field(node, host)),
-			None => doc.takes_handwriting(node).then(|| text_field(doc, node)),
-		});
+	let read = focused.filter(|_| fields);
+	let host = read.and_then(|node| doc.host_text(node).map(|host| (node, host)));
+	let (caret, field) = match host {
+		Some((node, host)) => (gfx::Rect { w, ..host.caret }, Some(host_field(node, host))),
+		None => (
+			gfx::Rect::new(x, y, w, h),
+			read
+				.filter(|&node| doc.takes_handwriting(node))
+				.map(|node| text_field(doc, node)),
+		),
+	};
 	Some(platform::TextInput {
-		caret: gfx::Rect::new(x, y, w, h),
+		caret,
 		element: focused.map_or_default(|node| a11y::node_id(node).0),
 		autocorrect: focused.is_some_and(|node| doc.spellchecks(node)),
 		field,

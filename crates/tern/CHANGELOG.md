@@ -56,6 +56,8 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - The caret shows in omp's composer and other text fields as soon as they take your typing, instead of only after another tap in the field (iPhone and iPad)
+- What you type in omp's composer shows at once with the caret after it, instead of waiting for the host to echo it, and the caret keeps the composer's line height (iPhone and iPad)
+- With caret glide or trail effects on, Tern's own caret no longer moves beside the system's in omp's composer (iPhone and iPad)
 
 ## 0.9.10
 

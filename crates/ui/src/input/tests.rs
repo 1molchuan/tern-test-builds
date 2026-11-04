@@ -4274,6 +4274,7 @@ fn a_host_text_handle_drag_delivers_select() {
 			text: text.into(),
 			selection: (0, 5),
 			frame: gfx::Rect::new(0.0, 0.0, 110.0, 20.0),
+			caret: gfx::Rect::new(50.0, 0.0, 2.0, 20.0),
 			lines,
 		}),
 	);

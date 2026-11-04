@@ -2557,13 +2557,14 @@ impl View {
 			.clone()
 			.filter(|_| text.is_some() && ui.host_config().caps.text_interaction);
 		if st.hosted != hosted {
-			if let Some(m) = st.hosted.as_ref().and_then(|id| st.nodes.get(id)) {
+			if let Some(m) = st.hosted.as_ref().and_then(|id| st.nodes.get_mut(id)) {
 				kinds::editor::set_hosted(ui, m, false);
 			}
 			st.hosted = hosted;
 		}
-		// Every time: a node drawn anew under the same id lost the mark.
-		if let Some(m) = st.hosted.as_ref().and_then(|id| st.nodes.get(id)) {
+		// Every time: a node drawn anew under the same id lost the mark, and
+		// the typing expected at its caret follows the program's echoes.
+		if let Some(m) = st.hosted.as_ref().and_then(|id| st.nodes.get_mut(id)) {
 			kinds::editor::set_hosted(ui, m, true);
 		}
 		text
