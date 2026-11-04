@@ -303,6 +303,15 @@ jobs:
               TERN_WEB_PKG: ${{ github.workspace }}/target/tern-web/pkg
            run: tools/build/package-tern.sh "${{ matrix.target }}" "${{ needs.version.outputs.version }}" dist
 
+         # The per-user installer around the leg's portable package: Inno
+         # Setup under Wine in stencil-ci's amake/innosetup image, which
+         # compiles for either architecture.
+         - name: Build the installer
+           if: startsWith(matrix.target, 'windows-')
+           run: |
+              version="${{ needs.version.outputs.version }}" target="${{ matrix.target }}"
+              tools/build/package-tern-setup.sh "dist/Tern-$version-$target.zip" "$version" "${target#windows-}" dist
+
          # The tree the cache now matches, for the next run's mtimes. A failed
          # or cancelled build keeps the restored record: what changed since
          # still counts as changed.
@@ -327,17 +336,17 @@ jobs:
               key: tern-ci-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
          # macOS: the .zip installed Terns update from and the .dmg people
-         # install from; Android the .apk; elsewhere the portable package
-         # alone.
+         # install from; Windows the .zip and the setup .exe; Android the
+         # .apk; elsewhere the portable package alone.
          - uses: actions/upload-artifact@v4
            with:
               name: tern-${{ matrix.target }}
-              path: dist/Tern-${{ needs.version.outputs.version }}-${{ matrix.target }}.*
+              path: |
+                 dist/Tern-${{ needs.version.outputs.version }}-${{ matrix.target }}.*
+                 dist/Tern-${{ needs.version.outputs.version }}-${{ matrix.target }}-setup.exe
               if-no-files-found: error
               compression-level: 0
 
-         # Apart from the packages, so the installer job's tern-windows-*
-         # never downloads them.
          - uses: actions/upload-artifact@v4
            with:
               name: tern-symbols-${{ matrix.target }}
@@ -345,47 +354,10 @@ jobs:
               if-no-files-found: error
               compression-level: 0
 
-   # The per-user Windows installers, wrapped around the portable packages on
-   # one x86-64 runner (Inno Setup, under Wine in an amd64 container,
-   # compiles for either architecture).
-   windows-installer:
-      name: Windows installers
-      needs: [version, build]
-      # stencil-ci carries the amake/innosetup image and the checkout.
-      runs-on: vmon-large/from=stencil-ci
-      steps:
-         - uses: actions/checkout@v4
-           with:
-              clean: false
-
-         # The installer's icon.
-         - name: Fetch LFS assets
-           run: git lfs pull --include "crates/tern/assets/icon/**"
-
-         - uses: actions/download-artifact@v4
-           with:
-              pattern: tern-windows-*
-              path: dist
-              merge-multiple: true
-
-         - name: Build the installers
-           run: |
-              version="${{ needs.version.outputs.version }}"
-              for arch in x86_64 arm64; do
-                 tools/build/package-tern-setup.sh "dist/Tern-$version-windows-$arch.zip" "$version" "$arch" setup
-              done
-
-         - uses: actions/upload-artifact@v4
-           with:
-              name: tern-windows-setup
-              path: setup/Tern-*-setup.exe
-              if-no-files-found: error
-              compression-level: 0
-
    publish:
       name: Publish to build.stencil.so
       if: needs.version.outputs.publish == 'true'
-      needs: [version, build, windows-installer]
+      needs: [version, build]
       runs-on: vmon-small
       permissions:
          contents: read
