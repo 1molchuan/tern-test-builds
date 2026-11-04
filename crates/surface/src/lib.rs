@@ -76,6 +76,7 @@
 
 mod bar;
 pub mod clock;
+mod dino;
 pub mod find;
 mod flow;
 pub mod fold;
@@ -107,6 +108,7 @@ pub use self::{
 /// sheet's rule beats an earlier one's of equal specificity.
 pub const SHEETS: &[Sheet] = &[
 	sheet!("surface.css", "../styles/surface.css"),
+	sheet!("surface-crash.css", "../styles/crash.css"),
 	sheet!("surface-content.css", "../styles/content.css"),
 	sheet!("surface-data.css", "../styles/data.css"),
 	sheet!("surface-list.css", "../styles/list.css"),

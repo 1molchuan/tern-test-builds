@@ -655,7 +655,10 @@ pub struct CopiedTable {
 /// One rendered surface (see the module docs).
 pub struct View {
 	/// State shared with the DOM handlers.
-	st: Rc<RefCell<State>>,
+	st:     Rc<RefCell<State>>,
+	/// A failed view's Reload button requests a fresh mount at the next entry.
+	reload: Rc<Cell<bool>>,
+	game:   Option<crate::dino::Dino>,
 }
 
 /// Additional triggers for a kind's fit, besides its own render and changes
@@ -1107,7 +1110,7 @@ enum Fault {
 	/// A DOM handler ([`Cx::on`]) panicked with this message: the next entry
 	/// point fails the view.
 	Pending(String),
-	/// The view shows its notice in place of the document
+	/// The view shows its crashed page in place of the document
 	/// ([`View::fail`]); `told` once an entry point reported the change.
 	Shown { told: bool },
 }
@@ -1810,7 +1813,7 @@ impl View {
 				}
 			});
 		}
-		Self { st }
+		Self { st, reload: Rc::new(Cell::new(false)), game: None }
 	}
 
 	/// [`View::mount`] for a copy of a view shown elsewhere (a thumbnail):
@@ -1828,7 +1831,7 @@ impl View {
 	/// Returns whether the DOM changed, so the host re-measures `main`.
 	///
 	/// A panic drawing the document fails this view alone: it shows a
-	/// notice in place of the document from then on ([`View::fail`]).
+	/// crashed page until Reload remounts it ([`View::fail`]).
 	pub fn sync<A: HasUi>(&mut self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_, A>) -> bool {
 		self
 			.isolated(ui, |view, ui| view.sync_now(ui, surface, env))
@@ -2181,9 +2184,21 @@ impl View {
 	///
 	/// A panic fails this view alone, as in [`View::sync`].
 	pub fn tick<A: HasUi>(&mut self, ui: &mut Ui<A>, now: f64) -> Option<f64> {
-		self
-			.isolated(ui, |view, ui| view.tick_now(ui, now))
-			.unwrap_or_default()
+		match self.isolated(ui, |view, ui| view.tick_now(ui, now)) {
+			Ok(next) => next,
+			Err(_) => self.game.as_mut().and_then(|game| game.tick(ui, now)),
+		}
+	}
+
+	/// Whether a drawing failure currently replaces this view's document.
+	pub fn crashed(&self) -> bool {
+		!matches!(self.st.borrow().fault, Fault::None)
+	}
+
+	/// Developer crash injection: panics inside the same isolation boundary
+	/// as a drawing failure, including the host's panic hook and reporting.
+	pub fn crash<A: HasUi>(&mut self, ui: &mut Ui<A>, why: &str) {
+		let _ = self.isolated(ui, |_, _| panic!("{why}"));
 	}
 
 	/// [`View::tick`], panics unguarded.
@@ -2237,12 +2252,15 @@ impl View {
 	/// Runs entry point `f` unless the view failed. A panic in it, or a DOM
 	/// handler's since the last entry point, fails the view
 	/// ([`View::fail`]). `Err(changed)` when the view is failed: `changed`
-	/// once it newly shows its notice, so the host re-measures it.
+	/// once it newly shows its crashed page, so the host re-measures it.
 	fn isolated<A: HasUi, T>(
 		&mut self,
 		ui: &mut Ui<A>,
 		f: impl FnOnce(&mut Self, &mut Ui<A>) -> T,
 	) -> Result<T, bool> {
+		if self.reload.replace(false) {
+			self.remount(ui);
+		}
 		let pending = {
 			let mut st = self.st.borrow_mut();
 			match &mut st.fault {
@@ -2262,24 +2280,18 @@ impl View {
 		Err(true)
 	}
 
-	/// Replaces this view, which panicked with `why`, by a fresh one in the
-	/// same hosts showing a notice instead of the document. The old view's
-	/// state may be half-written, so none of it is kept but what the host
-	/// still needs: its wire id, whether it is a copy and the media it
-	/// asked the host to let go of ([`View::take`]).
-	fn fail<A: HasUi>(&mut self, ui: &mut Ui<A>, why: &str) {
+	/// Remounts without keeping half-written drawing state. Only the host's
+	/// wire id, copy flag and outstanding media releases survive.
+	fn remount<A: HasUi>(&mut self, ui: &mut Ui<A>) -> bool {
 		let (regions, sf, copy) = {
 			let st = self.st.borrow();
 			(st.regions, st.sf.clone(), st.copy)
 		};
-		tracing::error!(sf, panic = why, "a surface view panicked; it shows a notice instead");
 		let [Some(main), Some(dock), Some(layer)] = regions.map(|el| ui.parent(el)) else {
-			// Its regions left their hosts: nothing shows it.
-			self.st.borrow_mut().fault = Fault::Shown { told: true };
-			return;
+			return false;
 		};
-		let failed = std::mem::replace(self, Self::mount(ui, Hosts { main, dock, layer }));
-		let out = catch(|| failed.unmount(ui)).unwrap_or_else(|_| {
+		let old = std::mem::replace(self, Self::mount(ui, Hosts { main, dock, layer }));
+		let out = catch(|| old.unmount(ui)).unwrap_or_else(|_| {
 			for el in regions {
 				if ui.parent(el).is_some() {
 					ui.remove(el);
@@ -2291,8 +2303,31 @@ impl View {
 		st.sf = sf;
 		st.copy = copy;
 		st.out = out;
-		st.fault = Fault::Shown { told: false };
-		notice(ui, st.regions[0], why);
+		true
+	}
+
+	/// Replaces a failed view by a crashed page in the same hosts.
+	fn fail<A: HasUi>(&mut self, ui: &mut Ui<A>, why: &str) {
+		let focus = !ui.has_class(self.st.borrow().regions[0], "sf-unfocused");
+		tracing::error!(
+			sf = self.st.borrow().sf,
+			panic = why,
+			"a surface view panicked; it shows a crashed page instead"
+		);
+		if !self.remount(ui) {
+			self.st.borrow_mut().fault = Fault::Shown { told: true };
+			return;
+		}
+		let main = {
+			let mut st = self.st.borrow_mut();
+			st.fault = Fault::Shown { told: false };
+			st.regions[0]
+		};
+		let game = notice(ui, main, why, &self.reload);
+		if focus {
+			game.focus(ui);
+		}
+		self.game = Some(game);
 	}
 
 	/// The version of `main`'s blocks' extents ([`Ui::items_revision`]):
@@ -2890,31 +2925,50 @@ impl View {
 	}
 }
 
-/// Appends to `main` what a failed view shows ([`View::fail`]): an inline
-/// `empty` notice in the error tone, with the panic's message.
-fn notice<A: 'static>(ui: &mut Ui<A>, main: NodeId, why: &str) {
-	let div = |ui: &mut Ui<A>, parent: NodeId, class: &str| {
-		let el = ui.create(Tag::Div);
+/// A quiet, full-pane crash page; its game sleeps until explicitly started.
+fn notice<A: HasUi>(
+	ui: &mut Ui<A>,
+	main: NodeId,
+	why: &str,
+	reload: &Rc<Cell<bool>>,
+) -> crate::dino::Dino {
+	let node = |ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str| {
+		let el = ui.create(tag);
 		ui.add_class(el, class);
 		ui.append(parent, el);
 		el
 	};
-	let el = div(ui, main, "sf-empty");
-	ui.add_class(el, "sf-failed");
-	ui.set_attr(el, "role", "status");
-	ui.set_attr(el, "data-tone", "error");
-	ui.set_attr(el, "data-variant", "inline");
-	let inner = div(ui, el, "sf-empty-in");
-	let ic = ui.create(Tag::Span);
-	ui.add_class(ic, "sf-empty-ic");
-	ui.set_attr(ic, "aria-hidden", "true");
-	ui.append(inner, ic);
-	kinds::chips::set_icon(ui, ic, crate::icons::named("warn"));
-	let copy = div(ui, inner, "sf-empty-copy");
-	let title = div(ui, copy, "sf-empty-title");
-	ui.append_text(title, "This part couldn't be shown");
-	let text = div(ui, copy, "sf-empty-text");
-	ui.append_text(text, why);
+	ui.add_class(main, "sf-crashed");
+	let page = node(ui, main, Tag::Div, "sf-crash");
+	let inner = node(ui, page, Tag::Div, "sf-crash-in");
+	let icon = node(ui, inner, Tag::Div, "sf-crash-icon");
+	ui.set_attr(icon, "aria-hidden", "true");
+	// Original inline pixel art: a dog-eared page with a small sad face.
+	for class in ["fold", "eye left", "eye right", "mouth"] {
+		let pixel = node(ui, icon, Tag::Span, "sf-crash-pixel");
+		for class in class.split_whitespace() {
+			ui.add_class(pixel, class);
+		}
+	}
+	let title = node(ui, inner, Tag::H1, "sf-crash-title");
+	ui.append_text(title, "Aw, Snap!");
+	let text = node(ui, inner, Tag::Div, "sf-crash-copy");
+	ui.append_text(text, "This pane crashed. Reload it to try again.");
+	let details = node(ui, inner, Tag::Div, "sf-crash-details");
+	ui.set_attr(details, "role", "status");
+	ui.append_text(details, why);
+	let button = node(ui, inner, Tag::Button, "sf-crash-reload");
+	ui.set_attr(button, "title", "Reload this pane");
+	ui.append_text(button, "Reload");
+	let reload = Rc::clone(reload);
+	ui.on(button, EventKind::Click, move |app: &mut A, ev| {
+		reload.set(true);
+		let ui = app.ui();
+		let now = ui.now;
+		ui.wake_at(now);
+		ev.stop();
+	});
+	crate::dino::Dino::mount(ui, inner)
 }
 
 /// The document-wide name of program stylesheet `name` of the view with
@@ -5311,7 +5365,7 @@ mod tests {
 	}
 
 	#[test]
-	fn a_panic_drawing_a_view_leaves_a_notice_in_its_hosts_alone() {
+	fn a_panic_drawing_a_view_leaves_a_crashed_page_in_its_hosts_alone() {
 		let mut ui = Ui::<App>::new();
 		let body = ui.body();
 		let [main, dock, layer] = [(); 3].map(|()| {
@@ -5328,9 +5382,15 @@ mod tests {
 		assert!(before.iter().all(|&el| ui.parent(el).is_none()), "the half-drawn regions go");
 		assert_eq!(after.map(|el| ui.parent(el)), [Some(main), Some(dock), Some(layer)]);
 		let shown = ui.text_content(after[0]);
-		assert!(shown.contains("drawing went wrong"), "the notice names the panic: {shown}");
+		assert!(shown.contains("drawing went wrong"), "the crashed page names the panic: {shown}");
 		assert_eq!(view.isolated(&mut ui, |_, _| unreachable!()), Err::<(), _>(true));
 		assert_eq!(view.isolated(&mut ui, |_, _| unreachable!()), Err::<(), _>(false));
-		assert_eq!(ui.text_content(view.st.borrow().regions[0]), shown, "the notice stays");
+		assert_eq!(ui.text_content(view.st.borrow().regions[0]), shown, "the crashed page stays");
+
+		view.reload.set(true);
+		let failed = view.isolated(&mut ui, |_, _| -> () { panic!("failed again on reload") });
+		assert_eq!(failed, Err(true), "a fresh draw can fail through the same boundary");
+		let shown = ui.text_content(view.st.borrow().regions[0]);
+		assert!(shown.contains("failed again on reload"), "Reload does not suppress a fresh panic");
 	}
 }

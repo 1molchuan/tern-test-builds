@@ -1,0 +1,13 @@
+# A terminal-only pane uses the same isolated crashed page as a surface view.
+size 1440 900
+ready
+crash-pane
+wait 100
+shot crash-pane
+click .sf-dino
+wait 200
+shot crash-pane-running
+wait 6000
+shot crash-pane-game-over
+size 1280 800
+shot crash-pane-game-over-small

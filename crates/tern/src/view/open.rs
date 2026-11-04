@@ -76,6 +76,13 @@ pub fn poll(app: &mut Tern) {
 /// is a preview. A plugin route may open a plugin block instead.
 fn open(app: &mut Tern, request: &Request, host: HostId) -> Result<Vec<u64>, String> {
 	let _span = tracing::debug_span!("open_request", count = request.files.len()).entered();
+	if let Some(why) = &request.crash {
+		let pane = request
+			.pane
+			.ok_or_else(|| String::from("crash-pane needs a pane"))?;
+		super::stage::crash_pane(app, pane, why)?;
+		return Ok(vec![pane]);
+	}
 	// `tern db`: a database with its command-line startup.
 	if let Some(db) = &request.database {
 		if let Some(beside) = request.pane.filter(|&p| app.session.pane(p).is_some()) {

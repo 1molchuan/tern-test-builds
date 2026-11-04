@@ -168,6 +168,9 @@ pub struct Request {
 	/// A database `tern db` opens (`files` is empty then).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub database: Option<Database>,
+	/// A developer crash of `pane`'s surface view (`files` is empty then).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub crash:    Option<String>,
 }
 
 /// A database `tern db` opens, with what to do once it opened.
@@ -510,15 +513,62 @@ pub fn open(
 	let set = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty());
 	if let Some(socket) = set(WINDOW_SOCKET_ENV) {
 		let pane = set(WINDOW_PANE_ENV).and_then(|p| p.to_str()?.parse().ok());
-		let request = Request { files: files.to_vec(), place, pane, wait, database: None };
+		let request =
+			Request { files: files.to_vec(), place, pane, wait, database: None, crash: None };
 		return in_window(Path::new(&socket), &request);
 	}
 	let (script, near) = daemon(window)?;
-	let request = Request { files: files.to_vec(), place, pane: near, wait, database: None };
+	let request =
+		Request { files: files.to_vec(), place, pane: near, wait, database: None, crash: None };
 	if let Some(opened) = relayed(&script, &request)? {
 		return Ok(opened);
 	}
 	in_daemon(script, near, files, place, wait)
+}
+
+/// Crashes the surface view of the pane this process runs in. Uses the
+/// same window socket or daemon relay as [`open`], including remote hosts;
+/// never starts a daemon or chooses another pane when no pane is named.
+///
+/// # Errors
+/// Outside a Tern pane, with no window taking requests, or if the pane
+/// cannot mount a surface view.
+pub fn crash_pane() -> io::Result<()> {
+	let _span = tracing::debug_span!("crash_pane").entered();
+	let set = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty());
+	let window = set(WINDOW_SOCKET_ENV);
+	let (script, pane) = if window.is_some() {
+		(None, set(WINDOW_PANE_ENV).and_then(|p| p.to_str()?.parse().ok()))
+	} else {
+		let socket = script::socket().ok_or_else(|| {
+			io::Error::new(io::ErrorKind::NotFound, "no directory for the daemon's socket")
+		})?;
+		let pane = script::pane_here(&socket);
+		if pane.is_none() {
+			return Err(io::Error::other("crash-pane must run inside a Tern pane"));
+		}
+		(Some(Script::connect_here_in(&socket)?), pane)
+	};
+	let pane = pane.ok_or_else(|| io::Error::other("crash-pane must run inside a Tern pane"))?;
+	let request = Request {
+		files:    Vec::new(),
+		place:    Place::Default,
+		pane:     Some(pane),
+		wait:     false,
+		database: None,
+		crash:    Some(String::from("Developer-triggered pane crash")),
+	};
+	let opened = if let Some(socket) = window {
+		in_window(Path::new(&socket), &request)?
+	} else {
+		let script = script.ok_or_else(|| io::Error::other("no pane daemon connection"))?;
+		relayed(&script, &request)?
+			.ok_or_else(|| io::Error::other("no window takes pane crash requests"))?
+	};
+	if opened.blocks.len() != 1 {
+		return Err(io::Error::other("the window did not crash the invoking pane"));
+	}
+	Ok(())
 }
 
 /// Asks a window the daemon relays opens to (`Request::Open`), so its
@@ -559,8 +609,14 @@ pub fn open_database(db: &Database, place: Place, window: Option<&str>) -> io::R
 	let set = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty());
 	if let Some(socket) = set(WINDOW_SOCKET_ENV) {
 		let pane = set(WINDOW_PANE_ENV).and_then(|p| p.to_str()?.parse().ok());
-		let request =
-			Request { files: Vec::new(), place, pane, wait: false, database: Some(db.clone()) };
+		let request = Request {
+			files: Vec::new(),
+			place,
+			pane,
+			wait: false,
+			database: Some(db.clone()),
+			crash: None,
+		};
 		return in_window(Path::new(&socket), &request);
 	}
 	let (mut script, near) = daemon(window)?;

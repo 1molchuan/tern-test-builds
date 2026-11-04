@@ -217,6 +217,12 @@ pub enum World {
 	/// the record in memory.
 	#[op("gpu-hang {adapter...}")]
 	GpuHang(String),
+	/// Crashes a pane's surface view through its panic boundary, mounting
+	/// a full-pane view if needed; defaults to the focused pane.
+	/// From a pane's shell, `tern debug crash-pane` targets that invoking
+	/// pane. The crashed page offers Reload and a dino runner.
+	#[op("crash-pane [{pane}]")]
+	CrashPane(Option<u64>),
 	/// Themes, scrolling and copying ([`super::qol`]).
 	#[op(flatten)]
 	Qol(super::qol::Qol),
@@ -615,6 +621,14 @@ impl scenario::World for World {
 			},
 			Self::Melt(progress) => {
 				return Ok(super::melt::run(app, progress.unwrap_or(super::melt::Progress::END)));
+			},
+			Self::CrashPane(pane) => {
+				let pane = pane.or_else(|| s.focus_id()).ok_or_else(|| {
+					CommandError::Failed(String::from("crash-pane: no pane has focus"))
+				})?;
+				super::stage::crash_pane(app, pane, "Developer-triggered pane crash")
+					.map_err(CommandError::Failed)?;
+				return Ok(Settle::After(SETTLED_MS));
 			},
 			Self::GpuHang(adapter) => {
 				let mut info = super::prefs::gpu(app).cloned().ok_or_else(|| {

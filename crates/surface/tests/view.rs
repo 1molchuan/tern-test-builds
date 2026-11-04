@@ -30,6 +30,40 @@ fn stylesheets_parse() {
 }
 
 #[test]
+fn reload_remounts_a_crashed_view_and_redraws_the_current_surface() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "before", "k": "text", "p": {"text": "original content"}})]);
+	let original = pane.el("before").expect("surface drawn");
+	pane.view.crash(&mut pane.app.ui, "test drawing failure");
+	assert!(pane.app.ui.parent(original).is_none(), "failed DOM is discarded");
+	assert_eq!(all(&pane, ".sf-crash").len(), 1);
+	assert!(pane.view.tick(&mut pane.app.ui, 0.0).is_none(), "the game starts idle");
+
+	// The program may update while its view is failed. Reload draws the
+	// current document, not a saved copy of the content before the failure.
+	pane.frame(json!([["set", "before", {"text": "updated while crashed"}]]));
+	pane.sync();
+	assert!(pane.el("before").is_none(), "the fault persists until Reload");
+	let reload = all(&pane, ".sf-crash-reload")[0];
+	pane.click(reload);
+	assert!(pane.sync(), "Reload clears the fault and invalidates the old draw");
+	assert!(all(&pane, ".sf-crash").is_empty());
+	let redrawn = pane.el("before").expect("surface redrawn");
+	assert_ne!(original, redrawn, "Reload mounts fresh nodes");
+	assert_eq!(pane.app.ui.text_content(redrawn), "updated while crashed");
+
+	pane.view.crash(&mut pane.app.ui, "another failure");
+	assert_eq!(all(&pane, ".sf-crash").len(), 1, "a fresh view can fail again");
+	assert!(
+		pane
+			.app
+			.ui
+			.text_content(all(&pane, ".sf-crash")[0])
+			.contains("another failure")
+	);
+}
+
+#[test]
 fn a_text_change_patches_its_node_and_leaves_siblings_alone() {
 	let mut pane = Pane::new();
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [

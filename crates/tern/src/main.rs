@@ -51,6 +51,8 @@
 //!   program running on (`stencil_tern::daemon::cli`).
 //! - `tern __complete WORD…` answers the integrated shells' completion of
 //!   `tern`'s own command line (`stencil_tern::completion`).
+//! - `tern debug crash-pane` (hidden) crashes the invoking pane's surface view
+//!   through its normal panic boundary (`stencil_tern::daemon::open`).
 //! - `tern crash-report send` (hidden: a crash starts it, detached) sends the
 //!   pending crash reports and exits (`stencil_tern::crash`).
 //! - `tern open [--split right|down|--tab|--preview] [--wait]

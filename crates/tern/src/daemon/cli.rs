@@ -220,6 +220,14 @@ With no Tern running it does nothing.",
 /// then where every command is listed. An unknown `name` gets the commands'
 /// names instead of a syntax.
 fn usage(name: &str) -> String {
+	if name == "debug" {
+		return String::from(
+			"tern debug crash-pane\n\nCrashes this pane's surface view through its normal panic \
+			 boundary. Panes without a screen surface mount a full-pane view first. Reload restores \
+			 the view; the crashed page also offers a dino runner.\n\nDeveloper scenario: crash-pane \
+			 [PANE] (focused pane by default).",
+		);
+	}
 	let lines: Vec<&str> = SYNTAX
 		.iter()
 		.filter(|(n, _)| *n == name)
@@ -276,7 +284,7 @@ const LAUNCH: [&str; 3] = ["--cwd", "--keep-open", "--end-on-success"];
 
 /// Whether `tern <name>` is one of these commands.
 pub fn handles(name: &str) -> bool {
-	COMMANDS.contains(&name)
+	name == "debug" || COMMANDS.contains(&name)
 }
 
 /// Runs `tern <command> …` (the process's arguments).
@@ -479,6 +487,13 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 	let json = args.has("--json");
 	let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
 	match (name, words.as_slice()) {
+		("debug", ["crash-pane"]) => {
+			if !args.flags.is_empty() || !args.command.is_empty() {
+				return Err(Fail::Usage(String::from("crash-pane takes no flags or arguments")));
+			}
+			open::crash_pane()?;
+			Ok(ExitCode::SUCCESS)
+		},
 		("ls", []) => {
 			args.allow(&[])?;
 			let tree = args.script()?.tree();

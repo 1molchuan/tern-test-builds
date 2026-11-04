@@ -283,6 +283,8 @@ struct PaneView {
 	body:     BodyView,
 	/// Views of its program's surfaces.
 	surfaces: super::surface::Views,
+	/// A developer crash cover when no live screen surface fills the pane.
+	crash:    Option<Crash>,
 	/// Bells already flashed.
 	bells:    u32,
 	/// Ends the ripple (and bell flash) under way.
@@ -301,6 +303,12 @@ struct PaneView {
 	prog:     Option<(ProgressState, u8)>,
 	/// What it draws over its grid for a tmux client in it.
 	tmux:     super::tmux::Layer,
+}
+
+/// A full-pane surface view, retired when Reload recovers it.
+struct Crash {
+	root: NodeId,
+	view: stencil_surface::View,
 }
 
 /// The view of a pane's body, by its [`Body`](crate::session::Body).
@@ -1369,6 +1377,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		inner: r.body,
 		body,
 		surfaces: super::surface::Views::default(),
+		crash: None,
 		bells: 0,
 		ripple: None,
 		turns: app.session.pane(id).map_or_default(|p| p.turns),
@@ -1379,6 +1388,49 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		prog: None,
 		tmux: super::tmux::Layer::default(),
 	});
+}
+
+/// Developer crash injection for CLI requests and scenarios. A live
+/// screen surface uses its actual view; other bodies get a full-pane view
+/// instead of crashing an old inline surface somewhere in scrollback.
+pub fn crash_pane(app: &mut Tern, pane: u64, why: &str) -> Result<(), String> {
+	let _span = tracing::debug_span!("pane_crash", pane).entered();
+	if app.session.pane(pane).is_none() {
+		return Err(format!("crash-pane: pane {pane} does not exist"));
+	}
+	app.session.focus(pane);
+	app.render();
+	let Tern { ui, stage, session, .. } = app;
+	let mounted = stage
+		.panes
+		.iter_mut()
+		.find(|v| v.id == pane)
+		.ok_or_else(|| format!("crash-pane: pane {pane} is not mounted"))?;
+	if let Some(term) = session.pane(pane).and_then(|p| p.term.as_ref())
+		&& term
+			.screen()
+			.surfaces()
+			.live()
+			.is_some_and(|surface| surface.mode() == stencil_term::SurfaceMode::Screen)
+		&& let Some(view) = mounted.surfaces.live_mut(term)
+	{
+		view.crash(ui, why);
+		return Ok(());
+	}
+	let cover = mounted.crash.get_or_insert_with(|| {
+		let root = ui!(ui, mounted.inner =>
+			<div class="tn-crash-cover"/>
+		)
+		.root;
+		let view = stencil_surface::View::mount(ui, stencil_surface::Hosts {
+			main:  root,
+			dock:  root,
+			layer: root,
+		});
+		Crash { root, view }
+	});
+	cover.view.crash(ui, why);
+	Ok(())
 }
 
 /// Mounts git block `id`'s view into its pane `body`.
@@ -3085,7 +3137,22 @@ pub fn tick(app: &mut Tern) -> bool {
 	let Tern { ui, session, stage, .. } = app;
 	let mut frames = false;
 	for view in &mut stage.panes {
-		let Some(grid) = view.body.grid_mut().filter(|_| visible.contains(&view.id)) else {
+		if !visible.contains(&view.id) {
+			continue;
+		}
+		if let Some(cover) = &mut view.crash {
+			let now = ui.now;
+			if let Some(due) = cover.view.tick(ui, now) {
+				ui.wake_at(due);
+			}
+			if !cover.view.crashed()
+				&& let Some(cover) = view.crash.take()
+			{
+				drop(cover.view.unmount(ui));
+				ui.remove(cover.root);
+			}
+		}
+		let Some(grid) = view.body.grid_mut() else {
 			continue;
 		};
 		// Remote panes echo predictively while their link is slow, never a
