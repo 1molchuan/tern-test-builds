@@ -87,7 +87,7 @@ pub use self::{
 		PromptBar, PromptShape, PromptStyle, RowBar,
 		model::{Layout, PromptConfig, ShellState, Values},
 	},
-	pty::{Inbox, Link, SYNC_TIMEOUT, Tee, Terminal},
+	pty::{Inbox, Link, SYNC_TIMEOUT, SurfaceClock, Tee, Terminal},
 	screen::{
 		Capture, CaptureFormat, CellUrl, CommandOutput, Corrupt, CursorShape, ExtraCursor,
 		HistoryParts, MAX_MARK_GROUP, Marker, MarkerClick, Run, Screen, SelectionMode, Shown,

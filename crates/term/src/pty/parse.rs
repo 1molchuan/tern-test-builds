@@ -7,6 +7,12 @@
 //! ends its turn ([`Terminal::release`]). A terminal parsing on its owner's
 //! thread is never let go: nothing else wants it.
 //!
+//! The owner samples its surface timebase with
+//! [`Terminal::set_surface_clock`]. Background parsing advances real-time
+//! samples before receiving output, so an age sent after silence is anchored
+//! at receipt rather than at the owner's last poll. Foreground parsing and
+//! virtual clocks keep the host's explicit time, including headless replay.
+//!
 //! A remote terminal may parse in the background instead
 //! ([`Terminal::parse_in_background`]): output pushed to its [`Inbox`]
 //! starts a [`Job`] on the user pool, which parses between the owner's
@@ -30,7 +36,7 @@ use parking_lot::{ArcMutexGuard, Mutex, RawMutex};
 use stencil_thread::{Qos, Wake};
 use web_time::Instant;
 
-use super::{Inbox, Tee};
+use super::{Inbox, SurfaceClock, Tee};
 use crate::{RelayedBlob, Screen};
 
 /// How long one [`Terminal::pump`](super::Terminal::pump) of a remote
@@ -59,6 +65,11 @@ const JOB_SLICE: Duration = Duration::from_millis(4);
 pub(super) struct Parsed {
 	/// The screen model.
 	pub(super) screen: Screen,
+	/// The host's latest surface-clock sample and when it was taken. The
+	/// background parser advances it before stamping incoming node ages;
+	/// an idle owner's last poll is not the time new output arrived.
+	#[cfg(not(target_arch = "wasm32"))]
+	surface_clock:     Option<(u64, Instant)>,
 	/// Output taken from the inbox; `backlog[cursor..]` is still to parse
 	/// (past a pump's budget, or a job that let go of the screen).
 	backlog:           Vec<u8>,
@@ -155,7 +166,14 @@ impl Lease {
 	/// The state of a terminal showing `screen`, parsed on its owner's
 	/// thread.
 	pub(super) fn new(screen: Screen) -> Self {
-		let parsed = Parsed { screen, backlog: Vec::new(), cursor: 0, blobs: VecDeque::new() };
+		let parsed = Parsed {
+			screen,
+			#[cfg(not(target_arch = "wasm32"))]
+			surface_clock: None,
+			backlog: Vec::new(),
+			cursor: 0,
+			blobs: VecDeque::new(),
+		};
 		Self {
 			state: Arc::new(Mutex::new(parsed)),
 			held: OnceCell::new(),
@@ -172,6 +190,27 @@ impl Lease {
 	/// [`Lease::screen`], to change.
 	pub(super) fn screen_mut(&mut self) -> &mut Screen {
 		&mut self.get_mut().screen
+	}
+
+	/// Applies the host's clock sample, retaining its original timebase for
+	/// output parsed between owner turns.
+	pub(super) fn set_surface_clock(&mut self, clock: SurfaceClock) {
+		let state = self.get_mut();
+		let now = match clock {
+			SurfaceClock::Realtime { ms, at } => {
+				let elapsed = u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX);
+				ms.saturating_add(elapsed)
+			},
+			SurfaceClock::Fixed(ms) => ms,
+		};
+		state.screen.set_surface_clock(now);
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			state.surface_clock = match clock {
+				SurfaceClock::Realtime { ms, at } => Some((ms, at)),
+				SurfaceClock::Fixed(_) => None,
+			};
+		}
 	}
 
 	/// The state, locked for the rest of the owner's turn.
@@ -365,6 +404,12 @@ impl Job {
 				continue;
 			};
 			state.take(&self.inbox);
+			if let Some((clock, at)) = state.surface_clock {
+				let elapsed = u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX);
+				state
+					.screen
+					.set_surface_clock(clock.saturating_add(elapsed));
+			}
 			let deadline = Instant::now() + JOB_SLICE;
 			let stop = || self.waits.load(Ordering::Relaxed) || Instant::now() >= deadline;
 			let parsed = state.parse(JOB_CHUNK, stop, None);
@@ -475,8 +520,8 @@ mod tests {
 
 	use super::IDLE;
 	use crate::{
-		Event, Screen,
-		pty::{Inbox, Silent, Terminal},
+		Config, Event, Screen,
+		pty::{Inbox, Silent, SurfaceClock, Terminal},
 	};
 
 	/// `count` numbered lines, as a program printing them sends them.
@@ -547,6 +592,138 @@ mod tests {
 		}
 		term.pump();
 		assert_eq!(term.screen().scrollback_text(), whole.scrollback_text());
+	}
+
+	/// A fresh timer received after silence starts at its sent age, not at
+	/// that age plus all the time since the owner's previous poll. The same
+	/// clock stamps count-ups, countdowns and nested agent ages.
+	#[test]
+	fn background_surface_ages_do_not_inherit_idle_time() {
+		let screen = Screen::with_config(40, 10, Config { surfaces: true, ..Config::default() });
+		let inbox = Inbox::new();
+		let mut term = Terminal::remote(screen, Box::new(Silent), &inbox);
+		let started = Instant::now();
+		term.set_surface_clock(SurfaceClock::Realtime { ms: 1000, at: started });
+		term.parse_in_background(Wake::Noop);
+		let job = term
+			.state
+			.job
+			.clone()
+			.expect("the terminal parses in the background");
+		std::thread::sleep(Duration::from_millis(100));
+		let sent = Instant::now();
+		inbox.push(
+			concat!(
+				"\x1b_tsp;o;{\"id\":\"s1\"}\x1b\\",
+				"\x1b_tsp;f;{\"sf\":\"s1\",\"s\":1,\"ops\":[",
+				"[\"add\",\"main\",\"s1\",null,{\"id\":\"main\",\"k\":\"col\",\"c\":[",
+				"{\"id\":\"up\",\"k\":\"elapsed\",\"p\":{\"age\":2500}},",
+				"{\"id\":\"down\",\"k\":\"elapsed\",\"p\":{\"age\":-5000}},",
+				"{\"id\":\"agent\",\"k\":\"agent\",\"p\":{\"name\":\"worker\",",
+				"\"status\":\"running\",\"stats\":{\"age\":1200}}}",
+				"]}]]}\x1b\\"
+			)
+			.as_bytes(),
+		);
+		let deadline = Instant::now() + Duration::from_secs(30);
+		while job.phase.load(Ordering::Acquire) != IDLE || inbox.pending() {
+			assert!(Instant::now() < deadline, "the job never finished");
+			std::thread::sleep(Duration::from_millis(1));
+		}
+		// The window's next poll samples its own clock before drawing.
+		let at = Instant::now();
+		let ms = 1000 + u64::try_from(at.duration_since(started).as_millis()).expect("short test");
+		term.set_surface_clock(SurfaceClock::Realtime { ms, at });
+		assert!(term.pump());
+		let clock = term.screen().surfaces().clock();
+		let surface = term.screen().surfaces().live().expect("surface opened");
+		let doc = surface.doc();
+		let transit = i64::try_from(sent.elapsed().as_millis()).expect("short test") + 1;
+		for (id, age) in [("up", 2500), ("down", -5000)] {
+			let shown = doc.get(id).expect("timer").age_at(clock).expect("age");
+			assert!((age..=age + transit).contains(&shown), "{id}: {shown} after {transit} ms");
+		}
+		let shown = doc
+			.get("agent")
+			.expect("agent")
+			.nested_age_at("stats", clock)
+			.expect("nested age");
+		assert!((1200..=1200 + transit).contains(&shown), "{shown} after {transit} ms");
+	}
+
+	/// A clock sampled before another pane's slow work retains that original
+	/// measurement instant when it finally reaches this terminal. The delay
+	/// is simulated by the sample itself, not a sleep or scheduler timing.
+	#[test]
+	fn delayed_surface_clock_sample_keeps_its_measurement_instant() {
+		let inbox = Inbox::new();
+		let mut term = Terminal::remote(Screen::new(40, 10), Box::new(Silent), &inbox);
+		let at = Instant::now() - Duration::from_millis(500);
+		let sample = SurfaceClock::Realtime { ms: 1000, at };
+		term.set_surface_clock(sample);
+		let applied = term.screen().surfaces().clock();
+		assert!(applied >= 1500, "delayed sample applied as {applied}");
+		term.parse_in_background(Wake::Noop);
+		let job = term.state.job.clone().expect("background parser");
+		inbox.push(b"output after the delayed clock sample");
+		let deadline = Instant::now() + Duration::from_secs(30);
+		while job.phase.load(Ordering::Acquire) != IDLE || inbox.pending() {
+			assert!(Instant::now() < deadline, "the job never finished");
+			std::thread::sleep(Duration::from_millis(1));
+		}
+		assert!(term.pump());
+		assert!(term.screen().surfaces().clock() >= applied, "the worker keeps the same origin");
+		// Reusing the sample for a later pane cannot reset its age either.
+		term.set_surface_clock(sample);
+		assert!(term.screen().surfaces().clock() >= applied);
+	}
+
+	/// Foreground parsing and a background replay on a virtual clock advance
+	/// only when the host says so, not by time spent executing the replay.
+	#[test]
+	fn explicit_surface_clocks_stay_on_host_time() {
+		for background in [false, true] {
+			let clock = |ms| {
+				if background {
+					SurfaceClock::Fixed(ms)
+				} else {
+					SurfaceClock::Realtime { ms, at: Instant::now() }
+				}
+			};
+			let inbox = Inbox::new();
+			let mut term = Terminal::remote(Screen::new(40, 10), Box::new(Silent), &inbox);
+			term.set_surface_clock(clock(1000));
+			let first = term.screen().surfaces().clock();
+			if background {
+				assert_eq!(first, 1000);
+				term.parse_in_background(Wake::Noop);
+			}
+			let job = term.state.job.clone();
+			let wait = || {
+				if let Some(job) = &job {
+					let deadline = Instant::now() + Duration::from_secs(30);
+					while job.phase.load(Ordering::Acquire) != IDLE || inbox.pending() {
+						assert!(Instant::now() < deadline, "the job never finished");
+						std::thread::sleep(Duration::from_millis(1));
+					}
+				}
+			};
+			std::thread::sleep(Duration::from_millis(20));
+			inbox.push(b"replayed output");
+			wait();
+			assert!(term.pump());
+			assert_eq!(term.screen().surfaces().clock(), first);
+			term.set_surface_clock(clock(4000));
+			let second = term.screen().surfaces().clock();
+			if background {
+				assert_eq!(second, 4000);
+			}
+			term.release();
+			inbox.push(b" later");
+			wait();
+			assert!(term.pump());
+			assert_eq!(term.screen().surfaces().clock(), second);
+		}
 	}
 
 	/// What the job parsed stays owed to the owner after the job goes idle,

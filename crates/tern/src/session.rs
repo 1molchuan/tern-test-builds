@@ -49,7 +49,7 @@ use serde::{Deserialize, Serialize};
 use stencil_kit::{ToastLevel, browser::Page};
 use stencil_surface::Chat;
 use stencil_term::{
-	ClipboardTarget, Event, PermissionAnswer, ProgressState, Terminal,
+	ClipboardTarget, Event, PermissionAnswer, ProgressState, SurfaceClock, Terminal,
 	status::{Record, State},
 };
 #[cfg(not(target_arch = "wasm32"))]
@@ -3553,12 +3553,13 @@ impl Session {
 		docked
 	}
 
-	/// Milliseconds on the surface clock (TSP chunk timeouts, `elapsed`
-	/// ages): since the window started, 0 in ephemeral sessions.
-	pub fn surface_clock(&self) -> u64 {
+	/// A sample of the surface clock (TSP chunk timeouts, `elapsed` ages):
+	/// since the window started with its measurement instant, fixed at 0
+	/// in ephemeral sessions.
+	pub fn surface_clock(&self) -> SurfaceClock {
 		self
 			.clock_origin
-			.map_or_default(|t| u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX))
+			.map_or(SurfaceClock::Fixed(0), SurfaceClock::realtime_since)
 	}
 
 	/// What the surface `hello` tells programs.
@@ -3954,8 +3955,9 @@ impl Session {
 	/// What wakes the window when output of a pane was parsed in the
 	/// background ([`Terminal::parse_in_background`]): every program pane's
 	/// terminal does, once the window routes wakes, so a flood of output
-	/// keeps off the window's thread. `None` for a session without routes
-	/// (tests), whose terminals parse in its polls.
+	/// keeps off the window's thread. Headless sessions keep their explicit
+	/// surface clock even when they install routes. `None` for a session
+	/// without routes, whose terminals parse in its polls.
 	#[cfg(not(target_arch = "wasm32"))]
 	fn parse_wake(&self) -> Option<Wake> {
 		self
@@ -4059,13 +4061,13 @@ impl Session {
 			if held.contains(&hosts::host_of(pane.id)) {
 				continue;
 			}
+			term.set_surface_clock(clock);
 			#[cfg(not(target_arch = "wasm32"))]
 			if let Some(wake) = &parsed {
 				term.parse_in_background(wake.clone());
 			}
 			term.set_visible(visible.contains(&pane.id));
 			let screen = term.screen_mut();
-			screen.set_surface_clock(clock);
 			screen.set_clipboard_policy(clipboard_policy);
 			screen.set_allow_hyperlinks(hyperlinks);
 			let listened = term.screen().surfaces().listening();

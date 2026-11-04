@@ -68,7 +68,7 @@ use stencil_lens::Registry;
 use stencil_screen::{Failure, FailureKind, proto as screen};
 use stencil_term::{
 	CellSize, Inbox, MouseEvent, PromptConfig, PromptStyle, RelayedBlob, RelayedImage,
-	ShellIntegration, ShellState, SpawnOptions, SurfaceEnv, Tee, Terminal, Theme,
+	ShellIntegration, ShellState, SpawnOptions, SurfaceClock, SurfaceEnv, Tee, Terminal, Theme,
 };
 
 use super::{
@@ -2268,9 +2268,10 @@ impl Daemon {
 		}
 	}
 
-	/// The surface clock now (ms since [`Self::started`]).
-	fn clock(&self) -> u64 {
-		u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
+	/// The surface clock sample (ms since [`Self::started`], with the
+	/// instant used to measure them).
+	fn clock(&self) -> SurfaceClock {
+		SurfaceClock::realtime_since(self.started)
 	}
 
 	/// Parses what pane `id`'s program wrote (queued in its terminal), tees
@@ -2298,7 +2299,7 @@ impl Daemon {
 		// The form windows pulling their screens get, attached or not: one
 		// resuming takes what it missed from it ([`Pane::sent`]).
 		tee.imageless.get_or_insert_default();
-		pane.term.screen_mut().set_surface_clock(clock);
+		pane.term.set_surface_clock(clock);
 		pane.term.pump_tee(&mut tee);
 		let blobs = pane.term.screen_mut().take_relayed_blobs();
 		let images = pane.term.screen_mut().take_relayed_images();
@@ -4042,7 +4043,7 @@ impl Daemon {
 				.values_mut()
 				.filter(|p| p.window == client.window)
 			{
-				p.term.screen_mut().set_surface_clock(clock);
+				p.term.set_surface_clock(clock);
 			}
 		}
 		let shown: Vec<(u64, &Pane)> = self
@@ -4248,7 +4249,7 @@ impl Daemon {
 		};
 		// Replays are the protobuf frames windows got.
 		let have = have.filter(|&have| !client.json && epoch == current && have <= p.seq);
-		p.term.screen_mut().set_surface_clock(clock);
+		p.term.set_surface_clock(clock);
 		let numbering = p.term.screen().history_generation();
 		p.sent.numbered(p.seq, numbering);
 		let mut saved = None;

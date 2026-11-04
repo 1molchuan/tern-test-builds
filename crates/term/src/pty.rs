@@ -403,6 +403,34 @@ struct Spawn<'a> {
 	rows:    u16,
 }
 
+/// A host's surface-clock sample, in monotonic milliseconds.
+///
+/// [`Terminal::set_surface_clock`] uses its timebase when output is parsed
+/// between the host's turns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SurfaceClock {
+	/// Advances with monotonic elapsed time from the original sample, even
+	/// when applying it waits behind another pane or the parser's lock.
+	Realtime {
+		/// Host-clock milliseconds measured at `at`.
+		ms: u64,
+		/// The instant used to measure `ms`, not when a terminal receives it.
+		at: Instant,
+	},
+	/// Advances only when the host sets it, including during headless replay.
+	Fixed(u64),
+}
+
+impl SurfaceClock {
+	/// Samples milliseconds since `origin` together with the exact instant
+	/// used to measure them, preserving the timebase through delayed use.
+	pub fn realtime_since(origin: Instant) -> Self {
+		let at = Instant::now();
+		let ms = u64::try_from(at.saturating_duration_since(origin).as_millis()).unwrap_or(u64::MAX);
+		Self::Realtime { ms, at }
+	}
+}
+
 /// A program on a pseudoterminal, parsed into a [`Screen`].
 ///
 /// Output is read on a background thread into a queue; the UI calls
@@ -1273,6 +1301,17 @@ impl Terminal {
 	/// The screen model, for selection changes.
 	pub fn screen_mut(&mut self) -> &mut Screen {
 		self.state.screen_mut()
+	}
+
+	/// Sets the host's surface clock, as [`Screen::set_surface_clock`].
+	/// Background parsing advances [`SurfaceClock::Realtime`] while the
+	/// owner is idle, so newly received timers do not inherit that idle
+	/// interval. [`SurfaceClock::Fixed`] ages only when the host advances
+	/// time. Call before pumping or first enabling
+	/// [`Self::parse_in_background`]. Without background parsing the clock
+	/// always stays explicit.
+	pub fn set_surface_clock(&mut self, clock: SurfaceClock) {
+		self.state.set_surface_clock(clock);
 	}
 
 	/// Scrolls the viewport `delta` lines back into history (negative:

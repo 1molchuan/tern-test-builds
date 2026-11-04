@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::{
 	CaptureFormat, Config, Event, Inbox, Invocation, Kind, Lens, Lenses, OutputLine, Screen,
-	Surface, SurfaceEnv, SurfaceId, SurfaceMode, Terminal, output_lines,
+	Surface, SurfaceClock, SurfaceEnv, SurfaceId, SurfaceMode, Terminal, output_lines,
 };
 
 /// Reads `ls` (a text node per output line) and `cat` (never a view);
@@ -292,12 +292,12 @@ fn a_prompt_waiting_for_input_shows_once_the_tick_allows() {
 	assert_eq!(native(term.screen()), ["==> Upgrading"], "the live tail shows");
 	assert_eq!(term.sync_deadline(), None, "nothing held back");
 	// The prompt comes within the tick, with no newline, and output stops.
-	term.screen_mut().set_surface_clock(1100);
+	term.set_surface_clock(SurfaceClock::Fixed(1100));
 	inbox.push(b"Proceed? [y/N] ");
 	term.pump();
 	assert_eq!(native(term.screen()), ["==> Upgrading"]);
 	assert!(term.sync_deadline().is_some(), "the host wakes for it");
-	term.screen_mut().set_surface_clock(1350);
+	term.set_surface_clock(SurfaceClock::Fixed(1350));
 	assert!(term.pump(), "the block changed with no output");
 	assert_eq!(native(term.screen()), ["==> Upgrading", "Proceed? [y/N]"]);
 	assert_eq!(term.sync_deadline(), None);

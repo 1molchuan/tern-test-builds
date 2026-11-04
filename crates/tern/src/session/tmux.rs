@@ -12,7 +12,7 @@
 //! pointer input in an overlay goes to its mirror, whose link writes to the
 //! tmux pane.
 
-use stencil_term::{Config, Terminal};
+use stencil_term::{Config, SurfaceClock, Terminal};
 
 use super::{Pane, Session, hosts};
 use crate::daemon::{
@@ -214,7 +214,7 @@ impl Session {
 		&mut self,
 		visible: &[u64],
 		held: &[hosts::HostId],
-		clock: u64,
+		clock: SurfaceClock,
 	) -> bool {
 		let policy = self.settings.clipboard_policy();
 		let hyperlinks = self.settings.hyperlinks != crate::settings::Permission::Deny;
@@ -233,6 +233,7 @@ impl Session {
 				let Some(term) = mirror.term.as_mut() else {
 					continue;
 				};
+				term.set_surface_clock(clock);
 				#[cfg(not(target_arch = "wasm32"))]
 				if let Some(wake) = &parsed {
 					term.parse_in_background(wake.clone());
@@ -240,7 +241,6 @@ impl Session {
 				let overlaid = shown && tmux.view.overlays.iter().any(|o| o.pane == mirror.id);
 				term.set_visible(overlaid);
 				let screen = term.screen_mut();
-				screen.set_surface_clock(clock);
 				screen.set_clipboard_policy(policy);
 				screen.set_allow_hyperlinks(hyperlinks);
 				screens |= term.pump();

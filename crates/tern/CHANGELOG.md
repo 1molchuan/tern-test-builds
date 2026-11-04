@@ -19,6 +19,10 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+#### omp & agent chats
+
+- Elapsed timers no longer jump forward and backward when output resumes
+
 #### iOS & Android
 
 - Typing on Android no longer crashes Tern
