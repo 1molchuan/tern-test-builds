@@ -618,19 +618,28 @@ impl Looper {
 				ime::Edit::Text(text) => {
 					if self.state.ime.composing.replace(false) {
 						self.dispatch(Event::Preedit { text: String::new(), cursor: None });
-					} else if text == "\n" {
-						// The software keyboard's Return in a multi-line field
-						// commits a newline: it is Enter, as on iOS.
-						self.tap(Keycode::Enter);
-						continue;
+					}
+					// The software keyboard's Return in a multi-line field
+					// commits a line break, alone or with the word it corrects
+					// (Gboard's `call\n`): that text, then Enter, as on iOS.
+					// Several lines are the keyboard's paste.
+					let enter = text
+						.strip_suffix('\n')
+						.is_some_and(|line| !line.contains(['\n', '\r']));
+					let mut text = text;
+					if enter {
+						text.pop();
 					}
 					if !text.is_empty() {
 						self.dispatch(Event::Text(text));
-					} else if self.state.ime.selected() {
+					} else if !enter && self.state.ime.selected() {
 						// Nothing replaces the field's selection: Backspace
 						// deletes it in fields and in apps that keep the text
 						// (a terminal's composer) alike.
 						self.tap(Keycode::Del);
+					}
+					if enter {
+						self.tap(Keycode::Enter);
 					}
 				},
 				ime::Edit::Select { anchor, focus } => {

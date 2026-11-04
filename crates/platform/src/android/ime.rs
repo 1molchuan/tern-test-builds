@@ -36,9 +36,9 @@ const MENU: i64 = -1;
 
 /// One editing operation, in the keyboard's order.
 pub(super) enum Edit {
-	/// Committed text, not synthetic key presses; a lone newline outside a
-	/// composition is the keyboard's Return, delivered as Enter. Empty text
-	/// over a field's selection deletes it.
+	/// Committed text, not synthetic key presses; one line ending in a line
+	/// break is that line, then the keyboard's Return, delivered as Enter.
+	/// Empty text over a field's selection deletes it.
 	Text(String),
 	/// Composition and its UTF-8 selection.
 	Preedit { text: String, cursor: (usize, usize) },

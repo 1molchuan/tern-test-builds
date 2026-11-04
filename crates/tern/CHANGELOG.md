@@ -18,6 +18,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Typing on Android no longer crashes Tern
+- Enter on the Android keyboard sends a chat's prompt every time, instead of sometimes adding a line break when the keyboard was correcting or finishing the last word
 
 ## 0.9.11
 

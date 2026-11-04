@@ -34,6 +34,7 @@ import android.view.inputmethod.TextAttribute;
 import android.view.inputmethod.TextSnapshot;
 import android.widget.Magnifier;
 import java.text.BreakIterator;
+import java.util.ArrayList;
 
 /**
  * NativeActivity's surface and input queue, with an editor only for IME input, the
@@ -719,7 +720,8 @@ public final class StencilActivity extends NativeActivity {
         // text they committed even though the editable never shows it; their units
         // convert to characters over it, so deleting one emoji is one native
         // Backspace. It is also the text before the cursor they read, re-mark and
-        // replace (Gboard autocorrects a word typed without composing that way).
+        // replace (Gboard autocorrects a word typed without composing that way). It
+        // starts after the last line break: the program took that line on Return.
         private final StringBuilder committed = new StringBuilder();
         // Where the editable starts in the input method's offsets (UTF-16 units):
         // ORIGIN plus what this connection committed, less what it deleted.
@@ -727,6 +729,9 @@ public final class StencilActivity extends NativeActivity {
         // a whole document.
         private int base = ORIGIN;
         private boolean preeditReported;
+        // Return the input method sent while it still composed (kind, key code,
+        // meta state of each event), held until the composition ends.
+        private final ArrayList<int[]> heldReturn = new ArrayList<>();
 
         EditorConnection(EditorView view, long session) {
             super(view, session);
@@ -751,6 +756,7 @@ public final class StencilActivity extends NativeActivity {
             }
             super.cancel();
             preeditReported = false;
+            heldReturn.clear();
             clearComposing();
         }
 
@@ -769,6 +775,9 @@ public final class StencilActivity extends NativeActivity {
             send(PREEDIT, composing.toString(),
                     Selection.getSelectionStart(composing), Selection.getSelectionEnd(composing));
             preeditReported = composing.length() != 0;
+            if (!preeditReported) {
+                releaseReturn();
+            }
             updateSelection();
         }
 
@@ -780,6 +789,10 @@ public final class StencilActivity extends NativeActivity {
                 send(COMMIT, text, 0, 0);
                 base += text.length();
                 committed.append(text);
+                int line = committed.lastIndexOf("\n") + 1;
+                if (line > 0) {
+                    committed.delete(0, line);
+                }
                 int excess = committed.length() - COMMITTED_TAIL;
                 if (excess > 0) {
                     // Never keep the low half of a surrogate pair at the start.
@@ -789,7 +802,23 @@ public final class StencilActivity extends NativeActivity {
                     committed.delete(0, excess);
                 }
             }
+            releaseReturn();
             updateSelection();
+        }
+
+        /**
+         * Sends the Return held while the input method composed ({@link #sendKeyEvent})
+         * now that the composition ended, after its text.
+         */
+        private void releaseReturn() {
+            if (heldReturn.isEmpty()) {
+                return;
+            }
+            committed.setLength(0);
+            for (int[] key : heldReturn) {
+                send(key[0], "", key[1], key[2]);
+            }
+            heldReturn.clear();
         }
 
         /**
@@ -1203,6 +1232,16 @@ public final class StencilActivity extends NativeActivity {
             int kind = keyKind(event);
             if (kind < 0) {
                 return false;
+            }
+            int keyCode = event.getKeyCode();
+            if ((keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)
+                    && (!heldReturn.isEmpty() || composing.length() != 0 || preeditReported)) {
+                // Samsung Keyboard sends Return while it composes and ends the
+                // composition after: sent now, it would reach the program ahead of the
+                // word, which the terminal keeps for the input method meanwhile. The
+                // word goes first, as a text field shows it.
+                heldReturn.add(new int[] {kind, keyCode, event.getMetaState()});
+                return true;
             }
             if (kind == KEY_DOWN || kind == KEY_REPEAT) {
                 if (event.getKeyCode() == KeyEvent.KEYCODE_DEL) {
