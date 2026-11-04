@@ -2686,40 +2686,6 @@ fn native_edits_fit_the_text_the_program_will_hold() {
 	assert_eq!(host.text, "hello world");
 }
 
-/// A double click selects the whole word under it, though the caret its
-/// first click placed splits the word's text in two; dragging on extends the
-/// selection by whole words either way.
-#[test]
-fn a_double_click_selects_the_whole_word_and_drags_by_words() {
-	let mut pane = Pane::new();
-	pane.frame(json!([
-		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
-			{"id": "ed", "k": "editor", "p": {"text": "alpha beta gamma", "cursor": 8}},
-		]}],
-		["focus", "ed"],
-	]));
-	pane.sync();
-	let caret = pane.app.ui.query_all(".sf-caret").expect("selector")[0];
-	let c = pane.app.ui.rect(caret);
-	// Just left of the caret, on the `e` of `be|ta`.
-	let on_beta = (c.x - 2.0, c.y + c.h / 2.0);
-	let ed = pane.el("ed").expect("editor drawn");
-	let ed = pane.app.ui.rect(ed);
-	let (before, past) = ((ed.x + 1.0, on_beta.1), (ed.x + ed.w - 1.0, on_beta.1));
-	let double_click = |pane: &mut Pane| {
-		pane.press(on_beta, 1);
-		pane.release(on_beta);
-		pane.press(on_beta, 2);
-	};
-	double_click(&mut pane);
-	pane.release(on_beta);
-	assert_eq!(pane.selected("ed"), "beta");
-	double_click(&mut pane);
-	pane.move_to(past);
-	pane.release(past);
-	assert_eq!(pane.selected("ed"), "beta gamma");
-	double_click(&mut pane);
-	pane.move_to(before);
 /// While the host's text interaction draws the caret (`UIKit`'s), typing the
 /// program has yet to show draws at the caret: the host reads the lines of
 /// the text expected and its caret sits after the letters typed, until the
@@ -2803,6 +2769,40 @@ fn a_hosted_field_draws_the_typing_expected_at_its_caret() {
 	assert_eq!(drawn(&pane), "hello wörl|");
 }
 
+/// A double click selects the whole word under it, though the caret its
+/// first click placed splits the word's text in two; dragging on extends the
+/// selection by whole words either way.
+#[test]
+fn a_double_click_selects_the_whole_word_and_drags_by_words() {
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": "alpha beta gamma", "cursor": 8}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	let caret = pane.app.ui.query_all(".sf-caret").expect("selector")[0];
+	let c = pane.app.ui.rect(caret);
+	// Just left of the caret, on the `e` of `be|ta`.
+	let on_beta = (c.x - 2.0, c.y + c.h / 2.0);
+	let ed = pane.el("ed").expect("editor drawn");
+	let ed = pane.app.ui.rect(ed);
+	let (before, past) = ((ed.x + 1.0, on_beta.1), (ed.x + ed.w - 1.0, on_beta.1));
+	let double_click = |pane: &mut Pane| {
+		pane.press(on_beta, 1);
+		pane.release(on_beta);
+		pane.press(on_beta, 2);
+	};
+	double_click(&mut pane);
+	pane.release(on_beta);
+	assert_eq!(pane.selected("ed"), "beta");
+	double_click(&mut pane);
+	pane.move_to(past);
+	pane.release(past);
+	assert_eq!(pane.selected("ed"), "beta gamma");
+	double_click(&mut pane);
+	pane.move_to(before);
 	pane.release(before);
 	assert_eq!(pane.selected("ed"), "alpha beta");
 }
