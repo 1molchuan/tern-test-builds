@@ -287,6 +287,7 @@ android-*)
 	fi
 	export ANDROID_HOME=$sdk ANDROID_NDK_HOME=$sdk/ndk/$ndk
 	unset ANDROID_SDK_ROOT
+	bash tools/android/test-input.sh "$sdk/platforms/android-34/android.jar" >&2
 	# Without Luau's native code generator: it calls compiler-rt's
 	# __clear_cache, which rustc's link leaves out, so the library would
 	# fail to load.
