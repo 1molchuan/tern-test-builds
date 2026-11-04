@@ -22,11 +22,13 @@ use crate::{
 	system::no_system_json,
 };
 
-/// The system integration of every document that implements [`HasSystem`]
-/// (and lists [`service`](crate::service) in its `Doc::SERVICES`), as an
-/// extension the app registers
-/// (`#[app(extensions = [..., stencil_system::Integration])]`): see the
-/// [crate docs](crate). Documents without one are left alone.
+/// The system integration of documents that implement [`HasSystem`].
+///
+/// Documents must also list [`service`](crate::service) in `Doc::SERVICES`.
+/// The app registers this extension with
+/// `#[app(extensions = [..., stencil_system::Integration])]`.
+///
+/// See the [crate docs](crate). Documents without one are left alone.
 #[derive(Debug, Default)]
 pub struct Integration {
 	/// The live `dialog` answer whose reply waits for the result to reach
@@ -98,12 +100,11 @@ fn deliver(host: Option<&mut Host>, doc: &mut Lent<'_>, event: SystemEvent) -> b
 	let Some(system) = has_system(doc) else {
 		return false;
 	};
-	let event = match host {
-		Some(host) => system.system().received(host, event),
-		None => {
-			system.system().observe(&event);
-			event
-		},
+	let event = if let Some(host) = host {
+		system.system().received(host, event)
+	} else {
+		system.system().observe(&event);
+		event
 	};
 	system.system_event(&event);
 	true
@@ -130,7 +131,7 @@ impl<D: Doc> Extension<D> for Integration {
 			return Err(event);
 		};
 		// The user may have just granted a permission in System Settings.
-		if let Event::WindowFocus(true) = event {
+		if event == Event::WindowFocus(true) {
 			system.system().refresh();
 			return Err(event);
 		}

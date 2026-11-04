@@ -55,7 +55,7 @@ const YARN_VALUED: &[&str] = &["--cwd", "--modules-folder"];
 const EXTRA: [&str; 8] = ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"];
 
 /// JavaScript and TypeScript tooling.
-pub(crate) const FAMILY: Family = Family {
+pub const FAMILY: Family = Family {
 	title: "JavaScript",
 	lenses: &[
 		Builtin { id: "js.tsc", name: "Type errors", commands: "tsc, vue-tsc" },

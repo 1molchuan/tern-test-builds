@@ -65,10 +65,12 @@ pub enum Route {
 	},
 }
 
-/// A service a document implements for the app's extensions, as it lists
-/// it in [`Doc::SERVICES`](crate::Doc::SERVICES): a value of the extension
-/// crate's own type (a caster to its `Has…` trait, `stencil_system::service`)
-/// that the extension finds by type ([`Lent::service`]).
+/// A service a document implements for the app's extensions.
+///
+/// It is listed in [`Doc::SERVICES`](crate::Doc::SERVICES): a value of the
+/// extension crate's own type (a caster to its `Has…` trait,
+/// `stencil_system::service`) that the extension finds by type
+/// ([`Lent::service`]).
 pub type Service = &'static (dyn Any + Sync);
 
 /// A document as a driver lends it to an extension's hook: the app's value,
@@ -180,7 +182,9 @@ pub struct PopupEnded {
 }
 
 /// Runtime behaviour a driver runs around a document of app type `A`
-/// (implemented by `stencil-chrome`'s `Chrome`). Every hook defaults to
+/// (implemented by `stencil-chrome`'s `Chrome`).
+///
+/// Every hook defaults to
 /// doing nothing; a driver calls each hook of each extension at most once
 /// per frame and per input event.
 pub trait Extension<A: 'static>: 'static {

@@ -2,7 +2,9 @@
 
 /// Text-editing command resolved by the host's key bindings (AppKit
 /// `doCommandBySelector:`, the platform conventions elsewhere) or the Edit
-/// menu. Single-line fields treat vertical and document-wide moves as line
+/// menu.
+///
+/// Single-line fields treat vertical and document-wide moves as line
 /// start / end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EditCommand {

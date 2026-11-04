@@ -320,9 +320,8 @@ fn large_exact_pixels_leave_once_hidden_and_decode_again_for_zoom_copy_and_reado
 	let (w, h) = (1700, 1300);
 	assert!((w * h * 4) as usize > EXACT_KEEP_BYTES);
 	app.load(png(w, h), "poster.png");
-	let mut now = app.until(0.0, "the pyramid", |a| {
-		a.image().timings().pyramid.is_some() && a.image().settled()
-	});
+	let mut now = app
+		.until(0.0, "the pyramid", |a| a.image().timings().pyramid.is_some() && a.image().settled());
 	let timings = app.image().timings();
 	// Shown, they stay however long nothing happens.
 	for _ in 0..3 {

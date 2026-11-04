@@ -56,8 +56,10 @@ pub use self::{
 };
 
 /// Model fences as a [`Plugin`] (`#[app(plugins = [..])]`, after
-/// `stencil_markdown_view::Markdown`): registers the settler offscreen
-/// captures wait for streamed models with ([`stencil_ui::headless`]), and
+/// `stencil_markdown_view::Markdown`).
+///
+/// Registers the settler offscreen captures wait for streamed models with
+/// ([`stencil_ui::headless`]), and
 /// makes the app's kit markdown views draw model fences as 3D figures
 /// ([`stencil_markdown_view::register_embed`] for its app type).
 pub struct Models;

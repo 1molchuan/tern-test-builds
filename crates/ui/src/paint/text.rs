@@ -773,7 +773,7 @@ impl<'a> FieldAtoms<'a> {
 }
 
 /// [`Document::capture_glyphs`].
-pub(crate) fn capture_glyphs(doc: &mut Document, target: NodeId) -> GlyphSnapshot {
+pub fn capture_glyphs(doc: &mut Document, target: NodeId) -> GlyphSnapshot {
 	let anchor = if doc.node(target).layout.has_box {
 		target
 	} else {

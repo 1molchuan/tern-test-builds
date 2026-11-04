@@ -113,7 +113,7 @@ struct Mode {
 }
 
 /// Search tools' matches.
-pub(crate) const FAMILY: Family = Family {
+pub const FAMILY: Family = Family {
 	title: "Search",
 	lenses: &[Builtin {
 		id:       "search.grep",

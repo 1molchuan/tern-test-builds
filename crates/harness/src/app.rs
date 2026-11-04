@@ -163,6 +163,7 @@ pub struct Companion {
 
 /// What the harness needs of an app beyond its [`App`]: its world commands,
 /// help, goldens and shots, control sources and headless companions.
+///
 /// [`cli::run`](crate::cli::run) builds `shot`, `serve`, `ctl` and the
 /// window's control endpoint from it. Implemented by
 /// [`#[app]`](stencil_window::app) on the app's boot function when the app

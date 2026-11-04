@@ -1,6 +1,8 @@
 //! `perimeter-gradient(<radius>, <phase-turns>, <color-stop>, …)`: color
 //! stops measured clockwise around the image tile's rounded rectangle, as an
-//! `<image>`. Stop positions are lengths along the perimeter or percentages
+//! `<image>`.
+//!
+//! Stop positions are lengths along the perimeter or percentages
 //! of it; the phase rotates the stops in turns.
 
 use std::{

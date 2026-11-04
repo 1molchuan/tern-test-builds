@@ -364,8 +364,9 @@ pub fn show_level(app: &mut Tern, level: f32) {
 	}
 }
 
-/// Keeps every following transcript at its end once the frame is laid out:
-/// every frame, as its scroll range follows the heights of whatever the log
+/// Keeps every following transcript at its end once the frame is laid out.
+///
+/// Every frame, as its scroll range follows the heights of whatever the log
 /// holds (streamed text, decoded images, notes shown and hidden) rather than
 /// one box a size observer could watch; two reads per following block.
 pub fn fit(app: &mut Tern) {

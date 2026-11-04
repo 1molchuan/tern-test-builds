@@ -1,10 +1,10 @@
-//! What the host's [`CursorStyle`] (an editor's cursor preference) makes of
-//! the editors' painted carets, shared by the code view and the Markdown
-//! editor: the box a shape takes of a caret's cell ([`shaped`]), its
-//! corners ([`radii`]), how opaque it fills it ([`fill_alpha`]) and how far
-//! its blink has hidden it ([`blink`]). Glides, trails and pulses are
-//! `stencil_kit::caret`'s [`stencil_kit::caret::Motion`], kept by each view
-//! for its primary caret.
+//! The host's [`CursorStyle`] applied to painted editor carets.
+//!
+//! Shared by the code view and Markdown editor: the box a shape takes of a
+//! caret's cell ([`shaped`]), its corners ([`radii`]), how opaque it fills it
+//! ([`fill_alpha`]) and how far its blink has hidden it ([`blink`]). Glides,
+//! trails and pulses are `stencil_kit::caret`'s [`stencil_kit::caret::Motion`],
+//! kept by each view for its primary caret.
 
 use stencil_kit::caret::{CaretShape, CursorStyle};
 use stencil_ui::{
@@ -28,8 +28,10 @@ const FADE_IN_STEPS: f64 = 3.0;
 /// A block's opacity: the character under it shows through.
 const BLOCK_ALPHA: f32 = 0.5;
 
-/// The box a caret of `shape` takes of `cell` (the character after it, at
-/// its left edge): the editors' own [`THIN`] beam centered on that edge
+/// The box a caret of `shape` takes of `cell`.
+///
+/// The cell is the character after the caret, at its left edge. This uses the
+/// editors' own [`THIN`] beam centered on that edge
 /// for `None` and [`CaretShape::Bar`], the whole cell for a block, a
 /// [`THIN`] line along its bottom for an underline.
 pub fn shaped(shape: Option<CaretShape>, cell: Rect) -> Rect {
@@ -54,9 +56,11 @@ pub fn fill_alpha(shape: Option<CaretShape>) -> f32 {
 	}
 }
 
-/// How far `style`'s blink has hidden a caret at `now` (0 shown, 1 hidden)
-/// whose blink started at `epoch`, and when it next changes (the next of its
-/// ~30 Hz steps while a smooth blink fades; `None` once it holds). Idle
+/// The caret's blink visibility and next change at `now`.
+///
+/// Visibility is 0 when shown and 1 when hidden; the blink started at `epoch`.
+/// The next change is the next ~30 Hz step while a smooth blink fades, or
+/// `None` once it holds. Idle
 /// [`CARET_BLINK_TIMEOUT_MS`] past `epoch` no off phase starts: it holds
 /// shown. It shows steady unless `live` (focused, motion not
 /// reduced) and `style` blinks; switching, it is shown for a phase, hidden

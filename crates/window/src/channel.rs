@@ -102,10 +102,12 @@ pub trait ChannelWindow {
 	fn stats(&mut self, stats: &mut Map<String, Json>);
 }
 
+type ChannelFactory = fn(bool) -> Channel;
+
 thread_local! {
 	/// How each window opened from now on gets its control channel
 	/// ([`set_channels`]).
-	static CHANNELS: Cell<Option<fn(bool) -> Channel>> = const { Cell::new(None) };
+	static CHANNELS: Cell<Option<ChannelFactory>> = const { Cell::new(None) };
 }
 
 /// Gives each window this thread opens from now on the control channel
@@ -116,7 +118,7 @@ pub fn set_channels(make: fn(bool) -> Channel) {
 }
 
 /// The control channel of a window opening now (an app's own one: `app`).
-pub(crate) fn channel(app: bool) -> Option<Channel> {
+pub fn channel(app: bool) -> Option<Channel> {
 	CHANNELS.get().map(|make| make(app))
 }
 

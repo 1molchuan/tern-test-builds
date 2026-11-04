@@ -1,8 +1,9 @@
 //! Moving files to the user's trash and putting them back: `NSFileManager`
 //! on Apple platforms, the freedesktop.org trash specification on Linux and
-//! the Recycle Bin (`IFileOperation`) on Windows; Android has no trash, so
-//! every trash fails there. Every call returns where the item went, so a
-//! trash can be undone with [`untrash`].
+//! the Recycle Bin (`IFileOperation`) on Windows.
+//!
+//! Android has no trash, so every trash fails there. Every call returns where
+//! the item went, so a trash can be undone with [`untrash`].
 
 use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]

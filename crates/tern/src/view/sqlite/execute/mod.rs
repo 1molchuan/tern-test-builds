@@ -759,7 +759,7 @@ fn editor_keys(app: &mut Tern, id: u64, ev: &mut Event) {
 	{
 		return;
 	}
-	let Some(key) = ev.key.clone() else {
+	let Some(key) = ev.key else {
 		return;
 	};
 	if ev.mods.primary || ev.mods.secondary || ev.mods.alt {

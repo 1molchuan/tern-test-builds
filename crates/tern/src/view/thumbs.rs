@@ -959,10 +959,11 @@ pub fn page_still(app: &mut Tern, id: u64) {
 	}
 }
 
-/// Advances one job after the window's real layout and primary fit passes,
-/// every frame while the overview is open (`peek::fit`): a capture reads
-/// the frame's layout. First it rebuilds the stills for a new device scale,
-/// which the host sets without telling the views.
+/// Advances one thumbnail job after layout and primary fit.
+///
+/// This runs every frame while the overview is open (`peek::fit`): a capture
+/// reads the frame's layout. First it rebuilds the stills for a new device
+/// scale, which the host sets without telling the views.
 pub fn fit(app: &mut Tern) {
 	if app
 		.thumbs

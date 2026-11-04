@@ -212,8 +212,9 @@ use self::{
 /// IME field and the back-to-live pill. Apps add it after kit's sheets.
 pub const SHEET: Sheet = sheet!("termview.css", "../styles/termview.css");
 
-/// Registers the Nerd Fonts symbols as `fonts`' private-use fallback
-/// ([`text::FontSystem::add_private_use_fallback`]), so the icons of
+/// Registers the Nerd Fonts symbols as `fonts`' private-use fallback.
+///
+/// Using [`text::FontSystem::add_private_use_fallback`], the icons of
 /// prompts, `eza --icons` and omp's text draw as icons, not as whatever an
 /// installed font puts at their codepoints. Hosts of grids and surfaces
 /// (Tern's documents) call it after `stencil_kit::install`.

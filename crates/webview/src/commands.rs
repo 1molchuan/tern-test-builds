@@ -180,9 +180,8 @@ pub fn webviews_json(doc: &mut Document) -> Json {
 	let mut layers: Vec<WebLayer> = Vec::new();
 	let mut holes: Vec<NativeHole> = Vec::new();
 	doc.web_layers(&mut layers, &mut holes);
-	let nodes: Vec<NodeId> = doc.web_slots().map(|s| s.node).collect();
-	nodes
-		.into_iter()
+	doc.web_slots()
+		.map(|s| s.node)
 		.map(|node| {
 			let slot = doc.web_slot(node).cloned();
 			let layer = layers.iter().find(|l| l.node == node);

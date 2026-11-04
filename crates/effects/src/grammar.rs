@@ -4,7 +4,7 @@
 use stencil_ui::css::{Calc, Length, PResult, Parser, grammar, invalid};
 
 /// Parses finite seconds, nonnegative, and positive when `positive`.
-pub(crate) fn time(input: &mut Parser<'_>, positive: bool) -> PResult<f32> {
+pub fn time(input: &mut Parser<'_>, positive: bool) -> PResult<f32> {
 	let value = grammar::time(input)?;
 	if !value.is_finite() || value < 0.0 || (positive && value == 0.0) {
 		return invalid("time must be finite and nonnegative (positive where required)");
@@ -13,7 +13,7 @@ pub(crate) fn time(input: &mut Parser<'_>, positive: bool) -> PResult<f32> {
 }
 
 /// Parses a nonnegative number.
-pub(crate) fn nonnegative(input: &mut Parser<'_>) -> PResult<f32> {
+pub fn nonnegative(input: &mut Parser<'_>) -> PResult<f32> {
 	let value = grammar::number(input)?;
 	if value < 0.0 {
 		return invalid("number must be nonnegative");
@@ -22,7 +22,7 @@ pub(crate) fn nonnegative(input: &mut Parser<'_>) -> PResult<f32> {
 }
 
 /// Parses an exact unsigned 32-bit integer (a seed or count).
-pub(crate) fn unsigned(input: &mut Parser<'_>) -> PResult<u32> {
+pub fn unsigned(input: &mut Parser<'_>) -> PResult<u32> {
 	// Read the integer token, rather than a rounded f32, preserving every seed
 	// bit.
 	input.skip_whitespace();
@@ -51,7 +51,7 @@ fn finite_calc(calc: &Calc) -> bool {
 }
 
 /// Whether a length (calculations included) is finite.
-pub(crate) fn finite_length(length: &Length) -> bool {
+pub fn finite_length(length: &Length) -> bool {
 	match length {
 		Length::Calc(c) => finite_calc(c),
 		_ => length.split().is_some_and(|(_, v)| v.is_finite()),
@@ -59,13 +59,13 @@ pub(crate) fn finite_length(length: &Length) -> bool {
 }
 
 /// Parses a finite `<length-percentage>`.
-pub(crate) fn length(input: &mut Parser<'_>) -> PResult<Length> {
+pub fn length(input: &mut Parser<'_>) -> PResult<Length> {
 	grammar::length(input)
 }
 
 /// Parses a finite `<length-percentage>` that is not negative, nor zero when
 /// `strict` (a calculation's sign shows only once it resolves).
-pub(crate) fn positive_length(input: &mut Parser<'_>, strict: bool) -> PResult<Length> {
+pub fn positive_length(input: &mut Parser<'_>, strict: bool) -> PResult<Length> {
 	let length = grammar::length(input)?;
 	if length
 		.split()
@@ -77,17 +77,17 @@ pub(crate) fn positive_length(input: &mut Parser<'_>, strict: bool) -> PResult<L
 }
 
 /// Parses two lengths.
-pub(crate) fn pair(input: &mut Parser<'_>) -> PResult<[Length; 2]> {
+pub fn pair(input: &mut Parser<'_>) -> PResult<[Length; 2]> {
 	Ok([length(input)?, length(input)?])
 }
 
 /// Parses two numbers.
-pub(crate) fn numbers(input: &mut Parser<'_>) -> PResult<[f32; 2]> {
+pub fn numbers(input: &mut Parser<'_>) -> PResult<[f32; 2]> {
 	Ok([grammar::number(input)?, grammar::number(input)?])
 }
 
 /// Parses `x y width height`, the size nonnegative.
-pub(crate) fn rect(input: &mut Parser<'_>) -> PResult<[Length; 4]> {
+pub fn rect(input: &mut Parser<'_>) -> PResult<[Length; 4]> {
 	Ok([
 		length(input)?,
 		length(input)?,
@@ -97,12 +97,12 @@ pub(crate) fn rect(input: &mut Parser<'_>) -> PResult<[Length; 4]> {
 }
 
 /// Consumes `none` when it comes next.
-pub(crate) fn none(input: &mut Parser<'_>) -> bool {
+pub fn none(input: &mut Parser<'_>) -> bool {
 	input.try_parse(|i| i.expect_ident_matching("none")).is_ok()
 }
 
 /// Consumes a comma when one comes next: registered functions' arguments
 /// serialize space-separated, so their grammars take commas as optional.
-pub(crate) fn comma(input: &mut Parser<'_>) -> bool {
+pub fn comma(input: &mut Parser<'_>) -> bool {
 	input.try_parse(Parser::expect_comma).is_ok()
 }

@@ -1,5 +1,6 @@
 //! The pet's own geometry: screen and view points in `f64`, so its motion,
 //! placement and drawing math keeps the precision of the Swift original.
+//!
 //! The platform speaks `f32` logical px ([`stencil_platform::Point`] and
 //! friends); these convert where a value crosses that API (`as f32` out,
 //! exact `f64::from` in).

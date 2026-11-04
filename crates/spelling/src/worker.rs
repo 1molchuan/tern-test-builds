@@ -14,7 +14,7 @@ use stencil_ui::{NodeId, SpellChecker, SpellRequest};
 const DEBOUNCE: Duration = Duration::from_millis(150);
 
 /// A finished check.
-pub(crate) struct Done {
+pub struct Done {
 	/// The text field.
 	pub(crate) field:      NodeId,
 	/// The text generation checked.
@@ -54,7 +54,7 @@ struct Shared {
 }
 
 /// A spell-checking thread for one window; it ends when this drops.
-pub(crate) struct Worker {
+pub struct Worker {
 	/// State shared with the thread.
 	shared: Arc<Shared>,
 }

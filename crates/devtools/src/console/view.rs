@@ -748,7 +748,7 @@ fn list_click(dt: &mut Front, ev: &Event) {
 
 /// The panel's own keys: ⌘K / Ctrl+L clear.
 fn key(dt: &mut Front, ev: &mut Event) {
-	let Some(Key::Char(c)) = ev.key.clone() else {
+	let Some(Key::Char(c)) = ev.key else {
 		return;
 	};
 	let mods = ev.mods;
@@ -768,7 +768,7 @@ fn key(dt: &mut Front, ev: &mut Event) {
 
 /// The prompt's keys.
 fn prompt_key(dt: &mut Front, ev: &mut Event) {
-	let Some(key) = ev.key.clone() else { return };
+	let Some(key) = ev.key else { return };
 	let mods = ev.mods;
 	let prompt = dt.panels.console.prompt;
 	let value = dt.ui.input_value(prompt).to_owned();

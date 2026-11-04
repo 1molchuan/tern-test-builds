@@ -519,7 +519,7 @@ impl ModelPipes {
 		});
 		let white = device
 			.create_texture_with_data(
-				&gpu.queue,
+				gpu.queue,
 				&wgpu::TextureDescriptor {
 					label:           Some("stencil model white"),
 					size:            wgpu::Extent3d {
@@ -1567,10 +1567,11 @@ struct Shown {
 }
 
 /// A [`Model`] seen through a [`ModelView`] as a [`ModelState`] has it, drawn
-/// into scenes as a gfx [`RenderNode`] ([`Self::draw`]). Keep one per view
-/// (a stage): gfx keeps its render while the model, view, state version,
-/// size and scale hold and draws it again in place when they change; each
-/// renderer uploads a model once for every node drawing it.
+/// into scenes as a gfx [`RenderNode`] ([`Self::draw`]).
+///
+/// Keep one per view (a stage): gfx keeps its render while the model, view,
+/// state version, size and scale hold and draws it again in place when they
+/// change; each renderer uploads a model once for every node drawing it.
 #[derive(Default)]
 pub struct ModelNode {
 	shown: Mutex<Option<Shown>>,

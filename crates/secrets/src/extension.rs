@@ -20,10 +20,11 @@ const COMMANDS: CommandSet = CommandSet::new("secrets", &[Form::text(
 )]);
 
 /// The `secrets` command word on every driver, as an extension the app
-/// registers (`#[app(extensions = [..., stencil_secrets::Accounts])]`): the
-/// sorted account names of the store [`secrets`](crate::secrets) hands out
-/// on the driver's thread (a headless session's in-memory one, a development
-/// build's files), `null` for the system's.
+/// registers (`#[app(extensions = [..., stencil_secrets::Accounts])]`).
+///
+/// It returns the sorted account names of the store [`secrets`](crate::secrets)
+/// hands out on the driver's thread (a headless session's in-memory one, a
+/// development build's files), `null` for the system's.
 #[derive(Debug, Default)]
 pub struct Accounts;
 

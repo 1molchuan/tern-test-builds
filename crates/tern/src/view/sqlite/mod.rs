@@ -1339,7 +1339,7 @@ fn listen_shift(app: &mut Tern) {
 const DATA_FILE_AREAS: [Area; 3] = [Area::Browse, Area::Execute, Area::Pragmas];
 
 /// The areas `view` offers.
-fn areas(view: &SqliteView) -> &'static [Area] {
+const fn areas(view: &SqliteView) -> &'static [Area] {
 	if view.status.data_file {
 		&DATA_FILE_AREAS
 	} else {

@@ -46,7 +46,7 @@ const PERMISSION_POLL: f64 = 2.0;
 ///
 /// # Errors
 /// `event` is not a system event.
-pub(crate) fn system_event(event: Event) -> Result<SystemEvent, Event> {
+pub fn system_event(event: Event) -> Result<SystemEvent, Event> {
 	Ok(match event {
 		Event::NotificationClicked { id, action } => SystemEvent::NotificationClicked { id, action },
 		Event::OpenFiles(paths) => SystemEvent::OpenFiles(paths),
@@ -1429,7 +1429,7 @@ const fn slot(permission: Permission) -> usize {
 
 /// The `system` JSON of a document without [`System`].
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn no_system_json() -> Value {
+pub fn no_system_json() -> Value {
 	System::default().json()
 }
 
@@ -1635,7 +1635,7 @@ fn call_json(call: &Call) -> Value {
 
 /// What a share carries, as JSON.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn share_json(data: &ShareData) -> Value {
+pub fn share_json(data: &ShareData) -> Value {
 	json!({
 		"title": data.title,
 		"text": data.text,

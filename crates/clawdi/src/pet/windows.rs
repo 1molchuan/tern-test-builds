@@ -62,7 +62,7 @@ impl Pet {
 		let opened = stencil_window::open(
 			host,
 			self.pattern_editor(),
-			<Pet as stencil_window::App>::extensions(),
+			<Self as stencil_window::App>::extensions(),
 			&PatternEditor::options(),
 			"editor",
 		);

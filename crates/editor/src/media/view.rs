@@ -587,5 +587,5 @@ pub fn tick<A: EditorHost>(ui: &mut Ui<A>, views: &mut [&mut MediaView], now: f6
 	for view in views.iter_mut() {
 		more |= view.tick_own(ui, now);
 	}
-	more | link::tick_by(ui, views, now, |view| MediaView::ticking(&mut **view))
+	more | link::tick_by(ui, views, now, |view| MediaView::ticking(view))
 }

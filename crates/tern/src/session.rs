@@ -3884,7 +3884,7 @@ impl Session {
 	/// Applies a changed [`Settings::lenses_disabled`]: every pane (its
 	/// screen here and its daemon's) leaves those built-in lenses off from
 	/// its next command on.
-	fn apply_lenses(&mut self) {
+	fn apply_lenses(&self) {
 		if !self.lenses.set_off(&self.settings.lenses_disabled) {
 			return;
 		}

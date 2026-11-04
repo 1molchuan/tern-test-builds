@@ -1797,7 +1797,7 @@ fn measure_ink(doc: &Document, node: NodeId, n: &Node) -> gfx::Rect {
 /// Paint extent of `node`'s subtree in its border-box space, without what
 /// the node paints outside its border box itself (outer shadows, outline):
 /// what a fragment recording of it holds. Not cached.
-pub(crate) fn inner_ink(doc: &Document, node: NodeId) -> gfx::Rect {
+pub fn inner_ink(doc: &Document, node: NodeId) -> gfx::Rect {
 	let n = doc.node(node);
 	let border = gfx::Rect::new(0.0, 0.0, n.layout.width, n.layout.height);
 	content_ink(doc, node, n, border)
@@ -1880,7 +1880,7 @@ fn slot_envelope(doc: &Document, c: NodeId, style: &ComputedStyle, to_parent: &M
 /// What `node`'s transform slot may draw within without a full emit: the
 /// source ink of the nearest ancestor with a box, which measures it (the
 /// ancestors above it hold what it holds).
-pub(crate) fn slot_allowance(doc: &Document, node: NodeId) -> Option<gfx::Rect> {
+pub fn slot_allowance(doc: &Document, node: NodeId) -> Option<gfx::Rect> {
 	let parent = doc
 		.inclusive_ancestors(node)
 		.skip(1)
@@ -1890,7 +1890,7 @@ pub(crate) fn slot_allowance(doc: &Document, node: NodeId) -> Option<gfx::Rect> 
 
 /// Whether `node`'s ink, as its transform is now, lies within its slot's
 /// allowance ([`slot_allowance`], taken at the last full emit).
-pub(crate) fn slot_contained(doc: &Document, node: NodeId) -> bool {
+pub fn slot_contained(doc: &Document, node: NodeId) -> bool {
 	let Some(allowance) = doc.anim.value_slots.get(node).and_then(|s| s.allowance) else {
 		return false;
 	};

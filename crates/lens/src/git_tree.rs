@@ -41,7 +41,7 @@ pub fn paged(cmd: &Command<'_>) -> bool {
 type View = fn(&[OutputLine], Option<i32>, &Ctx) -> Option<Node>;
 
 /// Git's working tree, refs and remotes.
-pub(crate) const FAMILY: Family = Family {
+pub const FAMILY: Family = Family {
 	title: "Git",
 	lenses: &[
 		Builtin { id: "git.status", name: "Status", commands: "git status" },

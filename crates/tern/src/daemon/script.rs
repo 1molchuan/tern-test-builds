@@ -84,10 +84,12 @@ pub fn socket() -> Option<PathBuf> {
 		.or_else(super::socket_path)
 }
 
-/// The window key scripts work on by default: the window of the pane this
-/// runs in as it started (`$TERN_WINDOW_KEY`), else the first window's
-/// (empty). [`Script::connect_here_in`] follows the pane to the window
-/// that holds it now.
+/// The window key scripts work on by default.
+///
+/// This is the window of the pane this runs in as it started
+/// (`$TERN_WINDOW_KEY`), else the first window's (empty).
+/// [`Script::connect_here_in`] follows the pane to the window that holds it
+/// now.
 pub fn window() -> String {
 	std::env::var(WINDOW_KEY_ENV).unwrap_or_default()
 }

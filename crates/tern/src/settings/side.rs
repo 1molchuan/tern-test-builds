@@ -85,7 +85,7 @@ pub fn host_part(settings: &Settings) -> Map<String, Value> {
 }
 
 /// Moves the host leaves of `tree` (at `path`) into `out`.
-fn keep_host<'a>(tree: Map<String, Value>, path: &mut Vec<String>, out: &mut Map<String, Value>) {
+fn keep_host(tree: Map<String, Value>, path: &mut Vec<String>, out: &mut Map<String, Value>) {
 	for (key, value) in tree {
 		path.push(key);
 		let keys: Vec<&str> = path.iter().map(String::as_str).collect();
@@ -154,8 +154,7 @@ mod tests {
 
 	#[test]
 	fn host_part_carries_host_leaves_only_and_applies_back() {
-		let mut there = Settings::default();
-		there.shell = String::from("/bin/zsh");
+		let mut there = Settings { shell: String::from("/bin/zsh"), ..Settings::default() };
 		there.agents.auto_acp = true;
 		there.agents.notify_turn_finished = true;
 		there.font_size = 20;

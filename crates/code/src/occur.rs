@@ -78,7 +78,7 @@ struct Key {
 
 /// The occurrences of the selection (see the module docs).
 #[derive(Default)]
-pub(super) struct Occur {
+pub struct Occur {
 	/// What they are for; `None` before the first look.
 	key:      Option<Key>,
 	/// The selected text's matcher; `None`: nothing to mark.

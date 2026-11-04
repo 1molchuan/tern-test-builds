@@ -2025,7 +2025,7 @@ mod tests {
 		doc.reveal_glyphs(child, GlyphReveal::default());
 		assert!(glyphs(&doc).active != 0);
 		doc.remove(child);
-		assert!(glyphs(&doc).active == 0);
+		assert_eq!(glyphs(&doc).active, 0);
 		assert!(!doc.glyph_effects_active(child));
 	}
 
@@ -2268,9 +2268,9 @@ mod tests {
 		doc.set_reduced_motion(true);
 		doc.roll_number(node, 42, GlyphTransition::default());
 		assert_eq!(doc.text_content(node), "42");
-		assert!(glyphs(&doc).active == 0);
+		assert_eq!(glyphs(&doc).active, 0);
 		doc.reveal_glyphs(node, GlyphReveal::default());
-		assert!(glyphs(&doc).active == 0);
+		assert_eq!(glyphs(&doc).active, 0);
 	}
 
 	#[test]

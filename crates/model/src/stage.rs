@@ -223,7 +223,7 @@ impl Keys {
 
 	/// The bits `key` holds, ⇧ held per `shift` when pressed; every bit it
 	/// may hold when released (`shift` None).
-	fn of(key: &Key, shift: Option<bool>) -> u8 {
+	fn of(key: Key, shift: Option<bool>) -> u8 {
 		let either = |plain: u8, shifted: u8| match shift {
 			Some(false) => plain,
 			Some(true) => shifted,
@@ -1303,9 +1303,9 @@ fn key<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
 			true
 		},
 		(_, Navigate::None) => false,
-		(_, Navigate::Examine) => examine_key(ui, &mut st, &press.key, &latin, mods.shift),
+		(_, Navigate::Examine) => examine_key(ui, &mut st, press.key, latin, mods.shift),
 		(_, Navigate::Walk | Navigate::Fly) => {
-			rove_key(&mut st, ev.time, &press.key, &latin, mods.shift)
+			rove_key(&mut st, ev.time, press.key, latin, mods.shift)
 		},
 	};
 	if handled {
@@ -1316,13 +1316,7 @@ fn key<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
 }
 
 /// EXAMINE's keys: arrows orbit (pan with ⇧), `+`/`−` zoom.
-fn examine_key<A: 'static>(
-	ui: &Ui<A>,
-	st: &mut State,
-	key: &Key,
-	latin: &Key,
-	shift: bool,
-) -> bool {
+fn examine_key<A: 'static>(ui: &Ui<A>, st: &mut State, key: Key, latin: Key, shift: bool) -> bool {
 	let arrow = match key {
 		Key::Left => Some([-1.0, 0.0]),
 		Key::Right => Some([1.0, 0.0]),
@@ -1348,7 +1342,7 @@ fn examine_key<A: 'static>(
 }
 
 /// WALK's and FLY's keys: travel keys held (see [`Keys`]), `+`/`−` step.
-fn rove_key(st: &mut State, now: f64, key: &Key, latin: &Key, shift: bool) -> bool {
+fn rove_key(st: &mut State, now: f64, key: Key, latin: Key, shift: bool) -> bool {
 	let bits = Keys::of(key, Some(shift)) | Keys::of(latin, Some(shift));
 	if bits != 0 {
 		st.keys.0 |= bits;
@@ -1370,7 +1364,7 @@ fn key_up<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
 		return;
 	};
 	let mut st = state.borrow_mut();
-	let bits = Keys::of(&press.key, None) | Keys::of(&press.latin_key(), None);
+	let bits = Keys::of(press.key, None) | Keys::of(press.latin_key(), None);
 	if st.keys.0 & bits != 0 {
 		st.keys.0 &= !bits;
 		repaint(ui, &st);

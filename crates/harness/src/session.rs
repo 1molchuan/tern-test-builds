@@ -1543,6 +1543,7 @@ impl<A: Harness> Session<A> {
 		let handled = target.input(event);
 		target.doc().drain_host_requests(&mut requests);
 		let mut paste_primary = false;
+		#[allow(clippy::iter_with_drain, reason = "reuse the request buffer allocation")]
 		for request in requests.drain(..) {
 			match request {
 				HostRequest::Clipboard { text, html } => {

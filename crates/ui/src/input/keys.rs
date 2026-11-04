@@ -17,9 +17,9 @@ fn focused_button(doc: &Document) -> Option<NodeId> {
 }
 
 /// A key event of `kind` at the focused element (or body).
-fn key_event(doc: &Document, kind: EventKind, key: &Key, mods: Modifiers) -> Event {
+fn key_event(doc: &Document, kind: EventKind, key: Key, mods: Modifiers) -> Event {
 	let mut event = Event::new(kind, doc.focused().unwrap_or_else(|| doc.body()));
-	event.key = Some(*key);
+	event.key = Some(key);
 	event.mods = mods;
 	event
 }
@@ -61,7 +61,7 @@ fn pressed<A: HasUi>(app: &mut A, press: KeyPress) -> bool {
 	let mods = press.mods;
 	let doc: &mut Document = app.ui();
 	let editing = focus::edit_context(doc);
-	let mut event = key_event(doc, EventKind::KeyDown, &press.key, mods);
+	let mut event = key_event(doc, EventKind::KeyDown, press.key, mods);
 	event.physical = press.physical;
 	let ran = dispatch(app, &mut event);
 	if event.is_prevented() {
@@ -100,7 +100,7 @@ fn pressed<A: HasUi>(app: &mut A, press: KeyPress) -> bool {
 
 /// Key released; Space activates a focused button.
 pub(super) fn up<A: HasUi>(app: &mut A, key: Key, mods: Modifiers, physical: Physical) -> bool {
-	let mut event = key_event(app.ui(), EventKind::KeyUp, &key, mods);
+	let mut event = key_event(app.ui(), EventKind::KeyUp, key, mods);
 	event.physical = physical;
 	let ran = dispatch(app, &mut event);
 	if event.is_prevented() {

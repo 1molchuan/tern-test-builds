@@ -2372,8 +2372,11 @@ impl Canvas {
 		node: &crate::node::NodeRef,
 	) {
 		let scale = surf.scale;
-		if !(rect.w.is_finite() && rect.h.is_finite() && rect.w > 0.0 && rect.h > 0.0)
-			|| !rect.outset(1.0 / scale).intersects(&surf.visible())
+		if !(rect.w.is_finite()
+			&& rect.h.is_finite()
+			&& rect.w > 0.0
+			&& rect.h > 0.0
+			&& rect.outset(1.0 / scale).intersects(&surf.visible()))
 		{
 			return;
 		}

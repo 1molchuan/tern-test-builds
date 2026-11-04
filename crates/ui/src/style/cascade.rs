@@ -580,7 +580,7 @@ fn undeclared() -> (Rc<ComputedStyle>, Longhands) {
 }
 
 /// The shared undeclared style ([`UNDECLARED`]).
-pub(crate) fn undeclared_style() -> Rc<ComputedStyle> {
+pub fn undeclared_style() -> Rc<ComputedStyle> {
 	undeclared().0
 }
 
@@ -877,8 +877,8 @@ fn image(image: &mut Image, cx: &mut Units) {
 fn args(args: &mut Rc<[Value]>, cx: &mut Units) {
 	let plain = |a: &Value| matches!(a, Value::Number(_) | Value::Color(_) | Value::Keyword(_));
 	if !args.iter().all(plain) {
-		Rc::make_mut(args)
-			.iter_mut()
-			.for_each(|a| absolutize(a, cx));
+		for a in Rc::make_mut(args).iter_mut() {
+			absolutize(a, cx);
+		}
 	}
 }

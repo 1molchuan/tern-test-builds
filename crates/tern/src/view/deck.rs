@@ -367,10 +367,11 @@ fn fit(ui: &mut Ui<Tern>, node: NodeId) {
 	}
 }
 
-/// The text faces ([`face`]) waiting for [`fit_faces`]: each face's size
-/// observer queues it once it lays out and again whenever its box changes
-/// (a new zoom resizes it: a park pile's; the interface's tells every
-/// observer again, `zoom::sync`).
+/// The text faces ([`face`]) waiting for [`fit_faces`].
+///
+/// Each face's size observer queues it once it lays out and again whenever its
+/// box changes (a new zoom resizes it: a park pile's; the interface's tells
+/// every observer again, `zoom::sync`).
 #[derive(Default)]
 pub struct Faces {
 	/// The faces told, in order (one may come more than once).
@@ -472,10 +473,7 @@ pub fn fit_faces(app: &mut Tern) {
 			return false;
 		};
 		let [w, h] = d.size;
-		d.offset = [
-			d.zoom.local((w - ink.w) / 2.0 - ink.x),
-			d.zoom.local((h - ink.h) / 2.0 - ink.y),
-		];
+		d.offset = [d.zoom.local((w - ink.w) / 2.0 - ink.x), d.zoom.local((h - ink.h) / 2.0 - ink.y)];
 		true
 	});
 	for d in &due {

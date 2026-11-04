@@ -279,11 +279,12 @@ pub use window::{open, open_app};
 /// The first document's name for the control protocol's `target` command.
 pub const MAIN: &str = "main";
 
-/// What an app crate imports to boot (`use stencil_window::prelude::*;`):
-/// the [`#[app]`](app) attribute, the [`App`] and [`Doc`] it implements, the
-/// window, host and wake types their hooks name, and the `stencil-ui`
-/// document vocabulary. The document's event is `UiEvent` here, beside the
-/// host's [`Event`].
+/// What an app crate imports to boot (`use stencil_window::prelude::*;`).
+///
+/// This includes the [`#[app]`](app) attribute, the [`App`] and [`Doc`] it
+/// implements, the window, host and wake types their hooks name, and the
+/// `stencil-ui` document vocabulary. The document's event is `UiEvent` here,
+/// beside the host's [`Event`].
 pub mod prelude {
 	pub use stencil_macros::app;
 	pub use stencil_ui::{Event as UiEvent, EventKind, HasUi, NodeId, Preferences, Ui, ui};

@@ -1,7 +1,10 @@
+//! Triangle mesh images with interpolated vertex colors.
+//!
 //! `mesh-gradient(vertices(vertex(<color>, x y), …), triangles(triangle(i j
-//! k), …))`: an explicit triangle mesh with interpolated vertex colors, as an
-//! `<image>` (gfx's [`gfx::Mesh`] paint). Positions are relative to the
-//! image tile; indices are exact unsigned 32-bit integers. Vertices animate
+//! k), …))` produces an `<image>` using gfx's [`gfx::Mesh`] paint. Positions
+//! are relative to the image tile; indices are exact unsigned 32-bit integers.
+//!
+//! Vertices animate
 //! componentwise while the connectivity holds; a changed topology switches
 //! discretely.
 

@@ -95,7 +95,7 @@ enum Class {
 
 /// The class of an endless track animating `property`; `spill`: the element
 /// paints outside its border box (outline, outer shadow).
-fn class(property: Property, spill: bool) -> Class {
+const fn class(property: Property, spill: bool) -> Class {
 	use Property as P;
 	match property {
 		P::Color if !spill => Class::Inside,

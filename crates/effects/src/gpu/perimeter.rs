@@ -65,7 +65,7 @@ fn encode(record: &mut gfx::PaintRecord<'_>) -> gfx::PaintFill {
 	let Some((head, stops)) = data.split_at_checked(HEAD) else {
 		return gfx::PaintFill::Nothing;
 	};
-	let stops = stops.chunks_exact(STOP);
+	let stops = stops.as_chunks::<STOP>().0;
 	let color = |s: &[f32]| Rgba([s[1], s[2], s[3], s[4]]);
 	match stops.len() {
 		0 => return gfx::PaintFill::Nothing,

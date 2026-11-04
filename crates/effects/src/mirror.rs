@@ -1,11 +1,12 @@
 //! CSS mirrored background extension (`-stencil-background-extension:
-//! mirror`). The first element child is the source; only its real subtree
-//! is rasterized, in the host's coordinate space, and tiled in alternating
-//! reflections across the host's padding box. The host's own extension is
-//! never part of that source. Unchanged source content, geometry and raster
-//! scale reuse the image; class changes and removal drop it. Preparation
-//! visits only opted-in hosts and does no discovery scan in ordinary
-//! documents.
+//! mirror`). The first element child is the source.
+//!
+//! Only its real subtree is rasterized, in the host's coordinate space, and
+//! tiled in alternating reflections across the host's padding box. The host's
+//! own extension is never part of that source. Unchanged source content,
+//! geometry and raster scale reuse the image; class changes and removal drop
+//! it. Preparation visits only opted-in hosts and does no discovery scan in
+//! ordinary documents.
 
 use std::{cell::RefCell, sync::OnceLock};
 
@@ -63,7 +64,9 @@ pub(crate) fn register() {
 }
 
 /// Extends `snapshot`, drawn at `source`, over `area` using alternating
-/// reflected tiles. The center tile is the original image. Clips the
+/// reflected tiles. The center tile is the original image.
+///
+/// Clips the
 /// extension, not its source, and retains the same GPU image rather than
 /// allocating copies. False unless the snapshot is ready and both rects are
 /// finite and nonempty.

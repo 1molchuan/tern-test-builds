@@ -149,7 +149,7 @@ pub fn local_space(style: &ComputedStyle, shaped: bool) -> bool {
 /// shape) may read registered paint-only longhands, so animating
 /// `-stencil-time` can turn a spatial filter on and the element's layer
 /// into local space.
-pub(crate) fn reorders(n: &Node, new: &ComputedStyle) -> bool {
+pub fn reorders(n: &Node, new: &ComputedStyle) -> bool {
 	Look::of_node(n).order() != Look::of(new).order()
 }
 

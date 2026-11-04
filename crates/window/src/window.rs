@@ -315,10 +315,12 @@ impl Drop for Told {
 	}
 }
 
-/// Opens another window showing `doc` with the app's `extensions`
-/// ([`App::extensions`](crate::App::extensions)), named `name` for the
-/// control protocol's `target`, on the GPU device of the process's windows;
-/// call from a [`Doc`] hook that has the [`Host`] (macOS, Linux, Windows).
+/// Opens another window showing `doc` with the app's `extensions`.
+///
+/// The extensions are from [`App::extensions`](crate::App::extensions); it is
+/// named `name` for the control protocol's `target`, on the GPU device of the
+/// process's windows; call from a [`Doc`] hook that has the [`Host`] (macOS,
+/// Linux, Windows).
 ///
 /// On Windows a `material` applies only where that device presents through
 /// `DirectComposition`, as for the first window.
@@ -514,11 +516,7 @@ impl SystemMedia {
 /// ([`Doc::preferences`]) when they differ from `before` (the system's
 /// last; `None` at start), and applies those whose system value changed:
 /// the document's own changes to the others stand.
-pub(crate) fn follow_preferences<D: Doc>(
-	doc: &mut D,
-	system: Preferences,
-	before: Option<Preferences>,
-) {
+pub fn follow_preferences<D: Doc>(doc: &mut D, system: Preferences, before: Option<Preferences>) {
 	if before == Some(system) {
 		return;
 	}

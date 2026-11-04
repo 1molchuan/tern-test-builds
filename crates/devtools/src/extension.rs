@@ -1,5 +1,6 @@
-//! [`Devtools`]: the devtools as a `stencil-window` extension every app
-//! registers (`#[app(extensions = [stencil_chrome::Chrome,
+//! [`Devtools`] is a `stencil-window` extension.
+//!
+//! Every app registers it (`#[app(extensions = [stencil_chrome::Chrome,
 //! stencil_devtools::Devtools])]`), and the devtools window ([`Front`]) as a
 //! document of the runtime.
 //!
@@ -141,8 +142,9 @@ thread_local! {
 	static TOGGLE: Cell<usize> = const { Cell::new(0) };
 }
 
-/// Opens the devtools on `doc`'s window, or closes them: what ⌥⌘I / F12
-/// do, for an app whose own keymap binds the toggle
+/// Opens or closes the devtools on `doc`'s window.
+///
+/// This is what ⌥⌘I / F12 do for an app whose own keymap binds the toggle
 /// ([`Devtools::shortcut`]). They toggle as the document is next served
 /// (its next frame). Headless, they open as the companion [`NAME`]; windows
 /// that open no other (iOS) log why.

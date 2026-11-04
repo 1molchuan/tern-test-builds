@@ -983,8 +983,9 @@ impl Stage {
 /// still (`.tn-pane.off.still`, stage.css) run: what arrived shows as arrived.
 const STILL_DELAY_MS: f64 = -60_000.0;
 
-/// Retimes the CSS animations inside pane view `root` after its `off` or
-/// `still` class changed: [`STILL_DELAY_MS`] in while it is both, as
+/// Retimes CSS animations inside pane view `root` after a class change.
+///
+/// [`STILL_DELAY_MS`] is used while it is both `off` and `still`, as
 /// `animation-delay: -60s !important` on `.tn-pane.off.still *` would,
 /// without restyling every element of the pane as `.still` toggles; their
 /// own delays otherwise.
@@ -2945,8 +2946,9 @@ pub fn focus_grid(app: &mut Tern) {
 	}
 }
 
-/// The fits of a frame, once it is laid out ([`stencil_window::Doc::fit`]):
-/// every visible pane's views and grid ([`super::surface::fit`]) and file
+/// Fits a frame once it is laid out ([`stencil_window::Doc::fit`]).
+///
+/// Fits every visible pane's views and grid ([`super::surface::fit`]) and file
 /// block ([`super::file::fit`]); the tab bar shows a grid size that changed
 /// in the same frame.
 ///

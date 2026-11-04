@@ -1,4 +1,6 @@
-//! The Memory panel: a snapshot's totals as cards (with the change since
+//! The Memory panel displays snapshot totals and GPU memory.
+//!
+//! It shows a snapshot's totals as cards (with the change since
 //! the previous snapshot), the renderer's GPU memory (cards, bytes by kind
 //! and the largest canvases by element), the per-tag table (sortable by any
 //! column) and the detached subtrees.
@@ -615,7 +617,7 @@ fn gpu_totals(g: &GpuSnapshot) -> [(&'static str, u64, String); 7] {
 		(c.total(), format!("{} in {}", bytes(c.total()), count(c.count)))
 	};
 	let rows = [
-		("Device", g.device.map_or((0, "—".to_owned()), b)),
+		("Device", g.device.map_or_else(|| (0, "—".to_owned()), b)),
 		("Counted", b(g.counted())),
 		("On-screen canvases", canvases(&g.shown)),
 		("Hidden canvases", canvases(&g.hidden)),
@@ -656,7 +658,7 @@ fn signed_bytes(d: i128) -> String {
 
 /// A change with its sign (`+12`, `−3`, `0`).
 fn signed(d: i128) -> String {
-	signed_as(d, |n| count(n))
+	signed_as(d, count)
 }
 
 /// A change with its sign, its size shown by `show`.

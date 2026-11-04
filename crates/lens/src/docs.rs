@@ -70,7 +70,7 @@ const JOURNAL_OTHER: &[&str] = &[
 ];
 
 /// Manual pages, help and services; asked last.
-pub(crate) const FAMILY: Family = Family {
+pub const FAMILY: Family = Family {
 	title: "Documentation",
 	lenses: &[
 		Builtin { id: "docs.man", name: "Manual pages", commands: "man" },

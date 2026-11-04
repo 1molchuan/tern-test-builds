@@ -825,14 +825,15 @@ pub fn takes_paste(app: &Tern) -> bool {
 
 /// Asks the window for the clipboard to paste into block `id`, in place
 /// (where the shapes were copied) or where the editor puts it.
-pub fn ask_paste(app: &mut Tern, id: u64, in_place: bool) {
+pub const fn ask_paste(app: &mut Tern, id: u64, in_place: bool) {
 	app.canvases.paste_at = Some((id, None, in_place));
 	app.paste = Some(super::Paste::Pane);
 }
 
-/// Pastes `clipboard` into the canvas [`takes_paste`] names, in the order
-/// [`stencil_canvas::view::read`] gives every host: the canvas's own
-/// shapes (its copies carry a picture too, which must not win), Apple
+/// Pastes `clipboard` into the canvas [`takes_paste`] names.
+///
+/// In the order [`stencil_canvas::view::read`] gives every host: the canvas's
+/// own shapes (its copies carry a picture too, which must not win), Apple
 /// Freeform's, image files, an image, else text. Whether anything landed.
 pub fn paste(app: &mut Tern, clipboard: &dyn Clipboard) -> bool {
 	let Some((id, at, in_place)) = app
@@ -1003,16 +1004,13 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 		},
 		(Ask::Image(block, at), DialogResult::Open { files, blobs }) => {
 			#[cfg(not(target_arch = "wasm32"))]
-			let read: Vec<Vec<u8>> = files.iter().filter_map(|p| std::fs::read(p).ok()).collect();
+			let read = files.iter().filter_map(|p| std::fs::read(p).ok());
 			#[cfg(target_arch = "wasm32")]
-			let read: Vec<Vec<u8>> = {
+			let read = {
 				let _ = files;
-				Vec::new()
+				std::iter::empty()
 			};
-			let bytes = read
-				.into_iter()
-				.chain(blobs.iter().map(|b| b.bytes.to_vec()))
-				.collect();
+			let bytes = read.chain(blobs.iter().map(|b| b.bytes.to_vec())).collect();
 			CanvasView::paste_images(app, block, bytes, Some(at));
 		},
 		#[cfg(not(target_arch = "wasm32"))]

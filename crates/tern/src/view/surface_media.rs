@@ -1162,9 +1162,9 @@ mod tests {
 	#[test]
 	fn ids_are_their_own() {
 		assert!(owns(IDS));
-		assert!(owns(IDS | 12_345));
+		assert!(owns(IDS | 0x3039));
 		assert!(!owns(1 << 62), "a git compare side");
-		assert!(!owns((1 << 62) + 2 * ((23 << 56) | 99)), "host slot 23's git side");
+		assert!(!owns((1 << 62) + 2 * ((23 << 56) | 0x63)), "host slot 23's git side");
 		assert!(!owns(0b10 << 62), "a SQLite editor");
 		assert!(!owns(0b11 << 62), "a notebook editor");
 		assert!(!owns(u64::MAX - 2), "the lightbox");

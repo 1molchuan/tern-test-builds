@@ -116,7 +116,7 @@ impl Panel {
 			} else {
 				ev.mods.secondary
 			};
-			let handled = match ev.key.clone() {
+			let handled = match ev.key {
 				Some(Key::Char(c)) if cmd && c.eq_ignore_ascii_case(&'r') => {
 					dt.send(Top::Application(Request::Refresh));
 					true

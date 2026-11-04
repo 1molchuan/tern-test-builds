@@ -180,7 +180,7 @@ pub fn comments(grammar: &Grammar) -> Comments {
 
 /// The token the language tables key `grammar` by: its name, or a path's
 /// extension (the whole file name when it has none, as `Makefile`).
-pub(super) fn token(grammar: &Grammar) -> &str {
+pub fn token(grammar: &Grammar) -> &str {
 	match grammar {
 		Grammar::Name(name) => name,
 		Grammar::Path(path) => {

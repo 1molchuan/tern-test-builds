@@ -57,7 +57,7 @@ const NETSTAT_OTHER: &[&str] = &[
 ];
 
 /// Processes, disks, the environment and the machine.
-pub(crate) const FAMILY: Family = Family {
+pub const FAMILY: Family = Family {
 	title: "System",
 	lenses: &[
 		Builtin { id: "sys.ps", name: "Processes", commands: "ps, pgrep -l" },

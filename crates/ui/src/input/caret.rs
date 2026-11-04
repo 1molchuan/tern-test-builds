@@ -7,7 +7,9 @@ use crate::{
 
 /// How long a caret blinks after the last input, focus or caret move (ms): then
 /// it holds solid and wakes nothing until the next one (GTK's
-/// `gtk-cursor-blink-timeout` default). Every caret shares it: text fields',
+/// `gtk-cursor-blink-timeout` default).
+///
+/// Every caret shares it: text fields',
 /// the code and Markdown editors', terminal cursors and the carets of a
 /// terminal's content.
 pub const CARET_BLINK_TIMEOUT_MS: f64 = 10_000.0;

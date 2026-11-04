@@ -8,7 +8,9 @@ use std::{
 
 use stencil_thread::Wake;
 
-/// A value shared by documents, cloned as a handle: every change through
+/// A value shared by documents, cloned as a handle.
+///
+/// Every change through
 /// [`Shared::update`] (or a [`Shared::notify`] after [`Shared::borrow_mut`])
 /// bumps [`Shared::revision`] and wakes each document that
 /// [`Shared::watch`]es it, whose [`Doc::refresh`](crate::Doc::refresh) then

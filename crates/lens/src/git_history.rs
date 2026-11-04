@@ -156,7 +156,7 @@ impl Lens for History {
 }
 
 /// Git's history: commits, stashes, blame and authors.
-pub(crate) const FAMILY: Family = Family {
+pub const FAMILY: Family = Family {
 	title: "Git history",
 	lenses: &[
 		Builtin { id: "git.log", name: "Log", commands: "git log" },

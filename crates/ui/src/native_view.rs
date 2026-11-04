@@ -124,7 +124,7 @@ pub struct NativeHole {
 
 /// A document's native view slots and holes.
 #[derive(Default)]
-pub(crate) struct NativeViews {
+pub struct NativeViews {
 	/// The slots, in the order they were embedded.
 	pub(crate) slots: Vec<NativeSlot>,
 	/// The elements marked as holes ([`Document::set_native_hole`]).

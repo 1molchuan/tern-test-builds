@@ -337,13 +337,14 @@ fn single_stop_gradient_tiles_keep_no_repeat_boundaries_and_space_gaps() {
 		repeat:  [true, false],
 		spacing: [4.0, 0.0],
 	});
-	for paint in [Paint::Linear(LinearGradient {
-		start: [0.0; 2],
-		end: [8.0, 0.0],
-		stops: vec![Stop { offset: 0.0, color: Rgba::WHITE }],
-		repeating: false,
-		tile,
-	})] {
+	{
+		let paint = Paint::Linear(LinearGradient {
+			start: [0.0; 2],
+			end: [8.0, 0.0],
+			stops: vec![Stop { offset: 0.0, color: Rgba::WHITE }],
+			repeating: false,
+			tile,
+		});
 		let mut scene = Scene::new();
 		scene.fill(Rect::new(0.0, 0.0, 64.0, 48.0), Radii::ZERO, &paint);
 		let image = draw(&gpu, &mut renderer, &scene);

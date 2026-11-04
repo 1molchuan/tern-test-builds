@@ -296,7 +296,7 @@ pub fn graph_pinch(app: &mut Tern, id: u64, ev: &mut Event) {
 /// Keys on the graph (the table in the module docs); while this window
 /// records, ⏎ stops and Esc cancels.
 pub fn graph_key(app: &mut Tern, id: u64, ev: &mut Event) {
-	let Some(key) = ev.key.clone() else {
+	let Some(key) = ev.key else {
 		return;
 	};
 	let m = ev.mods;
@@ -546,7 +546,7 @@ pub fn list_double(app: &mut Tern, id: u64, ev: &Event) {
 /// Keys in the functions sheet: ↑↓ pick the function above or below, ⏎
 /// zooms into its heaviest call, Esc unpicks and returns to the graph.
 pub fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
-	let Some(key) = ev.key.clone() else {
+	let Some(key) = ev.key else {
 		return;
 	};
 	let Some(view) = app.stage.profiler_mut(id).filter(|v| v.show == Show::Ready) else {
@@ -626,7 +626,7 @@ fn clear_search(app: &mut Tern, id: u64) {
 /// Keys in the search: ↓ and ⏎ go to the functions (or the graph), Esc
 /// clears it, then goes back to the graph.
 pub fn search_key(app: &mut Tern, id: u64, ev: &mut Event) {
-	let Some(key) = ev.key.clone() else {
+	let Some(key) = ev.key else {
 		return;
 	};
 	let Some(view) = app.stage.profiler(id) else {

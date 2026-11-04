@@ -415,7 +415,9 @@ pub enum Fence {
 
 /// The state of the figure fence `text` at position `at` of the markdown
 /// view rooted at `root` draws, `partial` while the fence is still being
-/// written. A finished source is checked (parsed) here, once per source:
+/// written.
+///
+/// A finished source is checked (parsed) here, once per source:
 /// one that does not parse is code.
 pub fn fence<A: 'static>(ui: &Ui<A>, root: NodeId, at: usize, text: &str, partial: bool) -> Fence {
 	crate::adopt_fonts(&ui.fonts);

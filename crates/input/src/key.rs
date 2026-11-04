@@ -123,7 +123,9 @@ impl From<Code> for Key {
 macro_rules! codes {
 	($($variant:ident,)*) => {
 		/// A physical key by its W3C `KeyboardEvent.code` name: the key at that
-		/// position of a US keyboard, whatever the layout. Hosts map their
+		/// position of a US keyboard, whatever the layout.
+		///
+		/// Hosts map their
 		/// native codes (macOS `kVK_*`, USB HID usages, evdev, Windows scan
 		/// codes, DOM `code`) to it on every key event.
 		///

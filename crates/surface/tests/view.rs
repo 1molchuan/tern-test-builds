@@ -2427,7 +2427,12 @@ fn typeahead_text_sent_as_the_prop_clears_goes_ahead_of_the_next_key() {
 		["focus", "ed"],
 	]));
 	pane.sync();
-	assert!(pane.view.edit(&mut pane.app.ui, EditOp::Insert("hello")).is_some());
+	assert!(
+		pane
+			.view
+			.edit(&mut pane.app.ui, EditOp::Insert("hello"))
+			.is_some()
+	);
 	pane.frame(json!([["set", "ed", {"typeahead": null}]]));
 	pane.sync();
 	// A key goes to the program before the host draws again.

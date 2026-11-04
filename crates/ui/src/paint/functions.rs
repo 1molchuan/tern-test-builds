@@ -74,7 +74,7 @@ pub struct FilterFnDesc {
 
 /// The paint half of a registered filter function.
 #[derive(Clone, Copy)]
-pub(crate) struct FilterPaint {
+pub struct FilterPaint {
 	/// [`FilterFnDesc::to_gfx`].
 	pub to_gfx:  FilterToGfx,
 	/// [`FilterFnDesc::active`].
@@ -153,7 +153,7 @@ pub struct Texture {
 
 impl FilterCx<'_> {
 	/// Whether the document prefers reduced motion.
-	pub fn reduced_motion(&self) -> bool {
+	pub const fn reduced_motion(&self) -> bool {
 		self.doc.reduced_motion
 	}
 
@@ -224,7 +224,8 @@ impl FilterCx<'_> {
 		let lease = self.renderer.retire_image_on_drop(id);
 		let id = lease.id();
 		self.scene.retain_image(&lease);
-		self.doc
+		self
+			.doc
 			.node(self.node)
 			.paint
 			.native
@@ -268,9 +269,10 @@ static SHAPE_COUNT: AtomicUsize = AtomicUsize::new(0);
 /// Serializes [`register_layer_shape`].
 static SHAPE_REGISTER: Mutex<()> = Mutex::new(());
 
-/// Registers a CSS filter function (`filter`, `backdrop-filter`): `name(…)`
-/// parses with its grammar ([`css::register_filter_fn`]) and paints as
-/// the filters it draws, which also size the element's layer and damage
+/// Registers a CSS filter function (`filter`, `backdrop-filter`).
+///
+/// `name(…)` parses with its grammar ([`css::register_filter_fn`]) and paints
+/// as the filters it draws, which also size the element's layer and damage
 /// ([`gfx::filter_margin`], [`FilterFnDesc::reach`]). Apps and plugins call
 /// this at any time, before parsing the sheets that use it.
 ///
@@ -288,8 +290,9 @@ pub fn register_filter_fn(desc: FilterFnDesc) -> FilterFnId {
 	id
 }
 
-/// Registers a CSS image function (`background-image` layers and the
-/// like): `name(…)` parses with `parse` ([`css::register_image_fn`]) and
+/// Registers a CSS image function (`background-image` layers and the like).
+///
+/// `name(…)` parses with `parse` ([`css::register_image_fn`]) and
 /// paints each tile as the paint `to_gfx` makes of it. Apps and plugins call
 /// this at any time, before parsing the sheets that use it.
 ///
@@ -303,8 +306,10 @@ pub fn register_image_fn(name: &'static str, parse: ParseArgs, to_gfx: ImageToGf
 	id
 }
 
-/// Registers a paint source: a `background-image` layer `paint(name[,
-/// <arg>]*)` runs `paint` for the boxes that use it, and only those
+/// Registers a paint source.
+///
+/// A `background-image` layer `paint(name[, <arg>]*)` runs `paint` for the
+/// boxes that use it, and only those
 /// ([`css::register_paint_name`]). Apps and plugins call this at any time,
 /// before parsing the sheets that use it.
 ///
@@ -336,13 +341,13 @@ pub fn register_layer_shape(shape: LayerShape) -> LayerShapeId {
 }
 
 /// The paint half of registered filter function `id`.
-pub(crate) fn filter(id: FilterFnId) -> Option<&'static FilterPaint> {
+pub fn filter(id: FilterFnId) -> Option<&'static FilterPaint> {
 	FILTERS[id.index()].get()
 }
 
 /// The paint registered image function `id` makes of `args` over a tile of
 /// `size`.
-pub(crate) fn image(
+pub fn image(
 	style: &ComputedStyle,
 	id: ImageFnId,
 	args: &[Value],
@@ -352,14 +357,14 @@ pub(crate) fn image(
 }
 
 /// The painter of paint source `id`.
-pub(crate) fn paint_source(id: PaintSourceId) -> Option<PaintSource> {
+pub fn paint_source(id: PaintSourceId) -> Option<PaintSource> {
 	PAINTS[id.index()].get().copied()
 }
 
 /// The first registered layer shape whose [`LayerShape::has`] accepts
 /// `style`: one call per registered shape until one does, so the paint look
 /// keeps the answer per computed style.
-pub(crate) fn shape_of(style: &ComputedStyle) -> Option<LayerShapeId> {
+pub fn shape_of(style: &ComputedStyle) -> Option<LayerShapeId> {
 	SHAPES[..SHAPE_COUNT.load(Ordering::Acquire)]
 		.iter()
 		.position(|shape| shape.get().is_some_and(|shape| (shape.has)(style)))

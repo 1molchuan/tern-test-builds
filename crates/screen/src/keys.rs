@@ -33,7 +33,7 @@ impl Code {
 
 	/// The key at W3C `KeyboardEvent.code` `key`; `None` for keys with no
 	/// HID key (Fn, unidentified keys).
-	pub fn from_key(key: KeyCode) -> Option<Self> {
+	pub const fn from_key(key: KeyCode) -> Option<Self> {
 		use KeyCode as K;
 		let hid = match key {
 			K::KeyA => 0x04,

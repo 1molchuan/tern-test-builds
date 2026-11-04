@@ -169,7 +169,7 @@ pub(crate) struct Planes<'a> {
 	not(any(target_os = "android", target_os = "ios")),
 	allow(dead_code, reason = "only mobile cameras convert; tested everywhere")
 )]
-pub(crate) fn frame(planes: &Planes<'_>, rotation: u32, config: &CameraConfig) -> Frame {
+pub(crate) fn frame(planes: &Planes<'_>, rotation: u32, config: CameraConfig) -> Frame {
 	let (width, height) = (planes.width as usize, planes.height as usize);
 	// The crop, in the sensor's orientation.
 	let (cw, ch) = match config.crop {
@@ -189,11 +189,8 @@ pub(crate) fn frame(planes: &Planes<'_>, rotation: u32, config: &CameraConfig) -
 	};
 	let long = uw.max(uh);
 	let side = long.min(config.max_side as usize);
-	let (ow, oh) = if long == 0 {
-		(0, 0)
-	} else {
-		(uw * side / long, uh * side / long)
-	};
+	let (ow, oh) =
+		((uw * side).checked_div(long).unwrap_or(0), (uh * side).checked_div(long).unwrap_or(0));
 	if ow == 0 || oh == 0 {
 		return Frame { width: 0, height: 0, luma: Vec::new(), rgba: Vec::new() };
 	}
@@ -288,10 +285,10 @@ mod tests {
 	fn the_center_square_turns_clockwise() {
 		let y = [0, 1, 2, 3, 4, 5, 6, 7];
 		let p = picture(&y);
-		assert_eq!(frame(&p, 0, &square(720)).luma, [1, 2, 5, 6]);
-		assert_eq!(frame(&p, 90, &square(720)).luma, [5, 1, 6, 2]);
-		assert_eq!(frame(&p, 180, &square(720)).luma, [6, 5, 2, 1]);
-		assert_eq!(frame(&p, 270, &square(720)).luma, [2, 6, 1, 5]);
+		assert_eq!(frame(&p, 0, square(720)).luma, [1, 2, 5, 6]);
+		assert_eq!(frame(&p, 90, square(720)).luma, [5, 1, 6, 2]);
+		assert_eq!(frame(&p, 180, square(720)).luma, [6, 5, 2, 1]);
+		assert_eq!(frame(&p, 270, square(720)).luma, [2, 6, 1, 5]);
 	}
 
 	/// The whole picture turns too, its sides swapping at 90° and 270°.
@@ -300,14 +297,14 @@ mod tests {
 		let y = [0, 1, 2, 3, 4, 5, 6, 7];
 		let p = picture(&y);
 		let full = CameraConfig { crop: Crop::Full, ..square(720) };
-		let upright = frame(&p, 0, &full);
+		let upright = frame(&p, 0, full);
 		assert_eq!((upright.width, upright.height), (4, 2));
 		assert_eq!(upright.luma, y);
-		let turned = frame(&p, 90, &full);
+		let turned = frame(&p, 90, full);
 		assert_eq!((turned.width, turned.height), (2, 4));
 		assert_eq!(turned.luma, [4, 0, 5, 1, 6, 2, 7, 3]);
-		assert_eq!(frame(&p, 180, &full).luma, [7, 6, 5, 4, 3, 2, 1, 0]);
-		assert_eq!(frame(&p, 270, &full).luma, [3, 7, 2, 6, 1, 5, 0, 4]);
+		assert_eq!(frame(&p, 180, full).luma, [7, 6, 5, 4, 3, 2, 1, 0]);
+		assert_eq!(frame(&p, 270, full).luma, [3, 7, 2, 6, 1, 5, 0, 4]);
 	}
 
 	/// Big pictures come down to the longest side asked for, in the formats
@@ -315,14 +312,14 @@ mod tests {
 	#[test]
 	fn frames_scale_down_to_the_side_asked_for() {
 		let y = [0, 1, 2, 3, 4, 5, 6, 7];
-		let small = frame(&picture(&y), 0, &square(1));
+		let small = frame(&picture(&y), 0, square(1));
 		assert_eq!(
 			(small.width, small.height, small.luma.as_slice(), small.rgba.len()),
 			(1, 1, &[1][..], 4)
 		);
 		let full =
 			CameraConfig { crop: Crop::Full, max_side: 2, luma: true, rgba: false };
-		let halved = frame(&picture(&y), 0, &full);
+		let halved = frame(&picture(&y), 0, full);
 		assert_eq!((halved.width, halved.height), (2, 1));
 		assert_eq!(halved.luma, [0, 2]);
 		assert!(halved.rgba.is_empty());
@@ -352,6 +349,6 @@ mod tests {
 			uv_row:   1,
 			uv_pixel: 1,
 		};
-		assert_eq!(frame(&p, 0, &square(720)).rgba, [0, 0, 0, 255].repeat(4));
+		assert_eq!(frame(&p, 0, square(720)).rgba, [0, 0, 0, 255].repeat(4));
 	}
 }

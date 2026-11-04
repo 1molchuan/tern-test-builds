@@ -1393,7 +1393,7 @@ fn fold(app: &mut Tern, id: u64, sheet: bool, key: &str, open: Option<bool>) {
 /// Keys in a listing: ↑↓ Home End move (⇧ extends), ← folds (or goes to
 /// the object), → unfolds.
 fn key(app: &mut Tern, id: u64, sheet: bool, ev: &mut Event) {
-	let Some(key) = ev.key.clone() else {
+	let Some(key) = ev.key else {
 		return;
 	};
 	if ev.mods.primary || ev.mods.secondary || ev.mods.alt {

@@ -81,7 +81,7 @@ const NSLOOKUP_KINDS: &[(&str, &str)] = &[
 ];
 
 /// Network tools.
-pub(crate) const FAMILY: Family = Family {
+pub const FAMILY: Family = Family {
 	title: "Network",
 	lenses: &[
 		Builtin { id: "net.ping", name: "Ping", commands: "ping" },

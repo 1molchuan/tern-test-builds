@@ -496,8 +496,10 @@ pub fn secrets() -> Secrets {
 
 /// Picks the store [`secrets`] hands out for a boot in `mode`: a window's
 /// ([`use_window_store`]), or a fresh in-memory one for the headless
-/// session on this thread. Call it first thing in the app's `boot`, on the
-/// thread that boots (the web has only the system's store).
+/// session on this thread.
+///
+/// Call it first thing in the app's `boot`, on the thread that boots (the web
+/// has only the system's store).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn boot(mode: Mode) {
 	match mode {

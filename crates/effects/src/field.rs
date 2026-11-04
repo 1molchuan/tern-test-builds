@@ -1,6 +1,7 @@
 //! `color-field(anchor(<color>, x y, radius [, ax ay, fx fy, px py]), …)`: a
-//! normalized, compact-support radial color field as an `<image>`. Anchors
-//! oscillate by their amplitude at their frequency (radians/second) and
+//! normalized, compact-support radial color field as an `<image>`.
+//!
+//! Anchors oscillate by their amplitude at their frequency (radians/second) and
 //! phase with `-stencil-time` (x by sine, y by cosine); geometry is relative
 //! to the image tile. Compatible anchor lists interpolate componentwise; a
 //! changed count switches discretely.

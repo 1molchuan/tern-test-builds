@@ -47,7 +47,7 @@ fn lens(lens: gpu::AnalyticLens) -> Filter {
 	gpu::analytic_lens(lens, &mut out);
 	out.pop().expect("one lens filter")
 }
-fn tiled(mut paint: Paint, tile: Tile) -> Paint {
+const fn tiled(mut paint: Paint, tile: Tile) -> Paint {
 	paint.set_tile(tile);
 	paint
 }

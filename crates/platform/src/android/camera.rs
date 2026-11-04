@@ -344,7 +344,7 @@ pub fn open(config: CameraConfig, mut sink: Sink) -> Result<Camera, CameraError>
 			let Ok(AcquireResult::Image(image)) = got else {
 				return;
 			};
-			let frame = convert(&image, rotation, &config);
+			let frame = convert(&image, rotation, config);
 			drop(image);
 			if let Some(frame) = frame {
 				sink(frame);
@@ -428,7 +428,7 @@ pub fn open(config: CameraConfig, mut sink: Sink) -> Result<Camera, CameraError>
 
 /// `image`'s planes as an upright frame `config` describes; `None` when it
 /// lacks them.
-fn convert(image: &Image, rotation: u32, config: &CameraConfig) -> Option<crate::camera::Frame> {
+fn convert(image: &Image, rotation: u32, config: CameraConfig) -> Option<crate::camera::Frame> {
 	let dim = |v: ndk::media_error::Result<i32>| v.ok().and_then(|v| u32::try_from(v).ok());
 	let stride = |v: ndk::media_error::Result<i32>| v.ok().and_then(|v| usize::try_from(v).ok());
 	let planes = Planes {

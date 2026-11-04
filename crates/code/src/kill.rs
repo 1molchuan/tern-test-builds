@@ -10,7 +10,7 @@ use stencil_textbuf::Selections;
 
 /// Where a kill leaves its view: the next kill appends when it starts
 /// there.
-pub(super) struct Spot {
+pub struct Spot {
 	/// The block.
 	pub id:      u64,
 	/// The view in it.
@@ -48,7 +48,7 @@ thread_local! {
 /// Keeps `killed` (one piece per selection) from a kill made at `before`,
 /// appended to the buffer when `before` is where the last kill left off;
 /// `after` is where this one leaves.
-pub(super) fn store(before: &Spot, killed: SmallVec<[String; 1]>, after: Spot) {
+pub fn store(before: &Spot, killed: SmallVec<[String; 1]>, after: Spot) {
 	BUFFER.with_borrow_mut(|b| {
 		b.pieces = if b.after.as_ref().is_some_and(|last| last.same(before)) {
 			super::edit::append_kill(std::mem::take(&mut b.pieces), killed)
@@ -60,6 +60,6 @@ pub(super) fn store(before: &Spot, killed: SmallVec<[String; 1]>, after: Spot) {
 }
 
 /// The pieces ⌃Y inserts (none before the first kill).
-pub(super) fn pieces() -> SmallVec<[String; 1]> {
+pub fn pieces() -> SmallVec<[String; 1]> {
 	BUFFER.with_borrow(|b| b.pieces.clone())
 }

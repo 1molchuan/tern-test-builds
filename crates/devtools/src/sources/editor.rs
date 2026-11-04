@@ -76,14 +76,14 @@ impl File {
 }
 
 /// Whether `press` is ⌘ (Ctrl off macOS) with `key` and no other modifier.
-pub fn command(press: &KeyPress, key: &UiKey) -> bool {
+pub fn command(press: &KeyPress, key: UiKey) -> bool {
 	let mods = press.mods;
 	let cmd = if cfg!(target_os = "macos") {
 		mods.primary
 	} else {
 		mods.secondary
 	};
-	let same = match (&press.key, key) {
+	let same = match (&press.key, &key) {
 		(UiKey::Char(a), UiKey::Char(b)) => a.eq_ignore_ascii_case(b),
 		(a, b) => a == b,
 	};
@@ -95,7 +95,7 @@ pub fn command(press: &KeyPress, key: &UiKey) -> bool {
 pub fn panel_chord(press: &KeyPress) -> bool {
 	[UiKey::Char('s'), UiKey::Char('w'), UiKey::Enter]
 		.iter()
-		.any(|key| command(press, key))
+		.any(|key| command(press, *key))
 }
 
 /// The Sources editors' host: lookup by id, edits schedule the live apply,

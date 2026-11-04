@@ -153,14 +153,32 @@ pub struct ColorPicker<A: 'static> {
 	/// Sets the recent colors (newest first; the app keeps them).
 	recent:   Vec<String>,
 	/// Sets the callback run with the choice; the picker has closed.
-	on_pick:  Option<Rc<dyn Fn(&mut A, &Option<String>)>>,
+	#[prop(skip)]
+	on_pick:  Option<OnPick<A>>,
 	/// Sets the callback run when it closed without a pick (Esc, input or
 	/// focus elsewhere).
-	on_close: Option<Rc<dyn Fn(&mut A)>>,
+	#[prop(skip)]
+	on_close: Option<OnClose<A>>,
 	/// The control it opened under ([`ColorPicker::open_below`]), whose
 	/// own toggle closes it.
 	#[prop(skip)]
 	invoker:  Option<NodeId>,
+}
+
+impl<A: 'static> ColorPicker<A> {
+	/// Sets the callback run with the choice; the picker has closed.
+	#[must_use]
+	pub fn on_pick(mut self, f: impl Fn(&mut A, &Option<String>) + 'static) -> Self {
+		self.on_pick = Some(Rc::new(f));
+		self
+	}
+
+	/// Sets the callback run when the picker closed without a pick.
+	#[must_use]
+	pub fn on_close(mut self, f: impl Fn(&mut A) + 'static) -> Self {
+		self.on_close = Some(Rc::new(f));
+		self
+	}
 }
 
 /// A mounted [`ColorPicker`].
@@ -395,7 +413,7 @@ impl<A: HasUi> ColorPicker<A> {
 			let Some(at) = ui.focused().and_then(|f| locate(&s.rows, f)) else {
 				return;
 			};
-			if let Some(next) = arrow(&s.rows, at, &key) {
+			if let Some(next) = arrow(&s.rows, at, key) {
 				let to = s.rows[next.0][next.1];
 				ev.prevent();
 				ev.stop();
@@ -490,7 +508,7 @@ fn locate(rows: &[Vec<NodeId>], node: NodeId) -> Option<(usize, usize)> {
 /// The swatch an arrow key moves to from `at`: ←→ along the row (wrapping
 /// into the neighbor rows), ↑↓ to the row above/below at the same column
 /// (clamped to its length). `None` for other keys and past the edges.
-fn arrow(rows: &[Vec<NodeId>], at: (usize, usize), key: &Key) -> Option<(usize, usize)> {
+fn arrow(rows: &[Vec<NodeId>], at: (usize, usize), key: Key) -> Option<(usize, usize)> {
 	let (r, c) = at;
 	match key {
 		Key::Right if c + 1 < rows[r].len() => Some((r, c + 1)),
@@ -525,7 +543,17 @@ pub struct ColorWell<A: 'static> {
 	/// same list.
 	recent:    Vec<String>,
 	/// Sets the callback run with the picked color.
-	on_change: Option<Rc<dyn Fn(&mut A, &Option<String>)>>,
+	#[prop(skip)]
+	on_change: Option<OnChange<A>>,
+}
+
+impl<A: 'static> ColorWell<A> {
+	/// Sets the callback run with the picked color.
+	#[must_use]
+	pub fn on_change(mut self, f: impl Fn(&mut A, &Option<String>) + 'static) -> Self {
+		self.on_change = Some(Rc::new(f));
+		self
+	}
 }
 
 /// A [`ColorWell`]'s live state, on its `.cw` button.
@@ -588,8 +616,7 @@ impl<A: HasUi> ColorWellHandle<A> {
 	/// The recent colors (newest first), to persist.
 	pub fn recent(self, ui: &Ui<A>) -> Vec<String> {
 		ui.state::<WellState<A>>(self.root)
-			.map(|s| s.recent.clone())
-			.unwrap_or_default()
+			.map_or_default(|s| s.recent.clone())
 	}
 
 	/// Replaces the recent colors.
@@ -745,11 +772,11 @@ mod tests {
 		let mut ui = Ui::<()>::new();
 		let mut n = || ui.create(Tag::Div);
 		let rows = vec![vec![n()], vec![n(), n(), n()], vec![n(), n()]];
-		assert_eq!(arrow(&rows, (0, 0), &Key::Down), Some((1, 0)));
-		assert_eq!(arrow(&rows, (1, 2), &Key::Down), Some((2, 1)));
-		assert_eq!(arrow(&rows, (1, 2), &Key::Right), Some((2, 0)));
-		assert_eq!(arrow(&rows, (1, 0), &Key::Left), Some((0, 0)));
-		assert_eq!(arrow(&rows, (2, 1), &Key::Down), None);
-		assert_eq!(arrow(&rows, (0, 0), &Key::Up), None);
+		assert_eq!(arrow(&rows, (0, 0), Key::Down), Some((1, 0)));
+		assert_eq!(arrow(&rows, (1, 2), Key::Down), Some((2, 1)));
+		assert_eq!(arrow(&rows, (1, 2), Key::Right), Some((2, 0)));
+		assert_eq!(arrow(&rows, (1, 0), Key::Left), Some((0, 0)));
+		assert_eq!(arrow(&rows, (2, 1), Key::Down), None);
+		assert_eq!(arrow(&rows, (0, 0), Key::Up), None);
 	}
 }

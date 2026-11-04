@@ -319,7 +319,7 @@ fn reorder(app: &mut Tern, id: u64, up: bool) {
 /// Keys in list `side`: ↑↓ highlight, ⏎/Space move across, ⌥↑/⌥↓
 /// reorder.
 fn list_key(app: &mut Tern, id: u64, side: usize, ev: &mut Event) {
-	let Some(key) = ev.key.clone() else {
+	let Some(key) = ev.key else {
 		return;
 	};
 	let alt = ev.mods.alt;

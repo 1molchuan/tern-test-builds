@@ -11,9 +11,11 @@
 
 use std::path::PathBuf;
 
-/// Tern's syntax folder: `syntaxes/` beside `settings.json`, on iOS and
-/// Android `<home>/Documents/Syntaxes` (the Files app's "On My iPhone › Tern
-/// › Syntaxes", beside Themes and Plugins); `None` without either directory.
+/// Tern's syntax folder, or `None` without a suitable directory.
+///
+/// It is `syntaxes/` beside `settings.json`, or on iOS and Android
+/// `<home>/Documents/Syntaxes` (the Files app's "On My iPhone › Tern
+/// › Syntaxes", beside Themes and Plugins).
 pub fn folder() -> Option<PathBuf> {
 	if cfg!(any(target_os = "ios", target_os = "android")) {
 		return stencil_sys::user::home().map(|home| home.join("Documents").join("Syntaxes"));

@@ -69,6 +69,9 @@ pub struct FilterDesc {
 	pub spatial: Option<Spatial>,
 }
 
+type BlurAmount = fn(&[[f32; 4]]) -> f32;
+type SpatialRect = fn(&[[f32; 4]]) -> Option<Rect>;
+
 /// How the planner runs a spatial filter kind ([`FilterDesc::spatial`]).
 ///
 /// Its module gets `shape_math.wgsl`, `shape_data.wgsl` (`shape_sample(row,
@@ -91,16 +94,16 @@ pub struct Spatial {
 	pub clamp:    bool,
 	/// Gaussian sigma (local px) the input is blurred by before the first
 	/// pass, given the params.
-	pub pre_blur: Option<fn(&[[f32; 4]]) -> f32>,
+	pub pre_blur: Option<BlurAmount>,
 	/// A local rect the output reaches besides its input, given the params:
 	/// the layer's raster grows over it and keeps content outside what its
 	/// parent shows.
-	pub target:   Option<fn(&[[f32; 4]]) -> Option<Rect>>,
+	pub target:   Option<SpatialRect>,
 	/// Where the filter can change its input (local px), given the params;
 	/// `None`: anywhere. A layer whose only content is a fragment reference
 	/// and whose filters all have an area filters just that band of the
 	/// fragment's canvas, reading it in place (`v1.zw`).
-	pub area:     Option<fn(&[[f32; 4]]) -> Option<Rect>>,
+	pub area:     Option<SpatialRect>,
 }
 
 /// A registered filter pass, named by
@@ -234,7 +237,7 @@ impl<'a> PaintRecord<'a> {
 
 	/// The `data` index of the row the next [`Self::push`] writes: shaders
 	/// name rows by these absolute indices.
-	pub fn next_row(&self) -> u32 {
+	pub const fn next_row(&self) -> u32 {
 		self.rows.len() as u32
 	}
 
@@ -410,7 +413,7 @@ pub fn register_paint(desc: PaintDesc) -> PaintKind {
 
 /// Label, WGSL and spatiality of every filter registered from index `from`
 /// on.
-pub(crate) fn filters_from(from: usize) -> Vec<(&'static str, Cow<'static, str>, bool)> {
+pub fn filters_from(from: usize) -> Vec<(&'static str, Cow<'static, str>, bool)> {
 	let filters = FILTERS.read();
 	filters
 		.get(from..)
@@ -421,7 +424,7 @@ pub(crate) fn filters_from(from: usize) -> Vec<(&'static str, Cow<'static, str>,
 }
 
 /// Label and WGSL of every paint kind registered from index `from` on.
-pub(crate) fn paints_from(from: usize) -> Vec<(&'static str, Cow<'static, str>)> {
+pub fn paints_from(from: usize) -> Vec<(&'static str, Cow<'static, str>)> {
 	let paints = PAINTS.read();
 	paints
 		.get(from..)

@@ -24,7 +24,7 @@ type Slots = SmallVec<[(TypeId, Box<dyn Any>); 1]>;
 
 /// Every node's typed state ([`Document::set_state`]).
 #[derive(Default)]
-pub(crate) struct NodeStates {
+pub struct NodeStates {
 	/// The nodes holding any, with each type's value.
 	map: FxHashMap<NodeId, Slots>,
 }

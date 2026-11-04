@@ -847,13 +847,13 @@ fn key(dt: &mut Front, ev: &mut Event) {
 	let Some(press) = ev.key_press() else {
 		return;
 	};
-	let handled = if command(&press, &UiKey::Char('s')) {
+	let handled = if command(&press, UiKey::Char('s')) {
 		save(dt);
 		true
-	} else if command(&press, &UiKey::Char('w')) {
+	} else if command(&press, UiKey::Char('w')) {
 		close_active(dt);
 		true
-	} else if command(&press, &UiKey::Enter) && active_snippet(dt).is_some() {
+	} else if command(&press, UiKey::Enter) && active_snippet(dt).is_some() {
 		run(dt);
 		true
 	} else {

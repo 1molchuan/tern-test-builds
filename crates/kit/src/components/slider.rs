@@ -44,13 +44,29 @@ pub struct Slider<A: 'static> {
 	/// order, ignoring the pointer and the keys.
 	disabled:  bool,
 	/// Sets the callback run with each new step while the slider moves.
-	on_input:  Option<Rc<dyn Fn(&mut A, &usize)>>,
+	#[prop(skip)]
+	on_input:  Option<OnStep<A>>,
 	/// Sets the callback run with the step a change ended on: on release
 	/// after a press or drag, at once for a key.
-	on_commit: Option<Rc<dyn Fn(&mut A, &usize)>>,
+	#[prop(skip)]
+	on_commit: Option<OnStep<A>>,
 }
 
 impl<A: 'static> Slider<A> {
+	/// Sets the callback run with each new step while the slider moves.
+	#[must_use]
+	pub fn on_input(mut self, f: impl Fn(&mut A, &usize) + 'static) -> Self {
+		self.on_input = Some(Rc::new(f));
+		self
+	}
+
+	/// Sets the callback run with the step a change ended on.
+	#[must_use]
+	pub fn on_commit(mut self, f: impl Fn(&mut A, &usize) + 'static) -> Self {
+		self.on_commit = Some(Rc::new(f));
+		self
+	}
+
 	/// A slider named `label` over `steps` (each step's text, low to high),
 	/// on the first step.
 	pub fn new(label: impl Into<String>, steps: Vec<String>) -> Self {

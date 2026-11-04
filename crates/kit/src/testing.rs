@@ -49,7 +49,7 @@ const FACES: &[FontFace] = &[
 const FALLBACKS: &[FallbackFace] = &[];
 
 /// Geist Glass, as `stencil_theme_geist::GEIST` packs it.
-pub(crate) const GEIST: ThemePack = ThemePack {
+pub const GEIST: ThemePack = ThemePack {
 	tokens:    TOKENS,
 	skins:     SKINS,
 	fonts:     FACES,

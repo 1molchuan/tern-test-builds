@@ -92,7 +92,7 @@ const IDS: [&str; 16] = [
 const SERVICE_TONES: [&str; 6] = ["accent", "info", "num", "path", "mark", "em"];
 
 /// Containers, Kubernetes, Helm, Terraform and cloud CLIs.
-pub(crate) const FAMILY: Family = Family {
+pub const FAMILY: Family = Family {
 	title: "Containers and cloud",
 	lenses: &[
 		Builtin {

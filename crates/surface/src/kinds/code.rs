@@ -210,6 +210,8 @@ pub fn memo_key(grammar: &Grammar, content: impl Hash) -> u64 {
 /// Job generations: a poll only drives the job it was started for.
 static GENERATION: AtomicU64 = AtomicU64::new(1);
 
+type SharedSource = (Arc<str>, Arc<[Range<usize>]>);
+
 /// A background highlight of up to two streams of lines (a file uses
 /// stream 0; a diff its old and new side), pulled by [`poll`].
 pub struct Hl {
@@ -222,7 +224,7 @@ pub struct Hl {
 	/// Per stream, the lines pushed.
 	total:   [usize; 2],
 	/// [`Self::source`]'s shared text and the rows not pushed yet.
-	rest:    Option<(Arc<str>, Arc<[Range<usize>]>)>,
+	rest:    Option<SharedSource>,
 	/// Whether a [`poll`] drives it.
 	polling: bool,
 }

@@ -915,10 +915,11 @@ pub(super) const HELP: stencil_harness::Help = stencil_harness::Help {
 	],
 };
 
-/// Tern's packaging metadata (`#[app(bundle)]`): its file types and folders,
-/// the session daemon's launch agents, the privacy reasons programs in its
-/// panes are asked about, a browser's `Info.plist` policy and a terminal
-/// emulator's Linux desktop entry.
+/// Tern's packaging metadata (`#[app(bundle)]`).
+///
+/// Includes file types and folders, the session daemon's launch agents, the
+/// privacy reasons programs in its panes are asked about, a browser's
+/// `Info.plist` policy and a terminal emulator's Linux desktop entry.
 pub const BUNDLE: stencil_window::BundleConfig = stencil_window::BundleConfig {
 	// Every program in a pane asks macOS as Tern (its responsible process), so
 	// each protected resource needs a reason here or the request fails without
@@ -1007,10 +1008,11 @@ pub const BUNDLE: stencil_window::BundleConfig = stencil_window::BundleConfig {
 	},
 };
 
-/// What Tern's browser blocks let pages do (`#[app(web_views)]`): Safari's
-/// user agent tokens (sites such as Atlassian's refuse WebKit's bare agent),
-/// the keyboard staying where Tern puts it (a page focusing an element must
-/// not take it from the focused pane), the Web Inspector always.
+/// What Tern's browser blocks let pages do (`#[app(web_views)]`).
+///
+/// Uses Safari's user agent tokens (sites such as Atlassian's refuse WebKit's
+/// bare agent), the keyboard staying where Tern puts it (a page focusing an
+/// element must not take it from the focused pane), the Web Inspector always.
 pub const WEB_VIEWS: stencil_window::WebViewPolicy = stencil_window::WebViewPolicy {
 	user_agent:       stencil_window::UserAgent::SafariCompatible,
 	page_takes_focus: false,

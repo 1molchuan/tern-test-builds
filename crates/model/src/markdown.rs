@@ -23,7 +23,7 @@ use crate::fence;
 const LANGS: &[&str] = &["obj", "ply", "wrl", "vrml", "x3dv", "stl", "gltf", "usda", "usd"];
 
 /// Kit markdown's renderer of model fences for app type `A`.
-pub(crate) fn embed<A: HasUi>() -> Embed<A> {
+pub fn embed<A: HasUi>() -> Embed<A> {
 	Embed { langs: LANGS, class: "m3d", render: render::<A>, height }
 }
 

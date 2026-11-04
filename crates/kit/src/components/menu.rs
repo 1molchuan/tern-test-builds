@@ -776,7 +776,7 @@ fn wire<A: HasUi>(ui: &mut Ui<A>, level: &Rc<Level<A>>, rows: &[NodeId]) {
 			}
 			return;
 		}
-		if key_down(app, &l, &key) {
+		if key_down(app, &l, key) {
 			ev.prevent();
 			ev.stop();
 		}
@@ -784,18 +784,18 @@ fn wire<A: HasUi>(ui: &mut Ui<A>, level: &Rc<Level<A>>, rows: &[NodeId]) {
 }
 
 /// Handles `key` on `level`; returns whether it was one of the menu's keys.
-fn key_down<A: HasUi>(app: &mut A, level: &Rc<Level<A>>, key: &Key) -> bool {
+fn key_down<A: HasUi>(app: &mut A, level: &Rc<Level<A>>, key: Key) -> bool {
 	let enabled: Vec<bool> = level.entries.iter().map(|e| e.enabled).collect();
 	let sel = level.sel.get();
 	let ui = app.ui();
 	match key {
 		Key::Down | Key::Up => {
-			let next = step(&enabled, sel, *key == Key::Down);
+			let next = step(&enabled, sel, key == Key::Down);
 			close_sub(ui, level);
 			highlight(ui, level, next);
 		},
 		Key::Home | Key::End => {
-			let next = step(&enabled, None, *key == Key::Home);
+			let next = step(&enabled, None, key == Key::Home);
 			close_sub(ui, level);
 			highlight(ui, level, next);
 		},
@@ -821,7 +821,7 @@ fn key_down<A: HasUi>(app: &mut A, level: &Rc<Level<A>>, key: &Key) -> bool {
 			let now = ui.now;
 			let found = {
 				let mut typed = level.typed.borrow_mut();
-				typed.push(*c, now);
+				typed.push(c, now);
 				let entries = &level.entries;
 				typed.find(entries.len(), sel.unwrap_or(0), |i| {
 					if entries[i].enabled {

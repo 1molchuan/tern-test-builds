@@ -690,7 +690,7 @@ impl Display for Value {
 
 /// A bare number as `property` stores it (e.g. `10px` for `width`).
 fn write_number(n: f32, property: Option<Property>, f: &mut Formatter<'_>) -> fmt::Result {
-	if let Some(Syntax::Angle) = property.and_then(Property::syntax) {
+	if matches!(property.and_then(Property::syntax), Some(Syntax::Angle)) {
 		return write!(f, "{}", Deg(n));
 	}
 	match property.and_then(|p| p.number_value(n)) {

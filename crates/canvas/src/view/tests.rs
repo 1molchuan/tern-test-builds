@@ -323,7 +323,7 @@ fn the_view_maps_its_keys_only_when_asked() {
 	let mut own = App::new(Snapshot::default(), Options::default());
 	let surface = own.view().surface();
 	own.ui.focus(surface);
-	own.key(rect.clone(), none);
+	own.key(rect, none);
 	assert_eq!(own.view().editor().tool(), Tool::Geo(Form::Rect));
 	let mut hosted = App::new(Snapshot::default(), Options { keys: false, chrome: false });
 	let surface = hosted.view().surface();

@@ -1,6 +1,8 @@
 //! The sticker outline: a layer's alpha dilated by a radius (a square
 //! morphological max, two separable passes) and filled with a color,
-//! composited under the content (source over outline). The radius rounds to
+//! composited under the content (source over outline).
+//!
+//! The radius rounds to
 //! whole device px, so pixel-art edges stay crisp at any scale; under one
 //! device px the filter leaves the layer as it is. Grows the filter bounds
 //! by the radius. A filter pass Clawdi registers (`outline.wgsl`).

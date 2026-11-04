@@ -887,7 +887,9 @@ trait Trim {
 	fn trim(&mut self);
 }
 
-impl<K: Eq + std::hash::Hash, V, S: std::hash::BuildHasher> Trim for std::collections::HashMap<K, V, S> {
+impl<K: Eq + std::hash::Hash, V, S: std::hash::BuildHasher> Trim
+	for std::collections::HashMap<K, V, S>
+{
 	fn trim(&mut self) {
 		if self.capacity() > TRIM_FLOOR.max(4 * self.len()) {
 			self.shrink_to(2 * self.len());

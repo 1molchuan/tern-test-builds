@@ -62,7 +62,7 @@
 //! it.
 //!
 //! The host's text system (a phone keyboard's suggestions and
-//! autocorrection, UIKit's caret, handles and edit menu) reads the
+//! autocorrection, `UIKit`'s caret, handles and edit menu) reads the
 //! composer as the text of the grid's input field ([`publish`]): the text
 //! and caret the program will show once it reads the input sent to it,
 //! predicted from the typing and ⌫ written to it ([`sending`]) and the
@@ -83,7 +83,7 @@ use super::Tern;
 
 /// The text-field command `key` with `m` is on `keyboard`, for the keys the
 /// composer may take ([`apple_command`], [`pc_command`]).
-const fn command(keyboard: Keyboard, key: &Key, m: Modifiers) -> Option<EditCommand> {
+const fn command(keyboard: Keyboard, key: Key, m: Modifiers) -> Option<EditCommand> {
 	if keyboard.is_pc() {
 		pc_command(key, m)
 	} else {
@@ -95,7 +95,7 @@ const fn command(keyboard: Keyboard, key: &Key, m: Modifiers) -> Option<EditComm
 /// Windows or Super key as `secondary`: Windows' and GTK's text-field bindings,
 /// Ctrl moving and deleting by word, never with Alt (the program's word
 /// moves, Tern's split resizing) or the Windows/Super key (the app's).
-const fn pc_command(key: &Key, m: Modifiers) -> Option<EditCommand> {
+const fn pc_command(key: Key, m: Modifiers) -> Option<EditCommand> {
 	use EditCommand as E;
 	let (extend, word) = (m.shift, m.primary);
 	if m.secondary || m.alt {
@@ -131,7 +131,7 @@ const fn pc_command(key: &Key, m: Modifiers) -> Option<EditCommand> {
 /// focus and moves) or ⌃, the program's control keys, but for the
 /// selecting ⇧⌃←/→ beside the program's ⌃←/→ word moves, cut on ⌃X and
 /// undo on ⌃Z (the suspend key a shell would stop the program with).
-const fn apple_command(key: &Key, m: Modifiers) -> Option<EditCommand> {
+const fn apple_command(key: Key, m: Modifiers) -> Option<EditCommand> {
 	use EditCommand as E;
 	let extend = m.shift;
 	if m.primary && m.alt {
@@ -191,7 +191,7 @@ pub(super) fn focused_grid(app: &Tern) -> Option<u64> {
 /// US key on a non-Latin layout or input source ([`KeyPress::latin_key`]:
 /// ⌘C typing Hangul `ㅊ` or Cyrillic `с` still copies).
 fn press_command(keyboard: Keyboard, press: &KeyPress) -> Option<EditCommand> {
-	command(keyboard, &press.latin_key(), press.mods)
+	command(keyboard, press.latin_key(), press.mods)
 }
 
 /// Whether the focused composer takes `press` from the program now.
@@ -520,7 +520,7 @@ mod tests {
 
 	#[test]
 	fn pane_and_program_chords_stay_out() {
-		let apple = |key: Key, m| command(Keyboard::Apple, &key, m);
+		let apple = |key: Key, m| command(Keyboard::Apple, key, m);
 		// ⌥⌘ arrows focus and move panes; ⌃ keys are the program's.
 		assert_eq!(apple(Key::Left, mods(true, true, true)), None);
 		assert_eq!(apple(Key::Up, mods(false, true, true)), None);
@@ -537,7 +537,7 @@ mod tests {
 	fn apple_ctrl_selects_by_word_cuts_and_undoes() {
 		let ctrl = Modifiers { secondary: true, ..Modifiers::default() };
 		let ctrl_shift = Modifiers { shift: true, ..ctrl };
-		let on = |keyboard, key: Key, m| command(keyboard, &key, m);
+		let on = |keyboard, key: Key, m| command(keyboard, key, m);
 		assert_eq!(
 			on(Keyboard::Apple, Key::Left, ctrl_shift),
 			Some(EditCommand::MoveWordLeft { extend: true })
@@ -593,7 +593,7 @@ mod tests {
 			// The physical keys held, reported as the host reports them.
 			let on = |key: Key, ctrl: bool, shift: bool, alt: bool| {
 				let held = stencil_ui::Held { shift, ctrl, alt, meta: false };
-				command(keyboard, &key, held.modifiers(keyboard.keymap()))
+				command(keyboard, key, held.modifiers(keyboard.keymap()))
 			};
 			assert_eq!(on(Key::Char('a'), true, false, false), Some(E::SelectAll));
 			assert_eq!(on(Key::Char('z'), true, false, false), Some(E::Undo));

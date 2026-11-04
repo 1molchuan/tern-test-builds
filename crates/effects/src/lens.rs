@@ -1,7 +1,8 @@
 //! `analytic-lens(<band>, <r> <g> <b> [, <pre-blur>])` (`filter`,
-//! `backdrop-filter`): refraction inside the element's shape
-//! (`-stencil-shape`, else its rounded border box): within `band` of the
-//! edge, each channel samples its source displaced inward by its signed
+//! `backdrop-filter`): refraction inside the element's shape.
+//!
+//! The shape is `-stencil-shape`, else its rounded border box: within `band` of
+//! the edge, each channel samples its source displaced inward by its signed
 //! strength along the edge normal, after an optional Gaussian pre-blur.
 
 use std::{

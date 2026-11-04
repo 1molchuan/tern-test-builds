@@ -34,7 +34,7 @@ pub struct SlotValue {
 
 /// The renderer's slot values ([`crate::Renderer::set_slot`]).
 #[derive(Debug, Default)]
-pub(crate) struct Slots(FxHashMap<SlotId, SlotValue>);
+pub struct Slots(FxHashMap<SlotId, SlotValue>);
 
 impl Slots {
 	pub(crate) fn set(&mut self, id: SlotId, v: SlotValue) {

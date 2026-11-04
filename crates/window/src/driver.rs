@@ -227,7 +227,7 @@ impl Opening {
 }
 
 /// A document of any type that a driver opens ([`Opening`]).
-pub(crate) trait Open {
+pub trait Open {
 	/// Opens it in a window of its own named `name`.
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	fn window(

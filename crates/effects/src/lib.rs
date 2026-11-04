@@ -42,9 +42,11 @@ use stencil_ui::{
 };
 
 /// The effects as a [`Plugin`] (`#[app(plugins = [stencil_effects::Effects,
-/// ..])]`): registers every effect with the CSS engine, the renderer and the
-/// document (properties, functions, paint kinds, filter passes and element
-/// extensions), which must precede the first stylesheet parse.
+/// ..])]`).
+///
+/// Registers every effect with the CSS engine, the renderer and the document
+/// (properties, functions, paint kinds, filter passes and element extensions),
+/// which must precede the first stylesheet parse.
 pub struct Effects;
 
 impl Plugin for Effects {

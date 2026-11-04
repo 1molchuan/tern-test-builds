@@ -70,7 +70,7 @@ type BoxedState = Box<dyn NodeState + Send + Sync>;
 type BoxedState = Box<dyn NodeState>;
 
 /// Every [`NodeState`] of a renderer, by type.
-pub(crate) type NodeStates = FxHashMap<TypeId, BoxedState>;
+pub type NodeStates = FxHashMap<TypeId, BoxedState>;
 
 /// What [`RenderNode::prepare`] uploads with.
 #[derive(Debug)]
@@ -135,7 +135,7 @@ impl<'a> NodeEncode<'a> {
 
 /// A node as a scene holds it ([`Cmd::Node`]).
 #[derive(Clone)]
-pub(crate) struct NodeRef(pub(crate) Arc<dyn RenderNode>);
+pub struct NodeRef(pub(crate) Arc<dyn RenderNode>);
 
 impl NodeRef {
 	/// The node's identity: its allocation, which a [`NodeGpu`]'s `Weak`
@@ -153,7 +153,7 @@ impl std::fmt::Debug for NodeRef {
 
 /// A node's renders, by [`NodeRef::key`] in [`Shared::nodes`].
 #[derive(Debug)]
-pub(crate) struct NodeGpu {
+pub struct NodeGpu {
 	source:  Weak<dyn RenderNode>,
 	renders: Vec<NodeRender>,
 	/// Last frame that drew it.
@@ -172,7 +172,7 @@ struct NodeRender {
 
 /// A render [`Canvas::encode_nodes`] draws this frame.
 #[derive(Debug)]
-pub(crate) struct NodePass {
+pub struct NodePass {
 	/// The node, which the frame's scene holds: the canvas keeps its passes
 	/// until its next plan, past the scene, so they keep neither the node
 	/// nor what it draws alive.
@@ -182,7 +182,7 @@ pub(crate) struct NodePass {
 }
 
 /// Appends every node `scene` draws, referenced fragments' included.
-pub(crate) fn collect(scene: &Scene, out: &mut Vec<Weak<dyn RenderNode>>) {
+pub fn collect(scene: &Scene, out: &mut Vec<Weak<dyn RenderNode>>) {
 	for cmd in &scene.cmds {
 		match cmd {
 			Cmd::Node { node, .. } => out.push(Arc::downgrade(&node.0)),
@@ -194,7 +194,7 @@ pub(crate) fn collect(scene: &Scene, out: &mut Vec<Weak<dyn RenderNode>>) {
 
 /// Hash of the versions of `nodes` (a dropped one counts as 0): what a
 /// fragment canvas drawing them shows besides its recording.
-pub(crate) fn versions(nodes: &[Weak<dyn RenderNode>]) -> u64 {
+pub fn versions(nodes: &[Weak<dyn RenderNode>]) -> u64 {
 	nodes
 		.iter()
 		.fold(0, |h, n| mix(h, n.upgrade().map_or(0, |n| n.version())))
@@ -234,26 +234,24 @@ impl Canvas {
 			render.used = frame;
 			return Some(render.image);
 		}
-		let image = match data.renders.iter_mut().find(|r| fits(r) && r.used < frame) {
-			Some(render) => {
-				render.version = version;
-				render.used = frame;
-				let image = render.image;
-				if let Some(entry) = sh.images.get_mut(&image) {
-					entry.version += 1;
-				}
-				image
-			},
-			None => {
-				let image = sh.insert_render_image(&gpu.device, size);
-				self.timings.created += 1;
-				if let Some(data) = sh.nodes.get_mut(&node.key()) {
-					data
-						.renders
-						.push(NodeRender { size, scale, version, image, used: frame });
-				}
-				image
-			},
+		let image = if let Some(render) = data.renders.iter_mut().find(|r| fits(r) && r.used < frame)
+		{
+			render.version = version;
+			render.used = frame;
+			let image = render.image;
+			if let Some(entry) = sh.images.get_mut(&image) {
+				entry.version += 1;
+			}
+			image
+		} else {
+			let image = sh.insert_render_image(&gpu.device, size);
+			self.timings.created += 1;
+			if let Some(data) = sh.nodes.get_mut(&node.key()) {
+				data
+					.renders
+					.push(NodeRender { size, scale, version, image, used: frame });
+			}
+			image
 		};
 		node.0.prepare(&mut NodeUpload {
 			adapter: &gpu.adapter,

@@ -88,7 +88,17 @@ pub struct Select<A: 'static, T: 'static> {
 	/// Starts disabled.
 	disabled:    bool,
 	/// Sets the callback run with the new value.
-	on_change:   Option<Rc<dyn Fn(&mut A, &T)>>,
+	#[prop(skip)]
+	on_change:   Option<OnChange<A, T>>,
+}
+
+impl<A: 'static, T: 'static> Select<A, T> {
+	/// Sets the callback run with the new value.
+	#[must_use]
+	pub fn on_change(mut self, f: impl Fn(&mut A, &T) + 'static) -> Self {
+		self.on_change = Some(Rc::new(f));
+		self
+	}
 }
 
 impl<A: 'static, T: Clone + PartialEq + 'static> Select<A, T> {
@@ -453,10 +463,18 @@ pub struct Combo<A: 'static> {
 	/// Sets the suggestions.
 	suggestions: Vec<String>,
 	/// Sets the callback run with the text after every edit or pick.
-	on_change:   Option<Rc<dyn Fn(&mut A, &str)>>,
+	#[prop(skip)]
+	on_change:   Option<OnText<A>>,
 }
 
 impl<A: 'static> Combo<A> {
+	/// Sets the callback run with the text after every edit or pick.
+	#[must_use]
+	pub fn on_change(mut self, f: impl Fn(&mut A, &str) + 'static) -> Self {
+		self.on_change = Some(Rc::new(f));
+		self
+	}
+
 	/// Sets the initial text.
 	#[must_use]
 	pub fn value(mut self, value: impl Into<String>) -> Self {
@@ -625,8 +643,7 @@ fn show_list<A: HasUi>(ui: &mut Ui<A>, root: NodeId, all: bool) {
 	};
 	let suggestions = ui
 		.state_mut::<ComboState<A>>(root)
-		.map(|s| std::mem::take(&mut s.suggestions))
-		.unwrap_or_default();
+		.map_or_default(|s| std::mem::take(&mut s.suggestions));
 	for (row, &i) in shown.iter().enumerate() {
 		let opt = ui.create(Tag::Div);
 		ui.add_class(opt, "mi");

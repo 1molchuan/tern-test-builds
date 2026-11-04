@@ -521,7 +521,7 @@ impl Front {
 
 	/// The shell's keys (panels see theirs first).
 	fn key(&mut self, event: &mut Event) {
-		let Some(key) = event.key.clone() else {
+		let Some(key) = event.key else {
 			return;
 		};
 		let mods = event.mods;

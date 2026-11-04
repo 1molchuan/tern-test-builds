@@ -38,7 +38,9 @@ pub const INDENT_LINES: usize = 100_000;
 
 /// Whether `head` (the start of a file) looks binary: a PDF signature, or a
 /// NUL within the first [`SNIFF_BYTES`] bytes. UTF-16 with a BOM is text
-/// (NULs are normal there). A PDF can open with kilobytes of uncompressed
+/// (NULs are normal there).
+///
+/// A PDF can open with kilobytes of uncompressed
 /// metadata (an XMP packet) and no NUL in sight.
 #[must_use]
 pub fn sniff_binary(head: &[u8]) -> bool {

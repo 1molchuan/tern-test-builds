@@ -542,7 +542,7 @@ fn select(app: &mut Tern, i: usize, reveal: bool) {
 
 /// The filter's keys (see the module docs); the rest edit it.
 fn keydown(app: &mut Tern, ev: &mut Event) {
-	let Some(key) = &ev.key else {
+	let Some(key) = ev.key else {
 		return;
 	};
 	let empty = app.ui.input_value(app.complete.input).is_empty();
@@ -614,7 +614,7 @@ fn keep_focus(app: &mut Tern, ev: &mut Event) {
 
 /// What `key` with physical keys `held` does in the filter; `empty`: the
 /// filter is empty.
-const fn act(key: &Key, held: Held, empty: bool) -> Option<Act> {
+const fn act(key: Key, held: Held, empty: bool) -> Option<Act> {
 	let ctrl = held.ctrl && !held.meta && !held.alt;
 	let plain = !(held.ctrl || held.meta || held.alt || held.shift);
 	Some(match key {
@@ -938,16 +938,16 @@ mod tests {
 		let ctrl = Held { ctrl: true, ..Held::default() };
 		let shift = Held { shift: true, ..Held::default() };
 		// ⇥ picks the selected candidate, closing the list; ⇧⇥ moves up.
-		assert_eq!(act(&Key::Tab, none, false), Some(Act::Accept));
-		assert_eq!(act(&Key::Tab, none, true), Some(Act::Accept));
-		assert_eq!(act(&Key::Tab, shift, false), Some(Act::Move(-1)));
-		assert_eq!(act(&Key::Char('p'), ctrl, false), Some(Act::Move(-1)));
-		assert_eq!(act(&Key::Char('p'), none, false), None, "a letter edits the filter");
-		assert_eq!(act(&Key::Right, none, false), Some(Act::Accept));
-		assert_eq!(act(&Key::Right, shift, false), None, "⇧→ selects in the field");
-		assert_eq!(act(&Key::Char('g'), ctrl, true), Some(Act::Dismiss));
-		assert_eq!(act(&Key::Char('w'), ctrl, false), Some(Act::Clear));
-		assert_eq!(act(&Key::Backspace, none, true), Some(Act::Erase));
-		assert_eq!(act(&Key::Backspace, none, false), None, "⌫ edits a non-empty filter");
+		assert_eq!(act(Key::Tab, none, false), Some(Act::Accept));
+		assert_eq!(act(Key::Tab, none, true), Some(Act::Accept));
+		assert_eq!(act(Key::Tab, shift, false), Some(Act::Move(-1)));
+		assert_eq!(act(Key::Char('p'), ctrl, false), Some(Act::Move(-1)));
+		assert_eq!(act(Key::Char('p'), none, false), None, "a letter edits the filter");
+		assert_eq!(act(Key::Right, none, false), Some(Act::Accept));
+		assert_eq!(act(Key::Right, shift, false), None, "⇧→ selects in the field");
+		assert_eq!(act(Key::Char('g'), ctrl, true), Some(Act::Dismiss));
+		assert_eq!(act(Key::Char('w'), ctrl, false), Some(Act::Clear));
+		assert_eq!(act(Key::Backspace, none, true), Some(Act::Erase));
+		assert_eq!(act(Key::Backspace, none, false), None, "⌫ edits a non-empty filter");
 	}
 }

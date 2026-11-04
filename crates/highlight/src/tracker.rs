@@ -484,7 +484,7 @@ thread_local! {
 /// viewport's lines exact and published; whether any has published
 /// viewport lines its view has not synced yet (tick the views, then ask
 /// again: a sync can ask for more).
-pub(super) fn settle() -> bool {
+pub fn settle() -> bool {
 	let trackers: Vec<Arc<Shared>> = TRACKERS.with_borrow_mut(|trackers| {
 		trackers.retain(|t| t.strong_count() > 0);
 		trackers.iter().filter_map(Weak::upgrade).collect()

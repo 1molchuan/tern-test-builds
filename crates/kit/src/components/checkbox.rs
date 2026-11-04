@@ -5,6 +5,8 @@ use std::rc::Rc;
 
 use stencil_ui::{Component, EventKind, Handle, HasUi, Key, NodeId, Props, Tag, Ui};
 
+type OnChange<A> = Rc<dyn Fn(&mut A, &bool)>;
+
 /// A checkbox's state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CheckState {
@@ -68,10 +70,18 @@ pub struct Checkbox<A: 'static> {
 	title:     Option<String>,
 	/// Sets the callback run with the new checked state (never mixed) after
 	/// a click or Space changed it.
-	on_change: Option<Rc<dyn Fn(&mut A, &bool)>>,
+	#[prop(skip)]
+	on_change: Option<OnChange<A>>,
 }
 
 impl<A: 'static> Checkbox<A> {
+	/// Sets the callback run with the new checked state after a click or Space.
+	#[must_use]
+	pub fn on_change(mut self, f: impl Fn(&mut A, &bool) + 'static) -> Self {
+		self.on_change = Some(Rc::new(f));
+		self
+	}
+
 	/// Names a checkbox without a visible label (a grid's row checkbox).
 	#[must_use]
 	pub fn aria_label(mut self, label: impl Into<String>) -> Self {

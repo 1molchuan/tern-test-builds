@@ -34,7 +34,7 @@ fn words(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
 /// misspelled (case-insensitively), each with its listed guesses; learning
 /// or ignoring a word takes it off the list.
 #[derive(Debug, Default)]
-pub(crate) struct Dictionary {
+pub struct Dictionary {
 	/// Misspelled words (lowercase) and their guesses.
 	words: Mutex<BTreeMap<String, Vec<String>>>,
 }

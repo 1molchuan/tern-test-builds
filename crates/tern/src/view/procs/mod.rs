@@ -1359,7 +1359,7 @@ fn fold(app: &mut Tern, id: u64, pid: u32, shut: Option<bool>) {
 
 /// Keys in block `id`'s table (the table in the module docs).
 fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
-	let Some(key) = ev.key.clone() else {
+	let Some(key) = ev.key else {
 		return;
 	};
 	let m = ev.mods;
@@ -1510,7 +1510,7 @@ fn filtered(app: &mut Tern, id: u64, ev: &Event) {
 /// Keys in the filter: ↓ and ↵ go to the table (its first row when none is
 /// selected); Esc clears, then goes back to the table.
 fn filter_key(app: &mut Tern, id: u64, ev: &mut Event) {
-	let Some(key) = ev.key.clone() else {
+	let Some(key) = ev.key else {
 		return;
 	};
 	let Some(view) = app.stage.procs_mut(id) else {

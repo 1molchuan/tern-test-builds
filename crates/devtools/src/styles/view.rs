@@ -1281,7 +1281,7 @@ fn editor_key(dt: &mut Front, ev: &mut Event) {
 	let suggesting = e.suggest.as_ref().is_some_and(|s| !s.items.is_empty());
 	let field = e.field;
 	let mods = ev.mods;
-	match ev.key.clone() {
+	match ev.key {
 		Some(Key::Enter) => {
 			accept_suggestion(dt);
 			let new_name = dt

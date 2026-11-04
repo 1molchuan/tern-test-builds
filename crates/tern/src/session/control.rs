@@ -45,7 +45,7 @@ impl Session {
 	/// that connection (a reconnected daemon numbers calls afresh). Only
 	/// this machine's daemon drives this window: another host's is dropped.
 	pub(super) fn hear_control_call(
-		&mut self,
+		&self,
 		host: HostId,
 		client: &Client,
 		(call, conn): (u64, u64),

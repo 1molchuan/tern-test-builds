@@ -57,8 +57,9 @@ type Entry = (TypeId, &'static [&'static str], Box<dyn Any + Send + Sync>);
 /// Every registered [`Embed`].
 static EMBEDS: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 
-/// Registers `embed` for markdown views of app type `A` (on every thread):
-/// fences in its languages draw through it. Registering the same languages
+/// Registers `embed` for markdown views of app type `A` on every thread.
+///
+/// Fences in its languages draw through it. Registering the same languages
 /// again replaces the earlier renderer; a language two renderers claim
 /// draws through the later one.
 pub fn register_embed<A: 'static>(embed: Embed<A>) {
@@ -81,7 +82,7 @@ pub fn is_embed(lang: &str) -> bool {
 
 /// The renderer of fence language `lang` for app type `A` (none for an
 /// empty language: indented code and bare fences).
-pub(super) fn embed<A: 'static>(lang: &str) -> Option<Embed<A>> {
+pub fn embed<A: 'static>(lang: &str) -> Option<Embed<A>> {
 	if lang.is_empty() {
 		return None;
 	}
@@ -96,7 +97,7 @@ pub(super) fn embed<A: 'static>(lang: &str) -> Option<Embed<A>> {
 }
 
 /// The figure classes of app type `A`'s renderers.
-pub(super) fn classes<A: 'static>() -> Vec<&'static str> {
+pub fn classes<A: 'static>() -> Vec<&'static str> {
 	let id = TypeId::of::<A>();
 	EMBEDS
 		.lock()

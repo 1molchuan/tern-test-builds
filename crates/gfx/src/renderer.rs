@@ -405,9 +405,9 @@ pub struct Pipelines {
 /// Handle to [`Shared`]: `Arc` where planning threads share it, `Rc` on
 /// wasm32 (one thread; wgpu handles are `!Send` there).
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) type SharedRef = Arc<Shared>;
+pub type SharedRef = Arc<Shared>;
 #[cfg(target_arch = "wasm32")]
-pub(crate) type SharedRef = Rc<Shared>;
+pub type SharedRef = Rc<Shared>;
 
 /// State every canvas plans and encodes against: pipelines, the glyph atlas,
 /// images, SVG rasters, render nodes, the frame counter and options-derived
@@ -1985,7 +1985,7 @@ impl Renderer {
 	/// nothing: the screen may not show the last frame presented (the window was
 	/// hidden, exposed or resized), or the present must go out with the frame
 	/// (native view geometry in its transaction).
-	pub fn forget_screen(&mut self) {
+	pub const fn forget_screen(&mut self) {
 		self.screen = None;
 	}
 
@@ -2187,12 +2187,11 @@ impl Renderer {
 	fn copy_frame(&mut self, gpu: &Gpu, view: &wgpu::TextureView, drawn: Drawn) {
 		let start = web_time::Instant::now();
 		let span = tracing::trace_span!("copy").entered();
-		let (mut encoder, work) = match drawn.work {
-			Some(Work { rendered, encoder, passes }) => (encoder, Some((rendered, passes))),
-			None => {
-				let desc = wgpu::CommandEncoderDescriptor { label: Some("stencil copy") };
-				(gpu.device.create_command_encoder(&desc), None)
-			},
+		let (mut encoder, work) = if let Some(Work { rendered, encoder, passes }) = drawn.work {
+			(encoder, Some((rendered, passes)))
+		} else {
+			let desc = wgpu::CommandEncoderDescriptor { label: Some("stencil copy") };
+			(gpu.device.create_command_encoder(&desc), None)
 		};
 		{
 			let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

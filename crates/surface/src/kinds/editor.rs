@@ -1292,7 +1292,10 @@ fn field_lines<A: 'static>(ui: &Ui<A>, runs: &[Run], text: &str) -> Option<Vec<F
 				let o = open.get_or_insert_with(|| Open {
 					y:     g.y,
 					h:     g.h,
-					stops: pending.drain(..).map(|p| (p, g.x)).collect(),
+					stops: std::mem::take(&mut pending)
+						.into_iter()
+						.map(|p| (p, g.x))
+						.collect(),
 					right: g.x,
 				});
 				o.stops.push((b, g.x));

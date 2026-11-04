@@ -268,7 +268,7 @@ const MAX_REGISTERED: usize = Property::LONGHAND_CAPACITY - LONGHANDS;
 /// A [`PLACES`] entry not worked out yet.
 const UNPLACED: u32 = u32::MAX;
 
-/// Registered longhands' storage: [`Values::registered`]`[0]` holds the
+/// Registered longhands' storage: [`Values::registered`] at index `0` holds the
 /// reset ones, `[1]` the inherited ones, each in id order. Per registered
 /// longhand (by id past the built-ins): its group in bit 16 and its index in
 /// it below, or [`UNPLACED`]. A place depends only on the registrations
@@ -310,7 +310,7 @@ pub(super) fn initial_value(p: Property) -> Value {
 /// The bit of longhand `p`'s group in a set of groups: built-in groups take
 /// bits `0..GROUP_COUNT`, the registered reset and inherited groups the next
 /// two ([`Values::departs`]).
-pub(crate) fn group_mask(p: Property) -> u64 {
+pub fn group_mask(p: Property) -> u64 {
 	if let Some(&(g, _)) = PLACE.get(p.index()) {
 		return 1 << g;
 	}

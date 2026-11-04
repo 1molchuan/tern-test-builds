@@ -227,7 +227,7 @@ fn press(app: &mut Tern, key: Key, held: Held) {
 		_ => None,
 	};
 	let key = key.lowercase();
-	let down = InputEvent::KeyDown { key: key.clone(), mods, repeat: false, physical };
+	let down = InputEvent::KeyDown { key, mods, repeat: false, physical };
 	let taken = Ui::handle_input(app, down);
 	if !taken
 		&& !held.ctrl

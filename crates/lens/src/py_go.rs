@@ -61,7 +61,7 @@ const PYTEST_DECLINE: &[&str] = &[
 ];
 
 /// Python and Go tooling.
-pub(crate) const FAMILY: Family = Family {
+pub const FAMILY: Family = Family {
 	title: "Python and Go",
 	lenses: &[
 		Builtin { id: "py.test", name: "Python tests", commands: "pytest" },

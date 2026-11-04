@@ -1,4 +1,6 @@
-//! A screenshot's frame: the captured window over an opaque backing (the
+//! A screenshot's frame.
+//!
+//! The captured window over an opaque backing (the
 //! canvas color: glass has no desktop to show offscreen) with rounded
 //! corners, shadows and a rim, on a backdrop ([`stencil_ui::screenshot`]
 //! renders the window and reads the framed scene back).

@@ -25,7 +25,9 @@ pub enum Mode {
 }
 
 /// An app's main document plus what the runtime needs to run it, on every
-/// target: natively [`cli::run`](crate::cli::run) builds the window,
+/// target.
+///
+/// Natively [`cli::run`](crate::cli::run) builds the window,
 /// `register`, `unregister` and `bundle` from it (`stencil-harness`'s
 /// `Harness` adds `shot`, `serve` and `ctl`); on wasm32 `web::mount` mounts
 /// it on a page's `<canvas>`.

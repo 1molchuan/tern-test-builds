@@ -117,7 +117,7 @@ fn measure(name: &str, args: &Args, mut frame: impl FnMut(usize)) {
 	times.sort_by(f64::total_cmp);
 	let n = times.len();
 	let median = if n % 2 == 0 {
-		(times[n / 2 - 1] + times[n / 2]) * 0.5
+		f64::midpoint(times[n / 2 - 1], times[n / 2])
 	} else {
 		times[n / 2]
 	};

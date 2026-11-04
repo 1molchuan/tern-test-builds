@@ -390,8 +390,9 @@ pub const GRID: Options = Options {
 	scrollbar:      Scrollbar::Auto,
 };
 
-/// The grid's row height (px) at font size `font` and device `scale`, as
-/// its cells measure it: the face the Font setting's families resolve to
+/// The grid's row height (px) at font size `font` and device `scale`.
+///
+/// As its cells measure it: the face the Font setting's families resolve to
 /// (then the built-in [`FONT_FAMILY`]) at the Font weight, [`GRID`]'s line
 /// height adjusted by the Line height setting. For views that take the
 /// terminal's row, such as file blocks' code views.

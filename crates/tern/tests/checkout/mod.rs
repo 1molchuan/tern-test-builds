@@ -18,7 +18,8 @@ pub fn crate_dir() -> PathBuf {
 }
 
 fn var(name: &str) -> PathBuf {
-	std::env::var_os(name)
-		.map(PathBuf::from)
-		.unwrap_or_else(|| panic!("{name} is unset: run the tests with cargo test or cargo nextest"))
+	std::env::var_os(name).map_or_else(
+		|| panic!("{name} is unset: run the tests with cargo test or cargo nextest"),
+		PathBuf::from,
+	)
 }

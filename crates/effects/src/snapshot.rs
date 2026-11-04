@@ -1,9 +1,12 @@
-//! CSS-described snapshot transitions: an element's
-//! `-stencil-snapshot-transition`, `-stencil-snapshot-duration` and
-//! `-stencil-snapshot-target` choose how its retained capture
+//! CSS-described snapshot transitions.
+//!
+//! An element's `-stencil-snapshot-transition`, `-stencil-snapshot-duration`
+//! and `-stencil-snapshot-target` choose how its retained capture
 //! ([`stencil_ui::snapshot`]) plays out over the document once the element
 //! is gone ([`DocumentTransitions::transition_subtree`],
-//! [`UiTransitions::transition_subtree_then`]). Retained snapshots also play
+//! [`UiTransitions::transition_subtree_then`]).
+//!
+//! Retained snapshots also play
 //! explicitly ([`DocumentTransitions::play_snapshot`]) on the document clock:
 //! freeze and seek move them as they move CSS animations, and reduced motion
 //! substitutes a fade of at most 150ms.
@@ -90,6 +93,7 @@ fn wipe_rect(rect: gfx::Rect, direction: Direction, t: f32) -> gfx::Rect {
 
 /// Draws an outgoing snapshot over replacement content. Progress 0 is
 /// intact, 1 is absent; reduced motion uses a fade without travel/blur.
+///
 /// `Genie::target` is in the same scene coordinates as `rect`. False unless
 /// the snapshot is ready.
 pub fn draw_transition(

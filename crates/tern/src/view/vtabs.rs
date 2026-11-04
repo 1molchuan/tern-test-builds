@@ -402,8 +402,16 @@ pub fn sync(app: &mut Tern) {
 			app,
 			FlipSpace::Container { node: list, stay_hidden: false },
 			|app: &Tern| -> Vec<(Part, NodeId)> {
-				let rows = app.vtabs.rows.iter().map(|&(tab, node)| (Part::Row(tab), node));
-				let heads = app.vtabs.heads.iter().map(|&(id, node)| (Part::Head(id), node));
+				let rows = app
+					.vtabs
+					.rows
+					.iter()
+					.map(|&(tab, node)| (Part::Row(tab), node));
+				let heads = app
+					.vtabs
+					.heads
+					.iter()
+					.map(|&(id, node)| (Part::Head(id), node));
 				rows.chain(heads).collect()
 			},
 			change,

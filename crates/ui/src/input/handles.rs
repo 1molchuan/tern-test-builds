@@ -361,7 +361,7 @@ pub(super) fn grab(doc: &mut Document, pointer: u32, pos: [f32; 2]) -> bool {
 	let aim = end.aim();
 	doc.input.handles.grab =
 		Some(Grab { pointer, owner, fixed, offset: [aim[0] - pos[0], aim[1] - pos[1]] });
-	doc.input.loupe = Some(Some(aim));
+	doc.input.loupe = super::Loupe::Show(aim);
 	true
 }
 
@@ -377,7 +377,7 @@ pub(super) fn moved<A: HasUi>(app: &mut A, pointer: u32, pos: [f32; 2]) -> Optio
 		.filter(|grab| grab.pointer == pointer)?;
 	let aim = [pos[0] + grab.offset[0], pos[1] + grab.offset[1]];
 	let end = drag_end(app, grab, aim);
-	app.ui().input.loupe = Some(Some(end.map_or(aim, End::aim)));
+	app.ui().input.loupe = super::Loupe::Show(end.map_or(aim, End::aim));
 	Some(true)
 }
 
@@ -430,7 +430,7 @@ pub(super) fn up(doc: &mut Document, pointer: u32) -> Option<bool> {
 		.grab
 		.filter(|grab| grab.pointer == pointer)?;
 	doc.input.handles.grab = None;
-	doc.input.loupe = Some(None);
+	doc.input.loupe = super::Loupe::Hide;
 	if doc.host.caps.edit_menus && live(doc, grab.owner) {
 		show_menu(doc, grab.owner);
 	}
@@ -444,7 +444,7 @@ pub(super) fn cancel(doc: &mut Document, id: u32) -> bool {
 		return false;
 	}
 	doc.input.handles.grab = None;
-	doc.input.loupe = Some(None);
+	doc.input.loupe = super::Loupe::Hide;
 	true
 }
 
@@ -521,7 +521,7 @@ fn color(doc: &Document, owner: Owner) -> Rgba {
 
 /// Paints the shown handles over everything in `scene` (viewport CSS px),
 /// where the selection's ends are now.
-pub(crate) fn paint(doc: &Document, scene: &mut gfx::Scene) {
+pub fn paint(doc: &Document, scene: &mut gfx::Scene) {
 	let Some(owner) = shown(doc) else {
 		return;
 	};

@@ -613,7 +613,7 @@ fn reveal(dt: &mut Front) {
 
 /// The panel's keys: ⌘E records, ⇧⌘E clears, ↑↓ move through frames.
 fn key(dt: &mut Front, ev: &mut Event) {
-	let Some(key) = ev.key.clone() else {
+	let Some(key) = ev.key else {
 		return;
 	};
 	let cmd = if cfg!(target_os = "macos") {

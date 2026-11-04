@@ -23,7 +23,7 @@ use crate::{
 
 /// Which of a slot's values an animation drives.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Drives {
+pub struct Drives {
 	/// `opacity`.
 	pub(crate) opacity:   bool,
 	/// `transform`, `translate`, `rotate` or `scale`.
@@ -31,7 +31,7 @@ pub(crate) struct Drives {
 }
 
 /// One node's slot.
-pub(crate) struct ValueSlot {
+pub struct ValueSlot {
 	/// The renderer's slot.
 	pub(crate) id:        gfx::SlotId,
 	/// What the animations drive.
@@ -45,7 +45,7 @@ pub(crate) struct ValueSlot {
 
 /// The document's value slots.
 #[derive(Default)]
-pub(crate) struct ValueSlots {
+pub struct ValueSlots {
 	/// Slot per animated node.
 	slots:               FxHashMap<NodeId, ValueSlot>,
 	/// Slots released since the last push: the renderer forgets them.
@@ -123,7 +123,7 @@ impl ValueSlots {
 	}
 
 	/// Whether the paint stage has something to push.
-	pub(crate) fn pending(&self) -> bool {
+	pub(crate) const fn pending(&self) -> bool {
 		self.dirty || !self.released.is_empty()
 	}
 }
@@ -135,7 +135,7 @@ const TRANSFORMS: [Property; 4] =
 	[Property::Transform, Property::Translate, Property::Rotate, Property::Scale];
 
 /// Which values a slot of `node` would drive, when it may hold one.
-pub(crate) fn qualifies(doc: &Document, node: NodeId) -> Option<Drives> {
+pub fn qualifies(doc: &Document, node: NodeId) -> Option<Drives> {
 	#[cfg(test)]
 	{
 		if doc.anim.value_slots.off {
@@ -220,7 +220,7 @@ fn transform_slot_ok(doc: &Document, node: NodeId) -> bool {
 				.iter()
 				.flat_map(|e| &e.tracks)
 				.filter(|t| t.property == p)
-				.all(|t| t.frames.iter().all(|f| f.value.as_ref().is_none_or(&fine)))
+				.all(|t| t.frames.iter().all(|f| f.value.as_ref().is_none_or(fine)))
 	})
 }
 

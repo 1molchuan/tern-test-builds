@@ -23,7 +23,9 @@ impl Handle for NodeId {
 	}
 }
 
-/// A reusable piece of UI. Props are builder setters on the implementing type
+/// A reusable piece of UI.
+///
+/// Props are builder setters on the implementing type
 /// (which is `Default`; [`Props`](crate::Props) derives both); `ui!` calls
 /// `Name::default().prop(v)…` and then [`Component::mount`]. A component that
 /// keeps state between events stores it on its root node

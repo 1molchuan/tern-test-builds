@@ -248,7 +248,7 @@ fn lerp_filter(a: &FilterFn, b: &FilterFn, t: f32) -> Option<FilterFn> {
 /// Interpolates a registered function's arguments pairwise by value kind;
 /// `None` (discrete) when their counts differ or a pair does not
 /// interpolate.
-pub(crate) fn lerp_args(a: &[Value], b: &[Value], t: f32) -> Option<std::rc::Rc<[Value]>> {
+pub fn lerp_args(a: &[Value], b: &[Value], t: f32) -> Option<std::rc::Rc<[Value]>> {
 	if a.len() != b.len() {
 		return None;
 	}

@@ -271,7 +271,7 @@ impl Output {
 			return;
 		}
 		// SAFETY: locked above.
-		let frame = unsafe { frame(&pixels, ROTATION.load(Ordering::Relaxed), &self.ivars().config) };
+		let frame = unsafe { frame(&pixels, ROTATION.load(Ordering::Relaxed), self.ivars().config) };
 		// SAFETY: locked above with the same flags.
 		unsafe { CVPixelBufferUnlockBaseAddress(&pixels, CVPixelBufferLockFlags::ReadOnly) };
 		if let Some(frame) = frame {
@@ -285,7 +285,7 @@ impl Output {
 ///
 /// # Safety
 /// `pixels` must be locked for reading.
-unsafe fn frame(pixels: &CVPixelBuffer, rotation: u32, config: &CameraConfig) -> Option<Frame> {
+unsafe fn frame(pixels: &CVPixelBuffer, rotation: u32, config: CameraConfig) -> Option<Frame> {
 	let plane = |index: usize| {
 		let base = CVPixelBufferGetBaseAddressOfPlane(pixels, index);
 		let row = CVPixelBufferGetBytesPerRowOfPlane(pixels, index);

@@ -918,7 +918,7 @@ fn place(app: &mut Tern, fresh: bool) {
 
 /// The filter's keys (see the module docs); the rest edit it.
 fn keydown(app: &mut Tern, ev: &mut Event) {
-	let Some(key) = &ev.key else {
+	let Some(key) = ev.key else {
 		return;
 	};
 	let empty = app.ui.input_value(app.crumbs.input).is_empty();
@@ -933,7 +933,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 
 /// What `key` with physical keys `held` does in the filter; `empty`: the
 /// filter is empty, so ← → move in the tree rather than the field.
-const fn act(key: &Key, held: Held, empty: bool) -> Option<Act> {
+const fn act(key: Key, held: Held, empty: bool) -> Option<Act> {
 	let ctrl = held.ctrl && !held.meta && !held.alt;
 	let plain = !(held.ctrl || held.meta || held.alt || held.shift);
 	let alt = held.alt && !(held.ctrl || held.meta || held.shift);
@@ -1167,14 +1167,14 @@ mod tests {
 		let none = Held::default();
 		let alt = Held { alt: true, ..Held::default() };
 		let ctrl = Held { ctrl: true, ..Held::default() };
-		assert_eq!(act(&Key::Right, none, true), Some(Act::Right));
-		assert_eq!(act(&Key::Right, none, false), None);
-		assert_eq!(act(&Key::Left, none, true), Some(Act::Left));
-		assert_eq!(act(&Key::Left, none, false), None);
-		assert_eq!(act(&Key::Down, none, false), Some(Act::Move(1)));
-		assert_eq!(act(&Key::Char('p'), ctrl, false), Some(Act::Move(-1)));
-		assert_eq!(act(&Key::Enter, alt, false), Some(Act::Enter(true)));
-		assert_eq!(act(&Key::Escape, none, false), Some(Act::Escape));
-		assert_eq!(act(&Key::Char('a'), none, true), None);
+		assert_eq!(act(Key::Right, none, true), Some(Act::Right));
+		assert_eq!(act(Key::Right, none, false), None);
+		assert_eq!(act(Key::Left, none, true), Some(Act::Left));
+		assert_eq!(act(Key::Left, none, false), None);
+		assert_eq!(act(Key::Down, none, false), Some(Act::Move(1)));
+		assert_eq!(act(Key::Char('p'), ctrl, false), Some(Act::Move(-1)));
+		assert_eq!(act(Key::Enter, alt, false), Some(Act::Enter(true)));
+		assert_eq!(act(Key::Escape, none, false), Some(Act::Escape));
+		assert_eq!(act(Key::Char('a'), none, true), None);
 	}
 }

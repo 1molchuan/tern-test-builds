@@ -254,6 +254,10 @@ fn registered_filters_convert_and_paint_sources_run_only_where_used() {
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
 	let mut doc = Document::new();
+	#[allow(
+		clippy::literal_string_with_formatting_args,
+		reason = "CSS braces are literal, not formatting arguments"
+	)]
 	let errors = doc.add_sheet(
 		"registered.css",
 		r"

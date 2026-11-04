@@ -6,7 +6,7 @@ use stencil_geom::{Point, Rect, Size};
 
 /// Width and height in points.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct Size64 {
+pub struct Size64 {
 	/// Horizontal extent in points.
 	pub width:  f64,
 	/// Vertical extent in points.
@@ -15,7 +15,7 @@ pub(crate) struct Size64 {
 
 /// A position in view points, origin at the top-left corner of the view.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct Point64 {
+pub struct Point64 {
 	/// Distance from the left edge.
 	pub x: f64,
 	/// Distance from the top edge.
@@ -24,7 +24,7 @@ pub(crate) struct Point64 {
 
 /// An axis-aligned rectangle in view points (top-left origin).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct Rect64 {
+pub struct Rect64 {
 	/// Left edge.
 	pub x:      f64,
 	/// Top edge.

@@ -14,6 +14,7 @@ use stencil_css::{
 };
 
 /// `test-glow([<color>] [<length>])`: always two values, defaulted.
+#[allow(clippy::unnecessary_wraps, reason = "registered parsers share a fallible callback type")]
 fn glow(input: &mut Parser<'_>) -> PResult<Vec<Value>> {
 	let color = input
 		.try_parse(grammar::color_or_current)

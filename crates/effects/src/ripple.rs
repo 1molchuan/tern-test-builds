@@ -1,9 +1,10 @@
 //! `ripple(x y, <amplitude>, <frequency>, <decay>, <speed>)` (`filter`,
-//! `backdrop-filter`): a wave from a point of the border box displacing the
-//! content radially, its front moving out at `speed` (CSS px/second) and
-//! oscillating at `frequency` (radians/second), decaying by `decay` per
-//! second. It is driven by `-stencil-time` alone and still under reduced
-//! motion.
+//! `backdrop-filter`): a wave from a point of the border box.
+//!
+//! The wave displaces content radially, its front moving out at `speed` (CSS
+//! px/second) and oscillating at `frequency` (radians/second), decaying by
+//! `decay` per second. It is driven by `-stencil-time` alone and still under
+//! reduced motion.
 
 use std::{
 	fmt::{self, Display, Formatter},

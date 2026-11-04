@@ -102,7 +102,7 @@ fn line(runs: &[Run], caret: Option<u16>, out: &mut String) -> Option<usize> {
 			&& c < run.col.saturating_add(run.cols)
 		{
 			cell_starts(run, &mut starts);
-			let cell = usize::from((c - run.col) / char_cols(run).unwrap_or(run.cols.max(1)));
+			let cell = usize::from((c - run.col) / char_cols(run).unwrap_or_else(|| run.cols.max(1)));
 			at = Some(out.len() - start + starts.get(cell).copied().unwrap_or(run.text.len()));
 		}
 		out.push_str(&run.text);

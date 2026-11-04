@@ -582,7 +582,7 @@ fn x_at(line: &TextLine, at: usize) -> f64 {
 		.take_while(|stop| stop.0 <= at)
 		.last()
 		.or_else(|| line.stops.first())
-		.map_or(f64::from(line.rect.x), |stop| stop.1)
+		.map_or_else(|| f64::from(line.rect.x), |stop| stop.1)
 }
 
 /// The box of bytes `from..to` on `line`.

@@ -1,7 +1,9 @@
 //! `tern __complete WORD…`: the candidates for the last word of a `tern`
-//! command line. The shell integration (`crates/term/shell`) completes
-//! `tern` by asking the Tern that started the shell
-//! ([`crate::settings::EXE_ENV`]), a build that knows what it completes.
+//! command line.
+//!
+//! The shell integration (`crates/term/shell`) completes `tern` by asking the
+//! Tern that started the shell ([`crate::settings::EXE_ENV`]), a build that
+//! knows what it completes.
 //!
 //! The words are the line's after `tern`; the last is the word being
 //! completed, empty for a new one (as are `""` and `''`: PowerShell 5 drops
@@ -43,7 +45,7 @@ struct Cmd {
 	/// What every word after `args` is (`None`: there are none).
 	rest:     Option<Arg>,
 	/// Its verbs.
-	verbs:    &'static [Cmd],
+	verbs:    &'static [Self],
 	/// The word the verbs take the place of: `send BLOCK keys …` has them
 	/// second, `rename session …` first, instead of `rename TARGET NAME`.
 	verbs_at: usize,

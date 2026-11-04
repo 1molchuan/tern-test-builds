@@ -87,17 +87,11 @@ impl Modifiers {
 	/// `secondary` on PCs. [`Modifiers::alt_right`] is not carried.
 	pub const fn physical(self, keymap: Keymap) -> Held {
 		match keymap {
-			Keymap::Apple => Held {
-				shift: self.shift,
-				ctrl:  self.secondary,
-				alt:   self.alt,
-				meta:  self.primary,
+			Keymap::Apple => {
+				Held { shift: self.shift, ctrl: self.secondary, alt: self.alt, meta: self.primary }
 			},
-			Keymap::Pc => Held {
-				shift: self.shift,
-				ctrl:  self.primary,
-				alt:   self.alt,
-				meta:  self.secondary,
+			Keymap::Pc => {
+				Held { shift: self.shift, ctrl: self.primary, alt: self.alt, meta: self.secondary }
 			},
 		}
 	}

@@ -1,10 +1,11 @@
-//! The code view's overlay scrollbar: kit's geometry
-//! ([`stencil_kit::scrollbar`], `f64` content) drawn by a painter, so a
-//! scroll frame only repaints the bar — no inline style is rewritten. The
-//! thumb and the ticks (find matches, or the selection's occurrences) share
-//! the track; CSS styles the track (fade in/out, widening under the pointer
-//! and while dragged) through the bar element's classes and `--ed-thumb` /
-//! `--ed-tick` / `--ed-occur-tick`.
+//! The code view's painted overlay scrollbar.
+//!
+//! Kit's geometry ([`stencil_kit::scrollbar`], `f64` content) is drawn by a
+//! painter, so a scroll frame only repaints the bar — no inline style is
+//! rewritten. The thumb and the ticks (find matches, or the selection's
+//! occurrences) share the track; CSS styles the track (fade in/out, widening
+//! under the pointer and while dragged) through the bar element's classes and
+//! `--ed-thumb` / `--ed-tick` / `--ed-occur-tick`.
 
 use std::{cell::RefCell, rc::Rc};
 

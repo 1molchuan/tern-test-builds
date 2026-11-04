@@ -1,6 +1,7 @@
-//! The code painter: one painted element draws the visible rows of a
-//! [`Frame`] — row fills (current line, find marks, the selection's
-//! other occurrences, selections, bracket
+//! The code painter draws the visible rows of a [`Frame`].
+//!
+//! One painted element draws row fills (current line, find marks, the
+//! selection's other occurrences, selections, bracket
 //! boxes, indent guides, the goto flash, fold placeholder chips), glyphs
 //! pinned to the cell grid (a bracket fold's closer text after its chip
 //! too), underlines, the primary caret's trails and
@@ -8,7 +9,9 @@
 //! drop caret of dragged text — and the gutter (line numbers at a fixed x,
 //! the git lane, fold chevrons).
 //!
-//! Glyphs never go through per-row shaping. Each distinct grapheme cluster
+//! Glyphs never go through per-row shaping.
+//!
+//! Each distinct grapheme cluster
 //! is laid out once at the current font ([`Clusters`]'s arena, ASCII by
 //! table) and a row's glyphs are those clusters placed at their cells, so
 //! code needs no ligatures and a row costs a table lookup per cluster. A

@@ -35,7 +35,7 @@ const MAX_SPHERES: usize = 8;
 
 /// How a [`Rover`] travels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Gait {
+pub enum Gait {
 	/// On foot (WALK): level travel, terrain following, steps, gravity.
 	Walk,
 	/// Flying (FLY): travel along the view, up and down at will.
@@ -44,7 +44,7 @@ pub(super) enum Gait {
 
 /// Where held keys move the rover, each −1, 0 or 1.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct Held {
+pub struct Held {
 	/// Forward (+) or back (−).
 	pub(super) ahead: f32,
 	/// Right (+) or left (−).
@@ -77,7 +77,7 @@ struct Flight {
 /// A first-person camera: an eye, its rotation (−Z ahead, +Y up) and the
 /// bound viewpoint it calls home.
 #[derive(Clone, Debug)]
-pub(super) struct Rover {
+pub struct Rover {
 	/// The eye, model space.
 	eye:      Vec3,
 	/// −Z ahead, +Y up.

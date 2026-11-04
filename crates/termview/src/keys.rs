@@ -187,11 +187,11 @@ pub fn press(
 		if !keyboard.is_pc() {
 			match latin {
 				Key::Char('c') if plain => return Press::Copy,
-				_ if is_system_chord(&latin, mods) => return Press::App,
+				_ if is_system_chord(latin, mods) => return Press::App,
 				_ => {},
 			}
 		}
-		if kitty && let Some(code) = term_key(key, mods.shift) {
+		if kitty && let Some(code) = term_key(*key, mods.shift) {
 			return Press::Send(code, m | Mods::SUPER);
 		}
 		// Without the protocol ⌘ and Windows/Super chords are the app's.
@@ -269,7 +269,7 @@ pub fn page_scrollback(press: Press) -> Press {
 /// Whether ⌘ chord `key` with physical keys `held` belongs to macOS's menus
 /// whatever the app binds: paste (⌘V), hide (⌘H, ⌥⌘H), minimize (⌘M),
 /// quit (⌘Q), close window (⌘W), cycle windows (⌘\`), full screen (⌃⌘F).
-const fn is_system_chord(key: &Key, held: Held) -> bool {
+const fn is_system_chord(key: Key, held: Held) -> bool {
 	match key {
 		Key::Char(c) => match c.to_ascii_lowercase() {
 			'v' | 'h' | 'm' | 'q' | 'w' | '`' => true,
@@ -282,10 +282,10 @@ const fn is_system_chord(key: &Key, held: Held) -> bool {
 
 /// The terminal key a ⌘ or Windows/Super chord on `key` sends: a letter
 /// unshifted (the encoder adds `shift` back), `None` for keys without one.
-fn term_key(key: &Key, shift: bool) -> Option<TermKey> {
+const fn term_key(key: Key, shift: bool) -> Option<TermKey> {
 	Some(match key {
 		Key::Char(c) if shift => TermKey::Char(c.to_ascii_lowercase()),
-		Key::Char(c) => TermKey::Char(*c),
+		Key::Char(c) => TermKey::Char(c),
 		Key::Space => TermKey::Char(' '),
 		Key::Enter => TermKey::Enter,
 		Key::Escape => TermKey::Escape,
@@ -300,7 +300,7 @@ fn term_key(key: &Key, shift: bool) -> Option<TermKey> {
 		Key::End => TermKey::End,
 		Key::PageUp => TermKey::PageUp,
 		Key::PageDown => TermKey::PageDown,
-		Key::F(n @ 1..=12) => TermKey::F(*n),
+		Key::F(n @ 1..=12) => TermKey::F(n),
 		Key::F(_) | Key::Other(_) => return None,
 	})
 }
@@ -362,13 +362,13 @@ mod tests {
 	/// [`super::press`] of `key` with `mods`, its physical key unknown.
 	fn press(
 		keyboard: Keyboard,
-		key: &Key,
+		key: Key,
 		mods: Modifiers,
 		composing: bool,
 		option: OptionAsAlt,
 		kitty: bool,
 	) -> Press {
-		super::press(keyboard, &KeyPress::new(key.clone(), mods), composing, option, kitty)
+		super::press(keyboard, &KeyPress::new(key, mods), composing, option, kitty)
 	}
 
 	/// A press of the key at US `code` typing `c` alone on a Russian layout
@@ -395,12 +395,12 @@ mod tests {
 
 	/// [`press`] on an Apple keyboard with both Option keys typing
 	/// characters.
-	fn typing(key: &Key, mods: Modifiers, composing: bool) -> Press {
+	fn typing(key: Key, mods: Modifiers, composing: bool) -> Press {
 		press(Keyboard::Apple, key, mods, composing, OptionAsAlt::Off, false)
 	}
 
 	/// [`press`] on an Apple keyboard.
-	fn apple(key: &Key, mods: Modifiers, composing: bool, option: OptionAsAlt) -> Press {
+	fn apple(key: Key, mods: Modifiers, composing: bool, option: OptionAsAlt) -> Press {
 		press(Keyboard::Apple, key, mods, composing, option, false)
 	}
 
@@ -415,22 +415,22 @@ mod tests {
 	fn control_and_alt_chords_go_to_the_program() {
 		let ctrl = Mods::CTRL;
 		let alt = Mods::ALT;
-		assert_eq!(typing(&Key::Char('c'), CTRL, false), Press::Send(TermKey::Char('c'), ctrl));
-		assert_eq!(typing(&Key::Char('`'), CTRL, false), Press::Send(TermKey::Char('`'), ctrl));
-		assert_eq!(typing(&Key::Space, CTRL, false), Press::Send(TermKey::Char(' '), ctrl));
+		assert_eq!(typing(Key::Char('c'), CTRL, false), Press::Send(TermKey::Char('c'), ctrl));
+		assert_eq!(typing(Key::Char('`'), CTRL, false), Press::Send(TermKey::Char('`'), ctrl));
+		assert_eq!(typing(Key::Space, CTRL, false), Press::Send(TermKey::Char(' '), ctrl));
 		// Option adds Alt to control chords and word motion whatever it types.
 		let ctrl_alt = mods(false, true, true, false);
 		assert_eq!(
-			typing(&Key::Char('a'), ctrl_alt, false),
+			typing(Key::Char('a'), ctrl_alt, false),
 			Press::Send(TermKey::Char('a'), ctrl | alt)
 		);
-		assert_eq!(typing(&Key::Left, ALT, false), Press::Send(TermKey::Char('b'), alt));
-		assert_eq!(typing(&Key::Right, ALT, false), Press::Send(TermKey::Char('f'), alt));
+		assert_eq!(typing(Key::Left, ALT, false), Press::Send(TermKey::Char('b'), alt));
+		assert_eq!(typing(Key::Right, ALT, false), Press::Send(TermKey::Char('f'), alt));
 	}
 
 	#[test]
 	fn option_as_alt_sends_characters_escape_prefixed() {
-		let both = |key: char, mods| apple(&Key::Char(key), mods, false, OptionAsAlt::Both);
+		let both = |key: char, mods| apple(Key::Char(key), mods, false, OptionAsAlt::Both);
 		assert_eq!(both('b', ALT), Press::Send(TermKey::Char('b'), Mods::ALT));
 		assert_eq!(both('2', ALT), Press::Send(TermKey::Char('2'), Mods::ALT));
 		// Shift stays for letters (`ESC B`); a symbol already carries it.
@@ -438,20 +438,20 @@ mod tests {
 		assert_eq!(both('b', shift_alt), Press::Send(TermKey::Char('b'), Mods::ALT | Mods::SHIFT));
 		assert_eq!(both('@', shift_alt), Press::Send(TermKey::Char('@'), Mods::ALT));
 		assert_eq!(
-			apple(&Key::Space, ALT, false, OptionAsAlt::Both),
+			apple(Key::Space, ALT, false, OptionAsAlt::Both),
 			Press::Send(TermKey::Char(' '), Mods::ALT)
 		);
 		// Composition and ⌘ chords are unaffected.
-		assert_eq!(apple(&Key::Char('e'), ALT, true, OptionAsAlt::Both), Press::Text);
+		assert_eq!(apple(Key::Char('e'), ALT, true, OptionAsAlt::Both), Press::Text);
 		assert_eq!(
-			apple(&Key::Char('k'), mods(false, false, true, true), false, OptionAsAlt::Both),
+			apple(Key::Char('k'), mods(false, false, true, true), false, OptionAsAlt::Both),
 			Press::App
 		);
 	}
 
 	#[test]
 	fn only_the_chosen_option_key_is_alt() {
-		let q = |mods, option| apple(&Key::Char('q'), mods, false, option);
+		let q = |mods, option| apple(Key::Char('q'), mods, false, option);
 		let meta = Press::Send(TermKey::Char('q'), Mods::ALT);
 		assert_eq!(q(ALT, OptionAsAlt::Left), meta);
 		assert_eq!(q(RIGHT_ALT, OptionAsAlt::Left), Press::Text);
@@ -461,7 +461,7 @@ mod tests {
 		assert_eq!(q(ALT, OptionAsAlt::Off), Press::Text);
 		assert_eq!(q(RIGHT_ALT, OptionAsAlt::Off), Press::Text);
 		// A typing Option leaves Space to the text input too (⌥Space).
-		assert_eq!(apple(&Key::Space, RIGHT_ALT, false, OptionAsAlt::Left), Press::Text);
+		assert_eq!(apple(Key::Space, RIGHT_ALT, false, OptionAsAlt::Left), Press::Text);
 	}
 
 	#[test]
@@ -487,7 +487,7 @@ mod tests {
 	/// is the input method's.
 	#[test]
 	fn option_n_is_alt_n_not_a_dead_tilde() {
-		let n = |mods, option| apple(&Key::Char('n'), mods, false, option);
+		let n = |mods, option| apple(Key::Char('n'), mods, false, option);
 		let alt_n = Press::Send(TermKey::Char('n'), Mods::ALT);
 		let auto = |layout| OptionAsAlt::for_layout(Some(layout));
 		for option in [OptionAsAlt::Both, OptionAsAlt::Left, auto("com.apple.keylayout.ABC")] {
@@ -499,67 +499,63 @@ mod tests {
 		// ⇧⌥N is `ESC N`.
 		let shift_alt = mods(true, false, true, false);
 		assert_eq!(
-			apple(&Key::Char('N'), shift_alt, false, OptionAsAlt::Both),
+			apple(Key::Char('N'), shift_alt, false, OptionAsAlt::Both),
 			Press::Send(TermKey::Char('n'), Mods::ALT | Mods::SHIFT)
 		);
 	}
 
 	#[test]
 	fn typing_is_left_to_the_text_input() {
-		assert_eq!(typing(&Key::Char('a'), NONE, false), Press::Text);
-		assert_eq!(typing(&Key::Char('a'), SHIFT, false), Press::Text);
-		assert_eq!(typing(&Key::Space, NONE, false), Press::Text);
+		assert_eq!(typing(Key::Char('a'), NONE, false), Press::Text);
+		assert_eq!(typing(Key::Char('a'), SHIFT, false), Press::Text);
+		assert_eq!(typing(Key::Space, NONE, false), Press::Text);
 		// While composing, even Enter and arrows belong to the IME.
-		assert_eq!(typing(&Key::Enter, NONE, true), Press::Text);
-		assert_eq!(typing(&Key::Left, NONE, true), Press::Text);
+		assert_eq!(typing(Key::Enter, NONE, true), Press::Text);
+		assert_eq!(typing(Key::Left, NONE, true), Press::Text);
 	}
 
 	#[test]
 	fn editing_and_navigation_keys_are_encoded() {
 		let shift = Mods::SHIFT;
-		assert_eq!(typing(&Key::Enter, NONE, false), Press::Send(TermKey::Enter, Mods::EMPTY));
-		assert_eq!(typing(&Key::Escape, NONE, false), Press::Send(TermKey::Escape, Mods::EMPTY));
-		assert_eq!(typing(&Key::Tab, SHIFT, false), Press::Send(TermKey::Tab, shift));
-		assert_eq!(
-			typing(&Key::Backspace, NONE, false),
-			Press::Send(TermKey::Backspace, Mods::EMPTY)
-		);
-		assert_eq!(typing(&Key::Backspace, ALT, false), Press::Send(TermKey::Backspace, Mods::ALT));
-		assert_eq!(typing(&Key::Up, SHIFT, false), Press::Send(TermKey::Up, shift));
-		assert_eq!(typing(&Key::PageUp, NONE, false), Press::Send(TermKey::PageUp, Mods::EMPTY));
-		assert_eq!(typing(&Key::PageUp, SHIFT, false), Press::Page(1));
-		assert_eq!(typing(&Key::PageDown, SHIFT, false), Press::Page(-1));
+		assert_eq!(typing(Key::Enter, NONE, false), Press::Send(TermKey::Enter, Mods::EMPTY));
+		assert_eq!(typing(Key::Escape, NONE, false), Press::Send(TermKey::Escape, Mods::EMPTY));
+		assert_eq!(typing(Key::Tab, SHIFT, false), Press::Send(TermKey::Tab, shift));
+		assert_eq!(typing(Key::Backspace, NONE, false), Press::Send(TermKey::Backspace, Mods::EMPTY));
+		assert_eq!(typing(Key::Backspace, ALT, false), Press::Send(TermKey::Backspace, Mods::ALT));
+		assert_eq!(typing(Key::Up, SHIFT, false), Press::Send(TermKey::Up, shift));
+		assert_eq!(typing(Key::PageUp, NONE, false), Press::Send(TermKey::PageUp, Mods::EMPTY));
+		assert_eq!(typing(Key::PageUp, SHIFT, false), Press::Page(1));
+		assert_eq!(typing(Key::PageDown, SHIFT, false), Press::Page(-1));
 	}
 
 	#[test]
 	fn page_keys_page_the_scrollback_at_a_prompt_and_reach_programs_otherwise() {
-		let prompt = |key: &Key, mods| page_scrollback(typing(key, mods, false));
-		assert_eq!(prompt(&Key::PageUp, NONE), Press::Page(1));
-		assert_eq!(prompt(&Key::PageDown, NONE), Press::Page(-1));
-		assert_eq!(prompt(&Key::PageUp, SHIFT), Press::Page(1));
-		assert_eq!(prompt(&Key::PageUp, CTRL), Press::Send(TermKey::PageUp, Mods::CTRL));
-		assert_eq!(prompt(&Key::Up, NONE), Press::Send(TermKey::Up, Mods::EMPTY));
+		let prompt = |key: Key, mods| page_scrollback(typing(key, mods, false));
+		assert_eq!(prompt(Key::PageUp, NONE), Press::Page(1));
+		assert_eq!(prompt(Key::PageDown, NONE), Press::Page(-1));
+		assert_eq!(prompt(Key::PageUp, SHIFT), Press::Page(1));
+		assert_eq!(prompt(Key::PageUp, CTRL), Press::Send(TermKey::PageUp, Mods::CTRL));
+		assert_eq!(prompt(Key::Up, NONE), Press::Send(TermKey::Up, Mods::EMPTY));
 	}
 
 	#[test]
 	fn legacy_command_chords_stay_with_the_app_except_copy() {
-		assert_eq!(typing(&Key::Char('c'), META, false), Press::Copy);
-		assert_eq!(typing(&Key::Char('c'), mods(true, false, false, true), false), Press::App);
-		assert_eq!(typing(&Key::Char('k'), META, false), Press::App);
-		assert_eq!(typing(&Key::Char('v'), META, false), Press::App);
-		assert_eq!(typing(&Key::Char('t'), META, true), Press::App);
+		assert_eq!(typing(Key::Char('c'), META, false), Press::Copy);
+		assert_eq!(typing(Key::Char('c'), mods(true, false, false, true), false), Press::App);
+		assert_eq!(typing(Key::Char('k'), META, false), Press::App);
+		assert_eq!(typing(Key::Char('v'), META, false), Press::App);
+		assert_eq!(typing(Key::Char('t'), META, true), Press::App);
 		// The host's keymap sends ⌘← ⌘→ ⌘⌫ as line editing.
-		assert_eq!(typing(&Key::Left, META, false), Press::App);
-		assert_eq!(typing(&Key::Backspace, META, false), Press::App);
-		assert_eq!(typing(&Key::Left, mods(false, false, true, true), false), Press::App);
-		assert_eq!(typing(&Key::Right, mods(false, true, false, true), false), Press::App);
-		assert_eq!(typing(&Key::Up, META, false), Press::App);
+		assert_eq!(typing(Key::Left, META, false), Press::App);
+		assert_eq!(typing(Key::Backspace, META, false), Press::App);
+		assert_eq!(typing(Key::Left, mods(false, false, true, true), false), Press::App);
+		assert_eq!(typing(Key::Right, mods(false, true, false, true), false), Press::App);
+		assert_eq!(typing(Key::Up, META, false), Press::App);
 	}
 
 	#[test]
 	fn kitty_programs_get_command_chords_with_super() {
-		let kitty =
-			|key: Key, mods| press(Keyboard::Apple, &key, mods, false, OptionAsAlt::Off, true);
+		let kitty = |key: Key, mods| press(Keyboard::Apple, key, mods, false, OptionAsAlt::Off, true);
 		let sup = Mods::SUPER;
 		assert_eq!(kitty(Key::Char('a'), META), Press::Send(TermKey::Char('a'), sup));
 		assert_eq!(kitty(Key::Left, META), Press::Send(TermKey::Left, sup));
@@ -581,7 +577,7 @@ mod tests {
 		assert_eq!(kitty(Key::Char('f'), mods(false, true, false, true)), Press::App);
 		assert_eq!(kitty(Key::Char('f'), META), Press::Send(TermKey::Char('f'), sup));
 		// Windows/Super chords too.
-		let win = press(Keyboard::Linux, &Key::Char('a'), CTRL, false, OptionAsAlt::Off, true);
+		let win = press(Keyboard::Linux, Key::Char('a'), CTRL, false, OptionAsAlt::Off, true);
 		assert_eq!(win, Press::Send(TermKey::Char('a'), sup));
 	}
 
@@ -611,7 +607,7 @@ mod tests {
 		let ctrl_shift = mods(true, false, false, true);
 		let win = CTRL;
 		for keyboard in [Keyboard::Windows, Keyboard::Linux, Keyboard::Swapped] {
-			let on = |key: Key, mods| press(keyboard, &key, mods, false, OptionAsAlt::Off, false);
+			let on = |key: Key, mods| press(keyboard, key, mods, false, OptionAsAlt::Off, false);
 			let control = |c| Press::Send(TermKey::Char(c), Mods::CTRL);
 			assert_eq!(on(Key::Char('c'), ctrl), control('c'), "{keyboard:?}");
 			assert_eq!(on(Key::Char('d'), ctrl), control('d'));
@@ -649,15 +645,15 @@ mod tests {
 		};
 		// Ctrl+Delete and Ctrl+Backspace on PCs (Ctrl reported as `meta`).
 		for keyboard in [Keyboard::Windows, Keyboard::Linux] {
-			let on = |key: Key| press(keyboard, &key, META, false, OptionAsAlt::Off, false);
+			let on = |key: Key| press(keyboard, key, META, false, OptionAsAlt::Off, false);
 			assert_eq!(bytes(on(Key::Delete)), b"\x1b[3;5~", "{keyboard:?}");
 			assert_eq!(bytes(on(Key::Backspace)), b"\x08", "{keyboard:?}");
 		}
 		// ⌃⌦ and ⌥⌦/⌥⌫ on a Mac, Option typing or not.
 		for option in [OptionAsAlt::Off, OptionAsAlt::Both] {
-			assert_eq!(bytes(apple(&Key::Delete, CTRL, false, option)), b"\x1b[3;5~");
-			assert_eq!(bytes(apple(&Key::Delete, ALT, false, option)), b"\x1b[3;3~");
-			assert_eq!(bytes(apple(&Key::Backspace, ALT, false, option)), b"\x1b\x7f");
+			assert_eq!(bytes(apple(Key::Delete, CTRL, false, option)), b"\x1b[3;5~");
+			assert_eq!(bytes(apple(Key::Delete, ALT, false, option)), b"\x1b[3;3~");
+			assert_eq!(bytes(apple(Key::Backspace, ALT, false, option)), b"\x1b\x7f");
 		}
 	}
 
@@ -665,7 +661,7 @@ mod tests {
 	fn swapped_macs_keep_the_option_keys_typing() {
 		let left_alt = mods(false, false, true, false);
 		let right_alt = Modifiers { alt_right: true, ..left_alt };
-		let on = |m| press(Keyboard::Swapped, &Key::Char('a'), m, false, OptionAsAlt::Left, false);
+		let on = |m| press(Keyboard::Swapped, Key::Char('a'), m, false, OptionAsAlt::Left, false);
 		assert_eq!(on(left_alt), Press::Send(TermKey::Char('a'), Mods::ALT));
 		assert_eq!(on(right_alt), Press::Text);
 	}
@@ -673,7 +669,7 @@ mod tests {
 	#[test]
 	fn windows_altgr_types_while_linux_ctrl_alt_is_encoded() {
 		let ctrl_alt = mods(false, false, true, true);
-		let on = |keyboard, key: Key| press(keyboard, &key, ctrl_alt, false, OptionAsAlt::Off, false);
+		let on = |keyboard, key: Key| press(keyboard, key, ctrl_alt, false, OptionAsAlt::Off, false);
 		// German AltGr+Q types `@`; the key reads as its own `q`.
 		assert_eq!(on(Keyboard::Windows, Key::Char('q')), Press::Text);
 		assert_eq!(on(Keyboard::Windows, Key::Char('@')), Press::Text);
@@ -757,13 +753,13 @@ mod tests {
 	#[test]
 	fn unknown_platform_keys_are_not_consumed() {
 		// Modifier-only presses arrive as `Other` key codes.
-		assert_eq!(typing(&Key::Other(stencil_ui::Code::ShiftLeft), SHIFT, false), Press::App);
+		assert_eq!(typing(Key::Other(stencil_ui::Code::ShiftLeft), SHIFT, false), Press::App);
 	}
 
 	#[test]
 	fn function_keys_are_encoded() {
-		assert_eq!(typing(&Key::F(1), NONE, false), Press::Send(TermKey::F(1), Mods::EMPTY));
-		assert_eq!(typing(&Key::F(5), NONE, false), Press::Send(TermKey::F(5), Mods::EMPTY));
-		assert_eq!(typing(&Key::F(12), NONE, false), Press::Send(TermKey::F(12), Mods::EMPTY));
+		assert_eq!(typing(Key::F(1), NONE, false), Press::Send(TermKey::F(1), Mods::EMPTY));
+		assert_eq!(typing(Key::F(5), NONE, false), Press::Send(TermKey::F(5), Mods::EMPTY));
+		assert_eq!(typing(Key::F(12), NONE, false), Press::Send(TermKey::F(12), Mods::EMPTY));
 	}
 }

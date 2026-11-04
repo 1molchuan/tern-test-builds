@@ -71,7 +71,7 @@ const FRAME: &str = "─━═-+┌┐└┘├┤┬┴┼╭╮╰╯╞╡╪
 const JOINTS: &str = "┌┐└┘├┤┬┴┼╭╮╰╯╞╡╪+|│";
 
 /// Viewers of files and data.
-pub(crate) const FAMILY: Family = Family {
+pub const FAMILY: Family = Family {
 	title: "Viewers",
 	lenses: &[
 		Builtin {

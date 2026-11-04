@@ -1,7 +1,8 @@
-//! Tern as a [`stencil_window::App`] on every target (the `#[app]` of
-//! [`boot`]): natively the window, headless runs and the command line
-//! ([`super::world`]), in a browser tab the web client (`crate::web`), with
-//! the same identity and extensions (but the web views and devtools, which
+//! Tern as a [`stencil_window::App`] on every target.
+//!
+//! The `#[app]` of [`boot`]: natively the window, headless runs and the command
+//! line ([`super::world`]), in a browser tab the web client (`crate::web`),
+//! with the same identity and extensions (but the web views and devtools, which
 //! a page has none of).
 
 use super::Tern;

@@ -74,7 +74,7 @@ impl Syntax {
 			Self::Angle => Value::Number(values::angle(input)?),
 			Self::Color => values::color_or_current(input)?
 				.map_or(Value::Keyword(Keyword::CurrentColor), Value::Color),
-			Self::Ident(names) => Value::Ident(ident(input, *names)?),
+			Self::Ident(names) => Value::Ident(ident(input, names)?),
 			Self::Pair(Self::Number) => {
 				Value::NumberPair([values::number(input)?, values::number(input)?])
 			},
@@ -84,7 +84,7 @@ impl Syntax {
 			},
 			Self::List(Self::Time) => Value::Times(input.parse_comma_separated(values::time)?.into()),
 			Self::List(Self::Ident(names)) => {
-				let names: &'static [&'static str] = *names;
+				let names: &'static [&'static str] = names;
 				Value::Idents(input.parse_comma_separated(|i| ident(i, names).map(str::to_owned))?)
 			},
 			Self::Pair(_) | Self::List(_) => return invalid("unsupported registered syntax"),
@@ -202,10 +202,11 @@ static IDS: [Property; Property::LONGHAND_CAPACITY] = {
 	ids
 };
 
-/// Registers a typed longhand, returning its id. Cascade, inheritance,
-/// `var()`, transitions, animations and computed values treat it like a
-/// built-in of the same syntax. Apps, effect crates and plugins call this
-/// at any time; sheets parsed and styles computed from then on see it.
+/// Registers a typed longhand, returning its id.
+///
+/// Cascade, inheritance, `var()`, transitions, animations and computed values
+/// treat it like a built-in of the same syntax. Sheets parsed and styles
+/// computed after registration see it.
 ///
 /// # Panics
 /// On a name that is taken or malformed, on an unsupported [`Syntax`], on

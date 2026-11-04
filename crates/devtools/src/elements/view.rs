@@ -599,7 +599,7 @@ const fn cmd(ev: &Event) -> bool {
 
 /// Keys anywhere in the panel: ⌘F, ⌘Z, ⇧⌘Z.
 fn panel_key(dt: &mut Front, ev: &mut Event) {
-	let Some(key) = ev.key.clone() else {
+	let Some(key) = ev.key else {
 		return;
 	};
 	if !cmd(ev) {
@@ -631,7 +631,7 @@ fn navigable(r: &Row) -> bool {
 
 /// The tree's keys.
 fn tree_key(dt: &mut Front, ev: &mut Event) {
-	let Some(key) = ev.key.clone() else {
+	let Some(key) = ev.key else {
 		return;
 	};
 	if dt.ui.closest(ev.target, "input,textarea").is_some() || cmd(ev) {

@@ -12,7 +12,9 @@ use stencil_ui::gfx;
 use super::flag;
 
 /// Anchors one color field bin lists (`color_field` in `field.wgsl`), binned
-/// by each anchor's support disc. A half device px cell still over the cap
+/// by each anchor's support disc.
+///
+/// A half device px cell still over the cap
 /// keeps the anchors weighing most in it (nearest relative to their
 /// radius), so only pixels inside more than this many discs lose any.
 pub const MAX_FIELD_ANCHORS: u32 = 32;
@@ -102,7 +104,7 @@ fn encode(record: &mut gfx::PaintRecord<'_>) -> gfx::PaintFill {
 		return gfx::PaintFill::Nothing;
 	};
 	let mut discs = Vec::with_capacity(anchors.len() / ANCHOR);
-	for a in anchors.chunks_exact(ANCHOR) {
+	for a in anchors.as_chunks::<ANCHOR>().0 {
 		let position = [a[0] + offset[0], a[1] + offset[1]];
 		// Animation is constant for the draw; the encoder resolves it once.
 		let x = position[0] + a[7] * (time * a[9] + a[11]).sin();

@@ -402,7 +402,7 @@ thread_local! {
 /// Blocks until every live job started on this thread has highlighted all
 /// its queued input; whether any still has its [`Job`] handle (its owner has
 /// spans to pull).
-pub(super) fn wait_all() -> bool {
+pub fn wait_all() -> bool {
 	let jobs: Vec<Arc<Shared>> = JOBS.with_borrow_mut(|jobs| {
 		jobs.retain(|job| job.strong_count() > 0);
 		jobs.iter().filter_map(Weak::upgrade).collect()

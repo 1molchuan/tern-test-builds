@@ -197,7 +197,7 @@ fn key_for(event: &NSEvent, code: Code) -> Key {
 		Code::Space => return Key::Space,
 		_ => {},
 	}
-	printable(event.charactersIgnoringModifiers()).map_or(Key::from(code), Key::Char)
+	printable(event.charactersIgnoringModifiers()).map_or_else(|| Key::from(code), Key::Char)
 }
 
 /// The first character of `chars` when it is a printable key's: control

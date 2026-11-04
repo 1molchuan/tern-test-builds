@@ -343,7 +343,9 @@ pub fn fresh_shell_path() -> Option<String> {
 }
 
 /// Has the login shell asked for its `PATH` ([`direct`]) in the background,
-/// so the first program run need not wait for it. A daemon calls it as it
+/// so the first program run need not wait for it.
+///
+/// A daemon calls it as it
 /// starts. In the user class: that program waits for this ask when it comes
 /// before the answer.
 #[cfg(unix)]

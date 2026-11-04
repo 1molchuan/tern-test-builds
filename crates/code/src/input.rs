@@ -31,7 +31,7 @@ use super::{
 use crate::{CodeHost, CodeMut, MenuContext, OpenTarget, find, keys::Chord};
 
 /// Attaches the view's handlers.
-pub(super) fn wire<A: CodeHost>(
+pub fn wire<A: CodeHost>(
 	ui: &mut Ui<A>,
 	root: NodeId,
 	text: NodeId,
@@ -1055,7 +1055,7 @@ fn history<A: CodeHost>(app: &mut A, id: u64, slot: u32, redo: bool) {
 }
 
 /// "Revert change" in the hunk peek: one undoable edit back to the base.
-pub(super) fn revert<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
+pub fn revert<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
 	let did = {
 		let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
 			return;
@@ -1073,7 +1073,7 @@ pub(super) fn revert<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
 
 /// The hunk hover bar's Revert: hunk `key` back to its base lines as one
 /// undoable edit.
-pub(super) fn revert_key<A: CodeHost>(app: &mut A, id: u64, slot: u32, key: (usize, usize)) {
+pub fn revert_key<A: CodeHost>(app: &mut A, id: u64, slot: u32, key: (usize, usize)) {
 	let changes = {
 		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 			return;
@@ -1100,7 +1100,7 @@ pub(super) fn revert_key<A: CodeHost>(app: &mut A, id: u64, slot: u32, key: (usi
 
 /// The hunk hover bar's Stage: the host applies hunk `key`'s patch to the
 /// index ([`CodeHost::stage`]).
-pub(super) fn stage_key<A: CodeHost>(app: &mut A, id: u64, slot: u32, key: (usize, usize)) {
+pub fn stage_key<A: CodeHost>(app: &mut A, id: u64, slot: u32, key: (usize, usize)) {
 	let staged = {
 		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 			return;
@@ -1117,7 +1117,7 @@ pub(super) fn stage_key<A: CodeHost>(app: &mut A, id: u64, slot: u32, key: (usiz
 
 /// The hunk hover bar's Show old / Hide old: hunk `key`'s base lines
 /// inline.
-pub(super) fn toggle_key<A: CodeHost>(app: &mut A, id: u64, slot: u32, key: (usize, usize)) {
+pub fn toggle_key<A: CodeHost>(app: &mut A, id: u64, slot: u32, key: (usize, usize)) {
 	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 		return;
 	};

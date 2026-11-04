@@ -156,7 +156,7 @@ impl Recording {
 				// The input method took the key: its commit arrives as text.
 				self.pending = None;
 			},
-			InputEvent::KeyDown { key, mods, .. } => self.key_down(at, key, *mods),
+			InputEvent::KeyDown { key, mods, .. } => self.key_down(at, *key, *mods),
 			InputEvent::KeyUp { .. } => self.flush(),
 			InputEvent::PointerDown { x, y, button, clicks, mods, .. } => {
 				self.flush();
@@ -221,9 +221,9 @@ impl Recording {
 
 	/// A key press: printable keys wait for their text (typing), the rest
 	/// are `key` steps.
-	fn key_down(&mut self, at: f64, key: &Key, mods: Modifiers) {
+	fn key_down(&mut self, at: f64, key: Key, mods: Modifiers) {
 		self.flush();
-		let Some(combo) = combo(key, mods) else {
+		let Some(combo) = combo(&key, mods) else {
 			return;
 		};
 		let printable = matches!(key, Key::Char(_) | Key::Space) && !mods.primary && !mods.secondary;

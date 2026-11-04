@@ -222,7 +222,7 @@ fn save_pasted(app: &Tern, id: u64, image: &stencil_window::Image) -> Option<Str
 	stencil_image::encode_png(image.width, image.height, &image.pixels, &mut png)
 		.inspect_err(|error| tracing::warn!(%error, "pasted image not encoded"))
 		.ok()?;
-	let name = (1..)
+	let name = (1..=i32::MAX)
 		.map(|n| format!("{stem}-{n}.png"))
 		.find(|name| !dir.join(name).exists())?;
 	std::fs::write(dir.join(&name), png)

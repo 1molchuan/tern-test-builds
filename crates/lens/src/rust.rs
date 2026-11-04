@@ -48,7 +48,7 @@ const TOOLS: &[&str] = &[
 ];
 
 /// Builds and tests: cargo, compilers, build runners, Swift.
-pub(crate) const FAMILY: Family = Family {
+pub const FAMILY: Family = Family {
 	title: "Builds",
 	lenses: &[
 		Builtin {

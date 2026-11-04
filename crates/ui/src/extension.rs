@@ -1,7 +1,8 @@
-//! Element extensions: per-element feature modules that own CSS longhands
-//! and hook into restyling, frame ticks, animation seeks, paint, ink bounds
-//! and node removal, registered ([`register_extension`]) instead of patched
-//! into the pipeline.
+//! Element extensions own CSS longhands and hook into the UI pipeline.
+//!
+//! These per-element feature modules hook into restyling, frame ticks,
+//! animation seeks, paint, ink bounds and node removal, registered
+//! ([`register_extension`]) instead of patched into the pipeline.
 //!
 //! The cascade calls an extension for a restyled element only when one of
 //! its longhands differs from the undeclared style's, compared only where a
@@ -242,15 +243,18 @@ pub trait ElementExtension: Any {
 	}
 }
 
-/// Replaces text for [`Document::set_text`]
-/// ([`ElementExtension::replace_text`]): called with the extension's id, the
+/// Replaces text for [`Document::set_text`].
+///
+/// [`ElementExtension::replace_text`] is called with the extension's id, the
 /// node and its new text, with the extension in the document (it may flush
 /// and use [`Document::with_extension`]); returns whether it set the text
 /// (through [`Document::commit_text`]).
 pub type ReplaceText = fn(&mut Document, ExtensionId, NodeId, &str) -> bool;
 
 /// What text paint keeps per span across builds for
-/// [`ElementExtension::run_effects`], so the extension finds the span's state
+/// [`ElementExtension::run_effects`].
+///
+/// This lets the extension find the span's state
 /// again without walking its ancestors: the extension keys it and checks the
 /// key before trusting `node`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

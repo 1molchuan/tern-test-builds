@@ -21,7 +21,7 @@ mod long;
 type View = fn(&[OutputLine], Option<i32>, &Ctx) -> Option<Node>;
 
 /// Listings, trees, sizes and file details.
-pub(crate) const FAMILY: Family = Family {
+pub const FAMILY: Family = Family {
 	title: "Files",
 	lenses: &[
 		Builtin { id: "files.ls", name: "Listings", commands: "ls, eza, lsd" },

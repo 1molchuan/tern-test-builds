@@ -2160,7 +2160,7 @@ fn uploads_encoder(device: &wgpu::Device) -> wgpu::CommandEncoder {
 /// What [`Canvas::encode`] recorded: render passes begun and instanced draw
 /// calls issued.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Recorded {
+pub struct Recorded {
 	pub(crate) passes: u32,
 	pub(crate) draws:  u32,
 }

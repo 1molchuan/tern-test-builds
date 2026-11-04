@@ -1,6 +1,8 @@
-//! `variable-blur(<sigma>, <image>)` (`filter`, `backdrop-filter`): a
-//! Gaussian blur up to `sigma` whose strength at each point is the mask
-//! image's coverage there, the mask stretched over the border box. The mask
+//! `variable-blur(<sigma>, <image>)` (`filter`, `backdrop-filter`): a Gaussian
+//! blur up to `sigma` whose strength at each point is the mask image's
+//! coverage.
+//!
+//! The mask is stretched over the border box. The mask
 //! is a real GPU texture, kept for the element while its geometry holds:
 //! gradients (and registered images such as `color-field()`), or `url()`s
 //! (`data:`, `file://`, local paths; SVG or a supported raster codec). A

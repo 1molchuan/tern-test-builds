@@ -8,13 +8,13 @@
 //!   band, flings and spring flights, pixel readout, mip level and tile
 //!   coverage.
 //! - `pyramid`: stills. A worker decodes the file, hands over the exact
-//!   straight pixels (readout, copy; large ones are released once the view
-//!   has been hidden a while and decoded again when needed) and builds a
-//!   premultiplied, box-filtered mip
-//!   pyramid cut into tiles; the view keeps on the GPU only the level the zoom
-//!   needs (plus a one-texture cover level to draw under anything not uploaded
-//!   yet) and, at the finest level, only the tiles the viewport covers,
-//!   premultiplied on the worker on demand, within an LRU budget.
+//!   straight pixels (readout, copy; large ones are released once the view has
+//!   been hidden a while and decoded again when needed) and builds a
+//!   premultiplied, box-filtered mip pyramid cut into tiles; the view keeps on
+//!   the GPU only the level the zoom needs (plus a one-texture cover level to
+//!   draw under anything not uploaded yet) and, at the finest level, only the
+//!   tiles the viewport covers, premultiplied on the worker on demand, within
+//!   an LRU budget.
 //! - `anim`: animations. A worker decodes frames ahead into a ring of at most
 //!   [`limits::IMAGE_RING`] frames; the view shows each at its delay.
 //! - `vector`: SVG. Parsed once on a worker and retained as drawing operations

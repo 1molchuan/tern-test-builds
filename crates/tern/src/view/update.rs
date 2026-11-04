@@ -271,8 +271,10 @@ pub fn relaunch(app: &mut Tern) {
 	app.render();
 }
 
-/// The window quits, its unsaved text journaled: a build downloaded
-/// meanwhile installs when Update automatically is on (off, it stays ready:
+/// Handles updates and relaunch when the window quits.
+///
+/// Its unsaved text is journaled; a build downloaded meanwhile installs when
+/// Update automatically is on (off, it stays ready:
 /// only Restart to Update installs it, [`restart`] before it quits), and
 /// after Restart Tern or Restart to Update Tern starts again (only now, so
 /// it finds everything this window kept).

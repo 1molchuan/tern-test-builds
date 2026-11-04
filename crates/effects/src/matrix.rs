@@ -1,7 +1,8 @@
 //! `color-matrix(<20 numbers>)` (`filter`, `backdrop-filter`): four rows of
-//! a straight-RGBA affine matrix (each row four weights and a bias), as
-//! gfx's [`gfx::Filter::ColorMatrix`], which the standard color filters fold
-//! into too. Matrices interpolate entry by entry.
+//! a straight-RGBA affine matrix (each row four weights and a bias).
+//!
+//! This is gfx's [`gfx::Filter::ColorMatrix`], which the standard color filters
+//! fold into too. Matrices interpolate entry by entry.
 
 use std::{
 	fmt::{self, Display, Formatter},

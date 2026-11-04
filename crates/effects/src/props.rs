@@ -1,6 +1,8 @@
 //! The shared clocks effects read: `-stencil-progress` (a number, 1 by
 //! default: glyph reveals sample it) and `-stencil-time` (seconds, 0 by
-//! default: color fields, ripples and CSS particles advance with it). Both
+//! default: color fields, ripples and CSS particles advance with it).
+//!
+//! Both
 //! animate like any number or time, so `@keyframes` drive them.
 
 use std::sync::LazyLock;

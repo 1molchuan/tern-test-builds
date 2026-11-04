@@ -614,7 +614,9 @@ impl Document {
 	}
 }
 
-/// An element's effective `zoom` ([`Document::zoom_of`]): converts window px
+/// An element's effective `zoom` ([`Document::zoom_of`]).
+///
+/// Converts window px
 /// (rects, box sizes, scroll offsets, pointers) to the element's own CSS px
 /// (px lengths written into its style, which the zoom multiplies) and back
 /// (a sheet's px mirrored in code, compared with measured lengths).

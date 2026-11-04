@@ -232,8 +232,8 @@ mod mac {
 				}
 			}
 			let scene = self.scene();
-			if let Some(surface) = &mut self.surface {
-				if self.renderer.draw(
+			if let Some(surface) = &mut self.surface
+				&& self.renderer.draw(
 					&self.gpu,
 					surface,
 					&scene,
@@ -241,8 +241,7 @@ mod mac {
 					self.scale as f32,
 					Rgba::TRANSPARENT,
 				) {
-					self.renderer.present(&self.gpu, surface).expect("present");
-				}
+				self.renderer.present(&self.gpu, surface).expect("present");
 			}
 		}
 

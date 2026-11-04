@@ -108,14 +108,11 @@ pub fn start<A: App>() -> Vec<String> {
 /// `<NAME>-serve`, …), or to standard error only for `None` (short
 /// commands).
 pub fn trace<A: App>(role: Option<&str>) {
-	match role {
-		Some(role) => {
-			stencil_trace::init(A::trace(stencil_trace::Config::new(A::DISPLAY_NAME, role)));
-		},
-		None => {
-			let config = stencil_trace::Config::new(A::DISPLAY_NAME, A::NAME);
-			stencil_trace::init(A::trace(config).without_file());
-		},
+	if let Some(role) = role {
+		stencil_trace::init(A::trace(stencil_trace::Config::new(A::DISPLAY_NAME, role)));
+	} else {
+		let config = stencil_trace::Config::new(A::DISPLAY_NAME, A::NAME);
+		stencil_trace::init(A::trace(config).without_file());
 	}
 }
 
@@ -396,7 +393,7 @@ fn help<A: App>(args: &[String]) -> Result<ExitCode, Usage> {
 }
 
 /// The exit code of a command's `result`: a usage error is printed with
-/// where help is (`see `<NAME> <topic>``), exit code 2.
+/// where help is (``see `<NAME> <topic>` ``), exit code 2.
 pub fn finish<A: App>(result: Result<ExitCode, Usage>, topic: &str) -> ExitCode {
 	result.unwrap_or_else(|Usage(msg)| {
 		eprintln!("{name}: {msg}\nsee `{name} {topic}`", name = A::NAME);

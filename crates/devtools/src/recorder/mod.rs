@@ -539,7 +539,7 @@ mod tests {
 
 	fn press(p: &mut Pair, key: Key, mods: Modifiers, text: Option<&str>) {
 		let physical = Physical::default();
-		input(p, InputEvent::KeyDown { key: key.clone(), mods, repeat: false, physical });
+		input(p, InputEvent::KeyDown { key, mods, repeat: false, physical });
 		if let Some(text) = text {
 			input(p, InputEvent::Text(text.to_owned()));
 		}

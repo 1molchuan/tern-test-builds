@@ -582,6 +582,7 @@ impl WebDocument for Document {
 		layers.clear();
 		let mut native = std::mem::take(&mut self.ext::<WebState>().native);
 		self.native_layers(&mut native, holes);
+		#[allow(clippy::iter_with_drain, reason = "reuse the native layer buffer each frame")]
 		for layer in native.drain(..) {
 			let Some(slot) = self.web_slot(layer.node) else {
 				continue;
@@ -693,14 +694,14 @@ fn sync_keyboard(doc: &mut Document, node: NodeId) {
 
 /// Takes the stores whose website data the driver is to erase
 /// ([`WebDocument::clear_web_data`]), each once, oldest first.
-pub(crate) fn take_clears(doc: &mut Document) -> Vec<WebProfile> {
+pub fn take_clears(doc: &mut Document) -> Vec<WebProfile> {
 	std::mem::take(&mut doc.ext::<WebState>().clears)
 }
 
 /// Element `node`'s slot takes in `event`: the title, the address it shows
 /// now (nothing to load), its focus and its still (the one it replaces
 /// removed). Returns whether `node` has a web view.
-pub(crate) fn take_in(doc: &mut Document, node: NodeId, event: &WebEvent) -> bool {
+pub fn take_in(doc: &mut Document, node: NodeId, event: &WebEvent) -> bool {
 	let Some(slot) = slot_mut(doc, node) else {
 		tracing::debug!(id = ?node, "web view event has no slot");
 		return false;
@@ -727,8 +728,9 @@ pub(crate) fn take_in(doc: &mut Document, node: NodeId, event: &WebEvent) -> boo
 /// Delivers what element `node`'s web view reported: the slot keeps the
 /// title and the address it shows now (nothing to load), then
 /// [`EventKind::Native`](stencil_ui::EventKind::Native) carrying `event`
-/// ([`WebEvent::of`]) runs at `node` and bubbles. Returns whether a handler
-/// ran; `false` when `node` has no web view.
+/// ([`WebEvent::of`]) runs at `node` and bubbles.
+///
+/// Returns whether a handler ran; `false` when `node` has no web view.
 pub fn deliver<A: HasUi>(app: &mut A, node: NodeId, event: WebEvent) -> bool {
 	if !take_in(app.ui(), node, &event) {
 		return false;

@@ -1,7 +1,11 @@
-//! The GPU passes behind the native effects: registered paint kinds (color
-//! fields, perimeter gradients) and spatial filter passes (analytic lens,
-//! ripple, variable blur, snapshot warp, dissolve) built on gfx's registries
-//! ([`gfx::register_paint`], [`gfx::register_filter`]). Geometry is in
+//! GPU paint and filter passes behind the native effects.
+//!
+//! Paint kinds include color fields and perimeter gradients; spatial filters
+//! include analytic lens, ripple, variable blur, snapshot warp, and dissolve.
+//! They use gfx's registries ([`gfx::register_paint`],
+//! [`gfx::register_filter`]).
+//!
+//! Geometry is in
 //! logical px; paints are relative to the filled primitive's rect top-left
 //! (like gfx gradients) and position and tile like them
 //! ([`gfx::Paint::translate`], [`gfx::Paint::set_tile`]).

@@ -66,7 +66,9 @@ pub struct Recorded {
 }
 
 /// Starts recording what `directives` allow, returning the trace file's
-/// path. `None` (`STENCIL_TRACE=1`, a bare `trace start`) records every span
+/// path.
+///
+/// `None` (`STENCIL_TRACE=1`, a bare `trace start`) records every span
 /// and event of our targets, the app's extra profile directives and
 /// dependencies' warnings.
 ///

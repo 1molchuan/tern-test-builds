@@ -275,9 +275,10 @@ pub struct Request {
 	pub reply: flume::Sender<String>,
 }
 
-/// A way control lines reach an app's windows besides their endpoint
-/// (e.g. `<app> ctl` in a terminal app's pane, relayed by its daemon to the
-/// window showing the pane), declared by the app
+/// A way control lines reach an app's windows besides their endpoint.
+///
+/// For example, `<app> ctl` in a terminal app's pane, relayed by its daemon to
+/// the window showing the pane, is declared by the app
 /// ([`Harness::CONTROL_SOURCES`](crate::Harness::CONTROL_SOURCES)).
 #[derive(Clone, Copy, Debug)]
 pub struct Source {
@@ -290,13 +291,15 @@ pub struct Source {
 	pub route: fn() -> Option<io::Result<Box<dyn Channel>>>,
 }
 
-/// Hands the lines `requests` brings to the window attaching now, from a
-/// [`Doc::attached`](stencil_window::Doc::attached) hook (e.g. relayed `<app>
-/// ctl` lines): the window runs each as an endpoint client's line, on itself
-/// whatever `target` names, and sends the reply on the request's channel.
-/// It takes the lines when it wakes, so the sender wakes the window after
-/// each one (the document's [`Doc::waker`](stencil_window::Doc::waker)); the
-/// source ends once the sender is dropped.
+/// Hands the lines `requests` brings to the window attaching now.
+///
+/// Called from a [`Doc::attached`](stencil_window::Doc::attached) hook (e.g.
+/// relayed `<app> ctl` lines): the window runs each as an endpoint client's
+/// line, on itself whatever `target` names, and sends the reply on the
+/// request's channel. It takes the lines when it wakes, so the sender wakes the
+/// window after each one (the document's
+/// [`Doc::waker`](stencil_window::Doc::waker)); the source ends once the sender
+/// is dropped.
 pub fn add_source(name: &'static str, requests: flume::Receiver<Request>) {
 	crate::live::add_source(name, requests);
 }

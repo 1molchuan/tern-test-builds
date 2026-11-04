@@ -114,7 +114,7 @@ impl<D: Doc> DocWindow<D> {
 
 /// A [`DocWindow`]'s document and the app around it as an extension's hook
 /// reaches them.
-pub(crate) struct WindowDriver<'a, D: Doc> {
+pub struct WindowDriver<'a, D: Doc> {
 	/// The window (the extension taken out while this lives).
 	window:   &'a mut DocWindow<D>,
 	/// Its host.

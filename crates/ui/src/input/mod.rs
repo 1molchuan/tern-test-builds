@@ -94,7 +94,7 @@ mod field;
 mod focus;
 mod gesture;
 pub(crate) mod glyphs;
-mod handles;
+pub(crate) mod handles;
 mod host_text;
 mod keys;
 mod kinetic;
@@ -868,6 +868,14 @@ pub struct EditMenu {
 	pub select_all: bool,
 }
 
+#[derive(Debug, Default, PartialEq)]
+enum Loupe {
+	#[default]
+	Unchanged,
+	Show([f32; 2]),
+	Hide,
+}
+
 /// Document-wide input state (hovered chain, pressed node, focus, capture,
 /// cursor, tooltip, gestures, touch).
 #[derive(Default)]
@@ -917,9 +925,9 @@ pub struct InputState {
 	/// The edit menu to show ([`Document::show_edit_menu`];
 	/// [`HostRequest::EditMenu`]).
 	pub(crate) edit_menu: Option<EditMenu>,
-	/// Where the host's loupe should magnify, or (`Some(None)`) that it
-	/// goes away ([`HostRequest::Loupe`]): a selection handle's drag.
-	pub(crate) loupe: Option<Option<[f32; 2]>>,
+	/// The pending loupe update for a selection handle's drag
+	/// ([`HostRequest::Loupe`]).
+	loupe: Loupe,
 	/// Whether selections show drag handles, and the one dragged
 	/// ([`handles`]).
 	handles: handles::HandleState,
@@ -1080,8 +1088,10 @@ impl InputState {
 		if let Some(kind) = self.tapped.take() {
 			out.push(HostRequest::Tapped(kind));
 		}
-		if let Some(at) = self.loupe.take() {
-			out.push(HostRequest::Loupe(at));
+		match std::mem::take(&mut self.loupe) {
+			Loupe::Unchanged => {},
+			Loupe::Show(at) => out.push(HostRequest::Loupe(Some(at))),
+			Loupe::Hide => out.push(HostRequest::Loupe(None)),
 		}
 		if let Some(menu) = self.edit_menu.take() {
 			out.push(HostRequest::EditMenu(menu));

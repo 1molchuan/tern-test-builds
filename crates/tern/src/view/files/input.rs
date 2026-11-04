@@ -458,7 +458,7 @@ fn close_deep(tree: &mut stencil_files::model::Tree, dir: NodeIx) {
 /// Keys in the filter field: ↓ into the results, ⏎ opens the best match,
 /// Esc clears then leaves.
 fn filter_key(app: &mut Tern, ev: &mut Event) {
-	let Some(key) = ev.key.clone() else { return };
+	let Some(key) = ev.key else { return };
 	match key {
 		Key::Down => {
 			ev.prevent();
@@ -526,7 +526,7 @@ pub fn open_filter(app: &mut Tern) {
 /// Keys with focus in the pane (not in the filter field or rename), on
 /// the Files tab (a git tab's body handles its own).
 fn keydown(app: &mut Tern, ev: &mut Event) {
-	let Some(key) = ev.key.clone() else { return };
+	let Some(key) = ev.key else { return };
 	if app.ui.closest(ev.target, "input").is_some()
 		|| super::tab(app) != crate::filetree::FilesTab::Files
 	{
@@ -542,14 +542,14 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		}
 		return;
 	}
-	if tree_key(app, &key, ev.mods, ev.time) {
+	if tree_key(app, key, ev.mods, ev.time) {
 		ev.prevent();
 		ev.stop();
 	}
 }
 
 /// A key the tree handles; `false` leaves it to the global table.
-fn tree_key(app: &mut Tern, key: &Key, m: Modifiers, now: f64) -> bool {
+fn tree_key(app: &mut Tern, key: Key, m: Modifiers, now: f64) -> bool {
 	let n = len(app);
 	let cur = cursor(app);
 	let (cmd, shift, alt, ctrl) = (m.primary, m.shift, m.alt, m.secondary);
@@ -703,7 +703,7 @@ fn tree_key(app: &mut Tern, key: &Key, m: Modifiers, now: f64) -> bool {
 			super::ops::rename_cursor(app);
 			true
 		},
-		Key::Char(c) if cmd => cmd_char(app, *c, shift, alt, ctrl),
+		Key::Char(c) if cmd => cmd_char(app, c, shift, alt, ctrl),
 		Key::Space | Key::Char(' ') if app.tree.ta_buf.buffer().is_empty() => {
 			if let Some(c) = cur {
 				super::ops::toggle_glimpse(app, c);
@@ -719,7 +719,7 @@ fn tree_key(app: &mut Tern, key: &Key, m: Modifiers, now: f64) -> bool {
 			true
 		},
 		Key::Char(ch) if !ctrl && !alt => {
-			type_ahead(app, *ch, now);
+			type_ahead(app, ch, now);
 			true
 		},
 		_ => false,

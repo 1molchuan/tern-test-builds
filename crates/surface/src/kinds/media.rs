@@ -414,10 +414,10 @@ impl ImageCache {
 			let Some((id, ())) = self.idle.pop_lru() else {
 				break;
 			};
-			if let Some(image) = self.entries.remove(&id) {
-				if let CachedData::Ready(upload) = image.data {
-					upload.frames.remove(ui);
-				}
+			if let Some(image) = self.entries.remove(&id)
+				&& let CachedData::Ready(upload) = image.data
+			{
+				upload.frames.remove(ui);
 			}
 		}
 	}
@@ -429,10 +429,10 @@ impl ImageCache {
 			if surfaces.blob(id).is_some() {
 				return true;
 			}
-			if let Some(image) = self.entries.remove(id) {
-				if let CachedData::Ready(upload) = image.data {
-					upload.frames.remove(ui);
-				}
+			if let Some(image) = self.entries.remove(id)
+				&& let CachedData::Ready(upload) = image.data
+			{
+				upload.frames.remove(ui);
 			}
 			false
 		});

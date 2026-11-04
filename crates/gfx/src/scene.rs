@@ -310,7 +310,7 @@ impl Paint {
 	}
 
 	/// Tiles the paint's geometry with `tile` (SVG gradients draw one tile).
-	pub fn set_tile(&mut self, tile: Tile) {
+	pub const fn set_tile(&mut self, tile: Tile) {
 		match self {
 			Self::Solid(_) | Self::SvgGradient(_) => {},
 			Self::Linear(g) => g.tile = Some(tile),

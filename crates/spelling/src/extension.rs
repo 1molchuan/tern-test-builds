@@ -49,19 +49,16 @@ pub struct Spelling {
 impl<A: 'static> Extension<A> for Spelling {
 	#[cfg(not(target_arch = "wasm32"))]
 	fn updated(&mut self, doc: &mut Document) -> bool {
-		match &mut self.window {
-			Some(window) => {
-				window.pump(doc);
-			},
-			None => {
-				// Every word is spelled right until a `spelling` word says
-				// not.
-				if !self.installed {
-					self.installed = true;
-					install(doc, Some(&[]));
-				}
-				doc.check_spelling_now();
-			},
+		if let Some(window) = &mut self.window {
+			window.pump(doc);
+		} else {
+			// Every word is spelled right until a `spelling` word says
+			// not.
+			if !self.installed {
+				self.installed = true;
+				install(doc, Some(&[]));
+			}
+			doc.check_spelling_now();
 		}
 		false
 	}

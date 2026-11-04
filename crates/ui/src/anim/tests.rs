@@ -814,6 +814,10 @@ fn saving_power_halves_the_rates() {
 
 #[test]
 fn what_an_endless_animation_changes_sets_its_pace() {
+	#[allow(
+		clippy::literal_string_with_formatting_args,
+		reason = "CSS braces are literal, not formatting arguments"
+	)]
 	let rows: [(&str, &str, f64); 6] = [
 		("from{opacity:1}to{opacity:.2}", "opacity repaints", 4000.0 / 30.0),
 		(

@@ -408,7 +408,7 @@ fn mount(
 			.title("No two rows may have the same values in the index's columns")
 			.checked(draft.unique)
 			.on_change(move |app: &mut Tern, &on: &bool| {
-				update(app, id, move |d| d.index.unique = on)
+				update(app, id, move |d| d.index.unique = on);
 			}),
 		ui,
 		name_row.control,
@@ -816,7 +816,7 @@ fn list_key(app: &mut Tern, id: u64, list: List, ev: &mut Event) {
 		(Some(p), true) => (p + 1).min(len.saturating_sub(1)),
 		(Some(p), false) => p.saturating_sub(1),
 	};
-	match (ev.key.clone(), list) {
+	match (ev.key, list) {
 		(Some(Key::Up | Key::Down), List::Cols) if ev.mods.alt => {
 			move_picked(app, id, ev.key == Some(Key::Down));
 		},

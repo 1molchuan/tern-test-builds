@@ -4177,13 +4177,19 @@ fn a_handle_drag_extends_a_touch_selection() {
 	let caret = app.ui.caret_rect(end).expect("laid out");
 	let grip = [caret.x + 11.0, caret.bottom() + 11.0];
 	send(&mut app, touch_down(2, grip[0], grip[1]), Some(p));
-	assert!(matches!(app.ui.input.loupe.take(), Some(Some(_))), "the loupe comes up");
+	assert!(
+		matches!(std::mem::take(&mut app.ui.input.loupe), super::Loupe::Show(_)),
+		"the loupe comes up"
+	);
 	send(&mut app, touch_move(2, 600.0, grip[1]), Some(p));
 	assert_eq!(selection_text(&app.ui), "hello brave new world", "the end moved, the start stayed");
-	assert!(matches!(app.ui.input.loupe.take(), Some(Some(_))), "the loupe follows");
+	assert!(
+		matches!(std::mem::take(&mut app.ui.input.loupe), super::Loupe::Show(_)),
+		"the loupe follows"
+	);
 	assert_eq!(app.ui.input.edit_menu, None, "not while dragging");
 	send(&mut app, touch_up(2, 600.0, grip[1]), Some(p));
-	assert_eq!(app.ui.input.loupe, Some(None), "the loupe goes");
+	assert_eq!(app.ui.input.loupe, super::Loupe::Hide, "the loupe goes");
 	let menu = app.ui.input.edit_menu.take().expect("the edit menu");
 	assert!(menu.copy && !menu.cut && !menu.paste, "{menu:?}");
 	assert!(app.log.is_empty(), "the handle took the press: {:?}", app.log);
@@ -4292,7 +4298,7 @@ fn a_host_text_handle_drag_delivers_select() {
 	send(&mut app, touch_move(2, 91.0, 31.0), None);
 	assert_eq!(app.log, ["select 0 8"]);
 	send(&mut app, touch_up(2, 91.0, 31.0), None);
-	assert_eq!(app.ui.input.loupe, Some(None));
+	assert_eq!(app.ui.input.loupe, super::Loupe::Hide);
 	let menu = app.ui.input.edit_menu.take().expect("the edit menu");
 	assert!(menu.copy && menu.cut && menu.paste && menu.select_all, "{menu:?}");
 	assert_eq!(menu.rect, [0.0, 0.0, 80.0, 20.0], "over the selection");

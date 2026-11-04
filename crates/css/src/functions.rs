@@ -23,9 +23,10 @@ use parking_lot::Mutex;
 
 use crate::values::{PResult, Value};
 
-/// Parses a registered function's arguments (what its parentheses hold;
-/// the caller checks exhaustion) into the values it keeps. They serialize
-/// back space-separated (`name(a b c)`), which the grammar must read.
+/// Parses a registered function's arguments into the values it keeps.
+///
+/// The caller checks exhaustion. Values serialize back space-separated
+/// (`name(a b c)`), which the grammar must read.
 pub type ParseArgs = fn(&mut Parser<'_>) -> PResult<Vec<Value>>;
 
 /// How many functions of each kind can register: each kind's table (here
@@ -193,10 +194,11 @@ fn check(kind: &str, name: &str, builtin: &[&str], taken: usize, exists: bool) {
 	);
 }
 
-/// Registers a filter function: `filter` and `backdrop-filter` accept
-/// `name(…)`, its arguments read by `parse`, as
-/// [`FilterFn::Registered`](crate::FilterFn). Apps and plugins call this at
-/// any time, before parsing the sheets that use it.
+/// Registers a filter function for `filter` and `backdrop-filter`.
+///
+/// `name(…)`, its arguments read by `parse`, becomes
+/// [`FilterFn::Registered`](crate::FilterFn). Apps and plugins call this
+/// before parsing the sheets that use it.
 ///
 /// # Panics
 /// On a name that is built in, taken or not lowercase, and when all
@@ -244,19 +246,19 @@ pub fn register_paint_name(name: &'static str) -> PaintSourceId {
 }
 
 /// The registered filter function `name` (lowercase) and its grammar.
-pub(crate) fn filter_fn(name: &str) -> Option<(FilterFnId, ParseArgs)> {
+pub fn filter_fn(name: &str) -> Option<(FilterFnId, ParseArgs)> {
 	let (index, entry) = FILTERS.rows().enumerate().find(|(_, e)| e.name == name)?;
 	Some((FilterFnId(index as u16), entry.parse))
 }
 
 /// The registered image function `name` (lowercase) and its grammar.
-pub(crate) fn image_fn(name: &str) -> Option<(ImageFnId, ParseArgs)> {
+pub fn image_fn(name: &str) -> Option<(ImageFnId, ParseArgs)> {
 	let (index, entry) = IMAGES.rows().enumerate().find(|(_, e)| e.name == name)?;
 	Some((ImageFnId(index as u16), entry.parse))
 }
 
 /// The paint source `name` (lowercase).
-pub(crate) fn paint_source(name: &str) -> Option<PaintSourceId> {
+pub fn paint_source(name: &str) -> Option<PaintSourceId> {
 	let index = PAINTS.rows().position(|n| n == name)?;
 	Some(PaintSourceId(index as u16))
 }

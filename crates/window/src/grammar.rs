@@ -1,5 +1,6 @@
-//! Command grammars: how a line of words reads as a command and how the
-//! command spells back, for scenario scripts (`stencil-harness`), the
+//! Command grammars read lines of words and spell commands back.
+//!
+//! They serve scenario scripts (`stencil-harness`), the
 //! command sets extensions own ([`CommandSet`]) and any other word-based
 //! command line.
 //!
@@ -138,8 +139,9 @@ pub fn word(f: &mut fmt::Formatter<'_>, s: &str) -> fmt::Result {
 	if bare { f.write_str(s) } else { quoted(f, s) }
 }
 
-/// A command grammar: reads a line's tokens into a command, spells it back
-/// (`Display`) and lists its forms. `#[derive(Grammar)]` makes one (see the
+/// A command grammar reads tokens, spells commands back and lists their forms.
+///
+/// `#[derive(Grammar)]` makes one (see the
 /// module docs); an app's scenario commands are one (`stencil-harness`'s
 /// `World`).
 pub trait Grammar: fmt::Display + Sized {

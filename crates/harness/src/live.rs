@@ -113,7 +113,7 @@ thread_local! {
 }
 
 /// Hands `requests` to the window attaching now ([`control::add_source`]).
-pub(crate) fn add_source(name: &'static str, requests: flume::Receiver<Request>) {
+pub fn add_source(name: &'static str, requests: flume::Receiver<Request>) {
 	SOURCES.with_borrow_mut(|sources| sources.push((name, requests)));
 }
 

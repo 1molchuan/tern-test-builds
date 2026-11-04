@@ -5,7 +5,7 @@
 
 /// An instruction set with an assembly grammar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Isa {
+pub enum Isa {
 	/// x86 and x86-64.
 	X86,
 	/// 64-bit ARM.

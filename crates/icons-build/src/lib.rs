@@ -67,10 +67,13 @@ pub fn generate(svg_dirs: &[&Path], enum_name: &str, default: &str) {
 	write(enum_name, &s);
 }
 
-/// Writes `$OUT_DIR/<enum_name>.rs`: `pub enum <enum_name>` with one variant
-/// per icon of `stencil_icons::Icon` (drawn from stencil-icons' statics, not
-/// embedded again) and per `*.svg` in `svg_dirs` (embedded), for the crate
-/// to `include!`. It converts `From<stencil_icons::Icon>` and its `Default`
+/// Writes `$OUT_DIR/<enum_name>.rs` for the crate to `include!`.
+///
+/// The generated `pub enum <enum_name>` has one variant per icon of
+/// `stencil_icons::Icon` (drawn from stencil-icons' statics, not embedded
+/// again) and per `*.svg` in `svg_dirs` (embedded).
+///
+/// It converts `From<stencil_icons::Icon>` and its `Default`
 /// is `stencil_icons::Icon::default()`. An app's set: one `Icon` for markup.
 ///
 /// # Panics

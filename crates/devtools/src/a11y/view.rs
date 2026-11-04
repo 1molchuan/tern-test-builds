@@ -170,8 +170,8 @@ impl Panel {
 			dt.send(Top::Highlight(None));
 		});
 		ui.on(r.tree, EventKind::KeyDown, |dt: &mut Front, ev| {
-			if let Some(key) = ev.key.clone()
-				&& step(dt, &key)
+			if let Some(key) = ev.key
+				&& step(dt, key)
 			{
 				ev.prevent();
 				ev.stop();
@@ -256,7 +256,7 @@ impl Panel {
 }
 
 /// The tree's keys; returns whether `key` was one.
-fn step(dt: &mut Front, key: &Key) -> bool {
+fn step(dt: &mut Front, key: Key) -> bool {
 	let p = &dt.panels.a11y;
 	let len = p.rows.len();
 	if len == 0 {

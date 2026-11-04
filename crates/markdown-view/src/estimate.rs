@@ -7,7 +7,7 @@ use stencil_markdown::{Block, ListItem};
 use super::{EmbedFence, embed::embed};
 
 /// A code line's height (px).
-pub(super) const CODE_LINE: f32 = 21.25;
+pub const CODE_LINE: f32 = 21.25;
 /// A code block's or figure's header (px).
 const CODE_HEAD: f32 = 48.0;
 /// A table's header row (px).
@@ -18,7 +18,7 @@ const LIST_LINE: f32 = 31.66;
 const TABLE_LINE: f32 = 39.25;
 /// A list item's estimated extent (app type `A`'s embed fences sized by
 /// their renderers).
-pub(super) fn item_height<A: 'static>(item: &ListItem<'_>, tight: bool, streaming: bool) -> f32 {
+pub fn item_height<A: 'static>(item: &ListItem<'_>, tight: bool, streaming: bool) -> f32 {
 	item
 		.blocks
 		.iter()
@@ -38,7 +38,7 @@ pub(super) fn item_height<A: 'static>(item: &ListItem<'_>, tight: bool, streamin
 /// source is still arriving (an open embed fence is a figure then). An
 /// embed fence takes its figure's extent from app type `A`'s renderer of
 /// its language ([`super::Embed::height`]).
-pub(super) fn block_height<A: 'static>(block: &Block<'_>, streaming: bool) -> f32 {
+pub fn block_height<A: 'static>(block: &Block<'_>, streaming: bool) -> f32 {
 	match block {
 		Block::List { items, tight, .. } => {
 			items

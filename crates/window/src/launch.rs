@@ -32,7 +32,9 @@ pub fn associations() -> &'static Associations {
 	ASSOCIATIONS.get().unwrap_or(&NONE)
 }
 
-/// The host events of a launch's open requests: each URL, then the files
+/// The host events of a launch's open requests.
+///
+/// These are each URL, then the files
 /// (relative paths resolved against `cwd`, `.` components and trailing
 /// separators dropped: Windows' folder verb passes `C:\dir\.`) as one
 /// [`Event::OpenFiles`].

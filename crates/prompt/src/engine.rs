@@ -160,7 +160,7 @@ enum Done {
 	/// The basis still holds: the value stands.
 	Unchanged,
 	/// The value, its basis and how long computing it took.
-	Computed(Out, Arc<Basis>, Duration),
+	Computed(Box<Out>, Arc<Basis>, Duration),
 }
 
 /// One pane.
@@ -591,7 +591,7 @@ impl Shared {
 				Out::Hidden
 			});
 			let took = started.elapsed();
-			Done::Computed(out, Arc::new(Basis { files, deps: cx.into_deps() }), took)
+			Done::Computed(Box::new(out), Arc::new(Basis { files, deps: cx.into_deps() }), took)
 		};
 		self.deliver(&key, done);
 	}
@@ -654,7 +654,7 @@ impl Shared {
 					}
 				}
 				let cwd_dep = self.watches[key.seg].cwd_dependent();
-				p.put(self, key.seg, out.clone(), !cwd_dep || p.hold.is_none());
+				p.put(self, key.seg, (**out).clone(), !cwd_dep || p.hold.is_none());
 			}
 			if let Some(h) = &mut p.hold {
 				h.pending.remove(&key.seg);

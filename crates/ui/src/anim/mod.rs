@@ -157,9 +157,11 @@ pub(crate) fn grid_ceil(ms: f64, hz: f64) -> f64 {
 }
 
 /// The first tick of the `hz` grid (document time, `hz` dividing 60) after
-/// `ms`: when something sampled on that grid next changes. Apps that animate
-/// on their own clock wake then ([`crate::Document::wake_at`]) to draw on the
-/// frames the document's paced animations draw on.
+/// `ms`: when something sampled on that grid next changes.
+///
+/// Apps that animate on their own clock wake then
+/// ([`crate::Document::wake_at`]) to draw on the frames the document's paced
+/// animations draw on.
 pub fn grid_after(ms: f64, hz: f64) -> f64 {
 	grid_tick(((ms + DUE_SLACK_MS) * hz / 1000.0).floor() + 1.0, hz)
 }

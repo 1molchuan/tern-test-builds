@@ -40,9 +40,10 @@ pub fn expand(input: TokenStream) -> syn::Result<TokenStream> {
 			.as_ref()
 			.ok_or_else(|| syn::Error::new(input.ident.span(), "derive(Props) takes named fields"))?;
 		let opts = opts(&field.attrs)?;
-		defaults.push(match &opts.default {
-			Some(value) => quote!(#ident: #value),
-			None => quote!(#ident: ::core::default::Default::default()),
+		defaults.push(if let Some(value) = &opts.default {
+			quote!(#ident: #value)
+		} else {
+			quote!(#ident: ::core::default::Default::default())
 		});
 		if !opts.skip {
 			setters.push(setter(ident, &field.ty, &field.attrs, &opts));

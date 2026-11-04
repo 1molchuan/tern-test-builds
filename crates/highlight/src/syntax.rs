@@ -142,7 +142,7 @@ fn read_user_grammars(dir: &Path) -> Vec<SyntaxDefinition> {
 }
 
 /// The grammars.
-pub(super) fn syntax_set() -> &'static SyntaxSet {
+pub fn syntax_set() -> &'static SyntaxSet {
 	&SYNTAX_SET
 }
 
@@ -491,7 +491,7 @@ fn highlight_line(
 /// hands `emit` each categorized run in order (within the line's body,
 /// unmerged); without `emit` it only advances the state. A parse error
 /// leaves the line plain and returns `false`.
-pub(super) fn scan_line(
+pub fn scan_line(
 	line: &str,
 	ss: &SyntaxSet,
 	parse: &mut ParseState,
@@ -532,7 +532,7 @@ pub(super) fn scan_line(
 
 /// Appends a run to a line's spans, merging it into the previous span when
 /// that one has the same token and touches it.
-pub(super) fn push_merged<P: Copy + PartialEq>(
+pub fn push_merged<P: Copy + PartialEq>(
 	spans: &mut Vec<(Token, Range<P>)>,
 	token: Token,
 	range: Range<P>,
@@ -664,10 +664,11 @@ const x = 1;
 	),
 ];
 
-/// Builds the grammars and scope matchers and compiles the regexes of the
-/// commonly highlighted languages, in jobs of the user pool (one per warm
-/// snippet); returns at once. The user pool, not the background one: the
-/// first highlight waits on the grammars this builds.
+/// Warms the grammars, scope matchers and regexes of commonly highlighted
+/// languages.
+///
+/// Jobs run in the user pool (one per warm snippet); this returns at once.
+/// The first highlight waits on the grammars this builds.
 pub fn warm() {
 	let pool = stencil_thread::pool(Qos::User);
 	pool.spawn(move || {
@@ -811,14 +812,11 @@ mod tests {
 
 	#[test]
 	fn sklang_folds_into_tokens() {
-		let code = "// head\n\
-		            kernel gemm[BK: int = 16](a: global bf16[M, K], out: global f32[8]) threads(256) \
-		            grid(1) {\n\
-		            \tpipe ab: stages(4) { a: bf16x2[8, BK] }\n\
-		            \tvar acc: warpgroup f32[64, 8] = 0.0;\n\
-		            \tconsume ab @defer(1) { acc += ab.a @ ab.b.T; }\n\
-		            \tfor i in tid..0xFF step nthreads { out[i] = max(warp.sum(1_000), 1e-5) as f32; }\n\
-		            }\n";
+		let code = "// head\nkernel gemm[BK: int = 16](a: global bf16[M, K], out: global f32[8]) \
+		            threads(256) grid(1) {\n\tpipe ab: stages(4) { a: bf16x2[8, BK] }\n\tvar acc: \
+		            warpgroup f32[64, 8] = 0.0;\n\tconsume ab @defer(1) { acc += ab.a @ ab.b.T; \
+		            }\n\tfor i in tid..0xFF step nthreads { out[i] = max(warp.sum(1_000), 1e-5) as \
+		            f32; }\n}\n";
 		assert_eq!(token_at("sk", code, 0, "head"), Some(Token::Comment));
 		assert_eq!(token_at("sk", code, 1, "kernel"), Some(Token::Keyword));
 		assert_eq!(token_at("sk", code, 1, "gemm"), Some(Token::Function));

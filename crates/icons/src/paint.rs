@@ -182,7 +182,7 @@ const ICO_STROKE: f32 = 1.45;
 
 /// [`IconSet::mask`]: `icon` rasterized to `size` pixels as a black,
 /// straight-alpha RGBA mask.
-pub(crate) fn mask(icon: AnyIcon, size: [u32; 2]) -> Vec<Rgba8> {
+pub fn mask(icon: AnyIcon, size: [u32; 2]) -> Vec<Rgba8> {
 	let Some(mut pixmap) = tiny_skia::Pixmap::new(size[0], size[1]) else {
 		return Vec::new();
 	};
