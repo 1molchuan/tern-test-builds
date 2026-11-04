@@ -1790,21 +1790,21 @@ impl<'a> Ssh<'a> {
 		{
 			return Ok((build, String::from("the development build of Tern")));
 		}
-		let fix = overrides.map_or_else(
-			|| String::from("sign in to Stencil in a Tern window and try again"),
-			|(url, sha)| {
-				format!(
-					"sign in to Stencil in a Tern window (or, for development, set {url} and {sha} to \
-					 a {target} archive and its SHA-256) and try again"
-				)
-			},
-		);
 		let host = self.host();
 		let access = access.ok_or_else(|| {
+			let fix = overrides.map_or_else(
+				|| String::from("sign in to Stencil in a Tern window and try again"),
+				|(url, sha)| {
+					format!(
+						"sign in to Stencil in a Tern window (or, for development, set {url} and {sha} \
+						 to a {target} archive and its SHA-256) and try again"
+					)
+				},
+			);
 			Halt::failed(step, format!("{host} needs Tern installed, which takes a build: {fix}"))
 		})?;
 		let offer = update::newest(access, target).map_err(|e| {
-			Halt::failed(step, format!("Couldn't get Tern's {target} build for {host} ({e}): {fix}"))
+			Halt::failed(step, format!("Couldn't get Tern's {target} build for {host} ({e})"))
 		})?;
 		self.shared.check()?;
 		let label = format!("Tern {}", offer.release.label());
@@ -2333,6 +2333,34 @@ mod tests {
 			.map(|(k, v)| (k.to_owned(), v.to_owned()))
 			.collect();
 		Report::parse(&pairs)
+	}
+
+	#[test]
+	fn build_failure_does_not_tell_a_busy_account_worker_to_sign_in() {
+		stencil_secrets::boot(stencil_window::Mode::Headless);
+		let worker = account::Worker::start(stencil_secrets::secrets(), stencil_thread::Wake::Noop)
+			.expect("account worker");
+		let access = worker.access();
+		worker.load();
+		drop(worker);
+		// Whether the load was delivered before drop or not, this request's
+		// event cannot be delivered and the real worker exits afterward.
+		let _ = access.token(Duration::from_secs(1));
+
+		let shared = Shared::default();
+		let ssh =
+			Ssh::new(Destination::parse("test-host").expect("host"), false, &shared).expect("scratch");
+		let Err(Halt::Failed { error, .. }) = ssh.build(Some(&access), "linux-musl-x86_64") else {
+			panic!("stopped worker must fail the build lookup");
+		};
+		assert!(error.contains("account worker"));
+		assert!(!error.contains("sign in"));
+		assert!(!error.contains("TERN_CLOUD_BUILD"));
+
+		let Err(Halt::Failed { error, .. }) = ssh.build(None, "linux-musl-x86_64") else {
+			panic!("missing account must require sign-in");
+		};
+		assert!(error.contains("sign in to Stencil"));
 	}
 
 	#[test]

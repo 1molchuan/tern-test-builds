@@ -20,6 +20,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Renewed sign-in credentials are kept while the credential store recovers; failed sign-outs report an error instead of hiding the account
+- SSH setup no longer asks you to sign in when a build download fails for another reason
 
 #### omp & agent chats
 
