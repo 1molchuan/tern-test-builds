@@ -169,7 +169,8 @@ pub struct Stash {
 /// A linked worktree.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Worktree {
-	/// The directory name.
+	/// The directory name, with as many parent directories as tell it from
+	/// the repository's other worktrees of that name (`.tree/pi`, `weft/pi`).
 	pub name:    String,
 	/// Its root.
 	pub path:    std::path::PathBuf,

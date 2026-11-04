@@ -33,7 +33,7 @@
 use std::{
 	fmt::Write as _,
 	fs,
-	path::{Path, PathBuf},
+	path::{Component, Path, PathBuf},
 };
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -817,14 +817,58 @@ fn parse_worktrees(out: &str) -> Vec<WorktreeEntry> {
 		if entry.worktree.path.is_empty() {
 			continue;
 		}
-		entry.worktree.name = entry
-			.worktree
-			.path
-			.file_name()
-			.map_or_default(|n| n.to_string_lossy().into_owned());
 		entries.push(entry);
 	}
+	name_worktrees(&mut entries);
 	entries
+}
+
+/// Names every worktree by the fewest trailing components of its path that
+/// tell it from the repository's other worktrees: the directory name unless
+/// another shares it (`/work/.tree/pi` and `/work/weft/pi` are `.tree/pi`
+/// and `weft/pi`).
+fn name_worktrees(entries: &mut [WorktreeEntry]) {
+	// Each path's components, last first.
+	let parts: Vec<Vec<String>> = entries
+		.iter()
+		.map(|e| {
+			e.worktree
+				.path
+				.components()
+				.rev()
+				.filter_map(|c| match c {
+					Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+					_ => None,
+				})
+				.collect()
+		})
+		.collect();
+	let name = |parts: &[String], depth: usize| {
+		let mut tail: Vec<&str> = parts.iter().take(depth).map(String::as_str).collect();
+		tail.reverse();
+		tail.join("/")
+	};
+	let mut depth = vec![1; parts.len()];
+	loop {
+		let names: Vec<String> = parts.iter().zip(&depth).map(|(p, &d)| name(p, d)).collect();
+		let mut uses: FxHashMap<&str, usize> = FxHashMap::default();
+		for n in &names {
+			*uses.entry(n).or_default() += 1;
+		}
+		let mut grew = false;
+		for (i, n) in names.iter().enumerate() {
+			if uses[n.as_str()] > 1 && depth[i] < parts[i].len() {
+				depth[i] += 1;
+				grew = true;
+			}
+		}
+		if !grew {
+			for (entry, n) in entries.iter_mut().zip(names) {
+				entry.worktree.name = n;
+			}
+			return;
+		}
+	}
 }
 
 /// Undoes git's C-style path quoting (`"a\tb"`); unquoted text is returned
@@ -1710,6 +1754,21 @@ mod tests {
 		assert_eq!(s.worktrees.len(), 1, "the main worktree, not this one");
 		assert_eq!(s.worktrees[0].branch.as_deref(), Some("main"));
 		assert_eq!(s.working.files.len(), 2);
+	}
+
+	#[test]
+	fn worktrees_sharing_a_directory_name_are_named_by_their_parents() {
+		let t = TempRepo::new();
+		let first = t.commit("a.txt", "1\n", "first");
+		for (parent, branch) in [("tree", "b1"), ("weft", "b2"), ("solo", "b3")] {
+			let name = if parent == "solo" { "other" } else { "wt" };
+			let wt = t.base.join(parent).join(name);
+			t.git(&["worktree", "add", "-q", "-b", branch, wt.to_str().unwrap(), &first]);
+		}
+		let s = snapshot(&t.repo, 100).unwrap();
+		let mut names: Vec<&str> = s.worktrees.iter().map(|w| w.name.as_str()).collect();
+		names.sort_unstable();
+		assert_eq!(names, ["other", "tree/wt", "weft/wt"]);
 	}
 
 	#[test]
