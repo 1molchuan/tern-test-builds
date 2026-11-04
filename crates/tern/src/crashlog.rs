@@ -45,8 +45,10 @@ pub fn install(window: bool) {
 		let logged = path().filter(|path| append(path, &entry(info)).is_ok());
 		previous(info);
 		// A pane restore's panic is caught ([`crate::unwind::isolate`]):
-		// that pane is skipped and the window opens.
-		if window && !crate::unwind::isolating() && std::thread::current().name() == Some("main") {
+		// that pane is skipped and the window opens. A surface view's is
+		// too: that view shows a notice instead.
+		let caught = crate::unwind::isolating() || stencil_surface::view::isolating();
+		if window && !caught && std::thread::current().name() == Some("main") {
 			let report = logged
 				.map_or_default(|path| format!("\n\nThe details were written to {}.", path.display()));
 			let message = format!("Tern stopped unexpectedly: {info}{report}");

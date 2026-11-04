@@ -27,6 +27,7 @@ versions (`src/changelog.rs`).
 
 - **Signing in is optional**: Tern opens without a Stencil account and offers it once on first start; sign in later from the palette (Sign in to Stencil) for updates and Stencil Cloud
 - Clicking a working tree's row in a git block shows its changes beside the graph, ready to stage and commit, instead of switching the Files pane; double-click another worktree's row to open it
+- A chat or plugin view that hits a bug while drawing shows a notice in its place instead of closing Tern
 - A remote host's new tabs start in its own Start folder and run its own Shell setting
 - A remote host with Update automatically on updates itself when Tern connects to it running an older version
 

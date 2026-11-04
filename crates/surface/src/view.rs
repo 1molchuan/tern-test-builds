@@ -74,10 +74,11 @@
 use std::{
 	any::Any,
 	borrow::Cow,
-	cell::RefCell,
+	cell::{Cell, RefCell},
 	fmt::Write as _,
 	hash::{Hash, Hasher},
 	ops::Range,
+	panic::{AssertUnwindSafe, catch_unwind},
 	rc::Rc,
 	sync::{
 		Arc,
@@ -1094,6 +1095,48 @@ pub struct State {
 	composer:           RefCell<ComposerIds>,
 	/// The hosts of hover cards and the card shown ([`crate::hovercard`]).
 	pub(crate) hover:   crate::hovercard::Hover,
+	/// A panic while drawing ([`View::isolated`]).
+	fault:              Fault,
+}
+
+/// A panic of a [`View`]'s drawing code: the view, not the app, fails.
+#[derive(Debug, Default)]
+enum Fault {
+	#[default]
+	None,
+	/// A DOM handler ([`Cx::on`]) panicked with this message: the next entry
+	/// point fails the view.
+	Pending(String),
+	/// The view shows its notice in place of the document
+	/// ([`View::fail`]); `told` once an entry point reported the change.
+	Shown { told: bool },
+}
+
+thread_local! {
+	/// How many isolated calls ([`catch`]) this thread is inside of.
+	static ISOLATING: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Whether this thread is running a [`View`]'s drawing code: a panic now
+/// fails that view alone ([`View::sync`]), so a host's panic hook need not
+/// tell the user the app stopped.
+pub fn isolating() -> bool {
+	ISOLATING.get() > 0
+}
+
+/// Runs `f`, counted by [`isolating`]; `Err` with the panic's message.
+fn catch<T>(f: impl FnOnce() -> T) -> Result<T, String> {
+	ISOLATING.update(|n| n + 1);
+	let caught = catch_unwind(AssertUnwindSafe(f));
+	ISOLATING.update(|n| n.saturating_sub(1));
+	caught.map_err(|payload| {
+		payload
+			.downcast_ref::<String>()
+			.map(String::as_str)
+			.or_else(|| payload.downcast_ref::<&str>().copied())
+			.unwrap_or("(not a string)")
+			.to_owned()
+	})
 }
 
 /// The ids of the dock's composer column and its bar, found at a dock
@@ -1562,8 +1605,18 @@ impl<'a, A: HasUi> Cx<'a, A> {
 	) {
 		let rc = Rc::clone(self.rc);
 		self.ui.on(el, kind, move |app: &mut A, ev| {
-			if let Ok(mut st) = rc.try_borrow_mut() {
-				f(&mut st, app.ui(), ev);
+			let Ok(mut st) = rc.try_borrow_mut() else {
+				return;
+			};
+			if !matches!(st.fault, Fault::None) {
+				return;
+			}
+			// The view fails at its next entry point, which a frame runs.
+			if let Err(why) = catch(|| f(&mut st, app.ui(), ev)) {
+				st.fault = Fault::Pending(why);
+				let ui = app.ui();
+				let now = ui.now;
+				ui.wake_at(now);
 			}
 		});
 	}
@@ -1742,6 +1795,7 @@ impl View {
 			settled: None,
 			composer: RefCell::default(),
 			hover: crate::hovercard::Hover::default(),
+			fault: Fault::None,
 		}));
 		for el in [main, dock, layer] {
 			let rc = Rc::clone(&st);
@@ -1773,9 +1827,19 @@ impl View {
 	/// another; [`View::fit`] follows once the host laid the frame out.
 	/// Returns whether the DOM changed, so the host re-measures `main`.
 	///
+	/// A panic drawing the document fails this view alone: it shows a
+	/// notice in place of the document from then on ([`View::fail`]).
+	pub fn sync<A: HasUi>(&mut self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_, A>) -> bool {
+		self
+			.isolated(ui, |view, ui| view.sync_now(ui, surface, env))
+			.unwrap_or_else(|changed| changed)
+	}
+
+	/// [`View::sync`], panics unguarded.
+	///
 	/// Idle when the document and the host's inputs are as the last sync
 	/// left them and nothing local waits.
-	pub fn sync<A: HasUi>(&mut self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_, A>) -> bool {
+	fn sync_now<A: HasUi>(&self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_, A>) -> bool {
 		let _span = tracing::trace_span!("surface_apply", nodes = surface.doc().len()).entered();
 		let rc = Rc::clone(&self.st);
 		let mut guard = rc.borrow_mut();
@@ -2022,7 +2086,16 @@ impl View {
 	/// A `main` out of the render tree (its host hidden, as a pane in a tab
 	/// out of sight is) has no layout to read. The fits wait until it is
 	/// rendered again.
+	///
+	/// A panic fails this view alone, as in [`View::sync`].
 	pub fn fit<A: HasUi>(&mut self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_, A>) -> bool {
+		self
+			.isolated(ui, |view, ui| view.fit_now(ui, surface, env))
+			.unwrap_or_else(|changed| changed)
+	}
+
+	/// [`View::fit`], panics unguarded.
+	fn fit_now<A: HasUi>(&self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_, A>) -> bool {
 		let _span = tracing::trace_span!("surface_fit").entered();
 		let mut changed = false;
 		for round in 0..4 {
@@ -2049,9 +2122,9 @@ impl View {
 
 	/// Fits against one layout snapshot; [`Self::fit`] commits its measurements
 	/// and repeats when that commit moves the geometry these callbacks read.
-	fn fit_once<A: HasUi>(&mut self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_, A>) -> bool {
+	fn fit_once<A: HasUi>(&self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_, A>) -> bool {
 		let dirty = self.st.borrow().dirty;
-		let synced = dirty && self.sync(ui, surface, env);
+		let synced = dirty && self.sync_now(ui, surface, env);
 		let rc = Rc::clone(&self.st);
 		let mut guard = rc.borrow_mut();
 		let st = &mut *guard;
@@ -2105,7 +2178,16 @@ impl View {
 	/// needs a call (document ms), `None` when nothing moves; now while
 	/// `main` wants blocks it has not mounted, so the next fit runs on the
 	/// next frame rather than on the next input.
-	pub fn tick<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) -> Option<f64> {
+	///
+	/// A panic fails this view alone, as in [`View::sync`].
+	pub fn tick<A: HasUi>(&mut self, ui: &mut Ui<A>, now: f64) -> Option<f64> {
+		self
+			.isolated(ui, |view, ui| view.tick_now(ui, now))
+			.unwrap_or_default()
+	}
+
+	/// [`View::tick`], panics unguarded.
+	fn tick_now<A: 'static>(&self, ui: &mut Ui<A>, now: f64) -> Option<f64> {
 		let mut st = self.st.borrow_mut();
 		let mut next: Option<f64> = reap(ui, &mut st, now);
 		let mut due = |t: f64| next = Some(next.map_or(t, |n| n.min(t)));
@@ -2148,8 +2230,69 @@ impl View {
 	/// Shows what became of run `id` ([`Output::Run`]) under its code block,
 	/// now or once the block is drawn; nothing for a run it no longer
 	/// keeps (cleared, run again, its block gone).
-	pub fn ran<A: 'static>(&mut self, ui: &mut Ui<A>, id: RunId, ran: Ran<'_>) {
-		kinds::run::ran(&mut self.st.borrow_mut(), ui, id, ran);
+	pub fn ran<A: HasUi>(&mut self, ui: &mut Ui<A>, id: RunId, ran: Ran<'_>) {
+		let _ = self.isolated(ui, |view, ui| kinds::run::ran(&mut view.st.borrow_mut(), ui, id, ran));
+	}
+
+	/// Runs entry point `f` unless the view failed. A panic in it, or a DOM
+	/// handler's since the last entry point, fails the view
+	/// ([`View::fail`]). `Err(changed)` when the view is failed: `changed`
+	/// once it newly shows its notice, so the host re-measures it.
+	fn isolated<A: HasUi, T>(
+		&mut self,
+		ui: &mut Ui<A>,
+		f: impl FnOnce(&mut Self, &mut Ui<A>) -> T,
+	) -> Result<T, bool> {
+		let pending = {
+			let mut st = self.st.borrow_mut();
+			match &mut st.fault {
+				Fault::None => None,
+				Fault::Pending(why) => Some(std::mem::take(why)),
+				Fault::Shown { told } => return Err(!std::mem::replace(told, true)),
+			}
+		};
+		let why = match pending {
+			Some(why) => why,
+			None => match catch(|| f(self, ui)) {
+				Ok(value) => return Ok(value),
+				Err(why) => why,
+			},
+		};
+		self.fail(ui, &why);
+		Err(true)
+	}
+
+	/// Replaces this view, which panicked with `why`, by a fresh one in the
+	/// same hosts showing a notice instead of the document. The old view's
+	/// state may be half-written, so none of it is kept but what the host
+	/// still needs: its wire id, whether it is a copy and the media it
+	/// asked the host to let go of ([`View::take`]).
+	fn fail<A: HasUi>(&mut self, ui: &mut Ui<A>, why: &str) {
+		let (regions, sf, copy) = {
+			let st = self.st.borrow();
+			(st.regions, st.sf.clone(), st.copy)
+		};
+		tracing::error!(sf, panic = why, "a surface view panicked; it shows a notice instead");
+		let [Some(main), Some(dock), Some(layer)] = regions.map(|el| ui.parent(el)) else {
+			// Its regions left their hosts: nothing shows it.
+			self.st.borrow_mut().fault = Fault::Shown { told: true };
+			return;
+		};
+		let failed = std::mem::replace(self, Self::mount(ui, Hosts { main, dock, layer }));
+		let out = catch(|| failed.unmount(ui)).unwrap_or_else(|_| {
+			for el in regions {
+				if ui.parent(el).is_some() {
+					ui.remove(el);
+				}
+			}
+			Vec::new()
+		});
+		let mut st = self.st.borrow_mut();
+		st.sf = sf;
+		st.copy = copy;
+		st.out = out;
+		st.fault = Fault::Shown { told: false };
+		notice(ui, st.regions[0], why);
 	}
 
 	/// The version of `main`'s blocks' extents ([`Ui::items_revision`]):
@@ -2744,6 +2887,33 @@ impl View {
 		}
 		out
 	}
+}
+
+/// Appends to `main` what a failed view shows ([`View::fail`]): an inline
+/// `empty` notice in the error tone, with the panic's message.
+fn notice<A: 'static>(ui: &mut Ui<A>, main: NodeId, why: &str) {
+	let div = |ui: &mut Ui<A>, parent: NodeId, class: &str| {
+		let el = ui.create(Tag::Div);
+		ui.add_class(el, class);
+		ui.append(parent, el);
+		el
+	};
+	let el = div(ui, main, "sf-empty");
+	ui.add_class(el, "sf-failed");
+	ui.set_attr(el, "role", "status");
+	ui.set_attr(el, "data-tone", "error");
+	ui.set_attr(el, "data-variant", "inline");
+	let inner = div(ui, el, "sf-empty-in");
+	let ic = ui.create(Tag::Span);
+	ui.add_class(ic, "sf-empty-ic");
+	ui.set_attr(ic, "aria-hidden", "true");
+	ui.append(inner, ic);
+	kinds::chips::set_icon(ui, ic, crate::icons::named("warn"));
+	let copy = div(ui, inner, "sf-empty-copy");
+	let title = div(ui, copy, "sf-empty-title");
+	ui.append_text(title, "This part couldn't be shown");
+	let text = div(ui, copy, "sf-empty-text");
+	ui.append_text(text, why);
 }
 
 /// The document-wide name of program stylesheet `name` of the view with
@@ -5121,4 +5291,45 @@ pub(crate) fn with_mounted<A: HasUi>(
 		cx.st.fitter(id, when);
 	}
 	cx.st.nodes.insert(id.to_owned(), m);
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_ui::{HasUi, Tag, Ui};
+
+	use super::{Hosts, View, isolating};
+
+	struct App {
+		ui: Ui<Self>,
+	}
+
+	impl HasUi for App {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	#[test]
+	fn a_panic_drawing_a_view_leaves_a_notice_in_its_hosts_alone() {
+		let mut ui = Ui::<App>::new();
+		let body = ui.body();
+		let [main, dock, layer] = [(); 3].map(|()| {
+			let el = ui.create(Tag::Div);
+			ui.append(body, el);
+			el
+		});
+		let mut view = View::mount(&mut ui, Hosts { main, dock, layer });
+		let before = view.st.borrow().regions;
+		let failed = view.isolated(&mut ui, |_, _| -> u8 { panic!("drawing went wrong") });
+		assert_eq!(failed, Err(true), "the failure is a change the host lays out");
+		assert!(!isolating(), "the depth unwinds with the panic");
+		let after = view.st.borrow().regions;
+		assert!(before.iter().all(|&el| ui.parent(el).is_none()), "the half-drawn regions go");
+		assert_eq!(after.map(|el| ui.parent(el)), [Some(main), Some(dock), Some(layer)]);
+		let shown = ui.text_content(after[0]);
+		assert!(shown.contains("drawing went wrong"), "the notice names the panic: {shown}");
+		assert_eq!(view.isolated(&mut ui, |_, _| unreachable!()), Err::<(), _>(true));
+		assert_eq!(view.isolated(&mut ui, |_, _| unreachable!()), Err::<(), _>(false));
+		assert_eq!(ui.text_content(view.st.borrow().regions[0]), shown, "the notice stays");
+	}
 }
