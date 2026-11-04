@@ -970,6 +970,17 @@ impl Stage {
 		self.laid.as_ref().map(|l| (l.tab, l.panes.as_slice()))
 	}
 
+	/// Pane `id`'s crashed page that fills it: its screen surface's, or the
+	/// cover of a developer crash ([`crash_pane`]).
+	fn crash_page(&self, id: u64) -> Option<&stencil_surface::View> {
+		let v = self.panes.iter().find(|v| v.id == id)?;
+		v.crash
+			.as_ref()
+			.map(|cover| &cover.view)
+			.filter(|view| view.crashed())
+			.or_else(|| v.surfaces.crashed_screen())
+	}
+
 	/// Pane `id`'s `.tn-pane`.
 	pub fn pane_root(&self, id: u64) -> Option<NodeId> {
 		self.panes.iter().find(|v| v.id == id).map(|v| v.root)
@@ -1390,9 +1401,11 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	});
 }
 
-/// Developer crash injection for CLI requests and scenarios. A live
-/// screen surface uses its actual view; other bodies get a full-pane view
-/// instead of crashing an old inline surface somewhere in scrollback.
+/// Developer crash injection for CLI requests and scenarios.
+///
+/// A live screen surface uses its actual view; other bodies get a full-pane
+/// view instead of crashing an old inline surface somewhere in scrollback.
+/// The pane takes focus and its crashed page the keys.
 pub fn crash_pane(app: &mut Tern, pane: u64, why: &str) -> Result<(), String> {
 	let _span = tracing::debug_span!("pane_crash", pane).entered();
 	if app.session.pane(pane).is_none() {
@@ -1415,21 +1428,22 @@ pub fn crash_pane(app: &mut Tern, pane: u64, why: &str) -> Result<(), String> {
 		&& let Some(view) = mounted.surfaces.live_mut(term)
 	{
 		view.crash(ui, why);
-		return Ok(());
-	}
-	let cover = mounted.crash.get_or_insert_with(|| {
-		let root = ui!(ui, mounted.inner =>
-			<div class="tn-crash-cover"/>
-		)
-		.root;
-		let view = stencil_surface::View::mount(ui, stencil_surface::Hosts {
-			main:  root,
-			dock:  root,
-			layer: root,
+	} else {
+		let cover = mounted.crash.get_or_insert_with(|| {
+			let root = ui!(ui, mounted.inner =>
+				<div class="tn-crash-cover"/>
+			)
+			.root;
+			let view = stencil_surface::View::mount(ui, stencil_surface::Hosts {
+				main:  root,
+				dock:  root,
+				layer: root,
+			});
+			Crash { root, view }
 		});
-		Crash { root, view }
-	});
-	cover.view.crash(ui, why);
+		cover.view.crash(ui, why);
+	}
+	focus_grid(app);
 	Ok(())
 }
 
@@ -2904,6 +2918,19 @@ pub fn focus_grid(app: &mut Tern) {
 	if typing_elsewhere {
 		return;
 	}
+	// A crashed page filling the pane takes the keys for its runner, whatever
+	// block it covers; one in the transcript keeps them once clicked.
+	if let Some(view) = app.stage.crash_page(id) {
+		view.focus_crash(&mut app.ui);
+		return;
+	}
+	if app
+		.stage
+		.surfaces(id)
+		.is_some_and(|views| views.crash_focused(&app.ui))
+	{
+		return;
+	}
 	// A git block: its commit list takes the keys unless something in the
 	// block holds them.
 	if app.stage.git(id).is_some() {
@@ -3227,7 +3254,7 @@ pub fn sizes(app: &Tern) -> Vec<(u64, u16, u16)> {
 #[cfg(test)]
 mod tests {
 	use stencil_kit::Select;
-	use stencil_ui::{Component, InputEvent, Modifiers, Pointer, PointerButton, Ui};
+	use stencil_ui::{Component, InputEvent, Key, Modifiers, Pointer, PointerButton, Ui};
 
 	use super::*;
 	use crate::{session::Session, settings::Settings};
@@ -3363,6 +3390,36 @@ mod tests {
 		app.render();
 		deliver(&mut app);
 		assert!(select.is_open(&app.ui), "the options stay open");
+	}
+
+	#[test]
+	fn a_crashed_pane_gives_its_runner_the_keys() {
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		let pane = app.session.focus_id().expect("the first tab's pane");
+		crash_pane(&mut app, pane, "test drawing failure").expect("the pane crashes");
+		let runner = app.ui.query_all(".sf-dino").expect("parses")[0];
+		// Pane output re-renders the stage: the keys stay with the runner
+		// rather than going back to the covered grid.
+		app.render();
+		deliver(&mut app);
+		assert_eq!(app.ui.focused(), Some(runner), "the runner has the keys");
+		Ui::handle_input(&mut app, InputEvent::KeyDown {
+			key:      Key::Space,
+			mods:     Modifiers::default(),
+			repeat:   false,
+			physical: Default::default(),
+		});
+		let Tern { ui, stage, .. } = &mut app;
+		let cover = stage.panes.iter_mut().find_map(|v| v.crash.as_mut());
+		let now = ui.now;
+		assert!(
+			cover.expect("the cover").view.tick(ui, now).is_some(),
+			"Space starts the run"
+		);
 	}
 
 	#[test]

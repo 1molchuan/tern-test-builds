@@ -503,7 +503,7 @@ fn links(ui: &mut Ui<Tern>, root: NodeId, pane: Option<u64>) {
 		ev.stop();
 		let id = pane.or_else(|| app.session.focus_id()).unwrap_or_default();
 		let target = app.session.settings.link_target;
-		let mut items = super::menus::link_items(id, url, false, target);
+		let mut items = super::menus::link_items(app, id, url, false, target);
 		// Its closing separator.
 		items.pop();
 		let menu = super::menus::open_at(app, ev.x, ev.y, items);

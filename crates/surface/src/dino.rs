@@ -28,7 +28,7 @@ pub(crate) struct Dino {
 }
 
 impl Dino {
-	/// Give the failed, focused pane its keyboard controls without a click.
+	/// Gives the runner the keys without a click ([`crate::View::focus_crash`]).
 	pub(crate) fn focus<A: HasUi>(&self, ui: &mut Ui<A>) {
 		ui.focus(self.root);
 	}

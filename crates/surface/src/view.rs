@@ -491,6 +491,11 @@ pub enum Output {
 		/// The `media` node.
 		node: String,
 	},
+	/// A drawing failure replaced the view by its crashed page. The page
+	/// takes no keys by itself (a transcript's leaves them at the prompt): a
+	/// host whose pane it fills gives them to its runner
+	/// ([`View::focus_crash`]).
+	Crashed,
 }
 
 /// One image of an [`Output::Zoom`].
@@ -658,7 +663,16 @@ pub struct View {
 	st:     Rc<RefCell<State>>,
 	/// A failed view's Reload button requests a fresh mount at the next entry.
 	reload: Rc<Cell<bool>>,
-	game:   Option<crate::dino::Dino>,
+	/// The crashed page while the view is failed ([`View::fail`]).
+	crash:  Option<Crashed>,
+}
+
+/// A failed view's crashed page ([`notice`]).
+struct Crashed {
+	/// The page, in `main`.
+	page: NodeId,
+	/// Its runner.
+	game: crate::dino::Dino,
 }
 
 /// Additional triggers for a kind's fit, besides its own render and changes
@@ -1813,7 +1827,7 @@ impl View {
 				}
 			});
 		}
-		Self { st, reload: Rc::new(Cell::new(false)), game: None }
+		Self { st, reload: Rc::new(Cell::new(false)), crash: None }
 	}
 
 	/// [`View::mount`] for a copy of a view shown elsewhere (a thumbnail):
@@ -2186,13 +2200,32 @@ impl View {
 	pub fn tick<A: HasUi>(&mut self, ui: &mut Ui<A>, now: f64) -> Option<f64> {
 		match self.isolated(ui, |view, ui| view.tick_now(ui, now)) {
 			Ok(next) => next,
-			Err(_) => self.game.as_mut().and_then(|game| game.tick(ui, now)),
+			Err(_) => self.crash.as_mut().and_then(|crash| crash.game.tick(ui, now)),
 		}
 	}
 
 	/// Whether a drawing failure currently replaces this view's document.
 	pub fn crashed(&self) -> bool {
 		!matches!(self.st.borrow().fault, Fault::None)
+	}
+
+	/// Whether keyboard focus is on the crashed page (its runner, its
+	/// Reload button); false while the view draws its surface.
+	pub fn crash_focused<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		self.crash.as_ref().is_some_and(|crash| {
+			ui.focused()
+				.is_some_and(|f| ui.inclusive_ancestors(f).any(|n| n == crash.page))
+		})
+	}
+
+	/// Gives the crashed page's runner the keys unless focus is already on
+	/// the page; nothing while the view draws its surface.
+	pub fn focus_crash<A: HasUi>(&self, ui: &mut Ui<A>) {
+		if let Some(crash) = &self.crash
+			&& !self.crash_focused(ui)
+		{
+			crash.game.focus(ui);
+		}
 	}
 
 	/// Developer crash injection: panics inside the same isolation boundary
@@ -2306,9 +2339,9 @@ impl View {
 		true
 	}
 
-	/// Replaces a failed view by a crashed page in the same hosts.
+	/// Replaces a failed view by a crashed page in the same hosts and tells
+	/// the host ([`Output::Crashed`]).
 	fn fail<A: HasUi>(&mut self, ui: &mut Ui<A>, why: &str) {
-		let focus = !ui.has_class(self.st.borrow().regions[0], "sf-unfocused");
 		tracing::error!(
 			sf = self.st.borrow().sf,
 			panic = why,
@@ -2321,13 +2354,10 @@ impl View {
 		let main = {
 			let mut st = self.st.borrow_mut();
 			st.fault = Fault::Shown { told: false };
+			st.out.push(Output::Crashed);
 			st.regions[0]
 		};
-		let game = notice(ui, main, why, &self.reload);
-		if focus {
-			game.focus(ui);
-		}
-		self.game = Some(game);
+		self.crash = Some(notice(ui, main, why, &self.reload));
 	}
 
 	/// The version of `main`'s blocks' extents ([`Ui::items_revision`]):
@@ -2926,12 +2956,7 @@ impl View {
 }
 
 /// A quiet, full-pane crash page; its game sleeps until explicitly started.
-fn notice<A: HasUi>(
-	ui: &mut Ui<A>,
-	main: NodeId,
-	why: &str,
-	reload: &Rc<Cell<bool>>,
-) -> crate::dino::Dino {
+fn notice<A: HasUi>(ui: &mut Ui<A>, main: NodeId, why: &str, reload: &Rc<Cell<bool>>) -> Crashed {
 	let node = |ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str| {
 		let el = ui.create(tag);
 		ui.add_class(el, class);
@@ -2968,7 +2993,7 @@ fn notice<A: HasUi>(
 		ui.wake_at(now);
 		ev.stop();
 	});
-	crate::dino::Dino::mount(ui, inner)
+	Crashed { page, game: crate::dino::Dino::mount(ui, inner) }
 }
 
 /// The document-wide name of program stylesheet `name` of the view with

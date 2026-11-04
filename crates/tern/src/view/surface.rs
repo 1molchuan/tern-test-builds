@@ -371,6 +371,12 @@ pub enum Ask {
 		/// The surface.
 		key:  SurfaceId,
 	},
+	/// Pane `pane`'s screen surface view failed: its crashed page fills the
+	/// pane and takes its keys ([`super::stage::focus_grid`]).
+	Crashed {
+		/// The pane.
+		pane: u64,
+	},
 }
 
 /// The ask of a media output of surface `key` of pane `pane`
@@ -687,6 +693,9 @@ impl Views {
 					// A press outside a panel that closes on one.
 					Output::Escape if open && !block => escape = true,
 					Output::Escape => {},
+					// A transcript's crashed page leaves the keys at the prompt.
+					Output::Crashed if m.cover => asks.push(Ask::Crashed { pane }),
+					Output::Crashed => {},
 					Output::Reveal { id, at } => reveals.push((m.key, id, at)),
 					Output::Copy { text, node } => {
 						// It shows where it came from, as a copied selection does.
@@ -901,6 +910,21 @@ impl Views {
 	/// Whether surface `key` has a view.
 	pub fn mounts(&self, key: SurfaceId) -> bool {
 		self.mounted.iter().any(|m| m.key == key)
+	}
+
+	/// The screen surface's view while it shows its crashed page, which
+	/// fills the pane.
+	pub fn crashed_screen(&self) -> Option<&View> {
+		self.mounted
+			.iter()
+			.find(|m| m.cover && m.view.crashed())
+			.map(|m| &m.view)
+	}
+
+	/// Whether keyboard focus is on one of the views' crashed pages
+	/// ([`View::crash_focused`]).
+	pub fn crash_focused(&self, ui: &Ui<Tern>) -> bool {
+		self.mounted.iter().any(|m| m.view.crash_focused(ui))
 	}
 
 	/// Whether one of the views has a popover open ([`View::popover_open`]).
@@ -1299,6 +1323,11 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 			},
 			Ask::Unmedia { pane, key, node } => surface_media::unmount(app, pane, key, node),
 			Ask::Gone { pane, key } => surface_media::forget(app, pane, key),
+			Ask::Crashed { pane } => {
+				if app.session.focus_id() == Some(pane) {
+					super::stage::focus_grid(app);
+				}
+			},
 			Ask::Menu { pane, key, node, item, x, y, items } => {
 				let items = kit_menu(pane, key, &node, item.as_deref(), items);
 				menus::open_at(app, x, y, items);

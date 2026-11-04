@@ -362,7 +362,7 @@ fn open_pane_menu(
 	});
 	let GridMenu { selected, link, hyperlink, .. } = press.unwrap_or_default();
 	if let Some(url) = link {
-		items.extend(link_items(id, url, hyperlink, target));
+		items.extend(link_items(app, id, url, hyperlink, target));
 	}
 	if selected {
 		items.push(item(Command::Copy));
@@ -513,23 +513,47 @@ fn correct(app: &mut Tern, id: u64, typo: &Misspelling, guess: &str) {
 /// then a separator: a web link opens in a Tern browser block or the
 /// default browser (`target` first), a `file://` link in a file block (as
 /// a click does; so is a link that is a path), anything else in its default
-/// app; the link (a file's
-/// path) copies. A `hyperlink` (OSC 8) opens through [`ask::hyperlink`].
+/// app; the link (a file's path) copies. A file on this machine also opens
+/// in its default app and shows in Finder / Explorer. A `hyperlink` (OSC 8)
+/// opens through [`ask::hyperlink`].
 pub(super) fn link_items(
+	app: &Tern,
 	id: u64,
 	url: String,
 	hyperlink: bool,
 	target: LinkTarget,
 ) -> Vec<MenuItem<Tern>> {
 	let mut items = Vec::new();
-	let path = file::file_url(&url, crate::session::hosts::host_of(id))
-		.map(|(path, ..)| path.display().to_string())
-		.or_else(|| crate::pathlink::linked(&url).map(|(path, ..)| path));
-	let copy = if let Some(path) = path {
+	let host = host_of(id);
+	// The path as written (copied) and as a click resolves it (opened).
+	let path = match file::file_url(&url, host) {
+		Some((path, ..)) => Some((path.display().to_string(), path)),
+		None => crate::pathlink::linked(&url)
+			.zip(file::link_path(app, id, &url))
+			.map(|((written, ..), (path, ..))| (written, path)),
+	};
+	let copy = if let Some((written, path)) = path {
 		items.push(open_item("Open file", Icon::File, &url, hyperlink, move |app, url| {
 			app.open_url(id, &url, Modifiers::default());
 		}));
-		copy_item("Copy path", path)
+		if crate::session::hosts::on_this_machine(host) {
+			let shown = path.clone();
+			items.push(open_item(
+				"Open in default app",
+				Icon::Open,
+				&url,
+				hyperlink,
+				move |app, _| {
+					app.system.open_path(path.clone());
+				},
+			));
+			items.push(
+				MenuItem::new(stencil_editor::file::REVEAL)
+					.lead(Icon::FolderGo)
+					.on_click(move |app: &mut Tern| app.system.reveal_path(shown.clone())),
+			);
+		}
+		copy_item("Copy path", written)
 	} else if browser::is_web(&url) {
 		let outside =
 			open_item("Open link in browser", Icon::Open, &url, hyperlink, move |app, url| {

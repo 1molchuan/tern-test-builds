@@ -41,6 +41,7 @@
 //!         Output::Forget(id) => runs.end(id),
 //!         Output::Media { node, el, path, rev, link } => viewers.mount(node, el, path, rev, link),
 //!         Output::Unmedia { node } => viewers.unmount(node),
+//!         Output::Crashed => view.focus_crash(ui), // when its page fills the pane
 //!         Output::Menu { .. }
 //!         | Output::Reveal { .. }
 //!         | Output::Zoom { .. }

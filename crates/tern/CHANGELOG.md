@@ -25,6 +25,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Crashed pages now automatically capture keyboard focus and forward keys to their runner when the pane is active
 - Clicking a working tree's row in a git block shows its changes beside the graph, ready to stage and commit, instead of switching the Files pane; double-click another worktree's row to open it
 - A chat or plugin view that hits a bug while drawing shows a crashed page in its place instead of closing Tern, with Reload to try again and a dino runner to play while you wait
 - A remote host's new tabs start in its own Start folder and run its own Shell setting
