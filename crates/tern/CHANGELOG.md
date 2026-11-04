@@ -15,51 +15,48 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Glimpse files from the sidebar**: a click on a file or a changed file in the Files pane shows it in a card over your blocks instead of opening it somewhere in the tab; click outside or press Esc to close it, ↑ ↓ to look at the next file, double-click to keep it beside, or drag its header onto a pane, a tab or New tab (or use its Keep beside and Keep in a new tab buttons) to keep it there; Settings › Files › Open on click makes a single click only select. Resting the pointer on a file shows a quick preview beside the sidebar first, and a click grows it into the card. A file with changes opens on its first change, wherever you open it from
-- **Your own syntax highlighting**: put a Sublime syntax (`NAME.sublime-syntax`) in the syntaxes folder (Settings › Advanced › Syntaxes folder) to highlight a language Tern doesn't know, or replace a built-in one; restart Tern to pick it up
-- **Remote hosts' own settings**: in a tab on a remote host, every setting says whether it applies at the host or at the client; the host's (its shell, start folder, agent chats, custom agents and MCP servers, sharing) show and save on the host, and those each machine keeps (updates, crash reports, plugins) let you pick which one you edit
+- **Glimpse files**: click a file in the Files pane to view it in a card over your blocks (hover for a quick preview); ↑ ↓ steps through files, Esc closes, double-click or drag it onto a pane or tab to keep it
+- **Custom syntax highlighting**: add or replace a language with a `.sublime-syntax` file in Settings › Advanced › Syntaxes folder (restart to apply)
+- **Per-host settings**: in a remote tab, each setting shows whether it applies to the host or this device; the host's own (shell, start folder, agents, MCP servers, sharing) save on and apply to the host
+- Right-clicking a file path in a terminal offers Open in default app and Reveal in Finder (Show in Explorer on Windows)
+- Crash reports are sent automatically to help fix crashes; turn them off in Settings › Advanced › Send crash reports
 
 #### Plugins
 
-- `how = "glimpse"` opens a file or block over the whole tab until the next click outside it; `tern.route.open` handlers see it for clicks in the Files pane
+- `how = "glimpse"` opens a file or block over the tab until the next click outside it; `tern.route.open` handlers get it for Files pane clicks
 
 ### Changed
 
-- Crashed pages now automatically capture keyboard focus and forward keys to their runner when the pane is active
-- Clicking a working tree's row in a git block shows its changes beside the graph, ready to stage and commit, instead of switching the Files pane; double-click another worktree's row to open it
-- A chat or plugin view that hits a bug while drawing shows a crashed page in its place instead of closing Tern, with Reload to try again and a dino runner to play while you wait
-- A remote host's new tabs start in its own Start folder and run its own Shell setting
-- A remote host with Update automatically on updates itself when Tern connects to it running an older version
-- The palette no longer lists the repository's changed files; open them from the Files pane's Changes tab
+- **Sign-in is optional**: Tern works without a Stencil account; sign in from the palette (Sign in to Stencil) for updates and Stencil Cloud
+- A chat or plugin view that crashes shows a crashed page with Reload (and a dino game) instead of closing Tern
+- Clicking a working tree in a git block shows its changes beside the graph, ready to stage and commit; double-click another worktree to open it
+- Remote hosts with Update automatically on update themselves when a newer Tern connects
+- The palette no longer lists changed files; open them from the Files pane's Changes tab
 
 #### omp & agent chats
 
-- SVG figures in a streaming answer draw themselves shape by shape, keeping pace with the reply, instead of appearing in jumps
-- Streaming replies and thoughts type out at a steady pace in Tern itself, in omp and in ACP agent chats, with links, formulas and table rows appearing whole; omp no longer spends its own CPU pacing them (Reduce Motion shows text as it arrives)
+- Streaming replies and thoughts type out at a steady pace and SVG figures draw shape by shape, using less CPU in omp (Reduce Motion shows text as it arrives)
 
 ### Fixed
 
-- Improved error handling for pane lookups to prevent potential state inconsistencies
-- PDFs, images and other binary files no longer keep showing the old file after a build or another app rewrites it: they reload in place with the "Updated from disk" chip, as text files do
-- Arrow keys in a rendered Markdown file no longer leave it with unsaved changes (past a code block at its start or end, or inline code at a line's end), which made outside edits raise a conflict instead of reloading
-- Pastes, screens and scrollback in remote sessions no longer crawl after a few seconds of typing or light output; they move at the connection's full speed again
-- Worktrees with the same folder name no longer share one name in git blocks, where opening one could open the other: their parent folder tells them apart
-- Turning the native prompt off now also applies to chats forked on a remote host, which used to follow that host's own settings
-- Markdown tables in chats and files no longer break dates, hashes and other short cells across lines to make room: the widest column wraps first
+- PDFs, images and other binary files reload when they change on disk
+- Arrow keys no longer leave unsaved changes in a rendered Markdown file
+- Remote sessions no longer slow to a crawl after a few seconds of typing or light output
+- Git blocks no longer mix up worktrees that share a folder name
+- Turning off the native prompt now also covers chats forked on a remote host
+- Markdown tables no longer wrap dates, hashes and other short cells
 
 #### omp & agent chats
 
-- An agent's questions can be answered on iPhone and iPad: a tap on an answer picks it, as a click now does on desktop, instead of only highlighting it
-- A model's thoughts no longer show shell variables like $HOME as garbled math formulas
-- Tern no longer crashes when a chat shows a tool result with no output, which for some made it crash on every launch since 0.9.9
-- Link tooltips in agent chats say Ctrl-click instead of ⌘-click on Windows and Linux
-- Typing fast while omp starts no longer scrambles the prompt: keys typed just as omp became ready no longer land ahead of the text typed before them
+- Tern no longer crashes on a chat with an empty tool result, which could make it crash at every launch since 0.9.9
+- Agent questions can be answered on iPhone and iPad: tapping or clicking an answer picks it
+- Shell variables like `$HOME` in thoughts no longer render as math
+- Link tooltips say Ctrl-click instead of ⌘-click on Windows and Linux
+- Typing while omp starts no longer scrambles the prompt
 
 #### iOS & Android
 
-- The caret shows in omp's composer and other text fields as soon as they take your typing, instead of only after another tap in the field (iPhone and iPad)
-- What you type in omp's composer shows at once with the caret after it, instead of waiting for the host to echo it, and the caret keeps the composer's line height (iPhone and iPad)
-- With caret glide or trail effects on, Tern's own caret no longer moves beside the system's in omp's composer (iPhone and iPad)
+- Text fields show the caret as soon as they're focused, and omp's composer shows typing at once with a single caret (iPhone and iPad)
 
 ## 0.9.10
 
