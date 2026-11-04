@@ -1030,7 +1030,8 @@ impl StencilView {
 	/// (`interactionShouldBegin:atPoint:`). Its recognizers hold back no
 	/// touch's end (`delaysTouchesEnded`): a tap anywhere reaches the app at
 	/// once, not after its double tap gave up, and one inside the field
-	/// still focuses and brings the keyboard. `None` before iOS 13.
+	/// still focuses and brings the keyboard. Its caret shows at once
+	/// ([`Self::activate_selection_display`]). `None` before iOS 13.
 	fn add_text_interaction(&self) -> Option<Retained<AnyObject>> {
 		let class = AnyClass::get(c"UITextInteraction")?;
 		let this: &AnyObject = self;
@@ -1054,7 +1055,38 @@ impl StencilView {
 					let _: () = msg_send![&*recognizer, setDelaysTouchesEnded: false];
 				}
 			}
+			self.activate_selection_display();
 			Some(interaction)
+		}
+	}
+
+	/// Activates the `UITextSelectionDisplayInteraction` a text interaction
+	/// adds with itself (iOS 17+), which draws its caret, selection and
+	/// handles: `UIKit` leaves it inactive when the view is first responder
+	/// already (as it always is) until a tap lands in the field, so the field
+	/// focused another way showed no caret while typing (its own hides under
+	/// text interaction, `.hosted`). Once active, it shows the caret whenever
+	/// the view is first responder and follows the selection.
+	fn activate_selection_display(&self) {
+		let Some(class) = AnyClass::get(c"UITextSelectionDisplayInteraction") else {
+			return;
+		};
+		// SAFETY: `interactions` returns an array of the view's interactions
+		// (or nil); `isKindOfClass:` takes a class and returns a BOOL; on a
+		// `UITextSelectionDisplayInteraction`, `setActivated:` takes a `BOOL`
+		// and `layoutManagedSubviews` takes nothing.
+		unsafe {
+			let list: Option<Retained<NSArray<AnyObject>>> = msg_send![self, interactions];
+			let Some(list) = list else {
+				return;
+			};
+			for interaction in &list {
+				let display: bool = msg_send![&*interaction, isKindOfClass: class];
+				if display {
+					let _: () = msg_send![&*interaction, setActivated: true];
+					let _: () = msg_send![&*interaction, layoutManagedSubviews];
+				}
+			}
 		}
 	}
 

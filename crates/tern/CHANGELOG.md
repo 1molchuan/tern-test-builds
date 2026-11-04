@@ -15,8 +15,13 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Glimpse files from the sidebar**: a click on a file or a changed file in the Files pane shows it in a card over your blocks instead of opening it somewhere in the tab; click outside or press Esc to close it, ↑ ↓ to look at the next file, double-click to keep it beside, or drag its header onto a pane, a tab or New tab (or use its Keep beside and Keep in a new tab buttons) to keep it there; Settings › Files › Open on click makes a single click only select. Resting the pointer on a file shows a quick preview beside the sidebar first, and a click grows it into the card. A file with changes opens on its first change, wherever you open it from
 - **Your own syntax highlighting**: put a Sublime syntax (`NAME.sublime-syntax`) in the syntaxes folder (Settings › Advanced › Syntaxes folder) to highlight a language Tern doesn't know, or replace a built-in one; restart Tern to pick it up
 - **Remote hosts' own settings**: in a tab on a remote host, every setting says whether it applies at the host or at the client; the host's (its shell, start folder, agent chats, custom agents and MCP servers, sharing) show and save on the host, and those each machine keeps (updates, crash reports, plugins) let you pick which one you edit
+
+#### Plugins
+
+- `how = "glimpse"` opens a file or block over the whole tab until the next click outside it; `tern.route.open` handlers see it for clicks in the Files pane
 
 ### Changed
 
@@ -45,6 +50,10 @@ versions (`src/changelog.rs`).
 - Tern no longer crashes when a chat shows a tool result with no output, which for some made it crash on every launch since 0.9.9
 - Link tooltips in agent chats say Ctrl-click instead of ⌘-click on Windows and Linux
 - Typing fast while omp starts no longer scrambles the prompt: keys typed just as omp became ready no longer land ahead of the text typed before them
+
+#### iOS & Android
+
+- The caret shows in omp's composer and other text fields as soon as they take your typing, instead of only after another tap in the field (iPhone and iPad)
 
 ## 0.9.10
 
