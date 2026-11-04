@@ -2200,7 +2200,10 @@ impl View {
 	pub fn tick<A: HasUi>(&mut self, ui: &mut Ui<A>, now: f64) -> Option<f64> {
 		match self.isolated(ui, |view, ui| view.tick_now(ui, now)) {
 			Ok(next) => next,
-			Err(_) => self.crash.as_mut().and_then(|crash| crash.game.tick(ui, now)),
+			Err(_) => self
+				.crash
+				.as_mut()
+				.and_then(|crash| crash.game.tick(ui, now)),
 		}
 	}
 

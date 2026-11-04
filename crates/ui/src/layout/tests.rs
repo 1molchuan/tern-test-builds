@@ -274,8 +274,8 @@ fn table_row(d: &mut Document, class: &str, texts: &[&str]) -> Vec<NodeId> {
 #[test]
 fn widest_table_shrink_keeps_short_columns_whole() {
 	let mut d = doc(
-		"table{border-collapse:collapse}td{padding:0}.wide{width:4000px}.narrow{width:400px}\
-		 .widest table{-stencil-table-shrink:widest}",
+		"table{border-collapse:collapse}td{padding:0}.wide{width:4000px}.narrow{width:400px}.widest \
+		 table{-stencil-table-shrink:widest}",
 	);
 	let texts = [
 		"06-14",

@@ -3416,10 +3416,7 @@ mod tests {
 		let Tern { ui, stage, .. } = &mut app;
 		let cover = stage.panes.iter_mut().find_map(|v| v.crash.as_mut());
 		let now = ui.now;
-		assert!(
-			cover.expect("the cover").view.tick(ui, now).is_some(),
-			"Space starts the run"
-		);
+		assert!(cover.expect("the cover").view.tick(ui, now).is_some(), "Space starts the run");
 	}
 
 	#[test]

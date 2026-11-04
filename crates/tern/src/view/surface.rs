@@ -915,7 +915,8 @@ impl Views {
 	/// The screen surface's view while it shows its crashed page, which
 	/// fills the pane.
 	pub fn crashed_screen(&self) -> Option<&View> {
-		self.mounted
+		self
+			.mounted
 			.iter()
 			.find(|m| m.cover && m.view.crashed())
 			.map(|m| &m.view)
