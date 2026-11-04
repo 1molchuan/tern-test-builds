@@ -65,7 +65,7 @@ session option `@tern-tsp` while it does. Inside tmux (`TMUX` set):
   "rate","list","item","tabs","editor","input","button","status","seg","overlay","toast","rows","picker","prefs",
   "tool","checklist","agent","chart","meter","block","effort","select","switch","slider","field","otp",
   "buttons","avatar","avatars","breadcrumb","pager","empty","skeleton","calendar","date","menu","menubar",
-  "nav","split","scroll","carousel","message","attachment","trace","stacktrace","suggestions","questions","el"],
+  "nav","split","scroll","carousel","message","attachment","trace","stacktrace","shell","suggestions","questions","el"],
  "features":["blobs","settle","adopt","dock","reduce-motion","aside","scroll","styles","flow","font","pace"],
  "apc":65536,"credits":2,
  "cols":120,"cell":{"w":8,"h":17},"dark":true,"reduceMotion":false,"hour12":false}

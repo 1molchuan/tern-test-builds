@@ -69,6 +69,8 @@ these pages describe is in [Styling Views](../styles/index.md).
 | `text` | [Text and Code](text.md#text) | `text`, `overflow` | none | Styled spans, wrapped or truncated, optionally citing their sources |
 | `md` | [Text and Code](text.md#md) | `md` | none | Markdown |
 | `code` | [Text and Code](text.md#code) | `code` | none | Highlighted code, optionally with line numbers |
+| `shell` | [Text and Code](text.md#shell) | `node` | none | A shell command with its live execution trace: statements reflowed, each with its state, exit and duration |
+
 | `diff` | [Text and Code](text.md#diff) | `diff` | none | A unified or split diff |
 | `ansi` | [Text and Code](text.md#ansi) | `ansi` | none | A small terminal fed escape sequences |
 | `rows` | [Text and Code](text.md#rows) | `node` | none | Pre-rendered ANSI rows (migration fallback) |

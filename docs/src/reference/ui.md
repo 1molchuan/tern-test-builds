@@ -538,6 +538,45 @@ local id = cx:blob(tern.fs.read("chart.png"), "image/png")
 return { main = tern.ui.col({ tern.ui.node("image", { blob = id, alt = "Chart" }) }) }
 ```
 
+### Shell visualization
+
+```lua
+return {
+	main = tern.ui.col({
+		tern.ui.node("shell", {
+			key = "command",
+			presentation = state.presentation,
+			trace = state.trace, -- optional metadata, not a trace-only fallback
+			cwd = state.cwd,
+		}),
+	}),
+}
+```
+
+The required [`ShellVizPresentation`](../elements/text.md#shell) is computed by
+the host and shared with ANSI: Raw/Pseudo only, five layers, original-source split/crosslinks,
+actual retained-history replay and faint variable annotations beside their latest
+setter code. `row.annotations` is rendered; the canonical `watches` dataset is not
+a separate strip. Reassignments/replay move the scoped variable's note between
+setter rows; split original source remains unannotated. Python-like Pseudo is the
+default; parsing follows compiled-unit announcements, never an upfront full-script
+parse. Uncompiled source remains verbatim. Inactive code keeps its syntax hues at
+lower opacity, with one playhead on the executing visual part. All source ranges are
+outer-script UTF-16 offsets. Native controls send
+`action {id = shellId, act = "shell-viz", value = "view:pseudo"}` (or
+`layer:inline`, `split`, `play`, `pause`, `step`, `reset`, `live`, `speed:2`,
+`seek:42`, `select:31`, `expand:31`, `inspect`); update preferences and resend
+presentation. Successful commands have no marker; `×` marks failed executable
+parts, including failures inside a successful pipeline/list. There is no header:
+one Raw/Pseudo switch plus a menu sit on the first code line; layers/split/Inspect
+stay in the menu, replay only in an explicit inspector, with no event counter.
+`preview: {lines}` clamps the command under "N more lines" while folded. Ordinary code
+clicks/drags select text normally, without AST actions or source underlines.
+Actual `executionSeq`/`executedAtNs` identities trail for exactly 500ms and do not
+restart on patches. `inspector` reveals replay/gutter controls, `replayEpoch`
+rebases explicit seeks, and `liveOrigin` is set only for a mount that observed
+real execution, never historical loading.
+
 ### `el`
 
 ```lua

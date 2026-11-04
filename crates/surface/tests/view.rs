@@ -749,6 +749,1028 @@ fn a_long_code_block_highlights_only_what_its_rows_reach_until_scrolled() {
 	assert!(!with_class(&pane, "tk-keyword").is_empty(), "colored once the rows reached them");
 }
 
+/// Raw/Pseudo fixtures include inspector replay, selection/seek,
+/// color off, settled live state and incremental/uncompiled no-history.
+fn shell_presentation(frame: usize) -> Value {
+	let fixture: Value =
+		serde_json::from_str(include_str!("../../term/tests/fixtures/tsp/shell.json"))
+			.expect("shell fixture");
+	if frame == 0 {
+		fixture["steps"][0]["frame"]["ops"][3][4]["p"]["presentation"].clone()
+	} else {
+		fixture["steps"][frame]["frame"]["ops"][0][2]["presentation"].clone()
+	}
+}
+
+#[test]
+fn shell_ordinary_card_is_one_command_segment_with_only_a_switch_and_menu() {
+	for (frame, view) in [(0, "raw"), (1, "pseudo")] {
+		let mut pane = Pane::new();
+		pane.main(&[json!({"id":"cmd","k":"shell","p":{"presentation":shell_presentation(frame)}})]);
+		pane.sync();
+		let root = pane.el("cmd").expect("shell");
+		assert_eq!(
+			pane
+				.app
+				.ui
+				.attr(root, "data-view")
+				.and_then(|value| value.text())
+				.as_deref(),
+			Some(view)
+		);
+		assert_eq!(with_class(&pane, "sf-shell-view-toggle").len(), 1);
+		assert_eq!(with_class(&pane, "sf-shell-menu-trigger").len(), 1);
+		for part in [
+			"sf-shell-control",
+			"sf-shell-replay",
+			"sf-shell-seek",
+			"sf-shell-message",
+			"sf-shell-output",
+		] {
+			assert!(
+				with_class(&pane, part).is_empty(),
+				"{part} is inspector-only; the run box draws the output segment"
+			);
+		}
+		let toolbar_id = with_class(&pane, "sf-shell-toolbar")[0];
+		let visual_id = with_class(&pane, "sf-shell-visual")[0];
+		let first_id = pane.app.ui.children(visual_id)[0];
+		let toolbar = pane.app.ui.rect(toolbar_id);
+		let first = pane.app.ui.rect(first_id);
+		let top = pane.app.ui.rect(root);
+		assert!(toolbar.h <= first.h + 0.5, "the controls fit within one code line");
+		assert!(
+			(toolbar.y - first.y).abs() < 0.5,
+			"the controls share the first code line: no header band"
+		);
+		assert!((first.y - top.y).abs() < 0.5, "code starts at the segment's top edge");
+		let toggle = with_class(&pane, "sf-shell-view-toggle")[0];
+		assert!(
+			pane
+				.app
+				.ui
+				.attr(toggle, "aria-label")
+				.and_then(|value| value.text())
+				.is_some()
+		);
+		assert!(
+			pane
+				.app
+				.ui
+				.attr(toggle, "title")
+				.and_then(|value| value.text())
+				.is_some()
+		);
+		assert!(!with_class(&pane, "sf-shell-annotation").is_empty());
+		assert!(with_class(&pane, "sf-shell-watches").is_empty());
+		assert!(all(&pane, ".sf-shell-original .sf-shell-annotation").is_empty());
+		assert!(!pane.app.ui.text_content(root).contains('✓'));
+		if view == "raw" {
+			assert!(with_class(&pane, "sf-shell-original").is_empty());
+			let lines: Vec<String> = all(&pane, ".sf-shell-visual .sf-shell-row")
+				.iter()
+				.map(|row| {
+					let text = pane.child(*row, "sf-shell-t");
+					pane
+						.app
+						.ui
+						.children(text)
+						.iter()
+						.filter(|span| pane.app.ui.has_class(**span, "sf-shell-segment"))
+						.map(|span| pane.app.ui.text_content(*span))
+						.collect()
+				})
+				.collect();
+			assert_eq!(
+				lines.join("\n"),
+				"ROOT='🌍 café'\nfor f in a b; do\n  curl -fsS \"https://example.test/$f\" | jq \
+				 '.ok'\ndone\nfalse | true\nprintf 'ready\\n'\nROOT='finished'\n"
+			);
+		} else {
+			assert!(!with_class(&pane, "sf-shell-original").is_empty());
+			assert!(only_text(&pane, ".sf-shell-visual").contains("print("));
+		}
+	}
+}
+
+#[test]
+fn shell_running_parts_and_inner_failures_are_distinct_from_parent_scope() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "cmd", "k": "shell", "p": {"presentation": shell_presentation(1)}})]);
+	let root = pane.el("cmd").expect("shell");
+	assert!(pane.app.ui.has_class(root, "sv-running"));
+	let rows = with_class(&pane, "sf-shell-row");
+	let loop_head = rows
+		.iter()
+		.find(|row| pane.child_text(**row, "sf-shell-t") == "for f in [\"a\", \"b\"]:")
+		.expect("loop head");
+	assert!(
+		!pane.app.ui.has_class(*loop_head, "active"),
+		"running parent does not brighten its scope"
+	);
+	let active: Vec<_> = with_class(&pane, "sf-shell-segment")
+		.into_iter()
+		.filter(|el| pane.app.ui.has_class(*el, "active"))
+		.map(|el| pane.app.ui.text_content(el))
+		.collect();
+	assert!(active.iter().any(|s| s == "jq"));
+	assert!(!active.iter().any(|s| s == "curl"));
+	assert!(
+		!with_class(&pane, "sf-shell-part-g").is_empty(),
+		"a failed stage remains visible in an ok pipeline"
+	);
+	assert_eq!(
+		with_class(&pane, "sf-shell-playhead")
+			.iter()
+			.filter(|el| !pane.app.ui.text_content(**el).is_empty())
+			.count(),
+		1,
+		"one playhead across split panes"
+	);
+	assert!(
+		with_class(&pane, "sf-shell-g")
+			.iter()
+			.all(|el| !pane.app.ui.text_content(*el).contains('×')),
+		"successful governing rows remain unmarked"
+	);
+}
+
+#[test]
+fn shell_ordinary_code_click_and_drag_select_text_without_actions_or_decorations() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "cmd", "k": "shell", "p": {"presentation": shell_presentation(1)}})]);
+	pane.sync();
+	pane.events();
+	let code = all(&pane, ".sf-shell-visual .sf-shell-segment.tk-function[data-node='0:0:31']")[0];
+	assert!(pane.app.ui.attr(code, "tabindex").is_none());
+	assert!(pane.app.ui.attr(code, "role").is_none());
+	pane.click(code);
+	assert!(
+		pane
+			.events()
+			.iter()
+			.all(|event| event["act"] != "shell-viz"),
+		"ordinary code clicks do not select/expand AST nodes"
+	);
+	let rect = pane.app.ui.rect(code);
+	let start = (rect.x + 0.5, rect.y + rect.h / 2.0);
+	let end = (rect.x + rect.w - 0.5, start.1);
+	pane.press(start, 1);
+	pane.move_to(end);
+	pane.release(end);
+	assert!(
+		!stencil_ui::input::selection_text(&pane.app.ui).is_empty(),
+		"ordinary document text selection survives drag"
+	);
+	assert!(
+		pane
+			.events()
+			.iter()
+			.all(|event| event["act"] != "shell-viz")
+	);
+	assert!(all(&pane, ".sf-shell-segment.selected, .sf-shell-row.selected").is_empty());
+	assert_eq!(only_text(&pane, ".sf-shell-details"), "");
+}
+
+#[test]
+fn shell_options_menu_floats_layers_split_and_inspect_and_replay_stays_in_the_inspector() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "cmd", "k": "shell", "p": {"presentation": shell_presentation(1)}})]);
+	pane.sync();
+	let root = pane.el("cmd").expect("shell");
+	let height = pane.app.ui.rect(root).h;
+	let trigger = with_class(&pane, "sf-shell-menu-trigger")[0];
+	let pop = all(&pane, ".sf-shell-menu > .sf-menu-pop")[0];
+	assert!(!pane.shown(pop));
+	pane.click(trigger);
+	pane.sync();
+	assert!(pane.shown(pop));
+	let acts: Vec<String> = all(&pane, ".sf-shell-menu .sf-menu-item")
+		.iter()
+		.filter_map(|row| {
+			pane
+				.app
+				.ui
+				.attr(*row, "data-act")
+				.and_then(|value| value.text())
+				.map(|act| act.into_owned())
+		})
+		.collect();
+	assert_eq!(acts, [
+		"layer:color",
+		"layer:inline",
+		"layer:idioms",
+		"layer:effects",
+		"layer:unwrap",
+		"split",
+		"inspect"
+	]);
+	assert_eq!(pane.app.ui.rect(root).h, height, "the menu floats; the card keeps its rows");
+	assert!(
+		with_class(&pane, "sf-shell-control").is_empty(),
+		"no playback controls in an ordinary card"
+	);
+	pane.app.ui.focus(trigger);
+	Ui::handle_input(&mut pane.app, InputEvent::KeyDown {
+		key:      stencil_ui::Key::Escape,
+		mods:     Modifiers::default(),
+		repeat:   false,
+		physical: Default::default(),
+	});
+	pane.sync();
+	assert!(!pane.shown(pop));
+	pane.frame(json!([["set", "cmd", {"inspector": true}]]));
+	pane.sync();
+	assert!(pane.shown(with_class(&pane, "sf-shell-replay")[0]));
+	assert!(!with_class(&pane, "sf-shell-control").is_empty());
+	pane.frame(json!([["set", "cmd", {"inspector": false}]]));
+	pane.sync();
+	assert!(
+		with_class(&pane, "sf-shell-replay").is_empty()
+			&& with_class(&pane, "sf-shell-control").is_empty()
+	);
+}
+
+#[test]
+fn shell_long_command_lines_wrap_inside_the_segment() {
+	let mut pane = Pane::new();
+	let mut presentation = shell_presentation(1);
+	presentation["preferences"]["split"] = json!(false);
+	presentation["running"] = json!(false);
+	let long = format!("curl -fsS {}", "https://example.test/a/long/path ".repeat(14));
+	presentation["rows"] = json!([
+		{"id":"long","depth":1,"role":"stmt","segments":[{"text":long,"style":"cmd"}],"effects":[]},
+		{"id":"next","depth":0,"role":"stmt","segments":[{"text":"echo done"}],"effects":[]}
+	]);
+	pane.main(&[json!({"id":"cmd","k":"shell","p":{"presentation":presentation}})]);
+	pane.sync();
+	let rows = with_class(&pane, "sf-shell-row");
+	let visual_id = with_class(&pane, "sf-shell-visual")[0];
+	let text_id = pane.child(rows[0], "sf-shell-t");
+	let visual = pane.app.ui.rect(visual_id);
+	let text = pane.app.ui.rect(text_id);
+	let next = pane.app.ui.rect(rows[1]);
+	assert!(pane.app.ui.rect(rows[0]).h >= next.h * 2.0 - 0.5, "a long line wraps");
+	assert!(text.x + text.w <= visual.x + visual.w + 0.5, "no sideways overflow");
+}
+
+#[test]
+fn shell_first_row_code_notes_and_meta_stop_before_the_controls() {
+	for (width, view, short_value) in [
+		(800.0, "pseudo", None),
+		(440.0, "pseudo", None),
+		(440.0, "raw", None),
+		(440.0, "pseudo", Some("two")),
+	] {
+		let mut pane = Pane::new();
+		pane.app.ui.set_viewport(width, 600.0, 1.0);
+		let mut presentation = shell_presentation(1);
+		presentation["preferences"]["split"] = json!(false);
+		presentation["preferences"]["view"] = json!(view);
+		presentation["running"] = json!(false);
+		let recorded = short_value.map_or_else(
+			|| format!("/var/folders/06/{}", "v170c6d5gjftkvfr7hzxynw0000gn/".repeat(4)),
+			str::to_owned,
+		);
+		presentation["rows"] = json!([
+			{"id":"head","depth":0,"role":"head","node":"0:0:1","segments":[{"text":"for item in [\"one\", \"two\"]:","style":"kw"}],"effects":[],"meta":"↻ 2",
+			 "annotations":[{"name":"item","value":recorded,"scope":"global"}]},
+			{"id":"body","depth":1,"role":"stmt","segments":[{"text":"print(item)"}],"effects":[],"meta":"↻ 2"}
+		]);
+		pane.main(&[json!({"id":"cmd","k":"shell","p":{"presentation":presentation}})]);
+		pane.sync();
+		let toolbar_id = with_class(&pane, "sf-shell-toolbar")[0];
+		let rows = with_class(&pane, "sf-shell-row");
+		let meta_id = pane.child(rows[0], "sf-shell-m");
+		let notes_id = pane.child(rows[0], "sf-shell-annotations");
+		let name_id =
+			all(&pane, ".sf-shell-row[data-row='visual/head'] [data-watch='item'] .tk-variable")[0];
+		let value_id =
+			all(&pane, ".sf-shell-row[data-row='visual/head'] [data-watch='item'] .tk-string")[0];
+		let text_id = pane.child(rows[0], "sf-shell-t");
+		let toolbar = pane.app.ui.rect(toolbar_id);
+		let row = pane.app.ui.rect(rows[0]);
+		let (meta, notes, name, text) = (
+			pane.app.ui.rect(meta_id),
+			pane.app.ui.rect(notes_id),
+			pane.app.ui.rect(name_id),
+			pane.app.ui.rect(text_id),
+		);
+		assert!((toolbar.y - row.y).abs() < 0.5, "{width}/{view}: the controls sit on the first row");
+		for (part, rect) in [("code", text), ("notes", notes), ("meta", meta)] {
+			assert!(
+				rect.x + rect.w <= toolbar.x + 0.5,
+				"{width}/{view}: first-row {part} ends before the controls"
+			);
+		}
+		assert!(meta.w > 0.0, "{width}/{view}: the first row's meta stays visible");
+		assert!(
+			name.w > 0.0 && name.x + name.w <= notes.x + notes.w + 0.5,
+			"{width}/{view}: a crowded note keeps its name"
+		);
+		let value = pane.app.ui.rect(value_id);
+		let visible_value = (value.x + value.w).min(notes.x + notes.w) - value.x;
+		assert!(
+			visible_value >= name.w / 4.0 - 0.5,
+			"{width}/{view}: the setter value retains at least one visible character"
+		);
+		if short_value.is_some() {
+			assert!(
+				value.x + value.w <= notes.x + notes.w + 0.5,
+				"a short setter value is fully visible: notes={notes:?}, name={name:?}, \
+				 value={value:?}, code={text:?}, toolbar={toolbar:?}"
+			);
+		}
+		let below_id = pane.child(rows[1], "sf-shell-m");
+		let below = pane.app.ui.rect(below_id);
+		assert!(below.x + below.w > toolbar.x, "{width}/{view}: later rows keep the full width");
+	}
+}
+
+#[test]
+fn shell_command_preview_clamps_drawn_lines_below_the_controls_and_opens_on_click_and_enter() {
+	let line_rows = |n: usize| -> Value {
+		Value::Array((0..n).map(|i| json!({"id": format!("r{i}"), "depth": 0, "role": "stmt", "segments": [{"text": format!("echo {i}")}], "effects": []})).collect())
+	};
+	let mut presentation = shell_presentation(1);
+	presentation["preferences"]["split"] = json!(false);
+	presentation["running"] = json!(false);
+	presentation["rows"] = line_rows(10);
+	let mut pane = Pane::new();
+	pane.main(&[
+		json!({"id":"cmd","k":"shell","p":{"presentation":presentation,"preview":{"lines":6}}}),
+	]);
+	pane.sync();
+	let root = pane.el("cmd").expect("shell");
+	let more = with_class(&pane, "sf-shell-more")[0];
+	let panes = with_class(&pane, "sf-shell-panes")[0];
+	let toolbar = with_class(&pane, "sf-shell-toolbar")[0];
+	let first = with_class(&pane, "sf-shell-row")[0];
+	assert!(pane.app.ui.has_class(root, "clamped"));
+	assert!(pane.shown(more));
+	assert_eq!(
+		pane
+			.app
+			.ui
+			.attr(more, "aria-expanded")
+			.and_then(|value| value.text())
+			.as_deref(),
+		Some("false")
+	);
+	let line = pane.app.ui.rect(first).h;
+	let clipped = pane.app.ui.rect(panes).h;
+	assert!(clipped > 5.5 * line && clipped < 6.5 * line, "six drawn command lines show");
+	let (bar, row) = (pane.app.ui.rect(toolbar), pane.app.ui.rect(first));
+	assert!(
+		pane.shown(toolbar) && (bar.y - row.y).abs() < 0.5,
+		"the controls stay on the first code line, unclipped"
+	);
+	pane.click(more);
+	pane.sync();
+	assert!(!pane.app.ui.has_class(root, "clamped"), "the hidden tail is reachable");
+	let open = pane.app.ui.rect(panes).h;
+	assert!(open > 9.5 * line, "every line shows once expanded");
+	assert_eq!(
+		pane
+			.app
+			.ui
+			.attr(more, "aria-expanded")
+			.and_then(|value| value.text())
+			.as_deref(),
+		Some("true")
+	);
+	pane.app.ui.focus(more);
+	Ui::handle_input(&mut pane.app, InputEvent::KeyDown {
+		key:      stencil_ui::Key::Enter,
+		mods:     Modifiers::default(),
+		repeat:   false,
+		physical: Default::default(),
+	});
+	pane.sync();
+	assert!(pane.app.ui.has_class(root, "clamped"), "Enter folds it again");
+	// One long wrapped line counts as the lines it draws.
+	let long = format!("curl -fsS {}", "https://example.test/a/long/path ".repeat(40));
+	presentation["rows"] =
+		json!([{"id":"long","depth":0,"role":"stmt","segments":[{"text":long}],"effects":[]}]);
+	pane.frame(json!([["set","cmd",{"presentation":presentation}]]));
+	pane.sync();
+	assert!(pane.app.ui.has_class(root, "clamped") && pane.shown(more));
+	// A short command keeps every line and no button.
+	presentation["rows"] = line_rows(3);
+	pane.frame(json!([["set","cmd",{"presentation":presentation}]]));
+	pane.sync();
+	assert!(!pane.app.ui.has_class(root, "clamped") && !pane.shown(more));
+	// The inspector is never clamped.
+	presentation["rows"] = line_rows(10);
+	pane.frame(json!([["set","cmd",{"presentation":presentation,"inspector":true}]]));
+	pane.sync();
+	assert!(!pane.app.ui.has_class(root, "clamped") && !pane.shown(more));
+}
+
+#[test]
+fn shell_in_a_run_box_is_the_command_segment_over_one_output_segment() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id":"run","k":"col","p":{"role":"omp.run","gap":"none"},"c":[
+		{"id":"cmd","k":"shell","p":{"role":"omp.tool.bash.command","presentation":shell_presentation(8)}},
+		{"id":"out","k":"ansi","p":{"role":"omp.tool.bash.output","text":"true\nready\n","follow":true}}
+	]})]);
+	pane.sync();
+	assert!(
+		with_class(&pane, "sf-shell-output").is_empty(),
+		"the shell never repeats the run's output"
+	);
+	let (cmd, out) = (pane.el("cmd").expect("shell"), pane.el("out").expect("output"));
+	assert_eq!(pane.app.ui.parent(cmd), pane.app.ui.parent(out), "siblings in the one run box");
+	assert!(
+		pane.app.ui.rect(cmd).y + pane.app.ui.rect(cmd).h <= pane.app.ui.rect(out).y + 0.5,
+		"command segment, then output segment"
+	);
+}
+
+#[test]
+fn shell_structural_line_endings_do_not_double_source_rows_or_erase_heredoc_lines() {
+	let mut pane = Pane::new();
+	let mut presentation = shell_presentation(1);
+	presentation["preferences"]["split"] = json!(false);
+	presentation["running"] = json!(false);
+	presentation["rows"] = json!([
+		{"id":"line","depth":0,"role":"raw","segments":[{"text":"echo a\n"}],"effects":[]},
+		{"id":"blank","depth":0,"role":"raw","segments":[{"text":"\n"}],"effects":[]},
+		{"id":"heredoc","depth":0,"role":"document","segments":[{"text":"alpha\nbeta\n","language":"text"}],"effects":[]},
+		{"id":"intentional","depth":0,"role":"raw","segments":[{"text":"tail\n\n"}],"effects":[]}
+	]);
+	pane.main(&[json!({"id":"cmd","k":"shell","p":{"presentation":presentation}})]);
+	pane.sync();
+	let rows = with_class(&pane, "sf-shell-row");
+	assert_eq!(pane.child_text(rows[0], "sf-shell-t"), "echo a");
+	assert_eq!(pane.child_text(rows[1], "sf-shell-t"), "");
+	assert_eq!(pane.child_text(rows[2], "sf-shell-t"), "alpha\nbeta");
+	assert_eq!(pane.child_text(rows[3], "sf-shell-t"), "tail\n");
+	let first = pane.app.ui.rect(rows[0]);
+	let blank = pane.app.ui.rect(rows[1]);
+	assert!((blank.y - first.y - first.h).abs() < 0.5, "no injected row gaps");
+	assert!((blank.h - first.h).abs() < 0.5, "intentional empty rows still occupy one line");
+	let document = pane.app.ui.rect(rows[2]);
+	assert!(
+		document.h >= first.h * 1.8 && document.h <= first.h * 2.2,
+		"heredoc interior newlines are preserved exactly once"
+	);
+}
+
+#[test]
+fn shell_fast_completion_decay_keeps_one_execution_anchor_across_patches_and_settles_at_500ms() {
+	let mut pane = Pane::new();
+	pane.main(&[
+		json!({"id":"cmd","k":"shell","p":{"presentation":shell_presentation(1),"replayEpoch":0}}),
+	]);
+	pane.sync();
+	pane.frame(json!([["set","cmd",{"presentation":shell_presentation(12),"replayEpoch":0}]]));
+	pane.sync();
+	assert!(
+		!with_class(&pane, "sf-shell-trail").is_empty(),
+		"fast commands remain visible between producer frames"
+	);
+	elapse(&mut pane, 200.0);
+	stencil_ui::run_callbacks(&mut pane.app);
+	let mut retokenized = shell_presentation(13);
+	for row in retokenized["rows"].as_array_mut().unwrap() {
+		if row["id"] != "assignment" {
+			continue;
+		}
+		for segment in row["segments"].as_array_mut().unwrap() {
+			if segment["node"].is_string() {
+				segment["executionNode"] = segment["node"].clone();
+				segment["node"] = json!("0:0:91");
+			}
+		}
+	}
+	pane.frame(json!([["set","cmd",{"presentation":retokenized,"replayEpoch":0}]]));
+	pane.sync();
+	let span =
+		all(&pane, ".sf-shell-visual .sf-shell-row[data-row='visual/assignment'] .sf-shell-trail")[0];
+	assert_eq!(
+		pane
+			.app
+			.ui
+			.node(span)
+			.style()
+			.computed
+			.var("--sv-trail-delay"),
+		Some("-200.000ms"),
+		"row patches resume, not restart, the same execution"
+	);
+	elapse(&mut pane, 100.0);
+	stencil_ui::run_callbacks(&mut pane.app);
+	pane.frame(json!([["set","cmd",{"presentation":shell_presentation(14),"replayEpoch":0}]]));
+	pane.sync();
+	let root = pane.el("cmd").expect("shell");
+	assert!(pane.app.ui.has_class(root, "sv-trailing"));
+	assert!(!pane.app.ui.has_class(root, "sv-running"));
+	elapse(&mut pane, 199.0);
+	stencil_ui::run_callbacks(&mut pane.app);
+	assert!(!with_class(&pane, "sf-shell-trail").is_empty(), "the decay is still active at499ms");
+	elapse(&mut pane, 1.0);
+	stencil_ui::run_callbacks(&mut pane.app);
+	pane.app.ui.flush();
+	assert!(with_class(&pane, "sf-shell-trail").is_empty(), "the decay ends exactly at500ms");
+	assert!(
+		!pane.app.ui.has_class(root, "sv-trailing"),
+		"a finished transcript returns to readable settled brightness"
+	);
+}
+
+#[test]
+fn shell_playback_uses_active_leaf_dimming_and_the_same_500ms_completion_identity() {
+	let mut pane = Pane::new();
+	let mut playing = shell_presentation(1);
+	playing["preferences"]["playing"] = json!(true);
+	playing["preferences"]["cursor"] = json!(31);
+	playing["executing"] = json!(false);
+	pane.main(&[
+		json!({"id":"cmd","k":"shell","p":{"presentation":playing,"inspector":true,"replayEpoch":0}}),
+	]);
+	pane.sync();
+	let root = pane.el("cmd").expect("shell");
+	assert!(pane.app.ui.has_class(root, "sv-running"));
+	assert_eq!(
+		with_class(&pane, "sf-shell-playhead")
+			.iter()
+			.filter(|el| !pane.app.ui.text_content(**el).is_empty())
+			.count(),
+		1
+	);
+	let mut ended = shell_presentation(14);
+	ended["preferences"]["playing"] = json!(true);
+	ended["preferences"]["cursor"] = json!(32);
+	ended["timeline"]["cursor"] = json!(32);
+	pane.frame(json!([["set","cmd",{"presentation":ended,"replayEpoch":0}]]));
+	pane.sync();
+	assert!(
+		!with_class(&pane, "sf-shell-trail").is_empty(),
+		"actual playback completion, not just Play pressed state, drives visual feedback"
+	);
+	assert_eq!(only_text(&pane, ".sf-shell-seek"), "");
+}
+
+#[test]
+fn shell_trails_skip_ancient_mounts_reduced_motion_and_explicit_seek_history() {
+	let mut history = Pane::new();
+	history.main(&[
+		json!({"id":"cmd","k":"shell","p":{"presentation":shell_presentation(14),"replayEpoch":0}}),
+	]);
+	history.sync();
+	assert!(
+		with_class(&history, "sf-shell-trail").is_empty(),
+		"historical mounts never replay ancient completions"
+	);
+	let mut fast_live = Pane::new();
+	fast_live.main(&[json!({"id":"cmd","k":"shell","p":{"presentation":shell_presentation(14),"replayEpoch":0,"liveOrigin":true}})]);
+	fast_live.sync();
+	assert!(
+		!with_class(&fast_live, "sf-shell-trail").is_empty(),
+		"an actual observed live run that completed before its first snapshot still trails"
+	);
+	let trails = with_class(&fast_live, "sf-shell-trail");
+	fast_live.frame(
+		json!([["set","cmd",{"presentation":shell_presentation(14),"replayEpoch":0,"liveOrigin":true}]]),
+	);
+	fast_live.sync();
+	assert_eq!(
+		with_class(&fast_live, "sf-shell-trail"),
+		trails,
+		"identical completion snapshots do not restart/remount trails"
+	);
+	let mut still = Pane::new();
+	still.app.ui.reduced_motion = true;
+	still.main(&[
+		json!({"id":"cmd","k":"shell","p":{"presentation":shell_presentation(12),"replayEpoch":0}}),
+	]);
+	still.sync();
+	assert!(with_class(&still, "sf-shell-trail").is_empty());
+	let mut live = Pane::new();
+	live.main(&[
+		json!({"id":"cmd","k":"shell","p":{"presentation":shell_presentation(1),"replayEpoch":0}}),
+	]);
+	live.sync();
+	live.frame(json!([["set","cmd",{"presentation":shell_presentation(12),"replayEpoch":0}]]));
+	live.sync();
+	assert!(!with_class(&live, "sf-shell-trail").is_empty());
+	live.frame(json!([["set","cmd",{"presentation":shell_presentation(15),"replayEpoch":1}]]));
+	live.sync();
+	assert!(
+		with_class(&live, "sf-shell-trail").is_empty(),
+		"seek/reset invalidates retained animation anchors"
+	);
+	assert!(
+		!live
+			.app
+			.ui
+			.has_class(live.el("cmd").expect("shell"), "sv-trailing")
+	);
+}
+
+#[test]
+fn shell_dimming_preserves_syntax_hues_with_one_opacity_layer() {
+	let mut pane = Pane::new();
+	let mut presentation = shell_presentation(1);
+	pane.main(&[json!({"id": "cmd", "k": "shell", "p": {"presentation": presentation}})]);
+	pane.sync();
+	pane.app.ui.flush();
+	let inactive =
+		all(&pane, ".sf-shell-visual .sf-shell-segment.tk-function[data-node='0:0:31']")[0];
+	let active = all(&pane, ".sf-shell-visual .sf-shell-segment.tk-function[data-node='0:0:32']")[0];
+	let ink = pane
+		.app
+		.ui
+		.node(inactive)
+		.style()
+		.computed
+		.get(Property::Color)
+		.clone();
+	assert_eq!(
+		ink,
+		pane
+			.app
+			.ui
+			.node(active)
+			.style()
+			.computed
+			.get(Property::Color)
+			.clone(),
+		"inactive and active commands retain the same syntax hue"
+	);
+	let alpha = pane
+		.app
+		.ui
+		.node(inactive)
+		.style()
+		.computed
+		.number(Property::Opacity)
+		.unwrap_or(1.0);
+	assert!((alpha - 0.28).abs() < 0.001, "inactive syntax uses opacity, not gray ink");
+	assert_eq!(
+		pane
+			.app
+			.ui
+			.node(active)
+			.style()
+			.computed
+			.number(Property::Opacity)
+			.unwrap_or(1.0),
+		1.0
+	);
+	let parent = all(&pane, ".sf-shell-visual .sf-shell-row.active .sf-shell-t")[0];
+	assert_eq!(
+		pane
+			.app
+			.ui
+			.node(parent)
+			.style()
+			.computed
+			.number(Property::Opacity)
+			.unwrap_or(1.0),
+		1.0,
+		"no second dimming on a parent"
+	);
+	presentation["running"] = json!(false);
+	pane.frame(json!([["set", "cmd", {"presentation": presentation}]]));
+	pane.sync();
+	pane.app.ui.flush();
+	let inactive =
+		all(&pane, ".sf-shell-visual .sf-shell-segment.tk-function[data-node='0:0:31']")[0];
+	assert_eq!(
+		pane
+			.app
+			.ui
+			.node(inactive)
+			.style()
+			.computed
+			.get(Property::Color)
+			.clone(),
+		ink
+	);
+	assert_eq!(
+		pane
+			.app
+			.ui
+			.node(inactive)
+			.style()
+			.computed
+			.number(Property::Opacity)
+			.unwrap_or(1.0),
+		1.0,
+		"settled executable code restores full brightness"
+	);
+	assert!(with_class(&pane, "sf-shell-playhead").is_empty(), "settled execution has no playhead");
+}
+
+#[test]
+fn shell_rows_keep_identity_while_replay_rewinds_output_and_watches() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "cmd", "k": "shell", "p": {"presentation": shell_presentation(1), "inspector": true}})]);
+	let rows = with_class(&pane, "sf-shell-row");
+	let controls = with_class(&pane, "sf-shell-control");
+	assert_eq!(only_text(&pane, ".sf-shell > .sf-shell-output"), "true\n");
+	pane.frame(json!([["set", "cmd", {"presentation": shell_presentation(6)}]]));
+	pane.sync();
+	assert_eq!(with_class(&pane, "sf-shell-row"), rows);
+	assert_eq!(with_class(&pane, "sf-shell-control"), controls);
+	assert_eq!(only_text(&pane, ".sf-shell > .sf-shell-output"), "");
+	assert_eq!(with_class(&pane, "sf-shell-annotation").len(), 1);
+	assert!(
+		all(&pane, ".sf-shell-segment.selected, .sf-shell-row.selected").is_empty(),
+		"host selection never decorates code text"
+	);
+	pane.frame(json!([["set", "cmd", {"presentation": shell_presentation(8)}]]));
+	pane.sync();
+	assert!(
+		!pane
+			.app
+			.ui
+			.has_class(pane.el("cmd").expect("shell"), "sv-running")
+	);
+	assert_eq!(only_text(&pane, ".sf-shell > .sf-shell-output"), "true\nready\n");
+}
+
+#[test]
+fn shell_variable_annotations_move_between_latest_setters_and_rewind_in_place() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "cmd", "k": "shell", "p": {"presentation": shell_presentation(1)}})]);
+	pane.sync();
+	let rows = with_class(&pane, "sf-shell-row");
+	assert_eq!(all(&pane, ".sf-shell-visual [data-watch='ROOT']").len(), 1);
+	assert_eq!(
+		only_text(&pane, ".sf-shell-row[data-row='visual/assignment'] [data-watch='ROOT']"),
+		"ROOT = 🌍 café"
+	);
+	assert!(
+		all(&pane, ".sf-shell-row[data-row='visual/assignment-final'] [data-watch='ROOT']")
+			.is_empty()
+	);
+	pane.frame(json!([["set", "cmd", {"presentation": shell_presentation(10)}]]));
+	pane.sync();
+	assert_eq!(
+		with_class(&pane, "sf-shell-row"),
+		rows,
+		"annotation movement does not replace code rows"
+	);
+	assert!(
+		all(&pane, ".sf-shell-row[data-row='visual/assignment'] [data-watch='ROOT']").is_empty()
+	);
+	assert_eq!(
+		only_text(&pane, ".sf-shell-row[data-row='visual/assignment-final'] [data-watch='ROOT']"),
+		"ROOT = finished"
+	);
+	assert_eq!(all(&pane, ".sf-shell-visual [data-watch='ROOT']").len(), 1);
+	assert!(all(&pane, ".sf-shell-original .sf-shell-annotation").is_empty());
+	let setter = all(&pane, ".sf-shell-visual [data-watch='ROOT']")[0];
+	pane.click(setter);
+	assert!(only_text(&pane, ".sf-shell-details").contains("Setter event: 40"));
+	assert!(
+		pane
+			.events()
+			.iter()
+			.any(|event| event["value"] == "select:0:0:7")
+	);
+	pane.frame(json!([["set", "cmd", {"presentation": shell_presentation(11)}]]));
+	pane.sync();
+	assert_eq!(with_class(&pane, "sf-shell-row"), rows);
+	assert_eq!(
+		only_text(&pane, ".sf-shell-row[data-row='visual/assignment'] [data-watch='ROOT']"),
+		"ROOT = 🌍 café"
+	);
+	assert!(
+		all(&pane, ".sf-shell-row[data-row='visual/assignment-final'] [data-watch='ROOT']")
+			.is_empty()
+	);
+	assert_eq!(
+		all(&pane, ".sf-shell-visual [data-watch='ROOT']").len(),
+		1,
+		"replay restores exactly one scoped variable note"
+	);
+}
+
+#[test]
+fn shell_setter_annotation_details_expose_full_retained_value_and_scope_on_keyboard() {
+	let mut pane = Pane::new();
+	let mut presentation = shell_presentation(1);
+	let recorded = format!("🌍{}\nsecond line", "value".repeat(20));
+	presentation["rows"][0]["annotations"][0]["value"] = json!(recorded);
+	presentation["rows"][0]["annotations"][0]["fullLength"] = json!(200);
+	pane.main(&[json!({"id": "cmd", "k": "shell", "p": {"presentation": presentation}})]);
+	pane.sync();
+	let note = all(&pane, ".sf-shell-visual [data-watch='ROOT']")[0];
+	let preview = pane.app.ui.text_content(note);
+	assert!(preview.ends_with('…'));
+	assert!(!preview.contains('\n'));
+	pane.app.ui.focus(note);
+	Ui::handle_input(&mut pane.app, InputEvent::KeyDown {
+		key:      stencil_ui::Key::Enter,
+		mods:     Modifiers::default(),
+		repeat:   false,
+		physical: Default::default(),
+	});
+	let detail = only_text(&pane, ".sf-shell-details");
+	assert!(detail.contains(&recorded));
+	assert!(detail.contains("Scope: global"));
+	assert!(detail.contains("Original length: 200"));
+	assert!(detail.contains("Source UTF-16"));
+}
+
+#[test]
+fn shell_controls_route_to_shell_and_chip_hover_crosslinks_opposite_pane() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "cmd", "k": "shell", "p": {"presentation": shell_presentation(1), "inspector": true}})]);
+	pane.sync();
+	pane.events();
+	let toggle = with_class(&pane, "sf-shell-view-toggle")[0];
+	pane.click(toggle);
+	assert!(
+		pane
+			.events()
+			.iter()
+			.any(|event| event["id"] == "cmd" && event["value"] == "view:raw")
+	);
+	pane.click(toggle);
+	assert!(
+		pane
+			.events()
+			.iter()
+			.any(|event| event["id"] == "cmd" && event["value"] == "view:pseudo")
+	);
+	for value in [
+		"layer:inline",
+		"layer:idioms",
+		"layer:effects",
+		"layer:unwrap",
+		"layer:color",
+		"split",
+		"inspect",
+		"play",
+		"pause",
+		"step",
+		"reset",
+		"live",
+		"speed:0.5",
+		"speed:1",
+		"speed:2",
+		"speed:4",
+	] {
+		let menu_row = value.starts_with("layer:") || matches!(value, "split" | "inspect");
+		if menu_row {
+			let menu = with_class(&pane, "sf-shell-menu-trigger")[0];
+			pane.click(menu);
+			pane.sync();
+		}
+		let selector = if menu_row {
+			format!(".sf-shell-menu .sf-menu-item[data-act='{value}']")
+		} else {
+			format!(".sf-shell-control[data-value='{value}']")
+		};
+		let button = all(&pane, &selector)[0];
+		pane.click(button);
+		if menu_row {
+			pane.sync();
+			assert!(
+				!pane.shown(all(&pane, ".sf-shell-menu > .sf-menu-pop")[0]),
+				"choosing a row closes the menu"
+			);
+		}
+		assert!(
+			pane.events().iter().any(|event| event["ev"] == "action"
+				&& event["id"] == "cmd"
+				&& event["act"] == "shell-viz"
+				&& event["value"] == value),
+			"{value} must route on shell id"
+		);
+	}
+	let chip = all(&pane, ".sf-shell-visual .sv-chip[data-node='0:0:31']")[0];
+	let rect = pane.app.ui.rect(chip);
+	pane.move_to((rect.x + 2.0, rect.y + rect.h / 2.0));
+	assert!(!all(&pane, ".sf-shell-original .linked").is_empty(), "hover source links locally");
+	pane.click(chip);
+	assert!(
+		all(&pane, ".sf-shell-original .selected").is_empty(),
+		"chip activation never adds source selection decoration"
+	);
+	assert!(only_text(&pane, ".sf-shell-details").contains("https://example.test/$f"));
+	let events = pane.events();
+	assert!(events.iter().any(|event| event["value"] == "select:0:0:31"));
+	assert!(events.iter().any(|event| event["value"] == "expand:0:0:31"));
+	// Keyboard activation does not depend on hover; a focused chip also
+	// exposes its full original and routes expansion.
+	pane.app.ui.focus(chip);
+	Ui::handle_input(&mut pane.app, InputEvent::KeyDown {
+		key:      stencil_ui::Key::Enter,
+		mods:     Modifiers::default(),
+		repeat:   false,
+		physical: Default::default(),
+	});
+	assert!(
+		pane
+			.events()
+			.iter()
+			.any(|event| event["value"] == "expand:0:0:31")
+	);
+	let seek = with_class(&pane, "sf-shell-seek")[0];
+	pane.app.ui.focus(seek);
+	Ui::handle_input(&mut pane.app, InputEvent::KeyDown {
+		key:      stencil_ui::Key::Left,
+		mods:     Modifiers::default(),
+		repeat:   false,
+		physical: Default::default(),
+	});
+	assert!(
+		pane
+			.events()
+			.iter()
+			.any(|event| event["id"] == "cmd" && event["value"] == "seek:30")
+	);
+	for (key, value) in [(stencil_ui::Key::Home, "reset"), (stencil_ui::Key::End, "live")] {
+		Ui::handle_input(&mut pane.app, InputEvent::KeyDown {
+			key,
+			mods: Modifiers::default(),
+			repeat: false,
+			physical: Default::default(),
+		});
+		assert!(pane.events().iter().any(|event| event["value"] == value));
+	}
+	let rect = pane.app.ui.rect(seek);
+	let middle = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+	pane.press(middle, 1);
+	pane.release(middle);
+	assert!(
+		pane
+			.events()
+			.iter()
+			.any(|event| event["value"] == "seek:21")
+	);
+}
+
+#[test]
+fn shell_marks_each_failed_part_once_and_preserves_skipped_status() {
+	let mut pane = Pane::new();
+	let mut presentation = shell_presentation(1);
+	presentation["preferences"]["view"] = json!("raw");
+	presentation["preferences"]["split"] = json!(false);
+	presentation["rows"] = json!([{
+		"id": "failed", "depth": 0, "node": "0:0:50", "state": "fail",
+		"segments": [
+			{"text": "false", "node": "0:0:52", "executionNode": "0:0:51", "state": "fail", "style": "cmd"},
+			{"text": " --arg", "node": "0:0:53", "executionNode": "0:0:51", "state": "fail", "style": "flag"}
+		], "effects": [], "meta": "exit 1"
+	}]);
+	pane.main(&[json!({"id": "cmd", "k": "shell", "p": {"presentation": presentation}})]);
+	assert_eq!(with_class(&pane, "sf-shell-part-g").len(), 1);
+	assert_eq!(
+		only_text(&pane, ".sf-shell-g"),
+		"",
+		"aggregate status does not add a second failure mark"
+	);
+	assert!(only_text(&pane, ".sf-shell-m").contains("exit 1"));
+	presentation["rows"][0]["state"] = json!("skipped");
+	presentation["rows"][0]["segments"][0]["state"] = json!("skipped");
+	presentation["rows"][0]["segments"][1]["state"] = json!("skipped");
+	presentation["rows"][0]["meta"] = json!("");
+	pane.frame(json!([["set", "cmd", {"presentation": presentation}]]));
+	pane.sync();
+	assert!(with_class(&pane, "sf-shell-part-g").is_empty());
+	assert_eq!(all(&pane, ".sf-shell-row.st-skipped .sf-shell-segment.st-skipped").len(), 2);
+}
+
+#[test]
+fn shell_incremental_presentation_explains_disabled_replay_and_keeps_controls() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "cmd", "k": "shell", "p": {"presentation": shell_presentation(9), "inspector": true}})]);
+	pane.sync();
+	assert!(only_text(&pane, ".sf-shell-message").contains("no retained execution history"));
+	let play = all(&pane, ".sf-shell-control[data-value='play']")[0];
+	assert!(pane.app.ui.has_class(play, "disabled"));
+	pane.events();
+	pane.click(play);
+	assert!(pane.events().is_empty(), "no locally simulated playback");
+	assert!(
+		!with_class(&pane, "sf-shell-row").is_empty(),
+		"uncompiled source remains visible without parsing"
+	);
+	assert_eq!(
+		pane.attr("cmd", "data-view").as_deref(),
+		Some("pseudo"),
+		"Pseudo is the default presentation"
+	);
+	assert!(
+		only_text(&pane, ".sf-shell-view-toggle").starts_with("Pseudo"),
+		"the compact toggle visibly starts in Pseudo"
+	);
+	pane.frame(json!([["set", "cmd", {"presentation": shell_presentation(7)}]]));
+	pane.sync();
+	assert!(
+		all(&pane, ".sf-shell-visual .tk-function").is_empty(),
+		"color-off presentation remains uncolored"
+	);
+	assert!(!all(&pane, ".sf-shell-visual .sv-chip").is_empty(), "chips survive color removal");
+}
+
 #[test]
 fn a_code_block_given_the_same_text_again_starts_no_highlight() {
 	let mut pane = Pane::new();

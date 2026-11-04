@@ -1,15 +1,17 @@
 # Text and Code
 
-These kinds put words on screen: styled spans, Markdown, highlighted code, diffs, raw terminal output and
-formulas. Use `text` for labels and short lines you style span by span, `md` for anything a person wrote in
-Markdown, `code` for a file or snippet, `diff` for a change, `ansi` for a program's output as a terminal would
-show it, and `math` for one TeX formula.
+These kinds put words on screen: styled spans, Markdown, highlighted code, shell commands as they run, diffs,
+raw terminal output and formulas. Use `text` for labels and short lines you style span by span, `md` for
+anything a person wrote in Markdown, `code` for a file or snippet, `shell` for a command with its execution
+trace, `diff` for a change, `ansi` for a program's output as a terminal would show it, and `math` for one TeX
+formula.
 
 | Kind | Builder | Draws |
 | --- | --- | --- |
 | [`text`](#text) | `tern.ui.text(spans)` | Styled spans that wrap, clamp or truncate |
 | [`md`](#md) | `tern.ui.md(text)` | Markdown in omp's dialect: callouts, tables, tasks, math, mermaid |
 | [`code`](#code) | `tern.ui.code(text, lang?, start?)` | A highlighted code block with optional line numbers and marks |
+| [`shell`](#shell) | `tern.ui.node("shell", …)` | A shell command with its live execution trace: statements reflowed, each with its state, exit and duration |
 | [`diff`](#diff) | `tern.ui.diff(text, path?)` | A unified or side-by-side diff with word-level emphasis |
 | [`ansi`](#ansi) | `tern.ui.ansi(text)` | Program output (SGR colors, OSC 8 links) in a mini terminal |
 | [`rows`](#rows) | `tern.ui.node("rows", …)` | Pre-rendered terminal rows at a fixed width (migration fallback) |
@@ -31,7 +33,7 @@ is inner and may change between versions. See [Styling views](../styles/index.md
 
 `text`, `md`, `code`, `ansi` and `math` are *text kinds*: their primary text is the `text` prop, and the
 `text` and `splice` ops of the protocol address it (so do `editor`, `input`, `shimmer` and `el`; see
-[Inputs](input.md), [Motion](motion.md) and [`el`](el.md)). `diff` and `rows` are not text kinds.
+[Inputs](input.md), [Motion](motion.md) and [`el`](el.md)). `shell`, `diff` and `rows` are not text kinds.
 
 | Op | Effect |
 | --- | --- |
@@ -691,6 +693,209 @@ block.p.folds = {
 }
 return { main = ui.col({ block }) }
 ```
+
+## `shell`
+
+A compact **Raw ↔ Pseudo** shell visualization. Python-like Pseudo is the default;
+Raw preserves the original command text. Both consume the host's canonical
+`ShellVizPresentation`, shared with ANSI. pi-shell retains its actual syntax
+nodes as it compiles and produces the rows, source links and replay state.
+Neither the JavaScript host nor Tern parses shell syntax; uncompiled gaps
+remain verbatim. The node receives no raw syntax archive or execution journal.
+
+The node draws no frame, fill or header of its own: inside a run box (`col`
+with role `omp.run`) it is the **command segment**, where a plain `code`
+command would sit, and the box's own output segment and foot follow it. Its
+only chrome is a small Raw/Pseudo switch and a menu trigger on the first code
+line's right edge (the first line leaves them room). The menu (the `menu`
+kind's popover) holds Color, Inline vars, Idioms, Effects, Unwrap, Split and
+Inspect. Failure `×` and the playhead hang in the segment's left padding, so
+code starts at the same edge as a plain command; long lines wrap under their
+own indent. Replay controls, the replay message and replay output exist only
+with `inspector: true`; there is no visible event counter.
+
+```lua
+return {
+	main = tern.ui.col({
+		tern.ui.node("shell", {
+			key = "command",
+			presentation = state.presentation,
+			cwd = state.cwd,
+		}),
+	}),
+}
+```
+
+Check `supports("shell")`; unsupported hosts can use `code` with `lang = "bash"`.
+
+| Prop | Meaning |
+| --- | --- |
+| `presentation` | Required `ShellVizPresentation`, below |
+| `cwd`, `lang` | Command directory and shell-language metadata |
+| `inspector` | `false` by default; mounts replay controls, the replay message, replay output and explicit command-gutter selection |
+| `replayEpoch` | Monotonic UI epoch changed only by explicit seek/reset/live or restart-from-end Play; ordinary playback ticks, speed changes, pause/resume and Step do not change it |
+| `liveOrigin` | Set only when this mount observed actual live execution, never for historical loading; allows a first already-completed snapshot to show its fast-command trail |
+| `preview` | `{lines}`: clamp the command to that many drawn lines (wrapped lines count) under a "N more lines" button. Inside a folded tool/card the button opens it; elsewhere it expands in place, then offers "Show less". The switch and menu stay on the first line; an open disclosure and the inspector show every line. omp passes `{lines: 6}`, as for a plain command |
+
+**Code and source links.** Normal code clicks and drags perform ordinary text
+selection; they do not select AST nodes, draw underlines/borders or open details.
+Hover gives only a subtle highlight in the **opposite** split pane. Expandable
+chips and variable notes remain explicit pointer/keyboard actions. In the
+inspector, a small command-gutter button exposes full command details without
+turning code text into a button. Raw is single-pane; Pseudo honors Split.
+All ranges are original outer-script **UTF-16 `[lo, hi)`**, including mapped
+nested literal scripts. The renderer strips at most one structural trailing LF
+(or CRLF) per row; intentional blank rows and heredoc interior newlines remain.
+
+**Execution and motion.** Only actual active executable leaves stay fully bright,
+with one playhead; inactive spans keep the **same syntax hues** at lower opacity.
+Opacity applies once, on leaf spans, never again to an enclosing row. Scope
+scaffolding is quiet; successful commands have no marker, failures show `×`,
+including failed parts of otherwise successful pipelines/lists. A row's aggregate
+failure is a fallback only: it adds no second marker when a failed part is
+already visible. The producer omits `exit 0` and timings below 5ms and uses icons
+for branch/iteration facts.
+
+A completed executable region fades from full brightness to inactive opacity
+over **exactly 500ms**, keyed by the actual command (`executionNode`, or `node`
+when they are the same) and its `executedAtNs`/`executionSeq`.
+Even a command that starts and ends between producer frames gets a trailer.
+Repainting or patching a row does not restart it. Explicit seek/reset epochs
+rebase trails; historical mounts do not animate ancient completions. Once the
+last final trail expires, a settled transcript returns to ordinary readable
+brightness. Reduced motion skips decay and keeps static active/inactive styling.
+Replay remains host-owned; this local visual decay never delays execution.
+
+**Variable notes.** Render only `row.annotations`, beside each scoped variable's
+latest setter, in Raw and Pseudo. Compact `name = value` notes are faint, with full
+retained value/scope/setter/source details on hover, click or keyboard activation.
+Reassignment moves the note; replay moves it back. The split original is never
+annotated. `presentation.watches` is canonical state/placement data, **not** a
+detached strip. Unknown setters use an explicit “Unlocated variable setters” row,
+never another command's anchor. Row identities survive annotation-only patches.
+
+**Output.** An ordinary card never draws output: the run box's own output
+segment (`ansi`, role `omp.tool.bash.output`) shows it once, and while a replay
+cursor is held the host fills that segment from `presentation.output`. The
+inspector displays `presentation.output` itself: actual visible stdout/stderr
+through the current replay cursor, including explicitly unattributed bytes. The
+host rewinds values, code state, setter positions and output together.
+
+### Presentation wire schema
+
+The TypeScript SDK exports these types. IDs are stable across live updates.
+`node` and `range` identify source tokens for selection and crosslinks;
+`executionNode` identifies their governing native command when different.
+Failure marks and completion trails use the execution identity, not one mark
+per argument. `original` is empty unless Pseudo split requests that pane.
+
+```typescript
+type ShellVizView = "raw" | "pseudo";
+type ShellVizLayer = "color" | "inline" | "idioms" | "effects" | "unwrap";
+interface ShellVizPreferences {
+  view: ShellVizView;             // default: pseudo
+  layers: Record<ShellVizLayer, boolean>;
+  split: boolean;
+  cursor?: number;                // absent = live; N retained records applied
+  playing: boolean; speed: number;
+  selectedNode?: string;          // opaque native unit:source:node identity
+  expandedNodes: string[];
+}
+interface ShellVizSegment {
+  text: string; style?: string;   // space-separated semantic tokens
+  node?: string; range?: [number, number];
+  executionNode?: string;        // governing command; node still selects source
+  tip?: string; expanded?: string;
+  language?: string;              // embedded language already tokenized by host
+  state?: "pending" | "running" | "ok" | "fail" | "skipped";
+  active?: boolean;              // precise currently executing leaf
+  executedAtNs?: number; executionSeq?: number; // actual latest CmdEnd identity
+}
+interface ShellVizEffect {
+  kind: "network" | "write" | "destructive" | "secret" | "privilege" | "background";
+  glyph: string; label: string; why: string;
+}
+interface ShellVizRow {
+  id: string; depth: number;
+  node?: string; range?: [number, number];
+  role?: "stmt" | "head" | "mid" | "tail" | "raw" | "context" | "document";
+  state?: "pending" | "running" | "ok" | "fail" | "skipped";
+  active?: boolean;
+  executedAtNs?: number; executionSeq?: number; // executable leaves only
+  segments: ShellVizSegment[]; effects: ShellVizEffect[];
+  annotations?: ShellVizWatch[];
+  meta?: string; detail?: string; // human-readable, never parsed by Tern
+}
+interface ShellVizWatch {
+  name: string; value: string; fullLength?: number; scope?: string;
+  node?: string; range?: [number, number]; // latest setter / UTF-16 source
+  setterSeq?: number; scopeId?: string;   // actual event / stable scope identity
+}
+interface ShellVizPresentation {
+  preferences: ShellVizPreferences;
+  rows: ShellVizRow[]; original: ShellVizRow[];
+  watches: ShellVizWatch[];       // canonical dataset only
+  output: string;
+  timeline: {
+    length: number; cursor: number;
+    elapsedNs: number; durationNs: number; // actual retained journal clocks
+    trimmed?: boolean;
+  };
+  running?: boolean;             // at least one active executable leaf
+  executing?: boolean;           // native run has not ended, even between leaves
+  message?: string;
+}
+```
+
+Semantic tokens include `cmd fn flag path str var subst kw op num comment chip
+badge secret`. Embedded `language` runs already carry semantic styles; Tern does
+not run a second highlighter. Color-off preserves chips/effects and execution
+emphasis without adding syntax colors. `fullLength` explicitly discloses a
+truncated retained variable value. Effect annotations are heuristics, not safety
+guarantees; remote SSH internals never get invented execution outcomes.
+
+### Events
+
+Controls emit ordinary TSP actions **on the shell node id**:
+
+```json
+{"ev":"action","id":"cmd","act":"shell-viz","value":"view:raw"}
+```
+
+| Value | Operation |
+| --- | --- |
+| `view:raw`, `view:pseudo` | Toggle the representation |
+| `layer:color`, `layer:inline`, `layer:idioms`, `layer:effects`, `layer:unwrap` | Toggle a layer from the hamburger |
+| `split`, `inspect` | Toggle original/Pseudo split or open the focused inspector |
+| `play`, `pause`, `step`, `reset`, `live` | Inspector/Advanced replay only |
+| `speed:0.5`, `speed:1`, `speed:2`, `speed:4` | Replay timestamp multiplier |
+| `seek:42` | Apply 42 retained records; update `replayEpoch` |
+| `select:0:0:31`, `expand:0:0:31` | Explicit chip/note/gutter actions, never ordinary code clicks |
+
+The advanced seek slider has no visible counter; Left/Right step, Home resets
+and End returns live. No retained history disables replay with an explicit reason.
+Producer preferences remain canonical; no local fake playback.
+
+**Children:** none.
+
+**Styling:** `.sf-shell-toolbar`, `.sf-shell-view-toggle`,
+`.sf-shell-menu-trigger`, `.sf-shell-options`, `.sf-shell-replay`,
+`.sf-shell-seek`, `.sf-shell-panes.split`, `.sf-shell-original`,
+`.sf-shell-visual`, `.sf-shell-row`, `.sf-shell-segment`,
+`.sf-shell-segment.active`, `.sf-shell-trail`, `.sf-shell-playhead`,
+`.sf-shell-node-select`, `.sf-shell-annotations`, `.sf-shell-annotation`,
+`.sf-shell-output`, `.sf-shell-details.open`. Syntax uses existing `.tk-*` colors.
+
+### Fixture interactions
+
+`crates/term/tests/fixtures/tsp/shell.json` covers Raw/Pseudo, compact header,
+explicit replay inspector, split/hover, setter movement/rewind, uncompiled gaps,
+and fast completion/patch/settle/reset trails. Render light/dark at 360px and
+960px, with reduced motion too. Verify a single header line, no event counter,
+normal code click/drag copy, explicit chip/note and inspector-gutter activation,
+and no duplicated source LF spacing. Trail scenarios use UI clock offsets
+0/200/300/499/500ms: a patch must not restart decay, and historical mounts,
+reduced motion and explicit seeks must not replay ancient trails.
 
 ## `diff`
 

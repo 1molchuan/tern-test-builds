@@ -13,6 +13,16 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### omp & agent chats
+
+- **Shell visualization**: bash runs keep the old segmented run box (command, output, foot) with neutral backgrounds in every state. The visualization is the command segment itself, with no nested panel or header row: a small Raw/Pseudo switch (Pseudo by default) and a menu trigger sit on the first code line, markers hang in the left padding and long lines wrap. The command keeps the plain command's folded preview (`preview: {lines}`, six lines from omp) under "N more lines", which opens a folded tool and otherwise expands in place. Layers, split and Inspect live in the menu; replay controls exist only in the inspector, without an event counter; the run's output segment shows output once. Real completion regions trail for exactly 500ms in their original syntax hues, without delaying execution. Variable notes follow their latest setter and replay moves them back. Ordinary code clicks/drags select text normally, without forced lines; source rows no longer double their line spacing
+
+#### Plugins
+
+- The `shell` kind consumes the shared `ShellVizPresentation` schema; native controls emit ordinary `shell-viz` actions on the shell node
+
 ### Changed
 
 - The question before closing a busy block, tab, session or window is Tern's own dialog, so program names keep their Nerd Font icons

@@ -60,6 +60,34 @@
 	--sf-inner-gap: 8px;
 }
 
+/* The shell command segment never shrinks in inline tool previews: its own `preview` clamp
+   (shell.rs fit) bounds it, below its first-line controls; long lines wrap as the plain
+   command's did. */
+.sf-tool-body .sf-shell {
+	flex-shrink: 0;
+}
+/* The console's runs read as a markdown fence (omp-chat-console.css draws it for the plain
+   command code): the shell command segment keeps the same ```bash fence and left rule. */
+.sf-chat-console .sf-tool [data-role='omp.run'] > .sf-shell::before,
+.sf-chat-console .sf-tool [data-role='omp.run'] > .sf-shell::after {
+	content: '```';
+	display: block;
+	height: var(--sf-lh);
+	color: var(--t4);
+	user-select: none;
+	-webkit-user-select: none;
+}
+.sf-chat-console .sf-tool [data-role='omp.run'] > .sf-shell::before {
+	content: '```bash';
+}
+.sf-chat-console .sf-tool [data-role='omp.run'] > .sf-shell > .sf-shell-main {
+	margin-left: calc(0.5 * var(--sf-cw));
+	padding-left: calc(1.5 * var(--sf-cw));
+	box-shadow: inset 1px 0 0 var(--l3);
+}
+.sf-chat-console .sf-tool [data-role='omp.run'][data-tone='error'] > .sf-shell > .sf-shell-main {
+	box-shadow: inset 1px 0 0 var(--omp-error, var(--bad));
+}
 /* ---------- regions */
 .sf-region {
 	--tc: var(--sf-neutral);
@@ -81,7 +109,18 @@
 	letter-spacing: -0.003em;
 }
 :where(.sf-sans)
-	:is(.sf-code, .sf-diff, .sf-ansi, .sf-rows, .sf-editor, .sf-input, .sf-json, .sf-kbd, .sf-math) {
+	:is(
+		.sf-code,
+		.sf-diff,
+		.sf-shell,
+		.sf-ansi,
+		.sf-rows,
+		.sf-editor,
+		.sf-input,
+		.sf-json,
+		.sf-kbd,
+		.sf-math
+	) {
 	--sf-lh: var(--sf-grid-lh);
 	font-family: var(--tv-font, var(--mono)), 'Ioskeley Mono Term', monospace;
 	font-size: var(--sf-fs, 12px);

@@ -156,6 +156,7 @@ kinds! {
 	Attachment = "attachment": "A file attached to a message, with its upload state.",
 	Trace = "trace": "An agent's steps: thoughts, commands and sources, each opening in place.",
 	Stacktrace = "stacktrace": "An error and its stack frames.",
+	Shell = "shell": "A shell command with its live execution trace: statements reflowed, each with its state, exit and duration.",
 	Suggestions = "suggestions": "Suggested prompts, sent with one click.",
 	Questions = "questions": "A questionnaire: questions with choices, answered in steps.",
 	El = "el": "A generic HTML-subset element (`tag`, `class`, `attrs`, `text`, children).",

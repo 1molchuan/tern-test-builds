@@ -65,6 +65,7 @@ pub mod questions;
 pub mod run;
 pub mod scroll;
 pub mod select;
+pub mod shell;
 pub mod skeleton;
 pub mod slider;
 pub mod split;
@@ -211,6 +212,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		Kind::Suggestions => suggestions::render(cx, node, m, pass),
 		Kind::Switch => switch::render(cx, node, m, pass),
 		Kind::Trace => trace::render(cx, node, m, pass),
+		Kind::Shell => shell::render(cx, node, m, pass),
 	}
 }
 
@@ -242,6 +244,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		Kind::Text => text::fit(cx, node, m),
 		Kind::Diff => diff::fit(cx, node, m),
 		Kind::Code => code::clamp(cx, node, m),
+		Kind::Shell => shell::fit(cx, node, m),
 		Kind::Ansi | Kind::Rows => term::fit(cx, node, m),
 		Kind::Kv | Kind::Table | Kind::Tree | Kind::Json => data::fit(cx, node, m),
 		Kind::Md => md::fit(cx, node, m),
