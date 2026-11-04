@@ -2431,17 +2431,32 @@ impl View {
 		Some(edited)
 	}
 
-	/// Takes the text the focused editor kept for its program (typeahead,
-	/// [`kinds::editor::send_kept`]): hosts write it to the program, as
-	/// typed, ahead of the key about to go to it. `None` when it kept none.
+	/// Takes the typing the program has yet to get (typeahead): the text a
+	/// field sent as its prop cleared that the host has not taken
+	/// ([`Output::Typed`], which [`View::take`] hands over only after the
+	/// next draw), then what the focused editor still keeps
+	/// ([`kinds::editor::send_kept`]). Hosts write it to the program, as
+	/// typed, ahead of the key about to go to it, so keys typed since the
+	/// prop cleared never overtake it. `None` when there is none.
 	pub fn send_kept(&mut self) -> Option<String> {
 		let mut st = self.st.borrow_mut();
-		let id = st.focus.clone()?;
-		let m = st.nodes.get_mut(&id)?;
-		if !matches!(m.kind, Kind::Editor | Kind::Input) {
-			return None;
+		let st = &mut *st;
+		let mut text = String::new();
+		for out in st.out.extract_if(.., |out| matches!(out, Output::Typed(_))) {
+			if let Output::Typed(sent) = out {
+				text.push_str(&sent);
+			}
 		}
-		kinds::editor::send_kept(m)
+		let kept = st
+			.focus
+			.as_ref()
+			.and_then(|id| st.nodes.get_mut(id))
+			.filter(|m| matches!(m.kind, Kind::Editor | Kind::Input))
+			.and_then(kinds::editor::send_kept);
+		if let Some(kept) = kept {
+			text.push_str(&kept);
+		}
+		(!text.is_empty()).then_some(text)
 	}
 
 	/// Draws the host's IME composition `preedit` at the focused editor's

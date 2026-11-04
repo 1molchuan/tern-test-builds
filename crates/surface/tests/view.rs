@@ -2374,6 +2374,29 @@ fn typeahead_keeps_typing_until_the_program_reads_input() {
 	assert!(!keeps(&pane, EditOp::Insert("x")));
 }
 
+/// Text sent as the program clears `typeahead` waits in the view's output
+/// until the host's next draw takes it; a key typed before then still
+/// reaches the program behind it (it went ahead of the text, which then
+/// landed after the key: typing came out of order).
+#[test]
+fn typeahead_text_sent_as_the_prop_clears_goes_ahead_of_the_next_key() {
+	let mut pane = Pane::for_program(&[]);
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": "", "cursor": 0, "typeahead": true}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	assert!(pane.view.edit(&mut pane.app.ui, EditOp::Insert("hello")).is_some());
+	pane.frame(json!([["set", "ed", {"typeahead": null}]]));
+	pane.sync();
+	// A key goes to the program before the host draws again.
+	assert_eq!(pane.view.send_kept().as_deref(), Some("hello"));
+	assert_eq!(pane.view.send_kept(), None);
+	assert!(pane.view.take().is_empty(), "sent once");
+}
+
 #[test]
 fn a_caret_after_a_wrapping_composition_draws_at_its_end() {
 	use stencil_ui::input::Preedit;
