@@ -19,6 +19,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Renewed sign-in credentials are kept while the credential store recovers; failed sign-outs report an error instead of hiding the account
+
 #### omp & agent chats
 
 - Elapsed timers no longer jump forward and backward when output resumes

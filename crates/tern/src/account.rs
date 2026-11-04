@@ -23,8 +23,12 @@
 //! is an error rather than no session.
 //! Launch refreshes it in the background once it is [`CHECK_EVERY`] old
 //! ([`Worker::check`]): refresh tokens rotate and are single-use, so the
-//! new one is stored before anything else. `access_denied` keeps the
-//! claims without a token (the window remembers who is waitlisted),
+//! new one is stored before another exchange. If saving fails, the worker
+//! retains it and its exclusive session lock, retrying the save while idle
+//! until saving succeeds;
+//! unavailable or busy locks are transient failures, never unlocked
+//! exchanges. `access_denied` keeps the claims without a token (the window
+//! remembers who is waitlisted),
 //! `invalid_grant` deletes the blob, and network or server errors keep the
 //! session (offline never locks anyone out) until the next launch.
 //!
@@ -44,9 +48,10 @@
 
 use std::{
 	fmt::Write as _,
-	fs::File,
+	fs::{self, File},
 	io::{self, Read, Write as _},
 	net::{Ipv4Addr, TcpListener, TcpStream},
+	path::PathBuf,
 	sync::{
 		Arc,
 		atomic::{AtomicBool, Ordering},
@@ -95,6 +100,10 @@ pub const SIGN_IN_TIMEOUT: Duration = Duration::from_mins(10);
 
 /// Past this age a launch refreshes the session in the background.
 pub const CHECK_EVERY: Duration = Duration::from_hours(24);
+
+/// How often an idle worker retries saving credentials it already rotated.
+/// This never exchanges another token or performs a network request.
+const PERSIST_RETRY: Duration = Duration::from_secs(5);
 
 /// The `id_token` claims a stored [`Account`] carries; a session stored with
 /// fewer is refreshed at the next launch. 1: `picture`.
@@ -649,7 +658,7 @@ impl Flow {
 
 	/// Waits for the browser's callback and finishes the sign-in: stores the
 	/// session in `secrets` and answers the browser.
-	fn run(&self, secrets: &Secrets) -> SignIn {
+	fn run(&self, secrets: &Secrets, session: &mut Session) -> SignIn {
 		let _span = tracing::debug_span!("account_sign_in", id = self.id).entered();
 		let deadline = Instant::now() + SIGN_IN_TIMEOUT;
 		loop {
@@ -661,7 +670,7 @@ impl Flow {
 			}
 			match self.listener.accept() {
 				Ok((stream, _)) => {
-					if let Some(done) = self.answer(stream, secrets) {
+					if let Some(done) = self.answer(stream, secrets, session) {
 						return done;
 					}
 				},
@@ -674,7 +683,12 @@ impl Flow {
 
 	/// Answers one request on the listener; `Some` when it ended the
 	/// sign-in.
-	fn answer(&self, mut stream: TcpStream, secrets: &Secrets) -> Option<SignIn> {
+	fn answer(
+		&self,
+		mut stream: TcpStream,
+		secrets: &Secrets,
+		session: &mut Session,
+	) -> Option<SignIn> {
 		if let Err(error) = stream.set_nonblocking(false) {
 			tracing::warn!(error = %error, "cannot configure sign-in callback socket");
 		}
@@ -707,12 +721,35 @@ impl Flow {
 				respond_page(&mut stream, "400 Bad Request", "Couldn't sign in to Tern", &message);
 				Some(SignIn::Failed(message))
 			},
-			Callback::Code(code) => Some(self.finish(&mut stream, &code, secrets)),
+			Callback::Code(code) => Some(self.finish(&mut stream, &code, secrets, session)),
 		}
 	}
 
 	/// Trades `code` for tokens, stores the session and answers the browser.
-	fn finish(&self, stream: &mut TcpStream, code: &str, secrets: &Secrets) -> SignIn {
+	fn finish(
+		&self,
+		stream: &mut TcpStream,
+		code: &str,
+		secrets: &Secrets,
+		session: &mut Session,
+	) -> SignIn {
+		if let Err(message) = session.lock() {
+			respond_page(stream, "503 Service Unavailable", "Couldn't sign in to Tern", &message);
+			return SignIn::Failed(message);
+		}
+		let outcome = self.finish_locked(stream, code, secrets, session);
+		session.release();
+		outcome
+	}
+
+	/// Exchanges and stores the sign-in while this worker owns the session.
+	fn finish_locked(
+		&self,
+		stream: &mut TcpStream,
+		code: &str,
+		secrets: &Secrets,
+		session: &mut Session,
+	) -> SignIn {
 		let tokens = match exchange(&self.origin, code, &self.redirect, &self.verifier) {
 			Ok(tokens) => tokens,
 			Err(TokenError::Denied(_)) => {
@@ -731,22 +768,33 @@ impl Flow {
 			respond_page(stream, "502 Bad Gateway", "Couldn't sign in to Tern", &message);
 			return SignIn::Failed(message);
 		};
-		let stored =
-			Stored { refresh_token: Some(refresh_token), account, checked: now(), claims: CLAIMS };
-		let saved = {
-			let _lock = session_lock();
-			stored.save(secrets).err()
+		session.pending = Some(Stored {
+			refresh_token: Some(refresh_token),
+			account,
+			checked: now(),
+			claims: CLAIMS,
+		});
+		let (account, saved) = match session.persist(|stored| stored.save(secrets)) {
+			Ok(Some(stored)) => (stored.account, None),
+			Ok(None) => unreachable!("the signed-in session is pending"),
+			Err(error) => {
+				tracing::warn!(%error, "cannot store signed-in account session");
+				let account = session
+					.pending
+					.as_ref()
+					.expect("unsaved session retained")
+					.account
+					.clone();
+				(account, Some(error))
+			},
 		};
-		if let Some(error) = &saved {
-			tracing::warn!(error = %error, "cannot store signed-in account session");
-		}
 		respond_page(
 			stream,
 			"200 OK",
 			"Signed in to Tern",
 			"You can close this tab and go back to Tern.",
 		);
-		SignIn::SignedIn { account: stored.account, saved }
+		SignIn::SignedIn { account, saved }
 	}
 }
 
@@ -977,6 +1025,9 @@ pub enum Event {
 	Loaded(Result<Option<Stored>, String>),
 	/// The launch check's result.
 	Checked(Check),
+	/// Whether explicit sign-out deleted the stored session. Revocation is
+	/// best effort and happens after a successful result is delivered.
+	SignedOut(Result<(), String>),
 	/// Sign-in `flow` ended.
 	SignIn {
 		/// [`Flow::id`].
@@ -1087,9 +1138,16 @@ impl Worker {
 		let _ = self.jobs.send(Job::SignIn(flow));
 	}
 
-	/// Deletes the stored session and revokes its token (best effort).
-	pub fn sign_out(&self) {
-		let _ = self.jobs.send(Job::SignOut);
+	/// Asks to delete the session, reporting [`Event::SignedOut`] before
+	/// revoking its token (best effort).
+	///
+	/// # Errors
+	/// The account worker stopped.
+	pub fn sign_out(&self) -> Result<(), String> {
+		self
+			.jobs
+			.send(Job::SignOut)
+			.map_err(|_| String::from("The account worker stopped."))
 	}
 
 	/// The events since the last poll.
@@ -1110,17 +1168,22 @@ fn work(
 	wake: &stencil_thread::Wake,
 ) {
 	tracing::debug!("account worker started");
-	while let Ok(job) = jobs.recv() {
+	let mut session =
+		Session { directory: crate::settings::config_dir(), lock: None, pending: None };
+	while let Some(job) = session.recv(jobs, secrets, PERSIST_RETRY) {
 		let event = match job {
-			Job::Load => Event::Loaded(Stored::load(secrets)),
-			Job::Check => Event::Checked(check(&origin(), secrets, false).0),
+			Job::Load => Event::Loaded(match &session.pending {
+				Some(stored) => Ok(Some(stored.clone())),
+				None => Stored::load(secrets),
+			}),
+			Job::Check => Event::Checked(check(&origin(), secrets, false, &mut session).0),
 			Job::Token(reply) => {
-				let (check, token) = check(&origin(), secrets, true);
+				let (check, token) = check(&origin(), secrets, true, &mut session);
 				let _ = reply.send(token.ok_or_else(|| no_token(&check)));
 				Event::Checked(check)
 			},
 			Job::SignIn(flow) => {
-				let outcome = flow.run(secrets);
+				let outcome = flow.run(secrets, &mut session);
 				tracing::info!(
 					kind = match &outcome {
 						SignIn::SignedIn { .. } => "signed_in",
@@ -1133,9 +1196,21 @@ fn work(
 				);
 				Event::SignIn { flow: flow.id, outcome }
 			},
-			Job::SignOut => {
-				sign_out(&origin(), secrets);
-				continue;
+			Job::SignOut => match sign_out(secrets, &mut session) {
+				Ok(token) => {
+					let delivered = events.send(Event::SignedOut(Ok(()))).is_ok();
+					if delivered {
+						wake.wake();
+					}
+					if let Some(token) = token {
+						revoke(&origin(), &token);
+					}
+					if !delivered {
+						return;
+					}
+					continue;
+				},
+				Err(error) => Event::SignedOut(Err(error)),
 			},
 		};
 		if events.send(event).is_err() {
@@ -1145,29 +1220,111 @@ fn work(
 	}
 }
 
-/// Holds [`LOCK_FILE`] exclusively until dropped, waiting for other
-/// processes; `None` (unlocked) when there is no settings directory or the
-/// lock cannot be taken.
-fn session_lock() -> Option<File> {
-	let dir = crate::settings::config_dir()?;
-	std::fs::create_dir_all(&dir).ok()?;
-	let file = File::options()
-		.create(true)
-		.truncate(false)
-		.write(true)
-		.open(dir.join(LOCK_FILE))
-		.ok()?;
-	file.lock().ok()?;
-	Some(file)
+/// A rotation not yet persisted keeps both its credentials and the lock:
+/// another worker must not spend the stale refresh token in the store.
+struct Session {
+	directory: Option<PathBuf>,
+	lock:      Option<File>,
+	pending:   Option<Stored>,
 }
 
-/// Refreshes the stored session at `origin` under the [`session_lock`],
-/// storing what it means first; with `token` false a session another
-/// process refreshed within [`CHECK_EVERY`] is taken as it is. The access
-/// token comes with a refresh.
-fn check(origin: &str, secrets: &Secrets, token: bool) -> (Check, Option<String>) {
+impl Session {
+	/// Waits for work, retrying only the pending save at `retry` intervals.
+	/// An idle window must release ownership when the store recovers even
+	/// when automatic updates are off and nobody asks for another token.
+	fn recv(&mut self, jobs: &Receiver<Job>, secrets: &Secrets, retry: Duration) -> Option<Job> {
+		loop {
+			if self.pending.is_none() {
+				return jobs.recv().ok();
+			}
+			match jobs.recv_timeout(retry) {
+				Ok(job) => return Some(job),
+				Err(flume::RecvTimeoutError::Disconnected) => return None,
+				Err(flume::RecvTimeoutError::Timeout) => {
+					if self.persist(|stored| stored.save(secrets)).is_ok() {
+						self.release();
+						tracing::debug!("pending account session stored");
+					}
+				},
+			}
+		}
+	}
+
+	/// Owns the session before reading or exchanging its single-use token.
+	/// Contention is transient, including a different worker awaiting a
+	/// secret-store recovery; it must not block this worker indefinitely.
+	fn lock(&mut self) -> Result<(), String> {
+		if self.lock.is_some() {
+			return Ok(());
+		}
+		let dir = self
+			.directory
+			.as_ref()
+			.ok_or_else(|| String::from("Cannot lock the account session: no settings directory."))?;
+		let acquire = || -> Result<File, String> {
+			fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+			let file = File::options()
+				.create(true)
+				.truncate(false)
+				.write(true)
+				.open(dir.join(LOCK_FILE))
+				.map_err(|error| error.to_string())?;
+			file.try_lock().map_err(|error| error.to_string())?;
+			Ok(file)
+		};
+		self.lock =
+			Some(acquire().map_err(|error| format!("Cannot lock the account session: {error}"))?);
+		Ok(())
+	}
+
+	/// Tries to persist the latest credentials, returning them only once
+	/// saved. On failure both they and their exclusive lock stay here.
+	fn persist(
+		&mut self,
+		save: impl FnOnce(&Stored) -> Result<(), String>,
+	) -> Result<Option<Stored>, String> {
+		if let Some(stored) = &self.pending {
+			save(stored)?;
+		}
+		Ok(self.pending.take())
+	}
+
+	/// Releases ownership only once no newer credentials are at risk.
+	fn release(&mut self) {
+		if self.pending.is_none() {
+			self.lock = None;
+		}
+	}
+}
+
+/// Refreshes the stored session at `origin` under the session lock.
+/// A pending rotation must be saved before reading or spending another
+/// token. With `token` false a recent session is taken as it is.
+fn check(
+	origin: &str,
+	secrets: &Secrets,
+	token: bool,
+	session: &mut Session,
+) -> (Check, Option<String>) {
 	let _span = tracing::debug_span!("account_refresh").entered();
-	let _lock = session_lock();
+	if let Err(error) = session.lock() {
+		return (Check::Unreachable(error), None);
+	}
+	let result = check_locked(origin, secrets, token, session);
+	session.release();
+	result
+}
+
+/// Checks while holding the lock, retaining a rotated session on failure.
+fn check_locked(
+	origin: &str,
+	secrets: &Secrets,
+	token: bool,
+	session: &mut Session,
+) -> (Check, Option<String>) {
+	if let Err(error) = session.persist(|stored| stored.save(secrets)) {
+		return (Check::Unreachable(format!("Cannot store the account session: {error}")), None);
+	}
 	// Another process may have rotated, dropped or replaced it meanwhile.
 	let stored = match Stored::load(secrets) {
 		Ok(Some(stored)) => stored,
@@ -1194,11 +1351,18 @@ fn check(origin: &str, secrets: &Secrets, token: bool) -> (Check, Option<String>
 				checked: now(),
 				claims,
 			};
-			if let Err(e) = fresh.save(secrets) {
-				tracing::warn!(error = %e, "cannot store refreshed account session");
-			}
-			tracing::debug!("account session refreshed");
-			return (Check::Refreshed(fresh.account), access);
+			session.pending = Some(fresh);
+			return match session.persist(|stored| stored.save(secrets)) {
+				Ok(Some(fresh)) => {
+					tracing::debug!("account session refreshed");
+					(Check::Refreshed(fresh.account), access)
+				},
+				Ok(None) => unreachable!("the refreshed session is pending"),
+				Err(error) => {
+					tracing::warn!(%error, "cannot store refreshed account session; retained in memory");
+					(Check::Unreachable(format!("Cannot store the account session: {error}")), access)
+				},
+			};
 		},
 		Err(TokenError::Denied(_)) => {
 			let waitlisted = Stored { refresh_token: None, checked: now(), ..stored };
@@ -1223,27 +1387,204 @@ fn check(origin: &str, secrets: &Secrets, token: bool) -> (Check, Option<String>
 	(check, None)
 }
 
-/// Deletes the stored session, then revokes its token at `origin`.
-fn sign_out(origin: &str, secrets: &Secrets) {
+/// Deletes the stored session, returning its token for best-effort revocation.
+/// A lock or deletion failure leaves the session intact and is reported.
+fn sign_out(secrets: &Secrets, session: &mut Session) -> Result<Option<String>, String> {
 	tracing::info!("sign-out started");
-	let stored = {
-		let _lock = session_lock();
-		let stored = Stored::load(secrets).ok().flatten();
-		if let Err(e) = Stored::delete(secrets) {
-			tracing::warn!(error = %e, "cannot delete account session");
-		}
-		stored
-	};
-	if let Some(token) = stored.and_then(|s| s.refresh_token) {
-		revoke(origin, &token);
+	session.lock()?;
+	let stored = session
+		.pending
+		.take()
+		.or_else(|| Stored::load(secrets).ok().flatten());
+	if let Err(error) = Stored::delete(secrets) {
+		tracing::warn!(%error, "cannot delete account session");
+		session.pending = stored;
+		session.release();
+		return Err(format!("Cannot delete the account session: {error}"));
 	}
+	session.release();
+	Ok(stored.and_then(|s| s.refresh_token))
 }
 
 #[cfg(test)]
 mod tests {
+	use std::path::Path;
+
 	use super::*;
 
 	const STATE: &str = "s1";
+
+	/// A separate headless secret store and a still-current signed-in session.
+	fn signed_in() -> (Secrets, Stored) {
+		stencil_secrets::boot(stencil_window::Mode::Headless);
+		let secrets = stencil_secrets::secrets();
+		let stored = Stored {
+			refresh_token: Some(String::from("test-refresh-before")),
+			account:       Account { sub: String::from("test-account"), ..Account::default() },
+			checked:       now(),
+			claims:        CLAIMS,
+		};
+		stored.save(&secrets).expect("store session");
+		(secrets, stored)
+	}
+
+	/// A worker's session state with a private lock directory.
+	fn session(directory: Option<&Path>) -> Session {
+		Session { directory: directory.map(Path::to_path_buf), lock: None, pending: None }
+	}
+
+	#[test]
+	fn unavailable_session_lock_never_exchanges_or_deletes_credentials() {
+		let tmp = tempfile::tempdir().expect("tempdir");
+		let not_dir = tmp.path().join("not-a-directory");
+		fs::write(&not_dir, b"").expect("block directory");
+		let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("listen");
+		listener.set_nonblocking(true).expect("nonblocking");
+		let origin = format!("http://{}", listener.local_addr().expect("address"));
+		let (secrets, stored) = signed_in();
+		for directory in [None, Some(not_dir.as_path())] {
+			let (result, token) = check(&origin, &secrets, true, &mut session(directory));
+			assert!(matches!(result, Check::Unreachable(_)));
+			assert!(token.is_none());
+			assert!(
+				Stored::load(&secrets)
+					.expect("load")
+					.is_some_and(|kept| kept == stored)
+			);
+			assert_eq!(
+				listener.accept().expect_err("no token exchange").kind(),
+				io::ErrorKind::WouldBlock
+			);
+		}
+	}
+
+	#[test]
+	fn unsaved_rotation_keeps_ownership_until_persistence_recovers() {
+		let tmp = tempfile::tempdir().expect("tempdir");
+		let (secrets, old) = signed_in();
+		let mut owner = session(Some(tmp.path()));
+		owner.lock().expect("own session");
+		let fresh = Stored { refresh_token: Some(String::from("test-refresh-after")), ..old };
+		owner.pending = Some(fresh.clone());
+
+		// A real filesystem refusal, without touching the system keyring.
+		let failed = owner.persist(|stored| {
+			let bytes = serde_json::to_vec(stored).map_err(|error| error.to_string())?;
+			fs::write(tmp.path(), bytes).map_err(|error| error.to_string())
+		});
+		assert!(failed.is_err());
+		owner.release();
+		assert!(owner.pending.as_ref().is_some_and(|kept| kept == &fresh));
+
+		let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("listen");
+		listener.set_nonblocking(true).expect("nonblocking");
+		let origin = format!("http://{}", listener.local_addr().expect("address"));
+		let mut other = session(Some(tmp.path()));
+		assert!(sign_out(&secrets, &mut other).is_err(), "a contending sign-out reports failure");
+		let (result, token) = check(&origin, &secrets, true, &mut other);
+		assert!(matches!(result, Check::Unreachable(_)));
+		assert!(token.is_none());
+		assert_eq!(
+			listener
+				.accept()
+				.expect_err("no stale-token exchange")
+				.kind(),
+			io::ErrorKind::WouldBlock
+		);
+
+		// The owner's next check saves the retained successor before reading;
+		// this current session needs no exchange. Ownership then transfers.
+		assert!(matches!(check(&origin, &secrets, false, &mut owner).0, Check::Refreshed(_)));
+		assert!(owner.pending.is_none());
+		assert!(
+			Stored::load(&secrets)
+				.expect("load")
+				.is_some_and(|kept| kept == fresh)
+		);
+		assert!(matches!(check(&origin, &secrets, false, &mut other).0, Check::Refreshed(_)));
+		assert_eq!(
+			listener
+				.accept()
+				.expect_err("no unnecessary exchange")
+				.kind(),
+			io::ErrorKind::WouldBlock
+		);
+	}
+
+	#[test]
+	fn idle_worker_persists_pending_credentials_without_another_token_request() {
+		let tmp = tempfile::tempdir().expect("tempdir");
+		let (secrets, stored) = signed_in();
+		let mut owner = session(Some(tmp.path()));
+		owner.lock().expect("own session");
+		let fresh = Stored { refresh_token: Some(String::from("test-idle-successor")), ..stored };
+		owner.pending = Some(fresh.clone());
+		let mut other = session(Some(tmp.path()));
+		assert!(other.lock().is_err());
+
+		let (jobs, rx) = flume::unbounded();
+		let worker_secrets = secrets.clone();
+		let worker = std::thread::spawn(move || {
+			assert!(matches!(
+				owner.recv(&rx, &worker_secrets, Duration::from_millis(5)),
+				Some(Job::Load)
+			));
+			assert!(owner.pending.is_none());
+		});
+
+		// No check, token request, or updater job is sent: ownership becomes
+		// available solely because the idle save succeeded.
+		let deadline = Instant::now() + Duration::from_secs(2);
+		while other.lock().is_err() {
+			assert!(Instant::now() < deadline, "idle persistence did not release ownership");
+			std::thread::sleep(Duration::from_millis(1));
+		}
+		assert!(
+			Stored::load(&secrets)
+				.expect("load")
+				.is_some_and(|kept| kept == fresh)
+		);
+		jobs.send(Job::Load).expect("wake idle worker");
+		worker.join().expect("worker");
+	}
+
+	#[test]
+	fn unavailable_issuer_keeps_the_saved_session_and_releases_ownership() {
+		let tmp = tempfile::tempdir().expect("tempdir");
+		let (secrets, stored) = signed_in();
+		let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("listen");
+		let origin = format!("http://{}", listener.local_addr().expect("address"));
+		drop(listener);
+		let mut owner = session(Some(tmp.path()));
+		let (result, token) = check(&origin, &secrets, true, &mut owner);
+		assert!(matches!(result, Check::Unreachable(_)));
+		assert!(token.is_none());
+		assert!(
+			Stored::load(&secrets)
+				.expect("load")
+				.is_some_and(|kept| kept == stored)
+		);
+		session(Some(tmp.path()))
+			.lock()
+			.expect("released after network failure");
+	}
+
+	#[test]
+	fn sign_out_reuses_the_lock_of_an_unsaved_session() {
+		let tmp = tempfile::tempdir().expect("tempdir");
+		let (secrets, stored) = signed_in();
+		let mut owner = session(Some(tmp.path()));
+		owner.lock().expect("own session");
+		owner.pending =
+			Some(Stored { refresh_token: Some(String::from("test-unsaved-successor")), ..stored });
+		let revoke = sign_out(&secrets, &mut owner).expect("sign out");
+		assert!(revoke.as_deref() == Some("test-unsaved-successor"));
+		assert!(owner.pending.is_none());
+		assert!(Stored::load(&secrets).expect("load").is_none());
+		session(Some(tmp.path()))
+			.lock()
+			.expect("released after sign-out");
+	}
 
 	#[test]
 	fn callback_reads_code_and_errors() {

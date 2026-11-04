@@ -506,8 +506,8 @@ fn reopen(app: &mut Tern) {
 	}
 }
 
-/// Signs out: the worker deletes the stored session and revokes its token
-/// (best effort).
+/// Asks the worker to sign out. The account remains visible until its
+/// stored session was deleted; revocation afterward is best effort.
 pub fn sign_out(app: &mut Tern) {
 	tracing::debug!("account sign out requested");
 	if !signed_in(app) {
@@ -515,13 +515,34 @@ pub fn sign_out(app: &mut Tern) {
 	}
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	if let Some(worker) = &app.account.worker {
-		worker.sign_out();
+		if let Err(error) = worker.sign_out() {
+			sign_out_finished(app, Err(error));
+			app.render();
+		}
+		return;
 	}
-	app.account.signed_in = false;
-	app.account.handle = None;
-	app.account.picture = None;
-	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "Signed out of Stencil", "");
+	sign_out_finished(app, Err(String::from("The account worker is not running.")));
 	app.render();
+}
+
+/// Applies an explicit sign-out's deletion result, not a network check.
+fn sign_out_finished(app: &mut Tern, outcome: Result<(), String>) {
+	match outcome {
+		Ok(()) => {
+			app.account.signed_in = false;
+			app.account.handle = None;
+			app.account.picture = None;
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "Signed out of Stencil", "");
+		},
+		Err(error) => {
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				"Couldn't sign out of Stencil",
+				&error,
+			);
+		},
+	}
 }
 
 /// A desktop window's launch: it signs in, once the account worker read
@@ -656,6 +677,7 @@ pub fn poll(app: &mut Tern) {
 				},
 			},
 			account::Event::Loaded(read) => loaded(app, read),
+			account::Event::SignedOut(outcome) => sign_out_finished(app, outcome),
 			account::Event::SignIn { flow, outcome } if flow == app.account.flow => {
 				finished(app, outcome);
 			},
