@@ -264,6 +264,128 @@
 	}
 }
 
+/* alerts (Dialog::alert): a narrow card centered over the scope, the icon on a filled tile (red for a
+   destructive action) over the title and the copy, centered; the action a full-width capsule
+   (concentric with the card's corners) over a plain Cancel */
+.mdl-layer.alert {
+	align-items: center;
+	padding: 24px;
+}
+.mdl.mdl-alert {
+	max-width: 280px;
+	padding: 24px 16px 12px;
+	border-radius: 32px;
+	text-align: center;
+	&,
+	&:focus,
+	&.danger,
+	&.danger:focus {
+		box-shadow:
+			0 0 0 1px var(--l2),
+			inset 0 1px 0 var(--glass-hi),
+			0 30px 80px -20px rgba(0, 0, 0, 0.45);
+	}
+	.mdl-head {
+		flex-direction: column;
+		gap: 14px;
+		padding: 0 8px;
+	}
+	.mdl-ic {
+		width: 52px;
+		height: 52px;
+		border-radius: 16px;
+		color: #fff;
+		background: linear-gradient(
+			180deg,
+			color-mix(in oklab, var(--accent) 80%, white),
+			var(--accent-fill)
+		);
+		box-shadow:
+			inset 0 1px 0 rgba(255, 255, 255, 0.3),
+			0 10px 24px -8px rgb(from var(--accent) r g b/60%);
+		.ico {
+			width: 26px;
+			height: 26px;
+		}
+	}
+	&.danger .mdl-ic {
+		color: #fff;
+		background: linear-gradient(
+			180deg,
+			color-mix(in oklab, var(--bad) 80%, white),
+			var(--bad-fill)
+		);
+		box-shadow:
+			inset 0 1px 0 rgba(255, 255, 255, 0.3),
+			0 10px 24px -8px rgb(from var(--bad) r g b/60%);
+	}
+	.mdl-titles {
+		flex: none;
+		width: 100%;
+	}
+	.mdl-t {
+		white-space: normal;
+		text-wrap: balance;
+		font-size: 15px;
+	}
+	.mdl-sub {
+		white-space: normal;
+	}
+	.mdl-body {
+		gap: 6px;
+		padding: 6px 8px 0;
+		overflow: visible;
+	}
+	.mdl-foot {
+		flex-direction: column-reverse;
+		align-items: stretch;
+		gap: 4px;
+		padding: 20px 0 0;
+		border-top: none;
+		.mdl-lead:empty {
+			display: none;
+		}
+		.btn {
+			height: 32px;
+			justify-content: center;
+			border-radius: 999px;
+			font-size: 13px;
+			font-weight: 500;
+			box-shadow: none;
+			&:focus-visible {
+				box-shadow:
+					0 0 0 1px var(--accent),
+					0 0 0 4px rgb(from var(--accent) r g b/18%);
+			}
+		}
+	}
+	.mdl-cancel {
+		color: var(--t2);
+		background: none;
+		&:hover {
+			color: var(--t1);
+			background: rgb(from var(--t1) r g b/6%);
+		}
+	}
+	.mdl-go {
+		min-width: 0;
+		color: #fff;
+		background: var(--accent-fill);
+		box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+		&:hover {
+			background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 12%);
+		}
+		&.bad {
+			background: var(--bad-fill);
+			box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+			&:hover {
+				background: color-mix(in oklab, var(--bad-fill), light-dark(black, white) 12%);
+				box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+			}
+		}
+	}
+}
+
 /* forms: label column beside controls (prefs metrics), help/error under the control */
 .fm-sec {
 	display: flex;

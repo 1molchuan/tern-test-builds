@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- The question before closing a busy block, tab, session or window is Tern's own dialog, so program names keep their Nerd Font icons
+
 ### Fixed
 
 #### iOS & Android

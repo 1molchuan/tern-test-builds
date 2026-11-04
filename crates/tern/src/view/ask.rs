@@ -1,9 +1,13 @@
 //! Requests that need a yes, confirmed in native message boxes.
 //!
+//! Closing what [`super::guard`] asks about is confirmed in a dialog Tern
+//! draws instead ([`close`]): it names programs by their labels, whose Nerd
+//! Font icons the system's message box font lacks.
+//!
 //! A clipboard write under [`Settings::clipboard_write`] Ask, an OSC 8
 //! hyperlink under [`Settings::hyperlinks`] Ask, a paste [`crate::paste`]
 //! holds back, quitting processes from a task-manager block
-//! ([`super::procs`]), closing or quitting what [`super::guard`] asks about,
+//! ([`super::procs`]), quitting what [`super::guard`] asks about,
 //! restarting a tab's programs under new resource limits ([`limit`]),
 //! releasing a cloud machine or stopping a send to cloud ([`super::cloud`]),
 //! a discovery's sign-ins and machine ([`discover_sign_ins`],
@@ -14,8 +18,11 @@
 //! [`Settings::clipboard_write`]: crate::settings::Settings::clipboard_write
 //! [`Settings::hyperlinks`]: crate::settings::Settings::hyperlinks
 
+use stencil_kit::{Dialog, DialogHandle};
 use stencil_system::{DialogResult, MessageBox, MessageKind};
 use stencil_term::ClipboardTarget;
+use stencil_tern_icons::Icon;
+use stencil_ui::ui;
 use stencil_webview::{WebDocument as _, WebProfile};
 
 use super::{Tern, guard};
@@ -37,6 +44,8 @@ const PREVIEW: usize = 300;
 pub struct Asks {
 	/// The panes with a copy question open.
 	copying: Vec<u64>,
+	/// The close question on screen ([`close`]).
+	closing: Option<DialogHandle>,
 }
 
 /// What a message box asks.
@@ -78,8 +87,6 @@ enum Ask {
 		/// Button 0 force quits (the box asked about forcing).
 		force:   bool,
 	},
-	/// Closing `target`: button 0 closes it.
-	Close(guard::Target),
 	/// Giving tab `tab` limits `limits`, which restarts its programs:
 	/// button 0 does.
 	Limit {
@@ -279,7 +286,8 @@ pub fn quit(app: &mut Tern, host: HostId, targets: Vec<(u32, String)>, force: bo
 }
 
 /// Asks whether to close `target`, whose `running` programs (labels) would
-/// end: Close or Cancel.
+/// end, in an alert over the panel: Close (⏎) or Cancel (Esc). A question
+/// still open gives way to this one.
 pub fn close(app: &mut Tern, target: guard::Target, running: &[String]) {
 	let what = match target {
 		guard::Target::Pane(_) => "block",
@@ -288,30 +296,47 @@ pub fn close(app: &mut Tern, target: guard::Target, running: &[String]) {
 		guard::Target::Window => "window",
 	};
 	let message = match running {
-		[] => format!("Close this {what}?"),
-		[one] => format!("Close this {what}? “{one}” is running."),
-		many => format!("Close this {what}? {} programs are running.", many.len()),
+		[] => None,
+		[one] => Some(format!("“{one}” is running.")),
+		many => Some(format!("{} programs are running.", many.len())),
 	};
 	// Closing the last window quits the app, which keeps its programs; any
 	// other window ends them ([`super::windows::close`]).
-	let detail = if target == guard::Target::Window && !super::windows::close_ends_sessions(app) {
+	let keeps = target == guard::Target::Window && !super::windows::close_ends_sessions(app);
+	let detail = if keeps {
 		"Its programs keep running in the background; reopening Tern brings them back."
 	} else if running.is_empty() {
 		"Its shells end."
 	} else {
 		"They end at once, without saving anything."
 	};
-	let question = MessageBox {
-		kind: MessageKind::Warning,
-		title: Some(format!("Close {what}?")),
-		message,
-		detail: Some(detail.to_owned()),
-		buttons: vec![String::from("Close"), String::from("Cancel")],
-		default: 0,
-		cancel: Some(1),
-		checkbox: None,
-	};
-	ask(app, question, Ask::Close(target));
+	if let Some(open) = app.asks.closing.take() {
+		open.close(&mut app.ui);
+	}
+	let ends = !keeps && !running.is_empty();
+	let panel = app.regions.panel;
+	let handle = Dialog::<Tern>::new(format!("Close {what}?"))
+		.alert()
+		.icon(if ends { Icon::Warn } else { Icon::Info })
+		.danger(ends)
+		.primary("Close", move |app: &mut Tern| {
+			if let Some(open) = app.asks.closing.take() {
+				open.close(&mut app.ui);
+			}
+			guard::perform(app, target);
+			app.render();
+		})
+		.on_close(|app: &mut Tern| app.asks.closing = None)
+		.body(move |ui, body| {
+			ui!(ui, body =>
+				<div class="tn-ask">
+					if let Some(message) = message { <p class="tn-ask-msg">{message}</p> }
+					<p class="fm-help">{detail}</p>
+				</div>
+			);
+		})
+		.open(&mut app.ui, panel);
+	app.asks.closing = Some(handle);
 }
 
 /// Asks whether to give tab `tab` resource limits `limits`, which restarts
@@ -592,7 +617,6 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 			};
 			super::procs::signal(app, host, targets, signal);
 		},
-		Ask::Close(target) if button == 0 => guard::perform(app, target),
 		Ask::Limit { tab, limits } if button == 0 => app.session.limit_tab(tab, limits),
 		Ask::QuitTern if button == 0 => app.quit = true,
 		Ask::ClearWebData(profile) if button == 0 => app.ui.clear_web_data(&profile),
@@ -658,6 +682,41 @@ mod tests {
 			Some(Running { line: String::from("sleep 300"), started: web_time::Instant::now() });
 		assert!(pane.runs_program());
 		app
+	}
+
+	/// Closing a busy block asks in a dialog Tern draws, never the system's
+	/// message box: a repeated request leaves one question on screen, Esc
+	/// keeps the block running, ⏎ (focus starts on Close) ends it.
+	#[test]
+	fn closing_a_busy_block_asks_in_a_dialog_tern_draws() {
+		let mut app = sleeping(ConfirmClose::RunningPrograms);
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		let pane = app.session.focus_id().expect("a pane");
+		let questions = |app: &Tern| app.ui.query_all(".mdl").expect("selector").len();
+		let press = |app: &mut Tern, key, primary| {
+			let mods = stencil_ui::Modifiers { primary, ..Default::default() };
+			let event = stencil_ui::InputEvent::KeyDown {
+				key,
+				mods,
+				repeat: false,
+				physical: Default::default(),
+			};
+			stencil_ui::Ui::handle_input(app, event);
+		};
+		for _ in 0..2 {
+			Command::ClosePane.run(&mut app);
+		}
+		assert_eq!((questions(&app), app.system.dialogs().count()), (1, 0));
+
+		press(&mut app, stencil_ui::Key::Escape, false);
+		assert_eq!(questions(&app), 0);
+		assert!(app.session.pane(pane).is_some_and(Pane::runs_program), "Esc keeps it");
+
+		Command::ClosePane.run(&mut app);
+		press(&mut app, stencil_ui::Key::Enter, false);
+		assert_eq!(questions(&app), 0);
+		assert!(app.session.pane(pane).is_none(), "Close ends it");
 	}
 
 	/// ⌘Q (Quit Tern) asks as closing the last window does: with a command

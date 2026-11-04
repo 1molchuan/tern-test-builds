@@ -26,6 +26,11 @@
 //! Keys: Esc cancels (closes and runs `on_close`), ⌘⏎ (or ⌃⏎) runs the
 //! primary action, Tab/⇧Tab cycle through the card's controls only. Focus
 //! moves into the dialog when it opens and back where it was when it closes.
+//!
+//! An alert ([`Dialog::alert`], `.mdl-alert`) is the short question with no
+//! fields: centered over the scope, its icon on a filled tile over the
+//! title, no ×, the primary action full width over a plain Cancel. Focus
+//! starts on the primary action, so ⏎ runs it.
 
 use std::rc::Rc;
 
@@ -95,6 +100,8 @@ pub struct Dialog<A: 'static> {
 	subtitle: Option<String>,
 	/// Icon tile before the title.
 	icon:     Option<AnyIcon>,
+	/// An alert ([`Dialog::alert`]).
+	alert:    bool,
 	/// Width.
 	size:     DialogSize,
 	/// Header tabs: `(value, label)` pairs, the current value, the callback.
@@ -120,6 +127,7 @@ impl<A: 'static> Dialog<A> {
 			title:    title.into(),
 			subtitle: None,
 			icon:     None,
+			alert:    false,
 			size:     DialogSize::Md,
 			tabs:     None,
 			primary:  None,
@@ -142,6 +150,17 @@ impl<A: 'static> Dialog<A> {
 	#[must_use]
 	pub fn icon(mut self, icon: impl IconSet) -> Self {
 		self.icon = Some(icon.any());
+		self
+	}
+
+	/// Makes it an alert: a question with no fields, centered over the
+	/// scope with its icon on a filled tile (red with [`Self::danger`]) over
+	/// the title and the primary action full width over Cancel, without ×
+	/// (Esc still cancels) or the primary action's keycap (focus starts on
+	/// it, so ⏎ runs it).
+	#[must_use]
+	pub const fn alert(mut self) -> Self {
+		self.alert = true;
 		self
 	}
 
@@ -381,8 +400,14 @@ impl<A: HasUi> Dialog<A> {
 		tracing::debug!(title = %self.title, "dialog opened");
 		let restore = ui.focused();
 		let layer = div(ui, scope, "mdl-layer");
+		ui.toggle_class(layer, "alert", self.alert);
 		let card = div(ui, layer, "mdl");
-		ui.add_class(card, self.size.class());
+		let shape = if self.alert {
+			"mdl-alert"
+		} else {
+			self.size.class()
+		};
+		ui.add_class(card, shape);
 		ui.toggle_class(card, "danger", self.danger);
 		ui.set_attr(card, "role", "dialog");
 		ui.set_attr(card, "aria-modal", "true");
@@ -417,13 +442,16 @@ impl<A: HasUi> Dialog<A> {
 			ui.add_class(seg.root, "mdl-tabs");
 			seg
 		});
-		let x = ui.create(Tag::Button);
-		ui.add_class(x, "icon-btn");
-		ui.add_class(x, "mdl-x");
-		ui.set_attr(x, "aria-label", "Close");
-		ui.set_attr(x, "title", "Close  Esc");
-		super::decorative_glyph(ui, |g| g.close, x);
-		ui.append(head, x);
+		let x = (!self.alert).then(|| {
+			let x = ui.create(Tag::Button);
+			ui.add_class(x, "icon-btn");
+			ui.add_class(x, "mdl-x");
+			ui.set_attr(x, "aria-label", "Close");
+			ui.set_attr(x, "title", "Close  Esc");
+			super::decorative_glyph(ui, |g| g.close, x);
+			ui.append(head, x);
+			x
+		});
 
 		let body = div(ui, card, "mdl-body");
 		let error = div(ui, card, "mdl-err");
@@ -486,19 +514,25 @@ impl<A: HasUi> Dialog<A> {
 				"btn sm mdl-go"
 			};
 			let b = button(ui, foot, &label, class);
-			ui.set_attr(b, "title", format!("{label}  ⌘⏎"));
-			let kbd = ui.create(Tag::Span);
-			ui.add_class(kbd, "kbd");
-			ui.set_attr(kbd, "aria-hidden", "true");
-			ui.append_text(kbd, "⌘⏎");
-			ui.append(b, kbd);
+			if self.alert {
+				ui.set_attr(b, "title", format!("{label}  ⏎"));
+			} else {
+				ui.set_attr(b, "title", format!("{label}  ⌘⏎"));
+				let kbd = ui.create(Tag::Span);
+				ui.add_class(kbd, "kbd");
+				ui.set_attr(kbd, "aria-hidden", "true");
+				ui.append_text(kbd, "⌘⏎");
+				ui.append(b, kbd);
+			}
 			let run = Rc::clone(&f);
 			ui.on(b, EventKind::Click, move |app: &mut A, _| run(app));
 			(b, f)
 		});
 		handle.primary = primary.as_ref().map(|(b, _)| *b);
-		let d = dismiss.clone();
-		ui.on(x, EventKind::Click, move |app: &mut A, _| d(app));
+		if let Some(x) = x {
+			let d = dismiss.clone();
+			ui.on(x, EventKind::Click, move |app: &mut A, _| d(app));
+		}
 
 		// The dimmed scope takes no input: a press there keeps focus in the
 		// card and nudges it.

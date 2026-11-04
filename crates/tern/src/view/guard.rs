@@ -7,7 +7,7 @@
 //! palette and the session menus) refuses to close it, its tabs or its
 //! blocks, with a toast. Otherwise
 //! [`Settings::confirm_close`](crate::settings::Settings::confirm_close)
-//! says whether a message box ([`super::ask::close`]) asks first: never,
+//! says whether a dialog ([`super::ask::close`]) asks first: never,
 //! when a program other than an idle shell would end, or always. Closing a
 //! window while others stay open ends its programs and it does not come
 //! back ([`super::windows::close`]), so a locked session refuses it too;

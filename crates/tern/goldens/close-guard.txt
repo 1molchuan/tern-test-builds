@@ -11,11 +11,11 @@ session lock
 key Meta+w
 wait 300
 shot close-guard-confirm
-dialog button 1
+click ".mdl-cancel"
 wait 300
 shot close-guard-cancel
 key Meta+w
 wait 300
-dialog button 0
+click ".mdl-go"
 wait 300
 shot close-guard-closed

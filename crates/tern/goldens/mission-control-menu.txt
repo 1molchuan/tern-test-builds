@@ -42,10 +42,10 @@ shot mission-control-moved
 confirm-close always
 click ".tp-mc .tp-tab[aria-label='API server'] .tp-blk" right
 click ".pop > .mi:last-child"
-dialog cancel
+click ".mdl-cancel"
 wait 200
 click ".tp-mc .tp-tab[aria-label='API server'] .tp-blk" right
 click ".pop > .mi:last-child"
-dialog button 0
+click ".mdl-go"
 wait 300
 shot mission-control-closed
