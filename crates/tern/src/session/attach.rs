@@ -1141,6 +1141,7 @@ impl Session {
 					let mut root = t.root.clone();
 					root.map_ids(native);
 					let mut pips = t.pips.clone();
+					pips.extend(self.saved_glimpse(t));
 					for pip in &mut pips {
 						pip.map_ids(native);
 					}
@@ -1151,7 +1152,7 @@ impl Session {
 						color: t.color,
 						limits: t.limits,
 						root,
-						focus: native(t.focus),
+						focus: native(self.saved_focus(t)),
 						zoomed: t.zoomed,
 						pips,
 						files: self
@@ -1167,7 +1168,7 @@ impl Session {
 			panes: self
 				.panes
 				.iter()
-				.filter(|p| on(p.id))
+				.filter(|p| on(p.id) && !self.forgets(p.id))
 				.map(|p| SavedPane {
 					id:             native(p.id),
 					cwd:            p.cwd.clone(),
@@ -1380,6 +1381,7 @@ impl Session {
 				focus: tag(t.focus),
 				zoomed: t.zoomed,
 				pips,
+				glimpse: None,
 			}
 		}));
 		self.drop_missing_leaves(host);

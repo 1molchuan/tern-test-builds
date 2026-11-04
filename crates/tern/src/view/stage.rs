@@ -1179,6 +1179,8 @@ fn mount_pane(app: &mut Tern, id: u64) {
 			<header ref=bar class="tn-head"
 				on:dblclick={move |app: &mut Tern, _| head_double_click(app, id)}
 				on:pointerdown={move |app: &mut Tern, ev| head_press(app, id, ev)}>
+				<span class="tn-gl-grip" aria-hidden="true"
+					title="Drag onto a block, a tab or New tab to keep it there"><i:grip/></span>
 				<span ref=glyph class="tn-glyph" aria-hidden="true"><i:terminal/></span>
 				<span ref=status class="tn-st"/>
 				<span ref=title class="tn-title"/>
@@ -1200,11 +1202,18 @@ fn mount_pane(app: &mut Tern, id: u64) {
 					data-tip-side="above"
 					on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
 					on:click={move |app: &mut Tern, _| { app.session.focus(id); Command::Zoom.run(app); }}><i:expand/></button>
+				<button class="icon-btn tn-hb tn-gl" title="Keep beside" aria-label="Keep beside"
+					on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
+					on:click={|app: &mut Tern, _| super::glimpse::keep(app, super::file::Where::Beside)}><i:split/></button>
+				<button class="icon-btn tn-hb tn-gl" title="Keep in a new tab" aria-label="Keep in a new tab"
+					on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
+					on:click={|app: &mut Tern, _| super::glimpse::keep(app, super::file::Where::Tab)}><i:tabs-h/></button>
 				<button class="icon-btn tn-hb" title={Command::ClosePane.title()} aria-label="Close block"
 					on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
 					on:click={move |app: &mut Tern, _| { super::guard::close(app, super::guard::Target::Pane(id)); }}><i:x/></button>
 			</header>
 			<div ref=body class="tn-body"/>
+			<footer class="tn-gl-foot">"Click outside or press Esc to close · drag the header to keep it"</footer>
 		</section>
 	);
 	// Its own retained fragment: output in one pane re-records that pane
@@ -1382,11 +1391,15 @@ fn mount_git(
 	BodyView::Git(Box::new(super::git::mount_block(ui, body, id, root)))
 }
 
-/// A double click on a pane header: pins a preview file block, else zooms
-/// the pane.
+/// A double click on a pane header: keeps the glimpse beside its owner,
+/// pins a preview file block, else zooms the pane.
 fn head_double_click(app: &mut Tern, id: u64) {
 	// A PiP's strip: its own double-click (focus, expand) runs on its card.
 	if app.session.is_pip(id) {
+		return;
+	}
+	if app.session.is_glimpse(id) {
+		super::glimpse::keep(app, super::file::Where::Beside);
 		return;
 	}
 	app.session.focus(id);
@@ -1652,6 +1665,7 @@ pub fn sync(app: &mut Tern) {
 	let multi = visible.len() > 1;
 	// A focused PiP veils the tree under it, split or not.
 	let pip_focused = tab.as_ref().is_some_and(|t| t.pip(t.focus).is_some());
+	let glimpse = tab.as_ref().and_then(|t| t.glimpse).map(|g| g.pane);
 	super::pip::plan(app);
 	// A tab of one pane: its pill names it, so the header drops the title.
 	let lone = tab.as_ref().is_some_and(|t| t.root.leaves().len() == 1);
@@ -1700,9 +1714,12 @@ pub fn sync(app: &mut Tern) {
 		let me = view.id;
 		let session_pip = session.is_pip(me);
 		let floating = session_pip || pip.shows(me);
+		let glimpsed = glimpse == Some(me);
 		let placed =
 			move |list: &[(u64, Rect)]| list.iter().find(|(id, _)| *id == me).map(|(_, r)| *r);
-		let rect = if floating {
+		let rect = if glimpsed {
+			Some(super::glimpse::RECT)
+		} else if floating {
 			pip.shows(me).then_some(Rect::FULL)
 		} else {
 			placed(&rects).or_else(|| placed(&held))
@@ -1733,6 +1750,7 @@ pub fn sync(app: &mut Tern) {
 		};
 		let on = focus == Some(view.id);
 		ui.toggle_class(view.root, "on", on);
+		ui.toggle_class(view.root, "glimpse", glimpsed);
 		if floating {
 			// Its box, classes and motion are the PiP view's.
 			ui.toggle_class(view.root, "dim", false);
@@ -1751,9 +1769,10 @@ pub fn sync(app: &mut Tern) {
 					.with(Property::Width, Length::Percent(w))
 					.with(Property::Height, Length::Percent(h)),
 			);
-			ui.toggle_class(view.root, "dim", (multi || pip_focused) && !on);
-			ui.toggle_class(view.root, "multi", multi);
-			ui.toggle_class(view.root, "lone", lone);
+			// The glimpse stands over the tab: undimmed, alone.
+			ui.toggle_class(view.root, "dim", (multi || pip_focused) && !on && !glimpsed);
+			ui.toggle_class(view.root, "multi", multi && !glimpsed);
+			ui.toggle_class(view.root, "lone", lone && !glimpsed);
 		}
 		let git = session.git_of(view.id).cloned();
 		let place = session.pane(view.id).map_or_default(|p| session.place(p));
@@ -1762,7 +1781,7 @@ pub fn sync(app: &mut Tern) {
 		let Some(pane) = session.pane_mut(view.id) else {
 			continue;
 		};
-		ui.toggle_class(view.root, "headed", !floating && headed);
+		ui.toggle_class(view.root, "headed", glimpsed || (!floating && headed));
 		// An exited program's transcript draws once more, its surfaces
 		// closed. The grid fits its element once the frame is laid out
 		// ([`fit`]).
@@ -1846,6 +1865,7 @@ pub fn sync(app: &mut Tern) {
 		start_motion(app, &paths, &exits, &ghosts, ms);
 	}
 	super::pip::sync(app, (!paths.is_empty()).then_some(ms));
+	super::glimpse::sync(app);
 	focus_grid(app);
 }
 

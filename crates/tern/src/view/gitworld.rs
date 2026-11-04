@@ -134,7 +134,9 @@ pub enum Git {
 	/// Settles once the repository was read and the selection's detail and
 	/// the open file loaded.
 	///
-	/// Loaded files are highlighted and their images shown.
+	/// Loaded files are highlighted and their images shown. With no git
+	/// block, once the focused pane's repository (the Files pane's Changes
+	/// tab) was read.
 	#[op("git wait")]
 	Wait,
 }
@@ -316,11 +318,15 @@ impl Git {
 		if let Some(dir) = dir {
 			return open(app, dir.map_err(CommandError::Failed)?);
 		}
+		if matches!(self, Self::Wait) {
+			app.render();
+			return Ok(Settle::Until { done: settled, then: SETTLED_MS });
+		}
 		let (id, origin) = need(app)?;
 		match self {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Open | Self::OpenMedia => {},
-			Self::OpenDir(_) => {},
+			Self::OpenDir(_) | Self::Wait => {},
 			Self::Select(target) => return select(app, id, &origin, target),
 			Self::Search(query) => {
 				git::with_repo(app, id, |repo, _| {
@@ -447,10 +453,6 @@ impl Git {
 					)));
 				}
 				return Ok(Settle::After(SETTLED_MS));
-			},
-			Self::Wait => {
-				app.render();
-				return Ok(Settle::Until { done: settled, then: SETTLED_MS });
 			},
 		}
 		app.render();
@@ -766,7 +768,8 @@ fn menu(app: &mut Tern, id: u64, origin: &Origin, kind: MenuKind) -> Result<(), 
 /// screen), or failed to open it.
 fn settled(app: &Tern) -> bool {
 	let Some(id) = block(app) else {
-		return true;
+		return git::focused_root(app)
+			.is_none_or(|root| app.session.repos.get(&root).is_some_and(|r| r.ready));
 	};
 	if git::view(app, id).and_then(GitView::failed).is_some() {
 		return true;

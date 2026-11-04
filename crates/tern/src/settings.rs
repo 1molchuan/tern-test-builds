@@ -1550,7 +1550,8 @@ pub struct FileTreeSettings {
 	pub compact:        bool,
 	/// The tree reveals the active editor block's file.
 	pub reveal:         bool,
-	/// A single click previews a file even without an editor block.
+	/// A single click glimpses a file (`session::glimpse`); off, it only
+	/// selects it, and a double click or Space glimpses it.
 	pub preview_click:  bool,
 }
 
@@ -1564,7 +1565,7 @@ impl Default for FileTreeSettings {
 			search_ignored: false,
 			compact:        true,
 			reveal:         true,
-			preview_click:  false,
+			preview_click:  true,
 		}
 	}
 }

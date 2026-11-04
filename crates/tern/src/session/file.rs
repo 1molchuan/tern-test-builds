@@ -222,6 +222,11 @@ pub enum Where {
 	/// running) until the new block closes, when it goes back into that
 	/// slot ([`Session::open_over`]).
 	Over(u64),
+	/// Shown over the active tab for a look, in no split
+	/// ([`Session::open_glimpse`]): it replaces the tab's glimpse (a clean
+	/// file glimpse shows the file instead) and focus stays with the
+	/// caller. Without a tab, a tab of its own.
+	Glimpse,
 }
 
 /// What to open, where, and where to put the caret.
@@ -287,6 +292,11 @@ pub struct FileBlock {
 	pub restored:   bool,
 	/// Where the view stood.
 	pub view:       ViewState,
+	/// [`Self::view`] is a place to go back to: the block was restored
+	/// (a restart, another window's structure), reopened (a note's Undo) or
+	/// recorded where its view stood. Without one, a new look at the file
+	/// starts at its first git change ([`Start`]).
+	pub saved_view: bool,
 	/// A caret target the view applies once (line and column, 0-based).
 	pub goto:       Option<(u32, u32)>,
 	/// A 3D scene's viewpoint, by name, the view binds once (an `Anchor`
@@ -302,6 +312,21 @@ pub struct FileBlock {
 	pub epoch:      u64,
 	/// A note's title ([`note_title`]; `None`: no words yet).
 	pub title:      Option<String>,
+}
+
+/// Where a file block's view starts once its text is in
+/// ([`FileBlock::start`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start {
+	/// On a caret target (an opened `FILE:LINE:COL`, a link): line and
+	/// column, 0-based.
+	Goto(u32, u32),
+	/// Where it stood ([`FileBlock::view`]).
+	Saved,
+	/// On the file's first change against git once the diff lands (scrolled
+	/// to it, the caret on its first line), unless the view moved first; at
+	/// the top for a file without changes or outside a repository.
+	FirstChange,
 }
 
 /// A file block as the published structure keeps it.
@@ -362,6 +387,7 @@ impl FileBlock {
 			preview: false,
 			restored: false,
 			view: ViewState::default(),
+			saved_view: false,
 			goto: None,
 			viewpoint: None,
 			back: Vec::new(),
@@ -457,7 +483,18 @@ impl FileBlock {
 			dy:      saved.dy,
 			zoom:    saved.zoom,
 		};
+		self.saved_view = true;
 		self.preview = saved.preview;
+	}
+
+	/// Where its view starts once the text is in: a caret target wins, then
+	/// a saved place, else the file's first git change.
+	pub const fn start(&self) -> Start {
+		match self.goto {
+			Some((line, col)) => Start::Goto(line, col),
+			None if self.saved_view => Start::Saved,
+			None => Start::FirstChange,
+		}
 	}
 
 	/// Whether the block's kind can be shown in `mode`.
@@ -483,6 +520,7 @@ impl FileBlock {
 		self.dirty = false;
 		self.restored = false;
 		self.view = ViewState::default();
+		self.saved_view = false;
 		self.goto = None;
 		self.viewpoint = None;
 		self.epoch += 1;
@@ -726,7 +764,42 @@ impl Session {
 		let goto = open
 			.line
 			.map(|l| (l.saturating_sub(1), open.col.unwrap_or(1).saturating_sub(1)));
+		let glimpse = self.glimpse().map(|g| g.pane);
+		// Opening the file the glimpse shows somewhere lasting keeps the
+		// glimpse there instead of opening it twice.
+		if let Some(id) = glimpse.filter(|&id| self.shows(id, file))
+			&& !matches!(open.how, Where::Glimpse | Where::Preview)
+			&& self.keep_glimpse(open.how).is_some()
+		{
+			if let Some(block) = self.pane_mut(id).and_then(Pane::file_mut)
+				&& goto.is_some()
+			{
+				block.goto = goto;
+			}
+			return Some(Opened { id, fresh: false });
+		}
 		let opened = match open.how {
+			Where::Glimpse => {
+				let clean = glimpse.filter(|&id| {
+					hosts::host_of(id) == file.host
+						&& self
+							.pane(id)
+							.and_then(Pane::file)
+							.is_some_and(FileBlock::replaceable)
+				});
+				if let Some(id) = glimpse.filter(|&id| self.shows(id, file)) {
+					Opened { id, fresh: false }
+				} else if let Some(id) = clean {
+					self.retarget(id, file.clone(), rendered);
+					self.touch();
+					Opened { id, fresh: true }
+				} else {
+					let id = self.add_file_block(file.clone(), rendered, false);
+					let focus = self.focus_id();
+					self.put(focus, id, Where::Glimpse);
+					Opened { id, fresh: true }
+				}
+			},
 			Where::Default | Where::Preview => {
 				let preview = open.how == Where::Preview;
 				if let Some(id) = self
@@ -972,11 +1045,12 @@ impl Session {
 	/// Remembers where file block `id`'s view stands; a change is
 	/// published with the structure (the caller debounces).
 	pub fn set_file_view(&mut self, id: u64, view: ViewState) {
-		if let Some(block) = self.pane_mut(id).and_then(Pane::file_mut)
-			&& block.view != view
-		{
-			block.view = view;
-			self.touch();
+		if let Some(block) = self.pane_mut(id).and_then(Pane::file_mut) {
+			block.saved_view = true;
+			if block.view != view {
+				block.view = view;
+				self.touch();
+			}
 		}
 	}
 
@@ -1207,10 +1281,10 @@ impl Session {
 	}
 
 	/// Puts new block `id` on the `dir` side of pane `target` (the leaf a
-	/// `PiP` floats over), half and half, and focuses it; beside the focused
-	/// pane when `target` is gone.
+	/// `PiP` or the glimpse floats over), half and half, and focuses it;
+	/// beside the focused pane when `target` is gone.
 	pub(super) fn split_file(&mut self, target: u64, id: u64, dir: Dir) {
-		let target = self.pip(target).map_or(target, |p| p.owner);
+		let target = self.leaf_under(target);
 		let split = self.id_on(hosts::host_of(target));
 		let placed = self
 			.tab_of(target)
@@ -1241,6 +1315,11 @@ impl Session {
 				}
 			},
 			Where::Split(target, dir) => self.split_file(target, id, dir),
+			Where::Glimpse => {
+				if self.open_glimpse(id).is_none() {
+					self.open_beside(None, id);
+				}
+			},
 			Where::Default | Where::Preview | Where::Beside | Where::Replace(_) => {
 				self.open_beside(focus, id);
 			},
@@ -1603,5 +1682,39 @@ mod tests {
 		assert_eq!(restored.view, block.view);
 		assert!(restored.preview);
 		assert_eq!(restored.kind, Kind::Markdown);
+	}
+
+	#[test]
+	fn a_view_starts_at_a_line_then_its_saved_place_then_the_first_change() {
+		let mut s = session();
+		// A new look at a file: its first change (the top without one).
+		let id = open(&mut s, "/tmp/start-a.rs", Where::Default).id;
+		let start = |s: &Session, id| s.pane(id).and_then(Pane::file).map(FileBlock::start);
+		assert_eq!(start(&s, id), Some(Start::FirstChange));
+		// An explicit line wins over everything.
+		let line = Open {
+			line: Some(12),
+			col: Some(3),
+			..Open::new(FileRef::local("/tmp/start-b.rs"), Where::Beside)
+		};
+		let lined = s.open_file(&line).expect("attached").id;
+		assert_ne!(lined, id);
+		assert_eq!(start(&s, lined), Some(Start::Goto(11, 2)));
+		// Once its view stood somewhere, that is where it goes back to; a
+		// line target still wins.
+		s.set_file_view(id, ViewState { line: 40, ..ViewState::default() });
+		assert_eq!(start(&s, id), Some(Start::Saved));
+		let block = s.pane(id).and_then(Pane::file).expect("block").clone();
+		let mut restored = FileBlock::restore(hosts::LOCAL, &block.saved());
+		assert_eq!(restored.start(), Start::Saved);
+		restored.goto = Some((7, 0));
+		assert_eq!(restored.start(), Start::Goto(7, 0));
+		// The same block shown another file (the glimpse following the tree)
+		// is a new look.
+		let glimpse = open(&mut s, "/tmp/start-c.rs", Where::Glimpse).id;
+		s.set_file_view(glimpse, ViewState { line: 9, ..ViewState::default() });
+		let next = open(&mut s, "/tmp/start-d.rs", Where::Glimpse);
+		assert_eq!((next.id, next.fresh), (glimpse, true));
+		assert_eq!(start(&s, glimpse), Some(Start::FirstChange));
 	}
 }

@@ -169,6 +169,11 @@ impl Session {
 			},
 			Where::Split(..) => self.open_beside(focus, id),
 			Where::Over(target) => self.open_over(target, id),
+			Where::Glimpse => {
+				if self.open_glimpse(id).is_none() {
+					self.open_beside(None, id);
+				}
+			},
 			Where::Default | Where::Preview | Where::Beside | Where::Replace(_) => {
 				self.open_beside(focus, id);
 			},

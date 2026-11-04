@@ -218,9 +218,10 @@ Every window handler receives a `cx` that is valid only for that call (see
 | `cx.layout` | Splits, tabs, focus and workspaces ([Layout and Workspaces](layout.md#arranging-panes)). |
 
 `how` is one of `default`, `beside`, `below`, `split`, `tab`, `replace`,
-`over` or `preview`; anything else raises `unknown how`. `over` puts the new
-block in the focused pane's slot and that pane back when the block closes
-([how values](../reference/api-window.md#window-cx)). See [Routing Opens
+`over`, `preview` or `glimpse`; anything else raises `unknown how`. `over`
+puts the new block in the focused pane's slot and that pane back when the
+block closes; `glimpse` shows it over the whole tab until the next click
+outside it ([how values](../reference/api-window.md#window-cx)). See [Routing Opens
 and Links](routing.md#open-requests).
 
 ## Worked examples

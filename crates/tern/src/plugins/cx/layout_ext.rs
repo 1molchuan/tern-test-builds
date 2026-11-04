@@ -75,10 +75,12 @@ impl Placement {
 		}
 		match how {
 			Where::Over(_) if self.side.is_none() => Ok(Where::Over(target)),
-			Where::Tab | Where::Below | Where::Pip | Where::Over(_) => Err(mlua::Error::runtime(
-				"target and dir open a split beside a pane: use them with how beside (or target alone \
-				 with over)",
-			)),
+			Where::Tab | Where::Below | Where::Pip | Where::Over(_) | Where::Glimpse => {
+				Err(mlua::Error::runtime(
+					"target and dir open a split beside a pane: use them with how beside (or target \
+					 alone with over)",
+				))
+			},
 			Where::Default | Where::Preview | Where::Beside | Where::Replace(_) | Where::Split(..) => {
 				Ok(Where::Split(target, self.side.unwrap_or(Dir::Right)))
 			},
@@ -93,7 +95,7 @@ impl Placement {
 		let Some(ratio) = self.ratio else {
 			return;
 		};
-		if matches!(how, Where::Tab | Where::Pip | Where::Over(_)) {
+		if matches!(how, Where::Tab | Where::Pip | Where::Over(_) | Where::Glimpse) {
 			return;
 		}
 		let floor = crate::view::stage::floor(app);

@@ -464,12 +464,12 @@ pub fn set_hover(app: &mut Tern, hover: Option<Hover>) {
 	let (overlay, label) = (app.pane_drag.overlay, app.pane_drag.label);
 	let stage = app.ui.box_size(app.stage.root());
 	let stage = [stage.w, stage.h];
-	let size = app
-		.pane_drag
-		.dragging
-		.and_then(Dragged::pane)
+	let moved = app.pane_drag.dragging.and_then(Dragged::pane);
+	let size = moved
 		.and_then(|p| app.session.pane(p))
 		.map_or(crate::session::pip::TERMINAL_SIZE, crate::session::pip::default_size);
+	// The glimpse takes a pane's place until it closes: no swap.
+	let glimpse = moved.is_some_and(|p| app.session.is_glimpse(p));
 	let area = hover.and_then(|h| {
 		let tab = app.session.tab()?;
 		let (panes, _) = tab.root.layout(Rect::FULL);
@@ -485,6 +485,7 @@ pub fn set_hover(app: &mut Tern, hover: Option<Hover>) {
 	ui.toggle_class(overlay, "swap", place == Place::Swap);
 	ui.toggle_class(overlay, "float", matches!(place, Place::Float(_)));
 	ui.set_text(label, match place {
+		Place::Swap if glimpse => "Open here",
 		Place::Swap => "Swap",
 		Place::Edge(Dir::Left) => "Left",
 		Place::Edge(Dir::Right) => "Right",
@@ -594,9 +595,11 @@ fn zone(r: Rect, place: Place, stage: [f32; 2], size: (f32, f32)) -> Rect {
 	}
 }
 
-/// Clears the drag: overlay, lifted pane or card, highlighted tabs.
+/// Clears the drag: overlay, lifted pane or card, a dragged glimpse's lean,
+/// highlighted tabs.
 pub fn clear(app: &mut Tern) {
 	set_hover(app, None);
+	super::glimpse::release_pull(app);
 	if let Some(pane) = app.pane_drag.dragging.take().and_then(Dragged::pane) {
 		if let Some(view) = app.stage.pane_root(pane) {
 			app.ui.remove_class(view, "lifted");

@@ -14,7 +14,7 @@ use stencil_files::{
 use stencil_kit::TYPE_AHEAD_MS;
 use stencil_ui::{Event, EventKind, Key, Modifiers, NodeId, PointerButton};
 
-use super::{Tern, activate, file::Where, focus_rows, has_focus, scroll_to};
+use super::{FileRef, Tern, activate, file::Where, focus_rows, has_focus, scroll_to};
 use crate::filetree::{self, DEEP_LIMIT, set_row_open};
 
 /// Attaches the pane's handlers.
@@ -26,12 +26,13 @@ pub fn attach(app: &mut Tern) {
 	app.ui.on(body, EventKind::DblClick, double_click);
 	app.ui.on(body, EventKind::Click, click);
 	app.ui.on(body, EventKind::PointerMove, hover);
+	super::flyout::attach(app);
 	app.ui
 		.on(body, EventKind::ForceClick, |app: &mut Tern, ev: &mut Event| {
 			if let Some(i) = row_at(app, ev) {
 				ev.prevent();
 				select_only(app, i);
-				activate(app, i, Where::Preview, false);
+				activate(app, i, Where::Glimpse, false);
 			}
 		});
 	let sticky = app.tree.sticky;
@@ -234,8 +235,8 @@ fn segment_click(app: &mut Tern, i: usize, k: u16) {
 }
 
 /// A click on a row (not its chevron or a compact segment, which the
-/// press handled): a folder toggles (⌥ recursively); a file previews in
-/// the tab's editor block (or always, with preview on click).
+/// press handled): a folder toggles (⌥ recursively); a file glimpses
+/// (with Click opens files on).
 fn click(app: &mut Tern, ev: &mut Event) {
 	if ev.button != PointerButton::Primary
 		|| ev.clicks > 1
@@ -251,18 +252,13 @@ fn click(app: &mut Tern, ev: &mut Event) {
 	let Some(i) = row_at(app, ev) else { return };
 	match super::row_path(app, i) {
 		Some((_, _, true)) => toggle_row(app, i, ev.mods.alt),
-		Some((_, _, false)) => {
-			let preview = app.session.settings.file_tree.preview_click
-				|| app.session.tab().is_some_and(|t| {
-					t.visible()
-						.iter()
-						.any(|&id| app.session.pane(id).and_then(|p| p.file()).is_some())
-				});
-			if preview {
-				activate(app, i, Where::Preview, false);
-				focus_rows(app);
-			}
+		Some((host, path, false)) if app.session.settings.file_tree.preview_click => {
+			// Its hover card, when one shows, grows into the glimpse.
+			super::flyout::promote(app, &FileRef { host, path });
+			activate(app, i, Where::Glimpse, false);
+			focus_rows(app);
 		},
+		Some((_, _, false)) => super::flyout::dismiss(app),
 		None => {},
 	}
 }
@@ -304,12 +300,19 @@ fn hover(app: &mut Tern, ev: &mut Event) {
 		},
 		(None, _) => app.tree.hover = None,
 	}
-	// Tooltip: the full relative path, set on hover only.
+	// Tooltip: the full relative path, set on hover only; a file's hover
+	// card names it instead.
 	if let Some(node) = row_node(app, i) {
 		if let Some(old) = app.tree.titled.replace(node).filter(|&old| old != node) {
 			app.ui.remove_attr(old, "title");
 		}
-		set_title(app, node, i);
+		let card =
+			!super::flyout::blocked(app) && matches!(super::row_path(app, i), Some((.., false)));
+		if card {
+			app.ui.remove_attr(node, "title");
+		} else {
+			set_title(app, node, i);
+		}
 	}
 }
 
@@ -560,6 +563,9 @@ fn tree_key(app: &mut Tern, key: &Key, m: Modifiers, now: f64) -> bool {
 			}
 		}
 		after_move(app, to);
+		if !extend {
+			super::follow_glimpse(app, to);
+		}
 	};
 	match key {
 		Key::Down if !cmd && !alt => {
@@ -700,7 +706,7 @@ fn tree_key(app: &mut Tern, key: &Key, m: Modifiers, now: f64) -> bool {
 		Key::Char(c) if cmd => cmd_char(app, *c, shift, alt, ctrl),
 		Key::Space | Key::Char(' ') if app.tree.ta_buf.buffer().is_empty() => {
 			if let Some(c) = cur {
-				super::ops::quick_look(app, c);
+				super::ops::toggle_glimpse(app, c);
 			}
 			true
 		},
@@ -788,9 +794,13 @@ fn cmd_char(app: &mut Tern, c: char, shift: bool, alt: bool, ctrl: bool) -> bool
 	}
 }
 
-/// Esc: one layer at a time — multi-selection to the cursor, then focus
-/// back to the focused block.
+/// Esc: one layer at a time — a pane's drag, the glimpse, the cut,
+/// multi-selection to the cursor, the filter, then focus back to the
+/// focused block.
 fn escape(app: &mut Tern) -> bool {
+	if crate::view::panedrag::cancel(app) || crate::view::glimpse::escape(app) {
+		return true;
+	}
 	if app.session.files.cut.take().is_some() {
 		app.session.files.generation += 1;
 		super::sync(app);

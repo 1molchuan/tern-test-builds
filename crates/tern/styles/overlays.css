@@ -905,6 +905,89 @@ body > .tooltip {
 	display: flex;
 	background: var(--tv-bg);
 }
+/* a Files pane row's hover card (quicklook.rs open_row, files/flyout.rs): right of the pane, its top at
+   the row's, a notch pointing at the row (its top set inline at the row's middle); it holds no focus */
+.pop.tn-ql.row {
+	overflow: visible;
+	border-radius: 12px;
+	transform-origin: 0 0;
+	animation: tnQlSide 0.16s var(--out);
+	&.up {
+		transform-origin: 0 100%;
+	}
+	&.warm {
+		animation: none;
+	}
+	.tn-ql-head {
+		height: 34px;
+		gap: 8px;
+		padding: 0 8px 0 10px;
+	}
+	.tn-ql-path {
+		font-size: 12px;
+	}
+	.tn-ql-body {
+		overflow: hidden;
+		border-radius: 0 0 12px 12px;
+	}
+}
+.tn-ql-notch {
+	position: absolute;
+	left: -7px;
+	width: 7px;
+	height: 16px;
+	margin-top: -8px;
+	overflow: hidden;
+	pointer-events: none;
+	&::before {
+		content: '';
+		position: absolute;
+		left: 1.35px;
+		top: 2.35px;
+		width: 11.3px;
+		height: 11.3px;
+		transform: rotate(45deg);
+		background: var(--pop-bg);
+		backdrop-filter: blur(24px) saturate(180%);
+		box-shadow: 0 0 0 1px var(--l2);
+	}
+}
+.tn-ql-stat {
+	flex: none;
+	display: inline-flex;
+	gap: 6px;
+	font: 500 11px var(--mono);
+	font-variant-numeric: tabular-nums;
+	.a {
+		color: var(--ok);
+	}
+	.d {
+		color: var(--bad);
+	}
+}
+.tn-ql-chip {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	height: 18px;
+	padding: 0 6px;
+	border-radius: var(--r-chip);
+	background: var(--l1);
+	font-size: 11px;
+	font-weight: 500;
+	color: var(--t3);
+}
+@keyframes tnQlSide {
+	from {
+		opacity: 0;
+		transform: scale(0.98) translateX(-6px);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.pop.tn-ql.row {
+		animation: none;
+	}
+}
 .tn-ql .ed-bar,
 .tn-ql .kit-web-bar {
 	display: none;

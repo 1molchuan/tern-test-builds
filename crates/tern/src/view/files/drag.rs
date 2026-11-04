@@ -226,6 +226,7 @@ fn pointermove(app: &mut Tern, ev: &mut Event) {
 		(DragData { text: Some(text), ..DragData::default() }, DragOps::COPY.with(DropOp::Move))
 	};
 	app.tree.drag.session = Some(DragSession { host, paths });
+	super::flyout::dismiss(app);
 	app.ui.start_drag(data, None, allowed);
 }
 

@@ -1,0 +1,10 @@
+# A click on a changed file in the Files pane's Changes tab, with no git block open, glimpses the
+# working-tree file, its gutter marking the change.
+ready
+files fixture git
+ready
+click ".ft-t[aria-label=Changes]"
+git wait
+click ".ki-row.ki-file .ki-name"
+wait 500
+shot glimpse-changes

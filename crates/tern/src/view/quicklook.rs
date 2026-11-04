@@ -20,6 +20,16 @@
 //! holds keyboard focus while open (Tab cycles its Open button and text); a
 //! click in its text selects for copying. Its view and page are hosted
 //! under [`BLOCK`].
+//!
+//! The same card flies out of a file row of the Files pane while the
+//! pointer rests on it ([`open_row`], timed by `files::flyout`): right of
+//! the pane, its top at the row's and a notch pointing at it, clamped
+//! inside the stage. It holds no focus and has no Open button (a click on
+//! the row glimpses the file); its header names the file, its `+adds
+//! −dels` against git once known and a Peek chip. Its text comes from the
+//! document the window holds open for it ([`file::hold_peek`]), with its
+//! stored git versions, so the card marks the changes and, like a block
+//! opened afresh, centers the first one ([`file::FirstChange`]).
 
 use stencil_code::{DocMut, Document, FileMeta, Kind, OpenTarget};
 use stencil_editor::{EditorMut, Failure, FileView, Load, Status, human_size as human};
@@ -49,6 +59,17 @@ const HEIGHT: f32 = 420.0;
 const GAP: f32 = 6.0;
 /// Least gap between the card and the viewport's edges (px).
 const EDGE: f32 = 8.0;
+/// A row's card's size (CSS px, at the default font), before the stage
+/// clamps it.
+const ROW_WIDTH: f32 = 440.0;
+/// See [`ROW_WIDTH`].
+const ROW_HEIGHT: f32 = 300.0;
+/// The narrowest a row's card gets before it does not open (CSS px).
+const ROW_MIN_WIDTH: f32 = 240.0;
+/// Gap between the Files pane and a row's card, the notch inside it (px).
+const ROW_GAP: f32 = 10.0;
+/// Least distance between the notch and the card's top or bottom (px).
+const NOTCH_INSET: f32 = 16.0;
 
 /// The open peek, if any.
 #[derive(Default)]
@@ -76,8 +97,10 @@ struct Pop {
 	root:   NodeId,
 	/// The note under the body (a cut text), hidden when empty.
 	note:   NodeId,
-	/// The block peeked from.
-	owner:  u64,
+	/// The block peeked from (`None`: a Files pane row's card).
+	owner:  Option<u64>,
+	/// A Files pane row's card's own state.
+	row:    Option<Row>,
 	/// What it shows.
 	target: Target,
 	/// The file's view.
@@ -94,6 +117,20 @@ struct Pop {
 	goto:   Option<(u32, u32)>,
 }
 
+/// What a Files pane row's card ([`open_row`]) waits for and shows.
+struct Row {
+	/// `.tn-ql-stat`, the file's `+adds −dels`.
+	stat:   NodeId,
+	/// The counts it shows.
+	counts: Option<(usize, usize)>,
+	/// The held document's text is shown (else it is still loading).
+	text:   bool,
+	/// Its stored git versions were given to the view.
+	git:    bool,
+	/// The view waits to center the first change.
+	first:  file::FirstChange,
+}
+
 /// Whether a peek shows.
 pub const fn is_open(app: &Tern) -> bool {
 	app.quicklook.pop.is_some()
@@ -101,7 +138,17 @@ pub const fn is_open(app: &Tern) -> bool {
 
 /// The block the open peek peeks from.
 pub fn owner(app: &Tern) -> Option<u64> {
-	app.quicklook.pop.as_ref().map(|p| p.owner)
+	app.quicklook.pop.as_ref().and_then(|p| p.owner)
+}
+
+/// The Files pane row's card ([`open_row`]) and the file it shows, while
+/// one shows.
+pub fn row_card(app: &Tern) -> Option<(NodeId, &FileRef)> {
+	let pop = app.quicklook.pop.as_ref().filter(|p| p.row.is_some())?;
+	match &pop.target {
+		Target::File(file, ..) => Some((pop.root, file)),
+		Target::Url(_) => None,
+	}
 }
 
 /// The peek's file view and text, for [`stencil_editor::EditorHost`].
@@ -207,12 +254,12 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 	Component::<Tern>::mount(icon, ui, r.icon);
 	stencil_kit::focus::contain(ui, r.root);
 	place(app, r.root, at, matches!(target, Target::Url(_)));
-	let owner_id = owner;
 	app.quicklook.pop = Some(Pop {
 		n,
 		root: r.root,
 		note: r.note,
-		owner: owner_id,
+		owner: Some(owner),
+		row: None,
 		target: target.clone(),
 		view: None,
 		doc: None,
@@ -238,20 +285,7 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 			}
 		},
 		Target::File(file, ..) => {
-			let rendered = app.session.settings.files.markdown_rendered;
-			let waker = stencil_editor::EditorHost::waker(app);
-			let view = FileView::mount(
-				&mut app.ui,
-				r.body,
-				BLOCK,
-				kind,
-				kind.default_mode(rendered),
-				rendered,
-				waker,
-			);
-			if let Some(pop) = app.quicklook.pop.as_mut() {
-				pop.view = Some(view);
-			}
+			mount_view(app, r.body, kind);
 			status(app, Load::Opening, None);
 			load(app, n, file);
 		},
@@ -265,6 +299,196 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 	app.ui.focus(root);
 	app.render();
 	true
+}
+
+/// Mounts the peek's file view, for a file of `kind`, into `body`.
+fn mount_view(app: &mut Tern, body: NodeId, kind: Kind) {
+	let rendered = app.session.settings.files.markdown_rendered;
+	let waker = stencil_editor::EditorHost::waker(app);
+	let view =
+		FileView::mount(&mut app.ui, body, BLOCK, kind, kind.default_mode(rendered), rendered, waker);
+	if let Some(pop) = app.quicklook.pop.as_mut() {
+		pop.view = Some(view);
+	}
+}
+
+/// Shows `file` in a card flown out of a Files pane row.
+///
+/// `row` is the viewport box, and `side` is the pane to its left (replacing
+/// any peek; see the module docs). `warm` takes over from another row's card
+/// without an entrance. False when the stage has no room for it.
+pub fn open_row(app: &mut Tern, file: &FileRef, row: Rect, side: Rect, warm: bool) -> bool {
+	let stage = app.ui.rect(app.stage.root());
+	let zoom = super::zoom::factor(app);
+	let left = side.x + side.w + ROW_GAP;
+	let w = (ROW_WIDTH * zoom).min(stage.x + stage.w - EDGE - left);
+	let h = (ROW_HEIGHT * zoom).min(stage.h - 2.0 * EDGE);
+	if w < ROW_MIN_WIDTH * zoom || h < ROW_MIN_WIDTH * zoom * 0.5 {
+		return false;
+	}
+	close(app);
+	app.quicklook.seq += 1;
+	let n = app.quicklook.seq;
+	// The path as the pane names it (from its root), whole in the tooltip.
+	let full = file.path.to_string_lossy().into_owned();
+	let path = app
+		.session
+		.files
+		.root()
+		.filter(|r| r.key.host == file.host)
+		.and_then(|r| file.path.strip_prefix(&r.key.path).ok())
+		.map_or_else(|| full.clone(), |rel| rel.to_string_lossy().into_owned());
+	let (dir, name) = path
+		.rsplit_once('/')
+		.map_or_else(|| (String::new(), path.clone()), |(d, n)| (format!("{d}/"), n.to_owned()));
+	let kind = Kind::guess(&file.path);
+	let label = format!("Peek: {name}");
+	let body = app.ui.body();
+	let ui = &mut app.ui;
+	let r = ui!(ui, body =>
+		<div class="pop tn-ql row" class:warm={warm} role="tooltip" aria-label={label}>
+			<span ref=notch class="tn-ql-notch" aria-hidden="true"/>
+			<div class="tn-ql-head" title={full}>
+				<span ref=icon class="tn-ql-ico" aria-hidden="true"/>
+				<span class="tn-ql-path"><span class="tn-ql-dir">{dir}</span><span class="tn-ql-name">{name}</span></span>
+				<span ref=stat class="tn-ql-stat"/>
+				<span class="tn-ql-chip">"Peek"</span>
+			</div>
+			<div ref=body class="tn-ql-body"/>
+			<div ref=note class="tn-ql-note"/>
+		</div>
+	);
+	Component::<Tern>::mount(kind.icon(), ui, r.icon);
+	// Its top at the row's, shifted up to stay inside the stage; the notch
+	// at the row's middle.
+	let top = row.y.min(stage.y + stage.h - EDGE - h).max(stage.y + EDGE);
+	let notch = (row.y + row.h * 0.5 - top).clamp(NOTCH_INSET * zoom, h - NOTCH_INSET * zoom);
+	app.ui.toggle_class(r.root, "up", top < row.y);
+	app.ui.set_style(
+		r.root,
+		InlineStyle::new()
+			.with(P::Left, left)
+			.with(P::Top, top)
+			.with(P::Width, w)
+			.with(P::Height, h),
+	);
+	app.ui.style(r.notch).set(P::Top, notch);
+	app.quicklook.pop = Some(Pop {
+		n,
+		root: r.root,
+		note: r.note,
+		owner: None,
+		row: Some(Row {
+			stat:   r.stat,
+			counts: None,
+			text:   false,
+			git:    false,
+			first:  file::FirstChange::arm(),
+		}),
+		target: Target::File(file.clone(), None, None),
+		view: None,
+		doc: None,
+		web: None,
+		kind,
+		loaded: false,
+		goto: None,
+	});
+	mount_view(app, r.body, kind);
+	status(app, Load::Opening, None);
+	// Text comes from the document the window holds for it, with its git
+	// versions; anything else as the force-click peek reads it.
+	let text = matches!(kind, Kind::Code | Kind::Markdown | Kind::Vector);
+	if !(text && file::hold_peek(app, Some(file))) {
+		load(app, n, file);
+	}
+	app.render();
+	true
+}
+
+/// Brings a row's card up to its held document ([`file::peeked`]): the
+/// text once it loaded, then its stored git versions; a document the hub
+/// holds no text for is read as the force-click peek reads it.
+fn follow_held(app: &mut Tern) {
+	let Some(pop) = app.quicklook.pop.as_ref() else {
+		return;
+	};
+	let (Some(row), Target::File(target, ..)) = (&pop.row, &pop.target) else {
+		return;
+	};
+	if row.text && row.git {
+		return;
+	}
+	let (n, target, shown) = (pop.n, target.clone(), row.text);
+	match file::peeked(app) {
+		None | Some(file::Peeked::Loading) => {},
+		Some(file::Peeked::Other) if !shown => {
+			file::hold_peek(app, None);
+			if let Some(row) = app.quicklook.pop.as_mut().and_then(|p| p.row.as_mut()) {
+				(row.text, row.git) = (true, true);
+			}
+			load(app, n, &target);
+		},
+		Some(file::Peeked::Other) => {},
+		Some(file::Peeked::Text(text, meta, git)) => {
+			if !shown {
+				let size = meta.size;
+				show_text(app, text, meta, size, false);
+			}
+			let Tern { ui, quicklook, .. } = app;
+			let Some(pop) = quicklook.pop.as_mut() else {
+				return;
+			};
+			let Some(row) = pop.row.as_mut() else {
+				return;
+			};
+			row.text = true;
+			if let (file::PeekGit::Ready(bases), false) = (git, row.git) {
+				row.git = true;
+				if let Some(view) = pop.view.as_mut() {
+					view.set_git_bases(ui, pop.doc.as_ref(), *bases);
+				}
+			}
+		},
+	}
+}
+
+/// A row's card's view centers the first change once its diff landed, and
+/// the header counts the lines added and removed.
+fn follow_changes(app: &mut Tern) -> bool {
+	let Tern { ui, quicklook, .. } = app;
+	let Some(pop) = quicklook.pop.as_mut() else {
+		return false;
+	};
+	let (Some(row), Some(view), Some(doc)) = (pop.row.as_mut(), pop.view.as_mut(), pop.doc.as_ref())
+	else {
+		return false;
+	};
+	if !row.git {
+		return false;
+	}
+	let moved = row.first.advance(ui, view, doc, true);
+	if !view.git_settled(doc) {
+		return moved;
+	}
+	let hunks = view.git_hunks();
+	let counts = (!hunks.is_empty()).then(|| {
+		hunks
+			.iter()
+			.fold((0, 0), |(a, d), h| (a + h.new.len(), d + h.old.len()))
+	});
+	if counts != row.counts {
+		row.counts = counts;
+		ui.clear_children(row.stat);
+		if let Some((adds, dels)) = counts {
+			if adds > 0 {
+				ui!(ui, row.stat => <span class="a">{format!("+{adds}")}</span>);
+			}
+			if dels > 0 {
+				ui!(ui, row.stat => <span class="d">{format!("−{dels}")}</span>);
+			}
+		}
+	}
+	moved
 }
 
 /// Puts the card under the text at `at` (above it when there is no room
@@ -481,6 +705,7 @@ fn status(app: &mut Tern, load: Load, note: Option<String>) {
 /// frames); whether frames are needed.
 pub fn tick(app: &mut Tern, window: bool) -> bool {
 	let _span = tracing::trace_span!("quicklook_tick").entered();
+	follow_held(app);
 	let now = app.ui.now;
 	let Tern { ui, quicklook, .. } = app;
 	let Some(pop) = quicklook.pop.as_mut() else {
@@ -499,7 +724,8 @@ pub fn tick(app: &mut Tern, window: bool) -> bool {
 	} else {
 		ticked
 	};
-	frames || pop.goto.is_some()
+	let waiting = pop.goto.is_some();
+	follow_changes(app) || frames || waiting
 }
 
 /// Fits the peek's view to the frame's layout
@@ -538,15 +764,17 @@ fn go(app: &mut Tern, beside: bool) {
 	close(app);
 	match target {
 		Target::File(file, line, col) => {
-			let how = if beside {
-				Where::Beside
-			} else {
-				Where::Replace(owner)
+			let how = match owner {
+				_ if beside => Where::Beside,
+				Some(owner) => Where::Replace(owner),
+				None => Where::Default,
 			};
 			file::open_from(app, Open { file, line, col, how }, crate::plugins::Origin::Link);
 		},
 		Target::Url(url) if beside => {
-			app.session.focus(owner);
+			if let Some(owner) = owner {
+				app.session.focus(owner);
+			}
 			super::browser::open(app, &url);
 		},
 		Target::Url(url) => {
@@ -594,6 +822,9 @@ pub fn close(app: &mut Tern) -> bool {
 	}
 	if app.ui.contains(pop.root) {
 		app.ui.remove(pop.root);
+	}
+	if pop.row.is_some() {
+		file::hold_peek(app, None);
 	}
 	app.render();
 	true

@@ -3087,11 +3087,16 @@ fn relayout(app: &mut Tern) {
 ///
 /// A pane pops out over the block taking its place, in the corner nearest it. A
 /// `PiP` docks where it came from when that split is still there, else beside
-/// its owner. A tab of one block has nothing to float over: a toast says so.
+/// its owner. The glimpse floats over its owner. A tab of one block has
+/// nothing to float over: a toast says so.
 pub fn toggle(app: &mut Tern) {
 	let Some(id) = app.session.focus_id() else {
 		return;
 	};
+	if app.session.is_glimpse(id) {
+		super::glimpse::keep(app, super::file::Where::Pip);
+		return;
+	}
 	if app.session.is_pip(id) {
 		dock_focused(app, None);
 		return;

@@ -270,6 +270,7 @@ impl Session {
 				focus: pane,
 				zoomed: false,
 				pips: Vec::new(),
+				glimpse: None,
 			});
 		}
 		self.focus(pane);

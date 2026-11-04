@@ -1,0 +1,166 @@
+/* The glimpse (view/glimpse.rs): a block centered over the stage for a look,
+   on the modals' dim (.tn-gl-scrim), above the panes and PiPs (z 27 at most)
+   and under the drop overlay (.tn-drop, z 30). Its header is the handle that
+   drags it to stay somewhere; while it is dragged, the card and the dim step
+   aside so the panes under them take the drop. */
+
+.tn-gl-scrim {
+	position: absolute;
+	inset: 0;
+	z-index: 28;
+	display: none;
+	background: var(--modal-dim);
+	backdrop-filter: var(--modal-dim-filter);
+	&.on {
+		display: block;
+		animation: tnGlDim 0.18s var(--ease) both;
+	}
+	html.tn-dragging & {
+		opacity: 0;
+		pointer-events: none;
+	}
+}
+
+.tn-stage .tn-pane.glimpse {
+	z-index: 29;
+	border-radius: var(--pip-r);
+	background: var(--tv-bg);
+	box-shadow:
+		0 0 0 1px var(--l2),
+		0 24px 70px -16px rgba(0, 0, 0, 0.42);
+	animation: tnGlIn 0.22s var(--out) both;
+	[data-theme='dark'] & {
+		box-shadow:
+			0 0 0 1px var(--l2),
+			0 0 0 1px rgba(0, 0, 0, 0.6),
+			0 24px 70px -16px rgba(0, 0, 0, 0.7);
+	}
+	html.glass & {
+		background: linear-gradient(var(--tv-bg), var(--tv-bg)), var(--pop-bg);
+	}
+	/* the rim, as a PiP's (pip.css) */
+	&::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		z-index: 11;
+		border-radius: inherit;
+		pointer-events: none;
+		box-shadow:
+			inset 0 0 0 1px var(--l2),
+			inset 0 1px 0 var(--glass-hi);
+	}
+	/* dragged by its header: see-through and a little smaller, so the blocks
+	   under it and the drop overlay (above it) show where it lands, leaning
+	   after the pointer (view/glimpse.rs writes the translate; the transition
+	   smooths each step into a pull, and eases it back once let go) */
+	transition: transform 0.32s var(--out);
+	&.lifted {
+		/* over the drop overlay (.tn-drop, z 30): the zone glows through the glass */
+		z-index: 31;
+		scale: 0.97;
+		pointer-events: none;
+		/* frosted glass: the blocks under it blur through, its own text fades back */
+		background: rgb(from var(--tv-bg) r g b/42%);
+		backdrop-filter: blur(18px) saturate(1.4);
+		transition:
+			background 0.15s var(--ease),
+			scale 0.18s var(--out),
+			transform 0.14s var(--out);
+		.tn-body {
+			opacity: 0.35;
+			background: transparent;
+			transition: opacity 0.15s var(--ease);
+		}
+		@media (prefers-reduced-transparency: reduce) {
+			background: var(--tv-bg);
+			backdrop-filter: none;
+		}
+	}
+	/* the header is the handle: a grip at its start, a tint under the pointer */
+	.tn-head {
+		cursor: grab;
+		transition: background 0.15s var(--ease);
+		&:hover {
+			background: var(--l1);
+		}
+		&:active {
+			cursor: grabbing;
+		}
+	}
+	.tn-gl-grip {
+		display: inline-flex;
+		margin-left: -4px;
+		color: var(--t3);
+		.tn-head:hover & {
+			color: var(--t1);
+		}
+		.ico {
+			width: 13px;
+			height: 13px;
+		}
+	}
+	.tn-hb {
+		opacity: 1;
+	}
+	.tn-veil,
+	.tn-grip,
+	.tn-split,
+	.tn-zoomb {
+		display: none;
+	}
+	.tn-gl {
+		display: inline-flex;
+	}
+	.tn-gl-foot {
+		display: flex;
+	}
+	html.lay-tiles & {
+		padding: 0;
+	}
+}
+html.lay-tiles .tn-stage .tn-pane.glimpse .tn-body,
+html.dense-islands .tn-stage .tn-pane.glimpse .tn-body {
+	border-radius: 0;
+	box-shadow: none;
+	background: transparent;
+}
+html.dense-islands .tn-stage .tn-pane.glimpse::before {
+	display: none;
+}
+
+.tn-head .tn-gl,
+.tn-head .tn-gl-grip {
+	display: none;
+}
+
+.tn-gl-foot {
+	display: none;
+	flex: none;
+	height: 26px;
+	align-items: center;
+	justify-content: center;
+	font-size: 11.5px;
+	color: var(--t3);
+	box-shadow: inset 0 1px 0 var(--l1);
+	zoom: var(--tn-zoom, 1);
+}
+
+@keyframes tnGlIn {
+	from {
+		opacity: 0;
+		scale: 0.97;
+	}
+}
+@keyframes tnGlDim {
+	from {
+		opacity: 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.tn-stage .tn-pane.glimpse,
+	.tn-gl-scrim.on {
+		animation: none;
+	}
+}

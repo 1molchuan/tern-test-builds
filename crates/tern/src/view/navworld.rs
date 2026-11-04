@@ -74,6 +74,10 @@ pub enum Nav {
 	/// A corner floats the pane there.
 	#[op("drag-pane {n} {m} {zone}")]
 	DragPaneOver(usize, usize, Place),
+	/// Picks up the glimpse by its header and hovers it over pane `m`'s
+	/// drop zone.
+	#[op("drag-glimpse {m} {zone}")]
+	DragGlimpse(usize, Place),
 	/// Moves the focused pane as ⇧⌥⌘ and an arrow do.
 	#[op("move-pane {dir}")]
 	MovePane(Dir),
@@ -126,25 +130,26 @@ fn space_named(s: &crate::session::Session, name: &str) -> Result<u64, CommandEr
 		.ok_or_else(|| CommandError::Failed(format!("no session named “{name}”")))
 }
 
-/// Picks up pane `n` of the active tab (reading order, from 1) and hovers it
-/// over pane `m`'s `place` when given.
+/// Pane `n` of the active tab's tree (reading order, from 1).
+fn leaf(app: &Tern, n: usize) -> Result<u64, CommandError> {
+	app.session
+		.tab()
+		.and_then(|t| t.root.leaves().get(n.wrapping_sub(1)).copied())
+		.ok_or_else(|| CommandError::Failed(String::from("no such pane")))
+}
+
+/// Picks up pane `pane` and hovers it over pane `m`'s `place` when given.
 fn drag_pane(
 	app: &mut Tern,
-	n: usize,
+	pane: u64,
 	over: Option<(usize, Place)>,
 ) -> Result<Settle<Tern>, CommandError> {
-	let leaves = app.session.tab().map_or_default(|t| t.root.leaves());
-	let pick = |n: usize| {
-		leaves
-			.get(n.wrapping_sub(1))
-			.copied()
-			.ok_or_else(|| CommandError::Failed(String::from("no such pane")))
-	};
-	let pane = pick(n)?;
+	let target = over
+		.map(|(m, place)| leaf(app, m).map(|t| (t, place)))
+		.transpose()?;
 	app.render();
 	panedrag::begin(app, panedrag::Dragged::Pane(pane));
-	if let Some((m, place)) = over {
-		let target = pick(m)?;
+	if let Some((target, place)) = target {
 		panedrag::set_hover(app, Some(panedrag::Hover { pane: target, place }));
 	}
 	Ok(Settle::After(SETTLED_MS))
@@ -223,8 +228,18 @@ impl Nav {
 				pane.running = Some(Running { line: line.clone(), started: Instant::now() });
 				s.settings_changed();
 			},
-			Self::DragPane(n) => return drag_pane(app, *n, None),
-			Self::DragPaneOver(n, m, place) => return drag_pane(app, *n, Some((*m, *place))),
+			Self::DragPane(n) => return drag_pane(app, leaf(app, *n)?, None),
+			Self::DragPaneOver(n, m, place) => {
+				return drag_pane(app, leaf(app, *n)?, Some((*m, *place)));
+			},
+			Self::DragGlimpse(m, place) => {
+				let pane = app
+					.session
+					.glimpse()
+					.ok_or_else(|| fail("no glimpse"))?
+					.pane;
+				return drag_pane(app, pane, Some((*m, *place)));
+			},
 			Self::MovePane(d) => {
 				app.session.move_focused(*d);
 			},

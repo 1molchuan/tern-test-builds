@@ -223,8 +223,9 @@ pub fn general(app: &mut Tern) {
 	switch(
 		app,
 		sec,
-		"Preview on click",
-		"A click on a file previews it even when no editor block is open (else ⏎ or Space).",
+		"Open on click",
+		"A click on a file shows it over your blocks until you click elsewhere (else double-click \
+		 or Space).",
 		|s| s.file_tree.preview_click,
 		|s, v| s.file_tree.preview_click = v,
 	);

@@ -35,7 +35,7 @@ term means in the plugin SDK and links to where it is covered in depth.
 | Hook | The name a call into Lua runs under (`pods.view`, `command <id>`, `focus`, `timer`). It appears in failure toasts and is the unit a budget trip disables | [Runtime, Budgets, and JIT](../concepts/runtime.md#a-tripped-budget) |
 | Host | A machine whose panes Tern runs: this machine, or a remote host a window attaches to. Each host runs its own installed plugins' host halves for its own panes | [Architecture](../concepts/architecture.md#where-each-half-runs) |
 | Host half | The part of a plugin in `host.luau`: block types, lenses, host events, the spawn filter, `tern.pane`. It runs in a worker on the host that runs the panes | [Host API](api-host.md) |
-| How | Where a file or block opens: `default`, `beside` (or `split`), `below`, `tab`, `replace`, `over` or `preview` | [Window API](api-window.md#route-decisions) |
+| How | Where a file or block opens: `default`, `beside` (or `split`), `below`, `tab`, `replace`, `over`, `preview` or `glimpse` | [Window API](api-window.md#route-decisions) |
 | Kind | A block type's full name, `<plugin>.<block>` (`k8s.pods`). Route decisions, `cx:new_block` and `launch.block` take it | [Packages and Manifests](../concepts/packages.md#ids-and-names) |
 | Launch | A table describing what a new pane runs: `cwd`, `command`, or `block` with `args` | [Window API](api-window.md#launch) |
 | Lens | A plugin's native view of a command's output. The manifest's globs claim the command; the host half's `open`, `line`, `finish` and `view` turn the captured lines into a view shown in a lens block | [Command Lenses](../guides/lenses.md), [Host API](api-host.md#ternlensdefine) |

@@ -764,6 +764,7 @@ const fn empty_tab(id: u64, space: u64) -> Tab {
 		focus: 0,
 		zoomed: false,
 		pips: Vec::new(),
+		glimpse: None,
 	}
 }
 
@@ -1069,15 +1070,16 @@ mod tests {
 			park:   Park::default(),
 		});
 		s.tabs.push(Tab {
-			id:     hosts::tagged(1, 51),
-			space:  remote,
-			root:   Node::Leaf(pane),
-			focus:  pane,
-			name:   None,
-			color:  None,
-			limits: Limits::NONE,
-			zoomed: false,
-			pips:   Vec::new(),
+			id:      hosts::tagged(1, 51),
+			space:   remote,
+			root:    Node::Leaf(pane),
+			focus:   pane,
+			name:    None,
+			color:   None,
+			limits:  Limits::NONE,
+			zoomed:  false,
+			pips:    Vec::new(),
+			glimpse: None,
 		});
 		let before = s.snapshot();
 		let why = s

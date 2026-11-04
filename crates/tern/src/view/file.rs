@@ -118,6 +118,68 @@ pub struct Files {
 	/// A pasted clipboard image, while the focused rendered Markdown view
 	/// takes the paste ([`paste_markdown_image`]).
 	pasted:      Option<stencil_window::Image>,
+	/// The document the Files pane's hover card holds open ([`hold_peek`]).
+	peeked:      Option<u64>,
+}
+
+/// The stored git versions of a peeked document.
+pub(super) enum PeekGit {
+	Pending,
+	Ready(Box<Option<stencil_code::git::Bases>>),
+}
+
+/// The document [`hold_peek`] holds, as far as it loaded.
+pub(super) enum Peeked {
+	/// Still arriving.
+	Loading,
+	/// Its text, metadata and stored git versions once the hub reads them.
+	Text(Rope, FileMeta, PeekGit),
+	/// It is no text the hub holds (a binary, too large, gone): read it
+	/// by its bytes instead.
+	Other,
+}
+
+/// Holds `file`'s document open for the Files pane's hover card (`None`:
+/// lets it go), so its text and stored git versions load as a block's do,
+/// and a block opening it next finds it loaded: one let go closes at the
+/// next sync unless a block bound it (a click glimpsing the card's file).
+/// False when `file`'s host has no hub linked.
+pub(super) fn hold_peek(app: &mut Tern, file: Option<&FileRef>) -> bool {
+	let files = &mut app.files;
+	let held = match file.filter(|f| files.is_linked(f.host)) {
+		Some(file) => Some(if let Some(d) = files.doc_of(file) {
+			d.id
+		} else {
+			let id = files.client.open(file, false);
+			files
+				.docs
+				.push(Doc::new(id, file.clone(), Kind::guess(&file.path)));
+			id
+		}),
+		None => None,
+	};
+	files.peeked = held;
+	held.is_some()
+}
+
+/// The document [`hold_peek`] holds, as far as it loaded; `None` without
+/// one.
+pub(super) fn peeked(app: &Tern) -> Option<Peeked> {
+	let id = app.files.peeked?;
+	let doc = app.files.docs.iter().find(|d| d.id == id)?;
+	if doc.error.is_some() || matches!(doc.load, Load::Failed(_)) {
+		return Some(Peeked::Other);
+	}
+	let text = doc.text.as_ref().filter(|_| doc.load == Load::Ready);
+	Some(text.map_or(Peeked::Loading, |text| {
+		let text = text.borrow();
+		let git = if doc.git_known {
+			PeekGit::Ready(Box::new(doc.git.clone()))
+		} else {
+			PeekGit::Pending
+		};
+		Peeked::Text(text.text.clone(), text.meta.clone(), git)
+	}))
 }
 
 /// Pastes clipboard `image` into the focused rendered Markdown view.
@@ -398,9 +460,71 @@ struct Shown {
 	/// The view was put back where the block stood
 	/// ([`crate::session::FileBlock::view`]) once its text arrived.
 	placed: bool,
+	/// The view waits to show the file's first git change
+	/// ([`crate::session::file::Start::FirstChange`]).
+	first:  FirstChange,
 	/// The document kind the block last took ([`follow_kinds`]; `None`:
 	/// none yet).
 	kind:   Option<Kind>,
+}
+
+/// A view waiting to show its file's first change against git
+/// ([`crate::session::file::Start::FirstChange`]): the stored versions
+/// arrive and the diff runs off the UI thread, so it moves there once they
+/// land, and only if the view has not moved since it started waiting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum FirstChange {
+	/// Not waiting.
+	#[default]
+	Off,
+	/// Waiting; where the view stood (primary selection, scroll anchor)
+	/// when it first had a place (`None`: not yet).
+	Armed(Option<(stencil_textbuf::Selection, usize)>),
+}
+
+impl FirstChange {
+	/// Starts waiting.
+	pub(super) const fn arm() -> Self {
+		Self::Armed(None)
+	}
+
+	/// Advances on `view` showing `doc` (`git_known`: the file's stored
+	/// versions arrived, or none exist): once the view's diff for this text
+	/// landed, moves the caret to the first change and centers it (no
+	/// change: stays at the top) and stops; a view the user moved
+	/// meanwhile stops where it is. Whether it moved the view.
+	pub(super) fn advance(
+		&mut self,
+		ui: &mut Ui<Tern>,
+		view: &mut FileView,
+		doc: &Document,
+		git_known: bool,
+	) -> bool {
+		let Self::Armed(start) = *self else {
+			return false;
+		};
+		let Some(at) = view.position(ui, doc) else {
+			return false;
+		};
+		let now = (at.selection, at.top);
+		match start {
+			None => *self = Self::Armed(Some(now)),
+			Some(was) if was != now => {
+				*self = Self::Off;
+				return false;
+			},
+			Some(_) => {},
+		}
+		if !git_known || !view.git_settled(doc) {
+			return false;
+		}
+		*self = Self::Off;
+		let Some(line) = view.first_change(doc) else {
+			return false;
+		};
+		view.goto(ui, doc, line, 0);
+		true
+	}
 }
 
 /// A question a dialog asks about a block.
@@ -659,6 +783,7 @@ const fn how_name(how: Where) -> &'static str {
 		Where::Tab => "tab",
 		Where::Replace(_) => "replace",
 		Where::Over(_) => "over",
+		Where::Glimpse => "glimpse",
 	}
 }
 
@@ -935,16 +1060,23 @@ pub fn sync(app: &mut Tern) {
 			(None, None, None) => {},
 		}
 		// Once the text is in: back where the block stood (a reopen, a
-		// restart, a note's Undo), unless a caret target says otherwise.
+		// restart, a note's Undo), on a caret target, or a new look waits
+		// for the file's first change.
 		if !shown.placed
 			&& doc.load == Load::Ready
 			&& let Some(text) = &doc.text
 		{
-			if block.goto.is_none() && block.view != crate::session::file::ViewState::default() {
-				let text = text.borrow();
-				view.restore(ui, Some(&text), position_of(&text.text, &block.view));
-			}
-			placed.push(shown.id);
+			use crate::session::file::Start;
+			let first = match block.start() {
+				Start::Saved if block.view != crate::session::file::ViewState::default() => {
+					let text = text.borrow();
+					view.restore(ui, Some(&text), position_of(&text.text, &block.view));
+					FirstChange::Off
+				},
+				Start::Saved | Start::Goto(..) => FirstChange::Off,
+				Start::FirstChange => FirstChange::arm(),
+			};
+			placed.push((shown.id, first));
 		}
 		if doc.load == Load::Ready && doc.text.is_none() {
 			match block.mode {
@@ -973,7 +1105,10 @@ pub fn sync(app: &mut Tern) {
 		}
 	}
 	for shown in &mut files.blocks {
-		shown.placed |= placed.contains(&shown.id);
+		if let Some(&(_, first)) = placed.iter().find(|(id, _)| *id == shown.id) {
+			shown.placed = true;
+			shown.first = first;
+		}
 	}
 	// Viewpoint targets went to their model views, which bind them once
 	// their scene parsed.
@@ -1074,10 +1209,39 @@ pub fn tick(app: &mut Tern, visible: &[u64], window: bool) -> bool {
 	each_view(app, visible, |ui, view, doc| {
 		frames |= view.tick(ui, doc, now, window);
 	});
+	if first_changes(app, visible) {
+		// The status line names the caret's new line.
+		app.render();
+		frames = true;
+	}
 	frames |= super::quicklook::tick(app, window);
 	frames |= super::lightbox::tick(app);
 	stencil_code::work::drive(&mut app.ui);
 	frames
+}
+
+/// Moves the visible views waiting for their file's first change there
+/// once its diff landed ([`FirstChange`]); whether any moved.
+fn first_changes(app: &mut Tern, visible: &[u64]) -> bool {
+	let Tern { ui, stage, files, .. } = app;
+	let Files { blocks, docs, .. } = files;
+	let mut moved = false;
+	for shown in blocks
+		.iter_mut()
+		.filter(|s| s.first != FirstChange::Off && visible.contains(&s.id))
+	{
+		let Some(doc) = docs
+			.iter()
+			.find(|d| d.id == shown.doc && d.load == Load::Ready)
+		else {
+			continue;
+		};
+		let (Some(text), Some(view)) = (&doc.text, stage.file_mut(shown.id)) else {
+			continue;
+		};
+		moved |= shown.first.advance(ui, view, &text.borrow(), doc.git_known);
+	}
+	moved
 }
 
 /// Fits the visible file blocks' views and the peek's to the frame's
@@ -2232,7 +2396,7 @@ fn bind_blocks(app: &mut Tern) {
 				view.set_git_bases(ui, text.as_deref(), d.git.clone());
 			}
 		}
-		let shown = Shown { id, epoch, doc, placed: false, kind: None };
+		let shown = Shown { id, epoch, doc, placed: false, first: FirstChange::Off, kind: None };
 		match files.blocks.iter_mut().find(|s| s.id == id) {
 			Some(s) => *s = shown,
 			None => files.blocks.push(shown),
@@ -2331,10 +2495,11 @@ impl Files {
 
 	/// Closes the documents no block shows and no handle binds.
 	fn close_unused(&mut self) {
-		let Self { client, blocks, handles, docs, .. } = self;
+		let Self { client, blocks, handles, docs, peeked, .. } = self;
 		docs.retain(|d| {
-			let used =
-				blocks.iter().any(|s| s.doc == d.id) || handles.iter().any(|b| b.doc == Some(d.id));
+			let used = blocks.iter().any(|s| s.doc == d.id)
+				|| handles.iter().any(|b| b.doc == Some(d.id))
+				|| *peeked == Some(d.id);
 			if !used {
 				client.close(d.id);
 			}
@@ -2526,7 +2691,7 @@ pub fn close_pane(app: &mut Tern, id: u64) -> bool {
 
 /// Whether file block `id` going loses text: it has unsaved changes no
 /// other block on the same file keeps.
-fn loses_text(app: &Tern, id: u64) -> bool {
+pub(super) fn loses_text(app: &Tern, id: u64) -> bool {
 	let dirty = app
 		.session
 		.pane(id)

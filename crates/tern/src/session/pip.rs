@@ -52,11 +52,14 @@ impl Tab {
 		}
 	}
 
-	/// The focused leaf: the focused pane, or a focused `PiP`'s owner. Zoom
-	/// fills it (a `PiP` focused over the zoomed pane keeps the zoom) and it
-	/// names the tab ([`Session::tab_title`]).
+	/// The focused leaf: the focused pane, or a focused `PiP`'s or glimpse's
+	/// owner. Zoom fills it (a `PiP` focused over the zoomed pane keeps the
+	/// zoom) and it names the tab ([`Session::tab_title`]).
 	pub fn focused_leaf(&self) -> u64 {
-		self.pip(self.focus).map_or(self.focus, |p| p.owner)
+		match self.glimpse {
+			Some(g) if g.pane == self.focus => g.owner,
+			_ => self.pip(self.focus).map_or(self.focus, |p| p.owner),
+		}
 	}
 
 	/// `PiP` `pane`.
@@ -69,9 +72,12 @@ impl Tab {
 		self.pips.iter_mut().find(|p| p.pane == pane)
 	}
 
-	/// Whether pane `pane` is one of its blocks (a leaf or a `PiP`).
+	/// Whether pane `pane` is one of its blocks (a leaf, a `PiP` or the
+	/// glimpse).
 	pub fn holds(&self, pane: u64) -> bool {
-		self.root.contains(pane) || self.pip(pane).is_some()
+		self.root.contains(pane)
+			|| self.pip(pane).is_some()
+			|| self.glimpse.is_some_and(|g| g.pane == pane)
 	}
 
 	/// Owner `owner`'s `PiPs` in cycling order: corner by corner in reading
@@ -424,6 +430,7 @@ impl Session {
 		{
 			let leaves = tab.root.leaves();
 			placed.extend(leaves.iter().copied());
+			placed.extend(tab.glimpse.map(|g| g.pane));
 			tab.pips.retain(|p| {
 				known.contains(&p.pane) && !leaves.contains(&p.pane) && placed.insert(p.pane)
 			});
@@ -484,8 +491,9 @@ impl Session {
 		});
 	}
 
-	/// Checks the `PiP` invariants: every owner a leaf, no `PiP` in a tree, each
-	/// pane in one tab or deck at most, focus on one of the tab's blocks.
+	/// Checks the `PiP` and glimpse invariants: every owner a leaf, no `PiP`
+	/// or glimpse in a tree, each pane in one tab or deck at most, focus on
+	/// one of the tab's blocks.
 	#[cfg(debug_assertions)]
 	pub(super) fn check_pips(&self) {
 		let mut seen = std::collections::HashSet::new();
@@ -495,10 +503,19 @@ impl Session {
 				debug_assert!(leaves.contains(&p.owner), "PiP {} owner {} is no leaf", p.pane, p.owner);
 				debug_assert!(!leaves.contains(&p.pane), "PiP {} is also a leaf", p.pane);
 			}
+			if let Some(g) = tab.glimpse {
+				debug_assert!(
+					leaves.contains(&g.owner),
+					"glimpse {} owner {} is no leaf",
+					g.pane,
+					g.owner
+				);
+			}
 			for id in leaves
 				.iter()
 				.copied()
 				.chain(tab.pips.iter().map(|p| p.pane))
+				.chain(tab.glimpse.map(|g| g.pane))
 			{
 				let fresh = seen.insert(id);
 				debug_assert!(fresh, "pane {id} is in two places");

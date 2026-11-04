@@ -714,6 +714,7 @@ fn dismiss_chrome(app: &mut Tern) -> bool {
 		|| git_escape(app)
 		|| prefs::escape(app)
 		|| close_find(app)
+		|| super::glimpse::escape(app)
 		|| super::tabbar::escape_chrome(app)
 }
 

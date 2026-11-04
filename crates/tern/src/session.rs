@@ -722,30 +722,33 @@ pub struct Space {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tab {
 	/// Stable id.
-	pub id:     u64,
+	pub id:      u64,
 	/// The [`Space`] it belongs to.
-	pub space:  u64,
+	pub space:   u64,
 	/// The name the user gave it.
-	pub name:   Option<String>,
+	pub name:    Option<String>,
 	/// The color the user labeled it with (the tab menu's swatches).
-	pub color:  Option<TabColor>,
+	pub color:   Option<TabColor>,
 	/// The resource ceilings its panes start under (the tab menu's
 	/// sliders): each runs in the tab's sandbox ([`crate::limits`]).
-	pub limits: Limits,
+	pub limits:  Limits,
 	/// The split tree.
-	pub root:   Node,
+	pub root:    Node,
 	/// The focused pane.
-	pub focus:  u64,
+	pub focus:   u64,
 	/// The focused pane (or a focused `PiP`'s owner) fills the tab.
-	pub zoomed: bool,
+	pub zoomed:  bool,
 	/// Blocks floating over the tree, each bound to a leaf
 	/// ([`crate::layout::Pip`], `session::pip`).
-	pub pips:   Vec<crate::layout::Pip>,
+	pub pips:    Vec<crate::layout::Pip>,
+	/// The block shown over the whole tab for a look, in no split
+	/// (`session::glimpse`).
+	pub glimpse: Option<Glimpse>,
 }
 
 impl Tab {
-	/// The blocks drawn: the tree's panes ([`Tab::laid`]) and the `PiPs` over
-	/// them that are not stashed.
+	/// The blocks drawn: the tree's panes ([`Tab::laid`]), the `PiPs` over
+	/// them that are not stashed and the glimpse.
 	pub fn visible(&self) -> Vec<u64> {
 		let laid = self.laid();
 		let pips: Vec<u64> = self
@@ -756,6 +759,7 @@ impl Tab {
 			.collect();
 		let mut out = laid;
 		out.extend(pips);
+		out.extend(self.glimpse.map(|g| g.pane));
 		out
 	}
 }
@@ -1102,6 +1106,9 @@ pub struct Session {
 	/// parked pane that goes back into its slot when it closes
 	/// ([`Self::open_over`]).
 	covers:                Vec<(u64, u64)>,
+	/// The glimpse a tab showed at the last [`Self::touch`], to end it
+	/// should its tab go without it ([`Self::settle_glimpse`]).
+	glimpsed:              Option<u64>,
 	/// Where a new block that would split the focused pane lands instead:
 	/// the New tab button's block strip runs a block's command with it set
 	/// (`view::addstrip::open_block`), for a tab of its own or a pane's side
@@ -1251,6 +1258,7 @@ impl Session {
 			window_reload: None,
 			named_media: Vec::new(),
 			covers: Vec::new(),
+			glimpsed: None,
 			landing: Landing::Beside,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			plugins: None,
@@ -1412,6 +1420,7 @@ impl Session {
 	/// Marks a change for the views and notes a newly shown tab (and the
 	/// space its host shows).
 	fn touch(&mut self) {
+		self.settle_glimpse();
 		#[cfg(debug_assertions)]
 		self.check_pips();
 		self.version += 1;
@@ -2162,6 +2171,7 @@ impl Session {
 			focus: pane,
 			zoomed: false,
 			pips: Vec::new(),
+			glimpse: None,
 		});
 		self.active = self.tabs.len() - 1;
 		self.touch();
@@ -2215,6 +2225,11 @@ impl Session {
 			return;
 		};
 		tracing::debug!(id, "pane closed");
+		if self.take_glimpse(at, id).is_some() {
+			self.end(&[id]);
+			self.touch();
+			return;
+		}
 		let tab = &mut self.tabs[at];
 		if let Some(owner) = tab.pip(id).map(|p| p.owner) {
 			tab.pips.retain(|p| p.pane != id);
@@ -2404,10 +2419,10 @@ impl Session {
 	fn open_split(&mut self, focus: Option<u64>, pane: u64, axis: Axis) {
 		let id = self.id();
 		let landing = self.landing;
-		// Beside a PiP means beside the leaf it floats over.
+		// Beside a PiP or the glimpse means beside the leaf under it.
 		let focus = focus
 			.filter(|_| landing != Landing::Tab)
-			.map(|f| self.pip(f).map_or(f, |p| p.owner));
+			.map(|f| self.leaf_under(f));
 		if let Some(focus) = focus {
 			if let Some(tab) = self.tab_mut() {
 				match landing {
@@ -2433,6 +2448,7 @@ impl Session {
 				focus: pane,
 				zoomed: false,
 				pips: Vec::new(),
+				glimpse: None,
 			});
 			self.active = self.tabs.len() - 1;
 		}
@@ -3249,6 +3265,9 @@ impl Session {
 		let Some(at) = self.tab_of(pane) else {
 			return Vec::new();
 		};
+		if self.take_glimpse(at, pane).is_some() {
+			return Vec::new();
+		}
 		let tab = &mut self.tabs[at];
 		if let Some(owner) = tab.pip(pane).map(|p| p.owner) {
 			tab.pips.retain(|p| p.pane != pane);
@@ -3285,10 +3304,14 @@ impl Session {
 	/// instead (see [`Self::float`]); a `PiP` moved beside a pane docks there.
 	/// False, nothing changed, for a drop onto itself or onto a `PiP`, unknown
 	/// panes or a pane on another host (its program cannot move machines).
-	/// A parked pane is dealt there ([`Self::deal_onto`]).
+	/// A parked pane is dealt there ([`Self::deal_onto`]); the glimpse lands
+	/// as a block opened there would ([`Self::land_glimpse`]).
 	pub fn move_pane(&mut self, pane: u64, target: u64, place: Place) -> bool {
 		if self.parked(pane) {
 			return self.deal_onto(pane, target, place);
+		}
+		if self.is_glimpse(pane) {
+			return self.land_glimpse(target, place);
 		}
 		let (Some(from), Some(to)) = (self.tab_of(pane), self.tab_of(target)) else {
 			return false;
@@ -3471,6 +3494,7 @@ impl Session {
 			focus: pane,
 			zoomed: false,
 			pips,
+			glimpse: None,
 		});
 		self.touch();
 		true
@@ -4464,6 +4488,7 @@ pub mod carly;
 mod control;
 pub mod file;
 pub mod git;
+pub mod glimpse;
 pub mod host_prefs;
 pub mod hosts;
 pub mod mark;
@@ -4487,6 +4512,7 @@ pub use board::BoardBlock;
 pub use canvas::CanvasBlock;
 pub use file::FileBlock;
 pub use git::GitBlock;
+pub use glimpse::Glimpse;
 pub use notebook::NotebookBlock;
 pub use park::Park;
 pub use plugin::{PluginBlock, PluginPane};
@@ -5099,15 +5125,16 @@ mod tests {
 			park:   Park::default(),
 		});
 		s.tabs.push(Tab {
-			id:     hosts::tagged(1, 51),
-			space:  remote,
-			name:   None,
-			color:  None,
-			limits: Limits::NONE,
-			root:   Node::Leaf(hosts::tagged(1, 52)),
-			focus:  hosts::tagged(1, 52),
-			zoomed: false,
-			pips:   Vec::new(),
+			id:      hosts::tagged(1, 51),
+			space:   remote,
+			name:    None,
+			color:   None,
+			limits:  Limits::NONE,
+			root:    Node::Leaf(hosts::tagged(1, 52)),
+			focus:   hosts::tagged(1, 52),
+			zoomed:  false,
+			pips:    Vec::new(),
+			glimpse: None,
 		});
 		let before = s.tabs.len();
 		s.toasts.clear();

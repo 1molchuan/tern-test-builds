@@ -535,16 +535,25 @@ fn build(dir: &Path, tree: Tree) -> io::Result<()> {
 					.ok_or_else(|| io::Error::other(String::from_utf8_lossy_owned(out.stderr)))
 			};
 			git(&["init", "-q", "-b", "main"])?;
-			for rel in [
-				"src/lib.rs",
-				"src/view/mod.rs",
-				"src/view/rows.rs",
-				"README.md",
-				"Cargo.toml",
-				"both.txt",
-			] {
+			for rel in ["src/lib.rs", "src/view/mod.rs", "README.md", "Cargo.toml", "both.txt"] {
 				write(rel, "one\n")?;
 			}
+			// Long enough that its one change (row 15's body, line 58) sits
+			// below the first screen: what opens on the first change shows.
+			let rows = |changed: bool| {
+				use std::fmt::Write as _;
+				(1..=24).fold(String::new(), |mut rows, i| {
+					let body = if changed && i == 15 {
+						format!("\tlet y = x * {i};\n\ty + 1")
+					} else {
+						format!("\tx + {i}")
+					};
+					write!(rows, "pub fn row_{i:02}(x: u32) -> u32 {{\n{body}\n}}\n\n")
+						.expect("writing to a String cannot fail");
+					rows
+				})
+			};
+			write("src/view/rows.rs", &rows(false))?;
 			write(".gitignore", "target/\n*.log\n")?;
 			git(&["add", "-A"])?;
 			git(&["commit", "-q", "-m", "one"])?;
@@ -556,7 +565,7 @@ fn build(dir: &Path, tree: Tree) -> io::Result<()> {
 			git(&["commit", "-q", "-am", "main"])?;
 			let _ = git(&["merge", "-q", "side"]);
 			write("src/lib.rs", "two\n")?;
-			write("src/view/rows.rs", "two\n")?;
+			write("src/view/rows.rs", &rows(true))?;
 			write("src/new.rs", "new\n")?;
 			git(&["add", "src/new.rs"])?;
 			write("notes/todo.md", "?\n")?;

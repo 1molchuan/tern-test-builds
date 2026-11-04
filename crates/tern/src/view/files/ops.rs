@@ -35,8 +35,6 @@ pub struct OpsState {
 	attached:          bool,
 	/// Paths copied from the tree (⌘C), pasted by ⌘V.
 	copied:            Option<(hosts::HostId, Vec<PathBuf>)>,
-	/// The preview block Space opened and the file it shows.
-	quick:             Option<(FileRef, u64)>,
 	/// A remote trash in flight: its host and items (a "no trash" failure
 	/// offers a permanent delete).
 	trashing:          Option<(hosts::HostId, Vec<PathBuf>)>,
@@ -814,9 +812,9 @@ pub fn reveal_in_finder(app: &mut Tern) {
 	}
 }
 
-/// Space: a file previews (focus stays) and Space again on it closes that
-/// preview (Quick Look); a folder toggles.
-pub fn quick_look(app: &mut Tern, row: usize) {
+/// Space: a file glimpses (focus stays) and Space again on it closes the
+/// glimpse (Quick Look); a folder toggles.
+pub fn toggle_glimpse(app: &mut Tern, row: usize) {
 	let Some((host, path, dir)) = super::row_path(app, row) else {
 		return;
 	};
@@ -825,21 +823,17 @@ pub fn quick_look(app: &mut Tern, row: usize) {
 		return;
 	}
 	let file = FileRef { host, path };
-	if let Some((shown, block)) = app.tree.ops.quick.take()
-		&& shown == file
-		&& app
-			.session
-			.pane(block)
-			.and_then(|p| p.file())
-			.is_some_and(|b| b.file == file)
-	{
-		file::close_pane(app, block);
-		app.render();
-		super::focus_rows(app);
-		return;
-	}
-	if let Some(block) = file::open(app, file::Open::new(file.clone(), file::Where::Preview)) {
-		app.tree.ops.quick = Some((file, block));
+	let shown = app
+		.session
+		.glimpse()
+		.and_then(|g| app.session.pane(g.pane))
+		.and_then(|p| p.file())
+		.is_some_and(|b| b.file == file);
+	if shown {
+		crate::view::glimpse::escape(app);
+	} else {
+		crate::view::glimpse::set_invoker(app, app.tree.root);
+		file::open(app, file::Open::new(file, file::Where::Glimpse));
 	}
 	super::focus_rows(app);
 }

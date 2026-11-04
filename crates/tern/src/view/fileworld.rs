@@ -205,6 +205,9 @@ pub enum How {
 	/// The tab's preview block.
 	#[op("preview")]
 	Preview,
+	/// The tab's glimpse, over its blocks.
+	#[op("glimpse")]
+	Glimpse,
 }
 
 impl How {
@@ -215,6 +218,7 @@ impl How {
 			Some(Self::Split) => Where::Beside,
 			Some(Self::Tab) => Where::Tab,
 			Some(Self::Preview) => Where::Preview,
+			Some(Self::Glimpse) => Where::Glimpse,
 		}
 	}
 }

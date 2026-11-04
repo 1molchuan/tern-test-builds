@@ -37,13 +37,15 @@
 //!
 //! Keys, pointer and type-ahead live in [`input`], the rows in [`rows`],
 //! the context menus in [`menu`], file operations and the inline
-//! rename field in [`ops`], drag and drop in [`drag`].
+//! rename field in [`ops`], drag and drop in [`drag`], the file rows'
+//! hover card in [`flyout`].
 //!
 //! A folder the tree can't show (deleted, no permission) shows no error:
 //! the pane slides away while the Files tab follows it and slides back once
 //! it follows one it can ([`shows`]).
 
 pub mod drag;
+pub mod flyout;
 pub mod input;
 pub mod menu;
 pub mod ops;
@@ -240,6 +242,8 @@ pub struct TreeView {
 	/// Operation UI state: the rename field, a phantom new entry
 	/// ([`ops`]).
 	pub ops:      ops::OpsState,
+	/// The hover card's timing ([`flyout`]).
+	pub flyout:   flyout::Flyout,
 }
 
 /// Whether the tree (or its filter) has keyboard focus.
@@ -1209,7 +1213,9 @@ fn clear_stack(app: &mut Tern, i: usize) {
 	}
 }
 
-/// Opens a file row (`how` per the gesture) or toggles a folder row.
+/// Opens a file row (`how` per the gesture) or toggles a folder row. A
+/// glimpse opens from the pane, whose presses leave it open
+/// ([`super::glimpse::set_invoker`]); `focus_editor` focuses it.
 pub fn activate(app: &mut Tern, i: usize, how: file::Where, focus_editor: bool) {
 	let Some((host, path, dir)) = row_path(app, i) else {
 		return;
@@ -1218,10 +1224,31 @@ pub fn activate(app: &mut Tern, i: usize, how: file::Where, focus_editor: bool) 
 		input::toggle_row(app, i, false);
 		return;
 	}
+	if how == file::Where::Glimpse {
+		super::glimpse::set_invoker(app, app.tree.root);
+	}
 	let open = file::Open::new(FileRef { host, path }, how);
 	let opened = file::open_from(app, open, crate::plugins::Origin::Files);
-	if opened.is_some() && !focus_editor {
-		focus_rows(app);
+	match opened {
+		Some(id) if focus_editor && how == file::Where::Glimpse => {
+			app.session.focus(id);
+			app.render();
+		},
+		Some(_) if !focus_editor => focus_rows(app),
+		_ => {},
+	}
+}
+
+/// Row `i`, a file, shows in the glimpse when one shows a file (the cursor
+/// moving through the tree with a file glimpsed).
+pub fn follow_glimpse(app: &mut Tern, i: usize) {
+	let glimpsing = app
+		.session
+		.glimpse()
+		.and_then(|g| app.session.pane(g.pane))
+		.is_some_and(|p| p.file().is_some());
+	if glimpsing && matches!(row_path(app, i), Some((_, _, false))) {
+		activate(app, i, file::Where::Glimpse, false);
 	}
 }
 

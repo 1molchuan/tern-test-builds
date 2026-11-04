@@ -71,6 +71,13 @@ impl<A: 'static> Ui<A> {
 		popups.retain(|p| p.root != popup);
 		popups.push(Popup { root: popup, invoker, on_dismiss: Rc::new(on_dismiss) });
 	}
+
+	/// Ends `popup`'s light dismiss without running its `on_dismiss`: it
+	/// stays where it is, no longer closing on input outside it (a popup
+	/// that became a lasting part of the page). Nothing when it has none.
+	pub fn end_light_dismiss(&mut self, popup: NodeId) {
+		self.popups.0.retain(|p| p.root != popup);
+	}
 }
 
 /// Whether `target` lies in `popup` or its invoker.

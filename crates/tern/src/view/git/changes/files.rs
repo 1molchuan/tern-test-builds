@@ -486,6 +486,46 @@ fn list_focused(app: &mut Tern, sheet: Sheet, host: NodeId) {
 	move_cursor(app, sheet, i, at);
 }
 
+/// Opens list `i`'s row `at` as a click on it does (a folder: nothing).
+fn open_item(app: &mut Tern, sheet: Sheet, i: usize, at: usize) {
+	let Some((e, kind)) = sheet
+		.lists(app)
+		.and_then(|l| l.all.get(i))
+		.and_then(|list| match list.items.get(at)? {
+			Item::File { entry, .. } => Some((list.entries.get(*entry)?.clone(), list.kind.clone())),
+			Item::Folder { .. } => None,
+		})
+	else {
+		return;
+	};
+	let request = DiffRequest {
+		path:       e.path,
+		old_path:   e.old_path,
+		scope:      kind.scope(),
+		whitespace: Default::default(),
+	};
+	let mode = if e.change.is_none() {
+		OpenMode::File
+	} else {
+		OpenMode::Diff
+	};
+	open(app, sheet, request, mode);
+}
+
+/// A primary press on row `at` of `sheet`'s `kind` list: its cursor starts
+/// there, so the list taking focus ([`list_focused`]) re-mounts no rows and
+/// the press still clicks the row it started on (a click whose pressed row
+/// left the document never fires).
+fn press_row(app: &mut Tern, sheet: Sheet, kind: &ListKind, at: usize) {
+	if let Some(list) = sheet.lists_mut(app).and_then(|l| {
+		l.all
+			.iter_mut()
+			.find(|l| l.kind == *kind && l.cursor.is_none())
+	}) {
+		list.cursor = Some(at);
+	}
+}
+
 /// Puts list `i`'s cursor on row `at` and scrolls the sheet to show it.
 fn move_cursor(app: &mut Tern, sheet: Sheet, i: usize, at: usize) {
 	let Some(list) = sheet.lists_mut(app).and_then(|l| l.all.get_mut(i)) else {
@@ -552,6 +592,16 @@ fn list_key(app: &mut Tern, sheet: Sheet, ev: &mut Event) {
 	};
 	if let Some(to) = moved {
 		move_cursor(app, sheet, i, to);
+		// A file glimpsed from the Changes tab follows its cursor.
+		let glimpsing = sheet == Sheet::Changes
+			&& app
+				.session
+				.glimpse()
+				.and_then(|g| app.session.pane(g.pane))
+				.is_some_and(|p| p.file().is_some());
+		if glimpsing {
+			open_item(app, sheet, i, to);
+		}
 	} else {
 		match (&ev.key, &item) {
 			(Some(Key::Enter), Item::Folder { key, .. })
@@ -568,27 +618,7 @@ fn list_key(app: &mut Tern, sheet: Sheet, ev: &mut Event) {
 				}
 				app.render();
 			},
-			(Some(Key::Enter | Key::Space), Item::File { entry, .. }) => {
-				let Some(e) = sheet
-					.lists(app)
-					.and_then(|l| l.all.get(i))
-					.map(|l| l.entries[*entry].clone())
-				else {
-					return;
-				};
-				let request = DiffRequest {
-					path:       e.path,
-					old_path:   e.old_path,
-					scope:      kind.scope(),
-					whitespace: Default::default(),
-				};
-				let mode = if e.change.is_none() {
-					OpenMode::File
-				} else {
-					OpenMode::Diff
-				};
-				open(app, sheet, request, mode);
-			},
+			(Some(Key::Enter | Key::Space), Item::File { .. }) => open_item(app, sheet, i, at),
 			(Some(Key::Char('s')), _) if kind == ListKind::Unstaged => {
 				let paths = under(app);
 				if let Some(origin) = sheet.origin(app) {
@@ -809,6 +839,14 @@ fn mount_row(
 				</div>
 			);
 			indent(app, r.root, *depth, tree);
+			// The Files pane's hover card shows the file on disk (none for a
+			// deleted one) and names it, so the row has no tooltip.
+			if sheet == Sheet::Changes {
+				app.ui.remove_attr(r.root, "title");
+				if change != Some(Change::Deleted) {
+					app.ui.set_attr(r.root, "data-path", e.path.clone());
+				}
+			}
 			match change {
 				Some(c) => {
 					app.ui.add_class(r.st, c.as_str());
@@ -863,11 +901,16 @@ fn mount_row(
 			} else {
 				OpenMode::Diff
 			};
+			let row = r.root;
 			app.ui
 				.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
+					// Its hover card, when one shows, grows into the glimpse.
+					if let Some(file) = hover_file(app, row) {
+						crate::view::files::flyout::promote(app, &file);
+					}
 					open(app, sheet, request.clone(), mode);
 				});
-			let (p, scope) = (e.path.clone(), kind.menu());
+			let (p, scope, list) = (e.path.clone(), kind.menu(), kind.clone());
 			app.ui
 				.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
 					if ev.button == PointerButton::Secondary
@@ -878,6 +921,8 @@ fn mount_row(
 						}
 						ev.prevent();
 						ev.stop();
+					} else if ev.button == PointerButton::Primary {
+						press_row(app, sheet, &list, at);
 					}
 				});
 		},
@@ -888,9 +933,9 @@ fn mount_row(
 /// diff surface. From the Changes tab or a linked worktree's sheet in
 /// another repository's block: in the diff surface of the tab's git block
 /// on that repository (the working tree selected, so no commit's inspector
-/// stays beside it), else the worktree file in a file block, whose gutter
-/// shows the change; a file no longer on disk has no file block to show
-/// it, so a git block opens for its diff.
+/// stays beside it), else the worktree file glimpsed, its gutter showing
+/// the change; a file no longer on disk has no file block to show it, so
+/// a git block opens for its diff.
 fn open(app: &mut Tern, sheet: Sheet, request: DiffRequest, mode: OpenMode) {
 	let Some(root) = sheet.root(app) else {
 		return;
@@ -914,11 +959,19 @@ fn open(app: &mut Tern, sheet: Sheet, request: DiffRequest, mode: OpenMode) {
 		};
 		if block.is_none() && on_disk {
 			let file = crate::session::file::FileRef { host: root.host, path };
+			// Presses on the sheet show another file in the glimpse.
+			let from = match sheet {
+				Sheet::Changes => Some(app.tree.root),
+				Sheet::Block(id) => app.stage.pane_root(id),
+			};
+			if let Some(from) = from {
+				crate::view::glimpse::set_invoker(app, from);
+			}
 			crate::view::file::open(app, crate::view::file::Open {
 				file,
 				line: None,
 				col: None,
-				how: crate::view::file::Where::Default,
+				how: crate::view::file::Where::Glimpse,
 			});
 			return;
 		}
@@ -931,6 +984,16 @@ fn open(app: &mut Tern, sheet: Sheet, request: DiffRequest, mode: OpenMode) {
 		.repos
 		.with(&root, |repo, _| repo.open_file(request, mode));
 	app.render();
+}
+
+/// The working-tree file Changes tab row element `row` (`.ki-file`) shows,
+/// for the Files pane's hover card; `None` for other rows and deleted
+/// files.
+pub fn hover_file(app: &Tern, row: NodeId) -> Option<crate::session::file::FileRef> {
+	let rel = app.ui.attr(row, "data-path")?.text()?.into_owned();
+	let root = Sheet::Changes.root(app)?;
+	let path = stencil_files::proto::join(&root.root, rel.as_bytes());
+	Some(crate::session::file::FileRef { host: root.host, path })
 }
 
 /// Indents a tree row by `depth`.

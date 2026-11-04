@@ -82,6 +82,7 @@ pub mod git;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod gitworld;
 pub mod glass;
+pub mod glimpse;
 pub mod guard;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod hangs;
@@ -254,6 +255,7 @@ const SHEETS: &[Sheet] = &[
 	sheet!("canvas-block.css", "../../styles/canvas-block.css"),
 	sheet!("studio.css", "../../styles/studio.css"),
 	sheet!("pip.css", "../../styles/pip.css"),
+	sheet!("glimpse.css", "../../styles/glimpse.css"),
 	sheet!("complete.css", "../../styles/complete.css"),
 	sheet!("crumbs.css", "../../styles/crumbs.css"),
 	sheet!("gate.css", "../../styles/gate.css"),
@@ -417,6 +419,8 @@ pub struct Tern {
 	pub zoom:           zoom::Zoom,
 	/// Pictures in picture: drags, flights, decks, stash tabs.
 	pub pip:            pip::Pips,
+	/// The glimpse's scrim and light dismiss.
+	pub glimpse:        glimpse::Glimpses,
 	/// Open files: their documents and the file service.
 	pub files:          file::Files,
 	/// The task-manager blocks' sampler and samples.
@@ -594,6 +598,7 @@ impl Tern {
 			csd: stencil_chrome::controls::WindowControls::default(),
 			zoom: zoom::Zoom::default(),
 			pip: pip::Pips::default(),
+			glimpse: glimpse::Glimpses::default(),
 			files: file::Files::default(),
 			procs: procs::Procs::default(),
 			sqlite: sqlite::Sqlite::default(),
@@ -673,6 +678,7 @@ impl Tern {
 		softkeys::mount(&mut app);
 		zoom::mount(&mut app);
 		pip::mount(&mut app);
+		glimpse::mount(&mut app);
 		sessions::mount(&mut app);
 		hosts::mount(&mut app);
 		prefs::mount(&mut app);

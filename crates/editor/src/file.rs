@@ -693,6 +693,31 @@ impl FileView {
 		}
 	}
 
+	/// The shown view's git changes against its baseline, in text order
+	/// (empty in views that mark none: images, hex, a table).
+	pub fn git_hunks(&self) -> &[git::Hunk] {
+		let changes = match self.mode {
+			Mode::Text | Mode::Source => self.code.as_ref().map(CodeView::changes),
+			Mode::Rendered => self
+				.markdown
+				.as_ref()
+				.map(crate::markdown::MarkdownEditor::changes),
+			_ => None,
+		};
+		match changes {
+			Some(changes) => changes.hunks(),
+			None => &[],
+		}
+	}
+
+	/// The 0-based line the shown view's first git change starts on in
+	/// `doc` (a deletion at the end: the last line); `None` without changes.
+	pub fn first_change(&self, doc: &Document) -> Option<u32> {
+		let last = doc.text.len_lines().saturating_sub(1);
+		let line = self.git_hunks().first()?.new.start.min(last);
+		u32::try_from(line).ok()
+	}
+
 	/// Whether the shown binary views finished their background work: the
 	/// image decoded and on screen (or failed), the SVG drawing redrawn
 	/// after edits, the hex view's pages read and its find counted.
