@@ -24,7 +24,9 @@
 //! [div.sf-shell-original?, div.sf-shell-visual] > div.sf-shell-row*],
 //! button.sf-shell-more, div.sf-shell-details,
 //! (inspector) div.sf-shell-replay, div.sf-shell-message,
-//! div.sf-shell-output]`.
+//! div.sf-shell-output]`, each row `div.sf-shell-row > [span.sf-shell-g,
+//! span.sf-shell-effects, span.sf-shell-line > [span.sf-shell-t,
+//! span.sf-shell-annotations], span.sf-shell-m, span.sf-shell-tools-gap?]`.
 
 use std::{cell::RefCell, fmt::Write as _, rc::Rc};
 
@@ -32,11 +34,13 @@ use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
+use stencil_textbuf::segment;
 use stencil_ui::{EventKind, HasUi, Key, NodeId, Tag, Ui, css::Length};
 
 use super::{chips, layout, menu};
 use crate::{
 	props::Props,
+	text,
 	view::{Cx, FitWhen, Mounted, Pass, State},
 };
 
@@ -91,7 +95,7 @@ impl Reference {
 mod tests {
 	use serde_json::json;
 
-	use super::Reference;
+	use super::{Reference, note_value};
 
 	#[test]
 	fn native_identity_keeps_unit_and_source_distinct() {
@@ -107,6 +111,18 @@ mod tests {
 		let source = Reference::read(&json!({"range": [4, 12]}));
 		assert!(source.matches(&Reference::read(&json!({"node": "2:3:12", "range": [8, 16]}))));
 		assert!(!source.matches(&Reference::read(&json!({"range": [12, 16]}))));
+	}
+
+	#[test]
+	fn note_values_cut_to_sixteen_cells_with_the_ellipsis_inside() {
+		assert_eq!(note_value(""), "\"\"");
+		assert_eq!(note_value("a\nb"), "a↵b");
+		assert_eq!(note_value("0123456789abcdef"), "0123456789abcdef", "exactly 16 stays whole");
+		assert_eq!(note_value("0123456789abcdefg"), "0123456789abcde…");
+		// Wide characters take two cells: seven fit beside the ellipsis, an
+		// eighth would not.
+		assert_eq!(note_value("界".repeat(9).as_str()), format!("{}…", "界".repeat(7)));
+		assert_eq!(note_value("界".repeat(8).as_str()), "界".repeat(8), "exactly 16 cells");
 	}
 }
 
@@ -963,10 +979,14 @@ fn draw_row<A: HasUi>(
 			);
 		}
 	}
-	let text = el(cx.ui, row, Tag::Span, "sf-shell-t");
+	// The line is every row's filler between the effects and the right-aligned
+	// meta, so the meta never needs an auto margin. It holds the code and its
+	// notes, which wrap under the code rather than narrow it.
+	let line = el(cx.ui, row, Tag::Span, "sf-shell-line");
 	cx.ui
-		.style(text)
+		.style(line)
 		.var("--sf-shell-d", &value["depth"].as_u64().unwrap_or(0).to_string());
+	let text = el(cx.ui, line, Tag::Span, "sf-shell-t");
 	segments(
 		cx,
 		text,
@@ -977,18 +997,19 @@ fn draw_row<A: HasUi>(
 		value,
 		&mut shell.trails,
 	);
-	// The notes box is every row's filler: it takes the free width between
-	// the code and the right-aligned meta, and gives width back first, so the
-	// meta never needs an auto margin. Only the visualization owns
-	// annotations; the split original stays exact. Full row equality includes
-	// annotations, so setter moves patch the existing row elements without
-	// depending on a status/text change.
-	let notes = el(cx.ui, row, Tag::Span, "sf-shell-annotations");
+	// The notes take the line's free width beside the code while the first
+	// note's prefix fits there, else wrap under the code. Only the
+	// visualization owns annotations; the split original stays exact. Full
+	// row equality includes annotations, so setter moves patch the existing
+	// row elements without depending on a status/text change.
+	let notes = el(cx.ui, line, Tag::Span, "sf-shell-annotations");
 	if prefix != "original"
 		&& let Some(annotations) = value["annotations"].as_array()
 	{
-		// Reserve the name, separator, value and one rounding cell. Spacing
-		// stays outside so short values do not become ellipses at the boundary.
+		let cell = cx.st.css(cx.env.cell.0);
+		// The first note's prefix: its name, separator, value and one rounding
+		// cell. Spacing stays outside so short values do not become ellipses
+		// at the boundary.
 		if let Some(first) = annotations.first() {
 			let value_cells = first["value"]
 				.as_str()
@@ -996,27 +1017,26 @@ fn draw_row<A: HasUi>(
 				.chars()
 				.count()
 				.clamp(1, 8);
-			let cells = first["name"].as_str().unwrap_or_default().chars().count() + 4 + value_cells;
-			let cells = f32::from(u16::try_from(cells).unwrap_or(u16::MAX));
+			let name_cells = text::cells(first["name"].as_str().unwrap_or_default());
 			cx.ui
 				.style(notes)
-				.var("--sv-note-min", Length::Px(cx.st.css(cells * cx.env.cell.0)));
+				.var("--sv-note-min", Length::Px(cells(cell, name_cells + 4 + value_cells)));
 		}
 		for annotation in annotations {
 			let name = annotation["name"].as_str().unwrap_or_default();
 			let recorded = annotation["value"].as_str().unwrap_or_default();
-			let mut preview = String::new();
-			for (index, ch) in recorded.chars().enumerate() {
-				if index == 48 {
-					preview.push('…');
-					break;
-				}
-				preview.push(if matches!(ch, '\n' | '\r') { '↵' } else { ch });
-			}
-			if preview.is_empty() {
-				preview.push_str("\"\"");
-			}
+			let preview = note_value(recorded);
 			let note = el(cx.ui, notes, Tag::Span, "sf-shell-annotation");
+			// It starts at its name, separator and one cell for the value's
+			// ellipsis and grows to its whole width (CSS `max-width:
+			// max-content` does not bound a flex item), plus a pixel: text
+			// runs measure a fraction wider than their cells.
+			let name_cells = text::cells(name);
+			let whole = name_cells + 3 + text::cells(&preview);
+			cx.ui
+				.style(note)
+				.var("--sv-name-min", Length::Px(cells(cell, name_cells + 4)))
+				.var("--sv-note-max", Length::Px(cells(cell, whole) + 1.0));
 			cx.ui.set_attr(note, "data-watch", name.to_owned());
 			if let Some(scope) = annotation["scopeId"].as_str() {
 				cx.ui.set_attr(note, "data-scope", scope.to_owned());
@@ -1065,6 +1085,40 @@ fn draw_row<A: HasUi>(
 	);
 	link(cx, row, row, Reference::read(value), &shell.local, id, String::new(), None);
 	shell.rows.insert(key, (row, value.clone()));
+}
+
+/// The most cells a note's value shows.
+const NOTE_VALUE_CELLS: usize = 16;
+
+/// What a note shows of `value`: line breaks as `↵`, `""` when empty, and
+/// past [`NOTE_VALUE_CELLS`] cut to an ellipsis (the note's title has it all).
+fn note_value(value: &str) -> String {
+	let mut shown = String::new();
+	let mut width = 0;
+	// The longest prefix that leaves the ellipsis its cell.
+	let mut cut = 0;
+	for ch in value.chars() {
+		let ch = if matches!(ch, '\n' | '\r') { '↵' } else { ch };
+		width += segment::char_width(ch);
+		if width > NOTE_VALUE_CELLS {
+			shown.truncate(cut);
+			shown.push('…');
+			return shown;
+		}
+		shown.push(ch);
+		if width < NOTE_VALUE_CELLS {
+			cut = shown.len();
+		}
+	}
+	if shown.is_empty() {
+		shown.push_str("\"\"");
+	}
+	shown
+}
+
+/// The CSS px of `n` grid cells, `cell` px each.
+fn cells(cell: f32, n: usize) -> f32 {
+	f32::from(u16::try_from(n).unwrap_or(u16::MAX)) * cell
 }
 
 /// Keeps the switch and menu's room at the end of the first visual row (a

@@ -969,10 +969,20 @@
 .sf-shell-effects { flex: none; color: var(--t3); }
 .sf-shell-part-g { color: var(--sf-c-error); margin-right: 3px; }
 .sf-shell-effect { padding-right: 4px; cursor: help; }
+/* The code and its notes, indented to the row's depth: a line wraps the notes under the code
+   (flush with it, column-gap only parts neighbors) instead of narrowing the code for them. */
+.sf-shell-line {
+	display: flex;
+	flex: 1 1 auto;
+	flex-wrap: wrap;
+	align-items: baseline;
+	column-gap: 1.4em;
+	min-width: 0;
+	padding-left: calc(2 * var(--sf-shell-d, 0) * var(--sf-cw, 7.2px));
+}
 .sf-shell-t {
 	flex: 0 1 auto;
 	min-width: 0;
-	padding-left: calc(2 * var(--sf-shell-d, 0) * var(--sf-cw, 7.2px));
 }
 .sf-shell-m {
 	flex: none;
@@ -1026,24 +1036,31 @@
 }
 .sf-shell .sv-badge { color: var(--t3); }
 /* Latest-setter notes are adjacent to their code, never a detached watch strip.
-   The notes box is every row's filler: it grows into the free width (pushing the meta right
-   without an auto margin) and on a crowded line gives way before the code, down to the first
-   note's measured name/value prefix (--sv-note-min); values end in an ellipsis, later notes
-   clip inside the box. One opacity on the annotation preserves its syntax hues. */
+   The notes box grows into the line's free width beside the code while the first note's measured
+   name/value prefix (--sv-note-min) fits there, else it wraps under the code. Values come cut to
+   16 cells (shell.rs note_value; the title has all of it). The notes share the box's one line:
+   each starts at its name and one value cell (--sv-name-min) and grows to its whole width
+   (--sv-note-max), so crowded values end in an ellipsis too, and a note whose name no longer fits
+   wraps out of sight instead of being cut. One opacity on the annotation preserves its syntax
+   hues. */
 .sf-shell-annotations {
 	display: inline-flex;
-	flex: 1 1000 auto;
-	min-width: var(--sv-note-min, 0px);
+	flex-grow: 1;
+	flex-basis: var(--sv-note-min, 0px);
+	flex-wrap: wrap;
+	min-width: 0;
+	height: var(--sf-lh);
 	overflow: hidden;
-	gap: 8px;
-	margin-left: 1.4em;
+	column-gap: 8px;
 	white-space: pre;
 }
-.sf-shell-annotations:empty { min-width: 0; margin-left: 0; }
+.sf-shell-annotations:empty { display: none; }
 .sf-shell-annotation {
 	display: inline-flex;
-	flex: 0 1 auto;
+	flex-grow: 1;
+	flex-basis: var(--sv-name-min, 0px);
 	min-width: 0;
+	max-width: var(--sv-note-max, none);
 	opacity: 0.48;
 	cursor: pointer;
 }

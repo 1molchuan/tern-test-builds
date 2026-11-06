@@ -762,6 +762,11 @@ fn shell_presentation(frame: usize) -> Value {
 	}
 }
 
+/// A shell row's code (`.sf-shell-line > .sf-shell-t`).
+fn shell_code(pane: &Pane, row: NodeId) -> NodeId {
+	pane.child(pane.child(row, "sf-shell-line"), "sf-shell-t")
+}
+
 #[test]
 fn shell_ordinary_card_is_one_command_segment_with_only_a_switch_and_menu() {
 	for (frame, view) in [(0, "raw"), (1, "pseudo")] {
@@ -830,7 +835,7 @@ fn shell_ordinary_card_is_one_command_segment_with_only_a_switch_and_menu() {
 			let lines: Vec<String> = all(&pane, ".sf-shell-visual .sf-shell-row")
 				.iter()
 				.map(|row| {
-					let text = pane.child(*row, "sf-shell-t");
+					let text = shell_code(&pane, *row);
 					pane
 						.app
 						.ui
@@ -862,7 +867,7 @@ fn shell_running_parts_and_inner_failures_are_distinct_from_parent_scope() {
 	let rows = with_class(&pane, "sf-shell-row");
 	let loop_head = rows
 		.iter()
-		.find(|row| pane.child_text(**row, "sf-shell-t") == "for f in [\"a\", \"b\"]:")
+		.find(|row| pane.app.ui.text_content(shell_code(&pane, **row)) == "for f in [\"a\", \"b\"]:")
 		.expect("loop head");
 	assert!(
 		!pane.app.ui.has_class(*loop_head, "active"),
@@ -1006,7 +1011,7 @@ fn shell_long_command_lines_wrap_inside_the_segment() {
 	pane.sync();
 	let rows = with_class(&pane, "sf-shell-row");
 	let visual_id = with_class(&pane, "sf-shell-visual")[0];
-	let text_id = pane.child(rows[0], "sf-shell-t");
+	let text_id = shell_code(&pane, rows[0]);
 	let visual = pane.app.ui.rect(visual_id);
 	let text = pane.app.ui.rect(text_id);
 	let next = pane.app.ui.rect(rows[1]);
@@ -1042,12 +1047,12 @@ fn shell_first_row_code_notes_and_meta_stop_before_the_controls() {
 		let toolbar_id = with_class(&pane, "sf-shell-toolbar")[0];
 		let rows = with_class(&pane, "sf-shell-row");
 		let meta_id = pane.child(rows[0], "sf-shell-m");
-		let notes_id = pane.child(rows[0], "sf-shell-annotations");
+		let notes_id = pane.child(pane.child(rows[0], "sf-shell-line"), "sf-shell-annotations");
 		let name_id =
 			all(&pane, ".sf-shell-row[data-row='visual/head'] [data-watch='item'] .tk-variable")[0];
 		let value_id =
 			all(&pane, ".sf-shell-row[data-row='visual/head'] [data-watch='item'] .tk-string")[0];
-		let text_id = pane.child(rows[0], "sf-shell-t");
+		let text_id = shell_code(&pane, rows[0]);
 		let toolbar = pane.app.ui.rect(toolbar_id);
 		let row = pane.app.ui.rect(rows[0]);
 		let (meta, notes, name, text) = (
@@ -1085,6 +1090,61 @@ fn shell_first_row_code_notes_and_meta_stop_before_the_controls() {
 		let below = pane.app.ui.rect(below_id);
 		assert!(below.x + below.w > toolbar.x, "{width}/{view}: later rows keep the full width");
 	}
+}
+
+#[test]
+fn shell_crowded_phone_row_wraps_its_notes_under_the_code_instead_of_narrowing_it() {
+	let mut pane = Pane::new();
+	pane.app.ui.set_viewport(390.0, 800.0, 1.0);
+	let mut presentation = shell_presentation(1);
+	presentation["preferences"]["split"] = json!(false);
+	presentation["preferences"]["view"] = json!("pseudo");
+	presentation["running"] = json!(false);
+	let write = json!({"glyph":"✎","label":"Writes","why":"creates files"});
+	let notes: Vec<Value> = (0..3)
+		.map(|i| json!({"name":"BENCH_FILE","value":format!("/tmp/zzreal/session-{i}.jsonl"),"scope":"global"}))
+		.collect();
+	presentation["rows"] = json!([
+		{"id":"head","depth":0,"role":"stmt","segments":[{"text":"mkdir -p /tmp/zzreal and cp /Users/can/.omp/agent/sessions/one.jsonl /tmp/zzreal/","style":"cmd"}],
+		 "effects":[write.clone(), write.clone(), write],"meta":"1.96s","annotations":notes},
+		{"id":"tail","depth":0,"role":"stmt","segments":[{"text":"echo done"}],"effects":[],"meta":"0.01s",
+		 "annotations":[{"name":"i","value":"3","scope":"global"}]}
+	]);
+	pane.main(&[json!({"id":"cmd","k":"shell","p":{"presentation":presentation}})]);
+	pane.sync();
+	let rows = with_class(&pane, "sf-shell-row");
+	let line_of = |row| pane.child(row, "sf-shell-line");
+	let parts = |row| (shell_code(&pane, row), pane.child(line_of(row), "sf-shell-annotations"));
+	let ((head_code, head_notes), (tail_code, tail_notes)) = (parts(rows[0]), parts(rows[1]));
+	let head_line = line_of(rows[0]);
+	let first = all(&pane, ".sf-shell-row[data-row='visual/head'] .sf-shell-annotation");
+	let first_name =
+		all(&pane, ".sf-shell-row[data-row='visual/head'] .sf-shell-annotation .tk-variable")[0];
+	let ui = &mut pane.app.ui;
+	let (line, code, notes) = (ui.rect(head_line), ui.rect(head_code), ui.rect(head_notes));
+	assert!(code.w >= line.w - 0.5, "the code keeps the whole line: {code:?} in {line:?}");
+	assert!(notes.y >= code.y + code.h - 0.5, "the notes wrap under the code");
+	let name = ui.rect(first_name);
+	assert!(name.x + name.w <= notes.x + notes.w + 0.5, "the first note keeps its name");
+	// Notes that don't fit wrap out of the box's one line: those it shows sit
+	// side by side, whole, never cut at its edge or over one another.
+	let shown: Vec<_> = first
+		.iter()
+		.map(|&note| ui.rect(note))
+		.filter(|note| note.y < notes.y + notes.h - 0.5)
+		.collect();
+	assert!(
+		shown.array_windows().all(|&[a, b]| b.x >= a.x + a.w - 0.5)
+			&& shown
+				.iter()
+				.all(|note| note.x + note.w <= notes.x + notes.w + 0.5),
+		"shown notes fit side by side: {shown:?} in {notes:?}"
+	);
+	let (code, notes) = (ui.rect(tail_code), ui.rect(tail_notes));
+	assert!(
+		(notes.y - code.y).abs() < 0.5 && notes.x >= code.x + code.w,
+		"notes that fit stay beside their code"
+	);
 }
 
 #[test]
@@ -1202,10 +1262,11 @@ fn shell_structural_line_endings_do_not_double_source_rows_or_erase_heredoc_line
 	pane.main(&[json!({"id":"cmd","k":"shell","p":{"presentation":presentation}})]);
 	pane.sync();
 	let rows = with_class(&pane, "sf-shell-row");
-	assert_eq!(pane.child_text(rows[0], "sf-shell-t"), "echo a");
-	assert_eq!(pane.child_text(rows[1], "sf-shell-t"), "");
-	assert_eq!(pane.child_text(rows[2], "sf-shell-t"), "alpha\nbeta");
-	assert_eq!(pane.child_text(rows[3], "sf-shell-t"), "tail\n");
+	let code = |row| pane.app.ui.text_content(shell_code(&pane, row));
+	assert_eq!(code(rows[0]), "echo a");
+	assert_eq!(code(rows[1]), "");
+	assert_eq!(code(rows[2]), "alpha\nbeta");
+	assert_eq!(code(rows[3]), "tail\n");
 	let first = pane.app.ui.rect(rows[0]);
 	let blank = pane.app.ui.rect(rows[1]);
 	assert!((blank.y - first.y - first.h).abs() < 0.5, "no injected row gaps");
