@@ -13,6 +13,17 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- Bash commands in Pseudo view no longer squeeze into a one-letter column on a phone or narrow pane, and their variable notes stay short, cutting long values with an ellipsis, instead of drawing over each other
+
+#### iOS & Android
+
+- The row of extra keys over the keyboard (esc, ctrl, arrows) no longer disappears from a terminal once you've run a command like `ls` in it, and tapping a command's output no longer puts the keyboard away
+- A chat's folded composer centers its text in the pill instead of sitting high with extra room below it (iPhone)
+
 ## 0.9.12
 
 ### Added

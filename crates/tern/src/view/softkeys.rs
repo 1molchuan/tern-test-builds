@@ -147,10 +147,15 @@ fn types(ui: &Ui<Tern>, target: NodeId) -> bool {
 }
 
 /// Whether grid `tv` shows a chat: a dock (its composer) under the cells.
+/// Every inline surface mounts a region into the dock, so a terminal whose
+/// commands showed one (`ls`'s listing) has regions there too, all empty: only
+/// one holding nodes docks something.
 fn chat(ui: &Ui<Tern>, tv: NodeId) -> bool {
 	ui.children(tv)
 		.iter()
-		.any(|&n| ui.has_class(n, "tv-dock") && !ui.children(n).is_empty())
+		.filter(|&&n| ui.has_class(n, "tv-dock"))
+		.flat_map(|&dock| ui.children(dock))
+		.any(|&region| !ui.children(region).is_empty())
 }
 
 /// A press on a touch client (capture): a finger or a pen engages typing
@@ -380,5 +385,26 @@ mod tests {
 		assert_ne!(app.ui.focused(), Some(r.field), "the field let go once the choice was picked");
 		tap(&mut app, r.rest);
 		assert!(app.softkeys.engaged, "the question's own text is the editor's");
+	}
+
+	/// A terminal whose command showed an inline surface (`ls`'s listing)
+	/// holds that surface's dock region, empty: it stays a terminal, its
+	/// key row over the keyboard, until a program docks a composer there.
+	#[test]
+	fn an_empty_dock_region_is_no_chat() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		let body = app.ui.body();
+		let ui = &mut app.ui;
+		let r = ui!(ui, body =>
+			<div ref=tv class="tv">
+				<div class="tv-dock">
+					<div ref=region class="sf-region sf-dock"/>
+				</div>
+			</div>
+		);
+		assert!(!super::chat(&app.ui, r.tv), "a lens's empty dock region");
+		let ui = &mut app.ui;
+		ui!(ui, r.region => <div data-role="omp.editor"/>);
+		assert!(super::chat(&app.ui, r.tv), "a docked composer");
 	}
 }
