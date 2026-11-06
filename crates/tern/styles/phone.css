@@ -180,7 +180,8 @@ html.tn-phone {
 	.sf-chat-reader.sf-folded .sf-col[data-role^='omp.editor'] {
 		min-height: 48px;
 		margin: 0 var(--ph-island) var(--ph-island);
-		padding: 8px 12px 8px 18px;
+		/* the folded bar is 24px: 12px each side centers it in the pill */
+		padding: 12px 12px 12px 18px;
 		border-radius: 24px;
 		/* folding, it draws back into the pill quicker, without the give */
 		transition:

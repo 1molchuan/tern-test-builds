@@ -881,7 +881,7 @@ Producer preferences remain canonical; no local fake playback.
 **Styling:** `.sf-shell-toolbar`, `.sf-shell-view-toggle`,
 `.sf-shell-menu-trigger`, `.sf-shell-options`, `.sf-shell-replay`,
 `.sf-shell-seek`, `.sf-shell-panes.split`, `.sf-shell-original`,
-`.sf-shell-visual`, `.sf-shell-row`, `.sf-shell-segment`,
+`.sf-shell-visual`, `.sf-shell-row`, `.sf-shell-line`, `.sf-shell-segment`,
 `.sf-shell-segment.active`, `.sf-shell-trail`, `.sf-shell-playhead`,
 `.sf-shell-node-select`, `.sf-shell-annotations`, `.sf-shell-annotation`,
 `.sf-shell-output`, `.sf-shell-details.open`. Syntax uses existing `.tk-*` colors.
