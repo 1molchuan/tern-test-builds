@@ -1524,13 +1524,15 @@ mod tests {
 
 		let (jobs, rx) = flume::unbounded();
 		let worker_secrets = secrets.clone();
-		let worker = std::thread::spawn(move || {
-			assert!(matches!(
-				owner.recv(&rx, &worker_secrets, Duration::from_millis(5)),
-				Some(Job::Load)
-			));
-			assert!(owner.pending.is_none());
-		});
+		let worker = stencil_thread::Builder::new("test-account", stencil_thread::Qos::User)
+			.spawn(move || {
+				assert!(matches!(
+					owner.recv(&rx, &worker_secrets, Duration::from_millis(5)),
+					Some(Job::Load)
+				));
+				assert!(owner.pending.is_none());
+			})
+			.expect("spawn");
 
 		// No check, token request, or updater job is sent: ownership becomes
 		// available solely because the idle save succeeded.
