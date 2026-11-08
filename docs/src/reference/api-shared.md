@@ -234,8 +234,10 @@ budget, as hook `timer`. In the window context it receives a fresh window
 `cx`; in the host context it receives nothing. A failing host timer is
 toasted to every window.
 
-Raises `the plugin is gone` when called after the VM was dropped (from a
-callback that outlived a reload).
+Raises `tern.timer: ms must be finite` for `inf` or `nan`, `tern.timer: ms is
+too large` for a delay past what the system clock can schedule, and `the
+plugin is gone` when called after the VM was dropped (from a callback that
+outlived a reload).
 
 ```lua
 local function tick(cx)

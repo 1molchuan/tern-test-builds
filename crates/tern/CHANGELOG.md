@@ -27,6 +27,25 @@ versions (`src/changelog.rs`).
 
 - Corrected selection event triggers in tree views to fire only on actual item changes
 - Scrolling Markdown and code in the editor no longer lags or drives CPU up, and typing on Markdown lines full of inline code or on long Rust `impl` lines no longer stutters
+- Markdown files no longer crash Tern when their blocks move around (a reload, another window, an undo) or change while you drag a selection
+- Copying, undoing and the selection count no longer crash Tern in files with non-Latin text such as Chinese or Russian
+- Running out of graphics memory or losing the graphics device no longer crashes Tern
+- Tern no longer crashes at launch on slow OpenGL drivers (Linux and Windows)
+- Tern no longer crashes when the terminal or SSH session it prints to closes, such as under `tern remote serve` or `tern web serve`
+
+#### Linux
+
+- Tern no longer crashes at launch when libxcb is missing (such as on NixOS): it says which display libraries it could not load
+- Tern no longer crashes on Intel graphics under Wayland when showing a frame fails
+- A rare crash on X11 when a window was maximized, minimized or made full screen is gone
+
+#### omp & agent chats
+
+- Typing after a full-width space in an agent chat no longer crashes it
+
+#### Plugins
+
+- `tern.timer` with an infinite or enormous delay raises an error instead of crashing Tern
 
 ## 0.9.13
 

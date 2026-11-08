@@ -26,7 +26,6 @@ mod windows;
 
 use std::{
 	ffi::OsString,
-	io::Write as _,
 	num::{NonZeroU16, NonZeroU32},
 	process::ExitCode,
 };
@@ -37,6 +36,8 @@ use linux as host;
 use macos as host;
 #[cfg(windows)]
 use windows as host;
+
+use stencil_trace::errln;
 
 use crate::limits::Limits;
 
@@ -51,7 +52,7 @@ pub fn main() -> ExitCode {
 	let args = match parse(std::env::args_os().skip(2)) {
 		Ok(args) => args,
 		Err(usage) => {
-			say(format_args!("tern sandbox: {usage}\n{USAGE}"));
+			errln!("tern sandbox: {usage}\n{USAGE}");
 			return ExitCode::from(2);
 		},
 	};
@@ -62,7 +63,7 @@ pub fn main() -> ExitCode {
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn run(args: Args) -> ExitCode {
 	host::run(args).unwrap_or_else(|error| {
-		say(format_args!("tern sandbox: {error}"));
+		errln!("tern sandbox: {error}");
 		ExitCode::from(error.code())
 	})
 }
@@ -70,14 +71,8 @@ fn run(args: Args) -> ExitCode {
 /// Runs `args` in this host's sandbox: none here.
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn run(_args: Args) -> ExitCode {
-	say(format_args!("tern sandbox: tab limits aren't supported on this system"));
+	errln!("tern sandbox: tab limits aren't supported on this system");
 	ExitCode::FAILURE
-}
-
-/// Prints `message` on the pane (standard error). A pane already gone
-/// (its pseudoterminal hung up) is no error: nobody is left to tell.
-fn say(message: std::fmt::Arguments<'_>) {
-	let _ = writeln!(std::io::stderr().lock(), "{message}");
 }
 
 /// What `tern sandbox` was asked to run.

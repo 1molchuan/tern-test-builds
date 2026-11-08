@@ -742,7 +742,7 @@ impl Editor {
 		let Some(drag) = &mut self.drag else {
 			return;
 		};
-		if !trs.iter().any(Transaction::doc_changed) {
+		if !trs.iter().any(|t| t.doc_changed()) {
 			return;
 		}
 		let mapping = mapping_of(trs);

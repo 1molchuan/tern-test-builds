@@ -36,8 +36,9 @@ use std::{
 
 use serde::Deserialize;
 use stencil_os::signal;
+use stencil_trace::errln;
 
-use super::{Args, say};
+use super::Args;
 
 /// The image a sandbox boots when [`IMAGE_ENV`] names none.
 const DEFAULT_IMAGE: &str = "ubuntu:24.04";
@@ -255,7 +256,7 @@ impl Vm<'_> {
 		if running {
 			return Ok(());
 		}
-		say(format_args!("Starting Apple's container service…"));
+		errln!("Starting Apple's container service…");
 		step(
 			self
 				.command()
@@ -284,7 +285,7 @@ impl Vm<'_> {
 					.collect());
 			}
 			if !same {
-				say(format_args!("The tab's limits changed: replacing its sandbox…"));
+				errln!("The tab's limits changed: replacing its sandbox…");
 			}
 			step(
 				self
@@ -323,7 +324,7 @@ impl Vm<'_> {
 		run_dir: &Path,
 		cwd: Option<&Path>,
 	) -> Result<Vec<PathBuf>, Error> {
-		say(format_args!("Starting the sandbox ({})…", super::describe(spec.cpus, spec.memory_mib)));
+		errln!("Starting the sandbox ({})…", super::describe(spec.cpus, spec.memory_mib));
 		let present = self
 			.command()
 			.args(["image", "inspect", &spec.image])
@@ -332,7 +333,7 @@ impl Vm<'_> {
 			.status()
 			.is_ok_and(|status| status.success());
 		if !present {
-			say(format_args!("Pulling {}…", spec.image));
+			errln!("Pulling {}…", spec.image);
 			step(
 				self.command().args(["image", "pull", &spec.image]),
 				"the sandbox's image couldn't be pulled",

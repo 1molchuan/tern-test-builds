@@ -25,7 +25,7 @@
 //!   oldest kept). Each line carries local time and the process id.
 //! - **Standard error**: warnings and errors. A command's own output for the
 //!   person running it (a server's per-connection lines among them) stays
-//!   `eprintln!`, with an `info!` of the same line for the file.
+//!   [`errln!`], with an `info!` of the same line for the file.
 //! - **Profile** ([`profile`]): spans and events as a Chrome trace,
 //!   `<dir>/<role>-<time>-<pid>.trace.json`, to open in
 //!   <https://ui.perfetto.dev> or `chrome://tracing`; from launch with
@@ -111,7 +111,9 @@
 //!   command lines of the user's own commands (their program name is fine),
 //!   URLs' queries.
 //! - What a person running a command reads (usage, results, prompts, a server's
-//!   banner) stays `println!`/`eprintln!`.
+//!   banner) goes to standard output or error with [`outln!`]/[`errln!`]:
+//!   their reader may leave first (a closed pipe, terminal or SSH session),
+//!   which drops the line where `println!`/`eprintln!` panic.
 
 #[cfg(target_arch = "wasm32")]
 mod console;
@@ -133,6 +135,27 @@ pub use native::image_base;
 #[cfg(not(target_arch = "wasm32"))]
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::filter::Targets;
+
+/// `println!` that drops the line when nobody reads standard output any more
+/// (a closed pipe, terminal or SSH session), where `println!` panics: a
+/// command's results, a server's banner.
+#[macro_export]
+macro_rules! outln {
+	($($arg:tt)*) => {{
+		use ::std::io::Write as _;
+		let _ = ::std::writeln!(::std::io::stdout().lock(), $($arg)*);
+	}};
+}
+
+/// `eprintln!` that drops the line when nobody reads standard error any more,
+/// like [`outln!`]: usage, failures and a server's per-connection lines.
+#[macro_export]
+macro_rules! errln {
+	($($arg:tt)*) => {{
+		use ::std::io::Write as _;
+		let _ = ::std::writeln!(::std::io::stderr().lock(), $($arg)*);
+	}};
+}
 
 /// The framework's target prefix (`stencil_ui::paint`): every [`Config`]
 /// counts it among its own.

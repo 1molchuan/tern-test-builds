@@ -124,6 +124,7 @@ getrandom = { workspace = true, optional = true }
 libc.workspace = true
 pollster = { workspace = true, optional = true }
 stencil-image.workspace = true
+wayland-backend.workspace = true
 wayland-client.workspace = true
 wayland-cursor.workspace = true
 wayland-protocols.workspace = true

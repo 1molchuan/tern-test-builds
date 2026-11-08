@@ -73,6 +73,7 @@ use std::{
 
 use bytes::Bytes;
 use stencil_encoding::hex;
+use stencil_trace::{errln, outln};
 use tokio::{
 	io::{AsyncBufRead, AsyncBufReadExt as _, AsyncWriteExt as _, BufReader},
 	net::{
@@ -145,7 +146,7 @@ pub fn main() -> ExitCode {
 	match args.split_first() {
 		Some((command, rest)) if command == "serve" => serve_main(rest),
 		_ => {
-			eprintln!("{USAGE}");
+			errln!("{USAGE}");
 			ExitCode::from(2)
 		},
 	}
@@ -216,13 +217,13 @@ struct Server {
 fn serve_main(args: &[String]) -> ExitCode {
 	let fail = |message: &str| {
 		tracing::error!(error = message, "web server startup failed");
-		eprintln!("tern web serve: {message}");
+		errln!("tern web serve: {message}");
 		ExitCode::FAILURE
 	};
 	let args = match parse(args) {
 		Ok(args) => args,
 		Err(error) => {
-			eprintln!("tern web serve: {error}\n{USAGE}");
+			errln!("tern web serve: {error}\n{USAGE}");
 			return ExitCode::from(2);
 		},
 	};
@@ -256,10 +257,10 @@ fn serve_main(args: &[String]) -> ExitCode {
 	}
 	let local = listener.local_addr().map_or_default(|a| a.to_string());
 	let url = format!("http://{local}/?token={token}");
-	println!("{}", serde_json::json!({ "listening": local, "url": url }));
+	outln!("{}", serde_json::json!({ "listening": local, "url": url }));
 	let _ = io::stdout().flush();
 	let source = client.source();
-	eprintln!("tern web serve: open {url} (web client from {source})");
+	errln!("tern web serve: open {url} (web client from {source})");
 	tracing::info!(address = %local, source = %source, "web server started");
 	let server = Arc::new(Server {
 		socket,
@@ -388,8 +389,8 @@ fn default_assets() -> PathBuf {
 fn log(peer: Option<SocketAddr>, message: &str) {
 	tracing::info!(peer = ?peer, "{message}");
 	match peer {
-		Some(peer) => eprintln!("tern web serve: {peer}: {message}"),
-		None => eprintln!("tern web serve: {message}"),
+		Some(peer) => errln!("tern web serve: {peer}: {message}"),
+		None => errln!("tern web serve: {message}"),
 	}
 }
 

@@ -68,6 +68,7 @@ use stencil_net::{
 use stencil_os::strict;
 use stencil_sshkey::PublicKey;
 use stencil_sys::user::Account;
+use stencil_trace::{errln, outln};
 #[cfg(unix)]
 use tokio::net::UnixStream;
 use tokio::{
@@ -477,7 +478,7 @@ fn relay_ca(path: &Path) -> Result<CertificateDer<'static>, String> {
 /// `--user` or not.
 pub(super) fn host_key_main(args: &[String]) -> ExitCode {
 	let fail = |message: &str| {
-		eprintln!("tern remote host-key: {message}");
+		errln!("tern remote host-key: {message}");
 		ExitCode::FAILURE
 	};
 	let (user, flag) = match args {
@@ -491,7 +492,7 @@ pub(super) fn host_key_main(args: &[String]) -> ExitCode {
 		[flag] if flag == "--user" => (true, install::installed(true).and_then(|s| s.state_dir)),
 		[flag, dir] if flag == "--state-dir" => (true, Some(PathBuf::from(dir))),
 		_ => {
-			eprintln!("usage: tern remote host-key [--user | --state-dir DIR]");
+			errln!("usage: tern remote host-key [--user | --state-dir DIR]");
 			return ExitCode::from(2);
 		},
 	};
@@ -512,7 +513,7 @@ pub(super) fn host_key_main(args: &[String]) -> ExitCode {
 		Ok(key) => key,
 		Err(error) => return fail(&format!("host key in {}: {error}", dir.display())),
 	};
-	println!(
+	outln!(
 		"{}",
 		serde_json::json!({
 			"endpoint_id": key.id().to_string(),
@@ -562,13 +563,13 @@ fn key_service(
 pub(super) fn main(args: &[String]) -> ExitCode {
 	let fail = |message: &str| {
 		tracing::error!(error = message, "remote server startup failed");
-		eprintln!("tern remote serve: {message}");
+		errln!("tern remote serve: {message}");
 		ExitCode::FAILURE
 	};
 	let args = match parse(args) {
 		Ok(args) => args,
 		Err(error) => {
-			eprintln!("tern remote serve: {error}");
+			errln!("tern remote serve: {error}");
 			return ExitCode::from(2);
 		},
 	};
@@ -685,7 +686,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		let local = bound.map_or_default(|a| a.to_string());
 		let port = bound.map_or(DEFAULT_PORT, |a| a.port());
 		let id = host.id();
-		println!(
+		outln!(
 			"{}",
 			serde_json::json!({
 				"listening": local,
@@ -703,7 +704,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 				Ok(endpoint) => Some(endpoint),
 				Err(error) => {
 					tracing::warn!(error = %error, "no iroh endpoint for older clients");
-					eprintln!("tern remote serve: no iroh endpoint for older clients: {error}");
+					errln!("tern remote serve: no iroh endpoint for older clients: {error}");
 					None
 				},
 			}
@@ -715,18 +716,18 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			(Some(url), None) => format!("relay {url}"),
 			(None, _) => String::from("no relay"),
 		};
-		eprintln!(
+		errln!(
 			"tern remote serve: listening on {local}, host key {}, endpoint id {id} ({via})",
 			host.fingerprint()
 		);
 		if let Some(url) = &relay_url {
-			eprintln!(
+			errln!(
 				"tern remote serve: clients connect to UDP {port} here (the LAN, a public address, a \
 				 tailnet; SSH and TCP tunnels don't carry it) or, with no inbound UDP, to [user@]{id} \
 				 through the relay {url}"
 			);
 		} else {
-			eprintln!(
+			errln!(
 				"tern remote serve: clients need UDP {port} reachable here (e.g. over a tailnet); SSH \
 				 and TCP tunnels don't carry it"
 			);
@@ -751,7 +752,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			_ = accepting => return Err(ExitCode::FAILURE),
 		}
 		tracing::info!("remote server stopping");
-		eprintln!("tern remote serve: stopping");
+		errln!("tern remote serve: stopping");
 		tracing::Instrument::instrument(
 			async {
 				server.gate.stop(&endpoint, gate::STOP_GRACE).await;
@@ -892,7 +893,7 @@ fn asked_to_stop(held: &mut control::Held) -> io::Result<impl Future<Output = ()
 fn start_again(exe: &Path) -> ExitCode {
 	use std::os::unix::process::CommandExt as _;
 	tracing::info!(path = %exe.display(), "remote server starting again as the updated build");
-	eprintln!("tern remote serve: starting again as the updated build");
+	errln!("tern remote serve: starting again as the updated build");
 	let mut command = std::process::Command::new(exe);
 	command.args(std::env::args_os().skip(1));
 	// SAFETY: `restore` is async-signal-safe. The new build finds (and
@@ -901,7 +902,7 @@ fn start_again(exe: &Path) -> ExitCode {
 	unsafe { command.pre_exec(stencil_os::open_files::restore) };
 	let error = command.exec();
 	tracing::error!(error = %error, "cannot start the updated build");
-	eprintln!("tern remote serve: cannot start the updated build: {error}");
+	errln!("tern remote serve: cannot start the updated build: {error}");
 	ExitCode::FAILURE
 }
 
@@ -914,7 +915,7 @@ fn start_again(exe: &Path) -> ExitCode {
 #[cfg(windows)]
 fn start_again(exe: &Path) -> ExitCode {
 	tracing::info!(path = %exe.display(), "remote server starting again as the updated build");
-	eprintln!("tern remote serve: starting again as the updated build");
+	errln!("tern remote serve: starting again as the updated build");
 	let mut command = std::process::Command::new(exe);
 	command
 		.args(std::env::args_os().skip(1))
@@ -928,7 +929,7 @@ fn start_again(exe: &Path) -> ExitCode {
 		},
 		Err(error) => {
 			tracing::error!(error = %error, "cannot start the updated build");
-			eprintln!("tern remote serve: cannot start the updated build: {error}");
+			errln!("tern remote serve: cannot start the updated build: {error}");
 			ExitCode::FAILURE
 		},
 	}
@@ -944,12 +945,12 @@ async fn watch_relay(link: RelayLink, url: url::Url) {
 	}
 	if link.is_up() {
 		tracing::info!(relay = %url, "relay link up");
-		eprintln!("tern remote serve: relay link up ({url})");
+		errln!("tern remote serve: relay link up ({url})");
 	} else {
 		let error = link.last_error().unwrap_or(RelayError::Timeout(RELAY_UP));
 		let hint = relay::diag::hint(&error);
 		tracing::warn!(relay = %url, error = %error, "relay link not up: {hint}");
-		eprintln!(
+		errln!(
 			"tern remote serve: relay {url}: {error}; {hint} (clients by endpoint id cannot reach \
 			 this host until the link is up)"
 		);
@@ -1037,7 +1038,7 @@ fn log(peer: &PeerAddr, message: &str) {
 		.map(|c| if c.is_control() { '?' } else { c })
 		.collect();
 	tracing::info!(peer, "{message}");
-	eprintln!("tern remote serve: {peer}: {message}");
+	errln!("tern remote serve: {peer}: {message}");
 }
 
 /// Serves one connection from handshake to goodbye.

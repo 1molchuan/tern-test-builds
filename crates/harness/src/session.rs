@@ -63,6 +63,7 @@ use std::{
 use serde_json::{Value, json};
 use stencil_platform as platform;
 use stencil_thread::Wake;
+use stencil_trace::{errln, outln};
 use stencil_ui::{
 	Document, EventKind, HasUi, HostRequest, InputEvent, Modifiers, NodeId, Pointer, PointerButton,
 	Ui,
@@ -1379,7 +1380,7 @@ impl<A: Harness> Session<A> {
 				let (pane, slot, gpu) = self.parts(self.target);
 				let first = capture(pane, gpu, &mut slot.renderer, slot.transparent, now, Caret::Shown);
 				let rec = Recording::start(name, doc, path, *fps, *speed, first, now)?;
-				println!("  record {}", rec.name);
+				outln!("  record {}", rec.name);
 				let reply = json!({ "video": rec.path() });
 				self.recording = Some(rec);
 				Ok(Some(reply))
@@ -1405,7 +1406,7 @@ impl<A: Harness> Session<A> {
 		if let Ok(video) = &done {
 			let seconds = video["seconds"].as_f64().unwrap_or_default();
 			let (frames, encoded) = (&video["frames"], &video["encoded"]);
-			println!("  video {name}  ({frames} frames, {encoded} encoded, {seconds:.2}s)");
+			outln!("  video {name}  ({frames} frames, {encoded} encoded, {seconds:.2}s)");
 		}
 		Some(done)
 	}
@@ -1707,7 +1708,7 @@ impl<A: Harness> Session<A> {
 		let name = format!("{name}{}", self.suffix);
 		let (scenario, out_dir) = (self.scenario.clone(), self.out_dir.clone());
 		let shot = write_shot(self.target().doc(), &image, &out_dir, A::NAME, &scenario, &name)?;
-		println!("  shot {name}  ({} elements)", shot["elements"]);
+		outln!("  shot {name}  ({} elements)", shot["elements"]);
 		Ok(shot)
 	}
 
@@ -2138,7 +2139,7 @@ pub fn run_file_observed<A: Harness>(
 		[viewport.width, viewport.height] = [w, h];
 	}
 
-	println!("{name}{suffix}  ({}x{}@{})", viewport.width, viewport.height, viewport.scale);
+	outln!("{name}{suffix}  ({}x{}@{})", viewport.width, viewport.height, viewport.scale);
 	let step_err = |step: &Step<A::World>, message: String| RunError::Step {
 		file: file.clone(),
 		line: step.line,
@@ -2180,14 +2181,14 @@ pub fn run_file_observed<A: Harness>(
 		match session.exec(&step.cmd) {
 			Ok(_) => {},
 			Err(ExecError::Unsupported(what)) => {
-				eprintln!(
+				errln!(
 					"  {file}:{}: skipped `{}` ({what} is not implemented yet)",
 					step.line, step.cmd
 				);
 			},
 			Err(ExecError::Failed(message)) => return Err(step_err(step, message)),
 			Err(ExecError::Stop(reason)) => {
-				eprintln!("  {file}:{}: stopped: {reason}", step.line);
+				errln!("  {file}:{}: stopped: {reason}", step.line);
 				break;
 			},
 		}

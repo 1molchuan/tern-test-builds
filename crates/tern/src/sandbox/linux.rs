@@ -22,7 +22,9 @@ use std::{
 	process::{Command, ExitCode, Stdio},
 };
 
-use super::{Args, say};
+use stencil_trace::errln;
+
+use super::Args;
 use crate::limits::Limits;
 
 /// Why the sandbox couldn't be made or the program run in it.
@@ -230,10 +232,10 @@ fn check(name: &str, limits: Limits) -> Result<(), Error> {
 				Some(quota == u64::from(cpus.get()) * period)
 			});
 		if enforced != Some(true) {
-			say(format_args!(
+			errln!(
 				"tern sandbox: this system doesn't let your user cap CPU (systemd doesn't delegate \
 				 the cpu controller); the tab's {cpus} vCPU limit isn't enforced"
-			));
+			);
 		}
 	}
 	if let Some(memory) = limits.memory_mib {
@@ -242,10 +244,10 @@ fn check(name: &str, limits: Limits) -> Result<(), Error> {
 			.and_then(|max| max.trim().parse::<u64>().ok())
 			== Some(u64::from(memory.get()) << 20);
 		if !enforced {
-			say(format_args!(
+			errln!(
 				"tern sandbox: this system doesn't let your user cap memory (systemd doesn't delegate \
 				 the memory controller); the tab's {memory} MiB limit isn't enforced"
-			));
+			);
 		}
 	}
 	Ok(())

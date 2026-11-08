@@ -396,19 +396,25 @@ impl Swapchain for NativeSwapchain {
         }
 
         // We cannot take this by value, as the function returns `self`.
+        // stencil patch: a texture acquired but never presented still holds its
+        // semaphores. wgpu-core keeps it when presenting fails on a lost device
+        // and drops it only after unconfiguring, which panicked here as the
+        // window closed; those semaphores leak instead.
         for semaphore in self.acquire_semaphores.drain(..) {
-            let arc_removed = Arc::into_inner(semaphore).expect(
-                "Trying to destroy a SwapchainAcquireSemaphore that is still in use by a SurfaceTexture",
-            );
+            let Some(arc_removed) = Arc::into_inner(semaphore) else {
+                log::warn!("leaking a SwapchainAcquireSemaphore still in use by a SurfaceTexture");
+                continue;
+            };
             let mutex_removed = arc_removed.into_inner();
 
             unsafe { mutex_removed.destroy(&device.shared.raw) };
         }
 
         for semaphore in self.present_semaphores.drain(..) {
-            let arc_removed = Arc::into_inner(semaphore).expect(
-                "Trying to destroy a SwapchainPresentSemaphores that is still in use by a SurfaceTexture",
-            );
+            let Some(arc_removed) = Arc::into_inner(semaphore) else {
+                log::warn!("leaking SwapchainPresentSemaphores still in use by a SurfaceTexture");
+                continue;
+            };
             let mutex_removed = arc_removed.into_inner();
 
             unsafe { mutex_removed.destroy(&device.shared.raw) };

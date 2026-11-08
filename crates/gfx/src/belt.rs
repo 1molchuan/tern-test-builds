@@ -49,13 +49,15 @@ impl Belt {
 
 	/// Stages `size` bytes for `target` at offset 0: records their copy into
 	/// `encoder` and returns the mapped memory to write them into, which
-	/// must be dropped before [`Self::finish`].
+	/// must be dropped before [`Self::finish`]. `None` when no chunk could
+	/// take them: the GPU ran out of memory for a new one (its buffer is
+	/// invalid), or the device is lost; nothing is copied then.
 	pub(crate) fn write(
 		&mut self,
 		encoder: &mut wgpu::CommandEncoder,
 		target: &wgpu::Buffer,
 		size: wgpu::BufferSize,
-	) -> wgpu::BufferViewMut {
+	) -> Option<wgpu::BufferViewMut> {
 		let size = size.get();
 		let fits = |c: &Chunk| c.used.next_multiple_of(ALIGN) + size <= c.buffer.size();
 		let i = if let Some(i) = self.active.iter().position(fits) {
@@ -71,13 +73,14 @@ impl Belt {
 		};
 		let chunk = &mut self.active[i];
 		let at = chunk.used.next_multiple_of(ALIGN);
+		let Ok(view) = chunk.buffer.slice(at..at + size).get_mapped_range_mut() else {
+			let gone = self.active.swap_remove(i);
+			self.bytes -= gone.buffer.size();
+			return None;
+		};
 		chunk.used = at + size;
 		encoder.copy_buffer_to_buffer(&chunk.buffer, at, target, 0, size);
-		chunk
-			.buffer
-			.slice(at..at + size)
-			.get_mapped_range_mut()
-			.expect("a staging chunk is mapped while it takes writes")
+		Some(view)
 	}
 
 	/// A new mapped chunk for a `size`-byte write; free chunks too small for

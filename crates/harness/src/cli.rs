@@ -36,6 +36,7 @@
 
 use std::{marker::PhantomData, path::PathBuf, process::ExitCode, time::Duration};
 
+use stencil_trace::{errln, outln};
 use stencil_window::cli::{self, Launcher, Usage, fail};
 
 use crate::{
@@ -280,16 +281,16 @@ fn shot<A: Harness>(args: Vec<String>) -> Result<ExitCode, Usage> {
 				out.join(file.file_stem().unwrap_or_default())
 			};
 			match session::run_file(&mut session, file, dir.clone(), opts.sizing, dark, suffix) {
-				Ok(shots) => println!("  → {} shot(s) in {}", shots.len(), dir.display()),
+				Ok(shots) => outln!("  → {} shot(s) in {}", shots.len(), dir.display()),
 				Err(err) => {
-					eprintln!("error: {err}");
+					errln!("error: {err}");
 					failed += 1;
 				},
 			}
 		}
 	}
 	if failed > 0 {
-		eprintln!("{failed} of {} run(s) failed", files.len() * opts.themes.len());
+		errln!("{failed} of {} run(s) failed", files.len() * opts.themes.len());
 		return Ok(ExitCode::FAILURE);
 	}
 	Ok(ExitCode::SUCCESS)
@@ -379,7 +380,7 @@ fn audit<A: Harness + 'static>(args: Vec<String>) -> Result<ExitCode, Usage> {
 		let spawned = stencil_thread::Builder::new(format!("audit-{i}"), stencil_thread::Qos::User)
 			.spawn(move || {
 				if let Err(err) = worker() {
-					eprintln!("error: audit session {i}: {err}");
+					errln!("error: audit session {i}: {err}");
 				}
 			});
 		if let Err(err) = spawned {
@@ -392,7 +393,7 @@ fn audit<A: Harness + 'static>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	for (audited, err) in &results {
 		shots.extend(audited);
 		if let Some(err) = err {
-			eprintln!("error: {err}");
+			errln!("error: {err}");
 			failed.push(err);
 		}
 	}
@@ -401,16 +402,16 @@ fn audit<A: Harness + 'static>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	}
 	shots.sort_by(|a, b| (&a.scenario, &a.shot).cmp(&(&b.scenario, &b.shot)));
 	let summary = crate::touch::summary(&shots, 25);
-	println!("\n{summary}");
+	outln!("\n{summary}");
 	let report = serde_json::json!({ "shots": shots, "failed": failed });
 	let written = std::fs::create_dir_all(&out)
 		.and_then(|()| std::fs::write(out.join("touch.json"), report.to_string()))
 		.and_then(|()| std::fs::write(out.join("touch.txt"), &summary));
 	if let Err(e) = written {
-		eprintln!("error: cannot write the report into {}: {e}", out.display());
+		errln!("error: cannot write the report into {}: {e}", out.display());
 		return Ok(ExitCode::FAILURE);
 	}
-	println!("report: {}", out.join("touch.json").display());
+	outln!("report: {}", out.join("touch.json").display());
 	Ok(ExitCode::SUCCESS)
 }
 
@@ -441,7 +442,7 @@ fn serve<A: Harness>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	};
 	listener.announce(A::NAME);
 	let endpoint = listener.endpoint.clone();
-	eprintln!("{}: serving (`{} ctl quit` stops)", A::NAME, A::NAME);
+	errln!("{}: serving (`{} ctl quit` stops)", A::NAME, A::NAME);
 	let requests = listener.spawn(stencil_thread::Wake::Noop);
 	loop {
 		let request = match requests.recv_timeout(SERVE_IDLE) {
@@ -454,7 +455,7 @@ fn serve<A: Harness>(args: Vec<String>) -> Result<ExitCode, Usage> {
 		};
 		let (result, quit) = session.control(&request.line);
 		let reply = control::reply(result);
-		eprintln!("> {}\n< {}", request.line, reply.chars().take(200).collect::<String>());
+		errln!("> {}\n< {}", request.line, reply.chars().take(200).collect::<String>());
 		let _ = request.reply.send(reply);
 		if quit {
 			break;
@@ -540,7 +541,8 @@ fn help<A: Harness>(args: &[String]) -> Result<ExitCode, Usage> {
 		[topic] if topic == "dev" => crate::help::dev::<A>(crate::help::color()),
 		_ => return Err(Usage(format!("help takes nothing or `dev`, not {:?}", args.join(" ")))),
 	};
-	print!("{text}");
+	// A pager or `head` that quit early is no failure.
+	let _ = std::io::Write::write_all(&mut std::io::stdout().lock(), text.as_bytes());
 	Ok(ExitCode::SUCCESS)
 }
 

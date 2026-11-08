@@ -737,12 +737,19 @@ fn pipeline(device: &wgpu::Device, d: &PipelineDesc<'_>) -> wgpu::RenderPipeline
 /// WARP included) as it is created, which can take seconds for these large
 /// shaders: one after another on the main thread they held back a Windows
 /// window's first frame by their sum.
+///
+/// OpenGL builds them in turn: its one context lock serializes them anyway,
+/// and wgpu-hal panics when a lock waits past six seconds, which the last of
+/// the pool's waiters did behind slow shader links.
 fn pipelines<const N: usize>(
 	device: &wgpu::Device,
 	descs: [PipelineDesc<'_>; N],
 ) -> [wgpu::RenderPipeline; N] {
 	#[cfg(not(target_arch = "wasm32"))]
 	{
+		if device.adapter_info().backend == wgpu::Backend::Gl {
+			return descs.map(|desc| pipeline(device, &desc));
+		}
 		let mut built: [Option<wgpu::RenderPipeline>; N] = [const { None }; N];
 		stencil_thread::pool(Qos::Interactive).scope(|scope| {
 			for (slot, desc) in built.iter_mut().zip(&descs) {

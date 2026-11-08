@@ -120,6 +120,9 @@ x11rb::atom_manager! {
 /// The connection to `$DISPLAY` and its default screen, or why there is
 /// none.
 static CONNECTION: LazyLock<Result<(XCBConnection, usize), String>> = LazyLock::new(|| {
+	// Connecting loads libxcb on first use and panics when it is missing
+	// (Wayland-only systems): load it here to report that instead.
+	x11rb::xcb_ffi::load_libxcb().map_err(|err| format!("cannot load libxcb: {err}"))?;
 	XCBConnection::connect(None).map_err(|err| format!("cannot connect to the X server: {err}"))
 });
 

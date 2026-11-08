@@ -49,6 +49,13 @@ Reruns the build script only when it changes: as a path dependency, its
 default (rerun when any file in the package gets a newer mtime) fired on every
 fresh checkout and rebuilt wgpu and everything on it.
 
+Leaks a Vulkan swapchain's semaphores that an acquired, never presented
+texture still holds when the surface unconfigures, instead of panicking: when
+the device is lost, wgpu-core's present fails before taking the acquired
+texture, and dropping the surface (as the window closed) unconfigured the
+swapchain first ("Trying to destroy a SwapchainAcquireSemaphore that is still
+in use by a SurfaceTexture").
+
 Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < vendor/wgpu-hal.patch`.
 
 --- a/Cargo.toml
@@ -1766,3 +1773,37 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
      queue_shared: Arc<QueueShared>,
  }
  
+--- a/src/vulkan/swapchain/native.rs
++++ b/src/vulkan/swapchain/native.rs
+@@ -396,19 +396,25 @@
+         }
+ 
+         // We cannot take this by value, as the function returns `self`.
++        // stencil patch: a texture acquired but never presented still holds its
++        // semaphores. wgpu-core keeps it when presenting fails on a lost device
++        // and drops it only after unconfiguring, which panicked here as the
++        // window closed; those semaphores leak instead.
+         for semaphore in self.acquire_semaphores.drain(..) {
+-            let arc_removed = Arc::into_inner(semaphore).expect(
+-                "Trying to destroy a SwapchainAcquireSemaphore that is still in use by a SurfaceTexture",
+-            );
++            let Some(arc_removed) = Arc::into_inner(semaphore) else {
++                log::warn!("leaking a SwapchainAcquireSemaphore still in use by a SurfaceTexture");
++                continue;
++            };
+             let mutex_removed = arc_removed.into_inner();
+ 
+             unsafe { mutex_removed.destroy(&device.shared.raw) };
+         }
+ 
+         for semaphore in self.present_semaphores.drain(..) {
+-            let arc_removed = Arc::into_inner(semaphore).expect(
+-                "Trying to destroy a SwapchainPresentSemaphores that is still in use by a SurfaceTexture",
+-            );
++            let Some(arc_removed) = Arc::into_inner(semaphore) else {
++                log::warn!("leaking SwapchainPresentSemaphores still in use by a SurfaceTexture");
++                continue;
++            };
+             let mutex_removed = arc_removed.into_inner();
+ 
+             unsafe { mutex_removed.destroy(&device.shared.raw) };

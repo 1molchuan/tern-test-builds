@@ -1423,10 +1423,12 @@ impl Canvas {
 		if sh.direct {
 			debug_assert!(!buf.split, "direct uploads write one buffer");
 			let raw = buf.buffer(Region::Globals);
-			let mut view = raw
-				.slice(..end)
-				.get_mapped_range_mut()
-				.expect("a free frame buffer is mapped");
+			let Ok(mut view) = raw.slice(..end).get_mapped_range_mut() else {
+				// Its creation ran out of GPU memory, or the device is lost: it
+				// stays taken, and this frame draws without its upload.
+				d.mapped.store(false, Ordering::Release);
+				return;
+			};
 			for region in regions {
 				write(&mut view, region, buf.offset(region) as usize);
 			}
@@ -1441,15 +1443,19 @@ impl Canvas {
 				let Some(size) = wgpu::BufferSize::new(sizes[region as usize]) else {
 					continue;
 				};
-				let mut view = self.belt.write(encoder, buf.buffer(region), size);
-				write(&mut view, region, 0);
+				// Out of GPU memory for staging: this frame draws without it.
+				if let Some(mut view) = self.belt.write(encoder, buf.buffer(region), size) {
+					write(&mut view, region, 0);
+				}
 			}
 			return;
 		}
 		let Some(size) = wgpu::BufferSize::new(end) else {
 			return;
 		};
-		let mut view = self.belt.write(encoder, buf.buffer(Region::Globals), size);
+		let Some(mut view) = self.belt.write(encoder, buf.buffer(Region::Globals), size) else {
+			return;
+		};
 		for region in regions {
 			write(&mut view, region, buf.offset(region) as usize);
 		}

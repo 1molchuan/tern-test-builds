@@ -41,6 +41,7 @@ use std::{path::PathBuf, process::ExitCode};
 use stencil_platform::Associations;
 #[cfg(feature = "associations")]
 use stencil_platform::{AppIdentity, DesktopEntry};
+use stencil_trace::{errln, outln};
 
 use crate::{App, Mode, boot, launch};
 
@@ -150,7 +151,7 @@ pub fn split<A: App>(
 
 /// Prints `err` prefixed with the app name; exit code 1.
 pub fn fail<A: App>(err: impl std::fmt::Display) -> ExitCode {
-	eprintln!("{}: {err}", A::NAME);
+	errln!("{}: {err}", A::NAME);
 	ExitCode::FAILURE
 }
 
@@ -258,7 +259,7 @@ pub fn associate<A: App>(register: bool, args: &[String]) -> Result<ExitCode, Us
 	let app = stencil_platform::app_identity();
 	let associations = launch::associations();
 	if associations == &Associations::default() {
-		println!("{}: nothing to {verb}", A::NAME);
+		outln!("{}: nothing to {verb}", A::NAME);
 		return Ok(ExitCode::SUCCESS);
 	}
 	Ok(apply::<A>(register, verb, app, associations))
@@ -286,7 +287,7 @@ fn apply<A: App>(
 	} else {
 		"unregistered"
 	};
-	println!(
+	outln!(
 		"{}: {done} {} ({}) for this user:\n{}",
 		A::NAME,
 		app.name,
@@ -300,7 +301,7 @@ fn apply<A: App>(
 		} else {
 			"another app (or none)"
 		};
-		println!("  default handler of {}://: {answer}", scheme.scheme);
+		outln!("  default handler of {}://: {answer}", scheme.scheme);
 	}
 	ExitCode::SUCCESS
 }
@@ -371,7 +372,7 @@ pub fn bundle<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	};
 	match crate::bundle::write(app, launch::associations(), &exe, icns, &out, &version) {
 		Ok(path) => {
-			println!("{}: wrote {} ({} {version})", A::NAME, path.display(), app.id);
+			outln!("{}: wrote {} ({} {version})", A::NAME, path.display(), app.id);
 			Ok(ExitCode::SUCCESS)
 		},
 		Err(err) => Ok(fail::<A>(format!("bundle: {err}"))),
@@ -384,7 +385,7 @@ fn help<A: App>(args: &[String]) -> Result<ExitCode, Usage> {
 		return Err(Usage(format!("help takes nothing, not {:?}", args.join(" "))));
 	}
 	let name = A::NAME;
-	println!(
+	outln!(
 		"usage: {name} [{EXIT_AFTER_FIRST_FRAME}] [ARGS]\n       {name} register | \
 		 unregister\n       {name} bundle [--out DIR] [--version V] [--exe PATH] [--icns \
 		 FILE]\n       {name} help"
@@ -396,7 +397,7 @@ fn help<A: App>(args: &[String]) -> Result<ExitCode, Usage> {
 /// where help is (``see `<NAME> <topic>` ``), exit code 2.
 pub fn finish<A: App>(result: Result<ExitCode, Usage>, topic: &str) -> ExitCode {
 	result.unwrap_or_else(|Usage(msg)| {
-		eprintln!("{name}: {msg}\nsee `{name} {topic}`", name = A::NAME);
+		errln!("{name}: {msg}\nsee `{name} {topic}`", name = A::NAME);
 		ExitCode::from(2)
 	})
 }
