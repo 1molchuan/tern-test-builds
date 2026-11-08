@@ -4,7 +4,8 @@
 //! services through UIKit: the general pasteboard, action-sheet context
 //! menus, alerts and document pickers, the share sheet, notifications
 //! (`UNUserNotificationCenter`), the Keychain, `UITextChecker` and
-//! `WKWebView`s over the view. There is no accessibility adapter, Dock,
+//! `WKWebView`s over the view, and haptics through UIKit's feedback
+//! generators (`haptics`). There is no accessibility adapter, Dock,
 //! tray, global shortcut, cursor or drag and drop out of the view. The back
 //! camera streams through AVFoundation ([`crate::camera`]).
 //!
@@ -37,6 +38,7 @@ mod clipboard;
 mod dialog;
 mod document;
 mod gesture;
+mod haptics;
 mod host;
 mod keyrow;
 mod keys;

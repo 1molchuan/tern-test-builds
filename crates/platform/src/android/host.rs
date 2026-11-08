@@ -14,7 +14,7 @@ use std::{
 use android_activity::{AndroidAppWaker, WindowManagerFlags};
 use jni::{jni_sig, jni_str, objects::JValue};
 
-use super::{State, ime::on_ui_thread, now};
+use super::{State, haptics, ime::on_ui_thread, now};
 #[cfg(feature = "notifications")]
 use crate::Notification;
 #[cfg(feature = "share")]
@@ -23,8 +23,8 @@ use crate::ShareData;
 use crate::Tray;
 use crate::{
 	Accelerator, Backdrop, ClipboardData, Contents, Cursor, DialogId, DialogResult, Display, DropOp,
-	Event, HostError, KeepAwake, Menu, MessageBox, OpenDialog, Point, Progress, Rect, Rect64,
-	SaveDialog, Size, TextFieldFrame, TextInput,
+	Event, HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake, Menu, MessageBox,
+	OpenDialog, Point, Progress, Rect, Rect64, SaveDialog, Size, TextFieldFrame, TextInput,
 	menu::{self, Target},
 };
 #[cfg(feature = "webview")]
@@ -38,13 +38,16 @@ use crate::{WebNav, WebViewId};
 /// [`run`](crate::run) runs on).
 pub struct Host {
 	/// What the host and the app share.
-	state: Rc<State>,
+	state:             Rc<State>,
+	/// Whether the device has a vibrator, asked once.
+	haptic_capability: HapticCapability,
 }
 
 impl Host {
 	/// The app's handle on `state`.
-	pub(crate) const fn new(state: Rc<State>) -> Self {
-		Self { state }
+	pub(crate) fn new(state: Rc<State>) -> Self {
+		let haptic_capability = haptics::capability(&state.activity);
+		Self { state, haptic_capability }
 	}
 
 	/// The `ANativeWindow*` of the activity's window, for
@@ -534,6 +537,32 @@ impl Host {
 
 	/// No-op: phones have no system beep.
 	pub const fn beep(&mut self) {}
+
+	/// Whether the device has a vibrator (`Vibrator.hasVibrator`, asked at
+	/// launch), without playing anything: [`HapticCapability::Available`] or
+	/// [`HapticCapability::Unsupported`], or
+	/// [`HapticCapability::Unverified`] when the question failed.
+	pub const fn haptic_capability(&self) -> HapticCapability {
+		self.haptic_capability
+	}
+
+	/// Performs `feedback` through `View.performHapticFeedback` on the decor
+	/// view, with the closest `HapticFeedbackConstants` value for the
+	/// device's API level (see [`HapticFeedback`] for the mapping). The
+	/// user's touch-feedback setting is honored, never overridden; a
+	/// refusal is logged, since the call runs on the Java UI thread after
+	/// this returns.
+	///
+	/// # Errors
+	/// [`HostError::Unsupported`] on devices without a vibrator.
+	/// [`HapticOutcome::Submitted`] means handed to the UI thread, not felt.
+	pub fn haptic(&mut self, feedback: HapticFeedback) -> Result<HapticOutcome, HostError> {
+		if self.haptic_capability == HapticCapability::Unsupported {
+			return Err(HostError::Unsupported);
+		}
+		haptics::perform(&self.state.activity, feedback);
+		Ok(HapticOutcome::Submitted)
+	}
 
 	/// No-op: the app is in front whenever it can take input.
 	pub const fn activate_app(&mut self) {}

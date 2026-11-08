@@ -122,8 +122,22 @@ pub const STATUS_BAR_DARK_CONTENT: isize = 3;
 pub const STATUS_BAR_LIGHT_CONTENT: isize = 1;
 /// `UIViewContentModeTop`.
 pub const CONTENT_MODE_TOP: isize = 5;
+/// `UIImpactFeedbackStyleLight`.
+pub const IMPACT_LIGHT: isize = 0;
+/// `UIImpactFeedbackStyleMedium`.
+pub const IMPACT_MEDIUM: isize = 1;
+/// `UIImpactFeedbackStyleHeavy`.
+pub const IMPACT_HEAVY: isize = 2;
+/// `UIImpactFeedbackStyleSoft`.
+pub const IMPACT_SOFT: isize = 3;
+/// `UIImpactFeedbackStyleRigid`.
+pub const IMPACT_RIGID: isize = 4;
+/// `UINotificationFeedbackTypeSuccess`.
+pub const NOTIFICATION_SUCCESS: isize = 0;
 /// `UINotificationFeedbackTypeWarning`.
-pub const FEEDBACK_WARNING: isize = 1;
+pub const NOTIFICATION_WARNING: isize = 1;
+/// `UINotificationFeedbackTypeError`.
+pub const NOTIFICATION_ERROR: isize = 2;
 
 #[link(name = "UIKit", kind = "framework")]
 unsafe extern "C" {

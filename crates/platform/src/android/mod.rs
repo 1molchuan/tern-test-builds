@@ -32,7 +32,8 @@
 //! declines them (a lift, vertical movement, a second finger, a brief rest
 //! that makes it a press, long presses included), then replayed
 //! with their original times; the system taking Back drops them. The system
-//! clipboard carries text and HTML through `ClipboardManager`.
+//! clipboard carries text and HTML through `ClipboardManager`, and haptics
+//! play through `View.performHapticFeedback` (`haptics`).
 //! There is no native menu sheet, dialog, notification, web view or
 //! accessibility adapter yet. The back camera streams through camera2
 //! (`crate::camera`).
@@ -48,6 +49,7 @@ mod frame;
 #[path = "../ios/gesture.rs"]
 #[allow(dead_code, reason = "Apple Pencil's helpers have no use on Android")]
 mod gesture;
+mod haptics;
 mod host;
 mod ime;
 mod input;

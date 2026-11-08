@@ -38,7 +38,7 @@ fn with_activity<T>(
 }
 
 /// The system's API level (`Build.VERSION.SDK_INT`).
-fn sdk(env: &mut Env<'_>) -> jni::errors::Result<i32> {
+pub(super) fn sdk(env: &mut Env<'_>) -> jni::errors::Result<i32> {
 	env.get_static_field(jni_str!("android/os/Build$VERSION"), jni_str!("SDK_INT"), jni_sig!("I"))?
 		.i()
 }

@@ -22,8 +22,8 @@ use super::share;
 #[cfg(feature = "webview")]
 use super::webview::WebViews;
 use super::{
-	app::StencilViewController, clipboard, dialog, keyrow::RowKey, menu, shell, system, uikit,
-	view::StencilView,
+	app::StencilViewController, clipboard, dialog, haptics::Haptics, keyrow::RowKey, menu, shell,
+	system, uikit, view::StencilView,
 };
 #[cfg(feature = "notifications")]
 use crate::Notification;
@@ -34,9 +34,9 @@ use crate::ShareData;
 #[cfg(feature = "tray")]
 use crate::Tray;
 use crate::{
-	Accelerator, Backdrop, ClipboardData, Contents, Cursor, DialogId, Display, DropOp, HostError,
-	KeepAwake, Menu, MessageBox, OpenDialog, Point, Progress, SaveDialog, Size, TextFieldFrame,
-	TextInput,
+	Accelerator, Backdrop, ClipboardData, Contents, Cursor, DialogId, Display, DropOp,
+	HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake, Menu, MessageBox,
+	OpenDialog, Point, Progress, SaveDialog, Size, TextFieldFrame, TextInput,
 };
 #[cfg(feature = "webview")]
 use crate::{WebNav, WebViewId};
@@ -55,17 +55,20 @@ pub struct Host {
 	/// The view's embedded web views.
 	#[cfg(feature = "webview")]
 	webviews:   WebViews,
+	/// One prepared feedback generator per haptic kind.
+	haptics:    Haptics,
 }
 
 impl Host {
 	/// Wraps the view and its controller.
-	pub(crate) const fn new(
+	pub(crate) fn new(
 		view: Retained<StencilView>,
 		controller: Retained<StencilViewController>,
 	) -> Self {
 		Self {
 			view,
 			controller,
+			haptics: Haptics::new(),
 			#[cfg(feature = "webview")]
 			webviews: WebViews::new(),
 		}
@@ -467,9 +470,33 @@ impl Host {
 		share::share(&self.view, &self.controller, data, anchor.into())
 	}
 
-	/// A warning haptic: phones have no system beep.
+	/// A [`HapticFeedback::Warning`]: phones have no system beep.
 	pub fn beep(&mut self) {
-		shell::beep();
+		if let Err(error) = self.haptic(HapticFeedback::Warning) {
+			tracing::debug!(%error, "no haptic stands in for the beep");
+		}
+	}
+
+	/// Whether the device has a Taptic Engine (CoreHaptics'
+	/// `supportsHaptics`, read at launch), without playing anything:
+	/// [`HapticCapability::Available`] on iPhones,
+	/// [`HapticCapability::Unsupported`] on iPads and the simulator.
+	pub const fn haptic_capability(&self) -> HapticCapability {
+		self.haptics.capability()
+	}
+
+	/// Plays `feedback` on UIKit's selection, impact or notification
+	/// feedback generator (see [`HapticFeedback`] for the mapping). The
+	/// generators stay prepared, so the feedback lands with the touch that
+	/// caused it. UIKit honors the user's System Haptics setting, Low Power
+	/// Mode and camera recording on its own.
+	///
+	/// # Errors
+	/// [`HostError::Unsupported`] on hardware without a Taptic Engine. UIKit
+	/// reports no delivery: [`HapticOutcome::Submitted`] means submitted,
+	/// not felt.
+	pub fn haptic(&mut self, feedback: HapticFeedback) -> Result<HapticOutcome, HostError> {
+		self.haptics.play(feedback)
 	}
 
 	/// No-op: an iOS app is in front whenever it can take input.

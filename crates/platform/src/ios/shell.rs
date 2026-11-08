@@ -1,10 +1,9 @@
-//! Shell services: opening URLs with other apps, showing files in the Files
-//! app and the haptic that stands in for a beep (the trash is
-//! [`stencil_sys::trash`]).
+//! Shell services: opening URLs with other apps and showing files in the
+//! Files app (the trash is [`stencil_sys::trash`]).
 
 use std::path::Path;
 
-use objc2::{msg_send, rc::Retained, runtime::AnyObject};
+use objc2::{msg_send, runtime::AnyObject};
 use objc2_foundation::{NSDictionary, NSString, NSURL};
 
 use super::uikit;
@@ -40,17 +39,4 @@ pub fn reveal(path: &Path) -> Result<(), HostError> {
 	let address = file.absoluteString().map_or_default(|a| a.to_string());
 	let files = address.replacen("file://", "shareddocuments://", 1);
 	open_url(&files)
-}
-
-/// A warning haptic.
-pub fn beep() {
-	let Some(class) = objc2::runtime::AnyClass::get(c"UINotificationFeedbackGenerator") else {
-		return;
-	};
-	// SAFETY: `new` makes a generator; `notificationOccurred:` takes a
-	// `UINotificationFeedbackType`.
-	unsafe {
-		let generator: Retained<AnyObject> = msg_send![class, new];
-		let _: () = msg_send![&*generator, notificationOccurred: uikit::FEEDBACK_WARNING];
-	}
 }
