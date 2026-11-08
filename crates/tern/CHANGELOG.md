@@ -15,22 +15,22 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
-- Tab completion lists file names, not full paths: the folder every candidate shares stays in the list's search field, and typing there matches only the names
+- Tab completion lists file names instead of full paths
 
 ### Fixed
 
-- The question before closing a busy block, tab, session or window keeps the keyboard while programs print: ⏎ closes, Esc cancels, ↑/↓ and Tab move between its buttons, instead of the keys going to the program
-- Markdown tables with long column heads no longer squeeze the first column to one word per line and run off the side: the heads wrap instead
+- Keys pressed at the close confirmation for a busy tab or window no longer go to the running program
+- Markdown tables with long headers no longer squeeze the first column or run off the side
 
 #### omp & agent chats
 
-- Bash commands in Pseudo view no longer squeeze into a one-letter column on a phone or narrow pane, and their variable notes stay short, cutting long values with an ellipsis, instead of drawing over each other
-- Tern no longer freezes for seconds after pasting or typing into a long message in the composer
+- Bash commands in Pseudo view no longer squeeze into a narrow column or overlap in narrow panes
+- Typing or pasting into a long message no longer freezes Tern
 
 #### iOS & Android
 
-- The row of extra keys over the keyboard (esc, ctrl, arrows) no longer disappears from a terminal once you've run a command like `ls` in it, and tapping a command's output no longer puts the keyboard away
-- A chat's folded composer centers its text in the pill instead of sitting high with extra room below it (iPhone)
+- The extra keys row (esc, ctrl, arrows) no longer disappears after running a command, and tapping output no longer hides the keyboard
+- Text in the folded chat composer no longer sits off-center (iPhone)
 
 ## 0.9.12
 
