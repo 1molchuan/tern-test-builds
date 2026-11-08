@@ -23,6 +23,10 @@ versions (`src/changelog.rs`).
 - Dragging tabs, Git refs or notebook cells near the edge of a list scrolls it
 - Search and filter fields have a clear button
 
+### Fixed
+
+- Corrected selection event triggers in tree views to fire only on actual item changes
+
 ## 0.9.13
 
 ### Changed

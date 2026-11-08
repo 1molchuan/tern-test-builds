@@ -154,8 +154,8 @@ pub fn dev<A: Harness>(color: bool) -> String {
 		 finger can't use: covered, cut-off, tiny and invisible controls, colliding and tiny text, \
 		 keycaps, resize handles. FILE plays first in every scenario (a phone to emulate); N \
 		 sessions (default: the cores, at most 8) play side by side on threads of this process. \
-		 Each shot gets <shot>.touch.png outlining its findings and <shot>.touch.json; DIR \
-		 (default target/audit/<app>) gets touch.json and the ranked summary touch.txt",
+		 Each shot gets <shot>.touch.png outlining its findings and <shot>.touch.json; DIR (default \
+		 target/audit/<app>) gets touch.json and the ranked summary touch.txt",
 		"a headless session on a control endpoint, until `quit`",
 		"send one command to `serve` or a window",
 		"send a scenario's commands, paced by the replies",

@@ -22,6 +22,8 @@ pub enum TokenKind {
 	Easing,
 	/// A `font-family` list.
 	FontFamily,
+	/// A CSS length.
+	Length,
 }
 
 /// A custom property kit's sheets read from the theme ([`TOKENS`]).
@@ -75,6 +77,8 @@ pub const TOKENS: &[Token] = &[
 	token("--modal-dim-filter", TokenKind::Filter, "The backdrop filter of that dim."),
 	token("--sans", TokenKind::FontFamily, "Interface text."),
 	token("--mono", TokenKind::FontFamily, "Keycaps, counts, code and identifiers."),
+	token("--r-card", TokenKind::Length, "Corner radius for cards."),
+	token("--r-chip", TokenKind::Length, "Corner radius for chips."),
 	token("--ease", TokenKind::Easing, "Fades and color changes."),
 	token("--out", TokenKind::Easing, "Arrivals and moves: popovers, thumbs, rows."),
 ];

@@ -723,7 +723,12 @@ mod tests {
 
 	/// The kinds `audit` found on `node`.
 	fn kinds(doc: &mut Document, node: NodeId) -> Vec<Kind> {
-		audit(doc).findings.iter().filter(|f| f.node == node).map(|f| f.kind).collect()
+		audit(doc)
+			.findings
+			.iter()
+			.filter(|f| f.node == node)
+			.map(|f| f.kind)
+			.collect()
 	}
 
 	#[test]

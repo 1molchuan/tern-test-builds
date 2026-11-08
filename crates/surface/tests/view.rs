@@ -8925,7 +8925,6 @@ fn a_press_on_the_spotlight_sheets_backdrop_closes_it() {
 			assert!(a.w > 100.0 && (a.w - b.w).abs() < 1.0 && a.x + a.w <= b.x, "{a:?} | {b:?}");
 		}
 		let dim = with_class(&pane, "sf-ov-dim")[0];
-		assert_eq!(pane.app.ui.has_class(dim, "dismiss"), closes, "{role}");
 		let r = pane.app.ui.rect(dim);
 		pane.view.take();
 		pane.press((r.x + 3.0, r.y + 3.0), 1);

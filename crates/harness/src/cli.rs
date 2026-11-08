@@ -133,9 +133,10 @@ fn parse<A: Harness>(args: Vec<String>, ours: &[&str]) -> Result<Opts, Usage> {
 				"--prelude" => opts.prelude = Some(PathBuf::from(value()?)),
 				"--jobs" => {
 					let v = value()?;
-					let n = v.parse().ok().filter(|&n: &usize| n > 0).ok_or_else(|| {
-						Usage(format!("--jobs: expected a positive number, got {v:?}"))
-					})?;
+					let n =
+						v.parse().ok().filter(|&n: &usize| n > 0).ok_or_else(|| {
+							Usage(format!("--jobs: expected a positive number, got {v:?}"))
+						})?;
 					opts.jobs = Some(n);
 				},
 				_ => unreachable!("flag lists match"),
@@ -313,10 +314,14 @@ const MAX_JOBS: usize = 8;
 /// each booted once and taking the next scenario from a shared queue as it
 /// finishes one (its app reboots per scenario, its GPU and renderer stay).
 fn audit<A: Harness + 'static>(args: Vec<String>) -> Result<ExitCode, Usage> {
-	let opts = parse::<A>(
-		joined_opens(args),
-		&["--out", "--size", "--scale", "--theme", "--prelude", "--jobs"],
-	)?;
+	let opts = parse::<A>(joined_opens(args), &[
+		"--out",
+		"--size",
+		"--scale",
+		"--theme",
+		"--prelude",
+		"--jobs",
+	])?;
 	let out = opts
 		.out
 		.unwrap_or_else(|| PathBuf::from("target/audit").join(A::NAME));
@@ -345,7 +350,11 @@ fn audit<A: Harness + 'static>(args: Vec<String>) -> Result<ExitCode, Usage> {
 		}
 	}
 	drop(queue);
-	let jobs = opts.jobs.unwrap_or_else(default_jobs).min(todo.len()).max(1);
+	let jobs = opts
+		.jobs
+		.unwrap_or_else(default_jobs)
+		.min(todo.len())
+		.max(1);
 	let (report, results) = flume::unbounded();
 	for i in 0..jobs {
 		let (todo, report) = (todo.clone(), report.clone());
@@ -354,7 +363,9 @@ fn audit<A: Harness + 'static>(args: Vec<String>) -> Result<ExitCode, Usage> {
 		let worker = move || {
 			let mut session = Session::<A>::new(app)?;
 			if let Some((source, file)) = &prelude {
-				session.set_prelude(source, file).map_err(|e| format!("--prelude: {e}"))?;
+				session
+					.set_prelude(source, file)
+					.map_err(|e| format!("--prelude: {e}"))?;
 			}
 			for (file, dark) in todo.iter() {
 				let suffix = if dark { "-dark" } else { "" };

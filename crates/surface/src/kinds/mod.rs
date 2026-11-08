@@ -214,8 +214,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		Kind::Trace => trace::render(cx, node, m, pass),
 		Kind::Shell => shell::render(cx, node, m, pass),
 	}
-	if matches!(node.kind(), Kind::Menu | Kind::Menubar | Kind::Breadcrumb | Kind::Nav | Kind::Shell)
-	{
+	if matches!(node.kind(), Kind::Menu | Kind::Menubar | Kind::Breadcrumb | Kind::Nav) {
 		m.fit.get_or_insert_with(Default::default).always = true;
 	}
 }
@@ -266,8 +265,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		Kind::Select => select::fit(cx, node, m),
 		_ => {},
 	}
-	if matches!(node.kind(), Kind::Menu | Kind::Menubar | Kind::Breadcrumb | Kind::Nav | Kind::Shell)
-	{
+	// Shell's fixed menu uses viewport coordinates of its own.
+	if matches!(node.kind(), Kind::Menu | Kind::Menubar | Kind::Breadcrumb | Kind::Nav) {
 		menu::fit(cx.ui, m.el);
 	}
 }

@@ -818,17 +818,19 @@ type ControlledIntent<A> = Rc<dyn Fn(&mut A, ControlledSelectIntent)>;
 type ControlledEnabled = Rc<dyn Fn() -> bool>;
 
 struct ControlledSelectInner<A: 'static> {
-	root:    NodeId,
-	button:  NodeId,
-	menu:    Option<NodeId>,
-	state:   ControlledSelectState,
-	icon:    ControlledIcon<A>,
-	label:   ControlledLabel<A>,
-	intent:  ControlledIntent<A>,
-	enabled: ControlledEnabled,
-	up:      bool,
-	end:     bool,
-	reveal:  bool,
+	root:       NodeId,
+	button:     NodeId,
+	menu:       Option<NodeId>,
+	state:      ControlledSelectState,
+	host_value: Option<Option<String>>,
+	host_open:  Option<bool>,
+	icon:       ControlledIcon<A>,
+	label:      ControlledLabel<A>,
+	intent:     ControlledIntent<A>,
+	enabled:    ControlledEnabled,
+	up:         bool,
+	end:        bool,
+	reveal:     bool,
 }
 
 /// A pointer-only select whose host supplies data and receives user intent.
@@ -864,6 +866,8 @@ impl<A: HasUi> ControlledSelect<A> {
 				button,
 				menu: None,
 				state: ControlledSelectState::default(),
+				host_value: None,
+				host_open: None,
 				icon: Rc::new(icon),
 				label: Rc::new(label),
 				enabled: Rc::new(enabled),
@@ -941,9 +945,22 @@ impl<A: HasUi> ControlledSelect<A> {
 		this
 	}
 
-	/// Replaces all host state without reporting an intent.
-	pub fn update(&self, ui: &mut Ui<A>, state: ControlledSelectState) {
-		self.inner.borrow_mut().state = state;
+	/// Updates host state without reporting an intent. Unchanged value and open
+	/// props retain optimistic pointer changes until the host changes them.
+	pub fn update(&self, ui: &mut Ui<A>, mut state: ControlledSelectState) {
+		let mut inner = self.inner.borrow_mut();
+		if inner.host_value.as_ref() == Some(&state.value) {
+			state.value.clone_from(&inner.state.value);
+		} else {
+			inner.host_value = Some(state.value.clone());
+		}
+		if inner.host_open == Some(state.open) {
+			state.open = inner.state.open;
+		} else {
+			inner.host_open = Some(state.open);
+		}
+		inner.state = state;
+		drop(inner);
 		self.draw(ui);
 	}
 

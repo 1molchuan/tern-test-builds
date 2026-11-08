@@ -697,6 +697,7 @@ impl<A: HasUi> Component<A> for Tree<A> {
 				let Some(node) = node_of(ui, root, ev.target) else {
 					return;
 				};
+				let changed = handle.selected_node(ui) != Some(node);
 				select_node(ui, root, Some(node));
 				ui.focus(node);
 				let id = node_id(ui, node);
@@ -708,7 +709,7 @@ impl<A: HasUi> Component<A> for Tree<A> {
 				if let (Some(open), Some(f)) = (toggled, &on_toggle) {
 					f(app, &id, open);
 				}
-				if let Some(f) = &on_select {
+				if changed && let Some(f) = &on_select {
 					f(app, &id);
 				}
 			});
@@ -781,6 +782,7 @@ impl<A: HasUi> Component<A> for Tree<A> {
 			};
 			let mut selection = Selection::new();
 			selection.select_only(node_id(ui, node));
+			let selected = handle.selected_node(ui);
 			let action = driver.apply(ui, &mut selection, action);
 			if let TreeNavAction::Fold(open) = action {
 				set_open(ui, node, open);
@@ -803,7 +805,9 @@ impl<A: HasUi> Component<A> for Tree<A> {
 			let next = shown[to];
 			select_node(ui, root, Some(next));
 			let id = node_id(ui, next);
-			if let Some(f) = &on_select {
+			if selected != Some(next)
+				&& let Some(f) = &on_select
+			{
 				f(app, &id);
 			}
 		});

@@ -943,7 +943,7 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 }
 
 /* ---------- empty state */
-.tn-empty {
+.tn-stage .tn-empty.kit-empty {
 	position: absolute;
 	inset: 0;
 	z-index: 2;

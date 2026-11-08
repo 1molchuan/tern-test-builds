@@ -731,8 +731,9 @@ button.cp-sw:hover {
 }
 
 /* color well: a swatch and its hex on a card button */
-/* Shared empty states and metadata chips. */
-.kit-empty.standard {
+/* Shared empty states and metadata chips. The empty state's own box sits at
+   zero specificity (`:where`) so a host's rules (showing or hiding it) win. */
+:where(.kit-empty.standard) {
 	display: flex;
 	flex-direction: column;
 	align-items: center;
@@ -740,11 +741,13 @@ button.cp-sw:hover {
 	padding: 20px;
 	color: var(--t3);
 	text-align: center;
-	&.inline {
-		display: block;
-		padding: 8px;
-		text-align: left;
-	}
+}
+:where(.kit-empty.standard.inline) {
+	display: block;
+	padding: 8px;
+	text-align: left;
+}
+.kit-empty.standard {
 	.kit-empty-title {
 		color: var(--t1);
 		font-weight: 550;
