@@ -780,11 +780,14 @@ Specificity follows Selectors 4.
 | `:root` | The document root (never inside a scoped sheet) |
 | `:empty` | No child elements or text |
 | `:not(S#)`, `:is(S#)`, `:where(S#)` | `:where` adds no specificity |
+| `:has(R#)` | An element below it (or after it, for `+ …`) matches an argument; specificity as `:is` |
 
 The arguments of `:not()`, `:is()` and `:where()` are complex selectors: `:where(table.grid th)`,
 `:is(.a > .b, .c + .d)` and `:not(.off *)` all work, the element being each argument's subject. `of S` takes
-compound selectors only (`:nth-child(2n of .on)`). Everything else (`:has()`, `:enabled`, `:link`, `:visited`,
-`:target`, `:placeholder-shown`, `:read-only`, …) is an unsupported pseudo-class.
+compound selectors only (`:nth-child(2n of .on)`). The arguments of `:has()` are relative to the element:
+`.card:has(img)` (a descendant), `.list:has(> .on)` (a child), `li:has(+ li.sel)` (the next sibling); `:has()`
+cannot stand inside another `:has()`. Everything else (`:enabled`, `:link`, `:visited`, `:target`,
+`:placeholder-shown`, `:read-only`, …) is an unsupported pseudo-class.
 
 ### Pseudo-elements
 
@@ -798,7 +801,7 @@ compound selectors only (`:nth-child(2n of .on)`). Everything else (`:has()`, `:
 | `::highlight(name)` | A text field's atoms of custom highlight `name` (chat attachment tokens); `color` and `background-color` apply |
 | `::-webkit-scrollbar` | Only `display: none` (hides the scrollbar) |
 
-A pseudo-element must end the selector, and cannot appear inside `:is()`/`:not()`/`:where()`.
+A pseudo-element must end the selector, and cannot appear inside `:is()`/`:not()`/`:where()`/`:has()`.
 
 ## At-rules
 

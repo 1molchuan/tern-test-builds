@@ -1137,6 +1137,101 @@ fn complex_is_where_and_not_arguments_follow_their_context() {
 }
 
 #[test]
+fn has_matches_relative_to_its_anchor() {
+	let mut doc = doc_with("");
+	let body = doc.body();
+	let card = el(&mut doc, body, Tag::Div, "card");
+	let wrap = el(&mut doc, card, Tag::Div, "a");
+	let img = el(&mut doc, wrap, Tag::Img, "");
+	let next = el(&mut doc, body, Tag::Div, "x");
+	let inner = el(&mut doc, next, Tag::Span, "b");
+	let has = |doc: &Document, n, sel: &str| doc.matches(n, sel);
+	assert!(has(&doc, card, ".card:has(img)"), "any descendant");
+	assert!(!has(&doc, card, ":has(> img)") && has(&doc, card, ":has(> .a > img)"));
+	assert!(!has(&doc, img, ":has(img)"), "not the anchor itself");
+	assert!(has(&doc, card, ":has(+ .x)") && !has(&doc, card, ":has(+ * + .x)"));
+	assert!(has(&doc, card, ":has(+ .x > .b)") && !has(&doc, card, ":has(+ .x > .a)"));
+	assert!(!has(&doc, wrap, ":has(+ .x)"), "the sibling of an ancestor");
+	// The argument's compounds stand below the anchor; an `:is()` inside may
+	// look anywhere.
+	assert!(has(&doc, card, ":has(.a img)") && !has(&doc, wrap, ":has(.a img)"));
+	assert!(has(&doc, wrap, ":has(:is(.a img))"));
+	assert!(!has(&doc, body, ":has(.card + .x .a)") && has(&doc, body, ":has(.card + .x .b)"));
+	assert!(has(&doc, inner, ":not(:has(*))"));
+}
+
+#[test]
+fn has_follows_changes_below_and_beside_its_anchor() {
+	let mut doc = doc_with(
+		".card:has(.on){margin-left:1px} .card:has(> .on) .title{margin-top:2px} li:has(+ \
+		 li.sel){margin-right:3px} .a:has(.x) + .b{margin-bottom:4px} .box:has(:hover){opacity:.5} \
+		 .slot:has(> :empty){padding-left:5px}",
+	);
+	let body = doc.body();
+	let left = |doc: &mut Document, n| px(&style(doc, n), Property::MarginLeft);
+	// A class deep below the anchor; the element leaving and coming back.
+	let card = el(&mut doc, body, Tag::Div, "card");
+	let title = el(&mut doc, card, Tag::Div, "title");
+	let deep = el(&mut doc, title, Tag::Span, "");
+	assert_eq!(left(&mut doc, card), 0.0);
+	doc.add_class(deep, "on");
+	assert_eq!(left(&mut doc, card), 1.0);
+	doc.detach(deep);
+	assert_eq!(left(&mut doc, card), 0.0, "removed");
+	doc.append(title, deep);
+	assert_eq!(left(&mut doc, card), 1.0, "inserted");
+	// An ancestor compound's `:has()` decides for its descendants.
+	let top = |doc: &mut Document| px(&style(doc, title), Property::MarginTop);
+	assert_eq!(top(&mut doc), 0.0, "`.on` is no child of the card");
+	let child = el(&mut doc, card, Tag::Span, "on");
+	assert_eq!(top(&mut doc), 2.0);
+	doc.remove_class(child, "on");
+	assert_eq!(top(&mut doc), 0.0);
+	// `+` steps: the anchor before the element that changed.
+	let list = el(&mut doc, body, Tag::Ul, "");
+	let items: Vec<NodeId> = (0..3).map(|_| el(&mut doc, list, Tag::Li, "")).collect();
+	doc.add_class(items[2], "sel");
+	let right = |doc: &mut Document, n| px(&style(doc, n), Property::MarginRight);
+	assert_eq!([right(&mut doc, items[0]), right(&mut doc, items[1])], [0.0, 3.0]);
+	let between = doc.create(Tag::Li);
+	doc.insert_before(list, between, Some(items[2]));
+	assert_eq!(right(&mut doc, items[1]), 0.0, "no longer before the selected one");
+	assert_eq!(right(&mut doc, between), 3.0);
+	// A sibling compound's `:has()` decides for the sibling after it.
+	let a = el(&mut doc, body, Tag::Div, "a");
+	let b = el(&mut doc, body, Tag::Div, "b");
+	let x = el(&mut doc, a, Tag::Span, "");
+	assert_eq!(px(&style(&mut doc, b), Property::MarginBottom), 0.0);
+	doc.add_class(x, "x");
+	assert_eq!(px(&style(&mut doc, b), Property::MarginBottom), 4.0);
+	// State below the anchor, and `:empty` turning as text comes and goes.
+	let boxed = el(&mut doc, body, Tag::Div, "box");
+	let hovered = el(&mut doc, boxed, Tag::Span, "");
+	doc.node_mut(hovered)
+		.element_state
+		.set(ElementState::HOVER, true);
+	doc.mark_style(hovered);
+	assert_eq!(style(&mut doc, boxed).number(Property::Opacity), Some(0.5));
+	let slot = el(&mut doc, body, Tag::Div, "slot");
+	let field = el(&mut doc, slot, Tag::Span, "");
+	assert_eq!(px(&style(&mut doc, slot), Property::PaddingLeft), 5.0);
+	doc.set_text(field, "full");
+	assert_eq!(px(&style(&mut doc, slot), Property::PaddingLeft), 0.0);
+}
+
+#[test]
+fn a_context_inside_has_reaches_anchors_below_it() {
+	let mut doc = doc_with(".box:has(:is(.ctx .x)){margin-left:1px}");
+	let body = doc.body();
+	let outer = el(&mut doc, body, Tag::Div, "");
+	let boxed = el(&mut doc, outer, Tag::Div, "box");
+	el(&mut doc, boxed, Tag::Span, "x");
+	assert_eq!(px(&style(&mut doc, boxed), Property::MarginLeft), 0.0);
+	doc.add_class(outer, "ctx");
+	assert_eq!(px(&style(&mut doc, boxed), Property::MarginLeft), 1.0, "a context above the anchor");
+}
+
+#[test]
 fn a_sibling_step_inside_is_follows_the_previous_sibling() {
 	let mut doc = doc_with(":is(.a + .b){margin-bottom:4px}");
 	let body = doc.body();

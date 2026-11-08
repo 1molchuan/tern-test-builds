@@ -1,7 +1,8 @@
 //! Selector model: compound selectors joined by descendant/child/sibling
 //! combinators, an optional trailing pseudo-element, and Selectors 4
 //! specificity. `:not()`, `:is()` and `:where()` take complex selectors
-//! (`:where(table.x th)`); `:nth-child(… of S)` takes compounds.
+//! (`:where(table.x th)`), `:has()` relative ones (`:has(> img, + .x)`);
+//! `:nth-child(… of S)` takes compounds.
 //!
 //! Selectors of nested rules ([`nested_selector_list`]) resolve `&` against
 //! the enclosing rule's selectors here, so everything downstream sees plain
@@ -134,6 +135,11 @@ pub enum PseudoClass {
 	Is(Vec<Selector>),
 	/// `:where(<complex-selector>#)`: `:is()` that adds no specificity.
 	Where(Vec<Selector>),
+	/// `:has(<relative-selector>#)`: some element related to this one (its
+	/// anchor) as an argument says matches it. Each argument's first
+	/// combinator links it to the anchor: a descendant (none written), a
+	/// child (`>`) or the next sibling (`+`). Never inside another `:has()`.
+	Has(Vec<Selector>),
 }
 
 impl PseudoClass {
@@ -148,11 +154,13 @@ impl PseudoClass {
 			| Self::NthLastChild(..)
 			| Self::NthOfType(_)
 			| Self::NthLastOfType(_) => true,
-			Self::Not(list) | Self::Is(list) | Self::Where(list) => list.iter().any(|s| {
-				s.parts.iter().any(|(combinator, c)| {
-					*combinator == Combinator::NextSibling || c.pseudo.iter().any(Self::is_structural)
+			Self::Not(list) | Self::Is(list) | Self::Where(list) | Self::Has(list) => {
+				list.iter().any(|s| {
+					s.parts.iter().any(|(combinator, c)| {
+						*combinator == Combinator::NextSibling || c.pseudo.iter().any(Self::is_structural)
+					})
 				})
-			}),
+			},
 			_ => false,
 		}
 	}
@@ -260,7 +268,7 @@ impl Compound {
 		for p in &self.pseudo {
 			let (na, nb, nc) = match p {
 				// The most specific argument's.
-				PseudoClass::Not(args) | PseudoClass::Is(args) => args
+				PseudoClass::Not(args) | PseudoClass::Is(args) | PseudoClass::Has(args) => args
 					.iter()
 					.map(|s| unpack(s.specificity))
 					.max()
@@ -311,8 +319,9 @@ fn count(n: usize) -> u32 {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Selector {
 	/// Compounds left to right; each carries the combinator linking it to the
-	/// previous compound (the first entry's combinator is meaningless and is
-	/// [`Combinator::Descendant`]).
+	/// previous compound. The first entry's links a `:has()` argument to its
+	/// anchor; anywhere else it is meaningless and is
+	/// [`Combinator::Descendant`].
 	pub parts:          Vec<(Combinator, Compound)>,
 	/// Pseudo-element applying to the last compound.
 	pub pseudo_element: Option<PseudoElement>,
@@ -350,7 +359,7 @@ pub fn parse_selectors(src: &str) -> Result<Vec<Selector>, ParseError> {
 /// Parses a comma-separated selector list.
 pub fn selector_list(input: &mut Parser<'_>) -> PResult<Vec<Selector>> {
 	input.parse_comma_separated(|i| {
-		let draft = draft(i, false)?;
+		let draft = draft(i, Place::Plain)?;
 		let specificity = pack_specificity(draft.own_specificity());
 		let parts = draft
 			.parts
@@ -383,13 +392,48 @@ pub fn nested_selector_list(
 	if parents.iter().any(|p| p.pseudo_element.is_some()) {
 		return invalid("rules cannot nest inside a pseudo-element's rule");
 	}
-	let drafts = input.parse_comma_separated(|i| draft(i, true))?;
+	let drafts = input.parse_comma_separated(|i| draft(i, Place::Nested))?;
 	let amp = unpack(parents.iter().map(|p| p.specificity).max().unwrap_or(0));
 	let mut out = Vec::new();
 	for draft in drafts {
 		draft.nest(parents, amp, &mut out)?;
 	}
 	Ok(out)
+}
+
+/// Where a selector stands, which decides what it may hold.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+	/// A rule's selector, or an argument outside `:has()`.
+	Plain,
+	/// A nested rule's selector: `&` and a leading combinator.
+	Nested,
+	/// A `:has()` argument: a leading combinator linking it to the anchor.
+	Has,
+	/// An argument inside a `:has()` argument (`:has(:is(…))`).
+	InHas,
+}
+
+impl Place {
+	/// Whether a combinator may lead the selector.
+	const fn leads(self) -> bool {
+		matches!(self, Self::Nested | Self::Has)
+	}
+
+	/// Whether `:has()` may stand in it: anywhere but within a `:has()`.
+	const fn allows_has(self) -> bool {
+		matches!(self, Self::Plain | Self::Nested)
+	}
+
+	/// Where the arguments of a functional pseudo-class in it (`:is()`,
+	/// `of S`) stand.
+	const fn argument(self) -> Self {
+		if self.allows_has() {
+			Self::Plain
+		} else {
+			Self::InHas
+		}
+	}
 }
 
 /// A complex selector as written, before `&` is resolved: compounds with the
@@ -502,11 +546,10 @@ fn splice(
 	Some(out)
 }
 
-/// Parses one complex selector; `nested` allows `&` and a leading
-/// combinator.
-fn draft(input: &mut Parser<'_>, nested: bool) -> PResult<Draft> {
+/// Parses one complex selector standing at `place`.
+fn draft(input: &mut Parser<'_>, place: Place) -> PResult<Draft> {
 	input.skip_whitespace();
-	let leading = if nested {
+	let leading = if place.leads() {
 		input
 			.try_parse(|i| {
 				let token = i.next()?.clone();
@@ -526,7 +569,7 @@ fn draft(input: &mut Parser<'_>, nested: bool) -> PResult<Draft> {
 	let mut pseudo_element = None;
 	loop {
 		let mut amp = false;
-		let (compound, pe) = compound(input, nested.then_some(&mut amp))?;
+		let (compound, pe) = compound(input, place, &mut amp)?;
 		parts.push((combinator, compound, amp));
 		if pe.is_some() {
 			pseudo_element = pe;
@@ -592,11 +635,13 @@ fn pseudo_element_named(name: &str) -> Option<PseudoElement> {
 	})
 }
 
-/// Parses a compound selector and an optional trailing pseudo-element. With
-/// `amp`, `&` may stand in it (and sets the flag); without, it is an error.
+/// Parses a compound selector standing at `place` and an optional trailing
+/// pseudo-element; sets `amp` when `&` stands in it (only a nested rule's
+/// selector may hold one).
 fn compound(
 	input: &mut Parser<'_>,
-	mut amp: Option<&mut bool>,
+	place: Place,
+	amp: &mut bool,
 ) -> PResult<(Compound, Option<PseudoElement>)> {
 	let mut out = Compound::default();
 	let mut any = false;
@@ -609,13 +654,11 @@ fn compound(
 		match token {
 			Token::Ident(name) if !any => out.tag = Some(name.to_ascii_lowercase()),
 			Token::Delim('*') if !any => {},
-			Token::Delim('&') => match amp.as_deref_mut() {
-				Some(flag) => *flag = true,
-				None => {
-					return invalid(
-						"`&` only stands in a nested rule's selector, outside `:is()`/`:not()`",
-					);
-				},
+			Token::Delim('&') if place == Place::Nested => *amp = true,
+			Token::Delim('&') => {
+				return invalid(
+					"`&` only stands in a nested rule's selector, outside `:is()`/`:not()`/`:has()`",
+				);
 			},
 			Token::IDHash(id) => out.id = Some(id.to_string()),
 			Token::Delim('.') => {
@@ -679,21 +722,21 @@ fn compound(
 							_ => return invalid(format!("unsupported pseudo-class `:{lower}`")),
 						});
 					},
-					Token::Function(name) if name.eq_ignore_ascii_case("not") => {
-						let args = input.parse_nested_block(complex_list)?;
-						out.pseudo.push(PseudoClass::Not(args));
-					},
-					Token::Function(name) if name.eq_ignore_ascii_case("is") => {
-						let args = input.parse_nested_block(complex_list)?;
-						out.pseudo.push(PseudoClass::Is(args));
-					},
-					Token::Function(name) if name.eq_ignore_ascii_case("where") => {
-						let args = input.parse_nested_block(complex_list)?;
-						out.pseudo.push(PseudoClass::Where(args));
-					},
 					Token::Function(name) => {
 						let lower = name.to_ascii_lowercase();
-						let pseudo = input.parse_nested_block(|i| structural(&lower, i))?;
+						let inner = place.argument();
+						let pseudo = match lower.as_str() {
+							"not" => PseudoClass::Not(input.parse_nested_block(|i| arguments(i, inner))?),
+							"is" => PseudoClass::Is(input.parse_nested_block(|i| arguments(i, inner))?),
+							"where" => {
+								PseudoClass::Where(input.parse_nested_block(|i| arguments(i, inner))?)
+							},
+							"has" if place.allows_has() => {
+								PseudoClass::Has(input.parse_nested_block(|i| arguments(i, Place::Has))?)
+							},
+							"has" => return invalid("`:has()` cannot stand inside a `:has()` argument"),
+							_ => input.parse_nested_block(|i| structural(&lower, i, inner))?,
+						};
 						out.pseudo.push(pseudo);
 					},
 					t => return unexpected(&t),
@@ -713,32 +756,35 @@ fn compound(
 	Ok((out, pseudo_element))
 }
 
-/// Parses a comma-separated complex selector list (`:not()`, `:is()` and
-/// `:where()` arguments): no `&`, no leading combinator, no pseudo-element.
-fn complex_list(input: &mut Parser<'_>) -> PResult<Vec<Selector>> {
+/// Parses the comma-separated complex selectors of `:not()`, `:is()` and
+/// `:where()` (`place` [`Place::Plain`] or [`Place::InHas`]) or the relative
+/// ones of `:has()` ([`Place::Has`]; the first combinator, a descendant step
+/// unless written, links each to the anchor). No `&`, no pseudo-element.
+fn arguments(input: &mut Parser<'_>, place: Place) -> PResult<Vec<Selector>> {
 	input.parse_comma_separated(|i| {
-		let draft = draft(i, false)?;
+		let draft = draft(i, place)?;
 		if draft.pseudo_element.is_some() {
 			return invalid("pseudo-elements are not allowed in a selector argument");
 		}
 		let specificity = pack_specificity(draft.own_specificity());
-		Ok(Selector {
-			parts: draft
-				.parts
-				.into_iter()
-				.map(|(combinator, compound, _)| (combinator, compound))
-				.collect(),
-			pseudo_element: None,
-			specificity,
-		})
+		let mut parts: Vec<_> = draft
+			.parts
+			.into_iter()
+			.map(|(combinator, compound, _)| (combinator, compound))
+			.collect();
+		if let Some(link) = draft.leading {
+			parts[0].0 = link;
+		}
+		Ok(Selector { parts, pseudo_element: None, specificity })
 	})
 }
 
-/// Parses a comma-separated compound list (`of S` arguments).
-fn compound_list(input: &mut Parser<'_>) -> PResult<Vec<Compound>> {
+/// Parses a comma-separated compound list (`of S` arguments) standing at
+/// `place`.
+fn compound_list(input: &mut Parser<'_>, place: Place) -> PResult<Vec<Compound>> {
 	input.parse_comma_separated(|i| {
 		i.skip_whitespace();
-		let (c, pe) = compound(i, None)?;
+		let (c, pe) = compound(i, place, &mut false)?;
 		if pe.is_some() {
 			return invalid("pseudo-elements are not allowed in a selector argument");
 		}
@@ -747,17 +793,18 @@ fn compound_list(input: &mut Parser<'_>) -> PResult<Vec<Compound>> {
 	})
 }
 
-/// Parses the arguments of `:nth-child()` and friends. Any other name is
-/// reported as unsupported before its arguments are read, which another
-/// grammar (`:has(.a)`) would fail as an unexpected token.
-fn structural(name: &str, input: &mut Parser<'_>) -> PResult<PseudoClass> {
+/// Parses the arguments of `:nth-child()` and friends, an `of S` list
+/// standing at `place`. Any other name is reported as unsupported before its
+/// arguments are read, which another grammar (`:host(.a)`) would fail as an
+/// unexpected token.
+fn structural(name: &str, input: &mut Parser<'_>, place: Place) -> PResult<PseudoClass> {
 	let nth = |i: &mut Parser<'_>| -> PResult<Nth> {
 		let (a, b) = cssparser::parse_nth(i)?;
 		Ok(Nth { a, b })
 	};
 	let of = |i: &mut Parser<'_>| -> PResult<Option<Vec<Compound>>> {
 		if i.try_parse(|i| i.expect_ident_matching("of")).is_ok() {
-			return compound_list(i).map(Some);
+			return compound_list(i, place).map(Some);
 		}
 		Ok(None)
 	};

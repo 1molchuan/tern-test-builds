@@ -108,6 +108,8 @@ enum CompiledPseudo {
 	Not(Box<[Alternative]>),
 	/// `:is(...)`: any of the listed selectors.
 	Is(Box<[Alternative]>),
+	/// `:has(...)`: any of the listed relative selectors.
+	Has(Box<[Relative]>),
 }
 
 /// One selector of an `:is()` / `:not()` list, compounds left to right as in
@@ -158,7 +160,9 @@ impl Alternative {
 		for (j, (_, compound)) in parts[..last].iter().enumerate() {
 			compound.record_tested(&Relaxed::default(), deps);
 			compound.record_contexts(false, deps);
-			if parts[j + 1].0 == Combinator::NextSibling {
+			let beside = parts[j + 1].0 == Combinator::NextSibling;
+			compound.record_has(&Relaxed::default(), HasReach::beside(beside), deps);
+			if beside {
 				compound.record_sibling(deps);
 			} else {
 				let below = if subject {
@@ -191,6 +195,59 @@ impl Alternative {
 				}
 			}
 		}
+	}
+}
+
+/// One argument of a `:has()`, compounds left to right as in
+/// [`CompiledSelector`] but with the first one's combinator linking it to the
+/// anchor (the element testing the `:has()`): the last is tested on the
+/// elements below the anchor, or in the subtree of a later sibling of it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Relative {
+	/// Compounds left to right.
+	parts: Box<[(Combinator, CompiledCompound)]>,
+	/// The `+` steps it starts with: the elements tested are in the subtree of
+	/// the anchor's element sibling that many after it (0: below the anchor).
+	span:  usize,
+	/// How many levels below the anchor (or that sibling) the elements tested
+	/// stand: its `>` steps. `None` for any: a descendant step, or an
+	/// `:is()` / `:not()` alternative with a context, which may stand anywhere.
+	depth: Option<usize>,
+}
+
+impl Relative {
+	/// Compiles one `:has()` argument (never empty: the parser rejects an
+	/// empty argument).
+	fn new(selector: &Selector) -> Self {
+		let parts: Box<[(Combinator, CompiledCompound)]> = selector
+			.parts
+			.iter()
+			.map(|(combinator, compound)| (*combinator, CompiledCompound::new(compound)))
+			.collect();
+		let span = parts
+			.iter()
+			.take_while(|(link, _)| *link == Combinator::NextSibling)
+			.count();
+		let open = parts
+			.iter()
+			.any(|(link, c)| *link == Combinator::Descendant || c.nests_contexts());
+		let depth = (!open).then(|| {
+			parts
+				.iter()
+				.filter(|(link, _)| *link == Combinator::Child)
+				.count()
+		});
+		Self { parts, span, depth }
+	}
+
+	/// Every compound.
+	fn compounds(&self) -> impl Iterator<Item = &CompiledCompound> {
+		self.parts.iter().map(|(_, c)| c)
+	}
+
+	/// Whether no element can ever match it.
+	fn never(&self) -> bool {
+		self.compounds().any(|c| c.never)
 	}
 }
 
@@ -272,7 +329,8 @@ impl Prefix {
 
 	/// Whether element `node`, whose ancestors `bloom` holds, matches.
 	fn matches(&self, cx: &MatchCx<'_>, node: NodeId, bloom: &Bloom) -> bool {
-		self.filter.admits(bloom) && cx.matches_at(&self.parts, self.parts.len() - 1, node, None)
+		self.filter.admits(bloom)
+			&& cx.matches_at(&self.parts, self.parts.len() - 1, node, Scope::Document)
 	}
 }
 
@@ -388,6 +446,49 @@ pub(super) enum Feature {
 	Attr(Atom),
 	/// A state flag flipped.
 	State(ElementState),
+	/// A `:has()` the element anchors may match differently.
+	Has,
+}
+
+/// What a `:has()` that may match differently re-matches
+/// ([`AncestorDeps::has_anchors`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HasReach {
+	/// The anchor and, when an ancestor compound holds the `:has()`, the
+	/// descendants matching the rest of the selector ([`Feature::Has`]).
+	Anchor,
+	/// Everything below the anchor's parent: a sibling compound holds the
+	/// `:has()` (`.a:has(.x) + .b`, `:nth-child(… of :has(.x))`).
+	Siblings,
+}
+
+impl HasReach {
+	/// The reach of a `:has()` on a compound linked to the next one by a `+`
+	/// step (`beside`) or not.
+	const fn beside(beside: bool) -> Self {
+		if beside { Self::Siblings } else { Self::Anchor }
+	}
+}
+
+/// The elements whose `:has()` argument may match differently after a change
+/// at another element.
+#[derive(Debug, PartialEq)]
+struct HasAnchor {
+	/// The compound holding the `:has()` (with its host's requirements when
+	/// nested in `:is()` / `:not()`), relaxed: anchors meet it.
+	filter:     Relaxed,
+	/// [`Relative::span`]: 0 when anchors are ancestors of the changed
+	/// element, else they are siblings of it or of one of its ancestors, the
+	/// closest this many before it.
+	span:       usize,
+	/// [`Relative::depth`]: how many levels above the changed element the
+	/// anchor (for a `span`, the sibling it precedes) stands at most.
+	depth:      Option<usize>,
+	/// The argument tests positions among siblings: with a `span`, an anchor
+	/// after the changed element may match differently too.
+	positional: bool,
+	/// What a flip re-matches.
+	reach:      HasReach,
 }
 
 /// What selectors test, for invalidation: descendant invalidation sets for
@@ -401,6 +502,16 @@ pub(super) struct AncestorDeps {
 	descendant_attrs:    FxHashMap<Atom, Vec<DescendantEntry>>,
 	/// Descendant invalidation entries by state flag ([`STATES`] order).
 	descendant_states:   [Vec<DescendantEntry>; 5],
+	/// Descendant invalidation entries of ancestor compounds holding a
+	/// `:has()` ([`Feature::Has`]).
+	descendant_has:      Vec<DescendantEntry>,
+	/// The `:has()`s, by what a change elsewhere can flip
+	/// ([`AncestorDeps::has_anchors`]).
+	has_anchors:         Vec<HasAnchor>,
+	/// The context compounds of `:is()` / `:not()` alternatives inside
+	/// `:has()` arguments, relaxed: a change on an element meeting one may
+	/// flip a `:has()` anywhere below its parent.
+	has_contexts:        RelaxedSet,
 	/// Interned subjects of the entries.
 	subjects:            FxHashSet<Subject>,
 	/// Classes any selector tests, on any compound: toggling another one
@@ -471,6 +582,7 @@ impl AncestorDeps {
 			Feature::Class(class) => self.descendant_classes.get(&class),
 			Feature::Attr(name) => self.descendant_attrs.get(&name),
 			Feature::State(state) => state_index(state).map(|i| &self.descendant_states[i]),
+			Feature::Has => Some(&self.descendant_has),
 		};
 		for entry in entries.map_or_default(Vec::as_slice) {
 			if !(entry.filter.matches(tag, old.0, old.1) || entry.filter.matches(tag, new.0, new.1)) {
@@ -523,6 +635,7 @@ impl AncestorDeps {
 				Some(i) => &mut self.descendant_states[i],
 				None => return,
 			},
+			Feature::Has => &mut self.descendant_has,
 		};
 		let same = |e: &DescendantEntry| {
 			e.filter == filter
@@ -533,6 +646,107 @@ impl AncestorDeps {
 		};
 		if !list.iter().any(same) {
 			list.push(DescendantEntry { filter, subject: subject.cloned() });
+		}
+	}
+
+	/// Records `:has()` argument `rel` anchored at the elements meeting
+	/// `filter`, a flip re-matching what `reach` says, with the context
+	/// compounds of its `:is()` / `:not()` alternatives.
+	fn add_has(&mut self, rel: &Relative, filter: Relaxed, reach: HasReach) {
+		let anchor = HasAnchor {
+			filter,
+			span: rel.span,
+			depth: rel.depth,
+			positional: rel
+				.compounds()
+				.any(|c| c.uses(&|p| p.is_edge() || p.is_indexed())),
+			reach,
+		};
+		if !self.has_anchors.contains(&anchor) {
+			self.has_anchors.push(anchor);
+		}
+		for compound in rel.compounds() {
+			compound.record_has_contexts(self);
+		}
+	}
+
+	/// Pushes onto `out` (once each) the elements whose `:has()` may match
+	/// differently after a change at element `node` (its features changed, it
+	/// was inserted or is about to leave), with what each flip re-matches.
+	pub(super) fn has_anchors(
+		&self,
+		doc: &Document,
+		node: NodeId,
+		out: &mut SmallVec<[(NodeId, HasReach); 4]>,
+	) {
+		if self.has_anchors.is_empty() {
+			return;
+		}
+		let nodes = &doc.nodes;
+		let meets = |filter: &Relaxed, id: NodeId| {
+			let n = &nodes[id];
+			let has = |name: Atom| n.attr(name).and_then(AttrValue::text).is_some();
+			filter.matches(n.tag(), n.classes.as_slice(), &has)
+		};
+		let mut push = |id: NodeId, reach: HasReach| {
+			if !out.contains(&(id, reach)) {
+				out.push((id, reach));
+			}
+		};
+		// Such a context may stand anywhere above or before the elements it
+		// lets match, so their anchors may be anywhere below its parent (and
+		// above it: every `:has()` with one has no depth).
+		let n = &nodes[node];
+		let has = |name: Atom| n.attr(name).and_then(AttrValue::text).is_some();
+		if self
+			.has_contexts
+			.any_matches(n.tag(), n.classes.as_slice(), &has)
+		{
+			push(node, HasReach::Siblings);
+		}
+		let element = |c: &&NodeId| is_element_sibling(&nodes[**c]);
+		let mut level = 0;
+		let mut at = Some(node);
+		while let Some(x) = at {
+			let mut deeper = false;
+			for anchor in &self.has_anchors {
+				if anchor.depth.is_some_and(|d| level > d) {
+					continue;
+				}
+				deeper = true;
+				if anchor.span == 0 {
+					if level > 0 && meets(&anchor.filter, x) {
+						push(x, anchor.reach);
+					}
+					continue;
+				}
+				let Some(parent) = nodes[x].parent else {
+					continue;
+				};
+				let siblings = &nodes[parent].children;
+				let Some(i) = siblings.iter().position(|&c| c == x) else {
+					continue;
+				};
+				// The siblings `x` is within `span` `+` steps of; with positions
+				// tested, every one: `x` coming or going shifts those after it.
+				let (before, after) = if anchor.positional {
+					(usize::MAX, usize::MAX)
+				} else {
+					(anchor.span, 0)
+				};
+				let earlier = siblings[..i].iter().rev().filter(element).take(before);
+				let later = siblings[i + 1..].iter().filter(element).take(after);
+				for &sibling in earlier.chain(later) {
+					if meets(&anchor.filter, sibling) {
+						push(sibling, anchor.reach);
+					}
+				}
+			}
+			if !deeper {
+				break;
+			}
+			level += 1;
+			at = nodes[x].parent;
 		}
 	}
 
@@ -631,6 +845,8 @@ impl CompiledSelector {
 			compound.record_of_filters(deps);
 			if !compound.never {
 				compound.record_contexts(i == last, deps);
+				let beside = i < last && parts[i + 1].0 == Combinator::NextSibling;
+				compound.record_has(&Relaxed::default(), HasReach::beside(beside), deps);
 			}
 		}
 		// Compounds whose element's match depends on its siblings: the
@@ -697,12 +913,18 @@ impl CompiledSelector {
 	}
 
 	/// Whether the selector uses `:empty` anywhere (inside `:is()` /
-	/// `:not()` too): content filling or emptying an element can affect it.
+	/// `:not()` / `:has()` too): content filling or emptying an element can
+	/// affect it.
 	pub(super) fn uses_empty(&self) -> bool {
-		self
-			.parts
-			.iter()
-			.any(|(_, c)| c.uses(&|p| matches!(p, CompiledPseudo::Empty)))
+		let empty = |p: &CompiledPseudo| matches!(p, CompiledPseudo::Empty);
+		let anywhere = |p: &CompiledPseudo| match p {
+			CompiledPseudo::Has(list) => list
+				.iter()
+				.flat_map(Relative::compounds)
+				.any(|c| c.uses(&empty)),
+			other => empty(other),
+		};
+		self.parts.iter().any(|(_, c)| c.uses(&anywhere))
 	}
 
 	/// Whether the selector uses an index-based structural pseudo-class
@@ -721,7 +943,7 @@ impl CompiledSelector {
 		let cx = MatchCx { doc };
 		match self.parts.len() {
 			0 => false,
-			n => cx.matches_at(&self.parts, n - 1, node, None),
+			n => cx.matches_at(&self.parts, n - 1, node, Scope::Document),
 		}
 	}
 }
@@ -807,6 +1029,75 @@ impl CompiledCompound {
 		}
 	}
 
+	/// Records the `:has()`s of this compound and of its `:is()` / `:not()`
+	/// alternatives' own compounds (with `outer`, a nested compound's host's
+	/// requirements) as anchored at the element it matches, a flip
+	/// re-matching what `reach` says. Those of its `of S` filters anchor at
+	/// siblings: a flip re-matches everything below the parent.
+	fn record_has(&self, outer: &Relaxed, reach: HasReach, deps: &mut AncestorDeps) {
+		if self.never {
+			return;
+		}
+		let relaxed = outer.with(self);
+		for pseudo in &self.pseudo {
+			match pseudo {
+				CompiledPseudo::Has(list) => {
+					for rel in list.iter().filter(|rel| !rel.never()) {
+						deps.add_has(rel, relaxed.clone(), reach);
+					}
+				},
+				CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => {
+					list
+						.iter()
+						.for_each(|alt| alt.own().record_has(&relaxed, reach, deps));
+				},
+				CompiledPseudo::NthChild { of: Some(list), .. } => {
+					list
+						.iter()
+						.for_each(|c| c.record_has(&Relaxed::default(), HasReach::Siblings, deps));
+				},
+				_ => {},
+			}
+		}
+	}
+
+	/// Records, for a compound of a `:has()` argument, the context compounds
+	/// of its `:is()` / `:not()` alternatives (nested ones and those in `of S`
+	/// filters included) as [`AncestorDeps::has_contexts`], with what they
+	/// test.
+	fn record_has_contexts(&self, deps: &mut AncestorDeps) {
+		for pseudo in &self.pseudo {
+			match pseudo {
+				CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => {
+					for alt in list.iter().filter(|alt| !alt.never()) {
+						let last = alt.0.len() - 1;
+						for (_, context) in &alt.0[..last] {
+							deps.has_contexts.insert(Relaxed::default().with(context));
+							context.record_tested(&Relaxed::default(), deps);
+						}
+						alt.compounds().for_each(|c| c.record_has_contexts(deps));
+					}
+				},
+				CompiledPseudo::NthChild { of: Some(list), .. } => {
+					list.iter().for_each(|c| c.record_has_contexts(deps));
+				},
+				_ => {},
+			}
+		}
+	}
+
+	/// Whether one of its `:is()` / `:not()` alternatives (nested ones and
+	/// those in `of S` filters included) has a context compound.
+	fn nests_contexts(&self) -> bool {
+		self.pseudo.iter().any(|p| match p {
+			CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => list
+				.iter()
+				.any(|alt| alt.0.len() > 1 || alt.compounds().any(Self::nests_contexts)),
+			CompiledPseudo::NthChild { of: Some(list), .. } => list.iter().any(Self::nests_contexts),
+			_ => false,
+		})
+	}
+
 	/// Whether the compound only matches elements carrying a tag, id, class
 	/// or attribute it names: itself, or every alternative of one of its
 	/// `:is()` lists (`.on>:is(.head,.body)`). A compound that is not keyed
@@ -887,6 +1178,12 @@ impl CompiledCompound {
 						.flat_map(Alternative::compounds)
 						.for_each(|c| c.record_attrs(deps));
 				},
+				CompiledPseudo::Has(list) => {
+					list
+						.iter()
+						.flat_map(Relative::compounds)
+						.for_each(|c| c.record_attrs(deps));
+				},
 				CompiledPseudo::NthChild { of: Some(list), .. } => {
 					list.iter().for_each(|c| c.record_attrs(deps));
 				},
@@ -933,6 +1230,14 @@ impl CompiledCompound {
 						.iter()
 						.for_each(|alt| alt.own().record_tested(&relaxed, deps));
 				},
+				// Tested on other elements; the contexts of their `:is()`s are
+				// recorded by `record_has_contexts`.
+				CompiledPseudo::Has(list) => {
+					list
+						.iter()
+						.flat_map(Relative::compounds)
+						.for_each(|c| c.record_tested(&Relaxed::default(), deps));
+				},
 				CompiledPseudo::NthChild { of: Some(list), .. } => {
 					list
 						.iter()
@@ -968,6 +1273,7 @@ impl CompiledCompound {
 				CompiledPseudo::State(state) => {
 					deps.add_descendant(Feature::State(*state), relaxed.clone(), subject);
 				},
+				CompiledPseudo::Has(_) => deps.add_descendant(Feature::Has, relaxed.clone(), subject),
 				// The context compounds are recorded by `record_contexts`.
 				CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => {
 					list
@@ -1115,6 +1421,7 @@ impl CompiledPseudo {
 			PseudoClass::Is(list) | PseudoClass::Where(list) => {
 				Self::Is(list.iter().map(Alternative::new).collect())
 			},
+			PseudoClass::Has(list) => Self::Has(list.iter().map(Relative::new).collect()),
 			PseudoClass::Checked | PseudoClass::Disabled => return None,
 		})
 	}
@@ -1138,30 +1445,64 @@ struct MatchCx<'a> {
 	doc: &'a Document,
 }
 
+/// What bounds a right-to-left match ([`MatchCx::matches_at`]) besides the
+/// document.
+#[derive(Clone, Copy)]
+enum Scope {
+	/// Nothing.
+	Document,
+	/// An active subject's root ([`matches_any`]): the first compound's `>`
+	/// link requires a child of it.
+	Subject(NodeId),
+	/// A `:has()` argument's ([`Relative`]): the first compound's link must
+	/// reach `anchor`, and no step reaches `stop`, the anchor or, for an
+	/// argument starting with `+`, its parent.
+	Has {
+		/// The element testing the `:has()`.
+		anchor: NodeId,
+		/// The element bounding the ones the argument tests.
+		stop:   NodeId,
+	},
+}
+
 impl MatchCx<'_> {
-	/// Whether `parts[..=i]` match with `parts[i]` on `node`; with `root`,
-	/// `parts[0]`'s `>` link requires its element to be a child of `root`.
+	/// Whether `parts[..=i]` match with `parts[i]` on `node` within `scope`.
 	fn matches_at(
 		&self,
 		parts: &[(Combinator, CompiledCompound)],
 		i: usize,
 		node: NodeId,
-		root: Option<NodeId>,
+		scope: Scope,
 	) -> bool {
 		if !self.compound_matches(&parts[i].1, node) {
 			return false;
 		}
 		let mut at = self.doc.nodes[node].parent;
 		if i == 0 {
-			return parts[0].0 != Combinator::Child || root.is_none_or(|r| at == Some(r));
+			return match (scope, parts[0].0) {
+				(Scope::Subject(root), Combinator::Child) => at == Some(root),
+				(Scope::Has { anchor, .. }, Combinator::Child) => at == Some(anchor),
+				(Scope::Has { anchor, .. }, Combinator::NextSibling) => {
+					prev_element_sibling(self.doc, node) == Some(anchor)
+				},
+				_ => true,
+			};
 		}
+		let stop = match scope {
+			Scope::Has { stop, .. } => Some(stop),
+			Scope::Document | Scope::Subject(_) => None,
+		};
 		match parts[i].0 {
-			Combinator::Child => at.is_some_and(|p| self.matches_at(parts, i - 1, p, root)),
+			Combinator::Child => {
+				at.is_some_and(|p| Some(p) != stop && self.matches_at(parts, i - 1, p, scope))
+			},
 			Combinator::NextSibling => prev_element_sibling(self.doc, node)
-				.is_some_and(|s| self.matches_at(parts, i - 1, s, root)),
+				.is_some_and(|s| self.matches_at(parts, i - 1, s, scope)),
 			Combinator::Descendant => {
-				while let Some(p) = at {
-					if self.matches_at(parts, i - 1, p, root) {
+				while let Some(p) = at
+					&& Some(p) != stop
+				{
+					if self.matches_at(parts, i - 1, p, scope) {
 						return true;
 					}
 					at = self.doc.nodes[p].parent;
@@ -1169,6 +1510,53 @@ impl MatchCx<'_> {
 				false
 			},
 		}
+	}
+
+	/// Whether an element related to `anchor` as `rel` says matches it: one
+	/// of those at `rel`'s depth below the anchor, or below its sibling `rel`
+	/// spans.
+	fn has(&self, rel: &Relative, anchor: NodeId) -> bool {
+		let nodes = &self.doc.nodes;
+		let (top, stop) = if rel.span == 0 {
+			(anchor, anchor)
+		} else {
+			let Some(parent) = nodes[anchor].parent else {
+				return false;
+			};
+			let siblings = &nodes[parent].children;
+			let Some(at) = siblings.iter().position(|&c| c == anchor) else {
+				return false;
+			};
+			let Some(&top) = siblings[at + 1..]
+				.iter()
+				.filter(|&&c| is_element_sibling(&nodes[c]))
+				.nth(rel.span - 1)
+			else {
+				return false;
+			};
+			(top, parent)
+		};
+		let scope = Scope::Has { anchor, stop };
+		let last = rel.parts.len() - 1;
+		let mut stack: SmallVec<[(NodeId, usize); 16]> = SmallVec::new();
+		stack.push((top, 0));
+		while let Some((id, depth)) = stack.pop() {
+			// Below the anchor, not the anchor itself.
+			let tested = (rel.span > 0 || depth > 0) && rel.depth.is_none_or(|d| d == depth);
+			if tested && self.matches_at(&rel.parts, last, id, scope) {
+				return true;
+			}
+			if rel.depth.is_none_or(|d| depth < d) {
+				stack.extend(
+					nodes[id]
+						.children
+						.iter()
+						.filter(|&&c| is_element_sibling(&nodes[c]))
+						.map(|&c| (c, depth + 1)),
+				);
+			}
+		}
+		false
 	}
 
 	/// 1-based position of element `id` among its element siblings accepted
@@ -1193,7 +1581,7 @@ impl MatchCx<'_> {
 
 	/// Whether element `id` is the subject of `alt`.
 	fn alternative_matches(&self, alt: &Alternative, id: NodeId) -> bool {
-		self.matches_at(&alt.0, alt.0.len() - 1, id, None)
+		self.matches_at(&alt.0, alt.0.len() - 1, id, Scope::Document)
 	}
 
 	/// Whether one compound matches element `id`.
@@ -1239,6 +1627,7 @@ impl MatchCx<'_> {
 			CompiledPseudo::Empty => super::is_empty(self.doc, id),
 			CompiledPseudo::Not(list) => !list.iter().any(|alt| self.alternative_matches(alt, id)),
 			CompiledPseudo::Is(list) => list.iter().any(|alt| self.alternative_matches(alt, id)),
+			CompiledPseudo::Has(list) => list.iter().any(|rel| self.has(rel, id)),
 		})
 	}
 }
@@ -1286,7 +1675,7 @@ pub(super) fn matches_any(doc: &Document, node: NodeId, subjects: &[(Subject, No
 	let cx = MatchCx { doc };
 	subjects
 		.iter()
-		.any(|(parts, root)| cx.matches_at(parts, parts.len() - 1, node, Some(*root)))
+		.any(|(parts, root)| cx.matches_at(parts, parts.len() - 1, node, Scope::Subject(*root)))
 }
 
 /// `:first-child` (a parentless element matches).

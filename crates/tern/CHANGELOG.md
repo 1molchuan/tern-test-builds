@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Plugins
+
+- Stylesheets support `:has()`: style an element by what it holds or what follows it (`.card:has(> img)`, `li:has(+ li.sel)`)
+
 ### Changed
 
 - Find bars in the terminal, notebooks, SQLite and Git share one look, toggles and shortcuts

@@ -997,6 +997,22 @@ impl Display for PseudoClass {
 			Self::Not(list) => write!(f, ":not({})", Sep(list, ", ")),
 			Self::Is(list) => write!(f, ":is({})", Sep(list, ", ")),
 			Self::Where(list) => write!(f, ":where({})", Sep(list, ", ")),
+			Self::Has(list) => {
+				f.write_str(":has(")?;
+				for (i, selector) in list.iter().enumerate() {
+					if i > 0 {
+						f.write_str(", ")?;
+					}
+					// The link to the anchor; a descendant step goes unwritten.
+					match selector.parts.first() {
+						Some((Combinator::Child, _)) => f.write_str("> ")?,
+						Some((Combinator::NextSibling, _)) => f.write_str("+ ")?,
+						_ => {},
+					}
+					write!(f, "{selector}")?;
+				}
+				f.write_str(")")
+			},
 		}
 	}
 }
@@ -1537,6 +1553,9 @@ mod tests {
 			":not(.a, #b)",
 			":is(a, .b:hover)",
 			":where(*, [x])",
+			":has(img)",
+			"li:has(> a.x:hover, + li .y)",
+			":not(:has(:is(.a .b)))",
 			".a::before",
 			"::after",
 			"a:after",

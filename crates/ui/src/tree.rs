@@ -1193,7 +1193,10 @@ impl Document {
 	/// Takes `id` out of its parent's child list: the parent it left, none
 	/// when it had none.
 	fn unlink(&mut self, id: NodeId) -> Option<NodeId> {
-		let parent = self.nodes[id].parent.take()?;
+		let parent = self.nodes[id].parent?;
+		// While it still stands where the `:has()` it leaves are anchored.
+		style::mark_has_anchors(self, id);
+		self.nodes[id].parent = None;
 		let siblings = &mut self.nodes[parent].children;
 		// Children leave from the end most often (`set_text`, list tails).
 		let index = if siblings.last() == Some(&id) {
@@ -1564,9 +1567,18 @@ impl Document {
 		}
 	}
 
-	/// Marks `id` for a cascade re-run (and its ancestors as having dirty
-	/// descendants).
+	/// Marks `id` for re-matching and a cascade re-run (and its ancestors as
+	/// having dirty descendants), with the elements whose `:has()` its change
+	/// may flip.
 	pub fn mark_style(&mut self, id: NodeId) {
+		self.mark_own_style(id);
+		style::mark_has_anchors(self, id);
+	}
+
+	/// [`Self::mark_style`] for `id` alone: a `:has()` it anchors may match
+	/// differently, while its own features, which other elements' `:has()`
+	/// test, are as they were.
+	pub(crate) fn mark_own_style(&mut self, id: NodeId) {
 		self.changed(id);
 		self.nodes[id].dirty.insert(Dirty::STYLE);
 		style::child_marked(&mut self.nodes, id);

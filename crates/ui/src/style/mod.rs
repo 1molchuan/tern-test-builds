@@ -73,7 +73,8 @@ use self::{
 	cascade::{CascadeInput, WORDS, cascade},
 	groups::Values,
 	matching::{
-		AncestorDeps, Bloom, Feature, STATES, Subject, element_bounds, matches_any, push_subject,
+		AncestorDeps, Bloom, Feature, HasReach, STATES, Subject, element_bounds, matches_any,
+		push_subject,
 	},
 	sheet::{Matched, Rule, RuleIndex, SheetRecord},
 };
@@ -213,6 +214,14 @@ struct NodeCache {
 	/// Hash of the previous element sibling and its sibling-tested features
 	/// when its siblings last changed (`+` invalidation; 0 for none).
 	prev:              u64,
+	/// A `:has()` the element anchors may match differently
+	/// ([`mark_has_anchors`]): the element re-matches, and so do the
+	/// descendants its `:has()` decides for ([`Feature::Has`]).
+	has_changed:       bool,
+	/// A `:has()` one of its children anchors, tested on a sibling
+	/// (`.a:has(.x) + .b`), may match differently: every descendant
+	/// re-matches.
+	rematch_below:     bool,
 	/// Properties in the last animation overlay. With an unchanged base,
 	/// only these and the current overlay can change computed values.
 	overlay:           Longhands,
@@ -288,6 +297,21 @@ impl MatchSig {
 			.into_iter()
 			.filter(|&f| self.state.contains(f) != old.state.contains(f))
 			.all(|f| collect(Feature::State(f)))
+	}
+
+	/// Pushes onto `out` the subjects of the descendant invalidation sets of
+	/// a `:has()` an element with these features and `tag` anchors
+	/// ([`Feature::Has`]). False when every descendant may match differently.
+	fn has_subjects(
+		&self,
+		tag: Option<Tag>,
+		deps: &AncestorDeps,
+		root: NodeId,
+		out: &mut Vec<(Subject, NodeId)>,
+	) -> bool {
+		let classes = self.classes.as_slice();
+		let has = |name: Atom| self.attrs.iter().any(|(a, _)| *a == name);
+		deps.descendant_subjects(Feature::Has, tag, (classes, &has), (classes, &has), root, out)
 	}
 }
 
@@ -1700,6 +1724,31 @@ pub(crate) fn attr_changed(doc: &mut Document, node: NodeId, name: Atom) {
 	}
 }
 
+/// Marks the elements whose `:has()` a change at element `node` may flip
+/// (its features changed, it was inserted, or it is about to leave) for
+/// re-matching, with what their `:has()` decides for
+/// ([`matching::AncestorDeps::has_anchors`]).
+pub(crate) fn mark_has_anchors(doc: &mut Document, node: NodeId) {
+	let n = &doc.nodes[node];
+	if n.is_text() || n.pseudo.is_some() {
+		return;
+	}
+	let mut anchors = SmallVec::new();
+	doc.styles.deps.has_anchors(doc, node, &mut anchors);
+	for (anchor, reach) in anchors {
+		let target = match reach {
+			HasReach::Anchor => anchor,
+			HasReach::Siblings => doc.nodes[anchor].parent.unwrap_or(anchor),
+		};
+		let cache = &mut doc.nodes[target].style.cache;
+		match reach {
+			HasReach::Anchor => cache.has_changed = true,
+			HasReach::Siblings => cache.rematch_below = true,
+		}
+		doc.mark_own_style(target);
+	}
+}
+
 /// The child list of element `parent` changed by a removal: `:first-child` /
 /// `:last-child` and list-item ordinals of the remaining children may change.
 /// (Insertions mark the inserted node, which already reaches the parent.)
@@ -1837,6 +1886,10 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	// Its CSS animations are retimed for an ancestor's changed
 	// [`Document::retime_subtree`] delay ([`retime_below`]).
 	let retime = std::mem::take(&mut doc.nodes[node].style.cache.retime);
+	// A `:has()` here or on a child may match differently
+	// ([`mark_has_anchors`]); both come with `Dirty::STYLE`.
+	let has_changed = std::mem::take(&mut doc.nodes[node].style.cache.has_changed);
+	let rematch_below = std::mem::take(&mut doc.nodes[node].style.cache.rematch_below);
 	let n = &doc.nodes[node];
 	// Below an element whose features an ancestor compound tests, what
 	// matches one of those selectors' subjects re-matches.
@@ -1909,7 +1962,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 
 	let display_before = n.style.computed.keyword(Property::Display);
 	let parent = n.parent;
-	let mut rematch_children = pass.rematch || resibling_below;
+	let mut rematch_children = pass.rematch || resibling_below || rematch_below;
 	let rematch = pass.rematch || resibling || subject;
 	let mut need_cascade = recascade || !styled || cascade_dirty;
 	let subjects = walk.subjects.len();
@@ -1922,21 +1975,18 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		let sig = MatchSig::capture(n);
 		let cache = &n.style.cache;
 		moved = cache.sig.parent != sig.parent;
-		// A changed feature that an ancestor compound tests re-matches the
-		// descendants matching those selectors' subjects; a new or moved
-		// element (or a universal subject not tied to a keyed compound by
-		// `>` steps) re-matches its whole subtree.
+		// A changed feature (or `:has()`) that an ancestor compound tests
+		// re-matches the descendants matching those selectors' subjects; a new
+		// or moved element (or a universal subject not tied to a keyed compound
+		// by `>` steps) re-matches its whole subtree.
+		let deps = &doc.styles.deps;
 		if !rematch_children
 			&& (!styled
 				|| moved
 				|| (sig != cache.sig
-					&& !sig.descendant_subjects(
-						&cache.sig,
-						n.tag(),
-						&doc.styles.deps,
-						node,
-						&mut walk.subjects,
-					))) {
+					&& !sig.descendant_subjects(&cache.sig, n.tag(), deps, node, &mut walk.subjects))
+				|| (has_changed && !sig.has_subjects(n.tag(), deps, node, &mut walk.subjects)))
+		{
 			rematch_children = true;
 		}
 		// A moved element inherits from a new parent.

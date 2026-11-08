@@ -1,13 +1,13 @@
 //! `light-dark()`: deferred like `var()`, picked per scheme at resolution, and
-//! `:where()`'s zero specificity.
+//! the selector arguments of `:where()`, `:is()`, `:not()` and `:has()`.
 #![allow(clippy::literal_string_with_formatting_args, reason = "test CSS contains braces")]
 
 use std::borrow::Cow;
 
 use stencil_color::Rgba;
 use stencil_css::{
-	DeclValue, Property, Scheme, Value, pack_specificity, parse_selectors, parse_stylesheet,
-	pick_light_dark, resolve_unresolved,
+	Combinator, DeclValue, Property, PseudoClass, Scheme, Value, pack_specificity, parse_selectors,
+	parse_stylesheet, pick_light_dark, resolve_unresolved,
 };
 
 /// Resolves `raw` for `property` under `scheme` with no custom properties.
@@ -148,4 +148,37 @@ fn is_where_and_not_take_complex_selectors() {
 	for bad in [":is(> .a)", ":where(.a ::before)", ":not(.a,)", ":is(& .a)"] {
 		assert!(parse_selectors(bad).is_err(), "{bad}");
 	}
+}
+
+#[test]
+fn has_takes_relative_selectors() {
+	let first = |src: &str| {
+		parse_selectors(src)
+			.unwrap_or_else(|e| panic!("{src}: {e}"))
+			.remove(0)
+	};
+	// Like `:is()`: the most specific argument.
+	assert_eq!(first(".a:has(> #b, .c .d)").specificity, pack_specificity((1, 1, 0)));
+	assert_eq!(first(":has(+ li.x)").specificity, pack_specificity((0, 1, 1)));
+	// Each argument's first combinator links it to the anchor.
+	let PseudoClass::Has(args) = &first(":has(img, > .a, + .b .c)").parts[0].1.pseudo[0] else {
+		panic!("has")
+	};
+	let links: Vec<_> = args.iter().map(|s| s.parts[0].0).collect();
+	assert_eq!(links, [Combinator::Descendant, Combinator::Child, Combinator::NextSibling]);
+	assert_eq!(args[2].parts[1].0, Combinator::Descendant);
+	// No `:has()` within a `:has()`, however deep; no pseudo-element, no
+	// empty argument.
+	for bad in [
+		":has(:has(.a))",
+		":has(:not(:is(:has(.a))))",
+		":has(:nth-child(1 of :has(.a)))",
+		":has(.a::before)",
+		":has()",
+		":has(.a,)",
+		":has(.a >)",
+	] {
+		assert!(parse_selectors(bad).is_err(), "{bad}");
+	}
+	assert!(parse_selectors(":is(:has(.a)) :not(:has(+ .b))").is_ok());
 }
