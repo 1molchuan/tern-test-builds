@@ -268,38 +268,38 @@ impl<A: 'static> Renderer<'_, A> {
 	/// children stay): what is there and wanted stays, the rest moves in;
 	/// strays leave (freed unless a description still owns them). Whether
 	/// anything changed.
+	///
+	/// A child wanted later is moved past, never stripped: freeing a section
+	/// that the reordered blocks still need would free their DOM with it.
 	fn sync_doms(&mut self, container: NodeId, doms: &[NodeId]) -> bool {
+		let mut pending: FxHashSet<NodeId> = doms.iter().copied().collect();
 		let mut written = false;
 		let mut at = 0;
 		for &dom in doms {
-			if self.ui.parent(dom) == Some(container) {
-				loop {
-					let cur = self.ui.children(container)[at];
-					if cur == dom || self.ui.node(cur).pseudo.is_some() {
-						at += 1;
-						if cur == dom {
-							break;
-						}
-						continue;
-					}
-					self.strip(cur);
-					written = true;
+			// A repeat is already in place; a freed node cannot be placed.
+			if !pending.remove(&dom) || !self.ui.contains(dom) {
+				continue;
+			}
+			let before = loop {
+				let Some(&cur) = self.ui.children(container).get(at) else {
+					break None;
+				};
+				match self.ui.node(cur).pseudo {
+					_ if cur == dom => break Some(cur),
+					Some(stencil_ui::css::PseudoElement::After) => break Some(cur),
+					Some(_) => at += 1,
+					None if pending.contains(&cur) => break Some(cur),
+					None => {
+						self.strip(cur);
+						written = true;
+					},
 				}
-			} else {
-				while let Some(&c) = self.ui.children(container).get(at)
-					&& self
-						.ui
-						.node(c)
-						.pseudo
-						.is_some_and(|p| p != stencil_ui::css::PseudoElement::After)
-				{
-					at += 1;
-				}
-				let before = self.ui.children(container).get(at).copied();
+			};
+			if before != Some(dom) {
 				self.ui.insert_before(container, dom, before);
-				at += 1;
 				written = true;
 			}
+			at += 1;
 		}
 		while let Some(&c) = self.ui.children(container).get(at) {
 			if self.ui.node(c).pseudo.is_some() {

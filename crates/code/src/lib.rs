@@ -1641,7 +1641,7 @@ impl CodeView {
 						},
 					}
 				}
-				self.sels.clamp(doc.text.len());
+				self.sels.clamp(&doc.text);
 			},
 			Since::Lost => {
 				self.diags.list.clear();
@@ -3205,7 +3205,7 @@ impl CodeView {
 	/// on screen and restarting the blink.
 	pub fn set_selections<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, sels: Selections) {
 		self.sels = sels;
-		self.sels.clamp(doc.text.len());
+		self.sels.clamp(&doc.text);
 		self.epoch = ui.now;
 		let head = self.sels.primary().head;
 		self.reveal(ui, doc, head, false);
@@ -3316,6 +3316,7 @@ impl CodeView {
 		doc.apply(tx);
 		self.follow(doc);
 		self.sels = tx.after.clone();
+		self.sels.clamp(&doc.text);
 		self.after_edit(ui, doc);
 	}
 

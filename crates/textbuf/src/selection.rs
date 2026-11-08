@@ -12,7 +12,10 @@ use std::ops::Range;
 
 use smallvec::SmallVec;
 
-use crate::change::{Bias, ChangeSet};
+use crate::{
+	change::{Bias, ChangeSet},
+	rope::Rope,
+};
 
 /// Whether `next` (starting at or after `cur`) merges into `cur`: they
 /// overlap, or touch with a caret on either side.
@@ -234,11 +237,13 @@ impl Selections {
 		out
 	}
 
-	/// Clamps every offset to `len`.
-	pub fn clamp(&mut self, len: usize) {
+	/// Clamps every offset into `text`, down to a char boundary: offsets from
+	/// outside (a script, a stale caller) may land inside a character, which
+	/// slicing the text there would panic on.
+	pub fn clamp(&mut self, text: &Rope) {
 		self.transform(|s| Selection {
-			anchor: s.anchor.min(len),
-			head:   s.head.min(len),
+			anchor: text.floor_char(s.anchor),
+			head:   text.floor_char(s.head),
 			goal:   s.goal,
 		});
 	}

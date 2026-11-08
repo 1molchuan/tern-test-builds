@@ -867,18 +867,18 @@ pub fn move_lines(cx: &Ctx<'_>, down: bool) -> Outcome {
 	let changes = b.finish();
 	let mut after = cx.sels.clone();
 	after.transform(|sel| {
+		// A block moved down to the last line loses its line ending there: an
+		// end after that ending would shift past the text (which keeps its
+		// length).
 		let shift = |pos: usize| {
 			deltas
 				.iter()
 				.find(|(r, _)| r.contains(&pos) || r.end == pos && pos == text.len())
 				.map_or(pos, |(_, d)| (pos as isize + d) as usize)
+				.min(text.len())
 		};
 		Selection { anchor: shift(sel.anchor), head: shift(sel.head), goal: sel.goal }
 	});
-	// A block moved down to the last line loses its line ending there: an
-	// end after that ending would shift past the text (which keeps its
-	// length).
-	after.clamp(text.len());
 	cx.tx(changes, after, EditKind::Replace)
 }
 

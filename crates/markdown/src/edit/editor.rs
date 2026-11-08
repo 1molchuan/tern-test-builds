@@ -463,6 +463,8 @@ impl Editor {
 			let (doc, source) = Source::open(new_src);
 			self.source = source;
 			self.state = EditorState::new(doc);
+			// No mapping leads into the fresh tree.
+			self.drag = None;
 			tr = self.state.tr();
 		}
 		tr.meta.add_to_history = Some(false);
@@ -475,6 +477,7 @@ impl Editor {
 		let (state, trs) = self.state.apply_transaction(tr);
 		self.state = state;
 		self.motion = Motion::default();
+		self.map_drag(&trs);
 		self.view.update(ui, &self.state.doc, views);
 		self.sync_caret(ui);
 		if self.state.selection != old.selection || !self.state.doc.ptr_eq(&old.doc) {
@@ -733,6 +736,22 @@ impl Editor {
 		true
 	}
 
+	/// Moves a drag's anchor (and word) through `trs`, so a change landing
+	/// mid-drag (a reload, another window) leaves it in the new document.
+	fn map_drag(&mut self, trs: &[Transaction]) {
+		let Some(drag) = &mut self.drag else {
+			return;
+		};
+		if !trs.iter().any(Transaction::doc_changed) {
+			return;
+		}
+		let mapping = mapping_of(trs);
+		drag.anchor = mapping.map(drag.anchor, 1);
+		drag.word = drag
+			.word
+			.map(|(from, to)| (mapping.map(from, 1), mapping.map(to, 1)));
+	}
+
 	/// The primary button was released: the drag ends. Whether one was on.
 	pub const fn pointer_up(&mut self) -> bool {
 		self.drag.take().is_some()
@@ -865,10 +884,7 @@ impl Editor {
 		let (state, trs) = self.state.apply_transaction(tr);
 		let changed = trs.iter().any(|t| t.doc_changed());
 		let edits = if changed {
-			let mut mapping = Mapping::new();
-			for t in &trs {
-				mapping.append_mapping(t.mapping());
-			}
+			let mapping = mapping_of(&trs);
 			let edits = self
 				.source
 				.write_tr(&old.doc, &state.doc, &mapping, &self.text);
@@ -877,6 +893,7 @@ impl Editor {
 		} else {
 			Vec::new()
 		};
+		self.map_drag(&trs);
 		let scroll = trs.iter().any(Transaction::scrolled_into_view);
 		let break_group = trs
 			.iter()
@@ -1475,10 +1492,7 @@ impl Editor {
 			if let Some(d) = &next.dismissed
 				&& trs.iter().any(|t| t.doc_changed())
 			{
-				let mut mapping = Mapping::new();
-				for t in trs {
-					mapping.append_mapping(t.mapping());
-				}
+				let mapping = mapping_of(trs);
 				next.dismissed = Some(mapping.map(d.start, 1)..mapping.map(d.end, 1));
 			}
 			let sel = self.state.selection;
@@ -1525,6 +1539,15 @@ impl Editor {
 		}
 		self.slash = next;
 	}
+}
+
+/// The positions of the document before `trs` into the one after them.
+fn mapping_of(trs: &[Transaction]) -> Mapping {
+	let mut mapping = Mapping::new();
+	for t in trs {
+		mapping.append_mapping(t.mapping());
+	}
+	mapping
 }
 
 /// Applies ascending, non-overlapping `edits` (old coordinates) to `text`.

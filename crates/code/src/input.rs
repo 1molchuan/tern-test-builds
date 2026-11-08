@@ -1044,6 +1044,9 @@ fn history<A: CodeHost>(app: &mut A, id: u64, slot: u32, redo: bool) {
 				Some(tx) => {
 					view.follow(&doc);
 					view.sels = tx.after.clone();
+					// History keeps the selections of its time; edits since (another
+					// window's, a remote's) may have moved the text under them.
+					view.sels.clamp(&doc.text);
 					view.after_edit(ui, &doc);
 					Did::Edited(tx)
 				},

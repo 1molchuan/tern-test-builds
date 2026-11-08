@@ -710,8 +710,9 @@ impl MarkdownEditor {
 			return;
 		}
 		let kind = block_name(&state.doc, sel);
-		let len = doc.text.len();
-		let (anchor, head) = (offsets.0.min(len), offsets.1.min(len));
+		// The editor's offsets lag a change to `doc` it has not read yet: they
+		// may fall past the text or inside a character.
+		let (anchor, head) = (doc.text.floor_char(offsets.0), doc.text.floor_char(offsets.1));
 		if sel.empty() {
 			let line = doc.text.byte_to_line(head);
 			let start = doc.text.line_to_byte(line);
