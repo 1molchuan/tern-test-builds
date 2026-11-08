@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.13
+
 ### Changed
 
 - Tab completion lists file names instead of full paths
