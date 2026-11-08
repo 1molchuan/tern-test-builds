@@ -19,6 +19,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Markdown tables with long column heads no longer squeeze the first column to one word per line and run off the side: the heads wrap instead
+
 #### omp & agent chats
 
 - Bash commands in Pseudo view no longer squeeze into a one-letter column on a phone or narrow pane, and their variable notes stay short, cutting long values with an ellipsis, instead of drawing over each other

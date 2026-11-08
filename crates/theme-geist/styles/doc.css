@@ -303,7 +303,9 @@
 	background: var(--card);
 }
 .md {
-	/* the widest column wraps first: dates, hashes and other short cells stay on one line */
+	/* the widest column wraps first: dates, hashes and other short cells stay on one line. Heads
+	   wrap too: a nowrap head is its column's min-content, so long heads over number columns
+	   outlast a prose column squeezed to one word per line */
 	table {
 		width: 100%;
 		border-collapse: collapse;
@@ -319,7 +321,6 @@
 		padding: 9px 14px;
 		background: var(--tbl-head);
 		border-bottom: 1px solid var(--l2);
-		white-space: nowrap;
 	}
 	td {
 		padding: 9px 14px;

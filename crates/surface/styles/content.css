@@ -193,7 +193,6 @@
 	border-bottom-color: var(--l2);
 	font-weight: 550;
 	color: var(--t2);
-	white-space: nowrap;
 }
 .sf-md .md tr:last-child td {
 	border-bottom: 0;
