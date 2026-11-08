@@ -258,6 +258,9 @@ pub struct Session<A: Harness> {
 	idle_more:  bool,
 	/// The video `record` is filming.
 	recording:  Option<Recording>,
+	/// Steps every scenario plays first, right after its leading `size`
+	/// commands ([`Session::set_prelude`]).
+	prelude:    Vec<Step<A::World>>,
 }
 
 /// Why a scenario run failed.
@@ -407,9 +410,21 @@ impl<A: Harness> Session<A> {
 			input_ms: 0.0,
 			input_cpu: 0.0,
 			recording: None,
+			prelude: Vec::new(),
 		};
 		session.attach();
 		Ok(session)
+	}
+
+	/// Makes scenario source `source` (from `file`, for errors) play at the
+	/// start of every scenario this session runs, after its leading `size`
+	/// commands: a device to emulate (`<app> audit --prelude`).
+	///
+	/// # Errors
+	/// A line does not read.
+	pub fn set_prelude(&mut self, source: &str, file: &str) -> Result<(), ScenarioError> {
+		self.prelude = scenario::parse::<A::World>(&self.commands, source, file)?;
+		Ok(())
 	}
 
 	/// Wires the documents to the wake channel and adopts the app's
@@ -2086,6 +2101,8 @@ pub fn run_file<A: Harness>(
 
 /// [`run_file`], calling `seen` with the session and the shot name after
 /// every `shot` step and once more (with `"end"`) when the scenario is over.
+/// The session's prelude ([`Session::set_prelude`]) plays before the
+/// scenario's own steps.
 pub fn run_file_observed<A: Harness>(
 	session: &mut Session<A>,
 	path: &Path,
@@ -2136,6 +2153,27 @@ pub fn run_file_observed<A: Harness>(
 			src: String::new(),
 			message,
 		})?;
+	let prelude = std::mem::take(&mut session.prelude);
+	let mut failed = None;
+	for step in &prelude {
+		match session.exec(&step.cmd) {
+			Ok(_) | Err(ExecError::Unsupported(_)) => {},
+			Err(ExecError::Failed(message)) => {
+				failed = Some(RunError::Step {
+					file: String::from("prelude"),
+					line: step.line,
+					src: step.src.clone(),
+					message,
+				});
+				break;
+			},
+			Err(ExecError::Stop(_)) => break,
+		}
+	}
+	session.prelude = prelude;
+	if let Some(err) = failed {
+		return Err(err);
+	}
 	let mut shots = Vec::new();
 	for step in &steps[first..] {
 		let _step = tracing::trace_span!("step", line = step.line).entered();

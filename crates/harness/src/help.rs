@@ -126,6 +126,10 @@ pub fn dev<A: Harness>(color: bool) -> String {
 			"{name} shot [SCENARIO...] [--out DIR] [--size WxH[@S]] [--scale S] [--theme \
 			 light|dark|both] [--flat] [ARGS]"
 		),
+		format!(
+			"{name} audit [SCENARIO...] [--out DIR] [--size WxH[@S]] [--scale S] [--theme \
+			 light|dark|both] [--prelude FILE] [--jobs N] [ARGS]"
+		),
 		format!("{name} serve [--control EP] [--out DIR] [ARGS]"),
 		format!("{name} ctl [--control EP] COMMAND..."),
 		format!("{name} ctl [--control EP] --file SCENARIO"),
@@ -146,6 +150,12 @@ pub fn dev<A: Harness>(color: bool) -> String {
 		"open the window, print the launch marks (JSON, ms since main) and exit 0 once the first \
 		 frame is presented and input is taken",
 		&shot,
+		"play scenarios as shot does (default: every golden) and report, at every shot, what a \
+		 finger can't use: covered, cut-off, tiny and invisible controls, colliding and tiny text, \
+		 keycaps, resize handles. FILE plays first in every scenario (a phone to emulate); N \
+		 sessions (default: the cores, at most 8) play side by side on threads of this process. \
+		 Each shot gets <shot>.touch.png outlining its findings and <shot>.touch.json; DIR \
+		 (default target/audit/<app>) gets touch.json and the ranked summary touch.txt",
 		"a headless session on a control endpoint, until `quit`",
 		"send one command to `serve` or a window",
 		"send a scenario's commands, paced by the replies",

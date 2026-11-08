@@ -127,6 +127,8 @@ pub(crate) mod roles;
 #[cfg(test)]
 mod tests;
 pub(crate) mod text;
+#[cfg(feature = "inspect")]
+pub mod touch;
 
 use std::rc::Rc;
 

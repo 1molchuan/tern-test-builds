@@ -41,6 +41,7 @@ mod record;
 pub mod scenario;
 mod session;
 pub mod synth;
+pub mod touch;
 
 pub use app::{CommandError, Companion, Harness, Settle, SourceCrate, fixture_root};
 pub use help::Help;

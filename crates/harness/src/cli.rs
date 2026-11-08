@@ -5,6 +5,8 @@
 //! ```text
 //! <app> [--control EP] [--out DIR] [ARGS]      the window (with a control endpoint)
 //! <app> shot [SCENARIO…] [--out DIR] [--size WxH[@S]] [--scale S] [--theme light|dark|both] [--flat] [ARGS]
+//! <app> audit [SCENARIO…] [--out DIR] [--size WxH[@S]] [--scale S] [--theme light|dark|both] [--prelude FILE] [--jobs N] [ARGS]
+//!                                               the touch audit of every shot (crate::touch)
 //! <app> serve [--control EP] [--out DIR] [ARGS] a headless session on a control endpoint
 //! <app> ctl [--control EP] COMMAND…             one command to `serve` or a window
 //! <app> ctl [--control EP] --file SCENARIO      a scenario's commands, paced by the replies
@@ -61,6 +63,10 @@ struct Opts {
 	themes:     Vec<bool>,
 	/// `--flat`.
 	flat:       bool,
+	/// `--prelude`: a scenario every scenario plays first.
+	prelude:    Option<PathBuf>,
+	/// `--jobs`: sessions playing scenarios side by side.
+	jobs:       Option<usize>,
 	/// Positional arguments.
 	positional: Vec<String>,
 	/// Arguments for [`App::boot`](stencil_window::App::boot).
@@ -124,6 +130,14 @@ fn parse<A: Harness>(args: Vec<String>, ours: &[&str]) -> Result<Opts, Usage> {
 					};
 				},
 				"--flat" => opts.flat = true,
+				"--prelude" => opts.prelude = Some(PathBuf::from(value()?)),
+				"--jobs" => {
+					let v = value()?;
+					let n = v.parse().ok().filter(|&n: &usize| n > 0).ok_or_else(|| {
+						Usage(format!("--jobs: expected a positive number, got {v:?}"))
+					})?;
+					opts.jobs = Some(n);
+				},
 				_ => unreachable!("flag lists match"),
 			}
 			Ok(())
@@ -280,6 +294,115 @@ fn shot<A: Harness>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	Ok(ExitCode::SUCCESS)
 }
 
+/// How many sessions `audit` runs side by side by default: the cores, at
+/// most [`MAX_JOBS`]. A scenario mostly waits on its app's background work
+/// (shells starting, files read), so sessions overlap their waits.
+fn default_jobs() -> usize {
+	std::thread::available_parallelism().map_or(1, |n| n.get().min(MAX_JOBS))
+}
+
+/// The most sessions `audit` runs at once unless `--jobs` says otherwise:
+/// each holds its own app, documents and GPU renderer.
+const MAX_JOBS: usize = 8;
+
+/// `audit`: plays scenarios like `shot` (every golden when none is named)
+/// and audits each shot for touch ([`crate::touch`]); writes
+/// `<out>/touch.json` and `<out>/touch.txt` (the summary, also printed).
+///
+/// `--jobs` sessions (default [`default_jobs`]) run on their own threads,
+/// each booted once and taking the next scenario from a shared queue as it
+/// finishes one (its app reboots per scenario, its GPU and renderer stay).
+fn audit<A: Harness + 'static>(args: Vec<String>) -> Result<ExitCode, Usage> {
+	let opts = parse::<A>(
+		joined_opens(args),
+		&["--out", "--size", "--scale", "--theme", "--prelude", "--jobs"],
+	)?;
+	let out = opts
+		.out
+		.unwrap_or_else(|| PathBuf::from("target/audit").join(A::NAME));
+	let mut files = Vec::new();
+	for arg in &opts.positional {
+		files.extend(scenario_files::<A>(arg)?);
+	}
+	if files.is_empty() {
+		let dir = A::goldens()
+			.map_err(|e| Usage(e.to_string()))?
+			.ok_or_else(|| Usage("audit: which scenarios?".to_owned()))?;
+		files = scenario_files::<A>(&dir.to_string_lossy())?;
+	}
+	let prelude = match &opts.prelude {
+		Some(path) => {
+			let source = std::fs::read_to_string(path)
+				.map_err(|e| Usage(format!("--prelude: {}: {e}", path.display())))?;
+			Some((source, path.display().to_string()))
+		},
+		None => None,
+	};
+	let (queue, todo) = flume::unbounded();
+	for file in &files {
+		for &dark in &opts.themes {
+			let _ = queue.send((file.clone(), dark));
+		}
+	}
+	drop(queue);
+	let jobs = opts.jobs.unwrap_or_else(default_jobs).min(todo.len()).max(1);
+	let (report, results) = flume::unbounded();
+	for i in 0..jobs {
+		let (todo, report) = (todo.clone(), report.clone());
+		let (app, prelude, out, sizing) =
+			(opts.app.clone(), prelude.clone(), out.clone(), opts.sizing);
+		let worker = move || {
+			let mut session = Session::<A>::new(app)?;
+			if let Some((source, file)) = &prelude {
+				session.set_prelude(source, file).map_err(|e| format!("--prelude: {e}"))?;
+			}
+			for (file, dark) in todo.iter() {
+				let suffix = if dark { "-dark" } else { "" };
+				let dir = out.join(file.file_stem().unwrap_or_default());
+				let (shots, err) =
+					crate::touch::run_file(&mut session, &file, &dir, sizing, dark, suffix);
+				let _ = report.send((shots, err.map(|e| e.to_string())));
+			}
+			Ok::<(), String>(())
+		};
+		let spawned = stencil_thread::Builder::new(format!("audit-{i}"), stencil_thread::Qos::User)
+			.spawn(move || {
+				if let Err(err) = worker() {
+					eprintln!("error: audit session {i}: {err}");
+				}
+			});
+		if let Err(err) = spawned {
+			return Ok(fail::<A>(format!("cannot start an audit session: {err}")));
+		}
+	}
+	drop(report);
+	let mut shots = Vec::new();
+	let mut failed = Vec::new();
+	for (audited, err) in results.iter() {
+		shots.extend(audited);
+		if let Some(err) = err {
+			eprintln!("error: {err}");
+			failed.push(err);
+		}
+	}
+	if shots.is_empty() && !todo.is_empty() {
+		return Ok(fail::<A>("no audit session ran".to_owned()));
+	}
+	shots.sort_by(|a, b| (&a.scenario, &a.shot).cmp(&(&b.scenario, &b.shot)));
+	let summary = crate::touch::summary(&shots, 25);
+	println!("\n{summary}");
+	let report = serde_json::json!({ "shots": shots, "failed": failed });
+	let written = std::fs::create_dir_all(&out)
+		.and_then(|()| std::fs::write(out.join("touch.json"), report.to_string()))
+		.and_then(|()| std::fs::write(out.join("touch.txt"), &summary));
+	if let Err(e) = written {
+		eprintln!("error: cannot write the report into {}: {e}", out.display());
+		return Ok(ExitCode::FAILURE);
+	}
+	println!("report: {}", out.join("touch.json").display());
+	Ok(ExitCode::SUCCESS)
+}
+
 /// `serve`: a headless session on a control endpoint until `quit`.
 fn serve<A: Harness>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	let opts = parse::<A>(joined_opens(args), &["--control", "--out"])?;
@@ -419,7 +542,7 @@ pub fn run<A: Harness>() -> ExitCode {
 	let mut args = cli::start::<A>().into_iter();
 	let first = args.next();
 	let role = match first.as_deref() {
-		Some(command @ ("shot" | "serve")) => Some(format!("{}-{command}", A::NAME)),
+		Some(command @ ("shot" | "serve" | "audit")) => Some(format!("{}-{command}", A::NAME)),
 		Some("ctl" | "register" | "unregister" | "bundle" | "help" | "-h" | "--help") => None,
 		_ => Some(A::NAME.to_owned()),
 	};
@@ -428,12 +551,13 @@ pub fn run<A: Harness>() -> ExitCode {
 	// Where a usage error points: the developer tooling's own page for its
 	// commands.
 	let topic = match first.as_deref() {
-		Some("shot" | "serve" | "ctl" | "bundle") => "help dev",
+		Some("shot" | "serve" | "audit" | "ctl" | "bundle") => "help dev",
 		_ => "help",
 	};
 	let live = Live::<A> { control: None, out: None, app: PhantomData };
 	let result = match first.as_deref() {
 		Some("shot") => shot::<A>(rest),
+		Some("audit") => audit::<A>(rest),
 		Some("serve") => serve::<A>(rest),
 		Some("ctl") => ctl::<A>(rest),
 		Some("register") => cli::associate::<A>(true, &rest),

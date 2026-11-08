@@ -419,11 +419,15 @@ fn render_tabs(dt: &mut Front) {
 			}
 		})
 		.mount(ui, p.tabs);
-	for (file, tab) in p.files.iter_mut().zip(tabs.tabs) {
+	for (index, (file, tab)) in p.files.iter_mut().zip(tabs.tabs).enumerate() {
 		file.tab = tab;
 		ui.set_attr(tab, "id", format!("dt-source-tab-{}", file.id));
 		ui.set_attr(tab, "data-id", file.key.item_id());
 		ui.toggle_class(tab, "dirty", file.dirty());
+		if let Some(item) = ui.parent(tab) {
+			ui.toggle_class(item, "dirty", file.dirty());
+			ui.toggle_class(item, "on", p.active == Some(index));
+		}
 		let name = if file.dirty() {
 			format!("{}, unsaved changes", file.label)
 		} else {
@@ -442,6 +446,9 @@ fn activate(dt: &mut Front, i: usize) {
 		let on = i == j;
 		ui.toggle_class(f.pane, "on", on);
 		ui.toggle_class(f.tab, "on", on);
+		if let Some(item) = ui.parent(f.tab) {
+			ui.toggle_class(item, "on", on);
+		}
 		ui.set_attr(f.tab, "aria-selected", if on { "true" } else { "false" });
 		ui.set_attr(f.tab, "tabindex", if on { "0" } else { "-1" });
 		ui.set_attr(f.pane, "aria-hidden", if on { "false" } else { "true" });
@@ -634,6 +641,9 @@ fn mark_tab(dt: &mut Front, i: usize) {
 	let file = &panels.sources.files[i];
 	let dirty = file.dirty();
 	ui.toggle_class(file.tab, "dirty", dirty);
+	if let Some(item) = ui.parent(file.tab) {
+		ui.toggle_class(item, "dirty", dirty);
+	}
 	let label = file.label.clone();
 	let name = if dirty {
 		format!("{label}, unsaved changes")

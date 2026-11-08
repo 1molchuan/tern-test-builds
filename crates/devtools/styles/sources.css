@@ -59,18 +59,18 @@
 		align-items: center;
 		max-width: 220px;
 		box-shadow: inset -1px 0 0 var(--l1);
-		&:hover, &:has(.dt-src-tab.on) {
+		&:hover, &.on {
 			background: var(--panel);
 			.kit-tab-close { opacity: 1; }
 		}
-		&:has(.dt-src-tab.on)::after {
+		&.on::after {
 			content: '';
 			position: absolute;
 			inset: 0 0 auto;
 			height: 2px;
 			background: var(--accent);
 		}
-		&:has(.dt-src-tab.dirty) .kit-tab-close {
+		&.dirty .kit-tab-close {
 			opacity: 1;
 			font-size: 0;
 			&::before {
@@ -81,7 +81,7 @@
 				background: currentColor;
 			}
 		}
-		&:has(.dt-src-tab.dirty):hover .kit-tab-close {
+		&.dirty:hover .kit-tab-close {
 			font-size: 14px;
 			&::before { display: none; }
 		}

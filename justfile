@@ -262,6 +262,14 @@ tern-install:
 tern-shots *scenarios:
     cargo run -p stencil-tern --locked -- shot {{ scenarios }} --dir {{ env("TERN_SHOT_DIR", invocation_directory()) }} --out {{ absolute_path(env("TERN_SHOT_OUT", "target/shots/tern")) }}
 
+# Touch audit of Tern's goldens on an iPhone (390×844 at 3×, the phone shell): every shot gets
+# `<shot>.touch.png` outlining covered, cut-off, tiny and invisible controls, colliding and tiny text;
+# `target/audit/tern-phone/touch.txt` ranks them. No scenarios: every golden, e.g.
+# `just tern-audit git-diff files-git --jobs 4`.
+[group('tern')]
+tern-audit *scenarios:
+    cargo run -p stencil-tern --locked -- audit --size 390x844@3 --theme dark --prelude crates/tern/audit/phone.txt --dir {{ env("TERN_SHOT_DIR", invocation_directory()) }} --out {{ absolute_path("target/audit/tern-phone") }} {{ scenarios }}
+
 # Benchmark Tern's VT core (stencil-term's `examples/bench.rs`) against Ghostty's `ghostty-bench` over
 # the same generated corpora: MB/s per corpus and Tern's ratio (tools/tern/vt-bench.ts; Ghostty
 # checkout in `GHOSTTY_SRC`, default /work/ghostty), e.g. `just tern-vt-bench --corpus ascii --save base`.
