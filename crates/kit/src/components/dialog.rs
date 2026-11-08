@@ -30,7 +30,8 @@
 //! An alert ([`Dialog::alert`], `.mdl-alert`) is the short question with no
 //! fields: centered over the scope, its icon on a filled tile over the
 //! title, no ×, the primary action full width over a plain Cancel. Focus
-//! starts on the primary action, so ⏎ runs it.
+//! starts on the primary action, so ⏎ runs it; ↑/↓ move between the
+//! buttons as they stack on screen.
 
 use std::rc::Rc;
 
@@ -157,7 +158,7 @@ impl<A: 'static> Dialog<A> {
 	/// scope with its icon on a filled tile (red with [`Self::danger`]) over
 	/// the title and the primary action full width over Cancel, without ×
 	/// (Esc still cancels) or the primary action's keycap (focus starts on
-	/// it, so ⏎ runs it).
+	/// it, so ⏎ runs it). ↑/↓ move between its buttons.
 	#[must_use]
 	pub const fn alert(mut self) -> Self {
 		self.alert = true;
@@ -544,6 +545,7 @@ impl<A: HasUi> Dialog<A> {
 			}
 		});
 		let run = primary;
+		let alert = self.alert;
 		ui.on(card, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
 			let Some(key) = ev.key else {
 				return;
@@ -563,6 +565,9 @@ impl<A: HasUi> Dialog<A> {
 				Key::Tab if !chord && !ev.mods.alt => {
 					crate::focus::cycle(app.ui(), card, !ev.mods.shift);
 				},
+				Key::Up | Key::Down if alert && !chord && !ev.mods.alt && !ev.mods.shift => {
+					step(app.ui(), foot, key == Key::Down);
+				},
 				_ => return,
 			}
 			ev.prevent();
@@ -573,6 +578,30 @@ impl<A: HasUi> Dialog<A> {
 		}
 		handle.focus_first(ui);
 		handle
+	}
+}
+
+/// Moves focus to the button above or (`down`) below the focused one in an
+/// alert's footer `foot`, in the order they stack on screen, stopping at
+/// either end; from outside the stack, to its top or bottom button.
+fn step<A: 'static>(ui: &mut Ui<A>, foot: NodeId, down: bool) {
+	let mut stack: Vec<(f32, NodeId)> = crate::focus::focusables(ui, foot)
+		.into_iter()
+		.map(|n| (ui.rect(n).y, n))
+		.collect();
+	stack.sort_by(|a, b| a.0.total_cmp(&b.0));
+	let last = stack.len().saturating_sub(1);
+	let at = ui
+		.focused()
+		.and_then(|f| stack.iter().position(|&(_, n)| n == f));
+	let next = match at {
+		Some(i) if down => (i + 1).min(last),
+		Some(i) => i.saturating_sub(1),
+		None if down => 0,
+		None => last,
+	};
+	if let Some(&(_, n)) = stack.get(next) {
+		crate::focus::focus(ui, n);
 	}
 }
 

@@ -2904,18 +2904,19 @@ pub fn focus_grid(app: &mut Tern) {
 	let Some(id) = app.session.focus_id() else {
 		return;
 	};
-	// A shown field outside the panes (the find bar, a sheet), or in the
-	// focused block, keeps the keys; one left in another block (a
-	// task-manager block's filter) or hidden with its surface gives them up.
+	// A shown field or dialog outside the panes (the find bar, a sheet, the
+	// close question over the panel), or in the focused block, keeps the
+	// keys; one left in another block (a task-manager block's filter) or
+	// hidden with its surface gives them up.
 	let mine = app.stage.pane_root(id);
-	let typing_elsewhere = app.ui.focused().is_some_and(|f| {
+	let held_elsewhere = app.ui.focused().is_some_and(|f| {
 		let pane = app.ui.closest(f, ".tn-pane");
-		app.ui.closest(f, "input,textarea").is_some()
-			&& !app.ui.has_class(f, "tv-input")
+		let field = app.ui.closest(f, "input,textarea").is_some() && !app.ui.has_class(f, "tv-input");
+		(field || app.ui.closest(f, ".mdl-layer").is_some())
 			&& (pane.is_none() || pane == mine)
 			&& app.ui.rect(f).w > 0.0
 	});
-	if typing_elsewhere {
+	if held_elsewhere {
 		return;
 	}
 	// A crashed page filling the pane takes the keys for its runner, whatever

@@ -19,6 +19,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- The question before closing a busy block, tab, session or window keeps the keyboard while programs print: ⏎ closes, Esc cancels, ↑/↓ and Tab move between its buttons, instead of the keys going to the program
 - Markdown tables with long column heads no longer squeeze the first column to one word per line and run off the side: the heads wrap instead
 
 #### omp & agent chats

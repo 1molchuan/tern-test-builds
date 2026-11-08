@@ -685,8 +685,10 @@ mod tests {
 	}
 
 	/// Closing a busy block asks in a dialog Tern draws, never the system's
-	/// message box: a repeated request leaves one question on screen, Esc
-	/// keeps the block running, ⏎ (focus starts on Close) ends it.
+	/// message box: a repeated request leaves one question on screen that
+	/// keeps the keys while the window renders (the program printing), Esc
+	/// keeps the block running, ↓/↑ move between Cancel and Close, ⏎ (focus
+	/// starts on Close) ends it.
 	#[test]
 	fn closing_a_busy_block_asks_in_a_dialog_tern_draws() {
 		let mut app = sleeping(ConfirmClose::RunningPrograms);
@@ -704,16 +706,26 @@ mod tests {
 			};
 			stencil_ui::Ui::handle_input(app, event);
 		};
+		let focused = |app: &Tern| app.ui.focused().map(|f| app.ui.text_content(f));
 		for _ in 0..2 {
 			Command::ClosePane.run(&mut app);
 		}
 		assert_eq!((questions(&app), app.system.dialogs().count()), (1, 0));
+		app.render();
+		assert_eq!(focused(&app).as_deref(), Some("Close"), "a render leaves focus on Close");
 
 		press(&mut app, stencil_ui::Key::Escape, false);
 		assert_eq!(questions(&app), 0);
 		assert!(app.session.pane(pane).is_some_and(Pane::runs_program), "Esc keeps it");
 
 		Command::ClosePane.run(&mut app);
+		app.render();
+		press(&mut app, stencil_ui::Key::Down, false);
+		assert_eq!(focused(&app).as_deref(), Some("Cancel"), "↓ goes down to Cancel");
+		press(&mut app, stencil_ui::Key::Down, false);
+		assert_eq!(focused(&app).as_deref(), Some("Cancel"), "↓ stops at the last button");
+		press(&mut app, stencil_ui::Key::Up, false);
+		assert_eq!(focused(&app).as_deref(), Some("Close"), "↑ goes back up");
 		press(&mut app, stencil_ui::Key::Enter, false);
 		assert_eq!(questions(&app), 0);
 		assert!(app.session.pane(pane).is_none(), "Close ends it");
