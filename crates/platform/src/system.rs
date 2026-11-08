@@ -43,25 +43,65 @@ impl fmt::Display for HostError {
 
 impl std::error::Error for HostError {}
 
-/// Semantic haptic patterns supported by AppKit's public feedback manager.
-/// These are not sounds or private sensory-effect assets.
+/// The tactile feedback an app designs against, named for what happened
+/// rather than how it feels (UIKit's feedback generators are the
+/// reference). Each host plays its closest public equivalent:
+///
+/// | Feedback | iOS | Android (`HapticFeedbackConstants`) | macOS (`NSHapticFeedbackPattern`) |
+/// |---|---|---|---|
+/// | [`Selection`](Self::Selection) | `UISelectionFeedbackGenerator` | `SEGMENT_TICK` (API 34+), else `CLOCK_TICK` | `LevelChange` |
+/// | [`ImpactLight`](Self::ImpactLight) | `UIImpactFeedbackGenerator` `.light` | `CONTEXT_CLICK` | `Alignment` |
+/// | [`ImpactMedium`](Self::ImpactMedium) | `.medium` | `VIRTUAL_KEY` | `Alignment` |
+/// | [`ImpactHeavy`](Self::ImpactHeavy) | `.heavy` | `LONG_PRESS` | `Alignment` |
+/// | [`ImpactSoft`](Self::ImpactSoft) | `.soft` | `CONTEXT_CLICK` | `Alignment` |
+/// | [`ImpactRigid`](Self::ImpactRigid) | `.rigid` | `VIRTUAL_KEY` | `Alignment` |
+/// | [`Success`](Self::Success) | `UINotificationFeedbackGenerator` `.success` | `CONFIRM` (API 30+), else `VIRTUAL_KEY` | `Generic` |
+/// | [`Warning`](Self::Warning) | `.warning` | `LONG_PRESS` | `Generic` |
+/// | [`Error`](Self::Error) | `.error` | `REJECT` (API 30+), else `LONG_PRESS` | `Generic` |
+///
+/// Android has fewer weights than iOS: soft folds into light and rigid into
+/// medium. Windows, Linux and the web have no backend.
+///
+/// One per meaningful moment: a value stepping, a drag snapping or crossing
+/// a threshold, an action's outcome; never continuous (scrolling, typing).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HapticFeedback {
-	/// A dragged or adjusted value reached an alignment point.
-	Alignment,
-	/// A discrete level or threshold changed.
-	LevelChange,
-	/// A general tactile acknowledgement.
-	Generic,
+	/// A discrete value changed: a picker, segment or slider stepped to the
+	/// next choice.
+	Selection,
+	/// A small, light element collided with something: a light snap.
+	ImpactLight,
+	/// A medium collision: something snapped into place or crossed a
+	/// threshold.
+	ImpactMedium,
+	/// A heavy collision: a large element landed, a commit threshold.
+	ImpactHeavy,
+	/// A collision between soft, flexible objects: a damped detent.
+	ImpactSoft,
+	/// A collision between rigid objects: a crisp detent.
+	ImpactRigid,
+	/// An action succeeded.
+	Success,
+	/// An action needs attention (it partly succeeded or was refused
+	/// softly).
+	Warning,
+	/// An action failed.
+	Error,
 }
 
 impl HapticFeedback {
-	/// Stable name used by system request logs.
+	/// Stable name used by system request logs and inspection.
 	pub const fn name(self) -> &'static str {
 		match self {
-			Self::Alignment => "alignment",
-			Self::LevelChange => "level-change",
-			Self::Generic => "generic",
+			Self::Selection => "selection",
+			Self::ImpactLight => "impact-light",
+			Self::ImpactMedium => "impact-medium",
+			Self::ImpactHeavy => "impact-heavy",
+			Self::ImpactSoft => "impact-soft",
+			Self::ImpactRigid => "impact-rigid",
+			Self::Success => "success",
+			Self::Warning => "warning",
+			Self::Error => "error",
 		}
 	}
 }
@@ -69,12 +109,19 @@ impl HapticFeedback {
 /// What the feedback backend can truthfully report without playing anything.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HapticCapability {
-	/// There is no haptic backend for these patterns.
+	/// There is no haptic backend, or the hardware has no haptic actuator
+	/// (an iPad, the iOS simulator, an Android device without a vibrator).
 	Unsupported,
-	/// AppKit accepts requests, but exposes no public hardware-capability or
-	/// delivery query. A request may be silent on non-haptic hardware or when
-	/// the user disables trackpad feedback. This is not verified support.
+	/// The backend accepts requests but cannot tell whether hardware will
+	/// play them: macOS (AppKit has no hardware or delivery query; feedback
+	/// needs a Force Touch trackpad and the user's trackpad setting), or a
+	/// phone whose hardware query failed. This is not verified support.
 	Unverified,
+	/// The hardware reports a haptic actuator (iOS CoreHaptics'
+	/// `supportsHaptics`, Android's `Vibrator.hasVibrator`). The system may
+	/// still mute a request: the user's system or touch-feedback setting, Low
+	/// Power Mode, or the camera recording.
+	Available,
 	/// A document not attached to a host; headless scenarios supply replies.
 	#[default]
 	Simulated,
@@ -86,18 +133,23 @@ impl HapticCapability {
 		match self {
 			Self::Unsupported => "unsupported",
 			Self::Unverified => "unverified",
+			Self::Available => "available",
 			Self::Simulated => "simulated",
 		}
 	}
 }
 
-/// The strongest acknowledgement AppKit's public API can provide.
+/// The strongest acknowledgement the public haptic APIs can provide: none
+/// of them reports physical delivery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HapticOutcome {
 	/// Submitted to the system, not proof that hardware produced feedback.
 	Submitted,
 }
 
+/// macOS (AppKit's three trackpad patterns) and the hosts without haptics;
+/// the iOS and Android hosts define their own.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 impl crate::Host {
 	/// Reports backend capability without triggering haptics. AppKit cannot
 	/// detect unavailable hardware through its public feedback API; other
@@ -113,11 +165,12 @@ impl crate::Host {
 		}
 	}
 
-	/// Requests a public semantic haptic. AppKit honors the user's trackpad
-	/// feedback settings; this does not mutate preferences or play a sound.
+	/// Requests a semantic haptic (see [`HapticFeedback`] for what each
+	/// plays). AppKit honors the user's trackpad feedback settings; this does
+	/// not mutate preferences or play a sound.
 	///
 	/// # Errors
-	/// [`HostError::Unsupported`] on backends without these patterns.
+	/// [`HostError::Unsupported`] on backends without haptics.
 	/// AppKit exposes neither a hardware-availability query nor a delivery
 	/// result: its acknowledgement means submitted, not physically delivered.
 	#[cfg_attr(
@@ -135,9 +188,15 @@ impl crate::Host {
 				NSHapticFeedbackPerformer,
 			};
 			let pattern = match feedback {
-				HapticFeedback::Alignment => NSHapticFeedbackPattern::Alignment,
-				HapticFeedback::LevelChange => NSHapticFeedbackPattern::LevelChange,
-				HapticFeedback::Generic => NSHapticFeedbackPattern::Generic,
+				HapticFeedback::Selection => NSHapticFeedbackPattern::LevelChange,
+				HapticFeedback::ImpactLight
+				| HapticFeedback::ImpactMedium
+				| HapticFeedback::ImpactHeavy
+				| HapticFeedback::ImpactSoft
+				| HapticFeedback::ImpactRigid => NSHapticFeedbackPattern::Alignment,
+				HapticFeedback::Success | HapticFeedback::Warning | HapticFeedback::Error => {
+					NSHapticFeedbackPattern::Generic
+				},
 			};
 			NSHapticFeedbackManager::defaultPerformer().performFeedbackPattern_performanceTime(
 				pattern,

@@ -101,29 +101,112 @@ impl App for Desk {
 	}
 }
 
-#[test]
-fn haptic_replies_reach_the_document() {
+/// A booted [`Desk`] session.
+fn desk(name: &str) -> Session<Desk> {
 	let mut session = Session::<Desk>::new(Vec::new()).expect("a GPU");
 	let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
 	session
-		.open("haptics", PathBuf::new(), viewport, false, "")
+		.open(name, PathBuf::new(), viewport, false, "")
 		.expect("boots");
-	let id = session
-		.app()
-		.system
-		.haptic(platform::HapticFeedback::Alignment);
-	session.control("wait 1").0.expect("flushes request");
-	assert!(session.app().events.is_empty());
+	session
+}
+
+/// The `ctl system` log's haptic entries.
+fn haptic_log(session: &mut Session<Desk>) -> Vec<Value> {
+	let system = session.control("system").0.expect("system").expect("json");
+	system["log"]
+		.as_array()
+		.expect("a log")
+		.iter()
+		.filter(|entry| {
+			entry["op"]
+				.as_str()
+				.is_some_and(|op| op.starts_with("haptic"))
+		})
+		.cloned()
+		.collect()
+}
+
+#[test]
+fn selection_and_notification_haptics_round_trip_by_name() {
+	use platform::{HapticFeedback, HapticOutcome, HostError};
+
+	let mut session = desk("haptics");
+	let selection = session.app().system.haptic(HapticFeedback::Selection);
+	let success = session.app().system.haptic(HapticFeedback::Success);
+	session.control("wait 1").0.expect("flushes requests");
+	assert!(session.app().events.is_empty(), "no fake outcome before a reply");
+	let system = session.control("system").0.expect("system").expect("json");
+	assert_eq!(system["haptics"]["capability"], json!("simulated"));
+	assert_eq!(
+		system["haptics"]["pending"],
+		json!([
+			{ "id": selection.0, "feedback": "selection" },
+			{ "id": success.0, "feedback": "success" },
+		])
+	);
+
+	session
+		.control(&format!("haptic-reply {} submitted", success.0))
+		.0
+		.expect("answers the notification by id");
 	session
 		.control("haptic-reply unsupported")
 		.0
-		.expect("answers request");
+		.expect("answers the oldest, the selection");
+	assert_eq!(session.app().events, [
+		SystemEvent::Haptic {
+			id:       success,
+			feedback: HapticFeedback::Success,
+			result:   Ok(HapticOutcome::Submitted),
+		},
+		SystemEvent::Haptic {
+			id:       selection,
+			feedback: HapticFeedback::Selection,
+			result:   Err(HostError::Unsupported),
+		},
+	]);
+	assert_eq!(haptic_log(&mut session), [
+		json!({ "op": "haptic", "id": selection.0, "feedback": "selection" }),
+		json!({ "op": "haptic", "id": success.0, "feedback": "success" }),
+		json!({
+			"op": "haptic-reply", "id": success.0, "feedback": "success", "simulated": true,
+			"result": { "status": "submitted" },
+		}),
+		json!({
+			"op": "haptic-reply", "id": selection.0, "feedback": "selection", "simulated": true,
+			"result": { "status": "unsupported" },
+		}),
+	]);
+	assert_eq!(
+		session.control("haptic-reply submitted").0,
+		Err("haptic-reply: no pending haptic".to_owned())
+	);
+}
+
+#[test]
+fn disabled_haptics_fail_at_once_and_leave_nothing_to_answer() {
+	use platform::{HapticFeedback, HostError};
+
+	let mut session = desk("haptics-off");
+	session.app().system.set_haptics_enabled(false);
+	let id = session.app().system.haptic(HapticFeedback::Warning);
+	session.control("wait 1").0.expect("flushes the request");
 	assert_eq!(session.app().events, [SystemEvent::Haptic {
 		id,
-		feedback: platform::HapticFeedback::Alignment,
-		result: Err(platform::HostError::Unsupported),
+		feedback: HapticFeedback::Warning,
+		result: Err(HostError::Failed("haptic feedback is disabled by the app".to_owned())),
 	}]);
-	assert!(session.control("haptic-reply submitted").0.is_err());
+	let system = session.control("system").0.expect("system").expect("json");
+	assert_eq!(system["haptics"]["enabled"], json!(false));
+	assert_eq!(system["haptics"]["pending"], json!([]));
+	assert_eq!(haptic_log(&mut session), [json!({
+		"op": "haptic", "id": id.0, "feedback": "warning",
+	})]);
+	assert_eq!(
+		session.control("haptic-reply submitted").0,
+		Err("haptic-reply: no pending haptic".to_owned())
+	);
 }
 
 #[test]

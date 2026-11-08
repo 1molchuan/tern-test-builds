@@ -567,8 +567,24 @@ impl System {
 
 	/// Requests semantic tactile feedback after the handler returns. The
 	/// outcome arrives as [`SystemEvent::Haptic`] under the returned id.
-	/// macOS uses public AppKit patterns; other backends explicitly refuse.
+	/// iOS plays UIKit's feedback generators, Android
+	/// `View.performHapticFeedback` and macOS AppKit's trackpad patterns (see
+	/// [`HapticFeedback`] for the mapping); other backends explicitly refuse.
 	/// Headless requests wait for `haptic-reply`, without touching hardware.
+	///
+	/// Pick by what happened: [`HapticFeedback::Selection`] for a discrete
+	/// value change, an impact for a snap, threshold or detent, `Success` /
+	/// `Warning` / `Error` for an outcome. One per meaningful moment, never
+	/// on scrolling or typing.
+	///
+	/// ```
+	/// # use stencil_system::{HapticFeedback, System};
+	/// # let mut system = System::default();
+	/// // A segmented control stepped to its next segment.
+	/// let id = system.haptic(HapticFeedback::Selection);
+	/// // ...answered later as `SystemEvent::Haptic { id, .. }`.
+	/// # let _ = id;
+	/// ```
 	pub fn haptic(&mut self, feedback: HapticFeedback) -> HapticId {
 		self.last_haptic += 1;
 		let id = HapticId(self.last_haptic);
@@ -590,7 +606,9 @@ impl System {
 	}
 
 	/// Capability read at attach, without playing feedback; simulated headless.
-	/// `Unverified` deliberately makes no claim about available hardware.
+	/// `Unverified` deliberately makes no claim about available hardware;
+	/// `Available` means the hardware has an actuator, not that the user's
+	/// settings let feedback through.
 	pub const fn haptic_capability(&self) -> HapticCapability {
 		self.haptic_capability
 	}
@@ -1263,7 +1281,7 @@ impl System {
 		};
 		let (id, feedback) = self.haptics.remove(at);
 		self.record(json!({
-			"op": "haptic-reply", "id": id.0, "simulated": true,
+			"op": "haptic-reply", "id": id.0, "feedback": feedback.name(), "simulated": true,
 			"result": haptic_result_json(&result),
 		}));
 		Ok(SystemEvent::Haptic { id, feedback, result })
@@ -1821,15 +1839,15 @@ mod tests {
 	#[test]
 	fn headless_haptics_wait_for_explicit_replies_and_keep_request_identity() {
 		let mut system = System::default();
-		let first = system.haptic(HapticFeedback::Alignment);
-		let second = system.haptic(HapticFeedback::LevelChange);
+		let first = system.haptic(HapticFeedback::ImpactRigid);
+		let second = system.haptic(HapticFeedback::Selection);
 		system.settle();
 		assert!(system.take_events().is_empty(), "no fake success before a reply");
 		assert_eq!(
 			system.json()["haptics"]["pending"],
 			json!([
-				{ "id": first.0, "feedback": "alignment" },
-				{ "id": second.0, "feedback": "level-change" },
+				{ "id": first.0, "feedback": "impact-rigid" },
+				{ "id": second.0, "feedback": "selection" },
 			])
 		);
 		assert!(
@@ -1843,7 +1861,7 @@ mod tests {
 				.unwrap(),
 			SystemEvent::Haptic {
 				id:       second,
-				feedback: HapticFeedback::LevelChange,
+				feedback: HapticFeedback::Selection,
 				result:   Err(HostError::Unsupported),
 			}
 		);
@@ -1853,7 +1871,7 @@ mod tests {
 				.unwrap(),
 			SystemEvent::Haptic {
 				id:       first,
-				feedback: HapticFeedback::Alignment,
+				feedback: HapticFeedback::ImpactRigid,
 				result:   Err(HostError::Failed("device unavailable".into())),
 			}
 		);
@@ -1871,19 +1889,19 @@ mod tests {
 	#[test]
 	fn app_haptic_preference_rejects_queued_requests_before_dispatch() {
 		let mut system = System::default();
-		let id = system.haptic(HapticFeedback::Generic);
+		let id = system.haptic(HapticFeedback::Error);
 		system.set_haptics_enabled(false);
 		system.settle();
 		assert!(matches!(system.take_events().as_slice(), [
 			SystemEvent::Haptic {
 				id: rejected,
-				feedback: HapticFeedback::Generic,
+				feedback: HapticFeedback::Error,
 				result: Err(HostError::Failed(_)),
 			}
 		] if *rejected == id));
 		assert!(system.haptics.is_empty());
 		system.set_haptics_enabled(true);
-		let id = system.haptic(HapticFeedback::Generic);
+		let id = system.haptic(HapticFeedback::Error);
 		system.settle();
 		assert_eq!(
 			system
@@ -1891,7 +1909,7 @@ mod tests {
 				.unwrap(),
 			SystemEvent::Haptic {
 				id,
-				feedback: HapticFeedback::Generic,
+				feedback: HapticFeedback::Error,
 				result: Ok(HapticOutcome::Submitted),
 			}
 		);
